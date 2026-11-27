@@ -80,6 +80,17 @@ function AboutSettings() {
   </>;
 }
 
+// Wipes every setting, so it lives at the bottom of 정보 (not in the nav a thumb can hit) and asks once more.
+function ResetAll({ onReset }: { onReset(): void }) {
+  const [ask, setAsk] = useState(false);
+  return <Row title="모든 설정 초기화" hint="모든 설정을 기본값으로 되돌립니다. 테마와 시작 안내 기록은 유지되고, 되돌릴 수 없습니다.">
+    {ask ? <>
+      <button type="button" className="plugin-button primary danger" onClick={() => { onReset(); setAsk(false); }}>정말 초기화</button>
+      <button type="button" onClick={() => setAsk(false)}>취소</button>
+    </> : <button type="button" onClick={() => setAsk(true)}><Icon name="refresh" size={13} />기본값으로</button>}
+  </Row>;
+}
+
 export type Section = 'appearance' | 'terminal' | 'ai' | 'chat' | 'status' | 'git' | 'wakatime' | 'plugins' | 'feedback' | 'keys' | 'about';
 const sections: { id: Section; label: string; icon: IconName }[] = [
   { id: 'appearance', label: '외관', icon: 'panelLeft' },
@@ -589,7 +600,7 @@ export function ThemePicker({ value, onChange }: { value: ThemeId; onChange(id: 
 }
 
 export function SettingsModal({ settings, onChange, onClose, initialSection = 'appearance', initialAiTab = 'common' }: { settings: Settings; onChange(settings: Settings): void; onClose(): void; initialSection?: Section; initialAiTab?: AiTab }) {
-  const [section, setSection] = useState<Section>(initialSection), [aiTab, setAiTab] = useState<AiTab>(initialAiTab), [statusTab, setStatusTab] = useState<'bar' | 'chat'>('bar'), [query, setQuery] = useState(''), [look, setLook] = useState(''), [lookTheme, setLookTheme] = useState('');
+  const [section, setSection] = useState<Section>(initialSection), [aiTab, setAiTab] = useState<AiTab>(initialAiTab), [statusTab, setStatusTab] = useState<'bar' | 'chat'>('bar'), [query, setQuery] = useState(''), [finding, setFinding] = useState(false), [look, setLook] = useState(''), [lookTheme, setLookTheme] = useState('');
   const pluginUpdates = usePluginUpdateCount();
   const searching = query.trim() !== '';
   const missing = useMissingAgents();
@@ -678,13 +689,12 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
       <nav className="settings-nav" aria-label="설정 분류">
         <h2 id="settings-title" className="settings-drag" onPointerDown={dragSettings}>설정</h2>
         {sections.map(item => <button key={item.id} aria-pressed={!searching && section === item.id} onClick={() => { setQuery(''); setSection(item.id); }}><Icon name={item.icon} />{item.label}{item.id === 'plugins' && pluginUpdates > 0 && <i className="plugin-new-dot nav-dot" role="img" aria-label={`플러그인 업데이트 ${pluginUpdates}개`} />}</button>)}
-        <span className="spacer" />
-        <button onClick={() => onChange(restoreDefaultSettings(settings))}><Icon name="refresh" />기본값으로</button>
       </nav>
       <div className="settings-main">
       <header className="settings-drag" onPointerDown={dragSettings}>
         <h3>{searching ? '검색' : sections.find(item => item.id === section)?.label}</h3>
-        <input type="search" className="settings-search" placeholder="설정 검색" aria-label="설정 검색" value={query} onChange={event => setQuery(event.target.value)} />
+        <IconButton icon="search" label={finding ? '검색 닫기' : '설정 검색'} onClick={() => { setQuery(''); setFinding(!finding); }} />
+      {(finding || searching) && <div className="settings-searchbar"><input type="search" className="settings-search" autoFocus placeholder="설정 검색" aria-label="설정 검색" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); if (query) setQuery(''); else setFinding(false); } }} /></div>}
         <IconButton icon="x" label="설정 닫기" onClick={onClose} />
       </header>
       <div className="settings-content">
@@ -886,7 +896,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
           <Row title="AI 작성 모델" hint="'AI로 작성', 'AI로 다듬기'에 쓸 Claude 모델입니다. 피드백 화면에서도 바꿀 수 있고, 기본은 Haiku 5.5입니다."><Dropdown label="AI 작성 모델" className="chat-model" value={feedbackModelId(settings.feedbackAiModel)} options={AI_MODELS} onChange={value => set('feedbackAiModel', value as Settings['feedbackAiModel'])} /></Row>
           <Row title="AI 작성 Effort" hint="높을수록 정교하지만 느립니다. 보통(Medium)까지만 고를 수 있습니다. (기본 Low)"><Dropdown label="AI 작성 Effort" className={`chat-effort effort-${feedbackEffort(settings.feedbackAiEffort)}`} value={feedbackEffort(settings.feedbackAiEffort)} options={AI_EFFORTS} onChange={value => set('feedbackAiEffort', value as Settings['feedbackAiEffort'])} /></Row>
         </SectionFrame>}
-        {(searching || section === 'about') && <SectionFrame label="정보" searching={searching}><AboutSettings /></SectionFrame>}
+        {(searching || section === 'about') && <SectionFrame label="정보" searching={searching}><AboutSettings /><ResetAll onReset={() => onChange(restoreDefaultSettings(settings))} /></SectionFrame>}
         {(searching || section === 'keys') && <SectionFrame label="단축키" searching={searching}>
           <ShortcutKeys settings={settings} onChange={onChange} />
           <Row title="둘러보기" hint="처음 실행할 때 보여준 안내를 처음부터 다시 시작합니다."><button onClick={() => { onChange({ ...settings, onboarded: false }); onClose(); }}><Icon name="book" />다시 보기</button></Row>

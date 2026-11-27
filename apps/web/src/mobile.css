@@ -132,7 +132,8 @@
   .settings-main { display: contents; }
   .settings-main > header { order: 0; flex: none; gap: 8px; padding: calc(6px + env(safe-area-inset-top, 0px)) max(8px, var(--win-edge)) 6px max(14px, var(--win-left)); }
   .settings-main > header h3 { font-size: 16px; }
-  .settings-main > header .settings-search { max-width: none; min-width: 0; margin-left: 0; height: 38px; }
+  .settings-searchbar { order: 0; padding: 0 max(14px, var(--win-edge)) 8px max(14px, var(--win-left)); border-bottom: 0; }
+  .settings-searchbar .settings-search { height: 40px; font-size: 16px; }
   .settings-main > header .icon-btn { flex: none; width: 40px; height: 40px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--raised, var(--surface)); color: var(--fg); touch-action: manipulation; }
   .settings-main > header .icon-btn:active { background: var(--hover); }
   .settings-nav { order: 1; flex: none; gap: 2px; padding: 4px 6px; scrollbar-width: none; }
