@@ -43,6 +43,7 @@ import { spawnAgent } from './agent-spawn.js';
 import { readClaudeCache, transcriptOf } from './claude-cache.js';
 import { UI_FRAME_CSP, UI_FRAME_HTML } from './ui-frame.js';
 import { createRemoteUi, listFolders } from './remote-ui.js';
+import { createLazyOutput, head, MAX_REPLY } from './lazy-output.js';
 import { chatLaunchFiles } from './chat-launch-files.js';
 import { createChatTextStore } from './chat-text.js';
 import { MAX_CHAT_IMAGES, MAX_CHAT_SEND_BODY, MAX_IMAGE_BASE64, MAX_PREVIEW_CHARS } from './image-limit.js';
@@ -273,7 +274,9 @@ async function writeJson(file, value) {
 function send(socket, value) {
   if (socket.readyState !== 1) return;
   if (socket.bufferedAmount > 4 * 1024 * 1024) return socket.close(1013, 'Reconnect to replay');
-  const outgoing = socket.workspaceContract ? socket.workspaceContract.event(value) : value;
+  const shown = socket.lazy ? socket.lazy.message(value) : value;
+  if (!shown) return;
+  const outgoing = socket.workspaceContract ? socket.workspaceContract.event(shown) : shown;
   if (outgoing) socket.send(JSON.stringify(outgoing));
 }
 // Every outbound message carries its project so a socket subscribed to several projects can route it.
@@ -1149,6 +1152,13 @@ async function route(action, input, project) {
       if (input.agent !== undefined && chat.agent !== input.agent) throw fault('INVALID_INPUT', '저장된 대화의 에이전트가 다릅니다.');
       return { id, agent: chat.agent, user: os.userInfo().username, ...chat.replay(input.since) };
     });
+    // The whole text of one tool result or `!` run, or its first `limit` characters: what a remote device's card asks for when it is opened (lazy-output.js).
+    case 'chat/tool-output': {
+      const found = project.chats.get(text(input.id, '채팅 ID', 128))?.output(text(input.ref, '도구 ID', 256));
+      if (!found) throw fault('NOT_FOUND', '이 출력은 더 이상 기록에 없습니다.', 404);
+      const limit = Math.min(Number.isSafeInteger(input.limit) && input.limit > 0 ? input.limit : Infinity, MAX_REPLY);
+      return Object.fromEntries(Object.entries(found).flatMap(([name, value]) => [[name, head(value, limit)], [`${name}Size`, value.length]]));
+    }
     case 'chat/sessions': return listChatSessions({ directory: project.directory, agent: input.agent ?? 'claude', exclude: input.exclude });
     // Conversations from the plain `claude` CLI in this project (Claude only: its transcript is the one format ADE reads).
     // Session statistics prefer Claude's transcript and fall back to ADE's retained events.
@@ -1722,11 +1732,11 @@ const toApp = (value, done) => { if (verifyPlugins) { verifyPlugins.fromServer(v
 const pluginTerminals = plugin => [...projects.values()].reduce((sum, project) => sum + [...project.terminals.values()].filter(terminal => terminal.openedBy === plugin && !terminal.exited).length, 0);
 // `quiet`: a session the plugin keeps for itself (no person waits on it, e.g. watching agents to notify a phone); it does not
 // count as work in progress for the update restart (busyReport).
-function openPluginSession(address, key, workspaceContract, quiet = false) {
+function openPluginSession(address, key, workspaceContract, quiet = false, lazyOutput = false) {
   const { plugin, apiVersion, generation } = address;
   let pending = 0, closed = false;
   const client = {
-    plugin, apiVersion, generation, workspaceContract, quiet,
+    plugin, apiVersion, generation, workspaceContract, quiet, lazy: lazyOutput ? createLazyOutput() : null,
     projects: new Set(),
     get readyState() { return closed ? 3 : 1; },
     // Bytes handed to the IPC channel and not yet written; a session that stops reading is closed, as a slow window is.
@@ -1762,7 +1772,15 @@ async function pluginApi(client, action, input) {
   if (!request) throw fault('NOT_FOUND', '이 플러그인 API 버전에서는 지원하지 않는 작업입니다.', 404);
   const max = workspaceContract.limits.terminals;
   if (action === 'terminal/open' && pluginTerminals(plugin) >= max) throw fault('TERMINAL_LIMIT', `플러그인은 터미널을 최대 ${max}개까지 열 수 있습니다.`);
+  // A remote device that opened a `!` card asks for its live output (and stops asking when it closes the card): what the run has printed so far comes back, the rest as events.
+  if (action === 'chat/shell-watch') {
+    if (!client.lazy) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+    const run = text(request.runId, '실행 ID', 256);
+    client.lazy.watch(run, request.on === true);
+    return workspaceContract.result(action, request.on === true ? projects.get(request.projectId)?.chats.get(request.id)?.shellSoFar(run) ?? {} : {});
+  }
   const value = await route(action, request, projects.get(request.projectId));
+  if (client.lazy && action === 'chat/open' && Array.isArray(value?.events)) value.events = client.lazy.events(value.events);
   if (action === 'terminal/open' && value?.id) {
     const terminal = projects.get(input.projectId)?.terminals.get(value.id);
     if (terminal) terminal.openedBy = plugin;
@@ -1786,7 +1804,7 @@ function pluginWorkspace(message) {
     if (client) return;
     const sessions = [...pluginSessions.values()].filter(item => item.plugin === plugin).length;
     if (sessions >= contract.limits.sessions) return toApp({ ...address, op: 'closed' });
-    openPluginSession(address, key, contract, message.quiet === true);
+    openPluginSession(address, key, contract, message.quiet === true, message.lazyOutput === true);
   } else if (op === 'close') client?.close();
   else if (op === 'send' && client) {
     const input = client.workspaceContract.clientMessage(message.message);

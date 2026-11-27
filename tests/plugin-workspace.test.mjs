@@ -6,9 +6,9 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-async function boot(t) {
+async function boot(t, extraEnv = {}) {
   const data = await mkdtemp(join(tmpdir(), 'ade-data-')), folder = await realpath(await mkdtemp(join(tmpdir(), 'ade-project-')));
-  const child = spawn(process.execPath, ['apps/local-server/src/index.js'], { env: { ...process.env, ADE_PORT: '0', ADE_DATA_DIR: data, ADE_PTY_ENDPOINT: '', ADE_PTY_TOKEN: '' }, stdio: ['ignore', 'pipe', 'inherit', 'ipc'] });
+  const child = spawn(process.execPath, ['apps/local-server/src/index.js'], { env: { ...process.env, ...extraEnv, ADE_PORT: '0', ADE_DATA_DIR: data, ADE_PTY_ENDPOINT: '', ADE_PTY_TOKEN: '' }, stdio: ['ignore', 'pipe', 'inherit', 'ipc'] });
   const messages = [];
   child.on('message', message => messages.push(message));
   t.after(async () => {
@@ -122,4 +122,74 @@ test('the same session id is isolated between host generations', async t => {
   send('close-all', { generation: 'generation-two' });
   await until(message => message.op === 'closed' && message.generation === 'generation-two');
   assert.equal((await api('same', 'app/state')).ok, true);
+});
+
+// A session opened with `lazyOutput` (the remote plugin on a phone): a `!` command's long output is left out of the events and fetched by the card;
+// a running command's output reaches it only while it watches. A session without the flag gets the events whole.
+test('a lazyOutput session gets long `!` output on request, and live output only while watching', async t => {
+  const { folder, send, api, received } = await boot(t);
+  send('open', { session: 'phone', lazyOutput: true });
+  send('open', { session: 'window' });
+  const projectId = (await api('phone', 'project/open', { path: folder })).value.id;
+  assert.equal((await api('window', 'project/open', { path: folder })).value.id, projectId);
+  for (const session of ['phone', 'window']) send('send', { session, message: { type: 'subscribe', projectId } });
+  const chat = 'c1';
+  assert.equal((await api('phone', 'chat/open', { projectId, id: chat, agent: 'claude' })).ok, true);
+  const node = JSON.stringify(process.execPath);
+  const run = async command => {
+    const started = await api('phone', 'chat/shell', { projectId, id: chat, command });
+    assert.equal(started.ok, true, JSON.stringify(started.error));
+    return started.value.id;
+  };
+  const seen = async (session, predicate) => JSON.parse((await received(session, predicate)).text);
+  const ended = (session, id) => seen(session, message => message.type === 'chat/event' && message.event.kind === 'shell' && message.event.phase === 'end' && message.event.id === id);
+
+  // 1) a long output ends lazily on the phone and whole in the window
+  const long = await run(`${node} -e "process.stdout.write('line\\n'.repeat(600))"`);
+  const lazy = (await ended('phone', long)).event, whole = (await ended('window', long)).event;
+  assert.equal(lazy.stdout, ''); assert.equal(lazy.lazy.stdout, 3000);
+  assert.equal(whole.stdout.length, 3000);
+  const head = await api('phone', 'chat/tool-output', { projectId, id: chat, ref: long, limit: 1000 });
+  assert.equal(head.value.stdout.length, 1000); assert.equal(head.value.stdoutSize, 3000);
+  assert.equal((await api('phone', 'chat/tool-output', { projectId, id: chat, ref: long })).value.stdout.length, 3000);
+  assert.equal((await api('phone', 'chat/tool-output', { projectId, id: chat, ref: 'nope' })).error.code, 'NOT_FOUND');
+  assert.equal((await api('window', 'chat/tool-output', { projectId, id: chat, ref: long })).ok, true, 'any session may ask');
+
+  // 2) a running command: nothing live until watched; watching returns what it printed so far, then the rest as events
+  const slow = await run(`${node} -e "process.stdout.write('first\\n'); setTimeout(() => process.stdout.write('second\\n'), 1500)"`);
+  await seen('window', message => message.type === 'chat/event' && message.event.kind === 'shell' && message.event.phase === 'output' && message.event.text.includes('first'));
+  const watching = await api('phone', 'chat/shell-watch', { projectId, id: chat, runId: slow, on: true });
+  assert.equal(watching.ok, true, JSON.stringify(watching.error));
+  assert.match(watching.value.stdout, /first/);
+  const live = await seen('phone', message => message.type === 'chat/event' && message.event.kind === 'shell' && message.event.phase === 'output' && message.event.id === slow);
+  assert.match(live.event.text, /second/);
+  assert.equal((await ended('phone', slow)).event.stdout.includes('second'), true, 'watched to its end: the end event is whole');
+  assert.equal((await api('window', 'chat/shell-watch', { projectId, id: chat, runId: slow, on: true })).error.code, 'NOT_FOUND', 'a session that did not opt in cannot watch');
+});
+
+test('a lazyOutput session gets a long Bash result of the agent on request (replay and live), a short one whole', async t => {
+  const fakes = await mkdtemp(join(tmpdir(), 'ade-fake-'));
+  t.after(() => rm(fakes, { recursive: true, force: true }));
+  const { folder, send, api, received } = await boot(t, { PATH: `${join(process.cwd(), 'scripts/verify/bin')}:${process.env.PATH}`, FAKE_LOG: join(fakes, 'log'), FAKE_CTL: join(fakes, 'ctl') });
+  send('open', { session: 'phone', lazyOutput: true });
+  send('open', { session: 'window' });
+  const projectId = (await api('phone', 'project/open', { path: folder })).value.id;
+  await api('window', 'project/open', { path: folder });
+  for (const session of ['phone', 'window']) send('send', { session, message: { type: 'subscribe', projectId } });
+  const chat = 'c2', seen = async (session, predicate) => JSON.parse((await received(session, predicate)).text);
+  assert.equal((await api('phone', 'chat/open', { projectId, id: chat, agent: 'claude' })).ok, true);
+  const resultOf = (session, id) => seen(session, message => message.type === 'chat/event' && message.event.kind === 'tool_result' && message.event.toolUseId === id);
+  assert.equal((await api('phone', 'chat/send', { projectId, id: chat, text: 'bigbash' })).ok, true);
+  const big = (await resultOf('phone', 'toolu_big')).event, small = (await resultOf('phone', 'toolu_small')).event, whole = (await resultOf('window', 'toolu_big')).event;
+  assert.equal(big.content, ''); assert.deepEqual(big.lazy, { size: whole.content.length, lines: 500 });
+  assert.equal(small.content, 'hi'); assert.equal(small.lazy, undefined);
+  const head = (await api('phone', 'chat/tool-output', { projectId, id: chat, ref: 'toolu_big', limit: 1000 })).value;
+  assert.equal(head.content, whole.content.slice(0, 1000)); assert.equal(head.contentSize, whole.content.length);
+  assert.equal((await api('phone', 'chat/tool-output', { projectId, id: chat, ref: 'toolu_big' })).value.content, whole.content);
+  // opening the chat again replays it the same way
+  const replay = (await api('phone', 'chat/open', { projectId, id: chat, agent: 'claude' })).value.events;
+  assert.equal(replay.find(event => event.kind === 'tool_result' && event.toolUseId === 'toolu_big').content, '');
+  assert.equal(replay.find(event => event.kind === 'tool_result' && event.toolUseId === 'toolu_small').content, 'hi');
+  const windowReplay = (await api('window', 'chat/open', { projectId, id: chat, agent: 'claude' })).value.events;
+  assert.equal(windowReplay.find(event => event.kind === 'tool_result' && event.toolUseId === 'toolu_big').content, whole.content);
 });

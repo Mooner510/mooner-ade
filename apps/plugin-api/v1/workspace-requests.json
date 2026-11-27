@@ -31,6 +31,8 @@
     "chat/rename": "id title",
     "chat/reset": "id force",
     "chat/retry": "id",
+    "chat/shell-watch": "id runId on",
+    "chat/tool-output": "id ref limit",
     "chat/rewind": "id uuid",
     "chat/send": "id images previews interactiveUi text steer artifact clientMessageId",
     "chat/sessions": "agent exclude",

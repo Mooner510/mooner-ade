@@ -64,13 +64,16 @@ export type Item = ItemBase & (
   | { kind: 'btw'; question: string; status: 'pending' | 'done' | 'error'; answer?: string; error?: string; costUsd?: number | null; tokens?: Tokens; local?: boolean } // /btw: a side question and its answer, client-only (never enters the agent's context)
   | { kind: 'mcp'; local?: boolean } // /mcp: the MCP server list with its controls, client-only
   | { kind: 'usage'; snap: UsageSnap; local?: boolean } // /usage: the report card (context, cost, plan limits), client-only
-  | { kind: 'shell'; id: string; command: string; cwd: string; shell?: string; status: ShellStatus; startedAt: number; lastOutputAt?: number; ms?: number; exitCode?: number | null; signal?: string | null; stdout: string; stderr: string; needsTerminal?: boolean; error?: string; sent?: boolean; skipped?: boolean } // `!command`: a shell command the user ran from the composer (not an agent tool call); stored with its whole output
+  | { kind: 'shell'; id: string; command: string; cwd: string; shell?: string; status: ShellStatus; startedAt: number; lastOutputAt?: number; ms?: number; exitCode?: number | null; signal?: string | null; stdout: string; stderr: string; lazy?: LazySizes; needsTerminal?: boolean; error?: string; sent?: boolean; skipped?: boolean } // `!command`: a shell command the user ran from the composer (not an agent tool call); stored with its whole output (a remote device gets it left out: `lazy` holds the sizes, the card fetches the text)
   | { kind: 'info'; text: string; local?: boolean }); // a reply shown as a chat message (markdown): /cost /status /usage /context, whether ADE or the CLI answers
 /** How a `!command` run stands: still running, or how it ended (stopped: by the user, interrupted: the app closed under it, limit: it printed too much and was stopped). */
+// Output a remote device did not get in the event (server lazy-output.js): how much there is; the card asks for the text when it is opened.
+export type LazySizes = { stdout: number; stderr: number; stdoutLines: number; stderrLines: number };
+export type ToolResultValue = { content: string; isError: boolean; lazy?: { size: number; lines: number } };
 export type ShellStatus = 'running' | 'done' | 'failed' | 'stopped' | 'timeout' | 'limit' | 'interrupted' | 'error';
 export type AssistantItem = Extract<Item, { kind: 'assistant' }>;
 export type ChatView = {
-  items: Item[]; results: Record<string, { content: string; isError: boolean }>;
+  items: Item[]; results: Record<string, ToolResultValue>;
   // Streamed output grows inside `items` (the assistant item of its message id), so the stored message lands on the same item.
   // `live`: message ids streaming in this turn and whether they belong to a subagent; `liveId` takes deltas that name no message.
   live: Record<string, { sub: boolean; parent?: string }>; liveId: string | null;
@@ -320,11 +323,13 @@ function reduceShell(view: ChatView, event: any, key: string, fresh: boolean): C
     }
     case 'end': {
       const status = SHELL_STATUSES.has(event.status) ? event.status as ShellStatus : 'failed';
-      const change = { status, ms: typeof event.ms === 'number' ? event.ms : undefined, exitCode: typeof event.exitCode === 'number' ? event.exitCode : null, signal: typeof event.signal === 'string' ? event.signal : null, stdout: String(event.stdout ?? ''), stderr: String(event.stderr ?? ''), needsTerminal: event.needsTerminal === true, ...(typeof event.error === 'string' && { error: event.error }) };
+      const change = { status, ms: typeof event.ms === 'number' ? event.ms : undefined, exitCode: typeof event.exitCode === 'number' ? event.exitCode : null, signal: typeof event.signal === 'string' ? event.signal : null, stdout: String(event.stdout ?? ''), stderr: String(event.stderr ?? ''), lazy: Number.isFinite(event.lazy?.stdout) ? { stdout: event.lazy.stdout, stderr: Number(event.lazy.stderr) || 0, stdoutLines: Number(event.lazy.stdoutLines) || 0, stderrLines: Number(event.lazy.stderrLines) || 0 } : undefined, needsTerminal: event.needsTerminal === true, ...(typeof event.error === 'string' && { error: event.error }) };
       // An end whose start is gone (cut off the stored tail) still shows what it printed.
       return known ? patch(() => change) : append(view, { kind: 'shell', key: `shell:${id || key}`, id: id || key, command: '', cwd: '', startedAt: Number(event.at) || Date.now(), ...change, fresh });
     }
     case 'sent': { const ids = new Set(Array.isArray(event.ids) ? event.ids : []); return ids.size ? { ...view, items: view.items.map(item => item.kind === 'shell' && ids.has(item.id) ? { ...item, sent: true, fresh: false } : item) } : view; }
+    // What a run printed before this device started watching it (the answer to `chat/shell-watch`), made by the card itself: never stored, never from the server.
+    case 'snapshot': return known ? patch(() => ({ stdout: String(event.stdout ?? ''), stderr: String(event.stderr ?? ''), lastOutputAt: Date.now() })) : view;
     case 'skip': return { ...view, items: view.items.map(item => item.kind === 'shell' && item.id === event.id ? { ...item, skipped: event.on === true } : item) };
     default: return view;
   }
@@ -389,7 +394,7 @@ export function reduce(view: ChatView, event: any): ChatView {
       return { ...view, tasks };
     }
     case 'tool_result': {
-      const value = { content: String(event.content ?? ''), isError: event.isError === true };
+      const value: ToolResultValue = { content: String(event.content ?? ''), isError: event.isError === true, ...(Number.isFinite(event.lazy?.size) && { lazy: { size: event.lazy.size, lines: Number(event.lazy.lines) || 0 } }) };
       if (replayOwned.has(view.results)) { view.results[event.toolUseId] = value; return { ...view }; }
       return { ...view, results: { ...view.results, [event.toolUseId]: value } };
     }
@@ -1057,7 +1062,7 @@ function durableIn(content: string): boolean {
   collectUrls(content, urls);
   return urls.some(url => classifyArtifactUrl(url) === 'durable' || repairDoubledArtifactUrl(url) !== null);
 }
-export function artifactsOf(blocks: Block[], results: Record<string, { content: string; isError: boolean }>): ArtifactRef[] {
+export function artifactsOf(blocks: Block[], results: Record<string, ToolResultValue>): ArtifactRef[] {
   const found = new Map<string, ArtifactRef>();
   for (const block of blocks) {
     if (block.type !== 'tool_use' || !(block.name === 'Artifact' || /^mcp__.+__(batch|create|update|publish)$/.test(block.name))) continue; // read / guide results may quote other links

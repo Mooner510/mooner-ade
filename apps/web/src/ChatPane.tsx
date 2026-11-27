@@ -28,7 +28,7 @@ import { ShellCard } from './ShellCard';
 import { isShellDraft, parseShellInput, shellBang, shownDraft } from './chat-shell';
 import { FileIcon } from './FileIcon';
 import { caretEdges } from './caret-lines';
-import { modeIcons as MODE_ICONS, type BlockedAction, agentsOf, keepAgents, isAgentTool, planSections, type AgentStatus, type SubAgent, autoDenial, chatKey, processGroups, toolRuns, type ProcessGroup, type ToolRun, ro, withSettingChange, pickGreeting, comboOf, showCombo, compact, contextEnds, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, cursorSettingName, effortLabel, effortLevel, effortStyle, efforts, emptyView, enqueueSendNow, fromReplay, cursorModelGroups, displayModel, isChatSlashCommand, isCursorEffort, isCursorMax, isCursorSwitch, lastIndexWhere, maxOffValue, maxOnValue, maxSelected, modelProvider, modelAppearance, modelQuickDefaults, modelQuickRows, modelRows, modelValue, parseChatSlashCommand, permissionLabel, permissionModeColor, reduce, shortModel, dollars, duration, briefDuration,toolLabel, toolSummary, toolInputFields, awaitingTools, webSearchResult, lineChanges, relativePath, mcpTool, artifactsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, type TurnDone, type Tokens, type Approval, type AssistantItem, type Block, type CatalogModel, type ChatState, type ChatView, type Item, type SettingsChange, type Tone, type UsageSnap, planFile, planVerdict, approvalAgents } from './chat-model';
+import { modeIcons as MODE_ICONS, type BlockedAction, agentsOf, keepAgents, isAgentTool, planSections, type AgentStatus, type SubAgent, autoDenial, chatKey, processGroups, toolRuns, type ProcessGroup, type ToolRun, ro, withSettingChange, pickGreeting, comboOf, showCombo, compact, contextEnds, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, cursorSettingName, effortLabel, effortLevel, effortStyle, efforts, emptyView, enqueueSendNow, fromReplay, cursorModelGroups, displayModel, isChatSlashCommand, isCursorEffort, isCursorMax, isCursorSwitch, lastIndexWhere, maxOffValue, maxOnValue, maxSelected, modelProvider, modelAppearance, modelQuickDefaults, modelQuickRows, modelRows, modelValue, parseChatSlashCommand, permissionLabel, permissionModeColor, reduce, shortModel, dollars, duration, briefDuration,toolLabel, toolSummary, toolInputFields, awaitingTools, webSearchResult, lineChanges, relativePath, mcpTool, artifactsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, type TurnDone, type Tokens, type Approval, type AssistantItem, type ToolResultValue, type Block, type CatalogModel, type ChatState, type ChatView, type Item, type SettingsChange, type Tone, type UsageSnap, planFile, planVerdict, approvalAgents } from './chat-model';
 import { dropOptimistic, mergeOptimistic, optimisticKeys, optimisticPatch, optimisticSettled, withOptimistic, type Optimistic } from './chat-optimistic';
 import { copyText, toastAttached } from './toast';
 import { MAX_CHAT_IMAGES, prepareChatImage } from './image-fit';
@@ -40,6 +40,7 @@ import type { QuickItem } from './QuickInput';
 import { busAgentName, parseBusMessages, type BusMessage } from './bus-message';
 import { filePaths } from './upload';
 import { can, isRemote } from './transport';
+import { LazyMore, useLazyOutput, type LazyFetch } from './lazy-output';
 import { pendingAsyncQuestions, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
 
 // What the workspace gives a chat pane. `subscribe` delivers this chat's websocket messages (`chat/event`, `chat/state`) and
@@ -273,18 +274,27 @@ function ToolInput({ input, cwd }: { input: Record<string, unknown>; cwd: string
 // A tool's output: how many lines it has and a copy button next to its label; a long one starts in a 280px box and "전체 보기" grows it
 // (smoothly) to its whole length, "접기" brings it back. Copy takes the full text, even past the 6,000 characters shown.
 // prose: text the model wrote (a web search's notes), shown as Markdown in the normal font instead of monospaced output.
-function ToolResult({ label, text, isError, prose = false }: { label: string; text: string; isError: boolean; prose?: boolean }) {
+function ToolResult({ label, text, isError, prose = false, lines: total, partial = false }: { label: string; text: string; isError: boolean; prose?: boolean; lines?: number; partial?: boolean }) {
   const [full, setFull] = useState(false), [tall, setTall] = useState(false), [pre, capture] = useHeightMorph<HTMLDivElement & HTMLPreElement>();
-  const body = text.replace(/\n+$/, ''), lines = body ? body.split('\n').length : 0;
+  const body = text.replace(/\n+$/, ''), lines = total ?? (body ? body.split('\n').length : 0);
   useLayoutEffect(() => { const el = pre.current; if (el && !full) setTall(el.scrollHeight > el.clientHeight + 2); }, [text, full]);
   const toggle = () => { capture(); setFull(value => !value); };
   return <div className={`chat-tool-result ${isError ? 'error' : ''}`}>
     <div className="chat-tool-result-head"><small>{label}{lines > 1 && `, ${lines.toLocaleString()}줄`}</small>
-      {body && <button type="button" className="chat-tool-copy" aria-label="결과 복사" onClick={() => copyText(body)}><Icon name="copy" size={13} />복사</button>}</div>
+      {body && !partial && <button type="button" className="chat-tool-copy" aria-label="결과 복사" onClick={() => copyText(body)}><Icon name="copy" size={13} />복사</button>}</div>
     {prose ? <div ref={pre} className={`chat-tool-prose${full ? ' full' : ''}`}><Markdown text={clip(body)} /></div>
       : <pre ref={pre} className={full ? 'full' : undefined}>{clip(body) || '(출력 없음)'}</pre>}
-    {(tall || full) && <button type="button" className="chat-command-more" onClick={toggle}>{full ? '접기' : '전체 보기'}</button>}
+    {(tall || full) && !partial && <button type="button" className="chat-command-more" onClick={toggle}>{full ? '접기' : '전체 보기'}</button>}
   </div>;
+}
+// A result the remote page got without its text (the server's lazy-output.js): the card's first step shows the head, "더 보기" the rest.
+function LazyToolResult({ id, lazy }: { id: string; lazy: { size: number; lines: number } }) {
+  const out = useLazyOutput(id, useContext(LocalCardsContext).fetchOutput), text = out.data?.content;
+  if (text === undefined) return <div className="chat-tool-result"><div className="chat-tool-result-head"><small>결과, {lazy.lines.toLocaleString()}줄</small></div>
+    <LazyMore rest={0} state={out.state} onMore={out.more} onRetry={out.retry} /></div>;
+  const rest = (out.data?.contentSize ?? lazy.size) - text.length;
+  return <><ToolResult label="결과" isError={false} text={text} lines={lazy.lines} partial={rest > 0} />
+    <LazyMore rest={rest} state={out.state} onMore={out.more} onRetry={out.retry} /></>;
 }
 // ToolSearch answers "[tool_reference]" once per tool it loaded; say which ones (from the "select:" list) instead.
 const loaded = (block: Extract<Block, { type: 'tool_use' }>, content: string) => {
@@ -311,7 +321,7 @@ function WebResults({ raw }: { raw: string }) {
 }
 // ExitPlanMode once decided: the plan formatted as the review card showed it, where it was saved, and the decision in one line instead of
 // the CLI's "User has approved your plan…" that repeats the whole plan. A revision request shows the user's words.
-function PlanRecord({ input, result }: { input: Record<string, unknown>; result?: { content: string; isError: boolean } }) {
+function PlanRecord({ input, result }: { input: Record<string, unknown>; result?: ToolResultValue }) {
   const path = typeof input.planFilePath === 'string' ? input.planFilePath : '', verdict = result && planVerdict(result.content, result.isError);
   return <>
     <ToolResult label="계획" isError={false} text={String(input.plan)} prose />
@@ -325,7 +335,7 @@ const FILE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 // NotebookEdit's cell: its source as code, headed "code 셀 · 추가" (markdown cells colour as Markdown, code cells as Python).
 const notebookCell = (input: Record<string, unknown>) => typeof input.new_source !== 'string' || input.edit_mode === 'delete' ? null
   : { code: input.new_source, label: `${input.cell_type === 'markdown' ? 'markdown' : 'code'} 셀, ${input.edit_mode === 'insert' ? '추가' : '바꾸기'}`, syntax: input.cell_type === 'markdown' ? 'markdown' : 'python' };
-const ToolCard = memo(function ToolCard({ block, result, settings, running }: { block: Extract<Block, { type: 'tool_use' }>; result?: { content: string; isError: boolean }; settings: Settings; running: boolean }) {
+const ToolCard = memo(function ToolCard({ block, result, settings, running }: { block: Extract<Block, { type: 'tool_use' }>; result?: ToolResultValue; settings: Settings; running: boolean }) {
   const [open, setOpen] = useState(settings.chatToolsOpen), input = block.input ?? {}, cwd = useContext(CwdContext);
   const edit = block.name === 'Edit' ? [{ from: String(input.old_string ?? ''), to: String(input.new_string ?? '') }] : block.name === 'MultiEdit' && Array.isArray(input.edits) ? input.edits.map((item: any) => ({ from: String(item.old_string ?? ''), to: String(item.new_string ?? '') })) : null;
   const write = block.name === 'Write' ? String(input.content ?? '') : null;
@@ -357,6 +367,7 @@ const ToolCard = memo(function ToolCard({ block, result, settings, running }: { 
       : denial && result ? <div className="chat-tool-result blocked"><small>자동 모드가 차단함{denial.reason && `, ${denial.reason}`}</small><p>분류기가 이 작업을 위험하다고 판단해 실행하지 않았습니다. 허용하려면 입력창 위의 승인 카드를 쓰거나 직접 다시 요청하세요.</p><details><summary>원문</summary><pre>{clip(result.content)}</pre></details></div>
       : result && !result.isError && block.name === 'WebSearch' && webSearchResult(result.content) ? <WebResults raw={result.content} />
       : result && !result.isError && loaded(block, result.content) ? <ToolResult label="불러옴" isError={false} text={loaded(block, result.content)!} />
+      : result?.lazy && !result.isError ? <LazyToolResult id={block.id} lazy={result.lazy} />
       : result && !(quietSuccess && !result.isError) && <ToolResult label={result.isError ? block.name === 'AskUserQuestion' ? '건너뜀' : '오류' : block.name === 'AskUserQuestion' ? '답변' : '결과'} isError={result.isError} text={mcpTool(block.name) ? prettyResult(result.content) : result.content} />}
     </div></Collapse>
   </div>;
@@ -394,7 +405,7 @@ const RevealText = memo(function RevealText({ text, live, markdown, smooth, medi
   return streamed ? <LiveMarkdown text={part} live={flowing} media={media} /> : <Markdown text={part} media={media} />;
 });
 
-function BlockView({ block, result, settings, running, plainThinking, enter }: { block: Block; result?: { content: string; isError: boolean }; settings: Settings; running: boolean; plainThinking?: boolean; enter?: boolean }) {
+function BlockView({ block, result, settings, running, plainThinking, enter }: { block: Block; result?: ToolResultValue; settings: Settings; running: boolean; plainThinking?: boolean; enter?: boolean }) {
   const live = Boolean(block.partial);
   if (block.type === 'text' && block.questions?.length) return <details className="chat-thinking"><summary>질문</summary>
     <QuestionList questions={block.questions.map(({ title, options }) => ({ question: title, options: options?.map(label => ({ label })) }))} />
@@ -411,8 +422,8 @@ type AgentsValue = { agents: Map<string, SubAgent>; colors: Map<string, string>;
 // The chat's folder, so tool rows and approvals show paths under it as relative paths.
 const CwdContext = createContext('');
 // What the /usage and /btw cards in the thread need from the pane: where to read the plan limits, how to colour them, and what closing or retrying a question does.
-type LocalCards = { projectId: string; colors: boolean; showSession: boolean; closeBtw(key: string): void; retryBtw(key: string): void; mcpCall(input: Record<string, unknown>): Promise<any>; stopShell(runId: string): void; skipShell(runId: string, on: boolean): void; shellNote: { lastId: string; pending: number } };
-const LocalCardsContext = createContext<LocalCards>({ projectId: '', colors: true, showSession: true, closeBtw() {}, retryBtw() {}, mcpCall: async () => ({}), stopShell() {}, skipShell() {}, shellNote: { lastId: '', pending: 0 } });
+type LocalCards = { projectId: string; colors: boolean; showSession: boolean; closeBtw(key: string): void; retryBtw(key: string): void; mcpCall(input: Record<string, unknown>): Promise<any>; stopShell(runId: string): void; skipShell(runId: string, on: boolean): void; fetchOutput: LazyFetch; watchShell: ((runId: string, on: boolean) => void) | null; shellNote: { lastId: string; pending: number } };
+const LocalCardsContext = createContext<LocalCards>({ projectId: '', colors: true, showSession: true, closeBtw() {}, retryBtw() {}, mcpCall: async () => ({}), stopShell() {}, skipShell() {}, fetchOutput: async () => ({}), watchShell: null, shellNote: { lastId: '', pending: 0 } });
 // Tool calls waiting at an approval prompt (awaitingTools): their rows show "승인 대기", not a spinner.
 const AwaitingContext = createContext<ReadonlySet<string>>(new Set());
 // Tool calls the user refused: shown as "거부됨" (muted), not as a red error; an instruction sent with the refusal (다르게 하기) is shown as such.
@@ -840,8 +851,8 @@ function UsageCardRow({ item, enter }: { item: Extract<Item, { kind: 'usage' }>;
   return <div data-enter={enter}><UsageCard snap={item.snap} projectId={projectId} colors={colors} showSession={showSession} /></div>;
 }
 function ShellCardRow({ item, enter }: { item: Extract<Item, { kind: 'shell' }>; enter?: true }) {
-  const { stopShell, skipShell, shellNote } = useContext(LocalCardsContext);
-  return <ShellCard item={item} enter={enter} onStop={stopShell} onSkip={skipShell} note={item.id === shellNote.lastId ? { pending: shellNote.pending } : undefined} />;
+  const { stopShell, skipShell, watchShell, fetchOutput, shellNote } = useContext(LocalCardsContext);
+  return <ShellCard item={item} enter={enter} onStop={stopShell} onSkip={skipShell} onWatch={watchShell} onFetch={fetchOutput} note={item.id === shellNote.lastId ? { pending: shellNote.pending } : undefined} />;
 }
 function BtwCardRow({ item, enter }: { item: Extract<Item, { kind: 'btw' }>; enter?: true }) {
   const { closeBtw, retryBtw } = useContext(LocalCardsContext);
@@ -1645,7 +1656,14 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const btwApi = useRef({ closeBtw, retryBtw }); btwApi.current = { closeBtw, retryBtw };
   // The "will be sent with your next message" note is drawn once, under the newest `!` card (several waiting cards share it), not under every card.
   const shellNote = useMemo(() => { const shells = view.items.filter((item): item is Extract<Item, { kind: 'shell' }> => item.kind === 'shell'); return { lastId: shells[shells.length - 1]?.id ?? '', pending: shells.filter(item => !item.sent && !item.skipped && item.status !== 'running' && item.status !== 'error').length }; }, [view.items]);
-  const localCards = useMemo<LocalCards>(() => ({ projectId: ctx.projectId, colors: ctx.settings.usageColors, showSession: ctx.settings.claudeSession, closeBtw: key => btwApi.current.closeBtw(key), retryBtw: key => btwApi.current.retryBtw(key), shellNote, mcpCall: input => ctxRef.current.call('chat/mcp', { id, ...input }), stopShell: runId => { void ctxRef.current.call('chat/shell-stop', { id, runId }).catch(() => {}); }, skipShell: (runId, on) => { void ctxRef.current.call('chat/shell-skip', { id, runId, on }).catch(() => {}); } }), [ctx.projectId, ctx.settings.usageColors, ctx.settings.claudeSession, shellNote]);
+  // A phone sees a running `!` command's output only while its card is open: the answer is what it printed so far, the rest comes as events. Stable, so a card's effect runs once per open.
+  const applyRef = useRef(apply); applyRef.current = apply;
+  const watchShell = useMemo(() => can('chat/shell-watch') ? (runId: string, on: boolean) => {
+    void ctxRef.current.call('chat/shell-watch', { id, runId, on }).then(value => { if (on) applyRef.current(view => reduce(view, { kind: 'shell', phase: 'snapshot', id: runId, stdout: value?.stdout, stderr: value?.stderr })); }).catch(() => {});
+  } : null, [id]);
+  const localCards = useMemo<LocalCards>(() => ({ projectId: ctx.projectId, colors: ctx.settings.usageColors, showSession: ctx.settings.claudeSession, closeBtw: key => btwApi.current.closeBtw(key), retryBtw: key => btwApi.current.retryBtw(key), shellNote, mcpCall: input => ctxRef.current.call('chat/mcp', { id, ...input }), stopShell: runId => { void ctxRef.current.call('chat/shell-stop', { id, runId }).catch(() => {}); }, skipShell: (runId, on) => { void ctxRef.current.call('chat/shell-skip', { id, runId, on }).catch(() => {}); },
+    fetchOutput: (ref, limit) => ctxRef.current.call('chat/tool-output', { id, ref, ...(limit !== undefined && { limit }) }),
+    watchShell }), [ctx.projectId, ctx.settings.usageColors, ctx.settings.claudeSession, shellNote, watchShell]);
   // The model, Effort and mode pickers (menus, models window, shortcuts) and the /model, /effort, /permissions commands all end here, so each leaves the same 변경 line in the chat.
   async function chooseModel(value: string) {
     if (await setChat({ id, model: value }) === false) return false;

@@ -514,7 +514,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // `!command` (chat-shell.js): the user's own shell commands. Each run is a `shell` start event, live `output` ticks (not stored) and an `end` event that holds the
   // whole output. Finished runs ride along with the user's next message (`sent`), so the agent knows what the user ran.
   let shuttingDown = false;
-  const shellRuns = new Map(); // run id -> { abort(), done }
+  const shellRuns = new Map(); // run id -> { abort(), done, sofar }
+  const SHELL_SOFAR = 256 * 1024;
   let shellTaken = 0; // how many runs the last takeShellContext put ahead of a message; the message's own event says so ("콘솔 N건 포함")
   const takeShellContext = text => {
     shellTaken = 0;
@@ -540,7 +541,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     emit({ kind: 'shell', phase: 'start', id: runId, command: text, cwd: where, shell: picked.label ?? picked.id });
     // Live output goes out in batches (a chatty command would otherwise send an event per chunk).
     let batch = { stdout: '', stderr: '' }, flushTimer = null;
-    const flush = () => { clearTimeout(flushTimer); flushTimer = null; for (const stream of ['stdout', 'stderr']) if (batch[stream]) { emit({ kind: 'shell', phase: 'output', id: runId, stream, text: batch[stream] }, { store: false }); batch[stream] = ''; } };
+    const sofar = { stdout: '', stderr: '' }; // everything sent so far (its tail), for a device that starts watching this run
+    const flush = () => { clearTimeout(flushTimer); flushTimer = null; for (const stream of ['stdout', 'stderr']) if (batch[stream]) { emit({ kind: 'shell', phase: 'output', id: runId, stream, text: batch[stream] }, { store: false }); sofar[stream] = (sofar[stream] + batch[stream]).slice(-SHELL_SOFAR); batch[stream] = ''; } };
     const done = runShell({ command: text, cwd: where, env: launchEnv, shell: picked, timeoutMs, signal: controller.signal,
       onOutput: (stream, chunk) => { batch[stream] += chunk; flushTimer ??= setTimeout(flush, 80); } })
       .then(result => {
@@ -550,7 +552,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
           ...(result.error && { error: result.error }), ...(wantsTerminal(result.stdout, result.stderr) && { needsTerminal: true }) });
         return result;
       }).finally(() => { shellRuns.delete(runId); });
-    shellRuns.set(runId, { abort: () => controller.abort(), done });
+    shellRuns.set(runId, { abort: () => controller.abort(), done, sofar });
     return { id: runId, done };
   }
   // The server is going away (or the chat is closing): running commands end, and the card says so instead of spinning forever.
@@ -1544,6 +1546,17 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     shell(command, options) { return startShell(command, options); },
     // Toggles whether one finished `!` run waits to ride along with the next message (on = left out); it can be turned back any time before that message.
     skipShell(runId, on) { const id = String(runId ?? ''); if (!pendingShellRuns(retainedEvents()).some(run => run.id === id) && on) return false; emit({ kind: 'shell', phase: 'skip', id, on: on === true }); return true; },
+    // The whole text of one tool result or `!` run (a remote device gets these left out of the events, lazy-output.js); null when it is not kept.
+    output(ref) {
+      for (let at = events.length - 1; at >= 0; at--) {
+        const event = events[at];
+        if (event.kind === 'tool_result' && event.toolUseId === ref && typeof event.content === 'string') return { content: event.content };
+        if (event.kind === 'shell' && event.phase === 'end' && event.id === ref) return { stdout: String(event.stdout ?? ''), stderr: String(event.stderr ?? '') };
+      }
+      return null;
+    },
+    // What a `!` run has printed so far, or null once it ended.
+    shellSoFar(runId) { const run = shellRuns.get(String(runId ?? '')); return run ? { stdout: run.sofar.stdout, stderr: run.sofar.stderr } : null; },
     stopShell(runId) { const run = shellRuns.get(String(runId ?? '')); run?.abort(); return run !== undefined; },
     cancelBtw(btwId) { const run = btwRuns.get(String(btwId ?? '')); run?.abort(); return run !== undefined; },
     // Where this conversation's transcript lives, for the statistics view.

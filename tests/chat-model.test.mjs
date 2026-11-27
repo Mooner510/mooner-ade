@@ -954,3 +954,19 @@ test('fromReplay fills results in place but ends with the same view as reducing 
   const next = reduce(fast, { seq: 501, kind: 'tool_result', toolUseId: 'tl', content: 'x' });
   assert.notEqual(next.results, fast.results); assert.equal(fast.results.tl, undefined);
 });
+
+test('a lazy tool result keeps its sizes, and a lazy `!` run is filled in by a watching card', () => {
+  let view = reduce(emptyView(), { kind: 'tool_result', seq: 1, toolUseId: 't1', isError: false, content: '', lazy: { size: 5000, lines: 40 } });
+  assert.deepEqual(view.results.t1, { content: '', isError: false, lazy: { size: 5000, lines: 40 } });
+  view = reduce(view, { kind: 'tool_result', seq: 2, toolUseId: 't2', isError: false, content: 'short' });
+  assert.equal(view.results.t2.lazy, undefined);
+
+  view = reduce(view, { kind: 'shell', seq: 3, phase: 'start', id: 'r1', command: 'build', cwd: '/p' });
+  view = reduce(view, { kind: 'shell', phase: 'snapshot', id: 'r1', stdout: 'so far\n', stderr: '' });
+  assert.equal(view.items.find(item => item.kind === 'shell').stdout, 'so far\n');
+  view = reduce(view, { kind: 'shell', phase: 'output', id: 'r1', stream: 'stdout', text: 'more\n' });
+  view = reduce(view, { kind: 'shell', seq: 4, phase: 'end', id: 'r1', status: 'done', exitCode: 0, stdout: '', stderr: '', lazy: { stdout: 9000, stderr: 0, stdoutLines: 300, stderrLines: 0 } });
+  const run = view.items.find(item => item.kind === 'shell');
+  assert.deepEqual(run.lazy, { stdout: 9000, stderr: 0, stdoutLines: 300, stderrLines: 0 });
+  assert.equal(reduce(view, { kind: 'shell', phase: 'snapshot', id: 'unknown', stdout: 'x' }), view, 'a snapshot of an unknown run changes nothing');
+});
