@@ -970,3 +970,19 @@ test('a lazy tool result keeps its sizes, and a lazy `!` run is filled in by a w
   assert.deepEqual(run.lazy, { stdout: 9000, stderr: 0, stdoutLines: 300, stderrLines: 0 });
   assert.equal(reduce(view, { kind: 'shell', phase: 'snapshot', id: 'unknown', stdout: 'x' }), view, 'a snapshot of an unknown run changes nothing');
 });
+
+test('fromReplay: filling items in place gives the same view as reducing event by event', async () => {
+  const { fromReplay, reduce, emptyView } = await import('../apps/web/src/chat-model.ts');
+  const events = [];
+  for (let n = 0; n < 2100; n++) {
+    events.push({ seq: events.length + 1, kind: 'user', text: `q${n}`, images: 0 });
+    events.push({ seq: events.length + 1, kind: 'message', role: 'assistant', id: `a${n}`, uuid: `u${n}`, blocks: [{ type: 'text', text: `answer ${n}` }] });
+  }
+  let step = emptyView();
+  for (const event of events) step = reduce(step, event);
+  const replayed = fromReplay({ events, seq: events.length });
+  assert.equal(replayed.items.length, step.items.length);
+  assert.deepEqual(replayed.items, step.items);
+  assert.equal(replayed.items.length, 2000);
+  assert.notEqual(replayed.items, fromReplay({ events, seq: events.length }).items);
+});
