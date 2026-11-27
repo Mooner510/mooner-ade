@@ -32,11 +32,50 @@ export type Step = { id: string; title: string; body: string[]; tasks: Task[]; t
 
 const c = { dim: '\x1b[2m', bold: '\x1b[1m', red: '\x1b[31m', green: '\x1b[32m', cyan: '\x1b[36m', orange: '\x1b[38;5;173m', yellow: '\x1b[33m', off: '\x1b[0m' };
 export const shellPrompt = `${c.cyan}~/my-app${c.off} ${c.green}$${c.off} `;
-export const agentPrompt = (agent: Agent) => `${agent === 'claude' ? c.orange : c.cyan}>${c.off} `;
-const banner: Record<Agent, string[]> = {
-  claude: [`${c.orange}✻${c.off} ${c.bold}Claude Code${c.off} ${c.dim},  ~/my-app${c.off}`, `${c.dim}  무엇을 도와드릴까요? 요청을 입력하고 Enter를 누르세요.${c.off}`, ''],
-  codex: [`${c.cyan}>_${c.off} ${c.bold}Codex${c.off} ${c.dim},  ~/my-app${c.off}`, `${c.dim}  요청을 입력하세요.${c.off}`, ''],
-  cursor: [`${c.bold}⬡ Cursor CLI${c.off} ${c.dim},  ~/my-app${c.off}`, `${c.dim}  요청을 입력하세요.${c.off}`, '']
+// The terminal expands these markers to its own width (Tutorial.tsx TourTerminal): Claude Code's rules around its input box and the dashed lines of
+// its permission dialog, Cursor's coloured composer panel (BG is that colour, chosen by the terminal's theme), and a right-aligned part of a row.
+export const RULE = '\0rule', DASH = '\0dash', PANEL = '\0panel', BG = '\0bg', RIGHT = '\0>';
+// The live area under the transcript, redrawn in place: `pre` rows above the cursor's prompt row, `post` rows below it. `fill` paints the prompt row
+// with BG, `edge` is [text, width] right-aligned on it, `placeholder` shows (dim) while nothing is typed.
+export type Dock = { pre: string[]; prompt: string; post: string[]; fill?: boolean; edge?: [string, number]; placeholder?: string };
+// Each CLI's own look, copied from the real ones: its start screen, how a request and a reply read, the busy lines, the input and the permission question.
+// Claude Code (v2), Codex (openai/codex tui snapshots) and Cursor Agent (v2026 captures) were checked against their real output.
+type Look = { banner: string[]; say(text: string): string[]; reply(text: string): string; busy: string[]; top: string[]; prompt: string; fill?: boolean; edge?: [string, number];
+  placeholder?: string; foot: string[]; ask: string[]; choice: string; choices: string[]; edited: string[] };
+const diff = ['1 -const port = 3000;', '1 +const port = Number(process.env.PORT ?? 3000);'].map((line, index) => `${c.dim}${line.slice(0, 1)}${c.off} ${index ? c.green : c.red}${line.slice(2)}${c.off}`);
+const looks: Record<Agent, Look> = {
+  // Claude Code: logo, a spinner above the input between two rules, a dashed-line dialog.
+  claude: { banner: [` ${c.orange}▐▛███▜▌${c.off}   ${c.bold}Claude Code${c.off}`, `${c.orange}▝▜█████▛▘${c.off}  ${c.dim}Opus 5.5${c.off}`, `  ${c.orange}▘▘ ▝▝${c.off}    ${c.dim}~/my-app${c.off}`, ''],
+    say: text => [`> ${text}`, ''], reply: text => `⏺ ${text}`, busy: [`${c.orange}✻ Pondering…${c.off} ${c.dim}(esc to interrupt)${c.off}`, ''], top: [RULE], prompt: '> ', foot: [RULE, `${c.dim}  ? for shortcuts${c.off}`],
+    ask: [DASH, ` ${c.bold}Edit file${c.off}`, ` ${c.dim}src/server.ts${c.off}`, DASH, ...diff.map(line => ` ${line}`), DASH, ` Do you want to make this edit to ${c.bold}server.ts${c.off}?`],
+    choice: ` ${c.orange}❯${c.off} 1. Yes`, choices: [`   2. Yes, allow all edits during this session ${c.dim}(shift+tab)${c.off}`, `   3. No, and tell Claude what to do differently ${c.dim}(esc)${c.off}`],
+    edited: [`${c.green}⏺${c.off} Update(src/server.ts)`, `  ⎿  Updated src/server.ts with ${c.bold}1 addition${c.off} and ${c.bold}1 removal${c.off}`, ''] },
+  // Codex: no box any more, `>_ OpenAI Codex` and the folder, the command list, `›` for the input, `•` for replies, a numbered approval list.
+  codex: { banner: ['', `  ${c.cyan}>_${c.off} ${c.bold}OpenAI Codex${c.off}`, `     ${c.dim}~/my-app${c.off}`, '', `${c.dim}  To get started, describe a task or try one of these commands:${c.off}`, '',
+      ...[['/init', 'create an AGENTS.md file with instructions for Codex'], ['/status', 'show current session configuration'], ['/permissions', 'choose what Codex is allowed to do'], ['/model', 'choose what model and reasoning effort to use'], ['/review', 'review any changes and find issues']]
+        .map(([command, text]) => `  ${command}${c.dim} - ${text}${c.off}`), ''],
+    say: text => [`${c.bold}›${c.off} ${text}`, ''], reply: text => `${c.dim}•${c.off} ${text}`, busy: [`${c.dim}•${c.off} Working ${c.dim}(0s • esc to interrupt)${c.off}`, ''], top: [], prompt: `${c.bold}›${c.off} `, placeholder: 'Ask Codex to do anything',
+    foot: ['', `${c.dim}  ? for shortcuts${RIGHT}100% context left${c.off}`],
+    ask: [`${c.bold}•${c.off} Proposed Change src/server.ts ${c.green}(+1${c.off} ${c.red}-1)${c.off}`, ...diff.map(line => `    ${line}`), '', `  ${c.bold}Would you like to make the following edits?${c.off}`, '', `  ${c.dim}Destination:${c.off} ~/my-app/src/server.ts`, ''],
+    choice: `${c.cyan}› 1. Yes, proceed ${c.dim}(y)${c.off}`, choices: [`  2. Yes, and don't ask again for these files ${c.dim}(a)${c.off}`, `  3. No, and tell Codex what to do differently ${c.dim}(esc)${c.off}`, '', `${c.dim}  Press enter to confirm or esc to cancel${c.off}`],
+    edited: [`${c.dim}•${c.off} Edited src/server.ts ${c.green}(+1${c.off} ${c.red}-1)${c.off}`, ...diff.map(line => `    ${line}`), ''] },
+  // Cursor Agent: borderless. A coloured panel (BG) is both the input (`→` and a placeholder) and the echo of a sent request; the busy lines, the model and mode, then folder and branch.
+  cursor: { banner: ['', `  ${c.bold}Cursor Agent${c.off}`, `  ${c.dim}Hit shift+tab to enable Plan Mode for large or complex changes.${c.off}`, '', ''],
+    say: text => ['', PANEL, ` ${BG} ${text}\x1b[K${c.off}`, PANEL, ''], reply: text => `  ${text}`, busy: [`  ⠠⠛ Composing  ${c.dim}23 tokens${c.off}`, `    ${c.dim}Tip: Use /auto-run to skip all approvals.${c.off}`, ''], top: [PANEL],
+    prompt: ` ${BG} ${c.dim}→ \x1b[22m`, fill: true, edge: [`${c.dim}ctrl+c to stop\x1b[22m`, 14], placeholder: 'Plan, search, build anything',
+    foot: [PANEL, '', `  ${c.dim}Composer 2.5 Fast${RIGHT}${c.off}\x1b[35mAsk Every Time${c.off}`, `  ${c.dim}~/my-app · main${c.off}`],
+    ask: ['', `  ${c.bold}Edited${c.off} src/server.ts ${c.green}+1${c.off} ${c.red}-1${c.off}`, ...diff.map(line => `    ${line}`), '', '  $ npm test', '', `  ${c.dim}Not in allowlist: npm test${c.off}`, '  Run this command?'],
+    choice: `  ${c.bold}→${c.off} Run (once) ${c.dim}(y)${c.off}`, choices: [`    Add Shell(npm) to allowlist? ${c.dim}(tab)${c.off}`, `    Run Everything ${c.dim}(shift+tab)${c.off}`, `    Skip ${c.dim}(esc or n)${c.off}`],
+    edited: ['', `  $ npm test ${c.dim}2s${c.off}`, ''] }
+};
+const banner = Object.fromEntries(Object.entries(looks).map(([agent, look]) => [agent, look.banner])) as Record<Agent, string[]>;
+export const agentDock = (tour: Tour, leaf: string): Dock => {
+  const agent = tour.agents[leaf]; if (!agent) return { pre: [], prompt: shellPrompt, post: [] };
+  const look = looks[agent], state = tour.claude?.leaf === leaf ? tour.claude.state : 'idle';
+  if (state === 'asking') return { pre: [], prompt: look.choice, post: look.choices };
+  // Cursor's placeholder changes once a request was sent: the banner is all there was before it.
+  const placeholder = agent === 'cursor' && (tour.lines[leaf]?.length ?? 0) > look.banner.length ? 'Add a follow-up' : look.placeholder;
+  return { pre: [...(state === 'working' ? look.busy : []), ...look.top], prompt: look.prompt, post: look.foot, fill: look.fill, placeholder, edge: state === 'working' ? look.edge : undefined };
 };
 export const agentLabels: Record<Agent, string> = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor CLI' };
 // Only what the tutorial itself created may be closed; the starting tabs and the Claude terminal are needed by later steps.
@@ -214,27 +253,27 @@ export function reduce(tour: Tour, action: Action, now = 0): Tour {
         return { ...tour, lines: say(`${shellPrompt}${action.text}`, ...(text ? [`${c.dim}(둘러보기에서는 명령이 실행되지 않아요)${c.off}`] : [])) };
       }
       const claude = tour.claude;
-      if (!claude || claude.leaf !== action.leaf) return { ...tour, lines: say(`${agentPrompt(agent)}${text}`, `${c.dim}  (둘러보기 화면이에요)${c.off}`) };
+      if (!claude || claude.leaf !== action.leaf) return { ...tour, lines: say(...looks[agent].say(text), `${c.dim}  (둘러보기 화면이에요)${c.off}`) };
       if (claude.state === 'asking') {
-        return earn({ ...tour, changes: 1, claude: { ...claude, state: 'done' }, lines: say(`${c.orange}❯${c.off} 1. 예`, `${c.orange}⏺${c.off} Update(${c.bold}src/server.ts${c.off})`, `  ⎿  ${c.green}+1${c.off} ${c.yellow}−1${c.off}`, `${c.orange}⏺${c.off} 포트를 환경 변수에서 읽도록 바꿨습니다.`, '') }, 'answer');
+        return earn({ ...tour, changes: 1, claude: { ...claude, state: 'done' }, lines: say(...looks[agent].edited, looks[agent].reply('포트를 환경 변수에서 읽도록 바꿨습니다.'), '') }, 'answer');
       }
       if (claude.state === 'working') return reduce(tour, { type: 'queue', text }, now);
       const request = text || sampleRequest;
-      return earn({ ...tour, claude: { ...claude, state: 'working', at: now }, lines: say(`${agentPrompt(agent)}${request}`, `${c.orange}✻${c.off} 작업 중… ${c.dim}(esc 로 중단)${c.off}`) }, 'ask');
+      return earn({ ...tour, claude: { ...claude, state: 'working', at: now }, lines: say(...looks[agent].say(request)) }, 'ask');
     }
     case 'queue': return tour.claude?.state === 'working' ? earn({ ...tour, claude: { ...tour.claude, queue: [...tour.claude.queue, action.text.trim() || sampleFollowUp] } }, 'queue') : tour;
     case 'unqueue': return tour.claude ? { ...tour, claude: { ...tour.claude, queue: tour.claude.queue.filter((_, index) => index !== action.index) } } : tour;
     case 'workDone': {
       const claude = tour.claude; if (claude?.state !== 'working') return tour;
-      const lines = [...tour.lines[claude.leaf], `${c.orange}⏺${c.off} 요청을 처리했습니다.`, ''];
-      if (claude.queue.length) return { ...tour, claude: { ...claude, queue: claude.queue.slice(1), at: now }, lines: { ...tour.lines, [claude.leaf]: [...lines, `${agentPrompt(tour.agents[claude.leaf] ?? 'claude')}${claude.queue[0]}  ${c.dim}(Follow-up 자동 전송)${c.off}`, `${c.orange}✻${c.off} 작업 중…`] } };
+      const lines = [...tour.lines[claude.leaf], looks[tour.agents[claude.leaf] ?? 'claude'].reply('요청을 처리했습니다.'), ''];
+      if (claude.queue.length) return { ...tour, claude: { ...claude, queue: claude.queue.slice(1), at: now }, lines: { ...tour.lines, [claude.leaf]: [...lines, ...looks[tour.agents[claude.leaf] ?? 'claude'].say(claude.queue[0])] } };
       const watching = activeTab(tour).id === claudeTab(tour)?.id;
       return { ...tour, claude: { ...claude, state: watching ? 'idle' : 'done', at: now }, lines: { ...tour.lines, [claude.leaf]: lines } };
     }
     case 'ask': {
       // Only while the user looks elsewhere: the point is to find the ⚠ in the sidebar.
       const claude = tour.claude; if (!claude || claude.asked || claude.state === 'working' || activeTab(tour).id === claudeTab(tour)?.id) return tour;
-      return { ...tour, claude: { ...claude, state: 'asking', asked: true }, lines: { ...tour.lines, [claude.leaf]: [...tour.lines[claude.leaf], `${c.orange}⏺${c.off} src/server.ts 를 수정하려고 합니다.`, `  ${c.red}- const port = 3000;${c.off}`, `  ${c.green}+ const port = Number(process.env.PORT ?? 3000);${c.off}`, `${c.bold}  이 파일을 수정할까요?${c.off}`, `  ${c.orange}❯${c.off} 1. 예   2. 아니요`, ''] } };
+      return { ...tour, claude: { ...claude, state: 'asking', asked: true }, lines: { ...tour.lines, [claude.leaf]: [...tour.lines[claude.leaf], ...looks[tour.agents[claude.leaf] ?? 'claude'].ask] } };
     }
     case 'diff': return earn(earn({ ...tour, diff: !tour.diff }, 'diffOpen', !tour.diff), 'diffClose', tour.diff);
     case 'palette': return earn({ ...tour, palette: action.open }, 'palette', action.open);

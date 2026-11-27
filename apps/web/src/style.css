@@ -1477,7 +1477,8 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
   100% { translate: var(--to-x) var(--to-y); opacity: 0; } }
 @keyframes pointer-click { 0%, 52% { opacity: 0; scale: .3; } 56% { opacity: .9; scale: .4; } 85%, 100% { opacity: 0; scale: 1.5; } }
 /* The Chat showcase's pointer: moved by chat-demo.ts (--x/--y), the copies arrive a beat later as its trail; `press` plays one click. */
-.demo-cursor { position: fixed; z-index: 59; left: 0; top: 0; pointer-events: none; }
+/* In body, above the menus portaled there (z 1000): inside .tour (z 30) the pointer would slip under the 허용 caret's menu. */
+.demo-cursor { position: fixed; z-index: 1001; left: 0; top: 0; pointer-events: none; }
 .demo-cursor > * { position: absolute; left: 0; top: 0; translate: var(--x, 60vw) var(--y, 70vh); transition: translate .62s var(--ease-out); }
 .demo-cursor svg { margin: -2px 0 0 -4px; width: 22px; height: 22px; filter: drop-shadow(0 2px 3px #0007); }
 .demo-cursor .trail { opacity: .3; transition-duration: .74s; } .demo-cursor .trail.far { opacity: .13; transition-duration: .86s; }

@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
@@ -23,7 +24,7 @@ import { AppVersion, type Ask } from './views';
 import { matches, showKeys as showDefaultKeys } from './Workspace';
 import { appKey, appKeyDefs, appKeyInTerminal, showAppKey } from './shortcuts';
 import { cardTopLimit, windowBarHeight } from './window-chrome';
-import { activeTab, agentPrompt, closable, initialTour, project, reduce, shellPrompt, stepDone, steps, type Action, type Agent, type Tour, type TourProject, type TourTab } from './onboarding-steps';
+import { activeTab, agentDock, closable, BG, DASH, PANEL, RIGHT, RULE, initialTour, project, reduce, shellPrompt, stepDone, steps, type Action, type Agent, type Dock, type Tour, type TourProject, type TourTab } from './onboarding-steps';
 
 // First-run tutorial: a full-screen practice copy of the app, drawn with the app's own markup and styles (sidebar, tab bar, panes,
 // status bar) and the real launchers, chat pane, command palette, Git graph drawer, settings window and xterm. A coach card points at what to do next.
@@ -90,34 +91,55 @@ function dropMode(event: DragEvent<Element>, sourceId: string, targetId: string)
 }
 
 // A real xterm with a tiny local line editor: typed text is echoed, Enter/Tab hand the line to the tutorial, output arrives as `lines`.
-function TourTerminal({ lines, prompt, settings, focused, focusKey, onSubmit, onTab }: { lines: string[]; prompt: string; settings: Settings; focused: boolean; focusKey: number; onSubmit(text: string): void; onTab(text: string): boolean }) {
+function TourTerminal({ lines, dock, settings, focused, focusKey, onSubmit, onTab }: { lines: string[]; dock: Dock; settings: Settings; focused: boolean; focusKey: number; onSubmit(text: string): void; onTab(text: string): boolean }) {
   const host = useRef<HTMLDivElement>(null), term = useRef<Terminal | null>(null);
-  const state = useRef({ typed: '', written: lines.length, prompt, lines });
+  const state = useRef({ typed: '', written: lines.length, dock, lines, cols: 0 }), draw = useRef({ repaint() {}, update(_fresh: string[], _old: Dock) {} });
   const calls = useRef({ onSubmit, onTab }); calls.current = { onSubmit, onTab };
   const focusedRef = useRef(focused); focusedRef.current = focused;
   useEffect(() => {
     const terminal = new Terminal({ ...xtermOptions(settings), allowProposedApi: true, theme: terminalTheme(host.current!) }), fit = new FitAddon(), s = state.current;
-    const redraw = () => terminal.write(`\r\x1b[2K${s.prompt}${s.typed}`);
+    // Markers become full-width rows (see the markers in onboarding-steps.ts); BG is a dark or a light grey by the terminal's own background.
+    const vis = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, '').length;
+    const bg = () => { const hex = String(terminal.options.theme?.background ?? '#000').replace('#', ''), light = hex.length >= 6 && parseInt(hex.slice(0, 2), 16) * .3 + parseInt(hex.slice(2, 4), 16) * .6 + parseInt(hex.slice(4, 6), 16) * .1 > 140; return light ? '\x1b[48;5;254m' : '\x1b[48;5;233m'; };
+    const row = (text: string) => { const line = (fill: string) => `\x1b[2m${fill.repeat(terminal.cols)}\x1b[0m`;
+      if (text === RULE) return line('─'); if (text === DASH) return line('╌'); if (text === PANEL) return ` ${bg()}\x1b[K\x1b[0m`;
+      const [left, right] = text.replaceAll(BG, bg()).split(RIGHT);
+      return right === undefined || vis(left) + vis(right) + 4 > terminal.cols ? left : `${left}\x1b[${terminal.cols - vis(right) - 1}G${right}`; };
+    // The prompt row: filled with BG, then `edge` right-aligned, then the cursor returns to the start of the row for the prompt and what was typed.
+    const promptRow = () => { const { prompt, fill, edge, placeholder } = s.dock;
+      return `\r\x1b[0m\x1b[2K${fill ? ` ${bg()}\x1b[K` : ''}${edge ? `\x1b[${terminal.cols - edge[1] - 1}G${edge[0]}` : ''}\r${prompt.replaceAll(BG, bg())}${s.typed}${!s.typed && placeholder ? `\x1b[2m${placeholder}\x1b[22m\x1b[${placeholder.length}D` : ''}`; };
+    const drawDock = () => { const { pre, post } = s.dock;
+      terminal.write(`${pre.map(row).map(text => `${text}\r\n`).join('')}${post.length ? post.map(row).map(text => `\r\n${text}`).join('') + `\x1b[${post.length}A` : ''}${promptRow()}`); };
+    const eraseDock = (old: Dock) => terminal.write(`\x1b[0m\r${old.pre.length ? `\x1b[${old.pre.length}A` : ''}\x1b[J`);
+    const paint = (fresh: string[]) => { terminal.write(fresh.length ? fresh.map(row).join('\r\n') + '\r\n' : ''); drawDock(); };
+    const redraw = () => terminal.write(promptRow());
     terminal.loadAddon(fit); term.current = terminal;
     terminal.loadAddon(new Unicode11Addon()); terminal.unicode.activeVersion = '11'; // Hangul widths, as in the app's terminals
-    terminal.write((s.lines.length ? s.lines.join('\r\n') + '\r\n' : '') + s.prompt);
+    draw.current = { repaint: () => { terminal.reset(); paint(s.lines); }, update: (fresh, old) => { eraseDock(old); paint(fresh); } };
     terminal.onData(data => {
       if (data === '\r') { const text = s.typed; s.typed = ''; redraw(); calls.current.onSubmit(text); }
       else if (data === '\t') { if (calls.current.onTab(s.typed)) { s.typed = ''; redraw(); } }
       else if (data === '\x7f' || data === '\b') { s.typed = Array.from(s.typed).slice(0, -1).join(''); redraw(); }
       else if (data === '\x03') { s.typed = ''; terminal.write('^C\r\n'); redraw(); }
-      else if (!data.startsWith('\x1b')) { const text = data.replace(/[\x00-\x1f\x7f]/g, ''); if (text) { s.typed += text; terminal.write(text); } }
+      else if (!data.startsWith('\x1b')) { const text = data.replace(/[\x00-\x1f\x7f]/g, ''); if (text) { const first = !s.typed; s.typed += text; if (first && s.dock.placeholder) redraw(); else terminal.write(text); } }
     });
     // Opened only once visible: xterm measures its cells on open, and a terminal opened in a hidden tab would stay blank.
-    const observer = new ResizeObserver(() => { if (!host.current?.clientWidth) return; if (!terminal.element) { terminal.open(host.current); if (focusedRef.current) terminal.focus(); } fit.fit(); });
+    // The rules are as wide as the pane was when drawn, so a changed width repaints everything (splits and zoom resize the pane).
+    const observer = new ResizeObserver(() => {
+      if (!host.current?.clientWidth) return;
+      if (!terminal.element) { terminal.open(host.current); if (focusedRef.current) terminal.focus(); }
+      fit.fit();
+      if (s.cols !== terminal.cols) { const first = !s.cols; s.cols = terminal.cols; if (first) paint(s.lines); else draw.current.repaint(); }
+    });
     observer.observe(host.current!);
     return () => { observer.disconnect(); terminal.dispose(); term.current = null; };
   }, []);
+  // Lines are only ever appended; a changed dock (spinner, question) is redrawn together with them.
   useEffect(() => {
-    const s = state.current, fresh = lines.slice(s.written); s.lines = lines; s.written = lines.length;
-    if (fresh.length) term.current?.write(`\r\x1b[2K${fresh.join('\r\n')}\r\n${s.prompt}${s.typed}`);
-  }, [lines]);
-  useEffect(() => { const s = state.current; if (s.prompt !== prompt) { s.prompt = prompt; term.current?.write(`\r\x1b[2K${prompt}${s.typed}`); } }, [prompt]);
+    const s = state.current, fresh = lines.slice(s.written), old = s.dock, changed = JSON.stringify(old) !== JSON.stringify(dock);
+    s.lines = lines; s.written = lines.length; s.dock = dock;
+    if (s.cols && (fresh.length || changed)) draw.current.update(fresh, old); // erase by the dock that is on screen, not the new one
+  }, [lines, dock]);
   // Next frame: the shell switches `data-theme` after child effects run.
   useEffect(() => {
     const frame = requestAnimationFrame(() => { const terminal = term.current; if (!terminal || !host.current) return; terminal.options.theme = terminalTheme(host.current); Object.assign(terminal.options, xtermOptions(settings)); });
@@ -127,7 +149,7 @@ function TourTerminal({ lines, prompt, settings, focused, focusKey, onSubmit, on
   return <div ref={host} className="xterm-host" />;
 }
 
-type Ctx = { tour: Tour; settings: Settings; focusKey: number; dispatch(action: Action): void; note(text: string): void; submit(leaf: string, text: string): void; tab(leaf: string, text: string): boolean; prompt(leaf: string): string;
+type Ctx = { tour: Tour; settings: Settings; focusKey: number; dispatch(action: Action): void; note(text: string): void; submit(leaf: string, text: string): void; tab(leaf: string, text: string): boolean; dock(leaf: string): Dock;
   mode: AgentMode; setMode(mode: AgentMode): void; chat: ChatCtx; visible(leaf: string): boolean };
 const refuse = ' 둘러보기에 필요해서 지금은 닫을 수 없어요.';
 function TourPane({ leaf, ctx }: { leaf: Leaf; ctx: Ctx }) {
@@ -152,7 +174,7 @@ function TourPane({ leaf, ctx }: { leaf: Leaf; ctx: Ctx }) {
         <SplitButton keys={{ row: showAppKey(settings.appKeys, 'splitRight'), column: showAppKey(settings.appKeys, 'splitDown') }} onSplit={dir => dispatch({ type: 'split', dir })} />
         <IconButton icon={zoomed ? 'minimize' : 'maximize'} tip="header" label={zoomed ? '원래 크기로' : '최대화'} keys={showAppKey(settings.appKeys, 'zoom')} onClick={() => dispatch({ type: 'zoom' })} />
         <IconButton icon="x" label="터미널 종료" onClick={close} /></span></div>
-    <TourTerminal lines={tour.lines[id] ?? []} prompt={ctx.prompt(id)} settings={settings} focused={focused} focusKey={ctx.focusKey} onSubmit={text => ctx.submit(id, text)} onTab={text => ctx.tab(id, text)} />
+    <TourTerminal lines={tour.lines[id] ?? []} dock={ctx.dock(id)} settings={settings} focused={focused} focusKey={ctx.focusKey} onSubmit={text => ctx.submit(id, text)} onTab={text => ctx.tab(id, text)} />
     {claude && claude.queue.length > 0 && <div className="claude-follow-up">
       <div className="follow-up-heading" role="status">Follow-up {claude.queue.length}개, 현재 작업 완료 후 순서대로 전송</div>
       <ol>{claude.queue.map((text, index) => <li key={index}><span>{text}</span><IconButton icon="x" label="Follow-up 취소" onClick={() => dispatch({ type: 'unqueue', index })} /></li>)}</ol>
@@ -289,7 +311,7 @@ export function Tutorial({ settings, onSettings, setup, onDone }: Props) {
     // Working: queue it (empty sends an example). Otherwise Tab works like Enter, so either key moves the lesson on.
     dispatch(claude.state === 'working' ? { type: 'queue', text } : { type: 'submit', leaf, text }); return true;
   };
-  const prompt = (leaf: string) => tour.agents[leaf] ? agentPrompt(tour.agents[leaf]) : p.id === 'my-app' ? shellPrompt : shellPrompt.replace('~/my-app', '~/projects/api-server');
+  const dock = (leaf: string): Dock => tour.agents[leaf] ? agentDock(tour, leaf) : { pre: [], prompt: p.id === 'my-app' ? shellPrompt : shellPrompt.replace('~/my-app', '~/projects/api-server'), post: [] };
   const tourRef = useRef(tour); tourRef.current = tour;
   // Stable while settings stay put: the chat pane refetches its models whenever `call` changes.
   const listeners = useRef(new Map<string, (message: any) => void>()), demo = useRef<ReturnType<typeof chatDemo> | null>(null);
@@ -313,7 +335,7 @@ export function Tutorial({ settings, onSettings, setup, onDone }: Props) {
     return () => { run.stop(); if (demo.current === run) demo.current = null; };
   }, [demoLeaf]);
   const visible = (leaf: string) => Boolean(findLeaf(shown.pane, leaf));
-  const ctx: Ctx = { tour, settings, focusKey, dispatch, note, submit, tab, prompt, mode, setMode, chat, visible };
+  const ctx: Ctx = { tour, settings, focusKey, dispatch, note, submit, tab, dock, mode, setMode, chat, visible };
 
   // ---- sidebar (same markup as the app's) ----
   const leafState = (id: string) => claude?.leaf !== id ? undefined : claude.state === 'asking' ? 'attention' : claude.state === 'done' ? 'done' : claude.state === 'working' ? 'working' : undefined;
@@ -472,7 +494,7 @@ export function Tutorial({ settings, onSettings, setup, onDone }: Props) {
     {phase === 'tour' && hero && !leaving && <div className="tour-dim" />}
     {phase === 'tour' && rect && !leaving && <div className="tour-ring" style={{ left: rect.x - 4, top: rect.y - 4, width: rect.w + 8, height: rect.h + 8 }} />}
     {phase === 'tour' && rect && !leaving && !done && !hero && <div key={target} ref={pointer} className="tour-pointer" aria-hidden="true"><span className="trail far">{cursor}</span><span className="trail">{cursor}</span>{cursor}<i /></div>}
-    {demoLeaf && <div ref={demoCursor} className="demo-cursor" aria-hidden="true"><span className="trail far">{cursor}</span><span className="trail">{cursor}</span>{cursor}<i /></div>}
+    {demoLeaf && createPortal(<div ref={demoCursor} className="demo-cursor" aria-hidden="true"><span className="trail far">{cursor}</span><span className="trail">{cursor}</span>{cursor}<i /></div>, document.body)}
     {/* Feature steps share one card that glides to the next target; only its contents re-enter. */}
     {phase === 'tour' && !leaving && <section key={hero ? at : 'steps'} ref={coach} popover={tour.settings ? 'manual' : undefined} className={`tour-coach ${hero ? 'hero' : ''} ${rect && !hero ? '' : 'center'}`} role="dialog" aria-labelledby="tour-title" aria-describedby="tour-body">
       <Fragment key={at}>
