@@ -115,7 +115,7 @@ try {
     await main.waitFor('[...document.querySelectorAll(".remote-pc-list button")].some(item => item.textContent === "접속") && !document.querySelector(".remote-pc-asking")');
     const hosts = await main.ev(`return await ${remote('hosts()')}`);
     assert(hosts[0]?.paired && hosts[0].scope === 'control', JSON.stringify(hosts));
-    await main.ev('[...document.querySelectorAll(".remote-pc footer button")].find(item => item.textContent === "닫기").click();');
+    await main.ev('[...document.querySelectorAll(".remote-pc header button")].find(item => item.getAttribute("aria-label") === "닫기").click();');
     await main.waitFor('!document.querySelector(".remote-pc")');
   });
   await check('pair with the link the other PC made (it approves in the fake)', async () => {

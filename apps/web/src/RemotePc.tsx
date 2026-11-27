@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Icon } from './Icon';
+import type { ReactNode } from 'react';
+import { Icon, IconButton } from './Icon';
 import { errorText } from './errors';
 import { Modal } from './views';
 
@@ -16,6 +17,8 @@ export type RemoteBridge = {
 };
 export const remoteBridge = () => (window as unknown as { adeDesktop?: { remote?: RemoteBridge } }).adeDesktop?.remote;
 const platformName = (platform: string) => ({ darwin: 'macOS', win32: 'Windows', linux: 'Linux' } as Record<string, string>)[platform] ?? platform;
+
+const Callout = ({ tone, children }: { tone: 'error' | 'info'; children: ReactNode }) => <div className="plugin-callout" data-tone={tone} role={tone === 'error' ? 'alert' : undefined}><Icon name={tone === 'error' ? 'alert' : 'info'} size={15} /><div className="plugin-callout-text">{children}</div></div>;
 
 export function RemotePcDialog({ onClose }: { onClose(): void }) {
   const bridge = remoteBridge()!;
@@ -54,56 +57,67 @@ export function RemotePcDialog({ onClose }: { onClose(): void }) {
   });
   const forget = (host: Host) => void run('forget', async () => { await bridge.forget(host.hostId); await load(); });
 
+  const working = Boolean(busy);
   return <Modal onClose={onClose} className="remote-pc" labelledBy="remote-pc-title" region="다른 PC에 접속">
-    <header><h2 id="remote-pc-title"><Icon name="laptop" /> 다른 PC에 접속</h2></header>
+    <header><h2 id="remote-pc-title"><Icon name="laptop" /> 다른 PC에 접속</h2><IconButton icon="x" label="닫기" onClick={onClose} /></header>
     <div className="remote-pc-body">
-      {state && !state.available && <p role="alert" className="remote-pc-error">Hub 주소가 올바르지 않습니다.</p>}
-      {state?.available && !state.signedIn && <>
-        <p>같은 계정으로 로그인한 PC의 무너에이드를 이 PC에서 엽니다.</p>
+      {state && !state.available && <Callout tone="error">Hub 주소가 올바르지 않습니다.</Callout>}
+      {state?.available && !state.signedIn && <div className="remote-pc-card">
+        <p className="plugin-muted">같은 계정으로 로그인한 PC의 무너에이드를 이 PC에서 엽니다.</p>
         {code ? <>
-          <p>브라우저에서 아래 코드가 같은지 확인하고 승인하세요.</p>
+          <p className="plugin-muted">브라우저에서 아래 코드가 같은지 확인하고 승인하세요.</p>
           <p className="remote-pc-code" aria-live="polite">{code}</p>
-          <button type="button" onClick={() => void bridge.signInCancel()}>취소</button>
-        </> : <button type="button" className="primary" disabled={Boolean(busy)} onClick={signIn}>로그인</button>}
-      </>}
+          <button type="button" className="plugin-button" onClick={() => void bridge.signInCancel()}>취소</button>
+        </> : <button type="button" className="plugin-button primary" disabled={working} aria-busy={busy === 'sign-in' || undefined} onClick={signIn}>{busy === 'sign-in' ? <span className="plugin-spinner" aria-hidden="true" /> : <Icon name="person" />}로그인</button>}
+      </div>}
       {state?.signedIn && <>
-        <p className="remote-pc-account"><span>{state.account}</span><button type="button" onClick={() => void run('sign-out', async () => { await bridge.signOut(); setHosts(null); setOffer(null); await load(); })}>로그아웃</button></p>
-        <ul className="remote-pc-list" aria-label="내 PC">
-          {hosts?.map(host => <li key={host.hostId}>
-            <div><strong>{host.name}</strong> <small>{platformName(host.platform)}</small>
-              <small className={host.online ? 'remote-pc-on' : ''}>{host.online ? '켜짐' : '꺼짐'}</small>
-              {host.self && <small title="접속할 PC와 이 PC의 이름이 같습니다">이 PC와 이름이 같음</small>}
-              {host.paired && <small>{host.scope === 'control' ? '제어' : '보기만'}</small>}
-              {host.keyChanged && <small role="alert" className="remote-pc-warn">키가 바뀌었습니다. 연결을 해제하고 다시 연결하세요.</small>}
-              {!host.paired && <small>연결 필요</small>}</div>
-            <div>
-              {host.paired && <button type="button" onClick={() => forget(host)} disabled={Boolean(busy)}>연결 해제</button>}
-              {!host.paired && host.canRequest && asking?.hostId !== host.hostId && <button type="button" className="primary" disabled={Boolean(busy) || !host.online} onClick={() => request(host)}>연결 요청</button>}
-              {asking?.hostId === host.hostId && <button type="button" onClick={() => void bridge.requestCancel()}>취소</button>}
-              {host.paired && <button type="button" className="primary" disabled={Boolean(busy) || !host.online || host.keyChanged} onClick={() => open(host)}>접속</button>}
+        <div className="remote-pc-account">
+          <span><Icon name="person" size={14} /><strong>{state.account}</strong></span>
+          <button type="button" className="plugin-button" disabled={working} onClick={() => void run('sign-out', async () => { await bridge.signOut(); setHosts(null); setOffer(null); await load(); })}>로그아웃</button>
+        </div>
+        {hosts && !hosts.length && <div className="plugin-empty"><Icon name="laptop" size={24} /><p>이 계정에 켜진 PC가 없습니다. 접속할 PC에서 원격 접속을 켜세요.</p></div>}
+        {!hosts && !error && <div className="plugin-empty"><span className="plugin-spinner" aria-hidden="true" /><p>PC 목록을 불러오는 중…</p></div>}
+        {Boolean(hosts?.length) && <ul className="plugin-list remote-pc-list" aria-label="내 PC">
+          {hosts!.map(host => <li key={host.hostId}>
+            <div className="remote-pc-host">
+              <span className="plugin-mark"><Icon name="laptop" size={18} /></span>
+              <span className="plugin-row-text">
+                <span className="plugin-row-name"><strong>{host.name}</strong>
+                  <span className="plugin-pill" data-tone={host.online ? 'ok' : undefined}><i aria-hidden="true" />{host.online ? '켜짐' : '꺼짐'}</span></span>
+                <span className="remote-pc-tags">
+                  <span className="plugin-tag">{platformName(host.platform)}</span>
+                  {host.paired ? <span className="plugin-tag">{host.scope === 'control' ? '제어' : '보기만'}</span> : <span className="plugin-tag" data-tone="warn">연결 필요</span>}
+                  {host.self && <span className="plugin-tag" title="접속할 PC와 이 PC의 이름이 같습니다">이 PC와 이름이 같음</span>}
+                </span>
+              </span>
+              <span className="remote-pc-actions">
+                {host.paired && <button type="button" className="plugin-button" onClick={() => forget(host)} disabled={working}>연결 해제</button>}
+                {!host.paired && host.canRequest && asking?.hostId !== host.hostId && <button type="button" className="plugin-button primary" disabled={working || !host.online} onClick={() => request(host)}>연결 요청</button>}
+                {asking?.hostId === host.hostId && <button type="button" className="plugin-button" onClick={() => void bridge.requestCancel()}>취소</button>}
+                {host.paired && <button type="button" className="plugin-button primary" disabled={working || !host.online || host.keyChanged} aria-busy={busy === `open-${host.hostId}` || undefined} onClick={() => open(host)}>{busy === `open-${host.hostId}` && <span className="plugin-spinner" aria-hidden="true" />}접속</button>}
+              </span>
             </div>
+            {host.keyChanged && <Callout tone="error">키가 바뀌었습니다. 연결을 해제하고 다시 연결하세요.</Callout>}
             {asking?.hostId === host.hostId && <div className="remote-pc-asking">
-              <p>폰이나 그 PC에서 승인하세요. 승인 화면의 코드가 아래와 같은지 확인하세요.</p>
+              <p className="plugin-muted">폰이나 그 PC에서 승인하세요. 승인 화면의 코드가 아래와 같은지 확인하세요.</p>
               <p className="remote-pc-code" aria-live="polite">{asking.code}</p>
             </div>}
           </li>)}
-          {hosts && !hosts.length && <li className="remote-pc-empty">이 계정에 켜진 PC가 없습니다. 접속할 PC에서 원격 접속을 켜세요.</li>}
-        </ul>
-        <section aria-label="새 PC 연결">
+        </ul>}
+        <section className="plugin-token" aria-label="새 PC 연결">
           <label htmlFor="remote-pc-link">연결할 PC에서 만든 링크</label>
-          <div className="remote-pc-row">
+          <div className="plugin-token-row">
             <input id="remote-pc-link" value={link} placeholder="moonerade://pair?…" spellCheck={false} autoComplete="off" onChange={event => { setLink(event.target.value); setOffer(null); }} />
-            <button type="button" disabled={!link.trim() || Boolean(busy)} onClick={check}>확인</button>
+            <button type="button" className="plugin-button" disabled={!link.trim() || working} onClick={check}>확인</button>
           </div>
           {offer && <div className="remote-pc-offer">
             <p><strong>{offer.name}</strong>에 연결합니다. 그 PC에 뜬 확인 창의 지문이 아래 이 PC 지문과 같은지 확인하세요.</p>
-            <p>이 PC <code>{offer.myFingerprint}</code>, 그 PC <code>{offer.hostFingerprint}</code></p>
-            <button type="button" className="primary" disabled={Boolean(busy)} onClick={pair}>{busy === 'pair' ? '그 PC에서 승인하세요…' : '연결 요청'}</button>
+            <dl><dt>이 PC</dt><dd><code>{offer.myFingerprint}</code></dd><dt>그 PC</dt><dd><code>{offer.hostFingerprint}</code></dd></dl>
+            <button type="button" className="plugin-button primary" disabled={working} aria-busy={busy === 'pair' || undefined} onClick={pair}>{busy === 'pair' ? <><span className="plugin-spinner" aria-hidden="true" />그 PC에서 승인하세요…</> : '연결 요청'}</button>
           </div>}
         </section>
       </>}
-      {error && <p role="alert" className="remote-pc-error">{error}</p>}
+      {error && <Callout tone="error">{error}</Callout>}
     </div>
-    <footer><button type="button" onClick={onClose}>닫기</button></footer>
   </Modal>;
 }
