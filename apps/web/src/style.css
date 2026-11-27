@@ -3342,7 +3342,6 @@ dialog.feedback-annotate[open] { max-height: calc(100dvh - 2 * max(16px, calc(va
 .chat-update-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-update.failed .chat-update-text { white-space: normal; }
 .chat-update-title { font-weight: 600; }
-.chat-update-cur { margin-left: 6px; color: var(--muted); font-size: 10px; font-weight: 400; }
 .chat-update .chat-update-text + button { margin-left: 4px; }
 .chat-update-text small { display: block; margin-top: 1px; color: var(--muted, var(--fg)); opacity: .75; font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-update button { flex: none; padding: 2px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--raised); color: var(--fg); font: inherit; cursor: pointer; }
