@@ -7,6 +7,7 @@
 import { observeSignature } from './release-signature.js';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { pluginApi } from '../../plugin-api/active.js';
@@ -242,7 +243,9 @@ export function grantsFor(manifest) {
 }
 // `place` is the folder or zip line.
 const sourceLine = manifest => !manifest.source ? '' : sourceKind(manifest.source) === 'hub' ? `\n업데이트 출처: ${sourceLabel(manifest.source)}` : `\n업데이트 출처: ${sourceLabel(manifest.source)} (릴리스)`;
-const pluginDetail = (manifest, hash, place) => `${manifest.description ? `${manifest.description}\n\n` : ''}이 플러그인은:\n${grantsFor(manifest).map(line => `• ${line}`).join('\n')}\n\nid: ${manifest.id} · 플러그인 API v${manifest.apiVersion ?? pluginApi.defaultContract.version}${sourceLine(manifest)}\n${place}\nSHA-256: ${hash}`;
+// The home folder as `~`: a long absolute path wraps badly in a native dialog and says nothing more.
+const shortPath = file => { const home = os.homedir(); return file === home || file.startsWith(home + path.sep) ? `~${file.slice(home.length)}` : file; };
+const pluginDetail = (manifest, hash, place) => `${manifest.description ? `${manifest.description}\n\n` : ''}요청하는 권한\n${grantsFor(manifest).map(line => `• ${line}`).join('\n')}\n\n정보\nid: ${manifest.id} · 플러그인 API v${manifest.apiVersion ?? pluginApi.defaultContract.version}${sourceLine(manifest)}\n${place}\nSHA-256: ${hash}`;
 // What an update asks for that the installed version did not: new grants, or updates from another place (another repository,
 // or the Hub instead of GitHub). An update that asks for more is never installed without the user seeing it, even in automatic mode.
 // `managed`: the update came from the Hub for a plugin the Hub serves to this signed-in account (it is the place updates come from now,
@@ -784,7 +787,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (store.state.enabled) return snapshot();
     const answer = await ask({
       type: 'warning', title: '플러그인 켜기', message: '플러그인 기능을 켤까요?',
-      detail: `플러그인은 MoonerADE와 같은 권한으로 이 컴퓨터에서 실행되는 프로그램입니다. 켜도 플러그인 폴더의 플러그인은 하나씩 직접 승인해야 실행됩니다. 믿을 수 있는 곳(MoonerADE 릴리스)에서 받은 플러그인만 승인하세요.\n\n플러그인 폴더: ${dir}`,
+      detail: `플러그인은 MoonerADE와 같은 권한으로 이 컴퓨터에서 실행되는 프로그램입니다. 켜도 플러그인 폴더의 플러그인은 하나씩 직접 승인해야 실행됩니다. 믿을 수 있는 곳(MoonerADE 릴리스)에서 받은 플러그인만 승인하세요.\n\n플러그인 폴더: ${shortPath(dir)}`,
       buttons: ['켜기', '취소'], defaultId: 1, cancelId: 1
     });
     if (answer !== 0) return snapshot();
@@ -802,7 +805,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     const { manifest } = item;
     const answer = await ask({
       type: 'warning', title: '플러그인 승인', message: `“${manifest.name}” ${manifest.version} 플러그인을 실행할까요?`,
-      detail: `${pluginDetail(manifest, item.hash, `폴더: ${item.dir}`)}\n\n파일이 바뀌면 다시 승인할 때까지 실행되지 않습니다.`,
+      detail: `${pluginDetail(manifest, item.hash, `폴더: ${shortPath(item.dir)}`)}\n\n파일이 바뀌면 다시 승인할 때까지 실행되지 않습니다.`,
       buttons: ['승인하고 실행', '취소'], defaultId: 1, cancelId: 1
     });
     if (answer !== 0) return snapshot();
@@ -949,7 +952,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       if (update?.auto && !silent) throw Object.assign(fail(review.length ? '새 권한을 요청하는 업데이트라 자동으로 설치하지 않았습니다.' : '승인된 플러그인만 자동으로 업데이트합니다.', 'NEEDS_REVIEW'), { review });
       if (!silent) {
         const source = installedIdentity?.source ?? manifest.source;
-        const from = origin === 'hub' ? '받은 곳: MoonerADE Hub' : update ? `${source?.github ? `github.com/${source.github}` : ''} 릴리스` : `파일: ${zip}`;
+        const from = origin === 'hub' ? '받은 곳: MoonerADE Hub' : update ? `${source?.github ? `github.com/${source.github}` : ''} 릴리스` : `파일: ${shortPath(zip)}`;
         const answer = await ask({
           type: 'warning', title: current ? '플러그인 업데이트' : '플러그인 설치',
           message: current ? `“${manifest.name}” 플러그인을 업데이트하고 실행할까요?` : `“${manifest.name}” ${manifest.version} 플러그인을 설치하고 실행할까요?`,
