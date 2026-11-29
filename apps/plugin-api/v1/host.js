@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { fail, plainText, pluginSource, str, UNSAFE_TEXT } from '../metadata.js';
 
-const features = Object.freeze(['view.setup', 'view.lists', 'view.document', 'view.password', 'view.folder', 'header', 'updates', 'hub', 'workspace.quiet', 'workspace.lazyOutput']);
+const features = Object.freeze(['view.setup', 'view.lists', 'view.document', 'view.password', 'view.folder', 'header', 'updates', 'hub', 'workspace.quiet', 'workspace.lazyOutput', 'confirm.alt']);
 const STEP_ID = /^[a-z][a-z0-9-]{0,31}$/;
 const ITEM_ID = /^[\w.-]{1,64}$/;
 const MCP_NAME = /^[a-z][a-z0-9_]{1,39}$/;
@@ -183,15 +183,16 @@ export function onMessage(host, message, context) {
       break;
     }
     case 'confirm': {
-      const id = message.id;
+      const id = message.id, alt = String(message.altLabel ?? '').slice(0, 30), cancel = alt ? 2 : 1;
       // One dialog at a time, always titled with the plugin's name so it cannot pass for MoonerADE's own.
       host.confirms = host.confirms.then(async () => {
         const answer = await ask({
           type: 'warning', title: `플러그인: ${manifest.name}`, message: String(message.message ?? '').slice(0, 300) || '계속할까요?',
           detail: `${String(message.detail ?? '').slice(0, 2000)}\n\n이 확인 창은 플러그인 “${manifest.name}”(${manifest.id})이 요청했습니다.`.trim(),
-          buttons: [String(message.confirmLabel ?? '').slice(0, 30) || '확인', '취소'], defaultId: 1, cancelId: 1
-        }).catch(() => 1);
-        if (host.child?.connected) sendHost(host, { type: 'confirm-result', id, ok: answer === 0 });
+          // altLabel: an optional second choice (e.g. 보기만 허용 / 제어 허용), answered as alt: true. Cancel stays the default.
+          buttons: [String(message.confirmLabel ?? '').slice(0, 30) || '확인', ...(alt ? [alt] : []), '취소'], defaultId: cancel, cancelId: cancel
+        }).catch(() => cancel);
+        if (host.child?.connected) sendHost(host, { type: 'confirm-result', id, ok: answer < cancel, ...(alt && { alt: answer === 1 }) });
       });
       break;
     }

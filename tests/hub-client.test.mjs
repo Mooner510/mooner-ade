@@ -32,8 +32,12 @@ test('signing in: the code page is the Hub\'s own, the session is sealed and plu
   const start = await env.client.deviceStart();
   assert.equal(start.userCode, 'BCDF-GHJK');
   assert.equal(new URL(start.verifyUrl).origin, env.hub.url);
-  const { key, ...enroll } = env.hub.requests[0].body;
+  // It offers PKCE with a loopback return; this Hub ignores it and the code way goes on.
+  const { key, codeChallenge, redirect, ...enroll } = env.hub.requests[0].body;
   assert.deepEqual(enroll, { kind: 'app', name: 'ADE · test-pc', platform: process.platform });
+  assert.match(codeChallenge, /^[\w-]{43}$/);
+  assert.match(redirect, /^http:\/\/127\.0\.0\.1:\d+\/enrolled$/);
+  assert.equal(start.loop, null, 'no loopback is kept for a code sign-in');
   assert.equal(Buffer.from(key, 'base64').length, 32, 'a 32-byte key, as the Hub wants');
   assert.equal(env.hub.requests[0].auth, null, 'nothing is sent with the enroll request');
   await env.client.deviceStart();
@@ -58,6 +62,21 @@ test('signing in: the code page is the Hub\'s own, the session is sealed and plu
   assert.equal(reopened.state.hub.secret.access, env.hub.access);
   assert.equal(reopened.state.hub.secret.deviceId, 'device-1');
   assert.ok(!Object.keys(reopened.state.hub).includes('secret'), 'not enumerable, so a spread of the state never carries it');
+});
+
+test('a Hub that takes PKCE: the browser comes back to this PC, nothing is typed, and only the right code and verifier sign in', async t => {
+  const env = await setup(t);
+  env.hub.pkce = true;
+  const start = await env.client.deviceStart();
+  assert.equal(start.userCode, null);
+  assert.equal(start.pollToken, null);
+  assert.deepEqual(await env.client.devicePoll(start), { wait: 0 }, 'waiting for the browser');
+  // Someone else's sign-in on that port gets nothing.
+  assert.equal((await fetch(`${env.hub.enrolls.get(start.enrollId).redirect}?request=enroll-9&code=x`)).status, 400);
+  assert.equal((await env.hub.approveLoopback()).status, 200);
+  assert.deepEqual(await env.client.devicePoll(start), { account: '시험 계정' });
+  assert.equal(env.client.signedIn, true);
+  assert.ok(!env.hub.requests.some(request => request.path === '/v1/enroll/poll'), 'never polled');
 });
 
 test('a sign-in page on another origin, a denied code and a broken answer are refused', async t => {

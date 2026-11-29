@@ -39,6 +39,50 @@ test('signing in registers a desktop device with a new key and keeps the tokens'
   assert.equal(client.signedIn, false);
 });
 
+test('a Hub that takes PKCE signs in through the browser coming back to this PC: no code to type', async t => {
+  const hub = await fakeHub(t), store = memoryStore();
+  hub.state.pkce = true;
+  const client = createRemoteClient({ store, baseUrl: hub.url, minPollMs: 0 });
+  const started = await client.signInStart();
+  assert.equal(started.userCode, null);
+  assert.match(hub.state.enrollBody.redirect, /^http:\/\/127\.0\.0\.1:\d+\/enrolled$/);
+  const waiting = client.signInWait();
+  assert.equal((await hub.approveLoopback('e-other')).status, 400, 'another sign-in gets nothing');
+  assert.equal((await hub.approveLoopback()).status, 200);
+  assert.deepEqual(await waiting, { account: '무너' });
+  assert.equal(client.signedIn, true);
+  assert.equal(hub.state.polls, 0);
+  // Cancelling a PKCE sign-in ends the wait.
+  await client.signOut();
+  await client.signInStart();
+  const cancelled = client.signInWait();
+  client.signInCancel();
+  await assert.rejects(cancelled, { code: 'CANCELLED' });
+});
+
+test('signing in again to the same account keeps the key and the paired PCs; another account, or signing out, does not', async t => {
+  const { hub, client, store } = await paired(t);
+  const key = store.value.key.publicKey;
+  assert.equal(store.value.hosts.length, 1);
+  // The Hub ends the session (a refresh refused): only the tokens go.
+  hub.state.accessGood = 'aha_other'; hub.state.refreshToken = 'ahr_gone';
+  await assert.rejects(client.hosts(), { code: 'UNAUTHORIZED' });
+  assert.equal(client.signedIn, false);
+  assert.equal(store.value.hosts.length, 1);
+  hub.state.refreshToken = 'ahr_1';
+  await client.signInStart();
+  await client.signInWait();
+  assert.equal(hub.state.enrollBody.key, key, 'the same key signs in again');
+  assert.equal(store.value.hosts.length, 1, 'the PCs that approved it still do');
+  // Another account: its PCs never approved anything here.
+  hub.state.accountId = 'acc-2';
+  await client.signInStart();
+  await client.signInWait();
+  assert.deepEqual(store.value.hosts, []);
+  await client.signOut();
+  assert.equal(store.value.key, null);
+});
+
 test('a denied sign-in ends with a clear error and stores nothing', async t => {
   const hub = await fakeHub(t, { approve: false }), store = memoryStore();
   const client = createRemoteClient({ store, baseUrl: hub.url, minPollMs: 0 });

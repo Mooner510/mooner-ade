@@ -53,7 +53,16 @@ export function createHubRoutes() {
     expireAccess() { hub.access = null; },
     // Every token is dead: the refresh token is refused too.
     revokeAll() { hub.access = null; hub.refresh = null; },
-    approve() { for (const enroll of hub.enrolls.values()) enroll.approved = true; }
+    approve() { for (const enroll of hub.enrolls.values()) enroll.approved = true; },
+    // pkce: take a codeChallenge + loopback redirect the way the real Hub does (no poll token). Off, the challenge is ignored and the
+    // app signs in with the code. approveLoopback() is the browser after the approval: back to the app's loopback with a one-time code.
+    pkce: false,
+    async approveLoopback() {
+      const enroll = [...hub.enrolls.values()].findLast(item => item.redirect);
+      if (!enroll) throw new Error('no PKCE sign-in started');
+      enroll.returnCode = token('ahc_');
+      return fetch(`${enroll.redirect}?request=${enroll.id}&code=${enroll.returnCode}`);
+    }
   };
   const send = (res, status, body, headers = {}) => { res.writeHead(status, { 'content-type': 'application/json', ...headers }); res.end(JSON.stringify(body)); };
   const error = (res, status, code, message = code) => send(res, status, { error: { code, message } });
@@ -92,7 +101,21 @@ export function createHubRoutes() {
       if (body.kind !== 'app' || typeof body.name !== 'string' || !/^[A-Za-z0-9._-]{1,32}$/.test(body.platform ?? '')) return error(res, 400, 'bad-request'), true;
       const enroll = { id: `enroll-${hub.enrolls.size + 1}`, pollToken: token('ahp_'), code: 'BCDF-GHJK', approved: false, polls: 0 };
       hub.enrolls.set(enroll.id, enroll);
+      if (hub.pkce && body.codeChallenge && /^http:\/\/127\.0\.0\.1:\d+\/enrolled$/.test(body.redirect ?? '')) {
+        Object.assign(enroll, { pollToken: null, challenge: body.codeChallenge, redirect: body.redirect });
+        send(res, 200, { enrollId: enroll.id, userCode: enroll.code, verifyUrl: `${hub.url}/enroll?request=${enroll.id}`, interval: 2, expiresIn: 600 });
+        return true;
+      }
       send(res, 200, { enrollId: enroll.id, pollToken: enroll.pollToken, userCode: enroll.code, verifyUrl: `${hub.url}/enroll?code=${enroll.code}`, interval: 2, expiresIn: 600 });
+      return true;
+    }
+    if (req.method === 'POST' && path === '/v1/enroll/exchange') {
+      const enroll = hub.enrolls.get(body.enrollId);
+      const verifier = createHash('sha256').update(String(body.codeVerifier ?? '')).digest('base64url');
+      if (!enroll?.returnCode || body.code !== enroll.returnCode || verifier !== enroll.challenge) return error(res, 410, 'enroll-ended'), true;
+      enroll.returnCode = null;
+      hub.deviceId = 'device-1';
+      send(res, 200, { status: 'approved', device: { id: hub.deviceId }, account: hub.account, ...issue() });
       return true;
     }
     if (req.method === 'POST' && path === '/v1/enroll/poll') {
