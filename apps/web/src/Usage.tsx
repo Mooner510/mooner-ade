@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import { api } from './api';
+import { dataSaver } from './transport';
 import { usageHue } from './Editor';
 import { placePopover } from './popover-place';
 
@@ -52,19 +53,32 @@ function cacheUsage(key: string, usage: Usage) {
     localStorage.setItem(USAGE_CACHE, JSON.stringify(all));
   } catch { /* private mode or full storage: the bar just waits for the reading */ }
 }
+// Saving data, every meter of one agent and project shares a reading, asked at most every 3 minutes (the server reuses one that long anyway);
+// a turn's start and end still read afresh (use-usage-share.ts).
+const SHARED_MS = 180_000;
+const shared = new Map<string, { at: number; reading: Promise<Usage> }>();
+function readUsage(provider: Usage['provider'], projectId: string, force: boolean): Promise<Usage> {
+  if (!dataSaver) return api<Usage>('usage/status', { provider, force, projectId });
+  const key = `${provider}:${projectId}`, hit = shared.get(key);
+  if (!force && hit && Date.now() - hit.at < SHARED_MS) return hit.reading;
+  const reading = api<Usage>('usage/status', { provider, force, projectId });
+  shared.set(key, { at: Date.now(), reading });
+  reading.catch(() => { if (shared.get(key)?.reading === reading) shared.delete(key); });
+  return reading;
+}
 export function useUsage(provider: Usage['provider'], projectId: string, active: boolean, refresh: number) {
   const [usage, setUsage] = useState<Usage | null>(() => cachedUsage(`${provider}:${projectId}`)), [loading, setLoading] = useState(false);
   const load = useCallback((force = false) => {
     setLoading(force);
-    return api<Usage>('usage/status', { provider, force, projectId }).then(value => { setUsage(value); if (value?.windows?.length) cacheUsage(`${provider}:${projectId}`, value); return value; }, () => undefined).finally(() => setLoading(false));
+    return readUsage(provider, projectId, force).then(value => { setUsage(value); if (value?.windows?.length) cacheUsage(`${provider}:${projectId}`, value); return value; }, () => undefined).finally(() => setLoading(false));
   }, [provider, projectId]);
   useEffect(() => {
     if (!active) return;
     let live = true;
-    const tick = () => { if (live) void load(); };
+    const tick = () => { if (live && !document.hidden) void load(); };
     // The server reuses a reading for 3 minutes whatever the interval, so polling often is cheap; what it buys is that an account switch
     // (`direnv allow`, a new .envrc) shows up within seconds instead of after the whole refresh period.
-    tick(); const timer = setInterval(tick, Math.min(refresh, 15) * 1000);
+    tick(); const timer = setInterval(tick, dataSaver ? SHARED_MS : Math.min(refresh, 15) * 1000);
     return () => { live = false; clearInterval(timer); };
   }, [load, active, refresh]);
   return { usage, loading, load };
