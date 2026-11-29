@@ -42,7 +42,7 @@ import { filePaths } from './upload';
 import { useChatPasteRefs, useChatSendTarget } from './chat-send-ui';
 import { joinPath } from './chat-send';
 import { FilePlanDialog, FileRewindRow, rewindChanges, TurnChangesCard, turnChangesIn, TurnFilesContext } from './TurnChanges';
-import { can, dataSaver, isRemote, remoteClient } from './transport';
+import { cached, cachedCall, can, dataSaver, isRemote, remoteClient } from './transport';
 import { LAZY_HEAD, LazyMore, useLazyOutput, type LazyFetch, type LazyOutput } from './lazy-output';
 import { useChatWorktree } from './ChatWorktree';
 import { pendingAsyncQuestions, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
@@ -165,13 +165,14 @@ function ResumeModal({ agent, exclude, call, onPick, onClose }: { agent: 'claude
 }
 
 // "더 많은 모델": every model the CLI lists (read fresh on open), newest version first, the current one checked.
-function ModelsModal({ current, call, agent, fallback, aliases, settings, onSettingsChange, onPick, onClose, id }: { current: string; agent: 'claude' | 'codex' | 'cursor'; fallback: CatalogModel[]; aliases: Record<string, string>; settings: Settings; onSettingsChange: ChatCtx['onSettingsChange']; call: ChatCtx['call']; onPick(value: string): void; onClose(): void; id?: string }) {
-  const [catalog, setCatalog] = useState<CatalogModel[] | null>(null);
+function ModelsModal({ current, agent, fallback, aliases, settings, onSettingsChange, onPick, onClose, id, projectId }: { projectId: string; current: string; agent: 'claude' | 'codex' | 'cursor'; fallback: CatalogModel[]; aliases: Record<string, string>; settings: Settings; onSettingsChange: ChatCtx['onSettingsChange']; call: ChatCtx['call']; onPick(value: string): void; onClose(): void; id?: string }) {
+  const [catalog, setCatalog] = useState<CatalogModel[] | null>(() => cached<{ catalog?: CatalogModel[] }>('chat/model-catalog', { agent })?.catalog ?? null);
   const [party, setParty] = useState(modelProvider(current)?.party ?? 'First Party');
   const panelId = useId(), list = useRef<HTMLDivElement>(null), search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   useEffect(() => { search.current?.focus(); }, []);
-  useEffect(() => { void call('chat/model-catalog', { agent, ...(id ? { id } : {}) }).then((result: any) => setCatalog(result?.catalog ?? []), () => setCatalog([])); }, [call, agent, id]);
+  // Read fresh each time the window opens; a remote device shows the list it kept meanwhile and redraws only when the answer changed.
+  useEffect(() => { void cachedCall('chat/model-catalog', { projectId, agent, ...(id ? { id } : {}) }, { agent }).then((result: any) => setCatalog(previous => result?.catalog === undefined ? [] : previous === result.catalog ? previous : result.catalog), () => setCatalog(previous => previous ?? [])); }, [projectId, agent, id]);
   const rows = useMemo(() => modelRows(catalog?.length ? catalog : fallback, aliases), [catalog, fallback, aliases]);
   const defaultQuick = useMemo(() => new Set(modelQuickDefaults(rows, agent).map(row => row.value)), [rows, agent]);
   const pins = settings.chatModelPins[agent] ?? [];
@@ -1145,7 +1146,10 @@ function sendQueueLabel(queue: { now?: boolean }[]) {
 
 export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom, onSplit }: Props) {
   const id = leaf.id, cwd = leaf.cwd || ctx.root, agent = leaf.agent ?? 'claude', agentLabel = agent === 'claude' ? 'Claude Code' : agent === 'codex' ? 'Codex' : 'Cursor Agent';
-  const [agentModels, setAgentModels] = useState<{ models: Record<string, string>; catalog: CatalogModel[] }>({ models: {}, catalog: [] });
+  type AgentModels = { models: Record<string, string>; catalog: CatalogModel[] };
+  // A remote device starts from the lists it kept (transport.ts cachedCall); they are the project's, whichever chat asked.
+  const modelsKey = { projectId: ctx.projectId, agent };
+  const [agentModels, setAgentModels] = useState<AgentModels>(() => ({ models: {}, catalog: [], ...cached<AgentModels>('chat/models', modelsKey) }));
   const [view, setView] = useState<ChatView>(emptyView), viewRef = useRef(view); viewRef.current = view;
   // `fresh` plays an entrance once. A hidden tab is display:none, which cancels that animation, so returning would fade
   // the whole thread in again. Clear the flag before paint on a later visit; the first time this chat is shown it still plays.
@@ -1339,7 +1343,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   useEffect(() => {
     if (!view.ready) return;
     let alive = true;
-    void ctxRef.current.call<CommandInfo[]>('chat/commands', { agent, ...(leaf.cwd ? { path: leaf.cwd } : {}), ...(slashKey ? { names: slashKey.split('\n') } : {}) }).then(list => { if (alive) setCommands(list); }, () => {});
+    // A remote device holding this list gets `unchanged` back (transport.ts cachedCall).
+    void cachedCall<CommandInfo[]>('chat/commands', { projectId: ctxRef.current.projectId, agent, ...(leaf.cwd ? { path: leaf.cwd } : {}), ...(slashKey ? { names: slashKey.split('\n') } : {}) }).then(list => { if (alive) setCommands(list); }, () => {});
     return () => { alive = false; };
   }, [agent, leaf.cwd, slashKey, view.ready]);
 
@@ -1422,15 +1427,20 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const pickedBy = (name: string) => (done: unknown) => { if (done !== false) setPicked(name); };
   const hintSeen = (name: string) => { if (!ctx.settings.hintsSeen.includes(name)) ctx.onSettingsChange({ ...ctx.settings, hintsSeen: [...ctx.settings.hintsSeen, name] }); };
   const canLoadModels = agent !== 'codex' || (view.ready && view.state.agent === agent);
+  // Asked again each time the model picker opens; the same object comes back while the lists did not change (no new render).
+  const loadModels = useCallback(() => cachedCall<AgentModels>('chat/models', { projectId: ctx.projectId, agent, id }, { projectId: ctx.projectId, agent }), [agent, id, ctx.projectId]);
+  const refreshModels = () => { if (canLoadModels) void loadModels().then(setAgentModels, () => {}); };
   useEffect(() => {
-    // The Codex catalog response also sets the chat's supported Effort levels on the server.
+    // The answer also sets the chat's model list and (Codex) its Effort levels on the server, so the pane still asks once; a remote device
+    // holding the lists gets `unchanged` back.
     if (!canLoadModels) return;
     let alive = true;
     // The model list is a file read; the alias answers can take a CLI start. Show the list first so the picker is not stuck on the stand-ins meanwhile.
-    if (agent === 'claude') void ctx.call('chat/model-catalog', { agent }).then((result: any) => { if (alive && result?.catalog?.length) setAgentModels(previous => previous.catalog.length ? previous : { ...previous, catalog: result.catalog }); }, () => {});
-    void ctx.call('chat/models', { agent, id }).then(result => { if (alive) setAgentModels(result); }, ctx.fail);
+    // Saving data, the kept lists stand in instead, and the picker asks when it opens.
+    if (agent === 'claude' && !dataSaver) void ctx.call('chat/model-catalog', { agent }).then((result: any) => { if (alive && result?.catalog?.length) setAgentModels(previous => previous.catalog.length ? previous : { ...previous, catalog: result.catalog }); }, () => {});
+    void loadModels().then(result => { if (alive) setAgentModels(result); }, ctx.fail);
     return () => { alive = false; };
-  }, [agent, id, ctx.call, canLoadModels]);
+  }, [loadModels, canLoadModels]);
   // Any size change of the thread (new text, a fold, a card opening) or of the viewport (dock growing) re-follows the bottom; nothing else needs to.
   // The bottom row never wraps. When its content would overflow it steps through fit levels (CSS keyed on data-fit): 1 = permission mode, sandbox and Effort lose their labels,
   // 2 = the extra switches move into the settings button, 3 = notes fold away and the model name may shorten, 4 = "+" moves from the left to the right, next to the settings button (permission mode stays on the left). It measures the real overflow, so there is no fixed pixel threshold.
@@ -2235,7 +2245,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     {hint && HINTS[hint] && <Hint wide={HINTS[hint].wide} title={HINTS[hint].title} text={<GuideTextView text={HINTS[hint].text} keyName={keyName} />} onDone={() => hintSeen(hint)} />}
     {statsOpen && <ChatStatsModal id={id} title={title || agentLabel} agent={agent} call={ctx.call} costUsd={state.costUsd} onClose={() => setStatsOpen(false)} />}
     {resumeOpen && <ResumeModal agent={agent} exclude={id} call={ctx.call} onClose={() => setResumeOpen(false)} onPick={choice => void pickResume(choice)} />}
-    {modelsOpen && <ModelsModal current={modelValue(selectedModel, aliases)} call={ctx.call} agent={agent} id={id} fallback={catalog} aliases={aliases} settings={ctx.settings} onSettingsChange={ctx.onSettingsChange} onClose={() => setModelsOpen(false)} onPick={value => { setModelsOpen(false); void chooseModel(value).catch(ctx.fail); }} />}
+    {modelsOpen && <ModelsModal projectId={ctx.projectId} current={modelValue(selectedModel, aliases)} call={ctx.call} agent={agent} id={id} fallback={catalog} aliases={aliases} settings={ctx.settings} onSettingsChange={ctx.onSettingsChange} onClose={() => setModelsOpen(false)} onPick={value => { setModelsOpen(false); void chooseModel(value).catch(ctx.fail); }} />}
     <div className="chat-start-slot chat-greeting" inert={!startScreen} aria-hidden={!startScreen}>
       <div><div className="chat-empty"><h2><span className="chat-empty-mark"><Icon name={agent} size={32} /></span><span className="chat-empty-text">{greeting.split(/(?<=[.?!])\s+/).map(line => <span key={line}>{line}</span>)}</span></h2></div></div>
     </div>
@@ -2365,7 +2375,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <input ref={fileInput} type="file" multiple hidden onChange={event => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
         <span className="fit-mode">{modeDd}{sandboxDd}</span>{bypassBtn && !forcePanel && <span className="fit-inline">{bypassBtn}</span>}<span className="fit-note">{noteItems}</span>{worktree.foot}
         <span className="drag-space" />
-        {agent === 'cursor' ? <button type="button" className="chat-model cursor-model" disabled={Boolean(locked)} title={locked || '모델'} aria-haspopup="dialog" aria-label="모델 선택" onClick={() => setModelsOpen(true)}><span className="dd-label" style={{ color: modelAppearance(selectedModel, agent).color }}>{displayModel(selectedModel, agent)}</span><Icon name="chevronDown" size={14} /></button> : <Dropdown labelOnlyTip label="모델" className={`chat-model${hint === 'keymodel' ? ' hint-anchor' : ''}`} value={resolvedModelValue} options={modelChoices} onChange={model => { if (model === MORE_MODELS) setModelsOpen(true); else void chooseModel(model).then(pickedBy('keymodel'), ctx.fail); }} />}
+        {agent === 'cursor' ? <button type="button" className="chat-model cursor-model" disabled={Boolean(locked)} title={locked || '모델'} aria-haspopup="dialog" aria-label="모델 선택" onClick={() => { refreshModels(); setModelsOpen(true); }}><span className="dd-label" style={{ color: modelAppearance(selectedModel, agent).color }}>{displayModel(selectedModel, agent)}</span><Icon name="chevronDown" size={14} /></button> : <Dropdown labelOnlyTip label="모델" className={`chat-model${hint === 'keymodel' ? ' hint-anchor' : ''}`} value={resolvedModelValue} options={modelChoices} onOpen={refreshModels} onChange={model => { if (model === MORE_MODELS) setModelsOpen(true); else void chooseModel(model).then(pickedBy('keymodel'), ctx.fail); }} />}
         {effortCtl}{!forcePanel && <span className="fit-inline">{optionItems}</span>}{tuneButton}
         <ContextRing state={state} ctx={ctx} active={visible} agent={agent} chatId={id} />
         {busy ? <button type="button" className="chat-send stop" title="중단 (Esc)" aria-label="응답 중단" onClick={() => interrupt()}><Icon name="stop" size={16} /></button>

@@ -118,7 +118,7 @@ export const consolePlugin = (command: string) => /^ade:console:([a-z0-9][a-z0-9
 export const chatAgent = (command: string): Agent | undefined => ({ 'ade:chat:claude': 'claude', 'ade:chat:codex': 'codex', 'ade:chat:cursor': 'cursor' } as Record<string, Agent>)[command];
 // The centered picker shown by an empty tab and by a fresh split; the shell button takes focus so Enter opens a plain terminal.
 export function Launchers({ title, onLaunch, autoFocus, hidden = [], mode, shell, onModeChange, nudge }: { onModeChange(mode: AgentMode): void; shell: string; mode: AgentMode; title?: string; onLaunch(command: string): void; autoFocus?: boolean; hidden?: string[]; nudge?: boolean }) {
-  const hide = useHiddenAgents(hidden), shells = useShells(), greeting = useMemo(() => pickGreeting(), []);
+  const hide = useHiddenAgents(hidden, true), shells = useShells(), greeting = useMemo(() => pickGreeting(), []);
   const consoles = usePluginsState()?.plugins.filter(plugin => plugin.console && plugin.id) ?? [];
   return <div className="empty-tab" data-mode={mode}>
     <div className="launcher-heading"><LauncherModes mode={mode} onChange={onModeChange} nudge={nudge} /><h2>{greeting}</h2></div>

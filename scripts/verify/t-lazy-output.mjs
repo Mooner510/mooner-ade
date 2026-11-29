@@ -11,6 +11,7 @@ import { connect, env } from './cdp.mjs';
 import { WebSocket, S, sleep } from './lib.mjs';
 import { createLazyOutput, filledMessage, head } from '../../apps/local-server/src/lazy-output.js';
 import { terminalTitle } from '../../apps/local-server/src/terminal-question.js';
+import { cachedReply, CACHED_ACTIONS } from '../../apps/local-server/src/remote-ui.js';
 
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(k); return i < 0 ? d : argv[i + 1]; };
 const plugins = resolve(opt('--plugins', join(import.meta.dirname, '../../../mooner-ade-plugins-lazy-tool-output')));
@@ -82,7 +83,7 @@ c.ws.on('message', async raw => {
   if (message.k === 'call') {
     try {
       const request = remoteApi(message.action, message.input, scope);
-      calls.push(message.action + (request.input.limit !== undefined ? `(limit ${request.input.limit})` : ''));
+      calls.push(message.action + (typeof request.input.cache === 'string' ? '(cache)' : '') + (request.input.limit !== undefined ? `(limit ${request.input.limit})` : ''));
       let value;
       // what the server answers itself for a plugin session (index.js pluginApi), the window's HTTP API has not
       if (request.action === 'chat/shell-watch') { lazy.watch(request.input.runId, request.input.on === true); value = {}; }
@@ -102,6 +103,8 @@ c.ws.on('message', async raw => {
           lazy.opened(request.input.id, value.state);
         }
         if (request.action === 'chat/history' && Array.isArray(value?.events)) value = { ...value, events: lazy.events(value.events) };
+        if (CACHED_ACTIONS.has(request.action) && typeof request.input.cache === 'string') value = cachedReply(value, request.input);
+        if (value?.unchanged === true) calls.push('=unchanged');
         if (request.action === 'chat/blocks' && Array.isArray(value?.events)) value = { ...value, events: value.events.map(filledMessage) };
       }
       deliver({ k: 'result', id: message.id, ok: true, value });

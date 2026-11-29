@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createRemoteUi, listFolders, REMOTE_PAGE_CSP } from '../apps/local-server/src/remote-ui.js';
+import { createRemoteUi, listFolders, REMOTE_PAGE_CSP, cachedReply } from '../apps/local-server/src/remote-ui.js';
 import { withCtrl, TERMINAL_KEYS } from '../apps/web/src/mobile.ts';
 
 async function bundle() {
@@ -18,6 +18,14 @@ async function bundle() {
   const ui = createRemoteUi({ webRoot: web, frame: { csp: "default-src 'none'; font-src data:; sandbox allow-scripts", html: '<p>frame</p>' }, feedbackFile: (id, name) => path.join(feedback, `${id}-${name}`.replace(/^item-/, '')) });
   return { root, ui };
 }
+
+test('a kept answer is sent once: asked with its hash, only `unchanged` comes back until it changes', () => {
+  const first = cachedReply({ missing: ['cursor'] }, {});
+  assert.deepEqual(first.value, { missing: ['cursor'] }); assert.equal(typeof first.cache, 'string');
+  assert.deepEqual(cachedReply({ missing: ['cursor'] }, { cache: first.cache }), { cache: first.cache, unchanged: true });
+  const changed = cachedReply({ missing: [] }, { cache: first.cache });
+  assert.deepEqual(changed.value, { missing: [] }); assert.notEqual(changed.cache, first.cache);
+});
 
 test('the phone UI manifest lists the built files with hashes and the UI frame, never source maps', async t => {
   const { root, ui } = await bundle(); t.after(() => rm(root, { recursive: true, force: true }));
