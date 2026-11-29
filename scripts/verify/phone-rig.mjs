@@ -10,6 +10,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { freePort, pickPort, relayProxy } from './phone-relay.mjs';
 import { commandLines, ensureSession, mainCheckout, norm, real, sessionDir, tmpRoot, HERE, ROOT } from './session-dirs.mjs';
@@ -32,7 +33,7 @@ export function writeManifest(patch) {
   return next;
 }
 export const needRig = () => { const m = readManifest(); if (!m?.ready) throw new Error('rig가 떠 있지 않습니다. 먼저: node scripts/verify/t-phone-e2e.mjs up'); return m; };
-export const shotsDir = process.env.PHONE_E2E_SHOTS ?? 'C:\\AI\\claude-temp\\phone-e2e';
+export const shotsDir = process.env.PHONE_E2E_SHOTS ?? (process.platform === 'win32' ? 'C:\\AI\\claude-temp\\phone-e2e' : join(tmpdir(), 'phone-e2e'));
 
 // ---- small helpers ---------------------------------------------------------------------------------------------------------------
 export const hex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -83,9 +84,10 @@ export async function hubApprove(hubUrl, { verifyUrl, userCode, name = 'e2e' }) 
   const enrollId = field(html, 'enrollId'), csrf = field(html, 'csrf');
   if (!enrollId || !csrf) throw new Error(`승인 화면이 아닙니다(${res.status}): ${html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 240)}`);
   res = await go('/enroll/decide', form({ csrf, enrollId, deviceCode: userCode, decision: 'approve' }));
-  const text = (await res.text()).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  const page = await res.text(), text = page.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   if (res.status !== 200 || !/연결했습니다|이미/.test(text)) throw new Error(`승인 실패(${res.status}): ${text.slice(0, 240)}`);
-  return { enrollId };
+  // A PKCE enrollment (the app's) ends on a page whose button goes back to the app with a one-time code: the link the browser would follow.
+  return { enrollId, appLink: /href="(moonerade:\/\/[^"]+)"/.exec(page)?.[1].replaceAll('&amp;', '&') };
 }
 
 // ---- the plugin, staged like its release zip ----------------------------------------------------------------------------------------------

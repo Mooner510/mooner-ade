@@ -89,6 +89,7 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
   - 설치된 에이전트는 새 탭의 시작 화면을 열 때만 묻는다. 1분 간격 확인과 창 포커스 때의 확인은 하지 않는다.
   - 피드백 목록은 피드백 함이나 설정의 피드백을 열 때만 묻는다. 변경 푸시는 열려 있을 때만 다시 받는다.
 - **사용률:** 같은 AI 에이전트와 프로젝트의 사용률 표시는 한 번 받은 값을 나눠 쓴다. 3분마다 묻는다(서버도 3분 동안 같은 값을 쓴다). 턴의 시작과 끝에는 지금처럼 새로 읽는다.
+- **Git 상태(데이터 절약일 때):** 프로젝트를 열 때 브랜치 이름을 위해 한 번 읽는다. 주기적인 확인(`diffRefresh`)과 파일 변경 때의 확인은 Git 패널이 열려 있을 때만 한다.
 
 ### 터미널
 
@@ -173,6 +174,7 @@ node scripts/verify/t-phone-e2e.mjs all [--hub <mooner-ade-hub>] [--plugins <moo
 
 - 폰 1대(`adb devices`에 하나. 여럿이면 `ANDROID_SERIAL`)와 화면이 켜져 있고 잠금이 풀린 상태. 폰 설정은 바꾸지 않는다.
 - `apps/web/dist`: 폰은 PC의 이 빌드를 `ui/manifest`로 받는다(`pnpm --filter @mooner/ade-web build`, 웹을 고친 뒤에는 다시). 개발 서버(Vite)만 쓰면 `ui/manifest`가 `UI_UNAVAILABLE`이라 폰이 옛 화면으로 돌아간다.
+- macOS에서는 Go, JDK 21(`JAVA_HOME`, 없으면 `/usr/libexec/java_home -v 21`), Android SDK(`ANDROID_HOME`, 기본 `~/Library/Android/sdk`), Chrome. 스크린샷은 임시 폴더의 `phone-e2e`에 남는다.
 - Windows에서는 `scripts/verify/bin/claude.exe`(`powershell.exe -File scripts/verify/bin/build-claude-exe.ps1`), Go, JDK 21(`JAVA_HOME`, 기본 `C:\Program Files\Java\jdk-21`), Android SDK(`ANDROID_HOME`, 기본 `%LOCALAPPDATA%\Android\Sdk`), Chrome.
 - 같은 층의 체크아웃: `mooner-ade-hub`, `mooner-ade-plugins`, `mooner-webapps`(`wt/hub-e2e`, `wt/plugins-e2e`, `wt/webapps-e2e` 같은 worktree가 있으면 그쪽을 먼저 찾고, 아니면 `--hub`/`--plugins`/`--webapps`나 `PHONE_E2E_HUB`/`PHONE_E2E_PLUGINS`/`PHONE_E2E_WEBAPPS`). 시험하려는 브랜치를 체크아웃해 둔다.
 
@@ -191,7 +193,7 @@ node scripts/verify/t-phone-e2e.mjs all [--hub <mooner-ade-hub>] [--plugins <moo
 
 ### 로그인·페어링을 자동으로 하는 방법
 
-- 로그인: 앱의 설정 → "계정으로 로그인"을 누르면 폰에 8자리 코드가 뜬다. 스크립트가 그 코드를 DOM에서 읽고, Hub의 dev-login 폼(`GET /enroll?code=…`, `POST /enroll/dev-login`, `POST /enroll/decide`)을 일반 HTTP로 눌러 승인한다. 사용자가 브라우저에서 하는 일과 같다.
+- 로그인: 앱의 설정 → "계정으로 로그인"을 누른다. 옛 Hub에서는 폰에 8자리 코드가 뜨고, 스크립트가 그 코드를 DOM에서 읽는다. PKCE를 쓰는 Hub에서는 코드가 없으므로, 앱이 연 로그인 주소(`/enroll?request=…`)를 로그인 패널의 props(React fiber)에서 읽는다. 그다음 Hub의 dev-login 폼(`POST /enroll/dev-login`, `POST /enroll/decide`)을 일반 HTTP로 눌러 승인한다. 사용자가 브라우저에서 하는 일과 같다. PKCE에서는 승인 화면의 "앱으로 돌아가기" 링크(`moonerade://enrolled?…`)를 `adb`로 앱에 넘긴다.
 - PC 쪽: 같은 방식으로 플러그인의 "계정 연결"을 승인하고, 플러그인 켜기·승인·원격 접속 켜기의 확인 창은 하네스 큐에서 승인한다.
 - 페어링: 플러그인의 "기기 추가 (제어)"가 만든 링크(`moonerade://pair?…`)를 `adb shell am start -a android.intent.action.VIEW -p com.roufin.ade.dev -d '…'`로 앱에 넘긴다(QR 스캔과 같은 경로, 릴리스 앱이 아닌 debug 앱만 지정). 앱의 "페어링 요청"을 누르고, PC의 승인 창을 승인한다. 앱이 보여 준 PC 키 지문이 플러그인의 것과 같은지 로그에 남긴다.
 - PC 열기: 앱의 PC 목록 카드를 눌러 `RemoteUiActivity`가 뜨는 것을 확인한다.
@@ -216,6 +218,18 @@ node scripts/verify/t-phone-e2e.mjs all [--hub <mooner-ade-hub>] [--plugins <moo
 - `scripts/verify/loopback-only.cjs`를 rig의 모든 Node 프로세스(소유 프로세스, ADE 서버, 플러그인 호스트)에 `NODE_OPTIONS --require`로 미리 올린다. 소켓은 loopback으로만 연결할 수 있고, 나머지(예: Claude Code 업데이트 알림이 부르는 npm 레지스트리)는 DNS·TCP 전에 거부하고 `blocked-connections.log`에 남긴다. Hub는 Go 바이너리이며 loopback에만 열고 바깥 설정이 없다. Chrome은 죽은 프록시와 `--host-resolver-rules`로 막는다. `s6`은 `Get-NetTCPConnection`으로 한 번 더 확인한다.
 - 프로세스는 기록한 PID와 명령줄이 맞을 때만 끝낸다(이름으로 죽이지 않는다). `down`은 앱을 로그아웃(Hub에서 폰 삭제, 키·페어링 삭제)하고, 이 rig가 더한 `adb reverse`/`forward`만 지운 뒤 owner를 멈춘다. 앱의 SSH 서버·설정과 `com.roufin.ade`는 건드리지 않는다.
 - 앱 `singleTask` 때문에 `RemoteUiActivity`가 떠 있을 때 `MainActivity`를 다시 시작하면 PC 화면이 닫힌다. 스크립트는 이미 PC 화면이면 그대로 쓴다.
+
+### 데이터 측정 (`t-phone-measure.mjs`)
+
+`login`과 `pair`를 마친 뒤 `node scripts/verify/t-phone-measure.mjs [--seed n] [--modes off,on] [--idle s]`를 실행한다. 이 스크립트는 다음 순서로 동작한다.
+
+1. 테스트 ADE의 데스크톱 창에서 가짜 `claude`의 무거운 턴(`e2e-heavy`, 한 턴에 약 60KB)을 n번 쌓는다.
+2. 데이터 절약을 끈 경우와 켠 경우를 차례로 잰다. 각 경우에 아래를 잰다.
+   - 폰에서 채팅을 다시 불러온다.
+   - 1분 동안 아무것도 하지 않는다.
+   - 보고 있는 채팅에 무거운 턴 2개를 보낸다.
+
+바이트는 중계(`/relay`의 `traffic['/v1/connect']`)가 센 폰 쪽 연결의 양이다. 암호화와 WebSocket 프레임은 포함하고, TCP/IP 헤더는 빠진다. 단계마다 폰 화면이 받은 메시지를 액션별과 종류별로 나눈 값도 로그에 남긴다.
 
 ### 못 하는 것
 

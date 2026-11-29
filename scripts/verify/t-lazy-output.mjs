@@ -3,6 +3,7 @@
 // `lazyOutput` (apps/local-server/src/lazy-output.js): long tool output leaves the chat events, `chat/tool-output` answers from the real route.
 // The window's HTTP API cannot be a lazy session, so `chat/shell-watch` is answered here (the server side of it is tests/plugin-workspace.test.mjs).
 // Usage: VERIFY_OUT=<session> node scripts/verify/t-lazy-output.mjs [--plugins <mooner-ade-plugins checkout>] [--step setup|look|cards|shell]
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -27,6 +28,8 @@ async function api(action, input) {
 
 // ---- the PC side: a project with a chat that has a long and a short Bash result, and a long `!` run
 const folder = mkdtempSync(join(tmpdir(), 'ade-lazy-'));
+// --git: the folder is a repository with one commit, so the page reads Git status (counted in the call list)
+if (argv.includes('--git')) for (const args of [['init', '-q'], ['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'init']]) execFileSync('git', args, { cwd: folder });
 const project = await api('project/open', { path: folder }), projectId = project.id, chat = 'lazy1';
 await api('chat/open', { projectId, id: chat, agent: 'claude' });
 await api('chat/send', { projectId, id: chat, text: 'bigbash' });
@@ -137,7 +140,7 @@ await c.send('Emulation.setDeviceMetricsOverride', { width: 400, height: 800, de
 mkdirSync(join(S, 'shots'), { recursive: true });
 log('phone page loaded; allowed:', summary.api.includes('chat/tool-output'), summary.api.includes('chat/shell-watch'));
 await sleep(4000);
-// --do "click:<text>;clicksel:<css>|<text>;wait:<ms>;shot:<name>;eval:<js>;text:<css>" runs in order (the page is a phone: one action at a time)
+// --do "mark:<name>;click:<text>;clicksel:<css>|<text>;wait:<ms>;shot:<name>;eval:<js>;text:<css>" runs in order (the page is a phone: one action at a time)
 for (const step of (opt('--do', '') || 'shot:lazy-start').split(';').filter(Boolean)) {
   const at = step.indexOf(':'), kind = step.slice(0, at), arg = step.slice(at + 1);
   try {
@@ -146,6 +149,7 @@ for (const step of (opt('--do', '') || 'shot:lazy-start').split(';').filter(Bool
     else if (kind === 'type') { await c.ev("document.querySelector('textarea')?.focus()"); await c.type(arg); }
     else if (kind === 'enter') await c.key('Enter', 'Enter', 0, '\r');
     else if (kind === 'wait') await sleep(Number(arg));
+    else if (kind === 'mark') calls.push(`-- ${arg}`); // splits the call list into phases
     else if (kind === 'shot') log('shot', await c.shot(arg));
     else if (kind === 'eval') log('eval', JSON.stringify(await c.ev(`return (${arg})`)));
     else if (kind === 'text') log('text', JSON.stringify(await c.ev(`return [...document.querySelectorAll(${JSON.stringify(arg)})].map(e => e.innerText.slice(0, 300))`)));

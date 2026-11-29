@@ -1,9 +1,9 @@
 // The phone half of t-phone-e2e.mjs: build/install the debug app, sign in, pair, open the PC, scenarios. See that file for usage.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { adeClient, dir, hubApprove, log, needRig, readManifest, shotsDir, sleep, until, writeManifest } from './phone-rig.mjs';
-import { adbTool, attach, findPage, listPages, PKG, USER_PKG, webviewPort } from './phone-adb.mjs';
+import { adbTool, androidSdk, attach, findPage, listPages, PKG, USER_PKG, webviewPort } from './phone-adb.mjs';
 
 // The PC's UI is served on a per-PC subdomain of ade.remote (https://h<hash>.ade.remote/).
 const REMOTE_URL = /^https:\/\/([\w-]+\.)?ade\.remote\//;
@@ -13,7 +13,7 @@ export const isMain = target => !isRemote(target) && /appassets|localhost|127\.0
 // ---- apk: build and install the debug app pointed at the local Hub ------------------------------------------------------------------------------
 async function apk({ argv, where }) {
   const m = needRig(), adb = adbTool(), webapps = where.webapps(), gradleDir = join(webapps, 'apps/ade/android');
-  if (!existsSync(join(gradleDir, 'gradlew.bat'))) throw new Error(`mooner-webapps checkout을 찾지 못했습니다(${webapps}). --webapps <경로>`);
+  if (!existsSync(join(gradleDir, 'gradle', 'wrapper', 'gradle-wrapper.jar'))) throw new Error(`mooner-webapps checkout을 찾지 못했습니다(${webapps}). --webapps <경로>`);
   const apkFile = join(gradleDir, 'app/build/outputs/apk/debug/app-debug.apk'), marker = join(dir, 'apk.json');
   const built = existsSync(marker) ? JSON.parse(readFileSync(marker, 'utf8')) : null;
   const need = argv.includes('--rebuild') || !existsSync(apkFile) || built?.hubUrl !== m.hubUrl || built?.webapps !== webapps;
@@ -25,8 +25,8 @@ async function apk({ argv, where }) {
     log(`APK 빌드: gradlew ${args.join(' ')}  (로그: ${logFile})`);
     const code = await new Promise(res => {
       // The wrapper's jar is run with java directly (what scripts/release-apk.mjs of mooner-webapps does): no shell, so no .bat quoting.
-      const javaHome = process.env.JAVA_HOME ?? 'C:\\Program Files\\Java\\jdk-21';
-      const child = spawn(join(javaHome, 'bin', 'java'), ['-classpath', join(gradleDir, 'gradle', 'wrapper', 'gradle-wrapper.jar'), 'org.gradle.wrapper.GradleWrapperMain', ...args], { cwd: gradleDir, windowsHide: true, env: { ...process.env, JAVA_HOME: javaHome, ANDROID_HOME: process.env.ANDROID_HOME ?? join(process.env.LOCALAPPDATA, 'Android', 'Sdk') } });
+      const javaHome = process.env.JAVA_HOME ?? (process.platform === 'win32' ? 'C:\\Program Files\\Java\\jdk-21' : execFileSync('/usr/libexec/java_home', ['-v', '21'], { encoding: 'utf8' }).trim());
+      const child = spawn(join(javaHome, 'bin', 'java'), ['-classpath', join(gradleDir, 'gradle', 'wrapper', 'gradle-wrapper.jar'), 'org.gradle.wrapper.GradleWrapperMain', ...args], { cwd: gradleDir, windowsHide: true, env: { ...process.env, JAVA_HOME: javaHome, ANDROID_HOME: androidSdk() } });
       let text = ''; child.stdout.on('data', c => { text += c; }); child.stderr.on('data', c => { text += c; });
       child.on('exit', c => { writeFileSync(logFile, text); res(c); });
     });
@@ -69,13 +69,15 @@ async function login() {
   await page.waitFor('document.querySelector("#root")?.children.length > 0', 30000);
   if (await signedIn(page)) { log('폰은 이미 로그인되어 있습니다.'); return page.close(); }
   await tabTo(page, '설정');
-  if (!await page.ev('return Boolean(document.querySelector(".user-code"))')) await page.tap('button.btn', '계정으로 로그인');
-  const code = await page.waitFor('document.querySelector(".user-code")?.textContent', 20000, '기기 코드');
-  log(`폰에 보이는 기기 코드: ${code}`);
+  if (!await page.ev('return Boolean(document.querySelector(".gate-card"))')) await page.tap('button.btn', '계정으로 로그인');
+  // An older Hub has the phone show a code; a PKCE one (no code) only opens its page, whose address the panel keeps in its props (read from React's fiber).
+  const { code, url } = await page.waitFor(`(() => { const code = document.querySelector('.user-code')?.textContent; if (code) return { code };
+    const el = document.querySelector('.signin-panel'); for (let f = el?.[Object.keys(el).find(k => k.startsWith('__reactFiber'))]; f; f = f.return) if (f.memoizedProps?.state?.verifyUrl) return { url: f.memoizedProps.state.verifyUrl }; })()`, 20000, '기기 코드나 로그인 주소');
+  log(`폰의 로그인: ${code ? `기기 코드 ${code}` : `주소 ${url}`}`);
   adb.screencap('login-1-phone-shows-code'); // usually the browser is already in front, it is the evidence either way
-  await hubApprove(m.hubUrl, { verifyUrl: `${m.hubUrl}/enroll?code=${code}`, userCode: code, name: 'e2e' });
+  const { appLink } = await hubApprove(m.hubUrl, { verifyUrl: url ?? `${m.hubUrl}/enroll?code=${code}`, userCode: code ?? '', name: 'e2e' });
   log('Hub에서 승인(dev-login 폼, 일반 HTTP)');
-  adb.start(); // back to the app: the browser stays behind it
+  if (appLink) adb.view(appLink); else adb.start(); // back to the app (with the code the Hub's page hands back): the browser stays behind it
   await page.waitFor(`[...document.querySelectorAll('nav.bottom-nav button')].some(b => b.textContent.trim() === 'PC')`, 60000, '로그인 완료(PC 탭)');
   log('폰 로그인 완료(PC 탭이 열렸습니다).');
   page.close();
