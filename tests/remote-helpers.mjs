@@ -15,7 +15,9 @@ const b64url = buffer => Buffer.from(buffer).toString('base64url');
 // One Hub can serve several PCs of the account: the first is the options of this call (its per-PC state is `hub.state`), more come from
 // `hub.addHost({ hostId, hostName, api, … })`, which returns the same helpers (pairLink, hostFingerprint, state) for that PC.
 export async function fakeHub(t, { approve = true, ...first } = {}) {
-  const state = { enrolls: 0, polls: 0, refreshes: 0, signedOut: 0, enrollBody: null, refreshToken: 'ahr_1', denyUpgrade: 0, accessGood: ACCESS };
+  // pkce: answer a codeChallenge + loopback redirect like the real Hub (no poll token; approveLoopback() is the browser coming back).
+  // accountId: who signs in (another id is another account).
+  const state = { enrolls: 0, polls: 0, refreshes: 0, signedOut: 0, enrollBody: null, refreshToken: 'ahr_1', denyUpgrade: 0, accessGood: ACCESS, pkce: false, accountId: 'acc' };
   const hosts = new Map();
   const defaults = { hostId: 'host-1', hostName: '작업 PC', api: () => ({}), onWs: null, hello: { api: ['snapshot', 'ui/manifest', 'ui/file'], messages: ['subscribe'], features: [] }, scope: 'control' };
   const makeHost = (spec, own) => {
@@ -35,15 +37,22 @@ export async function fakeHub(t, { approve = true, ...first } = {}) {
     const input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
     const url = new URL(request.url, 'http://hub');
     const authed = request.headers.authorization === `Bearer ${state.accessGood}`;
+    const approved = () => ({ status: 'approved', device: { id: `desktop-${state.enrolls}` }, account: { id: state.accountId, name: '무너' }, accessToken: ACCESS, refreshToken: state.refreshToken, accessExpiresIn: 3600 });
     if (url.pathname === '/v1/enroll/start') {
       state.enrolls++; state.enrollBody = input;
+      if (state.pkce && input.codeChallenge && input.redirect) return json(response, 200, { enrollId: `e${state.enrolls}`, userCode: 'ABCD-1234', verifyUrl: `${hub.url}/enroll?request=e${state.enrolls}`, interval: 0.01, expiresIn: 600 });
       return json(response, 200, { enrollId: 'e1', pollToken: 'p1', userCode: 'ABCD-1234', verifyUrl: `${hub.url}/enroll?code=ABCD-1234`, interval: 0.01, expiresIn: 600 });
+    }
+    if (url.pathname === '/v1/enroll/exchange') {
+      const body = state.enrollBody, sum = createHash('sha256').update(String(input.codeVerifier ?? '')).digest('base64url');
+      if (input.enrollId !== `e${state.enrolls}` || input.code !== 'ahc_back' || sum !== body?.codeChallenge) return json(response, 410, { error: { code: 'gone', message: 'gone' } });
+      return json(response, 200, approved());
     }
     if (url.pathname === '/v1/enroll/poll') {
       state.polls++;
       if (!approve) return json(response, 410, { error: { code: 'gone', message: 'gone' } });
       if (state.polls < 2) return json(response, 200, { status: 'pending' });
-      return json(response, 200, { status: 'approved', device: { id: 'desktop-1' }, account: { id: 'acc', name: '무너' }, accessToken: ACCESS, refreshToken: state.refreshToken, accessExpiresIn: 3600 });
+      return json(response, 200, approved());
     }
     if (url.pathname === '/v1/token/refresh') {
       state.refreshes++;
@@ -122,6 +131,8 @@ export async function fakeHub(t, { approve = true, ...first } = {}) {
     // The link the other PC's settings show.
     pairLink: primary.pairLink, hostFingerprint: primary.hostFingerprint,
     addHost: spec => makeHost(spec, {}),
+    // The browser after approving a PKCE sign-in: back to the loopback address the app sent, with the one-time code.
+    approveLoopback: (request = `e${state.enrolls}`) => fetch(`${state.enrollBody.redirect}?request=${request}&code=ahc_back`),
     // Waits for a condition (a session opened, a message seen).
     async until(check, what = 'condition', ms = 5000) { const end = Date.now() + ms; for (;;) { const value = check(); if (value) return value; if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await new Promise(resolve => setTimeout(resolve, 10)); } }
   };

@@ -57,7 +57,7 @@ export type HubPlugin = {
 };
 export type HubState = {
   available: boolean; host: string | null; signedIn: boolean; account: string | null; error: string | null;
-  device: { userCode: string; verifyUrl: string; expiresAt: number } | null;
+  device: { userCode: string | null; verifyUrl: string; expiresAt: number } | null;
   catalog: { status: 'idle' | 'loading' | 'ok' | 'error'; error: string | null; checkedAt: number | null; plugins: HubPlugin[] } | null;
 };
 export type PluginBadge = { text: string; tone: Tone };
@@ -844,7 +844,9 @@ export function HubSignIn({ hub, bridge }: { hub: HubState | null | undefined; b
           ? <BusyButton busy={Boolean(busy)} running={busy === 'hub:cancel'} onClick={() => run('hub:cancel', () => bridge.cancelHubSignIn!())}>취소</BusyButton>
           : <BusyButton className="primary" busy={Boolean(busy)} running={busy === 'hub:signin'} icon="person" onClick={() => run('hub:signin', () => bridge.signInHub!())}>Hub 로그인</BusyButton>}
     </Row>
-    {!hub.signedIn && hub.device && <Callout tone="info">브라우저에서 MoonerADE Hub에 로그인하고 코드 <b className="mono">{hub.device.userCode}</b>를 승인하세요. <button type="button" className="plugin-link" onClick={() => copyText(hub.device!.userCode)}>코드 복사</button></Callout>}
+    {!hub.signedIn && hub.device && <Callout tone="info">{hub.device.userCode
+      ? <>브라우저에서 MoonerADE Hub에 로그인하고 코드 <b className="mono">{hub.device.userCode}</b>를 입력해 승인하세요. <button type="button" className="plugin-link" onClick={() => copyText(hub.device!.userCode!)}>코드 복사</button></>
+      : '브라우저에서 MoonerADE Hub에 로그인하고 승인하세요.'}</Callout>}
     {(error || hub.error) && <Callout tone="error">{error ?? hub.error}</Callout>}
   </>;
 }

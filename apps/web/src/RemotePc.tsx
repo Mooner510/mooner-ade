@@ -8,10 +8,10 @@ import { Modal } from './views';
 // there, and opens one.
 type Host = { hostId: string; name: string; self: boolean; platform: string; online: boolean; paired: boolean; scope: 'view' | 'control' | null; fingerprint: string | null; keyChanged: boolean; inAccount: boolean; canRequest?: boolean };
 type Offer = { hostId: string; name: string; hostFingerprint: string; myFingerprint: string; alreadyPaired: boolean };
-type RemoteState = { available: boolean; hubHost: string | null; signedIn: boolean; account: string | null; fingerprint: string | null; open: string[] };
+type RemoteState = { available: boolean; hubHost: string | null; signedIn: boolean; account: string | null; fingerprint: string | null; open: string[]; asking?: { hostId: string; code: string } | null };
 export type RemoteBridge = {
-  state(): Promise<RemoteState>; signInStart(): Promise<{ userCode: string; expiresAt: number }>; signInWait(): Promise<{ account: string }>; signInCancel(): Promise<void>; signOut(): Promise<void>;
-  hosts(): Promise<Host[]>; offer(link: string): Promise<Offer>; pair(link: string): Promise<{ hostId: string; name: string; scope: 'view' | 'control' }>; requestStart(hostId: string, scope?: 'view' | 'control'): Promise<{ code: string; hostId: string }>; requestWait(): Promise<{ hostId: string; name: string; scope: 'view' | 'control' }>; requestCancel(): Promise<void>;
+  state(): Promise<RemoteState>; signInStart(): Promise<{ userCode: string | null; expiresAt: number }>; signInWait(): Promise<{ account: string }>; signInCancel(): Promise<void>; signOut(): Promise<void>;
+  hosts(): Promise<Host[]>; offer(link: string): Promise<Offer>; pair(link: string): Promise<{ hostId: string; name: string; scope: 'view' | 'control' }>; requestStart(hostId: string, scope?: 'view' | 'control'): Promise<{ code: string; hostId: string }>; requestWait(): Promise<{ hostId: string; name: string; scope: 'view' | 'control' }>; requestLeave?(): Promise<void>; requestCancel(): Promise<void>;
   forget(hostId: string): Promise<void>; open(hostId: string): Promise<{ reused: boolean }>;
 };
 export const remoteBridge = () => (window as unknown as { adeDesktop?: { remote?: RemoteBridge } }).adeDesktop?.remote;
@@ -20,10 +20,16 @@ const platformName = (platform: string) => ({ darwin: 'macOS', win32: 'Windows',
 export function RemotePcDialog({ onClose }: { onClose(): void }) {
   const bridge = remoteBridge()!;
   const [state, setState] = useState<RemoteState | null>(null), [hosts, setHosts] = useState<Host[] | null>(null), [error, setError] = useState('');
-  const [code, setCode] = useState<string | null>(null), [link, setLink] = useState(''), [offer, setOffer] = useState<Offer | null>(null), [busy, setBusy] = useState('');
+  // signing: a sign-in waiting in the browser; code: the code to type there (null when the browser comes back by itself).
+  const [signing, setSigning] = useState(false), [code, setCode] = useState<string | null>(null), [link, setLink] = useState(''), [offer, setOffer] = useState<Offer | null>(null), [busy, setBusy] = useState('');
   const [asking, setAsking] = useState<{ hostId: string; code: string } | null>(null);
   const alive = useRef(true);
-  useEffect(() => () => { alive.current = false; void bridge.signInCancel().catch(() => {}); void bridge.requestCancel?.().catch(() => {}); }, [bridge]);
+  // Closing the dialog ends a sign-in, but not a connection request: that waits on (the other PC's owner may need a while) and a
+  // notification says how it ended. An older desktop app without requestLeave withdraws it as before.
+  useEffect(() => () => {
+    alive.current = false; void bridge.signInCancel().catch(() => {});
+    void (bridge.requestLeave ? bridge.requestLeave() : bridge.requestCancel?.())?.catch(() => {});
+  }, [bridge]);
   const run = useCallback(async <T,>(what: string, work: () => Promise<T>): Promise<T | undefined> => {
     setError(''); setBusy(what);
     try { return await work(); } catch (cause) { if (alive.current) setError(errorText(cause)); return undefined; } finally { if (alive.current) setBusy(''); }
@@ -33,13 +39,20 @@ export function RemotePcDialog({ onClose }: { onClose(): void }) {
     if (!next || !alive.current) return;
     setState(next);
     if (next.signedIn) { const list = await run('load', () => bridge.hosts()); if (list && alive.current) setHosts(list); }
+    return next;
   }, [bridge, run]);
-  useEffect(() => { void load(); }, [load]);
+  // Waits for the answer to the request this app is making (started here, or before the dialog was last closed).
+  const waitAnswer = useCallback(async (hostId: string, code: string) => {
+    setAsking({ hostId, code });
+    try { await bridge.requestWait().catch((error: { code?: string }) => { if (error.code !== 'CANCELLED') throw error; }); } finally { if (alive.current) setAsking(null); }
+    await load();
+  }, [bridge, load]);
+  useEffect(() => { void load().then(next => { if (next?.asking) void run('request', () => waitAnswer(next.asking!.hostId, next.asking!.code)); }); }, [load, run, waitAnswer]);
 
   const signIn = () => void run('sign-in', async () => {
     const started = await bridge.signInStart();
-    setCode(started.userCode);
-    try { await bridge.signInWait(); } finally { if (alive.current) setCode(null); }
+    setSigning(true); setCode(started.userCode);
+    try { await bridge.signInWait(); } finally { if (alive.current) { setSigning(false); setCode(null); } }
     await load();
   });
   const check = () => void run('offer', async () => setOffer(await bridge.offer(link)));
@@ -48,9 +61,7 @@ export function RemotePcDialog({ onClose }: { onClose(): void }) {
   // Asking without a link: the PC's owner approves on that PC or on a phone paired there; both show the same code.
   const request = (host: Host) => void run('request', async () => {
     const started = await bridge.requestStart(host.hostId);
-    setAsking({ hostId: host.hostId, code: started.code });
-    try { await bridge.requestWait().catch((error: { code?: string }) => { if (error.code !== 'CANCELLED') throw error; }); } finally { if (alive.current) setAsking(null); }
-    await load();
+    await waitAnswer(host.hostId, started.code);
   });
   const forget = (host: Host) => void run('forget', async () => { await bridge.forget(host.hostId); await load(); });
 
@@ -60,9 +71,11 @@ export function RemotePcDialog({ onClose }: { onClose(): void }) {
       {state && !state.available && <p role="alert" className="remote-pc-error">Hub 주소가 올바르지 않습니다.</p>}
       {state?.available && !state.signedIn && <>
         <p>같은 계정으로 로그인한 PC의 무너에이드를 이 PC에서 엽니다.</p>
-        {code ? <>
-          <p>브라우저에서 아래 코드가 같은지 확인하고 승인하세요.</p>
-          <p className="remote-pc-code" aria-live="polite">{code}</p>
+        {signing ? <>
+          {code ? <>
+            <p>브라우저에 아래 코드를 입력하고 승인하세요.</p>
+            <p className="remote-pc-code" aria-live="polite">{code}</p>
+          </> : <p aria-live="polite">브라우저에서 로그인하고 승인하세요.</p>}
           <button type="button" onClick={() => void bridge.signInCancel()}>취소</button>
         </> : <button type="button" className="primary" disabled={Boolean(busy)} onClick={signIn}>로그인</button>}
       </>}
@@ -83,7 +96,7 @@ export function RemotePcDialog({ onClose }: { onClose(): void }) {
               {host.paired && <button type="button" className="primary" disabled={Boolean(busy) || !host.online || host.keyChanged} onClick={() => open(host)}>접속</button>}
             </div>
             {asking?.hostId === host.hostId && <div className="remote-pc-asking">
-              <p>폰이나 그 PC에서 승인하세요. 승인 화면의 코드가 아래와 같은지 확인하세요.</p>
+              <p>폰이나 그 PC에서 승인하세요. 승인 화면의 코드가 아래와 같은지 확인하세요. 창을 닫아도 요청은 이어집니다.</p>
               <p className="remote-pc-code" aria-live="polite">{asking.code}</p>
             </div>}
           </li>)}

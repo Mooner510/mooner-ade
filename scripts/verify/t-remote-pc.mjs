@@ -96,27 +96,45 @@ try {
     const state = await main.ev(`return await ${remote('state()')}`);
     assert(state.available && !state.signedIn, JSON.stringify(state));
   });
-  await check('sign in with a device code, as a desktop device', async () => {
-    const started = await main.ev(`return await ${remote('signInStart()')}`);
-    assert(started.userCode === 'ABCD-1234', JSON.stringify(started));
-    const done = await main.ev(`return await ${remote('signInWait()')}`);
-    assert(done.account === '무너', JSON.stringify(done));
-    assert(hub.state.enrollBody.kind === 'desktop', `kind ${hub.state.enrollBody.kind}`);
+  const remoteButton = 'document.querySelector(".welcome-remote") ?? [...document.querySelectorAll("button")].find(item => item.getAttribute("aria-label") === "다른 PC에 접속")';
+  const openDialog = async () => { await main.waitFor(`Boolean(${remoteButton})`, 30000); return main.ev('const button = document.querySelector(".welcome-remote") ?? [...document.querySelectorAll("button")].find(item => item.getAttribute("aria-label") === "다른 PC에 접속"); if (!button) throw new Error("no 다른 PC에 접속 button"); button.click();'); };
+  const closeDialog = async () => {
+    await main.ev('[...document.querySelectorAll(".remote-pc footer button")].find(item => item.textContent === "닫기").click();');
+    await main.waitFor('!document.querySelector(".remote-pc")');
+  };
+  await check('sign in through the browser coming back to this PC (PKCE, loopback): no code is shown or typed', async () => {
+    hub.state.pkce = true;
+    await openDialog();
+    await main.waitFor('[...document.querySelectorAll(".remote-pc button")].some(item => item.textContent === "로그인")');
+    await main.ev('[...document.querySelectorAll(".remote-pc button")].find(item => item.textContent === "로그인").click();');
+    await main.waitFor('document.querySelector(".remote-pc")?.textContent.includes("브라우저에서 로그인하고 승인하세요.")');
+    assert(!(await main.ev('return Boolean(document.querySelector(".remote-pc .remote-pc-code"))')), 'a code is shown');
+    assert(/^http:\/\/127\.0\.0\.1:\d+\/enrolled$/.test(hub.state.enrollBody.redirect), JSON.stringify(hub.state.enrollBody));
+    assert((await hub.approveLoopback()).status === 200, 'the loopback did not take the code');
+    await main.waitFor('Boolean(document.querySelector(".remote-pc-account"))');
+    assert(hub.state.enrollBody.kind === 'desktop' && hub.state.polls === 0, JSON.stringify({ kind: hub.state.enrollBody.kind, polls: hub.state.polls }));
+    await closeDialog();
   });
   await check('ask to connect without a link: the dialog shows the code the PC computed, and the PC is paired once approved', async () => {
     hub.state.answerRequest = null;
-    await main.ev('const button = document.querySelector(".welcome-remote") ?? [...document.querySelectorAll("button")].find(item => item.getAttribute("aria-label") === "다른 PC에 접속"); if (!button) throw new Error("no 다른 PC에 접속 button"); button.click();');
+    await openDialog();
     await main.waitFor('[...document.querySelectorAll(".remote-pc-list button")].some(item => item.textContent === "연결 요청")');
     await main.ev('[...document.querySelectorAll(".remote-pc-list button")].find(item => item.textContent === "연결 요청").click();');
     const code = await main.waitFor('document.querySelector(".remote-pc-asking .remote-pc-code")?.textContent');
     assert(/^\d{3} \d{3}$/.test(code), `code ${code}`);
     assert(hub.state.requests.length === 1 && hub.state.requests[0].scope === 'control', JSON.stringify(hub.state.requests));
+    // Closing the dialog does not withdraw it: opened again, the same request and code are there.
+    await closeDialog();
+    const asking = (await main.ev(`return await ${remote('state()')}`)).asking;
+    assert(asking?.hostId === 'host-1' && asking.code === code, JSON.stringify(asking));
+    await openDialog();
+    assert(await main.waitFor('document.querySelector(".remote-pc-asking .remote-pc-code")?.textContent') === code, 'the request is not shown again');
     hub.state.sessions.at(-1).send({ t: 'paired', scope: 'control', host: { id: 'host-1', name: 'Other PC' } });
     await main.waitFor('[...document.querySelectorAll(".remote-pc-list button")].some(item => item.textContent === "접속") && !document.querySelector(".remote-pc-asking")');
     const hosts = await main.ev(`return await ${remote('hosts()')}`);
     assert(hosts[0]?.paired && hosts[0].scope === 'control', JSON.stringify(hosts));
-    await main.ev('[...document.querySelectorAll(".remote-pc footer button")].find(item => item.textContent === "닫기").click();');
-    await main.waitFor('!document.querySelector(".remote-pc")');
+    assert(!(await main.ev(`return await ${remote('state()')}`)).asking, 'the request is still listed after it ended');
+    await closeDialog();
   });
   await check('pair with the link the other PC made (it approves in the fake)', async () => {
     const offer = await main.ev(`return await ${remote(`offer(${JSON.stringify(hub.pairLink())})`)}`);

@@ -7,6 +7,7 @@
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import { DEFAULT_HUB_URL } from './hub-client.js';
+import { listen, pkce } from './loopback.js';
 import { createChannel, createHandshake, fingerprint, keyPair, pairingPsk, prologue, safetyCode } from './vendor/noise.js';
 
 const SUBPROTOCOL = 'mooner-ade.v1';
@@ -201,10 +202,11 @@ export function createLink({ connect, hostId, hostKey, key, backoff = { baseMs: 
 
 // ---- the Hub session and this PC's pairings ---------------------------------------------------------------------------------
 const deviceName = () => `ADE - ${String(os.hostname() || 'PC').replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 40).trim() || 'PC'}`;
-const emptyState = () => ({ account: null, deviceId: null, tokens: null, key: null, hosts: [] });
+// accountId: whose PCs `hosts` are. Signing in again to the same account keeps them (and the key); another account starts over.
+const emptyState = () => ({ account: null, accountId: null, deviceId: null, tokens: null, key: null, hosts: [] });
 
 // `store`: { read() → state | null, write(state) }. The state holds secrets (Hub tokens, this PC's Noise key): the caller seals it.
-export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL || DEFAULT_HUB_URL, fetchImpl = globalThis.fetch, dial = (url, options) => new globalThis.WebSocket(url, options), now = Date.now, name = deviceName, platform = process.platform, hostname = os.hostname, backoff, minPollMs = 2000 } = {}) {
+export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL || DEFAULT_HUB_URL, fetchImpl = globalThis.fetch, dial = (url, options) => new globalThis.WebSocket(url, options), now = Date.now, name = deviceName, platform = process.platform, hostname = os.hostname, backoff, minPollMs = 2000, loopback = listen } = {}) {
   let base = null;
   try { base = new URL(baseUrl); } catch { /* unusable below */ }
   if (base && base.protocol !== 'https:' && !isLocal(base.origin)) base = null;
@@ -242,7 +244,8 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
     const response = await request('/v1/token/refresh', { method: 'POST', body: { refreshToken: current.tokens.refresh } });
     if (response.status === 401 || response.status === 403) {
       await response.body?.cancel().catch(() => {});
-      save({ ...emptyState(), hosts: [] });
+      // Only the tokens go: signing in again with the same key keeps the pairings (the PCs move them to the new device id).
+      save({ ...state(), tokens: null });
       throw fail('Hub 로그인이 끝났습니다. 다시 로그인하세요.', 'UNAUTHORIZED');
     }
     if (!response.ok) throw await httpError(response, '로그인을 갱신');
@@ -277,44 +280,69 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
     get account() { return state().account; },
     get fingerprint() { return state().key ? fingerprint(keyPair(b64(state().key.privateKey)).publicKey) : null; },
 
-    // ---- sign in (device code): the browser page to open and the code to compare ----------------------------------------------
+    // ---- sign in: the browser page to open, and the code to type there when the Hub cannot send the browser back ----------------
+    // PKCE with a loopback return first (loopback.js): the browser comes back to this PC, so `userCode` is null and nothing is typed.
+    // A Hub that does not know it answers 400, and the device code way goes on as before.
     async signInStart() {
-      const pair = keyPair();
-      const response = await request('/v1/enroll/start', { method: 'POST', body: { kind: 'desktop', name: name(), platform: String(platform).replace(/[^A-Za-z0-9._-]/g, '').slice(0, 32) || 'unknown', key: pair.publicKey.toString('base64') } });
-      if (!response.ok) throw await httpError(response, '로그인을 시작');
+      // The key this PC already had stays: the PCs that approved it keep doing so after a new sign-in to the same account.
+      const pair = state().key ? keyPair(b64(state().key.privateKey)) : keyPair();
+      const input = { kind: 'desktop', name: name(), platform: String(platform).replace(/[^A-Za-z0-9._-]/g, '').slice(0, 32) || 'unknown', key: pair.publicKey.toString('base64') };
+      const loop = await loopback(), secret = pkce();
+      let response = loop && await request('/v1/enroll/start', { method: 'POST', body: { ...input, codeChallenge: secret.challenge, redirect: loop.redirect } }).catch(error => { loop.close(); throw error; });
+      if (response?.status === 400) { await response.body?.cancel().catch(() => {}); response = null; }
+      if (!response) { loop?.close(); response = await request('/v1/enroll/start', { method: 'POST', body: input }); }
+      if (!response.ok) { loop?.close(); throw await httpError(response, '로그인을 시작'); }
       const body = await json(response);
       let verify = null;
       try { verify = new URL(body?.verifyUrl); } catch { /* checked below */ }
-      // Only the Hub's own page: the code is approved there.
-      if (typeof body?.enrollId !== 'string' || typeof body.pollToken !== 'string' || typeof body.userCode !== 'string' || verify?.origin !== origin) throw fail('Hub의 로그인 응답이 올바르지 않습니다.', 'HTTP');
-      enrolling = { enrollId: body.enrollId, pollToken: body.pollToken, pair, intervalMs: Math.max(minPollMs, (Number(body.interval) || 5) * 1000), endsAt: now() + Math.min(900, Number(body.expiresIn) || 600) * 1000, cancelled: false };
-      return { userCode: body.userCode.slice(0, 20), verifyUrl: verify.href, expiresAt: enrolling.endsAt };
+      const viaCode = typeof body?.pollToken === 'string';
+      // Only the Hub's own page: the sign-in is approved there.
+      if (typeof body?.enrollId !== 'string' || (viaCode && typeof body.userCode !== 'string') || verify?.origin !== origin) { loop?.close(); throw fail('Hub의 로그인 응답이 올바르지 않습니다.', 'HTTP'); }
+      if (viaCode) loop?.close(); else loop.expect(body.enrollId);
+      enrolling = { enrollId: body.enrollId, pollToken: viaCode ? body.pollToken : null, loop: viaCode ? null : loop, verifier: secret.verifier, pair,
+        intervalMs: Math.max(minPollMs, (Number(body.interval) || 5) * 1000), endsAt: now() + Math.min(900, Number(body.expiresIn) || 600) * 1000, cancelled: false };
+      return { userCode: viaCode ? body.userCode.slice(0, 20) : null, verifyUrl: verify.href, expiresAt: enrolling.endsAt };
     },
-    // Waits for the approval in the browser: { account }. A new key comes with a new sign-in, so earlier pairings no longer hold.
+    // Waits for the approval in the browser: { account }. Another account than before starts with no paired PCs.
     async signInWait() {
       const current = enrolling;
       if (!current) throw fail('로그인을 먼저 시작하세요.', 'NOT_STARTED');
+      const denied = () => fail('로그인이 거부되었거나 시간이 지났습니다. 다시 시도하세요.', 'DENIED');
+      const finish = body => {
+        const deviceId = typeof body?.device?.id === 'string' && /^[\w.-]{1,64}$/.test(body.device.id) ? body.device.id : null;
+        if (body?.status !== 'approved' || !deviceId || typeof body.accessToken !== 'string' || typeof body.refreshToken !== 'string' || !(body.accessExpiresIn > 0)) throw fail('Hub의 로그인 응답이 올바르지 않습니다.', 'HTTP');
+        const account = String(body.account?.name ?? '').trim().slice(0, 100) || String(body.account?.email ?? '').trim().slice(0, 100) || '계정';
+        const accountId = typeof body.account?.id === 'string' ? body.account.id.slice(0, 64) : null;
+        const before = state(), same = Boolean(accountId) && before.accountId === accountId;
+        save({ account, accountId, deviceId, tokens: { access: body.accessToken, refresh: body.refreshToken, accessExpiresAt: now() + body.accessExpiresIn * 1000 },
+          key: { privateKey: current.pair.privateKey.toString('base64'), publicKey: current.pair.publicKey.toString('base64') }, hosts: same ? before.hosts : [] });
+        return { account };
+      };
       try {
+        if (current.loop) {
+          // null once cancelled, or when the loopback gives up (10 minutes, as long as the Hub keeps a sign-in).
+          const code = await current.loop.received;
+          if (current.cancelled || !code) throw fail(current.cancelled ? '로그인을 취소했습니다.' : '로그인 시간이 지났습니다. 다시 시도하세요.', current.cancelled ? 'CANCELLED' : 'DENIED');
+          const response = await request('/v1/enroll/exchange', { method: 'POST', body: { enrollId: current.enrollId, code, codeVerifier: current.verifier } });
+          if (response.status === 410) { await response.body?.cancel().catch(() => {}); throw denied(); }
+          if (!response.ok) throw await httpError(response, '로그인을 확인');
+          return finish(await json(response));
+        }
         while (!current.cancelled && now() < current.endsAt) {
           await sleep(current.intervalMs);
           if (current.cancelled) break;
           const response = await request('/v1/enroll/poll', { method: 'POST', body: { enrollId: current.enrollId, pollToken: current.pollToken } });
           if (response.status === 429) { await response.body?.cancel().catch(() => {}); current.intervalMs += 5000; continue; }
-          if (response.status === 410) { await response.body?.cancel().catch(() => {}); throw fail('로그인이 거부되었거나 시간이 지났습니다. 다시 시도하세요.', 'DENIED'); }
+          if (response.status === 410) { await response.body?.cancel().catch(() => {}); throw denied(); }
           if (!response.ok) throw await httpError(response, '로그인을 확인');
           const body = await json(response);
           if (body?.status === 'pending') continue;
-          const deviceId = typeof body?.device?.id === 'string' && /^[\w.-]{1,64}$/.test(body.device.id) ? body.device.id : null;
-          if (body?.status !== 'approved' || !deviceId || typeof body.accessToken !== 'string' || typeof body.refreshToken !== 'string' || !(body.accessExpiresIn > 0)) throw fail('Hub의 로그인 응답이 올바르지 않습니다.', 'HTTP');
-          const account = String(body.account?.name ?? '').trim().slice(0, 100) || String(body.account?.email ?? '').trim().slice(0, 100) || '계정';
-          save({ account, deviceId, tokens: { access: body.accessToken, refresh: body.refreshToken, accessExpiresAt: now() + body.accessExpiresIn * 1000 },
-            key: { privateKey: current.pair.privateKey.toString('base64'), publicKey: current.pair.publicKey.toString('base64') }, hosts: [] });
-          return { account };
+          return finish(body);
         }
         throw fail(current.cancelled ? '로그인을 취소했습니다.' : '로그인 시간이 지났습니다. 다시 시도하세요.', current.cancelled ? 'CANCELLED' : 'DENIED');
-      } finally { if (enrolling === current) enrolling = null; }
+      } finally { current.loop?.close(); if (enrolling === current) enrolling = null; }
     },
-    signInCancel() { if (enrolling) enrolling.cancelled = true; },
+    signInCancel() { if (enrolling) { enrolling.cancelled = true; enrolling.loop?.close(); } },
     async signOut() {
       const tokens = state().tokens;
       if (tokens) { try { const response = await request('/v1/me', { method: 'DELETE', token: tokens.access, timeout: 10_000 }); await response.body?.cancel().catch(() => {}); } catch { /* it stays on the account's list until removed there */ } }

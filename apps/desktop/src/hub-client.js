@@ -12,6 +12,7 @@
 // Kept free of Electron: `fetchImpl` and `now` are injectable for tests.
 import { createHash } from 'node:crypto';
 import os from 'node:os';
+import { listen, pkce } from './loopback.js';
 import { MAX_ASSET, readBody, sha256, versionText } from './plugin-updates.js';
 
 export const DEFAULT_HUB_URL = 'https://ade-hub.mooner510.kr';
@@ -53,7 +54,7 @@ const deviceKey = () => {
 
 // `store` is plugin-core.js createPluginStore: `store.state.hub` is { account, at } (not secret) with a non-enumerable `secret`
 // ({ access, refresh, accessExpiresAt, deviceId }, which opens the sealed file), and update() seals what is written.
-export function createHubClient({ store, baseUrl = process.env.ADE_HUB_URL || DEFAULT_HUB_URL, fetchImpl = globalThis.fetch, now = Date.now, name = deviceName, key = deviceKey, platform = process.platform, timeoutMs = 30_000, downloadTimeoutMs = 5 * 60_000, refreshMarginMs = REFRESH_MARGIN_MS } = {}) {
+export function createHubClient({ store, baseUrl = process.env.ADE_HUB_URL || DEFAULT_HUB_URL, fetchImpl = globalThis.fetch, now = Date.now, name = deviceName, key = deviceKey, platform = process.platform, timeoutMs = 30_000, downloadTimeoutMs = 5 * 60_000, refreshMarginMs = REFRESH_MARGIN_MS, loopback = listen } = {}) {
   let base;
   try { base = new URL(baseUrl); } catch { base = null; }
   if (base && base.protocol !== 'https:' && !isLocal(base.origin)) base = null;
@@ -169,21 +170,35 @@ export function createHubClient({ store, baseUrl = process.env.ADE_HUB_URL || DE
     get signedIn() { return Boolean(store.state.hub); },
     get account() { return store.state.hub?.account ?? null; },
 
-    // ---- signing in (device code) -------------------------------------------------------------------------------------
-    // The browser page to open and the code to show: { enrollId, pollToken, userCode, verifyUrl, interval, expiresAt }.
+    // ---- signing in -------------------------------------------------------------------------------------------------
+    // The browser page to open: { enrollId, pollToken, userCode, verifyUrl, interval, expiresAt, loop, verifier }. PKCE with a loopback
+    // return first (loopback.js): the browser comes back to this PC, `userCode` is null and nothing is typed. A Hub that does not know
+    // it answers 400, and the device code way (pollToken, userCode) goes on as before. `loop` must be closed when the sign-in ends.
     async deviceStart() {
-      const response = await request('/v1/enroll/start', { method: 'POST', body: { kind: 'app', name: name(), platform: String(platform).replace(/[^A-Za-z0-9._-]/g, '').slice(0, 32) || 'unknown', key: key() }, what: '로그인을 시작' });
-      if (!response.ok) throw await statusError(response, '로그인을 시작');
-      const body = await readJson(response, '로그인');
+      const input = { kind: 'app', name: name(), platform: String(platform).replace(/[^A-Za-z0-9._-]/g, '').slice(0, 32) || 'unknown', key: key() };
+      const loop = await loopback(), secret = pkce();
+      let response = loop && await request('/v1/enroll/start', { method: 'POST', body: { ...input, codeChallenge: secret.challenge, redirect: loop.redirect }, what: '로그인을 시작' }).catch(error => { loop.close(); throw error; });
+      if (response?.status === 400) { await response.body?.cancel().catch(() => {}); response = null; }
+      if (!response) { loop?.close(); response = await request('/v1/enroll/start', { method: 'POST', body: input, what: '로그인을 시작' }); }
+      if (!response.ok) { loop?.close(); throw await statusError(response, '로그인을 시작'); }
+      const body = await readJson(response, '로그인').catch(error => { loop?.close(); throw error; });
       let verify = null;
       try { verify = new URL(body?.verifyUrl); } catch { /* checked below */ }
-      // Only the Hub's own page: the code is approved there.
-      if (typeof body?.enrollId !== 'string' || typeof body.pollToken !== 'string' || typeof body.userCode !== 'string' || verify?.origin !== origin) throw fail('MoonerADE Hub의 로그인 응답이 올바르지 않습니다.', 'HTTP');
-      return { enrollId: body.enrollId, pollToken: body.pollToken, userCode: body.userCode.slice(0, 20), verifyUrl: verify.href, interval: Math.max(2, Number(body.interval) || 5), expiresAt: now() + Math.min(900, Number(body.expiresIn) || 600) * 1000 };
+      const viaCode = typeof body?.pollToken === 'string';
+      // Only the Hub's own page: the sign-in is approved there.
+      if (typeof body?.enrollId !== 'string' || (viaCode && typeof body.userCode !== 'string') || verify?.origin !== origin) { loop?.close(); throw fail('MoonerADE Hub의 로그인 응답이 올바르지 않습니다.', 'HTTP'); }
+      if (viaCode) loop?.close(); else loop.expect(body.enrollId);
+      return { enrollId: body.enrollId, pollToken: viaCode ? body.pollToken : null, userCode: viaCode ? body.userCode.slice(0, 20) : null, verifyUrl: verify.href,
+        interval: Math.max(2, Number(body.interval) || 5), expiresAt: now() + Math.min(900, Number(body.expiresIn) || 600) * 1000,
+        loop: viaCode ? null : loop, verifier: viaCode ? null : secret.verifier };
     },
     // One poll: { account } once approved (the session is sealed), { wait: seconds } while pending; throws when denied or expired.
-    async devicePoll({ enrollId, pollToken }) {
-      const response = await request('/v1/enroll/poll', { method: 'POST', body: { enrollId, pollToken }, what: '로그인을 확인' });
+    // With PKCE it waits for the browser to come back to the loopback, then trades the code for the session.
+    async devicePoll({ enrollId, pollToken, loop, verifier }) {
+      if (loop && !loop.got) return { wait: 0 };
+      const response = loop
+        ? await request('/v1/enroll/exchange', { method: 'POST', body: { enrollId, code: loop.got, codeVerifier: verifier }, what: '로그인을 확인' })
+        : await request('/v1/enroll/poll', { method: 'POST', body: { enrollId, pollToken }, what: '로그인을 확인' });
       if (response.status === 429) { await response.body?.cancel().catch(() => {}); return { wait: 5 }; }
       if (response.status === 410) { await response.body?.cancel().catch(() => {}); throw fail('로그인이 거부되었거나 시간이 지났습니다. 다시 시도하세요.', 'DENIED'); }
       if (!response.ok) throw await statusError(response, '로그인을 확인');
