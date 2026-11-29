@@ -22,7 +22,7 @@ import { usageMeterCatalog, type UsageProvider } from './usage-meters';
 import { accentChoices } from './Setup';
 import { trustLabel } from './mcp-trust';
 import { countdownPositionOptions, updatesBridge, type CountdownPosition } from './AppUpdate';
-import { call, can, isRemote } from './transport';
+import { call } from './transport';
 
 type Desktop = { setZoom(percent: number): void; appInfo(): Promise<{ version: string; dev?: boolean; lastSignature?: string }>; checkUpdate(): Promise<string>; getBetaUpdates(): Promise<boolean>; setBetaUpdates(beta: boolean): Promise<boolean>; getSystemCa(): Promise<boolean>; setSystemCa(on: boolean): Promise<boolean> };
 const desktop = () => (window as unknown as { adeDesktop?: Partial<Desktop> }).adeDesktop;
