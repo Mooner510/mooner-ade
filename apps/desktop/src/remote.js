@@ -4,7 +4,7 @@
 //
 // A remote window is the other PC's own web UI in a window of its own, in its own session (partition), with a preload that gives it only
 // `AdeRemoteNative`. Its page may not reach any network: every request goes through the link.
-import { BrowserWindow, clipboard, dialog, ipcMain, protocol, safeStorage, session, shell } from 'electron';
+import { BrowserWindow, clipboard, dialog, ipcMain, Notification, protocol, safeStorage, session, shell } from 'electron';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { createBridge, remoteRequestAllowed } from './remote-bridge.js';
@@ -35,7 +35,23 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
     catch (error) { return { ok: false, error: { code: error.code ?? 'REMOTE_FAILED', message: error.message ?? String(error) } }; }
   });
   const text = value => typeof value === 'string' && value.length <= 2000 ? value : '';
-  handle('state', () => ({ available: remote.available, hubHost: remote.hubHost, signedIn: remote.signedIn, account: remote.account, fingerprint: remote.fingerprint, open: [...windows.keys()] }));
+  // A connection request outlives the dialog: it waits here until the other PC's owner answers (up to 10 minutes), and a dialog opened
+  // again picks it up from `state`. When nobody is looking at it (the dialog closed, or this window in the background), a notification
+  // says how it ended; clicking one for an approval opens that PC.
+  let asking = null;   // { hostId, code, done, watched }
+  const shown = new Set();
+  function announce(ended, hostId, result) {
+    if (ended.watched && getWindow()?.isFocused() || !Notification.isSupported() || result?.code === 'CANCELLED') return;
+    const approved = !(result instanceof Error);
+    const notification = new Notification({ title: approved ? '연결 요청이 승인되었습니다' : '연결 요청이 끝났습니다',
+      body: approved ? `${result.name}에 접속하려면 누르세요.` : String(result.message ?? '') });
+    shown.add(notification);
+    notification.on('close', () => shown.delete(notification));
+    notification.on('click', () => { shown.delete(notification); if (approved) void openHost(hostId).catch(() => {}); });
+    notification.show();
+  }
+  handle('state', () => ({ available: remote.available, hubHost: remote.hubHost, signedIn: remote.signedIn, account: remote.account, fingerprint: remote.fingerprint, open: [...windows.keys()],
+    asking: asking && { hostId: asking.hostId, code: asking.code } }));
   handle('sign-in-start', async () => {
     const info = await remote.signInStart();
     if (!process.env.ADE_REMOTE_NO_BROWSER) void shell.openExternal(info.verifyUrl);   // the Hub's own page (checked in remote-link.js); tests never open a browser
@@ -47,8 +63,16 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
   handle('hosts', () => remote.hosts());
   handle('offer', link => remote.offer(text(link)));
   handle('pair', link => remote.pair(text(link)));
-  handle('request-start', (hostId, scope) => remote.requestStart(text(hostId), scope === 'view' ? 'view' : 'control'));
-  handle('request-wait', () => remote.requestWait());
+  handle('request-start', async (hostId, scope) => {
+    const started = await remote.requestStart(text(hostId), scope === 'view' ? 'view' : 'control');
+    const current = asking = { hostId: started.hostId, code: started.code, watched: true, done: remote.requestWait() };
+    current.done.then(host => announce(current, current.hostId, host), error => announce(current, current.hostId, error))
+      .finally(() => { if (asking === current) asking = null; });
+    return started;
+  });
+  handle('request-wait', () => { if (!asking) throw Object.assign(new Error('연결 요청을 먼저 시작하세요.'), { code: 'NOT_STARTED' }); asking.watched = true; return asking.done; });
+  // The dialog closed: the request goes on, and how it ends is told by a notification.
+  handle('request-leave', () => { if (asking) asking.watched = false; });
   handle('request-cancel', () => remote.requestCancel());
   handle('forget', hostId => { const open = windows.get(text(hostId)); open?.window.close(); remote.forget(text(hostId)); });
   handle('open', hostId => openHost(text(hostId)));

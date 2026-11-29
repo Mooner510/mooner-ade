@@ -1403,9 +1403,12 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     openExternal(started.verifyUrl);
     void pollHub(started);
     changed();
-    return { ...snapshot(), message: `브라우저에서 로그인하고 코드 ${started.userCode}를 승인하세요.` };
+    return { ...snapshot(), message: started.userCode ? `브라우저에서 로그인하고 코드 ${started.userCode}를 입력해 승인하세요.` : '브라우저에서 로그인하고 승인하세요.' };
   }
   async function pollHub(current) {
+    try { await pollHubUntilDone(current); } finally { current.loop?.close(); }
+  }
+  async function pollHubUntilDone(current) {
     let wait = current.interval;
     while (hubDevice === current && !closing && Date.now() < current.expiresAt) {
       await new Promise(resolve => { const timer = setTimeout(resolve, wait * 1000); timer.unref?.(); });
@@ -1429,7 +1432,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     }
     if (hubDevice === current) { hubDevice = null; hubError = '로그인 시간이 지났습니다. 다시 시도하세요.'; changed(); }
   }
-  function cancelHubSignIn() { hubDevice = null; changed(); return snapshot(); }
+  function cancelHubSignIn() { hubDevice?.loop?.close(); hubDevice = null; changed(); return snapshot(); }
   async function signOutHub() {
     needHub();
     const account = store.state.hub?.account;

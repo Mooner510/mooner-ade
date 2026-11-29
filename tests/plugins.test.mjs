@@ -202,7 +202,7 @@ test('nothing runs until plugins are on and the plugin is approved, and a change
 });
 
 test('a plugin can ask through a labelled dialog and answer actions', async t => {
-  const { dir, manager, hosts, asked } = setup(t, { answers: [0, 0, 0] });
+  const { dir, manager, hosts, asked } = setup(t, { answers: [0, 0, 0, 1] });
   plugin(dir);
   await manager.setEnabled(true);
   await manager.approve('example');
@@ -213,6 +213,13 @@ test('a plugin can ask through a labelled dialog and answer actions', async t =>
   assert.equal(asked.at(-1).title, '플러그인: Example');
   assert.match(asked.at(-1).detail, /플러그인 “Example”/);
   assert.deepEqual(child.sent.at(-1), { type: 'confirm-result', id: 'c1', ok: true });
+  // A second choice (altLabel): its own button between the main one and cancel, which stays the default.
+  child.emit('message', { type: 'confirm', id: 'c2', message: '연결할까요?', confirmLabel: '보기만 허용', altLabel: '제어 허용' });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(asked.at(-1).buttons, ['보기만 허용', '제어 허용', '취소']);
+  assert.equal(asked.at(-1).defaultId, 2);
+  assert.equal(asked.at(-1).cancelId, 2);
+  assert.deepEqual(child.sent.at(-1), { type: 'confirm-result', id: 'c2', ok: true, alt: true });
 
   child.emit('message', { type: 'view', view: { fields: [{ key: 'url', label: 'URL' }], actions: [{ id: 'save', label: 'Save' }] } });
   assert.equal(manager.snapshot().plugins[0].view.actions[0].id, 'save');

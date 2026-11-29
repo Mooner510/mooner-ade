@@ -284,9 +284,9 @@ MoonerADE → 플러그인
 
 | 메시지 | 뜻 |
 |---|---|
-| `{type:'init', apiVersion, id, appVersion, dataDir, storage, features}` | 시작. `dataDir`은 `<userData>/plugin-data/<id>`(0700). `storage`는 지난번에 저장한 값. `features`는 이 MoonerADE가 아는 추가 기능(`view.setup`, `view.lists`, `view.document`, `view.password`, `view.folder`, `header`, `updates`, `hub`, `workspace.quiet`, `workspace.lazyOutput`)입니다. 0.6.3 이전 앱에서는 일부 항목이 없을 수 있습니다. `hub`는 `source.hub`를 아는 MoonerADE입니다 |
+| `{type:'init', apiVersion, id, appVersion, dataDir, storage, features}` | 시작. `dataDir`은 `<userData>/plugin-data/<id>`(0700). `storage`는 지난번에 저장한 값. `features`는 이 MoonerADE가 아는 추가 기능(`view.setup`, `view.lists`, `view.document`, `view.password`, `view.folder`, `header`, `updates`, `hub`, `workspace.quiet`, `workspace.lazyOutput`, `confirm.alt`)입니다. 0.6.3 이전 앱에서는 일부 항목이 없을 수 있습니다. `hub`는 `source.hub`를 아는 MoonerADE입니다 |
 | `{type:'action', id, action, values, item?}` | 설정 화면에서 버튼을 눌렀습니다. `values`는 입력칸 값, `item`은 목록(`view.lists`) 항목의 버튼일 때 그 항목의 `id` |
-| `{type:'confirm-result', id, ok}` | 확인 창 결과 |
+| `{type:'confirm-result', id, ok, alt?}` | 확인 창 결과. `altLabel`을 보낸 확인 창이면 `alt`(두 번째 버튼을 눌렀는지)가 함께 옵니다 |
 | `{type:'workspace', ...}` | 작업공간 세션의 응답과 출력(아래 [작업공간](#작업공간-workspace)) |
 | `{type:'feedback/submit', ...}` | 피드백 제출 요청(아래 [피드백](#피드백-feedback)) |
 | `{type:'shutdown'}` | 2초 안에 끝내세요. 안 끝나면 종료시킵니다 |
@@ -300,7 +300,7 @@ MoonerADE → 플러그인
 | `{type:'notify', title, body}` | OS 알림. 제목은 `플러그인: <이름>`이고, `title`(100자)과 `body`(300자)가 본문입니다. 플러그인마다 1분에 10개까지 보여 주고 나머지는 버립니다. 누르면 설정 → 플러그인이 열립니다 |
 | `{type:'badge', badge}` / `{type:'badge', badge:null}` | 상태바 표시 `{text, tone}`(24자, 한 줄) / 지움. 실행 중인 동안 항상 보이고(숨길 수 없음), 누르면 설정 → 플러그인이 열립니다. 플러그인이 멈추면 사라집니다 |
 | `{type:'storage', value}` | 봉인해 저장할 값(JSON 64 KiB 이하). 다음 `init`의 `storage`로 돌아옵니다 |
-| `{type:'confirm', id, message, detail, confirmLabel}` | 네이티브 확인 창 |
+| `{type:'confirm', id, message, detail, confirmLabel, altLabel?}` | 네이티브 확인 창. `altLabel`(30자)을 주면 두 번째 선택 버튼이 생깁니다(예: 보기만 허용 / 제어 허용). 기본 버튼은 늘 취소입니다(`init.features`의 `confirm.alt`. 없는 앱은 `altLabel`을 무시하고 버튼 2개만 그립니다) |
 | `{type:'terminal', env, mcpArgs, autoApprove}` / `{type:'terminal', enabled:false}` | 새 터미널에 더할 환경 변수와 MCP 인자 / 더하지 않음. `autoApprove`는 내장 플러그인만 쓸 수 있습니다 |
 | `{type:'action-result', id, ok, message?, error?}` | `action`에 대한 답 |
 | `{type:'log', level, message}` | MoonerADE 로그에 남깁니다 |
