@@ -3225,6 +3225,7 @@ dialog.feedback-annotate[open] { max-height: calc(100dvh - 2 * max(16px, calc(va
 .changelog-nav-group { display: flex; align-items: center; gap: 8px; margin-top: 6px; padding: 7px 10px 3px; color: var(--muted); font-weight: 600; font-variant-numeric: tabular-nums; }
 .changelog-nav-tag, .changelog-beta { padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 600; color: var(--beta); background: color-mix(in srgb, var(--beta) 14%, transparent); border: 1px solid color-mix(in srgb, var(--beta) 40%, transparent); }
 .changelog-beta { align-self: center; padding: 2px 7px; font-weight: 700; letter-spacing: .08em; }
+.changelog-hub { margin-left: 8px; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 600; vertical-align: 1px; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
 .changelog-nav button[data-beta] { margin-left: 14px; padding-left: 12px; border-radius: 0 6px 6px 0; border-left: 2px solid color-mix(in srgb, var(--beta) 35%, transparent); }
 .changelog-nav button[data-beta][aria-pressed=true] { border-left-color: var(--beta); }
 .changelog-nav button[data-beta] .changelog-nav-version { color: var(--beta); }

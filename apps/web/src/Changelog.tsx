@@ -6,12 +6,16 @@ import changelog from './changelog.json';
 import kinds from './changelog-kinds.json';
 import { changelogIsBeta, changelogIsFresh, changelogIsRich, changelogNewer, changelogPlaysIntro, changelogSeen, hasUnreadChangelogVersions, markChangelogSeen, readChangelogViewed, syncChangelogVersion, writeChangelogViewed } from './changelog-state';
 
-type Entry = { version: string; date: string; time?: string; intro?: { hue: number; tagline: string }; items: { kind: string; title: string; text: string; icon?: string; image?: string; demo?: string }[] };
+type Entry = { version: string; date: string; time?: string; intro?: { hue: number; tagline: string }; items: { kind: string; title: string; text: string; icon?: string; image?: string; demo?: string; hub?: boolean }[] };
 // Items are listed by kind, in the order of changelog-kinds.json (the release notes use the same order).
 const rank = (kind: string) => kinds.indexOf(kind);
 export const entries = (changelog as Entry[]).map(entry => ({ ...entry, items: [...entry.items].sort((a, b) => rank(a.kind) - rank(b.kind)) }));
 // One section per kind (same order as the release notes), so a long version reads as a patch-note page instead of one flat list.
 const groups = (entry: Entry) => kinds.map(kind => ({ kind, items: entry.items.filter(item => item.kind === kind) })).filter(group => group.items.length);
+// Notes only a signed-in Hub account reads. They are not in this repository: the desktop app fetches them from the Hub (nothing when signed out or in a browser)
+// and they are added to the entry of the same version (an entry that is not in changelog.json is not shown), marked with a Hub tag.
+type HubNotes = () => Promise<{ signedIn?: boolean; failed?: boolean; notes?: { version: string; items: Entry['items'] }[] }>;
+const hubNotesCall = () => (window as unknown as { adeDesktop?: { plugins?: { hubNotes?: HubNotes } } }).adeDesktop?.plugins?.hubNotes;
 const seenVersion = changelogSeen;
 const readViewed = readChangelogViewed;
 const writeViewed = writeChangelogViewed;
@@ -52,7 +56,16 @@ export function Changelog({ onClose }: { onClose(): void }) {
   const seen = seenVersion();
   const [selected, setSelected] = useState(entries[0]?.version);
   const [viewed, setViewed] = useState<string[]>(readViewed);
-  const entry = entries.find(item => item.version === selected) ?? entries[0];
+  const [hubItems, setHubItems] = useState<Record<string, Entry['items']>>({});
+  useEffect(() => {
+    let alive = true;
+    void hubNotesCall()?.().then(answer => {
+      if (alive && answer?.signedIn && !answer.failed) setHubItems(Object.fromEntries((answer.notes ?? []).map(note => [note.version, note.items.map(item => ({ ...item, hub: true }))])));
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  const base = entries.find(item => item.version === selected) ?? entries[0];
+  const entry = base && hubItems[base.version] ? { ...base, items: [...base.items, ...hubItems[base.version]].sort((a, b) => rank(a.kind) - rank(b.kind)) } : base;
   const rich = Boolean(entry && isRich(entry.version)), hasIntro = Boolean(entry && playsIntro(entry.version)), intro = hasIntro ? entry?.intro : undefined;
   const [phase, setPhase] = useState<'intro' | 'page'>(() => hasIntro && !calm() ? 'intro' : 'page'), [locked, setLocked] = useState(() => Boolean(entry) && playsThrough(entry.version, viewed));
   // The intro's version sits on the header slot it ends on (`--hx`, `--hy`); `--t0` moves it big to the middle, `--t1` a little smaller.
@@ -108,9 +121,9 @@ export function Changelog({ onClose }: { onClose(): void }) {
               <h4>{group.kind}<small>{group.items.length}</small></h4>
               <ul>{group.items.map(item => {
                 const demo = rich ? item.demo : undefined;
-                return <li key={item.title} style={{ '--i': Math.min(order++, 10) } as CSSProperties} data-kind={item.kind} data-image={!rich && item.image ? '' : undefined} data-demo={demo ? '' : undefined} data-wide={demo && demoWide(demo) ? '' : undefined}>
+                return <li key={`${item.hub ? 'hub:' : ''}${item.title}`} style={{ '--i': Math.min(order++, 10) } as CSSProperties} data-kind={item.kind} data-image={!rich && item.image ? '' : undefined} data-demo={demo ? '' : undefined} data-wide={demo && demoWide(demo) ? '' : undefined}>
                   <Icon name={(item.icon ?? 'sparkles') as Parameters<typeof Icon>[0]['name']} size={18} />
-                  <div><strong>{item.title}</strong><p>{item.text}</p>{demo && <ChangelogDemo name={demo} />}{!rich && item.image && <img src={`/changelog/${item.image}`} alt={item.title} loading="lazy" />}</div>
+                  <div><strong>{item.title}{item.hub && <span className="changelog-hub">Hub</span>}</strong><p>{item.text}</p>{demo && <ChangelogDemo name={demo} />}{!rich && item.image && <img src={`/changelog/${item.image}`} alt={item.title} loading="lazy" />}</div>
                 </li>;
               })}</ul>
             </div>)}

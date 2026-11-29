@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { createHubClient, validEntry } from '../apps/desktop/src/hub-client.js';
+import { createHubClient, validEntry, validNote } from '../apps/desktop/src/hub-client.js';
 import { createPluginStore, validPluginState } from '../apps/desktop/src/plugin-core.js';
 import { sha256, startFakeHub } from '../scripts/verify/hub-fake.mjs';
 
@@ -220,4 +220,26 @@ test('a saved sign-in is checked when read: tokens must look like tokens, and a 
   const client = createHubClient({ store: reopened, baseUrl: 'http://127.0.0.1:9' });
   await assert.rejects(client.catalog(), { code: 'NOT_SIGNED_IN' });
   assert.equal(reopened.state.hub, null, 'forgotten, so the page shows signed out');
+});
+
+test('release notes: the Hub sends them to a signed-in app only, each note is cut to plain text of the known kinds, and nothing is kept on disk', async t => {
+  const { hub, client, signIn, root } = await setup(t);
+  await assert.rejects(() => client.notes('0.7.0'), { code: 'NOT_SIGNED_IN' });
+  await signIn();
+  hub.notes = [
+    { version: '0.7.0', date: '2026-11-30', items: [{ kind: '신규 기능', title: '제목', text: '본문\u0000\n둘째 줄', icon: 'plugin' }, { kind: '없는 종류', title: 'x', text: 'y' }, { kind: '개선', title: '', text: 'y' }, { kind: '개선', title: 'x', text: 'y', icon: '../evil' }] },
+    { version: 'not-a-version', date: '2026-11-30', items: [{ kind: '개선', title: 'x', text: 'y' }] },
+    { version: '0.6.3', date: '2026-11-30 10:00', items: [{ kind: '개선', title: 'x', text: 'y' }] },
+    { version: '0.6.2', date: '2026-11-20', items: [] },
+    'garbage'
+  ];
+  const notes = await client.notes('0.7.0');
+  assert.deepEqual(notes.map(note => note.version), ['0.7.0']);
+  assert.deepEqual(notes[0].items.map(item => [item.kind, item.title, item.icon]), [['신규 기능', '제목', 'plugin'], ['개선', 'x', undefined]]);
+  assert.ok(!/[\u0000-\u0008\u000a-\u001f]/.test(notes[0].items[0].text), 'control characters are replaced');
+  assert.deepEqual(hub.noteApps, ['0.7.0']);
+  await assert.rejects(() => client.notes('not a version'), { code: 'HTTP' });
+  const files = fs.readdirSync(root, { recursive: true }).map(String);
+  assert.ok(!files.some(file => /note/i.test(file)), 'the notes are not stored');
+  assert.equal(validNote({ version: '1.0.0', date: '2026-01-01', items: 'x' }), null);
 });

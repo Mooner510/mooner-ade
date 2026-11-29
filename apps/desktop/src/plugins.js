@@ -133,6 +133,11 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     signOutHub: () => manager.signOutHub(),
     hubCatalog: options => manager.hubCatalog({ force: options?.force === true }),
     hubInstall: (id, expected) => manager.installFromHub(String(id), expected),
+    // The Hub-only release notes for the changelog window; nothing when signed out or the Hub does not answer (the window just shows the public notes).
+    hubNotes: async () => {
+      try { return { signedIn: true, notes: await hub.notes(version) }; }
+      catch (failure) { return failure?.code === 'NOT_SIGNED_IN' ? { signedIn: false, notes: [] } : { signedIn: true, failed: true, notes: [] }; }
+    },
     usageSync: async body => {
       try {
         const localId = typeof body?.localId === 'string' ? body.localId : '';
