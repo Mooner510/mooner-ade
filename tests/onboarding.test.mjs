@@ -50,7 +50,7 @@ test('Chat opens as a chat pane, then switches to the same agent CLI in place', 
   assert.equal(activeTab(tour).pane.kind, 'terminal');
   assert.equal(activeTab(tour).pane.id, leaf.id, 'same pane, same place');
   assert.equal(tour.claude.leaf, leaf.id, 'the switched CLI answers the alert lesson');
-  assert.match(tour.lines[leaf.id].join('\n'), /Cursor CLI/);
+  assert.match(tour.lines[leaf.id].join('\n'), /Cursor Agent/);
   assert.equal(stepDone(step('cli'), tour), true);
   assert.equal(reduce(tour, { type: 'toCli', id: 'l-web' }), tour, 'only a chat switches');
 });

@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-test('an outdated CLI shows the new version, and when it takes effect is the smaller note', async t => {
+test('CLI update notices show both versions and the two actions', async t => {
   const require = createRequire(import.meta.url);
   const { build } = createRequire(require.resolve('vite', { paths: [fileURLToPath(new URL('../apps/web', import.meta.url))] }))('esbuild');
   const directory = await mkdtemp(join(tmpdir(), 'ade-cli-update-'));
@@ -17,7 +17,8 @@ test('an outdated CLI shows the new version, and when it takes effect is the sma
       contents: `
         import { renderToStaticMarkup } from 'react-dom/server';
         import { CliUpdateNotice } from './ClaudeUpdateNotice';
-        export const html = renderToStaticMarkup(<CliUpdateNotice agent="claude" />);
+        export const claude = renderToStaticMarkup(<CliUpdateNotice agent="claude" />);
+        export const codex = renderToStaticMarkup(<CliUpdateNotice agent="codex" />);
       `,
       loader: 'tsx',
       resolveDir: fileURLToPath(new URL('../apps/web/src/', import.meta.url)),
@@ -38,10 +39,10 @@ test('an outdated CLI shows the new version, and when it takes effect is the sma
       },
     }],
   });
-  const { html } = require(outfile);
-  assert.match(html, /Claude Code 업데이트 가능 \(v2\.1\.9\)/);
-  assert.match(html, /class="chat-update-cur"/);
-  assert.match(html, /다음 대화부터 적용됩니다/);
-  const css = await readFile(new URL('../apps/web/src/style.css', import.meta.url), 'utf8');
-  assert.match(css, /\.chat-update-cur \{ margin-left: 6px; color: var\(--muted\); font-size: 10px; font-weight: 400; \}/);
+  const { claude, codex } = require(outfile);
+  for (const [name, html] of [['Claude Code', claude], ['Codex', codex]]) {
+    assert.ok(html.includes(`${name} 업데이트 가능 (v2.0.0 -&gt; v2.1.9)`));
+    assert.match(html, /<button[^>]*>업데이트<\/button><button[^>]*>나중에<\/button>/);
+    assert.doesNotMatch(html, /다음 대화부터 적용됩니다/);
+  }
 });

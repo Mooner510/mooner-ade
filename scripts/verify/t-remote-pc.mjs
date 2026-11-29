@@ -99,7 +99,7 @@ try {
   const remoteButton = 'document.querySelector(".welcome-remote") ?? [...document.querySelectorAll("button")].find(item => item.getAttribute("aria-label") === "다른 PC에 접속")';
   const openDialog = async () => { await main.waitFor(`Boolean(${remoteButton})`, 30000); return main.ev('const button = document.querySelector(".welcome-remote") ?? [...document.querySelectorAll("button")].find(item => item.getAttribute("aria-label") === "다른 PC에 접속"); if (!button) throw new Error("no 다른 PC에 접속 button"); button.click();'); };
   const closeDialog = async () => {
-    await main.ev('[...document.querySelectorAll(".remote-pc footer button")].find(item => item.textContent === "닫기").click();');
+    await main.ev('[...document.querySelectorAll(".remote-pc header button")].find(item => item.getAttribute("aria-label") === "닫기").click();');
     await main.waitFor('!document.querySelector(".remote-pc")');
   };
   await check('sign in through the browser coming back to this PC (PKCE, loopback): no code is shown or typed', async () => {

@@ -488,6 +488,10 @@ summary { cursor: pointer; }
 .quick li > .icon { align-self: center; flex: none; }
 .quick ul:has(> li > .icon) > li:not(.none, :has(> .icon))::before { content: ""; flex: 0 0 16px; }
 .quick li.selected { background: var(--selected); }
+.quick li.primary { padding-block: 10px; font-weight: 600; background: color-mix(in srgb, var(--focus) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--focus) 45%, transparent); }
+.quick li.primary.selected { background: color-mix(in srgb, var(--focus) 26%, transparent); }
+.quick li.primary > .icon { color: var(--focus); }
+.quick li.primary + li:not(.primary) { margin-top: 4px; }
 .quick li small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quick li kbd { margin-left: auto; }
 .quick li.none { color: var(--muted); cursor: default; }
@@ -736,7 +740,6 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .settings-drag { cursor: move; user-select: none; touch-action: none; }
 .settings { display: flex; height: 100%; }
 .settings-nav { width: 180px; flex: none; display: flex; flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 2px; padding: 14px 10px; background: var(--bg); border-right: 1px solid var(--border); min-height: 0; overflow-y: auto; }
-@media (min-width: 761px) { .settings-nav > button:last-child { position: sticky; bottom: -14px; flex: none; background: var(--bg); } } /* a short window scrolls the list; 기본값으로 stays in reach */
 .settings-nav h2 { margin: 0 6px 10px; font-size: 14px; }
 .settings-nav button { display: flex; align-items: center; gap: 8px; padding: 7px 10px; text-align: left; color: var(--muted); }
 .settings-nav button[aria-pressed=true] { color: var(--fg); background: var(--selected); }
@@ -744,8 +747,9 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .settings-content { flex: 1; min-height: 0; display: flex; }
 .settings-body { flex: 1; min-width: 0; overflow-y: auto; padding: 12px 22px 22px; }
 .settings-main > header { flex: none; justify-content: space-between; flex-wrap: nowrap; gap: 10px; padding: 14px 22px 10px; background: var(--overlay); border-bottom: 1px solid var(--border); }
-.settings-main > header h3 { flex: none; }
-.settings-search { flex: 1; min-width: 80px; max-width: 280px; margin-left: auto; }
+.settings-main > header h3 { flex: 1; }
+.settings-searchbar { flex: none; padding: 8px 22px; border-bottom: 1px solid var(--border); }
+.settings-search { display: block; width: 100%; box-sizing: border-box; }
 .settings-search-title { margin: 0 0 8px; font-size: 13px; }
 .search-empty { margin: 8px 0 0; color: var(--muted); }
 .setting-block + .setting-block { margin-top: 24px; }
@@ -886,8 +890,8 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 /* plugins: the settings list, a plugin's detail page and its header panel. They use the app's own parts (settings rows,
    the feedback panel's cards and bottom bar) so a plugin looks like a part of MoonerADE, whatever it puts in its view.
    Cards lift slightly off whatever they sit on (the settings dialog or a panel), so they never read as holes. */
-.plugins { --tone: var(--muted); --plugin-card: color-mix(in srgb, var(--fg) 3%, transparent); --plugin-line: color-mix(in srgb, var(--fg) 8%, transparent); }
-.plugins [data-tone=ok] { --tone: var(--add); } .plugins [data-tone=warn] { --tone: var(--warn); } .plugins [data-tone=error] { --tone: var(--error); } .plugins [data-tone=info] { --tone: var(--info); }
+.plugins, dialog.remote-pc { --tone: var(--muted); --plugin-card: color-mix(in srgb, var(--fg) 3%, transparent); --plugin-line: color-mix(in srgb, var(--fg) 8%, transparent); }
+.plugins [data-tone=ok], dialog.remote-pc [data-tone=ok] { --tone: var(--add); } .plugins [data-tone=warn], dialog.remote-pc [data-tone=warn] { --tone: var(--warn); } .plugins [data-tone=error], dialog.remote-pc [data-tone=error] { --tone: var(--error); } .plugins [data-tone=info], dialog.remote-pc [data-tone=info] { --tone: var(--info); }
 .plugins.plugin-drop-target { border-radius: 10px; outline: 2px dashed var(--accent); outline-offset: 4px; background: var(--accent-soft); }
 .plugin-drop-hint { margin: 0 0 8px; padding: 8px 10px; text-align: center; font-size: 12px; font-weight: 600; color: var(--accent); border-radius: 8px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .plugin-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; margin: 22px 0 8px; }
@@ -1477,7 +1481,8 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
   100% { translate: var(--to-x) var(--to-y); opacity: 0; } }
 @keyframes pointer-click { 0%, 52% { opacity: 0; scale: .3; } 56% { opacity: .9; scale: .4; } 85%, 100% { opacity: 0; scale: 1.5; } }
 /* The Chat showcase's pointer: moved by chat-demo.ts (--x/--y), the copies arrive a beat later as its trail; `press` plays one click. */
-.demo-cursor { position: fixed; z-index: 59; left: 0; top: 0; pointer-events: none; }
+/* In body, above the menus portaled there (z 1000): inside .tour (z 30) the pointer would slip under the 허용 caret's menu. */
+.demo-cursor { position: fixed; z-index: 1001; left: 0; top: 0; pointer-events: none; }
 .demo-cursor > * { position: absolute; left: 0; top: 0; translate: var(--x, 60vw) var(--y, 70vh); transition: translate .62s var(--ease-out); }
 .demo-cursor svg { margin: -2px 0 0 -4px; width: 22px; height: 22px; filter: drop-shadow(0 2px 3px #0007); }
 .demo-cursor .trail { opacity: .3; transition-duration: .74s; } .demo-cursor .trail.far { opacity: .13; transition-duration: .86s; }
@@ -3341,7 +3346,6 @@ dialog.feedback-annotate[open] { max-height: calc(100dvh - 2 * max(16px, calc(va
 .chat-update-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-update.failed .chat-update-text { white-space: normal; }
 .chat-update-title { font-weight: 600; }
-.chat-update-cur { margin-left: 6px; color: var(--muted); font-size: 10px; font-weight: 400; }
 .chat-update .chat-update-text + button { margin-left: 4px; }
 .chat-update-text small { display: block; margin-top: 1px; color: var(--muted, var(--fg)); opacity: .75; font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-update button { flex: none; padding: 2px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--raised); color: var(--fg); font: inherit; cursor: pointer; }
@@ -3621,30 +3625,31 @@ body.pane-dragging { user-select: none; }
 
 /* "다른 PC에 접속" (RemotePc.tsx) */
 .welcome-remote { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; }
-dialog.remote-pc { width: min(560px, 94vw); max-height: 88dvh; flex-direction: column; }
-dialog.remote-pc[open] { display: flex; }
-.remote-pc > header, .remote-pc > footer { padding: 14px 18px; }
-.remote-pc > footer { display: flex; justify-content: flex-end; border-top: 1px solid var(--border); }
-.remote-pc h2 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
-.remote-pc-body { flex: 1; min-height: 0; overflow: auto; padding: 0 18px 14px; display: flex; flex-direction: column; gap: 12px; }
+dialog.remote-pc { width: min(480px, 94vw); max-height: calc(100dvh - 2 * max(24px, calc(var(--win-top) + 4px))); overflow: hidden; }
+dialog.remote-pc[open] { display: flex; flex-direction: column; }
+.remote-pc > header { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 16px 18px 10px; }
+.remote-pc h2 { margin: 0; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.remote-pc-body { flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 0 18px 18px; word-break: keep-all; overflow-wrap: break-word; }
 .remote-pc-body p { margin: 0; }
-.remote-pc-account { display: flex; align-items: center; justify-content: space-between; color: var(--muted); }
-.remote-pc-code { font: 600 22px/1.2 var(--mono); letter-spacing: .08em; }
-.remote-pc-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 8px; }
-.remote-pc-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; }
-.remote-pc-list li + li { border-top: 1px solid var(--border); }
-.remote-pc-list li > div:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
-.remote-pc-list li > div:nth-child(2) { display: flex; gap: 6px; flex-shrink: 0; }
-.remote-pc-list small { color: var(--muted); }
-.remote-pc-asking { flex-basis: 100%; }
-.remote-pc-asking p { margin: 0 0 4px; }
-.remote-pc-list .remote-pc-on { color: var(--add); }
-.remote-pc-empty { color: var(--muted); }
-.remote-pc-warn, .remote-pc-error { color: var(--error); }
-.remote-pc section { display: flex; flex-direction: column; gap: 8px; }
-.remote-pc-row { display: flex; gap: 8px; }
-.remote-pc-row input { flex: 1; min-width: 0; }
-.remote-pc-offer { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.remote-pc-card { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--plugin-line); border-radius: 12px; background: var(--plugin-card); }
+.remote-pc-account { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; }
+.remote-pc-account > span { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); }
+.remote-pc-account strong { color: var(--fg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.remote-pc-account .plugin-button { min-height: 0; height: 28px; padding: 0 10px; font-size: 12px; }
+.remote-pc-code { align-self: stretch; padding: 12px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--input); color: var(--accent); font: 600 22px/1.2 var(--mono); letter-spacing: .12em; text-align: center; user-select: all; }
+.remote-pc-list > li { display: flex; flex-direction: column; }
+.remote-pc-host { display: flex; align-items: center; gap: 12px; padding: 11px 12px; }
+.remote-pc-list .plugin-callout { margin: 0 12px 11px; }
+.remote-pc-host .plugin-row-name { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
+.remote-pc-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.remote-pc-actions { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.remote-pc-asking { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; }
+.remote-pc-body .plugin-token > label { color: var(--muted); }
+.remote-pc-offer { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--plugin-line); border-radius: 12px; background: var(--plugin-card); }
+.remote-pc-offer p { line-height: 1.5; }
+.remote-pc-offer dl { align-self: stretch; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
+.remote-pc-offer dt { color: var(--muted); }
+.remote-pc-offer dd { margin: 0; min-width: 0; }
 /* Older turns of a long chat load as the reader scrolls up; the button is the fallback for keyboard and no-IntersectionObserver use. */
 .chat-earlier { align-self: center; flex: none; padding: 4px 12px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
 .chat-earlier:hover, .chat-earlier:focus-visible { color: var(--fg); border-color: var(--border-strong); }
