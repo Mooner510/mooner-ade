@@ -48,8 +48,8 @@ export function Modal({ children, onClose, className = '', labelledBy, region = 
 export const ModelLabel = ({ text }: { text: string }) => { const match = /^(.*?)( \(1M\))$/.exec(text); return match ? <>{match[1]}<span className="model-1m">{match[2]}</span></> : <>{text}</>; };
 // 16, not 15: an odd box in a 20px label lands on a half pixel, and the glyph then paints a whole pixel off the button's centre.
 const DdIcon = ({ icon, bars }: { icon?: string; bars?: number }) => <SettingGlyph icon={icon} bars={bars} size={16} />;
-export function Dropdown({ value, options, onChange, label, className = '', placeholder, locked, labelOnlyTip }: { value: string; options: { value: string; label: string; color?: string; icon?: string; bars?: number; hint?: string; divider?: boolean }[]; onChange(value: string): void; label: string; className?: string; placeholder?: string; locked?: string; labelOnlyTip?: boolean }) {
-  const root = useRef<HTMLDetailsElement>(null);
+export function Dropdown({ value, options, onChange, label, className = '', placeholder, locked, labelOnlyTip, onOpen }: { value: string; options: { value: string; label: string; color?: string; icon?: string; bars?: number; hint?: string; divider?: boolean }[]; onChange(value: string): void; label: string; className?: string; placeholder?: string; locked?: string; labelOnlyTip?: boolean; onOpen?(): void }) {
+  const root = useRef<HTMLDetailsElement>(null), opened = useRef(onOpen); opened.current = onOpen;
   const list = useRef<HTMLDivElement>(null);
   const close = () => { root.current!.open = false; root.current!.querySelector('summary')!.focus(); };
   // The list is a manual popover (top layer): position: fixed alone is re-anchored to any ancestor with transform/translate/scale
@@ -79,7 +79,7 @@ export function Dropdown({ value, options, onChange, label, className = '', plac
       const menu = list.current!, open = root.current!.open;
       if (open && !menu.matches(':popover-open')) menu.showPopover();
       if (!open && menu.matches(':popover-open')) menu.hidePopover();
-      if (open) place();
+      if (open) { place(); opened.current?.(); }
     });
     observer.observe(root.current!, { attributes: true, attributeFilter: ['open'] });
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('scroll', scroll, true); removeEventListener('resize', resize); observer.disconnect(); };

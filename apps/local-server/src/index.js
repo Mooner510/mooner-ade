@@ -42,7 +42,9 @@ import { DEFAULT_K, validMinK } from './chat-idle-compact.js';
 import { spawnAgent } from './agent-spawn.js';
 import { readClaudeCache, transcriptOf } from './claude-cache.js';
 import { UI_FRAME_CSP, UI_FRAME_HTML } from './ui-frame.js';
-import { createRemoteUi, listFolders } from './remote-ui.js';
+import { createRemoteUi, listFolders, gzipReply, cachedReply, CACHED_ACTIONS } from './remote-ui.js';
+import { createLazyOutput, filledMessage, head, MAX_REPLY } from './lazy-output.js';
+import { terminalAsks, terminalTitle } from './terminal-question.js';
 import { chatLaunchFiles } from './chat-launch-files.js';
 import { builtinWorkspaceRequest, chatWorktreeRoute, peerWorktree } from './chat-worktree-routes.js';
 import { createChatTextStore } from './chat-text.js';
@@ -274,6 +276,11 @@ async function writeJson(file, value) {
 function send(socket, value) {
   if (socket.readyState !== 1) return;
   if (socket.bufferedAmount > 4 * 1024 * 1024) return socket.close(1013, 'Reconnect to replay');
+  // A remote session that saves data gets the message as its filter shapes it (lazy-output.js), possibly later or not at all.
+  if (socket.lazy) socket.lazy.message(value); else deliver(socket, value);
+}
+function deliver(socket, value) {
+  if (socket.readyState !== 1) return;
   const outgoing = socket.workspaceContract ? socket.workspaceContract.event(value) : value;
   if (outgoing) socket.send(JSON.stringify(outgoing));
 }
@@ -408,6 +415,7 @@ function registerTerminal(project, id, native, cwd, initial = '', startedAt = Da
   native.onData(data => {
     status.feed(data); const remoteChanged = remoteAgent.feed(data);
     terminal.buffer.append(data); terminal.sequence++; terminal.pending += data; terminal.activeAt = Date.now();
+    if (data.includes('\x1b]')) terminal.title = terminalTitle(data) ?? terminal.title;
     terminal.flushTimer ??= setTimeout(terminal.flush, 5);
     // Over ssh the output is the only evidence of the remote agent, so a start or exit is reported at once instead of on the next poll.
     if (remoteChanged && terminal.ssh && terminal.agent !== remoteAgent.agent) { terminal.agent = remoteAgent.agent; broadcast(project, { type: 'terminal/agent', id, agent: terminal.agent, ssh: true }); broadcastStatus(project, id, terminal); }
@@ -1149,8 +1157,30 @@ async function route(action, input, project) {
         } finally { project.openingChats--; }
       }
       if (input.agent !== undefined && chat.agent !== input.agent) throw fault('INVALID_INPUT', '저장된 대화의 에이전트가 다릅니다.');
-      return { id, agent: chat.agent, user: os.userInfo().username, ...chat.replay(input.since) };
+      // `outline`: a device that saves data asks for the newest turns only (the older ones come with `chat/history` as it scrolls up).
+      return { id, agent: chat.agent, user: os.userInfo().username, ...(input.outline === true && !input.since ? chat.page() : chat.replay(input.since, { slim: input.slim === true })) };
     });
+    case 'chat/history': {
+      const chat = project.chats.get(text(input.id, '채팅 ID', 128));
+      if (!chat) throw fault('NOT_FOUND', '채팅이 없습니다.', 404);
+      if (!Number.isSafeInteger(input.before)) throw fault('INVALID_INPUT', '잘못된 위치입니다.');
+      return chat.page({ before: input.before, budget: 4000 });
+    }
+    case 'chat/blocks': {
+      const chat = project.chats.get(text(input.id, '채팅 ID', 128));
+      if (!chat) throw fault('NOT_FOUND', '채팅이 없습니다.', 404);
+      if (!Array.isArray(input.messages) || input.messages.length > 200 || input.messages.some(item => typeof item !== 'string')) throw fault('INVALID_INPUT', '잘못된 메시지 목록입니다.');
+      return { events: chat.messages(input.messages) };
+    }
+    // The whole text of one tool result or `!` run, or its first `limit` characters: what a remote device's card asks for when it is opened (lazy-output.js).
+    // `input`: the call's whole input too (a card opened on a device that got only its summary); `limit: 0` asks for the sizes alone.
+    case 'chat/tool-output': {
+      const chat = project.chats.get(text(input.id, '채팅 ID', 128)), ref = text(input.ref, '도구 ID', 256);
+      const found = chat?.output(ref), whole = input.input === true ? chat?.toolInput(ref) : null;
+      if (!found && !whole) throw fault('NOT_FOUND', '이 출력은 더 이상 기록에 없습니다.', 404);
+      const limit = Math.min(Number.isSafeInteger(input.limit) && input.limit >= 0 ? input.limit : Infinity, MAX_REPLY);
+      return { ...Object.fromEntries(Object.entries(found ?? {}).flatMap(([name, value]) => [[name, head(value, limit)], [`${name}Size`, value.length]])), ...(whole && { input: whole }) };
+    }
     case 'chat/sessions': return listChatSessions({ directory: project.directory, agent: input.agent ?? 'claude', exclude: input.exclude });
     // Conversations from the plain `claude` CLI in this project (Claude only: its transcript is the one format ADE reads).
     // Session statistics prefer Claude's transcript and fall back to ADE's retained events.
@@ -1441,7 +1471,11 @@ async function route(action, input, project) {
       if (stamp) (project.treeStates ??= new Map()).set(workspace.root, { stamp, fsVersion, at: Date.now(), result });
       return result;
     }
-    case 'files/read': return { file: await readProjectFile(workspace, input.path) };
+    case 'files/read': {
+      const file = await readProjectFile(workspace, input.path);
+      // The editor polls with the revision it holds: nothing to send back when the text is the same (a phone's slow link, a file of up to 2 MiB).
+      return { file: file && typeof input.revision === 'string' && file.revision === input.revision ? { revision: file.revision, unchanged: true } : file };
+    }
     case 'files/write': return writeProjectFile(workspace, input);
     case 'files/create': await createProjectEntry(workspace, input); return {};
     case 'files/move': await moveProjectEntries(workspace, input); return {};
@@ -1674,6 +1708,16 @@ async function handleClientMessage(socket, message) {
       for (const [id, terminal] of project.terminals) if (terminal.ssh) tagged({ type: 'terminal/ssh', id, ssh: true });
       for (const [id, terminal] of project.terminals) if ('agent' in terminal) tagged({ type: 'terminal/agent', id, agent: terminal.agent, ssh: terminal.ssh });
       for (const [id, terminal] of project.terminals) if (terminal.cache?.value) tagged({ type: 'terminal/cache', id, cache: terminal.cache.value });
+    } else if (message.type === 'terminal/watch') {
+      // A device that saves data shows this terminal (or stopped): its output flows (from `since`, the output it holds) or stops (lazy-output.js).
+      const terminal = project.terminals.get(message.id);
+      if (!socket.lazy || !socket.projects.has(project.id) || !terminal) return;
+      socket.lazy.watchTerminal(message.id, message.on === true);
+      if (message.on !== true) return;
+      terminal.flush();
+      const since = message.since && typeof message.since === 'object' && message.since.stream === terminal.stream ? terminal.buffer.since(message.since.offset) : null;
+      send(socket, { type: 'terminal/replay', projectId: project.id, id: message.id, data: since ?? terminal.buffer.text, ...(since !== null && { append: true }), stream: terminal.stream, offset: terminal.buffer.written,
+        sequence: terminal.sequence, exited: terminal.exited, status: terminal.status.status });
     } else if (message.type === 'unsubscribe') {
       socket.projects.delete(project.id);
       for (const terminal of project.terminals.values()) terminal.sizing.release(socket);
@@ -1734,11 +1778,11 @@ const toApp = (value, done) => { if (verifyPlugins) { verifyPlugins.fromServer(v
 const pluginTerminals = plugin => [...projects.values()].reduce((sum, project) => sum + [...project.terminals.values()].filter(terminal => terminal.openedBy === plugin && !terminal.exited).length, 0);
 // `quiet`: a session the plugin keeps for itself (no person waits on it, e.g. watching agents to notify a phone); it does not
 // count as work in progress for the update restart (busyReport).
-function openPluginSession(address, key, workspaceContract, quiet = false) {
+function openPluginSession(address, key, workspaceContract, quiet = false, lazyOutput = false) {
   const { plugin, apiVersion, generation } = address;
   let pending = 0, closed = false;
   const client = {
-    plugin, apiVersion, generation, workspaceContract, quiet,
+    plugin, apiVersion, generation, workspaceContract, quiet, lazy: null,
     projects: new Set(),
     get readyState() { return closed ? 3 : 1; },
     // Bytes handed to the IPC channel and not yet written; a session that stops reading is closed, as a slow window is.
@@ -1755,7 +1799,16 @@ function openPluginSession(address, key, workspaceContract, quiet = false) {
       toApp({ ...address, op: 'closed' });
     }
   };
+  if (lazyOutput) client.lazy = createLazyOutput({ out: value => deliver(client, value), terminalInfo: (projectId, id) => terminalInfo(projects.get(projectId)?.terminals.get(id)) });
   pluginSessions.set(key, client); clients.add(client);
+}
+// What a device that does not watch a terminal still sees of it: its title and whether its agent asks something (terminal-question.js).
+function terminalInfo(terminal) {
+  if (!terminal) return {};
+  // A 7501 report (a status without `source`) says outright whether the CLI asks; only without one is the output read, as the page does (Panes.tsx).
+  const status = terminal.status.status, agent = status?.agent ?? terminal.agent;
+  if (status && !status.source) return { title: terminal.title, asking: status.state === 'blocked' };
+  return { title: terminal.title, asking: Boolean(agent) && terminalAsks(terminal.buffer.text.slice(-4096), terminal.title ?? '') };
 }
 // A git worktree of one of the project's repositories may host a chat although it lies outside the project folder (a plugin's work folder).
 async function projectWorktree(project, requested) {
@@ -1776,14 +1829,45 @@ async function pluginApi(client, action, input) {
   if (!request) throw fault('NOT_FOUND', '이 플러그인 API 버전에서는 지원하지 않는 작업입니다.', 404);
   const max = workspaceContract.limits.terminals;
   if (action === 'terminal/open' && pluginTerminals(plugin) >= max) throw fault('TERMINAL_LIMIT', `플러그인은 터미널을 최대 ${max}개까지 열 수 있습니다.`);
+  // A remote device that opened a `!` card asks for its live output (and stops asking when it closes the card): what the run has printed so far comes back, the rest as events.
+  // The page turns data saving on or off for its session (always before it subscribes; lazy-output.js).
+  if (action === 'session/lazy') {
+    if (!client.lazy) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+    client.lazy.enable(request.on === true);
+    return workspaceContract.result(action, { on: client.lazy.enabled });
+  }
+  // A chat pane went out of sight: only its status goes on reaching this device, until `chat/open` again.
+  if (action === 'chat/unwatch') {
+    if (!client.lazy) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+    client.lazy.unwatch(text(request.id, '채팅 ID', 128));
+    return workspaceContract.result(action, {});
+  }
+  if (action === 'chat/shell-watch') {
+    if (!client.lazy) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+    const run = text(request.runId, '실행 ID', 256);
+    client.lazy.watch(run, request.on === true);
+    return workspaceContract.result(action, request.on === true ? projects.get(request.projectId)?.chats.get(request.id)?.shellSoFar(run) ?? {} : {});
+  }
   const value = await route(action, request, projects.get(request.projectId));
+  if (client.lazy?.enabled) {
+    if ((action === 'chat/open' || action === 'chat/history') && Array.isArray(value?.events)) value.events = client.lazy.events(value.events);
+    if (action === 'chat/open' && value?.id) client.lazy.opened(value.id, value.state);
+    if (action === 'chat/blocks' && Array.isArray(value?.events)) value.events = value.events.map(filledMessage);
+    if ((action === 'project/open' || action === 'snapshot') && Array.isArray(value?.chats)) value.chats = value.chats.map(item => ({ ...item, state: client.lazy.statusOnly(item.state) }));
+  }
   if (action === 'terminal/open' && value?.id) {
     const terminal = projects.get(input.projectId)?.terminals.get(value.id);
     if (terminal) terminal.openedBy = plugin;
   }
   if (internal) return action === 'chat/peers' && Array.isArray(value) ? value.map(peer => ({ ...peer, worktree: peerWorktree(projects.get(peer.projectId)?.chats.get(peer.id)) })) : value;
-  return workspaceContract.result(action, value);
+  // After the contract's filter (what a plugin may see), and only for the replies worth it on a phone's slow link (web/src/transport.ts asks).
+  const result = workspaceContract.result(action, value);
+  // Answers that rarely change: a device that holds one gets `unchanged` instead of it again (remote-ui.js cachedReply).
+  if (CACHED_ACTIONS.has(action) && typeof request.cache === 'string') return cachedReply(result, request);
+  return GZIP_ACTIONS.has(action) ? gzipReply(result, request) : result;
 }
+const GZIP_ACTIONS = new Set(['chat/open', 'chat/history', 'chat/blocks', 'chat/tool-output', 'chat/sessions', 'files/list', 'files/read', 'git/log']);
+
 function pluginWorkspace(message) {
   const { plugin, op, session, apiVersion, generation } = message;
   const contract = pluginRegistry.get(apiVersion)?.workspace;
@@ -1801,7 +1885,7 @@ function pluginWorkspace(message) {
     if (client) return;
     const sessions = [...pluginSessions.values()].filter(item => item.plugin === plugin).length;
     if (sessions >= contract.limits.sessions) return toApp({ ...address, op: 'closed' });
-    openPluginSession(address, key, contract, message.quiet === true);
+    openPluginSession(address, key, contract, message.quiet === true, message.lazyOutput === true);
   } else if (op === 'close') client?.close();
   else if (op === 'send' && client) {
     const input = client.workspaceContract.clientMessage(message.message);

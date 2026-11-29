@@ -29,7 +29,7 @@ const desktop = () => (window as unknown as { adeDesktop?: Partial<Desktop> }).a
 
 // Whether feedback can be sent right now: the remote-access plugin reports the login it would submit with.
 function FeedbackAvailabilityRow() {
-  const { available, loaded, error } = useFeedback();
+  const { available, loaded, error } = useFeedback(true);
   const kind = !loaded ? 'checking' : error || !available?.ok ? 'off' : available.mode === 'anonymous' ? 'anonymous' : 'account', note = loaded && !error ? submitModeNote(available) : '';
   return <Row title="제출 방식" hint="원격 접속에 로그인했으면 그 계정으로, 아니면 익명으로 개발자에게 전달됩니다.">
     <span className="feedback-mode-wrap">
@@ -119,22 +119,8 @@ function AboutSettings() {
   </>;
 }
 
-export type Section = 'appearance' | 'terminal' | 'ai' | 'chat' | 'status' | 'git' | 'wakatime' | 'plugins' | 'feedback' | 'keys' | 'about';
-const sections: { id: Section; label: string; icon: IconName }[] = [
-  { id: 'appearance', label: '외관', icon: 'panelLeft' },
-  { id: 'terminal', label: '터미널', icon: 'terminal' },
-  { id: 'ai', label: 'AI 툴', icon: 'claude' },
-  { id: 'chat', label: '채팅', icon: 'chat' },
-  { id: 'status', label: '상태바', icon: 'statusBar' },
-  { id: 'git', label: 'Git', icon: 'graph' },
-  { id: 'wakatime', label: 'WakaTime', icon: 'clock' },
-  { id: 'plugins', label: '플러그인', icon: 'plugin' },
-  { id: 'feedback', label: '피드백', icon: 'feedback' },
-  { id: 'keys', label: '단축키', icon: 'code' },
-  { id: 'about', label: '정보', icon: 'info' }
-];
-// The command palette's `,` search opens these (palette entries in main.tsx).
-export const settingsSections: readonly { id: Section; label: string; icon: IconName }[] = sections;
+import { sections, settingsSections, type Section } from './settings-sections';
+export { settingsSections, type Section };
 type AiTab = 'common' | 'claude' | 'codex' | 'cursor';
 const aiTabs: { id: AiTab; label: string; icon: IconName }[] = [
   { id: 'common', label: '공용', icon: 'settings' },
@@ -142,10 +128,9 @@ const aiTabs: { id: AiTab; label: string; icon: IconName }[] = [
   { id: 'codex', label: agentNames.codex, icon: 'codex' },
   { id: 'cursor', label: agentNames.cursor, icon: 'cursor' }
 ];
-export const statusLabels: Record<string, string> = {
-  connection: '연결 상태', path: '프로젝트 경로', branch: '브랜치', cpu: 'CPU 사용률', memory: '메모리 사용량',
-  claudeusage: 'Claude Code 사용량', codexusage: 'Codex 사용량', cursorusage: 'Cursor 사용량', clock: '시계', wakatime: 'WakaTime 오늘 기록', readiness: '에이전트 준비 상태'
-};
+import { statusLabels } from './status-labels';
+import { can, dataSaverChoice, isRemote, setDataSaver } from './transport';
+export { statusLabels };
 const statusHints: Record<string, string> = {
   claudeusage: '5시간/주간 한도 사용률. Claude Code 로그인 정보로 조회합니다.',
   codexusage: '5시간/주간 한도 사용률. Codex ChatGPT 로그인 또는 최근 세션 기록으로 조회합니다.',
@@ -631,7 +616,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
   const [section, setSection] = useState<Section>(initialSection), [aiTab, setAiTab] = useState<AiTab>(initialAiTab), [statusTab, setStatusTab] = useState<'bar' | 'chat'>('bar'), [query, setQuery] = useState(''), [look, setLook] = useState(''), [lookTheme, setLookTheme] = useState('');
   const pluginUpdates = usePluginUpdateCount();
   const searching = query.trim() !== '';
-  const missing = useMissingAgents();
+  const missing = useMissingAgents(true);
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...settings, [key]: value });
   const number = (key: 'fontSize' | 'terminalFontSize' | 'scrollback' | 'sidebarWidth' | 'diffRefresh' | 'lineHeight' | 'cacheWarn' | 'cacheSendWarnMinutes' | 'idleCompactMinK' | 'usageRefresh' | 'letterSpacing' | 'scrollSensitivity' | 'minimumContrast' | 'diffContextLines' | 'systemRefresh' | 'reviewWidth' | 'chatFontSize' | 'chatComposerMax' | 'uiZoom' | 'diffComputeMs', min: number, max: number, step = 1) =>
     <input type="number" min={min} max={max} step={step} value={settings[key]} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= min && value <= max && (step < 1 || Number.isInteger(value))) set(key, value as never); }} />;
@@ -901,6 +886,11 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
             <p className="setting-note">글꼴, 너비, 도구 표시 등은 ‘외관’에서 바꿉니다.</p>
             <Row title="새 출력 따라가기" hint="맨 아래에 있을 때 새 출력을 따라 내려갑니다. 메시지를 보낼 때는 항상 맨 아래로 이동합니다.">{toggle('chatAutoScroll')}</Row>
           </Group>
+          {/* A remote device's own choice (transport.ts): the PC does not keep it, and a change reloads the page. */}
+          {isRemote && can('session/lazy') && <Group title="원격">
+            <Row title="데이터 절약" hint="보고 있는 화면만 받습니다. 도구 내용과 지난 대화는 열거나 스크롤할 때 받습니다. 바꾸면 화면을 다시 불러옵니다.">
+              <input type="checkbox" role="switch" aria-label="데이터 절약" checked={dataSaverChoice()} onChange={event => setDataSaver(event.target.checked)} /></Row>
+          </Group>}
         </SectionFrame>}
         {(searching || section === 'git') && <SectionFrame label="Git" searching={searching}>
           <GitSettings settings={settings} set={set} />

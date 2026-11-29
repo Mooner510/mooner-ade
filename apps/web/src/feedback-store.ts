@@ -1,5 +1,6 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { api } from './api';
+import { cached, cachedCall, dataSaver } from './transport';
 import { isEditable, progressAnnouncer, progressNews, type Feedback, type FeedbackAvailability, type FeedbackProgressInfo, type FeedbackQueue } from './feedback-model';
 import { toast } from './toast';
 
@@ -8,7 +9,11 @@ import { toast } from './toast';
 export type CaptureMode = 'element' | 'window' | 'range';
 export type FeedbackState = { items: Feedback[]; available: FeedbackAvailability | null; queue: FeedbackQueue; progress: FeedbackProgressInfo; loaded: boolean; error: string; currentId: string; capture: CaptureMode | null };
 
-let state: FeedbackState = { items: [], available: null, queue: { size: 0 }, progress: {}, loaded: false, error: '', currentId: '', capture: null };
+type FeedbackList = { items: Feedback[]; available: FeedbackAvailability; queue?: FeedbackQueue; progress?: FeedbackProgressInfo };
+// Saving data, a remote device asks for the list only while a screen that shows it is open (the inbox, settings) and starts from what it kept.
+const kept = dataSaver ? cached<FeedbackList>('feedback/list') : undefined;
+let state: FeedbackState = { items: kept?.items ?? [], available: kept?.available ?? null, queue: kept?.queue ?? { size: 0 }, progress: kept?.progress ?? {}, loaded: Boolean(kept), error: '', currentId: '', capture: null };
+let last: FeedbackList | undefined = kept, viewers = 0;
 const listeners = new Set<() => void>();
 let started = false, timer = 0, loading: Promise<void> | null = null, again = false;
 
@@ -20,7 +25,9 @@ export const feedbackState = () => state;
 const announce = progressAnnouncer();
 async function load() {
   try {
-    const result = await api<{ items: Feedback[]; available: FeedbackAvailability; queue?: FeedbackQueue; progress?: FeedbackProgressInfo }>('feedback/list');
+    const result = await cachedCall<FeedbackList>('feedback/list');
+    if (result === last && state.loaded && !state.error) return; // unchanged (a remote device's kept answer)
+    last = result;
     set({ items: result.items, available: result.available, queue: result.queue ?? { size: 0 }, progress: result.progress ?? {}, loaded: true, error: '' });
     const news = announce(result.items);
     if (news) toast('notifications', news);
@@ -28,6 +35,7 @@ async function load() {
 }
 // Every workspace receives the push, so calls within a short window share one request.
 export function refreshFeedback(delay = 80): Promise<void> {
+  if (dataSaver && !viewers) return Promise.resolve(); // nobody shows it: the next screen that does asks
   clearTimeout(timer);
   return new Promise(resolve => {
     timer = window.setTimeout(() => {
@@ -39,10 +47,18 @@ export function refreshFeedback(delay = 80): Promise<void> {
 }
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  if (!started) { started = true; void refreshFeedback(0); }
+  if (!started && !dataSaver) { started = true; void refreshFeedback(0); }
   return () => { listeners.delete(listener); };
 }
-export const useFeedback = () => useSyncExternalStore(subscribe, feedbackState, feedbackState);
+// `show`: this screen shows the list (the inbox, settings), so saving data it is asked when the screen opens and kept fresh while it is open.
+export function useFeedback(show = false) {
+  useEffect(() => {
+    if (!show || !dataSaver) return;
+    viewers++; void refreshFeedback(0);
+    return () => { viewers--; };
+  }, [show]);
+  return useSyncExternalStore(subscribe, feedbackState, feedbackState);
+}
 
 // A route answered with the updated item: show it right away, without waiting for the push.
 export function applyItem(item: Feedback) {

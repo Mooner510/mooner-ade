@@ -33,7 +33,11 @@ export type ChatState = {
 // `partial` marks a block that is still streaming. `slot` is a streamed tool's content-block index, `partialJson` its input so far.
 type BlockBase = { key?: string; partial?: boolean };
 export type AsyncQuestion = { title: string; options?: string[] | null };
-export type Block = BlockBase & ({ type: 'text'; text: string; questions?: AsyncQuestion[] } | { type: 'thinking'; text: string } | { type: 'tool_use'; id: string; name: string; input: any; slot?: number; partialJson?: string } | { type: 'other'; original: string });
+// A device that saves data (server lazy-output.js) gets a tool's input cut to its summary (`lazyInput: true`) or, in a finished turn, none of it
+// (`lazyInput: 'stub'`), and thinking as its size (`lazy`); the card or the opened process fetches the rest.
+export type Block = BlockBase & ({ type: 'text'; text: string; questions?: AsyncQuestion[] } | { type: 'thinking'; text: string; lazy?: number } | { type: 'tool_use'; id: string; name: string; input: any; slot?: number; partialJson?: string; lazyInput?: true | 'stub' } | { type: 'other'; original: string });
+/** A block whose content this device has not fetched yet (a folded process's tool or thought). */
+export const isStub = (block: Block) => (block.type === 'tool_use' && block.lazyInput === 'stub') || (block.type === 'thinking' && !block.text && Number(block.lazy) > 0);
 /** A tool call the auto-mode classifier refused, as the server recorded it. `rule` is the exact session allow rule it can offer (null: only "allow and retry" by message). `allowed`: the user allowed it without a retry. */
 export type BlockedAction = { toolUseId: string; tool: string; input: Record<string, unknown>; reason: string; rule: string | null; allowed?: boolean };
 export type Approval = { requestId: string; tool: string; input: any; toolUseId?: string; suggestions: unknown[]; questions?: ChatQuestion[]; exists?: boolean; mcp?: { server: string; tool: string } };
@@ -66,14 +70,17 @@ export type Item = ItemBase & (
   | { kind: 'btw'; question: string; status: 'pending' | 'done' | 'error'; answer?: string; error?: string; costUsd?: number | null; tokens?: Tokens; local?: boolean } // /btw: a side question and its answer, client-only (never enters the agent's context)
   | { kind: 'mcp'; local?: boolean } // /mcp: the MCP server list with its controls, client-only
   | { kind: 'usage'; snap: UsageSnap; local?: boolean } // /usage: the report card (context, cost, plan limits), client-only
-  | { kind: 'shell'; id: string; command: string; cwd: string; shell?: string; status: ShellStatus; startedAt: number; lastOutputAt?: number; ms?: number; exitCode?: number | null; signal?: string | null; stdout: string; stderr: string; needsTerminal?: boolean; error?: string; sent?: boolean; skipped?: boolean } // `!command`: a shell command the user ran from the composer (not an agent tool call); stored with its whole output
+  | { kind: 'shell'; id: string; command: string; cwd: string; shell?: string; status: ShellStatus; startedAt: number; lastOutputAt?: number; ms?: number; exitCode?: number | null; signal?: string | null; stdout: string; stderr: string; lazy?: LazySizes; needsTerminal?: boolean; error?: string; sent?: boolean; skipped?: boolean } // `!command`: a shell command the user ran from the composer (not an agent tool call); stored with its whole output (a remote device gets it left out: `lazy` holds the sizes, the card fetches the text)
   | { kind: 'info'; text: string; local?: boolean } // a reply shown as a chat message (markdown): /cost /status /usage /context, whether ADE or the CLI answers
   | ({ kind: 'file_rewind' } & FileRewindData)); // Rewind put the work folder's files back (or an undo of that), turn-changes.ts
 /** How a `!command` run stands: still running, or how it ended (stopped: by the user, interrupted: the app closed under it, limit: it printed too much and was stopped). */
+// Output a remote device did not get in the event (server lazy-output.js): how much there is; the card asks for the text when it is opened.
+export type LazySizes = { stdout: number; stderr: number; stdoutLines: number; stderrLines: number };
+export type ToolResultValue = { content: string; isError: boolean; lazy?: { size: number; lines: number } };
 export type ShellStatus = 'running' | 'done' | 'failed' | 'stopped' | 'timeout' | 'limit' | 'interrupted' | 'error';
 export type AssistantItem = Extract<Item, { kind: 'assistant' }>;
 export type ChatView = {
-  items: Item[]; results: Record<string, { content: string; isError: boolean }>;
+  items: Item[]; results: Record<string, ToolResultValue>;
   // Streamed output grows inside `items` (the assistant item of its message id), so the stored message lands on the same item.
   // `live`: message ids streaming in this turn and whether they belong to a subagent; `liveId` takes deltas that name no message.
   live: Record<string, { sub: boolean; parent?: string }>; liveId: string | null;
@@ -178,7 +185,11 @@ const settleItems = (items: Item[]) => {
   return out;
 };
 const findAssistant = (items: Item[], id: string) => { for (let at = items.length - 1; at >= 0; at--) { const item = items[at]; if (item.kind === 'assistant' && item.id === id) return at; } return -1; };
-const append = (view: ChatView, item: Item): ChatView => ({ ...view, items: [...view.items, item].slice(-MAX_ITEMS) });
+// While a replay runs its items array belongs to the replay alone (replayOwned) and is added to in place: copying up to MAX_ITEMS items for every event was quadratic.
+const append = (view: ChatView, item: Item): ChatView => {
+  if (replayOwned.has(view.items)) { view.items.push(item); if (view.items.length > MAX_ITEMS) view.items.splice(0, view.items.length - MAX_ITEMS); return { ...view }; }
+  return { ...view, items: [...view.items, item].slice(-MAX_ITEMS) };
+};
 
 // What a tool's input says so far, while its JSON is still arriving (`input_json_delta`): the whole object once it parses, else the string fields the card summary uses.
 const PARTIAL_KEYS = /"(command|description|file_path|notebook_path|pattern|url|query|path|prompt|subagent_type)"\s*:\s*"((?:[^"\\]|\\.)*)/g;
@@ -236,6 +247,7 @@ function absorb(existing: Block[], incoming: Block[]): Block[] {
       continue;
     }
     if (block.type !== 'text' && block.type !== 'thinking') { blocks.push({ ...block, key: `b${blocks.length}` } as Block); continue; }
+    if (isStub(block as Block)) { blocks.push({ ...block, key: `b${blocks.length}` } as Block); continue; } // a thought known only by its size
     const next = blockText(block as Block), streamed = blocks.findIndex(item => item.type === block.type && item.partial);
     if (streamed >= 0) {
       const prev = blockText(blocks[streamed]);
@@ -323,11 +335,13 @@ function reduceShell(view: ChatView, event: any, key: string, fresh: boolean): C
     }
     case 'end': {
       const status = SHELL_STATUSES.has(event.status) ? event.status as ShellStatus : 'failed';
-      const change = { status, ms: typeof event.ms === 'number' ? event.ms : undefined, exitCode: typeof event.exitCode === 'number' ? event.exitCode : null, signal: typeof event.signal === 'string' ? event.signal : null, stdout: String(event.stdout ?? ''), stderr: String(event.stderr ?? ''), needsTerminal: event.needsTerminal === true, ...(typeof event.error === 'string' && { error: event.error }) };
+      const change = { status, ms: typeof event.ms === 'number' ? event.ms : undefined, exitCode: typeof event.exitCode === 'number' ? event.exitCode : null, signal: typeof event.signal === 'string' ? event.signal : null, stdout: String(event.stdout ?? ''), stderr: String(event.stderr ?? ''), lazy: Number.isFinite(event.lazy?.stdout) ? { stdout: event.lazy.stdout, stderr: Number(event.lazy.stderr) || 0, stdoutLines: Number(event.lazy.stdoutLines) || 0, stderrLines: Number(event.lazy.stderrLines) || 0 } : undefined, needsTerminal: event.needsTerminal === true, ...(typeof event.error === 'string' && { error: event.error }) };
       // An end whose start is gone (cut off the stored tail) still shows what it printed.
       return known ? patch(() => change) : append(view, { kind: 'shell', key: `shell:${id || key}`, id: id || key, command: '', cwd: '', startedAt: Number(event.at) || Date.now(), ...change, fresh });
     }
     case 'sent': { const ids = new Set(Array.isArray(event.ids) ? event.ids : []); return ids.size ? { ...view, items: view.items.map(item => item.kind === 'shell' && ids.has(item.id) ? { ...item, sent: true, fresh: false } : item) } : view; }
+    // What a run printed before this device started watching it (the answer to `chat/shell-watch`), made by the card itself: never stored, never from the server.
+    case 'snapshot': return known ? patch(() => ({ stdout: String(event.stdout ?? ''), stderr: String(event.stderr ?? ''), lastOutputAt: Date.now() })) : view;
     case 'skip': return { ...view, items: view.items.map(item => item.kind === 'shell' && item.id === event.id ? { ...item, skipped: event.on === true } : item) };
     default: return view;
   }
@@ -392,7 +406,7 @@ export function reduce(view: ChatView, event: any): ChatView {
       return { ...view, tasks };
     }
     case 'tool_result': {
-      const value = { content: String(event.content ?? ''), isError: event.isError === true };
+      const value: ToolResultValue = { content: String(event.content ?? ''), isError: event.isError === true, ...(Number.isFinite(event.lazy?.size) && { lazy: { size: event.lazy.size, lines: Number(event.lazy.lines) || 0 } }) };
       if (replayOwned.has(view.results)) { view.results[event.toolUseId] = value; return { ...view }; }
       return { ...view, results: { ...view.results, [event.toolUseId]: value } };
     }
@@ -488,6 +502,13 @@ export function reduce(view: ChatView, event: any): ChatView {
       if (event.phase === 'applied') return { ...append(view, { kind: 'user', key, text: String(event.text ?? ''), images: Number(event.images) || 0, previews: previewsOf(event), shells: Number(event.shells) || undefined, fresh }), steers: rest };
       return { ...view, steers: rest };
     }
+    // What `chat/blocks` returned for an opened process (made by the page, never stored): the messages' blocks with their tools and thinking filled in.
+    case 'fill': {
+      const byId = new Map<string, Block[]>();
+      for (const stored of Array.isArray(event.events) ? event.events : []) if (stored?.kind === 'message' && Array.isArray(stored.blocks)) byId.set(String(stored.id), [...(byId.get(String(stored.id)) ?? []), ...stored.blocks]);
+      if (!byId.size) return view;
+      return { ...view, items: view.items.map(item => item.kind === 'assistant' && byId.has(item.id) ? { ...item, blocks: absorb([], byId.get(item.id)!) } : item) };
+    }
     // Files changed during a turn and a file restore (chat-snapshots.js on the server, turn-changes.ts here).
     case 'turn_changes': return attachTurnChanges(view, event);
     case 'file_rewind': return applyFileRewind(view, event, key, fresh);
@@ -500,14 +521,22 @@ export function reduce(view: ChatView, event: any): ChatView {
   }
 }
 
+// Older turns a device that saves data fetched as it scrolled up (`chat/history`): their items go in front of the view's, their results and
+// tasks join the view's. Pages are whole turns, so no message is split between two of them.
+export function prependPage(view: ChatView, page: { events?: any[] }): ChatView {
+  const older = fromReplay({ events: page.events ?? [] }), known = new Set(view.items.map(item => item.key));
+  return { ...view, items: [...older.items.filter(item => !known.has(item.key)), ...view.items],
+    results: { ...older.results, ...view.results }, tasks: { ...older.tasks, ...view.tasks } };
+}
+
 // Rebuilds a view from `chat/open`'s replay: stored events in order, then the server's current state and pending approvals.
 // While a replay runs, its results map belongs to the replay alone and is filled in place: copying it for every result made opening a long chat quadratic.
 const replayOwned = new WeakSet<object>();
 export function fromReplay(replay: { events?: any[]; seq?: number; state?: ChatState; approvals?: any[] }): ChatView {
   let view = emptyView();
-  replayOwned.add(view.results);
+  replayOwned.add(view.results); replayOwned.add(view.items);
   for (const event of replay.events ?? []) view = reduce(view, event);
-  view = { ...view, results: { ...view.results } };
+  view = { ...view, items: [...view.items], results: { ...view.results } };
   // A request the log still holds as waiting that the server no longer has: the app (or its server) ended while the agent waited, and the agent's process with it.
   // Without a line the thread just stops after the request, with no card to answer.
   for (const lost of view.approvals.filter(item => !(replay.approvals ?? []).some(live => live.requestId === item.requestId)))
@@ -1059,7 +1088,7 @@ function durableIn(content: string): boolean {
   collectUrls(content, urls);
   return urls.some(url => classifyArtifactUrl(url) === 'durable' || repairDoubledArtifactUrl(url) !== null);
 }
-export function artifactsOf(blocks: Block[], results: Record<string, { content: string; isError: boolean }>): ArtifactRef[] {
+export function artifactsOf(blocks: Block[], results: Record<string, ToolResultValue>): ArtifactRef[] {
   const found = new Map<string, ArtifactRef>();
   for (const block of blocks) {
     if (block.type !== 'tool_use' || !(block.name === 'Artifact' || /^mcp__.+__(batch|create|update|publish)$/.test(block.name))) continue; // read / guide results may quote other links
@@ -1127,6 +1156,9 @@ export function toolSummary(name: string, input: any, root = ''): string {
     // Scheduling: the cron line and what it will say ("57 8 * * * · 테스트 알림 · 반복"); a job is named by its id.
     case 'CronCreate': return line([text(input?.cron), text(input?.prompt), input?.recurring ? '반복' : ''].filter(Boolean).join(', '));
     case 'CronDelete': case 'TaskStop': return line(text(input?.id) || text(input?.task_id) || text(input?.shell_id));
+    // A Codex patch (changes) or a Cursor edit (description, locations): what it changes, by file.
+    case 'Patch': { const files: string[] = Array.isArray(input?.changes) ? input.changes.map((item: any) => text(item?.path)) : Array.isArray(input?.locations) ? input.locations.map((item: any) => text(item?.path)) : [];
+      return line(text(input?.description) || files.filter(Boolean).map(file => relativePath(file, root)).join(', ')); }
     case 'NotebookEdit': return line([relativePath(text(input?.notebook_path), root), text(input?.edit_mode) === 'insert' ? '셀 추가' : text(input?.edit_mode) === 'delete' ? '셀 삭제' : ''].filter(Boolean).join(', '));
     default: if (mcpTool(name)) return mcpSummary(input);
       // A tool called with no input (CronList, ListAgents, EnterPlanMode) has nothing to summarize: no "{}".

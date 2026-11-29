@@ -954,3 +954,56 @@ test('fromReplay fills results in place but ends with the same view as reducing 
   const next = reduce(fast, { seq: 501, kind: 'tool_result', toolUseId: 'tl', content: 'x' });
   assert.notEqual(next.results, fast.results); assert.equal(fast.results.tl, undefined);
 });
+
+test('a lazy tool result keeps its sizes, and a lazy `!` run is filled in by a watching card', () => {
+  let view = reduce(emptyView(), { kind: 'tool_result', seq: 1, toolUseId: 't1', isError: false, content: '', lazy: { size: 5000, lines: 40 } });
+  assert.deepEqual(view.results.t1, { content: '', isError: false, lazy: { size: 5000, lines: 40 } });
+  view = reduce(view, { kind: 'tool_result', seq: 2, toolUseId: 't2', isError: false, content: 'short' });
+  assert.equal(view.results.t2.lazy, undefined);
+
+  view = reduce(view, { kind: 'shell', seq: 3, phase: 'start', id: 'r1', command: 'build', cwd: '/p' });
+  view = reduce(view, { kind: 'shell', phase: 'snapshot', id: 'r1', stdout: 'so far\n', stderr: '' });
+  assert.equal(view.items.find(item => item.kind === 'shell').stdout, 'so far\n');
+  view = reduce(view, { kind: 'shell', phase: 'output', id: 'r1', stream: 'stdout', text: 'more\n' });
+  view = reduce(view, { kind: 'shell', seq: 4, phase: 'end', id: 'r1', status: 'done', exitCode: 0, stdout: '', stderr: '', lazy: { stdout: 9000, stderr: 0, stdoutLines: 300, stderrLines: 0 } });
+  const run = view.items.find(item => item.kind === 'shell');
+  assert.deepEqual(run.lazy, { stdout: 9000, stderr: 0, stdoutLines: 300, stderrLines: 0 });
+  assert.equal(reduce(view, { kind: 'shell', phase: 'snapshot', id: 'unknown', stdout: 'x' }), view, 'a snapshot of an unknown run changes nothing');
+});
+
+test('fromReplay: filling items in place gives the same view as reducing event by event', async () => {
+  const { fromReplay, reduce, emptyView } = await import('../apps/web/src/chat-model.ts');
+  const events = [];
+  for (let n = 0; n < 2100; n++) {
+    events.push({ seq: events.length + 1, kind: 'user', text: `q${n}`, images: 0 });
+    events.push({ seq: events.length + 1, kind: 'message', role: 'assistant', id: `a${n}`, uuid: `u${n}`, blocks: [{ type: 'text', text: `answer ${n}` }] });
+  }
+  let step = emptyView();
+  for (const event of events) step = reduce(step, event);
+  const replayed = fromReplay({ events, seq: events.length });
+  assert.equal(replayed.items.length, step.items.length);
+  assert.deepEqual(replayed.items, step.items);
+  assert.equal(replayed.items.length, 2000);
+  assert.notEqual(replayed.items, fromReplay({ events, seq: events.length }).items);
+});
+
+// A device that saves data (server lazy-output.js): stubs of a folded process, filled when it is opened; older turns put in front as the reader scrolls up.
+test('data saving: a stub thought survives, an opened process is filled, an older page goes in front', async () => {
+  const { reduce, emptyView, fromReplay, prependPage, isStub, toolSummary } = await import('../apps/web/src/chat-model.ts');
+  const stub = { type: 'tool_use', id: 't1', name: 'Bash', input: {}, lazyInput: 'stub' };
+  let view = fromReplay({ seq: 4, events: [
+    { seq: 3, kind: 'user', text: 'q2' },
+    { seq: 4, kind: 'message', id: 'm2', blocks: [{ type: 'thinking', text: '', lazy: 40 }, stub, { type: 'text', text: '답' }] }] });
+  const blocks = view.items.find(item => item.kind === 'assistant').blocks;
+  assert.deepEqual(blocks.map(block => block.type), ['thinking', 'tool_use', 'text'], 'a thought known only by its size is kept');
+  assert.equal(blocks.filter(isStub).length, 2);
+  view = reduce(view, { kind: 'fill', events: [{ kind: 'message', id: 'm2', blocks: [{ type: 'thinking', text: '생각한 내용' }, { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }, { type: 'text', text: '답' }] }] });
+  const filled = view.items.find(item => item.kind === 'assistant').blocks;
+  assert.equal(filled[0].text, '생각한 내용'); assert.deepEqual(filled[1].input, { command: 'ls' }); assert.equal(filled.some(isStub), false);
+  assert.equal(view.seq, 4, 'a fill is not a stored event');
+  const older = prependPage(view, { events: [{ seq: 1, kind: 'user', text: 'q1' }, { seq: 2, kind: 'message', id: 'm1', blocks: [{ type: 'text', text: '처음 답' }] }, { seq: 2.5, kind: 'tool_result', toolUseId: 'x', content: '', isError: false }] });
+  assert.deepEqual(older.items.map(item => item.kind === 'user' ? item.text : item.kind), ['q1', 'assistant', 'q2', 'assistant']);
+  assert.equal(older.seq, 4); assert.ok(older.results.x);
+  assert.equal(toolSummary('Patch', { changes: [{ path: '/w/a.ts' }, { path: '/w/b.ts' }] }, '/w'), 'a.ts, b.ts');
+  assert.equal(toolSummary('Patch', { description: 'Edit a.ts', locations: [{ path: '/w/a.ts' }] }, '/w'), 'Edit a.ts');
+});
