@@ -2,11 +2,13 @@
 // Never touches com.roufin.ade (the user's own app): every call here names the debug app's package, and cleanup removes only what this rig added.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket, shotsDir, sleep, until, writeManifest, readManifest } from './phone-rig.mjs';
 
 export const PKG = 'com.roufin.ade.dev', MAIN_ACTIVITY = 'kr.mooner510.ade.MainActivity', USER_PKG = 'com.roufin.ade';
-const adbExe = () => process.env.ADB ?? join(process.env.ANDROID_HOME ?? join(process.env.LOCALAPPDATA ?? '', 'Android', 'Sdk'), 'platform-tools', 'adb.exe');
+export const androidSdk = () => process.env.ANDROID_HOME ?? (process.platform === 'win32' ? join(process.env.LOCALAPPDATA ?? '', 'Android', 'Sdk') : join(homedir(), 'Library', 'Android', 'sdk'));
+const adbExe = () => process.env.ADB ?? join(androidSdk(), 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb');
 
 export function pickSerial() {
   if (process.env.ANDROID_SERIAL) return process.env.ANDROID_SERIAL;
@@ -66,12 +68,13 @@ export function webviewPort(adb, pkg = PKG) {
   const pid = adb.pidOf(pkg);
   if (!pid) throw new Error(`${pkg}가 실행 중이 아닙니다`);
   const m = readManifest(), known = m?.phone?.forwards?.find(f => f.pid === pid);
-  if (known) return known.port;
+  // A restarted adb server drops its forwards: a recorded one counts only while adb still lists it.
+  if (known && adb.run(['forward', '--list']).includes(`tcp:${known.port} `)) return known.port;
   const sockets = adb.sh('cat /proc/net/unix').split('\n').map(l => /@(webview_devtools_remote_\d+)/.exec(l)?.[1]).filter(Boolean);
   const mine = sockets.find(s => s === `webview_devtools_remote_${pid}`);
   if (!mine) throw new Error(`WebView 디버그 소켓이 없습니다(디버그 빌드가 맞나요?): ${sockets.join(', ')}`);
   const port = adb.forward(`localabstract:${mine}`);
-  writeManifest({ phone: { ...m?.phone, forwards: [...(m?.phone?.forwards ?? []), { pid, port }] } });
+  writeManifest({ phone: { ...m?.phone, forwards: [...(m?.phone?.forwards ?? []).filter(f => f.pid !== pid), { pid, port }] } });
   return port;
 }
 export const listPages = async port => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).filter(t => t.type === 'page');

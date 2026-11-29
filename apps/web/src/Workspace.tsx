@@ -38,7 +38,7 @@ import { StatusMore, StatusSlot, useStatusFit } from './StatusFit';
 import { useBarFit } from './use-bar-fit';
 import { statusLabels } from './status-labels';
 import { aiContext, bytesToBase64, pendingReviewCount, progressNews } from './feedback-model';
-import { can, isRemote, readOnly, remoteClient } from './transport';
+import { can, dataSaver, isRemote, readOnly, remoteClient } from './transport';
 import { openUsageReview } from './usage-review-open';
 import { setDrawer, useMobile } from './mobile';
 import { canCapture, endCapture, ensureDraft, feedbackCall, openFeedback, requestCapture, useFeedback } from './feedback-store';
@@ -755,7 +755,7 @@ ${where}`, [
           // A stream of file events (an agent at work) refreshes Git at most twice a second; a hidden window catches up when it shows (visibilitychange).
           else if (message.type === 'fs') {
             for (const listener of fileListeners.current) listener(message.paths || []);
-            if (refs.active.current && !document.hidden && !refs.fsRefresh.current) refs.fsRefresh.current = window.setTimeout(() => { refs.fsRefresh.current = 0; void refreshGit().catch(cause => { if (!silenceNotGit(cause)) report(cause); }); }, 500);
+            if (refs.active.current && !document.hidden && gitPollRef.current && !refs.fsRefresh.current) refs.fsRefresh.current = window.setTimeout(() => { refs.fsRefresh.current = 0; void refreshGit().catch(cause => { if (!silenceNotGit(cause)) report(cause); }); }, 500);
           }
           else if (message.type === 'terminal' || message.type === 'terminal/replay') {
             const previous = bus.current.buffers.get(message.id);
@@ -846,13 +846,16 @@ ${where}`, [
     return () => clearTimeout(timer);
   }, [project?.id, gitRepositoryId, restoring, paneTabs, activeTab, focus, gitOpen, treeExpanded, agentKey, call, report]);
   // Polling only runs for the project being shown and while the window is visible; coming back refreshes immediately.
+  // With data saving (a phone), only while the Git panel is open: otherwise one read for the branch name.
+  const gitPoll = !dataSaver || gitOpen, gitPollRef = useRef(gitPoll); gitPollRef.current = gitPoll;
   useEffect(() => {
     if (!project?.id || !active) return;
     const tick = () => { if (!document.hidden) void refreshGit().catch(cause => { if (!silenceNotGit(cause)) report(cause); }); };
-    tick(); const timer = setInterval(tick, settings.diffRefresh * 1000);
+    tick(); if (!gitPoll) return;
+    const timer = setInterval(tick, settings.diffRefresh * 1000);
     document.addEventListener('visibilitychange', tick);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
-  }, [project?.id, gitRepositoryId, active, settings.diffRefresh]);
+  }, [project?.id, gitRepositoryId, active, settings.diffRefresh, gitPoll]);
   useEffect(() => { if (zoom && !findLeaf(activePane(), zoom)) setZoom(''); }, [paneTabs, activeTab, zoom]);
   // A maximize that starts or ends re-parents the panes (Panes.tsx): the maximized pane's node moves, which drops the DOM focus, and the other
   // panes mount again, where one taking the focus (a launcher used to) made itself the focused pane. The pane that was or is maximized keeps

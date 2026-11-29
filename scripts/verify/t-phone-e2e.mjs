@@ -68,7 +68,7 @@ async function owner() {
       const url = new URL(req.url, 'http://x'), reply = (code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
       if (url.searchParams.get('token') !== ctlToken) return reply(403, { error: 'token' });
       if (url.pathname === '/cut') { const ms = Number(url.searchParams.get('ms') ?? 8000); void relay.cut(ms); return reply(200, { cutMs: ms }); }
-      if (url.pathname === '/relay') return reply(200, { open: relay.open, accepted: relay.accepted, events: relay.events.slice(-20) });
+      if (url.pathname === '/relay') return reply(200, { open: relay.open, accepted: relay.accepted, events: relay.events.slice(-20), traffic: relay.traffic });
       if (url.pathname === '/stop') { reply(200, { stopping: true }); setTimeout(() => shutdown(0), 100); return; }
       reply(404, {});
     });
