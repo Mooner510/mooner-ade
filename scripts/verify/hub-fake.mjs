@@ -39,7 +39,7 @@ const token = prefix => `${prefix}${randomBytes(18).toString('base64url')}`;
 // `plugins` are added with hub.publish({ id, version, name, description, grants, zip }); the zip is whatever bytes the test wants served.
 export function createHubRoutes() {
   const hub = {
-    requests: [], plugins: new Map(), enrolls: new Map(),
+    requests: [], plugins: new Map(), enrolls: new Map(), notes: [],
     account: { id: 'acc-1', name: '시험 계정', email: 'tester@example.invalid' },
     // 'auto': the first poll after the enroll is approved; 'manual': approve(); 'deny': the enroll is refused.
     approval: 'auto', accessTtl: 3600, access: null, refresh: null, deviceId: null, refreshCalls: 0, signedOut: 0,
@@ -75,7 +75,7 @@ export function createHubRoutes() {
   // GET /__test/requests.
   hub.handle = async (req, res) => {
     const url = new URL(req.url, 'http://hub.invalid'), path = url.pathname;
-    if (!/^\/(v1\/(enroll|token|plugins|me)|__test)(\/|$)/.test(path)) return false;
+    if (!/^\/(v1\/(enroll|token|plugins|me|notes)|__test)(\/|$)/.test(path)) return false;
     const chunks = []; for await (const chunk of req) chunks.push(chunk);
     let body = {}; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { /* not JSON */ }
     const auth = (req.headers.authorization ?? '').replace(/^Bearer /, '') || null;
@@ -139,6 +139,8 @@ export function createHubRoutes() {
     if (!hub.access || auth !== hub.access) return error(res, 401, 'token-expired'), true;
     if (hub.denied) return error(res, 403, 'access-denied'), true;
     if (req.method === 'DELETE' && path === '/v1/me') { hub.signedOut++; hub.revokeAll(); send(res, 200, {}); return true; }
+    // `hub.notes` is what the Hub would hold; `hub.noteApps` records the app versions asked for.
+    if (req.method === 'GET' && path === '/v1/notes') { (hub.noteApps ??= []).push(url.searchParams.get('app')); send(res, 200, { notes: hub.notes }); return true; }
     if (hub.disabled && path.startsWith('/v1/plugins')) return error(res, 503, 'plugins_disabled'), true;
     if (hub.unavailable && path.startsWith('/v1/plugins')) return error(res, 503, 'plugins_unavailable'), true;
     if (req.method === 'GET' && path === '/v1/plugins') {

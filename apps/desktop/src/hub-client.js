@@ -42,6 +42,23 @@ export function validEntry(value) {
   };
 }
 
+// Release notes that only a signed-in account sees. They live on the Hub, never in this public repository (CLAUDE.md, "Release notes").
+// Like everything the Hub sends, they are data: each field is cut to the shape the changelog window draws (plain text only).
+const NOTE_KINDS = ['신규 기능', '개선', '변경', '버그 수정', '최적화'];
+const MAX_NOTES = 200, MAX_NOTE_ITEMS = 40;
+const clean = (value, max) => typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : '';
+export function validNote(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const version = versionText(value.version);
+  if (!version || typeof value.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value.date) || !Array.isArray(value.items)) return null;
+  const items = value.items.slice(0, MAX_NOTE_ITEMS).map(item => {
+    const title = clean(item?.title, 80), text = clean(item?.text, 600);
+    if (!NOTE_KINDS.includes(item?.kind) || !title || !text) return null;
+    return { kind: item.kind, title, text, ...(typeof item.icon === 'string' && /^[a-z0-9-]{1,30}$/.test(item.icon) && { icon: item.icon }) };
+  }).filter(Boolean);
+  return items.length ? { version, date: value.date, items } : null;
+}
+
 // The name this PC has in the account's device list.
 const deviceName = () => `ADE - ${String(os.hostname() || 'PC').replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 40).trim() || 'PC'}`;
 // The same for this user on this PC every time (a hash of the host and user name, not a secret). The Hub replaces an earlier device of
@@ -233,6 +250,17 @@ export function createHubClient({ store, baseUrl = process.env.ADE_HUB_URL || DE
         ? body.managedIds.slice(0, MAX_PLUGINS).filter(id => typeof id === 'string' && PLUGIN_ID.test(id))
         : plugins.map(entry => entry.id);
       return { plugins, managedIds, incompatible: entries(body.incompatible), checkedAt: now() };
+    },
+    // The notes this account may read for app version `appVersion`: [{ version, date, items }], newest first. The Hub already holds back newer
+    // versions and betas this app may not see, and the window shows them only on the entries that exist in the public changelog.
+    async notes(appVersion) {
+      const version = versionText(appVersion);
+      if (!version) throw fail('앱 버전이 올바르지 않습니다.', 'HTTP');
+      const response = await authed(`/v1/notes?app=${encodeURIComponent(version)}`, { what: '변경 노트를 받지' });
+      if (!response.ok) throw await statusError(response, '변경 노트를 받지');
+      const body = await readJson(response, '변경 노트');
+      if (!Array.isArray(body?.notes)) throw fail('MoonerADE Hub의 변경 노트가 올바르지 않습니다.', 'HTTP');
+      return body.notes.slice(0, MAX_NOTES).map(validNote).filter(Boolean);
     },
     // The same call plugin-updates.js createGithub().latest makes: what the Hub has now for plugin `id`.
     async latest(_source, id, { apiVersions } = {}) {
