@@ -105,6 +105,20 @@ if (!stream) {
       for (let i = 1; i <= n; i++) { say(`스트림 ${tag ? tag + ' ' : ''}${i}/${n}번째 줄입니다.`); await wait(600); }
       result(`stream ${n}`); return;
     }
+    // `e2e-heavy [tag]`: a turn the size of a real working one (a thought, Read 21 KB, Bash 27 KB of output, Grep, Edit and Write with KBs of input, a short answer),
+    // for measuring what the phone receives (t-phone-e2e.mjs measure).
+    if (text.includes('e2e-heavy')) {
+      const tag = /e2e-heavy\s+(\w+)/.exec(text)?.[1] ?? '', n = Date.now();
+      const code = (k, lines) => Array.from({ length: lines }, (_, i) => `  const v${i} = compute(${(i * 7919 + k) % 9973}, '${crypto.createHash('sha1').update(tag + k + ':' + i).digest('hex').slice(0, 12)}'); // step ${i}`).join('\n');
+      asst([{ type: 'thinking', thinking: '파일을 읽고 고칠 곳을 찾는다. '.repeat(60) }]);
+      for (const [name, input, out] of [['Read', { file_path: `src/heavy-${tag}.ts` }, code(1, 300)], ['Bash', { command: 'pnpm test --reporter verbose', description: '테스트 실행' }, code(2, 380)],
+        ['Grep', { pattern: 'compute\\(', path: 'src' }, code(3, 70)], ['Edit', { file_path: `src/heavy-${tag}.ts`, old_string: code(4, 40), new_string: code(5, 45) }, 'The file has been updated.'],
+        ['Write', { file_path: `src/new-${tag}.ts`, content: code(6, 110) }, 'File created successfully.']]) {
+        const id = `toolu_h${name}_${n}`; asst([{ type: 'tool_use', id, name, input }]); await wait(150); toolResult(id, out);
+      }
+      say(`## 정리 ${tag}\n\n` + Array.from({ length: 8 }, (_, i) => `${i + 1}. 바뀐 점 ${i + 1}: 계산을 한곳으로 모으고 테스트를 고쳤습니다.`).join('\n'));
+      result('heavy'); return;
+    }
     if (text.includes('e2e-echo')) { say('echo: ' + text); result(); return; }
     // Turn change card and file Rewind (chat-snapshots.js): `fsedit write <path> <text>; delete <path>` changes files in the working folder the way
     // a Bash tool would, after the turn's start snapshot (ctl.json {"fsms":N}, default 1.5 s), and answers with a uuid so Rewind can pick that answer.
