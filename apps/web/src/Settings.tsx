@@ -90,6 +90,7 @@ const aiTabs: { id: AiTab; label: string; icon: IconName }[] = [
   { id: 'cursor', label: agentNames.cursor, icon: 'cursor' }
 ];
 import { statusLabels } from './status-labels';
+import { can, dataSaverChoice, isRemote, setDataSaver } from './transport';
 export { statusLabels };
 const statusHints: Record<string, string> = {
   claudeusage: '5시간/주간 한도 사용률. Claude Code 로그인 정보로 조회합니다.',
@@ -846,6 +847,11 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
             <p className="setting-note">글꼴, 너비, 도구 표시 등은 ‘외관’에서 바꿉니다.</p>
             <Row title="새 출력 따라가기" hint="맨 아래에 있을 때 새 출력을 따라 내려갑니다. 메시지를 보낼 때는 항상 맨 아래로 이동합니다.">{toggle('chatAutoScroll')}</Row>
           </Group>
+          {/* A remote device's own choice (transport.ts): the PC does not keep it, and a change reloads the page. */}
+          {isRemote && can('session/lazy') && <Group title="원격">
+            <Row title="데이터 절약" hint="보고 있는 화면만 받습니다. 도구 내용과 지난 대화는 열거나 스크롤할 때 받습니다. 바꾸면 화면을 다시 불러옵니다.">
+              <input type="checkbox" role="switch" aria-label="데이터 절약" checked={dataSaverChoice()} onChange={event => setDataSaver(event.target.checked)} /></Row>
+          </Group>}
         </SectionFrame>}
         {(searching || section === 'git') && <SectionFrame label="Git" searching={searching}>
           <GitSettings settings={settings} set={set} />

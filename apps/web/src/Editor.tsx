@@ -7,7 +7,7 @@ import type { FileBuffer } from './file-buffer';
 import { TIPS_VERSION } from './tips';
 import { wireDiffEditor, wireFileEditor, type DiffSend } from './send-to-chat-monaco';
 import { diffSides } from './diff-sides';
-import { isRemote } from './transport';
+import { dataSaver, isRemote } from './transport';
 
 // An MCP tool (`tool` set) or a whole MCP server the user trusts for good, per provider: the approval card adds them, the provider's settings remove them.
 export type McpTrust = { server: string; tool?: string };
@@ -230,6 +230,8 @@ const languageOf = (monaco: typeof Monaco, hint: string) => {
 export function syncMonacoTheme(theme: Settings['theme']) { if (monacoPromise) void monacoPromise.then(monaco => monaco.editor.setTheme(themeName(theme)), () => {}); }
 export async function colorize(code: string, hint: string): Promise<string | null> {
   if (!hint.trim() || !code || code.length > 100_000) return null;
+  // A device that saves data does not download the editor (megabytes) just to colour a chat's code; once a file was opened, it is here anyway.
+  if (dataSaver && !monacoPromise) return null;
   const monaco = await loadMonaco(), id = languageOf(monaco, hint);
   if (!id) return null;
   // The token colours (.mtk*) are global CSS that follows the theme, so set it to the app's own before colouring.

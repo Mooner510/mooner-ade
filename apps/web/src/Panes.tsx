@@ -1,5 +1,5 @@
 import { TERMINAL_KEYS, useMobile, withCtrl } from './mobile';
-import { can, remoteHaptic } from './transport';
+import { can, dataSaver, remoteHaptic } from './transport';
 import { filePaths, quoteShellPath } from './upload';
 import { showAppKey } from './shortcuts';
 import { terminalEditKey } from './terminal-keys';
@@ -83,7 +83,10 @@ function webglLost() {
   if (webgl.losses.length >= WEBGL_LOSSES) { webgl.disabled = true; webgl.waiting.clear(); }
 }
 export type AgentEventKind = 'done' | 'attention';
-export type TerminalFeed = { data: string; sequence: number; reset?: boolean; exited?: boolean; status?: { agent: Agent; state: 'idle' | 'working' | 'blocked' | 'done' | 'error'; source?: 'progress' | 'session' } | null };
+export type TerminalFeed = { data: string; sequence: number; reset?: boolean; exited?: boolean; status?: { agent: Agent; state: 'idle' | 'working' | 'blocked' | 'done' | 'error'; source?: 'progress' | 'session' } | null;
+  // Where the output held here ends on the server (`stream`, `offset` in characters), so a device that saves data asks only for what came after.
+  // `lazy`: a terminal this device does not watch: no output came, only its status, the title its program set and whether its agent asks something.
+  stream?: string; offset?: number; lazy?: boolean; title?: string; asking?: boolean };
 // A status from OSC 7501 itself, rather than the OSC 9;4 progress fallback. Only 7501 reports questions (`blocked`); with progress they still
 // come from the screen, and progress alone does not vouch for the follow-up queue's Claude version check.
 const fromProgramStatus = (status: TerminalFeed['status']) => Boolean(status) && !status!.source;
@@ -177,6 +180,16 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live
     return next.length === previous.length && next.every((item, index) => item.id === previous[index].id && item.text === previous[index].text) ? previous : next;
   });
   const checkAgent = useRef<() => void>(() => {});
+  // Saving data, a terminal's output reaches this device only while it is shown: from where the output held here ends, or all of it (lazy-output.js).
+  const watchTerminal = useRef(() => {});
+  watchTerminal.current = () => {
+    const held = bus.buffers.get(id);
+    callbacks.current.send({ type: 'terminal/watch', id, on: true, ...(held?.data && held.stream && typeof held.offset === 'number' && { since: { stream: held.stream, offset: held.offset } }) });
+  };
+  useEffect(() => {
+    if (!dataSaver) return;
+    if (visible) watchTerminal.current(); else callbacks.current.send({ type: 'terminal/watch', id, on: false });
+  }, [visible, id]);
   const visibleRef = useRef(visible), sshRef = useRef(isSsh), replayScroll = useRef(false), scrollAfterReplay = useRef<() => void>(() => {});
   visibleRef.current = visible; sshRef.current = isSsh;
   const term = useRef<Terminal | null>(null), webglRef = useRef<WebglAddon | null>(null), centerRef = useRef<() => void>(() => {}), notifyResizeRef = useRef<() => void>(() => {}), layoutRef = useRef<() => void>(() => {});
@@ -251,8 +264,11 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live
       if (text) copyText(text, { count: false });
     });
     const detectBanner = createBannerDetector(), question = createQuestionTracker();
+    let shownTitle: string | undefined;
     let sequence = 0, replays = 0, pendingResize = false, refreshAfterReplay = false, working = false, asking = false, title = '';
     let status: TerminalFeed['status'], reportedState: string | undefined;
+    // Saving data, a terminal not on screen sends no output: whether its agent asks something comes from the server (`asking`) instead of this screen.
+    let remoteAsking: boolean | null = null;
     let bannerTail = '', followUpSupported = false, sendingFollowUp = false, writes = 0, retryTimer = 0, composedEnter = 0;
     const queueId = crypto.randomUUID();
     const screenText = () => {
@@ -412,7 +428,7 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live
         followUp.current.reset(); refreshQueue(); return;
       }
       // A 7501 report says outright whether the CLI asks something; only without one is the screen read (the costly part).
-      const pending = fromProgramStatus(status) ? status!.state === 'blocked' : question.observe(screenText(), title);
+      const pending = fromProgramStatus(status) ? status!.state === 'blocked' : remoteAsking ?? question.observe(screenText(), title);
       if (pending !== asking) {
         asking = pending;
         if (asking) callbacks.current.onAgentEvent(id, 'attention');
@@ -441,6 +457,14 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live
     const receive = (feed: TerminalFeed) => {
       const replay = Boolean(feed.reset);
       if ('status' in feed) status = feed.status;
+      if (feed.lazy) {
+        if (typeof feed.title === 'string') { const shown = stableTitle(feed.title); if (shown !== shownTitle) { shownTitle = shown; title = feed.title; callbacks.current.onTitle(id, shown); } }
+        if (typeof feed.asking === 'boolean') remoteAsking = feed.asking;
+        // Shown but not watched (a new session after a dropped link): ask for its output again.
+        if (visibleRef.current) watchTerminal.current();
+        watchAgent(true); return;
+      }
+      if (feed.data) remoteAsking = null;
       if (feed.reset) { if (working) callbacks.current.onAgentWorking(id, false); working = false; reportedState = undefined; followUp.current.reset(); refreshQueue(); terminal.reset(); sequence = 0; refreshAfterReplay = true; replayScroll.current = true; }
       if (feed.sequence > sequence || feed.reset) {
         const raw = (feed.reset ? '' : bannerTail) + feed.data;
@@ -488,7 +512,6 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live
         start = end;
       }
     });
-    let shownTitle: string | undefined;
     terminal.onTitleChange(value => {
       title = value;
       const shown = stableTitle(value);

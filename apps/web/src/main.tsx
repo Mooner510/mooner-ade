@@ -10,7 +10,7 @@ import { Spotlight } from './Spotlight';
 import { BgAnimTip } from './BgAnimTip';
 import { api, basename, chooseFolder } from './api';
 import { RemotePcDialog, remoteBridge } from './RemotePc';
-import { closeRemote, isRemote, onRemoteBack, openEvents, remoteClient, type Events } from './transport';
+import { closeRemote, isRemote, onRemoteBack, openEvents, remoteClient, startDataSaver, type Events } from './transport';
 import { setDrawer, useDrawer, useMobile, useSwipeClose, closeDrawer } from './mobile';
 import { agentNames, defaultSettings, migrateSettings, syncMonacoTheme, TOUR_VERSION, type Settings } from './Editor';
 import { installThemes, nextTheme, themeById } from './themes';
@@ -117,7 +117,13 @@ function useHub(enabled: boolean) {
       state.current.open = open;
       if (!open) { setConnection('연결 끊김, 재연결 중'); return; }
       setConnection('연결됨');
-      for (const projectId of state.current.subs.keys()) state.current.events?.send({ type: 'subscribe', projectId });
+      // A session that saves data turns it on before its first subscription (each new session of the link starts with it off).
+      state.current.open = false;
+      void startDataSaver().then(() => {
+        if (stopped || !state.current.events) return;
+        state.current.open = true;
+        for (const projectId of state.current.subs.keys()) state.current.events?.send({ type: 'subscribe', projectId });
+      });
     });
     state.current.events = events;
     return () => { stopped = true; state.current.open = false; state.current.events = null; events.close(); };

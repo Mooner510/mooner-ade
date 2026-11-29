@@ -1,4 +1,4 @@
-import { slimEvents } from './chat-replay.js';
+import { pageOf, slimEvents } from './chat-replay.js';
 import { spawn } from 'node:child_process';
 import { existsSync, promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -1285,6 +1285,14 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     relaunch() { if (child) { restartWhenQuiet(); } },
     replay: (since, { slim = false } = {}) => ({ events: ((list) => slim ? slimEvents(list) : list)(events.filter(event => event.seq > (Number.isSafeInteger(since) ? since : 0))), seq, state: shown(),
       approvals: [...approvals.values()] }),
+    // One page of the chat for a device that saves data (chat-replay.js pageOf): the newest turns (`before` null, with the state, like `replay`)
+    // or the turns before the seq `before`. Only what this process holds (the same range `replay` covers).
+    page: ({ before = null, budget } = {}) => {
+      const found = pageOf(retainedEvents(), { before, budget }), list = slimEvents(found.events);
+      return before === null ? { events: list, before: found.before, more: found.more, seq, state: shown(), approvals: [...approvals.values()] } : { events: list, before: found.before, more: found.more };
+    },
+    // The stored messages of these ids (a folded process the device opened: the page asks for its tools and thinking).
+    messages(ids) { const wanted = new Set(ids); return retainedEvents().filter(event => event.kind === 'message' && wanted.has(event.id)); },
     // `steer` sends into the running turn: the CLI folds the line into that turn (one `result` for both; checked with claude 2.1.322),
     // so turn state is left alone. ponytail: a steer racing the turn's last event may open a second turn, status then flickers idle once.
     async send(input, images = [], { steer = false, artifact = false, previews = [], clientMessageId, idle = false } = {}) {
@@ -1669,6 +1677,16 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         const event = events[at];
         if (event.kind === 'tool_result' && event.toolUseId === ref && typeof event.content === 'string') return { content: event.content };
         if (event.kind === 'shell' && event.phase === 'end' && event.id === ref) return { stdout: String(event.stdout ?? ''), stderr: String(event.stderr ?? '') };
+      }
+      return null;
+    },
+    // The whole input of one tool call (the latest stored form: Cursor stores a call again when it changes), or null.
+    toolInput(ref) {
+      for (let at = events.length - 1; at >= 0; at--) {
+        const event = events[at];
+        if (event.kind !== 'message' || !Array.isArray(event.blocks)) continue;
+        const block = event.blocks.find(item => item?.type === 'tool_use' && item.id === ref);
+        if (block) return block.input ?? {};
       }
       return null;
     },

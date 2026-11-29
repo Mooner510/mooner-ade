@@ -986,3 +986,24 @@ test('fromReplay: filling items in place gives the same view as reducing event b
   assert.equal(replayed.items.length, 2000);
   assert.notEqual(replayed.items, fromReplay({ events, seq: events.length }).items);
 });
+
+// A device that saves data (server lazy-output.js): stubs of a folded process, filled when it is opened; older turns put in front as the reader scrolls up.
+test('data saving: a stub thought survives, an opened process is filled, an older page goes in front', async () => {
+  const { reduce, emptyView, fromReplay, prependPage, isStub, toolSummary } = await import('../apps/web/src/chat-model.ts');
+  const stub = { type: 'tool_use', id: 't1', name: 'Bash', input: {}, lazyInput: 'stub' };
+  let view = fromReplay({ seq: 4, events: [
+    { seq: 3, kind: 'user', text: 'q2' },
+    { seq: 4, kind: 'message', id: 'm2', blocks: [{ type: 'thinking', text: '', lazy: 40 }, stub, { type: 'text', text: '답' }] }] });
+  const blocks = view.items.find(item => item.kind === 'assistant').blocks;
+  assert.deepEqual(blocks.map(block => block.type), ['thinking', 'tool_use', 'text'], 'a thought known only by its size is kept');
+  assert.equal(blocks.filter(isStub).length, 2);
+  view = reduce(view, { kind: 'fill', events: [{ kind: 'message', id: 'm2', blocks: [{ type: 'thinking', text: '생각한 내용' }, { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }, { type: 'text', text: '답' }] }] });
+  const filled = view.items.find(item => item.kind === 'assistant').blocks;
+  assert.equal(filled[0].text, '생각한 내용'); assert.deepEqual(filled[1].input, { command: 'ls' }); assert.equal(filled.some(isStub), false);
+  assert.equal(view.seq, 4, 'a fill is not a stored event');
+  const older = prependPage(view, { events: [{ seq: 1, kind: 'user', text: 'q1' }, { seq: 2, kind: 'message', id: 'm1', blocks: [{ type: 'text', text: '처음 답' }] }, { seq: 2.5, kind: 'tool_result', toolUseId: 'x', content: '', isError: false }] });
+  assert.deepEqual(older.items.map(item => item.kind === 'user' ? item.text : item.kind), ['q1', 'assistant', 'q2', 'assistant']);
+  assert.equal(older.seq, 4); assert.ok(older.results.x);
+  assert.equal(toolSummary('Patch', { changes: [{ path: '/w/a.ts' }, { path: '/w/b.ts' }] }, '/w'), 'a.ts, b.ts');
+  assert.equal(toolSummary('Patch', { description: 'Edit a.ts', locations: [{ path: '/w/a.ts' }] }, '/w'), 'Edit a.ts');
+});

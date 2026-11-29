@@ -48,8 +48,10 @@ test('the page and its files come from the other PC with the CSP of the manifest
   await proxy.respond(`${ORIGIN}/assets/app.js`);
   assert.equal(calls.filter(([action]) => action === 'ui/file').length, before, 'a file that is cached is not asked for again');
   // A second window to the same PC (or the next start) reads the cache without a download.
-  const again = createUiProxy({ link: { call: (action, input) => action === 'ui/file' ? Promise.reject(new Error('should not download')) : link.call(action, input) }, cacheDir: cache, origin: ORIGIN });
+  const replies = [];
+  const again = createUiProxy({ link: { call: (action, input) => action === 'ui/file' ? Promise.reject(new Error('should not download')) : link.call(action, input).then(reply => { replies.push(reply); return reply; }) }, cacheDir: cache, origin: ORIGIN });
   await again.prepare();
+  assert.equal(replies[0].unchanged, true, 'the file list it already holds is not sent again');
   assert.match(text(await again.respond(`${ORIGIN}/assets/app.js`)), /한글/);
 });
 

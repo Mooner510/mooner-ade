@@ -299,6 +299,9 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   refs.focus.current = focus; refs.project.current = project;
   // Chat panes listen here for their own `chat/event` / `chat/state` messages; `chatPrev` remembers each chat's last status to tell "finished" from "started".
   const chatBus = useRef(new Map<string, (message: any) => void>()), chatPrev = useRef(new Map<string, ChatState['status']>()), bgChats = useRef(new Set<string>());
+  // Each chat's latest state: a device that saves data gets `chat/state` as the keys that changed (`patch`), put together here for everyone below.
+  const chatStates = useRef(new Map<string, ChatState>());
+  const seedStates = (chats: { id: string; state?: object }[] | undefined) => { for (const chat of chats ?? []) if (chat.state) chatStates.current.set(chat.id, { ...chatStates.current.get(chat.id), ...chat.state } as ChatState); };
   const bus = useRef<TerminalBus>({ buffers: new Map(), listeners: new Map(), sizes: new Map(), sizeListeners: new Map() });
   const call = useCallback(<T = any,>(action: string, input: object = {}) => api<T>(action, { projectId: refs.project.current?.id, ...(refs.project.current?.multiRepo && /^git\//.test(action) ? { repositoryId: refs.repository.current } : {}), ...input }), []);
   const report = useCallback((cause: unknown) => pushError(root, errorText(cause)), [root]);
@@ -667,9 +670,11 @@ ${where}`, [
     // A phone paired for viewing may not open projects; it reads the ones the PC already has open.
     const state = readOnly && projectId ? await api<Snapshot>('snapshot', { projectId }) : await api<Snapshot>('project/open', { path: root });
     setRestoring(true); refs.snapshotSeen.current = false;
+    seedStates(state.chats);
     refs.project.current = state; setProject(state); bus.current.buffers.clear(); setProcessAgents({}); setLaunched({}); setWorking(new Set()); setAttention({}); setSshSet(new Set()); setTitles({});
     // A phone opens a chat's replay only when its pane is shown (ChatPane), so the sidebar's working dots come from the snapshot until then.
-    if (isRemote) for (const chat of state.chats ?? []) paneProps.onAgentWorking(chat.id, chat.state?.status === 'working' || chat.state?.status === 'attention');
+    // (`paneProps` is not declared yet in the first render, whose closure this is.)
+    if (isRemote) setWorking(new Set((state.chats ?? []).filter(chat => chat.state?.status === 'working' || chat.state?.status === 'attention').map(chat => chat.id)));
     const ui = state.ui || {};
     const nextRepoId = state.repositories.some(repo => repo.id === ui.gitRepositoryId) ? ui.gitRepositoryId : state.repositories[0]?.id || '';
     refs.repository.current = nextRepoId; setGitRepositoryId(nextRepoId);
@@ -731,8 +736,13 @@ ${where}`, [
           else if (message.type === 'snapshot') {
             // After a dropped link the layout may have changed meanwhile; the first snapshot of a project is the one loadProject already used.
             if (refs.snapshotSeen.current && !restoring && Array.isArray(message.snapshot?.ui?.paneTabs)) applyLayout(message.snapshot.ui.paneTabs); else refs.snapshotSeen.current = true;
+            seedStates(message.snapshot?.chats);
             setProject(message.snapshot); for (const listener of chatBus.current.values()) listener({ type: 'reconnect' }); for (const listener of fileListeners.current) listener([]); }
           else if (message.type === 'chat/event' || message.type === 'chat/state') {
+            if (message.type === 'chat/state') {
+              const state = message.patch ? { ...chatStates.current.get(message.id), ...message.state } : message.state;
+              chatStates.current.set(message.id, state); message = { ...message, state };
+            }
             chatBus.current.get(message.id)?.(message);
             // Codex delivers async questions as live messages while its turn keeps working.
             const event = message.event;
@@ -749,14 +759,20 @@ ${where}`, [
           }
           else if (message.type === 'terminal' || message.type === 'terminal/replay') {
             const previous = bus.current.buffers.get(message.id);
-            if (message.type === 'terminal/replay') {
+            if (message.type === 'terminal/replay' && message.lazy) {
+              // Saving data, a terminal not on screen: its status only. What the pane already shows stays (it asks for the rest when shown again).
+              bus.current.buffers.set(message.id, previous ? { ...previous, status: message.status } : { ...message, data: '' });
+              bus.current.listeners.get(message.id)?.({ data: '', sequence: previous?.sequence ?? message.sequence, status: message.status, title: message.title, asking: message.asking, lazy: true });
+            } else if (message.type === 'terminal/replay') {
               if (previous && message.sequence < previous.sequence) return;
-              bus.current.buffers.set(message.id, message);
-              bus.current.listeners.get(message.id)?.({ ...message, reset: true });
+              // An `append` replay (data saving: the pane said what it holds) adds to the output held; any other replaces it.
+              const data = message.append ? (previous?.data || '') + message.data : message.data;
+              bus.current.buffers.set(message.id, { ...message, data: data.length > 524288 ? data.slice(-262144) : data, append: undefined });
+              bus.current.listeners.get(message.id)?.(message.append ? { ...message, data: message.data } : { ...message, reset: true });
             } else if (!previous || message.sequence > previous.sequence) {
               // Kept for a remounted pane's replay (which takes the last 256 KB). Trimming copies it all, so it waits for twice that.
               const data = (previous?.data || '') + message.data;
-              bus.current.buffers.set(message.id, { ...message, data: data.length > 524288 ? data.slice(-262144) : data });
+              bus.current.buffers.set(message.id, { ...message, data: data.length > 524288 ? data.slice(-262144) : data, stream: previous?.stream, offset: previous?.offset === undefined ? undefined : previous.offset + message.data.length });
               bus.current.listeners.get(message.id)?.(message);
               // A launcher command (claude, codex, cursor-agent) is typed once the shell has printed its first output.
               const command = refs.pending.current.get(message.id);
@@ -766,7 +782,7 @@ ${where}`, [
             const previous = bus.current.buffers.get(message.id);
             if (previous) {
               bus.current.buffers.set(message.id, { ...previous, status: message.status });
-              bus.current.listeners.get(message.id)?.({ data: '', sequence: previous.sequence, status: message.status });
+              bus.current.listeners.get(message.id)?.({ data: '', sequence: previous.sequence, status: message.status, ...('title' in message && { title: message.title }), ...('asking' in message && { asking: message.asking, lazy: true }) });
             }
           } else if (message.type === 'terminal/size') {
             // Kept for a pane that mounts later; the server sends it again on every (re)subscribe.
@@ -1084,6 +1100,7 @@ ${where}`, [
   }
   // Status of a chat for the sidebar: working while it answers, attention while it waits for an approval, done (once) when it finishes.
   function onChatState(id: string, state: ChatState) {
+    chatStates.current.set(id, state);
     const before = chatPrev.current.get(id); chatPrev.current.set(id, state.status);
     noteWorktree(id, worktreeOf(state));
     if (state.liveTasks?.length) bgChats.current.add(id); else bgChats.current.delete(id);

@@ -28,6 +28,8 @@ test('the phone UI manifest lists the built files with hashes and the UI frame, 
   assert.equal(manifest.csp, REMOTE_PAGE_CSP);
   assert.ok(manifest.files.every(file => /^[0-9a-f]{64}$/.test(file.hash) && file.size > 0));
   assert.equal((await ui.manifest()).version, manifest.version, 'unchanged files keep the version');
+  assert.deepEqual(await ui.manifest({ known: manifest.version, encoding: 'gzip' }), { version: manifest.version, unchanged: true }, 'a client holding this version gets no list');
+  assert.equal((await ui.manifest({ known: 'stale' })).files.length, 3);
   await writeFile(path.join(root, 'dist', 'assets', 'app.js'), 'console.log(2)');
   assert.notEqual((await ui.manifest()).version, manifest.version, 'a rebuilt file changes it');
 });

@@ -66,6 +66,8 @@ export function createRemoteUi({ webRoot, frame, feedbackFile }) {
   }
   async function manifest(input) {
     const value = await listing();
+    // A client that still holds this version's list (`known`) gets only that it is unchanged: the list is 1,000+ files, asked on every connect.
+    if (typeof input?.known === 'string' && input.known === value.version) return { version: value.version, unchanged: true };
     if (input?.encoding !== 'gzip') return value;
     return { encoding: 'gzip', data: gzipSync(Buffer.from(JSON.stringify(value)), { level: 6 }).toString('base64') };
   }

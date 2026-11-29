@@ -33,7 +33,11 @@ export type ChatState = {
 // `partial` marks a block that is still streaming. `slot` is a streamed tool's content-block index, `partialJson` its input so far.
 type BlockBase = { key?: string; partial?: boolean };
 export type AsyncQuestion = { title: string; options?: string[] | null };
-export type Block = BlockBase & ({ type: 'text'; text: string; questions?: AsyncQuestion[] } | { type: 'thinking'; text: string } | { type: 'tool_use'; id: string; name: string; input: any; slot?: number; partialJson?: string } | { type: 'other'; original: string });
+// A device that saves data (server lazy-output.js) gets a tool's input cut to its summary (`lazyInput: true`) or, in a finished turn, none of it
+// (`lazyInput: 'stub'`), and thinking as its size (`lazy`); the card or the opened process fetches the rest.
+export type Block = BlockBase & ({ type: 'text'; text: string; questions?: AsyncQuestion[] } | { type: 'thinking'; text: string; lazy?: number } | { type: 'tool_use'; id: string; name: string; input: any; slot?: number; partialJson?: string; lazyInput?: true | 'stub' } | { type: 'other'; original: string });
+/** A block whose content this device has not fetched yet (a folded process's tool or thought). */
+export const isStub = (block: Block) => (block.type === 'tool_use' && block.lazyInput === 'stub') || (block.type === 'thinking' && !block.text && Number(block.lazy) > 0);
 /** A tool call the auto-mode classifier refused, as the server recorded it. `rule` is the exact session allow rule it can offer (null: only "allow and retry" by message). `allowed`: the user allowed it without a retry. */
 export type BlockedAction = { toolUseId: string; tool: string; input: Record<string, unknown>; reason: string; rule: string | null; allowed?: boolean };
 export type Approval = { requestId: string; tool: string; input: any; toolUseId?: string; suggestions: unknown[]; questions?: ChatQuestion[]; exists?: boolean; mcp?: { server: string; tool: string } };
@@ -243,6 +247,7 @@ function absorb(existing: Block[], incoming: Block[]): Block[] {
       continue;
     }
     if (block.type !== 'text' && block.type !== 'thinking') { blocks.push({ ...block, key: `b${blocks.length}` } as Block); continue; }
+    if (isStub(block as Block)) { blocks.push({ ...block, key: `b${blocks.length}` } as Block); continue; } // a thought known only by its size
     const next = blockText(block as Block), streamed = blocks.findIndex(item => item.type === block.type && item.partial);
     if (streamed >= 0) {
       const prev = blockText(blocks[streamed]);
@@ -497,6 +502,13 @@ export function reduce(view: ChatView, event: any): ChatView {
       if (event.phase === 'applied') return { ...append(view, { kind: 'user', key, text: String(event.text ?? ''), images: Number(event.images) || 0, previews: previewsOf(event), shells: Number(event.shells) || undefined, fresh }), steers: rest };
       return { ...view, steers: rest };
     }
+    // What `chat/blocks` returned for an opened process (made by the page, never stored): the messages' blocks with their tools and thinking filled in.
+    case 'fill': {
+      const byId = new Map<string, Block[]>();
+      for (const stored of Array.isArray(event.events) ? event.events : []) if (stored?.kind === 'message' && Array.isArray(stored.blocks)) byId.set(String(stored.id), [...(byId.get(String(stored.id)) ?? []), ...stored.blocks]);
+      if (!byId.size) return view;
+      return { ...view, items: view.items.map(item => item.kind === 'assistant' && byId.has(item.id) ? { ...item, blocks: absorb([], byId.get(item.id)!) } : item) };
+    }
     // Files changed during a turn and a file restore (chat-snapshots.js on the server, turn-changes.ts here).
     case 'turn_changes': return attachTurnChanges(view, event);
     case 'file_rewind': return applyFileRewind(view, event, key, fresh);
@@ -507,6 +519,14 @@ export function reduce(view: ChatView, event: any): ChatView {
     }
     default: return view;
   }
+}
+
+// Older turns a device that saves data fetched as it scrolled up (`chat/history`): their items go in front of the view's, their results and
+// tasks join the view's. Pages are whole turns, so no message is split between two of them.
+export function prependPage(view: ChatView, page: { events?: any[] }): ChatView {
+  const older = fromReplay({ events: page.events ?? [] }), known = new Set(view.items.map(item => item.key));
+  return { ...view, items: [...older.items.filter(item => !known.has(item.key)), ...view.items],
+    results: { ...older.results, ...view.results }, tasks: { ...older.tasks, ...view.tasks } };
 }
 
 // Rebuilds a view from `chat/open`'s replay: stored events in order, then the server's current state and pending approvals.
@@ -1136,6 +1156,9 @@ export function toolSummary(name: string, input: any, root = ''): string {
     // Scheduling: the cron line and what it will say ("57 8 * * * · 테스트 알림 · 반복"); a job is named by its id.
     case 'CronCreate': return line([text(input?.cron), text(input?.prompt), input?.recurring ? '반복' : ''].filter(Boolean).join(', '));
     case 'CronDelete': case 'TaskStop': return line(text(input?.id) || text(input?.task_id) || text(input?.shell_id));
+    // A Codex patch (changes) or a Cursor edit (description, locations): what it changes, by file.
+    case 'Patch': { const files: string[] = Array.isArray(input?.changes) ? input.changes.map((item: any) => text(item?.path)) : Array.isArray(input?.locations) ? input.locations.map((item: any) => text(item?.path)) : [];
+      return line(text(input?.description) || files.filter(Boolean).map(file => relativePath(file, root)).join(', ')); }
     case 'NotebookEdit': return line([relativePath(text(input?.notebook_path), root), text(input?.edit_mode) === 'insert' ? '셀 추가' : text(input?.edit_mode) === 'delete' ? '셀 삭제' : ''].filter(Boolean).join(', '));
     default: if (mcpTool(name)) return mcpSummary(input);
       // A tool called with no input (CronList, ListAgents, EnterPlanMode) has nothing to summarize: no "{}".

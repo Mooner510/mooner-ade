@@ -130,6 +130,7 @@ test('a lazyOutput session gets long `!` output on request, and live output only
   const { folder, send, api, received } = await boot(t);
   send('open', { session: 'phone', lazyOutput: true });
   send('open', { session: 'window' });
+  assert.deepEqual((await api('phone', 'session/lazy', { on: true })).value, { on: true });
   const projectId = (await api('phone', 'project/open', { path: folder })).value.id;
   assert.equal((await api('window', 'project/open', { path: folder })).value.id, projectId);
   for (const session of ['phone', 'window']) send('send', { session, message: { type: 'subscribe', projectId } });
@@ -167,12 +168,13 @@ test('a lazyOutput session gets long `!` output on request, and live output only
   assert.equal((await api('window', 'chat/shell-watch', { projectId, id: chat, runId: slow, on: true })).error.code, 'NOT_FOUND', 'a session that did not opt in cannot watch');
 });
 
-test('a lazyOutput session gets a long Bash result of the agent on request (replay and live), a short one whole', async t => {
+test('a lazyOutput session gets a long Bash result of the agent on request (replay and live), and a short one too', async t => {
   const fakes = await mkdtemp(join(tmpdir(), 'ade-fake-'));
   t.after(() => rm(fakes, { recursive: true, force: true }));
   const { folder, send, api, received } = await boot(t, { PATH: `${join(process.cwd(), 'scripts/verify/bin')}:${process.env.PATH}`, FAKE_LOG: join(fakes, 'log'), FAKE_CTL: join(fakes, 'ctl') });
   send('open', { session: 'phone', lazyOutput: true });
   send('open', { session: 'window' });
+  assert.deepEqual((await api('phone', 'session/lazy', { on: true })).value, { on: true });
   const projectId = (await api('phone', 'project/open', { path: folder })).value.id;
   await api('window', 'project/open', { path: folder });
   for (const session of ['phone', 'window']) send('send', { session, message: { type: 'subscribe', projectId } });
@@ -182,14 +184,72 @@ test('a lazyOutput session gets a long Bash result of the agent on request (repl
   assert.equal((await api('phone', 'chat/send', { projectId, id: chat, text: 'bigbash' })).ok, true);
   const big = (await resultOf('phone', 'toolu_big')).event, small = (await resultOf('phone', 'toolu_small')).event, whole = (await resultOf('window', 'toolu_big')).event;
   assert.equal(big.content, ''); assert.deepEqual(big.lazy, { size: whole.content.length, lines: 500 });
-  assert.equal(small.content, 'hi'); assert.equal(small.lazy, undefined);
+  assert.equal(small.content, ''); assert.deepEqual(small.lazy, { size: 2, lines: 1 }, 'no result is sent until its card is opened');
   const head = (await api('phone', 'chat/tool-output', { projectId, id: chat, ref: 'toolu_big', limit: 1000 })).value;
   assert.equal(head.content, whole.content.slice(0, 1000)); assert.equal(head.contentSize, whole.content.length);
   assert.equal((await api('phone', 'chat/tool-output', { projectId, id: chat, ref: 'toolu_big' })).value.content, whole.content);
   // opening the chat again replays it the same way
   const replay = (await api('phone', 'chat/open', { projectId, id: chat, agent: 'claude' })).value.events;
   assert.equal(replay.find(event => event.kind === 'tool_result' && event.toolUseId === 'toolu_big').content, '');
-  assert.equal(replay.find(event => event.kind === 'tool_result' && event.toolUseId === 'toolu_small').content, 'hi');
+  // a finished turn's tools keep only their names until their process is opened (`chat/blocks`), and a card asks for its whole input
+  const used = replay.find(event => event.kind === 'message' && event.blocks.some(block => block.id === 'toolu_big'));
+  assert.deepEqual(used.blocks.find(block => block.id === 'toolu_big'), { type: 'tool_use', id: 'toolu_big', name: 'Bash', input: {}, lazyInput: 'stub' });
+  const filled = (await api('phone', 'chat/blocks', { projectId, id: chat, messages: [used.id] })).value.events;
+  assert.deepEqual(filled[0].blocks.find(block => block.id === 'toolu_big').input, { command: 'seq 1 500' });
+  const card = (await api('phone', 'chat/tool-output', { projectId, id: chat, ref: 'toolu_big', input: true, limit: 0 })).value;
+  assert.deepEqual(card, { content: '', contentSize: whole.content.length, input: { command: 'seq 1 500' } });
+  // the newest turns only (`outline`), and nothing older here
+  const outline = (await api('phone', 'chat/open', { projectId, id: chat, agent: 'claude', outline: true })).value;
+  assert.equal(outline.more, false); assert.equal(outline.events[0].kind, 'user');
+  assert.deepEqual((await api('phone', 'chat/history', { projectId, id: chat, before: outline.before })).value, { events: [], before: null, more: false });
   const windowReplay = (await api('window', 'chat/open', { projectId, id: chat, agent: 'claude' })).value.events;
   assert.equal(windowReplay.find(event => event.kind === 'tool_result' && event.toolUseId === 'toolu_big').content, whole.content);
+  assert.equal(windowReplay.find(event => event.kind === 'message' && event.blocks.some(block => block.id === 'toolu_big')).blocks[0].input.command, 'seq 1 500', 'a window that does not save data gets it all');
+});
+
+// Data saving: a terminal the phone does not show sends its status, never its output; shown (`terminal/watch`), its output flows from what the phone holds.
+test('a data-saving session gets a terminal\'s output only while it watches it', async t => {
+  const { folder, send, api, until, received: wrapped, messages } = await boot(t);
+  const received = async (session, predicate) => JSON.parse((await wrapped(session, predicate)).text);
+  send('open', { session: 'phone', lazyOutput: true }); send('open', { session: 'window' });
+  assert.equal((await api('phone', 'session/lazy', { on: true })).ok, true);
+  const projectId = (await api('window', 'project/open', { path: folder })).value.id;
+  if (!(await api('window', 'readiness', { projectId })).value?.pty?.installed) { t.skip('node-pty unavailable'); return; }
+  const id = (await api('window', 'terminal/open', { projectId })).value.id;
+  const type = text => send('send', { session: 'window', message: { type: 'terminal/input', projectId, id, data: process.platform === 'win32' ? `echo ${text}\r` : `echo ${text}\n` } });
+  send('send', { session: 'window', message: { type: 'subscribe', projectId } });
+  type('ade-first');
+  await received('window', message => message.type === 'terminal' && message.id === id && message.data.includes('ade-first'));
+  send('send', { session: 'phone', message: { type: 'subscribe', projectId } });
+  const replay = await received('phone', message => message.type === 'terminal/replay' && message.id === id);
+  assert.equal(replay.data, ''); assert.equal(replay.lazy, true); assert.equal(typeof replay.asking, 'boolean');
+  type('ade-second');
+  await received('window', message => message.type === 'terminal' && message.id === id && message.data.includes('ade-second'));
+  await new Promise(resolve => setTimeout(resolve, 500));
+  const phoneSaw = messages.filter(message => message.session === 'phone' && message.op === 'message').map(message => JSON.parse(message.text));
+  assert.equal(phoneSaw.some(message => message.type === 'terminal'), false, 'no output of a terminal not shown');
+  // the title a program sets still reaches its tab (typed again: a shell still starting drops what was typed ahead; `sleep` holds it
+  // while the shell's own prompt hook may set another one afterwards)
+  if (process.platform !== 'win32') {
+    const titled = message => message.op === 'message' && message.session === 'phone' && ((value => value.type === 'terminal/status' && value.id === id && value.title === 'ade-title')(JSON.parse(message.text)));
+    let status = null;
+    for (let i = 0; i < 10 && !status; i++) {
+      send('send', { session: 'window', message: { type: 'terminal/input', projectId, id, data: "printf '\\033]0;ade-title\\007'; sleep 1\n" } });
+      status = await until(titled, 2000).catch(() => null);
+    }
+    assert.equal(JSON.parse(status.text).asking, false);
+  }
+  send('send', { session: 'phone', message: { type: 'terminal/watch', projectId, id, on: true } });
+  const shown = await received('phone', message => message.type === 'terminal/replay' && message.id === id && !message.lazy);
+  assert.match(shown.data, /ade-second/);
+  type('ade-third');
+  await received('phone', message => message.type === 'terminal' && message.id === id && message.data.includes('ade-third'));
+  // shown again later: only what came after the output it holds
+  send('send', { session: 'phone', message: { type: 'terminal/watch', projectId, id, on: false } });
+  type('ade-fourth');
+  await received('window', message => message.type === 'terminal' && message.id === id && message.data.includes('ade-fourth'));
+  send('send', { session: 'phone', message: { type: 'terminal/watch', projectId, id, on: true, since: { stream: shown.stream, offset: shown.offset } } });
+  const rest = await received('phone', message => message.type === 'terminal/replay' && message.id === id && message.append === true);
+  assert.match(rest.data, /ade-fourth/); assert.doesNotMatch(rest.data, /ade-first/);
+  await api('window', 'terminal/close', { projectId, id });
 });

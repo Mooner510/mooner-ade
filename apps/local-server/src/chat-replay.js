@@ -19,3 +19,31 @@ export function slimEvents(events) {
     return event;
   });
 }
+
+// One page of a chat for a device that saves data (docs/REMOTE_UI.md, "데이터 절약"): whole turns from the end (or from before `before`, a seq)
+// back until their text (the user's and the agent's, not tools) reaches `budget` characters, at least one turn. A /clear ends the history: the
+// page stops at it (the chat shows only what came after). `more`: older turns are left. The first page also carries the newest `title` of each
+// kind from before it, the chat's name. `list` is the chat's retained events (rewinds applied), so a page never needs an earlier one to make sense.
+const turnStart = event => event.kind === 'user' || event.kind === 'peer_message' || event.kind === 'divider';
+const textOf = event => event.kind === 'user' || event.kind === 'peer_message' ? String(event.text ?? '').length
+  : event.kind === 'message' && Array.isArray(event.blocks) ? event.blocks.reduce((sum, block) => sum + (block?.type === 'text' ? String(block.text ?? '').length : 0), 0) : 0;
+export function pageOf(list, { before = null, budget = 1000 } = {}) {
+  let end = before === null ? list.length : list.findIndex(event => event.seq >= before);
+  if (end < 0) end = list.length;
+  let cut = 0, more = false, size = 0;
+  for (let at = end - 1; at >= 0; at--) {
+    const event = list[at];
+    size += textOf(event);
+    if (event.kind === 'divider') { cut = at; break; }
+    if (turnStart(event) && size >= budget) { cut = at; more = list.slice(0, at).some(turnStart); break; }
+  }
+  const titles = [];
+  if (before === null && list[cut]?.kind !== 'divider') {
+    const seen = new Set();
+    for (let at = cut - 1; at >= 0 && list[at].kind !== 'divider'; at--) {
+      const event = list[at];
+      if (event.kind === 'title' && !seen.has(event.source)) { seen.add(event.source); titles.unshift(event); }
+    }
+  }
+  return { events: [...titles, ...list.slice(cut, end)], before: cut < end ? list[cut].seq : null, more };
+}
