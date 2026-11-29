@@ -343,7 +343,8 @@ lists: [{ id: 'phones', title: '페어링한 폰', empty: '아직 없습니다.'
   MCP나 터미널 PATH·환경 변수도 주지 않으므로 AI 에이전트가 쓸 수 있는 길이 아닙니다.
 - 탭은 화면 배치에 `{ kind: 'console', plugin: '<id>' }`로 저장되어 다시 열면 돌아옵니다. 지난 출력은 저장하지 않습니다.
   탭을 닫으면 그 탭이 시작한 명령에 `TERM`을 보냅니다.
-- 화면은 출력을 일반 텍스트로 그립니다(ANSI 제거). 명령마다 1 MiB, 탭마다 최근 200개까지 보관합니다.
+- 화면은 출력을 일반 텍스트로 그립니다(ANSI 제거). 명령마다 1 MiB(넘으면 오래된 앞부분부터 버립니다), 탭마다 최근 200개까지 보관합니다.
+- 명령은 시작 전에 무엇을 기다리는지(`phase`), 끝나면 성공·실패와 걸린 시간을 보여 줍니다. 탭 머리에는 서버와의 연결(`link`)이 나옵니다.
 
 MoonerADE → 플러그인
 
@@ -352,14 +353,17 @@ MoonerADE → 플러그인
 | `{type:'console', op:'run', run, command}` | 명령 실행. `run`은 탭이 정하는 `[A-Za-z0-9_-]{1,64}`, `command`는 64 KiB 이하 |
 | `{type:'console', op:'signal', run, signal}` | `INT`(중지 버튼, 실행 중 Ctrl+C), `TERM`(탭 닫기), `KILL` |
 | `{type:'console', op:'password', run, value?, save?}` | `prompt`에 대한 답. `value`가 없으면 플러그인이 저장한 값을 씁니다. `save`는 `value`가 있을 때만 옵니다(1024자, 줄바꿈 없음) |
+| `{type:'console', op:'warm'}` | 탭이 열릴 때 보냅니다. 첫 명령 전에 서버와 연결해 두라는 뜻이며, 명령도 잠금 해제도 아닙니다. 플러그인은 `link`로 답합니다. `run`이 없습니다 |
 
 플러그인 → MoonerADE
 
 | 메시지 | 뜻 |
 |---|---|
 | `{type:'console', run, op:'started'}` | 시작됨 |
-| `{type:'console', run, op:'out', fd, data}` | 출력. `fd`는 1(stdout) 또는 2(stderr, 흐리게 표시). `data`는 UTF-8 텍스트이며 64 KiB에서 자릅니다 |
-| `{type:'console', run, op:'prompt'}` | 비밀번호를 기다립니다. 탭에 가려진 입력칸이 뜨고, 사람이 누를 때만 `password`를 보냅니다 |
+| `{type:'console', run, op:'out', fd, data}` | 출력. `fd`는 1(stdout) 또는 2(stderr, 실패한 명령에서는 빨갛게 표시). `data`는 UTF-8 텍스트이며 64 KiB에서 자릅니다 |
+| `{type:'console', run, op:'phase', phase}` | 시작 전에 기다리는 것: `confirm`(MoonerADE 확인 창), `connect`(서버 연결). 시작하면 `started`가 옵니다 |
+| `{type:'console', run, op:'prompt', saved?, retry?}` | 비밀번호를 기다립니다. 탭에 가려진 입력칸이 뜨고, 사람이 누를 때만 `password`를 보냅니다. `saved`는 플러그인이 쓸 수 있는 저장한 값이 있다는 뜻이라 탭이 한 번 눌러 입력하는 버튼을 보입니다. `retry`(`wrong`, `saved-wrong`)는 앞서 보낸 값을 서버가 거부했다는 뜻이며, 거부된 저장 값은 플러그인이 지웁니다 |
+| `{type:'console', op:'link', state, who?, text?, until?}` | 서버와의 연결(`run` 없음). `state`는 `connecting`, `ready`, `down`, `off`(설정 전), `who`는 접속한 계정, `text`는 끊긴 이유, `until`은 잠금 해제가 풀리는 시각(ms)입니다. 탭 머리의 연결 표시에 쓰입니다 |
 | `{type:'console', run, op:'exit', code, signal, timedOut, durationMs}` | 끝. 탭에 종료 코드, 신호, 시간 초과와 걸린 시간을 보여 줍니다 |
 | `{type:'console', run, op:'error', message}` | 실행하지 못함(500자) |
 

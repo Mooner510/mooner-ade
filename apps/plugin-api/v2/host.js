@@ -10,6 +10,7 @@ const features = Object.freeze(['view.setup', 'view.lists', 'view.document', 'vi
 const RUN_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX_COMMAND = 64 * 1024, MAX_OUT = 64 * 1024, MAX_PASSWORD = 1024;
 const SIGNALS = ['INT', 'TERM', 'KILL'];
+const PHASES = ['confirm', 'connect'], LINK_STATES = ['connecting', 'ready', 'down', 'off'], RETRIES = ['wrong', 'saved-wrong'];
 
 export function validManifest(value, identity) {
   const manifest = v1.validManifest(value, identity);
@@ -22,11 +23,20 @@ export function validManifest(value, identity) {
 
 // What the plugin sends about one command run from its console tab. Only these reach the window, as plain text.
 export function consoleEvent(message) {
+  // The link to the server has no run: it is what the tab's header shows (connected as whom, until when the console is open).
+  if (message?.op === 'link') {
+    if (!LINK_STATES.includes(message.state)) return null;
+    const who = plainText(String(message.who ?? '')).slice(0, 80), text = plainText(String(message.text ?? '')).slice(0, 300);
+    return { op: 'link', state: message.state, ...(who && { who }), ...(text && { text }), ...(Number.isFinite(message.until) && message.until > 0 && { until: Math.round(message.until) }) };
+  }
   if (!RUN_ID.test(message?.run ?? '')) return null;
   const run = message.run;
   switch (message.op) {
     case 'started': return { run, op: 'started' };
-    case 'prompt': return { run, op: 'prompt' };
+    // What the run waits for before it starts: the native confirm, or the connection to the server.
+    case 'phase': return PHASES.includes(message.phase) ? { run, op: 'phase', phase: message.phase } : null;
+    // `saved`: the plugin holds a password it can use. `retry`: the last one was refused (a saved one is dropped by the plugin).
+    case 'prompt': return { run, op: 'prompt', ...(message.saved === true && { saved: true }), ...(RETRIES.includes(message.retry) && { retry: message.retry }) };
     case 'out': return typeof message.data === 'string' && message.data ? { run, op: 'out', fd: message.fd === 2 ? 2 : 1, data: message.data.slice(0, MAX_OUT) } : null;
     case 'exit': return { run, op: 'exit', code: Number.isInteger(message.code) ? message.code : null,
       signal: typeof message.signal === 'string' && /^[A-Z]{2,10}$/.test(message.signal) ? message.signal : null,
@@ -38,6 +48,8 @@ export function consoleEvent(message) {
 
 // What the console tab asks of the plugin. Typed by a person in the desktop window; nothing else can send it.
 export function consoleRequest(request) {
+  // Opens the connection ahead of the first command (no command, nothing is unlocked).
+  if (request?.op === 'warm') return { type: 'console', op: 'warm' };
   if (!RUN_ID.test(request?.run ?? '')) throw fail('잘못된 실행 id입니다.');
   const run = request.run;
   if (request.op === 'run') {
