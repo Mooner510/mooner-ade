@@ -112,6 +112,28 @@ export async function call<T = any>(action: string, input: object = {}): Promise
   if (!response.ok) throw new ApiError(value.error.code, value.error.message, value.error.files);
   return value;
 }
+// Answers that rarely change (model lists, commands, installed agents, the feedback list) are kept on a remote device and asked again with
+// the hash of what it holds: the PC answers `unchanged` until they change (docs/REMOTE_UI.md, "자주 바뀌지 않는 정보"). The same object
+// comes back while nothing changed, so a component that sets it as state does not draw again. An older PC answers whole; that is kept too.
+type Held = { hash?: string; value: unknown };
+const HELD = 'ade-cache:', held = new Map<string, Held | null>();
+const heldKey = (action: string, input: object) => HELD + action + JSON.stringify(input);
+function heldOf(key: string): Held | null {
+  if (!held.has(key)) { let value: Held | null = null; try { value = JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { /* unreadable: ask whole */ } held.set(key, value); }
+  return held.get(key) ?? null;
+}
+function keep(key: string, value: Held) { held.set(key, value); try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* full or private: kept for this page only */ } return value.value; }
+/** What this device last got for `action` (undefined when it never asked, or not remote). `key`: the input that tells answers apart. */
+export const cached = <T,>(action: string, key: object = {}): T | undefined => isRemote ? heldOf(heldKey(action, key))?.value as T | undefined : undefined;
+// `key` defaults to the input; a field that does not change the answer (a chat id that only tells the PC which chat to update) is left out of it.
+export async function cachedCall<T = any>(action: string, input: object = {}, keyInput: object = input): Promise<T> {
+  if (!isRemote) return call<T>(action, input);
+  const key = heldKey(action, keyInput), kept = heldOf(key);
+  const reply = await call<any>(action, { ...input, cache: kept?.hash ?? '' }); // '' on the first ask: send the hash with the answer
+  if (reply && typeof reply === 'object' && !Array.isArray(reply) && typeof reply.cache === 'string') return (reply.unchanged === true && kept ? kept.value : keep(key, { hash: reply.cache, value: reply.value })) as T;
+  return (kept && JSON.stringify(kept.value) === JSON.stringify(reply) ? kept.value : keep(key, { value: reply })) as T;
+}
+
 // Set before this page's first request (a chat opened ahead of it would come back whole); a new link session gets it again (main.tsx, on open).
 void startDataSaver();
 

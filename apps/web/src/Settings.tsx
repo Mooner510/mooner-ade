@@ -28,7 +28,7 @@ const desktop = () => (window as unknown as { adeDesktop?: Partial<Desktop> }).a
 
 // Whether feedback can be sent right now: the remote-access plugin reports the login it would submit with.
 function FeedbackAvailabilityRow() {
-  const { available, loaded, error } = useFeedback();
+  const { available, loaded, error } = useFeedback(true);
   const kind = !loaded ? 'checking' : error || !available?.ok ? 'off' : available.mode === 'anonymous' ? 'anonymous' : 'account', note = loaded && !error ? submitModeNote(available) : '';
   return <Row title="제출 방식" hint="원격 접속에 로그인했으면 그 계정으로, 아니면 익명으로 개발자에게 전달됩니다.">
     <span className="feedback-mode-wrap">
@@ -577,7 +577,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
   const [section, setSection] = useState<Section>(initialSection), [aiTab, setAiTab] = useState<AiTab>(initialAiTab), [statusTab, setStatusTab] = useState<'bar' | 'chat'>('bar'), [query, setQuery] = useState(''), [look, setLook] = useState(''), [lookTheme, setLookTheme] = useState('');
   const pluginUpdates = usePluginUpdateCount();
   const searching = query.trim() !== '';
-  const missing = useMissingAgents();
+  const missing = useMissingAgents(true);
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...settings, [key]: value });
   const number = (key: 'fontSize' | 'terminalFontSize' | 'scrollback' | 'sidebarWidth' | 'diffRefresh' | 'lineHeight' | 'cacheWarn' | 'cacheSendWarnMinutes' | 'idleCompactMinK' | 'usageRefresh' | 'letterSpacing' | 'scrollSensitivity' | 'minimumContrast' | 'diffContextLines' | 'systemRefresh' | 'reviewWidth' | 'chatFontSize' | 'chatComposerMax' | 'uiZoom' | 'diffComputeMs', min: number, max: number, step = 1) =>
     <input type="number" min={min} max={max} step={step} value={settings[key]} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= min && value <= max && (step < 1 || Number.isInteger(value))) set(key, value as never); }} />;

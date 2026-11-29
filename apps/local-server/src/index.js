@@ -42,7 +42,7 @@ import { DEFAULT_K, validMinK } from './chat-idle-compact.js';
 import { spawnAgent } from './agent-spawn.js';
 import { readClaudeCache, transcriptOf } from './claude-cache.js';
 import { UI_FRAME_CSP, UI_FRAME_HTML } from './ui-frame.js';
-import { createRemoteUi, listFolders, gzipReply } from './remote-ui.js';
+import { createRemoteUi, listFolders, gzipReply, cachedReply, CACHED_ACTIONS } from './remote-ui.js';
 import { createLazyOutput, filledMessage, head, MAX_REPLY } from './lazy-output.js';
 import { terminalAsks, terminalTitle } from './terminal-question.js';
 import { chatLaunchFiles } from './chat-launch-files.js';
@@ -1862,9 +1862,12 @@ async function pluginApi(client, action, input) {
   if (internal) return action === 'chat/peers' && Array.isArray(value) ? value.map(peer => ({ ...peer, worktree: peerWorktree(projects.get(peer.projectId)?.chats.get(peer.id)) })) : value;
   // After the contract's filter (what a plugin may see), and only for the replies worth it on a phone's slow link (web/src/transport.ts asks).
   const result = workspaceContract.result(action, value);
+  // Answers that rarely change: a device that holds one gets `unchanged` instead of it again (remote-ui.js cachedReply).
+  if (CACHED_ACTIONS.has(action) && typeof request.cache === 'string') return cachedReply(result, request);
   return GZIP_ACTIONS.has(action) ? gzipReply(result, request) : result;
 }
 const GZIP_ACTIONS = new Set(['chat/open', 'chat/history', 'chat/blocks', 'chat/tool-output', 'chat/sessions', 'files/list', 'files/read', 'git/log']);
+
 function pluginWorkspace(message) {
   const { plugin, op, session, apiVersion, generation } = message;
   const contract = pluginRegistry.get(apiVersion)?.workspace;

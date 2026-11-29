@@ -207,6 +207,18 @@ test('a lazyOutput session gets a long Bash result of the agent on request (repl
   assert.equal(windowReplay.find(event => event.kind === 'message' && event.blocks.some(block => block.id === 'toolu_big')).blocks[0].input.command, 'seq 1 500', 'a window that does not save data gets it all');
 });
 
+// A remote device keeps rarely changing answers and asks again with their hash (transport.ts cachedCall); a plain ask is answered as before.
+test('a plugin session asked with the hash of what it holds gets only `unchanged`', async t => {
+  const { send, api } = await boot(t);
+  send('open', { session: 'phone' });
+  const plain = (await api('phone', 'agent/installed')).value;
+  assert.ok(Array.isArray(plain.missing));
+  const first = (await api('phone', 'agent/installed', { cache: '' })).value;
+  assert.deepEqual(first.value, plain); assert.equal(typeof first.cache, 'string');
+  assert.deepEqual((await api('phone', 'agent/installed', { cache: first.cache })).value, { cache: first.cache, unchanged: true });
+  assert.deepEqual((await api('phone', 'agent/installed', { cache: 'stale' })).value, first);
+});
+
 // Data saving: a terminal the phone does not show sends its status, never its output; shown (`terminal/watch`), its output flows from what the phone holds.
 test('a data-saving session gets a terminal\'s output only while it watches it', async t => {
   const { folder, send, api, until, received: wrapped, messages } = await boot(t);
