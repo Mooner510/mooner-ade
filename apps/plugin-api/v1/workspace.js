@@ -48,13 +48,14 @@ const inbound = new Map(Object.entries({
   unsubscribe: '',
   'terminal/input': 'id data',
   'terminal/paste-image': 'id mime data',
-  'terminal/resize': 'id cols rows claim'
+  'terminal/resize': 'id cols rows claim',
+  'terminal/watch': 'id on since'
 }).map(([type, names]) => [type, ['type', 'projectId', ...keys(names)]]));
 export function clientMessage(value) {
   const allowed = inbound.get(value?.type);
   if (!allowed) return null;
   const message = fields(value, allowed);
-  if (message.since) message.since = record(message.since, item => pick(item, 'stream offset'));
+  if (message.since) message.since = message.type === 'terminal/watch' ? pick(message.since, 'stream offset') : record(message.since, item => pick(item, 'stream offset'));
   return message;
 }
 
@@ -102,11 +103,11 @@ const chatEvents = new Map(Object.entries({
   rewind: 'uuid',
   session: 'sessionId model permissionMode cwd tools slashCommands commands',
   settings: 'permissionMode by effort model from reason',
-  shell: 'phase ids id command cwd shell stream text status exitCode signal ms stdout stderr on needsTerminal error skipped',
+  shell: 'phase ids id command cwd shell stream text status exitCode signal ms stdout stderr on needsTerminal error skipped lazy',
   steer: 'phase uuid text images previews shells resent',
   task: 'phase toolUseId description agentType background status report taskId summary usage lastToolName run pid',
   title: 'source text',
-  tool_result: 'toolUseId isError content',
+  tool_result: 'toolUseId isError content lazy',
   usage: 'contextWindow tokens contextTokens contextSource',
   user: 'text images previews shells uuid clientMessageId',
   worktree: 'phase path from name branch'
@@ -118,7 +119,7 @@ function chatEvent(value) {
 
 const events = new Map(Object.entries({
   'chat/event': 'id event',
-  'chat/state': 'id state',
+  'chat/state': 'id state patch',
   error: 'error',
   'feedback/changed': 'id',
   fs: 'paths',
@@ -128,10 +129,10 @@ const events = new Map(Object.entries({
   'terminal/agent': 'id agent ssh',
   'terminal/cache': 'id cache',
   'terminal/exit': 'id exitCode signal lost',
-  'terminal/replay': 'id data append stream offset sequence exited status',
+  'terminal/replay': 'id data append stream offset sequence exited status lazy title asking',
   'terminal/size': 'id cols rows',
   'terminal/ssh': 'id ssh',
-  'terminal/status': 'id status',
+  'terminal/status': 'id status title asking',
   'terminal/stream': 'id stream offset sequence',
   'ui/changed': 'paneTabs from'
 }).map(([type, names]) => [type, ['type', 'projectId', ...keys(names)]]));
@@ -206,6 +207,10 @@ const resultFields = new Map(Object.entries({
   'chat/autocompact': 'autoCompact',
   'chat/idlecompact': 'chat on',
   'chat/limit': 'limit options',
+  'chat/shell-watch': 'stdout stderr',
+  'chat/tool-output': 'content contentSize stdout stdoutSize stderr stderrSize input',
+  'chat/unwatch': '',
+  'session/lazy': 'on',
   'chat/models': 'models catalog configOptions',
   'chat/mcp': 'result servers',
   'chat/import-cli': 'id agent sessionId cwd',
@@ -281,14 +286,14 @@ const resultFields = new Map(Object.entries({
   'terminal/open': 'id command',
   'terminal/session': 'sessionId',
   'ui/file': 'path type csp cache hash encoding data',
-  'ui/manifest': 'version entry csp files preload encoding data'
+  'ui/manifest': 'version entry csp files preload encoding data unchanged'
 }));
 export function result(action, value) {
   if (snapshotActions.has(action)) return snapshot(value);
   // `lastUser` ({ text, at }): what the user last typed in that chat. The agent bus quotes it to the chat it messages (bus.mjs formatMessage).
   if (action === 'chat/peers') return map(value, item => { const out = pick(item, 'id projectId project agent sessionId title status cwd permissionMode lastUser'); if (out && 'lastUser' in out) out.lastUser = pick(out.lastUser, 'text at') ?? null; return out; });
-  if (action === 'chat/open') {
-    const out = pick(value, 'id agent user events state seq replace approvals');
+  if (action === 'chat/open' || action === 'chat/history' || action === 'chat/blocks') {
+    const out = pick(value, 'id agent user events state seq replace approvals before more');
     if (out?.state) out.state = chatState(out.state);
     if (Array.isArray(out?.events)) out.events = out.events.map(chatEvent).filter(Boolean);
     if (out?.approvals) out.approvals = map(out.approvals, item => pick(item, 'kind phase requestId tool input toolUseId suggestions questions exists mcp allow'));

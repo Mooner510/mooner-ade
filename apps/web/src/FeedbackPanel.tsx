@@ -47,7 +47,7 @@ export const AI_MODELS = [{ value: 'claude-haiku-5-5', label: 'Haiku 5.5', hint:
 export const AI_EFFORTS = [{ value: 'low', hint: '빠르게, 기본' }, { value: 'medium', hint: '더 꼼꼼하게' }].map(item => ({ ...item, label: effortLabel(item.value), ...effortStyle[item.value] }));
 
 export function FeedbackPanel(props: PanelProps) {
-  const { items, available, queue, loaded, error, currentId } = useFeedback();
+  const { items, available, queue, loaded, error, currentId } = useFeedback(true);
   const [mode, setMode] = useState<'start' | 'ai' | 'write'>('start'), [history, setHistory] = useState(false);
   const view = history ? 'history' : mode, viewNow = useRef(view);
   viewNow.current = view;
