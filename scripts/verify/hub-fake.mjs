@@ -102,7 +102,7 @@ export function createHubRoutes() {
       const enroll = { id: `enroll-${hub.enrolls.size + 1}`, pollToken: token('ahp_'), code: 'BCDF-GHJK', approved: false, polls: 0 };
       hub.enrolls.set(enroll.id, enroll);
       if (hub.pkce && body.codeChallenge && /^http:\/\/127\.0\.0\.1:\d+\/enrolled$/.test(body.redirect ?? '')) {
-        Object.assign(enroll, { pollToken: null, challenge: body.codeChallenge, redirect: body.redirect });
+        enroll.pollToken = null; enroll.challenge = body.codeChallenge; enroll.redirect = body.redirect;
         send(res, 200, { enrollId: enroll.id, userCode: enroll.code, verifyUrl: `${hub.url}/enroll?request=${enroll.id}`, interval: 2, expiresIn: 600 });
         return true;
       }
