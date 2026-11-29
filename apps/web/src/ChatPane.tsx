@@ -375,7 +375,8 @@ const ToolCard = memo(function ToolCard({ block, result, settings, running }: { 
   </div>;
 });
 
-// Streamed text arrives in bursts; it is revealed a few characters per frame (faster the bigger the backlog) so it flows instead of jumping.
+// Streamed text arrives in bursts. It is revealed at the pace it has been arriving (measured over the last 0.6 s), plus the backlog spread over 0.35 s, so it flows at an
+// even speed instead of lurching after every burst. The position is a fraction of a character and the step is timed, so a 120 Hz screen reveals at the same speed.
 // When the block stops streaming the reveal does not snap to the end: it catches up quickly. Text that was never live is shown whole.
 // Reduced-motion users (and the "smooth streaming" setting off) get the text as it comes.
 const calm = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -383,18 +384,22 @@ function useReveal(text: string, live: boolean, smooth: boolean) {
   const animate = smooth && !calm();
   const [shown, setShown] = useState(() => live && animate ? 0 : text.length);
   const goal = useRef(text.length), streaming = useRef(live); goal.current = text.length; streaming.current = live;
-  const behind = animate && shown < text.length;
+  // While the block streams the loop keeps running even when caught up, so the arrival rate keeps being measured between bursts.
+  const behind = animate && (live || shown < text.length), pos = useRef(0);
   useEffect(() => {
     if (!behind) return;
-    // At most ~60 steps a second: on a 120/144 Hz display every frame re-rendered the reply, and it revealed two or more times as fast.
-    let last = 0, frame = requestAnimationFrame(function tick(now) {
+    pos.current = Math.max(pos.current, shown);
+    const arrivals: [number, number][] = [];
+    let prev = 0, frame = requestAnimationFrame(function tick(now) {
       frame = requestAnimationFrame(tick);
-      if (now - last < 15) return;
-      last = now;
-      setShown(count => {
-        const target = goal.current; if (count >= target) return count;
-        return Math.min(target, count + Math.max(streaming.current ? 1 : 3, Math.ceil((target - count) / (streaming.current ? 10 : 4))));
-      });
+      const dt = Math.min(0.05, prev ? (now - prev) / 1000 : 1 / 60), target = goal.current; prev = now;
+      arrivals.push([now, target]); while (arrivals.length > 2 && now - arrivals[0][0] > 600) arrivals.shift();
+      const back = target - pos.current;
+      if (back > 0) {
+        const rate = now - arrivals[0][0] > 100 ? Math.max(0, (target - arrivals[0][1]) / ((now - arrivals[0][0]) / 1000)) : 0; // characters per second
+        pos.current = Math.min(target, pos.current + (streaming.current ? Math.max(20, rate + back / 0.35) : Math.max(40, back / 0.15)) * dt);
+      }
+      const next = Math.floor(pos.current); setShown(count => count === next ? count : next);
     });
     return () => cancelAnimationFrame(frame);
   }, [behind]);
@@ -1158,14 +1163,21 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const following = useCallback(() => stick.current && (ctxRef.current.settings.chatAutoScroll || jump.current), []);
   const followBottom = useCallback(() => {
     if (!following() || follow.current) return;
-    const step = () => {
+    // Eases toward the bottom in time (not per frame, so a 120 Hz screen is as fast as a 60 Hz one) and keeps the fractional position, so a new line glides in.
+    let lastAt = 0, at = -1;
+    const step = (now = performance.now()) => {
       follow.current = 0;
       const element = scroller.current; if (!element || !stick.current) return;
       if (!element.clientHeight) return;
       const gap = element.scrollHeight - element.clientHeight - element.scrollTop;
       if (gap <= 1) { jump.current = false; return; }
+      const dt = Math.min(48, lastAt ? now - lastAt : 16.7); lastAt = now;
       // A whole history at once (opening, switching back) is not animated.
-      element.scrollTop += calm() || gap > element.clientHeight * 1.5 ? gap : Math.max(1, Math.ceil(gap * 0.2));
+      if (calm() || gap > element.clientHeight * 1.5) element.scrollTop += gap;
+      else {
+        if (Math.abs(element.scrollTop - at) > 1.5) at = element.scrollTop; // moved by someone else (layout, the reader): carry on from there
+        at += gap * (1 - Math.exp(-dt / 140)); element.scrollTop = at;
+      }
       follow.current = requestAnimationFrame(step);
     };
     follow.current = requestAnimationFrame(step);
