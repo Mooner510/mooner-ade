@@ -38,8 +38,26 @@ export const can = (action: string) => !hello || allowedApi.has(action);
 export const canSend = (type: string) => !hello || allowedMessages.has(type);
 // A phone paired for viewing: it sees everything live but changes nothing.
 export const readOnly = Boolean(hello && hello.scope !== 'control');
+// Data saving (docs/REMOTE_UI.md, "데이터 절약"): the device gets only what is on its screen and fetches the rest when it is opened. A choice of
+// this device (the PC does not keep a remote device's settings): on unless turned off on a phone, off unless turned on in a remote PC window.
+// An older PC (no `session/lazy`) sends everything whole.
+const DATA_SAVER = 'ade-data-saver';
+const savedDataSaver = () => { try { return localStorage.getItem(DATA_SAVER); } catch { return null; } };
+export const dataSaverChoice = (): boolean => { const saved = savedDataSaver(); return saved === null ? remoteClient === 'phone' : saved === '1'; };
+export const dataSaver = isRemote && can('session/lazy') && dataSaverChoice();
+// A new choice takes a reload: the PC filters the whole session by it, and what this page holds was fetched the other way.
+export function setDataSaver(on: boolean) { try { localStorage.setItem(DATA_SAVER, on ? '1' : '0'); } catch { /* private mode: nothing to keep */ } location.reload(); }
 // The stylesheet hides what such a phone could only be refused (mobile.css, [data-remote]).
 if (hello && typeof document !== 'undefined') { document.documentElement.dataset.remote = hello.scope; if (remoteClient) document.documentElement.dataset.remoteClient = remoteClient; }
+
+// The other end of gzipReply (apps/local-server/src/remote-ui.js): a reply that came as {encoding: 'gzip', data: base64} is unpacked; anything else is returned as it is.
+export const canGunzip = typeof DecompressionStream === 'function';
+export async function gunzipReply<T>(reply: unknown): Promise<T> {
+  const packed = reply as { encoding?: string; data?: string } | null;
+  if (packed?.encoding !== 'gzip' || typeof packed.data !== 'string') return reply as T;
+  const bytes = Uint8Array.from(atob(packed.data), char => char.charCodeAt(0));
+  return JSON.parse(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+}
 
 const post = (value: object) => native!.postMessage(JSON.stringify(value));
 const pending = new Map<string, { resolve(value: any): void; reject(error: Error): void }>();
@@ -69,13 +87,24 @@ if (native && hello) native.addEventListener('message', event => {
 });
 
 let sequence = 0;
+const GZIPPED = new Set(['chat/open', 'chat/history', 'chat/blocks', 'chat/tool-output', 'chat/sessions', 'files/list', 'files/read', 'git/log']);
+// Every request of a session waits for its `session/lazy`: a chat opened before it would come back whole and its events would not reach this page.
+let lazyReady: Promise<unknown> = Promise.resolve();
+// Sent off too: the link's session can outlive a reload of this page (the setting was just turned off).
+export function startDataSaver() {
+  if (!isRemote || !can('session/lazy')) return Promise.resolve();
+  return lazyReady = call('session/lazy', { on: dataSaver }).catch(cause => console.warn('[remote] data saving not set:', cause));
+}
 export async function call<T = any>(action: string, input: object = {}): Promise<T> {
   if (isRemote) {
+    if (action !== 'session/lazy') await lazyReady;
     if (!can(action)) { console.warn('[remote] not allowed on this device:', action); throw new ApiError('REMOTE_FORBIDDEN', '이 기기에서는 할 수 없는 작업입니다.'); }
     const id = `r${++sequence}`;
+    // The big replies cross the phone's slow link gzipped (the app and the PC pass `encoding` on; an older PC answers plain, which gunzipReply leaves as it is).
+    const wire = canGunzip && GZIPPED.has(action) ? { ...input, encoding: 'gzip' } : input;
     return new Promise<T>((resolve, reject) => {
-      pending.set(id, { resolve, reject });
-      try { post({ k: 'call', id, action, input }); } catch (cause) { pending.delete(id); reject(cause instanceof Error ? cause : new Error(String(cause))); }
+      pending.set(id, { resolve: value => gunzipReply<T>(value).then(resolve, reject), reject });
+      try { post({ k: 'call', id, action, input: wire }); } catch (cause) { pending.delete(id); reject(cause instanceof Error ? cause : new Error(String(cause))); }
     });
   }
   const response = await fetch(`/api/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
@@ -83,6 +112,8 @@ export async function call<T = any>(action: string, input: object = {}): Promise
   if (!response.ok) throw new ApiError(value.error.code, value.error.message, value.error.files);
   return value;
 }
+// Set before this page's first request (a chat opened ahead of it would come back whole); a new link session gets it again (main.tsx, on open).
+void startDataSaver();
 
 // One event stream for the whole app: the `/ws` socket, or the phone link's forwarded broadcasts. It reconnects on its own and
 // reports each (re)open so the caller can subscribe its projects again.

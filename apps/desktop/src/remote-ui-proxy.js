@@ -30,10 +30,14 @@ export function createUiProxy({ link, cacheDir, origin, now = Date.now }) {
   };
 
   async function prepare() {
+    // The list this PC last sent (kept per PC): when its version is still the PC's, the PC answers only `unchanged` instead of 1,000+ files again.
+    const saved = path.join(cacheDir, `manifest-${sha(origin).slice(0, 16)}.json`);
+    const held = await fs.readFile(saved, 'utf8').then(JSON.parse).catch(() => null);
     let reply;
-    try { reply = await link.call('ui/manifest', { encoding: 'gzip' }); }
+    try { reply = await link.call('ui/manifest', { encoding: 'gzip', ...(typeof held?.version === 'string' && { known: held.version }) }); }
     catch (error) { throw error.code === 'REMOTE_FORBIDDEN' || error.code === 'NOT_FOUND' ? problem('이 PC의 MoonerADE 또는 원격 접속 플러그인이 오래되어 원격 화면을 줄 수 없습니다. 그 PC에서 업데이트하세요.', 'UI_UNSUPPORTED') : error; }
-    const value = reply?.encoding === 'gzip' ? JSON.parse(decode(reply).toString('utf8')) : reply;
+    const value = reply?.unchanged === true && reply.version === held?.version ? held : reply?.encoding === 'gzip' ? JSON.parse(decode(reply).toString('utf8')) : reply;
+    if (value !== held && typeof value?.version === 'string') await fs.mkdir(cacheDir, { recursive: true }).then(() => fs.writeFile(saved, JSON.stringify(value))).catch(() => {}); // only a speed-up
     const list = Array.isArray(value?.files) ? value.files.filter(item => typeof item?.path === 'string' && item.path.startsWith('/') && HASH.test(item.hash ?? '')) : [];
     if (typeof value?.entry !== 'string' || !list.some(item => item.path === value.entry) || typeof value.csp !== 'string') throw problem('그 PC가 보낸 원격 화면 목록이 올바르지 않습니다.', 'UI_INVALID');
     manifest = { entry: value.entry, csp: value.csp, version: String(value.version ?? ''), preload: Array.isArray(value.preload) ? value.preload.filter(item => typeof item === 'string') : [] };
