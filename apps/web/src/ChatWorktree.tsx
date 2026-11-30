@@ -5,16 +5,40 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Icon, SettingGlyph } from './Icon';
 import { Modal } from './views';
 import { copyText } from './toast';
-import { defaultCommitMessage, worktreeBadge, worktreeOf, type WorktreeInfo, type WorktreeMark } from './chat-worktree.ts';
+import { defaultCommitMessage, worktreeBadge, worktreeHelpPrompt, worktreeOf, type WorktreeInfo, type WorktreeMark } from './chat-worktree.ts';
 import './chat-worktree.css';
 
 type Call = <T = any>(action: string, input?: object) => Promise<T>;
 type Preview = { status: NonNullable<WorktreeInfo['status']>; commits: { hash: string; short: string; subject: string }[]; changes: { path: string; added: number; deleted: number }[]; conflicts: string[]; fastForward: boolean };
-type Blocked = { code: string; message: string; files: string[]; prompt?: string };
-type MergeResult = { merged: boolean; reason?: string; fastForward?: boolean; into?: string; commit?: string; commits?: number; blocked?: Blocked; info?: WorktreeInfo | null };
-// The workspace asks a chat pane to open its worktree panel (closing a chat whose worktree still has work in it).
-export const OPEN_WORKTREE_EVENT = 'ade:chat-worktree-open';
-export const openChatWorktree = (id: string, view: 'panel' | 'merge' = 'merge') => window.dispatchEvent(new CustomEvent(OPEN_WORKTREE_EVENT, { detail: { id, view } }));
+type Blocked = { code: string; message: string; files: string[] };
+export type MergeResult = { merged: boolean; reason?: string; fastForward?: boolean; into?: string; commit?: string; commits?: number; blocked?: Blocked; info?: WorktreeInfo | null };
+export type WorktreeMergeRequest = { id: string; info: WorktreeInfo; closeAfter?: boolean; result?: MergeResult };
+export type WorktreeMergeJob = WorktreeMergeRequest & { phase: 'running' | 'done' | 'closing' | 'closed'; closeError?: string };
+export type StartWorktreeMerge = (request: WorktreeMergeRequest, message?: string) => void;
+
+export function WorktreeMergeNotice({ job, canOpen, onOpen, onKeep, onDismiss }: { job: WorktreeMergeJob; canOpen: boolean; onOpen(): void; onKeep(): void; onDismiss(): void }) {
+  const { phase, result, info, closeAfter, closeError } = job;
+  const running = phase === 'running', closing = phase === 'closing';
+  const pendingClose = closeAfter && (running || (phase === 'done' && result?.merged));
+  const text = running ? 'worktree 합치는 중…' : closing ? '채팅을 닫는 중…' : result?.merged
+    ? '원본 ' + (result.into ?? '') + '에 합쳤습니다'
+    : result?.blocked ? 'worktree 합치기가 중단됐습니다' : '합칠 새 커밋이 없습니다';
+  return <section className="wt-merge-notice" data-state={phase}>
+    <div role="status">
+      <strong>{text}</strong>
+      <p><code>{info.branch}</code>{result?.commit && <> · <code>{result.commit.slice(0, 7)}</code></>}</p>
+      {running && <progress aria-label="worktree 머지 진행 중" />}
+      {phase === 'closed' && <p>채팅을 닫았습니다. worktree와 브랜치는 남아 있습니다.</p>}
+      {!running && pendingClose && <p>잠시 후 채팅을 닫습니다.</p>}
+      {closeError && <p>{closeError}</p>}
+    </div>
+    <div className="wt-merge-notice-actions">
+      {pendingClose && <button type="button" onClick={onKeep}>채팅 유지</button>}
+      {phase === 'done' && canOpen && !pendingClose && <button type="button" onClick={onOpen}>{result?.blocked ? '원인 보기 · AI 요청' : '결과 보기'}</button>}
+      {!running && !closing && !pendingClose && <button type="button" onClick={onDismiss}>알림 닫기</button>}
+    </div>
+  </section>;
+}
 
 // The little branch mark (only while the chat works in its worktree): the branch, no counts. Its colour says the state, the tooltip says it in words.
 // `compact` (pane header, a 22x20 button like its neighbours): just the glyph; the branch is in the tooltip.
@@ -31,6 +55,7 @@ export function WorktreeRowMark({ mark }: { mark: WorktreeMark }) {
   return <span className="wt-badge" data-tone={mark.tone} data-out={mark.inside ? undefined : ''} title={mark.title} aria-label={`worktree ${mark.label}`}><SettingGlyph icon="account_tree" size={11} /></span>;
 }
 
+type WorktreeView = 'panel' | 'merge' | 'release';
 // The strip right above the composer while the chat works inside its worktree (or is making it for the first message). The slot stays mounted
 // and opens/closes like the start-screen slots, so the strip grows in when the first message makes the worktree and folds away when it is let go.
 function WorktreeBand({ info, starting, onOpen }: { info: WorktreeInfo | null; starting: boolean; onOpen(): void }) {
@@ -49,18 +74,23 @@ function WorktreeBand({ info, starting, onOpen }: { info: WorktreeInfo | null; s
   </div></div>;
 }
 
-type Hook = { id: string; state: unknown; call: Call; busy: boolean; fresh: boolean; title: string; fail(cause: unknown): void; prefill(text: string): void };
+type Hook = { id: string; state: unknown; call: Call; busy: boolean; fresh: boolean; title: string; fail(cause: unknown): void; prefill(text: string): void; visible: boolean; ready: boolean; mergeRequest?: WorktreeMergeRequest | null; dismissMergeRequest?(id: string): void; startMerge?: StartWorktreeMerge };
 // Everything the chat pane shows for its worktree. `fresh`: the chat has said nothing yet (the start screen).
-export function useChatWorktree({ id, state, call, busy, fresh, title, fail, prefill }: Hook) {
+export function useChatWorktree({ id, state, call, busy, fresh, title, fail, prefill, visible, ready, mergeRequest, dismissMergeRequest, startMerge }: Hook) {
   const info = worktreeOf(state);
-  const [open, setOpen] = useState<null | 'panel' | 'merge' | 'release'>(null), [working, setWorking] = useState(false);
-  useEffect(() => {
-    const onOpen = (event: Event) => { const detail = (event as CustomEvent<{ id: string; view: 'panel' | 'merge' }>).detail; if (detail?.id === id) setOpen(detail.view); };
-    window.addEventListener(OPEN_WORKTREE_EVENT, onOpen); return () => window.removeEventListener(OPEN_WORKTREE_EVENT, onOpen);
-  }, [id]);
+  const [open, setOpen] = useState<WorktreeView | null>(null), [working, setWorking] = useState(false), [actionError, setActionError] = useState('');
+  const requested = mergeRequest?.id === id ? mergeRequest : null;
+  const changeView = (next: WorktreeView | null) => {
+    if (requested) dismissMergeRequest?.(id);
+    setActionError('');
+    setOpen(next);
+  };
   const act = useCallback(async (action: string, input: object = {}) => {
     setWorking(true);
-    try { return await call(action, { id, ...input }); } catch (cause) { fail(cause); return null; } finally { setWorking(false); }
+    setActionError('');
+    try { return await call(action, { id, ...input }); }
+    catch (cause) { setActionError(cause instanceof Error ? cause.message : String(cause)); fail(cause); return null; }
+    finally { setWorking(false); }
   }, [call, id, fail]);
   const enter = () => void act('chat/worktree/enter');
   // Picked on the start screen, the worktree is not made yet: the first message makes it (the server's `worktree` setting), so nothing waits here.
@@ -70,11 +100,16 @@ export function useChatWorktree({ id, state, call, busy, fresh, title, fail, pre
       onClick={() => void act('chat/set', { worktree: !picked })}>
       <SettingGlyph icon={picked ? 'check_box' : 'check_box_outline_blank'} size={16} />worktree에서 시작</button>
     : null;
-  const view = open && info ? <WorktreePanel info={info} view={open} title={title} busy={busy || working} call={call} id={id} act={act} onView={setOpen} onClose={() => setOpen(null)} onPrefill={text => { prefill(text); setOpen(null); }} onEnter={enter} /> : null;
+  const dialogView = requested ? 'merge' : open, dialogInfo = info ?? requested?.info;
+  const view = visible && dialogView && dialogInfo ? <WorktreePanel
+    info={dialogInfo} view={dialogView} title={title} busy={busy || working} working={working} actionError={actionError} ready={ready}
+    request={requested} call={call} id={id} act={act} onView={changeView} onClose={() => changeView(null)}
+    onMerge={startMerge && (message => { startMerge({ id, info: dialogInfo, closeAfter: requested?.closeAfter }, message); changeView(null); })}
+    onPrefill={text => { prefill(text); changeView(null); }} onEnter={enter} /> : null;
   return {
     info,
-    head: info?.inside ? <WorktreeBadge info={info} compact onClick={() => setOpen('panel')} /> : null,
-    band: <WorktreeBand info={info} starting={flags?.worktreeStarting === true} onOpen={() => setOpen('panel')} />,
+    head: info?.inside ? <WorktreeBadge info={info} compact onClick={() => changeView('panel')} /> : null,
+    band: <WorktreeBand info={info} starting={flags?.worktreeStarting === true} onOpen={() => changeView('panel')} />,
     start: startChoice,
     dialogs: view
   };
@@ -85,34 +120,52 @@ function Files({ items, max = 12 }: { items: string[]; max?: number }) {
   return <ul className="wt-files">{items.slice(0, max).map(file => <li key={file}><code>{file}</code></li>)}{items.length > max && <li className="wt-more">외 {items.length - max}개</li>}</ul>;
 }
 
-function WorktreePanel({ info, view, title, busy, call, id, act, onView, onClose, onPrefill, onEnter }: { info: WorktreeInfo; view: 'panel' | 'merge' | 'release'; title: string; busy: boolean; call: Call; id: string; act(action: string, input?: object): Promise<any>; onView(view: 'panel' | 'merge' | 'release'): void; onClose(): void; onPrefill(text: string): void; onEnter(): void }) {
+type PanelProps = {
+  info: WorktreeInfo; view: WorktreeView; title: string; busy: boolean; working: boolean; actionError: string; ready: boolean; request: WorktreeMergeRequest | null; onMerge?(message?: string): void;
+  call: Call; id: string; act(action: string, input?: object): Promise<any>;
+  onView(view: WorktreeView): void; onClose(): void; onPrefill(text: string): void; onEnter(): void;
+};
+
+function WorktreePanel({ info, view, title, busy, working, actionError, ready, request, onMerge, call, id, act, onView, onClose, onPrefill, onEnter }: PanelProps) {
   const status = info.status, badge = worktreeBadge(info);
-  const [preview, setPreview] = useState<Preview | null>(null), [message, setMessage] = useState(''), [result, setResult] = useState<MergeResult | null>(null);
+  const [preview, setPreview] = useState<Preview | null>(null), [message, setMessage] = useState(''), [result, setResult] = useState<MergeResult | null>(request?.result ?? null);
+  const [previewError, setPreviewError] = useState(false), [previewAttempt, setPreviewAttempt] = useState(0);
   const [deleteBranch, setDeleteBranch] = useState(true), [discard, setDiscard] = useState(false), [confirm, setConfirm] = useState('');
   useEffect(() => {
-    if (view !== 'merge' && view !== 'release') return;
+    if (!ready || (view !== 'merge' && view !== 'release') || working || result) return;
     let live = true;
-    void call<{ preview?: Preview }>('chat/worktree/status', { id, detail: true }).then(value => { if (!live) return; setPreview(value.preview ?? null); if (value.preview?.status.files?.length) setMessage(current => current || defaultCommitMessage(title, value.preview!.status.files!)); }, () => {});
+    setPreviewError(false);
+    void call<{ preview?: Preview }>('chat/worktree/status', { id, detail: true }).then(value => {
+      if (!live) return;
+      setPreview(value.preview ?? null);
+      setPreviewError(!value.preview);
+      if (value.preview?.status.files?.length) setMessage(current => current || defaultCommitMessage(title, value.preview!.status.files!));
+    }, () => { if (live) { setPreview(null); setPreviewError(true); } });
     return () => { live = false; };
-  }, [view, call, id, title, info.status?.head, info.status?.dirty]);
+  }, [ready, view, call, id, title, status?.head, status?.dirty, status?.originHead, working, result, previewAttempt]);
+  const retryPreview = () => { setResult(null); setPreview(null); setPreviewAttempt(attempt => attempt + 1); };
+  const dismiss = () => { if (!working) onClose(); };
+  const back = () => { setResult(null); setPreview(null); onView('panel'); };
+  const errorMessage = actionError && <p className="wt-callout" role="alert" data-tone="warn">{actionError}</p>;
   const dirty = preview?.status.dirty ?? status?.dirty ?? 0;
-  const conflictHelp = (files: string[], prompt?: string) => <div className="wt-callout" data-tone="conflict">
-    <p><Icon name="alert" size={14} /> 원본({status?.originBranch || '현재 브랜치'})과 충돌하는 파일이 있어 원본에는 아무것도 하지 않았습니다.</p>
-    <Files items={files} />
-    <p className="wt-hint">에이전트가 원본 브랜치를 이 worktree에 merge해 충돌을 풀고 커밋하면, 다음 합치기는 fast-forward로 끝납니다.</p>
-    <button type="button" className="wt-primary" onClick={() => onPrefill(prompt ?? `원본 브랜치 \`${status?.originBranch}\`를 이 worktree에 merge해서(rebase·squash 금지) 충돌을 해결하고 커밋해 줘.\n${files.map(file => `- ${file}`).join('\n')}`)}><SettingGlyph icon="smart_toy" size={15} />에이전트에게 충돌 해결 맡기기</button>
-  </div>;
+  const checked = preview?.status;
+  const previewBlock = !checked ? null
+    : checked.midMerge || checked.conflicted?.length ? { code: 'WORKTREE_BUSY', message: 'worktree에서 merge가 진행 중입니다. 해결해 커밋한 뒤 합치세요.', files: checked.conflicted ?? [] }
+    : checked.originBusy ? { code: 'ORIGIN_BUSY', message: '원본 저장소에서 merge나 rebase가 진행 중입니다.', files: [] }
+    : checked.originDirty ? { code: 'ORIGIN_DIRTY', message: `원본 작업 트리에 커밋하지 않은 변경 ${checked.originDirty}개가 있어 합칠 수 없습니다.`, files: checked.originFiles ?? [] }
+    : checked.exists && !checked.originBranch ? { code: 'ORIGIN_DETACHED', message: '원본 저장소에서 브랜치가 체크아웃되어 있지 않습니다.', files: [] }
+    : preview?.conflicts.length ? { code: 'MERGE_CONFLICT', message: '원본에 합치면 충돌하는 파일이 있습니다.', files: preview.conflicts }
+    : null;
+  const blocked = result?.blocked ?? (actionError && !result?.merged ? { code: 'MERGE_FAILED', message: actionError, files: [] }
+    : previewError ? { code: 'STATUS_FAILED', message: 'worktree 상태를 읽지 못했습니다.', files: [] } : !result ? previewBlock : null);
 
-  const merge = async () => {
-    const value = await act('chat/worktree/merge', dirty ? { message } : {}) as MergeResult | null;
-    if (value) setResult(value);
-  };
   const release = async () => {
-    const value = await act('chat/worktree/remove', { deleteBranch: discard ? true : deleteBranch, discard, ...(discard && { confirm }), ...(!discard && dirty && message.trim() && { message }) });
+    const dropping = view === 'release' && discard;
+    const value = await act('chat/worktree/remove', { deleteBranch: dropping || deleteBranch, discard: dropping, ...(dropping && { confirm }), ...(view === 'release' && !dropping && dirty && message.trim() && { message }) });
     if (value) onClose();
   };
 
-  const head = <header><h2 id="wt-title"><SettingGlyph icon="account_tree" size={17} /> worktree <span className="wt-branch">{info.branch || '(detached)'}</span></h2><button type="button" className="models-close" aria-label="닫기" onClick={onClose}><Icon name="x" size={16} /></button></header>;
+  const head = <header><h2 id="wt-title"><SettingGlyph icon="account_tree" size={17} /> worktree <span className="wt-branch">{info.branch || '(detached)'}</span></h2><button type="button" className="models-close" aria-label="닫기" disabled={working} onClick={dismiss}><Icon name="x" size={16} /></button></header>;
   const facts = <dl className="wt-facts">
     <dt>위치</dt><dd>{info.inside ? <b className="wt-here">이 채팅은 worktree에서 작업 중</b> : <span>이 채팅은 원본에서 작업 중 (worktree는 남아 있음)</span>}{info.kind === 'claude' && <span className="wt-tag">에이전트가 만든 worktree</span>}</dd>
     <dt>경로</dt><dd className="wt-path"><code title={info.path}>{info.path}</code><button type="button" className="wt-icon" aria-label="경로 복사" title="경로 복사" onClick={() => copyText(info.path)}><Icon name="copy" size={13} /></button></dd>
@@ -120,43 +173,47 @@ function WorktreePanel({ info, view, title, busy, call, id, act, onView, onClose
     <dt>상태</dt><dd>{status?.exists === false ? '폴더가 없습니다' : badge.title.split('\n').at(-1)}</dd>
   </dl>;
 
-  if (view === 'merge') return <Modal className="models-modal wt-modal" labelledBy="wt-title" region="worktree 합치기" onClose={onClose}>
+  if (view === 'merge') return <Modal className={`models-modal wt-modal${request?.closeAfter && !request.result ? ' wt-from-close' : ''}`} labelledBy="wt-title" region="worktree 합치기" onClose={dismiss} animateExit={false}>
     {head}
     <div className="wt-body">
       {!result && <>
         <p className="wt-lead"><b>{info.branch}</b>을(를) 원본 <b>{preview?.status.originBranch ?? status?.originBranch ?? '…'}</b>에 합칩니다. {preview ? preview.fastForward ? 'fast-forward로 합쳐집니다.' : '원본도 그사이 바뀌어 merge 커밋을 만듭니다.' : ''} squash·rebase는 하지 않습니다.</p>
-        {!preview && <p className="wt-hint" role="status">변경 내용을 읽는 중…</p>}
+        {!preview && !blocked && <p className="wt-hint" role="status">변경 내용을 읽는 중…</p>}
         {preview && <>
           {preview.commits.length > 0 && <section><h3>커밋 {preview.status.ahead}개</h3><ul className="wt-commits">{preview.commits.map(commit => <li key={commit.hash}><code>{commit.short}</code> {commit.subject}</li>)}</ul></section>}
           {preview.changes.length > 0 && <section><h3>바뀐 파일 {preview.changes.length}개</h3><ul className="wt-files">{preview.changes.slice(0, 30).map(change => <li key={change.path}><code>{change.path}</code> <span className="wt-add">+{change.added}</span> <span className="wt-del">−{change.deleted}</span></li>)}</ul></section>}
           {dirty > 0 && <section><h3>커밋하지 않은 변경 {dirty}개 — 먼저 이 메시지로 커밋합니다</h3><Files items={(preview.status.files ?? []).map(file => `${file.status} ${file.path}`)} /><textarea className="wt-message" rows={4} value={message} onChange={event => setMessage(event.target.value)} aria-label="커밋 메시지" /></section>}
           {!preview.commits.length && !dirty && <p className="wt-callout">원본에 합칠 새 커밋이 없습니다{preview.status.merged ? ' (이미 모두 합쳐짐)' : ''}.</p>}
-          {preview.conflicts.length > 0 && conflictHelp(preview.conflicts)}
-          {(preview.status.originDirty ?? 0) > 0 && <div className="wt-callout" data-tone="warn"><p><Icon name="alert" size={14} /> 원본 작업 트리에 커밋하지 않은 변경 {preview.status.originDirty}개가 있어 합칠 수 없습니다. 원본에서 커밋하거나 stash한 뒤 다시 시도하세요.</p><Files items={preview.status.originFiles ?? []} /></div>}
-          {preview.status.conflicted && preview.status.conflicted.length > 0 && <div className="wt-callout" data-tone="conflict"><p>worktree에서 merge 충돌을 해결하는 중입니다. 해결해 커밋한 뒤 합치세요.</p><Files items={preview.status.conflicted} /></div>}
         </>}
       </>}
-      {result?.merged && <div className="wt-callout" data-tone="ok"><p><Icon name="check" size={14} /> 원본 <b>{result.into}</b>에 합쳤습니다 ({result.fastForward ? 'fast-forward' : 'merge 커밋'}{result.commits ? `, 커밋 ${result.commits}개` : ''}).</p>
-        <p className="wt-hint">이제 worktree를 해제하고 채팅을 원본으로 돌려놓을 수 있습니다. 계속 이 worktree에서 일해도 됩니다.</p></div>}
+      {result?.merged && <div className="wt-callout" data-tone="ok" role="status"><p><Icon name="check" size={14} /> 원본 <b>{result.into}</b>에 합쳤습니다 ({result.fastForward ? 'fast-forward' : 'merge 커밋'}{result.commits ? `, 커밋 ${result.commits}개` : ''}).</p>
+        {result.commit && <p className="wt-hint">원본 HEAD <code>{result.commit.slice(0, 7)}</code></p>}
+        <p className="wt-hint">worktree를 해제하거나 이 worktree에서 계속 작업할 수 있습니다.</p></div>}
       {result && !result.merged && result.reason === 'nothing' && <p className="wt-callout">합칠 새 커밋이 없습니다.</p>}
-      {result?.blocked && (result.blocked.code === 'MERGE_CONFLICT' ? conflictHelp(result.blocked.files, result.blocked.prompt) : <div className="wt-callout" data-tone="warn"><p><Icon name="alert" size={14} /> {result.blocked.message}</p><Files items={result.blocked.files} /></div>)}
+      {blocked && <div className="wt-callout" data-tone={blocked.code === 'MERGE_CONFLICT' ? 'conflict' : 'warn'}>
+        <p><Icon name="alert" size={14} /> {blocked.message}</p><Files items={blocked.files} />
+        <button type="button" disabled={working} onClick={() => onPrefill(worktreeHelpPrompt({ ...info, status: result?.info?.status ?? checked ?? status }, blocked.code, blocked.message, blocked.files))}>
+          <SettingGlyph icon="smart_toy" size={15} />AI에게 해결 요청…
+        </button>
+      </div>}
+      {result?.merged && errorMessage}
     </div>
     <footer className="wt-actions">
       {result?.merged ? <>
         <label className="wt-check"><input type="checkbox" checked={deleteBranch} onChange={event => setDeleteBranch(event.target.checked)} /> 브랜치도 삭제</label>
         <span className="drag-space" />
-        <button type="button" onClick={onClose}>계속 worktree에서 작업</button>
+        <button type="button" disabled={working} onClick={dismiss}>계속 worktree에서 작업</button>
         <button type="button" className="wt-primary" disabled={busy} title={busy ? '응답이 끝난 뒤 해제할 수 있습니다' : undefined} onClick={() => void release()}><SettingGlyph icon="logout" size={15} />worktree 해제</button>
       </> : <>
         <span className="drag-space" />
-        <button type="button" onClick={() => onView('panel')}>뒤로</button>
-        {result?.blocked && <button type="button" onClick={() => { setResult(null); setPreview(null); onView('merge'); }}>다시 확인</button>}
-        <button type="button" className="wt-primary" disabled={busy || !preview || (!preview.commits.length && !dirty) || (dirty > 0 && !message.trim())} title={busy ? '응답이 끝난 뒤 합칠 수 있습니다' : undefined} onClick={() => void merge()}><Icon name="merge" size={15} />{dirty ? '커밋하고 합치기' : '합치기'}</button>
+        <button type="button" disabled={working} onClick={back}>뒤로</button>
+        {(result || previewError) && <button type="button" disabled={working} onClick={retryPreview}>다시 확인</button>}
+        <button type="button" className="wt-primary" disabled={busy || !onMerge || Boolean(result) || !preview || previewBlock?.code === 'WORKTREE_BUSY' || (!preview.commits.length && !dirty) || (dirty > 0 && !message.trim())} title={busy && !working ? '응답이 끝난 뒤 합칠 수 있습니다' : undefined} onClick={() => onMerge?.(dirty ? message : undefined)}><Icon name="merge" size={15} />{request?.closeAfter ? dirty ? '커밋하고 합친 뒤 닫기' : '합치고 닫기' : dirty ? '커밋하고 합치기' : '합치기'}</button>
       </>}
     </footer>
   </Modal>;
 
-  if (view === 'release') return <Modal className="models-modal wt-modal" labelledBy="wt-title" region="worktree 해제" onClose={onClose}>
+  if (view === 'release') return <Modal className="models-modal wt-modal" labelledBy="wt-title" region="worktree 해제" onClose={dismiss}>
     {head}
     <div className="wt-body">
       <p className="wt-lead">worktree 폴더를 지우고 채팅을 원본 폴더로 돌려놓습니다. 대화 기록은 그대로 남습니다.</p>
@@ -166,14 +223,15 @@ function WorktreePanel({ info, view, title, busy, call, id, act, onView, onClose
       {!discard && <label className="wt-check"><input type="checkbox" checked={deleteBranch} onChange={event => setDeleteBranch(event.target.checked)} /> 원본에 이미 합쳐졌다면 브랜치도 삭제 (합쳐지지 않은 브랜치는 남깁니다)</label>}
       <label className="wt-choice" data-tone="danger"><input type="radio" name="wt-release" checked={discard} onChange={() => setDiscard(true)} /><span><b>버리기</b> — 커밋하지 않은 변경과 합치지 않은 커밋을 모두 지우고 브랜치도 삭제합니다. 되돌릴 수 없습니다.</span></label>
       {discard && <label className="wt-confirm">확인을 위해 브랜치 이름 <code>{info.branch}</code>을(를) 입력하세요<input value={confirm} onChange={event => setConfirm(event.target.value)} aria-label="브랜치 이름 확인" spellCheck={false} /></label>}
+      {errorMessage}
     </div>
-    <footer className="wt-actions"><span className="drag-space" /><button type="button" onClick={() => onView('panel')}>뒤로</button>
+    <footer className="wt-actions"><span className="drag-space" /><button type="button" disabled={working} onClick={back}>뒤로</button>
       <button type="button" className={discard ? 'wt-danger' : 'wt-primary'} disabled={busy || (discard ? confirm !== info.branch : dirty > 0 && !message.trim())} title={busy ? '응답이 끝난 뒤 해제할 수 있습니다' : undefined} onClick={() => void release()}>{discard ? <><Icon name="trash" size={15} />버리고 해제</> : <><SettingGlyph icon="logout" size={15} />해제</>}</button></footer>
   </Modal>;
 
   // The panel: where the chat is, and what can be done from here.
   const conflicted = status?.conflicted ?? [];
-  return <Modal className="models-modal wt-modal" labelledBy="wt-title" region="worktree" onClose={onClose}>
+  return <Modal className="models-modal wt-modal" labelledBy="wt-title" region="worktree" onClose={dismiss}>
     {head}
     <div className="wt-body">
       {facts}
@@ -181,6 +239,7 @@ function WorktreePanel({ info, view, title, busy, call, id, act, onView, onClose
         <button type="button" className="wt-primary" onClick={() => onPrefill(`이 worktree에서 진행 중인 merge의 충돌을 해결하고 커밋해 줘(rebase·squash 금지).${conflicted.length ? `\n${conflicted.map(file => `- ${file}`).join('\n')}` : ''}`)}><SettingGlyph icon="smart_toy" size={15} />에이전트에게 충돌 해결 맡기기</button></div>}
       {!info.managed && info.inside && <p className="wt-hint">에이전트가 스스로 만든 worktree입니다. 나가기와 정리는 에이전트에게 맡기세요(Claude: ExitWorktree). 원본으로 합치기는 여기서 할 수 있습니다.</p>}
       {busy && <p className="wt-hint" role="status">응답이 끝나면 worktree를 옮기거나 합칠 수 있습니다.</p>}
+      {errorMessage}
     </div>
     <footer className="wt-actions">
       {info.managed && (info.inside

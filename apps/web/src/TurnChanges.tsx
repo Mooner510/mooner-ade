@@ -26,7 +26,7 @@ export const turnChangesIn = (items: Item[]): TurnChanges | undefined => {
 
 function FileRow({ file, onOpen, other }: { file: TurnFile; onOpen?(): void; other?: boolean }) {
   const dir = dirname(file.path), counts = file.binary ? <small className="tc-bin">바이너리</small> : <span className="tc-counts">{file.add ? <ins>+{file.add}</ins> : null}{file.del ? <del>−{file.del}</del> : null}</span>;
-  const note = other ? '\n에이전트가 작업하지 않던 때 바뀐 파일이에요.' : '';
+  const note = other ? '\n이 채팅의 작업으로 확인되지 않은 변경이에요.' : '';
   const body = <>
     <b className={`tc-status s-${file.status}`} aria-label={statusLabel[file.status]}>{file.status}</b>
     <FileIcon name={basename(file.path)} size={14} />
@@ -50,13 +50,13 @@ export function TurnChangesCard({ changes, enter }: { changes: TurnChanges; ente
       <Icon name="diff" size={14} />
       <strong>이 턴 동안 바뀐 파일 {changes.count}개</strong>
       <span className="tc-counts">{changes.add ? <ins>+{changes.add}</ins> : null}{changes.del ? <del>−{changes.del}</del> : null}</span>
-      <span className="tc-hint">{sorted ? (changes.other ? `다른 변경 ${changes.other}개는 따로 보여요` : '에이전트가 고친 파일만 셌어요') : '에이전트 외의 변경도 섞일 수 있어요'}</span>
+      <span className="tc-hint">{sorted ? (changes.other ? `출처가 확인되지 않은 변경 ${changes.other}개` : '파일 편집 기록과 명령 실행 시간 기준') : '에이전트 외의 변경도 섞일 수 있어요'}</span>
       <Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} />
     </button>
     <Collapse open={open}><div className="tc-files">
       {mine.map(file => row(file))}
       {more > 0 && <p className="tc-more">외 {more}개 파일</p>}
-      {rest.length > 0 && <p className="tc-sub" title="이 턴에서 에이전트의 도구가 실행되던 시간 밖에 바뀐 파일이에요. 다른 에이전트, 사용자, 다른 프로그램의 변경일 수 있어요.">에이전트의 작업 밖에서 바뀐 파일 {changes.other}개 (위 숫자에 넣지 않았어요)</p>}
+      {rest.length > 0 && <p className="tc-sub">출처가 확인되지 않은 변경 {changes.other}개</p>}
       {rest.map(file => row(file, true))}
     </div></Collapse>
   </div>;

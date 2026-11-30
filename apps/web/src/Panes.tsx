@@ -4,7 +4,7 @@ import { edgeHaptic, haptic } from './haptic';
 import { filePaths, quoteShellPath } from './upload';
 import { showAppKey } from './shortcuts';
 import { terminalEditKey } from './terminal-keys';
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { usePaneDrag } from './pane-drag';
 import { tabStep as editorTabStep } from './tree-nav';
@@ -110,7 +110,7 @@ type Props = {
   followUpInput(id: string, prompt: string, sequence: number, requestId: string): Promise<boolean>;
   // Asks whether to send anyway while the prompt cache is cold or about to be; resolves false unless the user accepts.
   confirmSend(message: string): Promise<boolean>;
-  pane: Pane; visible: boolean; onLayout(pane: Pane): void; send(message: object): boolean; bus: TerminalBus; live: Set<string>; cwds: Record<string, string>; titles: Record<string, string>; agentOf(id: string): Agent | undefined; onAgent(id: string, agent: Agent): void; onAgentEvent(id: string, kind: AgentEventKind): void; onAgentResolved(id: string): void; onAgentWorking(id: string, working: boolean): void; ssh: Set<string>; working: Set<string>; attention: Record<string, AgentEventKind>; caches: Record<string, ClaudeCache>; focus: string; zoom: string;
+  tabId: string; pane: Pane; visible: boolean; onLayout(tabId: string, pane: Pane): void; send(message: object): boolean; bus: TerminalBus; live: Set<string>; cwds: Record<string, string>; titles: Record<string, string>; agentOf(id: string): Agent | undefined; onAgent(id: string, agent: Agent): void; onAgentEvent(id: string, kind: AgentEventKind): void; onAgentResolved(id: string): void; onAgentWorking(id: string, working: boolean): void; ssh: Set<string>; working: Set<string>; attention: Record<string, AgentEventKind>; caches: Record<string, ClaudeCache>; focus: string; zoom: string;
   onFocus(id: string): void; onZoom(id: string): void; onSplit(id: string, direction: 'row' | 'column'): void; onClose(id: string): void; onTitle(id: string, title: string): void; onLaunch(id: string, command: string): void; onToChat(id: string): void; onModeChange(mode: AgentMode): void; editor: EditorCtx; chat: ChatCtx;
 };
 
@@ -815,7 +815,7 @@ export function Splitter({ direction, sizes, onSizes, children, keys, equalOnCli
 }
 
 // A pane that closed leaves a copy of itself in its place in the layout (React drops the node but its children stay intact until the passive cleanups run). The copy is a real flex item, so the
-// neighbours shrink and grow around it by themselves as it swells a little and then folds away, the mirror of split-grow. (A WebGL terminal's canvas copies blank.)
+// neighbours grow around it as it folds away. (A WebGL terminal's canvas copies blank.)
 type Ghost = { el: Element; slot: DOMRect; row: boolean; last: boolean; host: HTMLElement; hostParent: HTMLElement | null; index: number };
 function playGhost({ el, slot, row, last, host, hostParent, index }: Ghost) {
   // The split is still there with one slot fewer (3+ panes), or it collapsed into its only pane and the ghost goes next to that pane in the parent.
@@ -836,12 +836,12 @@ function playGhost({ el, slot, row, last, host, hostParent, index }: Ghost) {
   const done = () => { ghost.remove(); container.style.flexDirection = before; survivors.forEach((node, i) => (node.style.flex = flexes[i])); };
   ghost.animate([{ flexBasis: `${size}px`, easing: 'ease-out' }, { flexBasis: `${size * 1.07}px`, offset: .22, easing: 'cubic-bezier(.5, 0, .75, 0)' }, { flexBasis: '0px' }], { duration: 380, fill: 'forwards' }).finished.then(done, done);
 }
-function useCloseGhost(pane: Pane, visible: boolean, zoom: string) {
+function useCloseGhost(pane: Pane, visible: boolean, zoom: string, page: RefObject<HTMLDivElement | null>) {
   const last = useRef(new Map<string, Ghost>()), lastIds = useRef<string[]>([]), lastZoom = useRef(zoom);
   const capture = () => {
     const now = new Map<string, Ghost>();
     for (const leaf of leafList(pane)) {
-      const slot = document.querySelector<HTMLElement>(`[data-leaf="${CSS.escape(leaf.id)}"]`), el = slot?.querySelector('.pane-content')?.firstElementChild, rect = slot?.getBoundingClientRect(), host = slot?.parentElement;
+      const slot = page.current?.querySelector<HTMLElement>(`[data-leaf="${CSS.escape(leaf.id)}"]`), el = slot?.querySelector('.pane-content')?.firstElementChild, rect = slot?.getBoundingClientRect(), host = slot?.parentElement;
       if (slot && el && host && rect?.width && rect.height) now.set(leaf.id, { el, slot: rect, row: slot.dataset.dir === 'row', last: !!slot.dataset.last, host, hostParent: host.parentElement, index: [...host.children].indexOf(slot) });
     }
     return now;
@@ -849,16 +849,18 @@ function useCloseGhost(pane: Pane, visible: boolean, zoom: string) {
   // Only a pane count that dropped inside one tab and one zoom state counts as a close (a launcher turning into a terminal, a tab switch and zooming all change ids without closing anything).
   // The ids come from the tree, not the DOM: the last pane left of a split sits in no slot at all.
   // Only when the layout, visibility or zoom changed: this ran after every render (focus moves, titles) and each run measured every pane, forcing a layout. The timer below keeps the stored rects fresh.
-  const seen = useRef<{ pane?: Pane; visible?: boolean; zoom?: string }>({});
   useLayoutEffect(() => {
-    if (seen.current.pane === pane && seen.current.visible === visible && seen.current.zoom === zoom) return;
-    seen.current = { pane, visible, zoom };
     const ids = leafList(pane).map(leaf => leaf.id), before = last.current;
     if (visible && zoom === lastZoom.current && ids.length < lastIds.current.length && ids.some(id => lastIds.current.includes(id)) && !matchMedia('(prefers-reduced-motion: reduce)').matches) for (const [id, ghost] of before) if (!ids.includes(id)) playGhost(ghost);
-    last.current = capture(); lastIds.current = ids; lastZoom.current = zoom;
-  });
-  // Stored rects go stale on a window resize, and a pane that is still growing in (split-grow) is stored tiny or not at all, so measure again once it settles.
-  useEffect(() => { const refresh = () => { last.current = capture(); }, timer = setTimeout(refresh, 700); window.addEventListener('resize', refresh); return () => { clearTimeout(timer); window.removeEventListener('resize', refresh); }; });
+    last.current = visible ? capture() : new Map(); lastIds.current = ids; lastZoom.current = zoom;
+  }, [pane, visible, zoom, page]);
+  // Measure again after a close animation settles or when the window changes size.
+  useEffect(() => {
+    if (!visible) return;
+    const refresh = () => { last.current = capture(); }, timer = setTimeout(refresh, 700);
+    window.addEventListener('resize', refresh);
+    return () => { clearTimeout(timer); window.removeEventListener('resize', refresh); };
+  }, [pane, visible, zoom, page]);
 }
 
 // The layout tree owns sizes and dividers. Portals keep each pane mounted when its split parent changes.
@@ -878,14 +880,15 @@ function PreviewSlots({ pane }: { pane: Pane }) {
   )}</div>;
 }
 
-export function Panes(props: Props) {
-  const { pane, zoom } = props;
+export const Panes = memo(function Panes(props: Props) {
+  const { pane, zoom, tabId, onLayout } = props;
+  const layout = useCallback((next: Pane) => onLayout(tabId, next), [tabId, onLayout]);
   const hosts = useRef(new Map<string, HTMLDivElement>()).current;
-  const { preview, pageRef } = usePaneDrag(pane, props.onLayout, props.visible, zoom, hosts);
+  const { preview, pageRef } = usePaneDrag(pane, layout, props.visible, zoom, hosts);
   useLayoutEffect(() => {
     if (preview && hosts.has(freshLeaf)) freshLeaf = '';
   }, [preview, hosts]);
-  useCloseGhost(pane, props.visible, zoom);
+  useCloseGhost(pane, props.visible, zoom, pageRef);
   const displayed = (zoom && findLeaf(pane, zoom)) || pane;
   const leaves = leafList(displayed);
   const ids = new Set(leaves.map(leaf => leaf.id));
@@ -902,13 +905,13 @@ export function Panes(props: Props) {
   return <>
     <div className="pane-layout" ref={pageRef}>
       {preview && <div className="pane-preview" aria-hidden="true"><PreviewSlots pane={preview} /></div>}
-      <Tree pane={displayed} onLayout={props.onLayout} hosts={hosts} previewing={!!preview} />
+      <Tree pane={displayed} onLayout={layout} hosts={hosts} previewing={!!preview} />
     </div>
     {leaves.map(leaf => createPortal(
       <PaneContent {...props} leaf={leaf} />, hosts.get(leaf.id)!, leaf.id
     ))}
   </>;
-}
+});
 
 function Tree({ pane, onLayout, hosts, previewing }: { pane: Pane; onLayout(next: Pane): void; hosts: Map<string, HTMLDivElement>; previewing: boolean }) {
   if (isLeaf(pane)) return <PaneAnchor host={hosts.get(pane.id)!} />;

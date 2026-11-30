@@ -50,8 +50,8 @@ import { focusInPanes, focusPane } from './pane-focus';
 import { pickChat } from './attention-nav';
 import { swapLeaves } from './tree-nav';
 import { sendToChat, setActiveRoots, type SendGet, type SendHost } from './send-to-chat';
-import { openChatWorktree, WorktreeManager } from './ChatWorktree';
-import { worktreeBadge, worktreeMark, worktreeOf, type WorktreeInfo, type WorktreeMark } from './chat-worktree.ts';
+import { WorktreeManager, WorktreeMergeNotice, type MergeResult, type WorktreeMergeJob, type WorktreeMergeRequest } from './ChatWorktree';
+import { worktreeBadge, worktreeMark, worktreeNeedsAttention, worktreeOf, type WorktreeInfo, type WorktreeMark } from './chat-worktree.ts';
 
 // The app shell owns the single websocket; each open project subscribes to it and receives only its own messages.
 export type Hub = { subscribe(projectId: string, handler: (message: any) => void): () => void; send(message: object): boolean };
@@ -72,6 +72,7 @@ export type Command = { id: string; label: string; keys?: string; run(): void | 
 export type SystemInfo = { cpu: number; cores: number; memory: { total: number; used: number }; uptime: number; platform: string; hostname: string };
 type WorkspaceProps = {
   root: string; projectId?: string; active: boolean; hub: Hub; connection: string; settings: Settings; setSettings: Dispatch<SetStateAction<Settings>>; projectCommands: Command[];
+  onActivate(root: string): void;
   requestedFile?: { path: string; location: FileLocation }; onOpenExternalFile(folder: string, path: string, location: FileLocation): Promise<void>;
   onFileOpened(request: { path: string; location: FileLocation }): void;
   onLegacySettings(settings: Partial<Settings>): void; onStatus(root: string, status: WorkspaceStatus): void; onFailed(root: string, cause: unknown): void; onOpenSettings(): void; onOpenUsage(): void; onOpenRemotePc?(): void; onOpenPlugins(): void; onAgentAlert(root: string, alert: AgentAlert): void;
@@ -219,7 +220,7 @@ function MobileStatus({ settings, projectId, active, connection, branch, onBranc
 }
 export const showKeys = (keys: string) => showCombo(keys.replace('mod+', mac ? 'meta+' : 'ctrl+'));
 
-export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace({ root, projectId, active, hub, connection, settings, setSettings, projectCommands, requestedFile, onOpenExternalFile, onFileOpened, onLegacySettings, onStatus, onFailed, onOpenSettings, onOpenUsage, onOpenRemotePc, onOpenPlugins, onAgentAlert, paletteHost }, handleRef) {
+export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace({ root, projectId, active, hub, connection, settings, setSettings, projectCommands, onActivate, requestedFile, onOpenExternalFile, onFileOpened, onLegacySettings, onStatus, onFailed, onOpenSettings, onOpenUsage, onOpenRemotePc, onOpenPlugins, onAgentAlert, paletteHost }, handleRef) {
   const [project, setProject] = useState<Snapshot | null>(null), [openError, setOpenError] = useState('');
   const [health, setHealth] = useState<Record<string, any>>({});
   const [gitVersion, setGitVersion] = useState(0);
@@ -270,24 +271,22 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const dropCache = (id: string) => setCaches(previous => { if (!(id in previous)) return previous; const { [id]: _gone, ...rest } = previous; return rest; });
   // Each chat's git worktree (chat-worktree.ts): the sidebar mark, and the question when a chat that still holds one is closed. `worktreeList`: the palette's list of all of them.
   const [worktrees, setWorktrees] = useState<Record<string, WorktreeInfo>>({}), [worktreeList, setWorktreeList] = useState(false);
+  const [worktreeMerge, setWorktreeMerge] = useState<WorktreeMergeRequest | null>(null);
+  const mergeJobs = useRef(new Map<string, WorktreeMergeJob>());
+  const [mergeNotices, setMergeNotices] = useState<WorktreeMergeJob[]>([]);
   const noteWorktree = (id: string, info: WorktreeInfo | null) => setWorktrees(previous => {
     if (!info) { if (!(id in previous)) return previous; const { [id]: _gone, ...rest } = previous; return rest; }
     return JSON.stringify(previous[id]) === JSON.stringify(info) ? previous : { ...previous, [id]: info };
   });
   const worktreeMarks = useMemo(() => Object.fromEntries(Object.entries(worktrees).filter(([, info]) => info.inside).map(([id, info]) => [id, worktreeMark(info)])), [worktrees]);
-  const clearAttention = (id: string) => setAttention(previous => { if (!(id in previous)) return previous; const { [id]: _gone, ...rest } = previous; return rest; });
-  const agentOf = (id: string): Agent | undefined => resolveAgent(processAgents[id], launched[id], titles[id], sshSet.has(id));
+  const clearAttention = useCallback((id: string) => setAttention(previous => { if (!(id in previous)) return previous; const { [id]: _gone, ...rest } = previous; return rest; }), []);
+  const agentOf = useCallback((id: string): Agent | undefined => resolveAgent(processAgents[id], launched[id], titles[id], sshSet.has(id)), [processAgents, launched, titles, sshSet]);
+  const onAgentWorking = useCallback((id: string, on: boolean) => setWorking(previous => previous.has(id) === on ? previous : on ? new Set(previous).add(id) : new Set([...previous].filter(item => item !== id))), []);
   const [quick, setQuick] = useState<{ key: number; request: QuickRequest } | null>(null);
   const [restoring, setRestoring] = useState(false);
   const shells = useShells();
   const settingsRef = useRef(settings); settingsRef.current = settings;
   useEffect(() => setSystemRefresh(settings.systemRefresh), [settings.systemRefresh]);
-  // Monaco is several MB to parse; reading it while the app is idle keeps that cost out of the moment a diff opens.
-  useEffect(() => {
-    // Not on a phone: 3 MB of editor over its slow link, for diffs it opens one at a time (the file is fetched when it is opened).
-    if (remoteClient === 'phone' || !('requestIdleCallback' in window)) return;
-    const id = requestIdleCallback(preloadMonaco, { timeout: 8000 }); return () => cancelIdleCallback(id);
-  }, []);
   const refs = {
     repository: useRef(''), paneTabs: useRef(paneTabs), activeTab: useRef(activeTab), focus: useRef(focus),
     project: useRef(project), lastEditor: useRef(''), commands: useRef<Command[]>([]), quickKey: useRef(0), quickRequest: useRef<QuickRequest | null>(null),
@@ -403,10 +402,10 @@ ${where}`, [
   }, [report]);
 
   // ---- tabs and pane trees ----
-  const commitTabs = (next: PaneTab[]) => { refs.paneTabs.current = next; setPaneTabs(next); };
+  const commitTabs = useCallback((next: PaneTab[]) => { refs.paneTabs.current = next; setPaneTabs(next); }, []);
   const activePane = () => refs.paneTabs.current.find(tab => tab.id === refs.activeTab.current)?.pane ?? null;
   const tabOf = (leafId: string) => refs.paneTabs.current.find(tab => findLeaf(tab.pane, leafId));
-  const commitTab = (tabId: string, next: Pane | null) => commitTabs(refs.paneTabs.current.map(tab => tab.id === tabId ? { ...tab, pane: next } : tab));
+  const commitTab = useCallback((tabId: string, next: Pane | null) => commitTabs(refs.paneTabs.current.map(tab => tab.id === tabId ? { ...tab, pane: next } : tab)), [commitTabs]);
   const commitPane = (next: Pane | null) => commitTab(refs.activeTab.current, next);
   const treeOf = (id: string) => tabOf(id)?.pane ?? null;
   const commitFor = (id: string, next: Pane | null) => commitTab(tabOf(id)?.id ?? refs.activeTab.current, next);
@@ -439,6 +438,7 @@ ${where}`, [
     else {
       const leaf = editorLeaf([path], path); id = leaf.id;
       const anchor = findLeaf(tree, refs.focus.current) || leafList(tree)[0];
+      if (tree && anchor) markSplit(id);
       commitPane(!tree || !anchor ? leaf : split(tree, anchor.id, leaf, 'row'));
     }
     setFocusLeaf(id);
@@ -614,6 +614,7 @@ ${where}`, [
     selectPane: (tabId, paneId) => { selectTab(tabId); setFocusLeaf(paneId); }, closeTab: (id, forceAsk) => run(() => closePaneTab(id, forceAsk)), newTab: () => run(() => newTab()), renameTab: id => run(() => renamePaneTab(id)), launcher: () => run(() => pickLauncher('tab')),
     async requestClose(forceAsk = false) {
       const projectId = refs.project.current?.id; if (!projectId) return true; // not loaded yet: nothing runs, and this branch never draws the confirm dialog
+      if ([...mergeJobs.current.values()].some(job => worktreeMergeRunning(job.id))) return false;
       const paneLeaves = refs.paneTabs.current.flatMap(tab => leafList(tab.pane));
       // Background subagents are asked about whatever the setting says; the terminals' own question below still follows the setting.
       const background = paneLeaves.filter(leaf => leaf.kind === 'chat' && bgChats.current.has(leaf.id)).length;
@@ -631,6 +632,8 @@ ${where}`, [
       // A phone only takes the project off its own list: the PC keeps it open, with its terminals and chats running.
       if (isRemote) return true;
       if (background && !forceAsk && !(await askClose(`백그라운드 작업이 있는 채팅 ${background}개가 있습니다. 프로젝트를 닫으면 작업이 종료됩니다. 닫을까요?`))) return false;
+      if ([...mergeJobs.current.values()].some(job => worktreeMergeRunning(job.id))) return false;
+      for (const id of mergeJobs.current.keys()) keepChatAfterMerge(id);
       try { await api('project/close', { projectId }); }
       catch (cause) {
         if (!(cause instanceof ApiError)) throw cause;
@@ -686,7 +689,6 @@ ${where}`, [
     seedStates(state.chats);
     refs.project.current = state; setProject(state); bus.current.buffers.clear(); setProcessAgents({}); setLaunched({}); setWorking(new Set()); setAttention({}); setSshSet(new Set()); setTitles({});
     // A phone opens a chat's replay only when its pane is shown (ChatPane), so the sidebar's working dots come from the snapshot until then.
-    // (`paneProps` is not declared yet in the first render, whose closure this is.)
     if (isRemote) setWorking(new Set((state.chats ?? []).filter(chat => chat.state?.status === 'working' || chat.state?.status === 'attention').map(chat => chat.id)));
     const ui = state.ui || {};
     const nextRepoId = state.repositories.some(repo => repo.id === ui.gitRepositoryId) ? ui.gitRepositoryId : state.repositories[0]?.id || '';
@@ -982,7 +984,8 @@ ${where}`, [
   // Chat -> terminal: the server ends the chat's child, then the same session opens in a terminal in the chat's place; the stored chat is dropped last.
   // An empty chat (nothing said yet) has no session to continue: it becomes a fresh CLI of the same provider, like a new tab would.
   async function chatToTerminal(id: string, fresh = false) {
-    if (switching.current.has(id)) return;
+    if (switching.current.has(id) || worktreeMergeRunning(id)) return;
+    keepChatAfterMerge(id);
     switching.current.add(id);
     try { await chatToTerminalNow(id, fresh); } finally { switching.current.delete(id); }
   }
@@ -1071,7 +1074,8 @@ ${where}`, [
   // otherwise keep the old agent in its stored meta and the new agent's open would be refused.
   const switchingChats = useRef(new Set<string>());
   async function switchChatAgent(id: string, agent: Agent, forget: boolean) {
-    if (switchingChats.current.has(id)) return false;
+    if (switchingChats.current.has(id) || worktreeMergeRunning(id)) return false;
+    keepChatAfterMerge(id);
     const old = findLeaf(treeOf(id), id);
     if (old?.kind !== 'chat' || old.agent === agent) return false;
     switchingChats.current.add(id);
@@ -1085,26 +1089,99 @@ ${where}`, [
   }
   // Closing a chat ends its child process and keeps the transcript for /resume.
   async function closeChat(id: string, forceAsk = false) {
+    if (worktreeMergeRunning(id)) return;
     // A background subagent is always asked about: closing ends it silently otherwise. Sidebar X also asks before an idle chat disappears.
     const question = bgChats.current.has(id) ? '백그라운드 작업이 실행 중인 채팅을 닫을까요? 작업이 종료됩니다.' : working.has(id) && (forceAsk || settingsRef.current.confirmCloseChat) ? '응답 중인 채팅을 닫을까요? 진행 중인 작업이 중단됩니다.' : forceAsk ? '이 채팅을 닫을까요?' : '';
-    if (question && !(await askClose(question))) return;
-    if (!(await keepWorktreeOnClose(id))) return;
-    await call('chat/close', { id }).catch(report);
+    if (!(await keepWorktreeOnClose(id, question))) return;
+    await finishChatClose(id);
+  }
+  async function finishChatClose(id: string) {
+    keepChatAfterMerge(id);
+    await call('chat/close', { id });
     chatBus.current.delete(id); chatPrev.current.delete(id);
+    setWorktreeMerge(current => current?.id === id ? null : current);
     removeTerminalPane(id);
+  }
+  async function closeAfterWorktreeMerge(id: string) {
+    const { info } = await readClosingWorktree(id);
+    const state = chatStates.current.get(id);
+    if (!info || worktreeNeedsAttention(info.status) || !info.status?.originHead) throw new Error('worktree 상태가 바뀌었습니다. 변경 사항을 확인한 뒤 채팅을 닫아 주세요.');
+    if (state?.status === 'working' || state?.status === 'attention' || bgChats.current.has(id)) throw new Error('진행 중인 작업이 있습니다. 작업이 끝나면 채팅을 닫을 수 있습니다.');
+    if (findLeaf(treeOf(id), id)?.kind === 'chat') await finishChatClose(id);
+  }
+  function worktreeMergeRunning(id: string) {
+    const phase = mergeJobs.current.get(id)?.phase;
+    return phase === 'running' || phase === 'closing';
+  }
+  function updateMergeJob(id: string, job?: WorktreeMergeJob) {
+    if (job) mergeJobs.current.set(id, job); else mergeJobs.current.delete(id);
+    setMergeNotices([...mergeJobs.current.values()]);
+  }
+  function keepChatAfterMerge(id: string) {
+    const job = mergeJobs.current.get(id);
+    if (job?.closeAfter && (job.phase === 'running' || job.phase === 'done')) updateMergeJob(id, { ...job, closeAfter: false });
+  }
+  function revealWorktreeMerge(request: WorktreeMergeRequest) {
+    const tab = tabOf(request.id);
+    if (!tab) return;
+    onActivate(root);
+    if (tab.id !== refs.activeTab.current) selectTab(tab.id);
+    setFocusLeaf(request.id);
+    setZoom(value => value && value !== request.id ? request.id : value);
+    setWorktreeMerge(request);
+  }
+  async function startWorktreeMerge(request: WorktreeMergeRequest, message?: string) {
+    const { id, info, closeAfter } = request;
+    if (worktreeMergeRunning(id)) return;
+    updateMergeJob(id, { id, info, closeAfter, phase: 'running' });
+    let result: MergeResult;
+    try { result = await call('chat/worktree/merge', { id, ...(message && { message }) }); }
+    catch (cause) { result = { merged: false, blocked: { code: 'MERGE_FAILED', message: errorText(cause), files: [] } }; }
+    const pending = mergeJobs.current.get(id);
+    if (!pending) return;
+    const completed: WorktreeMergeJob = { ...pending, info: result.info ?? info, result, phase: 'done' };
+    updateMergeJob(id, completed);
+    if (!result.merged || !completed.closeAfter) return;
+    setTimeout(async () => {
+      if (mergeJobs.current.get(id) !== completed) return;
+      updateMergeJob(id, { ...completed, phase: 'closing' });
+      try { await closeAfterWorktreeMerge(id); updateMergeJob(id, { ...completed, phase: 'closed' }); }
+      catch (cause) { updateMergeJob(id, { ...completed, closeAfter: false, closeError: errorText(cause) }); }
+    }, 4000);
   }
   // A chat that still holds its worktree is asked about before it closes: the worktree and branch stay (and show in the palette's worktree list),
   // or it is merged first, or (when there is nothing in it) let go with the chat.
-  async function keepWorktreeOnClose(id: string) {
-    const kept = worktrees[id];
-    if (!kept?.managed || kept.status?.exists === false) return true;
-    const ahead = kept.status?.ahead ?? 0, dirty = kept.status?.dirty ?? 0, idle = !working.has(id);
+  async function readClosingWorktree(id: string) {
+    // A hidden (or unmounted) chat may have missed Git changes since its last displayed state.
+    const { info, closed } = can('chat/worktree/status')
+      ? await call<{ info: WorktreeInfo | null; closed?: boolean }>('chat/worktree/status', { id, forClose: true })
+      : { info: worktreeOf(chatStates.current.get(id)), closed: false };
+    noteWorktree(id, info);
+    return { info: info?.status?.exists === false ? null : info, closed };
+  }
+  async function keepWorktreeOnClose(id: string, question: string) {
+    const { info: kept, closed } = await readClosingWorktree(id);
+    if (!kept || (!kept.managed && !worktreeNeedsAttention(kept.status))) return !question || askClose(question);
+    const { status } = kept;
+    const ahead = status?.ahead ?? 0, dirty = status?.dirty ?? 0;
+    const needsAttention = worktreeNeedsAttention(status);
+    const idle = !working.has(id) && !bgChats.current.has(id);
     const work = [ahead && `합치지 않은 커밋 ${ahead}개`, dirty && `커밋하지 않은 변경 ${dirty}개`].filter(Boolean).join(', ');
-    const choice = await pick(`이 채팅의 worktree ${worktreeBadge(kept).label}${work ? `에 ${work}가 있습니다` : '가 남아 있습니다'}. 닫아도 worktree와 브랜치는 남고, 다시 열거나 ‘채팅 worktree 관리’에서 정리할 수 있습니다.`, [
+    const badge = worktreeBadge(kept);
+    const detail = [
+      `이 채팅의 worktree ${badge.label}${work ? `에 ${work}가 있습니다` : '가 남아 있습니다'}.`,
+      !work && (status ? (needsAttention || status.merged) && `${badge.title.split('\n').at(-1)}.` : '현재 Git 상태를 확인하지 못했습니다.'),
+      '닫아도 worktree와 브랜치는 남고, 다시 열거나 ‘채팅 worktree 관리’에서 정리할 수 있습니다.'
+    ].filter(Boolean).join(' ');
+    const choice = await pick(question ? `${detail}\n${question}` : detail, [
       { id: 'keep', label: '닫기 (worktree는 남김)', icon: 'x' },
-      ...(work ? [{ id: 'merge', label: '원본으로 합치기…', icon: 'merge' as const }] : idle ? [{ id: 'release', label: 'worktree 해제하고 닫기', icon: 'trash' as const }] : []),
+      ...(needsAttention && can('chat/worktree/merge') ? [{ id: 'merge', label: '원본으로 합치고 닫기…', icon: 'merge' as const }] : []),
+      ...(!needsAttention && !closed && kept.managed && idle && can('chat/worktree/remove') ? [{ id: 'release', label: 'worktree 해제하고 닫기', icon: 'trash' as const }] : []),
       { id: 'cancel', label: '취소' }]);
-    if (choice === 'merge') { openChatWorktree(id, 'merge'); return false; }
+    if (choice === 'merge') {
+      revealWorktreeMerge({ id, info: kept, closeAfter: true });
+      return false;
+    }
     if (choice === 'release') return call('chat/worktree/remove', { id, deleteBranch: true }).then(() => true, cause => { report(cause); return false; });
     return choice === 'keep';
   }
@@ -1124,7 +1201,7 @@ ${where}`, [
     const before = chatPrev.current.get(id); chatPrev.current.set(id, state.status);
     noteWorktree(id, worktreeOf(state));
     if (state.liveTasks?.length) bgChats.current.add(id); else bgChats.current.delete(id);
-    paneProps.onAgentWorking(id, state.status === 'working' || state.status === 'attention');
+    onAgentWorking(id, state.status === 'working' || state.status === 'attention');
     // The chat's prompt cache feeds the sidebar timer like a terminal Claude's does; only changed values re-render.
     const cache = state.cache;
     if (!cache) dropCache(id);
@@ -1151,12 +1228,15 @@ ${where}`, [
   }
   async function closePaneTab(tabId: string, forceAsk = false) {
     const tab = refs.paneTabs.current.find(item => item.id === tabId); if (!tab) return;
+    if (leafList(tab.pane).some(leaf => leaf.kind === 'chat' && worktreeMergeRunning(leaf.id))) return;
+    if (tab.pane && isLeaf(tab.pane) && tab.pane.kind === 'chat') return closeChat(tab.pane.id, forceAsk || settingsRef.current.confirmCloseChat);
     if (!(await saveBeforeClose(leafList(tab.pane).flatMap(leaf => leaf.tabs ?? [])))) return;
     const running = leafList(tab.pane).filter(leaf => leaf.kind !== 'editor' && refs.project.current?.terminals.some(terminal => terminal.id === leaf.id && !terminal.exited));
     const chats = leafList(tab.pane).filter(leaf => leaf.kind === 'chat');
     // Chats with work left in their worktree: one question for the tab (the worktrees stay; the palette lists them).
-    const unmerged = chats.filter(leaf => worktrees[leaf.id]?.managed && ((worktrees[leaf.id].status?.ahead ?? 0) > 0 || (worktrees[leaf.id].status?.dirty ?? 0) > 0));
-    if (unmerged.length && !(await askClose(`이 탭의 채팅 ${unmerged.length}개가 worktree에 합치지 않은 작업을 남겨 두고 있습니다(${unmerged.map(leaf => worktrees[leaf.id].branch).join(', ')}). 닫아도 worktree와 브랜치는 남고 ‘채팅 worktree 관리’에서 정리할 수 있습니다. 닫을까요?`))) return;
+    const worktreeStatuses = await Promise.all(chats.map(leaf => readClosingWorktree(leaf.id)));
+    const unmerged = worktreeStatuses.flatMap(({ info }) => info && worktreeNeedsAttention(info.status) ? [info.branch] : []);
+    if (unmerged.length && !(await askClose(`이 탭의 채팅 ${unmerged.length}개의 worktree에 확인할 작업이 있습니다(${unmerged.join(', ')}). 닫아도 worktree와 브랜치는 남고 ‘채팅 worktree 관리’에서 정리할 수 있습니다. 닫을까요?`))) return;
     // Busy: answering, waiting for an approval, or running a background subagent. Background work is asked about whatever the setting says.
     const busy = chats.filter(leaf => working.has(leaf.id) || bgChats.current.has(leaf.id)).length, background = chats.some(leaf => bgChats.current.has(leaf.id));
     if (forceAsk || (running.length && settingsRef.current.confirmClose) || (chats.length && settingsRef.current.confirmCloseChat) || background) {
@@ -1442,33 +1522,75 @@ ${where}`, [
   const gitCardOn = useTipNotice(`git:${root}`, [['gitgraph', active && project && project.repositories.length > 0 && settings.tips && settings.gitTipPending && settings.onboarded]]);
   const chatCardOn = useTipNotice(`chat-mode:${root}`, [['chatmode', active && project && chatModeTipDue(settings, findLeaf(activePane(), focus)?.kind, project.terminals.some(terminal => terminal.id === focus && !terminal.exited) ? agentOf(focus) : undefined)]]);
   const gitCard = useExit(Boolean(gitCardOn)), chatCard = useExit(Boolean(chatCardOn)), gitSheet = useExit(gitOpen);
+  // Panes stay mounted across tab switches. Give them stable callbacks that still read the current workspace when invoked.
+  const actions = { closeTab, closeGroup, pick, onChatState, closeTerminal, chatToTerminal, branchChat, resumeChat, importCliChat, switchChatAgent, onAgentEvent, splitTerminal, fillLauncher, terminalToChat, setFocusLeaf, startWorktreeMerge };
+  const paneActions = useRef(actions);
+  paneActions.current = actions;
+  const onTitle = useCallback((id: string, title: string) => setTitles(previous => previous[id] === title ? previous : { ...previous, [id]: title }), []);
+  const editorCtx = useMemo<EditorCtx>(() => ({
+    settings, gitVersion, projectId: project?.id, loadDiff, fileBuffer, watchFiles,
+    onDiffLayoutChange: diffLayout => setSettings(previous => ({ ...previous, diffLayout })),
+    onSelectTab: (group, path) => { commitFor(group, mapLeaf(treeOf(group)!, group, leaf => ({ ...leaf, active: path }))); setFocusLeaf(group); },
+    onCloseTab: (group, path) => run(() => paneActions.current.closeTab(group, path)),
+    onCloseGroup: group => run(() => paneActions.current.closeGroup(group))
+  }), [settings, gitVersion, project?.id, call, watchFiles, setSettings, report]);
+  const chatCtx = useMemo<ChatCtx>(() => ({
+    call, settings, root: project?.root ?? root, projectId: project?.id ?? '', onTitle, onOpenSettings, onSettingsChange: setSettings, fail: report,
+    worktreeMerge, dismissWorktreeMerge: id => setWorktreeMerge(current => current?.id === id ? null : current),
+    startWorktreeMerge: (request, message) => { void paneActions.current.startWorktreeMerge(request, message); },
+    isWorktreeMerging: worktreeMergeRunning,
+    keepChatAfterMerge,
+    onState: (id, state) => paneActions.current.onChatState(id, state),
+    onClose: id => run(() => paneActions.current.closeTerminal(id)),
+    toTerminal: (id, fresh) => run(() => paneActions.current.chatToTerminal(id, fresh)),
+    pick: (title, items) => paneActions.current.pick(title, items),
+    branchChat: (id, uuid, cwd) => paneActions.current.branchChat(id, uuid, cwd),
+    resumeChat: (id, agent, from) => paneActions.current.resumeChat(id, agent, from),
+    isOpen: id => paneTabs.some(tab => findLeaf(tab.pane, id)),
+    importCliChat: (sessionId, from, agent) => paneActions.current.importCliChat(sessionId, from, agent),
+    switchAgent: (id, agent, forget) => paneActions.current.switchChatAgent(id, agent, forget).catch(cause => { report(cause); return false; }),
+    subscribe: (id, handler) => { chatBus.current.set(id, handler); return () => { if (chatBus.current.get(id) === handler) chatBus.current.delete(id); }; }
+  }), [call, settings, root, project?.root, project?.id, onTitle, onOpenSettings, setSettings, report, paneTabs, worktreeMerge, mergeNotices]);
+  const { live, cwds } = useMemo(() => {
+    const terminals = project?.terminals ?? [];
+    return {
+      live: new Set(terminals.filter(terminal => !terminal.exited).map(terminal => terminal.id)),
+      cwds: Object.fromEntries(terminals.filter(terminal => terminal.cwd).map(terminal => [terminal.id, terminal.cwd!]))
+    };
+  }, [project?.terminals]);
+  const paneControls = useMemo(() => ({
+    onModeChange: (defaultMode: AgentMode) => setSettings(previous => ({ ...previous, defaultMode })),
+    followUpInput: async (id: string, prompt: string, sequence: number, requestId: string) => (await call<{ accepted: boolean }>('terminal/follow-up', { id, prompt, sequence, requestId })).accepted,
+    // "취소" comes first so it is the preselected entry: the Enter that triggered this must not also accept it.
+    confirmSend: async (message: string) => (await paneActions.current.pick(message, [{ id: 'no', label: '취소' }, { id: 'yes', label: '그래도 보내기', icon: 'send' }])) === 'yes',
+    onAgent: (id: string, agent: Agent) => setLaunched(previous => previous[id] === agent ? previous : { ...previous, [id]: agent }),
+    onAgentEvent: (id: string, kind: AgentEventKind) => paneActions.current.onAgentEvent(id, kind),
+    onFocus: (id: string) => {
+      paneActions.current.setFocusLeaf(id);
+      setAttention(previous => {
+        if (previous[id] !== 'done') return previous;
+        const { [id]: _gone, ...rest } = previous;
+        return rest;
+      });
+    },
+    onZoom: (id: string) => setZoom(value => value === id ? '' : id),
+    onSplit: (id: string, direction: 'row' | 'column') => paneActions.current.splitTerminal(id, direction),
+    onLaunch: (id: string, command: string) => run(() => paneActions.current.fillLauncher(id, command)),
+    onClose: (id: string) => run(() => paneActions.current.closeTerminal(id)),
+    onToChat: (id: string) => run(() => paneActions.current.terminalToChat(id))
+  }), [setSettings, call, report]);
+  const { onModeChange } = paneControls;
+  const paneProps = {
+    ...paneControls, send, bus: bus.current, live, cwds, titles, agentOf, ssh: sshSet, working, attention, caches,
+    onAgentWorking, onAgentResolved: clearAttention, onTitle, editor: editorCtx, chat: chatCtx
+  };
+
   if (!project) return <main className="app loading" hidden={!active}><ErrorToast scope={root} active={active} />{openError && <div className="open-failed"><p>프로젝트를 열지 못했습니다: {openError}</p><button onClick={open}>다시 시도</button></div>}{quickDialog}</main>;
 
   const noGit = project.repositories.length === 0;
   const gitRepository = project.repositories.find(repo => repo.id === gitRepositoryId);
   // A plain folder is `multiRepo` with no repositories at all: nothing to pick, and the empty drawer just says so (the dropdown made its header overflow).
   const gitControls = project.multiRepo && !noGit && <><label>Git 저장소<Dropdown label="Git 저장소" value={gitRepositoryId} options={[{ value: '', label: '저장소 선택' }, ...project.repositories.map(repo => ({ value: repo.id, label: repo.name }))]} onChange={selectGitRepository} /></label>{gitRepository && <div className="actions"><label className="check"><input type="checkbox" checked={gitRepository.worktreeEnabled} onChange={event => run(async () => { await call('git/worktree-setting', { enabled: event.target.checked }); await refresh(); await refreshGit(); })} /> worktree 사용</label>{gitRepository.worktreeEnabled && <button onClick={() => run(async () => { if (!(await ask.confirm(`${gitRepository.branch} 브랜치의 변경을 원본 저장소에 통합할까요? (fast-forward)`))) return; await call('git/worktree/integrate', { confirm: gitRepository.branch }); await refreshGit(); })}>원본에 통합</button>}</div>}</>;
-  const editorCtx: EditorCtx = {
-    settings, gitVersion, projectId: project.id, loadDiff, fileBuffer, watchFiles,
-    onDiffLayoutChange: diffLayout => setSettings(previous => ({ ...previous, diffLayout })),
-    onSelectTab: (group, path) => { commitFor(group, mapLeaf(treeOf(group)!, group, leaf => ({ ...leaf, active: path }))); setFocusLeaf(group); },
-    onCloseTab: (group, path) => run(() => closeTab(group, path)), onCloseGroup: group => run(() => closeGroup(group))
-  };
-  const live = new Set(project.terminals.filter(terminal => !terminal.exited).map(terminal => terminal.id));
-  const cwds = Object.fromEntries(project.terminals.filter(terminal => terminal.cwd).map(terminal => [terminal.id, terminal.cwd!]));
-  const onModeChange = (defaultMode: AgentMode) => setSettings(previous => ({ ...previous, defaultMode }));
-  const paneProps = {
-    onModeChange,
-    followUpInput: async (id: string, prompt: string, sequence: number, requestId: string) => (await call<{ accepted: boolean }>('terminal/follow-up', { id, prompt, sequence, requestId })).accepted,
-    // "취소" comes first so it is the preselected entry: the Enter that triggered this must not also accept it.
-    confirmSend: async (message: string) => (await pick(message, [{ id: 'no', label: '취소' }, { id: 'yes', label: '그래도 보내기', icon: 'send' }])) === 'yes',
-    send, bus: bus.current, live, cwds, titles, agentOf, onAgent: (id: string, agent: Agent) => setLaunched(previous => previous[id] === agent ? previous : { ...previous, [id]: agent }),
-    onAgentResolved: clearAttention,
-    ssh: sshSet, working, attention, caches, onAgentWorking: (id: string, on: boolean) => setWorking(previous => previous.has(id) === on ? previous : on ? new Set(previous).add(id) : new Set([...previous].filter(item => item !== id))),
-    onAgentEvent, focus, zoom, onFocus: (id: string) => { setFocusLeaf(id); if (attention[id] === 'done') clearAttention(id); }, onZoom: (id: string) => setZoom(value => value === id ? '' : id),
-    onSplit: (id: string, direction: 'row' | 'column') => splitTerminal(id, direction), onLaunch: (id: string, command: string) => run(() => fillLauncher(id, command)), onClose: (id: string) => run(() => closeTerminal(id)), onToChat: (id: string) => run(() => terminalToChat(id)),
-    onTitle: (id: string, title: string) => setTitles(previous => previous[id] === title ? previous : { ...previous, [id]: title }), editor: editorCtx
-  };
   // The drawer's top edge: dragging moves a CSS variable, the height is saved once the pointer is released. Double-click: half / default.
   const clampGit = (value: number) => Math.max(160, Math.min(Math.round(window.innerHeight - 120), Math.round(value)));
   const startGitResize = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -1534,10 +1656,6 @@ ${where}`, [
     clock: active && <Clock hour12={settings.clock12h} seconds={settings.clockSeconds} />,
     readiness: <details className="readiness"><summary title="에이전트/셸 준비 상태"><Icon name="info" size={13} /></summary><div>{Object.entries(health).map(([name, value]) => <p key={name}><b>{name}</b> {value.version} {value.message}</p>)}<button onClick={() => run(async () => setHealth(await call('readiness', { force: true })))}>다시 확인</button></div></details>
   };
-  const chatCtx: ChatCtx = {
-    call, settings, root: project.root, projectId: project.id, onState: onChatState, onTitle: (id, title) => setTitles(previous => previous[id] === title ? previous : { ...previous, [id]: title }), onClose: id => run(() => closeTerminal(id)), toTerminal: (id, fresh) => run(() => chatToTerminal(id, fresh)), onOpenSettings, onSettingsChange: setSettings, pick, fail: report, branchChat, resumeChat, isOpen: id => !!tabOf(id), importCliChat, switchAgent: (id, agent, forget) => switchChatAgent(id, agent, forget).catch(cause => { report(cause); return false; }),
-    subscribe: (id, handler) => { chatBus.current.set(id, handler); return () => { if (chatBus.current.get(id) === handler) chatBus.current.delete(id); }; }
-  };
   // A phone shows one pane of a tab at a time: the focused one, through the same zoom the desktop uses to maximize a pane.
   const mobileZoom = (tab: PaneTab) => {
     if (!mobile || !tab.pane) return tab.id === activeTab ? zoom : '';
@@ -1545,7 +1663,7 @@ ${where}`, [
     return findLeaf(tab.pane, wanted || '') ? wanted : leaves(tab.pane)[0] ?? '';
   };
   const center = <div className="tab-stack">{paneTabs.map(tab => <div key={tab.id} className="tab-page" hidden={tab.id !== activeTab} data-shown={shownTabs.current.has(tab.id) ? '' : undefined}>
-    {tab.pane ? <Panes pane={tab.pane} visible={active && tab.id === activeTab} onLayout={next => commitTab(tab.id, next)} {...paneProps} chat={chatCtx} zoom={mobileZoom(tab)} />
+    {tab.pane ? <Panes {...paneProps} tabId={tab.id} pane={tab.pane} visible={active && tab.id === activeTab} onLayout={commitTab} focus={tab.id === activeTab ? focus : ''} zoom={mobileZoom(tab)} />
       : <Launchers onModeChange={onModeChange} shell={settings.terminalShell} mode={settings.defaultMode} title="새 탭" autoFocus hidden={hiddenAgents} nudge={settings.chatTipPending} onLaunch={command => run(() => launch(command, 'split'))} />}
   </div>)}</div>;
   return <main className={`app ${settings.dimInactivePanes ? 'dim-inactive' : ''}`} hidden={!active}>
@@ -1638,6 +1756,9 @@ ${where}`, [
         openFeedback(item.id); showFeedback();
       }} />}
     {quickDialog}
+    {mergeNotices.length > 0 && createPortal(mergeNotices.map(job => <WorktreeMergeNotice key={job.id} job={job}
+      canOpen={Boolean(tabOf(job.id))} onOpen={() => revealWorktreeMerge(job)}
+      onKeep={() => keepChatAfterMerge(job.id)} onDismiss={() => updateMergeJob(job.id)} />), document.getElementById('worktree-merge-notices') ?? document.body)}
     {worktreeList && <WorktreeManager call={call} fail={report} onClose={() => setWorktreeList(false)} onOpenChat={chatId => { const owner = tabOf(chatId); if (owner) { selectTab(owner.id); setFocusLeaf(chatId); } }} />}
   </main>;
 }));

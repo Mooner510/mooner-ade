@@ -45,7 +45,7 @@ import { joinPath } from './chat-send';
 import { FilePlanDialog, FileRewindRow, rewindChanges, TurnChangesCard, turnChangesIn, TurnFilesContext } from './TurnChanges';
 import { cached, cachedCall, can, dataSaver, isRemote, remoteClient } from './transport';
 import { LAZY_HEAD, LazyMore, useLazyOutput, type LazyFetch, type LazyOutput } from './lazy-output';
-import { useChatWorktree } from './ChatWorktree';
+import { useChatWorktree, type StartWorktreeMerge, type WorktreeMergeRequest } from './ChatWorktree';
 import { pendingAsyncQuestions, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
 import { costPart, costSplit, type CostKind } from './cost-split';
 import { CardKey, GuideTextView, useCardBinding, useCardLabels, useKeyName, usePaneKeys, type CardActions, type CardKeyBinding, type CardKeyLabels } from './ChatKeys';
@@ -62,6 +62,8 @@ export type ChatCtx = {
   call<T = any>(action: string, input?: object): Promise<T>;
   subscribe(id: string, handler: (message: any) => void): () => void;
   settings: Settings; root: string; projectId: string;
+  worktreeMerge?: WorktreeMergeRequest | null; dismissWorktreeMerge?(id: string): void;
+  startWorktreeMerge?: StartWorktreeMerge; isWorktreeMerging?(id: string): boolean; keepChatAfterMerge?(id: string): void;
   onState(id: string, state: ChatState): void; onTitle(id: string, title: string): void; onClose(id: string): void; onOpenSettings(agent?: 'claude' | 'codex' | 'cursor'): void;
   pick(title: string, items: QuickItem[]): Promise<string | null>; fail(cause: unknown): void;
   // Branch: opens a copy of chat `id` up to one assistant message as a new tab.
@@ -1030,14 +1032,14 @@ export function BlockedCard({ items, onAllow }: { items: BlockedAction[]; onAllo
   if (!shown.length) return null;
   const toggle = (id: string) => setSkipped(current => { const next = new Set(current); if (!next.delete(id)) next.add(id); return next; });
   const run = async (retry: boolean) => { setBusy(true); try { await onAllow(chosen.map(item => item.toolUseId), retry); } finally { setBusy(false); } };
-  const canRule = chosen.length > 0 && chosen.every(item => item.rule) && chosen.some(item => !item.allowed);
+  const canRule = chosen.length > 0 && chosen.every(item => item.rules.length) && chosen.some(item => !item.allowed);
   return <div className="chat-approval chat-blocked" {...played} role="region" aria-label="자동 모드가 차단한 작업">
     <header><Icon name="block" size={15} /><strong>자동 모드가 작업 {shown.length}개를 차단했습니다</strong><span>분류기가 위험하다고 판단해 실행하지 않았습니다</span></header>
     <div className="chat-approval-body">
       <ul className="chat-blocked-list">{shown.map(item => <li key={item.toolUseId}>
         <label><input type="checkbox" checked={!skipped.has(item.toolUseId)} disabled={busy} onChange={() => toggle(item.toolUseId)} />
           <span className="chat-blocked-main"><b>{toolLabel(item.tool)}</b><code title={toolSummary(item.tool, item.input, cwd)}>{toolSummary(item.tool, item.input, cwd)}</code></span></label>
-        <small>{item.reason ? `사유: ${item.reason}` : '분류기가 사유를 알려 주지 않았습니다'}{item.allowed ? ', 허용됨, 아직 다시 시도하지 않음' : item.rule ? `, 허용 규칙 ${item.rule}` : ', 규칙으로 만들 수 없어 메시지로만 승인합니다'}</small>
+        <small>{item.reason ? `사유: ${item.reason}` : '분류기가 사유를 알려 주지 않았습니다'}{item.allowed ? ', 허용됨, 아직 다시 시도하지 않음' : item.rules.length ? `, 허용 규칙 ${item.rules.join(', ')}` : ', 규칙으로 만들 수 없어 메시지로만 승인합니다'}</small>
       </li>)}</ul>
       <p className="chat-blocked-note">승인은 이 채팅에서만 적용되고 설정 파일에는 저장되지 않습니다.</p>
     </div>
@@ -1159,24 +1161,25 @@ function sendQueueLabel(queue: { now?: boolean }[]) {
   return `Follow-up ${later}개, 현재 응답이 끝나면 순서대로 전송`;
 }
 
+// Text streaming has no work for a hidden pane's UI. Keep folding it into the model, but publish state, approvals,
+// turn boundaries, tool events and interactive blocks so background actions and notifications still work.
+function onlyTranscriptText(message: any) {
+  if (message.type !== 'chat/event') return false;
+  const event = message.event;
+  if (event?.kind === 'delta') return ['start', 'text', 'thinking', 'thinkingTokens'].includes(event.phase);
+  return event?.kind === 'message' && Array.isArray(event.blocks) && event.blocks.every((block: Block) =>
+    block?.type === 'thinking' || (block?.type === 'text' && !block.questions?.length &&
+      !/^\s*(```+|~~~+)\s*(ade-ui|ade-media|ui)\b/m.test(block.text)));
+}
+
 export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom, onSplit }: Props) {
   const id = leaf.id, cwd = leaf.cwd || ctx.root, agent = leaf.agent ?? 'claude', agentLabel = agent === 'claude' ? 'Claude Code' : agent === 'codex' ? 'Codex' : 'Cursor Agent';
   type AgentModels = { models: Record<string, string>; catalog: CatalogModel[] };
   // A remote device starts from the lists it kept (transport.ts cachedCall); they are the project's, whichever chat asked.
   const modelsKey = { projectId: ctx.projectId, agent };
   const [agentModels, setAgentModels] = useState<AgentModels>(() => ({ models: {}, catalog: [], ...cached<AgentModels>('chat/models', modelsKey) }));
-  const [view, setView] = useState<ChatView>(emptyView), viewRef = useRef(view); viewRef.current = view;
-  // `fresh` plays an entrance once. A hidden tab is display:none, which cancels that animation, so returning would fade
-  // the whole thread in again. Clear the flag before paint on a later visit; the first time this chat is shown it still plays.
-  const chatShown = useRef(false);
-  useLayoutEffect(() => {
-    if (!visible) return;
-    if (!chatShown.current) { chatShown.current = true; return; }
-    const current = viewRef.current;
-    if (!current.items.some(item => item.fresh)) return;
-    const next = { ...current, items: current.items.map(item => item.fresh ? { ...item, fresh: false } : item) };
-    viewRef.current = next; setView(next);
-  }, [visible]);
+  const [view, setView] = useState<ChatView>(emptyView), viewRef = useRef(view);
+  const visibleRef = useRef(visible); visibleRef.current = visible;
   // Sidebar and header: rename → AI/agent title → first non-slash prompt since the last /clear.
   const title = (view.state.chatTitle ?? '').slice(0, 60);
   useEffect(() => { ctxRef.current.onTitle(id, title); }, [id, title]);
@@ -1262,17 +1265,46 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // Server messages arrive per token. They are queued and applied together once per frame (a timer stands in when frames are paused in a hidden
   // window), so a burst costs one render instead of one per message.
   const inbox = useRef<any[]>([]), drainAt = useRef<{ frame: number; timer: ReturnType<typeof setTimeout> | null }>({ frame: 0, timer: null });
-  const drain = useCallback(() => {
+  const drain = useCallback((reveal = false) => {
     const at = drainAt.current; cancelAnimationFrame(at.frame); if (at.timer) clearTimeout(at.timer); at.frame = 0; at.timer = null;
-    const batch = inbox.current; if (!batch.length) return; inbox.current = [];
     let next = viewRef.current;
-    for (const message of batch) next = message.type === 'chat/event' ? reduce(next, message.event) : { ...next, state: message.state };
-    viewRef.current = next; setView(next);
+    const batch = inbox.current;
+    if (!batch.length && !reveal) return;
+    inbox.current = [];
+    let publish = reveal || visibleRef.current;
+    for (const message of batch) {
+      if (message.type === 'chat/event') {
+        next = reduce(next, message.event);
+        publish ||= !onlyTranscriptText(message);
+      } else {
+        const state: ChatState = message.state;
+        // Working-state heartbeats carry live usage. The workspace already receives every one for its sidebar.
+        // A transition, question, title or cwd still needs to reach the pane while it is hidden.
+        publish ||= state.status !== 'working' || next.state.status !== state.status || next.state.pending !== state.pending ||
+          next.state.chatTitle !== state.chatTitle || next.state.cwd !== state.cwd;
+        next = { ...next, state };
+      }
+    }
+    viewRef.current = next;
+    if (publish) setView(next);
   }, []);
   const enqueue = (message: any) => {
     inbox.current.push(message);
-    const at = drainAt.current; if (!at.frame) at.frame = requestAnimationFrame(drain); if (!at.timer) at.timer = setTimeout(drain, 100);
+    const at = drainAt.current;
+    if (visibleRef.current && !at.frame) at.frame = requestAnimationFrame(() => drain());
+    if (!at.timer) at.timer = setTimeout(drain, 100);
   };
+  const chatShown = useRef(false);
+  useLayoutEffect(() => {
+    if (!visible) return;
+    drain(true);
+    if (!chatShown.current) { chatShown.current = true; return; }
+    // Display:none cancels entrances. Strip their flags when returning so the accumulated transcript appears at once.
+    const current = viewRef.current;
+    if (!current.items.some(item => item.fresh)) return;
+    const next = { ...current, items: current.items.map(item => item.fresh ? { ...item, fresh: false } : item) };
+    viewRef.current = next; setView(next);
+  }, [visible, drain]);
   useEffect(() => () => { const at = drainAt.current; cancelAnimationFrame(at.frame); if (at.timer) clearTimeout(at.timer); cancelAnimationFrame(follow.current); cancelAnimationFrame(pinFrame.current); }, []);
   const apply = (next: (view: ChatView) => ChatView) => { drain(); const value = next(viewRef.current); viewRef.current = value; setView(value); };
   const [optimistic, setOptimistic] = useState<Optimistic>({}), latest = useRef<Record<string, number>>({}), seq = useRef(0);
@@ -1303,7 +1335,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   useEffect(() => { if (visible) setWanted(true); }, [visible]);
   // Saving data: the chat's events reach this device only while the pane is shown (`chat/unwatch` when it is hidden, `chat/open` from where it
   // stood when it shows again); its status keeps coming. `history`: where the turns fetched so far begin, and whether older ones are left.
-  const attachRef = useRef<{ reopen(): void; watching: boolean } | null>(null), visibleRef = useRef(visible); visibleRef.current = visible;
+  const attachRef = useRef<{ reopen(): void; watching: boolean } | null>(null);
   const [history, setHistory] = useState<{ before: number | null; more: boolean }>({ before: null, more: false });
   useEffect(() => {
     const attached = attachRef.current;
@@ -1313,7 +1345,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   }, [visible, id]);
   useEffect(() => {
     viewRef.current = emptyView();
-    setView(emptyView());
+    setView(viewRef.current);
     inbox.current = [];
     // On a phone a chat nobody has looked at yet is not replayed (megabytes over the slow link per hidden tab); only its status reaches the sidebar.
     if (!wanted) return ctx.subscribe(id, message => { if (message.type === 'chat/state') ctxRef.current.onState(id, message.state); });
@@ -1679,11 +1711,12 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // Interactive UIs in a reply (ade-ui blocks) reach this chat through window events carrying the chat id. `ade.send` goes out like a typed message
   // (queued as a follow-up only while this agent is in a turn, so it never steers a running turn; a subagent running on its own does not count).
   // `ade.prefill` only fills the composer. The ref keeps the listener on fresh state.
-  const fromUi = useRef<(kind: 'send' | 'prefill', message: string, replace?: boolean, form?: string) => void>(() => {});
-  fromUi.current = (kind, message, replace, form) => {
+  const fromUi = useRef<(kind: 'send' | 'prefill', message: string, replace?: boolean, form?: string) => void | Promise<void>>(() => {});
+  fromUi.current = async (kind, message, replace, form) => {
     // replace: a form writes the whole next message, so it overwrites the box instead of appending under what was already typed.
     if (kind === 'prefill') { setText(current => replace || !current.trim() ? message : `${current}\n${message}`); box.current?.focus(); return; }
     if (!view.ready) return;
+    if (!await confirmSend(message)) return;
     const queued = busy || queue.length > 0 || queueSending;
     // A form's answer goes out once while it is on its way (ui-sent.ts): a second click or submit of the same choice is dropped here too.
     if (form && !beginUiSend(id, form, message, queued)) return;
@@ -1967,9 +2000,29 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       default: return false;
     }
   }
+  // The questions before a message goes out (cold prompt cache, switched login): typed sends and a form's "바로 보내기" both ask. false = cancelled.
+  async function confirmSend(message: string): Promise<boolean> {
+    // Cold (or nearly) prompt cache on a filled, not-cleared context: confirm before the whole context is re-read; cancel keeps the draft.
+    const cache = view.state.cache, warning = agent === 'claude' && !busy && !queue.length && !queueSending && !message.startsWith('/') && shown.length && cache ? cacheSendWarning(cache, Date.now(), { enabled: ctx.settings.cacheSendWarn, minutes: ctx.settings.cacheSendWarnMinutes, working: false }) : undefined;
+    if (warning?.tokens) {
+      // Right when a cold cache costs something, the question also offers what avoids it next time (only while that is off for this chat).
+      const offer = idleCompactOffer({ agent, tips: ctx.settings.tips, idleCompactOn: view.state.idleCompact?.on });
+      const choice = await ctx.pick(cacheSendWarningText(warning), [{ id: 'no', label: '취소' }, { id: 'yes', label: '그래도 보내기', icon: 'send' }, ...(offer ? [{ id: 'idle', label: '보내고, 다음부터 자동 압축', icon: 'compress' as const, detail: '/idlecompact on: 캐시가 식기 전에 이 채팅을 압축해 둡니다' }] : [])]);
+      if (choice === 'idle') void ctx.call<IdleCompactInfo>('chat/idlecompact', { id, value: true }).then(result => note(idleCompactNote(result, ctx.settings.idleCompactMinK)), ctx.fail);
+      else if (choice !== 'yes') return false;
+    }
+    // The login was switched (silently) after the chat's last turn: the first message on the other one asks, like a model change does.
+    const authWarning = message.startsWith('/') ? undefined : authSendWarning(view.state, { working: busy || queue.length > 0 || queueSending });
+    if (authWarning) {
+      const choice = await ctx.pick(authSendWarningText(authWarning), [{ id: 'yes', label: `${authWords[authWarning.to]} 보내기`, icon: 'send' }, { id: 'back', label: `${authWords[authWarning.from]} 되돌려 보내기`, icon: 'undo' }, { id: 'no', label: '취소' }]);
+      if (choice === 'back') { try { await setChat({ id, auth: authWarning.from }); } catch (cause) { ctx.fail(cause); return false; } } else if (choice !== 'yes') return false;
+    }
+    return true;
+  }
   // Enter while Claude or Codex works steers the running turn (sent now, folded into it); Tab is the follow-up (held until the turn ends). `/…` lines never steer.
   // Cursor cannot fold a line into the running turn, so Enter stops that turn and sends the line as the next one. Tab still waits.
   async function submit(mode: 'steer' | 'queue' = 'steer') {
+    if (ctxRef.current.isWorktreeMerging?.(id)) return;
     const typed = text.trim();
     if ((!typed && !images.length) || !view.ready) return;
     // `!command` runs a shell command (runs beside a working turn too); `!…` sends a message that starts with `!`.
@@ -1989,21 +2042,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     const command = /^\/([\w:-]+)(?:\s+(.*))?$/s.exec(message);
     if (command) setRecentSlash(recordSlashUse(command[1]));
     if (command && LOCAL.some(item => item.name === command[1])) { setText(''); setCompact(true); clearChatDevDraft(ctx.projectId, id); try { await runLocal(command[1], (command[2] ?? '').trim()); } catch (cause) { ctx.fail(cause); } return; }
-    // Cold (or nearly) prompt cache on a filled, not-cleared context: confirm before the whole context is re-read; cancel keeps the draft.
-    const cache = view.state.cache, warning = agent === 'claude' && !busy && !queue.length && !queueSending && !message.startsWith('/') && shown.length && cache ? cacheSendWarning(cache, Date.now(), { enabled: ctx.settings.cacheSendWarn, minutes: ctx.settings.cacheSendWarnMinutes, working: false }) : undefined;
-    if (warning?.tokens) {
-      // Right when a cold cache costs something, the question also offers what avoids it next time (only while that is off for this chat).
-      const offer = idleCompactOffer({ agent, tips: ctx.settings.tips, idleCompactOn: view.state.idleCompact?.on });
-      const choice = await ctx.pick(cacheSendWarningText(warning), [{ id: 'no', label: '취소' }, { id: 'yes', label: '그래도 보내기', icon: 'send' }, ...(offer ? [{ id: 'idle', label: '보내고, 다음부터 자동 압축', icon: 'compress' as const, detail: '/idlecompact on: 캐시가 식기 전에 이 채팅을 압축해 둡니다' }] : [])]);
-      if (choice === 'idle') void ctx.call<IdleCompactInfo>('chat/idlecompact', { id, value: true }).then(result => note(idleCompactNote(result, ctx.settings.idleCompactMinK)), ctx.fail);
-      else if (choice !== 'yes') return;
-    }
-    // The login was switched (silently) after the chat's last turn: the first message on the other one asks, like a model change does.
-    const authWarning = message.startsWith('/') ? undefined : authSendWarning(view.state, { working: busy || queue.length > 0 || queueSending });
-    if (authWarning) {
-      const choice = await ctx.pick(authSendWarningText(authWarning), [{ id: 'yes', label: `${authWords[authWarning.to]} 보내기`, icon: 'send' }, { id: 'back', label: `${authWords[authWarning.from]} 되돌려 보내기`, icon: 'undo' }, { id: 'no', label: '취소' }]);
-      if (choice === 'back') { try { await setChat({ id, auth: authWarning.from }); } catch (cause) { ctx.fail(cause); return; } } else if (choice !== 'yes') return;
-    }
+    if (!await confirmSend(message)) return;
     const attachments = images; setText(''); setRecall(null); setImages([]); setCompact(true); setPicked(''); clearChatDevDraft(ctx.projectId, id);
     // Match the server's file threshold so a pasted log keeps its outer whitespace too.
     const body = message && !shellInput && !command && new Blob([text]).size > 64 * 1024 ? text : message || '(이미지)';
@@ -2217,8 +2256,13 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const providers = (['claude', 'codex', 'cursor'] as const).filter(item => item === agent || !hiddenAgents.includes(item));
   const empty = view.ready && !shown.length && !busy;
   const startScreen = empty || providerSwap;
+  const mergingWorktree = Boolean(ctx.isWorktreeMerging?.(id));
   // The chat's git worktree: badges in the header and under the composer, the start-screen choice and its dialogs (ChatWorktree.tsx).
-  const worktree = useChatWorktree({ id, state: view.state, call: ctx.call, busy, fresh: empty, title, fail: ctx.fail, prefill: setText });
+  const worktree = useChatWorktree({
+    id, state: view.state, call: ctx.call, busy: busy || mergingWorktree, fresh: empty, title, fail: ctx.fail,
+    prefill: request => setText(draft => draft.trim() ? `${draft}\n\n${request}` : request), visible, ready: view.ready,
+    mergeRequest: ctx.worktreeMerge, dismissMergeRequest: ctx.dismissWorktreeMerge, startMerge: ctx.startWorktreeMerge
+  });
   const turnError = lastTurn?.some(item => item.kind === 'error');
   const otherCursorOptions = agent === 'cursor' ? cursorOptions.filter(option => !isCursorEffort(option)) : [];
   // Cursor models can come with many options: from two on (besides model and Effort) they all live behind one settings button.
@@ -2241,7 +2285,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   </span>;
   const chatTheme = themeById(ctx.settings.theme);
   const chatDark = ctx.settings.chatDarker && chatTheme.scheme === 'dark' && chatTheme.id !== 'dark' ? chatDarkVars(chatTheme.vars) : undefined;
-  return <ChatUiContext.Provider value={uiBlocks}><SetDiffLayoutContext.Provider value={setDiffLayout}><CwdContext.Provider value={state.cwd ?? ''}><AwaitingContext.Provider value={awaiting}><DeniedContext.Provider value={view.denied ?? NO_DENIED}><AgentsContext.Provider value={agentsValue}><LocalCardsContext.Provider value={localCards}><section ref={paneRef} className={`terminal-pane chat-pane ${focused ? 'focused' : ''}`} data-chat-dark={chatDark ? '' : undefined} data-drawer={openedAgent ? (drawerDocked ? 'dock' : 'over') : undefined} data-feedback-region="채팅 pane" data-kind="chat" data-empty={startScreen || undefined} data-swap={providerSwap || undefined} data-agent={agent} data-agent-state={agentState} data-wt={worktree.info?.inside || undefined} style={{ '--chat-font': `${ctx.settings.chatFontSize}px`, '--chat-width': chatWidths[ctx.settings.chatWidth], ...(drawerAgent && { '--drawer-w': `${drawerWidth}px` }), ...chatDark } as CSSProperties} onMouseDownCapture={() => onFocus(id)} onFocus={() => onFocus(id)}
+  return <ChatUiContext.Provider value={uiBlocks}><SetDiffLayoutContext.Provider value={setDiffLayout}><CwdContext.Provider value={state.cwd ?? ''}><AwaitingContext.Provider value={awaiting}><DeniedContext.Provider value={view.denied ?? NO_DENIED}><AgentsContext.Provider value={agentsValue}><LocalCardsContext.Provider value={localCards}><section ref={paneRef} className={`terminal-pane chat-pane ${focused ? 'focused' : ''}`} data-chat-dark={chatDark ? '' : undefined} data-drawer={openedAgent ? (drawerDocked ? 'dock' : 'over') : undefined} data-feedback-region="채팅 pane" data-kind="chat" data-empty={startScreen || undefined} data-swap={providerSwap || undefined} data-agent={agent} data-agent-state={agentState} style={{ '--chat-font': `${ctx.settings.chatFontSize}px`, '--chat-width': chatWidths[ctx.settings.chatWidth], ...(drawerAgent && { '--drawer-w': `${drawerWidth}px` }), ...chatDark } as CSSProperties} onMouseDownCapture={() => onFocus(id)} onFocus={() => onFocus(id)}
     onDragEnter={event => { if (isFileDrag(event)) { event.preventDefault(); dragDepth.current++; setDropping(true); } }}
     onDragOver={event => { if (isFileDrag(event)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropping(true); } }}
     onDragLeave={event => { if (isFileDrag(event) && --dragDepth.current <= 0) { dragDepth.current = 0; setDropping(false); } }}
@@ -2273,7 +2317,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         {hiddenTurns === 0 && history.more && <button type="button" className="chat-earlier" onClick={loadOlder}>이전 대화 더 보기</button>}
         <TurnFilesContext.Provider value={turnFiles}>{renderedTurns.map((items, index) => { const current = index === renderedTurns.length - 1; return <Turn key={items[0].key} items={items} agentIds={agentIds} settled={!current || !busy} working={current && busy} results={view.results} settings={ctx.settings} plainThinking={agent === 'claude'} onBranch={caps?.branch === false ? undefined : branch} onRewind={caps?.rewind === false ? undefined : rewind} onRecover={state.recoverable ? recoverSession : undefined} recovering={recovering} />; })}</TurnFilesContext.Provider>
         {rewindAsk && <FilePlanDialog mode={{ kind: 'rewind', uuid: rewindAsk, changes: rewindChanges(view.items, rewindAsk) }} ctx={turnFiles} onClose={() => setRewindAsk('')} />}
-        {!empty && <ChatStatusRow active={busy} effort={state.effort} tokens={view.thinkingTokens} label={view.reconnecting ? 'Cursor 연결이 잠깐 끊겨 이어서 재시도하는 중…' : view.compacting ? '컨텍스트를 압축하는 중… 대화가 길수록 오래 걸립니다' : activityLabel || (state.configuring ? '설정을 적용하는 중' : '')} />}
+        {!empty && <ChatStatusRow active={busy} visible={visible} effort={state.effort} tokens={view.thinkingTokens} label={view.reconnecting ? 'Cursor 연결이 잠깐 끊겨 이어서 재시도하는 중…' : view.compacting ? '컨텍스트를 압축하는 중… 대화가 길수록 오래 걸립니다' : activityLabel || (state.configuring ? '설정을 적용하는 중' : '')} />}
         {view.steers.map(item => { const bus = parseBusMessages(item.text); return bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{caps?.cancelSteer === false ? '스티어링, 반영 대기 중' : '스티어링, ↑ 수정, Esc 바로 보내기'}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
         {state.error && state.status === 'idle' && !turnError && <ChatErrorAlert message={state.error} recoverable={state.recoverable} recovering={recovering} onRecover={state.recoverable ? recoverSession : undefined} />}
       </div>
@@ -2308,7 +2352,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       <div className="chat-status-slot"><div><ChatStatusLine settings={ctx.settings} context={{ state, share }} only={empty ? ['share'] : undefined} onSettings={() => ctx.onOpenSettings(agent)} onAuth={auth => void setChat({ id, auth }).catch(ctx.fail)} onLimit={limit => ctx.call('chat/limit', { id, limit })} /></div></div>
       {/* While a card waits for an answer (plan, permission, question) the card is the input: the composer steps aside and comes back as it was. */}
       {worktree.band}
-      <div ref={composer} className={`chat-composer${hint === 'keystash' || hint === 'keyturn' ? ' hint-anchor' : ''}`} hidden={view.approvals.length > 0} data-compact={oneLine || undefined} data-shell={isShellDraft(text) || undefined} data-feedback-region="채팅 입력창">
+      <div ref={composer} className={`chat-composer${hint === 'keystash' || hint === 'keyturn' ? ' hint-anchor' : ''}`} hidden={view.approvals.length > 0} data-compact={oneLine || undefined} data-shell={isShellDraft(text) || undefined} data-feedback-region="채팅 입력창" onPointerDownCapture={() => ctx.keepChatAfterMerge?.(id)}>
         {matches.length > 0 && <ul className="chat-commands" role="listbox" aria-label="슬래시 명령">{matches.map((item, index) => <li key={item.name} role="option" aria-selected={index === menuAt} data-group-start={index === 0 || matches[index - 1].group !== item.group ? item.group : undefined}>
           <button type="button" tabIndex={-1} onMouseDown={event => { event.preventDefault(); complete(item.name); }}>
             <span className="chat-command-head"><b>/{item.name}</b>{item.hint && <code className="chat-command-hint">{item.hint}</code>}</span>
@@ -2335,7 +2379,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         {commandHead && <div className="chat-input-mirror" aria-hidden ref={inputMirror}><span className="chat-input-command">{commandHead}</span>{`${text.slice(commandHead.length)} `}</div>}
         <textarea ref={box} rows={1} value={shownDraft(text)} onScroll={event => { if (inputMirror.current) inputMirror.current.scrollTop = event.currentTarget.scrollTop; }} placeholder={composerPlaceholder({ oneLine, busy, stash: Boolean(stash || stashImages.length), foldIn, agent, modSend: ctx.settings.chatSendKey === 'mod-enter', tips: ctx.settings.tips, turns: turns.length }, keyName)} aria-label="메시지 입력" disabled={!view.ready && !openError}
           onFocus={() => { if (!autoFocus.current) setCompact(false); }} onBlur={compactLater} onPointerDown={() => setCompact(false)}
-          onChange={event => { const next = shellBang(text) + event.target.value; if (!stash && text.trim().length >= 20 && !event.target.value.trim()) setPicked('keystash'); setText(next); setCaret(event.target.selectionStart + shellBang(next).length); }} onSelect={event => setCaret(event.currentTarget.selectionStart + shellBang(text).length)}
+          onChange={event => { ctx.keepChatAfterMerge?.(id); const next = shellBang(text) + event.target.value; if (!stash && text.trim().length >= 20 && !event.target.value.trim()) setPicked('keystash'); setText(next); setCaret(event.target.selectionStart + shellBang(next).length); }} onSelect={event => setCaret(event.currentTarget.selectionStart + shellBang(text).length)}
           onPaste={event => { const files = clipboardFiles(event.clipboardData); if (files.some(file => file.type.startsWith('image/'))) { event.preventDefault(); void attach(files); } pasteRefs.onPaste(event); }}
           onKeyDown={event => {
             if (event.nativeEvent.isComposing) return;
@@ -2416,7 +2460,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         {effortCtl}{!forcePanel && <span className="fit-inline">{optionItems}</span>}{tuneButton}
         <ContextRing state={state} ctx={ctx} active={visible} agent={agent} chatId={id} />
         {busy ? <button type="button" className="chat-send stop" title="중단 (Esc)" aria-label="응답 중단" onClick={() => interrupt()}><Icon name="stop" size={16} /></button>
-          : <button type="button" className="chat-send" title="보내기 (Enter)" aria-label="보내기" disabled={!view.ready || (!text.trim() && !images.length)} onClick={() => void submit()}><Icon name="arrowUp" size={16} /></button>}
+          : <button type="button" className="chat-send" title={mergingWorktree ? 'worktree를 합치는 중입니다' : '보내기 (Enter)'} aria-label="보내기" disabled={mergingWorktree || !view.ready || (!text.trim() && !images.length)} onClick={() => void submit()}><Icon name="arrowUp" size={16} /></button>}
       </div>
       </div>
       <div className="chat-start-slot" inert={!startScreen} aria-hidden={!startScreen}><div>
@@ -2444,7 +2488,7 @@ function EffortSparks({ level }: { level: string }) {
 // The status row under the running turn. It stays mounted for the whole turn (and collapses smoothly when it ends) and only its words change, so the
 // thread does not jump each time a tool starts or the first token arrives. The CLI sends no thinking text for current models, only a running token
 // estimate, so that and the elapsed time are what can be shown; after 8s of uninterrupted thinking it says how hard it is thinking (the Effort setting) and drifts to red.
-function ChatStatusRow({ active, effort, tokens, label }: { active: boolean; effort: string | null; tokens: number; label: string }) {
+function ChatStatusRow({ active, visible, effort, tokens, label }: { active: boolean; visible: boolean; effort: string | null; tokens: number; label: string }) {
   // `seconds` is the whole turn (what the small counter shows); `thinking` is how long the current bare "thinking" stretch has lasted. It restarts every time the
   // words change, so a long tool run does not make the model look as if it had been thinking hard all along. The restart happens while rendering, not in an effect,
   // so the first frame after a tool ends cannot flash the old, deep value.
@@ -2453,8 +2497,14 @@ function ChatStatusRow({ active, effort, tokens, label }: { active: boolean; eff
   useEffect(() => {
     if (!active) return;
     const start = Date.now(); setTurnAt(start); setNow(start); setPhase(current => ({ ...current, at: start }));
-    const timer = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(timer);
   }, [active]);
+  useEffect(() => {
+    if (!active || !visible) return;
+    const tick = () => setNow(Date.now());
+    tick();
+    const timer = setInterval(tick, 500);
+    return () => clearInterval(timer);
+  }, [active, visible]);
   const seconds = Math.max(0, Math.floor((now - turnAt) / 1000)), thinking = Math.max(0, Math.floor((now - phase.at) / 1000));
   // The red rises in 10% steps every 5 s, not 2% every second: each change restarts the label's .6s colour transition, which repainted the row nearly nonstop.
   const deep = active && !label && thinking >= 8, red = Math.min(100, Math.max(0, Math.floor((thinking - 8) / 5) * 10));

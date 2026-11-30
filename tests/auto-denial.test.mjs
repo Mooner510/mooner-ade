@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { autoDenialReason, pendingBlocked, retryText, sessionRule } from '../apps/local-server/src/auto-denial.js';
+import { autoDenialReason, pendingBlocked, retryText, rulesOf, sessionRules } from '../apps/local-server/src/auto-denial.js';
 
 test('autoDenialReason: only the classifier refusal counts, with or without a stated reason', () => {
   assert.equal(autoDenialReason("Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Git Destructive]. If you have other tasks"), 'Git Destructive');
@@ -9,18 +9,24 @@ test('autoDenialReason: only the classifier refusal counts, with or without a st
   assert.equal(autoDenialReason(undefined), null);
 });
 
-test('sessionRule: one exact rule for a plain command, an MCP tool or a host; nothing the CLI would read differently', () => {
-  assert.equal(sessionRule('Bash', { command: 'gh pr merge 13 --merge --delete-branch' }), 'Bash(gh pr merge 13 --merge --delete-branch)');
-  assert.equal(sessionRule('PowerShell', { command: 'Get-Date' }), 'PowerShell(Get-Date)');
-  for (const command of ['a && b', 'a | b', 'a; b', 'echo $(id)', 'echo `id`', 'rm -rf *', 'echo (x)', 'a\nb', 'x > y', 'echo "a\\b"', '', 'a'.repeat(401)]) assert.equal(sessionRule('Bash', { command }), null, command);
-  assert.equal(sessionRule('mcp__github__merge_pull_request', {}), 'mcp__github__merge_pull_request');
-  assert.equal(sessionRule('WebFetch', { url: 'https://example.com/a?b=1' }), 'WebFetch(domain:example.com)');
-  assert.equal(sessionRule('WebFetch', { url: 'not a url' }), null);
-  assert.equal(sessionRule('Write', { file_path: '/x' }), null);
+test('sessionRules: exact rules for a plain or compound command, an MCP tool or a host; nothing the CLI would read differently', () => {
+  assert.deepEqual(sessionRules('Bash', { command: 'gh pr merge 13 --merge --delete-branch' }), ['Bash(gh pr merge 13 --merge --delete-branch)']);
+  assert.deepEqual(sessionRules('PowerShell', { command: 'Get-Date' }), ['PowerShell(Get-Date)']);
+  // A compound command is matched piece by piece: one rule per piece, quotes kept, a trailing 2>&1 or >/dev/null dropped, a repeated piece once.
+  assert.deepEqual(sessionRules('Bash', { command: 'cd /tmp/x && gh pr merge 13 --merge --delete-branch 2>&1' }), ['Bash(cd /tmp/x)', 'Bash(gh pr merge 13 --merge --delete-branch)']);
+  assert.deepEqual(sessionRules('Bash', { command: 'git push; echo "a && b" | tail -1\ngit push' }), ['Bash(git push)', 'Bash(echo "a && b")', 'Bash(tail -1)']);
+  assert.deepEqual(sessionRules('Bash', { command: "git commit -m 'x; y' || true" }), ["Bash(git commit -m 'x; y')", 'Bash(true)']);
+  for (const command of ['echo $(id)', 'echo `id`', 'echo "$HOME"', 'rm -rf *', 'echo "a*"', 'echo (x)', 'x > y', 'a & b', 'a && ', 'echo "a', "echo 'a", 'echo "a\\b"', 'cat <<EOF', '', 'a'.repeat(801), Array(10).fill('a').join(' && ')])
+    assert.equal(sessionRules('Bash', { command }), null, command);
+  assert.deepEqual(sessionRules('mcp__github__merge_pull_request', {}), ['mcp__github__merge_pull_request']);
+  assert.deepEqual(sessionRules('WebFetch', { url: 'https://example.com/a?b=1' }), ['WebFetch(domain:example.com)']);
+  assert.equal(sessionRules('WebFetch', { url: 'not a url' }), null);
+  assert.equal(sessionRules('Write', { file_path: '/x' }), null);
+  assert.deepEqual(rulesOf({ rule: 'Bash(a)' }), ['Bash(a)']); assert.deepEqual(rulesOf({ rules: ['x', 'y'] }), ['x', 'y']); assert.deepEqual(rulesOf({ rule: null }), []);
 });
 
 test('pendingBlocked: refusals since the last message, minus those retried; allowing alone leaves them open', () => {
-  const denied = id => ({ kind: 'auto_denied', toolUseId: id, tool: 'Bash', input: {}, rule: null });
+  const denied = id => ({ kind: 'auto_denied', toolUseId: id, tool: 'Bash', input: {}, rules: [] });
   const events = [denied('old'), { kind: 'user' }, denied('a'), denied('b'), denied('c'), { kind: 'denial_allow', toolUseIds: ['a'], retry: true }, { kind: 'denial_allow', toolUseIds: ['b'], retry: false }];
   assert.deepEqual(pendingBlocked(events).map(event => event.toolUseId), ['b', 'c']);
   assert.deepEqual(pendingBlocked([...events, { kind: 'user' }]), []);

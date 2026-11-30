@@ -18,13 +18,13 @@ export type GitChange = { path: string; status: string; original?: string; added
 export type GitState = { branch: string; changes: GitChange[]; additions: number; deletions: number };
 
 // `region` names the dialog for the feedback element capture (data-feedback-region).
-export function Modal({ children, onClose, className = '', labelledBy, region = '대화상자' }: { children: ReactNode; onClose(): void; className?: string; labelledBy: string; region?: string }) {
+export function Modal({ children, onClose, className = '', labelledBy, region = '대화상자', animateExit = true }: { children: ReactNode; onClose(): void; className?: string; labelledBy: string; region?: string; animateExit?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialog.current!; element.showModal();
     return () => {
       // The parent drops the dialog at once (`{open && <Modal>}`), so there is nothing left to animate: a detached copy takes its place in the top layer and plays the exit.
-      if (!element.isConnected && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      if (animateExit && !element.isConnected && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
         const copy = element.cloneNode(true) as HTMLDialogElement;
         copy.removeAttribute('open'); copy.removeAttribute('id'); copy.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
         copy.classList.add('closing'); document.body.append(copy); copy.showModal(); copy.inert = true;
@@ -32,7 +32,7 @@ export function Modal({ children, onClose, className = '', labelledBy, region = 
       }
       element.close();
     };
-  }, []);
+  }, [animateExit]);
   // A click on the ::backdrop is targeted at the <dialog> itself. Padding counts as inside, so compare against the box, and require the press to start outside too (a text drag that ends on the backdrop must not close).
   const pressedOutside = useRef(false);
   const outside = (event: { target: EventTarget; currentTarget: HTMLDialogElement; clientX: number; clientY: number }) => {

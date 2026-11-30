@@ -68,7 +68,7 @@ export function installTooltips() {
   const tip = document.createElement('div');
   tip.className = 'app-tooltip'; tip.id = 'app-tooltip'; tip.setAttribute('popover', 'manual'); tip.setAttribute('role', 'tooltip');
   document.body.append(tip);
-  let anchor: Element | null = null, muted: Element | null = null, taken: string | null = null, takenNode: Element | null = null, timer = 0, frame = 0;
+  let anchor: Element | null = null, muted: Element | null = null, taken: string | null = null, takenNode: Element | null = null, timer = 0;
 
   const svgTitle = (node: Element) => node instanceof SVGElement ? [...node.children].find(child => child.localName === 'title' && child instanceof SVGElement) ?? null : null;
   const sourceOf = (element: Element | null): Element | null => {
@@ -87,10 +87,12 @@ export function installTooltips() {
     taken = null; takenNode = null;
   };
   const hide = (keepOpen = false) => {
-    clearTimeout(timer); cancelAnimationFrame(frame);
+    clearTimeout(timer); watch.disconnect();
     if (!keepOpen && tip.matches(':popover-open')) tip.hidePopover();
     release(); anchor = null;
   };
+  // An element removed while its tooltip is showing never fires a leave event.
+  const watch = new MutationObserver(() => { if (anchor && !anchor.isConnected) hide(); });
   const place = (element: Element) => {
     const rect = element.getBoundingClientRect(), box = tip.getBoundingClientRect(), width = window.innerWidth, height = window.innerHeight;
     const left = Math.min(Math.max(MARGIN, rect.left + rect.width / 2 - box.width / 2), Math.max(MARGIN, width - box.width - MARGIN));
@@ -99,7 +101,8 @@ export function installTooltips() {
     tip.style.left = `${Math.round(left)}px`; tip.style.top = `${Math.round(top)}px`;
   };
   const reveal = (element: Element) => {
-    if (anchor !== element || !element.isConnected) return;
+    if (anchor !== element) return;
+    if (!element.isConnected) { hide(); return; }
     const overflow = element.hasAttribute('data-tip-overflow');
     const text = overflow ? renderedText(element, true).join(' ') : (element as HTMLElement).dataset?.tip ?? taken ?? takenNode?.textContent;
     if (!text) { hide(); return; }
@@ -115,9 +118,7 @@ export function installTooltips() {
     tip.classList.toggle('nowrap', element.hasAttribute('data-tip-nowrap'));
     if (!tip.matches(':popover-open')) tip.showPopover();
     place(element);
-    // An element that is re-rendered away while its tooltip is showing never fires a leave event.
-    const watch = () => { if (!anchor || !anchor.isConnected) hide(); else frame = requestAnimationFrame(watch); };
-    frame = requestAnimationFrame(watch);
+    watch.observe(document.body, { childList: true, subtree: true });
   };
   const open = (element: Element, delay: number) => {
     if (element === anchor) return;

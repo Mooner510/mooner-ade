@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +16,7 @@ import { EMPTY_TREE, workingFiles, workingKey, workingTotals } from '../apps/web
 const ID = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...ID } }).trim();
 const until = async (predicate, what = 'condition') => { for (let i = 0; i < 600; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 25)); } assert.fail(`timed out waiting for ${what}`); };
+const answersIn = view => view.items.filter(item => item.kind === 'assistant' && item.uuid);
 async function repo(t) {
   const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'ade-turns-')));
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
@@ -44,7 +45,7 @@ test('a chat records each turn\'s changed files, Rewind puts the files back with
   await until(() => stored('turn_changes').length === 2, 'second turn record');
   assert.deepEqual(stored('turn_changes')[1].files.map(file => [file.path, file.status]), [['a.txt', 'M'], ['new.txt', 'D']]); // ignored secret.txt is not a change
   // The thread shows the card under each answer, also when the transcript is replayed.
-  const view = fromReplay(session.replay()), answers = view.items.filter(item => item.kind === 'assistant');
+  const answers = answersIn(fromReplay(session.replay()));
   assert.deepEqual(answers.map(item => item.changes?.count), [2, 2]);
   // The diff tab reads both sides of a file from the turn's snapshots.
   const spec = turnDiffSpec('turns', first, { path: 'a.txt' }), rev = /^diff:([^:]*):/.exec(spec)[1];
@@ -62,8 +63,7 @@ test('a chat records each turn\'s changed files, Rewind puts the files back with
   assert.equal(git(cwd, 'rev-parse', 'HEAD'), head);
   assert.notEqual(git(cwd, 'status', '--porcelain'), status);
   const rewound = fromReplay(session.replay());
-  assert.equal(rewound.items.filter(item => item.kind === 'assistant').length, 1);
-  assert.equal(rewound.items.find(item => item.kind === 'assistant').changes.count, 2); // the kept answer keeps its card
+  assert.deepEqual(answersIn(rewound).map(item => item.changes?.count), [2]); // the kept answer keeps its card
   const line = rewound.items.find(item => item.kind === 'file_rewind');
   assert.match(fileRewindLine(line), /파일을 이 시점으로 되돌렸습니다 \(복원 2개\)/);
   assert.ok(rewound.items.some(item => item.kind === 'note' && item.text === '여기까지 되돌렸습니다. 이후 대화는 이어지지 않습니다.'));
@@ -80,7 +80,7 @@ test('a chat records each turn\'s changed files, Rewind puts the files back with
   // Reopened: the same cards and lines come back from the log.
   await session.close();
   session = await openChatSession(options);
-  assert.deepEqual(fromReplay(session.replay()).items.filter(item => item.kind === 'assistant').map(item => item.changes?.count), [2]);
+  assert.deepEqual(answersIn(fromReplay(session.replay())).map(item => item.changes?.count), [2]);
   // Forgetting the chat drops its snapshot refs.
   assert.notEqual(git(cwd, 'for-each-ref', 'refs/ade/snap/turns/'), '');
   await session.close({ forget: true });
@@ -100,6 +100,23 @@ test('the thread hangs a turn record on its answer (keeping the chat that made i
   // The plain rewind note still says the files stay.
   const rewound = reduce(view, { kind: 'rewind', uuid: 'u1', seq: 5 });
   assert.match(rewound.items.at(-1).text, /에이전트가 이미 바꾼 파일은 그대로입니다/);
+});
+
+test('a read-only ADE tool leaves a Rewind snapshot without a changed-file count in the thread', { timeout: 60_000 }, async t => {
+  const cwd = await repo(t), data = await mkdtemp(path.join(os.tmpdir(), 'ade-turns-data-'));
+  t.after(() => rm(data, { recursive: true, force: true }));
+  const session = await openChatSession({ directory: data, id: 'read-only', cwd, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-files.mjs', import.meta.url))],
+    onEvent(event) {
+      if (event.kind === 'message' && event.blocks?.some(block => block.name === 'mcp__ade_control__ade_state')) writeFileSync(path.join(cwd, 'a.txt'), 'changed outside chat\n');
+    } });
+  t.after(() => session.close());
+  await session.send('ade tools');
+  const record = () => session.replay().events.find(event => event.kind === 'turn_changes');
+  await until(record, 'read-only turn record');
+  const answer = fromReplay(session.replay()).items.findLast(item => item.kind === 'assistant');
+  assert.deepEqual({ count: answer.changes.count, other: answer.changes.other }, { count: 0, other: 1 });
+  assert.notEqual(record().from, record().to);
+  assert.equal((await session.rewindPreview(answer.uuid)).available, true);
 });
 
 test('"작업 트리와 Diff" lists files git does not track yet, and a working-tree diff opens against a branch name', async t => {

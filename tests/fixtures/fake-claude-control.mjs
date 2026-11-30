@@ -65,7 +65,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     send({ type: 'system', subtype: 'task_started', tool_use_id: 'toolu_bg', task_id: 'task-bg', description: 'long', subagent_type: 'general-purpose', is_backgrounded: true, session_id: 'control-session' });
   }
   if (text === 'blocked' || text === 'blockedcompound') { // auto mode refuses the call: only the error result's text says so
-    const command = text === 'blocked' ? 'git push origin main' : 'git push && echo done';
+    const command = text === 'blocked' ? 'git push origin main' : 'echo $(git push)';
     send({ type: 'assistant', message: { id: 'm-blocked', content: [{ type: 'tool_use', id: 'toolu_blk', name: 'Bash', input: { command } }] } });
     send({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_blk', is_error: true, content: "Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Merge Without Review]. If you have other tasks that don't depend on this action, continue working on those." }] } });
     send({ type: 'assistant', message: { id: 'm-blocked-2', content: [{ type: 'text', text: 'blocked' }] } });
