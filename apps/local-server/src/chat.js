@@ -82,7 +82,9 @@ export function withUtf8Ctype(env, platform = process.platform) {
 export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, account, quietMs = BACKGROUND_QUIET_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, idleLead = IDLE_LEAD, chatText = createChatTextStore(directory), onLedger = null }) {
   if (!chatAgents.includes(agent)) throw fault('INVALID_INPUT', '지원하지 않는 에이전트입니다.');
   const root = chatFolder(directory, id);
-  await fs.mkdir(root, { recursive: true, mode: 0o700 });
+  // Captures the agent makes for the user (ADE_MEDIA_DIR): the one place outside the work folder that /chat-media may read, so it must not be /tmp or any shared folder.
+  const mediaDir = path.join(root, 'media');
+  await fs.mkdir(mediaDir, { recursive: true, mode: 0o700 });
   const metaFile = path.join(root, 'meta.json'), logFile = path.join(root, 'events.jsonl'), liveFile = path.join(root, 'live.json');
   // Read once: whatever happens next, it must not be taken over twice.
   const handed = await fs.readFile(liveFile, 'utf8').then(JSON.parse, () => null);
@@ -1000,7 +1002,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     }
     // shell:false and argv only: the message text never reaches a shell.
     const run = () => {
-      const launchEnv = withUtf8Ctype({ ...process.env, ...envNow(), NO_COLOR: '1' });
+      const launchEnv = withUtf8Ctype({ ...process.env, ...envNow(), NO_COLOR: '1', ADE_MEDIA_DIR: mediaDir });
       state.apiKey = usesApiKey(launchEnv);
       if (agent === 'codex') { meta.configDir ??= launchEnv.CODEX_HOME || path.join(os.homedir(), '.codex'); launchEnv.CODEX_HOME = meta.configDir; }
       if (agent === 'claude' && meta.configDir) launchEnv.CLAUDE_CONFIG_DIR = meta.configDir;
@@ -1203,7 +1205,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     followText = note;
   }
   const chatApi = {
-    id, agent, get cwd() { return cwd; },
+    id, agent, mediaDir, get cwd() { return cwd; },
     // Server shutdown: an agent running in the pty-host stays, and live.json tells the next server how far this one read and what was open.
     // Everything is taken in the same tick as the last line handled, so nothing is read twice or lost. Without the host it is a plain close.
     async detach() {

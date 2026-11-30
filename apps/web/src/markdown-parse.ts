@@ -1,6 +1,6 @@
 // The pure half of the chat's Markdown: text -> block nodes, plus the cuts the streaming renderer makes. No React, so tests load it directly.
 export type Node =
-  | { t: 'p'; text: string } | { t: 'h'; level: number; text: string } | { t: 'code'; lang: string; code: string; open?: true } | { t: 'quote'; text: string } | { t: 'hr' }
+  | { t: 'p'; text: string } | { t: 'h'; level: number; text: string } | { t: 'code'; lang: string; code: string; open?: true } | { t: 'quote'; text: string } | { t: 'hr' } | { t: 'img'; alt: string; src: string }
   | { t: 'list'; ordered: boolean; items: ListItem[] } | { t: 'table'; head: string[]; rows: string[][] };
 type ListItem = { text: string; depth: number; num?: number; blocks?: Node[] };
 const cells = (line: string) => line.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim());
@@ -44,6 +44,13 @@ export function parse(source: string): Node[] {
     const heading = /^(#{1,6})\s+(.*)$/.exec(line);
     if (heading) { flush(); nodes.push({ t: 'h', level: heading[1].length, text: heading[2] }); continue; }
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { flush(); nodes.push({ t: 'hr' }); continue; }
+    // `![alt](path)` alone on its line is what agents write for a picture; it takes the same route as an ade-media block. file:// and %20 are what they paste from a shell.
+    const image = /^\s*!\[([^\]\n]*)\]\(([^)\s]+)(?:\s+"[^"\n]*")?\)\s*$/.exec(line);
+    if (image) {
+      let src = image[2].replace(/^file:\/\/(?=\/)/i, '');
+      try { src = decodeURI(src); } catch { /* keep the raw text */ }
+      flush(); nodes.push({ t: 'img', alt: image[1], src }); continue;
+    }
     if (line.startsWith('>')) {
       flush(); const quote = [line.replace(/^>\s?/, '')];
       while (i + 1 < lines.length && lines[i + 1].startsWith('>')) quote.push(lines[++i].replace(/^>\s?/, ''));
