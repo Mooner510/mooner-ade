@@ -168,16 +168,13 @@ test('placeholder by situation, with the user\'s keys and nothing extra when tip
 });
 
 test('hint, start-screen and guide texts only name keys that exist', async t => {
-  const { HINTS, DISCOVER, IDLE_LINES, guideParts, guideLine, discoverFor, chatKeyDefs, chatKeyGuide, CHAT_FIXED_KEYS, idleCompactOffer, showCombo } = await load(t);
+  const { HINTS, IDLE_LINES, guideParts, guideLine, chatKeyDefs, chatKeyGuide, CHAT_FIXED_KEYS, idleCompactOffer, showCombo } = await load(t);
   const ids = new Set(chatKeyDefs.map(def => def.id));
   const named = text => [...text.matchAll(/\{([\w+]+)\}/g)].map(match => match[1]);
-  for (const text of [...Object.values(HINTS).map(hint => hint.text), ...DISCOVER.map(item => item.text), ...IDLE_LINES])
+  for (const text of [...Object.values(HINTS).map(hint => hint.text), ...IDLE_LINES])
     for (const name of named(text)) assert.ok(ids.has(name) || name.includes('+'), `${name} in "${text}"`);
   assert.deepEqual(guideParts('a {stash} b', name => `K:${name}`), [{ text: 'a ' }, { key: 'K:stash' }, { text: ' b' }]);
   assert.equal(guideLine('{shift+tab} 순환', name => name.toUpperCase()), 'SHIFT+TAB 순환');
-  assert.deepEqual(discoverFor('claude', []).map(item => item.id), ['btw', 'shell', 'send']);
-  assert.deepEqual(discoverFor('claude', ['btw', 'resume']).map(item => item.id), ['shell', 'send', 'queue'], 'a command already used drops out');
-  assert.ok(!discoverFor('codex', [], DISCOVER, 99).some(item => item.id === 'stats'));
   const guide = chatKeyGuide({ find: 'alt+f' });
   assert.equal(guide.find(entry => entry.id === 'find').keys, 'alt+f');
   assert.equal(guide.length, chatKeyDefs.length + CHAT_FIXED_KEYS.length);

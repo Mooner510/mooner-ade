@@ -46,7 +46,7 @@ import { cached, cachedCall, can, dataSaver, isRemote, remoteClient } from './tr
 import { LAZY_HEAD, LazyMore, useLazyOutput, type LazyFetch, type LazyOutput } from './lazy-output';
 import { useChatWorktree } from './ChatWorktree';
 import { pendingAsyncQuestions, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
-import { CardKey, ChatDiscover, GuideTextView, useCardBinding, useCardLabels, useKeyName, usePaneKeys, type CardActions, type CardKeyBinding, type CardKeyLabels } from './ChatKeys';
+import { CardKey, GuideTextView, useCardBinding, useCardLabels, useKeyName, usePaneKeys, type CardActions, type CardKeyBinding, type CardKeyLabels } from './ChatKeys';
 import { ChatFind } from './ChatFind';
 import { lastAnswer, lastCode, turnJumpTarget, type ThreadAction } from './chat-keys';
 import { slashMenu, loadRecentSlash, recordSlashUse } from './chat-slash';
@@ -2395,8 +2395,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       </div>
       </div>
       <div className="chat-start-slot" inert={!startScreen} aria-hidden={!startScreen}><div>
-        <button type="button" className="chat-resume" disabled={!view.ready || resuming || busy} onClick={() => void resume()}><Icon name="refresh" size={16} />{resuming ? '불러오는 중…' : '이전 대화 불러오기'}</button>{worktree.start}
-        {ctx.settings.tips && <ChatDiscover agent={agent} recent={recentSlash} keyName={keyName} onInsert={value => { setText(value); requestAnimationFrame(() => box.current?.focus()); }} />}</div></div>
+        <button type="button" className="chat-resume" disabled={!view.ready || resuming || busy} onClick={() => void resume()}><Icon name="refresh" size={16} />{resuming ? '불러오는 중…' : '이전 대화 불러오기'}</button>{worktree.start}</div></div>
     </div>
     <div className="chat-bottom-space" aria-hidden="true" />
     {providers.length > 1 && <div className="chat-start-slot chat-provider-slot" inert={!startScreen} aria-hidden={!startScreen}><div>
