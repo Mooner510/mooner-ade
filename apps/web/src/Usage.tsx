@@ -11,7 +11,7 @@ export type UsageCredit = { used: number; limit: number | null; percent: number 
 export type CodexCredits = { balance: number | null; unlimited: boolean; hasCredits: boolean; limit?: { used: number; limit: number; percent: number; resetsAt: number | null } };
 const credits = (value: number) => value.toLocaleString('ko-KR', { maximumFractionDigits: 1 });
 export const codexCreditsLabel = (value: CodexCredits) => value.limit ? `${value.limit.percent}%` : value.unlimited ? '무제한' : value.balance !== null ? credits(value.balance) : value.hasCredits ? '잔액 있음' : '0';
-export type Usage = { provider: 'claude' | 'codex' | 'cursor'; windows: UsageWindow[]; credit?: UsageCredit | null; codexCredits?: CodexCredits | null; plan: string; source: 'api' | 'log' | null; at: number; error: string | null; note?: string; account: { dir: string; from: 'process' | 'direnv' | 'server' } };
+export type Usage = { provider: 'claude' | 'codex' | 'cursor'; windows: UsageWindow[]; credit?: UsageCredit | null; codexCredits?: CodexCredits | null; plan: string; tier?: string; source: 'api' | 'log' | null; at: number; readAt?: number; error: string | null; note?: string; account: { dir: string; from: 'process' | 'direnv' | 'server' } };
 export const accountSources = { process: '실행 중인 에이전트', direnv: '프로젝트 .envrc', server: '앱 환경' };
 export const defaultAccountDir = { claude: '~/.claude', codex: '~/.codex', cursor: 'Cursor 로그인(기기)' };
 export const usageStatusKeys: Record<Usage['provider'], string[]> = { claude: ['session', 'weekly'], codex: ['session', 'weekly'], cursor: ['auto', 'api', 'total', 'grok'] };

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { claudeKeychainServices, createAccountResolver, createUsage, envFromPs, parseClaudeCredit, parseClaudeUsage, parseCodexCredits, parseCodexLogLine, parseCodexUsage, readClaudeLogin, readCodexLogin, TTL } from '../apps/local-server/src/usage.js';
+import { claudeKeychainServices, claudeSeat, createAccountResolver, createUsage, envFromPs, parseClaudeCredit, parseClaudeUsage, parseCodexCredits, parseCodexLogLine, parseCodexUsage, readClaudeLogin, readCodexLogin, TTL } from '../apps/local-server/src/usage.js';
 
 const json = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
@@ -216,6 +216,16 @@ test('the plan comes from the profile, so an Ultra login stored as max shows as 
   assert.deepEqual(ultra.windows.map(item => item.key), ['weekly']);
   const down = await make(async url => url.endsWith('/profile') ? json({}, 500) : json(body(url))).status('claude');
   assert.equal(down.plan, 'max', 'without a profile the stored plan stays');
+});
+
+test('Team Standard and Premium seats are told apart, in the plan shown and in the tier the usage share learns under', async () => {
+  const reading = seat => createUsage({ now: () => 1_000_000, claudeLogin: async () => ({ token: 't', expiresAt: 0, plan: 'team' }), fetch: async url => json(url.endsWith('/profile') ? { organization: { organization_type: 'claude_team', seat_tier: seat, rate_limit_tier: 'default_claude_max_5x' } } : { five_hour: { utilization: 1, resets_at: null } }) }).status('claude');
+  const [premium, standard] = [await reading('team_tier_1'), await reading('team_standard')];
+  assert.equal(premium.plan, 'Team Premium'); assert.equal(standard.plan, 'Team Standard');
+  assert.notEqual(premium.tier, standard.tier);
+  assert.equal(claudeSeat('enterprise_bendep_premium'), 'Premium'); assert.equal(claudeSeat('enterprise_higher_ed'), 'Standard'); assert.equal(claudeSeat(null), '');
+  const down = await createUsage({ now: () => 1_000_000, claudeLogin: async () => ({ token: 't', expiresAt: 0, plan: 'team' }), fetch: async url => url.endsWith('/profile') ? json({}, 500) : json({ five_hour: { utilization: 1, resets_at: null } }) }).status('claude');
+  assert.equal(down.tier, '', 'no profile: no tier, so nothing is learned under the bare plan name');
 });
 
 test('extra-usage credit: capped orgs get a ratio, uncapped ones only the amount, disabled ones nothing', () => {
