@@ -1570,11 +1570,17 @@ async function serveChatMedia(request, response, params) {
   if (!authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
   const chat = projects.get(params.get('projectId'))?.chats.get(params.get('chatId'));
   if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+  // The chat's own capture folder (ADE_MEDIA_DIR) is read as a workspace of its own, so the same refusals apply: no .., no links, pictures and videos only.
+  const wanted = text(params.get('path'), '미디어 경로'), inside = chat.mediaDir && path.isAbsolute(wanted) && path.relative(chat.mediaDir, wanted);
+  if (inside && inside !== '..' && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside)) {
+    await sendMedia(request, response, await openProjectMedia(new LocalWorkspace(chat.mediaDir), inside));
+    return;
+  }
   const workspace = new LocalWorkspace(chat.cwd);
   // Claude can enter a nested worktree mid-chat. Its reported path must still be inside the original workspace.
   const active = chat.state().cwd;
   const directory = active && active !== chat.cwd ? await workspace.resolve(active).catch(() => chat.cwd) : chat.cwd;
-  await sendMedia(request, response, await openProjectMedia(workspace, text(params.get('path'), '미디어 경로'), directory));
+  await sendMedia(request, response, await openProjectMedia(workspace, wanted, directory));
 }
 
 // The editor's image viewer: a project file by its path from the project folder (the chat route above resolves against a chat's folder).
