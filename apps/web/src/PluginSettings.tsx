@@ -449,6 +449,16 @@ export function PluginSettings({ query = '' }: { query?: string }) {
       <div className="plugin-toolbar">
         {shownTab === 'installed' && <>
           {showGithub && state.github && <GithubSection github={state.github} busy={busy} run={run} bridge={bridge} notice={noticeFor('github')} />}
+          {bridge.installUpdate && installed.some(hasUpdate) && <BusyButton busy={working} running={busy === 'global:update-all'} icon="update" onClick={() => run('global:update-all', async () => {
+            // One at a time: each install may ask for approval, and a failure of one must not stop the rest.
+            let latest: PluginsState = state!; const failed: string[] = [];
+            for (const plugin of installed.filter(hasUpdate)) {
+              try { latest = await bridge.installUpdate!(plugin.id!, plugin.update?.sha256 && plugin.update.latest ? { version: plugin.update.latest, apiVersion: plugin.update.apiVersion, sha256: plugin.update.sha256 } : undefined); }
+              catch (error) { failed.push(`${plugin.name}: ${errorText(error as Error)}`); }
+            }
+            if (failed.length) throw new Error(failed.join('\n'));
+            return latest;
+          })}>모두 업데이트 ({installed.filter(hasUpdate).length})</BusyButton>}
           {bridge.checkUpdates && installed.some(plugin => plugin.update?.source) && <IconButton icon="update" label="모든 플러그인 업데이트 확인" disabled={working} onClick={() => run('global:updates', () => bridge.checkUpdates!())} />}
           <IconButton icon="refresh" label="플러그인 폴더 다시 읽기" disabled={working} onClick={() => run('global:rescan', bridge.rescan)} />
           <IconButton icon="folder" label="플러그인 폴더 열기" disabled={working} onClick={() => run('global:folder', bridge.openFolder)} />
