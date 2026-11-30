@@ -60,7 +60,7 @@ export type TurnDone = { at: number; ms: number | null; tokens?: Tokens; costUsd
 export type Item = ItemBase & (
   | { kind: 'user'; text: string; images: number; previews?: string[]; shells?: number }
   | { kind: 'peer_message'; sender: string; text: string }
-  | { kind: 'assistant'; id: string; uuid?: string; blocks: Block[]; sub: boolean; parent?: string; model?: string; done?: TurnDone; changes?: TurnChanges } // changes: files the turn this answer closed changed (turn-changes.ts)
+  | { kind: 'assistant'; id: string; uuid?: string; blocks: Block[]; sub: boolean; plan?: true; parent?: string; model?: string; done?: TurnDone; changes?: TurnChanges } // changes: files the turn this answer closed changed (turn-changes.ts)
   | { kind: 'divider' }
   | { kind: 'compact'; trigger: 'auto' | 'manual' | 'idle'; preTokens: number | null; postTokens: number | null }
   | { kind: 'error'; message: string; recoverable?: boolean }
@@ -126,22 +126,24 @@ const STRUCTURED = /^\s*(?:#{1,6}\s|\|.*\||```|(?:[-*]|\d+\.)\s.+\n\s*(?:[-*]|\d
 /** A tool call the Claude Code auto-mode classifier refused: not a tool failure, so it is drawn apart from errors. Returns the classifier's reason (may be empty), or null when the text is anything else. */
 export const autoDenial = (text: string): { reason: string } | null => /denied by the Claude Code auto mode classifier/i.test(text) ? { reason: /Reason:\s*\[([^\]]+)\]/.exec(text)?.[1] ?? '' } : null;
 export const isResultText = (text: string) => { const value = text.trim(); return value.length > 240 || (value.length > 120 && /\n\s*\n/.test(value)) || STRUCTURED.test(value) || /[?？]$/.test(value); };
-export type ProcessGroup = { start: number; end: number; steps: number; tools: number; answered: boolean }; // blocks [start, end) of the turn; `answered`: a result follows
+export type ProcessGroup = { start: number; end: number; steps: number; tools: number; answered: boolean; plan?: true }; // blocks [start, end) of the turn; `answered`: a result follows
 // `blocks` are the turn's visible blocks in order. `plain[i]` is true for the ones drawn as plain text; each group is one unbroken stretch of the rest.
-export function processGroups(blocks: { block: Block; sub: boolean }[]): { plain: boolean[]; groups: ProcessGroup[] } {
+// `plan` marks what was said in Plan mode (or EnterPlanMode itself): that stretch is its own group (`plan: true`, the "계획" box), never joined with the work around it.
+export const isPlanBlock = (entry: { block: Block; plan?: boolean }) => entry.plan === true || (entry.block.type === 'tool_use' && entry.block.name === 'EnterPlanMode');
+export function processGroups(blocks: { block: Block; sub: boolean; plan?: boolean }[]): { plain: boolean[]; groups: ProcessGroup[] } {
   let cut = blocks.length;
   while (cut > 0 && blocks[cut - 1].block.type === 'text' && !blocks[cut - 1].sub) cut -= 1; // the closing text
   const isStep = (entry: { block: Block; sub: boolean }) => entry.block.type !== 'text' || entry.sub; // a sub-agent's text is process by nature
   // An Agent call is a card of its own (its subagent is tracked apart), so it never folds away under "과정".
-  const plain = blocks.map((entry, at) => at >= cut || (entry.block.type === 'text' && !entry.sub && isResultText(entry.block.text)) || (entry.block.type === 'tool_use' && (isAgentTool(entry.block.name) || isMessageTool(entry.block.name, entry.block.input))));
+  const plain = blocks.map((entry, at) => at >= cut || (entry.block.type === 'text' && !entry.sub && !isPlanBlock(entry) && isResultText(entry.block.text)) || (entry.block.type === 'tool_use' && (isAgentTool(entry.block.name) || isMessageTool(entry.block.name, entry.block.input))));
   const groups: ProcessGroup[] = [];
   for (let at = 0; at < blocks.length;) {
     if (plain[at]) { at += 1; continue; }
-    let end = at; while (end < blocks.length && !plain[end]) end += 1;
+    let end = at; while (end < blocks.length && !plain[end] && isPlanBlock(blocks[end]) === isPlanBlock(blocks[at])) end += 1;
     const steps = blocks.slice(at, end).filter(isStep);
     // Remarks with no tool or thought among them are just text: nothing to fold.
     if (!steps.length) for (let i = at; i < end; i++) plain[i] = true;
-    else groups.push({ start: at, end, steps: steps.length, tools: steps.filter(entry => entry.block.type === 'tool_use').length, answered: end < blocks.length });
+    else groups.push({ start: at, end, steps: steps.length, tools: steps.filter(entry => entry.block.type === 'tool_use').length, answered: end < blocks.length, ...(isPlanBlock(blocks[at]) && { plan: true as const }) });
     at = end;
   }
   return { plain, groups };
@@ -374,10 +376,10 @@ export function reduce(view: ChatView, event: any): ChatView {
       if (at < 0) {
         // After /compact the CLI re-sends earlier synthetic messages (what /context or /mcp printed) under a fresh id but the same uuid: a repeat, not a new reply.
         if (typeof event.uuid === 'string' && view.items.some(item => item.kind === 'assistant' && item.uuid === event.uuid)) return view;
-        return append(view, { kind: 'assistant', key, id: messageId, ...uuid, blocks: absorb([], incoming), sub: Boolean(event.parentToolUseId), ...parentOf(event), ...(event.model && { model: String(event.model) }), fresh });
+        return append(view, { kind: 'assistant', key, id: messageId, ...uuid, blocks: absorb([], incoming), sub: Boolean(event.parentToolUseId), ...(event.plan && { plan: true as const }), ...parentOf(event), ...(event.model && { model: String(event.model) }), fresh });
       }
       const prev = view.items[at] as AssistantItem, items = [...view.items];
-      items[at] = { ...prev, ...uuid, sub: prev.sub || Boolean(event.parentToolUseId), ...(prev.parent ? {} : parentOf(event)), ...(event.model && { model: String(event.model) }), blocks: absorb(prev.blocks, incoming) };
+      items[at] = { ...prev, ...uuid, sub: prev.sub || Boolean(event.parentToolUseId), ...(event.plan && { plan: true as const }), ...(prev.parent ? {} : parentOf(event)), ...(event.model && { model: String(event.model) }), blocks: absorb(prev.blocks, incoming) };
       return { ...view, items };
     }
     case 'task': {
@@ -430,7 +432,7 @@ export function reduce(view: ChatView, event: any): ChatView {
       if (!['text', 'thinking', 'tool', 'toolInput'].includes(event.phase)) return view;
       const messageId = String(event.messageId ?? view.liveId ?? 'live-0'), at = findAssistant(view.items, messageId);
       const base: AssistantItem = at >= 0 ? view.items[at] as AssistantItem
-        : { kind: 'assistant', key: `m:${messageId}`, id: messageId, blocks: [], sub: view.live[messageId]?.sub ?? Boolean(event.parentToolUseId), ...(view.live[messageId]?.parent ? { parent: view.live[messageId].parent } : parentOf(event)), fresh };
+        : { kind: 'assistant', key: `m:${messageId}`, id: messageId, blocks: [], sub: view.live[messageId]?.sub ?? Boolean(event.parentToolUseId), ...(event.plan && { plan: true as const }), ...(view.live[messageId]?.parent ? { parent: view.live[messageId].parent } : parentOf(event)), fresh };
       const blocks = applyDelta(base.blocks, event);
       if (blocks === base.blocks) return view;
       const item = { ...base, blocks };
@@ -788,6 +790,9 @@ export function settingsLine(change: SettingsChange): { text: string; tones: Ton
   return { text: '', tones: [] };
 }
 
+/** Whether anything was said in this chat yet. Before that, a model, Effort or mode picked is simply what the first message uses: no line, no tip about it. */
+export const hasStarted = (items: Item[]) => items.some(item => item.kind === 'user' || item.kind === 'assistant' || item.kind === 'compact');
+
 // Switching again right after a switch edits that line instead of adding another one, as long as the line just above is the same kind (a model/Effort line for a
 // model or Effort, a mode line for a mode). A model and an Effort switched back to back share one line, and a setting that was changed once stays on its line even
 // when it is switched back to what it was. Anything in between (a message, an answer, the other kind of line) means the next switch gets a line of its own.
@@ -805,7 +810,7 @@ export function withSettingChange(items: Item[], change: SettingsChange, key: st
   };
   let result = items;
   // Before anything was said there is nothing to announce: a model, Effort or mode picked on an empty chat is simply what the first message uses.
-  const started = items.some(item => item.kind === 'user' || item.kind === 'assistant' || item.kind === 'compact');
+  const started = hasStarted(items);
   if ((rest.model || rest.effort) && started) result = upsert(result, rest, key);
   if (mode && started) result = upsert(result, { mode }, `${key}m`);
   if (compact) result = upsert(result, { compact }, `${key}c`);

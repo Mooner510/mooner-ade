@@ -28,7 +28,7 @@ import { ShellCard } from './ShellCard';
 import { isShellDraft, parseShellInput, shellBang, shownDraft } from './chat-shell';
 import { FileIcon } from './FileIcon';
 import { caretEdges } from './caret-lines';
-import { modeIcons as MODE_ICONS, type BlockedAction, agentsOf, keepAgents, isAgentTool, planSections, type AgentStatus, type SubAgent, autoDenial, chatKey, processGroups, toolRuns, isStub, prependPage, type ProcessGroup, type ToolRun, ro, withSettingChange, pickGreeting, comboOf, showCombo, compact, contextEnds, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, cursorSettingName, effortLabel, effortLevel, effortStyle, efforts, emptyView, enqueueSendNow, fromReplay, cursorModelGroups, displayModel, isChatSlashCommand, isCursorEffort, isCursorMax, isCursorSwitch, lastIndexWhere, maxOffValue, maxOnValue, maxSelected, modelProvider, modelAppearance, modelQuickDefaults, modelQuickRows, modelRows, modelValue, parseChatSlashCommand, permissionLabel, permissionModeColor, reduce, shortModel, dollars, duration, briefDuration,toolLabel, toolSummary, toolInputFields, awaitingTools, webSearchResult, lineChanges, relativePath, mcpTool, artifactsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, type TurnDone, type Tokens, type Approval, type AssistantItem, type ToolResultValue, type Block, type CatalogModel, type ChatState, type ChatView, type Item, type SettingsChange, type Tone, type UsageSnap, planFile, planVerdict, approvalAgents } from './chat-model';
+import { modeIcons as MODE_ICONS, type BlockedAction, agentsOf, keepAgents, isAgentTool, planSections, type AgentStatus, type SubAgent, autoDenial, chatKey, processGroups, toolRuns, isStub, prependPage, type ProcessGroup, type ToolRun, ro, withSettingChange, hasStarted, pickGreeting, comboOf, showCombo, compact, contextEnds, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, cursorSettingName, effortLabel, effortLevel, effortStyle, efforts, emptyView, enqueueSendNow, fromReplay, cursorModelGroups, displayModel, isChatSlashCommand, isCursorEffort, isCursorMax, isCursorSwitch, lastIndexWhere, maxOffValue, maxOnValue, maxSelected, modelProvider, modelAppearance, modelQuickDefaults, modelQuickRows, modelRows, modelValue, parseChatSlashCommand, permissionLabel, permissionModeColor, reduce, shortModel, dollars, duration, briefDuration,toolLabel, toolSummary, toolInputFields, awaitingTools, webSearchResult, lineChanges, relativePath, mcpTool, artifactsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, type TurnDone, type Tokens, type Approval, type AssistantItem, type ToolResultValue, type Block, type CatalogModel, type ChatState, type ChatView, type Item, type SettingsChange, type Tone, type UsageSnap, planFile, planVerdict, approvalAgents } from './chat-model';
 import { dropOptimistic, mergeOptimistic, optimisticKeys, optimisticPatch, optimisticSettled, withOptimistic, type Optimistic } from './chat-optimistic';
 import { copyText, toastAttached } from './toast';
 import { MAX_CHAT_IMAGES, REMOTE_IMAGE_BYTES, prepareChatImage } from './image-fit';
@@ -776,27 +776,30 @@ const Turn = memo(function Turn({ items, inWorktree, agentIds, settled, working,
     item.blocks.forEach((block, index) => { if (shownBlock(block)) parts.push({ kind: 'block', key: `${item.key}|${block.key ?? index}`, item, block }); });
   }
   const flat = parts.filter((part): part is Extract<Part, { kind: 'block' }> => part.kind === 'block');
-  const entries = flat.map(part => ({ block: part.block, sub: part.item.sub }));
+  const entries = flat.map(part => ({ block: part.block, sub: part.item.sub, plan: part.item.plan }));
   const { plain, groups } = processGroups(entries);
   const cut = plain.lastIndexOf(false) + 1; // the answer is the plain text after the last process; earlier results stay where they were said
   const groupAt = new Map<string, number>();
   groups.forEach((group, at) => { for (let i = group.start; i < group.end; i++) groupAt.set(flat[i].key, at); });
+  // A "계획" box (what was done in Plan mode) closes the moment the plan is approved (its ExitPlanMode has a result that is not a refusal) or work follows it, without waiting for the turn to end.
+  const planDone = (group: ProcessGroup) => { const last = flat[group.end - 1].block; return group.plan === true && (group.answered || (last.type === 'tool_use' && last.name === 'ExitPlanMode' && results[last.id]?.isError === false)); };
+  const closedOf = (group: ProcessGroup) => settled || planDone(group);
   // "Summary" display: a run of 3+ consecutive tools is one bundle row (its first tool's slot); the other members draw nothing of their own.
   const runStart = new Map<string, ToolRun>(), inRun = new Set<string>();
   if (settings.chatToolDisplay === 'summary') for (const run of toolRuns(entries, groups, 3, plainThinking)) {
     // A finished process that is nothing but this one run (no words between its tools) already reads as one unit under its "과정" header,
     // so its tools are listed straight under it instead of under a second "도구 N개 호출 완료" header.
     const own = groups[groupAt.get(flat[run.start].key) ?? -1];
-    if (settled && own && own.start === run.start && own.end === run.end) continue;
+    if (own && closedOf(own) && own.start === run.start && own.end === run.end) continue;
     runStart.set(flat[run.start].key, run); for (let i = run.start; i < run.end; i++) inRun.add(flat[i].key);
   }
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
   // A folded "과정" is drawn empty until it is first opened (and stays drawn after): a long chat parsed the Markdown and mounted the cards of every closed process up front.
   const opened = useRef(new Set<string>()).current;
-  const idOf = (group: ProcessGroup) => flat[group.start].key, foldedOf = (group: ProcessGroup) => settled && (overrides[idOf(group)] ?? group.answered);
+  const idOf = (group: ProcessGroup) => flat[group.start].key, foldedOf = (group: ProcessGroup) => closedOf(group) && (overrides[idOf(group)] ?? (group.answered || planDone(group)));
   // A device that saves data got an opened process's tools and thoughts as names and sizes only: they are fetched once it is open.
   const { fill } = useContext(LocalCardsContext);
-  const stubKey = settled ? [...new Set(groups.filter(group => !foldedOf(group)).flatMap(group => flat.slice(group.start, group.end).filter(part => isStub(part.block)).map(part => part.item.id)))].join('\n') : '';
+  const stubKey = settled || groups.some(planDone) ? [...new Set(groups.filter(group => closedOf(group) && !foldedOf(group)).flatMap(group => flat.slice(group.start, group.end).filter(part => isStub(part.block)).map(part => part.item.id)))].join('\n') : '';
   useEffect(() => { if (stubKey) fill(stubKey.split('\n')); }, [stubKey, fill]);
   const finalAt = settled ? lastIndexWhere(body, item => item.kind === 'assistant' && !item.sub) : -1, finalItem = finalAt >= 0 ? body[finalAt] as AssistantItem : undefined;
   const answer = flat.slice(cut).map(part => part.block).filter((block): block is Extract<Block, { type: 'text' }> => block.type === 'text').map(block => block.text).join('\n\n')
@@ -806,26 +809,26 @@ const Turn = memo(function Turn({ items, inWorktree, agentIds, settled, working,
   let answerEnd = -1; // the rows up to the turn's last assistant row: the change card goes right under them, above system lines said after the answer
   for (const part of parts) {
     if (part.kind === 'item') { rows.push(<Message key={part.key} item={part.item} onRecover={onRecover} recovering={recovering} />); continue; }
-    const group = groups[groupAt.get(part.key) ?? -1] as ProcessGroup | undefined, folded = group ? foldedOf(group) : false;
-    if (group && settled && part.key === flat[group.start].key) rows.push(<button key={`process:${part.key}`} type="button" className="chat-process-head" aria-expanded={!folded} onClick={() => setOverrides(current => ({ ...current, [idOf(group)]: !folded }))}>
-      <span className="icon material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">account_tree</span>
-      <strong>과정</strong>
+    const group = groups[groupAt.get(part.key) ?? -1] as ProcessGroup | undefined, folded = group ? foldedOf(group) : false, closed = group ? closedOf(group) : false;
+    if (group && closed && part.key === flat[group.start].key) rows.push(<button key={`process:${part.key}`} type="button" className="chat-process-head" aria-expanded={!folded} onClick={() => setOverrides(current => ({ ...current, [idOf(group)]: !folded }))}>
+      <span className="icon material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">{group.plan ? 'checklist' : 'account_tree'}</span>
+      <strong>{group.plan ? '계획' : '과정'}</strong>
       <span className="chat-process-summary">{group.tools ? `도구 ${group.tools}개` : '생각'}</span>
       <Icon name={folded ? 'chevronRight' : 'chevronDown'} size={14} />
     </button>);
-    if (group && settled && !folded) opened.add(idOf(group));
-    const lazy = Boolean(group && settled && folded && !opened.has(idOf(group)));
+    if (group && closed && !folded) opened.add(idOf(group));
+    const lazy = Boolean(group && closed && folded && !opened.has(idOf(group)));
     const run = runStart.get(part.key);
     if (inRun.has(part.key) && !run) continue;
     if (run) {
       const members = flat.slice(run.start, run.end), lastOfGroup = group && flat[run.end - 1].key === flat[group.end - 1].key;
-      rows.push(<div key={`bundle:${part.key}`} className={`chat-row${group ? ' in-process' : ''}${lastOfGroup ? ' process-last' : ''}`} data-enter={part.item.fresh || undefined} data-boxed={group && settled || undefined} data-folded={folded || undefined} inert={folded || undefined}>
+      rows.push(<div key={`bundle:${part.key}`} className={`chat-row${group ? ' in-process' : ''}${lastOfGroup ? ' process-last' : ''}`} data-enter={part.item.fresh || undefined} data-boxed={closed || undefined} data-folded={folded || undefined} inert={folded || undefined}>
         {!lazy && <div><ToolBundle parts={members} results={results} settings={settings} running={working && !settled} plainThinking={plainThinking} flat={settled && run.tools < FLAT_RUN_MAX} /></div>}
       </div>);
       answerEnd = rows.length;
       continue;
     }
-    rows.push(<div key={part.key} className={`chat-row${group ? ' in-process' : ''}${group && part.key === flat[group.end - 1].key ? ' process-last' : ''}${part.item.sub ? ' sub' : ''}`} data-tool={(part.block.type === 'tool_use' && !(isAgentTool(part.block.name) && agentIds.has(part.block.id))) || undefined} data-enter={part.item.fresh || undefined} data-boxed={group && settled || undefined} data-folded={folded || undefined} inert={folded || undefined}>
+    rows.push(<div key={part.key} className={`chat-row${group ? ' in-process' : ''}${group && part.key === flat[group.end - 1].key ? ' process-last' : ''}${part.item.sub ? ' sub' : ''}`} data-tool={(part.block.type === 'tool_use' && !(isAgentTool(part.block.name) && agentIds.has(part.block.id))) || undefined} data-enter={part.item.fresh || undefined} data-boxed={closed || undefined} data-folded={folded || undefined} inert={folded || undefined}>
       {!lazy && <div><BlockView block={part.block} result={part.block.type === 'tool_use' ? results[part.block.id] : undefined} settings={settings} running={working && !settled} plainThinking={plainThinking} enter={part.item.fresh} messageId={part.item.id} /></div>}
     </div>);
     answerEnd = rows.length;
@@ -952,15 +955,15 @@ function PlanActions({ modes, choices = true, onAnswer, onBack, keys, revise = 0
   // Cursor's plan has no permission mode to pick. A revision is the next user message, not a mode choice.
   if (!choices) return <footer className="plan-actions">
     {onBack && <button type="button" className="plan-back" onClick={onBack}>돌아가기</button>}
-    {keys && !onBack && <span className="card-key-note"><kbd>Esc</kbd> 거부하고 중단</span>}
     <button type="button" className="secondary plan-back" onClick={() => setRevising(true)} title="계획을 반려하고, 적은 내용을 다음 메시지로 보냅니다.">수정 요청…<CardKey label={keys?.more} /></button>
+    {keys && !onBack && <span className="card-key-note">거부하고 중단<kbd>Esc</kbd></span>}
     <button type="button" className="secondary" onClick={() => onAnswer(false)} title="계획을 반려합니다.">거부</button>
     <button type="button" className="primary" onClick={() => onAnswer(true)} title="계획대로 실행합니다.">승인<CardKey label={keys?.allow} /></button>
   </footer>;
   return <footer className="plan-actions">
     {onBack && <button type="button" className="plan-back" onClick={onBack}>돌아가기</button>}
-    {keys && !onBack && <span className="card-key-note"><kbd>Esc</kbd> 거부하고 중단</span>}
     <button type="button" className="secondary plan-back" onClick={() => setRevising(true)}>수정 요청…<CardKey label={keys?.more} /></button>
+    {keys && !onBack && <span className="card-key-note">거부하고 중단<kbd>Esc</kbd></span>}
     <button type="button" className={auto ? 'secondary' : 'primary'} onClick={() => onAnswer(true, { mode: 'acceptEdits' })} title="파일 편집 자동 허용, 명령 실행 확인">편집 허용으로 승인<CardKey label={auto ? keys?.allowMore : keys?.allow} /></button>
     {auto && <button type="button" className="primary" onClick={() => onAnswer(true, { mode: 'auto' })} title="CLI 자동 승인 판단">자동 모드로 승인<CardKey label={keys?.allow} /></button>}
   </footer>;
@@ -1441,7 +1444,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     ['keymodel', picked === 'keymodel'], ['keyeffort', picked === 'keyeffort'], ['keymode', picked === 'keymode'], ['keystash', picked === 'keystash'], ['keyturn', picked === 'keyturn'],
     ['tocli', view.state.status === 'idle'], ['stats', answered && agent === 'claude' && view.state.sessionId && view.state.status === 'idle'],
   ]) : []);
-  const pickedBy = (name: string) => (done: unknown) => { if (done !== false) setPicked(name); };
+  const pickedBy = (name: string) => (done: unknown) => { if (done !== false && hasStarted(viewRef.current.items)) setPicked(name); }; // an empty chat gets no tip about the key either, as it gets no 변경 line
   const hintSeen = (name: string) => { if (!ctx.settings.hintsSeen.includes(name)) ctx.onSettingsChange({ ...ctx.settings, hintsSeen: [...ctx.settings.hintsSeen, name] }); };
   const canLoadModels = agent !== 'codex' || (view.ready && view.state.agent === agent);
   // Asked again each time the model picker opens; the same object comes back while the lists did not change (no new render).

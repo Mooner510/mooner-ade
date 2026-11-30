@@ -506,6 +506,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // A stale Cursor model echo must not reach the page: the client would paint it, then paint the pick again.
   const suppressedCursorSurface = event => agent === 'cursor' && cursorModelHold !== null && !cursorSurfaceLive && (event.kind === 'capabilities' || (event.kind === 'settings' && event.effort !== undefined && event.permissionMode === undefined) || (event.kind === 'session' && event.model && event.model !== cursorModelHold));
   function emit(event, { store = true } = {}) {
+    // What the agent says or does while the chat is in Plan mode is marked, so the page can fold the planning stretch under one "계획" box (every agent has a Plan mode).
+    if (state.permissionMode === 'plan' && (event.kind === 'delta' || (event.kind === 'message' && event.role !== 'user'))) event = { ...event, plan: true };
     surfaceSuppressed = suppressedCursorSurface(event);
     if (surfaceSuppressed) { if (event.sessionId) state.sessionId = event.sessionId; return; }
     // total_cost_usd is the session total; this turn's own cost is the step from the total before it (not when the old total is unknown: a session carried over from the CLI).

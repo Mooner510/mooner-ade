@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { agentsOf, planSections, autoDenial, emptyPick, isResultText, pickOption, pickOther, processGroups, toolRuns, questionAnswers, questionsAnswered, toolSummary, toolLabel, artifactsOf, classifyArtifactUrl, awaitingTools, approvalAgents, keepAgents, enqueueSendNow } from '../apps/web/src/chat-model.ts';
-import { contextEnds, contextGauge, contextPercent, contextReported, cursorSettingName, effortLabel, effortLevel, emptyView, fillFormat, fromReplay, cursorModelGroups, isChatSlashCommand, isCursorEffort, isCursorSwitch, modelDisplayName, modelAppearance, modelProvider, modelColor, modelQuickDefaults, modelQuickRows, modelRows, modelValue, parseChatSlashCommand, parseContextSetting, partialToolInput, permissionLabel, permissionModeColor, reduce, ro, settingsLine, shortModel, withSettingChange, turnAllowsMessageActions, turnDoneParts, turnTokenRows } from '../apps/web/src/chat-model.ts';
+import { contextEnds, contextGauge, contextPercent, contextReported, cursorSettingName, effortLabel, effortLevel, emptyView, fillFormat, fromReplay, cursorModelGroups, isChatSlashCommand, isCursorEffort, isCursorSwitch, modelDisplayName, modelAppearance, modelProvider, modelColor, modelQuickDefaults, modelQuickRows, modelRows, modelValue, parseChatSlashCommand, parseContextSetting, partialToolInput, permissionLabel, permissionModeColor, reduce, ro, settingsLine, shortModel, withSettingChange, hasStarted, turnAllowsMessageActions, turnDoneParts, turnTokenRows } from '../apps/web/src/chat-model.ts';
 
 const tool = id => ({ type: 'tool_use', id, name: 'Bash', input: {} }), say = text => ({ type: 'text', text });
 const flow = (...entries) => entries.map(entry => typeof entry === 'string' ? { block: say(entry), sub: false } : entry);
@@ -560,6 +560,7 @@ test('a model, Effort or mode switched before the first message leaves no line',
   const said = [{ kind: 'user', key: 'u', text: 'hi', images: 0, fresh: false }];
   assert.equal(withSettingChange(said, model, 'd').length, 2, 'after a message the line comes back');
   assert.equal(withSettingChange(said, mode, 'f').length, 2, 'for a mode too');
+  assert.ok(!hasStarted(items) && hasStarted(said), 'the shortcut tip after a pick follows the same rule');
 });
 
 test('tool runs: 3+ consecutive tools bundle, thoughts between tools stay inside, any text ends the run', () => {
@@ -1006,4 +1007,25 @@ test('data saving: a stub thought survives, an opened process is filled, an olde
   assert.equal(older.seq, 4); assert.ok(older.results.x);
   assert.equal(toolSummary('Patch', { changes: [{ path: '/w/a.ts' }, { path: '/w/b.ts' }] }, '/w'), 'a.ts, b.ts');
   assert.equal(toolSummary('Patch', { description: 'Edit a.ts', locations: [{ path: '/w/a.ts' }] }, '/w'), 'Edit a.ts');
+});
+
+test('what was done in Plan mode is its own "계획" group, apart from the work around it', () => {
+  const P = id => ({ block: tool(id), sub: false, plan: true }), enter = { block: { type: 'tool_use', id: 'e', name: 'EnterPlanMode', input: {} }, sub: false };
+  // EnterPlanMode starts the planning stretch even though it was said before the mode switched; the work after it is a group of its own.
+  const { groups } = processGroups([T('a'), enter, P('b'), P('c'), T('d'), { block: say('끝났습니다.'), sub: false }]);
+  assert.deepEqual(groups.map(group => [group.start, group.end, group.plan === true]), [[0, 1, false], [1, 4, true], [4, 5, false]]);
+  // A long plan-time remark folds into the box instead of splitting it in two.
+  const long = { block: say('분석 결과입니다.\n\n' + '내용 '.repeat(80)), sub: false, plan: true };
+  assert.equal(processGroups([P('a'), long, P('b'), { block: say('완료'), sub: false }]).groups.length, 1);
+  // Outside Plan mode nothing changes.
+  assert.equal(processGroups(flow(T('a'), T('b'), '완료')).groups[0].plan, undefined);
+});
+
+test('a reply said in Plan mode keeps its plan mark, live and stored', () => {
+  let view = reduce(emptyView(), { kind: 'delta', phase: 'start', messageId: 'm1' });
+  view = reduce(view, { kind: 'delta', phase: 'text', messageId: 'm1', index: 0, text: '조사', plan: true });
+  assert.equal(view.items.at(-1).plan, true);
+  view = reduce(emptyView(), { kind: 'message', id: 'm2', blocks: [say('계획')], plan: true, seq: 1 });
+  assert.equal(view.items.at(-1).plan, true);
+  assert.equal(reduce(emptyView(), { kind: 'message', id: 'm3', blocks: [say('보통')], seq: 1 }).items.at(-1).plan, undefined);
 });
