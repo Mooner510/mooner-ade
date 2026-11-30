@@ -5,9 +5,12 @@
 //   ["steps", [name, "done|active|todo", detail?], ...]
 //   ["form"|"draft", title, submit, field, ...]           field: [type, key, label, ...]; the button fills the message box (it does not send)
 //     text|number|area|date|check: [type, key, label, default?]   slider: [.., min, max, default?]   select|radio: [.., option, option, ...]
+//     ["if", cond, field, ...]  shows its fields only while cond holds; cond: "key=value", "key!=value", "key" (checked / filled), "!key". Groups nest (3 deep).
+//     A hidden field keeps its value (it is back when the group is) but is left out of the message.
 // A fence holds one component or an array of them.
 export const NATIVE_LANG = 'ui';
-export type Field = { k: string; label: string; type: 'text' | 'number' | 'area' | 'select' | 'radio' | 'check' | 'slider' | 'date'; options: string[]; value: string; min: number; max: number; step: number };
+export type Cond = { k: string; op: 'on' | 'off' | 'eq' | 'ne'; v: string };
+export type Field = { k: string; label: string; type: 'text' | 'number' | 'area' | 'select' | 'radio' | 'check' | 'slider' | 'date'; options: string[]; value: string; min: number; max: number; step: number; when?: Cond[] };
 export type Spec =
   | { t: 'stats'; items: { label: string; value: string; sub: string; tone: string }[] }
   | { t: 'chart'; kind: 'line' | 'bar' | 'pie'; title: string; x: string[]; y: [string, number[]][] }
@@ -29,10 +32,33 @@ const CATCHALL = /^(기타(\s*(사항|의견))?|메모|비고|other|notes?|comme
 const catchall = (f: Field) => f.k === EXTRA.k || /추가\s*지시/.test(f.label) || CATCHALL.test(f.label.trim());
 
 function field(raw: unknown): Field {
-  const [kind, key, name, ...rest] = list(raw, 30), type = pick(kind, FIELDS, 'text'), label = str(name, 80) || str(key, 40), min = num(rest[0], 0);
-  const options = type === 'select' || type === 'radio' ? rest.slice(0, 20).map(opt => str(opt, 60)) : [];
+  const [kind, key, name, ...rest] = list(raw, 30), type = pick(kind, FIELDS, 'text'), label = str(name, 200) || str(key, 40), min = num(rest[0], 0);
+  const options = type === 'select' || type === 'radio' ? rest.slice(0, 20).map(opt => str(opt, 200)) : [];
   const value = type === 'slider' ? str(rest[2]) || String(min) : type === 'check' ? String(rest[0] === true || rest[0] === 'true') : options[0] ?? str(rest[0], 500);
   return { k: str(key, 40) || label, label, type, options, value, min, max: Math.max(min, num(rest[1], 100)), step: 1 };
+}
+
+function cond(raw: unknown): Cond | null {
+  const m = /^(!?)([^=!]+?)\s*(?:(!?)=\s*(.*))?$/.exec(str(raw, 300).trim());
+  return !m || (m[1] && m[4] !== undefined) ? null : { k: m[2], op: m[4] === undefined ? (m[1] ? 'off' : 'on') : m[3] ? 'ne' : 'eq', v: m[4] ?? '' };
+}
+
+// Fields in order, each carrying the conditions of the "if" groups around it. A condition the model garbled is dropped (the fields then always show, the safe side).
+function flatten(items: unknown[], when: Cond[] = [], depth = 0): Field[] {
+  return items.flatMap(raw => {
+    const [kind, c, ...inner] = list(raw, 30);
+    if (kind !== 'if') return [{ ...field(raw), ...(when.length ? { when } : {}) }];
+    const own = cond(c);
+    return depth < 3 ? flatten(inner, own ? [...when, own] : when, depth + 1) : [];
+  });
+}
+
+const holds = (c: Cond, v = '') => c.op === 'eq' ? v === c.v : c.op === 'ne' ? v !== c.v : (v !== '' && v !== 'false') === (c.op === 'on');
+// The fields to draw now. A condition on a hidden field is false too, so a chain of answers hides in step. Values of hidden fields stay in `values`.
+export function visibleFields(fields: Field[], values: Record<string, string>): Field[] {
+  const by = new Map(fields.map(f => [f.k, f]));
+  const shown = (f: Field, seen: string[]): boolean => (f.when ?? []).every(c => { const r = by.get(c.k); return !!r && !seen.includes(r.k) && shown(r, [...seen, r.k]) && holds(c, values[c.k]); });
+  return fields.filter(f => shown(f, [f.k]));
 }
 
 function one(raw: unknown): Spec | null {
@@ -41,7 +67,7 @@ function one(raw: unknown): Spec | null {
     case 'stats': return { t, items: r.slice(0, 12).map(i => { const [label, value, a, b] = list(i, 4), tone = pick(a, ['ok', 'warn', 'err', 'info', ''], ''); return { label: str(label), value: str(value), tone, sub: str(tone ? b : a) }; }) };
     case 'chart': { const [kind, title, x, ...series] = r; return { t, kind: pick(kind, ['line', 'bar', 'pie'], 'bar'), title: str(title), x: list(x, 100).map(label => str(label, 40)), y: series.slice(0, 6).map(s => { const [name, ...values] = list(s, 101); return [str(name, 60), values.map(n => num(n))]; }) }; }
     case 'steps': return { t, items: r.slice(0, 30).map(i => { const [name, state, detail] = Array.isArray(i) ? i : [i]; return [str(name), pick(state, ['done', 'active', 'todo'], 'todo'), str(detail)]; }) };
-    case 'form': case 'draft': { const [title, submit, ...fields] = r; return { t: 'form', title: str(title), submit: str(submit, 40) || FORM_BUTTON, fill: true, fields: [...fields.slice(0, 12).map(field).filter(f => f.label && !catchall(f)), EXTRA] }; }
+    case 'form': case 'draft': { const [title, submit, ...fields] = r; const all = flatten(fields.slice(0, 12)).slice(0, 24).filter(f => f.label && !catchall(f)), keys = new Set(all.map(f => f.k)); return { t: 'form', title: str(title), submit: str(submit, 40) || FORM_BUTTON, fill: true, fields: [...all.map(f => f.when ? { ...f, when: f.when.filter(c => keys.has(c.k)) } : f), EXTRA] }; }
     default: return null;
   }
 }
@@ -56,7 +82,7 @@ export function parseUi(code: string): Spec[] | null {
 
 // What a submitted form says to the agent: a normal user message.
 export function formMessage(form: Extract<Spec, { t: 'form' }>, values: Record<string, string>) {
-  const rows = form.fields
+  const rows = visibleFields(form.fields, values)
     .filter(f => f.type === 'check' || (values[f.k] ?? '').trim()) // empty answers are left out
     .map(f => `- ${f.label}: ${f.type === 'check' ? (values[f.k] === 'true' ? 'yes' : 'no') : values[f.k]}`).join('\n');
   return (form.title ? `${form.title}\n` : '') + rows;
