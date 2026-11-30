@@ -2,6 +2,7 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import { Icon } from './Icon';
 import { Modal } from './views';
 import { compact, dollars, duration } from './chat-model';
+import { costPart, costSplit } from './cost-split';
 import { StatTile, UsageAssessment, type UsageReport } from './UsageStats';
 
 // Statistics of one Claude conversation (server: chat-stats.js, read from the transcript the CLI keeps; nothing is sent anywhere).
@@ -128,6 +129,15 @@ function Subagents({ agents }: { agents: Subagent[] }) {
 function Body({ stats, costUsd }: { stats: Stats; costUsd: number | null }) {
   const { tokens } = stats, subagents = stats.subagents ?? [], split = { input: tokens.input, output: tokens.output, read: tokens.read, write: tokens.write5m + tokens.write1h };
   const total = Object.values(split).reduce((a, b) => a + b, 0) || 1;
+  // Per kind cost: each model's reported cost divided by its own token mix (cache prices differ by model), then summed.
+  const kindUsd = { input: 0, output: 0, read: 0, write: 0 };
+  for (const row of stats.models) { const part = costSplit({ input: row.input, output: row.output, cacheRead: row.read, cacheCreate: row.write }, row.costUsd, row.model); if (part) { kindUsd.input += part.input; kindUsd.output += part.output; kindUsd.read += part.cacheRead; kindUsd.write += part.cacheCreate; } }
+  // No per-model cost in the record (the CLI wrote no cost-state): divide the reported session total over the whole token mix instead.
+  if (!(kindUsd.input + kindUsd.output + kindUsd.read + kindUsd.write > 0)) {
+    const part = costSplit({ input: tokens.input, output: tokens.output, cacheRead: tokens.read, cacheCreate: tokens.write5m + tokens.write1h }, stats.cost?.totalUsd ?? costUsd, stats.models[0]?.model);
+    if (part) { kindUsd.input = part.input; kindUsd.output = part.output; kindUsd.read = part.cacheRead; kindUsd.write = part.cacheCreate; }
+  }
+  const kindTotal = kindUsd.input + kindUsd.output + kindUsd.read + kindUsd.write;
   const hasTurnCost = stats.turnSeries.some(turn => turn.costUsd !== null) || stats.timeline.some(point => !point.sub && point.costUsd !== null);
   const hasSubCost = subagents.some(agent => agent.costUsd !== null);
   const subPeak = subagents.reduce((max, agent) => Math.max(max, agent.peak), 0);
@@ -156,7 +166,7 @@ function Body({ stats, costUsd }: { stats: Stats; costUsd: number | null }) {
     <section className="stats-panel"><div className="stats-section-head"><h3>토큰 구성</h3>{tokens.thinking > 0 && <small>출력 중 추론 {compact(tokens.thinking)}</small>}</div>
       {stats.tokensAvailable === false || !Object.values(split).some(Boolean) ? <p className="stats-empty">기록된 토큰이 없어요.</p> : <>
         <div className="stats-stack" aria-hidden="true">{kinds.map(([key]) => split[key] > 0 && <i key={key} className={`k-${key}`} style={{ flexBasis: `${(split[key] / total) * 100}%` }} />)}</div>
-        <ul className="stats-legend">{kinds.map(([key, name]) => <li key={key} title={split[key].toLocaleString('ko-KR')}><i className={`k-${key}`} />{name}<b>{compact(split[key])}</b><small>{((split[key] / total) * 100).toFixed(1)}%</small></li>)}</ul>
+        <ul className="stats-legend">{kinds.map(([key, name]) => <li key={key} title={split[key].toLocaleString('ko-KR')}><i className={`k-${key}`} />{name}<b>{compact(split[key])}</b><small>{((split[key] / total) * 100).toFixed(1)}%</small>{kindTotal > 0 && kindUsd[key] > 0 && <em className="stats-kind-cost" title="추정">{costPart(kindUsd[key], kindTotal, dollars)}</em>}</li>)}</ul>
       </>}
     </section>
 
