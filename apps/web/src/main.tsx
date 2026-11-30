@@ -11,6 +11,7 @@ import { BgAnimTip } from './BgAnimTip';
 import { api, basename, chooseFolder } from './api';
 import { RemotePcDialog, remoteBridge } from './RemotePc';
 import { closeRemote, isRemote, onRemoteBack, openEvents, remoteClient, remoteVibrate, startDataSaver, type Events } from './transport';
+import { useClipboardInbox, WelcomeClipBar } from './ClipboardShare';
 import { setDrawer, useDrawer, useMobile, useSwipeClose, closeDrawer } from './mobile';
 import { agentNames, defaultSettings, migrateSettings, syncMonacoTheme, TOUR_VERSION, type Settings } from './Editor';
 import { installThemes, nextTheme, themeById } from './themes';
@@ -321,6 +322,7 @@ function WelcomeFeedback({ settings, setSettings, open, setOpen }: { settings: S
   </>;
 }
 function Shell() {
+  useClipboardInbox();
   const [ready, setReady] = useState(false), [booted, setBooted] = useState(false), [bootError, setBootError] = useState('');
   const [entries, setEntries] = useState<Entry[]>([]), [activeRoot, setActiveRoot] = useState('');
   const [status, setStatus] = useState<Record<string, WorkspaceStatus>>({});
@@ -708,7 +710,7 @@ function Shell() {
     return () => window.removeEventListener('keydown', handler, true);
   }, [welcome, report]);
   const welcomeQuickDialog = welcomeQuick && createPortal(<QuickInput key={welcomeQuick.key} request={welcomeQuick.request} onClose={() => setWelcomeQuick(current => current?.key === welcomeQuick.key ? null : current)} />, document.body);
-  if (!entries.length) return booted ? <><main className="welcome" inert={touring}><PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} />{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}<AppUpdate compact={false} /></main><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError && <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div>}</div>;
+  if (!entries.length) return booted ? <><main className="welcome" inert={touring}><PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} />{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}<AppUpdate compact={false} /></main><WelcomeClipBar connection={connection} onOpen={() => setSettingsOpen('plugins')} /><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError && <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div>}</div>;
 
   // The sidebar rows in screen order, for the arrow keys (tree-nav.ts) and the one row that is the Tab stop.
   const treeRows: (TreeRow & { key: string })[] = entries.flatMap(entry => {

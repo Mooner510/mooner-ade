@@ -133,6 +133,7 @@ export function createLink({ connect, hostId, hostKey, key, backoff = { baseMs: 
           if (message.ok) item.resolve(message.value);
           else item.reject(Object.assign(new Error(message.error?.message ?? '원격 요청이 실패했습니다.'), { code: message.error?.code ?? 'REMOTE_ERROR', files: message.error?.files }));
         } else if (message.t === 'ws') on.message?.(JSON.stringify(message.message));
+        else if (message.t === 'clipboard') on.clipboard?.(message.clip);
       }
     } finally { clearInterval(ping); send = null; setOpen(false); endPending(fail('PC와의 연결이 끊겼습니다.', 'REMOTE_DISCONNECTED')); }
   }

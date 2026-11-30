@@ -96,6 +96,7 @@
   .git-drawer > :not(.git-resizer):first-of-type { padding-top: 10px; }
   /* ---- the phone's status strip (MobileStatus in Workspace.tsx): branch and each agent's highest usage, large; a tap opens the details ---- */
   .statusbar.m-status { height: auto; min-height: 32px; gap: 8px; padding: 2px 8px calc(2px + env(safe-area-inset-bottom, 0px)); justify-content: flex-start; font-size: 13px; }
+  .statusbar .clip-link span { max-width: 120px; }
   .m-branch { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 45%; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); }
   .m-branch > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .m-usage { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }

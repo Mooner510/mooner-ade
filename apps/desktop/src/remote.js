@@ -4,9 +4,10 @@
 //
 // A remote window is the other PC's own web UI in a window of its own, in its own session (partition), with a preload that gives it only
 // `AdeRemoteNative`. Its page may not reach any network: every request goes through the link.
-import { BrowserWindow, clipboard, dialog, ipcMain, Notification, protocol, safeStorage, session, shell } from 'electron';
+import { BrowserWindow, clipboard, dialog, ipcMain, nativeImage, Notification, protocol, safeStorage, session, shell } from 'electron';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { readSystemClipboard, writeSystemClipboard } from './clipboard-share.js';
 import { createBridge, remoteRequestAllowed } from './remote-bridge.js';
 import { createRemoteClient } from './remote-link.js';
 import { createRemoteStore } from './remote-store.js';
@@ -95,6 +96,11 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
     const link = remote.link(hostId, {
       state: value => bridge?.onState(value),
       message: value => bridge?.onMessage(value),
+      // The other PC sent its clipboard. It lands on this PC's clipboard; the window only says that it arrived.
+      clipboard: clip => {
+        if (!writeSystemClipboard(clipboard, nativeImage, clip) || !window || window.isDestroyed()) return;
+        window.webContents.send('ade:remote-bridge:clipboard');
+      },
       // The PC ended it for good (not allowed any more, a different key, too many failures): say why and close.
       closed: info => {
         if (ended) return;
@@ -128,7 +134,7 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
       });
       window.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
       const contentsId = window.webContents.id;
-      bridge = createBridge({ link, post, copy: value => { clipboard.writeText(value); window.webContents.send('ade:remote-bridge:copied'); }, close: () => window.close() });
+      bridge = createBridge({ link, post, copy: value => { clipboard.writeText(value); window.webContents.send('ade:remote-bridge:copied'); }, read: () => readSystemClipboard(clipboard), close: () => window.close() });
       byContents.set(contentsId, bridge);
       windows.set(hostId, { window, link });
       window.once('ready-to-show', () => window.show());
