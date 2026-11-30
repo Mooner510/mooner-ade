@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent a
 import { chatKey, showCombo, type ChatKeyId } from './chat-model';
 import { keyPlace, matches } from './shortcuts';
 import { cardKeyAction, cardKeyAllowed, threadKeyAction, threadKeyInComposer, type CardAction, type KeyPlace, type ThreadAction } from './chat-keys';
-import { discoverFor, guideParts, type GuideText } from './chat-hints';
+import { guideParts, type GuideText } from './chat-hints';
 import { Icon } from './Icon';
 import './chat-keys.css';
 
@@ -88,19 +88,4 @@ const pick = (actions: CardActions, action: CardAction) => action === 'enter' ? 
 /** The labels a card shows next to its buttons, from the user's bindings. */
 export function useCardLabels(overrides: Record<string, string> | undefined): CardKeyLabels {
   return useMemo(() => ({ allow: showCombo(chatKey(overrides, 'cardAllow')), allowMore: showCombo(chatKey(overrides, 'cardAllowMore')), more: showCombo(chatKey(overrides, 'cardMore')), deny: 'Esc' }), [overrides]);
-}
-
-// "알아 두면 좋은 기능": a few lines under the start screen's buttons, about what this user has not used yet. Small, folds away (remembered per window), off with tips.
-const FOLD_KEY = 'ade:discover-folded';
-export function ChatDiscover({ agent, recent, keyName, onInsert }: { agent: string; recent: readonly string[]; keyName(name: string): string; onInsert(text: string): void }) {
-  const [folded, setFolded] = useState(() => { try { return localStorage.getItem(FOLD_KEY) === '1'; } catch { return false; } });
-  const items = discoverFor(agent, recent);
-  if (!items.length) return null;
-  const toggle = () => setFolded(value => { try { localStorage.setItem(FOLD_KEY, value ? '0' : '1'); } catch { /* not remembered */ } return !value; });
-  return <section className="chat-discover" aria-label="알아 두면 좋은 기능">
-    <button type="button" className="chat-discover-head" aria-expanded={!folded} onClick={toggle}><Icon name="info" size={13} />알아 두면 좋은 기능<Icon name={folded ? 'chevronRight' : 'chevronDown'} size={12} /></button>
-    {!folded && <ul>{items.map(item => <li key={item.id}>{item.insert
-      ? <button type="button" title="입력창에 넣기" onClick={() => onInsert(item.insert!)}><GuideTextView text={item.text} keyName={keyName} /></button>
-      : <span><GuideTextView text={item.text} keyName={keyName} /></span>}</li>)}</ul>}
-  </section>;
 }
