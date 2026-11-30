@@ -33,11 +33,13 @@ test('link events reach the page only after it said connect, which also tells it
   assert.deepEqual(ctx.posted, [{ k: 'state', open: false }, { k: 'message', text: '{"type":"x"}' }, { k: 'state', open: true }]);
 });
 
-test('send, copy and close act on the link and this PC; haptic and back do nothing', () => {
+test('send, copy and close act on the link and this PC; haptic (with or without a kind), vibrate and back do nothing', () => {
   const ctx = setup();
   ctx.bridge.receive(JSON.stringify({ k: 'send', message: { type: 'subscribe', projectId: 'p' } }));
   ctx.bridge.receive(JSON.stringify({ k: 'copy', text: 'hello' }));
   ctx.bridge.receive(JSON.stringify({ k: 'haptic' }));
+  ctx.bridge.receive(JSON.stringify({ k: 'haptic', kind: 'levelChange' }));
+  ctx.bridge.receive(JSON.stringify({ k: 'vibrate', event: 'done' }));
   ctx.bridge.receive(JSON.stringify({ k: 'back', handled: false }));
   ctx.bridge.receive(JSON.stringify({ k: 'close' }));
   assert.deepEqual(ctx.sent, [{ type: 'subscribe', projectId: 'p' }]);

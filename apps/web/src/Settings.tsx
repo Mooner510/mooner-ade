@@ -1,6 +1,7 @@
 import { appKey, appKeyDefs, appKeyInTerminalByDefault, combosOverlap, showAppKey } from './shortcuts';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { api } from './api';
+import { edgeHaptic, haptic, hapticSupported, hapticTarget } from './haptic';
 import { agentNames, chatStatusLayout, defaultSettings, restoreDefaultSettings, statusLayout, terminalFontStack, usageHue, type Settings } from './Editor';
 import { APP_THEMES, themeById, type ThemeId } from './themes';
 import { dialogYRange, windowBarHeight } from './window-chrome';
@@ -239,9 +240,9 @@ function StatusLayoutEditor({ settings, onChange, chat = false, onSection }: { s
   const over = (event: DragEvent, side: Side, index: number) => {
     if (!dragging) return;
     event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'move';
-    if (drop?.side !== side || drop.index !== index) setDrop({ side, index });
+    if (drop?.side !== side || drop.index !== index) { hapticTarget(`bar:${side}:${index}`); setDrop({ side, index }); }
   };
-  const finish = (event: DragEvent) => { event.preventDefault(); event.stopPropagation(); if (dragging && drop) place(dragging, drop.side, drop.index); setDragging(''); setDrop(null); };
+  const finish = (event: DragEvent) => { event.preventDefault(); event.stopPropagation(); if (dragging && drop) { place(dragging, drop.side, drop.index); haptic('generic'); } setDragging(''); setDrop(null); };
   const keys = (event: KeyboardEvent, id: string, side: Side, index: number) => {
     if (!event.altKey) return;
     const other: Side = side === 'left' ? 'right' : 'left';
@@ -512,13 +513,15 @@ function placeSettings(dialog: HTMLElement, x: number, y: number) {
   const [minY, maxY] = dialogYRange(rect.top, rect.bottom, innerHeight, windowBarHeight(), bottom);
   settingsOffset = { x: clamp(x, -rect.left, innerWidth - rect.right), y: clamp(y, minY, maxY) };
   dialog.style.translate = `${settingsOffset.x}px ${settingsOffset.y}px`;
+  return settingsOffset.x !== x || settingsOffset.y !== y; // pushed against the screen edge
 }
 function dragSettings(event: PointerEvent<HTMLElement>) {
   if (event.button !== 0 || (event.target as Element).closest('button, input, select, textarea, a')) return;
   const handle = event.currentTarget, dialog = handle.closest('dialog')!;
   const start = { x: event.clientX - settingsOffset.x, y: event.clientY - settingsOffset.y };
   handle.setPointerCapture(event.pointerId);
-  const move = (next: globalThis.PointerEvent) => placeSettings(dialog, next.clientX - start.x, next.clientY - start.y);
+  const edge = edgeHaptic();
+  const move = (next: globalThis.PointerEvent) => edge(placeSettings(dialog, next.clientX - start.x, next.clientY - start.y));
   const end = () => { handle.removeEventListener('pointermove', move); handle.removeEventListener('lostpointercapture', end); };
   handle.addEventListener('pointermove', move);
   handle.addEventListener('lostpointercapture', end);
@@ -743,6 +746,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
             </Row>
             <Row title="비활성 pane 흐리게" hint="포커스가 없는 터미널, 채팅, 편집기를 흐리게 표시합니다." preview="dim">{toggle('dimInactivePanes')}</Row>
             {typeof desktop()?.setZoom === 'function' && <Row title="화면 배율" hint="앱 전체 크기를 바꿉니다. (80–150%) 터미널 글꼴 크기는 아래 터미널에서 정합니다." preview="zoom">{number('uiZoom', 80, 150, 5)}</Row>}
+            {hapticSupported() && <Row title="햅틱 피드백" hint="크기 조절이 한계에 닿을 때, 끌어서 옮긴 항목의 놓일 자리가 바뀌거나 놓일 때, 복사할 때 트랙패드가 가볍게 반응합니다. 손가락이 트랙패드에 닿아 있을 때만 느껴집니다."><input type="checkbox" role="switch" aria-label="햅틱 피드백" checked={settings.hapticFeedback} onChange={event => set('hapticFeedback', event.target.checked)} /></Row>}
             <Row title="사이드바 접기" hint="프로젝트 사이드바를 아이콘만 보이는 좁은 막대로 줄입니다. 단축키로도 바꿀 수 있습니다." preview="sidebar">{toggle('sidebarCompact')}</Row>
             <Row title="백그라운드에서도 애니메이션 유지" hint="끄면 창이 포커스를 잃었을 때 반복 애니메이션(로딩 표시 등)을 멈춰 CPU/GPU 사용을 줄입니다. 켜면 다른 앱을 보는 동안에도 계속 움직입니다.">{toggle('animateInBackground')}</Row>
             <Advanced>

@@ -14,7 +14,7 @@ export type RemoteHello = { scope: 'view' | 'control'; api: string[]; messages: 
 
 // The app injects `AdeRemoteNative` into this page only (an Android web message listener: the main frame of the app's own origin, so
 // a chat's sandboxed UI frame never gets it) and passes what the PC said in the URL: `#remote=<base64url JSON of the hello>`.
-// Page → app: {k:'call', id, action, input} · {k:'connect'} · {k:'send', message} · {k:'copy', text} · {k:'haptic'} · {k:'close'} · {k:'back', handled}
+// Page → app: {k:'call', id, action, input} · {k:'connect'} · {k:'send', message} · {k:'copy', text} · {k:'haptic', kind?} · {k:'vibrate', event} · {k:'close'} · {k:'back', handled}
 // App → page: {k:'result', id, ok, value | error} · {k:'message', text} · {k:'state', open} · {k:'back'}
 // `client` is set by a desktop window's preload (another PC's ADE shown in a window of this PC); the phone app does not set it.
 type Native = { client?: string; postMessage(text: string): void; addEventListener(type: 'message', listener: (event: { data: string }) => void): void };
@@ -175,5 +175,11 @@ export function reportClientError(body: string) {
 
 // Small things only the app around the page can do on a phone.
 export const remoteCopy = (text: string) => { if (!isRemote) return false; post({ k: 'copy', text }); return true; };
-export const remoteHaptic = () => { if (isRemote) post({ k: 'haptic' }); };
+// `kind` says which moment it is (haptic.ts); without one the app plays its plain key tap. An app or a desktop window that does not know a
+// field or a `k` ignores it, so none of this needs the PC's `features`. The app decides whether to play (its own settings), never this page.
+export type RemoteHapticKind = 'alignment' | 'levelChange' | 'generic';
+export const remoteHaptic = (kind?: RemoteHapticKind) => { if (isRemote) post(kind ? { k: 'haptic', kind } : { k: 'haptic' }); };
+// An agent finished (`done`) or needs an answer (`ask`) while this page is open: the app vibrates with the pattern the user chose for it.
+// Only the event is sent, never a name or a title.
+export const remoteVibrate = (event: 'done' | 'ask') => { if (isRemote) post({ k: 'vibrate', event }); };
 export const closeRemote = isRemote ? () => post({ k: 'close' }) : null;

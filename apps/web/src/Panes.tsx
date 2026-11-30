@@ -1,5 +1,6 @@
 import { TERMINAL_KEYS, useMobile, withCtrl } from './mobile';
 import { can, dataSaver, remoteHaptic } from './transport';
+import { edgeHaptic, haptic } from './haptic';
 import { filePaths, quoteShellPath } from './upload';
 import { showAppKey } from './shortcuts';
 import { terminalEditKey } from './terminal-keys';
@@ -781,7 +782,9 @@ export function Splitter({ direction, sizes, onSizes, children, keys, equalOnCli
   const host = useRef<HTMLDivElement>(null);
   function adjust(index: number, delta: number) {
     const sum = sizes[index] + sizes[index + 1], next = [...sizes];
-    next[index] = Math.max(sum * .1, Math.min(sum * .9, next[index] + delta)); next[index + 1] = sum - next[index]; onSizes(next);
+    const wanted = next[index] + delta;
+    next[index] = Math.max(sum * .1, Math.min(sum * .9, wanted)); next[index + 1] = sum - next[index]; onSizes(next);
+    return next[index] !== wanted; // pushed against the smallest or largest a panel may get
   }
   return <div className={`split ${direction}`} ref={host}>{children.map((child, index) => <div className="split-slot" key={keys?.[index] ?? index} data-fresh={fresh?.[index] ? direction : undefined} data-leaf={ids?.[index]} data-dir={direction} data-last={index === children.length - 1 || undefined} style={{ flex: sizes[index] || 1 }}>
     {child}{index < children.length - 1 && <div className="divider" role="separator" tabIndex={0} aria-label="패널 크기" aria-orientation={direction === 'row' ? 'vertical' : 'horizontal'} aria-valuenow={Math.round(sizes[index] * 100 / sizes.reduce((a, b) => a + b, 0))}
@@ -795,13 +798,14 @@ export function Splitter({ direction, sizes, onSizes, children, keys, equalOnCli
         const start = direction === 'row' ? event.clientX : event.clientY;
         const extent = direction === 'row' ? host.current!.clientWidth : host.current!.clientHeight;
         let moved = false;
+        const edge = edgeHaptic();
         const move = (e: PointerEvent) => {
           const offset = (direction === 'row' ? e.clientX : e.clientY) - start;
           if (!moved && Math.abs(offset) < 3) return;
-          moved = true; adjust(index, offset / extent * sizes.reduce((a, b) => a + b, 0));
+          moved = true; edge(adjust(index, offset / extent * sizes.reduce((a, b) => a + b, 0)));
         };
         // A click without dragging resets every panel of this split to the same size.
-        const up = (e: PointerEvent) => { divider.removeEventListener('pointermove', move); divider.removeEventListener('pointerup', up); divider.removeEventListener('pointercancel', up); if (equalOnClick && !moved && e.type === 'pointerup') onSizes(sizes.map(() => 1)); };
+        const up = (e: PointerEvent) => { divider.removeEventListener('pointermove', move); divider.removeEventListener('pointerup', up); divider.removeEventListener('pointercancel', up); if (equalOnClick && !moved && e.type === 'pointerup') { onSizes(sizes.map(() => 1)); haptic('alignment'); } };
         divider.addEventListener('pointermove', move); divider.addEventListener('pointerup', up); divider.addEventListener('pointercancel', up);
       }} />}
   </div>)}</div>;

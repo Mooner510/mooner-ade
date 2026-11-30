@@ -1,5 +1,5 @@
 // What the page of a remote window says to this app, and the answers (the `AdeRemoteNative` contract of apps/web/src/transport.ts):
-// page → app: {k:'call', id, action, input} · {k:'connect'} · {k:'send', message} · {k:'copy', text} · {k:'haptic'} · {k:'close'} · {k:'back', handled}
+// page → app: {k:'call', id, action, input} · {k:'connect'} · {k:'send', message} · {k:'copy', text} · {k:'haptic', kind?} · {k:'vibrate', event} · {k:'close'} · {k:'back', handled}
 // app → page: {k:'result', id, ok, value | error} · {k:'message', text} · {k:'state', open}
 // Free of Electron: `link` is remote-link.js's link, `post(value)` sends to the page, `copy(text)` and `close()` act on this PC.
 const MAX_CLIPBOARD = 8 * 1024 * 1024;
@@ -29,7 +29,7 @@ export function createBridge({ link, post, copy, close }) {
         case 'send': if (message.message && typeof message.message === 'object') link.send(message.message); return;
         case 'copy': if (typeof message.text === 'string' && message.text.length <= MAX_CLIPBOARD) copy(message.text); return;
         case 'close': close(); return;
-        default: /* haptic, back: nothing on a desktop */
+        default: /* haptic, vibrate, back: nothing on a desktop */
       }
     }
   };
