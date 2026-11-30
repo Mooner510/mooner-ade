@@ -42,7 +42,7 @@ test('the merge flow over the API: enter, work, commit inside the flow, fast-for
   assert.equal(info.inside, true); assert.equal(info.branch, 'ade/chat-wt-api-0');
   const opened = await call('chat/open', { id: 'wt-api-0001', agent: 'claude' });
   assert.equal(opened.state.cwd.toLowerCase(), info.cwd.toLowerCase(), 'the chat runs in its worktree');
-  assert.ok(opened.events.some(event => event.kind === 'worktree' && event.phase === 'enter'));
+  assert.ok(opened.events.some(event => event.kind === 'worktree' && event.phase === 'create' && event.entered === true), 'made and entered in one go: one "create" line that says so');
 
   await writeFile(join(info.path, 'b.txt'), 'b\n');
   const detail = await call('chat/worktree/status', { id: 'wt-api-0001', detail: true });
@@ -68,7 +68,7 @@ test('the merge flow over the API: enter, work, commit inside the flow, fast-for
   assert.equal(await exists(info.path), false);
   const after = await call('chat/open', { id: 'wt-api-0001', agent: 'claude' });
   assert.equal(after.state.cwd.toLowerCase(), repo.toLowerCase(), 'back in the origin');
-  assert.deepEqual(after.events.filter(event => event.kind === 'worktree').map(event => event.phase), ['create', 'enter', 'commit', 'merge', 'exit', 'remove']);
+  assert.deepEqual(after.events.filter(event => event.kind === 'worktree').map(event => event.phase), ['create', 'commit', 'merge', 'exit', 'remove']);
   assert.deepEqual((await call('chat/worktree/list')).items, []);
 });
 

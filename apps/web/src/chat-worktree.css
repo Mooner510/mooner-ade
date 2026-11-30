@@ -1,7 +1,9 @@
-/* A chat's git worktree (ChatWorktree.tsx): the branch badge, the start-screen choice, the worktree panel and merge flow, and the list of chat worktrees. */
+/* A chat's git worktree (ChatWorktree.tsx): the branch badge, the strip above the composer, the start-screen choice, the worktree panel and merge flow, and the list of chat worktrees. */
 .wt-badge { --wt: var(--worktree); display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 220px; padding: 1px 7px; border: 1px solid color-mix(in srgb, var(--wt) 45%, transparent); border-radius: 999px;
-  background: color-mix(in srgb, var(--wt) 12%, transparent); color: color-mix(in srgb, var(--wt) 80%, var(--fg)); font: 500 11px/1.5 var(--mono); white-space: nowrap; cursor: default; }
+  background: color-mix(in srgb, var(--wt) 12%, transparent); color: color-mix(in srgb, var(--wt) 80%, var(--fg)); font: 500 11px/1.5 var(--mono); white-space: nowrap; cursor: default;
+  transition: background .2s, border-color .3s, color .3s, transform .3s var(--spring, ease); }
 button.wt-badge { cursor: pointer; }
+button.wt-badge:active { transform: scale(.92); }
 button.wt-badge:hover { background: color-mix(in srgb, var(--wt) 22%, transparent); }
 .wt-badge > .icon { flex: none; }
 .wt-badge .wt-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -13,15 +15,32 @@ button.wt-badge:hover { background: color-mix(in srgb, var(--wt) 22%, transparen
 .wt-badge[data-compact] { max-width: 160px; padding: 0 6px; font-size: 10.5px; }
 .pane-title .wt-badge { flex: none; }
 .pane-tools .wt-badge[data-compact] { box-sizing: border-box; justify-content: center; width: 22px; height: 20px; padding: 0; border-radius: 6px; line-height: 1; }
-.wt-badge[data-icon] { box-sizing: border-box; justify-content: center; width: 28px; height: 28px; padding: 0; border-color: transparent; border-radius: 10px; background: color-mix(in srgb, var(--wt) 14%, transparent); }
-.wt-badge[data-icon] .icon { line-height: 1; }
-.wt-foot { display: inline-flex; align-items: center; min-width: 0; }
 /* A chat that works in its worktree: a coloured edge on the header. */
 :root { --worktree: #3ec9a7; }
 .chat-pane[data-wt] .pane-tools { box-shadow: inset 0 2px 0 var(--worktree); background: color-mix(in srgb, var(--worktree) 8%, var(--surface)); }
-.chat-foot:is([data-fit="3"], [data-fit="4"]) .wt-foot .wt-label, .chat-composer[data-compact] .wt-foot .wt-label { display: none; }
+.chat-foot:is([data-fit="3"], [data-fit="4"]) 
+/* The strip above the composer. The slot is always mounted: shut it is display:none (no gap left in the dock), open it grows in from 0fr and folds back out
+   (display switches only after the fold, `allow-discrete`; the entrance starts from @starting-style). */
+.wt-band-slot { display: none; grid-template-rows: 0fr; opacity: 0; transform: translateY(4px);
+  transition: grid-template-rows var(--chat-move), opacity 220ms ease, transform var(--chat-move), display 480ms allow-discrete; }
+.wt-band-slot[data-open] { display: grid; grid-template-rows: 1fr; opacity: 1; transform: none; transition: grid-template-rows var(--chat-move), opacity 380ms ease 80ms, transform var(--chat-move), display 0s allow-discrete; }
+@starting-style { .wt-band-slot[data-open] { grid-template-rows: 0fr; opacity: 0; transform: translateY(4px); } }
+.wt-band-slot > div { min-height: 0; overflow: hidden; }
+.wt-band { --wt: var(--worktree); box-sizing: border-box; min-height: 35px; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 6px 5px 12px; border: 1px solid color-mix(in srgb, var(--wt) 40%, transparent); border-radius: 9px;
+  background: color-mix(in srgb, var(--wt) 10%, transparent); color: color-mix(in srgb, var(--wt) 75%, var(--fg)); font-size: 12px; transition: background .3s, border-color .3s, color .3s; }
+.wt-band[data-tone="dirty"] { --wt: var(--warn); }
+.wt-band[data-tone="merged"] { --wt: var(--done); }
+.wt-band[data-tone="conflict"], .wt-band[data-tone="missing"] { --wt: var(--error); }
+.wt-band .drag-space { flex: 1; }
+.wt-band-in { display: inline-flex; align-items: center; gap: 6px; min-width: 0; animation: wt-band-in .28s var(--ease, ease) both; }
+.wt-band-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 11.5px var(--mono); color: var(--fg); }
+.wt-band-open { flex: none; padding: 2px 10px; border: 1px solid color-mix(in srgb, var(--wt) 40%, transparent); border-radius: 6px; background: transparent; color: inherit; font-size: 11.5px; transition: transform .3s var(--spring, ease), background .15s; }
+.wt-band-open:hover { background: color-mix(in srgb, var(--wt) 18%, transparent); }
+.wt-band-open:active { transform: scale(.88); }
+@keyframes wt-band-in { from { opacity: 0; transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) { .wt-band-slot, .wt-band-slot[data-open], .wt-band, .wt-badge, .wt-band-open { transition: none; } .wt-band-in { animation: none; } }
 
-.wt-start { display: inline-flex; align-items: center; align-self: center; gap: 7px; margin: 0 0 0 6px; padding: 6px 12px; border: 1px dashed var(--border-strong); border-radius: 7px; background: transparent; color: var(--muted); font-size: 12px; }
+.wt-start { transition: color .2s, border-color .2s, background .2s; display: inline-flex; align-items: center; align-self: center; gap: 7px; margin: 0 0 0 6px; padding: 6px 12px; border: 1px dashed var(--border-strong); border-radius: 7px; background: transparent; color: var(--muted); font-size: 12px; }
 .wt-start:hover:not(:disabled) { color: var(--fg); border-color: var(--accent); background: var(--accent-soft); }
 .wt-start[aria-pressed="true"] { color: var(--accent); border-style: solid; border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
 .wt-start b { font-family: var(--mono); font-weight: 500; }

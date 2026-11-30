@@ -20,6 +20,7 @@ test('thread lines: the user\'s moves, commits, merges, integration and release;
   assert.equal(worktreeLine({ phase: 'enter', path: '/w/chat-ab12', branch: 'ade/chat-ab12', by: 'user' }).text, 'worktree 진입 · ade/chat-ab12');
   assert.equal(worktreeLine({ phase: 'exit', path: '/repo', from: '/w/chat-ab12', by: 'user' }).text, 'worktree에서 나옴 · 원본 repo');
   assert.equal(worktreeLine({ phase: 'create', branch: 'ade/chat-ab12', by: 'user' }).text, '새 worktree를 만들었습니다 · ade/chat-ab12');
+  assert.equal(worktreeLine({ phase: 'create', branch: 'ade/chat-ab12', by: 'user', entered: true }).text, 'worktree에서 시작 (ade/chat-ab12)');
   assert.equal(worktreeLine({ phase: 'commit', subject: '작업\n본문', by: 'user' }).text, 'worktree에 커밋했습니다 · 작업');
   assert.equal(worktreeLine({ phase: 'merge', branch: 'ade/chat-ab12', into: 'main', fastForward: true, commits: 2, by: 'user' }).text, 'ade/chat-ab12을(를) 원본 main에 합쳤습니다 (fast-forward, 커밋 2개)');
   assert.equal(worktreeLine({ phase: 'merge', branch: 'b', into: 'main', fastForward: false, by: 'agent' }).text, 'AI가 b을(를) 원본 main에 합쳤습니다 (merge 커밋)');

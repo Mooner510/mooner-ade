@@ -52,7 +52,7 @@ export function worktreeLine(event: Record<string, unknown>): { text: string; to
   }
   if (phase === 'enter') return { text: `worktree 진입 · ${branch || folder(event.path)}`, tones: [BRANCH(branch || folder(event.path))] };
   if (phase === 'exit') { const name = folder(event.path); return { text: `worktree에서 나옴 · 원본 ${name}`, tones: [{ value: name, color: 'var(--fg)', icon: 'folder' }] }; }
-  if (phase === 'create') return { text: `새 worktree를 만들었습니다 · ${branch}`, tones: [BRANCH(branch)] };
+  if (phase === 'create') return { text: event.entered === true ? `worktree에서 시작 (${branch})` : `새 worktree를 만들었습니다 · ${branch}`, tones: [BRANCH(branch)] };
   if (phase === 'commit') { const subject = typeof event.subject === 'string' ? event.subject.split('\n')[0].slice(0, 80) : ''; return { text: `${ai}worktree에 커밋했습니다${subject ? ` · ${subject}` : ''}`, tones: subject ? [{ value: subject, color: 'var(--fg)', icon: 'commit' }] : [] }; }
   if (phase === 'merge') {
     const into = typeof event.into === 'string' ? event.into : '원본', how = event.fastForward ? 'fast-forward' : 'merge 커밋', count = Number(event.commits) || 0;
