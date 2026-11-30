@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { briefClip, briefFiles, readSystemClipboard } from './clipboard-share.js';
 
 const sha = value => crypto.createHash('sha1').update(value).digest('hex');
+// A Windows path (copied on this PC or read from a test) is named with the Windows rules whatever OS runs this code.
+const nameOf = file => (/^([A-Za-z]:|\\)/.test(file) ? path.win32 : path).basename(file);
 const safe = (read, fallback) => { try { return read() ?? fallback; } catch { return fallback; } };
 
 // Absolute paths of copied files, or []. Windows exposes the first file as `FileNameW`; macOS a file URL; Linux a URI list.
@@ -18,7 +20,7 @@ export function readFilePaths(clipboard, platform = process.platform) {
     const buffer = safe(() => clipboard.readBuffer('FileNameW'), null);
     if (!buffer?.length) return [];
     const file = buffer.toString('utf16le').split('\0')[0];
-    return path.isAbsolute(file) ? [file] : [];
+    return path.win32.isAbsolute(file) ? [file] : [];
   }
   const raw = platform === 'darwin' ? safe(() => clipboard.read('public.file-url'), '') : safe(() => clipboard.read('text/uri-list'), '');
   const files = [];
@@ -64,8 +66,8 @@ export function createClipboardSync({ clipboard, platform = process.platform, fs
   function build(files) {
     if (files.length) {
       const list = files.map(item => {
-        try { const stat = fsApi.statSync(item); return { name: path.basename(item), size: stat.isDirectory() ? null : stat.size }; }
-        catch { return { name: path.basename(item), size: null }; }
+        try { const stat = fsApi.statSync(item); return { name: nameOf(item), size: stat.isDirectory() ? null : stat.size }; }
+        catch { return { name: nameOf(item), size: null }; }
       });
       return { summary: briefFiles(list), clip: null };
     }
