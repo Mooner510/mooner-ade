@@ -214,6 +214,17 @@ function moveFolder(from, to) {
   fs.rmSync(from, { recursive: true, force: true });
 }
 
+// A just-stopped process, a virus scanner or the file indexer can still hold a folder for a moment on Windows.
+function renameRetry(from, to, tries = 10) {
+  for (let attempt = 1; ; attempt++) {
+    try { fs.renameSync(from, to); return; }
+    catch (error) {
+      if (!['EBUSY', 'EPERM', 'EACCES'].includes(error.code) || attempt >= tries) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+    }
+  }
+}
+
 // ---- what a plugin is allowed, as the approval and install dialogs list it ------------------------------------------
 // Keep old files on the same volume until the new contents and approval are committed.
 function replaceInstalledFolders(dir, root, id, folders, commit, log) {
@@ -223,7 +234,7 @@ function replaceInstalledFolders(dir, root, id, folders, commit, log) {
   try {
     for (const folder of folders) {
       const location = path.join(backup, String(saved.length));
-      fs.renameSync(folder, location);
+      renameRetry(folder, location);
       saved.push({ folder, location });
     }
     moveFolder(root, target);
@@ -1034,14 +1045,15 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       if (update?.auto && !update.remote && store.state.updateMode !== 'auto') throw fail('플러그인 업데이트 방식이 바뀌었습니다.', 'UPDATE_MODE_CHANGED');
       const silent = update?.auto === true && installed && eligible(installed) && review.length === 0;
       if (update?.auto && !silent) throw Object.assign(fail(review.length ? '새 권한을 요청하는 업데이트라 자동으로 설치하지 않았습니다.' : '승인된 플러그인만 자동으로 업데이트합니다.', 'NEEDS_REVIEW'), { review });
+      const running = Boolean(hosts.get(manifest.id)?.child && hosts.get(manifest.id).child.exitCode === null);
       if (!silent) {
         const source = installedIdentity?.source ?? manifest.source;
         const from = origin === 'hub' ? '받은 곳: MoonerADE Hub' : update ? `${source?.github ? `github.com/${source.github}` : ''} 릴리스` : `파일: ${shortPath(zip)}`;
         const answer = await ask({
           type: 'warning', title: current ? '플러그인 업데이트' : '플러그인 설치',
-          message: current ? `“${manifest.name}” 플러그인을 업데이트하고 실행할까요?` : `“${manifest.name}” ${manifest.version} 플러그인을 설치하고 실행할까요?`,
-          detail: `${current ? `업데이트 (${current} → ${manifest.version})\n\n` : ''}${review.length ? `이 업데이트는 전에 없던 것을 요청합니다:\n${review.map(line => `• ${line}`).join('\n')}\n\n` : ''}${pluginDetail(manifest, hash, from)}${wasOn ? '' : '\n\n플러그인 기능도 켭니다. 믿을 수 있는 곳(MoonerADE 릴리스)에서 받은 플러그인만 설치하세요.'}\n\n설치한 뒤 파일이 바뀌면 다시 승인할 때까지 실행되지 않습니다.`,
-          buttons: ['설치', '취소'], defaultId: 1, cancelId: 1
+          message: running ? `“${manifest.name}” 플러그인이 실행 중입니다. 중단하고 ${current ? '업데이트' : '설치'}하시겠습니까?` : current ? `“${manifest.name}” 플러그인을 업데이트하고 실행할까요?` : `“${manifest.name}” ${manifest.version} 플러그인을 설치하고 실행할까요?`,
+          detail: `${running ? '플러그인을 안전하게 종료한 뒤 새 버전으로 바꾸고 다시 실행합니다. 작업 중인 내용이 있으면 먼저 마무리하세요.\n\n' : ''}${current ? `업데이트 (${current} → ${manifest.version})\n\n` : ''}${review.length ? `이 업데이트는 전에 없던 것을 요청합니다:\n${review.map(line => `• ${line}`).join('\n')}\n\n` : ''}${pluginDetail(manifest, hash, from)}${wasOn ? '' : '\n\n플러그인 기능도 켭니다. 믿을 수 있는 곳(MoonerADE 릴리스)에서 받은 플러그인만 설치하세요.'}\n\n설치한 뒤 파일이 바뀌면 다시 승인할 때까지 실행되지 않습니다.`,
+          buttons: [running ? '중단하고 설치' : '설치', '취소'], defaultId: 1, cancelId: 1
         });
         if (answer !== 0) { handled.add(key); return snapshot(); }
       }
@@ -1051,7 +1063,15 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       rescan();
       if (installKey() !== beforeInstall) throw fail('확인하는 동안 설치된 플러그인이 바뀌었습니다. 다시 시도하세요.', 'CHANGED');
       const host = hosts.get(manifest.id);
+      const child = host?.child;
       if (host) stop(host);
+      // stop() only asks the process to quit. Windows will not rename a folder a live process still holds (EBUSY), so wait for it to exit.
+      if (child && child.exitCode === null) {
+        await new Promise(resolve => {
+          const timer = setTimeout(() => { try { child.kill(); } catch { /* already gone */ } setTimeout(resolve, 1000).unref?.(); }, 3000);
+          child.once('exit', () => { clearTimeout(timer); resolve(); });
+        });
+      }
       crashes.delete(manifest.id);
       try {
         replaceInstalledFolders(dir, root, manifest.id, beforeFolders, () => {
