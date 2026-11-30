@@ -296,8 +296,10 @@ function TabMenu({ target, tabs, handle, onClose }: { target: TabMenuTarget; tab
       {pane && <>
         {item('externalLink', '새 탭으로 분리', () => handle.movePane(tab.id, pane.id, undefined, 'after'))}
         {item('x', pane.kind === 'chat' ? '이 채팅 닫기' : pane.kind === 'editor' ? '이 편집기 닫기' : '이 터미널 닫기', () => handle.closePane(pane.id), 'Del')}
+        {item('copy', pane.kind === 'chat' ? '채팅 ID 복사' : '분할 ID 복사', () => copyText(pane.id))}
         <hr />
       </>}
+      {item('copy', '탭 ID 복사', () => copyText(tab.id))}
       {item('edit', '이름 바꾸기', () => handle.renameTab(tab.id), 'F2')}
       {item('x', '탭 닫기', () => handle.closeTab(tab.id), pane ? undefined : 'Del')}
     </div></>;
@@ -312,10 +314,8 @@ function WelcomeFeedback({ settings, setSettings, open, setOpen }: { settings: S
   return <>
     <button type="button" className="bar-button welcome-feedback-button" title="피드백 요청" aria-label="피드백 요청" aria-pressed={open} onClick={() => setOpen(value => !value)}><Icon name="feedback" /></button>
     {open && <aside className={`right-panel welcome-feedback feedback-side ${wide ? 'wide' : ''}`} aria-label="피드백 요청">
-        {item('copy', pane.kind === 'chat' ? '채팅 ID 복사' : '분할 ID 복사', () => copyText(pane.id))}
       <FeedbackPanel ask={plainAsk} fail={fail} wide={wide} toggleWide={() => setWide(value => !value)} onClose={() => setOpen(false)} aiContext={async () => undefined} aiModel={settings.feedbackAiModel} aiEffort={settings.feedbackAiEffort} onAiChange={patch => setSettings(previous => ({ ...previous, ...patch }))} />
     </aside>}
-      {item('copy', '탭 ID 복사', () => copyText(tab.id))}
     {capture && <FeedbackCapture mode={capture} fallbackZoom={settings.uiZoom / 100} onCancel={endCapture} onError={cause => { endCapture(); fail(cause); }}
       onCaptured={async bytes => { endCapture(); const item = await ensureDraft(); await feedbackCall('feedback/image/add', { id: item.id, data: bytesToBase64(bytes), mime: 'image/png' }); openFeedback(item.id); setOpen(true); }} />}
   </>;
