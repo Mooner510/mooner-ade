@@ -33,7 +33,7 @@ const catchall = (f: Field) => f.k === EXTRA.k || /추가\s*지시/.test(f.label
 
 function field(raw: unknown): Field {
   const [kind, key, name, ...rest] = list(raw, 30), type = pick(kind, FIELDS, 'text'), label = str(name, 200) || str(key, 40), min = num(rest[0], 0);
-  const options = type === 'select' || type === 'radio' ? rest.slice(0, 20).map(opt => str(opt, 200)) : [];
+  const options = type === 'select' || type === 'radio' ? rest.flat().slice(0, 20).map(opt => str(opt, 200)).filter(Boolean) : []; // options may come wrapped in one array: ["radio",k,label,[a,b]]
   const value = type === 'slider' ? str(rest[2]) || String(min) : type === 'check' ? String(rest[0] === true || rest[0] === 'true') : options[0] ?? str(rest[0], 500);
   return { k: str(key, 40) || label, label, type, options, value, min, max: Math.max(min, num(rest[1], 100)), step: 1 };
 }
@@ -67,7 +67,7 @@ function one(raw: unknown): Spec | null {
     case 'stats': return { t, items: r.slice(0, 12).map(i => { const [label, value, a, b] = list(i, 4), tone = pick(a, ['ok', 'warn', 'err', 'info', ''], ''); return { label: str(label), value: str(value), tone, sub: str(tone ? b : a) }; }) };
     case 'chart': { const [kind, title, x, ...series] = r; return { t, kind: pick(kind, ['line', 'bar', 'pie'], 'bar'), title: str(title), x: list(x, 100).map(label => str(label, 40)), y: series.slice(0, 6).map(s => { const [name, ...values] = list(s, 101); return [str(name, 60), values.map(n => num(n))]; }) }; }
     case 'steps': return { t, items: r.slice(0, 30).map(i => { const [name, state, detail] = Array.isArray(i) ? i : [i]; return [str(name), pick(state, ['done', 'active', 'todo'], 'todo'), str(detail)]; }) };
-    case 'form': case 'draft': { const [title, submit, ...fields] = r; const all = flatten(fields.slice(0, 12)).slice(0, 24).filter(f => f.label && !catchall(f)), keys = new Set(all.map(f => f.k)); return { t: 'form', title: str(title), submit: str(submit, 40) || FORM_BUTTON, fill: true, fields: [...all.map(f => f.when ? { ...f, when: f.when.filter(c => keys.has(c.k)) } : f), EXTRA] }; }
+    case 'form': case 'draft': { const [title, submit, ...fields] = r; const all = flatten(fields.slice(0, 12)).slice(0, 24).filter(f => f.label && !catchall(f) && !(f.options.length < 2 && (f.type === 'radio' || f.type === 'select'))), keys = new Set(all.map(f => f.k)); return { t: 'form', title: str(title), submit: str(submit, 40) || FORM_BUTTON, fill: true, fields: [...all.map(f => f.when ? { ...f, when: f.when.filter(c => keys.has(c.k)) } : f), EXTRA] }; }
     default: return null;
   }
 }
@@ -77,7 +77,8 @@ export function parseUi(code: string): Spec[] | null {
   let json: unknown;
   try { json = JSON.parse(code); } catch { return null; }
   const specs = (Array.isArray(json) && typeof json[0] === 'string' ? [json] : list(json, 8)).map(one).filter((spec): spec is Spec => spec !== null);
-  return specs.length ? specs : null;
+  // A form left with nothing to ask (only the app's own box) is not drawn: [] means valid but empty, so the caller shows nothing instead of the raw JSON.
+  return specs.length ? specs.filter(spec => spec.t !== 'form' || spec.fields.some(f => f.k !== EXTRA.k)) : null;
 }
 
 // What a submitted form says to the agent: a normal user message.

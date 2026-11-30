@@ -20,6 +20,8 @@ import { DiffView, FileEditor, terminalFontStack, type DiffLayoutChoice, type Se
 import { useTerminalSend } from './send-to-chat-terminal';
 import { FileIcon } from './FileIcon';
 import type { FileBuffer } from './file-buffer';
+import { MediaViewer } from './MediaViewer';
+import { mediaKind } from './media-file';
 import { Icon, IconButton, SplitButton, type IconName } from './Icon';
 import { CacheTimer, type ClaudeCache } from './CacheTimer';
 import { ChatPane, type ChatCtx } from './ChatPane';
@@ -96,7 +98,7 @@ const fromProgramStatus = (status: TerminalFeed['status']) => Boolean(status) &&
 export type TerminalSize = { cols: number; rows: number };
 export type TerminalBus = { buffers: Map<string, TerminalFeed>; listeners: Map<string, (feed: TerminalFeed) => void>; sizes: Map<string, TerminalSize>; sizeListeners: Map<string, (size: TerminalSize) => void> };
 export type EditorCtx = {
-  settings: Settings; gitVersion: number;
+  settings: Settings; gitVersion: number; projectId?: string;
   fileBuffer(path: string): FileBuffer;
   watchFiles(listener: (paths: string[]) => void): () => void;
   onDiffLayoutChange(layout: DiffLayoutChoice): void;
@@ -768,7 +770,8 @@ function EditorGroup({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom }: {
         onSelect={() => ctx.onSelectTab(leaf.id, spec)} onClose={() => ctx.onCloseTab(leaf.id, spec)} />;
     })}</div>
       <div className="group-actions"><IconButton icon={zoomed ? 'minimize' : 'maximize'} tip="header" label={zoomed ? '원래 크기로' : '최대화'} action="zoom" onClick={() => onZoom(leaf.id)} /><IconButton icon="x" label="편집기 패널 닫기" onClick={() => ctx.onCloseGroup(leaf.id)} /></div></header>
-    {path ? <FileEditor key={path} buffer={ctx.fileBuffer(path)} settings={ctx.settings} visible={visible} focused={focused} watch={ctx.watchFiles} />
+    {path ? mediaKind(path) ? <MediaViewer key={path} path={path} projectId={ctx.projectId} visible={visible} watch={ctx.watchFiles} />
+      : <FileEditor key={path} buffer={ctx.fileBuffer(path)} settings={ctx.settings} visible={visible} focused={focused} watch={ctx.watchFiles} />
       : active ? <DiffTab key={active} spec={active} ctx={ctx} />
         : <div className="empty"><h2>열린 파일이 없습니다</h2></div>}
   </section>;

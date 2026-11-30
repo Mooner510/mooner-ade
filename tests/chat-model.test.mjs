@@ -561,6 +561,11 @@ test('a model, Effort or mode switched before the first message leaves no line',
   assert.equal(withSettingChange(said, model, 'd').length, 2, 'after a message the line comes back');
   assert.equal(withSettingChange(said, mode, 'f').length, 2, 'for a mode too');
   assert.ok(!hasStarted(items) && hasStarted(said), 'the shortcut tip after a pick follows the same rule');
+  const cleared = [...said, { kind: 'divider', key: 'd0', fresh: false }];
+  assert.equal(withSettingChange(cleared, model, 'g').length, 2, 'after /clear the old thread above the divider does not count: no line');
+  assert.equal(withSettingChange(cleared, mode, 'h').length, 2, 'a mode too');
+  assert.ok(!hasStarted(cleared), 'and no shortcut tip');
+  assert.ok(hasStarted([...cleared, ...said]), 'a message after the divider starts it again');
 });
 
 test('tool runs: 3+ consecutive tools bundle, thoughts between tools stay inside, any text ends the run', () => {

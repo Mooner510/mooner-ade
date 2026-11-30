@@ -16,13 +16,13 @@ type MergeResult = { merged: boolean; reason?: string; fastForward?: boolean; in
 export const OPEN_WORKTREE_EVENT = 'ade:chat-worktree-open';
 export const openChatWorktree = (id: string, view: 'panel' | 'merge' = 'merge') => window.dispatchEvent(new CustomEvent(OPEN_WORKTREE_EVENT, { detail: { id, view } }));
 
-// The little branch mark: branch, ↑ commits ahead, ● uncommitted files. Its colour says the state; the tooltip has the path and origin.
-// `iconOnly` (under the composer): just the glyph, centred like the other controls there; the counts are in the tooltip.
+// The little branch mark (only while the chat works in its worktree): the branch, no counts. Its colour says the state, the tooltip says it in words.
+// `iconOnly` (under the composer) and `compact` (pane header, a 22x20 button like its neighbours): just the glyph; the branch is in the tooltip.
 export function WorktreeBadge({ info, compact = false, iconOnly = false, onClick }: { info: WorktreeInfo; compact?: boolean; iconOnly?: boolean; onClick?(): void }) {
   const badge = worktreeBadge(info);
-  const body = iconOnly ? <SettingGlyph icon="account_tree" size={16} /> : <><SettingGlyph icon="account_tree" size={compact ? 12 : 13} /><span className="wt-label">{badge.label}</span>{badge.ahead > 0 && <span className="wt-ahead">↑{badge.ahead}</span>}{badge.dirty > 0 && <span className="wt-dirty">●{badge.dirty}</span>}</>;
+  const body = iconOnly ? <SettingGlyph icon="account_tree" size={16} /> : compact ? <SettingGlyph icon="account_tree" size={13} /> : <><SettingGlyph icon="account_tree" size={13} /><span className="wt-label">{badge.label}</span></>;
   return onClick
-    ? <button type="button" className="wt-badge" data-tone={badge.tone} data-out={info.inside ? undefined : ''} data-compact={compact || undefined} data-icon={iconOnly || undefined} title={`${badge.title}\n\n눌러서 worktree 열기`} aria-label={`worktree ${badge.label}`} onClick={event => { event.stopPropagation(); onClick(); }}>{body}</button>
+    ? <button type="button" className="wt-badge" data-tone={badge.tone} data-out={info.inside ? undefined : ''} data-compact={compact || undefined} data-icon={iconOnly || undefined} title={badge.title} aria-label={`worktree ${badge.label}`} onClick={event => { event.stopPropagation(); onClick(); }}>{body}</button>
     : <span className="wt-badge" data-tone={badge.tone} data-out={info.inside ? undefined : ''} data-compact={compact || undefined} data-icon={iconOnly || undefined} title={badge.title}>{body}</span>;
 }
 
@@ -53,8 +53,8 @@ export function useChatWorktree({ id, state, call, busy, fresh, title, fail, pre
   const view = open && info ? <WorktreePanel info={info} view={open} title={title} busy={busy || working} call={call} id={id} act={act} onView={setOpen} onClose={() => setOpen(null)} onPrefill={text => { prefill(text); setOpen(null); }} onEnter={enter} /> : null;
   return {
     info,
-    head: info ? <WorktreeBadge info={info} compact onClick={() => setOpen('panel')} /> : null,
-    foot: info ? <span className="wt-foot"><WorktreeBadge info={info} iconOnly onClick={() => setOpen('panel')} /></span> : null,
+    head: info?.inside ? <WorktreeBadge info={info} compact onClick={() => setOpen('panel')} /> : null,
+    foot: info?.inside ? <span className="wt-foot"><WorktreeBadge info={info} iconOnly onClick={() => setOpen('panel')} /></span> : null,
     start: startChoice,
     dialogs: view
   };

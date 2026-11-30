@@ -430,6 +430,12 @@ body.resizing .right-panel { transition: none; }
 .group-actions { display: flex; padding: 0 4px; flex-shrink: 0; }
 .group-actions button { color: var(--muted); padding: 2px 6px; }
 .editor { flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
+.media-viewer { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.media-stage { flex: 1; min-height: 0; display: flex; overflow: auto; padding: 16px; background: repeating-conic-gradient(color-mix(in srgb, var(--fg) 6%, transparent) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
+.media-stage > img, .media-stage > video { margin: auto; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 3px; cursor: zoom-in; }
+.media-stage > video { cursor: auto; }
+.media-stage[data-actual] > img { max-width: none; max-height: none; cursor: zoom-out; }
+.media-info { padding: 4px 10px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .diff-view { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .diff-view > .diff-view-bar { padding: 4px 8px; border-bottom: 1px solid var(--border); }
 

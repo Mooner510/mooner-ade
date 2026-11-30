@@ -135,6 +135,31 @@ test('chat media serves files from the chat workspace with authentication and by
   }
 });
 
+test('project media serves picture files of the project to the editor viewer, and only those', async t => {
+  const { cookie, origin, projectId, repo, data } = await boot(t);
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>');
+  await writeFile(join(repo, 'src', 'logo.SVG'), svg);
+  await writeFile(join(repo, 'photo.jpeg'), Buffer.from([255, 216, 255]));
+  const get = (path, id = projectId, headers = { Cookie: cookie }) => fetch(`${origin}/project-media?${new URLSearchParams({ projectId: id, path })}`, { headers });
+  assert.equal((await get('photo.jpeg', projectId, {})).status, 401);
+  assert.equal((await get('photo.jpeg', 'unknown')).status, 404);
+  const photo = await get('photo.jpeg');
+  assert.equal(photo.status, 200);
+  assert.equal(photo.headers.get('content-type'), 'image/jpeg');
+  const logo = await get('src/logo.SVG');
+  assert.equal(logo.headers.get('content-type'), 'image/svg+xml');
+  assert.match(logo.headers.get('content-security-policy'), /sandbox/);
+  assert.deepEqual(Buffer.from(await logo.arrayBuffer()), svg);
+  assert.equal((await get('src/b.ts')).status, 415);
+  assert.equal((await get('missing.png')).status, 404);
+  assert.equal((await get('../outside.png')).status, 400);
+  if (process.platform !== 'win32') {
+    await writeFile(join(data, 'outside.png'), svg);
+    await symlink(join(data, 'outside.png'), join(repo, 'link.png'));
+    assert.equal((await get('link.png')).status, 400);
+  }
+});
+
 test('a new chat starts with the mode, model and effort last picked in the project, over Settings default', async t => {
   const { call } = await boot(t);
   const defaults = { permissionMode: 'plan', effort: 'high' };
