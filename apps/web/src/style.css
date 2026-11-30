@@ -2215,6 +2215,8 @@ dialog.mermaid-modal[open] { display: flex; flex-direction: column; }
 .ui-form { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 .ui-form-actions { align-self: flex-end; display: flex; gap: 8px; } /* the form's buttons sit at the right, the main one last, like the chat's other decisions */
 .ui-form-actions button { flex: none; width: auto; font-weight: 500; white-space: nowrap; } /* each button is its label plus the usual padding, not stretched to match the other */
+.ui-form-actions button.secondary { background: transparent; border-color: transparent; color: var(--muted); } /* 입력창에 채우기는 보조 동작이라 테두리·배경 없는 clear 버튼, 바로 보내기만 강조 */
+.ui-form-actions button.secondary:hover { background: transparent; color: var(--fg); }
 .ui-field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); width: 100%; }
 /* Checkboxes and radios: the app's own marks (same shapes as the question card), the native input hidden but still focusable. Several checkboxes in a row read as one list. */
 .ui-native { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
@@ -2822,7 +2824,12 @@ dialog.plan-modal footer { border-top: 1px solid var(--border); } .plan-actions 
 @media (prefers-reduced-motion: reduce) { .chat-agents li[data-fading], .chat-agents[data-fading] { animation: none; opacity: 0; } }
 .chat-agents li small { color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* ■ beside a running job's spinner: a thin red ring with a small rounded square inside (the spinner's own shape), shown only while its row is hovered or focused. */
-.chat-agent-state:has(> .stop-task), .chat-tool-state:has(> .stop-task) { align-items: center; gap: 7px; }
+/* The ■ sits on top of the spinner (absolute, no layout space of its own) and swaps with it on hover, so nothing is reserved or shifts. */
+.chat-agent-state:has(> .stop-task), .chat-tool-state:has(> .stop-task) { position: relative; align-items: center; }
+.chat-agent-state > .stop-task ~ .chat-spin, .chat-tool-state > .stop-task ~ .chat-spin { transition: opacity .12s; }
+:is(.chat-agent-card, .chat-agents li button, .chat-tool-head):is(:hover, :focus-visible) .stop-task ~ .chat-spin, .stop-task:focus-visible ~ .chat-spin { opacity: 0; }
+.chat-agent-state > .stop-task, .chat-tool-state > .stop-task { position: absolute; top: 50%; left: 50%; translate: -50% -50%; pointer-events: none; }
+:is(.chat-agent-card, .chat-agents li button, .chat-tool-head):is(:hover, :focus-visible) .stop-task { pointer-events: auto; }
 .stop-task { display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; width: 18px; height: 18px; border-radius: 50%; cursor: pointer; color: color-mix(in srgb, var(--error) 85%, var(--fg)); border: 1.5px solid color-mix(in srgb, var(--error) 55%, transparent); opacity: 0; transition: opacity .12s, color .12s, border-color .12s, background-color .12s; }
 .stop-task::before { content: ''; width: 6px; height: 6px; border-radius: 1.5px; background: currentColor; }
 :is(.chat-agent-card, .chat-agents li button, .chat-tool-head):is(:hover, :focus-visible) .stop-task, .stop-task:hover, .stop-task:focus-visible { opacity: 1; }
