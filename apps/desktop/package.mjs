@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { flipFuses, FuseV1Options, FuseVersion } from '@electron/fuses';
 import { brandBundle, brandExe, signBundle } from './brand.mjs';
+import { buildHaptic } from './haptic-build.mjs';
 import { stagePluginApi } from './plugin-api-package.mjs';
 
 const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
@@ -121,6 +122,8 @@ try {
   mkdirSync(runtime, { recursive: true });
   cpSync(process.execPath, path.join(runtime, process.platform === 'win32' ? 'node.exe' : 'node'));
   writeFileSync(path.join(runtime, 'runtime.json'), JSON.stringify({ shell: shellKey() }));
+  // Trackpad haptics are macOS only: the Windows bundle carries no helper. A Mac release without it would silently lose the feature, so a failed build stops here.
+  if (process.platform === 'darwin') buildHaptic(path.join(runtime, 'haptic'));
   if (process.platform === 'darwin') signBundle(path.join(dist, `${productName}.app`));
   assert.ok(existsSync(path.join(resources, 'app/apps/local-server/src/index.js')));
   assert.ok(existsSync(path.join(runtime, process.platform === 'win32' ? 'node.exe' : 'node')));

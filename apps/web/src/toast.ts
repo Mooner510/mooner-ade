@@ -1,3 +1,4 @@
+import { haptic } from './haptic';
 import { remoteCopy } from './transport';
 // Icon-only toast that rises a short way from the pointer (after a mouse action) or the focused terminal's cursor (after a key press) and fades.
 type Point = { x: number; y: number; selected?: boolean } | undefined;
@@ -19,7 +20,7 @@ document.addEventListener('pointerup', event => {
 
 // One element per call, so quick repeats overlap; each leans in its own random direction.
 export function toast(icon: string, text: string, count?: number) {
-  if (Date.now() - last < 300) return; last = Date.now(); // copy-on-select fires on every drag step
+  if (Date.now() - last < 300) return false; last = Date.now(); // copy-on-select fires on every drag step
   const el = document.body.appendChild(document.createElement('div')), rand = (min: number, max: number) => min + Math.random() * (max - min);
   el.className = 'toast'; el.setAttribute('role', 'status'); el.setAttribute('aria-label', text);
   const glyph = el.appendChild(document.createElement('span')); glyph.className = 'material-symbols-outlined'; glyph.textContent = icon;
@@ -28,8 +29,10 @@ export function toast(icon: string, text: string, count?: number) {
   el.style.left = `${Math.max(4, Math.min(at.x - 12, innerWidth - 28))}px`; el.style.top = `${Math.max(4, Math.min(at.y - 12, innerHeight - 28))}px`;
   el.style.setProperty('--dx', `${rand(-22, 22)}px`); el.style.setProperty('--dy', `${-rand(28, 44)}px`);
   setTimeout(() => el.remove(), 1300); // matches the 1.2s animation
+  return true; // shown (not swallowed by the 300ms limit above)
 }
-export const toastCopied = (text = '') => toast('content_copy', '복사되었습니다', text.length);
+// The tap follows the toast, so copy-on-select (a toast attempt on every drag step) taps at most as often as the toast shows.
+export const toastCopied = (text = '') => { if (toast('content_copy', '복사되었습니다', text.length)) haptic('generic'); };
 export const toastPasted = (text = '') => toast('content_paste_go', '붙여넣었습니다', text.length);
 export const toastFailed = () => toast('error', '복사하지 못했습니다');
 export const toastAttached = (files: number) => toast('attach_file', `파일 ${files}개를 붙여넣었습니다`, files);

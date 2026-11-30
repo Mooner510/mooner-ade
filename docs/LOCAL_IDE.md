@@ -94,6 +94,7 @@ macOS 첫 실행은 `apps/desktop/dist/electron-<version>/MoonerADE.app`을 생�
 - pane을 옮기는 키(`Alt+Shift+]/[`, pane 번호, 채팅 키, 확인 필요 키, 팔레트의 탭 검색)는 실제 입력 포커스도 그 pane으로 옮깁니다(채팅 입력창, 터미널, 편집기, 새 창 목록 순). 최대화를 켜고 끌 때는 최대화했던 pane에 포커스가 남습니다.
 - 크기 조절 막대(사이드바, 분할 경계, 오른쪽 패널, Git 패널)는 마우스를 올리면 더블클릭·클릭 동작을 툴팁으로 알려 주고, 포커스한 채 화살표로 크기를, `Enter`로 더블클릭(분할 경계는 클릭)과 같은 동작을, `Home`으로 기본 크기를 고릅니다.
 - **창 밖 알림**: 질문·승인 대기나 응답 완료로 확인이 필요한 탭이 있으면 창 제목이 `(2) 무너에이드`처럼 바뀌고(작업 표시줄·Alt+Tab에 보임), 창이 뒤에 있을 때 개수가 늘면 Windows는 작업 표시줄 버튼을 깜빡이고 아이콘에 빨간 점을 붙이며, macOS는 Dock 배지와 한 번의 튕김으로 알립니다. 창으로 돌아오면 깜빡임이 멈춥니다. 설정 › AI 툴 › 공용 › 알림의 "창 제목과 작업 표시줄에 표시"(기본 켬)로 끕니다(`settings.attentionBadge`, 데스크톱 쪽은 `apps/desktop/src/attention.js`의 IPC `ade:attention`).
+- **트랙패드 햅틱(macOS 데스크톱 앱만)**: 손이 트랙패드에 있는 동작에서 가볍게 반응합니다. 사이드바·패널 분할선·설정 창을 끌다 한계에 닿을 때(`levelChange`), 분할선 클릭·사이드바 더블클릭으로 기본 크기가 될 때, 패널·프로젝트·탭·상태바 항목을 끌어 놓을 자리가 바뀔 때(`alignment`), 놓을 때와 복사 토스트가 뜰 때(`generic`)입니다. 시스템 API에 세기 조절이 없어 위 세 패턴을 순간마다 골라 쓰는 것이 세기 조절입니다. 설정 › 외관 › "햅틱 피드백"(기본 켬, 헬퍼가 있는 macOS 데스크톱에서만 보임)으로 끕니다(`settings.hapticFeedback`). 헬퍼는 `apps/desktop/native/haptic.swift`를 `swiftc`로 빌드한 작은 프로세스로, macOS 패키징이 `resources/runtime/haptic`에 넣고 `pnpm dev`는 `apps/desktop/dist/haptic`에 만들며(`haptic-build.mjs`), Windows 빌드에는 들어가지 않습니다. 페이지는 `adeDesktop.haptic(kind)`로 IPC `ade:haptic`을 부르고 메인(`src/haptic.js`)이 허용된 세 패턴만, 50ms 간격으로만 헬퍼 stdin에 전달합니다. 호출 지점은 `apps/web/src/haptic.ts`의 `haptic`·`edgeHaptic`·`hapticTarget`입니다.
 
 ### 글자 편집
 

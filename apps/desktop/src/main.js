@@ -8,6 +8,7 @@ import path from 'node:path';
 import { helloPtyHost, ptyHostControl } from '../../local-server/src/pty-client.js';
 import { PTY_PROTOCOL } from '../../local-server/src/pty-protocol.js';
 import { NO_ATTACH_CONSOLE, shouldLeaveConsole, startOffConsole } from './console-detach.js';
+import { setupHaptic } from './haptic.js';
 import { watchRtxHdr } from './nvidia-rtx-hdr.js';
 import { setupPlugins } from './plugins.js';
 import { registerRemoteScheme, setupRemote } from './remote.js';
@@ -400,6 +401,8 @@ const updateTarget = (manual = false) => {
 const fromMainWindow = event => event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame && sameOrigin(event.senderFrame?.url ?? '');
 // Tabs that need the user: window title count from the page, taskbar flash and dot (Windows) or Dock badge (macOS) from here.
 const attention = setupAttention({ ipcMain, app, nativeImage, getWindow: () => mainWindow, trusted: fromMainWindow });
+// Trackpad haptics (macOS): the helper sits in resources/runtime of a packaged build, or comes from the dev launcher (ADE_HAPTIC).
+setupHaptic({ ipcMain, spawn, file: process.env.ADE_HAPTIC || path.join(path.dirname(bundledNode), 'haptic'), exists: fs.existsSync, trusted: fromMainWindow });
 ipcMain.handle('ade:move-dropped-files', (event, input) => {
   if (!fromMainWindow(event)) throw new Error('허용되지 않은 요청입니다.');
   const child = server;
