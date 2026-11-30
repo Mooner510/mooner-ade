@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { detectIdes, ideCommand, revealCommand, launch, openPath, outsideTarget } from '../apps/local-server/src/ide.js';
-import { COLOR_PROMPT, FILE_PROMPT, MEDIA_PROMPT, chatPrompt } from '../apps/local-server/src/chat-prompt.js';
+import { COLOR_PROMPT, FILE_PROMPT, MEDIA_PROMPT, WORKTREE_PROMPT, chatPrompt } from '../apps/local-server/src/chat-prompt.js';
 import { UI_PROMPT } from '../apps/local-server/src/chat-ui-prompt.js';
 
 const touch = async file => { await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, ''); };
@@ -122,6 +122,10 @@ test('a new chat is told how to write file paths, the UI blocks only when enable
   assert.equal(chatPrompt(false, false, 'claude', false, true), COLOR_PROMPT);
   assert.ok(chatPrompt(false, false, 'codex', false, true).endsWith(COLOR_PROMPT));
   assert.equal(chatPrompt(false, false, 'cursor', false, true), undefined);
+  assert.equal(chatPrompt(false, false, 'claude', false, false, true), WORKTREE_PROMPT, 'the worktree guide stands alone');
+  assert.ok(!chatPrompt(false, false, 'codex', false, false, true).includes('# Working next to other chats'), 'only Claude has EnterWorktree');
+  assert.equal(chatPrompt(false, false, 'cursor', false, false, true), undefined);
+  assert.ok(!WORKTREE_PROMPT.includes('`'), 'plain text: it travels in a file and a JSON field');
   for (const word of ['[[file:src/app.ts]]', ':42', 'relative to the project', 'folder', 'outside the project', '[[file:../', 'only when the user asks']) assert.ok(FILE_PROMPT.includes(word), word);
   assert.ok(!/outside the project stays in backticks/.test(FILE_PROMPT), 'a path outside the project is a chip too');
   assert.ok(FILE_PROMPT.length < 1200, `cached, but every word competes for attention: ${FILE_PROMPT.length} chars`);

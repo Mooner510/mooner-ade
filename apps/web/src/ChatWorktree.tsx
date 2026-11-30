@@ -1,7 +1,7 @@
-// A chat's git worktree on screen: the badge (pane header) and the strip above the composer, the start-screen choice "worktree에서 시작", the
+// A chat's git worktree on screen: the badge (pane header), the start-screen choice "worktree에서 시작", the
 // worktree panel (where it is, go in or out, merge, let it go) and the merge flow ("원본으로 합치기"). The chat pane takes it through one hook
 // (useChatWorktree) so its own file only gets a few insertions. The project-wide list of chat worktrees is WorktreeManager, opened from the palette.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Icon, SettingGlyph } from './Icon';
 import { Modal } from './views';
 import { copyText } from './toast';
@@ -56,24 +56,6 @@ export function WorktreeRowMark({ mark }: { mark: WorktreeMark }) {
 }
 
 type WorktreeView = 'panel' | 'merge' | 'release';
-// The strip right above the composer while the chat works inside its worktree (or is making it for the first message). The slot stays mounted
-// and opens/closes like the start-screen slots, so the strip grows in when the first message makes the worktree and folds away when it is let go.
-function WorktreeBand({ info, starting, onOpen }: { info: WorktreeInfo | null; starting: boolean; onOpen(): void }) {
-  const open = starting || Boolean(info?.inside);
-  const last = useRef<{ info: WorktreeInfo | null; starting: boolean }>({ info, starting });
-  if (open) last.current = { info, starting };
-  const shown = open ? { info, starting } : last.current, badge = shown.info ? worktreeBadge(shown.info) : null;
-  return <div className="wt-band-slot" data-open={open || undefined} inert={!open} aria-hidden={!open}><div>
-    <div className="wt-band" data-tone={badge?.tone} role="status">
-      {shown.starting && !badge
-        ? <span className="wt-band-in" key="starting"><span className="icon-spin" aria-hidden="true" /><span>worktree 만드는 중</span></span>
-        : badge && <span className="wt-band-in" key="ready"><SettingGlyph icon="account_tree" size={14} /><span>worktree에서 작업 중</span><b className="wt-band-branch" title={badge.title}>{badge.label}</b></span>}
-      <span className="drag-space" />
-      {badge && <button type="button" className="wt-band-open" onClick={onOpen}>열기</button>}
-    </div>
-  </div></div>;
-}
-
 type Hook = { id: string; state: unknown; call: Call; busy: boolean; fresh: boolean; title: string; fail(cause: unknown): void; prefill(text: string): void; visible: boolean; ready: boolean; mergeRequest?: WorktreeMergeRequest | null; dismissMergeRequest?(id: string): void; startMerge?: StartWorktreeMerge };
 // Everything the chat pane shows for its worktree. `fresh`: the chat has said nothing yet (the start screen).
 export function useChatWorktree({ id, state, call, busy, fresh, title, fail, prefill, visible, ready, mergeRequest, dismissMergeRequest, startMerge }: Hook) {
@@ -108,8 +90,9 @@ export function useChatWorktree({ id, state, call, busy, fresh, title, fail, pre
     onPrefill={text => { prefill(text); changeView(null); }} onEnter={enter} /> : null;
   return {
     info,
-    head: info?.inside ? <WorktreeBadge info={info} compact onClick={() => changeView('panel')} /> : null,
-    band: <WorktreeBand info={info} starting={flags?.worktreeStarting === true} onOpen={() => changeView('panel')} />,
+    // The header badge is the only mark: the branch while the chat works in its worktree, a small spinner while the first message is still making it.
+    head: info?.inside ? <WorktreeBadge info={info} compact onClick={() => changeView('panel')} />
+      : flags?.worktreeStarting === true ? <span className="wt-badge" data-compact title="worktree 만드는 중" role="status"><span className="icon-spin" aria-hidden="true" /></span> : null,
     start: startChoice,
     dialogs: view
   };
