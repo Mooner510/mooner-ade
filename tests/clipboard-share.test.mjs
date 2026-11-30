@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CLIP_IMAGE_MAX, CLIP_TEXT_MAX, readSystemClipboard, validClip, writeSystemClipboard } from '../apps/desktop/src/clipboard-share.js';
 import { clipSummary, clipTargets, validClip as validWeb } from '../apps/web/src/clipboard-share.ts';
-import { validClip as validPlugin } from '../../mooner-ade-plugins/remote/lib/clipboard.js';
 
 const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0x00]);
-const checks = [validClip, validWeb, validPlugin];
+// The remote plugin lives in a sibling repository; compare against its copy only when that checkout (with the file) is next to this one, so CI without it still checks the other two.
+const validPlugin = await import('../../mooner-ade-plugins/remote/lib/clipboard.js').then(m => m.validClip, () => null);
+const checks = [validClip, validWeb, ...(validPlugin ? [validPlugin] : [])];
 const text = value => checks.map(check => check(value));
 const same = values => values.every(value => JSON.stringify(value) === JSON.stringify(values[0]));
 
@@ -33,7 +34,7 @@ test('an empty, broken, oversized or wrong picture is refused whole', () => {
     { kind: 'image', mime: 'image/png', data: jpeg.toString('base64') },
     { kind: 'image', mime: 'image/png', data: over.toString('base64') },
   ];
-  for (const sample of samples) assert.deepEqual(text(sample), [null, null, null], JSON.stringify(sample)?.slice(0, 80));
+  for (const sample of samples) assert.deepEqual(text(sample), checks.map(() => null), JSON.stringify(sample)?.slice(0, 80));
 });
 
 test('the menu shortens the preview and lists the phones that are connected', () => {
