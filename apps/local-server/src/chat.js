@@ -1211,7 +1211,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     async setAutoCompact(value) {
       if (agent !== 'claude') throw fault('CHAT_UNSUPPORTED', 'Auto Compact 창은 Claude 채팅에서만 바꿀 수 있습니다.', 409);
       const model = meta.model ?? state.model;
-      try { await writeAutoCompact(configDirOf(), concreteModel(model), value, maxContextForModel(model)); } catch (cause) { throw fault('INVALID_INPUT', cause.message); }
+      try { await writeAutoCompact(configDirOf(), concreteModel(model), value); } catch (cause) { throw fault('INVALID_INPUT', cause.message); }
       await refreshAutoCompact(model);
       return { autoCompact: state.autoCompact };
     },

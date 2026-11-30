@@ -47,6 +47,7 @@ import { cached, cachedCall, can, dataSaver, isRemote, remoteClient } from './tr
 import { LAZY_HEAD, LazyMore, useLazyOutput, type LazyFetch, type LazyOutput } from './lazy-output';
 import { useChatWorktree } from './ChatWorktree';
 import { pendingAsyncQuestions, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
+import { costPart, costSplit, type CostKind } from './cost-split';
 import { CardKey, GuideTextView, useCardBinding, useCardLabels, useKeyName, usePaneKeys, type CardActions, type CardKeyBinding, type CardKeyLabels } from './ChatKeys';
 import { ChatFind } from './ChatFind';
 import { lastAnswer, lastCode, turnJumpTarget, type ThreadAction } from './chat-keys';
@@ -1929,6 +1930,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       }
       case 'cost': case 'status': {
         const tokens = state.tokens, n = (value: number) => value.toLocaleString('ko-KR'), cost = state.costUsd === null ? '미제공' : `$${dollars(state.costUsd)}`, model = modelChoices.find(option => option.value === modelValue(selectedModel, aliases))?.label ?? displayModel(state.model, agent);
+        const split = costSplit(tokens, state.costUsd, state.model), tokenRow = (count: number, kind: CostKind) => split && split[kind] > 0 ? `${n(count)}, 비용 ${costPart(split[kind], state.costUsd ?? 0, dollars)}` : n(count);
         const gauge = contextGauge(state);
         const contextRow: [string, string] | null = name === 'status' && contextReported(state)
           ? ['컨텍스트', `${compact(gauge.used)} / ${compact(gauge.basis)} (${gauge.percent}%)`]
@@ -1937,7 +1939,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
             : null;
         const rows: [string, string][] = name === 'cost'
           ? [['모델', model], ['비용', `${cost}, ${state.turns}턴`],
-            ...(caps?.tokens === false ? [['토큰', 'CLI가 토큰 사용량을 제공하지 않습니다'] as [string, string]] : [['입력 토큰', n(tokens.input)], ['출력 토큰', n(tokens.output)], ['캐시 읽기', n(tokens.cacheRead)], ['캐시 쓰기', n(tokens.cacheCreate)]] as [string, string][])]
+            ...(caps?.tokens === false ? [['토큰', 'CLI가 토큰 사용량을 제공하지 않습니다'] as [string, string]] : [['입력 토큰', tokenRow(tokens.input, 'input')], ['출력 토큰', tokenRow(tokens.output, 'output')], ['캐시 읽기', tokenRow(tokens.cacheRead, 'cacheRead')], ['캐시 쓰기', tokenRow(tokens.cacheCreate, 'cacheCreate')]] as [string, string][])]
           : [['모델', model], ['Effort', effortLabel(state.effort ?? 'medium')], ['권한 모드', permissionLabel(state.permissionMode, agent)],
             ['비용', `${cost}, ${state.turns}턴`], ...(contextRow ? [contextRow] : []), ['세션', state.sessionId ? `\`${state.sessionId}\`` : '아직 없음']];
         info(`### ${name === 'cost' ? '비용' : '상태'}\n\n| 항목 | 값 |\n|---|---|\n${rows.map(([label, value]) => `| ${label} | ${value} |`).join('\n')}`);
