@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultCommitMessage, worktreeBadge, worktreeLine, worktreeOf } from '../apps/web/src/chat-worktree.ts';
+import { defaultCommitMessage, worktreeBadge, worktreeLine, worktreeOf, worktreeSide, worktreeTurns } from '../apps/web/src/chat-worktree.ts';
 
 const info = (status = {}, extra = {}) => ({ path: '/data/p/worktrees/chat-ab12', cwd: '/data/p/worktrees/chat-ab12', branch: 'ade/chat-ab12', origin: '/repo', kind: 'ade', inside: true, managed: true, status: { exists: true, at: 0, ahead: 0, behind: 0, dirty: 0, originBranch: 'main', ...status }, ...extra });
 
@@ -37,4 +37,13 @@ test('the default commit message is the chat title and the files', () => {
   assert.equal(defaultCommitMessage('  로그인 오류   고치기 ', [{ path: 'a.ts' }, { path: 'b.ts' }]), '로그인 오류 고치기\n\n- a.ts\n- b.ts');
   assert.equal(defaultCommitMessage('', []), '채팅 작업');
   assert.match(defaultCommitMessage('t', Array.from({ length: 15 }, (_, i) => ({ path: `f${i}` }))), /- 외 3개$/);
+});
+
+test('turns inside the worktree are marked from the door lines, even when the loaded history starts in the middle', () => {
+  const turn = (key, wt) => [{ key, kind: 'user' }, ...(wt ? [{ key: key + 'n', kind: 'note', wt }] : [])];
+  const turns = [turn('a'), turn('b', 'in'), turn('c'), turn('d', 'out'), turn('e')];
+  assert.deepEqual([...worktreeTurns(turns, false)], ['d', 'c', 'b'], 'in at b, out at d: b, c and d (it leaves in the middle) are marked');
+  assert.deepEqual([...worktreeTurns([turn('x'), turn('y')], true)].sort(), ['x', 'y'], 'no door line seen: the chat is inside now, so the whole range is');
+  assert.deepEqual([...worktreeTurns(turns.slice(0, 3), true)].sort(), ['b', 'c'], 'before the door line the chat was outside');
+  assert.equal(worktreeSide({ phase: 'enter' }), 'in'); assert.equal(worktreeSide({ phase: 'remove' }), 'out'); assert.equal(worktreeSide({ phase: 'commit' }), undefined);
 });

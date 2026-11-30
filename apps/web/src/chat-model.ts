@@ -1,7 +1,7 @@
 // What the chat tab knows about one conversation, built from the events the local server streams (apps/local-server/src/chat-claude.js).
 // Pure functions only, so tests/chat-model.test.mjs can load this file through Node's type stripping.
 import { applyFileRewind, attachTurnChanges, type FileRewindData, type TurnChanges } from './turn-changes.ts';
-import { worktreeLine } from './chat-worktree.ts';
+import { worktreeLine, worktreeSide } from './chat-worktree.ts';
 
 export type Tokens = { input: number; output: number; cacheRead: number; cacheCreate: number };
 export type ModelConfigOption = { id: string; name: string; description?: string; category?: string; type: 'select'; currentValue: string; options: { value: string; name: string; description?: string }[] };
@@ -65,7 +65,7 @@ export type Item = ItemBase & (
   | { kind: 'compact'; trigger: 'auto' | 'manual' | 'idle'; preTokens: number | null; postTokens: number | null }
   | { kind: 'error'; message: string; recoverable?: boolean }
   | { kind: 'command'; text: string; isError: boolean } // what a slash command printed (or that it finished with no output)
-  | { kind: 'note'; text: string; tones?: Tone[]; change?: SettingsChange; rev?: number; local?: boolean } // client-only system line (settings changes, /help): never stored
+  | { kind: 'note'; text: string; tones?: Tone[]; wt?: 'in' | 'out'; change?: SettingsChange; rev?: number; local?: boolean } // client-only system line (settings changes, /help): never stored
   | { kind: 'agent_end'; toolUseId: string; run?: number } // a background subagent/job ended: marks that point in the thread, so its report is not mistaken for a plain message
   | { kind: 'btw'; question: string; status: 'pending' | 'done' | 'error'; answer?: string; error?: string; costUsd?: number | null; tokens?: Tokens; local?: boolean } // /btw: a side question and its answer, client-only (never enters the agent's context)
   | { kind: 'mcp'; local?: boolean } // /mcp: the MCP server list with its controls, client-only
@@ -482,7 +482,7 @@ export function reduce(view: ChatView, event: any): ChatView {
     }
     // The agent moved the session into a worktree or back out: file paths and the branch it works on differ from here on.
     // Also the user's own moves, commits, merges and the worktree let go (chat-worktree.ts).
-    case 'worktree': { const line = worktreeLine(event); return line ? append(view, { kind: 'note', key, ...line, fresh }) : view; }
+    case 'worktree': { const line = worktreeLine(event), wt = worktreeSide(event); return line ? append(view, { kind: 'note', key, ...line, ...(wt && { wt }), fresh }) : view; }
     case 'limit': {
       // The CLI reports again whenever the rounded share moves, so one window keeps one line that follows the latest reading (not a new line per percent, and not the first reading for good).
       const line = limitLine(event), id = `limit:${event.limit}:${event.status}:${event.resetsAt}:${event.overage}`, at = view.items.findIndex(item => item.key === id);
