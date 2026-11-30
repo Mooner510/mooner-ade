@@ -58,6 +58,25 @@ export function clipSummary(clip: Clip): { kind: Clip['kind']; text: string; ima
   return { kind: 'image', text: `${clip.mime === 'image/png' ? 'PNG' : 'JPEG'} 이미지 · ${sizeText(bytes)}`, ...(clip.data.length <= 1_500_000 && { image: `data:${clip.mime};base64,${clip.data}` }) };
 }
 
+// The one-line preview of a clip: short text in full, longer text cut after 16 characters, a picture by its type and size.
+// The same rule lives in apps/desktop/src/clipboard-share.js (briefClip). Keep them together.
+export const BRIEF_TEXT_CHARS = 16;
+export function briefText(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (!flat) return '(공백)';
+  const chars = Array.from(flat);
+  return chars.length < BRIEF_TEXT_CHARS ? flat : `${chars.slice(0, BRIEF_TEXT_CHARS).join('')}…`;
+}
+export function clipBrief(clip: Clip): string {
+  if (clip.kind === 'text') return briefText(clip.text);
+  const bytes = Math.floor(clip.data.length * 3 / 4) - (clip.data.endsWith('==') ? 2 : clip.data.endsWith('=') ? 1 : 0);
+  return `${clip.mime === 'image/png' ? 'PNG' : 'JPEG'} 이미지 · ${sizeText(bytes)}`;
+}
+
+// What the PC has ready for a device (clipboard-sync.js): a preview line only. `sendable` is false for a file or an over-limit clip.
+export type ClipStaged = { summary: string; sendable: boolean };
+export type ClipSync = { auto: boolean; instant: boolean; active: boolean; staged: ClipStaged | null; sent: number };
+
 // Devices the remote plugin says are connected right now. With a badge but no list yet, one target means every connected device.
 export function clipTargets(plugin: { id: string | null; badge?: { text: string } | null; view?: { lists?: { id: string; items: { id: string; label: string; tag?: { text: string } }[] }[] } | null } | null | undefined): ClipTarget[] {
   if (!plugin || plugin.id !== 'mooner-remote') return [];

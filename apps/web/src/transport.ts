@@ -194,6 +194,8 @@ export function remoteReadClipboard(): Promise<{ error?: string; clip?: unknown 
 }
 // The PC listed clipboard sharing (the feature and the call). An older PC has neither, so the menu stays hidden.
 export const clipboardShare = isRemote && (hello?.features.includes('clipboard') ?? false) && can('clipboard/put');
+// The PC can also hand its own clipboard to this device (its auto-detect makes one ready). An older PC does not list these, so the button stays hidden.
+export const clipboardPull = clipboardShare && can('clipboard/peek') && can('clipboard/get');
 // `kind` says which moment it is (haptic.ts); without one the app plays its plain key tap. An app or a desktop window that does not know a
 // field or a `k` ignores it, so none of this needs the PC's `features`. The app decides whether to play (its own settings), never this page.
 export type RemoteHapticKind = 'alignment' | 'levelChange' | 'generic';

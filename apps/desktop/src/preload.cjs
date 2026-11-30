@@ -53,12 +53,19 @@ const moveDroppedFiles = async (files, projectId, dir, dirty) => {
 const haptic = process.platform === 'darwin' && ipcRenderer.sendSync('ade:haptic-available') === true ? { haptic: kind => ipcRenderer.send('ade:haptic', String(kind)) } : {};
 const readClipboard = () => ipcRenderer.invoke('ade:plugins:readClipboard');
 const sendClipboard = (clip, deviceId) => ipcRenderer.invoke('ade:plugins:sendClipboard', clip, typeof deviceId === 'string' ? deviceId : '');
+const clipboardSync = () => ipcRenderer.invoke('ade:plugins:clipboardSync');
+const setClipboardSync = patch => ipcRenderer.invoke('ade:plugins:setClipboardSync', { auto: patch?.auto === true ? true : patch?.auto === false ? false : undefined, instant: patch?.instant === true ? true : patch?.instant === false ? false : undefined });
+const onClipboardSync = listener => {
+  const handler = (_event, state) => listener(state);
+  ipcRenderer.on('ade:clipboard-sync', handler);
+  return () => ipcRenderer.off('ade:clipboard-sync', handler);
+};
 const onClipboard = listener => {
   const handler = (_event, info) => listener(info);
   ipcRenderer.on('ade:clipboard-received', handler);
   return () => ipcRenderer.off('ade:clipboard-received', handler);
 };
-contextBridge.exposeInMainWorld('adeDesktop', { ...haptic, pickFolder: options => ipcRenderer.invoke('ade:pick-folder', options), appInfo: () => ipcRenderer.invoke('ade:app-info'), changelogStore: { getItem: key => ipcRenderer.sendSync('ade:changelog-get', String(key)), setItem: (key, value) => { ipcRenderer.sendSync('ade:changelog-set', String(key), String(value)); } }, checkUpdate: () => ipcRenderer.invoke('ade:check-update'), getBetaUpdates: () => ipcRenderer.invoke('ade:get-beta-updates'), setBetaUpdates: beta => ipcRenderer.invoke('ade:set-beta-updates', beta === true), getSystemCa: () => ipcRenderer.invoke('ade:system-ca:get'), setSystemCa: on => ipcRenderer.invoke('ade:system-ca:set', on === true), offerSystemCa: () => ipcRenderer.invoke('ade:system-ca:offer'), pathForFile: file => webUtils.getPathForFile(file), moveDroppedFiles, writeClipboard: text => ipcRenderer.send('ade:write-clipboard', String(text)), readClipboard, sendClipboard, onClipboard, attention: (count, flash) => ipcRenderer.send('ade:attention', Number(count) || 0, flash === true), setZoom: percent => { if (Number.isFinite(percent)) webFrame.setZoomFactor(Math.min(1.5, Math.max(0.8, percent / 100))); }, zoomFactor: () => webFrame.getZoomFactor(), capture: rect => ipcRenderer.invoke('ade:capture', rect ?? null), plugins, remote, updates });
+contextBridge.exposeInMainWorld('adeDesktop', { ...haptic, pickFolder: options => ipcRenderer.invoke('ade:pick-folder', options), appInfo: () => ipcRenderer.invoke('ade:app-info'), changelogStore: { getItem: key => ipcRenderer.sendSync('ade:changelog-get', String(key)), setItem: (key, value) => { ipcRenderer.sendSync('ade:changelog-set', String(key), String(value)); } }, checkUpdate: () => ipcRenderer.invoke('ade:check-update'), getBetaUpdates: () => ipcRenderer.invoke('ade:get-beta-updates'), setBetaUpdates: beta => ipcRenderer.invoke('ade:set-beta-updates', beta === true), getSystemCa: () => ipcRenderer.invoke('ade:system-ca:get'), setSystemCa: on => ipcRenderer.invoke('ade:system-ca:set', on === true), offerSystemCa: () => ipcRenderer.invoke('ade:system-ca:offer'), pathForFile: file => webUtils.getPathForFile(file), moveDroppedFiles, writeClipboard: text => ipcRenderer.send('ade:write-clipboard', String(text)), readClipboard, sendClipboard, onClipboard, clipboardSync, setClipboardSync, onClipboardSync, attention: (count, flash) => ipcRenderer.send('ade:attention', Number(count) || 0, flash === true), setZoom: percent => { if (Number.isFinite(percent)) webFrame.setZoomFactor(Math.min(1.5, Math.max(0.8, percent / 100))); }, zoomFactor: () => webFrame.getZoomFactor(), capture: rect => ipcRenderer.invoke('ade:capture', rect ?? null), plugins, remote, updates });
 
 // macOS traffic lights overlay the page without supplying titlebar-area CSS env values.
 if (process.platform === 'darwin') {

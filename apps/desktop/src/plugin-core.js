@@ -757,6 +757,16 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     sendHost(host, { type: 'clipboard/send', clip: clean, ...(id && { deviceId: id }) });
     return { ok: true };
   }
+  // What the PC copied, ready for a device to ask for from its own menu (auto-detect): a preview line and the clip (null for a file,
+  // which is shown but never sent), or null to clear it. The plugin keeps it in memory only. False when the plugin is not running.
+  function stageClipboard(item) {
+    const host = hosts.get('mooner-remote');
+    if (host?.status !== 'running' || !host.child?.connected) return false;
+    const summary = typeof item?.summary === 'string' ? item.summary.slice(0, 200) : '';
+    const clip = item?.clip ? validClip(item.clip) : null;
+    sendHost(host, { type: 'clipboard/stage', item: summary && (clip || !item.clip) ? { summary, clip } : null });
+    return true;
+  }
   // ---- workspace sessions (plugins that declared `workspace`) --------------------------------------------------------
   // The server owns the sessions. The host identity and API come from the approved package.
   function relayWorkspace(host, message) {
@@ -1555,7 +1565,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     for (const host of [...hosts.values()]) stop(host);
   }
 
-  return { snapshot, rescan, restart, setEnabled, setBuiltin, approve, revoke, action, consoleRequest, setMcp, refreshTools, installZip, droppedZips, close, emitTerminal, fromServer, serverReset, feedbackStatus, submitFeedback, queryFeedbackStatus, sendClipboard,
+  return { snapshot, rescan, restart, setEnabled, setBuiltin, approve, revoke, action, consoleRequest, setMcp, refreshTools, installZip, droppedZips, close, emitTerminal, fromServer, serverReset, feedbackStatus, submitFeedback, queryFeedbackStatus, sendClipboard, stageClipboard,
     startUpdates, checkUpdates, installUpdate: id => installUpdate(id), setUpdateMode, connectGithub, disconnectGithub, signInGithub, cancelSignIn, probeGithub, selectGithubAccount, runUpdateRound: runRound,
     hubCatalog, installFromHub, signInHub, cancelHubSignIn, signOutHub };
 }
