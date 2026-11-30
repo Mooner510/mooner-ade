@@ -1777,6 +1777,8 @@ async function forgetRememberedModel(directory, agent) {
 }
 
 // Only this project's stored Chat sessions are listed; the provider's private CLI history stays with its CLI.
+// When the chat was made: its folder is never replaced (meta.json is), so the birth time stays; a file system without one reports 0.
+const createdOf = async folder => { const { birthtimeMs, mtimeMs } = await fs.stat(folder); return birthtimeMs > 0 ? birthtimeMs : mtimeMs; };
 export async function listChatSessions({ directory, agent, exclude }) {
   if (!chatAgents.includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
   const root = path.join(directory, 'chat');
@@ -1788,7 +1790,7 @@ export async function listChatSessions({ directory, agent, exclude }) {
       try {
         const file = path.join(root, entry.name, 'meta.json'), meta = JSON.parse(await fs.readFile(file, 'utf8'));
         if (!meta || (meta.agent ?? 'claude') !== agent || typeof meta.sessionId !== 'string' || !meta.sessionId) return null;
-        return { id: entry.name, sessionId: meta.sessionId, title: typeof meta.title === 'string' && meta.title ? meta.title : `대화 ${String(meta.sessionId).slice(0, 8)}`, model: [meta.lastModel, meta.model].find(value => typeof value === 'string' && value) ?? null, updatedAt: (await fs.stat(file)).mtimeMs };
+        return { id: entry.name, sessionId: meta.sessionId, title: typeof meta.title === 'string' && meta.title ? meta.title : `대화 ${String(meta.sessionId).slice(0, 8)}`, model: [meta.lastModel, meta.model].find(value => typeof value === 'string' && value) ?? null, updatedAt: (await fs.stat(file)).mtimeMs, createdAt: await createdOf(path.join(root, entry.name)) };
       } catch (error) { if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error; return null; }
     }));
     for (const session of found) if (session) sessions.push(session);

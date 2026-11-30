@@ -2575,6 +2575,7 @@ button.chat-chip:hover { transform: translateY(-1px); }
 .resume-info > span + span:not(.resume-code):not(.resume-badge)::before { content: '/'; margin-right: 10px; color: var(--faint); }
 .resume-code { margin-left: auto; color: var(--faint); font-family: var(--mono); font-size: 11px; }
 .resume-badge { padding: 0 7px; border-radius: 999px; font-size: 10.5px; line-height: 16px; color: #e8a64b; background: color-mix(in srgb, #e8a64b 16%, transparent); }
+.resume-badge[data-open] { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .models-list .resume-row[data-blocked] { cursor: not-allowed; }
 .resume-row[data-blocked] .resume-name { color: var(--muted); }
 .models-list .resume-row[data-blocked]:hover { background: transparent; }
