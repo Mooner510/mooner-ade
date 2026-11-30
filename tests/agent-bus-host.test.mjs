@@ -29,7 +29,7 @@ function spawnHost(t) {
       const reply = value => child.send({ type: 'workspace', op: 'api-result', session: 'bus', id: message.id, ok: true, value });
       if (message.action === 'chat/peers') reply([
         { id: 'claude-1', projectId: 'p1', project: 'proj', agent: 'claude', title: 'Backend', status: 'idle', cwd: 'C:\\w' },
-        { id: 'codex-1', projectId: 'p1', project: 'proj', agent: 'codex', title: '', status: 'idle', cwd: 'C:\\w' }]);
+        { id: 'codex-1', tabId: 'tab-9', projectId: 'p1', project: 'proj', agent: 'codex', title: '', status: 'idle', cwd: 'C:\\w' }]);
       else if (message.action === 'chat/send') reply({});
     }
     for (const waiter of [...waiters]) if (waiter.test(message)) { waiters.splice(waiters.indexOf(waiter), 1); waiter.resolve(message); }
@@ -64,6 +64,8 @@ test('the host serves the MCP server over loopback, reaches the chats through it
   assert.equal(host.log.filter(message => message.type === 'workspace' && message.op === 'open' && message.session === 'bus').length, 1, 'opened on the first call');
   const sent = chatText(await client.call('tools/call', { name: 'send_message', arguments: { to: 'codex', message: 'please review' } }));
   assert.equal(sent.results[0].status, 'delivered');
+  const byTab = chatText(await client.call('tools/call', { name: 'send_message', arguments: { to: 'tab-9', message: 'by tab' } }));
+  assert.equal(byTab.results[0].status, 'delivered', 'a sidebar tab id reaches its chat');
   const call = host.log.find(message => message.type === 'workspace' && message.action === 'chat/send');
   assert.deepEqual([call.input.projectId, call.input.id], ['p1', 'codex-1']);
   assert.match(call.input.text, /please review$/);

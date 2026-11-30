@@ -46,7 +46,7 @@ export function createBus({ api, settings = DEFAULTS, now = Date.now, onChange =
   const counts = { delivered: 0, failed: 0, rejected: 0 };
   let timer = null, pumping = false;
 
-  const describe = peer => ({ id: peer.id, ...(peer.sessionId && { sessionId: peer.sessionId }), title: peer.title || '', agent: peer.agent, status: peer.status, ...(config.scope === 'all' && { project: peer.project }), cwd: peer.cwd, ...(peer.worktree && { worktree: peer.worktree }) });
+  const describe = peer => ({ id: peer.id, ...(peer.tabId && { tabId: peer.tabId, ...(peer.tabTitle && { tabTitle: peer.tabTitle }) }), ...(peer.sessionId && { sessionId: peer.sessionId }), title: peer.title || '', agent: peer.agent, status: peer.status, ...(config.scope === 'all' && { project: peer.project }), cwd: peer.cwd, ...(peer.worktree && { worktree: peer.worktree }) });
   const record = (from, to, status, extra = {}) => {
     const entry = { at: now(), from: { id: from.id, agent: from.agent, title: from.title ?? '' }, to: to ? { id: to.id, agent: to.agent, title: to.title ?? '' } : null, status, ...extra };
     history.push(entry); if (history.length > HISTORY) history.shift();
@@ -69,11 +69,11 @@ export function createBus({ api, settings = DEFAULTS, now = Date.now, onChange =
     const me = list.find(peer => peer.id === self.chatId && peer.projectId === self.projectId);
     return { me: me ?? { id: self.chatId, projectId: self.projectId, agent: self.agent, title: '' }, others: list.filter(peer => peer !== me && config[peer.agent] === true) };
   }
-  // An id, an id prefix (4+ characters), the agent's own session id (what the chat shows as its session, e.g. Claude's `--resume` id) or a prefix of it,
+  // An id, an id prefix (4+ characters), a sidebar tab's id or its name when renamed (a tab with several chats is AMBIGUOUS), the agent's own session id (what the chat shows as its session, e.g. Claude's `--resume` id) or a prefix of it,
   // a chat title or an agent name that only one chat has.
   function find(token, others) {
     const lower = token.toLowerCase();
-    const steps = [peer => peer.id === token, peer => token.length >= 4 && peer.id.startsWith(token), peer => peer.sessionId === token, peer => token.length >= 4 && Boolean(peer.sessionId?.startsWith(token)), peer => peer.title && peer.title.toLowerCase() === lower, peer => peer.agent === lower];
+    const steps = [peer => peer.id === token, peer => token.length >= 4 && peer.id.startsWith(token), peer => peer.tabId === token, peer => Boolean(peer.tabTitle) && peer.tabTitle.toLowerCase() === lower, peer => peer.sessionId === token, peer => token.length >= 4 && Boolean(peer.sessionId?.startsWith(token)), peer => peer.title && peer.title.toLowerCase() === lower, peer => peer.agent === lower];
     for (const match of steps) {
       const found = others.filter(match);
       if (found.length === 1) return found[0];

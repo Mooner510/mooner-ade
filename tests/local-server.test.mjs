@@ -748,6 +748,9 @@ test('a plugin chat may run in a git worktree of the project', async t => {
   const stranger = await realpath(await mkdtemp(join(tmpdir(), 'ade-other-'))); t.after(() => rm(stranger, { recursive: true, force: true }));
   await call('chat/open', { id: 'wt', agent: 'claude', path: worktree, show: true });
   assert.equal((await call('chat/peers')).find(chat => chat.id === 'wt').cwd, worktree);
+  await call('ui', { ui: { gitRepositoryId: '', focus: '', activeTab: 'tab-1', rightVisible: false, paneTabs: [{ id: 'tab-1', title: 'Main', pane: { id: 'wt', kind: 'chat', agent: 'claude' } }] } });
+  const peer = (await call('chat/peers')).find(chat => chat.id === 'wt');
+  assert.deepEqual([peer.tabId, peer.tabTitle], ['tab-1', 'Main'], 'a chat tells which sidebar tab holds it');
   await call('chat/open', { id: 'out', agent: 'claude', path: stranger }, 400);
 });
 

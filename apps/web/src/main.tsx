@@ -296,8 +296,10 @@ function TabMenu({ target, tabs, handle, onClose }: { target: TabMenuTarget; tab
       {pane && <>
         {item('externalLink', '새 탭으로 분리', () => handle.movePane(tab.id, pane.id, undefined, 'after'))}
         {item('x', pane.kind === 'chat' ? '이 채팅 닫기' : pane.kind === 'editor' ? '이 편집기 닫기' : '이 터미널 닫기', () => handle.closePane(pane.id), 'Del')}
+        {item('copy', pane.kind === 'chat' ? '채팅 ID 복사' : '분할 ID 복사', () => copyText(pane.id))}
         <hr />
       </>}
+      {item('copy', '탭 ID 복사', () => copyText(tab.id))}
       {item('edit', '이름 바꾸기', () => handle.renameTab(tab.id), 'F2')}
       {item('x', '탭 닫기', () => handle.closeTab(tab.id), pane ? undefined : 'Del')}
     </div></>;
