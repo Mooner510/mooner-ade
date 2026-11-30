@@ -76,7 +76,7 @@ export type PluginInfo = {
   header?: boolean;
   // Declared `console` and running: it can be opened as a tab (ConsolePane).
   console?: boolean;
-  commands?: string[]; envPrefix?: string | null; env?: string[]; tools?: PluginTools | null;
+  commands?: string[]; slash?: string[]; envPrefix?: string | null; env?: string[]; tools?: PluginTools | null;
   setup?: ManifestStep[]; update?: PluginUpdate | null;
 };
 export type PluginsState = { available: boolean; problem: 'unavailable' | 'unreadable' | null; error: string | null; enabled: boolean; dir: string; plugins: PluginInfo[]; updateMode: UpdateMode; github?: GithubAccount; hub?: HubState; message?: string | null };
@@ -389,7 +389,7 @@ export function PluginSettings({ query = '' }: { query?: string }) {
 
   const global = noticeFor('global');
   const plugins = [...state.plugins].sort((a, b) => Number(needsAction(b)) - Number(needsAction(a)));
-  const shown = plugins.filter(plugin => matches([plugin.name, plugin.description, ...(plugin.commands ?? []), plugin.mcp ?? '', ...(plugin.tools?.list ?? []).map(tool => `${tool.name} ${tool.title}`)].join(' ')));
+  const shown = plugins.filter(plugin => matches([plugin.name, plugin.description, ...(plugin.commands ?? []), ...(plugin.slash ?? []), plugin.mcp ?? '', ...(plugin.tools?.list ?? []).map(tool => `${tool.name} ${tool.title}`)].join(' ')));
   const filtering = query.trim() !== '';
   const working = Boolean(busy);
   const canDrop = Boolean(pathForFile());
@@ -930,12 +930,19 @@ function Provides({ plugin, busy, run, bridge }: { plugin: PluginInfo; busy: str
       </div>
     </div>);
   }
+  if (plugin.slash?.length) blocks.push(<div key="slash" className="plugin-cap">
+    <span className="plugin-cap-icon"><Icon name="chat" size={16} /></span>
+    <div className="plugin-cap-text">
+      <strong>채팅 명령</strong>
+      <div className="plugin-chips">{plugin.slash.map(name => <code key={name}>/{name}</code>)}</div>
+    </div>
+  </div>);
   if (plugin.mcp) blocks.push(<McpTools key="mcp" plugin={plugin} busy={busy} run={run} bridge={bridge} />);
   if (plugin.workspace) blocks.push(<div key="workspace" className="plugin-cap">
     <span className="plugin-cap-icon"><Icon name="layers" size={16} /></span>
     <div className="plugin-cap-text">
       <strong>프로젝트/터미널 사용</strong>
-      <p>{plugin.builtin ? '열린 채팅을 읽고 메시지를 보냅니다.' : '이 PC의 프로젝트와 터미널을 열고 조작합니다.'}</p>
+      <p>{plugin.id === 'ade-control' ? '에이전트의 요청대로 탭과 분할, 메뉴와 설정을 바꿉니다.' : plugin.builtin ? '열린 채팅을 읽고 메시지를 보냅니다.' : '이 PC의 프로젝트와 터미널을 열고 조작합니다.'}</p>
     </div>
   </div>);
   return <div className="plugin-caps">{blocks}</div>;

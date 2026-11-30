@@ -1295,13 +1295,14 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     messages(ids) { const wanted = new Set(ids); return retainedEvents().filter(event => event.kind === 'message' && wanted.has(event.id)); },
     // `steer` sends into the running turn: the CLI folds the line into that turn (one `result` for both; checked with claude 2.1.322),
     // so turn state is left alone. ponytail: a steer racing the turn's last event may open a second turn, status then flickers idle once.
-    async send(input, images = [], { steer = false, artifact = false, previews = [], clientMessageId, idle = false } = {}) {
+    // `prompt`: what the agent gets instead of `input` (a plugin's chat command: the thread shows `/name args`, the agent reads the plugin's prompt).
+    async send(input, images = [], { steer = false, artifact = false, previews = [], clientMessageId, idle = false, prompt } = {}) {
       live();
-      const text = await chatText.prepare(input);
+      const text = await chatText.prepare(input), agentText = typeof prompt === 'string' ? prompt : text;
       live();
       if (turnOpen && steer && child) {
         if (!state.capabilities.steer) throw fault('CHAT_UNSUPPORTED', state.capabilities.limitations.steer, 409);
-        const uuid = randomUUID(), sendText = takeShellContext(text) + text, shells = shellTaken;
+        const uuid = randomUUID(), sendText = takeShellContext(text) + agentText, shells = shellTaken;
         steers.set(uuid, { text, images: images.length, previews, data: images, ...(agent === 'codex' && { sentText: sendText, shells }) });
         emit({ kind: 'steer', phase: 'queued', uuid, text, images: images.length, previews, shells, ...(validMessageUuid(clientMessageId) && { clientMessageId }) });
         try {
@@ -1317,7 +1318,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (turnOpen) throw fault('CHAT_BUSY', '이전 응답이 끝난 뒤 보내세요.', 409);
       state.error = null; turnOpen = true; reopened = false; turnSeq += 1; stopIdleCompact();
       // What the user ran with `!` since their last message goes ahead of this one (the thread still shows only what they typed).
-      const sendText = takeShellContext(text) + takeWorktreeNote() + text, shells = shellTaken;
+      const sendText = takeShellContext(text) + takeWorktreeNote() + agentText, shells = shellTaken;
       const codexCompact = agent === 'codex' && /^\/compact\s*$/.test(text);
       if (codexCompact) { emit({ kind: 'delta', phase: 'compacting', active: true }); setStatus(); }
       // The message is shown right away; starting the process, a model change still in flight, or the previous turn's checkpoint must not delay it.

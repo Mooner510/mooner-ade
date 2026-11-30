@@ -1,5 +1,7 @@
 import { appKey, appKeyInTerminal, keyBelongsToField, keyPlace, matches, showAppKey } from './shortcuts';
 export { matches } from './shortcuts';
+import { openSettingsSection } from './app-events';
+import { sections, type Section } from './settings-sections';
 import { forwardRef, Fragment, memo, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { api, ApiError, basename, beside, chatLeaf, editorLeaf, equalize, findLeaf, isDiffTab, isLeaf, isTerminal, leafList, leaves, mapLeaf, newId, pruneDead, remove, split, type Leaf, type Pane } from './api';
 import { agentArgs, defaultSettings, preloadMonaco, statusLayout, usageHue, type Settings } from './Editor';
@@ -62,6 +64,8 @@ export type WorkspaceHandle = { requestClose(forceAsk?: boolean): Promise<boolea
   // Selects a tab (and one of its panes) and moves the keyboard into it: the next-attention key and the palette's tab search.
   reveal(tabId: string, paneId?: string): void };
 // when: the key only counts in that situation (Ctrl+Tab while an editor has the focus); otherwise it goes on to the field or the shell.
+// Commands an agent may not run through the ADE control plugin (`ui/command`): typing into a terminal, and the duplicate key bindings.
+const UI_COMMAND_BLOCKED = new Set(['sendEof', 'sendToChat', 'palette2', 'nextTab2', 'prevTab2']);
 export type Command = { id: string; label: string; keys?: string; run(): void | Promise<unknown>; when?(event: KeyboardEvent): boolean } &
   ({ hidden?: false; icon: IconName } | { hidden: true; icon?: never });
 export type SystemInfo = { cpu: number; cores: number; memory: { total: number; used: number }; uptime: number; platform: string; hostname: string };
@@ -307,6 +311,13 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const report = useCallback((cause: unknown) => pushError(root, errorText(cause)), [root]);
   const switching = useRef(new Set<string>());
   const run = (operation: () => Promise<unknown>) => { void operation().catch(report); };
+  function runUiCommand(id: unknown) {
+    if (typeof id !== 'string') return;
+    const section = /^settings:(\w+)$/.exec(id)?.[1];
+    if (section) { if (sections.some(item => item.id === section)) openSettingsSection(section as Section); return; }
+    const command = refs.commands.current.find(item => item.id === id);
+    if (command && !UI_COMMAND_BLOCKED.has(id)) run(async () => { await command.run(); });
+  }
   const refresh = useCallback(async () => { const state = await call<Snapshot>('snapshot'); setProject(state); return state; }, [call]);
   const send = useCallback((message: object) => hub.send({ ...message, projectId: refs.project.current?.id }), [hub]);
   // A dialog that replaces another one cancels it: its caller (e.g. a terminal holding an Enter back) would otherwise wait forever.
@@ -752,6 +763,10 @@ ${where}`, [
           }
           // A plugin started a chat in this project (a header plugin's work): it shows up as a tab.
           else if (message.type === 'plugin/chat') { if (!tabOf(message.id)) void takeOver(undefined, { ...chatLeaf(message.cwd, message.agent), id: message.id }); }
+          // The built-in ADE control plugin runs one of this window's own commands for an agent (new tab, split, a panel, a settings section).
+          else if (message.type === 'ui/command') runUiCommand(message.command);
+          // …or changed settings (local server `settings/patch`): they apply at once, and the next save writes them back unchanged.
+          else if (message.type === 'settings/changed') { if (message.settings && typeof message.settings === 'object' && !Array.isArray(message.settings)) setSettings(previous => ({ ...previous, ...message.settings })); }
           // A stream of file events (an agent at work) refreshes Git at most twice a second; a hidden window catches up when it shows (visibilitychange).
           else if (message.type === 'fs') {
             for (const listener of fileListeners.current) listener(message.paths || []);

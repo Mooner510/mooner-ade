@@ -21,8 +21,9 @@ ADE 0.6.3의 플러그인 계약을 API v1로 정의합니다. `plugin.json`의 
 |---|---|---|
 | v1 | 지원 | ADE 0.6.3의 계약 |
 | v2 | 지원 | v1에 [콘솔 탭](#콘솔-탭-console-api-v2)(`console`)을 더함. 매니페스트 `console`, `init.features`의 `console`, `console` 메시지. 작업공간은 v1과 같음 ([스키마](../apps/plugin-api/v2/manifest.schema.json), [IPC](../apps/plugin-api/v2/ipc.schema.json)) |
+| v3 | 지원 | v2에 [채팅 명령](#채팅-명령-slashcommands-api-v3)(`slashCommands`)과 [피드백 제안](#피드백-제안-feedbackpropose-api-v3)(`feedback/propose`)을 더함. `init.apiVersions`(이 앱이 실행하는 API 목록), `init.features`에 `slashCommands`·`feedback.propose`와 v1의 `workspace.quiet`·`workspace.lazyOutput`·`confirm.alt` ([스키마](../apps/plugin-api/v3/manifest.schema.json), [IPC](../apps/plugin-api/v3/ipc.schema.json)) |
 
-v2는 v1의 모듈을 다시 씁니다(`apps/plugin-api/v2/host.js`). v1을 종료하려면 v2가 쓰는 부분을 v2 폴더로 먼저 옮깁니다.
+v2는 v1의 모듈을, v3는 v1·v2의 모듈을 다시 씁니다(`apps/plugin-api/v2/host.js`, `v3/host.js`, `v3/workspace.js`). 앞 버전을 종료하려면 뒤 버전이 쓰는 부분을 그 폴더로 먼저 옮깁니다.
 
 ## 내장 플러그인
 
@@ -36,7 +37,29 @@ v2는 v1의 모듈을 다시 씁니다(`apps/plugin-api/v2/host.js`). v1을 종�
 - 에이전트 도구를 **확인 없이 실행**하도록 요청할 수 있습니다(`terminal` 메시지의 `autoApprove`). 설치한 플러그인이 보내면 무시됩니다. 저장소를 바꾸는 도구(`ASK_MCP_TOOLS`, 지금은 에이전트 버스의 `merge_my_worktree`·`integrate_worktrees`)는 이때도 확인을 묻습니다.
 - 에이전트 버스는 작업공간 계약(v1) 밖의 앱 내부 요청 몇 개(`chat/worktree/*`의 일부, 줄이지 않은 `chat/peers`)를 쓸 수 있습니다. 앱의 일부라서이며, 플러그인 API 계약이 아니고 설치한 플러그인에는 열리지 않습니다(`chat-worktree-routes.js`의 `builtinWorkspaceRequest`).
 
-지금 들어 있는 것: **에이전트 버스**(`agent-bus`) — 채팅의 Claude·Codex·Cursor 에이전트가 서로 메시지를 주고받습니다. [AGENT_BUS.md](AGENT_BUS.md) 참고.
+지금 들어 있는 것:
+
+- **에이전트 버스**(`agent-bus`) — 채팅의 Claude·Codex·Cursor 에이전트가 서로 메시지를 주고받습니다. [AGENT_BUS.md](AGENT_BUS.md) 참고.
+- **ADE 조작**(`ade-control`, API v3) — 채팅의 에이전트가 MCP 도구(`ade_control`)로 MoonerADE를 조작합니다. 아래 [ADE 조작](#ade-조작-ade-control).
+
+### ADE 조작 (`ade-control`)
+
+사용자가 채팅에서 "오른쪽에 Codex 채팅 열어 줘", "설정의 Git 섹션 열어 줘", "테마 바꿔 줘"처럼 말하면 에이전트가 쓰는 도구입니다. 도구는 그 채팅의
+프로젝트를 연 창에만 작용하고, 호스트는 부른 쪽이 열린 채팅인지 `chat/peers`로 확인합니다. 내장이라 도구를 확인 없이 실행합니다(`autoApprove`).
+
+| 도구 | 하는 일 |
+|---|---|
+| `ade_state` | 앱 버전, 열린 프로젝트, 이 프로젝트 창의 탭과 pane |
+| `ade_command` | 창의 명령 하나(명령 팔레트와 같음): 새 탭, `new<agent>`·`split<agent>`, 분할, 탭과 pane 닫기·이동·최대화, Git 로그, 팔레트, 테마 전환 등. 목록은 `builtin-plugins/ade-control/commands.mjs` |
+| `ade_open` | 변경 내역, 사용 기록, 피드백, 플러그인, Git, 팔레트, 단축키, 설정 또는 `settings:<섹션>` |
+| `ade_settings_get` / `ade_settings_set` | 앱 설정(`app-state.json`의 `settings`) 읽기와 바꾸기. 바꾼 값은 열린 창에 바로 적용됩니다(`settings/changed`) |
+| `ade_update_check` | 앱, CLI 에이전트, 설치한 플러그인의 새 버전 확인(설치는 하지 않음) |
+| `ade_feedback_submit` | MoonerADE에 대한 피드백을 [피드백 제안](#피드백-제안-feedbackpropose-api-v3)으로 보냄. 사용자가 확인 창에서 **제출**을 눌러야 보내집니다 |
+
+- **바꿀 수 없는 설정**(`ui-state.js`의 `SETTINGS_LOCKED`): 채팅 기본 권한과 자동 설정, 에이전트 실행 인자, 터미널 셸, MCP 신뢰, 피드백 초안 도구와 AI 문맥, WakaTime.
+  플러그인 승인·켜기, 업데이트 방식, API 키, Hub·GitHub 로그인은 앱 설정 파일에 없으므로 도구가 닿지 않습니다. 이미 저장된 설정 키만, 같은 형식의 값으로만 바뀝니다.
+- `ui/command`, `settings/get`, `settings/patch`는 이 플러그인만 쓰는 앱 내부 요청입니다(`chat-worktree-routes.js`의 `builtinWorkspaceRequest`). 창은 자기 명령 목록에 있는 것만 실행하고, 터미널에 입력하는 명령(`sendEof`)은 받지 않습니다.
+- 채팅에서만 씁니다(`chatOnly`). 끄면 새로 시작하는 채팅부터 도구가 빠집니다.
 
 ## 쓰는 법
 
@@ -233,7 +256,7 @@ Hub가 출처이고, GitHub는 Hub를 모르는 옛 MoonerADE와 Hub에 로그�
 - 경로는 모두 플러그인 폴더 안의 상대 경로이고 `/`로 씁니다. `..`과 절대 경로, `:`(NTFS 대체 데이터 스트림)는 받지 않습니다.
 - `name`과 `description`은 승인 확인 창에 그대로 나오므로 제어 문자와 글자 방향을 바꾸는 문자를 쓸 수 없습니다.
   `name`에 있으면 받지 않고, `description`에서는 지웁니다(줄바꿈은 두 줄까지 남깁니다).
-- `terminal`, `mcp`, `workspace`, `feedback`, `header`, `icon`은 선택입니다. API v2는 `console`(콘솔 탭)도 받습니다.
+- `terminal`, `mcp`, `workspace`, `feedback`, `header`, `icon`은 선택입니다. API v2는 `console`(콘솔 탭)도, API v3는 `slashCommands`(채팅 명령)도 받습니다.
 - `icon`은 플러그인을 나타내는 SVG 파일 하나(플러그인 폴더 안, `.svg`, 32 KiB 이하)입니다. 설정 → 플러그인 목록과 상세 화면, 헤더 패널, 상단 바 버튼에 이 아이콘이 나옵니다.
   MoonerADE는 이 SVG를 모양(투명도)만 쓰는 마스크로 그리고 색은 주변 글자색으로 칠하므로, 앱의 다른 아이콘처럼 테마와 버튼 상태를 따릅니다.
   그래서 `viewBox="0 0 24 24"`, 채움 없이 선 굵기 1.7 정도의 선 아이콘으로 그리면 잘 어울립니다(선 색은 상관없습니다). 이미지로만 쓰여 SVG 안의 스크립트는 실행되지 않고 외부 파일도 읽지 않습니다.
@@ -368,6 +391,27 @@ MoonerADE → 플러그인
 | `{type:'console', run, op:'error', message}` | 실행하지 못함(500자) |
 
 모양이 다른 메시지와 `console`을 선언하지 않은 플러그인의 메시지는 버립니다.
+
+### 채팅 명령 (`slashCommands`, API v3)
+
+`"apiVersion": 3`인 플러그인은 채팅의 `/` 메뉴에 명령을 더할 수 있습니다(8개까지). 사람이 `/이름 나머지 글`을 보내면 채팅에는 입력한 그대로 남고,
+에이전트에게는 플러그인이 정한 지시문이 갑니다. 지시문의 `$ARGUMENTS`는 나머지 글로 바뀌고, `$ARGUMENTS`가 없으면 나머지 글이 지시문 끝에 붙습니다.
+
+```json
+"slashCommands": [{ "name": "plugin-maker", "description": "플러그인 만들기", "hint": "[만들 플러그인 설명]", "prompt": "commands/plugin-maker.md" }]
+```
+
+- `name`은 `[a-z][a-z0-9-]{1,31}`, `description` 200자, `hint` 60자, `prompt`는 플러그인 폴더 안 `.md` 파일(16 KiB 이하)입니다. 파일은 승인한 내용(SHA-256)에 포함됩니다.
+- 플러그인이 실행 중일 때만 메뉴에 나옵니다. 에이전트에게 같은 이름의 명령이 있으면 그 명령이 이름을 갖고, 플러그인 명령은 `<플러그인 id>:<이름>`으로 나옵니다.
+- 지시문은 로컬 서버가 `chat/send`에서 바꿔 넣으므로 PC 창, 원격 화면, 폰 모두 같습니다. 승인 확인 창과 업데이트 검토에 명령 이름이 나옵니다.
+
+### 피드백 제안 (`feedback/propose`, API v3)
+
+`workspace` 권한이 있는 v3 플러그인은 MoonerADE에 대한 피드백을 제안할 수 있습니다: `{type:'workspace', op:'api', action:'feedback/propose', input:{title, body, types?}}`.
+
+- MoonerADE가 네이티브 확인 창(제목 `플러그인: <이름>`, 피드백 제목과 본문 앞부분, **제출**/취소)을 띄웁니다. **제출**을 누를 때만 사람이 확인한 피드백으로 피드백 요청에 남기고 보냅니다.
+- 취소하면 `CANCELLED` 오류로 답합니다. 보내지 못하면 오류로 답하고 피드백은 피드백 요청에 남습니다. 답은 사람이 고를 때까지 오지 않습니다.
+- 확인 창은 앱이 직접 띄우고 로컬 서버는 앱이 확인했다고 표시한 요청만 받으므로, 플러그인이 확인을 건너뛸 수 없습니다.
 
 ### 작업공간 (`workspace`)
 

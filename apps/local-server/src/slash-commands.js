@@ -291,3 +291,26 @@ export async function listCommands(cwd, home = os.homedir(), { env = {}, probe =
   catalogNames = [...new Set([...catalogNames, ...builtinCommandNames(agent)])];
   return mergeCommandCatalog(catalogNames, metadata);
 }
+
+// The chat commands of running plugins (API v3) after the agent's own. A name the agent already has stays the agent's; the plugin's is then
+// offered as `<plugin id>:<name>`. The prompt stays here: `chat/send` swaps it in (pluginPrompt), so every screen (PC, phone) runs it the same way.
+export function withPluginCommands(commands, plugin = []) {
+  const taken = new Set(commands.map(item => item.name)), out = [...commands];
+  for (const item of plugin) {
+    const name = taken.has(item.name) ? `${item.plugin}:${item.name}` : item.name;
+    if (taken.has(name)) continue;
+    taken.add(name);
+    out.push({ name, description: item.description, ...(item.hint && { hint: item.hint }) });
+  }
+  return out;
+}
+// What the agent gets for a message that runs a plugin's chat command (`/name rest` or `/<plugin id>:name rest`), or undefined for any other message.
+// A bare name the agent has a command of its own (`agentNames`) stays the agent's, as in the menu (withPluginCommands).
+export function pluginPrompt(text, plugin = [], agentNames = []) {
+  const match = /^\/([a-z0-9][\w:-]*)(?:\s+([\s\S]*))?$/.exec(text.trim());
+  if (!match) return undefined;
+  const typed = match[1], command = plugin.find(item => `${item.plugin}:${item.name}` === typed || (item.name === typed && !agentNames.includes(typed)));
+  if (!command) return undefined;
+  const args = (match[2] ?? '').trim();
+  return command.prompt.includes('$ARGUMENTS') ? command.prompt.replaceAll('$ARGUMENTS', args) : args ? `${command.prompt}\n\n${args}` : command.prompt;
+}
