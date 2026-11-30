@@ -10,8 +10,8 @@ const formatTokens = (count: number) => count >= 1e6 ? `${(count / 1e6).toFixed(
 const clockTime = (at: number) => new Date(at).toLocaleTimeString('ko-KR', { hour12: false });
 // Claude Code's prompt cache for the conversation at hand. Each main-thread request reads it and restarts its TTL from that request's start;
 // once the TTL runs out the next request writes the whole conversation again, which costs many times a read. The chip always counts down
-// (hot → warm for the last `warn`% → cold); after a compaction it shows the archive icon without a countdown until the next request. `working` stays on the prop so callers need not change; a running turn does not freeze the label.
-export const CacheTimer = memo(function CacheTimer({ cache, warn = 20 }: { cache: ClaudeCache; working: boolean; warn?: number }) {
+// (hot → warm for the last `warn`% → cold; `quiet`, the sidebar's, keeps just the flame while it is hot); after a compaction it shows the archive icon without a countdown until the next request. `working` stays on the prop so callers need not change; a running turn does not freeze the label.
+export const CacheTimer = memo(function CacheTimer({ cache, warn = 20, quiet }: { cache: ClaudeCache; working: boolean; warn?: number; quiet?: boolean }) {
   const expires = cacheExpires(cache), compacts = cache.compactAt !== undefined, done = cache.compacted;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -21,6 +21,7 @@ export const CacheTimer = memo(function CacheTimer({ cache, warn = 20 }: { cache
     return () => clearInterval(timer);
   }, [expires, !!done]);
   const { state, left, total } = cacheTimerState(cache, now, warn);
+  const bare = quiet && state === 'hot'; // the sidebar shows only the flame while there is plenty of time left
   const seconds = Math.ceil(left / 1000), ttl = cache.ttl >= 3600 ? '1시간' : `${Math.round(cache.ttl / 60)}분`;
   const write = cache.ttl >= 3600 ? 2 : 1.25, read = cacheReadShare(cache.model), ratio = Math.round(write / read), tokens = formatTokens(cache.tokens);
   const compactLine = done ? `${done.trigger === 'manual' ? '수동' : '자동'} Compact, ${clockTime(done.at)}${done.before && done.after ? `, ${formatTokens(done.before)} → ${formatTokens(done.after)} 토큰` : ''}` : '';
@@ -35,7 +36,7 @@ export const CacheTimer = memo(function CacheTimer({ cache, warn = 20 }: { cache
     {state === 'hot' && <Icon name="flame" size={12} />}
     {state === 'cold' && <Icon name="snowflake" size={12} />}
     {state === 'compacted' && <Icon name="archive" size={12} />}
-    {left > 0 && <b>{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</b>}
-    {state !== 'compacted' && <i />}
+    {left > 0 && !bare && <b>{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</b>}
+    {state !== 'compacted' && !bare && <i />}
   </span>;
 });

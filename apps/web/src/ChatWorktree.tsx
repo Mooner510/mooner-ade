@@ -25,9 +25,9 @@ export function WorktreeBadge({ info, compact = false, onClick }: { info: Worktr
     : <span className="wt-badge" data-tone={badge.tone} data-out={info.inside ? undefined : ''} data-compact={compact || undefined} title={badge.title}>{body}</span>;
 }
 
-// The sidebar's mark for a tab or pane whose chat holds a worktree (main.tsx).
+// The sidebar's mark for a tab or pane whose chat holds a worktree (main.tsx): only the icon (its colour is the state), the counts are in the tooltip.
 export function WorktreeRowMark({ mark }: { mark: WorktreeMark }) {
-  return <span className="wt-badge" data-tone={mark.tone} data-out={mark.inside ? undefined : ''} title={mark.title} aria-label={`worktree ${mark.label}`}><SettingGlyph icon="account_tree" size={11} />{mark.ahead > 0 && <span className="wt-ahead">↑{mark.ahead}</span>}{mark.dirty > 0 && <span className="wt-dirty">●{mark.dirty}</span>}</span>;
+  return <span className="wt-badge" data-tone={mark.tone} data-out={mark.inside ? undefined : ''} title={mark.title} aria-label={`worktree ${mark.label}`}><SettingGlyph icon="account_tree" size={11} /></span>;
 }
 
 type Hook = { id: string; state: unknown; call: Call; busy: boolean; fresh: boolean; title: string; fail(cause: unknown): void; prefill(text: string): void };
