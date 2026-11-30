@@ -13,7 +13,7 @@ import { NATIVE_LANG, parseUi } from './ui-spec';
 import { UiSpecView } from './UiBlocks';
 import { MermaidBlock } from './mermaid-block';
 import { ChatMedia } from './ChatMedia';
-import { MEDIA_LANG, parseChatMedia } from './chat-media';
+import { MEDIA_LANG, markdownMedia, parseChatMedia } from './chat-media';
 import { remoteClient } from './transport';
 
 // A small Markdown renderer for chat replies. It builds React elements (no HTML strings except Monaco's escaped syntax colouring), so model output cannot inject markup,
@@ -148,6 +148,10 @@ function renderNode(node: Node, key: string, live: boolean, media: boolean) {
       if (node.lang === UI_LANG || node.lang === NATIVE_LANG) return <UiBlock key={key} code={node.code} lang={node.lang} open={node.open} live={live} />;
       if (node.lang.toLowerCase() === 'mermaid') return node.open ? <CodeBlock key={key} code={node.code} lang="mermaid" /> : <MermaidBlock key={key} code={node.code} />;
       return <CodeBlock key={key} code={node.code} lang={node.lang} />;
+    case 'img': {
+      const spec = media && markdownMedia(node.src, node.alt);
+      return spec ? <ChatMedia key={`${key}:${spec.type}:${spec.src}`} media={spec} /> : <p key={key}>{node.alt || node.src}</p>;
+    }
     case 'quote': return <blockquote key={key}>{lines(node.text)}</blockquote>;
     case 'hr': return <hr key={key} />;
     case 'list': {
