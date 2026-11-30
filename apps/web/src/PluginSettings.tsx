@@ -426,8 +426,8 @@ export function PluginSettings({ query = '' }: { query?: string }) {
     const result = noticeFor(plugin.folder);
     const updated = result?.step === 'update' && !result.error;
     return <li key={plugin.folder}>
-      <PluginRow plugin={plugin} busy={busy} updated={updated} onOpen={() => setSelected(plugin.folder)} onUpdate={() => run(`${plugin.folder}:update`, () => bridge.installUpdate!(plugin.id!, plugin.update?.sha256 && plugin.update.latest ? { version: plugin.update.latest, apiVersion: plugin.update.apiVersion, sha256: plugin.update.sha256 } : undefined))} />
-      {result?.step === 'update' && result.error && <Callout tone="error">{result.text}</Callout>}
+      <PluginRow plugin={plugin} busy={busy} updated={updated} onOpen={() => setSelected(plugin.folder)} onSwitch={next => switchPlugin(plugin, state.enabled, bridge, run, next)} onUpdate={() => run(`${plugin.folder}:update`, () => bridge.installUpdate!(plugin.id!, plugin.update?.sha256 && plugin.update.latest ? { version: plugin.update.latest, apiVersion: plugin.update.apiVersion, sha256: plugin.update.sha256 } : undefined))} />
+      {(result?.step === 'update' || result?.step === 'switch') && result.error && <Callout tone="error">{result.text}</Callout>}
     </li>;
   })}</ul>;
 
@@ -498,13 +498,35 @@ function StatePill({ state, label }: { state: State; label?: string }) {
   return <span className="plugin-pill" data-tone={stateTone(state)}>{state === 'starting' ? <span className="plugin-spinner" aria-hidden="true" /> : <i aria-hidden="true" />}{label || stateLabel[state]}</span>;
 }
 
+// The on/off switch of a plugin (list row and detail header): a built-in plugin's own on/off; an installed one is on while approved
+// (and plugins run), off revokes the approval.
+function pluginOn(plugin: PluginInfo) {
+  return plugin.builtin ? plugin.builtinEnabled !== false : ['starting', 'running', 'error', 'stopped'].includes(plugin.state);
+}
+// Approving needs the plugin feature on; when it is off, turn it on first (two native dialogs, either can be cancelled).
+function approvePlugin(plugin: PluginInfo, enabled: boolean, bridge: PluginsBridge) {
+  return async () => {
+    if (!enabled) { const next = await bridge.setEnabled(true); if (!next.enabled) return next; }
+    return bridge.approve(plugin.folder);
+  };
+}
+function switchPlugin(plugin: PluginInfo, enabled: boolean, bridge: PluginsBridge, run: Run, next: boolean) {
+  const id = plugin.id;
+  if (!id) return;
+  if (plugin.builtin) run(`${plugin.folder}:switch`, () => bridge.setBuiltin(id, next));
+  else if (!next) run(`${plugin.folder}:switch`, () => bridge.revoke(id));
+  else run(`${plugin.folder}:switch`, plugin.state === 'off' ? () => bridge.setEnabled(true) : approvePlugin(plugin, enabled, bridge));
+}
+
 // One line per plugin in the list: what it is, what it adds and whether it runs. Everything else is on its detail page.
-function PluginRow({ plugin, busy, updated, onOpen, onUpdate }: { plugin: PluginInfo; busy: string; updated: boolean; onOpen(): void; onUpdate(): void }) {
+// The switch turns it on or off without opening the page; an off plugin is drawn dimmer.
+function PluginRow({ plugin, busy, updated, onOpen, onUpdate, onSwitch }: { plugin: PluginInfo; busy: string; updated: boolean; onOpen(): void; onUpdate(): void; onSwitch(next: boolean): void }) {
+  const on = pluginOn(plugin), switchable = Boolean(plugin.id) && !['invalid', 'incompatible'].includes(plugin.state);
   const left = plugin.state === 'incompatible' ? 0 : setupLeft(plugin), canUpdate = hasUpdate(plugin) && Boolean(plugin.id) && Boolean(plugin.update!.source) && plugin.update!.status !== 'needs-login';
   const updateStatus = plugin.update?.status;
   const updating = busy === `${plugin.folder}:update` || updateStatus === 'downloading' || updateStatus === 'installing';
   // A div, not a button: the update button inside it must not be a button within a button.
-  return <div role="button" tabIndex={0} className="plugin-row setting-hit" data-tone={stateTone(plugin.state)} onClick={onOpen} aria-label={`${plugin.name} 열기`}
+  return <div role="button" tabIndex={0} className="plugin-row setting-hit" data-tone={stateTone(plugin.state)} data-on={on} onClick={onOpen} aria-label={`${plugin.name} 열기`}
     onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onOpen(); } }}>
     <PluginMark plugin={plugin} />
     <span className="plugin-row-text">
@@ -521,6 +543,8 @@ function PluginRow({ plugin, busy, updated, onOpen, onUpdate }: { plugin: Plugin
     </span>}
     {updated && <span className="plugin-row-updated" role="status"><Icon name="check" size={14} />업데이트 완료</span>}
     <StatePill state={plugin.state} label={plugin.state === 'incompatible' ? apiStatusLabel(plugin.apiStatus) : undefined} />
+    {switchable && <input type="checkbox" role="switch" className="plugin-row-switch" aria-label={`${plugin.name} 사용`} checked={on} disabled={Boolean(busy)}
+      onClick={event => event.stopPropagation()} onChange={event => onSwitch(event.target.checked)} />}
     <Icon name="chevronRight" size={16} />
   </div>;
 }
@@ -539,20 +563,11 @@ function PluginDetail({ plugin, enabled, busy, notice, run, bridge, onBack }: { 
   const button = (step: string, label: string, action: () => Promise<PluginsState>, options: { primary?: boolean; icon?: IconName; title?: string; className?: string } = {}) =>
     <BusyButton className={[options.primary ? 'primary' : '', options.className ?? ''].join(' ')} busy={Boolean(busy)} running={busy === `${plugin.folder}:${step}`} icon={options.icon} title={options.title}
       onClick={() => run(`${plugin.folder}:${step}`, action)}>{label}</BusyButton>;
-  // Approving needs the plugin feature on; when it is off, turn it on first (two native dialogs, either can be cancelled).
-  const approve = async () => {
-    if (!enabled) { const next = await bridge.setEnabled(true); if (!next.enabled) return next; }
-    return bridge.approve(plugin.folder);
-  };
+  const approve = approvePlugin(plugin, enabled, bridge);
 
-  // The header switch: a built-in plugin's own on/off; an installed one is on while approved (and plugins run), off revokes the approval.
-  const on = plugin.builtin ? plugin.builtinEnabled !== false : ['starting', 'running', 'error', 'stopped'].includes(plugin.state);
-  const toggle = (next: boolean) => {
-    if (!id) return;
-    if (plugin.builtin) run(`${plugin.folder}:switch`, () => bridge.setBuiltin(id, next));
-    else if (!next) run(`${plugin.folder}:switch`, () => bridge.revoke(id));
-    else run(`${plugin.folder}:switch`, plugin.state === 'off' ? () => bridge.setEnabled(true) : approve);
-  };
+  // The header switch (same as the one on the list row).
+  const on = pluginOn(plugin);
+  const toggle = (next: boolean) => switchPlugin(plugin, enabled, bridge, run, next);
 
   // What MoonerADE's own steps do, as buttons inside the guide.
   const adeButton = (step: AdeStep) => {

@@ -979,6 +979,11 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .plugin-row-updated { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 500; color: var(--add); animation: pop-in .2s var(--ease-out); }
 .plugin-row-updated > .icon { flex: none; }
 .plugin-row-update .plugin-button { min-height: 0; height: 28px; padding: 0 10px; gap: 5px; font-size: 12px; }
+.plugin-row-switch { margin-left: 2px; }
+/* An off plugin is drawn dimmer (its switch and state stay clear); hovering the row brings it back. */
+.plugin-row .plugin-mark, .plugin-row .plugin-row-text { transition: opacity .15s; }
+.plugin-row[data-on=false] .plugin-mark, .plugin-row[data-on=false] .plugin-row-text { opacity: .5; }
+.plugin-row[data-on=false]:hover .plugin-mark, .plugin-row[data-on=false]:hover .plugin-row-text { opacity: .8; }
 .plugin-row:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
 .plugin-row > .icon:last-child { flex: none; color: var(--faint); transition: translate .18s var(--ease-out), color .12s; }
 .plugin-row:hover > .icon:last-child { color: var(--fg); translate: 2px 0; }
