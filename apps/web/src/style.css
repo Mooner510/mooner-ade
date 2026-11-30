@@ -861,11 +861,11 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .setting-control .accent-choices button[aria-checked=true] { box-shadow: 0 0 0 2px var(--overlay), 0 0 0 4px var(--swatch); }
 .setting-control .range-value { min-width: 26px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 .setting-control input[type=text], .setting-control input[type=password] { width: 220px; }
-.setting-control input[type=checkbox], .plugins input[role=switch] { appearance: none; flex: none; width: 34px; height: 20px; margin: 0; padding: 0; border-radius: 10px; position: relative; cursor: pointer; background: var(--border-strong); border: 0; transition: background .12s; }
-.setting-control input[type=checkbox]::after, .plugins input[role=switch]::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .12s; }
-.setting-control input[type=checkbox]:checked, .plugins input[role=switch]:checked { background: var(--accent); }
-.setting-control input[type=checkbox]:checked::after, .plugins input[role=switch]:checked::after { transform: translateX(14px); }
-.plugins input[role=switch]:disabled { cursor: default; opacity: .5; }
+.setting-control input[type=checkbox], .plugins input[role=switch], .clip-menu input[role=switch] { appearance: none; flex: none; width: 34px; height: 20px; margin: 0; padding: 0; border-radius: 10px; position: relative; cursor: pointer; background: var(--border-strong); border: 0; transition: background .12s; }
+.setting-control input[type=checkbox]::after, .plugins input[role=switch]::after, .clip-menu input[role=switch]::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .12s; }
+.setting-control input[type=checkbox]:checked, .plugins input[role=switch]:checked, .clip-menu input[role=switch]:checked { background: var(--accent); }
+.setting-control input[type=checkbox]:checked::after, .plugins input[role=switch]:checked::after, .clip-menu input[role=switch]:checked::after { transform: translateX(14px); }
+.plugins input[role=switch]:disabled, .clip-menu input[role=switch]:disabled { cursor: default; opacity: .5; }
 .plugins input[role=switch]:focus-visible { outline: 1px solid var(--focus); outline-offset: 2px; }
 .setting-note { color: var(--muted); margin: 6px 0 0; padding-left: 10px; border-left: 2px solid var(--border-strong); font-size: 12px; }
 .setting-control input[type=color] { width: 40px; height: 32px; padding: 2px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--input); cursor: pointer; }
@@ -887,8 +887,6 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .setting-error { display: flex; align-items: center; gap: 6px; color: var(--error); }
 .settings-body .mono { font-family: var(--mono); font-size: 12px; word-break: break-all; }
 .statusbar .plugin-badge, .statusbar .clip-link { display: inline-flex; align-items: center; gap: 4px; border-radius: 4px; padding: 0 6px; color: var(--accent-fg); background: var(--accent); }
-.statusbar .clip-link { max-width: 160px; }
-.statusbar .clip-link span { overflow: hidden; text-overflow: ellipsis; }
 .clip-menu { inset: auto; margin: 0; padding: 10px 12px; width: 300px; max-width: calc(100vw - 16px); z-index: 30; white-space: normal; color: var(--fg); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px #0005; font-size: 12px; overflow: auto; overscroll-behavior: contain; animation: pop-in .12s var(--ease-out); }
 :root[data-scheme=light] .clip-menu { box-shadow: 0 4px 16px #0000001f; }
 @media (prefers-reduced-motion: reduce) { .clip-menu { animation: none; } }
@@ -903,6 +901,13 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .clip-preview img { display: block; max-width: 100%; max-height: 140px; margin: 0 auto 6px; object-fit: contain; border-radius: 4px; }
 .clip-send { padding: 6px 8px; border-radius: 6px; background: var(--accent); color: var(--accent-fg); }
 .clip-send:disabled { opacity: .6; }
+.clip-toggle { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.clip-toggle > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.clip-toggle small { color: var(--muted); font-size: 11px; line-height: 1.35; }
+.clip-toggle.sub { padding-left: 12px; }
+.clip-menu .clip-section { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
+.clip-menu .clip-section strong { font-size: 12px; color: var(--muted); font-weight: 600; }
+.clip-menu:focus { outline: none; }
 .clip-menu footer { display: flex; gap: 8px; justify-content: flex-end; }
 .clip-menu footer button { color: var(--muted); background: transparent; padding: 2px 4px; }
 .welcome-clip { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; align-items: center; }

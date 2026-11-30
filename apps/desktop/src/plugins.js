@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readSystemClipboard, writeSystemClipboard } from './clipboard-share.js';
+import { createClipboardSync } from './clipboard-sync.js';
 import { createPluginManager, createPluginStore, probeMcpTools } from './plugin-core.js';
 import { createHubClient } from './hub-client.js';
 import { createGithub, githubClientId, machineAccounts, machineToken } from './plugin-updates.js';
@@ -25,7 +26,11 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   const store = createPluginStore({ file: path.join(userData, 'plugins.bin'), crypto: safeStorage });
   let terminal = { node: terminalNode, plugins: [] }, error = null;
 
+  // The status-bar clipboard menu's auto-detect (clipboard-sync.js) follows whether the remote plugin runs; `sync` is made once the manager exists.
+  let sync = null, remoteRunning = false;
   const publish = snapshot => {
+    remoteRunning = (snapshot?.plugins ?? []).some(plugin => plugin.id === 'mooner-remote' && plugin.state === 'running');
+    sync?.refresh();
     const window = getWindow();
     if (window && !window.isDestroyed()) window.webContents.send('ade:plugins-state', { ...snapshot, error });
   };
@@ -97,6 +102,7 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     // A paired device sent its clipboard. It is written here and the window is told only who sent it, never the contents.
     onClipboard: message => {
       if (!writeSystemClipboard(clipboard, nativeImage, message?.clip)) return;
+      sync?.wrote();
       const from = typeof message?.from?.name === 'string' ? message.from.name.slice(0, 80) : '';
       const window = getWindow();
       if (window && !window.isDestroyed()) window.webContents.send('ade:clipboard-received', { from, kind: message.clip.kind === 'image' ? 'image' : 'text' });
@@ -112,6 +118,11 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     ...(testApi && firstCheckMs > 0 && { firstCheckMs })
   });
 
+  sync = createClipboardSync({
+    clipboard, file: path.join(userData, 'clipboard-share.json'), hostRunning: () => remoteRunning,
+    send: clip => manager.sendClipboard(clip, ''), stage: item => manager.stageClipboard(item),
+    onState: state => { const window = getWindow(); if (window && !window.isDestroyed()) window.webContents.send('ade:clipboard-sync', state); }
+  });
   const installPickedZip = file => manager.installZip(String(file), { picked: true });
   const handlers = {
     state: () => ({ ...manager.snapshot(), error }),
@@ -126,6 +137,9 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     // The status-bar clipboard menu: what is copied now, and sending it to a connected device (or all of them).
     readClipboard: () => ({ clip: readSystemClipboard(clipboard) }),
     sendClipboard: (clip, deviceId) => manager.sendClipboard(clip, deviceId),
+    // Auto-detect and send-at-once: the two switches, and what is ready for a device (a preview only, never the clip).
+    clipboardSync: () => sync.state(),
+    setClipboardSync: patch => sync.setSettings(patch),
     setMcp: (id, change) => manager.setMcp(String(id), { ...(typeof change?.tool === 'string' && { tool: change.tool }), enabled: change?.enabled === true }),
     refreshTools: id => manager.refreshTools(String(id)),
     openFolder: async () => { const failure = await shell.openPath(dir); if (failure) throw new Error(failure); return manager.snapshot(); },
@@ -209,6 +223,6 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     // A feedback submission from the server: { meta, images:[{path, mime}] } -> { ok, issueNumber?, error? }.
     submitFeedback: ({ meta, images }) => manager.submitFeedback({ meta, images }),
     queryFeedbackStatus: ({ keys, have }) => manager.queryFeedbackStatus({ keys, have }),
-    close: () => manager.close()
+    close: () => { sync.close(); manager.close(); }
   };
 }
