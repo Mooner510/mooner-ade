@@ -488,10 +488,8 @@ summary { cursor: pointer; }
 .quick li > .icon { align-self: center; flex: none; }
 .quick ul:has(> li > .icon) > li:not(.none, :has(> .icon))::before { content: ""; flex: 0 0 16px; }
 .quick li.selected { background: var(--selected); }
-.quick li.primary { padding-block: 10px; font-weight: 600; background: color-mix(in srgb, var(--focus) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--focus) 45%, transparent); }
-.quick li.primary.selected { background: color-mix(in srgb, var(--focus) 26%, transparent); }
-.quick li.primary > .icon { color: var(--focus); }
-.quick li.primary + li:not(.primary) { margin-top: 4px; }
+.quick li.divider { margin-bottom: 7px; position: relative; }
+.quick li.divider::after { content: ""; position: absolute; left: 4px; right: 4px; bottom: -4px; border-bottom: 1px solid var(--border); }
 .quick li small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quick li kbd { margin-left: auto; }
 .quick li.none { color: var(--muted); cursor: default; }
@@ -597,6 +595,7 @@ body.resizing .shell { transition: none; }
 /* Sidebar: only on tabs you are not looking at, pushed right; whatever follows it (alert, dot, close) sits right after it. */
 .folder-tab > .cache-timer, .group-pane > .cache-timer { margin-left: auto; height: 18px; --pad: 4px; }
 .folder-tab > .cache-timer ~ *, .group-pane > .cache-timer ~ * { margin-left: 0; }
+.folder-tab > .cache-timer + .attn-dot, .group-pane > .cache-timer + .attn-dot { margin-left: -3px; }
 /* a split tab: a light box with a header (drags the whole tab) and one indented row per terminal (drags just that one) */
 .folder-group { display: flex; flex-direction: column; min-width: 0; padding: 0 0 3px; margin: 2px 0; border: 1px solid var(--border); border-radius: 8px; }
 .folder-group.active { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
@@ -2419,7 +2418,7 @@ button.chat-chip:hover { background: var(--hover); }
 /* Entrances play once, on items that arrived live ([data-enter]); a replayed history and anything re-rendered never replays them. `backwards`, not `both`:
    a finished entrance must not pin opacity over the fold's own transition. */
 .chat-thread .chat-msg.user[data-enter] { transform-origin: 100% 100%; animation: chat-pop .42s var(--spring) backwards; }
-.chat-thread :is(.chat-row, .chat-msg.command-output, .chat-divider)[data-enter] { animation: chat-rise .4s var(--ease) backwards; }
+.chat-thread :is(.chat-row, .chat-msg.command-output, .chat-divider, .tc-card)[data-enter] { animation: chat-rise .4s var(--ease) backwards; }
 .chat-thread .chat-msg.error[data-enter] { animation: chat-shake .45s var(--ease) backwards; }
 .chat-approval, .chat-question { animation: chat-pop-up .45s var(--spring) both; transform-origin: 50% 100%; }
 .chat-approval[data-played], .chat-question[data-played] { animation: none; }

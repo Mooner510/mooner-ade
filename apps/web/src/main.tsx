@@ -852,7 +852,7 @@ function Shell() {
                     onClick={select} onKeyDown={event => rowKeys(event, select, () => owner()?.closeTab(tab.id, true))} onContextMenu={event => openMenu(event)}
                     onDoubleClick={() => owner()?.renameTab(tab.id)} onAuxClick={event => { if (event.button === 1) owner()?.closeTab(tab.id); }}>
                     <span className="folder-tab-mark" aria-hidden="true"><Icon name={tab.kind === 'launcher' ? 'plus' : tab.agent || (tab.kind === 'chat' ? 'claude' : 'terminal')} size={13} />{tab.kind === 'chat' && <span className="mark-chat"><Icon name="chat" size={9} /></span>}</span><span className="folder-tab-label" data-tip-overflow="">{tab.label}</span>{trail(tab)}{tab.worktree && <WorktreeRowMark mark={tab.worktree} />}
-                    {!on && settings.cacheTimer && tab.cache && <CacheTimer cache={tab.cache} working={tab.working} warn={settings.cacheWarn} />}
+                    {!on && settings.cacheTimer && tab.cache && <CacheTimer cache={tab.cache} working={tab.working} warn={settings.cacheWarn} quiet />}
                     {alert(tab)}{close}
                   </div>{dropHint}</li>;
                 // A split tab: a header that drags the whole tab, and one row per terminal that drags just that terminal.
@@ -867,7 +867,7 @@ function Shell() {
                       draggable onPointerDownCapture={notePress} onDragStart={event => startDrag(event, pane.id)} onDragEnd={endDrag}
                       onClick={focus} onKeyDown={event => rowKeys(event, focus, () => owner()?.closePane(pane.id, true), pane.id)} onContextMenu={event => openMenu(event, pane.id)}>
                       <span className="folder-tab-mark" aria-hidden="true"><Icon name={pane.kind === 'launcher' ? 'plus' : pane.kind === 'editor' ? 'code' : pane.agent || (pane.kind === 'chat' ? 'claude' : 'terminal')} size={13} />{pane.kind === 'chat' && <span className="mark-chat"><Icon name="chat" size={9} /></span>}</span><span className="folder-tab-label" data-tip-overflow="">{pane.label}</span>{trail(pane)}{pane.worktree && <WorktreeRowMark mark={pane.worktree} />}
-                      {!(on && pane.focused) && pane.cache && <CacheTimer cache={pane.cache} working={pane.working} />}
+                      {!(on && pane.focused) && pane.cache && <CacheTimer cache={pane.cache} working={pane.working} quiet />}
                       {alert(pane)}
                       <button className="ptab-close" tabIndex={-1} aria-label={`${pane.label} 닫기`} onClick={event => { event.stopPropagation(); owner()?.closePane(pane.id, true); }}><Icon name="x" size={12} /></button>
                     </li>; })}

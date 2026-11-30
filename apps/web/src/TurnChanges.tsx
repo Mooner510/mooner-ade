@@ -2,6 +2,7 @@
 // and the dialog Rewind and that undo open. The data side is turn-changes.ts; the server side apps/local-server/src/chat-snapshots.js.
 import { createContext, useContext, useEffect, useState } from 'react';
 import type { AssistantItem, Item } from './chat-model';
+import { Collapse } from './Collapse';
 import { FileIcon } from './FileIcon';
 import { Icon } from './Icon';
 import { Modal } from './views';
@@ -35,13 +36,13 @@ function FileRow({ file, onOpen }: { file: TurnFile; onOpen?(): void }) {
     : <div className="tc-file" title={`${statusLabel[file.status]}: ${file.path}`}>{body}</div>;
 }
 
-// Small turns open with their files listed; a long list starts folded to its header.
-export function TurnChangesCard({ changes }: { changes: TurnChanges }) {
+// Always starts folded to its header; a card that arrives live rises in like the other thread rows, and the list opens with the shared Collapse.
+export function TurnChangesCard({ changes, enter }: { changes: TurnChanges; enter?: boolean }) {
   const ctx = useContext(TurnFilesContext);
-  const [open, setOpen] = useState(changes.count <= 4);
+  const [open, setOpen] = useState(false);
   if (!changes.count || !ctx) return null;
   const more = changes.count - changes.files.length, diff = Boolean(changes.from && changes.to);
-  return <div className="tc-card" data-open={open || undefined}>
+  return <div className="tc-card" data-open={open || undefined} data-enter={enter || undefined}>
     <button type="button" className="tc-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
       <Icon name="diff" size={14} />
       <strong>이 턴 동안 바뀐 파일 {changes.count}개</strong>
@@ -49,10 +50,10 @@ export function TurnChangesCard({ changes }: { changes: TurnChanges }) {
       <span className="tc-hint">에이전트 외의 변경도 섞일 수 있어요</span>
       <Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} />
     </button>
-    {open && <div className="tc-files">
+    <Collapse open={open}><div className="tc-files">
       {changes.files.map(file => <FileRow key={`${file.original ?? ''}>${file.path}`} file={file} onOpen={diff ? () => openDiffTab(ctx.projectId, turnDiffSpec(ctx.chatId, changes, file)) : undefined} />)}
       {more > 0 && <p className="tc-more">외 {more}개 파일</p>}
-    </div>}
+    </div></Collapse>
   </div>;
 }
 

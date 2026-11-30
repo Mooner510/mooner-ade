@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon, type IconName } from './Icon';
 import { fuzzy } from './palette-model';
 
-export type QuickItem = { id: string; detail?: string; keys?: string; primary?: boolean } &
+export type QuickItem = { id: string; detail?: string; keys?: string; divider?: boolean } &
   ({ label: string; icon: IconName } | { label: '확인' | '취소'; icon?: never });
 export type QuickRequest =
   | { kind: 'pick'; title: string; items: QuickItem[]; resolve(value: string | null): void; source?: QuickSource; placeholder?: string; initial?: string }
@@ -68,7 +68,7 @@ export function QuickInput({ request, onClose }: { request: QuickRequest; onClos
       }}>
       <div className="quick-head"><p className={sentence ? 'quick-message' : 'quick-title'}>{first}</p>{detail && <p className="quick-note">{detail}</p>}</div>
       {typed && <input ref={input} value={value} aria-label={first} placeholder={request.kind === 'input' ? '' : request.placeholder ?? '검색'} onChange={event => setValue(event.target.value)} />}
-      {request.kind !== 'input' && <ul role="listbox">{items.map((item, position) => <li key={item.id} role="option" aria-selected={position === index} className={[position === index && 'selected', item.primary && 'primary'].filter(Boolean).join(' ')} onMouseMove={() => setIndex(position)} onMouseDown={event => { event.preventDefault(); finish(item.id); }}>
+      {request.kind !== 'input' && <ul role="listbox">{items.map((item, position) => <li key={item.id} role="option" aria-selected={position === index} className={[position === index && 'selected', item.divider && 'divider'].filter(Boolean).join(' ')} onMouseMove={() => setIndex(position)} onMouseDown={event => { event.preventDefault(); finish(item.id); }}>
         {item.icon && <Icon name={item.icon} size={14} />}<span>{item.label}</span>{item.detail && <small>{item.detail}</small>}{item.keys && <kbd>{item.keys}</kbd>}</li>)}{!items.length && <li className="none">{source?.empty?.(value) ?? '일치하는 항목이 없습니다.'}</li>}</ul>}
     </div>
   </div>;

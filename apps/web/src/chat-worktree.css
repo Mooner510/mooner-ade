@@ -71,4 +71,7 @@ button.wt-badge:hover { background: color-mix(in srgb, var(--wt) 22%, transparen
 .wt-row-sub { color: var(--muted); font-size: 11.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wt-row-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
 /* Sidebar rows (main.tsx): just the mark; the tooltip says the rest. */
-.folder-tab .wt-badge, .group-pane .wt-badge { max-width: 92px; margin-left: auto; padding: 0 5px; font-size: 10px; }
+/* In the sidebar the mark is just the icon in the state's colour (no pill): the row's room goes to the title. */
+.folder-tab .wt-badge, .group-pane .wt-badge { flex: none; margin-left: auto; padding: 0; border: 0; background: none; }
+.folder-tab .wt-badge + .cache-timer, .group-pane .wt-badge + .cache-timer { margin-left: -6px; }
+.folder-tab .wt-badge + .attn-dot, .group-pane .wt-badge + .attn-dot { margin-left: 0; }
