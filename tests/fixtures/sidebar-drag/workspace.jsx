@@ -8,7 +8,10 @@ export function Workspace({ ref, root, onStatus }) {
       { id: 'group', label: 'Group', panes: [{ id: 'one', label: 'Terminal one', kind: 'terminal', focused: true }, { id: 'two', label: 'Terminal two', kind: 'terminal', agent: 'codex' }] },
       { id: 'other', label: 'Other terminal', panes: [] }
     ];
-    onStatus(root, { id: 'project', name: 'Project', loaded: true, attention: 0, activeTab: 'group', tabs: location.pathname === '/reverse' ? tabs.reverse() : tabs });
+    const [, order, extra] = location.pathname.split('/');
+    if (order === 'reverse') tabs.reverse();
+    if (extra === 'extra') tabs.push({ id: 'extra', label: 'Extra terminal', panes: [] });
+    onStatus(root, { id: 'project', name: 'Project', loaded: true, attention: 0, activeTab: 'group', tabs });
   }, [root, onStatus]);
   return null;
 }

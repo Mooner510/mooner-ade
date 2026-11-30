@@ -195,15 +195,6 @@ export function PluginPanel({ plugin, wide, toggleWide, onSettings, onClose }: {
 }
 const actionClass = (action: ViewAction) => [action.primary && 'primary', action.danger && 'danger'].filter(Boolean).join(' ') || undefined;
 
-// Status-bar items of running plugins. Always shown (not part of the status bar layout) so that a plugin cannot work unseen.
-export function PluginBadges({ onOpen }: { onOpen(): void }) {
-  const state = usePluginsState();
-  const badges = (state?.plugins ?? []).filter(plugin => plugin.state === 'running' && plugin.badge);
-  return <>{badges.map(plugin => <button key={plugin.folder} className={`plugin-badge ${plugin.badge!.tone}`} title={`플러그인: ${plugin.name}`} onClick={onOpen}>
-    <Icon name="plugin" size={13} />{plugin.badge!.text}
-  </button>)}</>;
-}
-
 // Drawn from the module grid as SVG elements, so nothing a plugin sends is injected as markup.
 function QrCode({ text, label, size = 200 }: { text: string; label: string; size?: number }) {
   const cells = useMemo(() => {

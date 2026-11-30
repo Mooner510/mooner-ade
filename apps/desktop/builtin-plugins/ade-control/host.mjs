@@ -63,7 +63,7 @@ const remember = (what, ok) => { recent.unshift({ at: Date.now(), what: what.sli
 
 // A short picture of the project's window: tabs and what each pane holds.
 function layoutOf(snapshot) {
-  const leaves = (pane, out = []) => { if (!pane) return out; if (Array.isArray(pane.children)) pane.children.forEach(child => leaves(child, out)); else out.push({ kind: pane.kind ?? 'terminal', ...(pane.agent && { agent: pane.agent }), ...(pane.kind === 'editor' && { files: pane.tabs ?? [] }) }); return out; };
+  const leaves = (pane, out = []) => { if (!pane) return out; if (Array.isArray(pane.children)) pane.children.forEach(child => leaves(child, out)); else out.push({ id: pane.id, kind: pane.kind ?? 'terminal', ...(pane.agent && { agent: pane.agent }), ...(pane.kind === 'editor' && { files: pane.tabs ?? [] }) }); return out; };
   const ui = snapshot?.ui ?? {};
   return { activeTab: ui.activeTab ?? '', tabs: (ui.paneTabs ?? []).map(tab => ({ id: tab.id, title: tab.title ?? '', panes: leaves(tab.pane) })) };
 }
@@ -79,7 +79,8 @@ async function handle(request) {
   switch (request.op) {
     case 'state': {
       const [snapshot, app] = await Promise.all([api('snapshot', { projectId }), api('app/state').catch(() => null)]);
-      return { appVersion, project: { id: projectId, root: snapshot?.root ?? '' }, openProjects: (app?.openProjects ?? []).map(item => item.root), window: layoutOf(snapshot), you: { chat: me.id, agent: me.agent, title: me.title } };
+      const layout = layoutOf(snapshot);
+      return { appVersion, project: { id: projectId, root: snapshot?.root ?? '' }, openProjects: (app?.openProjects ?? []).map(item => item.root), window: layout, you: { chat: me.id, tab: layout.tabs.find(tab => tab.panes.some(pane => pane.id === me.id))?.id, agent: me.agent, title: me.title } };
     }
     case 'command': case 'open': {
       const command = request.op === 'open' ? (OPEN[args.target] ?? (TARGETS.includes(args.target) ? args.target : null)) : (COMMANDS.includes(args.command) ? args.command : null);

@@ -31,7 +31,7 @@ import { createTerminalStatus } from './terminal-status.js';
 import { createTerminalBuffer } from './terminal-buffer.js';
 import { createTerminalSize, typedInput, validSize } from './terminal-size.js';
 import { watchProjectFiles } from './project-watch.js';
-import { readTerminalSession, seedTerminalSession, setAgentMcpServers, syncClaudeSession, terminalAgentCommand, terminalSessionShell } from './terminal-sessions.js';
+import { readLiveClaudeSession, readTerminalSession, seedTerminalSession, setAgentMcpServers, syncClaudeSession, terminalAgentCommand, terminalSessionShell } from './terminal-sessions.js';
 import { listCliSessions, importCliSession, defaultClaudeDir } from './cli-sessions.js';
 import { importCursorCliSession, readCodexConversation, readCursorConversation } from './cli-conversations.js';
 import { cursorConfigDir, forkCursorSession, listCursorSessions } from './cursor-sessions.js';
@@ -909,9 +909,11 @@ async function route(action, input, project) {
   // Cursor has no auto/bypass mode of its own; its Run Everything switch (every permission request is allowed) is what bypassPermissions means for the bus.
   if (action === 'chat/peers') {
     const scope = input.scope === 'all' ? [...projects.values()] : project ? [project] : [];
+    // The sidebar tab that holds each chat (a chat's id is its pane's id), from the saved layout: tabId lets an agent use a tab id where it would use a chat id.
+    const holds = (pane, id) => !pane ? false : Array.isArray(pane.children) ? pane.children.some(child => holds(child, id)) : pane.id === id;
     return scope.flatMap(item => [...item.chats.entries()].map(([id, chat]) => {
-      const state = chat.state();
-      return { id, projectId: item.id, project: path.basename(item.root), agent: chat.agent, sessionId: state.sessionId || '', title: state.chatTitle || '', status: state.status, cwd: chat.cwd, permissionMode: chat.agent === 'cursor' && state.runEverything === true ? 'bypassPermissions' : state.permissionMode, lastUser: chat.lastUserInstruction?.() ?? null, lastUsers: chat.recentUserInstructions?.() ?? [] };
+      const state = chat.state(), tab = (item.state.ui?.paneTabs ?? []).find(candidate => holds(candidate.pane, id));
+      return { id, ...(tab && { tabId: tab.id, ...(tab.title && { tabTitle: tab.title }) }), projectId: item.id, project: path.basename(item.root), agent: chat.agent, sessionId: state.sessionId || '', title: state.chatTitle || '', status: state.status, cwd: chat.cwd, permissionMode: chat.agent === 'cursor' && state.runEverything === true ? 'bypassPermissions' : state.permissionMode, lastUser: chat.lastUserInstruction?.() ?? null, lastUsers: chat.recentUserInstructions?.() ?? [] };
     }));
   }
   if (action === 'recent/remove') {
@@ -2017,8 +2019,9 @@ const processTable = createProcessTable();
 let sshPolling = false;
 let sshLook = { key: '', at: 0 };
 const sshTimer = setInterval(async () => {
-  if (sshPolling || ![...projects.values()].some(project => [...project.terminals.values()].some(terminal => !terminal.exited))) return;
+  if (sshPolling) return;
   const live = [...projects.values()].flatMap(project => [...project.terminals.values()].filter(terminal => !terminal.exited && terminal.native.pid));
+  if (!live.length) { sshLook.key = ''; return; }
   // One process listing serves every terminal, so it is skipped only while none of them opened, closed or printed (see QUIET_RECHECK_MS).
   const key = live.map(terminal => `${terminal.native.pid}:${terminal.activeAt}`).join(',');
   if (key === sshLook.key && Date.now() - sshLook.at < QUIET_RECHECK_MS) return;
@@ -2043,12 +2046,19 @@ const sshTimer = setInterval(async () => {
       // Each project may run Claude under its own account, whose folder holds this process's session file and transcript.
       let cache = null;
       if (agent === 'claude' && agentPid && !ssh) {
-        const dir = await accounts.agentFolder('claude', agentPid, project.root).catch(() => null);
-        if (dir) {
-          await syncClaudeSession(project.directory, id, agentPid, dir).catch(() => {});
-          cache = await readClaudeCache(dir, agentPid, terminal.cache).catch(() => null);
+        // Busy terminals trigger a shared process scan, but only their own output should hurry a transcript read.
+        if (terminal.agentPid === agentPid && quiet(terminal, 'cacheLook')) cache = terminal.cache;
+        else {
+          terminal.cacheLook = { activeAt: terminal.activeAt, at: Date.now() };
+          const dir = await accounts.agentFolder('claude', agentPid, project.root).catch(() => null);
+          const session = dir && await readLiveClaudeSession(dir, agentPid).catch(() => null);
+          if (session) {
+            await syncClaudeSession(project.directory, id, agentPid, dir, session).catch(() => {});
+            cache = await readClaudeCache(dir, agentPid, terminal.cache, session).catch(() => null);
+          }
         }
-      }
+      } else terminal.cacheLook = undefined;
+      if (terminal.exited || project.terminals.get(id) !== terminal) continue;
       terminal.cache = cache;
       // Over ssh the remote poller below owns the cache and the session state; it stops once the agent or the ssh session is gone.
       if (!(ssh && agent === 'claude') && terminal.remoteClaude) { terminal.remoteClaude = null; terminal.status.setRemote(null); }

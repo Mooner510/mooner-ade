@@ -22,7 +22,7 @@ try {
   const usersBefore = log().filter(e => e.kind === 'user').length;
   const text = await c.ev(`return document.querySelector('${card}').textContent`);
   assert.match(text, /차단했습니다/); assert.match(text, /Merge Without Review/); assert.match(text, /Bash\(gh pr merge 13 --merge --delete-branch\)/);
-  assert.match(text, /규칙으로 만들 수 없어/, 'the compound command has no exact rule');
+  assert.match(text, /규칙으로 만들 수 없어/, 'a substitution has no exact rule');
   assert.equal(await c.ev(`return ${button('승인만')}.disabled`), true, 'allow-only needs a rule for every picked row');
   await c.shot('blocked-card');
   // Only the plain command: allow-only becomes possible, and nothing is sent to the agent.

@@ -201,11 +201,16 @@ export async function terminalSessionShell(directory, id, shell) {
 
 // Claude keeps the live conversation ID of each running process in <config>/sessions/<pid>.json, so a terminal's ID
 // stays exact even when the SessionStart hook never ran (e.g. a terminal that predates the hook).
-export async function syncClaudeSession(directory, id, pid, configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')) {
+export async function readLiveClaudeSession(configDir, pid) {
   let live;
   try { live = JSON.parse(await fs.readFile(path.join(configDir, 'sessions', `${pid}.json`), 'utf8')); }
-  catch (error) { if (error.code === 'ENOENT' || error instanceof SyntaxError) return false; throw error; }
-  if (live?.pid !== pid || !uuid.test(live.sessionId)) return false;
+  catch (error) { if (error.code === 'ENOENT' || error instanceof SyntaxError) return null; throw error; }
+  return live?.pid === pid && uuid.test(live.sessionId) ? live : null;
+}
+
+export async function syncClaudeSession(directory, id, pid, configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), live) {
+  if (live === undefined) live = await readLiveClaudeSession(configDir, pid);
+  if (!live) return false;
   if (await readTerminalSession(directory, id, 'claude') === live.sessionId) return false;
   const root = folder(directory, id);
   await fs.mkdir(root, { recursive: true, mode: 0o700 });

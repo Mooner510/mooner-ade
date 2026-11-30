@@ -1,5 +1,5 @@
 /* A chat's git worktree (ChatWorktree.tsx): the branch badge, the start-screen choice, the worktree panel and merge flow, and the list of chat worktrees. */
-.wt-badge { --wt: var(--worktree); display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 220px; padding: 1px 7px; border: 1px solid color-mix(in srgb, var(--wt) 45%, transparent); border-radius: 999px;
+.wt-badge { --wt: var(--accent); display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 220px; padding: 1px 7px; border: 1px solid color-mix(in srgb, var(--wt) 45%, transparent); border-radius: 999px;
   background: color-mix(in srgb, var(--wt) 12%, transparent); color: color-mix(in srgb, var(--wt) 80%, var(--fg)); font: 500 11px/1.5 var(--mono); white-space: nowrap; cursor: default; }
 button.wt-badge { cursor: pointer; }
 button.wt-badge:hover { background: color-mix(in srgb, var(--wt) 22%, transparent); }
@@ -12,13 +12,10 @@ button.wt-badge:hover { background: color-mix(in srgb, var(--wt) 22%, transparen
 .wt-badge[data-out] { --wt: var(--muted); border-style: dashed; }
 .wt-badge[data-compact] { max-width: 160px; padding: 0 6px; font-size: 10.5px; }
 .pane-title .wt-badge { flex: none; }
-.pane-tools .wt-badge[data-compact] { box-sizing: border-box; justify-content: center; width: 22px; height: 20px; padding: 0; border-radius: 6px; line-height: 1; }
+.pane-tools .wt-badge[data-compact] { box-sizing: border-box; justify-content: center; width: 22px; height: 20px; padding: 0; border-color: transparent; border-radius: 6px; line-height: 1; }
 .wt-badge[data-icon] { box-sizing: border-box; justify-content: center; width: 28px; height: 28px; padding: 0; border-color: transparent; border-radius: 10px; background: color-mix(in srgb, var(--wt) 14%, transparent); }
 .wt-badge[data-icon] .icon { line-height: 1; }
 .wt-foot { display: inline-flex; align-items: center; min-width: 0; }
-/* A chat that works in its worktree: a coloured edge on the header. */
-:root { --worktree: #3ec9a7; }
-.chat-pane[data-wt] .pane-tools { box-shadow: inset 0 2px 0 var(--worktree); background: color-mix(in srgb, var(--worktree) 8%, var(--surface)); }
 .chat-foot:is([data-fit="3"], [data-fit="4"]) .wt-foot .wt-label, .chat-composer[data-compact] .wt-foot .wt-label { display: none; }
 
 .wt-start { display: inline-flex; align-items: center; align-self: center; gap: 7px; margin: 0 0 0 6px; padding: 6px 12px; border: 1px dashed var(--border-strong); border-radius: 7px; background: transparent; color: var(--muted); font-size: 12px; }
@@ -27,6 +24,17 @@ button.wt-badge:hover { background: color-mix(in srgb, var(--wt) 22%, transparen
 .wt-start b { font-family: var(--mono); font-weight: 500; }
 
 .wt-modal { width: min(620px, 94vw); }
+/* The close picker has already dimmed the workspace. Keep it dimmed during the handoff. */
+.wt-from-close::backdrop { background: #0005; }
+.wt-from-close[open]:not(.closing)::backdrop { animation: none; }
+.wt-merge-notices:empty { display: none; }
+.wt-merge-notices { flex: none; display: flex; flex-wrap: wrap; gap: 6px; max-height: 22dvh; overflow: auto; padding: 5px 8px; border-top: 1px solid var(--border); background: var(--bg); }
+.wt-merge-notice { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; min-width: 0; max-width: 100%; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); font-size: 12px; }
+.wt-merge-notice p { margin: 2px 0 0; color: var(--muted); overflow-wrap: anywhere; }
+.wt-merge-notice progress { display: block; width: 100%; height: 5px; margin: 4px 0 1px; accent-color: var(--accent); }
+.wt-merge-notice-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.wt-merge-notice-actions button { padding: 3px 5px; border-radius: 4px; color: var(--accent); font-size: inherit; }
+.wt-merge-notice-actions button:hover { background: var(--hover); }
 .wt-modal h2 { display: flex; align-items: center; gap: 6px; }
 .wt-modal .wt-branch { font: 500 13px var(--mono); color: var(--accent); }
 .wt-body { display: flex; flex-direction: column; gap: 12px; padding: 12px 18px 16px; overflow: auto; font-size: 12.5px; }

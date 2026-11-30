@@ -292,16 +292,15 @@ body.resizing .right-panel { transition: none; }
 .pane-anchor { position: relative; }
 .pane-content { position: absolute; inset: 0; transform-origin: top left; }
 .pane-content > * { flex: 1; min-width: 0; }
-/* A fresh split: the new pane springs open (reaches its size in ~0.1s, overshoots ~9%, then settles) while its neighbour gives way; flex-grow is animated from 0 to the inline value.
-   linear() is a damped spring, 1 - e^(-7t), cos(2π, 1.3t). Keep the duration under markSplit's 800ms expiry (Panes.tsx). */
-.split-slot[data-fresh] { overflow: hidden; animation: split-grow .45s linear(0, .566, .935, 1.079, 1.089, 1.052, 1.018, .999, .994, .995, .997, .999, 1); }
-.split-slot[data-fresh] > :not(.divider) { animation: split-fade .18s ease-out backwards; }
+/* Size the split once. Only the new pane's entrance animates so the neighbouring transcript or terminal does not reflow every frame. */
+.split-slot[data-fresh="row"] { --split-enter: 8px 0; }
+.split-slot[data-fresh="column"] { --split-enter: 0 8px; }
+.split-slot[data-fresh] > .pane-anchor { animation: split-enter .18s var(--ease-out) backwards; }
 /* Copy of a pane that just closed (Panes.tsx playGhost): a flex item in the layout while its box folds, with the copy's own animations stopped so it does not replay its entrance. */
 .pane-ghost { display: flex; min-width: 0; min-height: 0; overflow: hidden; pointer-events: none; }
 .pane-ghost, .pane-ghost * { animation: none !important; transition: none !important; }
-@keyframes split-grow { from { flex-grow: 0; } }
-@keyframes split-fade { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .split-slot[data-fresh], .split-slot[data-fresh] > * { animation: none; } }
+@keyframes split-enter { from { opacity: 0; translate: var(--split-enter); } }
+@media (prefers-reduced-motion: reduce) { .split-slot[data-fresh] > .pane-anchor { animation: none; } }
 .divider { position: absolute; z-index: 5; touch-action: none; background: transparent; border-radius: 3px; }
 .row > .split-slot > .divider { width: 6px; right: -3px; top: 0; height: 100%; cursor: col-resize; }
 .column > .split-slot > .divider { height: 6px; bottom: -3px; left: 0; width: 100%; cursor: row-resize; }
@@ -581,7 +580,7 @@ body.resizing .shell { transition: none; }
 .folder-head:hover em { display: none; }
 .folder-actions button { width: 22px; height: 22px; padding: 0; display: grid; place-items: center; color: var(--muted); background: transparent; border: 0; border-radius: 5px; }
 .folder-actions button:hover { color: var(--fg); background: var(--raised); }
-.folder-tabs { list-style: none; margin: 2px 0 4px 12.5px; padding: 0 0 0 6px; border-left: 1px solid var(--border); display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.folder-tabs { position: relative; list-style: none; margin: 2px 0 4px 12.5px; padding: 0 0 0 6px; border-left: 1px solid var(--border); display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .pane-drop-zone { min-height: 32px; margin-top: 4px; display: flex; align-items: center; justify-content: center; gap: 4px; border: 1px dashed var(--accent); border-radius: 6px; color: var(--accent); background: var(--accent-soft); font-size: 11px; }
 .folder-tab { position: relative; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 6px; border-radius: 6px; color: var(--muted); font-size: 12.5px; cursor: pointer; user-select: none; min-width: 0; }
 .folder-tab[draggable=true] { cursor: grab; }
@@ -624,17 +623,15 @@ body.resizing .shell { transition: none; }
 .group-pane.dragging { opacity: .4; }
 /* drag to reorder tabs */
 .folder-tabs > li { position: relative; }
-/* Keep the insertion line and the gap around it inside the tab's drop hit area. */
-.folder-tabs[data-dragging] > li[draggable=true]::before, .folder-tabs[data-dragging] > li[draggable=true]::after { content: ''; position: absolute; z-index: 1; left: 0; right: 0; height: 2px; padding: 3px 0; box-sizing: content-box; background-clip: content-box; pointer-events: auto; }
-.folder-tabs[data-dragging] > li[draggable=true]::before { top: -5px; }
-.folder-tabs[data-dragging] > li[draggable=true]::after { bottom: -5px; }
+/* The list handles the spaces between rows. Extend the hit area at its outer edges. */
+.folder-tabs[data-dragging] > li[draggable=true]:first-child::before, .folder-tabs[data-dragging] > li[draggable=true]:nth-last-child(1 of [draggable=true])::after { content: ''; position: absolute; left: 0; right: 0; height: 5px; pointer-events: auto; }
+.folder-tabs[data-dragging] > li[draggable=true]:first-child::before { top: -5px; }
+.folder-tabs[data-dragging] > li[draggable=true]:nth-last-child(1 of [draggable=true])::after { bottom: -5px; }
 .folder-tabs > li.dragging { opacity: .4; }
-.folder-tabs > li.drop-before::before, .folder-tabs > li.drop-after::after { content: ''; position: absolute; left: 0; right: 0; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
+.folder-tabs > .tab-drop-line { position: absolute; z-index: 1; left: 6px; right: 0; height: 2px; translate: 0 -50%; border-radius: 1px; background: var(--accent); pointer-events: none; }
 .folder-tabs > li.drop-merge { outline: 2px dashed var(--accent); outline-offset: 1px; border-radius: 8px; background: var(--accent-soft); }
 .drop-hint { position: absolute; z-index: 3; top: 50%; right: 6px; translate: 0 -50%; padding: 1px 7px; font-size: 11px; font-weight: 600; white-space: nowrap; border-radius: 9px; color: var(--accent-fg); background: var(--accent); pointer-events: none; }
 .folder-group > .drop-hint { top: 13px; }
-.folder-tabs > li.drop-before::before { top: -2px; }
-.folder-tabs > li.drop-after::after { bottom: -2px; }
 .folder-empty { padding: 4px 8px; font-size: 12px; color: var(--muted); }
 .folder-empty button { padding: 0 4px; color: var(--accent); text-decoration: underline; }
 .projects-foot { flex: none; display: flex; align-items: center; gap: 4px; padding: 9px 8px; border-top: 1px solid var(--border); }
@@ -889,7 +886,26 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .setting-block:first-child > .setting-group:first-child { margin-top: 0; }
 .setting-error { display: flex; align-items: center; gap: 6px; color: var(--error); }
 .settings-body .mono { font-family: var(--mono); font-size: 12px; word-break: break-all; }
-.statusbar .plugin-badge { display: inline-flex; align-items: center; gap: 4px; border-radius: 4px; padding: 0 6px; color: var(--accent-fg); background: var(--accent); }
+.statusbar .plugin-badge, .statusbar .clip-link { display: inline-flex; align-items: center; gap: 4px; border-radius: 4px; padding: 0 6px; color: var(--accent-fg); background: var(--accent); }
+.statusbar .clip-link { max-width: 160px; }
+.statusbar .clip-link span { overflow: hidden; text-overflow: ellipsis; }
+.clip-menu { inset: auto; margin: 0; padding: 10px 12px; width: 300px; max-width: calc(100vw - 16px); z-index: 30; white-space: normal; color: var(--fg); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px #0005; font-size: 12px; overflow: auto; overscroll-behavior: contain; animation: pop-in .12s var(--ease-out); }
+:root[data-scheme=light] .clip-menu { box-shadow: 0 4px 16px #0000001f; }
+@media (prefers-reduced-motion: reduce) { .clip-menu { animation: none; } }
+.clip-menu:popover-open { display: flex; flex-direction: column; gap: 8px; }
+.clip-menu header { display: flex; align-items: center; gap: 6px; }
+.clip-menu header strong { font-size: 12.5px; }
+.clip-menu header span { margin-left: auto; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.clip-lead, .clip-note, .clip-preview p { margin: 0; }
+.clip-lead, .clip-note { color: var(--muted); }
+.clip-preview { max-height: 180px; overflow: auto; padding: 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); }
+.clip-text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); }
+.clip-preview img { display: block; max-width: 100%; max-height: 140px; margin: 0 auto 6px; object-fit: contain; border-radius: 4px; }
+.clip-send { padding: 6px 8px; border-radius: 6px; background: var(--accent); color: var(--accent-fg); }
+.clip-send:disabled { opacity: .6; }
+.clip-menu footer { display: flex; gap: 8px; justify-content: flex-end; }
+.clip-menu footer button { color: var(--muted); background: transparent; padding: 2px 4px; }
+.welcome-clip { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; align-items: center; }
 .statusbar .plugin-badge.warn { color: #1b1300; background: var(--warn); }
 .statusbar .plugin-badge.error { color: #fff; background: var(--error); }
 /* plugins: the settings list, a plugin's detail page and its header panel. They use the app's own parts (settings rows,

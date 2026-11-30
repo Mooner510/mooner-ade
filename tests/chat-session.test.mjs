@@ -1352,8 +1352,8 @@ test('Claude: an action auto mode blocked is recorded with its call, can be allo
   const { session, events } = await controlSession(t);
   await session.send('blocked'); await until(() => session.state().status === 'idle');
   const denied = events.find(event => event.kind === 'auto_denied');
-  assert.deepEqual({ kind: denied.kind, toolUseId: denied.toolUseId, tool: denied.tool, input: denied.input, reason: denied.reason, rule: denied.rule },
-    { kind: 'auto_denied', toolUseId: 'toolu_blk', tool: 'Bash', input: { command: 'git push origin main' }, reason: 'Merge Without Review', rule: 'Bash(git push origin main)' });
+  assert.deepEqual({ kind: denied.kind, toolUseId: denied.toolUseId, tool: denied.tool, input: denied.input, reason: denied.reason, rules: denied.rules },
+    { kind: 'auto_denied', toolUseId: 'toolu_blk', tool: 'Bash', input: { command: 'git push origin main' }, reason: 'Merge Without Review', rules: ['Bash(git push origin main)'] });
   await assert.rejects(session.allowBlocked(['toolu_nope']), /찾을 수 없는 차단 기록/);
   await session.allowBlocked(['toolu_blk'], { retry: true });
   await until(() => session.state().status === 'idle' && events.some(event => event.kind === 'message' && event.blocks.some(block => /^allow=/.test(block.text ?? ''))));
@@ -1372,7 +1372,7 @@ test('Claude: allowing without a retry keeps the refusal open, and a command tha
   await session.allowBlocked(['toolu_blk'], { retry: true }); // still open: allowing alone is not an answer
   await until(() => session.state().status === 'idle');
   await session.send('blockedcompound'); await until(() => session.state().status === 'idle');
-  assert.equal(events.filter(event => event.kind === 'auto_denied').at(-1).rule, null, 'a compound command has no exact rule');
+  assert.deepEqual(events.filter(event => event.kind === 'auto_denied').at(-1).rules, [], 'a substitution has no exact rule');
   await assert.rejects(session.allowBlocked(['toolu_blk'], { retry: false }), /다시 시도"로만/);
 });
 

@@ -11,6 +11,7 @@ import { BgAnimTip } from './BgAnimTip';
 import { api, basename, chooseFolder } from './api';
 import { RemotePcDialog, remoteBridge } from './RemotePc';
 import { closeRemote, isRemote, onRemoteBack, openEvents, remoteClient, remoteVibrate, startDataSaver, type Events } from './transport';
+import { useClipboardInbox, WelcomeClipBar } from './ClipboardShare';
 import { setDrawer, useDrawer, useMobile, useSwipeClose, closeDrawer } from './mobile';
 import { agentNames, defaultSettings, migrateSettings, syncMonacoTheme, TOUR_VERSION, type Settings } from './Editor';
 import { installThemes, nextTheme, themeById } from './themes';
@@ -69,15 +70,31 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 
 type Entry = { root: string; id: string };
 type Recent = { id?: string; root: string; pinned?: boolean };
-type TabDropMode = 'before' | 'after' | 'merge';
+type TabDrag = { root: string; id: string; pane?: string };
+type TabDrop = { id: string; mode: 'merge' } | { id: string; mode: 'before' | 'after'; y: number };
 type ProjectMenuTarget = { x: number; y: number; root: string; id: string };
 type TabMenuTarget = { x: number; y: number; root: string; tabId: string; paneId?: string };
-function tabDropMode(event: React.DragEvent<Element>, sourceId: string, targetId: string): TabDropMode {
-  const box = event.currentTarget.getBoundingClientRect(), ratio = (event.clientY - box.top) / box.height;
-  if (sourceId === targetId) return ratio < 0.5 ? 'before' : 'after';
-  if (ratio < 0.25) return 'before';
-  if (ratio > 0.75) return 'after';
-  return 'merge';
+function tabDropTarget(list: HTMLUListElement, tabs: WorkspaceStatus['tabs'], y: number, drag: TabDrag): TabDrop | null {
+  const boxes = [...list.querySelectorAll(':scope > li[draggable=true]')].map(row => row.getBoundingClientRect());
+  if (!boxes.length) return null;
+
+  let slot = boxes.findIndex(box => y < box.bottom);
+  if (slot < 0) slot = boxes.length;
+  const box = boxes[slot];
+  if (box && y >= box.top) {
+    const id = tabs[slot].id;
+    if (id === drag.id) return null;
+    const ratio = (y - box.top) / box.height;
+    if (ratio >= 0.25 && ratio <= 0.75) return { id, mode: 'merge' };
+    if (ratio > 0.75) slot++;
+  }
+
+  // The bottom of one tab and the top of the next share one insertion slot.
+  const previous = tabs[slot - 1], next = tabs[slot];
+  if (!drag.pane && (previous?.id === drag.id || next?.id === drag.id)) return null;
+  const bottom = boxes[slot - 1]?.bottom, top = boxes[slot]?.top;
+  const line = bottom === undefined ? top - 1 : top === undefined ? bottom + 1 : (bottom + top) / 2;
+  return { id: (next ?? previous).id, mode: next ? 'before' : 'after', y: line - list.getBoundingClientRect().top };
 }
 const idle: WorkspaceStatus = { id: '', name: '', loaded: false, attention: 0, tabs: [], activeTab: '' };
 const sameStatus = (a: WorkspaceStatus, b: WorkspaceStatus) => (Object.keys(a) as (keyof WorkspaceStatus)[]).every(key => key === 'tabs' ? JSON.stringify(a.tabs) === JSON.stringify(b.tabs) : a[key] === b[key]);
@@ -296,8 +313,10 @@ function TabMenu({ target, tabs, handle, onClose }: { target: TabMenuTarget; tab
       {pane && <>
         {item('externalLink', '새 탭으로 분리', () => handle.movePane(tab.id, pane.id, undefined, 'after'))}
         {item('x', pane.kind === 'chat' ? '이 채팅 닫기' : pane.kind === 'editor' ? '이 편집기 닫기' : '이 터미널 닫기', () => handle.closePane(pane.id), 'Del')}
+        {item('copy', pane.kind === 'chat' ? '채팅 ID 복사' : '분할 ID 복사', () => copyText(pane.id))}
         <hr />
       </>}
+      {item('copy', '탭 ID 복사', () => copyText(tab.id))}
       {item('edit', '이름 바꾸기', () => handle.renameTab(tab.id), 'F2')}
       {item('x', '탭 닫기', () => handle.closeTab(tab.id), pane ? undefined : 'Del')}
     </div></>;
@@ -319,6 +338,7 @@ function WelcomeFeedback({ settings, setSettings, open, setOpen }: { settings: S
   </>;
 }
 function Shell() {
+  useClipboardInbox();
   const [ready, setReady] = useState(false), [booted, setBooted] = useState(false), [bootError, setBootError] = useState('');
   const [entries, setEntries] = useState<Entry[]>([]), [activeRoot, setActiveRoot] = useState('');
   const [status, setStatus] = useState<Record<string, WorkspaceStatus>>({});
@@ -372,7 +392,8 @@ function Shell() {
   }), []);
   const compact = settings.sidebarCompact && !mobile, setCompact = (update: (value: boolean) => boolean) => setSettings(all => ({ ...all, sidebarCompact: update(all.sidebarCompact) }));
   const [folded, setFolded] = useState<Set<string>>(new Set());
-  const [drag, setDrag] = useState<{ root: string; id: string; pane?: string } | null>(null), [dropAt, setDropAt] = useState<{ id: string; mode: 'before' | 'after' | 'merge' } | null>(null);
+  const [drag, setDrag] = useState<TabDrag | null>(null), [dropAt, setDropAt] = useState<TabDrop | null>(null);
+  const endTabDrag = () => { setDrag(null); setDropAt(null); };
   const [menu, setMenu] = useState<TabMenuTarget | null>(null), [projectMenu, setProjectMenu] = useState<ProjectMenuTarget | null>(null);
   const [projectDrag, setProjectDrag] = useState(''), [projectDrop, setProjectDrop] = useState<{ root: string; after: boolean } | null>(null);
   const { hub, connection } = useHub(ready);
@@ -706,7 +727,7 @@ function Shell() {
     return () => window.removeEventListener('keydown', handler, true);
   }, [welcome, report]);
   const welcomeQuickDialog = welcomeQuick && createPortal(<QuickInput key={welcomeQuick.key} request={welcomeQuick.request} onClose={() => setWelcomeQuick(current => current?.key === welcomeQuick.key ? null : current)} />, document.body);
-  if (!entries.length) return booted ? <><main className="welcome" inert={touring}><PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} />{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}<AppUpdate compact={false} /></main><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError && <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div>}</div>;
+  if (!entries.length) return booted ? <><main className="welcome" inert={touring}><PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} />{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}<AppUpdate compact={false} /></main><WelcomeClipBar connection={connection} onOpen={() => setSettingsOpen('plugins')} /><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError && <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div>}</div>;
 
   // The sidebar rows in screen order, for the arrow keys (tree-nav.ts) and the one row that is the Tab stop.
   const treeRows: (TreeRow & { key: string })[] = entries.flatMap(entry => {
@@ -794,7 +815,30 @@ function Shell() {
                 <button tabIndex={-1} aria-label={`${name} 프로젝트 닫기`} onClick={event => { event.stopPropagation(); void closeProject(entry.root, true); }}><Icon name="x" size={14} /></button>
               </span>
             </div>
-            {open && <ul className="folder-tabs" role="group" data-dragging={drag?.root === entry.root ? '' : undefined}>
+            {open && <ul className="folder-tabs" role="group" data-dragging={drag?.root === entry.root ? '' : undefined}
+              onDragOver={event => {
+                if (drag?.root !== entry.root) return;
+                const target = tabDropTarget(event.currentTarget, item.tabs, event.clientY, drag);
+                if (target) {
+                  event.preventDefault(); event.dataTransfer.dropEffect = 'move';
+                  hapticTarget(`t:${target.id}:${target.mode}`);
+                } else event.dataTransfer.dropEffect = 'none';
+                setDropAt(previous => previous && target && previous.id === target.id && previous.mode === target.mode
+                  && (previous.mode === 'merge' || (target.mode !== 'merge' && previous.y === target.y)) ? previous : target);
+              }}
+              onDragLeave={event => { if (drag?.root === entry.root && !event.currentTarget.contains(event.relatedTarget as Node | null)) setDropAt(null); }}
+              onDrop={event => {
+                if (drag?.root !== entry.root) return;
+                event.preventDefault(); event.stopPropagation();
+                const target = tabDropTarget(event.currentTarget, item.tabs, event.clientY, drag);
+                if (target) {
+                  if (drag.pane) owner()?.movePane(drag.id, drag.pane, target.id, target.mode);
+                  else if (target.mode === 'merge') owner()?.mergeTabs(drag.id, target.id);
+                  else owner()?.moveTab(drag.id, target.id, target.mode === 'after');
+                  haptic('generic');
+                }
+                endTabDrag();
+              }}>
               {item.tabs.map((tab, tabIndex) => {
                 const on = selected && tab.id === item.activeTab;
                 const select = () => { setActiveRoot(entry.root); owner()?.selectTab(tab.id); };
@@ -815,55 +859,34 @@ function Shell() {
                   event.preventDefault();
                 };
                 const close = <button className="ptab-close" tabIndex={-1} aria-label={`${tab.label} 탭 닫기`} onClick={event => { event.stopPropagation(); owner()?.closeTab(tab.id, true); }}><Icon name="x" size={12} /></button>;
-                // Edges of a row reorder (a line shows where); the middle merges, labelled so it is never a surprise.
-                const dragging = drag?.root === entry.root && drag.id === tab.id && !drag.pane, mode = dropAt?.id === tab.id && drag?.root === entry.root ? dropAt.mode : null;
-                const dropHint = mode === 'merge' && <span className="drop-hint" aria-hidden="true">{drag?.pane ? '이 탭으로 옮기기' : '분할로 합치기'}</span>;
+                const dragging = drag?.root === entry.root && drag.id === tab.id && !drag.pane;
+                const merging = drag?.root === entry.root && dropAt?.mode === 'merge' && dropAt.id === tab.id;
+                const dropHint = merging && <span className="drop-hint" aria-hidden="true">{drag?.pane ? '이 탭으로 옮기기' : '분할로 합치기'}</span>;
                 const startDrag = (event: React.DragEvent, pane?: string) => {
                   if (dragStartsOnButton(event)) { event.preventDefault(); return; }
                   event.stopPropagation(); setMenu(null);
                   event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', pane || tab.id);
                   setDrag({ root: entry.root, id: tab.id, ...(pane ? { pane } : {}) });
                 };
-                const endDrag = () => { setDrag(null); setDropAt(null); };
                 const dnd = {
                   draggable: true,
                   onPointerDownCapture: notePress,
                   onDragStart: (event: React.DragEvent) => startDrag(event),
-                  onDragEnd: endDrag,
-                  onDragOver: (event: React.DragEvent<HTMLLIElement>) => {
-                    if (!drag || drag.root !== entry.root) return;
-                    if (drag.id === tab.id) { event.dataTransfer.dropEffect = 'none'; setDropAt(null); return; }
-                    event.preventDefault(); event.dataTransfer.dropEffect = 'move';
-                    const next = tabDropMode(event, drag.id, tab.id);
-                    hapticTarget(`t:${tab.id}:${next}`);
-                    setDropAt(previous => previous?.id === tab.id && previous.mode === next ? previous : { id: tab.id, mode: next });
-                  },
-                  onDrop: (event: React.DragEvent) => {
-                    if (!drag) return; // a project being dragged is handled by the project block around this row
-                    event.preventDefault(); event.stopPropagation();
-                    if (drag.root === entry.root && drag.id !== tab.id) {
-                      const next = tabDropMode(event, drag.id, tab.id);
-                      if (drag.pane) owner()?.movePane(drag.id, drag.pane, tab.id, next);
-                      else if (next === 'merge') owner()?.mergeTabs(drag.id, tab.id);
-                      else owner()?.moveTab(drag.id, tab.id, next === 'after');
-                      haptic('generic');
-                    }
-                    endDrag();
-                  }
+                  onDragEnd: endTabDrag
                 };
                 const state = (pane: { asking: boolean; attention: boolean; working: boolean }) => pane.asking ? 'attention' : pane.attention ? 'done' : pane.working ? 'working' : undefined;
                 const trail = (pane: { id: string; asking: boolean; attention: boolean; working: boolean }) => { if (state(pane) !== 'working') return null; const h = [...pane.id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0); /* per-row lap time and phase, stable across renders */ return <span className="agent-trail" aria-hidden="true" style={{ '--lap': `${3.8 + (h % 5) * .35}s`, '--phase': `${-(h % 7) * .7}s` } as React.CSSProperties}><i /><i /><i /><i /></span>; };
                 const alert = (pane: { asking: boolean; attention: boolean }) => pane.asking ? <span className="question-alert" role="img" aria-label="응답 필요"><Icon name="alert" size={15} /></span> : pane.attention && <i className="attn-dot" aria-label="확인 필요" />;
-                if (!tab.panes.length) return <li key={tab.id} role="none" className={`${dragging ? 'dragging' : ''} ${mode ? `drop-${mode}` : ''}`} {...dnd}>
+                if (!tab.panes.length) return <li key={tab.id} role="none" className={`${dragging ? 'dragging' : ''} ${merging ? 'drop-merge' : ''}`} {...dnd}>
                   <div role="treeitem" aria-selected={on} {...treeItem(`t:${entry.root}\t${tab.id}`, 2)} className={`folder-tab ${on ? 'active' : ''}`} data-kind={tab.kind} data-agent={tab.agent} data-agent-state={state(tab)}
                     onClick={select} onKeyDown={event => rowKeys(event, select, () => owner()?.closeTab(tab.id, true))} onContextMenu={event => openMenu(event)}
                     onDoubleClick={() => owner()?.renameTab(tab.id)} onAuxClick={event => { if (event.button === 1) owner()?.closeTab(tab.id); }}>
-                    <span className="folder-tab-mark" aria-hidden="true"><Icon name={tab.kind === 'launcher' ? 'plus' : tab.agent || (tab.kind === 'chat' ? 'claude' : 'terminal')} size={13} />{tab.kind === 'chat' && <span className="mark-chat"><Icon name="chat" size={9} /></span>}</span><span className="folder-tab-label" data-tip-overflow="">{tab.label}</span>{trail(tab)}{tab.worktree && <WorktreeRowMark mark={tab.worktree} />}
+                    <span className="folder-tab-mark" aria-hidden="true"><Icon name={tab.kind === 'launcher' ? 'plus' : tab.agent || (tab.kind === 'chat' ? 'claude' : 'terminal')} size={13} />{tab.kind === 'chat' && <span className="mark-chat"><Icon name="chat" size={9} /></span>}</span><span className="folder-tab-label" data-tip-overflow="">{tab.label}</span>{on && trail(tab)}{tab.worktree && <WorktreeRowMark mark={tab.worktree} />}
                     {!on && settings.cacheTimer && tab.cache && <CacheTimer cache={tab.cache} working={tab.working} warn={settings.cacheWarn} quiet />}
                     {alert(tab)}{close}
                   </div>{dropHint}</li>;
                 // A split tab: a header that drags the whole tab, and one row per terminal that drags just that terminal.
-                return <li key={tab.id} role="none" className={`folder-group ${on ? 'active' : ''} ${dragging ? 'dragging' : ''} ${mode ? `drop-${mode}` : ''}`} {...dnd}
+                return <li key={tab.id} role="none" className={`folder-group ${on ? 'active' : ''} ${dragging ? 'dragging' : ''} ${merging ? 'drop-merge' : ''}`} {...dnd}
                   onAuxClick={event => { if (event.button === 1) owner()?.closeTab(tab.id); }}>
                   <div role="treeitem" aria-selected={on} aria-expanded {...treeItem(`t:${entry.root}\t${tab.id}`, 2)} className="group-head"
                     onClick={select} onKeyDown={event => rowKeys(event, select, () => owner()?.closeTab(tab.id, true))} onContextMenu={event => openMenu(event)} onDoubleClick={() => owner()?.renameTab(tab.id)}>
@@ -871,9 +894,9 @@ function Shell() {
                   </div>
                   <ul className="group-panes" role="group" aria-label={`분할 ${tab.panes.length}개`}>
                     {tab.panes.map(pane => { const focus = () => { setActiveRoot(entry.root); owner()?.selectPane(tab.id, pane.id); }; return <li key={pane.id} role="treeitem" aria-selected={on && pane.focused} {...treeItem(`q:${entry.root}\t${tab.id}\t${pane.id}`, 3)} className={`group-pane ${on && pane.focused ? 'focused' : ''} ${drag?.pane === pane.id ? 'dragging' : ''}`} data-kind={pane.kind === 'chat' ? 'chat' : undefined} data-agent={pane.agent} data-agent-state={state(pane)} data-pane-id={pane.id}
-                      draggable onPointerDownCapture={notePress} onDragStart={event => startDrag(event, pane.id)} onDragEnd={endDrag}
+                      draggable onPointerDownCapture={notePress} onDragStart={event => startDrag(event, pane.id)} onDragEnd={endTabDrag}
                       onClick={focus} onKeyDown={event => rowKeys(event, focus, () => owner()?.closePane(pane.id, true), pane.id)} onContextMenu={event => openMenu(event, pane.id)}>
-                      <span className="folder-tab-mark" aria-hidden="true"><Icon name={pane.kind === 'launcher' ? 'plus' : pane.kind === 'editor' ? 'code' : pane.agent || (pane.kind === 'chat' ? 'claude' : 'terminal')} size={13} />{pane.kind === 'chat' && <span className="mark-chat"><Icon name="chat" size={9} /></span>}</span><span className="folder-tab-label" data-tip-overflow="">{pane.label}</span>{trail(pane)}{pane.worktree && <WorktreeRowMark mark={pane.worktree} />}
+                      <span className="folder-tab-mark" aria-hidden="true"><Icon name={pane.kind === 'launcher' ? 'plus' : pane.kind === 'editor' ? 'code' : pane.agent || (pane.kind === 'chat' ? 'claude' : 'terminal')} size={13} />{pane.kind === 'chat' && <span className="mark-chat"><Icon name="chat" size={9} /></span>}</span><span className="folder-tab-label" data-tip-overflow="">{pane.label}</span>{on && pane.focused && trail(pane)}{pane.worktree && <WorktreeRowMark mark={pane.worktree} />}
                       {!(on && pane.focused) && pane.cache && <CacheTimer cache={pane.cache} working={pane.working} quiet />}
                       {alert(pane)}
                       <button className="ptab-close" tabIndex={-1} aria-label={`${pane.label} 닫기`} onClick={event => { event.stopPropagation(); owner()?.closePane(pane.id, true); }}><Icon name="x" size={12} /></button>
@@ -882,11 +905,12 @@ function Shell() {
                 </li>;
               })}
               {drag?.root === entry.root && drag.pane && <li className="pane-drop-zone" role="presentation"
-                onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; }}
-                onDrop={event => { event.preventDefault(); event.stopPropagation(); owner()?.movePane(drag.id, drag.pane!, undefined, 'after'); haptic('generic'); setDrag(null); setDropAt(null); }}>
+                onDragOver={event => { event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'move'; setDropAt(null); }}
+                onDrop={event => { event.preventDefault(); event.stopPropagation(); owner()?.movePane(drag.id, drag.pane!, undefined, 'after'); haptic('generic'); endTabDrag(); }}>
                 <Icon name="plus" size={13} />여기에 놓으면 새 탭으로 분리
               </li>}
               {item.loaded && !item.tabs.length && <li className="folder-empty">탭 없음 — <button onClick={() => owner()?.newTab()}>새 터미널</button></li>}
+              {drag?.root === entry.root && dropAt && dropAt.mode !== 'merge' && <li className="tab-drop-line" role="presentation" aria-hidden="true" style={{ top: dropAt.y }} />}
             </ul>}
           </section>;
         })}
@@ -910,10 +934,11 @@ function Shell() {
     </nav>
     <div className="ws-stack">
       {entries.map(entry => <Workspace key={entry.root} ref={handleRef(entry.root)}
-        root={entry.root} projectId={entry.id} active={entry.root === current} hub={hub} connection={connection} settings={settings} setSettings={setSettings} projectCommands={projectCommands}
+        root={entry.root} projectId={entry.id} active={entry.root === current} hub={hub} connection={connection} settings={settings} setSettings={setSettings} projectCommands={projectCommands} onActivate={setActiveRoot}
         requestedFile={requestedFile?.root === entry.root ? requestedFile : undefined} onOpenExternalFile={openExternalFile}
         onFileOpened={clearFileRequest}
         onLegacySettings={onLegacySettings} onStatus={onStatus} onFailed={onFailed} onOpenSettings={onOpenSettings} onOpenUsage={openUsage} onOpenRemotePc={canRemotePc ? openRemotePc : undefined} onOpenPlugins={onOpenPlugins} onAgentAlert={onAgentAlert} paletteHost={paletteHost} />)}
+      <div id="worktree-merge-notices" className="wt-merge-notices" />
     </div>
     {projectMenu && <ProjectMenu target={projectMenu} handle={handles.current.get(projectMenu.root)} onPickFile={() => { setActiveRoot(projectMenu.root); handles.current.get(projectMenu.root)?.pickFile(); }} onClose={() => setProjectMenu(null)} />}
     {menu && <TabMenu target={menu} tabs={status[menu.root]?.tabs ?? []} handle={handles.current.get(menu.root)} onClose={() => setMenu(null)} />}

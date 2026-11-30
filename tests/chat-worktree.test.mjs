@@ -6,6 +6,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { execFile } from 'node:child_process';
 import { branchCandidates, commitWorktree, conflictPrompt, createChatWorktree, detectWorktree, integrateBranches, listChatWorktrees, mergePreview, mergeWorktree, moveClaudeSession, moveNote, readOwnWorktree, removeWorktree, samePath, worktreeDiff, worktreeStatus, writeOwnWorktree } from '../apps/local-server/src/chat-worktree.js';
+import { chatWorktreeRoute } from '../apps/local-server/src/chat-worktree-routes.js';
 
 const run = promisify(execFile);
 const git = (cwd, ...args) => run('git', args, { cwd }).then(result => result.stdout.trim());
@@ -23,6 +24,25 @@ async function repo(t) {
   return { root, origin: await realpath(origin), data };
 }
 const realpath = async file => (await import('node:fs/promises')).realpath(file);
+
+test('close checks the current Git status of a saved worktree without opening its chat', async t => {
+  const { origin, data } = await repo(t);
+  const id = 'saved-chat', root = path.join(data, 'chat', id);
+  const own = await createChatWorktree({ directory: data, id, cwd: origin });
+  await mkdir(root, { recursive: true });
+  await writeOwnWorktree(root, own);
+  await writeFile(path.join(root, 'meta.json'), JSON.stringify({ worktreePath: own.path }));
+  await writeFile(path.join(own.path, 'pending.txt'), 'pending\n');
+
+  const project = { directory: data, chats: new Map() };
+  const { info, closed } = await chatWorktreeRoute('chat/worktree/status', { id, forClose: true }, project);
+  assert.equal(closed, true);
+  assert.equal(info.managed, true);
+  assert.equal(info.inside, true);
+  assert.equal(info.status.dirty, 1);
+  assert.equal(project.chats.size, 0);
+  await assert.rejects(chatWorktreeRoute('chat/worktree/status', { id: '../saved-chat', forClose: true }, project), { code: 'INVALID_INPUT' });
+});
 
 test('a chat worktree lives in the data folder on its own branch, from the commit the chat was on, in the same subfolder', async t => {
   const { origin, data } = await repo(t);

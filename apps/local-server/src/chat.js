@@ -9,7 +9,7 @@ import { fault } from './files.js';
 import { resolveAgentCommand, spawnAgent } from './agent-spawn.js';
 import { conversationDigest, runBtw } from './chat-btw.js';
 import { CODEX_KEY_ENV } from './agent-keys.js';
-import { autoDenialReason, pendingBlocked, retryText, sessionRule } from './auto-denial.js';
+import { autoDenialReason, pendingBlocked, retryText, rulesOf, sessionRules } from './auto-denial.js';
 import { alwaysSuggestions, ARTIFACT_FLAG_SETTINGS, sessionRuleStrings, toolAllowable, toolSuggestions, ASK_SKIPPED, askUserInput, approvalLine, buildClaudeArgs, claudePeerMessage, cliPermissionMode, controlLine, EFFORTS, normalizeClaude, isPickedModel, PERMISSION_MODES, worktreeMove, planRevision, refusalWith, transcriptEvents, uiPermissionMode, userLine, validMessageUuid, wantsArtifact } from './chat-claude.js';
 import { cursorAutoCompact, cursorStorePath, readCursorStoreUsage } from './cursor-context.js';
 import { backupCursorStore, cursorConfigDir, exportCursorSession, forkCursorSession, readCursorBilledUsage, snapshotCursorSession } from './cursor-sessions.js';
@@ -29,7 +29,7 @@ import { createChatTextStore } from './chat-text.js';
 import { readLastLines, renameRetry } from './file-util.js';
 import { evaluateLimit, limitOptions, limitView, normalizeLimit, POLL_MS } from './chat-limit.js';
 import { interactiveHint, pendingShellRuns, runShell, SHELL_MAX_COMMAND, SHELL_TIMEOUT_MS, shellContext, wantsTerminal } from './chat-shell.js';
-import { createTurnSnapshots } from './chat-snapshots.js';
+import { createTurnSnapshots, isTurnShell, turnFileActivity } from './chat-snapshots.js';
 import { noteBusy, soloTurn } from './usage-turns.js';
 import { createChatWorktree, detectWorktree, moveClaudeSession, moveNote, readOwnWorktree, samePath, worktreeStatus, writeOwnWorktree } from './chat-worktree.js';
 
@@ -395,36 +395,22 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // file restore. The folder is read at every snapshot (the agent can move into a worktree). Off with ADE_TURN_SNAPSHOTS=0.
   const workFolder = () => state.cwd || meta.worktreePath || cwd;
   const turnSnaps = process.env.ADE_TURN_SNAPSHOTS === '0' ? null : createTurnSnapshots({ chatId: id, folder: workFolder, emit: event => emit(event), events: () => events });
-  // The turn's last main-thread answer, which the change card hangs under and Rewind names.
-  const lastAnswer = () => {
-    for (let at = events.length - 1; at >= 0; at--) {
-      const event = events[at];
-      if (event.kind === 'message' && !event.parentToolUseId && event.role !== 'user') return { uuid: event.uuid, messageId: event.id };
-      if (event.kind === 'user' || event.kind === 'divider') break;
+  // Codex streams the shell start live and stores its tool message only at completion.
+  const shellStarts = new Map();
+  let snapTurn = false, snapAfterSeq = 0;
+  const noteTurnEdge = () => {
+    if (!turnSnaps || closed || turnOpen === snapTurn) return;
+    snapTurn = turnOpen;
+    if (turnOpen) {
+      snapAfterSeq = reopened ? seq - 1 : seq; // a background turn opens after its first event was emitted
+      turnSnaps.turnStarted(); return;
     }
-    return {};
+    const first = events.findLastIndex(event => event.seq <= snapAfterSeq) + 1;
+    const turnEvents = events.slice(first);
+    const answer = turnEvents.findLast(event => event.kind === 'message' && !event.parentToolUseId && event.role !== 'user');
+    void turnSnaps.turnEnded({ uuid: answer?.uuid, messageId: answer?.id, ...turnFileActivity(turnEvents, shellStarts, workFolder()) });
+    shellStarts.clear();
   };
-  // What the agent did this turn, for the change card: the files its own file tools named (Edit, Write, a Codex patch...) and the windows in which any of its tools ran
-  // (a tool call's message to its result). A file counts as the agent's when it was last written inside one of those windows (chat-snapshots.js), so a command's work
-  // is kept and what another agent or the user changed in between is not.
-  const turnActivity = () => {
-    const touched = new Set(), started = new Map(), windows = [];
-    const first = (() => { for (let at = events.length - 1; at >= 0; at--) if (events[at].kind === 'user' || events[at].kind === 'divider') return at + 1; return 0; })();
-    for (const event of events.slice(first)) {
-      if (event.kind === 'tool_result' && started.has(event.toolUseId)) { windows.push([started.get(event.toolUseId), event.at]); started.delete(event.toolUseId); continue; }
-      if (event.kind !== 'message' || event.role === 'user') continue;
-      for (const block of event.blocks ?? []) {
-        if (block.type !== 'tool_use' || !block.input) continue;
-        if (block.id) started.set(block.id, event.at);
-        for (const key of ['file_path', 'notebook_path']) if (typeof block.input[key] === 'string') touched.add(block.input[key]);
-        if (block.name === 'Patch' && block.input.changes && typeof block.input.changes === 'object') for (const entry of Object.keys(block.input.changes)) touched.add(entry);
-      }
-    }
-    for (const begin of started.values()) windows.push([begin, Date.now()]); // a call with no result (stopped): until now
-    return { touched: [...touched].slice(0, 500), windows: windows.slice(-2000) };
-  };
-  let snapTurn = false;
-  const noteTurnEdge = () => { if (!turnSnaps || closed || turnOpen === snapTurn) return; snapTurn = turnOpen; if (turnOpen) turnSnaps.turnStarted(); else void turnSnaps.turnEnded({ ...lastAnswer(), ...turnActivity() }); };
   const snapFault = error => { throw error?.reason ? fault(`SNAPSHOT_${String(error.reason).toUpperCase().replace(/-/g, '_')}`, error.message, 409) : error; };
   const answerOf = uuid => ({ uuid, messageId: events.find(event => event.kind === 'message' && event.uuid === uuid)?.id });
   const setStatus = () => {
@@ -660,7 +646,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     for (let at = events.length - 1; at >= 0 && !call; at--) if (events[at].kind === 'message') call = events[at].blocks?.find(block => block.type === 'tool_use' && block.id === result.toolUseId) ?? null;
     if (!call) return;
     const slim = Object.fromEntries(Object.entries(call.input ?? {}).slice(0, 12).map(([key, value]) => [key, typeof value === 'string' ? value.slice(0, 1200) : typeof value === 'number' || typeof value === 'boolean' ? value : undefined]));
-    emit({ kind: 'auto_denied', toolUseId: result.toolUseId, tool: call.name, input: slim, reason, rule: sessionRule(call.name, call.input) });
+    emit({ kind: 'auto_denied', toolUseId: result.toolUseId, tool: call.name, input: slim, reason, rules: sessionRules(call.name, call.input) ?? [] });
   }
   // bypassPermissions never asks: every tool request is allowed on the spot. Only a question to the user (AskUserQuestion) or a plan to approve
   // (ExitPlanMode) still reaches the user, since an answer is the point there. Codex does the same inside its protocol (chat-rpc.js).
@@ -709,6 +695,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         emit(event); setStatus(); return;
       }
       if (event.kind === 'delta') {
+        if (turnSnaps && turnOpen && event.phase === 'tool' && event.id && isTurnShell(event.name) && !shellStarts.has(event.id)) shellStarts.set(event.id, Date.now());
         if (!protocol) {
           const stream = event.parentToolUseId ?? '';
           if (event.phase === 'start') { if (event.messageId) streamIds.set(stream, event.messageId); if (!stream) { nextMessage(event.messageId); thinkingTokens = 0; void refreshCache(); } }
@@ -1280,8 +1267,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const open = new Map(pendingBlocked(retainedEvents()).map(event => [event.toolUseId, event]));
       const picked = [...new Set(toolUseIds)].map(id => open.get(id));
       if (picked.some(item => !item)) throw fault('NOT_FOUND', '이미 처리됐거나 찾을 수 없는 차단 기록입니다.', 404);
-      const rules = [...new Set(picked.map(item => item.rule).filter(Boolean))];
-      if (!retry && rules.length !== picked.length) throw fault('INVALID_INPUT', '허용 규칙으로 만들 수 없는 작업은 "승인하고 다시 시도"로만 허용할 수 있습니다.');
+      const rules = [...new Set(picked.flatMap(rulesOf))];
+      if (!retry && picked.some(item => !rulesOf(item).length)) throw fault('INVALID_INPUT', '허용 규칙으로 만들 수 없는 작업은 "승인하고 다시 시도"로만 허용할 수 있습니다.');
       if (rules.length) {
         const next = [...new Set([...(meta.sessionAllow ?? []), ...rules])].slice(-100);
         await start();

@@ -25,7 +25,23 @@ app.whenReady().then(async () => { try {
     // from the app in front, so it tells the page it is the window in use: the foreground case. FOCUS lines still report the real OS focus.
     if (!process.env.REAL_FOCUS) await js("Document.prototype.hasFocus = () => true; document.documentElement.removeAttribute('data-blurred'); dispatchEvent(new Event('focus'))");
     await sleep(4000); await js(click('알겠어요')); await sleep(500);
-    if (sc.includes('chat')) { await until(has('Chat 모드'), 'Chat 모드'); await js(click('Chat 모드')); await sleep(600); await js(click('Claude')); await until(`!!document.querySelector('textarea[aria-label="메시지 입력"]')`, 'chat composer'); await sleep(2000); }
+    if (sc === 'ade-chat-parallel') {
+      // Six working tabs in one project, with exactly one transcript in view.
+      await js(`(async () => {
+        const projectId = ${JSON.stringify(process.env.PERF_PROJECT_ID)};
+        const post = async (action, body) => {
+          const response = await fetch('/api/chat/' + action, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectId, ...body })
+          });
+          if (!response.ok) throw new Error(action + ' failed: ' + response.status);
+        };
+        const ids = Array.from({ length: 6 }, (_, i) => 'perf-parallel-' + i);
+        for (const id of ids) await post('open', { id, agent: 'claude', show: true });
+        await Promise.all(ids.map(id => post('send', { id, text: 'e2e-stream 55 ' + id.replaceAll('-', '') })));
+      })()`);
+      await until(`document.querySelectorAll('.chat-send.stop').length === 6 &&
+        document.querySelectorAll('.tab-page:not([hidden]) .chat-send.stop').length === 1`, 'six parallel turns, one visible');
+    } else if (sc.includes('chat')) { await until(has('Chat 모드'), 'Chat 모드'); await js(click('Chat 모드')); await sleep(600); await js(click('Claude')); await until(`!!document.querySelector('textarea[aria-label="메시지 입력"]')`, 'chat composer'); await sleep(2000); }
     if (sc.includes('turn')) { // fake claude "slow" (ctl slowms); frame-cost may have started the turn via API (PERF_SLOW_VIA_API) before the window loads
       if (process.env.PERF_SLOW_VIA_API) {
         const pid = JSON.stringify(process.env.PERF_PROJECT_ID), id = JSON.stringify(process.env.PERF_CHAT_ID || 'frame-cost-turn');
@@ -89,6 +105,13 @@ app.whenReady().then(async () => { try {
       if (f.length && r.width && c.visibility !== 'hidden' && c.display !== 'none') out.push((typeof e.className === 'string' ? e.className : e.tagName) + (pseudo || '') + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ' ' + f.map(x => x.join(':').slice(0, 60)).join(' ')); }
     return out; })()`)));
   if (process.env.PROBE) console.log('ANIMATIONS', JSON.stringify(await js("document.getAnimations().map(a => [a.animationName ?? a.transitionProperty ?? a.id, a.effect?.target?.className?.baseVal ?? a.effect?.target?.className ?? a.effect?.target?.tagName, a.playState, a.effect?.pseudoElement ?? ''].join(' | '))")));
+  if (process.env.PERF_DETAILS) {
+    console.log('DETAILS', JSON.stringify(await js(`({
+      editorResources: performance.getEntriesByType('resource').filter(r => /editor.main|monaco.editor/.test(r.name)).length,
+      trails: document.querySelectorAll('.agent-trail').length,
+      heapMB: Math.round(performance.memory.usedJSHeapSize / 1e6)
+    })`)));
+  }
   console.log('READY');
   setInterval(() => console.log('FOCUS', w.isFocused()), 1000); // the real OS focus, for the record
   } catch (e) { console.log('SETUP_FAILED', e.message); app.exit(1); }

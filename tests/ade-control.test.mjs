@@ -43,7 +43,7 @@ test('ADE control: tools reach the window and settings of the calling chat\'s pr
   const settings = { theme: 'dark', terminalFontSize: 13, chatDefaultPermission: 'default' };
   const host = spawnHost(t, {
     'chat/peers': [{ id: 'chat-1', projectId: 'p1', agent: 'claude', title: 'Work' }],
-    snapshot: { root: '/w/proj', ui: { activeTab: 't1', paneTabs: [{ id: 't1', title: 'Main', pane: { direction: 'row', children: [{ id: 'a', kind: 'chat', agent: 'claude' }, { id: 'b' }] } }] } },
+    snapshot: { root: '/w/proj', ui: { activeTab: 't1', paneTabs: [{ id: 't1', title: 'Main', pane: { direction: 'row', children: [{ id: 'chat-1', kind: 'chat', agent: 'claude' }, { id: 'b' }] } }] } },
     'app/state': { openProjects: [{ id: 'p1', root: '/w/proj' }] },
     'ui/command': {},
     'settings/get': { settings, locked: ['chatDefaultPermission'] },
@@ -62,7 +62,8 @@ test('ADE control: tools reach the window and settings of the calling chat\'s pr
   assert.deepEqual(tools.map(tool => tool.name), ['ade_state', 'ade_command', 'ade_open', 'ade_settings_get', 'ade_settings_set', 'ade_update_check', 'ade_feedback_submit']);
 
   const state = await client.tool('ade_state');
-  assert.deepEqual([state.appVersion, state.window.tabs[0].panes], ['9.9.9', [{ kind: 'chat', agent: 'claude' }, { kind: 'terminal' }]]);
+  assert.deepEqual([state.appVersion, state.window.tabs[0].panes], ['9.9.9', [{ id: 'chat-1', kind: 'chat', agent: 'claude' }, { id: 'b', kind: 'terminal' }]]);
+  assert.equal(state.you.tab, 't1', 'the chat\'s own tab is named (its pane id is the chat id)');
 
   assert.deepEqual(await client.tool('ade_command', { command: 'splitRight' }), { done: 'splitRight', note: 'Sent to the ADE window. Call ade_state to see the result.' });
   await client.tool('ade_open', { target: 'settings:git' });

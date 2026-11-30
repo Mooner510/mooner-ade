@@ -1,8 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultCommitMessage, worktreeBadge, worktreeLine, worktreeOf } from '../apps/web/src/chat-worktree.ts';
+import { defaultCommitMessage, worktreeBadge, worktreeHelpPrompt, worktreeLine, worktreeNeedsAttention, worktreeOf } from '../apps/web/src/chat-worktree.ts';
 
 const info = (status = {}, extra = {}) => ({ path: '/data/p/worktrees/chat-ab12', cwd: '/data/p/worktrees/chat-ab12', branch: 'ade/chat-ab12', origin: '/repo', kind: 'ade', inside: true, managed: true, status: { exists: true, at: 0, ahead: 0, behind: 0, dirty: 0, originBranch: 'main', ...status }, ...extra });
+
+test('closing checks unpublished work and keeps an unknown Git state out of the clean path', () => {
+  for (const status of [{ ahead: 1 }, { dirty: 1 }, { midMerge: true }, { conflicted: ['a.txt'] }]) {
+    assert.equal(worktreeNeedsAttention(info(status).status), true);
+  }
+  assert.equal(worktreeNeedsAttention(null), true);
+  assert.equal(worktreeNeedsAttention(info({ behind: 1, merged: true }).status), false);
+  assert.equal(worktreeNeedsAttention(info({ exists: false }).status), false);
+});
+
+test('AI handoff includes the blocker and protects the origin', () => {
+  const dirty = worktreeHelpPrompt(info(), 'ORIGIN_DIRTY', '원본 변경이 남아 있습니다.', ['src/main.ts']);
+  assert.match(dirty, /원본 변경이 남아 있습니다.*원본: \/repo.*src\/main\.ts.*Git 상태를 읽어서.*먼저 내 확인/s);
+  const conflict = worktreeHelpPrompt(info(), 'MERGE_CONFLICT', '충돌이 있습니다.', ['a.txt']);
+  assert.match(conflict, /worktree 안에서 main 브랜치를 merge해 충돌을 해결하고.*검증.*먼저 내 확인/s);
+});
 
 test('the badge says the branch and the state in words, with no counts and no path', () => {
   const badge = worktreeBadge(info({ ahead: 3, dirty: 2, behind: 1 }));

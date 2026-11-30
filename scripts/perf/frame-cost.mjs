@@ -7,7 +7,7 @@
 import { spawn, execSync } from 'node:child_process'; import { createRequire } from 'node:module'; import { mkdtemp, rm } from 'node:fs/promises'; import { tmpdir } from 'node:os'; import { join } from 'node:path';
 import { boot, sleep, ROOT, S } from '../verify/lib.mjs';
 const ALL = ['blank-idle', 'blank-spinner', 'blank-webgl', 'ade-idle', 'ade-spinner', 'ade-chat', 'ade-chat-spinner', 'ade-chat-turn',
-  'ade-chat-turn-nospin', 'ade-chat-turn-nobreathe', 'ade-chat-turn-noring', 'ade-chat-turn-freezering', 'ade-chat-turn-still', 'ade-chat-turn-still-noring', 'ade-chat-turn-still-freezering', 'ade-chat-turn-nospin-nobreathe-noring-spinner', 'ade-chat-turn-nospin-nobreathe-freezering-spinner'];
+  'ade-chat-turn-nospin', 'ade-chat-turn-nobreathe', 'ade-chat-turn-noring', 'ade-chat-turn-freezering', 'ade-chat-turn-still', 'ade-chat-turn-still-noring', 'ade-chat-turn-still-freezering', 'ade-chat-turn-nospin-nobreathe-noring-spinner', 'ade-chat-turn-nospin-nobreathe-freezering-spinner', 'ade-chat-parallel'];
 const WARM = 5000, WINDOW = 15000;
 const electron = createRequire(join(ROOT, 'apps/desktop/package.json'))('electron');
 const HERE = join(ROOT, 'scripts/perf/electron');
@@ -34,12 +34,36 @@ for (const sc of process.argv.slice(2).length ? process.argv.slice(2) : ALL) {
   if (s?.projectId) Object.assign(childEnv, { PERF_PROJECT_ID: s.projectId, PERF_CHAT_ID: turnId, ...(sc.includes('turn') && { PERF_SLOW_VIA_API: '1' }) });
   const p = spawn(electron, [HERE, `--user-data-dir=${ud}`], { env: childEnv });
   try {
-  let display = ''; await new Promise((ok, fail) => { let out = '', ready = false, done = false; const finish = (err, val) => { if (done) return; done = true; err ? fail(err) : ok(val); }; p.stdout.on('data', c => { out += c; display = /DISPLAY (.*)/.exec(out)?.[1] ?? display; if (!ready && out.includes('READY')) { ready = true; if (process.env.PROBE) for (const l of out.split('\n')) if (/^(ANIMATIONS|EFFECTS|SURFACES|TIME|ARGS|LAYERS|RAF|METRICS|TRACE|NOT_COMPOSITED|INVALIDATIONS) /.test(l)) console.log(sc, l); finish(); } }); p.once('exit', (code) => { if (!ready) finish(new Error(sc + ': electron exited' + (code != null ? ` (${code})` : ''))); }); setTimeout(() => { if (!ready) finish(new Error(sc + ': no READY')); }, 90000); });
+  let display = '', details;
+  await new Promise((resolve, reject) => {
+    let output = '', ready = false;
+    const timer = setTimeout(() => reject(new Error(sc + ': no READY')), 90000);
+    p.stdout.on('data', chunk => {
+      if (ready) return;
+      output += chunk;
+      if (!/^READY$/m.test(output)) return;
+      ready = true;
+      clearTimeout(timer);
+      display = /^DISPLAY (.*)$/m.exec(output)?.[1] ?? '';
+      details = /^DETAILS (.*)$/m.exec(output)?.[1];
+      if (process.env.PROBE) for (const line of output.split('\n')) {
+        if (/^(ANIMATIONS|EFFECTS|SURFACES|TIME|ARGS|LAYERS|RAF|METRICS|TRACE|NOT_COMPOSITED|INVALIDATIONS) /.test(line)) console.log(sc, line);
+      }
+      resolve();
+    });
+    p.once('error', error => { clearTimeout(timer); reject(error); });
+    p.once('exit', code => {
+      clearTimeout(timer);
+      if (!ready) reject(new Error(sc + ': ' + (/^SETUP_FAILED (.*)$/m.exec(output)?.[1] ?? `electron exited (${code})`)));
+    });
+  });
   let focus = null; p.stdout.on('data', c => { for (const m of String(c).matchAll(/FOCUS (true|false)/g)) if (focus) focus[m[1] === 'true' ? 0 : 1]++; });
-  await sleep(WARM); const a = cpu(p.pid); focus = [0, 0]; await sleep(WINDOW); const b = cpu(p.pid);
-  const pct = k => +(((b[k] ?? 0) - (a[k] ?? 0)) / (WINDOW / 1000) * 100).toFixed(1);
+  await sleep(WARM); const a = cpu(p.pid), start = performance.now();
+  focus = [0, 0]; await sleep(WINDOW);
+  const b = cpu(p.pid), seconds = (performance.now() - start) / 1000;
+  const pct = k => +(((b[k] ?? 0) - (a[k] ?? 0)) / seconds * 100).toFixed(1);
   const r = { scenario: sc, display, focused: `${focus[0]}/${focus[0] + focus[1]}s`, renderer: pct('renderer'), gpu: pct('gpu-process'), browser: pct('browser'), utility: pct('utility') }; r.rendererPlusGpu = +(r.renderer + r.gpu).toFixed(1);
-  results.push(r); console.log(JSON.stringify(r));
+  results.push(r); console.log(JSON.stringify({ ...r, sampleSeconds: +seconds.toFixed(1), ...(details && { details: JSON.parse(details) }) }));
   } catch (e) { console.error(e.message); process.exitCode = 1; } finally { // a failed scenario must not leave its Electron or server behind
     if (p.exitCode === null && p.signalCode === null) { const gone = new Promise(r => p.once('exit', r)); p.kill(); await gone; } await s?.stop(); await rm(ud, { recursive: true, force: true });
   }
