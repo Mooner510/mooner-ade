@@ -47,6 +47,18 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     setTimeout(() => result('done', 0.02), 340);
     return;
   }
+  // The same hand-back, but the CLI auto-compacts before it answers: silent far longer than the test's quietMs, then the boundary and the rest of the turn.
+  if (said === 'reopen-compact') {
+    if (message.uuid) send({ type: 'user', uuid: message.uuid, isReplay: true, message: message.message });
+    send({ type: 'assistant', message: { id: 'r0', content: [{ type: 'text', text: 'ok' }], usage } });
+    result('ok');
+    setTimeout(() => send({ type: 'assistant', message: { id: 'before', content: [{ type: 'text', text: 'back' }], usage } }), 30);
+    setTimeout(() => send({ type: 'system', subtype: 'status', status: 'compacting', session_id: 'fake-session' }), 60);
+    setTimeout(() => send({ type: 'system', subtype: 'status', status: null, compact_result: 'success', session_id: 'fake-session' }), 400);
+    setTimeout(() => send({ type: 'assistant', message: { id: 'after', content: [{ type: 'text', text: 'again' }], usage } }), 420);
+    setTimeout(() => result('done', 0.02), 440);
+    return;
+  }
   // A resumed child whose first turn (an old-task notice) ends empty while the user's line is lost; the resend is answered normally.
   if (message.message?.content?.some(part => part.text === 'swallow') && !globalThis.swallowed) {
     globalThis.swallowed = true;

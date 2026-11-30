@@ -41,7 +41,10 @@ test('writeAutoCompact saves what /autocompact saves and validates the window', 
     assert.equal(await writeAutoCompact(dir, 'claude-sonnet-5-5', 'auto'), 'auto');
     saved = JSON.parse(await readFile(path.join(dir, 'settings.json'), 'utf8'));
     assert.equal(saved.modelSettings['claude-sonnet-5-5'].autoCompactWindow, 'auto');
-    await assert.rejects(writeAutoCompact(dir, 'claude-sonnet-5-5', '50k'), /100k/);
+    await assert.rejects(writeAutoCompact(dir, 'claude-sonnet-5-5', '50k'), /100k ~ 1000k.*50k/);
+    await assert.rejects(writeAutoCompact(dir, 'claude-sonnet-5-5', '2M'), /2000k/);
+    // No window is known yet (catalog not arrived): a value above 200k must still save.
+    assert.equal(await writeAutoCompact(dir, 'claude-sonnet-5-5', '500k'), 500000);
     await assert.rejects(writeAutoCompact(dir, 'claude-sonnet-5-5', 'abc'));
     await writeAutoCompact(dir, null, '300k');
     assert.equal(JSON.parse(await readFile(path.join(dir, 'settings.json'), 'utf8')).autoCompactWindow, 300000);

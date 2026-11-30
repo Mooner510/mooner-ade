@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { dragHolds, dragPlace, isLeaf, placeLeaf, type Pane } from './api';
+import { haptic } from './haptic';
 
 type Target = { id: string; rect: DOMRect; axis: 'row' | 'column'; header: number };
 type Place = ReturnType<typeof dragPlace>;
@@ -140,6 +141,7 @@ export function usePaneDrag(pane: Pane, onLayout: (pane: Pane) => void, visible:
           ? place : dragPlace(fx, fy, target.axis, target.header);
         if (target === last && place?.how === side.how && place.axis === side.axis) return proposed;
         last = target; place = side;
+        haptic('alignment'); // the drop lands somewhere else than a moment ago
         return placeLeaf(base, id, target.id, side.how, side.axis);
       };
       const update = () => {
@@ -222,7 +224,7 @@ export function usePaneDrag(pane: Pane, onLayout: (pane: Pane) => void, visible:
         document.body.classList.remove('pane-dragging');
         dropCopy.current = null;
         setPreview(null);
-        if (next !== base) latest.current.onLayout(next);
+        if (next !== base) { latest.current.onLayout(next); haptic('generic'); }
       };
       const cancel = () => finish(base);
       const abortPointer = (e: PointerEvent) => { if (e.pointerId === pointerId) cancel(); };

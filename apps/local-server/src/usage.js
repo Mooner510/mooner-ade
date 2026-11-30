@@ -65,6 +65,9 @@ export function parseClaudeUsage(body) {
 
 // extra_usage: { is_enabled, monthly_limit, used_credits, utilization } in minor units (cents). A null limit means the org set no cap, so there is no ratio to show.
 // ponytail: field shape follows the community-documented endpoint, not verified against a live org response; amounts are assumed to be cents.
+// organization.seat_tier as Claude Code names it (team_tier_1 and the *_premium tiers are Premium seats; team_standard and the other Team or Enterprise seats are Standard).
+export const claudeSeat = tier => typeof tier !== 'string' || !tier ? '' : /premium|_tier_1$/.test(tier) ? 'Premium' : /standard|nonprofit|higher_ed/.test(tier) ? 'Standard' : '';
+
 export function parseClaudeCredit(body) {
   const extra = body?.extra_usage;
   if (!extra?.is_enabled) return null;
@@ -271,8 +274,12 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
       const headers = { Authorization: `Bearer ${login.token}`, 'anthropic-beta': 'oauth-2025-04-20', 'User-Agent': userAgent };
       const [body, profile] = await Promise.all([getJson(fetchImpl, 'https://api.anthropic.com/api/oauth/usage', headers), getJson(fetchImpl, 'https://api.anthropic.com/api/oauth/profile', headers).catch(() => null)]);
       // The stored subscriptionType is the org type from sign-in (Ultra is a claude_max org); the profile names the plan.
-      const plan = profile?.organization?.plan_display_name || login.plan;
-      return { windows: claudeWindowsForPlan(parseClaudeUsage(body), plan), credit: parseClaudeCredit(body), plan, source: 'api', at: now(), identity: identityFromProfile('claude', profile, env?.CLAUDE_CONFIG_DIR || '') };
+      const org = profile?.organization, seat = claudeSeat(org?.seat_tier);
+      const plan = org?.plan_display_name || (seat && login.plan ? `${login.plan[0].toUpperCase()}${login.plan.slice(1)} ${seat}` : login.plan);
+      // What a plan's limits are, for the learned usage share: subscriptionType is 'team' or 'max' for every seat and size (Team Standard/Premium, Max 5x/20x).
+      // Empty when the profile did not answer, so a reading without it never teaches the plan-wide key.
+      const tier = org ? [plan, org.seat_tier, org.rate_limit_tier].filter(Boolean).join('|') : '';
+      return { windows: claudeWindowsForPlan(parseClaudeUsage(body), plan), credit: parseClaudeCredit(body), plan, tier, source: 'api', at: now(), identity: identityFromProfile('claude', profile, env?.CLAUDE_CONFIG_DIR || '') };
     },
     async codex(env) {
       const login = await codexLogin({ env });
@@ -329,22 +336,23 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
   const cache = new Map();
   return {
     // Keeps the last good reading on failure so a flaky network or a 429 does not blank the indicator.
-    // Each account folder has its own reading, so projects on different logins never share one.
+    // Each account folder has its own reading, so projects on different logins never share one. readAt: when the reading in `value` was asked for.
     async status(provider, { force = false, project } = {}) {
       if (!providers.includes(provider)) throw fault('INVALID_INPUT', '알 수 없는 사용량 공급자입니다.');
       const { dir, from } = await account(provider, project, { force });
-      const key = `${provider}\0${dir}`, entry = cache.get(key) ?? { checked: -Infinity, retryAt: 0, value: null, error: null, pending: null };
+      const key = `${provider}\0${dir}`, entry = cache.get(key) ?? { checked: -Infinity, readAt: 0, retryAt: 0, value: null, error: null, pending: null };
       cache.set(key, entry);
       const age = now() - entry.checked;
       const stale = force ? age >= FORCE_GAP : age >= TTL;
       if (stale && now() >= entry.retryAt && !entry.pending) {
-        entry.pending = sources[provider](dir ? { [accountVariable[provider]]: dir } : {}).then(value => { entry.value = value; entry.error = null; }, error => {
+        const started = now();
+        entry.pending = sources[provider](dir ? { [accountVariable[provider]]: dir } : {}).then(value => { entry.value = value; entry.error = null; entry.readAt = value.source === 'log' ? value.at : started; }, error => {
           entry.error = error.message;
           if (error.status === 429) entry.retryAt = now() + BACKOFF;
         }).finally(() => { entry.checked = now(); entry.pending = null; });
       }
       if (entry.pending) await entry.pending;
-      return { provider, ...(entry.value ?? { windows: [], plan: '', source: null, at: 0 }), error: entry.error, checked: entry.checked, account: { dir, from } };
+      return { provider, ...(entry.value ?? { windows: [], plan: '', source: null, at: 0 }), error: entry.error, checked: entry.checked, readAt: entry.readAt, account: { dir, from } };
     }
   };
 }

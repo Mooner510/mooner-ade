@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formMessage, niceTicks, parseUi } from '../apps/web/src/ui-spec.ts';
+import { formMessage, niceTicks, parseUi, visibleFields } from '../apps/web/src/ui-spec.ts';
 
 test('known components parse, unknown or broken JSON do not', () => {
   assert.equal(parseUi('not json'), null);
@@ -40,6 +40,36 @@ test('form fields get sane defaults and submit as a plain message', () => {
   assert.deepEqual(parseUi('["draft","t","s",["text","a","A"]]')[0].fields.map(f => f.k), ['a', '__extra']);
   const [clean] = parseUi('["form","다음","확인",["radio","a","방식","유지","삭제"],["text","x","추가 지시"],["area","y","추가 지시 사항"],["text","z","기타"],["text","m","기타 사항"]]');
   assert.deepEqual(clean.fields.map(f => f.label), ['방식', '추가 지시 사항'], 'the app box stays; a model catch-all does not');
+});
+
+test('a form with no real choice is not drawn', () => {
+  const [one] = parseUi('["form","t","",["radio","a","방법","게시"],["text","n","Name"]]');
+  assert.deepEqual(one.fields.map(f => f.k), ['n', '__extra'], 'a one-option radio is dropped');
+  assert.deepEqual(parseUi('["form","다음 진행","",["radio","a","방법",""]]'), [], 'only the app box left: valid but nothing to draw');
+  assert.equal(parseUi('["form","t","",["select","a","A","x","","y"]]')[0].fields[0].options.length, 2, 'empty options are dropped');
+});
+
+test('radio options wrapped in one array are read as the options', () => {
+  const [form] = parseUi('["form","다음 진행","",["radio","next","방법",["A (권장)","B","C"]]]');
+  assert.deepEqual(form.fields[0].options, ['A (권장)', 'B', 'C']); assert.equal(form.fields[0].value, 'A (권장)');
+});
+
+test('a long form option or label is kept whole, not cut at 60/80 characters', () => {
+  const long = '지금 제 변경을 PR로 먼저 올리고, redeem channel은 channel 작업 머지 후 작은 후속 PR로 올린다';
+  const [form] = parseUi(JSON.stringify(['form', 't', 's', ['radio', 'a', long, long, '다른 선택']]));
+  assert.equal(form.fields[0].label, long); assert.deepEqual(form.fields[0].options, [long, '다른 선택']);
+});
+
+test('an "if" group shows its fields by an earlier answer; hidden values are kept but not sent', () => {
+  // z waits on a key that does not exist and bad has a garbled condition: both are always shown rather than hidden for good
+  const [form] = parseUi(JSON.stringify(['form', 'P', '', ['radio', 'how', 'How', 'now', 'wait'], ['if', 'how=wait', ['text', 'who', 'Who', 'Ann'], ['check', 'ping', 'Ping'], ['if', 'ping', ['text', 'msg', 'Msg']]], ['if', 'nope=1', ['text', 'z', 'Z']], ['if', '!!', ['text', 'bad', 'Bad']]]));
+  const keys = v => visibleFields(form.fields, v).map(f => f.k);
+  assert.deepEqual(keys({ how: 'now' }), ['how', 'z', 'bad', '__extra']);
+  assert.deepEqual(keys({ how: 'wait' }), ['how', 'who', 'ping', 'z', 'bad', '__extra']);
+  assert.deepEqual(keys({ how: 'wait', ping: 'true' }), ['how', 'who', 'ping', 'msg', 'z', 'bad', '__extra']);
+  assert.deepEqual(keys({ how: 'now', ping: 'true' }), ['how', 'z', 'bad', '__extra']); // msg goes with ping, since a condition on a hidden field is false
+  assert.equal(formMessage(form, { how: 'wait', who: 'Bo', ping: 'true', msg: 'hi' }), 'P\n- How: wait\n- Who: Bo\n- Ping: yes\n- Msg: hi');
+  assert.equal(formMessage(form, { how: 'now', who: 'Bo', ping: 'true', msg: 'hi' }), 'P\n- How: now'); // hidden answers stay in the values, out of the message
 });
 
 test('chart gridlines fall on round steps that cover every value', () => {

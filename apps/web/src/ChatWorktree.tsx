@@ -16,16 +16,17 @@ type MergeResult = { merged: boolean; reason?: string; fastForward?: boolean; in
 export const OPEN_WORKTREE_EVENT = 'ade:chat-worktree-open';
 export const openChatWorktree = (id: string, view: 'panel' | 'merge' = 'merge') => window.dispatchEvent(new CustomEvent(OPEN_WORKTREE_EVENT, { detail: { id, view } }));
 
-// The little branch mark: the branch only (no counts). Its colour says the state; the path and origin are in the panel it opens.
+// The little branch mark (only while the chat works in its worktree): the branch, no counts. Its colour says the state, the tooltip says it in words.
+// `compact` (pane header, a 22x20 button like its neighbours): just the glyph; the branch is in the tooltip.
 export function WorktreeBadge({ info, compact = false, onClick }: { info: WorktreeInfo; compact?: boolean; onClick?(): void }) {
   const badge = worktreeBadge(info);
-  const body = <><SettingGlyph icon="account_tree" size={compact ? 12 : 13} /><span className="wt-label">{badge.label}</span></>;
+  const body = compact ? <SettingGlyph icon="account_tree" size={13} /> : <><SettingGlyph icon="account_tree" size={13} /><span className="wt-label">{badge.label}</span></>;
   return onClick
     ? <button type="button" className="wt-badge" data-tone={badge.tone} data-out={info.inside ? undefined : ''} data-compact={compact || undefined} title={badge.title} aria-label={`worktree ${badge.label}`} onClick={event => { event.stopPropagation(); onClick(); }}>{body}</button>
     : <span className="wt-badge" data-tone={badge.tone} data-out={info.inside ? undefined : ''} data-compact={compact || undefined} title={badge.title}>{body}</span>;
 }
 
-// The sidebar's mark for a tab or pane whose chat holds a worktree (main.tsx).
+// The sidebar's mark for a tab or pane whose chat holds a worktree (main.tsx): only the icon (its colour is the state), the counts are in the tooltip.
 export function WorktreeRowMark({ mark }: { mark: WorktreeMark }) {
   return <span className="wt-badge" data-tone={mark.tone} data-out={mark.inside ? undefined : ''} title={mark.title} aria-label={`worktree ${mark.label}`}><SettingGlyph icon="account_tree" size={11} /></span>;
 }
@@ -72,7 +73,7 @@ export function useChatWorktree({ id, state, call, busy, fresh, title, fail, pre
   const view = open && info ? <WorktreePanel info={info} view={open} title={title} busy={busy || working} call={call} id={id} act={act} onView={setOpen} onClose={() => setOpen(null)} onPrefill={text => { prefill(text); setOpen(null); }} onEnter={enter} /> : null;
   return {
     info,
-    head: info ? <WorktreeBadge info={info} compact onClick={() => setOpen('panel')} /> : null,
+    head: info?.inside ? <WorktreeBadge info={info} compact onClick={() => setOpen('panel')} /> : null,
     band: <WorktreeBand info={info} starting={flags?.worktreeStarting === true} onOpen={() => setOpen('panel')} />,
     start: startChoice,
     dialogs: view
@@ -116,7 +117,7 @@ function WorktreePanel({ info, view, title, busy, call, id, act, onView, onClose
     <dt>위치</dt><dd>{info.inside ? <b className="wt-here">이 채팅은 worktree에서 작업 중</b> : <span>이 채팅은 원본에서 작업 중 (worktree는 남아 있음)</span>}{info.kind === 'claude' && <span className="wt-tag">에이전트가 만든 worktree</span>}</dd>
     <dt>경로</dt><dd className="wt-path"><code title={info.path}>{info.path}</code><button type="button" className="wt-icon" aria-label="경로 복사" title="경로 복사" onClick={() => copyText(info.path)}><Icon name="copy" size={13} /></button></dd>
     <dt>원본</dt><dd className="wt-path"><code title={info.origin}>{info.origin}</code>{status?.originBranch && <span className="wt-tag">{status.originBranch}</span>}</dd>
-    <dt>상태</dt><dd>{status?.exists === false ? '폴더가 없습니다' : badge.summary}</dd>
+    <dt>상태</dt><dd>{status?.exists === false ? '폴더가 없습니다' : badge.title.split('\n').at(-1)}</dd>
   </dl>;
 
   if (view === 'merge') return <Modal className="models-modal wt-modal" labelledBy="wt-title" region="worktree 합치기" onClose={onClose}>

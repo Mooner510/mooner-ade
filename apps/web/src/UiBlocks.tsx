@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
-import { formMessage, niceTicks, type Field, type Spec } from './ui-spec';
+import { formMessage, niceTicks, visibleFields, type Field, type Spec } from './ui-spec';
 import { MAX_SEND } from './ui-frame-protocol';
 import { subscribeUiSent, uiSendActive, uiSendOf } from './ui-sent';
 import { Tick } from './Icon';
@@ -83,7 +83,7 @@ function Form({ chatId, spec }: { chatId: string; spec: Extract<Spec, { t: 'form
   };
   return <form className="ui-card ui-form" onSubmit={event => { event.preventDefault(); submit(true); }} onChange={() => setSent(null)}>
     {spec.title && <h4>{spec.title}</h4>}
-    {spec.fields.map(f => {
+    {visibleFields(spec.fields, values).map(f => {
       const control = <Control f={f} value={values[f.k] ?? ''} set={value => { setSent(null); setValues(current => ({ ...current, [f.k]: value })); }} />;
       // Radio options carry their own labels, so their field is a group, not a label wrapped around labels (which would also pick the first option on a click of the title).
       return f.type === 'radio' ? <div key={f.k} className="ui-field ui-radio" role="radiogroup" aria-label={f.label}><span>{f.label}</span>{control}</div>

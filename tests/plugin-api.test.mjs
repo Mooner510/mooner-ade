@@ -7,7 +7,8 @@ import { test } from 'node:test';
 import { createPluginRegistry } from '../apps/plugin-api/registry.js';
 import { pluginApi } from '../apps/plugin-api/active.js';
 import { stagePluginApi } from '../apps/desktop/plugin-api-package.mjs';
-import { createPluginManager, createPluginStore, treeHash, validManifest } from '../apps/desktop/src/plugin-core.js';
+import { createPluginManager, createPluginStore, grantsFor, treeHash, validManifest } from '../apps/desktop/src/plugin-core.js';
+import { pluginPrompt, withPluginCommands } from '../apps/local-server/src/slash-commands.js';
 
 const v1 = pluginApi.get(1);
 const v2 = { ...v1, version: 2, host: { ...v1.host, encode: message => ({ ...message, testV2: true }) } };
@@ -106,17 +107,42 @@ test('the packaging stage excludes an inactive API directory and checks bundled 
 test('v2 adds the console tab: manifest, init features, events to the window and requests to the plugin', async t => {
   const real = pluginApi.get(2);
   assert.ok(real, 'v2 is supported');
-  assert.deepEqual(pluginApi.versions, [1, 2]);
+  assert.deepEqual(pluginApi.versions, [1, 2, 3]);
   assert.equal(validManifest({ ...manifest(2), console: true }).console, true);
   assert.equal(validManifest({ ...manifest(1), console: true }).console, undefined, 'v1 never had a console');
   assert.throws(() => validManifest({ ...manifest(2), console: 'yes' }), { code: 'PLUGIN_INVALID' });
   assert.ok(real.host.encode({ type: 'init' }).features.includes('console'));
+  assert.ok(real.host.encode({ type: 'init' }).features.includes('console.pty'));
+  assert.ok(!pluginApi.get(1).host.encode({ type: 'init' }).features.includes('console.pty'));
   assert.ok(!pluginApi.get(1).host.encode({ type: 'init' }).features.includes('console'));
   const { consoleEvent, consoleRequest } = real.host;
   assert.deepEqual(consoleEvent({ run: 'r1', op: 'out', fd: 2, data: 'x', extra: 1 }), { run: 'r1', op: 'out', fd: 2, data: 'x' });
   assert.equal(consoleEvent({ run: 'bad id', op: 'out', data: 'x' }), null);
   assert.equal(consoleEvent({ run: 'r1', op: 'future' }), null);
   assert.deepEqual(consoleEvent({ run: 'r1', op: 'exit', code: 0, signal: 'rm -rf', durationMs: 12.4 }), { run: 'r1', op: 'exit', code: 0, signal: null, timedOut: false, durationMs: 12 });
+  // The link to the server has no run; a phase and a refused password are small and fixed in shape.
+  assert.deepEqual(consoleEvent({ op: 'link', state: 'ready', who: 'mooner@host', until: 1700000000000.4, extra: 1 }), { op: 'link', state: 'ready', who: 'mooner@host', until: 1700000000000 });
+  assert.equal(consoleEvent({ op: 'link', state: 'sleeping' }), null);
+  assert.deepEqual(consoleEvent({ run: 'r1', op: 'phase', phase: 'confirm' }), { run: 'r1', op: 'phase', phase: 'confirm' });
+  assert.equal(consoleEvent({ run: 'r1', op: 'phase', phase: 'whatever' }), null);
+  assert.deepEqual(consoleEvent({ run: 'r1', op: 'prompt' }), { run: 'r1', op: 'prompt' });
+  assert.deepEqual(consoleEvent({ run: 'r1', op: 'prompt', saved: true, retry: 'saved-wrong' }), { run: 'r1', op: 'prompt', saved: true, retry: 'saved-wrong' });
+  assert.deepEqual(consoleEvent({ run: 'r1', op: 'prompt', retry: 'rm -rf' }), { run: 'r1', op: 'prompt' });
+  assert.deepEqual(consoleRequest({ op: 'warm' }), { type: 'console', op: 'warm' });
+  // The terminal mode: a run on a pseudo terminal. Typed keys and the size are all the tab sends; sizes and input are bounded.
+  assert.deepEqual(consoleEvent({ op: 'link', state: 'ready', pty: true, extra: 1 }), { op: 'link', state: 'ready', pty: true });
+  assert.deepEqual(consoleEvent({ op: 'link', state: 'ready', pty: 'yes' }), { op: 'link', state: 'ready' });
+  assert.deepEqual(consoleRequest({ op: 'pty', run: 'r1', cols: 80, rows: 24, extra: 1 }), { type: 'console', op: 'pty', run: 'r1', cols: 80, rows: 24 });
+  assert.deepEqual(consoleRequest({ op: 'resize', run: 'r1', cols: 500, rows: 1 }), { type: 'console', op: 'resize', run: 'r1', cols: 500, rows: 1 });
+  assert.deepEqual(consoleRequest({ op: 'input', run: 'r1', data: '\x03' }), { type: 'console', op: 'input', run: 'r1', data: '\x03' });
+  for (const bad of [{ cols: 0, rows: 24 }, { cols: 80, rows: 501 }, { cols: 80.5, rows: 24 }, { cols: '80', rows: 24 }, { rows: 24 }]) {
+    assert.throws(() => consoleRequest({ op: 'pty', run: 'r1', ...bad }), /크기/);
+    assert.throws(() => consoleRequest({ op: 'resize', run: 'r1', ...bad }), /크기/);
+  }
+  assert.throws(() => consoleRequest({ op: 'input', run: 'r1', data: '' }));
+  assert.throws(() => consoleRequest({ op: 'input', run: 'r1', data: 'x'.repeat(64 * 1024 + 1) }));
+  assert.throws(() => consoleRequest({ op: 'input', run: 'r1', data: 7 }));
+  assert.throws(() => consoleRequest({ op: 'input', run: 'bad id', data: 'x' }));
   assert.deepEqual(consoleRequest({ op: 'run', run: 'r1', command: 'uptime' }), { type: 'console', op: 'run', run: 'r1', command: 'uptime' });
   assert.deepEqual(consoleRequest({ op: 'password', run: 'r1', save: true }), { type: 'console', op: 'password', run: 'r1' }, 'save only with a typed value');
   assert.throws(() => consoleRequest({ op: 'password', run: 'r1', value: 'a\nb' }));
@@ -144,4 +170,52 @@ test('v2 adds the console tab: manifest, init features, events to the window and
   children.get('shell').emit('message', { type: 'console', run: 'r1', op: 'out', fd: 1, data: 'uid=1000\n' });
   children.get('plain').emit('message', { type: 'console', run: 'r1', op: 'out', fd: 1, data: 'not declared' });
   assert.deepEqual(events, [{ plugin: 'shell', run: 'r1', op: 'out', fd: 1, data: 'uid=1000\n' }]);
+});
+
+test('v3 adds chat commands, the supported API list in init, and feedback proposals', async t => {
+  const real = pluginApi.get(3);
+  const command = { name: 'plugin-maker', description: '플러그인 만들기', hint: '[설명]', prompt: 'commands/plugin-maker.md' };
+  assert.deepEqual(validManifest({ ...manifest(3), slashCommands: [command] }).slashCommands, [command]);
+  assert.equal(validManifest({ ...manifest(2), slashCommands: [command] }).slashCommands, undefined, 'v2 never had chat commands');
+  for (const bad of [{ ...command, name: 'Bad Name' }, { ...command, prompt: '../x.md' }, { ...command, prompt: 'x.txt' }, { ...command, description: '' }])
+    assert.throws(() => validManifest({ ...manifest(3), slashCommands: [bad] }), { code: 'PLUGIN_INVALID' });
+  assert.throws(() => validManifest({ ...manifest(3), slashCommands: [command, command] }), { code: 'PLUGIN_INVALID' }, 'a name once');
+  const init = real.host.encode({ type: 'init' }, { apiVersions: [1, 2, 3] });
+  assert.deepEqual(init.apiVersions, [1, 2, 3]);
+  for (const feature of ['console', 'console.pty', 'slashCommands', 'feedback.propose', 'confirm.alt', 'workspace.quiet']) assert.ok(init.features.includes(feature), feature);
+  assert.deepEqual(real.workspace.request('feedback/propose', { title: 't', body: 'b', types: ['bug'], extra: 1 }), { title: 't', body: 'b', types: ['bug'] });
+  assert.equal(pluginApi.get(1).workspace.request('feedback/propose', { title: 't' }), null, 'v1 and v2 cannot propose');
+  assert.ok(grantsFor(validManifest({ ...manifest(3), slashCommands: [command] })).some(line => line.includes('/plugin-maker')), 'approval and update review show the commands');
+
+  // Through the manager: the prompt file is read once and goes to the server while the plugin runs; a proposal asks the person first.
+  const dir = directory(t), folder = path.join(dir, 'maker'), emitted = [], toServer = [], answers = [1, 0];
+  fs.mkdirSync(path.join(folder, 'commands'), { recursive: true });
+  fs.writeFileSync(path.join(folder, 'host.js'), '');
+  fs.writeFileSync(path.join(folder, 'commands', 'plugin-maker.md'), '버전 표부터 보여 주세요. 요청: $ARGUMENTS');
+  fs.writeFileSync(path.join(folder, 'plugin.json'), JSON.stringify({ ...manifest(3), id: 'maker', slashCommands: [command] }));
+  let child;
+  const sent = [];
+  const manager = createPluginManager({ dir: directory(t), builtinDir: dir, dataRoot: directory(t), store: { state: { builtin: {} } },
+    onTerminal: config => emitted.push(config), toServer: message => { toServer.push(message); return true; }, ask: async () => answers.shift(),
+    spawnHost() { child = Object.assign(new EventEmitter(), { connected: true, send: message => sent.push(message) }); return child; } });
+  t.after(() => manager.close());
+  assert.deepEqual(manager.rescan().plugins[0].slash, ['plugin-maker']);
+  assert.deepEqual(sent[0].apiVersions, pluginApi.versions);
+  child.emit('message', { type: 'ready' });
+  const slash = emitted.at(-1).slash;
+  assert.deepEqual(slash, [{ name: 'plugin-maker', description: '플러그인 만들기', hint: '[설명]', prompt: '버전 표부터 보여 주세요. 요청: $ARGUMENTS', plugin: 'maker' }]);
+
+  child.emit('message', { type: 'workspace', op: 'api', session: 's', id: 1, action: 'feedback/propose', input: { title: '지원 요청', body: '본문' } });
+  child.emit('message', { type: 'workspace', op: 'api', session: 's', id: 2, action: 'feedback/propose', input: { title: '지원 요청', body: '본문' } });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(sent.filter(message => message.type === 'workspace').map(message => [message.id, message.ok, message.error?.code]), [[1, false, 'CANCELLED']], 'cancelled: nothing reaches the server');
+  assert.deepEqual(toServer.filter(message => message.action === 'feedback/propose').map(message => [message.id, message.confirmed, message.input.title]), [[2, true, '지원 요청']]);
+
+  // The local server: the menu lists it, and sending it gives the agent the prompt (a name the agent has itself stays the agent's).
+  assert.deepEqual(withPluginCommands([{ name: 'help', description: '' }], slash).map(item => item.name), ['help', 'plugin-maker']);
+  assert.deepEqual(withPluginCommands([{ name: 'plugin-maker', description: '' }], slash).map(item => item.name), ['plugin-maker', 'maker:plugin-maker']);
+  assert.equal(pluginPrompt('/plugin-maker 탭 플러그인', slash), '버전 표부터 보여 주세요. 요청: 탭 플러그인');
+  assert.equal(pluginPrompt('/plugin-maker', slash, ['plugin-maker']), undefined);
+  assert.equal(pluginPrompt('/maker:plugin-maker x', slash, ['plugin-maker']), '버전 표부터 보여 주세요. 요청: x');
+  assert.equal(pluginPrompt('plugin-maker', slash), undefined);
 });

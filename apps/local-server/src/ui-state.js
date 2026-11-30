@@ -10,7 +10,7 @@ function validateSettings(settings, invalid) {
   if (settings.theme !== undefined && (typeof settings.theme !== 'string' || !/^[a-z][a-z0-9-]{0,23}$/.test(settings.theme))) invalid();
   for (const name of ['fontSize', 'terminalFontSize']) if (settings[name] !== undefined && !(Number.isInteger(settings[name]) && settings[name] >= 1 && settings[name] <= 72)) invalid();
   for (const name of ['wordWrap', 'dimInactivePanes', 'cursorBlink', 'copyOnSelect', 'notifyDone', 'notifyApproval', 'notifySound', 'soundVolumeExtended', 'wakatime', 'wakatimeBackground', 'usageColors', 'claudeSession', 'notifyLooking', 'cacheTimer', 'cacheSendWarn', 'tips', 'followUpQueue', 'interactiveUi', 'artifactAlways', 'rightClickPaste', 'optionAsMeta', 'confirmClose', 'boldBright', 'terminalGpu', 'diffIgnoreWhitespace', 'diffFoldUnchanged', 'clock12h', 'clockSeconds', 'onboarded', 'chatTipPending', 'chatToolsOpen', 'chatAutoScroll', 'chatSmoothStream', 'sidebarCompact', 'animateInBackground', 'confirmCloseChat', 'confirmCloseProject', 'chatPermissionAutoSet', 'feedbackAgentTool', 'feedbackAiContext', 'chatDarker', 'idleCompact', 'treeGitColors']) if (settings[name] !== undefined && typeof settings[name] !== 'boolean') invalid();
-  if (settings.attentionBadge !== undefined && typeof settings.attentionBadge !== 'boolean') invalid();
+  for (const name of ['attentionBadge', 'hapticFeedback']) if (settings[name] !== undefined && typeof settings[name] !== 'boolean') invalid();
   // 채팅 › 입력: an ADE copy pasted into a chat becomes a file reference.
   if (settings.chatPasteRefs !== undefined && typeof settings.chatPasteRefs !== 'boolean') invalid();
   if (settings.feedbackAiModel !== undefined && !['', 'claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'sonnet', 'opus'].includes(settings.feedbackAiModel)) invalid();
@@ -165,4 +165,23 @@ export function validateUi(ui) {
     ...(expanded !== undefined && { projectTreeExpanded: [...new Set(expanded)] }),
     paneTabs
   };
+}
+
+// Settings the ADE control plugin (an agent) may not change: they decide what agents may do without asking, what runs at their launch,
+// which MCP servers are trusted, and what leaves this PC. A person changes them in Settings. (Plugins, updates, API keys and sign-ins
+// are not in app-state.json at all.)
+export const SETTINGS_LOCKED = new Set(['chatDefaultPermission', 'chatPermissionAutoSet', 'claudeArgs', 'codexArgs', 'cursorArgs', 'terminalShell', 'mcpTrust',
+  'feedbackAgentTool', 'feedbackAiContext', 'wakatime', 'wakatimeBackground']);
+// `current` with `patch` applied. Only settings the window has already saved can change (the server does not know the defaults of new ones),
+// and every value is checked again by validateAppState. Returns the next settings and what changed.
+export function patchSettings(current, patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !Object.keys(patch).length || Object.keys(patch).length > 32) throw fault('INVALID_INPUT', '바꿀 설정을 1~32개 주세요.');
+  const changed = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (SETTINGS_LOCKED.has(key)) throw fault('SETTING_LOCKED', `${key}는 보안 설정이라 바꿀 수 없습니다. 사용자가 설정 화면에서 직접 바꿔야 합니다.`, 403);
+    if (!Object.hasOwn(current, key)) throw fault('NOT_FOUND', `알 수 없는 설정입니다: ${key}`, 404);
+    if (value === null || typeof value !== typeof current[key] || Array.isArray(value) !== Array.isArray(current[key])) throw fault('INVALID_INPUT', `${key}의 값 형식이 지금 값과 다릅니다.`);
+    changed[key] = value;
+  }
+  return { settings: { ...current, ...changed }, changed };
 }

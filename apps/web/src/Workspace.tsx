@@ -1,5 +1,7 @@
 import { appKey, appKeyInTerminal, keyBelongsToField, keyPlace, matches, showAppKey } from './shortcuts';
 export { matches } from './shortcuts';
+import { openSettingsSection } from './app-events';
+import { sections, type Section } from './settings-sections';
 import { forwardRef, Fragment, memo, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { api, ApiError, basename, beside, chatLeaf, editorLeaf, equalize, findLeaf, isDiffTab, isLeaf, isTerminal, leafList, leaves, mapLeaf, newId, pruneDead, remove, split, type Leaf, type Pane } from './api';
 import { agentArgs, defaultSettings, preloadMonaco, statusLayout, usageHue, type Settings } from './Editor';
@@ -62,6 +64,8 @@ export type WorkspaceHandle = { requestClose(forceAsk?: boolean): Promise<boolea
   // Selects a tab (and one of its panes) and moves the keyboard into it: the next-attention key and the palette's tab search.
   reveal(tabId: string, paneId?: string): void };
 // when: the key only counts in that situation (Ctrl+Tab while an editor has the focus); otherwise it goes on to the field or the shell.
+// Commands an agent may not run through the ADE control plugin (`ui/command`): typing into a terminal, and the duplicate key bindings.
+const UI_COMMAND_BLOCKED = new Set(['sendEof', 'sendToChat', 'palette2', 'nextTab2', 'prevTab2']);
 export type Command = { id: string; label: string; keys?: string; run(): void | Promise<unknown>; when?(event: KeyboardEvent): boolean } &
   ({ hidden?: false; icon: IconName } | { hidden: true; icon?: never });
 export type SystemInfo = { cpu: number; cores: number; memory: { total: number; used: number }; uptime: number; platform: string; hostname: string };
@@ -268,7 +272,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     if (!info) { if (!(id in previous)) return previous; const { [id]: _gone, ...rest } = previous; return rest; }
     return JSON.stringify(previous[id]) === JSON.stringify(info) ? previous : { ...previous, [id]: info };
   });
-  const worktreeMarks = useMemo(() => Object.fromEntries(Object.entries(worktrees).map(([id, info]) => [id, worktreeMark(info)])), [worktrees]);
+  const worktreeMarks = useMemo(() => Object.fromEntries(Object.entries(worktrees).filter(([, info]) => info.inside).map(([id, info]) => [id, worktreeMark(info)])), [worktrees]);
   const clearAttention = (id: string) => setAttention(previous => { if (!(id in previous)) return previous; const { [id]: _gone, ...rest } = previous; return rest; });
   const agentOf = (id: string): Agent | undefined => resolveAgent(processAgents[id], launched[id], titles[id], sshSet.has(id));
   const [quick, setQuick] = useState<{ key: number; request: QuickRequest } | null>(null);
@@ -307,6 +311,13 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const report = useCallback((cause: unknown) => pushError(root, errorText(cause)), [root]);
   const switching = useRef(new Set<string>());
   const run = (operation: () => Promise<unknown>) => { void operation().catch(report); };
+  function runUiCommand(id: unknown) {
+    if (typeof id !== 'string') return;
+    const section = /^settings:(\w+)$/.exec(id)?.[1];
+    if (section) { if (sections.some(item => item.id === section)) openSettingsSection(section as Section); return; }
+    const command = refs.commands.current.find(item => item.id === id);
+    if (command && !UI_COMMAND_BLOCKED.has(id)) run(async () => { await command.run(); });
+  }
   const refresh = useCallback(async () => { const state = await call<Snapshot>('snapshot'); setProject(state); return state; }, [call]);
   const send = useCallback((message: object) => hub.send({ ...message, projectId: refs.project.current?.id }), [hub]);
   // A dialog that replaces another one cancels it: its caller (e.g. a terminal holding an Enter back) would otherwise wait forever.
@@ -364,8 +375,8 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     const last = lastIde(), where = target.line ? `${path}:${target.line}` : path, kind = target.folder ? '폴더를' : '파일을';
     const choice = await pick(`${kind} 열까요?
 ${where}`, [
+      ...(inAde ? [{ id: 'ade', label: 'ADE에서 열기', icon: 'fileOpen' as const, divider: true }] : []),
       ...byLastUsed(ides).map(ide => ({ id: `ide:${ide.id}`, label: `${ide.label}에서 열기`, icon: ideIcon(ide), ...(ide.id === last && { detail: '마지막 사용' }) })),
-      ...(inAde ? [{ id: 'ade', label: 'ADE에서 열기', icon: 'fileOpen' as const, primary: true }] : []),
       { id: 'files', label: `${fileManager}에서 ${target.folder ? '폴더' : '위치'} 열기`, icon: 'folderOpen' },
       { id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]);
     if (choice === 'ade' && inAde) {
@@ -752,6 +763,10 @@ ${where}`, [
           }
           // A plugin started a chat in this project (a header plugin's work): it shows up as a tab.
           else if (message.type === 'plugin/chat') { if (!tabOf(message.id)) void takeOver(undefined, { ...chatLeaf(message.cwd, message.agent), id: message.id }); }
+          // The built-in ADE control plugin runs one of this window's own commands for an agent (new tab, split, a panel, a settings section).
+          else if (message.type === 'ui/command') runUiCommand(message.command);
+          // …or changed settings (local server `settings/patch`): they apply at once, and the next save writes them back unchanged.
+          else if (message.type === 'settings/changed') { if (message.settings && typeof message.settings === 'object' && !Array.isArray(message.settings)) setSettings(previous => ({ ...previous, ...message.settings })); }
           // A stream of file events (an agent at work) refreshes Git at most twice a second; a hidden window catches up when it shows (visibilitychange).
           else if (message.type === 'fs') {
             for (const listener of fileListeners.current) listener(message.paths || []);
@@ -1428,7 +1443,7 @@ ${where}`, [
   // A plain folder is `multiRepo` with no repositories at all: nothing to pick, and the empty drawer just says so (the dropdown made its header overflow).
   const gitControls = project.multiRepo && !noGit && <><label>Git 저장소<Dropdown label="Git 저장소" value={gitRepositoryId} options={[{ value: '', label: '저장소 선택' }, ...project.repositories.map(repo => ({ value: repo.id, label: repo.name }))]} onChange={selectGitRepository} /></label>{gitRepository && <div className="actions"><label className="check"><input type="checkbox" checked={gitRepository.worktreeEnabled} onChange={event => run(async () => { await call('git/worktree-setting', { enabled: event.target.checked }); await refresh(); await refreshGit(); })} /> worktree 사용</label>{gitRepository.worktreeEnabled && <button onClick={() => run(async () => { if (!(await ask.confirm(`${gitRepository.branch} 브랜치의 변경을 원본 저장소에 통합할까요? (fast-forward)`))) return; await call('git/worktree/integrate', { confirm: gitRepository.branch }); await refreshGit(); })}>원본에 통합</button>}</div>}</>;
   const editorCtx: EditorCtx = {
-    settings, gitVersion, loadDiff, fileBuffer, watchFiles,
+    settings, gitVersion, projectId: project.id, loadDiff, fileBuffer, watchFiles,
     onDiffLayoutChange: diffLayout => setSettings(previous => ({ ...previous, diffLayout })),
     onSelectTab: (group, path) => { commitFor(group, mapLeaf(treeOf(group)!, group, leaf => ({ ...leaf, active: path }))); setFocusLeaf(group); },
     onCloseTab: (group, path) => run(() => closeTab(group, path)), onCloseGroup: group => run(() => closeGroup(group))
@@ -1514,7 +1529,7 @@ ${where}`, [
     readiness: <details className="readiness"><summary title="에이전트/셸 준비 상태"><Icon name="info" size={13} /></summary><div>{Object.entries(health).map(([name, value]) => <p key={name}><b>{name}</b> {value.version} {value.message}</p>)}<button onClick={() => run(async () => setHealth(await call('readiness', { force: true })))}>다시 확인</button></div></details>
   };
   const chatCtx: ChatCtx = {
-    call, settings, root: project.root, projectId: project.id, onState: onChatState, onTitle: (id, title) => setTitles(previous => previous[id] === title ? previous : { ...previous, [id]: title }), onClose: id => run(() => closeTerminal(id)), toTerminal: (id, fresh) => run(() => chatToTerminal(id, fresh)), onOpenSettings, onSettingsChange: setSettings, pick, fail: report, branchChat, resumeChat, importCliChat, switchAgent: (id, agent, forget) => switchChatAgent(id, agent, forget).catch(cause => { report(cause); return false; }),
+    call, settings, root: project.root, projectId: project.id, onState: onChatState, onTitle: (id, title) => setTitles(previous => previous[id] === title ? previous : { ...previous, [id]: title }), onClose: id => run(() => closeTerminal(id)), toTerminal: (id, fresh) => run(() => chatToTerminal(id, fresh)), onOpenSettings, onSettingsChange: setSettings, pick, fail: report, branchChat, resumeChat, isOpen: id => !!tabOf(id), importCliChat, switchAgent: (id, agent, forget) => switchChatAgent(id, agent, forget).catch(cause => { report(cause); return false; }),
     subscribe: (id, handler) => { chatBus.current.set(id, handler); return () => { if (chatBus.current.get(id) === handler) chatBus.current.delete(id); }; }
   };
   // A phone shows one pane of a tab at a time: the focused one, through the same zoom the desktop uses to maximize a pane.

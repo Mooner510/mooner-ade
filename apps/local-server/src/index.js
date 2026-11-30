@@ -16,7 +16,7 @@ import { codexAuthenticated } from './agents.js';
 import { createClientErrorLog } from './client-error.js';
 import { fault, text, readText, serial } from './files.js';
 import { copyProjectEntries, createProjectEntry, deleteProjectEntries, moveDroppedFiles, moveProjectEntries, openProjectMedia, projectDirectory, readProjectFile, writeProjectFile } from './project-files.js';
-import { createTipClaims, validateUi, validateLayout, validateAppState, validAgentArgs } from './ui-state.js';
+import { createTipClaims, validateUi, validateLayout, validateAppState, validAgentArgs, patchSettings, SETTINGS_LOCKED } from './ui-state.js';
 import { discoverRepositories } from './repositories.js';
 import { readTreeStates } from './tree-git.js';
 import { commitDetails, commitFile, commitPatch, compareFiles, pathCommits, readLog, runOperation } from './git-log.js';
@@ -47,6 +47,7 @@ import { createLazyOutput, filledMessage, head, MAX_REPLY } from './lazy-output.
 import { terminalAsks, terminalTitle } from './terminal-question.js';
 import { chatLaunchFiles } from './chat-launch-files.js';
 import { builtinWorkspaceRequest, chatWorktreeRoute, peerWorktree } from './chat-worktree-routes.js';
+import { pluginPrompt, withPluginCommands } from './slash-commands.js';
 import { createChatTextStore } from './chat-text.js';
 import { MAX_CHAT_IMAGES, MAX_CHAT_SEND_BODY, MAX_IMAGE_BASE64, MAX_PREVIEW_CHARS } from './image-limit.js';
 import { signatureGuard } from './agent-signature.js';
@@ -520,11 +521,16 @@ function snapshot(project) {
 // What approved plugins add to terminals opened from now on (docs/PLUGINS.md). It comes only from the main process over IPC,
 // which has already limited each plugin to its declared env prefix, bin folder and MCP script.
 let pluginTerminal = { node: null, plugins: [] };
+// The chat commands of the running API v3 plugins ({ name, description, hint?, prompt, plugin }); `chat/commands` offers them.
+let pluginSlash = [];
+const SLASH_NAME = /^[a-z][a-z0-9-]{1,31}$/;
 function configurePlugins(config) {
   const strings = value => Array.isArray(value) && value.every(item => typeof item === 'string');
   const plugins = Array.isArray(config?.plugins) ? config.plugins.filter(plugin => plugin && typeof plugin.id === 'string' && plugin.env && typeof plugin.env === 'object' && strings(plugin.path) && Object.values(plugin.env).every(value => typeof value === 'string')
     && (plugin.mcp === null || (typeof plugin.mcp?.name === 'string' && typeof plugin.mcp.command === 'string' && strings(plugin.mcp.args) && (plugin.mcp.disabledTools === undefined || strings(plugin.mcp.disabledTools))))) : [];
   pluginTerminal = { node: typeof config?.node === 'string' ? config.node : null, plugins };
+  pluginSlash = (Array.isArray(config?.slash) ? config.slash : []).filter(item => item && /^[a-z0-9][a-z0-9-]{1,39}$/.test(item.plugin ?? '') && SLASH_NAME.test(item.name ?? '') && typeof item.description === 'string' && typeof item.prompt === 'string' && item.prompt.length <= 16384 && (item.hint === undefined || typeof item.hint === 'string'))
+    .slice(0, 64).map(({ plugin, name, description, hint, prompt }) => ({ name, description: description.slice(0, 200), ...(hint && { hint: hint.slice(0, 60) }), prompt, plugin }));
   applyMcpServers();
 }
 // MoonerADE's own MCP server for the agents it starts: `ade_feedback_draft` (feedback-mcp.js) leaves a draft in the feedback
@@ -974,6 +980,22 @@ async function route(action, input, project) {
     applyAppState(state);
     return {};
   }
+  // The built-in ADE control plugin (apps/desktop/builtin-plugins/ade-control) reads and changes settings for an agent. A change lands in
+  // app-state.json and reaches the open windows at once (`settings/changed`); settings that move trust or permissions are refused (ui-state.js).
+  if (action === 'settings/get') return { settings: (await readJson(path.join(dataRoot, 'app-state.json'), {}))?.settings ?? {}, locked: [...SETTINGS_LOCKED] };
+  if (action === 'settings/patch') {
+    const file = path.join(dataRoot, 'app-state.json');
+    const changed = await registryWrite(async () => {
+      const state = await readJson(file, { version: 1, openProjects: [], activeProjectId: '', settings: null });
+      const { settings, changed } = patchSettings(state.settings ?? {}, input.settings);
+      const next = validateAppState({ ...state, settings });
+      await writeJson(file, next);
+      applyAppState(next);
+      return changed;
+    });
+    for (const socket of clients) send(socket, { type: 'settings/changed', settings: changed });
+    return { changed };
+  }
   if (action === 'project/close') {
     if (!project) throw fault('NOT_FOUND', '프로젝트를 찾을 수 없습니다.', 404);
     await closeProject(project, { force: input.force === true });
@@ -992,6 +1014,16 @@ async function route(action, input, project) {
     // The PC window saves the whole layout (`ui`); a phone saves only the tabs (`ui/layout`: its drawers and focus are its own).
     // Whoever changes the tabs, every other device subscribed to the project hears it at once (`ui/changed`), so a tab or terminal
     // made on one side is on the other without a reload. `from` lets the sender skip its own echo.
+    // The ADE control plugin runs one of the window's own commands (new tab, split, open a panel or settings section) for an agent.
+    // Only the window showing this project acts on it, and only on commands in its own list (Workspace.tsx UI_COMMANDS).
+    case 'ui/command': {
+      const command = text(input.command, '명령', 64);
+      if (!/^[a-zA-Z][\w:-]{0,63}$/.test(command)) throw fault('INVALID_INPUT', '잘못된 명령입니다.');
+      const watching = [...clients].filter(socket => socket.projects.has(project.id) && !socket.workspaceContract).length;
+      if (!watching) throw fault('NO_WINDOW', '이 프로젝트를 연 MoonerADE 창이 없습니다.', 409);
+      broadcast(project, { type: 'ui/command', command, ...(typeof input.arg === 'string' && { arg: input.arg.slice(0, 200) }) });
+      return { delivered: watching };
+    }
     case 'ui': case 'ui/layout': {
       const next = action === 'ui' ? validateUi(input.ui) : { ...project.state.ui, paneTabs: validateLayout(input.paneTabs) };
       const changed = JSON.stringify(next.paneTabs) !== JSON.stringify(project.state.ui.paneTabs);
@@ -1215,7 +1247,9 @@ async function route(action, input, project) {
     case 'usage/k': {
       const file = path.join(dataRoot, 'usage-k.json'), all = await readJson(file, {}).catch(() => ({}));
       const { key, usd, dUtil } = input;
-      if (typeof key === 'string' && key.length <= 128 && Number.isFinite(usd) && Number.isFinite(dUtil) && usd > 0 && dUtil >= 0) {
+      // A turn's pair counts only when no other chat of the agent worked between its two readings (usage-turns.js); the plan's change would hold their use too.
+      const solo = input.id === undefined || project.chats.get(input.id)?.soloTurn(Number(input.from), Number(input.to)) === true;
+      if (solo && typeof key === 'string' && key.length <= 128 && Number.isFinite(usd) && Number.isFinite(dUtil) && usd > 0 && dUtil >= 0) {
         all[key] = { usd: (all[key]?.usd ?? 0) + usd, dUtil: (all[key]?.dUtil ?? 0) + dUtil };
         await writeJson(file, all).catch(() => {});
       }
@@ -1257,7 +1291,8 @@ async function route(action, input, project) {
       // Small JPEG thumbnails the chat shows in the thread (the full images only go to the agent). Anything malformed is just dropped.
       const previews = (Array.isArray(input.previews) ? input.previews : []).slice(0, images.length).filter(url => typeof url === 'string' && url.length <= MAX_PREVIEW_CHARS && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(url));
       chat.setInteractiveUi(input.interactiveUi);
-      return await chat.send(input.text, images.map(({ mime, data }) => ({ mime, data })), { steer: input.steer === true, artifact: input.artifact === true, previews, clientMessageId: input.clientMessageId }) ?? {};
+      const prompt = typeof input.text === 'string' ? pluginPrompt(input.text, pluginSlash, chat.state().slashCommands) : undefined;
+      return await chat.send(input.text, images.map(({ mime, data }) => ({ mime, data })), { steer: input.steer === true, artifact: input.artifact === true, previews, clientMessageId: input.clientMessageId, ...(prompt && { prompt }) }) ?? {};
     }
     case 'chat/branch': {
       const chat = project.chats.get(input.id);
@@ -1435,7 +1470,7 @@ async function route(action, input, project) {
         cached.promise.catch(() => { if (commandsProbes.get(key) === cached) commandsProbes.delete(key); });
         if (commandsProbes.size > 32) commandsProbes.delete(commandsProbes.keys().next().value);
       }
-      return cached.promise;
+      return withPluginCommands(await cached.promise, pluginSlash);
     }
     case 'files/upload': {
       // A browser cannot tell the path of a file it was given, so the chat composer sends the bytes and mentions the copy (pruned with the pasted images).
@@ -1450,7 +1485,7 @@ async function route(action, input, project) {
       const requested = text(input.path ?? '.', '경로', 4096);
       const { root, target } = await resolveIdeTarget(requested, roots);
       if (action === 'ide/resolve') {
-        if (input.editor !== true) return { path: target };
+        if (input.editor !== true || !(await fs.stat(target).catch(() => null))) return { path: target }; // no "open in ADE" for a file that is not there (a dead tab saying it was deleted)
         const relative = path.relative(workspace.root, target);
         if (!relative) return { path: target };
         const inProject = relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
@@ -1537,7 +1572,18 @@ async function serveChatMedia(request, response, params) {
   // Claude can enter a nested worktree mid-chat. Its reported path must still be inside the original workspace.
   const active = chat.state().cwd;
   const directory = active && active !== chat.cwd ? await workspace.resolve(active).catch(() => chat.cwd) : chat.cwd;
-  const { handle, size, type } = await openProjectMedia(workspace, text(params.get('path'), '미디어 경로'), directory);
+  await sendMedia(request, response, await openProjectMedia(workspace, text(params.get('path'), '미디어 경로'), directory));
+}
+
+// The editor's image viewer: a project file by its path from the project folder (the chat route above resolves against a chat's folder).
+async function serveProjectMedia(request, response, params) {
+  if (!authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
+  const project = projects.get(params.get('projectId'));
+  if (!project) throw fault('NOT_FOUND', '프로젝트를 찾을 수 없습니다.', 404);
+  await sendMedia(request, response, await openProjectMedia(project.runtime.workspace, text(params.get('path'), '미디어 경로')));
+}
+
+async function sendMedia(request, response, { handle, size, type }) {
   try {
     response.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     response.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
@@ -1583,8 +1629,8 @@ const server = http.createServer(async (request, response) => {
     if (closing) throw fault('SHUTTING_DOWN', '서버가 종료 중입니다.', 503);
     if (!trusted(request, false)) throw fault('UNTRUSTED_HOST', '잘못된 Host입니다.', 403);
     const url = new URL(request.url, origin);
-    if (url.pathname === '/chat-media' && (request.method === 'GET' || request.method === 'HEAD')) {
-      await serveChatMedia(request, response, url.searchParams);
+    if ((url.pathname === '/chat-media' || url.pathname === '/project-media') && (request.method === 'GET' || request.method === 'HEAD')) {
+      await (url.pathname === '/chat-media' ? serveChatMedia : serveProjectMedia)(request, response, url.searchParams);
     } else if (url.pathname.startsWith('/api/')) {
       if (request.method !== 'POST' || !trusted(request)) throw fault('UNTRUSTED_ORIGIN', '동일 출처 POST만 허용됩니다.', 403);
       const wideBody = url.pathname.startsWith('/api/feedback/image/') || url.pathname === '/api/files/upload' || (verifyPlugins && url.pathname === '/api/verify/plugins/uploadZip');
@@ -1820,7 +1866,7 @@ async function projectWorktree(project, requested) {
   }
   return null;
 }
-async function pluginApi(client, action, input) {
+async function pluginApi(client, action, input, { confirmed = false } = {}) {
   const { plugin, workspaceContract } = client;
   if (typeof action !== 'string' || !input || typeof input !== 'object' || Array.isArray(input)) throw fault('INVALID_INPUT', '잘못된 요청입니다.');
   // The built-in agent bus also reaches the chat worktree routes (app-internal, see chat-worktree-routes.js); answered in full, not in the contract's shape.
@@ -1847,6 +1893,14 @@ async function pluginApi(client, action, input) {
     const run = text(request.runId, '실행 ID', 256);
     client.lazy.watch(run, request.on === true);
     return workspaceContract.result(action, request.on === true ? projects.get(request.projectId)?.chats.get(request.id)?.shellSoFar(run) ?? {} : {});
+  }
+  // A feedback proposal (API v3) arrives here only after the person said 제출 in MoonerADE's dialog: the desktop marks it `confirmed`
+  // outside the plugin's input (plugin-core.js relayWorkspace). It becomes the person's own feedback and goes to the send queue.
+  if (action === 'feedback/propose') {
+    if (!confirmed) throw fault('FORBIDDEN', '사용자가 확인한 피드백만 제출할 수 있습니다.', 403);
+    const item = await feedback.create({ title: request.title, body: request.body, types: request.types });
+    try { return workspaceContract.result(action, await feedbackSubmit(item.id)); }
+    catch (error) { throw Object.assign(error, { message: `${error.message} 초안은 피드백 요청에 남아 있습니다.` }); }
   }
   const value = await route(action, request, projects.get(request.projectId));
   if (client.lazy?.enabled) {
@@ -1896,7 +1950,7 @@ function pluginWorkspace(message) {
     if (!Number.isSafeInteger(id)) return;
     const reply = result => toApp({ ...address, op: 'api-result', id, ...result });
     if (!client) return reply({ ok: false, error: { code: 'NOT_FOUND', message: '세션이 없습니다.' } });
-    pluginApi(client, message.action, message.input ?? {}).then(value => reply({ ok: true, value: value ?? null }), error => reply({ ok: false, error: errorValue(error) }));
+    pluginApi(client, message.action, message.input ?? {}, { confirmed: message.confirmed === true }).then(value => reply({ ok: true, value: value ?? null }), error => reply({ ok: false, error: errorValue(error) }));
   }
 }
 // Keeps a plugin session that stopped reading from piling up output in this process.

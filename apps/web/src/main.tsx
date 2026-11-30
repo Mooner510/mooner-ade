@@ -10,7 +10,7 @@ import { Spotlight } from './Spotlight';
 import { BgAnimTip } from './BgAnimTip';
 import { api, basename, chooseFolder } from './api';
 import { RemotePcDialog, remoteBridge } from './RemotePc';
-import { closeRemote, isRemote, onRemoteBack, openEvents, remoteClient, startDataSaver, type Events } from './transport';
+import { closeRemote, isRemote, onRemoteBack, openEvents, remoteClient, remoteVibrate, startDataSaver, type Events } from './transport';
 import { setDrawer, useDrawer, useMobile, useSwipeClose, closeDrawer } from './mobile';
 import { agentNames, defaultSettings, migrateSettings, syncMonacoTheme, TOUR_VERSION, type Settings } from './Editor';
 import { installThemes, nextTheme, themeById } from './themes';
@@ -58,6 +58,7 @@ addEventListener('focus', syncFocus); addEventListener('blur', () => setTimeout(
 import './style.css';
 import './mobile.css';
 import { WorktreeRowMark } from './ChatWorktree';
+import { edgeHaptic, haptic, hapticTarget, setHapticEnabled } from './haptic';
 // Opened on demand, so they are loaded then and not with the first screen (a phone gets every file over a slow link).
 const SettingsModal = lazy(() => import('./Settings').then(module => ({ default: module.SettingsModal })));
 const Tutorial = lazy(() => import('./Tutorial').then(module => ({ default: module.Tutorial })));
@@ -473,6 +474,7 @@ function Shell() {
   // Terminal agents (Claude Code, Codex, Cursor CLI) that stopped or asked something: a notification plus a short sound, unless you are already watching.
   const onAgentAlert = useCallback((root: string, alert: AgentAlert) => {
     if (settings.agentsMuted.includes(alert.agent)) return;
+    remoteVibrate(alert.kind === 'done' ? 'done' : 'ask'); // the phone app buzzes (its own pattern and switch); nothing elsewhere. No name or title goes with it.
     const wanted = (!alert.looking || settings.notifyLooking) && (alert.kind === 'done' ? settings.notifyDone : settings.notifyApproval);
     if (!wanted && !settings.notifySound) return;
     const project = statusRef.current[root]?.name || shortName(root), agent = agentNames[alert.agent];
@@ -608,6 +610,7 @@ function Shell() {
   };
   const paletteHost = useMemo<PaletteHost>(() => ({ entries: () => paletteEntries.current() }), []);
   // "(2) 무너에이드" and the taskbar while tabs need you (window-attention.ts).
+  useEffect(() => setHapticEnabled(settings.hapticFeedback !== false), [settings.hapticFeedback]); // trackpad haptics (haptic.ts)
   useWindowAttention(Object.values(status).reduce((sum, item) => sum + item.attention, 0), settings.attentionBadge);
   // Stable, like the others: an inline arrow was new on every render and made every project's memo(Workspace) render again.
   const openUsage = useCallback(() => setUsageOpen(true), []), openRemotePc = useCallback(() => setRemotePcOpen(true), []);
@@ -619,7 +622,8 @@ function Shell() {
   const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault(); const handle = event.currentTarget, startX = event.clientX, startWidth = settings.sidebarWidth; let width = startWidth;
     handle.setPointerCapture(event.pointerId); handle.classList.add('dragging'); document.body.classList.add('resizing');
-    const move = (e: PointerEvent) => { width = clampWidth(startWidth + e.clientX - startX); shell.current?.style.setProperty('--rail-w', `${width}px`); };
+    const edge = edgeHaptic();
+    const move = (e: PointerEvent) => { const wanted = Math.round(startWidth + e.clientX - startX); width = clampWidth(wanted); edge(wanted !== width); shell.current?.style.setProperty('--rail-w', `${width}px`); };
     const up = () => { handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up); handle.classList.remove('dragging'); document.body.classList.remove('resizing'); setWidth(width); };
     handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
   };
@@ -735,8 +739,8 @@ function Shell() {
         <IconButton icon={compact ? 'chevronsRight' : 'chevronsLeft'} label={`사이드바 ${compact ? '펼치기' : '접기'}`} keys={showAppKey(settings.appKeys, 'toggleProjects')} onClick={() => setCompact(value => !value)} />
       </div>
       <div className="folders" role="tree" aria-label="프로젝트와 탭" onKeyDown={onTreeKey}
-        onDragOver={event => { if (!projectDrag) return; const last = entries[entries.length - 1]; if (!last || last.root === projectDrag) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setProjectDrop(previous => previous?.root === last.root && previous.after ? previous : { root: last.root, after: true }); }}
-        onDrop={event => { if (!projectDrag) return; event.preventDefault(); const last = entries[entries.length - 1]; if (last && last.root !== projectDrag) moveProject(projectDrag, last.root, true); setProjectDrag(''); setProjectDrop(null); }}
+        onDragOver={event => { if (!projectDrag) return; const last = entries[entries.length - 1]; if (!last || last.root === projectDrag) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; hapticTarget(`p:${last.root}:true`); setProjectDrop(previous => previous?.root === last.root && previous.after ? previous : { root: last.root, after: true }); }}
+        onDrop={event => { if (!projectDrag) return; event.preventDefault(); const last = entries[entries.length - 1]; if (last && last.root !== projectDrag) { moveProject(projectDrag, last.root, true); haptic('generic'); } setProjectDrag(''); setProjectDrop(null); }}
         onDragLeave={event => { if (projectDrag && !event.currentTarget.contains(event.relatedTarget as Node | null)) setProjectDrop(null); }}>
         {entries.map((entry, index) => {
           const item = status[entry.root] || idle, name = item.name || shortName(entry.root), selected = entry.root === current, open = !folded.has(entry.root);
@@ -758,12 +762,13 @@ function Shell() {
               if (projectDrag === entry.root) { event.dataTransfer.dropEffect = 'none'; setProjectDrop(null); return; }
               event.preventDefault(); event.dataTransfer.dropEffect = 'move';
               const box = event.currentTarget.getBoundingClientRect(), after = event.clientY >= box.top + box.height / 2;
+              hapticTarget(`p:${entry.root}:${after}`);
               setProjectDrop(previous => previous?.root === entry.root && previous.after === after ? previous : { root: entry.root, after });
             },
             onDrop: (event: React.DragEvent<HTMLElement>) => {
               if (!projectDrag) return;
               event.preventDefault(); event.stopPropagation();
-              if (projectDrag !== entry.root) { const box = event.currentTarget.getBoundingClientRect(); moveProject(projectDrag, entry.root, event.clientY >= box.top + box.height / 2); }
+              if (projectDrag !== entry.root) { const box = event.currentTarget.getBoundingClientRect(); moveProject(projectDrag, entry.root, event.clientY >= box.top + box.height / 2); haptic('generic'); }
               setProjectDrag(''); setProjectDrop(null);
             }
           };
@@ -830,6 +835,7 @@ function Shell() {
                     if (drag.id === tab.id) { event.dataTransfer.dropEffect = 'none'; setDropAt(null); return; }
                     event.preventDefault(); event.dataTransfer.dropEffect = 'move';
                     const next = tabDropMode(event, drag.id, tab.id);
+                    hapticTarget(`t:${tab.id}:${next}`);
                     setDropAt(previous => previous?.id === tab.id && previous.mode === next ? previous : { id: tab.id, mode: next });
                   },
                   onDrop: (event: React.DragEvent) => {
@@ -840,6 +846,7 @@ function Shell() {
                       if (drag.pane) owner()?.movePane(drag.id, drag.pane, tab.id, next);
                       else if (next === 'merge') owner()?.mergeTabs(drag.id, tab.id);
                       else owner()?.moveTab(drag.id, tab.id, next === 'after');
+                      haptic('generic');
                     }
                     endDrag();
                   }
@@ -852,7 +859,7 @@ function Shell() {
                     onClick={select} onKeyDown={event => rowKeys(event, select, () => owner()?.closeTab(tab.id, true))} onContextMenu={event => openMenu(event)}
                     onDoubleClick={() => owner()?.renameTab(tab.id)} onAuxClick={event => { if (event.button === 1) owner()?.closeTab(tab.id); }}>
                     <span className="folder-tab-mark" aria-hidden="true"><Icon name={tab.kind === 'launcher' ? 'plus' : tab.agent || (tab.kind === 'chat' ? 'claude' : 'terminal')} size={13} />{tab.kind === 'chat' && <span className="mark-chat"><Icon name="chat" size={9} /></span>}</span><span className="folder-tab-label" data-tip-overflow="">{tab.label}</span>{trail(tab)}{tab.worktree && <WorktreeRowMark mark={tab.worktree} />}
-                    {!on && settings.cacheTimer && tab.cache && <CacheTimer cache={tab.cache} working={tab.working} warn={settings.cacheWarn} />}
+                    {!on && settings.cacheTimer && tab.cache && <CacheTimer cache={tab.cache} working={tab.working} warn={settings.cacheWarn} quiet />}
                     {alert(tab)}{close}
                   </div>{dropHint}</li>;
                 // A split tab: a header that drags the whole tab, and one row per terminal that drags just that terminal.
@@ -867,7 +874,7 @@ function Shell() {
                       draggable onPointerDownCapture={notePress} onDragStart={event => startDrag(event, pane.id)} onDragEnd={endDrag}
                       onClick={focus} onKeyDown={event => rowKeys(event, focus, () => owner()?.closePane(pane.id, true), pane.id)} onContextMenu={event => openMenu(event, pane.id)}>
                       <span className="folder-tab-mark" aria-hidden="true"><Icon name={pane.kind === 'launcher' ? 'plus' : pane.kind === 'editor' ? 'code' : pane.agent || (pane.kind === 'chat' ? 'claude' : 'terminal')} size={13} />{pane.kind === 'chat' && <span className="mark-chat"><Icon name="chat" size={9} /></span>}</span><span className="folder-tab-label" data-tip-overflow="">{pane.label}</span>{trail(pane)}{pane.worktree && <WorktreeRowMark mark={pane.worktree} />}
-                      {!(on && pane.focused) && pane.cache && <CacheTimer cache={pane.cache} working={pane.working} />}
+                      {!(on && pane.focused) && pane.cache && <CacheTimer cache={pane.cache} working={pane.working} quiet />}
                       {alert(pane)}
                       <button className="ptab-close" tabIndex={-1} aria-label={`${pane.label} 닫기`} onClick={event => { event.stopPropagation(); owner()?.closePane(pane.id, true); }}><Icon name="x" size={12} /></button>
                     </li>; })}
@@ -876,7 +883,7 @@ function Shell() {
               })}
               {drag?.root === entry.root && drag.pane && <li className="pane-drop-zone" role="presentation"
                 onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; }}
-                onDrop={event => { event.preventDefault(); event.stopPropagation(); owner()?.movePane(drag.id, drag.pane!, undefined, 'after'); setDrag(null); setDropAt(null); }}>
+                onDrop={event => { event.preventDefault(); event.stopPropagation(); owner()?.movePane(drag.id, drag.pane!, undefined, 'after'); haptic('generic'); setDrag(null); setDropAt(null); }}>
                 <Icon name="plus" size={13} />여기에 놓으면 새 탭으로 분리
               </li>}
               {item.loaded && !item.tabs.length && <li className="folder-empty">탭 없음 — <button onClick={() => owner()?.newTab()}>새 터미널</button></li>}
@@ -895,7 +902,7 @@ function Shell() {
       </div>
       {!compact && <div className="projects-resizer" role="separator" tabIndex={0} aria-orientation="vertical" aria-label="사이드바 너비 조절 (더블클릭: 기본값)" aria-valuemin={160} aria-valuemax={480} aria-valuenow={settings.sidebarWidth}
         data-tip={'끌기: 너비 조절\n더블클릭: 기본 너비 (Enter)'}
-        onPointerDown={startResize} onDoubleClick={() => setWidth(252)}
+        onPointerDown={startResize} onDoubleClick={() => { setWidth(252); haptic('alignment'); }}
         onKeyDown={event => {
           if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); setWidth(clampWidth(settings.sidebarWidth + (event.key === 'ArrowLeft' ? -16 : 16))); }
           else if (event.key === 'Enter' || event.key === 'Home') { event.preventDefault(); setWidth(252); }

@@ -20,18 +20,18 @@ export const worktreeOf = (state: unknown): WorktreeInfo | null => {
 };
 const folder = (value: unknown) => typeof value === 'string' ? value.split(/[\\/]/).filter(Boolean).at(-1) ?? '' : '';
 
-// What the badge says: the branch, ↑ commits not in the origin branch yet, ● uncommitted files. `tone`: what the colour should tell at a glance.
+// What the badge says: the branch, coloured by `tone` (what the colour should tell at a glance). No counts: the tooltip is two short lines
+// (branch, state in words); path and origin are in the worktree panel.
 export function worktreeBadge(info: WorktreeInfo) {
   const status = info.status, ahead = status?.ahead ?? 0, dirty = status?.dirty ?? 0;
   const tone: 'conflict' | 'dirty' | 'ahead' | 'merged' | 'clean' | 'missing' = status && !status.exists ? 'missing' : status?.conflicted?.length || status?.midMerge ? 'conflict' : dirty ? 'dirty' : ahead ? 'ahead' : status?.merged ? 'merged' : 'clean';
-  // One short line (the branch is the badge's own label); path and origin are in the panel the badge opens.
-  const state = status?.exists === false ? 'worktree 폴더가 없습니다' : [ahead ? `원본보다 커밋 ${ahead}개 앞섬` : status?.merged ? '원본에 모두 합쳐짐' : '원본과 같은 커밋', status?.behind ? `원본이 ${status.behind}개 앞섬` : '', dirty ? `커밋 안 한 변경 ${dirty}개` : '', status?.conflicted?.length ? `충돌 ${status.conflicted.length}개` : ''].filter(Boolean).join(', ');
-  return { label: info.branch || folder(info.path), ahead, dirty, tone, summary: state, title: [info.inside ? '' : '지금은 원본에서 작업 중', state].filter(Boolean).join(', ') };
+  const state = { missing: 'worktree 폴더가 없습니다', conflict: '충돌을 풀어야 합니다', dirty: '커밋 안 한 변경이 있습니다', ahead: '원본에 합치지 않은 커밋이 있습니다', merged: '원본에 모두 합쳐졌습니다', clean: '변경 없음' }[tone];
+  return { label: info.branch || folder(info.path), tone, title: [info.branch || folder(info.path), state].join('\n') };
 }
 
 // What a sidebar row needs (main.tsx): small enough to travel in the workspace status on every render.
-export type WorktreeMark = { label: string; ahead: number; dirty: number; tone: ReturnType<typeof worktreeBadge>['tone']; title: string; inside: boolean };
-export function worktreeMark(info: WorktreeInfo): WorktreeMark { const badge = worktreeBadge(info); return { label: badge.label, ahead: badge.ahead, dirty: badge.dirty, tone: badge.tone, title: badge.title, inside: info.inside }; }
+export type WorktreeMark = { label: string; tone: ReturnType<typeof worktreeBadge>['tone']; title: string; inside: boolean };
+export function worktreeMark(info: WorktreeInfo): WorktreeMark { const badge = worktreeBadge(info); return { label: badge.label, tone: badge.tone, title: badge.title, inside: info.inside }; }
 
 // The default commit message in the merge flow: the chat's title, then the files that change.
 export function defaultCommitMessage(title: string, files: { path: string }[] = []) {

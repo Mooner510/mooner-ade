@@ -1,5 +1,6 @@
 import { TERMINAL_KEYS, useMobile, withCtrl } from './mobile';
 import { can, dataSaver, remoteHaptic } from './transport';
+import { edgeHaptic, haptic } from './haptic';
 import { filePaths, quoteShellPath } from './upload';
 import { showAppKey } from './shortcuts';
 import { terminalEditKey } from './terminal-keys';
@@ -19,6 +20,8 @@ import { DiffView, FileEditor, terminalFontStack, type DiffLayoutChoice, type Se
 import { useTerminalSend } from './send-to-chat-terminal';
 import { FileIcon } from './FileIcon';
 import type { FileBuffer } from './file-buffer';
+import { MediaViewer } from './MediaViewer';
+import { mediaKind } from './media-file';
 import { Icon, IconButton, SplitButton, type IconName } from './Icon';
 import { CacheTimer, type ClaudeCache } from './CacheTimer';
 import { ChatPane, type ChatCtx } from './ChatPane';
@@ -95,7 +98,7 @@ const fromProgramStatus = (status: TerminalFeed['status']) => Boolean(status) &&
 export type TerminalSize = { cols: number; rows: number };
 export type TerminalBus = { buffers: Map<string, TerminalFeed>; listeners: Map<string, (feed: TerminalFeed) => void>; sizes: Map<string, TerminalSize>; sizeListeners: Map<string, (size: TerminalSize) => void> };
 export type EditorCtx = {
-  settings: Settings; gitVersion: number;
+  settings: Settings; gitVersion: number; projectId?: string;
   fileBuffer(path: string): FileBuffer;
   watchFiles(listener: (paths: string[]) => void): () => void;
   onDiffLayoutChange(layout: DiffLayoutChoice): void;
@@ -767,7 +770,8 @@ function EditorGroup({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom }: {
         onSelect={() => ctx.onSelectTab(leaf.id, spec)} onClose={() => ctx.onCloseTab(leaf.id, spec)} />;
     })}</div>
       <div className="group-actions"><IconButton icon={zoomed ? 'minimize' : 'maximize'} tip="header" label={zoomed ? '원래 크기로' : '최대화'} action="zoom" onClick={() => onZoom(leaf.id)} /><IconButton icon="x" label="편집기 패널 닫기" onClick={() => ctx.onCloseGroup(leaf.id)} /></div></header>
-    {path ? <FileEditor key={path} buffer={ctx.fileBuffer(path)} settings={ctx.settings} visible={visible} focused={focused} watch={ctx.watchFiles} />
+    {path ? mediaKind(path) ? <MediaViewer key={path} path={path} projectId={ctx.projectId} visible={visible} watch={ctx.watchFiles} />
+      : <FileEditor key={path} buffer={ctx.fileBuffer(path)} settings={ctx.settings} visible={visible} focused={focused} watch={ctx.watchFiles} />
       : active ? <DiffTab key={active} spec={active} ctx={ctx} />
         : <div className="empty"><h2>열린 파일이 없습니다</h2></div>}
   </section>;
@@ -781,7 +785,9 @@ export function Splitter({ direction, sizes, onSizes, children, keys, equalOnCli
   const host = useRef<HTMLDivElement>(null);
   function adjust(index: number, delta: number) {
     const sum = sizes[index] + sizes[index + 1], next = [...sizes];
-    next[index] = Math.max(sum * .1, Math.min(sum * .9, next[index] + delta)); next[index + 1] = sum - next[index]; onSizes(next);
+    const wanted = next[index] + delta;
+    next[index] = Math.max(sum * .1, Math.min(sum * .9, wanted)); next[index + 1] = sum - next[index]; onSizes(next);
+    return next[index] !== wanted; // pushed against the smallest or largest a panel may get
   }
   return <div className={`split ${direction}`} ref={host}>{children.map((child, index) => <div className="split-slot" key={keys?.[index] ?? index} data-fresh={fresh?.[index] ? direction : undefined} data-leaf={ids?.[index]} data-dir={direction} data-last={index === children.length - 1 || undefined} style={{ flex: sizes[index] || 1 }}>
     {child}{index < children.length - 1 && <div className="divider" role="separator" tabIndex={0} aria-label="패널 크기" aria-orientation={direction === 'row' ? 'vertical' : 'horizontal'} aria-valuenow={Math.round(sizes[index] * 100 / sizes.reduce((a, b) => a + b, 0))}
@@ -795,13 +801,14 @@ export function Splitter({ direction, sizes, onSizes, children, keys, equalOnCli
         const start = direction === 'row' ? event.clientX : event.clientY;
         const extent = direction === 'row' ? host.current!.clientWidth : host.current!.clientHeight;
         let moved = false;
+        const edge = edgeHaptic();
         const move = (e: PointerEvent) => {
           const offset = (direction === 'row' ? e.clientX : e.clientY) - start;
           if (!moved && Math.abs(offset) < 3) return;
-          moved = true; adjust(index, offset / extent * sizes.reduce((a, b) => a + b, 0));
+          moved = true; edge(adjust(index, offset / extent * sizes.reduce((a, b) => a + b, 0)));
         };
         // A click without dragging resets every panel of this split to the same size.
-        const up = (e: PointerEvent) => { divider.removeEventListener('pointermove', move); divider.removeEventListener('pointerup', up); divider.removeEventListener('pointercancel', up); if (equalOnClick && !moved && e.type === 'pointerup') onSizes(sizes.map(() => 1)); };
+        const up = (e: PointerEvent) => { divider.removeEventListener('pointermove', move); divider.removeEventListener('pointerup', up); divider.removeEventListener('pointercancel', up); if (equalOnClick && !moved && e.type === 'pointerup') { onSizes(sizes.map(() => 1)); haptic('alignment'); } };
         divider.addEventListener('pointermove', move); divider.addEventListener('pointerup', up); divider.addEventListener('pointercancel', up);
       }} />}
   </div>)}</div>;
@@ -919,7 +926,7 @@ const PaneContent = memo(function PaneContent(props: Props & { leaf: Leaf }) {
   const focused = focus === leaf.id, zoomed = zoom === leaf.id;
   if (leaf.kind === 'editor') return <EditorGroup leaf={leaf} focused={focused} zoomed={zoomed} visible={visible && (!zoom || zoomed)} ctx={editor} onFocus={onFocus} onZoom={onZoom} />;
   if (leaf.kind === 'chat') return <ChatPane leaf={leaf} focused={focused} zoomed={zoomed} visible={visible} ctx={chat} onFocus={onFocus} onZoom={onZoom} onSplit={props.onSplit} />;
-  if (leaf.kind === 'console') return <ConsolePane leaf={leaf} focused={focused} onFocus={onFocus} onClose={props.onClose} />;
+  if (leaf.kind === 'console') return <ConsolePane leaf={leaf} focused={focused} settings={editor.settings} onFocus={onFocus} onClose={props.onClose} />;
   if (leaf.kind === 'launcher') return <LauncherPane onModeChange={props.onModeChange} shell={editor.settings.terminalShell} mode={editor.settings.defaultMode}
     hidden={editor.settings.agentsOff} nudge={editor.settings.chatTipPending} id={leaf.id} focused={focused} onFocus={onFocus} onClose={props.onClose} onLaunch={props.onLaunch} />;
   return <TerminalPane {...props} id={leaf.id} focused={focused} zoomed={zoomed} settings={editor.settings} />;

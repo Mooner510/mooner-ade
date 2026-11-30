@@ -311,10 +311,12 @@ function fakeHost() {
   Object.assign(child, { sent: [], connected: true, exitCode: null, send(message, done) { child.sent.push(message); done?.(); }, kill() { child.exitCode = 0; child.connected = false; child.emit('exit', 0); } });
   return child;
 }
-function setup(t, { builtinDir = PLUGIN_DIR } = {}) {
+// By default the bus is the only built-in plugin here (the others ship next to it and have tests of their own).
+function setup(t, { builtinDir } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ade-bus-')), dir = path.join(root, 'plugins'), hosts = [], terminals = [];
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.mkdirSync(dir);
+  if (!builtinDir) { builtinDir = path.join(root, 'builtin'); fs.cpSync(BUS_DIR, path.join(builtinDir, 'agent-bus'), { recursive: true }); }
   const store = createPluginStore({ file: path.join(root, 'plugins.bin'), crypto: sealer() });
   store.load();
   const manager = createPluginManager({ dir, builtinDir, dataRoot: path.join(root, 'data'), store, nodeBinary: '/node', log: { log() {}, warn() {}, error() {} },
@@ -389,7 +391,7 @@ test('a plugins.bin from before the split is opened once and its settings move t
 });
 
 test('the shipped agent-bus plugin is a valid manifest with everything it names', () => {
-  const [item] = scanPlugins(PLUGIN_DIR, { builtin: true });
+  const item = scanPlugins(PLUGIN_DIR, { builtin: true }).find(plugin => plugin.manifest?.id === 'agent-bus');
   assert.equal(item.error, null);
   assert.deepEqual([item.folder, item.builtin, item.manifest.id, item.manifest.workspace, item.manifest.mcp.chatOnly, item.manifest.mcp.name], ['builtin:agent-bus', true, 'agent-bus', true, true, 'agent_bus']);
   assert.match(item.hash, /^[a-f0-9]{64}$/);

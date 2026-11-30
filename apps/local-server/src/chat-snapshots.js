@@ -1,5 +1,5 @@
 // Turn snapshots (CHAT_MODE_FEATURES §15): the chat's work folder captured as a git commit when a turn starts and when it ends, so the thread can show
-// what changed during a turn (whoever changed it: the agent's edits, its Bash commands, the user) and Rewind can put the files back.
+// what changed during a turn (the agent's edits and commands; what someone else changed meanwhile is told apart by when the file was last written) and Rewind can put the files back.
 //
 // A snapshot never touches the working tree, the real index, HEAD or any branch: the real index is copied to a temporary file that GIT_INDEX_FILE
 // points at, the changed tracked files and the untracked files that are not ignored are added to that copy, and write-tree / commit-tree make a
@@ -270,6 +270,25 @@ const cap = list => list.length > LIST_MAX ? { list: list.slice(0, LIST_MAX), mo
 
 // The snapshots of one chat. `folder()` is read at every snapshot (a chat can move into a worktree and out again); `emit` stores an event in the chat's
 // log; `events()` is the chat's stored log (newest last). All git work runs one job at a time, off the turn's own path: nothing here waits on it.
+// Which files of a turn the agent itself changed. A file is the agent's when it was last written (its folder's last change, for a deleted file) inside a window in which
+// one of the agent's tools ran, a second of slack on both sides; a file last written outside every window was changed by another agent, the user or a build in the
+// meantime. Files the agent's file tools named count when their time cannot be read. With no windows (an agent that reports none), or a list cut at the cap, nothing is
+// claimed: every file stays in, as before. When it is claimed, `count`, `add` and `del` are the agent's own, and `other` is how many files are not.
+const WINDOW_SLACK_MS = 1_000;
+async function attribute(diff, top, { touched = [], windows = [] }) {
+  if (!windows.length || diff.count !== diff.files.length) return;
+  const named = new Set(touched.map(file => path.relative(top, path.resolve(top, file)).split(path.sep).join('/')));
+  const inside = time => windows.some(([from, to]) => time >= from - WINDOW_SLACK_MS && time <= to + WINDOW_SLACK_MS);
+  for (const file of diff.files) {
+    const target = path.join(top, file.path);
+    const time = await fs.stat(file.status === 'D' ? path.dirname(target) : target).then(info => info.mtimeMs, () => null);
+    if (time === null ? named.has(file.path) || (file.original && named.has(file.original)) : inside(time)) file.agent = true;
+  }
+  diff.files.sort((a, b) => Number(Boolean(b.agent)) - Number(Boolean(a.agent)) || a.path.localeCompare(b.path));
+  const mine = diff.files.filter(file => file.agent);
+  Object.assign(diff, { count: mine.length, add: mine.reduce((sum, file) => sum + (file.add ?? 0), 0), del: mine.reduce((sum, file) => sum + (file.del ?? 0), 0), other: diff.files.length - mine.length });
+}
+
 export function createTurnSnapshots({ chatId, folder, emit, events, options = {}, take = takeSnapshot }) {
   const limits = { ...SNAPSHOT_DEFAULTS, ...options };
   const prefix = `${SNAP_ROOT}/${chatId}/`;
@@ -318,7 +337,10 @@ export function createTurnSnapshots({ chatId, folder, emit, events, options = {}
           event.from = from.commit;
           if (from.commit !== to.commit) {
             const diff = await diffSnapshots(to.top, from.commit, to.commit, { maxFiles: limits.maxFiles }).catch(() => null);
-            if (diff) Object.assign(event, { files: diff.files, count: diff.count, add: diff.add, del: diff.del });
+            if (diff) {
+              await attribute(diff, to.top, answer);
+              Object.assign(event, { files: diff.files, count: diff.count, add: diff.add, del: diff.del, ...(diff.other !== undefined && { other: diff.other }) });
+            }
           }
         }
       }

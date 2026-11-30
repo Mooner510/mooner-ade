@@ -21,14 +21,20 @@ const readingsOf = (windows: UsageWindow[] | undefined): Readings => {
   for (const item of windows ?? []) if (item.key in LABEL) out[item.key as Key] = { util: item.percent, resetsAt: item.resetsAt };
   return out;
 };
-const kKey = (agent: Agent, plan: string, key: Key) => agent === 'claude' ? `${plan}|${key}` : `${agent}|${plan}|${key}`;
+// k belongs to a plan: its limits set how fast a window fills. Claude's tier (usage.js) tells seats and sizes apart that share one plan name (Team Standard/Premium,
+// Max 5x/20x); Codex has no seat field, so its plan_type is the finest there is. An unknown plan (a Codex reading from its log, a Claude profile that did not answer)
+// learns and shows nothing rather than mixing plans under one key.
+// v2: pairs from before turns were checked for other chats working at the same time (usage-turns.js) made k too small, so it is learned again.
+const planOf = (usage: Usage | null | undefined) => (usage?.provider === 'claude' ? usage.tier : usage?.plan) || '';
+const kKey = (agent: Agent, plan: string, key: Key) => `v2|${agent}|${plan}|${key}`;
 const creditUsed = (fresh: Usage | null | undefined) => fresh?.credit?.used ?? fresh?.codexCredits?.limit?.used ?? 0;
 
 export function useUsageShare({ id, agent, enabled, ready, projectId, refresh, status, model, meter, call }: { id: string; agent: Agent; enabled: boolean; ready: boolean; projectId: string; refresh: number; status: string; model: string | null; meter: number; call<T>(route: string, input: Record<string, unknown>): Promise<T> }): string | null {
   const { usage, load } = useUsage(agent, projectId, enabled, refresh);
+  const plan = planOf(usage);
   const [tick, setTick] = useState(0), [spent, setSpent] = useState<Spent>({});
-  const now = useRef({ meter, plan: usage?.plan ?? '' }); now.current = { meter, plan: usage?.plan ?? '' };
-  const previous = useRef(status), turn = useRef<{ meter: number; before: Readings; credit: number } | null>(null);
+  const now = useRef({ meter, plan }); now.current = { meter, plan };
+  const previous = useRef(status), turn = useRef<{ meter: number; before: Readings; credit: number; from: number } | null>(null);
   const keys = shareWindows(agent, model, usage?.windows);
 
   useEffect(() => {
@@ -63,32 +69,32 @@ export function useUsageShare({ id, agent, enabled, ready, projectId, refresh, s
     if (!enabled) return;
     const was = previous.current; previous.current = status;
     if (status === 'working' && was !== 'working') {
-      const start = { meter: now.current.meter, before: {} as Readings, credit: 0 };
+      const start = { meter: now.current.meter, before: {} as Readings, credit: 0, from: NaN };
       turn.current = start;
-      void load(true).then(fresh => { if (fresh && turn.current === start) { start.before = readingsOf(fresh.windows); start.credit = creditUsed(fresh); } });
+      void load(true).then(fresh => { if (fresh && turn.current === start) { start.before = readingsOf(fresh.windows); start.credit = creditUsed(fresh); start.from = fresh.readAt ?? NaN; } });
     } else if (status !== 'working' && was === 'working' && turn.current) {
       const start = turn.current; turn.current = null;
       void load(true).then(fresh => {
         if (!fresh) return;
-        const after = readingsOf(fresh.windows), spentNow = now.current.meter - start.meter, plan = fresh.plan || now.current.plan;
+        const after = readingsOf(fresh.windows), spentNow = now.current.meter - start.meter, plan = planOf(fresh) || now.current.plan;
         // A turn that ran into a limit (a window at 100% before or after) or spent extra credit is not a clean pair: the plan did not take all of its cost.
-        const clean = creditUsed(fresh) <= start.credit;
+        const clean = creditUsed(fresh) <= start.credit && plan !== '';
         void (async () => {
           for (const key of shareWindows(agent, model, fresh.windows)) {
             const a = after[key], b = start.before[key];
             // Cursor pools move separately: a turn on one pool must not teach the others (a 0 change would inflate k).
             if (!clean || !a || !b || a.util >= 100 || b.util >= 100 || !sameWindow(a.resetsAt, b.resetsAt) || spentNow <= 0 || a.util < b.util) continue;
             if (agent === 'cursor' && a.util <= b.util) continue;
-            kSums = await call<Record<string, KSums>>('usage/k', { key: kKey(agent, plan, key), usd: spentNow, dUtil: a.util - b.util }).catch(() => kSums);
+            kSums = await call<Record<string, KSums>>('usage/k', { id, from: start.from, to: fresh.readAt ?? NaN, key: kKey(agent, plan, key), usd: spentNow, dUtil: a.util - b.util }).catch(() => kSums);
           }
           setTick(value => value + 1);
         })();
       });
     }
-  }, [enabled, status, load, call, agent, model]);
+  }, [enabled, status, load, call, agent, model, id]);
 
   return useMemo(() => {
-    if (!enabled || !usage || !(meter > 0)) return null;
+    if (!enabled || !usage || !plan || !(meter > 0)) return null;
     const after = readingsOf(usage.windows), sums = kSums ?? {};
     const parts: string[] = [];
     for (const key of keys) {
@@ -96,13 +102,13 @@ export function useUsageShare({ id, agent, enabled, ready, projectId, refresh, s
       if (agent === 'claude' && key === 'session' && /ultra/i.test(usage.plan || '')) continue; // Ultra has no 5-hour window
       if (!sameWindow(window.resetsAt, reading.resetsAt)) continue; // the window rolled over; its cost is being read again
       const cost = window.usd + Math.max(0, meter - window.at); if (cost <= 0) continue; // + what the chat spent since the cost was read
-      const share = contribution({ after: reading, costUsd: cost, cal: learnedK(sums[kKey(agent, usage.plan || '', key)]) });
+      const share = contribution({ after: reading, costUsd: cost, cal: learnedK(sums[kKey(agent, plan, key)]) });
       if (share.quality === 'tiny' || !share.label) continue; // nothing trustworthy yet (k not learned): show nothing rather than a placeholder
       parts.push(share.label.replace(/(\S+?%p)/, `$1(${LABEL[key]})`)); // "5.6%p(5h)"
     }
     return parts.length ? parts.join(' ') : null;
     // `tick` bumps whenever k changed
-  }, [enabled, usage, meter, spent, tick, agent, keys.join(',')]);
+  }, [enabled, usage, plan, meter, spent, tick, agent, keys.join(',')]);
 }
 
 export { tokenWeight };

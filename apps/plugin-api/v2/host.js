@@ -6,10 +6,11 @@ import * as v1 from '../v1/host.js';
 
 export const { validView, validBadge, pluginTerminal, actionValues } = v1;
 
-const features = Object.freeze(['view.setup', 'view.lists', 'view.document', 'view.password', 'view.folder', 'header', 'updates', 'hub', 'console']);
+const features = Object.freeze(['view.setup', 'view.lists', 'view.document', 'view.password', 'view.folder', 'header', 'updates', 'hub', 'console', 'console.pty']);
 const RUN_ID = /^[A-Za-z0-9_-]{1,64}$/;
-const MAX_COMMAND = 64 * 1024, MAX_OUT = 64 * 1024, MAX_PASSWORD = 1024;
+const MAX_COMMAND = 64 * 1024, MAX_OUT = 64 * 1024, MAX_PASSWORD = 1024, MAX_INPUT = 64 * 1024, MAX_TERM = 500;
 const SIGNALS = ['INT', 'TERM', 'KILL'];
+const PHASES = ['confirm', 'connect'], LINK_STATES = ['connecting', 'ready', 'down', 'off'], RETRIES = ['wrong', 'saved-wrong'];
 
 export function validManifest(value, identity) {
   const manifest = v1.validManifest(value, identity);
@@ -22,11 +23,21 @@ export function validManifest(value, identity) {
 
 // What the plugin sends about one command run from its console tab. Only these reach the window, as plain text.
 export function consoleEvent(message) {
+  // The link to the server has no run: it is what the tab's header shows (connected as whom, until when the console is open).
+  if (message?.op === 'link') {
+    if (!LINK_STATES.includes(message.state)) return null;
+    const who = plainText(String(message.who ?? '')).slice(0, 80), text = plainText(String(message.text ?? '')).slice(0, 300);
+    // `pty`: the server can open a terminal (a pseudo terminal), so the tab may draw one instead of the command list.
+    return { op: 'link', state: message.state, ...(who && { who }), ...(message.pty === true && { pty: true }), ...(text && { text }), ...(Number.isFinite(message.until) && message.until > 0 && { until: Math.round(message.until) }) };
+  }
   if (!RUN_ID.test(message?.run ?? '')) return null;
   const run = message.run;
   switch (message.op) {
     case 'started': return { run, op: 'started' };
-    case 'prompt': return { run, op: 'prompt' };
+    // What the run waits for before it starts: the native confirm, or the connection to the server.
+    case 'phase': return PHASES.includes(message.phase) ? { run, op: 'phase', phase: message.phase } : null;
+    // `saved`: the plugin holds a password it can use. `retry`: the last one was refused (a saved one is dropped by the plugin).
+    case 'prompt': return { run, op: 'prompt', ...(message.saved === true && { saved: true }), ...(RETRIES.includes(message.retry) && { retry: message.retry }) };
     case 'out': return typeof message.data === 'string' && message.data ? { run, op: 'out', fd: message.fd === 2 ? 2 : 1, data: message.data.slice(0, MAX_OUT) } : null;
     case 'exit': return { run, op: 'exit', code: Number.isInteger(message.code) ? message.code : null,
       signal: typeof message.signal === 'string' && /^[A-Z]{2,10}$/.test(message.signal) ? message.signal : null,
@@ -36,13 +47,27 @@ export function consoleEvent(message) {
   }
 }
 
+const termSize = ({ cols, rows }) => {
+  if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 1 || rows < 1 || cols > MAX_TERM || rows > MAX_TERM) throw fail('터미널 크기가 올바르지 않습니다.');
+  return { cols, rows };
+};
+
 // What the console tab asks of the plugin. Typed by a person in the desktop window; nothing else can send it.
 export function consoleRequest(request) {
+  // Opens the connection ahead of the first command (no command, nothing is unlocked).
+  if (request?.op === 'warm') return { type: 'console', op: 'warm' };
   if (!RUN_ID.test(request?.run ?? '')) throw fail('잘못된 실행 id입니다.');
   const run = request.run;
   if (request.op === 'run') {
     if (!str(request.command, MAX_COMMAND) || Buffer.byteLength(request.command) > MAX_COMMAND) throw fail('명령이 비었거나 너무 깁니다.');
     return { type: 'console', op: 'run', run, command: request.command };
+  }
+  // The terminal mode: one long-lived run on a pseudo terminal. Every byte of `input` is what the person typed in the tab.
+  if (request.op === 'pty') return { type: 'console', op: 'pty', run, ...termSize(request) };
+  if (request.op === 'resize') return { type: 'console', op: 'resize', run, ...termSize(request) };
+  if (request.op === 'input') {
+    if (typeof request.data !== 'string' || !request.data || Buffer.byteLength(request.data) > MAX_INPUT) throw fail('입력이 비었거나 너무 깁니다.');
+    return { type: 'console', op: 'input', run, data: request.data };
   }
   if (request.op === 'signal') {
     if (!SIGNALS.includes(request.signal)) throw fail('잘못된 신호입니다.');
