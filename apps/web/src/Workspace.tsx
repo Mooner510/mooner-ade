@@ -1176,8 +1176,12 @@ ${where}`, [
   }
   async function renamePaneTab(tabId: string) {
     const tab = refs.paneTabs.current.find(item => item.id === tabId); if (!tab) return;
-    const title = await ask.input('탭 이름 (비우면 자동)', tab.title || ''); if (title === null) return;
-    commitTabs(refs.paneTabs.current.map(item => item.id === tabId ? { ...item, title: title.trim().slice(0, 200) || undefined } : item));
+    // The tab shows its focused pane. When that is a chat, the name is the chat's own (same as /rename: saved in the chat, so it survives a restart and does not stick to the tab when another chat opens in it), not a label on the tab.
+    const shown = findLeaf(tab.pane, refs.tabFocus.current[tabId] || '') || leafList(tab.pane)[0], chat = shown?.kind === 'chat' ? shown : undefined;
+    const title = await ask.input(chat ? '채팅 이름' : '탭 이름 (비우면 자동)', (chat && titles[chat.id]) || tab.title || ''); if (title === null) return;
+    const name = title.trim().slice(0, 200);
+    if (chat && name) { try { await call('chat/rename', { id: chat.id, title: name }); } catch (cause) { report(cause); return; } }
+    commitTabs(refs.paneTabs.current.map(item => item.id === tabId ? { ...item, title: chat ? undefined : name || undefined } : item));
   }
   const withoutTerminals = (tree: Pane | null) => leafList(tree).filter(leaf => leaf.kind !== 'editor' && leaf.kind !== 'chat').reduce<Pane | null>((rest, leaf) => rest && remove(rest, leaf.id), tree);
   const join = (rest: Pane | null, grid: Pane): Pane => rest ? { direction: 'row', children: [rest, grid], sizes: [1, 2] } : grid;

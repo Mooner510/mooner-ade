@@ -20,7 +20,8 @@ import { cursorSurface } from './cursor-model-cache.js';
 import { cleanChatTitle, resolveChatTitle, segmentUserEvents } from './chat-title.js';
 import { autoCompactDisabled, readAutoCompact, readClaudeSettingsLayers, writeAutoCompact } from './claude-auto-compact.js';
 import { IDLE_LEAD, idleCompactDue, idleCompactOn, idleCompactSkip } from './chat-idle-compact.js';
-import { readSessionCache } from './claude-cache.js';
+import { readSessionCache, transcriptOf } from './claude-cache.js';
+import { renameCursorSession } from './cursor-sessions.js';
 import { chatEventStats, eventWeightSince, subagentExtra, withSubagents } from './chat-stats.js';
 import { readClaudeDefaults } from './claude-defaults.js';
 import { chatMcpServers } from './terminal-sessions.js';
@@ -552,8 +553,27 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if (onLedger && ledgerKind) void Promise.resolve(onLedger({ file: logFile, projectId, chatId: id, agent, configDir: meta.configDir || '', auth: stamped.auth || (state.apiKey ? 'key' : 'login'), cwd: meta.worktreePath || cwd, sessionId: state.sessionId || meta.sessionId || '', apiKey: state.apiKey ? keyNow() : '' })).catch(() => {});
       }).catch(reportStorage);
       fold(stamped);
+      if ((stamped.kind === 'session' || stamped.kind === 'result') && state.segmentTitles.custom) void mirrorName(state.segmentTitles.custom);
     }
     onEvent?.(stamped);
+  }
+  // /rename also names the agent's own session (Claude transcript, Codex thread, Cursor store), so the CLI's resume lists show it too. Best effort: the chat's own log
+  // already holds the name, and a session that does not exist yet gets it when its id arrives (mirroredName).
+  let mirroredName = '';
+  async function mirrorName(text) {
+    const sessionId = state.sessionId ?? meta.sessionId;
+    if (!text || !sessionId || text === mirroredName) return;
+    try {
+      if (agent === 'claude') {
+        const file = await transcriptOf(configDirOf(), { sessionId, cwd: meta.worktreePath || cwd });
+        if (!file) return;
+        // After a restart mirroredName is empty again: the transcript's newest name decides, so the same name is not appended once per restart.
+        const last = (await readLastLines(file, 200).catch(() => [])).map(line => { try { return JSON.parse(line); } catch { return null; } }).findLast(raw => raw?.type === 'custom-title');
+        if (last?.customTitle !== text) await fs.appendFile(file, JSON.stringify({ type: 'custom-title', customTitle: text, sessionId }) + '\n'); // the CLI's own line for /rename
+      } else if (agent === 'codex') { if (!protocol) return; await protocol.rename(text); }
+      else { const store = await cursorStorePath(sessionId, { env: { CURSOR_CONFIG_DIR: cursorDirOf() } }); if (!store || !(await renameCursorSession(store, text))) return; }
+      mirroredName = text;
+    } catch { /* not now: the next session or result event tries again */ }
   }
   const live = () => { if (closed) throw fault('NOT_FOUND', '닫힌 채팅입니다.', 404); };
 
@@ -1210,6 +1230,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const text = cleanChatTitle(title).slice(0, 60);
       if (!text) throw fault('INVALID_INPUT', '이름을 입력하세요.');
       emit({ kind: 'title', source: 'custom', text }); publish();
+      void mirrorName(text);
       return { title: state.chatTitle };
     },
     // /autocompact: saved like the CLI's own command, so it works while a turn runs.
@@ -1770,6 +1791,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       restart();
       meta.resumeAt = undefined; meta.fork = false;
       clearApprovals(); dropSteers(false); turnOpen = false; meta.sessionId = undefined; meta.sessionAllow = undefined; meta.allowTools = undefined; meta.costBase = 0; if (meta.limit?.stop) delete meta.limit.stop; state.sessionId = null; state.costUsd = agent === 'claude' ? 0 : null; state.contextTokens = 0; state.tokens = zero(); resetLive(); state.turns = 0; state.durationMs = 0;
+      mirroredName = '';
       emit({ kind: 'divider', reason: 'clear' }); await saveMeta(); setStatus();
     },
     async close({ forget = false, archiveAs } = {}) {
