@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, stat, symlink, utimes } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, realpath, stat, symlink, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -125,6 +125,15 @@ test('chat media serves files from the chat workspace with authentication and by
   assert.equal(invalidRange.status, 416);
   assert.equal(invalidRange.headers.get('content-range'), 'bytes */8');
   assert.equal((await get('b.ts')).status, 415);
+  // The chat's own capture folder (ADE_MEDIA_DIR) is readable by absolute path; nothing else outside the work folder is.
+  const captures = join(data, (await readdir(data, { recursive: true })).find(entry => entry.endsWith(join('chat', chatId, 'media'))));
+  await writeFile(join(captures, 'shot.png'), bytes);
+  await writeFile(join(captures, 'notes.txt'), bytes);
+  assert.deepEqual(Buffer.from(await (await get(join(captures, 'shot.png'))).arrayBuffer()), bytes);
+  assert.equal((await get(join(captures, 'notes.txt'))).status, 415);
+  assert.equal((await get(join(captures, '..', 'media', 'shot.png'))).status, 200, 'a normalised path inside the folder is the same file');
+  assert.equal((await get(`${captures}/../x.png`)).status, 400, 'no way out of the folder with ..');
+  assert.equal((await get(join(captures, '..', '..', 'other', 'media', 'shot.png'))).status, 400, 'another chat\'s folder is outside');
   const missing = await get('missing.png');
   assert.equal(missing.status, 404);
   assert.equal((await missing.json()).error.message, '미디어 파일이 없습니다.', 'the reason shown in the chat must not carry the ENOENT path');
