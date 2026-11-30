@@ -115,3 +115,10 @@ node scripts/verify/session.mjs prune --legacy --dry-run   # OS 임시 폴더에
 ## 8. 폰 종단 테스트
 
 실제 폰의 debug 앱과 일회용 테스트 ADE(실제 원격 접속 플러그인, 로컬 Hub, 가짜 claude)를 지문·실제 Hub 로그인·AI 사용 없이 이어 로그인, 페어링, PC 화면, 채팅, 재연결까지 돌린다: `node scripts/verify/t-phone-e2e.mjs all`. 쓰는 법, 구성, 안전장치, 한계는 [REMOTE_UI](REMOTE_UI.md#폰-종단-테스트-실제-폰-지문실제-hub-로그인ai-사용-없이)에 있다. 공용 세션 `tmp/main`과 사용자의 설치 앱은 건드리지 않고 자기 세션 폴더 `tmp/ade-phone-e2e`만 쓴다. 끝나면 `down`으로 정리한다(앱 로그아웃, 이 rig가 더한 `adb reverse`/`forward` 제거, 기록한 PID만 종료).
+
+## 9. Windows 10에서 Windows Terminal 경로 재현
+
+`t-update-win.mjs`의 콘솔 창 검증(감시 대상에 Windows Terminal 창 `CASCADIA_HOSTING_WINDOW_CLASS` 포함)은 Windows 10 22H2(KB5026435 이상)에서도 기본 터미널을 Windows Terminal로 지정하면 Windows 11 없이 재현된다. `HKCU:\Console\%%Startup`의 `DelegationConsole`을 `{2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69}`, `DelegationTerminal`을 `{E12CFF52-A866-4C77-9A90-F570A7AA2C6B}`로 둔다(기본값은 둘 다 `{00000000-0000-0000-0000-000000000000}`, Windows가 결정). 설정 뒤 `Start-Process cmd.exe`가 Windows Terminal 창으로 열리는지로 적용을 확인한 다음 실행한다.
+
+- 사용자 PC의 설정이므로 바꾸기 전에 값을 백업하고, 모든 실행을 `try/finally`로 감싸 **어떤 결과든 끝나면 원래 값으로 되돌린 뒤 다시 읽어 확인한다.** 바꿔 둔 시간은 최대한 짧게 하고 그동안 다른 터미널을 열지 않는다(새 터미널 창이 감시 결과에 섞인다).
+- 이전 버전 도우미가 띄운 Windows Terminal 창은 새 앱이 콘솔에서 분리돼 있으면 도우미가 끝날 때 스스로 닫힌다. 수정 전 빌드처럼 새 앱이 콘솔에 붙어 있으면 창이 앱이 사는 동안 남고, 그 창에 `WM_CLOSE`를 보내면(X 버튼) 앱이 종료된다. `console-tool.ps1 -Mode close`는 conhost 창만 닫으므로 Windows Terminal 경로에서는 앱이 종료되지 않는다. 그 동작을 보려면 실제 Windows Terminal 창에 `WM_CLOSE`를 보낸다.
