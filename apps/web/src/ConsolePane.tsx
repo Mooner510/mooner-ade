@@ -3,6 +3,9 @@
 // local server, so a remote screen or a phone cannot drive it (they see a note instead).
 import { useEffect, useRef, useState } from 'react';
 import { Icon, IconButton } from './Icon';
+import { ConsoleTerminal } from './ConsoleTerminal';
+import { listenConsole as listen } from './console-events';
+import type { Settings } from './Editor';
 import { PluginIcon, pluginsBridge, usePluginsState, type ConsoleEvent, type ConsoleLink } from './PluginSettings';
 import type { Leaf } from './api';
 
@@ -15,14 +18,11 @@ type Ask = { saved: boolean; retry?: 'wrong' | 'saved-wrong' };
 type Result = { tone: 'ok' | 'fail' | 'info'; text: string; time?: string };
 type Run = { id: string; command: string; at: number; out: Chunk[]; size: number; cut: number; state: 'running' | 'done'; started: boolean; phase?: 'confirm' | 'connect'; prompt: Ask | null; result?: Result };
 
-// Every console tab listens on one channel; each keeps only the runs it started.
-const listeners = new Set<(event: ConsoleEvent) => void>();
-let detach: (() => void) | undefined;
-function listen(listener: (event: ConsoleEvent) => void) {
-  listeners.add(listener);
-  detach ??= pluginsBridge()?.consoleEvents?.(event => { for (const item of listeners) item(event); });
-  return () => { listeners.delete(listener); if (!listeners.size) { detach?.(); detach = undefined; } };
-}
+// A server that can open a terminal is remembered, so the tab opens as one at once instead of showing the command list until the
+// connection says so. The link that follows decides: a server that no longer can sends the tab back to commands.
+const ptyKey = (plugin: string) => `ade.console.pty.${plugin}`;
+const rememberedPty = (plugin: string | undefined) => { try { return Boolean(plugin) && localStorage.getItem(ptyKey(plugin!)) === '1'; } catch { return false; } };
+const rememberPty = (plugin: string, on: boolean) => { try { if (on) localStorage.setItem(ptyKey(plugin), '1'); else localStorage.removeItem(ptyKey(plugin)); } catch { /* storage unavailable */ } };
 
 const seconds = (ms: number) => { const s = Math.floor(ms / 1000); return s < 60 ? `${s}초` : `${Math.floor(s / 60)}분 ${s % 60}초`; };
 const duration = (ms: number | null | undefined) => ms == null ? undefined : ms < 1000 ? `${ms}ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)}초` : seconds(ms);
@@ -72,12 +72,13 @@ function Link({ link }: { link: ConsoleLink | null }) {
   return <span className="console-link" data-state={link.state} data-locked={locked || undefined} data-tip={link.text}><span className="console-dot" aria-hidden="true" />{text}</span>;
 }
 
-export function ConsolePane({ leaf, focused, onFocus, onClose }: { leaf: Leaf; focused: boolean; onFocus(id: string): void; onClose(id: string): void }) {
+export function ConsolePane({ leaf, focused, settings, onFocus, onClose }: { leaf: Leaf; focused: boolean; settings: Settings; onFocus(id: string): void; onClose(id: string): void }) {
   const state = usePluginsState(), bridge = pluginsBridge();
   const plugin = state?.plugins.find(item => item.id === leaf.plugin);
   const ready = Boolean(bridge?.console && plugin?.console);
   const [runs, setRuns] = useState<Run[]>([]), [link, setLink] = useState<ConsoleLink | null>(null), [copied, setCopied] = useState<string | null>(null);
   const [text, setText] = useState(''), [password, setPassword] = useState(''), [save, setSave] = useState(false);
+  const [terminal, setTerminal] = useState(() => rememberedPty(leaf.plugin));
   const history = useRef<string[]>([]), cursor = useRef(-1), scroller = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null);
   const mine = useRef(new Set<string>()), linkState = useRef<ConsoleLink['state'] | null>(null);
   const update = (id: string, change: (run: Run) => Run) => setRuns(list => list.map(run => run.id === id ? change(run) : run));
@@ -85,7 +86,11 @@ export function ConsolePane({ leaf, focused, onFocus, onClose }: { leaf: Leaf; f
 
   useEffect(() => listen(event => {
     if (event.plugin !== leaf.plugin) return;
-    if (event.op === 'link') { linkState.current = event.state; setLink({ state: event.state, who: event.who, text: event.text, until: event.until }); return; }
+    if (event.op === 'link') {
+      linkState.current = event.state; setLink({ state: event.state, who: event.who, text: event.text, until: event.until, pty: event.pty });
+      if (event.state === 'ready') { setTerminal(event.pty === true); rememberPty(leaf.plugin!, event.pty === true); }
+      return;
+    }
     if (!mine.current.has(event.run)) return;
     if (event.op === 'started') update(event.run, run => ({ ...run, started: true }));
     else if (event.op === 'phase') update(event.run, run => ({ ...run, phase: event.phase }));
@@ -153,11 +158,13 @@ export function ConsolePane({ leaf, focused, onFocus, onClose }: { leaf: Leaf; f
   const note = !bridge?.console ? '이 화면에서는 쓸 수 없습니다. PC의 MoonerADE에서 여세요.'
     : !plugin ? '플러그인을 찾을 수 없습니다.' : !plugin.console ? '플러그인이 실행 중이 아닙니다.' : null;
   const ask = asking?.prompt;
-  return <section className={`terminal-pane console-pane ${focused ? 'focused' : ''}`} data-feedback-region="콘솔 pane" onMouseDownCapture={() => onFocus(leaf.id)} onFocus={() => onFocus(leaf.id)}>
+  const terminalMode = terminal && ready;
+  return <section className={`terminal-pane console-pane ${focused ? 'focused' : ''}`} data-term={terminalMode || undefined} data-feedback-region="콘솔 pane" onMouseDownCapture={() => onFocus(leaf.id)} onFocus={() => onFocus(leaf.id)}>
     <div className="pane-tools" role="toolbar" aria-label="콘솔">
       <span className="pane-title"><span className="pane-mark">{plugin ? <PluginIcon plugin={plugin} size={12} /> : null}</span><span className="pane-label">{plugin?.name ?? '콘솔'}</span><Link link={ready ? link : null} /></span>
-      <span className="pane-actions">{runs.length > 0 && !running.length && <IconButton icon="trash" label="지우기" onClick={() => setRuns([])} />}<IconButton icon="x" label="pane 닫기" onClick={() => onClose(leaf.id)} /></span>
+      <span className="pane-actions">{!terminalMode && runs.length > 0 && !running.length && <IconButton icon="trash" label="지우기" onClick={() => setRuns([])} />}<IconButton icon="x" label="pane 닫기" onClick={() => onClose(leaf.id)} /></span>
     </div>
+    {terminalMode ? <ConsoleTerminal plugin={leaf.plugin!} link={link} running={plugin?.state === 'running'} focused={focused} settings={settings} /> : <>
     <div className="console-scroll" ref={scroller}>
       {runs.map(run => <div key={run.id} className="console-run" data-state={run.state} data-tone={run.result?.tone}>
         <div className="console-command"><span aria-hidden="true">$</span><span>{run.command}</span>
@@ -192,6 +199,6 @@ export function ConsolePane({ leaf, focused, onFocus, onClose }: { leaf: Leaf; f
         <textarea ref={input} rows={1} value={text} disabled={!ready} placeholder={ready ? '명령' : ''} aria-label="명령" spellCheck={false}
           onChange={event => { setText(event.target.value); cursor.current = -1; }} onKeyDown={onKey} />
       </div>
-    </div>
+    </div></>}
   </section>;
 }
