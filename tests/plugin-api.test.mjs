@@ -117,6 +117,15 @@ test('v2 adds the console tab: manifest, init features, events to the window and
   assert.equal(consoleEvent({ run: 'bad id', op: 'out', data: 'x' }), null);
   assert.equal(consoleEvent({ run: 'r1', op: 'future' }), null);
   assert.deepEqual(consoleEvent({ run: 'r1', op: 'exit', code: 0, signal: 'rm -rf', durationMs: 12.4 }), { run: 'r1', op: 'exit', code: 0, signal: null, timedOut: false, durationMs: 12 });
+  // The link to the server has no run; a phase and a refused password are small and fixed in shape.
+  assert.deepEqual(consoleEvent({ op: 'link', state: 'ready', who: 'mooner@host', until: 1700000000000.4, extra: 1 }), { op: 'link', state: 'ready', who: 'mooner@host', until: 1700000000000 });
+  assert.equal(consoleEvent({ op: 'link', state: 'sleeping' }), null);
+  assert.deepEqual(consoleEvent({ run: 'r1', op: 'phase', phase: 'confirm' }), { run: 'r1', op: 'phase', phase: 'confirm' });
+  assert.equal(consoleEvent({ run: 'r1', op: 'phase', phase: 'whatever' }), null);
+  assert.deepEqual(consoleEvent({ run: 'r1', op: 'prompt' }), { run: 'r1', op: 'prompt' });
+  assert.deepEqual(consoleEvent({ run: 'r1', op: 'prompt', saved: true, retry: 'saved-wrong' }), { run: 'r1', op: 'prompt', saved: true, retry: 'saved-wrong' });
+  assert.deepEqual(consoleEvent({ run: 'r1', op: 'prompt', retry: 'rm -rf' }), { run: 'r1', op: 'prompt' });
+  assert.deepEqual(consoleRequest({ op: 'warm' }), { type: 'console', op: 'warm' });
   assert.deepEqual(consoleRequest({ op: 'run', run: 'r1', command: 'uptime' }), { type: 'console', op: 'run', run: 'r1', command: 'uptime' });
   assert.deepEqual(consoleRequest({ op: 'password', run: 'r1', save: true }), { type: 'console', op: 'password', run: 'r1' }, 'save only with a typed value');
   assert.throws(() => consoleRequest({ op: 'password', run: 'r1', value: 'a\nb' }));
