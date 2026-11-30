@@ -125,9 +125,14 @@ test('chat media serves files from the chat workspace with authentication and by
   assert.equal(invalidRange.status, 416);
   assert.equal(invalidRange.headers.get('content-range'), 'bytes */8');
   assert.equal((await get('b.ts')).status, 415);
-  assert.equal((await get('missing.png')).status, 404);
-  assert.equal((await get('../private.png')).status, 400);
-  assert.equal((await get(join(repo, 'private.png'))).status, 400);
+  const missing = await get('missing.png');
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json()).error.message, '미디어 파일이 없습니다.', 'the reason shown in the chat must not carry the ENOENT path');
+  for (const outside of ['../private.png', join(repo, 'private.png'), '/tmp/shot.png']) {
+    const result = await get(outside);
+    assert.equal(result.status, 400);
+    assert.match((await result.json()).error.message, /작업 폴더 밖/);
+  }
   if (process.platform !== 'win32') {
     await writeFile(join(data, 'outside.png'), bytes);
     await symlink(join(data, 'outside.png'), join(repo, 'src', 'link.png'));
