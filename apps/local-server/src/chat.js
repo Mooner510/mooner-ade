@@ -30,6 +30,7 @@ import { readLastLines, renameRetry } from './file-util.js';
 import { evaluateLimit, limitOptions, limitView, normalizeLimit, POLL_MS } from './chat-limit.js';
 import { interactiveHint, pendingShellRuns, runShell, SHELL_MAX_COMMAND, SHELL_TIMEOUT_MS, shellContext, wantsTerminal } from './chat-shell.js';
 import { createTurnSnapshots } from './chat-snapshots.js';
+import { noteBusy, soloTurn } from './usage-turns.js';
 import { createChatWorktree, detectWorktree, moveClaudeSession, moveNote, readOwnWorktree, samePath, worktreeStatus, writeOwnWorktree } from './chat-worktree.js';
 
 const ID = /^[a-zA-Z0-9-]{1,128}$/;
@@ -403,13 +404,33 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     }
     return {};
   };
+  // What the agent did this turn, for the change card: the files its own file tools named (Edit, Write, a Codex patch...) and the windows in which any of its tools ran
+  // (a tool call's message to its result). A file counts as the agent's when it was last written inside one of those windows (chat-snapshots.js), so a command's work
+  // is kept and what another agent or the user changed in between is not.
+  const turnActivity = () => {
+    const touched = new Set(), started = new Map(), windows = [];
+    const first = (() => { for (let at = events.length - 1; at >= 0; at--) if (events[at].kind === 'user' || events[at].kind === 'divider') return at + 1; return 0; })();
+    for (const event of events.slice(first)) {
+      if (event.kind === 'tool_result' && started.has(event.toolUseId)) { windows.push([started.get(event.toolUseId), event.at]); started.delete(event.toolUseId); continue; }
+      if (event.kind !== 'message' || event.role === 'user') continue;
+      for (const block of event.blocks ?? []) {
+        if (block.type !== 'tool_use' || !block.input) continue;
+        if (block.id) started.set(block.id, event.at);
+        for (const key of ['file_path', 'notebook_path']) if (typeof block.input[key] === 'string') touched.add(block.input[key]);
+        if (block.name === 'Patch' && block.input.changes && typeof block.input.changes === 'object') for (const entry of Object.keys(block.input.changes)) touched.add(entry);
+      }
+    }
+    for (const begin of started.values()) windows.push([begin, Date.now()]); // a call with no result (stopped): until now
+    return { touched: [...touched].slice(0, 500), windows: windows.slice(-2000) };
+  };
   let snapTurn = false;
-  const noteTurnEdge = () => { if (!turnSnaps || closed || turnOpen === snapTurn) return; snapTurn = turnOpen; if (turnOpen) turnSnaps.turnStarted(); else void turnSnaps.turnEnded(lastAnswer()); };
+  const noteTurnEdge = () => { if (!turnSnaps || closed || turnOpen === snapTurn) return; snapTurn = turnOpen; if (turnOpen) turnSnaps.turnStarted(); else void turnSnaps.turnEnded({ ...lastAnswer(), ...turnActivity() }); };
   const snapFault = error => { throw error?.reason ? fault(`SNAPSHOT_${String(error.reason).toUpperCase().replace(/-/g, '_')}`, error.message, 409) : error; };
   const answerOf = uuid => ({ uuid, messageId: events.find(event => event.kind === 'message' && event.uuid === uuid)?.id });
   const setStatus = () => {
     noteTurnEdge();
     state.status = closed ? 'closed' : approvals.size ? 'attention' : turnOpen ? 'working' : 'idle'; state.pending = approvals.size; syncLimitPoll(); publish();
+    noteBusy(agent, `${projectId}:${id}`, turnOpen && !closed);
     // An idle Claude or Codex child holds a few hundred MB; the conversation resumes from its session id, so it can go.
     // Cursor's process takes several seconds to start, so it stays for the life of the chat. Closing the chat still stops it.
     clearTimeout(idleTimer);
@@ -506,6 +527,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // A stale Cursor model echo must not reach the page: the client would paint it, then paint the pick again.
   const suppressedCursorSurface = event => agent === 'cursor' && cursorModelHold !== null && !cursorSurfaceLive && (event.kind === 'capabilities' || (event.kind === 'settings' && event.effort !== undefined && event.permissionMode === undefined) || (event.kind === 'session' && event.model && event.model !== cursorModelHold));
   function emit(event, { store = true } = {}) {
+    // What the agent says or does while the chat is in Plan mode is marked, so the page can fold the planning stretch under one "계획" box (every agent has a Plan mode).
+    if (state.permissionMode === 'plan' && (event.kind === 'delta' || (event.kind === 'message' && event.role !== 'user'))) event = { ...event, plan: true };
     surfaceSuppressed = suppressedCursorSurface(event);
     if (surfaceSuppressed) { if (event.sessionId) state.sessionId = event.sessionId; return; }
     // total_cost_usd is the session total; this turn's own cost is the step from the total before it (not when the old total is unknown: a session carried over from the CLI).
@@ -1704,6 +1727,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     tokenPrice() { return costPerUnit; },
     // Codex and Cursor have no dollar transcript. The plan-share meter is the token weight their usage events accumulated since each window opened.
     spendSince(since) { return eventWeightSince(logFile, events, since); },
+    soloTurn(from, to) { return soloTurn(agent, `${projectId}:${id}`, from, to); },
     // The chat's worktree (chat-worktree.js): read, move in and out, and forget it once it is removed. Git work on it is in the routes (chat-worktree-routes.js).
     worktreeInfo() { return state.worktreeInfo; },
     refreshWorktree() { return refreshWorktree(); },

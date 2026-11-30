@@ -6,6 +6,7 @@ import { addTrust } from './mcp-trust';
 import { listRoom, placeDonePop } from './popover-place';
 import { chatDarkVars, themeById } from './themes';
 import { placeAbove, UsageRows, usageHueStyle, useUsage } from './Usage';
+import { MenuImage, useMediaMenu } from './media-menu';
 import { Icon, type IconName, IconButton, SettingGlyph, SplitButton } from './Icon';
 import { QuestionCard, QuestionList, usePlayedEntrance } from './QuestionCard';
 import { ChatStatusLine } from './ChatStatus';
@@ -28,7 +29,7 @@ import { ShellCard } from './ShellCard';
 import { isShellDraft, parseShellInput, shellBang, shownDraft } from './chat-shell';
 import { FileIcon } from './FileIcon';
 import { caretEdges } from './caret-lines';
-import { modeIcons as MODE_ICONS, type BlockedAction, agentsOf, keepAgents, isAgentTool, planSections, type AgentStatus, type SubAgent, autoDenial, chatKey, processGroups, toolRuns, isStub, prependPage, type ProcessGroup, type ToolRun, ro, withSettingChange, pickGreeting, comboOf, showCombo, compact, contextEnds, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, cursorSettingName, effortLabel, effortLevel, effortStyle, efforts, emptyView, enqueueSendNow, fromReplay, cursorModelGroups, displayModel, isChatSlashCommand, isCursorEffort, isCursorMax, isCursorSwitch, lastIndexWhere, maxOffValue, maxOnValue, maxSelected, modelProvider, modelAppearance, modelQuickDefaults, modelQuickRows, modelRows, modelValue, parseChatSlashCommand, permissionLabel, permissionModeColor, reduce, shortModel, dollars, duration, briefDuration,toolLabel, toolSummary, toolInputFields, awaitingTools, webSearchResult, lineChanges, relativePath, mcpTool, artifactsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, type TurnDone, type Tokens, type Approval, type AssistantItem, type ToolResultValue, type Block, type CatalogModel, type ChatState, type ChatView, type Item, type SettingsChange, type Tone, type UsageSnap, planFile, planVerdict, approvalAgents } from './chat-model';
+import { modeIcons as MODE_ICONS, type BlockedAction, agentsOf, keepAgents, isAgentTool, planSections, type AgentStatus, type SubAgent, autoDenial, chatKey, processGroups, toolRuns, isStub, prependPage, type ProcessGroup, type ToolRun, ro, withSettingChange, hasStarted, pickGreeting, comboOf, showCombo, compact, contextEnds, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, cursorSettingName, effortLabel, effortLevel, effortStyle, efforts, emptyView, enqueueSendNow, fromReplay, cursorModelGroups, displayModel, isChatSlashCommand, isCursorEffort, isCursorMax, isCursorSwitch, lastIndexWhere, maxOffValue, maxOnValue, maxSelected, modelProvider, modelAppearance, modelQuickDefaults, modelQuickRows, modelRows, modelValue, parseChatSlashCommand, permissionLabel, permissionModeColor, reduce, shortModel, dollars, duration, briefDuration,toolLabel, toolSummary, toolInputFields, awaitingTools, webSearchResult, lineChanges, relativePath, mcpTool, artifactsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, type TurnDone, type Tokens, type Approval, type AssistantItem, type ToolResultValue, type Block, type CatalogModel, type ChatState, type ChatView, type Item, type SettingsChange, type Tone, type UsageSnap, planFile, planVerdict, approvalAgents } from './chat-model';
 import { dropOptimistic, mergeOptimistic, optimisticKeys, optimisticPatch, optimisticSettled, withOptimistic, type Optimistic } from './chat-optimistic';
 import { copyText, toastAttached } from './toast';
 import { MAX_CHAT_IMAGES, REMOTE_IMAGE_BYTES, prepareChatImage } from './image-fit';
@@ -45,7 +46,6 @@ import { FilePlanDialog, FileRewindRow, rewindChanges, TurnChangesCard, turnChan
 import { cached, cachedCall, can, dataSaver, isRemote, remoteClient } from './transport';
 import { LAZY_HEAD, LazyMore, useLazyOutput, type LazyFetch, type LazyOutput } from './lazy-output';
 import { useChatWorktree } from './ChatWorktree';
-import { worktreeTurns } from './chat-worktree.ts';
 import { pendingAsyncQuestions, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
 import { CardKey, GuideTextView, useCardBinding, useCardLabels, useKeyName, usePaneKeys, type CardActions, type CardKeyBinding, type CardKeyLabels } from './ChatKeys';
 import { ChatFind } from './ChatFind';
@@ -81,7 +81,8 @@ type Attachment = { mime: string; data: string; url: string; reduced?: boolean }
 
 /** The composer's picture thumbnails: open one large, or remove it. "줄임" marks a picture that was over 5MB and was shrunk before sending. */
 export function AttachmentStrip({ images, onOpen, onRemove }: { images: Pick<Attachment, 'url' | 'reduced'>[]; onOpen(url: string): void; onRemove(index: number): void }) {
-  return <div className="chat-attachments">{images.map((image, index) => <span key={index}><button type="button" className="chat-attachment-open" title={image.reduced ? '5MB를 넘겨 조금 줄였습니다. 크게 보기' : '크게 보기'} aria-label={image.reduced ? `첨부 이미지 ${index + 1} (5MB 아래로 줄임) 크게 보기` : `첨부 이미지 ${index + 1} 크게 보기`} onClick={() => onOpen(image.url)}><img src={image.url} alt={`첨부 이미지 ${index + 1}`} />{image.reduced && <small className="chat-reduced" aria-hidden="true">줄임</small>}</button><button type="button" className="chat-attachment-remove" aria-label="첨부 제거" onClick={() => onRemove(index)}><Icon name="x" size={11} /></button></span>)}</div>;
+  const media = useMediaMenu();
+  return <div className="chat-attachments">{images.map((image, index) => <span key={index}><button type="button" className="chat-attachment-open" title={image.reduced ? '5MB를 넘겨 조금 줄였습니다. 크게 보기' : '크게 보기'} aria-label={image.reduced ? `첨부 이미지 ${index + 1} (5MB 아래로 줄임) 크게 보기` : `첨부 이미지 ${index + 1} 크게 보기`} onClick={() => onOpen(image.url)} onContextMenu={media.open(image.url, 'image')}><img src={image.url} alt={`첨부 이미지 ${index + 1}`} />{image.reduced && <small className="chat-reduced" aria-hidden="true">줄임</small>}</button><button type="button" className="chat-attachment-remove" aria-label="첨부 제거" onClick={() => onRemove(index)}><Icon name="x" size={11} /></button></span>)}{media.menu}</div>;
 }
 type CommandInfo = { name: string; description: string; hint?: string };
 
@@ -719,7 +720,7 @@ const turnsOf = (items: Item[], busy: boolean) => {
 
 const NO_AGENTS: ReadonlySet<string> = new Set();
 // bare: a subagent's run inside its drawer: no copy / branch / rewind icons and no artifact links under it.
-type TurnProps = { items: Item[]; inWorktree?: boolean; agentIds: ReadonlySet<string>; settled: boolean; working: boolean; results: ChatView['results']; settings: Settings; plainThinking?: boolean; bare?: boolean; onBranch?(uuid: string): void; onRewind?(uuid: string): void; onRecover?(): void; recovering?: boolean };
+type TurnProps = { items: Item[]; agentIds: ReadonlySet<string>; settled: boolean; working: boolean; results: ChatView['results']; settings: Settings; plainThinking?: boolean; bare?: boolean; onBranch?(uuid: string): void; onRewind?(uuid: string): void; onRecover?(): void; recovering?: boolean };
 type Part = { kind: 'block'; key: string; item: AssistantItem; block: Block } | { kind: 'item'; key: string; item: Item };
 const toolIds = (items: Item[]) => items.flatMap(item => item.kind === 'assistant' ? item.blocks.flatMap(block => block.type === 'tool_use' ? [block.id] : []) : []);
 // A turn re-renders only when one of its own items, its own tools' results or its phase changes: a delta in the last turn leaves the others alone.
@@ -765,7 +766,7 @@ function ArtifactCard({ artifact }: { artifact: ReturnType<typeof artifactsOf>[n
   return <a className="chat-artifact" href={artifact.url} rel="noreferrer noopener" onClick={event => { event.preventDefault(); window.dispatchEvent(new CustomEvent('ade:link', { detail: artifact.url })); }}>{body}</a>;
 }
 
-const Turn = memo(function Turn({ items, inWorktree, agentIds, settled, working, results, settings, plainThinking, bare, onBranch, onRewind, onRecover, recovering }: TurnProps) {
+const Turn = memo(function Turn({ items, agentIds, settled, working, results, settings, plainThinking, bare, onBranch, onRewind, onRecover, recovering }: TurnProps) {
   const lead = items[0]?.kind === 'user' || items[0]?.kind === 'peer_message' || items[0]?.kind === 'divider' ? items[0] : null;
   const body = lead ? items.slice(1) : items;
   const parts: Part[] = [];
@@ -775,27 +776,30 @@ const Turn = memo(function Turn({ items, inWorktree, agentIds, settled, working,
     item.blocks.forEach((block, index) => { if (shownBlock(block)) parts.push({ kind: 'block', key: `${item.key}|${block.key ?? index}`, item, block }); });
   }
   const flat = parts.filter((part): part is Extract<Part, { kind: 'block' }> => part.kind === 'block');
-  const entries = flat.map(part => ({ block: part.block, sub: part.item.sub }));
+  const entries = flat.map(part => ({ block: part.block, sub: part.item.sub, plan: part.item.plan }));
   const { plain, groups } = processGroups(entries);
   const cut = plain.lastIndexOf(false) + 1; // the answer is the plain text after the last process; earlier results stay where they were said
   const groupAt = new Map<string, number>();
   groups.forEach((group, at) => { for (let i = group.start; i < group.end; i++) groupAt.set(flat[i].key, at); });
+  // A "계획" box (what was done in Plan mode) closes the moment the plan is approved (its ExitPlanMode has a result that is not a refusal) or work follows it, without waiting for the turn to end.
+  const planDone = (group: ProcessGroup) => { const last = flat[group.end - 1].block; return group.plan === true && (group.answered || (last.type === 'tool_use' && last.name === 'ExitPlanMode' && results[last.id]?.isError === false)); };
+  const closedOf = (group: ProcessGroup) => settled || planDone(group);
   // "Summary" display: a run of 3+ consecutive tools is one bundle row (its first tool's slot); the other members draw nothing of their own.
   const runStart = new Map<string, ToolRun>(), inRun = new Set<string>();
   if (settings.chatToolDisplay === 'summary') for (const run of toolRuns(entries, groups, 3, plainThinking)) {
     // A finished process that is nothing but this one run (no words between its tools) already reads as one unit under its "과정" header,
     // so its tools are listed straight under it instead of under a second "도구 N개 호출 완료" header.
     const own = groups[groupAt.get(flat[run.start].key) ?? -1];
-    if (settled && own && own.start === run.start && own.end === run.end) continue;
+    if (own && closedOf(own) && own.start === run.start && own.end === run.end) continue;
     runStart.set(flat[run.start].key, run); for (let i = run.start; i < run.end; i++) inRun.add(flat[i].key);
   }
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
   // A folded "과정" is drawn empty until it is first opened (and stays drawn after): a long chat parsed the Markdown and mounted the cards of every closed process up front.
   const opened = useRef(new Set<string>()).current;
-  const idOf = (group: ProcessGroup) => flat[group.start].key, foldedOf = (group: ProcessGroup) => settled && (overrides[idOf(group)] ?? group.answered);
+  const idOf = (group: ProcessGroup) => flat[group.start].key, foldedOf = (group: ProcessGroup) => closedOf(group) && (overrides[idOf(group)] ?? (group.answered || planDone(group)));
   // A device that saves data got an opened process's tools and thoughts as names and sizes only: they are fetched once it is open.
   const { fill } = useContext(LocalCardsContext);
-  const stubKey = settled ? [...new Set(groups.filter(group => !foldedOf(group)).flatMap(group => flat.slice(group.start, group.end).filter(part => isStub(part.block)).map(part => part.item.id)))].join('\n') : '';
+  const stubKey = settled || groups.some(planDone) ? [...new Set(groups.filter(group => closedOf(group) && !foldedOf(group)).flatMap(group => flat.slice(group.start, group.end).filter(part => isStub(part.block)).map(part => part.item.id)))].join('\n') : '';
   useEffect(() => { if (stubKey) fill(stubKey.split('\n')); }, [stubKey, fill]);
   const finalAt = settled ? lastIndexWhere(body, item => item.kind === 'assistant' && !item.sub) : -1, finalItem = finalAt >= 0 ? body[finalAt] as AssistantItem : undefined;
   const answer = flat.slice(cut).map(part => part.block).filter((block): block is Extract<Block, { type: 'text' }> => block.type === 'text').map(block => block.text).join('\n\n')
@@ -805,26 +809,26 @@ const Turn = memo(function Turn({ items, inWorktree, agentIds, settled, working,
   let answerEnd = -1; // the rows up to the turn's last assistant row: the change card goes right under them, above system lines said after the answer
   for (const part of parts) {
     if (part.kind === 'item') { rows.push(<Message key={part.key} item={part.item} onRecover={onRecover} recovering={recovering} />); continue; }
-    const group = groups[groupAt.get(part.key) ?? -1] as ProcessGroup | undefined, folded = group ? foldedOf(group) : false;
-    if (group && settled && part.key === flat[group.start].key) rows.push(<button key={`process:${part.key}`} type="button" className="chat-process-head" aria-expanded={!folded} onClick={() => setOverrides(current => ({ ...current, [idOf(group)]: !folded }))}>
-      <span className="icon material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">account_tree</span>
-      <strong>과정</strong>
+    const group = groups[groupAt.get(part.key) ?? -1] as ProcessGroup | undefined, folded = group ? foldedOf(group) : false, closed = group ? closedOf(group) : false;
+    if (group && closed && part.key === flat[group.start].key) rows.push(<button key={`process:${part.key}`} type="button" className="chat-process-head" aria-expanded={!folded} onClick={() => setOverrides(current => ({ ...current, [idOf(group)]: !folded }))}>
+      <span className="icon material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">{group.plan ? 'checklist' : 'account_tree'}</span>
+      <strong>{group.plan ? '계획' : '과정'}</strong>
       <span className="chat-process-summary">{group.tools ? `도구 ${group.tools}개` : '생각'}</span>
       <Icon name={folded ? 'chevronRight' : 'chevronDown'} size={14} />
     </button>);
-    if (group && settled && !folded) opened.add(idOf(group));
-    const lazy = Boolean(group && settled && folded && !opened.has(idOf(group)));
+    if (group && closed && !folded) opened.add(idOf(group));
+    const lazy = Boolean(group && closed && folded && !opened.has(idOf(group)));
     const run = runStart.get(part.key);
     if (inRun.has(part.key) && !run) continue;
     if (run) {
       const members = flat.slice(run.start, run.end), lastOfGroup = group && flat[run.end - 1].key === flat[group.end - 1].key;
-      rows.push(<div key={`bundle:${part.key}`} className={`chat-row${group ? ' in-process' : ''}${lastOfGroup ? ' process-last' : ''}`} data-enter={part.item.fresh || undefined} data-boxed={group && settled || undefined} data-folded={folded || undefined} inert={folded || undefined}>
+      rows.push(<div key={`bundle:${part.key}`} className={`chat-row${group ? ' in-process' : ''}${lastOfGroup ? ' process-last' : ''}`} data-enter={part.item.fresh || undefined} data-boxed={closed || undefined} data-folded={folded || undefined} inert={folded || undefined}>
         {!lazy && <div><ToolBundle parts={members} results={results} settings={settings} running={working && !settled} plainThinking={plainThinking} flat={settled && run.tools < FLAT_RUN_MAX} /></div>}
       </div>);
       answerEnd = rows.length;
       continue;
     }
-    rows.push(<div key={part.key} className={`chat-row${group ? ' in-process' : ''}${group && part.key === flat[group.end - 1].key ? ' process-last' : ''}${part.item.sub ? ' sub' : ''}`} data-tool={(part.block.type === 'tool_use' && !(isAgentTool(part.block.name) && agentIds.has(part.block.id))) || undefined} data-enter={part.item.fresh || undefined} data-boxed={group && settled || undefined} data-folded={folded || undefined} inert={folded || undefined}>
+    rows.push(<div key={part.key} className={`chat-row${group ? ' in-process' : ''}${group && part.key === flat[group.end - 1].key ? ' process-last' : ''}${part.item.sub ? ' sub' : ''}`} data-tool={(part.block.type === 'tool_use' && !(isAgentTool(part.block.name) && agentIds.has(part.block.id))) || undefined} data-enter={part.item.fresh || undefined} data-boxed={closed || undefined} data-folded={folded || undefined} inert={folded || undefined}>
       {!lazy && <div><BlockView block={part.block} result={part.block.type === 'tool_use' ? results[part.block.id] : undefined} settings={settings} running={working && !settled} plainThinking={plainThinking} enter={part.item.fresh} messageId={part.item.id} /></div>}
     </div>);
     answerEnd = rows.length;
@@ -832,7 +836,7 @@ const Turn = memo(function Turn({ items, inWorktree, agentIds, settled, working,
   const allowActions = !bare && finalItem && turnAllowsMessageActions(items);
   const artifacts = bare ? [] : artifactsOf(items.flatMap(item => item.kind === 'assistant' ? item.blocks : []), results);
   const changes = bare || !settled ? undefined : turnChangesIn(items); // files changed during the turn (TurnChanges.tsx)
-  return <div className="chat-turn" data-wt={inWorktree || undefined}>
+  return <div className="chat-turn">
     {lead && <Message item={lead} />}
     {changes ? [...rows.slice(0, answerEnd >= 0 ? answerEnd : rows.length), <TurnChangesCard key="turn-changes" changes={changes} enter={items.some(item => item.fresh)} />, ...rows.slice(answerEnd >= 0 ? answerEnd : rows.length)] : rows}
     {artifacts.map(artifact => <ArtifactCard key={`${artifact.toolUseId}:${artifact.problem ?? artifact.url}`} artifact={artifact} />)}
@@ -951,15 +955,15 @@ function PlanActions({ modes, choices = true, onAnswer, onBack, keys, revise = 0
   // Cursor's plan has no permission mode to pick. A revision is the next user message, not a mode choice.
   if (!choices) return <footer className="plan-actions">
     {onBack && <button type="button" className="plan-back" onClick={onBack}>돌아가기</button>}
-    {keys && !onBack && <span className="card-key-note"><kbd>Esc</kbd> 거부하고 중단</span>}
     <button type="button" className="secondary plan-back" onClick={() => setRevising(true)} title="계획을 반려하고, 적은 내용을 다음 메시지로 보냅니다.">수정 요청…<CardKey label={keys?.more} /></button>
+    {keys && !onBack && <span className="card-key-note">거부하고 중단<kbd>Esc</kbd></span>}
     <button type="button" className="secondary" onClick={() => onAnswer(false)} title="계획을 반려합니다.">거부</button>
     <button type="button" className="primary" onClick={() => onAnswer(true)} title="계획대로 실행합니다.">승인<CardKey label={keys?.allow} /></button>
   </footer>;
   return <footer className="plan-actions">
     {onBack && <button type="button" className="plan-back" onClick={onBack}>돌아가기</button>}
-    {keys && !onBack && <span className="card-key-note"><kbd>Esc</kbd> 거부하고 중단</span>}
     <button type="button" className="secondary plan-back" onClick={() => setRevising(true)}>수정 요청…<CardKey label={keys?.more} /></button>
+    {keys && !onBack && <span className="card-key-note">거부하고 중단<kbd>Esc</kbd></span>}
     <button type="button" className={auto ? 'secondary' : 'primary'} onClick={() => onAnswer(true, { mode: 'acceptEdits' })} title="파일 편집 자동 허용, 명령 실행 확인">편집 허용으로 승인<CardKey label={auto ? keys?.allowMore : keys?.allow} /></button>
     {auto && <button type="button" className="primary" onClick={() => onAnswer(true, { mode: 'auto' })} title="CLI 자동 승인 판단">자동 모드로 승인<CardKey label={keys?.allow} /></button>}
   </footer>;
@@ -1108,11 +1112,12 @@ const thumbnail = (url: string) => new Promise<string | null>(resolve => {
 
 // Images of a sent message: thumbnails that open large, or just the count when the thread came from somewhere that kept no pictures.
 function UserImages({ previews, count }: { previews?: string[]; count: number }) {
-  const [big, setBig] = useState<string | null>(null), modalId = useId();
+  const [big, setBig] = useState<string | null>(null), modalId = useId(), media = useMediaMenu();
   if (!previews?.length) return count > 0 ? <small className="chat-images"><Icon name="copy" size={11} />이미지 {count}장</small> : null;
   return <>
-    <div className="chat-user-images" style={{ '--cols': previews.length === 4 ? 2 : Math.min(previews.length, 3), '--tile': previews.length === 1 ? '220px' : undefined } as CSSProperties}>{previews.map((url, index) => <button type="button" key={index} title="크게 보기" aria-label={`첨부 이미지 ${index + 1} 크게 보기`} onClick={() => setBig(url)}><img src={url} alt={`첨부 이미지 ${index + 1}`} /></button>)}</div>
-    {big && <Modal className="image-modal" labelledBy={`image-modal-${modalId}`} region="이미지 크게 보기" onClose={() => setBig(null)}><span className="image-modal-frame"><img id={`image-modal-${modalId}`} src={big} alt="첨부 이미지 크게 보기" onClick={() => setBig(null)} /><IconButton icon="x" label="닫기" onClick={() => setBig(null)} /></span></Modal>}
+    <div className="chat-user-images" style={{ '--cols': previews.length === 4 ? 2 : Math.min(previews.length, 3), '--tile': previews.length === 1 ? '220px' : undefined } as CSSProperties}>{previews.map((url, index) => <button type="button" key={index} title="크게 보기" aria-label={`첨부 이미지 ${index + 1} 크게 보기`} onClick={() => setBig(url)} onContextMenu={media.open(url, 'image')}><img src={url} alt={`첨부 이미지 ${index + 1}`} /></button>)}</div>
+    {media.menu}
+    {big && <Modal className="image-modal" labelledBy={`image-modal-${modalId}`} region="이미지 크게 보기" onClose={() => setBig(null)}><span className="image-modal-frame"><MenuImage id={`image-modal-${modalId}`} src={big} alt="첨부 이미지 크게 보기" onClick={() => setBig(null)} /><IconButton icon="x" label="닫기" onClick={() => setBig(null)} /></span></Modal>}
   </>;
 }
 
@@ -1242,7 +1247,17 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     };
     follow.current = requestAnimationFrame(step);
   }, [following]);
-  const release = () => { stick.current = false; cancelAnimationFrame(follow.current); follow.current = 0; };
+  // A release that moves nothing (a short thread, a click on the blank area, Up at the very top of a fitting thread) emits no scroll event that could pin it
+  // again, so following would stay off for good. Shortly after, still sitting at the bottom means the reader never left it.
+  const releaseCheck = useRef(0);
+  const release = () => {
+    stick.current = false; cancelAnimationFrame(follow.current); follow.current = 0;
+    clearTimeout(releaseCheck.current);
+    releaseCheck.current = window.setTimeout(() => {
+      const element = scroller.current;
+      if (element && !stick.current && !readingTool.current && element.scrollHeight - element.scrollTop - element.clientHeight < 4) { stick.current = true; setAway(false); followBottom(); }
+    }, 150);
+  };
   // Server messages arrive per token. They are queued and applied together once per frame (a timer stands in when frames are paused in a hidden
   // window), so a burst costs one render instead of one per message.
   const inbox = useRef<any[]>([]), drainAt = useRef<{ frame: number; timer: ReturnType<typeof setTimeout> | null }>({ frame: 0, timer: null });
@@ -1440,7 +1455,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     ['keymodel', picked === 'keymodel'], ['keyeffort', picked === 'keyeffort'], ['keymode', picked === 'keymode'], ['keystash', picked === 'keystash'], ['keyturn', picked === 'keyturn'],
     ['tocli', view.state.status === 'idle'], ['stats', answered && agent === 'claude' && view.state.sessionId && view.state.status === 'idle'],
   ]) : []);
-  const pickedBy = (name: string) => (done: unknown) => { if (done !== false) setPicked(name); };
+  const pickedBy = (name: string) => (done: unknown) => { if (done !== false && hasStarted(viewRef.current.items)) setPicked(name); }; // an empty chat gets no tip about the key either, as it gets no 변경 line
   const hintSeen = (name: string) => { if (!ctx.settings.hintsSeen.includes(name)) ctx.onSettingsChange({ ...ctx.settings, hintsSeen: [...ctx.settings.hintsSeen, name] }); };
   const canLoadModels = agent !== 'codex' || (view.ready && view.state.agent === agent);
   // Asked again each time the model picker opens; the same object comes back while the lists did not change (no new render).
@@ -1561,11 +1576,14 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   }, [visible, following, followBottom]);
   useEffect(() => {
     const el = box.current; if (!el) return;
-    if (!text.trim() && !stash) { el.style.height = ''; return; }
+    if (!text.trim() && !stash) { el.style.height = ''; el.style.overflowY = ''; return; }
     el.style.transition = 'none';
+    // Measure without a scrollbar: with one (classic scrollbars take ~10px) the line is narrower, a long unbreakable run wraps to a line that is not there once the bar is gone, and the box grows an empty line. The bar comes back only when the box is capped.
+    el.style.overflowY = 'hidden';
     el.style.height = 'auto';
-    const height = `${Math.min(ctx.settings.chatComposerMax, el.scrollHeight)}px`;
-    el.style.height = height;
+    const need = el.scrollHeight, max = ctx.settings.chatComposerMax;
+    el.style.height = `${Math.min(max, need)}px`;
+    el.style.overflowY = need > max ? '' : 'hidden';
     requestAnimationFrame(() => { el.style.transition = ''; });
   }, [text, stash, ctx.settings.chatComposerMax]);
   const onScroll = () => {
@@ -2199,7 +2217,6 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const startScreen = empty || providerSwap;
   // The chat's git worktree: badges in the header and under the composer, the start-screen choice and its dialogs (ChatWorktree.tsx).
   const worktree = useChatWorktree({ id, state: view.state, call: ctx.call, busy, fresh: empty, title, fail: ctx.fail, prefill: setText });
-  const wtTurns = useMemo(() => worktreeTurns(turns, Boolean(worktree.info?.inside)), [turns, worktree.info?.inside]);
   const turnError = lastTurn?.some(item => item.kind === 'error');
   const otherCursorOptions = agent === 'cursor' ? cursorOptions.filter(option => !isCursorEffort(option)) : [];
   // Cursor models can come with many options: from two on (besides model and Effort) they all live behind one settings button.
@@ -2252,7 +2269,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         {openError && <div className="chat-msg error" role="alert"><Icon name="alert" size={14} /><span>{openError}</span></div>}
         {hiddenTurns > 0 && <button type="button" className="chat-earlier" onClick={showEarlier}>이전 대화 {hiddenTurns}개 더 보기</button>}
         {hiddenTurns === 0 && history.more && <button type="button" className="chat-earlier" onClick={loadOlder}>이전 대화 더 보기</button>}
-        <TurnFilesContext.Provider value={turnFiles}>{renderedTurns.map((items, index) => { const current = index === renderedTurns.length - 1; return <Turn key={items[0].key} items={items} inWorktree={wtTurns.has(items[0].key)} agentIds={agentIds} settled={!current || !busy} working={current && busy} results={view.results} settings={ctx.settings} plainThinking={agent === 'claude'} onBranch={caps?.branch === false ? undefined : branch} onRewind={caps?.rewind === false ? undefined : rewind} onRecover={state.recoverable ? recoverSession : undefined} recovering={recovering} />; })}</TurnFilesContext.Provider>
+        <TurnFilesContext.Provider value={turnFiles}>{renderedTurns.map((items, index) => { const current = index === renderedTurns.length - 1; return <Turn key={items[0].key} items={items} agentIds={agentIds} settled={!current || !busy} working={current && busy} results={view.results} settings={ctx.settings} plainThinking={agent === 'claude'} onBranch={caps?.branch === false ? undefined : branch} onRewind={caps?.rewind === false ? undefined : rewind} onRecover={state.recoverable ? recoverSession : undefined} recovering={recovering} />; })}</TurnFilesContext.Provider>
         {rewindAsk && <FilePlanDialog mode={{ kind: 'rewind', uuid: rewindAsk, changes: rewindChanges(view.items, rewindAsk) }} ctx={turnFiles} onClose={() => setRewindAsk('')} />}
         {!empty && <ChatStatusRow active={busy} effort={state.effort} tokens={view.thinkingTokens} label={view.reconnecting ? 'Cursor 연결이 잠깐 끊겨 이어서 재시도하는 중…' : view.compacting ? '컨텍스트를 압축하는 중… 대화가 길수록 오래 걸립니다' : activityLabel || (state.configuring ? '설정을 적용하는 중' : '')} />}
         {view.steers.map(item => { const bus = parseBusMessages(item.text); return bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{caps?.cancelSteer === false ? '스티어링, 반영 대기 중' : '스티어링, ↑ 수정, Esc 바로 보내기'}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
@@ -2309,7 +2326,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         {commandDraft && <p className="chat-command-args stacked" role="status"><code>{commandDraft.hint}</code>{commandDraft.description ? <span>{commandDraft.description}</span> : null}</p>}
         {shrinking > 0 && <div className="chat-attachments"><span className="chat-shrinking" role="status"><i className="chat-spin" aria-hidden="true" />이미지를 5MB 아래로 줄이는 중…</span></div>}
         {images.length > 0 && <AttachmentStrip images={images} onOpen={setBigImage} onRemove={index => setImages(items => items.filter((_, i) => i !== index))} />}
-        {bigImage && <Modal className="image-modal" labelledBy={`image-modal-${id}`} region="이미지 크게 보기" onClose={() => setBigImage(null)}><span className="image-modal-frame"><img id={`image-modal-${id}`} src={bigImage} alt="첨부 이미지 크게 보기" onClick={() => setBigImage(null)} /><IconButton icon="x" label="닫기" onClick={() => setBigImage(null)} /></span></Modal>}
+        {bigImage && <Modal className="image-modal" labelledBy={`image-modal-${id}`} region="이미지 크게 보기" onClose={() => setBigImage(null)}><span className="image-modal-frame"><MenuImage id={`image-modal-${id}`} src={bigImage} alt="첨부 이미지 크게 보기" onClick={() => setBigImage(null)} /><IconButton icon="x" label="닫기" onClick={() => setBigImage(null)} /></span></Modal>}
         <div className="chat-input-row">
         <div className={`chat-input-field${commandHead ? ' has-command' : ''}`}>
         {commandHead && <div className="chat-input-mirror" aria-hidden ref={inputMirror}><span className="chat-input-command">{commandHead}</span>{`${text.slice(commandHead.length)} `}</div>}

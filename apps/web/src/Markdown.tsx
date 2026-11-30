@@ -92,7 +92,7 @@ function UiBlock({ code, lang, open, live }: { code: string; lang: string; open?
   if (open) return <div className="ade-ui-pending"><Icon name="code" size={14} />인터랙티브 UI 생성 중…</div>;
   if (lang === UI_LANG) return <UiFrame chatId={ui.chatId} html={code} />;
   const specs = parseUi(code);
-  return specs ? <UiSpecView chatId={ui.chatId} specs={specs} /> : <CodeBlock code={code} lang={lang} />;
+  return specs ? specs.length ? <UiSpecView chatId={ui.chatId} specs={specs} /> : null : <CodeBlock code={code} lang={lang} />;
 }
 
 // Text with its line breaks: each line through `inline`, joined by <br>.

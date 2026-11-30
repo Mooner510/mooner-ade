@@ -2,9 +2,9 @@
 // a file Rewind (and its undo) leaves. Pure data; TurnChanges.tsx draws it.
 import type { ChatView, Item } from './chat-model';
 
-export type TurnFile = { path: string; original?: string; status: 'A' | 'M' | 'D' | 'R'; add?: number; del?: number; binary?: boolean };
+export type TurnFile = { path: string; original?: string; status: 'A' | 'M' | 'D' | 'R'; agent?: true; add?: number; del?: number; binary?: boolean };
 // `to`: the end snapshot (Rewind restores it when `chat` is the chat on screen: a Branch copies its parent's records); `from`: the start snapshot (the card's diffs). `files` is capped by the server (`count` is the whole number).
-export type TurnChanges = { seq: number; chat?: string; from?: string; to?: string; files: TurnFile[]; count: number; add: number; del: number; failed?: string; startFailed?: string; moved?: boolean };
+export type TurnChanges = { seq: number; chat?: string; from?: string; to?: string; files: TurnFile[]; count: number; add: number; del: number; other?: number; failed?: string; startFailed?: string; moved?: boolean };
 export type FileRewindItem = Extract<Item, { kind: 'file_rewind' }>;
 export type FileRewindData = { seq: number; undo?: number; undone?: boolean; restored: string[]; restoredMore: number; removed: string[]; removedMore: number; failed: { path: string; message: string }[]; failedCount: number; skipped: string[] };
 
@@ -15,9 +15,9 @@ const HASH = /^[0-9a-f]{40,64}$/;
 
 export function turnChangesOf(event: any): TurnChanges {
   const files: TurnFile[] = (Array.isArray(event.files) ? event.files : []).flatMap((file: any) => typeof file?.path === 'string' && STATUSES.has(file.status)
-    ? [{ path: file.path, status: file.status, ...(typeof file.original === 'string' && { original: file.original }), ...(file.binary === true ? { binary: true } : { add: count(file.add), del: count(file.del) }) }] : []);
+    ? [{ path: file.path, status: file.status, ...(file.agent === true && { agent: true }), ...(typeof file.original === 'string' && { original: file.original }), ...(file.binary === true ? { binary: true } : { add: count(file.add), del: count(file.del) }) }] : []);
   return { seq: Number(event.seq) || 0, ...(typeof event.chat === 'string' && { chat: event.chat }), ...(typeof event.from === 'string' && HASH.test(event.from) && { from: event.from }), ...(typeof event.to === 'string' && HASH.test(event.to) && { to: event.to }),
-    files, count: Math.max(count(event.count), files.length), add: count(event.add), del: count(event.del),
+    files, count: event.other !== undefined ? count(event.count) : Math.max(count(event.count), files.length), add: count(event.add), del: count(event.del), ...(event.other !== undefined && { other: count(event.other) }),
     ...(typeof event.failed === 'string' && { failed: event.failed }), ...(typeof event.startFailed === 'string' && { startFailed: event.startFailed }), ...(event.moved === true && { moved: true }) };
 }
 

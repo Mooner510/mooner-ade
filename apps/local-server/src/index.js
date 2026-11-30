@@ -1247,7 +1247,9 @@ async function route(action, input, project) {
     case 'usage/k': {
       const file = path.join(dataRoot, 'usage-k.json'), all = await readJson(file, {}).catch(() => ({}));
       const { key, usd, dUtil } = input;
-      if (typeof key === 'string' && key.length <= 128 && Number.isFinite(usd) && Number.isFinite(dUtil) && usd > 0 && dUtil >= 0) {
+      // A turn's pair counts only when no other chat of the agent worked between its two readings (usage-turns.js); the plan's change would hold their use too.
+      const solo = input.id === undefined || project.chats.get(input.id)?.soloTurn(Number(input.from), Number(input.to)) === true;
+      if (solo && typeof key === 'string' && key.length <= 128 && Number.isFinite(usd) && Number.isFinite(dUtil) && usd > 0 && dUtil >= 0) {
         all[key] = { usd: (all[key]?.usd ?? 0) + usd, dUtil: (all[key]?.dUtil ?? 0) + dUtil };
         await writeJson(file, all).catch(() => {});
       }
@@ -1483,7 +1485,7 @@ async function route(action, input, project) {
       const requested = text(input.path ?? '.', '경로', 4096);
       const { root, target } = await resolveIdeTarget(requested, roots);
       if (action === 'ide/resolve') {
-        if (input.editor !== true) return { path: target };
+        if (input.editor !== true || !(await fs.stat(target).catch(() => null))) return { path: target }; // no "open in ADE" for a file that is not there (a dead tab saying it was deleted)
         const relative = path.relative(workspace.root, target);
         if (!relative) return { path: target };
         const inProject = relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
@@ -1570,7 +1572,18 @@ async function serveChatMedia(request, response, params) {
   // Claude can enter a nested worktree mid-chat. Its reported path must still be inside the original workspace.
   const active = chat.state().cwd;
   const directory = active && active !== chat.cwd ? await workspace.resolve(active).catch(() => chat.cwd) : chat.cwd;
-  const { handle, size, type } = await openProjectMedia(workspace, text(params.get('path'), '미디어 경로'), directory);
+  await sendMedia(request, response, await openProjectMedia(workspace, text(params.get('path'), '미디어 경로'), directory));
+}
+
+// The editor's image viewer: a project file by its path from the project folder (the chat route above resolves against a chat's folder).
+async function serveProjectMedia(request, response, params) {
+  if (!authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
+  const project = projects.get(params.get('projectId'));
+  if (!project) throw fault('NOT_FOUND', '프로젝트를 찾을 수 없습니다.', 404);
+  await sendMedia(request, response, await openProjectMedia(project.runtime.workspace, text(params.get('path'), '미디어 경로')));
+}
+
+async function sendMedia(request, response, { handle, size, type }) {
   try {
     response.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     response.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
@@ -1616,8 +1629,8 @@ const server = http.createServer(async (request, response) => {
     if (closing) throw fault('SHUTTING_DOWN', '서버가 종료 중입니다.', 503);
     if (!trusted(request, false)) throw fault('UNTRUSTED_HOST', '잘못된 Host입니다.', 403);
     const url = new URL(request.url, origin);
-    if (url.pathname === '/chat-media' && (request.method === 'GET' || request.method === 'HEAD')) {
-      await serveChatMedia(request, response, url.searchParams);
+    if ((url.pathname === '/chat-media' || url.pathname === '/project-media') && (request.method === 'GET' || request.method === 'HEAD')) {
+      await (url.pathname === '/chat-media' ? serveChatMedia : serveProjectMedia)(request, response, url.searchParams);
     } else if (url.pathname.startsWith('/api/')) {
       if (request.method !== 'POST' || !trusted(request)) throw fault('UNTRUSTED_ORIGIN', '동일 출처 POST만 허용됩니다.', 403);
       const wideBody = url.pathname.startsWith('/api/feedback/image/') || url.pathname === '/api/files/upload' || (verifyPlugins && url.pathname === '/api/verify/plugins/uploadZip');

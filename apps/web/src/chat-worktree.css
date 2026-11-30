@@ -3,24 +3,22 @@
   background: color-mix(in srgb, var(--wt) 12%, transparent); color: color-mix(in srgb, var(--wt) 80%, var(--fg)); font: 500 11px/1.5 var(--mono); white-space: nowrap; cursor: default; }
 button.wt-badge { cursor: pointer; }
 button.wt-badge:hover { background: color-mix(in srgb, var(--wt) 22%, transparent); }
+.wt-badge > .icon { flex: none; }
 .wt-badge .wt-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.wt-badge .wt-ahead { color: var(--fg); }
-.wt-badge .wt-dirty { color: var(--warn); }
 .wt-badge[data-tone="dirty"] { --wt: var(--warn); }
 .wt-badge[data-tone="merged"] { --wt: var(--done); }
 .wt-badge[data-tone="conflict"], .wt-badge[data-tone="missing"] { --wt: var(--error); }
 /* Kept but not in use: the chat works in its origin right now. */
 .wt-badge[data-out] { --wt: var(--muted); border-style: dashed; }
 .wt-badge[data-compact] { max-width: 160px; padding: 0 6px; font-size: 10.5px; }
-.pane-title .wt-badge { flex: 0 1 auto; }
+.pane-title .wt-badge { flex: none; }
+.pane-tools .wt-badge[data-compact] { box-sizing: border-box; justify-content: center; width: 22px; height: 20px; padding: 0; border-radius: 6px; line-height: 1; }
 .wt-badge[data-icon] { box-sizing: border-box; justify-content: center; width: 28px; height: 28px; padding: 0; border-color: transparent; border-radius: 10px; background: color-mix(in srgb, var(--wt) 14%, transparent); }
 .wt-badge[data-icon] .icon { line-height: 1; }
 .wt-foot { display: inline-flex; align-items: center; min-width: 0; }
-/* A chat that works in its worktree looks a little different: a coloured edge on the header, and a stripe beside every turn that happened in it. */
+/* A chat that works in its worktree: a coloured edge on the header. */
 :root { --worktree: #3ec9a7; }
 .chat-pane[data-wt] .pane-tools { box-shadow: inset 0 2px 0 var(--worktree); background: color-mix(in srgb, var(--worktree) 8%, var(--surface)); }
-.chat-turn[data-wt] { position: relative; }
-.chat-turn[data-wt]::before { content: ''; position: absolute; left: -10px; top: 2px; bottom: 2px; width: 2px; border-radius: 2px; background: color-mix(in srgb, var(--worktree) 70%, transparent); pointer-events: none; }
 .chat-foot:is([data-fit="3"], [data-fit="4"]) .wt-foot .wt-label, .chat-composer[data-compact] .wt-foot .wt-label { display: none; }
 
 .wt-start { display: inline-flex; align-items: center; align-self: center; gap: 7px; margin: 0 0 0 6px; padding: 6px 12px; border: 1px dashed var(--border-strong); border-radius: 7px; background: transparent; color: var(--muted); font-size: 12px; }
@@ -81,4 +79,4 @@ button.wt-badge:hover { background: color-mix(in srgb, var(--wt) 22%, transparen
 /* In the sidebar the mark is just the icon in the state's colour (no pill): the row's room goes to the title. */
 .folder-tab .wt-badge, .group-pane .wt-badge { flex: none; margin-left: auto; padding: 0; border: 0; background: none; }
 .folder-tab .wt-badge + .cache-timer, .group-pane .wt-badge + .cache-timer { margin-left: -6px; }
-.folder-tab .wt-badge + .attn-dot, .group-pane .wt-badge + .attn-dot { margin-left: 0; }
+.folder-tab .wt-badge + :is(.attn-dot, .question-alert, .ptab-close), .group-pane .wt-badge + :is(.attn-dot, .question-alert, .ptab-close) { margin-left: 0; } /* the mark already carries the auto margin: a second one (the close button on hover) would split the free space and float the mark mid-row */

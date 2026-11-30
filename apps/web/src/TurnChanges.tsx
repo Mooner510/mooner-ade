@@ -24,16 +24,17 @@ export const turnChangesIn = (items: Item[]): TurnChanges | undefined => {
   return undefined;
 };
 
-function FileRow({ file, onOpen }: { file: TurnFile; onOpen?(): void }) {
+function FileRow({ file, onOpen, other }: { file: TurnFile; onOpen?(): void; other?: boolean }) {
   const dir = dirname(file.path), counts = file.binary ? <small className="tc-bin">바이너리</small> : <span className="tc-counts">{file.add ? <ins>+{file.add}</ins> : null}{file.del ? <del>−{file.del}</del> : null}</span>;
+  const note = other ? '\n에이전트가 작업하지 않던 때 바뀐 파일이에요.' : '';
   const body = <>
     <b className={`tc-status s-${file.status}`} aria-label={statusLabel[file.status]}>{file.status}</b>
     <FileIcon name={basename(file.path)} size={14} />
     <span className="tc-name"><span>{basename(file.path)}</span>{dir && <small>{dir}</small>}{file.original && <small className="tc-from">← {file.original}</small>}</span>
     {counts}
   </>;
-  return onOpen ? <button type="button" className="tc-file" title={`${statusLabel[file.status]}: ${file.path}\n이 턴의 diff 열기`} onClick={onOpen}>{body}</button>
-    : <div className="tc-file" title={`${statusLabel[file.status]}: ${file.path}`}>{body}</div>;
+  return onOpen ? <button type="button" className="tc-file" data-other={other || undefined} title={`${statusLabel[file.status]}: ${file.path}${note}\n이 턴의 diff 열기`} onClick={onOpen}>{body}</button>
+    : <div className="tc-file" data-other={other || undefined} title={`${statusLabel[file.status]}: ${file.path}${note}`}>{body}</div>;
 }
 
 // Always starts folded to its header; a card that arrives live rises in like the other thread rows, and the list opens with the shared Collapse.
@@ -41,18 +42,22 @@ export function TurnChangesCard({ changes, enter }: { changes: TurnChanges; ente
   const ctx = useContext(TurnFilesContext);
   const [open, setOpen] = useState(false);
   if (!changes.count || !ctx) return null;
-  const more = changes.count - changes.files.length, diff = Boolean(changes.from && changes.to);
+  const diff = Boolean(changes.from && changes.to), sorted = changes.other !== undefined; // sorted: the server told the agent's files from the rest
+  const mine = sorted ? changes.files.filter(file => file.agent) : changes.files, rest = sorted ? changes.files.filter(file => !file.agent) : [];
+  const more = changes.count - mine.length, row = (file: TurnFile, other?: boolean) => <FileRow key={`${file.original ?? ''}>${file.path}`} file={file} other={other} onOpen={diff ? () => openDiffTab(ctx.projectId, turnDiffSpec(ctx.chatId, changes, file)) : undefined} />;
   return <div className="tc-card" data-open={open || undefined} data-enter={enter || undefined}>
     <button type="button" className="tc-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
       <Icon name="diff" size={14} />
       <strong>이 턴 동안 바뀐 파일 {changes.count}개</strong>
       <span className="tc-counts">{changes.add ? <ins>+{changes.add}</ins> : null}{changes.del ? <del>−{changes.del}</del> : null}</span>
-      <span className="tc-hint">에이전트 외의 변경도 섞일 수 있어요</span>
+      <span className="tc-hint">{sorted ? (changes.other ? `다른 변경 ${changes.other}개는 따로 보여요` : '에이전트가 고친 파일만 셌어요') : '에이전트 외의 변경도 섞일 수 있어요'}</span>
       <Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} />
     </button>
     <Collapse open={open}><div className="tc-files">
-      {changes.files.map(file => <FileRow key={`${file.original ?? ''}>${file.path}`} file={file} onOpen={diff ? () => openDiffTab(ctx.projectId, turnDiffSpec(ctx.chatId, changes, file)) : undefined} />)}
+      {mine.map(file => row(file))}
       {more > 0 && <p className="tc-more">외 {more}개 파일</p>}
+      {rest.length > 0 && <p className="tc-sub" title="이 턴에서 에이전트의 도구가 실행되던 시간 밖에 바뀐 파일이에요. 다른 에이전트, 사용자, 다른 프로그램의 변경일 수 있어요.">에이전트의 작업 밖에서 바뀐 파일 {changes.other}개 (위 숫자에 넣지 않았어요)</p>}
+      {rest.map(file => row(file, true))}
     </div></Collapse>
   </div>;
 }

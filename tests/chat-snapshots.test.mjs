@@ -264,3 +264,23 @@ test('a folder whose snapshot ran out of time is recorded once, then left alone 
   snaps.turnStarted(); await snaps.turnEnded({ uuid: 'u2' });
   assert.equal(events.length, 1);
 });
+
+test('a turn record counts only files written while the agent\'s tools ran; a change made in between is listed apart', async t => {
+  const dir = await repo(t);
+  const events = [];
+  const snaps = createTurnSnapshots({ chatId: 'chat-m', folder: () => dir, emit: event => events.push(event), events: () => events });
+  snaps.turnStarted(); await snaps.idle();
+  const from = Date.now();
+  await writeFile(path.join(dir, 'a.txt'), 'agent\n');            // inside the tool window
+  const to = Date.now();
+  await new Promise(resolve => setTimeout(resolve, 1500));        // the agent is thinking: nobody's tool runs
+  await writeFile(path.join(dir, 'other.txt'), 'someone else\n');
+  await snaps.turnEnded({ uuid: 'u1', windows: [[from, to]] });
+  const event = events.at(-1), files = Object.fromEntries(event.files.map(file => [file.path, file.agent === true]));
+  assert.deepEqual(files, { 'a.txt': true, 'other.txt': false });
+  assert.equal(event.count, 1); assert.equal(event.other, 1);
+  // No windows reported: nothing is claimed, every file stays counted.
+  snaps.turnStarted(); await snaps.idle(); await writeFile(path.join(dir, 'b.txt'), 'b\n');
+  await snaps.turnEnded({ uuid: 'u2' });
+  assert.equal(events.at(-1).other, undefined); assert.equal(events.at(-1).count, 1);
+});

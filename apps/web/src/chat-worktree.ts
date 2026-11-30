@@ -20,23 +20,18 @@ export const worktreeOf = (state: unknown): WorktreeInfo | null => {
 };
 const folder = (value: unknown) => typeof value === 'string' ? value.split(/[\\/]/).filter(Boolean).at(-1) ?? '' : '';
 
-// What the badge says: the branch, ↑ commits not in the origin branch yet, ● uncommitted files. `tone`: what the colour should tell at a glance.
+// What the badge says: the branch, coloured by `tone` (what the colour should tell at a glance). No counts: the tooltip is two short lines
+// (branch, state in words); path and origin are in the worktree panel.
 export function worktreeBadge(info: WorktreeInfo) {
   const status = info.status, ahead = status?.ahead ?? 0, dirty = status?.dirty ?? 0;
   const tone: 'conflict' | 'dirty' | 'ahead' | 'merged' | 'clean' | 'missing' = status && !status.exists ? 'missing' : status?.conflicted?.length || status?.midMerge ? 'conflict' : dirty ? 'dirty' : ahead ? 'ahead' : status?.merged ? 'merged' : 'clean';
-  const lines = [
-    `${info.inside ? 'worktree에서 작업 중' : '이 채팅의 worktree (지금은 원본에서 작업 중)'}${info.kind === 'claude' ? ' · 에이전트가 직접 만든 worktree' : ''}`,
-    `브랜치: ${info.branch || '(detached)'}`,
-    `경로: ${info.path}`,
-    `원본: ${info.origin}${status?.originBranch ? ` (${status.originBranch})` : ''}`,
-    status?.exists === false ? 'worktree 폴더가 없습니다' : [ahead ? `원본보다 커밋 ${ahead}개 앞섬` : status?.merged ? '원본에 모두 합쳐짐' : '원본과 같은 커밋', status?.behind ? `원본이 ${status.behind}개 앞섬` : '', dirty ? `커밋 안 한 변경 ${dirty}개` : '', status?.conflicted?.length ? `충돌 ${status.conflicted.length}개` : ''].filter(Boolean).join(' · ')
-  ];
-  return { label: info.branch || folder(info.path), ahead, dirty, tone, title: lines.join('\n') };
+  const state = { missing: 'worktree 폴더가 없습니다', conflict: '충돌을 풀어야 합니다', dirty: '커밋 안 한 변경이 있습니다', ahead: '원본에 합치지 않은 커밋이 있습니다', merged: '원본에 모두 합쳐졌습니다', clean: '변경 없음' }[tone];
+  return { label: info.branch || folder(info.path), tone, title: [info.branch || folder(info.path), state].join('\n') };
 }
 
 // What a sidebar row needs (main.tsx): small enough to travel in the workspace status on every render.
-export type WorktreeMark = { label: string; ahead: number; dirty: number; tone: ReturnType<typeof worktreeBadge>['tone']; title: string; inside: boolean };
-export function worktreeMark(info: WorktreeInfo): WorktreeMark { const badge = worktreeBadge(info); return { label: badge.label, ahead: badge.ahead, dirty: badge.dirty, tone: badge.tone, title: badge.title, inside: info.inside }; }
+export type WorktreeMark = { label: string; tone: ReturnType<typeof worktreeBadge>['tone']; title: string; inside: boolean };
+export function worktreeMark(info: WorktreeInfo): WorktreeMark { const badge = worktreeBadge(info); return { label: badge.label, tone: badge.tone, title: badge.title, inside: info.inside }; }
 
 // The default commit message in the merge flow: the chat's title, then the files that change.
 export function defaultCommitMessage(title: string, files: { path: string }[] = []) {
@@ -45,20 +40,6 @@ export function defaultCommitMessage(title: string, files: { path: string }[] = 
   return [head, ...(list.length ? ['', ...list, ...(files.length > 12 ? [`- 외 ${files.length - 12}개`] : [])] : [])].join('\n');
 }
 
-/** Which side of the worktree door a thread line is: going in, or coming out (exit and release). Other lines (commit, merge...) say nothing about it. */
-export const worktreeSide = (event: Record<string, unknown>): 'in' | 'out' | undefined => event.phase === 'enter' ? 'in' : event.phase === 'exit' || event.phase === 'remove' ? 'out' : undefined;
-/** The turns that happened (even partly) in the worktree, by their first item's key. Walks back from now, because the loaded history may start in the middle:
- *  the chat is `inside` now, a door line flips the side for everything before it. */
-export function worktreeTurns(turns: readonly (readonly { key: string; kind: string; wt?: 'in' | 'out' }[])[], inside: boolean): Set<string> {
-  const marked = new Set<string>();
-  let side = inside;
-  for (let at = turns.length - 1; at >= 0; at--) {
-    const turn = turns[at], end = side;
-    for (let i = turn.length - 1; i >= 0; i--) { const wt = turn[i].kind === 'note' ? turn[i].wt : undefined; if (wt) side = wt === 'out'; }
-    if (side || end) marked.add(turn[0].key);
-  }
-  return marked;
-}
 const BRANCH = (value: string): WorktreeTone => ({ value, color: 'var(--accent)', icon: 'account_tree' });
 // The thread's line for a worktree event. Lines without `by` (older transcripts) and `by: 'agent'` are the agent's own moves (Claude's
 // EnterWorktree/ExitWorktree, or a resumed CLI found in another folder); the rest the user did from ADE, or an agent through the agent bus.
