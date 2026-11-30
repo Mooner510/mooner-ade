@@ -284,6 +284,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const copiedBlobs = new Set(); // blob ids already archived for this chat; later checkpoints only copy what is new
   let child = null, protocol = null, closed = false, turnOpen = false, followText = '', turnSeq = 0, restartAfterTurn = false, idleTimer = null, writing = Promise.resolve(), publishTimer = null, lastCommandOutput = null;
   let reopened = false, activityTimer = null; // reopened: the turn is "open" only because background output arrived after a `result`
+  let compacting = false; // the CLI is summarizing: it says nothing for up to minutes, so a reopened turn must not fall back to idle meanwhile
   // Claude: the message streaming right now per subagent ('' = main thread). Text deltas name no message; they belong to the latest start of their own stream.
   const streamIds = new Map(), toolInputSize = new Map();
   const taskIds = new Map(), approvals = new Map(), controls = new Map(), steers = new Map(); // steers: uuid -> { text, images, previews } sent into a running turn, not yet taken in by it
@@ -704,6 +705,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
             toolInputSize.set(slot, size); if (size > 8192 + (event.text?.length ?? 0)) return;
           }
         }
+        if (!protocol && event.phase === 'compacting') { compacting = event.active === true; if (reopened) armQuiet(); }
         emit(event, { store: false }); return;
       }
       if (event.kind === 'task') canonTask(event);
@@ -781,7 +783,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
             emit({ kind: 'usage', ...value }); void saveMeta().catch(reportStorage); publish();
           }).catch(() => {});
         }
-        clearTimeout(activityTimer); reopened = false;
+        clearTimeout(activityTimer); reopened = false; compacting = false;
         // The turn's cost is known now (Claude reports it only here): a cost limit reached by it stops the chat before the turn counts as over.
         if (meta.limit && !meta.limit.stop && !limitBypass) { const hit = limitStep(shown().costUsd, null); if (hit) stopByLimit(hit, { interrupt: false }); }
         streamIds.clear(); toolInputSize.clear(); resetLive(); turnOpen = steers.size > 0; setStatus(); limitAfterResult();
@@ -825,8 +827,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     noteSubagentTools(event);
     if (fromSubagent(event)) return;
     if (!turnOpen) { turnOpen = true; reopened = true; setStatus(); }
-    if (reopened) { clearTimeout(activityTimer); activityTimer = setTimeout(() => { if (reopened && turnOpen && !approvals.size) { reopened = false; turnOpen = steers.size > 0; setStatus(); } }, quietMs); activityTimer.unref(); }
+    if (reopened) armQuiet();
   }
+  function armQuiet() { clearTimeout(activityTimer); activityTimer = setTimeout(() => { if (reopened && turnOpen && !approvals.size && !compacting) { reopened = false; turnOpen = steers.size > 0; setStatus(); } }, quietMs); activityTimer.unref(); }
   // SendMessage to a finished subagent resumes it: the CLI starts a task keyed by that SendMessage call but with the same task_id. Everything the pane
   // knows (card, tracker row, stop) hangs on the original Agent call, so the resumed run's events are renamed to it.
   const taskOwner = new Map(), taskAlias = new Map(); // task_id -> first call id; resume call id -> original call id
@@ -1022,7 +1025,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     proc.once('close', (code, signal) => {
       if (child !== proc) return;
       const wasTurn = turnOpen;
-      child = null; protocol?.dispose(); protocol = null; turnOpen = false; reopened = false; clearTimeout(activityTimer); clearApprovals(); controls.clear(); dropSteers(); streamIds.clear(); toolInputSize.clear(); state.liveTasks = []; subTools.clear(); // A turn cut off before its result still spent these tokens.
+      child = null; protocol?.dispose(); protocol = null; turnOpen = false; reopened = false; compacting = false; clearTimeout(activityTimer); clearApprovals(); controls.clear(); dropSteers(); streamIds.clear(); toolInputSize.clear(); state.liveTasks = []; subTools.clear(); // A turn cut off before its result still spent these tokens.
       nextMessage(null); state.tokens = addTokens(state.tokens, turnDone); resetLive();
       const abort = !closed && !agentExitBenign(code, signal);
       const fail = (message, { store = true } = {}) => {
