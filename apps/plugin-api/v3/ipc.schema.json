@@ -46,6 +46,7 @@
                 "workspace.lazyOutput",
                 "confirm.alt",
                 "console",
+                "console.pty",
                 "slashCommands",
                 "feedback.propose"
               ]
@@ -223,7 +224,10 @@
               "enum": [
                 "run",
                 "signal",
-                "password"
+                "password",
+                "pty",
+                "input",
+                "resize"
               ]
             },
             "run": {
@@ -244,6 +248,15 @@
             },
             "save": {
               "type": "boolean"
+            },
+            "cols": {
+              "type": "integer"
+            },
+            "rows": {
+              "type": "integer"
+            },
+            "data": {
+              "type": "string"
             }
           },
           "required": [

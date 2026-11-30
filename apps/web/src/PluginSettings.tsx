@@ -97,9 +97,10 @@ export type PluginsBridge = {
   // A console tab (plugin API v2): requests to the plugin, and the events of the commands it runs. Desktop window only.
   console?(id: string, request: ConsoleRequest): Promise<unknown>; consoleEvents?(listener: (event: ConsoleEvent) => void): () => void;
 };
-export type ConsoleRequest = { op: 'warm' } | { op: 'run'; run: string; command: string } | { op: 'signal'; run: string; signal: 'INT' | 'TERM' | 'KILL' } | { op: 'password'; run: string; value?: string; save?: boolean };
+export type ConsoleRequest = { op: 'warm' } | { op: 'run'; run: string; command: string } | { op: 'signal'; run: string; signal: 'INT' | 'TERM' | 'KILL' } | { op: 'password'; run: string; value?: string; save?: boolean }
+  | { op: 'pty'; run: string; cols: number; rows: number } | { op: 'resize'; run: string; cols: number; rows: number } | { op: 'input'; run: string; data: string };
 // `link` is the connection to the server (no run); `until` is when the console locks again (epoch ms).
-export type ConsoleLink = { state: 'connecting' | 'ready' | 'down' | 'off'; who?: string; text?: string; until?: number };
+export type ConsoleLink = { state: 'connecting' | 'ready' | 'down' | 'off'; who?: string; text?: string; until?: number; pty?: boolean };
 export type ConsoleEvent = { plugin: string } & (({ op: 'link' } & ConsoleLink) | ({ run: string } & ({ op: 'started' } | { op: 'phase'; phase: 'confirm' | 'connect' } | { op: 'prompt'; saved?: boolean; retry?: 'wrong' | 'saved-wrong' }
   | { op: 'out'; fd: 1 | 2; data: string } | { op: 'exit'; code: number | null; signal: string | null; timedOut: boolean; durationMs: number | null } | { op: 'error'; message: string })));
 const pathForFile = () => (window as unknown as { adeDesktop?: { pathForFile?(file: File): string } }).adeDesktop?.pathForFile;
