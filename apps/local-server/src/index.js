@@ -31,7 +31,7 @@ import { createTerminalStatus } from './terminal-status.js';
 import { createTerminalBuffer } from './terminal-buffer.js';
 import { createTerminalSize, typedInput, validSize } from './terminal-size.js';
 import { watchProjectFiles } from './project-watch.js';
-import { readTerminalSession, seedTerminalSession, setAgentMcpServers, syncClaudeSession, terminalAgentCommand, terminalSessionShell } from './terminal-sessions.js';
+import { readLiveClaudeSession, readTerminalSession, seedTerminalSession, setAgentMcpServers, syncClaudeSession, terminalAgentCommand, terminalSessionShell } from './terminal-sessions.js';
 import { listCliSessions, importCliSession, defaultClaudeDir } from './cli-sessions.js';
 import { importCursorCliSession, readCodexConversation, readCursorConversation } from './cli-conversations.js';
 import { cursorConfigDir, forkCursorSession, listCursorSessions } from './cursor-sessions.js';
@@ -2025,8 +2025,9 @@ const processTable = createProcessTable();
 let sshPolling = false;
 let sshLook = { key: '', at: 0 };
 const sshTimer = setInterval(async () => {
-  if (sshPolling || ![...projects.values()].some(project => [...project.terminals.values()].some(terminal => !terminal.exited))) return;
+  if (sshPolling) return;
   const live = [...projects.values()].flatMap(project => [...project.terminals.values()].filter(terminal => !terminal.exited && terminal.native.pid));
+  if (!live.length) { sshLook.key = ''; return; }
   // One process listing serves every terminal, so it is skipped only while none of them opened, closed or printed (see QUIET_RECHECK_MS).
   const key = live.map(terminal => `${terminal.native.pid}:${terminal.activeAt}`).join(',');
   if (key === sshLook.key && Date.now() - sshLook.at < QUIET_RECHECK_MS) return;
@@ -2051,12 +2052,19 @@ const sshTimer = setInterval(async () => {
       // Each project may run Claude under its own account, whose folder holds this process's session file and transcript.
       let cache = null;
       if (agent === 'claude' && agentPid && !ssh) {
-        const dir = await accounts.agentFolder('claude', agentPid, project.root).catch(() => null);
-        if (dir) {
-          await syncClaudeSession(project.directory, id, agentPid, dir).catch(() => {});
-          cache = await readClaudeCache(dir, agentPid, terminal.cache).catch(() => null);
+        // Busy terminals trigger a shared process scan, but only their own output should hurry a transcript read.
+        if (terminal.agentPid === agentPid && quiet(terminal, 'cacheLook')) cache = terminal.cache;
+        else {
+          terminal.cacheLook = { activeAt: terminal.activeAt, at: Date.now() };
+          const dir = await accounts.agentFolder('claude', agentPid, project.root).catch(() => null);
+          const session = dir && await readLiveClaudeSession(dir, agentPid).catch(() => null);
+          if (session) {
+            await syncClaudeSession(project.directory, id, agentPid, dir, session).catch(() => {});
+            cache = await readClaudeCache(dir, agentPid, terminal.cache, session).catch(() => null);
+          }
         }
-      }
+      } else terminal.cacheLook = undefined;
+      if (terminal.exited || project.terminals.get(id) !== terminal) continue;
       terminal.cache = cache;
       // Over ssh the remote poller below owns the cache and the session state; it stops once the agent or the ssh session is gone.
       if (!(ssh && agent === 'claude') && terminal.remoteClaude) { terminal.remoteClaude = null; terminal.status.setRemote(null); }

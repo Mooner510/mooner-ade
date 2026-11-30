@@ -37,8 +37,25 @@ test('sidebar native mouse dragging and context menu', { skip: !process.env.ADE_
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const endpoint = process.env.ADE_TEST_CDP;
-  const page = await (await fetch(`${endpoint}/json/new?about:blank`, { method: 'PUT' })).json();
-  t.after(() => fetch(`${endpoint}/json/close/${page.id}`));
+  const { webSocketDebuggerUrl } = await (await fetch(`${endpoint}/json/version`)).json();
+  const browser = new WebSocket(webSocketDebuggerUrl);
+  t.after(() => browser.close());
+  await new Promise((resolve, reject) => {
+    browser.addEventListener('open', resolve, { once: true });
+    browser.addEventListener('error', reject, { once: true });
+  });
+  const { targetId } = await new Promise((resolve, reject) => {
+    browser.addEventListener('message', ({ data }) => {
+      const reply = JSON.parse(data);
+      if (reply.error) reject(new Error(reply.error.message));
+      else resolve(reply.result);
+    }, { once: true });
+    browser.send(JSON.stringify({ id: 1, method: 'Target.createTarget', params: { url: 'about:blank', background: true } }));
+  });
+  t.after(() => fetch(`${endpoint}/json/close/${targetId}`));
+  const pages = await (await fetch(`${endpoint}/json/list`)).json();
+  const page = pages.find(page => page.id === targetId);
+  assert.ok(page, 'Sidebar test tab was created');
   const socket = new WebSocket(page.webSocketDebuggerUrl), pending = new Map();
   let sequence = 0;
   await new Promise(resolve => socket.addEventListener('open', resolve, { once: true }));
@@ -48,15 +65,16 @@ test('sidebar native mouse dragging and context menu', { skip: !process.env.ADE_
   });
   t.after(() => socket.close());
   const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++sequence; pending.set(id, { resolve, reject }); socket.send(JSON.stringify({ id, method, params })); });
+  // Native mouse input needs a focused document. Emulate it without activating the Chrome tab.
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
   const evaluate = async expression => {
     const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
     assert.ok(!result.exceptionDetails, JSON.stringify(result.exceptionDetails));
     return result.result.value;
   };
-  const settle = () => evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-  const reset = async (reverse = false) => {
-    await send('Page.bringToFront');
-    await send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}${reverse ? '/reverse' : '/'}` });
+  const settle = () => evaluate('new Promise(resolve => setTimeout(resolve, 32))');
+  const reset = async (reverse = false, extra = false) => {
+    await send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/${reverse ? 'reverse' : 'forward'}${extra ? '/extra' : ''}` });
     for (let i = 0; i < 100; i++) {
       if (await evaluate('!!document.querySelector(".group-pane")')) { await settle(); return; }
       await new Promise(resolve => setTimeout(resolve, 20));
@@ -98,9 +116,46 @@ test('sidebar native mouse dragging and context menu', { skip: !process.env.ADE_
       await reset(); const p = await start(selector);
       await mouse('mouseReleased', { x: p.x + 12, y: p.y + 1 });
       assert.deepEqual(await mutations(), []);
-      assert.equal(await evaluate('!!document.querySelector(".pane-drop-zone, .drop-before, .drop-after, .drop-merge")'), false);
+      assert.equal(await evaluate('!!document.querySelector(".pane-drop-zone, .tab-drop-line, .drop-merge")'), false);
     });
   }
+  for (const reverse of [false, true]) {
+    await t.test(`one insertion line across the ${reverse ? 'tab/group' : 'group/tab'} boundary`, async () => {
+      await reset(reverse, true);
+      await start('.folder-tabs > li:nth-child(3) .folder-tab-label');
+      const { x, bottom, top } = await evaluate(`(()=>{
+        const [above, below] = Array.from(document.querySelectorAll('.folder-tabs > li[draggable]'), row => row.getBoundingClientRect());
+        return { x: above.x + above.width / 2, bottom: above.bottom, top: below.top };
+      })()`);
+      const boundary = (bottom + top) / 2;
+      const markers = () => evaluate(`Array.from(document.querySelectorAll('.tab-drop-line'), line => {
+        const box = line.getBoundingClientRect();
+        return box.top + box.height / 2;
+      })`);
+      for (const y of [bottom - 2, boundary, top + 2]) {
+        await mouse('mouseMoved', { x, y }); await mouse('mouseMoved', { x, y });
+        const lines = await markers();
+        assert.equal(lines.length, 1);
+        assert.ok(Math.abs(lines[0] - boundary) < 0.1, `${lines[0]} vs ${boundary}`);
+      }
+      assert.deepEqual(await mutations(), []);
+      await drop({ x, y: boundary });
+      assert.deepEqual(await mutations(), [['moveTab', 'extra', reverse ? 'group' : 'other', false]]);
+      assert.deepEqual(await markers(), []);
+    });
+  }
+  await t.test('the gap next to the dragged tab does not offer a no-op reorder', async () => {
+    await reset();
+    await start('.folder-tab .folder-tab-label');
+    const target = await evaluate(`(()=>{
+      const box = document.querySelector('.folder-group').getBoundingClientRect();
+      return { x: box.x + box.width / 2, y: box.bottom - 2 };
+    })()`);
+    await mouse('mouseMoved', target); await mouse('mouseMoved', target);
+    assert.equal(await evaluate('!!document.querySelector(".tab-drop-line, .drop-merge")'), false);
+    await mouse('mouseReleased', target);
+    assert.deepEqual(await mutations(), []);
+  });
   await t.test('pane dropped on the middle of another tab moves into it, with a label', async () => {
     await reset(); await start('.group-pane:nth-child(2) svg path');
     const target = await point('.folder-tab');

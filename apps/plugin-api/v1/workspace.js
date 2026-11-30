@@ -85,7 +85,7 @@ function snapshot(value) {
 // Chat's own tagged payloads are versioned as well as the outer server messages.
 const chatEvents = new Map(Object.entries({
   approval: 'phase requestId tool input toolUseId suggestions questions exists mcp allow',
-  auto_denied: 'toolUseId tool input reason rule',
+  auto_denied: 'toolUseId tool input reason rules',
   capabilities: 'capabilities',
   command_output: 'text isError',
   compact: 'trigger preTokens postTokens',

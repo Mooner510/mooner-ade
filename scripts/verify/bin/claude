@@ -215,10 +215,10 @@ if (!stream) {
       result('mermaid'); return;
     }
     if (text.includes('uiblock')) { say('결과입니다.\n\n```ui\n["stats",["가동률","99%","ok","30일"],["지연","24ms"]]\n```\n\n```ui\n["form","계획","보내기",["slider","seats","좌석",2,1],["radio","c","결제","월","년"]]\n```\n\n```ui\n{깨진 json\n```\n'); result(); return; }
-    if (text.includes('autoblock')) { // auto mode refuses two calls (a plain command with an exact rule, a compound one without) and says so only in the error result
+    if (text.includes('autoblock')) { // auto mode refuses two calls (a plain command with an exact rule, a substitution without) and says so only in the error result
       const n = Date.now(), why = 'Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Merge Without Review]. If you have other tasks that do not depend on this action, continue working on those.';
       asst([{ type: 'tool_use', id: 'toolu_ab1_' + n, name: 'Bash', input: { command: 'gh pr merge 13 --merge --delete-branch', description: 'PR 13 머지' } }]); toolResult('toolu_ab1_' + n, why, true);
-      asst([{ type: 'tool_use', id: 'toolu_ab2_' + n, name: 'Bash', input: { command: 'git push && echo done' } }]); toolResult('toolu_ab2_' + n, why.replace('Merge Without Review', 'Git Destructive'), true);
+      asst([{ type: 'tool_use', id: 'toolu_ab2_' + n, name: 'Bash', input: { command: 'echo $(git push)' } }]); toolResult('toolu_ab2_' + n, why.replace('Merge Without Review', 'Git Destructive'), true);
       say('머지가 자동 모드에 막혔습니다.'); result(); return;
     }
     if (text.includes('다시 실행해')) { say('retry allow=' + JSON.stringify(allow)); result(); return; }

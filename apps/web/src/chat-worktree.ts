@@ -13,6 +13,26 @@ export type WorktreeInfo = {
 };
 export type WorktreeTone = { value: string; color: string; icon?: string };
 
+export function worktreeNeedsAttention(status: WorktreeStatus | null) {
+  return !status || Boolean(status.exists && (status.ahead || status.dirty || status.midMerge || status.conflicted?.length));
+}
+
+export function worktreeHelpPrompt(info: WorktreeInfo, code: string, reason: string, files: string[] = []) {
+  const guidance = code === 'MERGE_CONFLICT' && info.status?.originBranch
+    ? `worktree 안에서 ${info.status.originBranch} 브랜치를 merge해 충돌을 해결하고, 검증 후 worktree에 merge 커밋을 남겨 줘. rebase와 squash는 하지 마.`
+    : code === 'WORKTREE_BUSY'
+      ? 'worktree 안에서 진행 중인 merge와 충돌을 확인하고, 해결과 검증을 마친 뒤 worktree에 커밋해 줘.'
+      : '먼저 Git 상태를 읽어서 원인과 안전하게 다시 시도할 방법을 알려 줘.';
+  return [
+    `채팅 worktree를 원본으로 합치다가 멈췄어. ${reason}`,
+    `worktree: ${info.path} (${info.branch})`,
+    `원본: ${info.origin}`,
+    ...(files.length ? ['관련 파일:', ...files.slice(0, 30).map(file => `- ${file}`)] : []),
+    guidance,
+    '원본 작업 트리와 브랜치의 변경을 보존해 줘. 원본에서 커밋, stash, 브랜치 전환, merge 같은 변경이 필요하면 먼저 내 확인을 받아 줘.'
+  ].join('\n');
+}
+
 // The chat state carries it under its own key (not part of ChatState's type, so other changes to that type never meet this one).
 export const worktreeOf = (state: unknown): WorktreeInfo | null => {
   const info = (state as { worktreeInfo?: WorktreeInfo | null } | null)?.worktreeInfo;

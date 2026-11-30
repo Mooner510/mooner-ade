@@ -268,27 +268,53 @@ export async function applyRestore(top, target, plan) {
 const LIST_MAX = 200;
 const cap = list => list.length > LIST_MAX ? { list: list.slice(0, LIST_MAX), more: list.length - LIST_MAX } : { list, more: 0 };
 
-// The snapshots of one chat. `folder()` is read at every snapshot (a chat can move into a worktree and out again); `emit` stores an event in the chat's
-// log; `events()` is the chat's stored log (newest last). All git work runs one job at a time, off the turn's own path: nothing here waits on it.
-// Which files of a turn the agent itself changed. A file is the agent's when it was last written (its folder's last change, for a deleted file) inside a window in which
-// one of the agent's tools ran, a second of slack on both sides; a file last written outside every window was changed by another agent, the user or a build in the
-// meantime. Files the agent's file tools named count when their time cannot be read. With no windows (an agent that reports none), or a list cut at the cap, nothing is
-// claimed: every file stays in, as before. When it is claimed, `count`, `add` and `del` are the agent's own, and `other` is how many files are not.
-const WINDOW_SLACK_MS = 1_000;
-async function attribute(diff, top, { touched = [], windows = [] }) {
-  if (!windows.length || diff.count !== diff.files.length) return;
-  const named = new Set(touched.map(file => path.relative(top, path.resolve(top, file)).split(path.sep).join('/')));
-  const inside = time => windows.some(([from, to]) => time >= from - WINDOW_SLACK_MS && time <= to + WINDOW_SLACK_MS);
-  for (const file of diff.files) {
-    const target = path.join(top, file.path);
-    const time = await fs.stat(file.status === 'D' ? path.dirname(target) : target).then(info => info.mtimeMs, () => null);
-    if (time === null ? named.has(file.path) || (file.original && named.has(file.original)) : inside(time)) file.agent = true;
+const FILE_WRITERS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+export const isTurnShell = name => name === 'Bash' || name === 'PowerShell';
+
+export function turnFileActivity(events, shellStarts, cwd) {
+  const touched = new Set(), calls = new Map(), windows = [];
+  for (const event of events) {
+    if (event.kind === 'message' && event.role !== 'user') {
+      for (const block of event.blocks ?? []) {
+        if (block.type !== 'tool_use' || !block.id || (!isTurnShell(block.name) && block.name !== 'Patch' && !FILE_WRITERS.has(block.name))) continue;
+        calls.set(block.id, { ...block, at: calls.get(block.id)?.at ?? event.at });
+      }
+    }
+    if (event.kind !== 'tool_result' || !calls.has(event.toolUseId)) continue;
+    const { name, input, at } = calls.get(event.toolUseId);
+    calls.delete(event.toolUseId);
+    // An errored command can still have written files. Only completed edits provide explicit paths.
+    if (isTurnShell(name)) windows.push([shellStarts.get(event.toolUseId) ?? at, event.at]);
+    else if (!event.isError) {
+      const changes = input?.changes ?? input?.locations;
+      const paths = name === 'Patch' ? (Array.isArray(changes) ? changes.map(entry => entry?.path) : []) : [input?.file_path, input?.notebook_path];
+      for (const file of paths) if (typeof file === 'string' && file) touched.add(path.resolve(cwd, file));
+    }
   }
+  return { touched: [...touched], windows };
+}
+
+// Recorded file edits take precedence. Shell changes are inferred from the last write time (the parent directory for a deletion).
+async function attribute(diff, top, { touched = [], windows = [] }) {
+  const named = new Set(touched.map(file => path.relative(top, file).split(path.sep).join('/')));
+  let next = 0;
+  const worker = async () => {
+    while (next < diff.files.length) {
+      const file = diff.files[next++];
+      if (named.has(file.path) || named.has(file.original)) { file.agent = true; continue; }
+      if (!windows.length) continue;
+      const target = path.join(top, file.path);
+      const time = await fs.lstat(file.status === 'D' ? path.dirname(target) : target).then(info => Math.floor(Math.max(info.mtimeMs, info.ctimeMs)), () => null);
+      if (time !== null && windows.some(([from, to]) => time >= from && time <= to)) file.agent = true;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(8, diff.files.length) }, worker));
   diff.files.sort((a, b) => Number(Boolean(b.agent)) - Number(Boolean(a.agent)) || a.path.localeCompare(b.path));
   const mine = diff.files.filter(file => file.agent);
   Object.assign(diff, { count: mine.length, add: mine.reduce((sum, file) => sum + (file.add ?? 0), 0), del: mine.reduce((sum, file) => sum + (file.del ?? 0), 0), other: diff.files.length - mine.length });
 }
 
+// All git work runs one job at a time off the turn's main path. The folder can change as a chat moves into a worktree.
 export function createTurnSnapshots({ chatId, folder, emit, events, options = {}, take = takeSnapshot }) {
   const limits = { ...SNAPSHOT_DEFAULTS, ...options };
   const prefix = `${SNAP_ROOT}/${chatId}/`;
@@ -321,10 +347,11 @@ export function createTurnSnapshots({ chatId, folder, emit, events, options = {}
   function turnEnded(answer = {}) {
     const begin = start; start = null;
     if (closed || !begin) return Promise.resolve();
+    const cwd = folder();
     return queue(async () => {
       const from = await begin.result;
       if (!from.ok && from.reason === 'not-git') return;
-      const to = await snap(folder());
+      const to = await snap(cwd);
       // skipped: the folder rests after a failure; only the turn that failed leaves a record of it.
       if (closed || (!to.ok && to.reason === 'not-git') || (!to.ok && to.reason === 'skipped' && (from.ok || from.reason === 'skipped'))) return;
       const event = { kind: 'turn_changes', chat: chatId, ...(answer.uuid && { uuid: answer.uuid }), ...(answer.messageId && { messageId: answer.messageId }) };
@@ -336,10 +363,10 @@ export function createTurnSnapshots({ chatId, folder, emit, events, options = {}
         else {
           event.from = from.commit;
           if (from.commit !== to.commit) {
-            const diff = await diffSnapshots(to.top, from.commit, to.commit, { maxFiles: limits.maxFiles }).catch(() => null);
+            const diff = await diffSnapshots(to.top, from.commit, to.commit, { maxFiles: Infinity }).catch(() => null);
             if (diff) {
               await attribute(diff, to.top, answer);
-              Object.assign(event, { files: diff.files, count: diff.count, add: diff.add, del: diff.del, ...(diff.other !== undefined && { other: diff.other }) });
+              Object.assign(event, { files: diff.files.slice(0, limits.maxFiles), count: diff.count, add: diff.add, del: diff.del, other: diff.other });
             }
           }
         }

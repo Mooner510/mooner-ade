@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { applyRestore, createTurnSnapshots, diffSnapshots, restorePlan, skippedOf, SNAP_ROOT, snapshotFile, takeSnapshot } from '../apps/local-server/src/chat-snapshots.js';
+import { applyRestore, createTurnSnapshots, diffSnapshots, restorePlan, skippedOf, SNAP_ROOT, snapshotFile, takeSnapshot, turnFileActivity } from '../apps/local-server/src/chat-snapshots.js';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).trim();
 const read = file => readFile(file, 'utf8');
@@ -148,10 +148,10 @@ test('turn snapshots: a card per turn, a file rewind to the end of a turn, and u
   let seq = 0;
   const emit = event => events.push({ ...event, seq: ++seq });
   const snaps = createTurnSnapshots({ chatId: 'chat-1', folder: () => dir, emit, events: () => events });
-  // Turn 1 edits a.txt (as Bash would: no tool card needed).
+  // Turn 1 records an edit to a.txt.
   snaps.turnStarted(); await snaps.idle(); // a real turn takes seconds before its first edit
   await writeFile(path.join(dir, 'a.txt'), 'turn one\n');
-  await snaps.turnEnded({ uuid: 'u1', messageId: 'm1' });
+  await snaps.turnEnded({ uuid: 'u1', messageId: 'm1', touched: [path.join(dir, 'a.txt')] });
   const first = events.at(-1);
   assert.equal(first.kind, 'turn_changes');
   assert.deepEqual(first.files.map(file => [file.path, file.status]), [['a.txt', 'M']]);
@@ -163,7 +163,7 @@ test('turn snapshots: a card per turn, a file rewind to the end of a turn, and u
   // Turn 3: a new file, a deletion and an edit.
   snaps.turnStarted(); await snaps.idle(); // a real turn takes seconds before its first edit
   await writeFile(path.join(dir, 'later.txt'), 'later\n'); await rm(path.join(dir, 'b.txt')); await writeFile(path.join(dir, 'a.txt'), 'turn three\n');
-  await snaps.turnEnded({ uuid: 'u3', messageId: 'm3' });
+  await snaps.turnEnded({ uuid: 'u3', messageId: 'm3', touched: ['a.txt', 'b.txt', 'later.txt'].map(file => path.join(dir, file)) });
   assert.equal(events.at(-1).count, 3);
   const preview = await snaps.preview({ uuid: 'u1' });
   assert.equal(preview.available, true);
@@ -265,22 +265,45 @@ test('a folder whose snapshot ran out of time is recorded once, then left alone 
   assert.equal(events.length, 1);
 });
 
-test('a turn record counts only files written while the agent\'s tools ran; a change made in between is listed apart', async t => {
+const toolCall = (id, name, input, at) => ({ kind: 'message', at, blocks: [{ type: 'tool_use', id, name, input }] });
+const toolResult = (toolUseId, at, isError = false) => ({ kind: 'tool_result', toolUseId, at, isError });
+
+test('a turn without file-writing tools hides concurrent changes and keeps its Rewind snapshot', async t => {
   const dir = await repo(t);
   const events = [];
   const snaps = createTurnSnapshots({ chatId: 'chat-m', folder: () => dir, emit: event => events.push(event), events: () => events });
+  for (const [index, name] of [null, 'Read', 'ade_state', 'exec'].entries()) {
+    snaps.turnStarted(); await snaps.idle();
+    const start = Date.now();
+    await writeFile(path.join(dir, 'a.txt'), `someone else ${index}\n`);
+    const activity = name ? [toolCall('read', name, { file_path: 'a.txt' }, start), toolResult('read', Date.now())] : [];
+    await snaps.turnEnded({ uuid: `u${index}`, ...turnFileActivity(activity, new Map(), dir) });
+    const { count, other, add, del, from, to } = events.at(-1);
+    assert.deepEqual({ count, other, add, del }, { count: 0, other: 1, add: 0, del: 0 }, name ?? 'no tools');
+    assert.notEqual(from, to);
+    assert.equal((await snaps.preview({ uuid: `u${index}` })).available, true);
+  }
+});
+
+test('patch paths and streamed shell timing are attributed before the file list is capped', async t => {
+  const dir = await repo(t);
+  const events = [];
+  const snaps = createTurnSnapshots({ chatId: 'chat-m', folder: () => dir, emit: event => events.push(event), events: () => events, options: { maxFiles: 1 } });
   snaps.turnStarted(); await snaps.idle();
-  const from = Date.now();
-  await writeFile(path.join(dir, 'a.txt'), 'agent\n');            // inside the tool window
-  const to = Date.now();
-  await new Promise(resolve => setTimeout(resolve, 1500));        // the agent is thinking: nobody's tool runs
-  await writeFile(path.join(dir, 'other.txt'), 'someone else\n');
-  await snaps.turnEnded({ uuid: 'u1', windows: [[from, to]] });
-  const event = events.at(-1), files = Object.fromEntries(event.files.map(file => [file.path, file.agent === true]));
-  assert.deepEqual(files, { 'a.txt': true, 'other.txt': false });
-  assert.equal(event.count, 1); assert.equal(event.other, 1);
-  // No windows reported: nothing is claimed, every file stays counted.
-  snaps.turnStarted(); await snaps.idle(); await writeFile(path.join(dir, 'b.txt'), 'b\n');
-  await snaps.turnEnded({ uuid: 'u2' });
-  assert.equal(events.at(-1).other, undefined); assert.equal(events.at(-1).count, 1);
+  await writeFile(path.join(dir, 'a.txt'), 'someone else\n');
+  await writeFile(path.join(dir, 'src', 'keep.js'), 'patched\n');
+  const patch = toolCall('patch', 'Patch', { changes: [{ path: 'keep.js' }] }, Date.now());
+  await new Promise(resolve => setTimeout(resolve, 20)); // keep the unrelated write outside the shell window
+  const shellStart = Date.now();
+  await writeFile(path.join(dir, 'b.txt'), 'command\n');
+  const shellEnd = Date.now();
+  const shell = toolCall('shell', 'Bash', { command: 'write b.txt' }, shellEnd + 1);
+  // Only a completed shell result can supply a time window. The Codex call is stored after its write.
+  const activity = [patch, toolResult('patch', patch.at), shell, toolResult('shell', shell.at, true)];
+  const evidence = turnFileActivity(activity, new Map([['shell', shellStart], ['pending', patch.at]]), path.join(dir, 'src'));
+  assert.deepEqual(evidence, { touched: [path.join(dir, 'src', 'keep.js')], windows: [[shellStart, shell.at]] });
+  await snaps.turnEnded({ uuid: 'u1', ...evidence });
+  const { files, count, other, add, del } = events.at(-1);
+  assert.deepEqual({ count, other, add, del }, { count: 2, other: 1, add: 2, del: 2 });
+  assert.deepEqual(files.map(file => [file.path, file.agent]), [['b.txt', true]]);
 });

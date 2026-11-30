@@ -3,6 +3,7 @@
 // A commit here exists only inside the merge flow ("원본으로 합치기"): the app still has no general stage/commit UI (git/stage, git/commit 404).
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { chatFolder } from './chat.js';
 import { fault } from './files.js';
 import { commitWorktree, conflictPrompt, integrateBranches, listChatWorktrees, mergePreview, mergeWorktree, predictConflicts, readOwnWorktree, removeWorktree, samePath, worktreeDiff, worktreeStatus, writeOwnWorktree } from './chat-worktree.js';
 
@@ -48,8 +49,16 @@ export function peerWorktree(chat) {
 export async function chatWorktreeRoute(action, input, project) {
   switch (action) {
     case 'chat/worktree/status': {
+      if (input.forClose === true && !project.chats.has(input.id)) {
+        // A saved pane can be closed before its client has opened the chat (e.g. a hidden mobile tab).
+        const root = chatFolder(project.directory, input.id), own = await readOwnWorktree(root);
+        if (!own) return { info: null };
+        const kept = await worktreeStatus(own);
+        const meta = await fs.readFile(path.join(root, 'meta.json'), 'utf8').then(JSON.parse, () => ({}));
+        return { info: { ...own, branch: kept.branch ?? own.branch, managed: true, inside: typeof meta.worktreePath === 'string' && samePath(meta.worktreePath, own.path), status: kept }, closed: true };
+      }
       const chat = chatOf(project, input), info = await chat.refreshWorktree();
-      return { info, ...(info && input.detail === true && { preview: await mergePreview(info) }) };
+      return { info, ...(info && input.detail === true && { preview: await mergePreview(info, info.status) }) };
     }
     case 'chat/worktree/enter': { const chat = chatOf(project, input); return { info: await project.mutation(() => chat.enterWorktree()) }; }
     case 'chat/worktree/leave': { const chat = chatOf(project, input); return { info: await chat.leaveWorktree() }; }

@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { readLiveClaudeSession } from './terminal-sessions.js';
 
 // When a running Claude Code's prompt cache goes cold. Every main-thread request reads (and so refreshes) the conversation's cache,
 // and the lifetime counts from the start of that request, so the timer runs from the latest `api-request` the transcript records.
@@ -80,11 +81,9 @@ export function cacheFromText(text, requests, value) {
 }
 
 // `state` is the previous return value: only bytes appended since then are read.
-export async function readClaudeCache(configDir, pid, state = null) {
-  let live;
-  try { live = JSON.parse(await fs.readFile(path.join(configDir, 'sessions', `${pid}.json`), 'utf8')); } catch { return null; }
-  if (live?.pid !== pid || !uuid.test(live.sessionId)) return null;
-  return readSessionCache(configDir, live, state);
+export async function readClaudeCache(configDir, pid, state = null, live) {
+  if (live === undefined) live = await readLiveClaudeSession(configDir, pid).catch(() => null);
+  return live ? readSessionCache(configDir, live, state) : null;
 }
 
 // The same reading for a session the caller already knows ({ sessionId, cwd }): a chat has no sessions/<pid>.json to look up.

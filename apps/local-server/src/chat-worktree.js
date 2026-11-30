@@ -132,8 +132,8 @@ export async function predictConflicts(repo, ours, theirs) {
 
 // What "원본으로 합치기" will do: the commits, the changed files with their line counts, the uncommitted files that would be committed first,
 // and the files that would conflict.
-export async function mergePreview(info) {
-  const status = await worktreeStatus(info);
+export async function mergePreview(info, currentStatus) {
+  const status = currentStatus ?? await worktreeStatus(info);
   if (!status.exists) return { status, commits: [], changes: [], conflicts: [], fastForward: false };
   const commits = status.originHead ? (await git(info.path, ['log', '--format=%H%x1f%h%x1f%s%x1f%an%x1f%at', `-${MAX_COMMITS}`, `${status.originHead}..HEAD`])).stdout.trim().split('\n').filter(Boolean).map(line => { const [hash, short, subject, author, time] = line.split('\x1f'); return { hash, short, subject, author, at: Number(time) * 1000 }; }) : [];
   const numstat = status.originHead ? (await git(info.path, ['diff', '--numstat', '--no-renames', '--no-textconv', '--no-ext-diff', `${status.originHead}...HEAD`])).stdout : '';
