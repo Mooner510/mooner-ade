@@ -896,7 +896,7 @@ test('blocked actions: shown from the server record, kept when only allowed, dro
   const denied = (seq, id) => ({ seq, kind: 'auto_denied', toolUseId: id, tool: 'Bash', input: { command: 'git push' }, reason: 'Git Destructive', rule: 'Bash(git push)' });
   let view = reduce(reduce(emptyView(), denied(1, 'a')), denied(2, 'b'));
   assert.deepEqual(Object.keys(view.blocked), ['a', 'b']);
-  assert.equal(view.blocked.a.rule, 'Bash(git push)');
+  assert.deepEqual(view.blocked.a.rules, ['Bash(git push)']);
   view = reduce(view, { seq: 3, kind: 'denial_allow', toolUseIds: ['a'], retry: false, rules: ['Bash(git push)'] });
   assert.equal(view.blocked.a.allowed, true, 'allowed alone stays open for a retry');
   view = reduce(view, { seq: 4, kind: 'denial_allow', toolUseIds: ['a', 'b'], retry: true, rules: [] });
