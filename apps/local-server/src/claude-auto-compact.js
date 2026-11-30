@@ -70,10 +70,12 @@ export async function readAutoCompact(configDir, cwd, model, maxWindow) {
 
 // What the CLI's own /autocompact saves: modelSettings[<canonical model>].autoCompactWindow in the user settings file ("auto" or 100k–1M tokens).
 // With no model known yet the top-level autoCompactWindow is used. Returns the value written.
-export async function writeAutoCompact(configDir, model, value, maxWindow = 1_000_000) {
+// The range is the CLI's own (100k–1M), not the model's window: the window is only a guess until the catalog or a reply arrives (it fell back to 200k and
+// refused 350k on 1M models), and resolveAutoCompact already caps a larger value at the real window.
+export async function writeAutoCompact(configDir, model, value) {
   const parsed = parseTokenAmount(value);
   if (parsed === null) throw new Error('auto 또는 토큰 수(예: 350k, 500000)를 입력하세요.');
-  if (parsed !== 'auto' && (parsed < 100_000 || parsed > Math.max(maxWindow, 100_000))) throw new Error(`창 크기는 100k ~ ${Math.round(Math.max(maxWindow, 100_000) / 1000)}k 토큰 사이여야 합니다.`);
+  if (parsed !== 'auto' && (parsed < 100_000 || parsed > 1_000_000)) throw new Error(`창 크기는 100k ~ 1000k 토큰 사이여야 합니다. (입력값 ${Math.round(parsed / 1000)}k)`);
   const file = path.join(configDir, 'settings.json');
   let settings = {};
   try { settings = JSON.parse(await fs.readFile(file, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw new Error('settings.json을 읽지 못해 바꾸지 않았습니다. 파일이 올바른 JSON인지 확인하세요.'); }
