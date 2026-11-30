@@ -45,6 +45,7 @@ import { FilePlanDialog, FileRewindRow, rewindChanges, TurnChangesCard, turnChan
 import { cached, cachedCall, can, dataSaver, isRemote, remoteClient } from './transport';
 import { LAZY_HEAD, LazyMore, useLazyOutput, type LazyFetch, type LazyOutput } from './lazy-output';
 import { useChatWorktree } from './ChatWorktree';
+import { worktreeTurns } from './chat-worktree.ts';
 import { pendingAsyncQuestions, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
 import { CardKey, ChatDiscover, GuideTextView, useCardBinding, useCardLabels, useKeyName, usePaneKeys, type CardActions, type CardKeyBinding, type CardKeyLabels } from './ChatKeys';
 import { ChatFind } from './ChatFind';
@@ -715,7 +716,7 @@ const turnsOf = (items: Item[], busy: boolean) => {
 
 const NO_AGENTS: ReadonlySet<string> = new Set();
 // bare: a subagent's run inside its drawer: no copy / branch / rewind icons and no artifact links under it.
-type TurnProps = { items: Item[]; agentIds: ReadonlySet<string>; settled: boolean; working: boolean; results: ChatView['results']; settings: Settings; plainThinking?: boolean; bare?: boolean; onBranch?(uuid: string): void; onRewind?(uuid: string): void; onRecover?(): void; recovering?: boolean };
+type TurnProps = { items: Item[]; inWorktree?: boolean; agentIds: ReadonlySet<string>; settled: boolean; working: boolean; results: ChatView['results']; settings: Settings; plainThinking?: boolean; bare?: boolean; onBranch?(uuid: string): void; onRewind?(uuid: string): void; onRecover?(): void; recovering?: boolean };
 type Part = { kind: 'block'; key: string; item: AssistantItem; block: Block } | { kind: 'item'; key: string; item: Item };
 const toolIds = (items: Item[]) => items.flatMap(item => item.kind === 'assistant' ? item.blocks.flatMap(block => block.type === 'tool_use' ? [block.id] : []) : []);
 // A turn re-renders only when one of its own items, its own tools' results or its phase changes: a delta in the last turn leaves the others alone.
@@ -761,7 +762,7 @@ function ArtifactCard({ artifact }: { artifact: ReturnType<typeof artifactsOf>[n
   return <a className="chat-artifact" href={artifact.url} rel="noreferrer noopener" onClick={event => { event.preventDefault(); window.dispatchEvent(new CustomEvent('ade:link', { detail: artifact.url })); }}>{body}</a>;
 }
 
-const Turn = memo(function Turn({ items, agentIds, settled, working, results, settings, plainThinking, bare, onBranch, onRewind, onRecover, recovering }: TurnProps) {
+const Turn = memo(function Turn({ items, inWorktree, agentIds, settled, working, results, settings, plainThinking, bare, onBranch, onRewind, onRecover, recovering }: TurnProps) {
   const lead = items[0]?.kind === 'user' || items[0]?.kind === 'peer_message' || items[0]?.kind === 'divider' ? items[0] : null;
   const body = lead ? items.slice(1) : items;
   const parts: Part[] = [];
@@ -828,7 +829,7 @@ const Turn = memo(function Turn({ items, agentIds, settled, working, results, se
   const allowActions = !bare && finalItem && turnAllowsMessageActions(items);
   const artifacts = bare ? [] : artifactsOf(items.flatMap(item => item.kind === 'assistant' ? item.blocks : []), results);
   const changes = bare || !settled ? undefined : turnChangesIn(items); // files changed during the turn (TurnChanges.tsx)
-  return <div className="chat-turn">
+  return <div className="chat-turn" data-wt={inWorktree || undefined}>
     {lead && <Message item={lead} />}
     {changes ? [...rows.slice(0, answerEnd >= 0 ? answerEnd : rows.length), <TurnChangesCard key="turn-changes" changes={changes} enter={items.some(item => item.fresh)} />, ...rows.slice(answerEnd >= 0 ? answerEnd : rows.length)] : rows}
     {artifacts.map(artifact => <ArtifactCard key={`${artifact.toolUseId}:${artifact.problem ?? artifact.url}`} artifact={artifact} />)}
@@ -2195,6 +2196,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const startScreen = empty || providerSwap;
   // The chat's git worktree: badges in the header and under the composer, the start-screen choice and its dialogs (ChatWorktree.tsx).
   const worktree = useChatWorktree({ id, state: view.state, call: ctx.call, busy, fresh: empty, title, fail: ctx.fail, prefill: setText });
+  const wtTurns = useMemo(() => worktreeTurns(turns, Boolean(worktree.info?.inside)), [turns, worktree.info?.inside]);
   const turnError = lastTurn?.some(item => item.kind === 'error');
   const otherCursorOptions = agent === 'cursor' ? cursorOptions.filter(option => !isCursorEffort(option)) : [];
   // Cursor models can come with many options: from two on (besides model and Effort) they all live behind one settings button.
@@ -2217,7 +2219,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   </span>;
   const chatTheme = themeById(ctx.settings.theme);
   const chatDark = ctx.settings.chatDarker && chatTheme.scheme === 'dark' && chatTheme.id !== 'dark' ? chatDarkVars(chatTheme.vars) : undefined;
-  return <ChatUiContext.Provider value={uiBlocks}><SetDiffLayoutContext.Provider value={setDiffLayout}><CwdContext.Provider value={state.cwd ?? ''}><AwaitingContext.Provider value={awaiting}><DeniedContext.Provider value={view.denied ?? NO_DENIED}><AgentsContext.Provider value={agentsValue}><LocalCardsContext.Provider value={localCards}><section ref={paneRef} className={`terminal-pane chat-pane ${focused ? 'focused' : ''}`} data-chat-dark={chatDark ? '' : undefined} data-drawer={openedAgent ? (drawerDocked ? 'dock' : 'over') : undefined} data-feedback-region="채팅 pane" data-kind="chat" data-empty={startScreen || undefined} data-swap={providerSwap || undefined} data-agent={agent} data-agent-state={agentState} style={{ '--chat-font': `${ctx.settings.chatFontSize}px`, '--chat-width': chatWidths[ctx.settings.chatWidth], ...(drawerAgent && { '--drawer-w': `${drawerWidth}px` }), ...chatDark } as CSSProperties} onMouseDownCapture={() => onFocus(id)} onFocus={() => onFocus(id)}
+  return <ChatUiContext.Provider value={uiBlocks}><SetDiffLayoutContext.Provider value={setDiffLayout}><CwdContext.Provider value={state.cwd ?? ''}><AwaitingContext.Provider value={awaiting}><DeniedContext.Provider value={view.denied ?? NO_DENIED}><AgentsContext.Provider value={agentsValue}><LocalCardsContext.Provider value={localCards}><section ref={paneRef} className={`terminal-pane chat-pane ${focused ? 'focused' : ''}`} data-chat-dark={chatDark ? '' : undefined} data-drawer={openedAgent ? (drawerDocked ? 'dock' : 'over') : undefined} data-feedback-region="채팅 pane" data-kind="chat" data-empty={startScreen || undefined} data-swap={providerSwap || undefined} data-agent={agent} data-agent-state={agentState} data-wt={worktree.info?.inside || undefined} style={{ '--chat-font': `${ctx.settings.chatFontSize}px`, '--chat-width': chatWidths[ctx.settings.chatWidth], ...(drawerAgent && { '--drawer-w': `${drawerWidth}px` }), ...chatDark } as CSSProperties} onMouseDownCapture={() => onFocus(id)} onFocus={() => onFocus(id)}
     onDragEnter={event => { if (isFileDrag(event)) { event.preventDefault(); dragDepth.current++; setDropping(true); } }}
     onDragOver={event => { if (isFileDrag(event)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropping(true); } }}
     onDragLeave={event => { if (isFileDrag(event) && --dragDepth.current <= 0) { dragDepth.current = 0; setDropping(false); } }}
@@ -2247,7 +2249,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         {openError && <div className="chat-msg error" role="alert"><Icon name="alert" size={14} /><span>{openError}</span></div>}
         {hiddenTurns > 0 && <button type="button" className="chat-earlier" onClick={showEarlier}>이전 대화 {hiddenTurns}개 더 보기</button>}
         {hiddenTurns === 0 && history.more && <button type="button" className="chat-earlier" onClick={loadOlder}>이전 대화 더 보기</button>}
-        <TurnFilesContext.Provider value={turnFiles}>{renderedTurns.map((items, index) => { const current = index === renderedTurns.length - 1; return <Turn key={items[0].key} items={items} agentIds={agentIds} settled={!current || !busy} working={current && busy} results={view.results} settings={ctx.settings} plainThinking={agent === 'claude'} onBranch={caps?.branch === false ? undefined : branch} onRewind={caps?.rewind === false ? undefined : rewind} onRecover={state.recoverable ? recoverSession : undefined} recovering={recovering} />; })}</TurnFilesContext.Provider>
+        <TurnFilesContext.Provider value={turnFiles}>{renderedTurns.map((items, index) => { const current = index === renderedTurns.length - 1; return <Turn key={items[0].key} items={items} inWorktree={wtTurns.has(items[0].key)} agentIds={agentIds} settled={!current || !busy} working={current && busy} results={view.results} settings={ctx.settings} plainThinking={agent === 'claude'} onBranch={caps?.branch === false ? undefined : branch} onRewind={caps?.rewind === false ? undefined : rewind} onRecover={state.recoverable ? recoverSession : undefined} recovering={recovering} />; })}</TurnFilesContext.Provider>
         {rewindAsk && <FilePlanDialog mode={{ kind: 'rewind', uuid: rewindAsk, changes: rewindChanges(view.items, rewindAsk) }} ctx={turnFiles} onClose={() => setRewindAsk('')} />}
         {!empty && <ChatStatusRow active={busy} effort={state.effort} tokens={view.thinkingTokens} label={view.reconnecting ? 'Cursor 연결이 잠깐 끊겨 이어서 재시도하는 중…' : view.compacting ? '컨텍스트를 압축하는 중… 대화가 길수록 오래 걸립니다' : activityLabel || (state.configuring ? '설정을 적용하는 중' : '')} />}
         {view.steers.map(item => { const bus = parseBusMessages(item.text); return bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{caps?.cancelSteer === false ? '스티어링, 반영 대기 중' : '스티어링, ↑ 수정, Esc 바로 보내기'}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}

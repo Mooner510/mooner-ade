@@ -45,6 +45,20 @@ export function defaultCommitMessage(title: string, files: { path: string }[] = 
   return [head, ...(list.length ? ['', ...list, ...(files.length > 12 ? [`- 외 ${files.length - 12}개`] : [])] : [])].join('\n');
 }
 
+/** Which side of the worktree door a thread line is: going in, or coming out (exit and release). Other lines (commit, merge...) say nothing about it. */
+export const worktreeSide = (event: Record<string, unknown>): 'in' | 'out' | undefined => event.phase === 'enter' ? 'in' : event.phase === 'exit' || event.phase === 'remove' ? 'out' : undefined;
+/** The turns that happened (even partly) in the worktree, by their first item's key. Walks back from now, because the loaded history may start in the middle:
+ *  the chat is `inside` now, a door line flips the side for everything before it. */
+export function worktreeTurns(turns: readonly (readonly { key: string; kind: string; wt?: 'in' | 'out' }[])[], inside: boolean): Set<string> {
+  const marked = new Set<string>();
+  let side = inside;
+  for (let at = turns.length - 1; at >= 0; at--) {
+    const turn = turns[at], end = side;
+    for (let i = turn.length - 1; i >= 0; i--) { const wt = turn[i].kind === 'note' ? turn[i].wt : undefined; if (wt) side = wt === 'out'; }
+    if (side || end) marked.add(turn[0].key);
+  }
+  return marked;
+}
 const BRANCH = (value: string): WorktreeTone => ({ value, color: 'var(--accent)', icon: 'account_tree' });
 // The thread's line for a worktree event. Lines without `by` (older transcripts) and `by: 'agent'` are the agent's own moves (Claude's
 // EnterWorktree/ExitWorktree, or a resumed CLI found in another folder); the rest the user did from ADE, or an agent through the agent bus.
