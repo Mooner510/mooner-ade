@@ -4,16 +4,17 @@ import { defaultCommitMessage, worktreeBadge, worktreeLine, worktreeOf } from '.
 
 const info = (status = {}, extra = {}) => ({ path: '/data/p/worktrees/chat-ab12', cwd: '/data/p/worktrees/chat-ab12', branch: 'ade/chat-ab12', origin: '/repo', kind: 'ade', inside: true, managed: true, status: { exists: true, at: 0, ahead: 0, behind: 0, dirty: 0, originBranch: 'main', ...status }, ...extra });
 
-test('the badge says branch, commits ahead and uncommitted files, with the path and origin in its tooltip', () => {
+test('the badge says branch, commits ahead and uncommitted files, with one short line as its tooltip', () => {
   const badge = worktreeBadge(info({ ahead: 3, dirty: 2, behind: 1 }));
   assert.deepEqual([badge.label, badge.ahead, badge.dirty, badge.tone], ['ade/chat-ab12', 3, 2, 'dirty']);
-  assert.match(badge.title, /경로: \/data\/p\/worktrees\/chat-ab12/); assert.match(badge.title, /원본: \/repo \(main\)/);
+  assert.ok(!badge.title.includes('\n') && !badge.title.includes('경로') && !badge.title.includes('·'), badge.title);
   assert.match(badge.title, /커밋 3개 앞섬/); assert.match(badge.title, /원본이 1개 앞섬/); assert.match(badge.title, /커밋 안 한 변경 2개/);
   assert.equal(worktreeBadge(info({ ahead: 1 })).tone, 'ahead');
   assert.equal(worktreeBadge(info({ merged: true })).tone, 'merged');
   assert.equal(worktreeBadge(info({ conflicted: ['a'] })).tone, 'conflict');
   assert.equal(worktreeBadge(info({ exists: false })).tone, 'missing');
-  assert.match(worktreeBadge(info({}, { inside: false })).title, /지금은 원본에서 작업 중/);
+  assert.match(worktreeBadge(info({}, { inside: false })).title, /^지금은 원본에서 작업 중, 원본과 같은 커밋$/);
+  assert.equal(worktreeBadge(info()).title, '원본과 같은 커밋');
   assert.equal(worktreeOf({ worktreeInfo: info() })?.branch, 'ade/chat-ab12');
   assert.equal(worktreeOf({ worktreeInfo: null }), null); assert.equal(worktreeOf(null), null);
 });
@@ -22,6 +23,7 @@ test('thread lines: the user\'s moves, commits, merges, integration and release;
   assert.equal(worktreeLine({ phase: 'enter', path: '/w/chat-ab12', branch: 'ade/chat-ab12', by: 'user' }).text, 'worktree 진입 · ade/chat-ab12');
   assert.equal(worktreeLine({ phase: 'exit', path: '/repo', from: '/w/chat-ab12', by: 'user' }).text, 'worktree에서 나옴 · 원본 repo');
   assert.equal(worktreeLine({ phase: 'create', branch: 'ade/chat-ab12', by: 'user' }).text, '새 worktree를 만들었습니다 · ade/chat-ab12');
+  assert.equal(worktreeLine({ phase: 'create', branch: 'ade/chat-ab12', by: 'user', entered: true }).text, 'worktree에서 시작 (ade/chat-ab12)');
   assert.equal(worktreeLine({ phase: 'commit', subject: '작업\n본문', by: 'user' }).text, 'worktree에 커밋했습니다 · 작업');
   assert.equal(worktreeLine({ phase: 'merge', branch: 'ade/chat-ab12', into: 'main', fastForward: true, commits: 2, by: 'user' }).text, 'ade/chat-ab12을(를) 원본 main에 합쳤습니다 (fast-forward, 커밋 2개)');
   assert.equal(worktreeLine({ phase: 'merge', branch: 'b', into: 'main', fastForward: false, by: 'agent' }).text, 'AI가 b을(를) 원본 main에 합쳤습니다 (merge 커밋)');

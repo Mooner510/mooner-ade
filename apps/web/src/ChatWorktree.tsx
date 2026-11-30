@@ -1,7 +1,7 @@
-// A chat's git worktree on screen: the badge (pane header, under the composer), the start-screen choice "격리된 worktree에서 시작", the
+// A chat's git worktree on screen: the badge (pane header) and the strip above the composer, the start-screen choice "worktree에서 시작", the
 // worktree panel (where it is, go in or out, merge, let it go) and the merge flow ("원본으로 합치기"). The chat pane takes it through one hook
 // (useChatWorktree) so its own file only gets a few insertions. The project-wide list of chat worktrees is WorktreeManager, opened from the palette.
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon, SettingGlyph } from './Icon';
 import { Modal } from './views';
 import { copyText } from './toast';
@@ -16,18 +16,36 @@ type MergeResult = { merged: boolean; reason?: string; fastForward?: boolean; in
 export const OPEN_WORKTREE_EVENT = 'ade:chat-worktree-open';
 export const openChatWorktree = (id: string, view: 'panel' | 'merge' = 'merge') => window.dispatchEvent(new CustomEvent(OPEN_WORKTREE_EVENT, { detail: { id, view } }));
 
-// The little branch mark: branch, ↑ commits ahead, ● uncommitted files. Its colour says the state; the tooltip has the path and origin.
+// The little branch mark: the branch only (no counts). Its colour says the state; the path and origin are in the panel it opens.
 export function WorktreeBadge({ info, compact = false, onClick }: { info: WorktreeInfo; compact?: boolean; onClick?(): void }) {
   const badge = worktreeBadge(info);
-  const body = <><SettingGlyph icon="account_tree" size={compact ? 12 : 13} /><span className="wt-label">{badge.label}</span>{badge.ahead > 0 && <span className="wt-ahead">↑{badge.ahead}</span>}{badge.dirty > 0 && <span className="wt-dirty">●{badge.dirty}</span>}</>;
+  const body = <><SettingGlyph icon="account_tree" size={compact ? 12 : 13} /><span className="wt-label">{badge.label}</span></>;
   return onClick
-    ? <button type="button" className="wt-badge" data-tone={badge.tone} data-out={info.inside ? undefined : ''} data-compact={compact || undefined} title={`${badge.title}\n\n눌러서 worktree 열기`} aria-label={`worktree ${badge.label}`} onClick={event => { event.stopPropagation(); onClick(); }}>{body}</button>
+    ? <button type="button" className="wt-badge" data-tone={badge.tone} data-out={info.inside ? undefined : ''} data-compact={compact || undefined} title={badge.title} aria-label={`worktree ${badge.label}`} onClick={event => { event.stopPropagation(); onClick(); }}>{body}</button>
     : <span className="wt-badge" data-tone={badge.tone} data-out={info.inside ? undefined : ''} data-compact={compact || undefined} title={badge.title}>{body}</span>;
 }
 
 // The sidebar's mark for a tab or pane whose chat holds a worktree (main.tsx).
 export function WorktreeRowMark({ mark }: { mark: WorktreeMark }) {
-  return <span className="wt-badge" data-tone={mark.tone} data-out={mark.inside ? undefined : ''} title={mark.title} aria-label={`worktree ${mark.label}`}><SettingGlyph icon="account_tree" size={11} />{mark.ahead > 0 && <span className="wt-ahead">↑{mark.ahead}</span>}{mark.dirty > 0 && <span className="wt-dirty">●{mark.dirty}</span>}</span>;
+  return <span className="wt-badge" data-tone={mark.tone} data-out={mark.inside ? undefined : ''} title={mark.title} aria-label={`worktree ${mark.label}`}><SettingGlyph icon="account_tree" size={11} /></span>;
+}
+
+// The strip right above the composer while the chat works inside its worktree (or is making it for the first message). The slot stays mounted
+// and opens/closes like the start-screen slots, so the strip grows in when the first message makes the worktree and folds away when it is let go.
+function WorktreeBand({ info, starting, onOpen }: { info: WorktreeInfo | null; starting: boolean; onOpen(): void }) {
+  const open = starting || Boolean(info?.inside);
+  const last = useRef<{ info: WorktreeInfo | null; starting: boolean }>({ info, starting });
+  if (open) last.current = { info, starting };
+  const shown = open ? { info, starting } : last.current, badge = shown.info ? worktreeBadge(shown.info) : null;
+  return <div className="wt-band-slot" data-open={open || undefined} inert={!open} aria-hidden={!open}><div>
+    <div className="wt-band" data-tone={badge?.tone} role="status">
+      {shown.starting && !badge
+        ? <span className="wt-band-in" key="starting"><span className="icon-spin" aria-hidden="true" /><span>worktree 만드는 중</span></span>
+        : badge && <span className="wt-band-in" key="ready"><SettingGlyph icon="account_tree" size={14} /><span>worktree에서 작업 중</span><b className="wt-band-branch" title={badge.title}>{badge.label}</b></span>}
+      <span className="drag-space" />
+      {badge && <button type="button" className="wt-band-open" onClick={onOpen}>열기</button>}
+    </div>
+  </div></div>;
 }
 
 type Hook = { id: string; state: unknown; call: Call; busy: boolean; fresh: boolean; title: string; fail(cause: unknown): void; prefill(text: string): void };
@@ -44,16 +62,18 @@ export function useChatWorktree({ id, state, call, busy, fresh, title, fail, pre
     try { return await call(action, { id, ...input }); } catch (cause) { fail(cause); return null; } finally { setWorking(false); }
   }, [call, id, fail]);
   const enter = () => void act('chat/worktree/enter');
-  const startChoice = fresh && (!info || (info.inside && info.managed && !info.status?.ahead && !info.status?.dirty))
-    ? <button type="button" className="wt-start" aria-pressed={Boolean(info?.inside)} disabled={working || busy} title={info ? `${info.path}\n원본: ${info.origin}` : '이 채팅만의 브랜치와 폴더(git worktree)에서 시작합니다. 원본 작업 트리는 건드리지 않고, 끝나면 원본으로 합칩니다.'}
-      onClick={() => void (info?.inside ? act('chat/worktree/remove', { deleteBranch: true }) : act('chat/worktree/enter'))}>
-      <SettingGlyph icon={info?.inside ? 'check_box' : 'check_box_outline_blank'} size={16} />{info?.inside ? <>격리된 worktree에서 시작 · <b>{info.branch}</b></> : '격리된 worktree에서 시작'}</button>
+  // Picked on the start screen, the worktree is not made yet: the first message makes it (the server's `worktree` setting), so nothing waits here.
+  const flags = state as { worktree?: boolean; worktreeStarting?: boolean } | null, picked = flags?.worktree === true;
+  const startChoice = fresh && !info
+    ? <button type="button" className="wt-start" aria-pressed={picked} disabled={working || busy} title="첫 메시지를 보낼 때 이 채팅만의 브랜치와 폴더에서 시작합니다"
+      onClick={() => void act('chat/set', { worktree: !picked })}>
+      <SettingGlyph icon={picked ? 'check_box' : 'check_box_outline_blank'} size={16} />worktree에서 시작</button>
     : null;
   const view = open && info ? <WorktreePanel info={info} view={open} title={title} busy={busy || working} call={call} id={id} act={act} onView={setOpen} onClose={() => setOpen(null)} onPrefill={text => { prefill(text); setOpen(null); }} onEnter={enter} /> : null;
   return {
     info,
     head: info ? <WorktreeBadge info={info} compact onClick={() => setOpen('panel')} /> : null,
-    foot: info ? <span className="wt-foot"><WorktreeBadge info={info} onClick={() => setOpen('panel')} /></span> : null,
+    band: <WorktreeBand info={info} starting={flags?.worktreeStarting === true} onOpen={() => setOpen('panel')} />,
     start: startChoice,
     dialogs: view
   };
@@ -96,7 +116,7 @@ function WorktreePanel({ info, view, title, busy, call, id, act, onView, onClose
     <dt>위치</dt><dd>{info.inside ? <b className="wt-here">이 채팅은 worktree에서 작업 중</b> : <span>이 채팅은 원본에서 작업 중 (worktree는 남아 있음)</span>}{info.kind === 'claude' && <span className="wt-tag">에이전트가 만든 worktree</span>}</dd>
     <dt>경로</dt><dd className="wt-path"><code title={info.path}>{info.path}</code><button type="button" className="wt-icon" aria-label="경로 복사" title="경로 복사" onClick={() => copyText(info.path)}><Icon name="copy" size={13} /></button></dd>
     <dt>원본</dt><dd className="wt-path"><code title={info.origin}>{info.origin}</code>{status?.originBranch && <span className="wt-tag">{status.originBranch}</span>}</dd>
-    <dt>상태</dt><dd>{status?.exists === false ? '폴더가 없습니다' : badge.title.split('\n').at(-1)}</dd>
+    <dt>상태</dt><dd>{status?.exists === false ? '폴더가 없습니다' : badge.summary}</dd>
   </dl>;
 
   if (view === 'merge') return <Modal className="models-modal wt-modal" labelledBy="wt-title" region="worktree 합치기" onClose={onClose}>

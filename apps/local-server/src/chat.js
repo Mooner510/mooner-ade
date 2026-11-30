@@ -119,6 +119,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // instead of a share of the plan's limits. Read from what the child is launched with, so it follows the setting from the next start on.
   state.cwd = meta.worktreePath ?? cwd; // the folder the CLI runs in: the UI shows file paths under it as relative paths
   state.worktreeInfo = null; // the git worktree this chat works in or keeps, with its status (refreshWorktree, chat-worktree.js)
+  state.worktreeStarting = false; // the first message is making the chat's worktree right now (the screen shows "만드는 중")
   const usesApiKey = launch => Boolean(agent === 'claude' ? launch.ANTHROPIC_API_KEY : agent === 'codex' ? launch[CODEX_KEY_ENV] : launch.CURSOR_API_KEY);
   // A chat made before the choice existed keeps what it runs on now: a later change of the setting for new chats must not move it.
   if (meta.auth !== 'login' && meta.auth !== 'key') meta.auth = usesApiKey({ ...process.env, ...(typeof env === 'function' ? env(undefined) : env) }) ? 'key' : 'login';
@@ -869,7 +870,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // Moves a chat that is not doing anything to another folder (into its worktree or back to where it came from). The child is ended, and the
   // session follows: Claude's transcript is copied to the new folder's project (its `--resume` looks there), Cursor's is copied to a new ACP
   // session for that folder, Codex resumes its thread with the new cwd. Nothing the agent wrote is deleted.
-  async function relocate(nextCwd, { phase, worktreePath, branch, starting = false }) {
+  async function relocate(nextCwd, { phase, worktreePath, branch, starting = false, announce = true }) {
     live();
     // `starting`: the first message is starting the chat in its worktree (startNow), so there is no child and no session yet; its own turn is open.
     if (!starting && (turnOpen || approvals.size || steers.size || configuring)) throw fault('CHAT_BUSY', '응답이 끝난 뒤 옮길 수 있습니다.', 409);
@@ -888,23 +889,27 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     }
     cwd = state.cwd = nextCwd; meta.worktreePath = worktreePath;
     if (sessionId) worktreeNote = moveNote(phase, { cwd: nextCwd, path: worktreePath, branch, originCwd: nextCwd }, previous);
-    emit({ kind: 'worktree', phase, path: nextCwd, ...(branch && { branch }), from: previous, by: 'user' });
+    if (announce) emit({ kind: 'worktree', phase, path: nextCwd, ...(branch && { branch }), from: previous, by: 'user' });
     await saveMeta(); setStatus();
     return refreshWorktree();
   }
   // Into this chat's worktree: the one it already keeps, else a new one made from the folder the chat is in.
   async function enterWorktreeNow({ starting = false } = {}) {
-    let own = await readOwnWorktree(root);
-    if (own && !(await detectWorktree(own.path).catch(() => null))) { await writeOwnWorktree(root, null); own = null; }
-    if (!own) {
-      const made = await createChatWorktree({ directory, id, cwd });
-      own = { path: made.path, cwd: made.cwd, originCwd: made.originCwd, branch: made.branch, base: made.base };
-      await writeOwnWorktree(root, own);
-      emit({ kind: 'worktree', phase: 'create', path: made.path, branch: made.branch, base: made.base, by: 'user' });
-    }
-    if (samePath(cwd, own.cwd)) return refreshWorktree();
-    // A chat with nothing said yet just changes folder: there is no session to carry over and no child worth keeping.
-    return relocate(own.cwd, { phase: 'enter', worktreePath: own.path, branch: own.branch, starting });
+    if (starting) { state.worktreeStarting = true; publish(); }
+    try {
+      let own = await readOwnWorktree(root), created = false;
+      if (own && !(await detectWorktree(own.path).catch(() => null))) { await writeOwnWorktree(root, null); own = null; }
+      if (!own) {
+        const made = await createChatWorktree({ directory, id, cwd });
+        own = { path: made.path, cwd: made.cwd, originCwd: made.originCwd, branch: made.branch, base: made.base };
+        await writeOwnWorktree(root, own); created = true;
+        // Made and entered in one go: the thread gets one line ("entered"), not a "created" and an "enter" line right after each other.
+        emit({ kind: 'worktree', phase: 'create', path: made.path, branch: made.branch, base: made.base, by: 'user', ...(!samePath(cwd, own.cwd) && { entered: true }) });
+      }
+      if (samePath(cwd, own.cwd)) return refreshWorktree();
+      // A chat with nothing said yet just changes folder: there is no session to carry over and no child worth keeping.
+      return await relocate(own.cwd, { phase: 'enter', worktreePath: own.path, branch: own.branch, starting, announce: !created });
+    } finally { if (starting) { state.worktreeStarting = false; publish(); } }
   }
   let lastMainModel, lastLimit; // the model the last main-thread reply came from; the last plan-limit report shown
   let ownMode; // ponytail: cleared when the report arrives or the request ends; a report that never comes could hide one later change to the same mode

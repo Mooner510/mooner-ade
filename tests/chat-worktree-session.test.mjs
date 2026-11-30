@@ -64,9 +64,10 @@ test('an idle Claude chat moves into its own worktree and back: the session foll
   assert.equal(out.inside, false); assert.equal(out.managed, true, 'the chat still keeps its worktree');
   assert.ok(samePath(w.session.cwd, w.repo));
   const kinds = w.session.replay().events.filter(event => event.kind === 'worktree').map(event => `${event.phase}:${event.by}`);
-  assert.deepEqual(kinds, ['create:user', 'enter:user', 'exit:user']);
+  assert.deepEqual(kinds, ['create:user', 'exit:user'], 'made and entered in one go is one line, not a create and an enter');
   const lines = fromReplay(w.session.replay()).items.filter(item => item.kind === 'note').map(item => item.text);
-  assert.ok(lines.some(text => /worktree 진입/.test(text)), lines.join('\n'));
+  assert.ok(lines.some(text => /worktree에서 시작 \(ade\/chat-wtchat01\)/.test(text)), lines.join('\n'));
+  assert.ok(!lines.some(text => /worktree 진입|새 worktree/.test(text)), lines.join('\n'));
   assert.ok(lines.some(text => /worktree에서 나옴/.test(text)), lines.join('\n'));
 
   // Reopened: in the origin, the kept worktree still known, the lines still in the thread.
@@ -74,10 +75,30 @@ test('an idle Claude chat moves into its own worktree and back: the session foll
   assert.ok(samePath(again.cwd, w.repo));
   const kept = await again.refreshWorktree();
   assert.equal(kept.inside, false); assert.equal(kept.status.dirty, 1);
-  assert.equal(again.replay().events.filter(event => event.kind === 'worktree').length, 3);
+  assert.equal(again.replay().events.filter(event => event.kind === 'worktree').length, 2);
   // And back in: the same worktree, not a new one.
   const back = await again.enterWorktree();
   assert.ok(samePath(back.path, info.path));
+  assert.equal(again.replay().events.filter(event => event.kind === 'worktree').at(-1).phase, 'enter', 'going back in to the kept worktree still says "enter"');
+});
+
+test('"start in a worktree" picked on the start screen makes nothing until the first message', { timeout: 60_000 }, async t => {
+  const w = await world(t);
+  await w.session.set({ worktree: true });
+  assert.equal(w.session.state().worktree, true);
+  assert.equal(w.session.worktreeInfo(), null, 'nothing is made by the pick');
+  assert.equal(await git(w.repo, 'worktree', 'list', '--porcelain').then(text => text.split('\n').filter(line => line.startsWith('worktree ')).length), 1);
+  assert.ok(samePath(w.session.cwd, w.repo));
+  // Closed without a message: still nothing made.
+  const again = await w.reopen();
+  assert.equal(again.worktreeInfo(), null); assert.equal((await git(w.repo, 'branch', '--list', 'ade/*')), '');
+  await again.set({ worktree: true });
+  await again.send('whereami'); await until(() => again.state().status === 'idle');
+  const info = await again.refreshWorktree();
+  assert.equal(info.inside, true); assert.equal(info.managed, true); assert.equal(again.state().worktreeStarting, false);
+  assert.equal(again.state().worktree, false, 'the pick is used up');
+  const kinds = again.replay().events.filter(event => event.kind === 'worktree').map(event => `${event.phase}:${event.entered === true}`);
+  assert.deepEqual(kinds, ['create:true']);
 });
 
 test('a busy chat is not moved, and a chat with nothing said yet changes folder without a session to carry', { timeout: 60_000 }, async t => {

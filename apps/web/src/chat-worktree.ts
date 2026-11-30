@@ -24,14 +24,9 @@ const folder = (value: unknown) => typeof value === 'string' ? value.split(/[\\/
 export function worktreeBadge(info: WorktreeInfo) {
   const status = info.status, ahead = status?.ahead ?? 0, dirty = status?.dirty ?? 0;
   const tone: 'conflict' | 'dirty' | 'ahead' | 'merged' | 'clean' | 'missing' = status && !status.exists ? 'missing' : status?.conflicted?.length || status?.midMerge ? 'conflict' : dirty ? 'dirty' : ahead ? 'ahead' : status?.merged ? 'merged' : 'clean';
-  const lines = [
-    `${info.inside ? 'worktree에서 작업 중' : '이 채팅의 worktree (지금은 원본에서 작업 중)'}${info.kind === 'claude' ? ' · 에이전트가 직접 만든 worktree' : ''}`,
-    `브랜치: ${info.branch || '(detached)'}`,
-    `경로: ${info.path}`,
-    `원본: ${info.origin}${status?.originBranch ? ` (${status.originBranch})` : ''}`,
-    status?.exists === false ? 'worktree 폴더가 없습니다' : [ahead ? `원본보다 커밋 ${ahead}개 앞섬` : status?.merged ? '원본에 모두 합쳐짐' : '원본과 같은 커밋', status?.behind ? `원본이 ${status.behind}개 앞섬` : '', dirty ? `커밋 안 한 변경 ${dirty}개` : '', status?.conflicted?.length ? `충돌 ${status.conflicted.length}개` : ''].filter(Boolean).join(' · ')
-  ];
-  return { label: info.branch || folder(info.path), ahead, dirty, tone, title: lines.join('\n') };
+  // One short line (the branch is the badge's own label); path and origin are in the panel the badge opens.
+  const state = status?.exists === false ? 'worktree 폴더가 없습니다' : [ahead ? `원본보다 커밋 ${ahead}개 앞섬` : status?.merged ? '원본에 모두 합쳐짐' : '원본과 같은 커밋', status?.behind ? `원본이 ${status.behind}개 앞섬` : '', dirty ? `커밋 안 한 변경 ${dirty}개` : '', status?.conflicted?.length ? `충돌 ${status.conflicted.length}개` : ''].filter(Boolean).join(', ');
+  return { label: info.branch || folder(info.path), ahead, dirty, tone, summary: state, title: [info.inside ? '' : '지금은 원본에서 작업 중', state].filter(Boolean).join(', ') };
 }
 
 // What a sidebar row needs (main.tsx): small enough to travel in the workspace status on every render.
@@ -57,7 +52,7 @@ export function worktreeLine(event: Record<string, unknown>): { text: string; to
   }
   if (phase === 'enter') return { text: `worktree 진입 · ${branch || folder(event.path)}`, tones: [BRANCH(branch || folder(event.path))] };
   if (phase === 'exit') { const name = folder(event.path); return { text: `worktree에서 나옴 · 원본 ${name}`, tones: [{ value: name, color: 'var(--fg)', icon: 'folder' }] }; }
-  if (phase === 'create') return { text: `새 worktree를 만들었습니다 · ${branch}`, tones: [BRANCH(branch)] };
+  if (phase === 'create') return { text: event.entered === true ? `worktree에서 시작 (${branch})` : `새 worktree를 만들었습니다 · ${branch}`, tones: [BRANCH(branch)] };
   if (phase === 'commit') { const subject = typeof event.subject === 'string' ? event.subject.split('\n')[0].slice(0, 80) : ''; return { text: `${ai}worktree에 커밋했습니다${subject ? ` · ${subject}` : ''}`, tones: subject ? [{ value: subject, color: 'var(--fg)', icon: 'commit' }] : [] }; }
   if (phase === 'merge') {
     const into = typeof event.into === 'string' ? event.into : '원본', how = event.fastForward ? 'fast-forward' : 'merge 커밋', count = Number(event.commits) || 0;
