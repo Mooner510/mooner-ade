@@ -136,6 +136,7 @@ if (!stream) {
     }
     // File chips: the [[file:…]] form the system prompt asks for (relative path, :line, folder with a trailing slash), a path link, and look-alikes that must stay plain text.
     // Feedback checks: a ```ui form (the next-step choice), plan-limit reports whose rounded share keeps moving, and a reply with unbreakable tokens. ctl.json {"slowms":N} makes a `slow` turn last.
+    if (text.includes('uicond')) { say('조건부 form입니다.\n\n```ui\n' + JSON.stringify(['form', '진행 방식', '', ['radio', 'how', '어떻게', '지금 올린다', '기다린다'], ['if', 'how=기다린다', ['text', 'who', '담당자', '김'], ['check', 'ping', '요청 보내기'], ['if', 'ping', ['text', 'msg', '메시지']]]]) + '\n```'); result(); return; }
     if (text.includes('uiformslow')) { say('느린 선택지입니다.' + '\n\n' + '```ui' + '\n' + JSON.stringify(['form', '다음 단계', '선택 보내기', ['radio', 'plan', '방향', 'slow 느리게 처리', '메뉴로 이동']]) + '\n' + '```'); result(); return; } // the chosen answer contains `slow`: a turn that lasts (ctl.json slowms)
     if (text.includes('uiform')) { say('다음 단계를 골라 주세요.\n\n```ui\n' + JSON.stringify(['form', '다음 단계', '선택 보내기', ['radio', 'plan', '방향', '둘 다 제거(권장)', '메뉴로 이동']]) + '\n```'); result(); return; }
     if (text.includes('limitwarn')) { for (const utilization of [0.91, 0.91, 0.96]) send({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', rateLimitType: 'five_hour', utilization, surpassedThreshold: 0.9, resetsAt: Math.floor(Date.now() / 1000) + 5400 } }); say('한도를 알렸어요.'); result(); return; }
