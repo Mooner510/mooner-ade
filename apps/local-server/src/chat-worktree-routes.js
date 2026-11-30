@@ -168,7 +168,8 @@ export async function chatWorktreeRoute(action, input, project) {
 // The built-in agent bus may also use these (they are app-internal, not part of the plugin API contract: a plugin the user installed never gets
 // them). `chat/peers` answers it in full: the contract's shape drops what the bus needs (the user's latest message for the "ADE verified" line,
 // and each chat's worktree).
-const BUILTIN = { 'agent-bus': { 'chat/peers': 'scope', 'chat/worktree/status': 'id detail', 'chat/worktree/diff': 'id file', 'chat/worktree/check': 'ids', 'chat/worktree/merge': 'id message by', 'chat/worktree/integrate': 'id from by', 'chat/worktree/list': '' } };
+// The built-in ADE control plugin (apps/desktop/builtin-plugins/ade-control) runs the window's commands and changes settings for an agent (index.js).
+const BUILTIN = { 'ade-control': { 'chat/peers': 'scope', 'ui/command': 'command arg', 'settings/get': '', 'settings/patch': 'settings' }, 'agent-bus': { 'chat/peers': 'scope', 'chat/worktree/status': 'id detail', 'chat/worktree/diff': 'id file', 'chat/worktree/check': 'ids', 'chat/worktree/merge': 'id message by', 'chat/worktree/integrate': 'id from by', 'chat/worktree/list': '' } };
 export function builtinWorkspaceRequest(plugin, action, input) {
   const fields = BUILTIN[plugin]?.[action];
   if (fields === undefined || !input || typeof input !== 'object') return null;

@@ -166,3 +166,22 @@ export function validateUi(ui) {
     paneTabs
   };
 }
+
+// Settings the ADE control plugin (an agent) may not change: they decide what agents may do without asking, what runs at their launch,
+// which MCP servers are trusted, and what leaves this PC. A person changes them in Settings. (Plugins, updates, API keys and sign-ins
+// are not in app-state.json at all.)
+export const SETTINGS_LOCKED = new Set(['chatDefaultPermission', 'chatPermissionAutoSet', 'claudeArgs', 'codexArgs', 'cursorArgs', 'terminalShell', 'mcpTrust',
+  'feedbackAgentTool', 'feedbackAiContext', 'wakatime', 'wakatimeBackground']);
+// `current` with `patch` applied. Only settings the window has already saved can change (the server does not know the defaults of new ones),
+// and every value is checked again by validateAppState. Returns the next settings and what changed.
+export function patchSettings(current, patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !Object.keys(patch).length || Object.keys(patch).length > 32) throw fault('INVALID_INPUT', '바꿀 설정을 1~32개 주세요.');
+  const changed = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (SETTINGS_LOCKED.has(key)) throw fault('SETTING_LOCKED', `${key}는 보안 설정이라 바꿀 수 없습니다. 사용자가 설정 화면에서 직접 바꿔야 합니다.`, 403);
+    if (!Object.hasOwn(current, key)) throw fault('NOT_FOUND', `알 수 없는 설정입니다: ${key}`, 404);
+    if (value === null || typeof value !== typeof current[key] || Array.isArray(value) !== Array.isArray(current[key])) throw fault('INVALID_INPUT', `${key}의 값 형식이 지금 값과 다릅니다.`);
+    changed[key] = value;
+  }
+  return { settings: { ...current, ...changed }, changed };
+}

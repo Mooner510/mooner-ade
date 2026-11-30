@@ -93,7 +93,7 @@ export function readIcon(folder, manifest) {
 }
 // The files and folder the manifest names must be there (and be a file / a folder, not a link).
 export function checkPluginFiles(folder, manifest) {
-  for (const target of [manifest.main, manifest.mcp?.script].filter(Boolean)) if (!fs.lstatSync(path.join(folder, target), { throwIfNoEntry: false })?.isFile()) throw fail(`${target} 파일이 없습니다.`);
+  for (const target of [manifest.main, manifest.mcp?.script, ...(manifest.slashCommands ?? []).map(command => command.prompt)].filter(Boolean)) if (!fs.lstatSync(path.join(folder, target), { throwIfNoEntry: false })?.isFile()) throw fail(`${target} 파일이 없습니다.`);
   if (manifest.terminal?.bin && !fs.lstatSync(path.join(folder, manifest.terminal.bin), { throwIfNoEntry: false })?.isDirectory()) throw fail(`${manifest.terminal.bin} 폴더가 없습니다.`);
 }
 
@@ -125,10 +125,24 @@ export function scanPlugins(dir, { builtin = false, seen = new Set(), registry =
       item.hash = treeHash(folder);
       item.commands = binCommands(folder, item.manifest);
       item.icon = readIcon(folder, item.manifest);
+      item.slash = readSlashCommands(folder, item.manifest);
     } catch (error) { item.error = error.message; }
     list.push(item);
   }
   return list;
+}
+
+// The chat slash commands of an API v3 plugin with their prompt text, read once at scan time (the tree hash covers the files, so what the
+// chat sends is what was approved). A prompt file that is too large fails the plugin, like a missing one.
+const MAX_PROMPT = 16 * 1024;
+export function readSlashCommands(folder, manifest) {
+  return (manifest.slashCommands ?? []).map(command => {
+    const file = path.join(folder, ...command.prompt.split('/')), stat = fs.lstatSync(file);
+    if (stat.size > MAX_PROMPT) throw fail(`${command.prompt} 파일이 너무 큽니다(16 KiB 이하).`);
+    const prompt = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '').replace(/\0/g, '').trim();
+    if (!prompt) throw fail(`${command.prompt} 파일이 비어 있습니다.`);
+    return { name: command.name, description: command.description, ...(command.hint && { hint: command.hint }), prompt };
+  });
 }
 
 // The commands a plugin's terminal.bin folder puts on PATH, by name: `x`, `x.cmd` and `x.ps1` are one command. Script files
@@ -240,7 +254,8 @@ export function grantsFor(manifest) {
     manifest.workspace && '이 PC의 프로젝트와 터미널을 열고 조작할 수 있습니다.',
     manifest.feedback && '피드백 요청에서 제출한 피드백(본문과 스크린샷)을 받아 개발자에게 전송합니다.',
     manifest.header && '앱 상단 바에 버튼을 추가하고, 누르면 플러그인 패널을 엽니다.',
-    manifest.console && '작업 화면에 이 플러그인의 콘솔 탭을 열 수 있게 하고, 그 탭에서 입력한 명령을 받아 처리합니다.'
+    manifest.console && '작업 화면에 이 플러그인의 콘솔 탭을 열 수 있게 하고, 그 탭에서 입력한 명령을 받아 처리합니다.',
+    manifest.slashCommands?.length && `채팅에 명령(${manifest.slashCommands.map(command => `/${command.name}`).join(', ')})을 추가합니다. 고르면 플러그인이 정한 지시문을 에이전트에게 보냅니다.`
   ].filter(Boolean);
 }
 // `place` is the folder or zip line.
@@ -547,7 +562,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
           header: host?.status === 'running' && item.manifest?.header === true,
           console: host?.status === 'running' && item.manifest?.console === true,
           // What the plugin adds, for the settings page: command names, env names (never values) and its MCP tools.
-          commands: item.commands ?? [], envPrefix: item.manifest?.terminal?.envPrefix ?? null,
+          commands: item.commands ?? [], slash: (item.slash ?? []).map(command => command.name), envPrefix: item.manifest?.terminal?.envPrefix ?? null,
           env: host?.status === 'running' && host.terminal ? Object.keys(host.terminal.env) : [],
           tools: item.manifest?.mcp ? toolsView(item.manifest.id, host) : null,
           // The setup guide from plugin.json (the running plugin's view.setup says how far it got).
@@ -586,7 +601,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   }
   // Hands one submission to the plugin that can send it now and resolves its answer. Never rejects and never leaves a request hanging.
   function sendHost(host, message, done) {
-    host.child.send(host.contract.host.encode(message), done);
+    host.child.send(host.contract.host.encode(message, { apiVersions: registry.versions }), done);
   }
   function submitFeedback({ meta, images }) {
     const status = feedbackStatus(), host = status.ok ? hosts.get(status.plugin) : null;
@@ -622,7 +637,10 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     return prefs.disabled.length ? { ...terminal, mcp: { ...terminal.mcp, disabledTools: [...prefs.disabled] } } : terminal;
   }
   function emitTerminal() {
-    onTerminal({ node: terminalNode, plugins: [...hosts.values()].filter(host => host.status === 'running' && host.terminal).map(host => withPrefs(host.terminal)) });
+    const running = [...hosts.values()].filter(host => host.status === 'running');
+    onTerminal({ node: terminalNode, plugins: running.filter(host => host.terminal).map(host => withPrefs(host.terminal)),
+      // The chat commands of the running plugins (API v3), for the chat's `/` menu (local server `chat/commands`).
+      slash: running.flatMap(host => (host.item.slash ?? []).map(command => ({ ...command, plugin: host.id }))) });
   }
   // Runs the plugin's MCP server once, as the agents would get it, to list its tools. Again only when what would run changes.
   function discoverTools(host, force = false) {
@@ -726,6 +744,24 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     else if (op === 'api') {
       if (!Number.isSafeInteger(message.id)) return;
       if (typeof message.action !== 'string' || message.action.length > 100) return reply({ op: 'api-result', id: message.id, ok: false, error: { code: 'INVALID_INPUT', message: '잘못된 요청입니다.' } });
+      // A feedback proposal (API v3): the person sees it in MoonerADE's own dialog first. Only after 제출 does it reach the server, marked
+      // `confirmed` outside the plugin's input, so no plugin can make the server submit feedback nobody looked at.
+      if (message.action === 'feedback/propose') {
+        const input = host.contract.workspace?.request?.(message.action, message.input ?? {});
+        if (!input) return reply({ op: 'api-result', id: message.id, ok: false, error: { code: 'NOT_FOUND', message: '이 플러그인 API 버전에서는 지원하지 않는 작업입니다.' } });
+        const title = typeof input.title === 'string' ? plainText(input.title).replace(/\s+/g, ' ').slice(0, 120) : '', body = typeof input.body === 'string' ? plainText(input.body).slice(0, 20_000) : '';
+        if (!title || !body) return reply({ op: 'api-result', id: message.id, ok: false, error: { code: 'INVALID_INPUT', message: '제목과 본문이 필요합니다.' } });
+        host.confirms = host.confirms.then(async () => {
+          const answer = await ask({
+            type: 'question', title: `플러그인: ${manifest.name}`, message: '이 피드백을 MoonerADE 개발자에게 제출할까요?',
+            detail: `${title}\n\n${body.length > 1200 ? `${body.slice(0, 1200)}…` : body}\n\n이 확인 창은 플러그인 “${manifest.name}”(${manifest.id})이 요청했습니다. 제출하면 피드백 요청에 남고 개발자에게 보내집니다.`,
+            buttons: ['제출', '취소'], defaultId: 1, cancelId: 1
+          }).catch(() => 1);
+          if (answer !== 0) return reply({ op: 'api-result', id: message.id, ok: false, error: { code: 'CANCELLED', message: '사용자가 제출하지 않았습니다.' } });
+          if (!toServer({ ...base, id: message.id, action: 'feedback/propose', input: { ...input, title, body }, confirmed: true })) reply({ op: 'api-result', id: message.id, ok: false, error: { code: 'SERVER_UNAVAILABLE', message: '로컬 서버가 실행 중이 아닙니다.' } });
+        });
+        return;
+      }
       if (APP_ACTIONS.has(message.action)) {
         const input = host.contract.workspace?.request?.(message.action, message.input ?? {});
         if (!input) return reply({ op: 'api-result', id: message.id, ok: false, error: { code: 'INVALID_INPUT', message: '잘못된 요청입니다.' } });
