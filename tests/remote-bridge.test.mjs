@@ -48,6 +48,19 @@ test('send, copy and close act on the link and this PC; haptic (with or without 
   assert.deepEqual(ctx.posted, []);
 });
 
+test('clip-read answers with this PC clipboard, and without a reader it answers empty', () => {
+  const read = () => ({ kind: 'text', text: '복사됨' });
+  const ctx = setup();
+  const bridge = createBridge({ link: { open: true, call: async () => ({}), send: () => true }, post: value => ctx.posted.push(value), copy: () => {}, read, close: () => {} });
+  bridge.receive(JSON.stringify({ k: 'clip-read', id: 'c1' }));
+  bridge.receive(JSON.stringify({ k: 'clip-read' }));
+  bridge.receive(JSON.stringify({ k: 'clip-read', id: 'x'.repeat(41) }));
+  assert.deepEqual(ctx.posted, [{ k: 'clip', id: 'c1', clip: { kind: 'text', text: '복사됨' } }]);
+  const bare = setup();
+  bare.bridge.receive(JSON.stringify({ k: 'clip-read', id: 'c2' }));
+  assert.deepEqual(bare.posted, [{ k: 'clip', id: 'c2', clip: null }]);
+});
+
 test('malformed messages are ignored', async () => {
   const ctx = setup();
   for (const raw of ['not json', 'null', '[]', '{"k":"call"}', '{"k":"call","id":1,"action":"x"}', `{"k":"call","id":"a","action":"${'x'.repeat(200)}"}`, '{"k":"send","message":"str"}', '{"k":"copy","text":5}', '{"k":"other"}'])

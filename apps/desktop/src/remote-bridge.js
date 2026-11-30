@@ -1,10 +1,11 @@
 // What the page of a remote window says to this app, and the answers (the `AdeRemoteNative` contract of apps/web/src/transport.ts):
-// page → app: {k:'call', id, action, input} · {k:'connect'} · {k:'send', message} · {k:'copy', text} · {k:'haptic', kind?} · {k:'vibrate', event} · {k:'close'} · {k:'back', handled}
-// app → page: {k:'result', id, ok, value | error} · {k:'message', text} · {k:'state', open}
-// Free of Electron: `link` is remote-link.js's link, `post(value)` sends to the page, `copy(text)` and `close()` act on this PC.
+// page → app: {k:'call', id, action, input} · {k:'connect'} · {k:'send', message} · {k:'copy', text} · {k:'clip-read', id} · {k:'haptic', kind?} · {k:'vibrate', event} · {k:'close'} · {k:'back', handled}
+// app → page: {k:'result', id, ok, value | error} · {k:'message', text} · {k:'state', open} · {k:'clip', id, clip | error}
+// Free of Electron: `link` is remote-link.js's link, `post(value)` sends to the page, `copy(text)`, `read()` and `close()` act on this PC.
+// `read()` is this PC's clipboard for the status-bar menu ({kind,text} | {kind,mime,data} | {error} | null).
 const MAX_CLIPBOARD = 8 * 1024 * 1024;
 
-export function createBridge({ link, post, copy, close }) {
+export function createBridge({ link, post, copy, read, close }) {
   let connected = false;
   return {
     // The link's events reach the page only after it said `connect`: until then it has nothing listening.
@@ -28,6 +29,14 @@ export function createBridge({ link, post, copy, close }) {
         case 'connect': connected = true; post({ k: 'state', open: link.open }); return;
         case 'send': if (message.message && typeof message.message === 'object') link.send(message.message); return;
         case 'copy': if (typeof message.text === 'string' && message.text.length <= MAX_CLIPBOARD) copy(message.text); return;
+        case 'clip-read': {
+          const id = message.id;
+          if (typeof id !== 'string' || id.length === 0 || id.length > 40) return;
+          let clip = null;
+          try { clip = read ? read() : null; } catch { clip = { error: 'read' }; }
+          post({ k: 'clip', id, clip });
+          return;
+        }
         case 'close': close(); return;
         default: /* haptic, vibrate, back: nothing on a desktop */
       }

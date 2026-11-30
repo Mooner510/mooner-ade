@@ -14,8 +14,8 @@ export type RemoteHello = { scope: 'view' | 'control'; api: string[]; messages: 
 
 // The app injects `AdeRemoteNative` into this page only (an Android web message listener: the main frame of the app's own origin, so
 // a chat's sandboxed UI frame never gets it) and passes what the PC said in the URL: `#remote=<base64url JSON of the hello>`.
-// Page → app: {k:'call', id, action, input} · {k:'connect'} · {k:'send', message} · {k:'copy', text} · {k:'haptic', kind?} · {k:'vibrate', event} · {k:'close'} · {k:'back', handled}
-// App → page: {k:'result', id, ok, value | error} · {k:'message', text} · {k:'state', open} · {k:'back'}
+// Page → app: {k:'call', id, action, input} · {k:'connect'} · {k:'send', message} · {k:'copy', text} · {k:'clip-read', id} · {k:'haptic', kind?} · {k:'vibrate', event} · {k:'close'} · {k:'back', handled}
+// App → page: {k:'result', id, ok, value | error} · {k:'message', text} · {k:'state', open} · {k:'back'} · {k:'clip', id, clip | error}
 // `client` is set by a desktop window's preload (another PC's ADE shown in a window of this PC); the phone app does not set it.
 type Native = { client?: string; postMessage(text: string): void; addEventListener(type: 'message', listener: (event: { data: string }) => void): void };
 const native = (globalThis as unknown as { AdeRemoteNative?: Native }).AdeRemoteNative;
@@ -61,6 +61,7 @@ export async function gunzipReply<T>(reply: unknown): Promise<T> {
 
 const post = (value: object) => native!.postMessage(JSON.stringify(value));
 const pending = new Map<string, { resolve(value: any): void; reject(error: Error): void }>();
+const clipWaiters = new Map<string, (value: { error?: string; clip?: unknown }) => void>();
 let listeners: { message(text: string): void; state(open: boolean): void } | null = null;
 // The system back gesture: closes what is on top (a dialog, the project drawer) and says whether it did; the app leaves when not.
 let backHandler: () => boolean = () => false;
@@ -79,6 +80,11 @@ if (native && hello) native.addEventListener('message', event => {
     // A dropped link fails what was in flight; the app reconnects and the UI asks again.
     if (!message.open) for (const [id, waiter] of pending) { pending.delete(id); waiter.reject(new ApiError('REMOTE_DISCONNECTED', 'PC와의 연결이 끊겼습니다.')); }
     listeners?.state(Boolean(message.open));
+  } else if (message.k === 'clip' && typeof message.id === 'string') {
+    const waiter = clipWaiters.get(message.id);
+    if (!waiter) return;
+    clipWaiters.delete(message.id);
+    waiter(message);
   } else if (message.k === 'back') {
     let handled = false;
     try { handled = backHandler(); } catch { /* the app then leaves */ }
@@ -175,6 +181,19 @@ export function reportClientError(body: string) {
 
 // Small things only the app around the page can do on a phone.
 export const remoteCopy = (text: string) => { if (!isRemote) return false; post({ k: 'copy', text }); return true; };
+// This device's clipboard, read because the user opened the share menu. Null when it is empty. `{ error }` when it cannot be read
+// (`too-big`, `read`, `gesture`). An older app that does not answer leaves `{ error: 'read' }` after a short wait.
+export function remoteReadClipboard(): Promise<{ error?: string; clip?: unknown }> {
+  if (!isRemote) return Promise.resolve({ clip: null });
+  const id = `c${++sequence}`;
+  return new Promise(resolve => {
+    const timer = setTimeout(() => { if (clipWaiters.has(id)) { clipWaiters.delete(id); resolve({ error: 'read' }); } }, 8000);
+    clipWaiters.set(id, value => { clearTimeout(timer); resolve(value); });
+    try { post({ k: 'clip-read', id }); } catch { clipWaiters.delete(id); clearTimeout(timer); resolve({ error: 'read' }); }
+  });
+}
+// The PC listed clipboard sharing (the feature and the call). An older PC has neither, so the menu stays hidden.
+export const clipboardShare = isRemote && (hello?.features.includes('clipboard') ?? false) && can('clipboard/put');
 // `kind` says which moment it is (haptic.ts); without one the app plays its plain key tap. An app or a desktop window that does not know a
 // field or a `k` ignores it, so none of this needs the PC's `features`. The app decides whether to play (its own settings), never this page.
 export type RemoteHapticKind = 'alignment' | 'levelChange' | 'generic';

@@ -2,10 +2,11 @@
 // plugins add to new terminals (sent to the server child as `plugins/terminal`). The page can only read the state and start
 // steps; turning plugins on, approving one and installing a zip are confirmed in native dialogs (see plugin-core.js and
 // docs/PLUGINS.md). A .zip dropped directly into the plugin folder starts the install dialog.
-import { BrowserWindow, dialog, ipcMain, Notification, safeStorage, shell } from 'electron';
+import { BrowserWindow, clipboard, dialog, ipcMain, nativeImage, Notification, safeStorage, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readSystemClipboard, writeSystemClipboard } from './clipboard-share.js';
 import { createPluginManager, createPluginStore, probeMcpTools } from './plugin-core.js';
 import { createHubClient } from './hub-client.js';
 import { createGithub, githubClientId, machineAccounts, machineToken } from './plugin-updates.js';
@@ -92,7 +93,15 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     dir, builtinDir, dataRoot: path.join(userData, 'plugin-data'), stagingRoot, store, spawnHost, ask, nodeBinary, terminalNode, appVersion: version,
     // A console tab's output goes to the window only: never to the local server, so no remote screen or phone sees it.
     onConsole: event => { const window = getWindow(); if (window && !window.isDestroyed()) window.webContents.send('ade:plugins-console', event); },
-    onChange: publish, onTerminal: config => { terminal = config; push(); }, onFeedback: status => { feedback = status; pushFeedback(); }, toServer, notify, probeMcp,
+    onChange: publish, onTerminal: config => { terminal = config; push(); }, onFeedback: status => { feedback = status; pushFeedback(); },
+    // A paired device sent its clipboard. It is written here and the window is told only who sent it, never the contents.
+    onClipboard: message => {
+      if (!writeSystemClipboard(clipboard, nativeImage, message?.clip)) return;
+      const from = typeof message?.from?.name === 'string' ? message.from.name.slice(0, 80) : '';
+      const window = getWindow();
+      if (window && !window.isDestroyed()) window.webContents.send('ade:clipboard-received', { from, kind: message.clip.kind === 'image' ? 'image' : 'text' });
+    },
+    toServer, notify, probeMcp,
     github, hub, clientId: githubClientId(), openExternal, ...appActions && { appActions },
     probeCredential: async () => {
       if (testApi) return null;
@@ -114,6 +123,9 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     restart: id => manager.restart(String(id)),
     console: (id, request) => { manager.consoleRequest(String(id), request); return {}; },
     action: (id, action, values, item) => manager.action(String(id), String(action), values, typeof item === 'string' ? item : undefined),
+    // The status-bar clipboard menu: what is copied now, and sending it to a connected device (or all of them).
+    readClipboard: () => ({ clip: readSystemClipboard(clipboard) }),
+    sendClipboard: (clip, deviceId) => manager.sendClipboard(clip, deviceId),
     setMcp: (id, change) => manager.setMcp(String(id), { ...(typeof change?.tool === 'string' && { tool: change.tool }), enabled: change?.enabled === true }),
     refreshTools: id => manager.refreshTools(String(id)),
     openFolder: async () => { const failure = await shell.openPath(dir); if (failure) throw new Error(failure); return manager.snapshot(); },

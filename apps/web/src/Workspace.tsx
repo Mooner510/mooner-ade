@@ -9,7 +9,8 @@ import { nextTheme } from './themes';
 import { createPortal } from 'react-dom';
 import { useExit, useTipNotice } from './use-notice';
 import { Spotlight } from './Spotlight';
-import { PluginBadges, PluginIcon, PluginPanel, pluginUpdateCount, usePluginsState } from './PluginSettings';
+import { PluginIcon, PluginPanel, pluginUpdateCount, usePluginsState } from './PluginSettings';
+import { PluginBadges, RemoteClipButton } from './ClipboardShare';
 import { accountSources, barWindows, CodexCreditRow, codexCreditsLabel, CreditRow, defaultAccountDir, defaultUsageMeters, headlinePercent, missingMeters, money, placeAbove, UsageRows, usageHueStyle, usageStatusShort, useUsage, type Usage, type UsageStyle } from './Usage';
 import type { ChatCtx } from './ChatPane';
 import { showCombo, type Block, type ChatState } from './chat-model';
@@ -40,7 +41,7 @@ import { StatusMore, StatusSlot, useStatusFit } from './StatusFit';
 import { useBarFit } from './use-bar-fit';
 import { statusLabels } from './status-labels';
 import { aiContext, bytesToBase64, pendingReviewCount, progressNews } from './feedback-model';
-import { can, dataSaver, isRemote, readOnly, remoteClient } from './transport';
+import { can, clipboardShare, dataSaver, isRemote, readOnly, remoteClient } from './transport';
 import { openUsageReview } from './usage-review-open';
 import { setDrawer, useMobile } from './mobile';
 import { canCapture, endCapture, ensureDraft, feedbackCall, openFeedback, requestCapture, useFeedback } from './feedback-store';
@@ -205,6 +206,7 @@ function MobileStatus({ settings, projectId, active, connection, branch, onBranc
   const sessionOn = (provider: UsageProvider) => provider === 'cursor' || provider === 'codex' || settings.claudeSession;
   return <footer className="statusbar m-status" data-feedback-region="상태바">
     {connection !== '연결됨' && <span className="conn" role="status"><Icon name="wifi" size={13} />{connection}</span>}
+    <RemoteClipButton connection={connection} />
     <button className="m-branch" onClick={onBranch} aria-label={`브랜치 ${branch || '없음'}, 전환`}><Icon name="branch" size={14} /><span>{branch || '브랜치 없음'}</span></button>
     {providers.length > 0 && <button className="m-usage" aria-label="사용량 자세히 보기" onClick={() => setOpen(true)}>
       {providers.map(provider => <MobileUsageChip key={provider} provider={provider} projectId={projectId} active={active} refresh={settings.usageRefresh} sessionOn={sessionOn(provider)} colors={settings.usageColors} />)}
@@ -1518,7 +1520,7 @@ ${where}`, [
   const layout = statusLayout(settings);
   const statusNodes: Record<string, ReactNode> = {
     // Healthy is the normal case, so it shows nothing; only a dropped server connection appears, with words.
-    connection: connection !== '연결됨' && <span className="conn" role="status"><Icon name="wifi" size={13} />{connection}</span>,
+    connection: (connection !== '연결됨' || clipboardShare) && <>{connection !== '연결됨' && <span className="conn" role="status"><Icon name="wifi" size={13} />{connection}</span>}<RemoteClipButton connection={connection} /></>,
     path: <span className="stat stat-path" title={project.root} data-tip-nowrap><Icon name="folder" size={13} /><span className="stat-text">{shortPath(project.root)}</span></span>,
     branch: <button title="브랜치 전환" onClick={() => run(switchBranch)}><Icon name="branch" size={13} />{git.branch || '브랜치 없음'}</button>,
     // Only items that are shown get rendered, so the system poll runs only while one of these is on.

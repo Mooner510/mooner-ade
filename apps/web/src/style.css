@@ -889,7 +889,26 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .setting-block:first-child > .setting-group:first-child { margin-top: 0; }
 .setting-error { display: flex; align-items: center; gap: 6px; color: var(--error); }
 .settings-body .mono { font-family: var(--mono); font-size: 12px; word-break: break-all; }
-.statusbar .plugin-badge { display: inline-flex; align-items: center; gap: 4px; border-radius: 4px; padding: 0 6px; color: var(--accent-fg); background: var(--accent); }
+.statusbar .plugin-badge, .statusbar .clip-link { display: inline-flex; align-items: center; gap: 4px; border-radius: 4px; padding: 0 6px; color: var(--accent-fg); background: var(--accent); }
+.statusbar .clip-link { max-width: 160px; }
+.statusbar .clip-link span { overflow: hidden; text-overflow: ellipsis; }
+.clip-menu { inset: auto; margin: 0; padding: 10px 12px; width: 300px; max-width: calc(100vw - 16px); z-index: 30; white-space: normal; color: var(--fg); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px #0005; font-size: 12px; overflow: auto; overscroll-behavior: contain; animation: pop-in .12s var(--ease-out); }
+:root[data-scheme=light] .clip-menu { box-shadow: 0 4px 16px #0000001f; }
+@media (prefers-reduced-motion: reduce) { .clip-menu { animation: none; } }
+.clip-menu:popover-open { display: flex; flex-direction: column; gap: 8px; }
+.clip-menu header { display: flex; align-items: center; gap: 6px; }
+.clip-menu header strong { font-size: 12.5px; }
+.clip-menu header span { margin-left: auto; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.clip-lead, .clip-note, .clip-preview p { margin: 0; }
+.clip-lead, .clip-note { color: var(--muted); }
+.clip-preview { max-height: 180px; overflow: auto; padding: 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); }
+.clip-text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); }
+.clip-preview img { display: block; max-width: 100%; max-height: 140px; margin: 0 auto 6px; object-fit: contain; border-radius: 4px; }
+.clip-send { padding: 6px 8px; border-radius: 6px; background: var(--accent); color: var(--accent-fg); }
+.clip-send:disabled { opacity: .6; }
+.clip-menu footer { display: flex; gap: 8px; justify-content: flex-end; }
+.clip-menu footer button { color: var(--muted); background: transparent; padding: 2px 4px; }
+.welcome-clip { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; align-items: center; }
 .statusbar .plugin-badge.warn { color: #1b1300; background: var(--warn); }
 .statusbar .plugin-badge.error { color: #fff; background: var(--error); }
 /* plugins: the settings list, a plugin's detail page and its header panel. They use the app's own parts (settings rows,

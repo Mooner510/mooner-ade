@@ -561,8 +561,10 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   }
   // /rename also names the agent's own session (Claude transcript, Codex thread, Cursor store), so the CLI's resume lists show it too. Best effort: the chat's own log
   // already holds the name, and a session that does not exist yet gets it when its id arrives (mirroredName).
-  let mirroredName = '';
-  async function mirrorName(text) {
+  let mirroredName = '', mirrorQueue = Promise.resolve();
+  // One at a time: a rename and a session/result event arriving together would both read the transcript before either appended, and write the name twice.
+  const mirrorName = text => (mirrorQueue = mirrorQueue.then(() => mirrorNameNow(text)));
+  async function mirrorNameNow(text) {
     const sessionId = state.sessionId ?? meta.sessionId;
     if (!text || !sessionId || text === mirroredName) return;
     try {

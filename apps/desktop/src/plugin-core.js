@@ -12,6 +12,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { pluginApi } from '../../plugin-api/active.js';
 import { fail, ID, plainText, pluginIdentity, pluginSource, str } from '../../plugin-api/metadata.js';
+import { validClip } from './clipboard-share.js';
 import { CHECK_EVERY_MS, DEFAULT_UPDATE_MODE, FIRST_CHECK_MS, HUB_CHECK_EVERY_MS, UPDATE_MODES, credentialLabel, isNewer, sourceKey, sourceKind, sourceLabel, versionText } from './plugin-updates.js';
 
 // An MCP tool name as the agents see it (Claude: mcp__<server>__<tool>, Codex: disabled_tools). Also safe inside TOML literal strings.
@@ -511,7 +512,7 @@ export function probeMcpTools({ command, args, cwd, env = process.env, timeoutMs
 // probeCredential() resolves which login this PC has for GitHub ({ via } or null), for the settings page only.
 // clientId: the GitHub App / OAuth App MoonerADE signs in with (device flow); null offers token connection only.
 // openExternal(url) opens GitHub's sign-in page in the browser.
-export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingRoot = path.join(dataRoot, '..', 'plugin-staging'), store, spawnHost, ask, extractZip = createZipExtractor(), nodeBinary, terminalNode = nodeBinary, appVersion = '0.0.0', onChange = () => {}, onTerminal = () => {}, onFeedback = () => {}, onConsole = () => {}, toServer = () => false, notify = () => {}, probeMcp = options => probeMcpTools({ ...options, clientVersion: appVersion }), github = null, hub = null, probeCredential = async () => null, appActions = async () => { throw fail('이 MoonerADE에서는 쓸 수 없는 요청입니다.', 'UNSUPPORTED'); }, clientId = null, openExternal = () => {}, firstCheckMs = FIRST_CHECK_MS, checkEveryMs = CHECK_EVERY_MS, hubEveryMs = HUB_CHECK_EVERY_MS, log = console, registry = pluginApi }) {
+export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingRoot = path.join(dataRoot, '..', 'plugin-staging'), store, spawnHost, ask, extractZip = createZipExtractor(), nodeBinary, terminalNode = nodeBinary, appVersion = '0.0.0', onChange = () => {}, onTerminal = () => {}, onFeedback = () => {}, onConsole = () => {}, onClipboard = () => {}, toServer = () => false, notify = () => {}, probeMcp = options => probeMcpTools({ ...options, clientVersion: appVersion }), github = null, hub = null, probeCredential = async () => null, appActions = async () => { throw fail('이 MoonerADE에서는 쓸 수 없는 요청입니다.', 'UNSUPPORTED'); }, clientId = null, openExternal = () => {}, firstCheckMs = FIRST_CHECK_MS, checkEveryMs = CHECK_EVERY_MS, hubEveryMs = HUB_CHECK_EVERY_MS, log = console, registry = pluginApi }) {
   let list = [], closing = false;
   const hosts = new Map(); // id -> running host
   const crashes = new Map(); // id -> recent crash times, kept across restarts
@@ -730,7 +731,20 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
 
   function onHostMessage(host, message) {
     if (hosts.get(host.id) !== host || !message || typeof message.type !== 'string') return;
+    // Only the remote-access plugin may move a clipboard, and only a clip that passes the same checks as the link.
+    // The bytes go to the system clipboard (plugins.js); they are not kept here and not shown to any other plugin.
+    if (message.type === 'clipboard' && host.id === 'mooner-remote') { onClipboard(message); return; }
     host.contract.host.onMessage(host, message, hostContext);
+  }
+  // The PC's clipboard, to one connected device (or every one when `deviceId` is empty). The plugin frames it onto the link.
+  function sendClipboard(clip, deviceId) {
+    const clean = validClip(clip);
+    if (!clean) throw fail('클립보드를 보낼 수 없습니다.', 'INVALID_INPUT');
+    const host = hosts.get('mooner-remote');
+    if (host?.status !== 'running' || !host.child?.connected) throw fail('원격 접속이 연결되어 있지 않습니다.', 'NOT_CONNECTED');
+    const id = typeof deviceId === 'string' && /^[\w-]{1,64}$/.test(deviceId) ? deviceId : '';
+    sendHost(host, { type: 'clipboard/send', clip: clean, ...(id && { deviceId: id }) });
+    return { ok: true };
   }
   // ---- workspace sessions (plugins that declared `workspace`) --------------------------------------------------------
   // The server owns the sessions. The host identity and API come from the approved package.
@@ -1521,7 +1535,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     for (const host of [...hosts.values()]) stop(host);
   }
 
-  return { snapshot, rescan, restart, setEnabled, setBuiltin, approve, revoke, action, consoleRequest, setMcp, refreshTools, installZip, droppedZips, close, emitTerminal, fromServer, serverReset, feedbackStatus, submitFeedback, queryFeedbackStatus,
+  return { snapshot, rescan, restart, setEnabled, setBuiltin, approve, revoke, action, consoleRequest, setMcp, refreshTools, installZip, droppedZips, close, emitTerminal, fromServer, serverReset, feedbackStatus, submitFeedback, queryFeedbackStatus, sendClipboard,
     startUpdates, checkUpdates, installUpdate: id => installUpdate(id), setUpdateMode, connectGithub, disconnectGithub, signInGithub, cancelSignIn, probeGithub, selectGithubAccount, runUpdateRound: runRound,
     hubCatalog, installFromHub, signInHub, cancelHubSignIn, signOutHub };
 }
