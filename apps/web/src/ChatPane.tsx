@@ -66,6 +66,8 @@ export type ChatCtx = {
   branchChat(id: string, uuid: string, cwd?: string): Promise<void>;
   // Continue this conversation in a terminal (`claude --resume`); the server refuses unless the chat is idle.
   toTerminal(id: string, fresh: boolean): void;
+  // Is this chat already in a tab? (the resume list marks it; picking it switches to that tab)
+  isOpen(id: string): boolean;
   resumeChat(id: string, agent: 'claude' | 'codex' | 'cursor', from?: string): Promise<void>;
   // Continue a conversation made with the plain `claude` CLI as a new chat tab.
   importCliChat(sessionId: string, from?: string, agent?: 'claude' | 'codex' | 'cursor'): Promise<void>;
@@ -119,15 +121,16 @@ function modelOptions(model: string | null, catalog = baseCatalog(), aliases: Re
     { value: MORE_MODELS, label: '더 많은 모델…', icon: 'apps', divider: true }];
 }
 
-type SavedChat = { id: string; sessionId?: string; title: string; model: string | null; updatedAt: number };
-type CliChat = { sessionId: string; title: string; updatedAt: number; size?: number; running: boolean; chatId: string | null };
+type SavedChat = { id: string; sessionId?: string; title: string; model: string | null; updatedAt: number; createdAt: number };
+type CliChat = { sessionId: string; title: string; updatedAt: number; createdAt?: number; size?: number; running: boolean; chatId: string | null };
 type ResumeChoice = { kind: 'chat'; id: string } | { kind: 'cli'; sessionId: string };
-type ResumeEntry = { key: string; title: string; updatedAt: number; detail?: string; code: string; running?: boolean; choice: ResumeChoice };
+type ResumeEntry = { key: string; title: string; createdAt: number; open: boolean; detail?: string; code: string; running?: boolean; choice: ResumeChoice };
 const when = (time: number) => new Date(time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 const sizeOf = (bytes: number) => bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-// "이전 대화 불러오기": one list, newest first. ADE's saved chats, Claude's plain CLI transcripts, and this project's Cursor CLI sessions.
+// "이전 대화 불러오기": one list, newest created first. The order is fixed (opening or using a chat does not move it); a chat open in another tab is marked.
+// ADE's saved chats, Claude's plain CLI transcripts, and this project's Cursor CLI sessions.
 // A CLI conversation that already became a chat is listed once. Codex history is usage-only and is not listed.
-function ResumeModal({ agent, exclude, call, onPick, onClose }: { agent: 'claude' | 'codex' | 'cursor'; exclude: string; call: ChatCtx['call']; onPick(choice: ResumeChoice): void; onClose(): void }) {
+function ResumeModal({ agent, exclude, call, isOpen, onPick, onClose }: { agent: 'claude' | 'codex' | 'cursor'; exclude: string; call: ChatCtx['call']; isOpen(id: string): boolean; onPick(choice: ResumeChoice): void; onClose(): void }) {
   const search = useRef<HTMLInputElement>(null), [query, setQuery] = useState('');
   const [saved, setSaved] = useState<SavedChat[] | null>(null), [cli, setCli] = useState<CliChat[] | null>(null), [failed, setFailed] = useState<string | null>(null);
   useEffect(() => { search.current?.focus(); }, []);
@@ -141,11 +144,11 @@ function ResumeModal({ agent, exclude, call, onPick, onClose }: { agent: 'claude
   }, [call, agent, exclude]);
   const chats = saved ?? [], known = new Set(chats.flatMap(chat => chat.sessionId ? [chat.sessionId] : [])), loading = saved === null || cli === null;
   const entries: ResumeEntry[] = [
-    ...chats.map(chat => ({ key: `chat:${chat.id}`, title: chat.title, updatedAt: chat.updatedAt, detail: chat.model ? shortModel(chat.model) : undefined, code: (chat.sessionId ?? chat.id).slice(0, 8), choice: { kind: 'chat', id: chat.id } as ResumeChoice })),
+    ...chats.map(chat => ({ key: `chat:${chat.id}`, title: chat.title, createdAt: chat.createdAt ?? chat.updatedAt, open: isOpen(chat.id), detail: chat.model ? shortModel(chat.model) : undefined, code: (chat.sessionId ?? chat.id).slice(0, 8), choice: { kind: 'chat', id: chat.id } as ResumeChoice })),
     ...(cli ?? []).filter(item => item.chatId !== exclude && !known.has(item.sessionId) && !(item.chatId && chats.some(chat => chat.id === item.chatId)))
-      .map(item => ({ key: `cli:${item.sessionId}`, title: item.title, updatedAt: item.updatedAt, detail: item.size ? sizeOf(item.size) : undefined, code: item.sessionId.slice(0, 8), running: item.running,
+      .map(item => ({ key: `cli:${item.sessionId}`, title: item.title, createdAt: item.createdAt ?? item.updatedAt, open: !!item.chatId && isOpen(item.chatId), detail: item.size ? sizeOf(item.size) : undefined, code: item.sessionId.slice(0, 8), running: item.running,
         choice: (item.chatId ? { kind: 'chat', id: item.chatId } : { kind: 'cli', sessionId: item.sessionId }) as ResumeChoice }))
-  ].sort((a, b) => b.updatedAt - a.updatedAt);
+  ].sort((a, b) => b.createdAt - a.createdAt);
   const needle = query.trim().toLowerCase(), rows = entries?.filter(item => !needle || item.title.toLowerCase().includes(needle));
   return <Modal className="models-modal resume-modal" labelledBy="resume-title" onClose={onClose}>
     <header><h2 id="resume-title">이전 대화 불러오기</h2><button type="button" className="models-close" aria-label="닫기" onClick={onClose}><Icon name="x" size={16} /></button></header>
@@ -155,7 +158,7 @@ function ResumeModal({ agent, exclude, call, onPick, onClose }: { agent: 'claude
     <div className="models-list resume-list" role="listbox" aria-label="이전 대화">
       {rows?.map(item => <button type="button" role="option" aria-selected={false} key={item.key} className="resume-row" aria-disabled={item.running || undefined} data-blocked={item.running || undefined} onClick={() => { if (!item.running) onPick(item.choice); }}>
         <span className="resume-name" data-tip-overflow="">{item.title}</span>
-        <span className="resume-info"><span>{when(item.updatedAt)}</span>{item.detail && <span>{item.detail}</span>}{item.running && <span className="resume-badge">터미널에서 실행 중</span>}<span className="resume-code">{item.code}</span></span>
+        <span className="resume-info"><span>{when(item.createdAt)}</span>{item.detail && <span>{item.detail}</span>}{item.open && <span className="resume-badge" data-open="">열려 있음</span>}{item.running && <span className="resume-badge">터미널에서 실행 중</span>}<span className="resume-code">{item.code}</span></span>
       </button>)}
       {loading && <p className="models-empty" role="status">대화를 불러오는 중…</p>}
       {!loading && !rows?.length && <p className="models-empty">{failed ? `목록을 불러오지 못했습니다: ${failed}` : query ? '검색 결과가 없습니다.' : '이 프로젝트에서 불러올 수 있는 이전 대화가 없습니다.'}</p>}
@@ -2256,7 +2259,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     </div>
     {hint && HINTS[hint] && <Hint wide={HINTS[hint].wide} title={HINTS[hint].title} text={<GuideTextView text={HINTS[hint].text} keyName={keyName} />} onDone={() => hintSeen(hint)} />}
     {statsOpen && <ChatStatsModal id={id} title={title || agentLabel} agent={agent} call={ctx.call} costUsd={state.costUsd} onClose={() => setStatsOpen(false)} />}
-    {resumeOpen && <ResumeModal agent={agent} exclude={id} call={ctx.call} onClose={() => setResumeOpen(false)} onPick={choice => void pickResume(choice)} />}
+    {resumeOpen && <ResumeModal agent={agent} exclude={id} call={ctx.call} isOpen={ctx.isOpen} onClose={() => setResumeOpen(false)} onPick={choice => void pickResume(choice)} />}
     {modelsOpen && <ModelsModal projectId={ctx.projectId} current={modelValue(selectedModel, aliases)} call={ctx.call} agent={agent} id={id} fallback={catalog} aliases={aliases} settings={ctx.settings} onSettingsChange={ctx.onSettingsChange} onClose={() => setModelsOpen(false)} onPick={value => { setModelsOpen(false); void chooseModel(value).catch(ctx.fail); }} />}
     <div className="chat-start-slot chat-greeting" inert={!startScreen} aria-hidden={!startScreen}>
       <div><div className="chat-empty"><h2><span className="chat-empty-mark"><Icon name={agent} size={32} /></span><span className="chat-empty-text">{greeting.split(/(?<=[.?!])\s+/).map(line => <span key={line}>{line}</span>)}</span></h2></div></div>

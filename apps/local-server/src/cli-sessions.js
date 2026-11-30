@@ -81,7 +81,7 @@ export async function listCliSessions({ directory, cwd, configDirs }) {
       try {
         const title = await titleOf(file);
         if (!title) continue;
-        sessions.push({ sessionId, title, updatedAt: stat.mtimeMs, size: stat.size, running: live.has(sessionId), chatId: bySession.get(sessionId) ?? null });
+        sessions.push({ sessionId, title, updatedAt: stat.mtimeMs, createdAt: stat.birthtimeMs > 0 ? stat.birthtimeMs : stat.mtimeMs, size: stat.size, running: live.has(sessionId), chatId: bySession.get(sessionId) ?? null });
         sessions.sort((a, b) => b.updatedAt - a.updatedAt);
         if (sessions.length > MAX_LISTED) sessions.pop();
         break;

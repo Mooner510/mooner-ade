@@ -321,7 +321,7 @@ export function Tutorial({ settings, onSettings, setup, onDone }: Props) {
     // Interactive UI on (the showcase draws it) and no one-time hints over the tour; neither is saved as the user's choice.
     settings: { ...settings, interactiveUi: true, tips: false }, root: '~/projects/my-app', projectId: 'tour', onState() {}, onTitle() {},
     onClose: id => closable(tourRef.current, id) ? dispatch({ type: 'closePane', id }) : note(`이 채팅은${refuse}`), onOpenSettings: () => dispatch({ type: 'settings', open: true }),
-    pick: async () => null, fail: cause => note(cause instanceof Error ? cause.message : String(cause)), branchChat: async () => {}, resumeChat: async () => {}, importCliChat: async () => {},
+    pick: async () => null, fail: cause => note(cause instanceof Error ? cause.message : String(cause)), branchChat: async () => {}, resumeChat: async () => {}, isOpen: () => false, importCliChat: async () => {},
     toTerminal: id => dispatch({ type: 'toCli', id }), switchAgent: async () => { note('둘러보기에서는 연 에이전트를 그대로 써요.'); return false; },
     // A practice chat is not the user trying Chat: the app's "try Chat" card stays. Its terminal button does count as seeing that one-time hint (the lesson taught it).
     onSettingsChange: next => onSettings({ ...next, chatTipPending: settings.chatTipPending, interactiveUi: settings.interactiveUi, tips: settings.tips })
