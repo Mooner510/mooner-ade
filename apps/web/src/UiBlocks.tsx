@@ -98,8 +98,8 @@ function Form({ chatId, spec }: { chatId: string; spec: Extract<Spec, { t: 'form
 export function UiSpecView({ chatId, specs }: { chatId: string; specs: Spec[] }) {
   return <>{specs.map((spec, i) => {
     switch (spec.t) {
-      // One strip of figures split by hairlines (not a box per number); a tone is a small dot by the label.
-      case 'stats': return <div key={i} className="ui-stats">{spec.items.map((item, j) => <div key={j} className="ui-stat" data-tone={item.tone || undefined}>
+      // Figures wrap onto as many rows as needed and long values shrink instead of clipping; a tone is a small dot by the label.
+      case 'stats': return <div key={i} className="ui-stats">{spec.items.map((item, j) => <div key={j} className="ui-stat" data-tone={item.tone || undefined} data-len={item.value.length > 18 ? 'l' : item.value.length > 9 ? 'm' : undefined}>
         <small className="ui-stat-label">{item.label}</small><strong>{item.value}</strong>{item.sub && <small className="ui-stat-sub">{item.sub}</small>}</div>)}</div>;
       // A timeline: the same check / number badges as the question card's tabs, joined by a line, the current step in the accent colour.
       case 'steps': return <ol key={i} className="ui-steps">{spec.items.map(([name, state, detail], j) => <li key={j} data-state={state}>
