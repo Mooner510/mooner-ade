@@ -3,6 +3,7 @@ import { api } from './api';
 import { placeAbove } from './Usage';
 import { chatStatusLayout, usageHue, type Settings } from './Editor';
 import { LimitButton, type LimitSetter } from './LimitButton';
+import { costKinds, costPart, costSplit } from './cost-split';
 import { compact, dollars, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, duration, fillFormat, displayModel, modelAppearance, permissionLabel, permissionModeColor, statusLabelsKo, type ChatState } from './chat-model';
 
 // The chat tab's status line: only items that read the conversation. Branch, changes, usage, clock, CPU, memory and path live in the bottom status bar.
@@ -17,6 +18,13 @@ type Def = {
   // 0 (green) to 120 (red) hue, for items that grade like the usage windows.
   hue?(context: ChatStatusContext): number | undefined;
   color?(context: ChatStatusContext): string | undefined;
+};
+
+// Tooltip lines that say what each token kind cost (an estimate that adds up to the reported total). Without a total, only the title.
+const costTip = (state: ChatState, title: string, money: boolean) => {
+  const split = costSplit(state.tokens, state.costUsd, state.model), total = state.costUsd ?? 0;
+  if (!split) return title;
+  return [`${title}, 종류별 추정`, ...costKinds.filter(([kind]) => split[kind] > 0).map(([kind, name]) => `${name} ${money ? costPart(split[kind], total, dollars) : `${Math.round(split[kind] / total * 100)}%`}`)].join('\n');
 };
 
 export const chatStatusDefs: Record<string, Def> = {
@@ -41,9 +49,10 @@ export const chatStatusDefs: Record<string, Def> = {
     tip: () => '누적 토큰\n↑ 입력, ↓ 출력',
     hint: '이 채팅의 누적 토큰. 캐시 아이콘 뒤는 ↑캐시 쓰기 ↓캐시 읽기. {input} {output} {cache}(캐시 읽기) {cacheWrite}(캐시 쓰기) {total}' },
   cost: { label: '비용', icon: 'payments', format: '${cost}', values: ({ state }) => state.costUsd === null ? { cost: '미제공' } : ({ cost: dollars(state.costUsd) }), hint: '이 채팅에서 든 비용(USD), CLI가 보고한 세션 비용' ,
-    tip: () => '이 채팅에서 든 비용 (USD)' },
+    tip: ({ state }) => costTip(state, '이 채팅에서 든 비용 (USD)', true) },
   // Until a turn has been measured (and always on an API key, or for Codex/Cursor) the item names what this chat is billed against; the measured share replaces it.
   share: { label: '사용량 기여도', icon: 'speed', format: '{share}', values: ({ state, share }) => ({ share: usageBasis(state, share) }),
+    tip: ({ state }) => costTip(state, '사용량 기여도', false),
     hint: 'API 키 채팅은 ‘API Usage’(토큰 과금), CLI 로그인 채팅은 측정 전 ‘Plan Usage’로 표시하고, 측정되면 이 채팅이 플랜 한도에서 차지한 %p(추정)로 바뀝니다. Claude/Codex는 5시간과 주간, Cursor는 이 채팅 모델의 풀과 전체입니다.' },
   turns: { label: '턴 수', icon: 'forum', format: '{turns}턴', values: ({ state }) => ({ turns: String(state.turns) }) },
   duration: { label: '누적 소요 시간', icon: 'timer', format: '{time}', values: ({ state }) => ({ time: duration(state.durationMs) }), tip: () => '누적 응답 시간' },
@@ -118,7 +127,7 @@ function SwapText({ name, children }: { name: string; children: ReactNode }) {
 function UsageButton({ state, share, align, onSettings, onAuth }: { state: ChatState; share?: string | null; align: 'left' | 'right'; onSettings?(): void; onAuth(auth: 'login' | 'key'): void }) {
   const pop = useRef<HTMLSpanElement>(null), popId = useId(), [open, setOpen] = useState(false), [keyReady, setKeyReady] = useState<boolean | null>(null), [ttl, setTtl] = useState<CacheTtl>('auto');
   const key = state.apiKey === true, agent = state.agent === 'codex' || state.agent === 'cursor' ? state.agent : 'claude', locked = state.status !== 'idle', spent = state.apiCostUsd ?? 0;
-  const needsKey = !key && keyReady === false;
+  const needsKey = !key && keyReady === false, split = costSplit(state.tokens, state.costUsd, state.model);
   const choose = (auth: 'login' | 'key') => { if (!locked && (auth === 'login') === key) { onAuth(auth); pop.current?.hidePopover(); } };
   useEffect(() => { if (open) void api<Record<string, { key?: string }> & { cacheTtl?: CacheTtl }>('agent-keys/status').then(status => { setKeyReady(Boolean(status[agent]?.key)); setTtl(status.cacheTtl ?? 'auto'); }, () => setKeyReady(null)); }, [open, agent]);
   const chooseTtl = (value: CacheTtl) => { const before = ttl; setTtl(value); void api('agent-keys/config', { agent: 'claude', cacheTtl: value }).catch(() => setTtl(before)); };
@@ -149,6 +158,7 @@ function UsageButton({ state, share, align, onSettings, onAuth }: { state: ChatS
       </span>
       {agent === 'claude' ? <CacheTtlPicker value={ttl} onChange={chooseTtl} /> : <span className="usage-note">다음 메시지부터 요금·한도를 쓰는 계정이 바뀝니다.</span>}
       {locked && <span className="usage-note">로그인 방식은 응답이 끝난 뒤 바꿀 수 있습니다.</span>}
+      {split && <span className="usage-split"><strong>비용 구성, 추정</strong>{costKinds.filter(([kind]) => split[kind] > 0).map(([kind, name]) => <span key={kind}>{name}<b>{costPart(split[kind], state.costUsd ?? 0, dollars)}</b></span>)}</span>}
     </span>
   </>;
 }
