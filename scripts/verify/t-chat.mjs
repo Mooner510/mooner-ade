@@ -64,7 +64,7 @@ await check('C13.1', 'MCP wait cap env and model/effort pin reach the child', as
 });
 await check('C2.1', 'plan review: ExitPlanMode approval shows; mode choice -> setMode in reply; bad mode 400; feedback -> deny w/ revise message; prePlanMode saved', async () => {
   await open('plan1'); await s.call('chat/set', { id: 'plan1', permissionMode: 'plan' }); await s.call('chat/send', { id: 'plan1', text: 'make a plan' });
-  const r = await until(async () => { const x = await open('plan1'); return x.approvals?.length ? x : null; }, 8000); const ap = r.approvals[0]; eq(ap.tool, 'ExitPlanMode'); ok(ap.input.plan.includes('## 2단계'));
+  const r = await until(async () => { const x = await open('plan1'); return x.approvals?.length ? x : null; }, 8000); const ap = r.approvals[0]; eq(ap.tool, 'ExitPlanMode'); ok(ap.input.plan.includes('## 2단계')); ok(r.events.some(e => e.kind === 'message' && e.plan === true), 'a reply said in Plan mode carries plan: true (the page folds it under 계획)');
   eq((await meta('plan1')).prePlanMode, 'plan'.length ? (await meta('plan1')).prePlanMode : undefined); const pre = (await meta('plan1')).prePlanMode;
   eq((await s.callStatus('chat/approve', { id: 'plan1', requestId: ap.requestId, allow: true, mode: 'bypassPermissions' })).status, 400, 'bypass refused');
   eq((await s.callStatus('chat/approve', { id: 'plan1', requestId: ap.requestId, allow: true, mode: 'plan' })).status, 400, 'plan refused');
