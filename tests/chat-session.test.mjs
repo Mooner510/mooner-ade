@@ -690,6 +690,19 @@ test('Claude: a silent reopened turn falls back to idle, and the next output reo
   await until(() => events.filter(event => event.kind === 'result').length === 2 && session.state().status === 'idle');
 });
 
+test('Claude: a reopened turn stays open while the CLI compacts, however long it is silent', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-quiet-compact-'));
+  const events = [];
+  const session = await openChatSession({ directory, id: 'quiet-compact', cwd: directory, quietMs: 60, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-stream.mjs', import.meta.url))], onEvent: event => events.push(event) });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+  await session.send('reopen-compact');
+  await until(() => events.some(event => event.kind === 'delta' && event.phase === 'compacting' && event.active === true));
+  await new Promise(resolve => setTimeout(resolve, 200)); // 3x quietMs of silence inside the compaction
+  assert.equal(session.state().status, 'working');
+  await until(() => events.some(event => event.kind === 'message' && event.id === 'after'));
+  await until(() => events.filter(event => event.kind === 'result').length === 2 && session.state().status === 'idle');
+});
+
 test('worktree cwd survives restart and is retained when the chat is forgotten', async t => {
   const { session, directory, reopen } = await setup(t, 'codex');
   const git = (...args) => promisify(execFile)('git', args, { cwd: directory });
