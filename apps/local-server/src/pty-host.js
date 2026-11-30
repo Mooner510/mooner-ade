@@ -42,6 +42,15 @@ const procs = new Map();
 const FEATURES = ['proc', 'linger-forever'];
 // ponytail: unread output past this ends the process (the next server could not follow it anyway); raise it if long unattended runs hit it.
 const MAX_PROC_BYTES = 32 * 1024 * 1024, STDERR_TAIL = 8192, EXITED_KEEP_MS = 10 * 60_000;
+// On shutdown a piped process gets this long after SIGTERM before its whole group is killed.
+const PROC_GRACE_MS = 2000;
+// A piped process leads its own process group (spawnProc), so one signal reaches what it started too: an agent's MCP servers
+// would otherwise outlive it, since they do not exit when their parent goes.
+function signalProc(entry, signal) {
+  const { child } = entry;
+  if (process.platform !== 'win32' && child.pid) { try { process.kill(-child.pid, signal); return; } catch { /* group already gone */ } }
+  try { child.kill(signal); } catch { /* already gone */ }
+}
 let owner = null; // the one connected server; a new owner replaces it and the terminals keep running
 let lingerMs = LINGER_MS, lingerTimer = null, stopping = false;
 
@@ -64,7 +73,8 @@ function spawnTerminal(socket, message) {
 function spawnProc(socket, message, done) {
   const { key, file, args = [], options = {}, meta = {} } = message;
   if (typeof key !== 'string' || typeof file !== 'string' || procs.has(key) || terminals.has(key)) throw new Error('invalid spawn');
-  const child = spawnChild(file, args, { cwd: options.cwd, env: options.env, stdio: 'pipe', windowsHide: true });
+  // detached: own process group on POSIX (see signalProc). Windows keeps the plain child; a detached child there would get a console window.
+  const child = spawnChild(file, args, { cwd: options.cwd, env: options.env, stdio: 'pipe', windowsHide: true, detached: process.platform !== 'win32' });
   const entry = { child, meta, lines: [], next: 0, bytes: 0, partial: '', stderr: '', exit: null, socket };
   procs.set(key, entry);
   const decoder = new StringDecoder('utf8');
@@ -77,7 +87,7 @@ function spawnProc(socket, message, done) {
       const n = ++entry.next; entry.lines.push({ n, line }); entry.bytes += line.length;
       if (entry.socket) reply(entry.socket, { ev: 'line', key, n, line });
     }
-    if (entry.bytes + entry.partial.length > MAX_PROC_BYTES) { log(`proc ${key}: 읽지 않은 출력이 너무 많아 종료합니다`); child.kill(); }
+    if (entry.bytes + entry.partial.length > MAX_PROC_BYTES) { log(`proc ${key}: 읽지 않은 출력이 너무 많아 종료합니다`); signalProc(entry, 'SIGTERM'); }
   });
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', text => { entry.stderr = (entry.stderr + text).slice(-STDERR_TAIL); if (entry.socket) reply(entry.socket, { ev: 'stderr', key, data: text }); });
@@ -116,11 +126,19 @@ function shutdown(why) {
   log(`종료: ${why} (터미널 ${terminals.size}개, 프로세스 ${procs.size}개)`);
   clearTimeout(lingerTimer);
   for (const entry of terminals.values()) try { entry.process.kill(); } catch { /* already gone */ }
-  for (const entry of procs.values()) try { entry.child.kill(); } catch { /* already gone */ }
+  // Every group, even one whose leader already exited: what it started may still be running.
+  for (const entry of procs.values()) signalProc(entry, 'SIGTERM');
   server.close();
   if (process.platform !== 'win32') fs.rmSync(endpoint, { force: true });
-  // A moment for the kills to reach the shells (ConPTY closes its console asynchronously).
-  setTimeout(() => process.exit(0), 300);
+  // A moment for the kills to reach the shells (ConPTY closes its console asynchronously). Then the piped processes get
+  // PROC_GRACE_MS to exit; then every group is killed, so none is left behind as an orphan (an empty group is a no-op).
+  const started = Date.now();
+  const finish = () => {
+    if (procs.size && Date.now() - started < PROC_GRACE_MS) return setTimeout(finish, 100);
+    for (const entry of procs.values()) signalProc(entry, 'SIGKILL');
+    setTimeout(() => process.exit(0), procs.size ? 300 : 0);
+  };
+  setTimeout(finish, 300);
 }
 // Called whenever the owner or the terminal count changes: without an owner, wait for one (with terminals) or exit (without).
 function settle() {
@@ -166,7 +184,7 @@ function handle(socket, message, role) {
     case 'detachProc': { const item = procs.get(key); if (item) { trim(item, Number(message.ack) || 0); if (item.socket === socket) item.socket = null; } return; }
     case 'ack': { const item = procs.get(key); if (item) trim(item, Number(message.n) || 0); return; }
     case 'stdin': return procs.get(key)?.child.stdin.write(String(message.data));
-    case 'killProc': { const item = procs.get(key); try { item?.child.kill(['SIGTERM', 'SIGKILL', 'SIGINT'].includes(message.signal) ? message.signal : 'SIGTERM'); } catch { /* gone */ } return; }
+    case 'killProc': { const item = procs.get(key); if (item) signalProc(item, ['SIGTERM', 'SIGKILL', 'SIGINT'].includes(message.signal) ? message.signal : 'SIGTERM'); return; }
     default: throw new Error('unknown op');
   }
 }

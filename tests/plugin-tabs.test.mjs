@@ -42,6 +42,8 @@ test('a plugin starting again keeps its setup steps and does not make the restar
   const restarting = guideSteps(plugin, stale);
   assert.deepEqual(restarting.map(step => step.status), ['done', 'active', 'done', 'todo']);
   assert.equal(restarting.find(step => step.id === 'ade-run').background, true);
+  // Running again before its first view arrives: the steps still say what the last view said, not "실행 후 확인".
+  assert.deepEqual(guideSteps({ ...plugin, state: 'running' }, stale).map(step => step.status), ['done', 'done', 'done', 'todo']);
   // Without a view from before (a first start) the plugin's own steps wait for it to run.
   const first = guideSteps(plugin);
   assert.deepEqual(first.map(step => step.status), ['done', 'active', 'pending', 'pending']);

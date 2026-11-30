@@ -926,7 +926,7 @@ const PaneContent = memo(function PaneContent(props: Props & { leaf: Leaf }) {
   const focused = focus === leaf.id, zoomed = zoom === leaf.id;
   if (leaf.kind === 'editor') return <EditorGroup leaf={leaf} focused={focused} zoomed={zoomed} visible={visible && (!zoom || zoomed)} ctx={editor} onFocus={onFocus} onZoom={onZoom} />;
   if (leaf.kind === 'chat') return <ChatPane leaf={leaf} focused={focused} zoomed={zoomed} visible={visible} ctx={chat} onFocus={onFocus} onZoom={onZoom} onSplit={props.onSplit} />;
-  if (leaf.kind === 'console') return <ConsolePane leaf={leaf} focused={focused} onFocus={onFocus} onClose={props.onClose} />;
+  if (leaf.kind === 'console') return <ConsolePane leaf={leaf} focused={focused} settings={editor.settings} onFocus={onFocus} onClose={props.onClose} />;
   if (leaf.kind === 'launcher') return <LauncherPane onModeChange={props.onModeChange} shell={editor.settings.terminalShell} mode={editor.settings.defaultMode}
     hidden={editor.settings.agentsOff} nudge={editor.settings.chatTipPending} id={leaf.id} focused={focused} onFocus={onFocus} onClose={props.onClose} onLaunch={props.onLaunch} />;
   return <TerminalPane {...props} id={leaf.id} focused={focused} zoomed={zoomed} settings={editor.settings} />;

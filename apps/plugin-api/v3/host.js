@@ -10,7 +10,7 @@ import * as v2 from '../v2/host.js';
 export const { validView, validBadge, pluginTerminal, actionValues, consoleEvent, consoleRequest, onMessage } = v2;
 
 const features = Object.freeze(['view.setup', 'view.lists', 'view.document', 'view.password', 'view.folder', 'header', 'updates', 'hub',
-  'workspace.quiet', 'workspace.lazyOutput', 'confirm.alt', 'console', 'slashCommands', 'feedback.propose']);
+  'workspace.quiet', 'workspace.lazyOutput', 'confirm.alt', 'console', 'console.pty', 'slashCommands', 'feedback.propose']);
 export const SLASH_NAME = /^[a-z][a-z0-9-]{1,31}$/;
 export const MAX_SLASH = 8, MAX_PROMPT = 16 * 1024;
 

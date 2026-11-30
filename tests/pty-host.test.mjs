@@ -207,6 +207,36 @@ test('a new owner replaces the old one; a wrong token or an old host is refused'
   }
 });
 
+// A piped process and what it starts (an agent's MCP server) share one process group: stopping the process, or the host, stops them too.
+const starter = ['-e', "const {spawn}=require('node:child_process');const c=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});console.log(JSON.stringify({grandchild:c.pid}));setInterval(()=>{},1000);"];
+
+test('stopping a piped process, or the host, also stops what the process started', { timeout: 60_000 }, async t => {
+  const host = startHost(t, { env: { ADE_PTY_LINGER_MS: '20000' } });
+  await host.ready;
+  const owner = await connectPtyHost(host);
+  const started = async () => {
+    const proc = owner.spawnProc(process.execPath, starter, { cwd: os.tmpdir(), env: process.env, meta: {} });
+    await new Promise((resolve, reject) => { proc.once('spawn', resolve); proc.once('error', reject); });
+    const seen = collect(proc);
+    await until(() => seen.some(item => 'grandchild' in item));
+    const { grandchild } = seen.find(item => 'grandchild' in item);
+    t.after(() => { try { process.kill(grandchild); } catch { /* already gone */ } });
+    return { proc, grandchild };
+  };
+  const gone = async pid => { for (let attempt = 0; attempt < 50 && processAlive(pid); attempt++) await wait(100); return !processAlive(pid); };
+
+  const first = await started();
+  first.proc.kill('SIGTERM');
+  assert.equal(await gone(first.grandchild), true, 'stopping the process stops its child');
+
+  const second = await started();
+  const result = await ptyHostControl(host, { op: 'shutdown', reason: 'test' });
+  assert.equal(result.ok, true);
+  assert.equal(await exitsWithin(host, 5000), true);
+  assert.equal(await gone(second.grandchild), true, 'shutting the host down stops the child too');
+  owner.close();
+});
+
 test('the host imports only the sources that are copied for it', () => {
   const seen = new Set(), visit = name => {
     if (seen.has(name)) return; seen.add(name);

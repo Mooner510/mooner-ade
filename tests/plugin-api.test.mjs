@@ -112,6 +112,8 @@ test('v2 adds the console tab: manifest, init features, events to the window and
   assert.equal(validManifest({ ...manifest(1), console: true }).console, undefined, 'v1 never had a console');
   assert.throws(() => validManifest({ ...manifest(2), console: 'yes' }), { code: 'PLUGIN_INVALID' });
   assert.ok(real.host.encode({ type: 'init' }).features.includes('console'));
+  assert.ok(real.host.encode({ type: 'init' }).features.includes('console.pty'));
+  assert.ok(!pluginApi.get(1).host.encode({ type: 'init' }).features.includes('console.pty'));
   assert.ok(!pluginApi.get(1).host.encode({ type: 'init' }).features.includes('console'));
   const { consoleEvent, consoleRequest } = real.host;
   assert.deepEqual(consoleEvent({ run: 'r1', op: 'out', fd: 2, data: 'x', extra: 1 }), { run: 'r1', op: 'out', fd: 2, data: 'x' });
@@ -127,6 +129,20 @@ test('v2 adds the console tab: manifest, init features, events to the window and
   assert.deepEqual(consoleEvent({ run: 'r1', op: 'prompt', saved: true, retry: 'saved-wrong' }), { run: 'r1', op: 'prompt', saved: true, retry: 'saved-wrong' });
   assert.deepEqual(consoleEvent({ run: 'r1', op: 'prompt', retry: 'rm -rf' }), { run: 'r1', op: 'prompt' });
   assert.deepEqual(consoleRequest({ op: 'warm' }), { type: 'console', op: 'warm' });
+  // The terminal mode: a run on a pseudo terminal. Typed keys and the size are all the tab sends; sizes and input are bounded.
+  assert.deepEqual(consoleEvent({ op: 'link', state: 'ready', pty: true, extra: 1 }), { op: 'link', state: 'ready', pty: true });
+  assert.deepEqual(consoleEvent({ op: 'link', state: 'ready', pty: 'yes' }), { op: 'link', state: 'ready' });
+  assert.deepEqual(consoleRequest({ op: 'pty', run: 'r1', cols: 80, rows: 24, extra: 1 }), { type: 'console', op: 'pty', run: 'r1', cols: 80, rows: 24 });
+  assert.deepEqual(consoleRequest({ op: 'resize', run: 'r1', cols: 500, rows: 1 }), { type: 'console', op: 'resize', run: 'r1', cols: 500, rows: 1 });
+  assert.deepEqual(consoleRequest({ op: 'input', run: 'r1', data: '\x03' }), { type: 'console', op: 'input', run: 'r1', data: '\x03' });
+  for (const bad of [{ cols: 0, rows: 24 }, { cols: 80, rows: 501 }, { cols: 80.5, rows: 24 }, { cols: '80', rows: 24 }, { rows: 24 }]) {
+    assert.throws(() => consoleRequest({ op: 'pty', run: 'r1', ...bad }), /크기/);
+    assert.throws(() => consoleRequest({ op: 'resize', run: 'r1', ...bad }), /크기/);
+  }
+  assert.throws(() => consoleRequest({ op: 'input', run: 'r1', data: '' }));
+  assert.throws(() => consoleRequest({ op: 'input', run: 'r1', data: 'x'.repeat(64 * 1024 + 1) }));
+  assert.throws(() => consoleRequest({ op: 'input', run: 'r1', data: 7 }));
+  assert.throws(() => consoleRequest({ op: 'input', run: 'bad id', data: 'x' }));
   assert.deepEqual(consoleRequest({ op: 'run', run: 'r1', command: 'uptime' }), { type: 'console', op: 'run', run: 'r1', command: 'uptime' });
   assert.deepEqual(consoleRequest({ op: 'password', run: 'r1', save: true }), { type: 'console', op: 'password', run: 'r1' }, 'save only with a typed value');
   assert.throws(() => consoleRequest({ op: 'password', run: 'r1', value: 'a\nb' }));
@@ -166,7 +182,7 @@ test('v3 adds chat commands, the supported API list in init, and feedback propos
   assert.throws(() => validManifest({ ...manifest(3), slashCommands: [command, command] }), { code: 'PLUGIN_INVALID' }, 'a name once');
   const init = real.host.encode({ type: 'init' }, { apiVersions: [1, 2, 3] });
   assert.deepEqual(init.apiVersions, [1, 2, 3]);
-  for (const feature of ['console', 'slashCommands', 'feedback.propose', 'confirm.alt', 'workspace.quiet']) assert.ok(init.features.includes(feature), feature);
+  for (const feature of ['console', 'console.pty', 'slashCommands', 'feedback.propose', 'confirm.alt', 'workspace.quiet']) assert.ok(init.features.includes(feature), feature);
   assert.deepEqual(real.workspace.request('feedback/propose', { title: 't', body: 'b', types: ['bug'], extra: 1 }), { title: 't', body: 'b', types: ['bug'] });
   assert.equal(pluginApi.get(1).workspace.request('feedback/propose', { title: 't' }), null, 'v1 and v2 cannot propose');
   assert.ok(grantsFor(validManifest({ ...manifest(3), slashCommands: [command] })).some(line => line.includes('/plugin-maker')), 'approval and update review show the commands');

@@ -97,9 +97,10 @@ export type PluginsBridge = {
   // A console tab (plugin API v2): requests to the plugin, and the events of the commands it runs. Desktop window only.
   console?(id: string, request: ConsoleRequest): Promise<unknown>; consoleEvents?(listener: (event: ConsoleEvent) => void): () => void;
 };
-export type ConsoleRequest = { op: 'warm' } | { op: 'run'; run: string; command: string } | { op: 'signal'; run: string; signal: 'INT' | 'TERM' | 'KILL' } | { op: 'password'; run: string; value?: string; save?: boolean };
+export type ConsoleRequest = { op: 'warm' } | { op: 'run'; run: string; command: string } | { op: 'signal'; run: string; signal: 'INT' | 'TERM' | 'KILL' } | { op: 'password'; run: string; value?: string; save?: boolean }
+  | { op: 'pty'; run: string; cols: number; rows: number } | { op: 'resize'; run: string; cols: number; rows: number } | { op: 'input'; run: string; data: string };
 // `link` is the connection to the server (no run); `until` is when the console locks again (epoch ms).
-export type ConsoleLink = { state: 'connecting' | 'ready' | 'down' | 'off'; who?: string; text?: string; until?: number };
+export type ConsoleLink = { state: 'connecting' | 'ready' | 'down' | 'off'; who?: string; text?: string; until?: number; pty?: boolean };
 export type ConsoleEvent = { plugin: string } & (({ op: 'link' } & ConsoleLink) | ({ run: string } & ({ op: 'started' } | { op: 'phase'; phase: 'confirm' | 'connect' } | { op: 'prompt'; saved?: boolean; retry?: 'wrong' | 'saved-wrong' }
   | { op: 'out'; fd: 1 | 2; data: string } | { op: 'exit'; code: number | null; signal: string | null; timedOut: boolean; durationMs: number | null } | { op: 'error'; message: string })));
 const pathForFile = () => (window as unknown as { adeDesktop?: { pathForFile?(file: File): string } }).adeDesktop?.pathForFile;
@@ -240,8 +241,8 @@ export function pluginUpdateCount(state: PluginsState | null | undefined) {
   return ids.size;
 }
 export const usePluginUpdateCount = () => pluginUpdateCount(usePluginsState());
-// Plugins that need the user come first; the rest keep the folder order.
-// "Needs the user" here is what the plugin itself is waiting for (approval, a failure, setup). An available update is not part of it: the list must not reorder when one is installed.
+// What the plugin itself is waiting for (approval, a failure, setup): flagged on its tab, never used to reorder the list
+// (the list keeps the folder order, so a plugin starting again or a step changing never moves a row).
 const needsAction = (plugin: PluginInfo) => ['new', 'changed', 'error', 'invalid', 'incompatible'].includes(plugin.state) || plugin.apiStatus === 'deprecated' || setupLeft(plugin) > 0;
 const needsUser = (plugin: PluginInfo) => needsAction(plugin) || Boolean(plugin.update?.available);
 
@@ -252,8 +253,8 @@ type GuideStatus = SetupStatus | 'pending';
 type AdeStep = 'approve' | 'enable' | 'start' | 'restart' | 'builtin';
 // `background`: a restart of a plugin that was running; shown with its spinner but never made the step to do now.
 type GuideStep = { id: string; label: string; detail: string; status: GuideStatus; optional: boolean; view?: ViewStep; ade?: AdeStep; background?: boolean };
-// `stale`: the view the plugin showed before it started again. While it starts, its own steps keep what that view said instead of
-// going back to "실행 후 확인" for a moment.
+// `stale`: the view the plugin showed before it started again. While it starts (and until its first view arrives) its own steps
+// keep what that view said instead of going back to "실행 후 확인" for a moment.
 export function guideSteps(plugin: PluginInfo, stale: PluginView | null = null): GuideStep[] {
   const steps: GuideStep[] = [], state = plugin.state, running = state === 'running', live = running || (state === 'starting' && stale !== null);
   if (plugin.builtin) {
@@ -278,7 +279,7 @@ export function guideSteps(plugin: PluginInfo, stale: PluginView | null = null):
   else if (state === 'stopped') Object.assign(run, { detail: '실행하고 있지 않습니다.', ade: 'start' });
   else if (state === 'off') run.detail = '켜면 실행됩니다.';
   steps.push(run);
-  const reported = running ? plugin.view?.setup : live ? stale?.setup : undefined, byId = new Map((reported ?? []).map(step => [step.id, step]));
+  const reported = live ? plugin.view?.setup ?? stale?.setup : undefined, byId = new Map((reported ?? []).map(step => [step.id, step]));
   const declared = plugin.setup ?? [];
   for (const step of declared) {
     const view = byId.get(step.id);
@@ -295,6 +296,11 @@ function setupLeft(plugin: PluginInfo) {
   if (plugin.state !== 'running') return 0;
   return pluginSteps(guideSteps(plugin)).filter(step => !step.optional && step.status !== 'done' && step.status !== 'pending').length;
 }
+// Every required step is done, or not known yet because the plugin has not reported since it started.
+const settled = (steps: GuideStep[]) => steps.every(step => step.optional || step.background || step.status === 'done' || step.status === 'pending' || (step.id === 'ade-run' && step.status === 'active'));
+// A plugin whose setup was once finished: kept folded while it starts and nothing new is known (localStorage, per plugin id).
+const doneKey = (id: string) => `ade:plugin-setup-done:${id}`;
+const rememberedDone = (id: string | null) => { try { return Boolean(id) && localStorage.getItem(doneKey(id!)) === '1'; } catch { return false; } };
 const currentStep = (steps: GuideStep[]) => steps.find(step => step.status === 'error')
   ?? steps.find(step => !step.optional && !step.background && !['done', 'pending'].includes(step.status))
   ?? steps.find(step => !step.optional && !step.background && step.status !== 'done');
@@ -388,8 +394,7 @@ export function PluginSettings({ query = '' }: { query?: string }) {
   </div>;
 
   const global = noticeFor('global');
-  const plugins = [...state.plugins].sort((a, b) => Number(needsAction(b)) - Number(needsAction(a)));
-  const shown = plugins.filter(plugin => matches([plugin.name, plugin.description, ...(plugin.commands ?? []), ...(plugin.slash ?? []), plugin.mcp ?? '', ...(plugin.tools?.list ?? []).map(tool => `${tool.name} ${tool.title}`)].join(' ')));
+  const shown = state.plugins.filter(plugin => matches([plugin.name, plugin.description, ...(plugin.commands ?? []), ...(plugin.slash ?? []), plugin.mcp ?? '', ...(plugin.tools?.list ?? []).map(tool => `${tool.name} ${tool.title}`)].join(' ')));
   const filtering = query.trim() !== '';
   const working = Boolean(busy);
   const canDrop = Boolean(pathForFile());
@@ -581,8 +586,15 @@ function PluginDetail({ plugin, enabled, busy, notice, run, bridge, onBack }: { 
   };
   const blocked = ['invalid', 'incompatible'].includes(plugin.state);
   const steps = blocked ? [] : guideSteps(plugin, stale);
-  // Starting again does not undo a finished setup: the guide stays folded while it comes up.
-  const complete = steps.every(step => step.optional || step.background || step.status === 'done');
+  // Starting again does not undo a finished setup: the guide stays folded while it comes up, and after the app starts until the
+  // plugin reports a step that really needs doing.
+  const finished = steps.every(step => step.optional || step.background || step.status === 'done');
+  const complete = finished || (rememberedDone(id) && settled(steps));
+  const reporting = plugin.state === 'running' && Boolean(plugin.view?.setup);
+  useEffect(() => {
+    if (!id || !reporting) return;
+    try { if (finished) localStorage.setItem(doneKey(id), '1'); else localStorage.removeItem(doneKey(id)); } catch { /* not kept */ }
+  }, [id, reporting, finished]);
   // A plugin action's result is drawn under the buttons that ran it (ViewParts claims it); anything else, or one whose buttons are not
   // on screen, at the top. One the plugin already shows in its status line or a step is not repeated.
   const [claims, setClaims] = useState(0);
@@ -645,12 +657,14 @@ function PluginDetail({ plugin, enabled, busy, notice, run, bridge, onBack }: { 
 }
 
 // The view to draw: the live one, or while the plugin starts again the one it showed last (`stale`).
+// Also kept once it runs again until its first view arrives, so the page does not empty for that moment.
 function useLastView(plugin: PluginInfo): { view: PluginView | null; stale: boolean } {
   const last = useRef<PluginView | null>(null);
+  const coming = plugin.state === 'starting' || plugin.state === 'running';
   if (plugin.state === 'running' && plugin.view) last.current = plugin.view;
-  else if (plugin.state !== 'starting') last.current = null;
+  else if (!coming) last.current = null;
   if (plugin.view) return { view: plugin.view, stale: false };
-  return plugin.state === 'starting' && last.current ? { view: last.current, stale: true } : { view: null, stale: false };
+  return coming && last.current ? { view: last.current, stale: true } : { view: null, stale: false };
 }
 // The plugin's status line or one of its steps already says this.
 const repeats = (view: PluginView, text: string) => Boolean(text) && (Boolean(view.status?.text.includes(text)) || (view.setup ?? []).some(step => Boolean(step.detail?.includes(text))));
@@ -690,6 +704,8 @@ function SetupGuide({ steps, complete, adeButton, content }: { steps: GuideStep[
   const own = pluginSteps(steps);
   if (complete && own.length === 0) return null;
   const required = steps.filter(step => !step.optional), done = required.filter(step => step.status === 'done').length;
+  // The step to do now came undone while later ones are still done (an account link that ended): say it is needed again.
+  const again = Boolean(current && current.status === 'todo' && steps.slice(steps.indexOf(current) + 1).some(step => !step.optional && step.status === 'done'));
   if (complete && !shown) return <div className="plugin-guide-done">
     <span className="plugin-step-mark" data-status="done"><Icon name="check" size={14} /></span>
     <span><strong>설정을 마쳤습니다</strong><small>{own.length}개 단계 완료, 아래에서 설정을 바꿀 수 있습니다</small></span>
@@ -715,7 +731,7 @@ function SetupGuide({ steps, complete, adeButton, content }: { steps: GuideStep[
           <button type="button" className="plugin-step-head" aria-expanded={expanded} onClick={() => setOpen(expanded ? '' : step.id)}>
             <span className="plugin-step-mark" data-status={step.status}>{step.status === 'done' ? <Icon name="check" size={14} /> : step.status === 'error' ? '!' : step.status === 'active' ? <span className="plugin-spinner" aria-hidden="true" /> : index + 1}</span>
             <span className="plugin-step-label">{step.label}{step.optional && <span className="plugin-tag">선택</span>}</span>
-            <span className="plugin-step-state">{stepStateLabel(step, isCurrent)}</span>
+            <span className="plugin-step-state">{isCurrent && again ? '다시 필요' : stepStateLabel(step, isCurrent)}</span>
             <Icon name={expanded ? 'chevronDown' : 'chevronRight'} size={16} />
           </button>
           {expanded && (step.detail || body || action) && <div className="plugin-step-body">

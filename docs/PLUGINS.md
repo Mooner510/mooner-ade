@@ -392,6 +392,22 @@ MoonerADE → 플러그인
 
 모양이 다른 메시지와 `console`을 선언하지 않은 플러그인의 메시지는 버립니다.
 
+#### 터미널 모드 (`console.pty`)
+
+`init.features`에 `console.pty`가 있고, 플러그인이 `link`에 `pty: true`를 보내면(서버가 의사 터미널을 열 수 있다는 뜻) 탭은 명령 목록 대신
+xterm 터미널을 그립니다. 글꼴, 색, 커서 같은 설정은 앱의 터미널과 같습니다. 서버가 이전 데몬이어서 `pty`가 없으면 탭은 명령 모드로 돌아갑니다.
+터미널 모드는 사람이 누른 키만 플러그인에 보냅니다. 명령 모드와 같이 로컬 서버를 지나지 않고, AI 에이전트에게 길을 주지 않습니다.
+
+| 방향 | 메시지 |
+|---|---|
+| MoonerADE → 플러그인 | `{type:'console', op:'pty', run, cols, rows}`: 터미널을 엽니다. `run`은 탭이 정하고, 크기는 1~500입니다 |
+| | `{type:'console', op:'input', run, data}`: 탭에서 사람이 입력한 키(UTF-8 텍스트, 64 KiB 이하). Ctrl-C는 `\x03`이라 `signal`이 필요 없습니다 |
+| | `{type:'console', op:'resize', run, cols, rows}`: 탭 크기가 바뀌었습니다 |
+| | `signal`(`TERM`)은 탭을 닫을 때 쏩니다 |
+| 플러그인 → MoonerADE | 명령 모드와 같은 `phase`, `started`, `out`(`fd`는 항상 1, 서버가 stderr를 합칩니다), `exit`, `error`, `link` |
+
+플러그인은 `pty` 안에서 자기 잠금(예: 15분 유휴)을 지켜야 합니다. 잠겨 있을 때 온 `input`은 쌓아 두지 말고 버립니다.
+
 ### 채팅 명령 (`slashCommands`, API v3)
 
 `"apiVersion": 3`인 플러그인은 채팅의 `/` 메뉴에 명령을 더할 수 있습니다(8개까지). 사람이 `/이름 나머지 글`을 보내면 채팅에는 입력한 그대로 남고,
