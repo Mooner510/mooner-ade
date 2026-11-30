@@ -1531,3 +1531,48 @@ test('a refusal note leaves Codex or Cursor as a later user message', async t =>
     await until(() => events.some(event => (event.kind === 'user' || event.kind === 'steer') && event.text === '다른 방법으로'));
   }
 });
+
+for (const agent of ['claude', 'codex', 'cursor']) {
+  test(`${agent} chat keeps the name from /rename after the app restarts`, { timeout: 20_000 }, async t => {
+    const ctx = await setup(t, agent);
+    assert.equal(ctx.session.rename('  내 세션  ').title, '내 세션');
+    const restored = await ctx.reopen();
+    assert.equal(restored.state().chatTitle, '내 세션');
+  });
+}
+
+test('/rename also names the Claude transcript, so the CLI lists it', { timeout: 20_000 }, async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-name-'));
+  const sessionId = 'f0000000-0000-4000-8000-000000000002', configDir = path.join(directory, 'claude'), projectDir = path.join(configDir, 'projects', directory.replace(/[^a-zA-Z0-9]/g, '-'));
+  await mkdir(projectDir, { recursive: true });
+  const transcript = path.join(projectDir, `${sessionId}.jsonl`);
+  await writeFile(transcript, '');
+  const options = { directory, id: 'named', cwd: directory, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-control.mjs', import.meta.url))], env: { CLAUDE_CONFIG_DIR: configDir, ADE_TEST_CLAUDE_SESSION: sessionId } };
+  let session = await openChatSession(options);
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true }); });
+  await session.send('hello'); await until(() => session.state().sessionId === sessionId);
+  session.rename('내 세션');
+  for (let i = 0; i < 200 && !(await readFile(transcript, 'utf8')).includes('"customTitle"'); i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.match(await readFile(transcript, 'utf8'), /"type":"custom-title","customTitle":"내 세션","sessionId":"f0000000-0000-4000-8000-000000000002"/);
+  // After a restart the same name is not appended again.
+  await session.close(); session = await openChatSession(options);
+  await session.send('again'); await until(() => session.state().status === 'idle'); await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal((await readFile(transcript, 'utf8')).split('\n').filter(line => line.includes('"customTitle"')).length, 1);
+});
+
+test('/rename names the Codex thread and the Cursor store', async t => {
+  const sent = [];
+  const protocol = createChatProtocol('codex', { write: async line => { const message = JSON.parse(line); sent.push(message); queueMicrotask(() => protocol.handle({ id: message.id, result: message.method === 'thread/start' ? { thread: { id: 't1' }, model: 'm' } : message.method === 'model/list' || message.method === 'skills/list' ? { data: [] } : {} })); }, emit: () => {} });
+  await protocol.initialize({ permissionMode: 'default', addDirs: [] }, '/repo');
+  await protocol.rename('내 세션');
+  assert.deepEqual(sent.find(message => message.method === 'thread/name/set').params, { threadId: 't1', name: '내 세션' });
+
+  const { DatabaseSync } = await import('node:sqlite'), { renameCursorSession } = await import('../apps/local-server/src/cursor-sessions.js');
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-cursor-name-')); t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'store.db'), id = 'a0000000-0000-4000-8000-000000000003', db = new DatabaseSync(file);
+  db.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)');
+  db.prepare("INSERT INTO meta VALUES ('0', ?)").run(Buffer.from(JSON.stringify({ agentId: id, name: 'old', other: 1 })).toString('hex')); db.close();
+  assert.equal(await renameCursorSession(file, '내 세션'), true);
+  const read = new DatabaseSync(file, { readOnly: true }), meta = JSON.parse(Buffer.from(read.prepare("SELECT value FROM meta WHERE key='0'").get().value, 'hex').toString('utf8')); read.close();
+  assert.deepEqual(meta, { agentId: id, name: '내 세션', other: 1 });
+});

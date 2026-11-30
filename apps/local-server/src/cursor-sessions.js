@@ -38,6 +38,19 @@ export async function listCursorSessions({ cwd, configDir = cursorConfigDir() })
   return sessions.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+// The name `cursor-agent ls` and listCursorSessions show lives in the store's meta row. One short UPDATE; the caller treats a locked or unknown store as "not now".
+export async function renameCursorSession(file, name) {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(file, { timeout: 2000 });
+  try {
+    const raw = db.prepare("SELECT value FROM meta WHERE key='0'").get();
+    const meta = JSON.parse(Buffer.from(raw?.value ?? '', 'hex').toString('utf8'));
+    if (typeof meta.agentId !== 'string') return false;
+    db.prepare("UPDATE meta SET value=? WHERE key='0'").run(Buffer.from(JSON.stringify({ ...meta, name })).toString('hex'));
+    return true;
+  } finally { db.close(); }
+}
+
 // A SQLite backup includes committed WAL pages; copying store.db alone can silently drop the last response.
 export async function backupCursorStore(source, destination, sessionId, snapshotMeta) {
   const { DatabaseSync, backup } = await import('node:sqlite');

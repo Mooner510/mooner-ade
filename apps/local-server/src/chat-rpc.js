@@ -605,6 +605,8 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
         return { modelApplied, modelRejected };
       }
     },
+    // The thread's own name (what `codex resume` lists). Only a live thread can take it; the chat keeps the name either way.
+    async rename(name) { if (agent === 'codex' && sessionId) await request('thread/name/set', { threadId: sessionId, name }); },
     // Codex takes the approval policy, reviewer and sandbox with every turn/start, so changing them needs no restart. A bypass switch also settles what is
     // already waiting: the running turn keeps the policy it started with (and would keep asking), so its requests are accepted here instead.
     async setPermissions({ permissionMode, sandbox, network }) {
