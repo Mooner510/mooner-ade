@@ -90,20 +90,20 @@ function windowsTable({ timeoutMs }) {
   return Object.assign(table, { close() { child?.kill(); child = null; } });
 }
 
-// Callers that ask while a `ps` listing is running share it (a full listing costs tens of milliseconds of CPU, and the polling timer, the busy check, the terminal's
-// running-command lookups and the quit check used to start one each, several at once while an agent streamed). A listing that has finished is reused only by a caller that
-// says it can live with an old one (`maxAgeMs`, the polling timer): a check that asks "is that process running now?" right after something started it must see it.
+// A check that asks "is that process running now?" right after something started it needs a listing taken after that moment, so it always takes its own. Only a caller that
+// says it can live with an old one (`maxAgeMs`: the polling timer, which would otherwise list every few seconds on top of the checks) joins a listing that is running or
+// finished within that age; the checks' own listings are the ones it joins.
 function psTable({ timeoutMs, now = Date.now }) {
-  let shared = null;
+  let latest = null;
   const table = (_roots, { maxAgeMs = 0 } = {}) => {
-    if (shared && (!shared.doneAt || now() - shared.doneAt < maxAgeMs)) return shared.promise;
-    const mine = shared = { doneAt: 0, promise: null };
+    if (maxAgeMs > 0 && latest && (!latest.doneAt || now() - latest.doneAt < maxAgeMs)) return latest.promise;
+    const mine = latest = { doneAt: 0, promise: null };
     mine.promise = new Promise(resolve => {
       execFile('ps', ['-A', '-o', 'pid=,ppid=,args='], { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (error, out) => resolve(error ? null : parseProcessTable(out)));
     }).then(result => {
       mine.doneAt = now();
       // A failed listing is not kept: the next caller asks again.
-      if (result === null && shared === mine) shared = null;
+      if (result === null && latest === mine) latest = null;
       return result;
     });
     return mine.promise;

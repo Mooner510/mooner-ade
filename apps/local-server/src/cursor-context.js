@@ -126,9 +126,11 @@ export async function readCursorStoreUsage(sessionId, { query = run, storePath =
   const db = typeof storePath === 'function' ? await storePath(sessionId) : storePath;
   if (!db) return null;
   const key = await stamp(db), known = key !== '|' ? lastRead.get(db) : null;
-  if (known?.key === key) return known.value && { ...known.value, at: Date.now() };
+  if (known?.key === key) return { ...known.value, at: Date.now() };
   const value = await readStore(db, query);
-  if (key !== '|') { lastRead.set(db, { key, value }); if (lastRead.size > 32) lastRead.delete(lastRead.keys().next().value); }
+  // Only a reading that found something is kept: a null may be a busy database or a failed sqlite3, and the file would not change to make it be read again.
+  if (key !== '|' && value) { lastRead.set(db, { key, value }); if (lastRead.size > 32) lastRead.delete(lastRead.keys().next().value); }
+  else lastRead.delete(db);
   return value;
 }
 

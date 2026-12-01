@@ -18,7 +18,9 @@ export const CacheTimer = memo(function CacheTimer({ cache, warn = 20, quiet }: 
     setNow(Date.now());
     if (done || Date.now() >= expires) return; // a compacted chip has no countdown to tick
     const timer = setInterval(() => { const time = Date.now(); if (!document.hidden) setNow(time); if (time >= expires) { clearInterval(timer); setNow(time); } }, 1000);
-    return () => clearInterval(timer);
+    const shown = () => { if (!document.hidden) setNow(Date.now()); }; // a window that comes back shows the count at once
+    document.addEventListener('visibilitychange', shown);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', shown); };
   }, [expires, !!done]);
   const { state, left, total } = cacheTimerState(cache, now, warn);
   const bare = quiet && state === 'hot'; // the sidebar shows only the flame while there is plenty of time left

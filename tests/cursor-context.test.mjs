@@ -92,3 +92,14 @@ test('a store that has not changed since the last reading is not read again', as
   await readCursorStoreUsage('sess', { query, storePath: db });
   assert.equal(queries, 4, 'a changed store is read');
 });
+
+test('a reading that found nothing is not kept: the next poll asks again even when the store did not change', async () => {
+  const dbDir = await mkdtemp(path.join(os.tmpdir(), 'ade-cursor-db-'));
+  const db = path.join(dbDir, 'store.db');
+  await writeFile(db, 'a');
+  let queries = 0;
+  const busy = async () => { queries += 1; return null; };
+  assert.equal(await readCursorStoreUsage('sess', { query: busy, storePath: db }), null);
+  assert.equal(await readCursorStoreUsage('sess', { query: busy, storePath: db }), null);
+  assert.equal(queries, 2, 'both polls read');
+});

@@ -163,3 +163,11 @@ test('a server that cannot start is not left running and does not hang the call'
   assert.equal(answer.body.error.code, -32603);
   assert.equal(gateway.running(), 0, 'the silent process was stopped');
 });
+
+test('a server started by initialize alone is stopped when no call follows', async t => {
+  const { post, gateway } = await up(t, { idleMs: 150 });
+  const init = await post('fake_tools', { jsonrpc: '2.0', id: 1, method: 'initialize' }, { cwd: folder(t) });
+  assert.equal(init.body.result.serverInfo.name, 'fake');
+  assert.equal(gateway.running(), 1);
+  assert.ok(await until(() => gateway.running() === 0), 'the idle stop was armed by the initialize');
+});

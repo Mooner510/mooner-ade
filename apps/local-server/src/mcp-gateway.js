@@ -74,7 +74,9 @@ function createRunner({ name, spec, cwd, env, spawnProcess, idleMs, startTimeout
     return new Promise(resolve => {
       send({ method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'mooner-ade-gateway', version: '1' } } }, startTimeoutMs).then(answer => {
         if (answer.error || child !== proc) { const text = answer.error?.message ?? 'stopped'; stop(); resolve(failure(-32603, `${name}: ${text}${stderr ? ` (${stderr.trim().slice(-300)})` : ''}`)); return; }
-        init = answer.result; write({ method: 'notifications/initialized' }); resolve(null);
+        init = answer.result; write({ method: 'notifications/initialized' }); runner.lastUsed = Date.now();
+        armIdle(); // a session that initializes and never calls anything must not keep the process for good
+        resolve(null);
       });
     });
   }

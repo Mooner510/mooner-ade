@@ -23,8 +23,11 @@ export function takeSlot(root, slots, { pid = process.pid, isAlive = alive } = {
       let holder = 0;
       try { holder = Number(fs.readFileSync(path.join(dir, 'pid'), 'utf8').trim()); } catch { if (Date.now() - (fs.statSync(dir, { throwIfNoEntry: false })?.mtimeMs ?? 0) < 10_000) continue; }
       if (holder && isAlive(holder)) continue;
-      // Its run is gone. Whoever removes the folder first takes the slot; a loser of that race looks at the next one.
-      try { fs.rmSync(dir, { recursive: true }); fs.mkdirSync(dir); } catch { continue; }
+      // Its run is gone. A rename is atomic, so only one waiter moves the old folder away and then makes the new one; the others look at the next slot.
+      const stale = `${dir}.stale-${pid}-${Math.random().toString(36).slice(2)}`;
+      try { fs.renameSync(dir, stale); } catch { continue; }
+      fs.rmSync(stale, { recursive: true, force: true });
+      try { fs.mkdirSync(dir); } catch { continue; }
     }
     fs.writeFileSync(path.join(dir, 'pid'), String(pid));
     return { dir, release: () => fs.rmSync(dir, { recursive: true, force: true }) };

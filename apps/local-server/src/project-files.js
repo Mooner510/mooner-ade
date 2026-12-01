@@ -35,7 +35,8 @@ function signature(stat) { return `${stat.dev}:${stat.ino}:${stat.mode}:${stat.s
 
 // Every open editor asks for its file once a second (Editor.tsx), and each answer read and hashed it all. A small file whose inode, size and (nanosecond) mtime and ctime
 // are those of the last reading has the same text, so that reading is returned; a file that is touched or written is read again.
-const readings = new Map(), READING_MAX_BYTES = 256 * 1024, READINGS_KEPT = 16;
+// On a volume with coarse timestamps (FAT, some network mounts) a rewrite of the same size within one tick keeps the stamp, so a reading also expires after 5 seconds.
+const readings = new Map(), READING_MAX_BYTES = 256 * 1024, READINGS_KEPT = 16, READING_MAX_AGE_MS = 5000;
 
 async function snapshot(target) {
   let handle;
@@ -46,7 +47,7 @@ async function snapshot(target) {
     const stat = await handle.stat({ bigint: true });
     if (!stat.isFile() || stat.size > maxBytes) throw unsupported();
     const known = readings.get(target), stamp = signature(stat);
-    if (known?.stamp === stamp) return { file: known.file, mode: known.mode };
+    if (known?.stamp === stamp && Date.now() - known.at < READING_MAX_AGE_MS) return { file: known.file, mode: known.mode };
     const bytes = Buffer.alloc(Number(stat.size) + 1);
     let offset = 0;
     while (offset < bytes.length) {
@@ -65,7 +66,7 @@ async function snapshot(target) {
     // The revision is the content alone: a touch, chmod, sync tool or xattr changes mtime/ctime without changing the text, and that must not look like someone else's edit.
     const revision = createHash('sha256').update(content).digest('hex');
     const result = { file: { revision, content: value }, mode: Number(stat.mode & 0o777n) };
-    if (offset <= READING_MAX_BYTES) { readings.delete(target); readings.set(target, { stamp, ...result }); if (readings.size > READINGS_KEPT) readings.delete(readings.keys().next().value); }
+    if (offset <= READING_MAX_BYTES) { readings.delete(target); readings.set(target, { stamp, at: Date.now(), ...result }); if (readings.size > READINGS_KEPT) readings.delete(readings.keys().next().value); }
     else readings.delete(target);
     return result;
   } catch (error) {
