@@ -11,15 +11,15 @@ async function topology(t) {
   const hostA = await fakeHub(t, { hostId: 'ade-a', hostName: 'ade-a', api: action => ({ who: 'A', action }) });
   const hostB = hostA.addHost({ hostId: 'ade-b', hostName: 'ade-b', api: action => ({ who: 'B', action }) });
   // Each device is signed in to the same Hub (the same account) with its own store, key and tokens.
-  const device = async hostname => {
-    const store = memoryStore(), client = createRemoteClient({ store, baseUrl: hostA.url, minPollMs: 0, backoff: fast, hostname: () => hostname });
+  const device = async (hostname, own = null) => {
+    const store = memoryStore(), client = createRemoteClient({ store, baseUrl: hostA.url, minPollMs: 0, backoff: fast, hostname: () => hostname, ownHostId: () => own });
     await client.signInStart(); await client.signInWait();
     return { client, store };
   };
   const links = [];
   t.after(() => { for (const link of links) link.close(); });
   const open = async (client, hostId) => { const link = client.link(hostId); links.push(link); await link.whenOpen(); return link; };
-  const [adeA, adeB, phone] = [await device('ade-a'), await device('ade-b'), await device('pixel')];
+  const [adeA, adeB, phone] = [await device('ade-a', 'ade-a'), await device('ade-b', 'ade-b'), await device('pixel')];
   return { hub: hostA, hostA: { hostId: 'ade-a', pairLink: hostA.pairLink, state: hostA.state }, hostB, adeA, adeB, phone, open };
 }
 
@@ -65,15 +65,15 @@ test('pairing is per direction: ADE A paired B, ADE B did not pair A, and a PC a
   assert.equal(closed[0]?.code, 'DENIED');
 });
 
-test('every device lists every PC of the account; a PC whose name is this PC\'s is flagged, not hidden', async t => {
+test('every device lists the PCs of the account except its own, told apart by Hub id and not by name', async t => {
   const { adeA, adeB, phone, hostA, hostB } = await topology(t);
-  for (const device of [adeA, adeB, phone]) assert.deepEqual((await device.client.hosts()).map(host => host.hostId), ['ade-a', 'ade-b']);
-  // ADE A runs PC A: its list names that entry as its own host name; the phone has no PC of its own.
-  assert.deepEqual((await adeA.client.hosts()).map(host => host.self), [true, false]);
-  assert.deepEqual((await adeB.client.hosts()).map(host => host.self), [false, true]);
-  assert.deepEqual((await phone.client.hosts()).map(host => host.self), [false, false]);
+  // ADE A runs PC A, whose Hub id it knows: that entry is left out of its list. The phone has no PC of its own.
+  assert.deepEqual((await adeA.client.hosts()).map(host => host.hostId), ['ade-b']);
+  assert.deepEqual((await adeB.client.hosts()).map(host => host.hostId), ['ade-a']);
+  assert.deepEqual((await phone.client.hosts()).map(host => host.hostId), ['ade-a', 'ade-b']);
   // An offline PC is listed as offline for everyone, and the others stay reachable.
   hostB.state.online = false;
-  assert.deepEqual((await adeA.client.hosts()).map(host => host.online), [true, false]);
+  assert.deepEqual((await adeA.client.hosts()).map(host => host.online), [false]);
+  assert.deepEqual((await phone.client.hosts()).map(host => host.online), [true, false]);
   void hostA;
 });

@@ -415,12 +415,20 @@ body.resizing .right-panel { transition: none; }
 .claude-follow-up .icon-btn { width: 22px; height: 22px; }
 .claude-follow-up textarea { width: 100%; box-sizing: border-box; resize: vertical; margin: 6px 0; font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 6px; }
 .tab-strip { background: var(--raised); flex-wrap: nowrap; gap: 0; flex-shrink: 0; border-bottom: 1px solid var(--border); }
-.tabs { display: flex; flex: 1; overflow-x: auto; min-width: 0; scrollbar-width: none; }
-.tab { display: flex; align-items: center; gap: 6px; padding: 0 4px 0 12px; height: 32px; cursor: pointer; white-space: nowrap; color: var(--muted); border-right: 1px solid var(--border); }
-.tab.active { background: var(--surface); color: var(--fg); box-shadow: inset 0 -1px 0 var(--accent); }
+.tabs { display: flex; gap: 2px; padding: 3px 4px; flex: 1; overflow-x: auto; min-width: 0; scrollbar-width: none; }
+.tab { display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; height: 26px; border-radius: 8px; cursor: pointer; white-space: nowrap; color: var(--muted); transition: background .12s, color .12s; }
+.tab:hover { background: var(--hover); }
+.tab.active { background: var(--surface); color: var(--fg); box-shadow: 0 0 0 1px var(--border); }
 .tab.preview span { font-style: italic; }
-.tab button { width: 18px; padding: 0; border-radius: 3px; opacity: 0; line-height: 1.4; }
-.tab.active button, .tab:hover button { opacity: 1; }
+.tab button { display: grid; place-items: center; flex: none; width: 18px; height: 18px; padding: 0; border-radius: 50%; opacity: 0; }
+.tab.active button, .tab:hover button, .tab button:focus-visible { opacity: 1; }
+.tab.pinned button { opacity: 1; color: var(--accent); }
+.tab.pin-nudge { animation: pin-nudge .32s var(--ease-out); }
+@keyframes pin-nudge { 20% { transform: translateX(-3px); } 45% { transform: translateX(3px); } 70% { transform: translateX(-2px); } }
+.pin-notice { position: absolute; top: 38px; left: 8px; z-index: 6; display: flex; align-items: center; gap: 6px; max-width: calc(100% - 16px); padding: 6px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--raised); color: var(--fg); font-size: 12px; box-shadow: 0 6px 18px #0006; animation: pin-notice-in .16s var(--ease-out); pointer-events: none; }
+.pin-notice .icon { color: var(--accent); }
+@keyframes pin-notice-in { from { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .tab.pin-nudge, .pin-notice { animation: none; } }
 /* Unsaved edits: a dot in place of the close button (VS Code); hover or keyboard focus brings the X back. */
 .tab button.unsaved { opacity: 1; position: relative; }
 .tab button.unsaved i { position: absolute; inset: 50% auto auto 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--fg); }
@@ -429,6 +437,14 @@ body.resizing .right-panel { transition: none; }
 .group-actions { display: flex; padding: 0 4px; flex-shrink: 0; }
 .group-actions button { color: var(--muted); padding: 2px 6px; }
 .editor { flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
+.md-file-view { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.md-file-modes { position: absolute; top: 6px; right: 18px; z-index: 5; display: flex; gap: 1px; padding: 2px; border: 1px solid var(--border); border-radius: 7px; background: var(--raised); opacity: .4; transition: opacity .15s; }
+.md-file-modes:is(:hover, :focus-within) { opacity: 1; }
+.md-file-modes button { padding: 1px 8px; border-radius: 5px; color: var(--muted); font-size: 11.5px; }
+.md-file-modes button[aria-pressed=true] { color: var(--fg); background: var(--selected); }
+.md-file-edit { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.md-file-edit[hidden] { display: none; }
+.md-file-preview { flex: 1; min-height: 0; overflow: auto; padding: 34px 24px 16px; }
 .media-viewer { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .media-stage { flex: 1; min-height: 0; display: flex; overflow: auto; padding: 16px; background: repeating-conic-gradient(color-mix(in srgb, var(--fg) 6%, transparent) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
 .media-stage > img, .media-stage > video { margin: auto; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 3px; cursor: zoom-in; }
@@ -2119,6 +2135,10 @@ dialog.image-modal .icon-btn { position: absolute; top: 8px; right: 8px; backgro
 /* markdown */
 /* A grid's implicit column is `auto`, whose minimum is the widest unbreakable token inside (a long id, URL or path): the column then outgrew the message and the lines were cut at its edge instead of breaking. minmax(0, 1fr) keeps it at the message width, where overflow-wrap breaks the token. */
 .md, .md ul, .md ol { grid-template-columns: minmax(0, 1fr); }
+.chat-stat-tip-inline:popover-open { display: inline-flex; align-items: center; gap: 8px; }
+.chat-stat-tip-inline strong { display: inline; margin: 0; }
+.chat-stat-tip-inline > span:not(.chat-stat-tip-sep) { display: inline; font-weight: 450; color: color-mix(in srgb, var(--fg) 72%, var(--muted)); }
+.chat-stat-tip-sep { display: block; align-self: stretch; width: 1px; margin: 1px 0; background: rgb(128 128 128 / .3); }
 .md { display: grid; gap: 8px; min-width: 0; }
 .md > * { margin: 0; }
 .md :is(h3, h4, h5, h6) { font-weight: 600; line-height: 1.35; }
@@ -3386,8 +3406,6 @@ dialog.feedback-annotate[open] { max-height: calc(100dvh - 2 * max(16px, calc(va
 .stats-sub-spark { display: block; width: 100%; height: 32px; }
 .stats-sub-area { fill: color-mix(in srgb, var(--s4) 18%, transparent); }
 .stats-sub-line { fill: none; stroke: var(--s4); stroke-width: 1.5; }
-.key-term { display: inline-flex; flex-direction: row; align-items: center; gap: 4px; margin-right: 4px; color: var(--muted); font-size: 11px; white-space: nowrap; cursor: pointer; }
-.key-term input { margin: 0; width: auto; flex: none; }
 
 /* Claude Code and Codex CLI update notice under a chat's title (ClaudeUpdateNotice.tsx) */
 .chat-update { flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 3px 10px; font-size: 12px; color: var(--fg); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); border-bottom: 1px solid var(--border); }

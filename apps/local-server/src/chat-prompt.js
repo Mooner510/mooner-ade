@@ -1,5 +1,4 @@
-// The system prompt a chat gets (Claude: --append-system-prompt-file, Codex: developerInstructions): how to write a file path so the chat can make it
-// clickable, how to show color values, and how to write UI blocks when Settings > "인터랙티브 UI" is on.
+// ADE response instructions for Claude, Codex and Cursor chats.
 import { UI_PROMPT } from './chat-ui-prompt.js';
 
 export const FILE_PROMPT = `# File paths
@@ -23,8 +22,22 @@ Before your first edit in a git repository, decide whether to do the work in a g
 - The task will take long or touch many files: a feature in several steps, a refactor, a migration, or anything you expect to need many tool rounds.
 Do not switch for a quick fix, read-only work or questions. Never switch after you already changed files in the shared folder (the changes would stay behind), and skip it when you already work in a worktree (git rev-parse --git-dir and git rev-parse --git-common-dir print different paths). Say in one line that you moved and why. Do not merge or leave the worktree on your own; when you finish, tell the user the branch holds unmerged work (the user merges it from the worktree panel).`;
 
-// Prompt features are pinned when a chat starts so a resume can reuse its prompt cache.
+// Claude and Codex pin these options when a chat starts so a resume can reuse its prompt cache.
 export function chatPrompt(interactiveUi, fileLinks, agent, mediaBlocks, colorChips, worktreeGuide) {
-  const parts = [...(agent === 'codex' ? [CODEX_QUESTION_PROMPT] : []), ...(fileLinks ? [FILE_PROMPT] : []), ...(interactiveUi ? [UI_PROMPT] : []), ...(mediaBlocks ? [MEDIA_PROMPT] : []), ...(colorChips && agent !== 'cursor' ? [COLOR_PROMPT] : []), ...(worktreeGuide && agent === 'claude' ? [WORKTREE_PROMPT] : [])];
+  const parts = [...(agent === 'codex' ? [CODEX_QUESTION_PROMPT] : []), ...(fileLinks ? [FILE_PROMPT] : []), ...(interactiveUi ? [UI_PROMPT] : []), ...(mediaBlocks ? [MEDIA_PROMPT] : []), ...(colorChips ? [COLOR_PROMPT] : []), ...(worktreeGuide && agent === 'claude' ? [WORKTREE_PROMPT] : [])];
   return parts.length ? parts.join('\n\n') : undefined;
+}
+
+const CURSOR_INSTRUCTIONS_START = '[Mooner ADE response instructions]\n';
+const CURSOR_MESSAGE_START = '\n\n[Mooner ADE message]\n';
+
+// ACP carries the instructions as part of the text. Keep the delimiters stable for session imports.
+export function cursorPromptText(text, instructions) {
+  return `${CURSOR_INSTRUCTIONS_START}${instructions}${CURSOR_MESSAGE_START}${text}`;
+}
+
+export function cursorMessageText(text) {
+  if (!text.startsWith(CURSOR_INSTRUCTIONS_START)) return text;
+  const start = text.indexOf(CURSOR_MESSAGE_START, CURSOR_INSTRUCTIONS_START.length);
+  return start === -1 ? text : text.slice(start + CURSOR_MESSAGE_START.length);
 }

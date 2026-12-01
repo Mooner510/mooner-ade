@@ -2,6 +2,7 @@ import readline from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { cursorMessageText } from '../../apps/local-server/src/chat-prompt.js';
 
 const cursor = process.argv.includes('cursor'), send = value => process.stdout.write(JSON.stringify(value) + '\n');
 const reply = (id, result) => send({ id, result });
@@ -93,8 +94,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   } else if (raw.method === 'session/new' || raw.method === 'session/load') { sessionId = p.sessionId ?? sessionId; reply(raw.id, cursorInfo()); }
   else if (raw.method === 'turn/start' || raw.method === 'session/prompt') {
     turnId = `turn-${++count}`; promptId = raw.id;
-    const text = (p.input ?? p.prompt).find(item => item.type === 'text').text;
-    if (process.env.FAKE_CHAT_PROMPT_LOG) fs.writeFileSync(process.env.FAKE_CHAT_PROMPT_LOG, text);
+    const sentText = (p.input ?? p.prompt).find(item => item.type === 'text').text;
+    if (process.env.FAKE_CHAT_PROMPT_LOG) fs.writeFileSync(process.env.FAKE_CHAT_PROMPT_LOG, sentText);
+    const text = cursor ? cursorMessageText(sentText) : sentText;
     if (!cursor) {
       reply(raw.id, { turn: { id: turnId } });
       notify('turn/started', { threadId: sessionId, turn: { id: turnId } });

@@ -1,4 +1,4 @@
-import { appKey, appKeyDefs, appKeyInTerminalByDefault, combosOverlap, showAppKey } from './shortcuts';
+import { appKey, appKeyDefs, appKeysOf, combosOverlap, defaultKeys, keymaps, showAppKey, type Keymap } from './shortcuts';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { api } from './api';
 import { edgeHaptic, haptic, hapticSupported, hapticTarget } from './haptic';
@@ -24,6 +24,7 @@ import { accentChoices } from './Setup';
 import { trustLabel } from './mcp-trust';
 import { countdownPositionOptions, updatesBridge, type CountdownPosition } from './AppUpdate';
 import { ApiError, call, remoteClient } from './transport';
+import { setSwipeOpenChoice, useMobile, useSwipeOpenChoice } from './mobile';
 
 type Desktop = { setZoom(percent: number): void; appInfo(): Promise<{ version: string; dev?: boolean; lastSignature?: string }>; checkUpdate(): Promise<string>; getBetaUpdates(): Promise<boolean>; setBetaUpdates(beta: boolean): Promise<boolean>; getSystemCa(): Promise<boolean>; setSystemCa(on: boolean): Promise<boolean> };
 const desktop = () => (window as unknown as { adeDesktop?: Partial<Desktop> }).adeDesktop;
@@ -664,6 +665,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...settings, [key]: value });
   const number = (key: 'fontSize' | 'terminalFontSize' | 'scrollback' | 'sidebarWidth' | 'diffRefresh' | 'lineHeight' | 'cacheWarn' | 'cacheSendWarnMinutes' | 'idleCompactMinK' | 'usageRefresh' | 'letterSpacing' | 'scrollSensitivity' | 'minimumContrast' | 'diffContextLines' | 'systemRefresh' | 'reviewWidth' | 'chatFontSize' | 'chatComposerMax' | 'uiZoom' | 'diffComputeMs', min: number, max: number, step = 1) =>
     <input type="number" min={min} max={max} step={step} value={settings[key]} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= min && value <= max && (step < 1 || Number.isInteger(value))) set(key, value as never); }} />;
+  const mobile = useMobile(), swipeOpen = useSwipeOpenChoice();
   const toggle = (key: 'dimInactivePanes' | 'cursorBlink' | 'copyOnSelect' | 'notifyDone' | 'notifyApproval' | 'notifySound' | 'notifyLooking' | 'cacheTimer' | 'cacheSendWarn' | 'idleCompact' | 'tips' | 'followUpQueue' | 'interactiveUi' | 'artifactAlways' | 'usageColors' | 'claudeSession' | 'rightClickPaste' | 'optionAsMeta' | 'confirmClose' | 'boldBright' | 'terminalGpu' | 'diffIgnoreWhitespace' | 'diffFoldUnchanged' | 'clock12h' | 'clockSeconds' | 'chatToolsOpen' | 'chatAutoScroll' | 'chatSmoothStream' | 'sidebarCompact' | 'animateInBackground' | 'confirmCloseChat' | 'confirmCloseProject' | 'treeGitColors' | 'feedbackAgentTool' | 'feedbackAiContext' | 'chatDarker') =>
     <input type="checkbox" role="switch" checked={settings[key]} onChange={event => set(key, event.target.checked as never)} />;
   // Switch on = the agent is not in the list (shown / alerting).
@@ -733,7 +735,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
       {settings.cacheSendWarn && <Row title="경고 기준 남은 시간(분)" hint="1시간 캐시의 남은 시간이 이 값 이하이면 경고합니다. 5분 캐시는 식은 뒤에만 경고합니다. (1–60분)">{number('cacheSendWarnMinutes', 1, 60)}</Row>}
       <Row title="캐시 만료 전 자동 Compact (채팅)" hint="1시간 캐시의 채팅이 쉬는 동안 캐시가 식기 직전에 /compact를 한 번 실행해, 돌아왔을 때 요약만 새로 기록되게 합니다. 요약은 세부 내용을 잃고, 돌아오지 않아도 사용량을 씁니다. 5분 캐시는 제외, 채팅마다 /idlecompact로 바꿀 수 있습니다. 터미널은 Claude Code가 직접 합니다.">{toggle('idleCompact')}</Row>
       {settings.idleCompact && <Row title="자동 Compact 기준(k 토큰)" hint="컨텍스트가 이 크기 이상일 때만 합니다. 기본 200k, 최소 100k. (100–1000)">{number('idleCompactMinK', 100, 1000)}</Row>}
-      <Row title="팁 표시" hint="기능과 단축키를 소개하는 팁을 한 번씩 표시합니다.">{toggle('tips')}</Row>
+      {!isRemote && <Row title="팁 표시" hint="기능과 단축키를 소개하는 팁을 한 번씩 표시합니다.">{toggle('tips')}</Row>}
       <Row title="Follow-up 대기열 (Tab)" hint="Claude가 작업 중일 때 입력창에서 Tab을 누르면 메시지를 대기열에 넣고 작업이 끝나면 보냅니다. 끄면 Tab은 항상 Claude Code로 전달됩니다.">{toggle('followUpQueue')}</Row>
       <Row title="인터랙티브 UI" hint="계산기, 폼, 미리보기처럼 UI가 더 나은 답변을 채팅 안에서 직접 조작할 수 있게 보여 줍니다. 격리된 샌드박스에서 실행되며, 끄면 코드 블록으로 표시됩니다. 새 채팅부터 적용됩니다.">{toggle('interactiveUi')}</Row>
       <Row title="Artifact 항상 켜기" hint="기본은 메시지에 ‘artifact’, ‘아티팩트’가 들어갈 때만 그 채팅에서 Artifact 도구를 켭니다. 이 옵션을 켜면 모든 채팅이 처음부터 켜지지만 요청마다 컨텍스트가 약 1.3만 토큰 늘어납니다.">{toggle('artifactAlways')}</Row>
@@ -792,6 +794,10 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
               <Row title="프로젝트 사이드바 너비" hint="사이드바 경계를 끌어서도 바꿀 수 있습니다. (160–480px)" preview="sidebarWidth">{number('sidebarWidth', 160, 480)}</Row>
             </Advanced>}
           </Group>
+          {/* A choice of this device, not of the PC (mobile.ts): the PC does not know which window is a phone. */}
+          {mobile && <Group title="모바일">
+            <Row title="밀어서 사이드바 열기" hint="설정이나 대화상자가 열려 있지 않을 때, 화면을 오른쪽으로 밀면 프로젝트 사이드바가 열립니다. 코드나 표처럼 옆으로 스크롤되는 곳과 터미널, 편집기, 입력창에서는 그 동작이 우선합니다."><input type="checkbox" role="switch" aria-label="밀어서 사이드바 열기" checked={swipeOpen} onChange={event => setSwipeOpenChoice(event.target.checked)} /></Row>
+          </Group>}
           {!phone && <Group title="터미널">
             <Row title="글꼴 크기" preview="termSize">{number('terminalFontSize', 8, 40)}</Row>
             <Row title="글꼴" hint="이 컴퓨터에 설치된 글꼴만 목록에 나옵니다." preview="termFont">
@@ -928,6 +934,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
             <Row title="메시지 전송 키" hint="‘Cmd/Ctrl+Enter’를 고르면 Enter는 줄바꿈이 됩니다. Shift+Enter는 항상 줄바꿈입니다.">
               <Dropdown label="메시지 전송 키" value={settings.chatSendKey} options={[{ value: 'enter', label: 'Enter' }, { value: 'mod-enter', label: 'Cmd/Ctrl+Enter' }]} onChange={value => set('chatSendKey', value as Settings['chatSendKey'])} /></Row>
             {!phone && <Row title="ADE에서 복사한 코드는 참조로 붙여넣기" hint="ADE 편집기에서 여러 줄을(또는 선택 없이 한 줄을) 복사하거나 파일 트리에서 파일을 복사한 뒤 채팅 입력창에 붙여넣으면 내용 대신 @경로#줄 참조가 들어갑니다. 원문은 Ctrl/⌘+Shift+V로 붙여넣습니다."><input type="checkbox" role="switch" aria-label="ADE에서 복사한 코드는 참조로 붙여넣기" checked={settings.chatPasteRefs} onChange={event => set('chatPasteRefs', event.target.checked)} /></Row>}
+            <Row title="한글로 친 슬래시 명령 변환" hint="한/영 전환을 잊고 /칟처럼 입력해도 /cle로 읽어 명령 목록에 보여 주고, Tab이나 Enter로 /clear처럼 실제 명령으로 바꿔 줍니다."><input type="checkbox" role="switch" aria-label="한글로 친 슬래시 명령 변환" checked={settings.chatKoreanSlash} onChange={event => set('chatKoreanSlash', event.target.checked)} /></Row>
           </Group>
           <Group title="새 채팅 기본값">
             <p className="setting-note">새 채팅에 적용됩니다. 단, 프로젝트에서 마지막으로 고른 권한 모드, 모델, Effort가 있으면 그 값이 우선합니다(Cursor의 모델/Effort 제외). 에이전트가 지원하는 권한 모드와 Effort만 반영되며(Cursor는 자동 모드가 없어 에이전트 모드로 시작), 채팅마다 입력창 아래에서 바꿀 수 있습니다.</p>
@@ -972,7 +979,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
         {shown('about') && <SectionFrame label="정보" searching={searching}><AboutSettings /><ResetAll onReset={() => onChange(restoreDefaultSettings(settings))} /></SectionFrame>}
         {shown('keys') && <SectionFrame label="단축키" searching={searching}>
           <ShortcutKeys settings={settings} onChange={onChange} />
-          <Row title="둘러보기" hint="처음 실행할 때 보여준 안내를 처음부터 다시 시작합니다."><button onClick={() => { onChange({ ...settings, onboarded: false }); onClose(); }}><Icon name="book" />다시 보기</button></Row>
+          {!isRemote && <Row title="둘러보기" hint="처음 실행할 때 보여준 안내를 처음부터 다시 시작합니다."><button onClick={() => { onChange({ ...settings, onboarded: false }); onClose(); }}><Icon name="book" />다시 보기</button></Row>}
         </SectionFrame>}
       </div>
       {appearance && <LookPreview id={look || 'theme'} previewTheme={lookTheme} settings={settings} />}
@@ -987,9 +994,8 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
 function ShortcutKeys({ settings, onChange }: { settings: Settings; onChange(settings: Settings): void }) {
   const query = useContext(settingsQuery);
   const [editing, setEditing] = useState(''), [note, setNote] = useState('');
-  const definitions = [...appKeyDefs.map(def => ({ ...def, scope: 'appKeys' as const })), ...chatKeyDefs.map(def => ({ ...def, group: chatKeyGroup(def.id), scope: 'chatKeys' as const }))];
-  const current = (def: typeof definitions[number]) => def.scope === 'appKeys' ? appKey(settings.appKeys, def.id)! : chatKey(settings.chatKeys, def.id as typeof chatKeyDefs[number]['id']);
-  const inTerminal = (def: typeof definitions[number]) => settings.termKeys?.[def.id] ?? appKeyInTerminalByDefault(settings, def.id);
+  const definitions = [...appKeyDefs.map(def => ({ ...def, keys: defaultKeys(def, undefined, settings.keymap), scope: 'appKeys' as const })), ...chatKeyDefs.map(def => ({ ...def, group: chatKeyGroup(def.id), scope: 'chatKeys' as const }))];
+  const current = (def: typeof definitions[number]) => def.scope === 'appKeys' ? appKey(appKeysOf(settings), def.id)! : chatKey(settings.chatKeys, def.id as typeof chatKeyDefs[number]['id']);
   const same = (combo: string, keys: string) => combo === keys || (Boolean(combo) && Boolean(keys) && combosOverlap(combo, keys));
   const changed = definitions.some(def => !same(current(def), def.keys)) || Object.keys(settings.termKeys ?? {}).length > 0;
   const bind = (def: typeof definitions[number], combo: string) => {
@@ -1002,10 +1008,6 @@ function ShortcutKeys({ settings, onChange }: { settings: Settings; onChange(set
     onChange({ ...settings, [def.scope]: back ? rest : { ...rest, [def.id]: combo }, ...(def.scope === 'appKeys' && back ? { termKeys: termRest } : {}) });
     setEditing(''); setNote('');
   };
-  const setInTerminal = (def: typeof definitions[number], on: boolean) => {
-    const { [def.id]: _drop, ...rest } = settings.termKeys ?? {};
-    onChange({ ...settings, termKeys: on === appKeyInTerminalByDefault(settings, def.id) ? rest : { ...rest, [def.id]: on } });
-  };
   const capture = (event: KeyboardEvent<HTMLButtonElement>, def: typeof definitions[number]) => {
     if (event.nativeEvent.isComposing) return;
     event.preventDefault(); event.stopPropagation();
@@ -1015,7 +1017,9 @@ function ShortcutKeys({ settings, onChange }: { settings: Settings; onChange(set
     bind(def, combo);
   };
   return <>
-    <Row title="단축키 초기화" hint="앱과 채팅의 단축키를 모두 기본값으로 되돌립니다."><button type="button" disabled={!changed} onClick={() => { onChange({ ...settings, appKeys: {}, chatKeys: {}, termKeys: {} }); setEditing(''); setNote(''); }}><Icon name="refresh" size={13} />단축키 초기화</button></Row>
+    <Row title="키맵" hint={keymaps.find(item => item.id === (settings.keymap ?? 'ade'))?.hint ?? ''}>
+      <Dropdown label="키맵" value={settings.keymap ?? 'ade'} options={keymaps.map(item => ({ value: item.id, label: item.label }))} onChange={value => { onChange({ ...settings, keymap: value as Keymap }); setEditing(''); setNote(''); }} /></Row>
+    <Row title="단축키 초기화" hint="직접 바꾼 앱과 채팅의 단축키를 모두 지웁니다. 키맵은 그대로입니다."><button type="button" disabled={!changed} onClick={() => { onChange({ ...settings, appKeys: {}, chatKeys: {}, termKeys: {} }); setEditing(''); setNote(''); }}><Icon name="refresh" size={13} />단축키 초기화</button></Row>
     <p className="setting-note">단축키를 클릭한 뒤 새 조합을 누르세요. Esc 또는 다른 곳을 클릭하면 취소합니다.</p>
     {note && <p className="hint" role="alert">{note}</p>}
     {[...new Set(definitions.map(def => def.group))].map(group => {
@@ -1026,9 +1030,8 @@ function ShortcutKeys({ settings, onChange }: { settings: Settings; onChange(set
       {items.map(def => {
         const id = `${def.scope}:${def.id}`, custom = !same(current(def), def.keys) || (def.scope === 'appKeys' && settings.termKeys?.[def.id] !== undefined);
         return <div key={id} className="setting-hit"><span>{def.label}</span><span className="key-edit">
-          {def.scope === 'appKeys' && <label className="key-term"><input type="checkbox" checked={inTerminal(def)} onChange={event => setInTerminal(def, event.target.checked)} />터미널에서도</label>}
           <button type="button" className="kbd-edit" aria-label={`${def.label} 단축키 변경`} aria-pressed={editing === id} onClick={() => { setEditing(id); setNote(''); }} onKeyDown={event => editing === id && capture(event, def)} onBlur={() => setEditing('')}>
-            {editing === id ? '키를 누르세요…' : current(def) ? <kbd>{def.scope === 'appKeys' ? showAppKey(settings.appKeys, def.id) : showCombo(current(def))}</kbd> : <span className="key-none">없음</span>}
+            {editing === id ? '키를 누르세요…' : current(def) ? <kbd>{def.scope === 'appKeys' ? showAppKey(appKeysOf(settings), def.id) : showCombo(current(def))}</kbd> : <span className="key-none">없음</span>}
           </button>
           <button type="button" disabled={!custom} title={def.keys ? '기본값으로' : '단축키 지우기'} aria-label={`${def.label} 단축키 ${def.keys ? '되돌리기' : '지우기'}`} onClick={() => bind(def, def.keys)}><Icon name="refresh" size={13} /></button>
         </span></div>;

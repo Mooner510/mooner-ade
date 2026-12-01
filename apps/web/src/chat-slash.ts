@@ -32,6 +32,24 @@ export function slashMenu(available: readonly SlashCommand[], query: string, { a
   return out.slice(0, max);
 }
 
+// A command typed with the Korean keyboard layout still on (`/칟` for `/cle`): each syllable is split back into the 2-set keys that made it. Characters that are not Hangul stay as they are.
+const KEYS_INITIAL = ['r', 'R', 's', 'e', 'E', 'f', 'a', 'q', 'Q', 't', 'T', 'd', 'w', 'W', 'c', 'z', 'x', 'v', 'g'];
+const KEYS_MEDIAL = ['k', 'o', 'i', 'O', 'j', 'p', 'u', 'P', 'h', 'hk', 'ho', 'hl', 'y', 'n', 'nj', 'np', 'nl', 'b', 'm', 'ml', 'l'];
+const KEYS_FINAL = ['', 'r', 'R', 'rt', 's', 'sw', 'sg', 'e', 'f', 'fr', 'fa', 'fq', 'ft', 'fx', 'fv', 'fg', 'a', 'q', 'qt', 't', 'T', 'd', 'w', 'c', 'z', 'x', 'v', 'g'];
+// Compatibility jamo (U+3131..U+3163), the lone letters a keyboard types before a syllable is formed.
+const KEYS_JAMO = ['r', 'R', 'rt', 's', 'sw', 'sg', 'e', 'E', 'f', 'fr', 'fa', 'fq', 'ft', 'fx', 'fv', 'fg', 'a', 'q', 'Q', 'qt', 't', 'T', 'd', 'w', 'W', 'c', 'z', 'x', 'v', 'g',
+  'k', 'o', 'i', 'O', 'j', 'p', 'u', 'P', 'h', 'hk', 'ho', 'hl', 'y', 'n', 'nj', 'np', 'nl', 'b', 'm', 'ml', 'l'];
+export function hangulToKeys(text: string): string {
+  let out = '';
+  for (const ch of text) {
+    const code = ch.codePointAt(0)!;
+    if (code >= 0xac00 && code <= 0xd7a3) { const at = code - 0xac00; out += KEYS_INITIAL[Math.floor(at / 588)] + KEYS_MEDIAL[Math.floor((at % 588) / 28)] + KEYS_FINAL[at % 28]; }
+    else if (code >= 0x3131 && code <= 0x3163) out += KEYS_JAMO[code - 0x3131];
+    else out += ch;
+  }
+  return out;
+}
+
 /** The recent list after running `name`: it moves to the front, the list keeps the last few distinct names. */
 export const withRecentSlash = (recent: readonly string[], name: string) => name ? [name, ...recent.filter(item => item !== name)].slice(0, RECENT_KEPT) : [...recent];
 

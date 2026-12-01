@@ -52,7 +52,8 @@
   .shell.mobile .projects-head .icon-btn[aria-label^="사이드바"] { display: none; }
   .shell.mobile > .projects { position: fixed; z-index: 60; top: 0; bottom: 0; left: 0; width: var(--rail-w); box-shadow: var(--shadow); transform: translateX(-102%); transition: transform .22s var(--ease-out, ease-out); padding-top: env(safe-area-inset-top, 0px); }
   .shell.mobile.drawer-open > .projects { transform: none; }
-  .shell.mobile.drawer-open { touch-action: pan-y; } /* a sideways swipe is the page's (useSwipeClose), not the browser's */
+  /* a sideways swipe is the page's (useSwipeClose), not the browser's. The project list is a scroll container of its own, where the shell's value no longer reaches. */
+  .shell.mobile.drawer-open, .shell.mobile.drawer-open > .projects .folders { touch-action: pan-y; }
   /* A desktop window this narrow still has the window controls (macOS traffic lights over the drawer's corner): --win-top is 0 on a phone. */
   .shell.mobile > .projects::before { height: max(8px, var(--win-top)); }
   .shell.mobile .projects-resizer { display: none; }
@@ -75,9 +76,14 @@
   /* The footer's icons are for a finger: bigger, with room between them. */
   .shell.mobile .projects-foot { gap: 12px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px)); }
   .shell.mobile .projects-foot .icon-btn { width: 40px; height: 40px; }
-  /* Row buttons that appear on hover on a desktop are always there on a phone, small and quiet. */
+  /* Row buttons that appear on hover on a desktop are always there on a phone, small and quiet. They are display: none until hover in style.css,
+     so opacity alone never showed them (new tab / close project / close tab); the display is what the hover rule sets. */
+  .shell.mobile .folder-actions { display: inline-flex; }
+  .shell.mobile .ptab-close { display: grid; }
   .shell.mobile .folder-actions, .shell.mobile .ptab-close { opacity: .7; visibility: visible; }
   .shell.mobile .folder-actions button, .shell.mobile .ptab-close { min-width: 28px; min-height: 28px; }
+  /* A split tab's count badge steps aside for the close button on hover; on a phone both fit, and the count is information. */
+  .shell.mobile .group-head:hover .group-count { display: inline-block; }
 
   /* ---- top bar: icons only, the palette button shrinks to the project name ---- */
   /* The bar grows by the phone's top inset (border-box); in a desktop window --win-left / --win-edge keep the buttons out from under the window controls. */
@@ -115,6 +121,12 @@
   .git-drawer > :not(.git-resizer):first-of-type { padding-top: 10px; }
   /* ---- the phone's status strip (MobileStatus in Workspace.tsx): branch and each agent's highest usage, large; a tap opens the details ---- */
   .statusbar.m-status { height: auto; min-height: 32px; gap: 8px; padding: 2px 8px calc(2px + env(safe-area-inset-bottom, 0px)); justify-content: flex-start; font-size: 13px; }
+  /* While the on-screen keyboard is up the strip folds away instead of sitting above it: the slot's row shrinks 1fr to 0fr (the height follows the content, no measuring) as the strip fades and drops. */
+  .m-status-slot { flex: none; display: grid; grid-template-rows: 1fr; transition: grid-template-rows .28s cubic-bezier(.4, 0, .2, 1); }
+  .m-status-clip { min-height: 0; overflow: hidden; }
+  .m-status-slot .statusbar { transition: opacity .2s ease, transform .28s cubic-bezier(.4, 0, .2, 1), visibility 0s; }
+  .m-status-slot[data-hidden] { grid-template-rows: 0fr; }
+  .m-status-slot[data-hidden] .statusbar { opacity: 0; transform: translateY(8px); visibility: hidden; transition: opacity .15s ease, transform .28s cubic-bezier(.4, 0, .2, 1), visibility 0s .28s; }
   .m-branch { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 45%; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); }
   .m-branch > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .m-usage { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
@@ -139,9 +151,14 @@
   .chat-composer { padding: 10px 8px 6px 12px; border-radius: 16px; }
   /* 15px: the page's own 16px rule for inputs is for iOS, which zooms in on a smaller one; the Android WebView does not, and 16px was larger than the messages above it. */
   .chat-composer textarea { font-size: 15px; max-height: 40dvh; }
+  /* The command-colour mirror sits behind the (transparent) textarea and must have the same glyph size, or the text shrinks when the command turns coloured. */
+  .chat-composer .chat-input-mirror { font-size: 15px; }
   /* Closer to the screen's edges: the thread's sides, top and bottom, the dock under it, and its own status line. No scrollbar gutter: a touch screen scrolls with an overlay bar. */
   .chat-scroll { scrollbar-gutter: auto; }
   .chat-thread { padding: 12px 12px 22px; gap: 12px; }
+  /* A running tool run is a short window onto its last rows. A finger dragging over it would scroll that window instead of the chat (and stop dead at its ends),
+     so on a phone the window is not touch-scrollable: the drag goes to the chat. Its follow-the-end, the "위/아래 n개 더" chips and "전체 보기" still move it. */
+  .chat-bundle:not(.expanded) .chat-bundle-list { overflow-y: hidden; }
   .chat-dock { padding: 0 8px 6px; }
   .chat-statusbar { padding: 3px 12px 0; min-height: 0; }
   .chat-pane button { touch-action: manipulation; }
@@ -184,7 +201,7 @@
   /* The status-bar page leaves the PC's bar visible under the window (bar-live); the phone has its own strip and the window is full screen. */
   .settings-modal.bar-live { height: 100dvh; max-height: 100dvh; }
   dialog.settings-modal.bar-live::backdrop { mask-image: none; }
-  body:has(dialog.settings-modal.bar-live) .app > .statusbar { box-shadow: none; }
+  body:has(dialog.settings-modal.bar-live) .app > .statusbar, body:has(dialog.settings-modal.bar-live) .app > .m-status-slot .statusbar { box-shadow: none; }
   .project-modal .welcome-card { padding: 18px 16px; }
   .project-modal .actions { padding: 8px 16px 16px; }
   .project-modal { padding-top: max(env(safe-area-inset-top, 0px), var(--win-top)); }
@@ -194,6 +211,29 @@
 }
 @media (max-width: 760px) and (prefers-reduced-motion: reduce) {
   .shell.mobile > .projects, .drawer-scrim { transition: none; animation: none; }
+  .m-status-slot, .m-status-slot .statusbar, .m-status-slot[data-hidden] .statusbar { transition: none; }
+}
+
+/* ---- no hover on a touch screen: what a pointer reveals is always there (tooltips excluded) ----
+   A touch screen never hovers, so anything that only appears under the pointer is invisible or undiscoverable. This is by input, not by width: a tablet
+   in the desktop layout is touch too. Only controls that do something are shown; decorations and explanations stay as they are:
+   - not shown: .tc-hint (a caveat that is also there once the card is open), .effort-sparks (an animation, paused off-hover to spare the GPU),
+     the turn-info popover (a tooltip; focus opens it). The feedback list's delete and tools already have their own (hover: none) rules in style.css. */
+@media (hover: none) {
+  /* sidebar: new tab, close project, close tab (the same controls as the phone drawer, for a touch screen wide enough to keep the desktop sidebar) */
+  .folder-actions { display: inline-flex; opacity: .7; }
+  .ptab-close { display: grid; opacity: .7; }
+  .group-head:hover .group-count { display: inline-block; }
+  /* editor file tabs: the close button of a tab you are not on */
+  .tab button { opacity: .6; }
+  .tab.active button { opacity: 1; }
+  /* console: copy the output / put the command back */
+  .console-actions { opacity: .75; }
+  /* ■ stop a running background job or command: beside the spinner, not on top of it (it swapped with it on hover); a larger touch area around the small ring */
+  .stop-task { opacity: 1; position: relative; }
+  .stop-task::after { content: ''; position: absolute; inset: -7px; }
+  .chat-agent-state > .stop-task, .chat-tool-state > .stop-task { position: relative; top: auto; left: auto; translate: none; pointer-events: auto; margin-right: 5px; }
+  .chat-agent-state > .stop-task ~ .chat-spin, .chat-tool-state > .stop-task ~ .chat-spin { opacity: 1 !important; }
 }
 
 /* A phone paired for viewing (transport.ts readOnly): everything stays visible and live, the controls that change something are gone. */
