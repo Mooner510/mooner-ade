@@ -260,7 +260,13 @@ export function claudePeerMessage(raw) {
 // It is not something the user typed, so it becomes its own event (a rule saying why the reply that follows appears), never a user bubble.
 // The end of a job carries `<status>` instead of `<event>`. Live, the task's own `end` event already reports it, so only a transcript (which keeps no such event) asks for it with `ended`.
 const JOB_NOTICE = /^\s*<task-notification>([\s\S]*?)<\/task-notification>\s*$/;
-const noticeTag = (body, name) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(body)?.[1]?.trim() ?? '';
+// The text between the first `<name>` and the next `</name>` (no dynamic RegExp: the tag name is a parameter).
+const noticeTag = (body, name) => {
+  const open = `<${name}>`, start = body.indexOf(open);
+  if (start < 0) return '';
+  const end = body.indexOf(`</${name}>`, start + open.length);
+  return end < 0 ? '' : body.slice(start + open.length, end).trim();
+};
 const oneLine = (text, max) => text.replace(/\s+/g, ' ').trim().slice(0, max);
 export function claudeJobNotice(raw, { ended = false } = {}) {
   if (raw?.type !== 'user' || raw.parent_tool_use_id || raw.isSidechain || raw.isCompactSummary) return null;
