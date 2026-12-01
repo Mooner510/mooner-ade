@@ -275,7 +275,9 @@ export function FileEditor({ buffer, settings, visible, focused, watch }: {
     });
     void buffer.refresh();
     // The watch above and the visibility change already catch edits; the poll is the safety net (slower over a phone's link).
-    const timer = setInterval(refresh, isRemote ? 5000 : 1000);
+    // Every tick reads the file again from disk, which endpoint-security software scans each time, so it stays slow. Only files the
+    // watcher skips (logs, tmp/, build output) depend on it, and those still refresh within the interval.
+    const timer = setInterval(refresh, isRemote ? 15_000 : 5000);
     document.addEventListener('visibilitychange', refresh);
     return () => { unsubscribe(); clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [visible, buffer, watch]);
