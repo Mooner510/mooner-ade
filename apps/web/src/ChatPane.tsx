@@ -1277,7 +1277,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         next = reduce(next, message.event);
         publish ||= !onlyTranscriptText(message);
       } else {
-        const state: ChatState = message.state;
+        const state: ChatState = message.delta ? { ...next.state, ...message.delta } : message.state;
         // Working-state heartbeats carry live usage. The workspace already receives every one for its sidebar.
         // A transition, question, title or cwd still needs to reach the pane while it is hidden.
         publish ||= state.status !== 'working' || next.state.status !== state.status || next.state.pending !== state.pending ||
