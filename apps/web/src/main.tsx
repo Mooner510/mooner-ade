@@ -46,7 +46,7 @@ import { FeedbackPanel } from './FeedbackPanel';
 import { FeedbackCapture } from './FeedbackCapture';
 import { bytesToBase64 } from './feedback-model';
 import type { FileLocation } from './file-buffer';
-import { useFitMenu } from './use-fit-menu';
+import { menuKeys, useFitMenu } from './use-fit-menu';
 import { canCapture, endCapture, ensureDraft, feedbackCall, openFeedback, refreshFeedback, requestCapture, useFeedback } from './feedback-store';
 import '@material-symbols/font-400/outlined.css';
 import '@fontsource-variable/inter/wght.css';
@@ -257,16 +257,6 @@ function MenuKeys({ keys }: { keys: string }) {
   return <>{parts.map((part, index) => <kbd key={index}>{part}</kbd>)}</>;
 }
 
-// Arrow-key walk through a popup menu's enabled buttons, Escape closes it (shared by the tab and project menus).
-function menuKeys(ref: { current: HTMLDivElement | null }, onClose: () => void) {
-  return (event: React.KeyboardEvent) => {
-    if (event.key === 'Escape') { event.preventDefault(); onClose(); return; }
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-    event.preventDefault();
-    const buttons = [...(ref.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])], at = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    buttons[(at + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
-  };
-}
 
 // Right-click menu for a sidebar project: show its folder in the file manager, pick a file to open, or open the whole project in an editor found on this computer.
 function ProjectMenu({ target, handle, onPickFile, onClose }: { target: ProjectMenuTarget; handle?: WorkspaceHandle; onPickFile(): void; onClose(): void }) {
