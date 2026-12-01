@@ -523,7 +523,7 @@ export function probeMcpTools({ command, args, cwd, env = process.env, timeoutMs
 // probeCredential() resolves which login this PC has for GitHub ({ via } or null), for the settings page only.
 // clientId: the GitHub App / OAuth App MoonerADE signs in with (device flow); null offers token connection only.
 // openExternal(url) opens GitHub's sign-in page in the browser.
-export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingRoot = path.join(dataRoot, '..', 'plugin-staging'), store, spawnHost, ask, extractZip = createZipExtractor(), nodeBinary, terminalNode = nodeBinary, appVersion = '0.0.0', onChange = () => {}, onTerminal = () => {}, onFeedback = () => {}, onConsole = () => {}, onClipboard = () => {}, remoteLinks = null, toServer = () => false, notify = () => {}, probeMcp = options => probeMcpTools({ ...options, clientVersion: appVersion }), github = null, hub = null, probeCredential = async () => null, appActions = async () => { throw fail('이 MoonerADE에서는 쓸 수 없는 요청입니다.', 'UNSUPPORTED'); }, clientId = null, openExternal = () => {}, firstCheckMs = FIRST_CHECK_MS, checkEveryMs = CHECK_EVERY_MS, hubEveryMs = HUB_CHECK_EVERY_MS, log = console, registry = pluginApi }) {
+export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingRoot = path.join(dataRoot, '..', 'plugin-staging'), store, spawnHost, ask, extractZip = createZipExtractor(), nodeBinary, terminalNode = nodeBinary, appVersion = '0.0.0', onChange = () => {}, onTerminal = () => {}, onFeedback = () => {}, onConsole = () => {}, onClipboard = () => {}, remoteLinks = null, toServer = () => false, notify = () => {}, probeMcp = options => probeMcpTools({ ...options, clientVersion: appVersion }), github = null, hub = null, probeCredential = async () => null, appActions = async () => { throw fail('이 MoonerADE에서는 쓸 수 없는 요청입니다.', 'UNSUPPORTED'); }, clientId = null, openExternal = () => {}, firstCheckMs = FIRST_CHECK_MS, checkEveryMs = CHECK_EVERY_MS, hubEveryMs = HUB_CHECK_EVERY_MS, selfUpdateWaitMs = 2 * 60_000, log = console, registry = pluginApi }) {
   let list = [], closing = false;
   const hosts = new Map(); // id -> running host
   const crashes = new Map(); // id -> recent crash times, kept across restarts
@@ -749,6 +749,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     // The agent bus across PCs: only the built-in agent bus and the remote plugin take part, each with its own messages.
     if (message.type === 'peerbus' && host.id === 'agent-bus' && host.item.builtin) { onBusMessage(host, message); return; }
     if (host.id === 'mooner-remote' && (message.type === 'bus/devices' || message.type === 'bus/in' || message.type === 'bus/out-result')) { onRemotePluginBus(host, message); return; }
+    // The remote-access plugin says it reached the Hub: an update of it asked from a phone stays (see selfUpdate).
+    if (message.type === 'remote/online' && host.id === 'mooner-remote') { selfUpdateOnline(host); return; }
     host.contract.host.onMessage(host, message, hostContext);
     if (message.type === 'ready' && host.id === 'agent-bus') pushPeers();
   }
@@ -880,8 +882,9 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       if (!toServer({ ...base, id: message.id, action: message.action, input: message.input ?? {} })) reply({ op: 'api-result', id: message.id, ok: false, error: { code: 'SERVER_UNAVAILABLE', message: '로컬 서버가 실행 중이 아닙니다.' } });
     }
   }
-  // Asked of MoonerADE itself rather than of the local server: updates, for a remote device (so no dialog on the PC). The plugin that asks
-  // (the remote-access plugin) cannot update itself from afar: a broken new version would leave nobody a way back in.
+  // Asked of MoonerADE itself rather than of the local server: updates, for a remote device (so no dialog on the PC). A plugin that asks
+  // cannot update itself from afar, except the remote-access plugin: a phone may update it (the plugin refuses a PC from 0.9.0 on), and
+  // the old version comes back unless the new one reaches the Hub within selfUpdateWaitMs, so a broken one never locks the user out.
   async function appAction(host, action, input) {
     if (action === 'plugins/update-status') {
       const state = (github || hub) ? await checkUpdates().catch(() => snapshot()) : snapshot();
@@ -893,15 +896,76 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       };
     }
     if (action === 'plugins/update') {
-      if (input.id === host.id) throw fail('원격 접속 플러그인은 PC에서만 업데이트할 수 있습니다.', 'SELF_UPDATE');
+      const self = input.id === host.id;
+      if (self && host.id !== 'mooner-remote') throw fail('이 플러그인은 PC에서만 업데이트할 수 있습니다.', 'SELF_UPDATE');
       const expected = input.expected && typeof input.expected === 'object' ? input.expected : undefined;
-      try { return { message: (await installUpdate(String(input.id ?? ''), { auto: true, remote: true, expected })).message ?? null }; }
-      catch (error) {
+      const keep = self ? keepForRollback(host.id) : null;
+      try {
+        const { message } = await installUpdate(String(input.id ?? ''), { auto: true, remote: true, expected });
+        if (keep) watchSelfUpdate(keep);
+        return { message: message ?? null };
+      } catch (error) {
+        if (keep) fs.rmSync(keep.saved, { recursive: true, force: true });
         if (error?.code === 'NEEDS_REVIEW') throw Object.assign(fail('새 권한을 요청하는 업데이트라 PC에서 확인해야 합니다.', 'NEEDS_REVIEW'), { review: error.review });
         throw error;
       }
     }
     return appActions(action, input, { pluginId: host.id, apiVersion: host.contract.version });
+  }
+  // ---- the remote-access plugin updated from a phone ----------------------------------------------------------------
+  // A copy of the approved version, taken before the update. Only one at a time.
+  let selfUpdate = null;
+  function keepForRollback(id) {
+    const item = list.find(entry => !entry.builtin && identityOf(entry)?.id === id), approval = store.state.approved?.[id];
+    if (!item || !approval || item.hash !== approval.hash) return null;
+    const saved = path.join(stagingRoot, `rollback-${id}`);
+    fs.mkdirSync(stagingRoot, { recursive: true, mode: 0o700 });
+    fs.rmSync(saved, { recursive: true, force: true });
+    fs.cpSync(item.dir, saved, { recursive: true, verbatimSymlinks: true });
+    return { id, saved, approval, version: identityOf(item).version };
+  }
+  // ponytail: the watch lives in memory; quitting MoonerADE within the wait keeps the new version (the copy is left in plugin-staging).
+  function watchSelfUpdate(keep) {
+    const installed = store.state.approved?.[keep.id];
+    // Already the latest: nothing was installed.
+    if (!installed || installed.hash === keep.approval.hash) { fs.rmSync(keep.saved, { recursive: true, force: true }); return; }
+    if (selfUpdate) { clearTimeout(selfUpdate.timer); if (selfUpdate.saved !== keep.saved) fs.rmSync(selfUpdate.saved, { recursive: true, force: true }); }
+    const watch = { ...keep, hash: installed.hash };
+    watch.timer = setTimeout(() => rollBack(watch).catch(error => log.error?.(`[plugin ${keep.id}] 이전 버전으로 되돌리지 못했습니다`, error)), selfUpdateWaitMs);
+    watch.timer.unref?.();
+    selfUpdate = watch;
+  }
+  function selfUpdateOnline(host) {
+    if (selfUpdate?.id !== host.id || store.state.approved?.[host.id]?.hash !== selfUpdate.hash) return;
+    clearTimeout(selfUpdate.timer);
+    fs.rmSync(selfUpdate.saved, { recursive: true, force: true });
+    selfUpdate = null;
+  }
+  async function rollBack(watch) {
+    if (selfUpdate !== watch || closing) return;
+    selfUpdate = null;
+    const { id } = watch;
+    // Installed again by hand in the meantime: that one stays.
+    if (store.state.approved?.[id]?.hash !== watch.hash) { fs.rmSync(watch.saved, { recursive: true, force: true }); return; }
+    const host = hosts.get(id), child = host?.child;
+    if (host) stop(host);
+    await exited(child);
+    crashes.delete(id);
+    const folders = list.filter(entry => !entry.builtin && (identityOf(entry)?.id === id || entry.folder === id)).map(entry => entry.dir);
+    try {
+      replaceInstalledFolders(dir, watch.saved, id, folders, () => {
+        store.update(state => ({ ...state, approved: { ...state.approved, [id]: { ...watch.approval, folder: id } } }));
+      }, log);
+    } finally { rescan(); }
+    notify({ id, title: '플러그인 업데이트', body: `원격 접속 플러그인이 업데이트 뒤 Hub에 연결되지 않아 ${watch.version}(으)로 되돌렸습니다.` });
+  }
+  // stop() only asks the process to quit. Windows will not rename a folder a live process still holds (EBUSY), so wait for it to exit.
+  function exited(child) {
+    if (!child || child.exitCode !== null) return Promise.resolve();
+    return new Promise(resolve => {
+      const timer = setTimeout(() => { try { child.kill(); } catch { /* already gone */ } setTimeout(resolve, 1000).unref?.(); }, 3000);
+      child.once('exit', () => { clearTimeout(timer); resolve(); });
+    });
   }
   function workspaceAddress(host) {
     return { type: 'plugin/workspace', plugin: host.id, apiVersion: host.contract.version, generation: host.generation };
@@ -1147,13 +1211,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       const host = hosts.get(manifest.id);
       const child = host?.child;
       if (host) stop(host);
-      // stop() only asks the process to quit. Windows will not rename a folder a live process still holds (EBUSY), so wait for it to exit.
-      if (child && child.exitCode === null) {
-        await new Promise(resolve => {
-          const timer = setTimeout(() => { try { child.kill(); } catch { /* already gone */ } setTimeout(resolve, 1000).unref?.(); }, 3000);
-          child.once('exit', () => { clearTimeout(timer); resolve(); });
-        });
-      }
+      await exited(child);
       crashes.delete(manifest.id);
       try {
         replaceInstalledFolders(dir, root, manifest.id, beforeFolders, () => {
@@ -1633,6 +1691,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     closing = true; device = null; hubDevice = null;
     for (const timer of updateTimers) { clearTimeout(timer); clearInterval(timer); }
     updateTimers = [];
+    clearTimeout(selfUpdate?.timer);
     for (const host of [...hosts.values()]) stop(host);
   }
 
