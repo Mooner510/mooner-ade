@@ -11,7 +11,9 @@ const AGENTS = ['claude', 'codex', 'cursor'];
 const oneLine = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 const HISTORY = 30, BATCH_MS = 60_000, MAX_PENDING = 30, FINISH_GAP_MS = 10 * 60_000;
 const LABEL = { approval: 'waits for an approval', question: 'asked the user a question', stalled: 'has shown no activity for a while in a running turn', limit: 'was stopped by a usage limit', error: 'ended its last turn with an error', uncommitted: 'finished but left uncommitted changes', unpushed: 'finished but has commits that are not pushed' };
-const WATCHED = Object.keys(LABEL);
+// Approvals and questions are the user's alone (the orchestrator may not answer them), and the panel and ADE's own alerts already show them: waking
+// the orchestrator for them would only spend a turn.
+const WATCHED = Object.keys(LABEL).filter(flag => flag !== 'approval' && flag !== 'question');
 
 // `sleep` is injectable so tests do not wait.
 export function createOrchestrator({ api, notify = () => {}, now = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), onChange = () => {} }) {
@@ -48,7 +50,8 @@ export function createOrchestrator({ api, notify = () => {}, now = Date.now, sle
   }
 
   const tools = {
-    async overview(self) { await orchestrator(self); return api('orchestrator/overview', { projectId: self.projectId }); },
+    // The AI gets the recent requests only (read_agent has the rest): every call of the tool is read in full by the orchestrator's model.
+    async overview(self) { await orchestrator(self); const view = await api('orchestrator/overview', { projectId: self.projectId }); return view && Array.isArray(view.requests) ? { ...view, requests: view.requests.slice(0, 15) } : view; },
     async read(self, { chat, limit } = {}) {
       const { peers } = await orchestrator(self), target = find(chat, peers);
       return { chat: { id: target.id, agent: target.agent, title: target.title }, ...await api('orchestrator/read', { projectId: target.projectId, id: target.id, ...(Number.isInteger(limit) && { limit }) }) };
@@ -103,6 +106,9 @@ export function createOrchestrator({ api, notify = () => {}, now = Date.now, sle
     if (ticking) return;
     ticking = true;
     try {
+      // Manual mode (the setting saved as anything but auto): nothing to build. An answer without settings leaves it to each overview.
+      const saved = await api('settings/get', {}).catch(() => null);
+      if (saved?.settings && saved.settings.orchestrator?.auto !== true) return;
       const all = await api('chat/peers', { scope: 'all' }), list = Array.isArray(all) ? all : [];
       for (const orch of list.filter(peer => peer.role === 'orchestrator')) {
         const view = await api('orchestrator/overview', { projectId: orch.projectId });

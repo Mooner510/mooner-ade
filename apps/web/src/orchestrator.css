@@ -156,3 +156,21 @@
   .orch-panel, .orch-rail, .orch-card, .orch-waiting, .orch-flag, .orch-count, .orch-requests li, .orch-empty, .orch-empty-mark, .orch-error, .orch-skeleton, .orch-dot::after, .orch-card::before, .orch-mode .icon { animation: none !important; }
   .orch-mode::before, .orch-collapse, .orch-card, .orch-waiting { transition: none; }
 }
+
+/* Turning auto on: what it will send, before it does. */
+.orch-confirm { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 10px; background: color-mix(in srgb, var(--accent) 6%, var(--bg)); }
+.orch-confirm strong { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.orch-confirm strong .icon { color: var(--accent); }
+.orch-confirm ul { display: flex; flex-direction: column; gap: 4px; margin: 0; padding-left: 16px; color: var(--muted); line-height: 1.5; }
+.orch-panel .orch-link { margin-right: auto; border-color: transparent; color: var(--accent); }
+.orch-section-toggle { display: flex; align-items: center; gap: 6px; padding: 2px 0; border: 0; background: transparent; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .02em; text-align: left; }
+.orch-section-toggle:hover { color: var(--fg); }
+.orch-section-toggle .icon { color: var(--faint); }
+/* A waiting item's text: three lines, the rest on a click. */
+.orch-waiting-text { cursor: pointer; }
+.orch-waiting-text > span { -webkit-line-clamp: 3; }
+.orch-waiting-text[data-full] > span { display: block; -webkit-line-clamp: unset; white-space: pre-wrap; }
+.orch-panel .orch-danger[data-armed] { border-color: transparent; background: var(--error); color: #fff; animation: orch-pop .2s var(--ease-out) both; }
+/* The orchestrator tab in the sidebar: how many chats need the user (main.tsx). */
+.orch-tab-count { flex: none; display: inline-grid; place-items: center; min-width: 16px; height: 16px; margin-left: 4px; padding: 0 4px; border-radius: 999px; background: var(--ask); color: #fff; font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; animation: orch-pop .3s var(--ease-out) both; }
+.orch-filters .orch-dot::after { content: none; }

@@ -121,7 +121,7 @@ export const CHAT_COMMAND = 'ade:chat:claude';
 export const ORCHESTRATOR_COMMAND = 'ade:orchestrator';
 // The plugins the launchers offer as a tab of their own: console tabs (plugin API v2), and the built-in orchestrator.
 export const tabPlugins = (plugins: PluginInfo[] = []) => plugins.filter(plugin => plugin.id && (plugin.console || (plugin.builtin && plugin.id === 'orchestrator' && plugin.state === 'running')))
-  .map(plugin => ({ plugin, command: plugin.console ? `ade:console:${plugin.id}` : ORCHESTRATOR_COMMAND }));
+  .map(plugin => ({ plugin, command: plugin.console ? `ade:console:${plugin.id}` : ORCHESTRATOR_COMMAND, detail: plugin.console ? '콘솔' : '에이전트 채팅 감독' }));
 // `ade:console:<plugin id>` opens that plugin's console tab.
 export const consolePlugin = (command: string) => /^ade:console:([a-z0-9][a-z0-9-]{1,39})$/.exec(command)?.[1];
 export const chatAgent = (command: string): Agent | undefined => ({ 'ade:chat:claude': 'claude', 'ade:chat:codex': 'codex', 'ade:chat:cursor': 'cursor' } as Record<string, Agent>)[command];
@@ -136,8 +136,8 @@ export function Launchers({ title, onLaunch, autoFocus, hidden = [], mode, shell
         <span className="launcher-icon"><Icon name={item.icon} size={24} /></span><span className="launcher-copy"><strong>{item.label}</strong>{item.detail && <small>{item.detail}</small>}</span>
         <span className="launcher-arrow" aria-hidden="true"><Icon name="arrowRight" size={16} /></span>
       </button>)}
-      {consoles.map(({ plugin, command }) => <button key={plugin.id} onClick={() => onLaunch(command)}>
-        <span className="launcher-icon"><PluginIcon plugin={plugin} size={22} /></span><span className="launcher-copy"><strong>{plugin.name}</strong></span>
+      {consoles.map(({ plugin, command, detail }) => <button key={plugin.id} onClick={() => onLaunch(command)}>
+        <span className="launcher-icon"><PluginIcon plugin={plugin} size={22} /></span><span className="launcher-copy"><strong>{plugin.name}</strong>{!plugin.console && <small>{detail}</small>}</span>
         <span className="launcher-arrow" aria-hidden="true"><Icon name="arrowRight" size={16} /></span>
       </button>)}</div>
   </div>;

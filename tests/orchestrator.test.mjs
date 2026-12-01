@@ -22,6 +22,9 @@ test('a chat\'s events give its requests, last answer and result; only what the 
   assert.deepEqual(digest.requests.map(item => [item.text, item.state]), [['fix the login bug', 'done'], ['also add a test', 'working']]);
   assert.equal(digest.lastAnswer.text, 'Working on it');
   assert.equal(digest.lastEventAt, 8);
+  // A turn's result ends every request still open in it (a steer added one); a turn the user stopped is not a failure.
+  const steered = digestEvents([user('build it', 1), { kind: 'steer', phase: 'queued', text: 'and test it', at: 2 }, result(3), user('deploy', 4), result(5, 'interrupted')]);
+  assert.deepEqual(steered.requests.map(item => item.state), ['done', 'done', 'stopped']);
 });
 
 test('a chat that only the orchestrator or another agent drives is judged too', () => {
@@ -88,17 +91,26 @@ test('the last messages of a chat as text, with who wrote each', () => {
 });
 
 test('overview: flags per chat, what waits on the user, and requests; the orchestrator itself is not watched', async () => {
-  const fakeChat = (status, events, extra = {}) => ({ agent: 'claude', cwd: '/w', state: () => ({ status, chatTitle: 't', permissionMode: 'default', startedAt: 0 }), replay: () => ({ events, approvals: extra.approvals ?? [] }), role: () => extra.role ?? '' });
+  const fakeChat = (status, events, extra = {}) => ({ agent: 'claude', cwd: '/w', state: () => ({ status, chatTitle: 't', permissionMode: 'default', startedAt: 0, ...(extra.worktree && { worktreeInfo: { path: extra.worktree } }) }), replay: () => ({ events, approvals: extra.approvals ?? [] }), role: () => extra.role ?? '' });
   const chats = new Map([
-    ['a', fakeChat('idle', [user('build it', 1), answer('Done.', 2), result(3)])],
+    // A chat in the shared folder owns only the uncommitted files its turns changed; one that changed nothing there is not asked to commit.
+    ['a', fakeChat('idle', [user('build it', 1), answer('Done.', 2), { kind: 'turn_changes', files: [{ path: 'src/a.js', status: 'M' }] }, result(3)])],
+    ['c', fakeChat('idle', [user('just explain it', 1), answer('It works like this.', 2), result(3)])],
+    ['w', fakeChat('idle', [user('fix it', 1), answer('Fixed.', 2), result(3)], { worktree: '/wt' })],
     ['b', fakeChat('attention', [user('rm the cache', 4)], { approvals: [{ requestId: 'r1', tool: 'Bash', input: { command: 'rm -rf cache' }, at: 5 }] })],
     ['o', fakeChat('idle', [user('watch them', 6)], { role: 'orchestrator' })]
   ]);
-  const view = await overview([{ id: 'p', name: 'proj', chats }], { now: 100, gitOf: async () => ({ branch: 'feat', dirty: 1, unpushed: 0 }) });
-  assert.deepEqual(view.agents.find(agent => agent.id === 'a').flags, ['uncommitted']);
+  const gitOf = async folder => folder === '/wt' ? { branch: 'wt', dirty: 0, unpushed: 2, files: [] } : { branch: 'feat', dirty: 2, unpushed: 3, files: ['src/a.js', 'notes.md'] };
+  const view = await overview([{ id: 'p', name: 'proj', chats }], { now: 100, gitOf });
+  const of = id => view.agents.find(agent => agent.id === id);
+  assert.deepEqual(of('a').flags, ['uncommitted']);
+  assert.deepEqual([of('a').git.dirty, of('a').git.folderDirty, of('a').git.unpushed], [1, 2, 3]); // shared commits are shown, never flagged
+  assert.deepEqual(of('c').flags, []);
+  assert.deepEqual(of('w').flags, ['unpushed']);
+  assert.equal(of('w').git.own, true);
   assert.deepEqual(view.agents.find(agent => agent.id === 'o').flags, []);
   assert.deepEqual(view.waiting.map(item => [item.chatId, item.kind, item.text]), [['b', 'approval', 'rm -rf cache']]);
-  assert.deepEqual(view.requests.map(item => [item.chatId, item.state]), [['b', 'working'], ['a', 'unfinished']]);
+  assert.deepEqual(view.requests.filter(item => item.chatId === 'a' || item.chatId === 'b').map(item => [item.chatId, item.state]), [['b', 'working'], ['a', 'unfinished']]);
 });
 
 test('only what the user typed is quoted to other agents; the bus tag stays out of the thread', { timeout: 20_000 }, async t => {
@@ -193,4 +205,13 @@ test('automatic mode stays off unless the setting is on, and stops at the hourly
   const capped = server({ peers, views: { p: { settings: { ...ORCHESTRATOR_DEFAULTS, auto: true, hourlyCap: 2 }, agents } } });
   await createOrchestrator({ api: capped.api, now: () => 0 }).tick();
   assert.equal(capped.sends().length, 2);
+  // Saved as manual: the tick reads only the setting, and never builds an overview.
+  const calls = [], manual = async (action, input) => { calls.push(action); return action === 'settings/get' ? { settings: { orchestrator: { auto: false } } } : off.api(action, input); };
+  await createOrchestrator({ api: manual }).tick();
+  assert.deepEqual(calls, ['settings/get']);
+  // Approvals and questions are the user's: they never wake the orchestrator.
+  const asks = server({ peers, views: { p: { settings: { ...ORCHESTRATOR_DEFAULTS, auto: true }, agents: [{ id: 'c1', projectId: 'p', agent: 'codex', flags: ['approval', 'question'], turnAt: 1 }] } } });
+  let clock = 0; const watcher = createOrchestrator({ api: asks.api, now: () => clock });
+  await watcher.tick(); clock = 120_000; await watcher.tick();
+  assert.equal(asks.sends().length, 0);
 });
