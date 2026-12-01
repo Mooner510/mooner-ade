@@ -64,7 +64,7 @@ export type ChatCtx = {
   settings: Settings; root: string; projectId: string;
   worktreeMerge?: WorktreeMergeRequest | null; dismissWorktreeMerge?(id: string): void;
   startWorktreeMerge?: StartWorktreeMerge; isWorktreeMerging?(id: string): boolean; keepChatAfterMerge?(id: string): void;
-  onState(id: string, state: ChatState): void; onTitle(id: string, title: string): void; onClose(id: string): void; onOpenSettings(agent?: 'claude' | 'codex' | 'cursor'): void;
+  onState(id: string, state: ChatState): void; onResolved?(id: string): void; onTitle(id: string, title: string): void; onClose(id: string): void; onOpenSettings(agent?: 'claude' | 'codex' | 'cursor'): void;
   pick(title: string, items: QuickItem[]): Promise<string | null>; fail(cause: unknown): void;
   // Branch: opens a copy of chat `id` up to one assistant message as a new tab.
   branchChat(id: string, uuid: string, cwd?: string): Promise<void>;
@@ -2079,6 +2079,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       setImages(next); toastAttached(next.length - images.length || accepted.length);
     } catch (cause) { ctx.fail(cause); } finally { if (large) setShrinking(count => Math.max(0, count - large)); }
   }
+  // The sidebar's red mark for a Codex question goes out once nothing is left to answer.
+  useEffect(() => { if (agent === 'codex' && !asyncQuestions.length) ctx.onResolved?.(id); }, [agent, asyncQuestions.length, id]); // eslint-disable-line react-hooks/exhaustive-deps
   const answer = (approval: Approval, allow: boolean, always: boolean, answers?: Record<string, string[]>, extra?: PlanAnswer) => void ctx.call('chat/approve', { id, requestId: approval.requestId, allow, always, answers, ...extra }).catch(ctx.fail);
   async function answerAsyncQuestion(allow: boolean, _always: boolean, answers?: Record<string, string[]>) {
     if (sendingQuestionRef.current) return;

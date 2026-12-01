@@ -1192,7 +1192,7 @@ ${where}`, [
     const kind = event === 'asyncQuestion' ? 'attention' : event;
     const looking = refs.active.current && document.hasFocus() && refs.focus.current === id && refs.activeTab.current === owner.id;
     if (kind === 'done' && looking) return;
-    if (event !== 'asyncQuestion') setAttention(previous => previous[id] === kind || previous[id] === 'attention' ? previous : { ...previous, [id]: kind });
+    setAttention(previous => previous[id] === kind || previous[id] === 'attention' ? previous : { ...previous, [id]: kind });
     onAgentAlert(root, { kind, agent, tabId: owner.id, paneId: id, name: tabLabel(owner), looking: Boolean(looking) });
   }
   // Status of a chat for the sidebar: working while it answers, attention while it waits for an approval, done (once) when it finishes.
@@ -1541,6 +1541,7 @@ ${where}`, [
     isWorktreeMerging: worktreeMergeRunning,
     keepChatAfterMerge,
     onState: (id, state) => paneActions.current.onChatState(id, state),
+    onResolved: clearAttention,
     onClose: id => run(() => paneActions.current.closeTerminal(id)),
     toTerminal: (id, fresh) => run(() => paneActions.current.chatToTerminal(id, fresh)),
     pick: (title, items) => paneActions.current.pick(title, items),
