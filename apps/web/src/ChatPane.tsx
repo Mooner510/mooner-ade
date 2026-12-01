@@ -43,7 +43,8 @@ import { filePaths } from './upload';
 import { useChatPasteRefs, useChatSendTarget } from './chat-send-ui';
 import { joinPath } from './chat-send';
 import { FilePlanDialog, FileRewindRow, rewindChanges, TurnChangesCard, turnChangesIn, TurnFilesContext } from './TurnChanges';
-import { cached, cachedCall, can, dataSaver, isRemote, remoteClient } from './transport';
+import { cached, cachedCall, can, dataSaver, isRemote, remoteClient, remoteReadClipboard, onRemoteImage } from './transport';
+import { chatImageFile, clipImageFromApp, clipImageFromBrowser } from './clipboard-image';
 import { LAZY_HEAD, LazyMore, useLazyOutput, type LazyFetch, type LazyOutput } from './lazy-output';
 import { useChatWorktree, type StartWorktreeMerge, type WorktreeMergeRequest } from './ChatWorktree';
 import { pendingAsyncQuestions, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
@@ -2069,7 +2070,17 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       toastAttached(paths.length); box.current?.focus();
     } catch (cause) { ctx.fail(cause); }
   }
-  async function attach(files: File[]) {
+  // The copied picture: the phone's app reads its clipboard (a tap is needed), a browser asks for permission. It then goes the way a picked file does.
+  async function attachClipboardImage() {
+    try {
+      const found = isRemote ? clipImageFromApp(await remoteReadClipboard()) : await clipImageFromBrowser(navigator.clipboard?.read?.bind(navigator.clipboard));
+      if ('message' in found) { ctx.fail(new Error(found.message)); return; }
+      await attach([found.file]);
+    } catch (cause) { ctx.fail(cause); }
+  }
+  async function attach(picked: File[]) {
+    // A picker can name a photo without a type: the extension decides, so it is not taken for a plain file.
+    const files = picked.map(file => chatImageFile(file) ?? file);
     const isImage = (file: File) => ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type);
     const others = files.filter(file => !isImage(file));
     if (others.length) void mentionFiles(others);
@@ -2083,6 +2094,9 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       setImages(next); toastAttached(next.length - images.length || accepted.length);
     } catch (cause) { ctx.fail(cause); } finally { if (large) setShrinking(count => Math.max(0, count - large)); }
   }
+  // A picture the phone's keyboard put into the input (its clipboard strip): the chat whose input has the focus attaches it.
+  const attachRemote = useRef(attach); attachRemote.current = attach;
+  useEffect(() => isRemote ? onRemoteImage(file => { if (!box.current || document.activeElement !== box.current) return false; void attachRemote.current([file]); return true; }) : undefined, []);
   // The sidebar's red mark for a Codex question goes out once nothing is left to answer.
   useEffect(() => { if (agent === 'codex' && !asyncQuestions.length) ctx.onResolved?.(id); }, [agent, asyncQuestions.length, id]); // eslint-disable-line react-hooks/exhaustive-deps
   const answer = (approval: Approval, allow: boolean, always: boolean, answers?: Record<string, string[]>, extra?: PlanAnswer) => void ctx.call('chat/approve', { id, requestId: approval.requestId, allow, always, answers, ...extra }).catch(ctx.fail);
@@ -2456,7 +2470,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         </div>
         </div>
       <div className="chat-foot" ref={setFoot} data-fit="0">
-        <button type="button" className="chat-attach" title="이미지/파일 첨부" aria-label="첨부" onClick={() => void ctx.pick('무엇을 첨부할까요?', [{ id: 'image', label: '이미지', icon: 'image', detail: 'PNG, JPEG, GIF, WebP. 5MB를 넘으면 조금 줄여 보냅니다' }, { id: 'file', label: '파일', icon: 'file', detail: '경로(@)를 넣어 에이전트가 직접 읽게 합니다' }]).then(choice => { if (choice === 'image') imageInput.current?.click(); else if (choice === 'file') fileInput.current?.click(); })}><Icon name="plus" size={16} /></button>
+        <button type="button" className="chat-attach" title="이미지/파일 첨부" aria-label="첨부" onClick={() => void ctx.pick('무엇을 첨부할까요?', ([{ id: 'image', label: '이미지', icon: 'image', detail: 'PNG, JPEG, GIF, WebP. 5MB를 넘으면 조금 줄여 보냅니다' }, ...(isRemote || typeof navigator.clipboard?.read === 'function' ? [{ id: 'clipboard', label: '클립보드 이미지', icon: 'paste', detail: '복사해 둔 이미지를 바로 붙입니다' }] : []), { id: 'file', label: '파일', icon: 'file', detail: '경로(@)를 넣어 에이전트가 직접 읽게 합니다' }] as QuickItem[])).then(choice => { if (choice === 'image') imageInput.current?.click(); else if (choice === 'file') fileInput.current?.click(); else if (choice === 'clipboard') void attachClipboardImage(); })}><Icon name="plus" size={16} /></button>
         <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={event => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
         <input ref={fileInput} type="file" multiple hidden onChange={event => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
         <span className="fit-mode">{modeDd}{sandboxDd}</span>{bypassBtn && !forcePanel && <span className="fit-inline">{bypassBtn}</span>}<span className="fit-note">{noteItems}</span>

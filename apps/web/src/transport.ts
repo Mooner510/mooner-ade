@@ -3,6 +3,8 @@
 // the remote-access plugin; there every request goes through the app's end-to-end encrypted link instead (docs/REMOTE_UI.md).
 // Everything that talks to the server goes through here, so the rest of the UI does not know which one it is in.
 
+import { keyboardImageFile } from './clipboard-image.ts';
+
 export class ApiError extends Error {
   code: string;
   files?: string[];
@@ -14,6 +16,7 @@ export type RemoteHello = { scope: 'view' | 'control'; api: string[]; messages: 
 
 // The app injects `AdeRemoteNative` into this page only (an Android web message listener: the main frame of the app's own origin, so
 // a chat's sandboxed UI frame never gets it) and passes what the PC said in the URL: `#remote=<base64url JSON of the hello>`.
+// App → page, besides the replies: {k:'image', mime, data} (a picture the keyboard put into the focused text field) or {k:'image', error}.
 // Page → app: {k:'call', id, action, input} · {k:'connect'} · {k:'send', message} · {k:'copy', text} · {k:'clip-read', id} · {k:'haptic', kind?} · {k:'vibrate', event} · {k:'close'} · {k:'back', handled}
 // App → page: {k:'result', id, ok, value | error} · {k:'message', text} · {k:'state', open} · {k:'back'} · {k:'clip', id, clip | error}
 // `client` is set by a desktop window's preload (another PC's ADE shown in a window of this PC); the phone app does not set it.
@@ -62,6 +65,9 @@ export async function gunzipReply<T>(reply: unknown): Promise<T> {
 const post = (value: object) => native!.postMessage(JSON.stringify(value));
 const pending = new Map<string, { resolve(value: any): void; reject(error: Error): void }>();
 const clipWaiters = new Map<string, (value: { error?: string; clip?: unknown }) => void>();
+// Who takes a picture the keyboard inserted: the chat input that has the focus answers true. Nobody does: the page says so.
+const imageSinks = new Set<(file: File) => boolean>();
+export const onRemoteImage = (sink: (file: File) => boolean) => { imageSinks.add(sink); return () => { imageSinks.delete(sink); }; };
 let listeners: { message(text: string): void; state(open: boolean): void } | null = null;
 // The system back gesture: closes what is on top (a dialog, the project drawer) and says whether it did; the app leaves when not.
 let backHandler: () => boolean = () => false;
@@ -85,6 +91,10 @@ if (native && hello) native.addEventListener('message', event => {
     if (!waiter) return;
     clipWaiters.delete(message.id);
     waiter(message);
+  } else if (message.k === 'image') {
+    const file = message.error ? null : keyboardImageFile(message);
+    if (!file) { void import('./toast').then(({ toast }) => toast('error', message.error === 'too-big' ? '이미지가 너무 큽니다. 8MB 아래로 줄여 주세요' : '이미지를 읽지 못했습니다')); return; }
+    if (![...imageSinks].some(sink => sink(file))) void import('./toast').then(({ toast }) => toast('error', '이미지는 채팅 입력창에서만 붙일 수 있어요'));
   } else if (message.k === 'back') {
     let handled = false;
     try { handled = backHandler(); } catch { /* the app then leaves */ }
