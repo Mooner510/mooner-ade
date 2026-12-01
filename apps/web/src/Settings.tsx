@@ -160,7 +160,7 @@ const aiTabs: { id: AiTab; label: string; icon: IconName }[] = [
   { id: 'cursor', label: agentNames.cursor, icon: 'cursor' }
 ];
 import { statusLabels } from './status-labels';
-import { can, dataSaverChoice, hello, isRemote, openHomeSettings, remoteClient, setDataSaver } from './transport';
+import { can, closeRemote, dataSaverChoice, hello, isRemote, remoteClient, setDataSaver } from './transport';
 export { statusLabels };
 const statusHints: Record<string, string> = {
   claudeusage: '5시간/주간 한도 사용률. Claude Code 로그인 정보로 조회합니다.',
@@ -758,7 +758,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
           <p className="setting-note">이 폰에만 적용되는 설정입니다.</p>
           {isRemote && can('session/lazy') && <Row title="데이터 절약" hint="보고 있는 화면만 받습니다. 도구 내용과 지난 대화는 열거나 스크롤할 때 받습니다. 바꾸면 화면을 다시 불러옵니다.">
             <input type="checkbox" role="switch" aria-label="데이터 절약" checked={dataSaverChoice()} onChange={event => setDataSaver(event.target.checked)} /></Row>}
-          {openHomeSettings && <Row title="폰 앱 설정" hint="터미널, 알림, 진동, 제스처 같은 앱 자체 설정은 앱의 설정 화면에서 바꿉니다."><button onClick={openHomeSettings}><Icon name="settings" />앱 설정 열기</button></Row>}
+          {closeRemote && <Row title="폰 앱 설정" hint="터미널, 알림, 진동, 제스처 같은 앱 자체 설정은 PC 목록 화면의 설정 탭에서 바꿉니다."><button onClick={closeRemote}><Icon name="arrowLeft" />PC 목록으로</button></Row>}
         </Group>}
         {searching && <p className="search-empty">일치하는 설정이 없습니다.</p>}
         {shown('appearance') && <SectionFrame label="외관" searching={searching}>
