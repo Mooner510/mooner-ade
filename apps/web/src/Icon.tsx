@@ -7,6 +7,7 @@ const glyphs = {
   more: 'more_horiz',
   x: 'close',
   edit: 'edit',
+  pin: 'push_pin',
   terminal: 'terminal',
   code: 'code',
   chevronDown: 'expand_more',

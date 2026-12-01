@@ -32,6 +32,7 @@ import { loadSpec } from './git-graph';
 import { OPEN_DIFF_EVENT } from './TurnChanges';
 import { Dropdown, Modal, type Ask, type GitState } from './views';
 import { copyText } from './toast';
+import { refusePinnedClose, togglePin } from './tab-pin';
 import { COLOR_COPY_EVENT, colorCopyFormats, type ColorCopyTarget } from './color-chip';
 import { byLastUsed, FILE_EVENT, ideIcon, ideList, lastIde, rememberIde, type IdeInfo, type OpenTarget } from './ide-open';
 import { errorLog } from './errors';
@@ -509,13 +510,14 @@ ${where}`, [
         const path = spec.startsWith('file:') ? spec.slice(5) : '', hit = moves.find(({ from }) => path === from || path.startsWith(`${from}/`));
         return hit ? `file:${hit.to}${path.slice(hit.from.length)}` : spec;
       };
-      const retarget = (pane: Pane): Pane => isLeaf(pane) ? (pane.kind === 'editor' ? { ...pane, tabs: pane.tabs?.map(remap), active: pane.active && remap(pane.active) } : pane) : { ...pane, children: pane.children.map(retarget) };
+      const retarget = (pane: Pane): Pane => isLeaf(pane) ? (pane.kind === 'editor' ? { ...pane, tabs: pane.tabs?.map(remap), pinned: pane.pinned?.map(remap), active: pane.active && remap(pane.active) } : pane) : { ...pane, children: pane.children.map(retarget) };
       commitTabs(refs.paneTabs.current.map(tab => ({ ...tab, pane: tab.pane && retarget(tab.pane) })));
     },
     changed: paths => { for (const listener of fileListeners.current) listener(paths); },
     openWith: (path, folder) => { void askOpen({ path, folder }).catch(report); }
   };
   async function closeTab(groupId: string, path: string) {
+    if (findLeaf(treeOf(groupId), groupId)?.pinned?.includes(path)) return refusePinnedClose(groupId, path);
     // The same file open in another group keeps its buffer (and edits), so only the last tab for it asks.
     const elsewhere = refs.paneTabs.current.flatMap(tab => leafList(tab.pane)).some(other => other.id !== groupId && other.tabs?.includes(path));
     if (!elsewhere && !(await saveBeforeClose([path]))) return;
@@ -523,7 +525,13 @@ ${where}`, [
     const list = leaf.tabs || [], index = list.indexOf(path), rest = list.filter(item => item !== path);
     commitFor(groupId, compact(mapLeaf(treeOf(groupId)!, groupId, item => ({ ...item, tabs: rest, active: item.active === path ? rest[index] ?? rest[index - 1] ?? '' : item.active }))));
   }
+  function togglePinTab(groupId: string, path: string) {
+    const leaf = findLeaf(treeOf(groupId), groupId); if (!leaf) return;
+    const { tabs, pinned } = togglePin({ tabs: leaf.tabs || [], pinned: leaf.pinned || [] }, path);
+    commitFor(groupId, mapLeaf(treeOf(groupId)!, groupId, item => ({ ...item, tabs, pinned: pinned.length ? pinned : undefined })));
+  }
   async function closeGroup(groupId: string) {
+    const pinnedHere = findLeaf(treeOf(groupId), groupId)?.pinned; if (pinnedHere?.length) return refusePinnedClose(groupId, pinnedHere[0]);
     if (!(await saveBeforeClose(findLeaf(treeOf(groupId), groupId)?.tabs ?? []))) return;
     if (findLeaf(treeOf(groupId), groupId)) commitFor(groupId, remove(treeOf(groupId)!, groupId));
   }
@@ -717,7 +725,7 @@ ${where}`, [
     setTreeExpanded(new Set(Array.isArray(ui.projectTreeExpanded) ? ui.projectTreeExpanded.filter((path: unknown) => typeof path === 'string') : ['.']));
     // Restore project files and commit diffs. Older working-tree diff tabs reference a retired view.
     const clean = (tree: Pane | null): Pane | null => {
-      let next = tree; for (const leaf of leafList(tree)) if (leaf.kind === 'editor') next = next && mapLeaf(next, leaf.id, item => { const list = (item.tabs || []).filter(tab => tab.startsWith('file:') || (isDiffTab(tab) && !/^diff:(all|staged|unstaged):/.test(tab))); return { id: item.id, kind: 'editor', tabs: list, active: list.includes(item.active || '') ? item.active : list[0] || '' }; });
+      let next = tree; for (const leaf of leafList(tree)) if (leaf.kind === 'editor') next = next && mapLeaf(next, leaf.id, item => { const list = (item.tabs || []).filter(tab => tab.startsWith('file:') || (isDiffTab(tab) && !/^diff:(all|staged|unstaged):/.test(tab))); return { id: item.id, kind: 'editor', tabs: list, ...(item.pinned?.some(tab => list.includes(tab)) && { pinned: item.pinned.filter(tab => list.includes(tab)) }), active: list.includes(item.active || '') ? item.active : list[0] || '' }; });
       return next;
     };
     const live = new Set(state.terminals.filter(terminal => !terminal.exited).map(terminal => terminal.id));
@@ -1229,6 +1237,7 @@ ${where}`, [
     const leaf = findLeaf(treeOf(id), id);
     if (leaf?.kind === 'chat') return closeChat(id, forceAsk);
     if (leaf?.kind === 'editor') {
+      if (leaf.pinned?.length) return refusePinnedClose(leaf.id, leaf.pinned[0]);
       if (forceAsk && !(await askClose('이 편집기를 닫을까요?'))) return;
       return closeGroup(id);
     }
@@ -1243,6 +1252,7 @@ ${where}`, [
   }
   async function closePaneTab(tabId: string, forceAsk = false) {
     const tab = refs.paneTabs.current.find(item => item.id === tabId); if (!tab) return;
+    const held = leafList(tab.pane).find(leaf => leaf.pinned?.length); if (held) return refusePinnedClose(held.id, held.pinned![0]);
     if (leafList(tab.pane).some(leaf => leaf.kind === 'chat' && worktreeMergeRunning(leaf.id))) return;
     if (tab.pane && isLeaf(tab.pane) && tab.pane.kind === 'chat') return closeChat(tab.pane.id, forceAsk || settingsRef.current.confirmCloseChat);
     if (!(await saveBeforeClose(leafList(tab.pane).flatMap(leaf => leaf.tabs ?? [])))) return;
@@ -1561,7 +1571,7 @@ ${where}`, [
   const chatCardOn = useTipNotice(`chat-mode:${root}`, [['chatmode', active && project && chatModeTipDue(settings, findLeaf(activePane(), focus)?.kind, project.terminals.some(terminal => terminal.id === focus && !terminal.exited) ? agentOf(focus) : undefined)]]);
   const gitCard = useExit(Boolean(gitCardOn)), chatCard = useExit(Boolean(chatCardOn)), gitSheet = useExit(gitOpen);
   // Panes stay mounted across tab switches. Give them stable callbacks that still read the current workspace when invoked.
-  const actions = { closeTab, closeGroup, pick, onChatState, closeTerminal, chatToTerminal, branchChat, resumeChat, importCliChat, switchChatAgent, onAgentEvent, splitTerminal, fillLauncher, terminalToChat, setFocusLeaf, startWorktreeMerge };
+  const actions = { closeTab, togglePinTab, closeGroup, pick, onChatState, closeTerminal, chatToTerminal, branchChat, resumeChat, importCliChat, switchChatAgent, onAgentEvent, splitTerminal, fillLauncher, terminalToChat, setFocusLeaf, startWorktreeMerge };
   const paneActions = useRef(actions);
   paneActions.current = actions;
   const onTitle = useCallback((id: string, title: string) => setTitles(previous => previous[id] === title ? previous : { ...previous, [id]: title }), []);
@@ -1570,6 +1580,7 @@ ${where}`, [
     onDiffLayoutChange: diffLayout => setSettings(previous => ({ ...previous, diffLayout })),
     onSelectTab: (group, path) => { commitFor(group, mapLeaf(treeOf(group)!, group, leaf => ({ ...leaf, active: path }))); setFocusLeaf(group); },
     onCloseTab: (group, path) => run(() => paneActions.current.closeTab(group, path)),
+    onTogglePin: (group, path) => paneActions.current.togglePinTab(group, path),
     onCloseGroup: group => run(() => paneActions.current.closeGroup(group))
   }), [settings, gitVersion, project?.id, call, watchFiles, setSettings, report]);
   const chatCtx = useMemo<ChatCtx>(() => ({

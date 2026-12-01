@@ -130,6 +130,7 @@ export function validateLayout(paneTabs, invalid = () => { throw fault('INVALID_
       if (value.kind === 'editor') {
         if (!Array.isArray(value.tabs) || value.tabs.length > 30 || value.tabs.some(tab => typeof tab !== 'string' || !/^(diff:|file:.+)/s.test(tab) || tab.length > 8192)) invalid();
         if (value.active !== undefined && (typeof value.active !== 'string' || value.active.length > 8192)) invalid();
+        if (value.pinned !== undefined && (!Array.isArray(value.pinned) || value.pinned.length > 30 || value.pinned.some(tab => typeof tab !== 'string' || tab.length > 8192))) invalid();
       }
     } else {
       if (!['row', 'column'].includes(value.direction) || !Array.isArray(value.children) || value.children.length < 1 || value.children.length > 32) invalid();
