@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react';
-import { isRemote } from './transport';
+import { ApiError, call, can, isRemote, remoteClient } from './transport';
 import qrcode from 'qrcode-generator';
 import { Icon, IconButton, type IconName } from './Icon';
 import { copyText } from './toast';
@@ -314,6 +314,56 @@ function BusyButton({ busy, running, className, onClick, icon, children, title }
   </button>;
 }
 
+// The plugin page on a phone: the PC's plugins, read only, and updating the ones that have an update. Installing, approving and switching one on or off
+// start code with this app's rights and are asked at the PC (plugin-core.js appAction answers only `plugins/list`, `plugins/update-status`, `plugins/update`).
+type RemotePluginRow = { id: string; name: string; version: string | null; description: string; state: State; error: string | null; builtin: boolean; enabled: boolean; self: boolean };
+type RemotePluginUpdate = { id: string; available: boolean; latest: string | null; status: string; error: string | null; expected: object; self: boolean };
+export const canListRemotePlugins = () => isRemote && can('plugins/list');
+function RemotePlugins() {
+  const [rows, setRows] = useState<RemotePluginRow[] | null>(null), [updates, setUpdates] = useState<Record<string, RemotePluginUpdate>>({});
+  const [busy, setBusy] = useState(''), [note, setNote] = useState(''), [checking, setChecking] = useState(true);
+  const load = () => {
+    setChecking(true);
+    // The list is instant; the update check asks GitHub and the Hub on the PC, so it fills in afterwards.
+    void call<{ plugins: RemotePluginRow[] }>('plugins/list').then(value => setRows(value.plugins), (error: Error) => { setRows([]); setNote(error.message); });
+    const asked = can('plugins/update-status') ? call<{ plugins: RemotePluginUpdate[] }>('plugins/update-status').then(value => setUpdates(Object.fromEntries(value.plugins.map(item => [item.id, item]))), () => setNote(previous => previous || '업데이트를 확인하지 못했습니다.')) : Promise.resolve();
+    void asked.finally(() => setChecking(false));
+  };
+  useEffect(load, []);
+  const update = (item: RemotePluginUpdate) => {
+    setBusy(item.id); setNote('');
+    void call<{ message: string | null }>('plugins/update', { id: item.id, expected: item.expected }).then(result => { setNote(result.message ?? '업데이트를 마쳤습니다.'); load(); }, (error: Error) => {
+      // The remote-access plugin restarts to update itself, so the link drops: that is the update going ahead, not a failure.
+      setNote(item.self && (error as ApiError).code === 'REMOTE_DISCONNECTED' ? '원격 접속을 다시 시작합니다. 잠시 뒤 다시 연결됩니다.' : error.message);
+    }).finally(() => setBusy(''));
+  };
+  if (!rows) return <p className="setting-note">불러오는 중…</p>;
+  // The remote-access plugin itself is updated from a phone only (plugin-core.js appAction): it restarts, and the PC goes back to the old one unless the new one reaches the Hub.
+  const mayUpdate = (row: RemotePluginRow) => !row.builtin && (!row.self || remoteClient === 'phone');
+  const available = rows.filter(row => updates[row.id]?.available && mayUpdate(row));
+  return <div className="plugins">
+    <div className="plugin-list-head"><h4 className="setting-group">설치된 플러그인 {rows.length}개</h4>
+      <button type="button" className="plugin-button" disabled={checking || Boolean(busy)} onClick={load}><Icon name="refresh" />{checking ? '확인 중…' : '업데이트 확인'}</button></div>
+    {note && <p className="setting-note" role="status">{note}</p>}
+    {!rows.length && <p className="setting-note">설치된 플러그인이 없습니다.</p>}
+    <ul className="plugin-list">{rows.map(row => {
+      const next = updates[row.id], updatable = next?.available && mayUpdate(row), state: State = row.builtin && !row.enabled ? 'off' : row.state;
+      return <li key={row.id} className="plugin-row" data-tone={stateTone(state)} style={{ cursor: 'default' }}>
+        <span className="plugin-row-text">
+          <span className="plugin-row-name"><strong>{row.name}</strong>{row.version && <span className="plugin-version">v{row.version}</span>}
+            {next?.available && !updatable && <span className="plugin-tag" data-tone="info">{row.self ? '폰에서 업데이트할 수 있습니다' : `업데이트 v${next.latest}`}</span>}</span>
+          {row.description && <span className="plugin-row-desc">{row.description}</span>}
+          {row.error && <span className="plugin-row-desc" style={{ color: 'var(--error)', whiteSpace: 'normal' }}>{row.error}</span>}
+        </span>
+        {updatable && <BusyButton className="primary" busy={Boolean(busy)} running={busy === row.id} icon="download" onClick={() => update(next)}>업데이트 v{next.latest}</BusyButton>}
+        <StatePill state={state} />
+      </li>;
+    })}</ul>
+    {available.length > 1 && <p className="setting-note">업데이트 {available.length}개를 하나씩 설치합니다.</p>}
+    <p className="setting-note">설치, 승인, 켜기와 끄기는 PC에서 합니다.</p>
+  </div>;
+}
+
 function Row({ title, hint, query = '', children }: { title: ReactNode; hint?: ReactNode; query?: string; children?: ReactNode }) {
   const text = `${typeof title === 'string' ? title : ''} ${typeof hint === 'string' ? hint : ''}`;
   if (query.trim() && !text.toLowerCase().includes(query.trim().toLowerCase())) return null;
@@ -356,7 +406,8 @@ export function PluginSettings({ query = '' }: { query?: string }) {
     scroller?.scrollTo({ top: 0 });
   }, [selected]);
   if (!bridge) {
-    // A phone runs this page without the desktop shell that installs and switches plugins; that stays on the PC.
+    // A phone runs this page without the desktop shell that installs and switches plugins; that stays on the PC, the list and the updates come over the link.
+    if (canListRemotePlugins()) return <RemotePlugins />;
     const text = isRemote ? '플러그인 설치와 설정은 PC의 무너에이드에서 합니다.' : '플러그인은 데스크톱 앱 또는 start-ui.mjs의 격리 브라우저 테스트 세션에서 쓸 수 있습니다.';
     return matches(text) ? <p className="setting-note setting-hit">{text}</p> : null;
   }

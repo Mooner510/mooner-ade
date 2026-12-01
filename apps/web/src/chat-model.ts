@@ -43,7 +43,8 @@ export type BlockedAction = { toolUseId: string; tool: string; input: Record<str
 export type Approval = { requestId: string; tool: string; input: any; toolUseId?: string; suggestions: unknown[]; questions?: ChatQuestion[]; exists?: boolean; mcp?: { server: string; tool: string } };
 export type ChatQuestion = { id: string; prompt: string; header?: string; secret?: boolean; allowMultiple?: boolean; allowOther?: boolean; options?: { id: string; label: string; description?: string }[] };
 // `fresh`: created by a live event (not a replay), so it plays its entrance animation once.
-type ItemBase = { key: string; fresh?: boolean };
+// `pending`: drawn by this device before the server confirmed it (a sent message, /clear's divider): the id of that send. The server's own item takes its place.
+type ItemBase = { key: string; fresh?: boolean; pending?: string };
 /** What /usage shows of the chat itself, frozen at the moment it was asked (the plan limits are read when the card opens). */
 export type UsageSnap = {
   at: number; agent: 'claude' | 'codex' | 'cursor'; model: string; apiKey: boolean;
@@ -87,7 +88,7 @@ export type ChatView = {
   tasks: Record<string, TaskInfo>; // what the CLI reported about each subagent, by its Agent call's tool_use id
   blocked?: Record<string, BlockedAction>; // auto mode's refusals since the user's last message that they have not retried yet
   denied?: Record<string, true>; // tool calls the user refused at their approval card (their error result is a refusal, not a failure)
-  thinkingTokens: number; compacting: boolean; reconnecting: boolean; steers: { uuid: string; text: string; images: number; previews?: string[] }[]; approvals: Approval[]; seq: number; state: ChatState; ready: boolean;
+  thinkingTokens: number; compacting: boolean; reconnecting: boolean; steers: { uuid: string; text: string; images: number; previews?: string[]; pending?: true }[]; approvals: Approval[]; seq: number; state: ChatState; ready: boolean;
 };
 export const emptyState = (): ChatState => ({ status: 'idle', model: null, effort: null, worktree: false, addDirs: [], permissionMode: 'default', sessionId: null, costUsd: 0, turns: 0, durationMs: 0, contextTokens: 0, contextWindow: null, autoCompact: null,
   tokens: { input: 0, output: 0, cacheRead: 0, cacheCreate: 0 }, slashCommands: [], tools: [], pending: 0, error: null, startedAt: Date.now(), segmentTitles: {}, chatTitle: '' });
@@ -356,7 +357,24 @@ export function reduce(view: ChatView, event: any): ChatView {
   if (typeof event.seq === 'number') { if (event.seq <= view.seq) return view; view = { ...view, seq: event.seq }; }
   const key = `e${event.seq ?? Math.random()}`, fresh = view.ready;
   switch (event.kind) {
-    case 'user': return refreshViewTitle(append({ ...view, thinkingTokens: 0, blocked: {} }, { kind: 'user', key, text: String(event.text ?? ''), images: Number(event.images) || 0, previews: previewsOf(event), shells: Number(event.shells) || undefined, fresh }), view.state.segmentTitles ?? {});
+    case 'user': {
+      // The server's message takes the place of the one this device drew when it sent (the oldest waiting one; a steer the server sent as a new turn instead).
+      const shown = view.items.findIndex(item => item.kind === 'user' && item.pending), steer = shown < 0 ? view.steers.findIndex(item => item.pending) : -1;
+      const base = shown >= 0 ? { ...view, items: view.items.filter((_, at) => at !== shown) } : steer >= 0 ? { ...view, steers: view.steers.filter((_, at) => at !== steer) } : view;
+      return refreshViewTitle(append({ ...base, thinkingTokens: 0, blocked: {} }, { kind: 'user', key, text: String(event.text ?? ''), images: Number(event.images) || 0, previews: previewsOf(event), shells: Number(event.shells) || undefined, fresh: fresh && shown < 0 && steer < 0 }), view.state.segmentTitles ?? {});
+    }
+    // Drawn by this device the moment the user acted (never stored, never from the server): a sent message, a steer, /clear's divider. `pending-drop` takes it back
+    // (the call failed, or the server's answer never brought its own item).
+    case 'pending': {
+      const id = String(event.id), images = Number(event.images) || 0, previews = previewsOf(event);
+      if (event.action === 'steer') return { ...view, steers: [...view.steers, { uuid: id, text: String(event.text ?? ''), images, previews, pending: true }] };
+      if (event.action === 'clear') return { ...append({ ...view, items: settleItems(view.items) }, { kind: 'divider', key: `p:${id}`, pending: id, fresh }), blocked: {}, live: {}, liveId: null, steers: [], thinkingTokens: 0 };
+      return append(view, { kind: 'user', key: `p:${id}`, text: String(event.text ?? ''), images, previews, pending: id, fresh });
+    }
+    case 'pending-drop': {
+      const id = String(event.id), items = view.items.filter(item => item.pending !== id), steers = view.steers.filter(item => !(item.pending && item.uuid === id));
+      return items.length === view.items.length && steers.length === view.steers.length ? view : { ...view, items, steers };
+    }
     case 'peer_message': {
       const item: Item = { kind: 'peer_message', key, sender: String(event.sender), text: String(event.text), fresh };
       const at = event.beforeMessageId ? findAssistant(view.items, event.beforeMessageId) : event.beforeSeq ? view.items.findIndex(item => item.key === `e${event.beforeSeq}`) : -1;
@@ -497,10 +515,13 @@ export function reduce(view: ChatView, event: any): ChatView {
     // A limit stopped the chat: a line in the style of the compact divider, the rule named in it.
     case 'limit_stop': { const rule = String(event.rule ?? ''); return append(view, { kind: 'note', key, text: `제한 규칙(${rule})에 따라 중지되었습니다`, tones: [{ value: rule, color: 'var(--warn)' }], fresh }); }
     case 'compact': return append(view, { kind: 'compact', key, trigger: event.trigger === 'auto' || event.trigger === 'idle' ? event.trigger : 'manual', preTokens: Number.isFinite(event.preTokens) ? event.preTokens : null, postTokens: Number.isFinite(event.postTokens) ? event.postTokens : null, fresh });
-    case 'divider': return refreshViewTitle({ ...append({ ...view, items: settleItems(view.items) }, { kind: 'divider', key, fresh }), blocked: {}, live: {}, liveId: null, approvals: [], steers: [], thinkingTokens: 0 }, {});
+    case 'divider': {
+      const drawn = view.items.some(item => item.kind === 'divider' && item.pending);
+      return refreshViewTitle({ ...append({ ...view, items: settleItems(drawn ? view.items.filter(item => !(item.kind === 'divider' && item.pending)) : view.items) }, { kind: 'divider', key, fresh: fresh && !drawn }), blocked: {}, live: {}, liveId: null, approvals: [], steers: [], thinkingTokens: 0 }, {});
+    }
     // A steering message waits below the running reply until the turn takes it in; then it is an ordinary user message at that point. Cancelled: it just goes away.
     case 'steer': {
-      const rest = view.steers.filter(item => item.uuid !== event.uuid);
+      const rest = view.steers.filter(item => item.uuid !== event.uuid && !(item.pending && item.uuid === event.clientMessageId));
       if (event.phase === 'queued') return { ...view, steers: [...rest, { uuid: String(event.uuid), text: String(event.text ?? ''), images: Number(event.images) || 0, previews: previewsOf(event) }] };
       if (event.phase === 'applied') return { ...append(view, { kind: 'user', key, text: String(event.text ?? ''), images: Number(event.images) || 0, previews: previewsOf(event), shells: Number(event.shells) || undefined, fresh }), steers: rest };
       return { ...view, steers: rest };
@@ -1323,8 +1344,8 @@ export const chatKeyDefs = [
   { id: 'modelNext', label: '다음 모델로 전환', keys: 'ctrl+alt+arrowright' }, { id: 'modelPrev', label: '이전 모델로 전환', keys: 'ctrl+alt+arrowleft' }, { id: 'stash', label: '입력 임시 보관 / 복원', keys: 'ctrl+s' },
   // Chat-wide keys (chat-keys.ts): the approval/plan/question card while one waits, and moving through the conversation. Matched with shortcuts.ts `matches`, so `mod` is ⌘ on a Mac.
   { id: 'cardAllow', label: '카드: 허용 / 승인 / 답변 보내기', keys: 'mod+enter' }, { id: 'cardAllowMore', label: '카드: 이 세션에서 허용 / 편집 허용으로 승인', keys: 'mod+alt+enter' }, { id: 'cardMore', label: '카드: 허용 방식 메뉴 / 계획 수정 요청', keys: 'alt+enter' },
-  { id: 'turnPrev', label: '이전 요청으로 이동', keys: 'alt+arrowup' }, { id: 'turnNext', label: '다음 요청으로 이동', keys: 'alt+arrowdown' }, { id: 'threadTop', label: '대화 맨 위로', keys: 'mod+home' }, { id: 'threadBottom', label: '대화 맨 아래로', keys: 'mod+end' },
-  { id: 'find', label: '대화 안 찾기', keys: 'mod+f' }, { id: 'copyAnswer', label: '마지막 답변 복사', keys: 'mod+shift+c' }, { id: 'copyCode', label: '마지막 코드 블록 복사', keys: 'mod+alt+shift+c' }
+  { id: 'turnPrev', label: '이전 요청으로 이동', keys: '' }, { id: 'turnNext', label: '다음 요청으로 이동', keys: '' }, { id: 'threadTop', label: '대화 맨 위로', keys: 'mod+home' }, { id: 'threadBottom', label: '대화 맨 아래로', keys: 'mod+end' },
+  { id: 'find', label: '대화 안 찾기', keys: 'mod+f' }, { id: 'copyAnswer', label: '마지막 답변 복사', keys: 'mod+shift+c' }, { id: 'copyCode', label: '마지막 코드 블록 복사', keys: 'alt+shift+c' }
 ] as const;
 export type ChatKeyId = typeof chatKeyDefs[number]['id'];
 export const chatKey = (overrides: Record<string, string> | undefined, id: ChatKeyId) => overrides?.[id] || chatKeyDefs.find(def => def.id === id)!.keys;
@@ -1336,6 +1357,7 @@ export function comboOf(event: { code: string; key: string; metaKey: boolean; ct
 // Bare keys (and Shift+letter) would swallow typing, so a binding needs Ctrl/Alt/⌘ or Shift with a non-character key.
 export const validCombo = (combo: string) => { const parts = combo.split('+'), key = parts.at(-1)!; return parts.length > 1 && (parts.some(part => ['meta', 'ctrl', 'alt'].includes(part)) || key.startsWith('arrow') || ['home', 'end', 'pageup', 'pagedown'].includes(key) || /^f\d{1,2}$/.test(key)); };
 export function showCombo(combo: string): string {
+  if (!combo) return ''; // a command with no key
   const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
   const names: Record<string, string> = mac ? { meta: '⌘', ctrl: '⌃', alt: '⌥', shift: '⇧', arrowup: '↑', arrowdown: '↓', arrowleft: '←', arrowright: '→' } : { meta: 'Win', ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', arrowup: '↑', arrowdown: '↓', arrowleft: '←', arrowright: '→' };
   const keyNames: Record<string, string> = { backquote: '`', backslash: '\\', comma: ',', period: '.', slash: '/', semicolon: ';', quote: "'", equal: '=', minus: '-', bracketleft: '[', bracketright: ']' };

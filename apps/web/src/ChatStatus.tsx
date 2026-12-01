@@ -26,6 +26,8 @@ const costTip = (state: ChatState, title: string, money: boolean) => {
   if (!split) return title;
   return [`${title}, 종류별 추정`, ...costKinds.filter(([kind]) => split[kind] > 0).map(([kind, name]) => `${name} ${money ? costPart(split[kind], total, dollars) : `${Math.round(split[kind] / total * 100)}%`}`)].join('\n');
 };
+// Title and one detail line; StatBox draws them inline with a divider (누적 토큰 / 캐시 토큰).
+const statTipInline = (title: string, detail: string) => `${title}\n${detail}`;
 
 export const chatStatusDefs: Record<string, Def> = {
   status: { label: '진행 상태', icon: 'bolt', format: '{status}', values: ({ state }) => ({ status: state.pending ? `승인 대기 ${state.pending}` : statusLabelsKo[state.status] }),
@@ -45,8 +47,8 @@ export const chatStatusDefs: Record<string, Def> = {
     hint: '마지막 응답까지 쌓인 토큰 ÷ 기준 창(Auto Compact 창, 없으면 최대 컨텍스트). {percent} {used} {window}',
     tip: () => '컨텍스트 사용률\n사용 토큰 / 기준 창' },
   tokens: { label: '토큰', icon: 'token', format: '↑{input} ↓{output}', values: ({ state }) => ({ input: compact(state.tokens.input), output: compact(state.tokens.output), cache: compact(state.tokens.cacheRead), cacheWrite: compact(state.tokens.cacheCreate), total: compact(state.tokens.input + state.tokens.output) }),
-    extra: { icon: 'database', format: '↑{cacheWrite} ↓{cache}', tip: '누적 캐시 토큰\n↑ 쓰기, ↓ 읽기', show: ({ state }) => state.tokens.cacheRead + state.tokens.cacheCreate > 0 },
-    tip: () => '누적 토큰\n↑ 입력, ↓ 출력',
+    extra: { icon: 'database', format: '↑{cacheWrite} ↓{cache}', tip: statTipInline('누적 캐시 토큰', '↑ 쓰기, ↓ 읽기'), show: ({ state }) => state.tokens.cacheRead + state.tokens.cacheCreate > 0 },
+    tip: () => statTipInline('누적 토큰', '↑ 입력, ↓ 출력'),
     hint: '이 채팅의 누적 토큰. 캐시 아이콘 뒤는 ↑캐시 쓰기 ↓캐시 읽기. {input} {output} {cache}(캐시 읽기) {cacheWrite}(캐시 쓰기) {total}' },
   cost: { label: '비용', icon: 'payments', format: '${cost}', values: ({ state }) => state.costUsd === null ? { cost: '미제공' } : ({ cost: dollars(state.costUsd) }), hint: '이 채팅에서 든 비용(USD), CLI가 보고한 세션 비용' ,
     tip: ({ state }) => costTip(state, '이 채팅에서 든 비용 (USD)', true) },
@@ -82,7 +84,7 @@ export const chatItemView = (id: string, context: ChatStatusContext): { text: st
 
 // One box of the status line. Hover or focus lights it and opens a tooltip in the top layer (the line clips its own overflow) that says what the value means.
 function StatBox({ cls, icon, text, tip, color, align }: { cls: string; icon: string; text: string; tip?: string; color?: string; align: 'left' | 'right' }) {
-  const pop = useRef<HTMLSpanElement>(null), popId = useId(), [title, ...lines] = tip?.split('\n') ?? [];
+  const pop = useRef<HTMLSpanElement>(null), popId = useId(), chunks = tip?.split('\n') ?? [], title = chunks[0] ?? '', lines = chunks.slice(1).filter(line => line.length > 0);
   const open = () => { const el = pop.current; if (!el || el.matches(':popover-open')) return; el.showPopover(); placeAbove({ newState: 'open', currentTarget: el }, align, 6); };
   const close = () => { try { pop.current?.hidePopover(); } catch { /* already closed */ } };
   return <>
@@ -90,7 +92,9 @@ function StatBox({ cls, icon, text, tip, color, align }: { cls: string; icon: st
       <span className="icon material-symbols-outlined" style={{ fontSize: 15 }} aria-hidden="true">{icon}</span>
       {text}
     </span>
-    {tip && <span ref={pop} id={popId} popover="manual" role="tooltip" className="chat-stat-tip"><strong>{title}</strong>{lines.map((line, at) => <span key={at}>{line}</span>)}</span>}
+    {tip && <span ref={pop} id={popId} popover="manual" role="tooltip" className={lines.length === 1 ? 'chat-stat-tip chat-stat-tip-inline' : 'chat-stat-tip'}>
+      {lines.length === 1 ? <><strong>{title}</strong><span className="chat-stat-tip-sep" aria-hidden="true" /><span>{lines[0]}</span></> : <><strong>{title}</strong>{lines.map((line, at) => <span key={at}>{line}</span>)}</>}
+    </span>}
   </>;
 }
 

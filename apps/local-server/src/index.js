@@ -492,13 +492,26 @@ function closeProject(project, { force = false, detach = false, keepChats = deta
   });
 }
 // What git's own writes touch: the .git folder (index, HEAD and packed-refs are replaced by renaming a lock file), index (add, reset),
-// HEAD, logs/HEAD (every commit, checkout, merge, reset) and FETCH_HEAD. null when .git is not a folder here (a linked worktree, a subfolder).
-const GIT_STAMP = ['index', 'HEAD', path.join('logs', 'HEAD'), 'FETCH_HEAD'];
-async function gitStamp(root) {
-  const dir = path.join(root, '.git'), folder = await fs.stat(dir).catch(() => null);
+// HEAD, logs/HEAD (every commit, checkout, merge, reset) and FETCH_HEAD. A linked worktree (or submodule) has a `.git` file pointing at its own
+// git folder, where index, HEAD and logs/HEAD live, while FETCH_HEAD stays in the shared one (`commondir`). null when there is no `.git` here (a subfolder).
+const GIT_STAMP = ['index', 'HEAD', path.join('logs', 'HEAD')];
+async function gitFolders(root) {
+  const dot = path.join(root, '.git'), entry = await fs.stat(dot).catch(() => null);
+  if (entry?.isDirectory()) return { dir: dot, common: dot, folder: entry };
+  if (!entry?.isFile()) return null;
+  const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(await fs.readFile(dot, 'utf8').catch(() => ''))?.[1];
+  if (!pointer) return null;
+  const dir = path.resolve(root, pointer), folder = await fs.stat(dir).catch(() => null);
   if (!folder?.isDirectory()) return null;
-  const times = await Promise.all(GIT_STAMP.map(name => fs.stat(path.join(dir, name)).then(stat => stat.mtimeMs, () => 0)));
-  return [folder.mtimeMs, ...times].join(':');
+  const shared = (await fs.readFile(path.join(dir, 'commondir'), 'utf8').catch(() => '')).trim();
+  return { dir, common: shared ? path.resolve(dir, shared) : dir, folder };
+}
+async function gitStamp(root) {
+  const found = await gitFolders(root);
+  if (!found) return null;
+  const time = file => fs.stat(file).then(stat => stat.mtimeMs, () => 0);
+  const times = await Promise.all([...GIT_STAMP.map(name => time(path.join(found.dir, name))), time(path.join(found.common, 'FETCH_HEAD'))]);
+  return [found.folder.mtimeMs, ...times].join(':');
 }
 function watchProject(project) {
   return watchProjectFiles(project.root, paths => { project.fsVersion++; broadcast(project, { type: 'fs', paths }); });
