@@ -221,8 +221,13 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
   if (base && base.protocol !== 'https:' && !isLocal(base.origin)) base = null;
   const origin = base?.origin ?? null;
   let loaded = null;
-  const state = () => loaded ??= { ...emptyState(), ...(store.read() ?? {}) };
-  const save = next => { loaded = next; store.write(next); };
+  const state = () => {
+    if (loaded) return loaded;
+    const saved = { ...emptyState(), ...(store.read() ?? {}) };
+    if (!store.unavailable) loaded = saved;
+    return saved;
+  };
+  const save = next => { store.write(next); loaded = next; };
 
   async function request(path, { method = 'GET', body, token = null, timeout = 15_000 } = {}) {
     if (!origin) throw fail('Hub 주소가 올바르지 않습니다(https 주소여야 합니다).', 'HUB_UNAVAILABLE');
