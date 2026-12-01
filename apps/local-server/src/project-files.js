@@ -65,6 +65,22 @@ async function snapshot(target) {
   } finally { await handle?.close(); }
 }
 
+// A project-relative file the ADE editor can open. `file:` is the editor tab prefix and is stripped. Missing, a directory, or outside the project is refused.
+export async function resolveProjectFile(workspace, file) {
+  let relative = typeof file === 'string' ? file.trim() : '';
+  if (relative.startsWith('file:')) relative = relative.slice(5);
+  try {
+    const target = await targetOf(workspace, relative);
+    const stat = await fs.lstat(target);
+    if (!stat.isFile()) throw fault('INVALID_INPUT', '파일이 아닙니다.');
+    const root = await fs.realpath(workspace.root);
+    return path.relative(root, target).split(path.sep).join('/');
+  } catch (error) {
+    if (error.code === 'ENOENT') throw fault('NOT_FOUND', '파일이 없습니다.', 404);
+    throw error;
+  }
+}
+
 export async function readProjectFile(workspace, file) {
   try { return (await snapshot(await targetOf(workspace, file))).file; }
   catch (error) { if (error.code === 'ENOENT') return null; throw error; }
