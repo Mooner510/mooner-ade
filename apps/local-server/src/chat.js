@@ -294,6 +294,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   let compacting = false; // the CLI is summarizing: it says nothing for up to minutes, so a reopened turn must not fall back to idle meanwhile
   // Claude: the message streaming right now per subagent ('' = main thread). Text deltas name no message; they belong to the latest start of their own stream.
   const streamIds = new Map(), toolInputSize = new Map();
+  const foregroundTasks = new Set(); // Agent/Bash calls the turn is blocked on (not backgrounded): a silent turn is not idle while one runs
   const taskIds = new Map(), approvals = new Map(), controls = new Map(), steers = new Map(); // steers: uuid -> { text, images, previews } sent into a running turn, not yet taken in by it
   const subTools = new Set(); // tool calls a subagent made; their results are not this conversation's turn
   let cursorAcpUsageAt = 0, cursorStorePoll = null, cursorStoreUntil = 0, cursorSummaryCount = null, cursorManualCompact = false;
@@ -866,7 +867,10 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (!turnOpen) { turnOpen = true; reopened = true; setStatus(); }
     if (reopened) armQuiet();
   }
-  function armQuiet() { clearTimeout(activityTimer); activityTimer = setTimeout(() => { if (reopened && turnOpen && !approvals.size && !compacting) { reopened = false; turnOpen = steers.size > 0; setStatus(); } }, quietMs); activityTimer.unref(); }
+  function armQuiet() { clearTimeout(activityTimer); activityTimer = setTimeout(() => {
+    // A tool the turn waits on (a long test run) emits nothing while it runs: that silence is not the end of the turn. Look again later; its result re-arms the timer too.
+    if (reopened && turnOpen && foregroundTasks.size) { armQuiet(); return; }
+    if (reopened && turnOpen && !approvals.size && !compacting) { reopened = false; turnOpen = steers.size > 0; setStatus(); } }, quietMs); activityTimer.unref(); }
   // SendMessage to a finished subagent resumes it: the CLI starts a task keyed by that SendMessage call but with the same task_id. Everything the pane
   // knows (card, tracker row, stop) hangs on the original Agent call, so the resumed run's events are renamed to it.
   const taskOwner = new Map(), taskAlias = new Map(); // task_id -> first call id; resume call id -> original call id
@@ -875,7 +879,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     event.toolUseId = taskAlias.get(event.toolUseId) ?? event.toolUseId;
   };
   // A subagent counts as running only while the child that started it lives: after a crash or an ADE restart nothing reports its end.
-  const trackTask = event => { const live = new Set(state.liveTasks); if (event.phase === 'start') { live.add(event.toolUseId); if (event.taskId) taskIds.set(event.toolUseId, event.taskId); } else { live.delete(event.toolUseId); taskIds.delete(event.toolUseId); } state.liveTasks = [...live];
+  const trackTask = event => { const live = new Set(state.liveTasks); if (event.phase === 'start') { live.add(event.toolUseId); if (event.background !== true) foregroundTasks.add(event.toolUseId); if (event.taskId) taskIds.set(event.toolUseId, event.taskId); } else { live.delete(event.toolUseId); foregroundTasks.delete(event.toolUseId); taskIds.delete(event.toolUseId); } state.liveTasks = [...live];
     // The last background task ended without a turn of its own: the pending restart or the idle countdown can go on now.
     if (event.phase !== 'start' && !live.size) { if (restartAfterTurn && quiet()) restart(); else setStatus(); }
   };
@@ -959,7 +963,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   function restartWhenQuiet() { if (quiet()) restart(); else { restartAfterTurn = true; state.restartPending = true; } }
   // Ends the child on purpose (restart, handoff, close). child is nulled first, so its close handler returns early: the subagents/tasks it took with it are
   // dropped here, or `quiet()` stays false (no idle kill, stale task UI).
-  function dropChild() { const proc = child; child = null; protocol?.dispose(); protocol = null; state.liveTasks = []; taskIds.clear(); subTools.clear(); proc.kill('SIGTERM'); return proc; }
+  function dropChild() { const proc = child; child = null; protocol?.dispose(); protocol = null; state.liveTasks = []; taskIds.clear(); foregroundTasks.clear(); subTools.clear(); proc.kill('SIGTERM'); return proc; }
   // --effort is a startup flag: a running child is replaced (the next message resumes the session) once it is not mid-turn.
   function restart() {
     restartAfterTurn = false; state.restartPending = false;
@@ -1050,7 +1054,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   }
   function attach(proc) {
     if (agent === 'claude') { procCost = { base: null, fresh: !meta.sessionId || meta.fork === true || costMoved }; costMoved = false; }
-    child = proc; state.liveTasks = []; taskIds.clear(); subTools.clear(); // a replaced child took its subagents with it
+    child = proc; state.liveTasks = []; taskIds.clear(); foregroundTasks.clear(); subTools.clear(); // a replaced child took its subagents with it
     let buffer = '', stderr = '';
     const decoder = new StringDecoder('utf8');
     proc.stdout.on('data', chunk => {
@@ -1071,7 +1075,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     proc.once('close', (code, signal) => {
       if (child !== proc) return;
       const wasTurn = turnOpen;
-      child = null; protocol?.dispose(); protocol = null; turnOpen = false; reopened = false; compacting = false; clearTimeout(activityTimer); clearApprovals(); controls.clear(); dropSteers(); streamIds.clear(); toolInputSize.clear(); state.liveTasks = []; subTools.clear(); // A turn cut off before its result still spent these tokens.
+      child = null; protocol?.dispose(); protocol = null; turnOpen = false; reopened = false; compacting = false; clearTimeout(activityTimer); clearApprovals(); controls.clear(); dropSteers(); streamIds.clear(); toolInputSize.clear(); state.liveTasks = []; foregroundTasks.clear(); subTools.clear(); // A turn cut off before its result still spent these tokens.
       nextMessage(null); state.tokens = addTokens(state.tokens, turnDone); resetLive();
       const abort = !closed && !agentExitBenign(code, signal);
       const fail = (message, { store = true } = {}) => {

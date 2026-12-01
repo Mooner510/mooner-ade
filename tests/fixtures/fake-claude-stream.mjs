@@ -59,6 +59,20 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     setTimeout(() => result('done', 0.02), 440);
     return;
   }
+  // The same hand-back, but it runs a tool the turn waits on (a long test run) that is silent far longer than the test's quietMs. `reopen-bg-tool`: the tool is backgrounded.
+  if (said === 'reopen-tool' || said === 'reopen-bg-tool') {
+    const background = said === 'reopen-bg-tool';
+    if (message.uuid) send({ type: 'user', uuid: message.uuid, isReplay: true, message: message.message });
+    send({ type: 'assistant', message: { id: 'r0', content: [{ type: 'text', text: 'ok' }], usage } });
+    result('ok');
+    setTimeout(() => send({ type: 'assistant', message: { id: 'tool-use', content: [{ type: 'tool_use', id: 'toolu_slow', name: 'Bash', input: { command: 'sleep' } }], usage } }), 30);
+    setTimeout(() => send({ type: 'system', subtype: 'task_started', tool_use_id: 'toolu_slow', task_id: 'slow1', description: 'slow', is_backgrounded: background, session_id: 'fake-session' }), 40);
+    setTimeout(() => send({ type: 'system', subtype: 'task_notification', tool_use_id: 'toolu_slow', status: 'completed', session_id: 'fake-session' }), 400);
+    setTimeout(() => send({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_slow', content: 'done' }] } }), 410);
+    setTimeout(() => send({ type: 'assistant', message: { id: 'after-tool', content: [{ type: 'text', text: 'finished' }], usage } }), 430);
+    setTimeout(() => result('done', 0.02), 450);
+    return;
+  }
   // A resumed child whose first turn (an old-task notice) ends empty while the user's line is lost; the resend is answered normally.
   if (message.message?.content?.some(part => part.text === 'swallow') && !globalThis.swallowed) {
     globalThis.swallowed = true;
