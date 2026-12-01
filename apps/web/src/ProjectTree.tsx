@@ -111,7 +111,7 @@ function Directory({ path, depth, ctx }: { path: string; depth: number; ctx: Tre
     const unsubscribe = watch(paths => {
       if (!paths.length || paths.some(changed => changed === path || parentOf(changed) === path || path.startsWith(`${changed}/`))) void load();
     });
-    const timer = setInterval(() => { if (!document.hidden) void load(); }, isRemote ? 30_000 : 5000); // fs events already reload it; the poll is a safety net
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, isRemote ? 30_000 : 15_000); // fs events already reload it; the poll is a safety net
     return () => { live = false; unsubscribe(); clearInterval(timer); };
   }, [path, visible, watch, call, prefetched]);
   return <div role="group">
@@ -170,7 +170,7 @@ export function ProjectTree({ projectId, root, visible, open, expanded, setExpan
     };
     void load();
     const unsubscribe = watch(() => void load());
-    const timer = setInterval(() => { if (!document.hidden) void load(); }, isRemote ? 30_000 : 5000); // fs events already reload it; the poll is a safety net
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, isRemote ? 30_000 : 15_000); // fs events already reload it; the poll is a safety net
     return () => { live = false; unsubscribe(); clearInterval(timer); };
   }, [visible, open, gitColors, call, watch]);
   const toggle = (path: string) => {
