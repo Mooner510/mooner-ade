@@ -24,6 +24,7 @@ import { accentChoices } from './Setup';
 import { trustLabel } from './mcp-trust';
 import { countdownPositionOptions, updatesBridge, type CountdownPosition } from './AppUpdate';
 import { ApiError, call, remoteClient } from './transport';
+import { setSwipeOpenChoice, useMobile, useSwipeOpenChoice } from './mobile';
 
 type Desktop = { setZoom(percent: number): void; appInfo(): Promise<{ version: string; dev?: boolean; lastSignature?: string }>; checkUpdate(): Promise<string>; getBetaUpdates(): Promise<boolean>; setBetaUpdates(beta: boolean): Promise<boolean>; getSystemCa(): Promise<boolean>; setSystemCa(on: boolean): Promise<boolean> };
 const desktop = () => (window as unknown as { adeDesktop?: Partial<Desktop> }).adeDesktop;
@@ -641,6 +642,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...settings, [key]: value });
   const number = (key: 'fontSize' | 'terminalFontSize' | 'scrollback' | 'sidebarWidth' | 'diffRefresh' | 'lineHeight' | 'cacheWarn' | 'cacheSendWarnMinutes' | 'idleCompactMinK' | 'usageRefresh' | 'letterSpacing' | 'scrollSensitivity' | 'minimumContrast' | 'diffContextLines' | 'systemRefresh' | 'reviewWidth' | 'chatFontSize' | 'chatComposerMax' | 'uiZoom' | 'diffComputeMs', min: number, max: number, step = 1) =>
     <input type="number" min={min} max={max} step={step} value={settings[key]} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= min && value <= max && (step < 1 || Number.isInteger(value))) set(key, value as never); }} />;
+  const mobile = useMobile(), swipeOpen = useSwipeOpenChoice();
   const toggle = (key: 'dimInactivePanes' | 'cursorBlink' | 'copyOnSelect' | 'notifyDone' | 'notifyApproval' | 'notifySound' | 'notifyLooking' | 'cacheTimer' | 'cacheSendWarn' | 'idleCompact' | 'tips' | 'followUpQueue' | 'interactiveUi' | 'artifactAlways' | 'usageColors' | 'claudeSession' | 'rightClickPaste' | 'optionAsMeta' | 'confirmClose' | 'boldBright' | 'terminalGpu' | 'diffIgnoreWhitespace' | 'diffFoldUnchanged' | 'clock12h' | 'clockSeconds' | 'chatToolsOpen' | 'chatAutoScroll' | 'chatSmoothStream' | 'sidebarCompact' | 'animateInBackground' | 'confirmCloseChat' | 'confirmCloseProject' | 'treeGitColors' | 'feedbackAgentTool' | 'feedbackAiContext' | 'chatDarker') =>
     <input type="checkbox" role="switch" checked={settings[key]} onChange={event => set(key, event.target.checked as never)} />;
   // Switch on = the agent is not in the list (shown / alerting).
@@ -759,6 +761,10 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
               <Row title="프로젝트 사이드바 너비" hint="사이드바 경계를 끌어서도 바꿀 수 있습니다. (160–480px)" preview="sidebarWidth">{number('sidebarWidth', 160, 480)}</Row>
             </Advanced>
           </Group>
+          {/* A choice of this device, not of the PC (mobile.ts): the PC does not know which window is a phone. */}
+          {mobile && <Group title="모바일">
+            <Row title="밀어서 사이드바 열기" hint="설정이나 대화상자가 열려 있지 않을 때, 화면을 오른쪽으로 밀면 프로젝트 사이드바가 열립니다. 코드나 표처럼 옆으로 스크롤되는 곳과 터미널, 편집기, 입력창에서는 그 동작이 우선합니다."><input type="checkbox" role="switch" aria-label="밀어서 사이드바 열기" checked={swipeOpen} onChange={event => setSwipeOpenChoice(event.target.checked)} /></Row>
+          </Group>}
           <Group title="터미널">
             <Row title="글꼴 크기" preview="termSize">{number('terminalFontSize', 8, 40)}</Row>
             <Row title="글꼴" hint="이 컴퓨터에 설치된 글꼴만 목록에 나옵니다." preview="termFont">
