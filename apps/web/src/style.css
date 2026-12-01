@@ -2119,6 +2119,10 @@ dialog.image-modal .icon-btn { position: absolute; top: 8px; right: 8px; backgro
 /* markdown */
 /* A grid's implicit column is `auto`, whose minimum is the widest unbreakable token inside (a long id, URL or path): the column then outgrew the message and the lines were cut at its edge instead of breaking. minmax(0, 1fr) keeps it at the message width, where overflow-wrap breaks the token. */
 .md, .md ul, .md ol { grid-template-columns: minmax(0, 1fr); }
+.chat-stat-tip-inline:popover-open { display: inline-flex; align-items: center; gap: 8px; }
+.chat-stat-tip-inline strong { display: inline; margin: 0; }
+.chat-stat-tip-inline > span:not(.chat-stat-tip-sep) { display: inline; font-weight: 450; color: color-mix(in srgb, var(--fg) 72%, var(--muted)); }
+.chat-stat-tip-sep { display: block; align-self: stretch; width: 1px; margin: 1px 0; background: rgb(128 128 128 / .3); }
 .md { display: grid; gap: 8px; min-width: 0; }
 .md > * { margin: 0; }
 .md :is(h3, h4, h5, h6) { font-weight: 600; line-height: 1.35; }
