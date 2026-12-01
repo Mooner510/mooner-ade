@@ -2091,7 +2091,7 @@ const sshTimer = setInterval(async () => {
   sshPolling = true;
   try {
     const roots = live.map(terminal => terminal.native.pid);
-    const table = await processTable(roots); if (!table) return;
+    const table = await processTable(roots, { maxAgeMs: 1000 }); if (!table) return; // the timer may use a listing up to a second old
     const inspect = terminalProcesses(table);
     for (const project of projects.values()) for (const [id, terminal] of project.terminals) {
       if (terminal.exited || !terminal.native.pid) continue;

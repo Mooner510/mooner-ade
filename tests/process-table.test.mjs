@@ -17,17 +17,18 @@ test('process table lists this process, serves overlapping calls and reuses one 
   assert.ok(third.some(row => row.pid === process.pid));
 });
 
-test('callers within a second share one ps listing, and a listing that is a second old is read again', { skip: process.platform === 'win32' && 'ps is not on Windows' }, async t => {
+test('callers share a ps listing that is running, and only one that allows an old listing gets a finished one', { skip: process.platform === 'win32' && 'ps is not on Windows' }, async t => {
   const table = createProcessTable();
   t.after(() => table.close());
   const first = table(), second = table();
-  assert.equal(first, second, 'one listing for both');
+  assert.equal(first, second, 'a listing that is running is shared');
   await first;
-  assert.equal(table(), first, 'still the same a moment later');
-  await new Promise(resolve => setTimeout(resolve, 1100));
-  const later = table();
-  assert.notEqual(later, first);
-  assert.ok((await later).some(row => row.pid === process.pid));
+  const fresh = table();
+  assert.notEqual(fresh, first, 'a check that must see a process that just started never gets a finished listing');
+  await fresh;
+  assert.equal(table([], { maxAgeMs: 1000 }), fresh, 'the polling timer takes the listing that is a moment old');
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.notEqual(table([], { maxAgeMs: 20 }), fresh, 'but not one older than it allows');
 });
 
 // Only the Windows table narrows to the roots' subtrees; `ps -A` on macOS and Linux always lists every process.

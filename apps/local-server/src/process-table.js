@@ -90,20 +90,23 @@ function windowsTable({ timeoutMs }) {
   return Object.assign(table, { close() { child?.kill(); child = null; } });
 }
 
-// One `ps` listing serves everyone who asks within a second: the polling timer, the busy check, the terminal's running-command lookups and the quit check
-// each used to start their own, several at once while an agent streamed (a full process listing costs tens of milliseconds of CPU).
-const PS_REUSE_MS = 1000;
+// Callers that ask while a `ps` listing is running share it (a full listing costs tens of milliseconds of CPU, and the polling timer, the busy check, the terminal's
+// running-command lookups and the quit check used to start one each, several at once while an agent streamed). A listing that has finished is reused only by a caller that
+// says it can live with an old one (`maxAgeMs`, the polling timer): a check that asks "is that process running now?" right after something started it must see it.
 function psTable({ timeoutMs, now = Date.now }) {
-  let shared = null, at = 0;
-  const table = () => {
-    if (shared && now() - at < PS_REUSE_MS) return shared;
-    const mine = shared = new Promise(resolve => {
+  let shared = null;
+  const table = (_roots, { maxAgeMs = 0 } = {}) => {
+    if (shared && (!shared.doneAt || now() - shared.doneAt < maxAgeMs)) return shared.promise;
+    const mine = shared = { doneAt: 0, promise: null };
+    mine.promise = new Promise(resolve => {
       execFile('ps', ['-A', '-o', 'pid=,ppid=,args='], { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (error, out) => resolve(error ? null : parseProcessTable(out)));
+    }).then(result => {
+      mine.doneAt = now();
+      // A failed listing is not kept: the next caller asks again.
+      if (result === null && shared === mine) shared = null;
+      return result;
     });
-    at = now();
-    // A failed listing is not kept: the next caller asks again.
-    void mine.then(result => { if (result === null && shared === mine) shared = null; });
-    return mine;
+    return mine.promise;
   };
   return Object.assign(table, { close() {} });
 }
