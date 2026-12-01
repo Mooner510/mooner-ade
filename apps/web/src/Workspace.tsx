@@ -779,7 +779,9 @@ ${where}`, [
           else if (message.type === 'chat/event' || message.type === 'chat/state') {
             if (message.type === 'chat/state') {
               const state = message.patch ? { ...chatStates.current.get(message.id), ...message.state } : message.state;
-              chatStates.current.set(message.id, state); message = { ...message, state };
+              // `state` is the sidebar's picture (status keys may be all it holds). The pane keeps the raw patch (`delta`) and puts it on its own full state:
+              // a patch that arrived before `chat/open` answered, or right after a provider switch, must not replace the replay's state with a partial one.
+              chatStates.current.set(message.id, state); message = { ...message, state, ...(message.patch && { delta: message.state }) };
             }
             chatBus.current.get(message.id)?.(message);
             // Codex delivers async questions as live messages while its turn keeps working.
@@ -1104,7 +1106,7 @@ ${where}`, [
     switchingChats.current.add(id);
     try {
       await call('chat/close', { id, forget, ...(forget ? {} : { archiveAs: newId() }) });
-      chatBus.current.delete(id); chatPrev.current.delete(id);
+      chatBus.current.delete(id); chatPrev.current.delete(id); chatStates.current.delete(id); // the old provider's state must not be the base of the new one's patches
       const tree = treeOf(id); if (!tree) return false;
       commitFor(id, mapLeaf(tree, id, leaf => leaf.kind === 'chat' ? { ...leaf, agent } : leaf)); setFocusLeaf(id);
       return true;
