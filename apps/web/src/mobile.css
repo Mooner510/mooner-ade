@@ -46,7 +46,8 @@
   .shell.mobile .projects-head .icon-btn[aria-label^="사이드바"] { display: none; }
   .shell.mobile > .projects { position: fixed; z-index: 60; top: 0; bottom: 0; left: 0; width: var(--rail-w); box-shadow: var(--shadow); transform: translateX(-102%); transition: transform .22s var(--ease-out, ease-out); padding-top: env(safe-area-inset-top, 0px); }
   .shell.mobile.drawer-open > .projects { transform: none; }
-  .shell.mobile.drawer-open { touch-action: pan-y; } /* a sideways swipe is the page's (useSwipeClose), not the browser's */
+  /* a sideways swipe is the page's (useSwipeClose), not the browser's. The project list is a scroll container of its own, where the shell's value no longer reaches. */
+  .shell.mobile.drawer-open, .shell.mobile.drawer-open > .projects .folders { touch-action: pan-y; }
   /* A desktop window this narrow still has the window controls (macOS traffic lights over the drawer's corner): --win-top is 0 on a phone. */
   .shell.mobile > .projects::before { height: max(8px, var(--win-top)); }
   .shell.mobile .projects-resizer { display: none; }

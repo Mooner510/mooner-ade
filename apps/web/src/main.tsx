@@ -12,7 +12,7 @@ import { api, basename, chooseFolder } from './api';
 import { RemotePcDialog, remoteBridge } from './RemotePc';
 import { closeRemote, isRemote, onRemoteBack, openEvents, remoteClient, remoteVibrate, startDataSaver, type Events } from './transport';
 import { useClipboardInbox, WelcomeClipBar } from './ClipboardShare';
-import { setDrawer, useDrawer, useMobile, useSwipeClose, closeDrawer } from './mobile';
+import { setDrawer, useDrawer, useMobile, useSwipeClose, useSwipeOpen, useSwipeOpenChoice, closeDrawer, openDrawer } from './mobile';
 import { agentNames, defaultSettings, migrateSettings, syncMonacoTheme, TOUR_VERSION, type Settings } from './Editor';
 import { installThemes, nextTheme, themeById } from './themes';
 import { playSound } from './sound';
@@ -373,6 +373,9 @@ function Shell() {
   const mobile = useMobile(), drawer = useDrawer();
   const drawerRef = useRef(drawer); drawerRef.current = drawer;
   useSwipeClose(shell, mobile && drawer, closeDrawer);
+  const swipeOpenOn = useSwipeOpenChoice();
+  // The shell is drawn only once a project is open (the welcome page comes first), so the hook must run again when it appears.
+  useSwipeOpen(shell, mobile && !drawer && swipeOpenOn && entries.length > 0, openDrawer);
   // On a phone the back gesture closes the dialog on top, then the drawer; with nothing open the app goes back to its PC list.
   useEffect(() => onRemoteBack(() => {
     const dialogs = document.querySelectorAll('dialog[open]'), top = dialogs[dialogs.length - 1];
