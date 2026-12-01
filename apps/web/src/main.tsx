@@ -1,4 +1,4 @@
-import { AppKeysContext, appKey, keyBelongsToField, keyPlace, matches, showAppKey } from './shortcuts';
+import { AppKeysContext, appKey, appKeysOf, keyBelongsToField, keyPlace, matches, showAppKey } from './shortcuts';
 import { QuickInput, type QuickRequest } from './QuickInput';
 import { installTooltips } from './tooltip';
 import { dragStartsOnButton, notePress } from './drag-guard';
@@ -710,7 +710,7 @@ function Shell() {
     { id: 'palette', label: '명령 팔레트', hidden: true, run: openWelcomePalette },
     { id: 'palette2', label: '명령 팔레트(F1)', hidden: true, run: openWelcomePalette }
   ];
-  welcomeCommands.current = welcomeList.map(command => ({ ...command, keys: appKey(settings.appKeys, command.id) }));
+  welcomeCommands.current = welcomeList.map(command => ({ ...command, keys: appKey(appKeysOf(settings), command.id) }));
   const welcome = booted && !entries.length;
   useEffect(() => {
     if (!welcome) return;
@@ -749,15 +749,15 @@ function Shell() {
     setFolded(previous => { const next = new Set(previous); if (move.expand) next.delete(root); else next.add(root); return next; });
   };
 
-  return <AppKeysContext.Provider value={settings.appKeys}><div ref={shell} inert={touring} className={`shell ${compact ? 'compact' : ''} ${mobile ? 'mobile' : ''} ${mobile && drawer ? 'drawer-open' : ''}`} style={{ '--rail-w': mobile ? 'min(86vw, 340px)' : compact ? '52px' : `${settings.sidebarWidth}px` } as React.CSSProperties}>
+  return <AppKeysContext.Provider value={appKeysOf(settings)}><div ref={shell} inert={touring} className={`shell ${compact ? 'compact' : ''} ${mobile ? 'mobile' : ''} ${mobile && drawer ? 'drawer-open' : ''}`} style={{ '--rail-w': mobile ? 'min(86vw, 340px)' : compact ? '52px' : `${settings.sidebarWidth}px` } as React.CSSProperties}>
     {mobile && drawer && <button type="button" className="drawer-scrim" aria-label="프로젝트 목록 닫기" onClick={() => setDrawer(false)} />}
     <nav className="projects" aria-label="프로젝트와 탭" data-feedback-region="사이드바" inert={mobile && !drawer}
       // Picking a tab or pane in the drawer takes you there; the drawer gets out of the way (buttons on a row, like close or fold, keep it open).
       onClickCapture={event => { if (mobile && (event.target as Element).closest('.folder-tab, .group-head, .group-pane') && !(event.target as Element).closest('button')) setTimeout(() => setDrawer(false)); }}>
       <div className="projects-head">
         {!compact && <strong>프로젝트</strong>}<span className="spacer" />
-        {!compact && <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(settings.appKeys, 'addProject')} onClick={onAddProject} />}
-        <IconButton icon={compact ? 'chevronsRight' : 'chevronsLeft'} label={`사이드바 ${compact ? '펼치기' : '접기'}`} keys={showAppKey(settings.appKeys, 'toggleProjects')} onClick={() => setCompact(value => !value)} />
+        {!compact && <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />}
+        <IconButton icon={compact ? 'chevronsRight' : 'chevronsLeft'} label={`사이드바 ${compact ? '펼치기' : '접기'}`} keys={showAppKey(appKeysOf(settings), 'toggleProjects')} onClick={() => setCompact(value => !value)} />
       </div>
       <div className="folders" role="tree" aria-label="프로젝트와 탭" onKeyDown={onTreeKey}
         onDragOver={event => { if (!projectDrag) return; const last = entries[entries.length - 1]; if (!last || last.root === projectDrag) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; hapticTarget(`p:${last.root}:true`); setProjectDrop(previous => previous?.root === last.root && previous.after ? previous : { root: last.root, after: true }); }}
@@ -767,7 +767,7 @@ function Shell() {
           const item = status[entry.root] || idle, name = item.name || shortName(entry.root), selected = entry.root === current, open = !folded.has(entry.root);
           const asking = item.tabs.some(tab => tab.asking);
           const owner = () => handles.current.get(entry.root);
-          const hint = [name, entry.root, showAppKey(settings.appKeys, `project${Math.min(index + 1, 9)}`)].filter(Boolean).join('\n');
+          const hint = [name, entry.root, showAppKey(appKeysOf(settings), `project${Math.min(index + 1, 9)}`)].filter(Boolean).join('\n');
           // The drag handle is the row itself; the drop target is the whole project block (its tab rows included), so a drop that lands a little
           // below the folder name still moves the project instead of being refused and flying back.
           const projectSource = {
@@ -811,7 +811,7 @@ function Shell() {
               <span className="folder-name" data-tip-overflow="">{name}</span>
               {asking ? <span className="question-alert" role="img" aria-label="응답 필요" title="질문, 승인 대기"><Icon name="alert" size={15} /></span> : item.attention > 0 && <i className="attn-dot" aria-label="확인 필요" title={`확인이 필요한 터미널 ${item.attention}개`} />}
               <span className="folder-actions">
-                <button tabIndex={-1} aria-label={`${name}에 새 탭`} title={`새 터미널 탭 (${showAppKey(settings.appKeys, 'newTab')})`} onClick={event => { event.stopPropagation(); setActiveRoot(entry.root); owner()?.newTab(); }}><Icon name="plus" size={14} /></button>
+                <button tabIndex={-1} aria-label={`${name}에 새 탭`} title={`새 터미널 탭 (${showAppKey(appKeysOf(settings), 'newTab')})`} onClick={event => { event.stopPropagation(); setActiveRoot(entry.root); owner()?.newTab(); }}><Icon name="plus" size={14} /></button>
                 <button tabIndex={-1} aria-label={`${name} 프로젝트 닫기`} onClick={event => { event.stopPropagation(); void closeProject(entry.root, true); }}><Icon name="x" size={14} /></button>
               </span>
             </div>
@@ -917,7 +917,7 @@ function Shell() {
       </div>
       <AppUpdate compact={compact} />
       <div className="projects-foot">
-        {compact && <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(settings.appKeys, 'addProject')} onClick={onAddProject} />}
+        {compact && <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />}
         <IconButton icon="sparkles" label={changelogUnread ? '변경 내역 (읽지 않은 버전 있음)' : '변경 내역'} dot={changelogUnread} onClick={() => setChangelogOpen(true)} />
         {closeRemote && <IconButton icon="arrowLeft" label={remoteClient === 'desktop' ? '창 닫기' : 'PC 목록으로'} onClick={closeRemote} />}
         <span className="spacer" /><AppVersion /><span className="spacer" />

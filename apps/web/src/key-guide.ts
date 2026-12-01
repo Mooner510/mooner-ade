@@ -2,7 +2,7 @@
 // shortcuts.ts `appKeyDefs` and chat-model.ts `chatKeyDefs` (with the user's own choices); the fixed ones live here.
 // fixedKeys: one entry per line, so other teams can add theirs and a merge only interleaves lines. `keys` is a combo ("mod+s", shown as
 // Ctrl+S or ⌘S) or plain text ("↑ / ↓"); " / " separates alternatives.
-import { appKey, appKeyDefs } from './shortcuts';
+import { appKey, appKeyDefs, appKeysOf, type Keymap } from './shortcuts';
 import { showCombo } from './chat-model';
 import { chatKeyGuide } from './chat-key-guide';
 
@@ -48,11 +48,11 @@ const splitKeys = (keys: string, onMac?: boolean) => keys.split(' / ').map(part 
 
 // Changeable keys first (app keys by their settings group, then the chat box), then the fixed ones; rows with no key are left out.
 // A query keeps the rows whose label, key or group matches.
-export function keyGuideGroups(settings: { appKeys?: Record<string, string>; chatKeys?: Record<string, string> }, query = '', onMac?: boolean): GuideGroup[] {
+export function keyGuideGroups(settings: { appKeys?: Record<string, string>; chatKeys?: Record<string, string>; keymap?: Keymap }, query = '', onMac?: boolean): GuideGroup[] {
   const groups = new Map<string, GuideGroup>();
   const add = (title: string, changeable: boolean, row: GuideRow) => { const group = groups.get(title) ?? { title, rows: [], changeable }; group.rows.push(row); groups.set(title, group); };
   for (const def of appKeyDefs) {
-    const combo = appKey(settings.appKeys, def.id, onMac);
+    const combo = appKey(appKeysOf(settings), def.id, onMac);
     if (combo) add(def.group, true, { keys: [showGuideKey(combo, onMac)], label: def.label });
   }
   // The chat's keys come from chat-key-guide.ts (its bindable keys with the user's choices, then its fixed ones), grouped like 설정 › 단축키.

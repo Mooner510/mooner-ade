@@ -22,7 +22,7 @@ import { Logo } from './Splash';
 import { playSound } from './sound';
 import { AppVersion, type Ask } from './views';
 import { matches, showKeys as showDefaultKeys } from './Workspace';
-import { appKey, appKeyDefs, appKeyInTerminal, showAppKey } from './shortcuts';
+import { appKey, appKeyDefs, appKeyInTerminal, appKeysOf, showAppKey } from './shortcuts';
 import { cardTopLimit, windowBarHeight } from './window-chrome';
 import { activeTab, agentDock, closable, BG, DASH, PANEL, RIGHT, RULE, initialTour, project, reduce, shellPrompt, stepDone, steps, type Action, type Agent, type Dock, type Tour, type TourProject, type TourTab } from './onboarding-steps';
 
@@ -171,8 +171,8 @@ function TourPane({ leaf, ctx }: { leaf: Leaf; ctx: Ctx }) {
       <span className="pane-title"><span className="pane-mark"><Icon name={agent || 'terminal'} size={12} /></span><span className="pane-label">{tour.labels[id]}</span>
         {claude?.state === 'asking' && <span className="question-alert" role="img" aria-label="응답 필요" title="질문, 승인 대기"><Icon name="alert" size={15} /></span>}</span>
       <span className="pane-actions">
-        <SplitButton keys={{ row: showAppKey(settings.appKeys, 'splitRight'), column: showAppKey(settings.appKeys, 'splitDown') }} onSplit={dir => dispatch({ type: 'split', dir })} />
-        <IconButton icon={zoomed ? 'minimize' : 'maximize'} tip="header" label={zoomed ? '원래 크기로' : '최대화'} keys={showAppKey(settings.appKeys, 'zoom')} onClick={() => dispatch({ type: 'zoom' })} />
+        <SplitButton keys={{ row: showAppKey(appKeysOf(settings), 'splitRight'), column: showAppKey(appKeysOf(settings), 'splitDown') }} onSplit={dir => dispatch({ type: 'split', dir })} />
+        <IconButton icon={zoomed ? 'minimize' : 'maximize'} tip="header" label={zoomed ? '원래 크기로' : '최대화'} keys={showAppKey(appKeysOf(settings), 'zoom')} onClick={() => dispatch({ type: 'zoom' })} />
         <IconButton icon="x" label="터미널 종료" onClick={close} /></span></div>
     <TourTerminal lines={tour.lines[id] ?? []} dock={ctx.dock(id)} settings={settings} focused={focused} focusKey={ctx.focusKey} onSubmit={text => ctx.submit(id, text)} onTab={text => ctx.tab(id, text)} />
     {claude && claude.queue.length > 0 && <div className="claude-follow-up">
@@ -192,10 +192,10 @@ export function Tutorial({ settings, onSettings, setup, onDone }: Props) {
   // The tour names a key by its default (the Windows one, or the Mac one where Windows has none); the user's own choice and this platform's default win.
   const configuredKey = (keys: string) => {
     const def = appKeyDefs.find(def => def.keys === keys || def.mac === keys);
-    return def ? appKey(settings.appKeys, def.id)! : keys;
+    return def ? appKey(appKeysOf(settings), def.id)! : keys;
   };
   const showKeys = (keys: string) => showDefaultKeys(configuredKey(keys));
-  const list = useMemo(() => steps(showKeys), [settings.appKeys]);
+  const list = useMemo(() => steps(showKeys), [settings.appKeys, settings.keymap]);
   const [phase, setPhase] = useState<'setup' | 'tour'>(setup ? 'setup' : 'tour'), [mode, setMode] = useState<AgentMode>('chat'), shells = useShells();
   const [tour, setTour] = useState<Tour>(initialTour), [at, setAt] = useState(0), [feedback, setFeedback] = useState(''), [focusKey, setFocusKey] = useState(0);
   const [menu, setMenu] = useState(false), [folded, setFolded] = useState<Set<string>>(new Set()), [leaving, setLeaving] = useState(false), [paletteKey, setPaletteKey] = useState(0);

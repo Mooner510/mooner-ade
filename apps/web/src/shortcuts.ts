@@ -116,12 +116,72 @@ export function appKeyInTerminalByDefault(settings: { appKeys?: Record<string, s
   return !/^ctrl\+[^+]+$/.test(combo) || !!settings?.appKeys?.[id] || !!appKeyDefs.find(def => def.id === id)?.term;
 }
 const onMac = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
-/** The default combo of a command on this platform ('' = none): `mac` where the macOS habit differs, else `keys`. */
-export const defaultKeys = (def: { keys: string; mac?: string }, mac = onMac()) => mac && def.mac !== undefined ? def.mac : def.keys;
+
+// ---- Keymaps (설정 › 단축키 › 키맵): the app's own keys, or the habits of VS Code or IntelliJ IDEA ----
+// A preset lists only the commands that IDE has a single key for (no chords like VS Code's Ctrl+K Ctrl+\, no IntelliJ Shift Shift); every other command keeps the app's default.
+// `keys` is for Windows and Linux, `mac` for macOS, a missing side keeps the app's default. Where a preset takes a key the app gave to another command, that command moves too
+// (never to '': an empty override means "the default"), so no two commands ever share a key. mac values are `meta+`/`ctrl+`, never `mod+` (which also matches Ctrl).
+export type Keymap = 'ade' | 'vscode' | 'intellij';
+export const keymaps: { id: Keymap; label: string; hint: string }[] = [
+  { id: 'ade', label: 'ADE 기본', hint: '터미널과 브라우저의 관습을 따릅니다 (맥은 ⌘T, ⌘W, ⌘D, 윈도우는 Ctrl+Shift 계열).' },
+  { id: 'vscode', label: 'VS Code', hint: '새 터미널, 탭 닫기, 파일 열기(Ctrl/⌘+P), 사이드바, 편집기 분할 등을 VS Code 기본 키로 바꿉니다.' },
+  { id: 'intellij', label: 'IntelliJ IDEA', hint: '액션 찾기(Ctrl/⌘+Shift+A), 설정, 도구창 키, 파일 이동 등을 IntelliJ 기본 키로 바꿉니다.' },
+];
+type PresetKey = { keys?: string; mac?: string };
+const numbered = (prefix: string, count: number, keys?: (n: number) => string, mac?: (n: number) => string): [string, PresetKey][] =>
+  Array.from({ length: count }, (_, i): [string, PresetKey] => [`${prefix}${i + 1}`, { ...(keys && { keys: keys(i + 1) }), ...(mac && { mac: mac(i + 1) }) }]);
+const presets: Record<Exclude<Keymap, 'ade'>, Record<string, PresetKey>> = {
+  vscode: Object.fromEntries([
+    ['newTab', { keys: 'ctrl+shift+backquote', mac: 'ctrl+shift+backquote' }], // new terminal
+    ['closeTab', { keys: 'ctrl+w' }],
+    ['toggleProjects', { keys: 'ctrl+b' }],
+    ['splitRight', { keys: 'ctrl+backslash', mac: 'meta+backslash' }],
+    ['splitDown', { keys: 'ctrl+shift+d' }], // VS Code's own split-down is a chord; Ctrl+Shift+E is its explorer
+    ['gitLog', { mac: 'ctrl+shift+g' }], // source control
+    ['focusChat', { keys: 'ctrl+alt+i', mac: 'ctrl+meta+i' }], // Open Chat
+    ['focusSidebar', { keys: 'ctrl+0', mac: 'meta+0' }],
+    ['openFile', { keys: 'ctrl+p', mac: 'meta+p' }], // Quick Open
+    ['toggleTree', { keys: 'ctrl+shift+e', mac: 'meta+shift+e' }], // Explorer
+    ...numbered('tab', 9, undefined, n => `ctrl+${n}`), // mac only: ⌃1…9 (Alt+1…9 elsewhere is already the app's)
+    ...numbered('pane', 8, n => `ctrl+${n}`, n => `meta+${n}`), // editor group N
+    ...numbered('project', 9, undefined, n => `meta+alt+${n}`), // ⌘1…8 is the editor group, so projects take ⌘⌥
+  ]),
+  intellij: Object.fromEntries([
+    ['palette', { keys: 'ctrl+shift+a', mac: 'meta+shift+a' }], // Find Action
+    ['settings', { keys: 'ctrl+alt+s' }],
+    ['closeTab', { keys: 'ctrl+f4' }],
+    ['nextTab', { keys: 'alt+arrowright' }], ['prevTab', { keys: 'alt+arrowleft' }],
+    ['toggleProjects', { keys: 'alt+1', mac: 'meta+1' }], // Project tool window
+    ['gitLog', { keys: 'alt+9', mac: 'meta+9' }], // Git tool window
+    ['openFile', { keys: 'ctrl+shift+n', mac: 'meta+shift+o' }], // Go to File
+    ...numbered('tab', 9, n => `ctrl+${n}`), // Alt+1…9 are tool windows
+    ...numbered('project', 9, undefined, n => `meta+alt+${n}`), // ⌘1…9 are tool windows
+  ]),
+};
+const presetKey = (keymap: Keymap | undefined, id: string, mac: boolean) => keymap && keymap !== 'ade' ? presets[keymap]?.[id]?.[mac ? 'mac' : 'keys'] : undefined;
+/** The default combo of a command on this platform and keymap ('' = none): the keymap's own key, else `mac` where the macOS habit differs, else `keys`. */
+export const defaultKeys = (def: { id?: string; keys: string; mac?: string }, mac = onMac(), keymap?: Keymap) =>
+  (def.id ? presetKey(keymap, def.id, mac) : undefined) ?? (mac && def.mac !== undefined ? def.mac : def.keys);
 export const appKey = (overrides: Record<string, string> | undefined, id: string, mac = onMac()) => {
   const def = appKeyDefs.find(item => item.id === id);
   return overrides?.[id] || (def ? defaultKeys(def, mac) : undefined);
 };
+const merged = new WeakMap<object, Partial<Record<Keymap, Record<string, string>>>>();
+/** The user's key choices on top of the chosen keymap: what every `appKey`/`showAppKey` caller should be given instead of `settings.appKeys`. Same object while nothing changes. */
+export function appKeysOf(settings: { appKeys?: Record<string, string>; keymap?: Keymap }): Record<string, string> | undefined {
+  const keymap = settings.keymap ?? 'ade';
+  if (keymap === 'ade') return settings.appKeys;
+  const own = settings.appKeys ?? NO_KEYS, cache = merged.get(own) ?? {};
+  if (!cache[keymap]) {
+    const mac = onMac();
+    cache[keymap] = { ...Object.fromEntries(Object.keys(presets[keymap]).flatMap(id => { const key = presetKey(keymap, id, mac); return key === undefined ? [] : [[id, key]]; })), ...own };
+    merged.set(own, cache);
+  }
+  return cache[keymap];
+}
+const NO_KEYS: Record<string, string> = {};
+/** Every id a keymap preset binds, with its keys on both platforms (for tests and the key guide). */
+export const keymapPreset = (keymap: Exclude<Keymap, 'ade'>) => presets[keymap];
 /** "새 탭 종류 선택 (⌘⇧N)" or just the label when the command has no key. */
 export const withKey = (label: string, keys: string | undefined) => keys ? `${label} (${keys})` : label;
 const keyNames: Record<string, string> = { backquote: '`', backslash: '\\', comma: ',', period: '.', slash: '/', semicolon: ';', quote: "'", equal: '=', minus: '-', bracketleft: '[', bracketright: ']' };

@@ -96,6 +96,62 @@ test('shortcut overrides, defaults, punctuation and modifier conflicts', async t
   for (const def of appKeyDefs) for (const mac of [false, true]) { const keys = defaultKeys(def, mac); if (keys && !/[+]/.test(keys)) assert.ok(['space', 'f1'].includes(keys), `${def.id} ${keys}`); }
 });
 
+test('keymap presets: VS Code and IntelliJ keys never collide, the own keys of the user win, and the server accepts the setting', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ade-keymaps-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const outfile = join(directory, 'keymaps.cjs');
+  await build({ stdin: { contents: `export * from './shortcuts'; export { chatKeyDefs, validCombo } from './chat-model';`, resolveDir }, bundle: true, platform: 'node', format: 'cjs', outfile });
+  const { appKeyDefs, chatKeyDefs, defaultKeys, appKey, appKeysOf, keymapPreset, keymaps, combosOverlap, validCombo, matches } = require(outfile);
+  const key = (code, modifiers = {}) => ({ code, key: code, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...modifiers });
+  assert.deepEqual(keymaps.map(item => item.id), ['ade', 'vscode', 'intellij']);
+  for (const keymap of ['vscode', 'intellij']) {
+    const preset = keymapPreset(keymap);
+    for (const id of Object.keys(preset)) assert.ok(appKeyDefs.some(def => def.id === id), `${keymap}: unknown command ${id}`);
+    for (const mac of [false, true]) {
+      // Every command's key on this platform and keymap: all valid, none empty by a preset, and no two overlap (nor an app key with a chat key).
+      const resolved = appKeyDefs.map(def => ({ id: def.id, keys: defaultKeys(def, mac, keymap) })).filter(item => item.keys);
+      for (const [index, item] of resolved.entries()) {
+        assert.ok(item.keys === 'space' || item.keys === 'f1' || validCombo(item.keys.replace('mod+', 'ctrl+')), `${keymap} mac=${mac} ${item.id} ${item.keys}`);
+        for (const other of resolved.slice(index + 1)) assert.ok(!combosOverlap(item.keys, other.keys), `${keymap} mac=${mac}: ${item.id} / ${other.id} share ${item.keys}`);
+        for (const chat of chatKeyDefs) if (chat.keys) assert.ok(!combosOverlap(item.keys, chat.keys), `${keymap} mac=${mac}: ${item.id} / chat ${chat.id}`);
+      }
+      // A preset only sets keys; the keys it leaves alone are the app's.
+      for (const def of appKeyDefs) if (preset[def.id]?.[mac ? 'mac' : 'keys'] === undefined) assert.equal(defaultKeys(def, mac, keymap), defaultKeys(def, mac), `${keymap} mac=${mac} ${def.id}`);
+      for (const [id, value] of Object.entries(preset)) { const side = value[mac ? 'mac' : 'keys']; if (side !== undefined) assert.ok(side, `${keymap} ${id} would be empty`); }
+    }
+  }
+  // What each IDE users expect.
+  assert.equal(defaultKeys(appKeyDefs.find(def => def.id === 'openFile'), false, 'vscode'), 'ctrl+p');
+  assert.equal(defaultKeys(appKeyDefs.find(def => def.id === 'openFile'), true, 'vscode'), 'meta+p');
+  assert.equal(defaultKeys(appKeyDefs.find(def => def.id === 'palette'), true, 'intellij'), 'meta+shift+a');
+  assert.equal(defaultKeys(appKeyDefs.find(def => def.id === 'settings'), false, 'intellij'), 'ctrl+alt+s');
+  assert.equal(defaultKeys(appKeyDefs.find(def => def.id === 'closeTab'), false, 'intellij'), 'ctrl+f4');
+  assert.equal(defaultKeys(appKeyDefs.find(def => def.id === 'closeTab'), true, 'intellij'), 'meta+w', 'a Mac keeps ⌘W: it is the same key');
+  // Projects give ⌘1…9 up to the tool windows (IntelliJ) and editor groups (VS Code).
+  assert.equal(defaultKeys(appKeyDefs.find(def => def.id === 'project1'), true, 'intellij'), 'meta+alt+1');
+  assert.equal(defaultKeys(appKeyDefs.find(def => def.id === 'pane1'), true, 'vscode'), 'meta+1');
+  assert.equal(defaultKeys(appKeyDefs.find(def => def.id === 'pane1'), false), '', 'the app has no pane number keys');
+  // appKeysOf: nothing changes for the app's own keymap; a preset sits under the user's choices; one object while nothing changes.
+  const own = { newTab: 'alt+k' };
+  assert.equal(appKeysOf({ appKeys: own }), own);
+  assert.equal(appKeysOf({ appKeys: own, keymap: 'ade' }), own);
+  assert.equal(appKeysOf({}), undefined);
+  const merged = appKeysOf({ appKeys: own, keymap: 'vscode' });
+  assert.equal(merged.newTab, 'alt+k', 'the user\'s own key wins over the preset');
+  assert.ok(['ctrl+p', 'meta+p'].includes(merged.openFile), 'the preset of this platform');
+  assert.equal(appKeysOf({ appKeys: own, keymap: 'vscode' }), merged);
+  assert.notEqual(appKeysOf({ appKeys: own, keymap: 'intellij' }), merged);
+  assert.deepEqual(own, { newTab: 'alt+k' }, 'the stored overrides are never written to');
+  assert.ok(Object.keys(appKeysOf({ keymap: 'vscode' })).length > 0 && Object.keys(own).length === 1);
+  // The keys a preset sets answer to their combos.
+  const split = appKeyDefs.find(def => def.id === 'splitRight');
+  assert.ok(matches(defaultKeys(split, false, 'vscode'), key('Backslash', { ctrlKey: true })) && matches(defaultKeys(split, true, 'vscode'), key('Backslash', { metaKey: true })));
+  assert.ok(!matches(defaultKeys(split, true, 'vscode'), key('Backslash', { ctrlKey: true })), 'a Mac preset key is ⌘ only');
+  // The server accepts the three keymaps and nothing else.
+  for (const keymap of ['ade', 'vscode', 'intellij']) assert.doesNotThrow(() => validateAppState({ openProjects: [], activeProjectId: '', settings: { keymap } }));
+  for (const bad of ['emacs', '', 1, null]) assert.throws(() => validateAppState({ openProjects: [], activeProjectId: '', settings: { keymap: bad } }), { code: 'INVALID_INPUT' });
+});
+
 test('a plain Ctrl+letter stays with the editor everywhere, and with any text field on macOS', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'ade-keys-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

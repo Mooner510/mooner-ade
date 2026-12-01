@@ -100,7 +100,7 @@ RTX HDR 프로필을 되돌리려면 관리자 PowerShell에서 실행합니다.
 | `mod+Shift+G` | Git 커밋 그래프 |
 | `mod+,` | 설정 |
 
-전체 단축키와 세션 복구 방법은 [사용 안내](docs/LOCAL_IDE.md)를 참고하세요.
+설정 › 단축키 › 키맵에서 VS Code나 IntelliJ IDEA의 기본 키로 바꿀 수 있습니다. 전체 단축키와 세션 복구 방법은 [사용 안내](docs/LOCAL_IDE.md)를 참고하세요.
 
 ## 주요 기능
 
