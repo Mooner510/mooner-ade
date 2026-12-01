@@ -17,6 +17,19 @@ test('process table lists this process, serves overlapping calls and reuses one 
   assert.ok(third.some(row => row.pid === process.pid));
 });
 
+test('callers within a second share one ps listing, and a listing that is a second old is read again', { skip: process.platform === 'win32' && 'ps is not on Windows' }, async t => {
+  const table = createProcessTable();
+  t.after(() => table.close());
+  const first = table(), second = table();
+  assert.equal(first, second, 'one listing for both');
+  await first;
+  assert.equal(table(), first, 'still the same a moment later');
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  const later = table();
+  assert.notEqual(later, first);
+  assert.ok((await later).some(row => row.pid === process.pid));
+});
+
 // Only the Windows table narrows to the roots' subtrees; `ps -A` on macOS and Linux always lists every process.
 test('with root PIDs the table holds only them and their descendants, command lines included on every reading', { timeout: 60000, skip: process.platform !== 'win32' && 'root filtering is Windows-only' }, async t => {
   const table = createProcessTable();

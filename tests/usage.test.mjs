@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { claudeKeychainServices, claudeSeat, createAccountResolver, createUsage, envFromPs, parseClaudeCredit, parseClaudeUsage, parseCodexCredits, parseCodexLogLine, parseCodexUsage, readClaudeLogin, readCodexLogin, TTL } from '../apps/local-server/src/usage.js';
+import { claudeKeychainServices, claudeSeat, createAccountResolver, envrcAbove, createUsage, envFromPs, parseClaudeCredit, parseClaudeUsage, parseCodexCredits, parseCodexLogLine, parseCodexUsage, readClaudeLogin, readCodexLogin, TTL } from '../apps/local-server/src/usage.js';
 
 const json = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
@@ -127,13 +127,13 @@ test('ps -E output yields the last value of a variable, spaces included', () => 
 });
 
 test('a blocked or denied .envrc is not active: direnv fails, so the project falls back to the server environment', async () => {
-  const resolve = createAccountResolver({ env: { CLAUDE_CONFIG_DIR: '/acc-a' }, platform: 'darwin', home: '/h', readVariable: async () => '', direnv: async () => '/bin/direnv', exec: async () => null, exists: async () => false });
+  const resolve = createAccountResolver({ hasEnvrc: async () => true, env: { CLAUDE_CONFIG_DIR: '/acc-a' }, platform: 'darwin', home: '/h', readVariable: async () => '', direnv: async () => '/bin/direnv', exec: async () => null, exists: async () => false });
   assert.deepEqual(await resolve('claude', { root: '/h/p', terminals: new Map() }), { dir: '/acc-a', from: 'server' });
 });
 
 test('a project resolves to its .envrc account, then its running agent, then the server environment', async () => {
   const files = new Set([path.join('/acc-b', 'sessions', '42.json')]);
-  const make = (overrides = {}) => createAccountResolver({ env: { CLAUDE_CONFIG_DIR: '/acc-a' }, platform: 'darwin', home: '/h', readVariable: async () => '', direnv: async () => '/bin/direnv', exec: async () => null, exists: async file => files.has(file), ...overrides });
+  const make = (overrides = {}) => createAccountResolver({ hasEnvrc: async () => true, env: { CLAUDE_CONFIG_DIR: '/acc-a' }, platform: 'darwin', home: '/h', readVariable: async () => '', direnv: async () => '/bin/direnv', exec: async () => null, exists: async file => files.has(file), ...overrides });
   const project = terminals => ({ root: '/p', terminals: new Map(terminals.map((terminal, index) => [String(index), terminal])) });
   assert.deepEqual(await make()('claude', null), { dir: '/acc-a', from: 'server' });
   assert.deepEqual(await make()('claude', project([])), { dir: '/acc-a', from: 'server' });
@@ -150,7 +150,7 @@ test('a project resolves to its .envrc account, then its running agent, then the
 
 test('`direnv allow` is picked up within seconds, and a forced refresh asks direnv again', async () => {
   let clock = 0, allowed = false, runs = 0;
-  const resolve = createAccountResolver({ env: { CLAUDE_CONFIG_DIR: '/acc-a' }, platform: 'darwin', home: '/h', readVariable: async () => '', direnv: async () => '/bin/direnv', exec: async () => { runs++; return allowed ? '/acc-b' : null; }, exists: async () => false, now: () => clock });
+  const resolve = createAccountResolver({ hasEnvrc: async () => true, env: { CLAUDE_CONFIG_DIR: '/acc-a' }, platform: 'darwin', home: '/h', readVariable: async () => '', direnv: async () => '/bin/direnv', exec: async () => { runs++; return allowed ? '/acc-b' : null; }, exists: async () => false, now: () => clock });
   const project = { root: '/nowhere', terminals: new Map() };
   assert.deepEqual(await resolve('claude', project), { dir: '/acc-a', from: 'server' });
   allowed = true;
@@ -181,7 +181,7 @@ test('each account folder gets its own cached reading', async () => {
 test('session sync gets the folder of the Claude process itself, cached per PID', async () => {
   const files = new Set([path.join('/acc-b', 'sessions', '42.json')]);
   let reads = 0;
-  const accounts = createAccountResolver({ env: {}, platform: 'darwin', home: '/h', readVariable: async () => { reads++; return ''; }, direnv: async () => '/bin/direnv', exec: async () => '/acc-b', exists: async file => files.has(file) });
+  const accounts = createAccountResolver({ hasEnvrc: async () => true, env: {}, platform: 'darwin', home: '/h', readVariable: async () => { reads++; return ''; }, direnv: async () => '/bin/direnv', exec: async () => '/acc-b', exists: async file => files.has(file) });
   assert.equal(await accounts.agentFolder('claude', 42, '/p'), '/acc-b');
   assert.equal(await accounts.agentFolder('claude', 42, '/p'), '/acc-b');
   assert.equal(reads, 1);
@@ -244,4 +244,22 @@ test('Codex workspace spend limit becomes a used/limit reading like Claude extra
   assert.deepEqual(parseCodexCredits({ spend_control }).limit, expected);
   assert.equal(parseCodexCredits({ credits, spend_control: { individual_limit: { limit: '0', used: '0' } } }).limit, undefined);
   assert.deepEqual(parseCodexLogLine(JSON.stringify({ timestamp: '2026-11-17T00:00:00Z', payload: { rate_limits: { credits, individual_limit: spend_control.individual_limit } } })).codexCredits.limit, expected);
+});
+
+test('direnv is only started for a folder with an .envrc in it or above it', async t => {
+  const fs = await import('node:fs'), os = await import('node:os');
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ade-envrc-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const deep = path.join(root, 'a', 'b'); fs.mkdirSync(deep, { recursive: true });
+  assert.equal(await envrcAbove(deep), false, 'nothing up to the filesystem root (the OS temp dir has no .envrc)');
+  fs.writeFileSync(path.join(root, '.envrc'), 'export CLAUDE_CONFIG_DIR=/x\n');
+  assert.equal(await envrcAbove(deep), true, 'an .envrc in a parent counts, direnv reads it from there');
+  const runs = [];
+  const resolve = createAccountResolver({ env: { CLAUDE_CONFIG_DIR: '/acc-a' }, platform: 'darwin', home: '/h', readVariable: async () => '', direnv: async () => '/bin/direnv', exists: async () => false, exec: async (...args) => { runs.push(args); return '/x'; } });
+  const bare = fs.mkdtempSync(path.join(root, 'bare-')); fs.rmSync(path.join(root, '.envrc'));
+  assert.deepEqual(await resolve('claude', { root: bare, terminals: new Map() }), { dir: '/acc-a', from: 'server' });
+  assert.equal(runs.length, 0, 'no process for a folder without an .envrc');
+  fs.writeFileSync(path.join(root, '.envrc'), 'x');
+  assert.deepEqual(await resolve('claude', { root: deep, terminals: new Map(), force: true }), { dir: '/x', from: 'direnv' });
+  assert.equal(runs.length, 1, 'with one above it direnv is asked');
 });

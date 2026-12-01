@@ -33,6 +33,10 @@ export async function projectDirectory(workspace, file) {
 
 function signature(stat) { return `${stat.dev}:${stat.ino}:${stat.mode}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`; }
 
+// Every open editor asks for its file once a second (Editor.tsx), and each answer read and hashed it all. A small file whose inode, size and (nanosecond) mtime and ctime
+// are those of the last reading has the same text, so that reading is returned; a file that is touched or written is read again.
+const readings = new Map(), READING_MAX_BYTES = 256 * 1024, READINGS_KEPT = 16;
+
 async function snapshot(target) {
   let handle;
   try {
@@ -41,6 +45,8 @@ async function snapshot(target) {
     handle = await fs.open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     const stat = await handle.stat({ bigint: true });
     if (!stat.isFile() || stat.size > maxBytes) throw unsupported();
+    const known = readings.get(target), stamp = signature(stat);
+    if (known?.stamp === stamp) return { file: known.file, mode: known.mode };
     const bytes = Buffer.alloc(Number(stat.size) + 1);
     let offset = 0;
     while (offset < bytes.length) {
@@ -58,7 +64,10 @@ async function snapshot(target) {
     catch { throw unsupported(); }
     // The revision is the content alone: a touch, chmod, sync tool or xattr changes mtime/ctime without changing the text, and that must not look like someone else's edit.
     const revision = createHash('sha256').update(content).digest('hex');
-    return { file: { revision, content: value }, mode: Number(stat.mode & 0o777n) };
+    const result = { file: { revision, content: value }, mode: Number(stat.mode & 0o777n) };
+    if (offset <= READING_MAX_BYTES) { readings.delete(target); readings.set(target, { stamp, ...result }); if (readings.size > READINGS_KEPT) readings.delete(readings.keys().next().value); }
+    else readings.delete(target);
+    return result;
   } catch (error) {
     if (error.code === 'ENOENT') return { file: null, mode: 0 };
     throw error;

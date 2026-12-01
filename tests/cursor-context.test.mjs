@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { cursorAutoCompact, cursorStorePath, decodeConversationTokenDetails, readCursorStoreUsage } from '../apps/local-server/src/cursor-context.js';
@@ -70,4 +70,25 @@ test('readCursorStoreUsage parses meta and root blob', async () => {
   assert.equal(reading.contextTokens, 4_200);
   assert.equal(reading.contextWindow, 300_000);
   assert.equal(reading.source, 'store');
+});
+
+test('a store that has not changed since the last reading is not read again', async () => {
+  const root = fieldBytes(5, Buffer.concat([fieldVarint(1, 100), fieldVarint(2, 1000)]));
+  const dbDir = await mkdtemp(path.join(os.tmpdir(), 'ade-cursor-db-'));
+  const db = path.join(dbDir, 'store.db');
+  await writeFile(db, 'a');
+  let queries = 0;
+  const query = async (cmd, args) => {
+    queries += 1;
+    return args[1].includes("key = '0'") ? Buffer.from(JSON.stringify({ latestRootBlobId: 'abc123' })).toString('hex') : root.toString('hex');
+  };
+  const first = await readCursorStoreUsage('sess', { query, storePath: db });
+  assert.equal(queries, 2);
+  const second = await readCursorStoreUsage('sess', { query, storePath: db });
+  assert.equal(queries, 2, 'only stat ran');
+  assert.deepEqual([second.contextTokens, second.contextWindow], [first.contextTokens, first.contextWindow]);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  await appendFile(db, 'b');
+  await readCursorStoreUsage('sess', { query, storePath: db });
+  assert.equal(queries, 4, 'a changed store is read');
 });

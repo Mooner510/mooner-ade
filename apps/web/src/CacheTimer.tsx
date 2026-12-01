@@ -17,7 +17,7 @@ export const CacheTimer = memo(function CacheTimer({ cache, warn = 20, quiet }: 
   useEffect(() => {
     setNow(Date.now());
     if (done || Date.now() >= expires) return; // a compacted chip has no countdown to tick
-    const timer = setInterval(() => { const time = Date.now(); setNow(time); if (time >= expires) clearInterval(timer); }, 1000);
+    const timer = setInterval(() => { const time = Date.now(); if (!document.hidden) setNow(time); if (time >= expires) { clearInterval(timer); setNow(time); } }, 1000);
     return () => clearInterval(timer);
   }, [expires, !!done]);
   const { state, left, total } = cacheTimerState(cache, now, warn);

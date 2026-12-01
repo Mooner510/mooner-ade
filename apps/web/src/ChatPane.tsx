@@ -487,7 +487,7 @@ const agentColor = (index: number) => `hsl(${AGENT_HUES[index % AGENT_HUES.lengt
 const AGENT_STATUS: Record<AgentStatus, string> = { running: '실행 중', done: '완료', error: '오류', stopped: '중단됨' };
 function useTick(on: boolean) {
   const [now, setNow] = useState(Date.now);
-  useEffect(() => { if (!on) return; setNow(Date.now()); const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, [on]);
+  useEffect(() => { if (!on) return; setNow(Date.now()); const timer = setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 1000); return () => clearInterval(timer); }, [on]);
   return now;
 }
 const agentElapsed = (agent: SubAgent, now: number) => agent.status === 'running' ? (agent.startedAt ? Math.max(0, now - agent.startedAt) : agent.durationMs)

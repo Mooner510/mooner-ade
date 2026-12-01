@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process';
+import { spawnAgent } from './agent-spawn.js';
+import { killAgentTree } from './agent-tree.js';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -249,14 +250,14 @@ const builtinCommandNames = agent => (agent === 'cursor' ? CURSOR_BUILTIN_COMMAN
 // A local slash command (`/cost`) makes `claude -p` print the init event and finish with no model call; the child is stopped at init. This is the only
 // kind of helper child the server starts: one answer serves both the command menu and the default model (see claudeInit in index.js).
 // Resolves { model, slashCommands } or null when the CLI did not answer.
-export async function probeInit({ env = {}, spawnProcess = spawn, executable = 'claude', cwd = os.tmpdir(), timeoutMs = 25_000 } = {}) {
+export async function probeInit({ env = {}, spawnProcess = spawnAgent, executable = 'claude', cwd = os.tmpdir(), timeoutMs = 25_000 } = {}) {
   return new Promise(resolve => {
     let proc, buffer = '', done = false;
     const finish = init => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      try { proc?.kill(); } catch {}
+      try { killAgentTree(proc); } catch {}
       resolve(init ?? null);
     };
     const timer = setTimeout(() => finish(null), timeoutMs);
@@ -280,7 +281,7 @@ export async function probeInit({ env = {}, spawnProcess = spawn, executable = '
 }
 export const probeSlashCommands = async options => (await probeInit(options))?.slashCommands ?? [];
 
-export async function listCommands(cwd, home = os.homedir(), { env = {}, probe = true, names, spawnProcess = spawn, agent = 'claude' } = {}) {
+export async function listCommands(cwd, home = os.homedir(), { env = {}, probe = true, names, spawnProcess = spawnAgent, agent = 'claude' } = {}) {
   const metadata = await collectCommandMetadata(cwd, home, env, agent);
   if (agent === 'codex') putMeta(metadata, 'compact', { description: '대화 컨텍스트를 압축합니다' });
   if (agent === 'cursor') for (const item of CURSOR_BUILTIN_COMMANDS) putMeta(metadata, item.name, item);

@@ -1,5 +1,6 @@
 import { StringDecoder } from 'node:string_decoder';
 import { spawnAgent } from './agent-spawn.js';
+import { killAgentTree } from './agent-tree.js';
 import { seedChat } from './chat.js';
 import { createChatProtocol } from './chat-rpc.js';
 import { forkCursorSession, listCursorSessions } from './cursor-sessions.js';
@@ -44,7 +45,7 @@ export async function withAgentRpc({ agent, cwd, env = {}, executable = agent ==
     else await protocol.request('authenticate', { methodId: 'cursor_login' });
     return await read(protocol.request, notifications);
   } finally {
-    protocol.dispose(); child.kill('SIGTERM');
+    protocol.dispose(); killAgentTree(child);
     const timer = setTimeout(() => { if (child.exitCode === null && !child.signalCode) child.kill('SIGKILL'); }, 3000); timer.unref();
   }
 }

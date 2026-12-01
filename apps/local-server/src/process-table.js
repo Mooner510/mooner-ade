@@ -90,10 +90,21 @@ function windowsTable({ timeoutMs }) {
   return Object.assign(table, { close() { child?.kill(); child = null; } });
 }
 
-function psTable({ timeoutMs }) {
-  const table = () => new Promise(resolve => {
-    execFile('ps', ['-A', '-o', 'pid=,ppid=,args='], { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (error, out) => resolve(error ? null : parseProcessTable(out)));
-  });
+// One `ps` listing serves everyone who asks within a second: the polling timer, the busy check, the terminal's running-command lookups and the quit check
+// each used to start their own, several at once while an agent streamed (a full process listing costs tens of milliseconds of CPU).
+const PS_REUSE_MS = 1000;
+function psTable({ timeoutMs, now = Date.now }) {
+  let shared = null, at = 0;
+  const table = () => {
+    if (shared && now() - at < PS_REUSE_MS) return shared;
+    const mine = shared = new Promise(resolve => {
+      execFile('ps', ['-A', '-o', 'pid=,ppid=,args='], { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (error, out) => resolve(error ? null : parseProcessTable(out)));
+    });
+    at = now();
+    // A failed listing is not kept: the next caller asks again.
+    void mine.then(result => { if (result === null && shared === mine) shared = null; });
+    return mine;
+  };
   return Object.assign(table, { close() {} });
 }
 

@@ -94,7 +94,7 @@ const shortPath = (path: string) => { const clean = path.replace(/\\/g, '/'), pa
 // The status bar items are memoized: the workspace re-renders on every pane and agent change, and formatting dates is not free.
 const Clock = memo(function Clock({ hour12, seconds }: { hour12: boolean; seconds: boolean }) {
   const [now, setNow] = useState(() => new Date());
-  useEffect(() => { const timer = setInterval(() => setNow(new Date()), seconds ? 1000 : 15000); return () => clearInterval(timer); }, [seconds]);
+  useEffect(() => { const timer = setInterval(() => { if (!document.hidden) setNow(new Date()); }, seconds ? 1000 : 15000); return () => clearInterval(timer); }, [seconds]);
   return <span className="stat"><Icon name="clock" size={13} />{now.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', ...(seconds && { second: '2-digit' }), hour12 })}</span>;
 });
 // CPU and memory, sampled every 5 s while a status item shows them and the window is visible. A store of its own, so a sample

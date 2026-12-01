@@ -1,4 +1,5 @@
 import { spawnAgent } from './agent-spawn.js';
+import { killAgentTree } from './agent-tree.js';
 import { fault } from './files.js';
 
 export const isCursorSummarizeCommand = text => /^\/(compact|compress|summarize)(?:\s|$)/.test(String(text ?? '').trim());
@@ -15,7 +16,7 @@ export function runCursorSummarize({ executable, executableArgs = [], sessionId,
       if (done) return;
       done = true;
       clearTimeout(timer);
-      try { proc?.kill(); } catch {}
+      try { killAgentTree(proc); } catch {}
       fn(value);
     };
     const timer = setTimeout(() => finish(reject, fault('AGENT_TIMEOUT', '컨텍스트 압축 시간이 초과되었습니다.', 504)), timeoutMs);

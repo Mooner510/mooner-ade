@@ -44,7 +44,7 @@ export const ShellCard = memo(function ShellCard({ item, onStop, onSkip, onWatch
   useEffect(() => { if (!running || !open || !onWatch) return; onWatch(item.id, true); return () => onWatch(item.id, false); }, [running, open, onWatch, item.id]);
   // Elapsed time and the "waiting for input?" hint need a clock only while the run is open.
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => { if (!running) return; setNow(Date.now()); const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, [running]);
+  useEffect(() => { if (!running) return; setNow(Date.now()); const timer = setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 1000); return () => clearInterval(timer); }, [running]);
   const verdict = shellVerdict(item), stalled = shellStalled(item, now), advice = terminalAdvice(item, stalled);
   const state = running ? 'running' : item.status === 'done' ? 'done' : item.status === 'stopped' || item.status === 'interrupted' ? 'refused' : 'error';
   const ms = running ? now - item.startedAt : item.ms, empty = !item.lazy && !item.stdout.trim() && !item.stderr.trim();
