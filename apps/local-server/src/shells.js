@@ -71,9 +71,10 @@ let agentCheck = null, lastCheck = { at: 0, value: null };
 // Each check starts an interactive login shell (profile, plugins). The UI asks on every window focus and once a minute,
 // so a reading under CHECK_REUSE_MS old is reused; concurrent calls share one shell. Directories new to
 // the fresh PATH also join this process's PATH, so terminals opened from now on can run what was just installed.
-const CHECK_REUSE_MS = 10_000;
+// Once every agent CLI has been found there is nothing a newly installed CLI could change, so that reading is kept longer (the window polls once a minute, forever).
+const CHECK_REUSE_MS = 10_000, CHECK_REUSE_ALL_FOUND_MS = 10 * 60_000;
 export function checkAgents() {
-  if (lastCheck.value && Date.now() - lastCheck.at < CHECK_REUSE_MS) return Promise.resolve(lastCheck.value);
+  if (lastCheck.value && Date.now() - lastCheck.at < (lastCheck.value.missing?.length === 0 ? CHECK_REUSE_ALL_FOUND_MS : CHECK_REUSE_MS)) return Promise.resolve(lastCheck.value);
   agentCheck ??= freshPath().then(fresh => {
     const key = Object.keys(process.env).find(name => name.toLowerCase() === 'path') || 'PATH';
     const current = (process.env[key] || '').split(path.delimiter).filter(Boolean);

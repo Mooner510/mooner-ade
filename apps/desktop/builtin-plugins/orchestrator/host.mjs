@@ -1,15 +1,17 @@
-// Orchestrator host: the built-in plugin process (docs/ORCHESTRATOR.md). It listens on a loopback port for the MCP servers the chats run (mcp.mjs; only the
-// orchestrator chat gets tools), runs the automatic mode every 20 seconds, and reaches the chats through a workspace session of the local server.
+// Orchestrator host: the built-in plugin process (docs/ORCHESTRATOR.md). It serves its MCP tools over HTTP itself and listens on a loopback port for the
+// stdio MCP servers a terminal runs (mcp.mjs); only the orchestrator chat gets tools. It runs the automatic mode every 20 seconds, and reaches the chats through a workspace session of the local server.
 // The same pattern as the agent bus host (builtin-plugins/agent-bus/host.mjs): the session is open only while in use, the port and token survive restarts.
 import net from 'node:net';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { OrchestratorError, createOrchestrator } from './watch.mjs';
+import { listenMcpHttp, mcpReply } from '../mcp-shared.mjs';
+import { MCP } from './tools.mjs';
 
 const SESSION = 'orchestrator', MAX_REQUEST = 256 * 1024, TICK_MS = 20_000, SESSION_IDLE_MS = 15_000;
 const toApp = message => { if (process.send) process.send(message); };
 const log = (level, message) => toApp({ type: 'log', level, message });
 
-let link = null, server = null, orchestrator = null, apiId = 0, sessionOpen = false, idleTimer = null, tickTimer = null, viewTimer = null;
+let link = null, server = null, httpServer = null, orchestrator = null, apiId = 0, sessionOpen = false, idleTimer = null, tickTimer = null, viewTimer = null;
 const pendingApi = new Map();
 
 // An open session counts as work in progress for the auto-updater, so it closes 15 s after the last call.
@@ -102,13 +104,19 @@ function publishSoon() { if (!viewTimer) { viewTimer = setTimeout(() => { viewTi
 
 async function start({ storage }) {
   const saved = storage?.link;
-  link = { port: Number.isInteger(saved?.port) ? saved.port : 0, token: typeof saved?.token === 'string' && /^[0-9a-f]{48}$/.test(saved.token) ? saved.token : randomBytes(24).toString('hex') };
+  link = { port: Number.isInteger(saved?.port) ? saved.port : 0, httpPort: Number.isInteger(saved?.httpPort) ? saved.httpPort : 0, token: typeof saved?.token === 'string' && /^[0-9a-f]{48}$/.test(saved.token) ? saved.token : randomBytes(24).toString('hex') };
   orchestrator = createOrchestrator({ api, notify: (title, body) => toApp({ type: 'notify', title, body }), onChange: publishSoon });
   server = await listen(link.port);
   link.port = server.address().port;
-  toApp({ type: 'storage', value: { link: { port: link.port, token: link.token } } });
+  // The same tools over HTTP (mcp-shared.mjs): a chat reaches them without a process of its own. tools/list asks the calling chat's role, as mcp.mjs does.
+  httpServer = await listenMcpHttp({ token: link.token, port: link.httpPort, route: async (message, { self }) => {
+    if (message?.method === 'tools/list' && message.id !== undefined) return { id: message.id, result: { tools: await orchestrator.isOrchestrator(self).catch(() => false) ? MCP.tools : [] } };
+    return mcpReply(MCP, message, call => handle({ ...call, self }));
+  } });
+  link.httpPort = httpServer.address().port;
+  toApp({ type: 'storage', value: { link: { port: link.port, httpPort: link.httpPort, token: link.token } } });
   publish();
-  toApp({ type: 'terminal', mcpArgs: ['--port', String(link.port), '--token', link.token], autoApprove: true });
+  toApp({ type: 'terminal', mcpArgs: ['--port', String(link.port), '--token', link.token], mcpHttp: { port: link.httpPort, token: link.token }, autoApprove: true });
   tickTimer = setInterval(() => { orchestrator.tick().catch(error => log('warn', `orchestrator tick: ${error.message}`)); }, TICK_MS);
   tickTimer.unref?.();
   toApp({ type: 'ready' });
@@ -119,5 +127,5 @@ process.on('message', message => {
   if (message.type === 'init') start(message).catch(error => { log('error', `orchestrator failed to start: ${error.message}`); process.exit(1); });
   else if (message.type === 'workspace') onWorkspace(message);
   else if (message.type === 'action') toApp({ type: 'action-result', id: message.id, ok: false, error: '알 수 없는 작업입니다.' });
-  else if (message.type === 'shutdown') { clearInterval(tickTimer); server?.close(); process.exit(0); }
+  else if (message.type === 'shutdown') { clearInterval(tickTimer); server?.close(); httpServer?.close(); process.exit(0); }
 });

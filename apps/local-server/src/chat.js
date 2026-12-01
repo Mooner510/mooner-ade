@@ -7,6 +7,8 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fault } from './files.js';
 import { resolveAgentCommand, spawnAgent } from './agent-spawn.js';
+import { killAgentTree } from './agent-tree.js';
+import { withLoopbackNoProxy } from './agent-env.js';
 import { conversationDigest, runBtw } from './chat-btw.js';
 import { CODEX_KEY_ENV } from './agent-keys.js';
 import { autoDenialReason, pendingBlocked, retryText, rulesOf, sessionRules } from './auto-denial.js';
@@ -37,7 +39,7 @@ import { noteBusy, soloTurn } from './usage-turns.js';
 import { createChatWorktree, detectWorktree, moveClaudeSession, moveNote, readOwnWorktree, samePath, worktreeStatus, writeOwnWorktree } from './chat-worktree.js';
 
 const ID = /^[a-zA-Z0-9-]{1,128}$/;
-const MAX_LINE = 8 * 1024 * 1024, KEEP_EVENTS = 4000, IDLE_MS = 10 * 60_000;
+const MAX_LINE = 8 * 1024 * 1024, KEEP_EVENTS = 4000, IDLE_MS = 10 * 60_000, CURSOR_IDLE_MS = 30 * 60_000;
 // Set once any Claude child echoed one of our plain messages back by its uuid (--replay-user-messages): from then on a turn that ended without the echo is known not to have taken the message in.
 let echoesSeen = false;
 const isClaudeCompact = text => /^\/compact(?:\s|$)/.test(text);
@@ -81,7 +83,7 @@ export function withUtf8Ctype(env, platform = process.platform) {
 
 // `procHost` (the pty-host's piped processes, pty-client.js) runs the agent outside this server: `detach()` then leaves it running for the
 // next server, which takes it over from `live.json` exactly where this one stopped reading. Without it the agent is a child of this server.
-export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, account, quietMs = BACKGROUND_QUIET_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, idleLead = IDLE_LEAD, chatText = createChatTextStore(directory), onLedger = null }) {
+export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, account, quietMs = BACKGROUND_QUIET_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null }) {
   if (!chatAgents.includes(agent)) throw fault('INVALID_INPUT', '지원하지 않는 에이전트입니다.');
   const root = chatFolder(directory, id);
   // Captures the agent makes for the user (ADE_MEDIA_DIR): the one place outside the work folder that /chat-media may read, so it must not be /tmp or any shared folder.
@@ -428,10 +430,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     state.status = closed ? 'closed' : approvals.size ? 'attention' : turnOpen ? 'working' : 'idle'; state.pending = approvals.size; syncLimitPoll(); publish();
     noteBusy(agent, `${projectId}:${id}`, turnOpen && !closed);
     // An idle Claude or Codex child holds a few hundred MB; the conversation resumes from its session id, so it can go.
-    // Cursor's process takes several seconds to start, so it stays for the life of the chat. Closing the chat still stops it.
+    // Cursor's process takes several seconds to start (and starts every MCP server of the user's Cursor config with it), so it gets a longer wait, 30 minutes,
+    // and comes back with session/load. `idleMs` (tests) sets the wait for every agent.
     clearTimeout(idleTimer);
     // Background subagents live in the child: it is kept while any of them runs (a silent leak of `liveTasks` ends with the child's exit or the chat's close).
-    if (child && quiet() && agent !== 'cursor') { const proc = child; idleTimer = setTimeout(() => { if (child === proc && quiet()) proc.kill('SIGTERM'); }, IDLE_MS); idleTimer.unref(); }
+    if (child && quiet()) { const proc = child; idleTimer = setTimeout(() => { if (child === proc && quiet()) killAgentTree(proc); }, idleMs ?? (agent === 'cursor' ? CURSOR_IDLE_MS : IDLE_MS)); idleTimer.unref(); }
   };
   // The view of the world the status line shows, derived from events so that a replayed transcript gives the same numbers.
   function fold(event, replay = false) {
@@ -966,7 +969,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   function restartWhenQuiet() { if (quiet()) restart(); else { restartAfterTurn = true; state.restartPending = true; } }
   // Ends the child on purpose (restart, handoff, close). child is nulled first, so its close handler returns early: the subagents/tasks it took with it are
   // dropped here, or `quiet()` stays false (no idle kill, stale task UI).
-  function dropChild() { const proc = child; child = null; protocol?.dispose(); protocol = null; state.liveTasks = []; taskIds.clear(); foregroundTasks.clear(); subTools.clear(); proc.kill('SIGTERM'); return proc; }
+  function dropChild() { const proc = child; child = null; protocol?.dispose(); protocol = null; state.liveTasks = []; taskIds.clear(); foregroundTasks.clear(); subTools.clear(); killAgentTree(proc); return proc; }
   // --effort is a startup flag: a running child is replaced (the next message resumes the session) once it is not mid-turn.
   function restart() {
     restartAfterTurn = false; state.restartPending = false;
@@ -990,7 +993,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // Without a pick the CLI would follow ~/.claude/settings.json at every (re)start, so a change made in another project (or a terminal `/model`) would silently
     // switch this conversation on its next resume. The model and Effort it is running with are pinned to the chat instead.
     if (agent === 'claude') { let pinned = false; if (!meta.model && state.model) { meta.model = state.model; pinned = true; } if (meta.effort === undefined && state.effort && state.capabilities.efforts.includes(state.effort)) { meta.effort = state.effort; pinned = true; } if (pinned) await saveMeta(); }
-    const extra = agent === 'claude' && prepare ? await prepare(root, { chatId: id, projectId, agent, interactiveUi: meta.interactiveUi === true, fileLinks: meta.fileLinks === true, mediaBlocks: meta.mediaBlocks === true, colorChips: meta.colorChips === true, leanContext: meta.leanContext === true, worktreeGuide: meta.worktreeGuide === true, busTag: meta.busTag, role: meta.role }) : {};
+    const extra = agent === 'claude' && prepare ? await prepare(root, { chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd, interactiveUi: meta.interactiveUi === true, fileLinks: meta.fileLinks === true, mediaBlocks: meta.mediaBlocks === true, colorChips: meta.colorChips === true, leanContext: meta.leanContext === true, worktreeGuide: meta.worktreeGuide === true, busTag: meta.busTag, role: meta.role }) : {};
     // A lean chat (claude-lean.js) on Windows with Git Bash starts without the PowerShell tool, unless the user set that choice themselves.
     const lean = agent === 'claude' && meta.leanContext ? await leanClaudeEnv({ env: { ...process.env, ...envNow() }, shells: detectShells(), configDir: meta.configDir, cwd: meta.worktreePath ?? cwd }) : {};
     const args = [...argsOf(executableArgs, meta.auth), ...(agent === 'claude' ? buildClaudeArgs({ sessionId: meta.sessionId, model: meta.model, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, resumeAt: meta.resumeAt, fork: meta.fork, ...extra }) : agent === 'codex' ? ['app-server'] : [...(meta.sandbox ? ['--sandbox', meta.sandbox] : []), 'acp'])];
@@ -1003,7 +1006,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     }
     // shell:false and argv only: the message text never reaches a shell.
     const run = () => {
-      const launchEnv = withUtf8Ctype({ ...process.env, ...envNow(), NO_COLOR: '1', ADE_MEDIA_DIR: mediaDir });
+      const launchEnv = withLoopbackNoProxy(withUtf8Ctype({ ...process.env, ...envNow(), NO_COLOR: '1', ADE_MEDIA_DIR: mediaDir }));
       state.apiKey = usesApiKey(launchEnv);
       if (agent === 'codex') { meta.configDir ??= launchEnv.CODEX_HOME || path.join(os.homedir(), '.codex'); launchEnv.CODEX_HOME = meta.configDir; }
       if (agent === 'claude' && meta.configDir) launchEnv.CLAUDE_CONFIG_DIR = meta.configDir;
@@ -1029,7 +1032,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (agent === 'claude' && meta.sessionAllow?.length) await applySessionAllow(meta.sessionAllow);
     if (protocol) {
       try {
-        const servers = chatMcpServers({ chatId: id, projectId, agent });
+        const servers = chatMcpServers({ chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd });
         const instructions = agent === 'codex' ? chatPrompt(meta.interactiveUi === true, meta.fileLinks === true, agent, meta.mediaBlocks === true, meta.colorChips === true, meta.worktreeGuide === true, servers.some(server => server.name === 'agent_bus') ? meta.busTag : undefined, meta.role === 'orchestrator') : undefined;
         const ready = await protocol.initialize({ ...meta, tokens: state.tokens }, cwd, servers, instructions);
         if (agent === 'cursor') cursorAppliedModel = ready?.modelApplied ?? null;
@@ -1908,7 +1911,7 @@ export async function probeAgentModels({ agent, cwd, env = {}, spawnProcess = sp
   });
   const timer = setTimeout(() => { protocol.dispose(); proc.kill(); }, timeoutMs);
   try { await protocol.initialize({ discoverOnly: true, addDirs: [], permissionMode: 'default' }, cwd); return { models: model ? { '': model } : {}, catalog, configOptions }; }
-  finally { clearTimeout(timer); protocol.dispose(); proc.kill(); const force = setTimeout(() => { if (proc.exitCode === null) proc.kill('SIGKILL'); }, 3000); force.unref(); }
+  finally { clearTimeout(timer); protocol.dispose(); killAgentTree(proc); const force = setTimeout(() => { if (proc.exitCode === null) proc.kill('SIGKILL'); }, 3000); force.unref(); }
 }
 
 // A terminal's Claude conversation continued as a chat: its transcript becomes the stored events, and `claude -p --resume` takes over the same session.

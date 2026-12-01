@@ -398,6 +398,26 @@
                 "type": "string"
               }
             },
+            "mcpHttp": {
+              "type": "object",
+              "description": "Built-in plugins only (ignored from any other plugin): the MCP server is also served over HTTP on 127.0.0.1:port/mcp, with the token as a Bearer token. Chats then need no process of their own.",
+              "properties": {
+                "port": {
+                  "type": "integer"
+                },
+                "token": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "port",
+                "token"
+              ]
+            },
+            "mcpShared": {
+              "type": "boolean",
+              "description": "The plugin's stdio MCP server keeps no state per chat and may be shared: MoonerADE then runs one process per project folder for all its chats instead of one per chat. Optional; an older MoonerADE ignores it."
+            },
             "autoApprove": {
               "type": "boolean"
             },

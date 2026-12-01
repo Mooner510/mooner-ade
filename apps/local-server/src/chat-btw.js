@@ -7,6 +7,7 @@
 import { fault } from './files.js';
 import { LOGIN_HINT, loginProblem } from './feedback-agent.js';
 import { spawnAgent } from './agent-spawn.js';
+import { killAgentTree } from './agent-tree.js';
 
 /** What /btw runs on unless told otherwise: Haiku 5.5 · low, GPT-6 Luna · low, Composer 2.5 without Fast. */
 export const BTW_DEFAULTS = {
@@ -80,7 +81,7 @@ export function runBtw({ agent = 'claude', executable = agent === 'cursor' ? 'cu
     const finish = (fn, value) => {
       if (done) return;
       done = true; clearTimeout(timer); signal?.removeEventListener('abort', onAbort);
-      try { proc?.kill(); } catch { /* already gone */ }
+      try { killAgentTree(proc); } catch { /* already gone */ }
       fn(value);
     };
     const onAbort = () => finish(reject, fault('CANCELLED', '질문을 취소했습니다.', 499));

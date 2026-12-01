@@ -191,7 +191,15 @@ export function findDirenv({ env = process.env, exists = file => fs.access(file)
 
 // A project's account is its agent CLI's config folder: what the project's .envrc sets through direnv (only when it is allowed:
 // a blocked or denied .envrc makes direnv fail, so it counts as not active), else the one a running agent in its terminals actually uses, else the server's own environment, which terminals inherit.
-export function createAccountResolver({ env = process.env, platform = process.platform, home = os.homedir(), readVariable = processVariable, direnv = findDirenv, exec = run, exists = file => fs.access(file).then(() => true, () => false), now = Date.now } = {}) {
+// Whether the folder or one above it holds an .envrc (direnv looks upward).
+export async function envrcAbove(root) {
+  for (let dir = root; ; dir = path.dirname(dir)) {
+    if (await fs.access(path.join(dir, '.envrc')).then(() => true, () => false)) return true;
+    if (path.dirname(dir) === dir) return false;
+  }
+}
+
+export function createAccountResolver({ hasEnvrc = envrcAbove, env = process.env, platform = process.platform, home = os.homedir(), readVariable = processVariable, direnv = findDirenv, exec = run, exists = file => fs.access(file).then(() => true, () => false), now = Date.now } = {}) {
   const loaded = new Map(), seen = new Set();
   let direnvPath;
   // The answer is remembered for a minute, but not across an edit of the .envrc (its mtime is in the key), not for long when direnv said no
@@ -200,6 +208,9 @@ export function createAccountResolver({ env = process.env, platform = process.pl
     if (platform === 'win32') return null;
     const key = `${root}\0${name}\0${await fs.stat(path.join(root, '.envrc')).then(stat => stat.mtimeMs, () => 0)}`, hit = loaded.get(key);
     if (!force && hit && now() - hit.at < (hit.value === null ? 3_000 : 60_000)) return hit.value;
+    // No .envrc in the folder or above it (direnv looks upward): there is nothing to evaluate, so no process is started for it (this runs for every project
+    // shown, at every usage refresh, and `direnv exec` starts a shell and bash).
+    if (!await hasEnvrc(root)) { loaded.set(key, { at: now(), value: null }); return null; }
     direnvPath ??= direnv();
     const file = await direnvPath;
     // A blocked, denied or missing .envrc makes direnv fail (null), which leaves the decision to the next source.

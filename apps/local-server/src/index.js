@@ -1,4 +1,7 @@
 import { pluginApi as pluginRegistry } from '../../plugin-api/active.js';
+import { listenMcpHttp } from '../../desktop/builtin-plugins/mcp-shared.mjs';
+import { feedbackMcpDefinition } from './feedback-mcp.js';
+import { createMcpGateway } from './mcp-gateway.js';
 import http from 'node:http';
 import { promises as fs } from 'node:fs';
 import fsSync from 'node:fs';
@@ -31,7 +34,7 @@ import { createTerminalStatus } from './terminal-status.js';
 import { createTerminalBuffer } from './terminal-buffer.js';
 import { createTerminalSize, typedInput, validSize } from './terminal-size.js';
 import { watchProjectFiles } from './project-watch.js';
-import { readLiveClaudeSession, readTerminalSession, seedTerminalSession, setAgentMcpServers, syncClaudeSession, terminalAgentCommand, terminalSessionShell } from './terminal-sessions.js';
+import { mcpServers as agentMcpServerList, readLiveClaudeSession, readTerminalSession, seedTerminalSession, setAgentMcpServers, setMcpGateway, syncClaudeSession, terminalAgentCommand, terminalSessionShell } from './terminal-sessions.js';
 import { listCliSessions, importCliSession, defaultClaudeDir } from './cli-sessions.js';
 import { importCursorCliSession, readCodexConversation, readCursorConversation } from './cli-conversations.js';
 import { cursorConfigDir, forkCursorSession, listCursorSessions } from './cursor-sessions.js';
@@ -277,19 +280,25 @@ async function writeJson(file, value) {
   try { await fs.writeFile(tmp, JSON.stringify(value), { flag: 'wx', mode: 0o600 }); await fs.rename(tmp, file); }
   finally { await fs.unlink(tmp).catch(error => { if (error.code !== 'ENOENT') throw error; }); }
 }
-function send(socket, value) {
+function send(socket, value, text) {
   if (socket.readyState !== 1) return;
   if (socket.bufferedAmount > 4 * 1024 * 1024) return socket.close(1013, 'Reconnect to replay');
   // A remote session that saves data gets the message as its filter shapes it (lazy-output.js), possibly later or not at all.
-  if (socket.lazy) socket.lazy.message(value); else deliver(socket, value);
+  if (socket.lazy) socket.lazy.message(value); else deliver(socket, value, text);
 }
-function deliver(socket, value) {
+// `text`: the message's JSON, made once for all the sockets that get it as it is (a streaming chat publishes its whole state several times a second to every window).
+function deliver(socket, value, text) {
   if (socket.readyState !== 1) return;
   const outgoing = socket.workspaceContract ? socket.workspaceContract.event(value) : value;
-  if (outgoing) socket.send(JSON.stringify(outgoing));
+  if (outgoing) socket.send(outgoing === value && text ? text() : JSON.stringify(outgoing));
 }
 // Every outbound message carries its project so a socket subscribed to several projects can route it.
-function broadcast(project, value) { for (const socket of clients) if (socket.projects.has(project.id)) send(socket, { ...value, projectId: project.id }); }
+function broadcast(project, value) {
+  const message = { ...value, projectId: project.id };
+  let json = null;
+  const text = () => json ??= JSON.stringify(message);
+  for (const socket of clients) if (socket.projects.has(project.id)) send(socket, message, text);
+}
 // `files`: the paths a Git operation stopped on (local changes in the way), listed in the dialog that offers to work around them.
 const errorValue = error => ({ code: error.code || 'OPERATION_FAILED', message: error.message || '작업에 실패했습니다.', ...(Array.isArray(error.files) && { files: error.files }) });
 
@@ -537,8 +546,28 @@ function snapshot(project) {
 // What approved plugins add to terminals opened from now on (docs/PLUGINS.md). It comes only from the main process over IPC,
 // which has already limited each plugin to its declared env prefix, bin folder and MCP script.
 let pluginTerminal = { node: null, plugins: [] };
+// The feedback tool also answers over HTTP on this PC, served by this process, so a chat starts no process of its own for it (terminals still run feedback-mcp.js).
+// Port and token are kept in a file, so a chat whose agent outlived the last server (it is taken over, not restarted) still reaches the tool.
+let feedbackMcpHttp = null;
+try {
+  const linkFile = path.join(dataRoot, 'feedback-mcp.json');
+  let saved = null;
+  try { saved = JSON.parse(await fs.readFile(linkFile, 'utf8')); } catch { /* the first start */ }
+  const token = /^[0-9a-f]{48}$/.test(saved?.token ?? '') ? saved.token : randomBytes(24).toString('hex');
+  const server = await listenMcpHttp({ definition: feedbackMcpDefinition(feedbackIncoming), token, port: Number.isInteger(saved?.port) ? saved.port : 0, ask: async () => null });
+  server.unref();
+  const port = server.address().port;
+  if (saved?.token !== token || saved?.port !== port) await fs.writeFile(linkFile, JSON.stringify({ port, token }), { mode: 0o600 });
+  feedbackMcpHttp = { url: `http://127.0.0.1:${port}/mcp`, token };
+} catch { /* chats start feedback-mcp.js instead */ }
 // The chat commands of the running API v3 plugins ({ name, description, hint?, prompt, plugin }); `chat/commands` offers them.
 let pluginSlash = [];
+// The plugins' stdio MCP servers run once per project folder and are shared by the chats there (mcp-gateway.js); off with ADE_MCP_SHARE=0.
+// Started when the server starts, on the port and token of the last start (kept in a file), so a chat whose agent outlived the server still reaches it.
+const mcpGateway = createMcpGateway({ env: () => ({ ...process.env, ...pluginEnv() }) });
+if (process.env.ADE_MCP_SHARE !== '0') {
+  try { await mcpGateway.start({ linkFile: path.join(dataRoot, 'mcp-gateway.json') }); setMcpGateway(mcpGateway); } catch { /* chats start their own copies */ }
+}
 const SLASH_NAME = /^[a-z][a-z0-9-]{1,31}$/;
 function configurePlugins(config) {
   const strings = value => Array.isArray(value) && value.every(item => typeof item === 'string');
@@ -553,8 +582,9 @@ function configurePlugins(config) {
 // inbox for a person to review. Off with the setting "채팅 에이전트가 피드백 초안을 넣을 수 있게". It runs on the terminals' Node
 // (outside the install folder, see the desktop's setupPlugins) when there is one.
 function applyMcpServers() {
-  const own = feedbackAgentTool ? [{ name: 'ade_feedback', command: pluginTerminal.node || process.execPath, args: [path.join(import.meta.dirname, 'feedback-mcp.js'), feedbackIncoming] }] : [];
+  const own = feedbackAgentTool ? [{ name: 'ade_feedback', command: pluginTerminal.node || process.execPath, args: [path.join(import.meta.dirname, 'feedback-mcp.js'), feedbackIncoming], ...(feedbackMcpHttp && { http: feedbackMcpHttp }) }] : [];
   setAgentMcpServers([...own, ...pluginTerminal.plugins.map(plugin => plugin.mcp).filter(Boolean).filter(server => server.name !== 'ade_feedback')]);
+  mcpGateway.sync(agentMcpServerList());
 }
 const agentModelProbes = new Map();
 const cursorModels = createCursorModelCache({ file: path.join(dataRoot, 'cursor-models.json') });
@@ -2100,19 +2130,23 @@ remoteTimer.unref();
 // A terminal is "over ssh" while an ssh client runs anywhere below its shell. One process listing per tick serves every terminal.
 const processTable = createProcessTable();
 let sshPolling = false;
-let sshLook = { key: '', at: 0 };
+let sshLook = { key: '', pids: '', at: 0 };
+// A terminal that keeps printing (an agent's spinner) changes `activeAt` at every tick; with the same terminals open it is looked at every 6 seconds, not every 3.
+const SSH_ACTIVE_RECHECK_MS = 6000;
 const sshTimer = setInterval(async () => {
   if (sshPolling) return;
   const live = [...projects.values()].flatMap(project => [...project.terminals.values()].filter(terminal => !terminal.exited && terminal.native.pid));
-  if (!live.length) { sshLook.key = ''; return; }
+  if (!live.length) { sshLook.key = ''; sshLook.pids = ''; return; }
   // One process listing serves every terminal, so it is skipped only while none of them opened, closed or printed (see QUIET_RECHECK_MS).
   const key = live.map(terminal => `${terminal.native.pid}:${terminal.activeAt}`).join(',');
+  const pids = live.map(terminal => terminal.native.pid).join(',');
   if (key === sshLook.key && Date.now() - sshLook.at < QUIET_RECHECK_MS) return;
-  sshLook = { key, at: Date.now() };
+  if (pids === sshLook.pids && Date.now() - sshLook.at < SSH_ACTIVE_RECHECK_MS) return;
+  sshLook = { key, pids, at: Date.now() };
   sshPolling = true;
   try {
     const roots = live.map(terminal => terminal.native.pid);
-    const table = await processTable(roots); if (!table) return;
+    const table = await processTable(roots, { maxAgeMs: 1000 }); if (!table) return; // the timer may use a listing up to a second old
     const inspect = terminalProcesses(table);
     for (const project of projects.values()) for (const [id, terminal] of project.terminals) {
       if (terminal.exited || !terminal.native.pid) continue;
@@ -2210,7 +2244,8 @@ if (verifyPluginsEnabled) {
 await startVite(server);
 await new Promise((resolve, reject) => { server.once('error', reject); server.listen(Number(process.env.ADE_PORT) || 0, '127.0.0.1', resolve); });
 void ledger.backfill(dataRoot).catch(error => console.warn(`사용 기록을 소급하지 못했습니다: ${error.message}`));
-refreshCursorModels();
+// The start-up probe starts a real cursor-agent (with every MCP server the user's Cursor config names). A test run boots many servers and needs none of it.
+if (!process.env.NODE_TEST_CONTEXT && process.env.ADE_NO_AGENT_PROBE !== '1') refreshCursorModels();
 origin = `http://127.0.0.1:${server.address().port}`;
 void watchFeedback();
 console.log(`무너에이드: ${origin}/#token=${bootstrap}`);
@@ -2236,10 +2271,14 @@ async function shutdown({ keep = true, clearChatText = !keep } = {}) {
   processTable.close();
   // One project failing to release must not leave the rest locked.
   for (const project of [...projects.values()]) await closeProject(project, { force: true, detach: true, keepChats: keep }).catch(error => console.error(`프로젝트 종료 실패 ${project.root}: ${error.message}`));
+  mcpGateway.close();
   for (const client of clients) client.close(); wss.close(); server.close(); ptyHost?.close(); void vite?.close();
 }
 // Exit explicitly: the IPC channel to the app would otherwise keep the process alive after shutdown.
 process.on('SIGINT', () => void shutdown({ clearChatText: true }).finally(() => process.exit(0))); process.on('SIGTERM', () => void shutdown({ clearChatText: true }).finally(() => process.exit(0)));
+// The app that started this server is gone (it crashed or was killed, so it sent no `shutdown`): end like a quit that keeps the chats. Without this the server, its
+// listener, the project locks it renews and every CLI under it outlived the app for good, and the next start could not open the same projects.
+if (process.connected) process.on('disconnect', () => void shutdown({ keep: true }).finally(() => process.exit(0)));
 // Every terminal lives in this process (outside `pnpm dev`), so one stray error in a callback must not end all of them.
 process.on('uncaughtException', error => console.error(`처리되지 않은 오류: ${error?.stack || error}`));
 process.on('unhandledRejection', error => console.error(`처리되지 않은 거부: ${error?.stack || error}`));

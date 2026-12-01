@@ -287,7 +287,8 @@ export function updateReview(before, after, { managed = false } = {}) {
 }
 
 // ---- sealed settings ------------------------------------------------------------------------------------------------
-// `mcp[id]` is what the user turned off of a plugin's MCP server: all of it (`off`) or single tools (`disabled`).
+// `mcp[id]` is what the user turned off of a plugin's MCP server: all of it (`off`) or single tools (`disabled`), and `share: true` when the user lets chats share one
+// process of the server per project folder (apps/local-server/src/mcp-gateway.js) although the plugin did not say it can be shared.
 // `builtin[id]` is the on/off choice for a plugin that ships with the app (on until the user turns it off).
 // `updateMode` applies to all installed plugins; `updates[id]` keeps the newest version already announced.
 // `github` is the GitHub account connected in MoonerADE for private plugin repositories: { token, login, via: 'pat'|'oauth' }.
@@ -307,7 +308,7 @@ export function validPluginState(value) {
   for (const [id, entry] of Object.entries(mcp)) {
     if (!ID.test(id) || !entry || typeof entry !== 'object') continue;
     const disabled = [...new Set(Array.isArray(entry.disabled) ? entry.disabled.filter(name => typeof name === 'string' && TOOL_NAME.test(name)) : [])].slice(0, 200);
-    if (entry.off === true || disabled.length) state.mcp[id] = { off: entry.off === true, disabled };
+    if (entry.off === true || disabled.length || entry.share === true) state.mcp[id] = { off: entry.off === true, disabled, ...(entry.share === true && { share: true }) };
   }
   const hasGlobalMode = UPDATE_MODES.includes(value.updateMode);
   if (hasGlobalMode) state.updateMode = value.updateMode;
@@ -533,7 +534,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   // id -> what its MCP server said it has: { key, status: 'loading'|'ok'|'error', list, error, at }. Kept while the plugin is
   // stopped, so its tools can still be looked at and turned off.
   const tools = new Map();
-  const mcpPrefs = id => store.state.mcp?.[id] ?? { off: false, disabled: [] };
+  const mcpPrefs = id => store.state.mcp?.[id] ?? { off: false, disabled: [], share: false };
 
   const identityOf = item => item.manifest ?? item.identity;
   const approvedFor = item => item.manifest && store.state.approved[item.manifest.id];
@@ -591,6 +592,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     const prefs = mcpPrefs(id), found = tools.get(id);
     return {
       enabled: !prefs.off,
+      // `share`: the user's choice; `shared`: what the chats get now (the plugin's own say or the user's choice). A chat-only server is never shared.
+      share: prefs.share === true, shared: Boolean(host?.terminal?.mcp?.shared) || (prefs.share === true && !host?.terminal?.mcp?.chatOnly),
       // The plugin hands its server to new terminals and chats now (one that is not set up yet may hold it back).
       offered: host?.status === 'running' && Boolean(host.terminal?.mcp),
       status: found?.status ?? 'idle', error: found?.error ?? null, checkedAt: found?.at ?? null,
@@ -649,7 +652,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (!terminal.mcp) return terminal;
     const prefs = mcpPrefs(terminal.id);
     if (prefs.off) return { ...terminal, mcp: null };
-    return prefs.disabled.length ? { ...terminal, mcp: { ...terminal.mcp, disabledTools: [...prefs.disabled] } } : terminal;
+    const mcp = { ...terminal.mcp, ...(prefs.disabled.length && { disabledTools: [...prefs.disabled] }), ...(prefs.share === true && !terminal.mcp.chatOnly && { shared: true }) };
+    return prefs.disabled.length || prefs.share === true ? { ...terminal, mcp } : terminal;
   }
   function emitTerminal() {
     const running = [...hosts.values()].filter(host => host.status === 'running');
@@ -1091,17 +1095,20 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   }
   // Turns a plugin's whole MCP server (no `tool`) or one of its tools on or off for agents started from now on. Turning off
   // needs no dialog, and turning back on gives no more than the plugin's approval already did.
-  function setMcp(id, { tool, enabled } = {}) {
+  function setMcp(id, { tool, enabled, share } = {}) {
     const item = list.find(entry => entry.manifest?.id === id);
     if (!item?.manifest?.mcp) throw fail('MCP 도구를 주는 플러그인이 아닙니다.', 'NOT_FOUND');
     if (tool !== undefined && !TOOL_NAME.test(String(tool))) throw fail('잘못된 도구 이름입니다.');
     const on = enabled === true;
     store.update(state => {
       const current = state.mcp?.[id] ?? { off: false, disabled: [] };
-      const next = tool === undefined ? { ...current, off: !on }
-        : { ...current, disabled: on ? current.disabled.filter(name => name !== tool) : [...new Set([...current.disabled, String(tool)])] };
+      // `share` alone changes only the sharing; otherwise `tool` and `enabled` turn the server or one of its tools on or off, as before.
+      const next = share !== undefined && tool === undefined && enabled === undefined ? { ...current, share: share === true }
+        : tool === undefined ? { ...current, off: !on }
+          : { ...current, disabled: on ? current.disabled.filter(name => name !== tool) : [...new Set([...current.disabled, String(tool)])] };
+      if (next.share !== true) delete next.share;
       const mcp = { ...state.mcp };
-      if (next.off || next.disabled.length) mcp[id] = next; else delete mcp[id];
+      if (next.off || next.disabled.length || next.share) mcp[id] = next; else delete mcp[id];
       return { ...state, mcp };
     });
     emitTerminal();

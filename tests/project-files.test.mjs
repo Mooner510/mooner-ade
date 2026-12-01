@@ -330,3 +330,18 @@ test('a move that names an item twice, or an item and one inside it, changes not
   await assert.rejects(moveProjectEntries(workspace, { moves: [{ from: 'bar.txt', to: 'foo.txt' }] }), { code: 'EXISTS' });
   assert.equal(await readFile(path.join(dir, 'foo.txt'), 'utf8'), 'foo');
 });
+
+test('an unchanged small file is not read again, a changed one is, even with the same size', async t => {
+  const { dir, workspace } = await project(t);
+  const file = path.join(dir, 'a.txt');
+  await writeFile(file, 'one');
+  const first = await readProjectFile(workspace, 'a.txt');
+  const again = await readProjectFile(workspace, 'a.txt');
+  assert.equal(again, first, 'the same reading, nothing was read');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  await writeFile(file, 'two');
+  const changed = await readProjectFile(workspace, 'a.txt');
+  assert.deepEqual([changed.content, changed.revision === first.revision], ['two', false]);
+  await unlink(file);
+  assert.equal(await readProjectFile(workspace, 'a.txt'), null);
+});

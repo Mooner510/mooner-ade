@@ -3,13 +3,15 @@
 import net from 'node:net';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { BusError, createBus } from './bus.mjs';
+import { listenMcpHttp } from '../mcp-shared.mjs';
+import { MCP } from './tools.mjs';
 import { AGENT_NAMES, DEFAULTS, MAX_PCS, PEER_ID, cleanSettings, fieldsFor, parseValues } from './settings.mjs';
 
 const SESSION = 'bus', MAX_REQUEST = 256 * 1024;
 const toApp = message => { if (process.send) process.send(message); };
 const log = (level, message) => toApp({ type: 'log', level, message });
 
-let settings = cleanSettings(), pcs = {}, link = null, server = null, bus = null, stopping = false, viewTimer = null;
+let settings = cleanSettings(), pcs = {}, link = null, server = null, httpServer = null, bus = null, stopping = false, viewTimer = null;
 let apiId = 0, sessionOpen = false, idleTimer = null;
 const pendingApi = new Map();
 
@@ -156,8 +158,8 @@ function view() {
 const publish = () => toApp({ type: 'view', view: view() });
 // Messages can come in bursts: the page is drawn again at most once a second.
 function publishSoon() { if (!viewTimer) { viewTimer = setTimeout(() => { viewTimer = null; publish(); }, 1000); viewTimer.unref?.(); } }
-const persist = () => toApp({ type: 'storage', value: { settings, pcs, link: { port: link.port, token: link.token } } });
-const offer = () => toApp({ type: 'terminal', mcpArgs: ['--port', String(link.port), '--token', link.token], autoApprove: settings.autoApprove });
+const persist = () => toApp({ type: 'storage', value: { settings, pcs, link: { port: link.port, httpPort: link.httpPort, token: link.token } } });
+const offer = () => toApp({ type: 'terminal', mcpArgs: ['--port', String(link.port), '--token', link.token], mcpHttp: { port: link.httpPort, token: link.token }, autoApprove: settings.autoApprove });
 
 function onAction({ id, action, values }) {
   const done = (ok, text) => toApp({ type: 'action-result', id, ok, ...(ok ? { message: text } : { error: text }) });
@@ -176,20 +178,24 @@ function onAction({ id, action, values }) {
 async function start({ storage }) {
   settings = cleanSettings(storage?.settings);
   const saved = storage?.link;
-  link = { port: Number.isInteger(saved?.port) ? saved.port : 0, token: typeof saved?.token === 'string' && /^[0-9a-f]{48}$/.test(saved.token) ? saved.token : randomBytes(24).toString('hex') };
+  link = { port: Number.isInteger(saved?.port) ? saved.port : 0, httpPort: Number.isInteger(saved?.httpPort) ? saved.httpPort : 0, token: typeof saved?.token === 'string' && /^[0-9a-f]{48}$/.test(saved.token) ? saved.token : randomBytes(24).toString('hex') };
   pcs = {}; learn(Object.entries(storage?.pcs && typeof storage.pcs === 'object' ? storage.pcs : {}).map(([id, name]) => ({ id, name })));
   bus = createBus({ api, remote, settings, onChange: publishSoon });
   server = await listen(link.port);
   link.port = server.address().port;
+  httpServer = await listenMcpHttp({ definition: MCP, token: link.token, port: link.httpPort, ask: handle });
+  link.httpPort = httpServer.address().port;
   persist(); publish(); offer();
   toApp({ type: 'ready' });
 }
 
+// The app is gone (crash, kill): nothing is left for this host to serve, and its listeners would keep it alive for good.
+process.on('disconnect', () => process.exit(0));
 process.on('message', message => {
   if (!message || typeof message.type !== 'string') return;
   if (message.type === 'init') start(message).catch(error => { log('error', `agent bus failed to start: ${error.message}`); process.exit(1); });
   else if (message.type === 'action') onAction(message);
   else if (message.type === 'workspace') onWorkspace(message);
   else if (message.type === 'peerbus') onPeerBus(message);
-  else if (message.type === 'shutdown') { stopping = true; bus?.stop(); server?.close(); process.exit(0); }
+  else if (message.type === 'shutdown') { stopping = true; bus?.stop(); server?.close(); httpServer?.close(); process.exit(0); }
 });

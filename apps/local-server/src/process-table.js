@@ -90,10 +90,24 @@ function windowsTable({ timeoutMs }) {
   return Object.assign(table, { close() { child?.kill(); child = null; } });
 }
 
-function psTable({ timeoutMs }) {
-  const table = () => new Promise(resolve => {
-    execFile('ps', ['-A', '-o', 'pid=,ppid=,args='], { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (error, out) => resolve(error ? null : parseProcessTable(out)));
-  });
+// A check that asks "is that process running now?" right after something started it needs a listing taken after that moment, so it always takes its own. Only a caller that
+// says it can live with an old one (`maxAgeMs`: the polling timer, which would otherwise list every few seconds on top of the checks) joins a listing that is running or
+// finished within that age; the checks' own listings are the ones it joins.
+function psTable({ timeoutMs, now = Date.now }) {
+  let latest = null;
+  const table = (_roots, { maxAgeMs = 0 } = {}) => {
+    if (maxAgeMs > 0 && latest && (!latest.doneAt || now() - latest.doneAt < maxAgeMs)) return latest.promise;
+    const mine = latest = { doneAt: 0, promise: null };
+    mine.promise = new Promise(resolve => {
+      execFile('ps', ['-A', '-o', 'pid=,ppid=,args='], { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (error, out) => resolve(error ? null : parseProcessTable(out)));
+    }).then(result => {
+      mine.doneAt = now();
+      // A failed listing is not kept: the next caller asks again.
+      if (result === null && latest === mine) latest = null;
+      return result;
+    });
+    return mine.promise;
+  };
   return Object.assign(table, { close() {} });
 }
 

@@ -1034,6 +1034,8 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .plugin-muted { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .plugin-muted b { color: var(--fg); font-weight: 600; }
 .plugin-muted code { margin-left: 4px; }
+.plugin-share { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 2px 8px; margin-top: 8px; font-size: 13px; }
+.plugin-share .plugin-muted { grid-column: 2; }
 .plugin-loading { display: flex; align-items: center; gap: 8px; }
 .plugin-caps { display: flex; flex-direction: column; border: 1px solid var(--plugin-line); border-radius: 12px; background: var(--plugin-card); }
 .plugin-cap { display: flex; gap: 12px; padding: 12px 14px; }

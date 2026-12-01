@@ -551,6 +551,18 @@ test('MCP servers and single tools can be turned off; the choice is sealed and r
   manager.setMcp('example', { tool: 'run', enabled: true });
   assert.equal(terminals.at(-1).plugins[0].mcp.disabledTools, undefined);
   assert.equal(store.state.mcp.example, undefined);
+  // The user lets the chats share one process of the server (the plugin did not say so): it reaches the terminal config of chats, a chat-only server never shares,
+  // and it is kept apart from the on/off choices.
+  manager.setMcp('example', { share: true });
+  assert.equal(terminals.at(-1).plugins[0].mcp.shared, true);
+  assert.deepEqual(store.state.mcp.example, { off: false, disabled: [], share: true });
+  assert.deepEqual([manager.snapshot().plugins[0].tools.share, manager.snapshot().plugins[0].tools.shared], [true, true]);
+  manager.setMcp('example', { tool: 'run', enabled: false });
+  assert.deepEqual([terminals.at(-1).plugins[0].mcp.shared, terminals.at(-1).plugins[0].mcp.disabledTools], [true, ['run']], 'tools turned off and sharing together');
+  manager.setMcp('example', { tool: 'run', enabled: true });
+  manager.setMcp('example', { share: false });
+  assert.equal(terminals.at(-1).plugins[0].mcp.shared, undefined);
+  assert.equal(store.state.mcp.example, undefined, 'nothing left of the choices once all are back to the default');
   assert.throws(() => manager.setMcp('example', { tool: "it's", enabled: false }), /도구 이름/);
   assert.throws(() => manager.setMcp('missing', { enabled: false }), /MCP/);
 
