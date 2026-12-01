@@ -61,6 +61,9 @@ cleanups.push(() => { for (const socket of forwards) socket.close(); });
 // ---- this PC: an isolated Electron ----------------------------------------------------------------------------------------
 const temp = realpathSync(mkdtempSync(join(os.tmpdir(), 'ade-remote-pc-')));
 cleanups.push(() => rmSync(temp, { recursive: true, force: true }));
+// Onboarded too: the first-run welcome would cover the dialog.
+mkdirSync(join(temp, 'data'), { recursive: true });
+writeFileSync(join(temp, 'data', 'app-state.json'), JSON.stringify({ version: 1, openProjects: [], activeProjectId: '', settings: { theme: 'dark', onboarded: true, tourVersion: 2, defaultMode: 'cli', chatTipPending: false, chatPermissionAutoSet: true } }));
 const port = 20000 + Math.floor(Math.random() * 20000);
 const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('ADE_') && !name.startsWith('ELECTRON_')));
 const electron = createRequire(import.meta.url)(join(ROOT, 'apps/desktop/node_modules/electron'));
@@ -105,8 +108,8 @@ try {
   await check('sign in through the browser coming back to this PC (PKCE, loopback): no code is shown or typed', async () => {
     hub.state.pkce = true;
     await openDialog();
-    await main.waitFor('[...document.querySelectorAll(".remote-pc button")].some(item => item.textContent === "로그인")');
-    await main.ev('[...document.querySelectorAll(".remote-pc button")].find(item => item.textContent === "로그인").click();');
+    await main.waitFor('[...document.querySelectorAll(".remote-pc button")].some(item => item.textContent.endsWith("로그인"))');
+    await main.ev('[...document.querySelectorAll(".remote-pc button")].find(item => item.textContent.endsWith("로그인")).click();');
     await main.waitFor('document.querySelector(".remote-pc")?.textContent.includes("브라우저에서 로그인하고 승인하세요.")');
     assert(!(await main.ev('return Boolean(document.querySelector(".remote-pc .remote-pc-code"))')), 'a code is shown');
     assert(/^http:\/\/127\.0\.0\.1:\d+\/enrolled$/.test(hub.state.enrollBody.redirect), JSON.stringify(hub.state.enrollBody));
@@ -115,21 +118,22 @@ try {
     assert(hub.state.enrollBody.kind === 'desktop' && hub.state.polls === 0, JSON.stringify({ kind: hub.state.enrollBody.kind, polls: hub.state.polls }));
     await closeDialog();
   });
-  await check('ask to connect without a link: the dialog shows the code the PC computed, and the PC is paired once approved', async () => {
+  await check('ask to connect without a link: the dialog shows a QR code, and the PC is paired once a phone scanned it', async () => {
     hub.state.answerRequest = null;
     await openDialog();
     await main.waitFor('[...document.querySelectorAll(".remote-pc-list button")].some(item => item.textContent === "연결 요청")');
     await main.ev('[...document.querySelectorAll(".remote-pc-list button")].find(item => item.textContent === "연결 요청").click();');
-    const code = await main.waitFor('document.querySelector(".remote-pc-asking .remote-pc-code")?.textContent');
-    assert(/^\d{3} \d{3}$/.test(code), `code ${code}`);
-    assert(hub.state.requests.length === 1 && hub.state.requests[0].scope === 'control', JSON.stringify(hub.state.requests));
-    // Closing the dialog does not withdraw it: opened again, the same request and code are there.
+    await main.waitFor('Boolean(document.querySelector(".remote-pc-asking svg.plugin-qr"))');
+    assert(!(await main.ev('return Boolean(document.querySelector(".remote-pc-asking .remote-pc-code"))')), 'a code to compare is shown');
+    assert(hub.state.requests.length === 1 && hub.state.requests[0].scope === 'control' && hub.state.requests[0].v === 2, JSON.stringify(hub.state.requests));
+    // Closing the dialog does not withdraw it: opened again, the same request and QR code are there.
     await closeDialog();
     const asking = (await main.ev(`return await ${remote('state()')}`)).asking;
-    assert(asking?.hostId === 'host-1' && asking.code === code, JSON.stringify(asking));
+    assert(asking?.hostId === 'host-1' && asking.link.startsWith('moonerade://approve?'), JSON.stringify(asking));
     await openDialog();
-    assert(await main.waitFor('document.querySelector(".remote-pc-asking .remote-pc-code")?.textContent') === code, 'the request is not shown again');
-    hub.state.sessions.at(-1).send({ t: 'paired', scope: 'control', host: { id: 'host-1', name: 'Other PC' } });
+    await main.waitFor('Boolean(document.querySelector(".remote-pc-asking svg.plugin-qr"))');
+    // The phone scans it: the fake PC takes the psk and the dialog's request pairs with it.
+    hub.approveRequest(asking.link);
     await main.waitFor('[...document.querySelectorAll(".remote-pc-list button")].some(item => item.textContent === "접속") && !document.querySelector(".remote-pc-asking")');
     const hosts = await main.ev(`return await ${remote('hosts()')}`);
     assert(hosts[0]?.paired && hosts[0].scope === 'control', JSON.stringify(hosts));
@@ -137,8 +141,6 @@ try {
     await closeDialog();
   });
   await check('pair with the link the other PC made (it approves in the fake)', async () => {
-    const offer = await main.ev(`return await ${remote(`offer(${JSON.stringify(hub.pairLink())})`)}`);
-    assert(offer.hostFingerprint === hub.hostFingerprint() && offer.myFingerprint, JSON.stringify(offer));
     const paired = await main.ev(`return await ${remote(`pair(${JSON.stringify(hub.pairLink())})`)}`);
     assert(paired.scope === 'control', JSON.stringify(paired));
     const hosts = await main.ev(`return await ${remote('hosts()')}`);

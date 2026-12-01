@@ -523,7 +523,7 @@ export function probeMcpTools({ command, args, cwd, env = process.env, timeoutMs
 // probeCredential() resolves which login this PC has for GitHub ({ via } or null), for the settings page only.
 // clientId: the GitHub App / OAuth App MoonerADE signs in with (device flow); null offers token connection only.
 // openExternal(url) opens GitHub's sign-in page in the browser.
-export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingRoot = path.join(dataRoot, '..', 'plugin-staging'), store, spawnHost, ask, extractZip = createZipExtractor(), nodeBinary, terminalNode = nodeBinary, appVersion = '0.0.0', onChange = () => {}, onTerminal = () => {}, onFeedback = () => {}, onConsole = () => {}, onClipboard = () => {}, toServer = () => false, notify = () => {}, probeMcp = options => probeMcpTools({ ...options, clientVersion: appVersion }), github = null, hub = null, probeCredential = async () => null, appActions = async () => { throw fail('이 MoonerADE에서는 쓸 수 없는 요청입니다.', 'UNSUPPORTED'); }, clientId = null, openExternal = () => {}, firstCheckMs = FIRST_CHECK_MS, checkEveryMs = CHECK_EVERY_MS, hubEveryMs = HUB_CHECK_EVERY_MS, selfUpdateWaitMs = 2 * 60_000, log = console, registry = pluginApi }) {
+export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingRoot = path.join(dataRoot, '..', 'plugin-staging'), store, spawnHost, ask, extractZip = createZipExtractor(), nodeBinary, terminalNode = nodeBinary, appVersion = '0.0.0', onChange = () => {}, onTerminal = () => {}, onFeedback = () => {}, onConsole = () => {}, onClipboard = () => {}, remoteLinks = null, toServer = () => false, notify = () => {}, probeMcp = options => probeMcpTools({ ...options, clientVersion: appVersion }), github = null, hub = null, probeCredential = async () => null, appActions = async () => { throw fail('이 MoonerADE에서는 쓸 수 없는 요청입니다.', 'UNSUPPORTED'); }, clientId = null, openExternal = () => {}, firstCheckMs = FIRST_CHECK_MS, checkEveryMs = CHECK_EVERY_MS, hubEveryMs = HUB_CHECK_EVERY_MS, selfUpdateWaitMs = 2 * 60_000, log = console, registry = pluginApi }) {
   let list = [], closing = false;
   const hosts = new Map(); // id -> running host
   const crashes = new Map(); // id -> recent crash times, kept across restarts
@@ -717,6 +717,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     host.feedback = null;
   }
   function onHostExit(host, code) {
+    if (host.id === 'mooner-remote' && hosts.get(host.id) === host) { busDevices.clear(); pushPeers(); }
     for (const { reject } of host.pending.values()) reject(fail('플러그인이 종료되었습니다.', 'PLUGIN_STOPPED'));
     host.pending.clear();
     endFeedback(host, '플러그인이 종료되었습니다.');
@@ -745,9 +746,13 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     // Only the remote-access plugin may move a clipboard, and only a clip that passes the same checks as the link.
     // The bytes go to the system clipboard (plugins.js); they are not kept here and not shown to any other plugin.
     if (message.type === 'clipboard' && host.id === 'mooner-remote') { onClipboard(message); return; }
+    // The agent bus across PCs: only the built-in agent bus and the remote plugin take part, each with its own messages.
+    if (message.type === 'peerbus' && host.id === 'agent-bus' && host.item.builtin) { onBusMessage(host, message); return; }
+    if (host.id === 'mooner-remote' && (message.type === 'bus/devices' || message.type === 'bus/in' || message.type === 'bus/out-result')) { onRemotePluginBus(host, message); return; }
     // The remote-access plugin says it reached the Hub: an update of it asked from a phone stays (see selfUpdate).
     if (message.type === 'remote/online' && host.id === 'mooner-remote') { selfUpdateOnline(host); return; }
     host.contract.host.onMessage(host, message, hostContext);
+    if (message.type === 'ready' && host.id === 'agent-bus') pushPeers();
   }
   // The PC's clipboard, to one connected device (or every one when `deviceId` is empty). The plugin frames it onto the link.
   function sendClipboard(clip, deviceId) {
@@ -768,6 +773,73 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     const clip = item?.clip ? validClip(item.clip) : null;
     sendHost(host, { type: 'clipboard/stage', item: summary && (clip || !item.clip) ? { summary, clip } : null });
     return true;
+  }
+  // ---- the agent bus across PCs (docs/AGENT_BUS.md) -------------------------------------------------------------------------
+  // The agent bus plugin (`agent-bus`) never talks to another PC itself: it asks here, and only for two things, `peers` and `send`.
+  // A PC this one connected to is a link (`remoteLinks`, peer id `h:<host>`); a PC that connected to this one is a device of the remote plugin
+  // (`mooner-remote`, peer id `d:<device>`). What a PC asks of this one comes in through the same two doors and goes to the bus with the peer
+  // set here, from the connection, never from the request.
+  const BUS_ACTIONS = new Set(['peers', 'send']), BUS_TIMEOUT_MS = 30_000;
+  const busPending = new Map(), busDevices = new Map();
+  let busSequence = 0;
+  const cleanName = value => String(value ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 60);
+  const liveHost = id => { const host = hosts.get(id); return host?.status === 'running' && host.child?.connected ? host : null; };
+  const busError = (message, code) => Object.assign(new Error(message), { code });
+  const peerList = () => [...(remoteLinks?.list() ?? []).map(link => ({ id: `h:${link.id}`, name: cleanName(link.name) })), ...[...busDevices].map(([id, name]) => ({ id: `d:${id}`, name }))];
+  function pushPeers() { const host = liveHost('agent-bus'); if (host) sendHost(host, { type: 'peerbus', op: 'pcs', pcs: peerList() }); }
+  function busWait(id, start) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { busPending.delete(id); reject(busError('다른 PC가 제때 응답하지 않았습니다.', 'TIMEOUT')); }, BUS_TIMEOUT_MS);
+      timer.unref?.();
+      busPending.set(id, { resolve, reject, timer });
+      try { start(); } catch (error) { busPending.delete(id); clearTimeout(timer); reject(error); }
+    });
+  }
+  const busSettle = (message, fallback) => {
+    const pending = busPending.get(message.id);
+    if (!pending) return;
+    busPending.delete(message.id); clearTimeout(pending.timer);
+    if (message.ok === true) pending.resolve(message.value ?? null);
+    else pending.reject(busError(String(message.error?.message ?? fallback).slice(0, 300), typeof message.error?.code === 'string' ? message.error.code : 'ERROR'));
+  };
+  // The agent bus asks a connected PC.
+  function callPeer(peer, action, input) {
+    if (!BUS_ACTIONS.has(action)) return Promise.reject(busError('허용되지 않은 요청입니다.', 'FORBIDDEN'));
+    const [kind, ...rest] = String(peer).split(':'), id = rest.join(':');
+    if (kind === 'h' && remoteLinks && peerList().some(item => item.id === peer)) return remoteLinks.call(id, action, input);
+    if (kind === 'd' && busDevices.has(id)) {
+      const host = liveHost('mooner-remote');
+      if (!host) return Promise.reject(busError('원격 접속이 연결되어 있지 않습니다.', 'NOT_CONNECTED'));
+      const call = ++busSequence;
+      return busWait(call, () => sendHost(host, { type: 'bus/out', id: call, deviceId: id, action, input }));
+    }
+    return Promise.reject(busError('그 PC와 연결되어 있지 않습니다.', 'NOT_CONNECTED'));
+  }
+  // Another PC asks the agent bus of this one. `peer` is { id, name } from the connection.
+  function peerIn(peer, action, input) {
+    if (!BUS_ACTIONS.has(action)) return Promise.reject(busError('허용되지 않은 요청입니다.', 'FORBIDDEN'));
+    const host = liveHost('agent-bus');
+    if (!host) return Promise.reject(busError('이 PC에서 에이전트 버스가 꺼져 있습니다.', 'BUS_OFF'));
+    const call = ++busSequence;
+    return busWait(call, () => sendHost(host, { type: 'peerbus', op: 'incoming', id: call, peer: { id: peer.id, name: cleanName(peer.name) }, action, input }));
+  }
+  function onBusMessage(host, message) {
+    if (message.op === 'reply') { busSettle(message, '에이전트 버스가 요청을 거절했습니다.'); return; }
+    if (!Number.isSafeInteger(message.id)) return;
+    const answer = (ok, rest) => { if (host.child?.connected) sendHost(host, { type: 'peerbus', op: 'result', id: message.id, ok, ...rest }); };
+    if (message.op === 'list') answer(true, { value: peerList() });
+    else if (message.op === 'call') callPeer(message.peer, message.action, message.input ?? {}).then(value => answer(true, { value }), error => answer(false, { error: { message: String(error?.message ?? error).slice(0, 300), code: error?.code ?? 'ERROR' } }));
+  }
+  function onRemotePluginBus(host, message) {
+    if (message.type === 'bus/devices') {
+      busDevices.clear();
+      for (const item of Array.isArray(message.devices) ? message.devices.slice(0, 32) : []) if (typeof item?.id === 'string' && /^[\w-]{1,64}$/.test(item.id)) busDevices.set(item.id, cleanName(item.name) || item.id);
+      pushPeers();
+    } else if (message.type === 'bus/out-result') busSettle(message, '다른 PC가 요청을 거절했습니다.');
+    else if (message.type === 'bus/in' && Number.isSafeInteger(message.id) && typeof message.deviceId === 'string' && busDevices.has(message.deviceId)) {
+      const answer = (ok, rest) => { if (host.child?.connected) sendHost(host, { type: 'bus/in-result', id: message.id, ok, ...rest }); };
+      peerIn({ id: `d:${message.deviceId}`, name: busDevices.get(message.deviceId) }, message.action, message.input ?? {}).then(value => answer(true, { value }), error => answer(false, { error: { message: String(error?.message ?? error).slice(0, 300), code: error?.code ?? 'ERROR' } }));
+    }
   }
   // ---- workspace sessions (plugins that declared `workspace`) --------------------------------------------------------
   // The server owns the sessions. The host identity and API come from the approved package.
@@ -1623,7 +1695,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     for (const host of [...hosts.values()]) stop(host);
   }
 
-  return { snapshot, rescan, restart, setEnabled, setBuiltin, approve, revoke, action, consoleRequest, setMcp, refreshTools, installZip, droppedZips, close, emitTerminal, fromServer, serverReset, feedbackStatus, submitFeedback, queryFeedbackStatus, sendClipboard, stageClipboard,
+  return { snapshot, rescan, restart, setEnabled, setBuiltin, approve, revoke, action, consoleRequest, setMcp, refreshTools, installZip, droppedZips, close, emitTerminal, fromServer, serverReset, feedbackStatus, submitFeedback, queryFeedbackStatus, sendClipboard, stageClipboard, peerIn, linksChanged: pushPeers,
     startUpdates, checkUpdates, installUpdate: id => installUpdate(id), setUpdateMode, connectGithub, disconnectGithub, signInGithub, cancelSignIn, probeGithub, selectGithubAccount, runUpdateRound: runRound,
     hubCatalog, installFromHub, signInHub, cancelHubSignIn, signOutHub };
 }
