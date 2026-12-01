@@ -553,7 +553,7 @@ function Shell() {
     select: index => { const entry = entriesRef.current[index === 8 ? entriesRef.current.length - 1 : index]; if (entry) setActiveRoot(entry.root); },
     cycle: step => { const list = entriesRef.current; if (list.length > 1) setActiveRoot(list[(Math.max(0, list.findIndex(entry => entry.root === current)) + step + list.length) % list.length].root); },
     close: () => void closeProject(current), add: () => setPicker(true), toggle: () => setCompact(value => !value), settings: () => setSettingsOpen('default'),
-    tutorial: () => setSettings(previous => ({ ...previous, onboarded: false }))
+    tutorial: () => { if (!isRemote) setSettings(previous => ({ ...previous, onboarded: false })); }
   };
   // Stable identity, so a project that is not being shown does not re-render when another changes.
   const projectCommands = useMemo<Command[]>(() => [
@@ -646,7 +646,8 @@ function Shell() {
   const picking: PickerProps = { ready, recent, open, errorScope: current || 'shell', onOpen: addProject, onCreate: createProject, onClone: cloneProject, onPin: (root, pinned) => void api<Recent[]>('recent/pin', { root, pinned }).then(setRecent).catch(report), onRemove: async root => setRecent(await api<Recent[]>('recent/remove', { root })) };
   // Shown on first run (and again on request) as a full-screen practice copy of the app over the real screen, which stays inert until it
   // fades away onto it; finishing or skipping saves `onboarded` with the other settings.
-  const touring = booted && !settings.onboarded;
+  // A remote window never runs the tutorial.
+  const touring = booted && !settings.onboarded && !isRemote;
   touringRef.current = touring;
   // Every card the app starts by itself waits its turn (notices.ts): the tour, then the changelog after an update, the Git card, the Chat card, this tip, the pointers. A card floats over the
   // window with a very light blur behind it (Spotlight) that leaves the element it is about sharp.
@@ -719,6 +720,11 @@ function Shell() {
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
   }, [welcome, report]);
+  // The exit button of a remote window: ask first, then close the link (back to the PC list on a phone, closes the window on a PC).
+  const confirmExit = async () => {
+    const choice = await new Promise<string | null>(resolve => setWelcomeQuick(previous => { previous?.request.resolve(null); return { key: (previous?.key ?? 0) + 1, request: { kind: 'pick', title: '정말 Remote를 끝내고 나갈까요?', items: [{ id: 'yes', label: '확인' }, { id: 'no', label: '취소' }], resolve } }; }));
+    if (choice === 'yes') closeRemote?.();
+  };
   const welcomeQuickDialog = welcomeQuick && createPortal(<QuickInput key={welcomeQuick.key} request={welcomeQuick.request} onClose={() => setWelcomeQuick(current => current?.key === welcomeQuick.key ? null : current)} />, document.body);
   if (!entries.length) return booted ? <><main className="welcome" inert={touring}><PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} />{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}<AppUpdate compact={false} /></main><WelcomeClipBar connection={connection} onOpen={() => setSettingsOpen('plugins')} /><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError && <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div>}</div>;
 
@@ -912,9 +918,9 @@ function Shell() {
       <div className="projects-foot">
         {compact && <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />}
         <IconButton icon="sparkles" label={changelogUnread ? '변경 내역 (읽지 않은 버전 있음)' : '변경 내역'} dot={changelogUnread} onClick={() => setChangelogOpen(true)} />
-        {closeRemote && <IconButton icon="arrowLeft" label={remoteClient === 'desktop' ? '창 닫기' : 'PC 목록으로'} onClick={closeRemote} />}
         <span className="spacer" /><AppVersion /><span className="spacer" />
-        <IconButton icon="book" label="둘러보기 다시 보기" className={tourHintShown ? 'hint-anchor' : ''} onClick={() => { setSkippedTour(false); actions.current.tutorial(); }} />
+        {closeRemote ? <IconButton icon="exit" label="나가기" onClick={() => void confirmExit()} />
+          : <IconButton icon="book" label="둘러보기 다시 보기" className={tourHintShown ? 'hint-anchor' : ''} onClick={() => { setSkippedTour(false); actions.current.tutorial(); }} />}
         {tourHintShown && <Hint title="둘러보기는 언제든 다시 볼 수 있어요" text="이 버튼을 누르면 처음부터 다시 시작해요." onDone={() => setSkippedTour(false)} />}
       </div>
       {!compact && <div className="projects-resizer" role="separator" tabIndex={0} aria-orientation="vertical" aria-label="사이드바 너비 조절 (더블클릭: 기본값)" aria-valuemin={160} aria-valuemax={480} aria-valuenow={settings.sidebarWidth}
@@ -937,6 +943,7 @@ function Shell() {
     {menu && <TabMenu target={menu} tabs={status[menu.root]?.tabs ?? []} handle={handles.current.get(menu.root)} onClose={() => setMenu(null)} />}
     {settingsModal}
     {keyGuideModal}
+    {welcomeQuickDialog}
     {animTipCard}
     {changelogModal}
     {usageModal}

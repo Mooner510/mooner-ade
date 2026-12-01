@@ -80,6 +80,7 @@ const glyphs = {
   reset: 'restart_alt',
   patch: 'content_paste',
   book: 'menu_book',
+  exit: 'logout',
   palette: 'palette',
   arrowRight: 'arrow_forward',
   arrowLeft: 'arrow_back',

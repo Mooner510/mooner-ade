@@ -210,8 +210,11 @@ try {
     assert(answer.reused === true, JSON.stringify(answer));
     assert((await targets()).filter(item => item.url.startsWith('ade-remote://')).length === 1, 'a second window opened');
   });
-  await check('"창 닫기" closes only the remote window; this ADE stays', async () => {
-    await win.ev('const button = [...document.querySelectorAll("button")].find(item => item.getAttribute("aria-label") === "창 닫기"); if (!button) throw new Error("no close button"); button.click();');
+  await check('"나가기" asks first, then closes only the remote window; this ADE stays', async () => {
+    await win.ev('const button = [...document.querySelectorAll("button")].find(item => item.getAttribute("aria-label") === "나가기"); if (!button) throw new Error("no exit button"); button.click();');
+    await until(async () => await win.ev('return [...document.querySelectorAll(".quick *")].some(item => item.textContent.trim() === "확인")'), 5000, 100);
+    assert((await targets()).some(item => item.url.startsWith('ade-remote://')), 'the window closed before the answer');
+    await win.ev('const item = [...document.querySelectorAll(".quick *")].reverse().find(node => node.textContent.trim() === "확인"); item.click();');
     await until(async () => !(await targets()).some(item => item.url.startsWith('ade-remote://')), 10000, 200);
     assert((await targets()).some(item => item.url.startsWith('http://127.0.0.1')), 'the main window is gone');
     const hosts = await main.ev(`return await ${remote('state()')}`);
