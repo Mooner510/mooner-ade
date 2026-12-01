@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore, type RefObject } from 'react';
+import { remoteClient } from './transport';
 
 // The phone layout (docs/REMOTE_UI.md): the same components, arranged for a narrow touch screen. The project sidebar becomes a drawer,
 // a tab shows one pane at a time (the focused one, through the existing zoom), side panels cover the workbench, and terminals get a
@@ -16,6 +17,9 @@ export function useMobile() {
   }, []);
   return mobile;
 }
+
+// No physical keyboard: the phone app, or any touch screen. The UI hides shortcut text there (key hints, keycaps; mobile.css hides the keycaps).
+export const noKeyboard = () => remoteClient === 'phone' || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
 
 // The sidebar drawer: opened from any project's top bar, closed by the shell.
 let drawerOpen = false;

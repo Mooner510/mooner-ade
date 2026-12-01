@@ -12,7 +12,7 @@ import { api, basename, chooseFolder } from './api';
 import { RemotePcDialog, remoteBridge } from './RemotePc';
 import { closeRemote, isRemote, onRemoteBack, openEvents, remoteClient, remoteVibrate, startDataSaver, type Events } from './transport';
 import { useClipboardInbox, WelcomeClipBar } from './ClipboardShare';
-import { setDrawer, useDrawer, useMobile, useSwipeClose, closeDrawer } from './mobile';
+import { setDrawer, useDrawer, useMobile, useSwipeClose, closeDrawer, noKeyboard } from './mobile';
 import { agentNames, defaultSettings, migrateSettings, syncMonacoTheme, TOUR_VERSION, type Settings } from './Editor';
 import { installThemes, nextTheme, themeById } from './themes';
 import { playSound } from './sound';
@@ -575,7 +575,7 @@ function Shell() {
     { id: 'nextAttention', label: '다음 확인 필요 탭/pane으로 이동', icon: 'alert', run: () => keyActions.current.attention(1) },
     { id: 'prevAttention', label: '이전 확인 필요 탭/pane으로 이동', icon: 'alert', run: () => keyActions.current.attention(-1) },
     // Not inside the editor: Monaco's Ctrl+/ comments the line out.
-    { id: 'keyGuide', label: '단축키 한눈에 보기', icon: 'keyboard', run: openKeyGuide, when: event => keyPlace(event.target) !== 'editor' },
+    ...(noKeyboard() ? [] : [{ id: 'keyGuide', label: '단축키 한눈에 보기', icon: 'keyboard' as const, run: openKeyGuide, when: (event: KeyboardEvent) => keyPlace(event.target) !== 'editor' }]),
     { id: 'changelog', label: '변경 내역 보기', icon: 'sparkles', run: () => keyActions.current.changelog() },
     ...Array.from({ length: 9 }, (_, index): Command => ({ id: `project${index + 1}`, label: index === 8 ? '마지막 프로젝트' : `${index + 1}번 프로젝트`, hidden: true, run: () => actions.current.select(index) }))
   ], []);
@@ -705,7 +705,7 @@ function Shell() {
     { id: 'feedbackCapture', label: '피드백: 화면 캡쳐', icon: 'captureWindow', run: () => { if (!canCapture()) throw new Error('이 브라우저는 화면 캡쳐를 지원하지 않습니다. 이미지를 붙여넣거나 파일로 추가하세요.'); requestCapture('element'); } },
     { id: 'tutorial', label: '둘러보기 다시 보기', icon: 'book', run: () => actions.current.tutorial() },
     { id: 'theme', label: `색 테마 전환 (${nextTheme(settings.theme).label})`, icon: 'palette', run: () => setSettings(previous => ({ ...previous, theme: nextTheme(previous.theme).id })) },
-    { id: 'keyGuide', label: '단축키 한눈에 보기', icon: 'keyboard', run: openKeyGuide },
+    ...(noKeyboard() ? [] : [{ id: 'keyGuide', label: '단축키 한눈에 보기', icon: 'keyboard' as const, run: openKeyGuide }]),
     { id: 'changelog', label: '변경 내역 보기', icon: 'sparkles', run: () => setChangelogOpen(true) },
     { id: 'palette', label: '명령 팔레트', hidden: true, run: openWelcomePalette },
     { id: 'palette2', label: '명령 팔레트(F1)', hidden: true, run: openWelcomePalette }
