@@ -1,0 +1,57 @@
+/* The orchestrator tab (OrchestratorPane.tsx): its chat on the left, the panel of what it watches on the right. The tab is never split, so it owns the whole area. */
+.orch { display: flex; width: 100%; height: 100%; min-height: 0; }
+.orch-chat { flex: 1 1 auto; min-width: 0; display: flex; }
+.orch-chat > * { flex: 1; min-width: 0; }
+.orch-panel { flex: 0 0 clamp(300px, 32%, 440px); display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; padding: 10px 12px 16px; border-left: 1px solid var(--border); background: var(--surface); font-size: 12px; }
+/* A narrow window (a phone) shows the chat only. */
+@media (max-width: 760px) { .orch-panel { display: none; } }
+
+.orch-head { position: sticky; top: -10px; z-index: 1; display: flex; align-items: center; gap: 8px; margin: -10px -12px 0; padding: 10px 12px 8px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.orch-head strong { flex: 1; font-size: 13px; }
+.orch-mode { display: inline-flex; padding: 2px; border: 1px solid var(--border); border-radius: 7px; }
+.orch-mode button { padding: 2px 10px; border-radius: 5px; color: var(--muted); }
+.orch-mode button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.orch-error { margin: 0; color: var(--error); }
+.orch-empty { margin: 0; color: var(--muted); }
+
+.orch-section { display: flex; flex-direction: column; gap: 6px; }
+.orch-section h3 { margin: 4px 0 0; color: var(--muted); font-size: 11px; font-weight: 600; }
+
+.orch-card, .orch-waiting { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.orch-card[data-flagged] { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
+.orch-card-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.orch-card-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-agent { flex: none; padding: 0 6px; border-radius: 999px; background: var(--hover); color: var(--muted); font-size: 11px; }
+.orch-status { flex: none; color: var(--muted); }
+.orch-status[data-status="working"] { color: var(--accent); }
+.orch-status[data-status="attention"] { color: var(--warn); }
+.orch-flags { display: flex; flex-wrap: wrap; gap: 4px; }
+.orch-flag { padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 16%, transparent); color: color-mix(in srgb, var(--warn) 85%, var(--fg)); font-size: 11px; }
+.orch-flag[data-flag="error"], .orch-flag[data-flag="stalled"] { background: color-mix(in srgb, var(--error) 14%, transparent); color: color-mix(in srgb, var(--error) 85%, var(--fg)); }
+.orch-line { margin: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.orch-line > .icon { flex: none; margin-right: 4px; color: var(--faint); vertical-align: -2px; }
+.orch-answer { color: var(--muted); }
+.orch-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.orch-git { color: var(--muted); font-family: var(--mono); font-size: 11px; }
+.orch-time { color: var(--faint); }
+.orch-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+.orch-actions button { padding: 2px 7px; border-radius: 5px; color: var(--accent); }
+.orch-actions button:hover { background: var(--hover); }
+.orch-actions form { display: flex; flex: 1; min-width: 160px; }
+.orch-actions input { flex: 1; min-width: 0; padding: 3px 7px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--fg); }
+.orch-waiting p { margin: 0; }
+
+.orch-requests { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.orch-requests li { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; padding: 4px 2px; border-bottom: 1px solid var(--border); }
+.orch-requests small { grid-column: 2; color: var(--faint); }
+.orch-request-state { color: var(--muted); }
+.orch-requests li[data-state="working"] .orch-request-state { color: var(--accent); }
+.orch-requests li[data-state="failed"] .orch-request-state, .orch-requests li[data-state="unfinished"] .orch-request-state { color: var(--warn); }
+.orch-request-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.orch-settings { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.orch-settings label { display: flex; flex-direction: column; gap: 3px; color: var(--muted); }
+.orch-settings select, .orch-settings input, .orch-settings textarea { padding: 4px 7px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--fg); font: inherit; }
+.orch-settings-row { display: flex; gap: 8px; }
+.orch-settings-row label { flex: 1; }
+.orch-settings button.primary { align-self: flex-end; padding: 4px 14px; border-radius: 6px; background: var(--accent); color: var(--accent-fg); }

@@ -93,6 +93,8 @@ export const emptyState = (): ChatState => ({ status: 'idle', model: null, effor
   tokens: { input: 0, output: 0, cacheRead: 0, cacheCreate: 0 }, slashCommands: [], tools: [], pending: 0, error: null, startedAt: Date.now(), segmentTitles: {}, chatTitle: '' });
 const PASTE = /<\/?.?pasted_content(?:\s[^>]*)?>/gi;
 export const cleanChatTitle = (text: string) => text.replace(PASTE, ' ').replace(/\s+/g, ' ').trim();
+// A chat started by another agent is named after what it was asked, not the bus header (same as the server's chat-title.js).
+const asked = (text: string) => { if (!text.startsWith('[ADE agent bus')) return text; const body = text.split('\n\n=====\n\n')[0], at = body.indexOf('\n---\n'); return at < 0 ? text : body.slice(at + 5); };
 const titleUsersFromItems = (items: Item[]) => {
   const since = lastIndexWhere(items, item => item.kind === 'divider');
   return items.slice(since + 1).filter((item): item is Extract<Item, { kind: 'user' }> => item.kind === 'user').map(item => ({ kind: 'user' as const, text: item.text }));
@@ -103,10 +105,10 @@ export const resolveChatTitle = (titles: ChatSegmentTitles = {}, users: { kind: 
     if (value) return value.slice(0, 80);
   }
   for (const event of users) {
-    const text = cleanChatTitle(event.text);
+    const text = cleanChatTitle(asked(event.text));
     if (text && !isChatSlashCommand(text)) return text.slice(0, 80);
   }
-  const first = users.map(event => cleanChatTitle(event.text)).find(Boolean);
+  const first = users.map(event => cleanChatTitle(asked(event.text))).find(Boolean);
   return first ? first.slice(0, 80) : '';
 };
 const refreshViewTitle = (view: ChatView, segmentTitles: ChatSegmentTitles) => ({ ...view, state: { ...view.state, segmentTitles, chatTitle: resolveChatTitle(segmentTitles, titleUsersFromItems(view.items)) } });

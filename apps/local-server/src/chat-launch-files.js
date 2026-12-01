@@ -9,8 +9,8 @@ import { askMcpTools, chatMcpServers, deniedMcpTools } from './terminal-sessions
 // The same plugin MCP servers the terminals give `claude`, passed as a --mcp-config file next to the chat's transcript, and
 // the plugin tools the user turned off as deny rules in a --settings file.
 // A built-in plugin's server (the agent bus) also gets the chat it serves (ADE_CHAT_*) and its tools are allowed without a prompt.
-// Every (re)start of a chat's child calls this, so nothing is written that is already there: the prompt and the settings do not depend on the chat
-// and live once, content-named, in a folder shared by all chats; only the MCP file (it carries the chat's ADE_CHAT_* ids) stays per chat, and is
+// Every (re)start of a chat's child calls this, so nothing is written that is already there: the prompt and the settings live once, content-named, in a
+// folder shared by all chats (a chat on the agent bus has its own prompt, it carries the chat's secret bus tag); only the MCP file (it carries the chat's ADE_CHAT_* ids) stays per chat, and is
 // rewritten only when its content changed (the agent bus port/token change with each app start).
 export function chatLaunchFiles(dataRoot) {
   const shared = path.join(dataRoot, 'launch');
@@ -19,7 +19,7 @@ export function chatLaunchFiles(dataRoot) {
     // Copies older versions left in the chat's own folder are no longer read.
     await Promise.all(['ade-ui-prompt.md', 'claude-settings.json'].map(name => fs.rm(path.join(root, name), { force: true }).catch(() => {})));
     // The chat instructions travel as a file so the argv stays short and a resumed session gets the same text.
-    const prompt = chatPrompt(context.interactiveUi, context.fileLinks, context.agent, context.mediaBlocks, context.colorChips, context.worktreeGuide);
+    const prompt = chatPrompt(context.interactiveUi, context.fileLinks, context.agent, context.mediaBlocks, context.colorChips, context.worktreeGuide, servers.some(server => server.name === 'agent_bus') ? context.busTag : undefined, context.role === 'orchestrator');
     const promptFile = prompt ? await writeShared(shared, 'ade-ui-prompt', '.md', prompt) : undefined;
     // The settings file always exists: it also tells Claude not to sign the user's commits and PRs (see agent-signature.js), and a lean chat lists fewer skills (claude-lean.js).
     const denied = deniedMcpTools(servers), allowed = servers.filter(server => server.autoApprove).map(server => `mcp__${server.name}`);

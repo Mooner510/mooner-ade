@@ -1,3 +1,4 @@
+import { validOrchestratorSettings } from './orchestrator.js';
 import { fault, serial } from './files.js';
 import { validMcpTrust } from './mcp-trust.js';
 import { validMinK } from './chat-idle-compact.js';
@@ -27,6 +28,7 @@ function validateSettings(settings, invalid) {
     }
   }
   if (settings.mcpTrust !== undefined && !validMcpTrust(settings.mcpTrust)) invalid();
+  if (!validOrchestratorSettings(settings.orchestrator)) invalid();
   if (settings.defaultMode !== undefined && !['chat', 'cli'].includes(settings.defaultMode)) invalid();
   if (settings.cursorStyle !== undefined && !['bar', 'block', 'underline'].includes(settings.cursorStyle)) invalid();
   if (settings.sidebarWidth !== undefined && !(Number.isInteger(settings.sidebarWidth) && settings.sidebarWidth >= 160 && settings.sidebarWidth <= 480)) invalid();
@@ -127,6 +129,8 @@ export function validateLayout(paneTabs, invalid = () => { throw fault('INVALID_
       if (value.kind === 'console' ? typeof value.plugin !== 'string' || !/^[a-z0-9][a-z0-9-]{1,39}$/.test(value.plugin) : value.plugin !== undefined) invalid();
       if (value.cwd !== undefined && (typeof value.cwd !== 'string' || value.cwd.length > 8192)) invalid();
       if (value.agent !== undefined && !['claude', 'codex', 'cursor'].includes(value.agent)) invalid();
+      // The orchestrator chat (docs/ORCHESTRATOR.md) fills its tab alone: never split, never beside another pane.
+      if (value.orchestrator !== undefined && (value.orchestrator !== true || value.kind !== 'chat' || depth !== 0)) invalid();
       if (value.kind === 'editor') {
         if (!Array.isArray(value.tabs) || value.tabs.length > 30 || value.tabs.some(tab => typeof tab !== 'string' || !/^(diff:|file:.+)/s.test(tab) || tab.length > 8192)) invalid();
         if (value.active !== undefined && (typeof value.active !== 'string' || value.active.length > 8192)) invalid();
@@ -146,6 +150,7 @@ export function validateLayout(paneTabs, invalid = () => { throw fault('INVALID_
     if (tab.focus !== undefined && (typeof tab.focus !== 'string' || tab.focus.length > 128)) invalid();
     if (tab.pane !== null) pane(tab.pane, new Set());
   }
+  if (paneTabs.filter(tab => tab.pane?.orchestrator === true).length > 1) invalid();
   return paneTabs.map(({ id, title, focus, pane }) => ({ id, ...(title !== undefined && { title }), ...(focus !== undefined && { focus }), pane }));
 }
 
@@ -171,7 +176,7 @@ export function validateUi(ui) {
 // which MCP servers are trusted, and what leaves this PC. A person changes them in Settings. (Plugins, updates, API keys and sign-ins
 // are not in app-state.json at all.)
 export const SETTINGS_LOCKED = new Set(['chatDefaultPermission', 'chatPermissionAutoSet', 'claudeArgs', 'codexArgs', 'cursorArgs', 'terminalShell', 'mcpTrust',
-  'feedbackAgentTool', 'feedbackAiContext', 'wakatime', 'wakatimeBackground']);
+  'feedbackAgentTool', 'feedbackAiContext', 'wakatime', 'wakatimeBackground', 'orchestrator']); // orchestrator: how much an agent may do on its own
 // `current` with `patch` applied. Only settings the window has already saved can change (the server does not know the defaults of new ones),
 // and every value is checked again by validateAppState. Returns the next settings and what changed.
 export function patchSettings(current, patch) {
