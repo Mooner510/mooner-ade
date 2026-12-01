@@ -96,6 +96,12 @@
   .git-drawer > :not(.git-resizer):first-of-type { padding-top: 10px; }
   /* ---- the phone's status strip (MobileStatus in Workspace.tsx): branch and each agent's highest usage, large; a tap opens the details ---- */
   .statusbar.m-status { height: auto; min-height: 32px; gap: 8px; padding: 2px 8px calc(2px + env(safe-area-inset-bottom, 0px)); justify-content: flex-start; font-size: 13px; }
+  /* While the on-screen keyboard is up the strip folds away instead of sitting above it: the slot's row shrinks 1fr to 0fr (the height follows the content, no measuring) as the strip fades and drops. */
+  .m-status-slot { flex: none; display: grid; grid-template-rows: 1fr; transition: grid-template-rows .28s cubic-bezier(.4, 0, .2, 1); }
+  .m-status-clip { min-height: 0; overflow: hidden; }
+  .m-status-slot .statusbar { transition: opacity .2s ease, transform .28s cubic-bezier(.4, 0, .2, 1), visibility 0s; }
+  .m-status-slot[data-hidden] { grid-template-rows: 0fr; }
+  .m-status-slot[data-hidden] .statusbar { opacity: 0; transform: translateY(8px); visibility: hidden; transition: opacity .15s ease, transform .28s cubic-bezier(.4, 0, .2, 1), visibility 0s .28s; }
   .m-branch { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 45%; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); }
   .m-branch > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .m-usage { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
@@ -159,7 +165,7 @@
   /* The status-bar page leaves the PC's bar visible under the window (bar-live); the phone has its own strip and the window is full screen. */
   .settings-modal.bar-live { height: 100dvh; max-height: 100dvh; }
   dialog.settings-modal.bar-live::backdrop { mask-image: none; }
-  body:has(dialog.settings-modal.bar-live) .app > .statusbar { box-shadow: none; }
+  body:has(dialog.settings-modal.bar-live) .app > .statusbar, body:has(dialog.settings-modal.bar-live) .app > .m-status-slot .statusbar { box-shadow: none; }
   .project-modal .welcome-card { padding: 18px 16px; }
   .project-modal .actions { padding: 8px 16px 16px; }
   .project-modal { padding-top: max(env(safe-area-inset-top, 0px), var(--win-top)); }
@@ -169,6 +175,7 @@
 }
 @media (max-width: 760px) and (prefers-reduced-motion: reduce) {
   .shell.mobile > .projects, .drawer-scrim { transition: none; animation: none; }
+  .m-status-slot, .m-status-slot .statusbar, .m-status-slot[data-hidden] .statusbar { transition: none; }
 }
 
 /* A phone paired for viewing (transport.ts readOnly): everything stays visible and live, the controls that change something are gone. */
