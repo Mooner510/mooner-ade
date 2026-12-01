@@ -88,6 +88,7 @@ button.wt-badge[data-compact]:hover { background: color-mix(in srgb, var(--wt) 1
 .wt-row-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
 /* Sidebar rows (main.tsx): just the mark; the tooltip says the rest. */
 /* In the sidebar the mark is just the icon in the state's colour (no pill): the row's room goes to the title. */
-.folder-tab .wt-badge, .group-pane .wt-badge { flex: none; margin-left: auto; padding: 0; border: 0; background: none; }
-.folder-tab .wt-badge + .cache-timer, .group-pane .wt-badge + .cache-timer { margin-left: -6px; }
+/* A 20px slot like .ptab-close, icon centred: the row only has 4px of right padding, so a bare icon sat flush against the sidebar edge when nothing else (timer, dot, close) followed it. */
+.folder-tab .wt-badge, .group-pane .wt-badge { flex: none; box-sizing: border-box; justify-content: center; width: 20px; height: 20px; margin-left: auto; padding: 0; border: 0; background: none; }
+.folder-tab .wt-badge + .cache-timer, .group-pane .wt-badge + .cache-timer { margin-left: -10px; }
 .folder-tab .wt-badge + :is(.attn-dot, .question-alert, .ptab-close), .group-pane .wt-badge + :is(.attn-dot, .question-alert, .ptab-close) { margin-left: 0; } /* the mark already carries the auto margin: a second one (the close button on hover) would split the free space and float the mark mid-row */

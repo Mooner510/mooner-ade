@@ -26,7 +26,10 @@ function FileChip({ file }: { file: FileRef }) {
   const name = file.path.split('/').pop() || file.path;
   const suffix = file.line ? `:${file.line}${file.column ? `:${file.column}` : ''}` : file.folder ? '/' : '';
   const fullLabel = file.path + suffix;
-  return <button type="button" className="md-file" title={`${fullLabel}\n클릭하여 열기`} aria-label={`${fullLabel} 열기`} onClick={() => requestOpen({ ...file, chatId: chat?.chatId })}><FileIcon name={name} folder={file.folder} /><span>{chat?.fileChipLabel === 'name' ? name + suffix : fullLabel}</span></button>;
+  const open = () => requestOpen({ ...file, chatId: chat?.chatId });
+  const label = chat?.fileChipLabel === 'name' ? name + suffix : fullLabel;
+  // A span, not a button: a button is always an atomic box, so a long path jumped to its own line. A span flows and wraps with the text around it; <wbr> lets it wrap at the slashes.
+  return <span role="button" tabIndex={0} className="md-file" title={`${fullLabel}\n클릭하여 열기`} aria-label={`${fullLabel} 열기`} onClick={open} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } }}><FileIcon name={name} folder={file.folder} /><span>{label.split('/').flatMap((part, i) => i ? ['/', <wbr key={i} />, part] : [part])}</span></span>;
 }
 function ColorChip({ label }: { label: string }) {
   const color = swatchColor(label);
