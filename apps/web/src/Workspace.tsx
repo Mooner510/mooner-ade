@@ -306,7 +306,9 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const chatBus = useRef(new Map<string, (message: any) => void>()), chatPrev = useRef(new Map<string, ChatState['status']>()), bgChats = useRef(new Set<string>());
   // Each chat's latest state: a device that saves data gets `chat/state` as the keys that changed (`patch`), put together here for everyone below.
   const chatStates = useRef(new Map<string, ChatState>());
-  const seedStates = (chats: { id: string; state?: object }[] | undefined) => { for (const chat of chats ?? []) if (chat.state) chatStates.current.set(chat.id, { ...chatStates.current.get(chat.id), ...chat.state } as ChatState); };
+  // A remote device opens a chat only when its pane is shown, but its title (a status key, so no extra data) is all the sidebar needs: take it from the state.
+  const seedStates = (chats: { id: string; state?: object }[] | undefined) => { for (const chat of chats ?? []) if (chat.state) { chatStates.current.set(chat.id, { ...chatStates.current.get(chat.id), ...chat.state } as ChatState); noteTitle(chat.id, (chat.state as ChatState).chatTitle); } };
+  const noteTitle = (id: string, title: unknown) => { if (typeof title === 'string' && title) { const text = title.slice(0, 60); setTitles(previous => previous[id] === text ? previous : { ...previous, [id]: text }); } };
   const bus = useRef<TerminalBus>({ buffers: new Map(), listeners: new Map(), sizes: new Map(), sizeListeners: new Map() });
   const call = useCallback(<T = any,>(action: string, input: object = {}) => api<T>(action, { projectId: refs.project.current?.id, ...(refs.project.current?.multiRepo && /^git\//.test(action) ? { repositoryId: refs.repository.current } : {}), ...input }), []);
   const report = useCallback((cause: unknown) => pushError(root, errorText(cause)), [root]);
@@ -702,7 +704,7 @@ ${where}`, [
     const state = readOnly && projectId ? await api<Snapshot>('snapshot', { projectId }) : await api<Snapshot>('project/open', { path: root });
     setRestoring(true); refs.snapshotSeen.current = false;
     seedStates(state.chats);
-    refs.project.current = state; setProject(state); bus.current.buffers.clear(); setProcessAgents({}); setLaunched({}); setWorking(new Set()); setAttention({}); setSshSet(new Set()); setTitles({});
+    refs.project.current = state; setProject(state); bus.current.buffers.clear(); setProcessAgents({}); setLaunched({}); setWorking(new Set()); setAttention({}); setSshSet(new Set()); setTitles(Object.fromEntries((state.chats ?? []).flatMap(chat => { const title = (chat.state as ChatState | undefined)?.chatTitle; return title ? [[chat.id, title.slice(0, 60)]] : []; })));
     // A phone opens a chat's replay only when its pane is shown (ChatPane), so the sidebar's working dots come from the snapshot until then.
     if (isRemote) setWorking(new Set((state.chats ?? []).filter(chat => chat.state?.status === 'working' || chat.state?.status === 'attention').map(chat => chat.id)));
     const ui = state.ui || {};
@@ -1214,7 +1216,7 @@ ${where}`, [
   function onChatState(id: string, state: ChatState) {
     chatStates.current.set(id, state);
     const before = chatPrev.current.get(id); chatPrev.current.set(id, state.status);
-    noteWorktree(id, worktreeOf(state));
+    noteWorktree(id, worktreeOf(state)); noteTitle(id, state.chatTitle);
     if (state.liveTasks?.length) bgChats.current.add(id); else bgChats.current.delete(id);
     onAgentWorking(id, state.status === 'working' || state.status === 'attention');
     // The chat's prompt cache feeds the sidebar timer like a terminal Claude's does; only changed values re-render.

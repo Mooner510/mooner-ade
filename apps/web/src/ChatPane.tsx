@@ -1182,7 +1182,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const visibleRef = useRef(visible); visibleRef.current = visible;
   // Sidebar and header: rename → AI/agent title → first non-slash prompt since the last /clear.
   const title = (view.state.chatTitle ?? '').slice(0, 60);
-  useEffect(() => { ctxRef.current.onTitle(id, title); }, [id, title]);
+  // An empty title before the replay is not a cleared chat: the sidebar may already hold the one the PC sent with the chat's state (Workspace.tsx onChatState).
+  useEffect(() => { if (title || view.ready) ctxRef.current.onTitle(id, title); }, [id, title, view.ready]);
   const imageInput = useRef<HTMLInputElement>(null), fileInput = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(''), [stash, setStash] = useState(''), [stashImages, setStashImages] = useState<Attachment[]>([]), [recall, setRecall] = useState<{ at: number; draft: string } | null>(null), [images, setImages] = useState<Attachment[]>([]), [shrinking, setShrinking] = useState(0), [queue, setQueue] = useState<{ text: string; images: Attachment[]; draft?: string; now?: boolean }[]>([]);
   useEffect(() => {
