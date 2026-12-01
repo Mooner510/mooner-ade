@@ -14,7 +14,7 @@ export type RemoteHello = { scope: 'view' | 'control'; api: string[]; messages: 
 
 // The app injects `AdeRemoteNative` into this page only (an Android web message listener: the main frame of the app's own origin, so
 // a chat's sandboxed UI frame never gets it) and passes what the PC said in the URL: `#remote=<base64url JSON of the hello>`.
-// Page → app: {k:'call', id, action, input} · {k:'connect'} · {k:'send', message} · {k:'copy', text} · {k:'clip-read', id} · {k:'haptic', kind?} · {k:'vibrate', event} · {k:'close'} · {k:'back', handled}
+// Page → app: {k:'call', id, action, input} · {k:'connect'} · {k:'send', message} · {k:'copy', text} · {k:'clip-read', id} · {k:'haptic', kind?} · {k:'vibrate', event} · {k:'close'} · {k:'home-settings'} · {k:'back', handled}
 // App → page: {k:'result', id, ok, value | error} · {k:'message', text} · {k:'state', open} · {k:'back'} · {k:'clip', id, clip | error}
 // `client` is set by a desktop window's preload (another PC's ADE shown in a window of this PC); the phone app does not set it.
 type Native = { client?: string; postMessage(text: string): void; addEventListener(type: 'message', listener: (event: { data: string }) => void): void };
@@ -202,3 +202,5 @@ export const remoteHaptic = (kind?: RemoteHapticKind) => { if (isRemote) post(ki
 // Only the event is sent, never a name or a title.
 export const remoteVibrate = (event: 'done' | 'ask') => { if (isRemote) post({ k: 'vibrate', event }); };
 export const closeRemote = isRemote ? () => post({ k: 'close' }) : null;
+// The phone app's own settings (terminal, notifications, vibration…) live in the app, not in this page: leave for its settings tab. An older app ignores it.
+export const openHomeSettings = remoteClient === 'phone' ? () => post({ k: 'home-settings' }) : null;

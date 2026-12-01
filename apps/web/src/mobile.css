@@ -157,6 +157,10 @@
   .settings-searchbar .settings-search { height: 40px; font-size: 16px; }
   .settings-main > header .icon-btn { flex: none; width: 40px; height: 40px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--raised, var(--surface)); color: var(--fg); touch-action: manipulation; }
   .settings-main > header .icon-btn:active { background: var(--hover); }
+  /* The phone app: 연결한 PC | 이 기기, right under the bar. This device's page has no section tabs (nothing to switch between). */
+  .settings-scope { order: 0; flex: none; margin: 0 max(14px, var(--win-edge)) 6px max(14px, var(--win-left)); }
+  .settings-scope button { min-height: 40px; }
+  .settings.settings-device .settings-nav { display: none; }
   .settings-nav { order: 1; flex: none; gap: 2px; padding: 4px 6px; scrollbar-width: none; }
   .settings-nav::-webkit-scrollbar { display: none; }
   .settings-nav button { flex: none; white-space: nowrap; min-height: 36px; padding: 4px 10px; font-size: 13px; }

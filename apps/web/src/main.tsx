@@ -17,7 +17,7 @@ import { agentNames, defaultSettings, migrateSettings, syncMonacoTheme, TOUR_VER
 import { installThemes, nextTheme, themeById } from './themes';
 import { playSound } from './sound';
 import { Icon, IconButton, type IconName } from './Icon';
-import { settingsSections, type Section } from './settings-sections';
+import { visibleSections, type Section } from './settings-sections';
 import { KeyGuide } from './KeyGuide';
 import { bindKeyGuide, bindSettingsSection, openKeyGuide, openSettingsSection } from './app-events';
 import { attentionTargets, nextAttention } from './attention-nav';
@@ -626,7 +626,7 @@ function Shell() {
       }
       list.push({ id: `proj:${entry.root}`, kind: 'project', label: project, icon: 'folder', detail: entry.root, run: () => setActiveRoot(entry.root) });
     }
-    for (const section of settingsSections) list.push({ id: `set:${section.id}`, kind: 'setting', label: `설정: ${section.label}`, icon: section.icon, run: () => openSettingsSection(section.id) });
+    for (const section of visibleSections(remoteClient === 'phone')) list.push({ id: `set:${section.id}`, kind: 'setting', label: `설정: ${section.label}`, icon: section.icon, run: () => openSettingsSection(section.id) });
     return list;
   };
   const paletteHost = useMemo<PaletteHost>(() => ({ entries: () => paletteEntries.current() }), []);

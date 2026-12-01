@@ -15,5 +15,8 @@ export const sections: { id: Section; label: string; icon: IconName }[] = [
   { id: 'keys', label: '단축키', icon: 'code' },
   { id: 'about', label: '정보', icon: 'info' }
 ];
-// The command palette's `,` search opens these (palette entries in main.tsx).
+// The phone app has no use for these: shortcuts, the terminal and status bar tuning, WakaTime, Git's log and diff settings.
+export const PHONE_HIDDEN: readonly Section[] = ['keys', 'terminal', 'status', 'wakatime', 'git'];
+export const visibleSections = (phone: boolean) => phone ? sections.filter(item => !PHONE_HIDDEN.includes(item.id)) : sections;
+// The command palette's `,` search opens these (palette entries in main.tsx); on the phone app only the ones it shows.
 export const settingsSections: readonly { id: Section; label: string; icon: IconName }[] = sections;
