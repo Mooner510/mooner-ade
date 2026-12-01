@@ -11,6 +11,7 @@ import os from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fakeHub } from '../../tests/remote-helpers.mjs';
+import { buildKeychainGuard } from '../../apps/desktop/keychain-build.mjs';
 import { boot, ROOT, sleep, until, WebSocket } from './lib.mjs';
 
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(k); return i < 0 ? d : argv[i + 1]; };
@@ -67,6 +68,7 @@ writeFileSync(join(temp, 'data', 'app-state.json'), JSON.stringify({ version: 1,
 const port = 20000 + Math.floor(Math.random() * 20000);
 const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('ADE_') && !name.startsWith('ELECTRON_')));
 const electron = createRequire(import.meta.url)(join(ROOT, 'apps/desktop/node_modules/electron'));
+if (process.platform === 'darwin') buildKeychainGuard(join(ROOT, 'apps/desktop/dist/keychain-interaction.node'));
 const app = spawn(electron, [join(ROOT, 'apps/desktop'), `--remote-debugging-port=${port}`, '--use-mock-keychain'], {
   env: { ...clean, HOME: join(temp, 'home'), ADE_USER_DATA_DIR: join(temp, 'user'), ADE_DATA_DIR: join(temp, 'data'), ADE_HUB_URL: hub.url, ADE_REMOTE_NO_BROWSER: '1' }, stdio: ['ignore', 'pipe', 'pipe']
 });

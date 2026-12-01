@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, shell } from 'electron';
 import { setupAttention } from './attention.js';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -14,10 +14,12 @@ import { setupPlugins } from './plugins.js';
 import { registerRemoteScheme, setupRemote } from './remote.js';
 import { localServerEnv } from './server-env.js';
 import { setupSystemCa } from './system-ca.js';
+import { CHECK_PLUGIN_STORAGE, initializeSecureStorage, REPAIR_KEYCHAIN } from './secure-storage.js';
 import { clearRendezvous, markHostCopy, newEndpoint, prepareHostCopy, processAlive, readRendezvous, sweepHostCopies, writeRendezvous } from './pty-host-files.js';
 import { QUIT_CANCEL, QUIT_KEEP, quitPrompt } from './update-policy.js';
 import { lastSignature, loadSignatureStatus } from './release-signature.js';
 import { applyDownloadedUpdate, applyStagedUpdate, checkForUpdate, discardPendingUpdate, remoteUpdate, remoteUpdateStatus, stagedUpdateVersion, sweepStaleUpdates, updateRestartPending, updateStatus, UPDATE_CHECK_INTERVAL_MS } from './updater.js';
+import { confirmMacRemoteRestart, MAC_UPDATE_WORK } from './update-mac.js';
 
 // Keep the existing profile when changing the displayed product name. ADE_USER_DATA_DIR gives a copy of the app started from a shell
 // (an isolated test of a packaged build) a profile of its own: its own single-instance lock, pty-host, plugins and Chromium data.
@@ -39,6 +41,19 @@ if (dev) process.env.ADE_DEV = '1'; else delete process.env.ADE_DEV;
 // A dev app started from a terminal of an older dev app inherits the NODE_ENV=development its Vite leaked; the server would pass it on.
 if (dev) delete process.env.NODE_ENV;
 let server = null, origin = '', quitting = false, restarting = false, mainWindow = null, plugins = null, remote = null;
+let updateWork = process.platform === 'darwin' ? process.env[MAC_UPDATE_WORK] : undefined;
+delete process.env[MAC_UPDATE_WORK];
+let remoteOnline = false, confirmUpdateTimer;
+function checkRemoteRestart() {
+  clearTimeout(confirmUpdateTimer);
+  if (!updateWork || !remoteOnline || !server?.connected || !mainWindow || mainWindow.isDestroyed()) return;
+  confirmUpdateTimer = setTimeout(() => {
+    if (quitting || !server?.connected || mainWindow?.isDestroyed()) return;
+    try { confirmMacRemoteRestart(updateWork); }
+    catch (error) { console.warn(`원격 업데이트 재시작을 확인하지 못했습니다: ${error.message}`); }
+    updateWork = undefined;
+  }, 3000);
+}
 // Settings > 정보. Read again on each spawn (a dev reload included); the running server keeps the env it started with.
 let systemCaEnabled = () => false;
 // `app.isPackaged` is false whenever the executable is named electron/Electron, which is what the macOS bundle's is, so it cannot tell
@@ -46,6 +61,19 @@ let systemCaEnabled = () => false;
 // launcher has none and uses the system Node. A GUI launch (Finder, Dock) has no node on PATH, so never rely on the fallback there.
 const bundledNode = path.resolve(import.meta.dirname, '../../../../runtime', process.platform === 'win32' ? 'node.exe' : 'node');
 const packaged = fs.existsSync(bundledNode);
+const usingKeychainHelper = process.platform === 'darwin' && packaged && fs.existsSync(path.join(process.resourcesPath, 'runtime', 'keychain-helper'));
+if (usingKeychainHelper) {
+  // The signed main process hands sealed data to its approved plugin hosts. The
+  // process that receives it must use our bundled Node, without injected startup code.
+  for (const name of Object.keys(process.env)) {
+    if (/^(NODE_OPTIONS$|NODE_PATH$|DYLD_|ADE_NODE$|ADE_BUILTIN_PLUGINS_DIR$)/.test(name)) delete process.env[name];
+  }
+}
+const storageCheck = packaged && process.platform === 'darwin' && process.argv[1] === CHECK_PLUGIN_STORAGE;
+const repairKeychain = packaged && process.platform === 'darwin' && process.argv[1] === REPAIR_KEYCHAIN;
+const secureStorage = initializeSecureStorage({ packaged, safeStorage,
+  userData: storageCheck ? path.dirname(process.argv[2] || '') : app.getPath('userData'),
+  probe: storageCheck });
 // Electron attaches itself to the console of whatever started it, so an app started from a PowerShell or cmd window (the update helper of an older
 // version, a terminal) lives and dies with that window: closing it ended the app. Such a start hands over to a copy of itself that is not on the
 // console and exits; the copy is the one that runs (console-detach.js). The marker the copy carries is dropped at once: terminals and every other
@@ -433,10 +461,11 @@ ipcMain.handle('ade:set-update-countdown-position', (event, position) => fromMai
 ipcMain.handle('ade:check-update', event => fromMainWindow(event) && checkForUpdate(updateTarget(true)));
 ipcMain.handle('ade:update-status', event => fromMainWindow(event) ? updateStatus() : null);
 // A remote device (through the remote-access plugin) checks and installs this app's update without a dialog here (updater.js remoteUpdate).
-const remoteAppAction = async (action, input, { apiVersion }) => {
+const remoteAppAction = async (action, input, { apiVersion, pluginId }) => {
   if (action === 'app/update-status') return remoteUpdateStatus(updateTarget());
   if (action === 'app/update') {
     if (quitting) throw Object.assign(new Error('앱이 종료되는 중입니다.'), { code: 'UPDATING' });
+    if (process.platform === 'darwin' && pluginId !== 'mooner-remote') throw Object.assign(new Error('이 플러그인에서는 원격 재시작을 확인할 수 없습니다.'), { code: 'UNSUPPORTED' });
     return remoteUpdate(updateTarget(), { apiVersion, force: input.force === true });
   }
   throw Object.assign(new Error('이 MoonerADE에서는 쓸 수 없는 요청입니다.'), { code: 'UNSUPPORTED' });
@@ -452,7 +481,28 @@ function installMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { label: 'View', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] }, { role: 'windowMenu' }]));
 }
 
-if (leavingConsole) {
+if (storageCheck) {
+  // The signed update candidate probes the current plugin data without opening a window or taking over the profile.
+  app.whenReady().then(() => {
+    try {
+      const saved = JSON.parse(secureStorage.decryptString(fs.readFileSync(process.argv[2])));
+      app.exit(saved?.version === 1 ? 0 : 1);
+    } catch { app.exit(1); }
+  });
+} else if (repairKeychain) {
+  // An operator explicitly starts the repair locally. Normal starts and updates cannot request this grant.
+  app.whenReady().then(() => {
+    try {
+      if (!secureStorage.repair) throw new Error('키체인 도우미가 없는 빌드입니다.');
+      secureStorage.repair();
+      console.log('키체인 접근을 확인했습니다.');
+      app.exit(0);
+    } catch (error) {
+      console.error(`키체인 접근을 복구하지 못했습니다: ${error.message}`);
+      app.exit(1);
+    }
+  });
+} else if (leavingConsole) {
   // Nothing to start: the copy that is off the console takes over, and takes the single-instance lock itself.
 } else if (!app.requestSingleInstanceLock()) {
   console.error('무너에이드가 이미 실행 중입니다. 실행 중인 창을 앞으로 가져오고 종료합니다. (완전히 끄려면 앱을 종료한 뒤 다시 실행하세요)');
@@ -470,15 +520,17 @@ if (leavingConsole) {
       // Needs the app to be ready (safeStorage). Off unless turned on and each plugin approved; a plugin setup that fails leaves plugins off, never the app.
       const systemCa = setupSystemCa({ trusted: event => sameOrigin(event.senderFrame?.url ?? ''), userData: app.getPath('userData'), nodeBinary, getWindow: () => mainWindow });
       systemCaEnabled = systemCa.enabled;
-      try { plugins = setupPlugins({ systemCa: systemCa.enabled, userData: app.getPath('userData'), nodeBinary, terminalNode: ptyHostInfo?.node ?? nodeBinary, version: appVersion, getServer: () => server, getWindow: () => mainWindow, trusted: event => sameOrigin(event.senderFrame?.url ?? ''), appActions: remoteAppAction,
+      try { plugins = setupPlugins({ systemCa: systemCa.enabled, userData: app.getPath('userData'), nodeBinary, terminalNode: ptyHostInfo?.node ?? nodeBinary, version: appVersion, getServer: () => server, getWindow: () => mainWindow, trusted: event => sameOrigin(event.senderFrame?.url ?? ''), appActions: remoteAppAction, secureStorage,
+        onRemoteHealth: updateWork ? online => { if (remoteOnline !== online) { remoteOnline = online; checkRemoteRestart(); } } : undefined,
         // The PCs this app is connected to (remote.js) that the agent bus may reach; `remote` is made after the plugins, so it is looked up when asked.
         remoteLinks: { list: () => remote?.busLinks() ?? [], call: (hostId, action, input) => remote ? remote.busCall(hostId, action, input) : Promise.reject(Object.assign(new Error('원격 접속을 쓸 수 없습니다.'), { code: 'NOT_CONNECTED' })) } }); }
       catch (error) { console.warn(`플러그인을 불러오지 못했습니다: ${error.message}`); }
       // "다른 PC에 접속": nothing starts until the user opens it (the sealed store is read then, not at startup).
-      try { remote = setupRemote({ userData: app.getPath('userData'), getWindow: () => mainWindow, trusted: event => sameOrigin(event.senderFrame?.url ?? ''), iconPath, background,
+      try { remote = setupRemote({ userData: app.getPath('userData'), getWindow: () => mainWindow, trusted: event => sameOrigin(event.senderFrame?.url ?? ''), iconPath, background, secureStorage,
         onPeer: (peer, action, input) => plugins ? plugins.peerIn(peer, action, input) : Promise.reject(Object.assign(new Error('플러그인을 쓸 수 없습니다.'), { code: 'BUS_OFF' })), onLinks: () => plugins?.linksChanged() }); }
       catch (error) { console.warn(`원격 접속 클라이언트를 준비하지 못했습니다: ${error.message}`); }
       createWindow(await startServer());
+      checkRemoteRestart();
       if (ptyNotice) void dialog.showMessageBox(mainWindow, { type: 'warning', buttons: ['확인'], title: '무너에이드', message: ptyNotice });
       // Windows + NVIDIA: RTX HDR holds every frame ~49 ms unless the driver has a profile for this executable (nvidia-rtx-hdr.js).
       void watchRtxHdr({ app, dialog, getWindow: () => mainWindow, userData: app.getPath('userData') });
