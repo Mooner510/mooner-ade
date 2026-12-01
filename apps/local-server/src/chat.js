@@ -641,7 +641,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const own = inflight && raw.uuid === inflight.uuid;
       if (own) { inflight.acked = true; echoesSeen = true; }
       if (applySteer(raw.uuid)) return;
-      for (const event of normalizeClaude(raw)) if (event.kind === 'command_output' || (!own && event.kind === 'peer_message')) handleEvent(event);
+      for (const event of normalizeClaude(raw)) if (event.kind === 'command_output' || (!own && (event.kind === 'peer_message' || event.kind === 'job_notice'))) handleEvent(event);
       return;
     }
     // A reply to something we asked (set_model, interrupt, ...).

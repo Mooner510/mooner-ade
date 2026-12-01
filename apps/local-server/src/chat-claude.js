@@ -255,6 +255,23 @@ export function claudePeerMessage(raw) {
   return typeof sender === 'string' && text?.trim() ? { kind: 'peer_message', uuid: raw.uuid, sender, text, receivedAt: Date.parse(raw.timestamp) || undefined } : null;
 }
 
+// A running Monitor (or any job that reports as it goes) wakes the CLI with a user message the CLI itself wrote:
+// `<task-notification><task-id>..</task-id><summary>Monitor event: "name"</summary><event>one output line</event></task-notification>`.
+// It is not something the user typed, so it becomes its own event (a rule saying why the reply that follows appears), never a user bubble.
+// The end of a job carries `<status>` instead of `<event>`; that is already reported by the task's own `end` event, so it is left out here.
+const JOB_NOTICE = /^\s*<task-notification>([\s\S]*?)<\/task-notification>\s*$/;
+const noticeTag = (body, name) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(body)?.[1]?.trim() ?? '';
+export function claudeJobNotice(raw) {
+  if (raw?.type !== 'user' || raw.parent_tool_use_id || raw.isSidechain || raw.isCompactSummary) return null;
+  if (raw.origin && raw.origin.kind !== 'task-notification') return null;
+  const body = JOB_NOTICE.exec(textOf(raw.message?.content))?.[1];
+  if (!body) return null;
+  const text = noticeTag(body, 'event').replace(/\s+/g, ' ').slice(0, 500);
+  if (!text) return null;
+  const description = noticeTag(body, 'summary').replace(/^[^:\n]{1,40} event:\s*/, '').replace(/^"([\s\S]*)"$/, '$1').replace(/\s+/g, ' ').slice(0, 200);
+  return { kind: 'job_notice', ...(validMessageUuid(raw.uuid) && { uuid: raw.uuid }), taskId: noticeTag(body, 'task-id').slice(0, 100), description, text, ...(Date.parse(raw.timestamp) && { receivedAt: Date.parse(raw.timestamp) }) };
+}
+
 // raw JSON object from stdout -> list of events. `delta` events are live-only; the rest are stored in the transcript.
 export function normalizeClaude(raw, mainModel = null) {
   if (!raw || typeof raw !== "object") return [];
@@ -416,6 +433,9 @@ export function normalizeClaude(raw, mainModel = null) {
   if (raw.type === "user") {
     const peer = claudePeerMessage(raw);
     if (peer) return [peer];
+    const notice = claudeJobNotice(raw);
+    if (notice) return [notice];
+    if (raw.origin?.kind === 'task-notification') return []; // a job's end: the task event says it
     // Tool results come back as user messages; plain user text is already recorded by the server when it is sent. A local command's output is kept.
     const content = raw.message?.content;
     return blocks(content)
@@ -516,6 +536,7 @@ export function transcriptEvents(text) {
       const parts = blocks(raw.message?.content),
         results = normalizeClaude(raw);
       if ((raw.isMeta || raw.isCompactSummary) && results[0]?.kind !== 'peer_message') continue;
+      if (raw.origin?.kind === 'task-notification' && !results.length) continue;
       if (results.length) {
         for (const event of results) events.push({ ...event, at });
         continue;

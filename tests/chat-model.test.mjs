@@ -655,6 +655,14 @@ test('a background job that ends by itself leaves one 알림 rule, since the CLI
   assert.deepEqual(view.items.find(item => item.kind === 'note').tones, [{ value: '알림', color: 'var(--accent)', icon: 'notifications' }, { value: 'Watch hub 끝남', color: 'var(--fg)' }]);
 });
 
+test('a Monitor line that woke the CLI leaves one 알림 rule with the job name and the line', () => {
+  const event = { kind: 'job_notice', uuid: 'fa000000-0000-4000-8000-000000000002', taskId: 'mon', description: '피어 감시', text: '20:38 dirty=4' };
+  let view = reduce(emptyView(), { seq: 1, ...event });
+  view = reduce(view, { seq: 2, ...event });
+  assert.deepEqual(view.items.map(item => item.kind === 'note' && item.text), ['알림: 피어 감시: 20:38 dirty=4']);
+  assert.deepEqual(view.items[0].tones.map(tone => tone.value), ['알림', '피어 감시']);
+});
+
 test('a background job a subagent started leaves no 알림 rule in the main thread, and it is still not a subagent marker', () => {
   let view = reduce(emptyView(), { seq: 1, kind: 'message', id: 'm', blocks: [{ type: 'tool_use', id: 'ag', name: 'Agent', input: { description: 'scan' } }] });
   view = reduce(view, { seq: 2, kind: 'message', id: 'sm', parentToolUseId: 'ag', blocks: [{ type: 'tool_use', id: 'sh', name: 'Bash', input: { command: 'pnpm install', run_in_background: true } }] });

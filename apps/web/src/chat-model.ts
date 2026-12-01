@@ -364,6 +364,15 @@ export function reduce(view: ChatView, event: any): ChatView {
       const items = view.items.slice(); items.splice(at, 0, item);
       return { ...view, items: items.slice(-MAX_ITEMS) };
     }
+    // A running Monitor/job reported a line and woke the CLI: a rule says why the reply under it appears (it is not something the user wrote).
+    case 'job_notice': {
+      const text = String(event.text ?? '').trim();
+      if (!text) return view;
+      const noteKey = typeof event.uuid === 'string' && event.uuid ? `job-notice-${event.uuid}` : key;
+      if (view.items.some(item => item.key === noteKey)) return view;
+      const name = String(event.description ?? '').trim(), message = name ? `${name}: ${text}` : text;
+      return append(view, { kind: 'note', key: noteKey, text: `알림: ${message}`, tones: [{ value: '알림', color: 'var(--accent)', icon: 'notifications' }, ...(name ? [{ value: name, color: 'var(--fg)' }] : [])], fresh });
+    }
     case 'title': {
       const source = event.source === 'custom' || event.source === 'ai' ? event.source : 'agent';
       const text = cleanChatTitle(String(event.text ?? ''));

@@ -94,6 +94,7 @@ const chatEvents = new Map(Object.entries({
   denial_allow: 'toolUseIds retry rules',
   divider: 'reason',
   error: 'message recoverable',
+  job_notice: 'uuid taskId description text receivedAt',
   limit: 'status limit utilization threshold resetsAt overage',
   limit_stop: 'rule',
   message: 'role id uuid model parentToolUseId blocks usage',
