@@ -2035,6 +2035,8 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 /* The circle behind the icon breathes, not the button: the button turns into "stop" while its own colour transitions run, and Chromium then keeps
    a transform animation on that element off the compositor for good (restyling the document every frame for the whole turn). */
 .chat-send.stop::before { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: 50%; background: var(--raised); border: 1px solid var(--border-strong); }
+/* Typing while a turn runs: the stop button's look, with the send arrow in the agent's colour. */
+.chat-send.stop.sending { color: var(--agent); }
 .chat-attachments { display: flex; flex-wrap: wrap; gap: 6px; container-type: inline-size; }
 /* Composer thumbnails are fixed 72px squares (cropped to fill) so a mix of shapes lines up; click to see one whole. */
 .chat-attachments > span { position: relative; max-width: 100%; }
