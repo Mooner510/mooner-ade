@@ -132,9 +132,14 @@
   .chat-composer { padding: 10px 8px 6px 12px; border-radius: 16px; }
   /* 15px: the page's own 16px rule for inputs is for iOS, which zooms in on a smaller one; the Android WebView does not, and 16px was larger than the messages above it. */
   .chat-composer textarea { font-size: 15px; max-height: 40dvh; }
+  /* The command-colour mirror sits behind the (transparent) textarea and must have the same glyph size, or the text shrinks when the command turns coloured. */
+  .chat-composer .chat-input-mirror { font-size: 15px; }
   /* Closer to the screen's edges: the thread's sides, top and bottom, the dock under it, and its own status line. No scrollbar gutter: a touch screen scrolls with an overlay bar. */
   .chat-scroll { scrollbar-gutter: auto; }
   .chat-thread { padding: 12px 12px 22px; gap: 12px; }
+  /* A running tool run is a short window onto its last rows. A finger dragging over it would scroll that window instead of the chat (and stop dead at its ends),
+     so on a phone the window is not touch-scrollable: the drag goes to the chat. Its follow-the-end, the "위/아래 n개 더" chips and "전체 보기" still move it. */
+  .chat-bundle:not(.expanded) .chat-bundle-list { overflow-y: hidden; }
   .chat-dock { padding: 0 8px 6px; }
   .chat-statusbar { padding: 3px 12px 0; min-height: 0; }
   .chat-pane button { touch-action: manipulation; }
