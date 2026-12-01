@@ -20,11 +20,32 @@ test('a Monitor line that woke the CLI is a job notice, not a user message', () 
   const row = { type: 'user', uuid: 'fa000000-0000-4000-8000-000000000002', isReplay: true, origin: { kind: 'task-notification', producer: 'session-task' }, timestamp: '2026-12-01T11:38:07.483Z', message: { role: 'user', content: monitorLine } };
   const [event, ...rest] = normalizeClaude(row);
   assert.deepEqual([event.kind, event.taskId, event.description, event.text, rest.length], ['job_notice', 'bq2voqwun', '피어 워크트리 감시', '20:38 | orchestrator dirty=4 PR=#281 OPEN', 0]);
-  // A job's end carries a status, not an event: the task's own end event reports it.
+  // A job's end carries a status, not an event: live, the task's own end event reports it; a transcript has none, so only an import shows it.
   const end = { ...row, message: { content: '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>' } };
   assert.deepEqual(normalizeClaude(end), []);
   const transcript = [JSON.stringify({ ...row, isReplay: undefined }), JSON.stringify(end)].join('\n');
-  assert.deepEqual(transcriptEvents(transcript).map(item => item.kind), ['job_notice']);
+  assert.deepEqual(transcriptEvents(transcript).map(item => [item.kind, item.text]), [['job_notice', '20:38 | orchestrator dirty=4 PR=#281 OPEN'], ['job_notice', 'done']]);
+});
+
+test('a terminal conversation keeps what the CLI recorded outside user rows: mid-turn messages, queued job notices, ends and its own system lines', () => {
+  const rows = [
+    // typed while the agent was working: only a queued_command attachment, never a user row
+    { type: 'attachment', uuid: 'fa000000-0000-4000-8000-000000000010', timestamp: '2026-12-01T09:25:54.502Z', attachment: { type: 'queued_command', commandMode: 'prompt', prompt: [{ type: 'text', text: '시작도 느려요' }] } },
+    // a reminder the CLI queued for itself is not the user's
+    { type: 'attachment', uuid: 'fa000000-0000-4000-8000-000000000011', attachment: { type: 'queued_command', commandMode: 'prompt', isMeta: true, origin: { kind: 'auto-continuation' }, prompt: 'Permission granted for this exact command only' } },
+    // a Monitor line absorbed mid-turn
+    { type: 'attachment', uuid: 'fa000000-0000-4000-8000-000000000012', attachment: { type: 'queued_command', commandMode: 'prompt', origin: { kind: 'task-notification' }, prompt: monitorLine } },
+    // a background command that finished: the transcript keeps no task event for it
+    { type: 'user', uuid: 'fa000000-0000-4000-8000-000000000013', origin: { kind: 'task-notification' }, message: { content: '<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n<summary>Background command "build" failed (exit code 2)</summary>\n</task-notification>' } },
+    { type: 'system', subtype: 'informational', level: 'notice', content: "Sonnet 5.5's safeguards stopped the response above · continuing once with that noted" },
+    { type: 'system', subtype: 'away_summary', content: '창을 고쳤습니다. (turn off recaps in /config)' },
+    { type: 'system', subtype: 'turn_duration', durationMs: 5 },
+  ].map(row => JSON.stringify(row)).join('\n');
+  const events = transcriptEvents(rows);
+  assert.deepEqual(events.map(event => event.kind), ['user', 'job_notice', 'job_notice', 'agent_notice', 'agent_notice']);
+  assert.equal(events[0].text, '시작도 느려요');
+  assert.deepEqual([events[1].text, events[2].text, events[2].status], ['20:38 | orchestrator dirty=4 PR=#281 OPEN', 'Background command "build" failed (exit code 2)', 'failed']);
+  assert.deepEqual(events.slice(3).map(event => [event.subtype, event.text]), [['informational', "Sonnet 5.5's safeguards stopped the response above · continuing once with that noted"], ['away_summary', '창을 고쳤습니다.']]);
 });
 
 test('AskUserQuestion becomes questions with headers, descriptions, multi-select and a free-text row', () => {

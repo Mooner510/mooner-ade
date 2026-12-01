@@ -663,6 +663,11 @@ test('a Monitor line that woke the CLI leaves one 알림 rule with the job name 
   assert.deepEqual(view.items[0].tones.map(tone => tone.value), ['알림', '피어 감시']);
 });
 
+test('a line the CLI wrote between turns becomes a labelled rule', () => {
+  const view = reduce(reduce(emptyView(), { seq: 1, kind: 'agent_notice', subtype: 'informational', text: '안전장치가 응답을 멈췄습니다' }), { seq: 2, kind: 'agent_notice', subtype: 'away_summary', text: '창을 고쳤습니다' });
+  assert.deepEqual(view.items.map(item => item.text), ['안내: 안전장치가 응답을 멈췄습니다', '요약: 창을 고쳤습니다']);
+});
+
 test('a background job a subagent started leaves no 알림 rule in the main thread, and it is still not a subagent marker', () => {
   let view = reduce(emptyView(), { seq: 1, kind: 'message', id: 'm', blocks: [{ type: 'tool_use', id: 'ag', name: 'Agent', input: { description: 'scan' } }] });
   view = reduce(view, { seq: 2, kind: 'message', id: 'sm', parentToolUseId: 'ag', blocks: [{ type: 'tool_use', id: 'sh', name: 'Bash', input: { command: 'pnpm install', run_in_background: true } }] });

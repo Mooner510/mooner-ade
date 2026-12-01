@@ -10,6 +10,7 @@ import { resolveAgentCommand, spawnAgent } from './agent-spawn.js';
 import { conversationDigest, runBtw } from './chat-btw.js';
 import { CODEX_KEY_ENV } from './agent-keys.js';
 import { autoDenialReason, pendingBlocked, retryText, rulesOf, sessionRules } from './auto-denial.js';
+import { recentJobNotices } from './job-notice.js';
 import { alwaysSuggestions, ARTIFACT_FLAG_SETTINGS, sessionRuleStrings, toolAllowable, toolSuggestions, ASK_SKIPPED, askUserInput, approvalLine, buildClaudeArgs, claudePeerMessage, cliPermissionMode, controlLine, EFFORTS, normalizeClaude, isPickedModel, PERMISSION_MODES, worktreeMove, planRevision, refusalWith, transcriptEvents, uiPermissionMode, userLine, validMessageUuid, wantsArtifact } from './chat-claude.js';
 import { cursorAutoCompact, cursorStorePath, readCursorStoreUsage } from './cursor-context.js';
 import { backupCursorStore, cursorConfigDir, exportCursorSession, forkCursorSession, readCursorBilledUsage, snapshotCursorSession } from './cursor-sessions.js';
@@ -641,7 +642,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const own = inflight && raw.uuid === inflight.uuid;
       if (own) { inflight.acked = true; echoesSeen = true; }
       if (applySteer(raw.uuid)) return;
-      for (const event of normalizeClaude(raw)) if (event.kind === 'command_output' || (!own && (event.kind === 'peer_message' || event.kind === 'job_notice'))) handleEvent(event);
+      for (const event of normalizeClaude(raw)) if (event.kind === 'command_output' || (!own && (event.kind === 'peer_message' || event.kind === 'job_notice' || event.kind === 'agent_notice'))) handleEvent(event);
       return;
     }
     // A reply to something we asked (set_model, interrupt, ...).
@@ -787,7 +788,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       else if (event.kind === 'session' && agent === 'claude' && typeof event.cwd === 'string' && event.cwd && !samePath(event.cwd, state.cwd)) { state.cwd = event.cwd; void refreshWorktree({ announce: true }); }
       if (event.kind === 'result') void refreshWorktree();
       if (cliMode !== undefined) { void saveMeta().catch(reportStorage); publish(); }
+      if (event.kind === 'task' && event.phase === 'start') jobsSeen = true;
+      // A turn the CLI starts on its own (a Monitor line, a finished job) has no user line before it: say what woke it.
+      const woke = agent === 'claude' && event.kind === 'session' && !protocol && Boolean(child) && !turnOpen && jobsSeen;
       noteBackgroundActivity(event);
+      if (woke) void announceWake();
       if (event.kind === 'message' && event.usage && !event.parentToolUseId && agent === 'claude') { nextMessage(event.id); turnUsage = { ...event.usage, output: Math.max(event.usage.output, turnUsage?.output ?? 0) }; refreshCacheSoon(); publishSoon(); }
       if (event.kind === 'message' && event.parentToolUseId && event.id) subLive.delete(event.id);
       if (event.kind === 'session') {
@@ -865,6 +870,18 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (fromSubagent(event)) return;
     if (!turnOpen) { turnOpen = true; reopened = true; setStatus(); }
     if (reopened) armQuiet();
+  }
+  // The Monitor line that woke the child is only in the session's transcript, and may land there a moment after the turn starts.
+  let jobsSeen = false;
+  const seenNotices = new Set();
+  async function announceWake() {
+    const since = Date.now() - 15_000;
+    for (let attempt = 0; attempt < 10 && !closed && child; attempt += 1) {
+      const sessionId = state.sessionId ?? meta.sessionId;
+      const found = await recentJobNotices({ configDir: configDirOf(), cwd: meta.worktreePath ?? cwd, sessionId, since, seen: seenNotices }).catch(() => []);
+      if (found.length) { for (const notice of found) { seenNotices.add(notice.uuid); handleEvent(notice); } return; }
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
   }
   function armQuiet() { clearTimeout(activityTimer); activityTimer = setTimeout(() => { if (reopened && turnOpen && !approvals.size && !compacting) { reopened = false; turnOpen = steers.size > 0; setStatus(); } }, quietMs); activityTimer.unref(); }
   // SendMessage to a finished subagent resumes it: the CLI starts a task keyed by that SendMessage call but with the same task_id. Everything the pane
