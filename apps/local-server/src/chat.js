@@ -116,6 +116,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // This chat's secret for the agent bus header (chat-prompt.js busPrompt). Made with the chat, before its first message (the agent bus may write to it
   // before it ever started) and saved with the first send, so every start of the chat gets the same prompt.
   if (!meta.busTag) meta.busTag = randomBytes(12).toString('base64url');
+  const projectCwd = cwd; // the project's own folder: where /clear brings the chat back to, whatever folder (a worktree) it moved to or lost
   cwd = meta.cwd ?? cwd;
   let events = [], seq = 0;
   try {
@@ -1835,7 +1836,14 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       meta.resumeAt = undefined; meta.fork = false;
       clearApprovals(); dropSteers(false); turnOpen = false; meta.sessionId = undefined; meta.sessionAllow = undefined; meta.allowTools = undefined; meta.costBase = 0; if (meta.limit?.stop) delete meta.limit.stop; state.sessionId = null; state.costUsd = agent === 'claude' ? 0 : null; state.contextTokens = 0; state.tokens = zero(); resetLive(); state.turns = 0; state.durationMs = 0;
       mirroredName = '';
-      emit({ kind: 'divider', reason: 'clear' }); await saveMeta(); setStatus();
+      // A new conversation always starts in the project itself: the worktree it was moved into may be finished, merged or already removed (a start in a missing folder fails),
+      // and there is no session left to carry along. The worktree is not touched: the chat still keeps it and can go back in from the thread.
+      const left = cwd, moved = !samePath(left, projectCwd) || Boolean(meta.worktreePath);
+      if (moved) { cwd = state.cwd = projectCwd; meta.worktreePath = undefined; }
+      emit({ kind: 'divider', reason: 'clear' });
+      if (moved) emit({ kind: 'worktree', phase: 'exit', path: projectCwd, from: left, by: 'user' });
+      await saveMeta(); setStatus();
+      if (moved) await refreshWorktree();
     },
     async close({ forget = false, archiveAs } = {}) {
       if (closed) return;
