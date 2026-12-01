@@ -196,3 +196,19 @@ test('find: case-insensitive offsets, capped, stepping wraps', async t => {
   assert.equal(findStep(2, 3, 1), 0);
   assert.equal(findStep(0, 0, 1), 0);
 });
+
+test('hangulToKeys reads a command typed with the Korean layout back as its keys', async t => {
+  const { hangulToKeys, slashMenu } = await load(t);
+  assert.equal(hangulToKeys('칟'), 'cle');
+  assert.equal(hangulToKeys('ㅊㅣㄷㅁㄱ'), 'clear');
+  assert.equal(hangulToKeys('턋'), 'xit');
+  assert.equal(hangulToKeys('ㄷ턋'), 'exit');
+  assert.equal(hangulToKeys('뎍'), 'eur', 'a syllable with a final consonant');
+  assert.equal(hangulToKeys('ㅜ'), 'n');
+  assert.equal(hangulToKeys('ㅠㅅㅈ'), 'btw');
+  assert.equal(hangulToKeys('값'), 'rkqt', 'a compound final splits into two keys');
+  assert.equal(hangulToKeys('쥐'), 'wnl', 'a compound vowel splits into two keys');
+  assert.equal(hangulToKeys('clear:ㅁ-1'), 'clear:a-1', 'latin text and symbols stay as they are');
+  const commands = [{ name: 'clear', description: '' }, { name: 'compact', description: '' }];
+  assert.deepEqual(slashMenu(commands, hangulToKeys('칟'), { agent: 'claude' }).map(item => item.name), ['clear']);
+});

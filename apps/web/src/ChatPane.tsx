@@ -51,7 +51,7 @@ import { costPart, costSplit, type CostKind } from './cost-split';
 import { CardKey, GuideTextView, useCardBinding, useCardLabels, useKeyName, usePaneKeys, type CardActions, type CardKeyBinding, type CardKeyLabels } from './ChatKeys';
 import { ChatFind } from './ChatFind';
 import { lastAnswer, lastCode, turnJumpTarget, type ThreadAction } from './chat-keys';
-import { slashMenu, loadRecentSlash, recordSlashUse } from './chat-slash';
+import { slashMenu, loadRecentSlash, recordSlashUse, hangulToKeys } from './chat-slash';
 import { composerPlaceholder, HINTS, idleCompactOffer } from './chat-hints';
 import { toast } from './toast';
 import type { MutableRefObject } from 'react';
@@ -1760,7 +1760,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // `/` alone: ADE's handy commands first, then this user's recent ones, then the rest; a typed name is the plain prefix match (chat-slash.ts). MENU_HIDDEN: loaded and runnable,
   // but not offered as a completion unless typed out in full (it shadowed `/clear`).
   const [recentSlash, setRecentSlash] = useState(loadRecentSlash);
-  const slash = slashOff ? null : slashQuery, matches = slash ? slashMenu(available, slash[1], { agent, recent: recentSlash, hidden: MENU_HIDDEN }) : [];
+  // A name typed with the Korean layout still on (`/칟`) is matched as the keys it came from (`/cle`); Tab or Enter then completes the real name (설정 › 채팅 › 입력).
+  const slash = slashOff ? null : slashQuery, slashNeedle = slash ? (ctx.settings.chatKoreanSlash !== false ? hangulToKeys(slash[1]) : slash[1]) : '', matches = slash ? slashMenu(available, slashNeedle, { agent, recent: recentSlash, hidden: MENU_HIDDEN }) : [];
   const commandDraft = useMemo(() => {
     if (matches.length > 0) return null;
     const match = /^\/([\w:.-]+)(?:\s.*)?$/.exec(text);
@@ -2408,7 +2409,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
             if (matches.length) {
               if (plain && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); setMenuAt(index => (index + (event.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length); return; }
               // Enter on a command typed out in full that takes no argument (/usage, /cost…) runs it at once instead of only completing it.
-              const exact = event.key === 'Enter' && !event.shiftKey && !event.altKey && (!modSend || event.metaKey || event.ctrlKey) && matches[menuAt].name === slash?.[1] && !matches[menuAt].hint;
+              const exact = event.key === 'Enter' && !event.shiftKey && !event.altKey && (!modSend || event.metaKey || event.ctrlKey) && matches[menuAt].name === slash?.[1] && !matches[menuAt].hint; // typed in Hangul it only completes, never runs the Hangul text
               if (!exact && plain && (event.key === 'Tab' || event.key === 'Enter')) { event.preventDefault(); complete(matches[menuAt].name); return; }
             }
             if (mentions.length) {
