@@ -213,13 +213,9 @@ export const sameKey = (a, b) => Buffer.isBuffer(a) && Buffer.isBuffer(b) && a.l
 // Binds the handshake to the protocol version, the pattern, the transport and the host, so none can be swapped in transit.
 export const prologue = ({ pattern, transport, hostId }) => Buffer.from(`mooner-ade.v1|${pattern}|${transport}|${hostId}`, 'utf8');
 
-// A short number both screens show when a device asks to connect without a QR code (mode `request`): the PC's key and the
-// asking device's key, as each side sees them. The device computes it from the PC key it connected with, and the approving
-// phone from the PC key it pinned when it paired, so a Hub that swapped either key in transit shows a different number.
-export function safetyCode(hostKey, deviceKey) {
-  const digits = String(hash(Buffer.from('mooner-ade request v1'), hostKey, deviceKey).readUInt32BE(0) % 1_000_000).padStart(6, '0');
-  return `${digits.slice(0, 3)} ${digits.slice(3)}`;
-}
+// Names a connection request (mode `request`) by the psk of the QR code the asking device shows. The device sends it with its
+// request; the phone that scans the code sends the psk, and the PC finds the request it belongs to. It reveals nothing of the psk.
+export const approveId = psk => hash(Buffer.from('mooner-ade approve v1'), psk).subarray(0, 16).toString('base64url');
 
 // Push notifications: Noise K (one way, both static keys known: -> s, <- s / -> e, es, ss). The PC seals with its host key to
 // the phone's static key pinned at pairing, so the Hub and FCM carry ciphertext only, and the phone opens it only with the key

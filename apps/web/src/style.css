@@ -3690,13 +3690,8 @@ dialog.remote-pc[open] { display: flex; flex-direction: column; }
 .remote-pc-host .plugin-row-name { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
 .remote-pc-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .remote-pc-actions { flex: none; display: inline-flex; align-items: center; gap: 6px; }
-.remote-pc-asking { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; }
+.remote-pc-asking { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0 12px 12px; text-align: center; }
 .remote-pc-body .plugin-token > label { color: var(--muted); }
-.remote-pc-offer { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--plugin-line); border-radius: 12px; background: var(--plugin-card); }
-.remote-pc-offer p { line-height: 1.5; }
-.remote-pc-offer dl { align-self: stretch; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
-.remote-pc-offer dt { color: var(--muted); }
-.remote-pc-offer dd { margin: 0; min-width: 0; }
 /* Older turns of a long chat load as the reader scrolls up; the button is the fallback for keyboard and no-IntersectionObserver use. */
 .chat-earlier { align-self: center; flex: none; padding: 4px 12px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
 .chat-earlier:hover, .chat-earlier:focus-visible { color: var(--fg); border-color: var(--border-strong); }

@@ -4,14 +4,14 @@
 // - the link itself: Noise IK through the Hub's relay, `start → hello`, then `api` calls and the ADE's `ws` messages, kept alive and
 //   reconnected by itself. Protocol: mooner-ade-plugins/docs/REMOTE_ACCESS.md; the phone app's RemoteLink.kt is the same thing.
 // Free of Electron: the stored state, `fetchImpl`, the socket (`dial`) and the clock are injected, so tests run it against a fake Hub.
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import os from 'node:os';
 import { DEFAULT_HUB_URL } from './hub-client.js';
 import { listen, pkce } from './loopback.js';
-import { createChannel, createHandshake, fingerprint, keyPair, pairingPsk, prologue, safetyCode } from './vendor/noise.js';
+import { approveId, createChannel, createHandshake, keyPair, pairingPsk, prologue } from './vendor/noise.js';
 
 const SUBPROTOCOL = 'mooner-ade.v1';
-// REQUEST_MS: a connection request waits for its owner's phone (the PC gives up after 10 minutes).
+// REQUEST_MS: a connection request waits for a phone to scan its QR code (the PC gives up after 10 minutes).
 const REQUEST_MS = 11 * 60_000;
 const HANDSHAKE_MS = 10_000, HELLO_MS = 10_000, PAIR_MS = 180_000, OPEN_MS = 30_000, CALL_MS = 60_000, PING_MS = 30_000, IDLE_MS = 90_000;
 const MAX_FAILURES = 40;
@@ -276,18 +276,43 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
   }
 
   let enrolling = null, requesting = null;
-  // The PCs' keys as the Hub listed them (GET /v1/hosts), to ask one to connect without a QR code. Not trusted: both screens show a code.
+  // The PCs' keys as the Hub listed them (GET /v1/hosts), to ask one to connect. Not trusted: the pairing that follows a request proves
+  // the key with the secret of the QR code this PC shows.
   const listedKeys = new Map();
   const keyOf = () => { const stored = state().key; if (!stored) throw signedOut(); return keyPair(b64(stored.privateKey)); };
   // The key's hash as the Hub shows it for a PC (hex of the first 16 bytes of SHA-256 over the raw key).
   const keyHash = key => createHash('sha256').update(key).digest('hex').slice(0, 32);
+
+  // Pairs with a psk (a link's secret, or the QR code a phone approved) and saves the PC: { hostId, name, scope }. `wrong`: the psk or
+  // the PC key did not match; `unanswered`: the PC hung up or did not answer in time.
+  async function pairWith({ hostId, hostKey, psk, label, wrong, unanswered }) {
+    if (!state().tokens) throw signedOut();
+    const key = keyOf();
+    let socket;
+    try {
+      socket = await dial(`${origin.replace(/^http/, 'ws')}/v1/connect/${hostId}?mode=pair`, { protocols: [SUBPROTOCOL], headers: { Authorization: `Bearer ${await accessToken()}` } });
+      const io = attach(socket);
+      await io.opened().catch(error => { throw fail(error.close === 404 ? '이 계정에서 그 PC를 찾지 못했습니다. 같은 계정으로 로그인했는지 확인하세요.' : 'PC에 연결하지 못했습니다. PC가 켜져 있고 원격 접속이 켜져 있는지 확인하세요.', 'HUB_REFUSED'); });
+      // A secret that does not match is seen as the PC's answer not opening (the psk is mixed in at its second handshake message).
+      const channel = await handshake({ socket, io, hostId, hostKey, key, mode: 'pair', psk })
+        .catch(error => { throw error.code === 'HOST_KEY' ? fail(wrong, 'DENIED') : error; });
+      sealer(socket, channel)({ t: 'pair', name: name() });
+      // For a link the other PC asks its owner, who has 2 minutes; a wrong or used link makes it hang up before that.
+      const answer = await firstMessage(io, channel, message => message.t === 'paired' || message.t === 'pair-denied', PAIR_MS).catch(error => {
+        throw error.code === 'TIMEOUT' || typeof error.code === 'number' ? fail(unanswered, 'DENIED') : error;
+      });
+      if (answer.t !== 'paired') throw fail('PC에서 연결을 거부했습니다.', 'DENIED');
+      const host = { hostId, name: String(answer.host?.name ?? label).slice(0, 80) || label, key: hostKey.toString('base64'), scope: answer.scope === 'control' ? 'control' : 'view', pairedAt: now() };
+      save({ ...state(), hosts: [...state().hosts.filter(item => item.hostId !== host.hostId), host] });
+      return { hostId: host.hostId, name: host.name, scope: host.scope };
+    } finally { try { socket?.close(1000); } catch { /* closed */ } }
+  }
 
   return {
     get available() { return Boolean(origin); },
     get hubHost() { return base?.host ?? null; },
     get signedIn() { return Boolean(state().tokens); },
     get account() { return state().account; },
-    get fingerprint() { return state().key ? fingerprint(keyPair(b64(state().key.privateKey)).publicKey) : null; },
 
     // ---- sign in: the browser page to open, and the code to type there when the Hub cannot send the browser back ----------------
     // PKCE with a loopback return first (loopback.js): the browser comes back to this PC, so `userCode` is null and nothing is typed.
@@ -370,77 +395,62 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
         const known = paired.find(host => host.hostId === item.id);
         if (typeof item.key === 'string' && b64(item.key).length === 32) listedKeys.set(item.id, item.key);
         return { hostId: item.id, name: String(item.name ?? '').slice(0, 80) || 'PC', self: Boolean(own) && String(item.name ?? '').slice(0, 80) === own, platform: String(item.platform ?? '').slice(0, 20), online: item.online === true, paired: Boolean(known), scope: known?.scope ?? null,
-          fingerprint: known?.fingerprint ?? null, keyChanged: Boolean(known && typeof item.keyHash === 'string' && item.keyHash !== keyHash(b64(known.key))), inAccount: true, canRequest: listedKeys.has(item.id) };
+          keyChanged: Boolean(known && typeof item.keyHash === 'string' && item.keyHash !== keyHash(b64(known.key))), inAccount: true, canRequest: listedKeys.has(item.id) };
       });
-      const extra = paired.filter(host => !listed.some(item => item.hostId === host.hostId)).map(host => ({ hostId: host.hostId, name: host.name, self: false, platform: '', online: false, paired: true, scope: host.scope, fingerprint: host.fingerprint, keyChanged: false, inAccount: false, canRequest: false }));
+      const extra = paired.filter(host => !listed.some(item => item.hostId === host.hostId)).map(host => ({ hostId: host.hostId, name: host.name, self: false, platform: '', online: false, paired: true, scope: host.scope, keyChanged: false, inAccount: false, canRequest: false }));
       return [...listed, ...extra];
     },
 
-    // ---- pairing: what the link says (to show and compare), then the request the other PC's owner approves ----------------------
-    offer(text) {
-      const link = parsePairLink(text);
-      return { hostId: link.hostId, name: link.name, hostFingerprint: fingerprint(link.hostKey), myFingerprint: this.fingerprint, alreadyPaired: state().hosts.some(host => host.hostId === link.hostId) };
-    },
+    // ---- pairing with a link the other PC made: its owner approves there ---------------------------------------------------------
     async pair(text) {
       const link = parsePairLink(text);
-      if (!state().tokens) throw signedOut();
-      const key = keyOf();
-      let socket;
-      try {
-        socket = await dial(`${origin.replace(/^http/, 'ws')}/v1/connect/${link.hostId}?mode=pair`, { protocols: [SUBPROTOCOL], headers: { Authorization: `Bearer ${await accessToken()}` } });
-        const io = attach(socket);
-        await io.opened().catch(error => { throw fail(error.close === 404 ? '이 계정에서 그 PC를 찾지 못했습니다. 같은 계정으로 로그인했는지 확인하세요.' : 'PC에 연결하지 못했습니다. PC가 켜져 있고 원격 접속이 켜져 있는지 확인하세요.', 'HUB_REFUSED'); });
-        // A secret that does not match is seen as the PC's answer not opening (the psk is mixed in at its second handshake message).
-        const channel = await handshake({ socket, io, hostId: link.hostId, hostKey: link.hostKey, key, mode: 'pair', psk: pairingPsk(link.secret) })
-          .catch(error => { throw error.code === 'HOST_KEY' ? fail('페어링 링크가 맞지 않거나 이미 쓴 링크입니다. PC에서 새 링크를 만드세요.', 'DENIED') : error; });
-        sealer(socket, channel)({ t: 'pair', name: name() });
-        // The other PC asks its owner, who has 2 minutes; a wrong or used link makes it hang up before that.
-        const answer = await firstMessage(io, channel, message => message.t === 'paired' || message.t === 'pair-denied', PAIR_MS).catch(error => {
-          throw error.code === 'TIMEOUT' || typeof error.code === 'number' ? fail('PC에서 연결을 승인하지 않았습니다. 링크가 만료되었거나 이미 쓴 링크일 수 있습니다. PC에서 새 링크를 만드세요.', 'DENIED') : error;
-        });
-        if (answer.t !== 'paired') throw fail('PC에서 연결을 거부했습니다.', 'DENIED');
-        const host = { hostId: link.hostId, name: String(answer.host?.name ?? link.name).slice(0, 80) || link.name, key: link.hostKey.toString('base64'), scope: answer.scope === 'control' ? 'control' : 'view', fingerprint: fingerprint(link.hostKey), pairedAt: now() };
-        save({ ...state(), hosts: [...state().hosts.filter(item => item.hostId !== host.hostId), host] });
-        return { hostId: host.hostId, name: host.name, scope: host.scope };
-      } finally { try { socket?.close(1000); } catch { /* closed */ } }
+      return pairWith({ hostId: link.hostId, hostKey: link.hostKey, psk: pairingPsk(link.secret), label: link.name,
+        wrong: '페어링 링크가 맞지 않거나 이미 쓴 링크입니다. PC에서 새 링크를 만드세요.',
+        unanswered: 'PC에서 연결을 승인하지 않았습니다. 링크가 만료되었거나 이미 쓴 링크일 수 있습니다. PC에서 새 링크를 만드세요.' });
     },
-    // ---- asking to connect without a QR code: the PC's owner (at that PC, or on a phone paired there with control) approves ----
-    // requestStart → { code, name }: the code this PC computes from the PC key it connected with and its own key. The approving side
-    // shows the code it computes from the key it pinned; a Hub that swapped a key makes the two differ. requestWait → the pairing.
+    // ---- asking to connect without a link: a phone paired there with control scans the QR code this PC shows ---------------------
+    // requestStart → { hostId, link }: `link` (moonerade://approve?…) is the QR code. Its secret is the psk this PC pairs with once the
+    // phone approved (`pair-now`), so the PC key the Hub listed is proven then. requestWait → the pairing.
     async requestStart(hostId, scope = 'control') {
       if (!state().tokens) throw signedOut();
+      // The QR code names this PC's Hub device id: the approving PC grants only the request that came from that device.
+      const { deviceId } = state();
+      if (!/^[\w-]{1,64}$/.test(deviceId ?? '')) throw fail('이 PC의 기기 id를 알 수 없습니다. 로그아웃한 뒤 다시 로그인하세요.', 'NOT_SIGNED_IN');
       const listed = listedKeys.get(hostId);
       if (!listed) throw fail('PC 목록을 다시 불러온 뒤 시도하세요.', 'NOT_LISTED');
       this.requestCancel();
-      const key = keyOf(), hostKey = b64(listed), code = safetyCode(hostKey, key.publicKey);
-      const current = requesting = { hostId, hostKey, socket: null, io: null, channel: null, ping: null, cancelled: false };
+      const key = keyOf(), hostKey = b64(listed), secret = randomBytes(32), psk = pairingPsk(secret);
+      const current = requesting = { hostId, hostKey, psk, socket: null, io: null, channel: null, ping: null, cancelled: false };
       try {
         current.socket = await dial(`${origin.replace(/^http/, 'ws')}/v1/connect/${hostId}?mode=request`, { protocols: [SUBPROTOCOL], headers: { Authorization: `Bearer ${await accessToken()}` } });
         current.io = attach(current.socket);
         await current.io.opened().catch(error => { throw fail(error.close === 409 ? '그 PC가 꺼져 있거나 원격 접속이 꺼져 있습니다.' : 'PC에 연결하지 못했습니다. PC가 켜져 있고 원격 접속이 켜져 있는지 확인하세요.', 'HUB_REFUSED'); });
         current.channel = await handshake({ socket: current.socket, io: current.io, hostId, hostKey, key, mode: 'request', psk: null });
-        sealer(current.socket, current.channel)({ t: 'request', name: name(), scope: scope === 'view' ? 'view' : 'control' });
+        sealer(current.socket, current.channel)({ t: 'request', v: 2, name: name(), scope: scope === 'view' ? 'view' : 'control', approve: approveId(psk) });
+        const update = () => fail('그 PC의 원격 접속 플러그인을 업데이트하세요.', 'UPDATE');
         const pending = await firstMessage(current.io, current.channel, message => message.t === 'request-pending', HELLO_MS).catch(error => {
-          throw typeof error.code === 'number' ? fail(error.reason === 'busy' ? '그 PC에 대기 중인 요청이 많습니다. 잠시 뒤 다시 시도하세요.' : 'PC가 연결 요청을 받지 않았습니다. PC의 원격 접속 플러그인을 업데이트하세요.', 'DENIED') : error;
+          throw typeof error.code === 'number' ? (error.reason === 'busy' ? fail('그 PC에 대기 중인 요청이 많습니다. 잠시 뒤 다시 시도하세요.', 'DENIED') : update()) : error;
         });
-        // The PC computed it from the keys it sees; a different number means the keys were not the same on both ends.
-        if (pending.code !== code) throw fail('확인 코드가 PC와 다릅니다. 연결이 중간에서 바뀌었을 수 있어 중단했습니다.', 'HOST_KEY');
-        // Kept alive while the owner answers (the PC closes a silent connection after 90 s).
+        // An older plugin approves by comparing codes, which this PC no longer shows.
+        if (pending.v !== 2) throw update();
+        // Kept alive while the phone scans (the PC closes a silent connection after 90 s).
         current.ping = setInterval(() => { try { sealer(current.socket, current.channel)({ t: 'ping' }); } catch { /* closing */ } }, PING_MS);
-        return { code, hostId };
+        const link = `moonerade://approve?v=1&h=${encodeURIComponent(hostId)}&t=${secret.toString('base64url')}&d=${encodeURIComponent(deviceId)}&n=${encodeURIComponent(name())}`;
+        return { hostId, link };
       } catch (error) { this.requestCancel(); throw error; }
     },
     async requestWait() {
       const current = requesting;
       if (!current?.channel) throw fail('연결 요청을 먼저 시작하세요.', 'NOT_STARTED');
       try {
-        const answer = await firstMessage(current.io, current.channel, message => message.t === 'paired' || message.t === 'pair-denied', REQUEST_MS).catch(error => {
+        const answer = await firstMessage(current.io, current.channel, message => message.t === 'pair-now' || message.t === 'pair-denied', REQUEST_MS).catch(() => {
           throw fail(current.cancelled ? '연결 요청을 취소했습니다.' : '연결 요청이 승인되지 않았습니다. 다시 요청하세요.', current.cancelled ? 'CANCELLED' : 'DENIED');
         });
-        if (answer.t !== 'paired') throw fail('연결 요청이 거부되었습니다.', 'DENIED');
-        const host = { hostId: current.hostId, name: String(answer.host?.name ?? '').slice(0, 80) || 'PC', key: current.hostKey.toString('base64'), scope: answer.scope === 'control' ? 'control' : 'view', fingerprint: fingerprint(current.hostKey), pairedAt: now() };
-        save({ ...state(), hosts: [...state().hosts.filter(item => item.hostId !== host.hostId), host] });
-        return { hostId: host.hostId, name: host.name, scope: host.scope };
+        if (answer.t !== 'pair-now') throw fail('연결 요청이 거부되었습니다.', 'DENIED');
+        clearInterval(current.ping);
+        // The PC holds the psk the phone handed it for this one pairing; a PC key the Hub swapped fails here.
+        return await pairWith({ hostId: current.hostId, hostKey: current.hostKey, psk: current.psk, label: 'PC',
+          wrong: '그 PC의 키가 맞지 않아 연결을 중단했습니다. PC 목록을 다시 불러온 뒤 다시 요청하세요.', unanswered: '연결을 마치지 못했습니다. 다시 요청하세요.' });
       } finally { if (requesting === current) this.requestCancel(); }
     },
     // Closing the connection withdraws the request on the PC.
