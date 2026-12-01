@@ -30,7 +30,8 @@ export async function fakeHub(t, { approve = true, ...first } = {}) {
     host.approveRequest = link => {
       const psk = pairingPsk(Buffer.from(new URL(link).searchParams.get('t'), 'base64url'));
       const asking = own.sessions.findLast(item => item.mode === 'request');
-      if (!asking || asking.messages[0]?.approve !== approveId(psk)) throw new Error('no request for that QR code');
+      // Like the plugin: the request must carry the QR code's approve id and come from the device the code names (`d`).
+      if (!asking || asking.messages[0]?.approve !== approveId(psk) || asking.deviceId !== new URL(link).searchParams.get('d')) throw new Error('no request for that QR code');
       own.grantPsk = psk; own.grantScope = asking.messages[0].scope;
       asking.send({ t: 'pair-now' }); setTimeout(() => asking.ws.close(1000), 50);
     };
@@ -87,7 +88,8 @@ export async function fakeHub(t, { approve = true, ...first } = {}) {
   function answer(ws, mode, host) {
     const { hostId, hostName, hostKey, secret, scope, hello, api, onWs, state: mine } = host;
     mine.connects++;
-    const sess = { ws, mode, messages: [], sent: [] };
+    // The Hub names the device behind the token (the fake has one signed-in device at a time).
+    const sess = { ws, mode, messages: [], sent: [], deviceId: `desktop-${state.enrolls}` };
     mine.sessions.push(sess);
     let noise = null, channel = null, stage = 'handshake';
     const send = value => { for (const part of channel.seal(Buffer.from(JSON.stringify(value)))) ws.send(part); };

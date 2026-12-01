@@ -405,6 +405,9 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
     // phone approved (`pair-now`), so the PC key the Hub listed is proven then. requestWait → the pairing.
     async requestStart(hostId, scope = 'control') {
       if (!state().tokens) throw signedOut();
+      // The QR code names this PC's Hub device id: the approving PC grants only the request that came from that device.
+      const { deviceId } = state();
+      if (!/^[\w-]{1,64}$/.test(deviceId ?? '')) throw fail('이 PC의 기기 id를 알 수 없습니다. 로그아웃한 뒤 다시 로그인하세요.', 'NOT_SIGNED_IN');
       const listed = listedKeys.get(hostId);
       if (!listed) throw fail('PC 목록을 다시 불러온 뒤 시도하세요.', 'NOT_LISTED');
       this.requestCancel();
@@ -424,7 +427,7 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
         if (pending.v !== 2) throw update();
         // Kept alive while the phone scans (the PC closes a silent connection after 90 s).
         current.ping = setInterval(() => { try { sealer(current.socket, current.channel)({ t: 'ping' }); } catch { /* closing */ } }, PING_MS);
-        const link = `moonerade://approve?v=1&h=${encodeURIComponent(hostId)}&t=${secret.toString('base64url')}&n=${encodeURIComponent(name())}`;
+        const link = `moonerade://approve?v=1&h=${encodeURIComponent(hostId)}&t=${secret.toString('base64url')}&d=${encodeURIComponent(deviceId)}&n=${encodeURIComponent(name())}`;
         return { hostId, link };
       } catch (error) { this.requestCancel(); throw error; }
     },

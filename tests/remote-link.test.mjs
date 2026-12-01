@@ -154,6 +154,7 @@ test('a connection request: a phone scans the QR code this PC shows, then this P
   const started = await client.requestStart('host-1', 'view');
   const link = new URL(started.link);
   assert.deepEqual([link.protocol, link.hostname, link.searchParams.get('v'), link.searchParams.get('h'), link.searchParams.get('n')], ['moonerade:', 'approve', '1', 'host-1', 'ADE · test']);
+  assert.equal(link.searchParams.get('d'), store.value.deviceId, 'the QR code names this PC\'s Hub device id');
   assert.equal(Buffer.from(link.searchParams.get('t'), 'base64url').length, 32);
   assert.deepEqual(hub.state.requests.map(item => [item.v, item.name, item.scope, item.approve.length]), [[2, 'ADE · test', 'view', 22]]);
   const waiting = client.requestWait();
@@ -181,6 +182,8 @@ test('a connection request that is denied, cancelled, met by an older plugin or 
   hub.state.oldPlugin = false;
   // The phone approved, but the PC that answers the pairing does not hold the psk (another key in the middle): nothing is pinned.
   const started = await client.requestStart('host-1');
+  // A phone that names another device in the code does not get this request approved.
+  assert.throws(() => hub.approveRequest(started.link.replace(/&d=[^&]*/, '&d=desktop-evil')), /no request/);
   const swapped = client.requestWait();
   hub.approveRequest(started.link);
   hub.state.grantPsk = Buffer.alloc(32, 3);
