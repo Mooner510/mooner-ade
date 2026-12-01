@@ -196,7 +196,7 @@ export function PluginPanel({ plugin, wide, toggleWide, onSettings, onClose }: {
 const actionClass = (action: ViewAction) => [action.primary && 'primary', action.danger && 'danger'].filter(Boolean).join(' ') || undefined;
 
 // Drawn from the module grid as SVG elements, so nothing a plugin sends is injected as markup.
-function QrCode({ text, label, size = 200 }: { text: string; label: string; size?: number }) {
+export function QrCode({ text, label, size = 200 }: { text: string; label: string; size?: number }) {
   const cells = useMemo(() => {
     try {
       const code = qrcode(0, 'M');

@@ -111,7 +111,6 @@ test('the PC list says which are online and paired, and flags a key that changed
   [host] = await client.hosts();
   assert.equal(host.paired, true);
   assert.equal(host.scope, 'control');
-  assert.equal(host.fingerprint, hub.hostFingerprint());
   store.value.hosts[0].key = Buffer.alloc(32, 9).toString('base64');
   const again = createRemoteClient({ store, baseUrl: hub.url });
   assert.equal((await again.hosts())[0].keyChanged, true);
@@ -128,12 +127,8 @@ test('an expired access token is refreshed once and the rotated refresh token is
   assert.equal(hub.state.refreshToken, 'ahr_2');
 });
 
-test('pairing: the offer shows both fingerprints; the PC pins our key; the PC is stored with its scope', async t => {
+test('pairing: the PC pins our key; the PC is stored with its scope', async t => {
   const { hub, client, store } = await signedIn(t, { hub: { scope: 'view' } });
-  const offer = client.offer(hub.pairLink());
-  assert.equal(offer.hostFingerprint, hub.hostFingerprint());
-  assert.equal(offer.myFingerprint, client.fingerprint);
-  assert.equal(offer.alreadyPaired, false);
   const result = await client.pair(hub.pairLink());
   assert.deepEqual(result, { hostId: 'host-1', name: '작업 PC', scope: 'view' });
   assert.equal(hub.state.pairings[0].name, 'ADE · test');
@@ -152,20 +147,23 @@ test('pairing refused by the PC, or with a wrong secret, stores nothing', async 
   assert.deepEqual(store.value.hosts, []);
 });
 
-test('a connection request without a link: the code matches the PC, the approval pins the PC with the scope asked for', async t => {
+test('a connection request: a phone scans the QR code this PC shows, then this PC pairs with its secret and keeps the scope asked for', async t => {
   const { hub, client, store } = await signedIn(t);
   const [listed] = await client.hosts();
   assert.equal(listed.canRequest, true);
-  hub.state.answerRequest = null;
   const started = await client.requestStart('host-1', 'view');
-  assert.match(started.code, /^\d{3} \d{3}$/);
-  assert.deepEqual(hub.state.requests.map(item => [item.name, item.scope]), [['ADE · test', 'view']]);
-  hub.state.sessions.at(-1).send({ t: 'paired', scope: 'view', host: { id: 'host-1', name: '작업 PC' } });
-  assert.deepEqual(await client.requestWait(), { hostId: 'host-1', name: '작업 PC', scope: 'view' });
+  const link = new URL(started.link);
+  assert.deepEqual([link.protocol, link.hostname, link.searchParams.get('v'), link.searchParams.get('h'), link.searchParams.get('n')], ['moonerade:', 'approve', '1', 'host-1', 'ADE · test']);
+  assert.equal(Buffer.from(link.searchParams.get('t'), 'base64url').length, 32);
+  assert.deepEqual(hub.state.requests.map(item => [item.v, item.name, item.scope, item.approve.length]), [[2, 'ADE · test', 'view', 22]]);
+  const waiting = client.requestWait();
+  hub.approveRequest(started.link);
+  assert.deepEqual(await waiting, { hostId: 'host-1', name: '작업 PC', scope: 'view' });
   assert.equal(store.value.hosts[0].key, hub.hostKey.publicKey.toString('base64'));
+  assert.equal(hub.state.knownKey.toString('base64'), store.value.key.publicKey);
 });
 
-test('a connection request that is denied, cancelled, or answered with another code stores nothing', async t => {
+test('a connection request that is denied, cancelled, met by an older plugin or by a swapped PC key stores nothing', async t => {
   const { hub, client, store } = await signedIn(t);
   await client.hosts();
   hub.state.answerRequest = 'deny';
@@ -176,9 +174,17 @@ test('a connection request that is denied, cancelled, or answered with another c
   const waiting = client.requestWait();
   client.requestCancel();
   await assert.rejects(waiting, { code: 'CANCELLED' });
-  hub.state.requestCode = '000 000';
-  await assert.rejects(client.requestStart('host-1'), { code: 'HOST_KEY' });
+  // A plugin that still compares codes: no QR code to scan, so this PC stops and asks for its update.
+  hub.state.oldPlugin = true;
+  await assert.rejects(client.requestStart('host-1'), { code: 'UPDATE' });
   await assert.rejects(client.requestWait(), { code: 'NOT_STARTED' });
+  hub.state.oldPlugin = false;
+  // The phone approved, but the PC that answers the pairing does not hold the psk (another key in the middle): nothing is pinned.
+  const started = await client.requestStart('host-1');
+  const swapped = client.requestWait();
+  hub.approveRequest(started.link);
+  hub.state.grantPsk = Buffer.alloc(32, 3);
+  await assert.rejects(swapped, { code: 'DENIED' });
   assert.deepEqual(store.value.hosts, []);
 });
 
