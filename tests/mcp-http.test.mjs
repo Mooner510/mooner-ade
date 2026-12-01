@@ -75,14 +75,14 @@ test('a port that is taken is not reused: the endpoint takes a free one', async 
 });
 
 // The plugin process the way the app runs it: a Node child with an IPC channel (the test plays the app).
-function startHost(t, plugin, storage = undefined) {
+function startHost(t, plugin, storage = undefined, morePeers = []) {
   const dir = path.join(BUILTIN, plugin), log = [], waiters = [];
   const child = fork(path.join(dir, 'host.mjs'), [], { cwd: dir, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
   child.on('message', message => {
     log.push(message);
     if (message.type === 'workspace' && message.op === 'api') {
       const reply = value => child.send({ type: 'workspace', op: 'api-result', session: message.session, id: message.id, ok: true, value });
-      if (message.action === 'chat/peers') reply([{ id: 'claude-1', projectId: 'p1', project: 'proj', agent: 'claude', title: 'Backend', status: 'idle', cwd: '/w' }, { id: 'codex-1', projectId: 'p1', project: 'proj', agent: 'codex', title: '', status: 'idle', cwd: '/w' }]);
+      if (message.action === 'chat/peers') reply([{ id: 'claude-1', projectId: 'p1', project: 'proj', agent: 'claude', title: 'Backend', status: 'idle', cwd: '/w' }, { id: 'codex-1', projectId: 'p1', project: 'proj', agent: 'codex', title: '', status: 'idle', cwd: '/w' }, ...morePeers]);
       else if (message.action === 'settings/get') reply({ settings: { theme: 'dark' }, locked: [] });
       else reply({});
     }
@@ -129,6 +129,17 @@ test('ADE control host answers MCP over HTTP', async t => {
   const offered = await host.next(message => message.type === 'terminal');
   const settings = await mcpCall(offered.mcpHttp, 'claude-1', 'tools/call', { name: 'ade_settings_get', arguments: {} });
   assert.deepEqual(JSON.parse(settings.result.content[0].text).settings, { theme: 'dark' });
+});
+
+test('the orchestrator host answers MCP over HTTP, with tools only for the orchestrator chat', async t => {
+  const host = startHost(t, 'orchestrator', undefined, [{ id: 'orch-1', projectId: 'p1', project: 'proj', agent: 'claude', title: 'orch', status: 'idle', role: 'orchestrator' }]);
+  const offered = await host.next(message => message.type === 'terminal');
+  assert.ok(offered.mcpHttp?.port && offered.mcpArgs.includes('--port'), 'HTTP for chats, the stdio server for terminals');
+  const names = async chat => (await mcpCall(offered.mcpHttp, chat, 'tools/list', {})).result.tools.map(tool => tool.name);
+  assert.ok((await names('orch-1')).includes('agents_overview'), 'the orchestrator chat gets its tools');
+  assert.deepEqual(await names('claude-1'), [], 'any other chat lists none');
+  const refused = await mcpCall(offered.mcpHttp, 'claude-1', 'tools/call', { name: 'agents_overview', arguments: {} });
+  assert.equal(refused.result.isError, true, 'and its calls are refused by the host');
 });
 
 test('any plugin may say its stdio MCP server can be shared, and only with a plain true', () => {

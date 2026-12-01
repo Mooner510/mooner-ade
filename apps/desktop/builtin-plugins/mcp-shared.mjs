@@ -1,4 +1,4 @@
-// What the built-in plugins' MCP servers (ade-control, agent-bus) share: the JSON-RPC side of an MCP server, and a loopback HTTP endpoint for it.
+// What the built-in plugins' MCP servers (ade-control, agent-bus, orchestrator) share: the JSON-RPC side of an MCP server, and a loopback HTTP endpoint for it.
 // A chat's agent reaches a built-in plugin in one of two ways. Over HTTP (the host serves `mcpHttp` itself), the chat needs no process of its
 // own. Over stdio (mcp.mjs, one small process per agent session) it still works for the agents that cannot use HTTP. Both run the same definition:
 // `{ name, version, instructions, tools, call(name, args, ask) }`.

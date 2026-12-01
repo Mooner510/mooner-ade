@@ -3,27 +3,11 @@
 // calling chat's role again on every call. Which chat it serves comes from ADE_CHAT_* in its environment.
 import net from 'node:net';
 import readline from 'node:readline';
+import { OPS, TOOLS, VERSION, callTimeout } from './tools.mjs';
 
-const VERSION = '0.1.0';
 const flag = name => { const at = process.argv.indexOf(name); return at > 0 ? process.argv[at + 1] : undefined; };
 const port = Number(flag('--port')), token = flag('--token');
 const self = { chatId: process.env.ADE_CHAT_ID || '', projectId: process.env.ADE_PROJECT_ID || '', agent: process.env.ADE_CHAT_AGENT || '' };
-const chat = { type: 'string', description: 'Chat id, title or agent name from agents_overview.' };
-const TOOLS = [
-  { name: 'agents_overview', description: 'Read-only. Every open agent chat of this project: status, what the user last asked it, its last answer, its git state (branch, uncommitted files, unpushed commits) and flags for what looks wrong (approval, question, stalled, limit, error, uncommitted, unpushed); plus what waits on the user and the user\'s recent requests in all chats.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { title: 'Overview of the agent chats', readOnlyHint: true, openWorldHint: false } },
-  { name: 'read_agent', description: 'Read-only. The last messages of a chat as text (requests and answers, no tool calls).',
-    inputSchema: { type: 'object', properties: { chat, limit: { type: 'integer', minimum: 1, maximum: 40, description: 'How many messages (default 8).' } }, required: ['chat'], additionalProperties: false }, annotations: { title: 'Read a chat', readOnlyHint: true, openWorldHint: false } },
-  { name: 'open_agent', description: 'Open a new agent chat as a tab in the user\'s window and give it a task (its first message). Use it when no open chat fits the work. The task must stand on its own: the new agent has none of your context.',
-    inputSchema: { type: 'object', properties: { agent: { type: 'string', enum: ['claude', 'codex', 'cursor'], description: 'Default claude.' }, task: { type: 'string', description: 'The work itself, written to the new chat as the one who does it ("Create notes.txt with ..."), never the user\'s request to you ("open a chat that ..."). It has none of your context.' } }, required: ['task'], additionalProperties: false }, annotations: { title: 'Open a chat for a task', readOnlyHint: false, destructiveHint: false, openWorldHint: false } },
-  { name: 'wait_for_agent', description: 'Wait until a chat has worked on what it was given and is idle again (or needs the user), then return its last messages. Use after open_agent or after sending a task with agent_bus send_message.',
-    inputSchema: { type: 'object', properties: { chat, timeout_seconds: { type: 'integer', minimum: 5, maximum: 600, description: 'Default 300.' } }, required: ['chat'], additionalProperties: false }, annotations: { title: 'Wait for a chat', readOnlyHint: true, openWorldHint: false } },
-  { name: 'finish_agent', description: 'Send a chat that finished without committing or pushing the user\'s "finish your work" request from the orchestrator settings (commit, push its own branch, open a pull request, or report).',
-    inputSchema: { type: 'object', properties: { chat }, required: ['chat'], additionalProperties: false }, annotations: { title: 'Ask a chat to finish its work', readOnlyHint: false, destructiveHint: false, openWorldHint: false } },
-  { name: 'notify_user', description: 'Show the user a desktop notification, for something that needs them now (a question or approval only they can answer, a chat that is stuck).',
-    inputSchema: { type: 'object', properties: { title: { type: 'string' }, body: { type: 'string' } }, required: ['title'], additionalProperties: false }, annotations: { title: 'Notify the user', readOnlyHint: false, destructiveHint: false, openWorldHint: false } }
-];
-const OPS = { agents_overview: 'overview', read_agent: 'read', open_agent: 'open', wait_for_agent: 'wait', finish_agent: 'finish', notify_user: 'notify' };
 
 function ask(request, timeoutMs = 60_000) {
   return new Promise((resolve, reject) => {
@@ -57,7 +41,7 @@ async function onMessage(message) {
     else if (method === 'tools/call') {
       const op = OPS[params?.name];
       if (!op) throw Object.assign(new Error(`Unknown tool: ${params?.name}`), { rpc: -32602 });
-      const wait = op === 'wait' ? (Math.min(600, Number(params?.arguments?.timeout_seconds) || 300) + 30) * 1000 : 60_000;
+      const wait = callTimeout(op, params?.arguments);
       try { const value = await ask({ op, args: params?.arguments ?? {} }, wait); output({ id, result: { content: [{ type: 'text', text: JSON.stringify(value) }] } }); }
       catch (error) { output({ id, result: { isError: true, content: [{ type: 'text', text: error.message }] } }); }
     } else output({ id, error: { code: -32601, message: `Method not found: ${method}` } });
