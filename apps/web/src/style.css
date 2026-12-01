@@ -2128,12 +2128,13 @@ dialog.image-modal .icon-btn { position: absolute; top: 8px; right: 8px; backgro
 .md li.nested { margin-left: 18px; }
 .md a { color: var(--info); text-decoration: underline; text-underline-offset: 2px; }
 .md code { padding: 1px 5px; border-radius: 4px; background: var(--raised); border: 1px solid var(--border); font: 0.9em var(--mono); }
-.md-file, .md-color { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0.5px 4px; border: 0; border-radius: 4px; vertical-align: baseline; background: color-mix(in srgb, var(--fg) 8%, transparent); color: color-mix(in srgb, var(--fg) 80%, var(--muted)); font: 0.86em/1.4 var(--mono); text-align: left; }
+.md-file { display: inline; padding: 0.5px 4px; border-radius: 4px; box-decoration-break: clone; -webkit-box-decoration-break: clone; background: color-mix(in srgb, var(--fg) 8%, transparent); color: color-mix(in srgb, var(--fg) 80%, var(--muted)); font: 0.86em/1.4 var(--mono); overflow-wrap: anywhere; cursor: pointer; }
+.md-color { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0.5px 4px; border: 0; border-radius: 4px; vertical-align: baseline; background: color-mix(in srgb, var(--fg) 8%, transparent); color: color-mix(in srgb, var(--fg) 80%, var(--muted)); font: 0.86em/1.4 var(--mono); text-align: left; }
 .md-color-label { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .md-color-swatch { flex: none; width: 10px; height: 10px; border-radius: 2px; overflow: hidden; outline: 1px solid color-mix(in srgb, var(--fg) 25%, transparent); background: conic-gradient(#aaa 25%, #eee 0 50%, #aaa 0 75%, #eee 0) 0 0 / 6px 6px; }
 .md-color-swatch > span { display: block; width: 100%; height: 100%; }
-.md-file .file-glyph { width: 1.1em; height: 1.1em; }
-.md-file span { align-self: baseline; min-width: 0; overflow-wrap: anywhere; text-underline-offset: 2px; }
+.md-file .file-glyph { display: inline-block; width: 1.1em; height: 1.1em; margin-right: 4px; vertical-align: -0.2em; }
+.md-file span { text-underline-offset: 2px; }
 :is(.md-file, .md-color):is(:hover, :focus-visible) { background: color-mix(in srgb, var(--fg) 12%, transparent); color: var(--fg); }
 .md-file:is(:hover, :focus-visible) span, .md-color:is(:hover, :focus-visible) .md-color-label { text-decoration: underline; text-underline-offset: 2px; }
 :is(.md-file, .md-color):focus-visible { outline: 1px solid var(--focus); outline-offset: 1px; }
