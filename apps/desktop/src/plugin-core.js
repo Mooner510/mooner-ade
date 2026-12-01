@@ -28,7 +28,7 @@ const RESTARTS = 3, RESTART_WINDOW_MS = 60_000, ACTION_TIMEOUT_MS = 5 * 60_000;
 // Workspace relay: what a host may ask for, and how much output may wait for a host that stops reading before its session is closed.
 const SESSION_ID = /^[\w-]{1,64}$/, WORKSPACE_BACKLOG = 8 * 1024 * 1024;
 // Workspace requests MoonerADE answers itself instead of passing them to the local server (relayWorkspace).
-const APP_ACTIONS = new Set(['app/update-status', 'app/update', 'plugins/update-status', 'plugins/update']);
+const APP_ACTIONS = new Set(['app/update-status', 'app/update', 'plugins/list', 'plugins/update-status', 'plugins/update']);
 // Feedback submission (plugins that declared `feedback`): how long an upload may take before MoonerADE gives up on the answer.
 export const FEEDBACK_TIMEOUT_MS = 120_000;
 export const FEEDBACK_STATUS_TIMEOUT_MS = 40_000;
@@ -800,6 +800,17 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     return remoteChecking;
   };
   async function appAction(host, action, input) {
+    // What a phone's plugin page shows, read only: no folder, no env, no tools, no sign-in state, only what a row needs. Instant (no check): the
+    // update fields are the last known ones, and `plugins/update-status` is what asks the sources.
+    if (action === 'plugins/list') {
+      return {
+        plugins: snapshot().plugins.filter(item => item.id).map(item => ({
+          id: item.id, name: item.name, version: item.version, description: item.description, state: item.state, error: item.error, builtin: item.builtin,
+          enabled: item.builtin ? item.builtinEnabled !== false : item.state === 'running', self: item.id === host.id,
+          update: item.update ? { available: Boolean(item.update.available), latest: item.update.latest ?? null, status: item.update.status ?? null } : null
+        }))
+      };
+    }
     if (action === 'plugins/update-status') {
       const state = (github || hub) ? await checkForRemote() : snapshot();
       return {

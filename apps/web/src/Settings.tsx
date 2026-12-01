@@ -9,7 +9,7 @@ import { chatItemView, chatStatusDefs, chatStatusLabels, type CacheTtl } from '.
 import { chatKey, chatKeyDefs, comboOf, emptyState, showCombo, validCombo } from './chat-model';
 import { chatKeyGroup } from './chat-key-guide';
 import { Icon, IconButton, type IconName } from './Icon';
-import { HubSignIn, PluginSettings, pluginsBridge, usePluginUpdateCount, usePluginsState } from './PluginSettings';
+import { HubSignIn, PluginSettings, canListRemotePlugins, pluginsBridge, usePluginUpdateCount, usePluginsState } from './PluginSettings';
 import { useShells } from './shells';
 import { useMissingAgents } from './installed-agents';
 import { Dropdown, Modal } from './views';
@@ -53,7 +53,8 @@ const readUpdateCache = (): UpdateCache => {
 };
 const writeUpdateCache = (value: UpdateCache) => { try { localStorage.setItem(updateCacheKey(), JSON.stringify(value)); } catch { /* private mode: nothing to keep */ } };
 
-// On a remote device: the PC's MoonerADE and plugin updates, installed without anyone at the PC (updater.js remoteUpdate, plugin-core.js appAction).
+// On a remote device: the PC's MoonerADE update, and (an older PC without `plugins/list`) the plugin updates; otherwise those are on the plugin page.
+// Installed without anyone at the PC (updater.js remoteUpdate, plugin-core.js appAction).
 function RemoteUpdates() {
   const [kept] = useState(readUpdateCache), [pc, setPc] = useState<RemoteAppUpdate | null>(kept.pc), [plugins, setPlugins] = useState<RemotePluginUpdate[]>(kept.plugins);
   const [working, setWorking] = useState(''), [note, setNote] = useState(''), [reasons, setReasons] = useState(''), [checking, setChecking] = useState(true);
@@ -64,7 +65,7 @@ function RemoteUpdates() {
     const keep = (part: Partial<UpdateCache>) => { latest.current = { ...latest.current, ...part }; writeUpdateCache(latest.current); };
     const asked = [
       call<RemoteAppUpdate>('app/update-status').then(value => { setPc(value); keep({ pc: value }); }, (error: Error) => setNote(error.message)),
-      can('plugins/update-status') ? call<{ plugins: RemotePluginUpdate[] }>('plugins/update-status').then(value => { setPlugins(value.plugins); keep({ plugins: value.plugins }); }, (error: Error) => setNote(previous => previous || `플러그인 업데이트를 확인하지 못했습니다. ${error.message}`)) : Promise.resolve()
+      can('plugins/update-status') && !canListRemotePlugins() ? call<{ plugins: RemotePluginUpdate[] }>('plugins/update-status').then(value => { setPlugins(value.plugins); keep({ plugins: value.plugins }); }, (error: Error) => setNote(previous => previous || `플러그인 업데이트를 확인하지 못했습니다. ${error.message}`)) : Promise.resolve()
     ];
     void Promise.all(asked).finally(() => setChecking(false));
   };
