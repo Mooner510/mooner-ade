@@ -99,13 +99,36 @@ for (const agent of ['claude', 'codex']) {
   });
 }
 
-async function setup(t, agent) {
+async function setup(t, agent, extraEnv = () => ({})) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-test-'));
-  const events = [], options = { directory, id: 'chat', cwd: directory, agent, executable: process.execPath, executableArgs: [fixture, agent], onEvent: event => events.push(event) };
+  const events = [], options = { directory, id: 'chat', cwd: directory, agent, executable: process.execPath, executableArgs: [fixture, agent], env: extraEnv(directory), onEvent: event => events.push(event) };
   let session = await openChatSession(options);
   t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   return { directory, events, options, get session() { return session; }, async reopen() { await session.close(); session = await openChatSession(options); return session; } };
 }
+test('Cursor sends ADE formatting instructions without adding them to chat messages', async t => {
+  const ctx = await setup(t, 'cursor', directory => ({ FAKE_CHAT_PROMPT_LOG: path.join(directory, 'wire.txt') }));
+  const wire = () => readFile(ctx.options.env.FAKE_CHAT_PROMPT_LOG, 'utf8');
+  await ctx.session.warm();
+  ctx.session.setInteractiveUi(false);
+  await ctx.session.send('스크린샷을 보여줘');
+  await until(() => ctx.session.state().status === 'idle');
+  const first = await wire();
+  for (const heading of ['# File paths', '# Inline media in ADE Chat', '# Color chips']) assert.ok(first.includes(heading));
+  assert.doesNotMatch(first, /# UI blocks/);
+  assert.ok(first.endsWith('스크린샷을 보여줘'));
+
+  await ctx.reopen();
+  ctx.session.setInteractiveUi(true);
+  await ctx.session.send('다시 보여줘');
+  await until(() => ctx.session.state().status === 'idle');
+  assert.match(await wire(), /# UI blocks/);
+  assert.deepEqual(ctx.session.replay().events.filter(event => event.kind === 'user').map(event => event.text), ['스크린샷을 보여줘', '다시 보여줘']);
+
+  await ctx.session.send('/native-command args');
+  await until(() => ctx.session.state().status === 'idle');
+  assert.equal(await wire(), '/native-command args');
+});
 test('Codex manual compact remains busy until its turn completes', async t => {
   const { session, events } = await setup(t, 'codex');
   await session.send('/compact');
