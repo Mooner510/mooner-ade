@@ -418,9 +418,6 @@ export function PluginSettings({ query = '' }: { query?: string }) {
   const builtins = shown.filter(plugin => plugin.builtin), installed = shown.filter(plugin => !plugin.builtin);
   // The market tab is there when this app knows MoonerADE Hub; an update waiting in it is flagged like one needing attention.
   const hub = bridge.hubCatalog && state.hub?.available && state.hub.signedIn ? state.hub : null, marketUpdates = hub?.catalog?.plugins.filter(plugin => plugin.updateAvailable).length ?? 0;
-  // The GitHub account is only for plugins that are updated from GitHub: signed in to the Hub, the ones the Hub serves come from it alone,
-  // so the button stays out of the way unless an installed plugin still uses GitHub. Signed out it is there as before.
-  const showGithub = Boolean(state.github?.available) && (!state.hub?.signedIn || installed.some(plugin => plugin.update?.source?.kind === 'github'));
   const shownTab = tab === 'market' && !hub ? 'installed' : tab ?? (installed.length || !builtins.length ? 'installed' : 'builtin');
   const list = (items: PluginInfo[]) => <ul className="plugin-list">{items.map(plugin => {
     const result = noticeFor(plugin.folder);
@@ -448,8 +445,7 @@ export function PluginSettings({ query = '' }: { query?: string }) {
       </div>
       <div className="plugin-toolbar">
         {shownTab === 'installed' && <>
-          {showGithub && state.github && <GithubSection github={state.github} busy={busy} run={run} bridge={bridge} notice={noticeFor('github')} />}
-          {bridge.installUpdate && installed.some(hasUpdate) && <BusyButton busy={working} running={busy === 'global:update-all'} icon="update" onClick={() => run('global:update-all', async () => {
+          {bridge.installUpdate && <BusyButton busy={working || !installed.some(hasUpdate)} running={busy === 'global:update-all'} icon="download" onClick={() => run('global:update-all', async () => {
             // One at a time: each install may ask for approval, and a failure of one must not stop the rest.
             let latest: PluginsState = state!; const failed: string[] = [];
             for (const plugin of installed.filter(hasUpdate)) {
@@ -458,11 +454,10 @@ export function PluginSettings({ query = '' }: { query?: string }) {
             }
             if (failed.length) throw new Error(failed.join('\n'));
             return latest;
-          })}>모두 업데이트 ({installed.filter(hasUpdate).length})</BusyButton>}
-          {bridge.checkUpdates && installed.some(plugin => plugin.update?.source) && <IconButton icon="update" label="모든 플러그인 업데이트 확인" disabled={working} onClick={() => run('global:updates', () => bridge.checkUpdates!())} />}
-          <IconButton icon="refresh" label="플러그인 폴더 다시 읽기" disabled={working} onClick={() => run('global:rescan', bridge.rescan)} />
+          })}>모두 업데이트{installed.some(hasUpdate) ? ` (${installed.filter(hasUpdate).length})` : ''}</BusyButton>}
+          {bridge.checkUpdates && installed.some(plugin => plugin.update?.source) && <BusyButton busy={working} running={busy === 'global:updates'} icon="update" onClick={() => run('global:updates', () => bridge.checkUpdates!())}>업데이트 확인</BusyButton>}
+          <IconButton icon="refresh" label="폴더 다시 읽기" disabled={working} onClick={() => run('global:rescan', bridge.rescan)} />
           <IconButton icon="folder" label="플러그인 폴더 열기" disabled={working} onClick={() => run('global:folder', bridge.openFolder)} />
-          <BusyButton className="primary" busy={working} running={busy === 'global:zip'} icon="plus" onClick={() => run('global:zip', bridge.pickZip)}>zip으로 설치</BusyButton>
         </>}
         {bridge.setUpdateMode && <UpdatePolicyMenu mode={state.updateMode} busy={working} onChange={mode => run('global:update-mode', () => bridge.setUpdateMode!(mode))} />}
       </div>
@@ -484,23 +479,12 @@ export function PluginSettings({ query = '' }: { query?: string }) {
     {installed.length === 0
       ? !filtering && <div className="plugin-empty">
           <Icon name="plugin" size={24} />
-          <p>플러그인 zip을 여기로 끌어다 놓거나 <b>zip으로 설치</b>를 누르세요.</p>
+          <p>플러그인 zip을 여기로 끌어다 놓으세요.</p>
         </div>
       : list(installed)}
     </>}
 
-    {!filtering && shownTab === 'installed' && <details className="plugin-about">
-      <summary><Icon name="chevronRight" size={14} />설치 방법과 보안 안내</summary>
-      <ul>
-        <li>확인 창에서 <b>설치</b>를 누르기 전에는 아무것도 실행되지 않습니다. 이미 있는 플러그인은 업데이트되고 저장된 데이터는 남습니다.</li>
-        <li>Hub에 로그인하면 Hub가 제공하는 플러그인(마켓에서 설치했거나 Hub를 출처로 알려 주는 것)은 Hub에서만 업데이트를 받고, 선택한 업데이트 방식이 적용됩니다. GitHub 로그인이나 릴리스는 쓰지 않습니다.</li>
-        <li>Hub에 로그인하지 않았다면 업데이트 출처(GitHub 저장소)를 알려 주는 플러그인은 그 저장소의 릴리스에서 업데이트를 받습니다. 받은 파일은 릴리스의 체크섬과 맞춰 보고, 새 권한을 요청하는 업데이트는 자동 업데이트여도 물어봅니다.</li>
-        <li>압축을 푼 폴더(안에 <span className="mono">plugin.json</span>이 있는 폴더)를 직접 넣었다면 플러그인을 열어 승인하세요.</li>
-        <li>승인은 그때의 파일 내용에 묶입니다. 파일이 바뀌면 다시 승인해야 실행됩니다.</li>
-        <li>확인 창의 SHA-256을 배포처의 <span className="mono">SHA256SUMS</span>와 맞춰 보면 받은 파일이 그대로인지 알 수 있습니다.</li>
-      </ul>
-      <p>플러그인 폴더 <span className="mono">{state.dir}</span></p>
-    </details>}
+    {!filtering && shownTab === 'installed' && <p className="setting-note plugin-tab-note">플러그인 zip을 끌어다 놓으면 설치 확인 창이 뜹니다. 승인은 파일 내용에 묶여, 파일이 바뀌면 다시 승인해야 실행됩니다.</p>}
   </div>;
 }
 
@@ -885,68 +869,6 @@ export function HubSignIn({ hub, bridge }: { hub: HubState | null | undefined; b
   </>;
 }
 
-// The GitHub account for plugins from private repositories: connected in MoonerADE, or this PC's gh / git login.
-function GithubSection({ github, busy, run, bridge, notice }: { github: GithubAccount; busy: string; run: Run; bridge: PluginsBridge; notice: Notice | null }) {
-  const [token, setToken] = useState('');
-  const [open, setOpen] = useState(false);
-  const working = Boolean(busy);
-  // Refresh saved gh accounts whenever the connection dialog opens.
-  useEffect(() => { if ((!github.machineChecked || open) && bridge.probeGithub) void bridge.probeGithub().catch(() => {}); }, [open]);
-  const connect = () => { const value = token.trim(); if (!value) return; run('github:connect', async () => { const next = await bridge.connectGithub!(value); if (next.github?.login) setToken(''); return next; }); };
-  const selectedGh = github.ghAvailable && github.accounts?.some(account => account.login === github.ghAccount && account.valid);
-  let status: ReactNode;
-  if (github.login) status = <><Icon name="check" size={15} /><span><strong>{github.login}</strong> 계정이 연결되어 있습니다<small>{github.via === 'oauth' ? 'GitHub 로그인' : '개인 액세스 토큰'}, 비공개 저장소의 플러그인 업데이트에 씁니다</small></span></>;
-  else if (selectedGh) status = <><Icon name="check" size={15} /><span><strong>{github.ghAccount}</strong> 계정으로 조회합니다<small>gh에 등록된 계정, 이 계정이 볼 수 있는 저장소에서 업데이트를 받습니다.</small></span></>;
-  else if (github.ghAvailable && github.ghAccount) status = <><Icon name="info" size={15} /><span><strong>{github.ghAccount} 계정의 인증을 확인하세요</strong><small>gh에서 다시 로그인하거나 다른 계정을 선택하세요.</small></span></>;
-  else if (!github.ghAvailable && github.machine === 'git') status = <><Icon name="check" size={15} /><span><strong>이 PC의 git 로그인</strong>을 씁니다<small>시스템에 등록된 Git 인증으로 업데이트를 받습니다.</small></span></>;
-  else if (github.ghAvailable) status = <><Icon name="info" size={15} /><span><strong>조회할 gh 계정을 선택하세요</strong><small>선택 전에는 공개 저장소만 조회합니다.</small></span></>;
-  else status = <><Icon name="info" size={15} /><span><strong>연결된 계정이 없습니다</strong><small>{github.machineChecked ? '공개 저장소의 플러그인만 업데이트를 확인합니다.' : '이 PC의 GitHub 로그인을 확인하는 중…'}</small></span></>;
-  const linked = Boolean(github.login || (github.ghAvailable ? selectedGh : github.machine === 'git'));
-  return <>
-    <button type="button" className="plugin-button plugin-github-open" data-linked={linked || undefined} title="비공개 저장소 플러그인 업데이트용 GitHub 계정" onClick={() => setOpen(true)}>
-      <Icon name="person" />GitHub<i className="plugin-github-dot" aria-hidden="true" />
-    </button>
-    {open && <Modal className="plugin-github-modal" labelledBy="plugin-github-title" region="GitHub 연결" onClose={() => { if (!working) setOpen(false); }}>
-      <header><h2 id="plugin-github-title">GitHub 연결</h2><IconButton icon="x" label="닫기" onClick={() => setOpen(false)} /></header>
-      <div className="plugin-github-body">
-        <p className="plugin-muted">비공개 저장소에서 받는 플러그인을 업데이트할 때 씁니다. 공개 저장소의 플러그인은 연결하지 않아도 됩니다.</p>
-        {notice && <Callout tone={notice.error ? 'error' : 'ok'}>{notice.text}</Callout>}
-        {github.error && !notice && <Callout tone="error">{github.error}</Callout>}
-        <div className="plugin-github-status" data-tone={linked ? 'ok' : 'info'}>{status}
-          {github.login && <BusyButton className="danger" busy={working} running={busy === 'github:disconnect'} onClick={() => run('github:disconnect', () => bridge.disconnectGithub!())}>연결 해제</BusyButton>}
-        </div>
-        {github.ghAvailable && <div className="plugin-token">
-          <label htmlFor="plugin-github-account">gh에 등록된 계정</label>
-          <div className="plugin-token-row">
-            <select id="plugin-github-account" disabled={working} value={github.ghAccount ?? ''} onChange={event => { if (event.target.value) run('github:select', () => bridge.selectGithubAccount!(event.target.value)); }}>
-              <option value="" disabled>조회할 계정을 선택하세요</option>
-              {github.ghAccount && !github.accounts?.some(account => account.login === github.ghAccount) && <option value={github.ghAccount} disabled>{github.ghAccount} (등록 해제됨)</option>}
-              {github.accounts?.map(account => <option key={account.login} value={account.login} disabled={!account.valid}>{account.login}{account.active ? ' (gh 활성 계정)' : ''}{!account.valid ? ' (인증 확인 필요)' : ''}</option>)}
-            </select>
-            <BusyButton busy={working} running={busy === 'github:refresh'} onClick={() => run('github:refresh', () => bridge.probeGithub!())}>새로고침</BusyButton>
-          </div>
-          <small>{github.accounts?.length ? '선택은 MoonerADE에만 적용되며 gh의 활성 계정은 바꾸지 않습니다.' : '등록된 계정이 없습니다. gh auth login으로 로그인한 뒤 새로고침하세요.'}</small>
-        </div>}
-        {github.device && <Callout tone="info" action={<BusyButton busy={working} running={busy === 'github:cancel'} onClick={() => run('github:cancel', () => bridge.cancelSignIn!())}>취소</BusyButton>}>
-          브라우저에서 GitHub 페이지가 열렸습니다. 코드 <b className="mono">{github.device.userCode}</b>를 입력하고 승인하세요.
-          <button type="button" className="plugin-link" onClick={() => copyText(github.device!.userCode)}>코드 복사</button>
-        </Callout>}
-        {!github.login && <div className="plugin-github-connect">
-          {github.signIn && bridge.signInGithub && <BusyButton className="primary" busy={working} running={busy === 'github:signin'} icon="person" onClick={() => run('github:signin', () => bridge.signInGithub!())}>GitHub로 로그인</BusyButton>}
-          <form className="plugin-token" onSubmit={event => { event.preventDefault(); if (!working) connect(); }}>
-            <label htmlFor="plugin-github-token">{github.signIn ? '또는 토큰으로 연결' : '토큰으로 연결'}</label>
-            <div className="plugin-token-row">
-              <input id="plugin-github-token" type="password" value={token} placeholder="github_pat_…" autoComplete="off" spellCheck={false} onChange={event => setToken(event.target.value)} />
-              <BusyButton className={github.signIn ? undefined : 'primary'} busy={working || !token.trim()} running={busy === 'github:connect'} icon="key" onClick={connect}>연결</BusyButton>
-            </div>
-            <small>Fine-grained 토큰에서 플러그인 저장소만 고르고 <b>Contents: Read-only</b> 권한만 주세요. 토큰은 이 PC에 암호화해 저장하고 GitHub에만 보냅니다.
-              {bridge.openTokenPage && <button type="button" className="plugin-link" onClick={() => run('github:token-page', () => bridge.openTokenPage!())}>토큰 만들기<Icon name="externalLink" size={12} /></button>}</small>
-          </form>
-        </div>}
-      </div>
-    </Modal>}
-  </>;
-}
 
 // Each thing the plugin adds, spelled out: its commands, its MCP tools (each can be turned off) and what it may do.
 function Provides({ plugin, busy, run, bridge }: { plugin: PluginInfo; busy: string; run: Run; bridge: PluginsBridge }) {

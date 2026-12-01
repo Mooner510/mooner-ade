@@ -1113,15 +1113,14 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   // The client a source is served by (the Hub when the source is the Hub, else GitHub), or null when this app has none.
   const clientFor = source => sourceKind(source) === 'hub' ? hub : sourceKind(source) === 'github' ? github : null;
   const hubSignedIn = () => Boolean(hub && store.state.hub);
-  // Where THIS plugin's updates come from right now. Signed in to the Hub, a plugin the Hub can serve (plugin.json says `source.hub`, or the
-  // Hub's list has its id: installed from the market) comes only from the Hub: no GitHub sign-in, no release is asked. Signed out, it is what
-  // the manifest names for GitHub (the Hub part is ignored), and a plugin that only names the Hub waits for the sign-in.
+  // Where THIS plugin's updates come from right now. A plugin the Hub serves (plugin.json says `source.hub`, or the Hub's list has its id:
+  // installed from the market, an internal one) comes only from the Hub, signed in or not: GitHub is never asked for it. Signed out it waits
+  // for the sign-in. Only a plugin that names just GitHub is updated from a release.
   const hubListed = id => Boolean(hubCatalogRaw && (hubCatalogRaw.managedIds?.includes(id) || hubCatalogRaw.plugins.some(entry => entry.id === id)));
   function sourceOf(item) {
     const { source: declared = null, id } = identityOf(item);
-    if (hubSignedIn() && (declared?.hub || hubListed(id))) return { hub: true };
-    if (declared?.github && !(declared.hub && hubSignedIn())) return { github: declared.github, asset: declared.asset };
-    return declared?.hub ? { hub: true } : null;
+    if (declared?.hub || (hubSignedIn() && hubListed(id))) return { hub: true };
+    return declared?.github ? { github: declared.github, asset: declared.asset } : null;
   }
   // Signed in, a plugin that only names GitHub is only left on GitHub once the Hub's list says it does not serve it. Until the list is
   // known (it is asked for here) nothing is checked, and a Hub that cannot be reached is not a reason to go to GitHub.

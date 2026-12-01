@@ -243,13 +243,13 @@ test('the Hub\'s list alone makes an update known (the dots), and the frequent r
   assert.equal(env.plugin('same').update.status, 'latest');
 });
 
-test('signed out: a plugin that names both the Hub and GitHub goes back to GitHub; one that names only the Hub waits for the sign-in', async t => {
+test('signed out: a plugin that names the Hub never goes to GitHub, even if it names GitHub too; it waits for the sign-in', async t => {
   const github = spyGithub();
   const env = await setup(t, { github, signedIn: false, installed: [{ id: 'both', version: '1.0.0', source: { ...githubSource, hub: true } }, { id: 'hubonly', version: '1.0.0' }] });
-  assert.deepEqual(env.plugin('both').update.source, { kind: 'github', github: 'o/r', asset: 'demo.zip' });
+  assert.equal(env.plugin('both').update.status, 'needs-login');
   assert.equal(env.plugin('hubonly').update.status, 'needs-login');
   await env.manager.runUpdateRound();
-  assert.deepEqual(github.calls.map(call => call.id), ['both']);
+  assert.deepEqual(github.calls, [], 'GitHub was not asked');
   assert.equal(env.fake.requests.length, 0, 'the Hub was not asked');
 });
 
