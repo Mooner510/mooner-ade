@@ -2,7 +2,7 @@
 // shortcuts.ts `appKeyDefs` and chat-model.ts `chatKeyDefs` (with the user's own choices); the fixed ones live here.
 // fixedKeys: one entry per line, so other teams can add theirs and a merge only interleaves lines. `keys` is a combo ("mod+s", shown as
 // Ctrl+S or ⌘S) or plain text ("↑ / ↓"); " / " separates alternatives.
-import { appKey, appKeyDefs } from './shortcuts';
+import { appKey, appKeyDefs, appKeysOf, type Keymap } from './shortcuts';
 import { showCombo } from './chat-model';
 import { chatKeyGuide } from './chat-key-guide';
 
@@ -24,7 +24,7 @@ export const fixedKeys: FixedKey[] = [
   { group: '편집기', keys: 'mod+s', label: '저장' },
   { group: '편집기', keys: 'arrowleft / arrowright', label: '파일 탭 줄에서 옆 파일로' },
   { group: '편집기', keys: 'delete', label: '파일 탭 줄에서 그 파일 닫기' },
-  { group: '편집기', keys: 'ctrl+d', label: '다음 일치 항목 선택 (편집기 안의 Ctrl+글자는 편집기 몫)' },
+  { group: '편집기', keys: 'ctrl+d', label: '다음 일치 항목 선택 (편집기 안의 Ctrl+글자는 편집기 몫, 맥은 ⌘D도)' },
   { group: '터미널', keys: 'ctrl+c', label: '선택한 글자가 있으면 복사, 없으면 중단' },
   { group: '터미널', keys: 'ctrl+shift+c', label: '복사' },
   { group: '터미널', keys: 'ctrl+v', label: '붙여넣기 (이미지는 파일 경로로)' },
@@ -48,15 +48,15 @@ const splitKeys = (keys: string, onMac?: boolean) => keys.split(' / ').map(part 
 
 // Changeable keys first (app keys by their settings group, then the chat box), then the fixed ones; rows with no key are left out.
 // A query keeps the rows whose label, key or group matches.
-export function keyGuideGroups(settings: { appKeys?: Record<string, string>; chatKeys?: Record<string, string> }, query = '', onMac?: boolean): GuideGroup[] {
+export function keyGuideGroups(settings: { appKeys?: Record<string, string>; chatKeys?: Record<string, string>; keymap?: Keymap }, query = '', onMac?: boolean): GuideGroup[] {
   const groups = new Map<string, GuideGroup>();
   const add = (title: string, changeable: boolean, row: GuideRow) => { const group = groups.get(title) ?? { title, rows: [], changeable }; group.rows.push(row); groups.set(title, group); };
   for (const def of appKeyDefs) {
-    const combo = appKey(settings.appKeys, def.id);
+    const combo = appKey(appKeysOf(settings), def.id, onMac);
     if (combo) add(def.group, true, { keys: [showGuideKey(combo, onMac)], label: def.label });
   }
   // The chat's keys come from chat-key-guide.ts (its bindable keys with the user's choices, then its fixed ones), grouped like 설정 › 단축키.
-  for (const entry of chatKeyGuide(settings.chatKeys)) add(entry.group, !!entry.id, { keys: entry.id ? [showGuideKey(entry.keys, onMac)] : splitKeys(entry.keys, onMac), label: entry.label });
+  for (const entry of chatKeyGuide(settings.chatKeys)) if (entry.keys) add(entry.group, !!entry.id, { keys: entry.id ? [showGuideKey(entry.keys, onMac)] : splitKeys(entry.keys, onMac), label: entry.label });
   for (const item of fixedKeys) add(item.group, false, { keys: splitKeys(item.keys, onMac), label: item.label });
   const needle = query.trim().toLowerCase();
   return [...groups.values()].map(group => !needle || group.title.toLowerCase().includes(needle) ? group

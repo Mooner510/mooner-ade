@@ -39,9 +39,12 @@ const TOOLS = [
     inputSchema: object(), annotations: { title: 'Check for updates', readOnlyHint: true, openWorldHint: true } },
   { name: 'ade_feedback_submit', description: 'Send feedback about MoonerADE itself (not about the user\'s project) to its developers. MoonerADE shows it to the user in a dialog and sends it only if they press 제출; the call waits for that answer. Write the body in Korean markdown: the problem, what was expected, and a suggestion.',
     inputSchema: object({ title: { type: 'string', maxLength: 120, description: 'One line. No [ ] tags: MoonerADE adds the type tags.' }, body: { type: 'string', maxLength: 20000 }, types: { type: 'array', items: { type: 'string', enum: FEEDBACK_TYPES }, maxItems: 3 } }, ['title', 'body']),
-    annotations: { title: 'Send feedback about MoonerADE', readOnlyHint: false, destructiveHint: false, openWorldHint: true } }
+    annotations: { title: 'Send feedback about MoonerADE', readOnlyHint: false, destructiveHint: false, openWorldHint: true } },
+  { name: 'ade_notify', description: 'Show the user an OS notification from this chat (its title says which chat waits). Use it when you need the user to do something outside this chat and cannot go on without it, such as running a command you wrote for them, or when a long wait ends with something they must look at. Put what they must do in message, e.g. the command to run. Not for progress or for what you can say in the reply; at most 3 per minute.',
+    inputSchema: object({ message: { type: 'string', minLength: 1, maxLength: 200, description: 'What the user should do or see. Plain text, one or two short lines.' } }, ['message']),
+    annotations: { title: 'Notify the user', readOnlyHint: false, destructiveHint: false, openWorldHint: false } }
 ];
-const OPS = { ade_state: 'state', ade_command: 'command', ade_open: 'open', ade_open_file: 'open-file', ade_settings_get: 'settings-get', ade_settings_set: 'settings-set', ade_update_check: 'updates', ade_feedback_submit: 'feedback' };
+const OPS = { ade_state: 'state', ade_command: 'command', ade_open: 'open', ade_open_file: 'open-file', ade_settings_get: 'settings-get', ade_settings_set: 'settings-set', ade_update_check: 'updates', ade_feedback_submit: 'feedback', ade_notify: 'notify' };
 
 function ask(request) {
   return new Promise((resolve, reject) => {

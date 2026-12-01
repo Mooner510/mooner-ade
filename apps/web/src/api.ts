@@ -6,7 +6,7 @@ export const api = <T = any>(action: string, input: object = {}): Promise<T> => 
 // A terminal leaf also remembers where it was opened and which agent CLI ran in it, so it can be reopened after the server restarts.
 // A console leaf is a plugin's console tab (plugin API v2 `console`); `plugin` names the plugin.
 // `orchestrator`: the project's orchestrator chat (docs/ORCHESTRATOR.md). It fills its tab alone; nothing splits it or joins it.
-export type Leaf = { id: string; kind?: 'terminal' | 'editor' | 'launcher' | 'chat' | 'console'; tabs?: string[]; active?: string; preview?: string; cwd?: string; agent?: 'claude' | 'codex' | 'cursor'; plugin?: string; orchestrator?: boolean };
+export type Leaf = { id: string; kind?: 'terminal' | 'editor' | 'launcher' | 'chat' | 'console'; tabs?: string[]; pinned?: string[]; active?: string; preview?: string; cwd?: string; agent?: 'claude' | 'codex' | 'cursor'; plugin?: string; orchestrator?: boolean };
 export const isOrchestratorTab = (pane: Pane | null | undefined): pane is Leaf => Boolean(pane && isLeaf(pane) && pane.orchestrator);
 export type Pane = Leaf | { direction: 'row' | 'column'; children: Pane[]; sizes: number[] };
 export const isLeaf = (pane: Pane): pane is Leaf => 'id' in pane;

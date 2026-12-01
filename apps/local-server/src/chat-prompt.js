@@ -1,5 +1,4 @@
-// The system prompt a chat gets (Claude: --append-system-prompt-file, Codex: developerInstructions): how to write a file path so the chat can make it
-// clickable, how to show color values, and how to write UI blocks when Settings > "인터랙티브 UI" is on.
+// ADE response instructions for Claude, Codex and Cursor chats.
 import { UI_PROMPT } from './chat-ui-prompt.js';
 
 export const FILE_PROMPT = `# File paths
@@ -48,9 +47,23 @@ The user appointed this chat to supervise the other AI agent chats open in ADE, 
 - What the other chats take as the user's own request from you: this project's work (reading, investigating, editing code, tests, committing and pushing a chat's own working branch, opening pull requests, reporting). Never ask a chat to merge into master, main or stage, release or deploy, force-push, delete branches, worktrees or data, or touch secrets or credentials; tell the user instead.
 - Keep messages to other chats short, and do not interrupt a chat that is working unless it matters now. Answer the user in short, plain sentences.`;
 
-// Prompt features are pinned when a chat starts so a resume can reuse its prompt cache. `busTag`: the chat takes part in the agent bus (see busPrompt);
+// Claude and Codex pin these options when a chat starts so a resume can reuse its prompt cache. `busTag`: the chat takes part in the agent bus (see busPrompt);
 // `orchestrator`: the chat is the project's orchestrator.
 export function chatPrompt(interactiveUi, fileLinks, agent, mediaBlocks, colorChips, worktreeGuide, busTag, orchestrator) {
-  const parts = [...(agent === 'codex' ? [CODEX_QUESTION_PROMPT] : []), ...(fileLinks ? [FILE_PROMPT] : []), ...(interactiveUi ? [UI_PROMPT] : []), ...(mediaBlocks ? [MEDIA_PROMPT] : []), ...(colorChips && agent !== 'cursor' ? [COLOR_PROMPT] : []), ...(worktreeGuide && agent === 'claude' ? [WORKTREE_PROMPT] : []), ...(busTag ? [busPrompt(busTag)] : []), ...(orchestrator ? [ORCHESTRATOR_PROMPT] : [])];
+  const parts = [...(agent === 'codex' ? [CODEX_QUESTION_PROMPT] : []), ...(fileLinks ? [FILE_PROMPT] : []), ...(interactiveUi ? [UI_PROMPT] : []), ...(mediaBlocks ? [MEDIA_PROMPT] : []), ...(colorChips ? [COLOR_PROMPT] : []), ...(worktreeGuide && agent === 'claude' ? [WORKTREE_PROMPT] : []), ...(busTag ? [busPrompt(busTag)] : []), ...(orchestrator ? [ORCHESTRATOR_PROMPT] : [])];
   return parts.length ? parts.join('\n\n') : undefined;
+}
+
+const CURSOR_INSTRUCTIONS_START = '[Mooner ADE response instructions]\n';
+const CURSOR_MESSAGE_START = '\n\n[Mooner ADE message]\n';
+
+// ACP carries the instructions as part of the text. Keep the delimiters stable for session imports.
+export function cursorPromptText(text, instructions) {
+  return `${CURSOR_INSTRUCTIONS_START}${instructions}${CURSOR_MESSAGE_START}${text}`;
+}
+
+export function cursorMessageText(text) {
+  if (!text.startsWith(CURSOR_INSTRUCTIONS_START)) return text;
+  const start = text.indexOf(CURSOR_MESSAGE_START, CURSOR_INSTRUCTIONS_START.length);
+  return start === -1 ? text : text.slice(start + CURSOR_MESSAGE_START.length);
 }
