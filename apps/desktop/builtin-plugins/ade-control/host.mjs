@@ -5,6 +5,8 @@
 import net from 'node:net';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { COMMANDS, OPEN, TARGETS } from './commands.mjs';
+import { listenMcpHttp } from '../mcp-shared.mjs';
+import { MCP } from './tools.mjs';
 
 const SESSION = 'control', MAX_REQUEST = 256 * 1024, SESSION_IDLE_MS = 15_000;
 const toApp = message => { if (process.send) process.send(message); };
@@ -13,7 +15,7 @@ const fail = (message, code = 'INVALID_INPUT') => Object.assign(new Error(messag
 
 const AGENTS = ['claude', 'codex', 'cursor'];
 
-let link = null, server = null, appVersion = '', apiId = 0, sessionOpen = false, idleTimer = null;
+let link = null, server = null, httpServer = null, appVersion = '', apiId = 0, sessionOpen = false, idleTimer = null;
 const pendingApi = new Map(), recent = [];
 
 // ---- the local server ---------------------------------------------------------------------------------------------------
@@ -216,19 +218,23 @@ function publish() {
 async function start(init) {
   appVersion = typeof init.appVersion === 'string' ? init.appVersion : '';
   const saved = init.storage?.link;
-  link = { port: Number.isInteger(saved?.port) ? saved.port : 0, token: typeof saved?.token === 'string' && /^[0-9a-f]{48}$/.test(saved.token) ? saved.token : randomBytes(24).toString('hex') };
+  link = { port: Number.isInteger(saved?.port) ? saved.port : 0, httpPort: Number.isInteger(saved?.httpPort) ? saved.httpPort : 0, token: typeof saved?.token === 'string' && /^[0-9a-f]{48}$/.test(saved.token) ? saved.token : randomBytes(24).toString('hex') };
   server = await listen(link.port);
   link.port = server.address().port;
+  httpServer = await listenMcpHttp({ definition: MCP, token: link.token, port: link.httpPort, ask: handle });
+  link.httpPort = httpServer.address().port;
   toApp({ type: 'storage', value: { link } });
   publish();
   // Built in, so its tools run without a permission prompt; a person still confirms every feedback in MoonerADE's dialog.
-  toApp({ type: 'terminal', mcpArgs: ['--port', String(link.port), '--token', link.token], autoApprove: true });
+  toApp({ type: 'terminal', mcpArgs: ['--port', String(link.port), '--token', link.token], mcpHttp: { port: link.httpPort, token: link.token }, autoApprove: true });
   toApp({ type: 'ready' });
 }
 
+// The app is gone (crash, kill): nothing is left for this host to serve, and its listeners would keep it alive for good.
+process.on('disconnect', () => process.exit(0));
 process.on('message', message => {
   if (!message || typeof message.type !== 'string') return;
   if (message.type === 'init') start(message).catch(error => { log('error', `ADE control failed to start: ${error.message}`); process.exit(1); });
   else if (message.type === 'workspace') onWorkspace(message);
-  else if (message.type === 'shutdown') { server?.close(); process.exit(0); }
+  else if (message.type === 'shutdown') { server?.close(); httpServer?.close(); process.exit(0); }
 });

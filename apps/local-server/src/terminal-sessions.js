@@ -68,8 +68,13 @@ export const mcpServers = () => agentMcpServers;
 // A `chatOnly` server (the built-in agent bus) is not given to terminals: it needs to know which chat it serves.
 const terminalMcpServers = () => agentMcpServers.filter(server => !server.chatOnly);
 // What a chat gets: every server, and a chatOnly one also learns its chat from ADE_CHAT_* variables (they exist nowhere else).
+// Any other server goes through the gateway (mcp-gateway.js) when it is up and the chat's folder is known: one shared process per server and folder instead of one
+// per chat, reached over HTTP with that folder in a header. The stdio command stays for the agents that cannot use HTTP.
+let mcpGateway = null;
+export const setMcpGateway = gateway => { mcpGateway = gateway; };
 export const chatMcpServers = (context = {}) => agentMcpServers.map(server => server.chatOnly
-  ? { ...server, env: { ADE_CHAT_ID: String(context.chatId ?? ''), ADE_PROJECT_ID: String(context.projectId ?? ''), ADE_CHAT_AGENT: String(context.agent ?? '') } } : server);
+  ? { ...server, env: { ADE_CHAT_ID: String(context.chatId ?? ''), ADE_PROJECT_ID: String(context.projectId ?? ''), ADE_CHAT_AGENT: String(context.agent ?? '') } }
+  : typeof context.cwd === 'string' && context.cwd && mcpGateway?.shares(server) ? { ...server, http: mcpGateway.http(server.name), gatewayCwd: context.cwd } : server);
 // Servers whose tools may run without a permission prompt. Only built-in plugins can ask for it (see pluginTerminal).
 // Tools of a built-in server that change a repository (the agent bus' worktree merges): never approved automatically, even when the server's
 // other tools are. Claude gets them as `ask` rules (they beat its `allow`), Codex as a per-tool approval mode, Cursor by the request title.
@@ -84,8 +89,22 @@ export function setAgentMcpServers(servers) {
     && [server.command, ...server.args].every(value => typeof value === 'string' && !value.includes("'") && !/[\0\r\n]/.test(value)))
     .map(server => ({ name: server.name, command: server.command, args: [...server.args],
       disabledTools: Array.isArray(server.disabledTools) ? server.disabledTools.filter(name => typeof name === 'string' && TOOL_NAME.test(name)) : [],
-      ...(server.chatOnly === true && { chatOnly: true }), ...(server.autoApprove === true && { autoApprove: true }) }));
+      ...(server.chatOnly === true && { chatOnly: true }), ...(server.autoApprove === true && { autoApprove: true }), ...(server.shared === true && { shared: true }),
+      ...(validMcpHttp(server.http) && { http: { url: server.http.url, token: server.http.token } }) }));
 }
+// A server that also answers over HTTP on this PC (MCP_HTTP_URL): a chat then reaches it without a process of its own. Terminals keep the stdio command,
+// and so does an agent that cannot use HTTP. The chat it serves goes in headers (percent-encoded), the token as a Bearer token.
+const MCP_HTTP_URL = /^http:\/\/127\.0\.0\.1:\d{1,5}\/mcp(\/[a-z][a-z0-9_]{1,39})?$/;
+const validMcpHttp = http => MCP_HTTP_URL.test(http?.url ?? '') && /^[0-9a-f]{48}$/.test(http?.token ?? '');
+export const mcpHttpServer = server => validMcpHttp(server?.http) ? server.http : null;
+export const mcpHttpHeaders = server => ({
+  Authorization: `Bearer ${server.http.token}`,
+  ...(server.gatewayCwd && { 'X-Ade-Cwd': encodeURIComponent(server.gatewayCwd) }),
+  ...(server.disabledTools?.length && { 'X-Ade-Hide': encodeURIComponent(server.disabledTools.join('\n')) }),
+  ...(server.env?.ADE_CHAT_ID && { 'X-Ade-Chat': encodeURIComponent(server.env.ADE_CHAT_ID) }),
+  ...(server.env?.ADE_PROJECT_ID && { 'X-Ade-Project': encodeURIComponent(server.env.ADE_PROJECT_ID) }),
+  ...(server.env?.ADE_CHAT_AGENT && { 'X-Ade-Agent': encodeURIComponent(server.env.ADE_CHAT_AGENT) })
+});
 // Claude Code permission rules that keep the turned-off plugin tools away from the model.
 export const deniedMcpTools = (servers = agentMcpServers) => servers.flatMap(server => (server.disabledTools ?? []).map(tool => `mcp__${server.name}__${tool}`));
 // TOML literal strings ('...') so no shell, including Windows PowerShell 5.1, has to pass a double quote through.

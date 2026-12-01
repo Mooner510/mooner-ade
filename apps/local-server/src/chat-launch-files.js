@@ -4,14 +4,19 @@ import { ATTRIBUTION_OFF } from './agent-signature.js';
 import { LEAN_SETTINGS } from './claude-lean.js';
 import { chatPrompt } from './chat-prompt.js';
 import { writeIfChanged, writeShared } from './file-util.js';
-import { askMcpTools, chatMcpServers, deniedMcpTools } from './terminal-sessions.js';
+import { askMcpTools, chatMcpServers, deniedMcpTools, mcpHttpHeaders, mcpHttpServer } from './terminal-sessions.js';
 
-// The same plugin MCP servers the terminals give `claude`, passed as a --mcp-config file next to the chat's transcript, and
+// The same plugin MCP servers the terminals give `claude`, passed as a --mcp-config file next to the chat's transcript (a server that answers over HTTP
+// on this PC is given as a URL, so the chat starts no process for it; the others as a stdio command), and
 // the plugin tools the user turned off as deny rules in a --settings file.
 // A built-in plugin's server (the agent bus) also gets the chat it serves (ADE_CHAT_*) and its tools are allowed without a prompt.
 // Every (re)start of a chat's child calls this, so nothing is written that is already there: the prompt and the settings do not depend on the chat
 // and live once, content-named, in a folder shared by all chats; only the MCP file (it carries the chat's ADE_CHAT_* ids) stays per chat, and is
 // rewritten only when its content changed (the agent bus port/token change with each app start).
+// Claude ends a tool call that has been silent for 5 minutes on an HTTP server (30 minutes on a stdio one), and a built-in tool can wait that long for a person
+// (the feedback dialog waits up to 15 minutes). The per-server `timeout` raises both the silence limit and the call's own, to what stdio always had.
+export const HTTP_TOOL_TIMEOUT_MS = 30 * 60_000;
+
 export function chatLaunchFiles(dataRoot) {
   const shared = path.join(dataRoot, 'launch');
   return async function prepare(root, context) {
@@ -28,7 +33,7 @@ export function chatLaunchFiles(dataRoot) {
     const settingsFile = await writeShared(shared, 'claude-settings', '.json', JSON.stringify({ ...ATTRIBUTION_OFF, ...(context.leanContext && LEAN_SETTINGS), ...(Object.keys(permissions).length && { permissions }) }));
     if (!servers.length) return { settingsFile, promptFile };
     const mcpFile = path.join(root, 'claude-mcp.json');
-    await writeIfChanged(mcpFile, JSON.stringify({ mcpServers: Object.fromEntries(servers.map(server => [server.name, { type: 'stdio', command: server.command, args: server.args, ...(server.env && { env: server.env }) }])) }));
+    await writeIfChanged(mcpFile, JSON.stringify({ mcpServers: Object.fromEntries(servers.map(server => [server.name, mcpHttpServer(server) ? { type: 'http', url: server.http.url, headers: mcpHttpHeaders(server), timeout: HTTP_TOOL_TIMEOUT_MS } : { type: 'stdio', command: server.command, args: server.args, ...(server.env && { env: server.env }) }])) }));
     return { mcpFile, settingsFile, promptFile };
   };
 }

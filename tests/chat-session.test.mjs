@@ -786,6 +786,19 @@ test('Cursor: the picked model shows before the CLI answers, and the next messag
   assert.deepEqual(session.state().capabilities.configOptions.map(option => option.id), ['model', 'fast']);
 });
 
+test('an idle Cursor chat ends its cursor-agent after the wait, with what it started, and the next message starts it again', { timeout: 30_000 }, async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-cursor-idle-'));
+  const spawned = [];
+  const session = await openChatSession({ directory, id: 'chat', cwd: directory, agent: 'cursor', executable: process.execPath, executableArgs: [fixture, 'cursor'], idleMs: 200, onEvent() {},
+    spawnProcess: (file, args, options) => { const proc = spawn(file, args, options); spawned.push(proc); return proc; } });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true }); });
+  await session.send('hello'); await until(() => session.state().status === 'idle');
+  assert.equal(spawned.length, 1);
+  await new Promise(resolve => spawned[0].once('close', resolve)); await new Promise(resolve => setImmediate(resolve));
+  await session.send('again'); await until(() => spawned.length === 2 && session.state().status === 'idle');
+  assert.equal(session.state().error ?? null, null, 'the chat came back without an error');
+});
+
 const cursorModelId = 'cursor-test[effort=high,fast=false]';
 const cursorModelEntry = {
   at: 1,
