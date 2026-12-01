@@ -8,6 +8,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { flipFuses, FuseV1Options, FuseVersion } from '@electron/fuses';
 import { brandBundle, brandExe, signBundle } from './brand.mjs';
 import { buildHaptic } from './haptic-build.mjs';
+import { buildKeychainGuard, buildKeychainHelper } from './keychain-build.mjs';
 import { stagePluginApi } from './plugin-api-package.mjs';
 
 const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
@@ -123,8 +124,18 @@ try {
   cpSync(process.execPath, path.join(runtime, process.platform === 'win32' ? 'node.exe' : 'node'));
   writeFileSync(path.join(runtime, 'runtime.json'), JSON.stringify({ shell: shellKey() }));
   // Trackpad haptics are macOS only: the Windows bundle carries no helper. A Mac release without it would silently lose the feature, so a failed build stops here.
-  if (process.platform === 'darwin') buildHaptic(path.join(runtime, 'haptic'));
-  if (process.platform === 'darwin') signBundle(path.join(dist, `${productName}.app`));
+  if (process.platform === 'darwin') {
+    buildHaptic(path.join(runtime, 'haptic'));
+    buildKeychainGuard(path.join(runtime, 'keychain-interaction.node'));
+    const identity = process.env.ADE_SIGN_IDENTITY;
+    if (identity && identity !== '-') buildKeychainHelper(path.join(runtime, 'keychain-helper'), identity);
+    const bundle = path.join(dist, `${productName}.app`);
+    signBundle(bundle);
+    if (identity && identity !== '-') {
+      const entitlements = path.join(import.meta.dirname, 'native', 'desktop-entitlements.plist');
+      execFileSync('/usr/bin/codesign', ['--force', '--options', 'runtime', '--entitlements', entitlements, '--sign', identity, bundle], { stdio: 'inherit' });
+    }
+  }
   assert.ok(existsSync(path.join(resources, 'app/apps/local-server/src/index.js')));
   assert.ok(existsSync(path.join(runtime, process.platform === 'win32' ? 'node.exe' : 'node')));
   console.log(`Packaged app: ${process.platform === 'darwin' ? path.join(dist, `${productName}.app`) : path.join(dist, `${productName}-win32-${process.arch}`)}`);

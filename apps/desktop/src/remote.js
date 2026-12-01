@@ -4,7 +4,7 @@
 //
 // A remote window is the other PC's own web UI in a window of its own, in its own session (partition), with a preload that gives it only
 // `AdeRemoteNative`. Its page may not reach any network: every request goes through the link.
-import { BrowserWindow, clipboard, dialog, ipcMain, nativeImage, Notification, protocol, safeStorage, session, shell } from 'electron';
+import { BrowserWindow, clipboard, dialog, ipcMain, nativeImage, Notification, protocol, session, shell } from 'electron';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { readSystemClipboard, writeSystemClipboard } from './clipboard-share.js';
@@ -23,8 +23,8 @@ const hostLabel = hostId => `h${createHash('sha256').update(hostId).digest('hex'
 const b64url = value => Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
 
 // `onPeer(peer, action, input)` answers what a connected PC asks of the agent bus (remote-bus.js); `onLinks()` says the set of connected PCs changed.
-export function setupRemote({ userData, getWindow, trusted, iconPath, background, client = null, ownHostId, onPeer = null, onLinks = () => {} }) {
-  const store = createRemoteStore({ file: path.join(userData, 'remote.bin'), crypto: safeStorage });
+export function setupRemote({ userData, getWindow, trusted, iconPath, background, client = null, ownHostId, onPeer = null, onLinks = () => {}, secureStorage }) {
+  const store = createRemoteStore({ file: path.join(userData, 'remote.bin'), crypto: secureStorage });
   const remote = client ?? createRemoteClient({ store, ownHostId });
   const windows = new Map();   // hostId → { window, link }
   const byContents = new Map();   // webContents id → bridge

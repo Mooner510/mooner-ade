@@ -147,7 +147,20 @@ test('the store is sealed and fails closed', t => {
   assert.equal(locked.load().enabled, true);
   assert.deepEqual(locked.state.approved, {});
   assert.equal(locked.problem, 'unavailable');
-  assert.throws(() => locked.save({ version: 1, enabled: true }), /암호화/);
+  const sealed = fs.readFileSync(file);
+  assert.throws(() => locked.save({ version: 1, enabled: true }), { code: 'ENCRYPTION_UNAVAILABLE' });
+  assert.deepEqual(fs.readFileSync(file), sealed);
+  let unlocked = false;
+  const recovering = createPluginStore({ file, crypto: {
+    isEncryptionAvailable: () => unlocked,
+    decryptString: blob => sealer(unlocked).decryptString(blob)
+  } });
+  recovering.load();
+  assert.deepEqual(recovering.state.approved, {});
+  assert.equal(recovering.retryUnavailable(), false);
+  unlocked = true;
+  assert.equal(recovering.retryUnavailable(), true);
+  assert.equal(recovering.state.approved.example.hash, 'a'.repeat(64));
   fs.writeFileSync(file, 'garbage');
   const broken = createPluginStore({ file, crypto: sealer() });
   assert.equal(broken.load().enabled, true);
