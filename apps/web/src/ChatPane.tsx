@@ -44,6 +44,7 @@ import { useChatPasteRefs, useChatSendTarget } from './chat-send-ui';
 import { joinPath } from './chat-send';
 import { FilePlanDialog, FileRewindRow, rewindChanges, TurnChangesCard, turnChangesIn, TurnFilesContext } from './TurnChanges';
 import { cached, cachedCall, can, dataSaver, isRemote, remoteClient, remoteReadClipboard, onRemoteImage } from './transport';
+import { noKeyboard } from './mobile';
 import { chatImageFile, clipImageFromApp, clipImageFromBrowser } from './clipboard-image';
 import { LAZY_HEAD, LazyMore, useLazyOutput, type LazyFetch, type LazyOutput } from './lazy-output';
 import { useChatWorktree, type StartWorktreeMerge, type WorktreeMergeRequest } from './ChatWorktree';
@@ -963,14 +964,14 @@ function PlanActions({ modes, choices = true, onAnswer, onBack, keys, revise = 0
   if (!choices) return <footer className="plan-actions">
     {onBack && <button type="button" className="plan-back" onClick={onBack}>돌아가기</button>}
     <button type="button" className="secondary plan-back" onClick={() => setRevising(true)} title="계획을 반려하고, 적은 내용을 다음 메시지로 보냅니다.">수정 요청…<CardKey label={keys?.more} /></button>
-    {keys && !onBack && <span className="card-key-note">거부하고 중단<kbd>Esc</kbd></span>}
+    {keys && !onBack && !noKeyboard() && <span className="card-key-note">거부하고 중단<kbd>Esc</kbd></span>}
     <button type="button" className="secondary" onClick={() => onAnswer(false)} title="계획을 반려합니다.">거부</button>
     <button type="button" className="primary" onClick={() => onAnswer(true)} title="계획대로 실행합니다.">승인<CardKey label={keys?.allow} /></button>
   </footer>;
   return <footer className="plan-actions">
     {onBack && <button type="button" className="plan-back" onClick={onBack}>돌아가기</button>}
     <button type="button" className="secondary plan-back" onClick={() => setRevising(true)}>수정 요청…<CardKey label={keys?.more} /></button>
-    {keys && !onBack && <span className="card-key-note">거부하고 중단<kbd>Esc</kbd></span>}
+    {keys && !onBack && !noKeyboard() && <span className="card-key-note">거부하고 중단<kbd>Esc</kbd></span>}
     <button type="button" className={auto ? 'secondary' : 'primary'} onClick={() => onAnswer(true, { mode: 'acceptEdits' })} title="파일 편집 자동 허용, 명령 실행 확인">편집 허용으로 승인<CardKey label={auto ? keys?.allowMore : keys?.allow} /></button>
     {auto && <button type="button" className="primary" onClick={() => onAnswer(true, { mode: 'auto' })} title="CLI 자동 승인 판단">자동 모드로 승인<CardKey label={keys?.allow} /></button>}
   </footer>;
@@ -1501,7 +1502,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const hint = useTipNotice(`hint:${leaf.id}`, focused && visible && view.ready ? hintCandidates(ctx.settings, [
     ['keymodel', picked === 'keymodel'], ['keyeffort', picked === 'keyeffort'], ['keymode', picked === 'keymode'], ['keystash', picked === 'keystash'], ['keyturn', picked === 'keyturn'],
     ['tocli', view.state.status === 'idle'], ['stats', answered && agent === 'claude' && view.state.sessionId && view.state.status === 'idle'],
-  ]) : []);
+  ], noKeyboard()) : []);
   const pickedBy = (name: string) => (done: unknown) => { if (done !== false && hasStarted(viewRef.current.items)) setPicked(name); }; // an empty chat gets no tip about the key either, as it gets no 변경 line
   const hintSeen = (name: string) => { if (!ctx.settings.hintsSeen.includes(name)) ctx.onSettingsChange({ ...ctx.settings, hintsSeen: [...ctx.settings.hintsSeen, name] }); };
   const canLoadModels = agent !== 'codex' || (view.ready && view.state.agent === agent);
@@ -2409,7 +2410,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
             <Icon name="file" size={16} />
             <span className="chat-command-head"><b>내 기기에서 파일 선택</b></span>
           </button></li>}</ul>}
-        {isShellDraft(text) && <p className="chat-command-args chat-shell-mode" role="status"><code>!</code><span>셸 모드: {ctx.settings.chatSendKey === 'mod-enter' ? 'Cmd/Ctrl+Enter' : 'Enter'}로 터미널 명령어 실행</span></p>}
+        {isShellDraft(text) && <p className="chat-command-args chat-shell-mode" role="status"><code>!</code><span>{noKeyboard() ? '셸 모드: 보내면 터미널 명령어로 실행' : `셸 모드: ${ctx.settings.chatSendKey === 'mod-enter' ? 'Cmd/Ctrl+Enter' : 'Enter'}로 터미널 명령어 실행`}</span></p>}
         {pasteRefs.notice}
         {commandDraft && <p className="chat-command-args stacked" role="status"><code>{commandDraft.hint}</code>{commandDraft.description ? <span>{commandDraft.description}</span> : null}</p>}
         {shrinking > 0 && <div className="chat-attachments"><span className="chat-shrinking" role="status"><i className="chat-spin" aria-hidden="true" />이미지를 5MB 아래로 줄이는 중…</span></div>}
@@ -2418,7 +2419,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <div className="chat-input-row">
         <div className={`chat-input-field${commandHead ? ' has-command' : ''}`}>
         {commandHead && <div className="chat-input-mirror" aria-hidden ref={inputMirror}><span className="chat-input-command">{commandHead}</span>{`${text.slice(commandHead.length)} `}</div>}
-        <textarea ref={box} rows={1} value={shownDraft(text)} onScroll={event => { if (inputMirror.current) inputMirror.current.scrollTop = event.currentTarget.scrollTop; }} placeholder={composerPlaceholder({ oneLine, busy, stash: Boolean(stash || stashImages.length), foldIn, agent, modSend: ctx.settings.chatSendKey === 'mod-enter', tips: ctx.settings.tips && !isRemote, turns: turns.length }, keyName)} aria-label="메시지 입력" disabled={!view.ready && !openError}
+        <textarea ref={box} rows={1} value={shownDraft(text)} onScroll={event => { if (inputMirror.current) inputMirror.current.scrollTop = event.currentTarget.scrollTop; }} placeholder={composerPlaceholder({ oneLine, busy, stash: Boolean(stash || stashImages.length), foldIn, agent, modSend: ctx.settings.chatSendKey === 'mod-enter', tips: ctx.settings.tips && !isRemote, turns: turns.length, noKeyboard: noKeyboard() }, keyName)} aria-label="메시지 입력" disabled={!view.ready && !openError}
           onFocus={() => { if (!autoFocus.current) setCompact(false); }} onBlur={compactLater} onPointerDown={() => setCompact(false)}
           onChange={event => { ctx.keepChatAfterMerge?.(id); const next = shellBang(text) + event.target.value; if (!stash && text.trim().length >= 20 && !event.target.value.trim()) setPicked('keystash'); setText(next); setCaret(event.target.selectionStart + shellBang(next).length); }} onSelect={event => setCaret(event.currentTarget.selectionStart + shellBang(text).length)}
           onPaste={event => { const files = clipboardFiles(event.clipboardData); if (files.some(file => file.type.startsWith('image/'))) { event.preventDefault(); void attach(files); } pasteRefs.onPaste(event); }}

@@ -170,6 +170,10 @@ test('placeholder by situation, with the user\'s keys and nothing extra when tip
   assert.ok(idle.some(line => line.includes('<find>')) && idle.every(line => !line.includes('{')));
   assert.equal(composerPlaceholder({ ...base, tips: false, turns: 2 }, keys), '작업을 설명하거나 질문하세요, !명령으로 셸 실행');
   assert.ok(IDLE_LINES.length >= 3);
+  // No keyboard (the phone): no key names in any situation, and the feature lines (all keys) are not shown.
+  const phone = { ...base, noKeyboard: true };
+  for (const input of [phone, { ...phone, busy: true }, { ...phone, busy: true, foldIn: false, agent: 'cursor' }, { ...phone, stash: true }, { ...phone, turns: 2 }])
+    assert.ok(!/Enter|Tab|Esc|Ctrl|<|\{/.test(composerPlaceholder(input, keys)), JSON.stringify(input));
 });
 
 test('hint, start-screen and guide texts only name keys that exist', async t => {

@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore, type RefObject } from 'react';
+import { remoteClient } from './transport.ts';
 
 // The phone layout (docs/REMOTE_UI.md): the same components, arranged for a narrow touch screen. The project sidebar becomes a drawer,
 // a tab shows one pane at a time (the focused one, through the existing zoom), side panels cover the workbench, and terminals get a
@@ -17,6 +18,8 @@ export function useMobile() {
   return mobile;
 }
 
+// No physical keyboard: the phone app, or any touch screen. The UI hides shortcut text there (key hints, keycaps; mobile.css hides the keycaps).
+export const noKeyboard = () => remoteClient === 'phone' || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
 // The on-screen keyboard. The viewport meta asks the browser to resize the page for it (interactive-widget=resizes-content), so the keyboard
 // shows as a shorter visual viewport while a text field has the focus. `base` is the tallest the viewport has been at this width.
 export const KEYBOARD_MIN = 120;

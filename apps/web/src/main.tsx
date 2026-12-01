@@ -10,14 +10,14 @@ import { Spotlight } from './Spotlight';
 import { BgAnimTip } from './BgAnimTip';
 import { api, basename, chooseFolder } from './api';
 import { RemotePcDialog, remoteBridge } from './RemotePc';
-import { closeRemote, isRemote, onRemoteBack, openEvents, remoteClient, remoteVibrate, startDataSaver, type Events } from './transport';
+import { closeRemote, hello, isRemote, onRemoteBack, openEvents, remoteClient, remoteVibrate, startDataSaver, type Events } from './transport';
 import { useClipboardInbox, WelcomeClipBar } from './ClipboardShare';
-import { setDrawer, useDrawer, useMobile, useSwipeClose, useSwipeOpen, useSwipeOpenChoice, closeDrawer, openDrawer } from './mobile';
+import { setDrawer, useDrawer, useMobile, useSwipeClose, useSwipeOpen, useSwipeOpenChoice, closeDrawer, openDrawer, noKeyboard } from './mobile';
 import { agentNames, defaultSettings, migrateSettings, syncMonacoTheme, TOUR_VERSION, type Settings } from './Editor';
 import { installThemes, nextTheme, themeById } from './themes';
 import { playSound } from './sound';
 import { Icon, IconButton, type IconName } from './Icon';
-import { settingsSections, type Section } from './settings-sections';
+import { visibleSections, type Section } from './settings-sections';
 import { KeyGuide } from './KeyGuide';
 import { bindKeyGuide, bindSettingsSection, openKeyGuide, openSettingsSection } from './app-events';
 import { attentionTargets, nextAttention } from './attention-nav';
@@ -568,7 +568,7 @@ function Shell() {
     { id: 'nextAttention', label: '다음 확인 필요 탭/pane으로 이동', icon: 'alert', run: () => keyActions.current.attention(1) },
     { id: 'prevAttention', label: '이전 확인 필요 탭/pane으로 이동', icon: 'alert', run: () => keyActions.current.attention(-1) },
     // Not inside the editor: Monaco's Ctrl+/ comments the line out.
-    { id: 'keyGuide', label: '단축키 한눈에 보기', icon: 'keyboard', run: openKeyGuide, when: event => keyPlace(event.target) !== 'editor' },
+    ...(noKeyboard() ? [] : [{ id: 'keyGuide', label: '단축키 한눈에 보기', icon: 'keyboard' as const, run: openKeyGuide, when: (event: KeyboardEvent) => keyPlace(event.target) !== 'editor' }]),
     { id: 'changelog', label: '변경 내역 보기', icon: 'sparkles', run: () => keyActions.current.changelog() },
     ...Array.from({ length: 9 }, (_, index): Command => ({ id: `project${index + 1}`, label: index === 8 ? '마지막 프로젝트' : `${index + 1}번 프로젝트`, hidden: true, run: () => actions.current.select(index) }))
   ], []);
@@ -619,7 +619,7 @@ function Shell() {
       }
       list.push({ id: `proj:${entry.root}`, kind: 'project', label: project, icon: 'folder', detail: entry.root, run: () => setActiveRoot(entry.root) });
     }
-    for (const section of settingsSections) list.push({ id: `set:${section.id}`, kind: 'setting', label: `설정: ${section.label}`, icon: section.icon, run: () => openSettingsSection(section.id) });
+    for (const section of visibleSections(remoteClient === 'phone')) list.push({ id: `set:${section.id}`, kind: 'setting', label: `설정: ${section.label}`, icon: section.icon, run: () => openSettingsSection(section.id) });
     return list;
   };
   const paletteHost = useMemo<PaletteHost>(() => ({ entries: () => paletteEntries.current() }), []);
@@ -699,7 +699,7 @@ function Shell() {
     { id: 'feedbackCapture', label: '피드백: 화면 캡쳐', icon: 'captureWindow', run: () => { if (!canCapture()) throw new Error('이 브라우저는 화면 캡쳐를 지원하지 않습니다. 이미지를 붙여넣거나 파일로 추가하세요.'); requestCapture('element'); } },
     { id: 'tutorial', label: '둘러보기 다시 보기', icon: 'book', run: () => actions.current.tutorial() },
     { id: 'theme', label: `색 테마 전환 (${nextTheme(settings.theme).label})`, icon: 'palette', run: () => setSettings(previous => ({ ...previous, theme: nextTheme(previous.theme).id })) },
-    { id: 'keyGuide', label: '단축키 한눈에 보기', icon: 'keyboard', run: openKeyGuide },
+    ...(noKeyboard() ? [] : [{ id: 'keyGuide', label: '단축키 한눈에 보기', icon: 'keyboard' as const, run: openKeyGuide }]),
     { id: 'changelog', label: '변경 내역 보기', icon: 'sparkles', run: () => setChangelogOpen(true) },
     { id: 'palette', label: '명령 팔레트', hidden: true, run: openWelcomePalette },
     { id: 'palette2', label: '명령 팔레트(F1)', hidden: true, run: openWelcomePalette }
@@ -748,11 +748,14 @@ function Shell() {
     setFolded(previous => { const next = new Set(previous); if (move.expand) next.delete(root); else next.add(root); return next; });
   };
 
-  return <AppKeysContext.Provider value={appKeysOf(settings)}><div ref={shell} inert={touring} className={`shell ${compact ? 'compact' : ''} ${mobile ? 'mobile' : ''} ${mobile && drawer ? 'drawer-open' : ''}`} style={{ '--rail-w': mobile ? 'min(86vw, 340px)' : compact ? '52px' : `${settings.sidebarWidth}px` } as React.CSSProperties}>
+  // The phone app: leaving for the PC list is the first thing in the drawer, a labelled button apart from the small icons at the bottom.
+  const phoneHome = Boolean(closeRemote && mobile && remoteClient === 'phone');
+  return <AppKeysContext.Provider value={appKeysOf(settings)}><div ref={shell} inert={touring} className={`shell ${compact ? 'compact' : ''} ${mobile ? 'mobile' : ''} ${mobile && drawer ? 'drawer-open' : ''}`} style={{ '--rail-w': mobile ? 'min(78vw, 288px)' : compact ? '52px' : `${settings.sidebarWidth}px` } as React.CSSProperties}>
     {mobile && drawer && <button type="button" className="drawer-scrim" aria-label="프로젝트 목록 닫기" onClick={() => setDrawer(false)} />}
     <nav className="projects" aria-label="프로젝트와 탭" data-feedback-region="사이드바" inert={mobile && !drawer}
       // Picking a tab or pane in the drawer takes you there; the drawer gets out of the way (buttons on a row, like close or fold, keep it open).
       onClickCapture={event => { if (mobile && (event.target as Element).closest('.folder-tab, .group-head, .group-pane') && !(event.target as Element).closest('button')) setTimeout(() => setDrawer(false)); }}>
+      {phoneHome && <button type="button" className="m-home" onClick={closeRemote!}><Icon name="arrowLeft" size={16} /><span><b>PC 목록으로</b>{hello?.host?.name && <small>{hello.host.name}에 연결됨</small>}</span></button>}
       <div className="projects-head">
         {!compact && <strong>프로젝트</strong>}<span className="spacer" />
         {!compact && <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />}

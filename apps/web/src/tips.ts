@@ -7,5 +7,6 @@ export const chatModeTipDue = (settings: { chatTipPending: boolean; tips: boolea
   settings.tips && settings.chatTipPending && (kind === 'terminal' || kind === undefined) && ['claude', 'codex', 'cursor'].includes(agent ?? '');
 
 // Keep the acknowledged hints from older installs and hints the user learned by using their shortcuts.
-export const hintCandidates = (settings: { tips: boolean; onboarded: boolean; hintsSeen: string[] }, candidates: TipCandidate[]) =>
-  settings.tips && settings.onboarded ? candidates.filter(([id]) => !settings.hintsSeen.includes(id)) : [];
+// `noKeyboard` (a phone): the hints about keys (`key…`) are not shown.
+export const hintCandidates = (settings: { tips: boolean; onboarded: boolean; hintsSeen: string[] }, candidates: TipCandidate[], noKeyboard = false) =>
+  settings.tips && settings.onboarded ? candidates.filter(([id]) => !settings.hintsSeen.includes(id) && !(noKeyboard && id.startsWith('key'))) : [];
