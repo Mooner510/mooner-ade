@@ -3,7 +3,7 @@ export { matches } from './shortcuts';
 import { openSettingsSection } from './app-events';
 import { sections, type Section } from './settings-sections';
 import { forwardRef, Fragment, memo, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from 'react';
-import { api, ApiError, basename, beside, chatLeaf, editorLeaf, equalize, findLeaf, isDiffTab, isLeaf, isTerminal, leafList, leaves, mapLeaf, newId, pruneDead, remove, split, type Leaf, type Pane } from './api';
+import { api, ApiError, basename, beside, chatLeaf, editorLeaf, equalize, findLeaf, isDiffTab, isLeaf, isOrchestratorTab, isTerminal, leafList, leaves, mapLeaf, newId, pruneDead, remove, split, type Leaf, type Pane } from './api';
 import { agentArgs, defaultSettings, preloadMonaco, statusLayout, usageHue, type Settings } from './Editor';
 import { nextTheme } from './themes';
 import { createPortal } from 'react-dom';
@@ -16,7 +16,7 @@ import type { ChatCtx } from './ChatPane';
 import { showCombo, type Block, type ChatState } from './chat-model';
 import { Icon, IconButton, type IconName } from './Icon';
 import { useHiddenAgents } from './installed-agents';
-import { chatAgent, consolePlugin, Launchers, markSplit, Panes, type Agent, type AgentEventKind, type ClaudeCache, type EditorCtx, type TerminalBus } from './Panes';
+import { chatAgent, consolePlugin, Launchers, markSplit, ORCHESTRATOR_COMMAND, Panes, tabPlugins, type Agent, type AgentEventKind, type ClaudeCache, type EditorCtx, type TerminalBus } from './Panes';
 import { useShells, shellLabel } from './shells';
 import { LauncherMenu } from './LauncherMenu';
 import { launchersFor, type AgentMode } from './launchers';
@@ -58,7 +58,7 @@ import { worktreeBadge, worktreeMark, worktreeNeedsAttention, worktreeOf, type W
 export type Hub = { subscribe(projectId: string, handler: (message: any) => void): () => void; send(message: object): boolean };
 export type AgentAlert = { kind: AgentEventKind; agent: Agent; tabId: string; paneId: string; name: string; looking?: boolean };
 export type PaneInfo = { id: string; label: string; kind: 'terminal' | 'editor' | 'chat' | 'launcher'; agent?: Agent; attention: boolean; asking: boolean; working: boolean; focused: boolean; cache?: ClaudeCache; worktree?: WorktreeMark };
-export type TabInfo = { id: string; label: string; kind?: 'chat' | 'launcher'; count: number; panes: PaneInfo[]; agent?: Agent; attention: boolean; asking: boolean; working: boolean; cache?: ClaudeCache; worktree?: WorktreeMark };
+export type TabInfo = { id: string; label: string; kind?: 'chat' | 'launcher'; count: number; panes: PaneInfo[]; agent?: Agent; attention: boolean; asking: boolean; working: boolean; cache?: ClaudeCache; worktree?: WorktreeMark; alerts?: number; pinned?: boolean };
 export type WorkspaceStatus = { id: string; name: string; loaded: boolean; attention: number; tabs: TabInfo[]; activeTab: string };
 // The shell lists every project's tabs in its sidebar, so a project exposes them here instead of drawing its own tab strip.
 // `forceAsk`: the sidebar X and Delete on a sidebar row always confirm. Shortcuts, middle-click and the pane's own close button still follow the confirm settings.
@@ -267,6 +267,13 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const [launched, setLaunched] = useState<Record<string, Agent>>({});
   // Completion clears on focus; questions stay marked until the CLI accepts an answer.
   const [attention, setAttention] = useState<Record<string, AgentEventKind>>({});
+  // The orchestrator tab's count of chats that need the user (OrchestratorPane sends it), shown on that tab in the sidebar.
+  const [orchestratorAlerts, setOrchestratorAlerts] = useState<Record<string, number>>({});
+  useEffect(() => {
+    const on = (event: Event) => { const { leafId, count } = (event as CustomEvent<{ leafId: string; count: number }>).detail; setOrchestratorAlerts(previous => previous[leafId] === count ? previous : { ...previous, [leafId]: count }); };
+    window.addEventListener('ade:orchestrator-alerts', on);
+    return () => window.removeEventListener('ade:orchestrator-alerts', on);
+  }, []);
   const [working, setWorking] = useState<Set<string>>(new Set());
   // Terminals whose shell currently runs an ssh client (reported by the server).
   const [sshSet, setSshSet] = useState<Set<string>>(new Set());
@@ -422,11 +429,26 @@ ${where}`, [
   }, [report]);
 
   // ---- tabs and pane trees ----
-  const commitTabs = useCallback((next: PaneTab[]) => { refs.paneTabs.current = next; setPaneTabs(next); }, []);
+  // The orchestrator tab is pinned to the top of the project: whatever moves the tabs (drag, 탭을 위로/아래로 이동, a restored layout), it stays first.
+  const commitTabs = useCallback((list: PaneTab[]) => {
+    const at = list.findIndex(tab => isOrchestratorTab(tab.pane)), next = at > 0 ? [list[at], ...list.slice(0, at), ...list.slice(at + 1)] : list;
+    refs.paneTabs.current = next; setPaneTabs(next);
+  }, []);
   const activePane = () => refs.paneTabs.current.find(tab => tab.id === refs.activeTab.current)?.pane ?? null;
   const tabOf = (leafId: string) => refs.paneTabs.current.find(tab => findLeaf(tab.pane, leafId));
   const commitTab = useCallback((tabId: string, next: Pane | null) => commitTabs(refs.paneTabs.current.map(tab => tab.id === tabId ? { ...tab, pane: next } : tab)), [commitTabs]);
-  const commitPane = (next: Pane | null) => commitTab(refs.activeTab.current, next);
+  // The orchestrator chat fills its tab alone (docs/ORCHESTRATOR.md): whatever would open beside it (a split, a file, a new pane) opens in a tab of its own right after it.
+  const commitPane = (next: Pane | null) => {
+    const list = refs.paneTabs.current, at = list.findIndex(tab => tab.id === refs.activeTab.current), lead = list[at]?.pane;
+    if (isOrchestratorTab(lead) && next && !isLeaf(next)) {
+      const rest = remove(next, lead.id);
+      if (!rest) return;
+      const fresh: PaneTab = { id: newId(), pane: rest };
+      commitTabs([...list.slice(0, at + 1), fresh, ...list.slice(at + 1)]); refs.activeTab.current = fresh.id; setActiveTab(fresh.id); setZoom('');
+      return;
+    }
+    commitTab(refs.activeTab.current, next);
+  };
   const treeOf = (id: string) => tabOf(id)?.pane ?? null;
   const commitFor = (id: string, next: Pane | null) => commitTab(tabOf(id)?.id ?? refs.activeTab.current, next);
   const focusedLeaf = (): Leaf | undefined => [findLeaf(activePane(), refs.focus.current), findLeaf(activePane(), refs.lastEditor.current)].find(leaf => leaf?.kind === 'editor');
@@ -592,9 +614,12 @@ ${where}`, [
   function movePane(tabId: string, paneId: string, targetId: string | undefined, mode: 'before' | 'after' | 'merge') {
     const list = refs.paneTabs.current, source = list.find(tab => tab.id === tabId), leaf = source?.pane && findLeaf(source.pane, paneId);
     if (!source?.pane || !leaf || leafList(source.pane).length < 2 || (mode === 'merge' && targetId === tabId)) return;
-    const rest = remove(source.pane, paneId), target = targetId ? list.find(tab => tab.id === targetId) : undefined;
+    const rest = remove(source.pane, paneId), found = targetId ? list.find(tab => tab.id === targetId) : undefined;
+    // Nothing joins the orchestrator's tab: a pane dropped on it gets a tab of its own after it.
+    const target = found, joins = mode === 'merge' && !isOrchestratorTab(found?.pane);
+    if (mode === 'merge' && !joins) mode = 'after';
     let next = list.map(tab => tab.id === tabId ? { ...tab, pane: rest } : tab), landed = '';
-    if (mode === 'merge' && target?.pane) {
+    if (joins && target?.pane) {
       landed = target.id;
       next = next.map(tab => tab.id === target.id ? { ...tab, pane: beside(target.pane!, leaf) } : tab);
     } else {
@@ -607,7 +632,7 @@ ${where}`, [
   // Dropping a tab onto another folds its panes into it, side by side.
   function mergeTabs(id: string, targetId: string) {
     const list = refs.paneTabs.current, source = list.find(tab => tab.id === id), target = list.find(tab => tab.id === targetId);
-    if (!source?.pane || !target?.pane || id === targetId) return;
+    if (!source?.pane || !target?.pane || id === targetId || isOrchestratorTab(source.pane) || isOrchestratorTab(target.pane)) return;
     const merged = beside(target.pane, source.pane), first = leafList(source.pane)[0]?.id || '';
     commitTabs(list.filter(tab => tab.id !== id).map(tab => tab.id === targetId ? { ...tab, pane: merged } : tab));
     delete refs.tabFocus.current[id];
@@ -703,6 +728,7 @@ ${where}`, [
     const list = leafList(tab.pane);
     const focusedId = refs.tabFocus.current[tab.id], current = list.find(leaf => leaf.id === focusedId) || list[0];
     return { id: tab.id, label: tabLabel(tab), kind: current?.kind === 'chat' ? 'chat' : !current || current.kind === 'launcher' ? 'launcher' : undefined, count: list.length, agent: current?.kind === 'chat' ? current.agent ?? 'claude' : current && current.kind !== 'editor' ? agentOf(current.id) : undefined, attention: list.some(leaf => attention[leaf.id]), asking: list.some(leaf => attention[leaf.id] === 'attention'), working: list.some(leaf => working.has(leaf.id)), cache: list.length === 1 ? cacheOf(list[0].id) : undefined, worktree: list.length === 1 ? worktreeMarks[list[0].id] : undefined,
+      ...(list.length === 1 && orchestratorAlerts[list[0].id] && { alerts: orchestratorAlerts[list[0].id] }), ...(isOrchestratorTab(tab.pane) && { pinned: true }),
       panes: list.length > 1 ? list.map(leaf => ({ id: leaf.id, label: leafLabel(leaf), kind: leaf.kind === 'editor' ? 'editor' : leaf.kind === 'chat' ? 'chat' : leaf.kind === 'launcher' ? 'launcher' : 'terminal', agent: leaf.kind === 'editor' ? undefined : leaf.kind === 'chat' ? leaf.agent ?? 'claude' : agentOf(leaf.id), attention: Boolean(attention[leaf.id]), asking: attention[leaf.id] === 'attention', working: working.has(leaf.id), focused: leaf.id === current?.id, cache: cacheOf(leaf.id), worktree: worktreeMarks[leaf.id] })) : [] };
   }));
   useEffect(() => {
@@ -947,7 +973,18 @@ ${where}`, [
     const anchor = leaves(current).includes(anchorId) ? anchorId : leaves(current)[0];
     commitPane(!current || !anchor ? leaf : split(current, anchor, leaf, direction)); setFocusLeaf(leaf.id);
   }
+  // The orchestrator tab: one per project, first in the tab row. An empty tab it was opened from goes away; an open one is just shown.
+  function openOrchestrator(from = '') {
+    if (from) { const tree = treeOf(from); if (tree) commitFor(from, remove(tree, from)); }
+    const existing = refs.paneTabs.current.find(tab => isOrchestratorTab(tab.pane));
+    if (existing) { selectTab(existing.id); return; }
+    const list = refs.paneTabs.current.filter(tab => tab.pane || tab.id !== refs.activeTab.current);
+    if (list.length >= 16) throw new Error('프로젝트당 최대 16개 탭을 열 수 있습니다.');
+    const leaf: Leaf = { ...chatLeaf(undefined, 'claude'), orchestrator: true }, tab: PaneTab = { id: newId(), title: '오케스트레이터', pane: leaf };
+    commitTabs([tab, ...list]); refs.activeTab.current = tab.id; setActiveTab(tab.id); setZoom(''); setFocusLeaf(leaf.id);
+  }
   async function openTerminalLeaf(anchorId: string, direction: 'row' | 'column' = 'row', path?: string, command = '') {
+    if (command === ORCHESTRATOR_COMMAND) return openOrchestrator();
     if (chatAgent(command)) return addChatLeaf(anchorId, direction, path, chatAgent(command));
     if (consolePlugin(command)) {
       const leaf: Leaf = { id: newId(), kind: 'console', plugin: consolePlugin(command) }, current = activePane();
@@ -972,6 +1009,7 @@ ${where}`, [
     markSplit(leaf.id); commitPane(!current || !anchor ? leaf : split(current, anchor, leaf, direction)); setFocusLeaf(leaf.id);
   }
   async function fillLauncher(id: string, command: string) {
+    if (command === ORCHESTRATOR_COMMAND) return openOrchestrator(id);
     if (chatAgent(command) || consolePlugin(command)) {
       const tree = treeOf(id), leaf: Leaf = consolePlugin(command) ? { id: newId(), kind: 'console', plugin: consolePlugin(command) } : chatLeaf(undefined, chatAgent(command));
       if (tree) { commitFor(id, mapLeaf(tree, id, () => leaf)); setFocusLeaf(leaf.id); }
@@ -1036,6 +1074,7 @@ ${where}`, [
   }
   // A plain new tab opens empty, showing the launcher; a command or folder opens its terminal right away.
   async function newTab(command = '', path?: string) {
+    if (command === ORCHESTRATOR_COMMAND) return openOrchestrator();
     const tab: PaneTab = { id: newId(), pane: null };
     commitTabs([...refs.paneTabs.current, tab]); refs.activeTab.current = tab.id; setActiveTab(tab.id); setZoom('');
     if (!command && !path) { setFocusLeaf(''); return; }
@@ -1743,7 +1782,7 @@ ${where}`, [
         <button className="bar-button new-tab" aria-label="새 터미널 탭" onClick={() => run(() => newTab())}><Icon name="plus" /><span>새 탭</span></button>
         <button ref={launcherButton} className="bar-button caret" data-tip={withKey('새 탭 종류 선택', showAppKey(appKeysOf(settings), 'launcher'))} aria-label="새 탭 종류 선택" aria-haspopup="dialog" aria-expanded={menuOpen} onPointerDown={event => { if (menuOpen) event.preventDefault(); }} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setMenuOpen(true); } }} onClick={() => { if (menuOpen) closeLauncherMenu(); else setMenuOpen(true); }}><Icon name="chevronDown" size={14} /></button>
         {menuOpen && <><button className="context-dismiss" aria-label="메뉴 닫기" tabIndex={-1} onClick={closeLauncherMenu} />
-          <LauncherMenu mode={settings.defaultMode} items={launchers} nudge={settings.chatTipPending} consoles={pluginsState?.plugins.filter(plugin => plugin.console && plugin.id).map(plugin => ({ id: plugin.id!, name: plugin.name, icon: <PluginIcon plugin={plugin} size={18} /> }))} onModeChange={onModeChange} onClose={closeLauncherMenu} onLaunch={command => { closeLauncherMenu(); run(() => launch(command, 'tab')); }} /></>}
+          <LauncherMenu mode={settings.defaultMode} items={launchers} nudge={settings.chatTipPending} consoles={tabPlugins(pluginsState?.plugins).map(({ plugin, command, detail }) => ({ id: plugin.id!, name: plugin.name, icon: <PluginIcon plugin={plugin} size={18} />, command, detail }))} onModeChange={onModeChange} onClose={closeLauncherMenu} onLaunch={command => { closeLauncherMenu(); run(() => launch(command, 'tab')); }} /></>}
       </div>
       <button type="button" className="icon-btn bar-icon" data-tip="프로젝트 파일 트리" aria-label="프로젝트 파일 트리" aria-pressed={treeOpen} onClick={() => setTreeOpen(value => !value)}>
         <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V6a1 1 0 0 1 1-1h4l3 3m0 3V4h5l3 3v4m-5-3h2M3 19l3-8h15l-3 8Z" /></svg>
