@@ -987,7 +987,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // A lean chat (claude-lean.js) on Windows with Git Bash starts without the PowerShell tool, unless the user set that choice themselves.
     const lean = agent === 'claude' && meta.leanContext ? await leanClaudeEnv({ env: { ...process.env, ...envNow() }, shells: detectShells(), configDir: meta.configDir, cwd: meta.worktreePath ?? cwd }) : {};
     const args = [...argsOf(executableArgs, meta.auth), ...(agent === 'claude' ? buildClaudeArgs({ sessionId: meta.sessionId, model: meta.model, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, resumeAt: meta.resumeAt, fork: meta.fork, ...extra }) : agent === 'codex' ? ['app-server'] : [...(meta.sandbox ? ['--sandbox', meta.sandbox] : []), 'acp'])];
-    if (agent !== 'claude') protocol = createChatProtocol(agent, { write, emit: handleEvent, trusted });
+    if (agent !== 'claude') protocol = createChatProtocol(agent, { write, emit: handleEvent, trusted,
+      ...(agent === 'cursor' && { cursorInstructions: () => chatPrompt(meta.interactiveUi !== false, true, agent, true, true) }) });
     if (agent === 'claude') {
       // Resolved right now (the catalog and the model may have arrived after the chat was opened), so the gauge matches what the CLI starts with.
       const model = meta.model ?? state.model, compactNow = await readAutoCompact(configDirOf(), cwd, concreteModel(model), maxContextForModel(model));
@@ -1021,7 +1022,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (agent === 'claude' && meta.sessionAllow?.length) await applySessionAllow(meta.sessionAllow);
     if (protocol) {
       try {
-        const ready = await protocol.initialize({ ...meta, tokens: state.tokens }, cwd, chatMcpServers({ chatId: id, projectId, agent }), chatPrompt(meta.interactiveUi === true, meta.fileLinks === true, agent, meta.mediaBlocks === true, meta.colorChips === true, meta.worktreeGuide === true));
+        const instructions = agent === 'codex' ? chatPrompt(meta.interactiveUi === true, meta.fileLinks === true, agent, meta.mediaBlocks === true, meta.colorChips === true, meta.worktreeGuide === true) : undefined;
+        const ready = await protocol.initialize({ ...meta, tokens: state.tokens }, cwd, chatMcpServers({ chatId: id, projectId, agent }), instructions);
         if (agent === 'cursor') cursorAppliedModel = ready?.modelApplied ?? null;
         if (ready?.modelRejected) { meta.model = undefined; meta.effort = undefined; await forgetRememberedModel(directory, agent); }
         await saveMeta();
@@ -1488,10 +1490,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       try { await this.send(text, held.flatMap(item => item.data), { previews: held.flatMap(item => item.previews ?? []) }); }
       catch (error) { emit({ kind: 'steer', phase: 'cancelled', uuid: '', text }); throw error; } // not sent: the text goes back into the input box
     },
-    // Whether the agent is told about UI blocks (and how to write file paths, see chat-prompt.js) is decided once, by the setting at the chat's first message, and kept: a later change would rewrite the system prompt
-    // and make the whole conversation miss the prompt cache. Chats that already had a session (older ones) never get it. Cursor has no system-prompt channel.
+    // Claude and Codex pin the setting when the chat starts to keep their system prompt cache. Cursor sends the current setting with the request.
     setInteractiveUi(value) {
-      if (meta.interactiveUi === undefined && !state.sessionId && !child && typeof value === 'boolean') { meta.interactiveUi = value; meta.fileLinks = true; }
+      if (typeof value !== 'boolean') return;
+      if (agent === 'cursor') meta.interactiveUi = value;
+      else if (meta.interactiveUi === undefined && !state.sessionId && !child) { meta.interactiveUi = value; meta.fileLinks = true; }
     },
     async warm() { live(); if (agent === 'cursor' && !closed && !child && !turnOpen) await start(); },
     async set({ model, effort, worktree, addDirs, permissionMode, configOption, sandbox, network, runEverything, auth }) {
