@@ -470,10 +470,13 @@ if (leavingConsole) {
       // Needs the app to be ready (safeStorage). Off unless turned on and each plugin approved; a plugin setup that fails leaves plugins off, never the app.
       const systemCa = setupSystemCa({ trusted: event => sameOrigin(event.senderFrame?.url ?? ''), userData: app.getPath('userData'), nodeBinary, getWindow: () => mainWindow });
       systemCaEnabled = systemCa.enabled;
-      try { plugins = setupPlugins({ systemCa: systemCa.enabled, userData: app.getPath('userData'), nodeBinary, terminalNode: ptyHostInfo?.node ?? nodeBinary, version: appVersion, getServer: () => server, getWindow: () => mainWindow, trusted: event => sameOrigin(event.senderFrame?.url ?? ''), appActions: remoteAppAction }); }
+      try { plugins = setupPlugins({ systemCa: systemCa.enabled, userData: app.getPath('userData'), nodeBinary, terminalNode: ptyHostInfo?.node ?? nodeBinary, version: appVersion, getServer: () => server, getWindow: () => mainWindow, trusted: event => sameOrigin(event.senderFrame?.url ?? ''), appActions: remoteAppAction,
+        // The PCs this app is connected to (remote.js) that the agent bus may reach; `remote` is made after the plugins, so it is looked up when asked.
+        remoteLinks: { list: () => remote?.busLinks() ?? [], call: (hostId, action, input) => remote ? remote.busCall(hostId, action, input) : Promise.reject(Object.assign(new Error('원격 접속을 쓸 수 없습니다.'), { code: 'NOT_CONNECTED' })) } }); }
       catch (error) { console.warn(`플러그인을 불러오지 못했습니다: ${error.message}`); }
       // "다른 PC에 접속": nothing starts until the user opens it (the sealed store is read then, not at startup).
-      try { remote = setupRemote({ userData: app.getPath('userData'), getWindow: () => mainWindow, trusted: event => sameOrigin(event.senderFrame?.url ?? ''), iconPath, background }); }
+      try { remote = setupRemote({ userData: app.getPath('userData'), getWindow: () => mainWindow, trusted: event => sameOrigin(event.senderFrame?.url ?? ''), iconPath, background,
+        onPeer: (peer, action, input) => plugins ? plugins.peerIn(peer, action, input) : Promise.reject(Object.assign(new Error('플러그인을 쓸 수 없습니다.'), { code: 'BUS_OFF' })), onLinks: () => plugins?.linksChanged() }); }
       catch (error) { console.warn(`원격 접속 클라이언트를 준비하지 못했습니다: ${error.message}`); }
       createWindow(await startServer());
       if (ptyNotice) void dialog.showMessageBox(mainWindow, { type: 'warning', buttons: ['확인'], title: '무너에이드', message: ptyNotice });

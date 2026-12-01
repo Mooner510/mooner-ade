@@ -16,7 +16,7 @@ import { localServerEnv } from './server-env.js';
 // `terminalNode` runs what plugins add to terminals (their CLIs, agents' MCP servers). Terminals outlive the app across an update, so
 // it is the pty-host's copy of Node in the data folder: one in the install folder would be locked while the update replaces it.
 // `appActions(action, input, from)` answers the workspace requests MoonerADE itself handles (app/update*, for a remote device; plugin-core.js).
-export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, version, getServer, getWindow, trusted, systemCa = () => false, appActions }) {
+export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, version, getServer, getWindow, trusted, systemCa = () => false, appActions, remoteLinks = null }) {
   // The plugins that ship with the app (apps/desktop/builtin-plugins): no approval, only their own on/off.
   const builtinDir = process.env.ADE_BUILTIN_PLUGINS_DIR || path.join(import.meta.dirname, '..', 'builtin-plugins');
   const dir = process.env.ADE_PLUGINS_DIR || path.join(userData, 'plugins'), stagingRoot = path.join(userData, 'plugin-staging');
@@ -107,7 +107,7 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
       const window = getWindow();
       if (window && !window.isDestroyed()) window.webContents.send('ade:clipboard-received', { from, kind: message.clip.kind === 'image' ? 'image' : 'text' });
     },
-    toServer, notify, probeMcp,
+    toServer, notify, probeMcp, remoteLinks,
     github, hub, clientId: githubClientId(), openExternal, ...appActions && { appActions },
     probeCredential: async () => {
       if (testApi) return null;
@@ -218,6 +218,9 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   return {
     // Called for every server process the app starts, once it is listening: a new server has none of the old sessions.
     push: () => { push(); manager.serverReset(); },
+    // The agent bus across PCs (plugin-core.js): what a connected PC asks of this one, and the set of connected PCs having changed.
+    peerIn: (peer, action, input) => manager.peerIn(peer, action, input),
+    linksChanged: () => manager.linksChanged(),
     // Workspace session traffic from the server for a plugin host.
     fromServer: message => manager.fromServer(message),
     // A feedback submission from the server: { meta, images:[{path, mime}] } -> { ok, issueNumber?, error? }.

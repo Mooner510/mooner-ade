@@ -134,6 +134,14 @@ export function createLink({ connect, hostId, hostKey, key, backoff = { baseMs: 
           else item.reject(Object.assign(new Error(message.error?.message ?? '원격 요청이 실패했습니다.'), { code: message.error?.code ?? 'REMOTE_ERROR', files: message.error?.files }));
         } else if (message.t === 'ws') on.message?.(JSON.stringify(message.message));
         else if (message.t === 'clipboard') on.clipboard?.(message.clip);
+        // The PC asks something of this one (the agent bus: `peers`, `send`). `on.peer` says what is allowed and answers; a request it cannot
+        // answer gets an error back, so the PC is never left waiting.
+        else if (message.t === 'peer' && Number.isSafeInteger(message.id) && typeof message.action === 'string') {
+          const answer = send;
+          Promise.resolve().then(() => { if (!on.peer) throw fail('이 앱은 이 요청을 받지 않습니다.', 'UNSUPPORTED'); return on.peer(message.action, message.input ?? {}); })
+            .then(value => ({ t: 'peer', id: message.id, ok: true, value: value ?? null }), error => ({ t: 'peer', id: message.id, ok: false, error: { code: typeof error?.code === 'string' ? error.code : 'ERROR', message: String(error?.message ?? error).slice(0, 300) } }))
+            .then(reply => { try { answer?.(reply); } catch { /* the session ended: the PC's call ends with it */ } });
+        }
       }
     } finally { clearInterval(ping); send = null; setOpen(false); endPending(fail('PC와의 연결이 끊겼습니다.', 'REMOTE_DISCONNECTED')); }
   }

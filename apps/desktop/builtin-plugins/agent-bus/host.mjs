@@ -3,13 +3,13 @@
 import net from 'node:net';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { BusError, createBus } from './bus.mjs';
-import { AGENT_NAMES, DEFAULTS, cleanSettings, fieldsFor, parseValues } from './settings.mjs';
+import { AGENT_NAMES, DEFAULTS, MAX_PCS, PEER_ID, cleanSettings, fieldsFor, parseValues } from './settings.mjs';
 
 const SESSION = 'bus', MAX_REQUEST = 256 * 1024;
 const toApp = message => { if (process.send) process.send(message); };
 const log = (level, message) => toApp({ type: 'log', level, message });
 
-let settings = { ...DEFAULTS }, link = null, server = null, bus = null, stopping = false, viewTimer = null;
+let settings = cleanSettings(), pcs = {}, link = null, server = null, bus = null, stopping = false, viewTimer = null;
 let apiId = 0, sessionOpen = false, idleTimer = null;
 const pendingApi = new Map();
 
@@ -47,6 +47,50 @@ function onWorkspace(message) {
     sessionOpen = false;
     for (const pending of pendingApi.values()) { clearTimeout(pending.timer); pending.reject(new BusError('The ADE server restarted.', 'SERVER_RESET')); }
     pendingApi.clear();
+  }
+}
+
+// ---- the other PCs (원격 접속) ---------------------------------------------------------------------------------------------
+// MoonerADE's own process holds the links to them (remote-bus.js). Calls go out as `peerbus` messages and come back with the same id; what another
+// PC asks of this one comes in as `incoming`, with the peer taken from the link it arrived on, and is answered with `reply`.
+let remoteId = 0;
+const pendingRemote = new Map();
+function remoteAsk(message) {
+  return new Promise((resolve, reject) => {
+    const id = ++remoteId, timer = setTimeout(() => { pendingRemote.delete(id); reject(new BusError('The other PC did not answer.', 'TIMEOUT')); }, 30_000);
+    timer.unref?.();
+    pendingRemote.set(id, { resolve, reject, timer });
+    toApp({ type: 'peerbus', id, ...message });
+  });
+}
+// A PC that is on the list gets a switch in the settings; the list is kept so a PC that is offline now can still be turned on or off.
+function learn(list) {
+  let changed = false;
+  for (const item of Array.isArray(list) ? list : []) {
+    if (!PEER_ID.test(String(item?.id))) continue;
+    const name = String(item.name ?? '').replace(/[\x00-\x1f\x7f]/g, '').slice(0, 60);
+    if (pcs[item.id] === undefined && Object.keys(pcs).length >= MAX_PCS) continue;
+    if (pcs[item.id] !== name) { pcs[item.id] = name; changed = true; }
+  }
+  if (changed) { persist(); publishSoon(); }
+}
+const remote = {
+  async list() { const list = await remoteAsk({ op: 'list' }); learn(list); return list; },
+  call: (peer, action, input) => remoteAsk({ op: 'call', peer, action, input })
+};
+function onPeerBus(message) {
+  if (message.op === 'result') {
+    const pending = pendingRemote.get(message.id);
+    if (!pending) return;
+    pendingRemote.delete(message.id); clearTimeout(pending.timer);
+    if (message.ok) pending.resolve(message.value);
+    else pending.reject(Object.assign(new Error(message.error?.message ?? 'The other PC refused the request.'), { code: message.error?.code }));
+  } else if (message.op === 'pcs') learn(message.pcs);
+  else if (message.op === 'incoming' && Number.isSafeInteger(message.id)) {
+    learn([message.peer]);
+    const answer = (ok, rest) => toApp({ type: 'peerbus', op: 'reply', id: message.id, ok, ...rest });
+    // Only what the bus says is sent back, never the error object itself.
+    bus.incoming(message.peer, message.action, message.input).then(value => answer(true, { value: value ?? null }), error => answer(false, { error: { message: String(error?.message ?? error).slice(0, 300), code: typeof error?.code === 'string' ? error.code : 'ERROR' } }));
   }
 }
 
@@ -105,14 +149,14 @@ function view() {
       { label: '사용법', value: '채팅의 에이전트에게 "Codex 채팅에 이 내용을 전달해"처럼 말하세요. 받는 쪽은 자기 권한 모드에 따라 바로 하거나 사용자에게 먼저 묻습니다.' },
       ...(recent.length ? recent : [{ label: '최근 메시지', value: '아직 없습니다.' }])
     ],
-    fields: fieldsFor(settings),
+    fields: fieldsFor(settings, pcs),
     actions: [{ id: 'save', label: '저장', primary: true }, { id: 'reset', label: '기본값으로' }, { id: 'clear-log', label: '기록 지우기' }]
   };
 }
 const publish = () => toApp({ type: 'view', view: view() });
 // Messages can come in bursts: the page is drawn again at most once a second.
 function publishSoon() { if (!viewTimer) { viewTimer = setTimeout(() => { viewTimer = null; publish(); }, 1000); viewTimer.unref?.(); } }
-const persist = () => toApp({ type: 'storage', value: { settings, link: { port: link.port, token: link.token } } });
+const persist = () => toApp({ type: 'storage', value: { settings, pcs, link: { port: link.port, token: link.token } } });
 const offer = () => toApp({ type: 'terminal', mcpArgs: ['--port', String(link.port), '--token', link.token], autoApprove: settings.autoApprove });
 
 function onAction({ id, action, values }) {
@@ -133,7 +177,8 @@ async function start({ storage }) {
   settings = cleanSettings(storage?.settings);
   const saved = storage?.link;
   link = { port: Number.isInteger(saved?.port) ? saved.port : 0, token: typeof saved?.token === 'string' && /^[0-9a-f]{48}$/.test(saved.token) ? saved.token : randomBytes(24).toString('hex') };
-  bus = createBus({ api, settings, onChange: publishSoon });
+  pcs = {}; learn(Object.entries(storage?.pcs && typeof storage.pcs === 'object' ? storage.pcs : {}).map(([id, name]) => ({ id, name })));
+  bus = createBus({ api, remote, settings, onChange: publishSoon });
   server = await listen(link.port);
   link.port = server.address().port;
   persist(); publish(); offer();
@@ -145,5 +190,6 @@ process.on('message', message => {
   if (message.type === 'init') start(message).catch(error => { log('error', `agent bus failed to start: ${error.message}`); process.exit(1); });
   else if (message.type === 'action') onAction(message);
   else if (message.type === 'workspace') onWorkspace(message);
+  else if (message.type === 'peerbus') onPeerBus(message);
   else if (message.type === 'shutdown') { stopping = true; bus?.stop(); server?.close(); process.exit(0); }
 });

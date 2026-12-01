@@ -22,7 +22,8 @@ export function registerRemoteScheme() {
 const hostLabel = hostId => `h${createHash('sha256').update(hostId).digest('hex').slice(0, 24)}`;
 const b64url = value => Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
 
-export function setupRemote({ userData, getWindow, trusted, iconPath, background, client = null }) {
+// `onPeer(peer, action, input)` answers what a connected PC asks of the agent bus (remote-bus.js); `onLinks()` says the set of connected PCs changed.
+export function setupRemote({ userData, getWindow, trusted, iconPath, background, client = null, onPeer = null, onLinks = () => {} }) {
   const store = createRemoteStore({ file: path.join(userData, 'remote.bin'), crypto: safeStorage });
   const remote = client ?? createRemoteClient({ store });
   const windows = new Map();   // hostId → { window, link }
@@ -94,12 +95,17 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
     let window = null, bridge = null, ended = false;
     const post = value => { if (window && !window.isDestroyed()) window.webContents.send('ade:remote-bridge:message', JSON.stringify(value)); };
     const link = remote.link(hostId, {
-      state: value => bridge?.onState(value),
+      state: value => { bridge?.onState(value); onLinks(); },
       message: value => bridge?.onMessage(value),
       // The other PC sent its clipboard. It lands on this PC's clipboard; the window only says that it arrived.
       clipboard: clip => {
         if (!writeSystemClipboard(clipboard, nativeImage, clip) || !window || window.isDestroyed()) return;
         window.webContents.send('ade:remote-bridge:clipboard');
+      },
+      // The PC's agents reach this PC's chats through the agent bus. Only a link with control, to a PC that offers it, may; everything else is refused here.
+      peer: (action, input) => {
+        if (!onPeer || link.hello?.scope !== 'control' || !link.hello.features?.includes('bus')) throw Object.assign(new Error('이 연결에서는 허용되지 않습니다.'), { code: 'FORBIDDEN' });
+        return onPeer({ id: `h:${hostId}`, name: host.name }, action, input);
       },
       // The PC ended it for good (not allowed any more, a different key, too many failures): say why and close.
       closed: info => {
@@ -137,6 +143,7 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
       bridge = createBridge({ link, post, copy: value => { clipboard.writeText(value); window.webContents.send('ade:remote-bridge:copied'); }, read: () => readSystemClipboard(clipboard), close: () => window.close() });
       byContents.set(contentsId, bridge);
       windows.set(hostId, { window, link });
+      onLinks();
       window.once('ready-to-show', () => window.show());
       // The page is the other PC's: its title would say "무너에이드"; this window says whose it is.
       window.on('page-title-updated', event => { event.preventDefault(); window.setTitle(title); });
@@ -155,7 +162,7 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
       const guard = (event, target) => { if (!inPage(target)) event.preventDefault(); };
       window.webContents.on('will-navigate', guard);
       window.webContents.on('will-redirect', guard);
-      window.on('closed', () => { ended = true; byContents.delete(contentsId); if (windows.get(hostId)?.window === window) windows.delete(hostId); link.close(); });
+      window.on('closed', () => { ended = true; byContents.delete(contentsId); if (windows.get(hostId)?.window === window) windows.delete(hostId); link.close(); onLinks(); });
       await window.loadURL(`${origin}${entry}#remote=${b64url({ scope: hello.scope, api: hello.api ?? [], messages: hello.messages ?? [], features: hello.features ?? [], host: hello.host })}`);
       return { reused: false };
     } catch (error) {
@@ -167,5 +174,12 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
     }
   }
 
-  return { close() { for (const { window } of [...windows.values()]) if (!window.isDestroyed()) window.destroy(); } };
+  // The PCs whose chats the agent bus may reach now: linked (open), with control, and offering the bus. Named by the pairing, not by what the PC says.
+  const busLinks = () => [...windows].filter(([, { link }]) => link.open && link.hello?.scope === 'control' && link.hello.features?.includes('bus')).map(([hostId]) => ({ id: hostId, name: remote.pairedHost(hostId)?.name ?? '' }));
+  function busCall(hostId, action, input) {
+    const entry = windows.get(hostId);
+    if (!entry || !busLinks().some(item => item.id === hostId)) return Promise.reject(Object.assign(new Error('그 PC와 연결되어 있지 않습니다.'), { code: 'NOT_CONNECTED' }));
+    return entry.link.call(`bus/${action}`, input, 30_000);
+  }
+  return { busLinks, busCall, close() { for (const { window } of [...windows.values()]) if (!window.isDestroyed()) window.destroy(); } };
 }
