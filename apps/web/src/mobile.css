@@ -62,6 +62,19 @@
   .shell.mobile .folders { gap: 2px; padding-inline: 6px; }
   .shell.mobile .folder-head, .shell.mobile .folder-tab, .shell.mobile .group-head, .shell.mobile .group-pane { min-height: 32px; padding-block: 0; }
   .shell.mobile .folder-tabs { gap: 1px; }
+  /* A narrower drawer with tighter sides (the desktop's 12px/8px read as too much room on a phone). */
+  .shell.mobile .projects-head { padding: 0 6px 4px 10px; }
+  .shell.mobile .folders { padding-inline: 4px; }
+  .shell.mobile .sidebar-update { padding: 8px 10px; }
+  /* Leaving for the PC list: a labelled button at the very top of the drawer, far from the footer's small icons (changelog sat next to the old arrow). */
+  .m-home { flex: none; display: flex; align-items: center; gap: 10px; min-height: 48px; margin: 2px 6px 6px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--raised, var(--surface)); color: var(--fg); text-align: left; touch-action: manipulation; }
+  .m-home:active { background: var(--hover); }
+  .m-home > span { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .m-home b { font-size: 14px; font-weight: 600; }
+  .m-home small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11.5px; }
+  /* The footer's icons are for a finger: bigger, with room between them. */
+  .shell.mobile .projects-foot { gap: 12px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px)); }
+  .shell.mobile .projects-foot .icon-btn { width: 40px; height: 40px; }
   /* Row buttons that appear on hover on a desktop are always there on a phone, small and quiet. */
   .shell.mobile .folder-actions, .shell.mobile .ptab-close { opacity: .7; visibility: visible; }
   .shell.mobile .folder-actions button, .shell.mobile .ptab-close { min-width: 28px; min-height: 28px; }
