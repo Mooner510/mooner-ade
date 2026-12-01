@@ -57,7 +57,7 @@ import { worktreeBadge, worktreeMark, worktreeNeedsAttention, worktreeOf, type W
 export type Hub = { subscribe(projectId: string, handler: (message: any) => void): () => void; send(message: object): boolean };
 export type AgentAlert = { kind: AgentEventKind; agent: Agent; tabId: string; paneId: string; name: string; looking?: boolean };
 export type PaneInfo = { id: string; label: string; kind: 'terminal' | 'editor' | 'chat' | 'launcher'; agent?: Agent; attention: boolean; asking: boolean; working: boolean; focused: boolean; cache?: ClaudeCache; worktree?: WorktreeMark };
-export type TabInfo = { id: string; label: string; kind?: 'chat' | 'launcher'; count: number; panes: PaneInfo[]; agent?: Agent; attention: boolean; asking: boolean; working: boolean; cache?: ClaudeCache; worktree?: WorktreeMark; alerts?: number };
+export type TabInfo = { id: string; label: string; kind?: 'chat' | 'launcher'; count: number; panes: PaneInfo[]; agent?: Agent; attention: boolean; asking: boolean; working: boolean; cache?: ClaudeCache; worktree?: WorktreeMark; alerts?: number; pinned?: boolean };
 export type WorkspaceStatus = { id: string; name: string; loaded: boolean; attention: number; tabs: TabInfo[]; activeTab: string };
 // The shell lists every project's tabs in its sidebar, so a project exposes them here instead of drawing its own tab strip.
 // `forceAsk`: the sidebar X and Delete on a sidebar row always confirm. Shortcuts, middle-click and the pane's own close button still follow the confirm settings.
@@ -424,7 +424,11 @@ ${where}`, [
   }, [report]);
 
   // ---- tabs and pane trees ----
-  const commitTabs = useCallback((next: PaneTab[]) => { refs.paneTabs.current = next; setPaneTabs(next); }, []);
+  // The orchestrator tab is pinned to the top of the project: whatever moves the tabs (drag, 탭을 위로/아래로 이동, a restored layout), it stays first.
+  const commitTabs = useCallback((list: PaneTab[]) => {
+    const at = list.findIndex(tab => isOrchestratorTab(tab.pane)), next = at > 0 ? [list[at], ...list.slice(0, at), ...list.slice(at + 1)] : list;
+    refs.paneTabs.current = next; setPaneTabs(next);
+  }, []);
   const activePane = () => refs.paneTabs.current.find(tab => tab.id === refs.activeTab.current)?.pane ?? null;
   const tabOf = (leafId: string) => refs.paneTabs.current.find(tab => findLeaf(tab.pane, leafId));
   const commitTab = useCallback((tabId: string, next: Pane | null) => commitTabs(refs.paneTabs.current.map(tab => tab.id === tabId ? { ...tab, pane: next } : tab)), [commitTabs]);
@@ -712,7 +716,7 @@ ${where}`, [
     const list = leafList(tab.pane);
     const focusedId = refs.tabFocus.current[tab.id], current = list.find(leaf => leaf.id === focusedId) || list[0];
     return { id: tab.id, label: tabLabel(tab), kind: current?.kind === 'chat' ? 'chat' : !current || current.kind === 'launcher' ? 'launcher' : undefined, count: list.length, agent: current?.kind === 'chat' ? current.agent ?? 'claude' : current && current.kind !== 'editor' ? agentOf(current.id) : undefined, attention: list.some(leaf => attention[leaf.id]), asking: list.some(leaf => attention[leaf.id] === 'attention'), working: list.some(leaf => working.has(leaf.id)), cache: list.length === 1 ? cacheOf(list[0].id) : undefined, worktree: list.length === 1 ? worktreeMarks[list[0].id] : undefined,
-      ...(list.length === 1 && orchestratorAlerts[list[0].id] && { alerts: orchestratorAlerts[list[0].id] }),
+      ...(list.length === 1 && orchestratorAlerts[list[0].id] && { alerts: orchestratorAlerts[list[0].id] }), ...(isOrchestratorTab(tab.pane) && { pinned: true }),
       panes: list.length > 1 ? list.map(leaf => ({ id: leaf.id, label: leafLabel(leaf), kind: leaf.kind === 'editor' ? 'editor' : leaf.kind === 'chat' ? 'chat' : leaf.kind === 'launcher' ? 'launcher' : 'terminal', agent: leaf.kind === 'editor' ? undefined : leaf.kind === 'chat' ? leaf.agent ?? 'claude' : agentOf(leaf.id), attention: Boolean(attention[leaf.id]), asking: attention[leaf.id] === 'attention', working: working.has(leaf.id), focused: leaf.id === current?.id, cache: cacheOf(leaf.id), worktree: worktreeMarks[leaf.id] })) : [] };
   }));
   useEffect(() => {

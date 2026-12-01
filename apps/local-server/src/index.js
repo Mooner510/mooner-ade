@@ -46,7 +46,7 @@ import { createRemoteUi, listFolders, gzipReply, cachedReply, CACHED_ACTIONS } f
 import { createLazyOutput, filledMessage, head, MAX_REPLY } from './lazy-output.js';
 import { terminalAsks, terminalTitle } from './terminal-question.js';
 import { chatLaunchFiles } from './chat-launch-files.js';
-import { finishRequest, orchestratorSettings, overview as orchestratorOverview, transcriptTail } from './orchestrator.js';
+import { finishRequest, ORCHESTRATOR_MODEL, orchestratorSettings, overview as orchestratorOverview, transcriptTail } from './orchestrator.js';
 import { builtinWorkspaceRequest, chatWorktreeRoute, peerWorktree } from './chat-worktree-routes.js';
 import { pluginPrompt, withPluginCommands } from './slash-commands.js';
 import { createChatTextStore } from './chat-text.js';
@@ -1227,7 +1227,9 @@ async function route(action, input, project, plugin = null) {
           if (input.auth !== undefined && input.auth !== 'login' && input.auth !== 'key') throw fault('INVALID_INPUT', '잘못된 로그인 방식입니다.');
           const auth = input.auth ?? agentKeys.defaultAuth(agent);
           if (auth === 'key' && !agentKeys.hasKey(agent)) throw fault('API_KEY_MISSING', 'API 키가 등록되어 있지 않습니다. 설정 → AI 툴에서 등록하세요.', 409);
-          chat = await openChat(project, id, { cwd, agent, defaults: { ...defaults, ...(last && typeof last === 'object' ? last : {}), auth } });
+          // The orchestrator (from the window only) starts on its own model, not on what the project's chats last picked.
+          const orchestrating = input.role === 'orchestrator' && !plugin;
+          chat = await openChat(project, id, { cwd, agent, defaults: orchestrating ? { ...defaults, ...ORCHESTRATOR_MODEL[agent], auth } : { ...defaults, ...(last && typeof last === 'object' ? last : {}), auth } });
           // A plugin asks for the chat to be shown: windows with this project open add it as a tab.
           if (input.show === true) broadcast(project, { type: 'plugin/chat', id, agent, cwd });
         } finally { project.openingChats--; }
@@ -1413,7 +1415,8 @@ async function route(action, input, project, plugin = null) {
       if (ok(input.permissionMode) && input.permissionMode !== 'bypassPermissions') pick.permissionMode = input.permissionMode;
       if (input.model !== undefined) { pick.model = ok(input.model) ? input.model : null; pick.effort = ok(input.effort) ? input.effort : null; }
       else if (input.effort !== undefined) pick.effort = ok(input.effort) ? input.effort : null;
-      if (Object.keys(pick).length) {
+      // The orchestrator's own picks stay in that chat: they are neither its default nor the next ordinary chat's.
+      if (Object.keys(pick).length && chat.role() !== 'orchestrator') {
         const file = path.join(project.directory, 'last-picks.json'), all = await readJson(file, {}).catch(() => ({}));
         const merged = Object.fromEntries(Object.entries({ ...all[chat.agent], ...pick }).filter(([, value]) => value != null));
         await writeJson(file, { ...all, [chat.agent]: merged }).catch(() => {});

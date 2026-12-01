@@ -6,6 +6,10 @@ import { execFile } from 'node:child_process';
 
 export const ORCHESTRATOR_DEFAULTS = Object.freeze({ auto: false, done: 'push', prBase: '', note: '', hourlyCap: 20, stallMinutes: 10 });
 export const DONE_POLICIES = ['report', 'commit', 'push', 'pr'];
+// What a new orchestrator chat starts on, whatever the project last picked or Settings say for chats: watching and routing is many short turns
+// over overviews and transcripts, so a mid model on low effort (Claude Sonnet) answers well and cheaply. The user may switch any one chat; the
+// switch stays in that chat and never becomes this default or the project's last pick.
+export const ORCHESTRATOR_MODEL = Object.freeze({ claude: Object.freeze({ model: 'sonnet', effort: 'low' }), codex: Object.freeze({ effort: 'low' }), cursor: Object.freeze({}) });
 // Settings > orchestrator (app settings `orchestrator`), trusted no further than type and range.
 export function orchestratorSettings(value) {
   const input = value && typeof value === 'object' && !Array.isArray(value) ? value : {}, out = { ...ORCHESTRATOR_DEFAULTS };

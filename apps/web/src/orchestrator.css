@@ -174,3 +174,5 @@
 /* The orchestrator tab in the sidebar: how many chats need the user (main.tsx). */
 .orch-tab-count { flex: none; display: inline-grid; place-items: center; min-width: 16px; height: 16px; margin-left: 4px; padding: 0 4px; border-radius: 999px; background: var(--ask); color: #fff; font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; animation: orch-pop .3s var(--ease-out) both; }
 .orch-filters .orch-dot::after { content: none; }
+/* The pinned orchestrator tab heads the project's tabs, with a thin line under it. */
+li:has(> .folder-tab[data-pinned]) { margin-bottom: 3px; padding-bottom: 3px; border-bottom: 1px solid var(--border); }
