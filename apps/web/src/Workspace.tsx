@@ -1,4 +1,4 @@
-import { appKey, appKeyInTerminal, keyBelongsToField, keyPlace, matches, showAppKey } from './shortcuts';
+import { appKey, appKeyInTerminal, appKeysOf, keyBelongsToField, keyPlace, matches, showAppKey, withKey } from './shortcuts';
 export { matches } from './shortcuts';
 import { openSettingsSection } from './app-events';
 import { sections, type Section } from './settings-sections';
@@ -1465,7 +1465,10 @@ ${where}`, [
     if (item) await launch(item.command, where);
   }
   const navCommands: Command[] = [
-    { id: 'focusChat', label: '채팅 입력창으로 돌아가기', icon: 'chat', run: focusChat },
+    // Bound to plain Space by default, so then it only acts with the focus on nothing (not on a button, a field, the terminal, a dialog) while the focused pane is a chat;
+    // the palette (and any key the user gave it) still goes back to the chat from anywhere.
+    { id: 'focusChat', label: '채팅 입력창으로 돌아가기', icon: 'chat', run: focusChat,
+      when: event => !matches('space', event) || (!event.repeat && (event.target === document.body || event.target === document.documentElement) && findLeaf(activePane(), refs.focus.current)?.kind === 'chat') },
     ...Array.from({ length: 9 }, (_, index): Command => ({ id: `pane${index + 1}`, label: index === 8 ? '마지막 pane' : `${index + 1}번 pane`, hidden: true, run: () => focusPaneAt(index) })),
     { id: 'nextEditorTab', label: '편집기의 다음 파일 탭', icon: 'arrowRight', run: () => cycleEditorTab(1), when: editorFocused },
     { id: 'prevEditorTab', label: '편집기의 이전 파일 탭', icon: 'arrowLeft', run: () => cycleEditorTab(-1), when: editorFocused },
@@ -1533,7 +1536,7 @@ ${where}`, [
     ...projectCommands
   ];
   // A hidden agent drops out of the palette too (ids: newClaude, splitCodex, …).
-  const commands = allCommands.filter(command => !hiddenAgents.includes(command.id.replace(/^(?:new|split)/, '').replace(/Chat$/, '').toLowerCase())).map(command => ({ ...command, keys: appKey(settings.appKeys, command.id) }));
+  const commands = allCommands.filter(command => !hiddenAgents.includes(command.id.replace(/^(?:new|split)/, '').replace(/Chat$/, '').toLowerCase())).map(command => ({ ...command, keys: appKey(appKeysOf(settings), command.id) }));
   refs.commands.current = commands;
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -1721,7 +1724,7 @@ ${where}`, [
       {mobile && <IconButton icon="panelLeft" className="bar-icon mobile-menu" label="프로젝트와 탭" tip="header" dot={false} onClick={() => setDrawer(open => !open)} />}
       <div className="split-button">
         <button className="bar-button new-tab" aria-label="새 터미널 탭" onClick={() => run(() => newTab())}><Icon name="plus" /><span>새 탭</span></button>
-        <button ref={launcherButton} className="bar-button caret" data-tip={`새 탭 종류 선택 (${showAppKey(settings.appKeys, 'launcher')})`} aria-label="새 탭 종류 선택" aria-haspopup="dialog" aria-expanded={menuOpen} onPointerDown={event => { if (menuOpen) event.preventDefault(); }} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setMenuOpen(true); } }} onClick={() => { if (menuOpen) closeLauncherMenu(); else setMenuOpen(true); }}><Icon name="chevronDown" size={14} /></button>
+        <button ref={launcherButton} className="bar-button caret" data-tip={withKey('새 탭 종류 선택', showAppKey(appKeysOf(settings), 'launcher'))} aria-label="새 탭 종류 선택" aria-haspopup="dialog" aria-expanded={menuOpen} onPointerDown={event => { if (menuOpen) event.preventDefault(); }} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setMenuOpen(true); } }} onClick={() => { if (menuOpen) closeLauncherMenu(); else setMenuOpen(true); }}><Icon name="chevronDown" size={14} /></button>
         {menuOpen && <><button className="context-dismiss" aria-label="메뉴 닫기" tabIndex={-1} onClick={closeLauncherMenu} />
           <LauncherMenu mode={settings.defaultMode} items={launchers} nudge={settings.chatTipPending} consoles={pluginsState?.plugins.filter(plugin => plugin.console && plugin.id).map(plugin => ({ id: plugin.id!, name: plugin.name, icon: <PluginIcon plugin={plugin} size={18} /> }))} onModeChange={onModeChange} onClose={closeLauncherMenu} onLaunch={command => { closeLauncherMenu(); run(() => launch(command, 'tab')); }} /></>}
       </div>
@@ -1735,17 +1738,17 @@ ${where}`, [
           <span className="m-title-name">{basename(project.root.replace(/\\/g, '/'))}</span>
           <span className="m-title-sub"><Icon name="branch" size={11} />{git.branch || '브랜치 없음'}<i aria-hidden="true">, </i>{shortPath(project.root)}</span>
         </button>
-        : <button className="palette-button" onClick={() => run(openPalette)} aria-label="명령 팔레트"><Icon name="search" /><span>{basename(project.root.replace(/\\/g, '/'))}</span><kbd>{showAppKey(settings.appKeys, 'palette')}</kbd></button>}
+        : <button className="palette-button" onClick={() => run(openPalette)} aria-label="명령 팔레트"><Icon name="search" /><span>{basename(project.root.replace(/\\/g, '/'))}</span><kbd>{showAppKey(appKeysOf(settings), 'palette')}</kbd></button>}
       {/* One joined group like the split button on the left: each tool reads as its own button, with no loose gaps between them. */}
       <div className="bar-tools" role="group" aria-label="패널과 설정">
-      <button className={`bar-button ${!noGit && gitOpen ? 'on' : ''}`} data-tip={noGit ? 'Git 저장소가 없습니다.' : `Git 커밋 그래프 (${showAppKey(settings.appKeys, 'gitLog')})`} aria-label="Git 커밋 그래프" aria-disabled={noGit || undefined} aria-pressed={noGit ? undefined : gitOpen} style={noGit ? { opacity: 0.4, cursor: 'default', background: 'transparent', color: 'var(--muted)' } : undefined} onPointerEnter={noGit ? undefined : preloadMonaco} onFocus={noGit ? undefined : preloadMonaco} onClick={() => { if (noGit) setGitNote(true); else toggleGit(); }}>
+      <button className={`bar-button ${!noGit && gitOpen ? 'on' : ''}`} data-tip={noGit ? 'Git 저장소가 없습니다.' : `Git 커밋 그래프 (${showAppKey(appKeysOf(settings), 'gitLog')})`} aria-label="Git 커밋 그래프" aria-disabled={noGit || undefined} aria-pressed={noGit ? undefined : gitOpen} style={noGit ? { opacity: 0.4, cursor: 'default', background: 'transparent', color: 'var(--muted)' } : undefined} onPointerEnter={noGit ? undefined : preloadMonaco} onFocus={noGit ? undefined : preloadMonaco} onClick={() => { if (noGit) setGitNote(true); else toggleGit(); }}>
         <Icon name="graph" />{(git.additions > 0 || git.deletions > 0) && <span className="diffstat"><ins>+{git.additions}</ins><del>−{git.deletions}</del></span>}</button>{gitNote && noGit && <span className="bar-note" role="status">Git 저장소가 없는 폴더예요. 터미널에서 git init 을 하면 커밋 그래프를 쓸 수 있어요.</span>}
-      <button className={`bar-button ${feedbackOpen && !errorsOpen ? 'on' : ''}`} data-tip={`피드백 요청 (${showAppKey(settings.appKeys, 'feedback')})${newsCount ? ', 처리 상태가 바뀐 피드백이 있어요' : ''}`} aria-label="피드백 요청" aria-pressed={feedbackOpen && !errorsOpen} onClick={toggleFeedback}><Icon name="feedback" />{newsCount > 0 && <i className="feedback-dot bar-news" aria-hidden="true" />}</button>
+      <button className={`bar-button ${feedbackOpen && !errorsOpen ? 'on' : ''}`} data-tip={`${withKey('피드백 요청', showAppKey(appKeysOf(settings), 'feedback'))}${newsCount ? ', 처리 상태가 바뀐 피드백이 있어요' : ''}`} aria-label="피드백 요청" aria-pressed={feedbackOpen && !errorsOpen} onClick={toggleFeedback}><Icon name="feedback" />{newsCount > 0 && <i className="feedback-dot bar-news" aria-hidden="true" />}</button>
       {onOpenRemotePc && <button className="bar-button" data-tip="다른 PC에 접속" aria-label="다른 PC에 접속" onClick={onOpenRemotePc}><Icon name="laptop" /></button>}
       {headerPlugins.map(plugin => <button key={plugin.id} className={`bar-button ${pluginShown?.id === plugin.id ? 'on' : ''}`} data-tip={`플러그인: ${plugin.name}`} aria-label={plugin.name} aria-pressed={pluginShown?.id === plugin.id} onClick={() => togglePlugin(plugin.id!)}><PluginIcon plugin={plugin} /></button>)}
       <ErrorTabButton scope={root} pressed={errorsOpen} onClick={toggleErrors} />
       <IconButton icon="chart" tip="header" label="사용 기록" className="bar-icon" onClick={onOpenUsage} />
-      <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : '설정'} dot={pluginUpdates > 0} keys={showAppKey(settings.appKeys, 'settings')} className="bar-icon" onClick={onOpenSettings} />
+      <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : '설정'} dot={pluginUpdates > 0} keys={showAppKey(appKeysOf(settings), 'settings')} className="bar-icon" onClick={onOpenSettings} />
       </div>
     </header>
     <ErrorToast scope={root} active={active} />
@@ -1791,7 +1794,7 @@ ${where}`, [
       </svg>
       <div className="chat-mode-tip-body">
         <strong>변경사항 패널이 Git 그래프로 바뀌었어요</strong>
-        <p>상단 Git 버튼에는 커밋하지 않은 <span className="diffstat"><ins>+</ins><del>−</del></span> 줄 수만 보여요. 누르면 아래에서 커밋 그래프가 올라와 브랜치, 체크아웃, 머지, 리베이스, 체리픽을 IntelliJ처럼 바로 할 수 있어요. ({showAppKey(settings.appKeys, 'gitLog')})</p>
+        <p>상단 Git 버튼에는 커밋하지 않은 <span className="diffstat"><ins>+</ins><del>−</del></span> 줄 수만 보여요. 누르면 아래에서 커밋 그래프가 올라와 브랜치, 체크아웃, 머지, 리베이스, 체리픽을 IntelliJ처럼 바로 할 수 있어요. ({showAppKey(appKeysOf(settings), 'gitLog')})</p>
         <div className="chat-mode-tip-actions">
           <button className="primary" onClick={() => { setGitOpen(true); setSettings(previous => ({ ...previous, gitTipPending: false })); }}>Git 그래프 열기<Icon name="arrowRight" size={14} /></button>
           <button onClick={() => setSettings(previous => ({ ...previous, gitTipPending: false }))}>확인</button>

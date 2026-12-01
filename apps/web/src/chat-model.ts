@@ -1323,8 +1323,8 @@ export const chatKeyDefs = [
   { id: 'modelNext', label: '다음 모델로 전환', keys: 'ctrl+alt+arrowright' }, { id: 'modelPrev', label: '이전 모델로 전환', keys: 'ctrl+alt+arrowleft' }, { id: 'stash', label: '입력 임시 보관 / 복원', keys: 'ctrl+s' },
   // Chat-wide keys (chat-keys.ts): the approval/plan/question card while one waits, and moving through the conversation. Matched with shortcuts.ts `matches`, so `mod` is ⌘ on a Mac.
   { id: 'cardAllow', label: '카드: 허용 / 승인 / 답변 보내기', keys: 'mod+enter' }, { id: 'cardAllowMore', label: '카드: 이 세션에서 허용 / 편집 허용으로 승인', keys: 'mod+alt+enter' }, { id: 'cardMore', label: '카드: 허용 방식 메뉴 / 계획 수정 요청', keys: 'alt+enter' },
-  { id: 'turnPrev', label: '이전 요청으로 이동', keys: 'alt+arrowup' }, { id: 'turnNext', label: '다음 요청으로 이동', keys: 'alt+arrowdown' }, { id: 'threadTop', label: '대화 맨 위로', keys: 'mod+home' }, { id: 'threadBottom', label: '대화 맨 아래로', keys: 'mod+end' },
-  { id: 'find', label: '대화 안 찾기', keys: 'mod+f' }, { id: 'copyAnswer', label: '마지막 답변 복사', keys: 'mod+shift+c' }, { id: 'copyCode', label: '마지막 코드 블록 복사', keys: 'mod+alt+shift+c' }
+  { id: 'turnPrev', label: '이전 요청으로 이동', keys: '' }, { id: 'turnNext', label: '다음 요청으로 이동', keys: '' }, { id: 'threadTop', label: '대화 맨 위로', keys: 'mod+home' }, { id: 'threadBottom', label: '대화 맨 아래로', keys: 'mod+end' },
+  { id: 'find', label: '대화 안 찾기', keys: 'mod+f' }, { id: 'copyAnswer', label: '마지막 답변 복사', keys: 'mod+shift+c' }, { id: 'copyCode', label: '마지막 코드 블록 복사', keys: 'alt+shift+c' }
 ] as const;
 export type ChatKeyId = typeof chatKeyDefs[number]['id'];
 export const chatKey = (overrides: Record<string, string> | undefined, id: ChatKeyId) => overrides?.[id] || chatKeyDefs.find(def => def.id === id)!.keys;
@@ -1336,6 +1336,7 @@ export function comboOf(event: { code: string; key: string; metaKey: boolean; ct
 // Bare keys (and Shift+letter) would swallow typing, so a binding needs Ctrl/Alt/⌘ or Shift with a non-character key.
 export const validCombo = (combo: string) => { const parts = combo.split('+'), key = parts.at(-1)!; return parts.length > 1 && (parts.some(part => ['meta', 'ctrl', 'alt'].includes(part)) || key.startsWith('arrow') || ['home', 'end', 'pageup', 'pagedown'].includes(key) || /^f\d{1,2}$/.test(key)); };
 export function showCombo(combo: string): string {
+  if (!combo) return ''; // a command with no key
   const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
   const names: Record<string, string> = mac ? { meta: '⌘', ctrl: '⌃', alt: '⌥', shift: '⇧', arrowup: '↑', arrowdown: '↓', arrowleft: '←', arrowright: '→' } : { meta: 'Win', ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', arrowup: '↑', arrowdown: '↓', arrowleft: '←', arrowright: '→' };
   const keyNames: Record<string, string> = { backquote: '`', backslash: '\\', comma: ',', period: '.', slash: '/', semicolon: ';', quote: "'", equal: '=', minus: '-', bracketleft: '[', bracketright: ']' };

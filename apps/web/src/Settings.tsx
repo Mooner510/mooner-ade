@@ -1,4 +1,4 @@
-import { appKey, appKeyDefs, appKeyInTerminalByDefault, combosOverlap, showAppKey } from './shortcuts';
+import { appKey, appKeyDefs, appKeysOf, combosOverlap, defaultKeys, keymaps, showAppKey, type Keymap } from './shortcuts';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { api } from './api';
 import { edgeHaptic, haptic, hapticSupported, hapticTarget } from './haptic';
@@ -954,9 +954,8 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
 function ShortcutKeys({ settings, onChange }: { settings: Settings; onChange(settings: Settings): void }) {
   const query = useContext(settingsQuery);
   const [editing, setEditing] = useState(''), [note, setNote] = useState('');
-  const definitions = [...appKeyDefs.map(def => ({ ...def, scope: 'appKeys' as const })), ...chatKeyDefs.map(def => ({ ...def, group: chatKeyGroup(def.id), scope: 'chatKeys' as const }))];
-  const current = (def: typeof definitions[number]) => def.scope === 'appKeys' ? appKey(settings.appKeys, def.id)! : chatKey(settings.chatKeys, def.id as typeof chatKeyDefs[number]['id']);
-  const inTerminal = (def: typeof definitions[number]) => settings.termKeys?.[def.id] ?? appKeyInTerminalByDefault(settings, def.id);
+  const definitions = [...appKeyDefs.map(def => ({ ...def, keys: defaultKeys(def, undefined, settings.keymap), scope: 'appKeys' as const })), ...chatKeyDefs.map(def => ({ ...def, group: chatKeyGroup(def.id), scope: 'chatKeys' as const }))];
+  const current = (def: typeof definitions[number]) => def.scope === 'appKeys' ? appKey(appKeysOf(settings), def.id)! : chatKey(settings.chatKeys, def.id as typeof chatKeyDefs[number]['id']);
   const same = (combo: string, keys: string) => combo === keys || (Boolean(combo) && Boolean(keys) && combosOverlap(combo, keys));
   const changed = definitions.some(def => !same(current(def), def.keys)) || Object.keys(settings.termKeys ?? {}).length > 0;
   const bind = (def: typeof definitions[number], combo: string) => {
@@ -969,10 +968,6 @@ function ShortcutKeys({ settings, onChange }: { settings: Settings; onChange(set
     onChange({ ...settings, [def.scope]: back ? rest : { ...rest, [def.id]: combo }, ...(def.scope === 'appKeys' && back ? { termKeys: termRest } : {}) });
     setEditing(''); setNote('');
   };
-  const setInTerminal = (def: typeof definitions[number], on: boolean) => {
-    const { [def.id]: _drop, ...rest } = settings.termKeys ?? {};
-    onChange({ ...settings, termKeys: on === appKeyInTerminalByDefault(settings, def.id) ? rest : { ...rest, [def.id]: on } });
-  };
   const capture = (event: KeyboardEvent<HTMLButtonElement>, def: typeof definitions[number]) => {
     if (event.nativeEvent.isComposing) return;
     event.preventDefault(); event.stopPropagation();
@@ -982,7 +977,9 @@ function ShortcutKeys({ settings, onChange }: { settings: Settings; onChange(set
     bind(def, combo);
   };
   return <>
-    <Row title="단축키 초기화" hint="앱과 채팅의 단축키를 모두 기본값으로 되돌립니다."><button type="button" disabled={!changed} onClick={() => { onChange({ ...settings, appKeys: {}, chatKeys: {}, termKeys: {} }); setEditing(''); setNote(''); }}><Icon name="refresh" size={13} />단축키 초기화</button></Row>
+    <Row title="키맵" hint={keymaps.find(item => item.id === (settings.keymap ?? 'ade'))?.hint ?? ''}>
+      <Dropdown label="키맵" value={settings.keymap ?? 'ade'} options={keymaps.map(item => ({ value: item.id, label: item.label }))} onChange={value => { onChange({ ...settings, keymap: value as Keymap }); setEditing(''); setNote(''); }} /></Row>
+    <Row title="단축키 초기화" hint="직접 바꾼 앱과 채팅의 단축키를 모두 지웁니다. 키맵은 그대로입니다."><button type="button" disabled={!changed} onClick={() => { onChange({ ...settings, appKeys: {}, chatKeys: {}, termKeys: {} }); setEditing(''); setNote(''); }}><Icon name="refresh" size={13} />단축키 초기화</button></Row>
     <p className="setting-note">단축키를 클릭한 뒤 새 조합을 누르세요. Esc 또는 다른 곳을 클릭하면 취소합니다.</p>
     {note && <p className="hint" role="alert">{note}</p>}
     {[...new Set(definitions.map(def => def.group))].map(group => {
@@ -993,9 +990,8 @@ function ShortcutKeys({ settings, onChange }: { settings: Settings; onChange(set
       {items.map(def => {
         const id = `${def.scope}:${def.id}`, custom = !same(current(def), def.keys) || (def.scope === 'appKeys' && settings.termKeys?.[def.id] !== undefined);
         return <div key={id} className="setting-hit"><span>{def.label}</span><span className="key-edit">
-          {def.scope === 'appKeys' && <label className="key-term"><input type="checkbox" checked={inTerminal(def)} onChange={event => setInTerminal(def, event.target.checked)} />터미널에서도</label>}
           <button type="button" className="kbd-edit" aria-label={`${def.label} 단축키 변경`} aria-pressed={editing === id} onClick={() => { setEditing(id); setNote(''); }} onKeyDown={event => editing === id && capture(event, def)} onBlur={() => setEditing('')}>
-            {editing === id ? '키를 누르세요…' : current(def) ? <kbd>{def.scope === 'appKeys' ? showAppKey(settings.appKeys, def.id) : showCombo(current(def))}</kbd> : <span className="key-none">없음</span>}
+            {editing === id ? '키를 누르세요…' : current(def) ? <kbd>{def.scope === 'appKeys' ? showAppKey(appKeysOf(settings), def.id) : showCombo(current(def))}</kbd> : <span className="key-none">없음</span>}
           </button>
           <button type="button" disabled={!custom} title={def.keys ? '기본값으로' : '단축키 지우기'} aria-label={`${def.label} 단축키 ${def.keys ? '되돌리기' : '지우기'}`} onClick={() => bind(def, def.keys)}><Icon name="refresh" size={13} /></button>
         </span></div>;
