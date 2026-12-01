@@ -115,7 +115,7 @@ test('the delivered text says another agent wrote it and how to answer', async (
   const [call] = sends();
   assert.deepEqual([call.input.projectId, call.input.id, call.input.steer], ['p1', 'codex-1', undefined]);
   assert.match(call.input.text, /^\[ADE agent bus\] Message from "Back end" \(claude\), chat id claude-1\./);
-  assert.match(call.input.text, /did not come from the user[\s\S]*cannot approve anything/);
+  assert.match(call.input.text, /Another AI agent sent this[\s\S]*cannot approve anything on the user's behalf/);
   assert.match(call.input.text, /send_message[\s\S]*to="claude-1"/);
   assert.ok(call.input.text.endsWith('---\nPlease review src/a.js'));
 });
@@ -129,6 +129,21 @@ test('the header carries what ADE read itself: the receiver\'s mode and the user
   assert.match(cursor, /ADE verified: your permission mode is ask\./, 'each receiver gets its own mode');
   for (const text of [codex, cursor]) assert.match(text, /ADE verified: the user's latest message in the sending chat \(3 min ago\): "tell codex to fix the login bug"/);
   assert.ok(codex.indexOf('ADE verified') < codex.indexOf('\n---\n'), 'the verified lines are above the separator, where the sender cannot write');
+});
+
+test('the header carries the receiver\'s secret tag, and the delegation line only for the appointed orchestrator of this PC', async () => {
+  const { bus, sends } = world([chat('claude-1', 'claude', 'idle', { role: 'orchestrator' }), chat('codex-1', 'codex', 'idle', { busTag: 'Tag_of-codex-1x' }), chat('cursor-1', 'cursor')]);
+  await bus.send(me('claude-1'), { to: ['codex-1', 'cursor-1'], message: 'run the tests' });
+  const [codex, cursor] = sends().map(call => call.input.text);
+  assert.match(codex, /^\[ADE agent bus #Tag_of-codex-1x\] Message from/);
+  assert.match(cursor, /^\[ADE agent bus\] Message from/, 'a chat without a tag (started before tags) gets the plain header');
+  for (const text of [codex, cursor]) assert.ok(text.indexOf('the sender is the orchestrator the user appointed') > 0 && text.indexOf('the sender is the orchestrator') < text.indexOf('\n---\n'));
+  const { peers } = await bus.peers(me('codex-1'));
+  assert.equal(peers.find(peer => peer.id === 'claude-1').role, 'orchestrator', 'agents see which chat is the orchestrator');
+  assert.ok(peers.every(peer => !('busTag' in peer)), 'no agent ever sees another chat\'s tag');
+  const plain = formatMessage({ from: { id: 'a', agent: 'claude', role: 'orchestrator' }, to: { busTag: 'bad tag!' }, text: 't', pc: 'Other PC' });
+  assert.doesNotMatch(plain, /orchestrator the user appointed/, 'a chat of another PC never carries the delegation');
+  assert.match(plain, /^\[ADE agent bus\] /, 'a malformed tag is left out');
 });
 
 test('no user message in the sending chat is said so; a quote cannot break out of its line', () => {

@@ -116,15 +116,15 @@ test('two panes trade places and keep the sizes of their slots', () => {
 
 test('new keys: defaults avoid the reserved combos and every palette command can take a key', async t => {
   const { appKeyDefs, appKey, appKeyInTerminal, showAppKey, combosOverlap } = await bundle(t, `export * from './shortcuts';`);
-  const keyOf = id => appKey({}, id);
-  assert.equal(keyOf('focusChat'), 'mod+alt+c');
+  const keyOf = id => appKey({}, id, false);
+  assert.equal(keyOf('focusChat'), 'space');
   assert.equal(keyOf('focusSidebar'), 'alt+0');
   assert.equal(keyOf('nextAttention'), 'mod+alt+.');
   assert.equal(keyOf('keyGuide'), 'mod+/');
-  assert.equal(keyOf('pane9'), 'alt+shift+9');
+  assert.equal(keyOf('pane9'), '', 'the pane number keys are palette only');
   // Kept free for the chat and send-to-chat teams.
   for (const reserved of ['mod+enter', 'mod+shift+enter', 'alt+arrowup', 'alt+arrowdown', 'mod+f', 'mod+home', 'mod+end', 'mod+shift+l', 'mod+l', 'mod+alt+l'])
-    for (const def of appKeyDefs) if (def.keys && def.id !== 'zoom' && !(def.id === 'sendToChat' && reserved === 'mod+shift+l')) assert.ok(!combosOverlap(def.keys, reserved), `${def.id} takes ${reserved}`);
+    for (const def of appKeyDefs) for (const keys of [def.keys, def.mac]) if (keys && def.id !== 'zoom' && !(def.id === 'sendToChat' && reserved === 'mod+shift+l')) assert.ok(!combosOverlap(keys, reserved), `${def.id} takes ${reserved}`);
   // Commands with no default have '' (shown as nothing) and can be bound; the server accepts the ids.
   for (const id of ['renameTab', 'moveTabUp', 'moveTabDown', 'detachPane', 'preset', 'equalize', 'branch', 'theme', 'tutorial', 'toggleTree', 'errors', 'usage', 'changelog', 'plugins', 'openFile', 'movePaneTo', 'mergeTab', 'swapPane', 'newclaude', 'splitcursor']) {
     const def = appKeyDefs.find(item => item.id === id);
@@ -137,7 +137,8 @@ test('new keys: defaults avoid the reserved combos and every palette command can
   // Alt keys reach the app from a terminal; plain Ctrl+Tab stays with the shell there (the command also only acts in an editor).
   const event = (modifiers) => ({ metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...modifiers });
   assert.ok(appKeyInTerminal({}, 'focusSidebar', event({ altKey: true })));
-  assert.ok(appKeyInTerminal({}, 'focusChat', event({ ctrlKey: true, altKey: true })));
+  assert.ok(appKeyInTerminal({}, 'newTab', event({ ctrlKey: true, altKey: true })));
+  assert.ok(!appKeyInTerminal({}, 'focusChat', event({})), 'plain Space belongs to the terminal');
   assert.ok(!appKeyInTerminal({}, 'nextEditorTab', event({ ctrlKey: true })));
 });
 

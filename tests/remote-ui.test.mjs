@@ -177,3 +177,12 @@ test('swipeClose: a long or quick swipe to the left closes the drawer, a short o
   const scroll = make(); scroll.gesture([[250, 400, 0], [248, 440, 50], [240, 520, 100], [100, 600, 150]]);
   assert.equal(scroll.closed.length, 0); assert.equal(scroll.nav.style.transform ?? '', '');
 });
+
+test('keyboardOpen: the phone strip folds away only when a text field has the focus and the viewport lost the height of a keyboard', async () => {
+  const { keyboardOpen, KEYBOARD_MIN } = await import('../apps/web/src/mobile.ts');
+  assert.equal(keyboardOpen(800, 480, true), true);
+  assert.equal(keyboardOpen(800, 480, false), false, 'a short viewport without a focused field (split screen, resized window) is not a keyboard');
+  assert.equal(keyboardOpen(800, 800, true), false, 'a focused field with the keyboard closed (back button)');
+  assert.equal(keyboardOpen(800, 800 - KEYBOARD_MIN, true), false, 'a browser bar sliding away is smaller than any keyboard');
+  assert.equal(keyboardOpen(800, 800 - KEYBOARD_MIN - 1, true), true);
+});

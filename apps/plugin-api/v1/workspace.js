@@ -168,7 +168,7 @@ const settingFields = [
   'gitFetchPrune gitFilesByDir gitFirstParent gitLinear gitLogDock gitLogHeight gitLogLimit',
   'gitLongEdges gitMerges gitMine gitNoMerges gitPrettyDate gitProtected gitRefsLeft gitSaturation',
   'gitSort gitTagNames gitTipPending gitUpdateMethod hintsSeen idleCompact idleCompactMinK',
-  'interactiveUi letterSpacing lineHeight live mcpTrust merge minimumContrast narrow none',
+  'interactiveUi keymap letterSpacing lineHeight live mcpTrust merge minimumContrast narrow none',
   'notifyApproval notifyDone notifyLooking notifySound onboarded optionAsMeta reviewWidth',
   'rightClickPaste scrollSensitivity scrollback sidebarCompact sidebarWidth soundAttention soundDone',
   'soundVolume soundVolumeExtended statusItems statusLeft statusRight summary systemRefresh termKeys',

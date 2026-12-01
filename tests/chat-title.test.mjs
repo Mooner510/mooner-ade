@@ -13,3 +13,12 @@ test('chat titles prefer rename, then AI, then agent, then the first non-slash p
   assert.equal(cleanChatTitle('<pasted_content> 붙여넣기 </pasted_content>'), '붙여넣기');
   assert.equal(resolveUi({ custom: 'UI' }, [{ kind: 'user', text: 'prompt' }]), 'UI');
 });
+
+test('a chat started by another agent is named after what it was asked, not the bus header', () => {
+  const text = '[ADE agent bus] Message from claude chat "x"\nADE verified: permission mode default\n---\nCreate notes.txt with a hello line.';
+  const batch = `${text}\n\n=====\n\n[ADE agent bus] Message from codex\n---\nsecond`;
+  for (const resolve of [resolveChatTitle, resolveUi]) {
+    assert.equal(resolve({}, [{ kind: 'user', text }]), 'Create notes.txt with a hello line.');
+    assert.equal(resolve({}, [{ kind: 'user', text: batch }]), 'Create notes.txt with a hello line.');
+  }
+});

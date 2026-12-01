@@ -84,25 +84,23 @@ RTX HDR 프로필을 되돌리려면 관리자 PowerShell에서 실행합니다.
 
 ### 자주 쓰는 단축키
 
-`mod`는 macOS의 ⌘, Windows의 Ctrl입니다. 설정에서 단축키를 바꿀 수 있고, 명령 팔레트의 모든 명령에 키를 정할 수 있습니다.
+`mod`는 macOS의 ⌘, Windows의 Ctrl입니다. macOS와 Windows가 서로 다른 키는 `Mac / Windows`로 나란히 적었습니다. 설정에서 단축키를 바꿀 수 있고, 명령 팔레트의 모든 명령에 키를 정할 수 있습니다.
 
 | 단축키 | 동작 |
 |---|---|
 | `mod+Alt+O` | 프로젝트 열기 |
-| `mod+Shift+T` | 새 탭 |
-| `mod+Shift+N` | 새 탭에서 실행할 도구 고르기 |
+| `⌘T` / `Ctrl+Shift+T` | 새 탭 |
 | `mod+Shift+P` / `F1` | 명령 팔레트 (`>` 명령, `#` 탭·채팅, `@` 파일, `,` 설정) |
 | `mod+/` | 단축키 한눈에 보기 |
-| `mod+Alt+C` | 어디서든 채팅 입력창으로 돌아가기 |
+| `Space` | 채팅 pane에서 아무 칸도 포커스되지 않았을 때 입력창으로 (그 밖에서는 팔레트의 "채팅 입력창으로 돌아가기") |
 | `Alt+0` | 사이드바의 현재 탭으로 (화살표로 이동) |
 | `mod+Alt+.` / `mod+Alt+,` | 다음 / 이전 확인 필요 탭 (질문·승인 먼저, 모든 프로젝트) |
-| `Alt+Shift+1…9` | 이 탭의 N번째 pane으로 |
-| `Ctrl+D` / `Ctrl+Shift+D` | 좌우 / 상하 분할 (macOS도 Ctrl, 편집기 안의 `Ctrl+D`는 편집기 몫) |
+| `⌘D` `⇧⌘D` / `Ctrl+Shift+D` `Ctrl+Shift+E` | 좌우 / 상하 분할 (`Ctrl+D`는 셸의 EOF라 쓰지 않고, 편집기 안의 `⌘D`는 편집기 몫) |
 | `mod+Shift+Enter` | 현재 칸 최대화 / 복원 |
 | `mod+Shift+G` | Git 커밋 그래프 |
 | `mod+,` | 설정 |
 
-전체 단축키와 세션 복구 방법은 [사용 안내](docs/LOCAL_IDE.md)를 참고하세요.
+설정 › 단축키 › 키맵에서 VS Code나 IntelliJ IDEA의 기본 키로 바꿀 수 있습니다. 전체 단축키와 세션 복구 방법은 [사용 안내](docs/LOCAL_IDE.md)를 참고하세요.
 
 ## 주요 기능
 

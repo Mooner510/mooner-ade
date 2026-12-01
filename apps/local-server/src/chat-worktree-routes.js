@@ -178,7 +178,9 @@ export async function chatWorktreeRoute(action, input, project) {
 // them). `chat/peers` answers it in full: the contract's shape drops what the bus needs (the user's latest message for the "ADE verified" line,
 // and each chat's worktree).
 // The built-in ADE control plugin (apps/desktop/builtin-plugins/ade-control) runs the window's commands and changes settings for an agent (index.js).
-const BUILTIN = { 'ade-control': { 'chat/peers': 'scope', 'ui/command': 'command arg target title path line column', 'settings/get': '', 'settings/patch': 'settings' }, 'agent-bus': { 'chat/peers': 'scope', 'chat/worktree/status': 'id detail', 'chat/worktree/diff': 'id file', 'chat/worktree/check': 'ids', 'chat/worktree/merge': 'id message by', 'chat/worktree/integrate': 'id from by', 'chat/worktree/list': '' } };
+const BUILTIN = { 'ade-control': { 'chat/peers': 'scope', 'ui/command': 'command arg target title path line column', 'settings/get': '', 'settings/patch': 'settings' }, 'agent-bus': { 'chat/peers': 'scope', 'chat/worktree/status': 'id detail', 'chat/worktree/diff': 'id file', 'chat/worktree/check': 'ids', 'chat/worktree/merge': 'id message by', 'chat/worktree/integrate': 'id from by', 'chat/worktree/list': '' },
+  // The built-in orchestrator (docs/ORCHESTRATOR.md): the full chat list (each chat's role and bus tag), the overview, a chat's last messages, and its settings.
+  orchestrator: { 'chat/peers': 'scope', 'orchestrator/overview': 'scope', 'orchestrator/read': 'id limit', 'settings/get': '' } };
 export function builtinWorkspaceRequest(plugin, action, input) {
   const fields = BUILTIN[plugin]?.[action];
   if (fields === undefined || !input || typeof input !== 'object') return null;

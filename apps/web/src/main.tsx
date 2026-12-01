@@ -1,4 +1,4 @@
-import { AppKeysContext, appKey, keyBelongsToField, keyPlace, matches, showAppKey } from './shortcuts';
+import { AppKeysContext, appKey, appKeysOf, keyBelongsToField, keyPlace, matches, showAppKey } from './shortcuts';
 import { QuickInput, type QuickRequest } from './QuickInput';
 import { installTooltips } from './tooltip';
 import { dragStartsOnButton, notePress } from './drag-guard';
@@ -10,14 +10,14 @@ import { Spotlight } from './Spotlight';
 import { BgAnimTip } from './BgAnimTip';
 import { api, basename, chooseFolder } from './api';
 import { RemotePcDialog, remoteBridge } from './RemotePc';
-import { closeRemote, isRemote, onRemoteBack, openEvents, remoteClient, remoteVibrate, startDataSaver, type Events } from './transport';
+import { closeRemote, hello, isRemote, onRemoteBack, openEvents, remoteClient, remoteVibrate, startDataSaver, type Events } from './transport';
 import { useClipboardInbox, WelcomeClipBar } from './ClipboardShare';
-import { setDrawer, useDrawer, useMobile, useSwipeClose, closeDrawer } from './mobile';
+import { setDrawer, useDrawer, useMobile, useSwipeClose, useSwipeOpen, useSwipeOpenChoice, closeDrawer, openDrawer, noKeyboard } from './mobile';
 import { agentNames, defaultSettings, migrateSettings, syncMonacoTheme, TOUR_VERSION, type Settings } from './Editor';
 import { installThemes, nextTheme, themeById } from './themes';
 import { playSound } from './sound';
 import { Icon, IconButton, type IconName } from './Icon';
-import { settingsSections, type Section } from './settings-sections';
+import { visibleSections, type Section } from './settings-sections';
 import { KeyGuide } from './KeyGuide';
 import { bindKeyGuide, bindSettingsSection, openKeyGuide, openSettingsSection } from './app-events';
 import { attentionTargets, nextAttention } from './attention-nav';
@@ -46,7 +46,7 @@ import { FeedbackPanel } from './FeedbackPanel';
 import { FeedbackCapture } from './FeedbackCapture';
 import { bytesToBase64 } from './feedback-model';
 import type { FileLocation } from './file-buffer';
-import { useFitMenu } from './use-fit-menu';
+import { menuKeys, useFitMenu } from './use-fit-menu';
 import { canCapture, endCapture, ensureDraft, feedbackCall, openFeedback, refreshFeedback, requestCapture, useFeedback } from './feedback-store';
 import '@material-symbols/font-400/outlined.css';
 import '@fontsource-variable/inter/wght.css';
@@ -257,16 +257,6 @@ function MenuKeys({ keys }: { keys: string }) {
   return <>{parts.map((part, index) => <kbd key={index}>{part}</kbd>)}</>;
 }
 
-// Arrow-key walk through a popup menu's enabled buttons, Escape closes it (shared by the tab and project menus).
-function menuKeys(ref: { current: HTMLDivElement | null }, onClose: () => void) {
-  return (event: React.KeyboardEvent) => {
-    if (event.key === 'Escape') { event.preventDefault(); onClose(); return; }
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-    event.preventDefault();
-    const buttons = [...(ref.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])], at = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    buttons[(at + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
-  };
-}
 
 // Right-click menu for a sidebar project: show its folder in the file manager, pick a file to open, or open the whole project in an editor found on this computer.
 function ProjectMenu({ target, handle, onPickFile, onClose }: { target: ProjectMenuTarget; handle?: WorkspaceHandle; onPickFile(): void; onClose(): void }) {
@@ -383,6 +373,9 @@ function Shell() {
   const mobile = useMobile(), drawer = useDrawer();
   const drawerRef = useRef(drawer); drawerRef.current = drawer;
   useSwipeClose(shell, mobile && drawer, closeDrawer);
+  const swipeOpenOn = useSwipeOpenChoice();
+  // The shell is drawn only once a project is open (the welcome page comes first), so the hook must run again when it appears.
+  useSwipeOpen(shell, mobile && !drawer && swipeOpenOn && entries.length > 0, openDrawer);
   // On a phone the back gesture closes the dialog on top, then the drawer; with nothing open the app goes back to its PC list.
   useEffect(() => onRemoteBack(() => {
     const dialogs = document.querySelectorAll('dialog[open]'), top = dialogs[dialogs.length - 1];
@@ -560,7 +553,7 @@ function Shell() {
     select: index => { const entry = entriesRef.current[index === 8 ? entriesRef.current.length - 1 : index]; if (entry) setActiveRoot(entry.root); },
     cycle: step => { const list = entriesRef.current; if (list.length > 1) setActiveRoot(list[(Math.max(0, list.findIndex(entry => entry.root === current)) + step + list.length) % list.length].root); },
     close: () => void closeProject(current), add: () => setPicker(true), toggle: () => setCompact(value => !value), settings: () => setSettingsOpen('default'),
-    tutorial: () => setSettings(previous => ({ ...previous, onboarded: false }))
+    tutorial: () => { if (!isRemote) setSettings(previous => ({ ...previous, onboarded: false })); }
   };
   // Stable identity, so a project that is not being shown does not re-render when another changes.
   const projectCommands = useMemo<Command[]>(() => [
@@ -575,7 +568,7 @@ function Shell() {
     { id: 'nextAttention', label: '다음 확인 필요 탭/pane으로 이동', icon: 'alert', run: () => keyActions.current.attention(1) },
     { id: 'prevAttention', label: '이전 확인 필요 탭/pane으로 이동', icon: 'alert', run: () => keyActions.current.attention(-1) },
     // Not inside the editor: Monaco's Ctrl+/ comments the line out.
-    { id: 'keyGuide', label: '단축키 한눈에 보기', icon: 'keyboard', run: openKeyGuide, when: event => keyPlace(event.target) !== 'editor' },
+    ...(noKeyboard() ? [] : [{ id: 'keyGuide', label: '단축키 한눈에 보기', icon: 'keyboard' as const, run: openKeyGuide, when: (event: KeyboardEvent) => keyPlace(event.target) !== 'editor' }]),
     { id: 'changelog', label: '변경 내역 보기', icon: 'sparkles', run: () => keyActions.current.changelog() },
     ...Array.from({ length: 9 }, (_, index): Command => ({ id: `project${index + 1}`, label: index === 8 ? '마지막 프로젝트' : `${index + 1}번 프로젝트`, hidden: true, run: () => actions.current.select(index) }))
   ], []);
@@ -626,7 +619,7 @@ function Shell() {
       }
       list.push({ id: `proj:${entry.root}`, kind: 'project', label: project, icon: 'folder', detail: entry.root, run: () => setActiveRoot(entry.root) });
     }
-    for (const section of settingsSections) list.push({ id: `set:${section.id}`, kind: 'setting', label: `설정: ${section.label}`, icon: section.icon, run: () => openSettingsSection(section.id) });
+    for (const section of visibleSections(remoteClient === 'phone')) list.push({ id: `set:${section.id}`, kind: 'setting', label: `설정: ${section.label}`, icon: section.icon, run: () => openSettingsSection(section.id) });
     return list;
   };
   const paletteHost = useMemo<PaletteHost>(() => ({ entries: () => paletteEntries.current() }), []);
@@ -653,7 +646,8 @@ function Shell() {
   const picking: PickerProps = { ready, recent, open, errorScope: current || 'shell', onOpen: addProject, onCreate: createProject, onClone: cloneProject, onPin: (root, pinned) => void api<Recent[]>('recent/pin', { root, pinned }).then(setRecent).catch(report), onRemove: async root => setRecent(await api<Recent[]>('recent/remove', { root })) };
   // Shown on first run (and again on request) as a full-screen practice copy of the app over the real screen, which stays inert until it
   // fades away onto it; finishing or skipping saves `onboarded` with the other settings.
-  const touring = booted && !settings.onboarded;
+  // A remote window never runs the tutorial.
+  const touring = booted && !settings.onboarded && !isRemote;
   touringRef.current = touring;
   // Every card the app starts by itself waits its turn (notices.ts): the tour, then the changelog after an update, the Git card, the Chat card, this tip, the pointers. A card floats over the
   // window with a very light blur behind it (Spotlight) that leaves the element it is about sharp.
@@ -705,12 +699,12 @@ function Shell() {
     { id: 'feedbackCapture', label: '피드백: 화면 캡쳐', icon: 'captureWindow', run: () => { if (!canCapture()) throw new Error('이 브라우저는 화면 캡쳐를 지원하지 않습니다. 이미지를 붙여넣거나 파일로 추가하세요.'); requestCapture('element'); } },
     { id: 'tutorial', label: '둘러보기 다시 보기', icon: 'book', run: () => actions.current.tutorial() },
     { id: 'theme', label: `색 테마 전환 (${nextTheme(settings.theme).label})`, icon: 'palette', run: () => setSettings(previous => ({ ...previous, theme: nextTheme(previous.theme).id })) },
-    { id: 'keyGuide', label: '단축키 한눈에 보기', icon: 'keyboard', run: openKeyGuide },
+    ...(noKeyboard() ? [] : [{ id: 'keyGuide', label: '단축키 한눈에 보기', icon: 'keyboard' as const, run: openKeyGuide }]),
     { id: 'changelog', label: '변경 내역 보기', icon: 'sparkles', run: () => setChangelogOpen(true) },
     { id: 'palette', label: '명령 팔레트', hidden: true, run: openWelcomePalette },
     { id: 'palette2', label: '명령 팔레트(F1)', hidden: true, run: openWelcomePalette }
   ];
-  welcomeCommands.current = welcomeList.map(command => ({ ...command, keys: appKey(settings.appKeys, command.id) }));
+  welcomeCommands.current = welcomeList.map(command => ({ ...command, keys: appKey(appKeysOf(settings), command.id) }));
   const welcome = booted && !entries.length;
   useEffect(() => {
     if (!welcome) return;
@@ -726,6 +720,11 @@ function Shell() {
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
   }, [welcome, report]);
+  // The exit button of a remote window: ask first, then close the link (back to the PC list on a phone, closes the window on a PC).
+  const confirmExit = async () => {
+    const choice = await new Promise<string | null>(resolve => setWelcomeQuick(previous => { previous?.request.resolve(null); return { key: (previous?.key ?? 0) + 1, request: { kind: 'pick', title: '정말 Remote를 끝내고 나갈까요?', items: [{ id: 'yes', label: '확인' }, { id: 'no', label: '취소' }], resolve } }; }));
+    if (choice === 'yes') closeRemote?.();
+  };
   const welcomeQuickDialog = welcomeQuick && createPortal(<QuickInput key={welcomeQuick.key} request={welcomeQuick.request} onClose={() => setWelcomeQuick(current => current?.key === welcomeQuick.key ? null : current)} />, document.body);
   if (!entries.length) return booted ? <><main className="welcome" inert={touring}><PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} />{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}<AppUpdate compact={false} /></main><WelcomeClipBar connection={connection} onOpen={() => setSettingsOpen('plugins')} /><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError && <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div>}</div>;
 
@@ -749,15 +748,18 @@ function Shell() {
     setFolded(previous => { const next = new Set(previous); if (move.expand) next.delete(root); else next.add(root); return next; });
   };
 
-  return <AppKeysContext.Provider value={settings.appKeys}><div ref={shell} inert={touring} className={`shell ${compact ? 'compact' : ''} ${mobile ? 'mobile' : ''} ${mobile && drawer ? 'drawer-open' : ''}`} style={{ '--rail-w': mobile ? 'min(86vw, 340px)' : compact ? '52px' : `${settings.sidebarWidth}px` } as React.CSSProperties}>
+  // The phone app: leaving for the PC list is the first thing in the drawer, a labelled button apart from the small icons at the bottom.
+  const phoneHome = Boolean(closeRemote && mobile && remoteClient === 'phone');
+  return <AppKeysContext.Provider value={appKeysOf(settings)}><div ref={shell} inert={touring} className={`shell ${compact ? 'compact' : ''} ${mobile ? 'mobile' : ''} ${mobile && drawer ? 'drawer-open' : ''}`} style={{ '--rail-w': mobile ? 'min(78vw, 288px)' : compact ? '52px' : `${settings.sidebarWidth}px` } as React.CSSProperties}>
     {mobile && drawer && <button type="button" className="drawer-scrim" aria-label="프로젝트 목록 닫기" onClick={() => setDrawer(false)} />}
     <nav className="projects" aria-label="프로젝트와 탭" data-feedback-region="사이드바" inert={mobile && !drawer}
       // Picking a tab or pane in the drawer takes you there; the drawer gets out of the way (buttons on a row, like close or fold, keep it open).
       onClickCapture={event => { if (mobile && (event.target as Element).closest('.folder-tab, .group-head, .group-pane') && !(event.target as Element).closest('button')) setTimeout(() => setDrawer(false)); }}>
+      {phoneHome && <button type="button" className="m-home" onClick={closeRemote!}><Icon name="arrowLeft" size={16} /><span><b>PC 목록으로</b>{hello?.host?.name && <small>{hello.host.name}에 연결됨</small>}</span></button>}
       <div className="projects-head">
         {!compact && <strong>프로젝트</strong>}<span className="spacer" />
-        {!compact && <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(settings.appKeys, 'addProject')} onClick={onAddProject} />}
-        <IconButton icon={compact ? 'chevronsRight' : 'chevronsLeft'} label={`사이드바 ${compact ? '펼치기' : '접기'}`} keys={showAppKey(settings.appKeys, 'toggleProjects')} onClick={() => setCompact(value => !value)} />
+        {!compact && <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />}
+        <IconButton icon={compact ? 'chevronsRight' : 'chevronsLeft'} label={`사이드바 ${compact ? '펼치기' : '접기'}`} keys={showAppKey(appKeysOf(settings), 'toggleProjects')} onClick={() => setCompact(value => !value)} />
       </div>
       <div className="folders" role="tree" aria-label="프로젝트와 탭" onKeyDown={onTreeKey}
         onDragOver={event => { if (!projectDrag) return; const last = entries[entries.length - 1]; if (!last || last.root === projectDrag) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; hapticTarget(`p:${last.root}:true`); setProjectDrop(previous => previous?.root === last.root && previous.after ? previous : { root: last.root, after: true }); }}
@@ -767,7 +769,7 @@ function Shell() {
           const item = status[entry.root] || idle, name = item.name || shortName(entry.root), selected = entry.root === current, open = !folded.has(entry.root);
           const asking = item.tabs.some(tab => tab.asking);
           const owner = () => handles.current.get(entry.root);
-          const hint = `${name}\n${entry.root}\n${showAppKey(settings.appKeys, `project${Math.min(index + 1, 9)}`)}`;
+          const hint = [name, entry.root, showAppKey(appKeysOf(settings), `project${Math.min(index + 1, 9)}`)].filter(Boolean).join('\n');
           // The drag handle is the row itself; the drop target is the whole project block (its tab rows included), so a drop that lands a little
           // below the folder name still moves the project instead of being refused and flying back.
           const projectSource = {
@@ -811,7 +813,7 @@ function Shell() {
               <span className="folder-name" data-tip-overflow="">{name}</span>
               {asking ? <span className="question-alert" role="img" aria-label="응답 필요" title="질문, 승인 대기"><Icon name="alert" size={15} /></span> : item.attention > 0 && <i className="attn-dot" aria-label="확인 필요" title={`확인이 필요한 터미널 ${item.attention}개`} />}
               <span className="folder-actions">
-                <button tabIndex={-1} aria-label={`${name}에 새 탭`} title={`새 터미널 탭 (${showAppKey(settings.appKeys, 'newTab')})`} onClick={event => { event.stopPropagation(); setActiveRoot(entry.root); owner()?.newTab(); }}><Icon name="plus" size={14} /></button>
+                <button tabIndex={-1} aria-label={`${name}에 새 탭`} title={`새 터미널 탭 (${showAppKey(appKeysOf(settings), 'newTab')})`} onClick={event => { event.stopPropagation(); setActiveRoot(entry.root); owner()?.newTab(); }}><Icon name="plus" size={14} /></button>
                 <button tabIndex={-1} aria-label={`${name} 프로젝트 닫기`} onClick={event => { event.stopPropagation(); void closeProject(entry.root, true); }}><Icon name="x" size={14} /></button>
               </span>
             </div>
@@ -868,8 +870,9 @@ function Shell() {
                   event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', pane || tab.id);
                   setDrag({ root: entry.root, id: tab.id, ...(pane ? { pane } : {}) });
                 };
+                // The orchestrator tab is pinned first (Workspace commitTabs): it does not drag, and nothing lands above it.
                 const dnd = {
-                  draggable: true,
+                  draggable: !tab.pinned,
                   onPointerDownCapture: notePress,
                   onDragStart: (event: React.DragEvent) => startDrag(event),
                   onDragEnd: endTabDrag
@@ -878,12 +881,12 @@ function Shell() {
                 const trail = (pane: { id: string; asking: boolean; attention: boolean; working: boolean }) => { if (state(pane) !== 'working') return null; const h = [...pane.id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0); /* per-row lap time and phase, stable across renders */ return <span className="agent-trail" aria-hidden="true" style={{ '--lap': `${3.8 + (h % 5) * .35}s`, '--phase': `${-(h % 7) * .7}s` } as React.CSSProperties}><i /><i /><i /><i /></span>; };
                 const alert = (pane: { asking: boolean; attention: boolean }) => pane.asking ? <span className="question-alert" role="img" aria-label="응답 필요"><Icon name="alert" size={15} /></span> : pane.attention && <i className="attn-dot" aria-label="확인 필요" />;
                 if (!tab.panes.length) return <li key={tab.id} role="none" className={`${dragging ? 'dragging' : ''} ${merging ? 'drop-merge' : ''}`} {...dnd}>
-                  <div role="treeitem" aria-selected={on} {...treeItem(`t:${entry.root}\t${tab.id}`, 2)} className={`folder-tab ${on ? 'active' : ''}`} data-kind={tab.kind} data-agent={tab.agent} data-agent-state={state(tab)}
+                  <div role="treeitem" aria-selected={on} {...treeItem(`t:${entry.root}\t${tab.id}`, 2)} className={`folder-tab ${on ? 'active' : ''}`} data-pinned={tab.pinned || undefined} data-kind={tab.kind} data-agent={tab.agent} data-agent-state={state(tab)}
                     onClick={select} onKeyDown={event => rowKeys(event, select, () => owner()?.closeTab(tab.id, true))} onContextMenu={event => openMenu(event)}
                     onDoubleClick={() => owner()?.renameTab(tab.id)} onAuxClick={event => { if (event.button === 1) owner()?.closeTab(tab.id); }}>
                     <span className="folder-tab-mark" aria-hidden="true"><Icon name={tab.kind === 'launcher' ? 'plus' : tab.agent || (tab.kind === 'chat' ? 'claude' : 'terminal')} size={13} />{tab.kind === 'chat' && <span className="mark-chat"><Icon name="chat" size={9} /></span>}</span><span className="folder-tab-label" data-tip-overflow="">{tab.label}</span>{on && trail(tab)}{tab.worktree && <WorktreeRowMark mark={tab.worktree} />}
                     {!on && settings.cacheTimer && tab.cache && <CacheTimer cache={tab.cache} working={tab.working} warn={settings.cacheWarn} quiet />}
-                    {alert(tab)}{close}
+                    {tab.alerts ? <span className="orch-tab-count" role="img" aria-label={`확인 필요 ${tab.alerts}`}>{tab.alerts}</span> : alert(tab)}{close}
                   </div>{dropHint}</li>;
                 // A split tab: a header that drags the whole tab, and one row per terminal that drags just that terminal.
                 return <li key={tab.id} role="none" className={`folder-group ${on ? 'active' : ''} ${dragging ? 'dragging' : ''} ${merging ? 'drop-merge' : ''}`} {...dnd}
@@ -917,11 +920,11 @@ function Shell() {
       </div>
       <AppUpdate compact={compact} />
       <div className="projects-foot">
-        {compact && <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(settings.appKeys, 'addProject')} onClick={onAddProject} />}
+        {compact && <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />}
         <IconButton icon="sparkles" label={changelogUnread ? '변경 내역 (읽지 않은 버전 있음)' : '변경 내역'} dot={changelogUnread} onClick={() => setChangelogOpen(true)} />
-        {closeRemote && <IconButton icon="arrowLeft" label={remoteClient === 'desktop' ? '창 닫기' : 'PC 목록으로'} onClick={closeRemote} />}
         <span className="spacer" /><AppVersion /><span className="spacer" />
-        <IconButton icon="book" label="둘러보기 다시 보기" className={tourHintShown ? 'hint-anchor' : ''} onClick={() => { setSkippedTour(false); actions.current.tutorial(); }} />
+        {closeRemote ? <IconButton icon="exit" label="나가기" onClick={() => void confirmExit()} />
+          : <IconButton icon="book" label="둘러보기 다시 보기" className={tourHintShown ? 'hint-anchor' : ''} onClick={() => { setSkippedTour(false); actions.current.tutorial(); }} />}
         {tourHintShown && <Hint title="둘러보기는 언제든 다시 볼 수 있어요" text="이 버튼을 누르면 처음부터 다시 시작해요." onDone={() => setSkippedTour(false)} />}
       </div>
       {!compact && <div className="projects-resizer" role="separator" tabIndex={0} aria-orientation="vertical" aria-label="사이드바 너비 조절 (더블클릭: 기본값)" aria-valuemin={160} aria-valuemax={480} aria-valuenow={settings.sidebarWidth}
@@ -944,6 +947,7 @@ function Shell() {
     {menu && <TabMenu target={menu} tabs={status[menu.root]?.tabs ?? []} handle={handles.current.get(menu.root)} onClose={() => setMenu(null)} />}
     {settingsModal}
     {keyGuideModal}
+    {welcomeQuickDialog}
     {animTipCard}
     {changelogModal}
     {usageModal}

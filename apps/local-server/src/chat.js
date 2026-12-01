@@ -1,7 +1,7 @@
 import { pageOf, slimEvents } from './chat-replay.js';
 import { spawn } from 'node:child_process';
 import { existsSync, promises as fs } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
@@ -111,6 +111,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (defaults.auth === 'login' || defaults.auth === 'key') meta.auth = defaults.auth;
   }
   if (saved !== null && (meta.agent ?? 'claude') !== agent) throw fault('INVALID_INPUT', '저장된 대화의 에이전트가 다릅니다.');
+  // This chat's secret for the agent bus header (chat-prompt.js busPrompt). Made with the chat, before its first message (the agent bus may write to it
+  // before it ever started) and saved with the first send, so every start of the chat gets the same prompt.
+  if (!meta.busTag) meta.busTag = randomBytes(12).toString('base64url');
   cwd = meta.cwd ?? cwd;
   let events = [], seq = 0;
   try {
@@ -121,7 +124,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
 
   const state = { agent, capabilities: chatCapabilities(agent), status: 'idle', model: meta.model ?? null, effort: meta.effort ?? null, worktree: meta.worktree === true, addDirs: meta.addDirs, permissionMode: meta.permissionMode ?? 'default', sandbox: meta.sandbox ?? null, network: meta.network === true, runEverything: meta.runEverything === true, sessionId: meta.sessionId ?? null, costUsd: agent === 'claude' ? meta.costBase : null, turns: 0, durationMs: 0,
     contextTokens: 0, contextWindow: null, autoCompact: null, tokens: zero(), slashCommands: [], commandInfo: [], tools: [], pending: 0, error: null, startedAt: Date.now(),
-    segmentTitles: { custom: '', ai: '', agent: '' }, chatTitle: '', liveTasks: [] }; // liveTasks: subagents (Agent call ids) running in the current child
+    segmentTitles: { custom: '', ai: '', agent: '' }, chatTitle: '', liveTasks: [], ...(meta.role === 'orchestrator' && { role: 'orchestrator' }) }; // liveTasks: subagents (Agent call ids) running in the current child
   // apiKey: this chat's CLI runs on an API key (Settings > AI 툴, or the user's own environment), not the CLI login. The UI then shows "API Usage"
   // instead of a share of the plan's limits. Read from what the child is launched with, so it follows the setting from the next start on.
   state.cwd = meta.worktreePath ?? cwd; // the folder the CLI runs in: the UI shows file paths under it as relative paths
@@ -271,7 +274,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const { on, minK } = idleSetting(), skip = idleCompactSkip({ on, minK, cache, lead: idleLead, now: Date.now(), tried: idleCompactTried, busy: await idleCompactBlock(true) });
     idleCompactTried = cache.at;
     if (skip) { void syncIdleCompact(); return; }
-    try { await chatApi.send('/compact', [], { idle: true }); } catch { /* refused (busy, stopped by a limit): not tried again in this window */ }
+    try { await chatApi.send('/compact', [], { idle: true, by: 'ade' }); } catch { /* refused (busy, stopped by a limit): not tried again in this window */ }
   }
   // The CLI writes the transcript a moment after it reports the response.
   const refreshCacheSoon = () => { clearTimeout(cacheLater); cacheLater = setTimeout(() => void refreshCache(), 500); cacheLater.unref?.(); };
@@ -295,6 +298,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   let compacting = false; // the CLI is summarizing: it says nothing for up to minutes, so a reopened turn must not fall back to idle meanwhile
   // Claude: the message streaming right now per subagent ('' = main thread). Text deltas name no message; they belong to the latest start of their own stream.
   const streamIds = new Map(), toolInputSize = new Map();
+  const foregroundTasks = new Set(); // Agent/Bash calls the turn is blocked on (not backgrounded): a silent turn is not idle while one runs
   const taskIds = new Map(), approvals = new Map(), controls = new Map(), steers = new Map(); // steers: uuid -> { text, images, previews } sent into a running turn, not yet taken in by it
   const subTools = new Set(); // tool calls a subagent made; their results are not this conversation's turn
   let cursorAcpUsageAt = 0, cursorStorePoll = null, cursorStoreUntil = 0, cursorSummaryCount = null, cursorManualCompact = false;
@@ -335,7 +339,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const since = kept.findLastIndex(event => event.kind === 'divider');
     state.chatTitle = resolveChatTitle(state.segmentTitles, segmentUserEvents(kept, since));
   };
-  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
+  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, busTag: meta.busTag, role: meta.role, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
   // Most calls (every send, every child close) find nothing changed: identical content is not written again. A failed write is forgotten so the next call retries.
   let lastMeta = null;
   const saveMeta = () => {
@@ -832,7 +836,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if (followText && !turnOpen) {
           const saying = followText;
           followText = '';
-          queueMicrotask(() => chatApi.send(saying, []).catch(error => { emit({ kind: 'error', message: error.message ?? '이어서 보내지 못했습니다.' }); publish(); }));
+          queueMicrotask(() => chatApi.send(saying, [], { by: 'ade' }).catch(error => { emit({ kind: 'error', message: error.message ?? '이어서 보내지 못했습니다.' }); publish(); }));
         }
         if (agent === 'claude' && event.contextWindow) void refreshAutoCompact();
         if (agent === 'claude') refreshCacheSoon();
@@ -883,7 +887,10 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       await new Promise(resolve => setTimeout(resolve, 200));
     }
   }
-  function armQuiet() { clearTimeout(activityTimer); activityTimer = setTimeout(() => { if (reopened && turnOpen && !approvals.size && !compacting) { reopened = false; turnOpen = steers.size > 0; setStatus(); } }, quietMs); activityTimer.unref(); }
+  function armQuiet() { clearTimeout(activityTimer); activityTimer = setTimeout(() => {
+    // A tool the turn waits on (a long test run) emits nothing while it runs: that silence is not the end of the turn. Look again later; its result re-arms the timer too.
+    if (reopened && turnOpen && foregroundTasks.size) { armQuiet(); return; }
+    if (reopened && turnOpen && !approvals.size && !compacting) { reopened = false; turnOpen = steers.size > 0; setStatus(); } }, quietMs); activityTimer.unref(); }
   // SendMessage to a finished subagent resumes it: the CLI starts a task keyed by that SendMessage call but with the same task_id. Everything the pane
   // knows (card, tracker row, stop) hangs on the original Agent call, so the resumed run's events are renamed to it.
   const taskOwner = new Map(), taskAlias = new Map(); // task_id -> first call id; resume call id -> original call id
@@ -892,7 +899,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     event.toolUseId = taskAlias.get(event.toolUseId) ?? event.toolUseId;
   };
   // A subagent counts as running only while the child that started it lives: after a crash or an ADE restart nothing reports its end.
-  const trackTask = event => { const live = new Set(state.liveTasks); if (event.phase === 'start') { live.add(event.toolUseId); if (event.taskId) taskIds.set(event.toolUseId, event.taskId); } else { live.delete(event.toolUseId); taskIds.delete(event.toolUseId); } state.liveTasks = [...live];
+  const trackTask = event => { const live = new Set(state.liveTasks); if (event.phase === 'start') { live.add(event.toolUseId); if (event.background !== true) foregroundTasks.add(event.toolUseId); if (event.taskId) taskIds.set(event.toolUseId, event.taskId); } else { live.delete(event.toolUseId); foregroundTasks.delete(event.toolUseId); taskIds.delete(event.toolUseId); } state.liveTasks = [...live];
     // The last background task ended without a turn of its own: the pending restart or the idle countdown can go on now.
     if (event.phase !== 'start' && !live.size) { if (restartAfterTurn && quiet()) restart(); else setStatus(); }
   };
@@ -976,7 +983,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   function restartWhenQuiet() { if (quiet()) restart(); else { restartAfterTurn = true; state.restartPending = true; } }
   // Ends the child on purpose (restart, handoff, close). child is nulled first, so its close handler returns early: the subagents/tasks it took with it are
   // dropped here, or `quiet()` stays false (no idle kill, stale task UI).
-  function dropChild() { const proc = child; child = null; protocol?.dispose(); protocol = null; state.liveTasks = []; taskIds.clear(); subTools.clear(); proc.kill('SIGTERM'); return proc; }
+  function dropChild() { const proc = child; child = null; protocol?.dispose(); protocol = null; state.liveTasks = []; taskIds.clear(); foregroundTasks.clear(); subTools.clear(); proc.kill('SIGTERM'); return proc; }
   // --effort is a startup flag: a running child is replaced (the next message resumes the session) once it is not mid-turn.
   function restart() {
     restartAfterTurn = false; state.restartPending = false;
@@ -1000,11 +1007,12 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // Without a pick the CLI would follow ~/.claude/settings.json at every (re)start, so a change made in another project (or a terminal `/model`) would silently
     // switch this conversation on its next resume. The model and Effort it is running with are pinned to the chat instead.
     if (agent === 'claude') { let pinned = false; if (!meta.model && state.model) { meta.model = state.model; pinned = true; } if (meta.effort === undefined && state.effort && state.capabilities.efforts.includes(state.effort)) { meta.effort = state.effort; pinned = true; } if (pinned) await saveMeta(); }
-    const extra = agent === 'claude' && prepare ? await prepare(root, { chatId: id, projectId, agent, interactiveUi: meta.interactiveUi === true, fileLinks: meta.fileLinks === true, mediaBlocks: meta.mediaBlocks === true, colorChips: meta.colorChips === true, leanContext: meta.leanContext === true, worktreeGuide: meta.worktreeGuide === true }) : {};
+    const extra = agent === 'claude' && prepare ? await prepare(root, { chatId: id, projectId, agent, interactiveUi: meta.interactiveUi === true, fileLinks: meta.fileLinks === true, mediaBlocks: meta.mediaBlocks === true, colorChips: meta.colorChips === true, leanContext: meta.leanContext === true, worktreeGuide: meta.worktreeGuide === true, busTag: meta.busTag, role: meta.role }) : {};
     // A lean chat (claude-lean.js) on Windows with Git Bash starts without the PowerShell tool, unless the user set that choice themselves.
     const lean = agent === 'claude' && meta.leanContext ? await leanClaudeEnv({ env: { ...process.env, ...envNow() }, shells: detectShells(), configDir: meta.configDir, cwd: meta.worktreePath ?? cwd }) : {};
     const args = [...argsOf(executableArgs, meta.auth), ...(agent === 'claude' ? buildClaudeArgs({ sessionId: meta.sessionId, model: meta.model, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, resumeAt: meta.resumeAt, fork: meta.fork, ...extra }) : agent === 'codex' ? ['app-server'] : [...(meta.sandbox ? ['--sandbox', meta.sandbox] : []), 'acp'])];
-    if (agent !== 'claude') protocol = createChatProtocol(agent, { write, emit: handleEvent, trusted });
+    if (agent !== 'claude') protocol = createChatProtocol(agent, { write, emit: handleEvent, trusted,
+      ...(agent === 'cursor' && { cursorInstructions: () => chatPrompt(meta.interactiveUi !== false, true, agent, true, true) }) });
     if (agent === 'claude') {
       // Resolved right now (the catalog and the model may have arrived after the chat was opened), so the gauge matches what the CLI starts with.
       const model = meta.model ?? state.model, compactNow = await readAutoCompact(configDirOf(), cwd, concreteModel(model), maxContextForModel(model));
@@ -1038,7 +1046,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (agent === 'claude' && meta.sessionAllow?.length) await applySessionAllow(meta.sessionAllow);
     if (protocol) {
       try {
-        const ready = await protocol.initialize({ ...meta, tokens: state.tokens }, cwd, chatMcpServers({ chatId: id, projectId, agent }), chatPrompt(meta.interactiveUi === true, meta.fileLinks === true, agent, meta.mediaBlocks === true, meta.colorChips === true, meta.worktreeGuide === true));
+        const servers = chatMcpServers({ chatId: id, projectId, agent });
+        const instructions = agent === 'codex' ? chatPrompt(meta.interactiveUi === true, meta.fileLinks === true, agent, meta.mediaBlocks === true, meta.colorChips === true, meta.worktreeGuide === true, servers.some(server => server.name === 'agent_bus') ? meta.busTag : undefined, meta.role === 'orchestrator') : undefined;
+        const ready = await protocol.initialize({ ...meta, tokens: state.tokens }, cwd, servers, instructions);
         if (agent === 'cursor') cursorAppliedModel = ready?.modelApplied ?? null;
         if (ready?.modelRejected) { meta.model = undefined; meta.effort = undefined; await forgetRememberedModel(directory, agent); }
         await saveMeta();
@@ -1065,7 +1075,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   }
   function attach(proc) {
     if (agent === 'claude') { procCost = { base: null, fresh: !meta.sessionId || meta.fork === true || costMoved }; costMoved = false; }
-    child = proc; state.liveTasks = []; taskIds.clear(); subTools.clear(); // a replaced child took its subagents with it
+    child = proc; state.liveTasks = []; taskIds.clear(); foregroundTasks.clear(); subTools.clear(); // a replaced child took its subagents with it
     let buffer = '', stderr = '';
     const decoder = new StringDecoder('utf8');
     proc.stdout.on('data', chunk => {
@@ -1086,7 +1096,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     proc.once('close', (code, signal) => {
       if (child !== proc) return;
       const wasTurn = turnOpen;
-      child = null; protocol?.dispose(); protocol = null; turnOpen = false; reopened = false; compacting = false; clearTimeout(activityTimer); clearApprovals(); controls.clear(); dropSteers(); streamIds.clear(); toolInputSize.clear(); state.liveTasks = []; subTools.clear(); // A turn cut off before its result still spent these tokens.
+      child = null; protocol?.dispose(); protocol = null; turnOpen = false; reopened = false; compacting = false; clearTimeout(activityTimer); clearApprovals(); controls.clear(); dropSteers(); streamIds.clear(); toolInputSize.clear(); state.liveTasks = []; foregroundTasks.clear(); subTools.clear(); // A turn cut off before its result still spent these tokens.
       nextMessage(null); state.tokens = addTokens(state.tokens, turnDone); resetLive();
       const abort = !closed && !agentExitBenign(code, signal);
       const fail = (message, { store = true } = {}) => {
@@ -1177,7 +1187,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const limit = meta.limit;
     if (!limit?.stop?.live || limit.stop.compacted || !limit.compact || !state.sessionId || closed) return;
     limit.stop.compacted = true; limitBypass = true; void saveMeta().catch(reportStorage);
-    chatApi.send('/compact').catch(() => { limitBypass = false; });
+    chatApi.send('/compact', [], { by: 'ade' }).catch(() => { limitBypass = false; });
   }
 
   // A command that was running when the last server stopped never reported its end: it did not survive, and its card must not spin.
@@ -1209,10 +1219,10 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // Codex can fold the note into the live turn. Cursor has no steer, so the note waits until that turn ends and goes out as the next message.
   async function deliverNote(note) {
     if (agent === 'codex' && turnOpen) {
-      try { await chatApi.send(note, [], { steer: true }); return; }
+      try { await chatApi.send(note, [], { steer: true, by: 'ade' }); return; }
       catch { /* the turn ended before the steer landed */ }
     }
-    if (!turnOpen) { await chatApi.send(note, []); return; }
+    if (!turnOpen) { await chatApi.send(note, [], { by: 'ade' }); return; }
     followText = note;
   }
   const chatApi = {
@@ -1328,23 +1338,34 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         meta.sessionAllow = next; await saveMeta();
       }
       emit({ kind: 'denial_allow', toolUseIds: picked.map(item => item.toolUseId), retry, rules });
-      if (retry) await this.send(retryText(picked), [], { steer: turnOpen });
+      if (retry) await this.send(retryText(picked), [], { steer: turnOpen, by: 'ade' });
     },
     state: shown,
-    // What the user typed in this chat (not messages from other agents), newest first. The agent bus quotes it, in full, to the chat it messages: ADE reads it from the
+    // What the user typed in this chat (not messages from other agents, plugins or ADE itself: those carry `by`), newest first. The agent bus quotes it, in full, to the chat it messages: ADE reads it from the
     // chat's own record, so the receiver sees what the user actually asked for and no agent can reword, shorten or invent it. A queued steer counts (the user typed it
     // already); its later 'applied' event repeats the same text and is skipped.
     recentUserInstructions(limit = 3, max = 4000) {
       const out = [];
       for (let i = events.length - 1; i >= 0 && out.length < limit; i--) {
         const event = events[i], said = event.kind === 'user' || (event.kind === 'steer' && event.phase === 'queued') ? event.text : null;
-        if (typeof said !== 'string' || !said.trim() || said.startsWith('[ADE agent bus]')) continue;
+        if (typeof said !== 'string' || !said.trim() || event.by || said.startsWith('[ADE agent bus')) continue;
         const text = said.trim();
         out.push({ text: text.slice(0, max), at: event.at, ...(text.length > max && { cut: text.length }) });
       }
       return out;
     },
     lastUserInstruction() { return this.recentUserInstructions(1)[0] ?? null; },
+    // The agent bus header's secret (chat-prompt.js busPrompt) and the chat's role: 'orchestrator' for the one chat the user appointed to supervise the project (docs/ORCHESTRATOR.md).
+    // Both reach only built-in plugins (index.js pluginApi); the role is set only from the window (orchestrator/appoint).
+    busTag: () => meta.busTag ?? '',
+    role: () => meta.role ?? '',
+    async setRole(role) {
+      const next = role === 'orchestrator' ? role : undefined;
+      if (next === meta.role) return;
+      meta.role = next; if (next) state.role = next; else delete state.role;
+      await saveMeta(); publish();
+      restartWhenQuiet(); // the role is part of the system prompt: a running child picks it up when it next starts
+    },
     // The API key (or the choice to use one) changed: a running child still has the old one in its environment, so it is replaced (same session)
     // right away when idle, or once the running turn ends. The next message starts a child with the new key.
     relaunch() { if (child) { restartWhenQuiet(); } },
@@ -1361,15 +1382,20 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // `steer` sends into the running turn: the CLI folds the line into that turn (one `result` for both; checked with claude 2.1.322),
     // so turn state is left alone. ponytail: a steer racing the turn's last event may open a second turn, status then flickers idle once.
     // `prompt`: what the agent gets instead of `input` (a plugin's chat command: the thread shows `/name args`, the agent reads the plugin's prompt).
-    async send(input, images = [], { steer = false, artifact = false, previews = [], clientMessageId, idle = false, prompt } = {}) {
+    // `by`: who wrote it when not the user: 'plugin' (a plugin's workspace session, the agent bus included) or 'ade' (ADE's own notes, retries, /compact).
+    // Only text without `by` is quoted to other agents as the user's own words (recentUserInstructions).
+    async send(input, images = [], { steer = false, artifact = false, previews = [], clientMessageId, idle = false, prompt, by } = {}) {
+      const author = by === 'plugin' || by === 'ade' ? { by } : {};
       live();
-      const text = await chatText.prepare(input), agentText = typeof prompt === 'string' ? prompt : text;
+      const prepared = await chatText.prepare(input), agentText = typeof prompt === 'string' ? prompt : prepared;
+      // A bus message names this chat's secret tag for the agent only; the thread (and every device or export that reads it) shows the plain header.
+      const text = meta.busTag ? prepared.replaceAll(`[ADE agent bus #${meta.busTag}]`, '[ADE agent bus]') : prepared;
       live();
       if (turnOpen && steer && child) {
         if (!state.capabilities.steer) throw fault('CHAT_UNSUPPORTED', state.capabilities.limitations.steer, 409);
         const uuid = randomUUID(), sendText = takeShellContext(text) + agentText, shells = shellTaken;
         steers.set(uuid, { text, images: images.length, previews, data: images, ...(agent === 'codex' && { sentText: sendText, shells }) });
-        emit({ kind: 'steer', phase: 'queued', uuid, text, images: images.length, previews, shells, ...(validMessageUuid(clientMessageId) && { clientMessageId }) });
+        emit({ kind: 'steer', phase: 'queued', uuid, text, images: images.length, previews, shells, ...author, ...(validMessageUuid(clientMessageId) && { clientMessageId }) });
         try {
           if (protocol) await protocol.send(sendText, images, { steer: true, clientUserMessageId: uuid });
           else await write(userLine(sendText, images, uuid));
@@ -1387,7 +1413,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const codexCompact = agent === 'codex' && /^\/compact\s*$/.test(text);
       if (codexCompact) { emit({ kind: 'delta', phase: 'compacting', active: true }); setStatus(); }
       // The message is shown right away; starting the process, a model change still in flight, or the previous turn's checkpoint must not delay it.
-      emit({ kind: 'user', text, images: images.length, previews, shells }); inflight = { text: sendText, images, uuid: randomUUID(), acked: false, produced: false, retried: false, idle };
+      emit({ kind: 'user', text, images: images.length, previews, shells, ...author }); inflight = { text: sendText, images, uuid: randomUUID(), acked: false, produced: false, retried: false, idle };
       setStatus();
       try {
         if (agent === 'cursor') { await new Promise(resolve => setImmediate(resolve)); await cursorSnapshot; }
@@ -1505,10 +1531,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       try { await this.send(text, held.flatMap(item => item.data), { previews: held.flatMap(item => item.previews ?? []) }); }
       catch (error) { emit({ kind: 'steer', phase: 'cancelled', uuid: '', text }); throw error; } // not sent: the text goes back into the input box
     },
-    // Whether the agent is told about UI blocks (and how to write file paths, see chat-prompt.js) is decided once, by the setting at the chat's first message, and kept: a later change would rewrite the system prompt
-    // and make the whole conversation miss the prompt cache. Chats that already had a session (older ones) never get it. Cursor has no system-prompt channel.
+    // Claude and Codex pin the setting when the chat starts to keep their system prompt cache. Cursor sends the current setting with the request.
     setInteractiveUi(value) {
-      if (meta.interactiveUi === undefined && !state.sessionId && !child && typeof value === 'boolean') { meta.interactiveUi = value; meta.fileLinks = true; }
+      if (typeof value !== 'boolean') return;
+      if (agent === 'cursor') meta.interactiveUi = value;
+      else if (meta.interactiveUi === undefined && !state.sessionId && !child) { meta.interactiveUi = value; meta.fileLinks = true; }
     },
     async warm() { live(); if (agent === 'cursor' && !closed && !child && !turnOpen) await start(); },
     async set({ model, effort, worktree, addDirs, permissionMode, configOption, sandbox, network, runEverything, auth }) {
@@ -1800,7 +1827,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (configuring) throw fault('CHAT_BUSY', '모델 설정을 적용 중입니다.', 409);
       if (turnOpen || approvals.size) throw fault('CHAT_BUSY', '응답이 끝난 뒤 새 대화를 시작할 수 있습니다.', 409);
       if (state.liveTasks.length && !force) throw fault('CHAT_BACKGROUND', '백그라운드 작업이 실행 중입니다. 새 대화를 시작하면 종료됩니다.', 409);
-      if (state.sessionId) await seedChat({ directory, id: randomUUID(), events: retainedEvents(), meta: { ...snapshotMeta(), limit: undefined } });
+      if (state.sessionId) await seedChat({ directory, id: randomUUID(), events: retainedEvents(), meta: { ...snapshotMeta(), limit: undefined, busTag: undefined, role: undefined } });
       restart();
       meta.resumeAt = undefined; meta.fork = false;
       clearApprovals(); dropSteers(false); turnOpen = false; meta.sessionId = undefined; meta.sessionAllow = undefined; meta.allowTools = undefined; meta.costBase = 0; if (meta.limit?.stop) delete meta.limit.stop; state.sessionId = null; state.costUsd = agent === 'claude' ? 0 : null; state.contextTokens = 0; state.tokens = zero(); resetLive(); state.turns = 0; state.durationMs = 0;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildGraph, makeView, sortView, layoutGraph, rowDrawing, firstParentReach, linearRun, foldedBetween, graphColor, headPriority, refGroups, prettyDate, javaHash, LONG_EDGE } from '../apps/web/src/git-graph.ts';
+import { buildGraph, makeView, sortView, layoutGraph, rowDrawing, firstParentReach, linearRun, foldedBetween, graphColor, headPriority, refGroups, prettyDate, phoneGitCols, javaHash, LONG_EDGE } from '../apps/web/src/git-graph.ts';
 
 // commits newest first: [hash, parents, time]
 const make = list => list.map(([h, p, t]) => ({ h, p, an: 'a', ae: 'a@a', at: t, ct: t, s: h }));
@@ -85,4 +85,13 @@ test('colours, head order, label groups, dates', () => {
   assert.equal(prettyDate(new Date(2026, 10, 18, 9, 5).getTime() / 1000, now), '오늘 09:05');
   assert.equal(prettyDate(new Date(2026, 10, 17, 9, 5).getTime() / 1000, now), '어제 09:05');
   assert.equal(prettyDate(new Date(2026, 0, 2, 9, 5).getTime() / 1000, now), '2026-01-02 09:05');
+});
+
+test('phoneGitCols sizes the author and date columns to their longest value', () => {
+  const now = new Date(2026, 10, 18, 12, 0).getTime(), sec = now / 1000;
+  const recent = [{ an: 'Kim', at: sec - 60, ct: sec - 60 }, { an: '문선호', at: sec - 3600, ct: sec - 3600 }];
+  assert.equal(phoneGitCols(recent, ['author', 'date'], true, false, now), 'minmax(260px, 1fr) calc(7ch + 18px) calc(11ch + 18px)');
+  const old = [...recent, { an: 'A very long committer name', at: sec - 90 * 86400, ct: sec - 90 * 86400 }];
+  assert.equal(phoneGitCols(old, ['author', 'date'], true, false, now), 'minmax(260px, 1fr) calc(14ch + 18px) calc(17ch + 18px)');
+  assert.equal(phoneGitCols(old, ['author'], false, false, now), 'minmax(260px, 1fr) calc(14ch + 18px)');
 });

@@ -236,6 +236,8 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     // A feedback submission from the server: { meta, images:[{path, mime}] } -> { ok, issueNumber?, error? }.
     submitFeedback: ({ meta, images }) => manager.submitFeedback({ meta, images }),
     queryFeedbackStatus: ({ keys, have }) => manager.queryFeedbackStatus({ keys, have }),
+    // The Hub id this PC's remote-access plugin is registered under (null when it was never set up here), read from its sealed data.
+    remoteHostId: () => { try { const id = JSON.parse(store.state.data['mooner-remote'] ?? 'null')?.hostId; return typeof id === 'string' && /^[\w-]{1,64}$/.test(id) ? id : null; } catch { return null; } },
     close: () => { clearInterval(storageRetry); sync.close(); manager.close(); }
   };
 }

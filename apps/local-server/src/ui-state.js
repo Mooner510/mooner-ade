@@ -1,3 +1,4 @@
+import { validOrchestratorSettings } from './orchestrator.js';
 import { fault, serial } from './files.js';
 import { validMcpTrust } from './mcp-trust.js';
 import { validMinK } from './chat-idle-compact.js';
@@ -13,6 +14,7 @@ function validateSettings(settings, invalid) {
   for (const name of ['attentionBadge', 'hapticFeedback']) if (settings[name] !== undefined && typeof settings[name] !== 'boolean') invalid();
   // 채팅 › 입력: an ADE copy pasted into a chat becomes a file reference.
   if (settings.chatPasteRefs !== undefined && typeof settings.chatPasteRefs !== 'boolean') invalid();
+  if (settings.chatKoreanSlash !== undefined && typeof settings.chatKoreanSlash !== 'boolean') invalid();
   if (settings.feedbackAiModel !== undefined && !['', 'claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'sonnet', 'opus'].includes(settings.feedbackAiModel)) invalid();
   if (settings.feedbackAiEffort !== undefined && !['', 'low', 'medium', 'high'].includes(settings.feedbackAiEffort)) invalid();
   if (settings.usageStyle !== undefined && !['bar', 'text'].includes(settings.usageStyle)) invalid();
@@ -27,6 +29,7 @@ function validateSettings(settings, invalid) {
     }
   }
   if (settings.mcpTrust !== undefined && !validMcpTrust(settings.mcpTrust)) invalid();
+  if (!validOrchestratorSettings(settings.orchestrator)) invalid();
   if (settings.defaultMode !== undefined && !['chat', 'cli'].includes(settings.defaultMode)) invalid();
   if (settings.cursorStyle !== undefined && !['bar', 'block', 'underline'].includes(settings.cursorStyle)) invalid();
   if (settings.sidebarWidth !== undefined && !(Number.isInteger(settings.sidebarWidth) && settings.sidebarWidth >= 160 && settings.sidebarWidth <= 480)) invalid();
@@ -57,7 +60,7 @@ function validateSettings(settings, invalid) {
   if (settings.chatStatusSeparator !== undefined && !(typeof settings.chatStatusSeparator === 'string' && settings.chatStatusSeparator.length <= 8)) invalid();
   // bypassPermissions is deliberately not a valid default: it must be chosen per chat, never inherited.
   for (const [name, values] of [['chatSendKey', ['enter', 'mod-enter']], ['chatThinkingOpen', ['live', 'always', 'never']], ['chatToolDisplay', ['summary', 'detail']], ['chatWidth', ['narrow', 'default', 'wide', 'full']], ['chatDefaultPermission', ['cli', 'default', 'acceptEdits', 'plan', 'auto']],
-    ['chatDefaultEffort', ['auto', 'low', 'medium', 'high', 'xhigh', 'max']], ['terminalBell', ['off', 'visual', 'sound']]]) if (settings[name] !== undefined && !values.includes(settings[name])) invalid();
+    ['chatDefaultEffort', ['auto', 'low', 'medium', 'high', 'xhigh', 'max']], ['terminalBell', ['off', 'visual', 'sound']], ['keymap', ['ade', 'vscode', 'intellij']]]) if (settings[name] !== undefined && !values.includes(settings[name])) invalid();
   for (const [name, min, max] of [['chatFontSize', 11, 20], ['chatComposerMax', 120, 600], ['uiZoom', 80, 150], ['diffComputeMs', 1000, 20000]])
     if (settings[name] !== undefined && !(Number.isInteger(settings[name]) && settings[name] >= min && settings[name] <= max)) invalid();
   if (settings.diffFont !== undefined && !(typeof settings.diffFont === 'string' && settings.diffFont.length <= 200)) invalid();
@@ -127,9 +130,12 @@ export function validateLayout(paneTabs, invalid = () => { throw fault('INVALID_
       if (value.kind === 'console' ? typeof value.plugin !== 'string' || !/^[a-z0-9][a-z0-9-]{1,39}$/.test(value.plugin) : value.plugin !== undefined) invalid();
       if (value.cwd !== undefined && (typeof value.cwd !== 'string' || value.cwd.length > 8192)) invalid();
       if (value.agent !== undefined && !['claude', 'codex', 'cursor'].includes(value.agent)) invalid();
+      // The orchestrator chat (docs/ORCHESTRATOR.md) fills its tab alone: never split, never beside another pane.
+      if (value.orchestrator !== undefined && (value.orchestrator !== true || value.kind !== 'chat' || depth !== 0)) invalid();
       if (value.kind === 'editor') {
         if (!Array.isArray(value.tabs) || value.tabs.length > 30 || value.tabs.some(tab => typeof tab !== 'string' || !/^(diff:|file:.+)/s.test(tab) || tab.length > 8192)) invalid();
         if (value.active !== undefined && (typeof value.active !== 'string' || value.active.length > 8192)) invalid();
+        if (value.pinned !== undefined && (!Array.isArray(value.pinned) || value.pinned.length > 30 || value.pinned.some(tab => typeof tab !== 'string' || tab.length > 8192))) invalid();
       }
     } else {
       if (!['row', 'column'].includes(value.direction) || !Array.isArray(value.children) || value.children.length < 1 || value.children.length > 32) invalid();
@@ -146,6 +152,7 @@ export function validateLayout(paneTabs, invalid = () => { throw fault('INVALID_
     if (tab.focus !== undefined && (typeof tab.focus !== 'string' || tab.focus.length > 128)) invalid();
     if (tab.pane !== null) pane(tab.pane, new Set());
   }
+  if (paneTabs.filter(tab => tab.pane?.orchestrator === true).length > 1) invalid();
   return paneTabs.map(({ id, title, focus, pane }) => ({ id, ...(title !== undefined && { title }), ...(focus !== undefined && { focus }), pane }));
 }
 
@@ -171,7 +178,7 @@ export function validateUi(ui) {
 // which MCP servers are trusted, and what leaves this PC. A person changes them in Settings. (Plugins, updates, API keys and sign-ins
 // are not in app-state.json at all.)
 export const SETTINGS_LOCKED = new Set(['chatDefaultPermission', 'chatPermissionAutoSet', 'claudeArgs', 'codexArgs', 'cursorArgs', 'terminalShell', 'mcpTrust',
-  'feedbackAgentTool', 'feedbackAiContext', 'wakatime', 'wakatimeBackground']);
+  'feedbackAgentTool', 'feedbackAiContext', 'wakatime', 'wakatimeBackground', 'orchestrator']); // orchestrator: how much an agent may do on its own
 // `current` with `patch` applied. Only settings the window has already saved can change (the server does not know the defaults of new ones),
 // and every value is checked again by validateAppState. Returns the next settings and what changed.
 export function patchSettings(current, patch) {

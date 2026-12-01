@@ -1,9 +1,9 @@
-import { appKey, appKeyInTerminal, keyBelongsToField, keyPlace, matches, showAppKey } from './shortcuts';
+import { appKey, appKeyInTerminal, appKeysOf, keyBelongsToField, keyPlace, matches, showAppKey, withKey } from './shortcuts';
 export { matches } from './shortcuts';
 import { openSettingsSection } from './app-events';
 import { sections, type Section } from './settings-sections';
 import { forwardRef, Fragment, memo, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from 'react';
-import { api, ApiError, basename, beside, chatLeaf, editorLeaf, equalize, findLeaf, isDiffTab, isLeaf, isTerminal, leafList, leaves, mapLeaf, newId, pruneDead, remove, split, type Leaf, type Pane } from './api';
+import { api, ApiError, basename, beside, chatLeaf, editorLeaf, equalize, findLeaf, isDiffTab, isLeaf, isOrchestratorTab, isTerminal, leafList, leaves, mapLeaf, newId, pruneDead, remove, split, type Leaf, type Pane } from './api';
 import { agentArgs, defaultSettings, preloadMonaco, statusLayout, usageHue, type Settings } from './Editor';
 import { nextTheme } from './themes';
 import { createPortal } from 'react-dom';
@@ -16,7 +16,7 @@ import type { ChatCtx } from './ChatPane';
 import { showCombo, type Block, type ChatState } from './chat-model';
 import { Icon, IconButton, type IconName } from './Icon';
 import { useHiddenAgents } from './installed-agents';
-import { chatAgent, consolePlugin, Launchers, markSplit, Panes, type Agent, type AgentEventKind, type ClaudeCache, type EditorCtx, type TerminalBus } from './Panes';
+import { chatAgent, consolePlugin, Launchers, markSplit, ORCHESTRATOR_COMMAND, Panes, tabPlugins, type Agent, type AgentEventKind, type ClaudeCache, type EditorCtx, type TerminalBus } from './Panes';
 import { useShells, shellLabel } from './shells';
 import { LauncherMenu } from './LauncherMenu';
 import { launchersFor, type AgentMode } from './launchers';
@@ -32,6 +32,7 @@ import { loadSpec } from './git-graph';
 import { OPEN_DIFF_EVENT } from './TurnChanges';
 import { Dropdown, Modal, type Ask, type GitState } from './views';
 import { copyText } from './toast';
+import { refusePinnedClose, togglePin } from './tab-pin';
 import { COLOR_COPY_EVENT, colorCopyFormats, type ColorCopyTarget } from './color-chip';
 import { byLastUsed, FILE_EVENT, ideIcon, ideList, lastIde, rememberIde, type IdeInfo, type OpenTarget } from './ide-open';
 import { errorLog } from './errors';
@@ -43,7 +44,7 @@ import { statusLabels } from './status-labels';
 import { aiContext, bytesToBase64, pendingReviewCount, progressNews } from './feedback-model';
 import { can, clipboardShare, dataSaver, isRemote, readOnly, remoteClient } from './transport';
 import { openUsageReview } from './usage-review-open';
-import { setDrawer, useMobile } from './mobile';
+import { setDrawer, useKeyboardOpen, useMobile } from './mobile';
 import { canCapture, endCapture, ensureDraft, feedbackCall, openFeedback, requestCapture, useFeedback } from './feedback-store';
 import { runPalette, type PaletteEntry, type PaletteHost } from './palette';
 import { focusInPanes, focusPane } from './pane-focus';
@@ -57,7 +58,7 @@ import { worktreeBadge, worktreeMark, worktreeNeedsAttention, worktreeOf, type W
 export type Hub = { subscribe(projectId: string, handler: (message: any) => void): () => void; send(message: object): boolean };
 export type AgentAlert = { kind: AgentEventKind; agent: Agent; tabId: string; paneId: string; name: string; looking?: boolean };
 export type PaneInfo = { id: string; label: string; kind: 'terminal' | 'editor' | 'chat' | 'launcher'; agent?: Agent; attention: boolean; asking: boolean; working: boolean; focused: boolean; cache?: ClaudeCache; worktree?: WorktreeMark };
-export type TabInfo = { id: string; label: string; kind?: 'chat' | 'launcher'; count: number; panes: PaneInfo[]; agent?: Agent; attention: boolean; asking: boolean; working: boolean; cache?: ClaudeCache; worktree?: WorktreeMark };
+export type TabInfo = { id: string; label: string; kind?: 'chat' | 'launcher'; count: number; panes: PaneInfo[]; agent?: Agent; attention: boolean; asking: boolean; working: boolean; cache?: ClaudeCache; worktree?: WorktreeMark; alerts?: number; pinned?: boolean };
 export type WorkspaceStatus = { id: string; name: string; loaded: boolean; attention: number; tabs: TabInfo[]; activeTab: string };
 // The shell lists every project's tabs in its sidebar, so a project exposes them here instead of drawing its own tab strip.
 // `forceAsk`: the sidebar X and Delete on a sidebar row always confirm. Shortcuts, middle-click and the pane's own close button still follow the confirm settings.
@@ -203,9 +204,11 @@ function MobileUsageSection({ provider, projectId, sessionOn, colors, onReview }
 }
 function MobileStatus({ settings, projectId, active, connection, branch, onBranch }: { settings: Settings; projectId: string; active: boolean; connection: string; branch: string; onBranch(): void }) {
   const [open, setOpen] = useState(false);
+  const typing = useKeyboardOpen();
   const providers = (['claude', 'codex', 'cursor'] as const).filter(provider => settings.statusItems.includes(`${provider}usage`));
   const sessionOn = (provider: UsageProvider) => provider === 'cursor' || provider === 'codex' || settings.claudeSession;
-  return <footer className="statusbar m-status" data-feedback-region="상태바">
+  // The strip stays mounted and folds away while the on-screen keyboard is up (the slot animates, mobile.css); inert keeps it out of reach meanwhile.
+  return <div className="m-status-slot" data-hidden={typing || undefined}><div className="m-status-clip"><footer className="statusbar m-status" data-feedback-region="상태바" inert={typing}>
     {connection !== '연결됨' && <span className="conn" role="status"><Icon name="wifi" size={13} />{connection}</span>}
     <RemoteClipButton connection={connection} />
     <button className="m-branch" onClick={onBranch} aria-label={`브랜치 ${branch || '없음'}, 전환`}><Icon name="branch" size={14} /><span>{branch || '브랜치 없음'}</span></button>
@@ -216,7 +219,7 @@ function MobileStatus({ settings, projectId, active, connection, branch, onBranc
       <header className="m-sheet-head"><h2 id="m-usage-title">사용량</h2><IconButton icon="x" label="닫기" onClick={() => setOpen(false)} /></header>
       <div className="m-sheet-body">{providers.map(provider => <MobileUsageSection key={provider} provider={provider} projectId={projectId} sessionOn={sessionOn(provider)} colors={settings.usageColors} onReview={() => { setOpen(false); openUsageReview(); }} />)}</div>
     </Modal>}
-  </footer>;
+  </footer></div></div>;
 }
 export const showKeys = (keys: string) => showCombo(keys.replace('mod+', mac ? 'meta+' : 'ctrl+'));
 
@@ -264,6 +267,13 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const [launched, setLaunched] = useState<Record<string, Agent>>({});
   // Completion clears on focus; questions stay marked until the CLI accepts an answer.
   const [attention, setAttention] = useState<Record<string, AgentEventKind>>({});
+  // The orchestrator tab's count of chats that need the user (OrchestratorPane sends it), shown on that tab in the sidebar.
+  const [orchestratorAlerts, setOrchestratorAlerts] = useState<Record<string, number>>({});
+  useEffect(() => {
+    const on = (event: Event) => { const { leafId, count } = (event as CustomEvent<{ leafId: string; count: number }>).detail; setOrchestratorAlerts(previous => previous[leafId] === count ? previous : { ...previous, [leafId]: count }); };
+    window.addEventListener('ade:orchestrator-alerts', on);
+    return () => window.removeEventListener('ade:orchestrator-alerts', on);
+  }, []);
   const [working, setWorking] = useState<Set<string>>(new Set());
   // Terminals whose shell currently runs an ssh client (reported by the server).
   const [sshSet, setSshSet] = useState<Set<string>>(new Set());
@@ -306,7 +316,9 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const chatBus = useRef(new Map<string, (message: any) => void>()), chatPrev = useRef(new Map<string, ChatState['status']>()), bgChats = useRef(new Set<string>());
   // Each chat's latest state: a device that saves data gets `chat/state` as the keys that changed (`patch`), put together here for everyone below.
   const chatStates = useRef(new Map<string, ChatState>());
-  const seedStates = (chats: { id: string; state?: object }[] | undefined) => { for (const chat of chats ?? []) if (chat.state) chatStates.current.set(chat.id, { ...chatStates.current.get(chat.id), ...chat.state } as ChatState); };
+  // A remote device opens a chat only when its pane is shown, but its title (a status key, so no extra data) is all the sidebar needs: take it from the state.
+  const seedStates = (chats: { id: string; state?: object }[] | undefined) => { for (const chat of chats ?? []) if (chat.state) { chatStates.current.set(chat.id, { ...chatStates.current.get(chat.id), ...chat.state } as ChatState); noteTitle(chat.id, (chat.state as ChatState).chatTitle); } };
+  const noteTitle = (id: string, title: unknown) => { if (typeof title === 'string' && title) { const text = title.slice(0, 60); setTitles(previous => previous[id] === text ? previous : { ...previous, [id]: text }); } };
   const bus = useRef<TerminalBus>({ buffers: new Map(), listeners: new Map(), sizes: new Map(), sizeListeners: new Map() });
   const call = useCallback(<T = any,>(action: string, input: object = {}) => api<T>(action, { projectId: refs.project.current?.id, ...(refs.project.current?.multiRepo && /^git\//.test(action) ? { repositoryId: refs.repository.current } : {}), ...input }), []);
   const report = useCallback((cause: unknown) => pushError(root, errorText(cause)), [root]);
@@ -417,11 +429,26 @@ ${where}`, [
   }, [report]);
 
   // ---- tabs and pane trees ----
-  const commitTabs = useCallback((next: PaneTab[]) => { refs.paneTabs.current = next; setPaneTabs(next); }, []);
+  // The orchestrator tab is pinned to the top of the project: whatever moves the tabs (drag, 탭을 위로/아래로 이동, a restored layout), it stays first.
+  const commitTabs = useCallback((list: PaneTab[]) => {
+    const at = list.findIndex(tab => isOrchestratorTab(tab.pane)), next = at > 0 ? [list[at], ...list.slice(0, at), ...list.slice(at + 1)] : list;
+    refs.paneTabs.current = next; setPaneTabs(next);
+  }, []);
   const activePane = () => refs.paneTabs.current.find(tab => tab.id === refs.activeTab.current)?.pane ?? null;
   const tabOf = (leafId: string) => refs.paneTabs.current.find(tab => findLeaf(tab.pane, leafId));
   const commitTab = useCallback((tabId: string, next: Pane | null) => commitTabs(refs.paneTabs.current.map(tab => tab.id === tabId ? { ...tab, pane: next } : tab)), [commitTabs]);
-  const commitPane = (next: Pane | null) => commitTab(refs.activeTab.current, next);
+  // The orchestrator chat fills its tab alone (docs/ORCHESTRATOR.md): whatever would open beside it (a split, a file, a new pane) opens in a tab of its own right after it.
+  const commitPane = (next: Pane | null) => {
+    const list = refs.paneTabs.current, at = list.findIndex(tab => tab.id === refs.activeTab.current), lead = list[at]?.pane;
+    if (isOrchestratorTab(lead) && next && !isLeaf(next)) {
+      const rest = remove(next, lead.id);
+      if (!rest) return;
+      const fresh: PaneTab = { id: newId(), pane: rest };
+      commitTabs([...list.slice(0, at + 1), fresh, ...list.slice(at + 1)]); refs.activeTab.current = fresh.id; setActiveTab(fresh.id); setZoom('');
+      return;
+    }
+    commitTab(refs.activeTab.current, next);
+  };
   const treeOf = (id: string) => tabOf(id)?.pane ?? null;
   const commitFor = (id: string, next: Pane | null) => commitTab(tabOf(id)?.id ?? refs.activeTab.current, next);
   const focusedLeaf = (): Leaf | undefined => [findLeaf(activePane(), refs.focus.current), findLeaf(activePane(), refs.lastEditor.current)].find(leaf => leaf?.kind === 'editor');
@@ -509,13 +536,14 @@ ${where}`, [
         const path = spec.startsWith('file:') ? spec.slice(5) : '', hit = moves.find(({ from }) => path === from || path.startsWith(`${from}/`));
         return hit ? `file:${hit.to}${path.slice(hit.from.length)}` : spec;
       };
-      const retarget = (pane: Pane): Pane => isLeaf(pane) ? (pane.kind === 'editor' ? { ...pane, tabs: pane.tabs?.map(remap), active: pane.active && remap(pane.active) } : pane) : { ...pane, children: pane.children.map(retarget) };
+      const retarget = (pane: Pane): Pane => isLeaf(pane) ? (pane.kind === 'editor' ? { ...pane, tabs: pane.tabs?.map(remap), pinned: pane.pinned?.map(remap), active: pane.active && remap(pane.active) } : pane) : { ...pane, children: pane.children.map(retarget) };
       commitTabs(refs.paneTabs.current.map(tab => ({ ...tab, pane: tab.pane && retarget(tab.pane) })));
     },
     changed: paths => { for (const listener of fileListeners.current) listener(paths); },
     openWith: (path, folder) => { void askOpen({ path, folder }).catch(report); }
   };
   async function closeTab(groupId: string, path: string) {
+    if (findLeaf(treeOf(groupId), groupId)?.pinned?.includes(path)) return refusePinnedClose(groupId, path);
     // The same file open in another group keeps its buffer (and edits), so only the last tab for it asks.
     const elsewhere = refs.paneTabs.current.flatMap(tab => leafList(tab.pane)).some(other => other.id !== groupId && other.tabs?.includes(path));
     if (!elsewhere && !(await saveBeforeClose([path]))) return;
@@ -523,7 +551,13 @@ ${where}`, [
     const list = leaf.tabs || [], index = list.indexOf(path), rest = list.filter(item => item !== path);
     commitFor(groupId, compact(mapLeaf(treeOf(groupId)!, groupId, item => ({ ...item, tabs: rest, active: item.active === path ? rest[index] ?? rest[index - 1] ?? '' : item.active }))));
   }
+  function togglePinTab(groupId: string, path: string) {
+    const leaf = findLeaf(treeOf(groupId), groupId); if (!leaf) return;
+    const { tabs, pinned } = togglePin({ tabs: leaf.tabs || [], pinned: leaf.pinned || [] }, path);
+    commitFor(groupId, mapLeaf(treeOf(groupId)!, groupId, item => ({ ...item, tabs, pinned: pinned.length ? pinned : undefined })));
+  }
   async function closeGroup(groupId: string) {
+    const pinnedHere = findLeaf(treeOf(groupId), groupId)?.pinned; if (pinnedHere?.length) return refusePinnedClose(groupId, pinnedHere[0]);
     if (!(await saveBeforeClose(findLeaf(treeOf(groupId), groupId)?.tabs ?? []))) return;
     if (findLeaf(treeOf(groupId), groupId)) commitFor(groupId, remove(treeOf(groupId)!, groupId));
   }
@@ -580,9 +614,12 @@ ${where}`, [
   function movePane(tabId: string, paneId: string, targetId: string | undefined, mode: 'before' | 'after' | 'merge') {
     const list = refs.paneTabs.current, source = list.find(tab => tab.id === tabId), leaf = source?.pane && findLeaf(source.pane, paneId);
     if (!source?.pane || !leaf || leafList(source.pane).length < 2 || (mode === 'merge' && targetId === tabId)) return;
-    const rest = remove(source.pane, paneId), target = targetId ? list.find(tab => tab.id === targetId) : undefined;
+    const rest = remove(source.pane, paneId), found = targetId ? list.find(tab => tab.id === targetId) : undefined;
+    // Nothing joins the orchestrator's tab: a pane dropped on it gets a tab of its own after it.
+    const target = found, joins = mode === 'merge' && !isOrchestratorTab(found?.pane);
+    if (mode === 'merge' && !joins) mode = 'after';
     let next = list.map(tab => tab.id === tabId ? { ...tab, pane: rest } : tab), landed = '';
-    if (mode === 'merge' && target?.pane) {
+    if (joins && target?.pane) {
       landed = target.id;
       next = next.map(tab => tab.id === target.id ? { ...tab, pane: beside(target.pane!, leaf) } : tab);
     } else {
@@ -595,7 +632,7 @@ ${where}`, [
   // Dropping a tab onto another folds its panes into it, side by side.
   function mergeTabs(id: string, targetId: string) {
     const list = refs.paneTabs.current, source = list.find(tab => tab.id === id), target = list.find(tab => tab.id === targetId);
-    if (!source?.pane || !target?.pane || id === targetId) return;
+    if (!source?.pane || !target?.pane || id === targetId || isOrchestratorTab(source.pane) || isOrchestratorTab(target.pane)) return;
     const merged = beside(target.pane, source.pane), first = leafList(source.pane)[0]?.id || '';
     commitTabs(list.filter(tab => tab.id !== id).map(tab => tab.id === targetId ? { ...tab, pane: merged } : tab));
     delete refs.tabFocus.current[id];
@@ -691,6 +728,7 @@ ${where}`, [
     const list = leafList(tab.pane);
     const focusedId = refs.tabFocus.current[tab.id], current = list.find(leaf => leaf.id === focusedId) || list[0];
     return { id: tab.id, label: tabLabel(tab), kind: current?.kind === 'chat' ? 'chat' : !current || current.kind === 'launcher' ? 'launcher' : undefined, count: list.length, agent: current?.kind === 'chat' ? current.agent ?? 'claude' : current && current.kind !== 'editor' ? agentOf(current.id) : undefined, attention: list.some(leaf => attention[leaf.id]), asking: list.some(leaf => attention[leaf.id] === 'attention'), working: list.some(leaf => working.has(leaf.id)), cache: list.length === 1 ? cacheOf(list[0].id) : undefined, worktree: list.length === 1 ? worktreeMarks[list[0].id] : undefined,
+      ...(list.length === 1 && orchestratorAlerts[list[0].id] && { alerts: orchestratorAlerts[list[0].id] }), ...(isOrchestratorTab(tab.pane) && { pinned: true }),
       panes: list.length > 1 ? list.map(leaf => ({ id: leaf.id, label: leafLabel(leaf), kind: leaf.kind === 'editor' ? 'editor' : leaf.kind === 'chat' ? 'chat' : leaf.kind === 'launcher' ? 'launcher' : 'terminal', agent: leaf.kind === 'editor' ? undefined : leaf.kind === 'chat' ? leaf.agent ?? 'claude' : agentOf(leaf.id), attention: Boolean(attention[leaf.id]), asking: attention[leaf.id] === 'attention', working: working.has(leaf.id), focused: leaf.id === current?.id, cache: cacheOf(leaf.id), worktree: worktreeMarks[leaf.id] })) : [] };
   }));
   useEffect(() => {
@@ -702,7 +740,7 @@ ${where}`, [
     const state = readOnly && projectId ? await api<Snapshot>('snapshot', { projectId }) : await api<Snapshot>('project/open', { path: root });
     setRestoring(true); refs.snapshotSeen.current = false;
     seedStates(state.chats);
-    refs.project.current = state; setProject(state); bus.current.buffers.clear(); setProcessAgents({}); setLaunched({}); setWorking(new Set()); setAttention({}); setSshSet(new Set()); setTitles({});
+    refs.project.current = state; setProject(state); bus.current.buffers.clear(); setProcessAgents({}); setLaunched({}); setWorking(new Set()); setAttention({}); setSshSet(new Set()); setTitles(Object.fromEntries((state.chats ?? []).flatMap(chat => { const title = (chat.state as ChatState | undefined)?.chatTitle; return title ? [[chat.id, title.slice(0, 60)]] : []; })));
     // A phone opens a chat's replay only when its pane is shown (ChatPane), so the sidebar's working dots come from the snapshot until then.
     if (isRemote) setWorking(new Set((state.chats ?? []).filter(chat => chat.state?.status === 'working' || chat.state?.status === 'attention').map(chat => chat.id)));
     const ui = state.ui || {};
@@ -717,7 +755,7 @@ ${where}`, [
     setTreeExpanded(new Set(Array.isArray(ui.projectTreeExpanded) ? ui.projectTreeExpanded.filter((path: unknown) => typeof path === 'string') : ['.']));
     // Restore project files and commit diffs. Older working-tree diff tabs reference a retired view.
     const clean = (tree: Pane | null): Pane | null => {
-      let next = tree; for (const leaf of leafList(tree)) if (leaf.kind === 'editor') next = next && mapLeaf(next, leaf.id, item => { const list = (item.tabs || []).filter(tab => tab.startsWith('file:') || (isDiffTab(tab) && !/^diff:(all|staged|unstaged):/.test(tab))); return { id: item.id, kind: 'editor', tabs: list, active: list.includes(item.active || '') ? item.active : list[0] || '' }; });
+      let next = tree; for (const leaf of leafList(tree)) if (leaf.kind === 'editor') next = next && mapLeaf(next, leaf.id, item => { const list = (item.tabs || []).filter(tab => tab.startsWith('file:') || (isDiffTab(tab) && !/^diff:(all|staged|unstaged):/.test(tab))); return { id: item.id, kind: 'editor', tabs: list, ...(item.pinned?.some(tab => list.includes(tab)) && { pinned: item.pinned.filter(tab => list.includes(tab)) }), active: list.includes(item.active || '') ? item.active : list[0] || '' }; });
       return next;
     };
     const live = new Set(state.terminals.filter(terminal => !terminal.exited).map(terminal => terminal.id));
@@ -771,7 +809,9 @@ ${where}`, [
           else if (message.type === 'chat/event' || message.type === 'chat/state') {
             if (message.type === 'chat/state') {
               const state = message.patch ? { ...chatStates.current.get(message.id), ...message.state } : message.state;
-              chatStates.current.set(message.id, state); message = { ...message, state };
+              // `state` is the sidebar's picture (status keys may be all it holds). The pane keeps the raw patch (`delta`) and puts it on its own full state:
+              // a patch that arrived before `chat/open` answered, or right after a provider switch, must not replace the replay's state with a partial one.
+              chatStates.current.set(message.id, state); message = { ...message, state, ...(message.patch && { delta: message.state }) };
             }
             chatBus.current.get(message.id)?.(message);
             // Codex delivers async questions as live messages while its turn keeps working.
@@ -933,7 +973,18 @@ ${where}`, [
     const anchor = leaves(current).includes(anchorId) ? anchorId : leaves(current)[0];
     commitPane(!current || !anchor ? leaf : split(current, anchor, leaf, direction)); setFocusLeaf(leaf.id);
   }
+  // The orchestrator tab: one per project, first in the tab row. An empty tab it was opened from goes away; an open one is just shown.
+  function openOrchestrator(from = '') {
+    if (from) { const tree = treeOf(from); if (tree) commitFor(from, remove(tree, from)); }
+    const existing = refs.paneTabs.current.find(tab => isOrchestratorTab(tab.pane));
+    if (existing) { selectTab(existing.id); return; }
+    const list = refs.paneTabs.current.filter(tab => tab.pane || tab.id !== refs.activeTab.current);
+    if (list.length >= 16) throw new Error('프로젝트당 최대 16개 탭을 열 수 있습니다.');
+    const leaf: Leaf = { ...chatLeaf(undefined, 'claude'), orchestrator: true }, tab: PaneTab = { id: newId(), title: '오케스트레이터', pane: leaf };
+    commitTabs([tab, ...list]); refs.activeTab.current = tab.id; setActiveTab(tab.id); setZoom(''); setFocusLeaf(leaf.id);
+  }
   async function openTerminalLeaf(anchorId: string, direction: 'row' | 'column' = 'row', path?: string, command = '') {
+    if (command === ORCHESTRATOR_COMMAND) return openOrchestrator();
     if (chatAgent(command)) return addChatLeaf(anchorId, direction, path, chatAgent(command));
     if (consolePlugin(command)) {
       const leaf: Leaf = { id: newId(), kind: 'console', plugin: consolePlugin(command) }, current = activePane();
@@ -958,6 +1009,7 @@ ${where}`, [
     markSplit(leaf.id); commitPane(!current || !anchor ? leaf : split(current, anchor, leaf, direction)); setFocusLeaf(leaf.id);
   }
   async function fillLauncher(id: string, command: string) {
+    if (command === ORCHESTRATOR_COMMAND) return openOrchestrator(id);
     if (chatAgent(command) || consolePlugin(command)) {
       const tree = treeOf(id), leaf: Leaf = consolePlugin(command) ? { id: newId(), kind: 'console', plugin: consolePlugin(command) } : chatLeaf(undefined, chatAgent(command));
       if (tree) { commitFor(id, mapLeaf(tree, id, () => leaf)); setFocusLeaf(leaf.id); }
@@ -1022,6 +1074,7 @@ ${where}`, [
   }
   // A plain new tab opens empty, showing the launcher; a command or folder opens its terminal right away.
   async function newTab(command = '', path?: string) {
+    if (command === ORCHESTRATOR_COMMAND) return openOrchestrator();
     const tab: PaneTab = { id: newId(), pane: null };
     commitTabs([...refs.paneTabs.current, tab]); refs.activeTab.current = tab.id; setActiveTab(tab.id); setZoom('');
     if (!command && !path) { setFocusLeaf(''); return; }
@@ -1096,7 +1149,7 @@ ${where}`, [
     switchingChats.current.add(id);
     try {
       await call('chat/close', { id, forget, ...(forget ? {} : { archiveAs: newId() }) });
-      chatBus.current.delete(id); chatPrev.current.delete(id);
+      chatBus.current.delete(id); chatPrev.current.delete(id); chatStates.current.delete(id); // the old provider's state must not be the base of the new one's patches
       const tree = treeOf(id); if (!tree) return false;
       commitFor(id, mapLeaf(tree, id, leaf => leaf.kind === 'chat' ? { ...leaf, agent } : leaf)); setFocusLeaf(id);
       return true;
@@ -1107,6 +1160,17 @@ ${where}`, [
     if (worktreeMergeRunning(id)) return;
     // A background subagent is always asked about: closing ends it silently otherwise. Sidebar X also asks before an idle chat disappears.
     const question = bgChats.current.has(id) ? '백그라운드 작업이 실행 중인 채팅을 닫을까요? 작업이 종료됩니다.' : working.has(id) && (forceAsk || settingsRef.current.confirmCloseChat) ? '응답 중인 채팅을 닫을까요? 진행 중인 작업이 중단됩니다.' : forceAsk ? '이 채팅을 닫을까요?' : '';
+    // Nothing to ask and no worktree in its last state: the pane goes at once and the server ends the chat behind it (on a phone the close and the
+    // worktree check are two round trips to the PC, and ending the child takes up to seconds).
+    const known = chatStates.current.get(id);
+    if (!question && known && 'worktreeInfo' in known && !worktreeOf(known)) {
+      keepChatAfterMerge(id);
+      chatBus.current.delete(id); chatPrev.current.delete(id);
+      setWorktreeMerge(current => current?.id === id ? null : current);
+      removeTerminalPane(id);
+      await call('chat/close', { id }).catch(report);
+      return;
+    }
     if (!(await keepWorktreeOnClose(id, question))) return;
     await finishChatClose(id);
   }
@@ -1214,7 +1278,7 @@ ${where}`, [
   function onChatState(id: string, state: ChatState) {
     chatStates.current.set(id, state);
     const before = chatPrev.current.get(id); chatPrev.current.set(id, state.status);
-    noteWorktree(id, worktreeOf(state));
+    noteWorktree(id, worktreeOf(state)); noteTitle(id, state.chatTitle);
     if (state.liveTasks?.length) bgChats.current.add(id); else bgChats.current.delete(id);
     onAgentWorking(id, state.status === 'working' || state.status === 'attention');
     // The chat's prompt cache feeds the sidebar timer like a terminal Claude's does; only changed values re-render.
@@ -1229,6 +1293,7 @@ ${where}`, [
     const leaf = findLeaf(treeOf(id), id);
     if (leaf?.kind === 'chat') return closeChat(id, forceAsk);
     if (leaf?.kind === 'editor') {
+      if (leaf.pinned?.length) return refusePinnedClose(leaf.id, leaf.pinned[0]);
       if (forceAsk && !(await askClose('이 편집기를 닫을까요?'))) return;
       return closeGroup(id);
     }
@@ -1243,6 +1308,7 @@ ${where}`, [
   }
   async function closePaneTab(tabId: string, forceAsk = false) {
     const tab = refs.paneTabs.current.find(item => item.id === tabId); if (!tab) return;
+    const held = leafList(tab.pane).find(leaf => leaf.pinned?.length); if (held) return refusePinnedClose(held.id, held.pinned![0]);
     if (leafList(tab.pane).some(leaf => leaf.kind === 'chat' && worktreeMergeRunning(leaf.id))) return;
     if (tab.pane && isLeaf(tab.pane) && tab.pane.kind === 'chat') return closeChat(tab.pane.id, forceAsk || settingsRef.current.confirmCloseChat);
     if (!(await saveBeforeClose(leafList(tab.pane).flatMap(leaf => leaf.tabs ?? [])))) return;
@@ -1455,7 +1521,10 @@ ${where}`, [
     if (item) await launch(item.command, where);
   }
   const navCommands: Command[] = [
-    { id: 'focusChat', label: '채팅 입력창으로 돌아가기', icon: 'chat', run: focusChat },
+    // Bound to plain Space by default, so then it only acts with the focus on nothing (not on a button, a field, the terminal, a dialog) while the focused pane is a chat;
+    // the palette (and any key the user gave it) still goes back to the chat from anywhere.
+    { id: 'focusChat', label: '채팅 입력창으로 돌아가기', icon: 'chat', run: focusChat,
+      when: event => !matches('space', event) || (!event.repeat && (event.target === document.body || event.target === document.documentElement) && findLeaf(activePane(), refs.focus.current)?.kind === 'chat') },
     ...Array.from({ length: 9 }, (_, index): Command => ({ id: `pane${index + 1}`, label: index === 8 ? '마지막 pane' : `${index + 1}번 pane`, hidden: true, run: () => focusPaneAt(index) })),
     { id: 'nextEditorTab', label: '편집기의 다음 파일 탭', icon: 'arrowRight', run: () => cycleEditorTab(1), when: editorFocused },
     { id: 'prevEditorTab', label: '편집기의 이전 파일 탭', icon: 'arrowLeft', run: () => cycleEditorTab(-1), when: editorFocused },
@@ -1523,7 +1592,7 @@ ${where}`, [
     ...projectCommands
   ];
   // A hidden agent drops out of the palette too (ids: newClaude, splitCodex, …).
-  const commands = allCommands.filter(command => !hiddenAgents.includes(command.id.replace(/^(?:new|split)/, '').replace(/Chat$/, '').toLowerCase())).map(command => ({ ...command, keys: appKey(settings.appKeys, command.id) }));
+  const commands = allCommands.filter(command => !hiddenAgents.includes(command.id.replace(/^(?:new|split)/, '').replace(/Chat$/, '').toLowerCase())).map(command => ({ ...command, keys: appKey(appKeysOf(settings), command.id) }));
   refs.commands.current = commands;
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -1561,7 +1630,7 @@ ${where}`, [
   const chatCardOn = useTipNotice(`chat-mode:${root}`, [['chatmode', active && project && chatModeTipDue(settings, findLeaf(activePane(), focus)?.kind, project.terminals.some(terminal => terminal.id === focus && !terminal.exited) ? agentOf(focus) : undefined)]]);
   const gitCard = useExit(Boolean(gitCardOn)), chatCard = useExit(Boolean(chatCardOn)), gitSheet = useExit(gitOpen);
   // Panes stay mounted across tab switches. Give them stable callbacks that still read the current workspace when invoked.
-  const actions = { closeTab, closeGroup, pick, onChatState, closeTerminal, chatToTerminal, branchChat, resumeChat, importCliChat, switchChatAgent, onAgentEvent, splitTerminal, fillLauncher, terminalToChat, setFocusLeaf, startWorktreeMerge };
+  const actions = { closeTab, togglePinTab, closeGroup, pick, onChatState, closeTerminal, chatToTerminal, branchChat, resumeChat, importCliChat, switchChatAgent, onAgentEvent, splitTerminal, fillLauncher, terminalToChat, setFocusLeaf, startWorktreeMerge };
   const paneActions = useRef(actions);
   paneActions.current = actions;
   const onTitle = useCallback((id: string, title: string) => setTitles(previous => previous[id] === title ? previous : { ...previous, [id]: title }), []);
@@ -1570,6 +1639,7 @@ ${where}`, [
     onDiffLayoutChange: diffLayout => setSettings(previous => ({ ...previous, diffLayout })),
     onSelectTab: (group, path) => { commitFor(group, mapLeaf(treeOf(group)!, group, leaf => ({ ...leaf, active: path }))); setFocusLeaf(group); },
     onCloseTab: (group, path) => run(() => paneActions.current.closeTab(group, path)),
+    onTogglePin: (group, path) => paneActions.current.togglePinTab(group, path),
     onCloseGroup: group => run(() => paneActions.current.closeGroup(group))
   }), [settings, gitVersion, project?.id, call, watchFiles, setSettings, report]);
   const chatCtx = useMemo<ChatCtx>(() => ({
@@ -1710,9 +1780,9 @@ ${where}`, [
       {mobile && <IconButton icon="panelLeft" className="bar-icon mobile-menu" label="프로젝트와 탭" tip="header" dot={false} onClick={() => setDrawer(open => !open)} />}
       <div className="split-button">
         <button className="bar-button new-tab" aria-label="새 터미널 탭" onClick={() => run(() => newTab())}><Icon name="plus" /><span>새 탭</span></button>
-        <button ref={launcherButton} className="bar-button caret" data-tip={`새 탭 종류 선택 (${showAppKey(settings.appKeys, 'launcher')})`} aria-label="새 탭 종류 선택" aria-haspopup="dialog" aria-expanded={menuOpen} onPointerDown={event => { if (menuOpen) event.preventDefault(); }} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setMenuOpen(true); } }} onClick={() => { if (menuOpen) closeLauncherMenu(); else setMenuOpen(true); }}><Icon name="chevronDown" size={14} /></button>
+        <button ref={launcherButton} className="bar-button caret" data-tip={withKey('새 탭 종류 선택', showAppKey(appKeysOf(settings), 'launcher'))} aria-label="새 탭 종류 선택" aria-haspopup="dialog" aria-expanded={menuOpen} onPointerDown={event => { if (menuOpen) event.preventDefault(); }} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setMenuOpen(true); } }} onClick={() => { if (menuOpen) closeLauncherMenu(); else setMenuOpen(true); }}><Icon name="chevronDown" size={14} /></button>
         {menuOpen && <><button className="context-dismiss" aria-label="메뉴 닫기" tabIndex={-1} onClick={closeLauncherMenu} />
-          <LauncherMenu mode={settings.defaultMode} items={launchers} nudge={settings.chatTipPending} consoles={pluginsState?.plugins.filter(plugin => plugin.console && plugin.id).map(plugin => ({ id: plugin.id!, name: plugin.name, icon: <PluginIcon plugin={plugin} size={18} /> }))} onModeChange={onModeChange} onClose={closeLauncherMenu} onLaunch={command => { closeLauncherMenu(); run(() => launch(command, 'tab')); }} /></>}
+          <LauncherMenu mode={settings.defaultMode} items={launchers} nudge={settings.chatTipPending} consoles={tabPlugins(pluginsState?.plugins).map(({ plugin, command, detail }) => ({ id: plugin.id!, name: plugin.name, icon: <PluginIcon plugin={plugin} size={18} />, command, detail }))} onModeChange={onModeChange} onClose={closeLauncherMenu} onLaunch={command => { closeLauncherMenu(); run(() => launch(command, 'tab')); }} /></>}
       </div>
       <button type="button" className="icon-btn bar-icon" data-tip="프로젝트 파일 트리" aria-label="프로젝트 파일 트리" aria-pressed={treeOpen} onClick={() => setTreeOpen(value => !value)}>
         <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V6a1 1 0 0 1 1-1h4l3 3m0 3V4h5l3 3v4m-5-3h2M3 19l3-8h15l-3 8Z" /></svg>
@@ -1724,17 +1794,17 @@ ${where}`, [
           <span className="m-title-name">{basename(project.root.replace(/\\/g, '/'))}</span>
           <span className="m-title-sub"><Icon name="branch" size={11} />{git.branch || '브랜치 없음'}<i aria-hidden="true">, </i>{shortPath(project.root)}</span>
         </button>
-        : <button className="palette-button" onClick={() => run(openPalette)} aria-label="명령 팔레트"><Icon name="search" /><span>{basename(project.root.replace(/\\/g, '/'))}</span><kbd>{showAppKey(settings.appKeys, 'palette')}</kbd></button>}
+        : <button className="palette-button" onClick={() => run(openPalette)} aria-label="명령 팔레트"><Icon name="search" /><span>{basename(project.root.replace(/\\/g, '/'))}</span><kbd>{showAppKey(appKeysOf(settings), 'palette')}</kbd></button>}
       {/* One joined group like the split button on the left: each tool reads as its own button, with no loose gaps between them. */}
       <div className="bar-tools" role="group" aria-label="패널과 설정">
-      <button className={`bar-button ${!noGit && gitOpen ? 'on' : ''}`} data-tip={noGit ? 'Git 저장소가 없습니다.' : `Git 커밋 그래프 (${showAppKey(settings.appKeys, 'gitLog')})`} aria-label="Git 커밋 그래프" aria-disabled={noGit || undefined} aria-pressed={noGit ? undefined : gitOpen} style={noGit ? { opacity: 0.4, cursor: 'default', background: 'transparent', color: 'var(--muted)' } : undefined} onPointerEnter={noGit ? undefined : preloadMonaco} onFocus={noGit ? undefined : preloadMonaco} onClick={() => { if (noGit) setGitNote(true); else toggleGit(); }}>
+      <button className={`bar-button ${!noGit && gitOpen ? 'on' : ''}`} data-tip={noGit ? 'Git 저장소가 없습니다.' : `Git 커밋 그래프 (${showAppKey(appKeysOf(settings), 'gitLog')})`} aria-label="Git 커밋 그래프" aria-disabled={noGit || undefined} aria-pressed={noGit ? undefined : gitOpen} style={noGit ? { opacity: 0.4, cursor: 'default', background: 'transparent', color: 'var(--muted)' } : undefined} onPointerEnter={noGit ? undefined : preloadMonaco} onFocus={noGit ? undefined : preloadMonaco} onClick={() => { if (noGit) setGitNote(true); else toggleGit(); }}>
         <Icon name="graph" />{(git.additions > 0 || git.deletions > 0) && <span className="diffstat"><ins>+{git.additions}</ins><del>−{git.deletions}</del></span>}</button>{gitNote && noGit && <span className="bar-note" role="status">Git 저장소가 없는 폴더예요. 터미널에서 git init 을 하면 커밋 그래프를 쓸 수 있어요.</span>}
-      <button className={`bar-button ${feedbackOpen && !errorsOpen ? 'on' : ''}`} data-tip={`피드백 요청 (${showAppKey(settings.appKeys, 'feedback')})${newsCount ? ', 처리 상태가 바뀐 피드백이 있어요' : ''}`} aria-label="피드백 요청" aria-pressed={feedbackOpen && !errorsOpen} onClick={toggleFeedback}><Icon name="feedback" />{newsCount > 0 && <i className="feedback-dot bar-news" aria-hidden="true" />}</button>
+      <button className={`bar-button ${feedbackOpen && !errorsOpen ? 'on' : ''}`} data-tip={`${withKey('피드백 요청', showAppKey(appKeysOf(settings), 'feedback'))}${newsCount ? ', 처리 상태가 바뀐 피드백이 있어요' : ''}`} aria-label="피드백 요청" aria-pressed={feedbackOpen && !errorsOpen} onClick={toggleFeedback}><Icon name="feedback" />{newsCount > 0 && <i className="feedback-dot bar-news" aria-hidden="true" />}</button>
       {onOpenRemotePc && <button className="bar-button" data-tip="다른 PC에 접속" aria-label="다른 PC에 접속" onClick={onOpenRemotePc}><Icon name="laptop" /></button>}
       {headerPlugins.map(plugin => <button key={plugin.id} className={`bar-button ${pluginShown?.id === plugin.id ? 'on' : ''}`} data-tip={`플러그인: ${plugin.name}`} aria-label={plugin.name} aria-pressed={pluginShown?.id === plugin.id} onClick={() => togglePlugin(plugin.id!)}><PluginIcon plugin={plugin} /></button>)}
       <ErrorTabButton scope={root} pressed={errorsOpen} onClick={toggleErrors} />
       <IconButton icon="chart" tip="header" label="사용 기록" className="bar-icon" onClick={onOpenUsage} />
-      <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : '설정'} dot={pluginUpdates > 0} keys={showAppKey(settings.appKeys, 'settings')} className="bar-icon" onClick={onOpenSettings} />
+      <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : '설정'} dot={pluginUpdates > 0} keys={showAppKey(appKeysOf(settings), 'settings')} className="bar-icon" onClick={onOpenSettings} />
       </div>
     </header>
     <ErrorToast scope={root} active={active} />
@@ -1780,7 +1850,7 @@ ${where}`, [
       </svg>
       <div className="chat-mode-tip-body">
         <strong>변경사항 패널이 Git 그래프로 바뀌었어요</strong>
-        <p>상단 Git 버튼에는 커밋하지 않은 <span className="diffstat"><ins>+</ins><del>−</del></span> 줄 수만 보여요. 누르면 아래에서 커밋 그래프가 올라와 브랜치, 체크아웃, 머지, 리베이스, 체리픽을 IntelliJ처럼 바로 할 수 있어요. ({showAppKey(settings.appKeys, 'gitLog')})</p>
+        <p>상단 Git 버튼에는 커밋하지 않은 <span className="diffstat"><ins>+</ins><del>−</del></span> 줄 수만 보여요. 누르면 아래에서 커밋 그래프가 올라와 브랜치, 체크아웃, 머지, 리베이스, 체리픽을 IntelliJ처럼 바로 할 수 있어요. ({showAppKey(appKeysOf(settings), 'gitLog')})</p>
         <div className="chat-mode-tip-actions">
           <button className="primary" onClick={() => { setGitOpen(true); setSettings(previous => ({ ...previous, gitTipPending: false })); }}>Git 그래프 열기<Icon name="arrowRight" size={14} /></button>
           <button onClick={() => setSettings(previous => ({ ...previous, gitTipPending: false }))}>확인</button>

@@ -385,6 +385,21 @@ export function absoluteDate(seconds: number) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+// The phone's column widths for the log: the message column keeps a readable minimum (the table scrolls sideways) and the author and date
+// columns are as wide as their longest value (author capped), not the desktop's fixed 140px and 128px. Korean glyphs count as two characters.
+// A pretty date is a full date once it is older than yesterday, so one old commit makes the column full width; a recent-only log stays short.
+const wide = (text: string) => [...text].reduce((sum, char) => sum + (char.charCodeAt(0) > 0x2e7f ? 2 : 1), 0);
+export function phoneGitCols(commits: { an: string; at: number; ct: number }[], columns: readonly string[], pretty: boolean, committerTime: boolean, now = Date.now()) {
+  let author = 4, oldest = Infinity;
+  for (const commit of commits) {
+    author = Math.max(author, Math.min(14, wide(commit.an) + 1));
+    oldest = Math.min(oldest, committerTime ? commit.ct : commit.at);
+  }
+  const startOfYesterday = new Date(now).setHours(0, 0, 0, 0) / 1000 - 86400;
+  const date = pretty && oldest >= startOfYesterday ? 11 : 17;
+  return `minmax(260px, 1fr)${columns.includes('author') ? ` calc(${author}ch + 18px)` : ''}${columns.includes('date') ? ` calc(${date}ch + 18px)` : ''}${columns.includes('hash') ? ' 64px' : ''}`;
+}
+
 // ---- diff tabs ----
 export type Call = <T = any>(action: string, input?: object) => Promise<T>;
 // `diff:<revision>:<path>[<TAB><old path>]`: a commit against its first parent, `a..b` between two commits, `a..` against the working tree.
