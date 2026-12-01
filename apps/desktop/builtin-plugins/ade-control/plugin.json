@@ -3,7 +3,7 @@
   "name": "ADE 조작",
   "version": "0.1.0",
   "apiVersion": 3,
-  "description": "채팅의 AI 에이전트가 MCP 도구(ade_control)로 MoonerADE를 조작합니다. 새 탭과 분할, 프로젝트 파일을 편집기에서 열기, 탭과 pane을 지정한 명령, 탭 이름 정하기, 메뉴와 설정 섹션 열기, 설정 읽기와 바꾸기, 업데이트 확인, 피드백 제출(확인 창을 거침)을 할 수 있습니다. 권한과 보안에 관한 설정은 바꾸지 못합니다.",
+  "description": "채팅의 AI 에이전트가 MCP 도구(ade_control)로 MoonerADE를 조작합니다. 새 탭과 분할, 프로젝트 파일을 편집기에서 열기, 탭과 pane을 지정한 명령, 탭 이름 정하기, 메뉴와 설정 섹션 열기, 설정 읽기와 바꾸기, 업데이트 확인, 피드백 제출(확인 창을 거침), 사용자에게 알림 띄우기를 할 수 있습니다. 권한과 보안에 관한 설정은 바꾸지 못합니다.",
   "main": "host.mjs",
   "icon": "icon.svg",
   "mcp": { "name": "ade_control", "script": "mcp.mjs", "args": ["--stdio"], "chatOnly": true },

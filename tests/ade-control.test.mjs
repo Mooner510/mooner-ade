@@ -59,7 +59,7 @@ test('ADE control: tools reach the window and settings of the calling chat\'s pr
   t.after(() => client.close());
   await client.call('initialize', { protocolVersion: '2025-06-18' });
   const { result: { tools } } = await client.call('tools/list');
-  assert.deepEqual(tools.map(tool => tool.name), ['ade_state', 'ade_command', 'ade_open', 'ade_open_file', 'ade_settings_get', 'ade_settings_set', 'ade_update_check', 'ade_feedback_submit']);
+  assert.deepEqual(tools.map(tool => tool.name), ['ade_state', 'ade_command', 'ade_open', 'ade_open_file', 'ade_settings_get', 'ade_settings_set', 'ade_update_check', 'ade_feedback_submit', 'ade_notify']);
   const commandTool = tools.find(tool => tool.name === 'ade_command');
   assert.equal(commandTool.inputSchema.properties.command.enum.includes('nextEditorTab'), true);
   assert.equal(commandTool.inputSchema.properties.command.enum.includes('prevEditorTab'), true);
@@ -102,6 +102,16 @@ test('ADE control: tools reach the window and settings of the calling chat\'s pr
 
   assert.deepEqual(await client.tool('ade_feedback_submit', { title: 'T', body: 'B', types: ['bug'] }), { submitted: true, id: 'f1', status: 'queued' });
   assert.deepEqual(host.calls('feedback/propose')[0].input, { title: 'T', body: 'B', types: ['bug'] });
+
+  // ade_notify: an OS notification whose title names the chat (the text cannot choose it), control characters become spaces, 3 a minute per chat.
+  const toasts = () => host.log.filter(message => message.type === 'notify');
+  assert.deepEqual((await client.tool('ade_notify', { message: '서버에서\n실행해 주세요: sudo bash /home/ai/handoff/x.sh' })).done, 'notify');
+  assert.deepEqual([toasts()[0].title, toasts()[0].body], ['Work 채팅이 기다립니다', '서버에서 실행해 주세요: sudo bash /home/ai/handoff/x.sh']);
+  assert.match((await client.tool('ade_notify', { message: '' })).error, /1 to 200/);
+  assert.match((await client.tool('ade_notify', { message: 'x'.repeat(201) })).error, /1 to 200/);
+  await client.tool('ade_notify', { message: '둘' }); await client.tool('ade_notify', { message: '셋' });
+  assert.match((await client.tool('ade_notify', { message: '넷' })).error, /Too many/);
+  assert.equal(toasts().length, 3, 'refused ones show nothing');
 
   // A chat that is not open (or an MCP server started outside a chat) gets nothing done.
   const stranger = mcpClient(offered.mcpArgs, { ADE_CHAT_ID: 'other', ADE_PROJECT_ID: 'p1', ADE_CHAT_AGENT: 'claude' });
