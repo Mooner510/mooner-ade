@@ -255,6 +255,46 @@ export function claudePeerMessage(raw) {
   return typeof sender === 'string' && text?.trim() ? { kind: 'peer_message', uuid: raw.uuid, sender, text, receivedAt: Date.parse(raw.timestamp) || undefined } : null;
 }
 
+// A running Monitor (or any job that reports as it goes) wakes the CLI with a user message the CLI itself wrote:
+// `<task-notification><task-id>..</task-id><summary>Monitor event: "name"</summary><event>one output line</event></task-notification>`.
+// It is not something the user typed, so it becomes its own event (a rule saying why the reply that follows appears), never a user bubble.
+// The end of a job carries `<status>` instead of `<event>`. Live, the task's own `end` event already reports it, so only a transcript (which keeps no such event) asks for it with `ended`.
+const JOB_NOTICE = /^\s*<task-notification>([\s\S]*?)<\/task-notification>\s*$/;
+// The text between the first `<name>` and the next `</name>` (no dynamic RegExp: the tag name is a parameter).
+const noticeTag = (body, name) => {
+  const open = `<${name}>`, start = body.indexOf(open);
+  if (start < 0) return '';
+  const end = body.indexOf(`</${name}>`, start + open.length);
+  return end < 0 ? '' : body.slice(start + open.length, end).trim();
+};
+const oneLine = (text, max) => text.replace(/\s+/g, ' ').trim().slice(0, max);
+export function claudeJobNotice(raw, { ended = false } = {}) {
+  if (raw?.type !== 'user' || raw.parent_tool_use_id || raw.isSidechain || raw.isCompactSummary) return null;
+  if (raw.origin && raw.origin.kind !== 'task-notification') return null;
+  const body = JOB_NOTICE.exec(textOf(raw.message?.content))?.[1];
+  if (!body) return null;
+  const line = oneLine(noticeTag(body, 'event'), 500), status = noticeTag(body, 'status').slice(0, 40), summary = noticeTag(body, 'summary');
+  if (!line && !(ended && summary)) return null;
+  const at = Date.parse(raw.timestamp);
+  return {
+    kind: 'job_notice',
+    ...(validMessageUuid(raw.uuid) && { uuid: raw.uuid }),
+    taskId: noticeTag(body, 'task-id').slice(0, 100),
+    description: line ? oneLine(summary.replace(/^[^:\n]{1,40} event:\s*/, '').replace(/^"([\s\S]*)"$/, '$1'), 200) : '',
+    text: line || oneLine(summary, 500),
+    ...(status && { status }),
+    ...(at && { receivedAt: at }),
+  };
+}
+
+// Lines the CLI writes for the user between turns: a refusal fallback, a recap after the user was away. Not part of any message, so they were dropped.
+const SYSTEM_NOTICES = new Set(["informational", "model_refusal_fallback", "away_summary"]);
+export function claudeSystemNotice(raw) {
+  if (raw?.type !== "system" || !SYSTEM_NOTICES.has(raw.subtype) || typeof raw.content !== "string") return null;
+  const text = raw.content.replace(/\s*\(turn off recaps in \/config\)\s*$/, "").trim().slice(0, 2000);
+  return text ? { kind: "agent_notice", subtype: raw.subtype, text } : null;
+}
+
 // raw JSON object from stdout -> list of events. `delta` events are live-only; the rest are stored in the transcript.
 export function normalizeClaude(raw, mainModel = null) {
   if (!raw || typeof raw !== "object") return [];
@@ -296,6 +336,7 @@ export function normalizeClaude(raw, mainModel = null) {
   }
   if (raw.type === "system" && raw.subtype === "compact_boundary")
     return [compactEvent(raw.compact_metadata)];
+  if (raw.type === "system" && SYSTEM_NOTICES.has(raw.subtype)) { const notice = claudeSystemNotice(raw); return notice ? [notice] : []; }
   // A plan limit the CLI warns about (past 90%) or has hit. Every turn repeats the plain "allowed" report; only the two that matter are kept.
   if (raw.type === "rate_limit_event") {
     const info = raw.rate_limit_info ?? {};
@@ -416,6 +457,9 @@ export function normalizeClaude(raw, mainModel = null) {
   if (raw.type === "user") {
     const peer = claudePeerMessage(raw);
     if (peer) return [peer];
+    const notice = claudeJobNotice(raw);
+    if (notice) return [notice];
+    if (raw.origin?.kind === 'task-notification') return []; // a job's end: the task event says it
     // Tool results come back as user messages; plain user text is already recorded by the server when it is sent. A local command's output is kept.
     const content = raw.message?.content;
     return blocks(content)
@@ -510,12 +554,27 @@ export function transcriptEvents(text) {
     }
     if (raw.type === "system" && raw.subtype === "compact_boundary")
       events.push(compactEvent(raw.compactMetadata, at));
+    else if (raw.type === "system" && SYSTEM_NOTICES.has(raw.subtype)) {
+      const notice = claudeSystemNotice(raw);
+      if (notice) events.push({ ...notice, at });
+    }
+    // What the user typed while the agent was working never gets a user row: the CLI keeps it (and a job notice that arrived mid-turn) only as a queued_command attachment.
+    else if (raw.type === "attachment" && raw.attachment?.type === "queued_command") {
+      const queued = raw.attachment, prompt = queued.prompt, text = typeof prompt === "string" ? prompt : textOf(prompt);
+      const notice = claudeJobNotice({ type: "user", uuid: raw.uuid, timestamp: raw.timestamp, origin: queued.origin, message: { content: text } }, { ended: true });
+      if (notice) events.push({ ...notice, at });
+      else if (!queued.isMeta && (!queued.origin || queued.origin.kind === "human") && (!queued.commandMode || queued.commandMode === "prompt") && text.trim() && !NOISE.test(text.trim()))
+        events.push({ kind: "user", text: text.trim(), images: typeof prompt === "string" ? 0 : blocks(prompt).filter((part) => part.type === "image").length, at });
+    }
     else if (raw.type === "assistant")
       for (const event of normalizeClaude(raw)) events.push({ ...event, at });
     else if (raw.type === "user") {
+      const notice = claudeJobNotice(raw, { ended: true });
+      if (notice) { events.push({ ...notice, at }); continue; }
       const parts = blocks(raw.message?.content),
         results = normalizeClaude(raw);
       if ((raw.isMeta || raw.isCompactSummary) && results[0]?.kind !== 'peer_message') continue;
+      if (raw.origin?.kind === 'task-notification' && !results.length) continue;
       if (results.length) {
         for (const event of results) events.push({ ...event, at });
         continue;

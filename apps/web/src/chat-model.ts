@@ -384,6 +384,22 @@ export function reduce(view: ChatView, event: any): ChatView {
       const items = view.items.slice(); items.splice(at, 0, item);
       return { ...view, items: items.slice(-MAX_ITEMS) };
     }
+    // A running Monitor/job reported a line (or a job ended, in a transcript that kept no end event) and woke the CLI: a rule says why the reply under it appears (it is not something the user wrote).
+    case 'job_notice': {
+      const text = String(event.text ?? '').trim();
+      if (!text) return view;
+      const noteKey = typeof event.uuid === 'string' && event.uuid ? `job-notice-${event.uuid}` : key;
+      if (view.items.some(item => item.key === noteKey)) return view;
+      const name = String(event.description ?? '').trim(), message = name ? `${name}: ${text}` : text;
+      return append(view, { kind: 'note', key: noteKey, text: `알림: ${message}`, tones: [{ value: '알림', color: 'var(--accent)', icon: 'notifications' }, ...(name ? [{ value: name, color: 'var(--fg)' }] : [])], fresh });
+    }
+    // A line the CLI wrote for the user between turns (a refusal fallback, a recap of what happened while the user was away).
+    case 'agent_notice': {
+      const text = String(event.text ?? '').trim();
+      if (!text) return view;
+      const label = event.subtype === 'away_summary' ? '요약' : '안내';
+      return append(view, { kind: 'note', key, text: `${label}: ${text}`, tones: [{ value: label, color: 'var(--accent)', icon: event.subtype === 'away_summary' ? 'history' : 'info' }], fresh });
+    }
     case 'title': {
       const source = event.source === 'custom' || event.source === 'ai' ? event.source : 'agent';
       const text = cleanChatTitle(String(event.text ?? ''));
