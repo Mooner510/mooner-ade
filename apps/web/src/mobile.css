@@ -56,9 +56,14 @@
   .shell.mobile .folders { gap: 2px; padding-inline: 6px; }
   .shell.mobile .folder-head, .shell.mobile .folder-tab, .shell.mobile .group-head, .shell.mobile .group-pane { min-height: 32px; padding-block: 0; }
   .shell.mobile .folder-tabs { gap: 1px; }
-  /* Row buttons that appear on hover on a desktop are always there on a phone, small and quiet. */
+  /* Row buttons that appear on hover on a desktop are always there on a phone, small and quiet. They are display: none until hover in style.css,
+     so opacity alone never showed them (new tab / close project / close tab); the display is what the hover rule sets. */
+  .shell.mobile .folder-actions { display: inline-flex; }
+  .shell.mobile .ptab-close { display: grid; }
   .shell.mobile .folder-actions, .shell.mobile .ptab-close { opacity: .7; visibility: visible; }
   .shell.mobile .folder-actions button, .shell.mobile .ptab-close { min-width: 28px; min-height: 28px; }
+  /* A split tab's count badge steps aside for the close button on hover; on a phone both fit, and the count is information. */
+  .shell.mobile .group-head:hover .group-count { display: inline-block; }
 
   /* ---- top bar: icons only, the palette button shrinks to the project name ---- */
   /* The bar grows by the phone's top inset (border-box); in a desktop window --win-left / --win-edge keep the buttons out from under the window controls. */
@@ -169,6 +174,28 @@
 }
 @media (max-width: 760px) and (prefers-reduced-motion: reduce) {
   .shell.mobile > .projects, .drawer-scrim { transition: none; animation: none; }
+}
+
+/* ---- no hover on a touch screen: what a pointer reveals is always there (tooltips excluded) ----
+   A touch screen never hovers, so anything that only appears under the pointer is invisible or undiscoverable. This is by input, not by width: a tablet
+   in the desktop layout is touch too. Only controls that do something are shown; decorations and explanations stay as they are:
+   - not shown: .tc-hint (a caveat that is also there once the card is open), .effort-sparks (an animation, paused off-hover to spare the GPU),
+     the turn-info popover (a tooltip; focus opens it). The feedback list's delete and tools already have their own (hover: none) rules in style.css. */
+@media (hover: none) {
+  /* sidebar: new tab, close project, close tab (the same controls as the phone drawer, for a touch screen wide enough to keep the desktop sidebar) */
+  .folder-actions { display: inline-flex; opacity: .7; }
+  .ptab-close { display: grid; opacity: .7; }
+  .group-head:hover .group-count { display: inline-block; }
+  /* editor file tabs: the close button of a tab you are not on */
+  .tab button { opacity: .6; }
+  .tab.active button { opacity: 1; }
+  /* console: copy the output / put the command back */
+  .console-actions { opacity: .75; }
+  /* ■ stop a running background job or command: beside the spinner, not on top of it (it swapped with it on hover); a larger touch area around the small ring */
+  .stop-task { opacity: 1; position: relative; }
+  .stop-task::after { content: ''; position: absolute; inset: -7px; }
+  .chat-agent-state > .stop-task, .chat-tool-state > .stop-task { position: relative; top: auto; left: auto; translate: none; pointer-events: auto; margin-right: 5px; }
+  .chat-agent-state > .stop-task ~ .chat-spin, .chat-tool-state > .stop-task ~ .chat-spin { opacity: 1 !important; }
 }
 
 /* A phone paired for viewing (transport.ts readOnly): everything stays visible and live, the controls that change something are gone. */
