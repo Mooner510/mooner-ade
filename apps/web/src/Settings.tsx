@@ -43,13 +43,30 @@ function FeedbackAvailabilityRow() {
 type RemoteAppUpdate = { current: string; supported: boolean; latest: string | null; staged: string | null };
 type RemotePluginUpdate = { id: string; name: string; version: string | null; latest: string | null; available: boolean; status: string; error: string | null; expected: object; self: boolean };
 
+// What the PC answered last time, kept on this device and shown at once on the next open (the answer takes a round trip through the relay, and the PC may
+// ask GitHub), then replaced by the fresh one. One entry per PC name.
+type UpdateCache = { pc: RemoteAppUpdate | null; plugins: RemotePluginUpdate[] };
+const updateCacheKey = () => `ade-pc-update:${hello?.host?.name ?? ''}`;
+const noUpdateCache = (): UpdateCache => ({ pc: null, plugins: [] });
+const readUpdateCache = (): UpdateCache => {
+  try { const value = JSON.parse(localStorage.getItem(updateCacheKey()) ?? 'null'); return value && typeof value === 'object' ? { pc: value.pc ?? null, plugins: Array.isArray(value.plugins) ? value.plugins : [] } : noUpdateCache(); } catch { return noUpdateCache(); }
+};
+const writeUpdateCache = (value: UpdateCache) => { try { localStorage.setItem(updateCacheKey(), JSON.stringify(value)); } catch { /* private mode: nothing to keep */ } };
+
 // On a remote device: the PC's MoonerADE and plugin updates, installed without anyone at the PC (updater.js remoteUpdate, plugin-core.js appAction).
 function RemoteUpdates() {
-  const [pc, setPc] = useState<RemoteAppUpdate | null>(null), [plugins, setPlugins] = useState<RemotePluginUpdate[]>([]);
-  const [working, setWorking] = useState(''), [note, setNote] = useState(''), [reasons, setReasons] = useState('');
+  const [kept] = useState(readUpdateCache), [pc, setPc] = useState<RemoteAppUpdate | null>(kept.pc), [plugins, setPlugins] = useState<RemotePluginUpdate[]>(kept.plugins);
+  const [working, setWorking] = useState(''), [note, setNote] = useState(''), [reasons, setReasons] = useState(''), [checking, setChecking] = useState(true);
+  const latest = useRef<UpdateCache>(kept);
+  // The two asks are independent: each shows as it answers, and a failed plugin check says so instead of leaving the rows out.
   const load = () => {
-    void call<RemoteAppUpdate>('app/update-status').then(setPc, (error: Error) => setNote(error.message));
-    if (can('plugins/update-status')) void call<{ plugins: RemotePluginUpdate[] }>('plugins/update-status').then(value => setPlugins(value.plugins), () => {});
+    setChecking(true); setNote('');
+    const keep = (part: Partial<UpdateCache>) => { latest.current = { ...latest.current, ...part }; writeUpdateCache(latest.current); };
+    const asked = [
+      call<RemoteAppUpdate>('app/update-status').then(value => { setPc(value); keep({ pc: value }); }, (error: Error) => setNote(error.message)),
+      can('plugins/update-status') ? call<{ plugins: RemotePluginUpdate[] }>('plugins/update-status').then(value => { setPlugins(value.plugins); keep({ plugins: value.plugins }); }, (error: Error) => setNote(previous => previous || `플러그인 업데이트를 확인하지 못했습니다. ${error.message}`)) : Promise.resolve()
+    ];
+    void Promise.all(asked).finally(() => setChecking(false));
   };
   useEffect(load, []);
   const run = (key: string, task: () => Promise<void>) => { setWorking(key); setNote(''); void task().catch((error: Error) => setNote(error.message)).finally(() => setWorking('')); };
@@ -60,12 +77,12 @@ function RemoteUpdates() {
   });
   const next = pc?.staged ?? pc?.latest;
   return <>
-    <Row title="PC 버전" hint={note || undefined}><span>{pc?.current ?? '—'}</span></Row>
+    <Row title="PC 버전" hint={note || (checking && !pc ? '확인 중…' : undefined)}><span>{pc?.current ?? '—'}</span></Row>
     {pc?.supported && <Row title="PC 업데이트" hint={reasons ? `지금 업데이트하면 중단됩니다. ${reasons.replace(/\n/g, ' ')}` : next ? `v${next}` : '최신 버전입니다.'}>
       {reasons
         ? <><button type="button" disabled={Boolean(working)} onClick={() => setReasons('')}>취소</button><button type="button" className="primary" disabled={Boolean(working)} onClick={() => updateApp(true)}>중단하고 업데이트</button></>
         : next ? <button type="button" className="primary" disabled={Boolean(working)} onClick={() => updateApp(false)}>{working === 'app' ? '업데이트 중…' : '업데이트'}</button>
-        : <button type="button" disabled={Boolean(working)} onClick={load}><Icon name="refresh" />다시 확인</button>}
+        : <button type="button" disabled={Boolean(working) || checking} onClick={load}><Icon name="refresh" />{checking ? '확인 중…' : '다시 확인'}</button>}
     </Row>}
     {plugins.filter(plugin => plugin.available).map(plugin => <Row key={plugin.id} title={plugin.name} hint={plugin.self ? 'PC에서 업데이트합니다.' : `${plugin.version ?? ''} → ${plugin.latest ?? ''}`}>
       {!plugin.self && <button type="button" disabled={Boolean(working)} onClick={() => run(plugin.id, async () => {
@@ -142,7 +159,7 @@ const aiTabs: { id: AiTab; label: string; icon: IconName }[] = [
   { id: 'cursor', label: agentNames.cursor, icon: 'cursor' }
 ];
 import { statusLabels } from './status-labels';
-import { can, dataSaverChoice, isRemote, openHomeSettings, remoteClient, setDataSaver } from './transport';
+import { can, dataSaverChoice, hello, isRemote, openHomeSettings, remoteClient, setDataSaver } from './transport';
 export { statusLabels };
 const statusHints: Record<string, string> = {
   claudeusage: '5시간/주간 한도 사용률. Claude Code 로그인 정보로 조회합니다.',

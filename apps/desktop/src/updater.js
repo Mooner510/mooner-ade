@@ -180,12 +180,26 @@ export async function applyDownloadedUpdate({ window, getBusy, beforeRestart }) 
 // No dialog on the PC: the person is at the phone. The PC only sees the progress and a notification.
 const coded = (message, code) => Object.assign(new Error(message), { code });
 
-export async function remoteUpdateStatus({ repo, asset, beta }) {
+// A phone opens its info page often, and each time this asked GitHub twice: the answer is kept for a few minutes (and asked once at a time), so
+// the next open, or a tap on "다시 확인" right after one, is answered at once. A failed check is not kept. `staged` is read fresh: it is local.
+const REMOTE_STATUS_TTL_MS = 5 * 60_000;
+const remoteLatest = new Map();
+export const clearRemoteStatusCache = () => remoteLatest.clear();
+async function latestForRemote({ repo, asset, beta }, now = Date.now()) {
+  const key = `${repo}|${asset}|${beta ? 'beta' : 'stable'}|${app.getVersion()}`, kept = remoteLatest.get(key);
+  if (kept && (kept.pending || now - kept.at < REMOTE_STATUS_TTL_MS)) return kept.pending ?? kept.latest;
+  const pending = (async () => {
+    const seen = await probeLatest(repo, beta);
+    return seen && !isNewer(seen, app.getVersion()) ? null : (await newerRelease(repo, asset, beta))?.version ?? null;
+  })();
+  remoteLatest.set(key, { pending, at: now });
+  try { const latest = await pending; remoteLatest.set(key, { latest, at: Date.now() }); return latest; }
+  catch (error) { remoteLatest.delete(key); throw error; }
+}
+export async function remoteUpdateStatus(target) {
   const current = app.getVersion(), staged = pendingUpdate?.version ?? null;
   if (!portable()) return { current, supported: false, latest: null, staged };
-  const seen = await probeLatest(repo, beta);
-  const latest = seen && !isNewer(seen, current) ? null : (await newerRelease(repo, asset, beta))?.version ?? null;
-  return { current, supported: true, latest, staged };
+  return { current, supported: true, latest: await latestForRemote(target), staged };
 }
 
 // Downloads (or takes the one already downloaded) and installs the newest release, after two checks the PC's own update does not make:

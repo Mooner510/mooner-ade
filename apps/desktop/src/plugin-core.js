@@ -789,9 +789,19 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   }
   // Asked of MoonerADE itself rather than of the local server: updates, for a remote device (so no dialog on the PC). The plugin that asks
   // (the remote-access plugin) cannot update itself from afar: a broken new version would leave nobody a way back in.
+  // Every plugin is checked against GitHub and the Hub (the catalog refreshed too) for each ask of a phone's info page: kept for a few minutes,
+  // asked once at a time. The periodic round and installUpdate keep the snapshot itself current, so the answer in between is the snapshot.
+  const REMOTE_CHECK_TTL_MS = 5 * 60_000;
+  let remoteChecked = 0, remoteChecking = null;
+  const checkForRemote = () => {
+    if (remoteChecking) return remoteChecking;
+    if (Date.now() - remoteChecked < REMOTE_CHECK_TTL_MS) return Promise.resolve(snapshot());
+    remoteChecking = checkUpdates().then(state => { remoteChecked = Date.now(); return state; }, () => snapshot()).finally(() => { remoteChecking = null; });
+    return remoteChecking;
+  };
   async function appAction(host, action, input) {
     if (action === 'plugins/update-status') {
-      const state = (github || hub) ? await checkUpdates().catch(() => snapshot()) : snapshot();
+      const state = (github || hub) ? await checkForRemote() : snapshot();
       return {
         plugins: state.plugins.filter(item => !item.builtin && item.id && item.update?.source).map(item => ({
           id: item.id, name: item.name, version: item.version, latest: item.update.latest, available: item.update.available, status: item.update.status,
