@@ -814,7 +814,7 @@ const Turn = memo(function Turn({ items, agentIds, settled, working, results, se
     if (part.kind === 'item') { rows.push(<Message key={part.key} item={part.item} onRecover={onRecover} recovering={recovering} />); continue; }
     const group = groups[groupAt.get(part.key) ?? -1] as ProcessGroup | undefined, folded = group ? foldedOf(group) : false, closed = group ? closedOf(group) : false;
     if (group && closed && part.key === flat[group.start].key) rows.push(<button key={`process:${part.key}`} type="button" className="chat-process-head" aria-expanded={!folded} onClick={() => setOverrides(current => ({ ...current, [idOf(group)]: !folded }))}>
-      <span className="icon material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">{group.plan ? 'checklist' : 'account_tree'}</span>
+      <span className="icon material-symbols-outlined" data-plan={group.plan || undefined} style={{ fontSize: 16 }} aria-hidden="true">{group.plan ? 'assignment' : 'account_tree'}</span>
       <strong>{group.plan ? '계획' : '과정'}</strong>
       <span className="chat-process-summary">{group.tools ? `도구 ${group.tools}개` : '생각'}</span>
       <Icon name={folded ? 'chevronRight' : 'chevronDown'} size={14} />
