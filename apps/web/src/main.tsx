@@ -767,7 +767,7 @@ function Shell() {
           const item = status[entry.root] || idle, name = item.name || shortName(entry.root), selected = entry.root === current, open = !folded.has(entry.root);
           const asking = item.tabs.some(tab => tab.asking);
           const owner = () => handles.current.get(entry.root);
-          const hint = `${name}\n${entry.root}\n${showAppKey(settings.appKeys, `project${Math.min(index + 1, 9)}`)}`;
+          const hint = [name, entry.root, showAppKey(settings.appKeys, `project${Math.min(index + 1, 9)}`)].filter(Boolean).join('\n');
           // The drag handle is the row itself; the drop target is the whole project block (its tab rows included), so a drop that lands a little
           // below the folder name still moves the project instead of being refused and flying back.
           const projectSource = {

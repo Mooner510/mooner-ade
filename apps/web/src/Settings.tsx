@@ -1,4 +1,4 @@
-import { appKey, appKeyDefs, appKeyInTerminalByDefault, combosOverlap, showAppKey } from './shortcuts';
+import { appKey, appKeyDefs, combosOverlap, defaultKeys, showAppKey } from './shortcuts';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { api } from './api';
 import { edgeHaptic, haptic, hapticSupported, hapticTarget } from './haptic';
@@ -954,9 +954,8 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
 function ShortcutKeys({ settings, onChange }: { settings: Settings; onChange(settings: Settings): void }) {
   const query = useContext(settingsQuery);
   const [editing, setEditing] = useState(''), [note, setNote] = useState('');
-  const definitions = [...appKeyDefs.map(def => ({ ...def, scope: 'appKeys' as const })), ...chatKeyDefs.map(def => ({ ...def, group: chatKeyGroup(def.id), scope: 'chatKeys' as const }))];
+  const definitions = [...appKeyDefs.map(def => ({ ...def, keys: defaultKeys(def), scope: 'appKeys' as const })), ...chatKeyDefs.map(def => ({ ...def, group: chatKeyGroup(def.id), scope: 'chatKeys' as const }))];
   const current = (def: typeof definitions[number]) => def.scope === 'appKeys' ? appKey(settings.appKeys, def.id)! : chatKey(settings.chatKeys, def.id as typeof chatKeyDefs[number]['id']);
-  const inTerminal = (def: typeof definitions[number]) => settings.termKeys?.[def.id] ?? appKeyInTerminalByDefault(settings, def.id);
   const same = (combo: string, keys: string) => combo === keys || (Boolean(combo) && Boolean(keys) && combosOverlap(combo, keys));
   const changed = definitions.some(def => !same(current(def), def.keys)) || Object.keys(settings.termKeys ?? {}).length > 0;
   const bind = (def: typeof definitions[number], combo: string) => {
@@ -968,10 +967,6 @@ function ShortcutKeys({ settings, onChange }: { settings: Settings; onChange(set
     const back = combo === def.keys || (Boolean(combo) && Boolean(def.keys) && combosOverlap(combo, def.keys)); // '' with no default: the key is taken away
     onChange({ ...settings, [def.scope]: back ? rest : { ...rest, [def.id]: combo }, ...(def.scope === 'appKeys' && back ? { termKeys: termRest } : {}) });
     setEditing(''); setNote('');
-  };
-  const setInTerminal = (def: typeof definitions[number], on: boolean) => {
-    const { [def.id]: _drop, ...rest } = settings.termKeys ?? {};
-    onChange({ ...settings, termKeys: on === appKeyInTerminalByDefault(settings, def.id) ? rest : { ...rest, [def.id]: on } });
   };
   const capture = (event: KeyboardEvent<HTMLButtonElement>, def: typeof definitions[number]) => {
     if (event.nativeEvent.isComposing) return;
@@ -993,7 +988,6 @@ function ShortcutKeys({ settings, onChange }: { settings: Settings; onChange(set
       {items.map(def => {
         const id = `${def.scope}:${def.id}`, custom = !same(current(def), def.keys) || (def.scope === 'appKeys' && settings.termKeys?.[def.id] !== undefined);
         return <div key={id} className="setting-hit"><span>{def.label}</span><span className="key-edit">
-          {def.scope === 'appKeys' && <label className="key-term"><input type="checkbox" checked={inTerminal(def)} onChange={event => setInTerminal(def, event.target.checked)} />터미널에서도</label>}
           <button type="button" className="kbd-edit" aria-label={`${def.label} 단축키 변경`} aria-pressed={editing === id} onClick={() => { setEditing(id); setNote(''); }} onKeyDown={event => editing === id && capture(event, def)} onBlur={() => setEditing('')}>
             {editing === id ? '키를 누르세요…' : current(def) ? <kbd>{def.scope === 'appKeys' ? showAppKey(settings.appKeys, def.id) : showCombo(current(def))}</kbd> : <span className="key-none">없음</span>}
           </button>

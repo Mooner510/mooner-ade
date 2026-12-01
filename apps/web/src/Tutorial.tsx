@@ -35,7 +35,7 @@ type Props = { settings: Settings; onSettings(next: Settings): void; setup: bool
 
 const agentOf = (command: string): Agent | '' => command === 'claude' ? 'claude' : command === 'codex' ? 'codex' : command === 'cursor-agent' ? 'cursor' : '';
 const summary: [string, string][] = [
-  ['새 탭', 'mod+shift+t'], ['탭 번호로 이동', 'alt+1'], ['좌우 분할', 'ctrl+d'], ['상하 분할', 'ctrl+shift+d'],
+  ['새 탭', 'mod+shift+t'], ['탭 번호로 이동', 'alt+1'], ['좌우 분할', 'ctrl+shift+d'], ['상하 분할', 'ctrl+shift+e'],
   ['Pane 최대화', 'mod+shift+enter'], ['Git 커밋 그래프', 'mod+shift+g'], ['명령 팔레트', 'mod+shift+p'], ['프로젝트 번호로 이동', 'mod+alt+1']
 ];
 const features: [Parameters<typeof Icon>[0]['name'], string, string][] = [
@@ -71,8 +71,8 @@ function tourChatCall(action: string): any {
 const paletteItems = (mode: AgentMode): (QuickItem & { action?: Action })[] => [
   { id: 'newTab', label: '새 탭', icon: 'plus', keys: 'mod+shift+t', action: { type: 'newTab' } },
   ...launchersFor(mode).map(item => ({ id: `new${item.id}`, label: `새 탭에서 ${item.label} 실행`, icon: item.icon, action: launchOf('', item.command) })),
-  { id: 'nextTab', label: '다음 탭', icon: 'arrowRight', keys: 'alt+]', action: { type: 'cycle', step: 1 } },
-  { id: 'prevTab', label: '이전 탭', icon: 'arrowLeft', keys: 'alt+[', action: { type: 'cycle', step: -1 } },
+  { id: 'nextTab', label: '다음 탭', icon: 'arrowRight', keys: 'meta+shift+]', action: { type: 'cycle', step: 1 } },
+  { id: 'prevTab', label: '이전 탭', icon: 'arrowLeft', keys: 'meta+shift+[', action: { type: 'cycle', step: -1 } },
   { id: 'splitRight', label: '오른쪽으로 분할', icon: 'splitH', action: { type: 'split', dir: 'row' } },
   { id: 'splitDown', label: '아래로 분할', icon: 'splitV', action: { type: 'split', dir: 'column' } },
   { id: 'zoom', label: 'Pane 최대화 전환', icon: 'maximize', keys: 'mod+shift+enter', action: { type: 'zoom' } },
@@ -189,8 +189,9 @@ function Tree({ pane, ctx, onLayout }: { pane: Pane; ctx: Ctx; onLayout(next: Pa
 }
 
 export function Tutorial({ settings, onSettings, setup, onDone }: Props) {
+  // The tour names a key by its default (the Windows one, or the Mac one where Windows has none); the user's own choice and this platform's default win.
   const configuredKey = (keys: string) => {
-    const def = appKeyDefs.find(def => def.keys === keys);
+    const def = appKeyDefs.find(def => def.keys === keys || def.mac === keys);
     return def ? appKey(settings.appKeys, def.id)! : keys;
   };
   const showKeys = (keys: string) => showDefaultKeys(configuredKey(keys));
@@ -211,7 +212,7 @@ export function Tutorial({ settings, onSettings, setup, onDone }: Props) {
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest('dialog')) return; // the real settings window opened from here
     const inTerminal = Boolean(target?.closest('.tour .xterm'));
-    const split = matches(configuredKey('ctrl+d'), event) ? 'row' : matches(configuredKey('ctrl+shift+d'), event) ? 'column' : null;
+    const split = matches(configuredKey('ctrl+shift+d'), event) ? 'row' : matches(configuredKey('ctrl+shift+e'), event) ? 'column' : null;
     if (split) {
       event.preventDefault(); event.stopPropagation();
       dispatch({ type: 'split', dir: split });
@@ -225,7 +226,7 @@ export function Tutorial({ settings, onSettings, setup, onDone }: Props) {
     const palette = () => { if (!tour.palette) setPaletteKey(key => key + 1); dispatch({ type: 'palette', open: !tour.palette }); };
     const bindings: [string, () => void][] = [
       ['mod+shift+t', newTab],
-      ['alt+]', () => dispatch({ type: 'cycle', step: 1 })], ['alt+[', () => dispatch({ type: 'cycle', step: -1 })], ['ctrl+pagedown', () => dispatch({ type: 'cycle', step: 1 })], ['ctrl+pageup', () => dispatch({ type: 'cycle', step: -1 })],
+      ['meta+shift+]', () => dispatch({ type: 'cycle', step: 1 })], ['meta+shift+[', () => dispatch({ type: 'cycle', step: -1 })], ['ctrl+pagedown', () => dispatch({ type: 'cycle', step: 1 })], ['ctrl+pageup', () => dispatch({ type: 'cycle', step: -1 })],
       ...Array.from({ length: 9 }, (_, i): [string, () => void] => [`alt+${i + 1}`, () => dispatch({ type: 'jump', index: i })]),
       ['alt+shift+]', focusBy(1)], ['alt+shift+[', focusBy(-1)],
       ['mod+shift+enter', () => dispatch({ type: 'zoom' })], ['mod+shift+g', () => dispatch({ type: 'diff' })],
@@ -432,7 +433,7 @@ export function Tutorial({ settings, onSettings, setup, onDone }: Props) {
       <header className="tabbar">
         <div className="split-button">
           <button className="bar-button new-tab" aria-label="새 터미널 탭" onClick={() => dispatch({ type: 'newTab' })}><Icon name="plus" /><span>새 탭</span></button>
-          <button className="bar-button caret" data-tip={`새 탭 종류 선택 (${showKeys('mod+shift+n')})`} aria-label="새 탭 종류 선택" aria-haspopup="dialog" aria-expanded={menu} onClick={() => setMenu(value => !value)}><Icon name="chevronDown" size={14} /></button>
+          <button className="bar-button caret" data-tip="새 탭 종류 선택" aria-label="새 탭 종류 선택" aria-haspopup="dialog" aria-expanded={menu} onClick={() => setMenu(value => !value)}><Icon name="chevronDown" size={14} /></button>
           {menu && on && <><button className="context-dismiss" aria-label="메뉴 닫기" tabIndex={-1} onClick={() => setMenu(false)} />
             <LauncherMenu mode={mode} items={launchersFor(mode, shellLabel(shells, settings.terminalShell))} onModeChange={setMode} onClose={() => setMenu(false)} onLaunch={command => { setMenu(false); dispatch(launchOf('', command)); }} /></>}
         </div>
@@ -441,7 +442,7 @@ export function Tutorial({ settings, onSettings, setup, onDone }: Props) {
         <div className="bar-tools" role="group" aria-label="패널과 설정">
           <button className={`bar-button ${tour.diff ? 'on' : ''}`} data-tip={`Git 커밋 그래프 (${showKeys('mod+shift+g')})`} aria-label="Git 커밋 그래프" aria-pressed={tour.diff} onClick={() => dispatch({ type: 'diff' })}>
             <Icon name="graph" />{changes > 0 && <span className="diffstat"><ins>+1</ins><del>−1</del></span>}</button>
-          <button className="bar-button" data-tip={`피드백 요청 (${showKeys('mod+alt+f')})`} aria-label="피드백 요청" onClick={() => note('실제 앱에서는 여기서 화면을 캡처해 무너에이드 개발자에게 의견을 보낼 수 있어요.')}><Icon name="feedback" /></button>
+          <button className="bar-button" data-tip="피드백 요청" aria-label="피드백 요청" onClick={() => note('실제 앱에서는 여기서 화면을 캡처해 무너에이드 개발자에게 의견을 보낼 수 있어요.')}><Icon name="feedback" /></button>
           <IconButton icon="settings" label="설정" keys={showKeys('mod+,')} className="bar-icon" onClick={() => dispatch({ type: 'settings', open: true })} />
         </div>
       </header>

@@ -17,15 +17,24 @@ test('shortcut overrides, defaults, punctuation and modifier conflicts', async t
   t.after(() => rm(directory, { recursive: true, force: true }));
   const outfile = join(directory, 'keys.cjs');
   await build({ stdin: { contents: `export * from './shortcuts'; export { chatKey, chatKeyDefs, validCombo } from './chat-model';`, resolveDir }, bundle: true, platform: 'node', format: 'cjs', outfile });
-  const { appKey, appKeyDefs, chatKey, chatKeyDefs, normalizeCombo, matches, combosOverlap, showAppKey, validCombo, appKeyInTerminal, appKeyInTerminalByDefault } = require(outfile);
+  const { appKey, appKeyDefs, chatKey, chatKeyDefs, defaultKeys, normalizeCombo, matches, combosOverlap, showAppKey, validCombo, appKeyInTerminal, appKeyInTerminalByDefault } = require(outfile);
   const key = (code, modifiers = {}) => ({ code, key: code, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...modifiers });
   assert.equal(new Set(appKeyDefs.map(def => def.id)).size, appKeyDefs.length);
-  assert.equal(appKey({}, 'newTab'), 'mod+shift+t');
-  assert.equal(appKey({ newTab: 'alt+k' }, 'newTab'), 'alt+k');
-  assert.equal(appKey({}, 'splitRight'), 'ctrl+d');
-  assert.equal(appKey({}, 'splitDown'), 'ctrl+shift+d');
-  assert.equal(appKey({}, 'sendEof'), 'ctrl+alt+d');
-  assert.equal(appKey({}, 'project9'), 'mod+alt+9');
+  // The defaults differ by platform (the third argument): ⌘T / ⌘W / ⌘D / ⌘1…9 / ⌘⇧]/[ on a Mac, the Ctrl+Shift family elsewhere.
+  assert.equal(appKey({}, 'newTab', false), 'mod+shift+t');
+  assert.equal(appKey({}, 'newTab', true), 'meta+t');
+  assert.equal(appKey({ newTab: 'alt+k' }, 'newTab', true), 'alt+k');
+  assert.deepEqual(['splitRight', 'splitDown'].map(id => appKey({}, id, false)), ['ctrl+shift+d', 'ctrl+shift+e']);
+  assert.deepEqual(['splitRight', 'splitDown'].map(id => appKey({}, id, true)), ['meta+d', 'meta+shift+d']);
+  assert.deepEqual(['closeTab', 'toggleProjects', 'nextTab', 'prevTab', 'nextTab2'].map(id => appKey({}, id, true)), ['meta+w', 'meta+b', 'meta+shift+]', 'meta+shift+[', '']);
+  assert.deepEqual(['closeTab', 'toggleProjects', 'nextTab', 'prevTab', 'nextTab2'].map(id => appKey({}, id, false)), ['mod+shift+w', 'mod+alt+b', '', '', 'ctrl+pagedown']);
+  assert.equal(appKey({}, 'project9', false), 'mod+alt+9');
+  assert.equal(appKey({}, 'project9', true), 'meta+9');
+  // Keys given up: nothing is bound by default on either platform (the palette still runs them).
+  for (const id of ['launcher', 'sendEof', 'closePane', 'feedback', 'feedbackCapture', 'pane1', 'pane9']) for (const mac of [false, true]) assert.equal(appKey({}, id, mac), '', `${id} mac=${mac}`);
+  // Ctrl+D is the shell's EOF and Monaco's "add next match": no app key takes it, on either platform.
+  for (const mac of [false, true]) assert.ok(!appKeyDefs.some(def => matches(defaultKeys(def, mac), key('KeyD', { ctrlKey: true }))), `plain Ctrl+D mac=${mac}`);
+  assert.equal(showAppKey({}, 'launcher'), '', 'a command with no default shows no key');
   assert.ok(matches(appKey({ newTab: 'alt+k' }, 'newTab'), key('KeyK', { altKey: true })));
   assert.ok(!matches(appKey({ newTab: 'alt+k' }, 'newTab'), key('KeyT', { metaKey: true, shiftKey: true })));
   assert.ok(matches('mod+shift+t', key('KeyT', { metaKey: true, shiftKey: true })));
@@ -44,10 +53,8 @@ test('shortcut overrides, defaults, punctuation and modifier conflicts', async t
   assert.ok(!combosOverlap('meta+t', 'ctrl+t'));
   assert.doesNotMatch(showAppKey({ nextTab: 'ctrl+bracketright' }, 'nextTab'), /Bracketright/);
   // Feedback inbox keys, and no two default bindings collide; ids must pass the server's appKeys id check.
-  assert.equal(appKey({}, 'feedback'), 'mod+alt+f');
-  assert.equal(appKey({}, 'feedbackCapture'), 'mod+alt+shift+f');
-  assert.ok(matches(appKey({}, 'feedbackCapture'), key('KeyF', { ctrlKey: true, altKey: true, shiftKey: true })));
-  assert.ok(!matches(appKey({}, 'feedback'), key('KeyF', { ctrlKey: true, altKey: true, shiftKey: true })));
+  assert.ok(matches(appKey({ feedback: 'mod+alt+f' }, 'feedback'), key('KeyF', { ctrlKey: true, altKey: true })));
+  assert.ok(!matches(appKey({ feedback: 'mod+alt+f' }, 'feedback'), key('KeyF', { ctrlKey: true, altKey: true, shiftKey: true })));
   assert.equal(chatKey({}, 'modelNext'), 'ctrl+alt+arrowright');
   assert.equal(chatKey({}, 'modelPrev'), 'ctrl+alt+arrowleft');
   assert.equal(chatKey({}, 'effortUp'), 'ctrl+alt+arrowup');
@@ -55,15 +62,18 @@ test('shortcut overrides, defaults, punctuation and modifier conflicts', async t
   assert.equal(chatKey({ modelNext: 'meta+k' }, 'modelNext'), 'meta+k');
   for (const code of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']) {
     for (const modifiers of [{ shiftKey: true }, { altKey: true, shiftKey: true }, { metaKey: true, shiftKey: true }]) {
-      assert.ok(![...appKeyDefs, ...chatKeyDefs].some(def => matches(def.keys, key(code, modifiers))), `text selection: ${code}`);
+      assert.ok(![...appKeyDefs, ...chatKeyDefs].some(def => matches(def.keys, key(code, modifiers)) || matches(def.mac ?? '', key(code, modifiers))), `text selection: ${code}`);
     }
   }
-  // Ctrl+D splits (as it always did), and ^D has its own key; whether a key wins over the shell in a terminal is a per-key choice.
-  assert.ok(matches(appKey({}, 'splitRight'), key('KeyD', { ctrlKey: true })));
-  assert.ok(!matches(appKey({}, 'sendEof'), key('KeyD', { ctrlKey: true })) && matches(appKey({}, 'sendEof'), key('KeyD', { ctrlKey: true, altKey: true })));
+  // Splits are Ctrl+Shift+D / E (⌘D / ⇧⌘D on a Mac), so ^D reaches the shell; ⌘ and Ctrl+Shift keys win over the shell in a terminal, plain Ctrl keys do not.
+  assert.ok(matches(appKey({}, 'splitRight', false), key('KeyD', { ctrlKey: true, shiftKey: true })));
+  assert.ok(matches(appKey({}, 'splitRight', true), key('KeyD', { metaKey: true })) && matches(appKey({}, 'splitDown', true), key('KeyD', { metaKey: true, shiftKey: true })));
   const ctrlD = { metaKey: false, ctrlKey: true, altKey: false, shiftKey: false };
-  assert.ok(appKeyInTerminal({}, 'splitRight', ctrlD), 'split default works inside a terminal');
-  assert.ok(!appKeyInTerminal({ termKeys: { splitRight: false } }, 'splitRight', ctrlD), 'switched off: ^D reaches the shell');
+  assert.ok(appKeyInTerminal({}, 'splitRight', { ...ctrlD, shiftKey: true }), 'split default works inside a terminal');
+  assert.ok(appKeyInTerminal({}, 'splitRight', { ...ctrlD, ctrlKey: false, metaKey: true }), '⌘D works inside a terminal');
+  assert.ok(!appKeyInTerminal({}, 'splitRight', ctrlD), 'plain ^D reaches the shell');
+  assert.ok(appKeyInTerminal({}, 'nextTab2', ctrlD), 'Ctrl+PageDown still switches tabs in a terminal');
+  assert.ok(!appKeyInTerminal({ termKeys: { splitRight: false } }, 'splitRight', { ...ctrlD, shiftKey: true }), 'a termKeys choice saved earlier is still honoured');
   assert.ok(!appKeyInTerminal({ appKeys: { newTab: 'ctrl+k' }, termKeys: { newTab: false } }, 'newTab', { ...ctrlD }));
   assert.ok(appKeyInTerminal({ appKeys: { newTab: 'ctrl+k' } }, 'newTab', ctrlD), 'a key the user rebound keeps working in a terminal');
   assert.ok(!appKeyInTerminal({}, 'newTab', ctrlD), 'other plain Ctrl keys stay with the shell');
@@ -75,9 +85,15 @@ test('shortcut overrides, defaults, punctuation and modifier conflicts', async t
   const definitions = [...appKeyDefs, ...chatKeyDefs];
   for (const [index, def] of definitions.entries()) {
     assert.match(def.id, /^[a-zA-Z][a-zA-Z0-9]{0,23}$/);
-    // keys '' = no default (palette commands the user may bind): nothing to collide with.
-    for (const other of definitions.slice(index + 1)) if (def.keys && other.keys) assert.ok(!combosOverlap(def.keys, other.keys), `${def.id} / ${other.id}`);
+    // keys '' = no default (palette commands the user may bind): nothing to collide with. Checked per platform, since a Mac has its own defaults.
+    for (const mac of [false, true]) for (const other of definitions.slice(index + 1)) {
+      const a = defaultKeys(def, mac), b = defaultKeys(other, mac);
+      if (a && b) assert.ok(!combosOverlap(a, b), `${def.id} / ${other.id} mac=${mac}`);
+    }
   }
+  // The command that is bound to plain Space acts only with the focus on nothing (Workspace `when`); no other default is a bare key.
+  assert.equal(appKey({}, 'focusChat', false), 'space');
+  for (const def of appKeyDefs) for (const mac of [false, true]) { const keys = defaultKeys(def, mac); if (keys && !/[+]/.test(keys)) assert.ok(['space', 'f1'].includes(keys), `${def.id} ${keys}`); }
 });
 
 test('a plain Ctrl+letter stays with the editor everywhere, and with any text field on macOS', async t => {
@@ -87,11 +103,15 @@ test('a plain Ctrl+letter stays with the editor everywhere, and with any text fi
   await build({ stdin: { contents: `export * from './shortcuts';`, resolveDir }, bundle: true, platform: 'node', format: 'cjs', outfile });
   const { appKey, appKeyDefs, keyBelongsToField, keyPlace, matches } = require(outfile);
   const key = (code, modifiers = {}) => ({ code, key: code, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...modifiers });
-  const ctrlD = key('KeyD', { ctrlKey: true });
-  // Monaco's Ctrl+D (add next match) is not taken by the split key, on Windows or macOS.
-  assert.ok(matches(appKey({}, 'splitRight'), ctrlD));
+  const ctrlD = key('KeyD', { ctrlKey: true }), cmdD = key('KeyD', { metaKey: true });
+  // Monaco's Ctrl+D (add next match) stays the editor's on Windows and macOS; the split key no longer takes it anyway (⌘D on a Mac, Ctrl+Shift+D elsewhere).
+  assert.ok(!matches(appKey({}, 'splitRight', false), ctrlD) && !matches(appKey({}, 'splitRight', true), ctrlD));
   assert.ok(keyBelongsToField(ctrlD, 'editor', false) && keyBelongsToField(ctrlD, 'editor', true));
-  // A text field (the chat box): Windows keeps Ctrl+D as the split key; macOS leaves it to Cocoa (delete forward).
+  // The Mac split key ⌘D is Monaco's "add next match" too: inside the editor it is Monaco's, everywhere else the app's.
+  assert.ok(keyBelongsToField(cmdD, 'editor', true) && !keyBelongsToField(cmdD, 'editor', false));
+  assert.ok(!keyBelongsToField(cmdD, 'text', true) && !keyBelongsToField(cmdD, 'other', true));
+  assert.ok(!keyBelongsToField(key('KeyD', { metaKey: true, shiftKey: true }), 'editor', true), '⇧⌘D (split down) stays the app\'s in the editor');
+  // A text field (the chat box): macOS leaves plain Ctrl+letter to Cocoa (delete forward).
   assert.ok(!keyBelongsToField(ctrlD, 'text', false));
   assert.ok(keyBelongsToField(ctrlD, 'text', true));
   // Outside a field the app keeps it.

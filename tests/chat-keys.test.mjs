@@ -25,11 +25,13 @@ test('the new chat keys have their own combos: none taken by an app key, by anot
   const { chatKeyDefs, appKeyDefs, combosOverlap, validCombo } = await load(t);
   assert.equal(new Set(chatKeyDefs.map(def => def.id)).size, chatKeyDefs.length);
   assert.ok(chatKeyDefs.length <= 16, 'the server keeps at most 16 chat key overrides (ui-state.js)');
+  const appCombos = appKeyDefs.flatMap(app => [app.keys, app.mac].filter(Boolean).map(keys => ({ id: app.id, keys })));
   for (const def of chatKeyDefs) {
     assert.ok(/^[a-zA-Z][a-zA-Z0-9]{0,23}$/.test(def.id), def.id);
+    if (!def.keys) continue; // no default (the previous/next request keys): the user may still bind one
     assert.ok(validCombo(def.keys.replace('mod+', 'ctrl+')), def.keys);
-    for (const app of appKeyDefs) assert.ok(!combosOverlap(def.keys, app.keys), `${def.id} ${def.keys} vs ${app.id} ${app.keys}`);
-    for (const other of chatKeyDefs) if (other !== def) assert.ok(!combosOverlap(def.keys, other.keys), `${def.id} vs ${other.id}`);
+    for (const app of appCombos) assert.ok(!combosOverlap(def.keys, app.keys), `${def.id} ${def.keys} vs ${app.id} ${app.keys}`);
+    for (const other of chatKeyDefs) if (other !== def && other.keys) assert.ok(!combosOverlap(def.keys, other.keys), `${def.id} vs ${other.id}`);
   }
 });
 
@@ -71,16 +73,19 @@ test('card keys are safe: no auto-repeat, no early press, nothing from text fiel
 test('conversation keys and when the message box keeps them for its own editing', async t => {
   const { threadKeyAction, threadKeyInComposer, chatKey, matches } = await load(t);
   const action = event => threadKeyAction(event, id => matches(chatKey({}, id), event));
-  assert.equal(action(key('ArrowUp', { altKey: true })), 'turnPrev');
-  assert.equal(action(key('ArrowDown', { altKey: true })), 'turnNext');
+  // Previous/next request have no default key (the pin button does it); a key the user gives them still works.
+  const turn = { turnPrev: 'alt+arrowup', turnNext: 'alt+arrowdown' }, withTurn = event => threadKeyAction(event, id => matches(chatKey(turn, id), event));
+  assert.equal(action(key('ArrowUp', { altKey: true })), null);
+  assert.equal(withTurn(key('ArrowUp', { altKey: true })), 'turnPrev');
+  assert.equal(withTurn(key('ArrowDown', { altKey: true })), 'turnNext');
   assert.equal(action(key('ArrowUp')), null, 'plain ↑ stays the history');
   assert.equal(action(key('ArrowUp', { ctrlKey: true, altKey: true })), null, 'Ctrl+Alt+↑ stays Effort');
   assert.equal(action(key('Home', { ctrlKey: true })), 'top');
   assert.equal(action(key('End', { metaKey: true })), 'bottom');
   assert.equal(action(key('f', { ctrlKey: true })), 'find');
   assert.equal(action(key('c', { ctrlKey: true, shiftKey: true })), 'copyAnswer');
-  assert.equal(action(key('c', { ctrlKey: true, altKey: true, shiftKey: true })), 'copyCode');
-  assert.equal(action(key('c', { ctrlKey: true, altKey: true })), null, 'Ctrl+Alt+C is the app key that returns to the chat box');
+  assert.equal(action(key('c', { altKey: true, shiftKey: true })), 'copyCode');
+  assert.equal(action(key('c', { ctrlKey: true, altKey: true, shiftKey: true })), null, 'the old three-modifier key no longer copies the code');
   assert.equal(action(key('c', { ctrlKey: true })), null, 'Ctrl+C stays copy');
   assert.equal(action(key('PageUp')), 'pageUp');
   assert.equal(action(key('PageDown', { shiftKey: true })), null);
@@ -162,7 +167,7 @@ test('placeholder by situation, with the user\'s keys and nothing extra when tip
   const lines = IDLE_LINES.length, idle = Array.from({ length: lines + 1 }, (_, index) => composerPlaceholder({ ...base, turns: index + 1 }, keys));
   assert.equal(new Set(idle.slice(0, lines)).size, lines, 'each finished turn shows the next line');
   assert.equal(idle[lines], idle[0]);
-  assert.ok(idle.some(line => line.includes('<turnPrev>')) && idle.every(line => !line.includes('{')));
+  assert.ok(idle.some(line => line.includes('<find>')) && idle.every(line => !line.includes('{')));
   assert.equal(composerPlaceholder({ ...base, tips: false, turns: 2 }, keys), '작업을 설명하거나 질문하세요, !명령으로 셸 실행');
   assert.ok(IDLE_LINES.length >= 3);
 });
@@ -178,7 +183,7 @@ test('hint, start-screen and guide texts only name keys that exist', async t => 
   const guide = chatKeyGuide({ find: 'alt+f' });
   assert.equal(guide.find(entry => entry.id === 'find').keys, 'alt+f');
   assert.equal(guide.length, chatKeyDefs.length + CHAT_FIXED_KEYS.length);
-  assert.ok(guide.every(entry => entry.group && entry.label && entry.keys));
+  assert.ok(guide.every(entry => entry.group && entry.label && (entry.keys || entry.id)), 'only a bindable key may have no default');
   assert.ok(idleCompactOffer({ agent: 'claude', tips: true, idleCompactOn: false }));
   assert.ok(!idleCompactOffer({ agent: 'claude', tips: true, idleCompactOn: true }));
   assert.ok(!idleCompactOffer({ agent: 'claude', tips: false, idleCompactOn: false }));
