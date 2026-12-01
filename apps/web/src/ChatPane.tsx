@@ -43,7 +43,7 @@ import { filePaths } from './upload';
 import { useChatPasteRefs, useChatSendTarget } from './chat-send-ui';
 import { joinPath } from './chat-send';
 import { FilePlanDialog, FileRewindRow, rewindChanges, TurnChangesCard, turnChangesIn, TurnFilesContext } from './TurnChanges';
-import { cached, cachedCall, can, dataSaver, isRemote, remoteClient, remoteReadClipboard } from './transport';
+import { cached, cachedCall, can, dataSaver, isRemote, remoteClient, remoteReadClipboard, onRemoteImage } from './transport';
 import { chatImageFile, clipImageFromApp, clipImageFromBrowser } from './clipboard-image';
 import { LAZY_HEAD, LazyMore, useLazyOutput, type LazyFetch, type LazyOutput } from './lazy-output';
 import { useChatWorktree, type StartWorktreeMerge, type WorktreeMergeRequest } from './ChatWorktree';
@@ -2090,6 +2090,9 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       setImages(next); toastAttached(next.length - images.length || accepted.length);
     } catch (cause) { ctx.fail(cause); } finally { if (large) setShrinking(count => Math.max(0, count - large)); }
   }
+  // A picture the phone's keyboard put into the input (its clipboard strip): the chat whose input has the focus attaches it.
+  const attachRemote = useRef(attach); attachRemote.current = attach;
+  useEffect(() => isRemote ? onRemoteImage(file => { if (!box.current || document.activeElement !== box.current) return false; void attachRemote.current([file]); return true; }) : undefined, []);
   // The sidebar's red mark for a Codex question goes out once nothing is left to answer.
   useEffect(() => { if (agent === 'codex' && !asyncQuestions.length) ctx.onResolved?.(id); }, [agent, asyncQuestions.length, id]); // eslint-disable-line react-hooks/exhaustive-deps
   const answer = (approval: Approval, allow: boolean, always: boolean, answers?: Record<string, string[]>, extra?: PlanAnswer) => void ctx.call('chat/approve', { id, requestId: approval.requestId, allow, always, answers, ...extra }).catch(ctx.fail);

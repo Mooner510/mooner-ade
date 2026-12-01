@@ -42,3 +42,14 @@ test('a picked photo without a type is named by its extension, a real other file
   assert.equal(chatImageFile(new File(['x'], 'notes.txt', { type: '' })), null);
   assert.equal(chatImageFile(new File(['x'], 'a.heic', { type: 'image/heic' })), null);
 });
+
+test('a picture the keyboard inserted becomes a file only for a chat image type and clean base64', async () => {
+  const { keyboardImageFile } = await import('../apps/web/src/clipboard-image.ts');
+  const file = keyboardImageFile({ mime: 'image/jpeg', data: jpeg.toString('base64') });
+  assert.ok(file && file.type === 'image/jpeg' && file.name.endsWith('.jpg'));
+  assert.deepEqual(Buffer.from(await file.arrayBuffer()), jpeg);
+  assert.equal(keyboardImageFile({ mime: 'image/heic', data: 'AAAA' }), null);
+  assert.equal(keyboardImageFile({ mime: 'image/png', data: 'not base64!' }), null);
+  assert.equal(keyboardImageFile({ mime: 'image/png', data: '' }), null);
+  assert.equal(keyboardImageFile({ mime: 'image/png' }), null);
+});

@@ -39,3 +39,14 @@ export async function clipImageFromBrowser(read: (() => Promise<{ types: readonl
   }
   return { message: EMPTY };
 }
+
+// A picture the phone's keyboard inserted into a text field, as the app hands it over ({ mime, data: base64 }). Null for anything else.
+export function keyboardImageFile(message: { mime?: unknown; data?: unknown }): File | null {
+  const mime = typeof message.mime === 'string' ? message.mime : '';
+  if (!CHAT_IMAGE_TYPES.includes(mime) || typeof message.data !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(message.data)) return null;
+  try {
+    const bin = atob(message.data), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes.length ? new File([bytes], stamp(mime), { type: mime }) : null;
+  } catch { return null; }
+}
