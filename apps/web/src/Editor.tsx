@@ -1,3 +1,4 @@
+import type { OrchestratorSettings } from './OrchestratorPane';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type * as Monaco from 'monaco-editor';
 import type { AgentMode } from './launchers';
@@ -19,12 +20,14 @@ export type Settings = {
   terminalShell: string; claudeSession: boolean; usageStyle: UsageStyle; usageShown: Record<'claude' | 'codex' | 'cursor', string[]>;
   // AI tools: `agentsOff` hides an agent from the launchers, `agentsMuted` silences its alerts; *Args are appended to its launch command.
   agentsOff: string[]; agentsMuted: string[]; claudeArgs: string; codexArgs: string; cursorArgs: string; notifyLooking: boolean;
+  // The orchestrator tab's settings (OrchestratorPane.tsx, docs/ORCHESTRATOR.md): manual or automatic, and what a chat that stopped short of "done" is asked to do.
+  orchestrator: OrchestratorSettings;
   // cacheSendWarn asks before a message goes to a Claude whose prompt cache is cold or has cacheSendWarnMinutes or less left.
   cacheTimer: boolean; cacheWarn: number; cacheSendWarn: boolean; cacheSendWarnMinutes: number; followUpQueue: boolean; interactiveUi: boolean; artifactAlways: boolean; usageRefresh: number;
   // idleCompact: ADE compacts a chat on the 1h cache before it goes cold, once its context is idleCompactMinK thousand tokens or more (a chat can override it with /idlecompact).
   idleCompact: boolean; idleCompactMinK: number;
   // Chat composer shortcut overrides (id -> combo, see chat-model chatKeyDefs); a missing id uses its default.
-  chatKeys: Record<string, string>; appKeys: Record<string, string>; termKeys: Record<string, boolean>;
+  chatKeys: Record<string, string>; appKeys: Record<string, string>; termKeys: Record<string, boolean>; keymap: 'ade' | 'vscode' | 'intellij';
   // chatTipPending: Chat was never opened and its card was not dismissed (new users too: they may pick CLI and never see Chat).
   defaultMode: AgentMode; chatTipPending: boolean;
   // tips: one-time cards and pointers.
@@ -51,6 +54,8 @@ export type Settings = {
   chatFileChipLabel: 'path' | 'name';
   // Pasting text last copied in ADE's editor or file tree into a chat inserts a file reference instead (설정 › 채팅 › 입력).
   chatPasteRefs: boolean;
+  // A slash command typed with the Korean layout on (`/칟`) is read as the keys (`/cle`) and completed by Tab (설정 › 채팅 › 입력).
+  chatKoreanSlash: boolean;
   chatFontSize: number; chatWidth: 'narrow' | 'default' | 'wide' | 'full'; chatComposerMax: number; chatModelPins: Partial<Record<'claude' | 'codex' | 'cursor', string[]>>; chatDefaultPermission: 'cli' | 'default' | 'acceptEdits' | 'plan' | 'auto'; chatPermissionAutoSet: boolean; chatDefaultEffort: 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   // App-wide look: uiZoom in percent, diffFont '' = same as the terminal font, sidebarCompact = the icon-only rail.
   uiZoom: number; diffFont: string; sidebarCompact: boolean; animateInBackground: boolean;
@@ -155,7 +160,7 @@ export const defaultSettings: Settings = {
   theme: 'dark', chatDarker: false, fontSize: 13, terminalFontSize: 13, wordWrap: true, dimInactivePanes: true,
   terminalFont: '', lineHeight: 1.2, scrollback: 10000, cursorStyle: 'bar', cursorBlink: true, copyOnSelect: false,
   sidebarWidth: 252, statusItems: [...statusItemIds], statusLeft: defaultLeft, statusRight: defaultRight, usageColors: true, usageStyle: 'bar', usageShown: { claude: [...defaultUsageMeters.claude], codex: [...defaultUsageMeters.codex], cursor: [...defaultUsageMeters.cursor] }, notifyDone: true, notifyApproval: true, notifySound: true, soundDone: 'marimba', soundAttention: 'alert', soundVolume: 60, soundVolumeExtended: false, diffRefresh: 3, wakatime: false, wakatimeBackground: true, terminalShell: '', claudeSession: true,
-  agentsOff: [], agentsMuted: [], claudeArgs: '', codexArgs: '', cursorArgs: '', notifyLooking: false, cacheTimer: true, cacheWarn: 20, cacheSendWarn: true, cacheSendWarnMinutes: 10, followUpQueue: true, interactiveUi: true, artifactAlways: false, usageRefresh: 120, idleCompact: false, idleCompactMinK: 200, chatKeys: {}, appKeys: {}, termKeys: {}, defaultMode: 'chat', chatTipPending: true, tips: true, hintsSeen: [],
+  agentsOff: [], agentsMuted: [], claudeArgs: '', codexArgs: '', cursorArgs: '', notifyLooking: false, orchestrator: { auto: false, done: 'push', prBase: '', note: '', hourlyCap: 20, stallMinutes: 10 }, cacheTimer: true, cacheWarn: 20, cacheSendWarn: true, cacheSendWarnMinutes: 10, followUpQueue: true, interactiveUi: true, artifactAlways: false, usageRefresh: 120, idleCompact: false, idleCompactMinK: 200, chatKeys: {}, appKeys: {}, termKeys: {}, keymap: 'ade', defaultMode: 'chat', chatTipPending: true, tips: true, hintsSeen: [],
   tmuxGuide: 'auto', tmuxPrefix: 'b',
   attentionBadge: true, hapticFeedback: true,
   accentColor: '', terminalFontWeight: 400, rightClickPaste: false, optionAsMeta: false, confirmClose: true,
@@ -165,7 +170,7 @@ export const defaultSettings: Settings = {
   chatStatusItems: ['tokens', 'cost', 'share'], chatStatusLeft: chatDefaultLeft, chatStatusRight: chatDefaultRight, chatStatusSeparator: '',
   chatSendKey: 'enter', chatToolsOpen: false, chatToolDisplay: 'summary', chatThinkingOpen: 'live', chatAutoScroll: true, chatSmoothStream: true,
   chatFileChipLabel: 'path',
-  chatPasteRefs: true,
+  chatPasteRefs: true, chatKoreanSlash: true,
   chatFontSize: 13, chatWidth: 'default', chatComposerMax: 220, chatModelPins: {}, chatDefaultPermission: 'auto', chatPermissionAutoSet: true, chatDefaultEffort: 'auto',
   uiZoom: 100, diffFont: '', sidebarCompact: false, animateInBackground: false,
   terminalBell: 'off', diffComputeMs: 2000, confirmCloseChat: true, confirmCloseProject: true, treeGitColors: true,
@@ -273,7 +278,9 @@ export function FileEditor({ buffer, settings, visible, focused, watch }: {
     });
     void buffer.refresh();
     // The watch above and the visibility change already catch edits; the poll is the safety net (slower over a phone's link).
-    const timer = setInterval(refresh, isRemote ? 5000 : 1000);
+    // Every tick reads the file again from disk, which endpoint-security software scans each time, so it stays slow. Only files the
+    // watcher skips (logs, tmp/, build output) depend on it, and those still refresh within the interval.
+    const timer = setInterval(refresh, isRemote ? 15_000 : 5000);
     document.addEventListener('visibilitychange', refresh);
     return () => { unsubscribe(); clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [visible, buffer, watch]);

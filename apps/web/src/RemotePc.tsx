@@ -8,7 +8,7 @@ import { Modal } from './views';
 // "다른 PC에 접속": opens the ADE of another PC of the same account in a window of its own (docs/REMOTE_UI.md, PC ↔ PC). The desktop app
 // does the work (apps/desktop/src/remote.js); this dialog signs in, lists the account's PCs, asks one to connect (a phone paired there scans
 // the QR code shown here) or pairs from the link its owner made there, and opens one.
-type Host = { hostId: string; name: string; self: boolean; platform: string; online: boolean; paired: boolean; scope: 'view' | 'control' | null; keyChanged: boolean; inAccount: boolean; canRequest?: boolean };
+type Host = { hostId: string; name: string; platform: string; online: boolean; paired: boolean; scope: 'view' | 'control' | null; keyChanged: boolean; inAccount: boolean; canRequest?: boolean };
 type Asking = { hostId: string; link: string };
 type RemoteState = { available: boolean; hubHost: string | null; signedIn: boolean; account: string | null; open: string[]; asking?: Asking | null };
 export type RemoteBridge = {
@@ -97,7 +97,6 @@ export function RemotePcDialog({ onClose }: { onClose(): void }) {
                 <span className="remote-pc-tags">
                   <span className="plugin-tag">{platformName(host.platform)}</span>
                   {host.paired ? <span className="plugin-tag">{host.scope === 'control' ? '제어' : '보기만'}</span> : <span className="plugin-tag" data-tone="warn">연결 필요</span>}
-                  {host.self && <span className="plugin-tag" title="접속할 PC와 이 PC의 이름이 같습니다">이 PC와 이름이 같음</span>}
                 </span>
               </span>
               <span className="remote-pc-actions">

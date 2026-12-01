@@ -121,7 +121,7 @@ test('a new chat is told how to write file paths, the UI blocks only when enable
   assert.ok(chatPrompt(false, false, 'codex', true).endsWith(MEDIA_PROMPT));
   assert.equal(chatPrompt(false, false, 'claude', false, true), COLOR_PROMPT);
   assert.ok(chatPrompt(false, false, 'codex', false, true).endsWith(COLOR_PROMPT));
-  assert.equal(chatPrompt(false, false, 'cursor', false, true), undefined);
+  assert.equal(chatPrompt(false, false, 'cursor', false, true), COLOR_PROMPT);
   assert.equal(chatPrompt(false, false, 'claude', false, false, true), WORKTREE_PROMPT, 'the worktree guide stands alone');
   assert.ok(!chatPrompt(false, false, 'codex', false, false, true).includes('# Working next to other chats'), 'only Claude has EnterWorktree');
   assert.equal(chatPrompt(false, false, 'cursor', false, false, true), undefined);

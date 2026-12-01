@@ -3,11 +3,12 @@ import { useMemo, useState } from 'react';
 import { Icon, IconButton } from './Icon';
 import { Modal } from './views';
 import { keyGuideGroups } from './key-guide';
+import type { Keymap } from './shortcuts';
 import './keyboard.css';
 
-export function KeyGuide({ settings, onClose, onSettings }: { settings: { appKeys?: Record<string, string>; chatKeys?: Record<string, string> }; onClose(): void; onSettings(): void }) {
+export function KeyGuide({ settings, onClose, onSettings }: { settings: { appKeys?: Record<string, string>; chatKeys?: Record<string, string>; keymap?: Keymap }; onClose(): void; onSettings(): void }) {
   const [query, setQuery] = useState('');
-  const groups = useMemo(() => keyGuideGroups(settings, query), [settings.appKeys, settings.chatKeys, query]);
+  const groups = useMemo(() => keyGuideGroups(settings, query), [settings.appKeys, settings.chatKeys, settings.keymap, query]);
   return <Modal className="key-guide" labelledBy="key-guide-title" region="단축키 한눈에 보기" onClose={onClose}>
     <header className="key-guide-head">
       <h2 id="key-guide-title"><Icon name="keyboard" size={16} />단축키</h2>

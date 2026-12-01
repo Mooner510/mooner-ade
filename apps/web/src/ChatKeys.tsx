@@ -4,6 +4,7 @@ import { keyPlace, matches } from './shortcuts';
 import { cardKeyAction, cardKeyAllowed, threadKeyAction, threadKeyInComposer, type CardAction, type KeyPlace, type ThreadAction } from './chat-keys';
 import { guideParts, type GuideText } from './chat-hints';
 import { Icon } from './Icon';
+import { noKeyboard } from './mobile';
 import './chat-keys.css';
 
 const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -20,7 +21,7 @@ export function GuideTextView({ text, keyName }: { text: GuideText; keyName(name
 }
 
 /** The small key label inside a card button; only the card the keys act on shows them. */
-export const CardKey = ({ label }: { label?: string }) => label ? <kbd className="card-key" aria-hidden="true">{label}</kbd> : null;
+export const CardKey = ({ label }: { label?: string }) => label && !noKeyboard() ? <kbd className="card-key" aria-hidden="true">{label}</kbd> : null;
 
 // The card that answers to the keys registers what each key does; the pane's listener calls it. Only one card at a time (the oldest waiting one).
 export type CardActions = { allow?(): void; allowMore?(): void; more?(): void; deny?(): void; focus?(): void };

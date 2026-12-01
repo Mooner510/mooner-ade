@@ -12,7 +12,7 @@ export const HINTS: Record<string, { title: string; text: GuideText; wide?: bool
   keyeffort: { title: 'Effort도 단축키로 바꿀 수 있어요', text: '입력창에서 {effortUp}로 올리고 {effortDown}로 내려요.' },
   keymode: { title: '권한 모드도 단축키로 바꿀 수 있어요', text: '입력창에서 {shift+tab}을 누를 때마다 다음 모드로 넘어가요.' },
   keystash: { title: '쓰던 입력은 보관해 둘 수 있어요', text: '지우는 대신 {stash}로 보관하고, 다른 요청을 보낸 뒤 {stash}로 다시 꺼내요.', wide: true },
-  keyturn: { title: '요청 사이를 키로 오갈 수 있어요', text: '입력창에서도 {turnPrev}, {turnNext}로 이전/다음 요청으로 건너뛰고, {threadBottom}로 맨 아래로 돌아와요.', wide: true },
+  keyturn: { title: '맨 아래로는 키로 돌아올 수 있어요', text: '입력창에서도 {threadBottom}로 맨 아래로 돌아와요.', wide: true },
   tocli: { title: '언제든 CLI로 전환할 수 있어요', text: '이 버튼을 누르면 지금 대화를 터미널(CLI)에서 그대로 이어가요. 익숙한 CLI 화면이 필요할 때 써 보세요.' },
   stats: { title: '이번 세션의 통계를 볼 수 있어요', text: '토큰, 비용, 도구 사용과 컨텍스트가 어떻게 늘었는지 이 버튼에서 한눈에 확인해요.' },
 };
@@ -26,15 +26,17 @@ export const guideLine = (text: GuideText, key: (name: string) => string) => gui
 
 /** The message box's placeholder for where the chat is: a steady line while it answers (what Enter, Tab and Esc do now), the stash when one is kept, and when idle
  *  one feature line that changes with each finished turn (never the same line twice in a row, never while typing). Tips off: only the plain defaults. */
-export type PlaceholderInput = { oneLine: boolean; busy: boolean; stash: boolean; foldIn: boolean; agent: string; modSend: boolean; tips: boolean; turns: number };
+export type PlaceholderInput = { oneLine: boolean; busy: boolean; stash: boolean; foldIn: boolean; agent: string; modSend: boolean; tips: boolean; turns: number; noKeyboard?: boolean };
 export const IDLE_LINES: GuideText[] = [
   '!명령으로 셸 실행, /btw 곁가지 질문, ↑ 이전 메시지',
-  '{turnPrev} {turnNext} 이전/다음 요청, {find} 대화 안 찾기',
+  '{find} 대화 안 찾기, {threadBottom} 맨 아래로',
   '{copyAnswer} 마지막 답변 복사, {stash} 입력 임시 보관',
   '{mod+shift+l} 편집기·터미널에서 고른 내용 보내기, {mod+slash} 단축키 한눈에 보기',
 ];
 export function composerPlaceholder(input: PlaceholderInput, key: (name: string) => string): string {
   const send = input.modSend ? 'Cmd/Ctrl+Enter' : 'Enter';
+  // A phone has no keyboard shortcuts: no key names, no feature lines that are all keys.
+  if (input.noKeyboard) return input.stash ? '보관된 입력이 있습니다' : input.busy ? (input.foldIn ? '응답 중, 입력해 끼워 넣기' : input.agent === 'cursor' ? '응답을 끊고 바로 보내기' : '응답이 끝나면 순서대로 보냅니다') : '작업을 설명하거나 질문하세요, !명령으로 셸 실행';
   if (input.oneLine && input.busy && !input.stash) return input.foldIn ? '응답 중, 입력해 끼워 넣기' : input.agent === 'cursor' ? '응답을 끊고 바로 보내기' : '응답이 끝나면 순서대로 보냅니다';
   if (input.stash) return `보관된 입력이 있습니다 (${key('stash')}로 복원)`;
   if (input.busy) return input.foldIn ? `${send}: 지금 끼워 넣기, Tab: 끝난 뒤 보내기, Esc: 중단` : input.agent === 'cursor' ? 'Enter: 응답을 끊고 바로 보내기, Tab: 끝난 뒤 보내기, Esc: 중단' : '응답이 끝난 뒤 순서대로 전송합니다';

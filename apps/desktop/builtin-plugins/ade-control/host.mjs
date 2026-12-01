@@ -16,7 +16,8 @@ const fail = (message, code = 'INVALID_INPUT') => Object.assign(new Error(messag
 const AGENTS = ['claude', 'codex', 'cursor'];
 
 let link = null, server = null, httpServer = null, appVersion = '', apiId = 0, sessionOpen = false, idleTimer = null;
-const pendingApi = new Map(), recent = [];
+const pendingApi = new Map(), recent = [], notified = new Map();
+const NOTIFY_MAX = 200, NOTIFY_PER_MINUTE = 3;
 
 // ---- the local server ---------------------------------------------------------------------------------------------------
 // Open only while in use (and a few seconds after): an open session counts as work in progress for the auto-updater.
@@ -172,6 +173,19 @@ async function handle(request) {
       const value = await api('feedback/propose', { title: args.title, body: args.body, types: args.types }, 15 * 60_000);
       remember('피드백 제출', true);
       return { submitted: true, ...value };
+    }
+    case 'notify': {
+      // An OS notification for something the agent needs the person to do or see now. The title is fixed (which chat asks), so the text cannot pose as the app.
+      if (typeof args.message !== 'string') throw fail('message must be text.');
+      const message = args.message.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+      if (!message || message.length > NOTIFY_MAX) throw fail(`message must be 1 to ${NOTIFY_MAX} characters.`);
+      const now = Date.now(), times = (notified.get(me.id) ?? []).filter(at => now - at < 60_000);
+      if (times.length >= NOTIFY_PER_MINUTE) throw fail('Too many notifications from this chat. Say it in the chat instead.', 'RATE_LIMITED');
+      notified.set(me.id, [...times, now]);
+      const chat = (typeof me.title === 'string' && me.title.trim() ? me.title.trim() : me.agent).slice(0, 40);
+      toApp({ type: 'notify', title: `${chat} 채팅이 기다립니다`, body: message });
+      remember('알림', true);
+      return { done: 'notify', note: 'Shown as an OS notification on this PC. Keep going or wait; the person was told.' };
     }
     default: throw fail('Unknown request.');
   }

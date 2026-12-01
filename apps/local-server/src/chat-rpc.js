@@ -3,6 +3,7 @@ import { cursorMcp, isTrusted } from './mcp-trust.js';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { cleanChatTitle } from './chat-title.js';
+import { cursorMessageText, cursorPromptText } from './chat-prompt.js';
 import { mergeCursorCommands } from './slash-commands.js';
 import { askMcpTitle, askMcpTools, mcpHttpHeaders, mcpHttpServer } from './terminal-sessions.js';
 
@@ -115,7 +116,7 @@ export function elicitationContent(params, answers) {
 }
 
 // JSON-RPC transport is shared; the agents retain ownership of authentication, tools and model calls.
-export function createChatProtocol(agent, { write, emit, fail, transportResumeDelay = defaultTransportResumeDelay, trusted = () => [] } = {}) {
+export function createChatProtocol(agent, { write, emit, fail, transportResumeDelay = defaultTransportResumeDelay, trusted = () => [], cursorInstructions } = {}) {
   let cursorTokens = { input: 0, output: 0, cacheRead: 0, cacheCreate: 0 };
   let nextId = 0, sessionId, turnId, startedAt = 0, textSerial = 0, said = false, config, capabilities = chatCapabilities(agent), compacting = false, disposed = false, runEverything = false, autoServers = [];
   let promptId = null; // Cursor: the session/prompt request whose answer ends the running turn
@@ -375,13 +376,17 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
   function clearTransportResumeTimer() {
     if (transportResumeTimer) { clearTimeout(transportResumeTimer); transportResumeTimer = null; }
   }
-  function cursorPrompt(prompt) {
+  function cursorPrompt(text, images = []) {
+    // Cursor interprets leading slash commands itself, so send those verbatim.
+    const instructions = /^\s*\/[^\s/]+(?:\s|$)/.test(text) ? undefined : cursorInstructions?.();
+    const prompt = [...images.map(image => ({ type: 'image', mimeType: image.mime, data: image.data })),
+      { type: 'text', text: instructions ? cursorPromptText(text, instructions) : text }];
     promptId = nextId + 1;
     void request('session/prompt', { sessionId, prompt }, 0).then(promptDone, promptFailed);
   }
   function resumeCursorTurn() {
     emit({ kind: 'delta', phase: 'reconnecting', active: false });
-    cursorPrompt([{ type: 'text', text: CURSOR_TRANSPORT_RESUME }]);
+    cursorPrompt(CURSOR_TRANSPORT_RESUME);
   }
   async function setCursorMode(permissionMode) {
     const info = await request('session/set_mode', { sessionId, modeId: modeOf(permissionMode) });
@@ -398,7 +403,7 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
       cursorPlan = null;
       turnId = `cursor-${randomUUID()}`; textSerial = 0; said = false; chunks.clear();
       emit({ kind: 'delta', phase: 'start', messageId: cursorTextId('text') });
-      cursorPrompt([{ type: 'text', text: `사용자가 아래 계획을 승인했습니다. 이 계획대로 구현을 시작하세요.\n\n${plan.text}` }]);
+      cursorPrompt(`사용자가 아래 계획을 승인했습니다. 이 계획대로 구현을 시작하세요.\n\n${plan.text}`);
     } catch (error) {
       if (cursorPlan !== plan) result('interrupted');
       else result('failed', `Cursor 계획 실행을 시작하지 못했습니다. ${error.message}`);
@@ -503,7 +508,7 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
       for (const params of updates) {
         const own = !params.sessionId || params.sessionId === id;
         if (own && params.update?.sessionUpdate === 'user_message_chunk') {
-          const text = params.update.content?.text ?? '';
+          const text = cursorMessageText(params.update.content?.text ?? '');
           if (text.trim() !== CURSOR_TRANSPORT_RESUME) {
             flushCursorOutput();
             emit({ kind: 'user', text, images: params.update.content?.type === 'image' ? 1 : 0 });
@@ -653,7 +658,7 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
         if (steer) throw fault('CHAT_UNSUPPORTED', capabilities.limitations.steer, 409);
         clearTransportResumeTimer(); transportResumes = 0; transportDropped = false; dropDetail = '';
         startedAt = Date.now(); turnId = `cursor-${randomUUID()}`; textSerial = 0; said = false; chunks.clear(); emit({ kind: 'delta', phase: 'start', messageId: cursorTextId('text') });
-        cursorPrompt([...images.map(image => ({ type: 'image', mimeType: image.mime, data: image.data })), { type: 'text', text }]);
+        cursorPrompt(text, images);
       }
     },
     async approve(id, answer) {

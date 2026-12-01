@@ -348,6 +348,19 @@ test('update requests are answered by MoonerADE itself, never by the local serve
   assert.deepEqual(server, []);
 });
 
+test('plugins/list answers a phone with one read-only row per plugin and nothing else', async t => {
+  const { child, server } = await workspaceHost(t, manifest({ workspace: true }));
+  child.emit('message', { type: 'workspace', op: 'api', session: 's1', id: 1, action: 'plugins/list', input: { folder: 'x' } });
+  for (let i = 0; i < 50 && !child.sent.some(message => message.id === 1); i++) await new Promise(resolve => setTimeout(resolve, 5));
+  const reply = child.sent.find(message => message.id === 1);
+  assert.equal(reply.ok, true);
+  const row = reply.value.plugins.find(item => item.id === 'example');
+  assert.ok(row, 'the asking plugin is listed');
+  assert.equal(row.self, true);
+  assert.deepEqual(Object.keys(row).sort(), ['builtin', 'description', 'enabled', 'error', 'id', 'name', 'self', 'state', 'update', 'version'], 'no folder, hash, env, tools or sign-in state');
+  assert.deepEqual(server, [], 'never reaches the local server');
+});
+
 test('workspace requests and answers are relayed under the plugin id, and end with the host', async t => {
   const { child, server, manager, hosts } = await workspaceHost(t, manifest({ workspace: true }));
   child.emit('message', { type: 'workspace', op: 'open', session: 's1' });

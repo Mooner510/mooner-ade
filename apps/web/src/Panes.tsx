@@ -2,9 +2,9 @@ import { TERMINAL_KEYS, useMobile, withCtrl } from './mobile';
 import { can, dataSaver, remoteHaptic } from './transport';
 import { edgeHaptic, haptic } from './haptic';
 import { filePaths, quoteShellPath } from './upload';
-import { showAppKey } from './shortcuts';
+import { appKeysOf, showAppKey } from './shortcuts';
 import { terminalEditKey } from './terminal-keys';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { usePaneDrag } from './pane-drag';
 import { tabStep as editorTabStep } from './tree-nav';
@@ -16,6 +16,7 @@ import '@xterm/xterm/css/xterm.css';
 import { basename, findLeaf, isLeaf, leafList, type Leaf, type Pane } from './api';
 import { useHiddenAgents } from './installed-agents';
 import { pickGreeting } from './chat-model';
+import { isMarkdownFile, MarkdownFileView } from './MarkdownFileView';
 import { DiffView, FileEditor, terminalFontStack, type DiffLayoutChoice, type Settings } from './Editor';
 import { useTerminalSend } from './send-to-chat-terminal';
 import { FileIcon } from './FileIcon';
@@ -26,7 +27,10 @@ import { Icon, IconButton, SplitButton, type IconName } from './Icon';
 import { CacheTimer, type ClaudeCache } from './CacheTimer';
 import { ChatPane, type ChatCtx } from './ChatPane';
 import { ConsolePane } from './ConsolePane';
-import { PluginIcon, usePluginsState } from './PluginSettings';
+import { PluginIcon, usePluginsState, type PluginInfo } from './PluginSettings';
+import { OrchestratorPane } from './OrchestratorPane';
+import { menuKeys, useFitMenu } from './use-fit-menu';
+import { PINNED_TAB_EVENT } from './tab-pin';
 import { copyText, toastPasted, toastAttached, setToastAnchor } from './toast';
 import { playSound } from './sound';
 import { hintCandidates } from './tips';
@@ -102,7 +106,7 @@ export type EditorCtx = {
   fileBuffer(path: string): FileBuffer;
   watchFiles(listener: (paths: string[]) => void): () => void;
   onDiffLayoutChange(layout: DiffLayoutChoice): void;
-  onSelectTab(group: string, path: string): void; onCloseTab(group: string, path: string): void; onCloseGroup(group: string): void;
+  onSelectTab(group: string, path: string): void; onCloseTab(group: string, path: string): void; onTogglePin(group: string, path: string): void; onCloseGroup(group: string): void;
   loadDiff(kind: string, path: string): Promise<{ original: string; modified: string }>;
 };
 export { CacheTimer, type ClaudeCache };
@@ -116,13 +120,18 @@ type Props = {
 
 export { launchers } from './launchers';
 export const CHAT_COMMAND = 'ade:chat:claude';
+// Opens (or shows) the project's orchestrator tab; offered while the built-in orchestrator plugin runs.
+export const ORCHESTRATOR_COMMAND = 'ade:orchestrator';
+// The plugins the launchers offer as a tab of their own: console tabs (plugin API v2), and the built-in orchestrator.
+export const tabPlugins = (plugins: PluginInfo[] = []) => plugins.filter(plugin => plugin.id && (plugin.console || (plugin.builtin && plugin.id === 'orchestrator' && plugin.state === 'running')))
+  .map(plugin => ({ plugin, command: plugin.console ? `ade:console:${plugin.id}` : ORCHESTRATOR_COMMAND, detail: plugin.console ? '콘솔' : '에이전트 채팅 감독' }));
 // `ade:console:<plugin id>` opens that plugin's console tab.
 export const consolePlugin = (command: string) => /^ade:console:([a-z0-9][a-z0-9-]{1,39})$/.exec(command)?.[1];
 export const chatAgent = (command: string): Agent | undefined => ({ 'ade:chat:claude': 'claude', 'ade:chat:codex': 'codex', 'ade:chat:cursor': 'cursor' } as Record<string, Agent>)[command];
 // The centered picker shown by an empty tab and by a fresh split; the shell button takes focus so Enter opens a plain terminal.
 export function Launchers({ title, onLaunch, autoFocus, hidden = [], mode, shell, onModeChange, nudge }: { onModeChange(mode: AgentMode): void; shell: string; mode: AgentMode; title?: string; onLaunch(command: string): void; autoFocus?: boolean; hidden?: string[]; nudge?: boolean }) {
   const hide = useHiddenAgents(hidden, true), shells = useShells(), greeting = useMemo(() => pickGreeting(), []);
-  const consoles = usePluginsState()?.plugins.filter(plugin => plugin.console && plugin.id) ?? [];
+  const consoles = tabPlugins(usePluginsState()?.plugins);
   return <div className="empty-tab" data-mode={mode}>
     <div className="launcher-heading"><LauncherModes mode={mode} onChange={onModeChange} nudge={nudge} /><h2>{greeting}</h2></div>
     <div className="launchers">{launchersFor(mode, shellLabel(shells, shell)).filter(item => !hide.includes(item.id)).map((item, index) =>
@@ -130,8 +139,8 @@ export function Launchers({ title, onLaunch, autoFocus, hidden = [], mode, shell
         <span className="launcher-icon"><Icon name={item.icon} size={24} /></span><span className="launcher-copy"><strong>{item.label}</strong>{item.detail && <small>{item.detail}</small>}</span>
         <span className="launcher-arrow" aria-hidden="true"><Icon name="arrowRight" size={16} /></span>
       </button>)}
-      {consoles.map(plugin => <button key={plugin.id} onClick={() => onLaunch(`ade:console:${plugin.id}`)}>
-        <span className="launcher-icon"><PluginIcon plugin={plugin} size={22} /></span><span className="launcher-copy"><strong>{plugin.name}</strong></span>
+      {consoles.map(({ plugin, command, detail }) => <button key={plugin.id} onClick={() => onLaunch(command)}>
+        <span className="launcher-icon"><PluginIcon plugin={plugin} size={22} /></span><span className="launcher-copy"><strong>{plugin.name}</strong>{!plugin.console && <small>{detail}</small>}</span>
         <span className="launcher-arrow" aria-hidden="true"><Icon name="arrowRight" size={16} /></span>
       </button>)}</div>
   </div>;
@@ -687,8 +696,8 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live
       {switchingToChat && agentState !== 'attention' ? <span className="pane-tip" role="status" onClick={() => setSwitchingToChat(false)}>Chat으로 전환하는 중…</span> : <span className="pane-title" data-copy={agent ? '' : undefined} title={agent ? `세션 ID 복사\n${cwds[id] ?? ''}` : cwds[id]} onClick={agent ? () => void chat.call<{ sessionId: string | null }>('terminal/session', { id, agent }).then(({ sessionId }) => sessionId ? copyText(sessionId) : chat.fail(new Error('아직 세션 ID를 알 수 없습니다. 대화를 시작한 뒤 다시 눌러 주세요.')), chat.fail) : undefined}><span className="pane-mark"><Icon name={agent || 'terminal'} size={12} /></span><span className="pane-label">{label}</span>{agentState === 'attention' && <span className="question-alert" role="img" aria-label="응답 필요" title="질문, 승인 대기"><Icon name="alert" size={15} /></span>}</span>}
       <span className="pane-actions">
         {canChat && <><IconButton icon="claude-chat" tip="header" label="Chat으로 전환 (같은 대화 이어가기)" className={hint ? 'hint-anchor' : ''} onClick={() => { hintSeen(); setSwitchingToChat(true); onToChat(id); }} /><i className="pane-sep" aria-hidden="true" /></>}
-        <SplitButton keys={{ row: showAppKey(settings.appKeys, 'splitRight'), column: showAppKey(settings.appKeys, 'splitDown') }} onSplit={direction => onSplit(id, direction)} />
-        <IconButton icon={zoomed ? 'minimize' : 'maximize'} tip="header" label={zoomed ? '원래 크기로' : '최대화'} keys={showAppKey(settings.appKeys, 'zoom')} onClick={() => onZoom(id)} />
+        <SplitButton keys={{ row: showAppKey(appKeysOf(settings), 'splitRight'), column: showAppKey(appKeysOf(settings), 'splitDown') }} onSplit={direction => onSplit(id, direction)} />
+        <IconButton icon={zoomed ? 'minimize' : 'maximize'} tip="header" label={zoomed ? '원래 크기로' : '최대화'} keys={showAppKey(appKeysOf(settings), 'zoom')} onClick={() => onZoom(id)} />
         <IconButton icon="x" label="터미널 종료" onClick={() => onClose(id)} /></span></div>
     <div ref={host} className="xterm-host" />
     {sendMenu}
@@ -741,18 +750,41 @@ function DiffTab({ spec, ctx }: { spec: string; ctx: EditorCtx }) {
 }
 
 // A file tab shows a dot where the close button is while its buffer has edits that are not on disk (like VS Code); pointing at it brings the close button back.
-function EditorTab({ spec, file, name, active, buffer, onSelect, onClose }: { spec: string; file: string; name: string; active: boolean; buffer?: FileBuffer; onSelect(): void; onClose(): void }) {
+function EditorTab({ spec, file, name, active, pinned, nudge, buffer, onSelect, onClose, onMenu }: { spec: string; file: string; name: string; active: boolean; pinned: boolean; nudge: boolean; buffer?: FileBuffer; onSelect(): void; onClose(): void; onMenu(x: number, y: number): void }) {
   const dirty = useSyncExternalStore(buffer?.subscribe ?? noSubscribe, () => Boolean(buffer?.dirty));
   // One Tab stop for the strip (the open file); ←/→ and Home/End move between the files (EditorGroup), Delete closes the one with focus.
-  return <div role="tab" aria-selected={active} tabIndex={active ? 0 : -1} data-spec={spec} className={`tab ${active ? 'active' : ''} ${dirty ? 'dirty' : ''}`} onClick={onSelect} onAuxClick={event => { if (event.button === 1) onClose(); }}
+  return <div role="tab" aria-selected={active} tabIndex={active ? 0 : -1} data-spec={spec} className={`tab ${active ? 'active' : ''} ${dirty ? 'dirty' : ''} ${pinned ? 'pinned' : ''} ${nudge ? 'pin-nudge' : ''}`} onClick={onSelect} onContextMenu={event => { event.preventDefault(); onSelect(); onMenu(event.clientX, event.clientY); }} onAuxClick={event => { if (event.button === 1) onClose(); }}
     onKeyDown={event => { if (event.target !== event.currentTarget) return; if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(); } else if (event.key === 'Delete') { event.preventDefault(); onClose(); } }}>
     {file ? <FileIcon name={name} size={14} /> : <Icon name="diff" size={13} />}<span title={file || spec}>{name}</span>
-    <button tabIndex={-1} className={dirty ? 'unsaved' : undefined} aria-label={`${file || spec} 닫기${dirty ? ' (저장하지 않은 변경 사항 있음)' : ''}`} onClick={event => { event.stopPropagation(); onClose(); }}>{dirty && <i aria-hidden="true" />}<Icon name="x" size={13} /></button></div>;
+    <button tabIndex={-1} className={dirty && !pinned ? 'unsaved' : undefined} aria-label={pinned ? `${file || spec} 고정됨. 닫으려면 고정 해제` : `${file || spec} 닫기${dirty ? ' (저장하지 않은 변경 사항 있음)' : ''}`} onClick={event => { event.stopPropagation(); onClose(); }}>{dirty && !pinned && <i aria-hidden="true" />}<Icon name={pinned ? 'pin' : 'x'} size={13} /></button></div>;
 }
 const noSubscribe = () => () => {};
 
+// Right-click menu of an editor tab (only the pin so far).
+function EditorTabMenu({ x, y, pinned, onPin, onClose }: { x: number; y: number; pinned: boolean; onPin(): void; onClose(): void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { ref.current?.querySelector<HTMLButtonElement>('button')?.focus(); }, []);
+  useFitMenu(ref, x, y);
+  return <><button className="context-dismiss" aria-label="메뉴 닫기" onClick={onClose} onContextMenu={event => { event.preventDefault(); onClose(); }} />
+    <div ref={ref} className="menu tab-menu" role="menu" aria-label="탭 메뉴" onKeyDown={menuKeys(ref, onClose)}>
+      <button role="menuitem" onClick={() => { onClose(); onPin(); }}><Icon name="pin" size={14} /><span className="menu-label">{pinned ? '고정 해제' : '고정'}</span></button>
+    </div></>;
+}
+function FileView(props: ComponentProps<typeof FileEditor>) { return isMarkdownFile(props.buffer.path) ? <MarkdownFileView {...props} /> : <FileEditor {...props} />; }
 function EditorGroup({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom }: { leaf: Leaf; focused: boolean; zoomed: boolean; visible: boolean; ctx: EditorCtx; onFocus(id: string): void; onZoom(id: string): void }) {
   const tabs = leaf.tabs || [], active = leaf.active && tabs.includes(leaf.active) ? leaf.active : tabs[0] || '';
+  const [menu, setMenu] = useState<{ spec: string; x: number; y: number } | null>(null), [refused, setRefused] = useState('');
+  useEffect(() => {
+    let timer = 0;
+    const show = (event: Event) => {
+      const { group, spec } = (event as CustomEvent<{ group: string; spec: string }>).detail;
+      if (group !== leaf.id) return;
+      setRefused(spec);
+      clearTimeout(timer); timer = window.setTimeout(() => setRefused(''), 3200);
+    };
+    window.addEventListener(PINNED_TAB_EVENT, show);
+    return () => { window.removeEventListener(PINNED_TAB_EVENT, show); clearTimeout(timer); };
+  }, [leaf.id]);
   const label = (spec: string) => { const { kind, path } = diffParts(spec); return `${basename(path)} (${revisionLabel(kind)})`; };
   const path = active.startsWith('file:') ? active.slice(5) : '';
   // Arrow keys on the strip select the neighbouring file and keep the keyboard on its tab (roving tabindex).
@@ -766,14 +798,16 @@ function EditorGroup({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom }: {
   return <section className={`editor-group ${focused ? 'focused' : ''}`} data-feedback-region="편집기 pane" onMouseDownCapture={() => onFocus(leaf.id)} onFocus={() => { if (!focused) onFocus(leaf.id); }}>
     <header className="tab-strip"><div className="tabs" role="tablist" aria-label="열린 파일" onKeyDown={stripKeys}>{tabs.map(spec => {
       const file = spec.startsWith('file:') ? spec.slice(5) : '';
-      return <EditorTab key={spec} spec={spec} file={file} name={file ? basename(file) : label(spec)} active={spec === active} buffer={file ? ctx.fileBuffer(file) : undefined}
-        onSelect={() => ctx.onSelectTab(leaf.id, spec)} onClose={() => ctx.onCloseTab(leaf.id, spec)} />;
+      return <EditorTab key={spec} spec={spec} file={file} name={file ? basename(file) : label(spec)} active={spec === active} pinned={Boolean(leaf.pinned?.includes(spec))} nudge={refused === spec} buffer={file ? ctx.fileBuffer(file) : undefined}
+        onSelect={() => ctx.onSelectTab(leaf.id, spec)} onClose={() => ctx.onCloseTab(leaf.id, spec)} onMenu={(x, y) => setMenu({ spec, x, y })} />;
     })}</div>
       <div className="group-actions"><IconButton icon={zoomed ? 'minimize' : 'maximize'} tip="header" label={zoomed ? '원래 크기로' : '최대화'} action="zoom" onClick={() => onZoom(leaf.id)} /><IconButton icon="x" label="편집기 패널 닫기" onClick={() => ctx.onCloseGroup(leaf.id)} /></div></header>
     {path ? mediaKind(path) ? <MediaViewer key={path} path={path} projectId={ctx.projectId} visible={visible} watch={ctx.watchFiles} />
-      : <FileEditor key={path} buffer={ctx.fileBuffer(path)} settings={ctx.settings} visible={visible} focused={focused} watch={ctx.watchFiles} />
+      : <FileView key={path} buffer={ctx.fileBuffer(path)} settings={ctx.settings} visible={visible} focused={focused} watch={ctx.watchFiles} />
       : active ? <DiffTab key={active} spec={active} ctx={ctx} />
         : <div className="empty"><h2>열린 파일이 없습니다</h2></div>}
+    {refused && <div className="pin-notice" role="status"><Icon name="pin" size={13} />고정된 탭이에요. 닫으려면 탭을 우클릭해서 고정 해제를 눌러 주세요</div>}
+    {menu && <EditorTabMenu x={menu.x} y={menu.y} pinned={Boolean(leaf.pinned?.includes(menu.spec))} onPin={() => ctx.onTogglePin(leaf.id, menu.spec)} onClose={() => setMenu(null)} />}
   </section>;
 }
 
@@ -928,6 +962,7 @@ const PaneContent = memo(function PaneContent(props: Props & { leaf: Leaf }) {
   const { leaf, focus, zoom, visible, editor, chat, onFocus, onZoom } = props;
   const focused = focus === leaf.id, zoomed = zoom === leaf.id;
   if (leaf.kind === 'editor') return <EditorGroup leaf={leaf} focused={focused} zoomed={zoomed} visible={visible && (!zoom || zoomed)} ctx={editor} onFocus={onFocus} onZoom={onZoom} />;
+  if (leaf.kind === 'chat' && leaf.orchestrator) return <OrchestratorPane leaf={leaf} focused={focused} zoomed={zoomed} visible={visible} ctx={chat} onFocus={onFocus} onZoom={onZoom} />;
   if (leaf.kind === 'chat') return <ChatPane leaf={leaf} focused={focused} zoomed={zoomed} visible={visible} ctx={chat} onFocus={onFocus} onZoom={onZoom} onSplit={props.onSplit} />;
   if (leaf.kind === 'console') return <ConsolePane leaf={leaf} focused={focused} settings={editor.settings} onFocus={onFocus} onClose={props.onClose} />;
   if (leaf.kind === 'launcher') return <LauncherPane onModeChange={props.onModeChange} shell={editor.settings.terminalShell} mode={editor.settings.defaultMode}
