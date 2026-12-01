@@ -43,7 +43,7 @@ test('ADE control: tools reach the window and settings of the calling chat\'s pr
   const settings = { theme: 'dark', terminalFontSize: 13, chatDefaultPermission: 'default' };
   const host = spawnHost(t, {
     'chat/peers': [{ id: 'chat-1', projectId: 'p1', agent: 'claude', title: 'Work' }],
-    snapshot: { root: '/w/proj', ui: { activeTab: 't1', paneTabs: [{ id: 't1', title: 'Main', pane: { direction: 'row', children: [{ id: 'chat-1', kind: 'chat', agent: 'claude' }, { id: 'b' }] } }] } },
+    snapshot: { root: '/w/proj', chats: [{ id: 'chat-1', state: { status: 'attention' } }, { id: 'work', state: { status: 'working', liveTasks: ['a'] } }], ui: { activeTab: 't1', focus: 'ed', paneTabs: [{ id: 't1', title: 'Main', pane: { direction: 'row', children: [{ id: 'chat-1', kind: 'chat', agent: 'claude' }, { id: 'b' }, { id: 'ed', kind: 'editor', tabs: ['file:src/a.ts', 'diff:all:src/a.ts'], active: 'file:src/a.ts' }] } }, { id: 't2', title: 'Other', pane: { id: 'work', kind: 'chat', agent: 'codex' } }] } },
     'app/state': { openProjects: [{ id: 'p1', root: '/w/proj' }] },
     'ui/command': {},
     'settings/get': { settings, locked: ['chatDefaultPermission'] },
@@ -59,17 +59,39 @@ test('ADE control: tools reach the window and settings of the calling chat\'s pr
   t.after(() => client.close());
   await client.call('initialize', { protocolVersion: '2025-06-18' });
   const { result: { tools } } = await client.call('tools/list');
-  assert.deepEqual(tools.map(tool => tool.name), ['ade_state', 'ade_command', 'ade_open', 'ade_settings_get', 'ade_settings_set', 'ade_update_check', 'ade_feedback_submit']);
+  assert.deepEqual(tools.map(tool => tool.name), ['ade_state', 'ade_command', 'ade_open', 'ade_open_file', 'ade_settings_get', 'ade_settings_set', 'ade_update_check', 'ade_feedback_submit']);
+  const commandTool = tools.find(tool => tool.name === 'ade_command');
+  assert.equal(commandTool.inputSchema.properties.command.enum.includes('nextEditorTab'), true);
+  assert.equal(commandTool.inputSchema.properties.command.enum.includes('prevEditorTab'), true);
 
   const state = await client.tool('ade_state');
-  assert.deepEqual([state.appVersion, state.window.tabs[0].panes], ['9.9.9', [{ id: 'chat-1', kind: 'chat', agent: 'claude' }, { id: 'b', kind: 'terminal' }]]);
+  assert.equal(state.appVersion, '9.9.9');
+  assert.deepEqual(state.window.tabs[0].panes, [
+    { id: 'chat-1', kind: 'chat', agent: 'claude', asking: true },
+    { id: 'b', kind: 'terminal' },
+    { id: 'ed', kind: 'editor', files: ['file:src/a.ts', 'diff:all:src/a.ts'], activeFile: 'src/a.ts', focused: true }
+  ]);
+  assert.deepEqual([state.window.focus, state.window.activeFile, state.window.tabs[1].panes[0].working], ['ed', 'src/a.ts', true]);
   assert.equal(state.you.tab, 't1', 'the chat\'s own tab is named (its pane id is the chat id)');
 
   assert.deepEqual(await client.tool('ade_command', { command: 'splitRight' }), { done: 'splitRight', note: 'Sent to the ADE window. Call ade_state to see the result.' });
   await client.tool('ade_open', { target: 'settings:git' });
   await client.tool('ade_open', { target: 'git' });
-  assert.deepEqual(host.calls('ui/command').map(call => [call.input.projectId, call.input.command]), [['p1', 'splitRight'], ['p1', 'settings:git'], ['p1', 'gitLog']]);
+  assert.deepEqual(await client.tool('ade_command', { command: 'renameTab', target: 't1', title: '이름' }), { done: 'renameTab', note: 'Sent to the ADE window. Call ade_state to see the result.' });
+  assert.deepEqual(await client.tool('ade_command', { command: 'nextEditorTab', target: 'ed' }), { done: 'nextEditorTab', note: 'Sent to the ADE window. Call ade_state to see the result.' });
+  assert.deepEqual(await client.tool('ade_open_file', { path: 'file:src/a.ts', line: 12, column: 3, target: 'ed' }), { done: 'openPath', path: 'src/a.ts', line: 12, column: 3, note: 'Opened in the ADE editor. A read-only window asks how to open it instead. Call ade_state to see it.' });
+  assert.deepEqual(host.calls('ui/command').map(call => [call.input.projectId, call.input.command, call.input.target, call.input.title, call.input.path, call.input.line, call.input.column]), [
+    ['p1', 'splitRight', undefined, undefined, undefined, undefined, undefined],
+    ['p1', 'settings:git', undefined, undefined, undefined, undefined, undefined],
+    ['p1', 'gitLog', undefined, undefined, undefined, undefined, undefined],
+    ['p1', 'renameTab', 't1', '이름', undefined, undefined, undefined],
+    ['p1', 'nextEditorTab', 'ed', undefined, undefined, undefined, undefined],
+    ['p1', 'openPath', 'ed', undefined, 'src/a.ts', 12, 3]
+  ]);
   assert.match((await client.tool('ade_command', { command: 'sendEof' })).error, /Unknown command/, 'only listed commands reach the window');
+  assert.match((await client.tool('ade_open_file', { path: '../secret' })).error, /inside the project/);
+  assert.match((await client.tool('ade_command', { command: 'splitRight', title: 'nope' })).error, /renameTab/);
+  assert.match((await client.tool('ade_command', { command: 'closePane', target: 'missing' })).error, /ade_state/);
 
   assert.deepEqual((await client.tool('ade_settings_get', { keys: ['theme'] })).settings, { theme: 'dark' });
   assert.deepEqual(await client.tool('ade_settings_set', { settings: { theme: 'light' } }), { changed: { theme: 'light' } });
@@ -86,7 +108,7 @@ test('ADE control: tools reach the window and settings of the calling chat\'s pr
   t.after(() => stranger.close());
   await stranger.call('initialize', {});
   assert.match((await stranger.tool('ade_command', { command: 'newTab' })).error, /not open/);
-  assert.equal(host.calls('ui/command').length, 3);
+  assert.equal(host.calls('ui/command').length, 6);
 });
 
 test('settings an agent changes: only known keys of the same type, never the locked ones', () => {
@@ -103,6 +125,7 @@ test('settings an agent changes: only known keys of the same type, never the loc
 test('only the built-in ADE control plugin reaches ui/command and settings/*', () => {
   assert.deepEqual(builtinWorkspaceRequest('ade-control', 'settings/patch', { projectId: 'p', settings: { theme: 'x' }, extra: 1 }), { projectId: 'p', settings: { theme: 'x' } });
   assert.deepEqual(builtinWorkspaceRequest('ade-control', 'ui/command', { projectId: 'p', command: 'newTab' }), { projectId: 'p', command: 'newTab' });
+  assert.deepEqual(builtinWorkspaceRequest('ade-control', 'ui/command', { projectId: 'p', command: 'openPath', path: 'src/a.ts', line: 3, column: 2, target: 'ed', extra: 1 }), { projectId: 'p', command: 'openPath', path: 'src/a.ts', line: 3, column: 2, target: 'ed' });
   assert.equal(builtinWorkspaceRequest('some-plugin', 'settings/patch', { settings: {} }), null);
   assert.equal(builtinWorkspaceRequest('agent-bus', 'ui/command', { command: 'newTab' }), null);
 });

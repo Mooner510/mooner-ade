@@ -49,16 +49,17 @@ v2는 v1의 모듈을, v3는 v1·v2의 모듈을 다시 씁니다(`apps/plugin-a
 
 | 도구 | 하는 일 |
 |---|---|
-| `ade_state` | 앱 버전, 열린 프로젝트, 이 프로젝트 창의 탭과 pane |
-| `ade_command` | 창의 명령 하나(명령 팔레트와 같음): 새 탭, `new<agent>`·`split<agent>`, 분할, 탭과 pane 닫기·이동·최대화, Git 로그, 팔레트, 테마 전환 등. 목록은 `builtin-plugins/ade-control/commands.mjs` |
+| `ade_state` | 앱 버전, 열린 프로젝트, 이 프로젝트 창의 탭과 pane. 포커스된 pane, 편집기의 열린 파일과 활성 파일, 응답을 기다리거나 작업 중인 채팅 |
+| `ade_command` | 창의 명령 하나(명령 팔레트와 같음): 새 탭, `new<agent>`·`split<agent>`, 분할, 탭과 pane 닫기·이동·최대화, 편집기 파일 탭의 이전·다음, Git 로그, 팔레트, 테마 전환 등. `target`에 `ade_state`의 탭·pane id를 주면 그 대상을 포커스한 뒤 실행합니다. `renameTab`은 `title`로 이름을 바로 정합니다(채팅 pane이면 채팅 이름). 목록은 `builtin-plugins/ade-control/commands.mjs` |
 | `ade_open` | 변경 내역, 사용 기록, 피드백, 플러그인, Git, 팔레트, 단축키, 설정 또는 `settings:<섹션>` |
+| `ade_open_file` | 프로젝트 안의 파일을 편집기에서 엽니다. 경로는 프로젝트 기준(`src/app.ts`)이고 줄·열을 지정할 수 있습니다. 읽기 전용이거나 원격 화면이면 여는 방법을 고르는 창이 뜹니다 |
 | `ade_settings_get` / `ade_settings_set` | 앱 설정(`app-state.json`의 `settings`) 읽기와 바꾸기. 바꾼 값은 열린 창에 바로 적용됩니다(`settings/changed`) |
 | `ade_update_check` | 앱, CLI 에이전트, 설치한 플러그인의 새 버전 확인(설치는 하지 않음) |
 | `ade_feedback_submit` | MoonerADE에 대한 피드백을 [피드백 제안](#피드백-제안-feedbackpropose-api-v3)으로 보냄. 사용자가 확인 창에서 **제출**을 눌러야 보내집니다 |
 
 - **바꿀 수 없는 설정**(`ui-state.js`의 `SETTINGS_LOCKED`): 채팅 기본 권한과 자동 설정, 에이전트 실행 인자, 터미널 셸, MCP 신뢰, 피드백 초안 도구와 AI 문맥, WakaTime.
   플러그인 승인·켜기, 업데이트 방식, API 키, Hub·GitHub 로그인은 앱 설정 파일에 없으므로 도구가 닿지 않습니다. 이미 저장된 설정 키만, 같은 형식의 값으로만 바뀝니다.
-- `ui/command`, `settings/get`, `settings/patch`는 이 플러그인만 쓰는 앱 내부 요청입니다(`chat-worktree-routes.js`의 `builtinWorkspaceRequest`). 창은 자기 명령 목록에 있는 것만 실행하고, 터미널에 입력하는 명령(`sendEof`)은 받지 않습니다.
+- `ui/command`, `settings/get`, `settings/patch`는 이 플러그인만 쓰는 앱 내부 요청입니다(`chat-worktree-routes.js`의 `builtinWorkspaceRequest`). 창은 자기 명령 목록에 있는 것만 실행하고, 터미널에 입력하는 명령(`sendEof`)은 받지 않습니다. 파일을 열 때는 서버가 프로젝트 안의 파일인지 확인한 경로만 창에 보냅니다(`openPath`).
 - 채팅에서만 씁니다(`chatOnly`). 끄면 새로 시작하는 채팅부터 도구가 빠집니다.
 
 ## 쓰는 법

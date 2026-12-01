@@ -61,11 +61,57 @@ async function chatOf(self) {
 }
 const remember = (what, ok) => { recent.unshift({ at: Date.now(), what: what.slice(0, 80), ok }); recent.length = Math.min(recent.length, 10); publish(); };
 
-// A short picture of the project's window: tabs and what each pane holds.
+// A short picture of the project's window: tabs, the focused pane, editor files, and chats that are working or waiting.
 function layoutOf(snapshot) {
-  const leaves = (pane, out = []) => { if (!pane) return out; if (Array.isArray(pane.children)) pane.children.forEach(child => leaves(child, out)); else out.push({ id: pane.id, kind: pane.kind ?? 'terminal', ...(pane.agent && { agent: pane.agent }), ...(pane.kind === 'editor' && { files: pane.tabs ?? [] }) }); return out; };
+  const chats = new Map((snapshot?.chats ?? []).filter(chat => chat?.id).map(chat => [chat.id, chat.state ?? {}]));
+  const leaves = (pane, out = []) => {
+    if (!pane) return out;
+    if (Array.isArray(pane.children)) pane.children.forEach(child => leaves(child, out));
+    else {
+      const chat = chats.get(pane.id);
+      const status = chat?.status;
+      const activeFile = pane.kind === 'editor' && typeof pane.active === 'string' && pane.active.startsWith('file:') ? pane.active.slice(5) : '';
+      out.push({
+        id: pane.id, kind: pane.kind ?? 'terminal', ...(pane.agent && { agent: pane.agent }),
+        ...(pane.kind === 'editor' && { files: pane.tabs ?? [] }),
+        ...(activeFile && { activeFile }),
+        ...(status === 'attention' && { asking: true }),
+        ...((status === 'working' || (Array.isArray(chat?.liveTasks) && chat.liveTasks.length > 0)) && { working: true })
+      });
+    }
+    return out;
+  };
   const ui = snapshot?.ui ?? {};
-  return { activeTab: ui.activeTab ?? '', tabs: (ui.paneTabs ?? []).map(tab => ({ id: tab.id, title: tab.title ?? '', panes: leaves(tab.pane) })) };
+  const focus = typeof ui.focus === 'string' ? ui.focus : '';
+  const tabs = (ui.paneTabs ?? []).map(tab => ({ id: tab.id, title: tab.title ?? '', panes: leaves(tab.pane).map(pane => pane.id === focus ? { ...pane, focused: true } : pane) }));
+  const focused = tabs.flatMap(tab => tab.panes).find(pane => pane.focused);
+  return { activeTab: ui.activeTab ?? '', ...(focused && { focus: focused.id }), ...(focused?.activeFile && { activeFile: focused.activeFile }), tabs };
+}
+function containsTarget(snapshot, id) {
+  const walk = pane => pane && (pane.id === id || (Array.isArray(pane.children) && pane.children.some(walk)));
+  return (snapshot?.ui?.paneTabs ?? []).some(tab => tab?.id === id || walk(tab?.pane));
+}
+// A project-relative path. The server checks that the file exists; this only refuses a path that cannot be one.
+function projectPath(value) {
+  if (typeof value !== 'string') throw fail('Give a file path inside the project, like src/app.ts.');
+  let file = value.trim();
+  if (file.startsWith('file:')) file = file.slice(5);
+  file = file.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!file || file.length > 8192 || file.includes('\0') || file.includes(':') || file.startsWith('/') || file.split('/').includes('..')) throw fail('Give a path inside the project, like src/app.ts.');
+  return file;
+}
+function optionalCount(value, name) {
+  if (value === undefined) return undefined;
+  if (!Number.isSafeInteger(value) || value < 1 || value > 1_000_000) throw fail(`${name} must be a whole number from 1.`);
+  return value;
+}
+function optionalTarget(value) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !/^[a-zA-Z0-9-]{1,128}$/.test(value)) throw fail('target must be a tab or pane id from ade_state.');
+  return value;
+}
+async function assertTarget(projectId, target) {
+  if (!containsTarget(await api('snapshot', { projectId }), target)) throw fail('No tab or pane with that id. Call ade_state.');
 }
 async function updates() {
   const settle = promise => promise.then(value => value, error => ({ error: error.message }));
@@ -85,9 +131,28 @@ async function handle(request) {
     case 'command': case 'open': {
       const command = request.op === 'open' ? (OPEN[args.target] ?? (TARGETS.includes(args.target) ? args.target : null)) : (COMMANDS.includes(args.command) ? args.command : null);
       if (!command) throw fail(`Unknown ${request.op === 'open' ? 'target' : 'command'}. Use one from the tool's list.`);
-      try { await api('ui/command', { projectId, command }); remember(command, true); }
+      const extra = {};
+      if (request.op === 'command') {
+        const target = optionalTarget(args.target);
+        if (args.title !== undefined && command !== 'renameTab') throw fail('title is only for renameTab.');
+        if (args.title !== undefined && (typeof args.title !== 'string' || args.title.length > 200 || /[\u0000-\u001f]/.test(args.title))) throw fail('title must be at most 200 characters.');
+        if (target) { await assertTarget(projectId, target); extra.target = target; }
+        if (typeof args.title === 'string') extra.title = args.title;
+      }
+      try { await api('ui/command', { projectId, command, ...extra }); remember(command, true); }
       catch (error) { remember(command, false); throw error; }
       return { done: command, note: 'Sent to the ADE window. Call ade_state to see the result.' };
+    }
+    case 'open-file': {
+      const file = projectPath(args.path);
+      const line = optionalCount(args.line, 'line'), column = optionalCount(args.column, 'column');
+      const target = optionalTarget(args.target);
+      if (target) await assertTarget(projectId, target);
+      try {
+        const value = await api('ui/command', { projectId, command: 'openPath', path: file, ...(line && { line }), ...(column && { column }), ...(target && { target }) });
+        remember(`파일 ${value?.path || file}`, true);
+        return { done: 'openPath', path: value?.path || file, ...(line && { line }), ...(column && { column }), note: 'Opened in the ADE editor. A read-only window asks how to open it instead. Call ade_state to see it.' };
+      } catch (error) { remember(`파일 ${file}`, false); throw error; }
     }
     case 'settings-get': {
       const { settings, locked } = await api('settings/get');
