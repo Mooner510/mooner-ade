@@ -139,20 +139,20 @@ function MarkdownTable({ head, rows }: Extract<Node, { t: 'table' }>) {
   </div>;
 }
 
-function renderNode(node: Node, key: string, live: boolean, media: boolean) {
+function renderNode(node: Node, key: string, live: boolean, assistantReply: boolean) {
   switch (node.t) {
     case 'h': { const Tag = `h${Math.min(6, node.level + 2)}` as 'h3'; return <Tag key={key}>{inline(node.text)}</Tag>; }
     case 'code':
-      if (media && node.lang === MEDIA_LANG) {
+      if (assistantReply && node.lang === MEDIA_LANG) {
         if (node.open && live) return <div key={key} className="ade-ui-pending">미디어 준비 중…</div>;
         const spec = !node.open && parseChatMedia(node.code);
         if (spec) return <ChatMedia key={`${key}:${spec.type}:${spec.src}`} media={spec} />;
       }
-      if (node.lang === UI_LANG || node.lang === NATIVE_LANG) return <UiBlock key={key} code={node.code} lang={node.lang} open={node.open} live={live} />;
+      if (assistantReply && (node.lang === UI_LANG || node.lang === NATIVE_LANG)) return <UiBlock key={key} code={node.code} lang={node.lang} open={node.open} live={live} />;
       if (node.lang.toLowerCase() === 'mermaid') return node.open ? <CodeBlock key={key} code={node.code} lang="mermaid" /> : <MermaidBlock key={key} code={node.code} />;
       return <CodeBlock key={key} code={node.code} lang={node.lang} />;
     case 'img': {
-      const spec = media && markdownMedia(node.src, node.alt);
+      const spec = assistantReply && markdownMedia(node.src, node.alt);
       return spec ? <ChatMedia key={`${key}:${spec.type}:${spec.src}`} media={spec} /> : <p key={key}>{node.alt || node.src}</p>;
     }
     case 'quote': return <blockquote key={key}>{lines(node.text)}</blockquote>;
@@ -160,23 +160,24 @@ function renderNode(node: Node, key: string, live: boolean, media: boolean) {
     case 'list': {
       const Tag = node.ordered ? 'ol' : 'ul';
       return <Tag key={key}>{node.items.map((item, i) => <li key={i} value={item.num} style={{ listStyleType: item.num === undefined ? 'disc' : 'decimal' }} className={item.depth ? 'nested' : ''}>
-        {inline(item.text)}{item.blocks?.map((block, b) => renderNode(block, `${key}-${i}-${b}`, live, media))}</li>)}</Tag>;
+        {inline(item.text)}{item.blocks?.map((block, b) => renderNode(block, `${key}-${i}-${b}`, live, assistantReply))}</li>)}</Tag>;
     }
     case 'table': return <MarkdownTable key={key} {...node} />;
     default: return <p key={key}>{lines(node.text)}</p>;
   }
 }
 // Parsed nodes without a wrapper, memoized by text: the finished part of a streaming reply is parsed once, not on every revealed character.
-const Nodes = memo(function Nodes({ text, prefix, live = false, media = false }: { text: string; prefix: string; live?: boolean; media?: boolean }) { return <>{parse(text).map((node, index) => renderNode(node, `${prefix}${index}`, live, media))}</>; });
+const Nodes = memo(function Nodes({ text, prefix, live = false, assistantReply = false }: { text: string; prefix: string; live?: boolean; assistantReply?: boolean }) { return <>{parse(text).map((node, index) => renderNode(node, `${prefix}${index}`, live, assistantReply))}</>; });
 
-export const Markdown = memo(function Markdown({ text, media }: { text: string; media?: boolean }) {
-  return <div className="md"><Nodes text={text} prefix="n" media={media} /></div>;
+// Only assistant reply text opts in to chat UI fences, media fences and Markdown images. Other chat content shares the same context for file chips.
+export const Markdown = memo(function Markdown({ text, assistantReply }: { text: string; assistantReply?: boolean }) {
+  return <div className="md"><Nodes text={text} prefix="n" assistantReply={assistantReply} /></div>;
 });
 
 // A reply that is (or was) streaming: the stable head is parsed once per paragraph, only the tail on every step.
 // ponytail: reparse replies with stateful blocks so moving the head/tail split does not remount a form or reset a playing video.
-export function LiveMarkdown({ text, live, media }: { text: string; live: boolean; media?: boolean }) {
-  const [head, tail] = HAS_STATEFUL_BLOCK.test(text) ? ['', text] : stableSplit(text);
-  return <div className="md">{head && <Nodes text={head} prefix="h" media={media} />}<Nodes text={live ? holdBack(tail) : tail} prefix="t" live={live} media={media} /></div>;
+export function LiveMarkdown({ text, live, assistantReply }: { text: string; live: boolean; assistantReply?: boolean }) {
+  const [head, tail] = assistantReply && HAS_STATEFUL_BLOCK.test(text) ? ['', text] : stableSplit(text);
+  return <div className="md">{head && <Nodes text={head} prefix="h" assistantReply={assistantReply} />}<Nodes text={live ? holdBack(tail) : tail} prefix="t" live={live} assistantReply={assistantReply} /></div>;
 }
 const HAS_STATEFUL_BLOCK = new RegExp(`^\\s*(\`{3,}|~{3,})\\s*(${UI_LANG}|${NATIVE_LANG}|${MEDIA_LANG})\\b`, 'm');
