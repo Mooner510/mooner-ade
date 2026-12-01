@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore, type RefObject } from 'react';
-import { remoteClient } from './transport';
+import { remoteClient } from './transport.ts';
 
 // The phone layout (docs/REMOTE_UI.md): the same components, arranged for a narrow touch screen. The project sidebar becomes a drawer,
 // a tab shows one pane at a time (the focused one, through the existing zoom), side panels cover the workbench, and terminals get a
