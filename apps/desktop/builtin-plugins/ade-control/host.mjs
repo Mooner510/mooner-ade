@@ -5,6 +5,7 @@
 import net from 'node:net';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { COMMANDS, OPEN, TARGETS } from './commands.mjs';
+import { chatOptions } from '../agent-options.mjs';
 import { listenMcpHttp } from '../mcp-shared.mjs';
 import { MCP } from './tools.mjs';
 
@@ -141,10 +142,26 @@ async function handle(request) {
         if (args.title !== undefined && (typeof args.title !== 'string' || args.title.length > 200 || /[\u0000-\u001f]/.test(args.title))) throw fail('title must be at most 200 characters.');
         if (target) { await assertTarget(projectId, target); extra.target = target; }
         if (typeof args.title === 'string') extra.title = args.title;
+        // A chat opened for the agent stays in the background, and may name its model and effort.
+        const opening = /^(?:new|split)(claude|codex|cursor)$/.exec(command);
+        if ((args.model !== undefined || args.effort !== undefined) && !opening) throw fail('model and effort are only for new<agent> and split<agent>.');
+        if (opening) {
+          const picked = chatOptions(opening[1], args);
+          if (picked.error) throw fail(picked.error);
+          Object.assign(extra, picked, { background: true });
+        }
       }
       try { await api('ui/command', { projectId, command, ...extra }); remember(command, true); }
       catch (error) { remember(command, false); throw error; }
       return { done: command, note: 'Sent to the ADE window. Call ade_state to see the result.' };
+    }
+    case 'focus': {
+      const target = optionalTarget(args.target);
+      if (!target) throw fail('target is required: a tab id or a pane or chat id from ade_state.');
+      await assertTarget(projectId, target);
+      try { await api('ui/command', { projectId, command: 'focus', target }); remember('focus', true); }
+      catch (error) { remember('focus', false); throw error; }
+      return { done: 'focus', target, note: 'The tab is now shown to the user.' };
     }
     case 'open-file': {
       const file = projectPath(args.path);

@@ -35,6 +35,7 @@ test('shortcut overrides, defaults, punctuation and modifier conflicts', async t
   // Ctrl+D is the shell's EOF and Monaco's "add next match": no app key takes it, on either platform.
   for (const mac of [false, true]) assert.ok(!appKeyDefs.some(def => matches(defaultKeys(def, mac), key('KeyD', { ctrlKey: true }))), `plain Ctrl+D mac=${mac}`);
   assert.equal(showAppKey({}, 'launcher'), '', 'a command with no default shows no key');
+  assert.ok(!matches('', key('ControlLeft', { ctrlKey: true })) && !matches('', key('ShiftLeft', { shiftKey: true })) && !matches('mod+home', key('ShiftLeft', { shiftKey: true })), 'a bare modifier press matches nothing, not even an unbound key');
   assert.ok(matches(appKey({ newTab: 'alt+k' }, 'newTab'), key('KeyK', { altKey: true })));
   assert.ok(!matches(appKey({ newTab: 'alt+k' }, 'newTab'), key('KeyT', { metaKey: true, shiftKey: true })));
   assert.ok(matches('mod+shift+t', key('KeyT', { metaKey: true, shiftKey: true })));

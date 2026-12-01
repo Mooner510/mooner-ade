@@ -30,7 +30,7 @@
     "chat/models": "agent refresh id cache",
     "chat/blocks": "id messages encoding",
     "chat/history": "id before encoding",
-    "chat/open": "id agent path defaults auth show since slim outline encoding",
+    "chat/open": "id agent path defaults auth show background model effort since slim outline encoding",
     "chat/peers": "scope",
     "chat/rename": "id title",
     "chat/reset": "id force",
