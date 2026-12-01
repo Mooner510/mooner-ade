@@ -215,7 +215,7 @@ const deviceName = () => `ADE - ${String(os.hostname() || 'PC').replace(/[^\p{L}
 const emptyState = () => ({ account: null, accountId: null, deviceId: null, tokens: null, key: null, hosts: [] });
 
 // `store`: { read() → state | null, write(state) }. The state holds secrets (Hub tokens, this PC's Noise key): the caller seals it.
-export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL || DEFAULT_HUB_URL, fetchImpl = globalThis.fetch, dial = (url, options) => new globalThis.WebSocket(url, options), now = Date.now, name = deviceName, platform = process.platform, hostname = os.hostname, backoff, minPollMs = 2000, loopback = listen } = {}) {
+export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL || DEFAULT_HUB_URL, fetchImpl = globalThis.fetch, dial = (url, options) => new globalThis.WebSocket(url, options), now = Date.now, name = deviceName, platform = process.platform, ownHostId = () => null, backoff, minPollMs = 2000, loopback = listen } = {}) {
   let base = null;
   try { base = new URL(baseUrl); } catch { /* unusable below */ }
   if (base && base.protocol !== 'https:' && !isLocal(base.origin)) base = null;
@@ -388,16 +388,16 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
       const response = await authed('/v1/hosts');
       if (!response.ok) throw await httpError(response, 'PC 목록을 받지');
       const body = await json(response), paired = state().hosts;
-      // This PC's own remote access (if it runs one) is in the list too. The Hub names a PC by its host name, so a PC of that name is
-      // flagged (`self`), not hidden: another PC may share the name.
-      const own = String(hostname() ?? '').slice(0, 80);
-      const listed = (Array.isArray(body?.hosts) ? body.hosts : []).filter(item => typeof item?.id === 'string' && HOST_ID.test(item.id)).map(item => {
+      // This PC's own remote access (if it runs one) is in the list too. It is told apart by its Hub id (the one the remote-access plugin
+      // of this app is registered under), never by its name: another PC may share the name. It is left out; nobody connects to themself.
+      const own = ownHostId();
+      const listed = (Array.isArray(body?.hosts) ? body.hosts : []).filter(item => typeof item?.id === 'string' && HOST_ID.test(item.id) && item.id !== own).map(item => {
         const known = paired.find(host => host.hostId === item.id);
         if (typeof item.key === 'string' && b64(item.key).length === 32) listedKeys.set(item.id, item.key);
-        return { hostId: item.id, name: String(item.name ?? '').slice(0, 80) || 'PC', self: Boolean(own) && String(item.name ?? '').slice(0, 80) === own, platform: String(item.platform ?? '').slice(0, 20), online: item.online === true, paired: Boolean(known), scope: known?.scope ?? null,
+        return { hostId: item.id, name: String(item.name ?? '').slice(0, 80) || 'PC', platform: String(item.platform ?? '').slice(0, 20), online: item.online === true, paired: Boolean(known), scope: known?.scope ?? null,
           keyChanged: Boolean(known && typeof item.keyHash === 'string' && item.keyHash !== keyHash(b64(known.key))), inAccount: true, canRequest: listedKeys.has(item.id) };
       });
-      const extra = paired.filter(host => !listed.some(item => item.hostId === host.hostId)).map(host => ({ hostId: host.hostId, name: host.name, self: false, platform: '', online: false, paired: true, scope: host.scope, keyChanged: false, inAccount: false, canRequest: false }));
+      const extra = paired.filter(host => host.hostId !== own && !listed.some(item => item.hostId === host.hostId)).map(host => ({ hostId: host.hostId, name: host.name, platform: '', online: false, paired: true, scope: host.scope, keyChanged: false, inAccount: false, canRequest: false }));
       return [...listed, ...extra];
     },
 

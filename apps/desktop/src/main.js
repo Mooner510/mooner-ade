@@ -475,7 +475,7 @@ if (leavingConsole) {
         remoteLinks: { list: () => remote?.busLinks() ?? [], call: (hostId, action, input) => remote ? remote.busCall(hostId, action, input) : Promise.reject(Object.assign(new Error('원격 접속을 쓸 수 없습니다.'), { code: 'NOT_CONNECTED' })) } }); }
       catch (error) { console.warn(`플러그인을 불러오지 못했습니다: ${error.message}`); }
       // "다른 PC에 접속": nothing starts until the user opens it (the sealed store is read then, not at startup).
-      try { remote = setupRemote({ userData: app.getPath('userData'), getWindow: () => mainWindow, trusted: event => sameOrigin(event.senderFrame?.url ?? ''), iconPath, background,
+      try { remote = setupRemote({ userData: app.getPath('userData'), getWindow: () => mainWindow, trusted: event => sameOrigin(event.senderFrame?.url ?? ''), iconPath, background, ownHostId: () => plugins?.remoteHostId() ?? null,
         onPeer: (peer, action, input) => plugins ? plugins.peerIn(peer, action, input) : Promise.reject(Object.assign(new Error('플러그인을 쓸 수 없습니다.'), { code: 'BUS_OFF' })), onLinks: () => plugins?.linksChanged() }); }
       catch (error) { console.warn(`원격 접속 클라이언트를 준비하지 못했습니다: ${error.message}`); }
       createWindow(await startServer());

@@ -23,9 +23,9 @@ const hostLabel = hostId => `h${createHash('sha256').update(hostId).digest('hex'
 const b64url = value => Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
 
 // `onPeer(peer, action, input)` answers what a connected PC asks of the agent bus (remote-bus.js); `onLinks()` says the set of connected PCs changed.
-export function setupRemote({ userData, getWindow, trusted, iconPath, background, client = null, onPeer = null, onLinks = () => {} }) {
+export function setupRemote({ userData, getWindow, trusted, iconPath, background, client = null, ownHostId, onPeer = null, onLinks = () => {} }) {
   const store = createRemoteStore({ file: path.join(userData, 'remote.bin'), crypto: safeStorage });
-  const remote = client ?? createRemoteClient({ store });
+  const remote = client ?? createRemoteClient({ store, ownHostId });
   const windows = new Map();   // hostId → { window, link }
   const byContents = new Map();   // webContents id → bridge
 
