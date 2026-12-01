@@ -15,6 +15,18 @@ test('a joined Claude peer delivery keeps each body and ignores subagent hand-ba
   assert.deepEqual(normalizeClaude({ ...row, origin: { ...row.origin, handback: true } }), []);
 });
 
+const monitorLine = '<task-notification>\n<task-id>bq2voqwun</task-id>\n<summary>Monitor event: "피어 워크트리 감시"</summary>\n<event>20:38  | orchestrator dirty=4 PR=#281 OPEN</event>\n</task-notification>';
+test('a Monitor line that woke the CLI is a job notice, not a user message', () => {
+  const row = { type: 'user', uuid: 'fa000000-0000-4000-8000-000000000002', isReplay: true, origin: { kind: 'task-notification', producer: 'session-task' }, timestamp: '2026-12-01T11:38:07.483Z', message: { role: 'user', content: monitorLine } };
+  const [event, ...rest] = normalizeClaude(row);
+  assert.deepEqual([event.kind, event.taskId, event.description, event.text, rest.length], ['job_notice', 'bq2voqwun', '피어 워크트리 감시', '20:38 | orchestrator dirty=4 PR=#281 OPEN', 0]);
+  // A job's end carries a status, not an event: the task's own end event reports it.
+  const end = { ...row, message: { content: '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>' } };
+  assert.deepEqual(normalizeClaude(end), []);
+  const transcript = [JSON.stringify({ ...row, isReplay: undefined }), JSON.stringify(end)].join('\n');
+  assert.deepEqual(transcriptEvents(transcript).map(item => item.kind), ['job_notice']);
+});
+
 test('AskUserQuestion becomes questions with headers, descriptions, multi-select and a free-text row', () => {
   const [event] = normalizeClaude(askRequest);
   assert.equal(event.kind, 'approval');
