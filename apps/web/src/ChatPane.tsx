@@ -42,9 +42,9 @@ import { busAgentName, busPreview, parseBusMessages, type BusMessage } from './b
 import { filePaths } from './upload';
 import { useChatPasteRefs, useChatSendTarget } from './chat-send-ui';
 import { joinPath } from './chat-send';
+import { isMobile, noKeyboard } from './mobile';
 import { FilePlanDialog, FileRewindRow, rewindChanges, TurnChangesCard, turnChangesIn, TurnFilesContext } from './TurnChanges';
 import { cached, cachedCall, can, dataSaver, isRemote, remoteClient, remoteReadClipboard, onRemoteImage } from './transport';
-import { noKeyboard } from './mobile';
 import { chatImageFile, clipImageFromApp, clipImageFromBrowser } from './clipboard-image';
 import { LAZY_HEAD, LazyMore, useLazyOutput, type LazyFetch, type LazyOutput } from './lazy-output';
 import { useChatWorktree, type StartWorktreeMerge, type WorktreeMergeRequest } from './ChatWorktree';
@@ -2450,7 +2450,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
             if (matches.length) {
               if (plain && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); setMenuAt(index => (index + (event.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length); return; }
               // Enter on a command typed out in full that takes no argument (/usage, /cost…) runs it at once instead of only completing it.
-              const exact = event.key === 'Enter' && !event.shiftKey && !event.altKey && (!modSend || event.metaKey || event.ctrlKey) && matches[menuAt].name === slash?.[1] && !matches[menuAt].hint; // typed in Hangul it only completes, never runs the Hangul text
+              const exact = event.key === 'Enter' && !isMobile() && !event.shiftKey && !event.altKey && (!modSend || event.metaKey || event.ctrlKey) && matches[menuAt].name === slash?.[1] && !matches[menuAt].hint; // typed in Hangul it only completes, never runs the Hangul text
               if (!exact && plain && (event.key === 'Tab' || event.key === 'Enter')) { event.preventDefault(); complete(matches[menuAt].name); return; }
             }
             if (mentions.length) {
@@ -2471,7 +2471,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
             }
             // A line led by a command this chat knows (`commandHead`; `/file/name` is a path, not a command) is one line: typed line breaks and Tab's focus move are blocked (pasted newlines still go in).
             if (event.key === 'Tab' && plain && commandHead) { event.preventDefault(); return; }
-            if (event.key === 'Enter' && !event.shiftKey && !event.altKey && (!modSend || event.metaKey || event.ctrlKey)) { event.preventDefault(); void submit(); }
+            // On a phone Enter is a line break; only the send button sends.
+            if (event.key === 'Enter' && !isMobile() && !event.shiftKey && !event.altKey && (!modSend || event.metaKey || event.ctrlKey)) { event.preventDefault(); void submit(); }
             else if (event.key === 'Enter' && commandHead) event.preventDefault();
             // ↑ with nothing typed takes the last steering message back; otherwise ↑/↓ walk the sent messages (the draft is kept aside and ↓ past the newest brings it back).
             else if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && plain) {
@@ -2502,8 +2503,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         {agent === 'cursor' ? <button type="button" className="chat-model cursor-model" disabled={Boolean(locked)} title={locked || '모델'} aria-haspopup="dialog" aria-label="모델 선택" onClick={() => { refreshModels(); setModelsOpen(true); }}><span className="dd-label" style={{ color: modelAppearance(selectedModel, agent).color }}>{displayModel(selectedModel, agent)}</span><Icon name="chevronDown" size={14} /></button> : <Dropdown labelOnlyTip label="모델" className={`chat-model${hint === 'keymodel' ? ' hint-anchor' : ''}`} value={resolvedModelValue} options={modelChoices} onOpen={refreshModels} onChange={model => { if (model === MORE_MODELS) setModelsOpen(true); else void chooseModel(model).then(pickedBy('keymodel'), ctx.fail); }} />}
         {effortCtl}{!forcePanel && <span className="fit-inline">{optionItems}</span>}{tuneButton}
         <ContextRing state={state} ctx={ctx} active={visible} agent={agent} chatId={id} />
-        {busy ? <button type="button" className="chat-send stop" title="중단 (Esc)" aria-label="응답 중단" onClick={() => interrupt()}><Icon name="stop" size={16} /></button>
-          : <button type="button" className="chat-send" title={mergingWorktree ? 'worktree를 합치는 중입니다' : '보내기 (Enter)'} aria-label="보내기" disabled={mergingWorktree || !view.ready || (!text.trim() && !images.length)} onClick={() => void submit()}><Icon name="arrowUp" size={16} /></button>}
+        {busy && !text.trim() && !images.length ? <button type="button" className="chat-send stop" title="중단 (Esc)" aria-label="응답 중단" onClick={() => interrupt()}><Icon name="stop" size={16} /></button>
+          : <button type="button" className={busy ? 'chat-send stop sending' : 'chat-send'} title={mergingWorktree ? 'worktree를 합치는 중입니다' : busy ? '보내기 (Enter), 중단은 Esc' : '보내기 (Enter)'} aria-label="보내기" disabled={mergingWorktree || !view.ready || (!text.trim() && !images.length)} onClick={() => void submit()}><Icon name="arrowUp" size={16} /></button>}
       </div>
       </div>
       <div className="chat-start-slot" inert={!startScreen} aria-hidden={!startScreen}><div>
