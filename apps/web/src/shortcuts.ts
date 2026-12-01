@@ -190,8 +190,6 @@ export function normalizeCombo(combo: string): string {
   return [...['meta', 'ctrl', 'mod', 'alt', 'shift'].filter(mod => parts.includes(mod)), keyNames[key] ?? key].join('+');
 }
 export function matches(keys: string, event: { code: string; key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }): boolean {
-  // A key with no binding ('') and a bare modifier press (comboOf gives '') must never match each other: Ctrl or Shift alone used to run the unbound "previous request" key.
-  if (!keys || !comboOf(event)) return false;
   const actual = normalizeCombo(comboOf(event)), expected = normalizeCombo(keys);
   return expected.includes('mod+') ? ['ctrl', 'meta'].some(mod => normalizeCombo(expected.replace('mod+', `${mod}+`)) === actual) : actual === expected;
 }
