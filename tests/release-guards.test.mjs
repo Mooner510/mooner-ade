@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 // scripts/release.mjs run for real, but in a throw-away repository whose "origin" is a bare repository next to it: the guards that keep a release on
-// master (CLAUDE.md "Releases") and the changelog entry a stable release needs must keep holding. Nothing here touches this repository or GitHub.
+// master (docs/RELEASING.md) and the changelog entry a stable release needs must keep holding. Nothing here touches this repository or GitHub.
 const root = path.resolve(import.meta.dirname, '..');
 const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ade-release-guards-config-')), noConfig = path.join(configDir, 'gitconfig');
 fs.writeFileSync(noConfig, '');

@@ -42,7 +42,7 @@ export function validEntry(value) {
   };
 }
 
-// Release notes that only a signed-in account sees. They live on the Hub, never in this public repository (CLAUDE.md, "Release notes").
+// Release notes that only a signed-in account sees. They live on the Hub, never in this public repository (docs/RELEASING.md).
 // Like everything the Hub sends, they are data: each field is cut to the shape the changelog window draws (plain text only).
 const NOTE_KINDS = ['신규 기능', '개선', '변경', '버그 수정', '최적화'];
 const MAX_NOTES = 200, MAX_NOTE_ITEMS = 40;

@@ -2,11 +2,12 @@
 // plugins add to new terminals (sent to the server child as `plugins/terminal`). The page can only read the state and start
 // steps; turning plugins on, approving one and installing a zip are confirmed in native dialogs (see plugin-core.js and
 // docs/PLUGINS.md). A .zip dropped directly into the plugin folder starts the install dialog.
-import { BrowserWindow, clipboard, dialog, ipcMain, nativeImage, Notification, safeStorage, shell } from 'electron';
+import { BrowserWindow, clipboard, dialog, ipcMain, nativeImage, Notification, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readSystemClipboard, writeSystemClipboard } from './clipboard-share.js';
+import { createClipboardSync } from './clipboard-sync.js';
 import { createPluginManager, createPluginStore, probeMcpTools } from './plugin-core.js';
 import { createHubClient } from './hub-client.js';
 import { createGithub, githubClientId, machineAccounts, machineToken } from './plugin-updates.js';
@@ -15,19 +16,27 @@ import { localServerEnv } from './server-env.js';
 // `terminalNode` runs what plugins add to terminals (their CLIs, agents' MCP servers). Terminals outlive the app across an update, so
 // it is the pty-host's copy of Node in the data folder: one in the install folder would be locked while the update replaces it.
 // `appActions(action, input, from)` answers the workspace requests MoonerADE itself handles (app/update*, for a remote device; plugin-core.js).
-export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, version, getServer, getWindow, trusted, systemCa = () => false, appActions }) {
+export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, version, getServer, getWindow, trusted, systemCa = () => false, appActions, secureStorage, onRemoteHealth, remoteLinks = null }) {
   // The plugins that ship with the app (apps/desktop/builtin-plugins): no approval, only their own on/off.
   const builtinDir = process.env.ADE_BUILTIN_PLUGINS_DIR || path.join(import.meta.dirname, '..', 'builtin-plugins');
   const dir = process.env.ADE_PLUGINS_DIR || path.join(userData, 'plugins'), stagingRoot = path.join(userData, 'plugin-staging');
   fs.mkdirSync(dir, { recursive: true });
   // Left over from an install the app did not finish.
   try { fs.rmSync(stagingRoot, { recursive: true, force: true }); } catch (failure) { console.warn(`플러그인 임시 폴더를 지우지 못했습니다: ${failure.message}`); }
-  const store = createPluginStore({ file: path.join(userData, 'plugins.bin'), crypto: safeStorage });
+  const store = createPluginStore({ file: path.join(userData, 'plugins.bin'), crypto: secureStorage });
   let terminal = { node: terminalNode, plugins: [] }, error = null;
+  const storageError = () => store.problem === 'unavailable' ? '보안 저장소를 열 수 없어 저장된 승인이 필요한 플러그인을 시작하지 못했습니다.'
+    : store.problem === 'unreadable' ? '저장된 플러그인 설정을 열 수 없습니다.' : null;
 
+  // The status-bar clipboard menu's auto-detect (clipboard-sync.js) follows whether the remote plugin runs; `sync` is made once the manager exists.
+  let sync = null, remoteRunning = false;
   const publish = snapshot => {
+    const remote = snapshot.plugins.find(plugin => plugin.id === 'mooner-remote');
+    remoteRunning = remote?.state === 'running';
+    sync?.refresh();
+    onRemoteHealth?.(remoteRunning && remote.view?.status?.tone === 'ok');
     const window = getWindow();
-    if (window && !window.isDestroyed()) window.webContents.send('ade:plugins-state', { ...snapshot, error });
+    if (window && !window.isDestroyed()) window.webContents.send('ade:plugins-state', { ...snapshot, error: error ?? storageError() });
   };
   // Whether feedback can be submitted (a running plugin that declared `feedback` and is signed in); the server shows it in the feedback inbox.
   let feedback = null;
@@ -97,11 +106,12 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     // A paired device sent its clipboard. It is written here and the window is told only who sent it, never the contents.
     onClipboard: message => {
       if (!writeSystemClipboard(clipboard, nativeImage, message?.clip)) return;
+      sync?.wrote();
       const from = typeof message?.from?.name === 'string' ? message.from.name.slice(0, 80) : '';
       const window = getWindow();
       if (window && !window.isDestroyed()) window.webContents.send('ade:clipboard-received', { from, kind: message.clip.kind === 'image' ? 'image' : 'text' });
     },
-    toServer, notify, probeMcp,
+    toServer, notify, probeMcp, remoteLinks,
     github, hub, clientId: githubClientId(), openExternal, ...appActions && { appActions },
     probeCredential: async () => {
       if (testApi) return null;
@@ -112,6 +122,11 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     ...(testApi && firstCheckMs > 0 && { firstCheckMs })
   });
 
+  sync = createClipboardSync({
+    clipboard, file: path.join(userData, 'clipboard-share.json'), hostRunning: () => remoteRunning,
+    send: clip => manager.sendClipboard(clip, ''), stage: item => manager.stageClipboard(item),
+    onState: state => { const window = getWindow(); if (window && !window.isDestroyed()) window.webContents.send('ade:clipboard-sync', state); }
+  });
   const installPickedZip = file => manager.installZip(String(file), { picked: true });
   const handlers = {
     state: () => ({ ...manager.snapshot(), error }),
@@ -126,6 +141,9 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     // The status-bar clipboard menu: what is copied now, and sending it to a connected device (or all of them).
     readClipboard: () => ({ clip: readSystemClipboard(clipboard) }),
     sendClipboard: (clip, deviceId) => manager.sendClipboard(clip, deviceId),
+    // Auto-detect and send-at-once: the two switches, and what is ready for a device (a preview only, never the clip).
+    clipboardSync: () => sync.state(),
+    setClipboardSync: patch => sync.setSettings(patch),
     setMcp: (id, change) => manager.setMcp(String(id), { ...(typeof change?.tool === 'string' && { tool: change.tool }), enabled: change?.enabled === true }),
     refreshTools: id => manager.refreshTools(String(id)),
     openFolder: async () => { const failure = await shell.openPath(dir); if (failure) throw new Error(failure); return manager.snapshot(); },
@@ -182,15 +200,21 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   // Only the app's own page in the app's own window may call these.
   for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(`ade:plugins:${name}`, async (event, ...args) => {
     if (BrowserWindow.fromWebContents(event.sender) !== getWindow() || !trusted(event)) throw new Error('허용되지 않은 요청입니다.');
-    try { const result = await handler(...args); error = null; return { ...result, error }; }
+    try { const result = await handler(...args); error = null; return { ...result, error: storageError() }; }
     catch (failure) { error = failure.message; publish(manager.snapshot()); throw failure; }
   });
 
   store.load();
-  if (store.problem === 'unreadable') error = '저장된 플러그인 설정을 열 수 없어 플러그인을 껐습니다. 다시 켜고 승인하세요.';
   try { manager.rescan(); } catch (failure) { error = failure.message; }
   installDropped();
   manager.startUpdates();
+  // The login keychain can unlock after ADE has already started. Reconcile the
+  // stored approvals again so the remote host can come back without a restart.
+  const storageRetry = setInterval(() => {
+    try { if (store.retryUnavailable()) manager.rescan(); }
+    catch (failure) { console.warn(`보안 저장소를 다시 읽지 못했습니다: ${failure.message}`); }
+  }, 30_000);
+  storageRetry.unref();
   // Files dropped in, updated or edited show up (and an edited plugin stops) without a restart.
   let timer = null;
   try {
@@ -204,11 +228,14 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   return {
     // Called for every server process the app starts, once it is listening: a new server has none of the old sessions.
     push: () => { push(); manager.serverReset(); },
+    // The agent bus across PCs (plugin-core.js): what a connected PC asks of this one, and the set of connected PCs having changed.
+    peerIn: (peer, action, input) => manager.peerIn(peer, action, input),
+    linksChanged: () => manager.linksChanged(),
     // Workspace session traffic from the server for a plugin host.
     fromServer: message => manager.fromServer(message),
     // A feedback submission from the server: { meta, images:[{path, mime}] } -> { ok, issueNumber?, error? }.
     submitFeedback: ({ meta, images }) => manager.submitFeedback({ meta, images }),
     queryFeedbackStatus: ({ keys, have }) => manager.queryFeedbackStatus({ keys, have }),
-    close: () => manager.close()
+    close: () => { clearInterval(storageRetry); sync.close(); manager.close(); }
   };
 }

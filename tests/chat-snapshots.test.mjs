@@ -294,7 +294,7 @@ test('patch paths and streamed shell timing are attributed before the file list 
   await writeFile(path.join(dir, 'src', 'keep.js'), 'patched\n');
   const patch = toolCall('patch', 'Patch', { changes: [{ path: 'keep.js' }] }, Date.now());
   await new Promise(resolve => setTimeout(resolve, 20)); // keep the unrelated write outside the shell window
-  const shellStart = Date.now();
+  const shellStart = Date.now() - 8; // a file's mtime can trail the clock by a few ms on Linux, so the window opens a little early; the 20ms gap above still keeps a.txt out
   await writeFile(path.join(dir, 'b.txt'), 'command\n');
   const shellEnd = Date.now();
   const shell = toolCall('shell', 'Bash', { command: 'write b.txt' }, shellEnd + 1);

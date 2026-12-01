@@ -65,7 +65,7 @@ export type ChatCtx = {
   settings: Settings; root: string; projectId: string;
   worktreeMerge?: WorktreeMergeRequest | null; dismissWorktreeMerge?(id: string): void;
   startWorktreeMerge?: StartWorktreeMerge; isWorktreeMerging?(id: string): boolean; keepChatAfterMerge?(id: string): void;
-  onState(id: string, state: ChatState): void; onTitle(id: string, title: string): void; onClose(id: string): void; onOpenSettings(agent?: 'claude' | 'codex' | 'cursor'): void;
+  onState(id: string, state: ChatState): void; onResolved?(id: string): void; onTitle(id: string, title: string): void; onClose(id: string): void; onOpenSettings(agent?: 'claude' | 'codex' | 'cursor'): void;
   pick(title: string, items: QuickItem[]): Promise<string | null>; fail(cause: unknown): void;
   // Branch: opens a copy of chat `id` up to one assistant message as a new tab.
   branchChat(id: string, uuid: string, cwd?: string): Promise<void>;
@@ -815,7 +815,7 @@ const Turn = memo(function Turn({ items, agentIds, settled, working, results, se
     if (part.kind === 'item') { rows.push(<Message key={part.key} item={part.item} onRecover={onRecover} recovering={recovering} />); continue; }
     const group = groups[groupAt.get(part.key) ?? -1] as ProcessGroup | undefined, folded = group ? foldedOf(group) : false, closed = group ? closedOf(group) : false;
     if (group && closed && part.key === flat[group.start].key) rows.push(<button key={`process:${part.key}`} type="button" className="chat-process-head" aria-expanded={!folded} onClick={() => setOverrides(current => ({ ...current, [idOf(group)]: !folded }))}>
-      <span className="icon material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">{group.plan ? 'checklist' : 'account_tree'}</span>
+      <span className="icon material-symbols-outlined" data-plan={group.plan || undefined} style={{ fontSize: 16 }} aria-hidden="true">{group.plan ? 'assignment' : 'account_tree'}</span>
       <strong>{group.plan ? '계획' : '과정'}</strong>
       <span className="chat-process-summary">{group.tools ? `도구 ${group.tools}개` : '생각'}</span>
       <Icon name={folded ? 'chevronRight' : 'chevronDown'} size={14} />
@@ -2080,6 +2080,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       setImages(next); toastAttached(next.length - images.length || accepted.length);
     } catch (cause) { ctx.fail(cause); } finally { if (large) setShrinking(count => Math.max(0, count - large)); }
   }
+  // The sidebar's red mark for a Codex question goes out once nothing is left to answer.
+  useEffect(() => { if (agent === 'codex' && !asyncQuestions.length) ctx.onResolved?.(id); }, [agent, asyncQuestions.length, id]); // eslint-disable-line react-hooks/exhaustive-deps
   const answer = (approval: Approval, allow: boolean, always: boolean, answers?: Record<string, string[]>, extra?: PlanAnswer) => void ctx.call('chat/approve', { id, requestId: approval.requestId, allow, always, answers, ...extra }).catch(ctx.fail);
   async function answerAsyncQuestion(allow: boolean, _always: boolean, answers?: Record<string, string[]>) {
     if (sendingQuestionRef.current) return;
@@ -2352,7 +2354,6 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       {/* On the start screen only the usage item stays (API Usage / Plan Usage), where the meter sits once the chat has turns. */}
       <div className="chat-status-slot"><div><ChatStatusLine settings={ctx.settings} context={{ state, share }} only={empty ? ['share'] : undefined} onSettings={() => ctx.onOpenSettings(agent)} onAuth={auth => void setChat({ id, auth }).catch(ctx.fail)} onLimit={limit => ctx.call('chat/limit', { id, limit })} /></div></div>
       {/* While a card waits for an answer (plan, permission, question) the card is the input: the composer steps aside and comes back as it was. */}
-      {worktree.band}
       <div ref={composer} className={`chat-composer${hint === 'keystash' || hint === 'keyturn' ? ' hint-anchor' : ''}`} hidden={view.approvals.length > 0} data-compact={oneLine || undefined} data-shell={isShellDraft(text) || undefined} data-feedback-region="채팅 입력창" onPointerDownCapture={() => ctx.keepChatAfterMerge?.(id)}>
         {matches.length > 0 && <ul className="chat-commands" role="listbox" aria-label="슬래시 명령">{matches.map((item, index) => <li key={item.name} role="option" aria-selected={index === menuAt} data-group-start={index === 0 || matches[index - 1].group !== item.group ? item.group : undefined}>
           <button type="button" tabIndex={-1} onMouseDown={event => { event.preventDefault(); complete(item.name); }}>

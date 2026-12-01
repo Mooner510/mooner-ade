@@ -7,6 +7,7 @@ import { chatLaunchFiles } from '../apps/local-server/src/chat-launch-files.js';
 import { setAgentMcpServers } from '../apps/local-server/src/terminal-sessions.js';
 import { UI_PROMPT } from '../apps/local-server/src/chat-ui-prompt.js';
 import { ATTRIBUTION_OFF } from '../apps/local-server/src/agent-signature.js';
+import { LEAN_SETTINGS } from '../apps/local-server/src/claude-lean.js';
 
 async function setup(t, servers) {
   const dataRoot = await mkdtemp(join(tmpdir(), 'ade-launch-'));
@@ -63,4 +64,12 @@ test('without plugin servers the prompt and the no-signature settings are passed
   assert.deepEqual(Object.keys(files).sort(), ['promptFile', 'settingsFile']);
   assert.deepEqual(JSON.parse(await readFile(files.settingsFile, 'utf8')), ATTRIBUTION_OFF, 'no rules, but Claude is still told not to sign commits and PRs');
   assert.deepEqual((await readdir(root)).sort(), ['events.jsonl'], 'only generated launch files are removed');
+});
+
+test('a lean chat lists fewer skills; a chat started before keeps the settings it had', async t => {
+  const { prepare, chatRoot } = await setup(t, []);
+  const lean = await prepare(await chatRoot('a'), { chatId: 'a', projectId: 'p', agent: 'claude', leanContext: true });
+  const old = await prepare(await chatRoot('b'), { chatId: 'b', projectId: 'p', agent: 'claude' });
+  assert.deepEqual(JSON.parse(await readFile(lean.settingsFile, 'utf8')), { ...ATTRIBUTION_OFF, ...LEAN_SETTINGS });
+  assert.deepEqual(JSON.parse(await readFile(old.settingsFile, 'utf8')), ATTRIBUTION_OFF);
 });

@@ -1026,6 +1026,17 @@ test('what was done in Plan mode is its own "계획" group, apart from the work 
   assert.equal(processGroups(flow(T('a'), T('b'), '완료')).groups[0].plan, undefined);
 });
 
+test('in Plan mode the subagent exploration stays inside the "계획" box, from the first remark to the approval request', () => {
+  const agent = (id, plan) => ({ block: { type: 'tool_use', id, name: 'Agent', input: {} }, sub: false, plan }), P = id => ({ block: tool(id), sub: false, plan: true });
+  const intro = { block: say('먼저 파악하겠습니다.'), sub: false, plan: true }, exit = { block: { type: 'tool_use', id: 'x', name: 'ExitPlanMode', input: {} }, sub: false, plan: true };
+  const { groups } = processGroups([intro, agent('a1', true), agent('a2', true), P('b'), P('c'), exit]);
+  assert.deepEqual(groups.map(group => [group.start, group.end, group.plan === true]), [[0, 6, true]]);
+  // The Agent cards are never folded into a "도구 n개" bundle, even inside the box.
+  assert.deepEqual(toolRuns([intro, agent('a1', true), P('b'), P('c'), P('d')], processGroups([intro, agent('a1', true), P('b'), P('c'), P('d')]).groups).map(run => [run.start, run.end]), [[2, 5]]);
+  // Outside Plan mode an Agent call stays a card of its own.
+  assert.equal(processGroups([T('a'), agent('a1'), T('b'), '끝.' && { block: say('끝.'), sub: false }]).groups.length, 2);
+});
+
 test('a reply said in Plan mode keeps its plan mark, live and stored', () => {
   let view = reduce(emptyView(), { kind: 'delta', phase: 'start', messageId: 'm1' });
   view = reduce(view, { kind: 'delta', phase: 'text', messageId: 'm1', index: 0, text: '조사', plan: true });

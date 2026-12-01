@@ -5,7 +5,7 @@ import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { LocalWorkspace } from '../apps/local-server/src/runtime.js';
-import { copyProjectEntries, createProjectEntry, deleteProjectEntries, moveDroppedFiles, moveProjectEntries, projectDirectory, readProjectFile, writeProjectFile } from '../apps/local-server/src/project-files.js';
+import { copyProjectEntries, createProjectEntry, deleteProjectEntries, moveDroppedFiles, moveProjectEntries, projectDirectory, readProjectFile, resolveProjectFile, writeProjectFile } from '../apps/local-server/src/project-files.js';
 import { FileBuffer } from '../apps/web/src/file-buffer.ts';
 
 async function project(t) {
@@ -86,6 +86,12 @@ test('project tree lists real folders and files, including empty directories, wi
   await assert.rejects(projectDirectory(workspace, '.git'), { code: 'INVALID_INPUT' });
   await assert.rejects(readProjectFile(workspace, '../note.txt'), { code: 'INVALID_INPUT' });
   await assert.rejects(readProjectFile(workspace, 'link/note.txt'), { code: 'INVALID_INPUT' });
+  assert.equal(await resolveProjectFile(workspace, 'note.txt'), 'note.txt');
+  assert.equal(await resolveProjectFile(workspace, 'file:note.txt'), 'note.txt');
+  await assert.rejects(resolveProjectFile(workspace, '../note.txt'), { code: 'INVALID_INPUT' });
+  await assert.rejects(resolveProjectFile(workspace, 'missing.ts'), { code: 'NOT_FOUND' });
+  await assert.rejects(resolveProjectFile(workspace, 'empty'), { code: 'INVALID_INPUT' });
+  await assert.rejects(resolveProjectFile(workspace, '.git/config'), { code: 'INVALID_INPUT' });
 });
 
 test('editor reloads clean buffers and leaves the external version on disk until an explicit overwrite', async t => {

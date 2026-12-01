@@ -17,9 +17,21 @@ const ID = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...ID } }).trim();
 const until = async (predicate, what = 'condition') => { for (let i = 0; i < 600; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 25)); } assert.fail(`timed out waiting for ${what}`); };
 const answersIn = view => view.items.filter(item => item.kind === 'assistant' && item.uuid);
-async function repo(t) {
+// A test's cleanup, last registered first, and every step runs. node:test runs `t.after` hooks first to last and stops at the first one that throws, so a folder removal
+// registered before `session.close()` ran while the chat's child still had that folder as its working directory (Windows: EBUSY), skipped the close, and left the child
+// running: the test file never ended and `node --test` hung with it.
+function cleanup(t) {
+  const steps = [];
+  t.after(async () => {
+    const errors = [];
+    for (const step of steps.reverse()) await Promise.resolve().then(step).catch(error => errors.push(error));
+    if (errors.length) throw errors[0];
+  });
+  return step => { steps.push(step); };
+}
+async function repo(later) {
   const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'ade-turns-')));
-  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  later(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   git(dir, 'init', '-q', '-b', 'main'); git(dir, 'config', 'core.autocrlf', 'false');
   await writeFile(path.join(dir, '.gitignore'), 'secret.txt\n');
   await writeFile(path.join(dir, 'a.txt'), 'start\n');
@@ -28,11 +40,11 @@ async function repo(t) {
 }
 
 test('a chat records each turn\'s changed files, Rewind puts the files back with the conversation, and the undo returns them', { timeout: 60_000 }, async t => {
-  const cwd = await repo(t), data = await mkdtemp(path.join(os.tmpdir(), 'ade-turns-data-'));
-  t.after(() => rm(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  const later = cleanup(t), cwd = await repo(later), data = await mkdtemp(path.join(os.tmpdir(), 'ade-turns-data-'));
+  later(() => rm(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   const options = { directory: data, id: 'turns', cwd, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-files.mjs', import.meta.url))] };
   let session = await openChatSession(options);
-  t.after(() => session.close());
+  later(() => session.close());
   const stored = kind => session.replay().events.filter(event => event.kind === kind);
   await session.send('write a.txt first edit; write new.txt hello');
   await until(() => stored('turn_changes').length === 1, 'first turn record');
@@ -103,13 +115,13 @@ test('the thread hangs a turn record on its answer (keeping the chat that made i
 });
 
 test('a read-only ADE tool leaves a Rewind snapshot without a changed-file count in the thread', { timeout: 60_000 }, async t => {
-  const cwd = await repo(t), data = await mkdtemp(path.join(os.tmpdir(), 'ade-turns-data-'));
-  t.after(() => rm(data, { recursive: true, force: true }));
+  const later = cleanup(t), cwd = await repo(later), data = await mkdtemp(path.join(os.tmpdir(), 'ade-turns-data-'));
+  later(() => rm(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   const session = await openChatSession({ directory: data, id: 'read-only', cwd, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-files.mjs', import.meta.url))],
     onEvent(event) {
       if (event.kind === 'message' && event.blocks?.some(block => block.name === 'mcp__ade_control__ade_state')) writeFileSync(path.join(cwd, 'a.txt'), 'changed outside chat\n');
     } });
-  t.after(() => session.close());
+  later(() => session.close());
   await session.send('ade tools');
   const record = () => session.replay().events.find(event => event.kind === 'turn_changes');
   await until(record, 'read-only turn record');
@@ -120,7 +132,7 @@ test('a read-only ADE tool leaves a Rewind snapshot without a changed-file count
 });
 
 test('"작업 트리와 Diff" lists files git does not track yet, and a working-tree diff opens against a branch name', async t => {
-  const cwd = await repo(t), runtime = createLocalRuntime({ root: cwd });
+  const cwd = await repo(cleanup(t)), runtime = createLocalRuntime({ root: cwd });
   await writeFile(path.join(cwd, 'a.txt'), 'changed\n');
   await writeFile(path.join(cwd, 'untracked.txt'), 'new file\n');
   await writeFile(path.join(cwd, 'secret.txt'), 'ignored\n');

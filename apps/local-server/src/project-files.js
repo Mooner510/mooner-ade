@@ -65,6 +65,22 @@ async function snapshot(target) {
   } finally { await handle?.close(); }
 }
 
+// A project-relative file the ADE editor can open. `file:` is the editor tab prefix and is stripped. Missing, a directory, or outside the project is refused.
+export async function resolveProjectFile(workspace, file) {
+  let relative = typeof file === 'string' ? file.trim() : '';
+  if (relative.startsWith('file:')) relative = relative.slice(5);
+  try {
+    const target = await targetOf(workspace, relative);
+    const stat = await fs.lstat(target);
+    if (!stat.isFile()) throw fault('INVALID_INPUT', '파일이 아닙니다.');
+    const root = await fs.realpath(workspace.root);
+    return path.relative(root, target).split(path.sep).join('/');
+  } catch (error) {
+    if (error.code === 'ENOENT') throw fault('NOT_FOUND', '파일이 없습니다.', 404);
+    throw error;
+  }
+}
+
 export async function readProjectFile(workspace, file) {
   try { return (await snapshot(await targetOf(workspace, file))).file; }
   catch (error) { if (error.code === 'ENOENT') return null; throw error; }
@@ -82,8 +98,11 @@ export async function openProjectMedia(workspace, file, directory = workspace.ro
   // Absolute paths are accepted only when they resolve inside the chat's workspace.
   const relative = path.isAbsolute(file) ? path.relative(workspace.root, file) : [path.relative(workspace.root, directory), file].filter(Boolean).join('/');
   if (path.sep === '\\' && relative.includes(':')) throw fault('INVALID_INPUT', '프로젝트 내부 경로를 지정하세요.');
-  const target = await targetOf(workspace, relative);
-  const entry = await fs.lstat(target);
+  if (relative.split(/[\\/]/).includes('..')) throw fault('INVALID_INPUT', '작업 폴더 밖의 파일은 볼 수 없어요. 작업 폴더 안으로 복사하세요.');
+  // The message reaches the chat as the reason a picture is missing, so a missing file must not leak Node's ENOENT text (it names the path).
+  const missing = error => error.code === 'ENOENT' ? fault('NOT_FOUND', '미디어 파일이 없습니다.', 404) : error;
+  const target = await targetOf(workspace, relative).catch(error => { throw missing(error); });
+  const entry = await fs.lstat(target).catch(error => { throw missing(error); });
   if (!entry.isFile()) throw fault('NOT_FOUND', '미디어 파일이 없습니다.', 404);
   const handle = await fs.open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {

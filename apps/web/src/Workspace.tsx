@@ -312,8 +312,23 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const report = useCallback((cause: unknown) => pushError(root, errorText(cause)), [root]);
   const switching = useRef(new Set<string>());
   const run = (operation: () => Promise<unknown>) => { void operation().catch(report); };
-  function runUiCommand(id: unknown) {
+  function runUiCommand(message: unknown) {
+    const fields = message && typeof message === 'object' ? message as { command?: unknown; target?: unknown; title?: unknown; path?: unknown; line?: unknown; column?: unknown } : {};
+    const id = typeof message === 'string' ? message : fields.command;
     if (typeof id !== 'string') return;
+    if (typeof fields.target === 'string' && !focusCommandTarget(fields.target)) return;
+    if (id === 'openPath') {
+      const filePath = safeProjectPath(fields.path);
+      if (!filePath) return;
+      const lineNo = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 1_000_000 ? value : undefined;
+      const line = lineNo(fields.line), column = lineNo(fields.column);
+      run(async () => { await openControlledFile(filePath, line, column); });
+      return;
+    }
+    if (id === 'renameTab' && typeof fields.title === 'string') {
+      run(async () => { await renamePaneTab(refs.activeTab.current, fields.title as string); });
+      return;
+    }
     const section = /^settings:(\w+)$/.exec(id)?.[1];
     if (section) { if (sections.some(item => item.id === section)) openSettingsSection(section as Section); return; }
     const command = refs.commands.current.find(item => item.id === id);
@@ -767,8 +782,8 @@ ${where}`, [
           }
           // A plugin started a chat in this project (a header plugin's work): it shows up as a tab.
           else if (message.type === 'plugin/chat') { if (!tabOf(message.id)) void takeOver(undefined, { ...chatLeaf(message.cwd, message.agent), id: message.id }); }
-          // The built-in ADE control plugin runs one of this window's own commands for an agent (new tab, split, a panel, a settings section).
-          else if (message.type === 'ui/command') runUiCommand(message.command);
+          // The built-in ADE control plugin runs one of this window's own commands for an agent (new tab, split, a panel, a file, a rename).
+          else if (message.type === 'ui/command') runUiCommand(message);
           // …or changed settings (local server `settings/patch`): they apply at once, and the next save writes them back unchanged.
           else if (message.type === 'settings/changed') { if (message.settings && typeof message.settings === 'object' && !Array.isArray(message.settings)) setSettings(previous => ({ ...previous, ...message.settings })); }
           // A stream of file events (an agent at work) refreshes Git at most twice a second; a hidden window catches up when it shows (visibilitychange).
@@ -1192,7 +1207,7 @@ ${where}`, [
     const kind = event === 'asyncQuestion' ? 'attention' : event;
     const looking = refs.active.current && document.hasFocus() && refs.focus.current === id && refs.activeTab.current === owner.id;
     if (kind === 'done' && looking) return;
-    if (event !== 'asyncQuestion') setAttention(previous => previous[id] === kind || previous[id] === 'attention' ? previous : { ...previous, [id]: kind });
+    setAttention(previous => previous[id] === kind || previous[id] === 'attention' ? previous : { ...previous, [id]: kind });
     onAgentAlert(root, { kind, agent, tabId: owner.id, paneId: id, name: tabLabel(owner), looking: Boolean(looking) });
   }
   // Status of a chat for the sidebar: working while it answers, attention while it waits for an approval, done (once) when it finishes.
@@ -1256,12 +1271,16 @@ ${where}`, [
     const index = list.findIndex(tab => tab.id === refs.activeTab.current);
     selectTab(list[(Math.max(0, index) + step + list.length) % list.length].id);
   }
-  async function renamePaneTab(tabId: string) {
+  async function renamePaneTab(tabId: string, given?: string) {
     const tab = refs.paneTabs.current.find(item => item.id === tabId); if (!tab) return;
     // The tab shows its focused pane. When that is a chat, the name is the chat's own (same as /rename: saved in the chat, so it survives a restart and does not stick to the tab when another chat opens in it), not a label on the tab.
     const shown = findLeaf(tab.pane, refs.tabFocus.current[tabId] || '') || leafList(tab.pane)[0], chat = shown?.kind === 'chat' ? shown : undefined;
-    const title = await ask.input(chat ? '채팅 이름' : '탭 이름 (비우면 자동)', (chat && titles[chat.id]) || tab.title || ''); if (title === null) return;
-    const name = title.trim().slice(0, 200);
+    let name: string;
+    if (given === undefined) {
+      const title = await ask.input(chat ? '채팅 이름' : '탭 이름 (비우면 자동)', (chat && titles[chat.id]) || tab.title || '');
+      if (title === null) return;
+      name = title.trim().slice(0, 200);
+    } else name = given.trim().slice(0, 200);
     if (chat && name) { try { await call('chat/rename', { id: chat.id, title: name }); } catch (cause) { report(cause); return; } }
     commitTabs(refs.paneTabs.current.map(item => item.id === tabId ? { ...item, title: chat ? undefined : name || undefined } : item));
   }
@@ -1305,6 +1324,25 @@ ${where}`, [
     if (!target) { requestAnimationFrame(() => document.querySelector<HTMLElement>('main.app:not([hidden]) .tab-page:not([hidden]) .launchers button')?.focus()); return; }
     setFocusLeaf(target); setZoom(value => value && value !== target ? target : value);
     focusPane(target, { force: true });
+  }
+  // A tab id selects that tab; a pane id selects its tab and focuses the pane. Unknown ids do nothing, so a command never hits the wrong pane.
+  function focusCommandTarget(id: string) {
+    if (refs.paneTabs.current.some(tab => tab.id === id)) { revealPane(id); return true; }
+    const owner = tabOf(id);
+    if (!owner) return false;
+    revealPane(owner.id, id);
+    return true;
+  }
+  function safeProjectPath(value: unknown) {
+    if (typeof value !== 'string') return '';
+    const file = (value.startsWith('file:') ? value.slice(5) : value).replace(/\\/g, '/').replace(/^\.\//, '');
+    if (!file || file.length > 8192 || file.includes('\0') || file.includes(':') || file.startsWith('/') || file.split('/').includes('..')) return '';
+    return file;
+  }
+  async function openControlledFile(filePath: string, line?: number, column?: number) {
+    const location = line || column ? { ...(line && { line }), ...(column && { column }) } : undefined;
+    if (!readOnly && can('files/read')) openProjectFile(filePath, location);
+    else await askOpen({ path: filePath, line, column });
   }
   // Alt+Shift+1…9: the panes of this tab in layout order (left to right, top to bottom); the ninth is the last.
   function focusPaneAt(index: number) {
@@ -1541,6 +1579,7 @@ ${where}`, [
     isWorktreeMerging: worktreeMergeRunning,
     keepChatAfterMerge,
     onState: (id, state) => paneActions.current.onChatState(id, state),
+    onResolved: clearAttention,
     onClose: id => run(() => paneActions.current.closeTerminal(id)),
     toTerminal: (id, fresh) => run(() => paneActions.current.chatToTerminal(id, fresh)),
     pick: (title, items) => paneActions.current.pick(title, items),

@@ -23,7 +23,7 @@ import { usageMeterCatalog, type UsageProvider } from './usage-meters';
 import { accentChoices } from './Setup';
 import { trustLabel } from './mcp-trust';
 import { countdownPositionOptions, updatesBridge, type CountdownPosition } from './AppUpdate';
-import { call } from './transport';
+import { ApiError, call, remoteClient } from './transport';
 
 type Desktop = { setZoom(percent: number): void; appInfo(): Promise<{ version: string; dev?: boolean; lastSignature?: string }>; checkUpdate(): Promise<string>; getBetaUpdates(): Promise<boolean>; setBetaUpdates(beta: boolean): Promise<boolean>; getSystemCa(): Promise<boolean>; setSystemCa(on: boolean): Promise<boolean> };
 const desktop = () => (window as unknown as { adeDesktop?: Partial<Desktop> }).adeDesktop;
@@ -85,11 +85,17 @@ function RemoteUpdates() {
         : next ? <button type="button" className="primary" disabled={Boolean(working)} onClick={() => updateApp(false)}>{working === 'app' ? '업데이트 중…' : '업데이트'}</button>
         : <button type="button" disabled={Boolean(working) || checking} onClick={load}><Icon name="refresh" />{checking ? '확인 중…' : '다시 확인'}</button>}
     </Row>}
-    {plugins.filter(plugin => plugin.available).map(plugin => <Row key={plugin.id} title={plugin.name} hint={plugin.self ? 'PC에서 업데이트합니다.' : `${plugin.version ?? ''} → ${plugin.latest ?? ''}`}>
-      {!plugin.self && <button type="button" disabled={Boolean(working)} onClick={() => run(plugin.id, async () => {
-        const result = await call<{ message: string | null }>('plugins/update', { id: plugin.id, expected: plugin.expected });
-        setNote(result.message ?? `${plugin.name} 업데이트를 마쳤습니다.`);
-        load();
+    {plugins.filter(plugin => plugin.available).map(plugin => <Row key={plugin.id} title={plugin.name} hint={plugin.self && remoteClient !== 'phone' ? '폰에서 업데이트할 수 있습니다.' : `${plugin.version ?? ''} → ${plugin.latest ?? ''}`}>
+      {/* The remote-access plugin itself only from a phone: it restarts, and the PC goes back to the old one unless the new one reaches the Hub. */}
+      {(!plugin.self || remoteClient === 'phone') && <button type="button" disabled={Boolean(working)} onClick={() => run(plugin.id, async () => {
+        try {
+          const result = await call<{ message: string | null }>('plugins/update', { id: plugin.id, expected: plugin.expected });
+          setNote(result.message ?? `${plugin.name} 업데이트를 마쳤습니다.`);
+          load();
+        } catch (error) {
+          if (!plugin.self || (error as ApiError).code !== 'REMOTE_DISCONNECTED') throw error;
+          setNote('원격 접속을 다시 시작합니다. 잠시 뒤 다시 연결됩니다.');
+        }
       })}>{working === plugin.id ? '업데이트 중…' : '업데이트'}</button>}
     </Row>)}
   </>;
@@ -160,7 +166,7 @@ const aiTabs: { id: AiTab; label: string; icon: IconName }[] = [
   { id: 'cursor', label: agentNames.cursor, icon: 'cursor' }
 ];
 import { statusLabels } from './status-labels';
-import { can, closeRemote, dataSaverChoice, hello, isRemote, remoteClient, setDataSaver } from './transport';
+import { can, closeRemote, dataSaverChoice, hello, isRemote, setDataSaver } from './transport';
 export { statusLabels };
 const statusHints: Record<string, string> = {
   claudeusage: '5시간/주간 한도 사용률. Claude Code 로그인 정보로 조회합니다.',

@@ -84,7 +84,10 @@ test('the store is sealed, read once, and an unreadable file means signed out', 
     again.read(); again.read();
     assert.equal(decrypts, 1, 'the file is opened once per store (the Keychain is asked once), not on every read');
     assert.equal(createRemoteStore({ file, crypto: { ...crypto, decryptString: () => { throw new Error('other user'); } } }).read(), null);
-    assert.throws(() => createRemoteStore({ file, crypto: { encryptString: () => { throw new Error('none'); } } }).write({}), { code: 'NO_SECURE_STORAGE' });
+    const before = readFileSync(file);
+    const locked = createRemoteStore({ file, crypto: { ...crypto, decryptString: () => { throw new Error('unavailable'); }, isEncryptionAvailable: () => false } });
+    assert.throws(() => locked.write({}), { code: 'NO_SECURE_STORAGE' });
+    assert.deepEqual(readFileSync(file), before);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

@@ -32,5 +32,5 @@ test('runCursorSummarize spawns cursor-agent --resume with /summarize', async ()
     },
   });
   assert.equal(output, '');
-  assert.deepEqual(calls, [['cursor-agent', ['--force', '--resume', 'abc-123', '--print', '-p', '/summarize', '--output-format', 'text']]]);
+  assert.deepEqual(calls, [['cursor-agent', ['--force', '--trust', '--resume', 'abc-123', '--print', '-p', '/summarize', '--output-format', 'text']]]);
 });

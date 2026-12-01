@@ -15,7 +15,7 @@ import { listIdes, openPath, resolveIdeTarget } from './ide.js';
 import { codexAuthenticated } from './agents.js';
 import { createClientErrorLog } from './client-error.js';
 import { fault, text, readText, serial } from './files.js';
-import { copyProjectEntries, createProjectEntry, deleteProjectEntries, moveDroppedFiles, moveProjectEntries, openProjectMedia, projectDirectory, readProjectFile, writeProjectFile } from './project-files.js';
+import { copyProjectEntries, createProjectEntry, deleteProjectEntries, moveDroppedFiles, moveProjectEntries, openProjectMedia, projectDirectory, readProjectFile, resolveProjectFile, writeProjectFile } from './project-files.js';
 import { createTipClaims, validateUi, validateLayout, validateAppState, validAgentArgs, patchSettings, SETTINGS_LOCKED } from './ui-state.js';
 import { discoverRepositories } from './repositories.js';
 import { readTreeStates } from './tree-git.js';
@@ -1016,15 +1016,37 @@ async function route(action, input, project) {
     // The PC window saves the whole layout (`ui`); a phone saves only the tabs (`ui/layout`: its drawers and focus are its own).
     // Whoever changes the tabs, every other device subscribed to the project hears it at once (`ui/changed`), so a tab or terminal
     // made on one side is on the other without a reload. `from` lets the sender skip its own echo.
-    // The ADE control plugin runs one of the window's own commands (new tab, split, open a panel or settings section) for an agent.
-    // Only the window showing this project acts on it, and only on commands in its own list (Workspace.tsx UI_COMMANDS).
+    // The ADE control plugin runs one of the window's own commands for an agent, focuses a tab or pane first (`target`),
+    // renames without the dialog (`title` on renameTab), or opens a project file (`openPath`, checked here before the window sees it).
+    // Only the window showing this project acts on it, and only on commands in its own list (Workspace.tsx) plus openPath.
     case 'ui/command': {
       const command = text(input.command, '명령', 64);
       if (!/^[a-zA-Z][\w:-]{0,63}$/.test(command)) throw fault('INVALID_INPUT', '잘못된 명령입니다.');
+      const detail = {};
+      if (input.target !== undefined) {
+        if (typeof input.target !== 'string' || !/^[a-zA-Z0-9-]{1,128}$/.test(input.target)) throw fault('INVALID_INPUT', '잘못된 탭 또는 pane입니다.');
+        detail.target = input.target;
+      }
+      if (input.title !== undefined) {
+        if (command !== 'renameTab') throw fault('INVALID_INPUT', '이름은 탭 이름 바꾸기에서만 지정할 수 있습니다.');
+        if (typeof input.title !== 'string' || input.title.length > 200 || /[\u0000-\u001f]/.test(input.title)) throw fault('INVALID_INPUT', '탭 이름이 올바르지 않습니다.');
+        detail.title = input.title;
+      }
+      if (command === 'openPath') {
+        detail.path = await resolveProjectFile(workspace, input.path);
+        const at = (value, name) => {
+          if (value === undefined) return undefined;
+          if (!Number.isSafeInteger(value) || value < 1 || value > 1_000_000) throw fault('INVALID_INPUT', `${name}은 1에서 1000000 사이의 정수여야 합니다.`);
+          return value;
+        };
+        const line = at(input.line, '줄'), column = at(input.column, '열');
+        if (line) detail.line = line;
+        if (column) detail.column = column;
+      } else if (input.path !== undefined || input.line !== undefined || input.column !== undefined) throw fault('INVALID_INPUT', '경로와 줄 번호는 파일을 열 때만 쓸 수 있습니다.');
       const watching = [...clients].filter(socket => socket.projects.has(project.id) && !socket.workspaceContract).length;
       if (!watching) throw fault('NO_WINDOW', '이 프로젝트를 연 MoonerADE 창이 없습니다.', 409);
-      broadcast(project, { type: 'ui/command', command, ...(typeof input.arg === 'string' && { arg: input.arg.slice(0, 200) }) });
-      return { delivered: watching };
+      broadcast(project, { type: 'ui/command', command, ...(typeof input.arg === 'string' && { arg: input.arg.slice(0, 200) }), ...detail });
+      return { delivered: watching, ...(detail.path && { path: detail.path }) };
     }
     case 'ui': case 'ui/layout': {
       const next = action === 'ui' ? validateUi(input.ui) : { ...project.state.ui, paneTabs: validateLayout(input.paneTabs) };
@@ -1570,11 +1592,17 @@ async function serveChatMedia(request, response, params) {
   if (!authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
   const chat = projects.get(params.get('projectId'))?.chats.get(params.get('chatId'));
   if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+  // The chat's own capture folder (ADE_MEDIA_DIR) is read as a workspace of its own, so the same refusals apply: no .., no links, pictures and videos only.
+  const wanted = text(params.get('path'), '미디어 경로'), inside = chat.mediaDir && path.isAbsolute(wanted) && path.relative(chat.mediaDir, wanted);
+  if (inside && inside !== '..' && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside)) {
+    await sendMedia(request, response, await openProjectMedia(new LocalWorkspace(chat.mediaDir), inside));
+    return;
+  }
   const workspace = new LocalWorkspace(chat.cwd);
   // Claude can enter a nested worktree mid-chat. Its reported path must still be inside the original workspace.
   const active = chat.state().cwd;
   const directory = active && active !== chat.cwd ? await workspace.resolve(active).catch(() => chat.cwd) : chat.cwd;
-  await sendMedia(request, response, await openProjectMedia(workspace, text(params.get('path'), '미디어 경로'), directory));
+  await sendMedia(request, response, await openProjectMedia(workspace, wanted, directory));
 }
 
 // The editor's image viewer: a project file by its path from the project folder (the chat route above resolves against a chat's folder).

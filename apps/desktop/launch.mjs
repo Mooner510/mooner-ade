@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { brandBundle, icon, signBundle } from './brand.mjs';
 import { buildHaptic } from './haptic-build.mjs';
+import { buildKeychainGuard } from './keychain-build.mjs';
 
 const require = createRequire(import.meta.url);
 let executable = require('electron');
@@ -56,6 +57,7 @@ if (process.platform === 'darwin') {
 // Trackpad haptics (macOS): without the Xcode command line tools the helper cannot be built and the app just runs without them.
 let haptic = '';
 if (process.platform === 'darwin') {
+  try { buildKeychainGuard(path.join(import.meta.dirname, 'dist', 'keychain-interaction.node')); } catch { console.warn('키체인 모듈을 만들지 못했습니다. 보안 저장소 없이 실행합니다.'); }
   try { haptic = buildHaptic(path.join(import.meta.dirname, 'dist', 'haptic')); } catch { console.warn('햅틱 헬퍼를 만들지 못했습니다(Xcode 명령줄 도구 필요). 햅틱 없이 실행합니다.'); }
 }
 const env = { ...process.env, ADE_NODE: process.env.ADE_NODE || process.execPath, ...haptic && { ADE_HAPTIC: haptic } };

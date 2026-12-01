@@ -57,11 +57,12 @@ for (const agent of ['claude', 'codex']) {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-color-'));
     const executableArgs = agent === 'claude' ? [fileURLToPath(new URL('./fixtures/fake-claude-control.mjs', import.meta.url))] : [fixture, agent];
     const prepareLaunch = chatLaunchFiles(directory);
-    let session, prompt;
+    let session, prompt, settings;
     const open = options => openChatSession({ directory, cwd: directory, agent, executable: process.execPath, executableArgs,
       async prepare(root, context) {
         const launch = await prepareLaunch(root, context);
         prompt = launch.promptFile ? await readFile(launch.promptFile, 'utf8') : '';
+        settings = JSON.parse(await readFile(launch.settingsFile, 'utf8'));
         return launch;
       }, ...options });
     t.after(async () => { await session?.close(); await rm(directory, { recursive: true, force: true }); });
@@ -73,14 +74,18 @@ for (const agent of ['claude', 'codex']) {
     const id = session.state().sessionId;
     assert.ok(id);
     if (agent === 'claude') assert.match(prompt, /# Color chips/);
+    assert.equal(/# Working next to other chats/.test(prompt), agent === 'claude', 'the worktree guide is Claude only');
     const metaFile = path.join(chatFolder(directory, options.id), 'meta.json');
     assert.equal(JSON.parse(await readFile(metaFile, 'utf8')).colorChips, true);
+    if (agent === 'claude') { assert.equal(JSON.parse(await readFile(metaFile, 'utf8')).leanContext, true); assert.ok(settings.skillOverrides, 'a new chat lists fewer skills'); }
+    assert.equal(JSON.parse(await readFile(metaFile, 'utf8')).worktreeGuide, agent === 'claude' ? true : undefined);
     await session.close();
     session = await open(options);
     await session.send('again');
     await until(() => session.state().status === 'idle');
     assert.equal(session.state().sessionId, id);
-    if (agent === 'claude') assert.match(prompt, /# Color chips/);
+    if (agent === 'claude') { assert.match(prompt, /# Color chips/); assert.ok(settings.skillOverrides, 'and keeps it on resume'); }
+    assert.equal(/# Working next to other chats/.test(prompt), agent === 'claude', 'a resume keeps the same prompt');
     await session.close();
 
     const legacy = { id: 'legacy', env: { ...options.env, EXPECT_COLOR_CHIPS: 'no' } };
@@ -89,7 +94,8 @@ for (const agent of ['claude', 'codex']) {
     await session.send('legacy');
     await until(() => session.state().status === 'idle');
     assert.equal(session.state().sessionId, id);
-    if (agent === 'claude') assert.doesNotMatch(prompt, /# Color chips/);
+    if (agent === 'claude') { assert.doesNotMatch(prompt, /# Color chips/); assert.equal(settings.skillOverrides, undefined, 'an older chat keeps the skill list it started with'); }
+    if (agent === 'claude') assert.doesNotMatch(prompt, /# Working next to other chats/, 'an older chat never gets it');
   });
 }
 

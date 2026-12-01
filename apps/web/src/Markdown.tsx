@@ -13,7 +13,7 @@ import { NATIVE_LANG, parseUi } from './ui-spec';
 import { UiSpecView } from './UiBlocks';
 import { MermaidBlock } from './mermaid-block';
 import { ChatMedia } from './ChatMedia';
-import { MEDIA_LANG, parseChatMedia } from './chat-media';
+import { MEDIA_LANG, markdownMedia, parseChatMedia } from './chat-media';
 import { remoteClient } from './transport';
 
 // A small Markdown renderer for chat replies. It builds React elements (no HTML strings except Monaco's escaped syntax colouring), so model output cannot inject markup,
@@ -26,7 +26,10 @@ function FileChip({ file }: { file: FileRef }) {
   const name = file.path.split('/').pop() || file.path;
   const suffix = file.line ? `:${file.line}${file.column ? `:${file.column}` : ''}` : file.folder ? '/' : '';
   const fullLabel = file.path + suffix;
-  return <button type="button" className="md-file" title={`${fullLabel}\n클릭하여 열기`} aria-label={`${fullLabel} 열기`} onClick={() => requestOpen({ ...file, chatId: chat?.chatId })}><FileIcon name={name} folder={file.folder} /><span>{chat?.fileChipLabel === 'name' ? name + suffix : fullLabel}</span></button>;
+  const open = () => requestOpen({ ...file, chatId: chat?.chatId });
+  const label = chat?.fileChipLabel === 'name' ? name + suffix : fullLabel;
+  // A span, not a button: a button is always an atomic box, so a long path jumped to its own line. A span flows and wraps with the text around it; <wbr> lets it wrap at the slashes.
+  return <span role="button" tabIndex={0} className="md-file" title={`${fullLabel}\n클릭하여 열기`} aria-label={`${fullLabel} 열기`} onClick={open} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } }}><FileIcon name={name} folder={file.folder} /><span>{label.split('/').flatMap((part, i) => i ? ['/', <wbr key={i} />, part] : [part])}</span></span>;
 }
 function ColorChip({ label }: { label: string }) {
   const color = swatchColor(label);
@@ -148,6 +151,10 @@ function renderNode(node: Node, key: string, live: boolean, media: boolean) {
       if (node.lang === UI_LANG || node.lang === NATIVE_LANG) return <UiBlock key={key} code={node.code} lang={node.lang} open={node.open} live={live} />;
       if (node.lang.toLowerCase() === 'mermaid') return node.open ? <CodeBlock key={key} code={node.code} lang="mermaid" /> : <MermaidBlock key={key} code={node.code} />;
       return <CodeBlock key={key} code={node.code} lang={node.lang} />;
+    case 'img': {
+      const spec = media && markdownMedia(node.src, node.alt);
+      return spec ? <ChatMedia key={`${key}:${spec.type}:${spec.src}`} media={spec} /> : <p key={key}>{node.alt || node.src}</p>;
+    }
     case 'quote': return <blockquote key={key}>{lines(node.text)}</blockquote>;
     case 'hr': return <hr key={key} />;
     case 'list': {

@@ -93,6 +93,19 @@ Cursor 채팅 ─┘  list_peers/send_message└──────────�
 저장한 설정은 플러그인 데이터 폴더의 `storage.json`에 저장됩니다. **기록 지우기**와 **기본값으로** 버튼이 있고, 설정 화면에 최근 메시지 12건(시각, 보낸 쪽 → 받은 쪽, 결과)이 나옵니다.
 MCP 도구 하나하나를 끄는 것도 가능합니다(Cursor는 도구를 하나라도 끄면 서버 전체를 주지 않습니다. [PLUGINS.md](PLUGINS.md) 참고).
 
+## 다른 PC의 채팅 (원격 접속 중에만)
+
+한 PC가 다른 PC에 접속해 있는 동안(둘 사이에 control 권한의 연결이 있을 때), 두 PC의 에이전트가 서로를 `list_peers`에서 보고 `send_message`와 `request_peer`로 메시지와 답장을 주고받습니다. 연결을 한 번 맺으면 양쪽이 모두 됩니다. 접속이 끊기면 그 PC의 채팅은 목록에서 사라지고, 대기 중이던 메시지는 `closed`로 실패합니다.
+
+- **PC별 스위치, 기본은 꺼짐.** 설정 → 플러그인 → 에이전트 버스에 연결한 적이 있는 PC마다 스위치가 나옵니다. 켜야 그 PC의 열린 채팅이 목록에 나오고, 그 PC의 에이전트도 이 PC의 채팅에 보낼 수 있습니다. **양쪽 PC가 각자 켜야** 합니다. 꺼 둔 쪽은 목록 요청과 전달 요청을 모두 `REMOTE_OFF`로 거절합니다.
+- **도구 범위는 메시지뿐.** `list_peers`, `send_message`, `request_peer`만 다른 PC로 갑니다. worktree 도구(`worktree_status`, `worktree_diff`, `merge_check`, `merge_my_worktree`, `integrate_worktrees`)는 이 PC의 채팅에만 동작하고, 다른 PC의 채팅을 가리키면 `REMOTE_UNSUPPORTED`입니다. `to: "all"`도 이 PC 안에서만 퍼집니다. 다른 PC의 채팅은 이름이나 id로 지정하세요.
+- **받는 PC가 메시지를 만듭니다.** 보내는 PC는 보내는 채팅의 정보와 사용자가 입력한 최근 메시지 인용만 넘기고, 헤더(`ADE verified` 줄)는 받는 PC의 ADE가 자기 규칙으로 다시 씁니다. 받는 채팅의 실제 권한 모드가 들어가고, `the sending chat runs on another PC, "<이름>"` 줄이 더해집니다. 인용은 한 줄로 만들고 길이를 다시 자릅니다. `---` 위조 방지와 수신 에이전트의 규칙 ①~④는 그대로입니다.
+- **신뢰의 근거.** 다른 PC의 인용을 믿는 근거는 그 PC가 사용자가 control 권한으로 직접 연결한 PC라는 점입니다. control 연결은 이미 그 PC의 터미널에 명령을 칠 수 있는 권한이므로, 인용을 믿는 것이 권한을 더 넓히지 않습니다. 이 근거가 맞지 않는 PC(남의 PC, 믿지 못하는 PC)는 연결하지 말고 스위치를 켜지 마세요.
+- **보이는 정보.** 목록에는 채팅 id, 제목, 에이전트, 상태, 프로젝트 이름만 나옵니다. 작업 폴더 경로와 worktree 정보는 다른 PC로 나가지 않습니다.
+- **전달과 한도.** 받는 채팅이 작업 중이면 보내는 PC가 대기열(`queueSeconds`)에 두고 다시 시도합니다. 전송 한도는 보내는 PC와 받는 PC가 각각 셉니다(보내는 채팅, 연결한 PC, 받는 채팅 단위로 15초에 4건, 1분에 8건). 메시지 길이 한도는 받는 PC의 설정을 따릅니다.
+- **한계.** 두 PC 모두 새 버전이어야 합니다(호스트 플러그인의 `hello.features`에 `bus`가 있고 앱이 `peer` 프레임을 받는 버전). 한쪽이 옛 버전이면 그 연결에서는 다른 PC의 채팅이 보이지 않습니다. 답장 연쇄의 깊이 한도가 없는 점은 두 PC로 넓어져도 같습니다. 폰 연결과 view 권한 연결에는 열리지 않습니다.
+- **경로.** 한 PC의 에이전트 버스 → 앱(`plugin-core.js`의 중계, 두 연산만 허용) → 연결(접속한 쪽은 `link.call('bus/…')`, 받는 쪽은 `peer` 프레임) → 다른 PC의 앱 → 그 PC의 에이전트 버스(`bus.incoming`). 프로토콜은 mooner-ade-plugins의 docs/REMOTE_ACCESS.md "에이전트 버스 (PC끼리)"에 있습니다.
+
 ## 루프와 폭주를 막는 장치
 
 1. **전송 한도** — 같은 채팅이 같은 채팅에 15초에 4번, 1분에 8번까지만 보낼 수 있습니다(설정 없음). 넘으면 보내지 않고 `RATE_LIMIT`로 거부하며, 몇 초 뒤에 다시 하라고 알려 줍니다. 답장 연쇄의 깊이에는 한도가 없습니다.
@@ -117,7 +130,9 @@ MCP 도구 하나하나를 끄는 것도 가능합니다(Cursor는 도구를 하
 | `apps/desktop/builtin-plugins/agent-bus/plugin.json` | 매니페스트. `mcp.chatOnly`, `workspace` |
 | `…/host.mjs` | 플러그인 프로세스. 루프백 서버, 워크스페이스 세션(`chat/peers`, `chat/send`), 설정 화면 |
 | `…/bus.mjs` | 규칙(범위·전송 한도·대기열). 입출력이 없어 테스트하기 쉽습니다 |
-| `…/settings.mjs` | 설정 기본값, 검사, 화면 입력칸 |
+| `…/settings.mjs` | 설정 기본값, 검사, 화면 입력칸(PC별 스위치 `pc:<id>`) |
+| `apps/desktop/src/plugin-core.js` | 다른 PC와의 중계(`peerbus`): 연결된 PC 목록, `peers`와 `send` 두 연산만 통과 |
+| `apps/desktop/src/remote.js`, `remote-link.js` | 접속한 쪽의 `bus/*` 호출과 PC가 보내는 `peer` 프레임 처리 |
 | `…/mcp.mjs` | 에이전트가 실행하는 MCP 서버(stdio). 호스트에 루프백으로 전달 |
 | `apps/local-server/src/terminal-sessions.js` | `chatMcpServers()` — 채팅에 `ADE_CHAT_*` 주입, 터미널에서는 제외 |
 | `apps/local-server/src/index.js` | `chat/peers` 라우트, Claude용 `--mcp-config`/`--settings`, 내장 버스의 앱 내부 요청(`pluginApi`) |
@@ -126,4 +141,4 @@ MCP 도구 하나하나를 끄는 것도 가능합니다(Cursor는 도구를 하
 | `apps/local-server/src/chat-rpc.js` | Codex `mcp_servers.*`(env, 자동 허용), Cursor ACP `mcpServers`(env), Cursor 자동 허용 |
 | `apps/web/src/bus-message.ts`, `ChatPane.tsx` | 받은 메시지를 카드로 표시 |
 
-테스트: `tests/agent-bus.test.mjs`(규칙, MCP 서버, 내장 플러그인, 프로토콜, 메시지 표시), `tests/agent-bus-host.test.mjs`(호스트 프로세스 통합), `tests/agent-bus-worktree.test.mjs`(worktree 도구, 자동 허용 예외).
+테스트: `tests/agent-bus-remote.test.mjs`(다른 PC 채팅 규칙), `tests/agent-bus-remote-routing.test.mjs`(앱의 중계), `tests/remote-link.test.mjs`(`peer` 프레임), `tests/agent-bus.test.mjs`(규칙, MCP 서버, 내장 플러그인, 프로토콜, 메시지 표시), `tests/agent-bus-host.test.mjs`(호스트 프로세스 통합), `tests/agent-bus-worktree.test.mjs`(worktree 도구, 자동 허용 예외).
