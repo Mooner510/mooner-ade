@@ -451,11 +451,11 @@ function useReveal(text: string, live: boolean, smooth: boolean) {
   }, [behind]);
   return animate ? Math.min(shown, text.length) : text.length;
 }
-const RevealText = memo(function RevealText({ text, live, markdown, smooth, media }: { text: string; live: boolean; markdown: boolean; smooth: boolean; media?: boolean }) {
+const RevealText = memo(function RevealText({ text, live, markdown, smooth, assistantReply }: { text: string; live: boolean; markdown: boolean; smooth: boolean; assistantReply?: boolean }) {
   const shown = useReveal(text, live, smooth), [streamed] = useState(live), part = shown < text.length ? text.slice(0, shown) : text, flowing = live || shown < text.length;
   if (!markdown) return <>{part}</>;
   // A block that streamed keeps the live renderer for good, so finishing never swaps its DOM.
-  return streamed ? <LiveMarkdown text={part} live={flowing} media={media} /> : <Markdown text={part} media={media} />;
+  return streamed ? <LiveMarkdown text={part} live={flowing} assistantReply={assistantReply} /> : <Markdown text={part} assistantReply={assistantReply} />;
 });
 
 function BlockView({ block, result, settings, running, plainThinking, enter, messageId }: { block: Block; result?: ToolResultValue; settings: Settings; running: boolean; plainThinking?: boolean; enter?: boolean; messageId?: string }) {
@@ -465,7 +465,7 @@ function BlockView({ block, result, settings, running, plainThinking, enter, mes
   if (block.type === 'text' && block.questions?.length) return <details className="chat-thinking"><summary>질문</summary>
     <QuestionList questions={block.questions.map(({ title, options }) => ({ question: title, options: options?.map(label => ({ label })) }))} />
   </details>;
-  if (block.type === 'text' || (plainThinking && block.type === 'thinking')) return <RevealText text={block.text} live={live && Boolean(enter)} markdown smooth={settings.chatSmoothStream} media={block.type === 'text'} />;
+  if (block.type === 'text' || (plainThinking && block.type === 'thinking')) return <RevealText text={block.text} live={live && Boolean(enter)} markdown smooth={settings.chatSmoothStream} assistantReply={block.type === 'text'} />;
   if (block.type === 'thinking') return <details className="chat-thinking" open={settings.chatThinkingOpen === 'always' ? true : settings.chatThinkingOpen === 'never' ? false : live}><summary>생각</summary><p><RevealText text={block.text} live={live && Boolean(enter)} markdown={false} smooth={settings.chatSmoothStream} /></p></details>;
   if (block.type === 'tool_use') { const card = <ToolCard block={block} result={result} settings={settings} running={running} />; return isAgentTool(block.name) ? <AgentCard id={block.id} fallback={card} /> : card; }
   return null;
