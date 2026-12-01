@@ -134,8 +134,9 @@ export function processGroups(blocks: { block: Block; sub: boolean; plan?: boole
   let cut = blocks.length;
   while (cut > 0 && blocks[cut - 1].block.type === 'text' && !blocks[cut - 1].sub) cut -= 1; // the closing text
   const isStep = (entry: { block: Block; sub: boolean }) => entry.block.type !== 'text' || entry.sub; // a sub-agent's text is process by nature
-  // An Agent call is a card of its own (its subagent is tracked apart), so it never folds away under "과정".
-  const plain = blocks.map((entry, at) => at >= cut || (entry.block.type === 'text' && !entry.sub && !isPlanBlock(entry) && isResultText(entry.block.text)) || (entry.block.type === 'tool_use' && (isAgentTool(entry.block.name) || isMessageTool(entry.block.name, entry.block.input))));
+  // An Agent call is a card of its own (its subagent is tracked apart), so it never folds away under "과정". In Plan mode it is part of the exploration the plan
+  // is built on, so it stays inside the "계획" box: the box runs from the first plan remark through the subagents' exploration up to the approval request.
+  const plain = blocks.map((entry, at) => at >= cut || (entry.block.type === 'text' && !entry.sub && !isPlanBlock(entry) && isResultText(entry.block.text)) || (entry.block.type === 'tool_use' && ((isAgentTool(entry.block.name) && !isPlanBlock(entry)) || isMessageTool(entry.block.name, entry.block.input))));
   const groups: ProcessGroup[] = [];
   for (let at = 0; at < blocks.length;) {
     if (plain[at]) { at += 1; continue; }
@@ -153,7 +154,7 @@ export function processGroups(blocks: { block: Block; sub: boolean; plan?: boole
 export type ToolRun = { start: number; end: number; tools: number };
 // A thought drawn as plain text (`plainThinking`) has content of its own, so like a text it ends the run instead of hiding inside the bundle.
 export function toolRuns(blocks: { block: Block; sub: boolean }[], groups: ProcessGroup[], min = 3, plainThinking = false): ToolRun[] {
-  const runs: ToolRun[] = [], breaks = (block: Block) => block.type === 'text' || (plainThinking && block.type === 'thinking');
+  const runs: ToolRun[] = [], breaks = (block: Block) => block.type === 'text' || (block.type === 'tool_use' && isAgentTool(block.name)) || (plainThinking && block.type === 'thinking');
   for (const group of groups) {
     for (let at = group.start; at < group.end;) {
       if (breaks(blocks[at].block)) { at += 1; continue; }
