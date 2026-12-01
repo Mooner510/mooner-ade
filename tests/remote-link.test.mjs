@@ -202,6 +202,37 @@ test('a paired PC answers api calls, forwards ws messages both ways and reports 
   assert.deepEqual(events, [true]);
 });
 
+test('the PC can ask this one something (agent bus): on.peer answers it, and a refusal or a missing handler still answers', async t => {
+  const { hub, client } = await paired(t);
+  const asked = [];
+  const link = client.link('host-1', { peer: async (action, input) => { asked.push([action, input]); if (action === 'send') throw Object.assign(new Error('꺼져 있습니다'), { code: 'REMOTE_OFF', stack: 'secret' }); return { fine: true }; } });
+  t.after(() => link.close());
+  await link.whenOpen();
+  const session = hub.state.sessions.at(-1);
+  session.send({ t: 'peer', id: 1, action: 'peers', input: { a: 1 } });
+  session.send({ t: 'peer', id: 2, action: 'send', input: {} });
+  await hub.until(() => session.messages.filter(message => message.t === 'peer').length === 2, 'both answers');
+  const answers = session.messages.filter(message => message.t === 'peer');
+  assert.deepEqual(answers.find(answer => answer.id === 1), { t: 'peer', id: 1, ok: true, value: { fine: true } });
+  assert.deepEqual(answers.find(answer => answer.id === 2), { t: 'peer', id: 2, ok: false, error: { code: 'REMOTE_OFF', message: '꺼져 있습니다' } });
+  assert.deepEqual(asked, [['peers', { a: 1 }], ['send', {}]]);
+  // A frame without a usable id or action is ignored (the session goes on).
+  session.send({ t: 'peer', id: 'x', action: 'peers' });
+  session.send({ t: 'peer', id: 3 });
+  assert.deepEqual(await link.call('snapshot', {}), {}, 'the link is still open');
+});
+
+test('without on.peer the PC still gets an error answer, never silence', async t => {
+  const { hub, client } = await paired(t);
+  const link = client.link('host-1', {});
+  t.after(() => link.close());
+  await link.whenOpen();
+  const session = hub.state.sessions.at(-1);
+  session.send({ t: 'peer', id: 4, action: 'peers', input: {} });
+  await hub.until(() => session.messages.find(message => message.t === 'peer'), 'an answer');
+  assert.deepEqual(session.messages.find(message => message.t === 'peer'), { t: 'peer', id: 4, ok: false, error: { code: 'UNSUPPORTED', message: '이 앱은 이 요청을 받지 않습니다.' } });
+});
+
 test('a dropped session comes back by itself and pending calls fail with REMOTE_DISCONNECTED', async t => {
   let release;
   const stuck = new Promise(resolve => { release = resolve; });

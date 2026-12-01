@@ -146,6 +146,7 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
 - `remote.js`: 봉인 저장소(`remote.bin`, safeStorage — 대화상자를 처음 쓸 때 한 번 읽는다), `ade-remote://<호스트 해시>/` 프로토콜, PC마다 별도 세션(partition)의 창, 메인 창의 대화상자용 IPC(`ade:remote:*`). 창의 페이지는 인터넷으로 나갈 수 없고(요청은 모두 링크를 거친다) 권한 요청은 모두 거부된다.
 - `remote-preload.cjs`: 창에는 `AdeRemoteNative`(`client: 'desktop'`)만 준다. `adeDesktop`을 주지 않는 이유: 폴더 선택·업데이트·플러그인 설정이 이 PC에 작용하기 때문이다. 메인 프레임만 브리지를 쓴다(채팅의 샌드박스 iframe은 못 쓴다).
 - `remote-bridge.js`: 페이지 ↔ 앱 메시지(`transport.ts`의 계약).
+- 에이전트 버스: 연결이 열려 있고 control이며 호스트가 `hello.features`에 `bus`를 알리면, `remote.js`의 `busLinks()`/`busCall()`이 그 PC를 에이전트 버스에 내줍니다. PC가 보내는 `peer` 프레임은 `remote-link.js`의 `on.peer`가 받고, 같은 조건을 다시 확인한 뒤에만 `peers`와 `send`를 에이전트 버스에 넘깁니다. 자세한 것은 docs/AGENT_BUS.md "다른 PC의 채팅".
 
 ### 웹 UI
 
