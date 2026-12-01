@@ -17,6 +17,37 @@ export function useMobile() {
   return mobile;
 }
 
+// The on-screen keyboard. The viewport meta asks the browser to resize the page for it (interactive-widget=resizes-content), so the keyboard
+// shows as a shorter visual viewport while a text field has the focus. `base` is the tallest the viewport has been at this width.
+export const KEYBOARD_MIN = 120;
+export const keyboardOpen = (base: number, height: number, typing: boolean) => typing && base - height > KEYBOARD_MIN;
+const textInput = /^(button|checkbox|radio|submit|reset|file|range|color|image)$/;
+const isTyping = (el: Element | null) => el instanceof HTMLElement && (el.isContentEditable || el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !textInput.test(el.type)));
+let keyboard = false, keyboardBase = 0, keyboardWidth = 0;
+const keyboardListeners = new Set<() => void>();
+function measureKeyboard() {
+  const viewport = window.visualViewport, height = viewport?.height ?? window.innerHeight, width = viewport?.width ?? window.innerWidth;
+  if (width !== keyboardWidth) { keyboardWidth = width; keyboardBase = 0; } // a turn of the phone: the old height means nothing
+  keyboardBase = Math.max(keyboardBase, height);
+  const next = keyboardOpen(keyboardBase, height, isTyping(document.activeElement));
+  if (next !== keyboard) { keyboard = next; keyboardListeners.forEach(listener => listener()); }
+}
+function subscribeKeyboard(listener: () => void) {
+  if (!keyboardListeners.size) {
+    const viewport = window.visualViewport;
+    // Focus moves between two fields run focusout then focusin; read the result after both so the keyboard does not flicker shut.
+    const later = () => setTimeout(measureKeyboard, 0);
+    viewport?.addEventListener('resize', measureKeyboard); window.addEventListener('resize', measureKeyboard);
+    document.addEventListener('focusin', later); document.addEventListener('focusout', later);
+    keyboardUnsubscribe = () => { viewport?.removeEventListener('resize', measureKeyboard); window.removeEventListener('resize', measureKeyboard); document.removeEventListener('focusin', later); document.removeEventListener('focusout', later); };
+    measureKeyboard();
+  }
+  keyboardListeners.add(listener);
+  return () => { keyboardListeners.delete(listener); if (!keyboardListeners.size) { keyboardUnsubscribe(); keyboard = false; keyboardBase = 0; keyboardWidth = 0; } };
+}
+let keyboardUnsubscribe = () => {};
+export const useKeyboardOpen = () => useSyncExternalStore(subscribeKeyboard, () => keyboard, () => false);
+
 // The sidebar drawer: opened from any project's top bar, closed by the shell.
 let drawerOpen = false;
 const drawerListeners = new Set<() => void>();

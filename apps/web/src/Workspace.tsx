@@ -43,7 +43,7 @@ import { statusLabels } from './status-labels';
 import { aiContext, bytesToBase64, pendingReviewCount, progressNews } from './feedback-model';
 import { can, clipboardShare, dataSaver, isRemote, readOnly, remoteClient } from './transport';
 import { openUsageReview } from './usage-review-open';
-import { setDrawer, useMobile } from './mobile';
+import { setDrawer, useKeyboardOpen, useMobile } from './mobile';
 import { canCapture, endCapture, ensureDraft, feedbackCall, openFeedback, requestCapture, useFeedback } from './feedback-store';
 import { runPalette, type PaletteEntry, type PaletteHost } from './palette';
 import { focusInPanes, focusPane } from './pane-focus';
@@ -203,9 +203,11 @@ function MobileUsageSection({ provider, projectId, sessionOn, colors, onReview }
 }
 function MobileStatus({ settings, projectId, active, connection, branch, onBranch }: { settings: Settings; projectId: string; active: boolean; connection: string; branch: string; onBranch(): void }) {
   const [open, setOpen] = useState(false);
+  const typing = useKeyboardOpen();
   const providers = (['claude', 'codex', 'cursor'] as const).filter(provider => settings.statusItems.includes(`${provider}usage`));
   const sessionOn = (provider: UsageProvider) => provider === 'cursor' || provider === 'codex' || settings.claudeSession;
-  return <footer className="statusbar m-status" data-feedback-region="상태바">
+  // The strip stays mounted and folds away while the on-screen keyboard is up (the slot animates, mobile.css); inert keeps it out of reach meanwhile.
+  return <div className="m-status-slot" data-hidden={typing || undefined}><div className="m-status-clip"><footer className="statusbar m-status" data-feedback-region="상태바" inert={typing}>
     {connection !== '연결됨' && <span className="conn" role="status"><Icon name="wifi" size={13} />{connection}</span>}
     <RemoteClipButton connection={connection} />
     <button className="m-branch" onClick={onBranch} aria-label={`브랜치 ${branch || '없음'}, 전환`}><Icon name="branch" size={14} /><span>{branch || '브랜치 없음'}</span></button>
@@ -216,7 +218,7 @@ function MobileStatus({ settings, projectId, active, connection, branch, onBranc
       <header className="m-sheet-head"><h2 id="m-usage-title">사용량</h2><IconButton icon="x" label="닫기" onClick={() => setOpen(false)} /></header>
       <div className="m-sheet-body">{providers.map(provider => <MobileUsageSection key={provider} provider={provider} projectId={projectId} sessionOn={sessionOn(provider)} colors={settings.usageColors} onReview={() => { setOpen(false); openUsageReview(); }} />)}</div>
     </Modal>}
-  </footer>;
+  </footer></div></div>;
 }
 export const showKeys = (keys: string) => showCombo(keys.replace('mod+', mac ? 'meta+' : 'ctrl+'));
 
