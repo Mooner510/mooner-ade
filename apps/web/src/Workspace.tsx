@@ -1121,6 +1121,17 @@ ${where}`, [
     if (worktreeMergeRunning(id)) return;
     // A background subagent is always asked about: closing ends it silently otherwise. Sidebar X also asks before an idle chat disappears.
     const question = bgChats.current.has(id) ? '백그라운드 작업이 실행 중인 채팅을 닫을까요? 작업이 종료됩니다.' : working.has(id) && (forceAsk || settingsRef.current.confirmCloseChat) ? '응답 중인 채팅을 닫을까요? 진행 중인 작업이 중단됩니다.' : forceAsk ? '이 채팅을 닫을까요?' : '';
+    // Nothing to ask and no worktree in its last state: the pane goes at once and the server ends the chat behind it (on a phone the close and the
+    // worktree check are two round trips to the PC, and ending the child takes up to seconds).
+    const known = chatStates.current.get(id);
+    if (!question && known && 'worktreeInfo' in known && !worktreeOf(known)) {
+      keepChatAfterMerge(id);
+      chatBus.current.delete(id); chatPrev.current.delete(id);
+      setWorktreeMerge(current => current?.id === id ? null : current);
+      removeTerminalPane(id);
+      await call('chat/close', { id }).catch(report);
+      return;
+    }
     if (!(await keepWorktreeOnClose(id, question))) return;
     await finishChatClose(id);
   }

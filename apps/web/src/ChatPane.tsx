@@ -1130,6 +1130,8 @@ function UserImages({ previews, count }: { previews?: string[]; count: number })
 
 // How long the input may sit unfocused before the composer folds to one line.
 const COMPACT_DELAY = 4000;
+// How long after the server's answer an optimistic item or setting may wait for the server's own (events can trail the answer on a remote link).
+const PENDING_GRACE_MS = 3000;
 let flipSeq = 0;
 // The composer's controls that slide between the one-line and full layouts (menus inside popovers or the settings panel stay put).
 const FLIP_ITEMS = '.chat-attach, .chat-input-row, .chat-mode, .chat-model, .effort-wrap, .chat-ring, .chat-send, .chat-tune, .chat-switch, .chat-max, .chat-foot-note, .chat-model-config';
@@ -1318,7 +1320,10 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     const { settings, onSettingsChange } = ctxRef.current;
     if (settings.diffLayout !== diffLayout) onSettingsChange({ ...settings, diffLayout });
   }, []);
-  const state = agent === 'cursor' ? withOptimistic(view.state, optimistic) : view.state, caps = state.capabilities, modes = caps?.permissionModes ?? (agent === 'cursor' ? ['default', 'plan', 'ask'] : MODES), effortOptions = caps?.efforts?.length ? caps.efforts : agent === 'claude' ? efforts : caps?.efforts ?? [],
+  // What the user just did shows before the PC answers (on a phone that round trip is long): settings picked (`optimistic`), and a message on its way counts as
+  // the turn running, until the server's own state and message take over.
+  const lastItem = view.items[view.items.length - 1], sending = lastItem?.kind === 'user' && Boolean(lastItem.pending);
+  const shownState = withOptimistic(view.state, optimistic), state = sending && shownState.status === 'idle' ? { ...shownState, status: 'working' as const } : shownState, caps = state.capabilities, modes = caps?.permissionModes ?? (agent === 'cursor' ? ['default', 'plan', 'ask'] : MODES), effortOptions = caps?.efforts?.length ? caps.efforts : agent === 'claude' ? efforts : caps?.efforts ?? [],
     cursorOptions = agent === 'cursor' ? (caps?.configOptions ?? []).filter(option => option.id !== 'model' && option.id !== 'mode' && option.category !== 'model' && option.category !== 'mode') : [],
     maxOption = cursorOptions.find(option => isCursorMax(option) && option.options.length >= 2), contextOption = cursorOptions.find(option => option.id === 'context'), maxContext = !maxOption && contextOption ? contextEnds(contextOption) : null,
     setOption = (configId: string, value: string) => void setChat({ id, configOption: { configId, value } }).catch(ctx.fail),
@@ -1438,7 +1443,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // or picks "compact first": then /compact runs on the current model and the effect below switches once it finished.
   const compactThenSwitch = useRef<{ model: string; compacts: number; started: boolean } | null>(null);
   const compactCount = useMemo(() => view.items.filter(item => item.kind === 'compact').length, [view.items]);
-  async function setChat(input: any, confirmed = false) {
+  async function setChat(input: any, confirmed = false, instant = false) {
     if (!confirmed && input.model && input.model !== resolvedModelValue && input.model !== selectedModel && shown.some(item => item.kind === 'user' || item.kind === 'assistant' || item.kind === 'compact')) {
       const canCompact = available.some(item => item.name === 'compact');
       const choice = await ctx.pick('모델을 바꾸면 프롬프트 캐시가 만료돼요\n다음 메시지에서 대화 전체를 다시 읽어 사용량이 늘 수 있어요.',
@@ -1458,18 +1463,22 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       }
       if (choice !== 'yes') return false;
     }
-    if (agent !== 'cursor') return ctx.call('chat/set', input);
+    // Every agent: the choice shows at once and is taken back if the server refuses it. A value the server stores in another form (an alias) never matches
+    // its state, so it is let go a moment after the answer.
     const patch = optimisticPatch(input), token = ++seq.current;
     const keys = optimisticKeys(patch);
     for (const key of keys) latest.current[key] = token;
-    setOptimistic(current => mergeOptimistic(current, patch));
-    try { return await ctx.call('chat/set', input); }
-    catch (error) {
+    if (keys.length) setOptimistic(current => mergeOptimistic(current, patch));
+    const release = () => {
       const done = keys.filter(key => latest.current[key] === token);
       for (const key of done) delete latest.current[key];
       if (done.length) setOptimistic(current => dropOptimistic(current, done));
-      throw error;
-    }
+    };
+    const sent = ctx.call('chat/set', input).then(value => { window.setTimeout(release, PENDING_GRACE_MS); return value; }, error => { release(); throw error; });
+    // `instant`: the pickers go on (their 변경 line) without waiting for the answer; a refusal is reported and the old value comes back.
+    if (!instant) return sent;
+    void sent.catch(ctx.fail);
+    return true;
   }
   // Drop the optimistic label only once the server state shows the same value, so a late reply cannot flash the previous model.
   useEffect(() => {
@@ -1687,15 +1696,22 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     if (message) setText(current => !current ? message : current === message ? current : `${message}\n\n${current}`);
     if (attachments.length) setImages(current => current.length ? current : attachments);
   }
+  // A drawn item the server never replaced (it answered without one) goes after a while; one it did replace is already gone.
+  const dropPending = (pendingId: string) => apply(view => reduce(view, { kind: 'pending-drop', id: pendingId }));
+  const settlePending = (pendingId: string) => { window.setTimeout(() => dropPending(pendingId), PENDING_GRACE_MS); };
   const transmit = async (message: string, attachments: Attachment[], steer = false, clientMessageId?: string) => {
     readingTool.current = false; stick.current = true; jump.current = true;
+    // The message shows at once; the server's `user` (or steer `queued`) event takes its place.
+    const pendingId = clientMessageId ?? crypto.randomUUID();
+    apply(view => reduce(view, { kind: 'pending', action: steer ? 'steer' : 'user', id: pendingId, text: message, images: attachments.length, previews: attachments.map(item => item.url) }));
     try {
       const previews = (await Promise.all(attachments.map(item => thumbnail(item.url)))).filter((url): url is string => url !== null);
       const sent = await ctx.call<{ steered?: boolean }>('chat/send', { id, text: message, steer, clientMessageId, interactiveUi: ctx.settings.interactiveUi, artifact: ctx.settings.artifactAlways, images: attachments.map(({ mime, data }) => ({ mime, data })), previews: previews.length === attachments.length ? previews : [] });
       if (clientMessageId && !sent?.steered) pendingSteers.current.delete(clientMessageId);
+      settlePending(pendingId);
       return true;
     }
-    catch (cause) { ctx.fail(cause); return false; }
+    catch (cause) { dropPending(pendingId); ctx.fail(cause); return false; }
   };
   // A message typed while Claude answers waits here and goes out when the turn ends.
   // The waiting message being edited stays put: nothing is sent while it is open (a cleared queue ends the edit).
@@ -1829,7 +1845,12 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   async function resetChat() {
     const force = Boolean(state.liveTasks?.length);
     if (force && await ctx.pick('백그라운드 작업이 실행 중입니다. 새 대화를 시작하면 작업이 종료됩니다.', [{ id: 'yes', label: '새 대화 시작', icon: 'chat' }, { id: 'no', label: '취소' }]) !== 'yes') return false;
-    await ctx.call('chat/reset', { id, ...(force && { force }) });
+    // The divider shows at once while nothing runs (the server refuses /clear during a turn anyway); the server's own divider takes its place.
+    const pendingId = !busy && !view.approvals.length ? crypto.randomUUID() : '';
+    if (pendingId) apply(view => reduce(view, { kind: 'pending', action: 'clear', id: pendingId }));
+    try { await ctx.call('chat/reset', { id, ...(force && { force }) }); }
+    catch (error) { if (pendingId) dropPending(pendingId); throw error; }
+    if (pendingId) settlePending(pendingId);
     return true;
   }
   // /btw runs beside whatever the chat is doing: a separate server-side run, so it never waits for or disturbs a turn. The card lives only in this pane.
@@ -1873,18 +1894,18 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     fill, watchShell }), [ctx.projectId, ctx.settings.usageColors, ctx.settings.claudeSession, shellNote, watchShell, fill]);
   // The model, Effort and mode pickers (menus, models window, shortcuts) and the /model, /effort, /permissions commands all end here, so each leaves the same 변경 line in the chat.
   async function chooseModel(value: string) {
-    if (await setChat({ id, model: value }) === false) return false;
+    if (await setChat({ id, model: value }, false, true) === false) return false;
     const row = modelRows(catalog, aliases).find(item => item.value === value), label = row?.label ?? displayModel(value, agent);
     changed({ model: { value: label, color: modelAppearance(row ? `${row.family} ${row.id} ${row.label}` : value, agent).color ?? 'currentColor' } });
     return true;
   }
   async function chooseEffort(value: string) {
-    if (await setChat({ id, effort: value || null }) === false) return false;
+    if (await setChat({ id, effort: value || null }, false, true) === false) return false;
     if (value) { const style = effortStyle[effortLevel(value)] ?? effortStyle.medium; changed({ effort: { value: effortLabel(value), color: style.color, icon: style.icon, bars: style.bars } }); }
     return true;
   }
   async function chooseMode(value: string) {
-    if (await setChat({ id, permissionMode: value }) === false) return false;
+    if (await setChat({ id, permissionMode: value }, false, true) === false) return false;
     changed({ mode: { value: `${permissionLabel(value, agent)} 모드`, color: permissionModeColor(value), icon: MODE_ICONS[value] ?? 'tune' } });
     return true;
   }
