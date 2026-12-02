@@ -25,6 +25,20 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **프롬프트.** 역할이 있는 채팅은 시스템 프롬프트에 자기 일을 받습니다(`chat-prompt.js`의 `ORCHESTRATOR_PROMPT`, `RUNNER_PROMPT`). 사용자는 채팅이 아니라 보드를 보므로, 답의 첫 문장은 혼자 읽히는 한 문장이어야 하고 결과는 보고서로 냅니다.
 - **위임.** 오케스트레이터가 다른 채팅에 보내는 메시지의 머리글은 ADE가 씁니다([AGENT_BUS.md](AGENT_BUS.md)). 서버가 두 채팅의 기록으로 관계를 정해 `ADE verified` 줄로 적습니다: 러너에게는 "이 채팅이 일하는 오케스트레이터", 사용자가 위임을 허용한 일반 채팅에게는 "일을 맡길 수 있는 오케스트레이터"이고, 그 밖에는 위임 줄이 없습니다(조율만). 관계가 있을 때만 마무리 범위(`finish` 줄: 커밋, 푸시, PR)가 함께 갑니다. 사용자의 말을 그대로 인용한 줄이 언제나 우선합니다.
 
+## 저장과 내부 프로젝트
+
+- **목록과 장부는 파일입니다**(`<데이터 폴더>/orchestration/`, `orchestration/store.js`): `index.json`(오케스트레이터 목록), `o/<id>/config.json`(그 오케스트레이터의 선택: 프로젝트 접근 `auto` 또는 `manual`, 허용한 프로젝트, 기본값을 덮는 값), `o/<id>/ledger.json`(작업, 러너, 확인 필요), `o/<id>/journal.jsonl`(결정과 비용 기록). 전역 기본값만 설정 `orchestration`에 있습니다(`orchestration/settings.js`).
+- **오케스트레이터의 대화는 ADE의 내부 프로젝트에 있습니다**(`<데이터 폴더>/orchestration/home`). 사용자의 프로젝트 목록과 최근 목록에 나오지 않고, 채팅 요청만 받습니다(파일, 터미널, Git 요청은 거부). 첫 오케스트레이터를 만들 때 열립니다. 오케스트레이터 자신은 파일을 바꾸지 않으므로 턴 스냅샷을 찍지 않습니다.
+- **창만 할 수 있는 요청**(`orchestration/routes.js`): `orch/state`, `orch/dev-folders`, `orch/create`, `orch/update`, `orch/delete`, `orch/config/set`, `orch/board`. 플러그인 세션(에이전트의 도구, 원격 기기)은 거부됩니다. 바뀌면 모든 창에 `orch/changed`가 갑니다.
+
+## 화면
+
+- **모드 스위치**(`main.tsx`): 사이드바 맨 위에서 ADE와 오케스트레이션을 오갑니다(설정 `appMode`). 오케스트레이션 쪽에는 확인 필요 개수가 붙습니다. 프로젝트 화면은 가려질 뿐 그대로 살아 있어 터미널과 채팅이 계속 돕니다. 원격으로 연 창에는 스위치가 없습니다.
+- **목록**(`orchestration/OrchestratorList.tsx`): 프로젝트 목록 자리에 오케스트레이터가 나옵니다. 메뉴에서 이름 바꾸기, 보관, 삭제(대화와 기록이 함께 지워지므로 먼저 묻습니다).
+- **개발 폴더**(`DevFolders.tsx`, 서버 `orchestration/discover.js`): 처음 켤 때 앱이 모델 없이 후보(ADE가 아는 프로젝트의 상위 폴더, 홈 아래 흔한 이름 중 저장소가 있는 폴더)를 보여 줍니다. 15초 동안 손대지 않으면 후보 그대로 확정하고, 건드리면 기다립니다. 자동 접근 오케스트레이터는 이 폴더 안에서만 프로젝트를 찾습니다.
+- **만들기**(`NewOrchestrator.tsx`): 이름과 프로젝트 접근(자동, 수동)을 고릅니다. 두 번째부터는 하나로 충분하다는 안내가 붙습니다.
+- **대화**(`OrchestrationView.tsx`): 실제 채팅 화면(`ChatPane`의 `embed="orchestrator"`)을 그대로 씁니다. 탭 도구, AI 전환, 이전 대화 불러오기, worktree 시작은 없습니다. 답은 첫 문장 한 줄로 보이고(`orchestration/digest.ts`) 누르면 전체가 펼쳐집니다.
+
 ## 채팅 판정
 
 `apps/local-server/src/orchestrator.js`는 채팅 하나의 상태를 판정하는 순수 함수입니다. 오케스트레이터의 현황 도구가 씁니다.
@@ -49,3 +63,6 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - `tests/orchestrator.test.mjs`: 판정, 마무리 범위, 이전 데이터, 프롬프트, 역할 저장, 도구 등록.
 - `tests/mcp-http.test.mjs`: 플러그인이 호출을 서버로 넘기는지.
 - `tests/agent-bus.test.mjs`: 머리글의 관계 줄.
+- `tests/orchestration-store.test.mjs`, `tests/orchestration-home.test.mjs`: 설정 검증, 저장, 내부 프로젝트와 창 전용 요청(실제 서버).
+- `tests/orchestration-shell.test.mjs`: 한 줄 요약, 기본값 일치, 개발 폴더 후보.
+- `scripts/verify/t-orchestration-shell.mjs`: 화면(스위치, 개발 폴더, 만들기, 대화, 목록 메뉴, 접힌 사이드바). 끝나면 세션을 처음 상태로 되돌립니다.

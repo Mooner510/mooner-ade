@@ -59,6 +59,9 @@ addEventListener('focus', syncFocus); addEventListener('blur', () => setTimeout(
 import './style.css';
 import './mobile.css';
 import { WorktreeRowMark } from './ChatWorktree';
+import { OrchestrationView } from './orchestration/OrchestrationView';
+import { OrchestratorList, newOrchestrator } from './orchestration/OrchestratorList';
+import { needsCount, refreshOrchestration, useOrchestration } from './orchestration/store';
 import { edgeHaptic, haptic, hapticTarget, setHapticEnabled } from './haptic';
 // Opened on demand, so they are loaded then and not with the first screen (a phone gets every file over a slow link).
 const SettingsModal = lazy(() => import('./Settings').then(module => ({ default: module.SettingsModal })));
@@ -128,6 +131,8 @@ function useHub(enabled: boolean) {
       try { message = JSON.parse(text); } catch { return; }
       // The feedback inbox is global: the screen with no project open (no subscribers) must hear it too; the store folds a burst into one reload.
       if (message.type === 'feedback/changed') { void refreshFeedback(); return; }
+      // So is the orchestration mode's state (the list, what waits on the user): it is read again, whichever screen is in front.
+      if (message.type === 'orch/changed') { void refreshOrchestration(); return; }
       // Errors that name no project are shown by every project; everything else goes to its owner.
       if (typeof message.projectId === 'string') state.current.subs.get(message.projectId)?.(message);
       else for (const handler of state.current.subs.values()) handler(message);
@@ -390,6 +395,20 @@ function Shell() {
   const [menu, setMenu] = useState<TabMenuTarget | null>(null), [projectMenu, setProjectMenu] = useState<ProjectMenuTarget | null>(null);
   const [projectDrag, setProjectDrag] = useState(''), [projectDrop, setProjectDrop] = useState<{ root: string; after: boolean } | null>(null);
   const { hub, connection } = useHub(ready);
+  // The two screens of the app (docs/ORCHESTRATOR.md). A remote window shows the projects only; the orchestration mode is this PC's for now.
+  const mode = isRemote ? 'ade' : settings.appMode, orchestrating = mode === 'orchestration';
+  const setMode = useCallback((next: Settings['appMode']) => setSettings(all => all.appMode === next ? all : { ...all, appMode: next }), []);
+  const orch = useOrchestration(booted && !isRemote);
+  const orchNeeds = needsCount(orch.state);
+  const [orchSelected, setOrchSelected] = useState(() => { try { return localStorage.getItem('ade-orch-selected') ?? ''; } catch { return ''; } });
+  const selectOrch = useCallback((id: string) => { setOrchSelected(id); try { localStorage.setItem('ade-orch-selected', id); } catch { /* private mode */ } }, []);
+  // Once shown, the orchestration screen stays mounted behind the projects (as each project's workspace does), so a draft or a scroll position survives a switch.
+  const orchSeen = useRef(false); if (orchestrating) orchSeen.current = true;
+  // The folders offered when an orchestrator is made: the open projects first, then the recent ones.
+  const orchProjects = useMemo(() => {
+    const roots = [...entries.map(entry => entry.root), ...recent.map(item => item.root)].filter((root, index, list) => list.indexOf(root) === index).slice(0, 24);
+    return roots.map(root => ({ root, name: status[root]?.name || shortName(root) }));
+  }, [entries, recent, status]);
   const entriesRef = useRef(entries); entriesRef.current = entries;
   const activeRootRef = useRef('');
   const handles = useRef(new Map<string, WorkspaceHandle>());
@@ -705,7 +724,7 @@ function Shell() {
     { id: 'palette2', label: '명령 팔레트(F1)', hidden: true, run: openWelcomePalette }
   ];
   welcomeCommands.current = welcomeList.map(command => ({ ...command, keys: appKey(appKeysOf(settings), command.id) }));
-  const welcome = booted && !entries.length;
+  const welcome = booted && !entries.length && !orchestrating;
   useEffect(() => {
     if (!welcome) return;
     // The same rules as the workspace's handler (Workspace.tsx): the tour and a capture keep the keys, a dialog too (except the capture key), and so does a field's own Ctrl+letter.
@@ -726,7 +745,7 @@ function Shell() {
     if (choice === 'yes') closeRemote?.();
   };
   const welcomeQuickDialog = welcomeQuick && createPortal(<QuickInput key={welcomeQuick.key} request={welcomeQuick.request} onClose={() => setWelcomeQuick(current => current?.key === welcomeQuick.key ? null : current)} />, document.body);
-  if (!entries.length) return booted ? <><main className="welcome" inert={touring}><PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} />{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}<AppUpdate compact={false} /></main><WelcomeClipBar connection={connection} onOpen={() => setSettingsOpen('plugins')} /><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError && <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div>}</div>;
+  if (!entries.length && !(booted && orchestrating)) return booted ? <><main className="welcome" inert={touring}><PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} /><div className="welcome-links">{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}{!isRemote && <button type="button" className="welcome-remote welcome-orch" onClick={() => setMode('orchestration')}><Icon name="hub" /> 오케스트레이션 모드{orchNeeds > 0 && <em className="mode-count">{orchNeeds}</em>}</button>}</div><AppUpdate compact={false} /></main><WelcomeClipBar connection={connection} onOpen={() => setSettingsOpen('plugins')} /><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError && <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div>}</div>;
 
   // The sidebar rows in screen order, for the arrow keys (tree-nav.ts) and the one row that is the Tab stop.
   const treeRows: (TreeRow & { key: string })[] = entries.flatMap(entry => {
@@ -756,12 +775,22 @@ function Shell() {
       // Picking a tab or pane in the drawer takes you there; the drawer gets out of the way (buttons on a row, like close or fold, keep it open).
       onClickCapture={event => { if (mobile && (event.target as Element).closest('.folder-tab, .group-head, .group-pane') && !(event.target as Element).closest('button')) setTimeout(() => setDrawer(false)); }}>
       {phoneHome && <button type="button" className="m-home" onClick={closeRemote!}><Icon name="arrowLeft" size={16} /><span><b>PC 목록으로</b>{hello?.host?.name && <small>{hello.host.name}에 연결됨</small>}</span></button>}
+      {/* The switch between the two screens sits above everything in the sidebar; what waits on the user in the orchestration mode shows on it from either side. */}
+      {!isRemote && (compact
+        ? <div className="mode-switch"><IconButton icon={orchestrating ? 'layers' : 'hub'} label={orchestrating ? 'ADE 모드로' : '오케스트레이션 모드로'} dot={!orchestrating && orchNeeds > 0} onClick={() => setMode(orchestrating ? 'ade' : 'orchestration')} /></div>
+        : <div className="mode-switch" role="tablist" aria-label="모드">
+          <button type="button" role="tab" aria-selected={!orchestrating} onClick={() => setMode('ade')}><Icon name="layers" size={14} />ADE</button>
+          <button type="button" role="tab" aria-selected={orchestrating} onClick={() => setMode('orchestration')}><Icon name="hub" size={14} />오케스트레이션{orchNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${orchNeeds}개`}>{orchNeeds}</em>}</button>
+        </div>)}
       <div className="projects-head">
-        {!compact && <strong>프로젝트</strong>}<span className="spacer" />
-        {!compact && <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />}
+        {!compact && <strong>{orchestrating ? '오케스트레이터' : '프로젝트'}</strong>}<span className="spacer" />
+        {!compact && (orchestrating
+          ? <IconButton icon="plus" label="새 오케스트레이터" onClick={newOrchestrator} />
+          : <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />)}
         <IconButton icon={compact ? 'chevronsRight' : 'chevronsLeft'} label={`사이드바 ${compact ? '펼치기' : '접기'}`} keys={showAppKey(appKeysOf(settings), 'toggleProjects')} onClick={() => setCompact(value => !value)} />
       </div>
-      <div className="folders" role="tree" aria-label="프로젝트와 탭" onKeyDown={onTreeKey}
+      {orchestrating && <OrchestratorList state={orch.state} selected={orchSelected} compact={compact} onSelect={selectOrch} report={report} />}
+      <div className="folders" hidden={orchestrating} role="tree" aria-label="프로젝트와 탭" onKeyDown={onTreeKey}
         onDragOver={event => { if (!projectDrag) return; const last = entries[entries.length - 1]; if (!last || last.root === projectDrag) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; hapticTarget(`p:${last.root}:true`); setProjectDrop(previous => previous?.root === last.root && previous.after ? previous : { root: last.root, after: true }); }}
         onDrop={event => { if (!projectDrag) return; event.preventDefault(); const last = entries[entries.length - 1]; if (last && last.root !== projectDrag) { moveProject(projectDrag, last.root, true); haptic('generic'); } setProjectDrag(''); setProjectDrop(null); }}
         onDragLeave={event => { if (projectDrag && !event.currentTarget.contains(event.relatedTarget as Node | null)) setProjectDrop(null); }}>
@@ -919,7 +948,7 @@ function Shell() {
       </div>
       <AppUpdate compact={compact} />
       <div className="projects-foot">
-        {compact && <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />}
+        {compact && (orchestrating ? <IconButton icon="plus" label="새 오케스트레이터" onClick={newOrchestrator} /> : <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />)}
         <IconButton icon="sparkles" label={changelogUnread ? '변경 내역 (읽지 않은 버전 있음)' : '변경 내역'} dot={changelogUnread} onClick={() => setChangelogOpen(true)} />
         <span className="spacer" /><AppVersion /><span className="spacer" />
         {closeRemote ? <IconButton icon="exit" label="나가기" onClick={() => void confirmExit()} />
@@ -936,10 +965,11 @@ function Shell() {
     </nav>
     <div className="ws-stack">
       {entries.map(entry => <Workspace key={entry.root} ref={handleRef(entry.root)}
-        root={entry.root} projectId={entry.id} active={entry.root === current} hub={hub} connection={connection} settings={settings} setSettings={setSettings} projectCommands={projectCommands} onActivate={setActiveRoot}
+        root={entry.root} projectId={entry.id} active={!orchestrating && entry.root === current} hub={hub} connection={connection} settings={settings} setSettings={setSettings} projectCommands={projectCommands} onActivate={setActiveRoot}
         requestedFile={requestedFile?.root === entry.root ? requestedFile : undefined} onOpenExternalFile={openExternalFile}
         onFileOpened={clearFileRequest}
         onLegacySettings={onLegacySettings} onStatus={onStatus} onFailed={onFailed} onOpenSettings={onOpenSettings} onOpenUsage={openUsage} onOpenRemotePc={canRemotePc ? openRemotePc : undefined} onOpenPlugins={onOpenPlugins} onAgentAlert={onAgentAlert} paletteHost={paletteHost} />)}
+      {!isRemote && (orchestrating || orchSeen.current) && <OrchestrationView active={orchestrating} hub={hub} state={orch.state} error={orch.error} selected={orchSelected} onSelect={selectOrch} settings={settings} setSettings={setSettings} onOpenSettings={onOpenSettings} report={report} projects={orchProjects} />}
       <div id="worktree-merge-notices" className="wt-merge-notices" />
     </div>
     {projectMenu && <ProjectMenu target={projectMenu} handle={handles.current.get(projectMenu.root)} onPickFile={() => { setActiveRoot(projectMenu.root); handles.current.get(projectMenu.root)?.pickFile(); }} onClose={() => setProjectMenu(null)} />}

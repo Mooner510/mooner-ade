@@ -48,8 +48,9 @@ async function dataDir(t) {
 test('an orchestrator is a chat of ADE\'s own project: made from the window, kept across a restart, never among the user\'s projects', { timeout: 120_000 }, async t => {
   const data = await dataDir(t);
   const first = await boot(t, data);
-  const empty = await first.api('orch/state');
-  assert.deepEqual([empty.orchestrators, typeof empty.homeId, empty.settings.runners.maxActive], [[], 'string', 4]);
+  const none = await first.api('orch/state');
+  assert.deepEqual([none.orchestrators, none.homeId, none.settings.runners.maxActive], [[], '', 4], 'no project of ADE\'s own until there is an orchestrator');
+  assert.ok(Array.isArray((await first.api('orch/dev-folders')).candidates));
 
   const ws = new WebSocket(`${first.origin.replace('http', 'ws')}/ws`, { headers: { Origin: first.origin, Cookie: first.cookie } }), heard = [];
   ws.on('message', raw => heard.push(JSON.parse(String(raw))));
@@ -59,6 +60,8 @@ test('an orchestrator is a chat of ADE\'s own project: made from the window, kep
   const made = await first.api('orch/create', { title: '메인', access: 'auto', defaults: { permissionMode: 'auto' } });
   assert.deepEqual([made.title, made.agent, made.config.access, made.config.adeChats, made.needs, made.active, made.status], ['메인', 'claude', 'auto', 'coordinate', 0, 0, 'idle']);
   await first.api('orch/create', { agent: 'cursor' }, 400);
+  const empty = await first.api('orch/state');
+  assert.match(empty.homeId, /^[0-9a-f]{64}$/);
   for (let tries = 0; tries < 100 && !heard.some(message => message.type === 'orch/changed'); tries++) await new Promise(resolve => setTimeout(resolve, 20));
   assert.ok(heard.some(message => message.type === 'orch/changed'), 'every window hears that the list changed');
 

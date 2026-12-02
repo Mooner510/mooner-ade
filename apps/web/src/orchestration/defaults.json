@@ -1,0 +1,11 @@
+{
+  "devFolders": [],
+  "devFoldersSet": false,
+  "commit": { "policy": "push", "prBase": "", "note": "" },
+  "compact": { "window": 388000, "idle": true },
+  "runners": { "maxActive": 4, "keepDays": 7 },
+  "model": { "agent": "claude", "model": "opus", "effort": "high" },
+  "notify": { "needs": true, "done": true, "failed": true, "usage": true },
+  "credit": {},
+  "stallMinutes": 10
+}
