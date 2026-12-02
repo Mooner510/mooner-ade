@@ -1048,7 +1048,7 @@ async function route(action, input, project, plugin = null) {
     const holds = (pane, id) => !pane ? false : Array.isArray(pane.children) ? pane.children.some(child => holds(child, id)) : pane.id === id;
     const value = await orchestratorOverview(scope.map(item => ({ id: item.id, name: path.basename(item.root), chats: item.chats, state: item.state })), {
       settings: orchestratorConfig, tabOf: (item, id) => (item.state.ui?.paneTabs ?? []).find(candidate => holds(candidate.pane, id)) ?? null });
-    for (const agent of value.agents) if (agent.flags.includes('uncommitted') || agent.flags.includes('unpushed')) agent.finish = finishRequest(orchestratorConfig, agent.flags);
+    for (const agent of value.agents) if (agent.flags.includes('uncommitted') || agent.flags.includes('unpushed')) agent.finish = finishRequest(orchestratorConfig, agent.flags, agent.git);
     return value;
   }
   // The last messages of a chat as plain text (the user's and the agent's answers, no tools): what the orchestrator reads of another chat.

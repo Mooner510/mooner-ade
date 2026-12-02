@@ -5,12 +5,13 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChatPane, type ChatCtx } from './ChatPane';
 import { Icon, IconButton, type IconName } from './Icon';
 import type { Leaf } from './api';
+import { pendingEntry, settle, withPending, type Pending, type PendingKind } from './orchestrator-pending';
 import './orchestrator.css';
 
 type Flag = 'approval' | 'question' | 'stalled' | 'limit' | 'error' | 'uncommitted' | 'unpushed';
 type AgentKind = 'claude' | 'codex' | 'cursor';
 type Agent = { id: string; agent: AgentKind; title: string; status: string; role?: string; flags: Flag[]; lastEventAt: number; turnAt: number;
-  git: { branch: string; dirty: number; unpushed: number; own?: boolean; folderDirty?: number } | null;
+  git: { branch: string; dirty: number; unpushed: number; own?: boolean; folderDirty?: number; mine?: string[] } | null; pending?: PendingKind;
   lastRequest: { at: number; text: string; state: string } | null; lastAnswer: { at: number; text: string } | null; finish?: string };
 type Waiting = { chatId: string; kind: 'approval' | 'question'; requestId?: string; tool?: string; text: string; at: number };
 type Request = { chatId: string; at: number; text: string; state: string };
@@ -81,7 +82,8 @@ export const OrchestratorPane = memo(function OrchestratorPane({ leaf, focused, 
   const settings = ctx.settings.orchestrator;
   // Through a ref: the workspace context is a new object on many changes (a git refresh among them), which used to start the poll over and ask at once.
   const callRef = useRef(ctx.call); callRef.current = ctx.call;
-  const load = useCallback(() => callRef.current<Overview>('orchestrator/overview').then(next => { setView(next); setError(''); }, cause => setError(cause instanceof Error ? cause.message : String(cause))), []);
+  const [pending, setPending] = useState<Pending>({}), pendingRef = useRef(pending); pendingRef.current = pending;
+  const load = useCallback(() => callRef.current<Overview>('orchestrator/overview').then(next => { setView(next); setError(''); setPending(previous => settle(previous, next.agents, Date.now())); }, cause => setError(cause instanceof Error ? cause.message : String(cause))), []);
   // Every 5 seconds on screen; every 30 while another tab is in front, so the count on this tab in the sidebar stays true; not while the window is hidden.
   useEffect(() => {
     void load();
@@ -94,17 +96,27 @@ export const OrchestratorPane = memo(function OrchestratorPane({ leaf, focused, 
   const act = (work: Promise<unknown>) => void work.then(load, ctx.fail);
   const reply = (id: string, text: string) => act(ctx.call('chat/send', { id, text }));
   // The buttons' canned requests go as ADE's (`by: 'ade'`): they never replace what the user last asked that chat, nor join the request list.
-  const canned = (id: string, text: string) => act(ctx.call('chat/send', { id, text, by: 'ade' }));
+  // The send returns only once the chat's agent has started and taken the message (seconds for one that was resting), so the card shows the request
+  // at once, a second press does nothing, and the overview is asked again right away: the server marks the chat working before it starts the agent.
+  const canned = (id: string, text: string, kind: PendingKind) => {
+    const agent = view?.agents.find(item => item.id === id);
+    if (!agent || pendingRef.current[id]) return;
+    const entry = pendingEntry(agent, kind, Date.now());
+    pendingRef.current = { ...pendingRef.current, [id]: entry }; setPending(previous => ({ ...previous, [id]: entry }));
+    const sent = ctx.call('chat/send', { id, text, by: 'ade' });
+    setTimeout(() => void load(), 250);
+    void sent.then(load, error => { setPending(previous => { const next = { ...previous }; delete next[id]; return next; }); ctx.fail(error); });
+  };
   const save = (patch: Partial<OrchestratorSettings>) => ctx.onSettingsChange({ ...ctx.settings, orchestrator: { ...settings, ...patch } });
   const openChat = (id: string) => { const found = view?.agents.find(agent => agent.id === id); if (found) void ctx.resumeChat(found.id, found.agent).catch(ctx.fail); };
   const ask = (text: string) => window.dispatchEvent(new CustomEvent('ade:ui-prefill', { detail: { chatId: leaf.id, text, replace: true } }));
   const dismiss = (agent: Agent) => setSeen(previous => { const next = { ...previous, [agent.id]: agent.turnAt }; localStorage.setItem(SEEN_KEY, JSON.stringify(next)); return next; });
   // Each card with the findings the user has not set aside. While the pointer is over the list, the order holds still (it would move under the click).
   const agents = useMemo(() => {
-    const list = (view?.agents ?? []).filter(agent => agent.id !== leaf.id && agent.role !== 'orchestrator').map(agent => ({ ...agent, flags: shownFlags(agent, seen) }));
+    const list = (view?.agents ?? []).filter(agent => agent.id !== leaf.id && agent.role !== 'orchestrator').map(agent => withPending({ ...agent, flags: shownFlags(agent, seen) }, pending[agent.id]));
     if (holding && order.current.length) { const at = (id: string) => { const index = order.current.indexOf(id); return index < 0 ? order.current.length : index; }; return list.sort((a, b) => at(a.id) - at(b.id)); }
     return list.sort((a, b) => urgency(a) - urgency(b) || b.lastEventAt - a.lastEventAt);
-  }, [view, leaf.id, seen, holding]);
+  }, [view, leaf.id, seen, holding, pending]);
   useEffect(() => { if (!holding) order.current = agents.map(agent => agent.id); }, [agents, holding]);
   const counts = { flagged: agents.filter(agent => matches(agent, 'flagged')).length, working: agents.filter(agent => matches(agent, 'working')).length, idle: agents.filter(agent => matches(agent, 'idle')).length };
   // A question set aside with "확인함" leaves the waiting list too.
@@ -184,7 +196,7 @@ export const OrchestratorPane = memo(function OrchestratorPane({ leaf, focused, 
           <p>왼쪽에 할 일을 말하면 맞는 채팅에 맡기거나 새 채팅을 엽니다.</p>
           <div className="orch-examples">{EXAMPLES.map(text => <button key={text} type="button" onClick={() => ask(text)}><Icon name="arrowRight" size={12} />{text}</button>)}</div>
         </div> : !shown.length ? <p className="orch-none">해당하는 채팅이 없습니다.</p>
-          : shown.map(agent => <AgentCard key={agent.id} agent={agent} done={settings.done} onOpen={() => openChat(agent.id)} onSend={text => canned(agent.id, text)}
+          : shown.map(agent => <AgentCard key={agent.id} agent={agent} done={settings.done} onOpen={() => openChat(agent.id)} onSend={(text, kind) => canned(agent.id, text, kind)}
             onStop={() => act(ctx.call('chat/interrupt', { id: agent.id }))} onDismiss={() => dismiss(agent)} />)}
       </section>}
 
@@ -208,7 +220,7 @@ export const OrchestratorPane = memo(function OrchestratorPane({ leaf, focused, 
   </div>;
 });
 
-function AgentCard({ agent, done, onOpen, onSend, onStop, onDismiss }: { agent: Agent; done: OrchestratorSettings['done']; onOpen(): void; onSend(text: string): void; onStop(): void; onDismiss(): void }) {
+function AgentCard({ agent, done, onOpen, onSend, onStop, onDismiss }: { agent: Agent; done: OrchestratorSettings['done']; onOpen(): void; onSend(text: string, kind: PendingKind): void; onStop(): void; onDismiss(): void }) {
   // Stopping a running turn takes a second press within three seconds.
   const [arming, setArming] = useState(false);
   useEffect(() => { if (!arming) return; const timer = setTimeout(() => setArming(false), 3000); return () => clearTimeout(timer); }, [arming]);
@@ -220,7 +232,7 @@ function AgentCard({ agent, done, onOpen, onSend, onStop, onDismiss }: { agent: 
       <span className="orch-dot" data-status={status} />
       <Icon name={agent.agent} size={14} />
       <strong>{agent.title || `${NAME[agent.agent]} 채팅`}</strong>
-      <span className="orch-time">{working ? running(agent.turnAt) : ago(agent.lastEventAt) || STATUS[agent.status]}</span>
+      <span className="orch-time">{agent.pending ? '요청함' : working ? running(agent.turnAt) : ago(agent.lastEventAt) || STATUS[agent.status]}</span>
     </button>
     {agent.flags.length > 0 && <div className="orch-flags">{agent.flags.map(flag => <span key={flag} className="orch-flag" data-tone={FLAG[flag].tone}><Icon name={FLAG[flag].icon} size={11} />{FLAG[flag].text}</span>)}</div>}
     {agent.lastRequest && <p className="orch-line" title={agent.lastRequest.text}><Icon name="person" size={12} /><span>{agent.lastRequest.text}</span></p>}
@@ -228,12 +240,14 @@ function AgentCard({ agent, done, onOpen, onSend, onStop, onDismiss }: { agent: 
     <div className="orch-card-foot">
       {git && <span className="orch-git" title={git.own ? '이 채팅의 worktree' : '다른 채팅과 함께 쓰는 폴더'}><Icon name={git.own ? 'branch' : 'folder'} size={11} /><span className="orch-branch">{git.branch}</span>
         {git.dirty > 0 && <span className="orch-git-chip" title={git.own ? '커밋 안 한 파일' : '이 채팅이 바꾼, 커밋 안 한 파일'}><Icon name="edit" size={10} />{git.dirty}</span>}
+        {!git.own && (git.folderDirty ?? 0) > git.dirty && <span className="orch-git-chip" data-tone="other" title="다른 채팅이나 사용자가 바꾼, 커밋 안 한 파일"><Icon name="folder" size={10} />{(git.folderDirty ?? 0) - git.dirty}</span>}
         {git.own && git.unpushed > 0 && <span className="orch-git-chip" title="푸시 안 한 커밋"><Icon name="arrowUp" size={10} />{git.unpushed}</span>}</span>}
       <span className="orch-actions">
-        {agent.finish && idle && <button type="button" className="orch-primary" title={FINISH[done].asks} onClick={() => onSend(agent.finish!)}><Icon name="commit" size={12} />{FINISH[done].label}</button>}
-        {working && <button type="button" className="orch-danger" data-armed={arming || undefined} onClick={() => { if (arming) { setArming(false); onStop(); } else setArming(true); }}>
+        {agent.finish && idle && <button type="button" className="orch-primary" title={FINISH[done].asks} onClick={() => onSend(agent.finish!, 'finish')}><Icon name="commit" size={12} />{FINISH[done].label}</button>}
+        {agent.pending && <span className="orch-sent" role="status" aria-busy="true"><Icon name="check" size={12} />요청함</span>}
+        {working && !agent.pending && <button type="button" className="orch-danger" data-armed={arming || undefined} onClick={() => { if (arming) { setArming(false); onStop(); } else setArming(true); }}>
           <Icon name="stop" size={12} />{arming ? '한 번 더 눌러 중단' : '중단'}</button>}
-        {idle && <IconButton icon="chat" label="상태 묻기" size={13} onClick={() => onSend(STATUS_ASK)} />}
+        {idle && <IconButton icon="chat" label="상태 묻기" size={13} onClick={() => onSend(STATUS_ASK, 'status')} />}
         {dismissible && <IconButton icon="check" label="확인함" size={13} onClick={onDismiss} />}
       </span>
     </div>

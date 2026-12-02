@@ -94,6 +94,8 @@
 .orch-git > .icon { flex: none; color: var(--faint); }
 .orch-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orch-git-chip { flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: color-mix(in srgb, var(--warn) 85%, var(--fg)); }
+.orch-git-chip[data-tone="other"] { background: var(--hover); color: var(--muted); }
+.orch-sent { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 6px; font-size: 12px; color: var(--muted); background: var(--hover); }
 .orch-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
 .orch-actions > button:not(.icon-btn), .orch-settings-foot button { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--fg); font-size: 12px; white-space: nowrap; transition: background .15s, border-color .15s, scale .15s var(--ease-out); }
 .orch-actions > button:not(.icon-btn):hover, .orch-settings-foot button:hover { background: var(--hover); }

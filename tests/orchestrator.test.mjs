@@ -6,7 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { digestEvents, finishRequest, judge, orchestratorSettings, overview, transcriptTail, validOrchestratorSettings, ORCHESTRATOR_DEFAULTS } from '../apps/local-server/src/orchestrator.js';
+import { digestEvents, finishRequest, judge, orchestratorSettings, overview, ownedChanges, transcriptTail, validOrchestratorSettings, ORCHESTRATOR_DEFAULTS } from '../apps/local-server/src/orchestrator.js';
 import { validateLayout } from '../apps/local-server/src/ui-state.js';
 import { busPrompt, chatPrompt, ORCHESTRATOR_PROMPT } from '../apps/local-server/src/chat-prompt.js';
 import { openChatSession, seedChat } from '../apps/local-server/src/chat.js';
@@ -60,6 +60,9 @@ test('the finish request follows the setting and never asks for a protected bran
   assert.match(finishRequest({ done: 'commit' }, ['uncommitted']), /Do not push\./);
   assert.match(finishRequest({ done: 'pr', prBase: 'develop' }, ['unpushed']), /not pushed[\s\S]*pull request into develop\. Do not merge it\./);
   assert.match(finishRequest({ done: 'report', note: '커밋 메시지는 한국어로' }, []), /Report the state[\s\S]*커밋 메시지는 한국어로/);
+  // In a shared folder the chat is told which files are its own and to leave the rest alone.
+  assert.match(finishRequest({ done: 'push' }, ['uncommitted'], { own: false, mine: ['src/a.js'] }), /shared with other chats[\s\S]*\(src\/a\.js\)[\s\S]*leave every other change/);
+  assert.doesNotMatch(finishRequest({ done: 'push' }, ['uncommitted'], { own: true }), /shared/);
 });
 
 test('the orchestrator fills its tab alone in the saved layout, and there is only one', () => {
@@ -93,18 +96,25 @@ test('the last messages of a chat as text, with who wrote each', () => {
 test('overview: flags per chat, what waits on the user, and requests; the orchestrator itself is not watched', async () => {
   const fakeChat = (status, events, extra = {}) => ({ agent: 'claude', cwd: '/w', state: () => ({ status, chatTitle: 't', permissionMode: 'default', startedAt: 0, ...(extra.worktree && { worktreeInfo: { path: extra.worktree } }) }), replay: () => ({ events, approvals: extra.approvals ?? [] }), role: () => extra.role ?? '' });
   const chats = new Map([
-    // A chat in the shared folder owns only the uncommitted files its turns changed; one that changed nothing there is not asked to commit.
-    ['a', fakeChat('idle', [user('build it', 1), answer('Done.', 2), { kind: 'turn_changes', files: [{ path: 'src/a.js', status: 'M' }] }, result(3)])],
+    // A chat in the shared folder owns only the uncommitted files its turns changed (marked `agent`) and nobody changed since; what else changed in
+    // the folder during its turn is someone else's. One that changed nothing there is not asked to commit.
+    ['a', fakeChat('idle', [user('build it', 1), answer('Done.', 2), { kind: 'turn_changes', to: 's1', files: [{ path: 'src/a.js', status: 'M', agent: true }, { path: 'notes.md', status: 'M' }] }, result(3)])],
+    ['d', fakeChat('idle', [user('look at it', 1), answer('Done.', 2), { kind: 'turn_changes', to: 's2', files: [{ path: 'src/b.js', status: 'M', agent: true }] }, result(3)])],
     ['c', fakeChat('idle', [user('just explain it', 1), answer('It works like this.', 2), result(3)])],
     ['w', fakeChat('idle', [user('fix it', 1), answer('Fixed.', 2), result(3)], { worktree: '/wt' })],
     ['b', fakeChat('attention', [user('rm the cache', 4)], { approvals: [{ requestId: 'r1', tool: 'Bash', input: { command: 'rm -rf cache' }, at: 5 }] })],
     ['o', fakeChat('idle', [user('watch them', 6)], { role: 'orchestrator' })]
   ]);
-  const gitOf = async folder => folder === '/wt' ? { branch: 'wt', dirty: 0, unpushed: 2, files: [] } : { branch: 'feat', dirty: 2, unpushed: 3, files: ['src/a.js', 'notes.md'] };
-  const view = await overview([{ id: 'p', name: 'proj', chats }], { now: 100, gitOf });
+  const gitOf = async folder => folder === '/wt' ? { branch: 'wt', dirty: 0, unpushed: 2, files: [] } : { branch: 'feat', dirty: 3, unpushed: 3, files: ['src/a.js', 'notes.md', 'src/b.js'] };
+  // src/b.js was changed again after chat d's turn (by another chat): it is no longer d's own.
+  const asked = [];
+  const ownOf = async (folder, candidates) => { asked.push([folder, candidates]); return candidates.filter(([file]) => file !== 'src/b.js').map(([file]) => file); };
+  const view = await overview([{ id: 'p', name: 'proj', chats }], { now: 100, gitOf, ownOf });
   const of = id => view.agents.find(agent => agent.id === id);
   assert.deepEqual(of('a').flags, ['uncommitted']);
-  assert.deepEqual([of('a').git.dirty, of('a').git.folderDirty, of('a').git.unpushed], [1, 2, 3]); // shared commits are shown, never flagged
+  assert.deepEqual([of('a').git.dirty, of('a').git.folderDirty, of('a').git.unpushed, of('a').git.mine], [1, 3, 3, ['src/a.js']]); // shared commits are shown, never flagged
+  assert.deepEqual(asked.find(([, list]) => list.some(([file]) => file === 'src/a.js'))[1], [['src/a.js', 's1']]);
+  assert.deepEqual([of('d').flags, of('d').git.dirty], [[], 0]);
   assert.deepEqual(of('c').flags, []);
   assert.deepEqual(of('w').flags, ['unpushed']);
   assert.equal(of('w').git.own, true);
@@ -220,4 +230,28 @@ test('automatic mode stays off unless the setting is on, and stops at the hourly
   let clock = 0; const watcher = createOrchestrator({ api: asks.api, now: () => clock });
   await watcher.tick(); clock = 120_000; await watcher.tick();
   assert.equal(asks.sends().length, 0);
+});
+
+test('ownedChanges: a file is the chat\'s own while it still holds what the chat\'s turn left in it', { timeout: 600_000 }, async t => {
+  const { execFileSync } = await import('node:child_process');
+  const { writeFile } = await import('node:fs/promises');
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-own-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-C', directory, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args]);
+  git('init', '-q');
+  await writeFile(path.join(directory, 'a.txt'), 'one\n'); await writeFile(path.join(directory, 'b.txt'), 'one\n'); await writeFile(path.join(directory, 'gone.txt'), 'x\n');
+  git('add', '.'); git('commit', '-qm', 'init');
+  // The chat's turn changes a.txt and b.txt and deletes gone.txt; its end snapshot (a commit off the branch, as chat-snapshots.js makes) keeps that.
+  await writeFile(path.join(directory, 'a.txt'), 'two\n'); await writeFile(path.join(directory, 'b.txt'), 'two\n'); await rm(path.join(directory, 'gone.txt'));
+  git('add', '-A'); git('commit', '-qm', 'snapshot');
+  const snap = { commit: git('rev-parse', 'HEAD').toString().trim() }, slow = { timeoutMs: 120_000 };
+  git('reset', '-q', 'HEAD~1');
+  // Then someone else changes b.txt again.
+  await writeFile(path.join(directory, 'b.txt'), 'three\n');
+  const mine = await ownedChanges(directory, [['a.txt', snap.commit], ['b.txt', snap.commit], ['gone.txt', snap.commit], ['c.txt', '']], slow);
+  assert.deepEqual(mine, ['a.txt', 'gone.txt']);
+  // Asked again with nothing changed, the same answer; a file put back to what the chat left is its own again.
+  await writeFile(path.join(directory, 'b.txt'), 'two\n');
+  assert.deepEqual(await ownedChanges(directory, [['a.txt', snap.commit], ['b.txt', snap.commit]], slow), ['a.txt', 'b.txt']);
+  assert.deepEqual(await ownedChanges(path.join(directory, 'missing'), [['a.txt', snap.commit]], slow), []);
 });

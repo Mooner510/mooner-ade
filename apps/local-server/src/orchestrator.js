@@ -3,6 +3,9 @@
 // panel and the built-in orchestrator plugin both read it (route `orchestrator/overview`), so they always agree. Pure over each chat's events and
 // state, plus a few `git` reads per chat folder.
 import { execFile } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { repositoryOf, runGit } from './chat-snapshots.js';
 
 export const ORCHESTRATOR_DEFAULTS = Object.freeze({ auto: false, done: 'push', prBase: '', note: '', hourlyCap: 20, stallMinutes: 10 });
 export const DONE_POLICIES = ['report', 'commit', 'push', 'pr'];
@@ -36,8 +39,10 @@ const asks = text => { const tail = text.trim().split('\n').filter(line => line.
 
 // One pass over a chat's events: the user's requests and how each ended, the chat's last turn whoever started it (the user, the orchestrator, another
 // agent), the last answer and result, the time of the last event, and the files its turns changed (paths from the repository top, chat-snapshots.js).
+// A turn's record lists every file that changed in the folder during it; only those marked `agent` were this chat's own (another chat or the user
+// may work in the same folder). `touched` maps each to the end snapshot of the last turn that changed it, so its content then can be compared.
 export function digestEvents(events) {
-  const requests = [], touched = new Set();
+  const requests = [], touched = new Map();
   let turn = null, lastAnswer = null, lastResult = null, lastEventAt = 0, limitStop = null, error = null;
   for (const event of events) {
     if (Number.isFinite(event.at)) lastEventAt = Math.max(lastEventAt, event.at);
@@ -52,7 +57,7 @@ export function digestEvents(events) {
       if (turn) turn.state = state;
     } else if (event.kind === 'limit_stop') limitStop = { at: event.at ?? 0, rule: String(event.rule ?? '') };
     else if (event.kind === 'error') error = { at: event.at ?? 0, message: clip(event.message, 200) };
-    else if (event.kind === 'turn_changes') for (const file of event.files ?? []) if (typeof file?.path === 'string') touched.add(file.path);
+    else if (event.kind === 'turn_changes') for (const file of event.files ?? []) if (file?.agent === true && typeof file.path === 'string') touched.set(file.path, typeof event.to === 'string' ? event.to : '');
   }
   return { requests, turn, lastAnswer, lastResult, lastEventAt, limitStop, error, touched };
 }
@@ -104,16 +109,46 @@ export function sharedGitState(cwd) {
   return promise;
 }
 
+// Which of `candidates` ([path, snapshot commit] pairs, paths from the repository top) still hold what the chat left in them: the file now is the
+// same as in that turn's end snapshot (both gone counts too). A file someone changed since (another chat, the user, or the chat's change already
+// committed and the file changed again) is no longer only this chat's work. Each answer is kept while the file's size and times stay the same.
+const owned = new Map(), OWNED_KEEP = 2048;
+export async function ownedChanges(folder, candidates, { timeoutMs = 5_000 } = {}) {
+  if (!candidates.length) return [];
+  const repo = await repositoryOf(folder, { timeoutMs }).catch(() => null);
+  if (!repo) return [];
+  const stamps = await Promise.all(candidates.map(([file]) => fs.lstat(path.join(repo.top, file)).then(info => `${info.size}:${info.mtimeMs}:${info.ctimeMs}`, () => 'gone')));
+  const keyOf = (index) => `${repo.top}\0${candidates[index][1]}\0${candidates[index][0]}\0${stamps[index]}`;
+  const unknown = candidates.map((_, index) => index).filter(index => !owned.has(keyOf(index)));
+  if (unknown.length) {
+    const ask = unknown.filter(index => candidates[index][1]);
+    const [kept, now] = await Promise.all([
+      ask.length ? runGit(repo.top, ['cat-file', '--batch-check=%(objectname)'], { timeoutMs, input: ask.map(index => `${candidates[index][1]}:${candidates[index][0]}`).join('\n') + '\n' }) : null,
+      Promise.all(ask.map(index => stamps[index] === 'gone' ? 'gone' : runGit(repo.top, ['hash-object', '--', candidates[index][0]], { timeoutMs }).then(result => result.code === 0 ? result.stdout.trim() : null, () => null)))
+    ]).catch(() => [null, []]);
+    const lines = kept?.code === 0 ? kept.stdout.split('\n') : [];
+    for (const index of unknown) {
+      const at = ask.indexOf(index), then = at < 0 ? null : lines[at]?.trim();
+      // "<name> missing": the chat's turn ended with the file gone.
+      const before = !then ? null : then.endsWith(' missing') ? 'gone' : then;
+      owned.set(keyOf(index), before !== null && before === now[at]);
+      if (owned.size > OWNED_KEEP) owned.delete(owned.keys().next().value);
+    }
+  }
+  return candidates.filter((_, index) => owned.get(keyOf(index))).map(([file]) => file);
+}
+
 // A chat's git state as the orchestrator judges it. In its own worktree everything uncommitted or unpushed there is its own. In a folder it shares
-// (with other chats, or the user), only the uncommitted files its own turns changed are its own, and commits there cannot be told apart, so they
-// are shown (`folderDirty`, `unpushed`) but never flag it: one chat is never asked to commit another's work.
-export function chatGit(repo, digest, own) {
+// (with other chats, or the user), only the uncommitted files it changed itself and nobody changed since are its own (`mine`, from ownedChanges);
+// the rest of the folder's changes and its commits cannot be told apart, so they are shown (`folderDirty`, `unpushed`) but never flag it: one chat
+// is never asked to commit another's work.
+export function chatGit(repo, own, mine = []) {
   if (!repo) return null;
   const { files, ...rest } = repo;
   if (own) return { ...rest, own: true };
-  const mine = (files ?? []).filter(file => digest.touched?.has(file)).length;
-  return { ...rest, dirty: mine, folderDirty: repo.dirty, own: false };
+  return { ...rest, dirty: mine.length, folderDirty: repo.dirty, own: false, mine: mine.slice(0, 20) };
 }
+const candidatesOf = (repo, digest) => (repo?.files ?? []).filter(file => digest.touched?.has(file)).map(file => [file, digest.touched.get(file)]);
 // The digest of a chat is kept until its events move on (the panel asks every few seconds; most chats did nothing since).
 const digests = new WeakMap();
 function digestOf(chat) {
@@ -125,7 +160,7 @@ function digestOf(chat) {
 }
 
 // Every chat of `projects` (each { id, root, chats: Map }), newest problems first. `skip`: the orchestrator chat itself is not watched.
-export async function overview(projects, { now = Date.now(), settings = ORCHESTRATOR_DEFAULTS, gitOf = sharedGitState, tabOf = () => null } = {}) {
+export async function overview(projects, { now = Date.now(), settings = ORCHESTRATOR_DEFAULTS, gitOf = sharedGitState, ownOf = ownedChanges, tabOf = () => null } = {}) {
   const agents = [], waiting = [], requests = [], folders = new Map();
   for (const project of projects) for (const [, chat] of project.chats) {
     const state = chat.state(), folder = state.worktreeInfo?.path || state.cwd || chat.cwd;
@@ -135,7 +170,8 @@ export async function overview(projects, { now = Date.now(), settings = ORCHESTR
     for (const [id, chat] of project.chats) {
       const state = chat.state(), { digest, approvals } = digestOf(chat);
       const role = chat.role?.() ?? '', folder = state.worktreeInfo?.path || state.cwd || chat.cwd;
-      const repo = chatGit(await folders.get(folder), digest, Boolean(state.worktreeInfo?.path));
+      const found = await folders.get(folder), own = Boolean(state.worktreeInfo?.path);
+      const repo = chatGit(found, own, found && !own ? await ownOf(folder, candidatesOf(found, digest)).catch(() => []) : []);
       const judged = repo && !repo.own ? { ...repo, unpushed: 0 } : repo;
       const flags = role === 'orchestrator' ? [] : judge({ status: state.status, digest, git: judged, approvals: approvals.length }, { now, stallMinutes: settings.stallMinutes });
       const tab = tabOf(project, id), last = digest.requests.at(-1);
@@ -170,7 +206,8 @@ export function transcriptTail(events, limit = 8) {
 }
 
 // The text a "finish it" request sends to a chat that said it was done (Settings > orchestrator: what to do, plus the user's own note).
-export function finishRequest(settings, flags = []) {
+// `git`: the chat's git state from the overview. In a folder it shares, it is told which files are its own and that the rest are not its to commit.
+export function finishRequest(settings, flags = [], git = null) {
   const { done, prBase, note } = orchestratorSettings(settings);
   const steps = {
     report: 'Report the state of your work in one short message: what is done, what is not committed or pushed, and why.',
@@ -179,5 +216,6 @@ export function finishRequest(settings, flags = []) {
     pr: `Commit your finished work following this project's rules (CLAUDE.md, AGENTS.md and the like), push your own working branch, and open a pull request${prBase ? ` into ${prBase}` : ''}. Do not merge it.`
   };
   const why = flags.includes('uncommitted') ? 'You said your task is done, but your folder still has uncommitted changes.' : flags.includes('unpushed') ? 'You said your task is done, but your commits are not pushed.' : 'Please wrap up your task.';
-  return [why, steps[done], 'If something is not finished or you are unsure, say so instead of committing.', ...(note.trim() ? [note.trim()] : []), 'Reply with what you did (commit hash, branch, PR link), in the language the user writes to you in.'].join(' ');
+  const shared = git && git.own === false && done !== 'report' && flags.includes('uncommitted') ? [`This folder is shared with other chats and the user: commit only the files you changed yourself (${(git.mine ?? []).join(', ') || 'none found'}), and leave every other change in it alone.`] : [];
+  return [why, steps[done], ...shared, 'If something is not finished or you are unsure, say so instead of committing.', ...(note.trim() ? [note.trim()] : []), 'Reply with what you did (commit hash, branch, PR link), in the language the user writes to you in.'].join(' ');
 }
