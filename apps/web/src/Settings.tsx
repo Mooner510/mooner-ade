@@ -964,7 +964,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
             <p className="setting-note">글꼴, 줄바꿈, 표시 방식, 구간 접기는 외관에서 바꿉니다.</p>
             <Row title="공백 변경 무시" hint="줄 앞뒤 공백만 바뀐 줄은 변경으로 표시하지 않습니다.">{toggle('diffIgnoreWhitespace')}</Row>
             <Advanced>
-              <Row title="Git 새로고침 주기" hint="상단 Git 버튼의 +/− 줄 수와 열려 있는 커밋 그래프를 다시 읽는 간격입니다. 초 단위 (1–60)">{number('diffRefresh', 1, 60)}</Row>
+              <Row title="Git 확인 주기" hint="Git 변경은 생기는 즉시 반영됩니다. 감시가 놓친 변경을 다시 확인하는 간격입니다. 초 단위 (10–300)">{number('diffRefresh', 10, 300)}</Row>
               <Row title="diff 계산 제한 시간" hint="큰 파일의 diff 계산을 기다리는 최대 시간입니다. 넘으면 단순 비교로 대체합니다. (1000–20000ms)">{number('diffComputeMs', 1000, 20000, 500)}</Row>
             </Advanced>
           </Group>

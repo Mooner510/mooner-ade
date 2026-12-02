@@ -58,6 +58,7 @@ import { MAX_CHAT_IMAGES, MAX_CHAT_SEND_BODY, MAX_IMAGE_BASE64, MAX_PREVIEW_CHAR
 import { signatureGuard } from './agent-signature.js';
 import { claudeBusy } from './claude-busy.js';
 import { createWakaTime, PULSE } from './wakatime.js';
+import { watchGitFolders } from './git-watch.js';
 import { perfCounters } from './perf-counters.js';
 import { createAgentKeys } from './agent-keys.js';
 import { createApiSpend } from './api-spend.js';
@@ -414,6 +415,7 @@ async function openProject(requested) {
         await writeJson(path.join(dataRoot, 'recent.json'), trimRecent([{ id, root, openedAt: Date.now(), ...(previous?.pinned ? { pinned: true } : {}) }, ...recent.filter(item => item.id !== id)]));
       });
       project.watcher = watchProject(project);
+      await syncGitWatch(project);
       // Adopt before registering: a snapshot taken in between would show live host terminals as dead and the UI would reopen/prune them.
       await adoptTerminals(project);
       projects.set(id, project);
@@ -539,7 +541,7 @@ function closeProject(project, { force = false, detach = false, keepChats = deta
     if (!force && busyChats) throw fault('PROJECT_BUSY', `응답 중이거나 백그라운드 작업이 있는 채팅 ${busyChats}개가 있습니다.`, 409);
     projects.delete(project.id);
     for (const socket of clients) socket.projects.delete(project.id);
-    project.watcher?.close();
+    project.watcher?.close(); closeGitWatch(project);
     for (const terminal of project.terminals.values()) detach ? terminal.native.detach() : terminal.native.close();
     project.terminals.clear();
     // Chats keep their transcript and Claude session id on disk; closing only ends the child, and the next message resumes it.
@@ -574,6 +576,43 @@ async function gitStamp(root) {
 }
 function watchProject(project) {
   return watchProjectFiles(project.root, paths => { project.fsVersion++; broadcast(project, { type: 'fs', paths }); });
+}
+// The roots the Git panel reads (a repository's folder, or its ADE worktree while that is on), each with a watcher on its git folders and, for a
+// worktree (outside the project folder, so the project watcher does not see it), on its files. A change bumps that root's versions, which key the
+// status cache, and tells the windows (`git/changed`, at most every 300 ms) so they read status when it changed instead of every few seconds.
+function gitChanged(project) {
+  if (project.gitNotice) return;
+  project.gitNotice = setTimeout(() => { project.gitNotice = null; if (projects.get(project.id) === project) broadcast(project, { type: 'git/changed' }); }, 300);
+  project.gitNotice.unref?.();
+}
+async function syncGitWatch(project) {
+  // Same choice as the routes (repositoryRuntime): a repository's worktree is read only in a multi-repository project.
+  const roots = new Map(project.repositories.map(repo => project.multiRepo && repo.worktreeEnabled ? [repo.worktreePath, true] : [repo.path, false]));
+  project.gitWatch ??= new Map();
+  for (const [root, entry] of project.gitWatch) if (!roots.has(root)) { entry.git?.close(); entry.files?.close(); project.gitWatch.delete(root); }
+  for (const [root, worktree] of roots) {
+    if (project.gitWatch.has(root)) continue;
+    const entry = { version: 0, fsVersion: 0, git: null, files: null };
+    project.gitWatch.set(root, entry);
+    const found = await gitFolders(root);
+    if (found) entry.git = watchGitFolders([found.dir, found.common], () => { entry.version++; gitChanged(project); });
+    if (worktree) entry.files = watchProjectFiles(root, () => { entry.fsVersion++; gitChanged(project); });
+  }
+}
+function closeGitWatch(project) {
+  clearTimeout(project.gitNotice); project.gitNotice = null;
+  for (const entry of project.gitWatch?.values() ?? []) { entry.git?.close(); entry.files?.close(); }
+  project.gitWatch?.clear();
+}
+// What a status read of `root` is keyed on: git's own files (the times of index, HEAD and logs/HEAD, which a command run a moment ago has already
+// changed, plus the git watcher's count for the rest: refs, packed-refs, a fetch) and the files (the project watcher, or the worktree's own).
+// null when the files are not watched: then every read runs git.
+async function gitReadKey(project, root, worktree) {
+  const watch = project.gitWatch?.get(root);
+  const files = worktree ? (watch?.files?.watching ? `w${watch.fsVersion}` : null) : (project.watcher?.watching ? `p${project.fsVersion}` : null);
+  if (!files) return { files: null, key: null };
+  const stamp = await gitStamp(root);
+  return { files, key: stamp ? `${stamp}|${watch?.git?.watching ? `g${watch.version}` : 'g-'}|${files}` : null };
 }
 function snapshot(project) {
   return { id: project.id, root: project.root, multiRepo: project.multiRepo, repositories: project.repositories.map(({ id, name, path: repoPath, worktreeEnabled, worktreePath, branch }) => ({ id, name, path: repoPath, worktreeEnabled, worktreePath: worktreeEnabled ? worktreePath : null, branch: worktreeEnabled ? branch : null })), ui: project.state.ui,
@@ -1185,13 +1224,13 @@ async function route(action, input, project, plugin = null) {
     }
     case 'git/status': {
       // This runs on every refresh, so the branch comes from the status header instead of separate git calls.
-      // `git status` reads every file's metadata in the worktree, every few seconds per visible project. While the watcher saw no change
-      // under the project and git's own files are untouched (gitStamp), the last answer stands, for at most 15 s: the watcher skips
-      // build/output folders, which a few repositories do track.
-      const fsVersion = project.fsVersion, stamp = !repo?.worktreeEnabled && project.watcher?.watching ? await gitStamp(workspace.root) : null;
+      // `git status` reads every file's metadata in the worktree. While neither the files nor git's own folder changed (gitReadKey), the last answer
+      // stands, for at most 30 s: the watcher skips build/output folders, which a few repositories do track. An ADE worktree is keyed the same way.
+      // --no-optional-locks: the read does not rewrite .git/index (which would look like a change to the watcher and to the next read).
+      const read = await gitReadKey(project, workspace.root, Boolean(repo?.worktreeEnabled)), key = read.key;
       const last = project.gitStatus.get(workspace.root);
-      if (stamp && last?.stamp === stamp && last.fsVersion === fsVersion && Date.now() - last.at < 15_000) return last.result;
-      const output = await runtime.processes.exec('git', ['status', '--porcelain=v1', '-z', '--branch']);
+      if (key && last?.key === key && Date.now() - last.at < 30_000) return last.result;
+      const output = await runtime.processes.exec('git', ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--branch']);
       if (output.exitCode !== 0) throw new Error(output.stderr);
       const entries = output.stdout.split('\0'), changes = [];
       let header = '';
@@ -1204,16 +1243,15 @@ async function route(action, input, project, plugin = null) {
       }
       // Line counts change only with the working tree (which the project watcher sees) or with what status reports, so while
       // neither changed a recent count is reused and an idle poll costs one git process instead of two (or three).
-      // A worktree lives outside the watched project folder, so its counts are always read again.
       // Untracked files' line counts are kept the same way, so an idle poll reads none of them.
       const cached = project.gitStats.get(workspace.root);
       let stats, untracked;
-      if (!repo?.worktreeEnabled && project.watcher?.watching && cached?.status === output.stdout && cached.fsVersion === fsVersion && Date.now() - cached.at < 30_000) ({ stats, untracked } = cached);
+      if (read.files && cached?.status === output.stdout && cached.files === read.files && Date.now() - cached.at < 30_000) ({ stats, untracked } = cached);
       else {
-        const headDiff = await runtime.processes.exec('git', ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--numstat', 'HEAD']);
+        const headDiff = await runtime.processes.exec('git', ['--no-optional-locks', '--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--numstat', 'HEAD']);
         stats = headDiff.exitCode === 0 ? [headDiff.stdout] : [
-          (await runtime.processes.exec('git', ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--numstat'])).stdout,
-          (await runtime.processes.exec('git', ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--cached', '--numstat'])).stdout
+          (await runtime.processes.exec('git', ['--no-optional-locks', '--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--numstat'])).stdout,
+          (await runtime.processes.exec('git', ['--no-optional-locks', '--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--cached', '--numstat'])).stdout
         ];
         untracked = new Map();
         for (const change of changes.filter(item => item.status === '??')) {
@@ -1226,7 +1264,7 @@ async function route(action, input, project, plugin = null) {
             else if (!['BINARY_FILE', 'UNSUPPORTED_FILE'].includes(error.code)) throw error;
           }
         }
-        project.gitStats.set(workspace.root, { status: output.stdout, fsVersion, at: Date.now(), stats, untracked });
+        project.gitStats.set(workspace.root, { status: output.stdout, files: read.files, at: Date.now(), stats, untracked });
       }
       let additions = 0, deletions = 0;
       const perFile = new Map();
@@ -1249,11 +1287,20 @@ async function route(action, input, project, plugin = null) {
       }
       const listed = changes.filter(change => change.status !== '??' || untracked.get(change.path) !== null);
       const result = { branch: branchFromHeader(header) ?? await currentBranch(runtime), changes: listed, clean: listed.length === 0, additions, deletions };
-      if (stamp) project.gitStatus.set(workspace.root, { stamp, fsVersion, at: Date.now(), result });
+      if (key) project.gitStatus.set(workspace.root, { key, at: Date.now(), result });
       return result;
     }
     // The Git tool window: history graph, one commit, a file of a commit, and the operations its menus run.
-    case 'git/log': return readLog(runtime, input);
+    case 'git/log': {
+      // The history window asks with the signature it holds. While nothing under .git or the files changed (gitReadKey), its answer still stands:
+      // no for-each-ref, rev-parse and state reads on every safety poll.
+      const { key } = await gitReadKey(project, workspace.root, Boolean(repo?.worktreeEnabled));
+      const last = project.gitLogs?.get(workspace.root);
+      if (key && typeof input.signature === 'string' && last?.key === key && last.limit === input.limit && last.reply.signature === input.signature && Date.now() - last.at < 30_000) return last.reply;
+      const value = await readLog(runtime, input);
+      if (key) (project.gitLogs ??= new Map()).set(workspace.root, { key, limit: input.limit, at: Date.now(), reply: { unchanged: true, signature: value.signature, state: value.state } });
+      return value;
+    }
     case 'git/paths': return pathCommits(runtime, input);
     case 'git/commit-details': return commitDetails(runtime, input);
     case 'git/commit-file': return commitFile(runtime, input);
@@ -1283,6 +1330,7 @@ async function route(action, input, project, plugin = null) {
       repo.worktreeEnabled = input.enabled;
       project.state.gitRepositories[repo.id] = { worktreeEnabled: input.enabled };
       await project.save();
+      await syncGitWatch(project); gitChanged(project);
       return {};
     });
     case 'git/worktree/integrate': return project.mutation(async () => {
@@ -1690,12 +1738,12 @@ async function route(action, input, project, plugin = null) {
     }
     case 'files/directory': return { entries: await projectDirectory(workspace, input.path) };
     case 'files/git-status': {
-      // The tree's git colours. Same reuse rule as git/status: while the watcher saw nothing and git's own files are untouched, the last answer stands (at most 15 s).
-      const fsVersion = project.fsVersion, stamp = project.watcher?.watching ? await gitStamp(workspace.root) : null;
+      // The tree's git colours. Same reuse rule as git/status: while the files and git's own folder are unchanged, the last answer stands (at most 30 s).
+      const { key } = await gitReadKey(project, workspace.root, Boolean(repo?.worktreeEnabled));
       const last = project.treeStates?.get(workspace.root);
-      if (stamp && last?.stamp === stamp && last.fsVersion === fsVersion && Date.now() - last.at < 15_000) return last.result;
+      if (key && last?.key === key && Date.now() - last.at < 30_000) return last.result;
       const result = { states: await readTreeStates(runtime) };
-      if (stamp) (project.treeStates ??= new Map()).set(workspace.root, { stamp, fsVersion, at: Date.now(), result });
+      if (key) (project.treeStates ??= new Map()).set(workspace.root, { key, at: Date.now(), result });
       return result;
     }
     case 'files/read': {
