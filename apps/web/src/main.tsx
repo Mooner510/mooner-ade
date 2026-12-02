@@ -678,7 +678,7 @@ function Shell() {
       }
       list.push({ id: `proj:${entry.root}`, kind: 'project', label: project, icon: 'folder', detail: entry.root, run: () => setActiveRoot(entry.root) });
     }
-    for (const section of visibleSections(remoteClient === 'phone')) list.push({ id: `set:${section.id}`, kind: 'setting', label: `설정: ${section.label}`, icon: section.icon, run: () => openSettingsSection(section.id) });
+    for (const section of visibleSections(remoteClient === 'phone', isRemote)) list.push({ id: `set:${section.id}`, kind: 'setting', label: `설정: ${section.label}`, icon: section.icon, run: () => openSettingsSection(section.id) });
     return list;
   };
   const paletteHost = useMemo<PaletteHost>(() => ({ entries: () => paletteEntries.current() }), []);
@@ -825,7 +825,7 @@ function Shell() {
       <div className="projects-head">
         {!compact && <strong>{orchestrating ? '오케스트레이터' : '프로젝트'}</strong>}<span className="spacer" />
         {!compact && (orchestrating
-          ? <IconButton icon="plus" label="새 오케스트레이터" onClick={newOrchestrator} />
+          ? <><IconButton icon="settings" label="설정" keys={showAppKey(appKeysOf(settings), 'settings')} onClick={() => { setSettingsAt('orchestration'); setSettingsOpen('default'); }} /><IconButton icon="plus" label="새 오케스트레이터" onClick={newOrchestrator} /></>
           : <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />)}
         <IconButton icon={compact ? 'chevronsRight' : 'chevronsLeft'} label={`사이드바 ${compact ? '펼치기' : '접기'}`} keys={showAppKey(appKeysOf(settings), 'toggleProjects')} onClick={() => setCompact(value => !value)} />
       </div>

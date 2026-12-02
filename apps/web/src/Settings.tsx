@@ -25,6 +25,9 @@ import { trustLabel } from './mcp-trust';
 import { countdownPositionOptions, updatesBridge, type CountdownPosition } from './AppUpdate';
 import { ApiError, call, remoteClient } from './transport';
 import { setSwipeOpenChoice, useMobile, useSwipeOpenChoice } from './mobile';
+import { Advanced, Group, Row, lookHover, queryHit, settingsQuery } from './settings-rows';
+import { OrchestrationSection } from './orchestration/OrchSettings';
+export { lookHover };
 
 type Desktop = { setZoom(percent: number): void; appInfo(): Promise<{ version: string; dev?: boolean; lastSignature?: string }>; checkUpdate(): Promise<string>; getBetaUpdates(): Promise<boolean>; setBetaUpdates(beta: boolean): Promise<boolean>; getSystemCa(): Promise<boolean>; setSystemCa(on: boolean): Promise<boolean> };
 const desktop = () => (window as unknown as { adeDesktop?: Partial<Desktop> }).adeDesktop;
@@ -145,7 +148,7 @@ function AboutSettings() {
   </>;
 }
 
-import { sections, settingsSections, visibleSections, PHONE_HIDDEN, type Section } from './settings-sections';
+import { sections, settingsSections, visibleSections, PHONE_HIDDEN, REMOTE_HIDDEN, type Section } from './settings-sections';
 export { settingsSections, type Section };
 
 // Wipes every setting, so it lives at the bottom of 정보 (not in the nav a thumb can hit) and asks once more.
@@ -483,36 +486,6 @@ function ShellSetting({ settings, set }: { settings: Settings; set<K extends key
   </Row>;
 }
 
-const settingsQuery = createContext('');
-function queryHit(query: string, text: string) {
-  const q = query.trim().toLowerCase();
-  return !q || text.toLowerCase().includes(q);
-}
-
-// Rarely changed settings, folded away so the common ones stay short. Search opens them so those rows can match.
-function Advanced({ children }: { children: ReactNode }) {
-  const searching = useContext(settingsQuery).trim() !== '';
-  return <details className="setting-advanced" key={searching ? 'open' : 'shut'} open={searching || undefined}><summary><Icon name="chevronDown" size={14} />고급 옵션</summary>{children}</details>;
-}
-
-// `preview` names the appearance sample. `false` keeps the preview column and says there is nothing to show.
-// A theme card handles its own sample, so the row does not wipe the theme the pointer is already on.
-export const lookHover = createContext<{ id: string; set(id: string, theme?: string): void }>({ id: '', set() {} });
-function Row({ title, hint, preview, children }: { title: string; hint?: string; preview?: string | false; children: ReactNode }) {
-  const look = useContext(lookHover);
-  if (!queryHit(useContext(settingsQuery), `${title} ${hint ?? ''}`)) return null;
-  const show = preview === undefined ? undefined : (event: { target: EventTarget }) => {
-    if (preview === 'theme' && (event.target as Element).closest?.('.theme-list button')) return;
-    look.set(preview || 'none');
-  };
-  const hot = Boolean(preview && preview !== 'theme' && look.id === preview);
-  return <div className={`setting-row${hot ? ' hot' : ''}`} onMouseEnter={show} onFocusCapture={show}><div><strong>{title}</strong>{hint && <small>{hint}</small>}</div><div className="setting-control">{children}</div></div>;
-}
-
-function Group({ title, children }: { title?: string; children: ReactNode }) {
-  return <div className="setting-block">{title && <h4 className="setting-group">{title}</h4>}{children}</div>;
-}
-
 // What the approval card's "이 도구 신뢰" / "이 MCP 신뢰" added: allowed without asking until removed here. (Codex asks MCP tools through its own question, which names no server, so it has none.)
 function McpTrustList({ provider, settings, onChange }: { provider: 'claude' | 'cursor'; settings: Settings; onChange(settings: Settings): void }) {
   const list = settings.mcpTrust[provider];
@@ -738,9 +711,9 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
   // The phone app: the PC's settings (what this page edits, and does not keep: main.tsx) or this device's own, which live in the app.
   const phone = remoteClient === 'phone', [scope, setScope] = useState<'pc' | 'device'>('pc'), device = phone && scope === 'device';
   const searching = !device && query.trim() !== '';
-  const listed = visibleSections(phone);
+  const listed = visibleSections(phone, isRemote);
   const active: Section = listed.some(item => item.id === section) ? section : 'appearance'; // a link to a section the phone does not show lands on the first
-  const shown = (id: Section) => !device && (!phone || !PHONE_HIDDEN.includes(id)) && (searching || active === id);
+  const shown = (id: Section) => !device && (!phone || !PHONE_HIDDEN.includes(id)) && (!isRemote || !REMOTE_HIDDEN.includes(id)) && (searching || active === id);
   const missing = useMissingAgents(true);
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...settings, [key]: value });
   const number = (key: 'fontSize' | 'terminalFontSize' | 'scrollback' | 'sidebarWidth' | 'diffRefresh' | 'lineHeight' | 'cacheWarn' | 'cacheSendWarnMinutes' | 'idleCompactMinK' | 'usageRefresh' | 'letterSpacing' | 'scrollSensitivity' | 'minimumContrast' | 'diffContextLines' | 'systemRefresh' | 'reviewWidth' | 'chatFontSize' | 'chatComposerMax' | 'uiZoom' | 'diffComputeMs', min: number, max: number, step = 1) =>
@@ -1033,6 +1006,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
               <input type="checkbox" role="switch" aria-label="데이터 절약" checked={dataSaverChoice()} onChange={event => setDataSaver(event.target.checked)} /></Row>
           </Group>}
         </SectionFrame>}
+        {shown('orchestration') && <SectionFrame label="오케스트레이션" searching={searching}><OrchestrationSection settings={settings} onChange={onChange} /></SectionFrame>}
         {shown('git') && <SectionFrame label="Git" searching={searching}>
           <GitSettings settings={settings} set={set} />
           <Group title="파일 트리">

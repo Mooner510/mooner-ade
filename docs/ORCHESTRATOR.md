@@ -34,7 +34,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 ## 화면
 
 - **모드 스위치**(`main.tsx`): 사이드바 맨 위에서 ADE와 오케스트레이션을 오갑니다(설정 `appMode`). 오케스트레이션 쪽에는 확인 필요 개수가 붙습니다. 프로젝트 화면은 가려질 뿐 그대로 살아 있어 터미널과 채팅이 계속 돕니다. 원격으로 연 창에는 스위치가 없습니다.
-- **목록**(`orchestration/OrchestratorList.tsx`): 프로젝트 목록 자리에 오케스트레이터가 나옵니다. 메뉴에서 이름 바꾸기, 보관, 삭제(대화와 기록이 함께 지워지므로 먼저 묻습니다).
+- **목록**(`orchestration/OrchestratorList.tsx`): 프로젝트 목록 자리에 오케스트레이터가 나옵니다. 메뉴에서 이름 바꾸기, 설정(그 오케스트레이터의 선택, 아래 "설정"), 보관, 삭제(대화와 기록이 함께 지워지므로 먼저 묻습니다). 목록 머리의 톱니바퀴는 설정 창을 "오케스트레이션" 섹션으로 엽니다(이 모드에서는 프로젝트 화면의 설정 버튼이 가려져 있습니다).
 - **개발 폴더**(`DevFolders.tsx`, 서버 `orchestration/discover.js`): 처음 켤 때 앱이 모델 없이 후보(ADE가 아는 프로젝트의 상위 폴더, 홈 아래 흔한 이름 중 저장소가 있는 폴더)를 보여 줍니다. 15초 동안 손대지 않으면 후보 그대로 확정하고, 건드리면 기다립니다. 자동 접근 오케스트레이터는 이 폴더 안에서만 프로젝트를 찾습니다.
 - **만들기**(`NewOrchestrator.tsx`): 이름과 프로젝트 접근(자동, 수동)을 고릅니다. 두 번째부터는 하나로 충분하다는 안내가 붙습니다.
 - **대화**(`OrchestrationView.tsx`): 실제 채팅 화면(`ChatPane`의 `embed="orchestrator"`)을 그대로 씁니다. 탭 도구, AI 전환, 이전 대화 불러오기, worktree 시작은 없습니다. 답은 첫 문장 한 줄로 보이고(`orchestration/digest.ts`) 누르면 전체가 펼쳐집니다.
@@ -47,12 +47,13 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **worktree와 추가 폴더**: `runner_start`의 `worktree: true`면 러너가 자기 git worktree와 브랜치에서 일하고(첫 메시지 때 ADE가 만듭니다), 기본은 프로젝트 폴더 그대로입니다. 사용자가 프로젝트에 "항상"이나 "사용 안 함"을 고정했으면 그것이 이깁니다. `add_dirs`는 러너가 더 쓸 수 있는 폴더 8개까지이고 오케스트레이터의 프로젝트 안이어야 합니다(Cursor 러너는 받지 않음).
 - **창 없는 프로젝트**: ADE에 열려 있지 않은 프로젝트는 서버가 창 없이 엽니다(최근 목록에 넣지 않고 파일과 Git을 감시하지 않음). 사용자가 같은 폴더를 열면 보통 프로젝트가 되고, 닫아도 러너가 남아 있으면 러너만 계속 돕니다. 러너는 프로젝트당 채팅 16개 제한에 들지 않고 오케스트레이터의 상한(`runners.maxActive`)으로 셉니다.
 - **상태**: `live`(세션 열림) → `parked`(세션만 닫힘, 대화는 남아 `runner_send`로 이어 감) → `archived`(은퇴). 탭에서 러너를 닫아도 화면에서만 사라집니다. 오케스트레이터를 지우면 러너의 대화도 함께 지워집니다.
+- **상한과 보관**: 동시에 `live`인 러너는 `runners.maxActive`개(기본 4)까지입니다. `parked`인 채 `runners.keepDays`일(기본 7) 동안 다시 쓰이지 않은 러너는 서버가 `archived`로 옮깁니다(`sweep`: 서버 시작 때와 한 시간마다, 일지에 `runner_close`와 `by: 'keep'`). 대화는 지우지 않아 읽기와 검색은 계속 됩니다. 두 값은 설정에서 바꾸고, 사용자가 오케스트레이터에게 말해서 바꿀 수도 있습니다(`runner_limits`: 그 오케스트레이터 자신의 값만, 앱의 범위 안에서).
 - **일 보내기**: 서버가 버스 머리글([AGENT_BUS.md](AGENT_BUS.md))을 직접 씁니다. 위임 줄, 마무리 범위(`finish` 줄: 전역 설정을 오케스트레이터의 선택이 덮음), 오케스트레이터 대화에서 사용자가 직접 한 말의 인용이 들어갑니다. 권한은 자동 모드(안전한 것은 실행, 위험한 것만 승인 요청)로 시작합니다.
 - **깨우기**(`orchestration/wake.js`): 러너의 턴이 끝나거나 멈추면 2초 묶어 오케스트레이터 채팅에 `[ADE orchestration #태그]` 알림을 보냅니다(`by: 'ade'`, 사용자 말로 인용되지 않음). 출력 없이 멈춘 러너(설정 `stallMinutes`)도 한 번 알립니다. 상한은 오케스트레이터당 시간에 30번, 러너당 6번이고, 넘친 것은 다음 알림에 개수로만 적힙니다. 승인 대기는 깨우지 않습니다(확인 필요로 갑니다).
 - **재시작**: 서버가 시작할 때 오케스트레이터 채팅과 `live` 러너를 다시 엽니다. 프로젝트 폴더가 없어진 러너는 `parked`가 됩니다.
 - **채팅별 키**(`orchestration/keys.js`): 모든 채팅이 같은 MCP 주소와 토큰을 쓰므로 채팅 id만으로는 누가 불렀는지 증명되지 않습니다. 서버가 채팅 id를 서명해(`<데이터 폴더>/orchestration/key`) 그 채팅의 MCP 파일에 `X-Ade-Key`로 넣고, 도구 호출은 그 키가 맞을 때만 그 채팅의 것으로 봅니다.
 
-오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `runner_compact`, `ask_user`, `task_upsert`, `decision_log`, `report_publish`, `projects_find`, `project_register`, `project_request`, `claims_list`, `claims_release`, `notes_read`, `notes_write`, `usage`, `queue_add`, `queue_list`, `queue_cancel`. 러너의 도구: `ask_user`, `task_done`, `report_block`, `claim`, `release`, `notes_read`, `notes_append`.
+오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `runner_compact`, `runner_limits`, `ask_user`, `task_upsert`, `decision_log`, `report_publish`, `projects_find`, `project_register`, `project_request`, `claims_list`, `claims_release`, `notes_read`, `notes_write`, `usage`, `queue_add`, `queue_list`, `queue_cancel`. 러너의 도구: `ask_user`, `task_done`, `report_block`, `claim`, `release`, `notes_read`, `notes_append`.
 
 ## 확인 필요
 
@@ -191,6 +192,25 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **기록**: 에이전트가 압축을 알리면(자동, 수동, 유휴) 러너 줄의 `compactions`에 `{ at, trigger, pre, post }`로 남기고(최근 20개) 일지에 `compact`로 적습니다. `overview`는 창, 유휴 압축 여부, 횟수와 마지막 압축을 돌려줍니다.
 - 화면: 러너 줄에 컨텍스트 크기와 압축되는 지점(모델의 창보다 작을 때), 압축 횟수가 나오고, 횟수에 올리면 마지막 압축의 전후 크기가 보입니다.
 
+## 설정
+
+두 층입니다(`orchestration/settings.js`). 화면은 둘 다 `apps/web/src/orchestration/OrchSettings.tsx`이고 설정 창의 행(`settings-rows.tsx`)을 그대로 씁니다.
+
+- **전역 기본값**: 설정 창의 "오케스트레이션" 섹션(설정 `orchestration`, 에이전트가 바꿀 수 없는 잠긴 키). 서버는 범위를 벗어난 값을 고쳐 받지 않고 통째로 거절하므로, 화면의 입력은 범위 안의 값이 됐을 때만 저장합니다.
+
+| 묶음 | 항목 | 기본값 |
+| --- | --- | --- |
+| 개발 폴더 | 자동 접근 오케스트레이터가 프로젝트를 찾는 폴더(16개까지) | 처음 켤 때 확정한 목록 |
+| 러너 | 동시에 여는 러너(1에서 16), 쉬는 러너 보관(1에서 365일), 응답 없음 알림(2에서 120분) | 4, 7일, 10분 |
+| 마무리 | 작업을 마치면(보고만, 커밋, 커밋하고 푸시, PR까지), PR 대상 브랜치, 추가 지시 | 커밋하고 푸시 |
+| 압축 | 자동 압축과 창(천 토큰 단위 50에서 2000), 유휴 압축 | 388, 켬 |
+| 새 오케스트레이터 | AI 에이전트(Claude Code, Codex), 모델, Effort. 이미 만든 오케스트레이터는 자기 대화의 입력창에서 바꿉니다 | Claude Code, opus, 높음 |
+| 알림 | 확인 필요, 작업 완료, 실패와 멈춤, 사용 제한 | 모두 켬 |
+| 크레딧 | 계정마다 허용과 상한(달러, 0은 상한 없음). 말할 것이 없는 계정은 저장하지 않습니다 | 모두 허용 안 함 |
+
+- **오케스트레이터별**(`o/<id>/config.json`, 창 전용 요청 `orch/config/set`): 목록 메뉴의 "설정"이 여는 창입니다. 프로젝트 접근(자동, 수동)과 프로젝트 목록, ADE 모드의 채팅에게 일도 맡길지(`adeChats`), 그리고 마무리, 러너, 압축을 기본값 대신 따로 정할지(끄면 그 부분 전체가 그 오케스트레이터의 것이 되고, 켜면 지워집니다), 사용 제한(`limit`: 비용 상한, 사용량 한도, 사용량 할당, 계정별로 같은 세 가지)입니다. 바꿀 때마다 바로 저장하고, 서버가 거절하면 저장된 값으로 되돌려 창 안에 이유를 보입니다.
+- 원격으로 연 창과 폰에는 이 섹션이 없습니다(`settings-sections.ts`의 `REMOTE_HIDDEN`).
+
 ## 채팅 판정
 
 `apps/local-server/src/orchestrator.js`는 채팅 하나의 상태를 판정하는 순수 함수입니다. 오케스트레이터의 현황 도구가 씁니다.
@@ -229,6 +249,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - `tests/orchestration-limits.test.mjs`: 제한 규칙 검증과 저장, API 키 계정의 허용과 상한, 구독 계정의 창 소진과 추가 사용, 오케스트레이터 제한(전체 비용, 계정별 창, 계정 하나), 정지와 해제, `usage` 도구.
 - `tests/orchestration-queue.test.mjs`: 넣기 검증, 제때 실행과 알림, 꺼져 있던 동안 지난 예약, 창 초기화 대기와 옮기기, 취소와 지금 실행, 미루기와 실패, 오케스트레이터 보관과 삭제. 시계와 타이머는 가짜입니다.
 - `tests/orchestration-compact.test.mjs`: 러너의 창(설정, 오케스트레이터의 선택, 에이전트별 한계), `runner_set`, `runner_compact`, 압축 기록. 채팅 쪽은 `tests/claude-auto-compact.test.mjs`(창의 우선순위와 설정 파일 내용), `tests/chat-session.test.mjs`(실제 세션: 넘기는 값, 표시, 바꿀 때 재시작), `tests/chat-launch-files.test.mjs`에 있습니다.
+- `scripts/verify/t-orchestration-settings.mjs`: 화면(설정 창의 섹션과 오케스트레이터별 설정 창: 숫자 입력과 범위, 스위치, 선택, 폴더 추가와 빼기, 계정별 크레딧, 기본값 덮기와 되돌리기, 제한 규칙, 검색). 저장된 값은 서버에서 다시 읽어 확인합니다. 보관 기간과 `runner_limits`는 `tests/orchestration-runners.test.mjs`, 섹션 목록은 `tests/settings-sections.test.mjs`에 있습니다.
 - `scripts/verify/t-orchestration-queue.mjs`: 화면(예약 목록, 취소, 사용 제한 줄). 예약과 정지는 세션 데이터에 써 넣고 서버를 다시 읽힙니다.
 - `scripts/verify/t-orchestration-access.mjs`: 화면(프로젝트 요청 카드와 알림 카드, 프로젝트 목록, worktree 규칙, 메모 편집, 선점 해제). 카드와 선점은 세션 데이터에 써 넣고 서버를 다시 읽힙니다.
 - `scripts/verify/t-orchestration-inbox.mjs`: 화면(스위치의 개수, 카드, 답하기와 닫기, 러너 승인). 공용 세션에는 내장 플러그인이 없어 질문을 장부에 써 넣고 서버를 다시 읽힙니다. 승인 부분은 세션의 `claude`가 가짜일 때만 돕니다.

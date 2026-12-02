@@ -116,6 +116,33 @@ test('only so many runners are live; a parked one keeps its conversation and is 
   await assert.rejects(r.call('runner_set', { runner: a }), { code: 'INVALID_INPUT' });
 });
 
+test('a parked runner is retired after the keep time, and the orchestrator changes its own limits when told to', async t => {
+  const r = await rig(t), day = 86_400_000;
+  const a = (await r.call('runner_start', { project: r.allowed, task: '첫 일' })).runner, b = (await r.call('runner_start', { project: r.allowed, task: '둘째 일' })).runner;
+  await r.call('runner_close', { runner: a });
+  r.tick(6 * day); await r.runners.sweep();
+  const stateOf = async id => (await r.store.ledger(r.entry.id)).runners.find(item => item.id === id).state;
+  assert.deepEqual([await stateOf(a), await stateOf(b)], ['parked', 'live'], 'not yet, and a live runner is never swept');
+  // Continued and parked again: the keep time counts from the last time it was put to rest.
+  await r.call('runner_close', { runner: b });
+  r.tick(2 * day); r.changes.length = 0; await r.runners.sweep();
+  assert.deepEqual([await stateOf(a), await stateOf(b)], ['archived', 'parked']);
+  assert.equal(r.changes.length, 1, 'the windows are told once');
+  assert.deepEqual((await r.store.readJournal(r.entry.id)).filter(line => line.by === 'keep').map(line => [line.kind, line.runner, line.state]), [['runner_close', a, 'archived']]);
+  await assert.rejects(r.call('runner_send', { runner: a, message: '이어서' }), { code: 'NOT_FOUND' });
+  assert.deepEqual((await r.call('runner_search', { query: '비밀번호', runner: a })).hits.map(hit => hit.runner), [a], 'its conversation is still read');
+
+  // The user's limits, changed through the orchestrator because the user said so: this orchestrator's own, inside the app's bounds.
+  assert.deepEqual(await r.call('runner_limits'), { max_active: 2, keep_days: 7, live: 0 });
+  assert.deepEqual(await r.call('runner_limits', { max_active: 3, keep_days: 1 }), { max_active: 3, keep_days: 1, live: 0 });
+  assert.deepEqual((await r.store.config(r.entry.id)).runners, { maxActive: 3, keepDays: 1 });
+  for (const wrong of [{ max_active: 0 }, { max_active: 17 }, { keep_days: 366 }, { keep_days: 1.5 }, { max_active: '3' }]) await assert.rejects(r.call('runner_limits', wrong), { code: 'INVALID_INPUT' }, JSON.stringify(wrong));
+  for (const task of ['하나', '둘', '셋']) await r.call('runner_start', { project: r.allowed, task });
+  await assert.rejects(r.call('runner_start', { project: r.allowed, task: '넷' }), { code: 'RUNNER_LIMIT' });
+  r.tick(day); await r.runners.sweep();
+  assert.equal(await stateOf(b), 'archived', 'the shorter keep time applies to what already rests');
+});
+
 test('the orchestrator reads and searches its runners, open or not', async t => {
   const r = await rig(t);
   const a = (await r.call('runner_start', { project: r.allowed, task: '로그인을 고쳐라' })).runner, chat = r.projects.get('p-allowed').chats.get(a);
@@ -228,7 +255,7 @@ test('a tool call is a chat\'s own only with that chat\'s key', async t => {
   assert.deepEqual(toolsFor(''), []);
   await assert.rejects(callTool({ role: '', orch: '' }, 'overview', {}), { code: 'FORBIDDEN' });
   await assert.rejects(callTool({ role: 'runner', orch: 'o' }, 'runner_start', {}), { code: 'FORBIDDEN' }, 'a runner starts no runner');
-  assert.deepEqual(toolsFor('orchestrator').map(tool => tool.name).sort(), ['overview', 'runner_close', 'runner_compact', 'runner_read', 'runner_search', 'runner_send', 'runner_set', 'runner_start', 'runner_stop']);
+  assert.deepEqual(toolsFor('orchestrator').map(tool => tool.name).sort(), ['overview', 'runner_close', 'runner_compact', 'runner_limits', 'runner_read', 'runner_search', 'runner_send', 'runner_set', 'runner_start', 'runner_stop']);
 });
 
 test('the bus writes an orchestrator\'s delegation from the roles the server read, never from what the agent says', async () => {
