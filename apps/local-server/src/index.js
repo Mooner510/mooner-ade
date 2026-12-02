@@ -53,6 +53,8 @@ import { terminalAsks, terminalTitle } from './terminal-question.js';
 import { chatLaunchFiles } from './chat-launch-files.js';
 import { toolsFor, callTool } from './orchestration/tools.js';
 import { createOrchStore } from './orchestration/store.js';
+import { createReports } from './orchestration/reports.js';
+import { appFrameCsp, appFrameHtml, appUrl } from './orchestration/app-frame.js';
 import { createOrchRoutes } from './orchestration/routes.js';
 import { effective, orchestrationSettings } from './orchestration/settings.js';
 import { devFolderCandidates } from './orchestration/discover.js';
@@ -661,7 +663,21 @@ const orchInbox = createInbox({ store: orchStore, host: {
   member: (projectId, chatId) => { const chat = projects.get(projectId)?.chats.get(chatId), role = chat?.role?.() ?? ''; return role ? { role, orchId: chat.orch() } : null; },
   changed: orchChanged
 } });
-const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners });
+// The ports that are ADE's own: its server and the servers its plugins give the agents. A report may not frame them as "an app of the project".
+const adePorts = () => [Number(new URL(origin).port || 80), ...[...JSON.stringify(agentMcpServerList()).matchAll(/(?:127\.0\.0\.1|localhost):(\d{2,5})/g)].map(match => Number(match[1]))];
+// What a task produced, as blocks the user looks at (orchestration/reports.js). A block's files are read with the refusals of a chat's own media.
+const orchReports = createReports({ store: orchStore, host: {
+  chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
+  media: (place, wanted) => openChatMedia({ cwd: place.cwd, mediaDir: place.mediaDir, state: () => ({ cwd: place.activeCwd }) }, wanted),
+  file: async (cwd, wanted) => {
+    const workspace = new LocalWorkspace(cwd), target = await workspace.resolve(wanted).catch(() => { throw fault('INVALID_INPUT', 'The file must be inside the working folder.'); });
+    return { target, rel: path.relative(workspace.root, target) };
+  },
+  git: (cwd, args) => new Promise(resolve => execFile('git', ['-C', cwd, ...args], { windowsHide: true, timeout: 8000, maxBuffer: 4 << 20 }, (error, stdout) => resolve(error ? null : stdout))),
+  reserved: adePorts,
+  changed: orchChanged
+} });
+const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners, reports: orchReports });
 // A runner that works without any output is reported to its orchestrator (runners.js tick); the check runs only while runners are open.
 setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); }, 60_000).unref();
 
@@ -2122,6 +2138,17 @@ const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, origin);
     if ((url.pathname === '/chat-media' || url.pathname === '/project-media') && (request.method === 'GET' || request.method === 'HEAD')) {
       await (url.pathname === '/chat-media' ? serveChatMedia : serveProjectMedia)(request, response, url.searchParams);
+    } else if (url.pathname === '/orch-media' && (request.method === 'GET' || request.method === 'HEAD')) {
+      // A picture or video a report holds (orchestration/reports.js): only what a block of that report names.
+      if (!authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
+      const named = key => text(url.searchParams.get(key), '보고서 파일', 64);
+      await sendMedia(request, response, await orchReports.media(named('orch'), named('report'), named('asset')));
+    } else if (url.pathname === '/orch-app-frame.html' && request.method === 'GET') {
+      // The one page that frames a running app of this computer for a report (orchestration/app-frame.js): its policy allows that app and nothing else.
+      if (!authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
+      const app = appUrl(url.searchParams.get('url'), adePorts());
+      response.setHeader('Content-Security-Policy', appFrameCsp(app)); response.setHeader('Content-Type', 'text/html; charset=utf-8'); response.setHeader('Cache-Control', 'no-store');
+      response.end(appFrameHtml(app));
     } else if (url.pathname.startsWith('/api/')) {
       if (request.method !== 'POST' || !trusted(request)) throw fault('UNTRUSTED_ORIGIN', '동일 출처 POST만 허용됩니다.', 403);
       const wideBody = url.pathname.startsWith('/api/feedback/image/') || url.pathname === '/api/files/upload' || (verifyPlugins && url.pathname === '/api/verify/plugins/uploadZip');

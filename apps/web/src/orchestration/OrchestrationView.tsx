@@ -3,17 +3,20 @@
 // `embed`), bound to ADE's internal project where the orchestrators' chats live, so everything a chat can do works here as it does in a tab.
 // Two arrangements of the same four parts (settings.orchestrationLayout): the board (tasks at the left; what waits, the selected task and the
 // conversation stacked beside them) and three columns (the conversation, the progress, the selected task).
-import { memo, useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
 import { ChatPane } from '../ChatPane';
-import type { Settings } from '../Editor';
+import type { DiffLayoutChoice, Settings } from '../Editor';
+import type { OpenTarget } from '../ide-open';
 import { QuickInput, type QuickItem, type QuickRequest } from '../QuickInput';
 import type { Hub } from '../Workspace';
 import { TaskDetail, TaskList } from './Board';
+import { useFileChips, useLinkChips } from './chips';
 import { useChatCtx } from './chat-ctx';
 import { DevFolders } from './DevFolders';
 import { Inbox } from './Inbox';
 import { NewOrchestrator } from './NewOrchestrator';
+import { TaskReports } from './ReportViewer';
 import { RunnerDrawer } from './RunnerDrawer';
 import { refreshOrchestration, useBoard, type BoardRunner, type OrchState } from './store';
 import './orchestration.css';
@@ -65,6 +68,19 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const readRunner = useCallback((id: string) => { if (current) setReading({ orchId: current.id, runnerId: id }); }, [current?.id]);
   const closeRunner = useCallback(() => setReading(null), []);
   const openInAde = useCallback((item: BoardRunner) => { setReading(null); onOpenRunner({ root: item.root, chatId: item.chatId, agent: item.agent, cwd: item.cwd }); }, [onOpenRunner]);
+  // The chips in the conversation and in reports: this screen answers them while it is in front (a project's workspace does for its tabs).
+  const front = useRef({ active, board, homeId, chatId: current?.chatId ?? '' }); front.current = { active, board, homeId, chatId: current?.chatId ?? '' };
+  useLinkChips(() => front.current.active, pick);
+  useFileChips(() => front.current.active, (target: OpenTarget) => {
+    const runners = front.current.board?.runners ?? [], path = target.path.replace(/\\/g, '/');
+    const wrote = runners.find(item => item.chatId === target.chatId);
+    if (wrote) return { projectId: wrote.projectId, chatId: wrote.chatId };
+    // The orchestrator names files of its runners' projects by their full path: the runner whose folder holds it.
+    const holds = runners.filter(item => path.startsWith(`${item.root.replace(/\\/g, '/')}/`)).sort((a, b) => b.root.length - a.root.length)[0];
+    return holds ? { projectId: holds.projectId } : null;
+  }, pick, report);
+  const home = useMemo(() => ({ projectId: homeId, chatId: current?.chatId ?? '' }), [homeId, current?.chatId]);
+  const setDiffLayout = useCallback((diffLayout: DiffLayoutChoice) => setSettings(all => ({ ...all, diffLayout })), [setSettings]);
   // Nothing on the board yet: the conversation has the screen to itself.
   const hasBoard = Boolean(board && (board.tasks.length || board.runners.some(item => item.state !== 'archived')));
 
@@ -76,7 +92,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     {state && !folders && list.length > 0 && <div className="orch-body" data-board={hasBoard || undefined}>
       {hasBoard && board && <TaskList board={board} selected={task?.id ?? ''} layout={layout} onSelect={selectTask} onRunner={readRunner} onLayout={setLayout} />}
       {current && <Inbox orch={current} state={state} settings={settings} report={report} />}
-      {hasBoard && board && task && <TaskDetail board={board} task={task} onRunner={readRunner} />}
+      {hasBoard && board && task && <TaskDetail board={board} task={task} onRunner={readRunner}><TaskReports board={board} task={task} home={home} settings={settings} onDiffLayout={setDiffLayout} /></TaskDetail>}
       <div className="orch-talk">
         {list.filter(item => shown.includes(item.id)).map(item => <div key={item.id} className="orch-chat" hidden={item.id !== current?.id}>
           <ChatPane embed="orchestrator" leaf={{ id: item.chatId, kind: 'chat', agent: item.agent }} focused={active && item.id === current?.id && !runner} zoomed={false} visible={active && item.id === current?.id} ctx={ctx} onFocus={noop} onZoom={noop} onSplit={noop} />

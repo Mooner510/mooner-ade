@@ -106,13 +106,14 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     async view(orchId) {
       const ledger = await store.ledger(orchId), open = ledger.tasks.filter(task => !CLOSED.includes(task.status));
       const closed = ledger.tasks.filter(task => CLOSED.includes(task.status)).sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0)).slice(0, 5);
-      return { tasks: open.map(task => ({ id: task.id, title: task.title, status: task.status, steps: task.steps.map(step => `[${step.state === 'done' ? 'x' : step.state === 'doing' ? '~' : step.state === 'skipped' ? '-' : ' '}] ${step.text}`), runners: task.runnerIds, ...(task.summary && { summary: task.summary }) })),
+      return { tasks: open.map(task => ({ id: task.id, title: task.title, status: task.status, steps: task.steps.map(step => `[${step.state === 'done' ? 'x' : step.state === 'doing' ? '~' : step.state === 'skipped' ? '-' : ' '}] ${step.text}`), runners: task.runnerIds, ...(task.summary && { summary: task.summary }),
+        ...((ledger.reports ?? []).some(report => report.taskId === task.id) && { reports: ledger.reports.filter(report => report.taskId === task.id).map(report => ({ id: report.id, title: report.title, by: report.by.kind === 'runner' ? report.by.id : 'you', blocks: report.blocks })) }) })),
         closed: closed.map(task => ({ id: task.id, title: task.title, status: task.status })), decisions: await api.decisions(orchId) };
     },
     // What the window draws. `asks` holds the settled questions too: what the user decided belongs to the task's history.
     async board(orchId) {
       const ledger = await store.ledger(orchId), runners = await host.runners(orchId);
-      return { id: orchId, rev: ledger.rev, tasks: ledger.tasks, runners, asks: ledger.asks, decisions: await api.decisions(orchId, 20), config: await store.config(orchId),
+      return { id: orchId, rev: ledger.rev, tasks: ledger.tasks, runners, asks: ledger.asks, reports: ledger.reports ?? [], decisions: await api.decisions(orchId, 20), config: await store.config(orchId),
         totals: { costUsd: runners.reduce((sum, item) => sum + (item.costUsd ?? 0), 0), turns: runners.reduce((sum, item) => sum + (item.turns ?? 0), 0) } };
     }
   };
