@@ -1,6 +1,7 @@
 import { fault, serial } from './files.js';
 import { validMcpTrust } from './mcp-trust.js';
 import { validMinK } from './chat-idle-compact.js';
+import { validOrchestrationSettings } from './orchestration/settings.js';
 
 // Typed into the agent's launch line, so a newline or other control character would run a second command.
 export const validAgentArgs = value => typeof value === 'string' && value.length <= 512 && !/[\x00-\x1f\x7f]/.test(value);
@@ -28,6 +29,10 @@ function validateSettings(settings, invalid) {
     }
   }
   if (settings.mcpTrust !== undefined && !validMcpTrust(settings.mcpTrust)) invalid();
+  // The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md); each orchestrator's own choices are not settings (orchestration/store.js).
+  if (!validOrchestrationSettings(settings.orchestration)) invalid();
+  if (settings.appMode !== undefined && !['ade', 'orchestration'].includes(settings.appMode)) invalid();
+  if (settings.orchestrationLayout !== undefined && !['board', 'columns'].includes(settings.orchestrationLayout)) invalid();
   if (settings.defaultMode !== undefined && !['chat', 'cli'].includes(settings.defaultMode)) invalid();
   if (settings.cursorStyle !== undefined && !['bar', 'block', 'underline'].includes(settings.cursorStyle)) invalid();
   if (settings.sidebarWidth !== undefined && !(Number.isInteger(settings.sidebarWidth) && settings.sidebarWidth >= 160 && settings.sidebarWidth <= 480)) invalid();
