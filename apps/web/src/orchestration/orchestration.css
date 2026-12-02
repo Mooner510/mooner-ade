@@ -230,3 +230,23 @@ dialog.orch-modal { width: min(520px, 94vw); padding: 14px; background: var(--bg
 .orch-notice > code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: var(--mono); font-size: 11px; }
 .orch-notice li { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 .orch-notice .orch-actions { justify-content: flex-end; }
+
+/* ---- spending and the queue: the rules that hold right now and the jobs that wait (QueueList.tsx) ---- */
+.orch-stops h3, .orch-queue h3 { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--faint); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; }
+.orch-queue h3 small { min-width: 16px; padding: 0 5px; line-height: 16px; text-align: center; border-radius: 8px; background: var(--hover); color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: 0; }
+.orch-stops, .orch-queue { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.orch-stops ul, .orch-queue ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.orch-stops li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 2px 6px; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border)); border-radius: 8px; background: var(--bg); font-size: 12px; min-width: 0; }
+.orch-stops li > .icon { flex: none; color: var(--warn); }
+.orch-stops li > span { grid-column: 2 / -1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.orch-stops li > em { grid-column: 2; justify-self: start; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; font-size: 11px; color: var(--muted); }
+.orch-stops li > small { grid-column: 3; color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+.orch-job { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 4px 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); min-width: 0; }
+.orch-job > .icon { flex: none; color: var(--muted); }
+.orch-job[data-status=failed] > .icon { color: var(--error); }
+.orch-job[aria-busy] { opacity: .6; }
+.orch-job-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.orch-job-text > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
+.orch-job-text > small { display: flex; flex-wrap: wrap; gap: 0 6px; min-width: 0; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.orch-job-text > small > i { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; color: var(--faint); }
+.orch-job-actions { flex: none; display: flex; gap: 2px; }

@@ -3,6 +3,7 @@
 // override the defaults where they say something.
 import path from 'node:path';
 import { DONE_POLICIES, finishPolicy } from '../orchestrator.js';
+import { groupLimit } from './limits.js';
 
 export const ORCH_AGENTS = ['claude', 'codex']; // an orchestrator runs on these; Cursor is a runner only
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -81,16 +82,17 @@ export function validOrchestrationSettings(value) {
 export const ACCESS = ['auto', 'manual'], ADE_CHATS = ['coordinate', 'delegate'];
 // One orchestrator's own choices. `access`: 'auto' finds and registers projects itself inside the dev folders; 'manual' works only in `projects`
 // and asks the user for more. `adeChats`: whether it may hand work to the ordinary chats of the ADE mode or only read and coordinate (the default).
-// The optional parts override the app-wide defaults: `commit`, `model`, `runners`, `compact`.
+// The optional parts override the app-wide defaults: `commit`, `model`, `runners`, `compact`. `limit`: what it and its runners may spend (limits.js).
 export function orchConfig(value) {
-  const input = object(value) ?? {};
+  const input = object(value) ?? {}, limit = groupLimit(input.limit);
   return {
     access: ACCESS.includes(input.access) ? input.access : 'manual', projects: folderList(input.projects, LIMITS.projects), adeChats: ADE_CHATS.includes(input.adeChats) ? input.adeChats : 'coordinate',
     ...(object(input.commit) && { commit: finishPolicy(input.commit) }), ...(object(input.model) && { model: model(input.model, ORCH_DEFAULTS.model) }),
-    ...(object(input.runners) && { runners: runners(input.runners, ORCH_DEFAULTS.runners) }), ...(object(input.compact) && { compact: compact(input.compact, ORCH_DEFAULTS.compact) })
+    ...(object(input.runners) && { runners: runners(input.runners, ORCH_DEFAULTS.runners) }), ...(object(input.compact) && { compact: compact(input.compact, ORCH_DEFAULTS.compact) }),
+    ...(limit && { limit })
   };
 }
-const CONFIG_KEYS = ['access', 'projects', 'adeChats', 'commit', 'model', 'runners', 'compact'];
+const CONFIG_KEYS = ['access', 'projects', 'adeChats', 'commit', 'model', 'runners', 'compact', 'limit'];
 // A change from the window: known keys only; `null` removes an override. An unknown key or a wrong value gives null (nothing is saved).
 export function patchConfig(current, patch) {
   const input = object(patch);
@@ -99,6 +101,7 @@ export function patchConfig(current, patch) {
   if (input.adeChats !== undefined && !ADE_CHATS.includes(input.adeChats)) return null;
   if (input.projects !== undefined && (!Array.isArray(input.projects) || folderList(input.projects, LIMITS.projects).length !== input.projects.length)) return null;
   if (input.commit != null && (!object(input.commit) || (input.commit.policy !== undefined && !DONE_POLICIES.includes(input.commit.policy)))) return null;
+  if (input.limit != null && groupLimit(input.limit) === undefined) return null;
   const merged = { ...current, ...input };
   for (const key of ['commit', 'model', 'runners', 'compact']) if (input[key] === null) delete merged[key]; else if (input[key] !== undefined && !object(input[key])) return null;
   return orchConfig(merged);

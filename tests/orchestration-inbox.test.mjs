@@ -260,7 +260,8 @@ test('what a window says about an event: who, what, and which sound', () => {
   assert.deepEqual(orchNotice({ kind: 'done', orchId: 'o', title: '오케', reason: 'done', detail: '끝났습니다.' }), { title: '오케 - 작업 완료', body: '끝났습니다.', sound: 'done' });
   for (const notice of [orchNotice({ kind: 'needs', orchId: 'o', title: 't', runner: 'r', reason: 'approval', detail: 'd' }), orchNotice({ kind: 'done', orchId: 'o', title: 't' })]) assert.doesNotMatch(notice.title + notice.body, /·/, 'no middle dot in what the user reads');
   assert.equal(isOrchEvent({ kind: 'needs', orchId: 'o', title: 't' }), true);
-  for (const bad of [null, {}, { kind: 'usage', orchId: 'o', title: 't' }, { kind: 'needs', title: 't' }]) assert.equal(isOrchEvent(bad), false);
+  assert.deepEqual(orchNotice({ kind: 'usage', orchId: 'o', title: '오케', reason: 'limit', detail: '비용 $5.00' }), { title: '오케 - 사용 제한', body: '비용 $5.00', sound: 'attention' });
+  for (const bad of [null, {}, { kind: 'spend', orchId: 'o', title: 't' }, { kind: 'needs', title: 't' }]) assert.equal(isOrchEvent(bad), false);
 });
 
 test('the cards are the chat\'s own, and each kind of notification has its switch', async () => {

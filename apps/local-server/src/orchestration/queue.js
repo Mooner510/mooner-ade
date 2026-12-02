@@ -1,0 +1,186 @@
+// Work an orchestrator put off (docs/ORCHESTRATOR.md, "예약"): a runner to start or a message to send later, at a time or when an account's
+// plan window resets. The queue is ADE's (`<dataRoot>/orchestration/queue.json`), not the orchestrator's conversation, so a job runs whether or
+// not that chat is awake, and a job whose time passed while ADE was closed runs as soon as ADE is open again.
+//   A job is { id, orchId, dueAt, cond?: { agent, account, window }, action: { tool: 'runner_start' | 'runner_send', args }, note, status:
+//   'waiting' | 'done' | 'failed' | 'cancelled', createdAt, tries, ranAt?, error?, result? }. `cond`: the job waits for that window to reset;
+//   it is read again when the job is due, and a window that is still used up moves the job to its new reset time.
+//   When a job ran, its orchestrator is told (a started runner also reports its own turn, as always). The user sees the waiting jobs on the
+//   board and may cancel one or run it now.
+//   host: what the local server lends this module
+//     run(orchId, tool, args)           -> does what the tool would do now (runners.js start / send)
+//     check(orchId, tool, args)         refuses what could never run (a project that is not the orchestrator's, an unknown runner)
+//     usage(agent, account, { force })  -> the provider's reading for an account (usage.js status)
+//     defaultAccount(agent)             -> the account new chats of an agent start on
+//     note(orchId, key, line)           a line for the orchestrator's next notice (wake.js)
+//     changed(events?)                  tells the windows
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { fault, serial } from '../files.js';
+import { WINDOWS } from '../chat-limit.js';
+import { defineTool } from './tools.js';
+
+export const QUEUE = { waiting: 20, kept: 40, shownMs: 86_400_000, maxDays: 30, slackMs: 60_000, checkMs: 60_000, retryMs: 10 * 60_000, tries: 6 };
+const TOOLS = ['runner_start', 'runner_send'], AGENTS = ['claude', 'codex', 'cursor'];
+const LATER = ['RUNNER_LIMIT', 'CHAT_BUSY', 'SPEND_LIMIT'];
+const NOT_NOW = { RUNNER_LIMIT: '러너가 상한만큼 열려 있어 지금 실행할 수 없습니다. 예약은 그대로 둡니다.', CHAT_BUSY: '러너가 작업 중이라 지금 보낼 수 없습니다. 예약은 그대로 둡니다.', SPEND_LIMIT: '사용 제한에 걸려 있어 지금 실행할 수 없습니다. 예약은 그대로 둡니다.', CREDIT_NOT_ALLOWED: '크레딧을 허용하지 않은 계정이라 지금 실행할 수 없습니다. 예약은 그대로 둡니다.' };
+const clip = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
+const iso = at => new Date(at).toISOString();
+const valid = item => item && typeof item === 'object' && typeof item.id === 'string' && typeof item.orchId === 'string' && Number.isFinite(item.dueAt) && TOOLS.includes(item.action?.tool) && item.action.args && typeof item.action.args === 'object' && ['waiting', 'done', 'failed', 'cancelled'].includes(item.status);
+
+export function createQueue({ root, store, host, now = Date.now, newId = randomUUID, setTimer = setTimeout, clearTimer = clearTimeout }) {
+  const file = path.join(root, 'queue.json'), write = serial();
+  let cache = null, timer = null;
+  // A file that is missing, broken or something else is an empty queue.
+  const all = async () => cache ??= await fs.readFile(file, 'utf8').then(text => { const list = JSON.parse(text); return Array.isArray(list) ? list.filter(valid) : []; }).catch(() => []);
+  const save = async list => {
+    cache = list;
+    await fs.mkdir(root, { recursive: true, mode: 0o700 });
+    const tmp = `${file}.${randomUUID()}.tmp`;
+    try { await fs.writeFile(tmp, JSON.stringify(list), { flag: 'wx', mode: 0o600 }); await fs.rename(tmp, file); }
+    finally { await fs.unlink(tmp).catch(() => {}); }
+  };
+  // `change(list)` returns the next list (or nothing to keep it) and its answer as [next, answer].
+  const edit = change => write(async () => { const [next, answer] = await change(await all()); if (next) await save(next); return answer; });
+  const patch = (id, change) => edit(list => { const found = list.find(item => item.id === id); return found ? [list.map(item => item === found ? { ...found, ...change } : item), { ...found, ...change }] : [null, null]; });
+  // One check while anything waits, at the next due time or after a minute at most: a computer that slept does not keep a timer's promise.
+  async function arm() {
+    if (timer) { clearTimer(timer); timer = null; }
+    const waiting = (await all()).filter(item => item.status === 'waiting');
+    if (!waiting.length) return;
+    const next = Math.min(...waiting.map(item => item.dueAt));
+    timer = setTimer(() => { timer = null; void api.tick().catch(() => {}); }, Math.min(Math.max(next - now(), 0), QUEUE.checkMs));
+    timer.unref?.();
+  }
+  const about = item => item.action.tool === 'runner_start' ? `start a runner in ${path.basename(String(item.action.args.project ?? ''))}` : `send runner ${String(item.action.args.runner ?? '').slice(0, 8)} a message`;
+  // The window a job waits for, as the provider reports it now.
+  async function windowOf(cond, force) {
+    const reading = await Promise.resolve(host.usage(cond.agent, cond.account, { force })).catch(() => null);
+    return reading?.windows?.find(item => item.key === cond.window) ?? null;
+  }
+  async function run(item, { byUser = false } = {}) {
+    // The window it waits for is read now: still used up means it has not reset (a manual run does not ask).
+    if (item.cond && !byUser) {
+      const window = await windowOf(item.cond, true);
+      if (window && window.percent >= 100) {
+        if (item.tries + 1 >= QUEUE.tries) { await finish(item, 'failed', `the ${item.cond.window} window of ${item.cond.agent}:${item.cond.account} is still used up`); return; }
+        await patch(item.id, { tries: item.tries + 1, dueAt: window.resetsAt && window.resetsAt > now() ? window.resetsAt + QUEUE.slackMs : now() + QUEUE.retryMs });
+        host.changed();
+        return;
+      }
+    }
+    try {
+      const result = await host.run(item.orchId, item.action.tool, item.action.args);
+      await finish(item, 'done', '', result);
+    } catch (error) {
+      // What stands in the way only for now (every runner slot taken, a busy runner, a spending rule): the user is told why and the job keeps
+      // waiting; on its own time it is tried again a few times before it fails.
+      if (byUser && Object.hasOwn(NOT_NOW, error?.code)) throw fault(error.code, NOT_NOW[error.code], 409);
+      if (!byUser && LATER.includes(error?.code) && item.tries + 1 < QUEUE.tries) { await patch(item.id, { tries: item.tries + 1, dueAt: now() + QUEUE.retryMs }); host.changed(); return; }
+      await finish(item, 'failed', error?.message ?? String(error));
+    }
+  }
+  async function finish(item, status, error, result) {
+    const entry = await store.get(item.orchId).catch(() => null);
+    await edit(list => {
+      const next = list.map(other => other.id === item.id ? { ...other, status, ranAt: now(), ...(error && { error: clip(error, 400) }), ...(result?.runner && { result: { runner: result.runner } }) } : other);
+      // What is over is kept for a while (the board shows what ran); the oldest go first.
+      const over = next.filter(other => other.status !== 'waiting').sort((a, b) => (a.ranAt ?? 0) - (b.ranAt ?? 0)), dropped = new Set(over.slice(0, Math.max(0, over.length - QUEUE.kept)).map(other => other.id));
+      return [next.filter(other => !dropped.has(other.id)), null];
+    });
+    if (!entry || entry.archivedAt) return;
+    await store.journal(item.orchId, { kind: 'queue', job: item.id, status, note: clip(item.note, 200), ...(error && { error: clip(error, 200) }) }).catch(() => {});
+    host.note(item.orchId, `queue\0${item.id}`, status === 'done'
+      ? `the queued job "${clip(item.note, 120)}" ran now: ${item.action.tool === 'runner_start' ? `runner ${String(result?.runner ?? '').slice(0, 8)} was started` : 'the message was sent'}. Bring the task of the board up to date.`
+      : `the queued job "${clip(item.note, 120)}" (${about(item)}) could not run: ${clip(error, 300)} Decide what to do with that work: queue it again, do it another way, or tell the user.`);
+    host.changed(status === 'failed' ? [{ kind: 'failed', orchId: item.orchId, title: entry.title, reason: 'queue', detail: clip(item.note, 160) }] : []);
+  }
+  const mine = async (orchId, token) => {
+    if (typeof token !== 'string' || !token.trim()) throw fault('INVALID_INPUT', '"job" must be a job id from queue_list.');
+    const list = (await all()).filter(item => item.orchId === orchId), wanted = token.trim(), exact = list.filter(item => item.id === wanted), near = exact.length ? exact : wanted.length >= 4 ? list.filter(item => item.id.startsWith(wanted)) : [];
+    if (near.length !== 1) throw fault(near.length ? 'AMBIGUOUS' : 'NOT_FOUND', near.length ? 'More than one job matches. Use the full id from queue_list.' : 'No job of yours matches. queue_list shows them.', near.length ? 409 : 404);
+    return near[0];
+  };
+  const shown = item => ({ id: item.id, status: item.status, due: iso(item.dueAt), does: about(item), note: item.note, ...(item.cond && { waitsFor: `${item.cond.agent}:${item.cond.account} ${item.cond.window} reset` }), ...(item.error && { error: item.error }), ...(item.result && { result: item.result }) });
+
+  const api = {
+    // queue_add. Exactly one of `at`, `in_minutes`, `when_reset` says when.
+    async add(orchId, args) {
+      const entry = await store.get(orchId);
+      if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404);
+      if (!TOOLS.includes(args.action)) throw fault('INVALID_INPUT', `"action" must be one of ${TOOLS.join(', ')}.`);
+      if (!args.args || typeof args.args !== 'object' || Array.isArray(args.args)) throw fault('INVALID_INPUT', '"args" must be the arguments that action takes (as you would call it now).');
+      if (typeof args.note !== 'string' || !args.note.trim() || args.note.length > 200) throw fault('INVALID_INPUT', '"note" must say in a line what this job is (1 to 200 characters): the user sees it.');
+      if ([args.at, args.in_minutes, args.when_reset].filter(value => value !== undefined).length !== 1) throw fault('INVALID_INPUT', 'Say when with exactly one of "at" (a time), "in_minutes", or "when_reset" (an account\'s window).');
+      let dueAt, cond;
+      if (args.at !== undefined) { dueAt = typeof args.at === 'string' ? Date.parse(args.at) : NaN; if (!Number.isFinite(dueAt)) throw fault('INVALID_INPUT', '"at" must be a time like 2026-01-31T09:00:00+09:00.'); }
+      else if (args.in_minutes !== undefined) { if (!Number.isFinite(args.in_minutes) || args.in_minutes < 1) throw fault('INVALID_INPUT', '"in_minutes" must be a number of minutes, 1 or more.'); dueAt = now() + Math.round(args.in_minutes) * 60_000; }
+      else {
+        const wanted = args.when_reset ?? {}, agent = wanted.agent, window = wanted.window ?? 'session';
+        if (!AGENTS.includes(agent) || !Object.hasOwn(WINDOWS, window)) throw fault('INVALID_INPUT', `"when_reset" needs "agent" (${AGENTS.join(', ')}) and "window" (${Object.keys(WINDOWS).join(', ')}; default session), and may name an "account".`);
+        cond = { agent, account: typeof wanted.account === 'string' && wanted.account ? wanted.account : host.defaultAccount(agent), window };
+        const reading = await windowOf(cond, true);
+        if (!reading?.resetsAt) throw fault('NO_RESET_TIME', `No reset time is known for the ${window} window of ${agent}:${cond.account} (usage shows what is known). Give a time with "at" or "in_minutes" instead.`, 409);
+        dueAt = Math.max(reading.resetsAt, now()) + QUEUE.slackMs;
+      }
+      if (dueAt > now() + QUEUE.maxDays * 86_400_000) throw fault('INVALID_INPUT', `A job can wait ${QUEUE.maxDays} days at most.`);
+      await host.check(orchId, args.action, args.args);
+      const made = { id: newId(), orchId, dueAt: Math.max(dueAt, now()), ...(cond && { cond }), action: { tool: args.action, args: structuredClone(args.args) }, note: clip(args.note, 200), status: 'waiting', createdAt: now(), tries: 0 };
+      await edit(list => {
+        if (list.filter(item => item.orchId === orchId && item.status === 'waiting').length >= QUEUE.waiting) throw fault('QUEUE_LIMIT', `${QUEUE.waiting} of your jobs already wait. Cancel the ones that are no longer needed (queue_cancel).`, 409);
+        return [[...list, made], null];
+      });
+      await store.journal(orchId, { kind: 'queue', job: made.id, status: 'waiting', note: made.note, due: iso(made.dueAt) });
+      await arm(); host.changed();
+      return { job: made.id, due: iso(made.dueAt), ...(cond && { waitsFor: `${cond.agent}:${cond.account} ${cond.window} reset` }), note: 'ADE runs it then, also when this chat is asleep, and tells you. Put the task on "waiting" and tell the user in one line what waits and until when.' };
+    },
+    async list(orchId) { const list = (await all()).filter(item => item.orchId === orchId); return { waiting: list.filter(item => item.status === 'waiting').sort((a, b) => a.dueAt - b.dueAt).map(shown), recent: list.filter(item => item.status !== 'waiting').sort((a, b) => (b.ranAt ?? 0) - (a.ranAt ?? 0)).slice(0, 5).map(shown) }; },
+    async cancel(orchId, token) {
+      const item = await mine(orchId, token);
+      if (item.status !== 'waiting') throw fault('NOT_FOUND', 'That job is no longer waiting.', 404);
+      await patch(item.id, { status: 'cancelled', ranAt: now() });
+      await store.journal(orchId, { kind: 'queue', job: item.id, status: 'cancelled', note: item.note }).catch(() => {});
+      await arm(); host.changed();
+      return { job: item.id, status: 'cancelled' };
+    },
+    // The user in the window: cancel a job (its orchestrator is told), or run it now without waiting for its window.
+    async cancelByUser(orchId, id) {
+      const done = await api.cancel(orchId, id), item = (await all()).find(other => other.id === done.job);
+      host.note(orchId, `queue\0${done.job}`, `the user cancelled the queued job "${clip(item?.note, 120)}". Do not queue it again unless they ask; bring its task up to date.`);
+      return {};
+    },
+    async runByUser(orchId, id) {
+      const item = await mine(orchId, id);
+      if (item.status !== 'waiting') throw fault('NOT_FOUND', '이미 실행했거나 취소한 예약입니다.', 404);
+      await run(item, { byUser: true });
+      await arm();
+      return {};
+    },
+    // What the board draws: what waits, and what failed in the last day.
+    async board(orchId) {
+      const list = (await all()).filter(item => item.orchId === orchId), line = item => ({ id: item.id, status: item.status, dueAt: item.dueAt, tool: item.action.tool, target: item.action.tool === 'runner_start' ? String(item.action.args.project ?? '') : String(item.action.args.runner ?? ''), note: item.note, ...(item.cond && { cond: item.cond }), ...(item.ranAt && { ranAt: item.ranAt }), ...(item.error && { error: item.error }) });
+      return [...list.filter(item => item.status === 'waiting').sort((a, b) => a.dueAt - b.dueAt), ...list.filter(item => item.status === 'failed' && now() - (item.ranAt ?? 0) < QUEUE.shownMs).sort((a, b) => (b.ranAt ?? 0) - (a.ranAt ?? 0)).slice(0, 3)].map(line);
+    },
+    dropOrch: async orchId => { await edit(list => [list.filter(item => item.orchId !== orchId), null]); await arm(); },
+    // Everything that is due runs, one after another (a job may start a runner the next one counts against).
+    async tick() {
+      const due = (await all()).filter(item => item.status === 'waiting' && item.dueAt <= now()).sort((a, b) => a.dueAt - b.dueAt);
+      for (const item of due) {
+        const entry = await store.get(item.orchId).catch(() => null);
+        if (!entry || entry.archivedAt) { await patch(item.id, { status: 'cancelled', ranAt: now() }); continue; }
+        await run(item);
+      }
+      await arm();
+    },
+    // After a start of the server: what came due while ADE was closed runs now.
+    recover: () => api.tick()
+  };
+
+  const tool = (name, description, properties, required, call, annotations) => defineTool({ name, roles: ['orchestrator'], description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, ...(annotations && { annotations }), run: (caller, args) => call(caller.orch, args) });
+  tool('queue_add', `Put work off: ADE starts a runner (action runner_start) or sends a runner a message (action runner_send) later, with "args" exactly as you would give that tool now. Say when with one of: at (a time with its zone), in_minutes, or when_reset { agent, account?, window: ${Object.keys(WINDOWS).join(' | ')} } for the moment an account's plan window resets (read again then; a window that is still used up moves the job on). Use it when an account is used up and no other fits, or when the user asked for a time. It runs even if ADE was closed at that time (then as soon as it is open). note: one line the user sees. Up to ${QUEUE.waiting} jobs wait at once.`,
+    { action: { type: 'string', enum: TOOLS }, args: { type: 'object' }, at: { type: 'string' }, in_minutes: { type: 'number' }, when_reset: { type: 'object', properties: { agent: { type: 'string', enum: AGENTS }, account: { type: 'string' }, window: { type: 'string', enum: Object.keys(WINDOWS) } }, required: ['agent'], additionalProperties: false }, note: { type: 'string' } },
+    ['action', 'args', 'note'], (orchId, args) => api.add(orchId, args));
+  tool('queue_list', 'Your queued jobs: what waits (with when it is due and what it waits for) and the last ones that ran, failed or were cancelled.', {}, [], orchId => api.list(orchId), { readOnlyHint: true });
+  tool('queue_cancel', 'Cancel a queued job that still waits. job: its id from queue_list (or its first 4+ characters).', { job: { type: 'string' } }, ['job'], (orchId, args) => api.cancel(orchId, args.job));
+  return api;
+}

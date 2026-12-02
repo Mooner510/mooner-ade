@@ -120,6 +120,8 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const ledger = await store.ledger(orchId), live = ledger.runners.filter(item => item.state === 'live').length;
       if (live >= Math.min(rules.runners.maxActive, HARD_LIMIT)) throw fault('RUNNER_LIMIT', `${live} runners are live and the limit is ${rules.runners.maxActive}. Continue one of them (runner_send), close one that is done (runner_close), or wait.`, 409);
       const { account, auth } = await host.account(agent, args.account);
+      // Nothing is started where a spending rule holds, or on an API key the user did not allow credit on (limits.js).
+      await host.allow?.(orchId, { agent, account });
       const project = await host.project(root), id = newId(), title = args.title === undefined ? clip(task, 60) : str(args.title, 'title', 80);
       // Auto: safe steps run, risky ones ask the user. An agent without that mode keeps its own default (it asks).
       const chat = await host.openChat(project, id, { cwd: root, agent, defaults: { ...(agent !== 'cursor' && { permissionMode: 'auto' }), ...picked, auth, account } });
@@ -160,12 +162,31 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         if (live >= Math.min(rules.runners.maxActive, HARD_LIMIT)) throw fault('RUNNER_LIMIT', `${live} runners are live and the limit is ${rules.runners.maxActive}. Close one first.`, 409);
       }
       const taskId = args.task_id === undefined ? undefined : await host.findTask(orchId, args.task_id);
+      await host.allow?.(orchId, { agent: runner.agent, account: runner.account });
       const how = await deliver(orchId, runner, text);
       if (taskId) await host.linkTask(orchId, taskId, runner.id);
       // New work: what it reported about the last one is no longer its word on this one.
       await store.mutate(orchId, draft => { const item = draft.runners.find(found => found.id === runner.id); if (item) { delete item.report; item.state = 'live'; } });
       if (runner.state !== 'live' || taskId || runner.report) host.changed();
       return { runner: runner.id, status: how, ...(taskId && { task: taskId }) };
+    },
+    // A job for later (queue.js) is refused now when it could never run: a project that is not the orchestrator's, a runner that does not exist.
+    async precheck(orchId, tool, args) {
+      if (tool === 'runner_start') {
+        const { config: own } = await config(orchId), agent = args.agent === undefined ? 'claude' : args.agent;
+        str(args.task, 'task', 20_000);
+        if (!AGENTS.includes(agent)) throw fault('INVALID_INPUT', `"agent" must be one of ${AGENTS.join(', ')}.`);
+        const picked = chatOptions(agent, { model: args.model, effort: args.effort });
+        if (picked.error) throw fault('INVALID_INPUT', picked.error);
+        await projectFolder(args.project, { settings: host.settings(), config: own });
+        await host.account(agent, args.account);
+        if (args.task_id !== undefined) await host.findTask(orchId, args.task_id);
+      } else {
+        const runner = await find(orchId, args.runner);
+        str(args.message, 'message', 20_000);
+        if (runner.state === 'archived') throw fault('NOT_FOUND', 'That runner was retired. Queue a runner_start instead.', 404);
+        if (args.task_id !== undefined) await host.findTask(orchId, args.task_id);
+      }
     },
     // A range of a runner's conversation, oldest first. `before`: the seq to read back from (from an earlier answer's `more`).
     async read(orchId, args) {

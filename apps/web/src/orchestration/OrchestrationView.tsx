@@ -88,7 +88,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const home = useMemo(() => ({ projectId: homeId, chatId: current?.chatId ?? '' }), [homeId, current?.chatId]);
   const setDiffLayout = useCallback((diffLayout: DiffLayoutChoice) => setSettings(all => ({ ...all, diffLayout })), [setSettings]);
   // Nothing on the board yet: the conversation has the screen to itself.
-  const hasBoard = Boolean(board && (board.tasks.length || board.runners.some(item => item.state !== 'archived') || project));
+  const hasBoard = Boolean(board && (board.tasks.length || board.runners.some(item => item.state !== 'archived') || board.queue.length || board.stops.length || project));
 
   const folders = !settings.orchestration.devFoldersSet && Boolean(state);
   return <section className="orch" hidden={!active} aria-label="오케스트레이션" data-feedback-region="오케스트레이션" data-layout={layout}>
@@ -96,7 +96,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     {folders && <DevFolders active={active} onConfirm={devFolders => setSettings(all => ({ ...all, orchestration: { ...all.orchestration, devFolders, devFoldersSet: true } }))} report={report} />}
     {state && !folders && !list.length && <NewOrchestrator first projects={projects} settings={settings} onDone={onSelect} report={report} />}
     {state && !folders && list.length > 0 && <div className="orch-body" data-board={hasBoard || undefined}>
-      {hasBoard && board && <TaskList board={board} selected={task?.id ?? ''} project={project?.root ?? ''} layout={layout} onSelect={selectTask} onProject={selectProject} onRunner={readRunner} onLayout={setLayout} />}
+      {hasBoard && board && <TaskList board={board} selected={task?.id ?? ''} project={project?.root ?? ''} layout={layout} onSelect={selectTask} onProject={selectProject} onRunner={readRunner} onLayout={setLayout} report={report} />}
       {current && <Inbox orch={current} state={state} settings={settings} report={report} onRunner={board ? readRunner : undefined} />}
       {hasBoard && board && project && <ProjectDetail board={board} project={project} onClose={closeProject} report={report} />}
       {hasBoard && board && task && !project && <TaskDetail board={board} task={task} onRunner={readRunner}><TaskReports board={board} task={task} home={home} settings={settings} onDiffLayout={setDiffLayout} /></TaskDetail>}

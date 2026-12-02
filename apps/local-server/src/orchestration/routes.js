@@ -13,12 +13,13 @@
 //   ledger: the board's contents (ledger.js): tasks, runners as the board draws them, decisions
 //   runners: runners.js, for the window reading a runner's conversation
 //   notes, claims: a project's notes and worktree rule (notes.js) and the claim table (claims.js), as the user sees and changes them
+//   queue: the work that was put off (queue.js), as the user cancels it or runs it now
 import { fault, text } from '../files.js';
 import { ORCH_AGENTS, effective, orchConfig } from './settings.js';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 
-export function createOrchRoutes({ store, host, inbox, ledger: board, runners, reports, notes, claims }) {
+export function createOrchRoutes({ store, host, inbox, ledger: board, runners, reports, notes, claims, queue }) {
   // A project the window names for its notes: one of the orchestrator's own, or one its runners work in (the board lists exactly these).
   async function projectOf(id, requested) {
     const wanted = text(requested, '프로젝트 경로', 1024), config = await store.config(id), ledger = await store.ledger(id);
@@ -101,6 +102,9 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
       await claims.releaseById(claimId);
       return {};
     }
+    // A job that waits (queue.js): the user cancels it or runs it now.
+    if (action === 'orch/queue/cancel') return queue.cancelByUser(id, text(input.job, '예약 ID', 64));
+    if (action === 'orch/queue/run') return queue.runByUser(id, text(input.job, '예약 ID', 64));
     throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
   };
 }

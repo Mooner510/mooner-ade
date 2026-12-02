@@ -1,0 +1,49 @@
+// What an orchestrator may not spend right now and what it put off (docs/ORCHESTRATOR.md, "사용량과 크레딧", "예약"), in the task column: the
+// spending rules that hold (the runners they cover take no work), and the jobs that wait for a time or for a plan window to reset. The user
+// cancels a job or runs it now; the rules themselves are changed in the settings.
+import { memo, useState } from 'react';
+import { api, basename } from '../api';
+import { Icon, IconButton } from '../Icon';
+import type { Board, BoardJob } from './store';
+
+const WINDOW: Record<string, string> = { session: '5시간', weekly: '주간' };
+const two = (value: number) => String(value).padStart(2, '0');
+// 14:30 today, otherwise 12월 3일 14:30.
+export function clock(at: number, now = Date.now()) {
+  const date = new Date(at), today = new Date(now), time = `${two(date.getHours())}:${two(date.getMinutes())}`;
+  return date.toDateString() === today.toDateString() ? time : `${date.getMonth() + 1}월 ${date.getDate()}일 ${time}`;
+}
+
+export const SpendStops = memo(function SpendStops({ board }: { board: Board }) {
+  if (!board.stops.length) return null;
+  return <section className="orch-stops" aria-label="사용 제한"><h3>사용 제한</h3>
+    <ul>{board.stops.map(stop => <li key={stop.id} title={stop.resetsAt ? `${clock(stop.resetsAt)} 초기화` : undefined}>
+      <Icon name="alert" size={13} /><span>{stop.label}</span>
+      {stop.agent ? <em><Icon name={stop.agent} size={11} />{stop.name}</em> : <em>전체</em>}
+      {stop.resetsAt !== undefined && <small>{clock(stop.resetsAt)}</small>}
+    </li>)}</ul>
+  </section>;
+});
+
+export const QueueList = memo(function QueueList({ board, report }: { board: Board; report(cause: unknown): void }) {
+  const [busy, setBusy] = useState('');
+  if (!board.queue.length) return null;
+  const act = (action: 'orch/queue/run' | 'orch/queue/cancel', job: BoardJob) => { setBusy(job.id); void api(action, { id: board.id, job: job.id }).catch(report).finally(() => setBusy('')); };
+  const waiting = board.queue.filter(job => job.status === 'waiting').length;
+  return <section className="orch-queue" aria-label="예약"><h3>예약{waiting > 0 && <small>{waiting}</small>}</h3>
+    <ul>{board.queue.map(job => {
+      const runner = job.tool === 'runner_send' ? board.runners.find(item => item.id === job.target) : undefined;
+      const where = job.tool === 'runner_start' ? basename(job.target) : runner?.title ?? '러너';
+      // Why a job failed is the orchestrator's to read (it was told); the user sees that it did, and the reason on hover.
+      return <li key={job.id} className="orch-job" data-status={job.status} aria-busy={busy === job.id || undefined} title={job.status === 'failed' ? job.error : undefined}>
+        <Icon name={job.status === 'failed' ? 'error' : 'clock'} size={13} />
+        <span className="orch-job-text"><b>{job.note}</b>
+          <small>{job.status === 'failed' ? `${clock(job.ranAt ?? job.dueAt)} 실행 실패` : `${job.cond ? `${WINDOW[job.cond.window] ?? job.cond.window} 한도 초기화 후 ` : ''}${clock(job.dueAt)}`}<i>{where}</i></small></span>
+        {job.status === 'waiting' && <span className="orch-job-actions">
+          <IconButton icon="play" label="지금 실행" disabled={busy === job.id} onClick={() => act('orch/queue/run', job)} />
+          <IconButton icon="trash" label="예약 취소" disabled={busy === job.id} onClick={() => act('orch/queue/cancel', job)} />
+        </span>}
+      </li>;
+    })}</ul>
+  </section>;
+});

@@ -7,8 +7,12 @@ import { isOrchEvent, type OrchEvent } from './notify';
 
 export type OrchConfig = {
   access: 'auto' | 'manual'; projects: string[]; adeChats: 'coordinate' | 'delegate';
-  commit?: { policy: FinishPolicy; prBase: string; note: string }; model?: OrchestrationSettings['model']; runners?: OrchestrationSettings['runners']; compact?: OrchestrationSettings['compact'];
+  commit?: { policy: FinishPolicy; prBase: string; note: string }; model?: OrchestrationSettings['model']; runners?: OrchestrationSettings['runners']; compact?: OrchestrationSettings['compact']; limit?: GroupLimit;
 };
+// What an orchestrator and its runners may spend (orchestration/limits.js): the kinds of rule a single chat has, for everything and per account ('<agent>:<account>').
+export type WindowRule = { window: 'session' | 'weekly'; percent: number };
+export type SpendRules = { cost?: number; share?: WindowRule; usage?: WindowRule };
+export type GroupLimit = SpendRules & { accounts?: Record<string, SpendRules> };
 export type Orchestrator = {
   id: string; chatId: string; title: string; agent: OrchAgent; createdAt: number; order: number; archivedAt?: number;
   config: OrchConfig; rev: number; needs: number; active: number; status?: 'idle' | 'working' | 'attention'; model?: string | null; effort?: string | null;
@@ -58,14 +62,17 @@ export type Report = Omit<ReportHead, 'blocks'> & { blocks: ReportBlock[] };
 // A project the orchestrator works in (its own list and where its runners are) with what ADE keeps about it, and a line of the claim table.
 export type BoardProject = { root: string; listed: boolean; worktree: 'auto' | 'always' | 'never'; notes: number };
 export type BoardClaim = { id: string; folder: string; path: string; kind: 'file' | 'dir'; runnerId: string; runner: string; mine: boolean; orchestrator?: string; at: number; note?: string };
-export type Board = { id: string; rev: number; tasks: OrchTask[]; runners: BoardRunner[]; reports: ReportHead[]; projects: BoardProject[]; claims: BoardClaim[]; decisions: { at: number; text: string; task?: string }[]; totals: { costUsd: number; turns: number } };
+// A spending rule that holds right now (the runners of `scope` take no work), and a job that was put off (orchestration/queue.js).
+export type BoardStop = { id: string; scope: string; label: string; rule: string; at: number; resetsAt?: number; agent?: 'claude' | 'codex' | 'cursor'; name?: string };
+export type BoardJob = { id: string; status: 'waiting' | 'failed'; dueAt: number; tool: 'runner_start' | 'runner_send'; target: string; note: string; cond?: { agent: string; account: string; window: string }; ranAt?: number; error?: string };
+export type Board = { id: string; rev: number; tasks: OrchTask[]; runners: BoardRunner[]; reports: ReportHead[]; projects: BoardProject[]; claims: BoardClaim[]; stops: BoardStop[]; queue: BoardJob[]; decisions: { at: number; text: string; task?: string }[]; totals: { costUsd: number; turns: number } };
 // Read again whenever the orchestration state is (the server says `orch/changed` for every change a board shows).
 export function useBoard(orchId: string | undefined, state: OrchState | null, enabled: boolean): Board | null {
   const [board, setBoard] = useState<Board | null>(null), turn = useRef(0);
   useEffect(() => {
     const mine = ++turn.current;
     if (!orchId || !enabled) return;
-    void api<Board>('orch/board', { id: orchId }).then(next => { if (turn.current === mine) setBoard({ ...next, projects: next.projects ?? [], claims: next.claims ?? [] }); }, () => {});
+    void api<Board>('orch/board', { id: orchId }).then(next => { if (turn.current === mine) setBoard({ ...next, projects: next.projects ?? [], claims: next.claims ?? [], stops: next.stops ?? [], queue: next.queue ?? [] }); }, () => {});
   }, [orchId, state, enabled]);
   return board && board.id === orchId ? board : null;
 }
