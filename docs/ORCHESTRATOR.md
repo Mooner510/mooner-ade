@@ -52,7 +52,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **재시작**: 서버가 시작할 때 오케스트레이터 채팅과 `live` 러너를 다시 엽니다. 프로젝트 폴더가 없어진 러너는 `parked`가 됩니다.
 - **채팅별 키**(`orchestration/keys.js`): 모든 채팅이 같은 MCP 주소와 토큰을 쓰므로 채팅 id만으로는 누가 불렀는지 증명되지 않습니다. 서버가 채팅 id를 서명해(`<데이터 폴더>/orchestration/key`) 그 채팅의 MCP 파일에 `X-Ade-Key`로 넣고, 도구 호출은 그 키가 맞을 때만 그 채팅의 것으로 봅니다.
 
-오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `ask_user`, `task_upsert`, `decision_log`, `report_publish`, `projects_find`, `project_register`, `project_request`, `claims_list`, `claims_release`, `notes_read`, `notes_write`. 러너의 도구: `ask_user`, `task_done`, `report_block`, `claim`, `release`, `notes_read`, `notes_append`. 사용량과 예약 도구는 다음 단계에서 붙습니다.
+오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `ask_user`, `task_upsert`, `decision_log`, `report_publish`, `projects_find`, `project_register`, `project_request`, `claims_list`, `claims_release`, `notes_read`, `notes_write`, `usage`, `queue_add`, `queue_list`, `queue_cancel`. 러너의 도구: `ask_user`, `task_done`, `report_block`, `claim`, `release`, `notes_read`, `notes_append`.
 
 ## 확인 필요
 
@@ -143,6 +143,35 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - 메모는 에이전트에게 그대로 전달되므로 비밀값을 적는 곳이 아닙니다.
 - 화면: 보드의 작업 목록 아래에 프로젝트가 나옵니다(오케스트레이터의 프로젝트와 러너가 일하는 폴더). 하나를 고르면 작업 상세 자리에 worktree 규칙, 메모(읽기는 Markdown, 편집은 글), 그 폴더의 선점이 보입니다. 창의 요청은 `orch/project`, `orch/project/notes`, `orch/project/prefs`, `orch/claim/release`이고 그 오케스트레이터의 프로젝트와 보드에 보이는 선점만 받습니다.
 
+## 사용량과 크레딧
+
+오케스트레이터와 러너가 쓸 수 있는 양을 서버가 지킵니다(`orchestration/limits.js`). 기본은 모두 허용 안 함입니다.
+
+| 종류 | 어디에 정하나 | 뜻 |
+| --- | --- | --- |
+| 크레딧 | 설정 `orchestration.credit[에이전트][계정] = { allow, capUsd }` | 플랜을 넘는 추가 사용량과 API 키(쓰는 만큼 과금) |
+| 오케스트레이터 제한 | `o/<id>/config.json`의 `limit` | 오케스트레이터와 그 러너 전체에 거는 규칙 |
+
+- **API 키 계정**: 허용하지 않은 계정에서는 러너를 시작하지 않습니다(`CREDIT_NOT_ALLOWED`). 허용했으면 상한(`capUsd`, 0이면 없음)까지이고, 쓴 금액은 이번 달에 모든 오케스트레이터의 러너가 그 계정에서 쓴 비용의 합입니다.
+- **구독 계정**: 허용하지 않았으면 플랜 창(5시간, 주간)이 100%에 닿거나 제공자가 보고하는 추가 사용액이 늘 때 그 계정을 멈춥니다. 추가 사용액이 늘어 멈춘 계정은 가장 많이 찬 창이 초기화될 때까지(창을 모르면 한 시간) 쉽니다. 허용했으면 추가 사용액이 상한에 닿을 때 멈춥니다.
+- **오케스트레이터 제한**(`limit`): 채팅 하나의 제한과 같은 세 가지입니다(`chat-limit.js`). `cost`는 오케스트레이터 자신과 러너 전체의 비용 합, `share`(할당)와 `usage`(한도)는 러너가 쓰는 계정마다 따로 봅니다. `accounts['<에이전트>:<계정>']`에 계정 하나의 `cost`, `share`, `usage`를 더 둘 수 있습니다. 창 전용 요청 `orch/config/set`으로만 바뀝니다.
+- **정지**: 규칙에 닿으면 장부의 `limit.stops`에 적고(`{ id, scope, rule, label, at, resetsAt? }`, `scope`는 `all` 또는 `<에이전트>:<계정>`), 그 범위의 러너가 돌고 있으면 중단합니다. 그 범위에서는 `runner_start`와 `runner_send`가 거부되고(`SPEND_LIMIT`), 러너 채팅 자체도 메시지를 받지 않습니다(`chat.js`의 `guard`, 사용자가 러너 대화에 직접 보내도 같음). 오케스트레이터 자신의 채팅은 계속 됩니다: 사용자에게 알리고 다른 계정으로 돌리거나 예약해야 하기 때문입니다. 오케스트레이터에게 알림이 가고, 창에는 `usage` 종류의 이벤트가 갑니다(설정 `notify.usage`).
+- **해제**: 규칙이 더는 성립하지 않으면 다음 확인에서 풀리고 오케스트레이터에게 알립니다(창이 초기화됨, 사용자가 상한을 올리거나 크레딧을 허용함). 확인은 러너를 시작하거나 일을 보낼 때, 그리고 러너가 열려 있거나 정지가 있는 동안 1분마다 합니다.
+- **`usage` 도구**: 모든 에이전트의 모든 계정에 대해 플랜 창별 사용과 남은 비율, 초기화 시각, 크레딧 허용 여부와 상한, 지금 성립하는 정지를 돌려줍니다. `fresh: true`면 제공자에게 다시 읽습니다.
+- **읽지 못할 때**: 제공자의 답은 5초까지만 기다립니다(러너 시작이 제공자 때문에 멈추지 않게). 숫자를 읽지 못한 동안에는 그 계정에 걸려 있던 정지를 그대로 두고, 창이 초기화될 시각(모르면 6시간)이 지나면 풉니다. 걸린 정지가 없으면 읽지 못한 창 규칙은 막지 않습니다.
+- **늦음**: 플랜 숫자는 제공자에게서 30초에서 3분마다 읽는 추정값이라 정지는 그만큼 늦습니다. 제공자가 추가 사용량으로 넘어가는 것 자체는 ADE가 끌 수 없습니다.
+- 화면: 정지는 보드 작업 목록 맨 위 "사용 제한"에 규칙, 계정, 초기화 시각으로 나옵니다.
+
+## 예약
+
+오케스트레이터가 일을 나중으로 미루는 큐입니다(`orchestration/queue.js`, `<데이터 폴더>/orchestration/queue.json`). 오케스트레이터의 대화가 아니라 ADE가 들고 있으므로 그 채팅이 쉬고 있어도 실행됩니다.
+
+- **넣기**(`queue_add`): `action`은 `runner_start` 또는 `runner_send`이고 `args`는 그 도구에 지금 줄 인자 그대로입니다. 때는 `at`(시각), `in_minutes`, `when_reset { agent, account?, window }`(그 계정의 플랜 창이 초기화될 때) 중 하나입니다. 넣을 때 실행될 수 없는 것은 거부합니다(자기 프로젝트가 아닌 폴더, 없는 러너). 오케스트레이터당 대기 20개, 최대 30일입니다.
+- **실행**: 대기 항목이 있는 동안 가장 이른 시각 또는 1분 뒤에 확인합니다(절전에서 깨어난 컴퓨터는 긴 타이머를 지키지 않으므로). 서버가 시작할 때 이미 지난 항목은 바로 실행합니다. `when_reset` 항목은 실행 직전에 창을 다시 읽어, 아직 100%면 새 초기화 시각으로 옮깁니다.
+- **미루기와 실패**: 러너 상한, 작업 중인 러너, 사용 제한처럼 지금만 막는 이유면 10분 뒤로 옮기고, 여섯 번째에 실패로 끝냅니다. 그 밖의 오류는 바로 실패입니다. 결과는 오케스트레이터에게 알림으로 가고, 실패는 창에 `failed` 이벤트(`reason: 'queue'`)로도 갑니다.
+- **사용자**: 보드 작업 목록의 "예약"에 대기 항목과 지난 하루의 실패가 나옵니다. 취소(`orch/queue/cancel`, 오케스트레이터에게 알림)와 지금 실행(`orch/queue/run`, 창 조건은 묻지 않음)을 할 수 있습니다. 지금 실행이 지금만 막는 이유로 안 되면 이유를 알리고 예약은 그대로 둡니다.
+- 보관한 오케스트레이터의 예약은 때가 되면 취소되고, 지운 오케스트레이터의 예약은 함께 지워집니다.
+
 ## 채팅 판정
 
 `apps/local-server/src/orchestrator.js`는 채팅 하나의 상태를 판정하는 순수 함수입니다. 오케스트레이터의 현황 도구가 씁니다.
@@ -178,5 +207,8 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - `scripts/verify/t-orchestration-report.mjs`: 화면(블록 종류별 표시, 실행 중인 앱이 실제로 뜨고 세션 쿠키가 가지 않음, 링크와 폼의 클릭). 앱은 드라이버가 띄운 작은 서버입니다.
 - `tests/orchestration-access.test.mjs`: 수동과 자동의 범위와 링크, 프로젝트 찾기와 등록과 요청(허용, 거절, 닫기), 러너의 worktree와 사용자의 고정, 추가 폴더, 프로젝트 메모(덧붙이기, 바꾸기, 발췌 전달, 창의 요청).
 - `tests/orchestration-claims.test.mjs`: 선점과 거절, 오케스트레이터 사이의 공유, 해제되는 때, 재시작 뒤 정리, 턴 끝 감지와 알림 카드, 일반 채팅의 약한 선점. 두 파일은 `tests/orchestration-helpers.mjs`의 대역 서버를 같이 씁니다.
+- `tests/orchestration-limits.test.mjs`: 제한 규칙 검증과 저장, API 키 계정의 허용과 상한, 구독 계정의 창 소진과 추가 사용, 오케스트레이터 제한(전체 비용, 계정별 창, 계정 하나), 정지와 해제, `usage` 도구.
+- `tests/orchestration-queue.test.mjs`: 넣기 검증, 제때 실행과 알림, 꺼져 있던 동안 지난 예약, 창 초기화 대기와 옮기기, 취소와 지금 실행, 미루기와 실패, 오케스트레이터 보관과 삭제. 시계와 타이머는 가짜입니다.
+- `scripts/verify/t-orchestration-queue.mjs`: 화면(예약 목록, 취소, 사용 제한 줄). 예약과 정지는 세션 데이터에 써 넣고 서버를 다시 읽힙니다.
 - `scripts/verify/t-orchestration-access.mjs`: 화면(프로젝트 요청 카드와 알림 카드, 프로젝트 목록, worktree 규칙, 메모 편집, 선점 해제). 카드와 선점은 세션 데이터에 써 넣고 서버를 다시 읽힙니다.
 - `scripts/verify/t-orchestration-inbox.mjs`: 화면(스위치의 개수, 카드, 답하기와 닫기, 러너 승인). 공용 세션에는 내장 플러그인이 없어 질문을 장부에 써 넣고 서버를 다시 읽힙니다. 승인 부분은 세션의 `claude`가 가짜일 때만 돕니다.

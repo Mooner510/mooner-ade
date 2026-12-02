@@ -60,6 +60,8 @@ import { effective, orchestrationSettings } from './orchestration/settings.js';
 import { devFolderCandidates } from './orchestration/discover.js';
 import { createRunners } from './orchestration/runners.js';
 import { createInbox } from './orchestration/inbox.js';
+import { createLimits } from './orchestration/limits.js';
+import { createQueue } from './orchestration/queue.js';
 import { createLedger } from './orchestration/ledger.js';
 import { createAccess, extraFolder, withinScope } from './orchestration/access.js';
 import { createClaims } from './orchestration/claims.js';
@@ -549,6 +551,8 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     // The chat's own account decides its plan usage and limits: two chats of one project on different accounts read different numbers.
     readUsage: (provider, options) => verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: project.chats.get(id)?.accountId?.() ?? undefined }), cursorModels: agent === 'cursor' ? dir => cursorModels.bind(cursorModels.key(dir, agentKeys.signature('cursor'))) : null,
     onEvent: event => { chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }),
+    // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
+    guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
     prepare: chatLaunchFiles(dataRoot), recover: () => checkAgents({ force: true }), defaults, chatText,
     onLedger: info => { void ledger.ingestFile(info).catch(error => console.warn(`사용 기록을 남기지 못했습니다: ${error.message}`)); },
     // `!command` runs in the shell the terminal tab uses, with the terminal's environment (plugin additions), not the agent's API keys.
@@ -608,7 +612,7 @@ const orchHost = {
     await chat.close({ forget });
   }),
   changed: orchChanged,
-  dropRunners: async id => { await orchRunners.drop(id); await orchClaims.dropOrch(id); },
+  dropRunners: async id => { await orchRunners.drop(id); await orchClaims.dropOrch(id); await orchQueue.dropOrch(id); },
   devFolders: async () => devFolderCandidates({ recent: (await readJson(path.join(dataRoot, 'recent.json'), []).catch(() => [])).map(item => item?.root), exclude: [dataRoot] })
 };
 
@@ -658,6 +662,7 @@ const orchRunners = createRunners({ store: orchStore, host: {
   grant: (orchId, root) => orchAccess.grant(orchId, root),
   released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
   claimCount: (orchId, runnerId) => orchClaims.count(orchId, runnerId),
+  allow: (orchId, account) => orchLimits.allow(orchId, account),
   findTask: (orchId, token) => orchLedger.find(orchId, token),
   linkTask: (orchId, taskId, runnerId) => orchLedger.link(orchId, taskId, runnerId),
   ledgerView: orchId => orchLedger.view(orchId)
@@ -668,7 +673,9 @@ const orchLedger = createLedger({ store: orchStore, host: { runners: orchId => o
   places: async (orchId, runners) => {
     const config = await orchStore.config(orchId), roots = [...new Set([...config.projects, ...runners.filter(item => item.state !== 'archived').map(item => item.root)])];
     return { projects: await Promise.all(roots.map(async root => ({ root, listed: config.projects.includes(root), worktree: (await orchNotes.prefs(root)).worktree, notes: await orchNotes.size(root) }))), claims: await orchClaims.board(orchId, roots) };
-  } } });
+  },
+  // The spending rules that hold right now, and the work that was put off.
+  spending: async orchId => ({ stops: (await orchLimits.view(orchId)).stops, queue: await orchQueue.board(orchId) }) } });
 // What waits on the user (orchestration/inbox.js): the runners' approvals and the questions asked with ask_user.
 const orchInbox = createInbox({ store: orchStore, host: {
   chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
@@ -716,9 +723,30 @@ const orchReports = createReports({ store: orchStore, host: {
   reserved: adePorts,
   changed: orchChanged
 } });
-const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners, reports: orchReports, notes: orchNotes, claims: orchClaims });
-// A runner that works without any output is reported to its orchestrator (runners.js tick); the check runs only while runners are open.
-setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); }, 60_000).unref();
+// What an orchestrator and its runners may spend (orchestration/limits.js): credit per account, the orchestrator's own rules, the `usage` tool.
+const orchUsage = (agent, account, { force = false } = {}) => verifyUsage?.(agent) ?? usage.status(agent, { force, account });
+const orchLimits = createLimits({ store: orchStore, host: {
+  settings: () => orchSettings,
+  accounts: () => agentKeys.status().agents,
+  usage: orchUsage,
+  chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
+  orchestratorCost: async orchId => { const entry = await orchStore.get(orchId), home = [...projects.values()].find(project => project.internal); return Number(home?.chats.get(entry?.chatId)?.state().costUsd) || 0; },
+  note: (orchId, key, line) => orchRunners.waker.note(orchId, key, line),
+  changed: orchChanged
+} });
+// Work an orchestrator put off (orchestration/queue.js): it runs at its time whether or not that chat is awake, and after a restart when its time has passed.
+const orchQueue = createQueue({ root: path.join(dataRoot, 'orchestration'), store: orchStore, host: {
+  run: (orchId, tool, args) => tool === 'runner_start' ? orchRunners.start(orchId, args) : orchRunners.send(orchId, args),
+  check: (orchId, tool, args) => orchRunners.precheck(orchId, tool, args),
+  usage: orchUsage,
+  defaultAccount: agent => agentKeys.defaultId(agent),
+  note: (orchId, key, line) => orchRunners.waker.note(orchId, key, line),
+  changed: orchChanged
+} });
+const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners, reports: orchReports, notes: orchNotes, claims: orchClaims, queue: orchQueue });
+// A runner that works without any output is reported to its orchestrator (runners.js tick), and the spending rules are looked at again (limits.js tick:
+// only for orchestrators with live runners or a stop). The queue keeps its own timer.
+setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
 
 // A chat is busy while it answers, waits for an approval or still runs a background subagent.
 const chatBusy = chat => chat.busy();
@@ -2535,7 +2563,9 @@ pluginBufferTimer.unref();
 // that flag is what keeps each call from re-reading every transcript. AI activity comes from the CLI's own sync (`wakatimeAiSync`).
 applyAppState(await readJson(path.join(dataRoot, 'app-state.json'), null));
 // Runners that were live when the last server stopped are opened again, so what their agents do goes on being stored and told to their orchestrators.
-void orchRunners.recover().catch(error => console.warn(`러너를 다시 열지 못했습니다: ${error.message}`)).then(() => orchInbox.recover()).then(() => orchClaims.recover()).catch(() => {});
+void orchRunners.recover().catch(error => console.warn(`러너를 다시 열지 못했습니다: ${error.message}`)).then(() => orchInbox.recover()).then(() => orchClaims.recover()).catch(() => {})
+  // What came due while ADE was closed runs now, once the runners are back.
+  .then(() => orchQueue.recover()).catch(error => console.warn(`예약한 작업을 실행하지 못했습니다: ${error.message}`));
 applyMcpServers();
 const agentWorking = project => [...project.terminals.values()].some(terminal => !terminal.exited && terminal.status.status?.state === 'working')
   || [...project.chats.values()].some(chat => chat.working());

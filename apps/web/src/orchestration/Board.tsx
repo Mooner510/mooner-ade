@@ -5,6 +5,7 @@ import { memo, useState, type ReactNode } from 'react';
 import { basename } from '../api';
 import { Icon, IconButton, type IconName } from '../Icon';
 import { ProjectList } from './ProjectPanel';
+import { QueueList, SpendStops } from './QueueList';
 import type { Board, BoardRunner, OrchTask, TaskStep } from './store';
 
 const OPEN = ['active', 'waiting'];
@@ -41,8 +42,8 @@ function RunnerChip({ runner, onOpen }: { runner: BoardRunner; onOpen(id: string
 }
 
 // `project`: the project shown in full instead of a task (ProjectPanel.tsx), if any.
-type ListProps = { board: Board; selected: string; project: string; layout: 'board' | 'columns'; onSelect(id: string): void; onProject(root: string): void; onRunner(id: string): void; onLayout(layout: 'board' | 'columns'): void };
-export const TaskList = memo(function TaskList({ board, selected, project, layout, onSelect, onProject, onRunner, onLayout }: ListProps) {
+type ListProps = { board: Board; selected: string; project: string; layout: 'board' | 'columns'; onSelect(id: string): void; onProject(root: string): void; onRunner(id: string): void; onLayout(layout: 'board' | 'columns'): void; report(cause: unknown): void };
+export const TaskList = memo(function TaskList({ board, selected, project, layout, onSelect, onProject, onRunner, onLayout, report }: ListProps) {
   const [showClosed, setShowClosed] = useState(false);
   const open = board.tasks.filter(task => OPEN.includes(task.status)), closed = board.tasks.filter(task => !OPEN.includes(task.status)).sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0));
   const runnersOf = (task: OrchTask) => task.runnerIds.map(id => board.runners.find(runner => runner.id === id)).filter((runner): runner is BoardRunner => Boolean(runner));
@@ -60,7 +61,9 @@ export const TaskList = memo(function TaskList({ board, selected, project, layou
     <header className="orch-pane-head"><strong>작업</strong>{open.length > 0 && <small>{open.length}</small>}
       <IconButton icon={layout === 'board' ? 'splitH' : 'panelLeft'} label={layout === 'board' ? '3열형' : '보드형'} onClick={() => onLayout(layout === 'board' ? 'columns' : 'board')} /></header>
     <div className="orch-tasks-scroll">
+      <SpendStops board={board} />
       {open.length > 0 && <ul className="orch-task-list">{open.map(card)}</ul>}
+      <QueueList board={board} report={report} />
       {loose.length > 0 && <section className="orch-loose" aria-label="러너"><h3>러너</h3><div className="orch-runner-chips">{loose.map(runner => <RunnerChip key={runner.id} runner={runner} onOpen={onRunner} />)}</div></section>}
       {closed.length > 0 && <section className="orch-closed">
         <button type="button" className="orch-archived-head" aria-expanded={showClosed} onClick={() => setShowClosed(value => !value)}><Icon name={showClosed ? 'chevronDown' : 'chevronRight'} size={12} />끝난 작업 {closed.length}</button>

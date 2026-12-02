@@ -441,6 +441,8 @@ function Shell() {
   const scopeRef = useRef('shell');
   scopeRef.current = current || 'shell';
   const report = useCallback((cause: unknown) => pushError(scopeRef.current, errorText(cause)), []);
+  // The orchestration mode shows no project, so what fails there has its own place (a project's errors are shown by its workspace, which is hidden then).
+  const orchReport = useCallback((cause: unknown) => pushError('orchestration', errorText(cause)), []);
 
   // ---- boot: sign in, then reopen the projects that were open last time ----
   useEffect(() => {
@@ -1007,7 +1009,8 @@ function Shell() {
         requestedFile={requestedFile?.root === entry.root ? requestedFile : undefined} onOpenExternalFile={openExternalFile}
         onFileOpened={clearFileRequest} requestedChat={requestedChat?.root === entry.root ? requestedChat : undefined} onChatOpened={clearChatRequest}
         onLegacySettings={onLegacySettings} onStatus={onStatus} onFailed={onFailed} onOpenSettings={onOpenSettings} onOpenUsage={openUsage} onOpenRemotePc={canRemotePc ? openRemotePc : undefined} onOpenPlugins={onOpenPlugins} onAgentAlert={onAgentAlert} paletteHost={paletteHost} />)}
-      {!isRemote && (orchestrating || orchSeen.current) && <OrchestrationView active={orchestrating} hub={hub} state={orch.state} error={orch.error} selected={orchSelected} onSelect={selectOrch} settings={settings} setSettings={setSettings} onOpenSettings={onOpenSettings} report={report} projects={orchProjects} onOpenRunner={onOpenRunner} />}
+      {!isRemote && (orchestrating || orchSeen.current) && <OrchestrationView active={orchestrating} hub={hub} state={orch.state} error={orch.error} selected={orchSelected} onSelect={selectOrch} settings={settings} setSettings={setSettings} onOpenSettings={onOpenSettings} report={orchReport} projects={orchProjects} onOpenRunner={onOpenRunner} />}
+      {!isRemote && orchestrating && <ErrorCorner scope="orchestration" />}
       <div id="worktree-merge-notices" className="wt-merge-notices" />
     </div>
     {projectMenu && <ProjectMenu target={projectMenu} handle={handles.current.get(projectMenu.root)} onPickFile={() => { setActiveRoot(projectMenu.root); handles.current.get(projectMenu.root)?.pickFile(); }} onClose={() => setProjectMenu(null)} />}
