@@ -25,6 +25,8 @@ export type GitLogProps = {
   onClose(): void; onChanged(): void; openDiff(spec: string): void; repoKey: string; controls?: ReactNode; unavailable?: string;
   // What `git/status` reports for the repository on screen: the side pane lists it ("커밋 안 된 변경") while no commit is selected.
   changes?: GitChange[];
+  // Bumped when the server reports a git change (`git/changed`): the history reads again at once instead of waiting for the safety poll.
+  gitTick?: number;
   // the tutorial's sample history: no server, and actions only explain themselves
   demo?: { data: LogData; details: Record<string, Details>; note(text: string): void };
 };
@@ -84,9 +86,10 @@ export function GitLog(props: GitLogProps) {
   useEffect(() => {
     if (!visible || props.unavailable || demo) return;
     void load(true);
-    const timer = setInterval(() => { if (!document.hidden && Date.now() >= quietUntil.current) void load(); }, Math.max(2, settings.diffRefresh) * 1000);
+    const timer = setInterval(() => { if (!document.hidden && Date.now() >= quietUntil.current) void load(); }, Math.max(10, settings.diffRefresh) * 1000);
     return () => clearInterval(timer);
   }, [visible, load, settings.diffRefresh, props.unavailable, demo]);
+  useEffect(() => { if (props.gitTick && visible && !props.unavailable && !demo && Date.now() >= quietUntil.current) void load(); }, [props.gitTick]);
   useEffect(() => {
     if (!filters.paths.length || demo) { setPathHashes(null); return; }
     let live = true;

@@ -850,3 +850,19 @@ test('a streaming chat reaches a window as joined text pieces and state patches'
   assert.ok(states.length > 1 && states.every(message => message.patch === true));
   assert.ok(states.slice(1).every(message => !('capabilities' in message.state)), 'unchanged keys are not sent again');
 });
+
+test('git: a git command run outside ADE tells the windows (git/changed) so they need not poll', async t => {
+  const { origin, cookie, projectId, repo } = await boot(t);
+  const ws = new WebSocket(`${origin.replace('http', 'ws')}/ws`, { headers: { Origin: origin, Cookie: cookie } }), messages = [];
+  t.after(() => ws.close());
+  ws.on('message', raw => messages.push(JSON.parse(String(raw))));
+  await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
+  ws.send(JSON.stringify({ type: 'subscribe', projectId }));
+  await new Promise(resolve => setTimeout(resolve, 800));
+  messages.length = 0;
+  await writeFile(join(repo, 'a.txt'), 'staged\n');
+  await git(repo, 'add', 'a.txt');
+  const end = Date.now() + 8000;
+  while (Date.now() < end && !messages.some(message => message.type === 'git/changed')) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.ok(messages.some(message => message.type === 'git/changed' && message.projectId === projectId));
+});
