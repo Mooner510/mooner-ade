@@ -1,0 +1,84 @@
+// The pictures and videos of a chat, for a remote device (docs/REMOTE_UI.md, "미디어 미리보기"). A local window loads them from /chat-media; a
+// remote page has no network path of its own, so `chat/media` hands them over through the link, base64, one piece at a time.
+//   { info: true }            only { type, size, version }: a card can say how big a video is without receiving any of it.
+//   { start, length }         one piece of the original (at most CHUNK), for what is too big for one message.
+//   { fit }                   a picture for a device that saves data: as it is when it is at most `fit` bytes, otherwise made smaller
+//                             (the app does the pixels, shrink-through-app); when it cannot be made small, `oversize: true` and no data.
+//   nothing else              the whole file when it is small, otherwise the sizes alone (the device then asks piece by piece).
+import { fault } from './files.js';
+
+const MiB = 1024 * 1024;
+export const CHUNK = 3 * MiB;       // one piece: 4 MiB as base64, so two in flight stay under the link's 8 MiB send buffer
+export const FIT_MAX = 4 * MiB;     // the most a device may ask a picture to be made small to (a PC window's line; a phone's is 1 MiB)
+export const VIDEO_MAX = 200 * MiB, IMAGE_MAX = 50 * MiB;
+export const SHRINK_SOURCE_MAX = 25 * MiB; // a bigger picture is not decoded in the app's main thread
+const KEPT = 32 * MiB;              // shrunken pictures kept in memory for the next device, reload or return to the chat
+const MAX_SIDE = { small: 2560, large: 3840 };
+
+const whole = value => Number.isSafeInteger(value) && value >= 0;
+
+// `shrink({ file, dev, ino, type, maxBytes, maxSide })` -> { data: Buffer, type } | null, or no `shrink` where the app cannot (the server alone).
+export function createRemoteMedia({ shrink = null } = {}) {
+  const kept = new Map();           // key -> { data, type }, oldest first
+  let keptBytes = 0;
+  const running = new Map();        // key -> promise: one shrink for several devices asking together
+  let queue = Promise.resolve();    // one shrink at a time: the app decodes on its main thread
+
+  function keep(key, value) {
+    if (value.data.length > KEPT / 2) return;
+    kept.set(key, value); keptBytes += value.data.length;
+    for (const [old, item] of kept) { if (keptBytes <= KEPT) break; kept.delete(old); keptBytes -= item.data.length; }
+  }
+  function shrunk(key, ask) {
+    const held = kept.get(key);
+    if (held) { kept.delete(key); kept.set(key, held); return Promise.resolve(held); } // most recently used goes last
+    if (!running.has(key)) {
+      const job = queue.then(ask).then(value => { if (value) keep(key, value); return value; }, () => null).finally(() => running.delete(key));
+      queue = job.then(() => {}, () => {});
+      running.set(key, job);
+    }
+    return running.get(key);
+  }
+
+  async function slice(handle, start, length) {
+    const buffer = Buffer.allocUnsafe(length);
+    let done = 0;
+    while (done < length) {
+      const { bytesRead } = await handle.read(buffer, done, length - done, start + done);
+      if (!bytesRead) break;
+      done += bytesRead;
+    }
+    return buffer.subarray(0, done);
+  }
+
+  // `opened`: { handle, size, type, file } from openProjectMedia. The handle is closed here.
+  async function read(opened, input = {}) {
+    const { handle, type, file } = opened;
+    try {
+      const stat = await handle.stat(), size = stat.size, video = type.startsWith('video/');
+      if (size > (video ? VIDEO_MAX : IMAGE_MAX)) throw fault('TOO_LARGE', `${video ? '영상' : '이미지'}이 너무 커서(${Math.round(size / MiB)}MB) 원격으로 볼 수 없어요.`, 413);
+      const meta = { type, size, version: `${Math.trunc(stat.mtimeMs)}-${size}` };
+      if (input.info === true) return meta;
+      const piece = async (start, end, extra = {}) => ({ ...meta, ...extra, start, end, data: (await slice(handle, start, end - start)).toString('base64') });
+      if (input.start !== undefined || input.length !== undefined) {
+        const start = input.start ?? 0;
+        if (!whole(start) || start > size || (input.length !== undefined && !(Number.isSafeInteger(input.length) && input.length > 0))) throw fault('INVALID_INPUT', '잘못된 범위입니다.');
+        return piece(start, Math.min(size, start + Math.min(input.length ?? CHUNK, CHUNK)));
+      }
+      const fit = !video && Number.isSafeInteger(input.fit) && input.fit > 0 ? Math.min(input.fit, FIT_MAX) : 0;
+      if (fit && size > fit) {
+        const side = fit > MiB ? MAX_SIDE.large : MAX_SIDE.small, key = `${file}|${meta.version}|${fit}`;
+        const result = shrink && size <= SHRINK_SOURCE_MAX
+          ? await shrunk(key, () => shrink({ file, dev: stat.dev, ino: stat.ino, type, maxBytes: fit, maxSide: side }))
+          : null;
+        if (result && result.data.length < size) {
+          return { type: result.type, size: result.data.length, version: meta.version, reduced: true, original: size, start: 0, end: result.data.length, data: result.data.toString('base64') };
+        }
+        return { ...meta, oversize: true };
+      }
+      if (size <= (fit || CHUNK)) return piece(0, size);
+      return meta;
+    } finally { await handle.close(); }
+  }
+  return { read };
+}

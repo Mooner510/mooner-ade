@@ -45,6 +45,7 @@ import { DEFAULT_K, validMinK } from './chat-idle-compact.js';
 import { spawnAgent } from './agent-spawn.js';
 import { readClaudeCache, transcriptOf } from './claude-cache.js';
 import { UI_FRAME_CSP, UI_FRAME_HTML } from './ui-frame.js';
+import { createRemoteMedia } from './remote-media.js';
 import { createRemoteUi, listFolders, gzipReply, cachedReply, CACHED_ACTIONS } from './remote-ui.js';
 import { createLazyOutput, filledMessage, head, MAX_REPLY } from './lazy-output.js';
 import { terminalAsks, terminalTitle } from './terminal-question.js';
@@ -140,6 +141,20 @@ const feedbackAvailability = () => pluginFeedback.ok ? { ok: true, mode: 'accoun
   : feedbackAnonymous ? { ok: true, mode: 'anonymous' }
   : { ok: false, reason: pluginFeedback.reason || '원격 접속 플러그인을 설치하고 로그인하면 피드백을 제출할 수 있습니다.' };
 const feedbackRequests = new Map(); // id -> resolve, answers to `feedback/submit` sent to the app
+// Making a picture small needs an image codec, which only the app has (nativeImage): ask it over IPC. Without the app (the server alone) there is none.
+const shrinkRequests = new Map();
+let shrinkRequestId = 0;
+const remoteMedia = createRemoteMedia({ shrink: request => {
+  if (!process.connected) return Promise.resolve(null);
+  const id = ++shrinkRequestId;
+  return new Promise(resolve => {
+    const timer = setTimeout(() => { shrinkRequests.delete(id); resolve(null); }, 20_000);
+    timer.unref();
+    shrinkRequests.set(id, value => { clearTimeout(timer); resolve(value?.ok && typeof value.data === 'string' ? { data: Buffer.from(value.data, 'base64'), type: value.type } : null); });
+    const { type: mime, ...rest } = request; // `type` of an IPC message is its kind: the picture's own is sent as `mime`
+    process.send({ type: 'media/shrink', id, mime, ...rest }, error => { if (error) { shrinkRequests.get(id)?.(null); shrinkRequests.delete(id); } });
+  });
+} });
 let feedbackRequestId = 0;
 // Asks the signed-in plugin (through the app) how far some of this account's feedback has come; the answer is `feedback/status-result`.
 function statusThroughApp(keys, have) {
@@ -1317,6 +1332,12 @@ async function route(action, input, project, plugin = null) {
       if (!Array.isArray(input.messages) || input.messages.length > 200 || input.messages.some(item => typeof item !== 'string')) throw fault('INVALID_INPUT', '잘못된 메시지 목록입니다.');
       return { events: chat.messages(input.messages) };
     }
+    // A picture or video the chat shows, for a remote device that cannot reach /chat-media (remote-media.js).
+    case 'chat/media': {
+      const chat = project.chats.get(text(input.id, '채팅 ID', 128));
+      if (!chat) throw fault('NOT_FOUND', '채팅이 없습니다.', 404);
+      return remoteMedia.read(await openChatMedia(chat, text(input.path, '미디어 경로', 4096)), input);
+    }
     // The whole text of one tool result or `!` run, or its first `limit` characters: what a remote device's card asks for when it is opened (lazy-output.js).
     // `input`: the call's whole input too (a card opened on a device that got only its summary); `limit: 0` asks for the sizes alone.
     case 'chat/tool-output': {
@@ -1691,21 +1712,22 @@ function authenticated(request) {
   return match && sessions.has(match[1]);
 }
 
-async function serveChatMedia(request, response, params) {
-  if (!authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
-  const chat = projects.get(params.get('projectId'))?.chats.get(params.get('chatId'));
-  if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+// The picture or video a chat names, opened for reading. The HTTP route and the remote `chat/media` action share it, so both refuse the same things.
+async function openChatMedia(chat, wanted) {
   // The chat's own capture folder (ADE_MEDIA_DIR) is read as a workspace of its own, so the same refusals apply: no .., no links, pictures and videos only.
-  const wanted = text(params.get('path'), '미디어 경로'), inside = chat.mediaDir && path.isAbsolute(wanted) && path.relative(chat.mediaDir, wanted);
-  if (inside && inside !== '..' && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside)) {
-    await sendMedia(request, response, await openProjectMedia(new LocalWorkspace(chat.mediaDir), inside));
-    return;
-  }
+  const inside = chat.mediaDir && path.isAbsolute(wanted) && path.relative(chat.mediaDir, wanted);
+  if (inside && inside !== '..' && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside)) return openProjectMedia(new LocalWorkspace(chat.mediaDir), inside);
   const workspace = new LocalWorkspace(chat.cwd);
   // Claude can enter a nested worktree mid-chat. Its reported path must still be inside the original workspace.
   const active = chat.state().cwd;
   const directory = active && active !== chat.cwd ? await workspace.resolve(active).catch(() => chat.cwd) : chat.cwd;
-  await sendMedia(request, response, await openProjectMedia(workspace, wanted, directory));
+  return openProjectMedia(workspace, wanted, directory);
+}
+async function serveChatMedia(request, response, params) {
+  if (!authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
+  const chat = projects.get(params.get('projectId'))?.chats.get(params.get('chatId'));
+  if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+  await sendMedia(request, response, await openChatMedia(chat, text(params.get('path'), '미디어 경로')));
 }
 
 // The editor's image viewer: a project file by its path from the project folder (the chat route above resolves against a chat's folder).
@@ -2326,6 +2348,7 @@ function fromApp(message) {
     feedbackQueue.kick(); feedbackProgress?.kick();
   }
   else if (message?.type === 'feedback/result' || message?.type === 'feedback/status-result') feedbackRequests.get(message.id)?.(message), feedbackRequests.delete(message.id);
+  else if (message?.type === 'media/shrink-result') shrinkRequests.get(message.id)?.(message), shrinkRequests.delete(message.id);
   // A plugin host (in the main process) relays its workspace sessions to this process this way.
   else if (message?.type === 'plugin/workspace') pluginWorkspace(message);
 }

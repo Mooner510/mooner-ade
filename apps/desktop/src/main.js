@@ -9,6 +9,7 @@ import { helloPtyHost, ptyHostControl } from '../../local-server/src/pty-client.
 import { PTY_PROTOCOL } from '../../local-server/src/pty-protocol.js';
 import { NO_ATTACH_CONSOLE, shouldLeaveConsole, startOffConsole } from './console-detach.js';
 import { setupHaptic } from './haptic.js';
+import { shrinkFile } from './image-shrink.js';
 import { watchRtxHdr } from './nvidia-rtx-hdr.js';
 import { setupPlugins } from './plugins.js';
 import { registerRemoteScheme, setupRemote } from './remote.js';
@@ -216,6 +217,12 @@ function startServer() {
         const answer = value => { if (child.connected) child.send({ type: 'feedback/status-result', id: message.id, ...value }); };
         if (!plugins) answer({ ok: false, error: { code: 'unsupported' } });
         else plugins.queryFeedbackStatus({ keys: message.keys.filter(key => typeof key === 'string').slice(0, 50), have: message.have }).then(answer, () => answer({ ok: false, error: { code: 'network_error' } }));
+      }
+      // A remote device that saves data gets a smaller picture: the server has no image codec, the app (nativeImage) does (docs/REMOTE_UI.md).
+      else if (message?.type === 'media/shrink' && Number.isSafeInteger(message.id)) {
+        const answer = value => { if (child.connected) child.send({ type: 'media/shrink-result', id: message.id, ...value }); };
+        shrinkFile({ nativeImage, file: message.file, dev: message.dev, ino: message.ino, type: message.mime, maxBytes: message.maxBytes, maxSide: message.maxSide })
+          .then(result => answer(result ? { ok: true, ...result } : { ok: false }), () => answer({ ok: false }));
       }
       else if (message?.type === 'feedback/submit' && Number.isSafeInteger(message.id)) {
         const answer = value => { if (child.connected) child.send({ type: 'feedback/result', id: message.id, ...value }); };
