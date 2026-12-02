@@ -12,8 +12,8 @@ import { killAgentTree, stopAgentsOnExit, trackAgent } from './agent-tree.js';
 // has called for a while is stopped and starts again on the next call. The folder is part of the key because a stdio server runs in the folder of the agent that
 // starts it, and servers do read it. What chats never learn nor tell: the server gets no chat id (it was never given one), only the same environment as before.
 //
-// Only for a server whose plugin says it can be shared (`shared` in its terminal report, docs/PLUGINS.md): chats then share the server's memory, which a server that keeps a
-// browser session, a login or "the current file" must not. Not shared either: a `chatOnly` server (it needs to know its chat) and terminals (they outlive the app).
+// Every plugin stdio server goes through it, so chats share the server's memory (there is no per-server switch: one MCP process per folder is the rule). Not shared:
+// a `chatOnly` server (it needs to know its chat, and a plugin that keeps per-chat state must say so with it) and terminals (they outlive the app).
 // What the chats do not get through it, compared with their own stdio server: the server's progress notifications and requests to the client (sampling, roots),
 // and a cancel (the call runs on); a call that stays silent for 30 minutes is ended with an error.
 const IDLE_MS = 10 * 60_000, START_TIMEOUT_MS = 20_000, CALL_TIMEOUT_MS = 30 * 60_000, MAX_LINE = 8 * 1024 * 1024, MAX_RUNNERS = 32;
@@ -162,8 +162,8 @@ export function createMcpGateway({ env = () => process.env, spawnProcess = spawn
       }
       specs.clear(); for (const [name, spec] of next) specs.set(name, spec);
     },
-    // A server is shared only when its plugin said it can be (`shared`).
-    shares: server => Boolean(link) && server.shared === true && !server.chatOnly && !server.http && specs.has(server.name),
+    // Every server is shared except a chat-only one and one that already speaks HTTP itself.
+    shares: server => Boolean(link) && !server.chatOnly && !server.http && specs.has(server.name),
     http: name => link && { url: `http://127.0.0.1:${link.port}/mcp/${name}`, token: link.token },
     running: () => runners.size,
     close() { for (const run of [...runners.values()]) run.stop(); runners.clear(); server?.close(); server = null; link = null; }

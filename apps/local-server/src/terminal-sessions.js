@@ -89,7 +89,7 @@ export function setAgentMcpServers(servers) {
     && [server.command, ...server.args].every(value => typeof value === 'string' && !value.includes("'") && !/[\0\r\n]/.test(value)))
     .map(server => ({ name: server.name, command: server.command, args: [...server.args],
       disabledTools: Array.isArray(server.disabledTools) ? server.disabledTools.filter(name => typeof name === 'string' && TOOL_NAME.test(name)) : [],
-      ...(server.chatOnly === true && { chatOnly: true }), ...(server.autoApprove === true && { autoApprove: true }), ...(server.shared === true && { shared: true }),
+      ...(server.chatOnly === true && { chatOnly: true }), ...(server.autoApprove === true && { autoApprove: true }),
       ...(validMcpHttp(server.http) && { http: { url: server.http.url, token: server.http.token } }) }));
 }
 // A server that also answers over HTTP on this PC (MCP_HTTP_URL): a chat then reaches it without a process of its own. Terminals keep the stdio command,
