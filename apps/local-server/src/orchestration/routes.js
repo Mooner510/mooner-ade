@@ -9,23 +9,23 @@
 //     changed(events?)                  tells every window that the orchestration state changed
 //     dropRunners(id)                   ends an orchestrator's runners (runners.js)
 //     devFolders()                      -> [{ path, projects }], where the user seems to keep projects
+//   inbox: what waits on the user (inbox.js): the cards, and the user's answers to them
 import { fault, text } from '../files.js';
 import { ORCH_AGENTS, effective, orchConfig } from './settings.js';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 
-export function createOrchRoutes({ store, host }) {
+export function createOrchRoutes({ store, host, inbox }) {
   // An orchestrator's chat is opened with it and stays open: it holds no process until a message is sent, and what it is told later
   // (a runner finished, a queued job is due) must find it.
   async function chatOf(entry, defaults) {
     const home = await host.home();
     return { home, chat: await host.openChat(home, entry, defaults) };
   }
-  const needs = ledger => ledger.asks.filter(ask => ask.state === 'open').length;
   async function describe(entry) {
     const [config, ledger] = [await store.config(entry.id), await store.ledger(entry.id)];
     const state = entry.archivedAt ? null : (await chatOf(entry)).chat.state();
-    return { ...entry, config, rev: ledger.rev, needs: needs(ledger), active: ledger.tasks.filter(task => task.status === 'active').length,
+    return { ...entry, config, rev: ledger.rev, needs: entry.archivedAt ? 0 : await inbox.count(entry.id), active: ledger.tasks.filter(task => task.status === 'active').length,
       ...(state && { status: state.status, model: state.model ?? null, effort: state.effort ?? null }) };
   }
   // Nothing of ADE's own is opened for someone who never made an orchestrator: the home project comes with the first one.
@@ -71,6 +71,10 @@ export function createOrchRoutes({ store, host }) {
       host.changed();
       return { config, effective: effective(host.settings(), config) };
     }
+    // What waits on the user: the runners' approvals as the chats hold them (answered with `chat/approve` and the runner's project), and the questions asked with ask_user.
+    if (action === 'orch/inbox') return entry.archivedAt ? { id, approvals: [], asks: [] } : inbox.list(id);
+    if (action === 'orch/ask/answer') return inbox.answer(id, text(input.ask, '질문 ID', 64), input.answer);
+    if (action === 'orch/ask/dismiss') return inbox.dismiss(id, text(input.ask, '질문 ID', 64));
     if (action === 'orch/board') {
       const ledger = await store.ledger(id);
       return { id, rev: ledger.rev, tasks: ledger.tasks, runners: ledger.runners, asks: ledger.asks, config: await store.config(id) };

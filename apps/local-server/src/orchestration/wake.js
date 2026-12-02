@@ -4,8 +4,9 @@
 export const WAKE = { delayMs: 2000, perHour: 30, perRunnerHour: 6, hourMs: 3_600_000 };
 
 // What the orchestrator reads. `tag` is its chat's secret (chat-prompt.js names it), so a text in a file or a tool result cannot pass for a notice.
+export const noticeHead = tag => `[ADE orchestration${tag ? ` #${tag}` : ''}] ADE wrote this notice, not the user.`;
 export function wakeText(tag, lines, held = 0) {
-  return [`[ADE orchestration${tag ? ` #${tag}` : ''}] ADE wrote this notice, not the user.`, ...lines.map(line => `- ${line}`),
+  return [noticeHead(tag), ...lines.map(line => `- ${line}`),
     ...(held ? [`- ${held} more notice${held === 1 ? '' : 's'} about these runners ${held === 1 ? 'was' : 'were'} held back (too many in an hour); overview shows where they stand.`] : []),
     'Read what you need (overview, runner_read). Answer only with what changes for the user, the one-sentence summary first; if nothing does, a single short line is enough.'].join('\n');
 }

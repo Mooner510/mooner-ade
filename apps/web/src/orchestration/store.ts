@@ -3,6 +3,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { api } from '../api';
 import type { FinishPolicy, OrchAgent, OrchestrationSettings } from './settings';
+import { isOrchEvent, type OrchEvent } from './notify';
 
 export type OrchConfig = {
   access: 'auto' | 'manual'; projects: string[]; adeChats: 'coordinate' | 'delegate';
@@ -35,3 +36,8 @@ export function useOrchestration(enabled: boolean): Snapshot {
 export const needsCount = (state: OrchState | null) => (state?.orchestrators ?? []).reduce((sum, item) => sum + (item.archivedAt ? 0 : item.needs + (item.status === 'attention' ? 1 : 0)), 0);
 // A change the user made: the answer is applied by the reload the server's `orch/changed` triggers; this reload covers a window that missed it.
 export const orchCall = <T = any>(action: string, input: object = {}) => api<T>(action, input).finally(() => { void refreshOrchestration(); });
+
+// What the server says a window may notify about, with its `orch/changed` (main.tsx useHub passes them on; the shell decides by the user's switches).
+const watchers = new Set<(event: OrchEvent) => void>();
+export const onOrchEvent = (watcher: (event: OrchEvent) => void) => { watchers.add(watcher); return () => { watchers.delete(watcher); }; };
+export function tellOrchEvents(events: unknown) { if (Array.isArray(events)) for (const event of events) if (isOrchEvent(event)) for (const watcher of watchers) watcher(event); }

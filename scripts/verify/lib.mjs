@@ -71,7 +71,10 @@ export async function boot({ env = {}, data, home, repoFiles = true, minimalPath
   const log = join(temp, 'fake-claude.jsonl'), ctlFile = join(temp, 'ctl.json'); if (!dir || !existsSync(log)) await writeFile(log, ''); if (!dir || !existsSync(ctlFile)) await writeFile(ctlFile, '{}');
   // REAL_AGENTS=1: the real CLIs on PATH instead of the fake (still the temp HOME, so only an API key saved in Settings > AI 툴 can sign them in).
   const agents = process.env.AGENT_DIRS ? await agentDirs(temp) : null;
-  const PATH = minimalPath ? `${dirname(process.execPath)}:/usr/bin:/bin` : process.env.REAL_AGENTS || agents ? process.env.PATH : `${join(HERE, 'bin')}${delimiter}${process.env.PATH}`;
+  // The fake comes from the checkout that is served when it has one: a session outlives the worktree that started it (`session.mjs use`), and a
+  // PATH into a folder that is gone would quietly put the real CLI in the fake's place.
+  const fakeBin = existsSync(join(root, 'scripts/verify/bin')) ? join(root, 'scripts/verify/bin') : join(HERE, 'bin');
+  const PATH = minimalPath ? `${dirname(process.execPath)}:/usr/bin:/bin` : process.env.REAL_AGENTS || agents ? process.env.PATH : `${fakeBin}${delimiter}${process.env.PATH}`;
   const child = spawn(process.execPath, [join(root, 'apps/local-server/src/index.js')], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
     env: { ...process.env, HOME: agents ? process.env.HOME : home, USERPROFILE: agents ? process.env.USERPROFILE ?? process.env.HOME : home, ...agents?.dirs, PATH, FAKE_LOG: log, FAKE_CTL: ctlFile, ADE_DEV: '0', ADE_PORT: String(port ?? 0), ADE_DATA_DIR: data, ADE_PTY_ENDPOINT: '', ADE_PTY_TOKEN: '', ADE_HUB_URL: 'http://127.0.0.1:9', VERIFY_OUT: S, ...env } });
   let stderr = ''; child.stderr.on('data', c => { stderr += c; if (process.env.VERIFY_STDERR) process.stderr.write(c); }); // VERIFY_STDERR=1: pass the server's stderr through (debug logs)

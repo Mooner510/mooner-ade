@@ -1,0 +1,182 @@
+// What waits on the user (docs/ORCHESTRATOR.md, "확인 필요"): the approvals and tool questions of an orchestrator's runners, and the questions an
+// orchestrator or a runner asks with ask_user. The window shows them as short cards in one place, so the user never has to open a runner's chat.
+//   An approval stays the chat's own (chat.js): it is only gathered here, and the window answers it with `chat/approve`, as a chat pane does.
+//   A question (ask_user) is a line in the ledger. The tool returns at once; the user's answer reaches the chat that asked as the user's own
+//   message, so it counts as their word there. A question the user closes is told to that chat as ADE's notice instead.
+//   host: what the local server lends this module
+//     chat(projectId, chatId)          -> an open chat session or undefined
+//     orchestratorChat(orchId)         -> the orchestrator's own chat session (opened when needed)
+//     runnerChat(orchId, runnerId)     -> a runner's chat session (a parked one is continued), or null when it is retired or gone
+//     member(projectId, chatId)        -> { role: 'orchestrator' | 'runner', orchId } for a chat of the orchestration mode, else null
+//     changed(events?)                 tells the windows; `events` are what a window may notify about
+import { randomUUID } from 'node:crypto';
+import { fault } from '../files.js';
+import { digestEvents } from '../orchestrator.js';
+import { defineTool } from './tools.js';
+import { noticeHead } from './wake.js';
+
+export const ASKS = { open: 20, perChat: 5, kept: 100, options: 6 };
+const NOW = Number.MAX_SAFE_INTEGER; // chat.replay(since): nothing of the conversation, only what is pending
+const BUSY = ['working', 'attention'];
+const flat = (value, max) => { const text = String(value ?? '').replace(/\s+/g, ' ').trim(); return text.length > max ? `${text.slice(0, max - 1)}…` : text; };
+const str = (value, name, max) => { if (typeof value !== 'string' || !value.trim() || value.length > max) throw fault('INVALID_INPUT', `"${name}" must be text of 1 to ${max} characters.`); return value.trim(); };
+const quote = text => text.split('\n').map(line => `> ${line}`).join('\n');
+
+// What the chat that asked reads. An answer is the user's own message: the question quoted, then what they chose or typed.
+export const answerText = ask => `${quote(flat(ask.question, 600))}\n\n${ask.answer.join(', ')}`;
+export const dismissText = (tag, ask) => [noticeHead(tag), `- The user closed your question "${flat(ask.question, 300).replaceAll('"', "'")}" without answering.`,
+  'Go on with what does not depend on it. Where a safe default exists, take it and say which one you took; otherwise leave that part undone and report it. Do not ask the same question again.'].join('\n');
+
+function options(value) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length < 2 || value.length > ASKS.options) throw fault('INVALID_INPUT', `"options" must list 2 to ${ASKS.options} choices (or be left out for a free answer).`);
+  const list = value.map(item => {
+    const option = typeof item === 'string' ? { label: item } : item && typeof item === 'object' ? item : {};
+    if (option.description !== undefined && (typeof option.description !== 'string' || option.description.length > 200)) throw fault('INVALID_INPUT', 'An option\'s "description" must be text of up to 200 characters.');
+    return { label: str(option.label, 'label', 80), ...(option.description?.trim() && { description: option.description.trim() }) };
+  });
+  if (new Set(list.map(item => item.label)).size !== list.length) throw fault('INVALID_INPUT', 'Two options have the same label.');
+  return list;
+}
+
+export function createInbox({ store, host, now = Date.now, newId = randomUUID }) {
+  const open = ledger => ledger.asks.filter(ask => ask.state === 'open');
+  // The approvals of the runners that hold a session, oldest first.
+  function approvals(ledger) {
+    const list = [];
+    for (const runner of ledger.runners) {
+      if (runner.state !== 'live') continue;
+      const chat = host.chat(runner.projectId, runner.chatId);
+      if (!chat) continue;
+      const replay = chat.replay(NOW), state = replay.state ?? {};
+      for (const approval of replay.approvals ?? []) list.push({ runner: { id: runner.id, title: runner.title, agent: runner.agent, projectId: runner.projectId, chatId: runner.chatId, root: runner.root, cwd: state.worktreeInfo?.path || state.cwd || runner.cwd },
+        permissionMode: state.permissionMode ?? '', modes: state.capabilities?.permissionModes ?? [], approval });
+    }
+    return list;
+  }
+  const asker = (ledger, ask) => { const runner = ask.by === 'orchestrator' ? null : ledger.runners.find(item => item.id === ask.by); return ask.by === 'orchestrator' ? { kind: 'orchestrator' } : { kind: 'runner', id: ask.by, title: runner?.title ?? '', agent: runner?.agent ?? 'claude', root: runner?.root ?? '' }; };
+  const shown = (ledger, ask) => ({ id: ask.id, from: asker(ledger, ask), question: ask.question, ...(ask.detail && { detail: ask.detail }), options: ask.options ?? [], multiple: ask.multiple === true, at: ask.at });
+  const patch = (orchId, askId, change) => store.mutate(orchId, ledger => { const ask = ledger.asks.find(item => item.id === askId); if (ask) Object.assign(ask, change); return ask ?? null; });
+
+  // An answer or a closed question goes to the chat that asked. A chat in a turn that takes no message keeps it until that turn ends (onChatEvent).
+  async function deliver(orchId, ask) {
+    const chat = ask.by === 'orchestrator' ? await host.orchestratorChat(orchId) : await host.runnerChat(orchId, ask.by);
+    if (!chat) { await patch(orchId, ask.id, { delivered: true }); return true; } // the runner is retired: nobody waits for it
+    const state = chat.state(), busy = BUSY.includes(state.status);
+    if (busy && state.capabilities?.steer === false) return false;
+    if (ask.state === 'answered') await chat.send(answerText(ask), [], busy ? { steer: true } : {});
+    else await chat.send(dismissText(chat.busTag(), ask), [], { by: 'ade', ...(busy && { steer: true }) });
+    await patch(orchId, ask.id, { delivered: true });
+    return true;
+  }
+  async function settle(orchId, askId, change) {
+    const ask = await store.mutate(orchId, ledger => {
+      const found = ledger.asks.find(item => item.id === askId);
+      if (!found) throw fault('NOT_FOUND', '질문을 찾을 수 없습니다.', 404);
+      if (found.state !== 'open') throw fault('NOT_FOUND', '이미 처리된 질문입니다.', 404);
+      Object.assign(found, change, { closedAt: now(), delivered: false });
+      // What is settled is kept for a while (the board shows what was decided); the oldest go first.
+      const closed = ledger.asks.filter(item => item.state !== 'open');
+      if (closed.length > ASKS.kept) { const drop = new Set(closed.slice(0, closed.length - ASKS.kept).map(item => item.id)); ledger.asks = ledger.asks.filter(item => !drop.has(item.id) || item.id === askId); }
+      return { ...found };
+    });
+    await store.journal(orchId, { kind: 'ask_closed', ask: ask.id, by: ask.by, state: ask.state, question: flat(ask.question, 300), ...(ask.answer && { answer: ask.answer.map(item => flat(item, 300)) }) });
+    host.changed();
+    // The card is gone for the user whatever happens next: a delivery that fails now is tried again when the chat's turn ends.
+    await deliver(orchId, ask).catch(() => false);
+    return {};
+  }
+
+  const api = {
+    // How many cards wait: the number on the list and on the mode switch.
+    async count(orchId) { const ledger = await store.ledger(orchId); return open(ledger).length + approvals(ledger).length; },
+    async list(orchId) {
+      const ledger = await store.ledger(orchId);
+      return { id: orchId, rev: ledger.rev, approvals: approvals(ledger), asks: open(ledger).map(ask => shown(ledger, ask)) };
+    },
+    // The questions that are open, as an orchestrator's overview names them: its own, and by runner.
+    async waiting(orchId) {
+      const asks = open(await store.ledger(orchId));
+      return { own: asks.filter(ask => ask.by === 'orchestrator').map(ask => ({ ask: ask.id, question: flat(ask.question, 200) })), byRunner: new Map(asks.filter(ask => ask.by !== 'orchestrator').map(ask => [ask.by, flat(ask.question, 200)])) };
+    },
+    // ask_user. `caller`: the chat as the server knows it (index.js reads the role from the chat's own record).
+    async ask(caller, args) {
+      const entry = await store.get(caller.orch);
+      if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404);
+      const question = str(args.question, 'question', 600), choices = options(args.options);
+      if (args.detail !== undefined && (typeof args.detail !== 'string' || args.detail.length > 2000)) throw fault('INVALID_INPUT', '"detail" must be text of up to 2000 characters.');
+      if (args.multiple !== undefined && typeof args.multiple !== 'boolean') throw fault('INVALID_INPUT', '"multiple" must be true or false.');
+      const by = caller.role === 'orchestrator' ? 'orchestrator' : caller.chatId;
+      let fresh = false;
+      const ask = await store.mutate(caller.orch, ledger => {
+        if (by !== 'orchestrator' && !ledger.runners.some(item => item.id === by && item.projectId === caller.projectId)) throw fault('FORBIDDEN', 'This chat is not a runner of this orchestrator.', 403);
+        const waiting = open(ledger), same = waiting.find(item => item.by === by && item.question === question);
+        if (same) return same; // asked twice: one card
+        if (waiting.filter(item => item.by === by).length >= ASKS.perChat) throw fault('ASK_LIMIT', `${ASKS.perChat} of your questions already wait for the user. Wait for those answers first.`, 409);
+        if (waiting.length >= ASKS.open) throw fault('ASK_LIMIT', 'Too many questions already wait for the user. Wait for those answers first.', 409);
+        const made = { id: newId(), kind: 'question', by, question, ...(args.detail?.trim() && { detail: args.detail.trim() }), ...(choices.length && { options: choices }), ...(args.multiple === true && choices.length && { multiple: true }), state: 'open', at: now() };
+        ledger.asks.push(made); fresh = true;
+        return made;
+      });
+      if (fresh) {
+        await store.journal(caller.orch, { kind: 'ask', ask: ask.id, by, question: flat(question, 300) });
+        const runner = by === 'orchestrator' ? '' : (await store.ledger(caller.orch)).runners.find(item => item.id === by)?.title ?? '';
+        host.changed([{ kind: 'needs', orchId: caller.orch, title: entry.title, reason: 'question', ...(runner && { runner }), detail: flat(question, 160) }]);
+      }
+      return { ask: ask.id, note: 'The user sees the question as a card. Their answer arrives later as a message from the user: do not wait for it, poll, or ask again. Go on with what does not depend on the answer, or end your turn.' };
+    },
+    async answer(orchId, askId, values) {
+      const ledger = await store.ledger(orchId), ask = ledger.asks.find(item => item.id === askId);
+      const max = ask?.multiple ? ASKS.options + 1 : 1;
+      if (!Array.isArray(values) || !values.length || values.length > max || values.some(value => typeof value !== 'string' || !value.trim() || value.length > 4000 || value.includes('\0'))) throw fault('INVALID_INPUT', '질문에 답변하세요.');
+      return settle(orchId, askId, { state: 'answered', answer: values.map(value => value.trim()) });
+    },
+    dismiss: (orchId, askId) => settle(orchId, askId, { state: 'dismissed' }),
+    // A runner is retired: nobody is left to read an answer, so its questions leave the list.
+    async dropRunner(orchId, runnerId) {
+      const dropped = await store.mutate(orchId, ledger => { const mine = ledger.asks.filter(ask => ask.by === runnerId && ask.state === 'open'); for (const ask of mine) Object.assign(ask, { state: 'dismissed', closedAt: now(), delivered: true }); return mine.length; });
+      if (dropped) host.changed();
+    },
+
+    // ---- what the server tells this module ----
+    // Every chat event passes here: an approval that opens or closes changes what waits; a turn that ends takes what was kept for it and may be worth a notification.
+    onChatEvent(projectId, chatId, event) {
+      if (event?.kind !== 'approval' && event?.kind !== 'result') return;
+      const member = host.member(projectId, chatId);
+      if (!member) return;
+      void (async () => {
+        const entry = await store.get(member.orchId);
+        if (!entry || entry.archivedAt) return;
+        const ledger = await store.ledger(member.orchId), runner = member.role === 'runner' ? ledger.runners.find(item => item.id === chatId && item.projectId === projectId) : null;
+        if (member.role === 'runner' && !runner) return;
+        const about = { orchId: member.orchId, title: entry.title, ...(runner && { runner: runner.title }) };
+        if (event.kind === 'approval') {
+          // The orchestrator's own approvals are answered in its conversation; they still count as waiting (its status says so) and are worth a notification.
+          host.changed(event.phase === 'request' ? [{ kind: 'needs', ...about, reason: event.questions?.length ? 'question' : 'approval', detail: event.questions?.length ? flat(event.questions[0]?.prompt, 160) : flat(event.tool, 80) }] : []);
+          return;
+        }
+        const by = runner ? runner.id : 'orchestrator';
+        for (const ask of ledger.asks) if (ask.by === by && ask.state !== 'open' && ask.delivered === false) await deliver(member.orchId, ask).catch(() => false);
+        if (!['success', 'interrupted'].includes(event.status)) host.changed([{ kind: 'failed', ...about, reason: 'error', detail: flat(event.text || event.status, 160) }]);
+        // The orchestrator came to rest with nothing running and nothing waiting: what the user asked for is done.
+        else if (!runner && event.status === 'success' && !open(ledger).length && !ledger.runners.some(item => item.state === 'live' && BUSY.includes(host.chat(item.projectId, item.chatId)?.state().status))) {
+          const last = digestEvents(host.chat(projectId, chatId)?.storedEvents() ?? []).lastAnswer;
+          host.changed([{ kind: 'done', ...about, reason: 'done', ...(last && { detail: flat(last.text.split('\n').find(line => line.trim()) ?? '', 160) }) }]);
+        }
+      })().catch(() => {});
+    },
+    // After a start of the server: what was answered while the chat could not take it is delivered now.
+    async recover() {
+      for (const entry of await store.list()) {
+        if (entry.archivedAt) continue;
+        for (const ask of (await store.ledger(entry.id)).asks) if (ask.state !== 'open' && ask.delivered === false) await deliver(entry.id, ask).catch(() => false);
+      }
+    }
+  };
+
+  defineTool({ name: 'ask_user', roles: ['orchestrator', 'runner'],
+    description: `Ask the user one question. It appears as a short card where the user looks (not in this chat), so it must stand on its own: say what it is about, keep it to a sentence or two, and give the choices as options with your recommendation first (the user can always type their own answer). Use it only for what the user alone can decide or what the request leaves in real doubt; settle the rest yourself. It returns at once and the answer arrives later as the user's message. options: 2 to ${ASKS.options} choices, each a short label and optionally a description. multiple: more than one option may be chosen. detail: background the user may need to decide, kept short.`,
+    inputSchema: { type: 'object', properties: { question: { type: 'string' }, options: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, description: { type: 'string' } }, required: ['label'], additionalProperties: false } }, multiple: { type: 'boolean' }, detail: { type: 'string' } }, required: ['question'], additionalProperties: false },
+    run: (caller, args) => api.ask(caller, args) });
+  return api;
+}

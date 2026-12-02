@@ -57,6 +57,7 @@ import { createOrchRoutes } from './orchestration/routes.js';
 import { effective, orchestrationSettings } from './orchestration/settings.js';
 import { devFolderCandidates } from './orchestration/discover.js';
 import { createRunners } from './orchestration/runners.js';
+import { createInbox } from './orchestration/inbox.js';
 import { createChatKeys } from './orchestration/keys.js';
 import { formatMessage as busMessage } from '../../desktop/builtin-plugins/agent-bus/bus.mjs';
 import { finishLine, sharedGitState } from './orchestrator.js';
@@ -541,7 +542,7 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     accounts: chatAccounts(agent), trusted: () => mcpTrust[agent] ?? [], idleCompact: () => idleCompactSetting, spend: apiSpend,
     // The chat's own account decides its plan usage and limits: two chats of one project on different accounts read different numbers.
     readUsage: (provider, options) => verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: project.chats.get(id)?.accountId?.() ?? undefined }), cursorModels: agent === 'cursor' ? dir => cursorModels.bind(cursorModels.key(dir, agentKeys.signature('cursor'))) : null,
-    onEvent: event => { chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); }, onState: (state, patch) => broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }),
+    onEvent: event => { chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); }, onState: (state, patch) => broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }),
     prepare: chatLaunchFiles(dataRoot), recover: () => checkAgents({ force: true }), defaults, chatText,
     onLedger: info => { void ledger.ingestFile(info).catch(error => console.warn(`사용 기록을 남기지 못했습니다: ${error.message}`)); },
     // `!command` runs in the shell the terminal tab uses, with the terminal's environment (plugin additions), not the agent's API keys.
@@ -604,7 +605,6 @@ const orchHost = {
   dropRunners: id => orchRunners.drop(id),
   devFolders: async () => devFolderCandidates({ recent: (await readJson(path.join(dataRoot, 'recent.json'), []).catch(() => [])).map(item => item?.root), exclude: [dataRoot] })
 };
-const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost });
 
 // A call of an orchestration tool counts as a chat's own only with that chat's key (orchestration/keys.js); the key goes into the chat's MCP file.
 const chatKeys = createChatKeys(path.join(dataRoot, 'orchestration', 'key'));
@@ -643,8 +643,19 @@ const orchRunners = createRunners({ store: orchStore, host: {
   },
   git: sharedGitState,
   message: busMessage,
+  changed: orchChanged,
+  waiting: orchId => orchInbox.waiting(orchId),
+  retired: (orchId, runnerId) => orchInbox.dropRunner(orchId, runnerId)
+} });
+// What waits on the user (orchestration/inbox.js): the runners' approvals and the questions asked with ask_user.
+const orchInbox = createInbox({ store: orchStore, host: {
+  chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
+  orchestratorChat: orchChat,
+  runnerChat: (orchId, runnerId) => orchRunners.chatOf(orchId, runnerId),
+  member: (projectId, chatId) => { const chat = projects.get(projectId)?.chats.get(chatId), role = chat?.role?.() ?? ''; return role ? { role, orchId: chat.orch() } : null; },
   changed: orchChanged
 } });
+const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox });
 // A runner that works without any output is reported to its orchestrator (runners.js tick); the check runs only while runners are open.
 setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); }, 60_000).unref();
 
@@ -2450,7 +2461,7 @@ pluginBufferTimer.unref();
 // that flag is what keeps each call from re-reading every transcript. AI activity comes from the CLI's own sync (`wakatimeAiSync`).
 applyAppState(await readJson(path.join(dataRoot, 'app-state.json'), null));
 // Runners that were live when the last server stopped are opened again, so what their agents do goes on being stored and told to their orchestrators.
-void orchRunners.recover().catch(error => console.warn(`러너를 다시 열지 못했습니다: ${error.message}`));
+void orchRunners.recover().catch(error => console.warn(`러너를 다시 열지 못했습니다: ${error.message}`)).then(() => orchInbox.recover()).catch(() => {});
 applyMcpServers();
 const agentWorking = project => [...project.terminals.values()].some(terminal => !terminal.exited && terminal.status.status?.state === 'working')
   || [...project.chats.values()].some(chat => chat.working());

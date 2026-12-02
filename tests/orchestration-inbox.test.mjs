@@ -1,0 +1,275 @@
+// What waits on the user (docs/ORCHESTRATOR.md, "확인 필요"): the runners' approvals gathered in one place, and the questions asked with ask_user.
+// A question returns at once; the user's answer reaches the chat that asked as the user's own message, a closed one as ADE's notice.
+// The local server is replaced by a small stand-in: chats that record what they get.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createOrchStore } from '../apps/local-server/src/orchestration/store.js';
+import { createRunners } from '../apps/local-server/src/orchestration/runners.js';
+import { createInbox, answerText, dismissText, ASKS } from '../apps/local-server/src/orchestration/inbox.js';
+import { createOrchRoutes } from '../apps/local-server/src/orchestration/routes.js';
+import { orchestrationSettings, orchConfig } from '../apps/local-server/src/orchestration/settings.js';
+import { callTool, toolsFor } from '../apps/local-server/src/orchestration/tools.js';
+import { chatPrompt } from '../apps/local-server/src/chat-prompt.js';
+import { formatMessage } from '../apps/desktop/builtin-plugins/agent-bus/bus.mjs';
+import { isOrchEvent, orchNotice } from '../apps/web/src/orchestration/notify.ts';
+
+async function rig(t) {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ade-orch-inbox-')));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const allowed = path.join(root, 'dev', 'allowed');
+  await fs.mkdir(allowed, { recursive: true });
+  let clock = 1_000_000, ids = 0;
+  const settings = orchestrationSettings({ devFolders: [path.join(root, 'dev')], devFoldersSet: true });
+  const store = createOrchStore({ root: path.join(root, 'data'), now: () => clock });
+  const entry = await store.create({ title: '오케', agent: 'claude', config: orchConfig({ access: 'manual', projects: [allowed] }) });
+  const projects = new Map(), timers = [], changes = [];
+  const fakeChat = (project, id, { agent, defaults = {} }) => {
+    const events = [], approvals = []; let role = '', orch = '', status = 'idle';
+    const chat = { agent, sent: [], steer: agent !== 'cursor', busTag: () => `tag-${id}`, role: () => role, orch: () => orch, setRole: async (next, owner) => { role = next; orch = owner; },
+      state: () => ({ status, model: null, effort: null, permissionMode: defaults.permissionMode ?? 'default', cwd: project.root, sessionId: 's1', capabilities: { steer: chat.steer, permissionModes: ['default', 'auto'] } }),
+      storedEvents: () => events, replay: () => ({ state: chat.state(), approvals: [...approvals] }), recentUserInstructions: () => [],
+      rename: async () => {}, set: async () => {}, interrupt: async () => { status = 'idle'; },
+      send: async (text, images, options = {}) => { if (chat.refuse) throw new Error('no'); chat.sent.push({ text, ...options }); },
+      close: async () => {},
+      // test helpers
+      work: () => { status = 'working'; }, rest: () => { status = 'idle'; }, approvals,
+      say(text) { events.push({ kind: 'message', role: 'assistant', blocks: [{ type: 'text', text }], seq: events.length + 1, at: clock }); } };
+    project.chats.set(id, chat);
+    return chat;
+  };
+  const home = { id: 'home', root: path.join(root, 'home'), chats: new Map() }, orchChat = fakeChat(home, entry.chatId, { agent: 'claude' });
+  await orchChat.setRole('orchestrator', entry.id);
+  projects.set('home', home);
+  const chatAt = (projectId, chatId) => projects.get(projectId)?.chats.get(chatId);
+  const changed = events => changes.push(events ?? []);
+  let inbox;
+  const runners = createRunners({ store, now: () => clock, newId: () => `runner-${++ids}`.padEnd(12, '0'), setTimer: (run, ms) => { const timer = { run, ms, unref() {} }; timers.push(timer); return timer; }, clearTimer: timer => { const at = timers.indexOf(timer); if (at >= 0) timers.splice(at, 1); },
+    host: { settings: () => settings,
+      project: async folder => { const id = `p-${path.basename(folder)}`; if (!projects.has(id)) projects.set(id, { id, root: folder, chats: new Map() }); return projects.get(id); },
+      projectById: id => projects.get(id), chat: chatAt, openChat: async (project, id, options) => project.chats.get(id) ?? fakeChat(project, id, options),
+      closeChat: async (project, id) => { project.chats.delete(id); }, orchestratorChat: async () => orchChat, account: async () => ({ account: 'cli', auth: 'login' }),
+      events: async () => [], git: async () => null, message: formatMessage, changed, waiting: orchId => inbox.waiting(orchId), retired: (orchId, runnerId) => inbox.dropRunner(orchId, runnerId) } });
+  inbox = createInbox({ store, now: () => clock, newId: () => `ask-${++ids}`.padEnd(10, '0'),
+    host: { chat: chatAt, orchestratorChat: async () => orchChat, runnerChat: (orchId, runnerId) => runners.chatOf(orchId, runnerId), changed,
+      member: (projectId, chatId) => { const chat = chatAt(projectId, chatId), role = chat?.role() ?? ''; return role ? { role, orchId: chat.orch() } : null; } } });
+  const route = createOrchRoutes({ store, inbox, host: { settings: () => settings, home: async () => home, openChat: async () => orchChat, closeChat: async () => {}, changed, devFolders: async () => [] } });
+  const caller = { projectId: 'home', chatId: entry.chatId, role: 'orchestrator', orch: entry.id };
+  const call = (name, args = {}, who = caller) => callTool(who, name, args).then(answer => answer.value);
+  async function runner(agent = 'claude') {
+    const made = await call('runner_start', { project: allowed, task: '로그인 고치기', title: '로그인', agent });
+    const chat = projects.get('p-allowed').chats.get(made.runner);
+    return { id: made.runner, chat, caller: { projectId: 'p-allowed', chatId: made.runner, role: 'runner', orch: entry.id } };
+  }
+  const settled = () => new Promise(resolve => setTimeout(resolve, 60));
+  const notices = () => changes.flat();
+  return { allowed, store, entry, runners, inbox, route, orchChat, caller, call, runner, settled, changes, notices, projects, tick: ms => { clock += ms; } };
+}
+
+test('ask_user is offered to an orchestrator and to a runner, and to nobody else', async t => {
+  await rig(t); // the tools are defined with the modules that answer them
+  assert.ok(toolsFor('orchestrator').some(tool => tool.name === 'ask_user'));
+  assert.ok(toolsFor('runner').some(tool => tool.name === 'ask_user'));
+  assert.deepEqual(toolsFor(''), []);
+});
+
+test('a question returns at once and the answer reaches the orchestrator as the user\'s own message', async t => {
+  const r = await rig(t);
+  await assert.rejects(r.call('ask_user', {}), { code: 'INVALID_INPUT' });
+  await assert.rejects(r.call('ask_user', { question: '어디에?', options: ['하나'] }), { code: 'INVALID_INPUT' }, 'one choice is no choice');
+  await assert.rejects(r.call('ask_user', { question: '어디에?', options: ['a', 'a'] }), { code: 'INVALID_INPUT' });
+  await assert.rejects(r.call('ask_user', { question: '어디에?', options: Array.from({ length: ASKS.options + 1 }, (_, at) => `o${at}`) }), { code: 'INVALID_INPUT' });
+  const made = await r.call('ask_user', { question: '어느 브랜치에 올릴까요?', options: [{ label: 'develop', description: '권장' }, 'main'], detail: '릴리스 직전입니다.' });
+  assert.match(made.note, /arrives later as a message from the user/);
+  assert.deepEqual(r.orchChat.sent, [], 'nothing is sent until the user answers');
+  assert.equal((await r.call('ask_user', { question: '어느 브랜치에 올릴까요?' })).ask, made.ask, 'asked twice: one card');
+  assert.equal(await r.inbox.count(r.entry.id), 1);
+  assert.deepEqual(r.notices().filter(item => item.kind === 'needs'), [{ kind: 'needs', orchId: r.entry.id, title: '오케', reason: 'question', detail: '어느 브랜치에 올릴까요?' }], 'one notification for one card');
+
+  const list = await r.route('orch/inbox', { id: r.entry.id });
+  assert.deepEqual(list.asks, [{ id: made.ask, from: { kind: 'orchestrator' }, question: '어느 브랜치에 올릴까요?', detail: '릴리스 직전입니다.', options: [{ label: 'develop', description: '권장' }, { label: 'main' }], multiple: false, at: 1_000_000 }]);
+  assert.equal((await r.route('orch/state', {})).orchestrators[0].needs, 1, 'the number on the list and on the mode switch');
+  assert.deepEqual((await r.call('overview')).asked, [{ ask: made.ask, question: '어느 브랜치에 올릴까요?' }], 'the orchestrator sees what it still waits for');
+  await assert.rejects(r.route('orch/inbox', { id: r.entry.id }, 'orchestrator'), { code: 'FORBIDDEN' }, 'a plugin session never reads or answers the cards');
+  await assert.rejects(r.route('orch/ask/answer', { id: r.entry.id, ask: made.ask, answer: ['develop'] }, 'agent-bus'), { code: 'FORBIDDEN' });
+
+  await assert.rejects(r.route('orch/ask/answer', { id: r.entry.id, ask: made.ask, answer: [] }), { code: 'INVALID_INPUT' });
+  await assert.rejects(r.route('orch/ask/answer', { id: r.entry.id, ask: made.ask, answer: ['develop', 'main'] }), { code: 'INVALID_INPUT' }, 'one answer unless several may be chosen');
+  await r.route('orch/ask/answer', { id: r.entry.id, ask: made.ask, answer: ['develop'] });
+  assert.deepEqual(r.orchChat.sent, [{ text: '> 어느 브랜치에 올릴까요?\n\ndevelop' }], 'no `by`: these are the user\'s words');
+  assert.equal(await r.inbox.count(r.entry.id), 0);
+  await assert.rejects(r.route('orch/ask/answer', { id: r.entry.id, ask: made.ask, answer: ['main'] }), { code: 'NOT_FOUND' }, 'answered once');
+  const ask = (await r.store.ledger(r.entry.id)).asks[0];
+  assert.deepEqual([ask.state, ask.answer, ask.delivered], ['answered', ['develop'], true]);
+  assert.deepEqual((await r.store.readJournal(r.entry.id)).filter(item => item.kind.startsWith('ask')).map(item => [item.kind, item.state ?? '', item.answer ?? '']), [['ask', '', ''], ['ask_closed', 'answered', ['develop']]]);
+});
+
+test('a closed question is told to the chat that asked as ADE\'s notice, never as the user\'s words', async t => {
+  const r = await rig(t);
+  const made = await r.call('ask_user', { question: '색은 "파랑"으로 할까요?', options: ['예', '아니오'], multiple: true });
+  await r.route('orch/ask/dismiss', { id: r.entry.id, ask: made.ask });
+  assert.equal(r.orchChat.sent.length, 1);
+  assert.equal(r.orchChat.sent[0].by, 'ade');
+  assert.equal(r.orchChat.sent[0].text, dismissText(`tag-${r.entry.chatId}`, { question: '색은 "파랑"으로 할까요?' }));
+  assert.match(r.orchChat.sent[0].text, /^\[ADE orchestration #tag-[\w-]+\] ADE wrote this notice, not the user\.\n- The user closed your question "색은 '파랑'으로 할까요\?" without answering\./);
+  assert.equal(await r.inbox.count(r.entry.id), 0);
+  await assert.rejects(r.route('orch/ask/dismiss', { id: r.entry.id, ask: made.ask }), { code: 'NOT_FOUND' });
+  assert.equal(answerText({ question: '첫 줄\n둘째 줄', answer: ['a', 'b'] }), '> 첫 줄 둘째 줄\n\na, b');
+});
+
+test('a runner\'s question shows who asks, and its answer goes to the runner', async t => {
+  const r = await rig(t), one = await r.runner();
+  one.chat.sent.length = 0;
+  await assert.rejects(r.call('ask_user', { question: '?' }, { ...one.caller, chatId: 'someone-else' }), { code: 'FORBIDDEN' }, 'only a runner of this orchestrator');
+  const made = await r.call('ask_user', { question: '테스트 계정을 써도 되나요?', options: ['예', '아니오'] }, one.caller);
+  const list = await r.inbox.list(r.entry.id);
+  assert.deepEqual(list.asks[0].from, { kind: 'runner', id: one.id, title: '로그인', agent: 'claude', root: r.allowed });
+  assert.deepEqual(r.notices().filter(item => item.kind === 'needs').at(-1), { kind: 'needs', orchId: r.entry.id, title: '오케', reason: 'question', runner: '로그인', detail: '테스트 계정을 써도 되나요?' });
+  const seen = await r.call('overview');
+  assert.equal(seen.runners[0].asked, '테스트 계정을 써도 되나요?', 'the orchestrator knows the runner waits for the user');
+  assert.equal(seen.asked, undefined);
+
+  // The runner works on something else in a turn that takes a message: the answer is steered in.
+  one.chat.work();
+  await r.inbox.answer(r.entry.id, made.ask, ['예']);
+  assert.deepEqual(one.chat.sent, [{ text: '> 테스트 계정을 써도 되나요?\n\n예', steer: true }]);
+  assert.deepEqual(r.orchChat.sent, [], 'the orchestrator is not woken for it');
+
+  for (let at = 0; at < ASKS.perChat; at++) await r.call('ask_user', { question: `질문 ${at}` }, one.caller);
+  await assert.rejects(r.call('ask_user', { question: '하나 더' }, one.caller), { code: 'ASK_LIMIT' }, 'a chat cannot bury the user in cards');
+});
+
+test('an answer a busy chat cannot take is kept until its turn ends; a parked runner is continued; a retired one drops its questions', async t => {
+  const r = await rig(t), one = await r.runner('cursor');
+  one.chat.sent.length = 0;
+  const made = await r.call('ask_user', { question: '계속할까요?' }, one.caller);
+  one.chat.work();
+  await r.inbox.answer(r.entry.id, made.ask, ['네, 계속']);
+  assert.deepEqual(one.chat.sent, [], 'this agent takes no message mid-turn');
+  assert.equal((await r.store.ledger(r.entry.id)).asks[0].delivered, false);
+  assert.equal(await r.inbox.count(r.entry.id), 0, 'the card is gone for the user all the same');
+  one.chat.rest();
+  r.inbox.onChatEvent('p-allowed', one.id, { kind: 'result', status: 'success' });
+  await r.settled();
+  assert.deepEqual(one.chat.sent, [{ text: '> 계속할까요?\n\n네, 계속' }]);
+  assert.equal((await r.store.ledger(r.entry.id)).asks[0].delivered, true);
+
+  // Parked while its question waits: the answer opens its session again.
+  const second = await r.call('ask_user', { question: '어느 쪽?' }, one.caller);
+  await r.call('runner_close', { runner: one.id });
+  assert.equal((await r.inbox.list(r.entry.id)).asks.length, 1, 'a parked runner can still be answered');
+  await r.inbox.answer(r.entry.id, second.ask, ['왼쪽']);
+  assert.equal((await r.store.ledger(r.entry.id)).runners[0].state, 'live');
+  assert.equal(r.projects.get('p-allowed').chats.get(one.id).sent.at(-1).text, '> 어느 쪽?\n\n왼쪽');
+
+  // Retired: nobody is left to read an answer.
+  await r.call('ask_user', { question: '마지막?' }, one.caller);
+  await r.call('runner_close', { runner: one.id, archive: true });
+  assert.equal(await r.inbox.count(r.entry.id), 0);
+  assert.equal((await r.store.ledger(r.entry.id)).asks.at(-1).state, 'dismissed');
+
+  // After a restart of the server, what was kept is delivered.
+  const third = await r.call('ask_user', { question: '오케 질문' });
+  r.orchChat.refuse = true;
+  await r.inbox.answer(r.entry.id, third.ask, ['답']);
+  assert.equal((await r.store.ledger(r.entry.id)).asks.at(-1).delivered, false);
+  r.orchChat.refuse = false;
+  await r.inbox.recover();
+  assert.equal(r.orchChat.sent.at(-1).text, '> 오케 질문\n\n답');
+});
+
+test('the runners\' approvals are gathered with what a card needs, and each change is told to the windows', async t => {
+  const r = await rig(t), one = await r.runner();
+  r.changes.length = 0;
+  const approval = { requestId: 'req-1', tool: 'Bash', input: { command: 'rm -rf build' }, suggestions: [] };
+  one.chat.approvals.push(approval);
+  r.inbox.onChatEvent('p-allowed', one.id, { kind: 'approval', phase: 'request', requestId: 'req-1', tool: 'Bash' });
+  await r.settled();
+  assert.deepEqual(r.notices(), [{ kind: 'needs', orchId: r.entry.id, title: '오케', runner: '로그인', reason: 'approval', detail: 'Bash' }]);
+  const list = await r.inbox.list(r.entry.id);
+  assert.deepEqual(list.approvals, [{ runner: { id: one.id, title: '로그인', agent: 'claude', projectId: 'p-allowed', chatId: one.id, root: r.allowed, cwd: r.allowed }, permissionMode: 'auto', modes: ['default', 'auto'], approval }]);
+  assert.equal((await r.route('orch/state', {})).orchestrators[0].needs, 1);
+
+  // A tool question of the runner is a question to the user too.
+  r.inbox.onChatEvent('p-allowed', one.id, { kind: 'approval', phase: 'request', requestId: 'req-2', tool: 'AskUserQuestion', questions: [{ id: 'q', prompt: '어느 DB?' }] });
+  await r.settled();
+  assert.deepEqual(r.notices().at(-1), { kind: 'needs', orchId: r.entry.id, title: '오케', runner: '로그인', reason: 'question', detail: '어느 DB?' });
+
+  // Answered in the window (chat/approve): the count is read again, with nothing to notify about.
+  one.chat.approvals.length = 0; r.changes.length = 0;
+  r.inbox.onChatEvent('p-allowed', one.id, { kind: 'approval', phase: 'answer', requestId: 'req-1' });
+  await r.settled();
+  assert.deepEqual(r.changes, [[]]);
+  assert.equal(await r.inbox.count(r.entry.id), 0);
+
+  // A chat of no orchestrator is none of this module's business.
+  r.projects.get('p-allowed').chats.set('plain', { role: () => '', orch: () => '' });
+  r.changes.length = 0;
+  r.inbox.onChatEvent('p-allowed', 'plain', { kind: 'approval', phase: 'request', requestId: 'x', tool: 'Bash' });
+  await r.settled();
+  assert.deepEqual(r.changes, []);
+});
+
+test('a turn that fails, and an orchestrator that comes to rest, are worth a notification', async t => {
+  const r = await rig(t), one = await r.runner();
+  r.changes.length = 0;
+  r.inbox.onChatEvent('p-allowed', one.id, { kind: 'result', status: 'failed', text: 'API 오류' });
+  await r.settled();
+  assert.deepEqual(r.notices(), [{ kind: 'failed', orchId: r.entry.id, title: '오케', runner: '로그인', reason: 'error', detail: 'API 오류' }]);
+  r.changes.length = 0;
+  r.inbox.onChatEvent('p-allowed', one.id, { kind: 'result', status: 'interrupted' });
+  r.inbox.onChatEvent('p-allowed', one.id, { kind: 'result', status: 'success' });
+  await r.settled();
+  assert.deepEqual(r.notices(), [], 'a runner\'s turn is not the user\'s business: its orchestrator is told (wake.js)');
+
+  // The orchestrator ends its turn while a runner still works: not done yet.
+  one.chat.work();
+  r.orchChat.say('러너에게 맡겼습니다.\n자세한 내용');
+  r.inbox.onChatEvent('home', r.entry.chatId, { kind: 'result', status: 'success' });
+  await r.settled();
+  assert.deepEqual(r.notices(), []);
+  one.chat.rest();
+  r.orchChat.say('로그인 수정이 끝났습니다.\n보고서를 확인하세요.');
+  r.inbox.onChatEvent('home', r.entry.chatId, { kind: 'result', status: 'success' });
+  await r.settled();
+  assert.deepEqual(r.notices(), [{ kind: 'done', orchId: r.entry.id, title: '오케', reason: 'done', detail: '로그인 수정이 끝났습니다.' }]);
+  // With a question open, the user is already told what waits.
+  await r.call('ask_user', { question: '배포할까요?' });
+  r.changes.length = 0;
+  r.inbox.onChatEvent('home', r.entry.chatId, { kind: 'result', status: 'success' });
+  await r.settled();
+  assert.deepEqual(r.notices(), []);
+});
+
+test('a runner is told how ADE\'s notices look, with its own secret tag', () => {
+  const runner = chatPrompt(false, false, 'claude', false, false, false, 'tag9', 'runner'), orchestrator = chatPrompt(false, false, 'claude', false, false, false, 'tag9', 'orchestrator');
+  assert.match(runner, /ADE's own notices to you \(for example that the user closed a question of yours without answering\) start with the exact tag \[ADE orchestration #tag9\]/);
+  assert.match(orchestrator, /ADE's own notices about your runners start with the exact tag \[ADE orchestration #tag9\]/);
+  assert.match(runner, /answer arrives later as the user's message/);
+  assert.doesNotMatch(chatPrompt(false, false, 'claude', false, false, false, '', 'runner'), /ADE orchestration #/);
+});
+
+test('what a window says about an event: who, what, and which sound', () => {
+  assert.deepEqual(orchNotice({ kind: 'needs', orchId: 'o', title: '오케', runner: '로그인', reason: 'approval', detail: 'Bash' }), { title: '오케 - 확인 필요', body: '로그인: Bash 실행 승인', sound: 'attention' });
+  assert.deepEqual(orchNotice({ kind: 'needs', orchId: 'o', title: '오케', reason: 'question', detail: '어느 브랜치?' }), { title: '오케 - 확인 필요', body: '어느 브랜치?', sound: 'attention' });
+  assert.deepEqual(orchNotice({ kind: 'failed', orchId: 'o', title: '오케', runner: '로그인', reason: 'stalled', detail: '12' }), { title: '오케 - 러너 멈춤', body: '로그인: 12분째 출력이 없습니다.', sound: 'attention' });
+  assert.deepEqual(orchNotice({ kind: 'failed', orchId: 'o', title: '오케', runner: '로그인', reason: 'error', detail: 'API 오류' }), { title: '오케 - 러너 실패', body: '로그인: API 오류', sound: 'attention' });
+  assert.deepEqual(orchNotice({ kind: 'failed', orchId: 'o', title: '', reason: 'error' }), { title: '오케스트레이터 - 응답 실패', body: '턴이 실패로 끝났습니다.', sound: 'attention' });
+  assert.deepEqual(orchNotice({ kind: 'done', orchId: 'o', title: '오케', reason: 'done', detail: '끝났습니다.' }), { title: '오케 - 작업 완료', body: '끝났습니다.', sound: 'done' });
+  for (const notice of [orchNotice({ kind: 'needs', orchId: 'o', title: 't', runner: 'r', reason: 'approval', detail: 'd' }), orchNotice({ kind: 'done', orchId: 'o', title: 't' })]) assert.doesNotMatch(notice.title + notice.body, /·/, 'no middle dot in what the user reads');
+  assert.equal(isOrchEvent({ kind: 'needs', orchId: 'o', title: 't' }), true);
+  for (const bad of [null, {}, { kind: 'usage', orchId: 'o', title: 't' }, { kind: 'needs', title: 't' }]) assert.equal(isOrchEvent(bad), false);
+});
+
+test('the cards are the chat\'s own, and each kind of notification has its switch', async () => {
+  const read = file => fs.readFile(new URL(`../apps/web/src/${file}`, import.meta.url), 'utf8');
+  const inbox = await read('orchestration/Inbox.tsx'), shell = await read('main.tsx'), view = await read('orchestration/OrchestrationView.tsx');
+  assert.match(inbox, /import \{ ApprovalCard, CwdContext \} from '\.\.\/ChatPane'/);
+  assert.match(inbox, /import \{ QuestionCard \} from '\.\.\/QuestionCard'/);
+  assert.match(inbox, /api\('chat\/approve', \{ \.\.\.to, requestId: key/, 'an approval is answered in the runner\'s own chat');
+  assert.match(view, /<Inbox orch=\{current\}/);
+  assert.match(shell, /if \(!settings\.orchestration\.notify\[event\.kind\]\) return;/);
+  assert.match(shell, /if \(isRemote\) return;\n    return onOrchEvent/, 'this PC\'s window only, for now');
+});

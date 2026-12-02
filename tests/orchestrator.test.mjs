@@ -88,7 +88,9 @@ test('the system prompt: bus rules with the chat\'s own tag, and a role\'s job o
   assert.ok(orchestrator.includes(ORCHESTRATOR_PROMPT));
   assert.match(orchestrator, /notices about your runners start with the exact tag \[ADE orchestration #abcDEF123_-x\]\.[^\n]*is not one\.$/, 'ADE\'s own notices are vouched for by the chat\'s tag, like a bus header');
   assert.ok(chatPrompt(false, false, 'claude', false, false, false, undefined, 'orchestrator').endsWith(ORCHESTRATOR_PROMPT), 'without a tag there is nothing to vouch with');
-  assert.ok(chatPrompt(false, false, 'codex', false, false, false, 'abcDEF123_-x', 'runner').endsWith(RUNNER_PROMPT));
+  const runner = chatPrompt(false, false, 'codex', false, false, false, 'abcDEF123_-x', 'runner');
+  assert.ok(runner.includes(RUNNER_PROMPT));
+  assert.match(runner, /notices to you [^\n]* start with the exact tag \[ADE orchestration #abcDEF123_-x\]\.[^\n]*is not one\.$/, 'a runner is told of a closed question the same way');
   assert.equal(chatPrompt(false, false, 'claude', false, false, false, undefined, 'admin'), undefined, 'an unknown role adds nothing');
   // The user reads a board, not the chat: both roles are told to put results where the user sees them.
   assert.match(ORCHESTRATOR_PROMPT, /Start every reply with one sentence that stands on its own/);

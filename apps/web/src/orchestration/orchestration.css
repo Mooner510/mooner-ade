@@ -27,8 +27,24 @@
 /* ---- the screen ---- */
 .orch { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
 .orch[hidden] { display: none; }
-.orch-talk { flex: 1; min-height: 0; display: flex; }
+.orch-talk { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .orch-chat { flex: 1; min-width: 0; min-height: 0; display: flex; }
+/* What waits on the user, above the conversation: the same cards a chat shows, each under the runner that asks. It never takes more than half the screen. */
+.orch-inbox { flex: none; max-height: 50%; display: flex; flex-direction: column; gap: 8px; padding: 12px 12px 10px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.orch-inbox > header { flex: none; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.orch-inbox > header strong { color: var(--fg); font-weight: 650; }
+.orch-inbox > header .icon { color: var(--warn); }
+/* The cards take the chat's own look, so its variables are set here: the colour of the agent that asks, the chat's type size and width. */
+.orch-needs { --agent: var(--brand-claude); --chat-font: 13px; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 780px; margin: 0 auto; font-size: var(--chat-font); }
+.orch-need[data-agent=codex] { --agent: var(--brand-codex); }
+.orch-need[data-agent=cursor] { --agent: var(--brand-cursor); }
+.orch-need { flex: none; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.orch-need-from { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: 12px; min-width: 0; }
+.orch-need-from b { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-need-from span { color: var(--muted); flex: none; }
+.orch-need-detail { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Several cards are on screen at once: none plays the chat's entrance again when the list is read anew. */
+.orch-need :is(.chat-approval, .chat-question) { animation: none; }
 .orch-chat[hidden] { display: none; }
 .orch-chat > .chat-pane { flex: 1; min-width: 0; border: 0; border-radius: 0; }
 /* The conversation is part of this screen, not a tab: no tab tools, no provider switch (an orchestrator's agent is chosen when it is made). */
