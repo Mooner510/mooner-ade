@@ -45,7 +45,17 @@ export type BoardRunner = {
   projectId: string; chatId: string; root: string; cwd: string; turns: number; costUsd: number; startedAt: number; lastTurnAt?: number; taskId?: string; contextTokens?: number; lastLine?: string; asked?: string; approvals?: number;
   report?: { status: 'done' | 'blocked' | 'failed'; summary: string; at: number };
 };
-export type Board = { id: string; rev: number; tasks: OrchTask[]; runners: BoardRunner[]; decisions: { at: number; text: string; task?: string }[]; totals: { costUsd: number; turns: number } };
+// A report (docs/ORCHESTRATOR.md, "보고서"): the board carries one line per report, the blocks are read when it is shown.
+export type ReportBy = { kind: 'orchestrator' } | { kind: 'runner'; id: string; title: string };
+export type ReportHead = { id: string; taskId: string; title: string; by: ReportBy; createdAt: number; updatedAt: number; blocks: number };
+export type ReportBlock =
+  | { type: 'text'; text: string } | { type: 'html'; html: string } | { type: 'ui'; code: string }
+  | { type: 'metrics'; items: { label: string; value: string; sub?: string; tone?: string }[] }
+  | { type: 'app'; url: string; title?: string }
+  | { type: 'media'; kind: 'image' | 'video'; asset?: string; url?: string; name?: string; alt?: string }
+  | { type: 'diff'; path: string; original: string; modified: string; added?: number; removed?: number };
+export type Report = Omit<ReportHead, 'blocks'> & { blocks: ReportBlock[] };
+export type Board = { id: string; rev: number; tasks: OrchTask[]; runners: BoardRunner[]; reports: ReportHead[]; decisions: { at: number; text: string; task?: string }[]; totals: { costUsd: number; turns: number } };
 // Read again whenever the orchestration state is (the server says `orch/changed` for every change a board shows).
 export function useBoard(orchId: string | undefined, state: OrchState | null, enabled: boolean): Board | null {
   const [board, setBoard] = useState<Board | null>(null), turn = useRef(0);

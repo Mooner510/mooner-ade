@@ -12,7 +12,7 @@ export function ChatMedia({ media }: { media: ChatMediaSpec }) {
   const [failed, setFailed] = useState<string | null>(null), [expanded, setExpanded] = useState(false), imageId = useId(), menu = useMediaMenu();
   if (!chat) return null;
   const { type, alt, remote } = media;
-  const source = remote ? media.src : `/chat-media?${new URLSearchParams({ projectId: chat.projectId, chatId: chat.chatId, path: media.src })}`;
+  const source = remote ? media.src : chat.mediaUrl?.(media.src) ?? `/chat-media?${new URLSearchParams({ projectId: chat.projectId, chatId: chat.chatId, path: media.src })}`;
   const label = alt || (type === 'image' ? '이미지' : '영상');
   // The tag only says "error"; ask the route again (one byte) so the server's own reason (outside the folder, unsupported type, missing) is shown.
   const fail = () => {

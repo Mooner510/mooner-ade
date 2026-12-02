@@ -29,7 +29,7 @@
 .orch[hidden] { display: none; }
 /* The four parts (tasks, what waits, the selected task, the conversation) in a grid; without a board the conversation has it all. */
 .orch-body { position: relative; flex: 1; min-height: 0; min-width: 0; display: grid; grid-template: "inbox" auto "talk" minmax(0, 1fr) / minmax(0, 1fr); }
-.orch-body[data-board] { grid-template: "tasks inbox" auto "tasks detail" minmax(0, 1fr) "tasks talk" minmax(220px, 42%) / minmax(240px, 320px) minmax(0, 1fr); }
+.orch-body[data-board] { grid-template: "tasks inbox" auto "tasks detail" minmax(0, 1fr) "tasks talk" minmax(200px, 34%) / minmax(240px, 320px) minmax(0, 1fr); }
 .orch[data-layout=columns] .orch-body[data-board] { grid-template: "talk inbox detail" auto "talk tasks detail" minmax(0, 1fr) / minmax(320px, 1fr) minmax(260px, 340px) minmax(320px, 1.2fr); }
 .orch-tasks { grid-area: tasks; }
 .orch-inbox { grid-area: inbox; }
@@ -146,7 +146,7 @@ dialog.orch-modal { width: min(520px, 94vw); padding: 14px; background: var(--bg
 /* ---- the selected task ---- */
 .orch-detail { min-height: 0; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
 .orch-detail-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 14px; }
-.orch-detail-scroll > * { width: 100%; max-width: 780px; margin: 0 auto; }
+.orch-detail-scroll > * { width: 100%; max-width: 960px; margin: 0 auto; }
 .orch-summary { margin: 0; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .orch-detail .orch-steps li { font-size: 13px; }
 .orch-runner-rows { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -168,3 +168,25 @@ dialog.orch-modal { width: min(520px, 94vw); padding: 14px; background: var(--bg
 .orch-drawer-body > .chat-pane { flex: 1; min-width: 0; border: 0; border-radius: 0; }
 /* Read only: nothing to type into, no approval to answer here (those are the cards of "확인 필요"). */
 .chat-pane[data-embed=reader] .chat-dock { display: none; }
+
+/* ---- reports: what a task produced, as blocks (ReportViewer.tsx). The blocks are the chat's own (Markdown, media, ui, diff), so only the frame is styled here. ---- */
+.orch-reports { display: flex; flex-direction: column; gap: 10px; }
+.orch-report { --agent: var(--brand-claude); --chat-font: 13px; min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.orch-report-head { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.orch-report-head > .icon { flex: none; color: var(--muted); }
+.orch-report-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.orch-report-head small { flex: none; color: var(--muted); }
+.orch-report-head time { flex: none; margin-left: auto; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.orch-report-blocks { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 4px 14px 14px; font-size: 13px; line-height: 1.6; }
+.orch-report-blocks[aria-busy] { min-height: 56px; }
+.orch-report-blocks > * { min-width: 0; max-width: 100%; }
+.orch-report-note { margin: 0; padding: 0 14px 14px; color: var(--muted); font-size: 12px; }
+.orch-report-blocks .orch-report-note { padding: 0; }
+.orch-report-diff { min-height: 40px; }
+.orch-app { margin: 0; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.orch-app figcaption { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 6px 4px 12px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.orch-app figcaption > .icon { flex: none; color: var(--muted); }
+.orch-app figcaption b { flex: none; font-weight: 600; }
+.orch-app figcaption small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: var(--mono); font-size: 11px; }
+.orch-app figcaption .icon-btn:first-of-type { margin-left: auto; }
+.orch-app iframe { display: block; width: 100%; height: min(520px, 60vh); border: 0; background: #fff; }

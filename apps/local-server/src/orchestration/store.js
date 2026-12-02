@@ -14,7 +14,7 @@ import { LIMITS, ORCH_AGENTS, orchConfig, patchConfig } from './settings.js';
 
 const ID = /^[A-Za-z0-9-]{8,64}$/;
 const title = value => String(value ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80);
-export const emptyLedger = () => ({ rev: 0, tasks: [], runners: [], asks: [] });
+export const emptyLedger = () => ({ rev: 0, tasks: [], runners: [], asks: [], reports: [] });
 
 export function createOrchStore({ root, now = Date.now, newId = randomUUID }) {
   const write = serial(), cache = { index: null, configs: new Map(), ledgers: new Map() };
@@ -44,6 +44,8 @@ export function createOrchStore({ root, now = Date.now, newId = randomUUID }) {
     root,
     homeRoot: file('home'),
     homeDir: id => file('home', id),
+    // Where an orchestrator's reports are kept, one folder each (reports.js).
+    reportsDir: id => file('o', id, 'reports'),
     list: async () => sorted(await index()),
     get: async id => (await index()).find(item => item.id === id) ?? null,
     // By the chat that is its conversation (a chat's record names its orchestrator; this is the other direction).

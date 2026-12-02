@@ -51,7 +51,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **재시작**: 서버가 시작할 때 오케스트레이터 채팅과 `live` 러너를 다시 엽니다. 프로젝트 폴더가 없어진 러너는 `parked`가 됩니다.
 - **채팅별 키**(`orchestration/keys.js`): 모든 채팅이 같은 MCP 주소와 토큰을 쓰므로 채팅 id만으로는 누가 불렀는지 증명되지 않습니다. 서버가 채팅 id를 서명해(`<데이터 폴더>/orchestration/key`) 그 채팅의 MCP 파일에 `X-Ade-Key`로 넣고, 도구 호출은 그 키가 맞을 때만 그 채팅의 것으로 봅니다.
 
-오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `ask_user`, `task_upsert`, `decision_log`. 러너의 도구: `ask_user`, `task_done`. 보고서, 사용량, 예약 도구는 다음 단계에서 붙습니다.
+오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `ask_user`, `task_upsert`, `decision_log`, `report_publish`. 러너의 도구: `ask_user`, `task_done`, `report_block`. 사용량과 예약 도구는 다음 단계에서 붙습니다.
 
 ## 확인 필요
 
@@ -78,6 +78,29 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **두 가지 배치**(설정 `orchestrationLayout`): 보드형(작업 목록, 그 옆에 작업 내용과 대화)이 기본이고, 3열형(대화, 진행, 작업 내용)으로 바꿀 수 있습니다. 확인 필요 카드는 보드형에서는 작업 내용 위에, 3열형에서는 진행 열 위에 옵니다.
 - **러너 대화 읽기**(`RunnerDrawer.tsx`): 러너를 누르면 그 대화가 실제 채팅 화면(`ChatPane`의 `embed="reader"`, 입력창 없음)으로 열립니다. 창 없는 프로젝트도 서버가 열어 주고(`orch/runner/view`), 쉬고 있는 러너는 읽는 동안만 세션이 생겼다가 닫으면 사라집니다(`orch/runner/rest`). 한 프로젝트의 알림을 여러 화면이 함께 받도록 창의 구독은 프로젝트당 여러 개가 됩니다(`main.tsx`의 `useHub`).
 - **ADE 모드에서 열기**: 러너의 프로젝트를 창에 열고 그 채팅을 탭으로 꺼낸 뒤 ADE 화면으로 넘어갑니다. 직접 말을 걸 수 있고, 러너는 여전히 그 오케스트레이터의 러너입니다.
+
+## 보고서
+
+작업의 결과는 대화의 긴 글이 아니라 보고서로 보여 줍니다(`orchestration/reports.js`, 화면은 `ReportViewer.tsx`와 `ReportBlocks.tsx`). 보고서는 작업에 붙고, 작업 내용 아래에 나옵니다. 오케스트레이터가 낸 것이 먼저, 그다음 러너가 낸 것이 새 순서로 나오고, 첫 보고서만 펼쳐져 있습니다.
+
+- **누가 내나**: 러너는 일하면서 `report_block`으로 자기 작업의 보고서에 블록을 더합니다(오케스트레이터를 거치지 않고 바로 보임, 한 번에 12개까지). 같은 작업에 있는 동안은 같은 보고서에 이어 붙고, 다른 작업으로 옮기면 새 보고서가 됩니다. 작업에 묶이지 않은 러너는 보고서를 낼 수 없습니다. 오케스트레이터는 `report_publish`로 작업에 자기 보고서를 내거나(`task_id` 필수) 낸 것을 통째로 바꿉니다(`report`). 보고서 하나는 블록 40개까지입니다.
+- **블록**: 분야를 나누지 않고 공통 블록만 둡니다.
+
+| 블록 | 내용 | 화면 |
+| --- | --- | --- |
+| `text` | Markdown | 채팅의 `Markdown` |
+| `media` | 작업 폴더나 캡처 폴더의 이미지와 영상(`path`), 또는 https 주소(`url`) | 채팅의 `ChatMedia` |
+| `ui` | ```` ```ui ```` 블록과 같은 JSON(수치, 차트, 단계, 폼) | `UiSpecView` |
+| `html` | ```` ```ade-ui ```` 블록과 같은 HTML 조각 | 격리된 프레임 `UiFrame` |
+| `app` | 이 PC에서 실행 중인 앱의 주소 | `AppFrame.tsx` |
+| `diff` | 파일의 변경(`base` 기본 `HEAD`, `head` 기본은 디스크의 파일. Git이 없으면 `before`, `after`) | 편집기의 `DiffView` |
+| `metrics` | 이름과 값의 목록 | `UiSpecView`의 수치 |
+
+- **복사해 둠**: 블록을 낼 때 서버가 이미지와 영상, diff의 양쪽 원문을 보고서 폴더(`o/<id>/reports/<보고서 id>/assets`)에 복사하고 줄 수를 셉니다. 러너의 worktree나 임시 파일이 사라져도 보고서는 그대로입니다. 파일은 채팅의 미디어와 같은 규칙으로 읽습니다(작업 폴더 밖, 링크, 다른 형식은 거부). 오케스트레이터는 자기 프로젝트가 없으므로 파일이 있는 러너를 `runner`로 지목합니다. 호출이 실패하면 그 호출의 파일은 하나도 남지 않습니다.
+- **읽기**: 보드는 보고서마다 한 줄만 받고(`orch/board`의 `reports`), 펼칠 때 내용을 읽습니다(`orch/report`). 이미지와 영상은 `/orch-media`, diff 원문은 `orch/report/text`로 오고, 둘 다 그 보고서의 블록이 가리키는 이름만 내줍니다.
+- **실행 중인 앱**(`orchestration/app-frame.js`): 창은 ADE 자신만 프레임에 넣을 수 있어서, 그 앱 하나만 프레임에 넣는 ADE의 페이지(`/orch-app-frame.html`)를 거칩니다. 주소는 블록을 낼 때와 페이지를 줄 때 서버가 검사합니다(`http`, `localhost`나 `127.0.0.1`, ADE와 플러그인의 포트는 거부). 안쪽 프레임은 `credentialless`라서 ADE의 세션 쿠키가 앱 서버로 가지 않고, sandbox로 창을 이동시키거나 새 창을 열지 못합니다. 이 기능이 없는 브라우저와 원격 창에서는 링크만 나옵니다. 앱이 프레임을 거부하면 "브라우저에서 열기"로 봅니다.
+- **보고서 안의 클릭**(`orchestration/chips.ts`): 링크는 여는지 먼저 묻고, 색 칩은 형식을 고르고, 파일 칩은 이 PC의 편집기나 파일 관리자로 엽니다(그 파일이 있는 러너의 프로젝트 기준). 오케스트레이터 대화의 칩도 같습니다. 폼이나 HTML 조각에서 보내는 글은 오케스트레이터의 입력창으로 갑니다.
+- **정리**: 작업이 지워지면 그 보고서도 지워지고, 오케스트레이터당 200개를 넘으면 닫힌 작업의 오래된 보고서부터 지웁니다. 오케스트레이터를 지우면 모두 지워집니다.
 
 ## 채팅 판정
 
@@ -110,4 +133,6 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - `tests/orchestration-inbox.test.mjs`: 질문과 답 전달(사용자 말로), 닫기 알림, 턴 중 보류와 재시작 뒤 전달, 러너 승인 모으기, 알림 종류와 문구. 실제 서버와 가짜 CLI로 승인과 질문을 한 바퀴 도는 것은 `tests/orchestration-home.test.mjs`에 있습니다.
 - `tests/orchestration-ledger.test.mjs`: 작업 만들기와 고치기와 닫기, 닫을 때의 알림, 러너 연결과 `task_done`, `overview`와 보드가 읽는 내용, 보드 화면의 소스 가드.
 - `scripts/verify/t-orchestration-board.mjs`: 화면(작업 카드와 단계, 작업 내용, 두 배치, 러너 대화 읽기, 쉬는 러너, ADE 모드에서 열기). 자기 프로젝트 폴더를 세션 안에 만들어 쓰고, 끝나면 지웁니다.
+- `tests/orchestration-reports.test.mjs`: 러너의 블록과 오케스트레이터의 보고서, 복사와 원본 삭제 뒤 제공, 작업 폴더 밖과 보고서에 없는 이름 거부, Git과 두 글에서 만든 diff와 줄 수, 앱 주소 검사와 프레임 페이지, 바꾸기와 정리.
+- `scripts/verify/t-orchestration-report.mjs`: 화면(블록 종류별 표시, 실행 중인 앱이 실제로 뜨고 세션 쿠키가 가지 않음, 링크와 폼의 클릭). 앱은 드라이버가 띄운 작은 서버입니다.
 - `scripts/verify/t-orchestration-inbox.mjs`: 화면(스위치의 개수, 카드, 답하기와 닫기, 러너 승인). 공용 세션에는 내장 플러그인이 없어 질문을 장부에 써 넣고 서버를 다시 읽힙니다. 승인 부분은 세션의 `claude`가 가짜일 때만 돕니다.

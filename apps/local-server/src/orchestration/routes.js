@@ -17,7 +17,7 @@ import { ORCH_AGENTS, effective, orchConfig } from './settings.js';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 
-export function createOrchRoutes({ store, host, inbox, ledger: board, runners }) {
+export function createOrchRoutes({ store, host, inbox, ledger: board, runners, reports }) {
   // An orchestrator's chat is opened with it and stays open: it holds no process until a message is sent, and what it is told later
   // (a runner finished, a queued job is due) must find it.
   async function chatOf(entry, defaults) {
@@ -81,6 +81,9 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners })
     // The drawer that reads a runner's conversation opens it, and lets it go when it closes.
     if (action === 'orch/runner/view') return runners.view(id, text(input.runner, '러너 ID', 128));
     if (action === 'orch/runner/rest') return runners.rest(id, text(input.runner, '러너 ID', 128));
+    // A report as the window draws it, and one side of a diff block (pictures and videos come over /orch-media).
+    if (action === 'orch/report') return reports.read(id, text(input.report, '보고서 ID', 64));
+    if (action === 'orch/report/text') return reports.text(id, text(input.report, '보고서 ID', 64), text(input.asset, '파일 이름', 64));
     throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
   };
 }

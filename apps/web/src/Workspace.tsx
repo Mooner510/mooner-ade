@@ -33,7 +33,7 @@ import { OPEN_DIFF_EVENT } from './TurnChanges';
 import { Dropdown, Modal, type Ask, type GitState } from './views';
 import { copyText } from './toast';
 import { refusePinnedClose, togglePin } from './tab-pin';
-import { COLOR_COPY_EVENT, colorCopyFormats, type ColorCopyTarget } from './color-chip';
+import { useLinkChips } from './orchestration/chips';
 import { byLastUsed, FILE_EVENT, ideIcon, ideList, lastIde, rememberIde, type IdeInfo, type OpenTarget } from './ide-open';
 import { errorLog } from './errors';
 import { FeedbackPanel } from './FeedbackPanel';
@@ -364,39 +364,8 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const projectLabel = () => basename((refs.project.current?.root ?? root).replace(/\\/g, '/'));
   const askClose = (message: string) => ask.confirm(refs.active.current ? message : `‘${projectLabel()}’ — ${message}`);
   const pick = (title: string, items: QuickItem[]) => new Promise<string | null>(resolve => openQuick({ kind: 'pick', title, items, resolve }));
-  // A link clicked in a terminal: warn, then open in the default browser, copy the address, or cancel. Only the visible project answers.
-  useEffect(() => {
-    const onLink = (event: Event) => {
-      const uri = (event as CustomEvent<string>).detail;
-      if (!refs.active.current || typeof uri !== 'string') return;
-      void pick(`외부 링크를 열까요? 신뢰할 수 있는 주소인지 확인하세요.\n${uri}`, [{ id: 'open', label: '기본 브라우저로 열기', icon: 'externalLink' }, { id: 'copy', label: '링크 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]).then(choice => {
-        if (choice === 'open') window.open(uri, '_blank', 'noopener');
-        else if (choice === 'copy') {
-          copyText(uri);
-        }
-      });
-    };
-    window.addEventListener('ade:link', onLink);
-    const onColor = (event: Event) => {
-      const detail = (event as CustomEvent<ColorCopyTarget>).detail;
-      if (!refs.active.current || typeof detail?.label !== 'string') return;
-      const formats = detail.color ? colorCopyFormats(detail.color) : undefined;
-      const options = [{ id: 'original', label: '원문', detail: detail.label, icon: 'copy' as const }];
-      if (formats) options.push(
-        { id: 'hex', label: 'HEX', detail: formats.hex, icon: 'copy' },
-        { id: 'rgb', label: 'RGB (CSS)', detail: formats.rgb, icon: 'copy' },
-      );
-      void pick('어떤 형식으로 복사할까요?', [...options, { id: 'cancel', label: '취소' }]).then(choice => {
-        const format = options.find(option => option.id === choice);
-        if (format) copyText(format.detail);
-      });
-    };
-    window.addEventListener(COLOR_COPY_EVENT, onColor);
-    return () => {
-      window.removeEventListener('ade:link', onLink);
-      window.removeEventListener(COLOR_COPY_EVENT, onColor);
-    };
-  }, []);
+  // A link or a colour chip clicked in a terminal or a chat (orchestration/chips.ts). Only the visible project answers.
+  useLinkChips(() => refs.active.current, pick);
 
   // Chat chips, the sidebar picker and the project tree share the same open menu.
   // Like a link, only the visible project answers a click.

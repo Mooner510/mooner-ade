@@ -1,7 +1,7 @@
 // The board of the orchestration mode (docs/ORCHESTRATOR.md): the tasks an orchestrator keeps for the user's requests, each with its steps as a
 // to-do list and the runners working on it, and the detail of the one that is selected. Everything here is what the server's ledger says
 // (store.ts useBoard); the user changes it by talking to the orchestrator, not by editing the board.
-import { memo, useState } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import { basename } from '../api';
 import { Icon, IconButton, type IconName } from '../Icon';
 import type { Board, BoardRunner, OrchTask, TaskStep } from './store';
@@ -69,7 +69,7 @@ export const TaskList = memo(function TaskList({ board, selected, layout, onSele
 });
 
 // The selected task in full: its summary, every step, and each runner with what it costs and where it stands. The report of a task is shown here too.
-export const TaskDetail = memo(function TaskDetail({ board, task, onRunner }: { board: Board; task: OrchTask; onRunner(id: string): void }) {
+export const TaskDetail = memo(function TaskDetail({ board, task, onRunner, children }: { board: Board; task: OrchTask; onRunner(id: string): void; children?: ReactNode }) {
   const runners = task.runnerIds.map(id => board.runners.find(runner => runner.id === id)).filter((runner): runner is BoardRunner => Boolean(runner));
   const decisions = board.decisions.filter(item => item.task === task.id), cost = runners.reduce((sum, runner) => sum + runner.costUsd, 0);
   return <section className="orch-detail" aria-label="작업 상세">
@@ -87,6 +87,7 @@ export const TaskDetail = memo(function TaskDetail({ board, task, onRunner }: { 
         </button></li>;
       })}</ul>}
       {decisions.length > 0 && <ul className="orch-decisions">{decisions.map((item, index) => <li key={index}>{item.text}</li>)}</ul>}
+      {children}
     </div>
   </section>;
 });
