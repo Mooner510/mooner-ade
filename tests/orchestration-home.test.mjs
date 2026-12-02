@@ -4,14 +4,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { mkdtemp, readdir, realpath, rm, stat } from 'node:fs/promises';
+import { createHmac } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const WebSocket = createRequire(new URL('../apps/local-server/package.json', import.meta.url))('ws');
 
-async function boot(t, data) {
-  const child = spawn(process.execPath, ['apps/local-server/src/index.js'], { env: { ...process.env, ADE_PORT: '0', ADE_DATA_DIR: data, ADE_PTY_ENDPOINT: '', ADE_PTY_TOKEN: '' }, stdio: ['ignore', 'pipe', 'inherit', 'ipc'] });
+// `env`: more for the server's environment (the runner test puts the fake `claude` first on PATH and gives it a HOME of its own).
+async function boot(t, data, env = {}) {
+  const child = spawn(process.execPath, ['apps/local-server/src/index.js'], { env: { ...process.env, ADE_PORT: '0', ADE_DATA_DIR: data, ADE_PTY_ENDPOINT: '', ADE_PTY_TOKEN: '', ...env }, stdio: ['ignore', 'pipe', 'inherit', 'ipc'] });
   const messages = [];
   child.on('message', message => messages.push(message));
   const stop = async () => { if (child.exitCode === null && child.signalCode === null) { const exited = new Promise(resolve => child.once('exit', resolve)); child.kill('SIGTERM'); await exited; } };
@@ -37,6 +40,8 @@ async function boot(t, data) {
   };
   return { origin, cookie, api, plugin, stop };
 }
+// A chat's key as the server signs it (orchestration/keys.js), from the secret in the data folder.
+const keyOf = async (data, projectId, chatId) => createHmac('sha256', (await readFile(join(data, 'orchestration', 'key'), 'utf8')).trim()).update(`${projectId}\0${chatId}`).digest('hex');
 // The servers stop before their data folder is removed.
 const servers = [];
 async function dataDir(t) {
@@ -83,10 +88,15 @@ test('an orchestrator is a chat of ADE\'s own project: made from the window, kep
   for (const action of ['orch/state', 'orch/create', 'orch/config/set', 'orch/delete', 'orch/tool']) assert.equal((await stranger(action, { id: made.id })).error.code, 'NOT_FOUND', action);
   for (const action of ['orch/state', 'orch/create', 'orch/delete']) assert.equal((await carrier(action, { id: made.id })).error.code, 'NOT_FOUND', `the built-in plugin only carries tool calls: ${action}`);
   // The tools are asked for by the built-in plugin with the chat's ids; the role is read from the chat's record.
-  const tools = await carrier('orch/tools', { self: { projectId: empty.homeId, chatId: made.chatId } });
-  assert.ok(tools.ok && Array.isArray(tools.value.tools), JSON.stringify(tools.error));
-  assert.deepEqual((await carrier('orch/tools', { self: { projectId: empty.homeId, chatId: 'someone-else' } })).value, { tools: [] });
-  assert.equal((await carrier('orch/tool', { self: { projectId: empty.homeId, chatId: 'someone-else' }, name: 'overview', args: {} })).error.code, 'FORBIDDEN');
+  // And the ids count only with the key ADE wrote into that chat's own MCP file: naming another chat's ids gets nothing.
+  const key = await keyOf(data, empty.homeId, made.chatId);
+  const tools = await carrier('orch/tools', { self: { projectId: empty.homeId, chatId: made.chatId, key } });
+  assert.ok(tools.ok && tools.value.tools.some(tool => tool.name === 'runner_start'), JSON.stringify(tools));
+  assert.deepEqual((await carrier('orch/tools', { self: { projectId: empty.homeId, chatId: made.chatId } })).value, { tools: [] }, 'the ids without the key');
+  assert.deepEqual((await carrier('orch/tools', { self: { projectId: empty.homeId, chatId: made.chatId, key: await keyOf(data, empty.homeId, 'another-chat') } })).value, { tools: [] }, 'another chat\'s key');
+  assert.deepEqual((await carrier('orch/tools', { self: { projectId: empty.homeId, chatId: 'someone-else', key } })).value, { tools: [] });
+  assert.equal((await carrier('orch/tool', { self: { projectId: empty.homeId, chatId: made.chatId }, name: 'overview', args: {} })).error.code, 'FORBIDDEN');
+  assert.equal((await carrier('orch/tool', { self: { projectId: empty.homeId, chatId: made.chatId, key }, name: 'overview', args: {} })).value.value.orchestrator.id, made.id);
   await first.api('orch/tools', { self: { projectId: empty.homeId, chatId: made.chatId } }, 404); // not for the window either
 
   // Its own settings.
@@ -117,4 +127,58 @@ test('an orchestrator is a chat of ADE\'s own project: made from the window, kep
   assert.deepEqual((await second.api('orch/state')).orchestrators, []);
   await assert.rejects(stat(chatDir), error => error.code === 'ENOENT');
   assert.deepEqual(await readdir(join(data, 'orchestration', 'home')), []);
+});
+
+test('a runner works in a project without a window, its orchestrator is told when its turn ends, and it survives a restart', { timeout: 180_000 }, async t => {
+  const data = await dataDir(t), work = await realpath(await mkdtemp(join(tmpdir(), 'ade-orch-work-')));
+  t.after(() => rm(work, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }));
+  const project = join(work, 'proj'), home = join(work, 'home');
+  await mkdir(project); await mkdir(home);
+  // The verification fake of `claude` (no network, no model): it answers `e2e-echo ...` with what it was sent.
+  const env = { HOME: home, USERPROFILE: home, PATH: `${fileURLToPath(new URL('../scripts/verify/bin', import.meta.url))}${delimiter}${process.env.PATH}`, FAKE_LOG: join(work, 'fake.jsonl'), FAKE_CTL: join(work, 'ctl.json') };
+  const first = await boot(t, data, env);
+  const made = await first.api('orch/create', { title: '러너 주인', access: 'manual', projects: [project] });
+  const { homeId } = await first.api('orch/state'), carrier = first.plugin('orchestrator');
+  const tool = async (server, name, args = {}) => { const answer = await server('orch/tool', { self: { projectId: homeId, chatId: made.chatId, key: await keyOf(data, homeId, made.chatId) }, name, args }); if (!answer.ok) throw Object.assign(new Error(answer.error.message), { code: answer.error.code }); return answer.value.value; };
+  await assert.rejects(tool(carrier, 'runner_start', { project: work, task: 'e2e-echo no' }), { code: 'FORBIDDEN' }, 'manual access: not a project the user gave it');
+
+  const started = await tool(carrier, 'runner_start', { project, task: 'e2e-echo 러너가 한 일입니다', title: '에코' });
+  assert.deepEqual([started.project, started.agent, started.permissionMode], [project, 'claude', 'auto']);
+  assert.ok(!(await first.api('recent')).some(item => item.root === project), 'opened for the runner only: not on the user\'s recent list');
+  // The runner answers, and a moment later ADE tells the orchestrator in its own chat.
+  const orchEvents = async server => (await server.api('chat/open', { projectId: homeId, id: made.chatId })).events;
+  let notice;
+  for (let tries = 0; tries < 300 && !notice; tries++) { notice = (await orchEvents(first)).find(event => event.kind === 'user' && event.text?.startsWith('[ADE orchestration]')); if (!notice) await new Promise(resolve => setTimeout(resolve, 100)); }
+  assert.ok(notice, 'the orchestrator was told');
+  assert.equal(notice.by, 'ade', 'as ADE, never as the user');
+  assert.match(notice.text, /runner \w{8} "에코" \(claude, proj\) ended its turn\. Its last words: "[^"]*러너가 한 일입니다/);
+  const seen = await tool(carrier, 'overview');
+  assert.deepEqual(seen.runners.map(item => [item.id, item.title, item.state, item.status, item.turns]), [[started.runner, '에코', 'live', 'idle', 1]]);
+  const read = await tool(carrier, 'runner_read', { runner: started.runner });
+  assert.deepEqual(read.messages.map(item => item.from), ['plugin', 'assistant']);
+  assert.match(read.messages[0].text, /^\[ADE agent bus\][^\n]*\n[\s\S]*ADE verified: the sender is the orchestrator this chat works for[\s\S]*ADE verified: finish: commit your finished work and push/);
+  assert.equal((await first.api('orch/board', { id: made.id })).runners[0].chatId, started.runner);
+
+  // The user opens the same project: the runner is one of its chats, by role, and closing its tab or the project does not end it.
+  const opened = await first.api('project/open', { path: project });
+  assert.equal(opened.chats.find(item => item.id === started.runner).state.role, 'runner');
+  assert.ok((await first.api('recent')).some(item => item.root === project));
+  await first.api('chat/close', { projectId: opened.id, id: started.runner });
+  await first.api('project/close', { projectId: opened.id });
+  assert.equal((await tool(carrier, 'overview')).runners[0].status, 'idle', 'still open for its orchestrator');
+
+  // A restart: the live runner is opened again, parked ones are not.
+  await first.stop();
+  const second = await boot(t, data, env), again = second.plugin('orchestrator');
+  // The chats are opened again right after the start, without a window asking.
+  for (let tries = 0; tries < 100 && (await tool(again, 'overview').catch(() => null))?.runners[0]?.status !== 'idle'; tries++) await new Promise(resolve => setTimeout(resolve, 100));
+  assert.deepEqual((await tool(again, 'overview')).runners.map(item => [item.state, item.status]), [['live', 'idle']]);
+  assert.deepEqual(await tool(again, 'runner_close', { runner: started.runner }), { runner: started.runner, state: 'parked' });
+  assert.deepEqual((await tool(again, 'overview')).runners.map(item => [item.state, item.status]), [['parked', 'closed']]);
+  assert.equal((await tool(again, 'runner_search', { query: '러너가 한 일' })).hits.length > 0, true, 'a parked runner is still read');
+  // Deleting the orchestrator takes its runners' conversations along.
+  const runnerDir = join(data, opened.id, 'chat', started.runner);
+  assert.ok((await stat(runnerDir)).isDirectory());
+  await second.api('orch/delete', { id: made.id });
+  await assert.rejects(stat(runnerDir), error => error.code === 'ENOENT');
 });

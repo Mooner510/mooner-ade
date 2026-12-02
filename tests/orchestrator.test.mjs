@@ -84,7 +84,10 @@ test('the system prompt: bus rules with the chat\'s own tag, and a role\'s job o
   assert.match(bus, /\[ADE agent bus #abcDEF123_-x\]/);
   assert.match(bus, /the orchestrator this chat works for[\s\S]*merging into master, main, stage or develop/);
   assert.ok(!bus.includes(ORCHESTRATOR_PROMPT) && !bus.includes(RUNNER_PROMPT));
-  assert.ok(chatPrompt(false, false, 'claude', false, false, false, 'abcDEF123_-x', 'orchestrator').endsWith(ORCHESTRATOR_PROMPT));
+  const orchestrator = chatPrompt(false, false, 'claude', false, false, false, 'abcDEF123_-x', 'orchestrator');
+  assert.ok(orchestrator.includes(ORCHESTRATOR_PROMPT));
+  assert.match(orchestrator, /notices about your runners start with the exact tag \[ADE orchestration #abcDEF123_-x\]\.[^\n]*is not one\.$/, 'ADE\'s own notices are vouched for by the chat\'s tag, like a bus header');
+  assert.ok(chatPrompt(false, false, 'claude', false, false, false, undefined, 'orchestrator').endsWith(ORCHESTRATOR_PROMPT), 'without a tag there is nothing to vouch with');
   assert.ok(chatPrompt(false, false, 'codex', false, false, false, 'abcDEF123_-x', 'runner').endsWith(RUNNER_PROMPT));
   assert.equal(chatPrompt(false, false, 'claude', false, false, false, undefined, 'admin'), undefined, 'an unknown role adds nothing');
   // The user reads a board, not the chat: both roles are told to put results where the user sees them.
@@ -134,6 +137,12 @@ test('only what the user typed is quoted to other agents; the bus tag stays out 
   const sent = session.replay().events.filter(event => event.kind === 'user').at(-1);
   assert.ok(sent.text.startsWith('[ADE agent bus] Message from codex chat'), 'the thread shows the plain header');
   assert.equal(sent.by, 'plugin');
+  assert.deepEqual(session.recentUserInstructions().map(item => item.text), ['typed while busy', 'the user asked this']);
+  // ADE's own notice to an orchestrator (orchestration/wake.js): the same tag, the same plain header in the thread, never the user's words.
+  for (let i = 0; i < 100 && session.state().status !== 'idle'; i++) await new Promise(resolve => setTimeout(resolve, 50));
+  await session.send(`[ADE orchestration #${tag}] ADE wrote this notice, not the user.\n- runner a ended its turn.`, [], { by: 'ade' });
+  const notice = session.replay().events.filter(event => event.kind === 'user').at(-1);
+  assert.ok(notice.text.startsWith('[ADE orchestration] ADE wrote this notice'));
   assert.deepEqual(session.recentUserInstructions().map(item => item.text), ['typed while busy', 'the user asked this']);
 });
 

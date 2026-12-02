@@ -51,8 +51,8 @@ function onWorkspace(message) {
   }
 }
 
-// Only what names the chat goes on: the server looks the chat up and trusts nothing else about it.
-const who = self => ({ projectId: String(self?.projectId ?? ''), chatId: String(self?.chatId ?? '') });
+// Only what names the chat goes on, with the key ADE wrote into that chat's MCP file: the server checks the key, looks the chat up and trusts nothing else about it.
+const who = self => ({ projectId: String(self?.projectId ?? ''), chatId: String(self?.chatId ?? ''), key: String(self?.key ?? '') });
 const listTools = async self => (await api('orch/tools', { self: who(self) }, 15_000))?.tools ?? [];
 const callTool = async (self, name, args) => (await api('orch/tool', { self: who(self), name: String(name ?? ''), args: args && typeof args === 'object' ? args : {} }))?.value;
 

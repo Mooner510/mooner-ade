@@ -78,7 +78,7 @@ export function listenMcpHttp({ definition, token, port = 0, ask, route: answer 
       let body;
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return reply(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
       if (!body || typeof body !== 'object') return reply(400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } });
-      const self = { chatId: header(request, 'x-ade-chat'), projectId: header(request, 'x-ade-project'), agent: header(request, 'x-ade-agent') };
+      const self = { chatId: header(request, 'x-ade-chat'), projectId: header(request, 'x-ade-project'), agent: header(request, 'x-ade-agent'), key: header(request, 'x-ade-key') };
       let cwd = '';
       try { cwd = decodeURIComponent(String(request.headers['x-ade-cwd'] ?? '')); } catch { /* not ours */ }
       if (cwd.length > 4096 || cwd.includes('\0')) cwd = '';

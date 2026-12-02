@@ -39,6 +39,20 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **만들기**(`NewOrchestrator.tsx`): 이름과 프로젝트 접근(자동, 수동)을 고릅니다. 두 번째부터는 하나로 충분하다는 안내가 붙습니다.
 - **대화**(`OrchestrationView.tsx`): 실제 채팅 화면(`ChatPane`의 `embed="orchestrator"`)을 그대로 씁니다. 탭 도구, AI 전환, 이전 대화 불러오기, worktree 시작은 없습니다. 답은 첫 문장 한 줄로 보이고(`orchestration/digest.ts`) 누르면 전체가 펼쳐집니다.
 
+## 러너
+
+러너는 실제 프로젝트의 채팅이고, 탭에 나오지 않을 뿐 일반 채팅과 같습니다(`orchestration/runners.js`). 러너라는 사실은 채팅 기록의 역할과 오케스트레이터 장부의 한 줄에 있습니다.
+
+- **어디서 일하나**(`orchestration/access.js`): 수동 접근이면 사용자가 준 프로젝트만, 자동 접근이면 거기에 더해 개발 폴더 안의 폴더까지입니다. 실제 경로로 비교하므로 링크로 밖에 나갈 수 없습니다.
+- **창 없는 프로젝트**: ADE에 열려 있지 않은 프로젝트는 서버가 창 없이 엽니다(최근 목록에 넣지 않고 파일과 Git을 감시하지 않음). 사용자가 같은 폴더를 열면 보통 프로젝트가 되고, 닫아도 러너가 남아 있으면 러너만 계속 돕니다. 러너는 프로젝트당 채팅 16개 제한에 들지 않고 오케스트레이터의 상한(`runners.maxActive`)으로 셉니다.
+- **상태**: `live`(세션 열림) → `parked`(세션만 닫힘, 대화는 남아 `runner_send`로 이어 감) → `archived`(은퇴). 탭에서 러너를 닫아도 화면에서만 사라집니다. 오케스트레이터를 지우면 러너의 대화도 함께 지워집니다.
+- **일 보내기**: 서버가 버스 머리글([AGENT_BUS.md](AGENT_BUS.md))을 직접 씁니다. 위임 줄, 마무리 범위(`finish` 줄: 전역 설정을 오케스트레이터의 선택이 덮음), 오케스트레이터 대화에서 사용자가 직접 한 말의 인용이 들어갑니다. 권한은 자동 모드(안전한 것은 실행, 위험한 것만 승인 요청)로 시작합니다.
+- **깨우기**(`orchestration/wake.js`): 러너의 턴이 끝나거나 멈추면 2초 묶어 오케스트레이터 채팅에 `[ADE orchestration #태그]` 알림을 보냅니다(`by: 'ade'`, 사용자 말로 인용되지 않음). 출력 없이 멈춘 러너(설정 `stallMinutes`)도 한 번 알립니다. 상한은 오케스트레이터당 시간에 30번, 러너당 6번이고, 넘친 것은 다음 알림에 개수로만 적힙니다. 승인 대기는 깨우지 않습니다(확인 필요로 갑니다).
+- **재시작**: 서버가 시작할 때 오케스트레이터 채팅과 `live` 러너를 다시 엽니다. 프로젝트 폴더가 없어진 러너는 `parked`가 됩니다.
+- **채팅별 키**(`orchestration/keys.js`): 모든 채팅이 같은 MCP 주소와 토큰을 쓰므로 채팅 id만으로는 누가 불렀는지 증명되지 않습니다. 서버가 채팅 id를 서명해(`<데이터 폴더>/orchestration/key`) 그 채팅의 MCP 파일에 `X-Ade-Key`로 넣고, 도구 호출은 그 키가 맞을 때만 그 채팅의 것으로 봅니다.
+
+오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`. 작업, 보고서, 질문, 사용량, 예약 도구는 다음 단계에서 붙습니다.
+
 ## 채팅 판정
 
 `apps/local-server/src/orchestrator.js`는 채팅 하나의 상태를 판정하는 순수 함수입니다. 오케스트레이터의 현황 도구가 씁니다.
@@ -63,6 +77,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - `tests/orchestrator.test.mjs`: 판정, 마무리 범위, 이전 데이터, 프롬프트, 역할 저장, 도구 등록.
 - `tests/mcp-http.test.mjs`: 플러그인이 호출을 서버로 넘기는지.
 - `tests/agent-bus.test.mjs`: 머리글의 관계 줄.
-- `tests/orchestration-store.test.mjs`, `tests/orchestration-home.test.mjs`: 설정 검증, 저장, 내부 프로젝트와 창 전용 요청(실제 서버).
+- `tests/orchestration-store.test.mjs`, `tests/orchestration-home.test.mjs`: 설정 검증, 저장, 내부 프로젝트와 창 전용 요청, 가짜 CLI로 러너 한 바퀴와 재시작 복구(실제 서버).
 - `tests/orchestration-shell.test.mjs`: 한 줄 요약, 기본값 일치, 개발 폴더 후보.
 - `scripts/verify/t-orchestration-shell.mjs`: 화면(스위치, 개발 폴더, 만들기, 대화, 목록 메뉴, 접힌 사이드바). 끝나면 세션을 처음 상태로 되돌립니다.
+- `tests/orchestration-runners.test.mjs`: 러너 시작과 접근 범위, 상한, 보관과 이어 가기, 읽기와 검색, 깨우기와 상한, 채팅별 키, 버스의 관계 줄.

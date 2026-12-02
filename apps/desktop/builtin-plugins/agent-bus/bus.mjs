@@ -184,7 +184,10 @@ export function createBus({ api, remote = null, settings = DEFAULTS, now = Date.
     const results = [];
     for (const target of targets) {
       // To another PC: the facts about this chat go over and the other PC writes the message (formatMessage) itself, from what it knows of its own chat.
-      const body = target.remote ? { to: { projectId: target.projectId, id: target.id }, text, from: fromOf(me, t) } : formatMessage({ from: me, to: target, text, now: t });
+      // What an orchestrator may hand to this chat (docs/ORCHESTRATOR.md), from the roles the local server read out of both chats' own records: its own
+      // runner works for it, an ordinary chat takes work from it only when the user turned that on for the orchestrator. Anything else is coordination.
+      const relation = me.role !== 'orchestrator' || target.remote ? '' : target.role === 'runner' && target.orch === me.orch ? 'runner' : !target.role && me.delegates === true ? 'delegate' : '';
+      const body = target.remote ? { to: { projectId: target.projectId, id: target.id }, text, from: fromOf(me, t) } : formatMessage({ from: me, to: target, text, now: t, relation, finish: relation ? me.finish ?? '' : '' });
       const entry = record(me, target, 'queued', { length: text.length, ...(target.remote && { pc: target.pc }), ...(config.logContent && { preview: oneLine(text, 120) }) });
       try {
         if (await attempt(target, body) === 'sent') { settle(entry, 'delivered'); results.push({ to: target.id, agent: target.agent, status: 'delivered' }); continue; }

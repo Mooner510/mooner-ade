@@ -7,7 +7,7 @@ import { CALL_TIMEOUT_MS, NAME, VERSION, toolResult } from './tools.mjs';
 
 const flag = name => { const at = process.argv.indexOf(name); return at > 0 ? process.argv[at + 1] : undefined; };
 const port = Number(flag('--port')), token = flag('--token');
-const self = { chatId: process.env.ADE_CHAT_ID || '', projectId: process.env.ADE_PROJECT_ID || '', agent: process.env.ADE_CHAT_AGENT || '' };
+const self = { chatId: process.env.ADE_CHAT_ID || '', projectId: process.env.ADE_PROJECT_ID || '', agent: process.env.ADE_CHAT_AGENT || '', key: process.env.ADE_CHAT_KEY || '' };
 
 function ask(request, timeoutMs = CALL_TIMEOUT_MS + 15_000) {
   return new Promise((resolve, reject) => {

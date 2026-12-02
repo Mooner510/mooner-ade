@@ -1474,7 +1474,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       live();
       const prepared = await chatText.prepare(input), agentText = typeof prompt === 'string' ? prompt : prepared;
       // A bus message names this chat's secret tag for the agent only; the thread (and every device or export that reads it) shows the plain header.
-      const text = meta.busTag ? prepared.replaceAll(`[ADE agent bus #${meta.busTag}]`, '[ADE agent bus]') : prepared;
+      const text = meta.busTag ? prepared.replaceAll(`[ADE agent bus #${meta.busTag}]`, '[ADE agent bus]').replaceAll(`[ADE orchestration #${meta.busTag}]`, '[ADE orchestration]') : prepared;
       live();
       if (turnOpen && steer && child) {
         if (!state.capabilities.steer) throw fault('CHAT_UNSUPPORTED', state.capabilities.limitations.steer, 409);

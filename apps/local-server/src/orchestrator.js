@@ -171,3 +171,15 @@ export function finishRequest(policy, flags = []) {
   const why = flags.includes('uncommitted') ? 'You said your task is done, but your folder still has uncommitted changes.' : flags.includes('unpushed') ? 'You said your task is done, but your commits are not pushed.' : 'Please wrap up your task.';
   return [why, steps[done], 'If something is not finished or you are unsure, say so instead of committing.', ...(note.trim() ? [note.trim()] : []), 'Reply with what you did (commit hash, branch, PR link), in the language the user writes to you in.'].join(' ');
 }
+
+// The same policy as the one line ADE writes into the header of a runner's task ("ADE verified: finish: ..."): what the runner may do with finished work.
+export function finishLine(policy) {
+  const { policy: done, prBase, note } = finishPolicy(policy);
+  const line = {
+    report: 'do not commit; report what is done and what is left uncommitted',
+    commit: 'commit your finished work on your own working branch; do not push',
+    push: 'commit your finished work and push your own working branch (never master, main or stage directly)',
+    pr: `commit your finished work, push your own working branch and open a pull request${prBase ? ` into ${prBase}` : ''}; do not merge it`
+  }[done];
+  return note.trim() ? `${line}. The user's standing note: ${note.trim().replace(/\s+/g, ' ')}` : line;
+}

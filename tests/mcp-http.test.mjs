@@ -50,7 +50,9 @@ test('the HTTP endpoint needs the token and a loopback Host, and tells the tool 
   assert.equal(ok.status, 200);
   const answer = await ok.json();
   assert.equal(answer.jsonrpc, '2.0');
-  assert.deepEqual(JSON.parse(answer.result.content[0].text), { chatId: '', projectId: 'p1', agent: 'codex' }, 'an id that is not plain text is dropped, never guessed');
+  assert.deepEqual(JSON.parse(answer.result.content[0].text), { chatId: '', projectId: 'p1', agent: 'codex', key: '' }, 'an id that is not plain text is dropped, never guessed');
+  const keyed = await (await post(call, { 'x-ade-chat': 'c1', 'x-ade-project': 'p1', 'x-ade-agent': 'claude', 'x-ade-key': 'ab'.repeat(32) })).json();
+  assert.equal(JSON.parse(keyed.result.content[0].text).key, 'ab'.repeat(32), 'the key ADE wrote into the chat\'s MCP file reaches the tool with its ids');
   const plain = await (await post(call, { 'x-ade-chat': encodeURIComponent('chat-1') })).json();
   assert.equal(JSON.parse(plain.result.content[0].text).chatId, 'chat-1');
   assert.equal((await post(call, { authorization: 'Bearer ' + 'b'.repeat(48) })).status, 403, 'a 401 would send the agent looking for an OAuth login');
@@ -143,7 +145,7 @@ test('the orchestrator host only carries tool calls: the server names the tools 
   assert.deepEqual(await names('orch-1'), ['overview'], 'the list is the server\'s answer for that chat');
   assert.deepEqual(await names('claude-1'), [], 'a chat with no role lists none');
   const called = await mcpCall(offered.mcpHttp, 'orch-1', 'tools/call', { name: 'overview', arguments: { scope: 'all' } });
-  assert.deepEqual(JSON.parse(called.result.content[0].text), { asked: { self: { projectId: 'p1', chatId: 'orch-1' }, name: 'overview', args: { scope: 'all' } } }, 'only the ids of the chat go on: the server reads the rest itself');
+  assert.deepEqual(JSON.parse(called.result.content[0].text), { asked: { self: { projectId: 'p1', chatId: 'orch-1', key: '' }, name: 'overview', args: { scope: 'all' } } }, 'only the ids of the chat and its key go on: the server reads the rest itself');
   const refused = await mcpCall(offered.mcpHttp, 'claude-1', 'tools/call', { name: 'overview', arguments: {} });
   assert.deepEqual([refused.result.isError, refused.result.content[0].text], [true, 'This chat has no such tool.'], 'the server\'s refusal reaches the agent');
   assert.equal((await mcpCall(offered.mcpHttp, 'orch-1', 'initialize', { protocolVersion: '2025-06-18' })).result.serverInfo.name, 'orchestrator');
