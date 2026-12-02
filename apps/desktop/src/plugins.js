@@ -146,8 +146,7 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     // Auto-detect and send-at-once: the two switches, and what is ready for a device (a preview only, never the clip).
     clipboardSync: () => sync.state(),
     setClipboardSync: patch => sync.setSettings(patch),
-    setMcp: (id, change) => manager.setMcp(String(id), typeof change?.share === 'boolean' && change.enabled === undefined && change.tool === undefined ? { share: change.share }
-      : { ...(typeof change?.tool === 'string' && { tool: change.tool }), enabled: change?.enabled === true }),
+    setMcp: (id, change) => manager.setMcp(String(id), { ...(typeof change?.tool === 'string' && { tool: change.tool }), enabled: change?.enabled === true }),
     refreshTools: id => manager.refreshTools(String(id)),
     openFolder: async () => { const failure = await shell.openPath(dir); if (failure) throw new Error(failure); return manager.snapshot(); },
     installZip: installPickedZip,

@@ -66,7 +66,7 @@ export type HubState = {
 export type PluginBadge = { text: string; tone: Tone };
 export type PluginTool = { name: string; title: string; description: string; readOnly: boolean; destructive: boolean; params: { name: string; required: boolean }[]; enabled: boolean };
 // The plugin's MCP server: whether the user lets agents have it, whether the plugin offers it now, and what tools/list said.
-export type PluginTools = { enabled: boolean; offered: boolean; status: 'idle' | 'loading' | 'ok' | 'error'; error: string | null; checkedAt: number | null; list: PluginTool[] | null; disabled: string[]; share?: boolean; shared?: boolean };
+export type PluginTools = { enabled: boolean; offered: boolean; status: 'idle' | 'loading' | 'ok' | 'error'; error: string | null; checkedAt: number | null; list: PluginTool[] | null; disabled: string[] };
 export type PluginInfo = {
   folder: string; id: string | null; name: string; version: string | null; description: string; hash: string | null;
   // plugin.json `icon`: the SVG text (PluginIcon), null without one.
@@ -90,7 +90,7 @@ export type PluginsBridge = {
   setEnabled(on: boolean): Promise<PluginsState>; setBuiltin(id: string, on: boolean): Promise<PluginsState>; rescan(): Promise<PluginsState>; approve(folder: string): Promise<PluginsState>;
   revoke(id: string, options?: { forget?: boolean }): Promise<PluginsState>; restart(id: string): Promise<PluginsState>;
   action(id: string, action: string, values: Record<string, string>, item?: string): Promise<PluginsState>; openFolder(): Promise<PluginsState>;
-  setMcp(id: string, change: { tool?: string; enabled: boolean } | { share: boolean }): Promise<PluginsState>; refreshTools(id: string): Promise<PluginsState>;
+  setMcp(id: string, change: { tool?: string; enabled: boolean }): Promise<PluginsState>; refreshTools(id: string): Promise<PluginsState>;
   pickZip(): Promise<PluginsState>; installZip(file: string): Promise<PluginsState>; onOpen?(listener: () => void): () => void;
   checkUpdates?(): Promise<PluginsState>; installUpdate?(id: string, expected?: PluginSelection): Promise<PluginsState>; setUpdateMode?(mode: UpdateMode): Promise<PluginsState>;
   connectGithub?(token: string): Promise<PluginsState>; disconnectGithub?(): Promise<PluginsState>; signInGithub?(): Promise<PluginsState>; cancelSignIn?(): Promise<PluginsState>;
@@ -970,7 +970,7 @@ function McpTools({ plugin, busy, run, bridge }: { plugin: PluginInfo; busy: str
   const serverOn = tools?.enabled !== false;
   const list = tools?.list ?? null;
   const working = Boolean(busy);
-  const set = (change: { tool?: string; enabled: boolean } | { share: boolean }, step: string) => run(`${plugin.folder}:${step}`, () => bridge.setMcp(id, change));
+  const set = (change: { tool?: string; enabled: boolean }, step: string) => run(`${plugin.folder}:${step}`, () => bridge.setMcp(id, change));
   const onCount = list ? list.filter(tool => tool.enabled).length : 0;
   const running = plugin.state === 'running';
 
@@ -1009,11 +1009,6 @@ function McpTools({ plugin, busy, run, bridge }: { plugin: PluginInfo; busy: str
           <input type="checkbox" role="switch" aria-label="MCP 서버 사용" checked={serverOn} disabled={working} onChange={event => set({ enabled: event.target.checked }, 'mcp')} />
         </div>
       </div>
-      {serverOn && !plugin.mcpChatOnly && !plugin.builtin && <label className="plugin-share">
-        <input type="checkbox" role="switch" aria-label="채팅끼리 서버 공유" checked={tools?.shared === true} disabled={working || (tools?.shared === true && tools?.share !== true)} onChange={event => set({ share: event.target.checked }, 'share')} />
-        <span>채팅끼리 서버를 공유합니다</span>
-        <p className="plugin-muted">{tools?.shared === true && tools?.share !== true ? '플러그인이 공유를 허용했습니다.' : '프로젝트 폴더마다 프로세스를 하나만 띄웁니다. 채팅별 상태를 가진 서버에는 켜지 마세요.'}</p>
-      </label>}
       {serverOn && list && onCount < list.length && <p className="plugin-muted">도구 {list.length}개 중 {onCount}개 사용, 끈 도구가 있으면 Cursor 채팅에는 이 서버를 주지 않습니다</p>}
       {tools?.status === 'error' && <Callout tone="error">{tools.error ?? '도구 목록을 불러오지 못했습니다.'}</Callout>}
       {body}

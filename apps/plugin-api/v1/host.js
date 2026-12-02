@@ -142,7 +142,7 @@ export function validBadge(badge) {
 // Terminal additions are limited to what the manifest declared: its own env prefix, its own bin folder, its own MCP script.
 // `builtin` plugins (shipped with the app, so trusted like the app) may also ask for their MCP tools to run without a permission prompt, and offer them over HTTP
 // (`mcpHttp: { port, token }`, a server on 127.0.0.1) so a chat needs no process of its own; an agent that cannot use HTTP keeps the stdio command.
-// Any plugin may say its stdio server can be shared by the chats of a folder (`mcpShared: true`, apps/local-server/src/mcp-gateway.js): one process instead of one per chat.
+// A stdio server is shared by the chats of a folder (apps/local-server/src/mcp-gateway.js) unless the manifest says `chatOnly`; `mcpShared` in a report is no longer needed and ignored.
 export function pluginTerminal(manifest, dir, report, nodeBinary, { builtin = false } = {}) {
   const env = {};
   if (manifest.terminal?.envPrefix && report?.env && typeof report.env === 'object') {
@@ -154,7 +154,7 @@ export function pluginTerminal(manifest, dir, report, nodeBinary, { builtin = fa
     id: manifest.id, env,
     path: manifest.terminal?.bin ? [path.join(dir, ...manifest.terminal.bin.split('/'))] : [],
     mcp: manifest.mcp ? { name: manifest.mcp.name, command: nodeBinary, args: [path.join(dir, ...manifest.mcp.script.split('/')), ...manifest.mcp.args, ...extra],
-      ...(manifest.mcp.chatOnly && { chatOnly: true }), ...(builtin && report?.autoApprove === true && { autoApprove: true }), ...(http && { http }), ...(report?.mcpShared === true && { shared: true }) } : null
+      ...(manifest.mcp.chatOnly && { chatOnly: true }), ...(builtin && report?.autoApprove === true && { autoApprove: true }), ...(http && { http }) } : null
   };
 }
 

@@ -27,10 +27,10 @@ async function boot(t) {
   git('init', '-q', '-b', 'main'); writeFileSync(path.join(repo, 'a.txt'), 'a\n'); git('add', '.'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
   // The chats' agent: a fake `claude -p` found on PATH.
   writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nexec '${process.execPath}' '${path.join(ROOT, 'tests/fixtures/fake-claude-echo.mjs')}' "$@"\n`, { mode: 0o700 });
-  // A third-party plugin whose stdio MCP server can be shared (the fake server answers with its pid and folder).
+  // A third-party plugin whose stdio MCP server says nothing about sharing (the fake server answers with its pid and folder).
   writeFileSync(path.join(echo, 'plugin.json'), JSON.stringify({ id: 'echo-tools', name: 'Echo tools', version: '1.0.0', apiVersion: 3, description: 'test plugin', main: 'host.mjs', mcp: { name: 'echo_tools', script: 'mcp.mjs', args: [] } }));
   writeFileSync(path.join(echo, 'host.mjs'), `process.on('disconnect', () => process.exit(0));
-process.on('message', message => { if (message.type === 'init') { process.send({ type: 'terminal', mcpShared: true }); process.send({ type: 'ready' }); } else if (message.type === 'shutdown') process.exit(0); });\n`);
+process.on('message', message => { if (message.type === 'init') { process.send({ type: 'terminal' }); process.send({ type: 'ready' }); } else if (message.type === 'shutdown') process.exit(0); });\n`);
   copyFileSync(path.join(ROOT, 'tests/fixtures/fake-mcp-server.mjs'), path.join(echo, 'mcp.mjs'));
 
   const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, ADE_PORT: '0', ADE_DATA_DIR: data, ADE_PTY_ENDPOINT: '', ADE_PTY_TOKEN: '' };
