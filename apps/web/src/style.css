@@ -2678,14 +2678,31 @@ dialog.chat-stats > :is(.stats-empty, .stats-error) { padding: var(--stats-pad);
 .stats-tile + .stats-tile { border-left: 1px solid var(--border); }
 .stats-tile small { color: var(--muted); font-size: 11px; }
 .stats-tile b { font-size: 18px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.stats-assessment-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.stats-assessment-grid > div { --tone: var(--add); min-width: 0; }
-.stats-assessment-grid > [data-tone=improve] { --tone: var(--warn); border-left: 1px solid var(--border); padding-left: 12px; }
-.stats-assessment-grid h4 { display: flex; align-items: center; gap: 5px; margin: 0 0 6px; font-size: 12px; font-weight: 600; }
-.stats-assessment-grid h4 .icon { color: var(--tone); }
-.stats-assessment-grid ul { display: grid; gap: 6px; list-style: none; padding: 0; margin: 0; }
-.stats-assessment-grid strong { display: block; font-size: 12px; font-weight: 650; overflow-wrap: anywhere; }
-.stats-assessment-grid :is(li span, p) { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.55; margin: 2px 0 0; overflow-wrap: anywhere; }
+.stats-assessment { padding: 16px; }
+.assessment-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; align-items: start; }
+.assessment-card { min-width: 0; padding: 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow-wrap: anywhere; }
+.assessment-card h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+.assessment-card h4 .icon { color: var(--accent); }
+.assessment-card[data-tone=improve] h4 .icon { color: var(--warn); }
+.assessment-metric { display: block; font-size: 23px; line-height: 1.25; font-weight: 650; font-variant-numeric: tabular-nums; }
+.assessment-context { display: block; margin-top: 8px; font-size: 12px; }
+.assessment-card p { margin: 7px 0 0; color: var(--muted); font-size: 12px; line-height: 1.65; word-break: keep-all; }
+.assessment-track { display: flex; margin: 14px 0 8px; height: 6px; overflow: hidden; border-radius: 4px; }
+.assessment-mix { --mix-color: var(--accent); }
+.assessment-track i, .assessment-mix dt::before { background: var(--mix-color); }
+.assessment-track i:nth-child(2), .assessment-mix dl > :nth-child(2) { --mix-color: var(--warn); }
+.assessment-track i:nth-child(3), .assessment-mix dl > :nth-child(3) { --mix-color: var(--muted); }
+.assessment-mix dl { display: flex; flex-wrap: wrap; gap: 6px 15px; margin: 0; }
+.assessment-mix dt { color: var(--muted); font-size: 11px; }
+.assessment-mix dt::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; }
+.assessment-mix dd { margin: 3px 0 0 10px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.assessment-examples { margin-top: 10px; border-top: 1px solid var(--border); font-size: 12px; }
+.assessment-examples summary { padding: 9px 0 2px; cursor: pointer; }
+.assessment-examples ul { display: grid; gap: 10px; list-style: none; margin: 10px 0 0; padding: 0; }
+.assessment-examples li { display: grid; gap: 2px; }
+.assessment-examples li span { color: var(--muted); }
+.assessment-examples li strong { font-weight: 550; }
+
 .stats-text-button { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
 .stats-text-button:hover { color: var(--fg); }
 .stats-blocks summary { cursor: pointer; font-weight: 600; }
@@ -3760,11 +3777,13 @@ dialog.usage-review > header .spacer { flex: 1; }
 }
 @media (max-width: 520px) {
   .stats-body, .usage-review-body { gap: 10px; }
+  .usage-review .stats-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .usage-review .stats-tile { border: 0; }
+  .usage-review .stats-tile:nth-child(even) { border-left: 1px solid var(--border); }
+  .usage-review .stats-tile:nth-child(n + 3) { border-top: 1px solid var(--border); }
   .usage-review-bar .chat-providers { flex-wrap: wrap; }
   .review-dates { max-width: 100%; }
   .stats-tile { padding: 7px 8px; }
-  .stats-assessment-grid { grid-template-columns: 1fr; }
-  .stats-assessment-grid > [data-tone=improve] { border-left: 0; border-top: 1px solid var(--border); padding: 9px 0 0; }
   .review-sessions :is(th, td):nth-child(3), .review-sessions :is(th, td):nth-child(4) { display: none; }
   .review-sessions :is(th, td):last-child { width: 96px; }
   .review-session-link > span:not(.icon) { display: grid; gap: 1px; }
