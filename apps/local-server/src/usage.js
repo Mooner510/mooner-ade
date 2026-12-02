@@ -9,6 +9,7 @@ import { fault } from './files.js';
 
 // Plan limits move slowly and both endpoints are rate limited, so a reading is reused for a few minutes.
 export const TTL = 3 * 60_000;
+const LOGIN_KEEP = 10 * 60_000;
 export const FORCE_GAP = 30_000; // a forced read is served from the cache while the last one is younger than this (a chat's limit check polls at this rate)
 const BACKOFF = 10 * 60_000;
 export const providers = ['claude', 'codex', 'cursor'];
@@ -202,12 +203,15 @@ export async function envrcAbove(root) {
 export function createAccountResolver({ hasEnvrc = envrcAbove, env = process.env, platform = process.platform, home = os.homedir(), readVariable = processVariable, direnv = findDirenv, exec = run, exists = file => fs.access(file).then(() => true, () => false), now = Date.now } = {}) {
   const loaded = new Map(), seen = new Set();
   let direnvPath;
-  // The answer is remembered for a minute, but not across an edit of the .envrc (its mtime is in the key), not for long when direnv said no
-  // (`direnv allow` is what flips that, and it changes no file the key could see), and never for a forced refresh.
+  // The answer is remembered for a minute, but not across an edit of the .envrc (its mtime is in the key) or a `direnv allow`/`deny` (those add
+  // or remove a file in direnv's allow/deny folders, whose mtimes are in the key too), and never for a forced refresh. A "no" is kept as long
+  // as a "yes": with a blocked .envrc it used to start `direnv exec` again every few seconds.
+  const direnvData = env.XDG_DATA_HOME || path.join(home, '.local', 'share');
+  const mtime = file => fs.stat(file).then(stat => stat.mtimeMs, () => 0);
   const fromDirenv = async (root, name, force = false) => {
     if (platform === 'win32') return null;
-    const key = `${root}\0${name}\0${await fs.stat(path.join(root, '.envrc')).then(stat => stat.mtimeMs, () => 0)}`, hit = loaded.get(key);
-    if (!force && hit && now() - hit.at < (hit.value === null ? 3_000 : 60_000)) return hit.value;
+    const key = `${root}\0${name}\0${await mtime(path.join(root, '.envrc'))}\0${await mtime(path.join(direnvData, 'direnv', 'allow'))}\0${await mtime(path.join(direnvData, 'direnv', 'deny'))}`, hit = loaded.get(key);
+    if (!force && hit && now() - hit.at < 60_000) return hit.value;
     // No .envrc in the folder or above it (direnv looks upward): there is nothing to evaluate, so no process is started for it (this runs for every project
     // shown, at every usage refresh, and `direnv exec` starts a shell and bash).
     if (!await hasEnvrc(root)) { loaded.set(key, { at: now(), value: null }); return null; }
@@ -281,13 +285,29 @@ async function refreshCursorToken(fetchImpl, refreshToken, userAgent) {
 
 export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.fetch, claudeLogin = readClaudeLogin, codexLogin = readCodexLogin, codexLog = readCodexLog, cursorLogin = readCursorLogin, account = async () => ({ dir: '', from: 'server' }), now = Date.now } = {}) {
   const userAgent = `MoonerADE/${version}`;
+  // Reading the login is a `security` process or two per account; a forced read at every turn edge made that one every 30 seconds while
+  // agents worked. It is kept for up to LOGIN_KEEP (never past its expiry), a missing one for a minute, and dropped when the API refuses it
+  // (the CLI refreshed the token meanwhile): then it is read again once.
+  const claudeLogins = new Map();
+  const cachedClaudeLogin = async (env, fresh = false) => {
+    const key = env?.CLAUDE_CONFIG_DIR || '', hit = claudeLogins.get(key);
+    if (!fresh && hit && now() < hit.until) return hit.login;
+    const login = await claudeLogin({ env });
+    claudeLogins.set(key, { login, until: now() + (login ? Math.min(LOGIN_KEEP, login.expiresAt ? login.expiresAt - now() - 5 * 60_000 : LOGIN_KEEP) : 60_000) });
+    if (claudeLogins.size > 32) claudeLogins.delete(claudeLogins.keys().next().value);
+    return login;
+  };
   const sources = {
-    async claude(env) {
-      const login = await claudeLogin({ env });
+    async claude(env, fresh = false) {
+      const login = await cachedClaudeLogin(env, fresh);
       if (!login) throw new UsageError('Claude Code 로그인 정보를 찾지 못했습니다. claude를 실행해 로그인하세요.');
       if (login.expiresAt && login.expiresAt < now()) throw new UsageError('Claude Code 로그인 토큰이 만료되었습니다. claude를 한 번 실행하면 갱신됩니다.');
       const headers = { Authorization: `Bearer ${login.token}`, 'anthropic-beta': 'oauth-2025-04-20', 'User-Agent': userAgent };
-      const [body, profile] = await Promise.all([getJson(fetchImpl, 'https://api.anthropic.com/api/oauth/usage', headers), getJson(fetchImpl, 'https://api.anthropic.com/api/oauth/profile', headers).catch(() => null)]);
+      const [body, profile] = await Promise.all([getJson(fetchImpl, 'https://api.anthropic.com/api/oauth/usage', headers).catch(error => {
+        if (!fresh && (error.status === 401 || error.status === 403)) return null;
+        throw error;
+      }), getJson(fetchImpl, 'https://api.anthropic.com/api/oauth/profile', headers).catch(() => null)]);
+      if (body === null) return sources.claude(env, true);
       // The stored subscriptionType is the org type from sign-in (Ultra is a claude_max org); the profile names the plan.
       const org = profile?.organization, seat = claudeSeat(org?.seat_tier);
       const plan = org?.plan_display_name || (seat && login.plan ? `${login.plan[0].toUpperCase()}${login.plan.slice(1)} ${seat}` : login.plan);
