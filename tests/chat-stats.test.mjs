@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { chatEventStats, eventWeightSince, readSessionStats, sessionFiles, subagentExtra, weightSince, withSubagents } from '../apps/local-server/src/chat-stats.js';
+import { chatEventStats, createSubagentTally, eventWeightSince, readSessionStats, sessionFiles, subagentExtra, weightSince, withSubagents } from '../apps/local-server/src/chat-stats.js';
 
 test('ADE statistics difference cumulative tokens once per response and leave missing usage unavailable', () => {
   const stats = chatEventStats([
@@ -248,4 +248,19 @@ test('stats: a subagent tool call and its failed result count together, and its 
     assert.deepEqual(stats.tools, [{ name: 'Grep', count: 2, errors: 2 }]);
     assert.equal(stats.turns, 1);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('the subagent tally follows appended events, a /clear and a replaced list like subagentExtra', () => {
+  const tally = createSubagentTally(), sub = (seq, id, output) => ({ seq, kind: 'message', id, parentToolUseId: 'toolu_a', usage: { input: 10, output, cacheRead: 0, cacheCreate: 0 } });
+  let events = [sub(1, 'a', 100)];
+  const same = () => assert.equal(tally(events, 0.001), subagentExtra(events, { unitPrice: 0.001 }).cost);
+  same();
+  events.push(sub(2, 'b', 50)); same();
+  events.push({ seq: 3, kind: 'result', costUsd: 0.5 }); same();
+  events.push(sub(4, 'c', 20)); same();
+  events.push({ seq: 5, kind: 'divider' }); same();
+  events.push(sub(6, 'd', 70)); same();
+  events = events.slice(-2); same();
+  events.push(sub(7, 'd', 90)); same();
+  assert.equal(tally(events, 0), 0);
 });

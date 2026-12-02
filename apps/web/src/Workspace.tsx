@@ -314,7 +314,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   refs.focus.current = focus; refs.project.current = project;
   // Chat panes listen here for their own `chat/event` / `chat/state` messages; `chatPrev` remembers each chat's last status to tell "finished" from "started".
   const chatBus = useRef(new Map<string, (message: any) => void>()), chatPrev = useRef(new Map<string, ChatState['status']>()), bgChats = useRef(new Set<string>());
-  // Each chat's latest state: a device that saves data gets `chat/state` as the keys that changed (`patch`), put together here for everyone below.
+  // Each chat's latest state: `chat/state` brings the keys that changed (`patch`; a data-saving device only the status keys of a chat it has not opened), put together here for everyone below.
   const chatStates = useRef(new Map<string, ChatState>());
   // A remote device opens a chat only when its pane is shown, but its title (a status key, so no extra data) is all the sidebar needs: take it from the state.
   const seedStates = (chats: { id: string; state?: object }[] | undefined) => { for (const chat of chats ?? []) if (chat.state) { chatStates.current.set(chat.id, { ...chatStates.current.get(chat.id), ...chat.state } as ChatState); noteTitle(chat.id, (chat.state as ChatState).chatTitle); } };

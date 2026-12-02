@@ -105,6 +105,22 @@ if (!stream) {
       for (let i = 1; i <= n; i++) { say(`스트림 ${tag ? tag + ' ' : ''}${i}/${n}번째 줄입니다.`); await wait(600); }
       result(`stream ${n}`); return;
     }
+    // `e2e-deltas <n> [ms]`: an answer streamed token by token like the real CLI (stream_event text deltas `ms` apart, default 40, usage as it grows), for measuring
+    // what a streaming turn sends to the windows (scripts/perf/census.mjs).
+    if (text.includes('e2e-deltas')) {
+      const [, count, gap] = /e2e-deltas\s+(\d+)(?:\s+(\d+))?/.exec(text) ?? [], n = Math.min(Number(count ?? 100), 2000), every = Math.min(Number(gap ?? 40), 1000), id = 'md' + Date.now(), words = [];
+      send({ type: 'stream_event', event: { type: 'message_start', message: { id, usage: { input_tokens: 1200, output_tokens: 1 } } }, session_id: sid });
+      send({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }, session_id: sid });
+      for (let i = 1; i <= n; i++) {
+        const word = `단어${i} `; words.push(word);
+        send({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: word } }, session_id: sid });
+        if (i % 10 === 0) send({ type: 'stream_event', event: { type: 'message_delta', usage: { output_tokens: i * 2 } }, session_id: sid });
+        await wait(every);
+      }
+      send({ type: 'stream_event', event: { type: 'content_block_stop', index: 0 }, session_id: sid });
+      send({ type: 'assistant', message: { id, content: [{ type: 'text', text: words.join('') }], usage: { input_tokens: 1200, output_tokens: n * 2 } }, session_id: sid });
+      result(`deltas ${n}`); return;
+    }
     // `e2e-heavy [tag]`: a turn the size of a real working one (a thought, Read 21 KB, Bash 27 KB of output, Grep, Edit and Write with KBs of input, a short answer),
     // for measuring what the phone receives (t-phone-e2e.mjs measure).
     if (text.includes('e2e-heavy')) {

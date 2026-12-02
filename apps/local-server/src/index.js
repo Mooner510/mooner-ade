@@ -298,11 +298,15 @@ function deliver(socket, value, text) {
   socket.send(body);
 }
 // Every outbound message carries its project so a socket subscribed to several projects can route it.
-function broadcast(project, value) {
-  const message = { ...value, projectId: project.id };
-  let json = null;
-  const text = () => json ??= JSON.stringify(message);
-  for (const socket of clients) if (socket.projects.has(project.id)) send(socket, message, text);
+// `compact`: the same news for a desktop window that keeps the rest itself (a chat state patch); a data-saving remote session and a plugin's workspace
+// session filter the full message their own way.
+function broadcast(project, value, compact = null) {
+  const message = { ...value, projectId: project.id }, small = compact && { ...compact, projectId: project.id };
+  let json = null, smallJson = null;
+  const text = () => json ??= JSON.stringify(message), smallText = () => smallJson ??= JSON.stringify(small);
+  for (const socket of clients) if (socket.projects.has(project.id)) {
+    if (small && !socket.lazy && !socket.workspaceContract) send(socket, small, smallText); else send(socket, message, text);
+  }
 }
 // `files`: the paths a Git operation stopped on (local changes in the way), listed in the dialog that offers to work around them.
 const errorValue = error => ({ code: error.code || 'OPERATION_FAILED', message: error.message || '작업에 실패했습니다.', ...(Array.isArray(error.files) && { files: error.files }) });
@@ -460,10 +464,33 @@ const chatProcHost = ptyHost?.procs ? {
   spawnProc: (file, args, { cwd, env, meta }) => ptyHostLost ? spawnAgent(file, args, { cwd, env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }) : ptyHost.spawnProc(file, args, { cwd, env, meta }),
   attachProc: (key, after) => ptyHostLost ? Promise.reject(new Error('pty-host disconnected')) : ptyHost.attachProc(key, after)
 } : null;
+// Streamed text arrives a few characters at a time, often hundreds of pieces a second; each one used to go to every window as its own message.
+// Pieces of the same block go out together within DELTA_MS (20 steps a second still read as a continuous stream, and the pane renders its Markdown a few
+// times less often) (any other event of the chat, the end of its turn included, sends them first).
+const DELTA_MS = 50, JOINED_PHASES = new Set(['text', 'thinking', 'toolInput']), heldDeltas = new Map();
+function flushDelta(key) {
+  const held = heldDeltas.get(key);
+  if (!held) return;
+  heldDeltas.delete(key); clearTimeout(held.timer);
+  broadcast(held.project, { type: 'chat/event', id: held.id, event: held.event });
+}
+function chatEventOut(project, id, event) {
+  const key = `${project.id}\0${id}`, held = heldDeltas.get(key);
+  if (event?.kind === 'delta' && JOINED_PHASES.has(event.phase) && typeof (event.text ?? '') === 'string') {
+    const last = held?.event;
+    if (last && last.phase === event.phase && last.messageId === event.messageId && last.index === event.index && last.parentToolUseId === event.parentToolUseId) { last.text += event.text ?? ''; return; }
+    flushDelta(key);
+    const timer = setTimeout(() => flushDelta(key), DELTA_MS); timer.unref();
+    heldDeltas.set(key, { project, id, event: { ...event, text: event.text ?? '' }, timer });
+    return;
+  }
+  flushDelta(key);
+  broadcast(project, { type: 'chat/event', id, event });
+}
 async function openChat(project, id, { cwd, agent, defaults }) {
   const chat = await openChatSession({ directory: project.directory, id, projectId: project.id, cwd, agent, env: chatEnv(agent), executableArgs: chatArgs(agent), procHost: chatProcHost,
     keyAvailable: () => agentKeys.hasKey(agent), trusted: () => mcpTrust[agent] ?? [], idleCompact: () => idleCompactSetting, spend: apiSpend, readUsage: (provider, options) => verifyUsage?.(provider) ?? usage.status(provider, { ...options, project }), cursorModels: agent === 'cursor' ? dir => cursorModels.bind(cursorModels.key(dir, agentKeys.signature('cursor'))) : null,
-    onEvent: event => broadcast(project, { type: 'chat/event', id, event }), onState: state => broadcast(project, { type: 'chat/state', id, state }),
+    onEvent: event => chatEventOut(project, id, event), onState: (state, patch) => broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }),
     prepare: chatLaunchFiles(dataRoot), recover: () => checkAgents({ force: true }), defaults, chatText,
     onLedger: info => { void ledger.ingestFile(info).catch(error => console.warn(`사용 기록을 남기지 못했습니다: ${error.message}`)); },
     // `!command` runs in the shell the terminal tab uses, with the terminal's environment (plugin additions), not the agent's API keys.

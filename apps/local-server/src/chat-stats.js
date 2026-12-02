@@ -304,6 +304,25 @@ export function subagentExtra(events, { unitPrice = 0, since = [], transcriptSaw
   return { count: messages.length, tokens, cost, spent };
 }
 
+// The cost `subagentExtra` reports, kept up to date as events are appended: a live chat asks on every new event, and a full scan each time
+// grew with the conversation. A replaced list (trimmed, reloaded) is scanned again from its start.
+export function createSubagentTally() {
+  let list = null, scanned = 0, last = null, byId = new Map(), coveredSeq = -1;
+  return (events, unitPrice = 0) => {
+    if (events !== list || scanned > events.length || (scanned && events[scanned - 1] !== last)) { list = events; scanned = 0; byId = new Map(); coveredSeq = -1; }
+    for (; scanned < events.length; scanned++) {
+      const event = events[scanned];
+      if (event.kind === 'divider') { byId.clear(); coveredSeq = -1; continue; }
+      if (event.kind === 'message' && event.parentToolUseId && event.usage && event.id) byId.set(String(event.id), event);
+      if (event.kind === 'result' && Number.isFinite(event.costUsd)) coveredSeq = Number.isFinite(event.seq) ? event.seq : coveredSeq;
+    }
+    last = scanned ? events[scanned - 1] : null;
+    let cost = 0;
+    if (unitPrice > 0) for (const message of byId.values()) if (!Number.isFinite(message.seq) || message.seq > coveredSeq) cost += tokenWeight(message.usage) * unitPrice;
+    return cost;
+  };
+}
+
 export function withSubagents(stats, events, unitPrice = 0, since = []) {
   const extra = subagentExtra(events, { unitPrice, since, transcriptSawSubagents: stats.subRequests > 0, endedAt: stats.endedAt });
   if (!extra.count) return stats;

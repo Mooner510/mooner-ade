@@ -26,7 +26,7 @@ import { IDLE_LEAD, idleCompactDue, idleCompactOn, idleCompactSkip } from './cha
 import { readSessionCache, transcriptOf } from './claude-cache.js';
 import { claudeBusy } from './claude-busy.js';
 import { renameCursorSession } from './cursor-sessions.js';
-import { chatEventStats, eventWeightSince, subagentExtra, withSubagents } from './chat-stats.js';
+import { chatEventStats, createSubagentTally, eventWeightSince, withSubagents } from './chat-stats.js';
 import { readClaudeDefaults } from './claude-defaults.js';
 import { leanClaudeEnv } from './claude-lean.js';
 import { shellsNow } from './shells.js';
@@ -156,10 +156,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // estimate: the CLI's thinking estimate plus the streamed text / tool input (`streamBytes`, ~4 bytes a token, so it runs under the real count and never overshoots).
   const btwRuns = new Map(); // /btw questions in flight, by the id the UI gave them (to cancel)
   let costPerUnit = 0, subCostCache = { seq: -1, price: -1, cost: 0 };
+  const subagentTally = createSubagentTally();
   const subLive = new Map(); // a subagent's usage while its message is still streaming (not stored yet)
   // Dollars of subagent usage the last total_cost_usd does not cover yet (a background agent that kept running after the result).
   const uncoveredCost = () => {
-    if (subCostCache.seq !== seq || subCostCache.price !== costPerUnit) subCostCache = { seq, price: costPerUnit, cost: subagentExtra(events, { unitPrice: costPerUnit }).cost };
+    if (subCostCache.seq !== seq || subCostCache.price !== costPerUnit) subCostCache = { seq, price: costPerUnit, cost: subagentTally(events, costPerUnit) };
     let live = subCostCache.cost;
     if (costPerUnit > 0) for (const usage of subLive.values()) live += weigh(usage) * costPerUnit;
     return live;
@@ -380,10 +381,21 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       ...(agent === 'claude' && { idleCompact: { chat: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : null, on: idleSetting().on } }) };
   };
   // Every publish (usage and result events, live token ticks) looks at the chat's own cost, so a cost limit stops the turn while it runs, with no polling.
+  // Windows get the keys that changed since the last publish (`patch`) instead of the whole state several times a second: during a turn that is the
+  // token counts and the cost, while the commands, tools and capabilities (most of the state's size) stay where they were. Nothing changed, nothing goes out.
+  let published = new Map();
+  const changedKeys = view => {
+    const patch = {}; let any = false;
+    for (const key of Object.keys(view)) { const json = JSON.stringify(view[key] ?? null); if (published.get(key) !== json) { published.set(key, json); patch[key] = view[key] ?? null; any = true; } }
+    for (const key of published.keys()) if (!(key in view)) { published.delete(key); patch[key] = null; any = true; }
+    return any ? patch : null;
+  };
   const publish = () => {
     clearTimeout(publishTimer); publishTimer = null;
     const view = shown(), hit = meta.limit && !meta.limit.stop && !limitBypass ? limitStep(view.costUsd, null) : null;
-    if (hit) stopByLimit(hit); else onState?.(view);
+    if (hit) { stopByLimit(hit); return; }
+    const patch = changedKeys(view);
+    if (patch) onState?.(view, patch);
   };
   // Another chat spent on the key this one runs on: repaint, so the shared API Usage figure moves here too.
   const unsubscribeSpend = spend?.subscribe(id => { if (!closed && state.apiKey && id === spend.idOf(agent, keyNow())) publishSoon(); });
