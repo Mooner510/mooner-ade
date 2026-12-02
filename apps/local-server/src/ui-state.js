@@ -1,7 +1,7 @@
-import { validOrchestratorSettings } from './orchestrator.js';
 import { fault, serial } from './files.js';
 import { validMcpTrust } from './mcp-trust.js';
 import { validMinK } from './chat-idle-compact.js';
+import { validOrchestrationSettings } from './orchestration/settings.js';
 
 // Typed into the agent's launch line, so a newline or other control character would run a second command.
 export const validAgentArgs = value => typeof value === 'string' && value.length <= 512 && !/[\x00-\x1f\x7f]/.test(value);
@@ -29,7 +29,10 @@ function validateSettings(settings, invalid) {
     }
   }
   if (settings.mcpTrust !== undefined && !validMcpTrust(settings.mcpTrust)) invalid();
-  if (!validOrchestratorSettings(settings.orchestrator)) invalid();
+  // The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md); each orchestrator's own choices are not settings (orchestration/store.js).
+  if (!validOrchestrationSettings(settings.orchestration)) invalid();
+  if (settings.appMode !== undefined && !['ade', 'orchestration'].includes(settings.appMode)) invalid();
+  if (settings.orchestrationLayout !== undefined && !['board', 'columns'].includes(settings.orchestrationLayout)) invalid();
   if (settings.defaultMode !== undefined && !['chat', 'cli'].includes(settings.defaultMode)) invalid();
   if (settings.cursorStyle !== undefined && !['bar', 'block', 'underline'].includes(settings.cursorStyle)) invalid();
   if (settings.sidebarWidth !== undefined && !(Number.isInteger(settings.sidebarWidth) && settings.sidebarWidth >= 160 && settings.sidebarWidth <= 480)) invalid();
@@ -130,8 +133,6 @@ export function validateLayout(paneTabs, invalid = () => { throw fault('INVALID_
       if (value.kind === 'console' ? typeof value.plugin !== 'string' || !/^[a-z0-9][a-z0-9-]{1,39}$/.test(value.plugin) : value.plugin !== undefined) invalid();
       if (value.cwd !== undefined && (typeof value.cwd !== 'string' || value.cwd.length > 8192)) invalid();
       if (value.agent !== undefined && !['claude', 'codex', 'cursor'].includes(value.agent)) invalid();
-      // The orchestrator chat (docs/ORCHESTRATOR.md) fills its tab alone: never split, never beside another pane.
-      if (value.orchestrator !== undefined && (value.orchestrator !== true || value.kind !== 'chat' || depth !== 0)) invalid();
       if (value.kind === 'editor') {
         if (!Array.isArray(value.tabs) || value.tabs.length > 30 || value.tabs.some(tab => typeof tab !== 'string' || !/^(diff:|file:.+)/s.test(tab) || tab.length > 8192)) invalid();
         if (value.active !== undefined && (typeof value.active !== 'string' || value.active.length > 8192)) invalid();
@@ -152,20 +153,10 @@ export function validateLayout(paneTabs, invalid = () => { throw fault('INVALID_
     if (tab.focus !== undefined && (typeof tab.focus !== 'string' || tab.focus.length > 128)) invalid();
     if (tab.pane !== null) pane(tab.pane, new Set());
   }
-  if (paneTabs.filter(tab => tab.pane?.orchestrator === true).length > 1) invalid();
-  return paneTabs.map(({ id, title, focus, pane }) => ({ id, ...(title !== undefined && { title }), ...(focus !== undefined && { focus }), pane }));
-}
-
-// A layout saved by a plugin session (a remote device's window): the orchestrator tab is appointed in the PC's own window only (docs/ORCHESTRATOR.md),
-// so its pin comes from the layout already saved, never from the device. A flag the device added is dropped (the PC window would otherwise open that
-// chat as the orchestrator), and one it lost comes back on the same chat, while that chat still fills its tab alone. Closing the tab stays allowed.
-export function keepOrchestrator(previous, next) {
-  const pinned = (previous ?? []).find(tab => tab?.pane?.orchestrator === true)?.pane?.id;
-  return next.map(tab => {
-    if (!tab.pane || typeof tab.pane !== 'object' || !('id' in tab.pane)) return tab;
-    const { orchestrator, ...pane } = tab.pane;
-    return { ...tab, pane: pinned && pane.id === pinned && pane.kind === 'chat' ? { ...pane, orchestrator: true } : pane };
-  });
+  // `orchestrator` on a chat pane is the older per-project orchestrator tab (replaced by the orchestration mode, docs/ORCHESTRATOR.md): a layout saved
+  // with it is still accepted, and the flag is dropped so the tab is an ordinary chat tab.
+  const plain = pane => !pane || typeof pane !== 'object' || !('id' in pane) || pane.orchestrator === undefined ? pane : (({ orchestrator, ...rest }) => rest)(pane);
+  return paneTabs.map(({ id, title, focus, pane }) => ({ id, ...(title !== undefined && { title }), ...(focus !== undefined && { focus }), pane: plain(pane) }));
 }
 
 // The project layout the UI saves; only these fields are kept, so nothing unvalidated reaches state.json.
@@ -190,7 +181,7 @@ export function validateUi(ui) {
 // which MCP servers are trusted, and what leaves this PC. A person changes them in Settings. (Plugins, updates, API keys and sign-ins
 // are not in app-state.json at all.)
 export const SETTINGS_LOCKED = new Set(['chatDefaultPermission', 'chatPermissionAutoSet', 'claudeArgs', 'codexArgs', 'cursorArgs', 'terminalShell', 'mcpTrust',
-  'feedbackAgentTool', 'feedbackAiContext', 'wakatime', 'wakatimeBackground', 'wakatimeAiSync', 'orchestrator']); // orchestrator: how much an agent may do on its own
+  'feedbackAgentTool', 'feedbackAiContext', 'wakatime', 'wakatimeBackground', 'wakatimeAiSync', 'orchestration']); // orchestration: what an orchestrator and its runners may do on their own (docs/ORCHESTRATOR.md)
 // `current` with `patch` applied. Only settings the window has already saved can change (the server does not know the defaults of new ones),
 // and every value is checked again by validateAppState. Returns the next settings and what changed.
 export function patchSettings(current, patch) {

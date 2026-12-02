@@ -1,27 +1,16 @@
-// The orchestrator's view of the open chats (docs/ORCHESTRATOR.md): what each chat is doing, what looks wrong with it (stopped mid-turn, waiting on
-// the user, "done" with nothing committed or pushed), what the user asked for in every chat, and what waits on the user. The window's orchestrator
-// panel and the built-in orchestrator plugin both read it (route `orchestrator/overview`), so they always agree. Pure over each chat's events and
-// state, plus a few `git` reads per chat folder.
+// How ADE reads a chat for an orchestrator (docs/ORCHESTRATOR.md): what it is doing, what looks wrong with it (stopped mid-turn, waiting on the user,
+// "done" with nothing committed or pushed), what the user asked for, and what waits on the user. Pure over each chat's events and state, plus a few
+// `git` reads per chat folder. The orchestration mode (orchestration/) builds its overview, its inbox and its wake-ups on these.
 import { execFile } from 'node:child_process';
 
-export const ORCHESTRATOR_DEFAULTS = Object.freeze({ auto: false, done: 'push', prBase: '', note: '', hourlyCap: 20, stallMinutes: 10 });
+// What a chat that finished is asked to do with its work (Settings > 오케스트레이션, or one orchestrator's own setting).
 export const DONE_POLICIES = ['report', 'commit', 'push', 'pr'];
-// What a new orchestrator chat starts on, whatever the project last picked or Settings say for chats: watching and routing is many short turns
-// over overviews and transcripts, so a mid model on low effort (Claude Sonnet) answers well and cheaply. The user may switch any one chat; the
-// switch stays in that chat and never becomes this default or the project's last pick.
-export const ORCHESTRATOR_MODEL = Object.freeze({ claude: Object.freeze({ model: 'sonnet', effort: 'low' }), codex: Object.freeze({ effort: 'low' }), cursor: Object.freeze({}) });
-// Settings > orchestrator (app settings `orchestrator`), trusted no further than type and range.
-export function orchestratorSettings(value) {
-  const input = value && typeof value === 'object' && !Array.isArray(value) ? value : {}, out = { ...ORCHESTRATOR_DEFAULTS };
-  if (typeof input.auto === 'boolean') out.auto = input.auto;
-  if (DONE_POLICIES.includes(input.done)) out.done = input.done;
-  if (typeof input.prBase === 'string' && /^[\w./-]{0,100}$/.test(input.prBase)) out.prBase = input.prBase;
-  if (typeof input.note === 'string') out.note = input.note.slice(0, 1000);
-  if (Number.isInteger(input.hourlyCap)) out.hourlyCap = Math.min(120, Math.max(1, input.hourlyCap));
-  if (Number.isInteger(input.stallMinutes)) out.stallMinutes = Math.min(120, Math.max(2, input.stallMinutes));
-  return out;
+export const STALL_MINUTES = 10;
+// A finish policy trusted no further than type and range: { policy, prBase, note }.
+export function finishPolicy(value) {
+  const input = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  return { policy: DONE_POLICIES.includes(input.policy) ? input.policy : 'push', prBase: typeof input.prBase === 'string' && /^[\w./-]{0,100}$/.test(input.prBase) ? input.prBase : '', note: typeof input.note === 'string' ? input.note.slice(0, 1000) : '' };
 }
-export const validOrchestratorSettings = value => value === undefined || (value && typeof value === 'object' && !Array.isArray(value) && JSON.stringify(orchestratorSettings(value)) === JSON.stringify({ ...ORCHESTRATOR_DEFAULTS, ...value }));
 
 const clip = (text, max) => { const flat = String(text ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
 // The end of a text, for answers: their conclusion and their question come last.
@@ -58,7 +47,7 @@ export function digestEvents(events) {
 }
 
 // What looks wrong with one chat. `git` is null when its folder is not a git repository (or could not be read).
-export function judge({ status, digest, git, approvals = 0 }, { now = Date.now(), stallMinutes = ORCHESTRATOR_DEFAULTS.stallMinutes } = {}) {
+export function judge({ status, digest, git, approvals = 0 }, { now = Date.now(), stallMinutes = STALL_MINUTES } = {}) {
   const flags = [], idle = status === 'idle', finished = Boolean(digest.turn) && digest.turn.state !== 'working';
   if (status === 'attention' || approvals > 0) flags.push('approval');
   if (status === 'working' && digest.lastEventAt && now - digest.lastEventAt > stallMinutes * 60_000) flags.push('stalled');
@@ -124,8 +113,8 @@ function digestOf(chat) {
   return { digest, approvals: head.approvals ?? [] };
 }
 
-// Every chat of `projects` (each { id, root, chats: Map }), newest problems first. `skip`: the orchestrator chat itself is not watched.
-export async function overview(projects, { now = Date.now(), settings = ORCHESTRATOR_DEFAULTS, gitOf = sharedGitState, tabOf = () => null } = {}) {
+// Every chat of `projects` (each { id, root, chats: Map }), newest problems first. An orchestrator chat itself is listed but not judged.
+export async function overview(projects, { now = Date.now(), stallMinutes = STALL_MINUTES, gitOf = sharedGitState, tabOf = () => null } = {}) {
   const agents = [], waiting = [], requests = [], folders = new Map();
   for (const project of projects) for (const [, chat] of project.chats) {
     const state = chat.state(), folder = state.worktreeInfo?.path || state.cwd || chat.cwd;
@@ -137,7 +126,7 @@ export async function overview(projects, { now = Date.now(), settings = ORCHESTR
       const role = chat.role?.() ?? '', folder = state.worktreeInfo?.path || state.cwd || chat.cwd;
       const repo = chatGit(await folders.get(folder), digest, Boolean(state.worktreeInfo?.path));
       const judged = repo && !repo.own ? { ...repo, unpushed: 0 } : repo;
-      const flags = role === 'orchestrator' ? [] : judge({ status: state.status, digest, git: judged, approvals: approvals.length }, { now, stallMinutes: settings.stallMinutes });
+      const flags = role === 'orchestrator' ? [] : judge({ status: state.status, digest, git: judged, approvals: approvals.length }, { now, stallMinutes });
       const tab = tabOf(project, id), last = digest.requests.at(-1);
       agents.push({ id, projectId: project.id, project: project.name, ...(tab && { tabId: tab.id, ...(tab.title && { tabTitle: tab.title }) }), agent: chat.agent, title: state.chatTitle || '', status: state.status, ...(role && { role }),
         permissionMode: state.permissionMode, startedAt: state.startedAt, lastEventAt: digest.lastEventAt, turnAt: digest.turn?.at ?? 0, flags, git: repo,
@@ -154,7 +143,7 @@ export async function overview(projects, { now = Date.now(), settings = ORCHESTR
   agents.sort((a, b) => weight(a) - weight(b) || b.lastEventAt - a.lastEventAt);
   requests.sort((a, b) => b.at - a.at);
   // Approvals first (a tool call is blocked on them), then questions; oldest first in each.
-  return { at: now, settings, agents, waiting: waiting.sort((a, b) => (a.kind === 'approval' ? 0 : 1) - (b.kind === 'approval' ? 0 : 1) || a.at - b.at), requests: requests.slice(0, 60) };
+  return { at: now, agents, waiting: waiting.sort((a, b) => (a.kind === 'approval' ? 0 : 1) - (b.kind === 'approval' ? 0 : 1) || a.at - b.at), requests: requests.slice(0, 60) };
 }
 
 // The last `limit` messages of a chat as text: what the user (or another agent, or ADE) sent and the agent's answers, newest last, each cut at 4000 characters.
@@ -169,9 +158,10 @@ export function transcriptTail(events, limit = 8) {
   return out.reverse();
 }
 
-// The text a "finish it" request sends to a chat that said it was done (Settings > orchestrator: what to do, plus the user's own note).
-export function finishRequest(settings, flags = []) {
-  const { done, prBase, note } = orchestratorSettings(settings);
+// What a chat is told to do with finished work: the "finish" line a runner's task carries, and the request sent to a chat that said it was done
+// but left work uncommitted or unpushed. `policy`: { policy, prBase, note } (finishPolicy).
+export function finishRequest(policy, flags = []) {
+  const { policy: done, prBase, note } = finishPolicy(policy);
   const steps = {
     report: 'Report the state of your work in one short message: what is done, what is not committed or pushed, and why.',
     commit: 'Commit your finished work now, following this project\'s rules (CLAUDE.md, AGENTS.md and the like: commit author, message style). Do not push.',
@@ -180,4 +170,16 @@ export function finishRequest(settings, flags = []) {
   };
   const why = flags.includes('uncommitted') ? 'You said your task is done, but your folder still has uncommitted changes.' : flags.includes('unpushed') ? 'You said your task is done, but your commits are not pushed.' : 'Please wrap up your task.';
   return [why, steps[done], 'If something is not finished or you are unsure, say so instead of committing.', ...(note.trim() ? [note.trim()] : []), 'Reply with what you did (commit hash, branch, PR link), in the language the user writes to you in.'].join(' ');
+}
+
+// The same policy as the one line ADE writes into the header of a runner's task ("ADE verified: finish: ..."): what the runner may do with finished work.
+export function finishLine(policy) {
+  const { policy: done, prBase, note } = finishPolicy(policy);
+  const line = {
+    report: 'do not commit; report what is done and what is left uncommitted',
+    commit: 'commit your finished work on your own working branch; do not push',
+    push: 'commit your finished work and push your own working branch (never master, main or stage directly)',
+    pr: `commit your finished work, push your own working branch and open a pull request${prBase ? ` into ${prBase}` : ''}; do not merge it`
+  }[done];
+  return note.trim() ? `${line}. The user's standing note: ${note.trim().replace(/\s+/g, ' ')}` : line;
 }

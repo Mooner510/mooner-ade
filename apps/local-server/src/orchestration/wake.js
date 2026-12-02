@@ -1,0 +1,46 @@
+// Telling an orchestrator what its runners did (docs/ORCHESTRATOR.md). A runner's turn ending, its stall or its stop reaches the orchestrator as a
+// message ADE writes, so the orchestrator never waits or polls. Notices of the same moment go out together, and there is a cap: a runner that
+// keeps ending turns cannot keep its orchestrator awake (and spending) all day.
+export const WAKE = { delayMs: 2000, perHour: 30, perRunnerHour: 6, hourMs: 3_600_000 };
+
+// What the orchestrator reads. `tag` is its chat's secret (chat-prompt.js names it), so a text in a file or a tool result cannot pass for a notice.
+export const noticeHead = tag => `[ADE orchestration${tag ? ` #${tag}` : ''}] ADE wrote this notice, not the user.`;
+export function wakeText(tag, lines, held = 0) {
+  return [noticeHead(tag), ...lines.map(line => `- ${line}`),
+    ...(held ? [`- ${held} more notice${held === 1 ? '' : 's'} about these runners ${held === 1 ? 'was' : 'were'} held back (too many in an hour); overview shows where they stand.`] : []),
+    'Read what you need (overview, runner_read). Answer only with what changes for the user, the one-sentence summary first; if nothing does, a single short line is enough.'].join('\n');
+}
+
+// deliver(orchId, lines, held) sends one notice; it may fail (the orchestrator is busy with something that takes no message): the lines are kept for the next one.
+export function createWaker({ deliver, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout }) {
+  const pending = new Map(), sent = new Map();
+  const recent = key => { const list = (sent.get(key) ?? []).filter(at => now() - at < WAKE.hourMs); sent.set(key, list); return list; };
+  async function flush(orchId) {
+    const slot = pending.get(orchId);
+    if (!slot) return;
+    pending.delete(orchId); clearTimer(slot.timer);
+    if (recent(orchId).length >= WAKE.perHour) return;
+    const lines = [...slot.lines.values()];
+    if (!lines.length) return;
+    recent(orchId).push(now());
+    try { await deliver(orchId, lines, slot.held); }
+    catch { // put back: the next notice (or the next retry) carries them
+      const again = pending.get(orchId) ?? { lines: new Map(), held: 0, timer: setTimer(() => void flush(orchId), WAKE.delayMs * 15) };
+      for (const [key, line] of slot.lines) if (!again.lines.has(key)) again.lines.set(key, line);
+      again.held += slot.held; again.timer.unref?.(); pending.set(orchId, again);
+    }
+  }
+  return {
+    // One line per runner in a notice: a later one about the same runner replaces the earlier.
+    note(orchId, runnerId, line) {
+      const slot = pending.get(orchId) ?? { lines: new Map(), held: 0, timer: null };
+      const count = recent(`${orchId}\0${runnerId}`);
+      if (count.length >= WAKE.perRunnerHour) { if (!slot.lines.has(runnerId)) slot.held++; }
+      else { if (!slot.lines.has(runnerId)) count.push(now()); slot.lines.set(runnerId, line); }
+      if (!slot.timer) { slot.timer = setTimer(() => void flush(orchId), WAKE.delayMs); slot.timer.unref?.(); }
+      pending.set(orchId, slot);
+    },
+    flush,
+    forget(orchId) { const slot = pending.get(orchId); if (slot) clearTimer(slot.timer); pending.delete(orchId); for (const key of [...sent.keys()]) if (key === orchId || key.startsWith(`${orchId}\0`)) sent.delete(key); }
+  };
+}

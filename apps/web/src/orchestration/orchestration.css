@@ -1,0 +1,267 @@
+/* The orchestration mode (docs/ORCHESTRATOR.md). Gutters: 12px outside, 14px inside a card. */
+
+/* ---- sidebar: the switch between the two screens, and the orchestrators ---- */
+.mode-switch { flex: none; display: flex; gap: 2px; margin: 0 8px 10px; padding: 2px; border-radius: 9px; background: var(--surface); border: 1px solid var(--border); }
+.mode-switch [role=tab] { flex: 1 1 0; min-width: 0; height: 26px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 0 6px; border: 0; border-radius: 7px; color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.mode-switch [role=tab]:hover { color: var(--fg); background: var(--hover); }
+.mode-switch [role=tab][aria-selected=true] { color: var(--fg); background: var(--raised); box-shadow: 0 0 0 1px var(--border-strong); }
+.mode-switch [role=tab][aria-selected=true] .icon { color: var(--accent); }
+.shell.compact .mode-switch { margin: 0 0 8px; padding: 0; border: 0; background: none; justify-content: center; }
+.mode-count { font-style: normal; font-size: 10px; font-weight: 700; min-width: 16px; padding: 0 5px; line-height: 16px; text-align: center; border-radius: 8px; background: var(--error); color: #fff; flex: none; }
+/* The links under the start screen's card sit side by side where the single "다른 PC에 접속" link was. */
+.welcome-links { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; gap: 8px; justify-content: center; white-space: nowrap; }
+.welcome-links .welcome-remote { position: static; transform: none; }
+/* The project tree stays mounted under the orchestrators (its rows keep their state); `display: flex` would beat the attribute. */
+.folders[hidden] { display: none; }
+.orch-list .folder-head { padding-left: 8px; gap: 6px; }
+.orch-list .folder-head > em, .orch-list .folder-head > .question-alert { margin-left: auto; }
+.orch-list .folder-head > em ~ .folder-actions, .orch-list .folder-head > .question-alert ~ .folder-actions { margin-left: 0; }
+.orch-list .folder-head:hover > em { display: none; }
+.orch-working { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: orch-pulse 1.4s ease-in-out infinite; }
+@keyframes orch-pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .orch-working { animation: none; } }
+.orch-archived { margin-top: 8px; }
+.orch-archived-head { width: 100%; height: 26px; display: flex; align-items: center; gap: 4px; padding: 0 6px; border: 0; color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: 1px; }
+.orch-archived-row { color: var(--faint); cursor: default; }
+
+/* ---- the screen ---- */
+.orch { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+.orch[hidden] { display: none; }
+/* The four parts (tasks, what waits, the selected task, the conversation) in a grid; without a board the conversation has it all. */
+.orch-body { position: relative; flex: 1; min-height: 0; min-width: 0; display: grid; grid-template: "inbox" auto "talk" minmax(0, 1fr) / minmax(0, 1fr); }
+.orch-body[data-board] { grid-template: "tasks inbox" auto "tasks detail" minmax(0, 1fr) "tasks talk" minmax(200px, 34%) / minmax(240px, 320px) minmax(0, 1fr); }
+.orch[data-layout=columns] .orch-body[data-board] { grid-template: "talk inbox detail" auto "talk tasks detail" minmax(0, 1fr) / minmax(320px, 1fr) minmax(260px, 340px) minmax(320px, 1.2fr); }
+.orch-tasks { grid-area: tasks; }
+.orch-inbox { grid-area: inbox; }
+.orch-detail { grid-area: detail; }
+.orch-talk { grid-area: talk; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.orch-body[data-board] .orch-talk { border-top: 1px solid var(--border); }
+.orch[data-layout=columns] .orch-body[data-board] .orch-talk { border-top: 0; border-right: 1px solid var(--border); }
+.orch-chat { flex: 1; min-width: 0; min-height: 0; display: flex; }
+/* What waits on the user, above the conversation: the same cards a chat shows, each under the runner that asks. It never takes more than half the screen. */
+.orch-inbox { min-height: 0; min-width: 0; max-height: 46vh; display: flex; flex-direction: column; gap: 8px; padding: 12px 12px 10px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.orch-inbox > header { flex: none; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.orch-inbox > header strong { color: var(--fg); font-weight: 650; }
+.orch-inbox > header .icon { color: var(--warn); }
+/* The cards take the chat's own look, so its variables are set here: the colour of the agent that asks, the chat's type size and width. */
+.orch-needs { --agent: var(--brand-claude); --chat-font: 13px; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 780px; margin: 0 auto; font-size: var(--chat-font); }
+.orch-need[data-agent=codex] { --agent: var(--brand-codex); }
+.orch-need[data-agent=cursor] { --agent: var(--brand-cursor); }
+.orch-need { flex: none; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.orch-need-from { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: 12px; min-width: 0; }
+.orch-need-from b { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-need-from span { color: var(--muted); flex: none; }
+.orch-need-detail { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Several cards are on screen at once: none plays the chat's entrance again when the list is read anew. */
+.orch-need :is(.chat-approval, .chat-question) { animation: none; }
+.orch-chat[hidden] { display: none; }
+.orch-chat > .chat-pane { flex: 1; min-width: 0; border: 0; border-radius: 0; }
+/* The conversation is part of this screen, not a tab: no tab tools, no provider switch (an orchestrator's agent is chosen when it is made). */
+.chat-pane[data-embed] > .pane-tools, .chat-pane[data-embed] .chat-providers { display: none; }
+
+/* An orchestrator's turn as one line; the whole turn opens under it. */
+.chat-digest { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 10px; margin: 2px 0; border: 1px solid transparent; border-radius: 8px; text-align: left; color: var(--fg); font-size: var(--chat-font, 13px); line-height: 1.5; }
+.chat-digest:hover { background: var(--surface); border-color: var(--border); }
+.chat-digest[aria-expanded=true] { color: var(--muted); }
+.chat-digest-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-digest > .icon { color: var(--faint); }
+
+/* ---- cards: the first-run choices ---- */
+.orch-card { width: min(560px, calc(100% - 24px)); margin: auto; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); display: flex; flex-direction: column; gap: 12px; }
+.orch-card h2, .orch-new h2 { margin: 0; font-size: 15px; font-weight: 650; }
+.orch-new { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.orch-new > input { height: 34px; padding: 0 10px; }
+.orch-muted { margin: 0; color: var(--muted); font-size: 12px; }
+.orch-note { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--muted); font-size: 12px; }
+.orch-choice { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.orch-choice [role=radio] { display: grid; grid-template-columns: auto 1fr; align-items: center; align-content: start; gap: 2px 8px; padding: 10px 12px; text-align: left; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+.orch-choice [role=radio] small { grid-column: 1 / -1; line-height: 1.45; }
+.orch-choice [role=radio]:hover { border-color: var(--border-strong); }
+.orch-choice [role=radio][aria-checked=true] { border-color: var(--accent); background: var(--accent-soft); }
+.orch-choice [role=radio][aria-checked=true] .icon { color: var(--accent); }
+.orch-folder-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: min(320px, 40dvh); overflow-y: auto; }
+.orch-folder-list li { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 6px; border-radius: 7px; }
+.orch-folder-list li:hover { background: var(--hover); }
+.orch-folder-list label.check { flex: 1; min-width: 0; gap: 8px; cursor: pointer; }
+.orch-folder-list label.check b { flex: none; font-weight: 600; }
+.orch-folder-list label.check small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.orch-count { flex: none; }
+.orch-add { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); padding: 3px 4px; }
+.orch-actions { display: flex; align-items: center; gap: 8px; }
+.orch-actions button { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; }
+.orch-fail { margin: 12px; padding: 10px 14px; display: flex; align-items: center; gap: 12px; border: 1px solid color-mix(in srgb, var(--error) 40%, var(--border)); border-radius: 10px; color: var(--error); }
+.orch-fail span { flex: 1; min-width: 0; }
+dialog.orch-modal { width: min(520px, 94vw); padding: 14px; background: var(--bg); }
+.orch-modal-close { position: absolute; top: 8px; right: 8px; }
+/* One orchestrator's settings: the settings window's own rows in a dialog that scrolls. */
+dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
+.orch-config h2 { margin: 0; padding: 0 44px 10px 14px; font-size: 15px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-config-scroll { max-height: min(640px, 76dvh); padding: 0 14px 14px; overflow-y: auto; }
+.orch-set-add { justify-content: flex-start; border-bottom: 0; }
+.orch-set-add button { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px; color: var(--muted); }
+.orch-set-add button:hover:not(:disabled) { color: var(--fg); }
+.orch-set-money { display: inline-flex; flex-direction: row; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.orch-set-money input[type=number] { width: 84px; }
+.orch-set-error { color: var(--error); }
+.orch-set-account { margin-top: 10px; padding: 2px 12px; border: 1px solid var(--border); border-radius: 10px; }
+.orch-set-account > header { display: flex; align-items: baseline; gap: 8px; padding-top: 8px; min-width: 0; }
+.orch-set-account > header small { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-set-account > header .icon-btn { align-self: center; }
+.orch-set-account .setting-row:last-child { border-bottom: 0; }
+
+/* ---- the board: tasks, their steps, the runners on them ---- */
+.orch-pane-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--border); min-width: 0; }
+.orch-pane-head > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 650; }
+.orch-pane-head > small { color: var(--muted); font-size: 12px; flex: none; }
+.orch-pane-head > .icon-btn:first-of-type, .orch-pane-head > .orch-runner-facts + .icon-btn { margin-left: auto; }
+.orch-pane-head em, .orch-task header em { flex: none; font-style: normal; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 9px; background: var(--hover); color: var(--muted); }
+:is(.orch-pane-head, .orch-task header) em[data-status=active] { color: var(--accent); background: var(--accent-soft); }
+:is(.orch-pane-head, .orch-task header) em[data-status=done] { color: var(--add); background: color-mix(in srgb, var(--add) 14%, transparent); }
+:is(.orch-pane-head, .orch-task header) em[data-status=failed] { color: var(--error); background: color-mix(in srgb, var(--error) 14%, transparent); }
+:is(.orch-pane-head, .orch-task header) em[data-status=waiting] { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.orch-tasks { min-height: 0; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--surface); }
+.orch[data-layout=columns] .orch-tasks { border-top: 1px solid var(--border); }
+.orch-tasks-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+.orch-task-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.orch-task { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); cursor: pointer; min-width: 0; }
+.orch-task:hover { border-color: var(--border-strong); }
+.orch-task[aria-current] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.orch-task:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.orch-task header { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.orch-task header strong { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.orch-task header small { flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.orch-task:not([data-status=active], [data-status=waiting]) header strong { color: var(--muted); font-weight: 500; }
+.orch-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.orch-steps li { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.45; color: var(--fg); min-width: 0; }
+.orch-steps li > span { min-width: 0; overflow-wrap: anywhere; }
+.orch-steps li > i { flex: none; width: 14px; height: 14px; margin-top: 2px; border: 1.5px solid var(--border-strong); border-radius: 4px; display: grid; place-items: center; color: var(--bg); }
+.orch-steps li[data-state=done] > i { border-color: var(--add); background: var(--add); }
+.orch-steps li[data-state=done] > span, .orch-steps li[data-state=skipped] > span { color: var(--muted); }
+.orch-steps li[data-state=skipped] > i { color: var(--faint); }
+.orch-steps li[data-state=skipped] > span { text-decoration: line-through; }
+.orch-steps li[data-state=doing] > i { border-color: var(--accent); background: radial-gradient(circle, var(--accent) 0 3px, transparent 3.5px); animation: orch-pulse 1.4s ease-in-out infinite; }
+.orch-steps li[data-state=doing] > span { font-weight: 600; }
+.orch-runner-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.orch-runner-chip { --agent: var(--brand-claude); display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 22px; padding: 0 8px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); color: var(--fg); font-size: 11px; }
+:is(.orch-runner-chip, .orch-runner-row, .orch-drawer)[data-agent=codex] { --agent: var(--brand-codex); }
+:is(.orch-runner-chip, .orch-runner-row, .orch-drawer)[data-agent=cursor] { --agent: var(--brand-cursor); }
+.orch-runner-chip > .icon:first-child, .orch-runner-name > .icon, .orch-drawer > .orch-pane-head > .icon:first-child { color: var(--agent); flex: none; }
+.orch-runner-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-runner-chip:hover { border-color: var(--border-strong); background: var(--hover); }
+.orch-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+[data-tone=work] .orch-dot { background: var(--accent); animation: orch-pulse 1.4s ease-in-out infinite; }
+[data-tone=ask] > .icon:last-child, [data-tone=ask] .orch-runner-state, .orch-runner-state[data-tone=ask] { color: var(--warn); }
+[data-tone=fail] > .icon:last-child, [data-tone=fail] .orch-runner-state, .orch-runner-state[data-tone=fail] { color: var(--error); }
+[data-tone=done] > .icon:last-child, [data-tone=done] .orch-runner-state, .orch-runner-state[data-tone=done] { color: var(--add); }
+.orch-loose h3 { margin: 0 0 6px; color: var(--faint); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; }
+.orch-closed { display: flex; flex-direction: column; gap: 8px; }
+.orch-closed .orch-archived-head { padding: 0; }
+@media (prefers-reduced-motion: reduce) { .orch-steps li[data-state=doing] > i, [data-tone=work] .orch-dot { animation: none; } }
+
+/* ---- the selected task ---- */
+.orch-detail { min-height: 0; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
+.orch-detail-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 14px; }
+.orch-detail-scroll > * { width: 100%; max-width: 960px; margin: 0 auto; }
+.orch-summary { margin: 0; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.orch-detail .orch-steps li { font-size: 13px; }
+.orch-runner-rows { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.orch-runner-row { --agent: var(--brand-claude); width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 4px 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); text-align: left; font-size: 12px; }
+.orch-runner-row:hover { border-color: var(--border-strong); }
+.orch-runner-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.orch-runner-name b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.orch-runner-name small { flex: none; color: var(--muted); }
+.orch-runner-facts { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.orch-runner-state { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.orch-runner-line { grid-column: 1 / -1; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-decisions { margin: 0; padding: 0 0 0 16px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+
+/* ---- a runner's conversation, read over the board ---- */
+.orch-drawer { --agent: var(--brand-claude); position: absolute; inset: 0 0 0 auto; z-index: 5; width: min(760px, 62%); min-width: min(420px, 100%); display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--border-strong); box-shadow: -12px 0 32px #0000003d; animation: orch-drawer-in .18s ease-out; }
+@keyframes orch-drawer-in { from { transform: translateX(16px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .orch-drawer { animation: none; } }
+.orch-drawer-body { flex: 1; min-height: 0; display: flex; }
+.orch-drawer-body > .chat-pane { flex: 1; min-width: 0; border: 0; border-radius: 0; }
+/* Read only: nothing to type into, no approval to answer here (those are the cards of "확인 필요"). */
+.chat-pane[data-embed=reader] .chat-dock { display: none; }
+
+/* ---- reports: what a task produced, as blocks (ReportViewer.tsx). The blocks are the chat's own (Markdown, media, ui, diff), so only the frame is styled here. ---- */
+.orch-reports { display: flex; flex-direction: column; gap: 10px; }
+.orch-report { --agent: var(--brand-claude); --chat-font: 13px; min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.orch-report-head { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.orch-report-head > .icon { flex: none; color: var(--muted); }
+.orch-report-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.orch-report-head small { flex: none; color: var(--muted); }
+.orch-report-head time { flex: none; margin-left: auto; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.orch-report-blocks { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 4px 14px 14px; font-size: 13px; line-height: 1.6; }
+.orch-report-blocks[aria-busy] { min-height: 56px; }
+.orch-report-blocks > * { min-width: 0; max-width: 100%; }
+.orch-report-note { margin: 0; padding: 0 14px 14px; color: var(--muted); font-size: 12px; }
+.orch-report-blocks .orch-report-note { padding: 0; }
+.orch-report-diff { min-height: 40px; }
+.orch-app { margin: 0; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.orch-app figcaption { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 6px 4px 12px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.orch-app figcaption > .icon { flex: none; color: var(--muted); }
+.orch-app figcaption b { flex: none; font-weight: 600; }
+.orch-app figcaption small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: var(--mono); font-size: 11px; }
+.orch-app figcaption .icon-btn:first-of-type { margin-left: auto; }
+.orch-app iframe { display: block; width: 100%; height: min(520px, 60vh); border: 0; background: #fff; }
+
+/* ---- projects: the list under the tasks, and one project's worktree rule, notes and claims (ProjectPanel.tsx) ---- */
+.orch-projects h3, .orch-notes h3, .orch-claims h3 { margin: 0; color: var(--faint); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; }
+.orch-projects { display: flex; flex-direction: column; gap: 6px; }
+.orch-projects ul, .orch-claims ul, .orch-notice ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.orch-project { width: 100%; display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 8px; border: 1px solid transparent; border-radius: 7px; color: var(--fg); font-size: 12px; text-align: left; }
+.orch-project:hover { background: var(--hover); }
+.orch-project[aria-current] { border-color: var(--accent); background: var(--accent-soft); }
+.orch-project > .icon { flex: none; color: var(--muted); }
+.orch-project > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-project > em { flex: none; font-style: normal; font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 8px; background: var(--hover); color: var(--muted); }
+.orch-project > small { flex: none; min-width: 16px; padding: 0 5px; line-height: 16px; text-align: center; border-radius: 8px; background: var(--hover); color: var(--muted); font-size: 10px; font-weight: 700; }
+.orch-pane-head > .icon:first-child { flex: none; color: var(--muted); }
+.orch-pane-head > small[title] { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; }
+.orch-field { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
+.orch-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--hover); }
+.orch-seg button { padding: 3px 10px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.orch-seg button:hover:not([aria-checked=true]) { color: var(--fg); }
+.orch-seg button[aria-checked=true] { color: var(--accent-fg); background: var(--accent); font-weight: 600; }
+.orch-seg button:focus-visible { outline: 1px solid var(--focus); outline-offset: 1px; }
+.orch-notes, .orch-claims { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+:is(.orch-notes, .orch-claims) > header { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+:is(.orch-notes, .orch-claims) > header > :is(.icon-btn, .orch-actions) { margin-left: auto; }
+.orch-claims > header small { color: var(--muted); font-size: 12px; }
+.orch-notes-text { --chat-font: 13px; min-width: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.orch-notes-edit { width: 100%; min-height: 260px; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); color: var(--fg); font-family: var(--mono); font-size: 12px; line-height: 1.6; resize: vertical; }
+.orch-notes-edit:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+.orch-claims li { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 4px 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 12px; min-width: 0; }
+.orch-claims li > .icon { flex: none; color: var(--muted); }
+.orch-claims li > code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; }
+.orch-claims li > span { flex: none; color: var(--muted); }
+.orch-claims li > small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }
+.orch-claims li > .icon-btn { margin-left: auto; flex: none; }
+/* A notice in "확인 필요": something ADE saw, read and closed. It takes the frame of the cards beside it. */
+.orch-notice { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border)); border-radius: 10px; background: var(--bg); min-width: 0; }
+.orch-notice > p { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 600; }
+.orch-notice > p > .icon { flex: none; color: var(--warn); }
+.orch-notice > code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: var(--mono); font-size: 11px; }
+.orch-notice li { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.orch-notice .orch-actions { justify-content: flex-end; }
+
+/* ---- spending and the queue: the rules that hold right now and the jobs that wait (QueueList.tsx) ---- */
+.orch-stops h3, .orch-queue h3 { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--faint); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; }
+.orch-queue h3 small { min-width: 16px; padding: 0 5px; line-height: 16px; text-align: center; border-radius: 8px; background: var(--hover); color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: 0; }
+.orch-stops, .orch-queue { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.orch-stops ul, .orch-queue ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.orch-stops li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 2px 6px; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border)); border-radius: 8px; background: var(--bg); font-size: 12px; min-width: 0; }
+.orch-stops li > .icon { flex: none; color: var(--warn); }
+.orch-stops li > span { grid-column: 2 / -1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.orch-stops li > em { grid-column: 2; justify-self: start; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; font-size: 11px; color: var(--muted); }
+.orch-stops li > small { grid-column: 3; color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+.orch-job { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 4px 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); min-width: 0; }
+.orch-job > .icon { flex: none; color: var(--muted); }
+.orch-job[data-status=failed] > .icon { color: var(--error); }
+.orch-job[aria-busy] { opacity: .6; }
+.orch-job-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.orch-job-text > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
+.orch-job-text > small { display: flex; flex-wrap: wrap; gap: 0 6px; min-width: 0; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.orch-job-text > small > i { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; color: var(--faint); }
+.orch-job-actions { flex: none; display: flex; gap: 2px; }

@@ -1,0 +1,36 @@
+// The orchestration mode's app-wide settings as the window holds them (docs/ORCHESTRATOR.md). The server checks the same shape
+// (local-server/src/orchestration/settings.js) and saves only a whole, clean value, so the defaults here are its defaults (tests/orchestration-store.test.mjs).
+import defaults from './defaults.json';
+
+export type FinishPolicy = 'report' | 'commit' | 'push' | 'pr';
+export type OrchAgent = 'claude' | 'codex';
+export type OrchestrationSettings = {
+  devFolders: string[]; devFoldersSet: boolean;
+  commit: { policy: FinishPolicy; prBase: string; note: string };
+  compact: { window: number; idle: boolean };
+  runners: { maxActive: number; keepDays: number };
+  model: { agent: OrchAgent; model: string; effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max' };
+  notify: { needs: boolean; done: boolean; failed: boolean; usage: boolean };
+  credit: Record<string, Record<string, { allow: boolean; capUsd: number }>>;
+  stallMinutes: number;
+};
+export const defaultOrchestration = defaults as OrchestrationSettings;
+
+const object = (value: unknown): Record<string, any> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : {};
+// A saved value from any version: each part is laid over its default, so a part added later is never missing.
+// `legacy`: the settings of the per-project orchestrator this mode replaced; what it was told about finishing work carries over once.
+export function migrateOrchestration(saved: unknown, legacy?: unknown): OrchestrationSettings {
+  const input = object(saved), old = object(legacy), base = defaultOrchestration;
+  const carried = saved === undefined && legacy !== undefined;
+  return {
+    devFolders: Array.isArray(input.devFolders) ? input.devFolders.filter((item: unknown): item is string => typeof item === 'string') : [],
+    devFoldersSet: input.devFoldersSet === true,
+    commit: { ...base.commit, ...(carried && { ...(['report', 'commit', 'push', 'pr'].includes(old.done) && { policy: old.done }), ...(typeof old.prBase === 'string' && { prBase: old.prBase }), ...(typeof old.note === 'string' && { note: old.note }) }), ...object(input.commit) },
+    compact: { ...base.compact, ...object(input.compact) },
+    runners: { ...base.runners, ...object(input.runners) },
+    model: { ...base.model, ...object(input.model) },
+    notify: { ...base.notify, ...object(input.notify) },
+    credit: object(input.credit),
+    stallMinutes: Number.isInteger(input.stallMinutes) ? input.stallMinutes : carried && Number.isInteger(old.stallMinutes) ? old.stallMinutes : base.stallMinutes
+  };
+}

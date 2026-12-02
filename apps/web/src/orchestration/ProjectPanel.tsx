@@ -1,0 +1,74 @@
+// The projects an orchestrator works in (docs/ORCHESTRATOR.md, "프로젝트 접근", "프로젝트 메모", "선점표"): a list under the tasks, and for the one
+// that is selected what ADE keeps about it: whether runners there get their own git worktree (the user's rule, which wins over the
+// orchestrator's choice), the notes runners wrote for the next one (read as Markdown, edited as text), and who holds which files right now.
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { api, basename } from '../api';
+import { Icon, IconButton } from '../Icon';
+import { Markdown } from '../Markdown';
+import type { Board, BoardClaim, BoardProject } from './store';
+
+type Rule = BoardProject['worktree'];
+const RULES: { id: Rule; label: string }[] = [{ id: 'auto', label: '자동' }, { id: 'always', label: '항상' }, { id: 'never', label: '사용 안 함' }];
+const NOTES_MAX = 24_000;
+const inFolder = (claim: BoardClaim, root: string) => { const folder = claim.folder.replace(/\\/g, '/'), base = root.replace(/\\/g, '/'); return folder === base || folder.startsWith(`${base}/`); };
+
+export const ProjectList = memo(function ProjectList({ board, selected, onSelect }: { board: Board; selected: string; onSelect(root: string): void }) {
+  if (!board.projects.length) return null;
+  return <section className="orch-projects" aria-label="프로젝트"><h3>프로젝트</h3>
+    <ul>{board.projects.map(project => {
+      const held = board.claims.filter(claim => claim.folder === project.root).length;
+      return <li key={project.root}><button type="button" className="orch-project" aria-current={project.root === selected || undefined} title={project.root} onClick={() => onSelect(project.root)}>
+        <Icon name="folder" size={13} /><span>{basename(project.root)}</span>
+        {project.worktree !== 'auto' && <em>{project.worktree === 'always' ? 'worktree' : '공유 폴더'}</em>}
+        {held > 0 && <small aria-label={`선점 ${held}`}>{held}</small>}
+      </button></li>;
+    })}</ul>
+  </section>;
+});
+
+type Saved = { root: string; notes: string; worktree: Rule };
+export const ProjectDetail = memo(function ProjectDetail({ board, project, onClose, report }: { board: Board; project: BoardProject; onClose(): void; report(cause: unknown): void }) {
+  const [saved, setSaved] = useState<Saved | null>(null), [draft, setDraft] = useState<string | null>(null), [busy, setBusy] = useState(false), turn = useRef(0);
+  // Read again when a runner or the orchestrator changed the notes (their length is on the board), unless the user is editing them.
+  useEffect(() => {
+    const mine = ++turn.current;
+    void api<Saved>('orch/project', { id: board.id, project: project.root }).then(next => { if (turn.current === mine) setSaved(next); }, cause => { if (turn.current === mine) report(cause); });
+  }, [board.id, project.root, project.notes, project.worktree, report]);
+  useEffect(() => { setDraft(null); }, [project.root]);
+  const setRule = useCallback((worktree: Rule) => {
+    setSaved(previous => previous && { ...previous, worktree });
+    void api('orch/project/prefs', { id: board.id, project: project.root, worktree }).catch(report);
+  }, [board.id, project.root, report]);
+  const save = () => {
+    if (draft === null) return;
+    setBusy(true);
+    void api<{ notes: string }>('orch/project/notes', { id: board.id, project: project.root, notes: draft }).then(next => { setSaved(previous => previous && { ...previous, notes: next.notes }); setDraft(null); }, report).finally(() => setBusy(false));
+  };
+  const claims = board.claims.filter(claim => inFolder(claim, project.root) || claim.folder === project.root), rule = saved?.worktree ?? project.worktree;
+  const where = (claim: BoardClaim) => `${claim.path || '.'}${claim.kind === 'dir' && claim.path ? '/' : ''}`;
+
+  return <section className="orch-detail" aria-label="프로젝트 상세">
+    <header className="orch-pane-head"><Icon name="folder" size={14} /><strong>{basename(project.root)}</strong><small title={project.root}>{project.root}</small><IconButton icon="x" label="닫기" onClick={onClose} /></header>
+    <div className="orch-detail-scroll">
+      <div className="orch-field"><span id="orch-worktree-label">러너의 worktree</span>
+        <span className="orch-seg" role="radiogroup" aria-labelledby="orch-worktree-label">{RULES.map(item => <button key={item.id} type="button" role="radio" aria-checked={rule === item.id} onClick={() => { if (rule !== item.id) setRule(item.id); }}>{item.label}</button>)}</span>
+      </div>
+      <section className="orch-notes" aria-label="프로젝트 메모">
+        <header><h3>프로젝트 메모</h3>
+          {draft === null ? <IconButton icon="edit" label="편집" disabled={!saved} onClick={() => setDraft(saved?.notes ?? '')} />
+            : <span className="orch-actions"><button type="button" className="secondary" disabled={busy} onClick={() => setDraft(null)}>취소</button><button type="button" className="primary" disabled={busy || draft.length > NOTES_MAX} onClick={save}>저장</button></span>}
+        </header>
+        {draft !== null ? <textarea className="orch-notes-edit" aria-label="프로젝트 메모" value={draft} maxLength={NOTES_MAX} autoFocus spellCheck={false} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === 's') { event.preventDefault(); save(); } }} />
+          : saved?.notes.trim() ? <div className="orch-notes-text"><Markdown text={saved.notes} assistantReply /></div> : <p className="orch-muted">{saved ? '메모 없음' : ''}</p>}
+      </section>
+      {claims.length > 0 && <section className="orch-claims" aria-label="선점"><header><h3>선점</h3><small>{claims.length}</small></header>
+        <ul>{claims.map(claim => <li key={claim.id} data-mine={claim.mine || undefined}>
+          <Icon name={claim.kind === 'dir' ? 'folder' : 'file'} size={13} /><code title={`${claim.folder}/${claim.path}`}>{where(claim)}</code>
+          <span>{claim.runner || '러너'}{claim.orchestrator ? ` (${claim.orchestrator})` : ''}</span>
+          {claim.note && <small>{claim.note}</small>}
+          <IconButton icon="x" label="선점 해제" onClick={() => void api('orch/claim/release', { id: board.id, claim: claim.id }).catch(report)} />
+        </li>)}</ul>
+      </section>}
+    </div>
+  </section>;
+});

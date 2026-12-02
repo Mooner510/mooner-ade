@@ -17,6 +17,16 @@ export function parseBusMessages(text: string): BusMessage[] | null {
   }
   return messages;
 }
+// A notice ADE itself wrote to a chat of the orchestration mode (orchestration/wake.js `noticeHead`): what a runner did, a question the user closed.
+// It is written for the agent, so the chat folds it into a card like a bus message instead of showing it as something the user said.
+const NOTICE = /^\[ADE orchestration(?: #[\w-]+)?\] [^\n]*\n/;
+export function parseAdeNotice(text: string): { count: number; text: string } | null {
+  const head = NOTICE.exec(text);
+  if (!head) return null;
+  const body = text.slice(head[0].length);
+  return { count: Math.max(1, body.split('\n').filter(line => line.startsWith('- ')).length), text: body };
+}
+export const noticePreview = (notice: { count: number }) => `ADE 알림 ${notice.count}건`;
 export const busAgentName = (agent: string) => agent === 'claude' ? 'Claude' : agent === 'codex' ? 'Codex' : agent === 'cursor' ? 'Cursor' : agent;
 // What the sticky "요청한 내용으로 이동" bar shows for a message from another agent: who sent it and the start of what it says, not the raw `[ADE agent bus]` header the CLI received.
 export const busPreview = (messages: BusMessage[]) => {

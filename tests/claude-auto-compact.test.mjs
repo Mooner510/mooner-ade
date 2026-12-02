@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { modelSettingsFor, parseTokenAmount, resolveAutoCompact, writeAutoCompact } from '../apps/local-server/src/claude-auto-compact.js';
+import { CLI_MIN_WINDOW, chatCompactSettings, modelSettingsFor, parseTokenAmount, resolveAutoCompact, writeAutoCompact } from '../apps/local-server/src/claude-auto-compact.js';
 
 test('parseTokenAmount accepts numbers and k/M suffixes', () => {
   assert.equal(parseTokenAmount(350000), 350000);
@@ -49,4 +49,25 @@ test('writeAutoCompact saves what /autocompact saves and validates the window', 
     await writeAutoCompact(dir, null, '300k');
     assert.equal(JSON.parse(await readFile(path.join(dir, 'settings.json'), 'utf8')).autoCompactWindow, 300000);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('a chat\'s own window comes before every setting, and 0 turns auto compact off for that chat', () => {
+  const settings = { autoCompactWindow: 150000, modelSettings: { 'claude-sonnet-5-5': { autoCompactWindow: 350000 } } }, model = 'claude-sonnet-5-5';
+  assert.deepEqual(resolveAutoCompact({ settings, env: {}, model, maxWindow: 1_000_000, chatWindow: 388_000 }), { window: 388_000, maxWindow: 1_000_000, auto: false, source: 'chat' });
+  assert.deepEqual(resolveAutoCompact({ settings: { autoCompactEnabled: false }, env: {}, model, maxWindow: 1_000_000, chatWindow: 388_000 })?.window, 388_000, 'the chat\'s file turns it on again');
+  assert.equal(resolveAutoCompact({ settings, env: {}, model, maxWindow: 1_000_000, chatWindow: 0 }), null, 'off for this chat');
+  assert.equal(resolveAutoCompact({ settings, env: {}, model, maxWindow: 200_000, chatWindow: 388_000 }), null, 'at the model\'s own window: the CLI\'s call, no second gauge');
+  assert.equal(resolveAutoCompact({ settings, env: { DISABLE_AUTO_COMPACT: '1' }, model, maxWindow: 1_000_000, chatWindow: 388_000 }), null, 'the environment switch still turns it off');
+  assert.equal(resolveAutoCompact({ settings, env: {}, model, maxWindow: 1_000_000, chatWindow: undefined })?.source, 'modelSettings', 'no window of its own: as before');
+  assert.equal(resolveAutoCompact({ settings, env: {}, model, maxWindow: 1_000_000, chatWindow: null })?.source, 'modelSettings');
+
+  // What goes into the chat's --settings file.
+  assert.deepEqual(chatCompactSettings(undefined), {});
+  assert.deepEqual(chatCompactSettings(null), {});
+  assert.deepEqual(chatCompactSettings(0), { autoCompactEnabled: false });
+  assert.deepEqual(chatCompactSettings(388_000), { autoCompactEnabled: true, autoCompactWindow: 388_000 });
+  assert.deepEqual(chatCompactSettings(60_000), { autoCompactEnabled: true, autoCompactWindow: CLI_MIN_WINDOW }, 'the CLI takes no smaller window (it ignores one)');
+  // Seen with the real CLI: a runner on a 1M model started without its window, because the model's window was guessed as 200k before the first reply.
+  assert.deepEqual(chatCompactSettings(2_000_000), { autoCompactEnabled: true, autoCompactWindow: 2_000_000 }, 'handed over whatever the model: the CLI caps it at the model\'s own window');
+  assert.deepEqual(chatCompactSettings(-5), {});
 });

@@ -1,0 +1,445 @@
+// Runners (docs/ORCHESTRATOR.md): the chats an orchestrator starts in project folders. This module starts them, sends them work under ADE's verified
+// header, reads and searches their conversations, parks and retires them, and tells the orchestrator when one ends a turn (wake.js). A runner is an
+// ordinary chat of a real project that no tab shows; what marks it is the role in its own record and its line in the orchestrator's ledger.
+//   host: what the local server lends this module
+//     settings()                                   the app-wide orchestration settings
+//     project(root)                                -> the open project of a folder (opened without a window when it is not open)
+//     projectById(id)                              -> an open project or undefined
+//     openChat(project, chatId, { cwd, agent, defaults })  -> the chat session (opened once)
+//     chat(projectId, chatId)                      -> an open chat session or undefined
+//     closeChat(project, chatId, { forget })       ends a session
+//     orchestratorChat(orchId)                     -> the orchestrator's own chat session (opened when needed)
+//     account(agent, id?)                          -> { account, auth } for a new chat, or a fault
+//     events(projectId, chatId)                    -> the stored events of a chat that is not open
+//     git(folder)                                  -> the folder's repository state (orchestrator.js sharedGitState)
+//     message({ from, to, text, relation, finish }) -> the text ADE sends (agent-bus formatMessage)
+//     changed(events?)                             tells the windows
+//     waiting(orchId)                              -> { own: [{ ask, question }], byRunner: Map(runner id -> question) }: what waits for the user's answer (inbox.js)
+//     retired(orchId, runnerId)                    a runner was retired for good
+//     findTask(orchId, token) / linkTask(orchId, taskId, runnerId)   a runner is put on a task of the board (ledger.js)
+//     ledgerView(orchId)                           -> { tasks, closed, decisions }: what an orchestrator reads back from its ledger
+//     prefs(root) / excerpt(root)                  a project's worktree rule and the start of its notes (notes.js)
+//     grant(orchId, root)                          a project joins the orchestrator's list (access.js)
+//     released(orchId, runnerId)                   a runner's session ended: what it claimed is free again (claims.js)
+//     claimCount(orchId, runnerId)                 -> how many claims a runner holds
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { fault } from '../files.js';
+import { EFFORTS, chatOptions } from '../../../desktop/builtin-plugins/agent-options.mjs';
+import { chatGit, digestEvents, finishLine, judge, transcriptTail } from '../orchestrator.js';
+import { LIMITS, effective } from './settings.js';
+import { extraFolder, projectFolder } from './access.js';
+import { defineTool } from './tools.js';
+import { createWaker, wakeText } from './wake.js';
+
+const AGENTS = ['claude', 'codex', 'cursor'], HARD_LIMIT = 32, ADD_DIRS = 8; // runners of one orchestrator that hold a session, whatever the setting says
+const COMPACTIONS = 20; // the last compactions kept with a runner
+// compact_window as a tool takes it: tokens within the settings' range, or 0 for off.
+const compactArg = (value, agent) => {
+  if (value === undefined) return undefined;
+  if (!Number.isInteger(value) || (value !== 0 && (value < LIMITS.compactMin || value > LIMITS.compactMax))) throw fault('INVALID_INPUT', `"compact_window" must be 0 (auto compact off) or ${LIMITS.compactMin} to ${LIMITS.compactMax} tokens.`);
+  if (value === 0 && agent === 'codex') throw fault('INVALID_INPUT', 'A codex runner cannot turn auto compact off. Give it a window instead.');
+  return value;
+};
+const compactAt = (runner, state) => state?.autoCompact?.window ?? (runner.agent === 'codex' && runner.compactWindow > 0 && (!state?.contextWindow || runner.compactWindow < state.contextWindow) ? runner.compactWindow : undefined);
+// What an orchestrator reads about a runner's compacting: its window, whether it is compacted while idle, and the last compaction.
+const compactView = runner => ({ ...(runner?.compactWindow !== undefined && { compactWindow: runner.compactWindow === 0 ? 'off' : runner.compactWindow }), ...(typeof runner?.idleCompact === 'boolean' && { idleCompact: runner.idleCompact }),
+  ...(runner?.compactions?.length && { compactions: runner.compactions.length, lastCompact: runner.compactions.at(-1) }) });
+const clip = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
+const clipEnd = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `…${flat.slice(1 - max)}` : flat; };
+const str = (value, name, max) => { if (typeof value !== 'string' || !value.trim() || value.length > max) throw fault('INVALID_INPUT', `"${name}" must be text of 1 to ${max} characters.`); return value.trim(); };
+const said = event => (event.blocks ?? []).filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n').trim();
+
+export function createRunners({ store, host, now = Date.now, newId = randomUUID, setTimer = setTimeout, clearTimer = clearTimeout }) {
+  // chat -> its runner, for the events every chat emits: only a runner's are looked at.
+  const byChat = new Map(), key = (projectId, chatId) => `${projectId}\0${chatId}`;
+  const stalled = new Map(); // runner id -> the last event time it was reported stalled at
+  const waker = createWaker({ now, setTimer, clearTimer, deliver: async (orchId, lines, held) => {
+    const chat = await host.orchestratorChat(orchId);
+    const working = ['working', 'attention'].includes(chat.state().status);
+    await chat.send(wakeText(chat.busTag(), lines, held), [], { by: 'ade', ...(working && { steer: true }) });
+  } });
+
+  const config = async orchId => { const entry = await store.get(orchId); if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404); return { entry, config: await store.config(orchId), effective: effective(host.settings(), await store.config(orchId)) }; };
+  async function find(orchId, token) {
+    const wanted = str(token, 'runner', 128), list = (await store.ledger(orchId)).runners;
+    const found = list.filter(item => item.id === wanted), near = found.length ? found : wanted.length >= 4 ? list.filter(item => item.id.startsWith(wanted)) : [];
+    if (near.length === 1) return near[0];
+    throw fault(near.length ? 'AMBIGUOUS' : 'NOT_FOUND', near.length ? `"${wanted}" matches more than one runner. Use the full id from overview.` : `No runner matches "${wanted}". overview lists your runners.`, near.length ? 409 : 404);
+  }
+  const patch = (orchId, runnerId, change) => store.mutate(orchId, ledger => { const runner = ledger.runners.find(item => item.id === runnerId); if (runner) Object.assign(runner, typeof change === 'function' ? change(runner) : change); return runner; });
+  // A Claude runner's file tools ask before writing outside what its orchestrator may use (write-guard.js; the chat adds its own folders).
+  // Best effort: a runner is never kept from starting because the guard could not be set.
+  const guard = async (orchId, chat) => { try { const roots = await host.reach?.(orchId); if (roots) await chat.setWriteGuard?.(roots); } catch { /* the turn's end still tells (claims.js) */ } };
+  // A parked runner's session is opened again when it is needed; its conversation resumes where it stopped.
+  async function session(runner, { open = false } = {}) {
+    const live = host.chat(runner.projectId, runner.chatId);
+    if (live || !open) return live ?? null;
+    const project = await host.project(runner.root);
+    const chat = await host.openChat(project, runner.chatId, { cwd: runner.cwd, agent: runner.agent, defaults: {} });
+    await chat.setRole('runner', runner.orchId);
+    await guard(runner.orchId, chat); // the orchestrator's projects may have changed while it rested
+    byChat.set(key(project.id, runner.chatId), { orchId: runner.orchId, runnerId: runner.id });
+    return chat;
+  }
+  const eventsOf = async runner => host.chat(runner.projectId, runner.chatId)?.storedEvents() ?? host.events(runner.projectId, runner.chatId).catch(() => []);
+  // What ADE writes above the orchestrator's words: who sends, that the user delegated this work to it, and what may be done with finished work.
+  async function letter(orchId, target, text) {
+    const { entry, effective: rules } = await config(orchId), from = await host.orchestratorChat(orchId), state = from.state(), to = target.state();
+    return host.message({ from: { id: entry.chatId, agent: entry.agent, title: entry.title, sessionId: state.sessionId || '', lastUsers: from.recentUserInstructions() },
+      to: { busTag: target.busTag(), permissionMode: target.agent === 'cursor' && to.runEverything === true ? 'bypassPermissions' : to.permissionMode }, text, relation: 'runner', finish: finishLine(rules.commit) });
+  }
+  async function deliver(orchId, runner, text) {
+    const chat = await session(runner, { open: true }), working = ['working', 'attention'].includes(chat.state().status);
+    if (working && chat.agent === 'cursor') throw fault('CHAT_BUSY', 'This runner is working and its agent takes no message mid-turn. Wait for its turn to end (you are told), or stop it first.', 409);
+    await chat.send(await letter(orchId, chat, text), [], { by: 'plugin', ...(working && { steer: true }) });
+    return working ? 'steered' : 'sent';
+  }
+
+  async function describe(runner, gitOf, asked) {
+    const chat = host.chat(runner.projectId, runner.chatId), events = await eventsOf(runner), digest = digestEvents(events), state = chat?.state();
+    const folder = state?.worktreeInfo?.path || state?.cwd || runner.cwd, own = Boolean(state?.worktreeInfo?.path);
+    const repo = chatGit(await gitOf(folder), digest, own), judged = repo && !repo.own ? { ...repo, unpushed: 0 } : repo;
+    const status = chat ? state.status : 'closed', approvals = chat ? chat.replay().approvals?.length ?? 0 : 0, claims = await host.claimCount?.(runner.orchId, runner.id) ?? 0;
+    return { id: runner.id, title: runner.title, state: runner.state, status, project: path.basename(runner.root), folder, agent: runner.agent, model: state?.model ?? runner.model ?? null, effort: state?.effort ?? runner.effort ?? null,
+      flags: chat ? judge({ status, digest, git: judged, approvals }, { now: now(), stallMinutes: host.settings().stallMinutes }) : [], turns: runner.turns ?? 0, costUsd: runner.costUsd ?? 0,
+      startedAt: runner.startedAt, lastEventAt: digest.lastEventAt || runner.startedAt, ...(state?.contextTokens !== undefined && { contextTokens: state.contextTokens }),
+      ...(digest.lastAnswer && { lastAnswer: clipEnd(digest.lastAnswer.text, 400) }), ...(repo && { git: repo }), ...(digest.limitStop && { limit: digest.limitStop }), ...(digest.error && { error: digest.error }), ...(asked && { asked }), ...(runner.taskId && { task: runner.taskId }), ...(runner.report && { report: { status: runner.report.status, summary: runner.report.summary } }),
+      ...(own && { worktree: true }), ...(claims && { claims }), ...compactView(runner) };
+  }
+
+  const api = {
+    async overview(orchId) {
+      const { entry, config: own, effective: rules } = await config(orchId), ledger = await store.ledger(orchId), folders = new Map();
+      const gitOf = folder => { if (!folders.has(folder)) folders.set(folder, host.git(folder).catch(() => null)); return folders.get(folder); };
+      const waiting = await host.waiting?.(orchId) ?? { own: [], byRunner: new Map() };
+      const runners = await Promise.all(ledger.runners.filter(item => item.state !== 'archived').map(item => describe(item, gitOf, waiting.byRunner.get(item.id))));
+      return { orchestrator: { id: entry.id, title: entry.title, access: own.access, projects: own.projects, ...(own.access === 'auto' && { devFolders: host.settings().devFolders }) },
+        limits: { maxActive: rules.runners.maxActive, live: ledger.runners.filter(item => item.state === 'live').length, finish: finishLine(rules.commit) }, runners, archived: ledger.runners.filter(item => item.state === 'archived').length, ...(waiting.own.length && { asked: waiting.own }), ...await host.ledgerView?.(orchId) };
+    },
+    async start(orchId, args) {
+      const { effective: rules, config: own } = await config(orchId);
+      const task = str(args.task, 'task', 20_000), agent = args.agent === undefined ? 'claude' : args.agent;
+      if (!AGENTS.includes(agent)) throw fault('INVALID_INPUT', `"agent" must be one of ${AGENTS.join(', ')}.`);
+      const picked = chatOptions(agent, { model: args.model, effort: args.effort });
+      if (picked.error) throw fault('INVALID_INPUT', picked.error);
+      // Its auto compact window: what the orchestrator asks for, else the setting (a safety net: the orchestrator decides at task boundaries).
+      // 0 is off. Cursor has none to set, and codex cannot turn it off.
+      const window = compactArg(args.compact_window, agent), compactWindow = agent === 'cursor' || (agent === 'codex' && (window ?? rules.compact.window) === 0) ? undefined : window ?? rules.compact.window;
+      const root = await projectFolder(args.project, { settings: host.settings(), config: own });
+      if (args.worktree !== undefined && typeof args.worktree !== 'boolean') throw fault('INVALID_INPUT', '"worktree" must be true or false.');
+      if (args.add_dirs !== undefined && (!Array.isArray(args.add_dirs) || args.add_dirs.length > ADD_DIRS)) throw fault('INVALID_INPUT', `"add_dirs" must list up to ${ADD_DIRS} folders.`);
+      if (args.add_dirs?.length && agent === 'cursor') throw fault('INVALID_INPUT', 'A cursor runner takes no extra folders. Start it in the folder it needs, or use claude or codex.');
+      const addDirs = [...new Set(await Promise.all((args.add_dirs ?? []).map(item => extraFolder(item, { settings: host.settings(), config: own }))))].filter(item => item !== root);
+      // Its own git worktree: the user's rule for the project wins; without one it is the orchestrator's call (default: the shared folder).
+      const rule = (await host.prefs?.(root))?.worktree ?? 'auto', repo = Boolean(await host.git(root).catch(() => null));
+      if (rule === 'auto' && args.worktree === true && !repo) throw fault('INVALID_INPUT', 'That folder is not a Git repository, so a runner there cannot have its own worktree. Start it without "worktree".');
+      const worktree = repo && (rule === 'always' || (rule === 'auto' && args.worktree === true));
+      const taskId = args.task_id === undefined ? undefined : await host.findTask(orchId, args.task_id);
+      const ledger = await store.ledger(orchId), live = ledger.runners.filter(item => item.state === 'live').length;
+      if (live >= Math.min(rules.runners.maxActive, HARD_LIMIT)) throw fault('RUNNER_LIMIT', `${live} runners are live and the limit is ${rules.runners.maxActive}. Continue one of them (runner_send), close one that is done (runner_close), or wait.`, 409);
+      const { account, auth } = await host.account(agent, args.account);
+      // Nothing is started where a spending rule holds, or on an API key the user did not allow credit on (limits.js).
+      await host.allow?.(orchId, { agent, account });
+      const project = await host.project(root), id = newId(), title = args.title === undefined ? clip(task, 60) : str(args.title, 'title', 80);
+      // Auto: safe steps run, risky ones ask the user. An agent without that mode keeps its own default (it asks).
+      const chat = await host.openChat(project, id, { cwd: root, agent, defaults: { ...(agent !== 'cursor' && { permissionMode: 'auto' }), ...picked, auth, account } });
+      await chat.setRole('runner', orchId);
+      const runner = { id, orchId, chatId: id, projectId: project.id, root, cwd: root, agent, ...picked, account, title, task: clip(task, 400), state: 'live', startedAt: now(), turns: 0, costUsd: 0, ...(worktree && { worktree: true }), ...(addDirs.length && { addDirs }), ...(compactWindow !== undefined && { compactWindow }), ...(agent === 'claude' && { idleCompact: rules.compact.idle }) };
+      await store.mutate(orchId, draft => { draft.runners.push(runner); });
+      if (taskId) await host.linkTask(orchId, taskId, id);
+      byChat.set(key(project.id, id), { orchId, runnerId: id });
+      try {
+        try { await chat.rename(title); } catch { /* a label only */ }
+        // Both are settings of a chat that has not started: the worktree is made with the first message.
+        if (worktree) await chat.set({ worktree: true });
+        if (addDirs.length) await chat.set({ addDirs });
+        // Read by the agent when it starts, so before the first message. An idle Claude runner is compacted before its cache goes cold when the setting says so.
+        if (compactWindow !== undefined) await chat.setCompactWindow(compactWindow);
+        if (agent === 'claude') await chat.setIdleCompact(rules.compact.idle);
+        await guard(orchId, chat);
+        const notes = await host.excerpt?.(root).catch(() => '') ?? '';
+        await deliver(orchId, runner, notes ? `${task}\n\n${notes}` : task);
+        // A project of the dev folders is listed from the first runner on (automatic access), so the user sees where this orchestrator works.
+        if (own.access === 'auto') await host.grant?.(orchId, root).catch(() => {});
+      }
+      catch (error) { // a runner that never got its task is not left behind
+        byChat.delete(key(project.id, id)); await host.closeChat(project, id, { forget: true }).catch(() => {});
+        await store.mutate(orchId, draft => { draft.runners = draft.runners.filter(item => item.id !== id); });
+        throw error;
+      }
+      await store.journal(orchId, { kind: 'runner_start', runner: id, project: root, agent, ...picked, account });
+      host.changed();
+      const where = chat.state().worktreeInfo?.path;
+      return { runner: id, ...(taskId && { task: taskId }), project: root, agent, model: chat.state().model ?? picked.model ?? null, effort: chat.state().effort ?? picked.effort ?? null, permissionMode: chat.state().permissionMode,
+        worktree: worktree ? where || true : false, ...(addDirs.length && { add_dirs: addDirs }), compact_window: compactWindow === undefined ? 'not adjustable for this agent' : compactWindow === 0 ? 'off' : compactWindow,
+        ...(rule !== 'auto' && args.worktree !== undefined && args.worktree !== worktree && { worktreeRule: `The user fixed this project to "${rule}": that wins over what you asked for.` }),
+        ...(rule === 'always' && !repo && { worktreeRule: 'The user fixed this project to "always", but it is not a Git repository: the runner works in the folder itself.' }),
+        note: `The task was sent${worktree ? ' and the runner works in its own git worktree' : '; the runner works in the project folder itself, shared with whoever else works there, so it claims what it edits'}. You are told when its turn ends; do not wait or poll.` };
+    },
+    async send(orchId, args) {
+      const runner = await find(orchId, args.runner), text = str(args.message, 'message', 20_000);
+      if (runner.state === 'archived') throw fault('NOT_FOUND', 'That runner was retired. Start a new one.', 404);
+      if (runner.state === 'parked') {
+        const { effective: rules } = await config(orchId), live = (await store.ledger(orchId)).runners.filter(item => item.state === 'live').length;
+        if (live >= Math.min(rules.runners.maxActive, HARD_LIMIT)) throw fault('RUNNER_LIMIT', `${live} runners are live and the limit is ${rules.runners.maxActive}. Close one first.`, 409);
+      }
+      const taskId = args.task_id === undefined ? undefined : await host.findTask(orchId, args.task_id);
+      await host.allow?.(orchId, { agent: runner.agent, account: runner.account });
+      const how = await deliver(orchId, runner, text);
+      if (taskId) await host.linkTask(orchId, taskId, runner.id);
+      // New work: what it reported about the last one is no longer its word on this one.
+      await store.mutate(orchId, draft => { const item = draft.runners.find(found => found.id === runner.id); if (item) { delete item.report; item.state = 'live'; } });
+      if (runner.state !== 'live' || taskId || runner.report) host.changed();
+      return { runner: runner.id, status: how, ...(taskId && { task: taskId }) };
+    },
+    // A job for later (queue.js) is refused now when it could never run: a project that is not the orchestrator's, a runner that does not exist.
+    async precheck(orchId, tool, args) {
+      if (tool === 'runner_start') {
+        const { config: own } = await config(orchId), agent = args.agent === undefined ? 'claude' : args.agent;
+        str(args.task, 'task', 20_000);
+        if (!AGENTS.includes(agent)) throw fault('INVALID_INPUT', `"agent" must be one of ${AGENTS.join(', ')}.`);
+        const picked = chatOptions(agent, { model: args.model, effort: args.effort });
+        if (picked.error) throw fault('INVALID_INPUT', picked.error);
+        await projectFolder(args.project, { settings: host.settings(), config: own });
+        await host.account(agent, args.account);
+        if (args.task_id !== undefined) await host.findTask(orchId, args.task_id);
+      } else {
+        const runner = await find(orchId, args.runner);
+        str(args.message, 'message', 20_000);
+        if (runner.state === 'archived') throw fault('NOT_FOUND', 'That runner was retired. Queue a runner_start instead.', 404);
+        if (args.task_id !== undefined) await host.findTask(orchId, args.task_id);
+      }
+    },
+    // A range of a runner's conversation, oldest first. `before`: the seq to read back from (from an earlier answer's `more`).
+    async read(orchId, args) {
+      const runner = await find(orchId, args.runner), limit = Number.isInteger(args.limit) ? Math.min(Math.max(args.limit, 1), 40) : 8;
+      const events = await eventsOf(runner), upTo = Number.isInteger(args.before) ? events.filter(event => (event.seq ?? 0) < args.before) : events;
+      const messages = transcriptTail(upTo, limit), first = messages.length ? upTo.find(event => (event.at ?? 0) === messages[0].at)?.seq : undefined;
+      return { runner: runner.id, messages, ...(first !== undefined && first > 1 && { more: { before: first } }) };
+    },
+    async search(orchId, args) {
+      const query = str(args.query, 'query', 200).toLowerCase(), limit = Number.isInteger(args.limit) ? Math.min(Math.max(args.limit, 1), 50) : 20;
+      const runners = args.runner === undefined ? (await store.ledger(orchId)).runners : [await find(orchId, args.runner)], hits = [];
+      for (const runner of runners) {
+        for (const event of await eventsOf(runner)) {
+          const text = event.kind === 'user' ? event.text : event.kind === 'message' && event.role !== 'user' ? said(event) : '';
+          const at = typeof text === 'string' ? text.toLowerCase().indexOf(query) : -1;
+          if (at < 0) continue;
+          hits.push({ runner: runner.id, seq: event.seq ?? 0, at: event.at ?? 0, from: event.kind === 'user' ? (event.by || event.text.startsWith('[ADE agent bus') ? 'orchestrator' : 'user') : 'runner', text: clip(text.slice(Math.max(0, at - 120), at + query.length + 180), 320) });
+          if (hits.length >= limit) return { hits, cut: true };
+        }
+      }
+      return { hits };
+    },
+    async stop(orchId, args) {
+      const runner = await find(orchId, args.runner), chat = host.chat(runner.projectId, runner.chatId);
+      if (!chat || !['working', 'attention'].includes(chat.state().status)) return { runner: runner.id, status: 'idle' };
+      await chat.interrupt();
+      return { runner: runner.id, status: 'stopped' };
+    },
+    // Parked: the session ends, the conversation stays and can be continued. Retired (`archive`): it is out of the way for good.
+    async close(orchId, args) {
+      const runner = await find(orchId, args.runner), next = args.archive === true ? 'archived' : 'parked', project = host.projectById(runner.projectId);
+      const chat = host.chat(runner.projectId, runner.chatId);
+      if (chat && ['working', 'attention'].includes(chat.state().status)) throw fault('CHAT_BUSY', 'This runner is still working. Stop it first (runner_stop) or wait for its turn to end.', 409);
+      byChat.delete(key(runner.projectId, runner.chatId)); stalled.delete(runner.id);
+      if (chat && project) await host.closeChat(project, runner.chatId, { forget: false });
+      await patch(orchId, runner.id, { state: next, closedAt: now() });
+      await host.released?.(orchId, runner.id); // a runner that rests edits nothing
+      await store.journal(orchId, { kind: 'runner_close', runner: runner.id, state: next });
+      if (next === 'archived') await host.retired?.(orchId, runner.id);
+      host.changed();
+      return { runner: runner.id, state: next };
+    },
+    async set(orchId, args) {
+      const runner = await find(orchId, args.runner), picked = chatOptions(runner.agent, { model: args.model, effort: args.effort });
+      if (picked.error) throw fault('INVALID_INPUT', picked.error);
+      const window = compactArg(args.compact_window, runner.agent), idle = args.idle_compact;
+      if (window !== undefined && runner.agent === 'cursor') throw fault('INVALID_INPUT', 'A cursor runner has no auto compact window to set. Compact it yourself between tasks (runner_compact).');
+      if (idle !== undefined && typeof idle !== 'boolean') throw fault('INVALID_INPUT', '"idle_compact" must be true or false.');
+      if (idle !== undefined && runner.agent !== 'claude') throw fault('INVALID_INPUT', 'Only a claude runner is compacted while idle.');
+      if (!Object.keys(picked).length && window === undefined && idle === undefined) throw fault('INVALID_INPUT', 'Name what to change: "model", "effort", "compact_window", "idle_compact".');
+      if (runner.state === 'archived') throw fault('NOT_FOUND', 'That runner was retired.', 404);
+      const chat = await session(runner, { open: true });
+      if (Object.keys(picked).length) await chat.set(picked);
+      if (window !== undefined) await chat.setCompactWindow(window);
+      if (idle !== undefined) await chat.setIdleCompact(idle);
+      const next = await patch(orchId, runner.id, { ...picked, ...(window !== undefined && { compactWindow: window }), ...(idle !== undefined && { idleCompact: idle }), ...(runner.state === 'parked' && { state: 'live' }) });
+      host.changed();
+      return { runner: runner.id, model: chat.state().model ?? null, effort: chat.state().effort ?? null, ...compactView(next),
+        ...(window !== undefined && { note: 'The window holds from the runner\'s next start: ADE restarts its agent once it is quiet, the conversation stays.' }) };
+    },
+    // runner_compact: the runner summarizes its conversation now. It is a turn of the runner: its orchestrator is told when it ends.
+    async compact(orchId, args) {
+      const runner = await find(orchId, args.runner);
+      if (runner.state === 'archived') throw fault('NOT_FOUND', 'That runner was retired.', 404);
+      if (!(runner.turns > 0)) throw fault('INVALID_INPUT', 'This runner has not finished a turn yet: there is nothing to compact.');
+      await host.allow?.(orchId, { agent: runner.agent, account: runner.account }); // a compact spends too
+      const chat = await session(runner, { open: true }), before = chat.state().contextTokens ?? null;
+      if (['working', 'attention'].includes(chat.state().status)) throw fault('CHAT_BUSY', 'This runner is working. Compact it between tasks, once its turn has ended.', 409);
+      await chat.send('/compact', [], { by: 'ade' });
+      if (runner.state !== 'live') { await patch(orchId, runner.id, { state: 'live' }); host.changed(); }
+      return { runner: runner.id, compacting: true, ...(before !== null && { contextTokens: before }), note: 'You are told when it is done; overview then shows the size before and after ("lastCompact").' };
+    },
+
+    // The runners as the board draws them: where each stands, without asking Git (the board is read often).
+    async brief(orchId) {
+      const ledger = await store.ledger(orchId), waiting = await host.waiting?.(orchId) ?? { byRunner: new Map() };
+      return ledger.runners.map(runner => {
+        const chat = host.chat(runner.projectId, runner.chatId), state = chat?.state(), last = chat ? digestEvents(chat.storedEvents()).lastAnswer : null, asked = waiting.byRunner.get(runner.id);
+        return { id: runner.id, title: runner.title, task: runner.task, state: runner.state, status: chat ? state.status : 'closed', agent: runner.agent, model: state?.model ?? runner.model ?? null, effort: state?.effort ?? runner.effort ?? null,
+          projectId: runner.projectId, chatId: runner.chatId, root: runner.root, cwd: state?.worktreeInfo?.path || state?.cwd || runner.cwd, turns: runner.turns ?? 0, costUsd: runner.costUsd ?? 0, startedAt: runner.startedAt,
+          ...(runner.lastTurnAt && { lastTurnAt: runner.lastTurnAt }), ...(runner.taskId && { taskId: runner.taskId }), ...(state?.contextTokens !== undefined && { contextTokens: state.contextTokens }),
+          ...(last && { lastLine: clip(last.text.split('\n').find(line => line.trim()) ?? '', 200) }), ...(asked && { asked }), ...(chat && { approvals: chat.replay(Number.MAX_SAFE_INTEGER).approvals?.length ?? 0 }),
+          ...(runner.report && { report: { status: runner.report.status, summary: runner.report.summary, at: runner.report.at } }),
+          // `compactAt`: where its context is compacted by itself, when that is below the model's own window (Claude says so itself; a codex window is taken as set).
+          ...(runner.compactWindow !== undefined && { compactWindow: runner.compactWindow }), ...(compactAt(runner, state) && { compactAt: compactAt(runner, state) }),
+          ...(runner.compactions?.length && { compactions: runner.compactions.length, lastCompact: runner.compactions.at(-1) }) };
+      });
+    },
+    // The window reads a runner's conversation (RunnerDrawer.tsx): the runner's project must be open here for a chat pane to ask for the chat.
+    async view(orchId, runnerId) {
+      const runner = await find(orchId, runnerId), project = await host.project(runner.root);
+      return { runner: runner.id, projectId: project.id, chatId: runner.chatId };
+    },
+    // ...and is done reading. A runner that holds no session of its own gets none from having been read; a project a window has open keeps what it shows.
+    async rest(orchId, runnerId) {
+      const runner = await find(orchId, runnerId), project = host.projectById(runner.projectId), chat = host.chat(runner.projectId, runner.chatId);
+      if (runner.state === 'live' || !project?.headless || (chat && ['working', 'attention'].includes(chat.state().status))) return {};
+      await host.closeChat(project, runner.chatId, { forget: false });
+      return {};
+    },
+    // A runner's session for what ADE itself has to tell it (the user's answer to its question, inbox.js): a parked runner is continued, a retired one is gone.
+    async chatOf(orchId, runnerId) {
+      const runner = (await store.ledger(orchId)).runners.find(item => item.id === runnerId);
+      if (!runner || runner.state === 'archived') return null;
+      const chat = await session(runner, { open: true });
+      if (runner.state !== 'live') { await patch(orchId, runner.id, { state: 'live' }); host.changed(); }
+      return chat;
+    },
+
+    // ---- what the server tells this module ----
+    // Every chat event passes here; only a runner's turn ending is acted on.
+    onChatEvent(projectId, chatId, event) {
+      const mine = byChat.get(key(projectId, chatId));
+      // A compaction is written down (its size before and after is what the next "go on, compact or retire" decision is made from).
+      if (mine && event?.kind === 'compact') {
+        const record = { at: now(), trigger: typeof event.trigger === 'string' ? event.trigger : 'auto', pre: Number.isFinite(event.preTokens) ? event.preTokens : null, post: Number.isFinite(event.postTokens) ? event.postTokens : null };
+        void patch(mine.orchId, mine.runnerId, item => ({ compactions: [...(item.compactions ?? []).slice(1 - COMPACTIONS), record] }))
+          .then(runner => runner && store.journal(mine.orchId, { kind: 'compact', runner: mine.runnerId, trigger: record.trigger, pre: record.pre, post: record.post })).then(() => host.changed()).catch(() => {});
+        return;
+      }
+      if (!mine || event?.kind !== 'result') return;
+      stalled.delete(mine.runnerId);
+      void (async () => {
+        const runner = await patch(mine.orchId, mine.runnerId, item => ({ turns: (item.turns ?? 0) + 1, costUsd: Number.isFinite(event.costUsd) ? event.costUsd : item.costUsd ?? 0, lastTurnAt: now(), lastStatus: event.status }));
+        if (!runner) return;
+        const last = digestEvents(host.chat(projectId, chatId)?.storedEvents() ?? []).lastAnswer;
+        // What the runner itself reported with task_done is the news; it is told once.
+        const report = runner.report && !runner.report.told ? runner.report : null;
+        if (report) await patch(mine.orchId, mine.runnerId, item => ({ report: { ...item.report, told: true } }));
+        const how = report ? `reported ${report.status}: "${clip(report.summary, 400).replaceAll('"', "'")}"` : event.status === 'success' ? 'ended its turn' : `stopped (${event.status}${event.text ? `: ${clip(event.text, 200)}` : ''})`;
+        const asked = (await host.waiting?.(mine.orchId))?.byRunner.get(runner.id);
+        // Seen with real agents: the runner said it was done and the task stayed open on the user's board. The notice names what is left to close.
+        const open = report && runner.taskId ? (await store.ledger(mine.orchId)).tasks.find(task => task.id === runner.taskId && task.status === 'active') : null;
+        waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${open ? ` Its task "${clip(open.title, 60).replaceAll('"', "'")}" is still open on the user's board: close it with task_upsert when nothing is left, or keep its steps current.` : ''}${event.status === 'success' && last && !report ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);
+        host.changed();
+      })().catch(() => {});
+    },
+    // Called now and then while runners are live: one that works but has said nothing for the stall time is reported once.
+    async tick() {
+      const minutes = host.settings().stallMinutes;
+      for (const [id, mine] of byChat) {
+        const [projectId, chatId] = id.split('\0'), chat = host.chat(projectId, chatId);
+        if (!chat || chat.state().status !== 'working') continue;
+        const lastAt = chat.storedEvents().at(-1)?.at ?? 0;
+        if (!lastAt || now() - lastAt < minutes * 60_000 || stalled.get(mine.runnerId) === lastAt) continue;
+        stalled.set(mine.runnerId, lastAt);
+        const runner = (await store.ledger(mine.orchId).catch(() => null))?.runners.find(item => item.id === mine.runnerId);
+        if (!runner) continue;
+        waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" has been working without any output for ${Math.round((now() - lastAt) / 60_000)} minutes. It may be stuck: read its last messages before deciding.`);
+        host.changed([{ kind: 'failed', orchId: mine.orchId, title: (await store.get(mine.orchId))?.title ?? '', runner: runner.title, reason: 'stalled', detail: String(Math.round((now() - lastAt) / 60_000)) }]);
+      }
+    },
+    // A parked runner nobody went back to is retired after the keep time (`runners.keepDays`): its conversation stays to be read and searched, it only
+    // leaves the board. Checked at the start of the server and every hour.
+    async sweep() {
+      let changed = false;
+      for (const entry of await store.list()) {
+        if (entry.archivedAt) continue;
+        const keepMs = effective(host.settings(), await store.config(entry.id)).runners.keepDays * 86_400_000;
+        for (const runner of (await store.ledger(entry.id)).runners) {
+          if (runner.state !== 'parked' || now() - (runner.closedAt ?? runner.lastTurnAt ?? runner.startedAt ?? now()) < keepMs) continue;
+          await patch(entry.id, runner.id, { state: 'archived' });
+          await store.journal(entry.id, { kind: 'runner_close', runner: runner.id, state: 'archived', by: 'keep' });
+          await host.retired?.(entry.id, runner.id);
+          changed = true;
+        }
+      }
+      if (changed) host.changed();
+    },
+    // The orchestrator's own limits, changed because the user told it to (the window changes them with `orch/config/set`).
+    async limits(orchId, args) {
+      const { effective: rules } = await config(orchId), next = { ...rules.runners };
+      for (const [arg, key, max] of [['max_active', 'maxActive', LIMITS.maxActive], ['keep_days', 'keepDays', LIMITS.keepDays]]) {
+        if (args[arg] === undefined) continue;
+        if (!Number.isInteger(args[arg]) || args[arg] < 1 || args[arg] > max) throw fault('INVALID_INPUT', `"${arg}" must be a whole number from 1 to ${max}.`);
+        next[key] = args[arg];
+      }
+      if (next.maxActive !== rules.runners.maxActive || next.keepDays !== rules.runners.keepDays) {
+        await store.setConfig(orchId, { runners: next });
+        await store.journal(orchId, { kind: 'runner_limits', maxActive: next.maxActive, keepDays: next.keepDays });
+        host.changed();
+      }
+      return { max_active: next.maxActive, keep_days: next.keepDays, live: (await store.ledger(orchId)).runners.filter(item => item.state === 'live').length };
+    },
+    live: () => byChat.size,
+    // After a start of the server: every orchestrator's chat and its live runners are opened again (an agent a previous server left running is picked up by
+    // its chat), and one whose project folder is gone is parked.
+    async recover() {
+      for (const entry of await store.list()) {
+        if (entry.archivedAt) continue;
+        // The orchestrator's own chat too: a tool call or a notice must find it without a window having looked at the list first.
+        await host.orchestratorChat(entry.id).catch(() => {});
+        for (const runner of (await store.ledger(entry.id)).runners) {
+          if (runner.state !== 'live') continue;
+          try { await session({ ...runner, orchId: entry.id }, { open: true }); }
+          catch { await patch(entry.id, runner.id, { state: 'parked', closedAt: now() }).catch(() => {}); }
+        }
+      }
+    },
+    // The orchestrator is deleted: its runners' sessions end and their conversations go with it.
+    async drop(orchId) {
+      waker.forget(orchId);
+      for (const runner of (await store.ledger(orchId).catch(() => ({ runners: [] }))).runners) {
+        byChat.delete(key(runner.projectId, runner.chatId)); stalled.delete(runner.id);
+        const project = host.projectById(runner.projectId) ?? await host.project(runner.root).catch(() => null);
+        if (project) await host.closeChat(project, runner.chatId, { forget: true }).catch(() => {});
+      }
+    },
+    isRunner: (projectId, chatId) => byChat.has(key(projectId, chatId)),
+    waker
+  };
+
+  // ---- the orchestrator's tools ----
+  const runnerArg = { type: 'string', description: 'A runner id from overview (or its first 4+ characters).' };
+  const tool = (name, description, properties, required, run, annotations) => defineTool({ name, roles: ['orchestrator'], description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, ...(annotations && { annotations }), run: (caller, args) => run(caller.orch, args) });
+  tool('overview', 'Your runners and where each stands: what it works on, its status and flags (approval, question, stalled, limit, error, uncommitted, unpushed), its last words, turns and cost, "asked" when it waits for the answer of the user to a question (the user sees it; never answer for them), plus the projects you may use and how many more runners may be live. Also your ledger: the open tasks with their steps, the last closed ones, your latest decisions. Look here before starting a runner, when a notice arrives, and after this chat was compacted or restarted.', {}, [], orchId => api.overview(orchId), { readOnlyHint: true });
+  tool('runner_start', `Start a runner: a new AI agent chat in a project folder, with the task as its first message. ADE adds the verified header (that you are its orchestrator, what it may do with finished work, the user's own recent words). The task must be complete in itself: the runner has none of your context. You are told when its turn ends. agent: ${AGENTS.join(', ')}. model: claude takes opus, sonnet, haiku or a full id; codex and cursor a model id. effort: ${EFFORTS.join(', ')} (not for cursor). Omit model and effort to use the agent's defaults.`,
+    { project: { type: 'string', description: 'Absolute path of the project folder (one you may use, see overview).' }, task: { type: 'string', description: 'What to do, what done looks like, what evidence belongs in the report.' }, title: { type: 'string', description: 'A short name for the board (default: the start of the task).' },
+      worktree: { type: 'boolean', description: 'true: the runner gets its own git worktree and branch (several runners editing one light repository at once). Default false: it works in the project folder itself (a heavy project, or one runner). The user may have fixed a project to always or never (projects_find, notes_read); that wins.' },
+      add_dirs: { type: 'array', items: { type: 'string' }, description: `Up to ${ADD_DIRS} more folders the runner may write in (absolute paths inside your projects), for work that spans projects. Not for cursor.` },
+      agent: { type: 'string', enum: AGENTS }, model: { type: 'string' }, effort: { type: 'string', enum: EFFORTS }, account: { type: 'string', description: 'An account id from usage (default: the one new chats start on).' }, compact_window: { type: 'integer', description: 'The runner\'s auto compact window in tokens (default: the user\'s setting), or 0 to turn auto compact off for one large task. Not for cursor.' }, task_id: { type: 'string', description: 'The task of the board this runner works on (an id from task_upsert or overview).' } }, ['project', 'task'], (orchId, args) => api.start(orchId, args));
+  tool('runner_send', 'Send a runner more work, an answer or a correction. A parked runner is continued (its conversation is kept). A working claude or codex runner takes the message into its running turn; a working cursor runner must end its turn first.', { runner: runnerArg, message: { type: 'string' }, task_id: { type: 'string', description: 'Put the runner on this task of the board (when the message is work for another task).' } }, ['runner', 'message'], (orchId, args) => api.send(orchId, args));
+  tool('runner_read', 'Read a runner\'s conversation: the last messages (what it was sent and what it answered), oldest first. limit: 1 to 40 (default 8). before: read further back, from the "more" of an earlier answer.', { runner: runnerArg, limit: { type: 'integer' }, before: { type: 'integer' } }, ['runner'], (orchId, args) => api.read(orchId, args), { readOnlyHint: true });
+  tool('runner_search', 'Find text in your runners\' conversations (one runner, or all of them, parked and retired included). Returns the matching passages with the runner and position; read around one with runner_read.', { query: { type: 'string' }, runner: runnerArg, limit: { type: 'integer' } }, ['query'], (orchId, args) => api.search(orchId, args), { readOnlyHint: true });
+  tool('runner_stop', 'Interrupt a runner\'s running turn. Its conversation and its work so far stay; send it what to do next.', { runner: runnerArg }, ['runner'], (orchId, args) => api.stop(orchId, args));
+  tool('runner_close', 'Park a runner that has nothing to do (its session ends, its conversation stays and runner_send continues it), or retire it for good with archive: true. Close runners you no longer need: only a limited number may be live.', { runner: runnerArg, archive: { type: 'boolean' } }, ['runner'], (orchId, args) => api.close(orchId, args));
+  tool('runner_set', `Change what a runner works with: its model or effort (from its next turn on), its auto compact window (compact_window: tokens, ${LIMITS.compactMin} to ${LIMITS.compactMax}, capped at the model's own window; 0 turns auto compact off; claude and codex only, codex cannot turn it off), and whether it is compacted while idle before its cache goes cold (idle_compact, claude only). Raise the window or turn compacting off before one large task that must not lose its working state half-way.`,
+    { runner: runnerArg, model: { type: 'string' }, effort: { type: 'string', enum: EFFORTS }, compact_window: { type: 'integer' }, idle_compact: { type: 'boolean' } }, ['runner'], (orchId, args) => api.set(orchId, args));
+  tool('runner_compact', 'Have a runner summarize its conversation now, between tasks: its context shrinks and its next turns cost less, at the price of detail it no longer has. Use it when the runner goes on with related work and its context is large (overview shows contextTokens and the last compaction); retire it instead (runner_close) when the next work is unrelated. Not while it works.', { runner: runnerArg }, ['runner'], (orchId, args) => api.compact(orchId, args));
+  tool('runner_limits', `Read or change your own runner limits: how many may be live at once (max_active, 1 to ${LIMITS.maxActive}) and after how many days a parked runner is retired (keep_days, 1 to ${LIMITS.keepDays}; its conversation stays readable). Change them only when the user told you to: these are the user's limits, not yours to raise for convenience. Without arguments it only reads.`,
+    { max_active: { type: 'integer' }, keep_days: { type: 'integer' } }, [], (orchId, args) => api.limits(orchId, args));
+  return api;
+}

@@ -96,7 +96,7 @@ export async function readProjectFile(workspace, file) {
   catch (error) { if (error.code === 'ENOENT') return null; throw error; }
 }
 
-const mediaTypes = {
+export const mediaTypes = {
   '.png': 'image/png', '.apng': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.jfif': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif',
   '.svg': 'image/svg+xml', '.bmp': 'image/bmp', '.ico': 'image/x-icon',
   '.mp4': 'video/mp4', '.webm': 'video/webm'

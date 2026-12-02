@@ -3,7 +3,7 @@ export { matches } from './shortcuts';
 import { openSettingsSection } from './app-events';
 import { sections, type Section } from './settings-sections';
 import { forwardRef, Fragment, memo, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from 'react';
-import { api, ApiError, basename, beside, chatLeaf, editorLeaf, equalize, findLeaf, isDiffTab, isLeaf, isOrchestratorTab, isTerminal, leafList, leaves, mapLeaf, newId, pruneDead, remove, split, type Leaf, type Pane } from './api';
+import { api, ApiError, basename, beside, chatLeaf, dropRetired, editorLeaf, equalize, findLeaf, isDiffTab, isLeaf, isTerminal, leafList, leaves, mapLeaf, newId, pruneDead, remove, split, type Leaf, type Pane } from './api';
 import { agentArgs, defaultSettings, preloadMonaco, statusLayout, usageHue, type Settings } from './Editor';
 import { nextTheme } from './themes';
 import { createPortal } from 'react-dom';
@@ -16,7 +16,7 @@ import type { ChatCtx } from './ChatPane';
 import { showCombo, type Block, type ChatState } from './chat-model';
 import { Icon, IconButton, type IconName } from './Icon';
 import { useHiddenAgents } from './installed-agents';
-import { chatAgent, consolePlugin, Launchers, markSplit, ORCHESTRATOR_COMMAND, Panes, tabPlugins, type Agent, type AgentEventKind, type ClaudeCache, type EditorCtx, type TerminalBus } from './Panes';
+import { chatAgent, consolePlugin, Launchers, markSplit, Panes, tabPlugins, type Agent, type AgentEventKind, type ClaudeCache, type EditorCtx, type TerminalBus } from './Panes';
 import { useShells, shellLabel } from './shells';
 import { LauncherMenu } from './LauncherMenu';
 import { launchersFor, type AgentMode } from './launchers';
@@ -33,7 +33,7 @@ import { OPEN_DIFF_EVENT } from './TurnChanges';
 import { Dropdown, Modal, type Ask, type GitState } from './views';
 import { copyText } from './toast';
 import { refusePinnedClose, togglePin } from './tab-pin';
-import { COLOR_COPY_EVENT, colorCopyFormats, type ColorCopyTarget } from './color-chip';
+import { useLinkChips } from './orchestration/chips';
 import { byLastUsed, FILE_EVENT, ideIcon, ideList, lastIde, rememberIde, type IdeInfo, type OpenTarget } from './ide-open';
 import { errorLog } from './errors';
 import { FeedbackPanel } from './FeedbackPanel';
@@ -58,7 +58,7 @@ import { worktreeBadge, worktreeMark, worktreeNeedsAttention, worktreeOf, type W
 export type Hub = { subscribe(projectId: string, handler: (message: any) => void): () => void; send(message: object): boolean };
 export type AgentAlert = { kind: AgentEventKind; agent: Agent; tabId: string; paneId: string; name: string; looking?: boolean };
 export type PaneInfo = { id: string; label: string; kind: 'terminal' | 'editor' | 'chat' | 'launcher'; agent?: Agent; attention: boolean; asking: boolean; working: boolean; focused: boolean; cache?: ClaudeCache; worktree?: WorktreeMark; account?: string };
-export type TabInfo = { id: string; label: string; kind?: 'chat' | 'launcher'; count: number; panes: PaneInfo[]; agent?: Agent; attention: boolean; asking: boolean; working: boolean; cache?: ClaudeCache; worktree?: WorktreeMark; alerts?: number; pinned?: boolean; account?: string };
+export type TabInfo = { id: string; label: string; kind?: 'chat' | 'launcher'; count: number; panes: PaneInfo[]; agent?: Agent; attention: boolean; asking: boolean; working: boolean; cache?: ClaudeCache; worktree?: WorktreeMark; account?: string };
 export type WorkspaceStatus = { id: string; name: string; loaded: boolean; attention: number; tabs: TabInfo[]; activeTab: string };
 // The shell lists every project's tabs in its sidebar, so a project exposes them here instead of drawing its own tab strip.
 // `forceAsk`: the sidebar X and Delete on a sidebar row always confirm. Shortcuts, middle-click and the pane's own close button still follow the confirm settings.
@@ -76,6 +76,8 @@ type WorkspaceProps = {
   onActivate(root: string): void;
   requestedFile?: { path: string; location: FileLocation }; onOpenExternalFile(folder: string, path: string, location: FileLocation): Promise<void>;
   onFileOpened(request: { path: string; location: FileLocation }): void;
+  // A chat that already exists on the server and has no tab here (a runner, taken out of the orchestration mode): it is shown in a tab of its own.
+  requestedChat?: { id: string; agent: Agent; cwd: string }; onChatOpened?(request: { id: string }): void;
   onLegacySettings(settings: Partial<Settings>): void; onStatus(root: string, status: WorkspaceStatus): void; onFailed(root: string, cause: unknown): void; onOpenSettings(): void; onOpenUsage(): void; onOpenRemotePc?(): void; onOpenPlugins(): void; onAgentAlert(root: string, alert: AgentAlert): void;
   paletteHost?: PaletteHost;
 };
@@ -223,7 +225,7 @@ function MobileStatus({ settings, projectId, active, connection, branch, onBranc
 }
 export const showKeys = (keys: string) => showCombo(keys.replace('mod+', mac ? 'meta+' : 'ctrl+'));
 
-export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace({ root, projectId, active, hub, connection, settings, setSettings, projectCommands, onActivate, requestedFile, onOpenExternalFile, onFileOpened, onLegacySettings, onStatus, onFailed, onOpenSettings, onOpenUsage, onOpenRemotePc, onOpenPlugins, onAgentAlert, paletteHost }, handleRef) {
+export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace({ root, projectId, active, hub, connection, settings, setSettings, projectCommands, onActivate, requestedFile, onOpenExternalFile, onFileOpened, requestedChat, onChatOpened, onLegacySettings, onStatus, onFailed, onOpenSettings, onOpenUsage, onOpenRemotePc, onOpenPlugins, onAgentAlert, paletteHost }, handleRef) {
   const [project, setProject] = useState<Snapshot | null>(null), [openError, setOpenError] = useState('');
   const [health, setHealth] = useState<Record<string, any>>({});
   const [gitVersion, setGitVersion] = useState(0);
@@ -269,13 +271,6 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const [launched, setLaunched] = useState<Record<string, Agent>>({});
   // Completion clears on focus; questions stay marked until the CLI accepts an answer.
   const [attention, setAttention] = useState<Record<string, AgentEventKind>>({});
-  // The orchestrator tab's count of chats that need the user (OrchestratorPane sends it), shown on that tab in the sidebar.
-  const [orchestratorAlerts, setOrchestratorAlerts] = useState<Record<string, number>>({});
-  useEffect(() => {
-    const on = (event: Event) => { const { leafId, count } = (event as CustomEvent<{ leafId: string; count: number }>).detail; setOrchestratorAlerts(previous => previous[leafId] === count ? previous : { ...previous, [leafId]: count }); };
-    window.addEventListener('ade:orchestrator-alerts', on);
-    return () => window.removeEventListener('ade:orchestrator-alerts', on);
-  }, []);
   const [working, setWorking] = useState<Set<string>>(new Set());
   // Terminals whose shell currently runs an ssh client (reported by the server).
   const [sshSet, setSshSet] = useState<Set<string>>(new Set());
@@ -369,39 +364,8 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const projectLabel = () => basename((refs.project.current?.root ?? root).replace(/\\/g, '/'));
   const askClose = (message: string) => ask.confirm(refs.active.current ? message : `‘${projectLabel()}’ — ${message}`);
   const pick = (title: string, items: QuickItem[]) => new Promise<string | null>(resolve => openQuick({ kind: 'pick', title, items, resolve }));
-  // A link clicked in a terminal: warn, then open in the default browser, copy the address, or cancel. Only the visible project answers.
-  useEffect(() => {
-    const onLink = (event: Event) => {
-      const uri = (event as CustomEvent<string>).detail;
-      if (!refs.active.current || typeof uri !== 'string') return;
-      void pick(`외부 링크를 열까요? 신뢰할 수 있는 주소인지 확인하세요.\n${uri}`, [{ id: 'open', label: '기본 브라우저로 열기', icon: 'externalLink' }, { id: 'copy', label: '링크 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]).then(choice => {
-        if (choice === 'open') window.open(uri, '_blank', 'noopener');
-        else if (choice === 'copy') {
-          copyText(uri);
-        }
-      });
-    };
-    window.addEventListener('ade:link', onLink);
-    const onColor = (event: Event) => {
-      const detail = (event as CustomEvent<ColorCopyTarget>).detail;
-      if (!refs.active.current || typeof detail?.label !== 'string') return;
-      const formats = detail.color ? colorCopyFormats(detail.color) : undefined;
-      const options = [{ id: 'original', label: '원문', detail: detail.label, icon: 'copy' as const }];
-      if (formats) options.push(
-        { id: 'hex', label: 'HEX', detail: formats.hex, icon: 'copy' },
-        { id: 'rgb', label: 'RGB (CSS)', detail: formats.rgb, icon: 'copy' },
-      );
-      void pick('어떤 형식으로 복사할까요?', [...options, { id: 'cancel', label: '취소' }]).then(choice => {
-        const format = options.find(option => option.id === choice);
-        if (format) copyText(format.detail);
-      });
-    };
-    window.addEventListener(COLOR_COPY_EVENT, onColor);
-    return () => {
-      window.removeEventListener('ade:link', onLink);
-      window.removeEventListener(COLOR_COPY_EVENT, onColor);
-    };
-  }, []);
+  // A link or a colour chip clicked in a terminal or a chat (orchestration/chips.ts). Only the visible project answers.
+  useLinkChips(() => refs.active.current, pick);
 
   // Chat chips, the sidebar picker and the project tree share the same open menu.
   // Like a link, only the visible project answers a click.
@@ -442,26 +406,11 @@ ${where}`, [
   }, [report]);
 
   // ---- tabs and pane trees ----
-  // The orchestrator tab is pinned to the top of the project: whatever moves the tabs (drag, 탭을 위로/아래로 이동, a restored layout), it stays first.
-  const commitTabs = useCallback((list: PaneTab[]) => {
-    const at = list.findIndex(tab => isOrchestratorTab(tab.pane)), next = at > 0 ? [list[at], ...list.slice(0, at), ...list.slice(at + 1)] : list;
-    refs.paneTabs.current = next; setPaneTabs(next);
-  }, []);
+  const commitTabs = useCallback((next: PaneTab[]) => { refs.paneTabs.current = next; setPaneTabs(next); }, []);
   const activePane = () => refs.paneTabs.current.find(tab => tab.id === refs.activeTab.current)?.pane ?? null;
   const tabOf = (leafId: string) => refs.paneTabs.current.find(tab => findLeaf(tab.pane, leafId));
   const commitTab = useCallback((tabId: string, next: Pane | null) => commitTabs(refs.paneTabs.current.map(tab => tab.id === tabId ? { ...tab, pane: next } : tab)), [commitTabs]);
-  // The orchestrator chat fills its tab alone (docs/ORCHESTRATOR.md): whatever would open beside it (a split, a file, a new pane) opens in a tab of its own right after it.
-  const commitPane = (next: Pane | null) => {
-    const list = refs.paneTabs.current, at = list.findIndex(tab => tab.id === refs.activeTab.current), lead = list[at]?.pane;
-    if (isOrchestratorTab(lead) && next && !isLeaf(next)) {
-      const rest = remove(next, lead.id);
-      if (!rest) return;
-      const fresh: PaneTab = { id: newId(), pane: rest };
-      commitTabs([...list.slice(0, at + 1), fresh, ...list.slice(at + 1)]); refs.activeTab.current = fresh.id; setActiveTab(fresh.id); setZoom('');
-      return;
-    }
-    commitTab(refs.activeTab.current, next);
-  };
+  const commitPane = (next: Pane | null) => commitTab(refs.activeTab.current, next);
   const treeOf = (id: string) => tabOf(id)?.pane ?? null;
   const commitFor = (id: string, next: Pane | null) => commitTab(tabOf(id)?.id ?? refs.activeTab.current, next);
   const focusedLeaf = (): Leaf | undefined => [findLeaf(activePane(), refs.focus.current), findLeaf(activePane(), refs.lastEditor.current)].find(leaf => leaf?.kind === 'editor');
@@ -522,6 +471,13 @@ ${where}`, [
     openProjectFile(requestedFile.path, requestedFile.location);
     onFileOpened(requestedFile);
   }, [active, project, restoring, requestedFile, onFileOpened]);
+  useEffect(() => {
+    if (!active || !project || restoring || !requestedChat) return;
+    const tab = tabOf(requestedChat.id);
+    if (tab) revealPane(tab.id, requestedChat.id);
+    else void takeOver(undefined, { ...chatLeaf(requestedChat.cwd, requestedChat.agent), id: requestedChat.id });
+    onChatOpened?.(requestedChat);
+  }, [active, project, restoring, requestedChat, onChatOpened]);
   function fileBuffer(path: string) {
     let buffer = fileBuffers.current.get(path);
     if (!buffer) { buffer = new FileBuffer(path, call); fileBuffers.current.set(path, buffer); }
@@ -627,12 +583,9 @@ ${where}`, [
   function movePane(tabId: string, paneId: string, targetId: string | undefined, mode: 'before' | 'after' | 'merge') {
     const list = refs.paneTabs.current, source = list.find(tab => tab.id === tabId), leaf = source?.pane && findLeaf(source.pane, paneId);
     if (!source?.pane || !leaf || leafList(source.pane).length < 2 || (mode === 'merge' && targetId === tabId)) return;
-    const rest = remove(source.pane, paneId), found = targetId ? list.find(tab => tab.id === targetId) : undefined;
-    // Nothing joins the orchestrator's tab: a pane dropped on it gets a tab of its own after it.
-    const target = found, joins = mode === 'merge' && !isOrchestratorTab(found?.pane);
-    if (mode === 'merge' && !joins) mode = 'after';
+    const rest = remove(source.pane, paneId), target = targetId ? list.find(tab => tab.id === targetId) : undefined;
     let next = list.map(tab => tab.id === tabId ? { ...tab, pane: rest } : tab), landed = '';
-    if (joins && target?.pane) {
+    if (mode === 'merge' && target?.pane) {
       landed = target.id;
       next = next.map(tab => tab.id === target.id ? { ...tab, pane: beside(target.pane!, leaf) } : tab);
     } else {
@@ -645,7 +598,7 @@ ${where}`, [
   // Dropping a tab onto another folds its panes into it, side by side.
   function mergeTabs(id: string, targetId: string) {
     const list = refs.paneTabs.current, source = list.find(tab => tab.id === id), target = list.find(tab => tab.id === targetId);
-    if (!source?.pane || !target?.pane || id === targetId || isOrchestratorTab(source.pane) || isOrchestratorTab(target.pane)) return;
+    if (!source?.pane || !target?.pane || id === targetId) return;
     const merged = beside(target.pane, source.pane), first = leafList(source.pane)[0]?.id || '';
     commitTabs(list.filter(tab => tab.id !== id).map(tab => tab.id === targetId ? { ...tab, pane: merged } : tab));
     delete refs.tabFocus.current[id];
@@ -741,7 +694,6 @@ ${where}`, [
     const list = leafList(tab.pane);
     const focusedId = refs.tabFocus.current[tab.id], current = list.find(leaf => leaf.id === focusedId) || list[0];
     return { id: tab.id, label: tabLabel(tab), kind: current?.kind === 'chat' ? 'chat' : !current || current.kind === 'launcher' ? 'launcher' : undefined, count: list.length, agent: current?.kind === 'chat' ? current.agent ?? 'claude' : current && current.kind !== 'editor' ? agentOf(current.id) : undefined, attention: list.some(leaf => attention[leaf.id]), asking: list.some(leaf => attention[leaf.id] === 'attention'), working: list.some(leaf => working.has(leaf.id)), cache: list.length === 1 ? cacheOf(list[0].id) : undefined, worktree: list.length === 1 ? worktreeMarks[list[0].id] : undefined, account: list.length === 1 && list[0].kind === 'chat' ? chatAccounts[list[0].id] || undefined : undefined,
-      ...(list.length === 1 && orchestratorAlerts[list[0].id] && { alerts: orchestratorAlerts[list[0].id] }), ...(isOrchestratorTab(tab.pane) && { pinned: true }),
       panes: list.length > 1 ? list.map(leaf => ({ id: leaf.id, label: leafLabel(leaf), kind: leaf.kind === 'editor' ? 'editor' : leaf.kind === 'chat' ? 'chat' : leaf.kind === 'launcher' ? 'launcher' : 'terminal', agent: leaf.kind === 'editor' ? undefined : leaf.kind === 'chat' ? leaf.agent ?? 'claude' : agentOf(leaf.id), attention: Boolean(attention[leaf.id]), asking: attention[leaf.id] === 'attention', working: working.has(leaf.id), focused: leaf.id === current?.id, cache: cacheOf(leaf.id), worktree: worktreeMarks[leaf.id], account: leaf.kind === 'chat' ? chatAccounts[leaf.id] || undefined : undefined })) : [] };
   }));
   useEffect(() => {
@@ -773,7 +725,7 @@ ${where}`, [
     };
     const live = new Set(state.terminals.filter(terminal => !terminal.exited).map(terminal => terminal.id));
     // Older layouts saved one `pane`; it becomes the first tab.
-    const saved: PaneTab[] = Array.isArray(ui.paneTabs) && ui.paneTabs.length ? ui.paneTabs : ui.pane ? [{ id: newId(), pane: ui.pane }] : [];
+    const saved: PaneTab[] = (Array.isArray(ui.paneTabs) && ui.paneTabs.length ? ui.paneTabs as PaneTab[] : ui.pane ? [{ id: newId(), pane: ui.pane }] : []).map(tab => ({ ...tab, pane: dropRetired(tab.pane) }));
     // Terminals that died with the server are reopened in the same place; agents get their previous conversation resumed.
     const renamed = new Map<string, string>(), failed = new Set<string>();
     const revive = async (tree: Pane | null): Promise<Pane | null> => {
@@ -834,7 +786,7 @@ ${where}`, [
             }
           }
           // A plugin started a chat in this project (a header plugin's work): it shows up as a tab.
-          // `background` (the orchestrator, ADE control): the tab is added without moving the user to it; ade_focus does that.
+          // `background` (ADE control): the tab is added without moving the user to it; ade_focus does that.
           else if (message.type === 'plugin/chat') { if (!tabOf(message.id)) void takeOver(undefined, { ...chatLeaf(message.cwd, message.agent), id: message.id }, message.background === true); }
           // The built-in ADE control plugin runs one of this window's own commands for an agent (new tab, split, a panel, a file, a rename).
           else if (message.type === 'ui/command') runUiCommand(message);
@@ -965,7 +917,7 @@ ${where}`, [
   function applyLayout(incoming: PaneTab[]) {
     const mine = refs.paneTabs.current, have = new Map(mine.map(tab => [tab.id, tab]));
     let next: PaneTab[] = incoming.map(tab => {
-      const pane = leafList(tab.pane).filter(leaf => isTerminal(leaf) && refs.gone.current.has(leaf.id)).reduce<Pane | null>((tree, leaf) => tree && remove(tree, leaf.id), tab.pane);
+      const pane = leafList(tab.pane).filter(leaf => isTerminal(leaf) && refs.gone.current.has(leaf.id)).reduce<Pane | null>((tree, leaf) => tree && remove(tree, leaf.id), dropRetired(tab.pane));
       const kept = have.get(tab.id);
       return kept && kept.title === tab.title && canonical(remember(kept.pane)) === canonical(pane) ? kept : { id: tab.id, title: tab.title, focus: tab.focus, pane };
     });
@@ -989,20 +941,7 @@ ${where}`, [
     const anchor = leaves(current).includes(anchorId) ? anchorId : leaves(current)[0];
     commitPane(!current || !anchor ? leaf : split(current, anchor, leaf, direction)); setFocusLeaf(leaf.id);
   }
-  // The orchestrator tab: one per project, first in the tab row. An empty tab it was opened from goes away; an open one is just shown.
-  function openOrchestrator(from = '') {
-    if (from) { const tree = treeOf(from); if (tree) commitFor(from, remove(tree, from)); }
-    const existing = refs.paneTabs.current.find(tab => isOrchestratorTab(tab.pane));
-    if (existing) { selectTab(existing.id); return; }
-    // The orchestrator is appointed in the PC's own window only (docs/ORCHESTRATOR.md); the PC would drop the tab's pin anyway (ui-state.js keepOrchestrator).
-    if (isRemote) throw new Error('오케스트레이터는 PC에서 열 수 있습니다.');
-    const list = refs.paneTabs.current.filter(tab => tab.pane || tab.id !== refs.activeTab.current);
-    if (list.length >= 16) throw new Error('프로젝트당 최대 16개 탭을 열 수 있습니다.');
-    const leaf: Leaf = { ...chatLeaf(undefined, 'claude'), orchestrator: true }, tab: PaneTab = { id: newId(), title: '오케스트레이터', pane: leaf };
-    commitTabs([tab, ...list]); refs.activeTab.current = tab.id; setActiveTab(tab.id); setZoom(''); setFocusLeaf(leaf.id);
-  }
   async function openTerminalLeaf(anchorId: string, direction: 'row' | 'column' = 'row', path?: string, command = '') {
-    if (command === ORCHESTRATOR_COMMAND) return openOrchestrator();
     if (chatAgent(command)) return addChatLeaf(anchorId, direction, path, chatAgent(command));
     if (consolePlugin(command)) {
       const leaf: Leaf = { id: newId(), kind: 'console', plugin: consolePlugin(command) }, current = activePane();
@@ -1027,7 +966,6 @@ ${where}`, [
     markSplit(leaf.id); commitPane(!current || !anchor ? leaf : split(current, anchor, leaf, direction)); setFocusLeaf(leaf.id);
   }
   async function fillLauncher(id: string, command: string) {
-    if (command === ORCHESTRATOR_COMMAND) return openOrchestrator(id);
     if (chatAgent(command) || consolePlugin(command)) {
       const tree = treeOf(id), leaf: Leaf = consolePlugin(command) ? { id: newId(), kind: 'console', plugin: consolePlugin(command) } : chatLeaf(undefined, chatAgent(command));
       if (tree) { commitFor(id, mapLeaf(tree, id, () => leaf)); setFocusLeaf(leaf.id); }
@@ -1092,7 +1030,6 @@ ${where}`, [
   }
   // A plain new tab opens empty, showing the launcher; a command or folder opens its terminal right away.
   async function newTab(command = '', path?: string) {
-    if (command === ORCHESTRATOR_COMMAND) return openOrchestrator();
     const tab: PaneTab = { id: newId(), pane: null };
     commitTabs([...refs.paneTabs.current, tab]); refs.activeTab.current = tab.id; setActiveTab(tab.id); setZoom('');
     if (!command && !path) { setFocusLeaf(''); return; }

@@ -1,0 +1,113 @@
+// The orchestration mode's settings (docs/ORCHESTRATOR.md). Two layers: the app-wide defaults in the app settings (`settings.orchestration`, locked:
+// an agent cannot change what an orchestrator and its runners may do), and each orchestrator's own choices (`o/<id>/config.json`, store.js), which
+// override the defaults where they say something.
+import path from 'node:path';
+import { DONE_POLICIES, finishPolicy } from '../orchestrator.js';
+import { groupLimit } from './limits.js';
+
+export const ORCH_AGENTS = ['claude', 'codex']; // an orchestrator runs on these; Cursor is a runner only
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const MODEL = /^[\w.\[\]-]{0,100}$/;
+export const COMPACT_WINDOW = 388_000;
+export const LIMITS = Object.freeze({ devFolders: 16, projects: 64, orchestrators: 12, maxActive: 16, keepDays: 365, compactMin: 50_000, compactMax: 2_000_000, capUsd: 100_000, accounts: 32 });
+
+export const ORCH_DEFAULTS = Object.freeze({
+  // The folders an automatic orchestrator may look for projects in. `devFoldersSet`: the user confirmed the list once (the first switch to the mode offers one).
+  devFolders: [], devFoldersSet: false,
+  // What a runner does with finished work when the user said nothing about it: 'report' | 'commit' | 'push' | 'pr'.
+  commit: { policy: 'push', prBase: '', note: '' },
+  // A runner's auto compact window (a safety net; the orchestrator decides at task boundaries) and whether an idle runner is compacted before its cache goes cold.
+  compact: { window: COMPACT_WINDOW, idle: true },
+  runners: { maxActive: 4, keepDays: 7 },
+  // What a new orchestrator runs on. An empty model is the CLI's own default.
+  model: { agent: 'claude', model: 'opus', effort: 'high' },
+  notify: { needs: true, done: true, failed: true, usage: true },
+  // Extra usage beyond the plan, per account: { [provider]: { [accountId]: { allow, capUsd } } }. Nothing listed means not allowed.
+  credit: {},
+  stallMinutes: 10
+});
+
+const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+const within = (value, min, max, fallback) => Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : fallback;
+const folder = value => typeof value === 'string' && value.length <= 1024 && !value.includes('\0') && path.isAbsolute(value) ? path.normalize(value).replace(/[\\/]+$/, '') || path.parse(value).root : null;
+// An absolute folder list without repeats.
+export function folderList(value, max) {
+  const out = [];
+  for (const item of Array.isArray(value) ? value : []) { const clean = folder(item); if (clean && !out.includes(clean) && out.length < max) out.push(clean); }
+  return out;
+}
+const model = (value, fallback) => {
+  const input = object(value) ?? {};
+  return { agent: ORCH_AGENTS.includes(input.agent) ? input.agent : fallback.agent, model: typeof input.model === 'string' && MODEL.test(input.model) ? input.model : fallback.model, effort: EFFORTS.includes(input.effort) ? input.effort : fallback.effort };
+};
+const compact = (value, fallback) => {
+  const input = object(value) ?? {};
+  // 0 turns auto compact off for the runner (the orchestrator then compacts it itself).
+  return { window: input.window === 0 ? 0 : within(input.window, LIMITS.compactMin, LIMITS.compactMax, fallback.window), idle: typeof input.idle === 'boolean' ? input.idle : fallback.idle };
+};
+const runners = (value, fallback) => {
+  const input = object(value) ?? {};
+  return { maxActive: within(input.maxActive, 1, LIMITS.maxActive, fallback.maxActive), keepDays: within(input.keepDays, 1, LIMITS.keepDays, fallback.keepDays) };
+};
+function credit(value) {
+  const out = {};
+  for (const [provider, accounts] of Object.entries(object(value) ?? {})) {
+    if (!['claude', 'codex', 'cursor'].includes(provider) || !object(accounts)) continue;
+    const kept = Object.entries(accounts).filter(([id, rule]) => /^[\w.:@-]{1,128}$/.test(id) && object(rule)).slice(0, LIMITS.accounts)
+      .map(([id, rule]) => [id, { allow: rule.allow === true, capUsd: Number.isFinite(rule.capUsd) ? Math.min(LIMITS.capUsd, Math.max(0, Math.round(rule.capUsd * 100) / 100)) : 0 }]);
+    if (kept.length) out[provider] = Object.fromEntries(kept);
+  }
+  return out;
+}
+
+// The settings as the server uses them: every field present, anything invalid replaced by its default.
+export function orchestrationSettings(value) {
+  const input = object(value) ?? {}, notify = object(input.notify) ?? {};
+  return {
+    devFolders: folderList(input.devFolders, LIMITS.devFolders), devFoldersSet: input.devFoldersSet === true,
+    commit: finishPolicy(input.commit), compact: compact(input.compact, ORCH_DEFAULTS.compact), runners: runners(input.runners, ORCH_DEFAULTS.runners), model: model(input.model, ORCH_DEFAULTS.model),
+    notify: Object.fromEntries(Object.keys(ORCH_DEFAULTS.notify).map(key => [key, typeof notify[key] === 'boolean' ? notify[key] : ORCH_DEFAULTS.notify[key]])),
+    credit: credit(input.credit), stallMinutes: within(input.stallMinutes, 2, 120, ORCH_DEFAULTS.stallMinutes)
+  };
+}
+// What may be saved: known keys only, each whole and exactly as cleaning leaves it (a saved setting is never silently different from what was sent).
+export function validOrchestrationSettings(value) {
+  if (value === undefined) return true;
+  const input = object(value);
+  if (!input || Object.keys(input).some(key => !Object.hasOwn(ORCH_DEFAULTS, key))) return false;
+  const clean = orchestrationSettings(input);
+  return Object.entries(input).every(([key, given]) => JSON.stringify(given) === JSON.stringify(clean[key]));
+}
+
+export const ACCESS = ['auto', 'manual'], ADE_CHATS = ['coordinate', 'delegate'];
+// One orchestrator's own choices. `access`: 'auto' finds and registers projects itself inside the dev folders; 'manual' works only in `projects`
+// and asks the user for more. `adeChats`: whether it may hand work to the ordinary chats of the ADE mode or only read and coordinate (the default).
+// The optional parts override the app-wide defaults: `commit`, `model`, `runners`, `compact`. `limit`: what it and its runners may spend (limits.js).
+export function orchConfig(value) {
+  const input = object(value) ?? {}, limit = groupLimit(input.limit);
+  return {
+    access: ACCESS.includes(input.access) ? input.access : 'manual', projects: folderList(input.projects, LIMITS.projects), adeChats: ADE_CHATS.includes(input.adeChats) ? input.adeChats : 'coordinate',
+    ...(object(input.commit) && { commit: finishPolicy(input.commit) }), ...(object(input.model) && { model: model(input.model, ORCH_DEFAULTS.model) }),
+    ...(object(input.runners) && { runners: runners(input.runners, ORCH_DEFAULTS.runners) }), ...(object(input.compact) && { compact: compact(input.compact, ORCH_DEFAULTS.compact) }),
+    ...(limit && { limit })
+  };
+}
+const CONFIG_KEYS = ['access', 'projects', 'adeChats', 'commit', 'model', 'runners', 'compact', 'limit'];
+// A change from the window: known keys only; `null` removes an override. An unknown key or a wrong value gives null (nothing is saved).
+export function patchConfig(current, patch) {
+  const input = object(patch);
+  if (!input || Object.keys(input).some(key => !CONFIG_KEYS.includes(key))) return null;
+  if (input.access !== undefined && !ACCESS.includes(input.access)) return null;
+  if (input.adeChats !== undefined && !ADE_CHATS.includes(input.adeChats)) return null;
+  if (input.projects !== undefined && (!Array.isArray(input.projects) || folderList(input.projects, LIMITS.projects).length !== input.projects.length)) return null;
+  if (input.commit != null && (!object(input.commit) || (input.commit.policy !== undefined && !DONE_POLICIES.includes(input.commit.policy)))) return null;
+  if (input.limit != null && groupLimit(input.limit) === undefined) return null;
+  const merged = { ...current, ...input };
+  for (const key of ['commit', 'model', 'runners', 'compact']) if (input[key] === null) delete merged[key]; else if (input[key] !== undefined && !object(input[key])) return null;
+  return orchConfig(merged);
+}
+// What applies to one orchestrator: its own choice where it made one, else the app-wide default.
+export function effective(settings, config) {
+  const base = orchestrationSettings(settings), own = orchConfig(config);
+  return { ...base, ...own, commit: own.commit ?? base.commit, model: own.model ?? base.model, runners: own.runners ?? base.runners, compact: own.compact ?? base.compact };
+}

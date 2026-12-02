@@ -1,0 +1,215 @@
+// Reports (docs/ORCHESTRATOR.md): the blocks a runner or an orchestrator publishes on a task, what is copied so a report outlives its sources,
+// and what is refused (a file outside the working folder, an address that is not an app of this computer, a file name the report does not hold).
+// The store and the files are real (a temporary folder, a real Git repository); the local server is replaced by the few things it lends.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { createOrchStore } from '../apps/local-server/src/orchestration/store.js';
+import { createLedger } from '../apps/local-server/src/orchestration/ledger.js';
+import { createReports, lineCounts, REPORTS } from '../apps/local-server/src/orchestration/reports.js';
+import { appFrameCsp, appFrameHtml, appUrl } from '../apps/local-server/src/orchestration/app-frame.js';
+import { orchConfig } from '../apps/local-server/src/orchestration/settings.js';
+import { callTool, toolsFor } from '../apps/local-server/src/orchestration/tools.js';
+import { openProjectMedia } from '../apps/local-server/src/project-files.js';
+import { LocalWorkspace } from '../apps/local-server/src/runtime.js';
+import { fault } from '../apps/local-server/src/files.js';
+
+const run = promisify(execFile);
+const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+
+async function rig(t) {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ade-orch-rep-')));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const repo = path.join(root, 'repo'), outside = path.join(root, 'outside');
+  await fs.mkdir(path.join(repo, 'src'), { recursive: true }); await fs.mkdir(outside);
+  const git = (...args) => run('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args]);
+  await git('init', '-q'); await fs.writeFile(path.join(repo, 'src/a.txt'), 'one\n'); await git('add', '.'); await git('commit', '-q', '-m', 'first');
+  let clock = 1000, ids = 0;
+  const store = createOrchStore({ root: path.join(root, 'data'), now: () => clock });
+  const entry = await store.create({ title: '오케', agent: 'claude', config: orchConfig({ access: 'manual', projects: [repo] }) });
+  const changes = [], chats = new Map();
+  const chatAt = cwd => ({ cwd, mediaDir: null, state: () => ({ cwd }) });
+  chats.set(`home|${entry.chatId}`, chatAt(store.homeDir(entry.id))); chats.set('p1|run-1', chatAt(repo));
+  await fs.mkdir(store.homeDir(entry.id), { recursive: true });
+  createLedger({ store, host: { runners: async () => [], changed: () => {} } });
+  const reports = createReports({ store, now: () => ++clock, newId: () => `report-${++ids}`, host: {
+    chat: (projectId, chatId) => chats.get(`${projectId}|${chatId}`),
+    media: (place, wanted) => openProjectMedia(new LocalWorkspace(place.cwd), wanted, place.activeCwd),
+    file: async (cwd, wanted) => { const workspace = new LocalWorkspace(cwd), target = await workspace.resolve(wanted).catch(() => { throw fault('INVALID_INPUT', 'The file must be inside the working folder.'); }); return { target, rel: path.relative(workspace.root, target) }; },
+    git: (cwd, args) => run('git', ['-C', cwd, ...args], { maxBuffer: 4 << 20 }).then(result => result.stdout, () => null),
+    reserved: () => [4000], changed: () => changes.push(1) } });
+  await store.mutate(entry.id, ledger => {
+    ledger.tasks.push({ id: 'task-aaaa', title: '로그인 고치기', status: 'active', steps: [], runnerIds: ['run-1'], reportIds: [], createdAt: 1, updatedAt: 1 }, { id: 'task-bbbb', title: '문서', status: 'active', steps: [], runnerIds: [], reportIds: [], createdAt: 2, updatedAt: 2 });
+    ledger.runners.push({ id: 'run-1', orchId: entry.id, chatId: 'run-1', projectId: 'p1', root: repo, cwd: repo, agent: 'claude', title: '정렬 러너', task: '고쳐라', state: 'live', taskId: 'task-aaaa', turns: 0, costUsd: 0 },
+      { id: 'run-2', orchId: entry.id, chatId: 'run-2', projectId: 'p1', root: repo, cwd: repo, agent: 'claude', title: '쉬는 러너', task: '없음', state: 'parked', turns: 0, costUsd: 0 });
+  });
+  chats.set('p1|run-2', chatAt(repo));
+  const orch = { projectId: 'home', chatId: entry.chatId, role: 'orchestrator', orch: entry.id }, runner = { projectId: 'p1', chatId: 'run-1', role: 'runner', orch: entry.id };
+  const call = (caller, name, args) => callTool(caller, name, args).then(answer => answer.value);
+  const assets = id => fs.readdir(path.join(store.reportsDir(entry.id), id, 'assets')).catch(() => []);
+  return { root, repo, outside, store, entry, reports, orch, runner, changes, git, assets, publish: args => call(orch, 'report_publish', args), block: (args, caller = runner) => call(caller, 'report_block', args) };
+}
+
+test('the tools: a runner adds blocks, an orchestrator publishes', async t => {
+  await rig(t);
+  const names = role => toolsFor(role).map(tool => tool.name);
+  assert.ok(names('orchestrator').includes('report_publish') && !names('orchestrator').includes('report_block'));
+  assert.ok(names('runner').includes('report_block') && !names('runner').includes('report_publish'));
+  assert.deepEqual(names(''), []);
+});
+
+test('a runner\'s blocks make the report of its task, and later calls add to it', async t => {
+  const r = await rig(t);
+  const first = await r.block({ title: '로그인 버튼', blocks: [{ type: 'text', text: '간격을 **8px**로 맞췄습니다.  \n' }, { type: 'metrics', items: [{ label: '테스트', value: 42, sub: '전부 통과', tone: 'ok' }, { label: '시간', value: '1.2s' }] }] });
+  assert.deepEqual([first.report, first.blocks], ['report-1', 2]);
+  const second = await r.block({ blocks: [{ type: 'ui', spec: [['stats', ['Uptime', '99.9%', 'ok']]] }, { type: 'html', html: '<button class="primary">눌러 보기</button>' }] });
+  assert.deepEqual([second.report, second.blocks], ['report-1', 4], 'the same report while it is on the same task');
+  const report = await r.reports.read(r.entry.id, 'report-1');
+  assert.deepEqual([report.title, report.taskId, report.by, report.blocks.map(block => block.type)], ['로그인 버튼', 'task-aaaa', { kind: 'runner', id: 'run-1', title: '정렬 러너' }, ['text', 'metrics', 'ui', 'html']]);
+  assert.equal(report.blocks[0].text, '간격을 **8px**로 맞췄습니다.');
+  assert.deepEqual(report.blocks[1].items, [{ label: '테스트', value: '42', sub: '전부 통과', tone: 'ok' }, { label: '시간', value: '1.2s' }]);
+  assert.equal(report.blocks[2].code, '[["stats",["Uptime","99.9%","ok"]]]');
+  const ledger = await r.store.ledger(r.entry.id);
+  assert.deepEqual(ledger.reports.map(item => [item.id, item.taskId, item.title, item.blocks]), [['report-1', 'task-aaaa', '로그인 버튼', 4]]);
+  assert.deepEqual([ledger.tasks[0].reportIds, ledger.runners[0].reportId], [['report-1'], 'report-1']);
+  assert.equal(r.changes.length, 2, 'the windows are told each time');
+  // What is not a block is refused whole: nothing of the call is kept.
+  await assert.rejects(r.block({ blocks: [{ type: 'text', text: '남지 않는다' }, { type: 'slides' }] }), { code: 'INVALID_INPUT' });
+  await assert.rejects(r.block({ blocks: [{ type: 'text', text: '   ' }] }), { code: 'INVALID_INPUT' });
+  await assert.rejects(r.block({ blocks: [{ type: 'ui', spec: '{"not":"a list"}' }] }), { code: 'INVALID_INPUT' });
+  await assert.rejects(r.block({ blocks: [{ type: 'metrics', items: [{ label: 'x', value: '1', tone: 'red' }] }] }), { code: 'INVALID_INPUT' });
+  await assert.rejects(r.block({ blocks: Array.from({ length: REPORTS.perCall + 1 }, () => ({ type: 'text', text: 'x' })) }), { code: 'INVALID_INPUT' });
+  await assert.rejects(r.block({ blocks: [] }), { code: 'INVALID_INPUT' });
+  assert.equal((await r.reports.read(r.entry.id, 'report-1')).blocks.length, 4);
+  // A report has room for so many blocks.
+  for (let at = 0; at < 3; at++) await r.block({ blocks: Array.from({ length: 12 }, (_, index) => ({ type: 'text', text: `줄 ${at}-${index}` })) });
+  await assert.rejects(r.block({ blocks: [{ type: 'text', text: '넘침' }] }), { code: 'REPORT_LIMIT' });
+});
+
+test('a runner on no task has no report; one moved to another task starts a new report', async t => {
+  const r = await rig(t);
+  await assert.rejects(r.block({ blocks: [{ type: 'text', text: '어디에도' }] }, { ...r.runner, chatId: 'run-2' }), { code: 'NO_TASK' });
+  await assert.rejects(r.block({ blocks: [{ type: 'text', text: '남의 것' }] }, { ...r.runner, chatId: 'nobody' }), { code: 'FORBIDDEN' });
+  await r.block({ blocks: [{ type: 'text', text: '첫 작업' }] });
+  await r.store.mutate(r.entry.id, ledger => { ledger.runners[0].taskId = 'task-bbbb'; });
+  assert.equal((await r.block({ blocks: [{ type: 'text', text: '둘째 작업' }] })).report, 'report-2');
+  assert.deepEqual((await r.store.ledger(r.entry.id)).tasks.map(task => task.reportIds), [['report-1'], ['report-2']]);
+});
+
+test('a picture is copied into the report and served from there; nothing outside the working folder is', async t => {
+  const r = await rig(t);
+  await fs.writeFile(path.join(r.repo, 'shot.png'), PNG); await fs.writeFile(path.join(r.outside, 'secret.png'), PNG); await fs.writeFile(path.join(r.repo, 'notes.txt'), 'text');
+  await fs.symlink(path.join(r.outside, 'secret.png'), path.join(r.repo, 'link.png'));
+  const made = await r.block({ blocks: [{ type: 'media', path: 'shot.png', alt: '고친 화면' }, { type: 'media', url: 'https://example.com/a/clip.webm?x=1' }] });
+  const report = await r.reports.read(r.entry.id, made.report), [copy, remote] = report.blocks;
+  assert.deepEqual([copy.kind, copy.name, copy.alt, /^[a-f0-9]{12}\.png$/.test(copy.asset)], ['image', 'shot.png', '고친 화면', true]);
+  assert.deepEqual(remote, { type: 'media', kind: 'video', url: 'https://example.com/a/clip.webm?x=1' });
+  await fs.rm(path.join(r.repo, 'shot.png')); // the source is gone (a worktree removed, a temporary folder cleaned): the report still has it
+  const served = await r.reports.media(r.entry.id, made.report, copy.asset);
+  try { assert.deepEqual([served.type, served.size, (await served.handle.readFile()).equals(PNG)], ['image/png', PNG.length, true]); } finally { await served.handle.close(); }
+  for (const bad of ['../outside/secret.png', path.join(r.outside, 'secret.png'), 'link.png']) await assert.rejects(r.block({ blocks: [{ type: 'media', path: bad }] }), error => ['INVALID_INPUT', 'NOT_FOUND'].includes(error.code) || /escape|ELOOP/.test(error.message), bad);
+  await assert.rejects(r.block({ blocks: [{ type: 'media', path: 'notes.txt' }] }), { code: 'UNSUPPORTED_MEDIA' });
+  await assert.rejects(r.block({ blocks: [{ type: 'media', path: 'missing.png' }] }), { code: 'NOT_FOUND' });
+  await assert.rejects(r.block({ blocks: [{ type: 'media', url: 'http://example.com/a.png' }] }), { code: 'INVALID_INPUT' });
+  await fs.writeFile(path.join(r.repo, 'ok.png'), PNG);
+  await assert.rejects(r.block({ blocks: [{ type: 'media', path: 'ok.png' }, { type: 'media', path: 'missing.png' }] }), { code: 'NOT_FOUND' });
+  assert.deepEqual(await r.assets(made.report), [copy.asset], 'a call that fails leaves no file behind');
+  // Only what a block of the report names is served, by the name ADE gave it.
+  for (const bad of ['../report.json', 'report.json', '../../ledger.json', 'aaaaaaaaaaaa.png', `${copy.asset}/..`, '']) await assert.rejects(r.reports.media(r.entry.id, made.report, bad), { code: 'NOT_FOUND' }, bad);
+  await assert.rejects(r.reports.media(r.entry.id, '../..', copy.asset), { code: 'NOT_FOUND' });
+  await assert.rejects(r.reports.read(r.entry.id, 'report-9'), { code: 'NOT_FOUND' });
+});
+
+test('a diff is read when the block is made and kept: from Git, between commits, or from two texts', async t => {
+  const r = await rig(t);
+  await fs.writeFile(path.join(r.repo, 'src/a.txt'), 'one\ntwo\n'); await fs.writeFile(path.join(r.repo, 'src/new.txt'), 'fresh\n');
+  const made = await r.block({ blocks: [{ type: 'diff', path: 'src/a.txt' }, { type: 'diff', path: path.join(r.repo, 'src/new.txt') }, { type: 'diff', path: 'config.yml', before: 'a: 1\n', after: 'a: 2\n' }] });
+  const report = await r.reports.read(r.entry.id, made.report), sides = async block => [(await r.reports.text(r.entry.id, made.report, block.original)).text, (await r.reports.text(r.entry.id, made.report, block.modified)).text];
+  assert.deepEqual(report.blocks.map(block => block.path), ['src/a.txt', 'src/new.txt', 'config.yml']);
+  assert.deepEqual(await sides(report.blocks[0]), ['one\n', 'one\ntwo\n'], 'the commit against the file as it is on disk');
+  assert.deepEqual(report.blocks.map(block => [block.added, block.removed]), [[1, 0], [1, 0], [1, 1]], 'the lines are counted when the texts are read');
+  assert.deepEqual([lineCounts('gap: 4px;\ncolor: red;\n', 'gap: 8px;\ncolor: red;\nalign-items: center;\n'), lineCounts('', 'a\nb\n'), lineCounts('a\nb\nc\n', 'a\nc\n'), lineCounts('x', 'x')],
+    [{ added: 2, removed: 1 }, { added: 2, removed: 0 }, { added: 0, removed: 1 }, { added: 0, removed: 0 }]);
+  assert.deepEqual(await sides(report.blocks[1]), ['', 'fresh\n'], 'a file the commit does not have was added');
+  assert.deepEqual(await sides(report.blocks[2]), ['a: 1\n', 'a: 2\n']);
+  await r.git('add', '.'); await r.git('commit', '-q', '-m', 'second');
+  await assert.rejects(r.block({ blocks: [{ type: 'diff', path: 'src/a.txt' }] }), { code: 'NO_CHANGE' }, 'committed: nothing differs from HEAD any more');
+  const later = await r.block({ blocks: [{ type: 'diff', path: 'src/a.txt', base: 'HEAD~1', head: 'HEAD' }] });
+  assert.deepEqual(await sides((await r.reports.read(r.entry.id, later.report)).blocks.at(-1)), ['one\n', 'one\ntwo\n']);
+  assert.deepEqual(await sides(report.blocks[0]), ['one\n', 'one\ntwo\n'], 'what was published does not move with the repository');
+  await assert.rejects(r.block({ blocks: [{ type: 'diff', path: 'src/a.txt', base: '--output=/tmp/x' }] }), { code: 'INVALID_INPUT' });
+  await assert.rejects(r.block({ blocks: [{ type: 'diff', path: 'src/a.txt', base: 'no-such-branch' }] }), { code: 'NOT_FOUND' });
+  await assert.rejects(r.block({ blocks: [{ type: 'diff', path: '../outside/x.txt' }] }), { code: 'INVALID_INPUT' });
+  await assert.rejects(r.block({ blocks: [{ type: 'diff', path: 'bin', before: 'a\0b', after: 'c' }] }), { code: 'UNSUPPORTED_MEDIA' });
+  await assert.rejects(r.block({ blocks: [{ type: 'diff', path: 'big', before: 'x'.repeat(REPORTS.diffBytes + 1), after: '' }] }), { code: 'INVALID_INPUT' });
+  // A diff's sides are text of that report only; a picture is not read as text.
+  await fs.writeFile(path.join(r.repo, 'p.png'), PNG);
+  const picture = (await r.reports.read(r.entry.id, (await r.block({ blocks: [{ type: 'media', path: 'p.png' }] })).report)).blocks.at(-1);
+  await assert.rejects(r.reports.text(r.entry.id, made.report, picture.asset), { code: 'NOT_FOUND' });
+  await assert.rejects(r.reports.text(r.entry.id, made.report, '../report.json'), { code: 'NOT_FOUND' });
+});
+
+test('an app block shows an app of this computer, never ADE itself, through a page that frames nothing else', async t => {
+  const r = await rig(t);
+  const made = await r.block({ blocks: [{ type: 'app', url: ' http://localhost:5173/login?next=%2F ', title: '로그인 화면' }] });
+  assert.deepEqual((await r.reports.read(r.entry.id, made.report)).blocks[0], { type: 'app', url: 'http://localhost:5173/login?next=%2F', title: '로그인 화면' });
+  for (const bad of ['https://localhost:5173/', 'http://example.com/', 'http://192.168.0.2:3000/', 'http://localhost.example.com:3000/', 'http://user:pw@localhost:3000/', 'http://[::1]:3000/', 'file:///etc/passwd', 'javascript:alert(1)', 'localhost:3000', ''])
+    await assert.rejects(r.block({ blocks: [{ type: 'app', url: bad }] }), { code: 'INVALID_INPUT' }, bad);
+  await assert.rejects(r.block({ blocks: [{ type: 'app', url: 'http://127.0.0.1:4000/api' }] }), { code: 'FORBIDDEN' }, 'ADE\'s own port');
+  assert.equal(appUrl('http://127.0.0.1/', []), 'http://127.0.0.1/');
+  assert.throws(() => appUrl('http://127.0.0.1/', [80]), { code: 'FORBIDDEN' });
+  const page = appFrameHtml('http://localhost:5173/?q="><script>alert(1)</script>');
+  assert.ok(!page.includes('<script>') && page.includes('credentialless') && /sandbox="[^"]*"/.test(page) && !/allow-top-navigation|allow-popups/.test(page), 'no script of ours, the address escaped, the app in a fresh context that cannot leave its frame');
+  assert.equal(appFrameCsp('http://localhost:5173/a/b'), "default-src 'none'; frame-src http://localhost:5173; style-src 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'");
+  // The local server serves that page and the pictures to its own window only, and checks the address again.
+  const server = await fs.readFile(new URL('../apps/local-server/src/index.js', import.meta.url), 'utf8');
+  assert.match(server, /url\.pathname === '\/orch-app-frame\.html' && request\.method === 'GET'\) \{[^}]*if \(!authenticated\(request\)\)[^}]*\n\s*const app = appUrl\(url\.searchParams\.get\('url'\), adePorts\(\)\);/);
+  assert.match(server, /url\.pathname === '\/orch-media'[^}]*\{[^}]*if \(!authenticated\(request\)\)/);
+});
+
+test('an orchestrator publishes on a task, with files from the runner it names; replacing a report drops what it no longer shows', async t => {
+  const r = await rig(t);
+  await fs.writeFile(path.join(r.repo, 'shot.png'), PNG);
+  await assert.rejects(r.publish({ title: '결과', blocks: [{ type: 'text', text: 'x' }] }), { code: 'INVALID_INPUT' }, 'a report belongs to a task');
+  await assert.rejects(r.publish({ task_id: 'zzzz', title: '결과', blocks: [{ type: 'text', text: 'x' }] }), { code: 'NOT_FOUND' });
+  await assert.rejects(r.publish({ task_id: 'task-a', title: '결과', blocks: [{ type: 'media', path: path.join(r.repo, 'shot.png') }] }), error => error.code === 'INVALID_INPUT' && /name the runner/.test(error.message), 'its own folder is not a project');
+  const made = await r.publish({ task_id: 'task-a', title: '로그인 결과', blocks: [{ type: 'media', path: 'shot.png', runner: 'run-1' }, { type: 'text', text: '요약입니다.' }] });
+  assert.deepEqual([made.task, made.blocks], ['task-aaaa', 2]);
+  const first = await r.reports.read(r.entry.id, made.report);
+  assert.deepEqual([first.by, first.blocks[0].kind], [{ kind: 'orchestrator' }, 'image']);
+  const again = await r.publish({ task_id: 'task-a', title: '로그인 결과 (고침)', report: made.report, blocks: [{ type: 'text', text: '다시 씁니다.' }] });
+  assert.equal(again.report, made.report);
+  assert.deepEqual(await r.assets(made.report), [], 'the picture the report no longer shows is gone');
+  const ledger = await r.store.ledger(r.entry.id);
+  assert.deepEqual(ledger.reports.map(item => [item.title, item.blocks, item.createdAt === first.createdAt]), [['로그인 결과 (고침)', 1, true]]);
+  // The orchestrator reads its reports back with the tasks, and the board gets one line per report.
+  const board = createLedger({ store: r.store, host: { runners: async () => [], changed: () => {} } });
+  assert.deepEqual((await board.view(r.entry.id)).tasks.map(task => task.reports), [[{ id: made.report, title: '로그인 결과 (고침)', by: 'you', blocks: 1 }], undefined]);
+  assert.deepEqual((await board.board(r.entry.id)).reports.map(item => item.id), [made.report]);
+  // A report goes with its task.
+  await r.store.mutate(r.entry.id, draft => { draft.tasks = draft.tasks.filter(task => task.id !== 'task-aaaa'); });
+  const other = await r.publish({ task_id: 'task-b', title: '문서 결과', blocks: [{ type: 'text', text: '끝' }] });
+  assert.deepEqual((await r.store.ledger(r.entry.id)).reports.map(item => item.id), [other.report]);
+  await assert.rejects(fs.stat(path.join(r.store.reportsDir(r.entry.id), made.report)), { code: 'ENOENT' });
+});
+
+test('a report is drawn with the chat\'s own parts, and its clicks are answered by the screen in front', async () => {
+  const read = file => fs.readFile(new URL(file, import.meta.url), 'utf8');
+  const blocks = await read('../apps/web/src/orchestration/ReportBlocks.tsx'), frame = await read('../apps/web/src/orchestration/AppFrame.tsx'), chips = await read('../apps/web/src/orchestration/chips.ts');
+  const view = await read('../apps/web/src/orchestration/OrchestrationView.tsx'), workspace = await read('../apps/web/src/Workspace.tsx'), markdown = await read('../apps/web/src/Markdown.tsx'), media = await read('../apps/web/src/ChatMedia.tsx');
+  for (const part of ['<Markdown ', '<ChatMedia ', '<UiSpecView ', '<UiFrame ', '<DiffView ', '<AppFrame ']) assert.ok(blocks.includes(part), `${part} is reused, not copied`);
+  assert.match(blocks, /\/orch-media\?/); assert.match(media, /chat\.mediaUrl\?\.\(media\.src\) \?\?/, 'a picture kept with a report is read from the report');
+  assert.match(markdown, /chatId=\{ui\.sendTo \?\? ui\.chatId\}/, 'what a form in a report sends goes to the orchestrator, not to the runner that wrote it');
+  // The app frame: only where the browser can keep ADE's session away from the app, and never on a remote device.
+  assert.match(frame, /!isRemote && 'credentialless' in HTMLIFrameElement\.prototype/);
+  assert.match(frame, /src=\{`\/orch-app-frame\.html\?\$\{new URLSearchParams\(\{ url \}\)\}`\}/);
+  assert.ok(!/allow-top-navigation|allow-popups/.test(frame));
+  // One implementation of the chips for a project's tabs and for the orchestration screen; each answers only while it is in front.
+  assert.match(workspace, /useLinkChips\(\(\) => refs\.active\.current, pick\);/); assert.ok(!workspace.includes("addEventListener('ade:link'"));
+  assert.match(view, /useLinkChips\(\(\) => front\.current\.active, pick\);/); assert.match(view, /useFileChips\(\(\) => front\.current\.active,/);
+  assert.match(chips, /if \(!live\.current\.isActive\(\) \|\| typeof uri !== 'string'\) return;/);
+});

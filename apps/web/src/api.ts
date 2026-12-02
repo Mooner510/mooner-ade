@@ -5,9 +5,7 @@ export const api = <T = any>(action: string, input: object = {}): Promise<T> => 
 // A leaf is a terminal, an editor group, a chat (a headless Claude Code drawn as a conversation; its id names the server-side transcript) or a launcher (a fresh pane still choosing what to run); legacy saved layouts have `{ id }` only and mean terminal.
 // A terminal leaf also remembers where it was opened and which agent CLI ran in it, so it can be reopened after the server restarts.
 // A console leaf is a plugin's console tab (plugin API v2 `console`); `plugin` names the plugin.
-// `orchestrator`: the project's orchestrator chat (docs/ORCHESTRATOR.md). It fills its tab alone; nothing splits it or joins it.
-export type Leaf = { id: string; kind?: 'terminal' | 'editor' | 'launcher' | 'chat' | 'console'; tabs?: string[]; pinned?: string[]; active?: string; preview?: string; cwd?: string; agent?: 'claude' | 'codex' | 'cursor'; plugin?: string; orchestrator?: boolean };
-export const isOrchestratorTab = (pane: Pane | null | undefined): pane is Leaf => Boolean(pane && isLeaf(pane) && pane.orchestrator);
+export type Leaf = { id: string; kind?: 'terminal' | 'editor' | 'launcher' | 'chat' | 'console'; tabs?: string[]; pinned?: string[]; active?: string; preview?: string; cwd?: string; agent?: 'claude' | 'codex' | 'cursor'; plugin?: string };
 export type Pane = Leaf | { direction: 'row' | 'column'; children: Pane[]; sizes: number[] };
 export const isLeaf = (pane: Pane): pane is Leaf => 'id' in pane;
 export const leafList = (pane: Pane | null): Leaf[] => !pane ? [] : isLeaf(pane) ? [pane] : pane.children.flatMap(leafList);
@@ -17,6 +15,15 @@ export const newId = () => crypto.randomUUID();
 export const isTerminal = (leaf: Leaf) => !leaf.kind || leaf.kind === 'terminal';
 export const chatLeaf = (cwd?: string, agent: NonNullable<Leaf['agent']> = 'claude'): Leaf => ({ id: newId(), kind: 'chat', agent, ...(cwd ? { cwd } : {}) });
 export const editorLeaf = (tabs: string[] = [], active = tabs[0] || ''): Leaf => ({ id: newId(), kind: 'editor', tabs, active });
+// A layout saved while the per-project orchestrator tab existed marks its chat leaf `orchestrator: true`. The flag is dropped wherever a layout comes in
+// (Workspace loadProject and applyLayout), so that chat is an ordinary one and the flag is never saved back.
+export function dropRetired(pane: Pane | null): Pane | null {
+  if (!pane) return pane;
+  if (!isLeaf(pane)) return pane.children.some(child => dropRetired(child) !== child) ? { ...pane, children: pane.children.map(child => dropRetired(child)!) } : pane;
+  if (!('orchestrator' in pane)) return pane;
+  const { orchestrator: _retired, ...leaf } = pane as Leaf & { orchestrator?: unknown };
+  return leaf;
+}
 export function mapLeaf(pane: Pane, id: string, change: (leaf: Leaf) => Leaf): Pane {
   if (isLeaf(pane)) return pane.id === id ? change(pane) : pane;
   return { ...pane, children: pane.children.map(child => mapLeaf(child, id, change)) };

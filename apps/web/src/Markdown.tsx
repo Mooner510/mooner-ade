@@ -93,9 +93,9 @@ function UiBlock({ code, lang, open, live }: { code: string; lang: string; open?
   const ui = useContext(ChatUiContext);
   if (!ui?.enabled || (open && !live)) return <CodeBlock code={code} lang={lang} />;
   if (open) return <div className="ade-ui-pending"><Icon name="code" size={14} />인터랙티브 UI 생성 중…</div>;
-  if (lang === UI_LANG) return <UiFrame chatId={ui.chatId} html={code} />;
+  if (lang === UI_LANG) return <UiFrame chatId={ui.sendTo ?? ui.chatId} html={code} />;
   const specs = parseUi(code);
-  return specs ? specs.length ? <UiSpecView chatId={ui.chatId} specs={specs} /> : null : <CodeBlock code={code} lang={lang} />;
+  return specs ? specs.length ? <UiSpecView chatId={ui.sendTo ?? ui.chatId} specs={specs} /> : null : <CodeBlock code={code} lang={lang} />;
 }
 
 // Text with its line breaks: each line through `inline`, joined by <br>.

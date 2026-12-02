@@ -20,7 +20,7 @@ import { codexAuthenticated } from './agents.js';
 import { createClientErrorLog } from './client-error.js';
 import { fault, text, readText, serial } from './files.js';
 import { copyProjectEntries, createProjectEntry, deleteProjectEntries, moveDroppedFiles, moveProjectEntries, openProjectMedia, projectDirectory, readProjectFile, resolveProjectFile, writeProjectFile } from './project-files.js';
-import { createTipClaims, validateUi, validateLayout, keepOrchestrator, validateAppState, validAgentArgs, patchSettings, SETTINGS_LOCKED } from './ui-state.js';
+import { createTipClaims, validateUi, validateLayout, validateAppState, validAgentArgs, patchSettings, SETTINGS_LOCKED } from './ui-state.js';
 import { discoverRepositories } from './repositories.js';
 import { readTreeStates } from './tree-git.js';
 import { commitDetails, commitFile, commitPatch, compareFiles, pathCommits, readLog, runOperation } from './git-log.js';
@@ -35,7 +35,7 @@ import { createTerminalStatus } from './terminal-status.js';
 import { createTerminalBuffer } from './terminal-buffer.js';
 import { createTerminalSize, typedInput, validSize } from './terminal-size.js';
 import { watchProjectFiles } from './project-watch.js';
-import { mcpServers as agentMcpServerList, readLiveClaudeSession, readTerminalSession, seedTerminalSession, setAgentMcpServers, setMcpGateway, syncClaudeSession, terminalAgentCommand, terminalSessionShell } from './terminal-sessions.js';
+import { mcpServers as agentMcpServerList, readLiveClaudeSession, readTerminalSession, seedTerminalSession, setAgentMcpServers, setChatKey, setMcpGateway, syncClaudeSession, terminalAgentCommand, terminalSessionShell } from './terminal-sessions.js';
 import { listCliSessions, importCliSession, defaultClaudeDir } from './cli-sessions.js';
 import { importCursorCliSession, readCodexConversation, readCursorConversation } from './cli-conversations.js';
 import { cursorConfigDir, forkCursorSession, listCursorSessions } from './cursor-sessions.js';
@@ -51,7 +51,24 @@ import { createRemoteUi, listFolders, gzipReply, cachedReply, CACHED_ACTIONS } f
 import { createLazyOutput, filledMessage, head, MAX_REPLY } from './lazy-output.js';
 import { terminalAsks, terminalTitle } from './terminal-question.js';
 import { chatLaunchFiles } from './chat-launch-files.js';
-import { finishRequest, ORCHESTRATOR_MODEL, orchestratorSettings, overview as orchestratorOverview, transcriptTail } from './orchestrator.js';
+import { toolsFor, callTool } from './orchestration/tools.js';
+import { createOrchStore } from './orchestration/store.js';
+import { createReports } from './orchestration/reports.js';
+import { appFrameCsp, appFrameHtml, appUrl } from './orchestration/app-frame.js';
+import { createOrchRoutes } from './orchestration/routes.js';
+import { effective, orchestrationSettings } from './orchestration/settings.js';
+import { devFolderCandidates } from './orchestration/discover.js';
+import { createRunners } from './orchestration/runners.js';
+import { createInbox } from './orchestration/inbox.js';
+import { createLimits } from './orchestration/limits.js';
+import { createQueue } from './orchestration/queue.js';
+import { createLedger } from './orchestration/ledger.js';
+import { createAccess, extraFolder, scopeOf, withinScope } from './orchestration/access.js';
+import { createClaims } from './orchestration/claims.js';
+import { createNotes } from './orchestration/notes.js';
+import { createChatKeys } from './orchestration/keys.js';
+import { formatMessage as busMessage } from '../../desktop/builtin-plugins/agent-bus/bus.mjs';
+import { finishLine, sharedGitState } from './orchestrator.js';
 import { builtinWorkspaceRequest, chatWorktreeRoute, peerWorktree } from './chat-worktree-routes.js';
 import { pluginPrompt, withPluginCommands } from './slash-commands.js';
 import { createChatTextStore } from './chat-text.js';
@@ -287,13 +304,14 @@ const usage = createUsage({ version: appVersion, account: accounts, accountLogin
 } });
 const ledger = createUsageLedger({ root: path.join(dataRoot, 'usage-ledger'), deviceId: installationUUID, keyOf: (provider, key) => apiSpend.idOf(provider, key) });
 let activeProjectId = '', wakatimeBackground = true, terminalShell = '', feedbackAgentTool = true, mcpTrust = {}, idleCompactSetting = { enabled: false, minK: DEFAULT_K };
-let orchestratorConfig = orchestratorSettings();
+// The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md), as saved in the app settings.
+let orchSettings = orchestrationSettings();
 function applyAppState(state) {
   activeProjectId = state?.activeProjectId || '';
   if (feedbackAgentTool !== (state?.settings?.feedbackAgentTool !== false)) { feedbackAgentTool = !feedbackAgentTool; applyMcpServers(); }
   terminalShell = typeof state?.settings?.terminalShell === 'string' ? state.settings.terminalShell : '';
   mcpTrust = state?.settings?.mcpTrust ?? {};
-  orchestratorConfig = orchestratorSettings(state?.settings?.orchestrator);
+  orchSettings = orchestrationSettings(state?.settings?.orchestration);
   const idle = { enabled: state?.settings?.idleCompact === true, minK: validMinK(state?.settings?.idleCompactMinK) ? state.settings.idleCompactMinK : DEFAULT_K };
   if (idle.enabled !== idleCompactSetting.enabled || idle.minK !== idleCompactSetting.minK) {
     idleCompactSetting = idle;
@@ -395,14 +413,18 @@ function repositoryRuntime(project, repo) {
     : repo.sourceRuntime;
 }
 
-async function openProject(requested) {
+// `internal`: a project of ADE's own (the orchestrators' home, orchestration/routes.js). It is never listed among the user's projects, nothing in it
+// is watched, and only its chats can be reached (see `route`).
+// `headless`: opened for a runner (orchestration/runners.js), not by a window: it is not put on the recent list and nothing is watched until a
+// window opens the same folder (`surfaceProject`), so a large folder costs nothing while only an agent works in it.
+async function openProject(requested, { internal = false, headless = false } = {}) {
   const root = await fs.realpath(text(requested, '프로젝트 경로'));
   if (!(await fs.stat(root)).isDirectory()) throw fault('INVALID_PROJECT', '폴더를 선택하세요.');
   const runtime = createLocalRuntime({ root, ptyFactory });
   const discovered = await discoverRepositories(root, runtime.processes);
   const id = !discovered.multiRepo && discovered.repositories[0] ? discovered.repositories[0].id : createHash('sha256').update(root).digest('hex');
   return opening(id)(async () => {
-    if (projects.has(id)) return projects.get(id);
+    if (projects.has(id)) { const open = projects.get(id); if (!headless && !internal) await surfaceProject(open); return open; }
     const directory = path.join(dataRoot, id);
     await fs.mkdir(directory, { recursive: true, mode: 0o700 });
     const lockFile = await lock(directory);
@@ -418,17 +440,11 @@ async function openProject(requested) {
         worktreePath: path.join(directory, 'worktrees', repo.id),
         branch: `ade/repo-${repo.id}`
       }));
-      const project = { id, root, directory, lockFile, runtime, state, multiRepo: discovered.multiRepo, repositories, terminals: new Map(), openingTerminals: 0, chats: new Map(), openingChats: 0, chatOpen: serial(), mutation: serial(), persist: serial(), fsVersion: 0, gitStats: new Map(), gitStatus: new Map() };
+      const project = { id, root, directory, lockFile, runtime, state, ...(internal && { internal: true }), ...(headless && !internal && { headless: true }), multiRepo: discovered.multiRepo, repositories, terminals: new Map(), openingTerminals: 0, chats: new Map(), openingChats: 0, chatOpen: serial(), mutation: serial(), persist: serial(), fsVersion: 0, gitStats: new Map(), gitStatus: new Map() };
       project.save = () => project.persist(() => writeJson(path.join(directory, 'state.json'), state));
       for (const repo of repositories) if (repo.worktreeEnabled) await repoWorktree(project, repo);
       await project.save();
-      await registryWrite(async () => {
-        const recent = await readJson(path.join(dataRoot, 'recent.json'), []);
-        const previous = recent.find(item => item.id === id);
-        await writeJson(path.join(dataRoot, 'recent.json'), trimRecent([{ id, root, openedAt: Date.now(), ...(previous?.pinned ? { pinned: true } : {}) }, ...recent.filter(item => item.id !== id)]));
-      });
-      project.watcher = watchProject(project);
-      await syncGitWatch(project);
+      if (!internal && !headless) await surfaceProject(project);
       // Adopt before registering: a snapshot taken in between would show live host terminals as dead and the UI would reopen/prune them.
       await adoptTerminals(project);
       projects.set(id, project);
@@ -436,6 +452,18 @@ async function openProject(requested) {
       return project;
     } catch (error) { await fs.unlink(lockFile); throw error; }
   });
+}
+// A window opened this project: it joins the recent list and its files and Git state are watched from now on.
+async function surfaceProject(project) {
+  if (project.internal || project.watcher) return;
+  delete project.headless;
+  await registryWrite(async () => {
+    const recent = await readJson(path.join(dataRoot, 'recent.json'), []);
+    const previous = recent.find(item => item.id === project.id);
+    await writeJson(path.join(dataRoot, 'recent.json'), trimRecent([{ id: project.id, root: project.root, openedAt: Date.now(), ...(previous?.pinned ? { pinned: true } : {}) }, ...recent.filter(item => item.id !== project.id)]));
+  });
+  project.watcher = watchProject(project);
+  await syncGitWatch(project);
 }
 function registerTerminal(project, id, native, cwd, initial = '', startedAt = Date.now()) {
   // Progress reports (OSC 9;4) name no program; they count as agent status once this terminal's agent is identified.
@@ -522,7 +550,9 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     accounts: chatAccounts(agent), trusted: () => mcpTrust[agent] ?? [], idleCompact: () => idleCompactSetting, spend: apiSpend,
     // The chat's own account decides its plan usage and limits: two chats of one project on different accounts read different numbers.
     readUsage: (provider, options) => verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: project.chats.get(id)?.accountId?.() ?? undefined }), cursorModels: agent === 'cursor' ? dir => cursorModels.bind(cursorModels.key(dir, agentKeys.signature('cursor'))) : null,
-    onEvent: event => chatEventOut(project, id, event), onState: (state, patch) => broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }),
+    onEvent: event => { chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }),
+    // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
+    guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
     prepare: chatLaunchFiles(dataRoot), recover: () => checkAgents({ force: true }), defaults, chatText,
     onLedger: info => { void ledger.ingestFile(info).catch(error => console.warn(`사용 기록을 남기지 못했습니다: ${error.message}`)); },
     // `!command` runs in the shell the terminal tab uses, with the terminal's environment (plugin additions), not the agent's API keys.
@@ -542,18 +572,209 @@ async function adoptChats(project) {
       .catch(error => console.warn(`채팅 ${chatId}을 이어받지 못했습니다: ${error.message}`));
   }
 }
+// ---- the orchestration mode (docs/ORCHESTRATOR.md) ----
+// The orchestrators' own chats live in one internal project whose folder is ADE's (`<dataRoot>/orchestration/home`); each chat runs in its own
+// empty subfolder. Everything else about an orchestrator is in the store.
+const orchStore = createOrchStore({ root: path.join(dataRoot, 'orchestration') });
+async function orchHome() {
+  await fs.mkdir(orchStore.homeRoot, { recursive: true, mode: 0o700 });
+  return openProject(orchStore.homeRoot, { internal: true });
+}
+// Every window hears it (never a plugin's session): the list, a board or what waits on the user changed. `events` are what a window may notify about.
+function orchChanged(events = []) {
+  const message = { type: 'orch/changed', ...(events.length && { events }) };
+  for (const socket of clients) if (!socket.workspaceContract) send(socket, message);
+}
+const orchHost = {
+  settings: () => orchSettings,
+  home: orchHome,
+  openChat: (home, entry, defaults = {}) => home.chatOpen(async () => {
+    const open = home.chats.get(entry.chatId);
+    if (open) return open;
+    const cwd = orchStore.homeDir(entry.id);
+    await fs.mkdir(cwd, { recursive: true, mode: 0o700 });
+    const account = agentKeys.defaultId(entry.agent);
+    if (!account) throw fault('API_KEY_MISSING', 'API 키가 등록되어 있지 않습니다. 설정 → AI 툴에서 등록하세요.', 409);
+    // A new orchestrator starts on the model and effort the settings name; an existing one keeps what it runs on (openChatSession applies defaults to a new chat only).
+    const { model, effort } = orchSettings.model.agent === entry.agent ? orchSettings.model : { model: '', effort: 'high' };
+    const chat = await openChat(home, entry.chatId, { cwd, agent: entry.agent, defaults: { ...defaults, ...(model && { model }), effort, auth: agentKeys.authOf(entry.agent, account), account } });
+    await chat.setRole('orchestrator', entry.id);
+    return chat;
+  }),
+  closeChat: (home, entry, forget) => home.chatOpen(async () => {
+    const chat = home.chats.get(entry.chatId);
+    if (!chat) {
+      // Not open (archived earlier): the conversation is still on disk.
+      if (forget) await fs.rm(path.join(home.directory, 'chat', entry.chatId), { recursive: true, force: true });
+      return;
+    }
+    home.chats.delete(entry.chatId);
+    await chat.close({ forget });
+  }),
+  changed: orchChanged,
+  dropRunners: async id => { await orchRunners.drop(id); await orchClaims.dropOrch(id); await orchQueue.dropOrch(id); },
+  devFolders: async () => devFolderCandidates({ recent: (await readJson(path.join(dataRoot, 'recent.json'), []).catch(() => [])).map(item => item?.root), exclude: [dataRoot] })
+};
+
+// A call of an orchestration tool counts as a chat's own only with that chat's key (orchestration/keys.js); the key goes into the chat's MCP file.
+const chatKeys = createChatKeys(path.join(dataRoot, 'orchestration', 'key'));
+chatKeys.ready(); setChatKey(chatKeys.sign);
+async function orchChat(orchId) {
+  const entry = await orchStore.get(orchId);
+  if (!entry || entry.archivedAt) throw fault('NOT_FOUND', '오케스트레이터를 찾을 수 없습니다.', 404);
+  const home = await orchHome();
+  return home.chats.get(entry.chatId) ?? orchHost.openChat(home, entry);
+}
+const orchMember = (projectId, chatId) => { const chat = projects.get(projectId)?.chats.get(chatId), role = chat?.role?.() ?? ''; return role ? { role, orchId: chat.orch() } : null; };
+const orchRunners = createRunners({ store: orchStore, host: {
+  settings: () => orchSettings,
+  project: root => openProject(root, { headless: true }),
+  projectById: id => projects.get(id),
+  // A runner's chat: not counted against the project's own 16 chats, opened once.
+  openChat: (project, chatId, options) => project.chatOpen(async () => project.chats.get(chatId) ?? openChat(project, chatId, options)),
+  chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
+  closeChat: (project, chatId, { forget = false } = {}) => project.chatOpen(async () => {
+    const chat = project.chats.get(chatId);
+    if (chat) { project.chats.delete(chatId); await chat.close({ forget }); }
+    else if (forget) await fs.rm(path.join(project.directory, 'chat', chatId), { recursive: true, force: true });
+    // A project only runners held open is let go with its last chat.
+    if (project.headless && !project.chats.size && !project.terminals.size) await closeProject(project, { force: true }).catch(() => {});
+  }),
+  orchestratorChat: orchChat,
+  account: async (agent, id) => {
+    if (id !== undefined && (typeof id !== 'string' || !agentKeys.get(agent, id))) throw fault('NOT_FOUND', `There is no ${agent} account "${id}".`, 404);
+    const account = id ?? agentKeys.defaultId(agent);
+    if (!account) throw fault('API_KEY_MISSING', `No ${agent} account is set up in ADE (Settings, AI tools).`, 409);
+    return { account, auth: agentKeys.authOf(agent, account) };
+  },
+  events: async (projectId, chatId) => {
+    if (!/^[\w-]{1,128}$/.test(projectId) || !/^[\w-]{1,128}$/.test(chatId)) return [];
+    const text = await fs.readFile(path.join(dataRoot, projectId, 'chat', chatId, 'events.jsonl'), 'utf8').catch(() => '');
+    return text.split('\n').filter(Boolean).flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } });
+  },
+  git: sharedGitState,
+  message: busMessage,
+  changed: orchChanged,
+  waiting: orchId => orchInbox.waiting(orchId),
+  retired: (orchId, runnerId) => orchInbox.dropRunner(orchId, runnerId),
+  prefs: root => orchNotes.prefs(root),
+  excerpt: root => orchNotes.excerpt(root),
+  grant: (orchId, root) => orchAccess.grant(orchId, root),
+  released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
+  claimCount: (orchId, runnerId) => orchClaims.count(orchId, runnerId),
+  allow: (orchId, account) => orchLimits.allow(orchId, account),
+  // The folders an orchestrator may use, for its runners' write guard: its projects and, with automatic access, the dev folders.
+  reach: async orchId => { const scope = await scopeOf({ settings: orchSettings, config: await orchStore.config(orchId) }); return [...scope.projects, ...scope.devFolders]; },
+  findTask: (orchId, token) => orchLedger.find(orchId, token),
+  linkTask: (orchId, taskId, runnerId) => orchLedger.link(orchId, taskId, runnerId),
+  ledgerView: orchId => orchLedger.view(orchId)
+} });
+// The board's contents (orchestration/ledger.js): tasks with their steps, what runners report, decisions.
+const orchLedger = createLedger({ store: orchStore, host: { runners: orchId => orchRunners.brief(orchId), changed: orchChanged, released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
+  // The projects an orchestrator works in (its own list and where its runners are), each with its worktree rule and the size of its notes, and the claims there.
+  places: async (orchId, runners) => {
+    const config = await orchStore.config(orchId), roots = [...new Set([...config.projects, ...runners.filter(item => item.state !== 'archived').map(item => item.root)])];
+    return { projects: await Promise.all(roots.map(async root => ({ root, listed: config.projects.includes(root), worktree: (await orchNotes.prefs(root)).worktree, notes: await orchNotes.size(root) }))), claims: await orchClaims.board(orchId, roots) };
+  },
+  // The spending rules that hold right now, and the work that was put off.
+  spending: async orchId => ({ stops: (await orchLimits.view(orchId)).stops, queue: await orchQueue.board(orchId) }) } });
+// What waits on the user (orchestration/inbox.js): the runners' approvals and the questions asked with ask_user.
+const orchInbox = createInbox({ store: orchStore, host: {
+  chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
+  orchestratorChat: orchChat,
+  runnerChat: (orchId, runnerId) => orchRunners.chatOf(orchId, runnerId),
+  member: orchMember,
+  grant: (orchId, root) => orchAccess.grant(orchId, root),
+  changed: orchChanged
+} });
+// Where an orchestrator may work (orchestration/access.js): finding projects, adding one, asking the user for one.
+const orchAccess = createAccess({ store: orchStore, host: {
+  settings: () => orchSettings,
+  known: async () => [...new Set([...[...projects.values()].filter(project => !project.internal && !project.headless).map(project => project.root), ...(await readJson(path.join(dataRoot, 'recent.json'), []).catch(() => [])).map(item => item?.root).filter(root => typeof root === 'string' && path.isAbsolute(root))])],
+  reserved: () => [dataRoot],
+  ask: (orchId, request) => orchInbox.request(orchId, request),
+  about: async root => ({ worktree: (await orchNotes.prefs(root)).worktree, notes: await orchNotes.size(root) }),
+  changed: orchChanged
+} });
+// What ADE keeps about a project for the runners (orchestration/notes.js): its notes and whether runners there get their own worktree.
+const orchNotes = createNotes({ root: path.join(dataRoot, 'orchestration', 'projects'), store: orchStore, host: { folder: (orchId, requested) => orchAccess.folder(orchId, requested), changed: orchChanged } });
+// Who edits what (orchestration/claims.js): the claim table, and what a turn changed where it should not have.
+const orchClaims = createClaims({ root: path.join(dataRoot, 'orchestration'), store: orchStore, host: {
+  chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
+  member: orchMember,
+  // A runner's own places: its project, the folder it works in now (a worktree ADE made lies in the project's data folder), its extra folders.
+  allowed: async (orchId, runner, folder) => {
+    const project = projects.get(runner.projectId), state = project?.chats.get(runner.chatId)?.state();
+    return withinScope(folder, { settings: orchSettings, config: await orchStore.config(orchId) }, [runner.root, runner.cwd, state?.worktreeInfo?.path, ...(state?.addDirs ?? []), ...(project ? [path.join(project.directory, 'worktrees')] : [])].filter(Boolean));
+  },
+  note: (orchId, key, line) => orchRunners.waker.note(orchId, key, line),
+  notice: (orchId, notice) => orchInbox.notify(orchId, notice),
+  changed: orchChanged
+} });
+// The ports that are ADE's own: its server and the servers its plugins give the agents. A report may not frame them as "an app of the project".
+const adePorts = () => [Number(new URL(origin).port || 80), ...[...JSON.stringify(agentMcpServerList()).matchAll(/(?:127\.0\.0\.1|localhost):(\d{2,5})/g)].map(match => Number(match[1]))];
+// What a task produced, as blocks the user looks at (orchestration/reports.js). A block's files are read with the refusals of a chat's own media.
+const orchReports = createReports({ store: orchStore, host: {
+  chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
+  media: (place, wanted) => openChatMedia({ cwd: place.cwd, mediaDir: place.mediaDir, state: () => ({ cwd: place.activeCwd }) }, wanted),
+  file: async (cwd, wanted) => {
+    const workspace = new LocalWorkspace(cwd), target = await workspace.resolve(wanted).catch(() => { throw fault('INVALID_INPUT', 'The file must be inside the working folder.'); });
+    return { target, rel: path.relative(workspace.root, target) };
+  },
+  git: (cwd, args) => new Promise(resolve => execFile('git', ['-C', cwd, ...args], { windowsHide: true, timeout: 8000, maxBuffer: 4 << 20 }, (error, stdout) => resolve(error ? null : stdout))),
+  reserved: adePorts,
+  changed: orchChanged
+} });
+// What an orchestrator and its runners may spend (orchestration/limits.js): credit per account, the orchestrator's own rules, the `usage` tool.
+const orchUsage = (agent, account, { force = false } = {}) => verifyUsage?.(agent) ?? usage.status(agent, { force, account });
+const orchLimits = createLimits({ store: orchStore, host: {
+  settings: () => orchSettings,
+  accounts: () => agentKeys.status().agents,
+  usage: orchUsage,
+  chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
+  orchestratorCost: async orchId => { const entry = await orchStore.get(orchId), home = [...projects.values()].find(project => project.internal); return Number(home?.chats.get(entry?.chatId)?.state().costUsd) || 0; },
+  note: (orchId, key, line) => orchRunners.waker.note(orchId, key, line),
+  changed: orchChanged
+} });
+// Work an orchestrator put off (orchestration/queue.js): it runs at its time whether or not that chat is awake, and after a restart when its time has passed.
+const orchQueue = createQueue({ root: path.join(dataRoot, 'orchestration'), store: orchStore, host: {
+  run: (orchId, tool, args) => tool === 'runner_start' ? orchRunners.start(orchId, args) : orchRunners.send(orchId, args),
+  check: (orchId, tool, args) => orchRunners.precheck(orchId, tool, args),
+  usage: orchUsage,
+  defaultAccount: agent => agentKeys.defaultId(agent),
+  note: (orchId, key, line) => orchRunners.waker.note(orchId, key, line),
+  changed: orchChanged
+} });
+const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners, reports: orchReports, notes: orchNotes, claims: orchClaims, queue: orchQueue });
+// A runner that works without any output is reported to its orchestrator (runners.js tick), and the spending rules are looked at again (limits.js tick:
+// only for orchestrators with live runners or a stop). The queue keeps its own timer.
+setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
+setInterval(() => void orchRunners.sweep().catch(() => {}), 3_600_000).unref(); // parked runners past their keep time are retired
+
 // A chat is busy while it answers, waits for an approval or still runs a background subagent.
 const chatBusy = chat => chat.busy();
 // Releases everything a project holds. Without `force`, live terminals make it refuse so work is not killed by accident.
 // `detach` (server shutdown) leaves pty-host terminals running for the next server instead of killing them.
 // `keepChats` (default: with `detach`) leaves hosted chat agents running too; a plain quit ends them.
-function closeProject(project, { force = false, detach = false, keepChats = detach } = {}) {
+function closeProject(project, { force = false, detach = false, keepChats = detach, keepRunners = false } = {}) {
   return opening(project.id)(async () => {
     if (projects.get(project.id) !== project) return;
     const liveTerminals = [...project.terminals.values()].filter(terminal => !terminal.exited).length;
     if (!force && liveTerminals) throw fault('PROJECT_BUSY', `실행 중인 터미널 ${liveTerminals}개가 있습니다.`, 409);
-    const busyChats = [...project.chats.values()].filter(chatBusy).length;
+    // `keepRunners` (the user closes the project): runners go on working in it, so only what the window opened is closed and the project stays
+    // open without a window (headless) until its last runner is parked.
+    const runners = keepRunners ? [...project.chats.entries()].filter(([, chat]) => chat.role() === 'runner') : [];
+    const busyChats = [...project.chats.values()].filter(chat => chatBusy(chat) && !(runners.length && chat.role() === 'runner')).length;
     if (!force && busyChats) throw fault('PROJECT_BUSY', `응답 중이거나 백그라운드 작업이 있는 채팅 ${busyChats}개가 있습니다.`, 409);
+    if (runners.length) {
+      for (const socket of clients) socket.projects.delete(project.id);
+      project.watcher?.close(); project.watcher = null; closeGitWatch(project); project.headless = true;
+      for (const terminal of project.terminals.values()) terminal.native.close();
+      project.terminals.clear();
+      for (const [id, chat] of [...project.chats]) if (chat.role() !== 'runner') { project.chats.delete(id); await chat.close(); }
+      await project.save();
+      return;
+    }
     projects.delete(project.id);
     for (const socket of clients) socket.projects.delete(project.id);
     project.watcher?.close(); closeGitWatch(project);
@@ -1136,6 +1357,10 @@ async function feedbackRoute(action, input) {
     default: throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
   }
 }
+// What the internal project (the orchestrators' home) answers: its chats' conversation, and nothing that touches a folder or a shell.
+const INTERNAL_ACTIONS = new Set(['snapshot', 'chat/open', 'chat/history', 'chat/blocks', 'chat/media', 'chat/tool-output', 'chat/spend', 'chat/retry', 'chat/send', 'chat/btw', 'chat/btw-cancel',
+  'chat/cancel-steer', 'chat/interrupt', 'chat/stop-task', 'chat/approve', 'chat/allow-blocked', 'chat/set', 'chat/rename', 'chat/reset', 'chat/autocompact', 'chat/idlecompact', 'chat/limit', 'chat/mcp', 'chat/warm', 'chat/models', 'chat/model-catalog', 'chat/commands',
+  'chat/watch', 'chat/unwatch']);
 // `plugin`: the plugin whose workspace session asked (none for the window). The phone and other devices reach the app through the built-in remote plugin; what they send is the user's own.
 async function route(action, input, project, plugin = null) {
   if (action.startsWith('verify/plugins/') && verifyPlugins) return verifyPlugins.route(action.slice('verify/plugins/'.length), input);
@@ -1151,22 +1376,20 @@ async function route(action, input, project, plugin = null) {
       return { id, ...(tab && { tabId: tab.id, ...(tab.title && { tabTitle: tab.title }) }), projectId: item.id, project: path.basename(item.root), agent: chat.agent, sessionId: state.sessionId || '', title: state.chatTitle || '', status: state.status, cwd: chat.cwd, permissionMode: chat.agent === 'cursor' && state.runEverything === true ? 'bypassPermissions' : state.permissionMode, lastUser: chat.lastUserInstruction?.() ?? null, lastUsers: chat.recentUserInstructions?.() ?? [] };
     }));
   }
-  // The orchestrator panel and plugin (docs/ORCHESTRATOR.md): every open chat of this project (or of all open projects) with what looks wrong with it,
-  // what waits on the user and what the user asked for. `finish` is the request the panel or the plugin sends a chat that stopped short of the settings' "done".
-  if (action === 'orchestrator/overview') {
-    const scope = input.scope === 'all' ? [...projects.values()] : project ? [project] : [];
-    const holds = (pane, id) => !pane ? false : Array.isArray(pane.children) ? pane.children.some(child => holds(child, id)) : pane.id === id;
-    const value = await orchestratorOverview(scope.map(item => ({ id: item.id, name: path.basename(item.root), chats: item.chats, state: item.state })), {
-      settings: orchestratorConfig, tabOf: (item, id) => (item.state.ui?.paneTabs ?? []).find(candidate => holds(candidate.pane, id)) ?? null });
-    for (const agent of value.agents) if (agent.flags.includes('uncommitted') || agent.flags.includes('unpushed')) agent.finish = finishRequest(orchestratorConfig, agent.flags);
-    return value;
+  // The orchestration mode's tools (docs/ORCHESTRATOR.md), asked by the built-in orchestrator plugin for the chat that called it. The chat's role
+  // (and the orchestrator it belongs to) is read from the chat's own record here, never taken from the plugin or the agent: a chat with no role
+  // gets no tools, and a call is checked again.
+  if (action === 'orch/tools' || action === 'orch/tool') {
+    if (plugin !== 'orchestrator') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+    const self = input.self && typeof input.self === 'object' ? input.self : {};
+    const chat = projects.get(String(self.projectId ?? ''))?.chats.get(String(self.chatId ?? ''));
+    // The ids alone prove nothing (every chat reaches the same endpoint): only a call that carries this chat's own key is this chat's.
+    const own = chat && chatKeys.valid(String(self.projectId), String(self.chatId), self.key);
+    const caller = { projectId: String(self.projectId ?? ''), chatId: String(self.chatId ?? ''), role: own ? chat.role() : '', orch: own ? chat.orch() : '' };
+    if (action === 'orch/tools') return { tools: toolsFor(caller.role) };
+    return callTool(caller, text(input.name, '도구 이름', 64), input.args && typeof input.args === 'object' ? input.args : {});
   }
-  // The last messages of a chat as plain text (the user's and the agent's answers, no tools): what the orchestrator reads of another chat.
-  if (action === 'orchestrator/read') {
-    const chat = project?.chats.get(text(input.id, '채팅 ID', 128));
-    if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
-    return { id: input.id, status: chat.state().status, messages: transcriptTail(chat.replay(0).events, Number.isInteger(input.limit) ? Math.min(40, Math.max(1, input.limit)) : 8) };
-  }
+  if (action.startsWith('orch/')) return orchRoute(action, input, plugin);
   if (action === 'recent/remove') {
     const root = text(input.root, '프로젝트 경로');
     return registryWrite(async () => {
@@ -1256,14 +1479,16 @@ async function route(action, input, project, plugin = null) {
     return { changed };
   }
   if (action === 'project/close') {
-    if (!project) throw fault('NOT_FOUND', '프로젝트를 찾을 수 없습니다.', 404);
-    await closeProject(project, { force: input.force === true });
+    if (!project || project.internal) throw fault('NOT_FOUND', '프로젝트를 찾을 수 없습니다.', 404);
+    await closeProject(project, { force: input.force === true, keepRunners: true });
     return {};
   }
   if (action === 'agent/update-check') return cliUpdater(input.agent).check(input.force === true);
   if (action === 'agent/update') return cliUpdater(input.agent).update();
   if (action === 'readiness') return cachedReadiness(project?.root || os.homedir(), input.force === true);
   if (!project) throw fault('NOT_FOUND', '프로젝트를 먼저 여세요.', 404);
+  // ADE's own project (the orchestrators' home) holds chats and nothing else: no terminal, no file, no Git, no worktree, no shell command.
+  if (project.internal && !INTERNAL_ACTIONS.has(action)) throw fault('FORBIDDEN', '이 프로젝트에서는 할 수 없는 작업입니다.', 403);
   if (action.startsWith('chat/worktree/')) return chatWorktreeRoute(action, input, project);
   const repo = action.startsWith('git/') ? selectedRepository(project, input) : null;
   const runtime = repo ? (action === 'git/worktree-setting' || action === 'git/worktree/integrate' ? repo.sourceRuntime : repositoryRuntime(project, repo)) : project.runtime;
@@ -1321,7 +1546,6 @@ async function route(action, input, project, plugin = null) {
     }
     case 'ui': case 'ui/layout': {
       const next = action === 'ui' ? validateUi(input.ui) : { ...project.state.ui, paneTabs: validateLayout(input.paneTabs) };
-      if (plugin) next.paneTabs = keepOrchestrator(project.state.ui.paneTabs, next.paneTabs);
       const changed = JSON.stringify(next.paneTabs) !== JSON.stringify(project.state.ui.paneTabs);
       project.state.ui = next; await project.save();
       if (changed) broadcast(project, { type: 'ui/changed', paneTabs: next.paneTabs, ...(typeof input.clientId === 'string' && input.clientId.length <= 64 && { from: input.clientId }) });
@@ -1488,7 +1712,8 @@ async function route(action, input, project, plugin = null) {
       if (input.agent !== undefined && !['claude', 'codex', 'cursor'].includes(input.agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
       let chat = project.chats.get(id);
       if (!chat) {
-        if (project.chats.size + project.openingChats >= 16) throw fault('CHAT_LIMIT', '프로젝트당 최대 16개 채팅을 지원합니다.');
+        // Runners are counted by their orchestrator (orchestration/runners.js), not against the project's own chats.
+        if ([...project.chats.values()].filter(open => open.role() !== 'runner').length + project.openingChats >= 16) throw fault('CHAT_LIMIT', '프로젝트당 최대 16개 채팅을 지원합니다.');
         project.openingChats++;
         try {
           const cwd = input.path ? await workspace.resolve(text(input.path, '경로')).catch(async error => (await projectWorktree(project, input.path)) ?? Promise.reject(error)) : workspace.root;
@@ -1503,23 +1728,16 @@ async function route(action, input, project, plugin = null) {
           const account = input.account ?? (input.auth === 'login' ? CLI_ACCOUNT : input.auth === 'key' ? agentKeys.keyId(agent) : agentKeys.defaultId(agent));
           if (!account) throw fault('API_KEY_MISSING', 'API 키가 등록되어 있지 않습니다. 설정 → AI 툴에서 등록하세요.', 409);
           const auth = agentKeys.authOf(agent, account);
-          // The orchestrator (from the window only) starts on its own model, not on what the project's chats last picked.
-          const orchestrating = input.role === 'orchestrator' && !plugin;
-          // A model or effort asked for by name beats everything else (the last pick, the orchestrator's own); only what this agent can apply.
+          // A model or effort asked for by name beats everything else (the last pick); only what this agent can apply.
           if (input.model !== undefined && (typeof input.model !== 'string' || !(agent === 'cursor' ? /^[\w.\[\],=:-]{1,200}$/ : /^[\w.\[\]-]{1,100}$/).test(input.model))) throw fault('INVALID_INPUT', '잘못된 모델입니다.');
           if (input.effort !== undefined && (agent === 'cursor' || !EFFORTS.includes(input.effort))) throw fault('INVALID_INPUT', '잘못된 Effort입니다.');
           const asked = { ...(input.model !== undefined && { model: input.model }), ...(input.effort !== undefined && { effort: input.effort }) };
-          chat = await openChat(project, id, { cwd, agent, defaults: orchestrating ? { ...defaults, ...ORCHESTRATOR_MODEL[agent], ...asked, auth, account } : { ...defaults, ...(last && typeof last === 'object' ? last : {}), ...asked, auth, account } });
+          chat = await openChat(project, id, { cwd, agent, defaults: { ...defaults, ...(last && typeof last === 'object' ? last : {}), ...asked, auth, account } });
           // A plugin asks for the chat to be shown: windows with this project open add it as a tab (`background`: without moving to it).
           if (input.show === true) broadcast(project, { type: 'plugin/chat', id, agent, cwd, ...(input.background === true && { background: true }) });
         } finally { project.openingChats--; }
       }
       if (input.agent !== undefined && chat.agent !== input.agent) throw fault('INVALID_INPUT', '저장된 대화의 에이전트가 다릅니다.');
-      // The window's orchestrator tab opens its chat as the project's one orchestrator (see chat/role); a plugin cannot.
-      if (input.role === 'orchestrator' && !plugin && chat.role() !== 'orchestrator') {
-        for (const [other, item] of project.chats) if (other !== id && item.role() === 'orchestrator') await item.setRole('');
-        await chat.setRole('orchestrator');
-      }
       // `outline`: a device that saves data asks for the newest turns only (the older ones come with `chat/history` as it scrolls up).
       return { id, agent: chat.agent, user: os.userInfo().username, ...(input.outline === true && !input.since ? chat.page() : chat.replay(input.since, { slim: input.slim === true })) };
     });
@@ -1619,17 +1837,6 @@ async function route(action, input, project, plugin = null) {
       await chat.allowBlocked(input.toolUseIds, { retry: input.retry !== false });
       return {};
     }
-    // The one chat the user appoints to supervise the project (docs/ORCHESTRATOR.md). Its bus messages carry the delegation line, so only the window may
-    // set it: the route is in no plugin contract nor in builtinWorkspaceRequest, and a plugin session is refused here as well.
-    case 'chat/role': {
-      if (plugin) throw fault('FORBIDDEN', '오케스트레이터는 사용자만 지정할 수 있습니다.', 403);
-      const chat = project.chats.get(input.id);
-      if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
-      const role = input.role === 'orchestrator' ? 'orchestrator' : '';
-      if (role) for (const [id, other] of project.chats) if (id !== input.id && other.role() === role) await other.setRole('');
-      await chat.setRole(role);
-      return {};
-    }
     case 'chat/send': {
       const chat = project.chats.get(input.id);
       if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
@@ -1638,8 +1845,8 @@ async function route(action, input, project, plugin = null) {
       if (images.length > MAX_CHAT_IMAGES || images.some(image => !image || !mimes.includes(image.mime) || typeof image.data !== 'string' || image.data.length > MAX_IMAGE_BASE64 || !/^[A-Za-z0-9+/=]+$/.test(image.data))) throw fault('INVALID_INPUT', `이미지는 ${MAX_CHAT_IMAGES}장 이하의 PNG/JPEG/GIF/WebP만 보낼 수 있습니다.`);
       // Small JPEG thumbnails the chat shows in the thread (the full images only go to the agent). Anything malformed is just dropped.
       const previews = (Array.isArray(input.previews) ? input.previews : []).slice(0, images.length).filter(url => typeof url === 'string' && url.length <= MAX_PREVIEW_CHARS && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(url));
-      // `by: 'ade'`: the window's canned requests (the orchestrator panel's buttons). They go as the user's click but are not the user's own words,
-      // so they are not quoted to other agents or listed as a request. A plugin is marked by the server whatever it says.
+      // `by: 'ade'`: a canned request from the window (a button). It goes as the user's click but is not the user's own words,
+      // so it is not quoted to other agents or listed as a request. A plugin is marked by the server whatever it says.
       chat.setInteractiveUi(input.interactiveUi);
       const prompt = typeof input.text === 'string' ? pluginPrompt(input.text, pluginSlash, chat.state().slashCommands) : undefined;
       return await chat.send(input.text, images.map(({ mime, data }) => ({ mime, data })), { steer: input.steer === true, artifact: input.artifact === true, previews, clientMessageId: input.clientMessageId, ...(prompt && { prompt }), ...(plugin && plugin !== 'mooner-remote' ? { by: 'plugin' } : input.by === 'ade' && { by: 'ade' }) }) ?? {};
@@ -1694,6 +1901,8 @@ async function route(action, input, project, plugin = null) {
     case 'chat/set': {
       const chat = project.chats.get(input.id);
       if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+      // A runner's extra folders stay inside its orchestrator's projects unless the user adds one in the window (orchestration/access.js).
+      if (plugin && input.addDirs !== undefined && chat.role?.() === 'runner') { const own = await orchStore.config(chat.orch()); for (const dir of Array.isArray(input.addDirs) ? input.addDirs : []) await extraFolder(dir, { settings: orchSettings, config: own }); }
       await chat.set({ auth: input.auth, account: input.account, configOption: input.configOption, model: input.model, effort: input.effort, worktree: input.worktree, addDirs: input.addDirs, permissionMode: input.permissionMode, sandbox: input.sandbox, network: input.network, runEverything: input.runEverything });
       // Remembered per project and agent for the next new chat: the mode, and the model with its effort as a pair (a new model drops the old effort,
       // like the chat itself does). bypassPermissions is never inherited. A Cursor model the CLI rejects is forgotten on the next start.
@@ -1701,8 +1910,8 @@ async function route(action, input, project, plugin = null) {
       if (ok(input.permissionMode) && input.permissionMode !== 'bypassPermissions') pick.permissionMode = input.permissionMode;
       if (input.model !== undefined) { pick.model = ok(input.model) ? input.model : null; pick.effort = ok(input.effort) ? input.effort : null; }
       else if (input.effort !== undefined) pick.effort = ok(input.effort) ? input.effort : null;
-      // The orchestrator's own picks stay in that chat: they are neither its default nor the next ordinary chat's.
-      if (Object.keys(pick).length && chat.role() !== 'orchestrator') {
+      // What an orchestrator or a runner runs on stays in that chat: it is not the next ordinary chat's default.
+      if (Object.keys(pick).length && !chat.role()) {
         const file = path.join(project.directory, 'last-picks.json'), all = await readJson(file, {}).catch(() => ({}));
         const merged = Object.fromEntries(Object.entries({ ...all[chat.agent], ...pick }).filter(([, value]) => value != null));
         await writeJson(file, { ...all, [chat.agent]: merged }).catch(() => {});
@@ -1741,6 +1950,8 @@ async function route(action, input, project, plugin = null) {
     case 'chat/reset': await project.chats.get(input.id)?.reset({ force: input.force === true }); return {};
     case 'chat/close': {
       const chat = project.chats.get(input.id);
+      // A runner shown in a tab: closing the tab only takes it off the screen. Its orchestrator parks or retires it (runner_close).
+      if (chat?.role() === 'runner') return {};
       if (chat) { project.chats.delete(input.id); await chat.close({ forget: input.forget === true, ...(typeof input.archiveAs === 'string' && { archiveAs: input.archiveAs }) }); }
       return {};
     }
@@ -1999,6 +2210,17 @@ const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, origin);
     if ((url.pathname === '/chat-media' || url.pathname === '/project-media') && (request.method === 'GET' || request.method === 'HEAD')) {
       await (url.pathname === '/chat-media' ? serveChatMedia : serveProjectMedia)(request, response, url.searchParams);
+    } else if (url.pathname === '/orch-media' && (request.method === 'GET' || request.method === 'HEAD')) {
+      // A picture or video a report holds (orchestration/reports.js): only what a block of that report names.
+      if (!authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
+      const named = key => text(url.searchParams.get(key), '보고서 파일', 64);
+      await sendMedia(request, response, await orchReports.media(named('orch'), named('report'), named('asset')));
+    } else if (url.pathname === '/orch-app-frame.html' && request.method === 'GET') {
+      // The one page that frames a running app of this computer for a report (orchestration/app-frame.js): its policy allows that app and nothing else.
+      if (!authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
+      const app = appUrl(url.searchParams.get('url'), adePorts());
+      response.setHeader('Content-Security-Policy', appFrameCsp(app)); response.setHeader('Content-Type', 'text/html; charset=utf-8'); response.setHeader('Cache-Control', 'no-store');
+      response.end(appFrameHtml(app));
     } else if (url.pathname.startsWith('/api/')) {
       if (request.method !== 'POST' || !trusted(request)) throw fault('UNTRUSTED_ORIGIN', '동일 출처 POST만 허용됩니다.', 403);
       const wideBody = url.pathname.startsWith('/api/feedback/image/') || url.pathname === '/api/files/upload' || (verifyPlugins && url.pathname === '/api/verify/plugins/uploadZip');
@@ -2285,7 +2507,16 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
     if (terminal) terminal.openedBy = plugin;
   }
   // The bus tag and role reach built-in plugins only (never the window's or another plugin's answer): the tag is what makes a bus header ADE's own.
-  if (internal) return action === 'chat/peers' && Array.isArray(value) ? value.map(peer => { const chat = projects.get(peer.projectId)?.chats.get(peer.id); return { ...peer, worktree: peerWorktree(chat), busTag: chat?.busTag?.() ?? '', role: chat?.role?.() ?? '' }; }) : value;
+  // An orchestrator's entry also says what it may hand out (the bus writes that into the header of what it sends, bus.mjs): to its own runners
+  // always, to ordinary chats only when the user turned that on for it; and what may be done with finished work under the user's settings.
+  if (internal) {
+    if (action !== 'chat/peers' || !Array.isArray(value)) return value;
+    return Promise.all(value.map(async peer => {
+      const chat = projects.get(peer.projectId)?.chats.get(peer.id), role = chat?.role?.() ?? '', orch = chat?.orch?.() ?? '';
+      const own = role === 'orchestrator' ? await orchStore.config(orch).catch(() => null) : null;
+      return { ...peer, worktree: peerWorktree(chat), busTag: chat?.busTag?.() ?? '', role, orch, ...(own && { delegates: own.adeChats === 'delegate', finish: finishLine(effective(orchSettings, own).commit) }) };
+    }));
+  }
   // After the contract's filter (what a plugin may see), and only for the replies worth it on a phone's slow link (web/src/transport.ts asks).
   const result = workspaceContract.result(action, value);
   // Answers that rarely change: a device that holds one gets `unchanged` instead of it again (remote-ui.js cachedReply).
@@ -2334,6 +2565,10 @@ pluginBufferTimer.unref();
 // The category is always "coding": wakatime-cli 2.28 drops a plugin's "ai coding" heartbeats once `--sync-ai-disabled` is passed, and
 // that flag is what keeps each call from re-reading every transcript. AI activity comes from the CLI's own sync (`wakatimeAiSync`).
 applyAppState(await readJson(path.join(dataRoot, 'app-state.json'), null));
+// Runners that were live when the last server stopped are opened again, so what their agents do goes on being stored and told to their orchestrators.
+void orchRunners.recover().catch(error => console.warn(`러너를 다시 열지 못했습니다: ${error.message}`)).then(() => orchRunners.sweep()).catch(() => {}).then(() => orchInbox.recover()).then(() => orchClaims.recover()).catch(() => {})
+  // What came due while ADE was closed runs now, once the runners are back.
+  .then(() => orchQueue.recover()).catch(error => console.warn(`예약한 작업을 실행하지 못했습니다: ${error.message}`));
 applyMcpServers();
 const agentWorking = project => [...project.terminals.values()].some(terminal => !terminal.exited && terminal.status.status?.state === 'working')
   || [...project.chats.values()].some(chat => chat.working());
@@ -2346,6 +2581,7 @@ function wakatimePulse() {
   for (const project of projects.values()) {
     if (!agentWorking(project)) continue;
     agentWorked = true;
+    if (project.internal) continue; // ADE's own folder is not a project to report time on
     if (windowOpen && wakatimeBackground && project !== active) beats.push(beat(project));
   }
   wakatime.pulse(beats, { agentWorked });

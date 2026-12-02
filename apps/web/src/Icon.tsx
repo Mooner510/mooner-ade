@@ -109,7 +109,8 @@ const glyphs = {
   shapeArrow: 'north_east',
   plan: 'assignment',
   statusBar: 'call_to_action',
-  globe: 'public'
+  globe: 'public',
+  hub: 'hub'
 } as const;
 
 // VS Code's ribbon, shared by Insiders and VSCodium (the tint is in CSS).
