@@ -15,6 +15,11 @@ const section = label => clickExact('.settings-nav button', label);
 const marketTab = `[...document.querySelectorAll('[role=tab]')].some(b=>b.textContent.startsWith('마켓'))`;
 const row = name => `[...document.querySelectorAll('.plugin-market-row')].find(r=>r.querySelector('.plugin-row-name strong')?.textContent===${JSON.stringify(name)})`;
 const note = (version, date, items) => ({ version, date, items });
+// The notes: a list of versions (one selected) and the selected version's pane. In the market they are in a dialog, on the plugin page inline.
+const DLG = 'dialog.plugin-notes-dialog[open]';
+const rail = (root = DLG) => c.ev(`return [...document.querySelectorAll('${root} .plugin-notes-rail [role=tab]')].map(b=>[b.querySelector('strong').textContent, b.getAttribute('aria-selected')==='true'])`);
+const pane = (root = DLG) => c.ev(`const p=document.querySelector('${root} .plugin-notes-pane'); return [p.querySelector('header strong').textContent, [...p.querySelectorAll('.plugin-notes-kind')].map(e=>e.textContent)]`);
+const closeDialog = async () => { await c.ev(`document.querySelector('${DLG} > header button').click(); return 1`); await c.waitFor(`!document.querySelector('${DLG}')`, 5000); };
 const tag = Date.now().toString(36).slice(-4), ID = `notes-${tag}`, BARE = `bare-${tag}`, D = `노트 데모 ${tag}`, B = `노트 없음 ${tag}`; // new ids every run: the fake Hub and the installed plugins outlive a run
 const NOTES_1 = [note('1.0.0', '2026-11-20', [{ kind: '신규 기능', title: '첫 기능', text: '처음 나온 기능이에요.' }]), note('0.9.0', '2026-11-01', [{ kind: '개선', title: '다듬었어요', text: '속도를 다듬었어요.' }])];
 const NOTES_2 = [note('1.1.0', '2026-12-01', [{ kind: '버그 수정', title: '멈춤을 고쳤어요', text: '가끔 멈추던 문제를 고쳤어요.' }, { kind: '신규 기능', title: '새 버튼', text: '새 버튼이 생겼어요.' }]), ...NOTES_1];
@@ -27,19 +32,19 @@ const skipTour = async () => {
 };
 await check('notes.open', '설정 → 플러그인을 연다', async () => {
   await c.ev(`location.reload(); return 1`); await sleep(4000); await c.shot("notes-0-reloaded"); // a page left open by an earlier run keeps its own state; a hidden tab draws a frame only for a screenshot
-  await c.waitFor(`!!document.querySelector('.tour, button[aria-label="설정"], button.recent-open')`, 20000);
+  await c.waitFor(`!!document.querySelector('.tour, button[aria-label^="설정"], button.recent-open')`, 20000);
   // A session that runs a newer version than it last saw opens the 변경 내역 window over everything.
   for (let i = 0; i < 4 && await c.ev(`return !!document.querySelector('.changelog[open]:not(.closing)')`); i++) { await c.ev(`document.querySelector('.changelog').dispatchEvent(new Event('cancel', { cancelable: true })); return 1`); await sleep(400); }
   await skipTour();
-  if (!await c.ev(`return !!document.querySelector('button[aria-label="설정"]')`)) {
-    for (let i = 0; i < 5 && !await c.ev(`return !!document.querySelector('button[aria-label="설정"]')`); i++) { await sleep(1000); await c.clickSel('button.recent-open').catch(() => {}); await sleep(2500); }
-    await c.waitFor(`!!document.querySelector('button[aria-label="설정"]')`, 20000);
+  if (!await c.ev(`return !!document.querySelector('button[aria-label^="설정"]')`)) {
+    for (let i = 0; i < 5 && !await c.ev(`return !!document.querySelector('button[aria-label^="설정"]')`); i++) { await sleep(1000); await c.clickSel('button.recent-open').catch(() => {}); await sleep(2500); }
+    await c.waitFor(`!!document.querySelector('button[aria-label^="설정"]')`, 20000);
   }
   await c.ev(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='알겠어요')?.click(); return 1`);
   const navOpen = `[...document.querySelectorAll('button')].some(b=>/플러그인$/.test(b.textContent.trim()))`;
   for (let i = 0; i < 4 && !await c.ev(`return ${navOpen}`); i++) {
     await c.ev(`document.querySelector('.changelog[open]:not(.closing)')?.dispatchEvent(new Event('cancel', { cancelable: true })); return 1`); await sleep(500);
-    await c.clickSel('button[aria-label="설정"]'); await sleep(2000);
+    await c.clickSel('button[aria-label^="설정"]'); await sleep(2000);
   }
   await c.waitFor(navOpen, 10000);
   await section('플러그인');
@@ -62,12 +67,17 @@ await check('notes.market', '마켓 줄에 변경 내역이 접혀 있고, 펼�
   await c.waitFor(`!!${row(D)} && !!${row(B)}`, 15000);
   ok(await c.ev(`return !!${row(D)}?.querySelector('.plugin-market-notes-toggle')`), 'toggle on the plugin with notes');
   ok(!await c.ev(`return !!${row(B)}?.querySelector('.plugin-market-notes-toggle')`), 'no toggle without notes');
-  ok(!await c.ev(`return !!${row(D)}?.querySelector('.plugin-notes')`), 'folded at first');
+  ok(!await c.ev(`return !!document.querySelector('${DLG}')`), 'no dialog at first');
   await c.ev(`${row(D)}.querySelector('.plugin-market-notes-toggle').click(); return 1`);
-  await c.waitFor(`!!${row(D)}?.querySelector('.plugin-notes')`, 5000);
-  const state = await c.ev(`const r=${row(D)}; return [...r.querySelectorAll('.plugin-notes > ol > li')].map(li=>[li.querySelector('strong').textContent, li.hasAttribute('data-open')])`);
-  eq(state, [['v1.0.0', true], ['v0.9.0', false]]);
-  await c.shot('notes-1-market');
+  await c.waitFor(`!!document.querySelector('${DLG} .plugin-notes')`, 5000);
+  eq(await rail(), [['v1.0.0', true], ['v0.9.0', false]]);
+  eq(await pane(), ['v1.0.0', ['신규 기능']]);
+  // One at a time: picking the other version swaps the pane and closes nothing else.
+  await c.ev(`[...document.querySelectorAll('${DLG} .plugin-notes-rail [role=tab]')][1].click(); return 1`);
+  eq(await rail(), [['v1.0.0', false], ['v0.9.0', true]]);
+  eq(await pane(), ['v0.9.0', ['개선']]);
+  await sleep(500); await c.shot('notes-1-market');
+  await closeDialog();
 });
 await check('notes.installed', '설치하면 상세 페이지의 변경 내역이 패키지 안의 changelog.json에서 나온다', async () => {
   await c.ev(`${row(D)}.querySelector('button.primary').click(); return 1`);
@@ -77,8 +87,9 @@ await check('notes.installed', '설치하면 상세 페이지의 변경 내역�
   await c.clickSel(`.plugin-row[aria-label="${D} 열기"]`);
   await c.waitFor(`!!document.querySelector('.plugin-detail-head')`);
   await c.waitFor(`[...document.querySelectorAll('.plugin-section h4')].some(h=>h.textContent.trim()==='변경 내역')`, 5000);
-  const versions = await c.ev(`return [...document.querySelectorAll('.plugin-notes > ol > li')].map(li=>[li.querySelector('strong').textContent, li.hasAttribute('data-open'), li.textContent.includes('지금 버전')])`);
-  eq(versions, [['v1.0.0', true, true], ['v0.9.0', false, false]]);
+  const versions = await c.ev(`return [...document.querySelectorAll('.plugin-notes-rail [role=tab]')].map(b=>[b.querySelector('strong').textContent, b.getAttribute('aria-selected')==='true'])`);
+  eq(versions, [['v1.0.0', true], ['v0.9.0', false]]);
+  ok(await c.ev(`return document.querySelector('.plugin-notes-pane header').textContent.includes('지금 버전')`), 'the installed version is tagged');
   const kinds = await c.ev(`return [...document.querySelectorAll('.plugin-notes-items > li')].map(li=>li.querySelector('.plugin-notes-kind').textContent)`);
   eq(kinds, ['신규 기능']);
   await c.shot('notes-2-detail');
@@ -89,23 +100,28 @@ await check('notes.update', '새 버전이 있으면 마켓 줄이 새 소식을
   await tab('마켓'); await c.clickSel('button[aria-label="목록 새로고침"]');
   await c.waitFor(`${row(D)}?.textContent.includes('새 소식 1')`, 15000);
   await c.ev(`${row(D)}.querySelector('.plugin-market-notes-toggle').click(); return 1`);
-  await c.waitFor(`!!${row(D)}?.querySelector('.plugin-notes')`, 5000);
-  const state = await c.ev(`return [...${row(D)}.querySelectorAll('.plugin-notes > ol > li')].map(li=>[li.querySelector('strong').textContent, li.hasAttribute('data-open'), li.hasAttribute('data-new')])`);
+  await c.waitFor(`!!document.querySelector('${DLG} .plugin-notes')`, 5000);
+  const state = await c.ev(`return [...document.querySelectorAll('${DLG} .plugin-notes-rail [role=tab]')].map(b=>[b.querySelector('strong').textContent, b.getAttribute('aria-selected')==='true', b.hasAttribute('data-new')])`);
   eq(state, [['v1.1.0', true, true], ['v1.0.0', false, false], ['v0.9.0', false, false]]);
-  await c.shot('notes-3-market-update');
+  eq(await pane(), ['v1.1.0', ['신규 기능', '버그 수정']]);
+  await sleep(500); await c.shot('notes-3-market-update');
+  await closeDialog();
   await tab('설치한 플러그인'); await c.clickSel(`.plugin-row[aria-label="${D} 열기"]`);
   await c.waitFor(`[...document.querySelectorAll('.plugin-section h4')].some(h=>h.textContent.trim()==='변경 내역')`, 5000);
-  const detail = await c.ev(`return [...document.querySelectorAll('.plugin-notes > ol > li')].map(li=>[li.querySelector('strong').textContent, li.hasAttribute('data-open')])`);
+  const detail = await c.ev(`return [...document.querySelectorAll('.plugin-notes-rail [role=tab]')].map(b=>[b.querySelector('strong').textContent, b.getAttribute('aria-selected')==='true'])`);
   eq(detail, [['v1.1.0', true], ['v1.0.0', false], ['v0.9.0', false]]);
   await c.shot('notes-4-detail-update');
   await c.clickSel('button.plugin-back');
 });
 await check('notes.unsafe', '글은 텍스트로만 그려진다', async () => {
   await test('publish', { id: ID, version: '1.1.0', name: D, description: '패치노트가 있는 플러그인', notes: [note('1.1.0', '2026-12-01', [{ kind: '개선', title: '<img src=x onerror=alert(1)>', text: '<b>굵게</b>' }])] });
-  await tab('마켓'); await c.clickSel('button[aria-label="목록 새로고침"]'); await sleep(1500);
+  await tab('마켓'); await c.clickSel('button[aria-label="목록 새로고침"]'); await sleep(4000);
   await c.waitFor(`!!${row(D)}?.querySelector('.plugin-market-notes-toggle')`, 10000);
-  const html = await c.ev(`const r=${row(D)}; if(!r.querySelector('.plugin-notes')) r.querySelector('.plugin-market-notes-toggle').click(); await new Promise(x=>setTimeout(x,300)); return r.querySelector('.plugin-notes').innerHTML`);
+  await c.ev(`${row(D)}.querySelector('.plugin-market-notes-toggle').click(); return 1`);
+  await c.waitFor(`!!document.querySelector('${DLG} .plugin-notes')`, 5000);
+  const html = await c.ev(`return document.querySelector('${DLG} .plugin-notes').innerHTML`);
   ok(!/<img/.test(html) && html.includes('&lt;b&gt;'), html);
+  await closeDialog();
 });
 console.log('problems', JSON.stringify(c.problems));
 writeFileSync(join(S, 'results-plugin-notes.json'), JSON.stringify(getResults(), null, 1));

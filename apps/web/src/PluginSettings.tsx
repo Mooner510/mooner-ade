@@ -705,7 +705,7 @@ function PluginDetail({ plugin, marketNotes, enabled, busy, notice, run, bridge,
       <Provides plugin={plugin} busy={busy} run={run} bridge={bridge} />
     </Section>}
 
-    {notes.length > 0 && <Section title="변경 내역" hint={plugin.update?.available ? `지금 v${plugin.version} · 새 버전의 내용이 먼저 열려 있어요.` : undefined}>
+    {notes.length > 0 && <Section title="변경 내역" hint={plugin.update?.available ? `지금 v${plugin.version}, 버전을 누르면 그 내용을 볼 수 있어요.` : undefined}>
       <PluginNotes notes={notes} installed={plugin.builtin ? null : plugin.version} />
     </Section>}
 
