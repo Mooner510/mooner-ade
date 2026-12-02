@@ -264,3 +264,21 @@ test('the subagent tally follows appended events, a /clear and a replaced list l
   events.push(sub(7, 'd', 90)); same();
   assert.equal(tally(events, 0), 0);
 });
+
+test('stats: a transcript read again parses only what was appended and comes out like a fresh read; a rewritten file is read anew', async () => {
+  const { appendFile } = await import('node:fs/promises');
+  const first = [user(0, 'a'), assistant('m1', 'r1', 1, usage(10, 5, 1000, 0))];
+  const { root, file } = await fixture(first);
+  const fresh = async lines => { const other = await fixture(lines); try { return await readSessionStats([other.file], [at(0)]); } finally { await rm(other.root, { recursive: true, force: true }); } };
+  try {
+    assert.equal((await readSessionStats([file], [at(0)])).requests, 1);
+    const more = [user(2, 'b'), assistant('m2', 'r2', 3, usage(20, 7, 2000, 500))];
+    await appendFile(file, more.join('\n')); // the last line has no newline yet
+    assert.deepEqual(await readSessionStats([file], [at(0)]), await fresh([...first, ...more]));
+    const last = [assistant('m3', 'r3', 4, usage(30, 9, 3000, 0))];
+    await appendFile(file, `\n${last.join('\n')}\n`);
+    assert.deepEqual(await readSessionStats([file], [at(0)]), await fresh([...first, ...more, ...last]));
+    await writeFile(file, [user(0, 'x'), assistant('n1', 'q1', 1, usage(1, 1, 1, 0))].join('\n') + '\n');
+    assert.equal((await readSessionStats([file], [at(0)])).requests, 1, 'a shorter rewrite starts over');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

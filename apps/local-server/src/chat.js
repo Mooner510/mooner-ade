@@ -1992,13 +1992,30 @@ export { collectCommandMetadata, listCommands, lookupCommandMeta, mergeCommandCa
 // What each alias means comes from the CLI's own catalog (`provider_alias_targets`, fetched with the user's login):
 // { alias: { default, perProvider: { bedrock, vertex, ... } } }. Read from the file, so it costs no CLI start.
 const idLike = value => typeof value === 'string' && /^[\w.-]{1,100}$/.test(value);
+// The catalog files, parsed once per version of each file (size and mtime): every chat open and model menu asks for them.
+const catalogFiles = new Map();
+async function readCatalogFiles(dir) {
+  const out = [];
+  for (const name of await fs.readdir(dir).catch(() => [])) {
+    if (!name.endsWith('-cc.json')) continue;
+    const file = path.join(dir, name), info = await fs.stat(file).catch(() => null);
+    if (!info) continue;
+    let kept = catalogFiles.get(file);
+    if (!kept || kept.size !== info.size || kept.mtimeMs !== info.mtimeMs) {
+      let data = null; try { data = JSON.parse(await fs.readFile(file, 'utf8')); } catch {}
+      kept = { size: info.size, mtimeMs: info.mtimeMs, data }; catalogFiles.set(file, kept);
+      if (catalogFiles.size > 32) catalogFiles.delete(catalogFiles.keys().next().value);
+    }
+    if (kept.data) out.push(kept.data);
+  }
+  return out;
+}
 export async function readAliasTargets(home = os.homedir()) {
   const dir = path.join(home, '.claude', 'cache', 'model-catalog');
   let best = null;
-  for (const name of await fs.readdir(dir).catch(() => [])) {
-    if (!name.endsWith('-cc.json')) continue;
+  for (const file of await readCatalogFiles(dir)) {
     try {
-      const file = JSON.parse(await fs.readFile(path.join(dir, name), 'utf8')), targets = file?.catalog?.config?.provider_alias_targets;
+      const targets = file?.catalog?.config?.provider_alias_targets;
       if (targets && typeof targets === 'object' && Number(file.fetchedAt) > (best?.at ?? 0)) best = { at: Number(file.fetchedAt), targets };
     } catch {}
   }
@@ -2059,10 +2076,9 @@ export async function fetchApiModelCatalog({ apiKey, baseURL, timeoutMs = 10_000
 export async function readModelCatalog(home = os.homedir()) {
   const dir = path.join(home, '.claude', 'cache', 'model-catalog');
   let best = null;
-  for (const name of await fs.readdir(dir).catch(() => [])) {
-    if (!name.endsWith('-cc.json')) continue;
+  for (const file of await readCatalogFiles(dir)) {
     try {
-      const file = JSON.parse(await fs.readFile(path.join(dir, name), 'utf8')), models = file?.catalog?.config?.models;
+      const models = file?.catalog?.config?.models;
       if (Array.isArray(models) && Number(file.fetchedAt) > (best?.at ?? 0)) best = { at: Number(file.fetchedAt), models };
     } catch {}
   }
