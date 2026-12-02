@@ -52,7 +52,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **재시작**: 서버가 시작할 때 오케스트레이터 채팅과 `live` 러너를 다시 엽니다. 프로젝트 폴더가 없어진 러너는 `parked`가 됩니다.
 - **채팅별 키**(`orchestration/keys.js`): 모든 채팅이 같은 MCP 주소와 토큰을 쓰므로 채팅 id만으로는 누가 불렀는지 증명되지 않습니다. 서버가 채팅 id를 서명해(`<데이터 폴더>/orchestration/key`) 그 채팅의 MCP 파일에 `X-Ade-Key`로 넣고, 도구 호출은 그 키가 맞을 때만 그 채팅의 것으로 봅니다.
 
-오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `ask_user`, `task_upsert`, `decision_log`, `report_publish`, `projects_find`, `project_register`, `project_request`, `claims_list`, `claims_release`, `notes_read`, `notes_write`, `usage`, `queue_add`, `queue_list`, `queue_cancel`. 러너의 도구: `ask_user`, `task_done`, `report_block`, `claim`, `release`, `notes_read`, `notes_append`.
+오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `runner_compact`, `ask_user`, `task_upsert`, `decision_log`, `report_publish`, `projects_find`, `project_register`, `project_request`, `claims_list`, `claims_release`, `notes_read`, `notes_write`, `usage`, `queue_add`, `queue_list`, `queue_cancel`. 러너의 도구: `ask_user`, `task_done`, `report_block`, `claim`, `release`, `notes_read`, `notes_append`.
 
 ## 확인 필요
 
@@ -172,6 +172,25 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **사용자**: 보드 작업 목록의 "예약"에 대기 항목과 지난 하루의 실패가 나옵니다. 취소(`orch/queue/cancel`, 오케스트레이터에게 알림)와 지금 실행(`orch/queue/run`, 창 조건은 묻지 않음)을 할 수 있습니다. 지금 실행이 지금만 막는 이유로 안 되면 이유를 알리고 예약은 그대로 둡니다.
 - 보관한 오케스트레이터의 예약은 때가 되면 취소되고, 지운 오케스트레이터의 예약은 함께 지워집니다.
 
+## 압축
+
+러너의 컨텍스트가 언제 요약되는지는 두 층으로 정합니다. 자동 압축 창은 안전망이고, 실제 정리는 작업 경계에서 오케스트레이터가 판단합니다(이어 쓰기, `runner_compact`, 은퇴).
+
+- **창**: 러너는 설정 `orchestration.compact.window`(기본 388,000 토큰, 0은 끔)로 시작합니다. 오케스트레이터가 `runner_start`의 `compact_window`나 `runner_set`으로 러너 하나의 창을 바꿉니다(50,000에서 2,000,000, 0은 끔). 장부의 러너 줄에 `compactWindow`로 남습니다.
+- **채팅에 전하는 법**(`chat.js`의 `setCompactWindow`, meta `compactWindow`): 러너 채팅에만 쓰고, 일반 채팅은 전과 같이 사용자의 CLI 설정을 그대로 따릅니다.
+
+| AI 에이전트 | 방법 |
+| --- | --- |
+| Claude | 채팅의 `--settings` 파일에 `autoCompactEnabled`, `autoCompactWindow`(`claude-auto-compact.js`의 `chatCompactSettings`). CLI가 사용자 설정 뒤에 읽으므로 이깁니다. 100,000 미만은 100,000으로 올리고, 모델의 창 이상이면 창을 넘기지 않아 CLI가 스스로 정합니다. 0이면 `autoCompactEnabled: false` |
+| Codex | 스레드 설정 `model_auto_compact_token_limit`. 끌 수는 없습니다 |
+| Cursor | 조절할 수 없습니다. 도구가 그렇게 답합니다 |
+
+- **바뀌는 때**: CLI는 시작할 때 창을 읽습니다. 실행 중인 러너의 창을 바꾸면 조용해졌을 때 프로세스만 다시 띄웁니다(대화는 그대로).
+- **유휴 압축**: Claude 러너는 설정 `orchestration.compact.idle`(기본 켬)에 따라 캐시가 식기 전에 압축합니다(채팅의 `idleCompact`). `runner_set`의 `idle_compact`로 러너마다 바꿉니다.
+- **`runner_compact`**: 쉬고 있는 러너에게 ADE가 `/compact`를 보냅니다(한 턴이므로 끝나면 오케스트레이터에게 알림). 한 번도 턴을 끝내지 않은 러너와 작업 중인 러너는 거부합니다. 사용 제한이 걸린 계정에서도 거부합니다.
+- **기록**: 에이전트가 압축을 알리면(자동, 수동, 유휴) 러너 줄의 `compactions`에 `{ at, trigger, pre, post }`로 남기고(최근 20개) 일지에 `compact`로 적습니다. `overview`는 창, 유휴 압축 여부, 횟수와 마지막 압축을 돌려줍니다.
+- 화면: 러너 줄에 컨텍스트 크기와 압축되는 지점(모델의 창보다 작을 때), 압축 횟수가 나오고, 횟수에 올리면 마지막 압축의 전후 크기가 보입니다.
+
 ## 채팅 판정
 
 `apps/local-server/src/orchestrator.js`는 채팅 하나의 상태를 판정하는 순수 함수입니다. 오케스트레이터의 현황 도구가 씁니다.
@@ -209,6 +228,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - `tests/orchestration-claims.test.mjs`: 선점과 거절, 오케스트레이터 사이의 공유, 해제되는 때, 재시작 뒤 정리, 턴 끝 감지와 알림 카드, 일반 채팅의 약한 선점. 두 파일은 `tests/orchestration-helpers.mjs`의 대역 서버를 같이 씁니다.
 - `tests/orchestration-limits.test.mjs`: 제한 규칙 검증과 저장, API 키 계정의 허용과 상한, 구독 계정의 창 소진과 추가 사용, 오케스트레이터 제한(전체 비용, 계정별 창, 계정 하나), 정지와 해제, `usage` 도구.
 - `tests/orchestration-queue.test.mjs`: 넣기 검증, 제때 실행과 알림, 꺼져 있던 동안 지난 예약, 창 초기화 대기와 옮기기, 취소와 지금 실행, 미루기와 실패, 오케스트레이터 보관과 삭제. 시계와 타이머는 가짜입니다.
+- `tests/orchestration-compact.test.mjs`: 러너의 창(설정, 오케스트레이터의 선택, 에이전트별 한계), `runner_set`, `runner_compact`, 압축 기록. 채팅 쪽은 `tests/claude-auto-compact.test.mjs`(창의 우선순위와 설정 파일 내용), `tests/chat-session.test.mjs`(실제 세션: 넘기는 값, 표시, 바꿀 때 재시작), `tests/chat-launch-files.test.mjs`에 있습니다.
 - `scripts/verify/t-orchestration-queue.mjs`: 화면(예약 목록, 취소, 사용 제한 줄). 예약과 정지는 세션 데이터에 써 넣고 서버를 다시 읽힙니다.
 - `scripts/verify/t-orchestration-access.mjs`: 화면(프로젝트 요청 카드와 알림 카드, 프로젝트 목록, worktree 규칙, 메모 편집, 선점 해제). 카드와 선점은 세션 데이터에 써 넣고 서버를 다시 읽힙니다.
 - `scripts/verify/t-orchestration-inbox.mjs`: 화면(스위치의 개수, 카드, 답하기와 닫기, 러너 승인). 공용 세션에는 내장 플러그인이 없어 질문을 장부에 써 넣고 서버를 다시 읽힙니다. 승인 부분은 세션의 `claude`가 가짜일 때만 돕니다.

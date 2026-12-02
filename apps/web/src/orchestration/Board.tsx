@@ -13,10 +13,11 @@ const STATUS_LABEL: Record<OrchTask['status'], string> = { active: '진행 중',
 const settled = (step: TaskStep) => step.state === 'done' || step.state === 'skipped';
 export const money = (usd: number) => usd >= 100 ? `$${usd.toFixed(0)}` : usd >= 0.005 ? `$${usd.toFixed(2)}` : '$0';
 export const tokens = (count: number) => count >= 1_000_000 ? `${(count / 1_000_000).toFixed(1)}M` : count >= 1000 ? `${Math.round(count / 1000)}k` : String(count);
-// What a runner runs on and what it has cost so far: model and effort, turns, money, and how full its context is.
+// What a runner runs on and what it has cost so far: model and effort, turns, money, how full its context is (against where it is compacted by itself) and how often it was compacted.
 export function RunnerFacts({ runner }: { runner: BoardRunner }) {
   return <span className="orch-runner-facts">{[runner.model, runner.effort].filter(Boolean).join(' ')}{runner.turns > 0 && <span>{runner.turns}턴</span>}{runner.costUsd > 0 && <span>{money(runner.costUsd)}</span>}
-    {runner.contextTokens !== undefined && runner.contextTokens > 0 && <span>컨텍스트 {tokens(runner.contextTokens)}</span>}</span>;
+    {runner.contextTokens !== undefined && runner.contextTokens > 0 && <span>컨텍스트 {tokens(runner.contextTokens)}{runner.compactAt ? ` / ${tokens(runner.compactAt)}` : ''}</span>}
+    {runner.compactions !== undefined && runner.compactions > 0 && <span title={runner.lastCompact?.pre && runner.lastCompact.post ? `마지막 압축 ${tokens(runner.lastCompact.pre)} → ${tokens(runner.lastCompact.post)}` : undefined}>압축 {runner.compactions}회</span>}</span>;
 }
 // Where a runner stands, as one word and one mark: what waits on the user first, then what it is doing.
 export function runnerMark(runner: BoardRunner): { label: string; tone: 'ask' | 'work' | 'fail' | 'done' | 'rest'; icon?: IconName } {

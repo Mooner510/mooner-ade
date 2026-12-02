@@ -28,7 +28,7 @@ async function rig(t) {
   const projects = new Map(), timers = [], changes = [];
   const fakeChat = (project, id, { agent, defaults = {} }) => {
     const events = [], approvals = []; let role = '', orch = '', status = 'idle';
-    const chat = { agent, sent: [], steer: agent !== 'cursor', busTag: () => `tag-${id}`, role: () => role, orch: () => orch, setRole: async (next, owner) => { role = next; orch = owner; },
+    const chat = { agent, sent: [], steer: agent !== 'cursor', busTag: () => `tag-${id}`, role: () => role, orch: () => orch, setRole: async (next, owner) => { role = next; orch = owner; }, setCompactWindow: async value => { chat.compactWindow = value; }, setIdleCompact: async value => { chat.idleCompact = value; },
       state: () => ({ status, model: null, effort: null, permissionMode: defaults.permissionMode ?? 'default', cwd: project.root, sessionId: 's1', capabilities: { steer: chat.steer, permissionModes: ['default', 'auto'] } }),
       storedEvents: () => events, replay: () => ({ state: chat.state(), approvals: [...approvals] }), recentUserInstructions: () => [],
       rename: async () => {}, set: async () => {}, interrupt: async () => { status = 'idle'; },

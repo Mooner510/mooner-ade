@@ -32,10 +32,17 @@ export const autoCompactDisabled = (settings = {}, env = {}) => settings.autoCom
 // Returns null when auto compact is off, set to "auto", or the effective window matches the max (gauge would duplicate the full window).
 // "auto" is Claude Code's own call (it tunes the window per model, account and experiment, ~90% of a 1M model), so ADE neither guesses a window
 // nor hands one to the CLI: the gauge stays on the model's full window, like a session that never set a window.
-export function resolveAutoCompact({ settings = {}, env = {}, model, maxWindow = 200_000 }) {
+// `chatWindow`: the chat's own window (a runner's, set by its orchestrator; 0 turns auto compact off for that chat). It comes before the settings,
+// because ADE hands it to the CLI in the chat's --settings file, which the CLI reads last (chatCompactSettings).
+export function resolveAutoCompact({ settings = {}, env = {}, model, maxWindow = 200_000, chatWindow }) {
   const get = key => env[key] ?? process.env[key];
-  if (autoCompactDisabled(settings, env)) return null;
   const max = Number.isFinite(maxWindow) && maxWindow > 0 ? maxWindow : 200_000;
+  if (chatWindow !== undefined && chatWindow !== null) {
+    const own = chatCompactSettings(chatWindow, max);
+    if (autoCompactDisabled({}, env) || own.autoCompactEnabled === false || !own.autoCompactWindow) return null; // off, or at the model's full window: the CLI's own call
+    return { window: own.autoCompactWindow, maxWindow: max, auto: false, source: 'chat' };
+  }
+  if (autoCompactDisabled(settings, env)) return null;
   let raw = get('CLAUDE_CODE_AUTO_COMPACT_WINDOW') ?? settings.autoCompactWindow;
   const perModel = modelSettingsFor(model, settings);
   if (perModel?.autoCompactWindow != null) raw = perModel.autoCompactWindow;
@@ -63,9 +70,20 @@ export async function readClaudeSettingsLayers(configDir, cwd) {
   return { settings, env };
 }
 
-export async function readAutoCompact(configDir, cwd, model, maxWindow) {
+export async function readAutoCompact(configDir, cwd, model, maxWindow, chatWindow) {
   const { settings, env } = await readClaudeSettingsLayers(configDir, cwd);
-  return resolveAutoCompact({ settings, env, model, maxWindow });
+  return resolveAutoCompact({ settings, env, model, maxWindow, chatWindow });
+}
+
+// The CLI takes a window of 100k tokens or more.
+export const CLI_MIN_WINDOW = 100_000;
+// What a chat's own window puts into its --settings file (chat-launch-files.js): nothing when the chat has none, the switch that turns auto
+// compact off for 0, and otherwise the window. A window at or above the model's own is left out, so the CLI compacts where it would by itself.
+export function chatCompactSettings(chatWindow, maxWindow) {
+  if (chatWindow === undefined || chatWindow === null || !Number.isFinite(chatWindow) || chatWindow < 0) return {};
+  if (chatWindow === 0) return { autoCompactEnabled: false };
+  const window = Math.max(CLI_MIN_WINDOW, Math.round(chatWindow));
+  return Number.isFinite(maxWindow) && maxWindow > 0 && window >= maxWindow ? { autoCompactEnabled: true } : { autoCompactEnabled: true, autoCompactWindow: window };
 }
 
 // What the CLI's own /autocompact saves: modelSettings[<canonical model>].autoCompactWindow in the user settings file ("auto" or 100k–1M tokens).

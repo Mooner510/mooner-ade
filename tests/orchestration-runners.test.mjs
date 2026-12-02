@@ -29,7 +29,7 @@ async function rig(t, { access = 'manual', maxActive = 2 } = {}) {
   const projects = new Map(), timers = [], changes = [];
   const fakeChat = (project, id, { agent, defaults = {} }) => {
     const events = []; let role = '', orch = '', status = 'idle', title = '';
-    const chat = { agent, sent: [], closed: null, interrupted: 0, busTag: () => `tag-${id}`, role: () => role, orch: () => orch, setRole: async (next, owner) => { role = next; orch = owner; },
+    const chat = { agent, sent: [], closed: null, interrupted: 0, busTag: () => `tag-${id}`, role: () => role, orch: () => orch, setRole: async (next, owner) => { role = next; orch = owner; }, setCompactWindow: async value => { chat.compactWindow = value; }, setIdleCompact: async value => { chat.idleCompact = value; },
       state: () => ({ status, model: chat.model ?? defaults.model ?? null, effort: chat.effort ?? defaults.effort ?? null, permissionMode: defaults.permissionMode ?? 'default', sessionId: 's1', chatTitle: title }),
       storedEvents: () => events, replay: () => ({ approvals: [] }), recentUserInstructions: () => [{ text: '로그인 고쳐 줘', at: clock }],
       rename: async name => { title = name; }, set: async change => { Object.assign(chat, change); }, interrupt: async () => { chat.interrupted++; status = 'idle'; },
@@ -228,7 +228,7 @@ test('a tool call is a chat\'s own only with that chat\'s key', async t => {
   assert.deepEqual(toolsFor(''), []);
   await assert.rejects(callTool({ role: '', orch: '' }, 'overview', {}), { code: 'FORBIDDEN' });
   await assert.rejects(callTool({ role: 'runner', orch: 'o' }, 'runner_start', {}), { code: 'FORBIDDEN' }, 'a runner starts no runner');
-  assert.deepEqual(toolsFor('orchestrator').map(tool => tool.name).sort(), ['overview', 'runner_close', 'runner_read', 'runner_search', 'runner_send', 'runner_set', 'runner_start', 'runner_stop']);
+  assert.deepEqual(toolsFor('orchestrator').map(tool => tool.name).sort(), ['overview', 'runner_close', 'runner_compact', 'runner_read', 'runner_search', 'runner_send', 'runner_set', 'runner_start', 'runner_stop']);
 });
 
 test('the bus writes an orchestrator\'s delegation from the roles the server read, never from what the agent says', async () => {

@@ -436,6 +436,30 @@ test('Codex reports the effective Effort on start, resume and fork without overr
     }
   }
 });
+test('Codex gets a chat\'s own Auto Compact limit on start, resume and fork, and nothing when the chat has none', async t => {
+  for (const method of ['thread/start', 'thread/resume', 'thread/fork']) {
+    for (const [compactWindow, expected] of [[388_000, 388_000], [undefined, undefined], [0, undefined]]) {
+      await t.test(`${method}: window=${compactWindow}`, async () => {
+        const sent = [];
+        let protocol;
+        const answers = { initialize: {}, 'model/list': { data: [] }, 'skills/list': { data: [] }, 'config/read': { config: {} }, [method]: { thread: { id: 't1' } } };
+        protocol = createChatProtocol('codex', {
+          write: async line => {
+            const message = JSON.parse(line); sent.push(message);
+            if (message.method in answers) queueMicrotask(() => protocol.handle({ id: message.id, result: answers[message.method] }));
+          }, emit: () => {}
+        });
+        try {
+          await protocol.initialize({ permissionMode: 'default', addDirs: [], compactWindow,
+            ...(method !== 'thread/start' && { sessionId: 'old' }), ...(method === 'thread/fork' && { resumeAt: 'old-turn' }) }, '/repo');
+          const config = sent.find(message => message.method === method).params.config;
+          assert.equal(config.model_auto_compact_token_limit, expected);
+          assert.equal('model_auto_compact_token_limit' in config, expected !== undefined);
+        } finally { protocol.dispose(); }
+      });
+    }
+  }
+});
 test('Codex shows the inherited Effort, and a later explicit pick wins over it when reopened', async t => {
   const ctx = await setup(t, 'codex');
   ctx.options.env = { FAKE_CODEX_EFFORT: 'high' };
@@ -584,6 +608,41 @@ for (const [label, usage, expected] of [
     assert.equal(session.state().contextTokens, 155);
   });
 }
+
+test('Claude: a chat with its own Auto Compact window gets it in its settings file, shows it, and restarts to change it', async t => {
+  const saved = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, DISABLE_AUTO_COMPACT: process.env.DISABLE_AUTO_COMPACT };
+  delete process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW; delete process.env.DISABLE_AUTO_COMPACT;
+  t.after(() => { for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } });
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-own-window-')), configDir = path.join(directory, 'claude-config'), folder = chatFolder(directory, 'own');
+  await mkdir(configDir, { recursive: true }); await mkdir(folder, { recursive: true });
+  // The user's own settings say something else: the chat's file is read after them.
+  await writeFile(path.join(configDir, 'settings.json'), JSON.stringify({ autoCompactWindow: 120000 }));
+  await writeFile(path.join(folder, 'meta.json'), JSON.stringify({ configDir, model: 'claude-sonnet-5-5[1m]' }));
+  const launches = [];
+  const session = await openChatSession({ directory, id: 'own', cwd: directory, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-stream.mjs', import.meta.url))],
+    env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '', DISABLE_AUTO_COMPACT: '' }, prepare: async (root, context) => { launches.push(context.compactSettings); return {}; }, spawnProcess: (command, args, options) => spawn(command, args, options) });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); });
+  assert.equal(session.compactWindow(), null);
+  await assert.rejects(session.setCompactWindow(1234), { code: 'INVALID_INPUT' });
+  await assert.rejects(session.setCompactWindow('150k'), { code: 'INVALID_INPUT' });
+  assert.deepEqual(await session.setCompactWindow(150_000).then(answer => [answer.compactWindow, answer.autoCompact?.window, answer.autoCompact?.source]), [150_000, 150_000, 'chat']);
+  await session.send('hello'); await until(() => session.state().status === 'idle');
+  assert.deepEqual(launches, [{ autoCompactEnabled: true, autoCompactWindow: 150_000 }], 'handed over when the agent starts');
+  assert.equal(session.state().autoCompact?.window, 150_000);
+  assert.equal(JSON.parse(await readFile(path.join(folder, 'meta.json'), 'utf8')).compactWindow, 150_000, 'kept with the chat');
+
+  // Off for one large task: the running agent is replaced, the conversation stays.
+  const before = session.state().sessionId;
+  assert.equal((await session.setCompactWindow(0)).autoCompact, null);
+  await session.send('again'); await until(() => session.state().status === 'idle' && launches.length === 2);
+  assert.deepEqual(launches[1], { autoCompactEnabled: false });
+  assert.equal(session.state().sessionId, before);
+  // Back to the user's own settings.
+  assert.equal((await session.setCompactWindow(null)).autoCompact?.window, 120000);
+  await session.send('third'); await until(() => session.state().status === 'idle' && launches.length === 3);
+  assert.deepEqual(launches[2], {});
+  assert.equal('compactWindow' in JSON.parse(await readFile(path.join(folder, 'meta.json'), 'utf8')), false);
+});
 
 test('Claude: ADE never hands an Auto Compact window to the CLI; "auto" shows no window and a window the user set is shown as is', async t => {
   // A test run from inside an ADE chat inherits the window ADE handed to that chat's CLI, which would read as one the user set.

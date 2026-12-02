@@ -33,8 +33,8 @@ export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git =
   const fakeChat = (project, id, { agent = 'claude', defaults = {}, cwd } = {}) => {
     const events = []; let role = '', orch = '', status = 'idle', title = '';
     const cost = { usd: 0 };
-    const chat = { agent, sent: [], settings: {}, closed: null, busTag: () => `tag-${id}`, role: () => role, orch: () => orch, setRole: async (next, owner) => { role = next; orch = owner; },
-      cost, state: () => ({ status, costUsd: cost.usd, model: defaults.model ?? null, effort: defaults.effort ?? null, permissionMode: defaults.permissionMode ?? 'default', cwd: chat.cwd ?? cwd ?? project.root, sessionId: 's1', chatTitle: title, addDirs: chat.settings.addDirs ?? [], capabilities: { steer: agent !== 'cursor', permissionModes: ['default', 'auto'] } }),
+    const chat = { agent, sent: [], settings: {}, closed: null, busTag: () => `tag-${id}`, role: () => role, orch: () => orch, setRole: async (next, owner) => { role = next; orch = owner; }, setCompactWindow: async value => { chat.compactWindow = value; }, setIdleCompact: async value => { chat.idleCompact = value; },
+      cost, state: () => ({ status, costUsd: cost.usd, model: defaults.model ?? null, effort: defaults.effort ?? null, permissionMode: defaults.permissionMode ?? 'default', cwd: chat.cwd ?? cwd ?? project.root, sessionId: 's1', chatTitle: title, ...(chat.contextTokens !== undefined && { contextTokens: chat.contextTokens }), addDirs: chat.settings.addDirs ?? [], capabilities: { steer: agent !== 'cursor', permissionModes: ['default', 'auto'] } }),
       storedEvents: () => events, replay: () => ({ state: chat.state(), approvals: [] }), recentUserInstructions: () => [],
       rename: async name => { title = name; }, set: async change => { Object.assign(chat.settings, change); }, interrupt: async () => { status = 'idle'; chat.interrupted = (chat.interrupted ?? 0) + 1; },
       send: async (text, images, options = {}) => { chat.sent.push({ text, ...options }); },

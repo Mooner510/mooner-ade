@@ -73,3 +73,14 @@ test('a lean chat lists fewer skills; a chat started before keeps the settings i
   assert.deepEqual(JSON.parse(await readFile(lean.settingsFile, 'utf8')), { ...ATTRIBUTION_OFF, ...LEAN_SETTINGS });
   assert.deepEqual(JSON.parse(await readFile(old.settingsFile, 'utf8')), ATTRIBUTION_OFF);
 });
+
+test('a chat with its own auto compact window carries it in its settings file', async t => {
+  const { prepare, chatRoot } = await setup(t, []);
+  const own = await prepare(await chatRoot('a'), { chatId: 'a', projectId: 'p', agent: 'claude', compactSettings: { autoCompactEnabled: true, autoCompactWindow: 388000 } });
+  const off = await prepare(await chatRoot('b'), { chatId: 'b', projectId: 'p', agent: 'claude', compactSettings: { autoCompactEnabled: false } });
+  const plain = await prepare(await chatRoot('c'), { chatId: 'c', projectId: 'p', agent: 'claude', compactSettings: {} });
+  assert.deepEqual(JSON.parse(await readFile(own.settingsFile, 'utf8')), { ...ATTRIBUTION_OFF, autoCompactEnabled: true, autoCompactWindow: 388000 });
+  assert.deepEqual(JSON.parse(await readFile(off.settingsFile, 'utf8')), { ...ATTRIBUTION_OFF, autoCompactEnabled: false });
+  assert.deepEqual(JSON.parse(await readFile(plain.settingsFile, 'utf8')), ATTRIBUTION_OFF, 'a chat without one says nothing about it');
+  assert.equal(new Set([own.settingsFile, off.settingsFile, plain.settingsFile]).size, 3);
+});
