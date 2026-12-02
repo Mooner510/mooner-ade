@@ -9,7 +9,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createPluginManager, createPluginStore, updateReview, validManifest, validPluginState, validView } from '../apps/desktop/src/plugin-core.js';
-import { compareVersions, createGithub, machineAccounts, machineToken, matchAsset, parseVersion, validSource } from '../apps/desktop/src/plugin-updates.js';
+import { compareVersions, createCredentialCache, createGithub, machineAccounts, machineToken, matchAsset, parseVersion, validSource } from '../apps/desktop/src/plugin-updates.js';
 
 const sha = data => createHash('sha256').update(data).digest('hex');
 const sealer = () => ({
@@ -141,14 +141,16 @@ test('gh lists saved accounts and reads only the selected account without enviro
 
 // ---- the release client against a fake GitHub ---------------------------------------------------------------------------
 // releases: [{ tag, assets: {name: Buffer}, digests?: {name: 'sha256:..'}, draft?, prerelease? }]. Records every request.
-async function fakeGithub(t, { releases, status = 200, privateToken = null }) {
+// etag: the list carries that ETag and an If-None-Match with it is answered 304; `publish(releases, etag)` replaces the list.
+async function fakeGithub(t, { releases, status = 200, privateToken = null, etag = null }) {
   const requests = [];
-  let nextId = 1;
+  let nextId = 1, currentEtag = etag;
   const byId = new Map();
-  const listed = releases.map(release => ({
+  const list = items => items.map(release => ({
     tag_name: release.tag, draft: release.draft === true, prerelease: release.prerelease === true,
     assets: Object.entries(release.assets).map(([name, data]) => { const id = nextId++; byId.set(id, data); return { id, name, size: data.length, digest: release.digests?.[name] ?? null }; })
   }));
+  let listed = list(releases);
   const server = http.createServer((request, response) => {
     requests.push({ url: request.url, auth: request.headers.authorization ?? null });
     if (privateToken && request.url.startsWith('/repos/') && !request.url.startsWith('/storage/') && request.headers.authorization !== `Bearer ${privateToken}`) { response.writeHead(404); response.end('{}'); return; }
@@ -158,7 +160,8 @@ async function fakeGithub(t, { releases, status = 200, privateToken = null }) {
     }
     if (/^\/repos\/o\/r\/releases\?/.test(request.url)) {
       if (status !== 200) { response.writeHead(status); response.end('{}'); return; }
-      response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify(listed)); return;
+      if (currentEtag && request.headers['if-none-match'] === currentEtag) { response.writeHead(304); response.end(); return; }
+      response.writeHead(200, { 'content-type': 'application/json', ...(currentEtag && { etag: currentEtag }) }); response.end(JSON.stringify(listed)); return;
     }
     const asset = /^\/repos\/o\/r\/releases\/assets\/(\d+)$/.exec(request.url);
     if (asset) { response.writeHead(302, { location: `/storage/${asset[1]}` }); response.end(); return; }
@@ -168,7 +171,7 @@ async function fakeGithub(t, { releases, status = 200, privateToken = null }) {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
-  return { api: `http://127.0.0.1:${server.address().port}`, requests };
+  return { api: `http://127.0.0.1:${server.address().port}`, requests, publish: (next, tag) => { listed = list(next); currentEtag = tag; } };
 }
 const sums = files => Buffer.from(Object.entries(files).map(([name, data]) => `${sha(data)}  ${name}`).join('\n'));
 
@@ -515,4 +518,115 @@ test('an update whose ZIP declares another supported API is rejected', async t =
   await assert.rejects(env.manager.installUpdate('demo'), { code: 'PLUGIN_ZIP' });
   assert.equal(env.plugin().version, '1.0.0');
   assert.deepEqual(env.asked, []);
+});
+
+// ---- credential cache, ETag and early stop -------------------------------------------------------------------------------
+test('the credential lookup runs once at a time, is kept for its time and per account, and a failure or a 401 is not kept', async () => {
+  const clock = { now: 1000 }, loads = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const credential = createCredentialCache(async account => { loads.push(account); await gate; return account ? { token: `t-${account}`, via: 'gh' } : null; }, { ttlMs: 600, now: () => clock.now });
+  const together = Promise.all([credential('alice'), credential('alice'), credential('alice')]);
+  assert.deepEqual(loads, ['alice'], 'three callers, one lookup');
+  release();
+  assert.deepEqual((await together).map(item => item.token), ['t-alice', 't-alice', 't-alice']);
+  await credential('alice');
+  assert.equal(loads.length, 1, 'kept');
+  assert.equal(await credential(''), null);
+  assert.deepEqual(loads, ['alice', ''], 'another account is its own answer, and "no account" (null) is kept too');
+  await credential('');
+  assert.equal(loads.length, 2);
+  clock.now += 601;
+  await credential('alice');
+  assert.equal(loads.length, 3, 'asked again after the time');
+  credential.reset();
+  await credential('alice');
+  assert.equal(loads.length, 4, 'reset drops it');
+  // A failure is not kept; a lookup that was running while reset() was called does not store its (revoked) answer.
+  let fails = true, calls = 0;
+  const flaky = createCredentialCache(async () => { calls++; if (fails) throw new Error('gh failed'); return { token: 'x'.repeat(20), via: 'gh' }; });
+  await assert.rejects(flaky('a'), /gh failed/);
+  fails = false;
+  assert.equal((await flaky('a')).via, 'gh');
+  assert.equal(calls, 2);
+  let slow; const held = new Promise(resolve => { slow = resolve; });
+  let answer = 'old';
+  const racing = createCredentialCache(async () => { const value = answer; await held; return value; });
+  const first = racing('a');
+  racing.reset(); answer = 'new'; slow();
+  assert.equal(await first, 'old');
+  assert.equal(await racing('a'), 'new', 'the answer that was running during reset() was not kept');
+});
+
+test('the releases list is asked with its ETag; a 304 reuses the answer without scanning, a new list is scanned again', async t => {
+  const zip = Buffer.from('zip-1.0.0'), zip2 = Buffer.from('zip-1.1.0');
+  const release = (tag, data) => ({ tag, assets: { 'demo.zip': data, SHA256SUMS: sums({ 'demo.zip': data }) } });
+  const fake = await fakeGithub(t, { releases: [release('v1.0.0', zip)], etag: '"list-1"' });
+  const github = createGithub({ api: fake.api }), source = { github: 'o/r', asset: 'demo.zip' };
+  const first = await github.latest(source, 'demo', { apiVersions: [1] });
+  const afterFirst = fake.requests.length;
+  assert.ok(afterFirst >= 3, 'list, redirect and storage for SHA256SUMS');
+  const second = await github.latest(source, 'demo', { apiVersions: [1] });
+  assert.deepEqual(second, first);
+  assert.equal(fake.requests.length, afterFirst + 1, 'only the list was asked, and it answered 304');
+  // Other options are another answer, worked out from the same cached list.
+  const other = await github.latest(source, 'demo');
+  assert.equal(other.version, '1.0.0');
+  fake.publish([release('v1.1.0', zip2), release('v1.0.0', zip)], '"list-2"');
+  const third = await github.latest(source, 'demo', { apiVersions: [1] });
+  assert.equal(third.version, '1.1.0', 'a changed list is read and scanned again');
+  // Another credential never gets an answer that was worked out for this one.
+  let token = 'a'.repeat(40);
+  const keyed = createGithub({ api: fake.api, credential: async () => ({ token, via: 'ade' }) });
+  await keyed.latest(source, 'demo', { apiVersions: [1] });
+  const before = fake.requests.length;
+  await keyed.latest(source, 'demo', { apiVersions: [1] });
+  assert.equal(fake.requests.length, before + 1);
+  assert.equal(fake.requests.at(-1).auth, `Bearer ${token}`);
+  token = 'b'.repeat(40);
+  await keyed.latest(source, 'demo', { apiVersions: [1] });
+  assert.ok(fake.requests.length > before + 2, 'a new token is a new list: read in full, not 304');
+});
+
+test('without an ETag the list is read every time; an error is never kept', async t => {
+  const zip = Buffer.from('zip');
+  const fake = await fakeGithub(t, { releases: [{ tag: 'v1.0.0', assets: { 'demo.zip': zip, SHA256SUMS: sums({ 'demo.zip': zip }) } }] });
+  const github = createGithub({ api: fake.api }), source = { github: 'o/r', asset: 'demo.zip' };
+  await github.latest(source, 'demo', { apiVersions: [1] });
+  const lists = () => fake.requests.filter(item => item.url.startsWith('/repos/o/r/releases?')).length;
+  await github.latest(source, 'demo', { apiVersions: [1] });
+  assert.equal(lists(), 2);
+  await assert.rejects(github.latest(source, 'other-plugin', { apiVersions: [3] }), { code: 'PLUGIN_API_UNSUPPORTED' });
+  await assert.rejects(github.latest(source, 'other-plugin', { apiVersions: [3] }), { code: 'PLUGIN_API_UNSUPPORTED' });
+});
+
+test('the scan ends at the first release with a package this MoonerADE can install; older releases cost no download', async t => {
+  const newer = pluginZip('2.0.0'), older = pluginZip('1.0.0');
+  const catalogOf = (version, apiVersion) => Buffer.from(JSON.stringify({ plugins: [{ id: 'demo', version, apiVersion, asset: 'demo.zip' }] }));
+  const files = (zip, version, apiVersion) => { const assets = { 'demo.zip': zip, 'plugin-releases.json': catalogOf(version, apiVersion) }; return { ...assets, SHA256SUMS: sums(assets) }; };
+  const fake = await fakeGithub(t, { releases: [
+    { tag: 'v2.0.0', assets: files(newer, '2.0.0', 1) },
+    { tag: 'v1.0.0', assets: files(older, '1.0.0', 1) }
+  ] });
+  const github = createGithub({ api: fake.api }), source = { github: 'o/r', asset: 'demo.zip' };
+  const found = await github.latest(source, 'demo', { apiVersions: [1] });
+  assert.equal(found.version, '2.0.0');
+  const assetCalls = fake.requests.filter(item => item.url.startsWith('/repos/o/r/releases/assets/'));
+  assert.equal(assetCalls.length, 2, 'SHA256SUMS and plugin-releases.json of the first release only');
+  assert.ok(assetCalls.every(item => Number(item.url.split('/').pop()) <= 3));
+  // A newest release only for a newer API does not end the scan: the next one is looked at.
+  const apiTwo = await fakeGithub(t, { releases: [
+    { tag: 'v3.0.0', assets: files(pluginZip('3.0.0', { apiVersion: 2 }), '3.0.0', 2) },
+    { tag: 'v1.0.0', assets: files(older, '1.0.0', 1) }
+  ] });
+  const second = await createGithub({ api: apiTwo.api }).latest(source, 'demo', { apiVersions: [1] });
+  assert.equal(second.version, '1.0.0');
+});
+
+test('a 401 from GitHub drops the cached credential', async t => {
+  const fake = await fakeGithub(t, { releases: [], status: 401 });
+  let resets = 0;
+  const credential = Object.assign(async () => ({ token: 'z'.repeat(40), via: 'gh' }), { reset: () => { resets++; } });
+  await assert.rejects(createGithub({ api: fake.api, credential }).latest({ github: 'o/r', asset: 'demo.zip' }, 'demo'), { code: 'UNAUTHORIZED' });
+  assert.equal(resets, 1);
 });

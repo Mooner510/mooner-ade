@@ -146,6 +146,25 @@ export async function machineToken({ run = runCommand, env = process.env, accoun
   return null;
 }
 
+// One lookup at a time, and its answer kept for ttlMs: `gh auth token` is a process, and every release check and download asks for the credential.
+// The answer (a token, or null) is kept per `key` (the selected gh account); a failure is not kept, so the next call asks again. `reset()` drops
+// everything, which a 401 does: a token that was revoked must not be sent again for ten minutes.
+export function createCredentialCache(load, { ttlMs = 10 * 60_000, now = Date.now } = {}) {
+  const kept = new Map(), running = new Map();
+  let generation = 0;
+  const get = (key = '') => {
+    const hit = kept.get(key);
+    if (hit && now() - hit.at < ttlMs) return Promise.resolve(hit.value);
+    if (running.has(key)) return running.get(key);
+    const mine = generation;
+    const lookup = (async () => load(key))().then(value => { if (mine === generation) kept.set(key, { value, at: now() }); return value; }).finally(() => { if (running.get(key) === lookup) running.delete(key); });
+    running.set(key, lookup);
+    return lookup;
+  };
+  get.reset = () => { generation++; kept.clear(); running.clear(); };
+  return get;
+}
+
 // ---- releases --------------------------------------------------------------------------------------------------------
 export function parseSums(text) {
   const sums = new Map();
@@ -188,6 +207,8 @@ export function createGithub({ api = GITHUB_API, web = GITHUB_WEB, credential = 
     }
   }
   function statusError(response, what, via, repo) {
+    // A token GitHub refused is not served from the credential cache again.
+    if (response.status === 401) credential.reset?.();
     if (response.status === 401) return fail(`${credentialLabel(via)}이 만료되었거나 올바르지 않아 ${what}하지 못했습니다. 설정 → 플러그인 → GitHub 연결을 확인하세요.`, 'UNAUTHORIZED');
     if (response.status === 403 || response.status === 429) {
       const limited = response.headers.get('x-ratelimit-remaining') === '0';
@@ -198,11 +219,26 @@ export function createGithub({ api = GITHUB_API, web = GITHUB_WEB, credential = 
       : fail(`${repo ?? '저장소'}를 찾지 못했습니다. 비공개 저장소라면 설정 → 플러그인 → GitHub 연결에서 계정을 연결하세요.`, 'NOT_FOUND');
     return fail(`GitHub에서 ${what}하지 못했습니다 (HTTP ${response.status}).`, 'HTTP');
   }
-  async function json(url, auth, what, via, repo) {
-    const response = await request(url, { headers: { ...headers(auth), Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(timeoutMs) }, what);
+  // The releases list, asked with If-None-Match when it was read before with the same credential: a 304 costs GitHub no rate limit and no body, and
+  // the answer worked out from that list last time is reused (`entry.results`) instead of being worked out again, SHA256SUMS downloads included.
+  // Kept in memory only, a few repositories at most.
+  const lists = new Map();
+  async function releaseList(url, auth, via, repo) {
+    const key = `${url}\0${sha256(auth ?? '')}`, entry = lists.get(key);
+    const what = '업데이트를 확인';
+    const response = await request(url, { headers: { ...headers(auth), Accept: 'application/vnd.github+json', ...(entry?.etag && { 'If-None-Match': entry.etag }) }, signal: AbortSignal.timeout(timeoutMs) }, what);
+    if (response.status === 304 && entry) { await response.body?.cancel().catch(() => {}); return { releases: entry.releases, entry, same: true }; }
     if (!response.ok) throw statusError(response, what, via, repo);
-    try { return JSON.parse((await readBody(response, 'GitHub 응답', 4 * 1024 * 1024)).toString('utf8')); }
+    let releases;
+    try { releases = JSON.parse((await readBody(response, 'GitHub 응답', 4 * 1024 * 1024)).toString('utf8')); }
     catch (error) { if (error.code) throw error; throw fail('GitHub의 응답이 올바르지 않습니다.', 'HTTP'); }
+    const etag = response.headers.get('etag');
+    lists.delete(key);
+    if (!etag || !Array.isArray(releases)) return { releases, entry: null, same: false };
+    const fresh = { etag: etag.slice(0, 200), releases, results: new Map() };
+    lists.set(key, fresh);
+    if (lists.size > 16) lists.delete(lists.keys().next().value);
+    return { releases, entry: fresh, same: false };
   }
   // The asset through the API, then its storage address WITHOUT the Authorization header (a signed link elsewhere).
   async function fetchAsset(repo, asset, auth, via, max = MAX_ASSET) {
@@ -223,6 +259,87 @@ export function createGithub({ api = GITHUB_API, web = GITHUB_WEB, credential = 
   }
   const cleanAsset = item => ({ id: item.id, name: item.name, size: Number(item.size) || 0, digest: item.digest ?? null });
 
+  // The answer for one plugin out of a releases list (see `latest`). Releases come newest first, and the first one that holds a package this MoonerADE
+  // can install ends the scan: the older ones are neither listed nor have their SHA256SUMS downloaded.
+  async function scan(source, id, { apiVersions, inspect }, releases, { repo, auth, via }) {
+    const candidates = [];
+    let unavailable = false;
+    const settled = () => Boolean(apiVersions) && candidates.some(entry => entry.apiVersion !== undefined ? apiVersions.includes(entry.apiVersion) : !inspect && apiVersions.includes(1));
+    for (const release of releases) {
+      if (settled()) break;
+      if (!release || release.draft || release.prerelease) continue;
+      const assets = (Array.isArray(release.assets) ? release.assets : []).filter(item => item && Number.isSafeInteger(item.id) && typeof item.name === 'string').map(cleanAsset);
+      const legacy = assets.map(asset => ({ asset, match: matchAsset(source.asset, asset.name) })).find(entry => entry.match);
+      const catalogAsset = apiVersions && assets.find(item => item.name === 'plugin-releases.json');
+      if (!legacy && !catalogAsset) continue;
+      const tag = String(release.tag_name ?? '').slice(0, 100);
+      const sumsAsset = assets.find(item => item.name === 'SHA256SUMS');
+      let sums = new Map();
+      if (sumsAsset) {
+        const data = await fetchAsset(repo, sumsAsset, auth, via, 1024 * 1024);
+        if (digestOf(sumsAsset) && digestOf(sumsAsset) !== sha256(data)) throw fail(`${repo}의 SHA256SUMS가 손상되었습니다.`, 'CHECKSUM');
+        sums = parseSums(data.toString('utf8'));
+      }
+      const checksum = asset => {
+        const expected = sums.get(asset.name) ?? null, digest = digestOf(asset);
+        if (!expected && !digest) throw fail(`${asset.name}의 체크섬이 없습니다.`, 'NO_CHECKSUM');
+        if (expected && digest && expected !== digest) throw fail(`${asset.name}의 SHA256SUMS와 GitHub의 체크섬이 다릅니다.`, 'CHECKSUM');
+        return expected ?? digest;
+      };
+      const verifiedJson = async asset => {
+        const expected = checksum(asset), data = await fetchAsset(repo, asset, auth, via, 256 * 1024);
+        if (expected !== sha256(data)) throw fail(`${repo}의 ${asset.name}이 체크섬과 맞지 않습니다.`, 'CHECKSUM');
+        try { return JSON.parse(data.toString('utf8')); } catch { throw fail(`${repo}의 ${asset.name}이 올바르지 않습니다.`, 'HTTP'); }
+      };
+      const candidate = (asset, version, apiVersion) => {
+        const sidecar = assets.find(item => item.name === asset.name + '.sig');
+        return { repo, tag, version, asset, sha256: checksum(asset), via, ...(sidecar && { sidecar }), ...(apiVersion !== undefined && { apiVersion }) };
+      };
+      if (catalogAsset) {
+        const catalog = await verifiedJson(catalogAsset);
+        if (!Array.isArray(catalog?.plugins) || catalog.plugins.length > 500) throw fail('plugin-releases.json이 올바르지 않습니다.', 'HTTP');
+        const seen = new Set();
+        for (const entry of catalog.plugins) {
+          if (entry?.id !== id) continue;
+          const version = versionText(entry.version), apiVersion = entry.apiVersion;
+          const asset = assets.find(item => item.name === entry.asset && /\.zip$/i.test(item.name));
+          const key = JSON.stringify([apiVersion, version]);
+          if (!version || !asset || !Number.isSafeInteger(apiVersion) || apiVersion < 1 || seen.has(key)) throw fail(`${id}의 배포 정보가 올바르지 않습니다.`, 'HTTP');
+          seen.add(key);
+          if (apiVersions.includes(apiVersion)) candidates.push(candidate(asset, version, apiVersion));
+          else unavailable = true;
+        }
+        if (seen.size) continue;
+      }
+      if (!legacy) continue;
+      const { asset, match } = legacy;
+      const versionsAsset = assets.find(item => item.name === 'versions.json');
+      const versions = versionsAsset ? await verifiedJson(versionsAsset) : null;
+      const version = (typeof versions?.[id] === 'string' ? versionText(versions[id]) : null) ?? match.version ?? versionText(tag);
+      if (!version) throw fail(`${repo}의 릴리스 ${tag || '(태그 없음)'}에서 플러그인 버전을 알 수 없습니다.`, 'NO_VERSION');
+      const entry = candidate(asset, version);
+      if (!apiVersions) return entry;
+      candidates.push(entry);
+    }
+    candidates.sort((a, b) => compareVersions(b.version, a.version));
+    for (const entry of candidates) {
+      if (entry.apiVersion !== undefined) return entry;
+      if (!inspect) {
+        if (apiVersions?.includes(1)) return entry;
+        unavailable = true;
+        continue;
+      }
+      const data = await fetchAsset(repo, entry.asset, auth, via), actual = sha256(data);
+      if (actual !== entry.sha256) throw fail(`${entry.asset.name}의 체크섬이 올바르지 않습니다.`, 'CHECKSUM');
+      const identity = await inspect(data);
+      if (identity.id !== id || versionText(identity.version) !== entry.version) throw fail('다운로드한 플러그인이 릴리스 정보와 다릅니다.', 'PLUGIN_ZIP');
+      if (apiVersions.includes(identity.apiVersion)) return { ...entry, apiVersion: identity.apiVersion };
+      unavailable = true;
+    }
+    if (unavailable) throw fail('지원하는 플러그인 API 버전의 릴리스가 없습니다.', 'PLUGIN_API_UNSUPPORTED');
+    throw fail(`${repo} 릴리스에 ${source.asset} 파일이 없습니다.`, 'MISSING');
+  }
+
   return {
     // The newest release (not a draft or pre-release) of source.github that carries the plugin's asset:
     // { repo, tag, version, asset, sha256, sums: {name: sha256}, via }. `version` comes from the release's versions.json
@@ -230,82 +347,15 @@ export function createGithub({ api = GITHUB_API, web = GITHUB_WEB, credential = 
     // else the tag. Throws when no release has it, or when it has no checksum to check the download against.
     async latest(source, id, { apiVersions, inspect } = {}) {
       const found = await credential(), auth = found?.token ?? null, via = found?.via ?? null, repo = source.github;
-      const releases = await json(`${base}/repos/${repo}/releases?per_page=30`, auth, '업데이트를 확인', via, repo);
-      if (!Array.isArray(releases)) throw fail('GitHub의 응답이 올바르지 않습니다.', 'HTTP');
-      const candidates = [];
-      let unavailable = false;
-      for (const release of releases) {
-        if (!release || release.draft || release.prerelease) continue;
-        const assets = (Array.isArray(release.assets) ? release.assets : []).filter(item => item && Number.isSafeInteger(item.id) && typeof item.name === 'string').map(cleanAsset);
-        const legacy = assets.map(asset => ({ asset, match: matchAsset(source.asset, asset.name) })).find(entry => entry.match);
-        const catalogAsset = apiVersions && assets.find(item => item.name === 'plugin-releases.json');
-        if (!legacy && !catalogAsset) continue;
-        const tag = String(release.tag_name ?? '').slice(0, 100);
-        const sumsAsset = assets.find(item => item.name === 'SHA256SUMS');
-        let sums = new Map();
-        if (sumsAsset) {
-          const data = await fetchAsset(repo, sumsAsset, auth, via, 1024 * 1024);
-          if (digestOf(sumsAsset) && digestOf(sumsAsset) !== sha256(data)) throw fail(`${repo}의 SHA256SUMS가 손상되었습니다.`, 'CHECKSUM');
-          sums = parseSums(data.toString('utf8'));
-        }
-        const checksum = asset => {
-          const expected = sums.get(asset.name) ?? null, digest = digestOf(asset);
-          if (!expected && !digest) throw fail(`${asset.name}의 체크섬이 없습니다.`, 'NO_CHECKSUM');
-          if (expected && digest && expected !== digest) throw fail(`${asset.name}의 SHA256SUMS와 GitHub의 체크섬이 다릅니다.`, 'CHECKSUM');
-          return expected ?? digest;
-        };
-        const verifiedJson = async asset => {
-          const expected = checksum(asset), data = await fetchAsset(repo, asset, auth, via, 256 * 1024);
-          if (expected !== sha256(data)) throw fail(`${repo}의 ${asset.name}이 체크섬과 맞지 않습니다.`, 'CHECKSUM');
-          try { return JSON.parse(data.toString('utf8')); } catch { throw fail(`${repo}의 ${asset.name}이 올바르지 않습니다.`, 'HTTP'); }
-        };
-        const candidate = (asset, version, apiVersion) => {
-          const sidecar = assets.find(item => item.name === asset.name + '.sig');
-          return { repo, tag, version, asset, sha256: checksum(asset), via, ...(sidecar && { sidecar }), ...(apiVersion !== undefined && { apiVersion }) };
-        };
-        if (catalogAsset) {
-          const catalog = await verifiedJson(catalogAsset);
-          if (!Array.isArray(catalog?.plugins) || catalog.plugins.length > 500) throw fail('plugin-releases.json이 올바르지 않습니다.', 'HTTP');
-          const seen = new Set();
-          for (const entry of catalog.plugins) {
-            if (entry?.id !== id) continue;
-            const version = versionText(entry.version), apiVersion = entry.apiVersion;
-            const asset = assets.find(item => item.name === entry.asset && /\.zip$/i.test(item.name));
-            const key = JSON.stringify([apiVersion, version]);
-            if (!version || !asset || !Number.isSafeInteger(apiVersion) || apiVersion < 1 || seen.has(key)) throw fail(`${id}의 배포 정보가 올바르지 않습니다.`, 'HTTP');
-            seen.add(key);
-            if (apiVersions.includes(apiVersion)) candidates.push(candidate(asset, version, apiVersion));
-            else unavailable = true;
-          }
-          if (seen.size) continue;
-        }
-        if (!legacy) continue;
-        const { asset, match } = legacy;
-        const versionsAsset = assets.find(item => item.name === 'versions.json');
-        const versions = versionsAsset ? await verifiedJson(versionsAsset) : null;
-        const version = (typeof versions?.[id] === 'string' ? versionText(versions[id]) : null) ?? match.version ?? versionText(tag);
-        if (!version) throw fail(`${repo}의 릴리스 ${tag || '(태그 없음)'}에서 플러그인 버전을 알 수 없습니다.`, 'NO_VERSION');
-        const entry = candidate(asset, version);
-        if (!apiVersions) return entry;
-        candidates.push(entry);
-      }
-      candidates.sort((a, b) => compareVersions(b.version, a.version));
-      for (const entry of candidates) {
-        if (entry.apiVersion !== undefined) return entry;
-        if (!inspect) {
-          if (apiVersions?.includes(1)) return entry;
-          unavailable = true;
-          continue;
-        }
-        const data = await fetchAsset(repo, entry.asset, auth, via), actual = sha256(data);
-        if (actual !== entry.sha256) throw fail(`${entry.asset.name}의 체크섬이 올바르지 않습니다.`, 'CHECKSUM');
-        const identity = await inspect(data);
-        if (identity.id !== id || versionText(identity.version) !== entry.version) throw fail('다운로드한 플러그인이 릴리스 정보와 다릅니다.', 'PLUGIN_ZIP');
-        if (apiVersions.includes(identity.apiVersion)) return { ...entry, apiVersion: identity.apiVersion };
-        unavailable = true;
-      }
-      if (unavailable) throw fail('지원하는 플러그인 API 버전의 릴리스가 없습니다.', 'PLUGIN_API_UNSUPPORTED');
-      throw fail(`${repo} 릴리스에 ${source.asset} 파일이 없습니다.`, 'MISSING');
+      const listed = await releaseList(`${base}/repos/${repo}/releases?per_page=30`, auth, via, repo);
+      if (!Array.isArray(listed.releases)) throw fail('GitHub의 응답이 올바르지 않습니다.', 'HTTP');
+      // The releases list did not change since the answer for this plugin was worked out: it is still the answer.
+      const resultKey = JSON.stringify([id, source.asset, apiVersions ?? null, Boolean(inspect)]);
+      const known = listed.same ? listed.entry.results.get(resultKey) : null;
+      if (known) return { ...known };
+      const result = await scan(source, id, { apiVersions, inspect }, listed.releases, { repo, auth, via });
+      listed.entry?.results.set(resultKey, result);
+      return { ...result };
     },
     async download(found) {
       const credentialNow = await credential();

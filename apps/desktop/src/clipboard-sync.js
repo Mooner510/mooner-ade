@@ -1,7 +1,7 @@
 // The PC's clipboard, watched on request: with "자동 감지" on, what is copied (here or in any other app) is made ready for a
 // paired device (the remote plugin keeps it in memory; a device asks for it from its own menu), and with "감지 후 즉시 전송"
 // it is sent to the connected devices at once. Electron has no clipboard-change event, so this reads it about once a second,
-// only while the setting is on and the remote plugin runs. A copied file is shown by name and size but never sent: only text
+// only while the setting is on, the remote plugin runs and a device is connected (watchClipboard). A copied file is shown by name and size but never sent: only text
 // and pictures are (clipboard-share.js). Nothing here is written to disk except the two switches.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -30,6 +30,10 @@ export function readFilePaths(clipboard, platform = process.platform) {
   }
   return files.slice(0, 200);
 }
+
+// Auto-detect reads the clipboard only while the remote plugin runs and a device (a phone or another PC) is connected: nobody can fetch what is staged
+// before that, and the current clipboard is staged the moment one connects. `devices` is null when the plugin does not say (an older version): that keeps it on.
+export const watchClipboard = (running, devices) => running === true && devices !== false;
 
 // `instant` only counts while `auto` is on.
 export function validSettings(value) {

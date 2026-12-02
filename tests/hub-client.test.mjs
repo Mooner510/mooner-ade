@@ -243,3 +243,44 @@ test('release notes: the Hub sends them to a signed-in app only, each note is cu
   assert.ok(!files.some(file => /note/i.test(file)), 'the notes are not stored');
   assert.equal(validNote({ version: '1.0.0', date: '2026-01-01', items: 'x' }), null);
 });
+
+test('the Hub list and a plugin are asked with the ETag of the last answer; a 304 reuses it, a changed list is read, signing out forgets it', async t => {
+  const asked = [];
+  let tag = '"c1"';
+  // The fake Hub sends no ETag: this wrapper is a Hub that does (the list and a plugin are "the same" while `tag` is).
+  const withEtag = async (url, init) => {
+    if ((init?.method && init.method !== 'GET') || !/^\/v1\/plugins/.test(url.pathname) || url.pathname.endsWith('/download')) return fetch(url, init);
+    const sent = init?.headers?.['If-None-Match'] ?? null;
+    asked.push([url.pathname + url.search, sent]);
+    if (sent === tag) return new Response(null, { status: 304 });
+    const response = await fetch(url, init);
+    return new Response(await response.arrayBuffer(), { status: response.status, headers: { 'content-type': 'application/json', ...(response.ok && { etag: tag }) } });
+  };
+  const env = await setup(t, { fetchImpl: withEtag });
+  await env.signIn();
+  env.hub.publish({ id: 'alpha', version: '1.0.0', grants });
+  const first = await env.client.catalog([1]);
+  assert.deepEqual(asked.at(-1), ['/v1/plugins?apiVersions=1', null]);
+  env.clock.now += 5000;
+  const second = await env.client.catalog([1]);
+  assert.deepEqual(asked.at(-1), ['/v1/plugins?apiVersions=1', '"c1"'], 'asked with the ETag');
+  assert.deepEqual(second.plugins, first.plugins);
+  assert.equal(second.checkedAt, env.clock.now, 'the answer is the same one, checked now');
+  const found = await env.client.latest(null, 'alpha', { apiVersions: [1] });
+  assert.equal((await env.client.latest(null, 'alpha', { apiVersions: [1] })).version, found.version);
+  assert.deepEqual(asked.at(-1), ['/v1/plugins/alpha?apiVersions=1', '"c1"']);
+  // The list changed: a new ETag, read in full.
+  tag = '"c2"';
+  env.hub.publish({ id: 'beta', version: '2.0.0' });
+  assert.deepEqual((await env.client.catalog([1])).plugins.map(plugin => plugin.id), ['alpha', 'beta']);
+  assert.equal(asked.at(-1)[1], '"c1"');
+  await env.client.catalog([1]);
+  assert.equal(asked.at(-1)[1], '"c2"');
+  // Another list (other API versions) is its own entry.
+  await env.client.catalog([1, 2]);
+  assert.equal(asked.at(-1)[1], null);
+  await env.client.signOut();
+  await env.signIn();
+  await env.client.catalog([1]);
+  assert.equal(asked.at(-1)[1], null, 'nothing from the earlier sign-in is reused');
+});
