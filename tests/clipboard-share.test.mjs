@@ -207,3 +207,22 @@ test('auto-detect follows the remote plugin, and what the ADE wrote itself is no
   assert.deepEqual(rig.sync.state().staged, null);
   rig.sync.close();
 });
+
+test('a copied picture is told apart by its encoded bytes, never decoded into pixels on every look', () => {
+  let raw = Buffer.alloc(200_000, 1), decoded = 0, staged = [];
+  const image = { isEmpty: () => false, toPNG: () => png, toBitmap: () => { decoded++; return Buffer.alloc(8); }, getSize: () => ({ width: 2, height: 1 }) };
+  const clipboard = { availableFormats: () => ['image/png'], readText: () => '', readImage: () => image, read: () => '', readBuffer: format => format === 'public.png' ? raw : Buffer.alloc(0) };
+  let tick = null;
+  const sync = createClipboardSync({
+    clipboard, platform: 'darwin', file: '/s.json', fsApi: { readFileSync: () => JSON.stringify({ auto: true }), writeFileSync() {}, mkdirSync() {}, statSync() { throw new Error('none'); } },
+    send() {}, stage: item => staged.push(item), hostRunning: () => true, timers: { set: fn => { tick = fn; return {}; }, clear() {} }
+  });
+  sync.refresh();
+  const before = staged.length;
+  for (let i = 0; i < 5; i++) tick();
+  assert.equal(staged.length, before, 'the same picture is not staged again');
+  raw = Buffer.alloc(200_000, 2);
+  tick();
+  assert.equal(staged.length, before + 1, 'a new picture is');
+  assert.equal(decoded, 0, 'no picture was decoded to compare it');
+});

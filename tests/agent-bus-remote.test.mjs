@@ -131,6 +131,9 @@ test('a busy chat of the other PC holds the message until it is free; a closed l
   assert.equal(b.bus.snapshot().history.length, 0, 'a busy answer is not logged on the other PC');
   b.chats[0].status = 'idle';
   await a.bus.pump();
+  assert.equal(b.sends().length, 0, 'a busy PC is asked again only after a pause (1.5 s, doubling)');
+  a.clock += 1500;
+  await a.bus.pump();
   assert.equal(b.sends().length, 1);
   assert.equal(a.bus.snapshot().history.at(-1).status, 'delivered');
   assert.equal(a.bus.snapshot().stats.queued, 0);
