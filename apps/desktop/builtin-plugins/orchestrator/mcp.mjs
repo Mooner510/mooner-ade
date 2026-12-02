@@ -3,7 +3,7 @@
 // calling chat's role again on every call. Which chat it serves comes from ADE_CHAT_* in its environment.
 import net from 'node:net';
 import readline from 'node:readline';
-import { OPS, TOOLS, VERSION, callTimeout } from './tools.mjs';
+import { OPS, TOOLS, VERSION } from './tools.mjs';
 
 const flag = name => { const at = process.argv.indexOf(name); return at > 0 ? process.argv[at + 1] : undefined; };
 const port = Number(flag('--port')), token = flag('--token');
@@ -41,8 +41,7 @@ async function onMessage(message) {
     else if (method === 'tools/call') {
       const op = OPS[params?.name];
       if (!op) throw Object.assign(new Error(`Unknown tool: ${params?.name}`), { rpc: -32602 });
-      const wait = callTimeout(op, params?.arguments);
-      try { const value = await ask({ op, args: params?.arguments ?? {} }, wait); output({ id, result: { content: [{ type: 'text', text: JSON.stringify(value) }] } }); }
+      try { const value = await ask({ op, args: params?.arguments ?? {} }); output({ id, result: { content: [{ type: 'text', text: JSON.stringify(value) }] } }); }
       catch (error) { output({ id, result: { isError: true, content: [{ type: 'text', text: error.message }] } }); }
     } else output({ id, error: { code: -32601, message: `Method not found: ${method}` } });
   } catch (error) { output({ id, error: { code: error.rpc ?? -32603, message: error.message } }); }

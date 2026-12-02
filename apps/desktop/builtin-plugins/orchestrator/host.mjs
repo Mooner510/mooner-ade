@@ -56,7 +56,6 @@ async function handle(request) {
   if (request.op === 'overview') return orchestrator.overview(self);
   if (request.op === 'read') return orchestrator.read(self, args);
   if (request.op === 'open') return orchestrator.open(self, args);
-  if (request.op === 'wait') return orchestrator.wait(self, args);
   if (request.op === 'finish') return orchestrator.finish(self, args);
   if (request.op === 'notify') return orchestrator.notify(self, args);
   if (request.op === 'usage') return orchestrator.usage(self);
@@ -65,7 +64,7 @@ async function handle(request) {
 const sameToken = (given, wanted) => typeof given === 'string' && given.length === wanted.length && timingSafeEqual(Buffer.from(given), Buffer.from(wanted));
 function onConnection(socket) {
   let buffer = '', answered = false;
-  socket.setEncoding('utf8'); socket.setTimeout(700_000, () => socket.destroy()); // wait_for_agent may wait up to 10 minutes
+  socket.setEncoding('utf8'); socket.setTimeout(90_000, () => socket.destroy()); // a call takes at most a minute (mcp.mjs)
   socket.on('error', () => {});
   socket.on('data', chunk => {
     buffer += chunk;
@@ -89,7 +88,7 @@ function listen(port) {
 }
 
 // ---- the settings page: what it did lately. The settings themselves are in the orchestrator tab's panel (app settings `orchestrator`). ----
-const WHAT = { open: '새 채팅에 맡김', finish: '마무리 요청', wake: '오케스트레이터에 알림', notify: '사용자 알림' };
+const WHAT = { open: '새 채팅에 맡김', report: '결과 보고', finish: '마무리 요청', wake: '오케스트레이터에 알림', notify: '사용자 알림' };
 const clock = at => new Date(at).toTimeString().slice(0, 8);
 function view() {
   const { history, pending } = orchestrator.snapshot();
@@ -105,8 +104,8 @@ function view() {
 const publish = () => toApp({ type: 'view', view: view() });
 function publishSoon() { if (!viewTimer) { viewTimer = setTimeout(() => { viewTimer = null; publish(); }, 1000); viewTimer.unref?.(); } }
 
-// Every 20 seconds while auto mode is on; in manual mode (the default) only the setting is read, once a minute, so turning auto on takes
-// effect within that minute.
+// Every 20 seconds while auto mode is on or a chat of an orchestrator's project is working (its report is due soon); otherwise once a minute,
+// reading only the setting and the chats' statuses, so turning auto on takes effect within that minute.
 function scheduleTick(ms) {
   tickTimer = setTimeout(async () => {
     let active = true;

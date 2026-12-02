@@ -39,6 +39,10 @@ const asks = text => { const tail = text.trim().split('\n').filter(line => line.
 
 // The task a turn was given, whoever sent it: a bus message (the orchestrator's or another agent's) is its text below the header.
 const taskText = text => { const body = text.startsWith('[ADE agent bus') ? text.indexOf('\n---\n') : -1; return body < 0 ? text : text.slice(body + 5); };
+// A bus message the orchestrator chat sent (open_agent or agent_bus send_message): ADE's own line above the "---" says so. Below it is the sending
+// agent's text, so the same words there count for nothing.
+const ORCHESTRATOR_LINE = 'ADE verified: the sender is the orchestrator the user appointed';
+const fromOrchestrator = text => text.startsWith('[ADE agent bus') && text.split('\n---\n')[0].split('\n').some(line => line.startsWith(ORCHESTRATOR_LINE));
 
 // One pass over a chat's events: the user's requests and how each ended, the chat's last turn whoever started it (the user, the orchestrator, another
 // agent), the last answer and result, the time of the last event, the files its turns changed (paths from the repository top, chat-snapshots.js,
@@ -49,7 +53,7 @@ export function digestEvents(events) {
   for (const event of events) {
     if (Number.isFinite(event.at)) lastEventAt = Math.max(lastEventAt, event.at);
     if (event.kind === 'user' && typeof event.text === 'string' && event.text.trim()) {
-      turn = { at: event.at ?? 0, state: 'working' }; limitStop = null; error = null;
+      turn = { at: event.at ?? 0, state: 'working', ...(fromOrchestrator(event.text) && { by: 'orchestrator' }) }; limitStop = null; error = null;
       if (!event.text.trim().startsWith('/') && !event.text.startsWith('[ADE orchestrator]')) { tasks.push(event.text.trim()); if (tasks.length > 3) tasks.shift(); }
     }
     if (typed(event)) { requests.push({ at: event.at ?? 0, text: event.text.trim(), state: 'working' }); limitStop = null; error = null; continue; }
@@ -165,7 +169,7 @@ export async function overview(projects, { now = Date.now(), settings = ORCHESTR
       agents.push({ id, projectId: project.id, project: project.name, ...(tab && { tabId: tab.id, ...(tab.title && { tabTitle: tab.title }) }), agent: chat.agent, title: state.chatTitle || '', status: state.status, ...(role && { role }),
         permissionMode: state.permissionMode, ...(state.model && { model: state.model }), ...(state.effort && { effort: state.effort }), ...(contextUse(state) && { context: contextUse(state) }),
         ...(workAreas(digest.touched) && { worked: workAreas(digest.touched) }), ...(digest.tasks?.length && { recentTasks: digest.tasks.map(task => clip(task, 160)) }),
-        startedAt: state.startedAt, lastEventAt: digest.lastEventAt, turnAt: digest.turn?.at ?? 0, flags, git: repo,
+        startedAt: state.startedAt, lastEventAt: digest.lastEventAt, turnAt: digest.turn?.at ?? 0, ...(digest.turn && { turnState: digest.turn.state }), ...(digest.turn?.by && { turnBy: digest.turn.by }), flags, git: repo,
         lastRequest: last ? { at: last.at, text: clip(last.text, 240), state: last.state } : null, lastAnswer: digest.lastAnswer ? { at: digest.lastAnswer.at, text: clipEnd(plain(digest.lastAnswer.text), 400) } : null,
         ...(digest.limitStop && { limit: digest.limitStop }), ...(digest.error && { error: digest.error }) });
       if (role === 'orchestrator') continue;
