@@ -7,6 +7,7 @@
 //     openChat(home, entry, defaults)   -> the chat session of an orchestrator (opened once; its role is set here)
 //     closeChat(home, entry, forget)    ends the session; `forget` also deletes the conversation
 //     changed(events?)                  tells every window that the orchestration state changed
+//     dropRunners(id)                   ends an orchestrator's runners (runners.js)
 //     devFolders()                      -> [{ path, projects }], where the user seems to keep projects
 import { fault, text } from '../files.js';
 import { ORCH_AGENTS, effective, orchConfig } from './settings.js';
@@ -59,6 +60,7 @@ export function createOrchRoutes({ store, host }) {
       return describe(next);
     }
     if (action === 'orch/delete') {
+      await host.dropRunners?.(id); // their sessions end and their conversations go with it
       await host.closeChat(await host.home(), entry, true);
       await store.remove(id);
       host.changed();

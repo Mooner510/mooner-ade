@@ -72,8 +72,11 @@ const terminalMcpServers = () => agentMcpServers.filter(server => !server.chatOn
 // per chat, reached over HTTP with that folder in a header. The stdio command stays for the agents that cannot use HTTP.
 let mcpGateway = null;
 export const setMcpGateway = gateway => { mcpGateway = gateway; };
+// ADE_CHAT_KEY: the chat's ids signed by the local server (orchestration/keys.js), so a tool call that names a chat can be told from one that only claims to be it.
+let chatKey = null;
+export const setChatKey = sign => { chatKey = sign; };
 export const chatMcpServers = (context = {}) => agentMcpServers.map(server => server.chatOnly
-  ? { ...server, env: { ADE_CHAT_ID: String(context.chatId ?? ''), ADE_PROJECT_ID: String(context.projectId ?? ''), ADE_CHAT_AGENT: String(context.agent ?? '') } }
+  ? { ...server, env: { ADE_CHAT_ID: String(context.chatId ?? ''), ADE_PROJECT_ID: String(context.projectId ?? ''), ADE_CHAT_AGENT: String(context.agent ?? ''), ...(chatKey && context.chatId && context.projectId && { ADE_CHAT_KEY: chatKey(String(context.projectId), String(context.chatId)) }) } }
   : typeof context.cwd === 'string' && context.cwd && mcpGateway?.shares(server) ? { ...server, http: mcpGateway.http(server.name), gatewayCwd: context.cwd } : server);
 // Servers whose tools may run without a permission prompt. Only built-in plugins can ask for it (see pluginTerminal).
 // Tools of a built-in server that change a repository (the agent bus' worktree merges): never approved automatically, even when the server's
@@ -103,7 +106,8 @@ export const mcpHttpHeaders = server => ({
   ...(server.disabledTools?.length && { 'X-Ade-Hide': encodeURIComponent(server.disabledTools.join('\n')) }),
   ...(server.env?.ADE_CHAT_ID && { 'X-Ade-Chat': encodeURIComponent(server.env.ADE_CHAT_ID) }),
   ...(server.env?.ADE_PROJECT_ID && { 'X-Ade-Project': encodeURIComponent(server.env.ADE_PROJECT_ID) }),
-  ...(server.env?.ADE_CHAT_AGENT && { 'X-Ade-Agent': encodeURIComponent(server.env.ADE_CHAT_AGENT) })
+  ...(server.env?.ADE_CHAT_AGENT && { 'X-Ade-Agent': encodeURIComponent(server.env.ADE_CHAT_AGENT) }),
+  ...(server.env?.ADE_CHAT_KEY && { 'X-Ade-Key': server.env.ADE_CHAT_KEY })
 });
 // Claude Code permission rules that keep the turned-off plugin tools away from the model.
 export const deniedMcpTools = (servers = agentMcpServers) => servers.flatMap(server => (server.disabledTools ?? []).map(tool => `mcp__${server.name}__${tool}`));
