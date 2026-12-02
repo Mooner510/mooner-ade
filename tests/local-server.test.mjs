@@ -866,3 +866,14 @@ test('git: a git command run outside ADE tells the windows (git/changed) so they
   while (Date.now() < end && !messages.some(message => message.type === 'git/changed')) await new Promise(resolve => setTimeout(resolve, 50));
   assert.ok(messages.some(message => message.type === 'git/changed' && message.projectId === projectId));
 });
+
+test('git: the history answers unchanged while nothing moved, and a commit made outside ADE comes through at once', async t => {
+  const { call, repo } = await boot(t);
+  const first = await call('git/log', { limit: 100 });
+  assert.equal((await call('git/log', { limit: 100, signature: first.signature })).unchanged, true);
+  await writeFile(join(repo, 'a.txt'), 'next\n');
+  await git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'next');
+  const after = await call('git/log', { limit: 100, signature: first.signature });
+  assert.notEqual(after.unchanged, true);
+  assert.equal(after.commits.length, first.commits.length + 1);
+});

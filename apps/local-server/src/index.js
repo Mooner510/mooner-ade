@@ -1276,7 +1276,16 @@ async function route(action, input, project, plugin = null) {
       return result;
     }
     // The Git tool window: history graph, one commit, a file of a commit, and the operations its menus run.
-    case 'git/log': return readLog(runtime, input);
+    case 'git/log': {
+      // The history window asks with the signature it holds. While nothing under .git or the files changed (gitReadKey), its answer still stands:
+      // no for-each-ref, rev-parse and state reads on every safety poll.
+      const { key } = await gitReadKey(project, workspace.root, Boolean(repo?.worktreeEnabled));
+      const last = project.gitLogs?.get(workspace.root);
+      if (key && typeof input.signature === 'string' && last?.key === key && last.limit === input.limit && last.reply.signature === input.signature && Date.now() - last.at < 30_000) return last.reply;
+      const value = await readLog(runtime, input);
+      if (key) (project.gitLogs ??= new Map()).set(workspace.root, { key, limit: input.limit, at: Date.now(), reply: { unchanged: true, signature: value.signature, state: value.state } });
+      return value;
+    }
     case 'git/paths': return pathCommits(runtime, input);
     case 'git/commit-details': return commitDetails(runtime, input);
     case 'git/commit-file': return commitFile(runtime, input);
