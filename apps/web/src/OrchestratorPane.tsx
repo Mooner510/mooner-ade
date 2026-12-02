@@ -79,9 +79,17 @@ export const OrchestratorPane = memo(function OrchestratorPane({ leaf, focused, 
   // Two columns follow the panel's real width (the window can also shrink it), not the saved one.
   useEffect(() => { const el = panel.current; if (!el || typeof ResizeObserver !== 'function') return; const watch = new ResizeObserver(([entry]) => setWide(entry.borderBoxSize[0].inlineSize >= WIDE_AT)); watch.observe(el); return () => watch.disconnect(); }, [open]);
   const settings = ctx.settings.orchestrator;
-  const load = useCallback(() => ctx.call<Overview>('orchestrator/overview').then(next => { setView(next); setError(''); }, cause => setError(cause instanceof Error ? cause.message : String(cause))), [ctx]);
-  // Every 5 seconds on screen; every 30 while another tab is in front, so the count on this tab in the sidebar stays true.
-  useEffect(() => { void load(); const timer = setInterval(() => void load(), visible ? 5000 : 30_000); return () => clearInterval(timer); }, [visible, load]);
+  // Through a ref: the workspace context is a new object on many changes (a git refresh among them), which used to start the poll over and ask at once.
+  const callRef = useRef(ctx.call); callRef.current = ctx.call;
+  const load = useCallback(() => callRef.current<Overview>('orchestrator/overview').then(next => { setView(next); setError(''); }, cause => setError(cause instanceof Error ? cause.message : String(cause))), []);
+  // Every 5 seconds on screen; every 30 while another tab is in front, so the count on this tab in the sidebar stays true; not while the window is hidden.
+  useEffect(() => {
+    void load();
+    const tick = () => { if (!document.hidden) void load(); };
+    const timer = setInterval(tick, visible ? 5000 : 30_000);
+    document.addEventListener('visibilitychange', tick);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
+  }, [visible, load]);
   const toggle = (next: boolean) => { setOpen(next); localStorage.setItem(PANEL_KEY, next ? 'open' : 'closed'); };
   const act = (work: Promise<unknown>) => void work.then(load, ctx.fail);
   const reply = (id: string, text: string) => act(ctx.call('chat/send', { id, text }));
