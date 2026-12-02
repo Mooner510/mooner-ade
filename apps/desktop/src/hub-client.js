@@ -156,6 +156,12 @@ export function createHubClient({ store, baseUrl = process.env.ADE_HUB_URL || DE
     if (response.status === 401) {
       await response.body?.cancel().catch(() => {});
       response = await request(path, { ...options, token: (await refresh()).access });
+      if (response.status === 401) {
+        // A token the Hub just handed out is refused too: the account's session is gone there. Shown as signed out, not as signed in with an error.
+        await response.body?.cancel().catch(() => {});
+        try { save(null); } catch { /* nothing sealed */ }
+        throw fail('MoonerADE Hub 로그인이 끝나 로그아웃했습니다. 다시 로그인하세요.', 'UNAUTHORIZED');
+      }
     }
     if (response.status === 403) {
       // The account lost its access: the Hub revoked this device with it.

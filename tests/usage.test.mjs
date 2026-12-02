@@ -32,7 +32,7 @@ test('usage bodies become 5-hour and weekly windows', () => {
     seven_day: { utilization: 41, resets_at: null },
     seven_day_opus: { utilization: 50 }, seven_day_sonnet: { utilization: 60 }
   }), [
-    { key: 'session', label: '5시간', percent: 23, resetsAt: Date.parse('2026-10-23T10:00:00Z') },
+    { key: 'session', label: '5시간', percent: 23.4, resetsAt: Date.parse('2026-10-23T10:00:00Z') },
     { key: 'weekly', label: '주간', percent: 41, resetsAt: null }
   ]);
   assert.deepEqual(parseClaudeUsage({ seven_day_fable: { utilization: 12, resets_at: null }, fable: 'claude-fable' }), [
@@ -45,7 +45,7 @@ test('usage bodies become 5-hour and weekly windows', () => {
   const limit = (kind, scope, percent) => ({ kind, group: kind === 'session' ? 'session' : 'weekly', percent, severity: 'normal', resets_at: '2026-10-23T10:00:00Z', scope, is_active: false });
   const live = { five_hour: { utilization: 3, resets_at: '2026-10-23T10:00:00Z' }, seven_day: { utilization: 4, resets_at: '2026-10-24T10:00:00Z' }, seven_day_opus: null, seven_day_sonnet: null,
     limits: [limit('session', null, 3), limit('weekly_all', null, 4), limit('weekly_scoped', { model: { id: null, display_name: 'Fable' }, surface: null }, 12.4)] };
-  assert.deepEqual(parseClaudeUsage(live).map(item => [item.key, item.percent]), [['session', 3], ['weekly', 4], ['fable', 12]]);
+  assert.deepEqual(parseClaudeUsage(live).map(item => [item.key, item.percent]), [['session', 3], ['weekly', 4], ['fable', 12.4]]);
   assert.equal(parseClaudeUsage(live)[2].resetsAt, Date.parse('2026-10-23T10:00:00Z'));
   assert.deepEqual(parseClaudeUsage({ ...live, limits: [limit('weekly_scoped', { model: { id: null, display_name: 'Opus' }, surface: null }, 9)] }).map(item => item.key), ['session', 'weekly']);
   assert.deepEqual(parseClaudeUsage({ seven_day_fable: null }), []);

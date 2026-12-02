@@ -1,37 +1,44 @@
-/* A plugin's patch notes (PluginNotes.tsx): a quiet timeline inside the plugin's page and the market row, not a window of its own.
-   The kind colours are the changelog window's (style.css .changelog-entry [data-kind]). */
-.plugin-notes { --line: var(--border); }
-.plugin-notes > ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.plugin-notes > ol > li { position: relative; padding-left: 18px; }
-/* The rail the versions hang on. */
-.plugin-notes > ol > li::before { content: ""; position: absolute; left: 6px; top: 0; bottom: 0; width: 1px; background: var(--line); }
-.plugin-notes > ol > li:first-child::before { top: 15px; }
-.plugin-notes > ol > li:last-child::before { bottom: calc(100% - 15px); }
-.plugin-notes > ol > li:only-child::before { display: none; }
-.plugin-notes > ol > li::after { content: ""; position: absolute; left: 2px; top: 11px; width: 9px; height: 9px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--faint); background: var(--bg); }
-.plugin-notes > ol > li[data-open]::after { border-color: var(--accent); background: var(--accent); }
-.plugin-notes > ol > li[data-new]::after { border-color: var(--info); background: var(--info); }
-.plugin-notes-head { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 4px 6px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
-.plugin-notes-head:hover { background: var(--hover); color: var(--fg); }
-.plugin-notes-head .icon { flex: none; color: var(--faint); transition: transform .12s; }
-.plugin-notes-head[aria-expanded="true"] .icon { transform: rotate(90deg); }
-.plugin-notes-head strong { color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; }
-.plugin-notes-head time { margin-left: auto; flex: none; color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+/* A plugin's patch notes (PluginNotes.tsx): the versions as a list on the left, the picked one wide on the right. Not a window of the app's own.
+   The kind colours are the changelog window's (style.css .changelog-entry [data-kind]). The layout follows the container's width, not the window's:
+   the same component sits in a settings page and in the market's dialog. */
+.plugin-notes { container-type: inline-size; }
+.plugin-notes-grid { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 0 20px; align-items: start; min-height: 0; }
+.plugin-notes-rail { display: flex; flex-direction: column; gap: 2px; padding-right: 12px; border-right: 1px solid var(--border); }
+.plugin-notes-rail > button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 7px 10px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; text-align: left; cursor: pointer; }
+.plugin-notes-rail > button:hover { background: var(--hover); color: var(--fg); }
+.plugin-notes-rail > button[aria-selected="true"] { background: var(--accent-soft); color: var(--fg); }
+.plugin-notes-name { display: flex; align-items: center; gap: 7px; }
+.plugin-notes-name strong { color: var(--fg); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.plugin-notes-when { display: flex; align-items: center; gap: 6px; }
+.plugin-notes-rail time { color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.plugin-notes-when em { color: var(--info); font-size: 11px; font-style: normal; font-weight: 600; }
 .plugin-notes-dots { display: inline-flex; gap: 3px; }
 .plugin-notes-dots i { --kind: var(--muted); width: 6px; height: 6px; border-radius: 50%; background: var(--kind); }
-.plugin-notes-items { list-style: none; margin: 2px 0 10px; padding: 0 0 0 6px; display: flex; flex-direction: column; gap: 8px; }
-.plugin-notes-items > li { display: flex; align-items: flex-start; gap: 10px; }
-.plugin-notes-kind { flex: none; min-width: 52px; margin-top: 1px; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 17px; text-align: center; white-space: nowrap; color: var(--kind); background: color-mix(in srgb, var(--kind) 14%, transparent); }
+.plugin-notes-pane { min-width: 0; }
+.plugin-notes-pane > header { display: flex; align-items: center; gap: 8px; padding-bottom: 10px; margin-bottom: 4px; border-bottom: 1px solid var(--border); }
+.plugin-notes-pane > header strong { color: var(--fg); font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.plugin-notes-pane > header time { margin-left: auto; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.plugin-notes-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.plugin-notes-items > li { display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: 14px; padding: 12px 0; }
+.plugin-notes-items > li + li { border-top: 1px solid var(--border); }
+.plugin-notes-kind { margin-top: 1px; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; white-space: nowrap; color: var(--kind); background: color-mix(in srgb, var(--kind) 14%, transparent); align-self: start; }
 .plugin-notes-items > li > div { min-width: 0; }
-.plugin-notes-items b { display: block; color: var(--fg); font-size: 12.5px; font-weight: 600; line-height: 1.45; }
-.plugin-notes-items p { margin: 1px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.plugin-notes-items b { display: block; color: var(--fg); font-size: 13.5px; font-weight: 600; line-height: 1.45; }
+.plugin-notes-items p { margin: 3px 0 0; color: var(--muted); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
 .plugin-notes [data-kind="신규 기능"] { --kind: var(--info); }
 .plugin-notes [data-kind="개선"] { --kind: var(--add); }
 .plugin-notes [data-kind="변경"] { --kind: var(--ask); }
 .plugin-notes [data-kind="버그 수정"] { --kind: var(--error); }
 .plugin-notes [data-kind="최적화"] { --kind: var(--warn); }
-.plugin-notes-more { margin: 4px 0 0 18px; padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
-.plugin-notes-more:hover { background: var(--hover); color: var(--fg); }
-/* In the market row it sits under the row's own line, a little tighter. */
-.plugin-notes[data-compact] .plugin-notes-head { min-height: 26px; }
-@media (prefers-reduced-motion: reduce) { .plugin-notes-head .icon { transition: none; } }
+.plugin-notes-rail > .plugin-notes-more { align-items: center; margin-top: 4px; font-size: 12px; }
+/* Narrow: the versions become a row of chips above the note. */
+@container (max-width: 520px) {
+  .plugin-notes-grid { grid-template-columns: minmax(0, 1fr); gap: 12px 0; }
+  .plugin-notes-rail { flex-direction: row; gap: 6px; padding: 0 0 10px; border-right: 0; border-bottom: 1px solid var(--border); overflow-x: auto; }
+  .plugin-notes-rail > button { flex: none; width: auto; border: 1px solid var(--border); }
+  .plugin-notes-rail > button[aria-selected="true"] { border-color: var(--accent); }
+  .plugin-notes-rail time { display: none; }
+  .plugin-notes-when:not(:has(em)) { display: none; }
+  .plugin-notes-items > li { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .plugin-notes-kind { justify-self: start; min-width: 52px; }
+}

@@ -46,6 +46,8 @@ export function createHubRoutes() {
     approval: 'auto', accessTtl: 3600, access: null, refresh: null, deviceId: null, refreshCalls: 0, signedOut: 0,
     // 403 access-denied on API calls (the account lost its access), 503 on the plugin list (the Hub has none ready yet).
     denied: false, unavailable: false, disabled: false,
+    // Even a freshly issued access token is refused (the account's session is gone on the Hub's side).
+    rejectAccess: false,
     publish({ id, version, name = id, description = '', grants = {}, notes, zip }) {
       const bytes = zip ?? demoPluginZip({ id, name, version, description, notes });
       hub.plugins.set(id, { id, version, name, description, grants, notes, zip: bytes, sha256: sha256(bytes), size: bytes.length, publishedAt: Date.now() });
@@ -137,7 +139,7 @@ export function createHubRoutes() {
       return true;
     }
     // Everything below needs the current access token.
-    if (!hub.access || auth !== hub.access) return error(res, 401, 'token-expired'), true;
+    if (hub.rejectAccess || !hub.access || auth !== hub.access) return error(res, 401, 'token-expired'), true;
     if (hub.denied) return error(res, 403, 'access-denied'), true;
     if (req.method === 'DELETE' && path === '/v1/me') { hub.signedOut++; hub.revokeAll(); send(res, 200, {}); return true; }
     // `hub.notes` is what the Hub would hold; `hub.noteApps` records the app versions asked for.

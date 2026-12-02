@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Icon, IconButton, type IconName } from './Icon';
 import { PluginNotes, newestNotes } from './PluginNotes';
+import { Modal } from './views';
 import type { HubGrants, HubPlugin, HubState, PluginsBridge, PluginsState } from './PluginSettings';
 import './plugin-market.css';
 
@@ -49,12 +50,21 @@ function Entry({ plugin, busy, run, bridge }: { plugin: HubPlugin; busy: string;
         <span className="plugin-tag">{sizeText(plugin.size)}</span></span>
       {plugin.description && <span className="plugin-row-desc plugin-market-desc">{plugin.description}</span>}
       {grants.length > 0 && <span className="plugin-market-grants" aria-label="요청하는 권한">{grants.map(label => <span key={label} className="plugin-tag" data-tone="warn">{label}</span>)}</span>}
-      {notes.length > 0 && <button type="button" className="plugin-market-notes-toggle" aria-expanded={showNotes} onClick={() => setShowNotes(open => !open)}>
-        <Icon name="chevronRight" size={13} />변경 내역<small>{notes.length}</small>{fresh > 0 && <span className="plugin-tag" data-tone="info">새 소식 {fresh}</span>}
+      {notes.length > 0 && <button type="button" className="plugin-market-notes-toggle" onClick={() => setShowNotes(true)}>
+        <Icon name="sparkles" size={13} />변경 내역<small>{notes.length}</small>{fresh > 0 && <span className="plugin-tag" data-tone="info">새 소식 {fresh}</span>}
       </button>}
     </span>
     <span className="plugin-market-action">{action}</span>
-    {showNotes && notes.length > 0 && <div className="plugin-market-notes"><PluginNotes notes={notes} installed={plugin.installed?.version ?? null} compact /></div>}
+    {/* The notes need room: a dialog of their own instead of a fold inside the row. */}
+    {showNotes && notes.length > 0 && <Modal className="plugin-notes-dialog" labelledBy={`${key}-notes`} region={`${plugin.name} 변경 내역`} onClose={() => setShowNotes(false)}>
+      <header>
+        <span className="plugin-mark"><Icon name="plugin" size={18} /></span>
+        <div><h2 id={`${key}-notes`}>{plugin.name} 변경 내역</h2>
+          <small>{plugin.installed ? `지금 v${plugin.installed.version}${plugin.updateAvailable ? `, 최신 v${plugin.version}` : ''}` : `최신 v${plugin.version}`}</small></div>
+        <IconButton icon="x" label="닫기" onClick={() => setShowNotes(false)} />
+      </header>
+      <div className="plugin-notes-dialog-body"><PluginNotes notes={notes} installed={plugin.installed?.version ?? null} /></div>
+    </Modal>}
   </li>;
 }
 
@@ -68,7 +78,8 @@ export function PluginMarket({ hub, busy, run, bridge, notice }: { hub: HubState
   const catalog = hub.catalog, plugins = catalog?.plugins ?? [];
   return <div className="plugin-market">
     {message}
-    {hub.error && !notice && <Callout tone="error">{hub.error}</Callout>}
+    {hub.locked && <Callout tone="info">저장된 로그인 정보를 열 수 없어 목록을 받지 못했습니다. 키체인 접근을 허용하거나 잠금을 풀면 자동으로 다시 불러옵니다.</Callout>}
+    {hub.error && !hub.locked && !notice && hub.error !== hub.catalog?.error && <Callout tone="error">{hub.error}</Callout>}
     <div className="plugin-market-account">
       <span><Icon name="person" size={14} /><strong>{hub.account}</strong>{hub.host && <small>{hub.host}</small>}</span>
       <span className="plugin-market-account-actions">
@@ -76,10 +87,10 @@ export function PluginMarket({ hub, busy, run, bridge, notice }: { hub: HubState
         <Button busy={working} running={busy === 'market:signout'} onClick={() => run('market:signout', () => bridge.signOutHub!())}>로그아웃</Button>
       </span>
     </div>
-    {catalog?.status === 'error' && <Callout tone="error" action={<Button busy={working} running={busy === 'market:refresh'} onClick={() => run('market:refresh', () => bridge.hubCatalog!({ force: true }))}>다시 시도</Button>}>{catalog.error ?? '목록을 받지 못했습니다.'}</Callout>}
+    {catalog?.status === 'error' && !hub.locked && <Callout tone="error" action={<Button busy={working} running={busy === 'market:refresh'} onClick={() => run('market:refresh', () => bridge.hubCatalog!({ force: true }))}>다시 시도</Button>}>{catalog.error ?? '목록을 받지 못했습니다.'}</Callout>}
     {plugins.length > 0
       ? <ul className="plugin-list plugin-market-list">{plugins.map(plugin => <Entry key={plugin.id} plugin={plugin} busy={busy} run={run} bridge={bridge} />)}</ul>
-      : catalog?.status !== 'error' && <div className="plugin-empty">
+      : catalog?.status !== 'error' && !hub.locked && <div className="plugin-empty">
           {!catalog || catalog.status === 'loading' || catalog.status === 'idle' ? <><span className="plugin-spinner" aria-hidden="true" /><p>Hub의 플러그인 목록을 불러오는 중…</p></>
             : <><Icon name="plugin" size={24} /><p>Hub가 제공하는 플러그인이 아직 없습니다.</p></>}
         </div>}

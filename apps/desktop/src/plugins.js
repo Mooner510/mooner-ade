@@ -205,7 +205,12 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(`ade:plugins:${name}`, async (event, ...args) => {
     if (BrowserWindow.fromWebContents(event.sender) !== getWindow() || !trusted(event)) throw new Error('허용되지 않은 요청입니다.');
     try { const result = await handler(...args); error = null; return { ...result, error: storageError() }; }
-    catch (failure) { error = failure.message; publish(manager.snapshot()); throw failure; }
+    catch (failure) {
+      error = failure.message; publish(manager.snapshot());
+      // Something the user did failed because the keychain was not approved: offer the one-time approval again (it never repeats on its own).
+      if (failure?.code === 'ENCRYPTION_UNAVAILABLE') secureStorage?.requestApproval?.();
+      throw failure;
+    }
   });
 
   store.load();
@@ -215,7 +220,7 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   // The login keychain can unlock after ADE has already started. Reconcile the
   // stored approvals again so the remote host can come back without a restart.
   const retryStorage = () => {
-    try { if (store.retryUnavailable()) manager.rescan(); }
+    try { if (store.retryUnavailable()) { manager.rescan(); manager.storageRecovered(); } }
     catch (failure) { console.warn(`보안 저장소를 다시 읽지 못했습니다: ${failure.message}`); }
   };
   const storageRetry = setInterval(retryStorage, 30_000);

@@ -60,6 +60,8 @@ export type HubPlugin = {
 };
 export type HubState = {
   available: boolean; host: string | null; signedIn: boolean; account: string | null; error: string | null;
+  // Signed in, but the saved sign-in cannot be opened right now (keychain locked or not approved): it comes back by itself.
+  locked?: boolean;
   device: { userCode: string | null; verifyUrl: string; expiresAt: number } | null;
   catalog: { status: 'idle' | 'loading' | 'ok' | 'error'; error: string | null; checkedAt: number | null; plugins: HubPlugin[] } | null;
 };
@@ -705,7 +707,7 @@ function PluginDetail({ plugin, marketNotes, enabled, busy, notice, run, bridge,
       <Provides plugin={plugin} busy={busy} run={run} bridge={bridge} />
     </Section>}
 
-    {notes.length > 0 && <Section title="변경 내역" hint={plugin.update?.available ? `지금 v${plugin.version} · 새 버전의 내용이 먼저 열려 있어요.` : undefined}>
+    {notes.length > 0 && <Section title="변경 내역" hint={plugin.update?.available ? `지금 v${plugin.version}, 버전을 누르면 그 내용을 볼 수 있어요.` : undefined}>
       <PluginNotes notes={notes} installed={plugin.builtin ? null : plugin.version} />
     </Section>}
 
@@ -918,7 +920,7 @@ export function HubSignIn({ hub, bridge }: { hub: HubState | null | undefined; b
   if (!bridge?.signInHub || !bridge.signOutHub || !bridge.cancelHubSignIn || !hub?.available) return null;
   const run = (key: string, step: () => Promise<PluginsState>) => { setBusy(key); setError(null); void step().then(undefined, (failed: Error) => setError(errorText(failed))).finally(() => setBusy('')); };
   return <>
-    <Row title="Hub 계정 로그인" hint={hub.signedIn ? `${hub.account ?? '계정'}으로 로그인되어 있습니다. 플러그인 › 마켓에서 Hub의 플러그인을 설치합니다.` : 'MoonerADE의 추가 기능을 이용하기 위해서는 로그인이 필요합니다. 계정 생성은 개발자에게 별도 문의가 필요합니다.'}>
+    <Row title="Hub 계정 로그인" hint={hub.signedIn ? (hub.locked ? `${hub.account ?? '계정'}으로 로그인되어 있지만 저장된 로그인 정보를 열 수 없습니다. 키체인 접근을 허용하면 다시 쓸 수 있습니다.` : `${hub.account ?? '계정'}으로 로그인되어 있습니다. 플러그인 › 마켓에서 Hub의 플러그인을 설치합니다.`) : 'MoonerADE의 추가 기능을 이용하기 위해서는 로그인이 필요합니다. 계정 생성은 개발자에게 별도 문의가 필요합니다.'}>
       {hub.signedIn
         ? <BusyButton busy={Boolean(busy)} running={busy === 'hub:signout'} onClick={() => run('hub:signout', () => bridge.signOutHub!())}>로그아웃</BusyButton>
         : hub.device
@@ -928,7 +930,7 @@ export function HubSignIn({ hub, bridge }: { hub: HubState | null | undefined; b
     {!hub.signedIn && hub.device && <Callout tone="info">{hub.device.userCode
       ? <>브라우저에서 MoonerADE Hub에 로그인하고 코드 <b className="mono">{hub.device.userCode}</b>를 입력해 승인하세요. <button type="button" className="plugin-link" onClick={() => copyText(hub.device!.userCode!)}>코드 복사</button></>
       : '브라우저에서 MoonerADE Hub에 로그인하고 승인하세요.'}</Callout>}
-    {(error || hub.error) && <Callout tone="error">{error ?? hub.error}</Callout>}
+    {(error || (hub.error && !hub.locked)) && <Callout tone="error">{error ?? hub.error}</Callout>}
   </>;
 }
 
