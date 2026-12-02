@@ -10,7 +10,7 @@ const keyOf = (projectId, id, hostId = '') => hostId ? `${hostId}\0${projectId}\
 // The receiver's secret tag, when it has one (an old chat started before tags gets the plain header and reads the MCP instructions only).
 const tagOf = to => /^[\w-]{8,64}$/.test(String(to?.busTag ?? '')) ? ` #${to.busTag}` : '';
 const oneLine = (value, max) => String(value ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, max);
-const HISTORY = 30, PUMP_MS = 1500, QUOTE_BUDGET = 6000; // characters of the user's own words quoted to a receiver, all quoted messages together
+const HISTORY = 30, PUMP_MS = 1500, REMOTE_BACKOFF_MAX_MS = 30_000, QUOTE_BUDGET = 6000; // characters of the user's own words quoted to a receiver, all quoted messages together
 // Messages from one chat to the same chat: at most 4 in 15 s and 8 in 60 s. Replies may chain as long as they like; this only stops a tight loop.
 const RATE = [{ count: 4, ms: 15_000 }, { count: 8, ms: 60_000 }];
 
@@ -301,13 +301,15 @@ ${note.trim()}` : '';
         slot.items = slot.items.filter(item => !expired.includes(item));
         if (slot.target.remote) {
           // Another PC takes one message per call and says itself whether the chat is free; the order is kept, and one busy answer holds the rest.
+          // Each try is a round trip to that PC, so a chat that stays busy is asked less and less often (1.5 s doubling up to 30 s).
+          if (slot.items.length && slot.nextAt && now() < slot.nextAt) continue;
           queue.delete(key);
           const waiting = [];
           for (const [index, item] of slot.items.entries()) {
             try { if (await attempt(slot.target, item.body) === 'sent') { settle(item.entry, 'delivered'); continue; } waiting.push(...slot.items.slice(index)); break; }
             catch (error) { settle(item.entry, 'failed', ['NOT_FOUND', 'REMOTE_DISCONNECTED', 'NOT_CONNECTED', 'REMOTE_OFF'].includes(error?.code) ? 'closed' : oneLine(error?.message, 120)); }
           }
-          if (waiting.length) queue.set(key, { target: slot.target, items: waiting });
+          if (waiting.length) { const delay = Math.min(REMOTE_BACKOFF_MAX_MS, (slot.delay ?? PUMP_MS / 2) * 2); queue.set(key, { target: slot.target, items: waiting, delay, nextAt: now() + delay }); }
           continue;
         }
         const peer = (Array.isArray(list) ? list : []).find(item => keyOf(item.projectId, item.id) === key);

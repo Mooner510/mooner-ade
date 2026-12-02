@@ -8,7 +8,7 @@ import type { FileBuffer } from './file-buffer';
 import { TIPS_VERSION } from './tips';
 import { wireDiffEditor, wireFileEditor, type DiffSend } from './send-to-chat-monaco';
 import { diffSides } from './diff-sides';
-import { dataSaver, isRemote } from './transport';
+import { dataSaver } from './transport';
 
 // An MCP tool (`tool` set) or a whole MCP server the user trusts for good, per provider: the approval card adds them, the provider's settings remove them.
 export type McpTrust = { server: string; tool?: string };
@@ -16,7 +16,7 @@ export type Settings = {
   mcpTrust: Record<'claude' | 'codex' | 'cursor', McpTrust[]>;
   theme: ThemeId; chatDarker: boolean; fontSize: number; terminalFontSize: number; wordWrap: boolean; dimInactivePanes: boolean;
   terminalFont: string; lineHeight: number; scrollback: number; cursorStyle: 'bar' | 'block' | 'underline'; cursorBlink: boolean; copyOnSelect: boolean;
-  sidebarWidth: number; statusItems: string[]; statusLeft: string[]; statusRight: string[]; usageColors: boolean; notifyDone: boolean; notifyApproval: boolean; notifySound: boolean; soundDone: string; soundAttention: string; soundVolume: number; soundVolumeExtended: boolean; diffRefresh: number; wakatime: boolean; wakatimeBackground: boolean;
+  sidebarWidth: number; statusItems: string[]; statusLeft: string[]; statusRight: string[]; usageColors: boolean; notifyDone: boolean; notifyApproval: boolean; notifySound: boolean; soundDone: string; soundAttention: string; soundVolume: number; soundVolumeExtended: boolean; diffRefresh: number; wakatime: boolean; wakatimeBackground: boolean; wakatimeAiSync: boolean;
   terminalShell: string; claudeSession: boolean; usageStyle: UsageStyle; usageShown: Record<'claude' | 'codex' | 'cursor', string[]>;
   // AI tools: `agentsOff` hides an agent from the launchers, `agentsMuted` silences its alerts; *Args are appended to its launch command.
   agentsOff: string[]; agentsMuted: string[]; claudeArgs: string; codexArgs: string; cursorArgs: string; notifyLooking: boolean;
@@ -129,6 +129,8 @@ export function migrateSettings(saved: Partial<Settings>): Settings {
   if (saved.gitTipPending === undefined && Object.keys(saved).length > 0) next.gitTipPending = true;
   // The old graph colours (40 / 65, muddy on a dark background) were the default, not a choice: they move to the new default.
   if (saved.gitSaturation === 40 && saved.gitBrightness === 65) { next.gitSaturation = 60; next.gitBrightness = 85; }
+  // Git changes now arrive as they happen and `diffRefresh` is only the safety net: the old few-second values (the default was 3) move to its default.
+  if (typeof saved.diffRefresh === 'number' && saved.diffRefresh < 10) next.diffRefresh = defaultSettings.diffRefresh;
   // The changes panel became the Git tool window: a shortcut chosen for it moves along.
   if (saved.appKeys?.review && !saved.appKeys.gitLog) { const { review, ...rest } = saved.appKeys; next.appKeys = { ...rest, gitLog: review }; }
   if (saved.statusItems && !saved.statusLeft) next.statusItems = [...saved.statusItems.filter(id => !addedWithLayout.includes(id)), ...addedWithLayout];
@@ -159,7 +161,7 @@ export const defaultSettings: Settings = {
   mcpTrust: { claude: [], codex: [], cursor: [] },
   theme: 'dark', chatDarker: false, fontSize: 13, terminalFontSize: 13, wordWrap: true, dimInactivePanes: true,
   terminalFont: '', lineHeight: 1.2, scrollback: 10000, cursorStyle: 'bar', cursorBlink: true, copyOnSelect: false,
-  sidebarWidth: 252, statusItems: [...statusItemIds], statusLeft: defaultLeft, statusRight: defaultRight, usageColors: true, usageStyle: 'bar', usageShown: { claude: [...defaultUsageMeters.claude], codex: [...defaultUsageMeters.codex], cursor: [...defaultUsageMeters.cursor] }, notifyDone: true, notifyApproval: true, notifySound: true, soundDone: 'marimba', soundAttention: 'alert', soundVolume: 60, soundVolumeExtended: false, diffRefresh: 3, wakatime: false, wakatimeBackground: true, terminalShell: '', claudeSession: true,
+  sidebarWidth: 252, statusItems: [...statusItemIds], statusLeft: defaultLeft, statusRight: defaultRight, usageColors: true, usageStyle: 'bar', usageShown: { claude: [...defaultUsageMeters.claude], codex: [...defaultUsageMeters.codex], cursor: [...defaultUsageMeters.cursor] }, notifyDone: true, notifyApproval: true, notifySound: true, soundDone: 'marimba', soundAttention: 'alert', soundVolume: 60, soundVolumeExtended: false, diffRefresh: 30, wakatime: false, wakatimeBackground: true, wakatimeAiSync: false, terminalShell: '', claudeSession: true,
   agentsOff: [], agentsMuted: [], claudeArgs: '', codexArgs: '', cursorArgs: '', notifyLooking: false, orchestrator: { auto: false, done: 'push', prBase: '', note: '', hourlyCap: 20, stallMinutes: 10 }, cacheTimer: true, cacheWarn: 20, cacheSendWarn: true, cacheSendWarnMinutes: 10, followUpQueue: true, interactiveUi: true, artifactAlways: false, usageRefresh: 120, idleCompact: false, idleCompactMinK: 200, chatKeys: {}, appKeys: {}, termKeys: {}, keymap: 'ade', defaultMode: 'chat', chatTipPending: true, tips: true, hintsSeen: [],
   tmuxGuide: 'auto', tmuxPrefix: 'b',
   attentionBadge: true, hapticFeedback: true,
@@ -277,10 +279,10 @@ export function FileEditor({ buffer, settings, visible, focused, watch }: {
       if (!paths.length || paths.some(path => path === buffer.path || buffer.path.startsWith(`${path}/`))) void buffer.refresh();
     });
     void buffer.refresh();
-    // The watch above and the visibility change already catch edits; the poll is the safety net (slower over a phone's link).
+    // The watch above and the visibility change already catch edits; the poll is the safety net.
     // Every tick reads the file again from disk, which endpoint-security software scans each time, so it stays slow. Only files the
     // watcher skips (logs, tmp/, build output) depend on it, and those still refresh within the interval.
-    const timer = setInterval(refresh, isRemote ? 15_000 : 5000);
+    const timer = setInterval(refresh, 30_000);
     document.addEventListener('visibilitychange', refresh);
     return () => { unsubscribe(); clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [visible, buffer, watch]);

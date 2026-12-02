@@ -1,7 +1,8 @@
 // Fake `claude -p` for interrupts and approvals: 'slow' runs until interrupted (the interrupt's result comes a moment after its control answer, like the
 // real CLI), 'approve' asks for a tool and then crashes while the approval is open, anything else is answered at once.
 import readline from 'node:readline';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 const send = message => process.stdout.write(JSON.stringify(message) + '\n');
 const sessionId = process.env.ADE_TEST_CLAUDE_SESSION ?? 'control-session';
 const result = (extra = {}) => send({ type: 'result', is_error: false, result: 'ok', session_id: sessionId, total_cost_usd: 0.01, duration_ms: 5, num_turns: 1, ...extra });
@@ -61,6 +62,16 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   }
   if (text.endsWith('whereami')) { send({ type: 'assistant', message: { id: `m${Date.now()}`, content: [{ type: 'text', text: `cwd=${process.cwd()}|note=${text.startsWith('[ADE]')}` }] } }); result(); return; }
   if (text === 'slow') { running = true; return; }
+  if (text === 'bgnotice') { // a background subagent whose end only shows up as the task-notification user row (no task_notification event)
+    send({ type: 'system', subtype: 'task_started', tool_use_id: 'toolu_bn', task_id: 'task-bn', description: 'short', subagent_type: 'general-purpose', is_backgrounded: true, session_id: sessionId });
+    setTimeout(() => send({ type: 'user', origin: { kind: 'task-notification' }, message: { role: 'user', content: '<task-notification>\n<task-id>task-bn</task-id>\n<tool-use-id>toolu_bn</tool-use-id>\n<status>completed</status>\n<summary>Agent "short" finished</summary>\n</task-notification>' } }), 150);
+  }
+  if (text === 'bgnoid') send({ type: 'system', subtype: 'task_started', task_id: 'task-noid', description: 'no id', is_backgrounded: true, session_id: sessionId });
+  if (text === 'bgstale' && process.env.CLAUDE_CONFIG_DIR) { // a task the CLI itself already reports as finished: its state file says idle
+    send({ type: 'system', subtype: 'task_started', tool_use_id: 'toolu_st', task_id: 'task-st', description: 'lost', is_backgrounded: true, session_id: sessionId });
+    mkdirSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions'), { recursive: true });
+    writeFileSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, status: 'idle', sessionId }));
+  }
   if (text === 'bgtask') { // a background subagent that outlives its turn: it ends only by stop_task (or with the child)
     send({ type: 'system', subtype: 'task_started', tool_use_id: 'toolu_bg', task_id: 'task-bg', description: 'long', subagent_type: 'general-purpose', is_backgrounded: true, session_id: 'control-session' });
   }

@@ -2,13 +2,14 @@
 // plugins add to new terminals (sent to the server child as `plugins/terminal`). The page can only read the state and start
 // steps; turning plugins on, approving one and installing a zip are confirmed in native dialogs (see plugin-core.js and
 // docs/PLUGINS.md). A .zip dropped directly into the plugin folder starts the install dialog.
-import { BrowserWindow, clipboard, dialog, ipcMain, nativeImage, Notification, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, Notification, powerMonitor, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readSystemClipboard, writeSystemClipboard } from './clipboard-share.js';
 import { createClipboardSync, watchClipboard } from './clipboard-sync.js';
-import { createPluginManager, createPluginStore, probeMcpTools } from './plugin-core.js';
+import { createPluginManager, createPluginStore, probeMcpHttp, probeMcpTools } from './plugin-core.js';
+import { createSharedHost } from './builtin-host.js';
 import { createHubClient } from './hub-client.js';
 import { createCredentialCache, createGithub, githubClientId, machineAccounts, machineToken } from './plugin-updates.js';
 import { localServerEnv } from './server-env.js';
@@ -30,12 +31,30 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
       : '보안 저장소를 열 수 없어 저장된 승인이 필요한 플러그인을 시작하지 못했습니다.')
     : store.problem === 'unreadable' ? '저장된 플러그인 설정을 열 수 없습니다.' : null;
 
+  // Each try asks the Keychain (a helper process on macOS), so while it stays locked the tries thin out: 30 seconds, then doubling up to
+  // 10 minutes. Unlocking the screen, waking the PC or coming back to the window tries at once, since that is when it usually opens.
+  const RETRY_FIRST_MS = 30_000, RETRY_MAX_MS = 10 * 60_000;
+  let retryDelay = RETRY_FIRST_MS, retryTimer = null, triedAt = 0;
+  const retryStorage = () => {
+    triedAt = Date.now();
+    try { if (store.retryUnavailable()) { manager.rescan(); manager.storageRecovered(); } }
+    catch (failure) { console.warn(`보안 저장소를 다시 읽지 못했습니다: ${failure.message}`); }
+  };
+  const scheduleRetry = () => {
+    clearTimeout(retryTimer); retryTimer = null;
+    if (store.problem !== 'unavailable') { retryDelay = RETRY_FIRST_MS; return; }
+    retryTimer = setTimeout(() => { retryStorage(); retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS); scheduleRetry(); }, retryDelay);
+    retryTimer.unref?.();
+  };
+  // A window can gain focus many times a minute: at most one try per 30 seconds from here.
+  const retryNow = () => { if (store.problem !== 'unavailable' || Date.now() - triedAt < RETRY_FIRST_MS) return; retryDelay = RETRY_FIRST_MS; retryStorage(); scheduleRetry(); };
   // The status-bar clipboard menu's auto-detect (clipboard-sync.js) follows whether the remote plugin runs and has a device connected (an older plugin that does not say keeps it on); `sync` is made once the manager exists.
   let sync = null, remoteRunning = false;
   const publish = snapshot => {
     const remote = snapshot.plugins.find(plugin => plugin.id === 'mooner-remote');
     remoteRunning = remote?.state === 'running';
     sync?.refresh();
+    if (store.problem === 'unavailable' && !retryTimer) scheduleRetry();
     onRemoteHealth?.(remoteRunning && remote.view?.status?.tone === 'ok');
     const window = getWindow();
     if (window && !window.isDestroyed()) window.webContents.send('ade:plugins-state', { ...snapshot, error: error ?? storageError() });
@@ -75,17 +94,22 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     for (const name of Object.keys(env)) if (/^(ADE_PTY_|ADE_DEV$|ELECTRON_)/.test(name)) delete env[name];
     return env;
   };
-  function spawnHost({ id, dir: cwd, main }) {
+  function launch(id, cwd, main) {
     const child = spawn(nodeBinary, [main], { cwd, env: hostEnv(), stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
     const prefix = chunk => String(chunk).split(/\r?\n/).filter(Boolean).map(line => `[plugin ${id}] ${line.slice(0, 2000)}`).join('\n');
     child.stdout.on('data', chunk => console.log(prefix(chunk)));
     child.stderr.on('data', chunk => console.warn(prefix(chunk)));
     return child;
   }
+  // The built-ins share one process (builtin-host.js); a plugin the user installed always gets its own.
+  const builtins = createSharedHost({ launch: () => launch('builtin', builtinDir, path.join(builtinDir, 'shared-host.mjs')) });
+  function spawnHost({ id, dir: cwd, main, builtin }) {
+    return builtin ? builtins.spawn({ id, main }) : launch(id, cwd, main);
+  }
 
   // The plugin's MCP server is listed with what an agent in an ADE terminal would run it with: the terminal's Node and the
   // plugin's terminal variables on top of the user's environment.
-  const probeMcp = ({ command, args, cwd, env }) => probeMcpTools({ command, args, cwd, env: { ...hostEnv(), ...env, ADE_PLUGIN_NODE: terminalNode }, clientVersion: version });
+  const probeMcp = ({ command, args, cwd, env, http }) => http ? probeMcpHttp(http) : probeMcpTools({ command, args, cwd, env: { ...hostEnv(), ...env, ADE_PLUGIN_NODE: terminalNode }, clientVersion: version });
   // Plugin updates from GitHub releases. The connected account comes first, then the selected gh account (git if gh is absent), then
   // none (public repositories). ADE_PLUGIN_UPDATE_TEST_API points it at a fake GitHub on this machine for the tests; then
   // this PC's own login is never used.
@@ -126,8 +150,13 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     ...(testApi && firstCheckMs > 0 && { firstCheckMs })
   });
 
+  // Nothing is copied while the screen is locked or the PC sleeps: the clipboard is not read then.
+  let awake = true;
+  const wake = on => () => { awake = on; sync?.refresh(); };
+  for (const event of ['lock-screen', 'suspend']) powerMonitor.on(event, wake(false));
+  for (const event of ['unlock-screen', 'resume']) powerMonitor.on(event, wake(true));
   sync = createClipboardSync({
-    clipboard, file: path.join(userData, 'clipboard-share.json'), hostRunning: () => watchClipboard(remoteRunning, manager.remoteDevices()),
+    clipboard, file: path.join(userData, 'clipboard-share.json'), hostRunning: () => watchClipboard(remoteRunning && awake, manager.remoteDevices()),
     send: clip => manager.sendClipboard(clip, ''), stage: item => manager.stageClipboard(item),
     onState: state => { const window = getWindow(); if (window && !window.isDestroyed()) window.webContents.send('ade:clipboard-sync', state); }
   });
@@ -219,12 +248,9 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   manager.startUpdates();
   // The login keychain can unlock after ADE has already started. Reconcile the
   // stored approvals again so the remote host can come back without a restart.
-  const retryStorage = () => {
-    try { if (store.retryUnavailable()) { manager.rescan(); manager.storageRecovered(); } }
-    catch (failure) { console.warn(`보안 저장소를 다시 읽지 못했습니다: ${failure.message}`); }
-  };
-  const storageRetry = setInterval(retryStorage, 30_000);
-  storageRetry.unref();
+  scheduleRetry();
+  for (const event of ['unlock-screen', 'resume']) powerMonitor.on(event, retryNow);
+  app.on('browser-window-focus', retryNow);
   // Files dropped in, updated or edited show up (and an edited plugin stops) without a restart.
   let timer = null;
   try {

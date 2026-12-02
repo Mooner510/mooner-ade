@@ -98,7 +98,7 @@ async function resolveStoredToken(stored, readPassword, platform) {
   return decryptSafeStorage(stored, readPassword);
 }
 
-const LOGIN_CACHE_GAP = 30 * 60_000;
+const LOGIN_CACHE_GAP = 30 * 60_000, MISSING_LOGIN_GAP = 5 * 60_000;
 let loginCache = null;
 
 export function resetCursorLoginCache() {
@@ -143,7 +143,8 @@ export async function readCursorLogin({ env = process.env, platform = process.pl
   }
   login ??= await readIdeLogin({ env, platform, readPassword, readState });
 
-  if (login) loginCache = { value: login, until: cacheUntil(login, now()) };
+  // No login is remembered too (for a few minutes): each look is up to four `security` processes, and a usage refresh asks every time.
+  loginCache = { value: login, until: login ? cacheUntil(login, now()) : now() + MISSING_LOGIN_GAP };
   return login;
 }
 

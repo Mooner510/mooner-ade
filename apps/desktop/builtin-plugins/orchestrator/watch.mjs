@@ -105,13 +105,14 @@ export function createOrchestrator({ api, notify = () => {}, now = Date.now, sle
   // Uncommitted or unpushed work gets the settings' finish request at once (no orchestrator turn needed, unless the setting is "report");
   // everything else new is collected for a minute and handed to the orchestrator chat as one "[ADE orchestrator]" message.
   // Each finding is acted on once per request the user made in that chat; the hourly cap counts everything sent.
+  // Resolves false when the saved mode is manual (nothing was watched), so the host can look less often.
   async function tick() {
-    if (ticking) return;
+    if (ticking) return true;
     ticking = true;
     try {
       // Manual mode (the setting saved as anything but auto): nothing to build. An answer without settings leaves it to each overview.
       const saved = await api('settings/get', {}).catch(() => null);
-      if (saved?.settings && saved.settings.orchestrator?.auto !== true) return;
+      if (saved?.settings && saved.settings.orchestrator?.auto !== true) return false;
       const all = await api('chat/peers', { scope: 'all' }), list = Array.isArray(all) ? all : [];
       for (const orch of list.filter(peer => peer.role === 'orchestrator')) {
         const view = await api('orchestrator/overview', { projectId: orch.projectId });
@@ -154,6 +155,7 @@ export function createOrchestrator({ api, notify = () => {}, now = Date.now, sle
       }
       // ponytail: the whole set is dropped past 2000 keys (a finding may then be reported once more); keep keys per chat if that gets noisy.
       if (seen.size > 2000) seen.clear();
+      return true;
     } finally { ticking = false; }
   }
 

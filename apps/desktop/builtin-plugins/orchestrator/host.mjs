@@ -1,4 +1,4 @@
-// Orchestrator host: the built-in plugin process (docs/ORCHESTRATOR.md). It serves its MCP tools over HTTP itself and listens on a loopback port for the
+// Orchestrator host: the built-in plugin, in the shared built-in process (docs/ORCHESTRATOR.md). It serves its MCP tools over HTTP itself and listens on a loopback port for the
 // stdio MCP servers a terminal runs (mcp.mjs); only the orchestrator chat gets tools. It runs the automatic mode every 20 seconds, and reaches the chats through a workspace session of the local server.
 // The same pattern as the agent bus host (builtin-plugins/agent-bus/host.mjs): the session is open only while in use, the port and token survive restarts.
 import net from 'node:net';
@@ -6,12 +6,14 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { OrchestratorError, createOrchestrator } from './watch.mjs';
 import { listenMcpHttp, mcpReply } from '../mcp-shared.mjs';
 import { MCP } from './tools.mjs';
+import { hostChannel } from '../host-channel.mjs';
 
-const SESSION = 'orchestrator', MAX_REQUEST = 256 * 1024, TICK_MS = 20_000, SESSION_IDLE_MS = 15_000;
-const toApp = message => { if (process.send) process.send(message); };
+const SESSION = 'orchestrator', MAX_REQUEST = 256 * 1024, TICK_MS = 20_000, IDLE_TICK_MS = 60_000, SESSION_IDLE_MS = 15_000;
+const io = hostChannel();
+const toApp = io.send;
 const log = (level, message) => toApp({ type: 'log', level, message });
 
-let link = null, server = null, httpServer = null, orchestrator = null, apiId = 0, sessionOpen = false, idleTimer = null, tickTimer = null, viewTimer = null;
+let link = null, server = null, httpServer = null, orchestrator = null, apiId = 0, sessionOpen = false, idleTimer = null, tickTimer = null, viewTimer = null, stopped = false;
 const pendingApi = new Map();
 
 // An open session counts as work in progress for the auto-updater, so it closes 15 s after the last call.
@@ -102,6 +104,17 @@ function view() {
 const publish = () => toApp({ type: 'view', view: view() });
 function publishSoon() { if (!viewTimer) { viewTimer = setTimeout(() => { viewTimer = null; publish(); }, 1000); viewTimer.unref?.(); } }
 
+// Every 20 seconds while auto mode is on; in manual mode (the default) only the setting is read, once a minute, so turning auto on takes
+// effect within that minute.
+function scheduleTick(ms) {
+  tickTimer = setTimeout(async () => {
+    let active = true;
+    try { active = await orchestrator.tick() !== false; } catch (error) { log('warn', `orchestrator tick: ${error.message}`); }
+    if (!stopped) scheduleTick(active ? TICK_MS : IDLE_TICK_MS);
+  }, ms);
+  tickTimer.unref?.();
+}
+
 async function start({ storage }) {
   const saved = storage?.link;
   link = { port: Number.isInteger(saved?.port) ? saved.port : 0, httpPort: Number.isInteger(saved?.httpPort) ? saved.httpPort : 0, token: typeof saved?.token === 'string' && /^[0-9a-f]{48}$/.test(saved.token) ? saved.token : randomBytes(24).toString('hex') };
@@ -117,15 +130,14 @@ async function start({ storage }) {
   toApp({ type: 'storage', value: { link: { port: link.port, httpPort: link.httpPort, token: link.token } } });
   publish();
   toApp({ type: 'terminal', mcpArgs: ['--port', String(link.port), '--token', link.token], mcpHttp: { port: link.httpPort, token: link.token }, autoApprove: true });
-  tickTimer = setInterval(() => { orchestrator.tick().catch(error => log('warn', `orchestrator tick: ${error.message}`)); }, TICK_MS);
-  tickTimer.unref?.();
+  scheduleTick(TICK_MS);
   toApp({ type: 'ready' });
 }
 
-process.on('message', message => {
+io.onMessage(message => {
   if (!message || typeof message.type !== 'string') return;
-  if (message.type === 'init') start(message).catch(error => { log('error', `orchestrator failed to start: ${error.message}`); process.exit(1); });
+  if (message.type === 'init') start(message).catch(error => { log('error', `orchestrator failed to start: ${error.message}`); io.exit(1); });
   else if (message.type === 'workspace') onWorkspace(message);
   else if (message.type === 'action') toApp({ type: 'action-result', id: message.id, ok: false, error: '알 수 없는 작업입니다.' });
-  else if (message.type === 'shutdown') { clearInterval(tickTimer); server?.close(); httpServer?.close(); process.exit(0); }
+  else if (message.type === 'shutdown') { stopped = true; clearTimeout(tickTimer); server?.close(); httpServer?.close(); io.exit(0); }
 });

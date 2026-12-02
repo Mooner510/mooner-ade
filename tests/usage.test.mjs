@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import os from 'node:os';
+import { promises as fsp } from 'node:fs';
 import { claudeKeychainServices, claudeSeat, createAccountResolver, envrcAbove, createUsage, envFromPs, parseClaudeCredit, parseClaudeUsage, parseCodexCredits, parseCodexLogLine, parseCodexUsage, readClaudeLogin, readCodexLogin, TTL } from '../apps/local-server/src/usage.js';
 
 const json = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
@@ -148,19 +150,23 @@ test('a project resolves to its .envrc account, then its running agent, then the
   assert.deepEqual(await make({ platform: 'linux', readVariable: async () => '/acc-c' })('codex', project([{ agent: 'codex', agentPid: 9 }])), { dir: '/acc-c', from: 'process' });
 });
 
-test('`direnv allow` is picked up within seconds, and a forced refresh asks direnv again', async () => {
-  let clock = 0, allowed = false, runs = 0;
-  const resolve = createAccountResolver({ hasEnvrc: async () => true, env: { CLAUDE_CONFIG_DIR: '/acc-a' }, platform: 'darwin', home: '/h', readVariable: async () => '', direnv: async () => '/bin/direnv', exec: async () => { runs++; return allowed ? '/acc-b' : null; }, exists: async () => false, now: () => clock });
-  const project = { root: '/nowhere', terminals: new Map() };
-  assert.deepEqual(await resolve('claude', project), { dir: '/acc-a', from: 'server' });
-  allowed = true;
-  assert.equal((await resolve('claude', project)).dir, '/acc-a', 'a refusal is remembered for a moment');
-  clock = 4_000;
-  assert.deepEqual(await resolve('claude', project), { dir: '/acc-b', from: 'direnv' });
-  allowed = false; clock = 10_000;
-  assert.equal((await resolve('claude', project)).dir, '/acc-b', 'an allowed answer is kept for a minute');
-  assert.equal((await resolve('claude', project, { force: true })).dir, '/acc-a');
-  assert.equal(runs, 3);
+test('`direnv allow` is picked up at once (its allow folder changes), a refusal is not asked again meanwhile, and a forced refresh asks direnv again', async () => {
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'ade-direnv-home-'));
+  try {
+    let clock = 0, allowed = false, runs = 0;
+    const resolve = createAccountResolver({ hasEnvrc: async () => true, env: { CLAUDE_CONFIG_DIR: '/acc-a' }, platform: 'darwin', home, readVariable: async () => '', direnv: async () => '/bin/direnv', exec: async () => { runs++; return allowed ? '/acc-b' : null; }, exists: async () => false, now: () => clock });
+    const project = { root: '/nowhere', terminals: new Map() };
+    assert.deepEqual(await resolve('claude', project), { dir: '/acc-a', from: 'server' });
+    clock = 30_000;
+    assert.equal((await resolve('claude', project)).dir, '/acc-a', 'a refusal is remembered');
+    assert.equal(runs, 1);
+    allowed = true; await fsp.mkdir(path.join(home, '.local', 'share', 'direnv', 'allow'), { recursive: true }); // what `direnv allow` does
+    assert.deepEqual(await resolve('claude', project), { dir: '/acc-b', from: 'direnv' });
+    allowed = false; clock = 40_000;
+    assert.equal((await resolve('claude', project)).dir, '/acc-b', 'an allowed answer is kept for a minute');
+    assert.equal((await resolve('claude', project, { force: true })).dir, '/acc-a');
+    assert.equal(runs, 3);
+  } finally { await fsp.rm(home, { recursive: true, force: true }); }
 });
 
 test('each account folder gets its own cached reading', async () => {
@@ -262,4 +268,24 @@ test('direnv is only started for a folder with an .envrc in it or above it', asy
   fs.writeFileSync(path.join(root, '.envrc'), 'x');
   assert.deepEqual(await resolve('claude', { root: deep, terminals: new Map(), force: true }), { dir: '/x', from: 'direnv' });
   assert.equal(runs.length, 1, 'with one above it direnv is asked');
+});
+
+test('the Claude login is read once per account and read again only when the API refuses it', async () => {
+  let clock = 1_000_000, reads = 0, refuse = false;
+  const usage = createUsage({
+    now: () => clock,
+    claudeLogin: async () => { reads++; return { token: `t${reads}`, expiresAt: clock + 3_600_000, plan: 'max' }; },
+    fetch: async (url, { headers }) => {
+      if (refuse && headers.Authorization === 'Bearer t1') return { ok: false, status: 401, json: async () => ({}) };
+      return json(url.endsWith('/profile') ? {} : { five_hour: { utilization: 5, resets_at: null } });
+    }
+  });
+  await usage.status('claude', { force: true });
+  clock += 31_000; await usage.status('claude', { force: true });
+  clock += 31_000; await usage.status('claude', { force: true });
+  assert.equal(reads, 1, 'forced reads reuse the login');
+  refuse = true; clock += 31_000;
+  const status = await usage.status('claude', { force: true });
+  assert.equal(status.error, null);
+  assert.equal(reads, 2, 'a refused token is read again once');
 });

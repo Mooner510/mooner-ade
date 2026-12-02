@@ -212,8 +212,9 @@ test('automatic mode stays off unless the setting is on, and stops at the hourly
   assert.equal(capped.sends().length, 2);
   // Saved as manual: the tick reads only the setting, and never builds an overview.
   const calls = [], manual = async (action, input) => { calls.push(action); return action === 'settings/get' ? { settings: { orchestrator: { auto: false } } } : off.api(action, input); };
-  await createOrchestrator({ api: manual }).tick();
+  assert.equal(await createOrchestrator({ api: manual }).tick(), false, 'manual: the host looks again only after a minute');
   assert.deepEqual(calls, ['settings/get']);
+  assert.equal(await createOrchestrator({ api: capped.api, now: () => 0 }).tick(), true);
   // Approvals and questions are the user's: they never wake the orchestrator.
   const asks = server({ peers, views: { p: { settings: { ...ORCHESTRATOR_DEFAULTS, auto: true }, agents: [{ id: 'c1', projectId: 'p', agent: 'codex', flags: ['approval', 'question'], turnAt: 1 }] } } });
   let clock = 0; const watcher = createOrchestrator({ api: asks.api, now: () => clock });

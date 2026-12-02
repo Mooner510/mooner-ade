@@ -344,21 +344,29 @@ export function createUsageLedger({ root, deviceId, now = Date.now, keyOf = (_pr
       }
       state.cursors[file] = { offset: offset + consumed, cursor };
       await persistState();
-      await writeDays();
+      // turns.jsonl did not change when nothing was written, so the day file still matches it.
+      if (wrote) await writeDays();
       return { wrote };
     });
   }
 
+  // Day totals kept as turns arrive (turns are only ever appended): the end of every turn used to add up the whole history again, a time zone
+  // formatting per turn. A change of time zone counts them all again.
+  let dayTotals = null;
+  const dayRows = () => {
+    const zone = timeZone();
+    if (!dayTotals || dayTotals.zone !== zone || dayTotals.count > turns.length) dayTotals = { zone, days: new Map(), count: 0 };
+    for (; dayTotals.count < turns.length; dayTotals.count++) {
+      const turn = turns[dayTotals.count], day = dayKey(turn.at, zone);
+      const row = dayTotals.days.get(day) ?? { day, turns: 0, weight: 0 };
+      row.turns += 1; row.weight += tokenWeight(turn.tokens); dayTotals.days.set(day, row);
+    }
+    return [...dayTotals.days.values()].map(row => ({ ...row }));
+  };
   async function writeDays() {
     const stat = await fs.stat(turnsFile).catch(() => null);
-    const days = new Map();
-    for (const turn of turns) {
-      const day = dayKey(turn.at, timeZone());
-      const row = days.get(day) ?? { day, turns: 0, weight: 0 };
-      row.turns += 1; row.weight += tokenWeight(turn.tokens); days.set(day, row);
-    }
     await fs.mkdir(path.dirname(daysFile), { recursive: true, mode: 0o700 });
-    const body = JSON.stringify({ sourceBytes: stat?.size ?? 0, days: [...days.values()] });
+    const body = JSON.stringify({ sourceBytes: stat?.size ?? 0, days: dayRows() });
     await fs.writeFile(daysFile, body, { mode: 0o600 });
   }
 

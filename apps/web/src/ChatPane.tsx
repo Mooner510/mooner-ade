@@ -113,6 +113,9 @@ const sandboxFromKey = (key: string): [string | null, boolean] => key === 'follo
 const clipboardFiles = (data: DataTransfer | null) => { const files = [...(data?.files ?? [])]; return files.length ? files : [...(data?.items ?? [])].flatMap(item => item.kind === 'file' ? item.getAsFile() ?? [] : []); };
 const cycleMode = (modes: string[], mode: string) => { const ring = modes.filter(item => item !== 'bypassPermissions'); return ring[(ring.indexOf(mode) + 1) % ring.length]; };
 // Shift+Tab cycles like Claude Code: default -> accept edits -> plan -> auto. Bypass is dropdown-only.
+// A chat state patch that only moves the running turn's counters (the server publishes one several times a second while a turn streams).
+const LIVE_KEYS = new Set(['tokens', 'costUsd', 'apiCostUsd', 'limit']);
+const liveTick = (message: any) => message.type === 'chat/state' && message.delta && Object.keys(message.delta).every(key => LIVE_KEYS.has(key));
 const nextMode = (mode: string) => ({ default: 'acceptEdits', acceptEdits: 'plan', plan: 'auto', auto: 'default' } as Record<string, string>)[mode] ?? 'default';
 // What the CLI offers, asked of the local server once per page load (chat/models: alias -> concrete id, plus the CLI's own model list).
 // Until it answers (or when the CLI has no list), the three aliases and Fable stand in.
@@ -1057,7 +1060,7 @@ export function BlockedCard({ items, onAllow }: { items: BlockedAction[]; onAllo
   </div>;
 }
 // `keys`: this is the card the pane's keys answer (the oldest waiting one, ChatKeys.tsx); `order`: "1/3" when several wait.
-export function ApprovalCard({ approval, modes, settings, claude, asker, askerColor, onAnswer, onInterrupt, trust, keys, order }: { approval: Approval; modes: string[]; settings: Settings; claude?: boolean; asker?: SubAgent; askerColor?: string; onAnswer(allow: boolean, always: boolean, answers?: Record<string, string[]>, extra?: PlanAnswer): void; onInterrupt(): void; trust?(entry: McpTrust): void; keys?: CardKeyBinding; order?: string }) {
+export function ApprovalCard({ approval, modes, settings, claude, autoMode, asker, askerColor, onAnswer, onInterrupt, trust, keys, order }: { approval: Approval; modes: string[]; settings: Settings; claude?: boolean; autoMode?: 'now' | 'nextTurn'; asker?: SubAgent; askerColor?: string; onAnswer(allow: boolean, always: boolean, answers?: Record<string, string[]>, extra?: PlanAnswer): void; onInterrupt(): void; trust?(entry: McpTrust): void; keys?: CardKeyBinding; order?: string }) {
   const played = usePlayedEntrance();
   const [menu, setMenu] = useState<{ right: number; bottom: number } | null>(null), caret = useRef<HTMLButtonElement>(null), list = useRef<HTMLDivElement>(null), menuOpen = menu !== null;
   useEffect(() => { if (menuOpen) list.current?.querySelector('button')?.focus(); }, [menuOpen]);
@@ -1084,6 +1087,8 @@ export function ApprovalCard({ approval, modes, settings, claude, asker, askerCo
       {changed !== null && <div className="chat-approval-diff"><ChatDiff named from={changed.from} to={changed.to} path={filePath || 'edit'} settings={settings} /></div>}</div>
     <footer>
       <button type="button" onClick={() => { onAnswer(false, false); onInterrupt(); }} title="거부하고 응답을 중단합니다 (Esc)">거부<CardKey label={keys?.labels.deny} /></button>
+      {autoMode && approval.tool !== 'ExitPlanMode' && approval.tool !== 'AskUserQuestion' && approval.tool !== '계획 승인' &&
+        <button type="button" onClick={() => onAnswer(true, false, undefined, { mode: 'auto' })} title={autoMode === 'now' ? '현재 요청을 허용하고 이 채팅을 자동 모드로 전환합니다' : '현재 요청을 허용하고 이 채팅의 다음 응답부터 자동 모드를 적용합니다'}>자동 모드로 변경</button>}
       <div className="approve-split">
         <button type="button" className="primary" onClick={() => onAnswer(true, false)} title={keys ? `이번 한 번 허용 (${keys.labels.allow})` : undefined}>허용<CardKey label={keys?.labels.allow} /></button>
         {hasMenu && <button type="button" ref={caret} className="primary approve-caret" aria-label="허용 방식 선택" title={keys ? `허용 방식 선택 (${keys.labels.more})` : undefined} aria-haspopup="menu" aria-expanded={menuOpen} onClick={toggleMenu}><Icon name="chevronDown" size={14} /></button>}
@@ -1297,10 +1302,13 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     viewRef.current = next;
     if (publish) setView(next);
   }, []);
+  // A hidden pane does not fold streamed text and live token counts in as they come (each one copied its transcript every 100 ms): they wait in the
+  // inbox until something else arrives (a message, a status change, the end of the turn) or the pane is shown.
   const enqueue = (message: any) => {
     inbox.current.push(message);
     const at = drainAt.current;
     if (visibleRef.current && !at.frame) at.frame = requestAnimationFrame(() => drain());
+    if (!visibleRef.current && (message.type === 'chat/event' ? message.event?.kind === 'delta' : liveTick(message))) return;
     if (!at.timer) at.timer = setTimeout(drain, 100);
   };
   const chatShown = useRef(false);
@@ -2377,7 +2385,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     <div className="chat-dock">
       {away && <button type="button" className="chat-jump" aria-label="맨 아래로 이동" title={`맨 아래로 (${keyName('threadBottom')})`} onClick={() => { jumpToEnd(); setPicked('keyturn'); }}><Icon name="arrowDown" size={16} /></button>}
       {showTracker && <AgentTracker list={tracked} colors={agentColors} opened={openedAgent?.id ?? null} waiting={waitingAgents} onOpen={key => setAgentOpen(current => current === key ? null : key)} onHide={() => setTrackerHidden(lastTurnKey)} />}
-      {view.approvals.map((approval, index) => <ApprovalCard key={approval.requestId} keys={index === 0 && focused ? cardBinding : undefined} order={view.approvals.length > 1 ? `${index + 1}/${view.approvals.length}` : undefined} approval={approval} modes={modes} settings={ctx.settings} claude={agent === 'claude'} trust={agent === 'codex' ? undefined : entry => ctx.onSettingsChange({ ...ctx.settings, mcpTrust: { ...ctx.settings.mcpTrust, [agent]: addTrust(ctx.settings.mcpTrust[agent], entry) } })} asker={agentsValue.agents.get(askingAgents.get(approval.requestId) ?? '')} askerColor={agentColors.get(askingAgents.get(approval.requestId) ?? '')} onAnswer={(allow, always, answers, extra) => answer(approval, allow, always, answers, extra)} onInterrupt={() => interrupt()} />)}
+      {view.approvals.map((approval, index) => <ApprovalCard key={approval.requestId} keys={index === 0 && focused ? cardBinding : undefined} order={view.approvals.length > 1 ? `${index + 1}/${view.approvals.length}` : undefined} approval={approval} modes={modes} settings={ctx.settings} claude={agent === 'claude'} autoMode={modes.includes('auto') && state.permissionMode !== 'auto' ? agent === 'claude' ? 'now' : agent === 'codex' ? 'nextTurn' : undefined : undefined} trust={agent === 'codex' ? undefined : entry => ctx.onSettingsChange({ ...ctx.settings, mcpTrust: { ...ctx.settings.mcpTrust, [agent]: addTrust(ctx.settings.mcpTrust[agent], entry) } })} asker={agentsValue.agents.get(askingAgents.get(approval.requestId) ?? '')} askerColor={agentColors.get(askingAgents.get(approval.requestId) ?? '')} onAnswer={(allow, always, answers, extra) => answer(approval, allow, always, answers, extra)} onInterrupt={() => interrupt()} />)}
       {!view.approvals.length && asyncQuestions.length > 0 && <QuestionCard key={asyncQuestions[0].id} questions={asyncQuestions} submitting={sendingQuestion} onAnswer={answerAsyncQuestion} />}
       {agent === 'claude' && view.approvals.length === 0 && view.blocked && <BlockedCard items={Object.values(view.blocked)} onAllow={allowBlocked} />}
       {queue.length > 0 && <div className="chat-queue"><div role="status">{sendQueueLabel(queue)}</div>

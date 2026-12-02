@@ -142,8 +142,21 @@ function keep(key: string, value: Held) { held.set(key, value); try { localStora
 /** What this device last got for `action` (undefined when it never asked, or not remote). `key`: the input that tells answers apart. */
 export const cached = <T,>(action: string, key: object = {}): T | undefined => isRemote ? heldOf(heldKey(action, key))?.value as T | undefined : undefined;
 // `key` defaults to the input; a field that does not change the answer (a chat id that only tells the PC which chat to update) is left out of it.
+// On the desktop the same question from several panes at once (a project with many chats opening) goes out once. The chat's model and command
+// lists (the server keeps them for minutes anyway) also serve for SHARED_MS after; a list the user just changed (feedback, installed agents) does not.
+// The whole input is the key there: a chat id in it can make the server update that chat.
+const SHARED_MS = 10_000, KEPT_A_WHILE = new Set(['chat/models', 'chat/model-catalog', 'chat/commands']), shared = new Map<string, { at: number; done: boolean; promise: Promise<unknown> }>();
+function sharedCall<T>(action: string, input: object): Promise<T> {
+  const key = action + JSON.stringify(input), hit = shared.get(key);
+  if (hit && (!hit.done || (KEPT_A_WHILE.has(action) && Date.now() - hit.at < SHARED_MS))) return hit.promise as Promise<T>;
+  const entry = { at: Date.now(), done: false, promise: call<T>(action, input) };
+  shared.set(key, entry);
+  entry.promise.then(() => { entry.done = true; entry.at = Date.now(); }, () => { if (shared.get(key) === entry) shared.delete(key); });
+  if (shared.size > 64) shared.delete(shared.keys().next().value!);
+  return entry.promise as Promise<T>;
+}
 export async function cachedCall<T = any>(action: string, input: object = {}, keyInput: object = input): Promise<T> {
-  if (!isRemote) return call<T>(action, input);
+  if (!isRemote) return sharedCall<T>(action, input);
   const key = heldKey(action, keyInput), kept = heldOf(key);
   const reply = await call<any>(action, { ...input, cache: kept?.hash ?? '' }); // '' on the first ask: send the hash with the answer
   if (reply && typeof reply === 'object' && !Array.isArray(reply) && typeof reply.cache === 'string') return (reply.unchanged === true && kept ? kept.value : keep(key, { hash: reply.cache, value: reply.value })) as T;

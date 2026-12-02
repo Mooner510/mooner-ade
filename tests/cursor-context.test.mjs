@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { cursorAutoCompact, cursorStorePath, decodeConversationTokenDetails, readCursorStoreUsage } from '../apps/local-server/src/cursor-context.js';
@@ -102,4 +102,19 @@ test('a reading that found nothing is not kept: the next poll asks again even wh
   assert.equal(await readCursorStoreUsage('sess', { query: busy, storePath: db }), null);
   assert.equal(await readCursorStoreUsage('sess', { query: busy, storePath: db }), null);
   assert.equal(queries, 2, 'both polls read');
+});
+
+test('readCursorStoreUsage reads a real store in this process (no sqlite3 process)', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const root = fieldBytes(5, Buffer.concat([fieldVarint(1, 1_234), fieldVarint(2, 200_000)]));
+  const dbDir = await mkdtemp(path.join(os.tmpdir(), 'ade-cursor-real-'));
+  const file = path.join(dbDir, 'store.db'), db = new DatabaseSync(file);
+  try {
+    db.exec('PRAGMA journal_mode=WAL; CREATE TABLE blobs (id TEXT PRIMARY KEY, data BLOB); CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)');
+    db.prepare('INSERT INTO meta VALUES (?,?)').run('0', Buffer.from(JSON.stringify({ latestRootBlobId: 'beef' })).toString('hex'));
+    db.prepare('INSERT INTO blobs VALUES (?,?)').run('beef', root);
+    const reading = await readCursorStoreUsage('sess', { storePath: file });
+    assert.equal(reading.contextTokens, 1_234);
+    assert.equal(reading.contextWindow, 200_000);
+  } finally { db.close(); await rm(dbDir, { recursive: true, force: true }); }
 });

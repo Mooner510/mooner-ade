@@ -10,6 +10,15 @@ import { fileURLToPath } from 'node:url';
 import { briefClip, briefFiles, readSystemClipboard } from './clipboard-share.js';
 
 const sha = value => crypto.createHash('sha1').update(value).digest('hex');
+// Every 64th byte (at most 64 KB): enough to tell two pictures apart without hashing all of a large one.
+function sampleOf(bytes) {
+  const sample = Buffer.alloc(Math.min(64 * 1024, Math.ceil(bytes.length / 64)));
+  const step = Math.max(1, Math.floor(bytes.length / sample.length));
+  for (let i = 0; i < sample.length; i++) sample[i] = bytes[i * step];
+  return sample;
+}
+// The encoded picture formats apps put on the clipboard, by platform (Electron's readBuffer names).
+const RAW_IMAGE = { darwin: ['public.png', 'public.tiff'], win32: ['PNG'], linux: ['image/png'] };
 // A Windows path (copied on this PC or read from a test) is named with the Windows rules whatever OS runs this code.
 const nameOf = file => (/^([A-Za-z]:|\\)/.test(file) ? path.win32 : path).basename(file);
 const safe = (read, fallback) => { try { return read() ?? fallback; } catch { return fallback; } };
@@ -46,21 +55,23 @@ export function createClipboardSync({ clipboard, platform = process.platform, fs
   try { settings = validSettings(JSON.parse(fsApi.readFileSync(file, 'utf8'))); } catch { /* first run, or unreadable: both off */ }
   let timer = null, lastSig = '', staged = null, sentSeq = 0;
 
-  // Cheap enough to run every tick: the clip itself is only read (and encoded) when this changes. A picture is told apart by
-  // a sample of its pixels, since Electron gives no change counter.
+  // Cheap enough to run every tick: the clip itself is only read (and encoded) when this changes. Electron gives no change counter, so a
+  // picture is told apart by a sample of the bytes the copying app put there (PNG, usually); only when there are none is it decoded into
+  // pixels, which for a screenshot is tens of MB a second.
   function look() {
     const files = readFilePaths(clipboard, platform);
     if (files.length) return { sig: `f:${files.join('|')}`, files };
     const formats = safe(() => clipboard.availableFormats(), []);
     if (formats.some(format => String(format).startsWith('image/'))) {
+      for (const format of RAW_IMAGE[platform] ?? RAW_IMAGE.linux) {
+        const raw = safe(() => clipboard.readBuffer?.(format), null);
+        if (raw?.length) return { sig: `r:${format}:${raw.length}:${sha(sampleOf(raw))}`, files: [] };
+      }
       const image = safe(() => clipboard.readImage(), null);
       if (image && !image.isEmpty?.()) {
         const bitmap = image.toBitmap();
-        const sample = Buffer.alloc(Math.min(64 * 1024, Math.ceil(bitmap.length / 64)));
-        const step = Math.max(1, Math.floor(bitmap.length / sample.length));
-        for (let i = 0; i < sample.length; i++) sample[i] = bitmap[i * step];
         const { width, height } = image.getSize();
-        return { sig: `i:${width}x${height}:${bitmap.length}:${sha(sample)}`, files: [] };
+        return { sig: `i:${width}x${height}:${bitmap.length}:${sha(sampleOf(bitmap))}`, files: [] };
       }
     }
     const text = safe(() => clipboard.readText(), '');

@@ -41,7 +41,7 @@ export function parseTreeStatus(output, prefix = '') {
 export async function readTreeStates(runtime) {
   const prefix = await runtime.processes.exec('git', ['rev-parse', '--show-prefix']);
   if (prefix.exitCode !== 0) return {};
-  const status = await runtime.processes.exec('git', ['status', '--porcelain=v1', '-z', '--ignored=matching', '--untracked-files=normal']);
+  const status = await runtime.processes.exec('git', ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--ignored=matching', '--untracked-files=normal']);
   if (status.exitCode !== 0) return {};
   return parseTreeStatus(status.stdout, prefix.stdout.trim());
 }
