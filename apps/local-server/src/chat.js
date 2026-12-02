@@ -24,6 +24,7 @@ import { cleanChatTitle, resolveChatTitle, segmentUserEvents } from './chat-titl
 import { autoCompactDisabled, readAutoCompact, readClaudeSettingsLayers, writeAutoCompact } from './claude-auto-compact.js';
 import { IDLE_LEAD, idleCompactDue, idleCompactOn, idleCompactSkip } from './chat-idle-compact.js';
 import { readSessionCache, transcriptOf } from './claude-cache.js';
+import { claudeBusy } from './claude-busy.js';
 import { renameCursorSession } from './cursor-sessions.js';
 import { chatEventStats, eventWeightSince, subagentExtra, withSubagents } from './chat-stats.js';
 import { readClaudeDefaults } from './claude-defaults.js';
@@ -40,7 +41,7 @@ import { noteBusy, soloTurn } from './usage-turns.js';
 import { createChatWorktree, detectWorktree, moveClaudeSession, moveNote, readOwnWorktree, samePath, worktreeStatus, writeOwnWorktree } from './chat-worktree.js';
 
 const ID = /^[a-zA-Z0-9-]{1,128}$/;
-const MAX_LINE = 8 * 1024 * 1024, KEEP_EVENTS = 4000, IDLE_MS = 10 * 60_000, CURSOR_IDLE_MS = 30 * 60_000;
+const MAX_LINE = 8 * 1024 * 1024, KEEP_EVENTS = 4000, IDLE_MS = 10 * 60_000, CURSOR_IDLE_MS = 30 * 60_000, STALE_TASK_MS = 2 * 60 * 60_000;
 // Set once any Claude child echoed one of our plain messages back by its uuid (--replay-user-messages): from then on a turn that ended without the echo is known not to have taken the message in.
 let echoesSeen = false;
 const isClaudeCompact = text => /^\/compact(?:\s|$)/.test(text);
@@ -301,6 +302,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   let compacting = false; // the CLI is summarizing: it says nothing for up to minutes, so a reopened turn must not fall back to idle meanwhile
   // Claude: the message streaming right now per subagent ('' = main thread). Text deltas name no message; they belong to the latest start of their own stream.
   const streamIds = new Map(), toolInputSize = new Map();
+  let lastTaskActivity = Date.now(); // the last start/end of a background task; see dropStaleTasks
   const foregroundTasks = new Set(); // Agent/Bash calls the turn is blocked on (not backgrounded): a silent turn is not idle while one runs
   const taskIds = new Map(), approvals = new Map(), controls = new Map(), steers = new Map(); // steers: uuid -> { text, images, previews } sent into a running turn, not yet taken in by it
   const subTools = new Set(); // tool calls a subagent made; their results are not this conversation's turn
@@ -437,7 +439,19 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     clearTimeout(idleTimer);
     // Background subagents live in the child: it is kept while any of them runs (a silent leak of `liveTasks` ends with the child's exit or the chat's close).
     if (child && quiet()) { const proc = child; idleTimer = setTimeout(() => { if (child === proc && quiet()) { idleStopped = proc; killAgentTree(proc); } }, idleMs ?? (agent === 'cursor' ? CURSOR_IDLE_MS : IDLE_MS)); idleTimer.unref(); }
+    // Only background tasks keep it: ask the CLI whether any still runs once things go quiet, and give up on them after STALE_TASK_MS with no task activity.
+    else if (child && !turnOpen && !approvals.size && state.liveTasks.length) { const proc = child; idleTimer = setTimeout(() => void dropStaleTasks(proc), idleMs ?? IDLE_MS); idleTimer.unref(); }
   };
+  // The CLI's own state file says whether a subagent or background shell still runs (claude-busy.js). Tasks it no longer has, or none heard from in
+  // STALE_TASK_MS, are dropped from `liveTasks` so the idle countdown can end the child; their cards show as stopped.
+  async function dropStaleTasks(proc) {
+    if (child !== proc || turnOpen || approvals.size || !state.liveTasks.length) return;
+    const stale = Date.now() - lastTaskActivity >= STALE_TASK_MS;
+    const idle = !stale && agent === 'claude' && !protocol && proc.pid ? !(await claudeBusy(configDirOf(), proc.pid).catch(() => ({ busy: true }))).busy : false;
+    if (child !== proc || turnOpen || approvals.size) return;
+    if (stale || idle) { state.liveTasks = []; foregroundTasks.clear(); taskIds.clear(); publishSoon(); }
+    setStatus();
+  }
   // The view of the world the status line shows, derived from events so that a replayed transcript gives the same numbers.
   function fold(event, replay = false) {
     const reading = contextReading(event);
@@ -708,6 +722,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         }
         return;
       }
+      if (event.kind === 'task_gone') {
+        const toolUseId = taskAlias.get(event.toolUseId) ?? event.toolUseId;
+        if (state.liveTasks.includes(toolUseId)) handleEvent({ kind: 'task', phase: 'end', toolUseId, status: event.status, report: '' });
+        return;
+      }
       eventCount += 1;
       if (event.kind === 'usage') noteCursorAcpUsage(event);
       if (agent === 'claude' && event.kind === 'tool_result' && event.isError) noteAutoDenied(event);
@@ -903,7 +922,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     event.toolUseId = taskAlias.get(event.toolUseId) ?? event.toolUseId;
   };
   // A subagent counts as running only while the child that started it lives: after a crash or an ADE restart nothing reports its end.
-  const trackTask = event => { const live = new Set(state.liveTasks); if (event.phase === 'start') { live.add(event.toolUseId); if (event.background !== true) foregroundTasks.add(event.toolUseId); if (event.taskId) taskIds.set(event.toolUseId, event.taskId); } else { live.delete(event.toolUseId); foregroundTasks.delete(event.toolUseId); taskIds.delete(event.toolUseId); } state.liveTasks = [...live];
+  const trackTask = event => { if (typeof event.toolUseId !== 'string' || !event.toolUseId) return; // nothing could ever end a task without an id
+    lastTaskActivity = Date.now(); const live = new Set(state.liveTasks); if (event.phase === 'start') { live.add(event.toolUseId); if (event.background !== true) foregroundTasks.add(event.toolUseId); if (event.taskId) taskIds.set(event.toolUseId, event.taskId); } else { live.delete(event.toolUseId); foregroundTasks.delete(event.toolUseId); taskIds.delete(event.toolUseId); } state.liveTasks = [...live];
     // The last background task ended without a turn of its own: the pending restart or the idle countdown can go on now.
     if (event.phase !== 'start' && !live.size) { if (restartAfterTurn && quiet()) restart(); else setStatus(); }
   };
@@ -1216,7 +1236,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     for (const event of saved.approvals ?? []) approvals.set(event.requestId, event);
     for (const [uuid, item] of saved.steers ?? []) steers.set(uuid, item);
     for (const [toolUseId, taskId] of saved.taskIds ?? []) taskIds.set(toolUseId, taskId);
-    state.liveTasks = saved.liveTasks ?? [];
+    state.liveTasks = saved.liveTasks ?? []; lastTaskActivity = Date.now();
     if (reopened) noteBackgroundActivity({ kind: 'message' });
     if (agent === 'cursor') startCursorStorePoll();
     setStatus();
