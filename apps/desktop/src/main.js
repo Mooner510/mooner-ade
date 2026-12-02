@@ -84,7 +84,8 @@ if (usingKeychainHelper && !storageCheck && !repairKeychain) {
   const say = async options => { await app.whenReady(); return dialog.showMessageBox(...parent(), { type: 'info', title: '무너에이드', buttons: ['확인'], defaultId: 0, cancelId: 0, ...options }); };
   // The repair is a copy of this app: its Keychain window is macOS's, and it blocks while the window is open, which must not freeze this one.
   // The guide sits beside that window and says which button to press (keychain-guide.js).
-  const guide = createKeychainGuide({ BrowserWindow, screen, windows: () => secureStorage.securityWindows?.() ?? [] });
+  const guide = createKeychainGuide({ BrowserWindow, screen, windows: () => secureStorage.securityWindows?.() ?? [],
+    restoreDock: () => { if (app.dock && !app.dock.isVisible()) void app.dock.show(); } });
   const repairInChild = () => new Promise(resolve => {
     const child = spawn(process.execPath, [REPAIR_KEYCHAIN], { stdio: 'ignore', env: process.env });
     const timer = setTimeout(() => child.kill('SIGKILL'), 200_000);

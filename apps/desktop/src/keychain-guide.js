@@ -47,7 +47,11 @@ export const GUIDE_HTML = `<!doctype html><meta charset="utf-8">
   </div>
 </body>`;
 
-export function createKeychainGuide({ BrowserWindow, screen, windows, interval = 400 }) {
+// No setVisibleOnAllWorkspaces(visibleOnFullScreen) here: on macOS Electron answers it with app.dock.hide(), which turns the whole app into a
+// UIElement app (no Dock icon, no menu bar) and nothing turns it back, so the menu bar stayed gone after the window closed. The price is that
+// the card does not float over a full-screen Space of the app; the approval dialog already names the button. `restoreDock` is a safety net
+// that brings the Dock and menu bar back if the app is found hidden when the guide ends.
+export function createKeychainGuide({ BrowserWindow, screen, windows, interval = 400, restoreDock = () => {} }) {
   let window = null, timer = null, shape = '';
   function hide() { if (window && !window.isDestroyed() && window.isVisible()) window.hide(); }
   function show(place) {
@@ -57,7 +61,6 @@ export function createKeychainGuide({ BrowserWindow, screen, windows, interval =
         webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
       window.setIgnoreMouseEvents(true);
       window.setAlwaysOnTop(true, 'floating');
-      window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
       void window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(GUIDE_HTML)}`);
       shape = '';
     }
@@ -77,6 +80,9 @@ export function createKeychainGuide({ BrowserWindow, screen, windows, interval =
   }
   return {
     start() { if (!timer) { timer = setInterval(tick, interval); timer.unref?.(); tick(); } },
-    stop() { clearInterval(timer); timer = null; if (window && !window.isDestroyed()) window.destroy(); window = null; shape = ''; },
+    stop() {
+      clearInterval(timer); timer = null; if (window && !window.isDestroyed()) window.destroy(); window = null; shape = '';
+      try { restoreDock(); } catch { /* the guide ending must never throw */ }
+    },
   };
 }
