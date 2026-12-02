@@ -279,3 +279,9 @@ test('routing: agents_usage reads each agent\'s plan windows and counts its chat
   assert.deepEqual(usageLine('cursor', { error: { message: 'login expired' } }), { provider: 'cursor', windows: [], error: 'login expired' });
   await assert.rejects(orch.usage({ chatId: 'c', projectId: 'p', agent: 'codex' }), error => error.code === 'NOT_ORCHESTRATOR');
 });
+
+test('routing: the orchestrator\'s prompt says to reuse a fitting chat and to pick agent, model and effort by the task and usage', () => {
+  assert.match(ORCHESTRATOR_PROMPT, /prefer an open chat over a new one[\s\S]*agent_bus send_message/);
+  assert.match(ORCHESTRATOR_PROMPT, /always pass agent, model and effort to open_agent[\s\S]*user's rule[\s\S]*agents_usage[\s\S]*cheap model with low effort/);
+  assert.match(TOOLS.find(tool => tool.name === 'open_agent').description, /only when no open chat[\s\S]*agents_usage/);
+});
