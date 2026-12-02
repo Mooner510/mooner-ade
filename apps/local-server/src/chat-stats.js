@@ -94,53 +94,96 @@ export function chatEventStats(events) {
     tools: [...tools.values()].sort((a, b) => b.count - a.count), toolCalls: [...tools.values()].reduce((sum, row) => sum + row.count, 0), timeline, turnSeries, subagents: [], blocks: [] };
 }
 
-export async function readSessionStats(files, since = [], total = null) {
-  const requests = new Map(), tools = new Map(), toolName = new Map(), turns = [{ at: null, ms: 0 }], compactions = [], prompts = new Map(), agentCalls = new Map();
-  let costState = null;
-  for (const file of files) {
-    const fromSubagent = file.split(path.sep).includes('subagents');
-    const lines = readline.createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
-    for await (const line of lines) {
-      if (line.length > MAX_LINE) continue;
-      const interesting = line.includes('"type":"assistant"') ? 'assistant' : line.includes('"type":"user"') ? 'user' : line.includes('"cost-state"') ? 'cost' : line.includes('turn_duration') ? 'turn' : line.includes('compact_boundary') ? 'compact' : null;
-      if (!interesting) continue;
-      let entry; try { entry = JSON.parse(line); } catch { continue; }
-      const at = Date.parse(entry.timestamp);
-      if (entry.type === 'assistant' && entry.message?.usage) {
-        if (entry.message.model === '<synthetic>') continue; // the CLI's own error/interrupt notes, not a request
-        const message = entry.message, key = `${message.id ?? entry.uuid}:${entry.requestId ?? ''}`, usage = usageOf(message.usage), found = requests.get(key);
-        const keys = subKeys(entry, file, fromSubagent);
-        for (const block of Array.isArray(message.content) ? message.content : []) {
-          if (block?.type !== 'tool_use' || !block.id || toolName.has(block.id)) continue;
-          toolName.set(block.id, block.name);
-          const row = tools.get(block.name) ?? { name: block.name, count: 0, errors: 0 }; row.count += 1; tools.set(block.name, row);
-          const input = block.input && typeof block.input === 'object' ? block.input : null;
-          if (!fromSubagent && input && (block.name === 'Agent' || block.name === 'Task' || input.subagent_type)) {
-            const description = clipText(String(input.description || '').replace(/\s+/g, ' ').trim(), 160);
-            const type = String(input.subagent_type || '').trim();
-            if (description || type) agentCalls.set(block.id, { description, type });
-          }
-        }
-        if (!found) requests.set(key, { at, model: message.model || 'unknown', usage, turn: 0, sub: keys.length > 0, keys });
-        else {
-          if (keys.length) { found.sub = true; found.keys = [...new Set([...(found.keys ?? []), ...keys])]; }
-          if (usage.output >= found.usage.output) { found.usage = usage; if (message.model) found.model = message.model; }
-        }
-      } else if (entry.type === 'user' && !entry.isMeta) {
-        const content = entry.message?.content;
-        const keys = subKeys(entry, file, fromSubagent);
-        if (keys.length) {
-          const text = promptLabel(content);
-          if (text) for (const id of keys) if (!prompts.has(id)) prompts.set(id, text);
-        } else if (isPrompt(content)) turns.push({ at, ms: 0 });
-        // A subagent's tool calls are counted above, so its failed results count too (otherwise errors undercount against calls).
-        for (const part of Array.isArray(content) ? content : []) if (part?.type === 'tool_result' && part.is_error === true) { const row = tools.get(toolName.get(part.tool_use_id)); if (row) row.errors += 1; }
-      } else if (entry.type === 'cost-state') costState = entry;
-      else if (entry.subtype === 'turn_duration' && typeof entry.durationMs === 'number') turns[turns.length - 1].ms += entry.durationMs;
-      else if (entry.subtype === 'compact_boundary' && !fromSubagent && !entry.isSidechain) compactions.push(at);
+// What the transcript lines say so far, built up line by line. Kept per session (`sessionCache`) with how far each file was read, so the next
+// read (every status change of a chat asks for its plan share) parses only the lines written since, not the whole multi-MB transcript again.
+const parseState = () => ({ requests: new Map(), tools: new Map(), toolName: new Map(), turns: [{ at: null, ms: 0 }], compactions: [], prompts: new Map(), agentCalls: new Map(), costState: null, files: new Map() });
+function parseLine(state, line, file, fromSubagent) {
+  const { requests, tools, toolName, turns, compactions, prompts, agentCalls } = state;
+  if (line.length > MAX_LINE) return;
+  const interesting = line.includes('"type":"assistant"') ? 'assistant' : line.includes('"type":"user"') ? 'user' : line.includes('"cost-state"') ? 'cost' : line.includes('turn_duration') ? 'turn' : line.includes('compact_boundary') ? 'compact' : null;
+  if (!interesting) return;
+  let entry; try { entry = JSON.parse(line); } catch { return; }
+  const at = Date.parse(entry.timestamp);
+  if (entry.type === 'assistant' && entry.message?.usage) {
+    if (entry.message.model === '<synthetic>') return; // the CLI's own error/interrupt notes, not a request
+    const message = entry.message, key = `${message.id ?? entry.uuid}:${entry.requestId ?? ''}`, usage = usageOf(message.usage), found = requests.get(key);
+    const keys = subKeys(entry, file, fromSubagent);
+    for (const block of Array.isArray(message.content) ? message.content : []) {
+      if (block?.type !== 'tool_use' || !block.id || toolName.has(block.id)) continue;
+      toolName.set(block.id, block.name);
+      const row = tools.get(block.name) ?? { name: block.name, count: 0, errors: 0 }; row.count += 1; tools.set(block.name, row);
+      const input = block.input && typeof block.input === 'object' ? block.input : null;
+      if (!fromSubagent && input && (block.name === 'Agent' || block.name === 'Task' || input.subagent_type)) {
+        const description = clipText(String(input.description || '').replace(/\s+/g, ' ').trim(), 160);
+        const type = String(input.subagent_type || '').trim();
+        if (description || type) agentCalls.set(block.id, { description, type });
+      }
     }
+    if (!found) requests.set(key, { at, model: message.model || 'unknown', usage, turn: 0, sub: keys.length > 0, keys });
+    else {
+      if (keys.length) { found.sub = true; found.keys = [...new Set([...(found.keys ?? []), ...keys])]; }
+      if (usage.output >= found.usage.output) { found.usage = usage; if (message.model) found.model = message.model; }
+    }
+  } else if (entry.type === 'user' && !entry.isMeta) {
+    const content = entry.message?.content;
+    const keys = subKeys(entry, file, fromSubagent);
+    if (keys.length) {
+      const text = promptLabel(content);
+      if (text) for (const id of keys) if (!prompts.has(id)) prompts.set(id, text);
+    } else if (isPrompt(content)) turns.push({ at, ms: 0 });
+    // A subagent's tool calls are counted above, so its failed results count too (otherwise errors undercount against calls).
+    for (const part of Array.isArray(content) ? content : []) if (part?.type === 'tool_result' && part.is_error === true) { const row = tools.get(toolName.get(part.tool_use_id)); if (row) row.errors += 1; }
+  } else if (entry.type === 'cost-state') state.costState = entry;
+  else if (entry.subtype === 'turn_duration' && typeof entry.durationMs === 'number') turns[turns.length - 1].ms += entry.durationMs;
+  else if (entry.subtype === 'compact_boundary' && !fromSubagent && !entry.isSidechain) compactions.push(at);
+}
+// Reads what each file gained since the last time (whole lines only: a line still being written waits for its newline). A file that shrank or was
+// replaced (another inode) starts the whole session over.
+const READ_CHUNK = 4 * 1024 * 1024;
+async function catchUp(state, files) {
+  for (const file of files) {
+    const seen = state.files.get(file) ?? { offset: 0, ino: null };
+    const handle = await fs.open(file, 'r').catch(() => null);
+    if (!handle) continue;
+    try {
+      const info = await handle.stat();
+      if ((seen.ino !== null && seen.ino !== info.ino) || info.size < seen.offset) return false;
+      seen.ino = info.ino;
+      const fromSubagent = file.split(path.sep).includes('subagents');
+      let rest = Buffer.alloc(0);
+      while (seen.offset + rest.length < info.size) {
+        const want = Math.min(READ_CHUNK, info.size - seen.offset - rest.length), chunk = Buffer.alloc(want);
+        const { bytesRead } = await handle.read(chunk, 0, want, seen.offset + rest.length);
+        if (!bytesRead) break;
+        const data = rest.length ? Buffer.concat([rest, chunk.subarray(0, bytesRead)]) : chunk.subarray(0, bytesRead), end = data.lastIndexOf(10);
+        if (end < 0) { rest = data; if (rest.length > MAX_LINE) { seen.offset += rest.length; rest = Buffer.alloc(0); } continue; }
+        for (const line of data.subarray(0, end).toString('utf8').split('\n')) parseLine(state, line.endsWith('\r') ? line.slice(0, -1) : line, file, fromSubagent);
+        seen.offset += end + 1; rest = data.subarray(end + 1);
+      }
+      // A last line without its newline counts once it is whole JSON (a line still being written is not).
+      if (rest.length && rest.length <= MAX_LINE) {
+        const line = rest.toString('utf8');
+        try { JSON.parse(line); parseLine(state, line, file, fromSubagent); seen.offset += rest.length; } catch { /* still being written */ }
+      }
+      state.files.set(file, seen);
+    } finally { await handle.close(); }
   }
+  return true;
+}
+const sessionCache = new Map(), SESSIONS_KEPT = 32;
+async function parsedSession(files) {
+  const key = files.join('\0');
+  let entry = sessionCache.get(key);
+  if (entry) { sessionCache.delete(key); sessionCache.set(key, entry); }
+  else { entry = { state: parseState(), busy: Promise.resolve() }; sessionCache.set(key, entry); if (sessionCache.size > SESSIONS_KEPT) sessionCache.delete(sessionCache.keys().next().value); }
+  // One reader at a time per session: a second ask while the first reads waits for it, then finds little or nothing new.
+  const run = entry.busy.then(async () => { if (!(await catchUp(entry.state, files))) { entry.state = parseState(); await catchUp(entry.state, files); } return entry.state; });
+  entry.busy = run.catch(() => {});
+  return run;
+}
 
+export async function readSessionStats(files, since = [], total = null) {
+  const { requests, tools, turns, compactions, prompts, agentCalls, costState } = await parsedSession(files);
   const list = [...requests.values()].filter(item => Number.isFinite(item.at)).sort((a, b) => a.at - b.at);
   // Subagent files are read after the main transcript, so the turn captured while parsing would be the last one. Place every request in the user turn that was open at its time.
   for (const item of list) {
@@ -205,7 +248,7 @@ export async function readSessionStats(files, since = [], total = null) {
     startedAt: list[0]?.at ?? null, endedAt: list.at(-1)?.at ?? null, activeMs: costState ? num(costState.totalAPIDuration) : sum(turns, turn => turn.ms),
     tokens, cacheHitRate: promptSide ? tokens.read / promptSide : null, peakContext: main.length ? Math.max(...main.map(ctxOf)) : 0,
     cost: costState ? { totalUsd: num(costState.totalCostUSD), toolMs: num(costState.totalToolDuration), linesAdded: num(costState.totalLinesAdded), linesRemoved: num(costState.totalLinesRemoved) } : null,
-    models, tools: [...tools.values()].sort((a, b) => b.count - a.count).slice(0, 12), toolCalls: sum([...tools.values()], row => row.count),
+    models, tools: [...tools.values()].sort((a, b) => b.count - a.count).slice(0, 12).map(row => ({ ...row })), toolCalls: sum([...tools.values()], row => row.count),
     timeline, turnSeries: perTurn, subagents, blocks: blocks.map(({ lastAt, ...rest }) => ({ ...rest, end: rest.start + BLOCK }))
   };
 }
@@ -302,6 +345,25 @@ export function subagentExtra(events, { unitPrice = 0, since = [], transcriptSaw
     since.forEach((from, index) => { if (dollars > 0 && Number.isFinite(message.at) && message.at >= from) spent[index] += dollars; });
   }
   return { count: messages.length, tokens, cost, spent };
+}
+
+// The cost `subagentExtra` reports, kept up to date as events are appended: a live chat asks on every new event, and a full scan each time
+// grew with the conversation. A replaced list (trimmed, reloaded) is scanned again from its start.
+export function createSubagentTally() {
+  let list = null, scanned = 0, last = null, byId = new Map(), coveredSeq = -1;
+  return (events, unitPrice = 0) => {
+    if (events !== list || scanned > events.length || (scanned && events[scanned - 1] !== last)) { list = events; scanned = 0; byId = new Map(); coveredSeq = -1; }
+    for (; scanned < events.length; scanned++) {
+      const event = events[scanned];
+      if (event.kind === 'divider') { byId.clear(); coveredSeq = -1; continue; }
+      if (event.kind === 'message' && event.parentToolUseId && event.usage && event.id) byId.set(String(event.id), event);
+      if (event.kind === 'result' && Number.isFinite(event.costUsd)) coveredSeq = Number.isFinite(event.seq) ? event.seq : coveredSeq;
+    }
+    last = scanned ? events[scanned - 1] : null;
+    let cost = 0;
+    if (unitPrice > 0) for (const message of byId.values()) if (!Number.isFinite(message.seq) || message.seq > coveredSeq) cost += tokenWeight(message.usage) * unitPrice;
+    return cost;
+  };
 }
 
 export function withSubagents(stats, events, unitPrice = 0, since = []) {

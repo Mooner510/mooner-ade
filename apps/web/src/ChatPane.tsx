@@ -113,6 +113,9 @@ const sandboxFromKey = (key: string): [string | null, boolean] => key === 'follo
 const clipboardFiles = (data: DataTransfer | null) => { const files = [...(data?.files ?? [])]; return files.length ? files : [...(data?.items ?? [])].flatMap(item => item.kind === 'file' ? item.getAsFile() ?? [] : []); };
 const cycleMode = (modes: string[], mode: string) => { const ring = modes.filter(item => item !== 'bypassPermissions'); return ring[(ring.indexOf(mode) + 1) % ring.length]; };
 // Shift+Tab cycles like Claude Code: default -> accept edits -> plan -> auto. Bypass is dropdown-only.
+// A chat state patch that only moves the running turn's counters (the server publishes one several times a second while a turn streams).
+const LIVE_KEYS = new Set(['tokens', 'costUsd', 'apiCostUsd', 'limit']);
+const liveTick = (message: any) => message.type === 'chat/state' && message.delta && Object.keys(message.delta).every(key => LIVE_KEYS.has(key));
 const nextMode = (mode: string) => ({ default: 'acceptEdits', acceptEdits: 'plan', plan: 'auto', auto: 'default' } as Record<string, string>)[mode] ?? 'default';
 // What the CLI offers, asked of the local server once per page load (chat/models: alias -> concrete id, plus the CLI's own model list).
 // Until it answers (or when the CLI has no list), the three aliases and Fable stand in.
@@ -1297,10 +1300,13 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     viewRef.current = next;
     if (publish) setView(next);
   }, []);
+  // A hidden pane does not fold streamed text and live token counts in as they come (each one copied its transcript every 100 ms): they wait in the
+  // inbox until something else arrives (a message, a status change, the end of the turn) or the pane is shown.
   const enqueue = (message: any) => {
     inbox.current.push(message);
     const at = drainAt.current;
     if (visibleRef.current && !at.frame) at.frame = requestAnimationFrame(() => drain());
+    if (!visibleRef.current && (message.type === 'chat/event' ? message.event?.kind === 'delta' : liveTick(message))) return;
     if (!at.timer) at.timer = setTimeout(drain, 100);
   };
   const chatShown = useRef(false);

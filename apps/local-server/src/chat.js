@@ -26,7 +26,7 @@ import { IDLE_LEAD, idleCompactDue, idleCompactOn, idleCompactSkip } from './cha
 import { readSessionCache, transcriptOf } from './claude-cache.js';
 import { claudeBusy } from './claude-busy.js';
 import { renameCursorSession } from './cursor-sessions.js';
-import { chatEventStats, eventWeightSince, subagentExtra, withSubagents } from './chat-stats.js';
+import { chatEventStats, createSubagentTally, eventWeightSince, withSubagents } from './chat-stats.js';
 import { readClaudeDefaults } from './claude-defaults.js';
 import { leanClaudeEnv } from './claude-lean.js';
 import { shellsNow } from './shells.js';
@@ -156,10 +156,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // estimate: the CLI's thinking estimate plus the streamed text / tool input (`streamBytes`, ~4 bytes a token, so it runs under the real count and never overshoots).
   const btwRuns = new Map(); // /btw questions in flight, by the id the UI gave them (to cancel)
   let costPerUnit = 0, subCostCache = { seq: -1, price: -1, cost: 0 };
+  const subagentTally = createSubagentTally();
   const subLive = new Map(); // a subagent's usage while its message is still streaming (not stored yet)
   // Dollars of subagent usage the last total_cost_usd does not cover yet (a background agent that kept running after the result).
   const uncoveredCost = () => {
-    if (subCostCache.seq !== seq || subCostCache.price !== costPerUnit) subCostCache = { seq, price: costPerUnit, cost: subagentExtra(events, { unitPrice: costPerUnit }).cost };
+    if (subCostCache.seq !== seq || subCostCache.price !== costPerUnit) subCostCache = { seq, price: costPerUnit, cost: subagentTally(events, costPerUnit) };
     let live = subCostCache.cost;
     if (costPerUnit > 0) for (const usage of subLive.values()) live += weigh(usage) * costPerUnit;
     return live;
@@ -380,10 +381,21 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       ...(agent === 'claude' && { idleCompact: { chat: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : null, on: idleSetting().on } }) };
   };
   // Every publish (usage and result events, live token ticks) looks at the chat's own cost, so a cost limit stops the turn while it runs, with no polling.
+  // Windows get the keys that changed since the last publish (`patch`) instead of the whole state several times a second: during a turn that is the
+  // token counts and the cost, while the commands, tools and capabilities (most of the state's size) stay where they were. Nothing changed, nothing goes out.
+  let published = new Map();
+  const changedKeys = view => {
+    const patch = {}; let any = false;
+    for (const key of Object.keys(view)) { const json = JSON.stringify(view[key] ?? null); if (published.get(key) !== json) { published.set(key, json); patch[key] = view[key] ?? null; any = true; } }
+    for (const key of published.keys()) if (!(key in view)) { published.delete(key); patch[key] = null; any = true; }
+    return any ? patch : null;
+  };
   const publish = () => {
     clearTimeout(publishTimer); publishTimer = null;
     const view = shown(), hit = meta.limit && !meta.limit.stop && !limitBypass ? limitStep(view.costUsd, null) : null;
-    if (hit) stopByLimit(hit); else onState?.(view);
+    if (hit) { stopByLimit(hit); return; }
+    const patch = changedKeys(view);
+    if (patch) onState?.(view, patch);
   };
   // Another chat spent on the key this one runs on: repaint, so the shared API Usage figure moves here too.
   const unsubscribeSpend = spend?.subscribe(id => { if (!closed && state.apiKey && id === spend.idOf(agent, keyNow())) publishSoon(); });
@@ -1980,13 +1992,30 @@ export { collectCommandMetadata, listCommands, lookupCommandMeta, mergeCommandCa
 // What each alias means comes from the CLI's own catalog (`provider_alias_targets`, fetched with the user's login):
 // { alias: { default, perProvider: { bedrock, vertex, ... } } }. Read from the file, so it costs no CLI start.
 const idLike = value => typeof value === 'string' && /^[\w.-]{1,100}$/.test(value);
+// The catalog files, parsed once per version of each file (size and mtime): every chat open and model menu asks for them.
+const catalogFiles = new Map();
+async function readCatalogFiles(dir) {
+  const out = [];
+  for (const name of await fs.readdir(dir).catch(() => [])) {
+    if (!name.endsWith('-cc.json')) continue;
+    const file = path.join(dir, name), info = await fs.stat(file).catch(() => null);
+    if (!info) continue;
+    let kept = catalogFiles.get(file);
+    if (!kept || kept.size !== info.size || kept.mtimeMs !== info.mtimeMs) {
+      let data = null; try { data = JSON.parse(await fs.readFile(file, 'utf8')); } catch {}
+      kept = { size: info.size, mtimeMs: info.mtimeMs, data }; catalogFiles.set(file, kept);
+      if (catalogFiles.size > 32) catalogFiles.delete(catalogFiles.keys().next().value);
+    }
+    if (kept.data) out.push(kept.data);
+  }
+  return out;
+}
 export async function readAliasTargets(home = os.homedir()) {
   const dir = path.join(home, '.claude', 'cache', 'model-catalog');
   let best = null;
-  for (const name of await fs.readdir(dir).catch(() => [])) {
-    if (!name.endsWith('-cc.json')) continue;
+  for (const file of await readCatalogFiles(dir)) {
     try {
-      const file = JSON.parse(await fs.readFile(path.join(dir, name), 'utf8')), targets = file?.catalog?.config?.provider_alias_targets;
+      const targets = file?.catalog?.config?.provider_alias_targets;
       if (targets && typeof targets === 'object' && Number(file.fetchedAt) > (best?.at ?? 0)) best = { at: Number(file.fetchedAt), targets };
     } catch {}
   }
@@ -2047,10 +2076,9 @@ export async function fetchApiModelCatalog({ apiKey, baseURL, timeoutMs = 10_000
 export async function readModelCatalog(home = os.homedir()) {
   const dir = path.join(home, '.claude', 'cache', 'model-catalog');
   let best = null;
-  for (const name of await fs.readdir(dir).catch(() => [])) {
-    if (!name.endsWith('-cc.json')) continue;
+  for (const file of await readCatalogFiles(dir)) {
     try {
-      const file = JSON.parse(await fs.readFile(path.join(dir, name), 'utf8')), models = file?.catalog?.config?.models;
+      const models = file?.catalog?.config?.models;
       if (Array.isArray(models) && Number(file.fetchedAt) > (best?.at ?? 0)) best = { at: Number(file.fetchedAt), models };
     } catch {}
   }

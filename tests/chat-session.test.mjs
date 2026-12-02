@@ -491,6 +491,26 @@ test('Claude: while a turn runs the cost grows with its tokens (priced like the 
   assert.equal(session.state().costUsd, 0.03);
 });
 
+test('a chat publishes the keys that changed (nothing when nothing did), and the patches put together give its whole state', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-patch-'));
+  const published = [];
+  const session = await openChatSession({ directory, id: 'patch', cwd: directory, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-usage-stream.mjs', import.meta.url))], onState: (state, patch) => published.push({ state: structuredClone(state), patch: structuredClone(patch) }) });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); });
+  await session.send('one');
+  await until(() => session.state().status === 'idle');
+  await session.send('two');
+  await until(() => session.state().turns === 2 && session.state().status === 'idle');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.ok(published.length > 3);
+  let merged = {};
+  for (const { state, patch } of published) {
+    assert.ok(patch && Object.keys(patch).length, 'an unchanged state is not published');
+    merged = { ...merged, ...patch };
+    assert.deepEqual(JSON.parse(JSON.stringify(merged)), JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(state).map(([key, value]) => [key, value ?? null])))));
+  }
+  assert.ok(published.slice(1).some(({ patch }) => !('capabilities' in patch) && !('slashCommands' in patch)), 'the unchanged static keys stay out of later patches');
+});
+
 test('Claude: a turn with several API calls only ever adds to the shown tokens, and ends on the result total', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-multi-'));
   const seen = [];

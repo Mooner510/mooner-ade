@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { readSettingsFile } from './settings-file.js';
 import { readLiveClaudeSession } from './terminal-sessions.js';
 
 // When a running Claude Code's prompt cache goes cold. Every main-thread request reads (and so refreshes) the conversation's cache,
@@ -30,8 +31,9 @@ async function idleCompactAt(configDir, cwd, value) {
   if (value.ttl !== 3600) return undefined;
   const settings = {}, env = {};
   for (const file of [path.join(configDir, 'settings.json'), ...cwd ? [path.join(cwd, '.claude', 'settings.json'), path.join(cwd, '.claude', 'settings.local.json')] : []]) {
+    const parsed = await readSettingsFile(file);
     // nosemgrep: javascript.lang.security.insecure-object-assign.insecure-object-assign -- JSON from the app's own settings file into a local plain object
-    try { const parsed = JSON.parse(await fs.readFile(file, 'utf8')); Object.assign(settings, parsed); Object.assign(env, parsed.env); } catch { /* missing or broken file */ }
+    if (parsed && typeof parsed === 'object') { Object.assign(settings, parsed); Object.assign(env, parsed.env); }
   }
   const get = key => env[key] ?? process.env[key];
   if (settings.autoCompactEnabled === false || settings.idleCompaction === false || ['1', 'true'].includes(String(get('DISABLE_AUTO_COMPACT')).toLowerCase())) return undefined;

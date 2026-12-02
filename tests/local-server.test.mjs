@@ -826,3 +826,27 @@ test('a chat keeps the login it started on; the setting only decides where new c
   await api('agent-keys/config', { agent: 'claude', key: '' });
   await call('chat/set', { id: 'second', auth: 'key' }, 409); // the key is gone
 });
+
+test('a streaming chat reaches a window as joined text pieces and state patches', { skip: process.platform === 'win32' }, async t => {
+  const tmp = await mkdtemp(join(tmpdir(), 'ade-chat-stream-ws-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  await writeFile(join(tmp, 'ctl.json'), '{}');
+  const bin = fileURLToPath(new URL('../scripts/verify/bin', import.meta.url));
+  const { origin, cookie, projectId, call } = await boot(t, { PATH: `${bin}${delimiter}${process.env.PATH}`, CLAUDE_CONFIG_DIR: join(tmp, 'claude'), FAKE_LOG: join(tmp, 'log.jsonl'), FAKE_CTL: join(tmp, 'ctl.json') });
+  const ws = new WebSocket(`${origin.replace('http', 'ws')}/ws`, { headers: { Origin: origin, Cookie: cookie } }), messages = [];
+  t.after(() => ws.close());
+  ws.on('message', raw => messages.push(JSON.parse(String(raw))));
+  await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
+  ws.send(JSON.stringify({ type: 'subscribe', projectId }));
+  const id = 'stream-ws';
+  await call('chat/open', { id, agent: 'claude' });
+  await call('chat/send', { id, text: 'e2e-deltas 60 10' });
+  const end = Date.now() + 20_000;
+  while (Date.now() < end && !messages.some(message => message.type === 'chat/event' && message.id === id && message.event?.kind === 'result')) await new Promise(resolve => setTimeout(resolve, 50));
+  const pieces = messages.filter(message => message.type === 'chat/event' && message.id === id && message.event?.kind === 'delta' && message.event.phase === 'text');
+  assert.equal(pieces.map(message => message.event.text).join(''), Array.from({ length: 60 }, (_, at) => `단어${at + 1} `).join(''));
+  assert.ok(pieces.length < 60, `${pieces.length} messages for 60 pieces`);
+  const states = messages.filter(message => message.type === 'chat/state' && message.id === id);
+  assert.ok(states.length > 1 && states.every(message => message.patch === true));
+  assert.ok(states.slice(1).every(message => !('capabilities' in message.state)), 'unchanged keys are not sent again');
+});
