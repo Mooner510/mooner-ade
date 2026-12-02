@@ -118,7 +118,7 @@ export async function openProjectMedia(workspace, file, directory = workspace.ro
   try {
     const stat = await handle.stat();
     if (!stat.isFile() || entry.dev !== stat.dev || entry.ino !== stat.ino) throw fault('NOT_FOUND', '미디어 파일이 없습니다.', 404);
-    return { handle, size: stat.size, type };
+    return { handle, size: stat.size, type, file: target };
   } catch (error) {
     await handle.close();
     throw error;

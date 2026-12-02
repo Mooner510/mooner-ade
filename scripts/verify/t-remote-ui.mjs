@@ -2,7 +2,7 @@
 // and the remote-access plugin. It injects the app's `AdeRemoteNative` (main frame only, like the app's web message listener), loads
 // the page with a hello of the chosen scope, and answers the page's requests through the real allowlist of the plugin
 // (remote/lib/dispatch.js in mooner-ade-plugins) before they reach this session's server, the way a paired phone's would.
-// Usage: VERIFY_TAB=<이름> node scripts/verify/t-remote-ui.mjs [control|view] [--plugins <mooner-ade-plugins>] [--seconds 600]
+// Usage: VERIFY_TAB=<이름> node scripts/verify/t-remote-ui.mjs [control|view] [--plugins <mooner-ade-plugins>] [--seconds 600] [--csp]
 //   Keeps answering for --seconds (default 600), then leaves the tab as it is. Every request and refusal is logged.
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -23,6 +23,22 @@ const hello = { ...summary, host: { name: 'Test PC', platform: process.platform 
 const encoded = Buffer.from(JSON.stringify(hello)).toString('base64url');
 await c.send('Runtime.addBinding', { name: '__adeHarness' });
 await c.send('Page.addScriptToEvaluateOnNewDocument', { source: `if (window === top) { const listeners = []; window.AdeRemoteNative = { postMessage: text => window.__adeHarness(String(text)), addEventListener: (type, fn) => { if (type === 'message') listeners.push(fn); } }; window.__harnessDeliver = text => listeners.forEach(fn => fn({ data: text })); }` });
+// --csp: the page gets the CSP the phone app would give it (REMOTE_PAGE_CSP, which the real manifest carries) instead of the server's own,
+// so a blocked blob: picture or video shows up here the way it would on a phone.
+if (argv.includes('--csp')) {
+  const { REMOTE_PAGE_CSP } = await import(pathToFileURL(join(import.meta.dirname, '../../apps/local-server/src/remote-ui.js')).href);
+  await c.send('Fetch.enable', { patterns: [{ resourceType: 'Document', requestStage: 'Response' }] });
+  c.ws.on('message', async raw => {
+    const m = JSON.parse(raw);
+    if (m.method !== 'Fetch.requestPaused') return;
+    const { requestId, responseStatusCode, responseHeaders = [] } = m.params;
+    try {
+      const body = await c.send('Fetch.getResponseBody', { requestId });
+      const headers = responseHeaders.filter(h => h.name.toLowerCase() !== 'content-security-policy').concat({ name: 'Content-Security-Policy', value: REMOTE_PAGE_CSP });
+      await c.send('Fetch.fulfillRequest', { requestId, responseCode: responseStatusCode, responseHeaders: headers, body: body.base64Encoded ? body.body : Buffer.from(body.body).toString('base64') });
+    } catch { await c.send('Fetch.continueRequest', { requestId }).catch(() => {}); }
+  });
+}
 const deliver = value => c.send('Runtime.evaluate', { expression: `window.__harnessDeliver?.(${JSON.stringify(JSON.stringify(value))})` }).catch(() => {});
 
 let socket = null;
