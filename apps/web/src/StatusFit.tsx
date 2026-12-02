@@ -3,7 +3,7 @@ import { Icon } from './Icon';
 import { chooseFolded, foldOrder } from './status-fit';
 
 // 하단 상태바가 좁을 때 항목을 우선순위대로 접는다. 접은 항목은 지우지 않고 "…" 메뉴에 그대로 들어 있다.
-// 폭은 ResizeObserver·MutationObserver로 재고(contain 같은 CSS 격리는 fixed 팝오버에 영향을 줘서 쓰지 않는다), 항목 자리(.status-slot)는
+// 폭은 항목마다 ResizeObserver로, 항목이 생기고 없어지는 것은 MutationObserver(childList)로 재고(contain 같은 CSS 격리는 fixed 팝오버에 영향을 줘서 쓰지 않는다), 항목 자리(.status-slot)는
 // `display: contents`라 레이아웃에는 끼지 않고 접을 때만 `data-folded`로 숨긴다.
 //
 const GAP = 2, LEFT_MIN = 220;
@@ -50,9 +50,20 @@ export function useStatusFit(bar: RefObject<HTMLElement | null>, right: string[]
     let frame = 0;
     const schedule = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; fit(); }); };
     fit();
-    const resize = new ResizeObserver(schedule), mutate = new MutationObserver(schedule);
-    resize.observe(footer);
-    mutate.observe(footer, { childList: true, subtree: true, characterData: true });
+    // Sizes, not text: a clock or CPU figure changes its text every few seconds, and measuring the whole bar each time forced a layout. An item
+    // whose new text is wider (or narrower) resizes, which the ResizeObserver sees; items coming and going are the MutationObserver's (childList only).
+    // Slots are `display: contents` (no box of their own), so the items inside them are what is observed.
+    const resize = new ResizeObserver(schedule);
+    const observeItems = () => {
+      resize.disconnect(); resize.observe(footer);
+      for (const group of footer.children) for (const child of group.children) {
+        if (child.classList.contains('status-slot')) for (const item of child.children) resize.observe(item);
+        else resize.observe(child);
+      }
+    };
+    const mutate = new MutationObserver(() => { observeItems(); schedule(); });
+    observeItems();
+    mutate.observe(footer, { childList: true, subtree: true });
     return () => { resize.disconnect(); mutate.disconnect(); if (frame) cancelAnimationFrame(frame); };
   }, [bar, fit, ready]);
   return folded;

@@ -40,7 +40,7 @@ import { importCursorCliSession, readCodexConversation, readCursorConversation }
 import { cursorConfigDir, forkCursorSession, listCursorSessions } from './cursor-sessions.js';
 import { createCursorModelCache } from './cursor-model-cache.js';
 import { readSessionStats, sessionFiles, withSubagents } from './chat-stats.js';
-import { chatFolder, openChatSession, listChatSessions, listCommands, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, fetchApiModelCatalog } from './chat.js';
+import { chatFolder, openChatSession, listChatSessions, listCommands, collectCommandMetadata, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, fetchApiModelCatalog } from './chat.js';
 import { DEFAULT_K, validMinK } from './chat-idle-compact.js';
 import { spawnAgent } from './agent-spawn.js';
 import { readClaudeCache, transcriptOf } from './claude-cache.js';
@@ -58,6 +58,8 @@ import { MAX_CHAT_IMAGES, MAX_CHAT_SEND_BODY, MAX_IMAGE_BASE64, MAX_PREVIEW_CHAR
 import { signatureGuard } from './agent-signature.js';
 import { claudeBusy } from './claude-busy.js';
 import { createWakaTime, PULSE } from './wakatime.js';
+import { watchGitFolders } from './git-watch.js';
+import { perfCounters } from './perf-counters.js';
 import { createAgentKeys } from './agent-keys.js';
 import { createApiSpend } from './api-spend.js';
 import { createAccountResolver, createUsage } from './usage.js';
@@ -284,7 +286,7 @@ function applyAppState(state) {
     idleCompactSetting = idle;
     for (const project of projects.values()) for (const chat of project.chats.values()) chat.resyncIdleCompact?.();
   }
-  wakatime.configure(state?.settings?.wakatime === true);
+  wakatime.configure(state?.settings?.wakatime === true, { ai: state?.settings?.wakatimeAiSync === true });
   wakatimeBackground = state?.settings?.wakatimeBackground !== false;
 }
 async function readJson(file, fallback) {
@@ -306,14 +308,21 @@ function send(socket, value, text) {
 function deliver(socket, value, text) {
   if (socket.readyState !== 1) return;
   const outgoing = socket.workspaceContract ? socket.workspaceContract.event(value) : value;
-  if (outgoing) socket.send(outgoing === value && text ? text() : JSON.stringify(outgoing));
+  if (!outgoing) return;
+  const body = outgoing === value && text ? text() : JSON.stringify(outgoing);
+  perfCounters?.ws(value.type, body.length);
+  socket.send(body);
 }
 // Every outbound message carries its project so a socket subscribed to several projects can route it.
-function broadcast(project, value) {
-  const message = { ...value, projectId: project.id };
-  let json = null;
-  const text = () => json ??= JSON.stringify(message);
-  for (const socket of clients) if (socket.projects.has(project.id)) send(socket, message, text);
+// `compact`: the same news for a desktop window that keeps the rest itself (a chat state patch); a data-saving remote session and a plugin's workspace
+// session filter the full message their own way.
+function broadcast(project, value, compact = null) {
+  const message = { ...value, projectId: project.id }, small = compact && { ...compact, projectId: project.id };
+  let json = null, smallJson = null;
+  const text = () => json ??= JSON.stringify(message), smallText = () => smallJson ??= JSON.stringify(small);
+  for (const socket of clients) if (socket.projects.has(project.id)) {
+    if (small && !socket.lazy && !socket.workspaceContract) send(socket, small, smallText); else send(socket, message, text);
+  }
 }
 // `files`: the paths a Git operation stopped on (local changes in the way), listed in the dialog that offers to work around them.
 const errorValue = error => ({ code: error.code || 'OPERATION_FAILED', message: error.message || '작업에 실패했습니다.', ...(Array.isArray(error.files) && { files: error.files }) });
@@ -406,6 +415,7 @@ async function openProject(requested) {
         await writeJson(path.join(dataRoot, 'recent.json'), trimRecent([{ id, root, openedAt: Date.now(), ...(previous?.pinned ? { pinned: true } : {}) }, ...recent.filter(item => item.id !== id)]));
       });
       project.watcher = watchProject(project);
+      await syncGitWatch(project);
       // Adopt before registering: a snapshot taken in between would show live host terminals as dead and the UI would reopen/prune them.
       await adoptTerminals(project);
       projects.set(id, project);
@@ -471,11 +481,34 @@ const chatProcHost = ptyHost?.procs ? {
   spawnProc: (file, args, { cwd, env, meta }) => ptyHostLost ? spawnAgent(file, args, { cwd, env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }) : ptyHost.spawnProc(file, args, { cwd, env, meta }),
   attachProc: (key, after) => ptyHostLost ? Promise.reject(new Error('pty-host disconnected')) : ptyHost.attachProc(key, after)
 } : null;
+// Streamed text arrives a few characters at a time, often hundreds of pieces a second; each one used to go to every window as its own message.
+// Pieces of the same block go out together within DELTA_MS (20 steps a second still read as a continuous stream, and the pane renders its Markdown a few
+// times less often) (any other event of the chat, the end of its turn included, sends them first).
+const DELTA_MS = 50, JOINED_PHASES = new Set(['text', 'thinking', 'toolInput']), heldDeltas = new Map();
+function flushDelta(key) {
+  const held = heldDeltas.get(key);
+  if (!held) return;
+  heldDeltas.delete(key); clearTimeout(held.timer);
+  broadcast(held.project, { type: 'chat/event', id: held.id, event: held.event });
+}
+function chatEventOut(project, id, event) {
+  const key = `${project.id}\0${id}`, held = heldDeltas.get(key);
+  if (event?.kind === 'delta' && JOINED_PHASES.has(event.phase) && typeof (event.text ?? '') === 'string') {
+    const last = held?.event;
+    if (last && last.phase === event.phase && last.messageId === event.messageId && last.index === event.index && last.parentToolUseId === event.parentToolUseId) { last.text += event.text ?? ''; return; }
+    flushDelta(key);
+    const timer = setTimeout(() => flushDelta(key), DELTA_MS); timer.unref();
+    heldDeltas.set(key, { project, id, event: { ...event, text: event.text ?? '' }, timer });
+    return;
+  }
+  flushDelta(key);
+  broadcast(project, { type: 'chat/event', id, event });
+}
 async function openChat(project, id, { cwd, agent, defaults }) {
   const chat = await openChatSession({ directory: project.directory, id, projectId: project.id, cwd, agent, env: chatEnv(agent), executableArgs: chatArgs(agent), procHost: chatProcHost,
     keyAvailable: () => agentKeys.hasKey(agent), trusted: () => mcpTrust[agent] ?? [], idleCompact: () => idleCompactSetting, spend: apiSpend, readUsage: (provider, options) => verifyUsage?.(provider) ?? usage.status(provider, { ...options, project }), cursorModels: agent === 'cursor' ? dir => cursorModels.bind(cursorModels.key(dir, agentKeys.signature('cursor'))) : null,
-    onEvent: event => broadcast(project, { type: 'chat/event', id, event }), onState: state => broadcast(project, { type: 'chat/state', id, state }),
-    prepare: chatLaunchFiles(dataRoot), recover: () => checkAgents(), defaults, chatText,
+    onEvent: event => chatEventOut(project, id, event), onState: (state, patch) => broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }),
+    prepare: chatLaunchFiles(dataRoot), recover: () => checkAgents({ force: true }), defaults, chatText,
     onLedger: info => { void ledger.ingestFile(info).catch(error => console.warn(`사용 기록을 남기지 못했습니다: ${error.message}`)); },
     // `!command` runs in the shell the terminal tab uses, with the terminal's environment (plugin additions), not the agent's API keys.
     shell: () => resolveShell(terminalShell), shellEnv: () => pluginEnv(),
@@ -495,7 +528,7 @@ async function adoptChats(project) {
   }
 }
 // A chat is busy while it answers, waits for an approval or still runs a background subagent.
-const chatBusy = chat => { const { status, liveTasks } = chat.state(); return status === 'working' || status === 'attention' || Boolean(liveTasks?.length); };
+const chatBusy = chat => chat.busy();
 // Releases everything a project holds. Without `force`, live terminals make it refuse so work is not killed by accident.
 // `detach` (server shutdown) leaves pty-host terminals running for the next server instead of killing them.
 // `keepChats` (default: with `detach`) leaves hosted chat agents running too; a plain quit ends them.
@@ -508,7 +541,7 @@ function closeProject(project, { force = false, detach = false, keepChats = deta
     if (!force && busyChats) throw fault('PROJECT_BUSY', `응답 중이거나 백그라운드 작업이 있는 채팅 ${busyChats}개가 있습니다.`, 409);
     projects.delete(project.id);
     for (const socket of clients) socket.projects.delete(project.id);
-    project.watcher?.close();
+    project.watcher?.close(); closeGitWatch(project);
     for (const terminal of project.terminals.values()) detach ? terminal.native.detach() : terminal.native.close();
     project.terminals.clear();
     // Chats keep their transcript and Claude session id on disk; closing only ends the child, and the next message resumes it.
@@ -543,6 +576,43 @@ async function gitStamp(root) {
 }
 function watchProject(project) {
   return watchProjectFiles(project.root, paths => { project.fsVersion++; broadcast(project, { type: 'fs', paths }); });
+}
+// The roots the Git panel reads (a repository's folder, or its ADE worktree while that is on), each with a watcher on its git folders and, for a
+// worktree (outside the project folder, so the project watcher does not see it), on its files. A change bumps that root's versions, which key the
+// status cache, and tells the windows (`git/changed`, at most every 300 ms) so they read status when it changed instead of every few seconds.
+function gitChanged(project) {
+  if (project.gitNotice) return;
+  project.gitNotice = setTimeout(() => { project.gitNotice = null; if (projects.get(project.id) === project) broadcast(project, { type: 'git/changed' }); }, 300);
+  project.gitNotice.unref?.();
+}
+async function syncGitWatch(project) {
+  // Same choice as the routes (repositoryRuntime): a repository's worktree is read only in a multi-repository project.
+  const roots = new Map(project.repositories.map(repo => project.multiRepo && repo.worktreeEnabled ? [repo.worktreePath, true] : [repo.path, false]));
+  project.gitWatch ??= new Map();
+  for (const [root, entry] of project.gitWatch) if (!roots.has(root)) { entry.git?.close(); entry.files?.close(); project.gitWatch.delete(root); }
+  for (const [root, worktree] of roots) {
+    if (project.gitWatch.has(root)) continue;
+    const entry = { version: 0, fsVersion: 0, git: null, files: null };
+    project.gitWatch.set(root, entry);
+    const found = await gitFolders(root);
+    if (found) entry.git = watchGitFolders([found.dir, found.common], () => { entry.version++; gitChanged(project); });
+    if (worktree) entry.files = watchProjectFiles(root, () => { entry.fsVersion++; gitChanged(project); });
+  }
+}
+function closeGitWatch(project) {
+  clearTimeout(project.gitNotice); project.gitNotice = null;
+  for (const entry of project.gitWatch?.values() ?? []) { entry.git?.close(); entry.files?.close(); }
+  project.gitWatch?.clear();
+}
+// What a status read of `root` is keyed on: git's own files (the times of index, HEAD and logs/HEAD, which a command run a moment ago has already
+// changed, plus the git watcher's count for the rest: refs, packed-refs, a fetch) and the files (the project watcher, or the worktree's own).
+// null when the files are not watched: then every read runs git.
+async function gitReadKey(project, root, worktree) {
+  const watch = project.gitWatch?.get(root);
+  const files = worktree ? (watch?.files?.watching ? `w${watch.fsVersion}` : null) : (project.watcher?.watching ? `p${project.fsVersion}` : null);
+  if (!files) return { files: null, key: null };
+  const stamp = await gitStamp(root);
+  return { files, key: stamp ? `${stamp}|${watch?.git?.watching ? `g${watch.version}` : 'g-'}|${files}` : null };
 }
 function snapshot(project) {
   return { id: project.id, root: project.root, multiRepo: project.multiRepo, repositories: project.repositories.map(({ id, name, path: repoPath, worktreeEnabled, worktreePath, branch }) => ({ id, name, path: repoPath, worktreeEnabled, worktreePath: worktreeEnabled ? worktreePath : null, branch: worktreeEnabled ? branch : null })), ui: project.state.ui,
@@ -607,16 +677,19 @@ const cursorModels = createCursorModelCache({ file: path.join(dataRoot, 'cursor-
 await cursorModels.load();
 let modelsProbe = null; // { at, root, promise } for chat/models; the default model can come from a project's own settings, so it is per project folder
 const commandsProbes = new Map(); // cwd + config -> { at, promise }
+const commandMeta = new Map(); // agent + cwd + config -> { at, promise } of the command files' metadata
 // The only helper CLI start there is (see probeInit): its init event holds the folder's slash commands and the model it resolved, so the command menu and
-// the default model share one answer per folder and hour. Never rejects; a failed answer (null) is dropped so the next call asks again.
-const initProbes = new Map(); // cwd + config -> { at, promise }
+// the default model share one answer per folder and hour. Never rejects. A failed answer (null: no CLI, no login) is kept for five minutes, not
+// dropped at once: each ask starts the CLI for up to 25 seconds, and the menu and model list ask on every chat that opens.
+const initProbes = new Map(); // cwd + config -> { at, promise, failed }
 function claudeInit(cwd, env, refresh = false) {
   const configDir = (typeof env === 'function' ? env() : env)?.CLAUDE_CONFIG_DIR ?? '', key = JSON.stringify([cwd, configDir, agentKeys.signature('claude')]);
   let cached = initProbes.get(key);
-  if (!cached || refresh || Date.now() - cached.at > 3_600_000) {
-    cached = { at: Date.now(), promise: probeInit({ env, cwd }) };
+  if (!cached || refresh || Date.now() - cached.at > (cached.failed ? 5 * 60_000 : 3_600_000)) {
+    cached = { at: Date.now(), promise: probeInit({ env, cwd }), failed: false };
     initProbes.set(key, cached);
-    void cached.promise.then(init => { if (!init && initProbes.get(key) === cached) initProbes.delete(key); });
+    const entry = cached;
+    void entry.promise.then(init => { if (!init) { entry.failed = true; entry.at = Date.now(); } });
     if (initProbes.size > 32) initProbes.delete(initProbes.keys().next().value);
   }
   return cached.promise;
@@ -1015,6 +1088,7 @@ async function route(action, input, project, plugin = null) {
   if (action === 'project/clone') return snapshot(await cloneProject(input));
   if (action === 'project/create') return snapshot(await createProject(input));
   if (action === 'dialog/folder') return chooseFolder(input);
+  if (action === 'perf/counters' && perfCounters) return perfCounters.snapshot({ reset: input?.reset === true });
   if (action === 'wakatime/status') return wakatime.status();
   if (action === 'wakatime/config') return wakatime.writeConfig(input);
   if (action === 'agent-keys/status') return agentKeys.status();
@@ -1150,13 +1224,13 @@ async function route(action, input, project, plugin = null) {
     }
     case 'git/status': {
       // This runs on every refresh, so the branch comes from the status header instead of separate git calls.
-      // `git status` reads every file's metadata in the worktree, every few seconds per visible project. While the watcher saw no change
-      // under the project and git's own files are untouched (gitStamp), the last answer stands, for at most 15 s: the watcher skips
-      // build/output folders, which a few repositories do track.
-      const fsVersion = project.fsVersion, stamp = !repo?.worktreeEnabled && project.watcher?.watching ? await gitStamp(workspace.root) : null;
+      // `git status` reads every file's metadata in the worktree. While neither the files nor git's own folder changed (gitReadKey), the last answer
+      // stands, for at most 30 s: the watcher skips build/output folders, which a few repositories do track. An ADE worktree is keyed the same way.
+      // --no-optional-locks: the read does not rewrite .git/index (which would look like a change to the watcher and to the next read).
+      const read = await gitReadKey(project, workspace.root, Boolean(repo?.worktreeEnabled)), key = read.key;
       const last = project.gitStatus.get(workspace.root);
-      if (stamp && last?.stamp === stamp && last.fsVersion === fsVersion && Date.now() - last.at < 15_000) return last.result;
-      const output = await runtime.processes.exec('git', ['status', '--porcelain=v1', '-z', '--branch']);
+      if (key && last?.key === key && Date.now() - last.at < 30_000) return last.result;
+      const output = await runtime.processes.exec('git', ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--branch']);
       if (output.exitCode !== 0) throw new Error(output.stderr);
       const entries = output.stdout.split('\0'), changes = [];
       let header = '';
@@ -1169,16 +1243,15 @@ async function route(action, input, project, plugin = null) {
       }
       // Line counts change only with the working tree (which the project watcher sees) or with what status reports, so while
       // neither changed a recent count is reused and an idle poll costs one git process instead of two (or three).
-      // A worktree lives outside the watched project folder, so its counts are always read again.
       // Untracked files' line counts are kept the same way, so an idle poll reads none of them.
       const cached = project.gitStats.get(workspace.root);
       let stats, untracked;
-      if (!repo?.worktreeEnabled && project.watcher?.watching && cached?.status === output.stdout && cached.fsVersion === fsVersion && Date.now() - cached.at < 30_000) ({ stats, untracked } = cached);
+      if (read.files && cached?.status === output.stdout && cached.files === read.files && Date.now() - cached.at < 30_000) ({ stats, untracked } = cached);
       else {
-        const headDiff = await runtime.processes.exec('git', ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--numstat', 'HEAD']);
+        const headDiff = await runtime.processes.exec('git', ['--no-optional-locks', '--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--numstat', 'HEAD']);
         stats = headDiff.exitCode === 0 ? [headDiff.stdout] : [
-          (await runtime.processes.exec('git', ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--numstat'])).stdout,
-          (await runtime.processes.exec('git', ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--cached', '--numstat'])).stdout
+          (await runtime.processes.exec('git', ['--no-optional-locks', '--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--numstat'])).stdout,
+          (await runtime.processes.exec('git', ['--no-optional-locks', '--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--cached', '--numstat'])).stdout
         ];
         untracked = new Map();
         for (const change of changes.filter(item => item.status === '??')) {
@@ -1191,7 +1264,7 @@ async function route(action, input, project, plugin = null) {
             else if (!['BINARY_FILE', 'UNSUPPORTED_FILE'].includes(error.code)) throw error;
           }
         }
-        project.gitStats.set(workspace.root, { status: output.stdout, fsVersion, at: Date.now(), stats, untracked });
+        project.gitStats.set(workspace.root, { status: output.stdout, files: read.files, at: Date.now(), stats, untracked });
       }
       let additions = 0, deletions = 0;
       const perFile = new Map();
@@ -1214,11 +1287,20 @@ async function route(action, input, project, plugin = null) {
       }
       const listed = changes.filter(change => change.status !== '??' || untracked.get(change.path) !== null);
       const result = { branch: branchFromHeader(header) ?? await currentBranch(runtime), changes: listed, clean: listed.length === 0, additions, deletions };
-      if (stamp) project.gitStatus.set(workspace.root, { stamp, fsVersion, at: Date.now(), result });
+      if (key) project.gitStatus.set(workspace.root, { key, at: Date.now(), result });
       return result;
     }
     // The Git tool window: history graph, one commit, a file of a commit, and the operations its menus run.
-    case 'git/log': return readLog(runtime, input);
+    case 'git/log': {
+      // The history window asks with the signature it holds. While nothing under .git or the files changed (gitReadKey), its answer still stands:
+      // no for-each-ref, rev-parse and state reads on every safety poll.
+      const { key } = await gitReadKey(project, workspace.root, Boolean(repo?.worktreeEnabled));
+      const last = project.gitLogs?.get(workspace.root);
+      if (key && typeof input.signature === 'string' && last?.key === key && last.limit === input.limit && last.reply.signature === input.signature && Date.now() - last.at < 30_000) return last.reply;
+      const value = await readLog(runtime, input);
+      if (key) (project.gitLogs ??= new Map()).set(workspace.root, { key, limit: input.limit, at: Date.now(), reply: { unchanged: true, signature: value.signature, state: value.state } });
+      return value;
+    }
     case 'git/paths': return pathCommits(runtime, input);
     case 'git/commit-details': return commitDetails(runtime, input);
     case 'git/commit-file': return commitFile(runtime, input);
@@ -1248,6 +1330,7 @@ async function route(action, input, project, plugin = null) {
       repo.worktreeEnabled = input.enabled;
       project.state.gitRepositories[repo.id] = { worktreeEnabled: input.enabled };
       await project.save();
+      await syncGitWatch(project); gitChanged(project);
       return {};
     });
     case 'git/worktree/integrate': return project.mutation(async () => {
@@ -1610,10 +1693,19 @@ async function route(action, input, project, plugin = null) {
       const env = { ...pluginEnv(), ...(configDir ? { [agent === 'codex' ? 'CODEX_HOME' : agent === 'cursor' ? 'CURSOR_CONFIG_DIR' : 'CLAUDE_CONFIG_DIR']: configDir } : {}) };
       const extraNames = Array.isArray(input.names) ? input.names.filter(name => typeof name === 'string') : [];
       // Names come from a running chat's own init event; without them the shared init answer (claudeInit) stands in until a chat has started.
+      // The command files (every plugin's SKILL.md and commands) are read once per folder and login; each chat's own name list only picks from them.
+      const metaKey = JSON.stringify([agent, cwd, configDir]);
+      let scanned = commandMeta.get(metaKey);
+      if (!scanned || input.refresh === true || Date.now() - scanned.at > 600_000) {
+        scanned = { at: Date.now(), promise: collectCommandMetadata(cwd, os.homedir(), env, agent) };
+        commandMeta.set(metaKey, scanned);
+        scanned.promise.catch(() => { if (commandMeta.get(metaKey) === scanned) commandMeta.delete(metaKey); });
+        if (commandMeta.size > 32) commandMeta.delete(commandMeta.keys().next().value);
+      }
       const key = JSON.stringify([agent, cwd, configDir, extraNames]);
       let cached = commandsProbes.get(key);
-      if (!cached || input.refresh === true || Date.now() - cached.at > 600_000) {
-        cached = { at: Date.now(), promise: (async () => listCommands(cwd, os.homedir(), { env, names: extraNames.length || agent !== 'claude' ? extraNames : (await claudeInit(cwd, env, input.refresh === true))?.slashCommands, agent, probe: false }))() };
+      if (!cached || input.refresh === true || cached.scanned !== scanned || Date.now() - cached.at > 600_000) {
+        cached = { at: Date.now(), scanned, promise: (async () => listCommands(cwd, os.homedir(), { env, names: extraNames.length || agent !== 'claude' ? extraNames : (await claudeInit(cwd, env, input.refresh === true))?.slashCommands, agent, probe: false, metadata: await scanned.promise }))() };
         commandsProbes.set(key, cached);
         cached.promise.catch(() => { if (commandsProbes.get(key) === cached) commandsProbes.delete(key); });
         if (commandsProbes.size > 32) commandsProbes.delete(commandsProbes.keys().next().value);
@@ -1646,12 +1738,12 @@ async function route(action, input, project, plugin = null) {
     }
     case 'files/directory': return { entries: await projectDirectory(workspace, input.path) };
     case 'files/git-status': {
-      // The tree's git colours. Same reuse rule as git/status: while the watcher saw nothing and git's own files are untouched, the last answer stands (at most 15 s).
-      const fsVersion = project.fsVersion, stamp = project.watcher?.watching ? await gitStamp(workspace.root) : null;
+      // The tree's git colours. Same reuse rule as git/status: while the files and git's own folder are unchanged, the last answer stands (at most 30 s).
+      const { key } = await gitReadKey(project, workspace.root, Boolean(repo?.worktreeEnabled));
       const last = project.treeStates?.get(workspace.root);
-      if (stamp && last?.stamp === stamp && last.fsVersion === fsVersion && Date.now() - last.at < 15_000) return last.result;
+      if (key && last?.key === key && Date.now() - last.at < 30_000) return last.result;
       const result = { states: await readTreeStates(runtime) };
-      if (stamp) (project.treeStates ??= new Map()).set(workspace.root, { stamp, fsVersion, at: Date.now(), result });
+      if (key) (project.treeStates ??= new Map()).set(workspace.root, { key, at: Date.now(), result });
       return result;
     }
     case 'files/read': {
@@ -1696,7 +1788,7 @@ async function route(action, input, project, plugin = null) {
       if (terminal.lastFollowUp === requestId) return { accepted: true };
       // Recheck after ps: a CLI may have exited or redrawn its composer since the window observed completion.
       if (!agentProcess || agentProcess.agent !== 'claude' || agentProcess.ssh || terminal.exited || project.terminals.get(input.id) !== terminal || terminal.sequence !== input.sequence) return { accepted: false };
-      terminal.native.write(`\x1b[200~${prompt}\x1b[201~\r`);
+      terminal.native.write(`\x1b[200~${prompt}\x1b[201~\r`); terminal.commandAt = Date.now();
       terminal.lastFollowUp = requestId;
       return { accepted: true };
     }
@@ -1804,6 +1896,7 @@ const server = http.createServer(async (request, response) => {
         value = await recordClientError(input);
       } else {
         if (!authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
+        perfCounters?.api(url.pathname.slice(5));
         value = await route(url.pathname.slice(5), input, projects.get(input.projectId));
       }
       response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(value));
@@ -1929,6 +2022,8 @@ async function handleClientMessage(socket, message) {
       if (message.type === 'terminal/input') {
         if (typeof message.data !== 'string' || message.data.length > 16384) throw fault('INVALID_INPUT', '잘못된 터미널 입력입니다.');
         if (typedInput(message.data)) { terminal.sizing.input(socket); terminal.inputAt = Date.now(); }
+        // Enter, Ctrl+C or Ctrl+D is how a command (an agent, ssh) starts or ends: the process poller looks again on the next tick.
+        if (/[\r\x03\x04]/.test(message.data)) terminal.commandAt = Date.now();
         terminal.native.write(message.data);
       } else if (message.type === 'terminal/paste-image') {
         // Agent CLIs take an image by file path; write the pasted clipboard image to a file and type its path.
@@ -2112,21 +2207,27 @@ function pluginWorkspace(message) {
 // Keeps a plugin session that stopped reading from piling up output in this process.
 const pluginBufferTimer = setInterval(() => { for (const client of [...pluginSessions.values()]) if (client.bufferedAmount > PLUGIN_BUFFER) client.close(); }, 1000);
 pluginBufferTimer.unref();
-// While a window is connected the ADE counts as in use: the active project gets an app heartbeat, as "ai coding" when one of its
-// agents is working, and with `wakatimeBackground` so do other projects whose agents are working.
-// wakatime-cli also picks up Claude/Codex transcripts on each call.
+// While a window is connected the ADE counts as in use: the active project gets an app heartbeat, and with `wakatimeBackground` so do
+// other projects whose agents (terminal or chat) are working. A plugin's quiet session (no person behind it) does not count; a remote
+// window through a plugin does.
+// The category is always "coding": wakatime-cli 2.28 drops a plugin's "ai coding" heartbeats once `--sync-ai-disabled` is passed, and
+// that flag is what keeps each call from re-reading every transcript. AI activity comes from the CLI's own sync (`wakatimeAiSync`).
 applyAppState(await readJson(path.join(dataRoot, 'app-state.json'), null));
 applyMcpServers();
-const agentWorking = project => [...project.terminals.values()].some(terminal => !terminal.exited && terminal.status.status?.state === 'working');
-let wakatimeTurn = 0;
+const agentWorking = project => [...project.terminals.values()].some(terminal => !terminal.exited && terminal.status.status?.state === 'working')
+  || [...project.chats.values()].some(chat => chat.working());
 function wakatimePulse() {
-  if (!wakatime.enabled || !clients.size) return;
-  const beat = (project, category) => ({ entity: 'MoonerADE', entityType: 'app', folder: project.root, project: path.basename(project.root), category });
-  const active = projects.get(activeProjectId), beats = active ? [beat(active, agentWorking(active) ? 'ai coding' : 'coding')] : [];
-  if (wakatimeBackground) for (const project of projects.values()) if (project !== active && agentWorking(project)) beats.push(beat(project, 'ai coding'));
-  if (beats.length < 2) { if (beats.length) wakatime.heartbeat(beats[0]); return; }
-  // WakaTime credits each heartbeat with the time until the next one across all projects, so busy projects take turns every tick to split it evenly.
-  wakatime.heartbeat({ ...beats[wakatimeTurn++ % beats.length], force: true });
+  if (!wakatime.enabled) return;
+  const windowOpen = [...clients].some(client => !client.quiet);
+  const beat = project => ({ entity: 'MoonerADE', entityType: 'app', folder: project.root, project: path.basename(project.root) });
+  const active = windowOpen ? projects.get(activeProjectId) : null, beats = active ? [beat(active)] : [];
+  let agentWorked = false;
+  for (const project of projects.values()) {
+    if (!agentWorking(project)) continue;
+    agentWorked = true;
+    if (windowOpen && wakatimeBackground && project !== active) beats.push(beat(project));
+  }
+  wakatime.pulse(beats, { agentWorked });
 }
 const wakatimeTimer = setInterval(wakatimePulse, PULSE / 4);
 wakatimeTimer.unref();
@@ -2171,27 +2272,33 @@ remoteTimer.unref();
 // A terminal is "over ssh" while an ssh client runs anywhere below its shell. One process listing per tick serves every terminal.
 const processTable = createProcessTable();
 let sshPolling = false;
-let sshLook = { key: '', pids: '', at: 0 };
-// A terminal that keeps printing (an agent's spinner) changes `activeAt` at every tick; with the same terminals open it is looked at every 6 seconds, not every 3.
-const SSH_ACTIVE_RECHECK_MS = 6000;
+let sshLook = { key: '', at: 0 };
+const COMMAND_SETTLE_MS = 5000;
+// The process listing (`ps -A`, a process start every time) says which agent or ssh runs in each terminal. That only changes when a terminal
+// opens or closes, a command is entered or interrupted (commandAt), or, rarely, by itself (a script starting an agent): so it is taken on
+// those, or after QUIET_RECHECK_MS. In between the last answer stands, and only the per-terminal reads below follow the output.
 const sshTimer = setInterval(async () => {
   if (sshPolling) return;
   const live = [...projects.values()].flatMap(project => [...project.terminals.values()].filter(terminal => !terminal.exited && terminal.native.pid));
-  if (!live.length) { sshLook.key = ''; sshLook.pids = ''; return; }
-  // One process listing serves every terminal, so it is skipped only while none of them opened, closed or printed (see QUIET_RECHECK_MS).
-  const key = live.map(terminal => `${terminal.native.pid}:${terminal.activeAt}`).join(',');
-  const pids = live.map(terminal => terminal.native.pid).join(',');
-  if (key === sshLook.key && Date.now() - sshLook.at < QUIET_RECHECK_MS) return;
-  if (pids === sshLook.pids && Date.now() - sshLook.at < SSH_ACTIVE_RECHECK_MS) return;
-  sshLook = { key, pids, at: Date.now() };
+  if (!live.length) { sshLook.key = ''; return; }
+  const key = live.map(terminal => `${terminal.native.pid}:${terminal.commandAt ?? 0}`).join(',');
+  // A command takes a moment to start its process, so the ticks within COMMAND_SETTLE_MS of one look again too.
+  const scan = key !== sshLook.key || Date.now() - sshLook.at >= QUIET_RECHECK_MS || live.some(terminal => !terminal.procFound || (terminal.commandAt ?? 0) > sshLook.at - COMMAND_SETTLE_MS);
+  // Nothing to scan and no terminal printed since its last read: nothing to do.
+  if (!scan && live.every(terminal => quiet(terminal, 'cacheLook') || terminal.agent !== 'claude')) return;
   sshPolling = true;
   try {
-    const roots = live.map(terminal => terminal.native.pid);
-    const table = await processTable(roots, { maxAgeMs: 1000 }); if (!table) return; // the timer may use a listing up to a second old
-    const inspect = terminalProcesses(table);
+    if (scan) {
+      const roots = live.map(terminal => terminal.native.pid);
+      const table = await processTable(roots, { maxAgeMs: 1000 }); if (!table) return; // the timer may use a listing up to a second old
+      const found = terminalProcesses(table);
+      for (const terminal of live) terminal.procFound = found(terminal.native.pid);
+      sshLook = { key, at: Date.now() };
+    }
     for (const project of projects.values()) for (const [id, terminal] of project.terminals) {
       if (terminal.exited || !terminal.native.pid) continue;
-      const found = inspect(terminal.native.pid), { agentPid, ssh, sshCommand } = found, changedSsh = ssh !== Boolean(terminal.ssh);
+      const found = terminal.procFound; if (!found) continue;
+      const { agentPid, ssh, sshCommand } = found, changedSsh = ssh !== Boolean(terminal.ssh);
       terminal.sshCommand = sshCommand;
       // An agent seen before the ssh session ended belongs to that remote host; the next session starts clean.
       if (changedSsh && !ssh) terminal.remoteAgent.reset();

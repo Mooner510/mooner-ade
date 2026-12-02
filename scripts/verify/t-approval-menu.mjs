@@ -50,7 +50,7 @@ try {
 
   // A Bash request: only "이 세션에서 허용" (the old "이 도구 항상 허용"): the chat then stops asking for Bash.
   await ask('bashperm');
-  assert.equal(await footer(), '거부 | 허용 | 허용 방식 선택', 'no 다르게 하기 / 항상 허용 / 이 도구 항상 허용 buttons');
+  assert.match(await footer(), /^거부[^|]* \| (?:자동 모드로 변경 \| )?허용[^|]* \| 허용 방식 선택$/, 'the approval actions stay in the footer');
   await openMenu();
   assert.equal(await items(), '이 세션에서 허용');
   assert.ok(await has(`document.activeElement?.closest('.approve-menu')`), 'focus moves into the menu');

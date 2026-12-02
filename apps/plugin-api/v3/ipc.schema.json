@@ -416,7 +416,7 @@
             },
             "mcpShared": {
               "type": "boolean",
-              "description": "The plugin's stdio MCP server keeps no state per chat and may be shared: MoonerADE then runs one process per project folder for all its chats instead of one per chat. Optional; an older MoonerADE ignores it."
+              "description": "Ignored. MoonerADE runs every stdio MCP server once per project folder for all its chats (a server that must know its chat is declared chatOnly in the manifest); this field once switched that on."
             },
             "autoApprove": {
               "type": "boolean"

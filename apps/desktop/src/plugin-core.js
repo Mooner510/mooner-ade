@@ -289,8 +289,7 @@ export function updateReview(before, after, { managed = false } = {}) {
 }
 
 // ---- sealed settings ------------------------------------------------------------------------------------------------
-// `mcp[id]` is what the user turned off of a plugin's MCP server: all of it (`off`) or single tools (`disabled`), and `share: true` when the user lets chats share one
-// process of the server per project folder (apps/local-server/src/mcp-gateway.js) although the plugin did not say it can be shared.
+// `mcp[id]` is what the user turned off of a plugin's MCP server: all of it (`off`) or single tools (`disabled`).
 // `builtin[id]` is the on/off choice for a plugin that ships with the app (on until the user turns it off).
 // `updateMode` applies to all installed plugins; `updates[id]` keeps the newest version already announced.
 // `github` is the GitHub account connected in MoonerADE for private plugin repositories: { token, login, via: 'pat'|'oauth' }.
@@ -310,7 +309,7 @@ export function validPluginState(value) {
   for (const [id, entry] of Object.entries(mcp)) {
     if (!ID.test(id) || !entry || typeof entry !== 'object') continue;
     const disabled = [...new Set(Array.isArray(entry.disabled) ? entry.disabled.filter(name => typeof name === 'string' && TOOL_NAME.test(name)) : [])].slice(0, 200);
-    if (entry.off === true || disabled.length || entry.share === true) state.mcp[id] = { off: entry.off === true, disabled, ...(entry.share === true && { share: true }) };
+    if (entry.off === true || disabled.length) state.mcp[id] = { off: entry.off === true, disabled };
   }
   const hasGlobalMode = UPDATE_MODES.includes(value.updateMode);
   if (hasGlobalMode) state.updateMode = value.updateMode;
@@ -358,19 +357,34 @@ function writeAtomic(file, content) {
   const tmp = `${file}.${randomUUID()}.tmp`;
   try { fs.writeFileSync(tmp, content, { mode: 0o600, flag: 'wx' }); fs.renameSync(tmp, file); } finally { fs.rmSync(tmp, { force: true }); }
 }
+// A file that cannot be read is copied aside before anything replaces it (the last few are kept).
+function keepBadCopy(file) {
+  try {
+    fs.copyFileSync(file, `${file}.bad-${Date.now()}`);
+    const base = path.basename(file) + '.bad-';
+    const old = fs.readdirSync(path.dirname(file)).filter(name => name.startsWith(base)).sort();
+    for (const name of old.slice(0, -3)) fs.rmSync(path.join(path.dirname(file), name), { force: true });
+  } catch { /* the copy is a courtesy: the write goes on */ }
+}
 export function createPluginStore({ file, crypto }) {
   const plainFile = path.join(path.dirname(file), 'plugins.json');
-  let plain = emptyPluginState(), sealed = null, problem = null, available = null;
-  const probe = () => (available = crypto.isEncryptionAvailable());
+  // Why the sealed part is not usable: 'unavailable' (the key cannot be read now: locked or not approved yet) and 'io' (the file could not be
+  // read now) both end by themselves, so nothing is written meanwhile; 'corrupt' (the key works and the file does not open) never ends, so
+  // the next write replaces it after keeping a copy. `plainBad`: plugins.json did not parse. `plainPending`: what plugins.json should say
+  // is not known yet (it could not be read, or an older version's settings wait inside plugins.bin that cannot be opened).
+  let plain = emptyPluginState(), sealed = null, sealedIssue = null, plainBad = false, plainPending = false, available = null;
+  const probe = quiet => (available = crypto.isEncryptionAvailable(quiet ? { quiet: true } : undefined));
+  const waiting = () => sealedIssue === 'unavailable' || sealedIssue === 'io';
   // The sealed part, read once; what cannot be read counts as empty (and `problem` says why).
   function openSealed() {
     if (sealed) return sealed;
     sealed = { approved: {}, data: {}, token: null, hub: null, all: emptyPluginState() };
+    sealedIssue = null;
     let blob;
-    try { blob = fs.readFileSync(file); } catch (error) { if (error.code !== 'ENOENT') problem = 'unreadable'; return sealed; }
+    try { blob = fs.readFileSync(file); } catch (error) { if (error.code !== 'ENOENT') sealedIssue = 'io'; return sealed; }
     // A normal read doesn't need a separate availability check.
     try { const all = validPluginState(JSON.parse(crypto.decryptString(blob))); sealed = { approved: all.approved, data: all.data, token: all.github?.token ?? null, hub: all.hub, all }; }
-    catch { problem = probe() ? 'unreadable' : 'unavailable'; }
+    catch { sealedIssue = probe() ? 'corrupt' : 'unavailable'; }
     return sealed;
   }
   // The state as callers see it. approved and data are not enumerable, so `{ ...state }` never opens the sealed file; reading them does.
@@ -384,35 +398,56 @@ export function createPluginStore({ file, crypto }) {
   }
   const store = {
     get state() { return view(); },
-    get problem() { return problem; },
+    get problem() { return sealedIssue === 'unavailable' ? 'unavailable' : sealedIssue || plainBad || plainPending ? 'unreadable' : null; },
     get available() { return available ?? true; },
+    // The saved sign-ins and approvals exist but cannot be opened right now (and will be, once the key or the file is back).
+    // Opens the sealed file when a Hub sign-in is saved (its tokens are in there and are needed for anything the Hub is asked).
+    get blocked() { if (plain.hub) openSealed(); return waiting() || plainPending; },
+    // Reads again what could not be read. True once nothing is blocked any more. A probe here never asks the user anything.
     retryUnavailable() {
-      if (problem !== 'unavailable' || !probe()) return false;
+      if (!(waiting() || plainPending)) return false;
+      if (sealedIssue === 'unavailable' && !probe(true)) return false;
       this.load();
-      return true;
+      return !(waiting() || plainPending);
     },
     load() {
-      problem = null; sealed = null; plain = emptyPluginState();
-      let text;
-      try { text = fs.readFileSync(plainFile, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') problem = 'unreadable'; }
+      sealedIssue = null; plainBad = false; plainPending = false; sealed = null; plain = emptyPluginState();
+      let text, unreadable = false;
+      try { text = fs.readFileSync(plainFile, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') unreadable = true; }
+      let broken = false;
       if (text !== undefined) {
-        try { const value = JSON.parse(text); plain = { ...validPluginState({ ...value, github: null, hub: null }), github: githubMeta(value.github), hub: hubMeta(value.hub) }; } catch { problem = 'unreadable'; }
-      } else if (problem === null && fs.existsSync(file)) {
+        try { const value = JSON.parse(text); plain = { ...validPluginState({ ...value, github: null, hub: null }), github: githubMeta(value.github), hub: hubMeta(value.hub) }; } catch { broken = true; }
+      }
+      if (unreadable) plainPending = true; // plugins.json is there but could not be read now: not known, and not to be replaced by defaults
+      else if (broken) {
+        // plugins.json is lost. The account's names live in plugins.bin too: take them from there, keep the broken file, write a new one.
+        plainBad = true;
+        keepBadCopy(plainFile);
+        if (fs.existsSync(file)) {
+          const { all } = openSealed();
+          if (waiting()) plainPending = true;
+          else if (sealedIssue === null) plain = { ...emptyPluginState(), github: githubMeta(all.github), hub: hubMeta(all.hub) };
+        }
+        if (!plainPending) { try { writePlain(); plainBad = false; } catch { /* shown as unreadable */ } }
+      } else if (text === undefined && fs.existsSync(file)) {
         // Settings of an earlier version, all inside plugins.bin: opened this once, and written out as plugins.json.
         const { all } = openSealed();
-        if (problem === null) { plain = { ...all, github: githubMeta(all.github), hub: hubMeta(all.hub) }; writePlain(); }
+        if (waiting()) plainPending = true;
+        else if (sealedIssue === null) { plain = { ...all, github: githubMeta(all.github), hub: hubMeta(all.hub) }; writePlain(); }
       }
       return view();
     },
     save(next) { return this.update(() => next, true); },
     update(change, forceSealed = false) {
+      if (plainPending) throw fail('저장된 플러그인 설정을 아직 열 수 없어 수정할 수 없습니다. 보안 저장소 접근을 허용한 뒤 다시 시도하세요.', 'ENCRYPTION_UNAVAILABLE');
       const current = view(), next = change(current), value = validPluginState({ ...next, github: null, hub: null });
       const github = githubMeta(next.github);
       const touchesSealed = forceSealed || SEALED.some(key => Object.hasOwn(next, key)) || (next.github ?? null) !== current.github || (next.hub ?? null) !== current.hub;
       let nextSealed = null, blob = null;
       if (touchesSealed) {
         const old = openSealed();
-        if (problem === 'unavailable') throw fail('보안 저장소를 열 수 없어 저장된 플러그인 설정을 수정할 수 없습니다.', 'ENCRYPTION_UNAVAILABLE');
+        // Nothing is written over what could not be read: it would turn "not opened yet" into "empty" for good.
+        if (waiting()) throw fail(sealedIssue === 'io' ? '저장된 플러그인 설정을 읽지 못해 수정할 수 없습니다. 잠시 뒤 다시 시도하세요.' : '보안 저장소를 열 수 없어 저장된 플러그인 설정을 수정할 수 없습니다.', 'ENCRYPTION_UNAVAILABLE');
         const token = next.github === current.github ? old.token : next.github?.token ?? null;
         // A new Hub sign-in arrives flat ({ account, at, deviceId, access, refresh, accessExpiresAt }); an unchanged one keeps what was sealed.
         const hub = (next.hub ?? null) === current.hub ? old.hub : next.hub ?? null;
@@ -426,6 +461,7 @@ export function createPluginStore({ file, crypto }) {
         let previous;
         try { previous = fs.readFileSync(file); }
         catch (error) { if (error.code !== 'ENOENT') throw error; }
+        if (sealedIssue === 'corrupt') keepBadCopy(file);
         writeAtomic(file, blob);
         try { writePlain(nextPlain); }
         catch (error) {
@@ -434,8 +470,8 @@ export function createPluginStore({ file, crypto }) {
           throw error;
         }
         sealed = nextSealed;
-        problem = null;
-      } else writePlain(nextPlain);
+        sealedIssue = null; plainBad = false;
+      } else { writePlain(nextPlain); plainBad = false; }
       plain = nextPlain;
       return view();
     }
@@ -559,7 +595,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   // id -> what its MCP server said it has: { key, status: 'loading'|'ok'|'error', list, error, at }. Kept while the plugin is
   // stopped, so its tools can still be looked at and turned off.
   const tools = new Map();
-  const mcpPrefs = id => store.state.mcp?.[id] ?? { off: false, disabled: [], share: false };
+  const mcpPrefs = id => store.state.mcp?.[id] ?? { off: false, disabled: [] };
 
   const identityOf = item => item.manifest ?? item.identity;
   const approvedFor = item => item.manifest && store.state.approved[item.manifest.id];
@@ -586,7 +622,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       },
       // MoonerADE Hub: the sign-in (the account's name, never a token) and the plugin market it serves.
       hub: {
-        available: Boolean(hub?.available), host: hub?.host ?? null, signedIn: Boolean(hub && store.state.hub), account: hub ? store.state.hub?.account ?? null : null, error: hubError,
+        available: Boolean(hub?.available), host: hub?.host ?? null, signedIn: Boolean(hub && store.state.hub), account: hub ? store.state.hub?.account ?? null : null, locked: hubBlocked(), error: hubBlocked() ? null : currentHubError(),
         device: hubDevice ? { userCode: hubDevice.userCode, verifyUrl: hubDevice.verifyUrl, expiresAt: hubDevice.expiresAt } : null,
         catalog: hubCatalogView()
       },
@@ -619,8 +655,6 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     const prefs = mcpPrefs(id), found = tools.get(id);
     return {
       enabled: !prefs.off,
-      // `share`: the user's choice; `shared`: what the chats get now (the plugin's own say or the user's choice). A chat-only server is never shared.
-      share: prefs.share === true, shared: Boolean(host?.terminal?.mcp?.shared) || (prefs.share === true && !host?.terminal?.mcp?.chatOnly),
       // The plugin hands its server to new terminals and chats now (one that is not set up yet may hold it back).
       offered: host?.status === 'running' && Boolean(host.terminal?.mcp),
       status: found?.status ?? 'idle', error: found?.error ?? null, checkedAt: found?.at ?? null,
@@ -679,8 +713,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (!terminal.mcp) return terminal;
     const prefs = mcpPrefs(terminal.id);
     if (prefs.off) return { ...terminal, mcp: null };
-    const mcp = { ...terminal.mcp, ...(prefs.disabled.length && { disabledTools: [...prefs.disabled] }), ...(prefs.share === true && !terminal.mcp.chatOnly && { shared: true }) };
-    return prefs.disabled.length || prefs.share === true ? { ...terminal, mcp } : terminal;
+    return prefs.disabled.length ? { ...terminal, mcp: { ...terminal.mcp, disabledTools: [...prefs.disabled] } } : terminal;
   }
   function emitTerminal() {
     const running = [...hosts.values()].filter(host => host.status === 'running');
@@ -1122,20 +1155,17 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   }
   // Turns a plugin's whole MCP server (no `tool`) or one of its tools on or off for agents started from now on. Turning off
   // needs no dialog, and turning back on gives no more than the plugin's approval already did.
-  function setMcp(id, { tool, enabled, share } = {}) {
+  function setMcp(id, { tool, enabled } = {}) {
     const item = list.find(entry => entry.manifest?.id === id);
     if (!item?.manifest?.mcp) throw fail('MCP 도구를 주는 플러그인이 아닙니다.', 'NOT_FOUND');
     if (tool !== undefined && !TOOL_NAME.test(String(tool))) throw fail('잘못된 도구 이름입니다.');
     const on = enabled === true;
     store.update(state => {
       const current = state.mcp?.[id] ?? { off: false, disabled: [] };
-      // `share` alone changes only the sharing; otherwise `tool` and `enabled` turn the server or one of its tools on or off, as before.
-      const next = share !== undefined && tool === undefined && enabled === undefined ? { ...current, share: share === true }
-        : tool === undefined ? { ...current, off: !on }
-          : { ...current, disabled: on ? current.disabled.filter(name => name !== tool) : [...new Set([...current.disabled, String(tool)])] };
-      if (next.share !== true) delete next.share;
+      const next = tool === undefined ? { ...current, off: !on }
+        : { ...current, disabled: on ? current.disabled.filter(name => name !== tool) : [...new Set([...current.disabled, String(tool)])] };
       const mcp = { ...state.mcp };
-      if (next.off || next.disabled.length || next.share) mcp[id] = next; else delete mcp[id];
+      if (next.off || next.disabled.length) mcp[id] = next; else delete mcp[id];
       return { ...state, mcp };
     });
     emitTerminal();
@@ -1301,6 +1331,10 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   // The client a source is served by (the Hub when the source is the Hub, else GitHub), or null when this app has none.
   const clientFor = source => sourceKind(source) === 'hub' ? hub : sourceKind(source) === 'github' ? github : null;
   const hubSignedIn = () => Boolean(hub && store.state.hub);
+  // Signed in (the account's name is saved in plain text), but the tokens inside plugins.bin cannot be opened now: the keychain is locked or
+  // not approved yet. It ends by itself; until then the Hub is not asked (it would only answer "not signed in") and nothing is forgotten.
+  const hubBlocked = () => Boolean(hubSignedIn() && store.blocked);
+  const HUB_LOCKED = '보안 저장소를 열 수 없어 저장된 Hub 로그인 정보를 쓸 수 없습니다. 키체인 접근을 허용하거나 잠금을 푼 뒤 다시 시도하세요.';
   // Where THIS plugin's updates come from right now. A plugin the Hub serves (plugin.json says `source.hub`, or the Hub's list has its id:
   // installed from the market, an internal one) comes only from the Hub, signed in or not: GitHub is never asked for it. Signed out it waits
   // for the sign-in. Only a plugin that names just GitHub is updated from a release.
@@ -1314,6 +1348,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   // known (it is asked for here) nothing is checked, and a Hub that cannot be reached is not a reason to go to GitHub.
   async function settledSource(item) {
     if (hubSignedIn() && !hubCatalogRaw) await hubCatalog().catch(() => {});
+    if (hubBlocked() && !identityOf(item).source?.hub) throw fail(HUB_LOCKED, 'ENCRYPTION_UNAVAILABLE');
     if (hubSignedIn() && !hubCatalogRaw && !identityOf(item).source?.hub) throw fail('MoonerADE Hub의 플러그인 목록을 받지 못해 이 플러그인이 Hub에서 오는지 알 수 없습니다. 잠시 뒤 다시 시도하세요.', 'HUB_BUSY');
     return sourceOf(item);
   }
@@ -1376,6 +1411,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     const client = clientFor(source), kind = sourceKind(source);
     if (!client) throw fail('이 MoonerADE에서는 이 플러그인의 업데이트 출처를 쓸 수 없습니다.', 'UPDATES_UNAVAILABLE');
     if (kind === 'hub' && !hubSignedIn()) throw fail('MoonerADE Hub에 로그인해야 업데이트를 확인할 수 있습니다. 설정 → 정보에서 로그인하세요.', 'NOT_SIGNED_IN');
+    if (kind === 'hub' && hubBlocked()) throw fail(HUB_LOCKED, 'ENCRYPTION_UNAVAILABLE');
     const entry = updates.get(id) ?? {};
     updates.set(id, entry);
     // An answer from the other place (the plugin moved from GitHub to the Hub) is not an answer for this one.
@@ -1463,6 +1499,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       const source = sourceOf(item), kind = sourceKind(source);
       // Without the client (an app build without the Hub) or the Hub sign-in there is nothing to ask; the settings page says so.
       if (!source || !clientFor(source) || (kind === 'hub' && !hubSignedIn())) continue;
+      // Not asked while the saved sign-in cannot be opened: no warning per plugin per round, the page says why.
+      if (hubBlocked() && (kind === 'hub' || !identityOf(item).source?.hub)) continue;
       if (hubOnly && kind !== 'hub') continue;
       // Signed in but the Hub's list could not be read: a plugin that only names GitHub may be one the Hub serves, so it is not asked of GitHub.
       if (hubSignedIn() && !hubCatalogRaw && !identityOf(item).source?.hub) continue;
@@ -1523,7 +1561,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     const targets = list.filter(item => !item.builtin && identityOf(item) && (!item.error || stateOf(item) === 'incompatible') && usable(item));
     if (!targets.length) {
       const waiting = list.some(item => !item.builtin && !item.error && identityOf(item) && sourceKind(sourceOf(item)) === 'hub' && !hubSignedIn());
-      return { ...snapshot(), message: waiting ? 'Hub에서 받은 플러그인을 확인하려면 설정 → 정보에서 MoonerADE Hub에 로그인하세요.' : '업데이트 출처를 알려 주는 플러그인이 없습니다.' };
+      return { ...snapshot(), message: hubBlocked() ? HUB_LOCKED : waiting ? 'Hub에서 받은 플러그인을 확인하려면 설정 → 정보에서 MoonerADE Hub에 로그인하세요.' : '업데이트 출처를 알려 주는 플러그인이 없습니다.' };
     }
     const results = await Promise.allSettled(targets.map(item => checkUpdate(identityOf(item).id)));
     const newer = targets.filter((item, index) => results[index].status === 'fulfilled' && (isNewer(results[index].value.version, identityOf(item).version) || stateOf(item) === 'incompatible'));
@@ -1631,7 +1669,18 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   // same dialog. `hubDevice` is a sign-in waiting for the user to approve its code in the browser.
   let hubDevice = null, hubError = null, hubCatalogRaw = null, hubCatalogStatus = 'idle', hubCatalogError = null, hubCatalogLoading = null;
   const HUB_SIGN_IN_ERRORS = ['UNAUTHORIZED', 'NOT_SIGNED_IN', 'FORBIDDEN'];
-  const noteHubError = error => { if (HUB_SIGN_IN_ERRORS.includes(error?.code)) hubError = String(error.message).slice(0, 300); };
+  // `hubUnsealedError` is the "not signed in" text that came only from the saved tokens not being readable (the keychain was not approved yet).
+  let hubUnsealedError = null;
+  const noteHubError = error => {
+    if (!HUB_SIGN_IN_ERRORS.includes(error?.code)) return;
+    hubError = String(error.message).slice(0, 300);
+    hubUnsealedError = error.code === 'NOT_SIGNED_IN' ? hubError : null;
+  };
+  // That text goes away by itself once the tokens can be read again, even if nothing asks the Hub (the settings page shows it too).
+  function currentHubError() {
+    if (hubError && hubError === hubUnsealedError && store.state.hub?.secret) hubError = hubUnsealedError = null;
+    return hubError;
+  }
   const needHub = () => { if (!hub?.available) throw fail('이 MoonerADE에서는 MoonerADE Hub를 쓸 수 없습니다.', 'HUB_UNAVAILABLE'); };
   const needSignIn = () => { needHub(); if (!hubSignedIn()) throw fail('MoonerADE Hub에 로그인하지 않았습니다. 설정 → 플러그인 → 마켓에서 로그인하세요.', 'NOT_SIGNED_IN'); };
   // The Hub's list merged with what is installed here. The Hub's words are shown as plain text, cleaned like a plugin.json's.
@@ -1655,7 +1704,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   // Asks the Hub for its list (an answer from the last minute is reused unless `force`). A failure is shown in the list, not thrown.
   async function hubCatalog({ force = false } = {}) {
     needHub();
-    if (!hubSignedIn()) return snapshot();
+    if (!hubSignedIn() || hubBlocked()) return snapshot();
     if (hubCatalogLoading) { await hubCatalogLoading; return snapshot(); }
     if (!force && hubCatalogRaw && Date.now() - hubCatalogRaw.checkedAt < 60_000) return snapshot();
     hubCatalogStatus = 'loading'; changed();
@@ -1664,6 +1713,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
         incompatible: [...(raw.incompatible ?? []), ...raw.plugins.filter(entry => !compatible(entry))],
         managedIds: raw.managedIds ?? raw.plugins.map(entry => entry.id) };
       hubCatalogStatus = 'ok'; hubCatalogError = null;
+      // A sign-in error from before (the saved tokens could not be opened yet) ends once the Hub has answered this account.
+      hubError = null;
     }, error => {
       hubCatalogStatus = 'error'; hubCatalogError = String(error?.message ?? error).slice(0, 300);
       if (HUB_SIGN_IN_ERRORS.includes(error?.code)) { hubCatalogRaw = null; noteHubError(error); }
@@ -1697,6 +1748,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   async function signInHub() {
     needHub();
     if (!store.available) throw fail('이 컴퓨터에서는 설정을 안전하게 암호화할 수 없어 로그인을 저장할 수 없습니다.', 'ENCRYPTION_UNAVAILABLE');
+    if (hubBlocked()) throw fail(HUB_LOCKED, 'ENCRYPTION_UNAVAILABLE');
     if (hubSignedIn()) return snapshot();
     if (hubDevice && hubDevice.expiresAt > Date.now()) { openExternal(hubDevice.verifyUrl); return snapshot(); }
     const started = await hub.deviceStart();
@@ -1736,6 +1788,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   function cancelHubSignIn() { hubDevice?.loop?.close(); hubDevice = null; changed(); return snapshot(); }
   async function signOutHub() {
     needHub();
+    if (hubBlocked()) throw fail(HUB_LOCKED, 'ENCRYPTION_UNAVAILABLE');
     const account = store.state.hub?.account;
     hubDevice = null;
     await hub.signOut();
@@ -1743,6 +1796,14 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     for (const [id, entry] of updates) if (entry.kind === 'hub') updates.delete(id);
     changed();
     return { ...snapshot(), message: account ? `MoonerADE Hub(${account})에서 로그아웃했습니다.` : null };
+  }
+
+  // The saved data can be opened again (the keychain was approved or unlocked): what was answered while it could not is not true any more.
+  function storageRecovered() {
+    hubError = hubUnsealedError = null; hubCatalogRaw = null; hubCatalogStatus = 'idle'; hubCatalogError = null;
+    for (const [id, entry] of updates) if (entry.kind === 'hub' && entry.status === 'error') updates.delete(id);
+    changed();
+    if (hubSignedIn() && !hubBlocked()) void hubCatalog({ force: true }).catch(() => {});
   }
 
   function close() {
@@ -1753,7 +1814,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     for (const host of [...hosts.values()]) stop(host);
   }
 
-  return { snapshot, rescan, restart, setEnabled, setBuiltin, approve, revoke, action, consoleRequest, setMcp, refreshTools, installZip, droppedZips, close, emitTerminal, fromServer, serverReset, feedbackStatus, submitFeedback, queryFeedbackStatus, sendClipboard, stageClipboard, peerIn, linksChanged: pushPeers,
+  return { snapshot, rescan, storageRecovered, restart, setEnabled, setBuiltin, approve, revoke, action, consoleRequest, setMcp, refreshTools, installZip, droppedZips, close, emitTerminal, fromServer, serverReset, feedbackStatus, submitFeedback, queryFeedbackStatus, sendClipboard, stageClipboard, peerIn, linksChanged: pushPeers,
     startUpdates, checkUpdates, installUpdate: id => installUpdate(id), setUpdateMode, connectGithub, disconnectGithub, signInGithub, cancelSignIn, probeGithub, selectGithubAccount, runUpdateRound: runRound,
     hubCatalog, installFromHub, signInHub, cancelHubSignIn, signOutHub };
 }

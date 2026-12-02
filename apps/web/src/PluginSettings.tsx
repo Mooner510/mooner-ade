@@ -60,13 +60,15 @@ export type HubPlugin = {
 };
 export type HubState = {
   available: boolean; host: string | null; signedIn: boolean; account: string | null; error: string | null;
+  // Signed in, but the saved sign-in cannot be opened right now (keychain locked or not approved): it comes back by itself.
+  locked?: boolean;
   device: { userCode: string | null; verifyUrl: string; expiresAt: number } | null;
   catalog: { status: 'idle' | 'loading' | 'ok' | 'error'; error: string | null; checkedAt: number | null; plugins: HubPlugin[] } | null;
 };
 export type PluginBadge = { text: string; tone: Tone };
 export type PluginTool = { name: string; title: string; description: string; readOnly: boolean; destructive: boolean; params: { name: string; required: boolean }[]; enabled: boolean };
 // The plugin's MCP server: whether the user lets agents have it, whether the plugin offers it now, and what tools/list said.
-export type PluginTools = { enabled: boolean; offered: boolean; status: 'idle' | 'loading' | 'ok' | 'error'; error: string | null; checkedAt: number | null; list: PluginTool[] | null; disabled: string[]; share?: boolean; shared?: boolean };
+export type PluginTools = { enabled: boolean; offered: boolean; status: 'idle' | 'loading' | 'ok' | 'error'; error: string | null; checkedAt: number | null; list: PluginTool[] | null; disabled: string[] };
 export type PluginInfo = {
   folder: string; id: string | null; name: string; version: string | null; description: string; hash: string | null;
   // plugin.json `icon`: the SVG text (PluginIcon), null without one.
@@ -90,7 +92,7 @@ export type PluginsBridge = {
   setEnabled(on: boolean): Promise<PluginsState>; setBuiltin(id: string, on: boolean): Promise<PluginsState>; rescan(): Promise<PluginsState>; approve(folder: string): Promise<PluginsState>;
   revoke(id: string, options?: { forget?: boolean }): Promise<PluginsState>; restart(id: string): Promise<PluginsState>;
   action(id: string, action: string, values: Record<string, string>, item?: string): Promise<PluginsState>; openFolder(): Promise<PluginsState>;
-  setMcp(id: string, change: { tool?: string; enabled: boolean } | { share: boolean }): Promise<PluginsState>; refreshTools(id: string): Promise<PluginsState>;
+  setMcp(id: string, change: { tool?: string; enabled: boolean }): Promise<PluginsState>; refreshTools(id: string): Promise<PluginsState>;
   pickZip(): Promise<PluginsState>; installZip(file: string): Promise<PluginsState>; onOpen?(listener: () => void): () => void;
   checkUpdates?(): Promise<PluginsState>; installUpdate?(id: string, expected?: PluginSelection): Promise<PluginsState>; setUpdateMode?(mode: UpdateMode): Promise<PluginsState>;
   connectGithub?(token: string): Promise<PluginsState>; disconnectGithub?(): Promise<PluginsState>; signInGithub?(): Promise<PluginsState>; cancelSignIn?(): Promise<PluginsState>;
@@ -705,7 +707,7 @@ function PluginDetail({ plugin, marketNotes, enabled, busy, notice, run, bridge,
       <Provides plugin={plugin} busy={busy} run={run} bridge={bridge} />
     </Section>}
 
-    {notes.length > 0 && <Section title="변경 내역" hint={plugin.update?.available ? `지금 v${plugin.version} · 새 버전의 내용이 먼저 열려 있어요.` : undefined}>
+    {notes.length > 0 && <Section title="변경 내역" hint={plugin.update?.available ? `지금 v${plugin.version}, 버전을 누르면 그 내용을 볼 수 있어요.` : undefined}>
       <PluginNotes notes={notes} installed={plugin.builtin ? null : plugin.version} />
     </Section>}
 
@@ -918,7 +920,7 @@ export function HubSignIn({ hub, bridge }: { hub: HubState | null | undefined; b
   if (!bridge?.signInHub || !bridge.signOutHub || !bridge.cancelHubSignIn || !hub?.available) return null;
   const run = (key: string, step: () => Promise<PluginsState>) => { setBusy(key); setError(null); void step().then(undefined, (failed: Error) => setError(errorText(failed))).finally(() => setBusy('')); };
   return <>
-    <Row title="Hub 계정 로그인" hint={hub.signedIn ? `${hub.account ?? '계정'}으로 로그인되어 있습니다. 플러그인 › 마켓에서 Hub의 플러그인을 설치합니다.` : 'MoonerADE의 추가 기능을 이용하기 위해서는 로그인이 필요합니다. 계정 생성은 개발자에게 별도 문의가 필요합니다.'}>
+    <Row title="Hub 계정 로그인" hint={hub.signedIn ? (hub.locked ? `${hub.account ?? '계정'}으로 로그인되어 있지만 저장된 로그인 정보를 열 수 없습니다. 키체인 접근을 허용하면 다시 쓸 수 있습니다.` : `${hub.account ?? '계정'}으로 로그인되어 있습니다. 플러그인 › 마켓에서 Hub의 플러그인을 설치합니다.`) : 'MoonerADE의 추가 기능을 이용하기 위해서는 로그인이 필요합니다. 계정 생성은 개발자에게 별도 문의가 필요합니다.'}>
       {hub.signedIn
         ? <BusyButton busy={Boolean(busy)} running={busy === 'hub:signout'} onClick={() => run('hub:signout', () => bridge.signOutHub!())}>로그아웃</BusyButton>
         : hub.device
@@ -928,7 +930,7 @@ export function HubSignIn({ hub, bridge }: { hub: HubState | null | undefined; b
     {!hub.signedIn && hub.device && <Callout tone="info">{hub.device.userCode
       ? <>브라우저에서 MoonerADE Hub에 로그인하고 코드 <b className="mono">{hub.device.userCode}</b>를 입력해 승인하세요. <button type="button" className="plugin-link" onClick={() => copyText(hub.device!.userCode!)}>코드 복사</button></>
       : '브라우저에서 MoonerADE Hub에 로그인하고 승인하세요.'}</Callout>}
-    {(error || hub.error) && <Callout tone="error">{error ?? hub.error}</Callout>}
+    {(error || (hub.error && !hub.locked)) && <Callout tone="error">{error ?? hub.error}</Callout>}
   </>;
 }
 
@@ -970,7 +972,7 @@ function McpTools({ plugin, busy, run, bridge }: { plugin: PluginInfo; busy: str
   const serverOn = tools?.enabled !== false;
   const list = tools?.list ?? null;
   const working = Boolean(busy);
-  const set = (change: { tool?: string; enabled: boolean } | { share: boolean }, step: string) => run(`${plugin.folder}:${step}`, () => bridge.setMcp(id, change));
+  const set = (change: { tool?: string; enabled: boolean }, step: string) => run(`${plugin.folder}:${step}`, () => bridge.setMcp(id, change));
   const onCount = list ? list.filter(tool => tool.enabled).length : 0;
   const running = plugin.state === 'running';
 
@@ -1009,11 +1011,6 @@ function McpTools({ plugin, busy, run, bridge }: { plugin: PluginInfo; busy: str
           <input type="checkbox" role="switch" aria-label="MCP 서버 사용" checked={serverOn} disabled={working} onChange={event => set({ enabled: event.target.checked }, 'mcp')} />
         </div>
       </div>
-      {serverOn && !plugin.mcpChatOnly && !plugin.builtin && <label className="plugin-share">
-        <input type="checkbox" role="switch" aria-label="채팅끼리 서버 공유" checked={tools?.shared === true} disabled={working || (tools?.shared === true && tools?.share !== true)} onChange={event => set({ share: event.target.checked }, 'share')} />
-        <span>채팅끼리 서버를 공유합니다</span>
-        <p className="plugin-muted">{tools?.shared === true && tools?.share !== true ? '플러그인이 공유를 허용했습니다.' : '프로젝트 폴더마다 프로세스를 하나만 띄웁니다. 채팅별 상태를 가진 서버에는 켜지 마세요.'}</p>
-      </label>}
       {serverOn && list && onCount < list.length && <p className="plugin-muted">도구 {list.length}개 중 {onCount}개 사용, 끈 도구가 있으면 Cursor 채팅에는 이 서버를 주지 않습니다</p>}
       {tools?.status === 'error' && <Callout tone="error">{tools.error ?? '도구 목록을 불러오지 못했습니다.'}</Callout>}
       {body}

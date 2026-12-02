@@ -93,12 +93,20 @@ export async function snapshotCursorSession({ sessionId, configDir, destination,
     copy.exec('CREATE TABLE IF NOT EXISTS blobs (id TEXT PRIMARY KEY, data BLOB); CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT); BEGIN');
     const known = copy.prepare('SELECT 1 FROM blobs WHERE id=?'), read = db.prepare('SELECT data FROM blobs WHERE id=?'), insert = copy.prepare('INSERT INTO blobs (id,data) VALUES (?,?)');
     // Content-addressed blobs are immutable: retain each once, plus one small root metadata file per completed response.
-    // `seen` skips blobs this chat already archived, so a later turn does not read the whole store again.
-    for (const { id } of db.prepare('SELECT id FROM blobs').iterate()) {
+    // The store only appends, so the archive remembers how far (rowid) it has read this store and the next turn reads only the rows after
+    // that, also after a restart. A store that shrank (or has no rowid) is read whole; `seen` and `known` skip what is archived already.
+    const mark = `rowid:${meta.agentId}`, saved = JSON.parse(copy.prepare('SELECT value FROM meta WHERE key=?').get(mark)?.value ?? 'null');
+    let rows, top = null;
+    try {
+      top = db.prepare('SELECT max(rowid) AS max, count(*) AS count FROM blobs').get();
+      rows = saved && top.count >= saved.count ? db.prepare('SELECT id FROM blobs WHERE rowid > ?').iterate(saved.max) : db.prepare('SELECT id FROM blobs').iterate();
+    } catch { top = null; rows = db.prepare('SELECT id FROM blobs').iterate(); }
+    for (const { id } of rows) {
       if (seen?.has(id)) continue;
       if (known.get(id)) { seen?.add(id); continue; }
       const blob = read.get(id); if (blob) { insert.run(id, blob.data); seen?.add(id); }
     }
+    if (top) copy.prepare('INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)').run(mark, JSON.stringify({ max: top.max ?? 0, count: top.count }));
     copy.prepare("INSERT OR REPLACE INTO meta (key,value) VALUES ('0',?)").run(row.value);
     copy.exec('COMMIT');
     await fs.writeFile(destination, JSON.stringify(meta), { flag: 'wx', mode: 0o600 });

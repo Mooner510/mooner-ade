@@ -106,7 +106,7 @@ const counts = text => { const [behind, ahead] = text.trim().split(/\s+/).map(Nu
 export async function worktreeStatus(info) {
   const at = Date.now();
   if (!info?.path || !(await fs.stat(info.path).then(stat => stat.isDirectory(), () => false))) return { exists: false, at };
-  const files = parseStatus((await git(info.path, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])).stdout);
+  const files = parseStatus((await git(info.path, ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all'])).stdout);
   const branch = await value(info.path, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
   const head = await value(info.path, ['rev-parse', 'HEAD']);
   const originBranch = info.origin ? await value(info.origin, ['symbolic-ref', '--quiet', '--short', 'HEAD']) : '';
@@ -116,7 +116,7 @@ export async function worktreeStatus(info) {
     ({ ahead, behind } = counts((await git(info.path, ['rev-list', '--left-right', '--count', `${originHead}...${head}`])).stdout));
     merged = ahead === 0 && Boolean(info.base) && head !== info.base;
   }
-  const originFiles = info.origin ? parseStatus((await git(info.origin, ['status', '--porcelain=v1', '-z', '--untracked-files=no'])).stdout) : [];
+  const originFiles = info.origin ? parseStatus((await git(info.origin, ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=no'])).stdout) : [];
   const originBusy = info.origin ? Boolean(await value(info.origin, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])) || await fs.stat(path.join(await value(info.origin, ['rev-parse', '--path-format=absolute', '--git-dir']) || info.origin, 'rebase-merge')).then(() => true, () => false) : false;
   const conflicted = files.filter(file => /^(DD|AU|UD|UA|DU|AA|UU)$/.test(file.status)).map(file => file.path);
   const midMerge = Boolean(await value(info.path, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']));
@@ -174,7 +174,7 @@ export async function mergeWorktree(info) {
   const before = status.originHead;
   const merged = await git(info.origin, ['merge', '--ff', '--no-squash', '--no-edit', '--', status.branch], { ok: [0, 1, 128] });
   if (merged.exitCode !== 0) {
-    const conflicted = parseStatus((await git(info.origin, ['status', '--porcelain=v1', '-z', '--untracked-files=no'])).stdout).filter(file => /^(DD|AU|UD|UA|DU|AA|UU)$/.test(file.status)).map(file => file.path);
+    const conflicted = parseStatus((await git(info.origin, ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=no'])).stdout).filter(file => /^(DD|AU|UD|UA|DU|AA|UU)$/.test(file.status)).map(file => file.path);
     if (await value(info.origin, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])) await git(info.origin, ['merge', '--abort'], { ok: [0, 128] });
     throw Object.assign(fault(conflicted.length ? 'MERGE_CONFLICT' : 'MERGE_FAILED', conflicted.length ? `충돌이 나서 합치기를 되돌렸습니다(파일 ${conflicted.length}개).` : `합치지 못했습니다: ${(merged.stderr || merged.stdout).trim().split('\n').slice(-3).join(' ')}`, 409), { files: conflicted, originBranch: status.originBranch });
   }

@@ -281,8 +281,9 @@ export async function probeInit({ env = {}, spawnProcess = spawnAgent, executabl
 }
 export const probeSlashCommands = async options => (await probeInit(options))?.slashCommands ?? [];
 
-export async function listCommands(cwd, home = os.homedir(), { env = {}, probe = true, names, spawnProcess = spawnAgent, agent = 'claude' } = {}) {
-  const metadata = await collectCommandMetadata(cwd, home, env, agent);
+// `metadata`: an earlier collectCommandMetadata reading to reuse (it is copied, not changed).
+export async function listCommands(cwd, home = os.homedir(), { env = {}, probe = true, names, spawnProcess = spawnAgent, agent = 'claude', metadata: known } = {}) {
+  const metadata = known ? new Map(known) : await collectCommandMetadata(cwd, home, env, agent);
   if (agent === 'codex') putMeta(metadata, 'compact', { description: '대화 컨텍스트를 압축합니다' });
   if (agent === 'cursor') for (const item of CURSOR_BUILTIN_COMMANDS) putMeta(metadata, item.name, item);
   const probed = agent === 'claude' && probe ? await probeSlashCommands({ env, cwd, spawnProcess }) : [];

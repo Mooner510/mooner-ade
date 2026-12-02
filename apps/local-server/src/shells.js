@@ -38,7 +38,8 @@ export function detectShells({ platform = process.platform, env = process.env, i
 // '' (or a shell that is no longer installed) means automatic: PowerShell 7 when present on Windows, otherwise the login shell.
 // Every terminal and chat shell asks for the list: it is a scan of /etc/shells and (on Windows) of PATH, with a stat per entry; a shell installed now shows within 30 s.
 let shellCache = null;
-const shellsNow = () => (shellCache && Date.now() - shellCache.at < 30_000 ? shellCache : shellCache = { at: Date.now(), list: detectShells() }).list;
+// detectShells checks every /etc/shells entry synchronously; callers on a hot path (each chat start) share this 30-second reading.
+export const shellsNow = () => (shellCache && Date.now() - shellCache.at < 30_000 ? shellCache : shellCache = { at: Date.now(), list: detectShells() }).list;
 export function resolveShell(preferred, shells = shellsNow(), { platform = process.platform, env = process.env } = {}) {
   const chosen = typeof preferred === 'string' && preferred ? shells.find(item => item.id === preferred) : undefined;
   if (chosen) return chosen;
@@ -67,24 +68,25 @@ function freshPath(platform = process.platform) {
   }));
 }
 
-let agentCheck = null, lastCheck = { at: 0, value: null };
-// Each check starts an interactive login shell (profile, plugins). The UI asks on every window focus and once a minute,
-// so a reading under CHECK_REUSE_MS old is reused; concurrent calls share one shell. Directories new to
-// the fresh PATH also join this process's PATH, so terminals opened from now on can run what was just installed.
-// Once every agent CLI has been found there is nothing a newly installed CLI could change, so that reading is kept longer (the window polls once a minute, forever).
-const CHECK_REUSE_MS = 10_000, CHECK_REUSE_ALL_FOUND_MS = 10 * 60_000;
-export function checkAgents() {
-  if (lastCheck.value && Date.now() - lastCheck.at < (lastCheck.value.missing?.length === 0 ? CHECK_REUSE_ALL_FOUND_MS : CHECK_REUSE_MS)) return Promise.resolve(lastCheck.value);
-  agentCheck ??= freshPath().then(fresh => {
-    const key = Object.keys(process.env).find(name => name.toLowerCase() === 'path') || 'PATH';
+let agentCheck = null, fresh = { at: 0, dirs: null };
+// Reading the PATH a new terminal would get starts an interactive login shell (profile, plugins: often a second of CPU), so that PATH is read
+// at most every PATH_REUSE_MS; concurrent calls share one shell. Whether each CLI is there is looked up on every call (a few file checks), so
+// an install into a folder already on PATH (npm -g, brew) shows at once, and only a folder new to the profile waits for the next read.
+// `force` (an agent failed to start) reads the profile again. Folders new to the PATH also join this process's PATH, so terminals opened
+// from now on can run what was just installed.
+const PATH_REUSE_MS = 10 * 60_000;
+export function checkAgents({ force = false } = {}) {
+  const key = Object.keys(process.env).find(name => name.toLowerCase() === 'path') || 'PATH';
+  // macOS/Linux terminals are shells that rebuild PATH from the profile, so that PATH decides; Windows terminals inherit ours.
+  const answer = () => ({ missing: missingAgents(process.platform !== 'win32' && fresh.dirs?.length ? fresh.dirs : (process.env[key] || '').split(path.delimiter).filter(Boolean)) });
+  if (!force && fresh.dirs && Date.now() - fresh.at < PATH_REUSE_MS) return Promise.resolve(answer());
+  agentCheck ??= freshPath().then(value => {
     const current = (process.env[key] || '').split(path.delimiter).filter(Boolean);
-    const freshDirs = (fresh || '').split(path.delimiter).filter(dir => dir && path.isAbsolute(dir));
-    const added = freshDirs.filter(dir => !current.includes(dir));
+    const dirs = (value || '').split(path.delimiter).filter(dir => dir && path.isAbsolute(dir));
+    const added = dirs.filter(dir => !current.includes(dir));
     if (added.length) process.env[key] = [...current, ...added].join(path.delimiter);
-    // macOS/Linux terminals are shells that rebuild PATH from the profile, so that PATH decides; Windows terminals inherit ours.
-    const value = { missing: missingAgents(process.platform !== 'win32' && freshDirs.length ? freshDirs : [...current, ...added]) };
-    lastCheck = { at: Date.now(), value };
-    return value;
+    fresh = { at: Date.now(), dirs };
+    return answer();
   }).finally(() => { agentCheck = null; });
   return agentCheck;
 }

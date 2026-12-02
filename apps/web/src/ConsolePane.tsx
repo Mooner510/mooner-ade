@@ -58,7 +58,7 @@ const waiting = (run: Run) => run.prompt ? 'sudo 비밀번호를 기다리는 �
 // Own timer, so a second ticking does not redraw the output.
 function Elapsed({ since }: { since: number }) {
   const [now, setNow] = useState(Date.now());
-  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(timer); }, []);
+  useEffect(() => { const timer = setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 1000); return () => clearInterval(timer); }, []);
   return <>{seconds(Math.max(0, now - since))}</>;
 }
 

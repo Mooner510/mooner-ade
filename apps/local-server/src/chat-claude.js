@@ -259,6 +259,7 @@ export function claudePeerMessage(raw) {
 // `<task-notification><task-id>..</task-id><summary>Monitor event: "name"</summary><event>one output line</event></task-notification>`.
 // It is not something the user typed, so it becomes its own event (a rule saying why the reply that follows appears), never a user bubble.
 // The end of a job carries `<status>` instead of `<event>`. Live, the task's own `end` event already reports it, so only a transcript (which keeps no such event) asks for it with `ended`.
+const TASK_DONE = new Set(['completed', 'failed', 'killed', 'stopped', 'cancelled']);
 const JOB_NOTICE = /^\s*<task-notification>([\s\S]*?)<\/task-notification>\s*$/;
 // The text between the first `<name>` and the next `</name>` (no dynamic RegExp: the tag name is a parameter).
 const noticeTag = (body, name) => {
@@ -459,7 +460,12 @@ export function normalizeClaude(raw, mainModel = null) {
     if (peer) return [peer];
     const notice = claudeJobNotice(raw);
     if (notice) return [notice];
-    if (raw.origin?.kind === 'task-notification') return []; // a job's end: the task event says it
+    // A job's end: the task event normally says it. The notice names the call, so a subagent whose task_notification event never came
+    // (it ended between turns) is still let go: a leftover live task would keep the idle child running forever.
+    if (raw.origin?.kind === 'task-notification') {
+      const body = JOB_NOTICE.exec(textOf(raw.message?.content))?.[1] ?? '', toolUseId = noticeTag(body, 'tool-use-id'), status = noticeTag(body, 'status');
+      return /^toolu_[\w-]{1,100}$/.test(toolUseId) && TASK_DONE.has(status) ? [{ kind: 'task_gone', toolUseId, status }] : [];
+    }
     // Tool results come back as user messages; plain user text is already recorded by the server when it is sent. A local command's output is kept.
     const content = raw.message?.content;
     return blocks(content)

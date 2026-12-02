@@ -75,14 +75,33 @@ const git = (cwd, args) => new Promise(resolve => execFile('git', ['-C', cwd, ..
 const statusPath = line => line.startsWith('1 ') ? line.split(' ').slice(8).join(' ') : line.startsWith('2 ') ? line.split(' ').slice(9).join(' ').split('\t')[0]
   : line.startsWith('u ') ? line.split(' ').slice(10).join(' ') : line.slice(2);
 // Branch, uncommitted files, and commits no remote has (a branch never pushed counts too). No remote at all: nothing counts as unpushed.
+// Whether a folder's repository has a remote rarely changes: asked once a minute per folder, not on every overview.
+const remotesSeen = new Map(), REMOTES_KEEP = 60_000;
+async function hasRemotes(cwd) {
+  const seen = remotesSeen.get(cwd);
+  if (seen && Date.now() - seen.at < REMOTES_KEEP) return seen.has;
+  const has = Boolean((await git(cwd, ['remote']))?.trim());
+  remotesSeen.set(cwd, { at: Date.now(), has });
+  if (remotesSeen.size > 256) remotesSeen.delete(remotesSeen.keys().next().value);
+  return has;
+}
 export async function gitState(cwd) {
-  const status = await git(cwd, ['status', '--porcelain=v2', '--branch', '--untracked-files=normal']);
+  const status = await git(cwd, ['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '--untracked-files=normal']);
   if (status === null) return null;
   const lines = status.split('\n'), head = lines.find(line => line.startsWith('# branch.head '))?.slice(14) ?? '';
   const entries = lines.filter(line => line && !line.startsWith('#')), dirty = entries.length, files = entries.slice(0, 5000).map(statusPath);
-  const remotes = (await git(cwd, ['remote']))?.trim();
-  const unpushed = remotes && head !== '(detached)' ? Number((await git(cwd, ['rev-list', '--count', 'HEAD', '--not', '--remotes']))?.trim()) || 0 : 0;
+  const unpushed = head !== '(detached)' && await hasRemotes(cwd) ? Number((await git(cwd, ['rev-list', '--count', 'HEAD', '--not', '--remotes']))?.trim()) || 0 : 0;
   return { branch: head, dirty, unpushed, files, upstream: lines.find(line => line.startsWith('# branch.upstream '))?.slice(18) ?? '' };
+}
+// The panel and the orchestrator plugin both ask for the overview every few seconds: one read per folder serves both for STATE_KEEP.
+const states = new Map(), STATE_KEEP = 3_000;
+export function sharedGitState(cwd) {
+  const kept = states.get(cwd);
+  if (kept && Date.now() - kept.at < STATE_KEEP) return kept.promise;
+  const promise = gitState(cwd);
+  states.set(cwd, { at: Date.now(), promise });
+  if (states.size > 256) states.delete(states.keys().next().value);
+  return promise;
 }
 
 // A chat's git state as the orchestrator judges it. In its own worktree everything uncommitted or unpushed there is its own. In a folder it shares
@@ -106,7 +125,7 @@ function digestOf(chat) {
 }
 
 // Every chat of `projects` (each { id, root, chats: Map }), newest problems first. `skip`: the orchestrator chat itself is not watched.
-export async function overview(projects, { now = Date.now(), settings = ORCHESTRATOR_DEFAULTS, gitOf = gitState, tabOf = () => null } = {}) {
+export async function overview(projects, { now = Date.now(), settings = ORCHESTRATOR_DEFAULTS, gitOf = sharedGitState, tabOf = () => null } = {}) {
   const agents = [], waiting = [], requests = [], folders = new Map();
   for (const project of projects) for (const [, chat] of project.chats) {
     const state = chat.state(), folder = state.worktreeInfo?.path || state.cwd || chat.cwd;

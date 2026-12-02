@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { consumeEvents, createUsageLedger, turnIdentity } from '../apps/local-server/src/usage-ledger.js';
-import { EVAL_HOLD, buildReport, paceOf } from '../apps/local-server/src/usage-report.js';
+import { buildReport } from '../apps/local-server/src/usage-report.js';
 import { dirAccountKey, identityFromProfile } from '../apps/local-server/src/usage-accounts.js';
 
 const result = (over) => ({ kind: 'result', status: 'success', at: 1_700_000_000_000, seq: 1, sessionId: 'sess', ...over });
@@ -145,53 +145,53 @@ test('an imported record keeps counts and drops message text', async () => {
   assert.equal(session.summary.turns, 1);
 });
 
-test('usage evaluation surfaces a short list of measured strengths and improvements', () => {
-  const base = { timeZone: 'Asia/Seoul', from: 0, to: 1, device: 'local', devices: [{ id: 'd' }], turns: 0, sessions: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheCreate: 0 }, weight: 0, costUsd: null, costTurns: 0, unknownCostTurns: 0, success: 0, failed: 0, interrupted: 0, activeMs: 0, compactions: 0, unknownTurns: 0, aliasedTurns: 0, cacheHitRate: null, inputFamily: 0, tools: [], models: [], providers: [], accounts: [], projects: [], days: [], weeks: [], sessionSpread: { count: 0, median: 0, p90: 0, long: [] }, snapshots: [] };
-  const quiet = buildReport(base);
-  assert.deepEqual(quiet.suggestions, []);
-  const loud = buildReport({ ...base, turns: 12, sessions: 6, inputFamily: 60_000, cacheHitRate: 0.05, tokens: { input: 57_000, output: 100, cacheRead: 3_000, cacheCreate: 0 }, weight: 1000, unknownCostTurns: 12, success: 8, failed: 3, interrupted: 1, tools: [{ name: 'Bash', count: 10, errors: 4 }], compactions: 4, models: [{ key: 'opus', label: 'opus', turns: 12, weight: 1000, costUsd: null }], providers: [{ key: 'claude', label: 'Claude Code', turns: 12, weight: 1000, costUsd: null }], sessionSpread: { count: 6, median: 2, p90: 24, long: [{ title: '긴 대화', turns: 24 }] }, weeks: [{ week: '2026-11-16', turns: 12, weight: 1000 }] });
-  assert.deepEqual(loud.suggestions.map(({ id, tone }) => [id, tone]), [['tool-errors', 'improve'], ['failures', 'improve']]);
-  assert.match(loud.suggestions[0].text, /Bash.*40\.0%/);
-  assert.match(loud.suggestions[1].text, /실패 3건, 중단 1건/);
-  const cold = buildReport({ ...base, turns: 3, inputFamily: 60_000, cacheHitRate: 0.05 });
-  assert.match(cold.suggestions[0].text, /5\.0%/);
-  assert.deepEqual(buildReport({ ...base, turns: 3, inputFamily: 100, cacheHitRate: 0.9 }).suggestions, []);
-  const warm = buildReport({ ...base, turns: 108, sessions: 20, inputFamily: 57_780, cacheHitRate: 0.926, tokens: { input: 1_070, output: 535, cacheRead: 53_500, cacheCreate: 3_210 }, weight: 13_107, costUsd: 0.19, costTurns: 107, unknownCostTurns: 1, success: 106, interrupted: 2, compactions: 0, models: [{ key: 'm', label: 'Model 1.0', turns: 107, weight: 13_107, costUsd: 0.19 }], providers: [{ key: 'claude', label: 'Claude Code', turns: 107, weight: 13_107, costUsd: 0.19 }, { key: 'codex', label: 'Codex', turns: 1, weight: 0, costUsd: null }], sessionSpread: { count: 20, median: 4, p90: 8, long: [{ title: '긴', turns: 28 }] }, weeks: [{ week: '2026-11-16', turns: 49, weight: 6002 }, { week: '2026-11-23', turns: 59, weight: 7105 }] });
-  assert.deepEqual(warm.suggestions.map(({ id, tone }) => [id, tone]), [['completion', 'good'], ['cache', 'good']]);
-  assert.match(warm.suggestions.map(item => item.text).join('\n'), /92\.6%/);
-  assert.equal(warm.suggestions.some(item => item.text.includes('줄일')), false);
-  assert.equal(paceOf([{ at: 0, percent: 10 }, { at: 1, percent: 20 }], 10).enough, false);
-  const pace = paceOf([{ at: 0, percent: 10 }, { at: 1000, percent: 20 }, { at: 2000, percent: 30 }], 10_000);
-  assert.equal(pace.enough, true);
-  assert.equal(pace.hits, true);
-  const thin = buildReport({ ...base, snapshots: [{ deviceId: 'd', deviceName: '이 기기', provider: 'claude', accountKey: 'a', at: 2000, windows: [{ key: 'weekly', label: '주간', percent: 30, resetsAt: 10_000 }, { key: 'weekly', label: '주간', percent: 10, resetsAt: 10_000 }] }] });
-  assert.equal(thin.suggestions.some(item => item.id === 'pace'), false);
-  const paced = buildReport({ ...base, turns: 3, snapshots: [0, 1000, 2000].map((at, index) => ({ deviceId: 'd', deviceName: '이 기기', provider: 'claude', accountKey: 'a', at, windows: [{ key: 'weekly', label: '주간', percent: 10 * (index + 1), resetsAt: 10_000 }] })) });
-  assert.match(paced.suggestions.find(item => item.id === 'pace').text, /110%/);
+test('quota uses the latest measured window per account, with no extrapolation', () => {
+  const now = Date.parse('2026-12-02T00:00Z'), hour = 3_600_000;
+  const shot = (at, percent, resetsAt = now + hour, accountKey = 'a') => ({
+    at, provider: 'claude', accountKey, windows: [{ key: 'weekly', label: '주간', percent, resetsAt }]
+  });
+  const quota = (snapshots, scope) => buildReport({ snapshots, timeZone: 'Asia/Seoul', ...scope }, now).suggestions;
+  const shots = [shot(now, 19.8), shot(now - 600_000, 80), shot(now - 1000, 9, now + hour, 'b')];
+  const [item] = quota(shots);
+  assert.equal(item.metric, '80.2% 남음');
+  assert.match(item.text, /09:00.*19\.8%.*10:00/);
+  assert.deepEqual(quota([shot(now - hour - 1, 20), shot(now + 1, 90)]), []);
+  assert.deepEqual(quota([shot(now - 1, 90), shot(now, 10, now)]), []);
+  assert.deepEqual(quota([shot(now, null)]), []);
+  assert.match(quota([shot(now, 19.8, now + 4 * 24 * hour)])[0].text, /하루 평균 약 20\.1%p/);
+  assert.deepEqual(quota(shots, { projectFilter: 'p' }), []);
+  assert.deepEqual(quota(shots, { authFilter: 'key' }), []);
 });
 
-test('an evaluation stays for the hold, and stays after that while the numbers are the same', async () => {
-  let clock = 1_700_000_100_000;
+test('review measures cache mix and immediately reflects concentrated writes within the selected scope', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ade-ledger-'));
-  const ledger = createUsageLedger({ root, deviceId: 'd', now: () => clock });
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const ledger = createUsageLedger({ root, deviceId: 'd' });
+  const at = 1_700_000_000_000;
   const file = path.join(root, 'one.jsonl');
-  const turn = seq => JSON.stringify({ kind: 'result', status: 'success', at: 1_700_000_000_000 + seq, seq, sessionId: 's', usage: { input: 10, output: 1, cacheRead: 0, cacheCreate: 0 }, turnCostUsd: 0.1 });
-  const read = async () => (await ledger.review({})).report.suggestions.map(item => item.text).join('\n');
-  await fs.writeFile(file, [1, 2, 3].map(turn).join('\n') + '\n');
-  await ledger.ingestFile({ file, projectId: 'p', chatId: 'c', meta: { agent: 'claude', cwd: '/work', auth: 'login' } });
-  const first = await read();
-  assert.match(first, /응답 3건/);
-  await fs.appendFile(file, `${turn(4)}\n`);
-  await ledger.ingestFile({ file, projectId: 'p', chatId: 'c', meta: { agent: 'claude', cwd: '/work', auth: 'login' } });
-  clock += 60_000;
-  const held = await read();
-  assert.equal(held, first);
-  clock += EVAL_HOLD;
-  const next = await read();
-  assert.match(next, /응답 4건/);
-  assert.notEqual(next, first);
-  clock += EVAL_HOLD;
-  assert.equal(await read(), next);
-  const reopened = createUsageLedger({ root, deviceId: 'd', now: () => clock });
-  assert.equal((await reopened.review({})).report.suggestions.map(item => item.text).join('\n'), next);
+  const ctx = { file, projectId: 'p', chatId: 'c', meta: { agent: 'claude' } };
+  const turn = (seq, input, cacheRead, cacheCreate) => JSON.stringify(result({ seq, at: at + seq, usage: { input, cacheRead, cacheCreate } }));
+  await fs.writeFile(file, turn(1, 1000, 99_000, 0) + '\n');
+  await ledger.ingestFile(ctx);
+  const findings = async filters => (await ledger.review(filters)).report.suggestions;
+  assert.equal((await findings({}))[0].metric, '99.0%');
+  await fs.appendFile(file, [
+    JSON.stringify({ kind: 'title', text: '테스트 세션', at }),
+    turn(2, 2, 7000, 9999), turn(3, 30_000, 0, 20_000),
+    turn(4, 10_000, 0, 10_000), turn(5, 10_000, 0, 50_000),
+    turn(6, 10_000, 0, 30_000), turn(7, 10_000, 0, 40_000)
+  ].join('\n') + '\n');
+  await ledger.ingestFile(ctx);
+  const [cache, writes] = await findings({});
+  assert.equal(cache.parts[0].tokens, 106_000);
+  assert.equal(cache.metric, '31.5%');
+  assert.equal(writes.metric, '4턴');
+  assert.deepEqual(writes.examples.map(row => row.written), [50_000, 40_000, 30_000]);
+  assert.equal(writes.examples[0].at, at + 5);
+  assert.equal(writes.examples[0].title, '테스트 세션');
+  assert.deepEqual(await findings({ projectId: 'other' }), []);
+  assert.equal((await findings({ from: at + 7 }))[1].metric, '1턴');
+  assert.equal((await findings({ to: at + 3 }))[1].metric, '0턴');
+  const session = await ledger.session({ projectId: 'p', chatId: 'c' });
+  assert.deepEqual(session.report.suggestions, [cache, writes]);
 });

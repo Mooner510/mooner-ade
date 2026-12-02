@@ -142,10 +142,9 @@ test('the orchestrator host answers MCP over HTTP, with tools only for the orche
   assert.equal(refused.result.isError, true, 'and its calls are refused by the host');
 });
 
-test('any plugin may say its stdio MCP server can be shared, and only with a plain true', () => {
+test('a stdio MCP server needs no say to be shared, and `mcpShared` in a report changes nothing', () => {
   const manifest = validManifest({ id: 'other', name: 'O', version: '1', apiVersion: 1, main: 'h.js', mcp: { name: 'o_tools', script: 'm.js' } });
-  assert.equal(pluginTerminal(manifest, '/p', { mcpShared: true }, '/node').mcp.shared, true);
-  for (const not of [undefined, false, 'true', 1]) assert.equal(pluginTerminal(manifest, '/p', { mcpShared: not }, '/node').mcp.shared, undefined, String(not));
+  for (const value of [undefined, true, false]) assert.equal('shared' in pluginTerminal(manifest, '/p', { mcpShared: value }, '/node').mcp, false, String(value));
 });
 
 test('only a built-in plugin may offer its MCP server over HTTP, and the offer must be a loopback port with a token', () => {

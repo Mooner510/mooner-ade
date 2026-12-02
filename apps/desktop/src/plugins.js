@@ -37,7 +37,7 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   let retryDelay = RETRY_FIRST_MS, retryTimer = null, triedAt = 0;
   const retryStorage = () => {
     triedAt = Date.now();
-    try { if (store.retryUnavailable()) manager.rescan(); }
+    try { if (store.retryUnavailable()) { manager.rescan(); manager.storageRecovered(); } }
     catch (failure) { console.warn(`보안 저장소를 다시 읽지 못했습니다: ${failure.message}`); }
   };
   const scheduleRetry = () => {
@@ -175,8 +175,7 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     // Auto-detect and send-at-once: the two switches, and what is ready for a device (a preview only, never the clip).
     clipboardSync: () => sync.state(),
     setClipboardSync: patch => sync.setSettings(patch),
-    setMcp: (id, change) => manager.setMcp(String(id), typeof change?.share === 'boolean' && change.enabled === undefined && change.tool === undefined ? { share: change.share }
-      : { ...(typeof change?.tool === 'string' && { tool: change.tool }), enabled: change?.enabled === true }),
+    setMcp: (id, change) => manager.setMcp(String(id), { ...(typeof change?.tool === 'string' && { tool: change.tool }), enabled: change?.enabled === true }),
     refreshTools: id => manager.refreshTools(String(id)),
     openFolder: async () => { const failure = await shell.openPath(dir); if (failure) throw new Error(failure); return manager.snapshot(); },
     installZip: installPickedZip,
@@ -233,7 +232,12 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(`ade:plugins:${name}`, async (event, ...args) => {
     if (BrowserWindow.fromWebContents(event.sender) !== getWindow() || !trusted(event)) throw new Error('허용되지 않은 요청입니다.');
     try { const result = await handler(...args); error = null; return { ...result, error: storageError() }; }
-    catch (failure) { error = failure.message; publish(manager.snapshot()); throw failure; }
+    catch (failure) {
+      error = failure.message; publish(manager.snapshot());
+      // Something the user did failed because the keychain was not approved: offer the one-time approval again (it never repeats on its own).
+      if (failure?.code === 'ENCRYPTION_UNAVAILABLE') secureStorage?.requestApproval?.();
+      throw failure;
+    }
   });
 
   store.load();

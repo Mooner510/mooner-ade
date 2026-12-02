@@ -112,3 +112,11 @@ test('the launcher names the selected shell or the actual automatic fallback', (
   assert.equal(shellLabel(null, ''), '');
   assert.equal(launchersFor('cli', shellLabel(list, 'cmd'))[0].detail, '명령 프롬프트 (cmd)');
 });
+
+test('the Git check interval is a safety net now: an old few-second value moves to the 30 s default, a chosen longer one stays', () => {
+  assert.equal(defaultSettings.diffRefresh, 30);
+  assert.equal(migrateSettings({ diffRefresh: 3 }).diffRefresh, 30);
+  assert.equal(migrateSettings({ diffRefresh: 9 }).diffRefresh, 30);
+  assert.equal(migrateSettings({ diffRefresh: 45 }).diffRefresh, 45);
+  assert.equal(migrateSettings({}).diffRefresh, 30);
+});

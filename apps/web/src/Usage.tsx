@@ -53,12 +53,12 @@ function cacheUsage(key: string, usage: Usage) {
     localStorage.setItem(USAGE_CACHE, JSON.stringify(all));
   } catch { /* private mode or full storage: the bar just waits for the reading */ }
 }
-// Saving data, every meter of one agent and project shares a reading, asked at most every 3 minutes (the server reuses one that long anyway);
-// a turn's start and end still read afresh (use-usage-share.ts).
-const SHARED_MS = 180_000;
+// Every meter of one agent and project in this window (the status bar, each chat's share) shares a reading: on the desktop for a few seconds, so
+// the meters polling side by side ask once; saving data for 3 minutes (the server reuses one that long anyway). A turn's start and end still
+// read afresh (use-usage-share.ts).
+const SHARED_MS = dataSaver ? 180_000 : 10_000;
 const shared = new Map<string, { at: number; reading: Promise<Usage> }>();
 function readUsage(provider: Usage['provider'], projectId: string, force: boolean): Promise<Usage> {
-  if (!dataSaver) return api<Usage>('usage/status', { provider, force, projectId });
   const key = `${provider}:${projectId}`, hit = shared.get(key);
   if (!force && hit && Date.now() - hit.at < SHARED_MS) return hit.reading;
   const reading = api<Usage>('usage/status', { provider, force, projectId });
@@ -75,9 +75,14 @@ export function useUsage(provider: Usage['provider'], projectId: string, active:
   useEffect(() => {
     if (!active) return;
     let live = true;
-    const tick = () => { if (live && !document.hidden) void load(); };
     // The server reuses a reading for 3 minutes whatever the interval, so polling often is cheap; what it buys is that an account switch
-    // (`direnv allow`, a new .envrc) shows up within seconds instead of after the whole refresh period.
+    // (`direnv allow`, a new .envrc) shows up within seconds instead of after the whole refresh period. That is something the user does in
+    // this window, so a window in the background (another one has the focus) reads only once per refresh period.
+    let last = 0;
+    const tick = () => {
+      if (!live || document.hidden || (!document.hasFocus() && Date.now() - last < refresh * 1000)) return;
+      last = Date.now(); void load();
+    };
     tick(); const timer = setInterval(tick, dataSaver ? SHARED_MS : Math.min(refresh, 15) * 1000);
     return () => { live = false; clearInterval(timer); };
   }, [load, active, refresh]);

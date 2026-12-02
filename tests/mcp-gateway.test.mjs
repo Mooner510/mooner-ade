@@ -11,7 +11,7 @@ import { chatMcpServers, mcpHttpHeaders, mcpServers, setAgentMcpServers, setMcpG
 const FAKE = path.resolve(import.meta.dirname, 'fixtures/fake-mcp-server.mjs');
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const until = async (test, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await test()) return true; await new Promise(resolve => setTimeout(resolve, 25)); } return false; };
-const SERVER = { name: 'fake_tools', command: process.execPath, args: [FAKE], shared: true };
+const SERVER = { name: 'fake_tools', command: process.execPath, args: [FAKE] };
 
 async function up(t, options = {}) {
   const gateway = createMcpGateway({ env: () => ({ ...process.env, FAKE_MCP_ENV: 'from-plugin' }), ...options });
@@ -113,11 +113,12 @@ test('chats get a shared server as a URL with their folder; chat-only servers, t
   const gateway = createMcpGateway();
   await gateway.start();
   t.after(() => { setMcpGateway(null); setAgentMcpServers([]); gateway.close(); });
-  setAgentMcpServers([{ ...SERVER, shared: true, disabledTools: ['x'] }, { name: 'agent_bus', command: '/node', args: ['/p/mcp.mjs'], chatOnly: true }, { name: 'stateful', command: '/node', args: ['/p/s.js'] }]);
+  setAgentMcpServers([{ ...SERVER, disabledTools: ['x'] }, { name: 'agent_bus', command: '/node', args: ['/p/mcp.mjs'], chatOnly: true }, { name: 'plain', command: process.execPath, args: [FAKE] }, { name: 'own_http', command: '/node', args: ['/p/s.js'], http: { url: 'http://127.0.0.1:1/mcp', token: 'a'.repeat(48) } }]);
   gateway.sync(mcpServers());
   setMcpGateway(gateway);
-  const [shared, bus, stateful] = chatMcpServers({ chatId: 'c1', projectId: 'p1', agent: 'claude', cwd });
-  assert.equal(stateful.http, undefined, 'a server that did not say it can be shared is never shared');
+  const [shared, bus, plain, ownHttp] = chatMcpServers({ chatId: 'c1', projectId: 'p1', agent: 'claude', cwd });
+  assert.ok(plain.http, 'a server shares without saying so');
+  assert.equal(ownHttp.http.url, 'http://127.0.0.1:1/mcp', 'a server with its own HTTP address keeps it');
   assert.equal(shared.http.url, `http://127.0.0.1:${gateway.http('fake_tools').url.split(':')[2].split('/')[0]}/mcp/fake_tools`);
   assert.equal(shared.env, undefined, 'it learns nothing about the chat');
   assert.deepEqual(Object.keys(mcpHttpHeaders(shared)).sort(), ['Authorization', 'X-Ade-Cwd', 'X-Ade-Hide'], 'no chat id on the wire either');
@@ -128,7 +129,7 @@ test('chats get a shared server as a URL with their folder; chat-only servers, t
   const config = JSON.parse(fs.readFileSync(files.mcpFile, 'utf8')).mcpServers;
   assert.deepEqual([config.fake_tools.type, config.fake_tools.headers['X-Ade-Cwd']], ['http', encodeURIComponent(cwd)]);
   assert.equal(config.fake_tools.timeout, 30 * 60_000, 'Claude waits as long on an HTTP server as on a stdio one');
-  assert.equal(config.stateful.type, 'stdio');
+  assert.deepEqual([config.plain.type, config.own_http.type], ['http', 'http']);
   assert.equal(config.agent_bus.type, 'stdio');
   // Cursor has no rule for a turned-off tool: the endpoint hides it (X-Ade-Hide), so a shared server needs no filter process there either.
   const cursor = cursorMcpServers([shared], true)[0];
