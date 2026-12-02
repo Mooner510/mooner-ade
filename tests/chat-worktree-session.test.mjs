@@ -130,6 +130,23 @@ test('a resumed Claude that reports another folder (a worktree it entered itself
   await assert.rejects(w.session.leaveWorktree(), { code: 'AGENT_WORKTREE' });
 });
 
+test('Claude reporting a different cwd outside any chat worktree does not announce an exit', { timeout: 60_000 }, async t => {
+  const w = await world(t);
+  const subfolder = path.join(w.repo, 'subfolder');
+  await mkdir(subfolder);
+  const session = await openChatSession({
+    ...w.options, id: 'subfolder-chat', env: { ...w.options.env, ADE_TEST_REPORT_CWD: subfolder },
+  });
+  t.after(() => session.close());
+  assert.equal(await session.refreshWorktree(), null);
+
+  await session.send('hello');
+  await until(() => session.state().status === 'idle');
+  assert.ok(samePath(session.state().cwd, subfolder));
+  assert.equal(await session.refreshWorktree(), null);
+  assert.deepEqual(session.replay().events.filter(event => event.kind === 'worktree'), []);
+});
+
 test('a chat opened in a plain linked worktree (a project that is itself a worktree) does not count as being in a chat worktree', { timeout: 60_000 }, async t => {
   const w = await world(t);
   const plain = path.join(w.root, 'plain');

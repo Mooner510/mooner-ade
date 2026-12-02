@@ -928,7 +928,10 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const status = kept ? await worktreeStatus({ ...kept, base: kept.base || own?.base }).catch(() => null) : null;
       state.worktreeInfo = kept ? { ...kept, inside: Boolean(here), managed, originCwd: managed ? own.originCwd : kept.origin, status } : null;
       // The agent went in or out on its own and no tool result said so (a resumed Claude that re-entered its worktree): one line in the thread.
-      if (announce && !samePath(before?.inside ? before.path : '', here?.path ?? '')) emit({ kind: 'worktree', phase: here ? 'enter' : 'exit', path: state.cwd, ...(here?.branch && { branch: here.branch }), ...(before?.inside && { from: before.path }), by: 'agent' });
+      const previousWorktree = before?.inside ? before.path : undefined;
+      if (announce && (previousWorktree || here) && !samePath(previousWorktree, here?.path)) {
+        emit({ kind: 'worktree', phase: here ? 'enter' : 'exit', path: state.cwd, ...(here?.branch && { branch: here.branch }), ...(previousWorktree && { from: previousWorktree }), by: 'agent' });
+      }
       publish();
       return state.worktreeInfo;
     });
@@ -1476,21 +1479,29 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       }
       // Approving a Claude plan can also pick the mode to work in (auto, accept edits); anything else just returns to the mode before the plan.
       const planMode = agent === 'claude' && pending.tool === 'ExitPlanMode' && answer.allow === true && answer.mode ? answer.mode : undefined;
-      if (agent === 'claude' && answer.allow === true) ownMode = planMode ?? (answer.always === true ? uiPermissionMode(alwaysSuggestions(pending.tool, pending.suggestions).find(item => item.type === 'setMode')?.mode) : undefined);
       if (planMode !== undefined && (!PERMISSION_MODES.includes(planMode) || planMode === 'plan' || planMode === 'bypassPermissions')) throw fault('INVALID_INPUT', '계획 승인 후 사용할 수 없는 권한 모드입니다.');
+      const toolMode = planMode === undefined ? answer.mode : undefined;
+      if (toolMode !== undefined && (toolMode !== 'auto' || answer.allow !== true || answer.always === true || answer.allowTool === true ||
+        (agent !== 'claude' && agent !== 'codex') || !state.capabilities.permissionModes.includes(toolMode) || pending.questions ||
+        !toolAllowable(pending.tool) || pending.tool === '계획 승인')) throw fault('INVALID_INPUT', '이 요청은 자동 모드로 변경할 수 없습니다.');
       if (answer.allowTool === true && (agent !== 'claude' || !toolAllowable(pending.tool))) throw fault('INVALID_INPUT', '이 요청은 도구 전체 허용을 지원하지 않습니다.');
-      if (protocol) await protocol.approve(requestId, answer);
-      else {
+      if (agent === 'claude' && answer.allow === true) ownMode = planMode ?? toolMode ?? (answer.always === true ? uiPermissionMode(alwaysSuggestions(pending.tool, pending.suggestions).find(item => item.type === 'setMode')?.mode) : undefined);
+      if (protocol) {
+        await protocol.approve(requestId, answer);
+        // Codex sends the reviewer with turn/start. The pending request still receives a one-time approval.
+        if (toolMode) await protocol.setPermissions({ permissionMode: toolMode });
+      } else {
         // A Claude question is answered inside the tool input; skipping it tells the model so, instead of the generic "rejected, STOP" refusal.
         const asking = pending.tool === 'AskUserQuestion' && pending.questions;
         const grant = answer.allow !== true ? [] : answer.allowTool === true ? toolSuggestions(pending.tool) : answer.always === true ? alwaysSuggestions(pending.tool, pending.suggestions) : [];
         await write(approvalLine(requestId, { allow: answer.allow === true, input: asking && answer.allow ? askUserInput(pending.input, pending.questions, answer.answers) : pending.input,
-          message: pending.tool === 'ExitPlanMode' && answer.message ? planRevision(answer.message) : answer.message ? (asking ? answer.message : refusalWith(answer.message)) : asking ? ASK_SKIPPED : undefined, suggestions: grant, mode: planMode }));
+          message: pending.tool === 'ExitPlanMode' && answer.message ? planRevision(answer.message) : answer.message ? (asking ? answer.message : refusalWith(answer.message)) : asking ? ASK_SKIPPED : undefined, suggestions: grant, mode: planMode ?? toolMode }));
         // The CLI keeps a session rule only in its own memory; the chat keeps it too, so a child started later (idle kill, setting change) still has it.
         const rules = agent === 'claude' ? sessionRuleStrings(grant) : [];
         if (answer.allow === true && answer.allowTool === true) { meta.allowTools = [...new Set([...(meta.allowTools ?? []), pending.tool])].slice(-50); void saveMeta().catch(reportStorage); }
         if (rules.length) { meta.sessionAllow = [...new Set([...(meta.sessionAllow ?? []), ...rules])].slice(-100); void saveMeta().catch(reportStorage); void applySessionAllow(meta.sessionAllow); }
       }
+      if (toolMode) { meta.permissionMode = state.permissionMode = toolMode; void saveMeta().catch(reportStorage); }
       // Approving a plan makes the CLI leave plan mode (back to what it was before); it says nothing about it, so the mode chip is moved here.
       if (agent === 'claude' && pending.tool === 'ExitPlanMode' && answer.allow === true && state.permissionMode === 'plan') { meta.permissionMode = state.permissionMode = planMode ?? prePlanMode; void saveMeta().catch(() => {}); publish(); }
       approvals.delete(requestId);

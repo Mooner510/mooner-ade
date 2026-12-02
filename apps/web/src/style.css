@@ -2138,6 +2138,10 @@ dialog.image-modal .icon-btn { position: absolute; top: 8px; right: 8px; backgro
 @starting-style { .chat-stat-tip:popover-open { opacity: 0; } }
 .chat-stat-tip strong { display: block; margin-bottom: 2px; font-weight: 600; color: color-mix(in srgb, var(--fg) 80%, var(--muted)); }
 .chat-stat-tip span { display: block; }
+.chat-stat-tip-inline:popover-open { display: inline-flex; align-items: center; gap: 8px; }
+.chat-stat-tip-inline strong { display: inline; margin: 0; }
+.chat-stat-tip-inline > span:not(.chat-stat-tip-sep) { display: inline; font-weight: 450; color: color-mix(in srgb, var(--fg) 72%, var(--muted)); }
+.chat-stat-tip-sep { display: block; align-self: stretch; width: 1px; margin: 1px 0; background: rgb(128 128 128 / .3); }
 
 /* markdown */
 /* A grid's implicit column is `auto`, whose minimum is the widest unbreakable token inside (a long id, URL or path): the column then outgrew the message and the lines were cut at its edge instead of breaking. minmax(0, 1fr) keeps it at the message width, where overflow-wrap breaks the token. */
@@ -2825,7 +2829,6 @@ dialog.plan-modal footer { border-top: 1px solid var(--border); } .plan-actions 
 /* Plan review: the dialog of a long plan has a side outline of its sections (the one in view is lit). */
 .chat-plan > header .plan-title { min-width: 0; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-weight: 600; }
 .chat-plan-body, .plan-modal-body { position: relative; }
-.chat-plan-body > * { max-width: 78ch; }
 .plan-modal-body section > :first-child { margin-top: 0; }
 .plan-modal-main { flex: 1; min-height: 0; display: flex; }
 .plan-modal-toc { flex: none; width: 220px; overflow-y: auto; padding: 14px 8px; border-right: 1px solid var(--border); display: grid; align-content: start; gap: 2px; }

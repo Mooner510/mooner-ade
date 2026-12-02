@@ -338,6 +338,21 @@ test('Codex: cache writes survive cumulative usage updates and replay without co
   assert.deepEqual(restored.state().tokens, { input: 12, output: 4, cacheRead: 2, cacheCreate: 6 });
 });
 
+test('Codex: approving a tool with auto mode changes the reviewer for the next turn and persists the mode', async t => {
+  const ctx = await setup(t, 'codex', () => ({ EXPECT_AUTO_REVIEW: '1' }));
+  const { session } = ctx;
+  await session.send('approval');
+  await until(() => session.state().status === 'attention');
+  const [{ requestId }] = session.replay().approvals;
+  await session.approve(requestId, { allow: true, mode: 'auto' });
+  await until(() => session.state().status === 'idle');
+  assert.equal(session.state().permissionMode, 'auto');
+  await session.send('hello');
+  await until(() => session.state().status === 'idle');
+  assert.equal(ctx.events.filter(event => event.kind === 'result').at(-1)?.status, 'success');
+  assert.equal((await ctx.reopen()).state().permissionMode, 'auto');
+});
+
 test('Codex: older usage without cache writes still works and input cannot go negative', () => {
   const events = [], protocol = createChatProtocol('codex', { write: async () => {}, emit: event => events.push(event) });
   for (const total of [{ inputTokens: 10, cachedInputTokens: 4, outputTokens: 2 }, { inputTokens: 10, cachedInputTokens: 4, cacheWriteInputTokens: 8, outputTokens: 2 }]) {
@@ -1495,6 +1510,17 @@ test('Claude: "allow this tool always" is a rule for the whole tool that the cha
 
 const said = events => events.filter(event => event.kind === 'message').flatMap(event => event.blocks.map(block => block.text ?? '')).at(-1);
 const cardsOf = events => events.filter(event => event.kind === 'approval' && event.phase === 'request').length;
+
+test('Claude: approving a tool with auto mode sends the mode with the approval and updates the chat', async t => {
+  const { session, events } = await controlSession(t);
+  await session.send('askx:Read stacks rules');
+  await until(() => session.state().status === 'attention');
+  const [{ requestId }] = session.replay().approvals;
+  await session.approve(requestId, { allow: true, mode: 'auto' });
+  await until(() => session.state().status === 'idle');
+  assert.equal(said(events), 'x=allow grants=[{"type":"setMode","mode":"auto","destination":"session"}]');
+  assert.equal(session.state().permissionMode, 'auto');
+});
 
 test('Claude: "allow this tool always" covers an MCP tool whose input differs every time, and survives a server restart', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-allow-')), events = [];
