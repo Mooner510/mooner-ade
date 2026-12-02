@@ -44,13 +44,14 @@ test('the guide shows while the Keychain window is up, follows it, and goes away
   class FakeWindow {
     constructor(options) { calls.push(['new', options.focusable, options.transparent, options.webPreferences.nodeIntegration]); this.visible = false; this.destroyed = false; this.webContents = { executeJavaScript: async script => { calls.push(['js', script]); } }; }
     setIgnoreMouseEvents(value) { calls.push(['ignore', value]); }
-    setAlwaysOnTop() {} setVisibleOnAllWorkspaces() {} async loadURL() {}
+    setAlwaysOnTop() {} setVisibleOnAllWorkspaces() { calls.push(['all-workspaces']); } async loadURL() {}
     setBounds(bounds) { calls.push(['bounds', bounds.y]); }
     isVisible() { return this.visible; } isDestroyed() { return this.destroyed; }
     showInactive() { this.visible = true; calls.push(['show']); } hide() { this.visible = false; calls.push(['hide']); }
     destroy() { this.destroyed = true; calls.push(['destroy']); }
   }
-  const guide = createKeychainGuide({ BrowserWindow: FakeWindow, screen: { getDisplayMatching: () => ({ workArea: screen }) }, windows: () => dialogs, interval: 1_000_000 });
+  let docks = 0;
+  const guide = createKeychainGuide({ BrowserWindow: FakeWindow, screen: { getDisplayMatching: () => ({ workArea: screen }) }, windows: () => dialogs, interval: 1_000_000, restoreDock: () => { docks++; } });
   guide.start();
   assert.deepEqual(calls, [], 'nothing shows before the Keychain window exists');
   dialogs = [{ x: 500, y: 200, width: 434, height: 182 }];
@@ -60,4 +61,7 @@ test('the guide shows while the Keychain window is up, follows it, and goes away
   assert.ok(calls.some(call => call[0] === 'js' && call[1].includes('"up"')));
   guide.stop();
   assert.ok(calls.some(call => call[0] === 'destroy'));
+  // setVisibleOnAllWorkspaces with visibleOnFullScreen makes Electron hide the Dock and the menu bar of the whole app for good.
+  assert.equal(calls.some(call => call[0] === 'all-workspaces'), false, 'the guide never touches the app\'s process type');
+  assert.ok(docks >= 1, 'the Dock is restored when the guide ends');
 });
