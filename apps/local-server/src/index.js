@@ -19,7 +19,7 @@ import { codexAuthenticated } from './agents.js';
 import { createClientErrorLog } from './client-error.js';
 import { fault, text, readText, serial } from './files.js';
 import { copyProjectEntries, createProjectEntry, deleteProjectEntries, moveDroppedFiles, moveProjectEntries, openProjectMedia, projectDirectory, readProjectFile, resolveProjectFile, writeProjectFile } from './project-files.js';
-import { createTipClaims, validateUi, validateLayout, validateAppState, validAgentArgs, patchSettings, SETTINGS_LOCKED } from './ui-state.js';
+import { createTipClaims, validateUi, validateLayout, keepOrchestrator, validateAppState, validAgentArgs, patchSettings, SETTINGS_LOCKED } from './ui-state.js';
 import { discoverRepositories } from './repositories.js';
 import { readTreeStates } from './tree-git.js';
 import { commitDetails, commitFile, commitPatch, compareFiles, pathCommits, readLog, runOperation } from './git-log.js';
@@ -1217,6 +1217,7 @@ async function route(action, input, project, plugin = null) {
     }
     case 'ui': case 'ui/layout': {
       const next = action === 'ui' ? validateUi(input.ui) : { ...project.state.ui, paneTabs: validateLayout(input.paneTabs) };
+      if (plugin) next.paneTabs = keepOrchestrator(project.state.ui.paneTabs, next.paneTabs);
       const changed = JSON.stringify(next.paneTabs) !== JSON.stringify(project.state.ui.paneTabs);
       project.state.ui = next; await project.save();
       if (changed) broadcast(project, { type: 'ui/changed', paneTabs: next.paneTabs, ...(typeof input.clientId === 'string' && input.clientId.length <= 64 && { from: input.clientId }) });

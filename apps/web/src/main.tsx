@@ -74,7 +74,9 @@ type TabDrag = { root: string; id: string; pane?: string };
 type TabDrop = { id: string; mode: 'merge' } | { id: string; mode: 'before' | 'after'; y: number };
 type ProjectMenuTarget = { x: number; y: number; root: string; id: string };
 type TabMenuTarget = { x: number; y: number; root: string; tabId: string; paneId?: string };
-function tabDropTarget(list: HTMLUListElement, tabs: WorkspaceStatus['tabs'], y: number, drag: TabDrag): TabDrop | null {
+function tabDropTarget(list: HTMLUListElement, all: WorkspaceStatus['tabs'], y: number, drag: TabDrag): TabDrop | null {
+  // Only the rows that can be dragged are measured, so the pinned ones (the orchestrator tab) leave the list too: row N is tabs[N].
+  const tabs = all.filter(tab => !tab.pinned);
   const boxes = [...list.querySelectorAll(':scope > li[draggable=true]')].map(row => row.getBoundingClientRect());
   if (!boxes.length) return null;
 

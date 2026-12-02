@@ -156,6 +156,18 @@ export function validateLayout(paneTabs, invalid = () => { throw fault('INVALID_
   return paneTabs.map(({ id, title, focus, pane }) => ({ id, ...(title !== undefined && { title }), ...(focus !== undefined && { focus }), pane }));
 }
 
+// A layout saved by a plugin session (a remote device's window): the orchestrator tab is appointed in the PC's own window only (docs/ORCHESTRATOR.md),
+// so its pin comes from the layout already saved, never from the device. A flag the device added is dropped (the PC window would otherwise open that
+// chat as the orchestrator), and one it lost comes back on the same chat, while that chat still fills its tab alone. Closing the tab stays allowed.
+export function keepOrchestrator(previous, next) {
+  const pinned = (previous ?? []).find(tab => tab?.pane?.orchestrator === true)?.pane?.id;
+  return next.map(tab => {
+    if (!tab.pane || typeof tab.pane !== 'object' || !('id' in tab.pane)) return tab;
+    const { orchestrator, ...pane } = tab.pane;
+    return { ...tab, pane: pinned && pane.id === pinned && pane.kind === 'chat' ? { ...pane, orchestrator: true } : pane };
+  });
+}
+
 // The project layout the UI saves; only these fields are kept, so nothing unvalidated reaches state.json.
 export function validateUi(ui) {
   const invalid = () => { throw fault('INVALID_INPUT', '잘못된 화면 상태입니다.'); };
