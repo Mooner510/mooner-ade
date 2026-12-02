@@ -191,6 +191,7 @@ export function normalizeCombo(combo: string): string {
 }
 export function matches(keys: string, event: { code: string; key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }): boolean {
   const actual = normalizeCombo(comboOf(event)), expected = normalizeCombo(keys);
+  if (!actual || !expected) return false; // an unbound key ('') must not match a lone Ctrl/Shift/Alt/Meta press, whose combo is '' too
   return expected.includes('mod+') ? ['ctrl', 'meta'].some(mod => normalizeCombo(expected.replace('mod+', `${mod}+`)) === actual) : actual === expected;
 }
 export function combosOverlap(a: string, b: string): boolean {
