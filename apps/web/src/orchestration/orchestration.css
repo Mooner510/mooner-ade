@@ -93,6 +93,21 @@
 .orch-fail span { flex: 1; min-width: 0; }
 dialog.orch-modal { width: min(520px, 94vw); padding: 14px; background: var(--bg); }
 .orch-modal-close { position: absolute; top: 8px; right: 8px; }
+/* One orchestrator's settings: the settings window's own rows in a dialog that scrolls. */
+dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
+.orch-config h2 { margin: 0; padding: 0 44px 10px 14px; font-size: 15px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-config-scroll { max-height: min(640px, 76dvh); padding: 0 14px 14px; overflow-y: auto; }
+.orch-set-add { justify-content: flex-start; border-bottom: 0; }
+.orch-set-add button { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px; color: var(--muted); }
+.orch-set-add button:hover:not(:disabled) { color: var(--fg); }
+.orch-set-money { display: inline-flex; flex-direction: row; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.orch-set-money input[type=number] { width: 84px; }
+.orch-set-error { color: var(--error); }
+.orch-set-account { margin-top: 10px; padding: 2px 12px; border: 1px solid var(--border); border-radius: 10px; }
+.orch-set-account > header { display: flex; align-items: baseline; gap: 8px; padding-top: 8px; min-width: 0; }
+.orch-set-account > header small { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-set-account > header .icon-btn { align-self: center; }
+.orch-set-account .setting-row:last-child { border-bottom: 0; }
 
 /* ---- the board: tasks, their steps, the runners on them ---- */
 .orch-pane-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--border); min-width: 0; }

@@ -355,6 +355,38 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         host.changed([{ kind: 'failed', orchId: mine.orchId, title: (await store.get(mine.orchId))?.title ?? '', runner: runner.title, reason: 'stalled', detail: String(Math.round((now() - lastAt) / 60_000)) }]);
       }
     },
+    // A parked runner nobody went back to is retired after the keep time (`runners.keepDays`): its conversation stays to be read and searched, it only
+    // leaves the board. Checked at the start of the server and every hour.
+    async sweep() {
+      let changed = false;
+      for (const entry of await store.list()) {
+        if (entry.archivedAt) continue;
+        const keepMs = effective(host.settings(), await store.config(entry.id)).runners.keepDays * 86_400_000;
+        for (const runner of (await store.ledger(entry.id)).runners) {
+          if (runner.state !== 'parked' || now() - (runner.closedAt ?? runner.lastTurnAt ?? runner.startedAt ?? now()) < keepMs) continue;
+          await patch(entry.id, runner.id, { state: 'archived' });
+          await store.journal(entry.id, { kind: 'runner_close', runner: runner.id, state: 'archived', by: 'keep' });
+          await host.retired?.(entry.id, runner.id);
+          changed = true;
+        }
+      }
+      if (changed) host.changed();
+    },
+    // The orchestrator's own limits, changed because the user told it to (the window changes them with `orch/config/set`).
+    async limits(orchId, args) {
+      const { effective: rules } = await config(orchId), next = { ...rules.runners };
+      for (const [arg, key, max] of [['max_active', 'maxActive', LIMITS.maxActive], ['keep_days', 'keepDays', LIMITS.keepDays]]) {
+        if (args[arg] === undefined) continue;
+        if (!Number.isInteger(args[arg]) || args[arg] < 1 || args[arg] > max) throw fault('INVALID_INPUT', `"${arg}" must be a whole number from 1 to ${max}.`);
+        next[key] = args[arg];
+      }
+      if (next.maxActive !== rules.runners.maxActive || next.keepDays !== rules.runners.keepDays) {
+        await store.setConfig(orchId, { runners: next });
+        await store.journal(orchId, { kind: 'runner_limits', maxActive: next.maxActive, keepDays: next.keepDays });
+        host.changed();
+      }
+      return { max_active: next.maxActive, keep_days: next.keepDays, live: (await store.ledger(orchId)).runners.filter(item => item.state === 'live').length };
+    },
     live: () => byChat.size,
     // After a start of the server: every orchestrator's chat and its live runners are opened again (an agent a previous server left running is picked up by
     // its chat), and one whose project folder is gone is parked.
@@ -400,5 +432,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   tool('runner_set', `Change what a runner works with: its model or effort (from its next turn on), its auto compact window (compact_window: tokens, ${LIMITS.compactMin} to ${LIMITS.compactMax}, capped at the model's own window; 0 turns auto compact off; claude and codex only, codex cannot turn it off), and whether it is compacted while idle before its cache goes cold (idle_compact, claude only). Raise the window or turn compacting off before one large task that must not lose its working state half-way.`,
     { runner: runnerArg, model: { type: 'string' }, effort: { type: 'string', enum: EFFORTS }, compact_window: { type: 'integer' }, idle_compact: { type: 'boolean' } }, ['runner'], (orchId, args) => api.set(orchId, args));
   tool('runner_compact', 'Have a runner summarize its conversation now, between tasks: its context shrinks and its next turns cost less, at the price of detail it no longer has. Use it when the runner goes on with related work and its context is large (overview shows contextTokens and the last compaction); retire it instead (runner_close) when the next work is unrelated. Not while it works.', { runner: runnerArg }, ['runner'], (orchId, args) => api.compact(orchId, args));
+  tool('runner_limits', `Read or change your own runner limits: how many may be live at once (max_active, 1 to ${LIMITS.maxActive}) and after how many days a parked runner is retired (keep_days, 1 to ${LIMITS.keepDays}; its conversation stays readable). Change them only when the user told you to: these are the user's limits, not yours to raise for convenience. Without arguments it only reads.`,
+    { max_active: { type: 'integer' }, keep_days: { type: 'integer' } }, [], (orchId, args) => api.limits(orchId, args));
   return api;
 }
