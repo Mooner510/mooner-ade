@@ -75,15 +75,19 @@ test('a port that is taken is not reused: the endpoint takes a free one', async 
 });
 
 // The plugin process the way the app runs it: a Node child with an IPC channel (the test plays the app).
-function startHost(t, plugin, storage = undefined, morePeers = []) {
+function startHost(t, plugin, storage = undefined) {
   const dir = path.join(BUILTIN, plugin), log = [], waiters = [];
   const child = fork(path.join(dir, 'host.mjs'), [], { cwd: dir, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
   child.on('message', message => {
     log.push(message);
     if (message.type === 'workspace' && message.op === 'api') {
       const reply = value => child.send({ type: 'workspace', op: 'api-result', session: message.session, id: message.id, ok: true, value });
-      if (message.action === 'chat/peers') reply([{ id: 'claude-1', projectId: 'p1', project: 'proj', agent: 'claude', title: 'Backend', status: 'idle', cwd: '/w' }, { id: 'codex-1', projectId: 'p1', project: 'proj', agent: 'codex', title: '', status: 'idle', cwd: '/w' }, ...morePeers]);
+      if (message.action === 'chat/peers') reply([{ id: 'claude-1', projectId: 'p1', project: 'proj', agent: 'claude', title: 'Backend', status: 'idle', cwd: '/w' }, { id: 'codex-1', projectId: 'p1', project: 'proj', agent: 'codex', title: '', status: 'idle', cwd: '/w' }]);
       else if (message.action === 'settings/get') reply({ settings: { theme: 'dark' }, locked: [] });
+      // The orchestration tools live in the local server: it answers by the calling chat's own record (here: only orch-1 has a role).
+      else if (message.action === 'orch/tools') reply({ tools: message.input.self.chatId === 'orch-1' ? [{ name: 'overview', description: 'x', inputSchema: { type: 'object' } }] : [] });
+      else if (message.action === 'orch/tool' && message.input.self.chatId !== 'orch-1') child.send({ type: 'workspace', op: 'api-result', session: message.session, id: message.id, ok: false, error: { code: 'FORBIDDEN', message: 'This chat has no such tool.' } });
+      else if (message.action === 'orch/tool') reply({ value: { asked: message.input } });
       else reply({});
     }
     for (const waiter of [...waiters]) if (waiter.test(message)) { waiters.splice(waiters.indexOf(waiter), 1); waiter.resolve(message); }
@@ -131,15 +135,18 @@ test('ADE control host answers MCP over HTTP', async t => {
   assert.deepEqual(JSON.parse(settings.result.content[0].text).settings, { theme: 'dark' });
 });
 
-test('the orchestrator host answers MCP over HTTP, with tools only for the orchestrator chat', async t => {
-  const host = startHost(t, 'orchestrator', undefined, [{ id: 'orch-1', projectId: 'p1', project: 'proj', agent: 'claude', title: 'orch', status: 'idle', role: 'orchestrator' }]);
+test('the orchestrator host only carries tool calls: the server names the tools of the calling chat and runs them', async t => {
+  const host = startHost(t, 'orchestrator');
   const offered = await host.next(message => message.type === 'terminal');
   assert.ok(offered.mcpHttp?.port && offered.mcpArgs.includes('--port'), 'HTTP for chats, the stdio server for terminals');
   const names = async chat => (await mcpCall(offered.mcpHttp, chat, 'tools/list', {})).result.tools.map(tool => tool.name);
-  assert.ok((await names('orch-1')).includes('agents_overview'), 'the orchestrator chat gets its tools');
-  assert.deepEqual(await names('claude-1'), [], 'any other chat lists none');
-  const refused = await mcpCall(offered.mcpHttp, 'claude-1', 'tools/call', { name: 'agents_overview', arguments: {} });
-  assert.equal(refused.result.isError, true, 'and its calls are refused by the host');
+  assert.deepEqual(await names('orch-1'), ['overview'], 'the list is the server\'s answer for that chat');
+  assert.deepEqual(await names('claude-1'), [], 'a chat with no role lists none');
+  const called = await mcpCall(offered.mcpHttp, 'orch-1', 'tools/call', { name: 'overview', arguments: { scope: 'all' } });
+  assert.deepEqual(JSON.parse(called.result.content[0].text), { asked: { self: { projectId: 'p1', chatId: 'orch-1' }, name: 'overview', args: { scope: 'all' } } }, 'only the ids of the chat go on: the server reads the rest itself');
+  const refused = await mcpCall(offered.mcpHttp, 'claude-1', 'tools/call', { name: 'overview', arguments: {} });
+  assert.deepEqual([refused.result.isError, refused.result.content[0].text], [true, 'This chat has no such tool.'], 'the server\'s refusal reaches the agent');
+  assert.equal((await mcpCall(offered.mcpHttp, 'orch-1', 'initialize', { protocolVersion: '2025-06-18' })).result.serverInfo.name, 'orchestrator');
 });
 
 test('a stdio MCP server needs no say to be shared, and `mcpShared` in a report changes nothing', () => {

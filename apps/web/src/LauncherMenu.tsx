@@ -10,7 +10,7 @@ export function LauncherModes({ mode, onChange, nudge }: { mode: AgentMode; onCh
   </div>;
 }
 
-// `consoles`: plugins that open as a tab of their own (Panes.tsx tabPlugins): console tabs and the orchestrator.
+// `consoles`: plugins that open as a tab of their own (Panes.tsx tabPlugins): console tabs (plugin API v2).
 export function LauncherMenu({ mode, items, onModeChange, onLaunch, onClose, nudge, consoles = [] }: { mode: AgentMode; items: ReturnType<typeof launchersFor>; onModeChange(mode: AgentMode): void; onLaunch(command: string): void; onClose(): void; nudge?: boolean; consoles?: { id: string; name: string; icon: ReactNode; command: string; detail: string }[] }) {
   const menu = useRef<HTMLDivElement>(null), providers = items.filter(item => item.id !== 'shell'), shell = items.find(item => item.id === 'shell');
   useEffect(() => { menu.current?.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus(); }, []);

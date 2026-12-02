@@ -28,7 +28,6 @@ import { CacheTimer, type ClaudeCache } from './CacheTimer';
 import { ChatPane, type ChatCtx } from './ChatPane';
 import { ConsolePane } from './ConsolePane';
 import { PluginIcon, usePluginsState, type PluginInfo } from './PluginSettings';
-import { OrchestratorPane } from './OrchestratorPane';
 import { menuKeys, useFitMenu } from './use-fit-menu';
 import { PINNED_TAB_EVENT } from './tab-pin';
 import { copyText, toastPasted, toastAttached, setToastAnchor } from './toast';
@@ -120,11 +119,8 @@ type Props = {
 
 export { launchers } from './launchers';
 export const CHAT_COMMAND = 'ade:chat:claude';
-// Opens (or shows) the project's orchestrator tab; offered while the built-in orchestrator plugin runs.
-export const ORCHESTRATOR_COMMAND = 'ade:orchestrator';
-// The plugins the launchers offer as a tab of their own: console tabs (plugin API v2), and the built-in orchestrator.
-export const tabPlugins = (plugins: PluginInfo[] = []) => plugins.filter(plugin => plugin.id && (plugin.console || (plugin.builtin && plugin.id === 'orchestrator' && plugin.state === 'running')))
-  .map(plugin => ({ plugin, command: plugin.console ? `ade:console:${plugin.id}` : ORCHESTRATOR_COMMAND, detail: plugin.console ? '콘솔' : '에이전트 채팅 감독' }));
+// The plugins the launchers offer as a tab of their own: console tabs (plugin API v2).
+export const tabPlugins = (plugins: PluginInfo[] = []) => plugins.filter(plugin => plugin.id && plugin.console).map(plugin => ({ plugin, command: `ade:console:${plugin.id}`, detail: '콘솔' }));
 // `ade:console:<plugin id>` opens that plugin's console tab.
 export const consolePlugin = (command: string) => /^ade:console:([a-z0-9][a-z0-9-]{1,39})$/.exec(command)?.[1];
 export const chatAgent = (command: string): Agent | undefined => ({ 'ade:chat:claude': 'claude', 'ade:chat:codex': 'codex', 'ade:chat:cursor': 'cursor' } as Record<string, Agent>)[command];
@@ -139,8 +135,8 @@ export function Launchers({ title, onLaunch, autoFocus, hidden = [], mode, shell
         <span className="launcher-icon"><Icon name={item.icon} size={24} /></span><span className="launcher-copy"><strong>{item.label}</strong>{item.detail && <small>{item.detail}</small>}</span>
         <span className="launcher-arrow" aria-hidden="true"><Icon name="arrowRight" size={16} /></span>
       </button>)}
-      {consoles.map(({ plugin, command, detail }) => <button key={plugin.id} onClick={() => onLaunch(command)}>
-        <span className="launcher-icon"><PluginIcon plugin={plugin} size={22} /></span><span className="launcher-copy"><strong>{plugin.name}</strong>{!plugin.console && <small>{detail}</small>}</span>
+      {consoles.map(({ plugin, command }) => <button key={plugin.id} onClick={() => onLaunch(command)}>
+        <span className="launcher-icon"><PluginIcon plugin={plugin} size={22} /></span><span className="launcher-copy"><strong>{plugin.name}</strong></span>
         <span className="launcher-arrow" aria-hidden="true"><Icon name="arrowRight" size={16} /></span>
       </button>)}</div>
   </div>;
@@ -962,7 +958,6 @@ const PaneContent = memo(function PaneContent(props: Props & { leaf: Leaf }) {
   const { leaf, focus, zoom, visible, editor, chat, onFocus, onZoom } = props;
   const focused = focus === leaf.id, zoomed = zoom === leaf.id;
   if (leaf.kind === 'editor') return <EditorGroup leaf={leaf} focused={focused} zoomed={zoomed} visible={visible && (!zoom || zoomed)} ctx={editor} onFocus={onFocus} onZoom={onZoom} />;
-  if (leaf.kind === 'chat' && leaf.orchestrator) return <OrchestratorPane leaf={leaf} focused={focused} zoomed={zoomed} visible={visible} ctx={chat} onFocus={onFocus} onZoom={onZoom} />;
   if (leaf.kind === 'chat') return <ChatPane leaf={leaf} focused={focused} zoomed={zoomed} visible={visible} ctx={chat} onFocus={onFocus} onZoom={onZoom} onSplit={props.onSplit} />;
   if (leaf.kind === 'console') return <ConsolePane leaf={leaf} focused={focused} settings={editor.settings} onFocus={onFocus} onClose={props.onClose} />;
   if (leaf.kind === 'launcher') return <LauncherPane onModeChange={props.onModeChange} shell={editor.settings.terminalShell} mode={editor.settings.defaultMode}

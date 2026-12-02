@@ -1,4 +1,4 @@
-// The model and effort an agent may pick for a chat it opens, shared by the orchestrator (open_agent) and ADE control (ade_command new<agent>/split<agent>).
+// The model and effort an agent may pick for a chat it opens, shared by the orchestration tools (runner_start) and ADE control (ade_command new<agent>/split<agent>).
 // What each agent accepts (the same rules as the chat bar and the local server's `chat/open`): effort is claude's and codex's `--effort` level, cursor has none.
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const AGENTS = ['claude', 'codex', 'cursor'];
