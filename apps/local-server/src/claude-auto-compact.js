@@ -38,8 +38,8 @@ export function resolveAutoCompact({ settings = {}, env = {}, model, maxWindow =
   const get = key => env[key] ?? process.env[key];
   const max = Number.isFinite(maxWindow) && maxWindow > 0 ? maxWindow : 200_000;
   if (chatWindow !== undefined && chatWindow !== null) {
-    const own = chatCompactSettings(chatWindow, max);
-    if (autoCompactDisabled({}, env) || own.autoCompactEnabled === false || !own.autoCompactWindow) return null; // off, or at the model's full window: the CLI's own call
+    const own = chatCompactSettings(chatWindow);
+    if (autoCompactDisabled({}, env) || own.autoCompactEnabled === false || !own.autoCompactWindow || own.autoCompactWindow >= max) return null; // off, or at the model's full window: the CLI's own call
     return { window: own.autoCompactWindow, maxWindow: max, auto: false, source: 'chat' };
   }
   if (autoCompactDisabled(settings, env)) return null;
@@ -78,12 +78,13 @@ export async function readAutoCompact(configDir, cwd, model, maxWindow, chatWind
 // The CLI takes a window of 100k tokens or more.
 export const CLI_MIN_WINDOW = 100_000;
 // What a chat's own window puts into its --settings file (chat-launch-files.js): nothing when the chat has none, the switch that turns auto
-// compact off for 0, and otherwise the window. A window at or above the model's own is left out, so the CLI compacts where it would by itself.
-export function chatCompactSettings(chatWindow, maxWindow) {
+// compact off for 0, and otherwise the window. The window is handed over whatever the model: the CLI caps one above the model's own at that window by
+// itself (checked with the real CLI: 2M on a 1M model compacts as at 1M), while ADE's idea of the model's window is only a guess until the first reply
+// (an alias fell back to 200k, and a runner on a 1M model started without its 388k).
+export function chatCompactSettings(chatWindow) {
   if (chatWindow === undefined || chatWindow === null || !Number.isFinite(chatWindow) || chatWindow < 0) return {};
   if (chatWindow === 0) return { autoCompactEnabled: false };
-  const window = Math.max(CLI_MIN_WINDOW, Math.round(chatWindow));
-  return Number.isFinite(maxWindow) && maxWindow > 0 && window >= maxWindow ? { autoCompactEnabled: true } : { autoCompactEnabled: true, autoCompactWindow: window };
+  return { autoCompactEnabled: true, autoCompactWindow: Math.max(CLI_MIN_WINDOW, Math.round(chatWindow)) };
 }
 
 // What the CLI's own /autocompact saves: modelSettings[<canonical model>].autoCompactWindow in the user settings file ("auto" or 100k–1M tokens).

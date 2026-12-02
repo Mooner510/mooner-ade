@@ -123,9 +123,11 @@ test('a runner is put on a task as it starts, moves with new work, and its task_
   assert.equal(r.orchChat.sent.length, 1);
   assert.match(r.orchChat.sent[0].text, /runner runner-\d "로그인 러너" \(claude, allowed\) reported done: "간격을 '8px'로 맞추고 푸시했습니다\."\./);
   assert.doesNotMatch(r.orchChat.sent[0].text, /Its last words/, 'the report is the news, not the chat\'s last message');
+  assert.match(r.orchChat.sent[0].text, /Its task "로그인" is still open on the user's board: close it with task_upsert/, 'the task the runner worked on is named while it is open');
   r.runners.onChatEvent('p-allowed', one.runner, chat.end('추가 질문에 답했습니다.'));
   await r.settled(); await r.fire();
   assert.match(r.orchChat.sent[1].text, /ended its turn\. Its last words: "추가 질문에 답했습니다\."/, 'a report is told once');
+  assert.doesNotMatch(r.orchChat.sent[1].text, /still open/, 'only with the report');
   const seen = await r.call('overview');
   assert.deepEqual([seen.runners[0].task, seen.runners[0].report], [first.task, { status: 'done', summary: '간격을 "8px"로 맞추고 푸시했습니다.' }]);
 

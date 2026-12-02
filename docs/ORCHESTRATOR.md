@@ -59,7 +59,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 
 사용자를 기다리는 것은 한곳에 모입니다(`orchestration/inbox.js`, 화면은 `orchestration/Inbox.tsx`). 러너의 대화를 열지 않고 그 자리에서 답합니다.
 
-- **러너의 승인과 도구 질문**: 채팅이 가진 승인 요청을 그대로 모읍니다(`orch/inbox`). 카드는 채팅과 같은 `ApprovalCard`, `QuestionCard`이고, 답은 러너의 프로젝트를 붙여 기존 `chat/approve`로 보냅니다. 오케스트레이터 자신의 승인은 그 대화 안에서 답합니다.
+- **러너의 승인과 도구 질문**: 채팅이 가진 승인 요청을 그대로 모읍니다(`orch/inbox`). 카드는 채팅과 같은 `ApprovalCard`, `QuestionCard`이고, 답은 러너의 프로젝트를 붙여 기존 `chat/approve`로 보냅니다. 오케스트레이터 자신의 승인은 그 대화 안에서 답합니다. ADE가 오케스트레이터나 러너에게 보낸 알림(`[ADE orchestration` 머리글)은 에이전트가 읽는 글이라, 대화에는 사용자의 말이 아니라 접힌 카드("ADE 알림 N건")로 보입니다(`bus-message.ts`의 `parseAdeNotice`).
 - **질문(`ask_user`)**: 오케스트레이터와 러너가 부릅니다. 질문 하나, 선택지 2~6개(권장을 첫째로), 여러 개 선택 여부, 짧은 배경을 받습니다. 직접 입력은 항상 됩니다. 도구는 바로 돌아오고 질문은 장부(`asks`)에 남습니다. 같은 채팅의 같은 질문은 카드 하나이고, 열린 질문은 채팅당 5개, 오케스트레이터당 20개까지입니다.
 - **답**(`orch/ask/answer`): 질문한 채팅에 **사용자 자신의 메시지**로 갑니다(질문을 인용하고 그 아래에 답). ADE나 오케스트레이터의 말이 아니므로 사용자의 지시로 인용됩니다. 답을 받을 수 없는 턴 중이면 그 턴이 끝날 때 전달하고, 보관된(`parked`) 러너는 세션을 다시 열어 전달합니다. 서버가 꺼졌다 켜져도 전달하지 못한 답은 시작할 때 보냅니다.
 - **닫기**(`orch/ask/dismiss`): 답 없이 닫으면 질문한 채팅에 `[ADE orchestration #태그]` 알림으로 알립니다(`by: 'ade'`). 러너도 이 알림의 태그를 프롬프트로 압니다. 은퇴한 러너의 열린 질문은 목록에서 빠집니다.
@@ -118,6 +118,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **요청 카드**: `project_request`는 폴더와 이유를 받아 확인 필요에 카드를 올리고 바로 돌아옵니다. 프로젝트 하나에 카드 하나입니다. 사용자가 허용하면 그 폴더가 오케스트레이터의 `projects`에 들어가고, 답은 오케스트레이터에게 사용자의 메시지로 갑니다. 거절도 사용자의 답으로 가고, 닫으면 닫았다는 ADE 알림이 갑니다. 허용 전에는 그 폴더에서 러너를 시작할 수 없습니다.
 - **프로젝트가 될 수 없는 폴더**: 홈 폴더, 드라이브 루트, ADE의 데이터 폴더.
 - **강제되는 범위**: 러너가 시작하는 폴더와 추가 폴더는 서버가 검사합니다. 플러그인 세션이 러너의 추가 폴더를 바꿀 때도 같은 검사를 거칩니다. 그 뒤에 에이전트가 셸로 하는 일은 막지 않고, 아래처럼 턴이 끝날 때 알아챕니다.
+- **쓰기 가드**(`orchestration/write-guard.js`, Claude 러너): 러너는 자동 권한 모드라 CLI가 안전하다고 본 파일 쓰기는 묻지 않고 실행합니다. 그래서 러너의 `--settings` 파일에 `PreToolUse` 훅을 넣어, 파일 도구(`Edit`, `Write`, `MultiEdit`, `NotebookEdit`)가 범위 밖을 쓰려 하면 묻게 합니다. CLI가 평소의 승인 요청을 보내므로 확인 필요에 승인 카드로 뜨고, 허용하면 그대로 실행됩니다. 범위는 오케스트레이터가 쓸 수 있는 폴더(프로젝트, 자동이면 개발 폴더도)와 러너 자신의 폴더(작업 폴더 또는 worktree, 추가 폴더)이고, 링크는 실제 위치로 봅니다. CLI 자신의 폴더(계획, 메모리)와 임시 폴더는 묻지 않습니다. 가드는 거절하지 않으며 판단할 수 없으면 아무 말도 하지 않아 호출을 깨지 않습니다. 범위는 채팅 기록의 `writeGuard`에 두고(세션 API `setWriteGuard`), 러너를 시작하거나 다시 열 때마다 새로 넣습니다. 실행 중에 바뀌면 조용해졌을 때 프로세스만 다시 띄웁니다. 셸 명령은 여기서 보이지 않습니다. Codex는 자기 샌드박스가 쓰기를 막고, Cursor에는 이런 장치가 없습니다.
 - **턴 끝 감지**(`orchestration/claims.js`): 러너의 턴이 바꾼 파일 목록(`turn_changes`)을 봅니다. 바뀐 폴더가 러너의 프로젝트, 자기 worktree, 추가 폴더, 오케스트레이터의 프로젝트 어디에도 들지 않으면 오케스트레이터에게 알리고 확인 필요에 알림 카드를 올립니다. 다른 러너가 선점한 파일을 바꿨을 때도 같습니다. 알림 카드는 읽고 닫는 것이며 답을 기다리는 채팅이 없습니다. 같은 일이 다시 보이면 열려 있는 카드에 더해지고, 열린 알림은 오케스트레이터당 12개까지입니다.
 
 ## 선점표
@@ -182,7 +183,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 
 | AI 에이전트 | 방법 |
 | --- | --- |
-| Claude | 채팅의 `--settings` 파일에 `autoCompactEnabled`, `autoCompactWindow`(`claude-auto-compact.js`의 `chatCompactSettings`). CLI가 사용자 설정 뒤에 읽으므로 이깁니다. 100,000 미만은 100,000으로 올리고, 모델의 창 이상이면 창을 넘기지 않아 CLI가 스스로 정합니다. 0이면 `autoCompactEnabled: false` |
+| Claude | 채팅의 `--settings` 파일에 `autoCompactEnabled`, `autoCompactWindow`(`claude-auto-compact.js`의 `chatCompactSettings`). CLI가 사용자 설정 뒤에 읽으므로 이깁니다. 100,000 미만은 100,000으로 올립니다(CLI는 그보다 작은 값을 무시합니다). 모델의 창보다 커도 그대로 넘깁니다: CLI가 모델의 창으로 낮추고, ADE는 첫 응답 전에는 모델의 창을 추정만 하기 때문입니다. 0이면 `autoCompactEnabled: false` |
 | Codex | 스레드 설정 `model_auto_compact_token_limit`. 끌 수는 없습니다 |
 | Cursor | 조절할 수 없습니다. 도구가 그렇게 답합니다 |
 
@@ -249,6 +250,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - `tests/orchestration-limits.test.mjs`: 제한 규칙 검증과 저장, API 키 계정의 허용과 상한, 구독 계정의 창 소진과 추가 사용, 오케스트레이터 제한(전체 비용, 계정별 창, 계정 하나), 정지와 해제, `usage` 도구.
 - `tests/orchestration-queue.test.mjs`: 넣기 검증, 제때 실행과 알림, 꺼져 있던 동안 지난 예약, 창 초기화 대기와 옮기기, 취소와 지금 실행, 미루기와 실패, 오케스트레이터 보관과 삭제. 시계와 타이머는 가짜입니다.
 - `tests/orchestration-compact.test.mjs`: 러너의 창(설정, 오케스트레이터의 선택, 에이전트별 한계), `runner_set`, `runner_compact`, 압축 기록. 채팅 쪽은 `tests/claude-auto-compact.test.mjs`(창의 우선순위와 설정 파일 내용), `tests/chat-session.test.mjs`(실제 세션: 넘기는 값, 표시, 바꿀 때 재시작), `tests/chat-launch-files.test.mjs`에 있습니다.
+- `tests/orchestration-write-guard.test.mjs`: 쓰기 가드(안과 밖의 판정, 링크, 새 폴더의 새 파일, 훅을 프로세스로 실행, 설정 파일의 훅과 인용, 채팅이 범위를 지니고 바꾸는 것, 러너가 범위를 받는 것).
 - `scripts/verify/t-orchestration-settings.mjs`: 화면(설정 창의 섹션과 오케스트레이터별 설정 창: 숫자 입력과 범위, 스위치, 선택, 폴더 추가와 빼기, 계정별 크레딧, 기본값 덮기와 되돌리기, 제한 규칙, 검색). 저장된 값은 서버에서 다시 읽어 확인합니다. 보관 기간과 `runner_limits`는 `tests/orchestration-runners.test.mjs`, 섹션 목록은 `tests/settings-sections.test.mjs`에 있습니다.
 - `scripts/verify/t-orchestration-queue.mjs`: 화면(예약 목록, 취소, 사용 제한 줄). 예약과 정지는 세션 데이터에 써 넣고 서버를 다시 읽힙니다.
 - `scripts/verify/t-orchestration-access.mjs`: 화면(프로젝트 요청 카드와 알림 카드, 프로젝트 목록, worktree 규칙, 메모 편집, 선점 해제). 카드와 선점은 세션 데이터에 써 넣고 서버를 다시 읽힙니다.

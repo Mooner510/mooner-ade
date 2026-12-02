@@ -328,7 +328,7 @@ API 키는 설정 › AI 툴 › Claude Code·Codex·Cursor CLI 탭에서 한 �
 - `claude-auto-compact.js`가 Claude 설정 파일을 읽어 자동 압축 여부와 창 크기를 판단합니다. 켜져 있으면 게이지는 압축 창 기준으로 그려지고 보라색으로 바뀝니다.
 - 모델 별칭(예: `sonnet`)은 카탈로그에서 같은 계열 행으로 풀어 창 크기를 정합니다.
 - **auto 창 전달**: ADE가 정한 auto 창은 Claude Code 실행 시 `CLAUDE_CODE_AUTO_COMPACT_WINDOW`로 넘겨, 게이지와 CLI가 같은 창을 씁니다. 모델이 바뀌어 창이 달라지면 세션을 이어 프로세스를 다시 띄웁니다(응답 중이면 턴이 끝난 뒤). 사용자가 설정이나 환경 변수로 창을 정했으면 그 값을 그대로 따릅니다.
-- **채팅 자신의 창**: 채팅은 자기 Auto Compact 창을 가질 수 있습니다(채팅 기록의 `compactWindow`, 세션 API `setCompactWindow`). 지금은 오케스트레이션 모드의 러너만 씁니다([ORCHESTRATOR.md](docs/ORCHESTRATOR.md)의 "압축"). Claude는 채팅의 `--settings` 파일에 `autoCompactEnabled`와 `autoCompactWindow`로 넘겨 사용자 설정보다 우선하고(0이면 끔, 100,000 미만은 100,000으로, 모델의 창 이상이면 창 값을 넘기지 않음), Codex는 스레드 설정 `model_auto_compact_token_limit`로 넘기며 끌 수는 없고, Cursor는 조절할 수 없습니다. 실행 중에 바꾸면 조용해졌을 때 프로세스만 다시 띄웁니다. 창을 정하지 않은 채팅의 동작은 위와 같습니다.
+- **채팅 자신의 창**: 채팅은 자기 Auto Compact 창을 가질 수 있습니다(채팅 기록의 `compactWindow`, 세션 API `setCompactWindow`). 지금은 오케스트레이션 모드의 러너만 씁니다([ORCHESTRATOR.md](docs/ORCHESTRATOR.md)의 "압축"). Claude는 채팅의 `--settings` 파일에 `autoCompactEnabled`와 `autoCompactWindow`로 넘겨 사용자 설정보다 우선하고(0이면 끔, 100,000 미만은 100,000으로, 모델의 창보다 큰 값은 CLI가 모델의 창으로 낮춤), Codex는 스레드 설정 `model_auto_compact_token_limit`로 넘기며 끌 수는 없고, Cursor는 조절할 수 없습니다. 실행 중에 바꾸면 조용해졌을 때 프로세스만 다시 띄웁니다. 창을 정하지 않은 채팅의 동작은 위와 같습니다.
 
 ### 수동 압축 `/compact`
 - Claude: CLI의 `/compact`를 그대로 보냅니다. 압축 시작·끝이 구분선과 토큰 감소율로 남습니다.
