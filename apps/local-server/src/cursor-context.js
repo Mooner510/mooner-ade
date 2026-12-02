@@ -1,11 +1,18 @@
-import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-const run = (file, args) => new Promise(resolve => {
-  execFile(file, args, { timeout: 8_000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 }, (error, stdout) => resolve(error ? null : stdout));
-});
+// The store readings below are two primary-key lookups: done in this process with node:sqlite (read-only) instead of starting `sqlite3` twice
+// every few seconds while Cursor answers. Same answer shape as the sqlite3 CLI: the first column of the first row as text, '' for none, null on error.
+const storeQuery = async (_file, [db, sql]) => {
+  const { DatabaseSync } = await import('node:sqlite');
+  let conn;
+  try {
+    conn = new DatabaseSync(db, { readOnly: true, timeout: 2000 });
+    const row = conn.prepare(sql).get();
+    return row ? String(Object.values(row)[0] ?? '') : '';
+  } catch { return null; } finally { try { conn?.close(); } catch {} }
+};
 
 const readVarint = (data, index) => {
   let value = 0, shift = 0;
@@ -117,12 +124,12 @@ export async function cursorStorePath(sessionId, { home = os.homedir(), env = pr
 
 const sqlEscape = value => value.replace(/'/g, "''");
 
-// The chat polls its store every 8 seconds while Cursor answers, and each reading starts sqlite3 twice. A store (and its -wal file, where a write lands first)
+// The chat polls its store every 8 seconds while Cursor answers. A store (and its -wal file, where a write lands first)
 // that has not changed since the last reading gives the same answer, so it is read once and then only looked at with stat.
 const lastRead = new Map();
 const stamp = async db => (await Promise.all([db, `${db}-wal`].map(file => fs.stat(file).then(stat => `${stat.mtimeMs}:${stat.size}`, () => '')))).join('|');
 
-export async function readCursorStoreUsage(sessionId, { query = run, storePath = cursorStorePath } = {}) {
+export async function readCursorStoreUsage(sessionId, { query = storeQuery, storePath = cursorStorePath } = {}) {
   const db = typeof storePath === 'function' ? await storePath(sessionId) : storePath;
   if (!db) return null;
   const key = await stamp(db), known = key !== '|' ? lastRead.get(db) : null;
