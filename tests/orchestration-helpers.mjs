@@ -7,7 +7,7 @@ import { createOrchStore } from '../apps/local-server/src/orchestration/store.js
 import { createRunners } from '../apps/local-server/src/orchestration/runners.js';
 import { createInbox } from '../apps/local-server/src/orchestration/inbox.js';
 import { createLedger } from '../apps/local-server/src/orchestration/ledger.js';
-import { createAccess, withinScope } from '../apps/local-server/src/orchestration/access.js';
+import { createAccess, scopeOf, withinScope } from '../apps/local-server/src/orchestration/access.js';
 import { createNotes } from '../apps/local-server/src/orchestration/notes.js';
 import { createClaims } from '../apps/local-server/src/orchestration/claims.js';
 import { createLimits } from '../apps/local-server/src/orchestration/limits.js';
@@ -33,7 +33,7 @@ export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git =
   const fakeChat = (project, id, { agent = 'claude', defaults = {}, cwd } = {}) => {
     const events = []; let role = '', orch = '', status = 'idle', title = '';
     const cost = { usd: 0 };
-    const chat = { agent, sent: [], settings: {}, closed: null, busTag: () => `tag-${id}`, role: () => role, orch: () => orch, setRole: async (next, owner) => { role = next; orch = owner; }, setCompactWindow: async value => { chat.compactWindow = value; }, setIdleCompact: async value => { chat.idleCompact = value; },
+    const chat = { agent, sent: [], settings: {}, closed: null, busTag: () => `tag-${id}`, role: () => role, orch: () => orch, setRole: async (next, owner) => { role = next; orch = owner; }, setWriteGuard: async roots => { chat.writeGuard = roots; }, setCompactWindow: async value => { chat.compactWindow = value; }, setIdleCompact: async value => { chat.idleCompact = value; },
       cost, state: () => ({ status, costUsd: cost.usd, model: defaults.model ?? null, effort: defaults.effort ?? null, permissionMode: defaults.permissionMode ?? 'default', cwd: chat.cwd ?? cwd ?? project.root, sessionId: 's1', chatTitle: title, ...(chat.contextTokens !== undefined && { contextTokens: chat.contextTokens }), addDirs: chat.settings.addDirs ?? [], capabilities: { steer: agent !== 'cursor', permissionModes: ['default', 'auto'] } }),
       storedEvents: () => events, replay: () => ({ state: chat.state(), approvals: [] }), recentUserInstructions: () => [],
       rename: async name => { title = name; }, set: async change => { Object.assign(chat.settings, change); }, interrupt: async () => { status = 'idle'; chat.interrupted = (chat.interrupted ?? 0) + 1; },
@@ -57,7 +57,8 @@ export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git =
       closeChat: async (project, id, options) => { const chat = project.chats.get(id); project.chats.delete(id); await chat?.close(options); },
       orchestratorChat: async orchId => orchChats.get(orchId), account: async (agent, id) => ({ account: id ?? 'cli', auth: id === 'k_1' ? 'key' : 'login' }), allow: (orchId, account) => limits.allow(orchId, account), events: async () => [], git: async folder => git(folder), message: formatMessage, changed,
       waiting: orchId => inbox.waiting(orchId), retired: (orchId, runnerId) => inbox.dropRunner(orchId, runnerId), findTask: (orchId, token) => ledger.find(orchId, token), linkTask: (orchId, taskId, runnerId) => ledger.link(orchId, taskId, runnerId), ledgerView: orchId => ledger.view(orchId),
-      prefs: folder => notes.prefs(folder), excerpt: folder => notes.excerpt(folder), grant: (orchId, folder) => access.grant(orchId, folder), released: (orchId, runnerId) => claims.dropRunner(orchId, runnerId), claimCount: (orchId, runnerId) => claims.count(orchId, runnerId) } });
+      prefs: folder => notes.prefs(folder), excerpt: folder => notes.excerpt(folder), grant: (orchId, folder) => access.grant(orchId, folder), released: (orchId, runnerId) => claims.dropRunner(orchId, runnerId), claimCount: (orchId, runnerId) => claims.count(orchId, runnerId),
+      reach: async orchId => { const scope = await scopeOf({ settings, config: await store.config(orchId) }); return [...scope.projects, ...scope.devFolders]; } } });
   ledger = createLedger({ store, now: () => clock, host: { runners: orchId => runners.brief(orchId), changed, released: (orchId, runnerId) => claims.dropRunner(orchId, runnerId),
     places: async (orchId, list) => { const config = await store.config(orchId), roots = [...new Set([...config.projects, ...list.map(item => item.root)])]; return { projects: await Promise.all(roots.map(async folder => ({ root: folder, listed: config.projects.includes(folder), worktree: (await notes.prefs(folder)).worktree, notes: await notes.size(folder) }))), claims: await claims.board(orchId, roots) }; },
     spending: async orchId => ({ stops: (await limits.view(orchId)).stops, queue: await queue.board(orchId) }) } });

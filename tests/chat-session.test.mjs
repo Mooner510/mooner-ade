@@ -644,6 +644,19 @@ test('Claude: a chat with its own Auto Compact window gets it in its settings fi
   assert.equal('compactWindow' in JSON.parse(await readFile(path.join(folder, 'meta.json'), 'utf8')), false);
 });
 
+// Seen with the real CLI: before the first reply ADE only guesses a model's window (200k for an alias), and a runner on a 1M model started without its 388k.
+test('Claude: a chat\'s own window goes to the CLI on the first start too, when the model\'s window is not known yet', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-first-window-')), folder = chatFolder(directory, 'first');
+  await mkdir(folder, { recursive: true });
+  await writeFile(path.join(folder, 'meta.json'), JSON.stringify({ model: 'haiku', compactWindow: 388_000 }));
+  const launches = [];
+  const session = await openChatSession({ directory, id: 'first', cwd: directory, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-stream.mjs', import.meta.url))],
+    prepare: async (root, context) => { launches.push(context.compactSettings); return {}; }, spawnProcess: (command, args, options) => spawn(command, args, options) });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); });
+  await session.send('hello'); await until(() => session.state().status === 'idle');
+  assert.deepEqual(launches, [{ autoCompactEnabled: true, autoCompactWindow: 388_000 }]);
+});
+
 test('Claude: ADE never hands an Auto Compact window to the CLI; "auto" shows no window and a window the user set is shown as is', async t => {
   // A test run from inside an ADE chat inherits the window ADE handed to that chat's CLI, which would read as one the user set.
   const saved = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, DISABLE_AUTO_COMPACT: process.env.DISABLE_AUTO_COMPACT };

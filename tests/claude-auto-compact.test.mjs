@@ -62,11 +62,12 @@ test('a chat\'s own window comes before every setting, and 0 turns auto compact 
   assert.equal(resolveAutoCompact({ settings, env: {}, model, maxWindow: 1_000_000, chatWindow: null })?.source, 'modelSettings');
 
   // What goes into the chat's --settings file.
-  assert.deepEqual(chatCompactSettings(undefined, 1_000_000), {});
-  assert.deepEqual(chatCompactSettings(null, 1_000_000), {});
-  assert.deepEqual(chatCompactSettings(0, 1_000_000), { autoCompactEnabled: false });
-  assert.deepEqual(chatCompactSettings(388_000, 1_000_000), { autoCompactEnabled: true, autoCompactWindow: 388_000 });
-  assert.deepEqual(chatCompactSettings(60_000, 1_000_000), { autoCompactEnabled: true, autoCompactWindow: CLI_MIN_WINDOW }, 'the CLI takes no smaller window');
-  assert.deepEqual(chatCompactSettings(388_000, 200_000), { autoCompactEnabled: true }, 'no window above the model\'s own is handed over');
-  assert.deepEqual(chatCompactSettings(-5, 1_000_000), {});
+  assert.deepEqual(chatCompactSettings(undefined), {});
+  assert.deepEqual(chatCompactSettings(null), {});
+  assert.deepEqual(chatCompactSettings(0), { autoCompactEnabled: false });
+  assert.deepEqual(chatCompactSettings(388_000), { autoCompactEnabled: true, autoCompactWindow: 388_000 });
+  assert.deepEqual(chatCompactSettings(60_000), { autoCompactEnabled: true, autoCompactWindow: CLI_MIN_WINDOW }, 'the CLI takes no smaller window (it ignores one)');
+  // Seen with the real CLI: a runner on a 1M model started without its window, because the model's window was guessed as 200k before the first reply.
+  assert.deepEqual(chatCompactSettings(2_000_000), { autoCompactEnabled: true, autoCompactWindow: 2_000_000 }, 'handed over whatever the model: the CLI caps it at the model\'s own window');
+  assert.deepEqual(chatCompactSettings(-5), {});
 });

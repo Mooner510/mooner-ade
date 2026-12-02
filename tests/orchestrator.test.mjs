@@ -95,6 +95,9 @@ test('the system prompt: bus rules with the chat\'s own tag, and a role\'s job o
   // The user reads a board, not the chat: both roles are told to put results where the user sees them.
   assert.match(ORCHESTRATOR_PROMPT, /Start every reply with one sentence that stands on its own/);
   assert.match(RUNNER_PROMPT, /report_block/);
+  // Seen with real agents: a runner tried to answer over the bus, an orchestrator checked the work with its own shell commands (each one asks the user).
+  assert.match(RUNNER_PROMPT, /Never answer it over the agent bus/);
+  assert.match(ORCHESTRATOR_PROMPT, /Never use your own shell or file tools on a project or on anything a runner made/);
 });
 
 test('the last messages of a chat as text, with who wrote each', () => {

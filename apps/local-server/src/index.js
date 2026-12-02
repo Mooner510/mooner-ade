@@ -63,7 +63,7 @@ import { createInbox } from './orchestration/inbox.js';
 import { createLimits } from './orchestration/limits.js';
 import { createQueue } from './orchestration/queue.js';
 import { createLedger } from './orchestration/ledger.js';
-import { createAccess, extraFolder, withinScope } from './orchestration/access.js';
+import { createAccess, extraFolder, scopeOf, withinScope } from './orchestration/access.js';
 import { createClaims } from './orchestration/claims.js';
 import { createNotes } from './orchestration/notes.js';
 import { createChatKeys } from './orchestration/keys.js';
@@ -663,6 +663,8 @@ const orchRunners = createRunners({ store: orchStore, host: {
   released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
   claimCount: (orchId, runnerId) => orchClaims.count(orchId, runnerId),
   allow: (orchId, account) => orchLimits.allow(orchId, account),
+  // The folders an orchestrator may use, for its runners' write guard: its projects and, with automatic access, the dev folders.
+  reach: async orchId => { const scope = await scopeOf({ settings: orchSettings, config: await orchStore.config(orchId) }); return [...scope.projects, ...scope.devFolders]; },
   findTask: (orchId, token) => orchLedger.find(orchId, token),
   linkTask: (orchId, taskId, runnerId) => orchLedger.link(orchId, taskId, runnerId),
   ledgerView: orchId => orchLedger.view(orchId)

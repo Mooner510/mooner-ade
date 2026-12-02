@@ -68,6 +68,9 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     throw fault(near.length ? 'AMBIGUOUS' : 'NOT_FOUND', near.length ? `"${wanted}" matches more than one runner. Use the full id from overview.` : `No runner matches "${wanted}". overview lists your runners.`, near.length ? 409 : 404);
   }
   const patch = (orchId, runnerId, change) => store.mutate(orchId, ledger => { const runner = ledger.runners.find(item => item.id === runnerId); if (runner) Object.assign(runner, typeof change === 'function' ? change(runner) : change); return runner; });
+  // A Claude runner's file tools ask before writing outside what its orchestrator may use (write-guard.js; the chat adds its own folders).
+  // Best effort: a runner is never kept from starting because the guard could not be set.
+  const guard = async (orchId, chat) => { try { const roots = await host.reach?.(orchId); if (roots) await chat.setWriteGuard?.(roots); } catch { /* the turn's end still tells (claims.js) */ } };
   // A parked runner's session is opened again when it is needed; its conversation resumes where it stopped.
   async function session(runner, { open = false } = {}) {
     const live = host.chat(runner.projectId, runner.chatId);
@@ -75,6 +78,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     const project = await host.project(runner.root);
     const chat = await host.openChat(project, runner.chatId, { cwd: runner.cwd, agent: runner.agent, defaults: {} });
     await chat.setRole('runner', runner.orchId);
+    await guard(runner.orchId, chat); // the orchestrator's projects may have changed while it rested
     byChat.set(key(project.id, runner.chatId), { orchId: runner.orchId, runnerId: runner.id });
     return chat;
   }
@@ -153,6 +157,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         // Read by the agent when it starts, so before the first message. An idle Claude runner is compacted before its cache goes cold when the setting says so.
         if (compactWindow !== undefined) await chat.setCompactWindow(compactWindow);
         if (agent === 'claude') await chat.setIdleCompact(rules.compact.idle);
+        await guard(orchId, chat);
         const notes = await host.excerpt?.(root).catch(() => '') ?? '';
         await deliver(orchId, runner, notes ? `${task}\n\n${notes}` : task);
         // A project of the dev folders is listed from the first runner on (automatic access), so the user sees where this orchestrator works.
@@ -336,7 +341,9 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         if (report) await patch(mine.orchId, mine.runnerId, item => ({ report: { ...item.report, told: true } }));
         const how = report ? `reported ${report.status}: "${clip(report.summary, 400).replaceAll('"', "'")}"` : event.status === 'success' ? 'ended its turn' : `stopped (${event.status}${event.text ? `: ${clip(event.text, 200)}` : ''})`;
         const asked = (await host.waiting?.(mine.orchId))?.byRunner.get(runner.id);
-        waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${event.status === 'success' && last && !report ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);
+        // Seen with real agents: the runner said it was done and the task stayed open on the user's board. The notice names what is left to close.
+        const open = report && runner.taskId ? (await store.ledger(mine.orchId)).tasks.find(task => task.id === runner.taskId && task.status === 'active') : null;
+        waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${open ? ` Its task "${clip(open.title, 60).replaceAll('"', "'")}" is still open on the user's board: close it with task_upsert when nothing is left, or keep its steps current.` : ''}${event.status === 'success' && last && !report ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);
         host.changed();
       })().catch(() => {});
     },
