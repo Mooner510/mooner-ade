@@ -15,7 +15,7 @@ import { randomBytes, randomUUID, createHash, timingSafeEqual } from 'node:crypt
 import { pipeline } from 'node:stream/promises';
 import { WebSocketServer } from 'ws';
 import { createLocalRuntime, LocalProcesses, LocalWorkspace } from './runtime.js';
-import { listIdes, openPath, resolveIdeTarget } from './ide.js';
+import { listIdes, openChoices, openPath, resolveIdeTarget } from './ide.js';
 import { codexAuthenticated } from './agents.js';
 import { createClientErrorLog } from './client-error.js';
 import { fault, text, readText, serial } from './files.js';
@@ -1714,11 +1714,12 @@ async function route(action, input, project, plugin = null) {
       const requested = text(input.path ?? '.', '경로', 4096);
       const { root, target } = await resolveIdeTarget(requested, roots);
       if (action === 'ide/resolve') {
-        if (input.editor !== true || !(await fs.stat(target).catch(() => null))) return { path: target }; // no "open in ADE" for a file that is not there (a dead tab saying it was deleted)
+        const stat = await fs.stat(target).catch(() => null), open = openChoices(target, stat); // `open`: whether the menu may offer the browser and the default program
+        if (input.editor !== true || !stat) return { path: target, open }; // no "open in ADE" for a file that is not there (a dead tab saying it was deleted)
         const relative = path.relative(workspace.root, target);
-        if (!relative) return { path: target };
+        if (!relative) return { path: target, open };
         const inProject = relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
-        return { path: target, editor: inProject
+        return { path: target, open, editor: inProject
           ? { file: relative.split(path.sep).join('/') }
           : { folder: await fs.realpath(path.dirname(target)).catch(() => path.dirname(target)), file: path.basename(target) } };
       }

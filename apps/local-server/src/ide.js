@@ -4,7 +4,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { fault } from './files.js';
 
 const isFile = file => { try { return fs.statSync(file).isFile(); } catch { return false; } };
@@ -104,6 +105,65 @@ export function revealCommand({ target, directory, platform = process.platform }
 }
 export function fileManagerName(platform = process.platform) { return platform === 'win32' ? '탐색기' : platform === 'darwin' ? 'Finder' : '파일 관리자'; }
 
+// "Open in the browser" and "open with the default program" (what the OS has registered for the file). Both start whatever the user's system chose, so the file's kind is checked first:
+// a browser is offered for what it can show, and the default program is refused for anything that would run (an installer, a script, a program).
+const BROWSER_VIEWABLE = new Set([
+  'html', 'htm', 'xhtml', 'shtml', 'mhtml', 'pdf', 'svg', 'xml', 'json', 'txt',
+  'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'apng', 'bmp', 'ico',
+  'mp4', 'm4v', 'webm', 'ogv', 'mp3', 'wav', 'ogg', 'oga', 'opus', 'flac', 'm4a', 'aac', 'weba'
+]);
+const WOULD_RUN = new Set([
+  'exe', 'com', 'bat', 'cmd', 'msi', 'msp', 'scr', 'pif', 'ps1', 'psm1', 'vbs', 'vbe', 'wsf', 'wsh', 'hta', 'lnk', 'reg', 'cpl', 'jar',
+  'app', 'command', 'tool', 'workflow', 'action', 'pkg', 'mpkg', 'dmg',
+  'sh', 'bash', 'zsh', 'desktop', 'appimage', 'run'
+]);
+const WOULD_RUN_WINDOWS = new Set(['js', 'jse']); // Windows Script Host runs them; elsewhere they open in an editor
+const extensionOf = file => path.extname(file).slice(1).toLowerCase();
+/** What a click may do with `target`: `browser` when a browser can show it, `program` when the OS may open it with its default program. */
+export function openChoices(target, stat, platform = process.platform) {
+  if (!stat?.isFile()) return { browser: false, program: false };
+  const extension = extensionOf(target);
+  const runs = WOULD_RUN.has(extension) || (platform === 'win32' && WOULD_RUN_WINDOWS.has(extension)) || (platform !== 'win32' && (stat.mode & 0o111) !== 0); // an executable file would be started
+  return { browser: BROWSER_VIEWABLE.has(extension), program: !runs };
+}
+
+export function defaultProgramCommand({ target, platform = process.platform }) {
+  if (platform === 'win32') return { file: path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe'), args: [target] };
+  return { file: platform === 'darwin' ? '/usr/bin/open' : 'xdg-open', args: [target] };
+}
+
+const capture = (file, args) => new Promise((resolve, reject) => execFile(file, args, { timeout: 5000, windowsHide: true, maxBuffer: 1 << 20 }, (error, stdout) => error ? reject(error) : resolve(String(stdout))));
+/** The browser the system has registered for web links, as the OS stores it. `run` is the command reader (replaced in tests). */
+export async function defaultBrowser({ platform = process.platform, home = os.homedir(), run = capture } = {}) {
+  if (platform === 'darwin') {
+    // The user's choice is the handler for https in LaunchServices; no entry means Safari, which macOS ships.
+    const plist = path.join(home, 'Library', 'Preferences', 'com.apple.LaunchServices', 'com.apple.launchservices.secure.plist');
+    const handlers = await run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', plist]).then(text => JSON.parse(text).LSHandlers, () => []);
+    const entry = (Array.isArray(handlers) ? handlers : []).find(item => item?.LSHandlerURLScheme === 'https' && typeof item.LSHandlerRoleAll === 'string');
+    return { kind: 'bundle', id: entry?.LSHandlerRoleAll || 'com.apple.Safari' };
+  }
+  if (platform === 'win32') {
+    const reg = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe');
+    const choice = await run(reg, ['query', 'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice', '/v', 'ProgId']).catch(() => '');
+    const progId = /ProgId\s+REG_SZ\s+(\S+)/.exec(choice)?.[1];
+    if (!progId) return null;
+    const command = await run(reg, ['query', `HKCR\\${progId}\\shell\\open\\command`, '/ve']).catch(() => '');
+    const exe = /REG_(?:EXPAND_)?SZ\s+(?:"([^"]+)"|(\S+))/.exec(command);
+    return exe ? { kind: 'exe', id: (exe[1] || exe[2]).replace(/%([^%]+)%/g, (all, name) => process.env[name] ?? all) } : null; // %ProgramFiles% and the like
+  }
+  const desktop = (await run('xdg-settings', ['get', 'default-web-browser']).catch(() => '')).trim();
+  return /^[\w.-]+\.desktop$/.test(desktop) ? { kind: 'desktop', id: desktop } : { kind: 'open', id: '' };
+}
+export function browserCommand({ target, browser, platform = process.platform }) {
+  const url = pathToFileURL(target).href;
+  if (platform === 'darwin') return { file: '/usr/bin/open', args: ['-b', browser?.id || 'com.apple.Safari', url] };
+  if (platform === 'win32') {
+    if (browser?.kind !== 'exe') throw fault('NOT_FOUND', '기본 브라우저를 찾지 못했습니다. 기본 프로그램으로 열어 보세요.', 404);
+    return { file: browser.id, args: [url] };
+  }
+  return browser?.kind === 'desktop' ? { file: 'gtk-launch', args: [browser.id, url] } : { file: 'xdg-open', args: [url] };
+}
+
 // What a started editor must not inherit: Electron's "run as plain Node" switch would turn a VS Code fork into a Node REPL, and
 // ADE's own tokens have no business in the editor's terminals.
 function cleanEnv(env) {
@@ -157,12 +217,22 @@ export async function resolveIdeTarget(requested, roots) {
   return { root, target };
 }
 
-// Opens `target` (absolute; inside `root`, or outside the project, see outsideTarget) in editor `ideId`, or in the file manager when `ideId` is 'files'.
+// Opens `target` (absolute; inside `root`, or outside the project, see outsideTarget) in editor `ideId`, in the file manager when `ideId` is 'files',
+// in the default browser for 'browser', or with the program the OS has registered for it for 'default'.
 export async function openPath({ ide: ideId, root, target, line, column }) {
   const stat = await fs.promises.stat(target).catch(() => null);
   if (!stat) throw fault('NOT_FOUND', `파일을 찾을 수 없습니다: ${target}`, 404);
   const directory = stat.isDirectory();
   if (ideId === 'files') return launch(revealCommand({ target, directory }));
+  if (ideId === 'browser' || ideId === 'default') {
+    const choices = openChoices(target, stat);
+    if (ideId === 'browser') {
+      if (!choices.browser) throw fault('INVALID_INPUT', '브라우저로 열 수 없는 파일입니다.');
+      return launch(browserCommand({ target, browser: await defaultBrowser() }));
+    }
+    if (!choices.program) throw fault('INVALID_INPUT', '실행될 수 있는 파일이나 폴더는 기본 프로그램으로 열지 않습니다.');
+    return launch(defaultProgramCommand({ target }));
+  }
   const ide = findIde(ideId);
   if (!ide) throw fault('NOT_FOUND', '이 컴퓨터에서 해당 편집기를 찾을 수 없습니다. 설치를 확인하세요.', 404);
   if (!directory && !stat.isFile()) throw fault('INVALID_INPUT', '파일이나 폴더만 열 수 있습니다.');
