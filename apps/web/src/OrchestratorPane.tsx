@@ -44,7 +44,10 @@ const ago = (at: number) => { const minutes = Math.round((Date.now() - at) / 60_
 // How long the running turn has gone on.
 const running = (at: number) => { const minutes = Math.floor((Date.now() - at) / 60_000); return !at ? '작업 중' : minutes < 1 ? '방금 시작' : minutes < 60 ? `${minutes}분째` : `${Math.floor(minutes / 60)}시간째`; };
 const STATUS_ASK = 'Report your current status to the user in two or three sentences, in the language the user writes to you in: what you finished, what is left, and whether anything is blocked or uncommitted.';
-const PANEL_KEY = 'ade.orchestrator.panel', SEEN_KEY = 'ade.orchestrator.seen', REQUESTS_SHOWN = 5;
+const PANEL_KEY = 'ade.orchestrator.panel', WIDTH_KEY = 'ade.orchestrator.width', SEEN_KEY = 'ade.orchestrator.seen', REQUESTS_SHOWN = 5;
+// The right panel's width: dragged by its left edge, kept like the open state. From WIDE_AT on, agents and requests sit in two columns.
+const PANEL_MIN = 300, PANEL_MAX = 900, PANEL_DEFAULT = 380, WIDE_AT = 640, CHAT_MIN = 360;
+const readWidth = () => { const value = Number(localStorage.getItem(WIDTH_KEY)); return Number.isFinite(value) && value >= PANEL_MIN ? Math.min(value, PANEL_MAX) : 0; };
 // "확인함": a chat's findings stay hidden until its next turn (approvals never: a tool call waits on them). Kept per chat as the turn it was for.
 const readSeen = (): Record<string, number> => { try { const value = JSON.parse(localStorage.getItem(SEEN_KEY) ?? '{}'); return value && typeof value === 'object' ? value : {}; } catch { return {}; } };
 const shownFlags = (agent: Agent, seen: Record<string, number>) => seen[agent.id] === agent.turnAt ? agent.flags.filter(flag => flag === 'approval') : agent.flags;
@@ -60,7 +63,21 @@ export const OrchestratorPane = memo(function OrchestratorPane({ leaf, focused, 
   const [view, setView] = useState<Overview | null>(null), [error, setError] = useState(''), [editing, setEditing] = useState(false), [confirmAuto, setConfirmAuto] = useState(false);
   const [open, setOpen] = useState(() => localStorage.getItem(PANEL_KEY) !== 'closed'), [filter, setFilter] = useState<Filter>('all');
   const [showRequests, setShowRequests] = useState(false), [allRequests, setAllRequests] = useState(false), [seen, setSeen] = useState(readSeen), [holding, setHolding] = useState(false);
-  const order = useRef<string[]>([]);
+  const order = useRef<string[]>([]), root = useRef<HTMLDivElement>(null), panel = useRef<HTMLElement>(null);
+  const [width, setWidth] = useState(readWidth), [wide, setWide] = useState(false);
+  // The chat keeps CHAT_MIN, so the panel can never take the whole tab.
+  const limit = () => Math.max(PANEL_MIN, Math.min(PANEL_MAX, (root.current?.clientWidth ?? 1200) - CHAT_MIN));
+  const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault(); const handle = event.currentTarget, startX = event.clientX, start = panel.current?.getBoundingClientRect().width ?? PANEL_DEFAULT, max = limit(); let next = start;
+    handle.setPointerCapture(event.pointerId); handle.classList.add('dragging'); document.body.classList.add('resizing');
+    const move = (e: PointerEvent) => { next = Math.round(Math.max(PANEL_MIN, Math.min(max, start - (e.clientX - startX)))); root.current?.style.setProperty('--orch-w', `${next}px`); };
+    const up = () => { handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up); handle.classList.remove('dragging'); document.body.classList.remove('resizing'); setWidth(next); localStorage.setItem(WIDTH_KEY, String(next)); };
+    handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
+  };
+  const nudge = (to: number) => { const next = Math.max(PANEL_MIN, Math.min(limit(), Math.round(to))); setWidth(next); localStorage.setItem(WIDTH_KEY, String(next)); };
+  const reset = () => { setWidth(0); localStorage.removeItem(WIDTH_KEY); };
+  // Two columns follow the panel's real width (the window can also shrink it), not the saved one.
+  useEffect(() => { const el = panel.current; if (!el || typeof ResizeObserver !== 'function') return; const watch = new ResizeObserver(([entry]) => setWide(entry.borderBoxSize[0].inlineSize >= WIDE_AT)); watch.observe(el); return () => watch.disconnect(); }, [open]);
   const settings = ctx.settings.orchestrator;
   const load = useCallback(() => ctx.call<Overview>('orchestrator/overview').then(next => { setView(next); setError(''); }, cause => setError(cause instanceof Error ? cause.message : String(cause))), [ctx]);
   // Every 5 seconds on screen; every 30 while another tab is in front, so the count on this tab in the sidebar stays true.
@@ -92,14 +109,17 @@ export const OrchestratorPane = memo(function OrchestratorPane({ leaf, focused, 
   useEffect(() => { window.dispatchEvent(new CustomEvent('ade:orchestrator-alerts', { detail: { leafId: leaf.id, count: alerts } })); }, [leaf.id, alerts]);
   useEffect(() => () => { window.dispatchEvent(new CustomEvent('ade:orchestrator-alerts', { detail: { leafId: leaf.id, count: 0 } })); }, [leaf.id]);
 
-  return <div className="orch" data-panel={open ? 'open' : 'closed'}>
+  return <div ref={root} className="orch" data-panel={open ? 'open' : 'closed'} style={width ? { '--orch-w': `${width}px` } as React.CSSProperties : undefined}>
     <div className="orch-chat"><ChatPane leaf={leaf} focused={focused} zoomed={zoomed} visible={visible} ctx={chatCtx} onFocus={onFocus} onZoom={onZoom} onSplit={() => {}} /></div>
     {!open && <aside className="orch-rail" aria-label="오케스트레이터 패널">
       <IconButton icon="chevronsLeft" label="패널 열기" onClick={() => toggle(true)} />
       {alerts > 0 && <span className="orch-count" data-tone="ask" title="확인 필요">{alerts}</span>}
       {counts.working > 0 && <span className="orch-dot" data-status="working" title={`작업 중 ${counts.working}`} />}
     </aside>}
-    {open && <aside className="orch-panel" aria-label="오케스트레이터 패널">
+    {open && <div className="orch-resizer" role="separator" tabIndex={0} aria-orientation="vertical" aria-label="패널 너비 조절 (더블클릭: 기본값)" aria-valuemin={PANEL_MIN} aria-valuemax={PANEL_MAX} aria-valuenow={width || PANEL_DEFAULT}
+      onPointerDown={startResize} onDoubleClick={reset}
+      onKeyDown={event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); nudge((panel.current?.getBoundingClientRect().width ?? PANEL_DEFAULT) + (event.key === 'ArrowLeft' ? 16 : -16)); } }} />}
+    {open && <aside ref={panel} className="orch-panel" data-wide={wide || undefined} aria-label="오케스트레이터 패널">
       <header className="orch-head">
         <div className="orch-head-row">
           <div className="orch-mode" role="group" aria-label="모드" data-mode={settings.auto ? 'auto' : 'manual'}>
@@ -148,7 +168,7 @@ export const OrchestratorPane = memo(function OrchestratorPane({ leaf, focused, 
           onApprove={allow => act(ctx.call('chat/approve', { id: item.chatId, requestId: item.requestId, allow }))} onReply={text => reply(item.chatId, text)} />)}
       </section>}
 
-      {view && <section className="orch-section" onPointerEnter={() => setHolding(true)} onPointerLeave={() => setHolding(false)}>
+      {view && <section className="orch-section orch-agents" onPointerEnter={() => setHolding(true)} onPointerLeave={() => setHolding(false)}>
         <h3><Icon name="layers" size={12} />에이전트</h3>
         {!agents.length ? <div className="orch-empty">
           <span className="orch-empty-mark"><Icon name="bot" size={22} /></span>
@@ -160,7 +180,7 @@ export const OrchestratorPane = memo(function OrchestratorPane({ leaf, focused, 
             onStop={() => act(ctx.call('chat/interrupt', { id: agent.id }))} onDismiss={() => dismiss(agent)} />)}
       </section>}
 
-      {requests.length > 0 && <section className="orch-section">
+      {requests.length > 0 && <section className="orch-section orch-reqs">
         <button type="button" className="orch-section-toggle" aria-expanded={showRequests} onClick={() => setShowRequests(value => !value)}>
           <Icon name="book" size={12} />요청 목록<span className="orch-count">{requests.length}</span><Icon name={showRequests ? 'chevronDown' : 'chevronRight'} size={12} />
         </button>
