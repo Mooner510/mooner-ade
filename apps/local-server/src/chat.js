@@ -46,6 +46,8 @@ const MAX_LINE = 8 * 1024 * 1024, KEEP_EVENTS = 4000, IDLE_MS = 10 * 60_000, CUR
 let echoesSeen = false;
 const isClaudeCompact = text => /^\/compact(?:\s|$)/.test(text);
 const BACKGROUND_QUIET_MS = 3 * 60_000;
+// The mode an orchestrator chat runs in when it has none or 'default' (it never asks every time; docs/ORCHESTRATOR.md).
+const ORCHESTRATOR_MODE = 'auto';
 export const chatFolder = (directory, id) => {
   if (typeof id !== 'string' || !ID.test(id)) throw fault('INVALID_INPUT', '잘못된 채팅 ID입니다.');
   return path.join(directory, 'chat', id);
@@ -131,6 +133,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     segmentTitles: { custom: '', ai: '', agent: '' }, chatTitle: '', liveTasks: [], ...(meta.role === 'orchestrator' && { role: 'orchestrator' }) }; // liveTasks: subagents (Agent call ids) running in the current child
   // apiKey: this chat's CLI runs on an API key (Settings > AI 툴, or the user's own environment), not the CLI login. The UI then shows "API Usage"
   // instead of a share of the plan's limits. Read from what the child is launched with, so it follows the setting from the next start on.
+  // The orchestrator (docs/ORCHESTRATOR.md) works on its own and never runs in the "기본" mode (ask every time): a saved or picked 'default' (or none,
+  // which is the CLI's own setting) becomes 'auto'. Applied on load and when the role is given; the settings route refuses 'default' for it.
+  const orchestrating = () => meta.role === 'orchestrator' && agent === 'claude'; // the orchestrator tab always opens a Claude chat
+  const orchestratorMode = () => { if (!orchestrating() || (meta.permissionMode ?? 'default') !== 'default') return false; meta.permissionMode = state.permissionMode = ORCHESTRATOR_MODE; return true; };
+  orchestratorMode(); // stored with the next save; the launch reads meta
   state.cwd = meta.worktreePath ?? cwd; // the folder the CLI runs in: the UI shows file paths under it as relative paths
   state.worktreeInfo = null; // the git worktree this chat works in or keeps, with its status (refreshWorktree, chat-worktree.js)
   state.worktreeStarting = false; // the first message is making the chat's worktree right now (the screen shows "만드는 중")
@@ -376,7 +383,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // The API Usage figure grows with the running turn too (the in-flight part is billed to the key), so it moves live like the session cost.
     const costUsd = typeof base === 'number' ? base + inflight : base;
     const mcpServers = chatMcpServers({ chatId: id, projectId, agent }).map(server => ({ name: server.name, disabledTools: [...(server.disabledTools ?? [])], autoApprove: server.autoApprove === true }));
-    return { ...state, tokens, costUsd, apiCostUsd: state.apiKey ? keyTotal() + inflight : state.apiCostUsd, pending: approvals.size, recoverable: canRetryTurn(), mcpServers,
+    return { ...state, ...(orchestrating() && { capabilities: { ...state.capabilities, permissionModes: state.capabilities.permissionModes.filter(mode => mode !== 'default') } }), tokens, costUsd, apiCostUsd: state.apiKey ? keyTotal() + inflight : state.apiCostUsd, pending: approvals.size, recoverable: canRetryTurn(), mcpServers,
       limit: meta.limit ? limitView(meta.limit, { ...limitNow, ...(typeof costUsd === 'number' && { cost: costUsd }) }) : null, limitOptions: limitOptions({ agent, cost: state.capabilities.cost, apiKey: state.apiKey }),
       ...(agent === 'claude' && { idleCompact: { chat: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : null, on: idleSetting().on } }) };
   };
@@ -1406,6 +1413,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const next = role === 'orchestrator' ? role : undefined;
       if (next === meta.role) return;
       meta.role = next; if (next) state.role = next; else delete state.role;
+      orchestratorMode(); // a running child gets the mode with the restart below (--permission-mode)
       await saveMeta(); publish();
       restartWhenQuiet(); // the role is part of the system prompt: a running child picks it up when it next starts
     },
@@ -1514,7 +1522,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       }
       // Approving a Claude plan can also pick the mode to work in (auto, accept edits); anything else just returns to the mode before the plan.
       const planMode = agent === 'claude' && pending.tool === 'ExitPlanMode' && answer.allow === true && answer.mode ? answer.mode : undefined;
-      if (planMode !== undefined && (!PERMISSION_MODES.includes(planMode) || planMode === 'plan' || planMode === 'bypassPermissions')) throw fault('INVALID_INPUT', '계획 승인 후 사용할 수 없는 권한 모드입니다.');
+      if (planMode !== undefined && (!PERMISSION_MODES.includes(planMode) || planMode === 'plan' || planMode === 'bypassPermissions' || (planMode === 'default' && orchestrating()))) throw fault('INVALID_INPUT', '계획 승인 후 사용할 수 없는 권한 모드입니다.');
       const toolMode = planMode === undefined ? answer.mode : undefined;
       if (toolMode !== undefined && (toolMode !== 'auto' || answer.allow !== true || answer.always === true || answer.allowTool === true ||
         (agent !== 'claude' && agent !== 'codex') || !state.capabilities.permissionModes.includes(toolMode) || pending.questions ||
@@ -1538,7 +1546,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       }
       if (toolMode) { meta.permissionMode = state.permissionMode = toolMode; void saveMeta().catch(reportStorage); }
       // Approving a plan makes the CLI leave plan mode (back to what it was before); it says nothing about it, so the mode chip is moved here.
-      if (agent === 'claude' && pending.tool === 'ExitPlanMode' && answer.allow === true && state.permissionMode === 'plan') { meta.permissionMode = state.permissionMode = planMode ?? prePlanMode; void saveMeta().catch(() => {}); publish(); }
+      if (agent === 'claude' && pending.tool === 'ExitPlanMode' && answer.allow === true && state.permissionMode === 'plan') { meta.permissionMode = state.permissionMode = planMode ?? (orchestrating() && (prePlanMode ?? 'default') === 'default' ? ORCHESTRATOR_MODE : prePlanMode); void saveMeta().catch(() => {}); publish(); }
       approvals.delete(requestId);
       emit({ kind: 'approval', phase: 'answer', requestId, tool: pending.tool, allow: answer.allow === true });
       setStatus();
@@ -1605,6 +1613,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       }
       if (runEverything !== undefined && (agent !== 'cursor' || typeof runEverything !== 'boolean')) throw fault(agent === 'cursor' ? 'INVALID_INPUT' : 'CHAT_UNSUPPORTED', agent === 'cursor' ? 'Run Everything 설정을 확인하세요.' : 'Run Everything은 Cursor에서만 설정할 수 있습니다.', agent === 'cursor' ? 400 : 409);
       if (configOption !== undefined && (agent !== 'cursor' || !configOption || typeof configOption !== 'object' || typeof configOption.configId !== 'string' || typeof configOption.value !== 'string' || configOption.configId.length > 200 || configOption.value.length > 200)) throw fault('INVALID_INPUT', '모델 옵션을 확인하세요.');
+      if (permissionMode === 'default' && orchestrating()) throw fault('INVALID_INPUT', '오케스트레이터는 기본 모드로 바꿀 수 없습니다.');
       if (agent !== 'claude') {
         const caps = state.capabilities;
         if (worktree !== undefined && typeof worktree !== 'boolean') throw fault('INVALID_INPUT', '워크트리 설정을 확인하세요.');

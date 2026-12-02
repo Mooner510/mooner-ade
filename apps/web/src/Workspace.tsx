@@ -16,7 +16,7 @@ import type { ChatCtx } from './ChatPane';
 import { showCombo, type Block, type ChatState } from './chat-model';
 import { Icon, IconButton, type IconName } from './Icon';
 import { useHiddenAgents } from './installed-agents';
-import { chatAgent, consolePlugin, Launchers, markSplit, ORCHESTRATOR_COMMAND, Panes, tabPlugins, type Agent, type AgentEventKind, type ClaudeCache, type EditorCtx, type TerminalBus } from './Panes';
+import { chatAgent, consolePlugin, Launchers, markSplit, ORCHESTRATOR_COMMAND, ORCHESTRATOR_OPEN_TIP, OrchestratorOpen, Panes, tabPlugins, type Agent, type AgentEventKind, type ClaudeCache, type EditorCtx, type TerminalBus } from './Panes';
 import { useShells, shellLabel } from './shells';
 import { LauncherMenu } from './LauncherMenu';
 import { launchersFor, type AgentMode } from './launchers';
@@ -58,7 +58,7 @@ import { worktreeBadge, worktreeMark, worktreeNeedsAttention, worktreeOf, type W
 export type Hub = { subscribe(projectId: string, handler: (message: any) => void): () => void; send(message: object): boolean };
 export type AgentAlert = { kind: AgentEventKind; agent: Agent; tabId: string; paneId: string; name: string; looking?: boolean };
 export type PaneInfo = { id: string; label: string; kind: 'terminal' | 'editor' | 'chat' | 'launcher'; agent?: Agent; attention: boolean; asking: boolean; working: boolean; focused: boolean; cache?: ClaudeCache; worktree?: WorktreeMark };
-export type TabInfo = { id: string; label: string; kind?: 'chat' | 'launcher'; count: number; panes: PaneInfo[]; agent?: Agent; attention: boolean; asking: boolean; working: boolean; cache?: ClaudeCache; worktree?: WorktreeMark; alerts?: number; pinned?: boolean };
+export type TabInfo = { id: string; label: string; kind?: 'chat' | 'launcher'; count: number; panes: PaneInfo[]; agent?: Agent; attention: boolean; asking: boolean; working: boolean; cache?: ClaudeCache; worktree?: WorktreeMark; alerts?: number; pinned?: boolean; orchestrator?: boolean };
 export type WorkspaceStatus = { id: string; name: string; loaded: boolean; attention: number; tabs: TabInfo[]; activeTab: string };
 // The shell lists every project's tabs in its sidebar, so a project exposes them here instead of drawing its own tab strip.
 // `forceAsk`: the sidebar X and Delete on a sidebar row always confirm. Shortcuts, middle-click and the pane's own close button still follow the confirm settings.
@@ -736,7 +736,7 @@ ${where}`, [
     const list = leafList(tab.pane);
     const focusedId = refs.tabFocus.current[tab.id], current = list.find(leaf => leaf.id === focusedId) || list[0];
     return { id: tab.id, label: tabLabel(tab), kind: current?.kind === 'chat' ? 'chat' : !current || current.kind === 'launcher' ? 'launcher' : undefined, count: list.length, agent: current?.kind === 'chat' ? current.agent ?? 'claude' : current && current.kind !== 'editor' ? agentOf(current.id) : undefined, attention: list.some(leaf => attention[leaf.id]), asking: list.some(leaf => attention[leaf.id] === 'attention'), working: list.some(leaf => working.has(leaf.id)), cache: list.length === 1 ? cacheOf(list[0].id) : undefined, worktree: list.length === 1 ? worktreeMarks[list[0].id] : undefined,
-      ...(list.length === 1 && orchestratorAlerts[list[0].id] && { alerts: orchestratorAlerts[list[0].id] }), ...(isOrchestratorTab(tab.pane) && { pinned: true }),
+      ...(list.length === 1 && orchestratorAlerts[list[0].id] && { alerts: orchestratorAlerts[list[0].id] }), ...(isOrchestratorTab(tab.pane) && { pinned: true, orchestrator: true }),
       panes: list.length > 1 ? list.map(leaf => ({ id: leaf.id, label: leafLabel(leaf), kind: leaf.kind === 'editor' ? 'editor' : leaf.kind === 'chat' ? 'chat' : leaf.kind === 'launcher' ? 'launcher' : 'terminal', agent: leaf.kind === 'editor' ? undefined : leaf.kind === 'chat' ? leaf.agent ?? 'claude' : agentOf(leaf.id), attention: Boolean(attention[leaf.id]), asking: attention[leaf.id] === 'attention', working: working.has(leaf.id), focused: leaf.id === current?.id, cache: cacheOf(leaf.id), worktree: worktreeMarks[leaf.id] })) : [] };
   }));
   useEffect(() => {
@@ -1062,7 +1062,8 @@ ${where}`, [
   // Chat -> terminal: the server ends the chat's child, then the same session opens in a terminal in the chat's place; the stored chat is dropped last.
   // An empty chat (nothing said yet) has no session to continue: it becomes a fresh CLI of the same provider, like a new tab would.
   async function chatToTerminal(id: string, fresh = false) {
-    if (switching.current.has(id) || worktreeMergeRunning(id)) return;
+    // The orchestrator runs only as a chat (docs/ORCHESTRATOR.md): it never becomes a terminal.
+    if (switching.current.has(id) || worktreeMergeRunning(id) || findLeaf(treeOf(id), id)?.orchestrator) return;
     keepChatAfterMerge(id);
     switching.current.add(id);
     try { await chatToTerminalNow(id, fresh); } finally { switching.current.delete(id); }
@@ -1811,10 +1812,11 @@ ${where}`, [
     const wanted = tab.id === activeTab ? focus : refs.tabFocus.current[tab.id];
     return findLeaf(tab.pane, wanted || '') ? wanted : leaves(tab.pane)[0] ?? '';
   };
-  const center = <div className="tab-stack">{paneTabs.map(tab => <div key={tab.id} className="tab-page" hidden={tab.id !== activeTab} data-shown={shownTabs.current.has(tab.id) ? '' : undefined}>
+  const orchestratorOpen = paneTabs.some(tab => isOrchestratorTab(tab.pane));
+  const center = <OrchestratorOpen.Provider value={orchestratorOpen}><div className="tab-stack">{paneTabs.map(tab => <div key={tab.id} className="tab-page" hidden={tab.id !== activeTab} data-shown={shownTabs.current.has(tab.id) ? '' : undefined}>
     {tab.pane ? <Panes {...paneProps} tabId={tab.id} pane={tab.pane} visible={active && tab.id === activeTab} onLayout={commitTab} focus={tab.id === activeTab ? focus : ''} zoom={mobileZoom(tab)} />
       : <Launchers onModeChange={onModeChange} shell={settings.terminalShell} mode={settings.defaultMode} title="새 탭" autoFocus hidden={hiddenAgents} nudge={settings.chatTipPending} onLaunch={command => run(() => launch(command, 'split'))} />}
-  </div>)}</div>;
+  </div>)}</div></OrchestratorOpen.Provider>;
   return <main className={`app ${settings.dimInactivePanes ? 'dim-inactive' : ''}`} hidden={!active}>
     <header className="tabbar" data-feedback-region="상단 바" ref={topBar}>
       {mobile && <IconButton icon="panelLeft" className="bar-icon mobile-menu" label="프로젝트와 탭" tip="header" dot={false} onClick={() => setDrawer(open => !open)} />}
@@ -1822,7 +1824,7 @@ ${where}`, [
         <button className="bar-button new-tab" aria-label="새 터미널 탭" onClick={() => run(() => newTab())}><Icon name="plus" /><span>새 탭</span></button>
         <button ref={launcherButton} className="bar-button caret" data-tip={withKey('새 탭 종류 선택', showAppKey(appKeysOf(settings), 'launcher'))} aria-label="새 탭 종류 선택" aria-haspopup="dialog" aria-expanded={menuOpen} onPointerDown={event => { if (menuOpen) event.preventDefault(); }} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setMenuOpen(true); } }} onClick={() => { if (menuOpen) closeLauncherMenu(); else setMenuOpen(true); }}><Icon name="chevronDown" size={14} /></button>
         {menuOpen && <><button className="context-dismiss" aria-label="메뉴 닫기" tabIndex={-1} onClick={closeLauncherMenu} />
-          <LauncherMenu mode={settings.defaultMode} items={launchers} nudge={settings.chatTipPending} consoles={tabPlugins(pluginsState?.plugins).map(({ plugin, command, detail }) => ({ id: plugin.id!, name: plugin.name, icon: <PluginIcon plugin={plugin} size={18} />, command, detail }))} onModeChange={onModeChange} onClose={closeLauncherMenu} onLaunch={command => { closeLauncherMenu(); run(() => launch(command, 'tab')); }} /></>}
+          <LauncherMenu mode={settings.defaultMode} items={launchers} nudge={settings.chatTipPending} consoles={tabPlugins(pluginsState?.plugins).map(({ plugin, command, detail }) => ({ id: plugin.id!, name: plugin.name, icon: <PluginIcon plugin={plugin} size={18} />, command, detail, ...(orchestratorOpen && command === ORCHESTRATOR_COMMAND && { disabled: ORCHESTRATOR_OPEN_TIP }) }))} onModeChange={onModeChange} onClose={closeLauncherMenu} onLaunch={command => { closeLauncherMenu(); run(() => launch(command, 'tab')); }} /></>}
       </div>
       <button type="button" className="icon-btn bar-icon" data-tip="프로젝트 파일 트리" aria-label="프로젝트 파일 트리" aria-pressed={treeOpen} onClick={() => setTreeOpen(value => !value)}>
         <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V6a1 1 0 0 1 1-1h4l3 3m0 3V4h5l3 3v4m-5-3h2M3 19l3-8h15l-3 8Z" /></svg>

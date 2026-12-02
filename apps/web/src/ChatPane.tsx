@@ -48,7 +48,7 @@ import { cached, cachedCall, can, dataSaver, isRemote, remoteClient, remoteReadC
 import { chatImageFile, clipImageFromApp, clipImageFromBrowser } from './clipboard-image';
 import { LAZY_HEAD, LazyMore, useLazyOutput, type LazyFetch, type LazyOutput } from './lazy-output';
 import { useChatWorktree, type StartWorktreeMerge, type WorktreeMergeRequest } from './ChatWorktree';
-import { pendingAsyncQuestions, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
+import { chatModes, pendingAsyncQuestions, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
 import { costPart, costSplit, type CostKind } from './cost-split';
 import { CardKey, GuideTextView, useCardBinding, useCardLabels, useKeyName, usePaneKeys, type CardActions, type CardKeyBinding, type CardKeyLabels } from './ChatKeys';
 import { ChatFind } from './ChatFind';
@@ -1333,7 +1333,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // What the user just did shows before the PC answers (on a phone that round trip is long): settings picked (`optimistic`), and a message on its way counts as
   // the turn running, until the server's own state and message take over.
   const lastItem = view.items[view.items.length - 1], sending = lastItem?.kind === 'user' && Boolean(lastItem.pending);
-  const shownState = withOptimistic(view.state, optimistic), state = sending && shownState.status === 'idle' ? { ...shownState, status: 'working' as const } : shownState, caps = state.capabilities, modes = caps?.permissionModes ?? (agent === 'cursor' ? ['default', 'plan', 'ask'] : MODES), effortOptions = caps?.efforts?.length ? caps.efforts : agent === 'claude' ? efforts : caps?.efforts ?? [],
+  const shownState = withOptimistic(view.state, optimistic), state = sending && shownState.status === 'idle' ? { ...shownState, status: 'working' as const } : shownState, caps = state.capabilities, modes = chatModes(caps?.permissionModes ?? (agent === 'cursor' ? ['default', 'plan', 'ask'] : MODES), leaf.orchestrator), effortOptions = caps?.efforts?.length ? caps.efforts : agent === 'claude' ? efforts : caps?.efforts ?? [],
     cursorOptions = agent === 'cursor' ? (caps?.configOptions ?? []).filter(option => option.id !== 'model' && option.id !== 'mode' && option.category !== 'model' && option.category !== 'mode') : [],
     maxOption = cursorOptions.find(option => isCursorMax(option) && option.options.length >= 2), contextOption = cursorOptions.find(option => option.id === 'context'), maxContext = !maxOption && contextOption ? contextEnds(contextOption) : null,
     setOption = (configId: string, value: string) => void setChat({ id, configOption: { configId, value } }).catch(ctx.fail),
@@ -2455,7 +2455,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
               event.currentTarget.blur();
               return;
             }
-            if (event.key === 'Tab' && event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) { event.preventDefault(); hintSeen('keymode'); void chooseMode(agent === 'claude' ? nextMode(state.permissionMode) : cycleMode(modes, state.permissionMode)).catch(ctx.fail); return; }
+            if (event.key === 'Tab' && event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) { event.preventDefault(); hintSeen('keymode'); void chooseMode(agent === 'claude' && !leaf.orchestrator ? nextMode(state.permissionMode) : cycleMode(modes, state.permissionMode)).catch(ctx.fail); return; }
             if (matches.length) {
               if (plain && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); setMenuAt(index => (index + (event.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length); return; }
               // Enter on a command typed out in full that takes no argument (/usage, /cost…) runs it at once instead of only completing it.

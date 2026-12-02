@@ -738,6 +738,13 @@ body.resizing .xterm-host { pointer-events: none; }
 .empty-tab .launchers button svg.icon { width: 24px; height: 24px; }
 .empty-tab .launchers button svg.brand-cursor { width: 24px; height: 24px; }
 .launchers button:focus-visible { border-color: var(--accent); outline: none; box-shadow: 0 0 0 1px var(--accent-soft); }
+/* The orchestrator button while this project's orchestrator tab is already open (Panes.tsx OrchestratorOpen): dimmed and unclickable.
+   The content is dimmed, not the button: the launchers' entrance animation (launcher-enter, fill both) holds the button's own opacity. */
+.launchers button:disabled, .launcher-menu .launcher-menu-item:disabled { cursor: not-allowed; }
+.launchers button:disabled > *, .launcher-menu .launcher-menu-item:disabled > * { opacity: .4; }
+.launchers button:disabled:hover { border-color: var(--border); background: var(--surface); }
+.launchers button:disabled:hover .launcher-arrow { color: inherit; translate: none; }
+.launcher-menu .launcher-menu-item:disabled:hover { background: none; }
 .launcher-pane { background: var(--surface); }
 .launcher-pane .empty-tab { padding: 24px 16px; }
 .review-empty { display: flex; flex-direction: column; align-items: center; gap: 4px; }

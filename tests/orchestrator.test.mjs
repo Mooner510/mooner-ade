@@ -2,14 +2,14 @@
 // parts, what counts as the user's own words, and the built-in plugin's tools and automatic mode.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { digestEvents, finishRequest, judge, orchestratorSettings, overview, transcriptTail, validOrchestratorSettings, ORCHESTRATOR_DEFAULTS } from '../apps/local-server/src/orchestrator.js';
 import { validateLayout } from '../apps/local-server/src/ui-state.js';
 import { busPrompt, chatPrompt, ORCHESTRATOR_PROMPT } from '../apps/local-server/src/chat-prompt.js';
-import { openChatSession, seedChat } from '../apps/local-server/src/chat.js';
+import { chatFolder, openChatSession, seedChat } from '../apps/local-server/src/chat.js';
 import { createOrchestrator } from '../apps/desktop/builtin-plugins/orchestrator/watch.mjs';
 
 const answer = (text, at) => ({ kind: 'message', role: 'assistant', blocks: [{ type: 'text', text }], at });
@@ -220,4 +220,28 @@ test('automatic mode stays off unless the setting is on, and stops at the hourly
   let clock = 0; const watcher = createOrchestrator({ api: asks.api, now: () => clock });
   await watcher.tick(); clock = 120_000; await watcher.tick();
   assert.equal(asks.sends().length, 0);
+});
+
+test('the orchestrator chat never runs in the "기본" permission mode', { timeout: 20_000 }, async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-orch-mode-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const options = { directory, id: 'm', cwd: directory, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-control.mjs', import.meta.url))], env: {}, defaults: { permissionMode: 'default' } };
+  await mkdir(chatFolder(directory, 'm'), { recursive: true }); // made by the first send in the app
+  let session = await openChatSession(options);
+  assert.equal(session.replay().state.permissionMode, 'default', 'a plain chat keeps the mode it was given');
+  assert.ok(session.replay().state.capabilities.permissionModes.includes('default'));
+  await session.setRole('orchestrator');
+  assert.equal(session.replay().state.permissionMode, 'auto', 'becoming the orchestrator leaves "기본"');
+  assert.ok(!session.replay().state.capabilities.permissionModes.includes('default'), 'the orchestrator is not offered "기본"');
+  await assert.rejects(session.set({ permissionMode: 'default' }), /기본 모드/);
+  await session.set({ permissionMode: 'acceptEdits' });
+  assert.equal(session.replay().state.permissionMode, 'acceptEdits', 'other modes stay open');
+  await session.close();
+  // A saved orchestrator chat with "기본" (older data) opens in auto.
+  const metaFile = path.join(chatFolder(directory, 'm'), 'meta.json'), saved = JSON.parse(await readFile(metaFile, 'utf8'));
+  assert.equal(saved.role, 'orchestrator');
+  await writeFile(metaFile, JSON.stringify({ ...saved, permissionMode: 'default' }));
+  session = await openChatSession(options);
+  assert.equal(session.replay().state.permissionMode, 'auto');
+  await session.close();
 });

@@ -87,6 +87,7 @@ const glyphs = {
   tool: 'build',
   keyboard: 'keyboard',
   chat: 'chat_bubble',
+  orchestrator: 'hub', // the orchestrator tab (sidebar, new-tab button)
   enter: 'keyboard_return',
   chart: 'monitoring',
   laptop: 'laptop_mac',

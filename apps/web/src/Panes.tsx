@@ -4,7 +4,7 @@ import { edgeHaptic, haptic } from './haptic';
 import { filePaths, quoteShellPath } from './upload';
 import { appKeysOf, showAppKey } from './shortcuts';
 import { terminalEditKey } from './terminal-keys';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { usePaneDrag } from './pane-drag';
 import { tabStep as editorTabStep } from './tree-nav';
@@ -122,6 +122,9 @@ export { launchers } from './launchers';
 export const CHAT_COMMAND = 'ade:chat:claude';
 // Opens (or shows) the project's orchestrator tab; offered while the built-in orchestrator plugin runs.
 export const ORCHESTRATOR_COMMAND = 'ade:orchestrator';
+// Whether this project already has its orchestrator tab (one per project): the launchers then show its button dimmed and unclickable. Workspace provides it.
+export const OrchestratorOpen = createContext(false);
+export const ORCHESTRATOR_OPEN_TIP = '오케스트레이터가 이미 열려 있습니다';
 // The plugins the launchers offer as a tab of their own: console tabs (plugin API v2), and the built-in orchestrator.
 export const tabPlugins = (plugins: PluginInfo[] = []) => plugins.filter(plugin => plugin.id && (plugin.console || (plugin.builtin && plugin.id === 'orchestrator' && plugin.state === 'running')))
   .map(plugin => ({ plugin, command: plugin.console ? `ade:console:${plugin.id}` : ORCHESTRATOR_COMMAND, detail: plugin.console ? '콘솔' : '에이전트 채팅 감독' }));
@@ -131,7 +134,7 @@ export const chatAgent = (command: string): Agent | undefined => ({ 'ade:chat:cl
 // The centered picker shown by an empty tab and by a fresh split; the shell button takes focus so Enter opens a plain terminal.
 export function Launchers({ title, onLaunch, autoFocus, hidden = [], mode, shell, onModeChange, nudge }: { onModeChange(mode: AgentMode): void; shell: string; mode: AgentMode; title?: string; onLaunch(command: string): void; autoFocus?: boolean; hidden?: string[]; nudge?: boolean }) {
   const hide = useHiddenAgents(hidden, true), shells = useShells(), greeting = useMemo(() => pickGreeting(), []);
-  const consoles = tabPlugins(usePluginsState()?.plugins);
+  const consoles = tabPlugins(usePluginsState()?.plugins), orchestratorOpen = useContext(OrchestratorOpen);
   return <div className="empty-tab" data-mode={mode}>
     <div className="launcher-heading"><LauncherModes mode={mode} onChange={onModeChange} nudge={nudge} /><h2>{greeting}</h2></div>
     <div className="launchers">{launchersFor(mode, shellLabel(shells, shell)).filter(item => !hide.includes(item.id)).map((item, index) =>
@@ -139,10 +142,10 @@ export function Launchers({ title, onLaunch, autoFocus, hidden = [], mode, shell
         <span className="launcher-icon"><Icon name={item.icon} size={24} /></span><span className="launcher-copy"><strong>{item.label}</strong>{item.detail && <small>{item.detail}</small>}</span>
         <span className="launcher-arrow" aria-hidden="true"><Icon name="arrowRight" size={16} /></span>
       </button>)}
-      {consoles.map(({ plugin, command, detail }) => <button key={plugin.id} onClick={() => onLaunch(command)}>
+      {consoles.map(({ plugin, command, detail }) => { const off = orchestratorOpen && command === ORCHESTRATOR_COMMAND; return <button key={plugin.id} disabled={off} title={off ? ORCHESTRATOR_OPEN_TIP : undefined} onClick={() => onLaunch(command)}>
         <span className="launcher-icon"><PluginIcon plugin={plugin} size={22} /></span><span className="launcher-copy"><strong>{plugin.name}</strong>{!plugin.console && <small>{detail}</small>}</span>
         <span className="launcher-arrow" aria-hidden="true"><Icon name="arrowRight" size={16} /></span>
-      </button>)}</div>
+      </button>; })}</div>
   </div>;
 }
 function LauncherPane({ id, focused, onFocus, onClose, onLaunch, hidden, mode, shell, onModeChange, nudge }: { onModeChange(mode: AgentMode): void; shell: string; mode: AgentMode; id: string; focused: boolean; hidden: string[]; onFocus(id: string): void; onClose(id: string): void; onLaunch(id: string, command: string): void; nudge: boolean }) {

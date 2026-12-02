@@ -11,7 +11,7 @@ export function LauncherModes({ mode, onChange, nudge }: { mode: AgentMode; onCh
 }
 
 // `consoles`: plugins that open as a tab of their own (Panes.tsx tabPlugins): console tabs and the orchestrator.
-export function LauncherMenu({ mode, items, onModeChange, onLaunch, onClose, nudge, consoles = [] }: { mode: AgentMode; items: ReturnType<typeof launchersFor>; onModeChange(mode: AgentMode): void; onLaunch(command: string): void; onClose(): void; nudge?: boolean; consoles?: { id: string; name: string; icon: ReactNode; command: string; detail: string }[] }) {
+export function LauncherMenu({ mode, items, onModeChange, onLaunch, onClose, nudge, consoles = [] }: { mode: AgentMode; items: ReturnType<typeof launchersFor>; onModeChange(mode: AgentMode): void; onLaunch(command: string): void; onClose(): void; nudge?: boolean; consoles?: { id: string; name: string; icon: ReactNode; command: string; detail: string; disabled?: string }[] }) {
   const menu = useRef<HTMLDivElement>(null), providers = items.filter(item => item.id !== 'shell'), shell = items.find(item => item.id === 'shell');
   useEffect(() => { menu.current?.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus(); }, []);
   const row = (item: typeof items[number]) => <button key={item.id} type="button" className="launcher-menu-item" onClick={() => onLaunch(item.command)}>
@@ -25,7 +25,7 @@ export function LauncherMenu({ mode, items, onModeChange, onLaunch, onClose, nud
     <LauncherModes mode={mode} onChange={onModeChange} nudge={nudge} />
     {providers.length > 0 && <div className="launcher-menu-providers" role="group" aria-label={mode === 'chat' ? 'Chat으로 열기' : 'CLI로 열기'}>{providers.map(row)}</div>}
     {shell && <div className="launcher-menu-shell">{row(shell)}</div>}
-    {consoles.length > 0 && <div className="launcher-menu-shell">{consoles.map(plugin => <button key={plugin.id} type="button" className="launcher-menu-item" onClick={() => onLaunch(plugin.command)}>
+    {consoles.length > 0 && <div className="launcher-menu-shell">{consoles.map(plugin => <button key={plugin.id} type="button" className="launcher-menu-item" disabled={Boolean(plugin.disabled)} title={plugin.disabled} onClick={() => onLaunch(plugin.command)}>
       <span className="launcher-icon">{plugin.icon}</span><span className="launcher-copy"><strong>{plugin.name}</strong><small>{plugin.detail}</small></span>
       <span className="launcher-arrow" aria-hidden="true"><Icon name="arrowRight" size={14} /></span>
     </button>)}</div>}

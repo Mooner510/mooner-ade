@@ -1058,3 +1058,10 @@ test('a reply said in Plan mode keeps its plan mark, live and stored', () => {
   assert.equal(view.items.at(-1).plan, true);
   assert.equal(reduce(emptyView(), { kind: 'message', id: 'm3', blocks: [say('보통')], seq: 1 }).items.at(-1).plan, undefined);
 });
+
+test('the orchestrator chat is not offered the "기본" permission mode', async () => {
+  const { chatModes } = await import('../apps/web/src/chat-model.ts');
+  const modes = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
+  assert.deepEqual(chatModes(modes), modes);
+  assert.deepEqual(chatModes(modes, true), ['acceptEdits', 'plan', 'auto', 'bypassPermissions']);
+});

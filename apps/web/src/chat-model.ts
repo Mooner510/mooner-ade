@@ -800,6 +800,8 @@ export const permissionLabels: Record<string, string> = { default: '기본', acc
 // Cursor's default mode is the Agent mode (ACP id `agent`, stored as `default`). Claude and Codex keep "기본".
 const cursorPermissionLabels: Record<string, string> = { default: '에이전트' };
 export const permissionLabel = (mode: string, agent?: string) => (agent === 'cursor' ? cursorPermissionLabels[mode] : undefined) ?? permissionLabels[mode] ?? mode;
+// The permission modes a chat offers. The orchestrator never runs in "기본" (ask every time; docs/ORCHESTRATOR.md), so that one is left out for it.
+export const chatModes = (modes: string[], orchestrator?: boolean) => orchestrator ? modes.filter(mode => mode !== 'default') : modes;
 export const modeIcons: Record<string, string> = { default: 'front_hand', acceptEdits: 'edit_note', plan: 'assignment', auto: 'bolt', bypassPermissions: 'lock_open', ask: 'help' };
 // Resolved on the chat pane via agent-scoped `--mode-*` vars in style.css (Claude Code theme.ts, Codex TUI, Cursor CLI).
 export const permissionModeColor = (mode: string) => `var(--mode-${mode}, var(--muted))`;
