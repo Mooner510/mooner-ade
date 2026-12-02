@@ -2,7 +2,8 @@ import { useContext, useId, useState } from 'react';
 import type { ChatMediaSpec } from './chat-media';
 import { IconButton } from './Icon';
 import { MenuImage, useMediaMenu } from './media-menu';
-import { isRemote } from './transport';
+import { RemoteChatMedia } from './RemoteChatMedia';
+import { can, isRemote } from './transport';
 import { ChatUiContext } from './UiFrame';
 import { Modal } from './views';
 
@@ -25,6 +26,8 @@ export function ChatMedia({ media }: { media: ChatMediaSpec }) {
     event.preventDefault();
     window.dispatchEvent(new CustomEvent('ade:link', { detail: source }));
   }}>원본 열기</a>;
+  // A remote device has no network path to /chat-media: a file of the PC's folder comes through `chat/media` (an older PC has no such action).
+  if (isRemote && !remote && can('chat/media')) return <RemoteChatMedia media={media} projectId={chat.projectId} chatId={chat.chatId} />;
   if (isRemote || failed !== null) return <figure className="md-media"><figcaption role="status">
     {isRemote ? '미디어 미리보기는 로컬 ADE에서 볼 수 있어요.' : `${label} 미리보기를 불러올 수 없어요.${failed ? ` ${failed}` : ''}`} {externalLink}
   </figcaption></figure>;

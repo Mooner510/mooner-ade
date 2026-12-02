@@ -2177,6 +2177,17 @@ dialog.image-modal .icon-btn { position: absolute; top: 8px; right: 8px; backgro
 .md-media:has(> button) { width: fit-content; justify-items: center; }
 .md-media:has(> button) > figcaption { text-align: center; overflow-wrap: anywhere; }
 .md-media > figcaption a { margin-inline-start: 4px; }
+/* A picture or video of a remote device: a card until it is there (docs/REMOTE_UI.md, "미디어 미리보기"). */
+.md-media > .md-media-card { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; min-height: 44px; max-width: 100%; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--raised); color: var(--fg); cursor: pointer; text-align: start; }
+.md-media > .md-media-card:disabled { cursor: default; color: var(--muted); }
+.md-media-card > span { min-width: 0; overflow-wrap: anywhere; }
+.md-media-card > small { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.md-media > .icon-btn { cursor: pointer; }
+.md-media-progress { display: block; width: min(220px, 100%); height: 3px; border-radius: 2px; background: var(--border-strong); overflow: hidden; }
+.md-media-progress > i { display: block; height: 100%; width: 35%; background: var(--focus); }
+.md-media-progress:not([aria-valuenow]) > i { animation: update-progress-slide 1.4s ease-in-out infinite; }
+dialog.image-modal .image-modal-original { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); padding: 8px 14px; line-height: 1.3; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--overlay); color: var(--fg); font-size: 13px; cursor: pointer; white-space: nowrap; }
+dialog.image-modal .image-modal-original:disabled { cursor: default; color: var(--muted); }
 .md-table { position: relative; min-width: 0; max-width: 100%; overflow: clip; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--bg) 35%, var(--raised)); }
 .md-table-scroll { overflow-x: auto; overscroll-behavior-x: contain; }
 .md-table[data-scroll-left]::before, .md-table[data-scroll-right]::after { content: ''; position: absolute; inset-block: 0; width: 16px; pointer-events: none; }

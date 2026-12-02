@@ -93,6 +93,8 @@ const glyphs = {
   feedback: 'rate_review',
   person: 'person',
   image: 'image',
+  video: 'movie',
+  play: 'play_arrow',
   chevronLeft: 'chevron_left',
   draw: 'draw',
   restore: 'settings_backup_restore',
