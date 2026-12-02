@@ -4,7 +4,7 @@
 //
 // A remote window is the other PC's own web UI in a window of its own, in its own session (partition), with a preload that gives it only
 // `AdeRemoteNative`. Its page may not reach any network: every request goes through the link.
-import { BrowserWindow, clipboard, dialog, ipcMain, nativeImage, Notification, protocol, safeStorage, session, shell } from 'electron';
+import { BrowserWindow, clipboard, dialog, ipcMain, nativeImage, Notification, protocol, session, shell } from 'electron';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { readSystemClipboard, writeSystemClipboard } from './clipboard-share.js';
@@ -22,9 +22,10 @@ export function registerRemoteScheme() {
 const hostLabel = hostId => `h${createHash('sha256').update(hostId).digest('hex').slice(0, 24)}`;
 const b64url = value => Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
 
-export function setupRemote({ userData, getWindow, trusted, iconPath, background, client = null }) {
-  const store = createRemoteStore({ file: path.join(userData, 'remote.bin'), crypto: safeStorage });
-  const remote = client ?? createRemoteClient({ store });
+// `onPeer(peer, action, input)` answers what a connected PC asks of the agent bus (remote-bus.js); `onLinks()` says the set of connected PCs changed.
+export function setupRemote({ userData, getWindow, trusted, iconPath, background, client = null, ownHostId, onPeer = null, onLinks = () => {}, secureStorage }) {
+  const store = createRemoteStore({ file: path.join(userData, 'remote.bin'), crypto: secureStorage });
+  const remote = client ?? createRemoteClient({ store, ownHostId });
   const windows = new Map();   // hostId → { window, link }
   const byContents = new Map();   // webContents id → bridge
 
@@ -36,10 +37,10 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
     catch (error) { return { ok: false, error: { code: error.code ?? 'REMOTE_FAILED', message: error.message ?? String(error) } }; }
   });
   const text = value => typeof value === 'string' && value.length <= 2000 ? value : '';
-  // A connection request outlives the dialog: it waits here until the other PC's owner answers (up to 10 minutes), and a dialog opened
-  // again picks it up from `state`. When nobody is looking at it (the dialog closed, or this window in the background), a notification
+  // A connection request outlives the dialog: it waits here until a phone scans its QR code (up to 10 minutes), and a dialog opened
+  // again picks it up, QR code and all, from `state`. When nobody is looking at it (the dialog closed, or this window in the background), a notification
   // says how it ended; clicking one for an approval opens that PC.
-  let asking = null;   // { hostId, code, done, watched }
+  let asking = null;   // { hostId, link, done, watched }
   const shown = new Set();
   function announce(ended, hostId, result) {
     if (ended.watched && getWindow()?.isFocused() || !Notification.isSupported() || result?.code === 'CANCELLED') return;
@@ -51,8 +52,8 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
     notification.on('click', () => { shown.delete(notification); if (approved) void openHost(hostId).catch(() => {}); });
     notification.show();
   }
-  handle('state', () => ({ available: remote.available, hubHost: remote.hubHost, signedIn: remote.signedIn, account: remote.account, fingerprint: remote.fingerprint, open: [...windows.keys()],
-    asking: asking && { hostId: asking.hostId, code: asking.code } }));
+  handle('state', () => ({ available: remote.available, hubHost: remote.hubHost, signedIn: remote.signedIn, account: remote.account, open: [...windows.keys()],
+    asking: asking && { hostId: asking.hostId, link: asking.link } }));
   handle('sign-in-start', async () => {
     const info = await remote.signInStart();
     if (!process.env.ADE_REMOTE_NO_BROWSER) void shell.openExternal(info.verifyUrl);   // the Hub's own page (checked in remote-link.js); tests never open a browser
@@ -62,11 +63,10 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
   handle('sign-in-cancel', () => remote.signInCancel());
   handle('sign-out', async () => { for (const { window } of [...windows.values()]) window.close(); await remote.signOut(); });
   handle('hosts', () => remote.hosts());
-  handle('offer', link => remote.offer(text(link)));
   handle('pair', link => remote.pair(text(link)));
   handle('request-start', async (hostId, scope) => {
     const started = await remote.requestStart(text(hostId), scope === 'view' ? 'view' : 'control');
-    const current = asking = { hostId: started.hostId, code: started.code, watched: true, done: remote.requestWait() };
+    const current = asking = { hostId: started.hostId, link: started.link, watched: true, done: remote.requestWait() };
     current.done.then(host => announce(current, current.hostId, host), error => announce(current, current.hostId, error))
       .finally(() => { if (asking === current) asking = null; });
     return started;
@@ -94,12 +94,17 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
     let window = null, bridge = null, ended = false;
     const post = value => { if (window && !window.isDestroyed()) window.webContents.send('ade:remote-bridge:message', JSON.stringify(value)); };
     const link = remote.link(hostId, {
-      state: value => bridge?.onState(value),
+      state: value => { bridge?.onState(value); onLinks(); },
       message: value => bridge?.onMessage(value),
       // The other PC sent its clipboard. It lands on this PC's clipboard; the window only says that it arrived.
       clipboard: clip => {
         if (!writeSystemClipboard(clipboard, nativeImage, clip) || !window || window.isDestroyed()) return;
         window.webContents.send('ade:remote-bridge:clipboard');
+      },
+      // The PC's agents reach this PC's chats through the agent bus. Only a link with control, to a PC that offers it, may; everything else is refused here.
+      peer: (action, input) => {
+        if (!onPeer || link.hello?.scope !== 'control' || !link.hello.features?.includes('bus')) throw Object.assign(new Error('이 연결에서는 허용되지 않습니다.'), { code: 'FORBIDDEN' });
+        return onPeer({ id: `h:${hostId}`, name: host.name }, action, input);
       },
       // The PC ended it for good (not allowed any more, a different key, too many failures): say why and close.
       closed: info => {
@@ -137,6 +142,7 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
       bridge = createBridge({ link, post, copy: value => { clipboard.writeText(value); window.webContents.send('ade:remote-bridge:copied'); }, read: () => readSystemClipboard(clipboard), close: () => window.close() });
       byContents.set(contentsId, bridge);
       windows.set(hostId, { window, link });
+      onLinks();
       window.once('ready-to-show', () => window.show());
       // The page is the other PC's: its title would say "무너에이드"; this window says whose it is.
       window.on('page-title-updated', event => { event.preventDefault(); window.setTitle(title); });
@@ -155,7 +161,7 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
       const guard = (event, target) => { if (!inPage(target)) event.preventDefault(); };
       window.webContents.on('will-navigate', guard);
       window.webContents.on('will-redirect', guard);
-      window.on('closed', () => { ended = true; byContents.delete(contentsId); if (windows.get(hostId)?.window === window) windows.delete(hostId); link.close(); });
+      window.on('closed', () => { ended = true; byContents.delete(contentsId); if (windows.get(hostId)?.window === window) windows.delete(hostId); link.close(); onLinks(); });
       await window.loadURL(`${origin}${entry}#remote=${b64url({ scope: hello.scope, api: hello.api ?? [], messages: hello.messages ?? [], features: hello.features ?? [], host: hello.host })}`);
       return { reused: false };
     } catch (error) {
@@ -167,5 +173,12 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
     }
   }
 
-  return { close() { for (const { window } of [...windows.values()]) if (!window.isDestroyed()) window.destroy(); } };
+  // The PCs whose chats the agent bus may reach now: linked (open), with control, and offering the bus. Named by the pairing, not by what the PC says.
+  const busLinks = () => [...windows].filter(([, { link }]) => link.open && link.hello?.scope === 'control' && link.hello.features?.includes('bus')).map(([hostId]) => ({ id: hostId, name: remote.pairedHost(hostId)?.name ?? '' }));
+  function busCall(hostId, action, input) {
+    const entry = windows.get(hostId);
+    if (!entry || !busLinks().some(item => item.id === hostId)) return Promise.reject(Object.assign(new Error('그 PC와 연결되어 있지 않습니다.'), { code: 'NOT_CONNECTED' }));
+    return entry.link.call(`bus/${action}`, input, 30_000);
+  }
+  return { busLinks, busCall, close() { for (const { window } of [...windows.values()]) if (!window.isDestroyed()) window.destroy(); } };
 }

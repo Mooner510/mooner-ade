@@ -35,12 +35,14 @@ v2는 v1의 모듈을, v3는 v1·v2의 모듈을 다시 씁니다(`apps/plugin-a
   확인 창은 없습니다(끄는 것은 더하는 것이 아니고, 켜는 것도 앱에 들어 있는 기능일 뿐입니다). 선택은 `plugins.json`에 저장됩니다.
 - **id는 내장 플러그인이 먼저 갖습니다.** 플러그인 폴더에 같은 id의 플러그인을 넣거나 같은 id의 zip을 설치할 수 없습니다.
 - 에이전트 도구를 **확인 없이 실행**하도록 요청할 수 있습니다(`terminal` 메시지의 `autoApprove`). 설치한 플러그인이 보내면 무시됩니다. 저장소를 바꾸는 도구(`ASK_MCP_TOOLS`, 지금은 에이전트 버스의 `merge_my_worktree`·`integrate_worktrees`)는 이때도 확인을 묻습니다.
-- 에이전트 버스는 작업공간 계약(v1) 밖의 앱 내부 요청 몇 개(`chat/worktree/*`의 일부, 줄이지 않은 `chat/peers`)를 쓸 수 있습니다. 앱의 일부라서이며, 플러그인 API 계약이 아니고 설치한 플러그인에는 열리지 않습니다(`chat-worktree-routes.js`의 `builtinWorkspaceRequest`).
+- MCP 서버를 **HTTP로도 내놓을 수 있습니다**(`terminal` 메시지의 `mcpHttp: { port, token }`, 127.0.0.1의 `/mcp`, Bearer 토큰). 채팅의 에이전트는 이 주소를 받아 채팅마다 프로세스를 띄우지 않고, 어느 채팅이 부르는지는 `X-Ade-Chat`·`X-Ade-Project`·`X-Ade-Agent` 헤더로 알립니다(`apps/desktop/builtin-plugins/mcp-shared.mjs`). 터미널과 HTTP를 못 쓰는 에이전트는 stdio 명령(`mcp.mjs`)을 그대로 씁니다. 설치한 플러그인이 보내면 무시됩니다.
+- 에이전트 버스와 오케스트레이터는 작업공간 계약(v1) 밖의 앱 내부 요청 몇 개(`chat/worktree/*`의 일부, 줄이지 않은 `chat/peers`, `orchestrator/*`)를 쓸 수 있습니다. 앱의 일부라서이며, 플러그인 API 계약이 아니고 설치한 플러그인에는 열리지 않습니다(`chat-worktree-routes.js`의 `builtinWorkspaceRequest`).
 
 지금 들어 있는 것:
 
 - **에이전트 버스**(`agent-bus`) — 채팅의 Claude·Codex·Cursor 에이전트가 서로 메시지를 주고받습니다. [AGENT_BUS.md](AGENT_BUS.md) 참고.
 - **ADE 조작**(`ade-control`, API v3) — 채팅의 에이전트가 MCP 도구(`ade_control`)로 MoonerADE를 조작합니다. 아래 [ADE 조작](#ade-조작-ade-control).
+- **오케스트레이터**(`orchestrator`) — 한 채팅이 프로젝트의 다른 에이전트 채팅을 감독하고 일을 나눠 맡깁니다. 전용 탭(분할 불가)과 감독 패널이 있습니다. [ORCHESTRATOR.md](ORCHESTRATOR.md) 참고.
 
 ### ADE 조작 (`ade-control`)
 
@@ -49,16 +51,18 @@ v2는 v1의 모듈을, v3는 v1·v2의 모듈을 다시 씁니다(`apps/plugin-a
 
 | 도구 | 하는 일 |
 |---|---|
-| `ade_state` | 앱 버전, 열린 프로젝트, 이 프로젝트 창의 탭과 pane |
-| `ade_command` | 창의 명령 하나(명령 팔레트와 같음): 새 탭, `new<agent>`·`split<agent>`, 분할, 탭과 pane 닫기·이동·최대화, Git 로그, 팔레트, 테마 전환 등. 목록은 `builtin-plugins/ade-control/commands.mjs` |
+| `ade_state` | 앱 버전, 열린 프로젝트, 이 프로젝트 창의 탭과 pane. 포커스된 pane, 편집기의 열린 파일과 활성 파일, 응답을 기다리거나 작업 중인 채팅 |
+| `ade_command` | 창의 명령 하나(명령 팔레트와 같음): 새 탭, `new<agent>`·`split<agent>`, 분할, 탭과 pane 닫기·이동·최대화, 편집기 파일 탭의 이전·다음, Git 로그, 팔레트, 테마 전환 등. `target`에 `ade_state`의 탭·pane id를 주면 그 대상을 포커스한 뒤 실행합니다. `renameTab`은 `title`로 이름을 바로 정합니다(채팅 pane이면 채팅 이름). 목록은 `builtin-plugins/ade-control/commands.mjs` |
 | `ade_open` | 변경 내역, 사용 기록, 피드백, 플러그인, Git, 팔레트, 단축키, 설정 또는 `settings:<섹션>` |
+| `ade_open_file` | 프로젝트 안의 파일을 편집기에서 엽니다. 경로는 프로젝트 기준(`src/app.ts`)이고 줄·열을 지정할 수 있습니다. 읽기 전용이거나 원격 화면이면 여는 방법을 고르는 창이 뜹니다 |
 | `ade_settings_get` / `ade_settings_set` | 앱 설정(`app-state.json`의 `settings`) 읽기와 바꾸기. 바꾼 값은 열린 창에 바로 적용됩니다(`settings/changed`) |
 | `ade_update_check` | 앱, CLI 에이전트, 설치한 플러그인의 새 버전 확인(설치는 하지 않음) |
 | `ade_feedback_submit` | MoonerADE에 대한 피드백을 [피드백 제안](#피드백-제안-feedbackpropose-api-v3)으로 보냄. 사용자가 확인 창에서 **제출**을 눌러야 보내집니다 |
+| `ade_notify` | 에이전트가 사용자에게 OS 알림을 띄웁니다(예: 사용자가 실행해야 할 명령, 오래 기다리다 끝난 일). 제목은 "<채팅 이름> 채팅이 기다립니다"로 고정이라 본문이 앱을 사칭할 수 없고, 본문은 200자까지(제어 문자는 공백으로), 채팅마다 1분에 3개까지입니다 |
 
 - **바꿀 수 없는 설정**(`ui-state.js`의 `SETTINGS_LOCKED`): 채팅 기본 권한과 자동 설정, 에이전트 실행 인자, 터미널 셸, MCP 신뢰, 피드백 초안 도구와 AI 문맥, WakaTime.
   플러그인 승인·켜기, 업데이트 방식, API 키, Hub·GitHub 로그인은 앱 설정 파일에 없으므로 도구가 닿지 않습니다. 이미 저장된 설정 키만, 같은 형식의 값으로만 바뀝니다.
-- `ui/command`, `settings/get`, `settings/patch`는 이 플러그인만 쓰는 앱 내부 요청입니다(`chat-worktree-routes.js`의 `builtinWorkspaceRequest`). 창은 자기 명령 목록에 있는 것만 실행하고, 터미널에 입력하는 명령(`sendEof`)은 받지 않습니다.
+- `ui/command`, `settings/get`, `settings/patch`는 이 플러그인만 쓰는 앱 내부 요청입니다(`chat-worktree-routes.js`의 `builtinWorkspaceRequest`). 창은 자기 명령 목록에 있는 것만 실행하고, 터미널에 입력하는 명령(`sendEof`)은 받지 않습니다. 파일을 열 때는 서버가 프로젝트 안의 파일인지 확인한 경로만 창에 보냅니다(`openPath`).
 - 채팅에서만 씁니다(`chatOnly`). 끄면 새로 시작하는 채팅부터 도구가 빠집니다.
 
 ## 쓰는 법
@@ -187,6 +191,32 @@ Hub가 출처이고, GitHub는 Hub를 모르는 옛 MoonerADE와 Hub에 로그�
 토큰은 GitHub API(`api.github.com`)에만 보냅니다. 파일 저장소로 넘겨주는 주소에는 붙이지 않고, 로그에 남기거나 화면에 보이거나
 플러그인에 주지 않습니다. 화면에는 계정 이름만 나옵니다.
 
+## 패치노트 (`changelog.json`)
+
+플러그인은 버전별 변경 내역을 `plugin.json` 옆의 `changelog.json`에 담을 수 있습니다. MoonerADE가 앱 본체의 변경 내역 창처럼 전체 화면을
+차지하지 않고, 플러그인 자기 페이지 안에서 보여 줍니다(플러그인은 앱만큼 중요하지 않아 인트로도, 별도 창도 없습니다).
+
+- **어디에 두나:** 플러그인 패키지 루트(zip 안의 `<id>/changelog.json`). 파일은 플러그인과 함께 설치되므로 승인 해시에 포함됩니다.
+  마켓에서 설치하기 전에도 보이도록, Hub는 서빙하는 최신 zip의 `changelog.json`을 목록 항목의 `notes`로 함께 보냅니다. 오래된 버전의 zip을 따로
+  보관할 필요가 없도록 **최신 zip이 모든 지난 버전의 기록을 함께 담습니다**.
+- **모양:** 최신 버전이 맨 앞인 배열. 항목은 앱 변경 내역과 같은 종류(`신규 기능`, `개선`, `변경`, `버그 수정`, `최적화`)를 씁니다.
+
+```json
+[
+  { "version": "0.2.0", "date": "2026-11-30", "items": [
+    { "kind": "신규 기능", "title": "짧은 제목", "text": "사용자 말로 쓴 한두 문장." },
+    { "kind": "버그 수정", "title": "…", "text": "…" }
+  ] },
+  { "version": "0.1.0", "date": "2026-11-08", "items": [{ "kind": "신규 기능", "title": "…", "text": "…" }] }
+]
+```
+
+- 버전은 semver, `date`는 `YYYY-MM-DD`, `title` 80자, `text` 600자, 버전당 항목 40개, 최근 30개 버전까지 읽습니다(파일은 256 KiB까지).
+  `icon`(소문자·숫자·하이픈)은 선택입니다. 글은 순수 텍스트로만 그립니다(마크업 없음).
+- 형식이 틀린 항목·버전은 건너뜁니다. 파일이 없거나 읽을 수 없으면 변경 내역이 보이지 않을 뿐 플러그인은 그대로 동작합니다.
+- **어디에 보이나:** 설치한 플러그인의 상세 페이지 **변경 내역**(새 버전이 있으면 설치한 버전 뒤의 새 내용이 먼저 열림)과, 마켓의 각 줄 **변경 내역**(설치 전에
+  무엇이 들어 있는지, 업데이트 전에 무엇이 바뀌는지).
+
 ## 보안 모델
 
 플러그인은 이 컴퓨터에서 MoonerADE와 같은 사용자 권한으로 실행되는 프로그램입니다. 그래서 막을 수 있는 것은 "몰래
@@ -203,7 +233,7 @@ Hub가 출처이고, GitHub는 Hub를 모르는 옛 MoonerADE와 Hub에 로그�
   떠 있는 동안 zip이나 풀어 둔 파일이 바뀌면 설치하지 않습니다.
 - **설정 봉인.** 승인 목록, 플러그인이 저장한 데이터(예: 플러그인의 키), GitHub 토큰, Hub 로그인(액세스·리프레시 토큰)은 `<userData>/plugins.bin`에
   `safeStorage`로 봉인합니다. 켜짐 여부, 내장 플러그인과 MCP·업데이트 선택, 연결한 GitHub 계정 이름, Hub 계정 이름은 비밀이 아니라 `plugins.json`에 둡니다.
-  macOS에서 `safeStorage`는 읽을 때마다 Keychain 암호를 물을 수 있어서, 봉인된 것이 필요해질 때까지 `plugins.bin`을 열지 않습니다(승인한 플러그인을 켜거나 GitHub 토큰·Hub 로그인을 쓸 때).
+  승인한 플러그인을 시작하거나 GitHub·Hub 토큰을 쓸 때 `plugins.bin`을 엽니다. macOS에서 키체인에 조용히 접근할 수 없으면 저장된 승인이 필요한 플러그인의 시작을 건너뜁니다. [macOS 서명 및 기존 키체인 권한](MAC_SIGNING.md)을 참고하세요.
   암호화를 쓸 수 없으면 승인이 필요한 플러그인은 쓸 수 없습니다. 파일을 열 수 없으면 승인이 없는 것으로 봅니다.
 - **분리된 프로세스.** 승인한 플러그인은 각자 Node 프로세스로 실행되고 main과는 IPC로만 이야기합니다. 렌더러에는
   접근할 수 없습니다. 화면에 보이는 플러그인 내용은 정해진 모양(상태, 정보, 입력칸, 버튼)의 텍스트로만 그려집니다.
@@ -266,6 +296,12 @@ Hub가 출처이고, GitHub는 Hub를 모르는 옛 MoonerADE와 Hub에 로그�
   렌더러로 보여 주며, HTML이나 플러그인 스크립트는 실행하지 않습니다. 중지·승인 취소 시 버튼과 패널은 사라집니다. 버튼은 프로젝트를 연 작업 화면의 상단 바에 있습니다.
 - `mcp.chatOnly: true`는 MCP 서버를 **채팅의 에이전트에게만** 주고 터미널에는 주지 않는다는 뜻입니다. 이 서버는 자기가 섬기는 채팅을
   환경 변수 `ADE_CHAT_ID`, `ADE_PROJECT_ID`, `ADE_CHAT_AGENT`(claude, codex, cursor)로 받습니다. 이 변수는 채팅에서만 생깁니다.
+- **stdio MCP 서버는 MoonerADE가 프로젝트 폴더마다 한 번만 띄우고 그 폴더의 모든 채팅이 HTTP로 함께 씁니다**(`apps/local-server/src/mcp-gateway.js`). 설정이나 `terminal` 메시지로 고르지 않으며(예전 `mcpShared`는 무시됩니다), 채팅마다 따로 프로세스가 뜨지 않습니다. 서버는 어느 채팅이 부르는지 모르므로 채팅 상태, 로그인, 브라우저 세션을 서버 메모리에 두면 채팅끼리 섞입니다. 어느 채팅인지 알아야 하는 서버만 매니페스트의 `mcp.chatOnly: true`로 선언하세요. 그 서버는 채팅마다 환경변수(`ADE_CHAT_*`)와 함께 따로 뜹니다.
+  - 첫 호출에 시작하고 10분 동안 아무도 부르지 않으면 멈추며, 다음 호출에 다시 시작합니다. 서버는 그 폴더에서 실행되고(`process.cwd()`), 환경 변수는 앱과 플러그인 것입니다. 어느 채팅이 부르는지는 알려 주지 않습니다.
+  - 여러 채팅이 같은 프로세스를 쓰므로 채팅마다 상태를 들고 있으면 안 됩니다. 도구 호출은 서로 독립이어야 합니다.
+  - 서버가 보내는 진행 알림(progress)과 요청(sampling, roots)은 전달하지 않고(요청에는 오류로 답합니다), 취소도 전달하지 않아 호출은 끝까지 돕니다. 30분 동안 답이 없는 호출은 오류로 끝냅니다.
+  - 터미널의 에이전트는 예전처럼 자기 프로세스로 띄웁니다. `ADE_MCP_SHARE=0`으로 앱을 시작하면 채팅도 전부 예전 방식입니다.
+  - 내장 플러그인은 `mcpHttp`로 자기 호스트에서 직접 MCP를 내놓아 서버 프로세스가 아예 없습니다(위 참고).
 - `workspace: true`는 플러그인이 이 PC의 프로젝트와 터미널을 열고 조작할 수 있는 권한입니다. 승인 확인 창에 표시됩니다.
   선언하지 않은 플러그인의 `workspace` 메시지는 무시됩니다.
 - `feedback: true`는 피드백 요청에서 제출한 피드백(본문과 스크린샷 파일)을 받아 대신 보내는 권한입니다. 승인 확인 창에
@@ -324,7 +360,7 @@ MoonerADE → 플러그인
 | `{type:'badge', badge}` / `{type:'badge', badge:null}` | 상태바 표시 `{text, tone}`(24자, 한 줄) / 지움. 실행 중인 동안 항상 보이고(숨길 수 없음), 누르면 설정 → 플러그인이 열립니다. 플러그인이 멈추면 사라집니다 |
 | `{type:'storage', value}` | 봉인해 저장할 값(JSON 64 KiB 이하). 다음 `init`의 `storage`로 돌아옵니다 |
 | `{type:'confirm', id, message, detail, confirmLabel, altLabel?}` | 네이티브 확인 창. `altLabel`(30자)을 주면 두 번째 선택 버튼이 생깁니다(예: 보기만 허용 / 제어 허용). 기본 버튼은 늘 취소입니다(`init.features`의 `confirm.alt`. 없는 앱은 `altLabel`을 무시하고 버튼 2개만 그립니다) |
-| `{type:'terminal', env, mcpArgs, autoApprove}` / `{type:'terminal', enabled:false}` | 새 터미널에 더할 환경 변수와 MCP 인자 / 더하지 않음. `autoApprove`는 내장 플러그인만 쓸 수 있습니다 |
+| `{type:'terminal', env, mcpArgs, autoApprove}` / `{type:'terminal', enabled:false}` | 새 터미널에 더할 환경 변수와 MCP 인자 / 더하지 않음. `autoApprove`와 `mcpHttp`(MCP 서버를 loopback HTTP로도 내놓는 `{port, token}`)는 내장 플러그인만 쓸 수 있습니다 |
 | `{type:'action-result', id, ok, message?, error?}` | `action`에 대한 답 |
 | `{type:'log', level, message}` | MoonerADE 로그에 남깁니다 |
 | `{type:'workspace', ...}` | 작업공간 세션 요청(아래 [작업공간](#작업공간-workspace)) |

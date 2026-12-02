@@ -1,4 +1,5 @@
 import { spawnAgent } from './agent-spawn.js';
+import { killAgentTree } from './agent-tree.js';
 import { fault } from './files.js';
 
 export const isCursorSummarizeCommand = text => /^\/(compact|compress|summarize)(?:\s|$)/.test(String(text ?? '').trim());
@@ -6,14 +7,16 @@ export const isCursorSummarizeCommand = text => /^\/(compact|compress|summarize)
 export function runCursorSummarize({ executable, executableArgs = [], sessionId, cwd, env = {}, spawnProcess = spawnAgent, timeoutMs = 600_000 }) {
   if (!sessionId) throw fault('CHAT_UNSUPPORTED', '세션이 없어 컨텍스트를 압축할 수 없습니다.', 409);
   return new Promise((resolve, reject) => {
-    const args = [...executableArgs, '--resume', sessionId, '--print', '-p', '/summarize', '--output-format', 'text'];
+    // `--print` cannot ask, and an untrusted folder exits with "Workspace Trust Required". The chat already runs here.
+    // `--force` / `--yolo` would also pass, but those allow every command; `--trust` only skips the workspace prompt.
+    const args = [...executableArgs, '--trust', '--resume', sessionId, '--print', '-p', '/summarize', '--output-format', 'text'];
     let stdout = '', stderr = '', done = false;
     let proc;
     const finish = (fn, value) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      try { proc?.kill(); } catch {}
+      try { killAgentTree(proc); } catch {}
       fn(value);
     };
     const timer = setTimeout(() => finish(reject, fault('AGENT_TIMEOUT', '컨텍스트 압축 시간이 초과되었습니다.', 504)), timeoutMs);

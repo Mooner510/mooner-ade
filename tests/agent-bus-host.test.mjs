@@ -120,3 +120,39 @@ test('the host opens its workspace session again after the server restarted', as
   assert.equal(chatText(await client.call('tools/call', { name: 'list_peers', arguments: {} })).peers.length, 1, 'works after the server restarted');
   assert.equal(opens(), 2, 'a new session was opened for it');
 });
+
+test('the host asks the app for the connected PCs, shows each as a switch, lists their chats, and answers what a PC asks of it', async t => {
+  const host = spawnHost(t);
+  host.init({ settings: { remotePcs: { 'h:B': true } } });
+  const offered = await host.next(message => message.type === 'terminal');
+  await host.next(message => message.type === 'ready');
+  // The app says which PCs are connected: each becomes a switch on the settings page (off unless it was turned on), and is remembered.
+  host.child.send({ type: 'peerbus', op: 'pcs', pcs: [{ id: 'h:B', name: 'PC-B' }, { id: 'd:C', name: 'PC-C' }, { id: 'bad id', name: 'x' }] });
+  const view = (await host.next(message => message.type === 'view' && message.view.fields.some(field => field.key === 'pc:d:C'))).view;
+  assert.deepEqual(view.fields.filter(field => field.key.startsWith('pc:')).map(field => [field.key, field.value]), [['pc:h:B', 'true'], ['pc:d:C', 'false']]);
+  assert.deepEqual((await host.next(message => message.type === 'storage' && message.value.pcs?.['d:C'])).value.pcs, { 'h:B': 'PC-B', 'd:C': 'PC-C' });
+
+  const client = mcpClient(offered.mcpArgs, { ADE_CHAT_ID: 'claude-1', ADE_PROJECT_ID: 'p1', ADE_CHAT_AGENT: 'claude' });
+  t.after(() => client.close());
+  const listing = client.call('tools/call', { name: 'list_peers', arguments: {} });
+  const asked = await host.next(message => message.type === 'peerbus' && message.op === 'list');
+  host.child.send({ type: 'peerbus', op: 'result', id: asked.id, ok: true, value: [{ id: 'h:B', name: 'PC-B' }, { id: 'd:C', name: 'PC-C' }] });
+  const call = await host.next(message => message.type === 'peerbus' && message.op === 'call');
+  assert.deepEqual([call.peer, call.action], ['h:B', 'peers'], 'only the PC that is switched on is asked');
+  host.child.send({ type: 'peerbus', op: 'result', id: call.id, ok: true, value: [{ id: 'codex-b', projectId: 'pb', agent: 'codex', title: 'Reviewer', status: 'idle', cwd: '/their/path' }] });
+  const peers = chatText(await listing).peers;
+  assert.deepEqual(peers.map(peer => [peer.id, peer.pc, peer.cwd]), [['codex-1', undefined, 'C:\\w'], ['codex-b', 'PC-B', undefined]]);
+
+  // What a PC asks of this one: answered with the peer the app names, and a PC that is off gets REMOTE_OFF.
+  host.child.send({ type: 'peerbus', op: 'incoming', id: 5, peer: { id: 'h:B', name: 'PC-B' }, action: 'peers', input: {} });
+  const reply = await host.next(message => message.type === 'peerbus' && message.op === 'reply' && message.id === 5);
+  assert.deepEqual([reply.ok, reply.value.map(item => item.id), reply.value.some(item => 'cwd' in item)], [true, ['claude-1', 'codex-1'], false]);
+  host.child.send({ type: 'peerbus', op: 'incoming', id: 6, peer: { id: 'd:C', name: 'PC-C' }, action: 'peers', input: {} });
+  const off = await host.next(message => message.type === 'peerbus' && message.op === 'reply' && message.id === 6);
+  assert.deepEqual([off.ok, off.error.code], [false, 'REMOTE_OFF']);
+  // Turning a PC on from the page is saved like any other setting.
+  const saved = await host.act('save', { 'pc:d:C': 'true' });
+  assert.equal(saved.ok, true);
+  host.child.send({ type: 'peerbus', op: 'incoming', id: 7, peer: { id: 'd:C', name: 'PC-C' }, action: 'peers', input: {} });
+  assert.equal((await host.next(message => message.type === 'peerbus' && message.op === 'reply' && message.id === 7)).ok, true);
+});

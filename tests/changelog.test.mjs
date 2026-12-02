@@ -101,7 +101,7 @@ test('the release notes script prints the body when run from the command line, o
 });
 
 // Notes for what only a signed-in Hub account can use live on the Hub (its notes/changelog.json), never in this public file or in the GitHub release body
-// (CLAUDE.md, "Release notes"). The words below give such a feature away; a note that needs one belongs on the Hub. "GitHub" is not "Hub".
+// (docs/RELEASING.md). The words below give such a feature away; a note that needs one belongs on the Hub. "GitHub" is not "Hub".
 test('the public changelog does not describe Hub-only features', () => {
   const hubOnly = /(?<![A-Za-z])Hub|허브|폰(?!트)|원격 접속|다른 PC|마켓|페어링|MoonerADE 앱/;
   for (const entry of changelog) for (const item of entry.items) {

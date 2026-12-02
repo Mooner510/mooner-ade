@@ -5,6 +5,7 @@ import { DiffView, type Settings } from './Editor';
 import { FileIcon } from './FileIcon';
 import { Icon, IconButton, type IconName } from './Icon';
 import { copyText } from './toast';
+import { useMobile } from './mobile';
 import { registerSendSource, requestSendToChat, type SendGet } from './send-to-chat';
 import { useActionKeys } from './shortcuts';
 import type { Ask, GitChange } from './views';
@@ -14,7 +15,7 @@ import { BranchesPane, TagGlyph } from './GitBranches';
 import { BranchDialog, ConflictsDialog, LocalChangesDialog, MessageDialog, opName, PushDialog, RebaseDialog, ResetDialog, TagDialog } from './GitDialogs';
 import {
   type Call, absoluteDate, ancestors, branchColorName, buildGraph, containingRefs, firstParentReach, foldedBetween, graphColor, headPriority, javaHash, layoutGraph, linearRun, makeView,
-  loadSpec, prettyDate, refGroups, rowDrawing, sortView, isLinear, type Commit, type Layout, type LogData, type Ref, type RepoState
+  loadSpec, phoneGitCols, prettyDate, refGroups, rowDrawing, sortView, isLinear, type Commit, type Layout, type LogData, type Ref, type RepoState
 } from './git-graph';
 
 // The Git tool window's Log tab, in a drawer that rises from the bottom: Branches pane, commit graph, changed files and details.
@@ -42,6 +43,7 @@ const STATUS: Record<string, string> = { A: '추가', M: '수정', D: '삭제', 
 
 export function GitLog(props: GitLogProps) {
   const { call, settings, setSettings, visible, ask, fail, demo } = props;
+  const mobile = useMobile();
   const [data, setData] = useState<LogData | null>(demo?.data ?? null), [state, setState] = useState<RepoState>(demo?.data.state ?? { op: null, conflicts: [] });
   const [loadError, setLoadError] = useState(''), [busy, setBusy] = useState(''), [limit, setLimit] = useState(settings.gitLogLimit);
   // A non-repo keeps answering the same way. Skip the timer until the retry delay, another repo, or the drawer opens again.
@@ -676,7 +678,7 @@ export function GitLog(props: GitLogProps) {
       <div className="git-log">
         {toolbar}
         <div className="git-table" ref={table} tabIndex={0} role="grid" aria-label="커밋 기록" aria-rowcount={layout?.rows ?? 0} onKeyDown={onTableKey} onScroll={event => { const top = event.currentTarget.scrollTop; setScroll(previous => Math.floor(previous / ROW) === Math.floor(top / ROW) ? previous : top); }} onMouseLeave={() => setHover(null)}
-          style={{ '--git-cols': `minmax(0, 1fr)${columns.includes('author') ? ' 140px' : ''}${columns.includes('date') ? ' 128px' : ''}${columns.includes('hash') ? ' 76px' : ''}` } as React.CSSProperties}>
+          style={{ '--git-cols': mobile ? phoneGitCols(data.commits, columns, settings.gitPrettyDate, settings.gitCommitTime) : `minmax(0, 1fr)${columns.includes('author') ? ' 140px' : ''}${columns.includes('date') ? ' 128px' : ''}${columns.includes('hash') ? ' 76px' : ''}` } as React.CSSProperties}>
           <div className="git-rows" style={{ height: (layout?.rows ?? 0) * ROW + (data.truncated ? 32 : 0) }}>
             {rows}
             {data.truncated && <div className="git-more" style={{ top: (layout?.rows ?? 0) * ROW }}><button onClick={() => setLimit(value => value + 5000)}>커밋 더 불러오기 (지금 {data.commits.length.toLocaleString()}개)</button></div>}

@@ -86,10 +86,21 @@ export function consumeEvents(events, start, ctx) {
   return { turns, marks, cursor };
 }
 
-const zoneOf = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+// A formatter costs far more than a formatting (a measured 72 microseconds a turn when one is made per turn): one per time zone, and the zone itself is read at most once a minute.
+let zoneAt = 0, zoneName = 'UTC';
+const zoneOf = () => {
+  if (Date.now() - zoneAt > 60_000) { zoneName = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; zoneAt = Date.now(); }
+  return zoneName;
+};
+const formatters = new Map();
+const formatterOf = timeZone => {
+  let formatter = formatters.get(timeZone);
+  if (!formatter) { formatter = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short' }); formatters.set(timeZone, formatter); if (formatters.size > 8) formatters.delete(formatters.keys().next().value); }
+  return formatter;
+};
 const partsOf = (at, timeZone) => {
   const bag = {};
-  for (const part of new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short' }).formatToParts(new Date(at))) bag[part.type] = part.value;
+  for (const part of formatterOf(timeZone).formatToParts(new Date(at))) bag[part.type] = part.value;
   return bag;
 };
 const dayKey = (at, timeZone) => { const part = partsOf(at, timeZone); return `${part.year}-${part.month}-${part.day}`; };
@@ -394,7 +405,7 @@ export function createUsageLedger({ root, deviceId, now = Date.now, keyOf = (_pr
         const accountKey = identity.accountKey;
         const at = reading.at || now();
         const signature = JSON.stringify(windows);
-        const previous = [...snapshots].reverse().find(shot => shot.provider === reading.provider && shot.accountKey === accountKey && !shot.remote);
+        const previous = snapshots.findLast(shot => shot.provider === reading.provider && shot.accountKey === accountKey && !shot.remote);
         if (previous && previous.signature === signature && at - previous.at < SNAPSHOT_GAP) return false;
         const row = { id: sha(`${deviceId}\0${reading.provider}\0${accountKey}\0${at}\0${signature}`), kind: 'snapshot', at, provider: reading.provider, accountKey, plan: clean(reading.plan, 80), windows, deviceId, deviceName, signature, n: 0 };
         if (ids.has(row.id)) return false;

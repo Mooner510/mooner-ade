@@ -106,6 +106,41 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
 - 원격 PC 창(`remote-ui-proxy.js`)은 마지막 목록을 PC별로 저장해 둔다.
 - 옛 PC는 `known`을 모르므로 전체를 보낸다.
 
+## 미디어 미리보기 (`chat/media`)
+
+채팅의 ` ```ade-media ` 그림과 영상은 로컬 창에서는 `GET /chat-media`로 읽는다. 원격 화면은 네트워크에 직접 닿지 못하므로(`connect-src 'none'`) 같은 파일을 `chat/media` action으로 링크를 거쳐 받고 `blob:` URL로 보여 준다. 허용 목록은 `chat/open`처럼 PC에 이미 열린 채팅만 읽게 하고(`existing-chat`), 경로 검사는 `/chat-media`와 같은 함수(`openChatMedia`)를 쓴다. 옛 PC나 옛 플러그인은 `can('chat/media')`가 거짓이라 "로컬 ADE에서 볼 수 있어요" 문구를 보인다.
+
+### 요청 (`remote-media.js`)
+
+- `{ projectId, id, path, info: true }`: 크기, 형식, 버전만 돌려준다.
+- `{ …, start, length }`: 원본의 한 구간. 한 구간은 최대 3MiB(base64 4MiB)다. 링크의 송신 버퍼 8MiB 안에 두 구간이 들어간다.
+- `{ …, fit }`: 그림. `fit`(최대 4MiB) 이하면 그대로 첫 응답에 담는다. 더 크면 PC가 줄여서 `reduced: true, original`과 함께 보낸다. 줄일 수 없으면 `oversize: true`만 보내고 화면은 카드를 보인다.
+- 아무것도 없으면: 3MiB 이하는 통째로, 더 크면 크기만 준다(화면이 구간으로 이어 받는다).
+- 영상은 200MB, 그림은 50MB까지다. 넘으면 `TOO_LARGE`다. 영상은 `fit`을 무시한다(압축하지 않는다).
+
+### 그림을 줄이는 방법
+
+- 로컬 서버는 순수 Node라 이미지 코덱이 없다. 서버가 IPC `media/shrink`를 앱에 보내면 앱이 `nativeImage`로 줄인다(`apps/desktop/src/image-shrink.js`). 앱 없이 서버만 도는 환경은 줄이지 못해 `oversize` 카드가 된다.
+- 앱은 서버가 검사한 파일을 `O_NOFOLLOW`로 다시 열고 `dev`와 `ino`가 같을 때만 읽는다. 그 사이 바뀐 링크는 거부한다.
+- 디코딩은 앱의 main 스레드에서 하므로, 원본이 25MiB를 넘거나 헤더의 픽셀 수가 4천만을 넘으면 디코딩하지 않는다.
+- 긴 변은 폰 1MB 기준 2560px, 4MB 기준 3840px까지만 둔다. JPEG 품질 80, 62, 46과 크기 0.75, 0.55, 0.4, 0.28배 순으로 처음 맞는 것을 쓴다.
+- 투명한 PNG는 PNG로 줄인다(JPEG는 투명을 검게 만든다). 움직이는 그림(GIF, APNG, 애니메이션 WebP)은 줄이지 않는다.
+- 결과는 `경로|버전|fit`으로 32MiB까지 PC 메모리에 둔다. 같은 키를 동시에 물으면 한 번만 줄이고, 줄이는 일은 한 번에 하나만 한다.
+
+### 화면 (`RemoteChatMedia.tsx`, `remote-media.ts`)
+
+- 데이터 절약일 때 그림은 폰 1MB, 원격 PC 창 4MB 이하로 받는다. 줄었으면 캡션에 "줄임, 원본 N MB"를 보이고, 크게 보기 아래의 "원본 보기"가 원본을 이어 받는다(진행률 표시). 원본을 고른 그림은 채팅을 벗어났다 돌아와도 원본으로 보인다.
+- 데이터 절약일 때 영상은 크기만 적은 카드다. 누르면 원본을 받는다. 그림이 줄일 수 없을 만큼 크면 같은 카드로 보인다.
+- 데이터 절약이 꺼져 있으면 그림과 영상을 원본 그대로 받는다.
+- 화면 가까이(위아래 300px) 올 때만 요청한다. 벗어나면 받던 것을 멈추고, 돌아오면 받은 구간 다음부터 이어 받는다.
+- 요청은 한 번에 두 개까지다. 채팅 이벤트와 터미널이 같은 링크를 쓰기 때문이다.
+- 구간은 받는 즉시 `Blob`에 담아 JS 힙에 큰 배열이 남지 않게 한다. 그림은 합계 40MB(메모리 2GB 이하 기기는 20MB)까지, 영상은 쓰지 않는 마지막 하나만 둔다. 메모리 2GB 이하 기기는 영상 한도가 100MB다.
+- 받은 파일은 `blob:`이라 `fetch`할 수 없다. 우클릭 메뉴의 복사와 저장은 가진 `Blob`을 그대로 쓴다.
+
+### 배포 순서
+
+ADE, 그다음 플러그인이다. 앱 변경은 없다(페이지 CSP는 매니페스트로 가므로 `media-src 'self' blob:`도 ADE가 준다).
+
 ## 화면 배치 (`mobile.ts`, `mobile.css`)
 
 폭이 760px 이하이면 데스크톱 창이라도 같은 배치가 된다.
@@ -134,9 +169,9 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
 ### 쓰는 법
 
 1. 사이드바 아래쪽(또는 프로젝트가 없는 첫 화면)의 **다른 PC에 접속**을 누르고 **로그인**한다. 브라우저에서 로그인하고 승인하면 이 PC로 돌아와 끝난다(PKCE와 loopback 복귀, `loopback.js`. Hub 기기 종류 `desktop`). PKCE를 모르는 예전 Hub에서는 대화상자의 8자리 코드를 브라우저에 입력한다. 키는 이 PC에 한 번 만들어 두고 같은 계정으로 다시 로그인해도 그대로 쓴다. 그래서 Hub가 로그인을 끝내도 페어링한 PC가 남는다(그 PC는 Hub가 보낸 `replacedBy`로 승인을 새 기기 id로 옮긴다). 로그아웃하면 키와 페어링이, 다른 계정으로 로그인하면 페어링이 지워진다.
-2. 목록에서 아직 연결하지 않은 PC의 **연결 요청**을 누른다. 대화상자에 6자리 확인 코드가 뜬다. 그 PC에는 확인 창이 바로 뜨고(보기만 허용, 제어 허용, 취소), 그 PC에 제어 권한으로 연결된 폰(푸시 알림 → 승인 시트, 생체 인증)에서도 승인할 수 있다. 코드가 같은지 보고 승인하면 끝난다. 대화상자를 닫아도 요청은 메인 프로세스에서 이어지고, 다시 열면 그 요청이 보인다. 대화상자를 닫았거나 창이 뒤에 있으면 끝났을 때 알림이 뜨고, 승인 알림을 누르면 그 PC가 열린다. 10분 안에 답이 없거나 거부되면 아무것도 저장하지 않는다.
-   - 코드는 양쪽이 각자 계산한다(SHA-256(`"mooner-ade request v1"` ‖ PC 키 ‖ 이 PC 키)). 이 PC는 Hub 목록의 PC 키로 연결하고, 그 PC가 계산해 돌려준 코드가 자기 것과 다르면 바로 중단한다. 승인하는 쪽은 자기가 고정한 PC 키로 계산하므로, Hub가 키를 바꿔치면 코드가 달라진다.
-   - 링크 방식도 그대로 쓸 수 있다. 접속할 PC의 설정 → 플러그인 → 원격 접속에서 **기기 추가**(보기만 또는 제어)를 눌러 나온 `moonerade://pair?…` 링크를 복사해, 이 대화상자에 붙여넣고 **확인** → 두 PC에 보이는 지문이 같은지 비교하고 **연결 요청**을 누른다. 그 PC의 확인 창에서 승인하면 끝난다.
+2. 목록에서 아직 연결하지 않은 PC의 **연결 요청**을 누른다. 대화상자에 QR 코드가 뜬다. 그 PC에 제어 권한으로 연결된 폰의 앱으로 스캔하고 **허용**(생체 인증)을 누르면, 이 PC가 QR 코드의 비밀로 그 PC와 페어링하고 끝난다. 비교할 코드는 없다. 그 PC에는 확인 창이 뜨지 않고 설정의 연결 요청 목록에 **거부**만 있다. 폰에는 푸시 알림도 가지만, 알림을 놓쳐도 QR 코드를 스캔하면 된다. 그 PC의 원격 접속 플러그인이 0.9.0보다 오래되었으면 업데이트하라고 안내하고 멈춘다. 대화상자를 닫아도 요청은 메인 프로세스에서 이어지고, 다시 열면 그 요청이 보인다. 대화상자를 닫았거나 창이 뒤에 있으면 끝났을 때 알림이 뜨고, 승인 알림을 누르면 그 PC가 열린다. 10분 안에 답이 없거나 거부되면 아무것도 저장하지 않는다.
+   - QR 코드(`moonerade://approve?v=1&h=&t=&d=&n=`)의 비밀 `t`가 페어링 psk가 된다. `d`는 이 PC의 Hub 기기 id로(로그인할 때 저장한 `deviceId`), 폰이 `pair/approve`에 같이 보내 그 PC가 `approve`와 기기 id가 모두 같은 요청만 승인하게 한다. 코드를 본 다른 기기가 같은 `approve`로 요청을 내도 거절된다. 이 PC는 요청에 그 해시(`approveId`)만 싣고, 폰이 스캔해 그 PC에 psk를 넘기면 그 PC가 `pair-now`로 알린다. 이 PC는 Hub 목록의 PC 키와 그 psk로 Noise IKpsk2 페어링을 하므로, Hub가 어느 쪽 키를 바꿔치든 handshake가 실패한다. 프로토콜은 mooner-ade-plugins `docs/REMOTE_ACCESS.md`의 "연결 요청".
+   - 링크 방식도 그대로 쓸 수 있다. 접속할 PC의 설정 → 플러그인 → 원격 접속에서 **기기 추가**를 눌러 나온 `moonerade://pair?…` 링크를 복사해, 이 대화상자에 붙여넣고 **연결 요청**을 누른다. 그 PC의 확인 창에서 보기만 또는 제어로 승인하면 끝난다.
 3. 목록에서 **접속**을 누르면 그 PC의 ADE가 새 창에 뜬다. 창 제목은 `<PC 이름> — Remote`이고, **앱 전체에 초록 테두리**가 있어 이 PC의 ADE와 구분된다(모달 뒤 배경에도 같은 테두리가 그려진다). 창은 PC마다 하나이고, 닫아도 이 ADE는 계속 켜져 있다.
 
 ### 구조 (`apps/desktop/src`)
@@ -146,6 +181,7 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
 - `remote.js`: 봉인 저장소(`remote.bin`, safeStorage — 대화상자를 처음 쓸 때 한 번 읽는다), `ade-remote://<호스트 해시>/` 프로토콜, PC마다 별도 세션(partition)의 창, 메인 창의 대화상자용 IPC(`ade:remote:*`). 창의 페이지는 인터넷으로 나갈 수 없고(요청은 모두 링크를 거친다) 권한 요청은 모두 거부된다.
 - `remote-preload.cjs`: 창에는 `AdeRemoteNative`(`client: 'desktop'`)만 준다. `adeDesktop`을 주지 않는 이유: 폴더 선택·업데이트·플러그인 설정이 이 PC에 작용하기 때문이다. 메인 프레임만 브리지를 쓴다(채팅의 샌드박스 iframe은 못 쓴다).
 - `remote-bridge.js`: 페이지 ↔ 앱 메시지(`transport.ts`의 계약).
+- 에이전트 버스: 연결이 열려 있고 control이며 호스트가 `hello.features`에 `bus`를 알리면, `remote.js`의 `busLinks()`/`busCall()`이 그 PC를 에이전트 버스에 내줍니다. PC가 보내는 `peer` 프레임은 `remote-link.js`의 `on.peer`가 받고, 같은 조건을 다시 확인한 뒤에만 `peers`와 `send`를 에이전트 버스에 넘깁니다. 자세한 것은 docs/AGENT_BUS.md "다른 PC의 채팅".
 
 ### 웹 UI
 
@@ -157,8 +193,8 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
 
 ### 검증
 
-- 단위: `tests/remote-link.test.mjs`(가짜 Hub와 가짜 상대 PC, 연결 요청의 승인·거부·취소·코드 불일치), `tests/remote-ui-proxy.test.mjs`(실제 `remote-ui.js`가 호스트), `tests/remote-bridge.test.mjs`, `tests/noise.test.mjs`.
-- 실제 앱: `node scripts/verify/t-remote-pc.mjs --plugins <mooner-ade-plugins>`. 격리된 Electron(별도 `ADE_USER_DATA_DIR`·`ADE_DATA_DIR`·`HOME`, Chromium mock keychain, 브라우저 없음)이 이 PC, 일회용 ADE 서버와 가짜 Hub가 다른 PC 역할이다. 로그인, 대화상자의 연결 요청(확인 코드 표시와 승인 뒤 페어링), 링크 페어링, 창, 초록 테두리(모달 포함), 네트워크 차단, 프로젝트·터미널 열기, 터미널에 끌어 놓은 파일의 업로드와 그 PC 경로 입력, 닫기, 연결 해제를 확인한다. `apps/web/dist`가 필요하다(`pnpm --filter @mooner/ade-web build`).
+- 단위: `tests/remote-link.test.mjs`(가짜 Hub와 가짜 상대 PC, 연결 요청의 QR 승인 뒤 페어링, 거부, 취소, 예전 플러그인, 바뀐 PC 키), `tests/remote-ui-proxy.test.mjs`(실제 `remote-ui.js`가 호스트), `tests/remote-bridge.test.mjs`, `tests/noise.test.mjs`.
+- 실제 앱: `node scripts/verify/t-remote-pc.mjs --plugins <mooner-ade-plugins>`. 격리된 Electron(별도 `ADE_USER_DATA_DIR`·`ADE_DATA_DIR`·`HOME`, Chromium mock keychain, 브라우저 없음)이 이 PC, 일회용 ADE 서버와 가짜 Hub가 다른 PC 역할이다. 로그인, 대화상자의 연결 요청(QR 코드 표시, 폰 승인 뒤 그 비밀로 페어링), 링크 페어링, 창, 초록 테두리(모달 포함), 네트워크 차단, 프로젝트·터미널 열기, 터미널에 끌어 놓은 파일의 업로드와 그 PC 경로 입력, 닫기, 연결 해제를 확인한다. `apps/web/dist`가 필요하다(`pnpm --filter @mooner/ade-web build`).
 
 ## 폰 종단 테스트 (실제 폰, 지문·실제 Hub 로그인·AI 사용 없이)
 

@@ -57,11 +57,12 @@ for (const agent of ['claude', 'codex']) {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-color-'));
     const executableArgs = agent === 'claude' ? [fileURLToPath(new URL('./fixtures/fake-claude-control.mjs', import.meta.url))] : [fixture, agent];
     const prepareLaunch = chatLaunchFiles(directory);
-    let session, prompt;
+    let session, prompt, settings;
     const open = options => openChatSession({ directory, cwd: directory, agent, executable: process.execPath, executableArgs,
       async prepare(root, context) {
         const launch = await prepareLaunch(root, context);
         prompt = launch.promptFile ? await readFile(launch.promptFile, 'utf8') : '';
+        settings = JSON.parse(await readFile(launch.settingsFile, 'utf8'));
         return launch;
       }, ...options });
     t.after(async () => { await session?.close(); await rm(directory, { recursive: true, force: true }); });
@@ -73,14 +74,18 @@ for (const agent of ['claude', 'codex']) {
     const id = session.state().sessionId;
     assert.ok(id);
     if (agent === 'claude') assert.match(prompt, /# Color chips/);
+    assert.equal(/# Working next to other chats/.test(prompt), agent === 'claude', 'the worktree guide is Claude only');
     const metaFile = path.join(chatFolder(directory, options.id), 'meta.json');
     assert.equal(JSON.parse(await readFile(metaFile, 'utf8')).colorChips, true);
+    if (agent === 'claude') { assert.equal(JSON.parse(await readFile(metaFile, 'utf8')).leanContext, true); assert.ok(settings.skillOverrides, 'a new chat lists fewer skills'); }
+    assert.equal(JSON.parse(await readFile(metaFile, 'utf8')).worktreeGuide, agent === 'claude' ? true : undefined);
     await session.close();
     session = await open(options);
     await session.send('again');
     await until(() => session.state().status === 'idle');
     assert.equal(session.state().sessionId, id);
-    if (agent === 'claude') assert.match(prompt, /# Color chips/);
+    if (agent === 'claude') { assert.match(prompt, /# Color chips/); assert.ok(settings.skillOverrides, 'and keeps it on resume'); }
+    assert.equal(/# Working next to other chats/.test(prompt), agent === 'claude', 'a resume keeps the same prompt');
     await session.close();
 
     const legacy = { id: 'legacy', env: { ...options.env, EXPECT_COLOR_CHIPS: 'no' } };
@@ -89,17 +94,41 @@ for (const agent of ['claude', 'codex']) {
     await session.send('legacy');
     await until(() => session.state().status === 'idle');
     assert.equal(session.state().sessionId, id);
-    if (agent === 'claude') assert.doesNotMatch(prompt, /# Color chips/);
+    if (agent === 'claude') { assert.doesNotMatch(prompt, /# Color chips/); assert.equal(settings.skillOverrides, undefined, 'an older chat keeps the skill list it started with'); }
+    if (agent === 'claude') assert.doesNotMatch(prompt, /# Working next to other chats/, 'an older chat never gets it');
   });
 }
 
-async function setup(t, agent) {
+async function setup(t, agent, extraEnv = () => ({})) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-test-'));
-  const events = [], options = { directory, id: 'chat', cwd: directory, agent, executable: process.execPath, executableArgs: [fixture, agent], onEvent: event => events.push(event) };
+  const events = [], options = { directory, id: 'chat', cwd: directory, agent, executable: process.execPath, executableArgs: [fixture, agent], env: extraEnv(directory), onEvent: event => events.push(event) };
   let session = await openChatSession(options);
   t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   return { directory, events, options, get session() { return session; }, async reopen() { await session.close(); session = await openChatSession(options); return session; } };
 }
+test('Cursor sends ADE formatting instructions without adding them to chat messages', async t => {
+  const ctx = await setup(t, 'cursor', directory => ({ FAKE_CHAT_PROMPT_LOG: path.join(directory, 'wire.txt') }));
+  const wire = () => readFile(ctx.options.env.FAKE_CHAT_PROMPT_LOG, 'utf8');
+  await ctx.session.warm();
+  ctx.session.setInteractiveUi(false);
+  await ctx.session.send('스크린샷을 보여줘');
+  await until(() => ctx.session.state().status === 'idle');
+  const first = await wire();
+  for (const heading of ['# File paths', '# Inline media in ADE Chat', '# Color chips']) assert.ok(first.includes(heading));
+  assert.doesNotMatch(first, /# UI blocks/);
+  assert.ok(first.endsWith('스크린샷을 보여줘'));
+
+  await ctx.reopen();
+  ctx.session.setInteractiveUi(true);
+  await ctx.session.send('다시 보여줘');
+  await until(() => ctx.session.state().status === 'idle');
+  assert.match(await wire(), /# UI blocks/);
+  assert.deepEqual(ctx.session.replay().events.filter(event => event.kind === 'user').map(event => event.text), ['스크린샷을 보여줘', '다시 보여줘']);
+
+  await ctx.session.send('/native-command args');
+  await until(() => ctx.session.state().status === 'idle');
+  assert.equal(await wire(), '/native-command args');
+});
 test('Codex manual compact remains busy until its turn completes', async t => {
   const { session, events } = await setup(t, 'codex');
   await session.send('/compact');
@@ -703,6 +732,30 @@ test('Claude: a reopened turn stays open while the CLI compacts, however long it
   await until(() => events.filter(event => event.kind === 'result').length === 2 && session.state().status === 'idle');
 });
 
+test('Claude: a reopened turn stays open while a foreground tool runs silently, then ends with its own result', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-quiet-tool-'));
+  const events = [];
+  const session = await openChatSession({ directory, id: 'quiet-tool', cwd: directory, quietMs: 60, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-stream.mjs', import.meta.url))], onEvent: event => events.push(event) });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+  await session.send('reopen-tool');
+  await until(() => events.some(event => event.kind === 'task' && event.phase === 'start' && event.toolUseId === 'toolu_slow'));
+  await new Promise(resolve => setTimeout(resolve, 240)); // 4x quietMs of silence while the tool runs
+  assert.equal(session.state().status, 'working');
+  await until(() => events.some(event => event.kind === 'message' && event.id === 'after-tool'));
+  await until(() => events.filter(event => event.kind === 'result').length === 2 && session.state().status === 'idle');
+});
+
+test('Claude: a reopened turn still falls back to idle while only a backgrounded tool runs', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-quiet-bgtool-'));
+  const events = [];
+  const session = await openChatSession({ directory, id: 'quiet-bgtool', cwd: directory, quietMs: 60, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-stream.mjs', import.meta.url))], onEvent: event => events.push(event) });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+  await session.send('reopen-bg-tool');
+  await until(() => events.some(event => event.kind === 'task' && event.phase === 'start' && event.toolUseId === 'toolu_slow'));
+  await until(() => session.state().status === 'idle'); // the turn does not wait for a background task
+  assert.deepEqual(session.state().liveTasks, ['toolu_slow']);
+});
+
 test('worktree cwd survives restart and is retained when the chat is forgotten', async t => {
   const { session, directory, reopen } = await setup(t, 'codex');
   const git = (...args) => promisify(execFile)('git', args, { cwd: directory });
@@ -778,6 +831,35 @@ test('Cursor: the picked model shows before the CLI answers, and the next messag
   await sent; await until(() => session.state().status === 'idle');
   assert.equal(session.state().model, 'composer-test');
   assert.deepEqual(session.state().capabilities.configOptions.map(option => option.id), ['model', 'fast']);
+});
+
+test('an idle Cursor chat ends its cursor-agent after the wait, with what it started, and the next message starts it again', { timeout: 30_000 }, async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-cursor-idle-'));
+  const spawned = [];
+  const session = await openChatSession({ directory, id: 'chat', cwd: directory, agent: 'cursor', executable: process.execPath, executableArgs: [fixture, 'cursor'], idleMs: 200, onEvent() {},
+    spawnProcess: (file, args, options) => { const proc = spawn(file, args, options); spawned.push(proc); return proc; } });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true }); });
+  await session.send('hello'); await until(() => session.state().status === 'idle');
+  assert.equal(spawned.length, 1);
+  await new Promise(resolve => spawned[0].once('close', resolve)); await new Promise(resolve => setImmediate(resolve));
+  await session.send('again'); await until(() => spawned.length === 2 && session.state().status === 'idle');
+  assert.equal(session.state().error ?? null, null, 'the chat came back without an error');
+});
+
+test('the idle stop is not shown as an error when the CLI ends with exit code 1 (taskkill on Windows)', { timeout: 30_000 }, async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-idle-exit-'));
+  const events = [], spawned = [];
+  const session = await openChatSession({ directory, id: 'chat', cwd: directory, agent: 'cursor', executable: process.execPath, executableArgs: [fixture, 'cursor'], idleMs: 200, onEvent: event => events.push(event),
+    spawnProcess: (file, args, options) => {
+      const proc = spawn(file, args, options), emit = proc.emit.bind(proc);
+      proc.emit = (name, code, signal, ...rest) => name === 'close' ? emit(name, 1, null, ...rest) : emit(name, code, signal, ...rest); // what taskkill /F leaves behind
+      spawned.push(proc); return proc;
+    } });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true }); });
+  await session.send('hello'); await until(() => session.state().status === 'idle');
+  await new Promise(resolve => spawned[0].once('close', resolve)); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(session.state().error ?? null, null);
+  assert.equal(events.some(event => event.kind === 'error'), false);
 });
 
 const cursorModelId = 'cursor-test[effort=high,fast=false]';

@@ -147,12 +147,102 @@ test('the store is sealed and fails closed', t => {
   assert.equal(locked.load().enabled, true);
   assert.deepEqual(locked.state.approved, {});
   assert.equal(locked.problem, 'unavailable');
-  assert.throws(() => locked.save({ version: 1, enabled: true }), /암호화/);
+  const sealed = fs.readFileSync(file);
+  assert.throws(() => locked.save({ version: 1, enabled: true }), { code: 'ENCRYPTION_UNAVAILABLE' });
+  assert.deepEqual(fs.readFileSync(file), sealed);
+  let unlocked = false;
+  const recovering = createPluginStore({ file, crypto: {
+    isEncryptionAvailable: () => unlocked,
+    decryptString: blob => sealer(unlocked).decryptString(blob)
+  } });
+  recovering.load();
+  assert.deepEqual(recovering.state.approved, {});
+  assert.equal(recovering.retryUnavailable(), false);
+  unlocked = true;
+  assert.equal(recovering.retryUnavailable(), true);
+  assert.equal(recovering.state.approved.example.hash, 'a'.repeat(64));
   fs.writeFileSync(file, 'garbage');
   const broken = createPluginStore({ file, crypto: sealer() });
   assert.equal(broken.load().enabled, true);
   assert.deepEqual(broken.state.data, {});
   assert.equal(broken.problem, 'unreadable');
+});
+
+const HUB = { account: '무너', at: 1, deviceId: 'dev-1', access: 'a'.repeat(30), refresh: 'r'.repeat(30), accessExpiresAt: 9e12 };
+const gated = () => { const gate = { on: false }; return { gate, crypto: { isEncryptionAvailable: () => gate.on, decryptString: blob => sealer(gate.on).decryptString(blob), encryptString: text => sealer(gate.on).encryptString(text) } }; };
+
+test('a sealed file that cannot be read right now is never replaced by an empty one', t => {
+  const root = temp(t), file = path.join(root, 'plugins.bin');
+  const store = createPluginStore({ file, crypto: sealer() });
+  store.save({ version: 1, enabled: true, hub: HUB, approved: { example: { hash: 'a'.repeat(64), folder: 'example', version: '1', approvedAt: 1 } } });
+  const saved = fs.readFileSync(file);
+  // A read error that is not "file missing" (here: a folder in its place) is a problem of now, not an empty file.
+  fs.renameSync(file, `${file}.keep`);
+  fs.mkdirSync(file);
+  const flaky = createPluginStore({ file, crypto: sealer() });
+  flaky.load();
+  assert.equal(flaky.state.hub.secret, null);
+  assert.equal(flaky.blocked, true);
+  assert.equal(flaky.problem, 'unreadable');
+  assert.throws(() => flaky.update(state => ({ ...state, hub: null })), { code: 'ENCRYPTION_UNAVAILABLE' });
+  assert.throws(() => flaky.update(state => ({ ...state, approved: {} })), { code: 'ENCRYPTION_UNAVAILABLE' });
+  assert.ok(fs.statSync(file).isDirectory(), 'nothing was written over it');
+  fs.rmdirSync(file);
+  fs.renameSync(`${file}.keep`, file);
+  assert.equal(flaky.retryUnavailable(), true, 'the next try reads it');
+  assert.equal(flaky.state.hub.secret.access, HUB.access);
+  assert.equal(flaky.state.approved.example.version, '1');
+  assert.deepEqual(fs.readFileSync(file), saved);
+});
+
+test('a sealed file that never opens although the key works is kept aside before it is replaced', t => {
+  const root = temp(t), file = path.join(root, 'plugins.bin');
+  createPluginStore({ file, crypto: sealer() }).save({ version: 1, enabled: true, hub: HUB });
+  fs.writeFileSync(file, 'garbage');
+  const store = createPluginStore({ file, crypto: sealer() });
+  store.load();
+  assert.equal(store.blocked, false, 'waiting would never end');
+  assert.equal(store.problem, 'unreadable');
+  store.update(state => ({ ...state, hub: null, approved: {} }));
+  assert.equal(store.problem, null);
+  const copies = fs.readdirSync(root).filter(name => name.startsWith('plugins.bin.bad-'));
+  assert.equal(copies.length, 1);
+  assert.equal(fs.readFileSync(path.join(root, copies[0]), 'utf8'), 'garbage');
+});
+
+test('a broken plugins.json does not drop the sign-ins that plugins.bin still has', t => {
+  const root = temp(t), file = path.join(root, 'plugins.bin');
+  const token = `ghp_${'x'.repeat(30)}`;
+  createPluginStore({ file, crypto: sealer() }).save({ version: 1, enabled: true, hub: HUB, github: { login: 'octo', token, via: 'pat', at: 1 } });
+  fs.writeFileSync(path.join(root, 'plugins.json'), '{ broken');
+  const store = createPluginStore({ file, crypto: sealer() });
+  store.load();
+  assert.equal(store.state.hub.account, '무너');
+  assert.equal(store.state.github.login, 'octo');
+  assert.equal(store.state.github.token, token);
+  assert.equal(store.problem, null, 'a new plugins.json was written');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'plugins.json'), 'utf8')).hub.account, '무너');
+  assert.equal(fs.readdirSync(root).filter(name => name.startsWith('plugins.json.bad-')).length, 1);
+  store.update(state => ({ ...state, approved: {} }));
+  assert.equal(createPluginStore({ file, crypto: sealer() }).load().hub.account, '무너');
+});
+
+test('settings of an earlier version inside a plugins.bin that cannot be opened yet wait for it instead of being replaced by defaults', t => {
+  const root = temp(t), file = path.join(root, 'plugins.bin');
+  createPluginStore({ file, crypto: sealer() }).save({ version: 1, enabled: true, updateMode: 'auto', hub: HUB });
+  fs.rmSync(path.join(root, 'plugins.json')); // what an earlier version left: everything inside plugins.bin
+  const { gate, crypto } = gated();
+  const store = createPluginStore({ file, crypto });
+  store.load();
+  assert.equal(store.blocked, true);
+  assert.throws(() => store.update(state => ({ ...state, enabled: false })), { code: 'ENCRYPTION_UNAVAILABLE' });
+  assert.ok(!fs.existsSync(path.join(root, 'plugins.json')), 'no plugins.json from defaults');
+  assert.equal(store.retryUnavailable(), false);
+  gate.on = true;
+  assert.equal(store.retryUnavailable(), true);
+  assert.equal(store.state.enabled, true);
+  assert.equal(store.state.updateMode, 'auto');
+  assert.equal(store.state.hub.account, '무너');
 });
 
 test('views and terminal additions are limited to what was declared', () => {
@@ -333,6 +423,19 @@ test('update requests are answered by MoonerADE itself, never by the local serve
     ['app/update', { force: true }, { pluginId: 'example', apiVersion: 1 }]
   ], 'fields outside the contract are dropped; the asking plugin and its API version are named');
   assert.deepEqual(server, []);
+});
+
+test('plugins/list answers a phone with one read-only row per plugin and nothing else', async t => {
+  const { child, server } = await workspaceHost(t, manifest({ workspace: true }));
+  child.emit('message', { type: 'workspace', op: 'api', session: 's1', id: 1, action: 'plugins/list', input: { folder: 'x' } });
+  for (let i = 0; i < 50 && !child.sent.some(message => message.id === 1); i++) await new Promise(resolve => setTimeout(resolve, 5));
+  const reply = child.sent.find(message => message.id === 1);
+  assert.equal(reply.ok, true);
+  const row = reply.value.plugins.find(item => item.id === 'example');
+  assert.ok(row, 'the asking plugin is listed');
+  assert.equal(row.self, true);
+  assert.deepEqual(Object.keys(row).sort(), ['builtin', 'description', 'enabled', 'error', 'id', 'name', 'self', 'state', 'update', 'version'], 'no folder, hash, env, tools or sign-in state');
+  assert.deepEqual(server, [], 'never reaches the local server');
 });
 
 test('workspace requests and answers are relayed under the plugin id, and end with the host', async t => {
@@ -525,6 +628,7 @@ test('MCP servers and single tools can be turned off; the choice is sealed and r
   manager.setMcp('example', { tool: 'run', enabled: true });
   assert.equal(terminals.at(-1).plugins[0].mcp.disabledTools, undefined);
   assert.equal(store.state.mcp.example, undefined);
+  assert.equal(store.state.mcp.example, undefined, 'nothing left of the choices once all are back to the default');
   assert.throws(() => manager.setMcp('example', { tool: "it's", enabled: false }), /도구 이름/);
   assert.throws(() => manager.setMcp('missing', { enabled: false }), /MCP/);
 

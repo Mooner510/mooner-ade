@@ -1,7 +1,8 @@
 import { readBody } from './plugin-updates.js';
 import { observeSignature } from './release-signature.js';
+import { CHECK_PLUGIN_STORAGE } from './secure-storage.js';
 import { app, dialog, Notification } from 'electron';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,6 +11,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { compareVersions, createDeclined, createFailures, describeFailure, describeReasons, isNewer, isPrerelease, normalizeReport, pickRelease, pluginApiSupported, staleUpdateDirs, unknownReport, VERSION_PATTERN } from './update-policy.js';
 import { APPLY, HELPER_STARTED, helperCommandLine, startHelperArguments, startHelperScript } from './update-windows.js';
+import { APPLY_MAC, MAC_UPDATE_WORK } from './update-mac.js';
 
 export { UPDATE_CHECK_INTERVAL_MS } from './update-policy.js';
 
@@ -27,7 +29,7 @@ export { UPDATE_CHECK_INTERVAL_MS } from './update-policy.js';
 // Terminals live in the pty-host, outside the app (apps/local-server/src/pty-host.js): just before the restart the app asks it to keep
 // them, and the restarted app takes them over, so agents and commands running in them simply go on. Restored sessions make the app
 // look busy almost all the time, so the updater asks about work that would actually be interrupted. There is no idle wait.
-// The previous version is not kept (the new files are mirrored over it), and the scratch folder is removed after the helper has run.
+// A remote macOS update keeps the previous version until the new remote link is online.
 
 // Only a packaged copy (exe + resources/app, or MoonerADE.app/Contents/Resources/app) updates itself;
 // `pnpm dev` / `pnpm start` run from the source tree, even inside a renamed Electron bundle.
@@ -42,23 +44,6 @@ const run = (file, args, env = {}) => new Promise((resolve, reject) => {
   child.once('error', reject);
   child.once('exit', code => code === 0 ? resolve() : reject(new Error(`${path.basename(file)} exit ${code}`)));
 });
-
-// $1 pid, $2 staged new bundle, $3 installed bundle, $4 backup path, $5 stage folder and $6 work folder to delete afterwards.
-// Renames stay on one volume (the stage sits next to the install), so the swap is quick and rolls back on failure.
-const APPLY_MAC = `#!/bin/sh
-while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
-if mv "$3" "$4"; then
-  if mv "$2" "$3"; then
-    /usr/bin/xattr -cr "$3" 2>/dev/null
-    rm -rf "$4"
-  else
-    mv "$4" "$3"
-  fi
-fi
-# $7, the executable's name, starts it directly so it keeps this environment (an isolated ADE_USER_DATA_DIR run); open(1) would drop it.
-if [ -n "$7" ]; then "$3/Contents/MacOS/$7" >/dev/null 2>&1 & else /usr/bin/open "$3"; fi
-rm -rf "$5" "$6"
-`;
 
 // The current status can also be read by a renderer that missed an event while starting or reloading.
 let status = null;
@@ -180,12 +165,26 @@ export async function applyDownloadedUpdate({ window, getBusy, beforeRestart }) 
 // No dialog on the PC: the person is at the phone. The PC only sees the progress and a notification.
 const coded = (message, code) => Object.assign(new Error(message), { code });
 
-export async function remoteUpdateStatus({ repo, asset, beta }) {
+// A phone opens its info page often, and each time this asked GitHub twice: the answer is kept for a few minutes (and asked once at a time), so
+// the next open, or a tap on "다시 확인" right after one, is answered at once. A failed check is not kept. `staged` is read fresh: it is local.
+const REMOTE_STATUS_TTL_MS = 5 * 60_000;
+const remoteLatest = new Map();
+export const clearRemoteStatusCache = () => remoteLatest.clear();
+async function latestForRemote({ repo, asset, beta }, now = Date.now()) {
+  const key = `${repo}|${asset}|${beta ? 'beta' : 'stable'}|${app.getVersion()}`, kept = remoteLatest.get(key);
+  if (kept && (kept.pending || now - kept.at < REMOTE_STATUS_TTL_MS)) return kept.pending ?? kept.latest;
+  const pending = (async () => {
+    const seen = await probeLatest(repo, beta);
+    return seen && !isNewer(seen, app.getVersion()) ? null : (await newerRelease(repo, asset, beta))?.version ?? null;
+  })();
+  remoteLatest.set(key, { pending, at: now });
+  try { const latest = await pending; remoteLatest.set(key, { latest, at: Date.now() }); return latest; }
+  catch (error) { remoteLatest.delete(key); throw error; }
+}
+export async function remoteUpdateStatus(target) {
   const current = app.getVersion(), staged = pendingUpdate?.version ?? null;
   if (!portable()) return { current, supported: false, latest: null, staged };
-  const seen = await probeLatest(repo, beta);
-  const latest = seen && !isNewer(seen, current) ? null : (await newerRelease(repo, asset, beta))?.version ?? null;
-  return { current, supported: true, latest, staged };
+  return { current, supported: true, latest: await latestForRemote(target), staged };
 }
 
 // Downloads (or takes the one already downloaded) and installs the newest release, after two checks the PC's own update does not make:
@@ -211,9 +210,13 @@ export async function remoteUpdate({ repo, asset, beta, window, getBusy, beforeR
       if (!pluginApiSupported(versions, apiVersion)) throw coded(`v${current.version}에서는 원격 접속을 쓸 수 없어 PC에서만 업데이트할 수 있습니다.`, 'INCOMPATIBLE');
       const report = await readBusy(getBusy);
       if (report.busy && !force) return { busy: true, version: current.version, reasons: describeReasons(report.reasons) };
+      if (current.verifyRemoteRestart) {
+        try { await current.verifyRemoteRestart(); }
+        catch { throw coded('새 버전에서 보안 저장소를 열 수 없어 원격 접속을 유지할 수 없습니다. 현재 버전을 계속 실행합니다.', 'SECURE_STORAGE_UNAVAILABLE'); }
+      }
       if (pendingUpdate !== current || applying) throw coded('이미 업데이트를 설치하는 중입니다.', 'UPDATING');
       if (Notification.isSupported()) new Notification({ title: '업데이트', body: `원격 기기에서 v${current.version} 업데이트를 시작했습니다.` }).show();
-      await restartNow({ current, window, beforeRestart, quitAfterMs: 1500, onFailure: error => { throw coded(`업데이트하지 못했습니다: ${describeFailure(error)}`, 'FAILED'); } });
+      await restartNow({ current, window, beforeRestart, remote: true, quitAfterMs: 1500, onFailure: error => { throw coded(`업데이트하지 못했습니다: ${describeFailure(error)}`, 'FAILED'); } });
       return { busy: false, version: current.version, restarting: true };
     } finally {
       if (pendingUpdate === current && !applying) showPrepared(window);
@@ -448,8 +451,9 @@ async function prepareUpdate({ version, file, signature, kind, window, autoDownl
     progress.close();
     pendingUpdate = {
       version, autoDownload, onQuit: false, getCountdownPosition, appDir: staged.appDir,
+      verifyRemoteRestart: staged.verifyRemoteRestart && (() => staged.verifyRemoteRestart(work)),
       discard() { try { staged.discard(); } finally { fs.rmSync(work, { recursive: true, force: true }); } },
-      launch: () => staged.launch({ work }),
+      launch: remote => staged.launch({ work, remote }),
     };
     failures.clear(version);
     return pendingUpdate;
@@ -464,10 +468,10 @@ async function prepareUpdate({ version, file, signature, kind, window, autoDownl
 }
 
 const RESTART_DELAY_MS = 10_000;
-async function launchPrepared(current, window) {
+async function launchPrepared(current, window, remote) {
   const progress = progressWindow(window);
   progress.set('설치를 위해 앱을 다시 시작합니다…');
-  await current.launch();
+  await current.launch(remote);
   if (!current.autoDownload && window && !window.isDestroyed()) {
     progress.close({ kind: 'countdown', restartAt: Date.now() + RESTART_DELAY_MS, position: current.getCountdownPosition?.() });
     await new Promise(resolve => setTimeout(resolve, RESTART_DELAY_MS));
@@ -476,10 +480,10 @@ async function launchPrepared(current, window) {
 
 // `quitAfterMs` leaves a moment before the quit, for a remote request to get its answer back before the link goes down with the app.
 // `onFailure` is the PC's error box; a remote request takes the error back instead (nobody may be at the PC to close a box).
-async function restartNow({ current, window, beforeRestart, quitAfterMs = 0, onFailure = reportUpdateFailure }) {
+async function restartNow({ current, window, beforeRestart, remote = false, quitAfterMs = 0, onFailure = reportUpdateFailure }) {
   startingRestart = true;
   try {
-    await launchPrepared(current, window);
+    await launchPrepared(current, window, remote);
     pendingUpdate = null;
     applying = true;
     failures.clear(current.version);
@@ -554,26 +558,38 @@ async function stageMac({ zip, progress }) {
   catch { throw new Error(`${parent} 폴더에 쓸 수 없습니다. 앱을 쓰기 가능한 폴더(예: /Applications)로 옮긴 뒤 다시 시도하세요.`); }
   try {
     const next = path.join(stage, path.basename(target));
+    const executable = path.join(next, 'Contents', 'MacOS', path.basename(process.execPath));
     await run('/usr/bin/ditto', ['-x', '-k', zip, stage]);
     fs.rmSync(zip);
-    if (!fs.existsSync(path.join(next, 'Contents', 'MacOS', path.basename(process.execPath)))) throw new Error('업데이트 파일 구성이 올바르지 않습니다.');
+    if (!fs.existsSync(executable)) throw new Error('업데이트 파일 구성이 올바르지 않습니다.');
     progress.set('서명 확인 중…');
     await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', next]);
     // A certificate-signed install only takes an update signed by the same certificate: a different signer would reset the privacy grants and
     // is not ours. An ad hoc install (before the certificate) takes any build; that is how it moves over.
-    const installed = await requirement(target).catch(() => '');
-    if (installed.includes('certificate leaf') && installed !== await requirement(next)) throw new Error('새 버전의 서명이 설치된 앱과 다릅니다.');
+    const installed = await requirement(target);
+    if (!installed) throw new Error('설치된 앱의 서명 조건을 읽지 못했습니다.');
+    if (!installed.startsWith('cdhash ') && installed !== await requirement(next)) throw new Error('새 버전의 서명이 설치된 앱과 다릅니다.');
     return {
       appDir: path.join(next, 'Contents', 'Resources', 'app'),
+      verifyRemoteRestart(work) {
+        const runtime = path.join(next, 'Contents', 'Resources', 'runtime');
+        if (!fs.existsSync(path.join(runtime, 'keychain-helper')) ||
+            !fs.existsSync(path.join(next, 'Contents', 'Resources', 'app', 'apps', 'desktop', 'src', 'update-mac.js'))) throw new Error('원격 재시작을 확인할 수 없는 버전입니다.');
+        const env = { ...process.env, ADE_USER_DATA_DIR: path.join(work, 'storage-check') };
+        const file = path.join(app.getPath('userData'), 'plugins.bin');
+        return new Promise((resolve, reject) => {
+          execFile(executable, [CHECK_PLUGIN_STORAGE, file], { env, timeout: 35_000, killSignal: 'SIGKILL' }, error => error ? reject(error) : resolve());
+        });
+      },
       discard() { fs.rmSync(stage, { recursive: true, force: true }); },
-      async launch({ work }) {
+      async launch({ work, remote }) {
         const script = path.join(work, 'apply.sh');
         fs.writeFileSync(script, APPLY_MAC, { mode: 0o700 });
         // Detached with no stdio, so the helper outlives the app and finishes the swap once the app's process is gone.
         // The pty-host address is this run's; the restarted app finds its host itself.
-        const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('ADE_PTY_')));
-        const relaunch = process.env.ADE_USER_DATA_DIR ? path.basename(process.execPath) : '';
-        const helper = spawn('/bin/sh', [script, String(process.pid), next, target, path.join(stage, 'previous.app'), stage, work, relaunch], { detached: true, stdio: 'ignore', env });
+        const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('ADE_PTY_') && name !== MAC_UPDATE_WORK));
+        const helper = spawn('/bin/sh', [script, String(process.pid), next, target, path.join(stage, 'previous.app'), stage, work,
+          path.basename(process.execPath), process.env.ADE_USER_DATA_DIR ? 'yes' : '', remote ? 'yes' : ''], { detached: true, stdio: 'ignore', env });
         await new Promise((resolve, reject) => { helper.once('spawn', resolve); helper.once('error', reject); });
         helper.unref();
       },
@@ -594,7 +610,10 @@ export function sweepStaleUpdates(now = Date.now()) {
       const entries = fs.readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isDirectory()).flatMap(entry => {
         try { return [{ name: entry.name, mtimeMs: fs.statSync(path.join(dir, entry.name)).mtimeMs }]; } catch { return []; }
       });
-      for (const name of staleUpdateDirs(entries, now)) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+      for (const name of staleUpdateDirs(entries, now)) {
+        const folder = path.join(dir, name);
+        if (!fs.existsSync(path.join(folder, 'previous.app'))) fs.rmSync(folder, { recursive: true, force: true });
+      }
     } catch { /* unreadable folder: nothing to clean */ }
   }
 }

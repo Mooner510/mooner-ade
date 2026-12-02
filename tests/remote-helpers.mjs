@@ -3,7 +3,7 @@
 // socket the fake answers it itself as the PC does (a Noise responder with the plugin's session protocol), which is all the client sees.
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { createChannel, createHandshake, fingerprint, keyPair, pairingPsk, prologue, safetyCode } from '../apps/desktop/src/vendor/noise.js';
+import { approveId, createChannel, createHandshake, fingerprint, keyPair, pairingPsk, prologue } from '../apps/desktop/src/vendor/noise.js';
 
 const { WebSocketServer } = createRequire(new URL('../apps/local-server/package.json', import.meta.url))('ws');
 
@@ -22,10 +22,19 @@ export async function fakeHub(t, { approve = true, ...first } = {}) {
   const defaults = { hostId: 'host-1', hostName: '작업 PC', api: () => ({}), onWs: null, hello: { api: ['snapshot', 'ui/manifest', 'ui/file'], messages: ['subscribe'], features: [] }, scope: 'control' };
   const makeHost = (spec, own) => {
     const host = { ...defaults, ...spec, hostKey: keyPair(), secret: Buffer.alloc(32, hosts.size + 7) };
-    Object.assign(own, { online: true, closeNext: null, sessions: [], pairings: [], requests: [], answerRequest: 'approve', connects: 0, knownKeys: new Set() });
+    Object.assign(own, { online: true, closeNext: null, sessions: [], pairings: [], requests: [], answerRequest: null, grantPsk: null, connects: 0, knownKeys: new Set() });
     host.state = own;
     host.pairLink = () => `moonerade://pair?v=1&k=${b64url(host.hostKey.publicKey)}&h=${host.hostId}&t=${b64url(host.secret)}&n=${encodeURIComponent(host.hostName)}`;
     host.hostFingerprint = () => fingerprint(host.hostKey.publicKey);
+    // A phone scanned the QR code of the waiting request (`link`, moonerade://approve?…): the PC takes the psk and tells the asking PC to pair.
+    host.approveRequest = link => {
+      const psk = pairingPsk(Buffer.from(new URL(link).searchParams.get('t'), 'base64url'));
+      const asking = own.sessions.findLast(item => item.mode === 'request');
+      // Like the plugin: the request must carry the QR code's approve id and come from the device the code names (`d`).
+      if (!asking || asking.messages[0]?.approve !== approveId(psk) || asking.deviceId !== new URL(link).searchParams.get('d')) throw new Error('no request for that QR code');
+      own.grantPsk = psk; own.grantScope = asking.messages[0].scope;
+      asking.send({ t: 'pair-now' }); setTimeout(() => asking.ws.close(1000), 50);
+    };
     hosts.set(host.hostId, host);
     return host;
   };
@@ -79,7 +88,8 @@ export async function fakeHub(t, { approve = true, ...first } = {}) {
   function answer(ws, mode, host) {
     const { hostId, hostName, hostKey, secret, scope, hello, api, onWs, state: mine } = host;
     mine.connects++;
-    const sess = { ws, mode, messages: [], sent: [] };
+    // The Hub names the device behind the token (the fake has one signed-in device at a time).
+    const sess = { ws, mode, messages: [], sent: [], deviceId: `desktop-${state.enrolls}` };
     mine.sessions.push(sess);
     let noise = null, channel = null, stage = 'handshake';
     const send = value => { for (const part of channel.seal(Buffer.from(JSON.stringify(value)))) ws.send(part); };
@@ -88,7 +98,7 @@ export async function fakeHub(t, { approve = true, ...first } = {}) {
       try {
         const frame = Buffer.from(raw);
         if (stage === 'handshake') {
-          noise = createHandshake({ initiator: false, prologue: prologue({ pattern: mode, transport: 'relay', hostId }), s: hostKey, psk: mode === 'pair' ? pairingPsk(secret) : null });
+          noise = createHandshake({ initiator: false, prologue: prologue({ pattern: mode, transport: 'relay', hostId }), s: hostKey, psk: mode === 'pair' ? mine.grantPsk ?? pairingPsk(secret) : null });
           noise.readMessage(frame);
           // A PC answers only the keys it paired (an empty set: nobody is restricted yet, as before any pairing).
           if (mode === 'session' && mine.knownKeys.size && !mine.knownKeys.has(Buffer.from(noise.remoteStatic).toString('base64'))) return ws.close(4003, 'unknown key');
@@ -105,17 +115,14 @@ export async function fakeHub(t, { approve = true, ...first } = {}) {
         if (message.t === 'start') send({ t: 'hello', host: { id: hostId, name: hostName, platform: 'darwin', version: '0.7.0' }, session: 's1', scope, ...hello });
         else if (message.t === 'pair') {
           mine.pairings.push(message);
-          if (mine.denyPair) { send({ t: 'pair-denied' }); ws.close(4003, 'denied'); } else { mine.knownKey = sess.clientKey; mine.knownKeys.add(Buffer.from(sess.clientKey).toString('base64')); send({ t: 'paired', scope, host: { id: hostId, name: hostName } }); setTimeout(() => ws.close(1000), 50); }
+          const granted = mine.grantPsk ? mine.grantScope : scope;
+          mine.grantPsk = null;   // an approved request's psk is good for one pairing
+          if (mine.denyPair) { send({ t: 'pair-denied' }); ws.close(4003, 'denied'); } else { mine.knownKey = sess.clientKey; mine.knownKeys.add(Buffer.from(sess.clientKey).toString('base64')); send({ t: 'paired', scope: granted, host: { id: hostId, name: hostName } }); setTimeout(() => ws.close(1000), 50); }
         } else if (message.t === 'request') {
-          // A connection request: the code from the keys this PC sees, then the owner's answer ('approve', 'deny', or null: never).
+          // A connection request: pending until a phone approves (approveRequest), or 'deny'. `oldPlugin`: one that still compares codes.
           mine.requests.push(message);
-          send({ t: 'request-pending', code: mine.requestCode ?? safetyCode(hostKey.publicKey, sess.clientKey) });
-          const answer = mine.answerRequest;
-          if (answer) setTimeout(() => {
-            if (answer === 'deny') { send({ t: 'pair-denied' }); ws.close(4003, 'denied'); return; }
-            mine.knownKeys.add(Buffer.from(sess.clientKey).toString('base64'));
-            send({ t: 'paired', scope: message.scope, host: { id: hostId, name: hostName } }); setTimeout(() => ws.close(1000), 50);
-          }, 30);
+          send(mine.oldPlugin ? { t: 'request-pending', code: '123 456' } : { t: 'request-pending', v: 2 });
+          if (mine.answerRequest === 'deny') setTimeout(() => { send({ t: 'pair-denied' }); ws.close(4003, 'denied'); }, 30);
         } else if (message.t === 'ws') onWs?.(message.message, sess);
         else if (message.t === 'ping') send({ t: 'pong' });
         else if (message.t === 'api') {
@@ -129,7 +136,7 @@ export async function fakeHub(t, { approve = true, ...first } = {}) {
   const hub = {
     url: `http://127.0.0.1:${server.address().port}`, state, hostId: primary.hostId, hostName: primary.hostName, hostKey: primary.hostKey, secret: primary.secret,
     // The link the other PC's settings show.
-    pairLink: primary.pairLink, hostFingerprint: primary.hostFingerprint,
+    pairLink: primary.pairLink, hostFingerprint: primary.hostFingerprint, approveRequest: primary.approveRequest,
     addHost: spec => makeHost(spec, {}),
     // The browser after approving a PKCE sign-in: back to the loopback address the app sent, with the one-time code.
     approveLoopback: (request = `e${state.enrolls}`) => fetch(`${state.enrollBody.redirect}?request=${request}&code=ahc_back`),

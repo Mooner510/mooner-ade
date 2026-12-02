@@ -1,11 +1,12 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react';
-import { isRemote } from './transport';
+import { ApiError, call, can, isRemote, remoteClient } from './transport';
 import qrcode from 'qrcode-generator';
 import { Icon, IconButton, type IconName } from './Icon';
 import { copyText } from './toast';
 import { Modal } from './views';
 import { chooseFolder } from './api';
 import { PluginMarket } from './PluginMarket';
+import { PluginNotes, versionAfter, type PluginNote } from './PluginNotes';
 
 // Mirrors snapshot() in apps/desktop/src/plugin-core.js. Turning plugins on, approving one and installing a zip are
 // confirmed by the desktop app in native dialogs; these calls only start them. What a plugin shows here is plain text, never markup.
@@ -51,12 +52,16 @@ export type PluginApiStatus = 'supported' | 'deprecated' | 'removed' | 'unsuppor
 export type HubPlugin = {
   id: string; name: string; description: string; version: string; size: number; grants: HubGrants; publishedAt: number | null;
   apiVersion?: number | null; apiStatus?: PluginApiStatus | null; sha256?: string;
+  // The notes up to the version the Hub serves, newest first.
+  notes?: PluginNote[];
   installed: { version: string; apiVersion?: number | null } | null; updateAvailable: boolean;
   // A plugin that ships with the app owns this id.
   reserved: boolean;
 };
 export type HubState = {
   available: boolean; host: string | null; signedIn: boolean; account: string | null; error: string | null;
+  // Signed in, but the saved sign-in cannot be opened right now (keychain locked or not approved): it comes back by itself.
+  locked?: boolean;
   device: { userCode: string | null; verifyUrl: string; expiresAt: number } | null;
   catalog: { status: 'idle' | 'loading' | 'ok' | 'error'; error: string | null; checkedAt: number | null; plugins: HubPlugin[] } | null;
 };
@@ -78,6 +83,8 @@ export type PluginInfo = {
   console?: boolean;
   commands?: string[]; slash?: string[]; envPrefix?: string | null; env?: string[]; tools?: PluginTools | null;
   setup?: ManifestStep[]; update?: PluginUpdate | null;
+  // The plugin's own patch notes (changelog.json in its package), newest first.
+  notes?: PluginNote[];
 };
 export type PluginsState = { available: boolean; problem: 'unavailable' | 'unreadable' | null; error: string | null; enabled: boolean; dir: string; plugins: PluginInfo[]; updateMode: UpdateMode; github?: GithubAccount; hub?: HubState; message?: string | null };
 export type PluginsBridge = {
@@ -196,7 +203,7 @@ export function PluginPanel({ plugin, wide, toggleWide, onSettings, onClose }: {
 const actionClass = (action: ViewAction) => [action.primary && 'primary', action.danger && 'danger'].filter(Boolean).join(' ') || undefined;
 
 // Drawn from the module grid as SVG elements, so nothing a plugin sends is injected as markup.
-function QrCode({ text, label, size = 200 }: { text: string; label: string; size?: number }) {
+export function QrCode({ text, label, size = 200 }: { text: string; label: string; size?: number }) {
   const cells = useMemo(() => {
     try {
       const code = qrcode(0, 'M');
@@ -314,6 +321,56 @@ function BusyButton({ busy, running, className, onClick, icon, children, title }
   </button>;
 }
 
+// The plugin page on a phone: the PC's plugins, read only, and updating the ones that have an update. Installing, approving and switching one on or off
+// start code with this app's rights and are asked at the PC (plugin-core.js appAction answers only `plugins/list`, `plugins/update-status`, `plugins/update`).
+type RemotePluginRow = { id: string; name: string; version: string | null; description: string; state: State; error: string | null; builtin: boolean; enabled: boolean; self: boolean };
+type RemotePluginUpdate = { id: string; available: boolean; latest: string | null; status: string; error: string | null; expected: object; self: boolean };
+export const canListRemotePlugins = () => isRemote && can('plugins/list');
+function RemotePlugins() {
+  const [rows, setRows] = useState<RemotePluginRow[] | null>(null), [updates, setUpdates] = useState<Record<string, RemotePluginUpdate>>({});
+  const [busy, setBusy] = useState(''), [note, setNote] = useState(''), [checking, setChecking] = useState(true);
+  const load = () => {
+    setChecking(true);
+    // The list is instant; the update check asks GitHub and the Hub on the PC, so it fills in afterwards.
+    void call<{ plugins: RemotePluginRow[] }>('plugins/list').then(value => setRows(value.plugins), (error: Error) => { setRows([]); setNote(error.message); });
+    const asked = can('plugins/update-status') ? call<{ plugins: RemotePluginUpdate[] }>('plugins/update-status').then(value => setUpdates(Object.fromEntries(value.plugins.map(item => [item.id, item]))), () => setNote(previous => previous || '업데이트를 확인하지 못했습니다.')) : Promise.resolve();
+    void asked.finally(() => setChecking(false));
+  };
+  useEffect(load, []);
+  const update = (item: RemotePluginUpdate) => {
+    setBusy(item.id); setNote('');
+    void call<{ message: string | null }>('plugins/update', { id: item.id, expected: item.expected }).then(result => { setNote(result.message ?? '업데이트를 마쳤습니다.'); load(); }, (error: Error) => {
+      // The remote-access plugin restarts to update itself, so the link drops: that is the update going ahead, not a failure.
+      setNote(item.self && (error as ApiError).code === 'REMOTE_DISCONNECTED' ? '원격 접속을 다시 시작합니다. 잠시 뒤 다시 연결됩니다.' : error.message);
+    }).finally(() => setBusy(''));
+  };
+  if (!rows) return <p className="setting-note">불러오는 중…</p>;
+  // The remote-access plugin itself is updated from a phone only (plugin-core.js appAction): it restarts, and the PC goes back to the old one unless the new one reaches the Hub.
+  const mayUpdate = (row: RemotePluginRow) => !row.builtin && (!row.self || remoteClient === 'phone');
+  const available = rows.filter(row => updates[row.id]?.available && mayUpdate(row));
+  return <div className="plugins">
+    <div className="plugin-list-head"><h4 className="setting-group">설치된 플러그인 {rows.length}개</h4>
+      <button type="button" className="plugin-button" disabled={checking || Boolean(busy)} onClick={load}><Icon name="refresh" />{checking ? '확인 중…' : '업데이트 확인'}</button></div>
+    {note && <p className="setting-note" role="status">{note}</p>}
+    {!rows.length && <p className="setting-note">설치된 플러그인이 없습니다.</p>}
+    <ul className="plugin-list">{rows.map(row => {
+      const next = updates[row.id], updatable = next?.available && mayUpdate(row), state: State = row.builtin && !row.enabled ? 'off' : row.state;
+      return <li key={row.id} className="plugin-row" data-tone={stateTone(state)} style={{ cursor: 'default' }}>
+        <span className="plugin-row-text">
+          <span className="plugin-row-name"><strong>{row.name}</strong>{row.version && <span className="plugin-version">v{row.version}</span>}
+            {next?.available && !updatable && <span className="plugin-tag" data-tone="info">{row.self ? '폰에서 업데이트할 수 있습니다' : `업데이트 v${next.latest}`}</span>}</span>
+          {row.description && <span className="plugin-row-desc">{row.description}</span>}
+          {row.error && <span className="plugin-row-desc" style={{ color: 'var(--error)', whiteSpace: 'normal' }}>{row.error}</span>}
+        </span>
+        {updatable && <BusyButton className="primary" busy={Boolean(busy)} running={busy === row.id} icon="download" onClick={() => update(next)}>업데이트 v{next.latest}</BusyButton>}
+        <StatePill state={state} />
+      </li>;
+    })}</ul>
+    {available.length > 1 && <p className="setting-note">업데이트 {available.length}개를 하나씩 설치합니다.</p>}
+    <p className="setting-note">설치, 승인, 켜기와 끄기는 PC에서 합니다.</p>
+  </div>;
+}
+
 function Row({ title, hint, query = '', children }: { title: ReactNode; hint?: ReactNode; query?: string; children?: ReactNode }) {
   const text = `${typeof title === 'string' ? title : ''} ${typeof hint === 'string' ? hint : ''}`;
   if (query.trim() && !text.toLowerCase().includes(query.trim().toLowerCase())) return null;
@@ -356,7 +413,8 @@ export function PluginSettings({ query = '' }: { query?: string }) {
     scroller?.scrollTo({ top: 0 });
   }, [selected]);
   if (!bridge) {
-    // A phone runs this page without the desktop shell that installs and switches plugins; that stays on the PC.
+    // A phone runs this page without the desktop shell that installs and switches plugins; that stays on the PC, the list and the updates come over the link.
+    if (canListRemotePlugins()) return <RemotePlugins />;
     const text = isRemote ? '플러그인 설치와 설정은 PC의 무너에이드에서 합니다.' : '플러그인은 데스크톱 앱 또는 start-ui.mjs의 격리 브라우저 테스트 세션에서 쓸 수 있습니다.';
     return matches(text) ? <p className="setting-note setting-hit">{text}</p> : null;
   }
@@ -381,7 +439,7 @@ export function PluginSettings({ query = '' }: { query?: string }) {
   const noticeFor = (where: string) => notice?.where === where ? notice : null;
   const open = selected === null ? null : state.plugins.find(plugin => plugin.folder === selected) ?? null;
   if (open) return <div className="plugins plugin-page" ref={rootRef}>
-    <PluginDetail key={open.folder} plugin={open} enabled={state.enabled} busy={busy} notice={noticeFor(open.folder)} run={run} bridge={bridge} onBack={() => setSelected(null)} />
+    <PluginDetail key={open.folder} plugin={open} marketNotes={state.hub?.catalog?.plugins.find(entry => entry.id === open.id)?.notes} enabled={state.enabled} busy={busy} notice={noticeFor(open.folder)} run={run} bridge={bridge} onBack={() => setSelected(null)} />
   </div>;
 
   const global = noticeFor('global');
@@ -418,16 +476,13 @@ export function PluginSettings({ query = '' }: { query?: string }) {
   const builtins = shown.filter(plugin => plugin.builtin), installed = shown.filter(plugin => !plugin.builtin);
   // The market tab is there when this app knows MoonerADE Hub; an update waiting in it is flagged like one needing attention.
   const hub = bridge.hubCatalog && state.hub?.available && state.hub.signedIn ? state.hub : null, marketUpdates = hub?.catalog?.plugins.filter(plugin => plugin.updateAvailable).length ?? 0;
-  // The GitHub account is only for plugins that are updated from GitHub: signed in to the Hub, the ones the Hub serves come from it alone,
-  // so the button stays out of the way unless an installed plugin still uses GitHub. Signed out it is there as before.
-  const showGithub = Boolean(state.github?.available) && (!state.hub?.signedIn || installed.some(plugin => plugin.update?.source?.kind === 'github'));
   const shownTab = tab === 'market' && !hub ? 'installed' : tab ?? (installed.length || !builtins.length ? 'installed' : 'builtin');
   const list = (items: PluginInfo[]) => <ul className="plugin-list">{items.map(plugin => {
     const result = noticeFor(plugin.folder);
     const updated = result?.step === 'update' && !result.error;
     return <li key={plugin.folder}>
-      <PluginRow plugin={plugin} busy={busy} updated={updated} onOpen={() => setSelected(plugin.folder)} onUpdate={() => run(`${plugin.folder}:update`, () => bridge.installUpdate!(plugin.id!, plugin.update?.sha256 && plugin.update.latest ? { version: plugin.update.latest, apiVersion: plugin.update.apiVersion, sha256: plugin.update.sha256 } : undefined))} />
-      {result?.step === 'update' && result.error && <Callout tone="error">{result.text}</Callout>}
+      <PluginRow plugin={plugin} busy={busy} updated={updated} onOpen={() => setSelected(plugin.folder)} onSwitch={next => switchPlugin(plugin, state.enabled, bridge, run, next)} onUpdate={() => run(`${plugin.folder}:update`, () => bridge.installUpdate!(plugin.id!, plugin.update?.sha256 && plugin.update.latest ? { version: plugin.update.latest, apiVersion: plugin.update.apiVersion, sha256: plugin.update.sha256 } : undefined))} />
+      {(result?.step === 'update' || result?.step === 'switch') && result.error && <Callout tone="error">{result.text}</Callout>}
     </li>;
   })}</ul>;
 
@@ -448,11 +503,19 @@ export function PluginSettings({ query = '' }: { query?: string }) {
       </div>
       <div className="plugin-toolbar">
         {shownTab === 'installed' && <>
-          {showGithub && state.github && <GithubSection github={state.github} busy={busy} run={run} bridge={bridge} notice={noticeFor('github')} />}
-          {bridge.checkUpdates && installed.some(plugin => plugin.update?.source) && <IconButton icon="update" label="모든 플러그인 업데이트 확인" disabled={working} onClick={() => run('global:updates', () => bridge.checkUpdates!())} />}
-          <IconButton icon="refresh" label="플러그인 폴더 다시 읽기" disabled={working} onClick={() => run('global:rescan', bridge.rescan)} />
+          {bridge.installUpdate && <BusyButton busy={working || !installed.some(hasUpdate)} running={busy === 'global:update-all'} icon="download" onClick={() => run('global:update-all', async () => {
+            // One at a time: each install may ask for approval, and a failure of one must not stop the rest.
+            let latest: PluginsState = state!; const failed: string[] = [];
+            for (const plugin of installed.filter(hasUpdate)) {
+              try { latest = await bridge.installUpdate!(plugin.id!, plugin.update?.sha256 && plugin.update.latest ? { version: plugin.update.latest, apiVersion: plugin.update.apiVersion, sha256: plugin.update.sha256 } : undefined); }
+              catch (error) { failed.push(`${plugin.name}: ${errorText(error as Error)}`); }
+            }
+            if (failed.length) throw new Error(failed.join('\n'));
+            return latest;
+          })}>모두 업데이트{installed.some(hasUpdate) ? ` (${installed.filter(hasUpdate).length})` : ''}</BusyButton>}
+          {bridge.checkUpdates && installed.some(plugin => plugin.update?.source) && <BusyButton busy={working} running={busy === 'global:updates'} icon="update" onClick={() => run('global:updates', () => bridge.checkUpdates!())}>업데이트 확인</BusyButton>}
+          <IconButton icon="refresh" label="폴더 다시 읽기" disabled={working} onClick={() => run('global:rescan', bridge.rescan)} />
           <IconButton icon="folder" label="플러그인 폴더 열기" disabled={working} onClick={() => run('global:folder', bridge.openFolder)} />
-          <BusyButton className="primary" busy={working} running={busy === 'global:zip'} icon="plus" onClick={() => run('global:zip', bridge.pickZip)}>zip으로 설치</BusyButton>
         </>}
         {bridge.setUpdateMode && <UpdatePolicyMenu mode={state.updateMode} busy={working} onChange={mode => run('global:update-mode', () => bridge.setUpdateMode!(mode))} />}
       </div>
@@ -474,23 +537,12 @@ export function PluginSettings({ query = '' }: { query?: string }) {
     {installed.length === 0
       ? !filtering && <div className="plugin-empty">
           <Icon name="plugin" size={24} />
-          <p>플러그인 zip을 여기로 끌어다 놓거나 <b>zip으로 설치</b>를 누르세요.</p>
+          <p>플러그인 zip을 여기로 끌어다 놓으세요.</p>
         </div>
       : list(installed)}
     </>}
 
-    {!filtering && shownTab === 'installed' && <details className="plugin-about">
-      <summary><Icon name="chevronRight" size={14} />설치 방법과 보안 안내</summary>
-      <ul>
-        <li>확인 창에서 <b>설치</b>를 누르기 전에는 아무것도 실행되지 않습니다. 이미 있는 플러그인은 업데이트되고 저장된 데이터는 남습니다.</li>
-        <li>Hub에 로그인하면 Hub가 제공하는 플러그인(마켓에서 설치했거나 Hub를 출처로 알려 주는 것)은 Hub에서만 업데이트를 받고, 선택한 업데이트 방식이 적용됩니다. GitHub 로그인이나 릴리스는 쓰지 않습니다.</li>
-        <li>Hub에 로그인하지 않았다면 업데이트 출처(GitHub 저장소)를 알려 주는 플러그인은 그 저장소의 릴리스에서 업데이트를 받습니다. 받은 파일은 릴리스의 체크섬과 맞춰 보고, 새 권한을 요청하는 업데이트는 자동 업데이트여도 물어봅니다.</li>
-        <li>압축을 푼 폴더(안에 <span className="mono">plugin.json</span>이 있는 폴더)를 직접 넣었다면 플러그인을 열어 승인하세요.</li>
-        <li>승인은 그때의 파일 내용에 묶입니다. 파일이 바뀌면 다시 승인해야 실행됩니다.</li>
-        <li>확인 창의 SHA-256을 배포처의 <span className="mono">SHA256SUMS</span>와 맞춰 보면 받은 파일이 그대로인지 알 수 있습니다.</li>
-      </ul>
-      <p>플러그인 폴더 <span className="mono">{state.dir}</span></p>
-    </details>}
+    {!filtering && shownTab === 'installed' && <p className="setting-note plugin-tab-note">플러그인 zip을 끌어다 놓으면 설치 확인 창이 뜹니다. 승인은 파일 내용에 묶여, 파일이 바뀌면 다시 승인해야 실행됩니다.</p>}
   </div>;
 }
 
@@ -498,13 +550,35 @@ function StatePill({ state, label }: { state: State; label?: string }) {
   return <span className="plugin-pill" data-tone={stateTone(state)}>{state === 'starting' ? <span className="plugin-spinner" aria-hidden="true" /> : <i aria-hidden="true" />}{label || stateLabel[state]}</span>;
 }
 
+// The on/off switch of a plugin (list row and detail header): a built-in plugin's own on/off; an installed one is on while approved
+// (and plugins run), off revokes the approval.
+function pluginOn(plugin: PluginInfo) {
+  return plugin.builtin ? plugin.builtinEnabled !== false : ['starting', 'running', 'error', 'stopped'].includes(plugin.state);
+}
+// Approving needs the plugin feature on; when it is off, turn it on first (two native dialogs, either can be cancelled).
+function approvePlugin(plugin: PluginInfo, enabled: boolean, bridge: PluginsBridge) {
+  return async () => {
+    if (!enabled) { const next = await bridge.setEnabled(true); if (!next.enabled) return next; }
+    return bridge.approve(plugin.folder);
+  };
+}
+function switchPlugin(plugin: PluginInfo, enabled: boolean, bridge: PluginsBridge, run: Run, next: boolean) {
+  const id = plugin.id;
+  if (!id) return;
+  if (plugin.builtin) run(`${plugin.folder}:switch`, () => bridge.setBuiltin(id, next));
+  else if (!next) run(`${plugin.folder}:switch`, () => bridge.revoke(id));
+  else run(`${plugin.folder}:switch`, plugin.state === 'off' ? () => bridge.setEnabled(true) : approvePlugin(plugin, enabled, bridge));
+}
+
 // One line per plugin in the list: what it is, what it adds and whether it runs. Everything else is on its detail page.
-function PluginRow({ plugin, busy, updated, onOpen, onUpdate }: { plugin: PluginInfo; busy: string; updated: boolean; onOpen(): void; onUpdate(): void }) {
+// The switch turns it on or off without opening the page; an off plugin is drawn dimmer.
+function PluginRow({ plugin, busy, updated, onOpen, onUpdate, onSwitch }: { plugin: PluginInfo; busy: string; updated: boolean; onOpen(): void; onUpdate(): void; onSwitch(next: boolean): void }) {
+  const on = pluginOn(plugin), switchable = Boolean(plugin.id) && !['invalid', 'incompatible'].includes(plugin.state);
   const left = plugin.state === 'incompatible' ? 0 : setupLeft(plugin), canUpdate = hasUpdate(plugin) && Boolean(plugin.id) && Boolean(plugin.update!.source) && plugin.update!.status !== 'needs-login';
   const updateStatus = plugin.update?.status;
   const updating = busy === `${plugin.folder}:update` || updateStatus === 'downloading' || updateStatus === 'installing';
   // A div, not a button: the update button inside it must not be a button within a button.
-  return <div role="button" tabIndex={0} className="plugin-row setting-hit" data-tone={stateTone(plugin.state)} onClick={onOpen} aria-label={`${plugin.name} 열기`}
+  return <div role="button" tabIndex={0} className="plugin-row setting-hit" data-tone={stateTone(plugin.state)} data-on={on} onClick={onOpen} aria-label={`${plugin.name} 열기`}
     onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onOpen(); } }}>
     <PluginMark plugin={plugin} />
     <span className="plugin-row-text">
@@ -521,6 +595,8 @@ function PluginRow({ plugin, busy, updated, onOpen, onUpdate }: { plugin: Plugin
     </span>}
     {updated && <span className="plugin-row-updated" role="status"><Icon name="check" size={14} />업데이트 완료</span>}
     <StatePill state={plugin.state} label={plugin.state === 'incompatible' ? apiStatusLabel(plugin.apiStatus) : undefined} />
+    {switchable && <input type="checkbox" role="switch" className="plugin-row-switch" aria-label={`${plugin.name} 사용`} checked={on} disabled={Boolean(busy)}
+      onClick={event => event.stopPropagation()} onChange={event => onSwitch(event.target.checked)} />}
     <Icon name="chevronRight" size={16} />
   </div>;
 }
@@ -532,27 +608,21 @@ function Section({ title, hint, action, children }: { title: string; hint?: Reac
   </section>;
 }
 
-function PluginDetail({ plugin, enabled, busy, notice, run, bridge, onBack }: { plugin: PluginInfo; enabled: boolean; busy: string; notice: Notice | null; run: Run; bridge: PluginsBridge; onBack(): void }) {
+function PluginDetail({ plugin, marketNotes, enabled, busy, notice, run, bridge, onBack }: { plugin: PluginInfo; marketNotes?: PluginNote[]; enabled: boolean; busy: string; notice: Notice | null; run: Run; bridge: PluginsBridge; onBack(): void }) {
   const id = plugin.id, tone = stateTone(plugin.state);
   const backRef = useRef<HTMLButtonElement>(null);
   useEffect(() => { backRef.current?.focus(); }, []);
   const button = (step: string, label: string, action: () => Promise<PluginsState>, options: { primary?: boolean; icon?: IconName; title?: string; className?: string } = {}) =>
     <BusyButton className={[options.primary ? 'primary' : '', options.className ?? ''].join(' ')} busy={Boolean(busy)} running={busy === `${plugin.folder}:${step}`} icon={options.icon} title={options.title}
       onClick={() => run(`${plugin.folder}:${step}`, action)}>{label}</BusyButton>;
-  // Approving needs the plugin feature on; when it is off, turn it on first (two native dialogs, either can be cancelled).
-  const approve = async () => {
-    if (!enabled) { const next = await bridge.setEnabled(true); if (!next.enabled) return next; }
-    return bridge.approve(plugin.folder);
-  };
+  const approve = approvePlugin(plugin, enabled, bridge);
+  // The plugin's own notes. When the market serves a newer version its list is the longer one, and the one to read before updating.
+  const own = plugin.notes ?? [];
+  const notes = marketNotes?.length && (!own.length || versionAfter(marketNotes[0].version, own[0].version)) ? marketNotes : own;
 
-  // The header switch: a built-in plugin's own on/off; an installed one is on while approved (and plugins run), off revokes the approval.
-  const on = plugin.builtin ? plugin.builtinEnabled !== false : ['starting', 'running', 'error', 'stopped'].includes(plugin.state);
-  const toggle = (next: boolean) => {
-    if (!id) return;
-    if (plugin.builtin) run(`${plugin.folder}:switch`, () => bridge.setBuiltin(id, next));
-    else if (!next) run(`${plugin.folder}:switch`, () => bridge.revoke(id));
-    else run(`${plugin.folder}:switch`, plugin.state === 'off' ? () => bridge.setEnabled(true) : approve);
-  };
+  // The header switch (same as the one on the list row).
+  const on = pluginOn(plugin);
+  const toggle = (next: boolean) => switchPlugin(plugin, enabled, bridge, run, next);
 
   // What MoonerADE's own steps do, as buttons inside the guide.
   const adeButton = (step: AdeStep) => {
@@ -635,6 +705,10 @@ function PluginDetail({ plugin, enabled, busy, notice, run, bridge, onBack }: { 
 
     {plugin.state !== 'invalid' && (plugin.terminal || plugin.mcp || plugin.workspace) && <Section title="제공하는 기능">
       <Provides plugin={plugin} busy={busy} run={run} bridge={bridge} />
+    </Section>}
+
+    {notes.length > 0 && <Section title="변경 내역" hint={plugin.update?.available ? `지금 v${plugin.version} · 새 버전의 내용이 먼저 열려 있어요.` : undefined}>
+      <PluginNotes notes={notes} installed={plugin.builtin ? null : plugin.version} />
     </Section>}
 
     <details className="plugin-about">
@@ -846,7 +920,7 @@ export function HubSignIn({ hub, bridge }: { hub: HubState | null | undefined; b
   if (!bridge?.signInHub || !bridge.signOutHub || !bridge.cancelHubSignIn || !hub?.available) return null;
   const run = (key: string, step: () => Promise<PluginsState>) => { setBusy(key); setError(null); void step().then(undefined, (failed: Error) => setError(errorText(failed))).finally(() => setBusy('')); };
   return <>
-    <Row title="Hub 계정 로그인" hint={hub.signedIn ? `${hub.account ?? '계정'}으로 로그인되어 있습니다. 플러그인 › 마켓에서 Hub의 플러그인을 설치합니다.` : 'MoonerADE의 추가 기능을 이용하기 위해서는 로그인이 필요합니다. 계정 생성은 개발자에게 별도 문의가 필요합니다.'}>
+    <Row title="Hub 계정 로그인" hint={hub.signedIn ? (hub.locked ? `${hub.account ?? '계정'}으로 로그인되어 있지만 저장된 로그인 정보를 열 수 없습니다. 키체인 접근을 허용하면 다시 쓸 수 있습니다.` : `${hub.account ?? '계정'}으로 로그인되어 있습니다. 플러그인 › 마켓에서 Hub의 플러그인을 설치합니다.`) : 'MoonerADE의 추가 기능을 이용하기 위해서는 로그인이 필요합니다. 계정 생성은 개발자에게 별도 문의가 필요합니다.'}>
       {hub.signedIn
         ? <BusyButton busy={Boolean(busy)} running={busy === 'hub:signout'} onClick={() => run('hub:signout', () => bridge.signOutHub!())}>로그아웃</BusyButton>
         : hub.device
@@ -856,72 +930,10 @@ export function HubSignIn({ hub, bridge }: { hub: HubState | null | undefined; b
     {!hub.signedIn && hub.device && <Callout tone="info">{hub.device.userCode
       ? <>브라우저에서 MoonerADE Hub에 로그인하고 코드 <b className="mono">{hub.device.userCode}</b>를 입력해 승인하세요. <button type="button" className="plugin-link" onClick={() => copyText(hub.device!.userCode!)}>코드 복사</button></>
       : '브라우저에서 MoonerADE Hub에 로그인하고 승인하세요.'}</Callout>}
-    {(error || hub.error) && <Callout tone="error">{error ?? hub.error}</Callout>}
+    {(error || (hub.error && !hub.locked)) && <Callout tone="error">{error ?? hub.error}</Callout>}
   </>;
 }
 
-// The GitHub account for plugins from private repositories: connected in MoonerADE, or this PC's gh / git login.
-function GithubSection({ github, busy, run, bridge, notice }: { github: GithubAccount; busy: string; run: Run; bridge: PluginsBridge; notice: Notice | null }) {
-  const [token, setToken] = useState('');
-  const [open, setOpen] = useState(false);
-  const working = Boolean(busy);
-  // Refresh saved gh accounts whenever the connection dialog opens.
-  useEffect(() => { if ((!github.machineChecked || open) && bridge.probeGithub) void bridge.probeGithub().catch(() => {}); }, [open]);
-  const connect = () => { const value = token.trim(); if (!value) return; run('github:connect', async () => { const next = await bridge.connectGithub!(value); if (next.github?.login) setToken(''); return next; }); };
-  const selectedGh = github.ghAvailable && github.accounts?.some(account => account.login === github.ghAccount && account.valid);
-  let status: ReactNode;
-  if (github.login) status = <><Icon name="check" size={15} /><span><strong>{github.login}</strong> 계정이 연결되어 있습니다<small>{github.via === 'oauth' ? 'GitHub 로그인' : '개인 액세스 토큰'}, 비공개 저장소의 플러그인 업데이트에 씁니다</small></span></>;
-  else if (selectedGh) status = <><Icon name="check" size={15} /><span><strong>{github.ghAccount}</strong> 계정으로 조회합니다<small>gh에 등록된 계정, 이 계정이 볼 수 있는 저장소에서 업데이트를 받습니다.</small></span></>;
-  else if (github.ghAvailable && github.ghAccount) status = <><Icon name="info" size={15} /><span><strong>{github.ghAccount} 계정의 인증을 확인하세요</strong><small>gh에서 다시 로그인하거나 다른 계정을 선택하세요.</small></span></>;
-  else if (!github.ghAvailable && github.machine === 'git') status = <><Icon name="check" size={15} /><span><strong>이 PC의 git 로그인</strong>을 씁니다<small>시스템에 등록된 Git 인증으로 업데이트를 받습니다.</small></span></>;
-  else if (github.ghAvailable) status = <><Icon name="info" size={15} /><span><strong>조회할 gh 계정을 선택하세요</strong><small>선택 전에는 공개 저장소만 조회합니다.</small></span></>;
-  else status = <><Icon name="info" size={15} /><span><strong>연결된 계정이 없습니다</strong><small>{github.machineChecked ? '공개 저장소의 플러그인만 업데이트를 확인합니다.' : '이 PC의 GitHub 로그인을 확인하는 중…'}</small></span></>;
-  const linked = Boolean(github.login || (github.ghAvailable ? selectedGh : github.machine === 'git'));
-  return <>
-    <button type="button" className="plugin-button plugin-github-open" data-linked={linked || undefined} title="비공개 저장소 플러그인 업데이트용 GitHub 계정" onClick={() => setOpen(true)}>
-      <Icon name="person" />GitHub<i className="plugin-github-dot" aria-hidden="true" />
-    </button>
-    {open && <Modal className="plugin-github-modal" labelledBy="plugin-github-title" region="GitHub 연결" onClose={() => { if (!working) setOpen(false); }}>
-      <header><h2 id="plugin-github-title">GitHub 연결</h2><IconButton icon="x" label="닫기" onClick={() => setOpen(false)} /></header>
-      <div className="plugin-github-body">
-        <p className="plugin-muted">비공개 저장소에서 받는 플러그인을 업데이트할 때 씁니다. 공개 저장소의 플러그인은 연결하지 않아도 됩니다.</p>
-        {notice && <Callout tone={notice.error ? 'error' : 'ok'}>{notice.text}</Callout>}
-        {github.error && !notice && <Callout tone="error">{github.error}</Callout>}
-        <div className="plugin-github-status" data-tone={linked ? 'ok' : 'info'}>{status}
-          {github.login && <BusyButton className="danger" busy={working} running={busy === 'github:disconnect'} onClick={() => run('github:disconnect', () => bridge.disconnectGithub!())}>연결 해제</BusyButton>}
-        </div>
-        {github.ghAvailable && <div className="plugin-token">
-          <label htmlFor="plugin-github-account">gh에 등록된 계정</label>
-          <div className="plugin-token-row">
-            <select id="plugin-github-account" disabled={working} value={github.ghAccount ?? ''} onChange={event => { if (event.target.value) run('github:select', () => bridge.selectGithubAccount!(event.target.value)); }}>
-              <option value="" disabled>조회할 계정을 선택하세요</option>
-              {github.ghAccount && !github.accounts?.some(account => account.login === github.ghAccount) && <option value={github.ghAccount} disabled>{github.ghAccount} (등록 해제됨)</option>}
-              {github.accounts?.map(account => <option key={account.login} value={account.login} disabled={!account.valid}>{account.login}{account.active ? ' (gh 활성 계정)' : ''}{!account.valid ? ' (인증 확인 필요)' : ''}</option>)}
-            </select>
-            <BusyButton busy={working} running={busy === 'github:refresh'} onClick={() => run('github:refresh', () => bridge.probeGithub!())}>새로고침</BusyButton>
-          </div>
-          <small>{github.accounts?.length ? '선택은 MoonerADE에만 적용되며 gh의 활성 계정은 바꾸지 않습니다.' : '등록된 계정이 없습니다. gh auth login으로 로그인한 뒤 새로고침하세요.'}</small>
-        </div>}
-        {github.device && <Callout tone="info" action={<BusyButton busy={working} running={busy === 'github:cancel'} onClick={() => run('github:cancel', () => bridge.cancelSignIn!())}>취소</BusyButton>}>
-          브라우저에서 GitHub 페이지가 열렸습니다. 코드 <b className="mono">{github.device.userCode}</b>를 입력하고 승인하세요.
-          <button type="button" className="plugin-link" onClick={() => copyText(github.device!.userCode)}>코드 복사</button>
-        </Callout>}
-        {!github.login && <div className="plugin-github-connect">
-          {github.signIn && bridge.signInGithub && <BusyButton className="primary" busy={working} running={busy === 'github:signin'} icon="person" onClick={() => run('github:signin', () => bridge.signInGithub!())}>GitHub로 로그인</BusyButton>}
-          <form className="plugin-token" onSubmit={event => { event.preventDefault(); if (!working) connect(); }}>
-            <label htmlFor="plugin-github-token">{github.signIn ? '또는 토큰으로 연결' : '토큰으로 연결'}</label>
-            <div className="plugin-token-row">
-              <input id="plugin-github-token" type="password" value={token} placeholder="github_pat_…" autoComplete="off" spellCheck={false} onChange={event => setToken(event.target.value)} />
-              <BusyButton className={github.signIn ? undefined : 'primary'} busy={working || !token.trim()} running={busy === 'github:connect'} icon="key" onClick={connect}>연결</BusyButton>
-            </div>
-            <small>Fine-grained 토큰에서 플러그인 저장소만 고르고 <b>Contents: Read-only</b> 권한만 주세요. 토큰은 이 PC에 암호화해 저장하고 GitHub에만 보냅니다.
-              {bridge.openTokenPage && <button type="button" className="plugin-link" onClick={() => run('github:token-page', () => bridge.openTokenPage!())}>토큰 만들기<Icon name="externalLink" size={12} /></button>}</small>
-          </form>
-        </div>}
-      </div>
-    </Modal>}
-  </>;
-}
 
 // Each thing the plugin adds, spelled out: its commands, its MCP tools (each can be turned off) and what it may do.
 function Provides({ plugin, busy, run, bridge }: { plugin: PluginInfo; busy: string; run: Run; bridge: PluginsBridge }) {

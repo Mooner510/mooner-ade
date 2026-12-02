@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fault } from './files.js';
+import { stopAgentsOnExit, trackAgent } from './agent-tree.js';
 
 // Windows only runs .exe through spawn(shell:false). `cursor-agent` is installed as .cmd/.ps1 launchers (Node refuses to spawn .cmd without a shell),
 // so run the bundled node.exe + index.js of the newest version folder directly, exactly as the launcher does.
@@ -34,7 +35,9 @@ export function resolveAgentCommand(file, args = [], { platform = process.platfo
   return { file, args };
 }
 
+// Every agent CLI started here is stopped, with what it started, when this server ends (agent-tree.js).
 export function spawnAgent(file, args, options) {
   const resolved = resolveAgentCommand(file, args, { env: options?.env ?? process.env });
-  return spawn(resolved.file, resolved.args, options);
+  stopAgentsOnExit();
+  return trackAgent(spawn(resolved.file, resolved.args, options));
 }

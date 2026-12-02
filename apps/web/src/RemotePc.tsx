@@ -2,17 +2,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Icon, IconButton } from './Icon';
 import { errorText } from './errors';
+import { QrCode } from './PluginSettings';
 import { Modal } from './views';
 
 // "다른 PC에 접속": opens the ADE of another PC of the same account in a window of its own (docs/REMOTE_UI.md, PC ↔ PC). The desktop app
-// does the work (apps/desktop/src/remote.js); this dialog signs in, lists the account's PCs, pairs a new one from the link its owner made
-// there, and opens one.
-type Host = { hostId: string; name: string; self: boolean; platform: string; online: boolean; paired: boolean; scope: 'view' | 'control' | null; fingerprint: string | null; keyChanged: boolean; inAccount: boolean; canRequest?: boolean };
-type Offer = { hostId: string; name: string; hostFingerprint: string; myFingerprint: string; alreadyPaired: boolean };
-type RemoteState = { available: boolean; hubHost: string | null; signedIn: boolean; account: string | null; fingerprint: string | null; open: string[]; asking?: { hostId: string; code: string } | null };
+// does the work (apps/desktop/src/remote.js); this dialog signs in, lists the account's PCs, asks one to connect (a phone paired there scans
+// the QR code shown here) or pairs from the link its owner made there, and opens one.
+type Host = { hostId: string; name: string; platform: string; online: boolean; paired: boolean; scope: 'view' | 'control' | null; keyChanged: boolean; inAccount: boolean; canRequest?: boolean };
+type Asking = { hostId: string; link: string };
+type RemoteState = { available: boolean; hubHost: string | null; signedIn: boolean; account: string | null; open: string[]; asking?: Asking | null };
 export type RemoteBridge = {
   state(): Promise<RemoteState>; signInStart(): Promise<{ userCode: string | null; expiresAt: number }>; signInWait(): Promise<{ account: string }>; signInCancel(): Promise<void>; signOut(): Promise<void>;
-  hosts(): Promise<Host[]>; offer(link: string): Promise<Offer>; pair(link: string): Promise<{ hostId: string; name: string; scope: 'view' | 'control' }>; requestStart(hostId: string, scope?: 'view' | 'control'): Promise<{ code: string; hostId: string }>; requestWait(): Promise<{ hostId: string; name: string; scope: 'view' | 'control' }>; requestLeave?(): Promise<void>; requestCancel(): Promise<void>;
+  hosts(): Promise<Host[]>; pair(link: string): Promise<{ hostId: string; name: string; scope: 'view' | 'control' }>; requestStart(hostId: string, scope?: 'view' | 'control'): Promise<Asking>; requestWait(): Promise<{ hostId: string; name: string; scope: 'view' | 'control' }>; requestLeave?(): Promise<void>; requestCancel(): Promise<void>;
   forget(hostId: string): Promise<void>; open(hostId: string): Promise<{ reused: boolean }>;
 };
 export const remoteBridge = () => (window as unknown as { adeDesktop?: { remote?: RemoteBridge } }).adeDesktop?.remote;
@@ -24,10 +25,10 @@ export function RemotePcDialog({ onClose }: { onClose(): void }) {
   const bridge = remoteBridge()!;
   const [state, setState] = useState<RemoteState | null>(null), [hosts, setHosts] = useState<Host[] | null>(null), [error, setError] = useState('');
   // signing: a sign-in waiting in the browser; code: the code to type there (null when the browser comes back by itself).
-  const [signing, setSigning] = useState(false), [code, setCode] = useState<string | null>(null), [link, setLink] = useState(''), [offer, setOffer] = useState<Offer | null>(null), [busy, setBusy] = useState('');
-  const [asking, setAsking] = useState<{ hostId: string; code: string } | null>(null);
+  const [signing, setSigning] = useState(false), [code, setCode] = useState<string | null>(null), [link, setLink] = useState(''), [busy, setBusy] = useState('');
+  const [asking, setAsking] = useState<Asking | null>(null);
   const alive = useRef(true);
-  // Closing the dialog ends a sign-in, but not a connection request: that waits on (the other PC's owner may need a while) and a
+  // Closing the dialog ends a sign-in, but not a connection request: that waits on (the phone may need a while) and a
   // notification says how it ended. An older desktop app without requestLeave withdraws it as before.
   useEffect(() => () => {
     alive.current = false; void bridge.signInCancel().catch(() => {});
@@ -45,12 +46,12 @@ export function RemotePcDialog({ onClose }: { onClose(): void }) {
     return next;
   }, [bridge, run]);
   // Waits for the answer to the request this app is making (started here, or before the dialog was last closed).
-  const waitAnswer = useCallback(async (hostId: string, code: string) => {
-    setAsking({ hostId, code });
+  const waitAnswer = useCallback(async (started: Asking) => {
+    setAsking(started);
     try { await bridge.requestWait().catch((error: { code?: string }) => { if (error.code !== 'CANCELLED') throw error; }); } finally { if (alive.current) setAsking(null); }
     await load();
   }, [bridge, load]);
-  useEffect(() => { void load().then(next => { if (next?.asking) void run('request', () => waitAnswer(next.asking!.hostId, next.asking!.code)); }); }, [load, run, waitAnswer]);
+  useEffect(() => { void load().then(next => { if (next?.asking) void run('request', () => waitAnswer(next.asking!)); }); }, [load, run, waitAnswer]);
 
   const signIn = () => void run('sign-in', async () => {
     const started = await bridge.signInStart();
@@ -58,14 +59,10 @@ export function RemotePcDialog({ onClose }: { onClose(): void }) {
     try { await bridge.signInWait(); } finally { if (alive.current) { setSigning(false); setCode(null); } }
     await load();
   });
-  const check = () => void run('offer', async () => setOffer(await bridge.offer(link)));
-  const pair = () => void run('pair', async () => { await bridge.pair(link); setLink(''); setOffer(null); await load(); });
+  const pair = () => void run('pair', async () => { await bridge.pair(link); setLink(''); await load(); });
   const open = (host: Host) => void run(`open-${host.hostId}`, async () => { await bridge.open(host.hostId); onClose(); });
-  // Asking without a link: the PC's owner approves on that PC or on a phone paired there; both show the same code.
-  const request = (host: Host) => void run('request', async () => {
-    const started = await bridge.requestStart(host.hostId);
-    await waitAnswer(host.hostId, started.code);
-  });
+  // Asking without a link: a phone paired there with control scans the QR code this dialog shows.
+  const request = (host: Host) => void run('request', async () => waitAnswer(await bridge.requestStart(host.hostId)));
   const forget = (host: Host) => void run('forget', async () => { await bridge.forget(host.hostId); await load(); });
 
   const working = Boolean(busy);
@@ -86,7 +83,7 @@ export function RemotePcDialog({ onClose }: { onClose(): void }) {
       {state?.signedIn && <>
         <div className="remote-pc-account">
           <span><Icon name="person" size={14} /><strong>{state.account}</strong></span>
-          <button type="button" className="plugin-button" disabled={working} onClick={() => void run('sign-out', async () => { await bridge.signOut(); setHosts(null); setOffer(null); await load(); })}>로그아웃</button>
+          <button type="button" className="plugin-button" disabled={working} onClick={() => void run('sign-out', async () => { await bridge.signOut(); setHosts(null); await load(); })}>로그아웃</button>
         </div>
         {hosts && !hosts.length && <div className="plugin-empty"><Icon name="laptop" size={24} /><p>이 계정에 켜진 PC가 없습니다. 접속할 PC에서 원격 접속을 켜세요.</p></div>}
         {!hosts && !error && <div className="plugin-empty"><span className="plugin-spinner" aria-hidden="true" /><p>PC 목록을 불러오는 중…</p></div>}
@@ -100,7 +97,6 @@ export function RemotePcDialog({ onClose }: { onClose(): void }) {
                 <span className="remote-pc-tags">
                   <span className="plugin-tag">{platformName(host.platform)}</span>
                   {host.paired ? <span className="plugin-tag">{host.scope === 'control' ? '제어' : '보기만'}</span> : <span className="plugin-tag" data-tone="warn">연결 필요</span>}
-                  {host.self && <span className="plugin-tag" title="접속할 PC와 이 PC의 이름이 같습니다">이 PC와 이름이 같음</span>}
                 </span>
               </span>
               <span className="remote-pc-actions">
@@ -112,22 +108,17 @@ export function RemotePcDialog({ onClose }: { onClose(): void }) {
             </div>
             {host.keyChanged && <Callout tone="error">키가 바뀌었습니다. 연결을 해제하고 다시 연결하세요.</Callout>}
             {asking?.hostId === host.hostId && <div className="remote-pc-asking">
-              <p className="plugin-muted">폰이나 그 PC에서 승인하세요. 승인 화면의 코드가 아래와 같은지 확인하세요. 창을 닫아도 요청은 이어집니다.</p>
-              <p className="remote-pc-code" aria-live="polite">{asking.code}</p>
+              <QrCode text={asking.link} label="폰 앱으로 스캔하세요" size={180} />
+              <p className="plugin-muted" aria-live="polite">그 PC에 연결된 폰 앱으로 스캔하세요. 창을 닫아도 요청은 이어집니다.</p>
             </div>}
           </li>)}
         </ul>}
         <section className="plugin-token" aria-label="새 PC 연결">
           <label htmlFor="remote-pc-link">연결할 PC에서 만든 링크</label>
           <div className="plugin-token-row">
-            <input id="remote-pc-link" value={link} placeholder="moonerade://pair?…" spellCheck={false} autoComplete="off" onChange={event => { setLink(event.target.value); setOffer(null); }} />
-            <button type="button" className="plugin-button" disabled={!link.trim() || working} onClick={check}>확인</button>
+            <input id="remote-pc-link" value={link} placeholder="moonerade://pair?…" spellCheck={false} autoComplete="off" onChange={event => setLink(event.target.value)} />
+            <button type="button" className="plugin-button primary" disabled={!link.trim() || working} aria-busy={busy === 'pair' || undefined} onClick={pair}>{busy === 'pair' ? <><span className="plugin-spinner" aria-hidden="true" />그 PC에서 승인하세요…</> : '연결 요청'}</button>
           </div>
-          {offer && <div className="remote-pc-offer">
-            <p><strong>{offer.name}</strong>에 연결합니다. 그 PC에 뜬 확인 창의 지문이 아래 이 PC 지문과 같은지 확인하세요.</p>
-            <dl><dt>이 PC</dt><dd><code>{offer.myFingerprint}</code></dd><dt>그 PC</dt><dd><code>{offer.hostFingerprint}</code></dd></dl>
-            <button type="button" className="plugin-button primary" disabled={working} aria-busy={busy === 'pair' || undefined} onClick={pair}>{busy === 'pair' ? <><span className="plugin-spinner" aria-hidden="true" />그 PC에서 승인하세요…</> : '연결 요청'}</button>
-          </div>}
         </section>
       </>}
       {error && <Callout tone="error">{error}</Callout>}

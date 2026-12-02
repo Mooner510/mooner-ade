@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { holdBack, INLINE, parse, stableSplit, tableSpans } from '../apps/web/src/markdown-parse.ts';
 import { fileHref, fileRef } from '../apps/web/src/file-ref.ts';
-import { MEDIA_LANG, parseChatMedia } from '../apps/web/src/chat-media.ts';
+import { MEDIA_LANG, markdownMedia, parseChatMedia } from '../apps/web/src/chat-media.ts';
 import { swatchColor } from '../apps/web/src/color-chip.ts';
 
 test('a single newline inside a paragraph is kept as a line break', () => {
@@ -162,4 +162,14 @@ test('table cells merge downward: a blank first-column cell or ^^ continues the 
   assert.deepEqual(tableSpans([], 2), []);
   const [table] = parse(['| 대상 | 할 일 |', '|---|---|', '| Hub | a |', '| | b |'].join('\n'));
   assert.deepEqual(table.rows, [['Hub', 'a'], ['', 'b']], 'the parser keeps the blank cell; merging happens at render');
+});
+
+test('a Markdown image alone on its line becomes a media node, anything else stays text', () => {
+  assert.deepEqual(parse('before\n![화면](/tmp/shot.png)\nafter'), [{ t: 'p', text: 'before' }, { t: 'img', alt: '화면', src: '/tmp/shot.png' }, { t: 'p', text: 'after' }]);
+  assert.deepEqual(parse('![](file:///tmp/a%20b.png "제목")'), [{ t: 'img', alt: '', src: '/tmp/a b.png' }]);
+  assert.equal(parse('문장 ![x](a.png) 중간')[0].t, 'p', 'an inline image is not lifted out of its sentence');
+  assert.deepEqual(markdownMedia('clips/a.MP4', '영상'), { type: 'video', src: 'clips/a.MP4', alt: '영상', remote: false });
+  assert.deepEqual(markdownMedia('https://example.com/a.png', 'a')?.remote, true);
+  assert.equal(markdownMedia('data:image/png;base64,AAAA', 'x'), null);
+  assert.equal(markdownMedia('javascript:alert(1)', 'x'), null);
 });

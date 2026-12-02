@@ -655,6 +655,19 @@ test('a background job that ends by itself leaves one 알림 rule, since the CLI
   assert.deepEqual(view.items.find(item => item.kind === 'note').tones, [{ value: '알림', color: 'var(--accent)', icon: 'notifications' }, { value: 'Watch hub 끝남', color: 'var(--fg)' }]);
 });
 
+test('a Monitor line that woke the CLI leaves one 알림 rule with the job name and the line', () => {
+  const event = { kind: 'job_notice', uuid: 'fa000000-0000-4000-8000-000000000002', taskId: 'mon', description: '피어 감시', text: '20:38 dirty=4' };
+  let view = reduce(emptyView(), { seq: 1, ...event });
+  view = reduce(view, { seq: 2, ...event });
+  assert.deepEqual(view.items.map(item => item.kind === 'note' && item.text), ['알림: 피어 감시: 20:38 dirty=4']);
+  assert.deepEqual(view.items[0].tones.map(tone => tone.value), ['알림', '피어 감시']);
+});
+
+test('a line the CLI wrote between turns becomes a labelled rule', () => {
+  const view = reduce(reduce(emptyView(), { seq: 1, kind: 'agent_notice', subtype: 'informational', text: '안전장치가 응답을 멈췄습니다' }), { seq: 2, kind: 'agent_notice', subtype: 'away_summary', text: '창을 고쳤습니다' });
+  assert.deepEqual(view.items.map(item => item.text), ['안내: 안전장치가 응답을 멈췄습니다', '요약: 창을 고쳤습니다']);
+});
+
 test('a background job a subagent started leaves no 알림 rule in the main thread, and it is still not a subagent marker', () => {
   let view = reduce(emptyView(), { seq: 1, kind: 'message', id: 'm', blocks: [{ type: 'tool_use', id: 'ag', name: 'Agent', input: { description: 'scan' } }] });
   view = reduce(view, { seq: 2, kind: 'message', id: 'sm', parentToolUseId: 'ag', blocks: [{ type: 'tool_use', id: 'sh', name: 'Bash', input: { command: 'pnpm install', run_in_background: true } }] });
@@ -1024,6 +1037,17 @@ test('what was done in Plan mode is its own "계획" group, apart from the work 
   assert.equal(processGroups([P('a'), long, P('b'), { block: say('완료'), sub: false }]).groups.length, 1);
   // Outside Plan mode nothing changes.
   assert.equal(processGroups(flow(T('a'), T('b'), '완료')).groups[0].plan, undefined);
+});
+
+test('in Plan mode the subagent exploration stays inside the "계획" box, from the first remark to the approval request', () => {
+  const agent = (id, plan) => ({ block: { type: 'tool_use', id, name: 'Agent', input: {} }, sub: false, plan }), P = id => ({ block: tool(id), sub: false, plan: true });
+  const intro = { block: say('먼저 파악하겠습니다.'), sub: false, plan: true }, exit = { block: { type: 'tool_use', id: 'x', name: 'ExitPlanMode', input: {} }, sub: false, plan: true };
+  const { groups } = processGroups([intro, agent('a1', true), agent('a2', true), P('b'), P('c'), exit]);
+  assert.deepEqual(groups.map(group => [group.start, group.end, group.plan === true]), [[0, 6, true]]);
+  // The Agent cards are never folded into a "도구 n개" bundle, even inside the box.
+  assert.deepEqual(toolRuns([intro, agent('a1', true), P('b'), P('c'), P('d')], processGroups([intro, agent('a1', true), P('b'), P('c'), P('d')]).groups).map(run => [run.start, run.end]), [[2, 5]]);
+  // Outside Plan mode an Agent call stays a card of its own.
+  assert.equal(processGroups([T('a'), agent('a1'), T('b'), '끝.' && { block: say('끝.'), sub: false }]).groups.length, 2);
 });
 
 test('a reply said in Plan mode keeps its plan mark, live and stored', () => {

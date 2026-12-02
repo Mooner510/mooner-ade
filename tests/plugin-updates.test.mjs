@@ -229,10 +229,11 @@ function fakeHost() {
   return child;
 }
 // latest: what the fake release holds ({ version, extra }); answers: the dialog buttons pressed, in order.
-function setup(t, { latest, answers = [], probeCredential, extractZip = jsonExtractor, registry }) {
+// installed: extra plugin.json fields of the installed 1.0.0; quit: hosts exit when asked to shut down.
+function setup(t, { latest, answers = [], probeCredential, extractZip = jsonExtractor, registry, installed, quit = false, selfUpdateWaitMs }) {
   const root = temp(t), dir = path.join(root, 'plugins'), asked = [], notices = [], hosts = [];
   fs.mkdirSync(path.join(dir, 'demo'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'demo', 'plugin.json'), JSON.stringify(manifestOf('1.0.0')));
+  fs.writeFileSync(path.join(dir, 'demo', 'plugin.json'), JSON.stringify(manifestOf('1.0.0', installed)));
   fs.writeFileSync(path.join(dir, 'demo', 'host.js'), '// 1.0.0');
   const store = createPluginStore({ file: path.join(root, 'plugins.bin'), crypto: sealer() });
   store.load();
@@ -243,15 +244,55 @@ function setup(t, { latest, answers = [], probeCredential, extractZip = jsonExtr
     whoami: async token => { if (token !== 'good'.repeat(10)) throw Object.assign(new Error('bad token'), { code: 'UNAUTHORIZED' }); return { login: 'me' }; }
   };
   const manager = createPluginManager({
-    dir, dataRoot: path.join(root, 'plugin-data'), stagingRoot: path.join(root, 'staging'), store, nodeBinary: '/node', extractZip, github, probeCredential, registry,
+    dir, dataRoot: path.join(root, 'plugin-data'), stagingRoot: path.join(root, 'staging'), store, nodeBinary: '/node', extractZip, github, probeCredential, registry, selfUpdateWaitMs,
     log: { log() {}, warn() {}, error() {} }, notify: notice => notices.push(notice),
-    spawnHost: options => { const child = fakeHost(); hosts.push({ options, child }); return child; },
+    spawnHost: options => {
+      const child = fakeHost();
+      if (quit) child.send = message => { child.sent.push(message); if (message.type === 'shutdown') child.kill(); };
+      hosts.push({ options, child });
+      return child;
+    },
     ask: async options => { asked.push(options); return answers.length ? answers.shift() : 1; }
   });
   t.after(() => manager.close());
   const plugin = () => manager.snapshot().plugins.find(item => item.id === 'demo');
   return { root, dir, store, manager, asked, notices, hosts, release, plugin };
 }
+// ---- the remote-access plugin updated from a phone ----------------------------------------------------------------------
+const REMOTE = { id: 'mooner-remote', workspace: true };
+const until = async check => { for (let i = 0; i < 200 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 5)); assert.ok(check()); };
+async function remoteUpdate(t, online) {
+  const env = setup(t, { latest: { version: '1.1.0', extra: REMOTE }, installed: REMOTE, quit: true, selfUpdateWaitMs: 100 });
+  env.store.update(state => ({ ...state, enabled: true }));
+  const item = env.manager.rescan().plugins.find(plugin => plugin.id === 'mooner-remote');
+  env.store.update(state => ({ ...state, approved: { 'mooner-remote': { hash: item.hash, folder: 'demo', version: '1.0.0', approvedAt: 1 } } }));
+  env.manager.rescan();
+  const old = env.hosts.at(-1).child;
+  old.emit('message', { type: 'ready' });
+  old.emit('message', { type: 'workspace', op: 'api', session: 's1', id: 1, action: 'plugins/update', input: { id: 'mooner-remote' } });
+  await until(() => env.store.state.approved['mooner-remote']?.version === '1.1.0' && env.hosts.length === 2);
+  if (online) env.hosts.at(-1).child.emit('message', { type: 'remote/online' });
+  await new Promise(resolve => setTimeout(resolve, 200));
+  return env;
+}
+
+test('a phone updates the remote-access plugin itself, and it stays once it reaches the Hub', async t => {
+  const env = await remoteUpdate(t, true);
+  assert.equal(env.store.state.approved['mooner-remote'].version, '1.1.0');
+  assert.equal(fs.readFileSync(path.join(env.dir, 'mooner-remote', 'host.js'), 'utf8'), '// 1.1.0');
+  assert.deepEqual(fs.readdirSync(path.join(env.root, 'staging')), [], 'the copy of the old version is gone');
+  assert.deepEqual(env.notices, []);
+});
+
+test('the old remote-access plugin comes back when the new one does not reach the Hub in time', async t => {
+  const env = await remoteUpdate(t, false);
+  await until(() => env.store.state.approved['mooner-remote']?.version === '1.0.0');
+  assert.equal(fs.readFileSync(path.join(env.dir, 'mooner-remote', 'host.js'), 'utf8'), '// 1.0.0');
+  assert.equal(env.manager.snapshot().plugins.find(plugin => plugin.id === 'mooner-remote').state, 'starting', 'the old version runs again, still approved');
+  assert.match(env.notices.at(-1).body, /1\.0\.0\(으\)로 되돌렸습니다/);
+  assert.ok(!fs.existsSync(path.join(env.root, 'staging', 'rollback-mooner-remote')));
+});
+
 // Approves the plugin as installed (plugins on, hash pinned) without a dialog.
 function approve(env) {
   env.store.update(state => ({ ...state, enabled: true }));

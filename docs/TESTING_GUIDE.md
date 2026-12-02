@@ -6,7 +6,7 @@
 
 1. **개발한 세션이 직접 테스트한다.** 별도 세션에 위임하지 않고, 확인 못 한 것만 사람에게 남긴다(5절). 위임은 릴리스 직전 독립 검증이나 사람이 해야 하는 단계처럼 이득이 분명할 때만 쓴다.
 2. **항상 격리 세션, 기본은 공용 세션 하나.** 사용자의 설치 앱과 실제 `~/.claude`·`~/.codex`·`~/.cursor`는 읽지도 쓰지도 않는다. 서버는 세션 폴더의 `ADE_DATA_DIR`·git repo, 브라우저는 그 폴더 프로필의 보이는 Chrome(CDP)이다. 세션은 모두 메인 checkout의 `tmp/`(gitignore)에 있고, 모든 에이전트·worktree가 **`tmp/main` 하나**를 함께 쓴다(3절). `--incognito`는 쓰지 않는다(재시작 때 상태가 사라진다).
-3. **전체 기초 검사(`pnpm typecheck`, `node --test`)는 처음과 끝에서만.** 처음에는 실패 목록을 기준선으로 기록하고, 끝에서는 기준선과 비교해 **새로 생긴 실패만** 판정한다. CI가 master에서 같은 검사를 돌리므로, 기준선은 로컬(macOS)에서만 나는 실패를 거르는 용도다. 중간에는 고친 모듈의 테스트 파일 하나(`node --test tests/x.test.mjs`)만 돌려도 된다.
+3. **전체 기초 검사(`pnpm typecheck`, `pnpm test`)는 처음과 끝에서만.** `pnpm test`는 이 Mac에서 동시에 도는 전체 실행을 3개 이하로 제한한다(`scripts/test.mjs`, `ADE_TEST_SLOTS`로 조정). 자리가 없으면 끝나길 기다린다. 전체 스위트를 `node --test tests/*.test.mjs`로 직접 돌리지 않는다. 처음에는 실패 목록을 기준선으로 기록하고, 끝에서는 기준선과 비교해 **새로 생긴 실패만** 판정한다. CI가 master에서 같은 검사를 돌리므로, 기준선은 로컬(macOS)에서만 나는 실패를 거르는 용도다. 중간에는 고친 모듈의 테스트 파일 하나(`node --test tests/x.test.mjs`)만 돌려도 된다.
 4. **끝나면 내가 만든 것을 치운다.** 격리 세션(`tmp/ade-*`)과 테스트 세션 기록(6절). 증거는 GUIDE를 쓸 때만 그 폴더로 옮기고, 아니면 버린다(`--discard-evidence`). `tmp/main`은 공용이라 끄지 않는다(사용자가 끄라고 할 때만).
 5. **계획한 것만 확인했다고 쓴다.** 증거(스크린샷·이벤트·로그) 없는 PASS는 쓰지 않는다. 실행하지 않은 것은 "미확인"이다.
 
@@ -115,3 +115,10 @@ node scripts/verify/session.mjs prune --legacy --dry-run   # OS 임시 폴더에
 ## 8. 폰 종단 테스트
 
 실제 폰의 debug 앱과 일회용 테스트 ADE(실제 원격 접속 플러그인, 로컬 Hub, 가짜 claude)를 지문·실제 Hub 로그인·AI 사용 없이 이어 로그인, 페어링, PC 화면, 채팅, 재연결까지 돌린다: `node scripts/verify/t-phone-e2e.mjs all`. 쓰는 법, 구성, 안전장치, 한계는 [REMOTE_UI](REMOTE_UI.md#폰-종단-테스트-실제-폰-지문실제-hub-로그인ai-사용-없이)에 있다. 공용 세션 `tmp/main`과 사용자의 설치 앱은 건드리지 않고 자기 세션 폴더 `tmp/ade-phone-e2e`만 쓴다. 끝나면 `down`으로 정리한다(앱 로그아웃, 이 rig가 더한 `adb reverse`/`forward` 제거, 기록한 PID만 종료).
+
+## 9. Windows 10에서 Windows Terminal 경로 재현
+
+`t-update-win.mjs`의 콘솔 창 검증(감시 대상에 Windows Terminal 창 `CASCADIA_HOSTING_WINDOW_CLASS` 포함)은 Windows 10 22H2(KB5026435 이상)에서도 기본 터미널을 Windows Terminal로 지정하면 Windows 11 없이 재현된다. `HKCU:\Console\%%Startup`의 `DelegationConsole`을 `{2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69}`, `DelegationTerminal`을 `{E12CFF52-A866-4C77-9A90-F570A7AA2C6B}`로 둔다(기본값은 둘 다 `{00000000-0000-0000-0000-000000000000}`, Windows가 결정). 설정 뒤 `Start-Process cmd.exe`가 Windows Terminal 창으로 열리는지로 적용을 확인한 다음 실행한다.
+
+- 사용자 PC의 설정이므로 바꾸기 전에 값을 백업하고, 모든 실행을 `try/finally`로 감싸 **어떤 결과든 끝나면 원래 값으로 되돌린 뒤 다시 읽어 확인한다.** 바꿔 둔 시간은 최대한 짧게 하고 그동안 다른 터미널을 열지 않는다(새 터미널 창이 감시 결과에 섞인다).
+- 이전 버전 도우미가 띄운 Windows Terminal 창은 새 앱이 콘솔에서 분리돼 있으면 도우미가 끝날 때 스스로 닫힌다. 수정 전 빌드처럼 새 앱이 콘솔에 붙어 있으면 창이 앱이 사는 동안 남고, 그 창에 `WM_CLOSE`를 보내면(X 버튼) 앱이 종료된다. `console-tool.ps1 -Mode close`는 conhost 창만 닫으므로 Windows Terminal 경로에서는 앱이 종료되지 않는다. 그 동작을 보려면 실제 Windows Terminal 창에 `WM_CLOSE`를 보낸다.

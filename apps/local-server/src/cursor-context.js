@@ -117,9 +117,24 @@ export async function cursorStorePath(sessionId, { home = os.homedir(), env = pr
 
 const sqlEscape = value => value.replace(/'/g, "''");
 
+// The chat polls its store every 8 seconds while Cursor answers, and each reading starts sqlite3 twice. A store (and its -wal file, where a write lands first)
+// that has not changed since the last reading gives the same answer, so it is read once and then only looked at with stat.
+const lastRead = new Map();
+const stamp = async db => (await Promise.all([db, `${db}-wal`].map(file => fs.stat(file).then(stat => `${stat.mtimeMs}:${stat.size}`, () => '')))).join('|');
+
 export async function readCursorStoreUsage(sessionId, { query = run, storePath = cursorStorePath } = {}) {
   const db = typeof storePath === 'function' ? await storePath(sessionId) : storePath;
   if (!db) return null;
+  const key = await stamp(db), known = key !== '|' ? lastRead.get(db) : null;
+  if (known?.key === key) return { ...known.value, at: Date.now() };
+  const value = await readStore(db, query);
+  // Only a reading that found something is kept: a null may be a busy database or a failed sqlite3, and the file would not change to make it be read again.
+  if (key !== '|' && value) { lastRead.set(db, { key, value }); if (lastRead.size > 32) lastRead.delete(lastRead.keys().next().value); }
+  else lastRead.delete(db);
+  return value;
+}
+
+async function readStore(db, query) {
   const metaRow = await query('sqlite3', [db, "SELECT value FROM meta WHERE key = '0' LIMIT 1;"]);
   const hex = metaRow?.trim();
   if (!hex || !/^[0-9a-f]+$/i.test(hex)) return null;

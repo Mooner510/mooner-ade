@@ -56,6 +56,20 @@ export async function writeDraft(incoming, { title, body, types, imagePaths = []
   return { key, images: images.length };
 }
 
+// The same tool as an MCP definition (desktop/builtin-plugins/mcp-shared.mjs), so the local server can answer it over HTTP itself and a chat needs no process.
+export const feedbackMcpDefinition = incoming => ({
+  name: 'ade_feedback', version: '1.0.0', tools: [TOOL],
+  async call(name, args) {
+    if (name !== TOOL.name) throw Object.assign(new Error(`알 수 없는 도구입니다: ${name}`), { rpc: -32602 });
+    try {
+      const result = await writeDraft(incoming, args ?? {});
+      return { content: [{ type: 'text', text: `MoonerADE 피드백 요청에 초안을 넣었습니다(이미지 ${result.images}장). 사용자가 검토한 뒤 제출합니다.` }] };
+    } catch (error) {
+      return { isError: true, content: [{ type: 'text', text: `초안을 넣지 못했습니다: ${error.message}` }] };
+    }
+  }
+});
+
 // Newline-delimited JSON-RPC 2.0 over stdio, the MCP stdio transport.
 export function createFeedbackMcp({ incoming, write = line => process.stdout.write(`${line}\n`) }) {
   const reply = (id, result) => write(JSON.stringify({ jsonrpc: '2.0', id, result }));

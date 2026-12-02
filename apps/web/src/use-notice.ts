@@ -39,7 +39,8 @@ async function claimTip(id: string) {
 export function useTipNotice(id: string, candidates: TipCandidate[]): string | undefined {
   const owner = useRef(Symbol(id)).current;
   const shown = useSyncExternalStore(subscribe, snapshot);
-  const tip = candidates.find(([key, eligible]) => eligible && (!shown.has(key) || shown.get(key) === owner))?.[0];
+  // A remote window (phone or another PC) never shows tips.
+  const tip = isRemote ? undefined : candidates.find(([key, eligible]) => eligible && (!shown.has(key) || shown.get(key) === owner))?.[0];
   const selected = useNotice(id, tip !== undefined);
   useEffect(() => {
     if (!selected || !tip) return;

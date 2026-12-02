@@ -60,3 +60,36 @@ export function writeSystemClipboard(clipboard, nativeImage, clip) {
   clipboard.writeImage(image);
   return true;
 }
+
+// ---- the one-line preview ------------------------------------------------------------------------------------------
+// What the status-bar menu and a device's menu show of a clip: short text in full, longer text cut after 16 characters,
+// a picture or file by its type, name and size. The same rule lives in apps/web/src/clipboard-share.ts (clipBrief). Keep them together.
+export const BRIEF_TEXT_CHARS = 16;
+
+export const sizeText = bytes => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${bytes < 10 * 1024 ? (bytes / 1024).toFixed(1) : Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+
+export function briefText(text) {
+  const flat = String(text).replace(/\s+/g, ' ').trim();
+  if (!flat) return '(공백)';
+  const chars = Array.from(flat);
+  return chars.length < BRIEF_TEXT_CHARS ? flat : `${chars.slice(0, BRIEF_TEXT_CHARS).join('')}…`;
+}
+
+export const imageBytes = data => Math.floor(data.length * 3 / 4) - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
+
+export function briefClip(clip) {
+  if (clip.kind === 'text') return briefText(clip.text);
+  return `${clip.mime === 'image/png' ? 'PNG' : 'JPEG'} 이미지 · ${sizeText(imageBytes(clip.data))}`;
+}
+
+// Copied files: `files` is [{ name, size }] (size null for a folder). The first one by name, the rest by count, and the total size.
+export function briefFiles(files) {
+  const first = files[0];
+  if (!first) return '';
+  const chars = Array.from(first.name);
+  const name = chars.length > 40 ? `${chars.slice(0, 37).join('')}…` : first.name;
+  const more = files.length > 1 ? ` 외 ${files.length - 1}개` : '';
+  const known = files.filter(file => typeof file.size === 'number');
+  if (!known.length) return `${name}${more} · 폴더`;
+  return `${name}${more} · ${sizeText(known.reduce((sum, file) => sum + file.size, 0))}`;
+}

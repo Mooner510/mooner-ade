@@ -2,11 +2,11 @@
 // (see formatMessage in apps/desktop/builtin-plugins/agent-bus/bus.mjs). The chat draws it as a card from the other agent instead of the raw header.
 export type BusMessage = { agent: string; title: string; id: string; text: string };
 
-const HEAD = /^\[ADE agent bus\] Message from (?:"([^"\n]*)" \((\w+)\)|(\w+) chat), chat id ([^\s,]+?)(?: \(session [^\s)]+\))?(?:, reply depth \d+\/\d+)?\.\n/;
+const HEAD = /^\[ADE agent bus(?: #[\w-]+)?\] Message from (?:"([^"\n]*)" \((\w+)\)|(\w+) chat), chat id ([^\s,]+?)(?: \(session [^\s)]+\))?(?:, reply depth \d+\/\d+)?\.\n/;
 // Older chats may still carry a `reply depth n/m` header; it is read and ignored.
 // Messages that waited for a busy chat are delivered together, one turn, separated by a line of `=====`.
 export function parseBusMessages(text: string): BusMessage[] | null {
-  if (!text.startsWith('[ADE agent bus] ')) return null;
+  if (!/^\[ADE agent bus(?: #[\w-]+)?\] /.test(text)) return null;
   const messages: BusMessage[] = [];
   for (const part of text.split('\n\n=====\n\n')) {
     const head = HEAD.exec(part);

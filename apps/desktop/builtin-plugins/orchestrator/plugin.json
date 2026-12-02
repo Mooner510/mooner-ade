@@ -1,0 +1,11 @@
+{
+  "id": "orchestrator",
+  "name": "오케스트레이터",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "description": "프로젝트의 여러 AI 에이전트 채팅을 한 채팅이 감독합니다. 멈춘 채팅, 사용자를 기다리는 채팅, 끝났다면서 커밋이나 푸시를 하지 않은 채팅을 찾아 알리고, 일을 알맞은 채팅에 맡기거나 새 채팅을 열어 처리한 뒤 결과를 가져옵니다. 새 탭 메뉴의 오케스트레이터에서 시작합니다.",
+  "main": "host.mjs",
+  "icon": "icon.svg",
+  "mcp": { "name": "orchestrator", "script": "mcp.mjs", "args": ["--stdio"], "chatOnly": true },
+  "workspace": true
+}

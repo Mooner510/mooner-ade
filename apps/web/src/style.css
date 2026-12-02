@@ -415,12 +415,20 @@ body.resizing .right-panel { transition: none; }
 .claude-follow-up .icon-btn { width: 22px; height: 22px; }
 .claude-follow-up textarea { width: 100%; box-sizing: border-box; resize: vertical; margin: 6px 0; font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 6px; }
 .tab-strip { background: var(--raised); flex-wrap: nowrap; gap: 0; flex-shrink: 0; border-bottom: 1px solid var(--border); }
-.tabs { display: flex; flex: 1; overflow-x: auto; min-width: 0; scrollbar-width: none; }
-.tab { display: flex; align-items: center; gap: 6px; padding: 0 4px 0 12px; height: 32px; cursor: pointer; white-space: nowrap; color: var(--muted); border-right: 1px solid var(--border); }
-.tab.active { background: var(--surface); color: var(--fg); box-shadow: inset 0 -1px 0 var(--accent); }
+.tabs { display: flex; gap: 2px; padding: 3px 4px; flex: 1; overflow-x: auto; min-width: 0; scrollbar-width: none; }
+.tab { display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; height: 26px; border-radius: 8px; cursor: pointer; white-space: nowrap; color: var(--muted); transition: background .12s, color .12s; }
+.tab:hover { background: var(--hover); }
+.tab.active { background: var(--surface); color: var(--fg); box-shadow: 0 0 0 1px var(--border); }
 .tab.preview span { font-style: italic; }
-.tab button { width: 18px; padding: 0; border-radius: 3px; opacity: 0; line-height: 1.4; }
-.tab.active button, .tab:hover button { opacity: 1; }
+.tab button { display: grid; place-items: center; flex: none; width: 18px; height: 18px; padding: 0; border-radius: 50%; opacity: 0; }
+.tab.active button, .tab:hover button, .tab button:focus-visible { opacity: 1; }
+.tab.pinned button { opacity: 1; color: var(--accent); }
+.tab.pin-nudge { animation: pin-nudge .32s var(--ease-out); }
+@keyframes pin-nudge { 20% { transform: translateX(-3px); } 45% { transform: translateX(3px); } 70% { transform: translateX(-2px); } }
+.pin-notice { position: absolute; top: 38px; left: 8px; z-index: 6; display: flex; align-items: center; gap: 6px; max-width: calc(100% - 16px); padding: 6px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--raised); color: var(--fg); font-size: 12px; box-shadow: 0 6px 18px #0006; animation: pin-notice-in .16s var(--ease-out); pointer-events: none; }
+.pin-notice .icon { color: var(--accent); }
+@keyframes pin-notice-in { from { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .tab.pin-nudge, .pin-notice { animation: none; } }
 /* Unsaved edits: a dot in place of the close button (VS Code); hover or keyboard focus brings the X back. */
 .tab button.unsaved { opacity: 1; position: relative; }
 .tab button.unsaved i { position: absolute; inset: 50% auto auto 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--fg); }
@@ -429,6 +437,14 @@ body.resizing .right-panel { transition: none; }
 .group-actions { display: flex; padding: 0 4px; flex-shrink: 0; }
 .group-actions button { color: var(--muted); padding: 2px 6px; }
 .editor { flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
+.md-file-view { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.md-file-modes { position: absolute; top: 6px; right: 18px; z-index: 5; display: flex; gap: 1px; padding: 2px; border: 1px solid var(--border); border-radius: 7px; background: var(--raised); opacity: .4; transition: opacity .15s; }
+.md-file-modes:is(:hover, :focus-within) { opacity: 1; }
+.md-file-modes button { padding: 1px 8px; border-radius: 5px; color: var(--muted); font-size: 11.5px; }
+.md-file-modes button[aria-pressed=true] { color: var(--fg); background: var(--selected); }
+.md-file-edit { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.md-file-edit[hidden] { display: none; }
+.md-file-preview { flex: 1; min-height: 0; overflow: auto; padding: 34px 24px 16px; }
 .media-viewer { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .media-stage { flex: 1; min-height: 0; display: flex; overflow: auto; padding: 16px; background: repeating-conic-gradient(color-mix(in srgb, var(--fg) 6%, transparent) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
 .media-stage > img, .media-stage > video { margin: auto; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 3px; cursor: zoom-in; }
@@ -838,6 +854,8 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 @media (prefers-reduced-motion: reduce) { .dropdown summary > .icon, .setting-control .dropdown summary { transition: none; } }
 .setting-control button:not(.icon-btn) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 6px 12px; white-space: nowrap; border-color: var(--border-strong); border-radius: 7px; transition: border-color .12s, background .12s; }
 .setting-control button:not(.icon-btn):hover:not(:disabled) { background: var(--raised); }
+.setting-control button.primary:not(.icon-btn) { border-color: var(--accent); }
+.setting-control button.primary:not(.icon-btn):hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
 .setting-control button:not(.icon-btn):focus-visible { outline: 1px solid var(--focus); outline-offset: 2px; }
 .setting-row:has(.theme-list) { flex-direction: column; align-items: stretch; gap: 8px; }
 .setting-row:has(.theme-list) .setting-control { display: block; flex: none; width: 100%; }
@@ -861,11 +879,11 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .setting-control .accent-choices button[aria-checked=true] { box-shadow: 0 0 0 2px var(--overlay), 0 0 0 4px var(--swatch); }
 .setting-control .range-value { min-width: 26px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 .setting-control input[type=text], .setting-control input[type=password] { width: 220px; }
-.setting-control input[type=checkbox], .plugins input[role=switch] { appearance: none; flex: none; width: 34px; height: 20px; margin: 0; padding: 0; border-radius: 10px; position: relative; cursor: pointer; background: var(--border-strong); border: 0; transition: background .12s; }
-.setting-control input[type=checkbox]::after, .plugins input[role=switch]::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .12s; }
-.setting-control input[type=checkbox]:checked, .plugins input[role=switch]:checked { background: var(--accent); }
-.setting-control input[type=checkbox]:checked::after, .plugins input[role=switch]:checked::after { transform: translateX(14px); }
-.plugins input[role=switch]:disabled { cursor: default; opacity: .5; }
+.setting-control input[type=checkbox], .plugins input[role=switch], .clip-menu input[role=switch] { appearance: none; flex: none; width: 34px; height: 20px; margin: 0; padding: 0; border-radius: 10px; position: relative; cursor: pointer; background: var(--border-strong); border: 0; transition: background .12s; }
+.setting-control input[type=checkbox]::after, .plugins input[role=switch]::after, .clip-menu input[role=switch]::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .12s; }
+.setting-control input[type=checkbox]:checked, .plugins input[role=switch]:checked, .clip-menu input[role=switch]:checked { background: var(--accent); }
+.setting-control input[type=checkbox]:checked::after, .plugins input[role=switch]:checked::after, .clip-menu input[role=switch]:checked::after { transform: translateX(14px); }
+.plugins input[role=switch]:disabled, .clip-menu input[role=switch]:disabled { cursor: default; opacity: .5; }
 .plugins input[role=switch]:focus-visible { outline: 1px solid var(--focus); outline-offset: 2px; }
 .setting-note { color: var(--muted); margin: 6px 0 0; padding-left: 10px; border-left: 2px solid var(--border-strong); font-size: 12px; }
 .setting-control input[type=color] { width: 40px; height: 32px; padding: 2px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--input); cursor: pointer; }
@@ -887,8 +905,6 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .setting-error { display: flex; align-items: center; gap: 6px; color: var(--error); }
 .settings-body .mono { font-family: var(--mono); font-size: 12px; word-break: break-all; }
 .statusbar .plugin-badge, .statusbar .clip-link { display: inline-flex; align-items: center; gap: 4px; border-radius: 4px; padding: 0 6px; color: var(--accent-fg); background: var(--accent); }
-.statusbar .clip-link { max-width: 160px; }
-.statusbar .clip-link span { overflow: hidden; text-overflow: ellipsis; }
 .clip-menu { inset: auto; margin: 0; padding: 10px 12px; width: 300px; max-width: calc(100vw - 16px); z-index: 30; white-space: normal; color: var(--fg); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px #0005; font-size: 12px; overflow: auto; overscroll-behavior: contain; animation: pop-in .12s var(--ease-out); }
 :root[data-scheme=light] .clip-menu { box-shadow: 0 4px 16px #0000001f; }
 @media (prefers-reduced-motion: reduce) { .clip-menu { animation: none; } }
@@ -903,6 +919,13 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .clip-preview img { display: block; max-width: 100%; max-height: 140px; margin: 0 auto 6px; object-fit: contain; border-radius: 4px; }
 .clip-send { padding: 6px 8px; border-radius: 6px; background: var(--accent); color: var(--accent-fg); }
 .clip-send:disabled { opacity: .6; }
+.clip-toggle { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.clip-toggle > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.clip-toggle small { color: var(--muted); font-size: 11px; line-height: 1.35; }
+.clip-toggle.sub { padding-left: 12px; }
+.clip-menu .clip-section { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
+.clip-menu .clip-section strong { font-size: 12px; color: var(--muted); font-weight: 600; }
+.clip-menu:focus { outline: none; }
 .clip-menu footer { display: flex; gap: 8px; justify-content: flex-end; }
 .clip-menu footer button { color: var(--muted); background: transparent; padding: 2px 4px; }
 .welcome-clip { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; align-items: center; }
@@ -974,6 +997,11 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .plugin-row-updated { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 500; color: var(--add); animation: pop-in .2s var(--ease-out); }
 .plugin-row-updated > .icon { flex: none; }
 .plugin-row-update .plugin-button { min-height: 0; height: 28px; padding: 0 10px; gap: 5px; font-size: 12px; }
+.plugin-row-switch { margin-left: 2px; }
+/* An off plugin is drawn dimmer (its switch and state stay clear); hovering the row brings it back. */
+.plugin-row .plugin-mark, .plugin-row .plugin-row-text { transition: opacity .15s; }
+.plugin-row[data-on=false] .plugin-mark, .plugin-row[data-on=false] .plugin-row-text { opacity: .5; }
+.plugin-row[data-on=false]:hover .plugin-mark, .plugin-row[data-on=false]:hover .plugin-row-text { opacity: .8; }
 .plugin-row:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
 .plugin-row > .icon:last-child { flex: none; color: var(--faint); transition: translate .18s var(--ease-out), color .12s; }
 .plugin-row:hover > .icon:last-child { color: var(--fg); translate: 2px 0; }
@@ -1680,6 +1708,11 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-bus { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .chat-bus + .chat-bus { padding-top: 8px; border-top: 1px dashed var(--border); }
 .chat-bus-head { display: flex; align-items: flex-start; gap: 6px; color: var(--muted); font-size: 11.5px; line-height: 1.4; } /* a long title wraps to a second line; the icon stays on the first */
+.chat-bus > summary { cursor: pointer; list-style: none; opacity: .75; }
+.chat-bus > summary::-webkit-details-marker { display: none; }
+.chat-bus > summary::after { content: '▸'; margin-left: auto; flex: none; }
+.chat-bus[open] > summary { opacity: 1; margin-bottom: 4px; }
+.chat-bus[open] > summary::after { content: '▾'; }
 .chat-bus-head .icon { flex: none; margin-top: 1px; color: var(--agent); }
 .chat-bus-head > span { min-width: 0; overflow-wrap: anywhere; }
 .chat-bus-head small { flex: none; margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -1776,6 +1809,7 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-process-head { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 3px 6px; border-radius: 6px; text-align: left; color: var(--fg); font-size: 12.5px; min-width: 0; transition: background-color .15s ease; }
 .chat-process-head:hover { background: color-mix(in srgb, var(--fg) 2.5%, transparent); } .chat-process-head:hover .chat-process-summary { color: var(--fg); }
 .chat-process-head .icon { color: var(--agent); flex: none; }
+.chat-process-head .icon[data-plan] { color: var(--plan); } /* the plan box: one fixed colour, whatever the provider */
 .chat-process-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; transition: color .15s ease; }
 .chat-thinking { color: var(--muted); font-size: 12px; }
 .chat-thinking summary { cursor: pointer; user-select: none; }
@@ -1941,10 +1975,10 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-approval-line { margin: 0 0 4px; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 .chat-approval footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); }
 /* The decision sits at the right: 거부, then 허용 as a split button whose caret opens the "allow and remember" choices (placed on screen by the card, which clips). */
-.approve-split { display: inline-flex; align-items: center; }
+.approve-split { display: inline-flex; align-items: stretch; }
 .approve-split > .primary { display: inline-flex; align-items: center; justify-content: center; }
 .approve-split > .primary:first-child { border-radius: 6px 0 0 6px; }
-.approve-split .approve-caret { padding: 0 6px; border-radius: 0 6px 6px 0; border-left-color: color-mix(in srgb, var(--accent-fg) 35%, transparent); }
+.approve-split .approve-caret { padding: 0 7px; border-radius: 0 6px 6px 0; border-left: 1px solid color-mix(in srgb, var(--accent-fg) 35%, transparent); }
 .menu.approve-menu { position: fixed; z-index: 1000; top: auto; left: auto; min-width: 190px; }
 /* The agent's question: one card for every question it asked. Options are cards with a description; the last row is the person's own answer. */
 .chat-question { border: 1px solid var(--agent); border-radius: 12px; background: color-mix(in srgb, var(--agent) 6%, var(--raised)); overflow: hidden; }
@@ -2022,6 +2056,8 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 /* The circle behind the icon breathes, not the button: the button turns into "stop" while its own colour transitions run, and Chromium then keeps
    a transform animation on that element off the compositor for good (restyling the document every frame for the whole turn). */
 .chat-send.stop::before { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: 50%; background: var(--raised); border: 1px solid var(--border-strong); }
+/* Typing while a turn runs: the stop button's look, with the send arrow in the agent's colour. */
+.chat-send.stop.sending { color: var(--agent); }
 .chat-attachments { display: flex; flex-wrap: wrap; gap: 6px; container-type: inline-size; }
 /* Composer thumbnails are fixed 72px squares (cropped to fill) so a mix of shapes lines up; click to see one whole. */
 .chat-attachments > span { position: relative; max-width: 100%; }
@@ -2106,6 +2142,10 @@ dialog.image-modal .icon-btn { position: absolute; top: 8px; right: 8px; backgro
 /* markdown */
 /* A grid's implicit column is `auto`, whose minimum is the widest unbreakable token inside (a long id, URL or path): the column then outgrew the message and the lines were cut at its edge instead of breaking. minmax(0, 1fr) keeps it at the message width, where overflow-wrap breaks the token. */
 .md, .md ul, .md ol { grid-template-columns: minmax(0, 1fr); }
+.chat-stat-tip-inline:popover-open { display: inline-flex; align-items: center; gap: 8px; }
+.chat-stat-tip-inline strong { display: inline; margin: 0; }
+.chat-stat-tip-inline > span:not(.chat-stat-tip-sep) { display: inline; font-weight: 450; color: color-mix(in srgb, var(--fg) 72%, var(--muted)); }
+.chat-stat-tip-sep { display: block; align-self: stretch; width: 1px; margin: 1px 0; background: rgb(128 128 128 / .3); }
 .md { display: grid; gap: 8px; min-width: 0; }
 .md > * { margin: 0; }
 .md :is(h3, h4, h5, h6) { font-weight: 600; line-height: 1.35; }
@@ -2115,12 +2155,13 @@ dialog.image-modal .icon-btn { position: absolute; top: 8px; right: 8px; backgro
 .md li.nested { margin-left: 18px; }
 .md a { color: var(--info); text-decoration: underline; text-underline-offset: 2px; }
 .md code { padding: 1px 5px; border-radius: 4px; background: var(--raised); border: 1px solid var(--border); font: 0.9em var(--mono); }
-.md-file, .md-color { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0.5px 4px; border: 0; border-radius: 4px; vertical-align: baseline; background: color-mix(in srgb, var(--fg) 8%, transparent); color: color-mix(in srgb, var(--fg) 80%, var(--muted)); font: 0.86em/1.4 var(--mono); text-align: left; }
+.md-file { display: inline; padding: 0.5px 4px; border-radius: 4px; box-decoration-break: clone; -webkit-box-decoration-break: clone; background: color-mix(in srgb, var(--fg) 8%, transparent); color: color-mix(in srgb, var(--fg) 80%, var(--muted)); font: 0.86em/1.4 var(--mono); overflow-wrap: anywhere; cursor: pointer; }
+.md-color { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0.5px 4px; border: 0; border-radius: 4px; vertical-align: baseline; background: color-mix(in srgb, var(--fg) 8%, transparent); color: color-mix(in srgb, var(--fg) 80%, var(--muted)); font: 0.86em/1.4 var(--mono); text-align: left; }
 .md-color-label { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .md-color-swatch { flex: none; width: 10px; height: 10px; border-radius: 2px; overflow: hidden; outline: 1px solid color-mix(in srgb, var(--fg) 25%, transparent); background: conic-gradient(#aaa 25%, #eee 0 50%, #aaa 0 75%, #eee 0) 0 0 / 6px 6px; }
 .md-color-swatch > span { display: block; width: 100%; height: 100%; }
-.md-file .file-glyph { width: 1.1em; height: 1.1em; }
-.md-file span { align-self: baseline; min-width: 0; overflow-wrap: anywhere; text-underline-offset: 2px; }
+.md-file .file-glyph { display: inline-block; width: 1.1em; height: 1.1em; margin-right: 4px; vertical-align: -0.2em; }
+.md-file span { text-underline-offset: 2px; }
 :is(.md-file, .md-color):is(:hover, :focus-visible) { background: color-mix(in srgb, var(--fg) 12%, transparent); color: var(--fg); }
 .md-file:is(:hover, :focus-visible) span, .md-color:is(:hover, :focus-visible) .md-color-label { text-decoration: underline; text-underline-offset: 2px; }
 :is(.md-file, .md-color):focus-visible { outline: 1px solid var(--focus); outline-offset: 1px; }
@@ -2134,6 +2175,17 @@ dialog.image-modal .icon-btn { position: absolute; top: 8px; right: 8px; backgro
 .md-media:has(> button) { width: fit-content; justify-items: center; }
 .md-media:has(> button) > figcaption { text-align: center; overflow-wrap: anywhere; }
 .md-media > figcaption a { margin-inline-start: 4px; }
+/* A picture or video of a remote device: a card until it is there (docs/REMOTE_UI.md, "미디어 미리보기"). */
+.md-media > .md-media-card { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; min-height: 44px; max-width: 100%; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--raised); color: var(--fg); cursor: pointer; text-align: start; }
+.md-media > .md-media-card:disabled { cursor: default; color: var(--muted); }
+.md-media-card > span { min-width: 0; overflow-wrap: anywhere; }
+.md-media-card > small { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.md-media > .icon-btn { cursor: pointer; }
+.md-media-progress { display: block; width: min(220px, 100%); height: 3px; border-radius: 2px; background: var(--border-strong); overflow: hidden; }
+.md-media-progress > i { display: block; height: 100%; width: 35%; background: var(--focus); }
+.md-media-progress:not([aria-valuenow]) > i { animation: update-progress-slide 1.4s ease-in-out infinite; }
+dialog.image-modal .image-modal-original { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); padding: 8px 14px; line-height: 1.3; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--overlay); color: var(--fg); font-size: 13px; cursor: pointer; white-space: nowrap; }
+dialog.image-modal .image-modal-original:disabled { cursor: default; color: var(--muted); }
 .md-table { position: relative; min-width: 0; max-width: 100%; overflow: clip; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--bg) 35%, var(--raised)); }
 .md-table-scroll { overflow-x: auto; overscroll-behavior-x: contain; }
 .md-table[data-scroll-left]::before, .md-table[data-scroll-right]::after { content: ''; position: absolute; inset-block: 0; width: 16px; pointer-events: none; }
@@ -2215,6 +2267,8 @@ dialog.mermaid-modal[open] { display: flex; flex-direction: column; }
 .ui-form { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 .ui-form-actions { align-self: flex-end; display: flex; gap: 8px; } /* the form's buttons sit at the right, the main one last, like the chat's other decisions */
 .ui-form-actions button { flex: none; width: auto; font-weight: 500; white-space: nowrap; } /* each button is its label plus the usual padding, not stretched to match the other */
+.ui-form-actions button.secondary { background: transparent; border-color: transparent; color: var(--muted); } /* 입력창에 채우기는 보조 동작이라 테두리·배경 없는 clear 버튼, 바로 보내기만 강조 */
+.ui-form-actions button.secondary:hover { background: transparent; color: var(--fg); }
 .ui-field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); width: 100%; }
 /* Checkboxes and radios: the app's own marks (same shapes as the question card), the native input hidden but still focusable. Several checkboxes in a row read as one list. */
 .ui-native { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
@@ -2262,6 +2316,9 @@ dialog.mermaid-modal[open] { display: flex; flex-direction: column; }
 /* Codex sandbox levels (the footer's sandbox dropdown): read-only green, workspace-write blue, with network amber, full access red. "Follow the mode" keeps the default colour. */
 :root { --sandbox-read-only: rgb(78, 186, 101); --sandbox-workspace: rgb(99, 168, 248); --sandbox-network: rgb(255, 193, 7); --sandbox-full: rgb(220, 38, 38); }
 :root[data-scheme=light] { --sandbox-read-only: rgb(44, 122, 57); --sandbox-workspace: rgb(28, 100, 200); --sandbox-network: rgb(150, 108, 30); --sandbox-full: rgb(171, 43, 63); }
+/* Plan: Claude's plan-mode teal (the mode menu's 계획), fixed for every provider: the 계획 box, the plan card. */
+:root { --plan: rgb(72, 150, 140); }
+:root[data-scheme=light] { --plan: rgb(0, 102, 102); }
 /* Permission modes: colors match each provider CLI (Claude Code theme.ts PermissionMode tokens, Codex TUI accents, Cursor CLI composer). */
 .terminal-pane[data-agent=claude] {
   --mode-default: rgb(153, 153, 153); /* inactive: gray manual mode */
@@ -2750,7 +2807,7 @@ dialog.chat-stats > :is(.stats-empty, .stats-error) { padding: var(--stats-pad);
 .chat-plan > header { padding: 10px 14px; color: var(--agent); }
 /* Header: [icon + label] [title, centered] [count + buttons]; equal side columns keep the title on the dialog's midline. */
 .chat-plan > header, dialog.plan-modal > header { display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: center; gap: 10px; }
-.chat-plan > header .plan-label, dialog.plan-modal > header .plan-label { display: inline-flex; align-items: center; gap: 4px; justify-self: start; color: var(--agent); white-space: nowrap; }
+.chat-plan > header .plan-label, dialog.plan-modal > header .plan-label { display: inline-flex; align-items: center; gap: 4px; justify-self: start; color: var(--plan); white-space: nowrap; }
 .chat-plan > header .plan-head-end, dialog.plan-modal > header .plan-head-end { display: flex; align-items: center; justify-content: flex-end; gap: 8px; justify-self: end; }
 .chat-plan-body { max-height: min(56dvh, 560px); overflow: auto; padding: 4px 18px 12px; border-top: 1px solid var(--border); font-size: 13px; line-height: 1.7; overscroll-behavior: contain; }
 .chat-plan-body h2 { margin: 14px 0 4px; font-size: 15px; } .chat-plan-body > :first-child > :first-child { margin-top: 8px; }
@@ -2839,7 +2896,12 @@ dialog.plan-modal footer { border-top: 1px solid var(--border); } .plan-actions 
 @media (prefers-reduced-motion: reduce) { .chat-agents li[data-fading], .chat-agents[data-fading] { animation: none; opacity: 0; } }
 .chat-agents li small { color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* ■ beside a running job's spinner: a thin red ring with a small rounded square inside (the spinner's own shape), shown only while its row is hovered or focused. */
-.chat-agent-state:has(> .stop-task), .chat-tool-state:has(> .stop-task) { align-items: center; gap: 7px; }
+/* The ■ sits on top of the spinner (absolute, no layout space of its own) and swaps with it on hover, so nothing is reserved or shifts. */
+.chat-agent-state:has(> .stop-task), .chat-tool-state:has(> .stop-task) { position: relative; align-items: center; }
+.chat-agent-state > .stop-task ~ .chat-spin, .chat-tool-state > .stop-task ~ .chat-spin { transition: opacity .12s; }
+:is(.chat-agent-card, .chat-agents li button, .chat-tool-head):is(:hover, :focus-visible) .stop-task ~ .chat-spin, .stop-task:focus-visible ~ .chat-spin { opacity: 0; }
+.chat-agent-state > .stop-task, .chat-tool-state > .stop-task { position: absolute; top: 50%; left: 50%; translate: -50% -50%; pointer-events: none; }
+:is(.chat-agent-card, .chat-agents li button, .chat-tool-head):is(:hover, :focus-visible) .stop-task { pointer-events: auto; }
 .stop-task { display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; width: 18px; height: 18px; border-radius: 50%; cursor: pointer; color: color-mix(in srgb, var(--error) 85%, var(--fg)); border: 1.5px solid color-mix(in srgb, var(--error) 55%, transparent); opacity: 0; transition: opacity .12s, color .12s, border-color .12s, background-color .12s; }
 .stop-task::before { content: ''; width: 6px; height: 6px; border-radius: 1.5px; background: currentColor; }
 :is(.chat-agent-card, .chat-agents li button, .chat-tool-head):is(:hover, :focus-visible) .stop-task, .stop-task:hover, .stop-task:focus-visible { opacity: 1; }
@@ -3242,11 +3304,11 @@ dialog.feedback-annotate[open] { max-height: calc(100dvh - 2 * max(16px, calc(va
 .changelog-entry[data-rich] { max-width: 1240px; }
 /* The version sits in the middle of the top (columns: free | version | tag and date), with room above it so nothing looks cut off; the same inset on both sides keeps it exactly centred under the close button's width. */
 .changelog-entry[data-rich] > h3 { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: calc(var(--bar) + 30px) calc(var(--edge) + 56px) 14px; animation: none; }
-/* At rest the header is see-through, so the light at the top of the page (below) reaches the version with no box around it. Once the notes scroll under it, a solid backing (with a soft lower edge) fades in
+/* At rest the header is see-through, so the light at the top of the page (below) reaches the version with no box around it. Once the notes scroll under it, a frosted backing (translucent, blurred, so it takes the page's own tint instead of a flat black band; soft lower edge via mask) fades in
    over the first 48px of scrolling (scroll-driven; a browser without it keeps the backing always on). */
 .changelog-entry[data-rich] > h3 { background: transparent; }
 .changelog-entry[data-rich] > h3::after { content: none; }
-.changelog-entry[data-rich] > h3::before { content: ""; position: absolute; inset: 0 0 -28px; z-index: -1; pointer-events: none; background: linear-gradient(var(--bg) calc(100% - 28px), transparent); opacity: 0; animation: changelog-header-solid linear both; animation-timeline: scroll(); animation-range: 0 48px; }
+.changelog-entry[data-rich] > h3::before { content: ""; position: absolute; inset: 0 0 -28px; z-index: -1; pointer-events: none; background: color-mix(in srgb, var(--bg) 78%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); opacity: 0; animation: changelog-header-solid linear both; animation-timeline: scroll(); animation-range: 0 48px; }
 @keyframes changelog-header-solid { to { opacity: 1; } }
 @supports not (animation-timeline: scroll()) { .changelog-entry[data-rich] > h3::before { opacity: 1; animation: none; } }
 /* The light at the top of the page: wide, soft and very faint, in the version's colour, strongest at the top edge and gone well before the notes begin. It belongs to the page, not to the header, so it scrolls away with it. */
@@ -3379,8 +3441,6 @@ dialog.feedback-annotate[open] { max-height: calc(100dvh - 2 * max(16px, calc(va
 .stats-sub-spark { display: block; width: 100%; height: 32px; }
 .stats-sub-area { fill: color-mix(in srgb, var(--s4) 18%, transparent); }
 .stats-sub-line { fill: none; stroke: var(--s4); stroke-width: 1.5; }
-.key-term { display: inline-flex; flex-direction: row; align-items: center; gap: 4px; margin-right: 4px; color: var(--muted); font-size: 11px; white-space: nowrap; cursor: pointer; }
-.key-term input { margin: 0; width: auto; flex: none; }
 
 /* Claude Code and Codex CLI update notice under a chat's title (ClaudeUpdateNotice.tsx) */
 .chat-update { flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 3px 10px; font-size: 12px; color: var(--fg); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); border-bottom: 1px solid var(--border); }
@@ -3688,13 +3748,8 @@ dialog.remote-pc[open] { display: flex; flex-direction: column; }
 .remote-pc-host .plugin-row-name { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
 .remote-pc-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .remote-pc-actions { flex: none; display: inline-flex; align-items: center; gap: 6px; }
-.remote-pc-asking { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; }
+.remote-pc-asking { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0 12px 12px; text-align: center; }
 .remote-pc-body .plugin-token > label { color: var(--muted); }
-.remote-pc-offer { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--plugin-line); border-radius: 12px; background: var(--plugin-card); }
-.remote-pc-offer p { line-height: 1.5; }
-.remote-pc-offer dl { align-self: stretch; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
-.remote-pc-offer dt { color: var(--muted); }
-.remote-pc-offer dd { margin: 0; min-width: 0; }
 /* Older turns of a long chat load as the reader scrolls up; the button is the fallback for keyboard and no-IntersectionObserver use. */
 .chat-earlier { align-self: center; flex: none; padding: 4px 12px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
 .chat-earlier:hover, .chat-earlier:focus-visible { color: var(--fg); border-color: var(--border-strong); }

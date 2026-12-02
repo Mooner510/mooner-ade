@@ -1,4 +1,4 @@
-import { appKey, appKeyDefs, appKeyInTerminalByDefault, combosOverlap, showAppKey } from './shortcuts';
+import { appKey, appKeyDefs, appKeysOf, combosOverlap, defaultKeys, keymaps, showAppKey, type Keymap } from './shortcuts';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { api } from './api';
 import { edgeHaptic, haptic, hapticSupported, hapticTarget } from './haptic';
@@ -9,7 +9,7 @@ import { chatItemView, chatStatusDefs, chatStatusLabels, type CacheTtl } from '.
 import { chatKey, chatKeyDefs, comboOf, emptyState, showCombo, validCombo } from './chat-model';
 import { chatKeyGroup } from './chat-key-guide';
 import { Icon, IconButton, type IconName } from './Icon';
-import { HubSignIn, PluginSettings, pluginsBridge, usePluginUpdateCount, usePluginsState } from './PluginSettings';
+import { HubSignIn, PluginSettings, canListRemotePlugins, pluginsBridge, usePluginUpdateCount, usePluginsState } from './PluginSettings';
 import { useShells } from './shells';
 import { useMissingAgents } from './installed-agents';
 import { Dropdown, Modal } from './views';
@@ -23,7 +23,8 @@ import { usageMeterCatalog, type UsageProvider } from './usage-meters';
 import { accentChoices } from './Setup';
 import { trustLabel } from './mcp-trust';
 import { countdownPositionOptions, updatesBridge, type CountdownPosition } from './AppUpdate';
-import { call } from './transport';
+import { ApiError, call, remoteClient } from './transport';
+import { setSwipeOpenChoice, useMobile, useSwipeOpenChoice } from './mobile';
 
 type Desktop = { setZoom(percent: number): void; appInfo(): Promise<{ version: string; dev?: boolean; lastSignature?: string }>; checkUpdate(): Promise<string>; getBetaUpdates(): Promise<boolean>; setBetaUpdates(beta: boolean): Promise<boolean>; getSystemCa(): Promise<boolean>; setSystemCa(on: boolean): Promise<boolean> };
 const desktop = () => (window as unknown as { adeDesktop?: Partial<Desktop> }).adeDesktop;
@@ -43,13 +44,31 @@ function FeedbackAvailabilityRow() {
 type RemoteAppUpdate = { current: string; supported: boolean; latest: string | null; staged: string | null };
 type RemotePluginUpdate = { id: string; name: string; version: string | null; latest: string | null; available: boolean; status: string; error: string | null; expected: object; self: boolean };
 
-// On a remote device: the PC's MoonerADE and plugin updates, installed without anyone at the PC (updater.js remoteUpdate, plugin-core.js appAction).
+// What the PC answered last time, kept on this device and shown at once on the next open (the answer takes a round trip through the relay, and the PC may
+// ask GitHub), then replaced by the fresh one. One entry per PC name.
+type UpdateCache = { pc: RemoteAppUpdate | null; plugins: RemotePluginUpdate[] };
+const updateCacheKey = () => `ade-pc-update:${hello?.host?.name ?? ''}`;
+const noUpdateCache = (): UpdateCache => ({ pc: null, plugins: [] });
+const readUpdateCache = (): UpdateCache => {
+  try { const value = JSON.parse(localStorage.getItem(updateCacheKey()) ?? 'null'); return value && typeof value === 'object' ? { pc: value.pc ?? null, plugins: Array.isArray(value.plugins) ? value.plugins : [] } : noUpdateCache(); } catch { return noUpdateCache(); }
+};
+const writeUpdateCache = (value: UpdateCache) => { try { localStorage.setItem(updateCacheKey(), JSON.stringify(value)); } catch { /* private mode: nothing to keep */ } };
+
+// On a remote device: the PC's MoonerADE update, and (an older PC without `plugins/list`) the plugin updates; otherwise those are on the plugin page.
+// Installed without anyone at the PC (updater.js remoteUpdate, plugin-core.js appAction).
 function RemoteUpdates() {
-  const [pc, setPc] = useState<RemoteAppUpdate | null>(null), [plugins, setPlugins] = useState<RemotePluginUpdate[]>([]);
-  const [working, setWorking] = useState(''), [note, setNote] = useState(''), [reasons, setReasons] = useState('');
+  const [kept] = useState(readUpdateCache), [pc, setPc] = useState<RemoteAppUpdate | null>(kept.pc), [plugins, setPlugins] = useState<RemotePluginUpdate[]>(kept.plugins);
+  const [working, setWorking] = useState(''), [note, setNote] = useState(''), [reasons, setReasons] = useState(''), [checking, setChecking] = useState(true);
+  const latest = useRef<UpdateCache>(kept);
+  // The two asks are independent: each shows as it answers, and a failed plugin check says so instead of leaving the rows out.
   const load = () => {
-    void call<RemoteAppUpdate>('app/update-status').then(setPc, (error: Error) => setNote(error.message));
-    if (can('plugins/update-status')) void call<{ plugins: RemotePluginUpdate[] }>('plugins/update-status').then(value => setPlugins(value.plugins), () => {});
+    setChecking(true); setNote('');
+    const keep = (part: Partial<UpdateCache>) => { latest.current = { ...latest.current, ...part }; writeUpdateCache(latest.current); };
+    const asked = [
+      call<RemoteAppUpdate>('app/update-status').then(value => { setPc(value); keep({ pc: value }); }, (error: Error) => setNote(error.message)),
+      can('plugins/update-status') && !canListRemotePlugins() ? call<{ plugins: RemotePluginUpdate[] }>('plugins/update-status').then(value => { setPlugins(value.plugins); keep({ plugins: value.plugins }); }, (error: Error) => setNote(previous => previous || `플러그인 업데이트를 확인하지 못했습니다. ${error.message}`)) : Promise.resolve()
+    ];
+    void Promise.all(asked).finally(() => setChecking(false));
   };
   useEffect(load, []);
   const run = (key: string, task: () => Promise<void>) => { setWorking(key); setNote(''); void task().catch((error: Error) => setNote(error.message)).finally(() => setWorking('')); };
@@ -60,18 +79,24 @@ function RemoteUpdates() {
   });
   const next = pc?.staged ?? pc?.latest;
   return <>
-    <Row title="PC 버전" hint={note || undefined}><span>{pc?.current ?? '—'}</span></Row>
+    <Row title="PC 버전" hint={note || (checking && !pc ? '확인 중…' : undefined)}><span>{pc?.current ?? '—'}</span></Row>
     {pc?.supported && <Row title="PC 업데이트" hint={reasons ? `지금 업데이트하면 중단됩니다. ${reasons.replace(/\n/g, ' ')}` : next ? `v${next}` : '최신 버전입니다.'}>
       {reasons
         ? <><button type="button" disabled={Boolean(working)} onClick={() => setReasons('')}>취소</button><button type="button" className="primary" disabled={Boolean(working)} onClick={() => updateApp(true)}>중단하고 업데이트</button></>
         : next ? <button type="button" className="primary" disabled={Boolean(working)} onClick={() => updateApp(false)}>{working === 'app' ? '업데이트 중…' : '업데이트'}</button>
-        : <button type="button" disabled={Boolean(working)} onClick={load}><Icon name="refresh" />다시 확인</button>}
+        : <button type="button" disabled={Boolean(working) || checking} onClick={load}><Icon name="refresh" />{checking ? '확인 중…' : '다시 확인'}</button>}
     </Row>}
-    {plugins.filter(plugin => plugin.available).map(plugin => <Row key={plugin.id} title={plugin.name} hint={plugin.self ? 'PC에서 업데이트합니다.' : `${plugin.version ?? ''} → ${plugin.latest ?? ''}`}>
-      {!plugin.self && <button type="button" disabled={Boolean(working)} onClick={() => run(plugin.id, async () => {
-        const result = await call<{ message: string | null }>('plugins/update', { id: plugin.id, expected: plugin.expected });
-        setNote(result.message ?? `${plugin.name} 업데이트를 마쳤습니다.`);
-        load();
+    {plugins.filter(plugin => plugin.available).map(plugin => <Row key={plugin.id} title={plugin.name} hint={plugin.self && remoteClient !== 'phone' ? '폰에서 업데이트할 수 있습니다.' : `${plugin.version ?? ''} → ${plugin.latest ?? ''}`}>
+      {/* The remote-access plugin itself only from a phone: it restarts, and the PC goes back to the old one unless the new one reaches the Hub. */}
+      {(!plugin.self || remoteClient === 'phone') && <button type="button" disabled={Boolean(working)} onClick={() => run(plugin.id, async () => {
+        try {
+          const result = await call<{ message: string | null }>('plugins/update', { id: plugin.id, expected: plugin.expected });
+          setNote(result.message ?? `${plugin.name} 업데이트를 마쳤습니다.`);
+          load();
+        } catch (error) {
+          if (!plugin.self || (error as ApiError).code !== 'REMOTE_DISCONNECTED') throw error;
+          setNote('원격 접속을 다시 시작합니다. 잠시 뒤 다시 연결됩니다.');
+        }
       })}>{working === plugin.id ? '업데이트 중…' : '업데이트'}</button>}
     </Row>)}
   </>;
@@ -120,7 +145,7 @@ function AboutSettings() {
   </>;
 }
 
-import { sections, settingsSections, type Section } from './settings-sections';
+import { sections, settingsSections, visibleSections, PHONE_HIDDEN, type Section } from './settings-sections';
 export { settingsSections, type Section };
 
 // Wipes every setting, so it lives at the bottom of 정보 (not in the nav a thumb can hit) and asks once more.
@@ -142,7 +167,7 @@ const aiTabs: { id: AiTab; label: string; icon: IconName }[] = [
   { id: 'cursor', label: agentNames.cursor, icon: 'cursor' }
 ];
 import { statusLabels } from './status-labels';
-import { can, dataSaverChoice, isRemote, setDataSaver } from './transport';
+import { can, closeRemote, dataSaverChoice, hello, isRemote, setDataSaver } from './transport';
 export { statusLabels };
 const statusHints: Record<string, string> = {
   claudeusage: '5시간/주간 한도 사용률. Claude Code 로그인 정보로 조회합니다.',
@@ -630,11 +655,17 @@ export function ThemePicker({ value, onChange }: { value: ThemeId; onChange(id: 
 export function SettingsModal({ settings, onChange, onClose, initialSection = 'appearance', initialAiTab = 'common' }: { settings: Settings; onChange(settings: Settings): void; onClose(): void; initialSection?: Section; initialAiTab?: AiTab }) {
   const [section, setSection] = useState<Section>(initialSection), [aiTab, setAiTab] = useState<AiTab>(initialAiTab), [statusTab, setStatusTab] = useState<'bar' | 'chat'>('bar'), [query, setQuery] = useState(''), [finding, setFinding] = useState(false), [look, setLook] = useState(''), [lookTheme, setLookTheme] = useState('');
   const pluginUpdates = usePluginUpdateCount();
-  const searching = query.trim() !== '';
+  // The phone app: the PC's settings (what this page edits, and does not keep: main.tsx) or this device's own, which live in the app.
+  const phone = remoteClient === 'phone', [scope, setScope] = useState<'pc' | 'device'>('pc'), device = phone && scope === 'device';
+  const searching = !device && query.trim() !== '';
+  const listed = visibleSections(phone);
+  const active: Section = listed.some(item => item.id === section) ? section : 'appearance'; // a link to a section the phone does not show lands on the first
+  const shown = (id: Section) => !device && (!phone || !PHONE_HIDDEN.includes(id)) && (searching || active === id);
   const missing = useMissingAgents(true);
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...settings, [key]: value });
   const number = (key: 'fontSize' | 'terminalFontSize' | 'scrollback' | 'sidebarWidth' | 'diffRefresh' | 'lineHeight' | 'cacheWarn' | 'cacheSendWarnMinutes' | 'idleCompactMinK' | 'usageRefresh' | 'letterSpacing' | 'scrollSensitivity' | 'minimumContrast' | 'diffContextLines' | 'systemRefresh' | 'reviewWidth' | 'chatFontSize' | 'chatComposerMax' | 'uiZoom' | 'diffComputeMs', min: number, max: number, step = 1) =>
     <input type="number" min={min} max={max} step={step} value={settings[key]} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= min && value <= max && (step < 1 || Number.isInteger(value))) set(key, value as never); }} />;
+  const mobile = useMobile(), swipeOpen = useSwipeOpenChoice();
   const toggle = (key: 'dimInactivePanes' | 'cursorBlink' | 'copyOnSelect' | 'notifyDone' | 'notifyApproval' | 'notifySound' | 'notifyLooking' | 'cacheTimer' | 'cacheSendWarn' | 'idleCompact' | 'tips' | 'followUpQueue' | 'interactiveUi' | 'artifactAlways' | 'usageColors' | 'claudeSession' | 'rightClickPaste' | 'optionAsMeta' | 'confirmClose' | 'boldBright' | 'terminalGpu' | 'diffIgnoreWhitespace' | 'diffFoldUnchanged' | 'clock12h' | 'clockSeconds' | 'chatToolsOpen' | 'chatAutoScroll' | 'chatSmoothStream' | 'sidebarCompact' | 'animateInBackground' | 'confirmCloseChat' | 'confirmCloseProject' | 'treeGitColors' | 'feedbackAgentTool' | 'feedbackAiContext' | 'chatDarker') =>
     <input type="checkbox" role="switch" checked={settings[key]} onChange={event => set(key, event.target.checked as never)} />;
   // Switch on = the agent is not in the list (shown / alerting).
@@ -655,8 +686,8 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
   const root = useRef<HTMLDivElement>(null);
   // The section tabs are one scrolling row on a phone: keep the open one in view, whichever way it was opened (a link, the search, a tap).
   useEffect(() => { root.current?.querySelector<HTMLElement>('.settings-nav button[aria-pressed=true]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }, [section, searching]);
-  const appearance = !searching && section === 'appearance';
-  const barLive = !searching && section === 'status' && statusTab === 'bar';
+  const appearance = !device && !searching && active === 'appearance';
+  const barLive = !device && !searching && active === 'status' && statusTab === 'bar';
   const lookApi = useMemo(() => ({ id: look, set: (id: string, theme = '') => { setLook(id); setLookTheme(theme); } }), [look]);
   useEffect(() => {
     // Reapply the last spot, and keep it inside the window when the window shrinks or the status-bar section changes the height.
@@ -704,7 +735,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
       {settings.cacheSendWarn && <Row title="경고 기준 남은 시간(분)" hint="1시간 캐시의 남은 시간이 이 값 이하이면 경고합니다. 5분 캐시는 식은 뒤에만 경고합니다. (1–60분)">{number('cacheSendWarnMinutes', 1, 60)}</Row>}
       <Row title="캐시 만료 전 자동 Compact (채팅)" hint="1시간 캐시의 채팅이 쉬는 동안 캐시가 식기 직전에 /compact를 한 번 실행해, 돌아왔을 때 요약만 새로 기록되게 합니다. 요약은 세부 내용을 잃고, 돌아오지 않아도 사용량을 씁니다. 5분 캐시는 제외, 채팅마다 /idlecompact로 바꿀 수 있습니다. 터미널은 Claude Code가 직접 합니다.">{toggle('idleCompact')}</Row>
       {settings.idleCompact && <Row title="자동 Compact 기준(k 토큰)" hint="컨텍스트가 이 크기 이상일 때만 합니다. 기본 200k, 최소 100k. (100–1000)">{number('idleCompactMinK', 100, 1000)}</Row>}
-      <Row title="팁 표시" hint="기능과 단축키를 소개하는 팁을 한 번씩 표시합니다.">{toggle('tips')}</Row>
+      {!isRemote && <Row title="팁 표시" hint="기능과 단축키를 소개하는 팁을 한 번씩 표시합니다.">{toggle('tips')}</Row>}
       <Row title="Follow-up 대기열 (Tab)" hint="Claude가 작업 중일 때 입력창에서 Tab을 누르면 메시지를 대기열에 넣고 작업이 끝나면 보냅니다. 끄면 Tab은 항상 Claude Code로 전달됩니다.">{toggle('followUpQueue')}</Row>
       <Row title="인터랙티브 UI" hint="계산기, 폼, 미리보기처럼 UI가 더 나은 답변을 채팅 안에서 직접 조작할 수 있게 보여 줍니다. 격리된 샌드박스에서 실행되며, 끄면 코드 블록으로 표시됩니다. 새 채팅부터 적용됩니다.">{toggle('interactiveUi')}</Row>
       <Row title="Artifact 항상 켜기" hint="기본은 메시지에 ‘artifact’, ‘아티팩트’가 들어갈 때만 그 채팅에서 Artifact 도구를 켭니다. 이 옵션을 켜면 모든 채팅이 처음부터 켜지지만 요청마다 컨텍스트가 약 1.3만 토큰 늘어납니다.">{toggle('artifactAlways')}</Row>
@@ -713,22 +744,32 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
   return <Modal className={`settings-modal${barLive ? ' bar-live' : ''}`} labelledBy="settings-title" region="설정" onClose={onClose}>
     <settingsQuery.Provider value={query}>
     <lookHover.Provider value={lookApi}>
-    <div className={`settings${searching ? ' settings-searching' : ''}`} ref={root}>
+    <div className={`settings${searching ? ' settings-searching' : ''}${device ? ' settings-device' : ''}`} ref={root}>
       <nav className="settings-nav" aria-label="설정 분류">
         <h2 id="settings-title" className="settings-drag" onPointerDown={dragSettings}>설정</h2>
-        {sections.map(item => <button key={item.id} aria-pressed={!searching && section === item.id} onClick={() => { setQuery(''); setSection(item.id); }}><Icon name={item.icon} />{item.label}{item.id === 'plugins' && pluginUpdates > 0 && <i className="plugin-new-dot nav-dot" role="img" aria-label={`플러그인 업데이트 ${pluginUpdates}개`} />}</button>)}
+        {listed.map(item => <button key={item.id} aria-pressed={!searching && active === item.id} onClick={() => { setQuery(''); setSection(item.id); }}><Icon name={item.icon} />{item.label}{item.id === 'plugins' && pluginUpdates > 0 && <i className="plugin-new-dot nav-dot" role="img" aria-label={`플러그인 업데이트 ${pluginUpdates}개`} />}</button>)}
       </nav>
       <div className="settings-main">
       <header className="settings-drag" onPointerDown={dragSettings}>
-        <h3>{searching ? '검색' : sections.find(item => item.id === section)?.label}</h3>
-        <IconButton icon="search" label={finding ? '검색 닫기' : '설정 검색'} onClick={() => { setQuery(''); setFinding(!finding); }} />
-      {(finding || searching) && <div className="settings-searchbar"><input type="search" className="settings-search" autoFocus placeholder="설정 검색" aria-label="설정 검색" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); if (query) setQuery(''); else setFinding(false); } }} /></div>}
+        <h3>{device ? '이 기기' : searching ? '검색' : sections.find(item => item.id === active)?.label}</h3>
+        {!device && <IconButton icon="search" label={finding ? '검색 닫기' : '설정 검색'} onClick={() => { setQuery(''); setFinding(!finding); }} />}
+      {!device && (finding || searching) && <div className="settings-searchbar"><input type="search" className="settings-search" autoFocus placeholder="설정 검색" aria-label="설정 검색" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); if (query) setQuery(''); else setFinding(false); } }} /></div>}
         <IconButton icon="x" label="설정 닫기" onClick={onClose} />
       </header>
+      {phone && <div className="ai-tabs settings-scope" role="tablist" aria-label="설정 대상">
+        {([['pc', '연결한 PC', 'terminal'], ['device', '이 기기', 'settings']] as const).map(([id, label, icon]) => <button key={id} role="tab" aria-selected={scope === id} onClick={() => { setQuery(''); setFinding(false); setScope(id); }}><Icon name={icon} size={14} />{label}</button>)}
+      </div>}
       <div className="settings-content">
       <div className="settings-body">
+        {phone && !device && <p className="setting-note">연결한 PC의 설정입니다. 여기서 바꾼 내용은 PC에 저장되지 않고, 화면을 다시 열면 사라집니다.</p>}
+        {device && <Group title="이 기기">
+          <p className="setting-note">이 폰에만 적용되는 설정입니다.</p>
+          {isRemote && can('session/lazy') && <Row title="데이터 절약" hint="보고 있는 화면만 받습니다. 도구 내용과 지난 대화는 열거나 스크롤할 때 받습니다. 바꾸면 화면을 다시 불러옵니다.">
+            <input type="checkbox" role="switch" aria-label="데이터 절약" checked={dataSaverChoice()} onChange={event => setDataSaver(event.target.checked)} /></Row>}
+          {closeRemote && <Row title="폰 앱 설정" hint="터미널, 알림, 진동, 제스처 같은 앱 자체 설정은 PC 목록 화면의 설정 탭에서 바꿉니다."><button onClick={closeRemote}><Icon name="arrowLeft" />PC 목록으로</button></Row>}
+        </Group>}
         {searching && <p className="search-empty">일치하는 설정이 없습니다.</p>}
-        {(searching || section === 'appearance') && <SectionFrame label="외관" searching={searching}>
+        {shown('appearance') && <SectionFrame label="외관" searching={searching}>
           <Group title="전체">
             <Row title="색 테마" hint="화면, 터미널, diff에 함께 적용됩니다. 이름에 올리면 오른쪽 미리보기가 그 테마로 바뀝니다. 기본 다크가 아닌 다크 테마는 Chat 화면만 더 어둡게 할 수 있습니다." preview="theme">
               <ThemePicker value={settings.theme} onChange={value => set('theme', value)} />
@@ -744,16 +785,20 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
               </span>
               <input type="color" value={settings.accentColor || themeById(settings.theme).vars['--accent']} aria-label="강조 색 직접 고르기" onChange={event => set('accentColor', event.target.value)} />
             </Row>
-            <Row title="비활성 pane 흐리게" hint="포커스가 없는 터미널, 채팅, 편집기를 흐리게 표시합니다." preview="dim">{toggle('dimInactivePanes')}</Row>
+            {!phone && <Row title="비활성 pane 흐리게" hint="포커스가 없는 터미널, 채팅, 편집기를 흐리게 표시합니다." preview="dim">{toggle('dimInactivePanes')}</Row>}
             {typeof desktop()?.setZoom === 'function' && <Row title="화면 배율" hint="앱 전체 크기를 바꿉니다. (80–150%) 터미널 글꼴 크기는 아래 터미널에서 정합니다." preview="zoom">{number('uiZoom', 80, 150, 5)}</Row>}
             {hapticSupported() && <Row title="햅틱 피드백" hint="크기 조절이 한계에 닿을 때, 끌어서 옮긴 항목의 놓일 자리가 바뀌거나 놓일 때, 복사할 때 트랙패드가 가볍게 반응합니다. 손가락이 트랙패드에 닿아 있을 때만 느껴집니다."><input type="checkbox" role="switch" aria-label="햅틱 피드백" checked={settings.hapticFeedback} onChange={event => set('hapticFeedback', event.target.checked)} /></Row>}
-            <Row title="사이드바 접기" hint="프로젝트 사이드바를 아이콘만 보이는 좁은 막대로 줄입니다. 단축키로도 바꿀 수 있습니다." preview="sidebar">{toggle('sidebarCompact')}</Row>
-            <Row title="백그라운드에서도 애니메이션 유지" hint="끄면 창이 포커스를 잃었을 때 반복 애니메이션(로딩 표시 등)을 멈춰 CPU/GPU 사용을 줄입니다. 켜면 다른 앱을 보는 동안에도 계속 움직입니다.">{toggle('animateInBackground')}</Row>
-            <Advanced>
+            {!phone && <Row title="사이드바 접기" hint="프로젝트 사이드바를 아이콘만 보이는 좁은 막대로 줄입니다. 단축키로도 바꿀 수 있습니다." preview="sidebar">{toggle('sidebarCompact')}</Row>}
+            {!phone && <Row title="백그라운드에서도 애니메이션 유지" hint="끄면 창이 포커스를 잃었을 때 반복 애니메이션(로딩 표시 등)을 멈춰 CPU/GPU 사용을 줄입니다. 켜면 다른 앱을 보는 동안에도 계속 움직입니다.">{toggle('animateInBackground')}</Row>}
+            {!phone && <Advanced>
               <Row title="프로젝트 사이드바 너비" hint="사이드바 경계를 끌어서도 바꿀 수 있습니다. (160–480px)" preview="sidebarWidth">{number('sidebarWidth', 160, 480)}</Row>
-            </Advanced>
+            </Advanced>}
           </Group>
-          <Group title="터미널">
+          {/* A choice of this device, not of the PC (mobile.ts): the PC does not know which window is a phone. */}
+          {mobile && <Group title="모바일">
+            <Row title="밀어서 사이드바 열기" hint="설정이나 대화상자가 열려 있지 않을 때, 화면을 오른쪽으로 밀면 프로젝트 사이드바가 열립니다. 코드나 표처럼 옆으로 스크롤되는 곳과 터미널, 편집기, 입력창에서는 그 동작이 우선합니다."><input type="checkbox" role="switch" aria-label="밀어서 사이드바 열기" checked={swipeOpen} onChange={event => setSwipeOpenChoice(event.target.checked)} /></Row>
+          </Group>}
+          {!phone && <Group title="터미널">
             <Row title="글꼴 크기" preview="termSize">{number('terminalFontSize', 8, 40)}</Row>
             <Row title="글꼴" hint="이 컴퓨터에 설치된 글꼴만 목록에 나옵니다." preview="termFont">
               <Dropdown label="터미널 글꼴" value={settings.terminalFont} options={terminalFontOptions} onChange={value => set('terminalFont', value)} /></Row>
@@ -769,11 +814,11 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
               <Row title="굵은 글자를 밝은 색으로" hint="굵은 글자에 밝은 색 팔레트를 씁니다." preview="termBold">{toggle('boldBright')}</Row>
               <Row title="GPU 렌더링 (WebGL)" hint="끄면 DOM 렌더러를 씁니다. 글자가 깨지거나 GPU 문제가 있을 때만 끄세요." preview={false}>{toggle('terminalGpu')}</Row>
             </Advanced>
-          </Group>
+          </Group>}
           <Group title="채팅">
             <Row title="글꼴 크기" hint="대화 본문 크기입니다. (11–20px)" preview="chatSize">{number('chatFontSize', 11, 20)}</Row>
-            <Row title="대화 너비" hint="대화와 입력창의 최대 너비입니다." preview="chatWidth">
-              <Dropdown label="대화 너비" value={settings.chatWidth} options={[{ value: 'narrow', label: '좁게' }, { value: 'default', label: '기본' }, { value: 'wide', label: '넓게' }, { value: 'full', label: '가득' }]} onChange={value => set('chatWidth', value as Settings['chatWidth'])} /></Row>
+            {!phone && <Row title="대화 너비" hint="대화와 입력창의 최대 너비입니다." preview="chatWidth">
+              <Dropdown label="대화 너비" value={settings.chatWidth} options={[{ value: 'narrow', label: '좁게' }, { value: 'default', label: '기본' }, { value: 'wide', label: '넓게' }, { value: 'full', label: '가득' }]} onChange={value => set('chatWidth', value as Settings['chatWidth'])} /></Row>}
             <Row title="파일 칩 표시" hint="답변에 나온 파일을 프로젝트 상대 경로 또는 파일 이름으로 표시합니다. 칩에 마우스를 올리면 전체 경로를 볼 수 있습니다." preview={false}>
               <Dropdown label="파일 칩 표시" value={settings.chatFileChipLabel} options={[{ value: 'path', label: '상대 경로' }, { value: 'name', label: '파일 이름만' }]} onChange={value => set('chatFileChipLabel', value as Settings['chatFileChipLabel'])} /></Row>
             <Row title="생각 과정 표시" hint="‘응답 중에만’은 생각이 스트리밍되는 동안만 펼치고 끝나면 접습니다." preview="chatThink">
@@ -781,12 +826,12 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
             <Row title="도구 호출 표시" hint="요약: 도구를 3개 이상 연달아 부르면 한 상자에 묶습니다. 상세: 도구마다 한 줄씩 보여 줍니다." preview="chatToolMode">
               <Dropdown label="도구 호출 표시" value={settings.chatToolDisplay} options={[{ value: 'summary', label: '요약 (묶어서 스크롤)' }, { value: 'detail', label: '상세 (하나씩 나열)' }]} onChange={value => set('chatToolDisplay', value as Settings['chatToolDisplay'])} /></Row>
             <Advanced>
-              <Row title="입력창 최대 높이" hint="긴 글을 쓸 때 입력창이 늘어나는 한계입니다. (120–600px)" preview="chatComposer">{number('chatComposerMax', 120, 600, 10)}</Row>
+              {!phone && <Row title="입력창 최대 높이" hint="긴 글을 쓸 때 입력창이 늘어나는 한계입니다. (120–600px)" preview="chatComposer">{number('chatComposerMax', 120, 600, 10)}</Row>}
               <Row title="도구 호출 펼쳐 보기" hint="Bash/Edit 같은 도구 카드를 처음부터 펼쳐 둡니다. 끄면 눌러서 엽니다." preview="chatTools">{toggle('chatToolsOpen')}</Row>
               <Row title="부드러운 스트리밍" hint="응답을 글자 단위로 이어서 보여 줍니다. 끄면 받는 대로 바로 표시합니다. 시스템의 ‘동작 줄이기’가 켜져 있으면 적용되지 않습니다." preview="chatStream">{toggle('chatSmoothStream')}</Row>
             </Advanced>
           </Group>
-          <Group title="Diff">
+          {!phone && <Group title="Diff">
             <Row title="diff 글꼴 크기" preview="diffSize">{number('fontSize', 8, 40)}</Row>
             <Row title="diff 글꼴" hint="이 컴퓨터에 설치된 글꼴만 목록에 나옵니다. 비우면 터미널 글꼴을 따릅니다." preview="diffFont">
               <Dropdown label="diff 글꼴" value={settings.diffFont} options={diffFontOptions} onChange={value => set('diffFont', value)} /></Row>
@@ -799,7 +844,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
               {settings.diffFoldUnchanged && <Row title="변경 주변 표시 줄 수" hint="접힌 구간 둘레에 남기는 줄 수입니다. (1–20)" preview="diffContext">{number('diffContextLines', 1, 20)}</Row>}
               <Row title="오른쪽 패널 너비" hint="오류, 피드백, 플러그인 패널의 너비입니다. 왼쪽 경계를 끌어서도 바꿀 수 있고, 더블클릭하면 전체 너비로 넓힙니다. (320–1600px)" preview="diffWidth">{number('reviewWidth', 320, 1600, 10)}</Row>
             </Advanced>
-          </Group>
+          </Group>}
           <Group title="상태 표시">
             <Row title="사용량 % 색상" hint="사용률에 따라 초록 → 노랑 → 빨강으로 바꿉니다. 끄면 80% 이상만 경고색입니다." preview="usage">
               {toggle('usageColors')}
@@ -807,19 +852,19 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
             <Row title="사용량 모양" hint="상태바의 사용량 숫자 표시입니다. 막대는 숫자 아래 줄을 긋고, 알약은 막대 없이 둥근 칸에 넣습니다." preview="usage">
               <Dropdown label="사용량 모양" value={settings.usageStyle} options={[{ value: 'bar', label: '막대' }, { value: 'text', label: '알약' }]} onChange={value => set('usageStyle', value as Settings['usageStyle'])} />
             </Row>
-            <Row title="12시간제 시계" hint="오전/오후로 표시합니다." preview="clock12">{toggle('clock12h')}</Row>
-            <Row title="시계에 초 표시" hint="켜면 1초마다 갱신합니다." preview="clockSec">{toggle('clockSeconds')}</Row>
+            {!phone && <Row title="12시간제 시계" hint="오전/오후로 표시합니다." preview="clock12">{toggle('clock12h')}</Row>}
+            {!phone && <Row title="시계에 초 표시" hint="켜면 1초마다 갱신합니다." preview="clockSec">{toggle('clockSeconds')}</Row>}
           </Group>
           <Group title="동작">
             <Row title="새 탭 기본 모드" hint="새 탭 메뉴와 런처에서 AI 에이전트를 채팅으로 열지 터미널(CLI)로 열지 정합니다." preview={false}>
               <Dropdown label="새 탭 기본 모드" value={settings.defaultMode} options={[{ value: 'chat', label: '채팅' }, { value: 'cli', label: '터미널 (CLI)' }]} onChange={value => set('defaultMode', value as Settings['defaultMode'])} /></Row>
-            <p className="setting-note">사이드바의 X는 프로젝트, 탭, pane을 닫기 전에 항상 확인합니다. 아래 설정은 단축키와 pane 안의 닫기에 적용됩니다.</p>
-            <Row title="실행 중인 터미널 닫기 확인" hint="단축키나 pane에서 실행 중인 터미널, 또는 그 터미널이 있는 탭을 닫기 전에 한 번 더 묻습니다." preview={false}>{toggle('confirmClose')}</Row>
-            <Row title="채팅 닫기 확인" hint="단축키로 채팅이 있는 탭을 닫기 전과, pane에서 응답 중인 채팅을 닫기 전에 한 번 더 묻습니다." preview={false}>{toggle('confirmCloseChat')}</Row>
-            <Row title="프로젝트 닫기 확인" hint="단축키로 실행 중인 터미널/채팅이 있는 프로젝트를 닫기 전에 한 번 더 묻습니다." preview={false}>{toggle('confirmCloseProject')}</Row>
+            {!phone && <p className="setting-note">사이드바의 X는 프로젝트, 탭, pane을 닫기 전에 항상 확인합니다. 아래 설정은 단축키와 pane 안의 닫기에 적용됩니다.</p>}
+            {!phone && <Row title="실행 중인 터미널 닫기 확인" hint="단축키나 pane에서 실행 중인 터미널, 또는 그 터미널이 있는 탭을 닫기 전에 한 번 더 묻습니다." preview={false}>{toggle('confirmClose')}</Row>}
+            {!phone && <Row title="채팅 닫기 확인" hint="단축키로 채팅이 있는 탭을 닫기 전과, pane에서 응답 중인 채팅을 닫기 전에 한 번 더 묻습니다." preview={false}>{toggle('confirmCloseChat')}</Row>}
+            {!phone && <Row title="프로젝트 닫기 확인" hint="단축키로 실행 중인 터미널/채팅이 있는 프로젝트를 닫기 전에 한 번 더 묻습니다." preview={false}>{toggle('confirmCloseProject')}</Row>}
           </Group>
         </SectionFrame>}
-        {(searching || section === 'terminal') && <SectionFrame label="터미널" searching={searching}>
+        {shown('terminal') && <SectionFrame label="터미널" searching={searching}>
           <ShellSetting settings={settings} set={set} />
           <p className="setting-note">글꼴, 커서, 줄 간격은 외관에서 바꿉니다.</p>
           <Row title="터미널 벨" hint="프로그램이 벨(BEL)을 울릴 때의 동작입니다. 에이전트 알림은 ‘AI 툴’ 설정을 따릅니다.">
@@ -845,7 +890,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
             </Row>
           </Advanced>
         </SectionFrame>}
-        {(searching || section === 'status') && <SectionFrame label="상태바" searching={searching}>
+        {shown('status') && <SectionFrame label="상태바" searching={searching}>
           {!searching && <div className="ai-tabs" role="tablist" aria-label="상태 표시줄 종류">
             {([['bar', '하단 상태바', 'info'], ['chat', '채팅 상태 표시줄', 'chat']] as const).map(([id, label, icon]) => <button key={id} role="tab" aria-selected={statusTab === id} onClick={() => setStatusTab(id)}><Icon name={icon} size={14} />{label}</button>)}
           </div>}
@@ -856,7 +901,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
             <StatusLayoutEditor key="chat" settings={settings} onChange={onChange} chat />
           </Group>}
         </SectionFrame>}
-        {(searching || section === 'ai') && <SectionFrame label="AI 툴" searching={searching}>
+        {shown('ai') && <SectionFrame label="AI 툴" searching={searching}>
           {!searching && <div className="ai-tabs" role="tablist" aria-label="AI 툴 분류">
             {aiTabs.map(item => <button key={item.id} role="tab" aria-selected={aiTab === item.id} onClick={() => setAiTab(item.id)}>
               <Icon name={item.icon} size={14} />{item.label}{item.id !== 'common' && (missing.includes(item.id) ? <small>미설치</small> : settings.agentsOff.includes(item.id) && <small>숨김</small>)}
@@ -868,9 +913,9 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
             <Row title="에이전트 작업 완료" hint="터미널의 AI 에이전트가 5초 넘게 출력을 멈추면(완료 또는 입력 대기) 알립니다.">{toggle('notifyDone')}</Row>
             <Row title="승인/입력 요청" hint="CLI가 벨(BEL)로 승인/입력을 요청할 때도 알립니다.">{toggle('notifyApproval')}</Row>
             <Row title="보고 있는 터미널도 알림" hint="끄면 지금 보고 있는 터미널은 알리지 않습니다.">{toggle('notifyLooking')}</Row>
-            <Row title="창 제목과 작업 표시줄에 표시" hint="확인이 필요한 탭이 있으면 창 제목에 개수를 붙이고, 창이 뒤에 있을 때 Windows 작업 표시줄 아이콘을 깜빡이고 점을 붙입니다(macOS는 Dock 배지)."><input type="checkbox" role="switch" aria-label="창 제목과 작업 표시줄에 표시" checked={settings.attentionBadge} onChange={event => set('attentionBadge', event.target.checked)} /></Row>
-            <Row title="알림 소리" hint="알림과 함께 짧은 효과음을 재생합니다. 알림 권한이 없어도 소리는 납니다.">{toggle('notifySound')}</Row>
-            {settings.notifySound && <>
+            {!phone && <Row title="창 제목과 작업 표시줄에 표시" hint="확인이 필요한 탭이 있으면 창 제목에 개수를 붙이고, 창이 뒤에 있을 때 Windows 작업 표시줄 아이콘을 깜빡이고 점을 붙입니다(macOS는 Dock 배지)."><input type="checkbox" role="switch" aria-label="창 제목과 작업 표시줄에 표시" checked={settings.attentionBadge} onChange={event => set('attentionBadge', event.target.checked)} /></Row>}
+            {!phone && <Row title="알림 소리" hint="알림과 함께 짧은 효과음을 재생합니다. 알림 권한이 없어도 소리는 납니다.">{toggle('notifySound')}</Row>}
+            {!phone && settings.notifySound && <>
               <Row title="소리 확장" hint="소리 크기를 최대 200%까지 조절합니다."><input type="checkbox" role="switch" aria-label="소리 확장" checked={settings.soundVolumeExtended} onChange={event => onChange({ ...settings, soundVolumeExtended: event.target.checked, soundVolume: event.target.checked ? settings.soundVolume : Math.min(settings.soundVolume, 100) })} /></Row>
               <Row title="소리 크기" hint={settings.soundVolumeExtended ? '0–200%' : '0–100%'}><input type="range" min={0} max={settings.soundVolumeExtended ? 200 : 100} step={5} value={settings.soundVolume} aria-label="소리 크기" onChange={event => set('soundVolume', Number(event.target.value))} /><span className="range-value">{settings.soundVolume}%</span></Row>
               {soundPicker('완료 소리', '작업이 멈췄을 때 재생합니다.', 'soundDone')}
@@ -884,11 +929,12 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
           </Group>}
           {(searching ? (['claude', 'codex', 'cursor'] as const) : aiTab === 'common' ? [] : [aiTab]).map(tab => <Group key={tab} title={searching ? agentNames[tab] : undefined}>{agentBody(tab)}</Group>)}
         </SectionFrame>}
-        {(searching || section === 'chat') && <SectionFrame label="채팅" searching={searching}>
+        {shown('chat') && <SectionFrame label="채팅" searching={searching}>
           <Group title="입력">
             <Row title="메시지 전송 키" hint="‘Cmd/Ctrl+Enter’를 고르면 Enter는 줄바꿈이 됩니다. Shift+Enter는 항상 줄바꿈입니다.">
               <Dropdown label="메시지 전송 키" value={settings.chatSendKey} options={[{ value: 'enter', label: 'Enter' }, { value: 'mod-enter', label: 'Cmd/Ctrl+Enter' }]} onChange={value => set('chatSendKey', value as Settings['chatSendKey'])} /></Row>
-            <Row title="ADE에서 복사한 코드는 참조로 붙여넣기" hint="ADE 편집기에서 여러 줄을(또는 선택 없이 한 줄을) 복사하거나 파일 트리에서 파일을 복사한 뒤 채팅 입력창에 붙여넣으면 내용 대신 @경로#줄 참조가 들어갑니다. 원문은 Ctrl/⌘+Shift+V로 붙여넣습니다."><input type="checkbox" role="switch" aria-label="ADE에서 복사한 코드는 참조로 붙여넣기" checked={settings.chatPasteRefs} onChange={event => set('chatPasteRefs', event.target.checked)} /></Row>
+            {!phone && <Row title="ADE에서 복사한 코드는 참조로 붙여넣기" hint="ADE 편집기에서 여러 줄을(또는 선택 없이 한 줄을) 복사하거나 파일 트리에서 파일을 복사한 뒤 채팅 입력창에 붙여넣으면 내용 대신 @경로#줄 참조가 들어갑니다. 원문은 Ctrl/⌘+Shift+V로 붙여넣습니다."><input type="checkbox" role="switch" aria-label="ADE에서 복사한 코드는 참조로 붙여넣기" checked={settings.chatPasteRefs} onChange={event => set('chatPasteRefs', event.target.checked)} /></Row>}
+            <Row title="한글로 친 슬래시 명령 변환" hint="한/영 전환을 잊고 /칟처럼 입력해도 /cle로 읽어 명령 목록에 보여 주고, Tab이나 Enter로 /clear처럼 실제 명령으로 바꿔 줍니다."><input type="checkbox" role="switch" aria-label="한글로 친 슬래시 명령 변환" checked={settings.chatKoreanSlash} onChange={event => set('chatKoreanSlash', event.target.checked)} /></Row>
           </Group>
           <Group title="새 채팅 기본값">
             <p className="setting-note">새 채팅에 적용됩니다. 단, 프로젝트에서 마지막으로 고른 권한 모드, 모델, Effort가 있으면 그 값이 우선합니다(Cursor의 모델/Effort 제외). 에이전트가 지원하는 권한 모드와 Effort만 반영되며(Cursor는 자동 모드가 없어 에이전트 모드로 시작), 채팅마다 입력창 아래에서 바꿀 수 있습니다.</p>
@@ -902,12 +948,12 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
             <Row title="새 출력 따라가기" hint="맨 아래에 있을 때 새 출력을 따라 내려갑니다. 메시지를 보낼 때는 항상 맨 아래로 이동합니다.">{toggle('chatAutoScroll')}</Row>
           </Group>
           {/* A remote device's own choice (transport.ts): the PC does not keep it, and a change reloads the page. */}
-          {isRemote && can('session/lazy') && <Group title="원격">
+          {!phone && isRemote && can('session/lazy') && <Group title="원격">
             <Row title="데이터 절약" hint="보고 있는 화면만 받습니다. 도구 내용과 지난 대화는 열거나 스크롤할 때 받습니다. 바꾸면 화면을 다시 불러옵니다.">
               <input type="checkbox" role="switch" aria-label="데이터 절약" checked={dataSaverChoice()} onChange={event => setDataSaver(event.target.checked)} /></Row>
           </Group>}
         </SectionFrame>}
-        {(searching || section === 'git') && <SectionFrame label="Git" searching={searching}>
+        {shown('git') && <SectionFrame label="Git" searching={searching}>
           <GitSettings settings={settings} set={set} />
           <Group title="파일 트리">
             <Row title="Git 상태 색상" hint="프로젝트 파일 트리에서 .gitignore에 걸리는 파일은 회색, 아직 git에 추가하지 않은 파일은 다홍색, 새로 추가(staged)한 파일은 초록색, 수정한 파일(과 그 폴더)은 파란색으로 표시합니다.">{toggle('treeGitColors')}</Row>
@@ -921,19 +967,19 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
             </Advanced>
           </Group>
         </SectionFrame>}
-        {(searching || section === 'wakatime') && <SectionFrame label="WakaTime" searching={searching}><WakaTimeSettings settings={settings} set={set} onChange={onChange} /></SectionFrame>}
-        {(searching || section === 'plugins') && <SectionFrame label="플러그인" searching={searching}><PluginSettings query={query} /></SectionFrame>}
-        {(searching || section === 'feedback') && <SectionFrame label="피드백" searching={searching}>
+        {shown('wakatime') && <SectionFrame label="WakaTime" searching={searching}><WakaTimeSettings settings={settings} set={set} onChange={onChange} /></SectionFrame>}
+        {shown('plugins') && <SectionFrame label="플러그인" searching={searching}><PluginSettings query={query} /></SectionFrame>}
+        {shown('feedback') && <SectionFrame label="피드백" searching={searching}>
           <FeedbackAvailabilityRow />
           <Row title="에이전트 피드백 초안" hint="채팅 에이전트가 피드백 초안을 넣을 수 있게 합니다. 넣은 초안은 직접 열어 검토해야 제출할 수 있습니다.">{toggle('feedbackAgentTool')}</Row>
           <Row title="AI 작성에 화면 정보 포함" hint="'AI로 작성', 'AI로 다듬기'를 누를 때 앱 버전, 열린 pane 종류, 프로젝트 이름, 최근 오류 몇 개를 함께 보냅니다.">{toggle('feedbackAiContext')}</Row>
           <Row title="AI 작성 모델" hint="'AI로 작성', 'AI로 다듬기'에 쓸 Claude 모델입니다. 피드백 화면에서도 바꿀 수 있고, 기본은 Haiku 5.5입니다."><Dropdown label="AI 작성 모델" className="chat-model" value={feedbackModelId(settings.feedbackAiModel)} options={AI_MODELS} onChange={value => set('feedbackAiModel', value as Settings['feedbackAiModel'])} /></Row>
           <Row title="AI 작성 Effort" hint="높을수록 정교하지만 느립니다. 보통(Medium)까지만 고를 수 있습니다. (기본 Low)"><Dropdown label="AI 작성 Effort" className={`chat-effort effort-${feedbackEffort(settings.feedbackAiEffort)}`} value={feedbackEffort(settings.feedbackAiEffort)} options={AI_EFFORTS} onChange={value => set('feedbackAiEffort', value as Settings['feedbackAiEffort'])} /></Row>
         </SectionFrame>}
-        {(searching || section === 'about') && <SectionFrame label="정보" searching={searching}><AboutSettings /><ResetAll onReset={() => onChange(restoreDefaultSettings(settings))} /></SectionFrame>}
-        {(searching || section === 'keys') && <SectionFrame label="단축키" searching={searching}>
+        {shown('about') && <SectionFrame label="정보" searching={searching}><AboutSettings /><ResetAll onReset={() => onChange(restoreDefaultSettings(settings))} /></SectionFrame>}
+        {shown('keys') && <SectionFrame label="단축키" searching={searching}>
           <ShortcutKeys settings={settings} onChange={onChange} />
-          <Row title="둘러보기" hint="처음 실행할 때 보여준 안내를 처음부터 다시 시작합니다."><button onClick={() => { onChange({ ...settings, onboarded: false }); onClose(); }}><Icon name="book" />다시 보기</button></Row>
+          {!isRemote && <Row title="둘러보기" hint="처음 실행할 때 보여준 안내를 처음부터 다시 시작합니다."><button onClick={() => { onChange({ ...settings, onboarded: false }); onClose(); }}><Icon name="book" />다시 보기</button></Row>}
         </SectionFrame>}
       </div>
       {appearance && <LookPreview id={look || 'theme'} previewTheme={lookTheme} settings={settings} />}
@@ -948,9 +994,8 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
 function ShortcutKeys({ settings, onChange }: { settings: Settings; onChange(settings: Settings): void }) {
   const query = useContext(settingsQuery);
   const [editing, setEditing] = useState(''), [note, setNote] = useState('');
-  const definitions = [...appKeyDefs.map(def => ({ ...def, scope: 'appKeys' as const })), ...chatKeyDefs.map(def => ({ ...def, group: chatKeyGroup(def.id), scope: 'chatKeys' as const }))];
-  const current = (def: typeof definitions[number]) => def.scope === 'appKeys' ? appKey(settings.appKeys, def.id)! : chatKey(settings.chatKeys, def.id as typeof chatKeyDefs[number]['id']);
-  const inTerminal = (def: typeof definitions[number]) => settings.termKeys?.[def.id] ?? appKeyInTerminalByDefault(settings, def.id);
+  const definitions = [...appKeyDefs.map(def => ({ ...def, keys: defaultKeys(def, undefined, settings.keymap), scope: 'appKeys' as const })), ...chatKeyDefs.map(def => ({ ...def, group: chatKeyGroup(def.id), scope: 'chatKeys' as const }))];
+  const current = (def: typeof definitions[number]) => def.scope === 'appKeys' ? appKey(appKeysOf(settings), def.id)! : chatKey(settings.chatKeys, def.id as typeof chatKeyDefs[number]['id']);
   const same = (combo: string, keys: string) => combo === keys || (Boolean(combo) && Boolean(keys) && combosOverlap(combo, keys));
   const changed = definitions.some(def => !same(current(def), def.keys)) || Object.keys(settings.termKeys ?? {}).length > 0;
   const bind = (def: typeof definitions[number], combo: string) => {
@@ -963,10 +1008,6 @@ function ShortcutKeys({ settings, onChange }: { settings: Settings; onChange(set
     onChange({ ...settings, [def.scope]: back ? rest : { ...rest, [def.id]: combo }, ...(def.scope === 'appKeys' && back ? { termKeys: termRest } : {}) });
     setEditing(''); setNote('');
   };
-  const setInTerminal = (def: typeof definitions[number], on: boolean) => {
-    const { [def.id]: _drop, ...rest } = settings.termKeys ?? {};
-    onChange({ ...settings, termKeys: on === appKeyInTerminalByDefault(settings, def.id) ? rest : { ...rest, [def.id]: on } });
-  };
   const capture = (event: KeyboardEvent<HTMLButtonElement>, def: typeof definitions[number]) => {
     if (event.nativeEvent.isComposing) return;
     event.preventDefault(); event.stopPropagation();
@@ -976,7 +1017,9 @@ function ShortcutKeys({ settings, onChange }: { settings: Settings; onChange(set
     bind(def, combo);
   };
   return <>
-    <Row title="단축키 초기화" hint="앱과 채팅의 단축키를 모두 기본값으로 되돌립니다."><button type="button" disabled={!changed} onClick={() => { onChange({ ...settings, appKeys: {}, chatKeys: {}, termKeys: {} }); setEditing(''); setNote(''); }}><Icon name="refresh" size={13} />단축키 초기화</button></Row>
+    <Row title="키맵" hint={keymaps.find(item => item.id === (settings.keymap ?? 'ade'))?.hint ?? ''}>
+      <Dropdown label="키맵" value={settings.keymap ?? 'ade'} options={keymaps.map(item => ({ value: item.id, label: item.label }))} onChange={value => { onChange({ ...settings, keymap: value as Keymap }); setEditing(''); setNote(''); }} /></Row>
+    <Row title="단축키 초기화" hint="직접 바꾼 앱과 채팅의 단축키를 모두 지웁니다. 키맵은 그대로입니다."><button type="button" disabled={!changed} onClick={() => { onChange({ ...settings, appKeys: {}, chatKeys: {}, termKeys: {} }); setEditing(''); setNote(''); }}><Icon name="refresh" size={13} />단축키 초기화</button></Row>
     <p className="setting-note">단축키를 클릭한 뒤 새 조합을 누르세요. Esc 또는 다른 곳을 클릭하면 취소합니다.</p>
     {note && <p className="hint" role="alert">{note}</p>}
     {[...new Set(definitions.map(def => def.group))].map(group => {
@@ -987,9 +1030,8 @@ function ShortcutKeys({ settings, onChange }: { settings: Settings; onChange(set
       {items.map(def => {
         const id = `${def.scope}:${def.id}`, custom = !same(current(def), def.keys) || (def.scope === 'appKeys' && settings.termKeys?.[def.id] !== undefined);
         return <div key={id} className="setting-hit"><span>{def.label}</span><span className="key-edit">
-          {def.scope === 'appKeys' && <label className="key-term"><input type="checkbox" checked={inTerminal(def)} onChange={event => setInTerminal(def, event.target.checked)} />터미널에서도</label>}
           <button type="button" className="kbd-edit" aria-label={`${def.label} 단축키 변경`} aria-pressed={editing === id} onClick={() => { setEditing(id); setNote(''); }} onKeyDown={event => editing === id && capture(event, def)} onBlur={() => setEditing('')}>
-            {editing === id ? '키를 누르세요…' : current(def) ? <kbd>{def.scope === 'appKeys' ? showAppKey(settings.appKeys, def.id) : showCombo(current(def))}</kbd> : <span className="key-none">없음</span>}
+            {editing === id ? '키를 누르세요…' : current(def) ? <kbd>{def.scope === 'appKeys' ? showAppKey(appKeysOf(settings), def.id) : showCombo(current(def))}</kbd> : <span className="key-none">없음</span>}
           </button>
           <button type="button" disabled={!custom} title={def.keys ? '기본값으로' : '단축키 지우기'} aria-label={`${def.label} 단축키 ${def.keys ? '되돌리기' : '지우기'}`} onClick={() => bind(def, def.keys)}><Icon name="refresh" size={13} /></button>
         </span></div>;

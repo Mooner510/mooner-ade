@@ -1,4 +1,7 @@
 import { pluginApi as pluginRegistry } from '../../plugin-api/active.js';
+import { listenMcpHttp } from '../../desktop/builtin-plugins/mcp-shared.mjs';
+import { feedbackMcpDefinition } from './feedback-mcp.js';
+import { createMcpGateway } from './mcp-gateway.js';
 import http from 'node:http';
 import { promises as fs } from 'node:fs';
 import fsSync from 'node:fs';
@@ -15,7 +18,7 @@ import { listIdes, openPath, resolveIdeTarget } from './ide.js';
 import { codexAuthenticated } from './agents.js';
 import { createClientErrorLog } from './client-error.js';
 import { fault, text, readText, serial } from './files.js';
-import { copyProjectEntries, createProjectEntry, deleteProjectEntries, moveDroppedFiles, moveProjectEntries, openProjectMedia, projectDirectory, readProjectFile, writeProjectFile } from './project-files.js';
+import { copyProjectEntries, createProjectEntry, deleteProjectEntries, moveDroppedFiles, moveProjectEntries, openProjectMedia, projectDirectory, readProjectFile, resolveProjectFile, writeProjectFile } from './project-files.js';
 import { createTipClaims, validateUi, validateLayout, validateAppState, validAgentArgs, patchSettings, SETTINGS_LOCKED } from './ui-state.js';
 import { discoverRepositories } from './repositories.js';
 import { readTreeStates } from './tree-git.js';
@@ -31,7 +34,7 @@ import { createTerminalStatus } from './terminal-status.js';
 import { createTerminalBuffer } from './terminal-buffer.js';
 import { createTerminalSize, typedInput, validSize } from './terminal-size.js';
 import { watchProjectFiles } from './project-watch.js';
-import { readLiveClaudeSession, readTerminalSession, seedTerminalSession, setAgentMcpServers, syncClaudeSession, terminalAgentCommand, terminalSessionShell } from './terminal-sessions.js';
+import { mcpServers as agentMcpServerList, readLiveClaudeSession, readTerminalSession, seedTerminalSession, setAgentMcpServers, setMcpGateway, syncClaudeSession, terminalAgentCommand, terminalSessionShell } from './terminal-sessions.js';
 import { listCliSessions, importCliSession, defaultClaudeDir } from './cli-sessions.js';
 import { importCursorCliSession, readCodexConversation, readCursorConversation } from './cli-conversations.js';
 import { cursorConfigDir, forkCursorSession, listCursorSessions } from './cursor-sessions.js';
@@ -42,10 +45,12 @@ import { DEFAULT_K, validMinK } from './chat-idle-compact.js';
 import { spawnAgent } from './agent-spawn.js';
 import { readClaudeCache, transcriptOf } from './claude-cache.js';
 import { UI_FRAME_CSP, UI_FRAME_HTML } from './ui-frame.js';
+import { createRemoteMedia } from './remote-media.js';
 import { createRemoteUi, listFolders, gzipReply, cachedReply, CACHED_ACTIONS } from './remote-ui.js';
 import { createLazyOutput, filledMessage, head, MAX_REPLY } from './lazy-output.js';
 import { terminalAsks, terminalTitle } from './terminal-question.js';
 import { chatLaunchFiles } from './chat-launch-files.js';
+import { finishRequest, ORCHESTRATOR_MODEL, orchestratorSettings, overview as orchestratorOverview, transcriptTail } from './orchestrator.js';
 import { builtinWorkspaceRequest, chatWorktreeRoute, peerWorktree } from './chat-worktree-routes.js';
 import { pluginPrompt, withPluginCommands } from './slash-commands.js';
 import { createChatTextStore } from './chat-text.js';
@@ -62,6 +67,7 @@ import { cursorAuthWithoutKeychain } from './cursor-usage.js';
 import { detectShells, resolveShell, checkAgents } from './shells.js';
 import { chooseFolder } from './folder-dialog.js';
 import { createFeedbackStore, issueTitle } from './feedback-store.js';
+import { EFFORTS } from './chat-claude.js';
 import { runFeedbackDraft, FEEDBACK_MODELS, FEEDBACK_EFFORTS } from './feedback-agent.js';
 import { createFeedbackQueue } from './feedback-queue.js';
 import { DEFAULT_HUB_URL, anonymousDeviceId, fetchAnonymousStatus, postAnonymousFeedback } from './feedback-hub.js';
@@ -135,6 +141,20 @@ const feedbackAvailability = () => pluginFeedback.ok ? { ok: true, mode: 'accoun
   : feedbackAnonymous ? { ok: true, mode: 'anonymous' }
   : { ok: false, reason: pluginFeedback.reason || '원격 접속 플러그인을 설치하고 로그인하면 피드백을 제출할 수 있습니다.' };
 const feedbackRequests = new Map(); // id -> resolve, answers to `feedback/submit` sent to the app
+// Making a picture small needs an image codec, which only the app has (nativeImage): ask it over IPC. Without the app (the server alone) there is none.
+const shrinkRequests = new Map();
+let shrinkRequestId = 0;
+const remoteMedia = createRemoteMedia({ shrink: request => {
+  if (!process.connected) return Promise.resolve(null);
+  const id = ++shrinkRequestId;
+  return new Promise(resolve => {
+    const timer = setTimeout(() => { shrinkRequests.delete(id); resolve(null); }, 20_000);
+    timer.unref();
+    shrinkRequests.set(id, value => { clearTimeout(timer); resolve(value?.ok && typeof value.data === 'string' ? { data: Buffer.from(value.data, 'base64'), type: value.type } : null); });
+    const { type: mime, ...rest } = request; // `type` of an IPC message is its kind: the picture's own is sent as `mime`
+    process.send({ type: 'media/shrink', id, mime, ...rest }, error => { if (error) { shrinkRequests.get(id)?.(null); shrinkRequests.delete(id); } });
+  });
+} });
 let feedbackRequestId = 0;
 // Asks the signed-in plugin (through the app) how far some of this account's feedback has come; the answer is `feedback/status-result`.
 function statusThroughApp(keys, have) {
@@ -252,11 +272,13 @@ const accounts = createAccountResolver();
 const usage = createUsage({ version: appVersion, account: accounts });
 const ledger = createUsageLedger({ root: path.join(dataRoot, 'usage-ledger'), deviceId: installationUUID, keyOf: (provider, key) => apiSpend.idOf(provider, key) });
 let activeProjectId = '', wakatimeBackground = true, terminalShell = '', feedbackAgentTool = true, mcpTrust = {}, idleCompactSetting = { enabled: false, minK: DEFAULT_K };
+let orchestratorConfig = orchestratorSettings();
 function applyAppState(state) {
   activeProjectId = state?.activeProjectId || '';
   if (feedbackAgentTool !== (state?.settings?.feedbackAgentTool !== false)) { feedbackAgentTool = !feedbackAgentTool; applyMcpServers(); }
   terminalShell = typeof state?.settings?.terminalShell === 'string' ? state.settings.terminalShell : '';
   mcpTrust = state?.settings?.mcpTrust ?? {};
+  orchestratorConfig = orchestratorSettings(state?.settings?.orchestrator);
   const idle = { enabled: state?.settings?.idleCompact === true, minK: validMinK(state?.settings?.idleCompactMinK) ? state.settings.idleCompactMinK : DEFAULT_K };
   if (idle.enabled !== idleCompactSetting.enabled || idle.minK !== idleCompactSetting.minK) {
     idleCompactSetting = idle;
@@ -274,19 +296,25 @@ async function writeJson(file, value) {
   try { await fs.writeFile(tmp, JSON.stringify(value), { flag: 'wx', mode: 0o600 }); await fs.rename(tmp, file); }
   finally { await fs.unlink(tmp).catch(error => { if (error.code !== 'ENOENT') throw error; }); }
 }
-function send(socket, value) {
+function send(socket, value, text) {
   if (socket.readyState !== 1) return;
   if (socket.bufferedAmount > 4 * 1024 * 1024) return socket.close(1013, 'Reconnect to replay');
   // A remote session that saves data gets the message as its filter shapes it (lazy-output.js), possibly later or not at all.
-  if (socket.lazy) socket.lazy.message(value); else deliver(socket, value);
+  if (socket.lazy) socket.lazy.message(value); else deliver(socket, value, text);
 }
-function deliver(socket, value) {
+// `text`: the message's JSON, made once for all the sockets that get it as it is (a streaming chat publishes its whole state several times a second to every window).
+function deliver(socket, value, text) {
   if (socket.readyState !== 1) return;
   const outgoing = socket.workspaceContract ? socket.workspaceContract.event(value) : value;
-  if (outgoing) socket.send(JSON.stringify(outgoing));
+  if (outgoing) socket.send(outgoing === value && text ? text() : JSON.stringify(outgoing));
 }
 // Every outbound message carries its project so a socket subscribed to several projects can route it.
-function broadcast(project, value) { for (const socket of clients) if (socket.projects.has(project.id)) send(socket, { ...value, projectId: project.id }); }
+function broadcast(project, value) {
+  const message = { ...value, projectId: project.id };
+  let json = null;
+  const text = () => json ??= JSON.stringify(message);
+  for (const socket of clients) if (socket.projects.has(project.id)) send(socket, message, text);
+}
 // `files`: the paths a Git operation stopped on (local changes in the way), listed in the dialog that offers to work around them.
 const errorValue = error => ({ code: error.code || 'OPERATION_FAILED', message: error.message || '작업에 실패했습니다.', ...(Array.isArray(error.files) && { files: error.files }) });
 
@@ -492,13 +520,26 @@ function closeProject(project, { force = false, detach = false, keepChats = deta
   });
 }
 // What git's own writes touch: the .git folder (index, HEAD and packed-refs are replaced by renaming a lock file), index (add, reset),
-// HEAD, logs/HEAD (every commit, checkout, merge, reset) and FETCH_HEAD. null when .git is not a folder here (a linked worktree, a subfolder).
-const GIT_STAMP = ['index', 'HEAD', path.join('logs', 'HEAD'), 'FETCH_HEAD'];
-async function gitStamp(root) {
-  const dir = path.join(root, '.git'), folder = await fs.stat(dir).catch(() => null);
+// HEAD, logs/HEAD (every commit, checkout, merge, reset) and FETCH_HEAD. A linked worktree (or submodule) has a `.git` file pointing at its own
+// git folder, where index, HEAD and logs/HEAD live, while FETCH_HEAD stays in the shared one (`commondir`). null when there is no `.git` here (a subfolder).
+const GIT_STAMP = ['index', 'HEAD', path.join('logs', 'HEAD')];
+async function gitFolders(root) {
+  const dot = path.join(root, '.git'), entry = await fs.stat(dot).catch(() => null);
+  if (entry?.isDirectory()) return { dir: dot, common: dot, folder: entry };
+  if (!entry?.isFile()) return null;
+  const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(await fs.readFile(dot, 'utf8').catch(() => ''))?.[1];
+  if (!pointer) return null;
+  const dir = path.resolve(root, pointer), folder = await fs.stat(dir).catch(() => null);
   if (!folder?.isDirectory()) return null;
-  const times = await Promise.all(GIT_STAMP.map(name => fs.stat(path.join(dir, name)).then(stat => stat.mtimeMs, () => 0)));
-  return [folder.mtimeMs, ...times].join(':');
+  const shared = (await fs.readFile(path.join(dir, 'commondir'), 'utf8').catch(() => '')).trim();
+  return { dir, common: shared ? path.resolve(dir, shared) : dir, folder };
+}
+async function gitStamp(root) {
+  const found = await gitFolders(root);
+  if (!found) return null;
+  const time = file => fs.stat(file).then(stat => stat.mtimeMs, () => 0);
+  const times = await Promise.all([...GIT_STAMP.map(name => time(path.join(found.dir, name))), time(path.join(found.common, 'FETCH_HEAD'))]);
+  return [found.folder.mtimeMs, ...times].join(':');
 }
 function watchProject(project) {
   return watchProjectFiles(project.root, paths => { project.fsVersion++; broadcast(project, { type: 'fs', paths }); });
@@ -521,8 +562,28 @@ function snapshot(project) {
 // What approved plugins add to terminals opened from now on (docs/PLUGINS.md). It comes only from the main process over IPC,
 // which has already limited each plugin to its declared env prefix, bin folder and MCP script.
 let pluginTerminal = { node: null, plugins: [] };
+// The feedback tool also answers over HTTP on this PC, served by this process, so a chat starts no process of its own for it (terminals still run feedback-mcp.js).
+// Port and token are kept in a file, so a chat whose agent outlived the last server (it is taken over, not restarted) still reaches the tool.
+let feedbackMcpHttp = null;
+try {
+  const linkFile = path.join(dataRoot, 'feedback-mcp.json');
+  let saved = null;
+  try { saved = JSON.parse(await fs.readFile(linkFile, 'utf8')); } catch { /* the first start */ }
+  const token = /^[0-9a-f]{48}$/.test(saved?.token ?? '') ? saved.token : randomBytes(24).toString('hex');
+  const server = await listenMcpHttp({ definition: feedbackMcpDefinition(feedbackIncoming), token, port: Number.isInteger(saved?.port) ? saved.port : 0, ask: async () => null });
+  server.unref();
+  const port = server.address().port;
+  if (saved?.token !== token || saved?.port !== port) await fs.writeFile(linkFile, JSON.stringify({ port, token }), { mode: 0o600 });
+  feedbackMcpHttp = { url: `http://127.0.0.1:${port}/mcp`, token };
+} catch { /* chats start feedback-mcp.js instead */ }
 // The chat commands of the running API v3 plugins ({ name, description, hint?, prompt, plugin }); `chat/commands` offers them.
 let pluginSlash = [];
+// The plugins' stdio MCP servers run once per project folder and are shared by the chats there (mcp-gateway.js); off with ADE_MCP_SHARE=0.
+// Started when the server starts, on the port and token of the last start (kept in a file), so a chat whose agent outlived the server still reaches it.
+const mcpGateway = createMcpGateway({ env: () => ({ ...process.env, ...pluginEnv() }) });
+if (process.env.ADE_MCP_SHARE !== '0') {
+  try { await mcpGateway.start({ linkFile: path.join(dataRoot, 'mcp-gateway.json') }); setMcpGateway(mcpGateway); } catch { /* chats start their own copies */ }
+}
 const SLASH_NAME = /^[a-z][a-z0-9-]{1,31}$/;
 function configurePlugins(config) {
   const strings = value => Array.isArray(value) && value.every(item => typeof item === 'string');
@@ -537,8 +598,9 @@ function configurePlugins(config) {
 // inbox for a person to review. Off with the setting "채팅 에이전트가 피드백 초안을 넣을 수 있게". It runs on the terminals' Node
 // (outside the install folder, see the desktop's setupPlugins) when there is one.
 function applyMcpServers() {
-  const own = feedbackAgentTool ? [{ name: 'ade_feedback', command: pluginTerminal.node || process.execPath, args: [path.join(import.meta.dirname, 'feedback-mcp.js'), feedbackIncoming] }] : [];
+  const own = feedbackAgentTool ? [{ name: 'ade_feedback', command: pluginTerminal.node || process.execPath, args: [path.join(import.meta.dirname, 'feedback-mcp.js'), feedbackIncoming], ...(feedbackMcpHttp && { http: feedbackMcpHttp }) }] : [];
   setAgentMcpServers([...own, ...pluginTerminal.plugins.map(plugin => plugin.mcp).filter(Boolean).filter(server => server.name !== 'ade_feedback')]);
+  mcpGateway.sync(agentMcpServerList());
 }
 const agentModelProbes = new Map();
 const cursorModels = createCursorModelCache({ file: path.join(dataRoot, 'cursor-models.json') });
@@ -902,7 +964,8 @@ async function feedbackRoute(action, input) {
     default: throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
   }
 }
-async function route(action, input, project) {
+// `plugin`: the plugin whose workspace session asked (none for the window). The phone and other devices reach the app through the built-in remote plugin; what they send is the user's own.
+async function route(action, input, project, plugin = null) {
   if (action.startsWith('verify/plugins/') && verifyPlugins) return verifyPlugins.route(action.slice('verify/plugins/'.length), input);
   if (action === 'system/info') return systemInfo();
   // The open chats the agent bus (a built-in plugin) can address: this project's, or every open project's.
@@ -915,6 +978,22 @@ async function route(action, input, project) {
       const state = chat.state(), tab = (item.state.ui?.paneTabs ?? []).find(candidate => holds(candidate.pane, id));
       return { id, ...(tab && { tabId: tab.id, ...(tab.title && { tabTitle: tab.title }) }), projectId: item.id, project: path.basename(item.root), agent: chat.agent, sessionId: state.sessionId || '', title: state.chatTitle || '', status: state.status, cwd: chat.cwd, permissionMode: chat.agent === 'cursor' && state.runEverything === true ? 'bypassPermissions' : state.permissionMode, lastUser: chat.lastUserInstruction?.() ?? null, lastUsers: chat.recentUserInstructions?.() ?? [] };
     }));
+  }
+  // The orchestrator panel and plugin (docs/ORCHESTRATOR.md): every open chat of this project (or of all open projects) with what looks wrong with it,
+  // what waits on the user and what the user asked for. `finish` is the request the panel or the plugin sends a chat that stopped short of the settings' "done".
+  if (action === 'orchestrator/overview') {
+    const scope = input.scope === 'all' ? [...projects.values()] : project ? [project] : [];
+    const holds = (pane, id) => !pane ? false : Array.isArray(pane.children) ? pane.children.some(child => holds(child, id)) : pane.id === id;
+    const value = await orchestratorOverview(scope.map(item => ({ id: item.id, name: path.basename(item.root), chats: item.chats, state: item.state })), {
+      settings: orchestratorConfig, tabOf: (item, id) => (item.state.ui?.paneTabs ?? []).find(candidate => holds(candidate.pane, id)) ?? null });
+    for (const agent of value.agents) if (agent.flags.includes('uncommitted') || agent.flags.includes('unpushed')) agent.finish = finishRequest(orchestratorConfig, agent.flags);
+    return value;
+  }
+  // The last messages of a chat as plain text (the user's and the agent's answers, no tools): what the orchestrator reads of another chat.
+  if (action === 'orchestrator/read') {
+    const chat = project?.chats.get(text(input.id, '채팅 ID', 128));
+    if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+    return { id: input.id, status: chat.state().status, messages: transcriptTail(chat.replay(0).events, Number.isInteger(input.limit) ? Math.min(40, Math.max(1, input.limit)) : 8) };
   }
   if (action === 'recent/remove') {
     const root = text(input.root, '프로젝트 경로');
@@ -1016,15 +1095,51 @@ async function route(action, input, project) {
     // The PC window saves the whole layout (`ui`); a phone saves only the tabs (`ui/layout`: its drawers and focus are its own).
     // Whoever changes the tabs, every other device subscribed to the project hears it at once (`ui/changed`), so a tab or terminal
     // made on one side is on the other without a reload. `from` lets the sender skip its own echo.
-    // The ADE control plugin runs one of the window's own commands (new tab, split, open a panel or settings section) for an agent.
-    // Only the window showing this project acts on it, and only on commands in its own list (Workspace.tsx UI_COMMANDS).
+    // The ADE control plugin runs one of the window's own commands for an agent, focuses a tab or pane first (`target`),
+    // renames without the dialog (`title` on renameTab), or opens a project file (`openPath`, checked here before the window sees it).
+    // Only the window showing this project acts on it, and only on commands in its own list (Workspace.tsx) plus openPath.
     case 'ui/command': {
       const command = text(input.command, '명령', 64);
       if (!/^[a-zA-Z][\w:-]{0,63}$/.test(command)) throw fault('INVALID_INPUT', '잘못된 명령입니다.');
+      const detail = {};
+      if (input.target !== undefined) {
+        if (typeof input.target !== 'string' || !/^[a-zA-Z0-9-]{1,128}$/.test(input.target)) throw fault('INVALID_INPUT', '잘못된 탭 또는 pane입니다.');
+        detail.target = input.target;
+      }
+      if (input.title !== undefined) {
+        if (command !== 'renameTab') throw fault('INVALID_INPUT', '이름은 탭 이름 바꾸기에서만 지정할 수 있습니다.');
+        if (typeof input.title !== 'string' || input.title.length > 200 || /[\u0000-\u001f]/.test(input.title)) throw fault('INVALID_INPUT', '탭 이름이 올바르지 않습니다.');
+        detail.title = input.title;
+      }
+      // A chat the agent opens (new<agent>, split<agent>): in the background, on the model and effort it named.
+      const opening = /^(?:new|split)(claude|codex|cursor)$/.exec(command);
+      if (input.model !== undefined || input.effort !== undefined || input.background !== undefined) {
+        if (!opening) throw fault('INVALID_INPUT', '모델과 Effort는 에이전트 채팅을 열 때만 지정할 수 있습니다.');
+        if (input.model !== undefined) {
+          if (typeof input.model !== 'string' || !(opening[1] === 'cursor' ? /^[\w.\[\],=:-]{1,200}$/ : /^[\w.\[\]-]{1,100}$/).test(input.model)) throw fault('INVALID_INPUT', '잘못된 모델입니다.');
+          detail.model = input.model;
+        }
+        if (input.effort !== undefined) {
+          if (opening[1] === 'cursor' || !EFFORTS.includes(input.effort)) throw fault('INVALID_INPUT', '잘못된 Effort입니다.');
+          detail.effort = input.effort;
+        }
+        if (input.background === true) detail.background = true;
+      }
+      if (command === 'openPath') {
+        detail.path = await resolveProjectFile(workspace, input.path);
+        const at = (value, name) => {
+          if (value === undefined) return undefined;
+          if (!Number.isSafeInteger(value) || value < 1 || value > 1_000_000) throw fault('INVALID_INPUT', `${name}은 1에서 1000000 사이의 정수여야 합니다.`);
+          return value;
+        };
+        const line = at(input.line, '줄'), column = at(input.column, '열');
+        if (line) detail.line = line;
+        if (column) detail.column = column;
+      } else if (input.path !== undefined || input.line !== undefined || input.column !== undefined) throw fault('INVALID_INPUT', '경로와 줄 번호는 파일을 열 때만 쓸 수 있습니다.');
       const watching = [...clients].filter(socket => socket.projects.has(project.id) && !socket.workspaceContract).length;
       if (!watching) throw fault('NO_WINDOW', '이 프로젝트를 연 MoonerADE 창이 없습니다.', 409);
-      broadcast(project, { type: 'ui/command', command, ...(typeof input.arg === 'string' && { arg: input.arg.slice(0, 200) }) });
-      return { delivered: watching };
+      broadcast(project, { type: 'ui/command', command, ...(typeof input.arg === 'string' && { arg: input.arg.slice(0, 200) }), ...detail });
+      return { delivered: watching, ...(detail.path && { path: detail.path }) };
     }
     case 'ui': case 'ui/layout': {
       const next = action === 'ui' ? validateUi(input.ui) : { ...project.state.ui, paneTabs: validateLayout(input.paneTabs) };
@@ -1185,12 +1300,23 @@ async function route(action, input, project) {
           if (input.auth !== undefined && input.auth !== 'login' && input.auth !== 'key') throw fault('INVALID_INPUT', '잘못된 로그인 방식입니다.');
           const auth = input.auth ?? agentKeys.defaultAuth(agent);
           if (auth === 'key' && !agentKeys.hasKey(agent)) throw fault('API_KEY_MISSING', 'API 키가 등록되어 있지 않습니다. 설정 → AI 툴에서 등록하세요.', 409);
-          chat = await openChat(project, id, { cwd, agent, defaults: { ...defaults, ...(last && typeof last === 'object' ? last : {}), auth } });
-          // A plugin asks for the chat to be shown: windows with this project open add it as a tab.
-          if (input.show === true) broadcast(project, { type: 'plugin/chat', id, agent, cwd });
+          // The orchestrator (from the window only) starts on its own model, not on what the project's chats last picked.
+          const orchestrating = input.role === 'orchestrator' && !plugin;
+          // A model or effort asked for by name beats everything else (the last pick, the orchestrator's own); only what this agent can apply.
+          if (input.model !== undefined && (typeof input.model !== 'string' || !(agent === 'cursor' ? /^[\w.\[\],=:-]{1,200}$/ : /^[\w.\[\]-]{1,100}$/).test(input.model))) throw fault('INVALID_INPUT', '잘못된 모델입니다.');
+          if (input.effort !== undefined && (agent === 'cursor' || !EFFORTS.includes(input.effort))) throw fault('INVALID_INPUT', '잘못된 Effort입니다.');
+          const asked = { ...(input.model !== undefined && { model: input.model }), ...(input.effort !== undefined && { effort: input.effort }) };
+          chat = await openChat(project, id, { cwd, agent, defaults: orchestrating ? { ...defaults, ...ORCHESTRATOR_MODEL[agent], ...asked, auth } : { ...defaults, ...(last && typeof last === 'object' ? last : {}), ...asked, auth } });
+          // A plugin asks for the chat to be shown: windows with this project open add it as a tab (`background`: without moving to it).
+          if (input.show === true) broadcast(project, { type: 'plugin/chat', id, agent, cwd, ...(input.background === true && { background: true }) });
         } finally { project.openingChats--; }
       }
       if (input.agent !== undefined && chat.agent !== input.agent) throw fault('INVALID_INPUT', '저장된 대화의 에이전트가 다릅니다.');
+      // The window's orchestrator tab opens its chat as the project's one orchestrator (see chat/role); a plugin cannot.
+      if (input.role === 'orchestrator' && !plugin && chat.role() !== 'orchestrator') {
+        for (const [other, item] of project.chats) if (other !== id && item.role() === 'orchestrator') await item.setRole('');
+        await chat.setRole('orchestrator');
+      }
       // `outline`: a device that saves data asks for the newest turns only (the older ones come with `chat/history` as it scrolls up).
       return { id, agent: chat.agent, user: os.userInfo().username, ...(input.outline === true && !input.since ? chat.page() : chat.replay(input.since, { slim: input.slim === true })) };
     });
@@ -1205,6 +1331,12 @@ async function route(action, input, project) {
       if (!chat) throw fault('NOT_FOUND', '채팅이 없습니다.', 404);
       if (!Array.isArray(input.messages) || input.messages.length > 200 || input.messages.some(item => typeof item !== 'string')) throw fault('INVALID_INPUT', '잘못된 메시지 목록입니다.');
       return { events: chat.messages(input.messages) };
+    }
+    // A picture or video the chat shows, for a remote device that cannot reach /chat-media (remote-media.js).
+    case 'chat/media': {
+      const chat = project.chats.get(text(input.id, '채팅 ID', 128));
+      if (!chat) throw fault('NOT_FOUND', '채팅이 없습니다.', 404);
+      return remoteMedia.read(await openChatMedia(chat, text(input.path, '미디어 경로', 4096)), input);
     }
     // The whole text of one tool result or `!` run, or its first `limit` characters: what a remote device's card asks for when it is opened (lazy-output.js).
     // `input`: the call's whole input too (a card opened on a device that got only its summary); `limit: 0` asks for the sizes alone.
@@ -1284,6 +1416,17 @@ async function route(action, input, project) {
       await chat.allowBlocked(input.toolUseIds, { retry: input.retry !== false });
       return {};
     }
+    // The one chat the user appoints to supervise the project (docs/ORCHESTRATOR.md). Its bus messages carry the delegation line, so only the window may
+    // set it: the route is in no plugin contract nor in builtinWorkspaceRequest, and a plugin session is refused here as well.
+    case 'chat/role': {
+      if (plugin) throw fault('FORBIDDEN', '오케스트레이터는 사용자만 지정할 수 있습니다.', 403);
+      const chat = project.chats.get(input.id);
+      if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+      const role = input.role === 'orchestrator' ? 'orchestrator' : '';
+      if (role) for (const [id, other] of project.chats) if (id !== input.id && other.role() === role) await other.setRole('');
+      await chat.setRole(role);
+      return {};
+    }
     case 'chat/send': {
       const chat = project.chats.get(input.id);
       if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
@@ -1292,9 +1435,11 @@ async function route(action, input, project) {
       if (images.length > MAX_CHAT_IMAGES || images.some(image => !image || !mimes.includes(image.mime) || typeof image.data !== 'string' || image.data.length > MAX_IMAGE_BASE64 || !/^[A-Za-z0-9+/=]+$/.test(image.data))) throw fault('INVALID_INPUT', `이미지는 ${MAX_CHAT_IMAGES}장 이하의 PNG/JPEG/GIF/WebP만 보낼 수 있습니다.`);
       // Small JPEG thumbnails the chat shows in the thread (the full images only go to the agent). Anything malformed is just dropped.
       const previews = (Array.isArray(input.previews) ? input.previews : []).slice(0, images.length).filter(url => typeof url === 'string' && url.length <= MAX_PREVIEW_CHARS && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(url));
+      // `by: 'ade'`: the window's canned requests (the orchestrator panel's buttons). They go as the user's click but are not the user's own words,
+      // so they are not quoted to other agents or listed as a request. A plugin is marked by the server whatever it says.
       chat.setInteractiveUi(input.interactiveUi);
       const prompt = typeof input.text === 'string' ? pluginPrompt(input.text, pluginSlash, chat.state().slashCommands) : undefined;
-      return await chat.send(input.text, images.map(({ mime, data }) => ({ mime, data })), { steer: input.steer === true, artifact: input.artifact === true, previews, clientMessageId: input.clientMessageId, ...(prompt && { prompt }) }) ?? {};
+      return await chat.send(input.text, images.map(({ mime, data }) => ({ mime, data })), { steer: input.steer === true, artifact: input.artifact === true, previews, clientMessageId: input.clientMessageId, ...(prompt && { prompt }), ...(plugin && plugin !== 'mooner-remote' ? { by: 'plugin' } : input.by === 'ade' && { by: 'ade' }) }) ?? {};
     }
     case 'chat/branch': {
       const chat = project.chats.get(input.id);
@@ -1353,7 +1498,8 @@ async function route(action, input, project) {
       if (ok(input.permissionMode) && input.permissionMode !== 'bypassPermissions') pick.permissionMode = input.permissionMode;
       if (input.model !== undefined) { pick.model = ok(input.model) ? input.model : null; pick.effort = ok(input.effort) ? input.effort : null; }
       else if (input.effort !== undefined) pick.effort = ok(input.effort) ? input.effort : null;
-      if (Object.keys(pick).length) {
+      // The orchestrator's own picks stay in that chat: they are neither its default nor the next ordinary chat's.
+      if (Object.keys(pick).length && chat.role() !== 'orchestrator') {
         const file = path.join(project.directory, 'last-picks.json'), all = await readJson(file, {}).catch(() => ({}));
         const merged = Object.fromEntries(Object.entries({ ...all[chat.agent], ...pick }).filter(([, value]) => value != null));
         await writeJson(file, { ...all, [chat.agent]: merged }).catch(() => {});
@@ -1566,15 +1712,22 @@ function authenticated(request) {
   return match && sessions.has(match[1]);
 }
 
-async function serveChatMedia(request, response, params) {
-  if (!authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
-  const chat = projects.get(params.get('projectId'))?.chats.get(params.get('chatId'));
-  if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+// The picture or video a chat names, opened for reading. The HTTP route and the remote `chat/media` action share it, so both refuse the same things.
+async function openChatMedia(chat, wanted) {
+  // The chat's own capture folder (ADE_MEDIA_DIR) is read as a workspace of its own, so the same refusals apply: no .., no links, pictures and videos only.
+  const inside = chat.mediaDir && path.isAbsolute(wanted) && path.relative(chat.mediaDir, wanted);
+  if (inside && inside !== '..' && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside)) return openProjectMedia(new LocalWorkspace(chat.mediaDir), inside);
   const workspace = new LocalWorkspace(chat.cwd);
   // Claude can enter a nested worktree mid-chat. Its reported path must still be inside the original workspace.
   const active = chat.state().cwd;
   const directory = active && active !== chat.cwd ? await workspace.resolve(active).catch(() => chat.cwd) : chat.cwd;
-  await sendMedia(request, response, await openProjectMedia(workspace, text(params.get('path'), '미디어 경로'), directory));
+  return openProjectMedia(workspace, wanted, directory);
+}
+async function serveChatMedia(request, response, params) {
+  if (!authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
+  const chat = projects.get(params.get('projectId'))?.chats.get(params.get('chatId'));
+  if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+  await sendMedia(request, response, await openChatMedia(chat, text(params.get('path'), '미디어 경로')));
 }
 
 // The editor's image viewer: a project file by its path from the project folder (the chat route above resolves against a chat's folder).
@@ -1904,7 +2057,7 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
     try { return workspaceContract.result(action, await feedbackSubmit(item.id)); }
     catch (error) { throw Object.assign(error, { message: `${error.message} 초안은 피드백 요청에 남아 있습니다.` }); }
   }
-  const value = await route(action, request, projects.get(request.projectId));
+  const value = await route(action, request, projects.get(request.projectId), plugin);
   if (client.lazy?.enabled) {
     if ((action === 'chat/open' || action === 'chat/history') && Array.isArray(value?.events)) value.events = client.lazy.events(value.events);
     if (action === 'chat/open' && value?.id) client.lazy.opened(value.id, value.state);
@@ -1915,7 +2068,8 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
     const terminal = projects.get(input.projectId)?.terminals.get(value.id);
     if (terminal) terminal.openedBy = plugin;
   }
-  if (internal) return action === 'chat/peers' && Array.isArray(value) ? value.map(peer => ({ ...peer, worktree: peerWorktree(projects.get(peer.projectId)?.chats.get(peer.id)) })) : value;
+  // The bus tag and role reach built-in plugins only (never the window's or another plugin's answer): the tag is what makes a bus header ADE's own.
+  if (internal) return action === 'chat/peers' && Array.isArray(value) ? value.map(peer => { const chat = projects.get(peer.projectId)?.chats.get(peer.id); return { ...peer, worktree: peerWorktree(chat), busTag: chat?.busTag?.() ?? '', role: chat?.role?.() ?? '' }; }) : value;
   // After the contract's filter (what a plugin may see), and only for the replies worth it on a phone's slow link (web/src/transport.ts asks).
   const result = workspaceContract.result(action, value);
   // Answers that rarely change: a device that holds one gets `unchanged` instead of it again (remote-ui.js cachedReply).
@@ -2017,19 +2171,23 @@ remoteTimer.unref();
 // A terminal is "over ssh" while an ssh client runs anywhere below its shell. One process listing per tick serves every terminal.
 const processTable = createProcessTable();
 let sshPolling = false;
-let sshLook = { key: '', at: 0 };
+let sshLook = { key: '', pids: '', at: 0 };
+// A terminal that keeps printing (an agent's spinner) changes `activeAt` at every tick; with the same terminals open it is looked at every 6 seconds, not every 3.
+const SSH_ACTIVE_RECHECK_MS = 6000;
 const sshTimer = setInterval(async () => {
   if (sshPolling) return;
   const live = [...projects.values()].flatMap(project => [...project.terminals.values()].filter(terminal => !terminal.exited && terminal.native.pid));
-  if (!live.length) { sshLook.key = ''; return; }
+  if (!live.length) { sshLook.key = ''; sshLook.pids = ''; return; }
   // One process listing serves every terminal, so it is skipped only while none of them opened, closed or printed (see QUIET_RECHECK_MS).
   const key = live.map(terminal => `${terminal.native.pid}:${terminal.activeAt}`).join(',');
+  const pids = live.map(terminal => terminal.native.pid).join(',');
   if (key === sshLook.key && Date.now() - sshLook.at < QUIET_RECHECK_MS) return;
-  sshLook = { key, at: Date.now() };
+  if (pids === sshLook.pids && Date.now() - sshLook.at < SSH_ACTIVE_RECHECK_MS) return;
+  sshLook = { key, pids, at: Date.now() };
   sshPolling = true;
   try {
     const roots = live.map(terminal => terminal.native.pid);
-    const table = await processTable(roots); if (!table) return;
+    const table = await processTable(roots, { maxAgeMs: 1000 }); if (!table) return; // the timer may use a listing up to a second old
     const inspect = terminalProcesses(table);
     for (const project of projects.values()) for (const [id, terminal] of project.terminals) {
       if (terminal.exited || !terminal.native.pid) continue;
@@ -2127,7 +2285,8 @@ if (verifyPluginsEnabled) {
 await startVite(server);
 await new Promise((resolve, reject) => { server.once('error', reject); server.listen(Number(process.env.ADE_PORT) || 0, '127.0.0.1', resolve); });
 void ledger.backfill(dataRoot).catch(error => console.warn(`사용 기록을 소급하지 못했습니다: ${error.message}`));
-refreshCursorModels();
+// The start-up probe starts a real cursor-agent (with every MCP server the user's Cursor config names). A test run boots many servers and needs none of it.
+if (!process.env.NODE_TEST_CONTEXT && process.env.ADE_NO_AGENT_PROBE !== '1') refreshCursorModels();
 origin = `http://127.0.0.1:${server.address().port}`;
 void watchFeedback();
 console.log(`무너에이드: ${origin}/#token=${bootstrap}`);
@@ -2153,10 +2312,14 @@ async function shutdown({ keep = true, clearChatText = !keep } = {}) {
   processTable.close();
   // One project failing to release must not leave the rest locked.
   for (const project of [...projects.values()]) await closeProject(project, { force: true, detach: true, keepChats: keep }).catch(error => console.error(`프로젝트 종료 실패 ${project.root}: ${error.message}`));
+  mcpGateway.close();
   for (const client of clients) client.close(); wss.close(); server.close(); ptyHost?.close(); void vite?.close();
 }
 // Exit explicitly: the IPC channel to the app would otherwise keep the process alive after shutdown.
 process.on('SIGINT', () => void shutdown({ clearChatText: true }).finally(() => process.exit(0))); process.on('SIGTERM', () => void shutdown({ clearChatText: true }).finally(() => process.exit(0)));
+// The app that started this server is gone (it crashed or was killed, so it sent no `shutdown`): end like a quit that keeps the chats. Without this the server, its
+// listener, the project locks it renews and every CLI under it outlived the app for good, and the next start could not open the same projects.
+if (process.connected) process.on('disconnect', () => void shutdown({ keep: true }).finally(() => process.exit(0)));
 // Every terminal lives in this process (outside `pnpm dev`), so one stray error in a callback must not end all of them.
 process.on('uncaughtException', error => console.error(`처리되지 않은 오류: ${error?.stack || error}`));
 process.on('unhandledRejection', error => console.error(`처리되지 않은 거부: ${error?.stack || error}`));
@@ -2185,6 +2348,7 @@ function fromApp(message) {
     feedbackQueue.kick(); feedbackProgress?.kick();
   }
   else if (message?.type === 'feedback/result' || message?.type === 'feedback/status-result') feedbackRequests.get(message.id)?.(message), feedbackRequests.delete(message.id);
+  else if (message?.type === 'media/shrink-result') shrinkRequests.get(message.id)?.(message), shrinkRequests.delete(message.id);
   // A plugin host (in the main process) relays its workspace sessions to this process this way.
   else if (message?.type === 'plugin/workspace') pluginWorkspace(message);
 }

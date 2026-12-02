@@ -84,6 +84,7 @@ function snapshot(value) {
 
 // Chat's own tagged payloads are versioned as well as the outer server messages.
 const chatEvents = new Map(Object.entries({
+  agent_notice: 'subtype text',
   approval: 'phase requestId tool input toolUseId suggestions questions exists mcp allow',
   auto_denied: 'toolUseId tool input reason rules',
   capabilities: 'capabilities',
@@ -94,6 +95,7 @@ const chatEvents = new Map(Object.entries({
   denial_allow: 'toolUseIds retry rules',
   divider: 'reason',
   error: 'message recoverable',
+  job_notice: 'uuid taskId description text status receivedAt',
   limit: 'status limit utilization threshold resetsAt overage',
   limit_stop: 'rule',
   message: 'role id uuid model parentToolUseId blocks usage',
@@ -166,7 +168,7 @@ const settingFields = [
   'gitFetchPrune gitFilesByDir gitFirstParent gitLinear gitLogDock gitLogHeight gitLogLimit',
   'gitLongEdges gitMerges gitMine gitNoMerges gitPrettyDate gitProtected gitRefsLeft gitSaturation',
   'gitSort gitTagNames gitTipPending gitUpdateMethod hintsSeen idleCompact idleCompactMinK',
-  'interactiveUi letterSpacing lineHeight live mcpTrust merge minimumContrast narrow none',
+  'interactiveUi keymap letterSpacing lineHeight live mcpTrust merge minimumContrast narrow none',
   'notifyApproval notifyDone notifyLooking notifySound onboarded optionAsMeta reviewWidth',
   'rightClickPaste scrollSensitivity scrollback sidebarCompact sidebarWidth soundAttention soundDone',
   'soundVolume soundVolumeExtended statusItems statusLeft statusRight summary systemRefresh termKeys',

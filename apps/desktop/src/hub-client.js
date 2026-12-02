@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import os from 'node:os';
 import { listen, pkce } from './loopback.js';
 import { MAX_ASSET, readBody, sha256, versionText } from './plugin-updates.js';
+import { MAX_PLUGIN_NOTES, validNote, validNotes } from './release-notes.js';
 
 export const DEFAULT_HUB_URL = 'https://ade-hub.mooner510.kr';
 const USER_AGENT = 'MoonerADE-hub';
@@ -38,26 +39,16 @@ export function validEntry(value) {
   return {
     id: value.id, version, ...(value.apiVersion !== undefined && { apiVersion: value.apiVersion }), ...(value.sig === true && { sig: true }), sha256: value.sha256, name: text(value.name, 60) || value.id, description: text(value.description, 300),
     size: Number.isSafeInteger(value.size) && value.size >= 0 ? value.size : 0, grants,
-    publishedAt: Number.isFinite(value.publishedAt) ? value.publishedAt : null
+    publishedAt: Number.isFinite(value.publishedAt) ? value.publishedAt : null,
+    // The plugin's own history (the changelog.json in its package, newest first), when the Hub sends it.
+    ...(Array.isArray(value.notes) && { notes: validNotes(value.notes, MAX_PLUGIN_NOTES) })
   };
 }
 
-// Release notes that only a signed-in account sees. They live on the Hub, never in this public repository (CLAUDE.md, "Release notes").
-// Like everything the Hub sends, they are data: each field is cut to the shape the changelog window draws (plain text only).
-const NOTE_KINDS = ['신규 기능', '개선', '변경', '버그 수정', '최적화'];
-const MAX_NOTES = 200, MAX_NOTE_ITEMS = 40;
-const clean = (value, max) => typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : '';
-export function validNote(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const version = versionText(value.version);
-  if (!version || typeof value.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value.date) || !Array.isArray(value.items)) return null;
-  const items = value.items.slice(0, MAX_NOTE_ITEMS).map(item => {
-    const title = clean(item?.title, 80), text = clean(item?.text, 600);
-    if (!NOTE_KINDS.includes(item?.kind) || !title || !text) return null;
-    return { kind: item.kind, title, text, ...(typeof item.icon === 'string' && /^[a-z0-9-]{1,30}$/.test(item.icon) && { icon: item.icon }) };
-  }).filter(Boolean);
-  return items.length ? { version, date: value.date, items } : null;
-}
+// Release notes that only a signed-in account sees. They live on the Hub, never in this public repository (docs/RELEASING.md).
+// Like everything the Hub sends, they are data: release-notes.js cuts each field to the shape the changelog window draws (plain text only).
+export { validNote };
+const MAX_NOTES = 200;
 
 // The name this PC has in the account's device list.
 const deviceName = () => `ADE - ${String(os.hostname() || 'PC').replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 40).trim() || 'PC'}`;
@@ -165,6 +156,12 @@ export function createHubClient({ store, baseUrl = process.env.ADE_HUB_URL || DE
     if (response.status === 401) {
       await response.body?.cancel().catch(() => {});
       response = await request(path, { ...options, token: (await refresh()).access });
+      if (response.status === 401) {
+        // A token the Hub just handed out is refused too: the account's session is gone there. Shown as signed out, not as signed in with an error.
+        await response.body?.cancel().catch(() => {});
+        try { save(null); } catch { /* nothing sealed */ }
+        throw fail('MoonerADE Hub 로그인이 끝나 로그아웃했습니다. 다시 로그인하세요.', 'UNAUTHORIZED');
+      }
     }
     if (response.status === 403) {
       // The account lost its access: the Hub revoked this device with it.

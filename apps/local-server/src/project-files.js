@@ -33,6 +33,11 @@ export async function projectDirectory(workspace, file) {
 
 function signature(stat) { return `${stat.dev}:${stat.ino}:${stat.mode}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`; }
 
+// Every open editor asks for its file once a second (Editor.tsx), and each answer read and hashed it all. A small file whose inode, size and (nanosecond) mtime and ctime
+// are those of the last reading has the same text, so that reading is returned; a file that is touched or written is read again.
+// On a volume with coarse timestamps (FAT, some network mounts) a rewrite of the same size within one tick keeps the stamp, so a reading also expires after 5 seconds.
+const readings = new Map(), READING_MAX_BYTES = 256 * 1024, READINGS_KEPT = 16, READING_MAX_AGE_MS = 5000;
+
 async function snapshot(target) {
   let handle;
   try {
@@ -41,6 +46,8 @@ async function snapshot(target) {
     handle = await fs.open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     const stat = await handle.stat({ bigint: true });
     if (!stat.isFile() || stat.size > maxBytes) throw unsupported();
+    const known = readings.get(target), stamp = signature(stat);
+    if (known?.stamp === stamp && Date.now() - known.at < READING_MAX_AGE_MS) return { file: known.file, mode: known.mode };
     const bytes = Buffer.alloc(Number(stat.size) + 1);
     let offset = 0;
     while (offset < bytes.length) {
@@ -58,11 +65,30 @@ async function snapshot(target) {
     catch { throw unsupported(); }
     // The revision is the content alone: a touch, chmod, sync tool or xattr changes mtime/ctime without changing the text, and that must not look like someone else's edit.
     const revision = createHash('sha256').update(content).digest('hex');
-    return { file: { revision, content: value }, mode: Number(stat.mode & 0o777n) };
+    const result = { file: { revision, content: value }, mode: Number(stat.mode & 0o777n) };
+    if (offset <= READING_MAX_BYTES) { readings.delete(target); readings.set(target, { stamp, at: Date.now(), ...result }); if (readings.size > READINGS_KEPT) readings.delete(readings.keys().next().value); }
+    else readings.delete(target);
+    return result;
   } catch (error) {
     if (error.code === 'ENOENT') return { file: null, mode: 0 };
     throw error;
   } finally { await handle?.close(); }
+}
+
+// A project-relative file the ADE editor can open. `file:` is the editor tab prefix and is stripped. Missing, a directory, or outside the project is refused.
+export async function resolveProjectFile(workspace, file) {
+  let relative = typeof file === 'string' ? file.trim() : '';
+  if (relative.startsWith('file:')) relative = relative.slice(5);
+  try {
+    const target = await targetOf(workspace, relative);
+    const stat = await fs.lstat(target);
+    if (!stat.isFile()) throw fault('INVALID_INPUT', '파일이 아닙니다.');
+    const root = await fs.realpath(workspace.root);
+    return path.relative(root, target).split(path.sep).join('/');
+  } catch (error) {
+    if (error.code === 'ENOENT') throw fault('NOT_FOUND', '파일이 없습니다.', 404);
+    throw error;
+  }
 }
 
 export async function readProjectFile(workspace, file) {
@@ -82,14 +108,17 @@ export async function openProjectMedia(workspace, file, directory = workspace.ro
   // Absolute paths are accepted only when they resolve inside the chat's workspace.
   const relative = path.isAbsolute(file) ? path.relative(workspace.root, file) : [path.relative(workspace.root, directory), file].filter(Boolean).join('/');
   if (path.sep === '\\' && relative.includes(':')) throw fault('INVALID_INPUT', '프로젝트 내부 경로를 지정하세요.');
-  const target = await targetOf(workspace, relative);
-  const entry = await fs.lstat(target);
+  if (relative.split(/[\\/]/).includes('..')) throw fault('INVALID_INPUT', '작업 폴더 밖의 파일은 볼 수 없어요. 작업 폴더 안으로 복사하세요.');
+  // The message reaches the chat as the reason a picture is missing, so a missing file must not leak Node's ENOENT text (it names the path).
+  const missing = error => error.code === 'ENOENT' ? fault('NOT_FOUND', '미디어 파일이 없습니다.', 404) : error;
+  const target = await targetOf(workspace, relative).catch(error => { throw missing(error); });
+  const entry = await fs.lstat(target).catch(error => { throw missing(error); });
   if (!entry.isFile()) throw fault('NOT_FOUND', '미디어 파일이 없습니다.', 404);
   const handle = await fs.open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const stat = await handle.stat();
     if (!stat.isFile() || entry.dev !== stat.dev || entry.ino !== stat.ino) throw fault('NOT_FOUND', '미디어 파일이 없습니다.', 404);
-    return { handle, size: stat.size, type };
+    return { handle, size: stat.size, type, file: target };
   } catch (error) {
     await handle.close();
     throw error;
