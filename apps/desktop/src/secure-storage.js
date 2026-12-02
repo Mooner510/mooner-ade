@@ -38,7 +38,7 @@ function installedHelper(source, userData, install) {
 export const KEYCHAIN_LOCKED = 'KEYCHAIN_LOCKED';
 export const KEYCHAIN_APPROVAL = 'KEYCHAIN_APPROVAL';
 
-export function macKeychainStorage(readPassword, { locked = () => false, onApproval } = {}) {
+export function macKeychainStorage(readPassword, { locked = () => false, onApproval, securityWindows } = {}) {
   let key;
   let lastFailure;
   let failure;
@@ -69,6 +69,8 @@ export function macKeychainStorage(readPassword, { locked = () => false, onAppro
   }
   return {
     get failure() { return failure; },
+    // Where macOS's Keychain window is on screen, for the guide beside it (keychain-guide.js).
+    securityWindows: () => securityWindows?.() ?? [],
     // After the one-time approval: forget the cached failure so the next read asks the helper again at once.
     reset() { lastFailure = undefined; failure = undefined; key = undefined; },
     isEncryptionAvailable() {
@@ -104,7 +106,7 @@ export function initializeSecureStorage({ packaged, safeStorage, userData, probe
         try { file = installedHelper(helper, userData, !probe); }
         catch (error) { throw Object.assign(error, { code: 'KEYCHAIN_SETUP' }); }
         return guard.readKey(file, operation);
-      }, { locked: guard.locked, onApproval });
+      }, { locked: guard.locked, onApproval, securityWindows: guard.securityWindows });
     }
     return safeStorage;
   } catch (error) {

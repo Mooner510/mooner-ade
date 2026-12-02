@@ -1,6 +1,7 @@
 #include "keychain-signature.h"
 #include <errno.h>
 #include <limits.h>
+#include <CoreGraphics/CoreGraphics.h>
 #include <node_api.h>
 #include <signal.h>
 #include <spawn.h>
@@ -108,17 +109,47 @@ static napi_value keychain_locked(napi_env env, napi_callback_info info) {
   return napi_get_boolean(env, locked, &result) == napi_ok ? result : NULL;
 }
 
+// Where macOS's own Keychain window is on screen ({ x, y, width, height } in points, origin at the top left of the main display).
+// The window list gives owner and bounds without the Screen Recording permission; it is how the in-app guide finds the window.
+static napi_value security_windows(napi_env env, napi_callback_info info) {
+  napi_value result;
+  if (napi_create_array(env, &result) != napi_ok) return NULL;
+  CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
+  if (!list) return result;
+  uint32_t used = 0;
+  for (CFIndex i = 0; i < CFArrayGetCount(list); i++) {
+    CFDictionaryRef window = CFArrayGetValueAtIndex(list, i);
+    CFStringRef owner = CFDictionaryGetValue(window, kCGWindowOwnerName);
+    CFDictionaryRef bounds = CFDictionaryGetValue(window, kCGWindowBounds);
+    CGRect frame;
+    if (!owner || !CFEqual(owner, CFSTR("SecurityAgent")) || !bounds || !CGRectMakeWithDictionaryRepresentation(bounds, &frame) ||
+        frame.size.width < 200 || frame.size.height < 100) continue;
+    napi_value entry, value;
+    if (napi_create_object(env, &entry) != napi_ok) continue;
+    const char *names[] = { "x", "y", "width", "height" };
+    const double numbers[] = { frame.origin.x, frame.origin.y, frame.size.width, frame.size.height };
+    for (int k = 0; k < 4; k++) {
+      if (napi_create_double(env, numbers[k], &value) != napi_ok || napi_set_named_property(env, entry, names[k], value) != napi_ok) break;
+    }
+    napi_set_element(env, result, used++, entry);
+  }
+  CFRelease(list);
+  return result;
+}
+
 static napi_value Init(napi_env env, napi_value exports) {
   // Applies only to this process. The login keychain and its ACLs are unchanged.
   if (SecKeychainSetUserInteractionAllowed(false) != errSecSuccess) {
     napi_throw_error(env, NULL, "Could not disable Keychain dialogs");
     return NULL;
   }
-  napi_value method, locked;
+  napi_value method, locked, windows;
   if (napi_create_function(env, "readKey", NAPI_AUTO_LENGTH, read_key, NULL, &method) != napi_ok ||
       napi_set_named_property(env, exports, "readKey", method) != napi_ok ||
       napi_create_function(env, "locked", NAPI_AUTO_LENGTH, keychain_locked, NULL, &locked) != napi_ok ||
-      napi_set_named_property(env, exports, "locked", locked) != napi_ok) return NULL;
+      napi_set_named_property(env, exports, "locked", locked) != napi_ok ||
+      napi_create_function(env, "securityWindows", NAPI_AUTO_LENGTH, security_windows, NULL, &windows) != napi_ok ||
+      napi_set_named_property(env, exports, "securityWindows", windows) != napi_ok) return NULL;
   return exports;
 }
 

@@ -13,7 +13,7 @@ export function buildKeychainGuard(out) {
   mkdirSync(path.dirname(out), { recursive: true });
   const headers = path.resolve(process.execPath, '../../include/node');
   execFileSync('/usr/bin/clang', ['-arch', arch, '-bundle', '-undefined', 'dynamic_lookup', '-Wno-deprecated-declarations',
-    '-I', headers, source, '-framework', 'Security', '-framework', 'CoreFoundation', '-o', out], { stdio: 'inherit' });
+    '-I', headers, source, '-framework', 'Security', '-framework', 'CoreFoundation', '-framework', 'CoreGraphics', '-o', out], { stdio: 'inherit' });
   return out;
 }
 

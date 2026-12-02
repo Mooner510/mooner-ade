@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, screen, shell } from 'electron';
 import { setupAttention } from './attention.js';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -16,6 +16,7 @@ import { localServerEnv } from './server-env.js';
 import { setupSystemCa } from './system-ca.js';
 import { CHECK_PLUGIN_STORAGE, initializeSecureStorage, REPAIR_KEYCHAIN } from './secure-storage.js';
 import { createKeychainApproval } from './keychain-approval.js';
+import { createKeychainGuide } from './keychain-guide.js';
 import { clearRendezvous, markHostCopy, newEndpoint, prepareHostCopy, processAlive, readRendezvous, sweepHostCopies, writeRendezvous } from './pty-host-files.js';
 import { QUIT_CANCEL, QUIT_KEEP, quitPrompt } from './update-policy.js';
 import { lastSignature, loadSignatureStatus } from './release-signature.js';
@@ -81,15 +82,19 @@ if (usingKeychainHelper && !storageCheck && !repairKeychain) {
   const parent = () => mainWindow && !mainWindow.isDestroyed() ? [mainWindow] : [];
   const say = async options => { await app.whenReady(); return dialog.showMessageBox(...parent(), { type: 'info', title: '무너에이드', buttons: ['확인'], defaultId: 0, cancelId: 0, ...options }); };
   // The repair is a copy of this app: its Keychain window is macOS's, and it blocks while the window is open, which must not freeze this one.
+  // The guide sits beside that window and says which button to press (keychain-guide.js).
+  const guide = createKeychainGuide({ BrowserWindow, screen, windows: () => secureStorage.securityWindows?.() ?? [] });
   const repairInChild = () => new Promise(resolve => {
     const child = spawn(process.execPath, [REPAIR_KEYCHAIN], { stdio: 'ignore', env: process.env });
     const timer = setTimeout(() => child.kill('SIGKILL'), 200_000);
-    child.once('error', () => { clearTimeout(timer); resolve(false); });
-    child.once('exit', code => { clearTimeout(timer); resolve(code === 0); });
+    const done = ok => { clearTimeout(timer); guide.stop(); resolve(ok); };
+    child.once('error', () => done(false));
+    child.once('exit', code => done(code === 0));
+    guide.start();
   });
   requestKeychainApproval = createKeychainApproval({
     offer: async () => (await say({ message: '키체인 접근을 한 번 허용해 주세요', buttons: ['허용하기', '나중에'], cancelId: 1,
-      detail: '저장된 로그인 정보를 열려면 이 Mac의 키체인에서 무너에이드의 접근을 허용해야 합니다.\n다음 창에 Mac 로그인 암호를 입력하고 "항상 허용"을 누르면 이후 업데이트에서도 다시 묻지 않습니다.' })).response === 0,
+      detail: '저장된 로그인 정보를 열려면 이 Mac의 키체인에서 무너에이드의 접근을 허용해야 합니다.\n다음 창에 Mac 로그인 암호를 입력하고 꼭 "항상 허용"을 눌러 주세요. 그러면 이후 업데이트에서도 다시 묻지 않습니다. "허용"만 누르면 계속 반복됩니다.' })).response === 0,
     repair: repairInChild,
     finished: ok => say(ok ? { message: '키체인 접근을 허용했습니다', detail: '저장된 로그인 정보를 다시 사용할 수 있습니다. 로그인이 필요했다면 다시 시도해 주세요.' }
       : { type: 'warning', message: '키체인 접근을 허용하지 못했습니다', detail: '"항상 허용"을 누르지 않았거나 로그인 키체인이 잠겨 있을 수 있습니다. 잠시 뒤 같은 동작을 다시 하면 다시 안내합니다.' }),
