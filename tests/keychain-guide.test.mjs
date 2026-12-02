@@ -9,7 +9,7 @@ test('the guide goes under the Keychain window with the arrow pointing up at it'
   const dialog = { x: 500, y: 200, width: 434, height: 182 };
   const place = placeGuide(dialog, screen);
   assert.equal(place.arrow, 'up');
-  assert.equal(place.y, 200 + 182 + 12);
+  assert.equal(place.y, 200 + 182);
   assert.equal(place.x + place.width / 2, dialog.x + dialog.width / 2, 'centered under the window');
   assert.equal(overlaps(place, dialog), false);
 });
@@ -18,7 +18,7 @@ test('without room below, the guide goes over the window and the arrow points do
   const dialog = { x: 500, y: 650, width: 434, height: 182 };
   const place = placeGuide(dialog, screen);
   assert.equal(place.arrow, 'down');
-  assert.equal(place.y, 650 - 12 - GUIDE_HEIGHT);
+  assert.equal(place.y, 650 - GUIDE_HEIGHT);
   assert.equal(overlaps(place, dialog), false);
 });
 
@@ -34,7 +34,7 @@ test('the guide stays inside the display it is on, including a display above the
 test('the text names the button and warns that "허용" alone repeats', () => {
   assert.match(GUIDE_HTML, /항상 허용/);
   assert.match(GUIDE_HTML, /다시 묻지 않습니다/);
-  assert.match(GUIDE_HTML, /"허용"만 누르면/);
+  assert.match(GUIDE_HTML, /"허용"<\/b>만 누르면/);
   assert.doesNotMatch(GUIDE_HTML, /<script/i);
 });
 
