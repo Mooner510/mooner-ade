@@ -96,3 +96,33 @@ test('"나중에" starts nothing and is not asked again for a while', async () =
   advance(1001);
   assert.equal(request(), true);
 });
+
+test('a background probe never opens the approval offer; something the user did can', () => {
+  let asked = 0;
+  const storage = macKeychainStorage(refuse('Keychain key unavailable'), { locked: () => false, onApproval: () => asked++ });
+  assert.equal(storage.isEncryptionAvailable({ quiet: true }), false);
+  assert.equal(asked, 0, 'the retry timer must not bring the dialog back every minute');
+  assert.equal(storage.failure, KEYCHAIN_APPROVAL);
+  storage.requestApproval();
+  assert.equal(asked, 1);
+  const locked = macKeychainStorage(refuse('locked'), { locked: () => true, onApproval: () => asked++ });
+  locked.isEncryptionAvailable();
+  locked.requestApproval();
+  assert.equal(asked, 1, 'a locked keychain is not offered an approval');
+});
+
+test('a remote file that does not open although the key works is kept before the new state replaces it', async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ade-remote-bad-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'remote.bin');
+  fs.writeFileSync(file, 'sealed with another key');
+  const crypto = { encryptString: text => Buffer.from(`sealed:${text}`), decryptString: () => { throw new Error('bad'); }, isEncryptionAvailable: () => true };
+  const store = createRemoteStore({ file, crypto });
+  assert.equal(store.read(), null);
+  store.write({ account: 'x' });
+  const copies = fs.readdirSync(dir).filter(name => name.startsWith('remote.bin.bad-'));
+  assert.equal(copies.length, 1);
+  assert.equal(fs.readFileSync(path.join(dir, copies[0]), 'utf8'), 'sealed with another key');
+  assert.ok(fs.readFileSync(file, 'utf8').startsWith('sealed:'));
+});

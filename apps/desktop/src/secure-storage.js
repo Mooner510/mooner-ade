@@ -42,7 +42,8 @@ export function macKeychainStorage(readPassword, { locked = () => false, onAppro
   let key;
   let lastFailure;
   let failure;
-  function getKey(operation) {
+  // `quiet`: a background probe (the retry timer) must never open the approval offer; only a start or something the user did may.
+  function getKey(operation, quiet = false) {
     if (key && operation !== 'repair') return key;
     if (operation === 'read' && lastFailure && Date.now() < lastFailure.until) throw lastFailure.error;
     let password;
@@ -54,7 +55,7 @@ export function macKeychainStorage(readPassword, { locked = () => false, onAppro
       failure = error.code ?? (isLocked ? KEYCHAIN_LOCKED : KEYCHAIN_APPROVAL);
       error.code ??= failure;
       if (operation === 'read') lastFailure = { error, until: Date.now() + 2000 };
-      if (failure === KEYCHAIN_APPROVAL && operation !== 'repair') {
+      if (failure === KEYCHAIN_APPROVAL && operation !== 'repair' && !quiet) {
         try { onApproval?.(); } catch { /* the offer must never turn a read failure into a crash */ }
       }
       throw error;
@@ -73,8 +74,12 @@ export function macKeychainStorage(readPassword, { locked = () => false, onAppro
     securityWindows: () => securityWindows?.() ?? [],
     // After the one-time approval: forget the cached failure so the next read asks the helper again at once.
     reset() { lastFailure = undefined; failure = undefined; key = undefined; },
-    isEncryptionAvailable() {
-      try { getKey('read'); return true; } catch { return false; }
+    isEncryptionAvailable(options) {
+      try { getKey('read', options?.quiet === true); return true; } catch { return false; }
+    },
+    // Something the user did needs the saved data: offer the one-time approval again if that is what is missing.
+    requestApproval() {
+      if (failure === KEYCHAIN_APPROVAL) { try { onApproval?.(); } catch { /* the offer must never break the action */ } }
     },
     decryptString(blob) {
       if (!blob.subarray(0, version.length).equals(version)) throw new Error('보안 저장소 형식을 읽을 수 없습니다.');

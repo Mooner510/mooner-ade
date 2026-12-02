@@ -31,7 +31,7 @@ function fakeHost() {
 }
 
 // installed: [{ id, version, source? }] already in the plugin folder and approved. answers: the dialog buttons pressed, in order.
-async function setup(t, { installed = [], answers = [], signedIn = true, builtin = [], github = null, registry } = {}) {
+async function setup(t, { installed = [], answers = [], signedIn = true, builtin = [], github = null, registry, crypto = sealer() } = {}) {
   const root = temp(t), dir = path.join(root, 'plugins'), builtinDir = path.join(root, 'builtin'), asked = [], notices = [], opened = [], warnings = [];
   const fake = await startFakeHub();
   t.after(() => fake.close());
@@ -46,7 +46,7 @@ async function setup(t, { installed = [], answers = [], signedIn = true, builtin
     fs.writeFileSync(path.join(builtinDir, id, 'plugin.json'), JSON.stringify(manifestOf(id, '1.0.0', { source: undefined })));
     fs.writeFileSync(path.join(builtinDir, id, 'host.js'), '// builtin');
   }
-  const store = createPluginStore({ file: path.join(root, 'plugins.bin'), crypto: sealer() });
+  const store = createPluginStore({ file: path.join(root, 'plugins.bin'), crypto });
   store.load();
   const hub = createHubClient({ store, baseUrl: fake.url, name: () => 'ADE · test-pc' });
   const manager = createPluginManager({
@@ -321,6 +321,55 @@ test('a Hub that cannot be reached shows an error in the list; losing the accoun
   assert.equal(gone.hub.signedIn, false);
   assert.match(gone.hub.error, /다시 로그인하세요/);
   assert.deepEqual(gone.hub.catalog.plugins, []);
+});
+
+test('a sign-in error from a catalog read that failed earlier goes away once the Hub answers', async t => {
+  const env = await setup(t);
+  const real = env.hub.catalog;
+  env.hub.catalog = async () => { throw Object.assign(new Error('MoonerADE Hub 로그인이 끝났습니다. 다시 로그인하세요.'), { code: 'UNAUTHORIZED' }); };
+  const failed = await env.manager.hubCatalog({ force: true });
+  assert.match(failed.hub.error, /로그인이 끝났습니다/);
+  assert.equal(failed.hub.signedIn, true);
+  env.hub.catalog = real;
+  const ok = await env.manager.hubCatalog({ force: true });
+  assert.equal(ok.hub.catalog.status, 'ok');
+  assert.equal(ok.hub.error, null, 'the old banner is gone');
+});
+
+test('while the saved tokens cannot be opened the Hub is not asked and nothing is shown as an error; once they open the list comes back', async t => {
+  let locked = false;
+  const crypto = { ...sealer(), isEncryptionAvailable: () => !locked, decryptString: buffer => { if (locked) throw new Error('locked'); return sealer().decryptString(buffer); } };
+  const env = await setup(t, { crypto });
+  locked = true;
+  env.store.load(); // an app start before the keychain was approved: the account's name is known, the tokens are not
+  const before = env.fake.requests.length;
+  const waiting = await env.manager.hubCatalog({ force: true });
+  assert.equal(waiting.hub.signedIn, true);
+  assert.equal(waiting.hub.locked, true);
+  assert.equal(waiting.hub.error, null, 'no "not signed in" banner for a sign-in that is only locked');
+  assert.equal(waiting.hub.catalog.status, 'idle');
+  assert.equal(env.fake.requests.length, before, 'nothing was sent to the Hub');
+  await assert.rejects(env.manager.signOutHub(), { code: 'ENCRYPTION_UNAVAILABLE' });
+  await assert.rejects(env.manager.signInHub(), { code: 'ENCRYPTION_UNAVAILABLE' });
+  assert.equal(env.manager.snapshot().hub.signedIn, true, 'the sign-in is still there');
+  assert.match((await env.manager.checkUpdates()).message, /보안 저장소를 열 수 없어/);
+  locked = false;
+  assert.equal(env.store.retryUnavailable(), true);
+  env.fake.publish({ id: 'demo', version: '1.0.0', zip: zipOf('demo', '1.0.0') });
+  env.manager.storageRecovered();
+  await until(() => env.manager.snapshot().hub.catalog.status === 'ok', 3000);
+  const back = env.manager.snapshot().hub;
+  assert.equal(back.locked, false);
+  assert.equal(back.error, null);
+  assert.equal(back.catalog.plugins[0].id, 'demo');
+});
+
+test('a token the Hub has just issued and still refuses ends the session instead of showing a signed-in account with an error', async t => {
+  const env = await setup(t);
+  env.fake.rejectAccess = true;
+  const failed = await env.manager.hubCatalog({ force: true });
+  assert.equal(failed.hub.signedIn, false);
+  assert.match(failed.hub.error, /다시 로그인하세요/);
 });
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
