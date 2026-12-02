@@ -112,6 +112,16 @@ node scripts/verify/session.mjs prune --legacy --dry-run   # OS 임시 폴더에
 - 기본 모드 A의 Claude는 여전히 가짜입니다. 실제 API 작업은 `session.mjs new <목적> --real --reason "…"`의 격리 세션에서 합니다. A/B의 GitHub CLI도 임시 HOME을 사용하므로 별도 로그인이 필요합니다. 기존 GitHub Keychain 로그인이 필요한 검증은 사전점검 후 `--agent-dirs`(C′) 격리 세션을 사용합니다. HOME은 실제 값으로 두고 AI 설정 폴더만 격리하며, GitHub 활성 계정은 바꾸지 않습니다. `GH_CONFIG_DIR`만 지정해서는 Keychain 인증이 되지 않을 수 있습니다.
 - OS 알림과 Finder/Explorer 폴더 열기는 검증 대상이 아닙니다. 폴더 열기 버튼은 임시 플러그인 폴더 경로를 표시하고, zip은 브라우저 파일 선택기를 사용합니다. 해당 네이티브 동작과 Keychain 자체는 데스크톱 검증이 별도로 필요합니다.
 
+## 7-1. 반복 실행 측정 (census)
+
+성능 감사는 렌더링 시간만 재지 않는다. 앱이 혼자서 하는 일을 **횟수**로 잰다: 띄우는 프로세스(명령별), 서버가 받는 API 요청(action별), WebSocket 메시지(종류별 개수와 바이트), 끝날 때의 RSS. 2026-12-01 감사는 렌더링만 재서, 수 초마다 뜨는 `git`·`ps`·`security`·`wakatime-cli`를 놓쳤다.
+
+- 격리 세션을 카운터와 함께 띄운다: `ADE_PERF_COUNT=1 node scripts/perf/session.mjs up`. perf 세션은 한 번에 하나만 둔다. 끝나면 `node scripts/perf/session.mjs down --discard-evidence`로 내린다.
+- 시나리오를 만든 뒤(프로젝트 열기, 채팅, 터미널 등) 그대로 둔 채 잰다: `VERIFY_OUT=<세션> node scripts/perf/census.mjs --seconds 120 --label <이름> --out <파일.json>`. 설치된 앱은 `--root <Electron 메인 pid>`로 잰다.
+- census는 에이전트 CLI와 터미널 셸 아래의 프로세스(사용자와 에이전트의 일), 하네스 자신의 요청(`verify/*`, `perf/*`), 개발용 esbuild·vite의 RSS를 뺀다.
+- 비교는 같은 시나리오로, 바꾸기 전 리비전(별도 워크트리)과 바꾼 뒤를 차례로 잰다. 창 두 개가 모두 프로젝트를 열었는지 확인하고 잰다. 페이지가 app-state를 덮어써 설정이 풀리는 일이 있다.
+- PR 본문에는 전후 표(새 프로세스 수, 주요 명령, API·WS 수)를 붙인다.
+
 ## 8. 폰 종단 테스트
 
 실제 폰의 debug 앱과 일회용 테스트 ADE(실제 원격 접속 플러그인, 로컬 Hub, 가짜 claude)를 지문·실제 Hub 로그인·AI 사용 없이 이어 로그인, 페어링, PC 화면, 채팅, 재연결까지 돌린다: `node scripts/verify/t-phone-e2e.mjs all`. 쓰는 법, 구성, 안전장치, 한계는 [REMOTE_UI](REMOTE_UI.md#폰-종단-테스트-실제-폰-지문실제-hub-로그인ai-사용-없이)에 있다. 공용 세션 `tmp/main`과 사용자의 설치 앱은 건드리지 않고 자기 세션 폴더 `tmp/ade-phone-e2e`만 쓴다. 끝나면 `down`으로 정리한다(앱 로그아웃, 이 rig가 더한 `adb reverse`/`forward` 제거, 기록한 PID만 종료).
