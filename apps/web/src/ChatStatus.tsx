@@ -128,60 +128,78 @@ function SwapText({ name, children }: { name: string; children: ReactNode }) {
   return <span key={shown.turn} className={shown.turn ? 'chat-stat-swap' : undefined}>{children}</span>;
 }
 
-function UsageButton({ state, share, align, onSettings, onAuth }: { state: ChatState; share?: string | null; align: 'left' | 'right'; onSettings?(): void; onAuth(auth: 'login' | 'key'): void }) {
-  const pop = useRef<HTMLSpanElement>(null), popId = useId(), [open, setOpen] = useState(false), [keyReady, setKeyReady] = useState<boolean | null>(null), [ttl, setTtl] = useState<CacheTtl>('auto');
+// What Settings > AI 툴 holds for one agent (agent-accounts/status): the CLI login first, then the keys and logins added there. No secret: a key shows its last four.
+export type AccountKind = 'cli' | 'key' | 'token' | 'codex-login';
+export type AgentAccount = { id: string; kind: AccountKind; label: string; hint: string; identity?: { email?: string; plan?: string }; locked?: boolean };
+export type AgentAccounts = { storage: 'keychain' | 'file'; locked: boolean; cacheTtl: CacheTtl; agents: Record<'claude' | 'codex' | 'cursor', { defaultId: string; accounts: AgentAccount[] }>; use?: Record<string, Record<string, number>> };
+export const accountKindWord: Record<AccountKind | 'missing', string> = { cli: 'CLI 로그인', key: 'API 키', token: '구독', 'codex-login': 'ChatGPT', missing: '삭제됨' };
+export const accountIcon: Record<AccountKind | 'missing', string> = { cli: 'terminal', key: 'key', token: 'workspace_premium', 'codex-login': 'workspace_premium', missing: 'error' };
+// The second line under an account's name: its e-mail or key, and what it bills.
+// The kind word is left out when the name already says it (the built-in CLI 로그인).
+export const accountDetail = (account: { kind: string; label?: string; hint?: string; identity?: { email?: string; plan?: string } }) =>
+  [account.hint || account.identity?.email, account.identity?.plan, accountKindWord[account.kind as AccountKind] ?? ''].filter(word => word && word !== account.label).join(', ');
+
+// The usage item is a button and the switch: it names the account this chat runs on and what it is billed against (Plan Usage, or API Usage with the
+// money it has cost) and, pressed, lists the accounts of Settings > AI 툴 to go on with. Only this chat changes; the next message resumes the same
+// conversation on the account picked. Switching is silent; the composer asks before the first message on another account than the last turn ran on.
+// Claude's prompt-cache lifetime (Settings > AI 툴 too): 자동 leaves it to the CLI, the others force it. It applies to chats started or relaunched afterwards.
+function UsageButton({ state, share, align, onSettings, onAccount }: { state: ChatState; share?: string | null; align: 'left' | 'right'; onSettings?(): void; onAccount(account: string): void }) {
+  const pop = useRef<HTMLSpanElement>(null), popId = useId(), [open, setOpen] = useState(false), [list, setList] = useState<AgentAccount[] | null>(null), [ttl, setTtl] = useState<CacheTtl>('auto');
   const key = state.apiKey === true, agent = state.agent === 'codex' || state.agent === 'cursor' ? state.agent : 'claude', locked = state.status !== 'idle', spent = state.apiCostUsd ?? 0;
-  const needsKey = !key && keyReady === false, split = costSplit(state.tokens, state.costUsd, state.model);
-  const choose = (auth: 'login' | 'key') => { if (!locked && (auth === 'login') === key) { onAuth(auth); pop.current?.hidePopover(); } };
-  useEffect(() => { if (open) void api<Record<string, { key?: string }> & { cacheTtl?: CacheTtl }>('agent-keys/status').then(status => { setKeyReady(Boolean(status[agent]?.key)); setTtl(status.cacheTtl ?? 'auto'); }, () => setKeyReady(null)); }, [open, agent]);
-  const chooseTtl = (value: CacheTtl) => { const before = ttl; setTtl(value); void api('agent-keys/config', { agent: 'claude', cacheTtl: value }).catch(() => setTtl(before)); };
+  const current = state.account ?? null, split = costSplit(state.tokens, state.costUsd, state.model);
+  const choose = (id: string) => { if (!locked && id !== current?.id) { onAccount(id); pop.current?.hidePopover(); } };
+  useEffect(() => { if (open) void api<AgentAccounts>('agent-accounts/status').then(status => { setList(status.agents[agent]?.accounts ?? []); setTtl(status.cacheTtl ?? 'auto'); }, () => setList(null)); }, [open, agent]);
+  const chooseTtl = (value: CacheTtl) => { const before = ttl; setTtl(value); void api('agent-accounts/cache-ttl', { cacheTtl: value }).catch(() => setTtl(before)); };
   const openSettings = () => { pop.current?.hidePopover(); onSettings?.(); };
+  const icon = current ? accountIcon[current.kind] ?? 'person' : key ? 'key' : 'speed';
   return <>
-    <button type="button" className={`stat chat-stat chat-stat-share usage-basis ${key ? 'api' : 'plan'}`} aria-haspopup="dialog" aria-expanded={open} aria-controls={popId} popoverTarget={popId}>
-      <span className="icon material-symbols-outlined" style={{ fontSize: 15 }} aria-hidden="true">{key ? 'key' : 'speed'}</span>
-      <SwapText name={key ? 'API Usage' : share || 'Plan Usage'}>{key ? <>API Usage <b className="usage-money">${dollars(spent)}</b></> : share || 'Plan Usage'}</SwapText>
+    <button type="button" className={`stat chat-stat chat-stat-share usage-basis ${key ? 'api' : 'plan'}${current?.kind === 'missing' ? ' missing' : ''}`} aria-haspopup="dialog" aria-expanded={open} aria-controls={popId} popoverTarget={popId} title={current ? `${current.label}${current.hint ? ` (${current.hint})` : ''}` : undefined}>
+      <span className="icon material-symbols-outlined" style={{ fontSize: 15 }} aria-hidden="true">{icon}</span>
+      {current && <span className="usage-account">{current.label}</span>}
+      {/* A key account's name already says it bills the API: only the money follows it. */}
+      <SwapText name={key ? 'API Usage' : share || 'Plan Usage'}>{key ? <>{!current && 'API Usage '}<b className="usage-money">${dollars(spent)}</b></> : share || 'Plan Usage'}</SwapText>
       <span className="icon material-symbols-outlined usage-caret" style={{ fontSize: 14 }} aria-hidden="true">expand_less</span>
     </button>
-    <span ref={pop} id={popId} popover="auto" role="dialog" aria-label="채팅 사용 방식" className="chat-stat-tip usage-panel" onToggle={event => { const toggle = event as unknown as { newState: string; currentTarget: HTMLElement }; setOpen(toggle.newState === 'open'); placeAbove(toggle, align, 8); }}>
+    <span ref={pop} id={popId} popover="auto" role="dialog" aria-label="이 채팅의 계정" className="chat-stat-tip usage-panel" onToggle={event => { const toggle = event as unknown as { newState: string; currentTarget: HTMLElement }; setOpen(toggle.newState === 'open'); placeAbove(toggle, align, 8); }}>
       <span className="usage-head-row">
-        <strong className="usage-head">채팅 사용 방식</strong>
-        {onSettings && <button type="button" className="usage-panel-action usage-settings" aria-label="설정" title="설정" onClick={openSettings}><span className="icon material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">settings</span></button>}
+        <strong className="usage-head">이 채팅의 계정</strong>
+        {onSettings && <button type="button" className="usage-panel-action usage-settings" aria-label="계정 관리" title="계정 관리" onClick={openSettings}><span className="icon material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">settings</span></button>}
       </span>
-      <span role="radiogroup" aria-label="로그인 방식">
-        <button type="button" role="radio" aria-checked={!key} className="usage-option plan" disabled={locked && key} onClick={() => choose('login')}>
-          <span>구독 플랜<small>5시간/주간 한도</small></span>
-          {!key && <span className="icon material-symbols-outlined usage-check" aria-hidden="true">check</span>}
-        </button>
-        <span className="usage-api-row">
-          <button type="button" role="radio" aria-checked={key} className="usage-option api" disabled={(locked && !key) || needsKey} onClick={() => choose('key')}>
-            <span>API 키<small>토큰 사용량에 따라 과금</small></span>
-            {key && <span className="icon material-symbols-outlined usage-check" aria-hidden="true">check</span>}
-          </button>
-          {needsKey && (onSettings ? <button type="button" className="usage-panel-action" onClick={openSettings}>키 등록</button> : <span className="usage-note">키 필요</span>)}
-        </span>
+      <span role="radiogroup" aria-label="계정" className="usage-accounts">
+        {current?.kind === 'missing' && <button type="button" role="radio" aria-checked className="usage-option missing" disabled>
+          <span>{current.label}<small>다른 계정을 고르세요</small></span>
+        </button>}
+        {(list ?? (current && current.kind !== 'missing' ? [current as AgentAccount] : [])).map(account => <button key={account.id} type="button" role="radio" aria-checked={account.id === current?.id} className={`usage-option ${account.kind === 'key' ? 'api' : 'plan'}`} disabled={(locked && account.id !== current?.id) || account.locked} onClick={() => choose(account.id)}>
+          <span className="icon material-symbols-outlined usage-option-icon" aria-hidden="true">{accountIcon[account.kind as AccountKind] ?? 'person'}</span>
+          <span>{account.label}<small>{account.locked ? '키체인 잠김' : accountDetail(account)}</small></span>
+          {account.id === current?.id && <span className="icon material-symbols-outlined usage-check" aria-hidden="true">check</span>}
+        </button>)}
+        {onSettings && <button type="button" className="usage-option usage-add" onClick={openSettings}>
+          <span className="icon material-symbols-outlined usage-option-icon" aria-hidden="true">add</span><span>계정 추가</span>
+        </button>}
       </span>
-      {agent === 'claude' ? <CacheTtlPicker value={ttl} onChange={chooseTtl} /> : <span className="usage-note">다음 메시지부터 요금·한도를 쓰는 계정이 바뀝니다.</span>}
-      {locked && <span className="usage-note">로그인 방식은 응답이 끝난 뒤 바꿀 수 있습니다.</span>}
+      {agent === 'claude' ? <CacheTtlPicker value={ttl} onChange={chooseTtl} /> : <span className="usage-note">다음 메시지부터 이 채팅만 고른 계정으로 이어집니다.</span>}
+      {locked && <span className="usage-note">계정은 응답이 끝난 뒤 바꿀 수 있습니다.</span>}
       {split && <span className="usage-split"><strong>비용 구성, 추정</strong>{costKinds.filter(([kind]) => split[kind] > 0).map(([kind, name]) => <span key={kind}>{name}<b>{costPart(split[kind], state.costUsd ?? 0, dollars)}</b></span>)}</span>}
     </span>
   </>;
 }
 
-function ChatItem({ id, view, align, state, share, onSettings, onAuth }: { id: string; view: NonNullable<ReturnType<typeof chatItemView>>; align: 'left' | 'right'; state: ChatState; share?: string | null; onSettings?(): void; onAuth?(auth: 'login' | 'key'): void }) {
+function ChatItem({ id, view, align, state, share, onSettings, onAccount }: { id: string; view: NonNullable<ReturnType<typeof chatItemView>>; align: 'left' | 'right'; state: ChatState; share?: string | null; onSettings?(): void; onAccount?(account: string): void }) {
   const apiUsage = id === 'share' && state.apiKey;
   return <>
-    {id === 'share' && onAuth ? <UsageButton state={state} share={share} align={align} onSettings={onSettings} onAuth={onAuth} />
+    {id === 'share' && onAccount ? <UsageButton state={state} share={share} align={align} onSettings={onSettings} onAccount={onAccount} />
       : <StatBox cls={`chat-stat-${id}`} icon={apiUsage ? 'key' : view.icon} text={apiUsage ? `${view.text} $${dollars(state.apiCostUsd ?? 0)}` : view.text} tip={view.tip} color={view.color} align={align} />}
     {view.extra && <StatBox cls={`chat-stat-${id}-extra`} icon={view.extra.icon} text={view.extra.text} tip={view.extra.tip} color={view.color} align={align} />}
   </>;
 }
 
 // `only`: show just these items (the start screen keeps only the usage item, in its usual place).
-export function ChatStatusLine({ settings, context, only, onSettings, onAuth, onLimit }: { settings: Settings; context: ChatStatusContext; only?: string[]; onSettings?(): void; onAuth?(auth: 'login' | 'key'): void; onLimit?: LimitSetter }) {
+export function ChatStatusLine({ settings, context, only, onSettings, onAccount, onLimit }: { settings: Settings; context: ChatStatusContext; only?: string[]; onSettings?(): void; onAccount?(account: string): void; onLimit?: LimitSetter }) {
   // The usage item cannot be switched off: a chat always shows which login pays for it.
   const layout = chatStatusLayout(settings), shown = new Set([...settings.chatStatusItems, 'share'].filter(id => !only || only.includes(id))), separator = settings.chatStatusSeparator;
   // Each item's view is computed once (it was computed again inside the item).
-  const nodes = (ids: string[], align: 'left' | 'right') => ids.filter(id => shown.has(id)).flatMap(id => { const view = chatItemView(id, context); return view ? [{ id, node: <ChatItem id={id} view={view} align={align} state={context.state} share={context.share} onSettings={onSettings} onAuth={onAuth} /> }] : []; });
+  const nodes = (ids: string[], align: 'left' | 'right') => ids.filter(id => shown.has(id)).flatMap(id => { const view = chatItemView(id, context); return view ? [{ id, node: <ChatItem id={id} view={view} align={align} state={context.state} share={context.share} onSettings={onSettings} onAccount={onAccount} /> }] : []; });
   const render = (list: { id: string; node: ReactNode }[]) => list.map((item, index) => <Fragment key={item.id}>{index > 0 && separator && <span className="chat-sep" aria-hidden="true">{separator}</span>}{item.node}</Fragment>);
   // This chat's own limit: always reachable here (a quiet icon until one is set), and shown whenever one is set, whatever the status line settings say.
   return <footer className="statusbar chat-statusbar" aria-label="채팅 상태 표시줄">

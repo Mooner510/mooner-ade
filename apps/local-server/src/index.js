@@ -14,7 +14,7 @@ import { pathToFileURL } from 'node:url';
 import { randomBytes, randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { WebSocketServer } from 'ws';
-import { createLocalRuntime, LocalProcesses, LocalWorkspace } from './runtime.js';
+import { createLocalRuntime, LocalProcesses, LocalTerminal, LocalWorkspace } from './runtime.js';
 import { listIdes, openChoices, openPath, resolveIdeTarget } from './ide.js';
 import { codexAuthenticated } from './agents.js';
 import { createClientErrorLog } from './client-error.js';
@@ -43,7 +43,7 @@ import { createCursorModelCache } from './cursor-model-cache.js';
 import { readSessionStats, sessionFiles, withSubagents } from './chat-stats.js';
 import { chatFolder, openChatSession, listChatSessions, listCommands, collectCommandMetadata, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, fetchApiModelCatalog } from './chat.js';
 import { DEFAULT_K, validMinK } from './chat-idle-compact.js';
-import { spawnAgent } from './agent-spawn.js';
+import { resolveAgentCommand, spawnAgent } from './agent-spawn.js';
 import { readClaudeCache, transcriptOf } from './claude-cache.js';
 import { UI_FRAME_CSP, UI_FRAME_HTML } from './ui-frame.js';
 import { createRemoteMedia } from './remote-media.js';
@@ -61,7 +61,11 @@ import { claudeBusy } from './claude-busy.js';
 import { createWakaTime, PULSE } from './wakatime.js';
 import { watchGitFolders } from './git-watch.js';
 import { perfCounters } from './perf-counters.js';
-import { createAgentKeys } from './agent-keys.js';
+import { createAgentAccounts, CLI as CLI_ACCOUNT } from './agent-accounts.js';
+import { appSealer } from './secret-seal.js';
+import { ensureCodexHome, readCodexIdentity } from './codex-home.js';
+import { createAccountLogins } from './account-login.js';
+import { claudeProfile, discoverAccounts, resolveSource } from './account-discovery.js';
 import { createApiSpend } from './api-spend.js';
 import { createAccountResolver, createUsage } from './usage.js';
 import { createUsageLedger } from './usage-ledger.js';
@@ -267,12 +271,20 @@ const feedbackProgress = process.env.ADE_FEEDBACK_STATUS === '0' ? null : create
   log: { debug: message => { if (process.env.ADE_DEV) console.debug(message); } }
 });
 const withProgress = item => item.track ? { ...item, progress: viewOf(item.track, appVersion) } : item;
-const agentKeys = createAgentKeys({ file: path.join(dataRoot, 'agent-keys.json') });
+// Settings > AI 툴's accounts (CLI login, API keys, subscription tokens, ChatGPT logins). Each chat keeps its own; see agent-accounts.js.
+const agentKeys = createAgentAccounts({ file: path.join(dataRoot, 'agent-accounts.json'), legacyFile: path.join(dataRoot, 'agent-keys.json'), sealer: appSealer() });
 await agentKeys.load();
 const apiSpend = createApiSpend({ file: path.join(dataRoot, 'api-key-spend.json') });
 await apiSpend.load();
 const accounts = createAccountResolver();
-const usage = createUsage({ version: appVersion, account: accounts });
+const usage = createUsage({ version: appVersion, account: accounts, accountLogin: (provider, id) => {
+  const found = agentKeys.get(provider, id);
+  if (!found) return { missing: true };
+  if (found.kind === 'key') return { key: true };
+  if (found.kind === 'token') { const token = agentKeys.tokenOf(provider, id); return token ? { token } : { missing: true }; }
+  if (found.kind === 'codex-login') return { home: found.home };
+  return null;
+} });
 const ledger = createUsageLedger({ root: path.join(dataRoot, 'usage-ledger'), deviceId: installationUUID, keyOf: (provider, key) => apiSpend.idOf(provider, key) });
 let activeProjectId = '', wakatimeBackground = true, terminalShell = '', feedbackAgentTool = true, mcpTrust = {}, idleCompactSetting = { enabled: false, minK: DEFAULT_K };
 let orchestratorConfig = orchestratorSettings();
@@ -507,7 +519,9 @@ function chatEventOut(project, id, event) {
 }
 async function openChat(project, id, { cwd, agent, defaults }) {
   const chat = await openChatSession({ directory: project.directory, id, projectId: project.id, cwd, agent, env: chatEnv(agent), executableArgs: chatArgs(agent), procHost: chatProcHost,
-    keyAvailable: () => agentKeys.hasKey(agent), trusted: () => mcpTrust[agent] ?? [], idleCompact: () => idleCompactSetting, spend: apiSpend, readUsage: (provider, options) => verifyUsage?.(provider) ?? usage.status(provider, { ...options, project }), cursorModels: agent === 'cursor' ? dir => cursorModels.bind(cursorModels.key(dir, agentKeys.signature('cursor'))) : null,
+    accounts: chatAccounts(agent), trusted: () => mcpTrust[agent] ?? [], idleCompact: () => idleCompactSetting, spend: apiSpend,
+    // The chat's own account decides its plan usage and limits: two chats of one project on different accounts read different numbers.
+    readUsage: (provider, options) => verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: project.chats.get(id)?.accountId?.() ?? undefined }), cursorModels: agent === 'cursor' ? dir => cursorModels.bind(cursorModels.key(dir, agentKeys.signature('cursor'))) : null,
     onEvent: event => chatEventOut(project, id, event), onState: (state, patch) => broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }),
     prepare: chatLaunchFiles(dataRoot), recover: () => checkAgents({ force: true }), defaults, chatText,
     onLedger: info => { void ledger.ingestFile(info).catch(error => console.warn(`사용 기록을 남기지 못했습니다: ${error.message}`)); },
@@ -697,8 +711,104 @@ function claudeInit(cwd, env, refresh = false) {
 }
 // What a chat of `agent` launches with: the plugin environment plus the API key when the user chose one for that agent (Settings > AI 툴).
 // `auth` is the chat's own login choice (its meta); the chat passes it at every start.
-const chatEnv = agent => auth => ({ ...pluginEnv(), ...signatureEnv, ...agentKeys.launch(agent, auth).env });
-const chatArgs = agent => auth => agentKeys.launch(agent, auth).args;
+// `account` is the chat's own account id; without one (model probes, the catalog) the account Settings starts new chats on.
+const launchOf = (agent, account) => agentKeys.launch(agent, account === undefined ? agentKeys.defaultId(agent) : account);
+const chatEnv = agent => account => ({ ...pluginEnv(), ...signatureEnv, ...launchOf(agent, account).env });
+const chatArgs = agent => account => launchOf(agent, account).args;
+// What a chat needs to know about the accounts (chat.js `accounts`). `prepare` runs before every start: the keychain may have been locked at
+// launch, and a Codex ChatGPT account's own CODEX_HOME is brought in line with the chat's history folder (codex-home.js).
+const chatAccounts = agent => ({
+  get: id => agentKeys.get(agent, id),
+  legacyId: auth => agentKeys.legacyId(agent, auth),
+  authOf: id => agentKeys.authOf(agent, id),
+  keyId: () => agentKeys.keyId(agent),
+  identity: id => agentKeys.identity(agent, id),
+  async prepare(id, { configDir }) {
+    await agentKeys.unlock();
+    const launch = agentKeys.launch(agent, id);
+    if (launch.missing) return { missing: launch.missing };
+    if (launch.codexHome) {
+      try { await ensureCodexHome({ home: launch.codexHome, source: configDir, link: launch.link }); }
+      catch (error) { throw fault('ACCOUNT_MISSING', `Codex 계정 폴더를 준비하지 못했습니다: ${error.message}`, 409); }
+    }
+    return { codexHome: launch.codexHome ?? null };
+  }
+});
+// Settings changed the accounts: open chats only refresh what they show (a renamed or removed account); none restarts or changes account.
+function accountsChanged() {
+  agentModelProbes.clear(); modelsProbe = null; apiCatalog = null;
+  for (const project of projects.values()) for (const chat of project.chats.values()) chat.refreshAccount?.();
+  for (const socket of clients) send(socket, { type: 'agent-accounts/changed' });
+}
+const accountProfile = token => claudeProfile(token, { userAgent: `MoonerADE/${appVersion}` });
+const accountLogins = createAccountLogins({ terminal: new LocalTerminal({ ptyFactory }), dataRoot, baseEnv: () => pluginEnv(),
+  resolve: (file, args, env) => resolveAgentCommand(file, args, { env: { ...process.env, ...env } }),
+  fetchProfile: accountProfile,
+  onToken: async ({ token, identity }) => { const added = await agentKeys.addToken('claude', { token, identity }); accountsChanged(); return added; },
+  onCodexLogin: async ({ id, home, identity }) => { const added = await agentKeys.addCodexLogin({ id, home, identity }); accountsChanged(); return added; } });
+// The folders open projects' .envrc name for an agent's account (CLAUDE_CONFIG_DIR, CODEX_HOME): logins that may live outside the default folder.
+async function envrcAccountDirs(agent) {
+  if (agent === 'cursor') return [];
+  const dirs = new Set();
+  for (const project of projects.values()) { const found = await accounts(agent, project).catch(() => null); if (found?.from === 'direnv' && found.dir) dirs.add(found.dir); }
+  return [...dirs];
+}
+// How many open chats run on each account (Settings shows it next to the account; a removed account's chats ask for another at their next start).
+function accountUse() {
+  const use = { claude: {}, codex: {}, cursor: {} };
+  for (const project of projects.values()) for (const chat of project.chats.values()) { const id = chat.accountId?.(); if (id && use[chat.agent]) use[chat.agent][id] = (use[chat.agent][id] ?? 0) + 1; }
+  return use;
+}
+async function agentAccountAction(action, input = {}) {
+  const agent = input.agent;
+  if (action === 'agent-accounts/status') { await agentKeys.unlock(); return { ...agentKeys.status(), use: accountUse() }; }
+  if (action === 'agent-accounts/cache-ttl') { await agentKeys.setCacheTtl(input.cacheTtl); accountsChanged(); return agentKeys.status(); }
+  if (action === 'agent-accounts/add-key') { const added = await agentKeys.addKey(agent, { key: input.key, label: input.label }); if (input.makeDefault === true) await agentKeys.setDefault(agent, added.id); accountsChanged(); return added; }
+  if (action === 'agent-accounts/update') { const updated = await agentKeys.update(agent, input.id, { label: input.label }); accountsChanged(); return updated; }
+  if (action === 'agent-accounts/default') { await agentKeys.setDefault(agent, input.id); accountsChanged(); return agentKeys.status(); }
+  if (action === 'agent-accounts/remove') {
+    const using = accountUse()[agent]?.[input.id] ?? 0;
+    if (using && input.force !== true) throw fault('ACCOUNT_IN_USE', `열린 채팅 ${using}개가 이 계정을 쓰고 있습니다.`, 409);
+    const removed = await agentKeys.remove(agent, input.id);
+    if (removed.kind === 'codex-login' && removed.home?.startsWith(path.join(dataRoot, 'codex-homes') + path.sep)) await fs.rm(removed.home, { recursive: true, force: true }).catch(() => {});
+    accountsChanged(); return { ok: true };
+  }
+  if (action === 'agent-accounts/discover') {
+    if (!['claude', 'codex', 'cursor'].includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
+    const listed = agentKeys.status().agents[agent].accounts;
+    const registered = { identities: new Set(listed.map(item => item.identity?.accountKey).filter(Boolean)), keys: new Set(listed.map(item => agentKeys.secretHash(agent, item.id)).filter(Boolean)), links: new Set(listed.map(item => item.link).filter(Boolean)) };
+    return discoverAccounts(agent, { env: { ...process.env, ...pluginEnv() }, registered, extraDirs: await envrcAccountDirs(agent), profile: accountProfile });
+  }
+  if (action === 'agent-accounts/import') {
+    const found = await resolveSource(agent, input.source, { env: { ...process.env, ...pluginEnv() }, extraDirs: await envrcAccountDirs(agent) });
+    if (!found) throw fault('NOT_FOUND', '이 계정을 다시 찾지 못했습니다. 목록을 새로 고친 뒤 다시 시도하세요.', 404);
+    let added;
+    if (found.kind === 'key') added = await agentKeys.addKey(agent, { key: found.secret, label: input.label || `${found.name} ${found.secret.slice(-4)}` });
+    else if (found.kind === 'token') added = await agentKeys.addToken(agent, { token: found.secret, label: input.label, identity: await accountProfile(found.secret).catch(() => null) });
+    else {
+      const id = `c_${randomBytes(6).toString('hex')}`, home = path.join(dataRoot, 'codex-homes', id);
+      await fs.mkdir(home, { recursive: true, mode: 0o700 });
+      added = await agentKeys.addCodexLogin({ id, home, link: found.link, label: input.label, identity: found.identity && { accountKey: found.identity.accountKey, email: found.identity.email, plan: found.identity.plan } })
+        .catch(async error => { await fs.rm(home, { recursive: true, force: true }); throw error; });
+    }
+    accountsChanged(); return added;
+  }
+  // Re-reads who an account is (its e-mail and plan) without touching its secret.
+  if (action === 'agent-accounts/refresh') {
+    const found = agentKeys.get(agent, input.id);
+    if (!found) throw fault('NOT_FOUND', '계정을 찾지 못했습니다.', 404);
+    let identity = null;
+    if (found.kind === 'token') identity = await accountProfile(agentKeys.tokenOf(agent, input.id)).catch(() => null);
+    if (found.kind === 'codex-login') { const read = await readCodexIdentity(path.join(found.home, 'auth.json')); identity = read && { accountKey: read.accountKey, email: read.email, plan: read.plan }; }
+    if (!identity) throw fault('ACCOUNT_UNREADABLE', '계정 정보를 읽지 못했습니다.', 409);
+    const updated = await agentKeys.update(agent, input.id, { identity }); accountsChanged(); return updated;
+  }
+  if (action === 'agent-accounts/login-start') return accountLogins.start(agent);
+  if (action === 'agent-accounts/login-status') return accountLogins.status(input.id);
+  if (action === 'agent-accounts/login-input') return accountLogins.input(input.id, input.text);
+  if (action === 'agent-accounts/login-cancel') return accountLogins.cancel(input.id);
+  throw fault('NOT_FOUND', '알 수 없는 요청입니다.', 404);
+}
 // Claude's model list: with an API key the CLI keeps no catalog of its own, so ask the Models API (cached an hour per key); otherwise the CLI's catalog.
 let apiCatalog = null; // { key, at, promise }
 async function claudeCatalog(refresh = false) {
@@ -1080,16 +1190,21 @@ async function route(action, input, project, plugin = null) {
   if (action === 'perf/counters' && perfCounters) return perfCounters.snapshot({ reset: input?.reset === true });
   if (action === 'wakatime/status') return wakatime.status();
   if (action === 'wakatime/config') return wakatime.writeConfig(input);
-  if (action === 'agent-keys/status') return agentKeys.status();
+  // The older single-key setting: still answers (plugins, an older page) and still takes the cache lifetime. It never touches a chat.
+  if (action === 'agent-keys/status') return agentKeys.legacyStatus();
   if (action === 'agent-keys/config') {
-    const status = await agentKeys.write(input); agentModelProbes.clear(); modelsProbe = null; apiCatalog = null;
-    // Chats already running were launched with the old key in their environment; they relaunch (same session) so the new one is used.
-    for (const project of projects.values()) for (const chat of project.chats.values()) if (!input?.agent || chat.agent === input.agent) chat.relaunch?.();
-    return status;
+    if (input?.cacheTtl !== undefined) await agentKeys.setCacheTtl(input.cacheTtl);
+    if (typeof input?.key === 'string' && input.key.trim()) { const added = await agentKeys.addKey(input.agent, { key: input.key }); if (input.use !== false) await agentKeys.setDefault(input.agent, added.id); }
+    else if (input?.use === false && input.agent) await agentKeys.setDefault(input.agent, CLI_ACCOUNT);
+    accountsChanged();
+    return agentKeys.legacyStatus();
   }
+  if (action.startsWith('agent-accounts/')) return agentAccountAction(action, input);
   if (action === 'usage/status') {
     if (verifyUsage) return verifyUsage(input.provider);
-    const reading = await usage.status(input.provider, { force: input.force === true, project });
+    // `chatId`: that chat's own account (the status bar); `account`: one account by id (Settings); neither: the project's CLI login, as before.
+    const account = typeof input.account === 'string' ? input.account : typeof input.chatId === 'string' ? project?.chats.get(input.chatId)?.accountId?.() ?? undefined : undefined;
+    const reading = await usage.status(input.provider, { force: input.force === true, project, account });
     void ledger.observeSnapshot(reading).catch(() => {});
     return reading;
   }
@@ -1345,9 +1460,21 @@ async function route(action, input, project, plugin = null) {
         const sessionShell = await terminalSessionShell(project.directory, id, shell);
         if (input.args !== undefined && !validAgentArgs(input.args)) throw fault('INVALID_INPUT', '잘못된 실행 인자입니다.');
         const command = input.agent === undefined ? undefined : [await terminalAgentCommand(project.directory, id, input.agent, input.restoreId, sessionShell.tracked), input.args?.trim()].filter(Boolean).join(' ');
+        // A chat handed to the terminal keeps its account: its key or token goes into the terminal's environment, a ChatGPT account its own CODEX_HOME.
+        // (A Codex API key needs -c switches the terminal command does not carry; that terminal runs on the CLI login.)
+        let accountEnv = {};
+        if (input.agent !== undefined && typeof input.account === 'string' && input.account !== CLI_ACCOUNT) {
+          const launch = agentKeys.launch(input.agent, input.account);
+          if (launch.missing) throw fault('ACCOUNT_MISSING', '이 채팅의 계정을 찾지 못했습니다.', 409);
+          if (!launch.args.length) accountEnv = launch.env;
+          if (launch.codexHome) {
+            await ensureCodexHome({ home: launch.codexHome, source: typeof input.configDir === 'string' && path.isAbsolute(input.configDir) ? input.configDir : process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), link: launch.link });
+            accountEnv = { ...accountEnv, CODEX_HOME: launch.codexHome };
+          }
+        }
         // xterm handles ConEmu's OSC 9;4 progress; an inherited Windows Terminal identity suppresses Claude's reports.
         // node-pty sets TERM only off Windows; without it (and WT_SESSION) CLIs fall back to ASCII glyphs, e.g. Claude's `>` prompt instead of `❯`.
-        const native = await runtime.terminal.open({ shell, cwd, args: sessionShell.args, env: { ConEmuANSI: 'ON', WT_SESSION: '', TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MoonerADE', ...pluginEnv(), ...(typeof input.configDir === 'string' && path.isAbsolute(input.configDir) && input.configDir.length <= 1024 && !input.configDir.includes('\0') && { [input.agent === 'codex' ? 'CODEX_HOME' : input.agent === 'cursor' ? 'CURSOR_CONFIG_DIR' : 'CLAUDE_CONFIG_DIR']: input.configDir }), ...sessionShell.env }, meta: { projectId: project.id, id, cwd, startedAt: Date.now() } });
+        const native = await runtime.terminal.open({ shell, cwd, args: sessionShell.args, env: { ConEmuANSI: 'ON', WT_SESSION: '', TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MoonerADE', ...pluginEnv(), ...(typeof input.configDir === 'string' && path.isAbsolute(input.configDir) && input.configDir.length <= 1024 && !input.configDir.includes('\0') && { [input.agent === 'codex' ? 'CODEX_HOME' : input.agent === 'cursor' ? 'CURSOR_CONFIG_DIR' : 'CLAUDE_CONFIG_DIR']: input.configDir }), ...accountEnv, ...sessionShell.env }, meta: { projectId: project.id, id, cwd, startedAt: Date.now() } });
         registerTerminal(project, id, native, cwd);
         return { id, ...(command && { command }) };
       } finally { project.openingTerminals--; }
@@ -1369,17 +1496,20 @@ async function route(action, input, project, plugin = null) {
           const agent = input.agent === undefined ? 'claude' : input.agent, defaults = input.defaults && typeof input.defaults === 'object' ? input.defaults : {};
           // What was last picked in this project (mode, model, effort) wins over Settings' defaults; openChatSession only applies it to a new chat, and only what the agent supports.
           const last = (await readJson(path.join(project.directory, 'last-picks.json'), {}).catch(() => ({})))[agent];
-          // A new chat starts on the login named here (a plugin picks per job), else on Settings > AI 툴's choice for new chats; it keeps that choice from then on.
+          // A new chat starts on the account named here (the new-chat menu, or a plugin per job), else on the one Settings > AI 툴 names for new chats.
+          // It is copied into the chat, which keeps it from then on whatever the setting becomes. `auth` ('login' | 'key') is the older way to name one.
           if (input.auth !== undefined && input.auth !== 'login' && input.auth !== 'key') throw fault('INVALID_INPUT', '잘못된 로그인 방식입니다.');
-          const auth = input.auth ?? agentKeys.defaultAuth(agent);
-          if (auth === 'key' && !agentKeys.hasKey(agent)) throw fault('API_KEY_MISSING', 'API 키가 등록되어 있지 않습니다. 설정 → AI 툴에서 등록하세요.', 409);
+          if (input.account !== undefined && (typeof input.account !== 'string' || !agentKeys.get(agent, input.account))) throw fault('NOT_FOUND', '계정을 찾지 못했습니다.', 404);
+          const account = input.account ?? (input.auth === 'login' ? CLI_ACCOUNT : input.auth === 'key' ? agentKeys.keyId(agent) : agentKeys.defaultId(agent));
+          if (!account) throw fault('API_KEY_MISSING', 'API 키가 등록되어 있지 않습니다. 설정 → AI 툴에서 등록하세요.', 409);
+          const auth = agentKeys.authOf(agent, account);
           // The orchestrator (from the window only) starts on its own model, not on what the project's chats last picked.
           const orchestrating = input.role === 'orchestrator' && !plugin;
           // A model or effort asked for by name beats everything else (the last pick, the orchestrator's own); only what this agent can apply.
           if (input.model !== undefined && (typeof input.model !== 'string' || !(agent === 'cursor' ? /^[\w.\[\],=:-]{1,200}$/ : /^[\w.\[\]-]{1,100}$/).test(input.model))) throw fault('INVALID_INPUT', '잘못된 모델입니다.');
           if (input.effort !== undefined && (agent === 'cursor' || !EFFORTS.includes(input.effort))) throw fault('INVALID_INPUT', '잘못된 Effort입니다.');
           const asked = { ...(input.model !== undefined && { model: input.model }), ...(input.effort !== undefined && { effort: input.effort }) };
-          chat = await openChat(project, id, { cwd, agent, defaults: orchestrating ? { ...defaults, ...ORCHESTRATOR_MODEL[agent], ...asked, auth } : { ...defaults, ...(last && typeof last === 'object' ? last : {}), ...asked, auth } });
+          chat = await openChat(project, id, { cwd, agent, defaults: orchestrating ? { ...defaults, ...ORCHESTRATOR_MODEL[agent], ...asked, auth, account } : { ...defaults, ...(last && typeof last === 'object' ? last : {}), ...asked, auth, account } });
           // A plugin asks for the chat to be shown: windows with this project open add it as a tab (`background`: without moving to it).
           if (input.show === true) broadcast(project, { type: 'plugin/chat', id, agent, cwd, ...(input.background === true && { background: true }) });
         } finally { project.openingChats--; }
@@ -1564,7 +1694,7 @@ async function route(action, input, project, plugin = null) {
     case 'chat/set': {
       const chat = project.chats.get(input.id);
       if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
-      await chat.set({ auth: input.auth, configOption: input.configOption, model: input.model, effort: input.effort, worktree: input.worktree, addDirs: input.addDirs, permissionMode: input.permissionMode, sandbox: input.sandbox, network: input.network, runEverything: input.runEverything });
+      await chat.set({ auth: input.auth, account: input.account, configOption: input.configOption, model: input.model, effort: input.effort, worktree: input.worktree, addDirs: input.addDirs, permissionMode: input.permissionMode, sandbox: input.sandbox, network: input.network, runEverything: input.runEverything });
       // Remembered per project and agent for the next new chat: the mode, and the model with its effort as a pair (a new model drops the old effort,
       // like the chat itself does). bypassPermissions is never inherited. A Cursor model the CLI rejects is forgotten on the next start.
       const pick = {}, ok = value => typeof value === 'string' && value.length <= 200;
@@ -1671,9 +1801,9 @@ async function route(action, input, project, plugin = null) {
     case 'chat/to-terminal': {
       const id = text(input.id, '채팅 ID', 128), chat = project.chats.get(id);
       if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
-      const { agent, sessionId, configDir } = await chat.handoff({ force: input.force === true });
+      const { agent, sessionId, configDir, account } = await chat.handoff({ force: input.force === true });
       await seedTerminalSession(project.directory, id, sessionId, agent);
-      return { agent, restoreId: id, cwd: chat.cwd, ...(configDir && { configDir }) };
+      return { agent, restoreId: id, cwd: chat.cwd, ...(configDir && { configDir }), ...(account && account !== CLI_ACCOUNT && { account }) };
     }
     case 'chat/commands': {
       const agent = input.agent ?? 'claude';

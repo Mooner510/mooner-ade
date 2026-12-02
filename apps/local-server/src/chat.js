@@ -10,7 +10,7 @@ import { resolveAgentCommand, spawnAgent } from './agent-spawn.js';
 import { killAgentTree } from './agent-tree.js';
 import { withLoopbackNoProxy } from './agent-env.js';
 import { conversationDigest, runBtw } from './chat-btw.js';
-import { CODEX_KEY_ENV } from './agent-keys.js';
+import { CODEX_KEY_ENV } from './agent-accounts.js';
 import { autoDenialReason, pendingBlocked, retryText, rulesOf, sessionRules } from './auto-denial.js';
 import { recentJobNotices } from './job-notice.js';
 import { alwaysSuggestions, ARTIFACT_FLAG_SETTINGS, sessionRuleStrings, toolAllowable, toolSuggestions, ASK_SKIPPED, askUserInput, approvalLine, buildClaudeArgs, claudePeerMessage, cliPermissionMode, controlLine, EFFORTS, normalizeClaude, isPickedModel, PERMISSION_MODES, worktreeMove, planRevision, refusalWith, transcriptEvents, uiPermissionMode, userLine, validMessageUuid, wantsArtifact } from './chat-claude.js';
@@ -85,7 +85,7 @@ export function withUtf8Ctype(env, platform = process.platform) {
 
 // `procHost` (the pty-host's piped processes, pty-client.js) runs the agent outside this server: `detach()` then leaves it running for the
 // next server, which takes it over from `live.json` exactly where this one stopped reading. Without it the agent is a child of this server.
-export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, account, quietMs = BACKGROUND_QUIET_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null }) {
+export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, account, quietMs = BACKGROUND_QUIET_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, accounts = null }) {
   if (!chatAgents.includes(agent)) throw fault('INVALID_INPUT', '지원하지 않는 에이전트입니다.');
   const root = chatFolder(directory, id);
   // Captures the agent makes for the user (ADE_MEDIA_DIR): the one place outside the work folder that /chat-media may read, so it must not be /tmp or any shared folder.
@@ -98,11 +98,23 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const saved = await fs.readFile(metaFile, 'utf8').catch(error => { if (error.code === 'ENOENT') return null; throw error; });
   // Claude: meta holds only what the user picked in this chat. Unset model/effort/permissionMode mean "whatever a plain `claude` would use" (settings.json), so no flag is passed.
   const meta = { sessionId: undefined, configDir: undefined, model: undefined, effort: undefined, worktree: false, addDirs: [], permissionMode: agent === 'claude' ? undefined : 'default', sandbox: null, network: false, runEverything: false, costBase: 0, resumeAt: undefined, fork: false, ...JSON.parse(saved ?? '{}') };
-  // `env` and `executableArgs` get this chat's own login choice, so an open chat keeps its login whatever Settings says for new chats.
-  const envNow = () => typeof env === 'function' ? env(meta.auth) : env;
+  // `env` and `executableArgs` get this chat's own account (meta.account, an id from agent-accounts.js), so an open chat keeps its account whatever
+  // Settings says for new chats. Without `accounts` (tests, older callers) they get the login choice 'login' | 'key' as before.
+  const accountArg = () => accounts ? meta.account : meta.auth;
+  const envNow = () => typeof env === 'function' ? env(accountArg()) : env;
   const cursorCheckpoints = new Map();
   let cursorSnapshot = Promise.resolve();
   const cursorDirOf = () => meta.configDir || cursorConfigDir({ ...process.env, ...envNow() });
+  const codexDirOf = () => agent === 'codex' ? meta.configDir || { ...process.env, ...envNow() }.CODEX_HOME || path.join(os.homedir(), '.codex') : null;
+  // A Codex ChatGPT account runs in its own CODEX_HOME (codex-home.js) whose history entries point at this chat's folder; set by readyAccount().
+  let accountHome = null;
+  // The chat runs on its own account or not at all: a removed account or a locked keychain stops here instead of falling back to another login.
+  async function readyAccount() {
+    if (!accounts) return;
+    const ready = await accounts.prepare(meta.account, { configDir: codexDirOf() });
+    if (ready.missing) throw fault('ACCOUNT_MISSING', ready.missing === 'locked' ? '키체인이 잠겨 있어 이 채팅의 계정을 읽지 못했습니다. 잠금을 푼 뒤 다시 보내세요.' : '이 채팅의 계정이 삭제되었습니다. 상태바에서 계정을 고른 뒤 다시 보내세요.', 409);
+    accountHome = ready.codexHome ?? null;
+  }
   // Last catalog and per-model options, so the bar is filled before cursor-agent answers. `null` in tests and for other agents.
   const cursorModelCache = agent === 'cursor' && typeof cursorModels === 'function' ? cursorModels(cursorDirOf()) : null;
   // Settings' defaults for a brand-new chat; a saved chat keeps what it has. Only modes this agent can apply, and never bypassPermissions.
@@ -112,6 +124,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (typeof defaults.model === 'string' && (agent === 'cursor' ? /^[\w.\[\],=:-]{1,200}$/ : /^[\w.\[\]-]{1,100}$/).test(defaults.model)) meta.model = defaults.model;
     if (EFFORTS.includes(defaults.effort)) meta.effort = defaults.effort;
     if (defaults.auth === 'login' || defaults.auth === 'key') meta.auth = defaults.auth;
+    // The account Settings named for new chats at this moment (or the one asked for), copied: later changes of that setting never reach this chat.
+    if (accounts && typeof defaults.account === 'string' && accounts.get(defaults.account)) meta.account = defaults.account;
   }
   if (saved !== null && (meta.agent ?? 'claude') !== agent) throw fault('INVALID_INPUT', '저장된 대화의 에이전트가 다릅니다.');
   // This chat's secret for the agent bus header (chat-prompt.js busPrompt). Made with the chat, before its first message (the agent bus may write to it
@@ -137,6 +151,17 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const usesApiKey = launch => Boolean(agent === 'claude' ? launch.ANTHROPIC_API_KEY : agent === 'codex' ? launch[CODEX_KEY_ENV] : launch.CURSOR_API_KEY);
   // A chat made before the choice existed keeps what it runs on now: a later change of the setting for new chats must not move it.
   if (meta.auth !== 'login' && meta.auth !== 'key') meta.auth = usesApiKey({ ...process.env, ...(typeof env === 'function' ? env(undefined) : env) }) ? 'key' : 'login';
+  // A chat from before accounts existed is pinned to what it ran on then (its one key, else the CLI login), never to today's setting for new chats.
+  if (accounts && typeof meta.account !== 'string') meta.account = accounts.legacyId(meta.auth);
+  if (accounts) meta.auth = accounts.authOf(meta.account);
+  // What the screen shows for the account (its name, kind, e-mail or the key's last four); a removed account says so and is never swapped silently.
+  const accountView = () => {
+    if (!accounts) return null;
+    const found = accounts.get(meta.account);
+    return found ? { id: found.id, kind: found.kind, label: found.label, hint: found.hint || '' } : { id: meta.account, kind: 'missing', label: '삭제된 계정', hint: '' };
+  };
+  const lastAccountLabel = () => meta.lastAccount ? accounts?.get(meta.lastAccount)?.label ?? '삭제된 계정' : null;
+  state.account = accountView(); state.lastAccount = meta.lastAccount ?? null; state.lastAccountLabel = lastAccountLabel();
   state.apiKey = usesApiKey({ ...process.env, ...envNow() });
   // The key this chat runs on right now (the setting, or the user's own environment) and what that key has cost across ALL chats (api-spend.js): the API Usage
   // figure is the key's total, so every chat on the same key shows the same, growing number. Without a ledger (tests) it is this chat's own spend.
@@ -345,7 +370,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const since = kept.findLastIndex(event => event.kind === 'divider');
     state.chatTitle = resolveChatTitle(state.segmentTitles, segmentUserEvents(kept, since));
   };
-  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, busTag: meta.busTag, role: meta.role, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
+  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, account: meta.account, lastAccount: meta.lastAccount, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, busTag: meta.busTag, role: meta.role, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
   // Most calls (every send, every child close) find nothing changed: identical content is not written again. A failed write is forgotten so the next call retries.
   let lastMeta = null;
   const saveMeta = () => {
@@ -560,10 +585,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (surfaceSuppressed) { if (event.sessionId) state.sessionId = event.sessionId; return; }
     // total_cost_usd is the session total; this turn's own cost is the step from the total before it (not when the old total is unknown: a session carried over from the CLI).
     const turnCost = store && event.kind === 'result' && event.costUsd != null && (state.costUsd > 0 || state.turns === 0) ? event.costUsd - state.costUsd : 0;
-    const stamped = store ? { ...event, ...(turnCost > 0 && { turnCostUsd: turnCost }), ...(event.kind === 'result' && { auth: state.apiKey ? 'key' : 'login' }), seq: ++seq, at: Date.now() } : event;
+    const stamped = store ? { ...event, ...(turnCost > 0 && { turnCostUsd: turnCost }), ...(event.kind === 'result' && { auth: state.apiKey ? 'key' : 'login', ...(accounts && { account: meta.account }) }), seq: ++seq, at: Date.now() } : event;
     if (store) {
       if (event.kind === 'result') {
         meta.lastAuth = state.lastAuth = stamped.auth;
+        if (stamped.account) { meta.lastAccount = state.lastAccount = stamped.account; state.lastAccountLabel = lastAccountLabel(); }
         if (stamped.auth === 'key' && turnCost > 0) {
           meta.apiCostUsd = state.apiCostUsd = (meta.apiCostUsd ?? 0) + turnCost;
           if (spend && keyNow()) { if (meta.apiCostAdopted) spend.add(agent, keyNow(), turnCost); else adoptOwnSpend(); } // adopting adds the whole own spend, this turn included
@@ -575,7 +601,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const ledgerKind = stamped.kind === 'result' || stamped.kind === 'title' || stamped.kind === 'rewind' || stamped.kind === 'compact';
       writing = writing.then(() => fs.appendFile(logFile, JSON.stringify(stamped) + '\n', { mode: 0o600 })).then(() => {
         // The ledger reads the file after the line is durable. A failure here must not block the chat log.
-        if (onLedger && ledgerKind) void Promise.resolve(onLedger({ file: logFile, projectId, chatId: id, agent, configDir: meta.configDir || '', auth: stamped.auth || (state.apiKey ? 'key' : 'login'), cwd: meta.worktreePath || cwd, sessionId: state.sessionId || meta.sessionId || '', apiKey: state.apiKey ? keyNow() : '' })).catch(() => {});
+        if (onLedger && ledgerKind) void Promise.resolve(onLedger({ file: logFile, projectId, chatId: id, agent, configDir: meta.configDir || '', auth: stamped.auth || (state.apiKey ? 'key' : 'login'), cwd: meta.worktreePath || cwd, sessionId: state.sessionId || meta.sessionId || '', apiKey: state.apiKey ? keyNow() : '', identity: accounts?.identity?.(meta.account) ?? null })).catch(() => {});
       }).catch(reportStorage);
       fold(stamped);
       if ((stamped.kind === 'session' || stamped.kind === 'result') && state.segmentTitles.custom) void mirrorName(state.segmentTitles.custom);
@@ -1037,6 +1063,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   function start() { if (starting) return starting; if (child) return Promise.resolve(); return starting = startNow().finally(() => { starting = null; }); }
   async function startNow() {
     if (closed) throw fault('NOT_FOUND', '닫힌 채팅입니다.', 404);
+    // The chat runs on its own account or not at all: a removed account or a locked keychain stops here instead of falling back to another login.
+    await readyAccount();
     if (agent !== 'cursor' && !state.sessionId && !meta.sessionId) { meta.mediaBlocks = true; meta.colorChips = true; if (agent === 'claude') { meta.leanContext = true; meta.worktreeGuide = true; } }
     // A new Claude chat runs on the account the project's allowed .envrc names (what its terminals use) and keeps it; an old chat keeps the folder its history is in.
     if (agent === 'claude' && account && !meta.configDir && !meta.sessionId) { const dir = await account().catch(() => ''); if (dir) { meta.configDir = dir; await saveMeta(); } }
@@ -1049,7 +1077,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const extra = agent === 'claude' && prepare ? await prepare(root, { chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd, interactiveUi: meta.interactiveUi === true, fileLinks: meta.fileLinks === true, mediaBlocks: meta.mediaBlocks === true, colorChips: meta.colorChips === true, leanContext: meta.leanContext === true, worktreeGuide: meta.worktreeGuide === true, busTag: meta.busTag, role: meta.role }) : {};
     // A lean chat (claude-lean.js) on Windows with Git Bash starts without the PowerShell tool, unless the user set that choice themselves.
     const lean = agent === 'claude' && meta.leanContext ? await leanClaudeEnv({ env: { ...process.env, ...envNow() }, shells: shellsNow(), configDir: meta.configDir, cwd: meta.worktreePath ?? cwd }) : {};
-    const args = [...argsOf(executableArgs, meta.auth), ...(agent === 'claude' ? buildClaudeArgs({ sessionId: meta.sessionId, model: meta.model, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, resumeAt: meta.resumeAt, fork: meta.fork, ...extra }) : agent === 'codex' ? ['app-server'] : [...(meta.sandbox ? ['--sandbox', meta.sandbox] : []), 'acp'])];
+    const args = [...argsOf(executableArgs, accountArg()), ...(agent === 'claude' ? buildClaudeArgs({ sessionId: meta.sessionId, model: meta.model, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, resumeAt: meta.resumeAt, fork: meta.fork, ...extra }) : agent === 'codex' ? ['app-server'] : [...(meta.sandbox ? ['--sandbox', meta.sandbox] : []), 'acp'])];
     if (agent !== 'claude') protocol = createChatProtocol(agent, { write, emit: handleEvent, trusted,
       ...(agent === 'cursor' && { cursorInstructions: () => chatPrompt(meta.interactiveUi !== false, true, agent, true, true) }) });
     if (agent === 'claude') {
@@ -1061,7 +1089,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const run = () => {
       const launchEnv = withLoopbackNoProxy(withUtf8Ctype({ ...process.env, ...envNow(), NO_COLOR: '1', ADE_MEDIA_DIR: mediaDir }));
       state.apiKey = usesApiKey(launchEnv);
-      if (agent === 'codex') { meta.configDir ??= launchEnv.CODEX_HOME || path.join(os.homedir(), '.codex'); launchEnv.CODEX_HOME = meta.configDir; }
+      if (agent === 'codex') { meta.configDir ??= launchEnv.CODEX_HOME || path.join(os.homedir(), '.codex'); launchEnv.CODEX_HOME = accountHome || meta.configDir; }
       if (agent === 'claude' && meta.configDir) launchEnv.CLAUDE_CONFIG_DIR = meta.configDir;
       Object.assign(launchEnv, lean);
       if (agent === 'cursor' && meta.configDir) launchEnv.CURSOR_CONFIG_DIR = meta.configDir;
@@ -1071,6 +1099,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       // unreachable (measured with claude 2.1.322: init 1.1s without the flag, 29.7s with it). The bus connects in ~1s; a late server just joins later.
       // ponytail: a user's own server slower than this misses the first turn's tool list; set CLAUDE_CODE_MCP_STARTUP_WAIT_MS in the environment ADE starts with to wait longer.
       if (agent === 'claude') launchEnv.CLAUDE_CODE_MCP_STARTUP_WAIT_MS ??= '3000';
+      // The account takes out other sources' logins by setting them to undefined (agent-accounts.js AUTH_VARIABLES).
+      for (const [name, value] of Object.entries(launchEnv)) if (value === undefined) delete launchEnv[name];
       if (procHost) { const resolved = resolveAgentCommand(executable, args, { env: launchEnv }); return procHost.spawnProc(resolved.file, resolved.args, { cwd, env: launchEnv, meta: { chatId: id, projectId, agent } }); }
       return spawnProcess(executable, args, { cwd, env: launchEnv, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     };
@@ -1412,6 +1442,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // The API key (or the choice to use one) changed: a running child still has the old one in its environment, so it is replaced (same session)
     // right away when idle, or once the running turn ends. The next message starts a child with the new key.
     relaunch() { if (child) { restartWhenQuiet(); } },
+    // An account was renamed or removed in Settings: only what the screen shows changes. The running process keeps its environment.
+    refreshAccount() { if (!accounts) return; const next = accountView(), label = lastAccountLabel(); if (JSON.stringify(next) !== JSON.stringify(state.account) || label !== state.lastAccountLabel) { state.account = next; state.lastAccountLabel = label; publish(); } },
+    accountId() { return accounts ? meta.account : null; },
     replay: (since, { slim = false } = {}) => ({ events: ((list) => slim ? slimEvents(list) : list)(events.filter(event => event.seq > (Number.isSafeInteger(since) ? since : 0))), seq, state: shown(),
       approvals: [...approvals.values()] }),
     // One page of the chat for a device that saves data (chat-replay.js pageOf): the newest turns (`before` null, with the state, like `replay`)
@@ -1473,7 +1506,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
           emit({ kind: 'delta', phase: 'compacting', active: true });
           restart();
           try {
-            const output = await runCursorSummarize({ executable, executableArgs: argsOf(executableArgs, meta.auth), sessionId, cwd, env, spawnProcess });
+            const output = await runCursorSummarize({ executable, executableArgs: argsOf(executableArgs, accountArg()), sessionId, cwd, env: envNow, spawnProcess });
             const after = await readCursorStoreUsage(sessionId, { storePath: id => cursorStorePath(id, { env: { CURSOR_CONFIG_DIR: cursorDirOf() } }) }).catch(() => null);
             if (Number.isInteger(after?.selfSummaryCount)) cursorSummaryCount = after.selfSummaryCount;
             emit({ kind: 'delta', phase: 'compacting', active: false });
@@ -1589,10 +1622,27 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       else if (meta.interactiveUi === undefined && !state.sessionId && !child) { meta.interactiveUi = value; meta.fileLinks = true; }
     },
     async warm() { live(); if (agent === 'cursor' && !closed && !child && !turnOpen) await start(); },
-    async set({ model, effort, worktree, addDirs, permissionMode, configOption, sandbox, network, runEverything, auth }) {
+    async set({ model, effort, worktree, addDirs, permissionMode, configOption, sandbox, network, runEverything, auth, account }) {
       live();
-      // The login (CLI plan or API key) is read when the child starts, so changing it replaces the child; the next message resumes the same session on the new
-      // login. Nothing is asked here: the composer asks before a message that would change the account a chat has already used.
+      // The older 'login' | 'key' choice names an account: the CLI login, or the key Settings starts new chats on (else the first key).
+      if (accounts && auth !== undefined && account === undefined) {
+        if (auth !== 'login' && auth !== 'key') throw fault('INVALID_INPUT', '잘못된 로그인 방식입니다.');
+        account = auth === 'login' ? 'cli' : accounts.keyId();
+        if (!account) throw fault('API_KEY_MISSING', 'API 키가 등록되어 있지 않습니다. 설정 → AI 툴에서 등록하세요.', 409);
+        auth = undefined;
+      }
+      // This chat's account (and only this chat's): read when the child starts, so changing it replaces the child and the next message resumes the
+      // same session on the new account. Nothing is asked here: the composer asks before a message that would change the account a chat has already used.
+      if (account !== undefined) {
+        if (!accounts) throw fault('CHAT_UNSUPPORTED', '계정을 바꿀 수 없습니다.', 409);
+        if (typeof account !== 'string' || !accounts.get(account)) throw fault('NOT_FOUND', '계정을 찾지 못했습니다.', 404);
+        if ([model, effort, worktree, addDirs, permissionMode, configOption, sandbox, network, runEverything].some(value => value !== undefined)) throw fault('INVALID_INPUT', '계정은 다른 설정과 함께 바꿀 수 없습니다.');
+        if (configuring || !quiet()) throw fault('CHAT_BUSY', '응답과 백그라운드 작업이 끝난 뒤 계정을 바꿀 수 있습니다.', 409);
+        meta.account = account; meta.auth = state.auth = accounts.authOf(account); state.account = accountView();
+        if (child) restart();
+        state.apiKey = usesApiKey({ ...process.env, ...envNow() });
+        await saveMeta(); publish(); return;
+      }
       if (auth !== undefined) {
         if (auth !== 'login' && auth !== 'key') throw fault('INVALID_INPUT', '잘못된 로그인 방식입니다.');
         if ([model, effort, worktree, addDirs, permissionMode, configOption, sandbox, network, runEverything].some(value => value !== undefined)) throw fault('INVALID_INPUT', '로그인 방식은 다른 설정과 함께 바꿀 수 없습니다.');
@@ -1797,18 +1847,20 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       }
       setStatus();
       const sessionId = agent === 'cursor' ? await exportCursorSession({ sessionId: meta.sessionId, cwd, configDir: cursorDirOf() }) : meta.sessionId;
-      return { agent, sessionId, configDir: agent === 'cursor' ? cursorDirOf() : meta.configDir };
+      return { agent, sessionId, configDir: agent === 'cursor' ? cursorDirOf() : meta.configDir, account: accounts ? meta.account : undefined };
     },
     // /btw: a side question answered from a fork of this conversation (see chat-btw.js). Needs no idle state: it runs beside a working turn and never touches the chat's events.
     // It runs on the agent's cheap default model (BTW_DEFAULTS), not the chat's own; `pick` ({ model, effort }) overrides that.
     async btw(question, btwId, pick = {}) {
       const text = typeof question === 'string' ? question.trim() : '';
       if (!text) throw fault('INVALID_INPUT', '질문을 입력하세요. 예: /btw 이 함수는 왜 비동기야?');
+      await readyAccount();
       const controller = new AbortController(), key = String(btwId ?? ''); if (key) btwRuns.set(key, controller);
       const launchEnv = withUtf8Ctype({ ...process.env, ...envNow() });
       if (agent === 'claude' && meta.configDir) launchEnv.CLAUDE_CONFIG_DIR = meta.configDir;
-      if (agent === 'codex' && meta.configDir) launchEnv.CODEX_HOME = meta.configDir;
-      try { return await runBtw({ agent, executable, executableArgs: argsOf(executableArgs, meta.auth), sessionId: state.sessionId ?? meta.sessionId ?? undefined, model: pick.model, effort: pick.effort, question: text, digest: agent === 'cursor' ? conversationDigest(events) : '', cwd: meta.worktreePath ?? cwd, env: launchEnv, spawnProcess, signal: controller.signal }); }
+      if (agent === 'codex' && meta.configDir) launchEnv.CODEX_HOME = accountHome || meta.configDir;
+      for (const [name, value] of Object.entries(launchEnv)) if (value === undefined) delete launchEnv[name];
+      try { return await runBtw({ agent, executable, executableArgs: argsOf(executableArgs, accountArg()), sessionId: state.sessionId ?? meta.sessionId ?? undefined, model: pick.model, effort: pick.effort, question: text, digest: agent === 'cursor' ? conversationDigest(events) : '', cwd: meta.worktreePath ?? cwd, env: launchEnv, spawnProcess, signal: controller.signal }); }
       finally { if (key) btwRuns.delete(key); }
     },
     // `!command`: starts the run and returns at once with its id; the card is filled by `shell` events. `done` (tests, callers that wait) settles when it ends.

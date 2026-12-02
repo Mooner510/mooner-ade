@@ -285,7 +285,7 @@ async function refreshCursorToken(fetchImpl, refreshToken, userAgent) {
   return body.access_token;
 }
 
-export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.fetch, claudeLogin = readClaudeLogin, codexLogin = readCodexLogin, codexLog = readCodexLog, cursorLogin = readCursorLogin, account = async () => ({ dir: '', from: 'server' }), now = Date.now } = {}) {
+export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.fetch, claudeLogin = readClaudeLogin, codexLogin = readCodexLogin, codexLog = readCodexLog, cursorLogin = readCursorLogin, account = async () => ({ dir: '', from: 'server' }), accountLogin = () => null, now = Date.now } = {}) {
   const userAgent = `MoonerADE/${version}`;
   // Reading the login is a `security` process or two per account; a forced read at every turn edge made that one every 30 seconds while
   // agents worked. It is kept for up to LOGIN_KEEP (never past its expiry), a missing one for a minute, and dropped when the API refuses it
@@ -300,8 +300,9 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
     return login;
   };
   const sources = {
-    async claude(env, fresh = false) {
-      const login = await cachedClaudeLogin(env, fresh);
+    // `override`: a chat account's own subscription token (setup-token), read instead of the folder's login.
+    async claude(env, override, fresh = false) {
+      const login = override ?? await cachedClaudeLogin(env, fresh);
       if (!login) throw new UsageError('Claude Code 로그인 정보를 찾지 못했습니다. claude를 실행해 로그인하세요.');
       if (login.expiresAt && login.expiresAt < now()) throw new UsageError('Claude Code 로그인 토큰이 만료되었습니다. claude를 한 번 실행하면 갱신됩니다.');
       const headers = { Authorization: `Bearer ${login.token}`, 'anthropic-beta': 'oauth-2025-04-20', 'User-Agent': userAgent };
@@ -309,7 +310,7 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
         if (!fresh && (error.status === 401 || error.status === 403)) return null;
         throw error;
       }), getJson(fetchImpl, 'https://api.anthropic.com/api/oauth/profile', headers).catch(() => null)]);
-      if (body === null) return sources.claude(env, true);
+      if (body === null) return sources.claude(env, override, true);
       // The stored subscriptionType is the org type from sign-in (Ultra is a claude_max org); the profile names the plan.
       const org = profile?.organization, seat = claudeSeat(org?.seat_tier);
       const plan = org?.plan_display_name || (seat && login.plan ? `${login.plan[0].toUpperCase()}${login.plan.slice(1)} ${seat}` : login.plan);
@@ -374,22 +375,28 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
   return {
     // Keeps the last good reading on failure so a flaky network or a 429 does not blank the indicator.
     // Each account folder has its own reading, so projects on different logins never share one. readAt: when the reading in `value` was asked for.
-    async status(provider, { force = false, project } = {}) {
+    // `accountId`: a chat's own account (agent-accounts.js). `accountLogin(provider, id)` says how to read it: null for the CLI login (the project's
+    // folder, as before), { key: true } for an API key (no plan), { token } for a Claude subscription token, { home } for a Codex ChatGPT account.
+    async status(provider, { force = false, project, account: accountId } = {}) {
       if (!providers.includes(provider)) throw fault('INVALID_INPUT', '알 수 없는 사용량 공급자입니다.');
-      const { dir, from } = await account(provider, project, { force });
-      const key = `${provider}\0${dir}`, entry = cache.get(key) ?? { checked: -Infinity, readAt: 0, retryAt: 0, value: null, error: null, pending: null };
+      const own = accountId && accountId !== 'cli' ? accountLogin(provider, accountId) : null;
+      if (own?.key || own?.missing) return { provider, windows: [], plan: '', source: null, at: 0, error: own.missing ? '이 계정을 찾지 못했습니다.' : null, checked: now(), readAt: 0, account: { id: accountId, dir: '', from: own.key ? 'key' : 'missing' } };
+      const { dir, from } = own ? { dir: own.home ?? '', from: 'account' } : await account(provider, project, { force });
+      const key = own ? `${provider}\0account:${accountId}` : `${provider}\0${dir}`, entry = cache.get(key) ?? { checked: -Infinity, readAt: 0, retryAt: 0, value: null, error: null, pending: null };
       cache.set(key, entry);
       const age = now() - entry.checked;
       const stale = force ? age >= FORCE_GAP : age >= TTL;
       if (stale && now() >= entry.retryAt && !entry.pending) {
         const started = now();
-        entry.pending = sources[provider](dir ? { [accountVariable[provider]]: dir } : {}).then(value => { entry.value = value; entry.error = null; entry.readAt = value.source === 'log' ? value.at : started; }, error => {
+        const env = own?.home ? { CODEX_HOME: own.home } : dir && !own ? { [accountVariable[provider]]: dir } : {};
+        const override = own?.token ? { token: own.token, expiresAt: 0, plan: '' } : undefined;
+        entry.pending = sources[provider](env, override).then(value => { entry.value = value; entry.error = null; entry.readAt = value.source === 'log' ? value.at : started; }, error => {
           entry.error = error.message;
           if (error.status === 429) entry.retryAt = now() + BACKOFF;
         }).finally(() => { entry.checked = now(); entry.pending = null; });
       }
       if (entry.pending) await entry.pending;
-      return { provider, ...(entry.value ?? { windows: [], plan: '', source: null, at: 0 }), error: entry.error, checked: entry.checked, readAt: entry.readAt, account: { dir, from } };
+      return { provider, ...(entry.value ?? { windows: [], plan: '', source: null, at: 0 }), error: entry.error, checked: entry.checked, readAt: entry.readAt, account: { ...(own && { id: accountId }), dir, from } };
     }
   };
 }

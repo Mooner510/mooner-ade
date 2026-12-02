@@ -225,6 +225,17 @@ function startServer() {
         shrinkFile({ nativeImage, file: message.file, dev: message.dev, ino: message.ino, type: message.mime, maxBytes: message.maxBytes, maxSide: message.maxSide })
           .then(result => answer(result ? { ok: true, ...result } : { ok: false }), () => answer({ ok: false }));
       }
+      // The agent accounts' keys and tokens (local-server agent-accounts.js): the server keeps only what this seals with the OS keychain.
+      else if ((message?.type === 'secrets/seal' || message?.type === 'secrets/open') && Number.isSafeInteger(message.id) && typeof message.value === 'string') {
+        const answer = value => { if (child.connected) child.send({ type: 'secrets/result', id: message.id, ...value }); };
+        try {
+          const value = message.type === 'secrets/seal' ? Buffer.from(secureStorage.encryptString(message.value)).toString('base64') : secureStorage.decryptString(Buffer.from(message.value, 'base64'));
+          answer({ ok: true, value });
+        } catch (error) {
+          secureStorage.requestApproval?.();
+          answer({ ok: false, error: error?.message || '키체인을 쓸 수 없습니다.' });
+        }
+      }
       else if (message?.type === 'feedback/submit' && Number.isSafeInteger(message.id)) {
         const answer = value => { if (child.connected) child.send({ type: 'feedback/result', id: message.id, ...value }); };
         if (!plugins) answer({ ok: false, error: { code: 'FEEDBACK_UNAVAILABLE', message: '플러그인을 쓸 수 없어 피드백을 제출할 수 없습니다.' } });

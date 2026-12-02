@@ -58,20 +58,26 @@ function cacheUsage(key: string, usage: Usage) {
 // read afresh (use-usage-share.ts).
 const SHARED_MS = dataSaver ? 180_000 : 10_000;
 const shared = new Map<string, { at: number; reading: Promise<Usage> }>();
-function readUsage(provider: Usage['provider'], projectId: string, force: boolean): Promise<Usage> {
-  const key = `${provider}:${projectId}`, hit = shared.get(key);
+// `account`: a chat's own account (agent-accounts.js); without it the project's CLI login, as before. Two chats of one project on different
+// accounts read (and share) different numbers.
+function readUsage(provider: Usage['provider'], projectId: string, force: boolean, account?: string): Promise<Usage> {
+  const input = { provider, force, projectId, ...(account && { account }) };
+  const key = `${provider}:${projectId}:${account ?? ''}`, hit = shared.get(key);
   if (!force && hit && Date.now() - hit.at < SHARED_MS) return hit.reading;
-  const reading = api<Usage>('usage/status', { provider, force, projectId });
+  const reading = api<Usage>('usage/status', input);
   shared.set(key, { at: Date.now(), reading });
   reading.catch(() => { if (shared.get(key)?.reading === reading) shared.delete(key); });
   return reading;
 }
-export function useUsage(provider: Usage['provider'], projectId: string, active: boolean, refresh: number) {
-  const [usage, setUsage] = useState<Usage | null>(() => cachedUsage(`${provider}:${projectId}`)), [loading, setLoading] = useState(false);
+export function useUsage(provider: Usage['provider'], projectId: string, active: boolean, refresh: number, account?: string) {
+  const cacheKey = account && account !== 'cli' ? `${provider}:${projectId}:${account}` : `${provider}:${projectId}`, own = account && account !== 'cli' ? account : undefined;
+  const [usage, setUsage] = useState<Usage | null>(() => cachedUsage(cacheKey)), [loading, setLoading] = useState(false);
+  const [shownKey, setShownKey] = useState(cacheKey);
+  if (shownKey !== cacheKey) { setShownKey(cacheKey); setUsage(cachedUsage(cacheKey)); }
   const load = useCallback((force = false) => {
     setLoading(force);
-    return readUsage(provider, projectId, force).then(value => { setUsage(value); if (value?.windows?.length) cacheUsage(`${provider}:${projectId}`, value); return value; }, () => undefined).finally(() => setLoading(false));
-  }, [provider, projectId]);
+    return readUsage(provider, projectId, force, own).then(value => { setUsage(value); if (value?.windows?.length) cacheUsage(cacheKey, value); return value; }, () => undefined).finally(() => setLoading(false));
+  }, [provider, projectId, own, cacheKey]);
   useEffect(() => {
     if (!active) return;
     let live = true;

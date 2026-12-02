@@ -29,8 +29,8 @@ const planOf = (usage: Usage | null | undefined) => (usage?.provider === 'claude
 const kKey = (agent: Agent, plan: string, key: Key) => `v2|${agent}|${plan}|${key}`;
 const creditUsed = (fresh: Usage | null | undefined) => fresh?.credit?.used ?? fresh?.codexCredits?.limit?.used ?? 0;
 
-export function useUsageShare({ id, agent, enabled, ready, projectId, refresh, status, model, meter, call }: { id: string; agent: Agent; enabled: boolean; ready: boolean; projectId: string; refresh: number; status: string; model: string | null; meter: number; call<T>(route: string, input: Record<string, unknown>): Promise<T> }): string | null {
-  const { usage, load } = useUsage(agent, projectId, enabled, refresh);
+export function useUsageShare({ id, agent, enabled, ready, projectId, refresh, status, model, meter, call, account }: { id: string; agent: Agent; enabled: boolean; ready: boolean; projectId: string; refresh: number; status: string; model: string | null; meter: number; call<T>(route: string, input: Record<string, unknown>): Promise<T>; account?: string }): string | null {
+  const { usage, load } = useUsage(agent, projectId, enabled, refresh, account);
   const plan = planOf(usage);
   const [tick, setTick] = useState(0), [spent, setSpent] = useState<Spent>({});
   const now = useRef({ meter, plan }); now.current = { meter, plan };

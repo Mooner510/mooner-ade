@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-test('the chat status line shows usage for every agent and offers auth switching for Claude, Codex and Cursor', async t => {
+test('the chat status line names the chat\'s account, shows its usage and lists accounts to switch to, for Claude, Codex and Cursor', async t => {
   const require = createRequire(import.meta.url);
   const { build } = createRequire(require.resolve('vite', { paths: ['apps/web'] }))('esbuild');
   const directory = await mkdtemp(join(tmpdir(), 'ade-chat-status-')); t.after(() => rm(directory, { recursive: true, force: true }));
@@ -17,33 +17,38 @@ test('the chat status line shows usage for every agent and offers auth switching
     import { defaultSettings } from './Editor';
     import { emptyState } from './chat-model';
     const settings = { ...defaultSettings, chatStatusItems: ['tokens'] };
-    const render = (state, share = null) => renderToStaticMarkup(<ChatStatusLine settings={settings} context={{ state, share }} onSettings={() => {}} onAuth={() => {}} />);
-    export const plan = render({ ...emptyState(), agent: 'claude', auth: 'login' });
-    export const measured = render({ ...emptyState(), agent: 'claude', auth: 'login' }, '12.3%p');
-    export const api = render({ ...emptyState(), agent: 'claude', auth: 'key', apiKey: true, apiCostUsd: 0.4231 });
-    export const busy = render({ ...emptyState(), agent: 'claude', auth: 'key', apiKey: true, status: 'working' });
-    export const codex = render({ ...emptyState(), agent: 'codex' }, '19.5%p(5h)');
-    export const cursor = render({ ...emptyState(), agent: 'cursor', auth: 'key', apiKey: true, apiCostUsd: 0.42 });
+    const cli = { id: 'cli', kind: 'cli', label: 'CLI 로그인', hint: '' }, key = { id: 'k_1', kind: 'key', label: '회사 키', hint: '••••••••abcd' };
+    const render = (state, share = null) => renderToStaticMarkup(<ChatStatusLine settings={settings} context={{ state, share }} onSettings={() => {}} onAccount={() => {}} />);
+    export const plan = render({ ...emptyState(), agent: 'claude', auth: 'login', account: cli });
+    export const measured = render({ ...emptyState(), agent: 'claude', auth: 'login', account: cli }, '12.3%p');
+    export const api = render({ ...emptyState(), agent: 'claude', auth: 'key', apiKey: true, apiCostUsd: 0.4231, account: key });
+    export const busy = render({ ...emptyState(), agent: 'claude', auth: 'key', apiKey: true, status: 'working', account: key });
+    export const missing = render({ ...emptyState(), agent: 'claude', auth: 'key', account: { id: 'k_gone', kind: 'missing', label: '삭제된 계정', hint: '' } });
+    export const codex = render({ ...emptyState(), agent: 'codex', account: cli }, '19.5%p(5h)');
+    export const cursor = render({ ...emptyState(), agent: 'cursor', auth: 'key', apiKey: true, apiCostUsd: 0.42, account: key });
     export const basis = [usageBasis({ ...emptyState(), apiKey: true }), usageBasis(emptyState()), usageBasis(emptyState(), '12%p')];
   `, loader: 'tsx', resolveDir: fileURLToPath(new URL('../apps/web/src/', import.meta.url)) }, bundle: true, jsx: 'automatic', platform: 'node', format: 'cjs', external: ['monaco-editor', 'monaco-editor/*'], outfile });
   globalThis.innerWidth = 1200; globalThis.innerHeight = 800; globalThis.document = { addEventListener() {} };
-  const { plan, measured, api, busy, codex, cursor, basis } = require(outfile);
+  const { plan, measured, api, busy, missing, codex, cursor, basis } = require(outfile);
   assert.deepEqual(basis, ['API Usage', 'Plan Usage', '12%p']); // the measured share replaces the words
   assert.match(plan, /<button[^>]*usage-basis plan[^>]*popoverTarget/); assert.match(plan, />Plan Usage</); // shown although the item is switched off in the settings
+  // The button names the account this chat runs on.
+  assert.match(plan, /<span class="usage-account">CLI 로그인<\/span>/); assert.match(api, /<span class="usage-account">회사 키<\/span>/);
   assert.match(measured, />12\.3%p</); assert.doesNotMatch(measured, /chat-stat-swap">Plan Usage/);
-  assert.match(api, /usage-basis api/); assert.match(api, /API Usage <b class="usage-money"[^>]*>\$0\.4231</);
+  assert.match(api, /usage-basis api/); assert.match(api, /<b class="usage-money"[^>]*>\$0\.4231</); assert.doesNotMatch(api, /API Usage <b/); // the key's name says it bills the API
   assert.equal(api.match(/\$0\.4231/g)?.length, 1);
-  assert.match(plan, /role="radio" aria-checked="true" class="usage-option plan"/); assert.match(plan, /role="radio" aria-checked="false" class="usage-option api"/);
-  assert.match(api, /role="radio" aria-checked="true" class="usage-option api"/);
-  assert.match(plan, /구독 플랜<small>5시간\/주간 한도<\/small>/);
-  assert.match(plan, /API 키<small>토큰 사용량에 따라 과금<\/small>/);
+  // The panel lists the accounts (before the list arrives: the chat's own, checked) and offers to add one.
+  assert.match(plan, /role="radio" aria-checked="true" class="usage-option plan"/); assert.match(api, /role="radio" aria-checked="true" class="usage-option api"/);
+  assert.match(api, /회사 키<small>••••••••abcd, API 키<\/small>/);
+  assert.match(plan, /계정 추가/);
   assert.equal(plan.match(/usage-check/g)?.length, 1);
-  assert.equal(api.match(/usage-check/g)?.length, 1);
-  assert.match(busy, /응답이 끝난 뒤 바꿀 수 있습니다/); assert.match(busy, /usage-option plan"[^>]*disabled/);
-  // Codex and Cursor switch their login like Claude does; only Claude has a prompt cache lifetime to pick, the others are told the account changes.
+  assert.match(busy, /계정은 응답이 끝난 뒤 바꿀 수 있습니다/);
+  // A removed account says so and asks for another; it is never swapped silently.
+  assert.match(missing, /usage-basis[^"]*missing/); assert.match(missing, /다른 계정을 고르세요/);
+  // Codex and Cursor switch accounts like Claude does; only Claude has a prompt cache lifetime to pick.
   assert.match(codex, /usage-basis plan[^>]*popoverTarget/); assert.match(codex, />19\.5%p\(5h\)</);
-  assert.match(cursor, /usage-basis api[^>]*popoverTarget/); assert.match(cursor, /API Usage <b class="usage-money"[^>]*>\$0\.4200</);
-  for (const other of [codex, cursor]) { assert.match(other, /role="radio"/); assert.match(other, /다음 메시지부터 요금·한도를 쓰는 계정이 바뀝니다/); assert.doesNotMatch(other, /캐시 유지 시간/); }
+  assert.match(cursor, /usage-basis api[^>]*popoverTarget/); assert.match(cursor, /<b class="usage-money"[^>]*>\$0\.4200</);
+  for (const other of [codex, cursor]) { assert.match(other, /role="radio"/); assert.match(other, /다음 메시지부터 이 채팅만 고른 계정으로 이어집니다/); assert.doesNotMatch(other, /캐시 유지 시간/); }
   assert.match(plan, /캐시 유지 시간/);
   delete globalThis.innerWidth; delete globalThis.innerHeight; delete globalThis.document;
 });
@@ -59,7 +64,7 @@ test('an API key chat shows its money once: the cost item is left to the API Usa
     import { defaultSettings } from './Editor';
     import { emptyState } from './chat-model';
     const settings = { ...defaultSettings, chatStatusItems: ['cost', 'share'] };
-    const render = state => renderToStaticMarkup(<ChatStatusLine settings={settings} context={{ state, share: null }} onSettings={() => {}} onAuth={() => {}} />);
+    const render = state => renderToStaticMarkup(<ChatStatusLine settings={settings} context={{ state, share: null }} onSettings={() => {}} onAccount={() => {}} />);
     export const key = render({ ...emptyState(), agent: 'claude', auth: 'key', apiKey: true, costUsd: 0.4231, apiCostUsd: 0.4231 });
     export const login = render({ ...emptyState(), agent: 'claude', auth: 'login', costUsd: 0.4231 });
     export const codexKey = render({ ...emptyState(), agent: 'codex', apiKey: true, costUsd: 0.4231 });

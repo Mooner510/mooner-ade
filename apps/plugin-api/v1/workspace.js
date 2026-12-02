@@ -64,13 +64,14 @@ export function clientMessage(value) {
 const stateFields = 'agent capabilities status model effort worktree addDirs permissionMode sandbox network runEverything' +
   ' configuring restartPending sessionId costUsd turns durationMs contextTokens contextWindow contextUsageSource autoCompact' +
   ' tokens slashCommands commandInfo tools pending error recoverable startedAt segmentTitles chatTitle liveTasks cwd' +
-  ' limit limitOptions idleCompact apiKey auth mcpServers lastAuth apiCostUsd cache role';
+  ' limit limitOptions idleCompact apiKey auth mcpServers lastAuth apiCostUsd cache role account lastAccount lastAccountLabel';
 function chatState(value) {
   const out = pick(value, stateFields);
   if (!out) return out;
   if (out.capabilities) out.capabilities = pick(out.capabilities, 'configOptions images steer cancelSteer branch rewind worktree addDirs terminal terminalToChat cost tokens context permissionModes sandboxes runEverything efforts catalog limitations');
   if (out.tokens) out.tokens = pick(out.tokens, 'input output cacheRead cacheCreate');
   if (out.mcpServers) out.mcpServers = map(out.mcpServers, item => pick(item, 'name disabledTools autoApprove'));
+  if (out.account) out.account = pick(out.account, 'id kind label hint');
   return out;
 }
 

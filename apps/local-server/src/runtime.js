@@ -171,7 +171,9 @@ export class LocalTerminal {
     // An app launched from a non-interactive tool shell (e.g. Claude Code's) inherits NO_COLOR, which would strip color from every CLI.
     const { NO_COLOR, NODE_ENV, ...inherited } = process.env;
     if (startNodeEnv !== undefined) inherited.NODE_ENV = startNodeEnv;
-    const pty = await this.ptyFactory.spawn(shell, args, { name: 'xterm-256color', useConptyDll: process.platform === 'win32', cols, rows, cwd, env: { COLORTERM: 'truecolor', ...inherited, ...env }, ...(meta && { meta }) });
+    // A variable set to undefined is removed (node-pty would pass the word "undefined"): how a caller takes out a login it must not inherit.
+    const merged = Object.fromEntries(Object.entries({ COLORTERM: 'truecolor', ...inherited, ...env }).filter(([, value]) => value !== undefined));
+    const pty = await this.ptyFactory.spawn(shell, args, { name: 'xterm-256color', useConptyDll: process.platform === 'win32', cols, rows, cwd, env: merged, ...(meta && { meta }) });
     ignoreSocketErrors(pty);
     return {
       pid: pty.pid,

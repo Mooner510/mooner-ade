@@ -266,6 +266,8 @@ export function createUsageLedger({ root, deviceId, now = Date.now, keyOf = (_pr
     const provider = providers.includes(meta?.agent) ? meta.agent : providers.includes(info.agent) ? info.agent : 'claude';
     const configDir = meta?.configDir || info.configDir || '';
     const auth = info.auth || meta?.auth || 'login';
+    // A registered subscription token or ChatGPT account knows who it is (agent-accounts.js); the chat's folder would name the CLI login instead.
+    if (source === 'live' && info.identity?.accountKey) { book.note(info.identity); return info.identity; }
     if (auth === 'key') {
       if (source === 'live' && info.apiKey) {
         const identity = keyAccount(provider, keyOf(provider, info.apiKey));
