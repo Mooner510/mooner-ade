@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { defaultOrchestration, migrateOrchestration, type OrchestrationSettings } from './orchestration/settings';
 import type * as Monaco from 'monaco-editor';
 import type { AgentMode } from './launchers';
 import { APP_THEMES, isThemeId, themeById, type ThemeId } from './themes';
@@ -33,6 +34,8 @@ export type Settings = {
   // tmux key guide: shown as soon as the prefix key (Ctrl+<tmuxPrefix>) is pressed. "auto" needs a tmux status line on screen.
   tmuxGuide: 'auto' | 'always' | 'off'; tmuxPrefix: string;
   // attentionBadge: the window title, the Windows taskbar (flash, dot) and the macOS Dock show how many tabs need you (window-attention.ts).
+  // The two screens of the app (docs/ORCHESTRATOR.md): the projects with their tabs, or the orchestrators. `orchestration` holds the mode's app-wide defaults.
+  appMode: 'ade' | 'orchestration'; orchestrationLayout: 'board' | 'columns'; orchestration: OrchestrationSettings;
   attentionBadge: boolean;
   // hapticFeedback: trackpad taps at limits, drops and copies in the macOS desktop app (haptic.ts). Other windows ignore it.
   hapticFeedback: boolean;
@@ -104,8 +107,12 @@ export const usageHue = (percent: number) => Math.round(120 * (1 - Math.max(0, M
 export const TOUR_VERSION = 2;
 export function migrateSettings(saved: Partial<Settings>): Settings {
   const next = { ...defaultSettings, ...saved, chatModelPins: { ...defaultSettings.chatModelPins, ...(saved.chatModelPins ?? {}) } };
-  // Settings saved while the per-project orchestrator tab existed carry its `orchestrator` object: it is dropped here, so it is not sent back to the server (which no longer knows the key).
+  // Settings saved while the per-project orchestrator tab existed carry its `orchestrator` object: what it said about finishing work moves to the
+  // orchestration mode's settings once, and the old key is dropped so it is not sent back to the server (which no longer knows it).
+  next.orchestration = migrateOrchestration(saved.orchestration, (saved as { orchestrator?: unknown }).orchestrator);
   delete (next as { orchestrator?: unknown }).orchestrator;
+  if (next.appMode !== 'orchestration') next.appMode = 'ade';
+  if (next.orchestrationLayout !== 'columns') next.orchestrationLayout = 'board';
   if (typeof next.theme !== 'string' || !isThemeId(next.theme)) next.theme = 'dark';
   if (saved.onboarded === undefined) next.onboarded = true;
   // New chats start in auto mode now. A saved 'cli' from before that is the old default, not a choice (the marker is set once this ran), so it moves to 'auto' one time.
@@ -163,6 +170,7 @@ export const defaultSettings: Settings = {
   sidebarWidth: 252, statusItems: [...statusItemIds], statusLeft: defaultLeft, statusRight: defaultRight, usageColors: true, usageStyle: 'bar', usageShown: { claude: [...defaultUsageMeters.claude], codex: [...defaultUsageMeters.codex], cursor: [...defaultUsageMeters.cursor] }, notifyDone: true, notifyApproval: true, notifySound: true, soundDone: 'marimba', soundAttention: 'alert', soundVolume: 60, soundVolumeExtended: false, diffRefresh: 30, wakatime: false, wakatimeBackground: true, wakatimeAiSync: false, terminalShell: '', claudeSession: true,
   agentsOff: [], agentsMuted: [], claudeArgs: '', codexArgs: '', cursorArgs: '', notifyLooking: false, cacheTimer: true, cacheWarn: 20, cacheSendWarn: true, cacheSendWarnMinutes: 10, followUpQueue: true, interactiveUi: true, artifactAlways: false, usageRefresh: 120, idleCompact: false, idleCompactMinK: 200, chatKeys: {}, appKeys: {}, termKeys: {}, keymap: 'ade', defaultMode: 'chat', chatTipPending: true, tips: true, hintsSeen: [],
   tmuxGuide: 'auto', tmuxPrefix: 'b',
+  appMode: 'ade', orchestrationLayout: 'board', orchestration: defaultOrchestration,
   attentionBadge: true, hapticFeedback: true,
   accentColor: '', terminalFontWeight: 400, rightClickPaste: false, optionAsMeta: false, confirmClose: true,
   letterSpacing: 0, scrollSensitivity: 1, minimumContrast: 1, wordSeparator: defaultWordSeparator, boldBright: true, terminalGpu: true,

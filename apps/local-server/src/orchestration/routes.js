@@ -7,6 +7,7 @@
 //     openChat(home, entry, defaults)   -> the chat session of an orchestrator (opened once; its role is set here)
 //     closeChat(home, entry, forget)    ends the session; `forget` also deletes the conversation
 //     changed(events?)                  tells every window that the orchestration state changed
+//     devFolders()                      -> [{ path, projects }], where the user seems to keep projects
 import { fault, text } from '../files.js';
 import { ORCH_AGENTS, effective, orchConfig } from './settings.js';
 
@@ -26,14 +27,17 @@ export function createOrchRoutes({ store, host }) {
     return { ...entry, config, rev: ledger.rev, needs: needs(ledger), active: ledger.tasks.filter(task => task.status === 'active').length,
       ...(state && { status: state.status, model: state.model ?? null, effort: state.effort ?? null }) };
   }
+  // Nothing of ADE's own is opened for someone who never made an orchestrator: the home project comes with the first one.
   async function overview() {
-    const home = await host.home(), list = await store.list();
-    return { homeId: home.id, orchestrators: await Promise.all(list.map(describe)), settings: host.settings() };
+    const list = await store.list();
+    return { homeId: list.length ? (await host.home()).id : '', orchestrators: await Promise.all(list.map(describe)), settings: host.settings() };
   }
 
   return async function orchRoute(action, input, plugin) {
     if (plugin) throw fault('FORBIDDEN', '플러그인은 이 작업을 할 수 없습니다.', 403);
     if (action === 'orch/state') return overview();
+    // A proposal for the dev folders (discover.js); nothing is saved until the window sends the confirmed list as a setting.
+    if (action === 'orch/dev-folders') return { candidates: await host.devFolders() };
     if (action === 'orch/create') {
       const agent = input.agent === undefined ? host.settings().model.agent : input.agent;
       if (!ORCH_AGENTS.includes(agent)) throw fault('INVALID_INPUT', '오케스트레이터는 이 AI 에이전트로 만들 수 없습니다.');

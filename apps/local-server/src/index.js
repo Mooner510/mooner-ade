@@ -55,6 +55,7 @@ import { toolsFor, callTool } from './orchestration/tools.js';
 import { createOrchStore } from './orchestration/store.js';
 import { createOrchRoutes } from './orchestration/routes.js';
 import { orchestrationSettings } from './orchestration/settings.js';
+import { devFolderCandidates } from './orchestration/discover.js';
 import { builtinWorkspaceRequest, chatWorktreeRoute, peerWorktree } from './chat-worktree-routes.js';
 import { pluginPrompt, withPluginCommands } from './slash-commands.js';
 import { createChatTextStore } from './chat-text.js';
@@ -589,7 +590,8 @@ const orchRoute = createOrchRoutes({ store: orchStore, host: {
     home.chats.delete(entry.chatId);
     await chat.close({ forget });
   }),
-  changed: orchChanged
+  changed: orchChanged,
+  devFolders: async () => devFolderCandidates({ recent: (await readJson(path.join(dataRoot, 'recent.json'), []).catch(() => [])).map(item => item?.root), exclude: [dataRoot] })
 } });
 
 // A chat is busy while it answers, waits for an approval or still runs a background subagent.
@@ -1188,7 +1190,8 @@ async function feedbackRoute(action, input) {
 }
 // What the internal project (the orchestrators' home) answers: its chats' conversation, and nothing that touches a folder or a shell.
 const INTERNAL_ACTIONS = new Set(['snapshot', 'chat/open', 'chat/history', 'chat/blocks', 'chat/media', 'chat/tool-output', 'chat/spend', 'chat/retry', 'chat/send', 'chat/btw', 'chat/btw-cancel',
-  'chat/cancel-steer', 'chat/interrupt', 'chat/stop-task', 'chat/approve', 'chat/set', 'chat/autocompact', 'chat/idlecompact', 'chat/limit', 'chat/mcp', 'chat/warm', 'chat/models', 'chat/model-catalog', 'chat/commands']);
+  'chat/cancel-steer', 'chat/interrupt', 'chat/stop-task', 'chat/approve', 'chat/allow-blocked', 'chat/set', 'chat/rename', 'chat/reset', 'chat/autocompact', 'chat/idlecompact', 'chat/limit', 'chat/mcp', 'chat/warm', 'chat/models', 'chat/model-catalog', 'chat/commands',
+  'chat/watch', 'chat/unwatch']);
 // `plugin`: the plugin whose workspace session asked (none for the window). The phone and other devices reach the app through the built-in remote plugin; what they send is the user's own.
 async function route(action, input, project, plugin = null) {
   if (action.startsWith('verify/plugins/') && verifyPlugins) return verifyPlugins.route(action.slice('verify/plugins/'.length), input);

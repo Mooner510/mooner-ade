@@ -1,0 +1,70 @@
+/* The orchestration mode (docs/ORCHESTRATOR.md). Gutters: 12px outside, 14px inside a card. */
+
+/* ---- sidebar: the switch between the two screens, and the orchestrators ---- */
+.mode-switch { flex: none; display: flex; gap: 2px; margin: 0 8px 10px; padding: 2px; border-radius: 9px; background: var(--surface); border: 1px solid var(--border); }
+.mode-switch [role=tab] { flex: 1 1 0; min-width: 0; height: 26px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 0 6px; border: 0; border-radius: 7px; color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.mode-switch [role=tab]:hover { color: var(--fg); background: var(--hover); }
+.mode-switch [role=tab][aria-selected=true] { color: var(--fg); background: var(--raised); box-shadow: 0 0 0 1px var(--border-strong); }
+.mode-switch [role=tab][aria-selected=true] .icon { color: var(--accent); }
+.shell.compact .mode-switch { margin: 0 0 8px; padding: 0; border: 0; background: none; justify-content: center; }
+.mode-count { font-style: normal; font-size: 10px; font-weight: 700; min-width: 16px; padding: 0 5px; line-height: 16px; text-align: center; border-radius: 8px; background: var(--error); color: #fff; flex: none; }
+/* The links under the start screen's card sit side by side where the single "다른 PC에 접속" link was. */
+.welcome-links { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; gap: 8px; justify-content: center; white-space: nowrap; }
+.welcome-links .welcome-remote { position: static; transform: none; }
+/* The project tree stays mounted under the orchestrators (its rows keep their state); `display: flex` would beat the attribute. */
+.folders[hidden] { display: none; }
+.orch-list .folder-head { padding-left: 8px; gap: 6px; }
+.orch-list .folder-head > em, .orch-list .folder-head > .question-alert { margin-left: auto; }
+.orch-list .folder-head > em ~ .folder-actions, .orch-list .folder-head > .question-alert ~ .folder-actions { margin-left: 0; }
+.orch-list .folder-head:hover > em { display: none; }
+.orch-working { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: orch-pulse 1.4s ease-in-out infinite; }
+@keyframes orch-pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .orch-working { animation: none; } }
+.orch-archived { margin-top: 8px; }
+.orch-archived-head { width: 100%; height: 26px; display: flex; align-items: center; gap: 4px; padding: 0 6px; border: 0; color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: 1px; }
+.orch-archived-row { color: var(--faint); cursor: default; }
+
+/* ---- the screen ---- */
+.orch { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+.orch[hidden] { display: none; }
+.orch-talk { flex: 1; min-height: 0; display: flex; }
+.orch-chat { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.orch-chat[hidden] { display: none; }
+.orch-chat > .chat-pane { flex: 1; min-width: 0; border: 0; border-radius: 0; }
+/* The conversation is part of this screen, not a tab: no tab tools, no provider switch (an orchestrator's agent is chosen when it is made). */
+.chat-pane[data-embed] > .pane-tools, .chat-pane[data-embed] .chat-providers { display: none; }
+
+/* An orchestrator's turn as one line; the whole turn opens under it. */
+.chat-digest { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 10px; margin: 2px 0; border: 1px solid transparent; border-radius: 8px; text-align: left; color: var(--fg); font-size: var(--chat-font, 13px); line-height: 1.5; }
+.chat-digest:hover { background: var(--surface); border-color: var(--border); }
+.chat-digest[aria-expanded=true] { color: var(--muted); }
+.chat-digest-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-digest > .icon { color: var(--faint); }
+
+/* ---- cards: the first-run choices ---- */
+.orch-card { width: min(560px, calc(100% - 24px)); margin: auto; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); display: flex; flex-direction: column; gap: 12px; }
+.orch-card h2, .orch-new h2 { margin: 0; font-size: 15px; font-weight: 650; }
+.orch-new { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.orch-new > input { height: 34px; padding: 0 10px; }
+.orch-muted { margin: 0; color: var(--muted); font-size: 12px; }
+.orch-note { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--muted); font-size: 12px; }
+.orch-choice { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.orch-choice [role=radio] { display: grid; grid-template-columns: auto 1fr; align-items: center; align-content: start; gap: 2px 8px; padding: 10px 12px; text-align: left; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+.orch-choice [role=radio] small { grid-column: 1 / -1; line-height: 1.45; }
+.orch-choice [role=radio]:hover { border-color: var(--border-strong); }
+.orch-choice [role=radio][aria-checked=true] { border-color: var(--accent); background: var(--accent-soft); }
+.orch-choice [role=radio][aria-checked=true] .icon { color: var(--accent); }
+.orch-folder-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: min(320px, 40dvh); overflow-y: auto; }
+.orch-folder-list li { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 6px; border-radius: 7px; }
+.orch-folder-list li:hover { background: var(--hover); }
+.orch-folder-list label.check { flex: 1; min-width: 0; gap: 8px; cursor: pointer; }
+.orch-folder-list label.check b { flex: none; font-weight: 600; }
+.orch-folder-list label.check small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.orch-count { flex: none; }
+.orch-add { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); padding: 3px 4px; }
+.orch-actions { display: flex; align-items: center; gap: 8px; }
+.orch-actions button { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; }
+.orch-fail { margin: 12px; padding: 10px 14px; display: flex; align-items: center; gap: 12px; border: 1px solid color-mix(in srgb, var(--error) 40%, var(--border)); border-radius: 10px; color: var(--error); }
+.orch-fail span { flex: 1; min-width: 0; }
+dialog.orch-modal { width: min(520px, 94vw); padding: 14px; background: var(--bg); }
+.orch-modal-close { position: absolute; top: 8px; right: 8px; }
