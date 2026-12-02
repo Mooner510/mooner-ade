@@ -45,6 +45,9 @@ test('the merge flow over the API: enter, work, commit inside the flow, fast-for
   assert.ok(opened.events.some(event => event.kind === 'worktree' && event.phase === 'create' && event.entered === true), 'made and entered in one go: one "create" line that says so');
 
   await writeFile(join(info.path, 'b.txt'), 'b\n');
+  const release = { id: 'wt-api-0001', deleteBranch: true, onlyIfClean: true };
+  assert.equal((await call('chat/worktree/remove', release, 409)).error.code, 'WORKTREE_CHANGED');
+  assert.equal(await readFile(join(info.path, 'b.txt'), 'utf8'), 'b\n');
   const detail = await call('chat/worktree/status', { id: 'wt-api-0001', detail: true });
   assert.equal(detail.info.status.dirty, 1); assert.equal(detail.preview.fastForward, true);
 
@@ -53,6 +56,7 @@ test('the merge flow over the API: enter, work, commit inside the flow, fast-for
   const stopped = await call('chat/worktree/merge', { id: 'wt-api-0001', message: '채팅 작업' });
   assert.equal(stopped.merged, false); assert.equal(stopped.blocked.code, 'ORIGIN_DIRTY'); assert.deepEqual(stopped.blocked.files, ['a.txt']);
   assert.equal(stopped.committed.committed, true, 'the commit inside the flow happened before the origin check');
+  assert.equal((await call('chat/worktree/remove', release, 409)).error.code, 'WORKTREE_CHANGED');
   await git(repo, 'checkout', '--', 'a.txt');
 
   const merged = await call('chat/worktree/merge', { id: 'wt-api-0001' });
@@ -63,7 +67,7 @@ test('the merge flow over the API: enter, work, commit inside the flow, fast-for
   // The general commit UI stays absent: only the merge flow commits.
   await call('git/commit', { message: 'x' }, 404);
 
-  const removed = await call('chat/worktree/remove', { id: 'wt-api-0001', deleteBranch: true });
+  const removed = await call('chat/worktree/remove', release);
   assert.equal(removed.branchDeleted, true); assert.equal(removed.info, null);
   assert.equal(await exists(info.path), false);
   const after = await call('chat/open', { id: 'wt-api-0001', agent: 'claude' });

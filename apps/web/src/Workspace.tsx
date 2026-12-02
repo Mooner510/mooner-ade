@@ -1202,7 +1202,7 @@ ${where}`, [
     removeTerminalPane(id);
   }
   async function closeAfterWorktreeMerge(id: string) {
-    const { info } = await readClosingWorktree(id);
+    const { info } = await readClosingWorktree(id, false);
     const state = chatStates.current.get(id);
     if (!info || worktreeNeedsAttention(info.status) || !info.status?.originHead) throw new Error('worktree 상태가 바뀌었습니다. 변경 사항을 확인한 뒤 채팅을 닫아 주세요.');
     if (state?.status === 'working' || state?.status === 'attention' || bgChats.current.has(id)) throw new Error('진행 중인 작업이 있습니다. 작업이 끝나면 채팅을 닫을 수 있습니다.');
@@ -1250,16 +1250,15 @@ ${where}`, [
   }
   // A chat that still holds its worktree is asked about before it closes: the worktree and branch stay (and show in the palette's worktree list),
   // or it is merged first, or (when there is nothing in it) let go with the chat.
-  async function readClosingWorktree(id: string) {
-    // A hidden (or unmounted) chat may have missed Git changes since its last displayed state.
+  async function readClosingWorktree(id: string, cached: boolean) {
     const { info, closed } = can('chat/worktree/status')
-      ? await call<{ info: WorktreeInfo | null; closed?: boolean }>('chat/worktree/status', { id, forClose: true })
+      ? await call<{ info: WorktreeInfo | null; closed?: boolean }>('chat/worktree/status', { id, forClose: true, cached })
       : { info: worktreeOf(chatStates.current.get(id)), closed: false };
-    noteWorktree(id, info);
+    if (!cached) noteWorktree(id, info);
     return { info: info?.status?.exists === false ? null : info, closed };
   }
   async function keepWorktreeOnClose(id: string, question: string) {
-    const { info: kept, closed } = await readClosingWorktree(id);
+    const { info: kept, closed } = await readClosingWorktree(id, true);
     if (!kept || (!kept.managed && !worktreeNeedsAttention(kept.status))) return !question || askClose(question);
     const { status } = kept;
     const ahead = status?.ahead ?? 0, dirty = status?.dirty ?? 0;
@@ -1268,7 +1267,7 @@ ${where}`, [
     const work = [ahead && `합치지 않은 커밋 ${ahead}개`, dirty && `커밋하지 않은 변경 ${dirty}개`].filter(Boolean).join(', ');
     const badge = worktreeBadge(kept);
     const detail = [
-      `이 채팅의 worktree ${badge.label}${work ? `에 ${work}가 있습니다` : '가 남아 있습니다'}.`,
+      `이 채팅의 worktree ${badge.label}${work ? `에 마지막 확인 기준으로 ${work}가 있습니다` : '가 남아 있습니다'}.`,
       !work && (status ? (needsAttention || status.merged) && `${badge.title.split('\n').at(-1)}.` : '현재 Git 상태를 확인하지 못했습니다.'),
       '닫아도 worktree와 브랜치는 남고, 다시 열거나 ‘채팅 worktree 관리’에서 정리할 수 있습니다.'
     ].filter(Boolean).join(' ');
@@ -1281,7 +1280,7 @@ ${where}`, [
       revealWorktreeMerge({ id, info: kept, closeAfter: true });
       return false;
     }
-    if (choice === 'release') return call('chat/worktree/remove', { id, deleteBranch: true }).then(() => true, cause => { report(cause); return false; });
+    if (choice === 'release') return call('chat/worktree/remove', { id, deleteBranch: true, onlyIfClean: true }).then(() => true, cause => { report(cause); return false; });
     return choice === 'keep';
   }
   function onAgentEvent(id: string, event: AgentEventKind | 'asyncQuestion') {
@@ -1335,7 +1334,7 @@ ${where}`, [
     const running = leafList(tab.pane).filter(leaf => leaf.kind !== 'editor' && refs.project.current?.terminals.some(terminal => terminal.id === leaf.id && !terminal.exited));
     const chats = leafList(tab.pane).filter(leaf => leaf.kind === 'chat');
     // Chats with work left in their worktree: one question for the tab (the worktrees stay; the palette lists them).
-    const worktreeStatuses = await Promise.all(chats.map(leaf => readClosingWorktree(leaf.id)));
+    const worktreeStatuses = await Promise.all(chats.map(leaf => readClosingWorktree(leaf.id, true)));
     const unmerged = worktreeStatuses.flatMap(({ info }) => info && worktreeNeedsAttention(info.status) ? [info.branch] : []);
     if (unmerged.length && !(await askClose(`이 탭의 채팅 ${unmerged.length}개의 worktree에 확인할 작업이 있습니다(${unmerged.join(', ')}). 닫아도 worktree와 브랜치는 남고 ‘채팅 worktree 관리’에서 정리할 수 있습니다. 닫을까요?`))) return;
     // Busy: answering, waiting for an approval, or running a background subagent. Background work is asked about whatever the setting says.

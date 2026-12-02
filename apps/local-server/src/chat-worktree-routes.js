@@ -49,13 +49,19 @@ export function peerWorktree(chat) {
 export async function chatWorktreeRoute(action, input, project) {
   switch (action) {
     case 'chat/worktree/status': {
-      if (input.forClose === true && !project.chats.has(input.id)) {
-        // A saved pane can be closed before its client has opened the chat (e.g. a hidden mobile tab).
-        const root = chatFolder(project.directory, input.id), own = await readOwnWorktree(root);
-        if (!own) return { info: null };
-        const kept = await worktreeStatus(own);
-        const meta = await fs.readFile(path.join(root, 'meta.json'), 'utf8').then(JSON.parse, () => ({}));
-        return { info: { ...own, branch: kept.branch ?? own.branch, managed: true, inside: typeof meta.worktreePath === 'string' && samePath(meta.worktreePath, own.path), status: kept }, closed: true };
+      if (input.forClose === true) {
+        const chat = project.chats.get(input.id), cached = input.cached === true;
+        const info = cached ? chat?.worktreeInfo() : null;
+        if (info) return { info };
+        if (cached || !chat) {
+          // A saved pane, or a chat whose first Git refresh is still running, can answer from its ownership record.
+          const root = chatFolder(project.directory, input.id), own = await readOwnWorktree(root);
+          if (!own) return { info: null };
+          if (cached && !(await fs.stat(own.path).then(stat => stat.isDirectory(), () => false))) return { info: null };
+          const status = cached ? null : await worktreeStatus(own);
+          const meta = await fs.readFile(path.join(root, 'meta.json'), 'utf8').then(JSON.parse, () => ({}));
+          return { info: { ...own, branch: status?.branch ?? own.branch, managed: true, inside: typeof meta.worktreePath === 'string' && samePath(meta.worktreePath, own.path), status }, closed: !chat };
+        }
       }
       const chat = chatOf(project, input), info = await chat.refreshWorktree();
       return { info, ...(info && input.detail === true && { preview: await mergePreview(info, info.status) }) };
@@ -97,6 +103,12 @@ export async function chatWorktreeRoute(action, input, project) {
       return project.mutation(async () => {
         const info = await infoOf(chat);
         if (!info.managed) throw fault('AGENT_WORKTREE', '에이전트가 직접 만든 worktree는 에이전트에게 정리를 맡기세요(Claude: ExitWorktree).', 409);
+        if (input.onlyIfClean === true) {
+          const status = info.status;
+          if (!status?.exists || !status.originHead || status.ahead || status.dirty || status.midMerge || status.conflicted?.length) {
+            throw fault('WORKTREE_CHANGED', 'worktree를 해제할 수 없습니다. 현재 Git 상태를 확인해 주세요.', 409);
+          }
+        }
         if (input.discard === true && input.confirm !== info.branch) throw fault('INVALID_INPUT', '버릴 worktree의 브랜치 이름을 확인하세요.');
         // "합치지 않고 해제": what is not committed yet goes onto the branch first (the branch is kept), when the user wrote a message for it.
         if (input.discard !== true && (info.status?.dirty ?? 0) > 0 && typeof input.message === 'string' && input.message.trim()) {
