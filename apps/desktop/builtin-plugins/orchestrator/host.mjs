@@ -59,6 +59,7 @@ async function handle(request) {
   if (request.op === 'wait') return orchestrator.wait(self, args);
   if (request.op === 'finish') return orchestrator.finish(self, args);
   if (request.op === 'notify') return orchestrator.notify(self, args);
+  if (request.op === 'usage') return orchestrator.usage(self);
   throw new OrchestratorError('Unknown request.', 'INVALID_INPUT');
 }
 const sameToken = (given, wanted) => typeof given === 'string' && given.length === wanted.length && timingSafeEqual(Buffer.from(given), Buffer.from(wanted));

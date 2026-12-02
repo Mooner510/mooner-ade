@@ -14,7 +14,7 @@ type Agent = { id: string; agent: AgentKind; title: string; status: string; role
   lastRequest: { at: number; text: string; state: string } | null; lastAnswer: { at: number; text: string } | null; finish?: string };
 type Waiting = { chatId: string; kind: 'approval' | 'question'; requestId?: string; tool?: string; text: string; at: number };
 type Request = { chatId: string; at: number; text: string; state: string };
-export type OrchestratorSettings = { auto: boolean; done: 'report' | 'commit' | 'push' | 'pr'; prBase: string; note: string; hourlyCap: number; stallMinutes: number };
+export type OrchestratorSettings = { auto: boolean; done: 'report' | 'commit' | 'push' | 'pr'; prBase: string; note: string; agents?: string; hourlyCap: number; stallMinutes: number };
 type Overview = { agents: Agent[]; waiting: Waiting[]; requests: Request[] };
 type Filter = 'all' | 'flagged' | 'working' | 'idle';
 
@@ -277,6 +277,7 @@ function OrchestratorSettingsForm({ value, onSave, onCancel }: { value: Orchestr
     </fieldset>
     {draft.done === 'pr' && <label className="orch-field">PR 대상 브랜치<input value={draft.prBase} placeholder="develop" pattern="[\w./-]{0,100}" onChange={event => set({ prBase: event.target.value })} /></label>}
     <label className="orch-field">요청에 덧붙일 말<textarea rows={2} maxLength={1000} value={draft.note} placeholder="예: 커밋 메시지는 한국어로" onChange={event => set({ note: event.target.value })} /></label>
+    <label className="orch-field">새 채팅의 에이전트와 모델<input maxLength={500} value={draft.agents ?? ''} placeholder="예: 쉬운 일은 가벼운 모델로" onChange={event => set({ agents: event.target.value })} /></label>
     <div className="orch-settings-row">
       <label className="orch-field">멈춤 판단<span className="orch-unit"><input type="number" min={2} max={120} value={draft.stallMinutes} onChange={event => set({ stallMinutes: number(event.target.value, 2, 120, draft.stallMinutes) })} />분</span></label>
       <label className="orch-field">자동 실행 한도<span className="orch-unit"><input type="number" min={1} max={120} value={draft.hourlyCap} onChange={event => set({ hourlyCap: number(event.target.value, 1, 120, draft.hourlyCap) })} />회/시간</span></label>

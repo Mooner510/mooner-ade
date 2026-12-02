@@ -16,6 +16,13 @@ const LABEL = { approval: 'waits for an approval', question: 'asked the user a q
 // the orchestrator for them would only spend a turn.
 const WATCHED = Object.keys(LABEL).filter(flag => flag !== 'approval' && flag !== 'question');
 
+// One agent's usage reading in the few fields routing needs: each plan window's use and reset, or why there is none (not signed in, an API key).
+export function usageLine(provider, reading) {
+  const windows = (Array.isArray(reading?.windows) ? reading.windows : []).filter(item => Number.isFinite(Number(item?.percent)))
+    .map(item => ({ window: String(item.key ?? item.label ?? ''), percent: Math.round(Number(item.percent)), ...(item.resetsAt && { resetsAt: new Date(item.resetsAt).toISOString() }) }));
+  return { provider, ...(reading?.plan && { plan: oneLine(reading.plan, 40) }), windows, ...(reading?.error && { error: oneLine(reading.error?.message ?? reading.error, 200) }), ...(!windows.length && !reading?.error && reading?.note && { note: oneLine(reading.note, 200) }) };
+}
+
 // `sleep` is injectable so tests do not wait.
 export function createOrchestrator({ api, notify = () => {}, now = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), onChange = () => {} }) {
   const history = [], seen = new Set(), pending = [], wakes = [], nudged = new Map(); // nudged: chat key -> when it was last asked to finish
@@ -97,6 +104,18 @@ export function createOrchestrator({ api, notify = () => {}, now = Date.now, sle
       const status = await deliver(me, target, text);
       record('finish', target, status);
       return { chat: target.id, status, sent: text };
+    },
+    // Each agent's plan usage (usage/status, cached a few minutes by the server) and the user's rule for new chats, so open_agent can pick an agent
+    // with room left and spread the work instead of piling it on one.
+    async usage(self) {
+      await orchestrator(self);
+      const [readings, view] = await Promise.all([
+        Promise.all(AGENTS.map(provider => api('usage/status', { projectId: self.projectId, provider }).then(reading => usageLine(provider, reading), error => ({ provider, error: oneLine(error?.message ?? error, 200) })))),
+        api('orchestrator/overview', { projectId: self.projectId }).catch(() => null)
+      ]);
+      const counts = {};
+      for (const agent of view?.agents ?? []) if (agent.role !== 'orchestrator') { const count = counts[agent.agent] ??= { open: 0, working: 0 }; count.open++; if (agent.status === 'working') count.working++; }
+      return { agents: readings.map(line => ({ ...line, chats: counts[line.provider] ?? { open: 0, working: 0 } })), rule: view?.settings?.agents ?? '' };
     },
     notify(self, { title, body } = {}) { return orchestrator(self).then(() => { notify(oneLine(title, 100) || '오케스트레이터', oneLine(body, 300)); record('notify', null, title); return { shown: true }; }); }
   };

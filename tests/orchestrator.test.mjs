@@ -10,7 +10,9 @@ import { digestEvents, finishRequest, judge, orchestratorSettings, overview, tra
 import { validateLayout } from '../apps/local-server/src/ui-state.js';
 import { busPrompt, chatPrompt, ORCHESTRATOR_PROMPT } from '../apps/local-server/src/chat-prompt.js';
 import { openChatSession, seedChat } from '../apps/local-server/src/chat.js';
-import { createOrchestrator } from '../apps/desktop/builtin-plugins/orchestrator/watch.mjs';
+import { createOrchestrator, usageLine } from '../apps/desktop/builtin-plugins/orchestrator/watch.mjs';
+import { OPS, TOOLS } from '../apps/desktop/builtin-plugins/orchestrator/tools.mjs';
+import { workAreas } from '../apps/local-server/src/orchestrator.js';
 
 const answer = (text, at) => ({ kind: 'message', role: 'assistant', blocks: [{ type: 'text', text }], at });
 const user = (text, at, extra = {}) => ({ kind: 'user', text, at, ...extra });
@@ -220,4 +222,60 @@ test('automatic mode stays off unless the setting is on, and stops at the hourly
   let clock = 0; const watcher = createOrchestrator({ api: asks.api, now: () => clock });
   await watcher.tick(); clock = 120_000; await watcher.tick();
   assert.equal(asks.sends().length, 0);
+});
+
+// Routing (docs/ORCHESTRATOR.md, "일을 맡길 곳과 모델"): what the overview gives for picking an open chat, and the usage the orchestrator spreads new chats by.
+test('routing: the overview tells what each chat worked on, its model and how full its context is', async () => {
+  const bus = '[ADE agent bus #tag] Message from claude chat\nADE verified: the sender is the orchestrator the user appointed for this project\n---\nadd a login test';
+  const events = [user('fix the login page', 1), result(2), user(bus, 3, { by: 'plugin' }), { kind: 'turn_changes', at: 4, files: [{ path: 'apps/web/src/Login.tsx' }, { path: 'apps/web/src/login.css' }, { path: 'tests/login.test.mjs' }] }, result(5),
+    user('/compact', 6), user('[ADE orchestrator] ADE noticed', 7), { kind: 'turn_changes', at: 8, files: [{ path: 'apps/web/src/Login.tsx' }] }];
+  const chat = { agent: 'claude', cwd: '/w', state: () => ({ status: 'idle', chatTitle: 't', permissionMode: 'default', startedAt: 0, model: 'sonnet', effort: 'low', contextTokens: 50_000, contextWindow: 200_000 }), replay: () => ({ events, approvals: [] }), role: () => '' };
+  const view = await overview([{ id: 'p', name: 'proj', chats: new Map([['a', chat]]) }], { now: 100, gitOf: async () => null });
+  const [agent] = view.agents;
+  assert.deepEqual([agent.model, agent.effort], ['sonnet', 'low']);
+  assert.deepEqual(agent.context, { tokens: 50_000, window: 200_000, percent: 25 });
+  assert.deepEqual(agent.recentTasks, ['fix the login page', 'add a login test'], 'a bus task counts by its own text; slash commands and ADE notes do not');
+  assert.deepEqual(agent.worked.areas, [{ area: 'apps/web', files: 2 }, { area: 'tests', files: 1 }]);
+  assert.equal(agent.worked.files[0], 'apps/web/src/Login.tsx', 'the latest change first');
+  assert.equal(workAreas(new Map()), null);
+  const many = new Map(Array.from({ length: 40 }, (_, i) => [`d${i}/f.js`, i]));
+  assert.deepEqual([workAreas(many).areas.length, workAreas(many).files.length, workAreas(many).total], [5, 5, 40], 'kept short: the model reads it every call');
+});
+
+test('routing: the user\'s rule for new chats is a setting, kept as text up to 500 characters', () => {
+  assert.equal(ORCHESTRATOR_DEFAULTS.agents, '');
+  assert.equal(orchestratorSettings({ agents: 'no codex' }).agents, 'no codex');
+  assert.equal(orchestratorSettings({ agents: 'x'.repeat(900) }).agents.length, 500);
+  assert.equal(orchestratorSettings({ agents: 3 }).agents, '');
+  assert.ok(validOrchestratorSettings({ agents: 'easy work on haiku' }));
+  assert.ok(!validOrchestratorSettings({ agents: 3 }));
+});
+
+test('routing: agents_usage reads each agent\'s plan windows and counts its chats; only the orchestrator may ask', async () => {
+  assert.equal(OPS.agents_usage, 'usage');
+  assert.ok(TOOLS.find(tool => tool.name === 'agents_usage').annotations.readOnlyHint);
+  const asked = [];
+  const api = async (action, input) => {
+    if (action === 'chat/peers') return [orchPeer, { id: 'c', projectId: 'p', agent: 'codex', status: 'working' }];
+    if (action === 'orchestrator/overview') return { settings: { ...ORCHESTRATOR_DEFAULTS, agents: 'no cursor' }, agents: [{ agent: 'claude', role: 'orchestrator', status: 'idle' }, { agent: 'codex', status: 'working' }, { agent: 'codex', status: 'idle' }] };
+    if (action === 'usage/status') {
+      asked.push(input.provider);
+      if (input.provider === 'claude') return { provider: 'claude', plan: 'max', windows: [{ key: 'session', label: '5시간', percent: 81.6, resetsAt: Date.UTC(2026, 0, 1) }, { key: 'weekly', percent: 40 }] };
+      if (input.provider === 'codex') return { provider: 'codex', windows: [], note: 'API key' };
+      throw new Error('not signed in');
+    }
+    return {};
+  };
+  const orch = createOrchestrator({ api });
+  const result = await orch.usage({ chatId: 'o', projectId: 'p', agent: 'claude' });
+  assert.deepEqual(asked.sort(), ['claude', 'codex', 'cursor']);
+  assert.equal(result.rule, 'no cursor');
+  const of = provider => result.agents.find(item => item.provider === provider);
+  assert.deepEqual(of('claude').windows, [{ window: 'session', percent: 82, resetsAt: '2026-01-01T00:00:00.000Z' }, { window: 'weekly', percent: 40 }]);
+  assert.deepEqual(of('claude').chats, { open: 0, working: 0 }, 'the orchestrator itself is not counted');
+  assert.deepEqual(of('codex').chats, { open: 2, working: 1 });
+  assert.equal(of('codex').note, 'API key');
+  assert.equal(of('cursor').error, 'not signed in');
+  assert.deepEqual(usageLine('cursor', { error: { message: 'login expired' } }), { provider: 'cursor', windows: [], error: 'login expired' });
+  await assert.rejects(orch.usage({ chatId: 'c', projectId: 'p', agent: 'codex' }), error => error.code === 'NOT_ORCHESTRATOR');
 });

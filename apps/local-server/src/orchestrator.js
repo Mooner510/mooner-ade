@@ -4,7 +4,9 @@
 // state, plus a few `git` reads per chat folder.
 import { execFile } from 'node:child_process';
 
-export const ORCHESTRATOR_DEFAULTS = Object.freeze({ auto: false, done: 'push', prBase: '', note: '', hourlyCap: 20, stallMinutes: 10 });
+// `agents`: the user's own rule for which agent, model and effort new chats get ("no codex", "simple work on haiku"), free text the orchestrator
+// follows before its own routing guidance (chat-prompt.js); empty means the default policy.
+export const ORCHESTRATOR_DEFAULTS = Object.freeze({ auto: false, done: 'push', prBase: '', note: '', agents: '', hourlyCap: 20, stallMinutes: 10 });
 export const DONE_POLICIES = ['report', 'commit', 'push', 'pr'];
 // What a new orchestrator chat starts on, whatever the project last picked or Settings say for chats: watching and routing is many short turns
 // over overviews and transcripts, so a mid model on low effort (Claude Sonnet) answers well and cheaply. The user may switch any one chat; the
@@ -17,6 +19,7 @@ export function orchestratorSettings(value) {
   if (DONE_POLICIES.includes(input.done)) out.done = input.done;
   if (typeof input.prBase === 'string' && /^[\w./-]{0,100}$/.test(input.prBase)) out.prBase = input.prBase;
   if (typeof input.note === 'string') out.note = input.note.slice(0, 1000);
+  if (typeof input.agents === 'string') out.agents = input.agents.slice(0, 500);
   if (Number.isInteger(input.hourlyCap)) out.hourlyCap = Math.min(120, Math.max(1, input.hourlyCap));
   if (Number.isInteger(input.stallMinutes)) out.stallMinutes = Math.min(120, Math.max(2, input.stallMinutes));
   return out;
@@ -34,14 +37,21 @@ const typed = event => (event.kind === 'user' || (event.kind === 'steer' && even
 // The answer asks the user something: its last line is a question, or it ends with a choice form (ui blocks).
 const asks = text => { const tail = text.trim().split('\n').filter(line => line.trim() && !line.startsWith('```')).at(-1) ?? ''; return /[?？]\s*\**\s*$/.test(tail) || /"form"/.test(text.slice(-1500)); };
 
+// The task a turn was given, whoever sent it: a bus message (the orchestrator's or another agent's) is its text below the header.
+const taskText = text => { const body = text.startsWith('[ADE agent bus') ? text.indexOf('\n---\n') : -1; return body < 0 ? text : text.slice(body + 5); };
+
 // One pass over a chat's events: the user's requests and how each ended, the chat's last turn whoever started it (the user, the orchestrator, another
-// agent), the last answer and result, the time of the last event, and the files its turns changed (paths from the repository top, chat-snapshots.js).
+// agent), the last answer and result, the time of the last event, the files its turns changed (paths from the repository top, chat-snapshots.js,
+// with when they last changed) and the last few tasks it was given by anyone (what it has been working on, for the orchestrator's routing).
 export function digestEvents(events) {
-  const requests = [], touched = new Set();
+  const requests = [], touched = new Map(), tasks = [];
   let turn = null, lastAnswer = null, lastResult = null, lastEventAt = 0, limitStop = null, error = null;
   for (const event of events) {
     if (Number.isFinite(event.at)) lastEventAt = Math.max(lastEventAt, event.at);
-    if (event.kind === 'user' && typeof event.text === 'string' && event.text.trim()) { turn = { at: event.at ?? 0, state: 'working' }; limitStop = null; error = null; }
+    if (event.kind === 'user' && typeof event.text === 'string' && event.text.trim()) {
+      turn = { at: event.at ?? 0, state: 'working' }; limitStop = null; error = null;
+      if (!event.text.trim().startsWith('/') && !event.text.startsWith('[ADE orchestrator]')) { tasks.push(event.text.trim()); if (tasks.length > 3) tasks.shift(); }
+    }
     if (typed(event)) { requests.push({ at: event.at ?? 0, text: event.text.trim(), state: 'working' }); limitStop = null; error = null; continue; }
     if (event.kind === 'message' && event.role !== 'user' && !event.parentToolUseId) { const text = answerText(event); if (text) lastAnswer = { at: event.at ?? 0, text }; }
     else if (event.kind === 'result') {
@@ -52,9 +62,9 @@ export function digestEvents(events) {
       if (turn) turn.state = state;
     } else if (event.kind === 'limit_stop') limitStop = { at: event.at ?? 0, rule: String(event.rule ?? '') };
     else if (event.kind === 'error') error = { at: event.at ?? 0, message: clip(event.message, 200) };
-    else if (event.kind === 'turn_changes') for (const file of event.files ?? []) if (typeof file?.path === 'string') touched.add(file.path);
+    else if (event.kind === 'turn_changes') for (const file of event.files ?? []) if (typeof file?.path === 'string') { touched.delete(file.path); touched.set(file.path, event.at ?? 0); }
   }
-  return { requests, turn, lastAnswer, lastResult, lastEventAt, limitStop, error, touched };
+  return { requests, turn, lastAnswer, lastResult, lastEventAt, limitStop, error, touched, tasks: tasks.map(taskText) };
 }
 
 // What looks wrong with one chat. `git` is null when its folder is not a git repository (or could not be read).
@@ -114,6 +124,19 @@ export function chatGit(repo, digest, own) {
   const mine = (files ?? []).filter(file => digest.touched?.has(file)).length;
   return { ...rest, dirty: mine, folderDirty: repo.dirty, own: false };
 }
+// Where a chat has worked: the folders its turns changed files in (two levels deep, most files first) and its latest files, newest first.
+export function workAreas(touched) {
+  const paths = [...(touched?.keys?.() ?? [])], counts = new Map();
+  if (!paths.length) return null;
+  for (const file of paths) { const area = file.split('/').slice(0, -1).slice(0, 2).join('/') || '.'; counts.set(area, (counts.get(area) ?? 0) + 1); }
+  return { areas: [...counts].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([area, files]) => ({ area, files })), files: paths.slice(-5).reverse(), total: paths.length };
+}
+// How full a chat's context is: a chat deep into another topic is a poor fit for new work.
+function contextUse(state) {
+  const tokens = Number(state.contextTokens) || 0, window = Number(state.contextWindow) || 0;
+  return tokens ? { tokens, ...(window && { window, percent: Math.round(tokens / window * 100) }) } : null;
+}
+
 // The digest of a chat is kept until its events move on (the panel asks every few seconds; most chats did nothing since).
 const digests = new WeakMap();
 function digestOf(chat) {
@@ -140,7 +163,9 @@ export async function overview(projects, { now = Date.now(), settings = ORCHESTR
       const flags = role === 'orchestrator' ? [] : judge({ status: state.status, digest, git: judged, approvals: approvals.length }, { now, stallMinutes: settings.stallMinutes });
       const tab = tabOf(project, id), last = digest.requests.at(-1);
       agents.push({ id, projectId: project.id, project: project.name, ...(tab && { tabId: tab.id, ...(tab.title && { tabTitle: tab.title }) }), agent: chat.agent, title: state.chatTitle || '', status: state.status, ...(role && { role }),
-        permissionMode: state.permissionMode, startedAt: state.startedAt, lastEventAt: digest.lastEventAt, turnAt: digest.turn?.at ?? 0, flags, git: repo,
+        permissionMode: state.permissionMode, ...(state.model && { model: state.model }), ...(state.effort && { effort: state.effort }), ...(contextUse(state) && { context: contextUse(state) }),
+        ...(workAreas(digest.touched) && { worked: workAreas(digest.touched) }), ...(digest.tasks?.length && { recentTasks: digest.tasks.map(task => clip(task, 160)) }),
+        startedAt: state.startedAt, lastEventAt: digest.lastEventAt, turnAt: digest.turn?.at ?? 0, flags, git: repo,
         lastRequest: last ? { at: last.at, text: clip(last.text, 240), state: last.state } : null, lastAnswer: digest.lastAnswer ? { at: digest.lastAnswer.at, text: clipEnd(plain(digest.lastAnswer.text), 400) } : null,
         ...(digest.limitStop && { limit: digest.limitStop }), ...(digest.error && { error: digest.error }) });
       if (role === 'orchestrator') continue;
