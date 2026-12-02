@@ -32,19 +32,35 @@ function installedHelper(source, userData, install) {
   return target;
 }
 
-export function macKeychainStorage(readPassword) {
+// Why the key could not be read. `locked`: the login keychain is locked, which ends by itself when the Mac unlocks.
+// `approval`: the keychain item was made by an earlier build and has not approved our helper yet. Normal starts cannot
+// ask for that (no dialog is allowed there), so the app offers it once and runs the repair in a process of its own.
+export const KEYCHAIN_LOCKED = 'KEYCHAIN_LOCKED';
+export const KEYCHAIN_APPROVAL = 'KEYCHAIN_APPROVAL';
+
+export function macKeychainStorage(readPassword, { locked = () => false, onApproval } = {}) {
   let key;
   let lastFailure;
+  let failure;
   function getKey(operation) {
     if (key && operation !== 'repair') return key;
     if (operation === 'read' && lastFailure && Date.now() < lastFailure.until) throw lastFailure.error;
     let password;
     try { password = readPassword(operation); }
     catch (error) {
+      let isLocked = false;
+      try { isLocked = locked(); } catch { /* unknown: treat as needing approval */ }
+      // A failure that already names itself (the helper could not even be installed) is not something an approval fixes.
+      failure = error.code ?? (isLocked ? KEYCHAIN_LOCKED : KEYCHAIN_APPROVAL);
+      error.code ??= failure;
       if (operation === 'read') lastFailure = { error, until: Date.now() + 2000 };
+      if (failure === KEYCHAIN_APPROVAL && operation !== 'repair') {
+        try { onApproval?.(); } catch { /* the offer must never turn a read failure into a crash */ }
+      }
       throw error;
     }
     lastFailure = undefined;
+    failure = undefined;
     try {
       // Electron's synchronous macOS format. Retain compatibility with the existing
       // sealed files and with the previous app if an update needs to roll back.
@@ -52,6 +68,9 @@ export function macKeychainStorage(readPassword) {
     } finally { password.fill(0); }
   }
   return {
+    get failure() { return failure; },
+    // After the one-time approval: forget the cached failure so the next read asks the helper again at once.
+    reset() { lastFailure = undefined; failure = undefined; key = undefined; },
     isEncryptionAvailable() {
       try { getKey('read'); return true; } catch { return false; }
     },
@@ -73,14 +92,19 @@ export function macKeychainStorage(readPassword) {
 }
 
 // A Mac without the guard must fail closed even if Electron could otherwise show a dialog.
-export function initializeSecureStorage({ packaged, safeStorage, userData, probe }) {
+export function initializeSecureStorage({ packaged, safeStorage, userData, probe, onApproval }) {
   if (process.platform !== 'darwin') return safeStorage;
   const directory = packaged ? path.join(process.resourcesPath, 'runtime') : path.join(import.meta.dirname, '../dist');
   try {
     const guard = createRequire(import.meta.url)(path.join(directory, 'keychain-interaction.node'));
     const helper = path.join(directory, helperName);
     if (packaged && fs.existsSync(helper)) {
-      return macKeychainStorage(operation => guard.readKey(installedHelper(helper, userData, !probe), operation));
+      return macKeychainStorage(operation => {
+        let file;
+        try { file = installedHelper(helper, userData, !probe); }
+        catch (error) { throw Object.assign(error, { code: 'KEYCHAIN_SETUP' }); }
+        return guard.readKey(file, operation);
+      }, { locked: guard.locked, onApproval });
     }
     return safeStorage;
   } catch (error) {

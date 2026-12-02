@@ -25,7 +25,9 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   try { fs.rmSync(stagingRoot, { recursive: true, force: true }); } catch (failure) { console.warn(`플러그인 임시 폴더를 지우지 못했습니다: ${failure.message}`); }
   const store = createPluginStore({ file: path.join(userData, 'plugins.bin'), crypto: secureStorage });
   let terminal = { node: terminalNode, plugins: [] }, error = null;
-  const storageError = () => store.problem === 'unavailable' ? '보안 저장소를 열 수 없어 저장된 승인이 필요한 플러그인을 시작하지 못했습니다.'
+  const storageError = () => store.problem === 'unavailable' ? (secureStorage?.failure === 'KEYCHAIN_LOCKED' ? '로그인 키체인이 잠겨 있어 저장된 승인이 필요한 플러그인을 시작하지 못했습니다. Mac의 잠금을 풀면 자동으로 다시 시작합니다.'
+      : secureStorage?.failure === 'KEYCHAIN_APPROVAL' ? '키체인 접근을 허용해야 저장된 승인이 필요한 플러그인을 시작할 수 있습니다. 나타나는 안내에서 허용해 주세요.'
+      : '보안 저장소를 열 수 없어 저장된 승인이 필요한 플러그인을 시작하지 못했습니다.')
     : store.problem === 'unreadable' ? '저장된 플러그인 설정을 열 수 없습니다.' : null;
 
   // The status-bar clipboard menu's auto-detect (clipboard-sync.js) follows whether the remote plugin runs; `sync` is made once the manager exists.
@@ -211,10 +213,11 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   manager.startUpdates();
   // The login keychain can unlock after ADE has already started. Reconcile the
   // stored approvals again so the remote host can come back without a restart.
-  const storageRetry = setInterval(() => {
+  const retryStorage = () => {
     try { if (store.retryUnavailable()) manager.rescan(); }
     catch (failure) { console.warn(`보안 저장소를 다시 읽지 못했습니다: ${failure.message}`); }
-  }, 30_000);
+  };
+  const storageRetry = setInterval(retryStorage, 30_000);
   storageRetry.unref();
   // Files dropped in, updated or edited show up (and an edited plugin stops) without a restart.
   let timer = null;
@@ -239,6 +242,8 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     queryFeedbackStatus: ({ keys, have }) => manager.queryFeedbackStatus({ keys, have }),
     // The Hub id this PC's remote-access plugin is registered under (null when it was never set up here), read from its sealed data.
     remoteHostId: () => { try { const id = JSON.parse(store.state.data['mooner-remote'] ?? 'null')?.hostId; return typeof id === 'string' && /^[\w-]{1,64}$/.test(id) ? id : null; } catch { return null; } },
+    // Right after the one-time Keychain approval, so the saved plugins come back without waiting for the next 30 s round.
+    retryStorage,
     close: () => { clearInterval(storageRetry); sync.close(); manager.close(); }
   };
 }

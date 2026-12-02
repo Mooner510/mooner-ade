@@ -96,15 +96,29 @@ unavailable:
   return NULL;
 }
 
+// Tells a locked login keychain (waiting for the screen unlock) from one that has not approved the helper yet:
+// the first needs no action from us, the second needs the one-time approval.
+static napi_value keychain_locked(napi_env env, napi_callback_info info) {
+  SecKeychainRef keychain = NULL;
+  SecKeychainStatus state = 0;
+  bool locked = false;
+  if (SecKeychainCopyDefault(&keychain) == errSecSuccess && SecKeychainGetStatus(keychain, &state) == errSecSuccess) locked = !(state & kSecUnlockStateStatus);
+  if (keychain) CFRelease(keychain);
+  napi_value result;
+  return napi_get_boolean(env, locked, &result) == napi_ok ? result : NULL;
+}
+
 static napi_value Init(napi_env env, napi_value exports) {
   // Applies only to this process. The login keychain and its ACLs are unchanged.
   if (SecKeychainSetUserInteractionAllowed(false) != errSecSuccess) {
     napi_throw_error(env, NULL, "Could not disable Keychain dialogs");
     return NULL;
   }
-  napi_value method;
+  napi_value method, locked;
   if (napi_create_function(env, "readKey", NAPI_AUTO_LENGTH, read_key, NULL, &method) != napi_ok ||
-      napi_set_named_property(env, exports, "readKey", method) != napi_ok) return NULL;
+      napi_set_named_property(env, exports, "readKey", method) != napi_ok ||
+      napi_create_function(env, "locked", NAPI_AUTO_LENGTH, keychain_locked, NULL, &locked) != napi_ok ||
+      napi_set_named_property(env, exports, "locked", locked) != napi_ok) return NULL;
   return exports;
 }
 
