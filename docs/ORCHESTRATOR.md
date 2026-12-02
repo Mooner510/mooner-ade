@@ -51,7 +51,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **재시작**: 서버가 시작할 때 오케스트레이터 채팅과 `live` 러너를 다시 엽니다. 프로젝트 폴더가 없어진 러너는 `parked`가 됩니다.
 - **채팅별 키**(`orchestration/keys.js`): 모든 채팅이 같은 MCP 주소와 토큰을 쓰므로 채팅 id만으로는 누가 불렀는지 증명되지 않습니다. 서버가 채팅 id를 서명해(`<데이터 폴더>/orchestration/key`) 그 채팅의 MCP 파일에 `X-Ade-Key`로 넣고, 도구 호출은 그 키가 맞을 때만 그 채팅의 것으로 봅니다.
 
-오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `ask_user`. 러너의 도구: `ask_user`. 작업, 보고서, 사용량, 예약 도구는 다음 단계에서 붙습니다.
+오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `ask_user`, `task_upsert`, `decision_log`. 러너의 도구: `ask_user`, `task_done`. 보고서, 사용량, 예약 도구는 다음 단계에서 붙습니다.
 
 ## 확인 필요
 
@@ -63,7 +63,21 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **닫기**(`orch/ask/dismiss`): 답 없이 닫으면 질문한 채팅에 `[ADE orchestration #태그]` 알림으로 알립니다(`by: 'ade'`). 러너도 이 알림의 태그를 프롬프트로 압니다. 은퇴한 러너의 열린 질문은 목록에서 빠집니다.
 - **오케스트레이터가 아는 것**: `overview`에 자신의 열린 질문(`asked`)과 러너별 대기 중인 질문이 나오고, 러너의 턴 종료 알림에도 사용자의 답을 기다린다는 줄이 붙습니다. 사용자 대신 답하지 않게 하기 위해서입니다.
 - **개수**: 열린 질문과 러너의 승인 수가 오케스트레이터 목록과 모드 스위치에 나옵니다(오케스트레이터 자신이 승인을 기다리면 1을 더함).
-- **알림**: 서버가 `orch/changed`에 `events`를 실어 보냅니다. `needs`(승인이나 질문이 생김), `failed`(러너나 오케스트레이터의 턴이 실패, 러너가 출력 없이 멈춤), `done`(실행 중인 러너도 열린 질문도 없이 오케스트레이터의 턴이 끝남)입니다. 창은 `settings.orchestration.notify`의 종류별 스위치를 보고 띄우고(`orchestration/notify.ts`), 그 오케스트레이터를 보고 있을 때는 터미널 에이전트 알림과 같은 규칙으로 팝업을 생략합니다. 원격 창은 띄우지 않습니다.
+- **알림**: 서버가 `orch/changed`에 `events`를 실어 보냅니다. `needs`(승인이나 질문이 생김), `failed`(러너나 오케스트레이터의 턴이 실패, 러너가 출력 없이 멈춤), `done`(작업이 완료로 닫힘. 작업을 하나도 적지 않은 오케스트레이터는 실행 중인 러너도 열린 질문도 없이 턴이 끝날 때)입니다. 작업이 실패로 닫히거나 러너가 `task_done`으로 막힘이나 실패를 알리면 `failed`입니다. 창은 `settings.orchestration.notify`의 종류별 스위치를 보고 띄우고(`orchestration/notify.ts`), 그 오케스트레이터를 보고 있을 때는 터미널 에이전트 알림과 같은 규칙으로 팝업을 생략합니다. 원격 창은 띄우지 않습니다.
+
+## 작업과 보드
+
+사용자의 요청 하나가 작업 하나입니다. 작업은 오케스트레이터의 대화가 아니라 앱의 장부(`orchestration/ledger.js`, `o/<id>/ledger.json`의 `tasks`)에 있어서, 대화가 압축되거나 새로 시작돼도 남습니다.
+
+- **작업**(`task_upsert`): 제목, 상태(`active`, `waiting`, `done`, `failed`, `cancelled`), 단계 목록(각각 `todo`, `doing`, `done`, `skipped`), 닫을 때의 한 줄 요약을 가집니다. 단계는 줄 때마다 전체를 바꿉니다. 열린 작업은 40개, 단계는 작업당 30개까지이고, 닫힌 작업은 200개를 넘으면 오래된 것부터 지웁니다.
+- **러너와 작업**: `runner_start`와 `runner_send`에 `task_id`를 주면 그 러너가 그 작업의 러너가 됩니다. 새 일을 받으면 앞선 보고는 지워집니다.
+- **러너의 보고**(`task_done`): 맡은 일이 끝났거나(`done`) 막혔거나(`blocked`) 실패했음(`failed`)을 한 줄 요약과 함께 알립니다. 오케스트레이터는 그 러너의 턴 종료 알림에서 한 번 읽습니다. 작업을 닫는 것은 오케스트레이터입니다.
+- **결정**(`decision_log`): 왜 그렇게 했는지 한 줄씩 `journal.jsonl`에 덧붙입니다. `overview`가 열린 작업과 최근 결정을 함께 돌려주므로, 기억이 비어도 거기서 이어 갑니다.
+- **비용**: 러너의 턴과 비용이 장부에 쌓이고, 보드는 작업별 합과 러너별 값을 보여 줍니다.
+- **보드**(`orch/board`, 화면은 `orchestration/Board.tsx`): 작업이나 러너가 생기면 대화 옆에 나옵니다. 왼쪽에 작업 카드(진행 수, 단계, 맡은 러너), 오른쪽 위에 고른 작업의 내용과 러너별 모델, 턴, 비용, 컨텍스트 크기, 마지막 한 줄, 그 아래에 대화입니다. 작업이 없는 러너와 끝난 작업(접힘)도 왼쪽에 있습니다. 보드는 Git을 묻지 않습니다.
+- **두 가지 배치**(설정 `orchestrationLayout`): 보드형(작업 목록, 그 옆에 작업 내용과 대화)이 기본이고, 3열형(대화, 진행, 작업 내용)으로 바꿀 수 있습니다. 확인 필요 카드는 보드형에서는 작업 내용 위에, 3열형에서는 진행 열 위에 옵니다.
+- **러너 대화 읽기**(`RunnerDrawer.tsx`): 러너를 누르면 그 대화가 실제 채팅 화면(`ChatPane`의 `embed="reader"`, 입력창 없음)으로 열립니다. 창 없는 프로젝트도 서버가 열어 주고(`orch/runner/view`), 쉬고 있는 러너는 읽는 동안만 세션이 생겼다가 닫으면 사라집니다(`orch/runner/rest`). 한 프로젝트의 알림을 여러 화면이 함께 받도록 창의 구독은 프로젝트당 여러 개가 됩니다(`main.tsx`의 `useHub`).
+- **ADE 모드에서 열기**: 러너의 프로젝트를 창에 열고 그 채팅을 탭으로 꺼낸 뒤 ADE 화면으로 넘어갑니다. 직접 말을 걸 수 있고, 러너는 여전히 그 오케스트레이터의 러너입니다.
 
 ## 채팅 판정
 
@@ -94,4 +108,6 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - `scripts/verify/t-orchestration-shell.mjs`: 화면(스위치, 개발 폴더, 만들기, 대화, 목록 메뉴, 접힌 사이드바). 끝나면 세션을 처음 상태로 되돌립니다.
 - `tests/orchestration-runners.test.mjs`: 러너 시작과 접근 범위, 상한, 보관과 이어 가기, 읽기와 검색, 깨우기와 상한, 채팅별 키, 버스의 관계 줄.
 - `tests/orchestration-inbox.test.mjs`: 질문과 답 전달(사용자 말로), 닫기 알림, 턴 중 보류와 재시작 뒤 전달, 러너 승인 모으기, 알림 종류와 문구. 실제 서버와 가짜 CLI로 승인과 질문을 한 바퀴 도는 것은 `tests/orchestration-home.test.mjs`에 있습니다.
+- `tests/orchestration-ledger.test.mjs`: 작업 만들기와 고치기와 닫기, 닫을 때의 알림, 러너 연결과 `task_done`, `overview`와 보드가 읽는 내용, 보드 화면의 소스 가드.
+- `scripts/verify/t-orchestration-board.mjs`: 화면(작업 카드와 단계, 작업 내용, 두 배치, 러너 대화 읽기, 쉬는 러너, ADE 모드에서 열기). 자기 프로젝트 폴더를 세션 안에 만들어 쓰고, 끝나면 지웁니다.
 - `scripts/verify/t-orchestration-inbox.mjs`: 화면(스위치의 개수, 카드, 답하기와 닫기, 러너 승인). 공용 세션에는 내장 플러그인이 없어 질문을 장부에 써 넣고 서버를 다시 읽힙니다. 승인 부분은 세션의 `claude`가 가짜일 때만 돕니다.

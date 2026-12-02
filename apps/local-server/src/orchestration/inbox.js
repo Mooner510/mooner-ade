@@ -158,8 +158,9 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
         const by = runner ? runner.id : 'orchestrator';
         for (const ask of ledger.asks) if (ask.by === by && ask.state !== 'open' && ask.delivered === false) await deliver(member.orchId, ask).catch(() => false);
         if (!['success', 'interrupted'].includes(event.status)) host.changed([{ kind: 'failed', ...about, reason: 'error', detail: flat(event.text || event.status, 160) }]);
-        // The orchestrator came to rest with nothing running and nothing waiting: what the user asked for is done.
-        else if (!runner && event.status === 'success' && !open(ledger).length && !ledger.runners.some(item => item.state === 'live' && BUSY.includes(host.chat(item.projectId, item.chatId)?.state().status))) {
+        // The orchestrator came to rest with nothing running and nothing waiting: what the user asked for is done. With tasks on the board, a task that
+        // closes is the news instead (ledger.js).
+        else if (!runner && event.status === 'success' && !ledger.tasks.length && !open(ledger).length && !ledger.runners.some(item => item.state === 'live' && BUSY.includes(host.chat(item.projectId, item.chatId)?.state().status))) {
           const last = digestEvents(host.chat(projectId, chatId)?.storedEvents() ?? []).lastAnswer;
           host.changed([{ kind: 'done', ...about, reason: 'done', ...(last && { detail: flat(last.text.split('\n').find(line => line.trim()) ?? '', 160) }) }]);
         }

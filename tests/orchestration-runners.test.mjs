@@ -130,6 +130,34 @@ test('the orchestrator reads and searches its runners, open or not', async t => 
   await assert.rejects(r.call('runner_search', { query: '' }), { code: 'INVALID_INPUT' });
 });
 
+test('the board gets each runner without asking Git, and reading a runner that rests gives it a session only while it is read', async t => {
+  const r = await rig(t);
+  const a = (await r.call('runner_start', { project: r.allowed, task: '첫 일', model: 'haiku' })).runner;
+  const project = r.projects.get('p-allowed');
+  project.headless = true; // no window has this project open: the server opened it for the runner
+  project.chats.get(a).answer('고쳤습니다.\n자세한 설명은 길다.');
+  const [row] = await r.runners.brief(r.entry.id);
+  assert.deepEqual([row.id, row.state, row.status, row.model, row.projectId, row.chatId, row.root, row.lastLine, row.approvals, 'git' in row], [a, 'live', 'idle', 'haiku', 'p-allowed', a, r.allowed, '고쳤습니다.', 0, false]);
+  assert.deepEqual(await r.runners.view(r.entry.id, a), { runner: a, projectId: 'p-allowed', chatId: a });
+  await r.runners.rest(r.entry.id, a);
+  assert.ok(project.chats.get(a), 'a live runner keeps its session');
+  await r.call('runner_close', { runner: a });
+  assert.deepEqual((await r.runners.brief(r.entry.id)).map(item => [item.state, item.status]), [['parked', 'closed']]);
+  // The window's chat pane opens the chat to show it; when the reader closes, the session goes again and the conversation stays.
+  const reading = status => { const chat = { closed: null, state: () => ({ status }), close: async options => { chat.closed = options; } }; project.chats.set(a, chat); return chat; };
+  const busy = reading('working');
+  await r.runners.rest(r.entry.id, a);
+  assert.equal(project.chats.get(a), busy, 'a session that works is never closed under it');
+  const read = reading('idle');
+  await r.runners.rest(r.entry.id, a);
+  assert.deepEqual([project.chats.has(a), read.closed], [false, { forget: false }]);
+  project.headless = false; // a window shows this project (the runner was taken out into a tab): what it shows is kept
+  const shown = reading('idle');
+  await r.runners.rest(r.entry.id, a);
+  assert.equal(project.chats.get(a), shown);
+  await assert.rejects(r.runners.view(r.entry.id, 'zzzz'), { code: 'NOT_FOUND' });
+});
+
 test('the orchestrator is told when a runner ends a turn: once, together, as ADE and not as the user', async t => {
   const r = await rig(t);
   const a = (await r.call('runner_start', { project: r.allowed, task: '첫 일', title: '로그인' })).runner, b = (await r.call('runner_start', { project: r.allowed, task: '둘째 일', title: '결제' })).runner;

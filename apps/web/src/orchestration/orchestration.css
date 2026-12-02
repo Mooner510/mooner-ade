@@ -27,10 +27,19 @@
 /* ---- the screen ---- */
 .orch { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
 .orch[hidden] { display: none; }
-.orch-talk { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* The four parts (tasks, what waits, the selected task, the conversation) in a grid; without a board the conversation has it all. */
+.orch-body { position: relative; flex: 1; min-height: 0; min-width: 0; display: grid; grid-template: "inbox" auto "talk" minmax(0, 1fr) / minmax(0, 1fr); }
+.orch-body[data-board] { grid-template: "tasks inbox" auto "tasks detail" minmax(0, 1fr) "tasks talk" minmax(220px, 42%) / minmax(240px, 320px) minmax(0, 1fr); }
+.orch[data-layout=columns] .orch-body[data-board] { grid-template: "talk inbox detail" auto "talk tasks detail" minmax(0, 1fr) / minmax(320px, 1fr) minmax(260px, 340px) minmax(320px, 1.2fr); }
+.orch-tasks { grid-area: tasks; }
+.orch-inbox { grid-area: inbox; }
+.orch-detail { grid-area: detail; }
+.orch-talk { grid-area: talk; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.orch-body[data-board] .orch-talk { border-top: 1px solid var(--border); }
+.orch[data-layout=columns] .orch-body[data-board] .orch-talk { border-top: 0; border-right: 1px solid var(--border); }
 .orch-chat { flex: 1; min-width: 0; min-height: 0; display: flex; }
 /* What waits on the user, above the conversation: the same cards a chat shows, each under the runner that asks. It never takes more than half the screen. */
-.orch-inbox { flex: none; max-height: 50%; display: flex; flex-direction: column; gap: 8px; padding: 12px 12px 10px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.orch-inbox { min-height: 0; min-width: 0; max-height: 46vh; display: flex; flex-direction: column; gap: 8px; padding: 12px 12px 10px; border-bottom: 1px solid var(--border); background: var(--surface); }
 .orch-inbox > header { flex: none; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 .orch-inbox > header strong { color: var(--fg); font-weight: 650; }
 .orch-inbox > header .icon { color: var(--warn); }
@@ -84,3 +93,78 @@
 .orch-fail span { flex: 1; min-width: 0; }
 dialog.orch-modal { width: min(520px, 94vw); padding: 14px; background: var(--bg); }
 .orch-modal-close { position: absolute; top: 8px; right: 8px; }
+
+/* ---- the board: tasks, their steps, the runners on them ---- */
+.orch-pane-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--border); min-width: 0; }
+.orch-pane-head > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 650; }
+.orch-pane-head > small { color: var(--muted); font-size: 12px; flex: none; }
+.orch-pane-head > .icon-btn:first-of-type, .orch-pane-head > .orch-runner-facts + .icon-btn { margin-left: auto; }
+.orch-pane-head em, .orch-task header em { flex: none; font-style: normal; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 9px; background: var(--hover); color: var(--muted); }
+:is(.orch-pane-head, .orch-task header) em[data-status=active] { color: var(--accent); background: var(--accent-soft); }
+:is(.orch-pane-head, .orch-task header) em[data-status=done] { color: var(--add); background: color-mix(in srgb, var(--add) 14%, transparent); }
+:is(.orch-pane-head, .orch-task header) em[data-status=failed] { color: var(--error); background: color-mix(in srgb, var(--error) 14%, transparent); }
+:is(.orch-pane-head, .orch-task header) em[data-status=waiting] { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.orch-tasks { min-height: 0; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--surface); }
+.orch[data-layout=columns] .orch-tasks { border-top: 1px solid var(--border); }
+.orch-tasks-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+.orch-task-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.orch-task { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); cursor: pointer; min-width: 0; }
+.orch-task:hover { border-color: var(--border-strong); }
+.orch-task[aria-current] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.orch-task:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.orch-task header { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.orch-task header strong { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.orch-task header small { flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.orch-task:not([data-status=active], [data-status=waiting]) header strong { color: var(--muted); font-weight: 500; }
+.orch-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.orch-steps li { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.45; color: var(--fg); min-width: 0; }
+.orch-steps li > span { min-width: 0; overflow-wrap: anywhere; }
+.orch-steps li > i { flex: none; width: 14px; height: 14px; margin-top: 2px; border: 1.5px solid var(--border-strong); border-radius: 4px; display: grid; place-items: center; color: var(--bg); }
+.orch-steps li[data-state=done] > i { border-color: var(--add); background: var(--add); }
+.orch-steps li[data-state=done] > span, .orch-steps li[data-state=skipped] > span { color: var(--muted); }
+.orch-steps li[data-state=skipped] > i { color: var(--faint); }
+.orch-steps li[data-state=skipped] > span { text-decoration: line-through; }
+.orch-steps li[data-state=doing] > i { border-color: var(--accent); background: radial-gradient(circle, var(--accent) 0 3px, transparent 3.5px); animation: orch-pulse 1.4s ease-in-out infinite; }
+.orch-steps li[data-state=doing] > span { font-weight: 600; }
+.orch-runner-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.orch-runner-chip { --agent: var(--brand-claude); display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 22px; padding: 0 8px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); color: var(--fg); font-size: 11px; }
+:is(.orch-runner-chip, .orch-runner-row, .orch-drawer)[data-agent=codex] { --agent: var(--brand-codex); }
+:is(.orch-runner-chip, .orch-runner-row, .orch-drawer)[data-agent=cursor] { --agent: var(--brand-cursor); }
+.orch-runner-chip > .icon:first-child, .orch-runner-name > .icon, .orch-drawer > .orch-pane-head > .icon:first-child { color: var(--agent); flex: none; }
+.orch-runner-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-runner-chip:hover { border-color: var(--border-strong); background: var(--hover); }
+.orch-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+[data-tone=work] .orch-dot { background: var(--accent); animation: orch-pulse 1.4s ease-in-out infinite; }
+[data-tone=ask] > .icon:last-child, [data-tone=ask] .orch-runner-state, .orch-runner-state[data-tone=ask] { color: var(--warn); }
+[data-tone=fail] > .icon:last-child, [data-tone=fail] .orch-runner-state, .orch-runner-state[data-tone=fail] { color: var(--error); }
+[data-tone=done] > .icon:last-child, [data-tone=done] .orch-runner-state, .orch-runner-state[data-tone=done] { color: var(--add); }
+.orch-loose h3 { margin: 0 0 6px; color: var(--faint); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; }
+.orch-closed { display: flex; flex-direction: column; gap: 8px; }
+.orch-closed .orch-archived-head { padding: 0; }
+@media (prefers-reduced-motion: reduce) { .orch-steps li[data-state=doing] > i, [data-tone=work] .orch-dot { animation: none; } }
+
+/* ---- the selected task ---- */
+.orch-detail { min-height: 0; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
+.orch-detail-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 14px; }
+.orch-detail-scroll > * { width: 100%; max-width: 780px; margin: 0 auto; }
+.orch-summary { margin: 0; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.orch-detail .orch-steps li { font-size: 13px; }
+.orch-runner-rows { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.orch-runner-row { --agent: var(--brand-claude); width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 4px 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); text-align: left; font-size: 12px; }
+.orch-runner-row:hover { border-color: var(--border-strong); }
+.orch-runner-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.orch-runner-name b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.orch-runner-name small { flex: none; color: var(--muted); }
+.orch-runner-facts { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.orch-runner-state { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.orch-runner-line { grid-column: 1 / -1; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-decisions { margin: 0; padding: 0 0 0 16px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+
+/* ---- a runner's conversation, read over the board ---- */
+.orch-drawer { --agent: var(--brand-claude); position: absolute; inset: 0 0 0 auto; z-index: 5; width: min(760px, 62%); min-width: min(420px, 100%); display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--border-strong); box-shadow: -12px 0 32px #0000003d; animation: orch-drawer-in .18s ease-out; }
+@keyframes orch-drawer-in { from { transform: translateX(16px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .orch-drawer { animation: none; } }
+.orch-drawer-body { flex: 1; min-height: 0; display: flex; }
+.orch-drawer-body > .chat-pane { flex: 1; min-width: 0; border: 0; border-radius: 0; }
+/* Read only: nothing to type into, no approval to answer here (those are the cards of "확인 필요"). */
+.chat-pane[data-embed=reader] .chat-dock { display: none; }

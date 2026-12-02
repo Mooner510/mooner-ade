@@ -76,6 +76,8 @@ type WorkspaceProps = {
   onActivate(root: string): void;
   requestedFile?: { path: string; location: FileLocation }; onOpenExternalFile(folder: string, path: string, location: FileLocation): Promise<void>;
   onFileOpened(request: { path: string; location: FileLocation }): void;
+  // A chat that already exists on the server and has no tab here (a runner, taken out of the orchestration mode): it is shown in a tab of its own.
+  requestedChat?: { id: string; agent: Agent; cwd: string }; onChatOpened?(request: { id: string }): void;
   onLegacySettings(settings: Partial<Settings>): void; onStatus(root: string, status: WorkspaceStatus): void; onFailed(root: string, cause: unknown): void; onOpenSettings(): void; onOpenUsage(): void; onOpenRemotePc?(): void; onOpenPlugins(): void; onAgentAlert(root: string, alert: AgentAlert): void;
   paletteHost?: PaletteHost;
 };
@@ -223,7 +225,7 @@ function MobileStatus({ settings, projectId, active, connection, branch, onBranc
 }
 export const showKeys = (keys: string) => showCombo(keys.replace('mod+', mac ? 'meta+' : 'ctrl+'));
 
-export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace({ root, projectId, active, hub, connection, settings, setSettings, projectCommands, onActivate, requestedFile, onOpenExternalFile, onFileOpened, onLegacySettings, onStatus, onFailed, onOpenSettings, onOpenUsage, onOpenRemotePc, onOpenPlugins, onAgentAlert, paletteHost }, handleRef) {
+export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace({ root, projectId, active, hub, connection, settings, setSettings, projectCommands, onActivate, requestedFile, onOpenExternalFile, onFileOpened, requestedChat, onChatOpened, onLegacySettings, onStatus, onFailed, onOpenSettings, onOpenUsage, onOpenRemotePc, onOpenPlugins, onAgentAlert, paletteHost }, handleRef) {
   const [project, setProject] = useState<Snapshot | null>(null), [openError, setOpenError] = useState('');
   const [health, setHealth] = useState<Record<string, any>>({});
   const [gitVersion, setGitVersion] = useState(0);
@@ -500,6 +502,13 @@ ${where}`, [
     openProjectFile(requestedFile.path, requestedFile.location);
     onFileOpened(requestedFile);
   }, [active, project, restoring, requestedFile, onFileOpened]);
+  useEffect(() => {
+    if (!active || !project || restoring || !requestedChat) return;
+    const tab = tabOf(requestedChat.id);
+    if (tab) revealPane(tab.id, requestedChat.id);
+    else void takeOver(undefined, { ...chatLeaf(requestedChat.cwd, requestedChat.agent), id: requestedChat.id });
+    onChatOpened?.(requestedChat);
+  }, [active, project, restoring, requestedChat, onChatOpened]);
   function fileBuffer(path: string) {
     let buffer = fileBuffers.current.get(path);
     if (!buffer) { buffer = new FileBuffer(path, call); fileBuffers.current.set(path, buffer); }

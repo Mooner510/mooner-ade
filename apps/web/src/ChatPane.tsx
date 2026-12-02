@@ -84,7 +84,8 @@ export type ChatCtx = {
 };
 // `embed`: the pane is part of another screen instead of a tab (the orchestration mode, docs/ORCHESTRATOR.md). 'orchestrator': the user talks to the
 // orchestrator here, and each of its turns shows as one line that opens on demand; the tab's own tools (split, close, terminal) are not offered.
-type Props = { leaf: Leaf; focused: boolean; zoomed: boolean; visible: boolean; ctx: ChatCtx; onFocus(id: string): void; onZoom(id: string): void; onSplit(id: string, direction: 'row' | 'column'): void; embed?: 'orchestrator' };
+// 'reader': a runner's conversation, read in a drawer of that screen: the whole of it, and nothing to type into (the user talks to a runner in a tab).
+type Props = { leaf: Leaf; focused: boolean; zoomed: boolean; visible: boolean; ctx: ChatCtx; onFocus(id: string): void; onZoom(id: string): void; onSplit(id: string, direction: 'row' | 'column'): void; embed?: 'orchestrator' | 'reader' };
 type Attachment = { mime: string; data: string; url: string; reduced?: boolean };
 
 /** The composer's picture thumbnails: open one large, or remove it. "줄임" marks a picture that was over 5MB and was shrunk before sending. */

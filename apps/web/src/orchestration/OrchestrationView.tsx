@@ -1,18 +1,21 @@
-// The orchestration mode's screen (docs/ORCHESTRATOR.md): the user talks to one orchestrator and reads what its runners produced. The conversation
-// is the real chat pane (ChatPane, `embed`), bound to ADE's internal project where the orchestrators' chats live, so everything a chat can do
-// (attachments, the model, approvals, questions) works here as it does in a tab.
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+// The orchestration mode's screen (docs/ORCHESTRATOR.md): the user talks to one orchestrator, watches the board it keeps (tasks, their steps,
+// the runners on them), answers what waits on them, and reads what the runners produced. The conversation is the real chat pane (ChatPane,
+// `embed`), bound to ADE's internal project where the orchestrators' chats live, so everything a chat can do works here as it does in a tab.
+// Two arrangements of the same four parts (settings.orchestrationLayout): the board (tasks at the left; what waits, the selected task and the
+// conversation stacked beside them) and three columns (the conversation, the progress, the selected task).
+import { memo, useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
-import { api } from '../api';
-import { ChatPane, type ChatCtx } from '../ChatPane';
-import type { ChatState } from '../chat-model';
+import { ChatPane } from '../ChatPane';
 import type { Settings } from '../Editor';
 import { QuickInput, type QuickItem, type QuickRequest } from '../QuickInput';
 import type { Hub } from '../Workspace';
+import { TaskDetail, TaskList } from './Board';
+import { useChatCtx } from './chat-ctx';
 import { DevFolders } from './DevFolders';
-import { NewOrchestrator } from './NewOrchestrator';
 import { Inbox } from './Inbox';
-import { refreshOrchestration, type OrchState } from './store';
+import { NewOrchestrator } from './NewOrchestrator';
+import { RunnerDrawer } from './RunnerDrawer';
+import { refreshOrchestration, useBoard, type BoardRunner, type OrchState } from './store';
 import './orchestration.css';
 
 type Props = {
@@ -20,41 +23,20 @@ type Props = {
   settings: Settings; setSettings: Dispatch<SetStateAction<Settings>>; onOpenSettings(agent?: 'claude' | 'codex' | 'cursor'): void; report(cause: unknown): void;
   // The folders the user's projects are in (the open and recent ones), offered when an orchestrator is made.
   projects: { root: string; name: string }[];
+  // "ADE 모드에서 열기": the runner's project is opened and its chat gets a tab there.
+  onOpenRunner(runner: { root: string; chatId: string; agent: 'claude' | 'codex' | 'cursor'; cwd: string }): void;
 };
 
-export const OrchestrationView = memo(function OrchestrationView({ active, hub, state, error, selected, onSelect, settings, setSettings, onOpenSettings, report, projects }: Props) {
+export const OrchestrationView = memo(function OrchestrationView({ active, hub, state, error, selected, onSelect, settings, setSettings, onOpenSettings, report, projects, onOpenRunner }: Props) {
   const homeId = state?.homeId ?? '', list = useMemo(() => (state?.orchestrators ?? []).filter(item => !item.archivedAt), [state]);
   const current = list.find(item => item.id === selected) ?? list[0];
-  // Chat panes listen here for their own messages, as they do in a project's workspace (Workspace.tsx): a state patch is laid over what is known first.
-  const chatBus = useRef(new Map<string, (message: any) => void>()), chatStates = useRef(new Map<string, ChatState>()), statuses = useRef(new Map<string, string>());
-  useEffect(() => {
-    if (!homeId) return;
-    return hub.subscribe(homeId, message => {
-      if (message.type === 'snapshot') {
-        for (const chat of message.snapshot?.chats ?? []) if (chat.state) chatStates.current.set(chat.id, { ...chatStates.current.get(chat.id), ...chat.state });
-        for (const listener of chatBus.current.values()) listener({ type: 'reconnect' });
-      } else if (message.type === 'chat/state') {
-        const state = message.patch ? { ...chatStates.current.get(message.id), ...message.state } : message.state;
-        chatStates.current.set(message.id, state);
-        chatBus.current.get(message.id)?.({ ...message, state, ...(message.patch && { delta: message.state }) });
-      } else if (message.type === 'chat/event') chatBus.current.get(message.id)?.(message);
-      else if (message.type === 'error' && message.error?.message) report(new Error(message.error.message));
-    });
-  }, [hub, homeId, report]);
 
   const [quick, setQuick] = useState<{ key: number; request: QuickRequest } | null>(null);
   const pick = useCallback((title: string, items: QuickItem[]) => new Promise<string | null>(resolve => setQuick(previous => { previous?.request.resolve(null); return { key: (previous?.key ?? 0) + 1, request: { kind: 'pick', title, items, resolve } }; })), []);
   const setAll = useCallback((next: Settings) => setSettings(next), [setSettings]);
-  const ctx = useMemo<ChatCtx>(() => ({
-    // The internal project answers its chats only; the file list a mention asks for is simply empty here.
-    call: (action, input = {}) => action.startsWith('files/') ? Promise.resolve([] as any) : api(action, { projectId: homeId, ...input }),
-    subscribe: (id, handler) => { chatBus.current.set(id, handler); return () => { if (chatBus.current.get(id) === handler) chatBus.current.delete(id); }; },
-    settings, root: '', projectId: homeId,
-    // The list shows which orchestrator is working or waiting: it is read again when one of them changes between those.
-    onState: (id, next) => { if (statuses.current.get(id) !== next.status) { statuses.current.set(id, next.status); void refreshOrchestration(); } },
-    onTitle: () => {}, onClose: () => {}, onOpenSettings, onSettingsChange: setAll, pick, fail: report,
-    branchChat: async () => {}, toTerminal: () => {}, isOpen: () => false, resumeChat: async () => {}, importCliChat: async () => {}, switchAgent: async () => false
-  }), [homeId, settings, onOpenSettings, setAll, pick, report]);
+  // The list shows which orchestrator is working or waiting: it is read again when one of them changes between those.
+  const onStatus = useCallback(() => { void refreshOrchestration(); }, []);
+  const ctx = useChatCtx({ hub, projectId: homeId, settings, onSettingsChange: setAll, onOpenSettings, pick, report, onStatus });
 
   // A conversation stays mounted once shown (its draft and scroll position are kept), like the tabs of a project.
   const [shown, setShown] = useState<string[]>([]);
@@ -68,16 +50,39 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     return () => removeEventListener('ade:orch-new', open);
   }, []);
 
+  // ---- the board of the orchestrator in front ----
+  const board = useBoard(current?.id, state, active), layout = settings.orchestrationLayout;
+  const setLayout = useCallback((next: 'board' | 'columns') => setSettings(all => all.orchestrationLayout === next ? all : { ...all, orchestrationLayout: next }), [setSettings]);
+  // The task shown in full: the one the user picked, else the first that is still open, else the last one closed. Remembered per orchestrator.
+  const [picked, setPicked] = useState<Record<string, string>>({});
+  const task = useMemo(() => {
+    if (!board || !current) return undefined;
+    return board.tasks.find(item => item.id === picked[current.id]) ?? board.tasks.find(item => item.status === 'active' || item.status === 'waiting') ?? [...board.tasks].sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))[0];
+  }, [board, current?.id, picked]);
+  const selectTask = useCallback((id: string) => { if (current) setPicked(previous => ({ ...previous, [current.id]: id })); }, [current?.id]);
+  const [reading, setReading] = useState<{ orchId: string; runnerId: string } | null>(null);
+  const runner = reading && board && reading.orchId === current?.id ? board.runners.find(item => item.id === reading.runnerId) : undefined;
+  const readRunner = useCallback((id: string) => { if (current) setReading({ orchId: current.id, runnerId: id }); }, [current?.id]);
+  const closeRunner = useCallback(() => setReading(null), []);
+  const openInAde = useCallback((item: BoardRunner) => { setReading(null); onOpenRunner({ root: item.root, chatId: item.chatId, agent: item.agent, cwd: item.cwd }); }, [onOpenRunner]);
+  // Nothing on the board yet: the conversation has the screen to itself.
+  const hasBoard = Boolean(board && (board.tasks.length || board.runners.some(item => item.state !== 'archived')));
+
   const folders = !settings.orchestration.devFoldersSet && Boolean(state);
-  return <section className="orch" hidden={!active} aria-label="오케스트레이션" data-feedback-region="오케스트레이션" data-layout={settings.orchestrationLayout}>
+  return <section className="orch" hidden={!active} aria-label="오케스트레이션" data-feedback-region="오케스트레이션" data-layout={layout}>
     {error && !state && <div className="orch-fail" role="alert"><span>{error}</span><button type="button" className="secondary" onClick={() => void refreshOrchestration()}>다시 시도</button></div>}
     {folders && <DevFolders active={active} onConfirm={devFolders => setSettings(all => ({ ...all, orchestration: { ...all.orchestration, devFolders, devFoldersSet: true } }))} report={report} />}
     {state && !folders && !list.length && <NewOrchestrator first projects={projects} settings={settings} onDone={onSelect} report={report} />}
-    {state && !folders && list.length > 0 && <div className="orch-talk">
+    {state && !folders && list.length > 0 && <div className="orch-body" data-board={hasBoard || undefined}>
+      {hasBoard && board && <TaskList board={board} selected={task?.id ?? ''} layout={layout} onSelect={selectTask} onRunner={readRunner} onLayout={setLayout} />}
       {current && <Inbox orch={current} state={state} settings={settings} report={report} />}
-      {list.filter(item => shown.includes(item.id)).map(item => <div key={item.id} className="orch-chat" hidden={item.id !== current?.id}>
-        <ChatPane embed="orchestrator" leaf={{ id: item.chatId, kind: 'chat', agent: item.agent }} focused={active && item.id === current?.id} zoomed={false} visible={active && item.id === current?.id} ctx={ctx} onFocus={noop} onZoom={noop} onSplit={noop} />
-      </div>)}
+      {hasBoard && board && task && <TaskDetail board={board} task={task} onRunner={readRunner} />}
+      <div className="orch-talk">
+        {list.filter(item => shown.includes(item.id)).map(item => <div key={item.id} className="orch-chat" hidden={item.id !== current?.id}>
+          <ChatPane embed="orchestrator" leaf={{ id: item.chatId, kind: 'chat', agent: item.agent }} focused={active && item.id === current?.id && !runner} zoomed={false} visible={active && item.id === current?.id} ctx={ctx} onFocus={noop} onZoom={noop} onSplit={noop} />
+        </div>)}
+      </div>
+      {runner && current && <RunnerDrawer key={runner.id} orchId={current.id} runner={runner} hub={hub} active={active} settings={settings} onSettingsChange={setAll} onOpenSettings={onOpenSettings} pick={pick} report={report} onOpenInAde={openInAde} onClose={closeRunner} />}
     </div>}
     {creating && state && list.length > 0 && <NewOrchestrator projects={projects} settings={settings} onDone={id => { setCreating(false); if (id) onSelect(id); }} onCancel={() => setCreating(false)} report={report} />}
     {quick && createPortal(<QuickInput key={quick.key} request={quick.request} onClose={() => setQuick(now => now?.key === quick.key ? null : now)} />, document.body)}

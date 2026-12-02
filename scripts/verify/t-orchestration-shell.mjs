@@ -4,6 +4,8 @@
 // Needs the shared session (its `claude` is the fake: the one-line check sends `e2e-echo`). Usage: VERIFY_TAB=<name> node scripts/verify/t-orchestration-shell.mjs
 import { connect } from './cdp.mjs';
 const c = await connect(p => p.url.includes('127.0.0.1'));
+// A covered Chrome window takes no pointer input after a reload; this makes the page count as shown without bringing the window to the front.
+await c.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
 const sleep = ms => new Promise(r => setTimeout(r, ms)), results = [];
 const check = (name, actual, expected = true) => { const ok = JSON.stringify(actual) === JSON.stringify(expected); results.push(ok); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : `  actual=${JSON.stringify(actual)} expected=${JSON.stringify(expected)}`}`); };
 const call = (action, input = {}) => c.ev(`const r = await fetch('/api/${action}', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(input))} }); return await r.json()`);

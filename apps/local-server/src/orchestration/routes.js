@@ -10,12 +10,14 @@
 //     dropRunners(id)                   ends an orchestrator's runners (runners.js)
 //     devFolders()                      -> [{ path, projects }], where the user seems to keep projects
 //   inbox: what waits on the user (inbox.js): the cards, and the user's answers to them
+//   ledger: the board's contents (ledger.js): tasks, runners as the board draws them, decisions
+//   runners: runners.js, for the window reading a runner's conversation
 import { fault, text } from '../files.js';
 import { ORCH_AGENTS, effective, orchConfig } from './settings.js';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 
-export function createOrchRoutes({ store, host, inbox }) {
+export function createOrchRoutes({ store, host, inbox, ledger: board, runners }) {
   // An orchestrator's chat is opened with it and stays open: it holds no process until a message is sent, and what it is told later
   // (a runner finished, a queued job is due) must find it.
   async function chatOf(entry, defaults) {
@@ -75,10 +77,10 @@ export function createOrchRoutes({ store, host, inbox }) {
     if (action === 'orch/inbox') return entry.archivedAt ? { id, approvals: [], asks: [] } : inbox.list(id);
     if (action === 'orch/ask/answer') return inbox.answer(id, text(input.ask, '질문 ID', 64), input.answer);
     if (action === 'orch/ask/dismiss') return inbox.dismiss(id, text(input.ask, '질문 ID', 64));
-    if (action === 'orch/board') {
-      const ledger = await store.ledger(id);
-      return { id, rev: ledger.rev, tasks: ledger.tasks, runners: ledger.runners, asks: ledger.asks, config: await store.config(id) };
-    }
+    if (action === 'orch/board') return board.board(id);
+    // The drawer that reads a runner's conversation opens it, and lets it go when it closes.
+    if (action === 'orch/runner/view') return runners.view(id, text(input.runner, '러너 ID', 128));
+    if (action === 'orch/runner/rest') return runners.rest(id, text(input.runner, '러너 ID', 128));
     throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
   };
 }

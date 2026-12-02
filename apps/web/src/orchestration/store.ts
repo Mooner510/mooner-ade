@@ -1,6 +1,6 @@
 // What the window knows about the orchestration mode (docs/ORCHESTRATOR.md): the orchestrators and the internal project their chats live in.
 // One copy for the whole window; the server says `orch/changed` when it is stale (main.tsx useHub), and a burst of those is one reload.
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api } from '../api';
 import type { FinishPolicy, OrchAgent, OrchestrationSettings } from './settings';
 import { isOrchEvent, type OrchEvent } from './notify';
@@ -36,6 +36,26 @@ export function useOrchestration(enabled: boolean): Snapshot {
 export const needsCount = (state: OrchState | null) => (state?.orchestrators ?? []).reduce((sum, item) => sum + (item.archivedAt ? 0 : item.needs + (item.status === 'attention' ? 1 : 0)), 0);
 // A change the user made: the answer is applied by the reload the server's `orch/changed` triggers; this reload covers a window that missed it.
 export const orchCall = <T = any>(action: string, input: object = {}) => api<T>(action, input).finally(() => { void refreshOrchestration(); });
+
+// The board of one orchestrator (orchestration/ledger.js `board`): its tasks, its runners as they stand, what was asked and decided.
+export type TaskStep = { text: string; state: 'todo' | 'doing' | 'done' | 'skipped' };
+export type OrchTask = { id: string; title: string; status: 'active' | 'waiting' | 'done' | 'failed' | 'cancelled'; steps: TaskStep[]; runnerIds: string[]; reportIds: string[]; summary?: string; createdAt: number; updatedAt: number; closedAt?: number };
+export type BoardRunner = {
+  id: string; title: string; task: string; state: 'live' | 'parked' | 'archived'; status: string; agent: 'claude' | 'codex' | 'cursor'; model: string | null; effort: string | null;
+  projectId: string; chatId: string; root: string; cwd: string; turns: number; costUsd: number; startedAt: number; lastTurnAt?: number; taskId?: string; contextTokens?: number; lastLine?: string; asked?: string; approvals?: number;
+  report?: { status: 'done' | 'blocked' | 'failed'; summary: string; at: number };
+};
+export type Board = { id: string; rev: number; tasks: OrchTask[]; runners: BoardRunner[]; decisions: { at: number; text: string; task?: string }[]; totals: { costUsd: number; turns: number } };
+// Read again whenever the orchestration state is (the server says `orch/changed` for every change a board shows).
+export function useBoard(orchId: string | undefined, state: OrchState | null, enabled: boolean): Board | null {
+  const [board, setBoard] = useState<Board | null>(null), turn = useRef(0);
+  useEffect(() => {
+    const mine = ++turn.current;
+    if (!orchId || !enabled) return;
+    void api<Board>('orch/board', { id: orchId }).then(next => { if (turn.current === mine) setBoard(next); }, () => {});
+  }, [orchId, state, enabled]);
+  return board && board.id === orchId ? board : null;
+}
 
 // What the server says a window may notify about, with its `orch/changed` (main.tsx useHub passes them on; the shell decides by the user's switches).
 const watchers = new Set<(event: OrchEvent) => void>();
