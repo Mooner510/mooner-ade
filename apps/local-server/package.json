@@ -6,6 +6,6 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.5.0",
     "node-pty": "^1.1.0",
-    "ws": "^8.18.3"
+    "ws": "^8.23.0"
   }
 }
