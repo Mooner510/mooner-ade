@@ -221,3 +221,13 @@ test('hangulToKeys reads a command typed with the Korean layout back as its keys
   const commands = [{ name: 'clear', description: '' }, { name: 'compact', description: '' }];
   assert.deepEqual(slashMenu(commands, hangulToKeys('칟'), { agent: 'claude' }).map(item => item.name), ['clear']);
 });
+
+test('a lone Ctrl/Shift/Alt/Meta press never runs an unbound chat key (it used to scroll the thread up)', async t => {
+  const { threadKeyAction, chatKey, matches } = await load(t);
+  const action = event => threadKeyAction(event, id => matches(chatKey({}, id), event));
+  for (const name of ['Control', 'Shift', 'Alt', 'Meta']) {
+    const event = key(name, { code: `${name === 'Control' ? 'Control' : name}Left`, ctrlKey: name === 'Control', shiftKey: name === 'Shift', altKey: name === 'Alt', metaKey: name === 'Meta' });
+    assert.equal(action(event), null, name);
+  }
+  assert.equal(matches('', key('a')), false);
+});

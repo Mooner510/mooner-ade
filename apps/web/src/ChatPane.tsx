@@ -889,17 +889,18 @@ export function SystemLine({ text, error, enter, tones, rev }: { text: string; e
 
 // Cards for what other agents sent through the agent bus. Used by the thread and by a steering message that still waits for the turn.
 function BusCards({ messages }: { messages: BusMessage[] }) {
-  return <>{messages.map((message, index) => <div className="chat-bus" key={index}>
-    <div className="chat-bus-head"><Icon name="bot" size={12} /><span>다른 에이전트의 메시지: {busAgentName(message.agent)}{message.title ? ` “${message.title}”` : ''}</span></div>
+  // Collapsed by default: the user rarely needs what another agent said; the whole text is one click away. Only the rendering is folded, the record and what the model got are untouched.
+  return <>{messages.map((message, index) => <details className="chat-bus" key={index}>
+    <summary className="chat-bus-head"><Icon name="bot" size={12} /><span>다른 에이전트의 메시지: {busAgentName(message.agent)}{message.title ? ` “${message.title}”` : ''}</span></summary>
     <Markdown text={message.text} />
-  </div>)}</>;
+  </details>)}</>;
 }
 
 // Everything in the thread that is not an assistant reply. Assistant blocks are rows of their Turn.
 const Message = memo(function Message({ item, onRecover, recovering }: { item: Item; onRecover?(): void; recovering?: boolean }) {
   const enter = item.fresh || undefined;
   if (item.kind === 'peer_message') return <div className="chat-msg user" data-enter={enter}><UserMessageBubble text={item.text} className="bus">
-    <div className="chat-bus"><div className="chat-bus-head"><Icon name="bot" size={12} /><span>다른 에이전트의 메시지: Claude “{item.sender}”</span></div><Markdown text={item.text} /></div>
+    <details className="chat-bus"><summary className="chat-bus-head"><Icon name="bot" size={12} /><span>다른 에이전트의 메시지: Claude “{item.sender}”</span></summary><Markdown text={item.text} /></details>
   </UserMessageBubble></div>;
   if (item.kind === 'user') {
     const preview = item.text.replace(/\s+/g, ' ').trim() || (item.images > 0 ? `이미지 ${item.images}장` : '');

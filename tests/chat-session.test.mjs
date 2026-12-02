@@ -846,6 +846,22 @@ test('an idle Cursor chat ends its cursor-agent after the wait, with what it sta
   assert.equal(session.state().error ?? null, null, 'the chat came back without an error');
 });
 
+test('the idle stop is not shown as an error when the CLI ends with exit code 1 (taskkill on Windows)', { timeout: 30_000 }, async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-idle-exit-'));
+  const events = [], spawned = [];
+  const session = await openChatSession({ directory, id: 'chat', cwd: directory, agent: 'cursor', executable: process.execPath, executableArgs: [fixture, 'cursor'], idleMs: 200, onEvent: event => events.push(event),
+    spawnProcess: (file, args, options) => {
+      const proc = spawn(file, args, options), emit = proc.emit.bind(proc);
+      proc.emit = (name, code, signal, ...rest) => name === 'close' ? emit(name, 1, null, ...rest) : emit(name, code, signal, ...rest); // what taskkill /F leaves behind
+      spawned.push(proc); return proc;
+    } });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true }); });
+  await session.send('hello'); await until(() => session.state().status === 'idle');
+  await new Promise(resolve => spawned[0].once('close', resolve)); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(session.state().error ?? null, null);
+  assert.equal(events.some(event => event.kind === 'error'), false);
+});
+
 const cursorModelId = 'cursor-test[effort=high,fast=false]';
 const cursorModelEntry = {
   at: 1,

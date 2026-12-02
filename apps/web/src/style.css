@@ -1710,6 +1710,11 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-bus { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .chat-bus + .chat-bus { padding-top: 8px; border-top: 1px dashed var(--border); }
 .chat-bus-head { display: flex; align-items: flex-start; gap: 6px; color: var(--muted); font-size: 11.5px; line-height: 1.4; } /* a long title wraps to a second line; the icon stays on the first */
+.chat-bus > summary { cursor: pointer; list-style: none; opacity: .75; }
+.chat-bus > summary::-webkit-details-marker { display: none; }
+.chat-bus > summary::after { content: '▸'; margin-left: auto; flex: none; }
+.chat-bus[open] > summary { opacity: 1; margin-bottom: 4px; }
+.chat-bus[open] > summary::after { content: '▾'; }
 .chat-bus-head .icon { flex: none; margin-top: 1px; color: var(--agent); }
 .chat-bus-head > span { min-width: 0; overflow-wrap: anywhere; }
 .chat-bus-head small { flex: none; margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -1972,10 +1977,10 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-approval-line { margin: 0 0 4px; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 .chat-approval footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); }
 /* The decision sits at the right: 거부, then 허용 as a split button whose caret opens the "allow and remember" choices (placed on screen by the card, which clips). */
-.approve-split { display: inline-flex; align-items: center; }
+.approve-split { display: inline-flex; align-items: stretch; }
 .approve-split > .primary { display: inline-flex; align-items: center; justify-content: center; }
 .approve-split > .primary:first-child { border-radius: 6px 0 0 6px; }
-.approve-split .approve-caret { padding: 0 6px; border-radius: 0 6px 6px 0; border-left-color: color-mix(in srgb, var(--accent-fg) 35%, transparent); }
+.approve-split .approve-caret { padding: 0 7px; border-radius: 0 6px 6px 0; border-left: 1px solid color-mix(in srgb, var(--accent-fg) 35%, transparent); }
 .menu.approve-menu { position: fixed; z-index: 1000; top: auto; left: auto; min-width: 190px; }
 /* The agent's question: one card for every question it asked. Options are cards with a description; the last row is the person's own answer. */
 .chat-question { border: 1px solid var(--agent); border-radius: 12px; background: color-mix(in srgb, var(--agent) 6%, var(--raised)); overflow: hidden; }
@@ -3273,11 +3278,11 @@ dialog.feedback-annotate[open] { max-height: calc(100dvh - 2 * max(16px, calc(va
 .changelog-entry[data-rich] { max-width: 1240px; }
 /* The version sits in the middle of the top (columns: free | version | tag and date), with room above it so nothing looks cut off; the same inset on both sides keeps it exactly centred under the close button's width. */
 .changelog-entry[data-rich] > h3 { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: calc(var(--bar) + 30px) calc(var(--edge) + 56px) 14px; animation: none; }
-/* At rest the header is see-through, so the light at the top of the page (below) reaches the version with no box around it. Once the notes scroll under it, a solid backing (with a soft lower edge) fades in
+/* At rest the header is see-through, so the light at the top of the page (below) reaches the version with no box around it. Once the notes scroll under it, a frosted backing (translucent, blurred, so it takes the page's own tint instead of a flat black band; soft lower edge via mask) fades in
    over the first 48px of scrolling (scroll-driven; a browser without it keeps the backing always on). */
 .changelog-entry[data-rich] > h3 { background: transparent; }
 .changelog-entry[data-rich] > h3::after { content: none; }
-.changelog-entry[data-rich] > h3::before { content: ""; position: absolute; inset: 0 0 -28px; z-index: -1; pointer-events: none; background: linear-gradient(var(--bg) calc(100% - 28px), transparent); opacity: 0; animation: changelog-header-solid linear both; animation-timeline: scroll(); animation-range: 0 48px; }
+.changelog-entry[data-rich] > h3::before { content: ""; position: absolute; inset: 0 0 -28px; z-index: -1; pointer-events: none; background: color-mix(in srgb, var(--bg) 78%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); opacity: 0; animation: changelog-header-solid linear both; animation-timeline: scroll(); animation-range: 0 48px; }
 @keyframes changelog-header-solid { to { opacity: 1; } }
 @supports not (animation-timeline: scroll()) { .changelog-entry[data-rich] > h3::before { opacity: 1; animation: none; } }
 /* The light at the top of the page: wide, soft and very faint, in the version's colour, strongest at the top edge and gone well before the notes begin. It belongs to the page, not to the header, so it scrolls away with it. */

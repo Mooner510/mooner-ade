@@ -66,6 +66,7 @@ import { cursorAuthWithoutKeychain } from './cursor-usage.js';
 import { detectShells, resolveShell, checkAgents } from './shells.js';
 import { chooseFolder } from './folder-dialog.js';
 import { createFeedbackStore, issueTitle } from './feedback-store.js';
+import { EFFORTS } from './chat-claude.js';
 import { runFeedbackDraft, FEEDBACK_MODELS, FEEDBACK_EFFORTS } from './feedback-agent.js';
 import { createFeedbackQueue } from './feedback-queue.js';
 import { DEFAULT_HUB_URL, anonymousDeviceId, fetchAnonymousStatus, postAnonymousFeedback } from './feedback-hub.js';
@@ -1095,6 +1096,20 @@ async function route(action, input, project, plugin = null) {
         if (typeof input.title !== 'string' || input.title.length > 200 || /[\u0000-\u001f]/.test(input.title)) throw fault('INVALID_INPUT', '탭 이름이 올바르지 않습니다.');
         detail.title = input.title;
       }
+      // A chat the agent opens (new<agent>, split<agent>): in the background, on the model and effort it named.
+      const opening = /^(?:new|split)(claude|codex|cursor)$/.exec(command);
+      if (input.model !== undefined || input.effort !== undefined || input.background !== undefined) {
+        if (!opening) throw fault('INVALID_INPUT', '모델과 Effort는 에이전트 채팅을 열 때만 지정할 수 있습니다.');
+        if (input.model !== undefined) {
+          if (typeof input.model !== 'string' || !(opening[1] === 'cursor' ? /^[\w.\[\],=:-]{1,200}$/ : /^[\w.\[\]-]{1,100}$/).test(input.model)) throw fault('INVALID_INPUT', '잘못된 모델입니다.');
+          detail.model = input.model;
+        }
+        if (input.effort !== undefined) {
+          if (opening[1] === 'cursor' || !EFFORTS.includes(input.effort)) throw fault('INVALID_INPUT', '잘못된 Effort입니다.');
+          detail.effort = input.effort;
+        }
+        if (input.background === true) detail.background = true;
+      }
       if (command === 'openPath') {
         detail.path = await resolveProjectFile(workspace, input.path);
         const at = (value, name) => {
@@ -1272,9 +1287,13 @@ async function route(action, input, project, plugin = null) {
           if (auth === 'key' && !agentKeys.hasKey(agent)) throw fault('API_KEY_MISSING', 'API 키가 등록되어 있지 않습니다. 설정 → AI 툴에서 등록하세요.', 409);
           // The orchestrator (from the window only) starts on its own model, not on what the project's chats last picked.
           const orchestrating = input.role === 'orchestrator' && !plugin;
-          chat = await openChat(project, id, { cwd, agent, defaults: orchestrating ? { ...defaults, ...ORCHESTRATOR_MODEL[agent], auth } : { ...defaults, ...(last && typeof last === 'object' ? last : {}), auth } });
-          // A plugin asks for the chat to be shown: windows with this project open add it as a tab.
-          if (input.show === true) broadcast(project, { type: 'plugin/chat', id, agent, cwd });
+          // A model or effort asked for by name beats everything else (the last pick, the orchestrator's own); only what this agent can apply.
+          if (input.model !== undefined && (typeof input.model !== 'string' || !(agent === 'cursor' ? /^[\w.\[\],=:-]{1,200}$/ : /^[\w.\[\]-]{1,100}$/).test(input.model))) throw fault('INVALID_INPUT', '잘못된 모델입니다.');
+          if (input.effort !== undefined && (agent === 'cursor' || !EFFORTS.includes(input.effort))) throw fault('INVALID_INPUT', '잘못된 Effort입니다.');
+          const asked = { ...(input.model !== undefined && { model: input.model }), ...(input.effort !== undefined && { effort: input.effort }) };
+          chat = await openChat(project, id, { cwd, agent, defaults: orchestrating ? { ...defaults, ...ORCHESTRATOR_MODEL[agent], ...asked, auth } : { ...defaults, ...(last && typeof last === 'object' ? last : {}), ...asked, auth } });
+          // A plugin asks for the chat to be shown: windows with this project open add it as a tab (`background`: without moving to it).
+          if (input.show === true) broadcast(project, { type: 'plugin/chat', id, agent, cwd, ...(input.background === true && { background: true }) });
         } finally { project.openingChats--; }
       }
       if (input.agent !== undefined && chat.agent !== input.agent) throw fault('INVALID_INPUT', '저장된 대화의 에이전트가 다릅니다.');

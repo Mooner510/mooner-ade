@@ -29,9 +29,10 @@ export function zipBuffer(files) {
 }
 
 // A small plugin that runs: it reports ready and a status line with its version.
-export function demoPluginZip({ id = 'hub-demo', name = 'Hub 데모', version = '1.0.0', description = 'Hub에서 받은 시험용 플러그인입니다.', ...manifest } = {}) {
+export function demoPluginZip({ id = 'hub-demo', name = 'Hub 데모', version = '1.0.0', description = 'Hub에서 받은 시험용 플러그인입니다.', notes, ...manifest } = {}) {
   const host = `process.send({ type: 'ready' });\nprocess.send({ type: 'view', view: { status: { tone: 'ok', text: '${id} ${version} 실행 중' } } });\nprocess.on('message', message => { if (message.type === 'shutdown') process.exit(0); });\n`;
-  return zipBuffer({ [`${id}/plugin.json`]: JSON.stringify({ id, name, version, apiVersion: 1, description, main: 'host.js', source: { hub: true }, ...manifest }), [`${id}/host.js`]: host });
+  // `notes` is the plugin's own history: the changelog.json it carries in its package.
+  return zipBuffer({ [`${id}/plugin.json`]: JSON.stringify({ id, name, version, apiVersion: 1, description, main: 'host.js', source: { hub: true }, ...manifest }), [`${id}/host.js`]: host, ...(notes && { [`${id}/changelog.json`]: JSON.stringify(notes) }) });
 }
 
 const token = prefix => `${prefix}${randomBytes(18).toString('base64url')}`;
@@ -45,9 +46,9 @@ export function createHubRoutes() {
     approval: 'auto', accessTtl: 3600, access: null, refresh: null, deviceId: null, refreshCalls: 0, signedOut: 0,
     // 403 access-denied on API calls (the account lost its access), 503 on the plugin list (the Hub has none ready yet).
     denied: false, unavailable: false, disabled: false,
-    publish({ id, version, name = id, description = '', grants = {}, zip }) {
-      const bytes = zip ?? demoPluginZip({ id, name, version, description });
-      hub.plugins.set(id, { id, version, name, description, grants, zip: bytes, sha256: sha256(bytes), size: bytes.length, publishedAt: Date.now() });
+    publish({ id, version, name = id, description = '', grants = {}, notes, zip }) {
+      const bytes = zip ?? demoPluginZip({ id, name, version, description, notes });
+      hub.plugins.set(id, { id, version, name, description, grants, notes, zip: bytes, sha256: sha256(bytes), size: bytes.length, publishedAt: Date.now() });
     },
     // The next call with the current access token is told it ran out; the refresh token still works.
     expireAccess() { hub.access = null; },
@@ -66,7 +67,7 @@ export function createHubRoutes() {
   };
   const send = (res, status, body, headers = {}) => { res.writeHead(status, { 'content-type': 'application/json', ...headers }); res.end(JSON.stringify(body)); };
   const error = (res, status, code, message = code) => send(res, status, { error: { code, message } });
-  const entry = plugin => ({ id: plugin.id, name: plugin.name, version: plugin.version, description: plugin.description, size: plugin.size, sha256: plugin.sha256, grants: { terminal: false, mcp: false, workspace: false, feedback: false, header: false, ...plugin.grants }, publishedAt: plugin.publishedAt });
+  const entry = plugin => ({ id: plugin.id, name: plugin.name, version: plugin.version, description: plugin.description, size: plugin.size, sha256: plugin.sha256, grants: { terminal: false, mcp: false, workspace: false, feedback: false, header: false, ...plugin.grants }, publishedAt: plugin.publishedAt, ...(plugin.notes && { notes: plugin.notes }) });
   const issue = () => { hub.access = token('aha_'); hub.refresh = token('ahr_'); return { accessToken: hub.access, refreshToken: hub.refresh, accessExpiresIn: hub.accessTtl }; };
 
   // Resolves true when the request was one of the Hub's plugin-market routes (and answered). `/__test/*` is how a script in another
@@ -83,7 +84,7 @@ export function createHubRoutes() {
       if (req.method === 'GET' && path === '/__test/requests') return send(res, 200, { requests: hub.requests, refreshCalls: hub.refreshCalls, signedOut: hub.signedOut }), true;
       if (req.method === 'POST' && path === '/__test/publish') {
         if (typeof body.id !== 'string' || typeof body.version !== 'string') return error(res, 400, 'bad-request'), true;
-        hub.publish({ id: body.id, version: body.version, name: body.name ?? body.id, description: body.description ?? '', grants: body.grants ?? {}, zip: demoPluginZip({ id: body.id, name: body.name ?? body.id, version: body.version, description: body.description ?? '', ...body.manifest }) });
+        hub.publish({ id: body.id, version: body.version, name: body.name ?? body.id, description: body.description ?? '', grants: body.grants ?? {}, notes: body.notes, zip: demoPluginZip({ id: body.id, name: body.name ?? body.id, version: body.version, description: body.description ?? '', notes: body.notes, ...body.manifest }) });
         return send(res, 200, { ok: true }), true;
       }
       if (req.method === 'POST' && path === '/__test/state') {

@@ -116,6 +116,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // This chat's secret for the agent bus header (chat-prompt.js busPrompt). Made with the chat, before its first message (the agent bus may write to it
   // before it ever started) and saved with the first send, so every start of the chat gets the same prompt.
   if (!meta.busTag) meta.busTag = randomBytes(12).toString('base64url');
+  const projectCwd = cwd; // the project's own folder: where /clear brings the chat back to, whatever folder (a worktree) it moved to or lost
   cwd = meta.cwd ?? cwd;
   let events = [], seq = 0;
   try {
@@ -295,7 +296,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // `cursorSurfaceLive` flips once that pick is echoed, and only then do the new model's Effort and options replace the ones on screen (one change, not two).
   let cursorModelHold = null, cursorSurfaceLive = true, cursorModeHold = null, cursorAppliedModel = null;
   const copiedBlobs = new Set(); // blob ids already archived for this chat; later checkpoints only copy what is new
-  let child = null, protocol = null, closed = false, turnOpen = false, followText = '', turnSeq = 0, restartAfterTurn = false, idleTimer = null, writing = Promise.resolve(), publishTimer = null, lastCommandOutput = null;
+  let child = null, protocol = null, closed = false, turnOpen = false, followText = '', turnSeq = 0, restartAfterTurn = false, idleTimer = null, idleStopped = null, writing = Promise.resolve(), publishTimer = null, lastCommandOutput = null;
   let reopened = false, activityTimer = null; // reopened: the turn is "open" only because background output arrived after a `result`
   let compacting = false; // the CLI is summarizing: it says nothing for up to minutes, so a reopened turn must not fall back to idle meanwhile
   // Claude: the message streaming right now per subagent ('' = main thread). Text deltas name no message; they belong to the latest start of their own stream.
@@ -435,7 +436,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // and comes back with session/load. `idleMs` (tests) sets the wait for every agent.
     clearTimeout(idleTimer);
     // Background subagents live in the child: it is kept while any of them runs (a silent leak of `liveTasks` ends with the child's exit or the chat's close).
-    if (child && quiet()) { const proc = child; idleTimer = setTimeout(() => { if (child === proc && quiet()) killAgentTree(proc); }, idleMs ?? (agent === 'cursor' ? CURSOR_IDLE_MS : IDLE_MS)); idleTimer.unref(); }
+    if (child && quiet()) { const proc = child; idleTimer = setTimeout(() => { if (child === proc && quiet()) { idleStopped = proc; killAgentTree(proc); } }, idleMs ?? (agent === 'cursor' ? CURSOR_IDLE_MS : IDLE_MS)); idleTimer.unref(); }
   };
   // The view of the world the status line shows, derived from events so that a replayed transcript gives the same numbers.
   function fold(event, replay = false) {
@@ -1101,7 +1102,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const wasTurn = turnOpen;
       child = null; protocol?.dispose(); protocol = null; turnOpen = false; reopened = false; compacting = false; clearTimeout(activityTimer); clearApprovals(); controls.clear(); dropSteers(); streamIds.clear(); toolInputSize.clear(); state.liveTasks = []; foregroundTasks.clear(); subTools.clear(); // A turn cut off before its result still spent these tokens.
       nextMessage(null); state.tokens = addTokens(state.tokens, turnDone); resetLive();
-      const abort = !closed && !agentExitBenign(code, signal);
+      // The idle stop is ADE's own doing: on Windows taskkill ends the CLI with exit code 1, which is not a failure to show.
+      const abort = !closed && idleStopped !== proc && !agentExitBenign(code, signal);
       const fail = (message, { store = true } = {}) => {
         state.error = message;
         if (store) emit({ kind: 'error', message, recoverable: canRetryTurn() });
@@ -1835,7 +1837,14 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       meta.resumeAt = undefined; meta.fork = false;
       clearApprovals(); dropSteers(false); turnOpen = false; meta.sessionId = undefined; meta.sessionAllow = undefined; meta.allowTools = undefined; meta.costBase = 0; if (meta.limit?.stop) delete meta.limit.stop; state.sessionId = null; state.costUsd = agent === 'claude' ? 0 : null; state.contextTokens = 0; state.tokens = zero(); resetLive(); state.turns = 0; state.durationMs = 0;
       mirroredName = '';
-      emit({ kind: 'divider', reason: 'clear' }); await saveMeta(); setStatus();
+      // A new conversation always starts in the project itself: the worktree it was moved into may be finished, merged or already removed (a start in a missing folder fails),
+      // and there is no session left to carry along. The worktree is not touched: the chat still keeps it and can go back in from the thread.
+      const left = cwd, moved = !samePath(left, projectCwd) || Boolean(meta.worktreePath);
+      if (moved) { cwd = state.cwd = projectCwd; meta.worktreePath = undefined; }
+      emit({ kind: 'divider', reason: 'clear' });
+      if (moved) emit({ kind: 'worktree', phase: 'exit', path: projectCwd, from: left, by: 'user' });
+      await saveMeta(); setStatus();
+      if (moved) await refreshWorktree();
     },
     async close({ forget = false, archiveAs } = {}) {
       if (closed) return;
