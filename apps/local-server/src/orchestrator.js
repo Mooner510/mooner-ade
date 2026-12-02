@@ -34,6 +34,11 @@ const typed = event => (event.kind === 'user' || (event.kind === 'steer' && even
 // The answer asks the user something: its last line is a question, or it ends with a choice form (ui blocks).
 const asks = text => { const tail = text.trim().split('\n').filter(line => line.trim() && !line.startsWith('```')).at(-1) ?? ''; return /[?？]\s*\**\s*$/.test(tail) || /"form"/.test(text.slice(-1500)); };
 
+// A bus message the orchestrator chat sent (open_agent or agent_bus send_message): ADE's own line above the "---" says so. Below it is the sending
+// agent's text, so the same words there count for nothing.
+const ORCHESTRATOR_LINE = 'ADE verified: the sender is the orchestrator the user appointed';
+const fromOrchestrator = text => text.startsWith('[ADE agent bus') && text.split('\n---\n')[0].split('\n').some(line => line.startsWith(ORCHESTRATOR_LINE));
+
 // One pass over a chat's events: the user's requests and how each ended, the chat's last turn whoever started it (the user, the orchestrator, another
 // agent), the last answer and result, the time of the last event, and the files its turns changed (paths from the repository top, chat-snapshots.js).
 export function digestEvents(events) {
@@ -41,7 +46,7 @@ export function digestEvents(events) {
   let turn = null, lastAnswer = null, lastResult = null, lastEventAt = 0, limitStop = null, error = null;
   for (const event of events) {
     if (Number.isFinite(event.at)) lastEventAt = Math.max(lastEventAt, event.at);
-    if (event.kind === 'user' && typeof event.text === 'string' && event.text.trim()) { turn = { at: event.at ?? 0, state: 'working' }; limitStop = null; error = null; }
+    if (event.kind === 'user' && typeof event.text === 'string' && event.text.trim()) { turn = { at: event.at ?? 0, state: 'working', ...(fromOrchestrator(event.text) && { by: 'orchestrator' }) }; limitStop = null; error = null; }
     if (typed(event)) { requests.push({ at: event.at ?? 0, text: event.text.trim(), state: 'working' }); limitStop = null; error = null; continue; }
     if (event.kind === 'message' && event.role !== 'user' && !event.parentToolUseId) { const text = answerText(event); if (text) lastAnswer = { at: event.at ?? 0, text }; }
     else if (event.kind === 'result') {
@@ -140,7 +145,7 @@ export async function overview(projects, { now = Date.now(), settings = ORCHESTR
       const flags = role === 'orchestrator' ? [] : judge({ status: state.status, digest, git: judged, approvals: approvals.length }, { now, stallMinutes: settings.stallMinutes });
       const tab = tabOf(project, id), last = digest.requests.at(-1);
       agents.push({ id, projectId: project.id, project: project.name, ...(tab && { tabId: tab.id, ...(tab.title && { tabTitle: tab.title }) }), agent: chat.agent, title: state.chatTitle || '', status: state.status, ...(role && { role }),
-        permissionMode: state.permissionMode, startedAt: state.startedAt, lastEventAt: digest.lastEventAt, turnAt: digest.turn?.at ?? 0, flags, git: repo,
+        permissionMode: state.permissionMode, startedAt: state.startedAt, lastEventAt: digest.lastEventAt, turnAt: digest.turn?.at ?? 0, ...(digest.turn && { turnState: digest.turn.state }), ...(digest.turn?.by && { turnBy: digest.turn.by }), flags, git: repo,
         lastRequest: last ? { at: last.at, text: clip(last.text, 240), state: last.state } : null, lastAnswer: digest.lastAnswer ? { at: digest.lastAnswer.at, text: clipEnd(plain(digest.lastAnswer.text), 400) } : null,
         ...(digest.limitStop && { limit: digest.limitStop }), ...(digest.error && { error: digest.error }) });
       if (role === 'orchestrator') continue;
