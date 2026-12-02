@@ -4,7 +4,8 @@
 //   node scripts/perf/census.mjs [--seconds 60] [--root <pid> ...] [--out file.json] [--label text]
 // Without --root it reads the session in VERIFY_OUT (scripts/perf/session.mjs or session.mjs new): its server pids, and, when that server was
 // started with ADE_PERF_COUNT=1, its request and message counters (perf/counters). An installed app: --root <Electron main pid>.
-// Processes under an agent CLI (claude, codex, cursor-agent) are the agent's own work and are left out.
+// Processes under an agent CLI (claude, codex, cursor-agent) or inside a terminal's shell are the agent's or the user's own work and are left out,
+// and so are the harness's own requests (verify/*, perf/*). Dev-only processes (the Vite esbuild service) are listed apart from the RSS total.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,6 +19,7 @@ const roots = new Set((all('--root').length ? all('--root') : session?.serverPid
 if (!roots.size) { console.error('측정할 프로세스가 없습니다: --root <pid> 또는 VERIFY_OUT 세션을 주세요.'); process.exit(2); }
 
 const AGENT = /(^|\/)(claude|codex|cursor-agent)(\s|$)|@anthropic-ai\/claude-code|@openai\/codex/;
+const SHELL = /^-?(\/\S*\/)?(zsh|bash|sh|fish|pwsh|powershell|cmd)(\.exe)?(\s+-[il]+)*\s*$/i, DEV = /\/esbuild\b|\/vite\b/;
 const listing = () => execFileSync('ps', ['-A', '-o', 'pid=,ppid=,rss=,args='], { encoding: 'utf8', maxBuffer: 1 << 24 }).trim().split('\n').flatMap(line => {
   const match = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/);
   return match ? [{ pid: +match[1], ppid: +match[2], rss: +match[3], args: match[4] }] : [];
@@ -28,6 +30,7 @@ function owner(row, byPid) {
     if (roots.has(at.pid)) return at === row ? null : at.pid;
     const parent = byPid.get(at.ppid);
     if (parent && AGENT.test(parent.args)) return null;
+    if (parent && roots.has(parent.pid) && at !== row && SHELL.test(at.args)) return null;
     at = parent;
   }
   return null;
@@ -63,17 +66,21 @@ clearInterval(timer);
 const after = await counters(false);
 const rows = listing(), byPid = new Map(rows.map(row => [row.pid, row]));
 const tree = rows.filter(row => roots.has(row.pid) || owner(row, byPid) !== null);
+const app = tree.filter(row => !DEV.test(row.args)), harness = action => /^(verify|perf)\//.test(action);
+if (after) for (const action of Object.keys(after.api)) if (harness(action)) delete after.api[action];
 
 const result = {
   label, seconds, at: new Date().toISOString(), roots: [...roots],
   spawned: Object.fromEntries([...started].sort((a, b) => b[1] - a[1])), spawnedTotal: [...started.values()].reduce((sum, n) => sum + n, 0),
-  rssMb: Math.round(tree.reduce((sum, row) => sum + row.rss, 0) / 1024), processes: tree.length,
+  rssMb: Math.round(app.reduce((sum, row) => sum + row.rss, 0) / 1024), processes: app.length,
+  tree: tree.map(row => ({ pid: row.pid, rssMb: Math.round(row.rss / 1024), command: name(row.args), dev: DEV.test(row.args) })),
   ...(after && { api: after.api, ws: after.ws })
 };
 const out = opt('--out');
 if (out) writeFileSync(out, JSON.stringify(result, null, 2));
 console.log(`${label ? `[${label}] ` : ''}${seconds}초: 새 프로세스 ${result.spawnedTotal}개, 트리 ${result.processes}개 ${result.rssMb}MB`);
 for (const [command, count] of Object.entries(result.spawned)) console.log(`  ${String(count).padStart(4)}  ${command}`);
+for (const row of result.tree) console.log(`  rss ${String(row.rssMb).padStart(5)}MB  ${row.command}${row.dev ? ' (개발용, 합계 제외)' : ''}`);
 if (after) {
   const total = map => Object.values(map).reduce((sum, item) => sum + item.count, 0);
   console.log(`API 요청 ${total(after.api)}개, WS 메시지 ${total(after.ws)}개 (${Math.round(Object.values(after.ws).reduce((sum, item) => sum + item.bytes, 0) / 1024)}KB)`);
