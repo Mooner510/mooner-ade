@@ -989,6 +989,8 @@ ${where}`, [
     if (from) { const tree = treeOf(from); if (tree) commitFor(from, remove(tree, from)); }
     const existing = refs.paneTabs.current.find(tab => isOrchestratorTab(tab.pane));
     if (existing) { selectTab(existing.id); return; }
+    // The orchestrator is appointed in the PC's own window only (docs/ORCHESTRATOR.md); the PC would drop the tab's pin anyway (ui-state.js keepOrchestrator).
+    if (isRemote) throw new Error('오케스트레이터는 PC에서 열 수 있습니다.');
     const list = refs.paneTabs.current.filter(tab => tab.pane || tab.id !== refs.activeTab.current);
     if (list.length >= 16) throw new Error('프로젝트당 최대 16개 탭을 열 수 있습니다.');
     const leaf: Leaf = { ...chatLeaf(undefined, 'claude'), orchestrator: true }, tab: PaneTab = { id: newId(), title: '오케스트레이터', pane: leaf };
