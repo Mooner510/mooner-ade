@@ -3,7 +3,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 
-const percent = value => Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+const percent = value => Math.max(0, Math.min(100, Number((Number(value) || 0).toFixed(2))));
 const num = value => { const n = Number(value); return Number.isFinite(n) ? n : null; };
 
 export function cursorAppSupport({ env = process.env, home = os.homedir(), platform = process.platform } = {}) {

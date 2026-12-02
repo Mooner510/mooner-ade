@@ -32,8 +32,8 @@ const providerNames = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor' 
 const providers = ['claude', 'codex', 'cursor'] as const;
 const num = (value: number) => Math.round(value).toLocaleString('ko-KR');
 const axisNum = (value: number) => value >= 10000 ? `${(value / 10000).toFixed(value >= 100000 ? 0 : 1)}만` : num(value);
-const money = (value: number | null) => value === null ? '—' : `$${value.toFixed(2)}`;
-const percent = (value: number | null) => value == null ? '—' : `${(value * 100).toFixed(1)}%`;
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+const money = (value: number | null) => value === null ? '—' : usd.format(value);
 const when = (at: number) => new Date(at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 const monthDay = (stamp: string) => stamp.slice(5).replace('-', '/');
 const PAGE_SIZE = 50;
@@ -207,8 +207,7 @@ export function UsageReview({ onClose }: { onClose(): void }) {
           <div className="stats-tiles">
             <StatTile label="턴" value={num(session.summary.turns)} />
             <StatTile label="토큰 가중치" value={num(session.summary.weight)} />
-            <StatTile label="보고 비용" value={money(session.summary.costUsd)} />
-            <StatTile label="캐시 적중률" value={percent(session.summary.cacheHitRate)} />
+            <StatTile label="기록된 비용" value={money(session.summary.costUsd)} />
           </div>
           <UsageAssessment report={session.report} copy />
           <section className="stats-panel">
@@ -220,16 +219,15 @@ export function UsageReview({ onClose }: { onClose(): void }) {
         </>}
       </> : <>
         {error && <p className="stats-error" role="alert">{error}</p>}
-        {!data && loading && <p className="stats-empty" role="status">사용 기록을 불러오는 중…</p>}
-        {data && !error && (data.turns === 0 ? <div className="review-empty">
+        {loading && <p className="stats-empty" role="status">사용 기록을 불러오는 중…</p>}
+        {data && !loading && !error && (data.turns === 0 ? <div className="review-empty">
           <Icon name="chart" size={28} /><strong>이 조건에 맞는 사용 기록이 없어요.</strong><span>기간이나 필터를 변경해 보세요.</span>
         </div> : page === 'overview' ? <>
           <div className="stats-tiles">
             <StatTile label="사용 턴" value={num(data.turns)} />
             <StatTile label="세션" value={num(data.sessions)} />
             <StatTile label="토큰 가중치" value={num(data.weight)} />
-            <StatTile label="보고 비용" value={money(data.costUsd)} hint={data.unknownCostTurns > 0 ? `${num(data.unknownCostTurns)}턴 비용 미제공` : undefined} />
-            <StatTile label="캐시 적중률" value={percent(data.cacheHitRate)} />
+            <StatTile label="기록된 비용" value={money(data.costUsd)} hint={data.unknownCostTurns > 0 ? `${num(data.unknownCostTurns)}턴 비용 미제공` : undefined} />
           </div>
           <UsageAssessment report={data.report} copy />
           <div className="review-charts">

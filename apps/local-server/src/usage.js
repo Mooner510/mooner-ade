@@ -48,12 +48,14 @@ export async function readCodexLogin({ env = process.env, home = os.homedir(), r
 }
 
 const percent = value => Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+// Keep fractional utilization in plan windows so a measured 19.8% stays 19.8% in the ledger.
+const windowPercent = value => Math.min(100, Math.max(0, Number(value) || 0));
 const windowKey = seconds => seconds <= 6 * 3600 ? 'session' : seconds >= 6 * 86400 ? 'weekly' : 'other';
 
 // { five_hour: { utilization, resets_at }, seven_day: … } from api.anthropic.com/api/oauth/usage.
 export function parseClaudeUsage(body) {
   const windows = [];
-  const add = (key, label, value) => { if (value && value.utilization !== null && value.utilization !== undefined) windows.push({ key, label, percent: percent(value.utilization), resetsAt: Date.parse(value.resets_at) || null }); };
+  const add = (key, label, value) => { if (value?.utilization != null && Number.isFinite(Number(value.utilization))) windows.push({ key, label, percent: windowPercent(value.utilization), resetsAt: Date.parse(value.resets_at) || null }); };
   add('session', '5시간', body?.five_hour);
   add('weekly', '주간', body?.seven_day);
   // Per-model weekly windows come in `limits`: { kind: 'weekly_scoped', percent, resets_at, scope: { model: { display_name: 'Fable' } } } (percent is on the same 0-100 scale as utilization).
@@ -84,10 +86,10 @@ export const claudeWindowsForPlan = (windows, plan) => /ultra/i.test(plan || '')
 export function parseCodexUsage(body, now = Date.now()) {
   const windows = [];
   for (const value of [body?.rate_limit?.primary_window, body?.rate_limit?.secondary_window]) {
-    if (!value) continue;
+    if (value?.used_percent == null || !Number.isFinite(Number(value.used_percent))) continue;
     const seconds = Number(value.limit_window_seconds) || 0, key = windowKey(seconds);
     const resetsAt = value.reset_at ? Number(value.reset_at) * 1000 : value.reset_after_seconds !== undefined ? now + Number(value.reset_after_seconds) * 1000 : null;
-    windows.push({ key, label: key === 'session' ? '5시간' : key === 'weekly' ? '주간' : `${Math.round(seconds / 3600)}시간`, percent: percent(value.used_percent), resetsAt });
+    windows.push({ key, label: key === 'session' ? '5시간' : key === 'weekly' ? '주간' : `${Math.round(seconds / 3600)}시간`, percent: windowPercent(value.used_percent), resetsAt });
   }
   return windows;
 }
@@ -112,10 +114,10 @@ export function parseCodexLogLine(line) {
   if (!limits) return null;
   const at = Date.parse(entry.timestamp) || 0, windows = [];
   for (const value of [limits.primary, limits.secondary]) {
-    if (!value) continue;
+    if (value?.used_percent == null || !Number.isFinite(Number(value.used_percent))) continue;
     const key = windowKey((Number(value.window_minutes) || 0) * 60);
     const resetsAt = value.resets_at ? Number(value.resets_at) * 1000 : value.resets_in_seconds !== undefined && at ? at + Number(value.resets_in_seconds) * 1000 : null;
-    windows.push({ key, label: key === 'session' ? '5시간' : key === 'weekly' ? '주간' : `${Math.round(value.window_minutes / 60)}시간`, percent: percent(value.used_percent), resetsAt });
+    windows.push({ key, label: key === 'session' ? '5시간' : key === 'weekly' ? '주간' : `${Math.round(value.window_minutes / 60)}시간`, percent: windowPercent(value.used_percent), resetsAt });
   }
   const codexCredits = parseCodexCredits(limits);
   return windows.length || codexCredits ? { at, windows, ...(codexCredits && { codexCredits }) } : null;
