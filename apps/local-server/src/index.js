@@ -269,7 +269,7 @@ function applyAppState(state) {
     idleCompactSetting = idle;
     for (const project of projects.values()) for (const chat of project.chats.values()) chat.resyncIdleCompact?.();
   }
-  wakatime.configure(state?.settings?.wakatime === true);
+  wakatime.configure(state?.settings?.wakatime === true, { ai: state?.settings?.wakatimeAiSync === true });
   wakatimeBackground = state?.settings?.wakatimeBackground !== false;
 }
 async function readJson(file, fallback) {
@@ -480,7 +480,7 @@ async function adoptChats(project) {
   }
 }
 // A chat is busy while it answers, waits for an approval or still runs a background subagent.
-const chatBusy = chat => { const { status, liveTasks } = chat.state(); return status === 'working' || status === 'attention' || Boolean(liveTasks?.length); };
+const chatBusy = chat => chat.busy();
 // Releases everything a project holds. Without `force`, live terminals make it refuse so work is not killed by accident.
 // `detach` (server shutdown) leaves pty-host terminals running for the next server instead of killing them.
 // `keepChats` (default: with `detach`) leaves hosted chat agents running too; a plain quit ends them.
@@ -2090,21 +2090,27 @@ function pluginWorkspace(message) {
 // Keeps a plugin session that stopped reading from piling up output in this process.
 const pluginBufferTimer = setInterval(() => { for (const client of [...pluginSessions.values()]) if (client.bufferedAmount > PLUGIN_BUFFER) client.close(); }, 1000);
 pluginBufferTimer.unref();
-// While a window is connected the ADE counts as in use: the active project gets an app heartbeat, as "ai coding" when one of its
-// agents is working, and with `wakatimeBackground` so do other projects whose agents are working.
-// wakatime-cli also picks up Claude/Codex transcripts on each call.
+// While a window is connected the ADE counts as in use: the active project gets an app heartbeat, and with `wakatimeBackground` so do
+// other projects whose agents (terminal or chat) are working. A plugin's quiet session (no person behind it) does not count; a remote
+// window through a plugin does.
+// The category is always "coding": wakatime-cli 2.28 drops a plugin's "ai coding" heartbeats once `--sync-ai-disabled` is passed, and
+// that flag is what keeps each call from re-reading every transcript. AI activity comes from the CLI's own sync (`wakatimeAiSync`).
 applyAppState(await readJson(path.join(dataRoot, 'app-state.json'), null));
 applyMcpServers();
-const agentWorking = project => [...project.terminals.values()].some(terminal => !terminal.exited && terminal.status.status?.state === 'working');
-let wakatimeTurn = 0;
+const agentWorking = project => [...project.terminals.values()].some(terminal => !terminal.exited && terminal.status.status?.state === 'working')
+  || [...project.chats.values()].some(chat => chat.working());
 function wakatimePulse() {
-  if (!wakatime.enabled || !clients.size) return;
-  const beat = (project, category) => ({ entity: 'MoonerADE', entityType: 'app', folder: project.root, project: path.basename(project.root), category });
-  const active = projects.get(activeProjectId), beats = active ? [beat(active, agentWorking(active) ? 'ai coding' : 'coding')] : [];
-  if (wakatimeBackground) for (const project of projects.values()) if (project !== active && agentWorking(project)) beats.push(beat(project, 'ai coding'));
-  if (beats.length < 2) { if (beats.length) wakatime.heartbeat(beats[0]); return; }
-  // WakaTime credits each heartbeat with the time until the next one across all projects, so busy projects take turns every tick to split it evenly.
-  wakatime.heartbeat({ ...beats[wakatimeTurn++ % beats.length], force: true });
+  if (!wakatime.enabled) return;
+  const windowOpen = [...clients].some(client => !client.quiet);
+  const beat = project => ({ entity: 'MoonerADE', entityType: 'app', folder: project.root, project: path.basename(project.root) });
+  const active = windowOpen ? projects.get(activeProjectId) : null, beats = active ? [beat(active)] : [];
+  let agentWorked = false;
+  for (const project of projects.values()) {
+    if (!agentWorking(project)) continue;
+    agentWorked = true;
+    if (windowOpen && wakatimeBackground && project !== active) beats.push(beat(project));
+  }
+  wakatime.pulse(beats, { agentWorked });
 }
 const wakatimeTimer = setInterval(wakatimePulse, PULSE / 4);
 wakatimeTimer.unref();

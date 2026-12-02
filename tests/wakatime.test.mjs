@@ -1,14 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { createWakaTime, findWakaTimeCli, heartbeatArgs, pluginName, PULSE } from '../apps/local-server/src/wakatime.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import { AI_SYNC_EVERY, aiSyncSlot, createWakaTime, findWakaTimeCli, heartbeatArgs, pluginName, PULSE } from '../apps/local-server/src/wakatime.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
-function harness() {
+function harness({ claim = () => true } = {}) {
   let clock = 1_000_000;
-  const calls = [];
-  const wakatime = createWakaTime({ version: '1.2.3', find: () => '/cli', run: async (file, args) => { calls.push(args); return ''; }, now: () => clock });
-  return { wakatime, calls, advance(ms) { clock += ms; } };
+  const calls = [], inputs = [];
+  const wakatime = createWakaTime({ version: '1.2.3', find: () => '/cli', run: async (file, args, input) => { calls.push(args); inputs.push(input); return ''; }, now: () => clock, claimAiSync: claim });
+  return { wakatime, calls, inputs, advance(ms) { clock += ms; } };
 }
 
 test('the ~/.wakatime install wins over PATH, and the platform build name is mapped', () => {
@@ -19,27 +21,73 @@ test('the ~/.wakatime install wins over PATH, and the platform build name is map
   assert.equal(findWakaTimeCli({ home, platform: 'darwin', arch: 'arm64', env: {}, exists: () => false }), null);
 });
 
-test('heartbeat arguments carry the app entity, project fallback and write flag', () => {
-  assert.deepEqual(heartbeatArgs({ entity: 'MoonerADE', entityType: 'app', folder: '/p/demo', project: 'demo', category: 'ai coding', plugin: 'x/1' }),
-    ['--entity', 'MoonerADE', '--entity-type', 'app', '--category', 'ai coding', '--plugin', 'x/1', '--project-folder', '/p/demo', '--alternate-project', 'demo']);
-  assert.deepEqual(heartbeatArgs({ entity: '/p/a.ts', write: true, plugin: 'x/1' }), ['--entity', '/p/a.ts', '--entity-type', 'file', '--category', 'coding', '--plugin', 'x/1', '--write']);
+test('heartbeat arguments carry the app entity, project fallback, write flag and time, and never re-read AI transcripts', () => {
+  assert.deepEqual(heartbeatArgs({ entity: 'MoonerADE', entityType: 'app', folder: '/p/demo', project: 'demo', plugin: 'x/1', time: 12.5 }),
+    ['--entity', 'MoonerADE', '--entity-type', 'app', '--category', 'coding', '--plugin', 'x/1', '--project-folder', '/p/demo', '--alternate-project', 'demo', '--time', '12.5', '--sync-ai-disabled']);
+  assert.deepEqual(heartbeatArgs({ entity: '/p/a.ts', write: true, plugin: 'x/1' }), ['--entity', '/p/a.ts', '--entity-type', 'file', '--category', 'coding', '--plugin', 'x/1', '--write', '--sync-ai-disabled']);
 });
 
-test('nothing is sent until enabled, and repeats of the same activity wait for the pulse', async () => {
+const app = folder => ({ entity: 'MoonerADE', entityType: 'app', folder, project: folder.split('/').pop() });
+
+test('nothing is sent until enabled, and one project repeats only after the pulse', async () => {
   const { wakatime, calls, advance } = harness();
-  const beat = { entity: 'MoonerADE', entityType: 'app', folder: '/p' };
-  assert.equal(wakatime.heartbeat(beat), false);
+  assert.equal(wakatime.pulse([app('/p/a')]), false);
   wakatime.configure(true);
-  assert.equal(wakatime.heartbeat(beat), true); await tick();
-  assert.equal(wakatime.heartbeat(beat), false);
-  assert.equal(wakatime.heartbeat({ ...beat, category: 'ai coding' }), true, 'a category change is new activity'); await tick();
-  advance(PULSE);
-  assert.equal(wakatime.heartbeat({ ...beat, category: 'ai coding' }), true); await tick();
-  assert.equal(wakatime.heartbeat({ entity: '/p/a.ts', write: true }), true);
-  assert.equal(wakatime.heartbeat({ entity: '/p/a.ts', write: true }), true, 'saves are never throttled');
-  assert.equal(wakatime.heartbeat({ ...beat, category: 'ai coding', force: true }), true, 'forced turns skip the pulse');
-  assert.equal(calls.length, 6);
+  assert.equal(wakatime.pulse([app('/p/a')]), true, 'the first beat goes out at once'); await tick();
   assert.ok(calls[0].includes('MoonerADE/1.2.3 MoonerADE-wakatime/1.2.3'));
+  assert.ok(calls[0].includes('--sync-ai-disabled'));
+  for (let i = 0; i < 3; i++) { advance(PULSE / 4); assert.equal(wakatime.pulse([app('/p/a')]), false); }
+  advance(PULSE / 4);
+  assert.equal(wakatime.pulse([app('/p/a')]), true); await tick();
+  assert.equal(calls.length, 2, 'one CLI call per pulse');
+});
+
+test('busy projects take turns tick by tick, and a pulse sends them all in one CLI call with their own times', async () => {
+  const { wakatime, calls, inputs, advance } = harness();
+  wakatime.configure(true);
+  const beats = [app('/p/a'), app('/p/b')];
+  wakatime.pulse(beats); await tick();
+  for (let i = 0; i < 4; i++) { advance(PULSE / 4); wakatime.pulse(beats); await tick(); }
+  assert.equal(calls.length, 2);
+  const last = calls[1];
+  assert.ok(last.includes('--extra-heartbeats'));
+  const extra = JSON.parse(inputs[1]);
+  assert.equal(extra.length, 3, 'three earlier ticks ride along on stdin');
+  assert.deepEqual(extra.map(beat => beat.alternate_project), ['b', 'a', 'b']);
+  assert.ok(extra.every(beat => beat.type === 'app' && beat.category === 'coding' && beat.project_folder));
+  assert.deepEqual(extra.map(beat => beat.time), [1_000_000 + PULSE / 4, 1_000_000 + PULSE / 2, 1_000_000 + 3 * PULSE / 4].map(ms => ms / 1000));
+  assert.equal(last[last.indexOf('--alternate-project') + 1], 'a', 'the newest tick is the heartbeat itself');
+});
+
+test('AI activity syncs only when turned on, after an agent worked, at most once per period across servers', async () => {
+  let free = true;
+  const { wakatime, calls, advance } = harness({ claim: () => free });
+  wakatime.configure(true);
+  wakatime.pulse([], { agentWorked: true }); await tick();
+  assert.equal(calls.length, 0, 'off by default');
+  wakatime.configure(true, { ai: true });
+  assert.equal(wakatime.aiSync, true);
+  assert.equal(wakatime.pulse([]), false, 'nothing worked since it was turned on');
+  assert.equal(wakatime.pulse([], { agentWorked: true }), true); await tick();
+  assert.deepEqual(calls.at(-1), ['--sync-ai-activity', '--plugin', 'MoonerADE/1.2.3 MoonerADE-wakatime/1.2.3']);
+  free = false;
+  assert.equal(wakatime.pulse([], { agentWorked: true }), false, 'another server took this period');
+  free = true; advance(AI_SYNC_EVERY);
+  assert.equal(wakatime.pulse([]), true, 'the pending sync runs in the next period'); await tick();
+  assert.equal(calls.filter(args => args[0] === '--sync-ai-activity').length, 2);
+  wakatime.configure(false);
+  assert.equal(wakatime.aiSync, false);
+});
+
+test('the AI sync slot is taken by exactly one claimant per period', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ade-waka-slot-'));
+  try {
+    const one = aiSyncSlot({ dir, every: 1000 }), two = aiSyncSlot({ dir, every: 1000 });
+    assert.equal(one(5_000), true);
+    assert.equal(two(5_500), false);
+    assert.equal(two(6_000), true);
+    assert.deepEqual(fs.readdirSync(dir), ['6'], 'old periods are cleared');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('the plugin name keeps its case, which WakaTime shows as the editor name', () => {
@@ -72,10 +120,10 @@ test('a missing CLI and CLI failures are reported in status', async () => {
   let cli = null;
   const wakatime = createWakaTime({ version: '1', find: () => cli, run: async () => { throw Object.assign(new Error('API 키가 올바르지 않습니다.'), { code: 104 }); } });
   wakatime.configure(true);
-  assert.equal(wakatime.heartbeat({ entity: 'MoonerADE', entityType: 'app' }), false);
+  assert.equal(wakatime.pulse([app('/p/a')]), false);
   assert.match((await wakatime.status()).lastError, /wakatime-cli/);
   cli = '/cli'; wakatime.configure(false); wakatime.configure(true);
-  assert.equal(wakatime.heartbeat({ entity: 'MoonerADE', entityType: 'app' }), true); await tick(); await tick();
+  assert.equal(wakatime.pulse([app('/p/a')]), true); await tick(); await tick();
   const status = await wakatime.status();
   assert.equal(status.lastError, 'API 키가 올바르지 않습니다.');
   assert.equal(status.lastSent, 0);

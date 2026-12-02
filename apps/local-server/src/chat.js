@@ -1346,6 +1346,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (retry) await this.send(retryText(picked), [], { steer: turnOpen, by: 'ade' });
     },
     state: shown,
+    // The parts of the state a poll needs, without building the whole state (`shown`).
+    busy: () => state.status === 'working' || state.status === 'attention' || state.liveTasks.length > 0,
+    working: () => state.status === 'working',
     // What the user typed in this chat (not messages from other agents, plugins or ADE itself: those carry `by`), newest first. The agent bus quotes it, in full, to the chat it messages: ADE reads it from the
     // chat's own record, so the receiver sees what the user actually asked for and no agent can reword, shorten or invent it. A queued steer counts (the user typed it
     // already); its later 'applied' event repeats the same text and is skipped.
