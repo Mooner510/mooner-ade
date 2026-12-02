@@ -190,3 +190,43 @@ dialog.orch-modal { width: min(520px, 94vw); padding: 14px; background: var(--bg
 .orch-app figcaption small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: var(--mono); font-size: 11px; }
 .orch-app figcaption .icon-btn:first-of-type { margin-left: auto; }
 .orch-app iframe { display: block; width: 100%; height: min(520px, 60vh); border: 0; background: #fff; }
+
+/* ---- projects: the list under the tasks, and one project's worktree rule, notes and claims (ProjectPanel.tsx) ---- */
+.orch-projects h3, .orch-notes h3, .orch-claims h3 { margin: 0; color: var(--faint); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; }
+.orch-projects { display: flex; flex-direction: column; gap: 6px; }
+.orch-projects ul, .orch-claims ul, .orch-notice ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.orch-project { width: 100%; display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 8px; border: 1px solid transparent; border-radius: 7px; color: var(--fg); font-size: 12px; text-align: left; }
+.orch-project:hover { background: var(--hover); }
+.orch-project[aria-current] { border-color: var(--accent); background: var(--accent-soft); }
+.orch-project > .icon { flex: none; color: var(--muted); }
+.orch-project > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-project > em { flex: none; font-style: normal; font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 8px; background: var(--hover); color: var(--muted); }
+.orch-project > small { flex: none; min-width: 16px; padding: 0 5px; line-height: 16px; text-align: center; border-radius: 8px; background: var(--hover); color: var(--muted); font-size: 10px; font-weight: 700; }
+.orch-pane-head > .icon:first-child { flex: none; color: var(--muted); }
+.orch-pane-head > small[title] { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; }
+.orch-field { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
+.orch-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--hover); }
+.orch-seg button { padding: 3px 10px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.orch-seg button:hover:not([aria-checked=true]) { color: var(--fg); }
+.orch-seg button[aria-checked=true] { color: var(--accent-fg); background: var(--accent); font-weight: 600; }
+.orch-seg button:focus-visible { outline: 1px solid var(--focus); outline-offset: 1px; }
+.orch-notes, .orch-claims { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+:is(.orch-notes, .orch-claims) > header { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+:is(.orch-notes, .orch-claims) > header > :is(.icon-btn, .orch-actions) { margin-left: auto; }
+.orch-claims > header small { color: var(--muted); font-size: 12px; }
+.orch-notes-text { --chat-font: 13px; min-width: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.orch-notes-edit { width: 100%; min-height: 260px; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); color: var(--fg); font-family: var(--mono); font-size: 12px; line-height: 1.6; resize: vertical; }
+.orch-notes-edit:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+.orch-claims li { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 4px 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 12px; min-width: 0; }
+.orch-claims li > .icon { flex: none; color: var(--muted); }
+.orch-claims li > code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; }
+.orch-claims li > span { flex: none; color: var(--muted); }
+.orch-claims li > small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }
+.orch-claims li > .icon-btn { margin-left: auto; flex: none; }
+/* A notice in "확인 필요": something ADE saw, read and closed. It takes the frame of the cards beside it. */
+.orch-notice { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border)); border-radius: 10px; background: var(--bg); min-width: 0; }
+.orch-notice > p { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 600; }
+.orch-notice > p > .icon { flex: none; color: var(--warn); }
+.orch-notice > code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: var(--mono); font-size: 11px; }
+.orch-notice li { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.orch-notice .orch-actions { justify-content: flex-end; }

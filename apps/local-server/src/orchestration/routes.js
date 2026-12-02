@@ -12,12 +12,19 @@
 //   inbox: what waits on the user (inbox.js): the cards, and the user's answers to them
 //   ledger: the board's contents (ledger.js): tasks, runners as the board draws them, decisions
 //   runners: runners.js, for the window reading a runner's conversation
+//   notes, claims: a project's notes and worktree rule (notes.js) and the claim table (claims.js), as the user sees and changes them
 import { fault, text } from '../files.js';
 import { ORCH_AGENTS, effective, orchConfig } from './settings.js';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 
-export function createOrchRoutes({ store, host, inbox, ledger: board, runners, reports }) {
+export function createOrchRoutes({ store, host, inbox, ledger: board, runners, reports, notes, claims }) {
+  // A project the window names for its notes: one of the orchestrator's own, or one its runners work in (the board lists exactly these).
+  async function projectOf(id, requested) {
+    const wanted = text(requested, '프로젝트 경로', 1024), config = await store.config(id), ledger = await store.ledger(id);
+    if (!config.projects.includes(wanted) && !ledger.runners.some(item => item.root === wanted)) throw fault('NOT_FOUND', '이 오케스트레이터의 프로젝트가 아닙니다.', 404);
+    return wanted;
+  }
   // An orchestrator's chat is opened with it and stays open: it holds no process until a message is sent, and what it is told later
   // (a runner finished, a queued job is due) must find it.
   async function chatOf(entry, defaults) {
@@ -84,6 +91,16 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     // A report as the window draws it, and one side of a diff block (pictures and videos come over /orch-media).
     if (action === 'orch/report') return reports.read(id, text(input.report, '보고서 ID', 64));
     if (action === 'orch/report/text') return reports.text(id, text(input.report, '보고서 ID', 64), text(input.asset, '파일 이름', 64));
+    // A project's notes and its worktree rule, as the user reads and edits them; and a claim the user releases.
+    if (action === 'orch/project') return notes.get(await projectOf(id, input.project));
+    if (action === 'orch/project/notes') return notes.set(await projectOf(id, input.project), input.notes);
+    if (action === 'orch/project/prefs') return notes.setPrefs(await projectOf(id, input.project), { worktree: input.worktree });
+    if (action === 'orch/claim/release') {
+      const claimId = text(input.claim, '선점 ID', 64), shown = (await board.board(id)).claims ?? [];
+      if (!shown.some(item => item.id === claimId)) throw fault('NOT_FOUND', '선점을 찾을 수 없습니다.', 404);
+      await claims.releaseById(claimId);
+      return {};
+    }
     throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
   };
 }

@@ -3,19 +3,24 @@
 //   An approval stays the chat's own (chat.js): it is only gathered here, and the window answers it with `chat/approve`, as a chat pane does.
 //   A question (ask_user) is a line in the ledger. The tool returns at once; the user's answer reaches the chat that asked as the user's own
 //   message, so it counts as their word there. A question the user closes is told to that chat as ADE's notice instead.
+//   Two more kinds of line share the list (`kind`): 'project', an orchestrator's request to use a project that is not its own (access.js; the
+//   user allows or refuses, and allowing adds the project), and 'notice', something ADE saw and the user should know (a runner changed files
+//   outside the projects or in another runner's claim, claims.js): a notice is only read and closed, nobody waits for an answer to it.
 //   host: what the local server lends this module
 //     chat(projectId, chatId)          -> an open chat session or undefined
 //     orchestratorChat(orchId)         -> the orchestrator's own chat session (opened when needed)
 //     runnerChat(orchId, runnerId)     -> a runner's chat session (a parked one is continued), or null when it is retired or gone
 //     member(projectId, chatId)        -> { role: 'orchestrator' | 'runner', orchId } for a chat of the orchestration mode, else null
 //     changed(events?)                 tells the windows; `events` are what a window may notify about
+//     grant(orchId, project)           the user allowed a requested project: it joins the orchestrator's projects (access.js)
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { fault } from '../files.js';
 import { digestEvents } from '../orchestrator.js';
 import { defineTool } from './tools.js';
 import { noticeHead } from './wake.js';
 
-export const ASKS = { open: 20, perChat: 5, kept: 100, options: 6 };
+export const ASKS = { open: 20, perChat: 5, kept: 100, options: 6, notices: 12, files: 12 };
 const NOW = Number.MAX_SAFE_INTEGER; // chat.replay(since): nothing of the conversation, only what is pending
 const BUSY = ['working', 'attention'];
 const flat = (value, max) => { const text = String(value ?? '').replace(/\s+/g, ' ').trim(); return text.length > max ? `${text.slice(0, max - 1)}…` : text; };
@@ -23,7 +28,7 @@ const str = (value, name, max) => { if (typeof value !== 'string' || !value.trim
 const quote = text => text.split('\n').map(line => `> ${line}`).join('\n');
 
 // What the chat that asked reads. An answer is the user's own message: the question quoted, then what they chose or typed.
-export const answerText = ask => `${quote(flat(ask.question, 600))}\n\n${ask.answer.join(', ')}`;
+export const answerText = ask => `${quote(flat(ask.kind === 'project' ? `May I use the project ${ask.project}? ${ask.question}` : ask.question, 600))}\n\n${ask.answer.join(', ')}`;
 export const dismissText = (tag, ask) => [noticeHead(tag), `- The user closed your question "${flat(ask.question, 300).replaceAll('"', "'")}" without answering.`,
   'Go on with what does not depend on it. Where a safe default exists, take it and say which one you took; otherwise leave that part undone and report it. Do not ask the same question again.'].join('\n');
 
@@ -41,6 +46,8 @@ function options(value) {
 
 export function createInbox({ store, host, now = Date.now, newId = randomUUID }) {
   const open = ledger => ledger.asks.filter(ask => ask.state === 'open');
+  // What someone waits for an answer to (a notice is only read).
+  const asked = ledger => open(ledger).filter(ask => ask.kind !== 'notice');
   // The approvals of the runners that hold a session, oldest first.
   function approvals(ledger) {
     const list = [];
@@ -55,11 +62,12 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
     return list;
   }
   const asker = (ledger, ask) => { const runner = ask.by === 'orchestrator' ? null : ledger.runners.find(item => item.id === ask.by); return ask.by === 'orchestrator' ? { kind: 'orchestrator' } : { kind: 'runner', id: ask.by, title: runner?.title ?? '', agent: runner?.agent ?? 'claude', root: runner?.root ?? '' }; };
-  const shown = (ledger, ask) => ({ id: ask.id, from: asker(ledger, ask), question: ask.question, ...(ask.detail && { detail: ask.detail }), options: ask.options ?? [], multiple: ask.multiple === true, at: ask.at });
+  const shown = (ledger, ask) => ({ id: ask.id, kind: ask.kind ?? 'question', from: asker(ledger, ask), question: ask.question, ...(ask.project && { project: ask.project }), ...(ask.notice && { notice: ask.notice }), ...(ask.detail && { detail: ask.detail }), options: ask.options ?? [], multiple: ask.multiple === true, at: ask.at });
   const patch = (orchId, askId, change) => store.mutate(orchId, ledger => { const ask = ledger.asks.find(item => item.id === askId); if (ask) Object.assign(ask, change); return ask ?? null; });
 
   // An answer or a closed question goes to the chat that asked. A chat in a turn that takes no message keeps it until that turn ends (onChatEvent).
   async function deliver(orchId, ask) {
+    if (ask.kind === 'notice') { await patch(orchId, ask.id, { delivered: true }); return true; } // nobody asked: closing it is all there is
     const chat = ask.by === 'orchestrator' ? await host.orchestratorChat(orchId) : await host.runnerChat(orchId, ask.by);
     if (!chat) { await patch(orchId, ask.id, { delivered: true }); return true; } // the runner is retired: nobody waits for it
     const state = chat.state(), busy = BUSY.includes(state.status);
@@ -96,7 +104,7 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
     },
     // The questions that are open, as an orchestrator's overview names them: its own, and by runner.
     async waiting(orchId) {
-      const asks = open(await store.ledger(orchId));
+      const asks = asked(await store.ledger(orchId));
       return { own: asks.filter(ask => ask.by === 'orchestrator').map(ask => ({ ask: ask.id, question: flat(ask.question, 200) })), byRunner: new Map(asks.filter(ask => ask.by !== 'orchestrator').map(ask => [ask.by, flat(ask.question, 200)])) };
     },
     // ask_user. `caller`: the chat as the server knows it (index.js reads the role from the chat's own record).
@@ -110,7 +118,7 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
       let fresh = false;
       const ask = await store.mutate(caller.orch, ledger => {
         if (by !== 'orchestrator' && !ledger.runners.some(item => item.id === by && item.projectId === caller.projectId)) throw fault('FORBIDDEN', 'This chat is not a runner of this orchestrator.', 403);
-        const waiting = open(ledger), same = waiting.find(item => item.by === by && item.question === question);
+        const waiting = asked(ledger), same = waiting.find(item => item.by === by && item.question === question);
         if (same) return same; // asked twice: one card
         if (waiting.filter(item => item.by === by).length >= ASKS.perChat) throw fault('ASK_LIMIT', `${ASKS.perChat} of your questions already wait for the user. Wait for those answers first.`, 409);
         if (waiting.length >= ASKS.open) throw fault('ASK_LIMIT', 'Too many questions already wait for the user. Wait for those answers first.', 409);
@@ -125,8 +133,60 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
       }
       return { ask: ask.id, note: 'The user sees the question as a card. Their answer arrives later as a message from the user: do not wait for it, poll, or ask again. Go on with what does not depend on the answer, or end your turn.' };
     },
+    // project_request (access.js): the orchestrator asks for a project. One card per project.
+    async request(orchId, { project, reason }) {
+      const entry = await store.get(orchId);
+      if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404);
+      let fresh = false;
+      const ask = await store.mutate(orchId, ledger => {
+        const waiting = asked(ledger), same = waiting.find(item => item.kind === 'project' && item.project === project);
+        if (same) return same;
+        if (waiting.length >= ASKS.open) throw fault('ASK_LIMIT', 'Too many questions already wait for the user. Wait for those answers first.', 409);
+        const made = { id: newId(), kind: 'project', by: 'orchestrator', project, question: flat(reason, 400), state: 'open', at: now() };
+        ledger.asks.push(made); fresh = true;
+        return made;
+      });
+      if (fresh) {
+        await store.journal(orchId, { kind: 'ask', ask: ask.id, by: 'orchestrator', question: `project ${project}: ${flat(reason, 300)}` });
+        host.changed([{ kind: 'needs', orchId, title: entry.title, reason: 'project', detail: path.basename(project) }]);
+      }
+      return { ask: ask.id };
+    },
+    // Something ADE saw about a runner (claims.js). The same thing seen again while its card is open adds to that card.
+    async notify(orchId, { by, notice }) {
+      const entry = await store.get(orchId);
+      if (!entry || entry.archivedAt) return null;
+      let fresh = false;
+      const ask = await store.mutate(orchId, ledger => {
+        const runner = ledger.runners.find(item => item.id === by);
+        if (!runner) return null;
+        const notices = open(ledger).filter(item => item.kind === 'notice'), same = notices.find(item => item.by === by && item.notice.type === notice.type && item.notice.folder === notice.folder && (item.notice.holder ?? '') === (notice.holder ?? ''));
+        if (same) {
+          const files = [...new Set([...same.notice.files, ...notice.files])];
+          same.notice = { ...same.notice, files: files.slice(0, ASKS.files), count: Math.max(files.length, same.notice.count, notice.count) };
+          return same;
+        }
+        if (notices.length >= ASKS.notices) return null; // the cards already there say enough
+        const made = { id: newId(), kind: 'notice', by, question: notice.type === 'outside' ? `changed files outside the projects: ${notice.folder}` : `changed files another runner holds: ${notice.folder}`, notice: { ...notice, files: notice.files.slice(0, ASKS.files) }, state: 'open', at: now() };
+        ledger.asks.push(made); fresh = true;
+        return { ...made, runner: runner.title };
+      });
+      if (!ask) return null;
+      if (fresh) {
+        await store.journal(orchId, { kind: 'notice', ask: ask.id, by, type: notice.type, folder: notice.folder, count: notice.count });
+        host.changed([{ kind: 'needs', orchId, title: entry.title, reason: notice.type === 'outside' ? 'outside' : 'claimed', ...(ask.runner && { runner: ask.runner }), detail: path.basename(notice.folder) }]);
+      } else host.changed();
+      return { ask: ask.id };
+    },
     async answer(orchId, askId, values) {
       const ledger = await store.ledger(orchId), ask = ledger.asks.find(item => item.id === askId);
+      if (ask?.kind === 'notice') throw fault('INVALID_INPUT', '이 알림에는 답변할 수 없습니다.');
+      if (ask?.kind === 'project' && ask.state === 'open') {
+        const choice = Array.isArray(values) && values.length === 1 ? values[0] : '';
+        if (choice !== 'allow' && choice !== 'deny') throw fault('INVALID_INPUT', '허용할지 고르세요.');
+        if (choice === 'allow') await host.grant(orchId, ask.project);
+        return settle(orchId, askId, { state: 'answered', answer: [choice === 'allow' ? `Yes, use it. (ADE added ${ask.project} to your projects.)` : 'No, do not use that project.'] });
+      }
       const max = ask?.multiple ? ASKS.options + 1 : 1;
       if (!Array.isArray(values) || !values.length || values.length > max || values.some(value => typeof value !== 'string' || !value.trim() || value.length > 4000 || value.includes('\0'))) throw fault('INVALID_INPUT', '질문에 답변하세요.');
       return settle(orchId, askId, { state: 'answered', answer: values.map(value => value.trim()) });

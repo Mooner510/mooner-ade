@@ -16,6 +16,7 @@ import { useChatCtx } from './chat-ctx';
 import { DevFolders } from './DevFolders';
 import { Inbox } from './Inbox';
 import { NewOrchestrator } from './NewOrchestrator';
+import { ProjectDetail } from './ProjectPanel';
 import { TaskReports } from './ReportViewer';
 import { RunnerDrawer } from './RunnerDrawer';
 import { refreshOrchestration, useBoard, type BoardRunner, type OrchState } from './store';
@@ -62,7 +63,12 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     if (!board || !current) return undefined;
     return board.tasks.find(item => item.id === picked[current.id]) ?? board.tasks.find(item => item.status === 'active' || item.status === 'waiting') ?? [...board.tasks].sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))[0];
   }, [board, current?.id, picked]);
-  const selectTask = useCallback((id: string) => { if (current) setPicked(previous => ({ ...previous, [current.id]: id })); }, [current?.id]);
+  // A project shown in full takes the task's place until a task is picked again (or it is closed).
+  const [place, setPlace] = useState<Record<string, string>>({});
+  const project = current && board ? board.projects.find(item => item.root === place[current.id]) : undefined;
+  const selectTask = useCallback((id: string) => { if (current) { setPicked(previous => ({ ...previous, [current.id]: id })); setPlace(previous => ({ ...previous, [current.id]: '' })); } }, [current?.id]);
+  const selectProject = useCallback((root: string) => { if (current) setPlace(previous => ({ ...previous, [current.id]: previous[current.id] === root ? '' : root })); }, [current?.id]);
+  const closeProject = useCallback(() => { if (current) setPlace(previous => ({ ...previous, [current.id]: '' })); }, [current?.id]);
   const [reading, setReading] = useState<{ orchId: string; runnerId: string } | null>(null);
   const runner = reading && board && reading.orchId === current?.id ? board.runners.find(item => item.id === reading.runnerId) : undefined;
   const readRunner = useCallback((id: string) => { if (current) setReading({ orchId: current.id, runnerId: id }); }, [current?.id]);
@@ -82,7 +88,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const home = useMemo(() => ({ projectId: homeId, chatId: current?.chatId ?? '' }), [homeId, current?.chatId]);
   const setDiffLayout = useCallback((diffLayout: DiffLayoutChoice) => setSettings(all => ({ ...all, diffLayout })), [setSettings]);
   // Nothing on the board yet: the conversation has the screen to itself.
-  const hasBoard = Boolean(board && (board.tasks.length || board.runners.some(item => item.state !== 'archived')));
+  const hasBoard = Boolean(board && (board.tasks.length || board.runners.some(item => item.state !== 'archived') || project));
 
   const folders = !settings.orchestration.devFoldersSet && Boolean(state);
   return <section className="orch" hidden={!active} aria-label="오케스트레이션" data-feedback-region="오케스트레이션" data-layout={layout}>
@@ -90,9 +96,10 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     {folders && <DevFolders active={active} onConfirm={devFolders => setSettings(all => ({ ...all, orchestration: { ...all.orchestration, devFolders, devFoldersSet: true } }))} report={report} />}
     {state && !folders && !list.length && <NewOrchestrator first projects={projects} settings={settings} onDone={onSelect} report={report} />}
     {state && !folders && list.length > 0 && <div className="orch-body" data-board={hasBoard || undefined}>
-      {hasBoard && board && <TaskList board={board} selected={task?.id ?? ''} layout={layout} onSelect={selectTask} onRunner={readRunner} onLayout={setLayout} />}
-      {current && <Inbox orch={current} state={state} settings={settings} report={report} />}
-      {hasBoard && board && task && <TaskDetail board={board} task={task} onRunner={readRunner}><TaskReports board={board} task={task} home={home} settings={settings} onDiffLayout={setDiffLayout} /></TaskDetail>}
+      {hasBoard && board && <TaskList board={board} selected={task?.id ?? ''} project={project?.root ?? ''} layout={layout} onSelect={selectTask} onProject={selectProject} onRunner={readRunner} onLayout={setLayout} />}
+      {current && <Inbox orch={current} state={state} settings={settings} report={report} onRunner={board ? readRunner : undefined} />}
+      {hasBoard && board && project && <ProjectDetail board={board} project={project} onClose={closeProject} report={report} />}
+      {hasBoard && board && task && !project && <TaskDetail board={board} task={task} onRunner={readRunner}><TaskReports board={board} task={task} home={home} settings={settings} onDiffLayout={setDiffLayout} /></TaskDetail>}
       <div className="orch-talk">
         {list.filter(item => shown.includes(item.id)).map(item => <div key={item.id} className="orch-chat" hidden={item.id !== current?.id}>
           <ChatPane embed="orchestrator" leaf={{ id: item.chatId, kind: 'chat', agent: item.agent }} focused={active && item.id === current?.id && !runner} zoomed={false} visible={active && item.id === current?.id} ctx={ctx} onFocus={noop} onZoom={noop} onSplit={noop} />

@@ -18,17 +18,21 @@
 //     retired(orchId, runnerId)                    a runner was retired for good
 //     findTask(orchId, token) / linkTask(orchId, taskId, runnerId)   a runner is put on a task of the board (ledger.js)
 //     ledgerView(orchId)                           -> { tasks, closed, decisions }: what an orchestrator reads back from its ledger
+//     prefs(root) / excerpt(root)                  a project's worktree rule and the start of its notes (notes.js)
+//     grant(orchId, root)                          a project joins the orchestrator's list (access.js)
+//     released(orchId, runnerId)                   a runner's session ended: what it claimed is free again (claims.js)
+//     claimCount(orchId, runnerId)                 -> how many claims a runner holds
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fault } from '../files.js';
 import { EFFORTS, chatOptions } from '../../../desktop/builtin-plugins/agent-options.mjs';
 import { chatGit, digestEvents, finishLine, judge, transcriptTail } from '../orchestrator.js';
 import { effective } from './settings.js';
-import { projectFolder } from './access.js';
+import { extraFolder, projectFolder } from './access.js';
 import { defineTool } from './tools.js';
 import { createWaker, wakeText } from './wake.js';
 
-const AGENTS = ['claude', 'codex', 'cursor'], HARD_LIMIT = 32; // runners of one orchestrator that hold a session, whatever the setting says
+const AGENTS = ['claude', 'codex', 'cursor'], HARD_LIMIT = 32, ADD_DIRS = 8; // runners of one orchestrator that hold a session, whatever the setting says
 const clip = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
 const clipEnd = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `…${flat.slice(1 - max)}` : flat; };
 const str = (value, name, max) => { if (typeof value !== 'string' || !value.trim() || value.length > max) throw fault('INVALID_INPUT', `"${name}" must be text of 1 to ${max} characters.`); return value.trim(); };
@@ -80,11 +84,12 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     const chat = host.chat(runner.projectId, runner.chatId), events = await eventsOf(runner), digest = digestEvents(events), state = chat?.state();
     const folder = state?.worktreeInfo?.path || state?.cwd || runner.cwd, own = Boolean(state?.worktreeInfo?.path);
     const repo = chatGit(await gitOf(folder), digest, own), judged = repo && !repo.own ? { ...repo, unpushed: 0 } : repo;
-    const status = chat ? state.status : 'closed', approvals = chat ? chat.replay().approvals?.length ?? 0 : 0;
+    const status = chat ? state.status : 'closed', approvals = chat ? chat.replay().approvals?.length ?? 0 : 0, claims = await host.claimCount?.(runner.orchId, runner.id) ?? 0;
     return { id: runner.id, title: runner.title, state: runner.state, status, project: path.basename(runner.root), folder, agent: runner.agent, model: state?.model ?? runner.model ?? null, effort: state?.effort ?? runner.effort ?? null,
       flags: chat ? judge({ status, digest, git: judged, approvals }, { now: now(), stallMinutes: host.settings().stallMinutes }) : [], turns: runner.turns ?? 0, costUsd: runner.costUsd ?? 0,
       startedAt: runner.startedAt, lastEventAt: digest.lastEventAt || runner.startedAt, ...(state?.contextTokens !== undefined && { contextTokens: state.contextTokens }),
-      ...(digest.lastAnswer && { lastAnswer: clipEnd(digest.lastAnswer.text, 400) }), ...(repo && { git: repo }), ...(digest.limitStop && { limit: digest.limitStop }), ...(digest.error && { error: digest.error }), ...(asked && { asked }), ...(runner.taskId && { task: runner.taskId }), ...(runner.report && { report: { status: runner.report.status, summary: runner.report.summary } }) };
+      ...(digest.lastAnswer && { lastAnswer: clipEnd(digest.lastAnswer.text, 400) }), ...(repo && { git: repo }), ...(digest.limitStop && { limit: digest.limitStop }), ...(digest.error && { error: digest.error }), ...(asked && { asked }), ...(runner.taskId && { task: runner.taskId }), ...(runner.report && { report: { status: runner.report.status, summary: runner.report.summary } }),
+      ...(own && { worktree: true }), ...(claims && { claims }) };
   }
 
   const api = {
@@ -103,6 +108,14 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const picked = chatOptions(agent, { model: args.model, effort: args.effort });
       if (picked.error) throw fault('INVALID_INPUT', picked.error);
       const root = await projectFolder(args.project, { settings: host.settings(), config: own });
+      if (args.worktree !== undefined && typeof args.worktree !== 'boolean') throw fault('INVALID_INPUT', '"worktree" must be true or false.');
+      if (args.add_dirs !== undefined && (!Array.isArray(args.add_dirs) || args.add_dirs.length > ADD_DIRS)) throw fault('INVALID_INPUT', `"add_dirs" must list up to ${ADD_DIRS} folders.`);
+      if (args.add_dirs?.length && agent === 'cursor') throw fault('INVALID_INPUT', 'A cursor runner takes no extra folders. Start it in the folder it needs, or use claude or codex.');
+      const addDirs = [...new Set(await Promise.all((args.add_dirs ?? []).map(item => extraFolder(item, { settings: host.settings(), config: own }))))].filter(item => item !== root);
+      // Its own git worktree: the user's rule for the project wins; without one it is the orchestrator's call (default: the shared folder).
+      const rule = (await host.prefs?.(root))?.worktree ?? 'auto', repo = Boolean(await host.git(root).catch(() => null));
+      if (rule === 'auto' && args.worktree === true && !repo) throw fault('INVALID_INPUT', 'That folder is not a Git repository, so a runner there cannot have its own worktree. Start it without "worktree".');
+      const worktree = repo && (rule === 'always' || (rule === 'auto' && args.worktree === true));
       const taskId = args.task_id === undefined ? undefined : await host.findTask(orchId, args.task_id);
       const ledger = await store.ledger(orchId), live = ledger.runners.filter(item => item.state === 'live').length;
       if (live >= Math.min(rules.runners.maxActive, HARD_LIMIT)) throw fault('RUNNER_LIMIT', `${live} runners are live and the limit is ${rules.runners.maxActive}. Continue one of them (runner_send), close one that is done (runner_close), or wait.`, 409);
@@ -111,13 +124,19 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       // Auto: safe steps run, risky ones ask the user. An agent without that mode keeps its own default (it asks).
       const chat = await host.openChat(project, id, { cwd: root, agent, defaults: { ...(agent !== 'cursor' && { permissionMode: 'auto' }), ...picked, auth, account } });
       await chat.setRole('runner', orchId);
-      const runner = { id, orchId, chatId: id, projectId: project.id, root, cwd: root, agent, ...picked, account, title, task: clip(task, 400), state: 'live', startedAt: now(), turns: 0, costUsd: 0 };
+      const runner = { id, orchId, chatId: id, projectId: project.id, root, cwd: root, agent, ...picked, account, title, task: clip(task, 400), state: 'live', startedAt: now(), turns: 0, costUsd: 0, ...(worktree && { worktree: true }), ...(addDirs.length && { addDirs }) };
       await store.mutate(orchId, draft => { draft.runners.push(runner); });
       if (taskId) await host.linkTask(orchId, taskId, id);
       byChat.set(key(project.id, id), { orchId, runnerId: id });
       try {
         try { await chat.rename(title); } catch { /* a label only */ }
-        await deliver(orchId, runner, task);
+        // Both are settings of a chat that has not started: the worktree is made with the first message.
+        if (worktree) await chat.set({ worktree: true });
+        if (addDirs.length) await chat.set({ addDirs });
+        const notes = await host.excerpt?.(root).catch(() => '') ?? '';
+        await deliver(orchId, runner, notes ? `${task}\n\n${notes}` : task);
+        // A project of the dev folders is listed from the first runner on (automatic access), so the user sees where this orchestrator works.
+        if (own.access === 'auto') await host.grant?.(orchId, root).catch(() => {});
       }
       catch (error) { // a runner that never got its task is not left behind
         byChat.delete(key(project.id, id)); await host.closeChat(project, id, { forget: true }).catch(() => {});
@@ -126,7 +145,12 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       }
       await store.journal(orchId, { kind: 'runner_start', runner: id, project: root, agent, ...picked, account });
       host.changed();
-      return { runner: id, ...(taskId && { task: taskId }), project: root, agent, model: chat.state().model ?? picked.model ?? null, effort: chat.state().effort ?? picked.effort ?? null, permissionMode: chat.state().permissionMode, note: 'The task was sent. You are told when its turn ends; do not wait or poll.' };
+      const where = chat.state().worktreeInfo?.path;
+      return { runner: id, ...(taskId && { task: taskId }), project: root, agent, model: chat.state().model ?? picked.model ?? null, effort: chat.state().effort ?? picked.effort ?? null, permissionMode: chat.state().permissionMode,
+        worktree: worktree ? where || true : false, ...(addDirs.length && { add_dirs: addDirs }),
+        ...(rule !== 'auto' && args.worktree !== undefined && args.worktree !== worktree && { worktreeRule: `The user fixed this project to "${rule}": that wins over what you asked for.` }),
+        ...(rule === 'always' && !repo && { worktreeRule: 'The user fixed this project to "always", but it is not a Git repository: the runner works in the folder itself.' }),
+        note: `The task was sent${worktree ? ' and the runner works in its own git worktree' : '; the runner works in the project folder itself, shared with whoever else works there, so it claims what it edits'}. You are told when its turn ends; do not wait or poll.` };
     },
     async send(orchId, args) {
       const runner = await find(orchId, args.runner), text = str(args.message, 'message', 20_000);
@@ -178,6 +202,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       byChat.delete(key(runner.projectId, runner.chatId)); stalled.delete(runner.id);
       if (chat && project) await host.closeChat(project, runner.chatId, { forget: false });
       await patch(orchId, runner.id, { state: next, closedAt: now() });
+      await host.released?.(orchId, runner.id); // a runner that rests edits nothing
       await store.journal(orchId, { kind: 'runner_close', runner: runner.id, state: next });
       if (next === 'archived') await host.retired?.(orchId, runner.id);
       host.changed();
@@ -295,6 +320,8 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   tool('overview', 'Your runners and where each stands: what it works on, its status and flags (approval, question, stalled, limit, error, uncommitted, unpushed), its last words, turns and cost, "asked" when it waits for the answer of the user to a question (the user sees it; never answer for them), plus the projects you may use and how many more runners may be live. Also your ledger: the open tasks with their steps, the last closed ones, your latest decisions. Look here before starting a runner, when a notice arrives, and after this chat was compacted or restarted.', {}, [], orchId => api.overview(orchId), { readOnlyHint: true });
   tool('runner_start', `Start a runner: a new AI agent chat in a project folder, with the task as its first message. ADE adds the verified header (that you are its orchestrator, what it may do with finished work, the user's own recent words). The task must be complete in itself: the runner has none of your context. You are told when its turn ends. agent: ${AGENTS.join(', ')}. model: claude takes opus, sonnet, haiku or a full id; codex and cursor a model id. effort: ${EFFORTS.join(', ')} (not for cursor). Omit model and effort to use the agent's defaults.`,
     { project: { type: 'string', description: 'Absolute path of the project folder (one you may use, see overview).' }, task: { type: 'string', description: 'What to do, what done looks like, what evidence belongs in the report.' }, title: { type: 'string', description: 'A short name for the board (default: the start of the task).' },
+      worktree: { type: 'boolean', description: 'true: the runner gets its own git worktree and branch (several runners editing one light repository at once). Default false: it works in the project folder itself (a heavy project, or one runner). The user may have fixed a project to always or never (projects_find, notes_read); that wins.' },
+      add_dirs: { type: 'array', items: { type: 'string' }, description: `Up to ${ADD_DIRS} more folders the runner may write in (absolute paths inside your projects), for work that spans projects. Not for cursor.` },
       agent: { type: 'string', enum: AGENTS }, model: { type: 'string' }, effort: { type: 'string', enum: EFFORTS }, account: { type: 'string', description: 'An account id from usage (default: the one new chats start on).' }, task_id: { type: 'string', description: 'The task of the board this runner works on (an id from task_upsert or overview).' } }, ['project', 'task'], (orchId, args) => api.start(orchId, args));
   tool('runner_send', 'Send a runner more work, an answer or a correction. A parked runner is continued (its conversation is kept). A working claude or codex runner takes the message into its running turn; a working cursor runner must end its turn first.', { runner: runnerArg, message: { type: 'string' }, task_id: { type: 'string', description: 'Put the runner on this task of the board (when the message is work for another task).' } }, ['runner', 'message'], (orchId, args) => api.send(orchId, args));
   tool('runner_read', 'Read a runner\'s conversation: the last messages (what it was sent and what it answered), oldest first. limit: 1 to 40 (default 8). before: read further back, from the "more" of an earlier answer.', { runner: runnerArg, limit: { type: 'integer' }, before: { type: 'integer' } }, ['runner'], (orchId, args) => api.read(orchId, args), { readOnlyHint: true });

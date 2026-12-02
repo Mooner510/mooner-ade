@@ -4,6 +4,7 @@
 import { memo, useState, type ReactNode } from 'react';
 import { basename } from '../api';
 import { Icon, IconButton, type IconName } from '../Icon';
+import { ProjectList } from './ProjectPanel';
 import type { Board, BoardRunner, OrchTask, TaskStep } from './store';
 
 const OPEN = ['active', 'waiting'];
@@ -39,8 +40,9 @@ function RunnerChip({ runner, onOpen }: { runner: BoardRunner; onOpen(id: string
   </button>;
 }
 
-type ListProps = { board: Board; selected: string; layout: 'board' | 'columns'; onSelect(id: string): void; onRunner(id: string): void; onLayout(layout: 'board' | 'columns'): void };
-export const TaskList = memo(function TaskList({ board, selected, layout, onSelect, onRunner, onLayout }: ListProps) {
+// `project`: the project shown in full instead of a task (ProjectPanel.tsx), if any.
+type ListProps = { board: Board; selected: string; project: string; layout: 'board' | 'columns'; onSelect(id: string): void; onProject(root: string): void; onRunner(id: string): void; onLayout(layout: 'board' | 'columns'): void };
+export const TaskList = memo(function TaskList({ board, selected, project, layout, onSelect, onProject, onRunner, onLayout }: ListProps) {
   const [showClosed, setShowClosed] = useState(false);
   const open = board.tasks.filter(task => OPEN.includes(task.status)), closed = board.tasks.filter(task => !OPEN.includes(task.status)).sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0));
   const runnersOf = (task: OrchTask) => task.runnerIds.map(id => board.runners.find(runner => runner.id === id)).filter((runner): runner is BoardRunner => Boolean(runner));
@@ -48,7 +50,7 @@ export const TaskList = memo(function TaskList({ board, selected, layout, onSele
   const loose = board.runners.filter(runner => runner.state !== 'archived' && !board.tasks.some(task => task.runnerIds.includes(runner.id)));
   const card = (task: OrchTask) => {
     const done = task.steps.filter(settled).length, runners = runnersOf(task);
-    return <li key={task.id}><div role="button" tabIndex={0} className="orch-task" data-status={task.status} aria-current={task.id === selected || undefined} onClick={() => onSelect(task.id)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(task.id); } }}>
+    return <li key={task.id}><div role="button" tabIndex={0} className="orch-task" data-status={task.status} aria-current={(task.id === selected && !project) || undefined} onClick={() => onSelect(task.id)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(task.id); } }}>
       <header><strong>{task.title}</strong>{task.status !== 'active' && <em data-status={task.status}>{STATUS_LABEL[task.status]}</em>}{task.steps.length > 0 && <small>{done}/{task.steps.length}</small>}</header>
       {OPEN.includes(task.status) && <Steps steps={task.steps} />}
       {runners.length > 0 && <div className="orch-runner-chips">{runners.map(runner => <RunnerChip key={runner.id} runner={runner} onOpen={onRunner} />)}</div>}
@@ -64,6 +66,7 @@ export const TaskList = memo(function TaskList({ board, selected, layout, onSele
         <button type="button" className="orch-archived-head" aria-expanded={showClosed} onClick={() => setShowClosed(value => !value)}><Icon name={showClosed ? 'chevronDown' : 'chevronRight'} size={12} />끝난 작업 {closed.length}</button>
         {showClosed && <ul className="orch-task-list">{closed.map(card)}</ul>}
       </section>}
+      <ProjectList board={board} selected={project} onSelect={onProject} />
     </div>
   </aside>;
 });
