@@ -68,7 +68,8 @@ export function PluginMarket({ hub, busy, run, bridge, notice }: { hub: HubState
   const catalog = hub.catalog, plugins = catalog?.plugins ?? [];
   return <div className="plugin-market">
     {message}
-    {hub.error && !notice && <Callout tone="error">{hub.error}</Callout>}
+    {hub.locked && <Callout tone="info">저장된 로그인 정보를 열 수 없어 목록을 받지 못했습니다. 키체인 접근을 허용하거나 잠금을 풀면 자동으로 다시 불러옵니다.</Callout>}
+    {hub.error && !hub.locked && !notice && hub.error !== hub.catalog?.error && <Callout tone="error">{hub.error}</Callout>}
     <div className="plugin-market-account">
       <span><Icon name="person" size={14} /><strong>{hub.account}</strong>{hub.host && <small>{hub.host}</small>}</span>
       <span className="plugin-market-account-actions">
@@ -76,10 +77,10 @@ export function PluginMarket({ hub, busy, run, bridge, notice }: { hub: HubState
         <Button busy={working} running={busy === 'market:signout'} onClick={() => run('market:signout', () => bridge.signOutHub!())}>로그아웃</Button>
       </span>
     </div>
-    {catalog?.status === 'error' && <Callout tone="error" action={<Button busy={working} running={busy === 'market:refresh'} onClick={() => run('market:refresh', () => bridge.hubCatalog!({ force: true }))}>다시 시도</Button>}>{catalog.error ?? '목록을 받지 못했습니다.'}</Callout>}
+    {catalog?.status === 'error' && !hub.locked && <Callout tone="error" action={<Button busy={working} running={busy === 'market:refresh'} onClick={() => run('market:refresh', () => bridge.hubCatalog!({ force: true }))}>다시 시도</Button>}>{catalog.error ?? '목록을 받지 못했습니다.'}</Callout>}
     {plugins.length > 0
       ? <ul className="plugin-list plugin-market-list">{plugins.map(plugin => <Entry key={plugin.id} plugin={plugin} busy={busy} run={run} bridge={bridge} />)}</ul>
-      : catalog?.status !== 'error' && <div className="plugin-empty">
+      : catalog?.status !== 'error' && !hub.locked && <div className="plugin-empty">
           {!catalog || catalog.status === 'loading' || catalog.status === 'idle' ? <><span className="plugin-spinner" aria-hidden="true" /><p>Hub의 플러그인 목록을 불러오는 중…</p></>
             : <><Icon name="plugin" size={24} /><p>Hub가 제공하는 플러그인이 아직 없습니다.</p></>}
         </div>}

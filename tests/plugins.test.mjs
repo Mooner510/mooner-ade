@@ -168,6 +168,83 @@ test('the store is sealed and fails closed', t => {
   assert.equal(broken.problem, 'unreadable');
 });
 
+const HUB = { account: '무너', at: 1, deviceId: 'dev-1', access: 'a'.repeat(30), refresh: 'r'.repeat(30), accessExpiresAt: 9e12 };
+const gated = () => { const gate = { on: false }; return { gate, crypto: { isEncryptionAvailable: () => gate.on, decryptString: blob => sealer(gate.on).decryptString(blob), encryptString: text => sealer(gate.on).encryptString(text) } }; };
+
+test('a sealed file that cannot be read right now is never replaced by an empty one', t => {
+  const root = temp(t), file = path.join(root, 'plugins.bin');
+  const store = createPluginStore({ file, crypto: sealer() });
+  store.save({ version: 1, enabled: true, hub: HUB, approved: { example: { hash: 'a'.repeat(64), folder: 'example', version: '1', approvedAt: 1 } } });
+  const saved = fs.readFileSync(file);
+  // A read error that is not "file missing" (here: a folder in its place) is a problem of now, not an empty file.
+  fs.renameSync(file, `${file}.keep`);
+  fs.mkdirSync(file);
+  const flaky = createPluginStore({ file, crypto: sealer() });
+  flaky.load();
+  assert.equal(flaky.state.hub.secret, null);
+  assert.equal(flaky.blocked, true);
+  assert.equal(flaky.problem, 'unreadable');
+  assert.throws(() => flaky.update(state => ({ ...state, hub: null })), { code: 'ENCRYPTION_UNAVAILABLE' });
+  assert.throws(() => flaky.update(state => ({ ...state, approved: {} })), { code: 'ENCRYPTION_UNAVAILABLE' });
+  assert.ok(fs.statSync(file).isDirectory(), 'nothing was written over it');
+  fs.rmdirSync(file);
+  fs.renameSync(`${file}.keep`, file);
+  assert.equal(flaky.retryUnavailable(), true, 'the next try reads it');
+  assert.equal(flaky.state.hub.secret.access, HUB.access);
+  assert.equal(flaky.state.approved.example.version, '1');
+  assert.deepEqual(fs.readFileSync(file), saved);
+});
+
+test('a sealed file that never opens although the key works is kept aside before it is replaced', t => {
+  const root = temp(t), file = path.join(root, 'plugins.bin');
+  createPluginStore({ file, crypto: sealer() }).save({ version: 1, enabled: true, hub: HUB });
+  fs.writeFileSync(file, 'garbage');
+  const store = createPluginStore({ file, crypto: sealer() });
+  store.load();
+  assert.equal(store.blocked, false, 'waiting would never end');
+  assert.equal(store.problem, 'unreadable');
+  store.update(state => ({ ...state, hub: null, approved: {} }));
+  assert.equal(store.problem, null);
+  const copies = fs.readdirSync(root).filter(name => name.startsWith('plugins.bin.bad-'));
+  assert.equal(copies.length, 1);
+  assert.equal(fs.readFileSync(path.join(root, copies[0]), 'utf8'), 'garbage');
+});
+
+test('a broken plugins.json does not drop the sign-ins that plugins.bin still has', t => {
+  const root = temp(t), file = path.join(root, 'plugins.bin');
+  const token = `ghp_${'x'.repeat(30)}`;
+  createPluginStore({ file, crypto: sealer() }).save({ version: 1, enabled: true, hub: HUB, github: { login: 'octo', token, via: 'pat', at: 1 } });
+  fs.writeFileSync(path.join(root, 'plugins.json'), '{ broken');
+  const store = createPluginStore({ file, crypto: sealer() });
+  store.load();
+  assert.equal(store.state.hub.account, '무너');
+  assert.equal(store.state.github.login, 'octo');
+  assert.equal(store.state.github.token, token);
+  assert.equal(store.problem, null, 'a new plugins.json was written');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'plugins.json'), 'utf8')).hub.account, '무너');
+  assert.equal(fs.readdirSync(root).filter(name => name.startsWith('plugins.json.bad-')).length, 1);
+  store.update(state => ({ ...state, approved: {} }));
+  assert.equal(createPluginStore({ file, crypto: sealer() }).load().hub.account, '무너');
+});
+
+test('settings of an earlier version inside a plugins.bin that cannot be opened yet wait for it instead of being replaced by defaults', t => {
+  const root = temp(t), file = path.join(root, 'plugins.bin');
+  createPluginStore({ file, crypto: sealer() }).save({ version: 1, enabled: true, updateMode: 'auto', hub: HUB });
+  fs.rmSync(path.join(root, 'plugins.json')); // what an earlier version left: everything inside plugins.bin
+  const { gate, crypto } = gated();
+  const store = createPluginStore({ file, crypto });
+  store.load();
+  assert.equal(store.blocked, true);
+  assert.throws(() => store.update(state => ({ ...state, enabled: false })), { code: 'ENCRYPTION_UNAVAILABLE' });
+  assert.ok(!fs.existsSync(path.join(root, 'plugins.json')), 'no plugins.json from defaults');
+  assert.equal(store.retryUnavailable(), false);
+  gate.on = true;
+  assert.equal(store.retryUnavailable(), true);
+  assert.equal(store.state.enabled, true);
+  assert.equal(store.state.updateMode, 'auto');
+  assert.equal(store.state.hub.account, '무너');
+});
+
 test('views and terminal additions are limited to what was declared', () => {
   const view = validView({ status: { tone: 'evil', text: 'x' }, info: [{ label: 'Key', value: 'abc', copy: true }, { value: 'no label' }], fields: [{ key: 'url', label: 'URL' }, { key: '__proto__', label: 'x' }], actions: [{ id: 'test', label: 'Test' }, { id: 'Bad Id', label: 'x' }] });
   assert.equal(view.status, null);

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export function createRemoteStore({ file, crypto }) {
-  let cache, unavailable = false;
+  let cache, unavailable = false, broken = false;
   // `crypto.failure` (secure-storage.js, macOS) says what is missing, so the dialog can say what to do instead of only that it failed.
   const storageError = () => Object.assign(new Error(
     crypto.failure === 'KEYCHAIN_LOCKED' ? '로그인 키체인이 잠겨 있어 로그인 정보를 저장하지 못했습니다. Mac의 잠금을 푼 뒤 다시 시도해 주세요.'
@@ -26,7 +26,7 @@ export function createRemoteStore({ file, crypto }) {
         const parsed = JSON.parse(crypto.decryptString(sealed));
         unavailable = false;
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) value = parsed;
-      } catch { unavailable = crypto.isEncryptionAvailable?.() === false; }
+      } catch { unavailable = crypto.isEncryptionAvailable?.({ quiet: true }) === false; broken = !unavailable; }
       if (unavailable) return null;
       return cache = value;
     },
@@ -37,6 +37,15 @@ export function createRemoteStore({ file, crypto }) {
       try { sealed = crypto.encryptString(JSON.stringify(value)); }
       catch { throw storageError(); }
       fs.mkdirSync(path.dirname(file), { recursive: true });
+      if (broken) {
+        // The key works but the file does not open (damaged, or sealed with another key): keep it before the new state replaces it.
+        try {
+          fs.copyFileSync(file, `${file}.bad-${Date.now()}`, fs.constants.COPYFILE_EXCL);
+          const base = `${path.basename(file)}.bad-`;
+          for (const name of fs.readdirSync(path.dirname(file)).filter(entry => entry.startsWith(base)).sort().slice(0, -3)) fs.rmSync(path.join(path.dirname(file), name), { force: true });
+        } catch { /* a courtesy: the write goes on */ }
+        broken = false;
+      }
       fs.writeFileSync(`${file}.tmp`, sealed, { mode: 0o600 });
       fs.renameSync(`${file}.tmp`, file);
       cache = value;
