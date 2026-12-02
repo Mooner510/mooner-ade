@@ -35,6 +35,12 @@ test('close checks the current Git status of a saved worktree without opening it
   await writeFile(path.join(own.path, 'pending.txt'), 'pending\n');
 
   const project = { directory: data, chats: new Map() };
+  const saved = await chatWorktreeRoute('chat/worktree/status', { id, forClose: true, cached: true }, project);
+  assert.equal(saved.closed, true);
+  assert.equal(saved.info.branch, own.branch);
+  assert.equal(saved.info.inside, true);
+  assert.equal(saved.info.status, null, 'the close prompt can use the ownership record without running Git');
+
   const { info, closed } = await chatWorktreeRoute('chat/worktree/status', { id, forClose: true }, project);
   assert.equal(closed, true);
   assert.equal(info.managed, true);
@@ -42,6 +48,18 @@ test('close checks the current Git status of a saved worktree without opening it
   assert.equal(info.status.dirty, 1);
   assert.equal(project.chats.size, 0);
   await assert.rejects(chatWorktreeRoute('chat/worktree/status', { id: '../saved-chat', forClose: true }, project), { code: 'INVALID_INPUT' });
+
+  let lastInfo = null;
+  project.chats.set(id, {
+    worktreeInfo: () => lastInfo,
+    refreshWorktree: () => assert.fail('opening the close prompt must not queue a Git refresh')
+  });
+  const starting = await chatWorktreeRoute('chat/worktree/status', { id, forClose: true, cached: true }, project);
+  assert.equal(starting.closed, false);
+  assert.equal(starting.info.status, null);
+
+  lastInfo = info;
+  assert.deepEqual(await chatWorktreeRoute('chat/worktree/status', { id, forClose: true, cached: true }, project), { info });
 });
 
 test('a chat worktree lives in the data folder on its own branch, from the commit the chat was on, in the same subfolder', async t => {
