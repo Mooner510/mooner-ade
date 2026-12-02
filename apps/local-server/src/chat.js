@@ -24,11 +24,12 @@ import { cleanChatTitle, resolveChatTitle, segmentUserEvents } from './chat-titl
 import { autoCompactDisabled, readAutoCompact, readClaudeSettingsLayers, writeAutoCompact } from './claude-auto-compact.js';
 import { IDLE_LEAD, idleCompactDue, idleCompactOn, idleCompactSkip } from './chat-idle-compact.js';
 import { readSessionCache, transcriptOf } from './claude-cache.js';
+import { claudeBusy } from './claude-busy.js';
 import { renameCursorSession } from './cursor-sessions.js';
 import { chatEventStats, eventWeightSince, subagentExtra, withSubagents } from './chat-stats.js';
 import { readClaudeDefaults } from './claude-defaults.js';
 import { leanClaudeEnv } from './claude-lean.js';
-import { detectShells } from './shells.js';
+import { shellsNow } from './shells.js';
 import { chatMcpServers } from './terminal-sessions.js';
 import { chatPrompt } from './chat-prompt.js';
 import { createChatTextStore } from './chat-text.js';
@@ -40,7 +41,7 @@ import { noteBusy, soloTurn } from './usage-turns.js';
 import { createChatWorktree, detectWorktree, moveClaudeSession, moveNote, readOwnWorktree, samePath, worktreeStatus, writeOwnWorktree } from './chat-worktree.js';
 
 const ID = /^[a-zA-Z0-9-]{1,128}$/;
-const MAX_LINE = 8 * 1024 * 1024, KEEP_EVENTS = 4000, IDLE_MS = 10 * 60_000, CURSOR_IDLE_MS = 30 * 60_000;
+const MAX_LINE = 8 * 1024 * 1024, KEEP_EVENTS = 4000, IDLE_MS = 10 * 60_000, CURSOR_IDLE_MS = 30 * 60_000, STALE_TASK_MS = 2 * 60 * 60_000;
 // Set once any Claude child echoed one of our plain messages back by its uuid (--replay-user-messages): from then on a turn that ended without the echo is known not to have taken the message in.
 let echoesSeen = false;
 const isClaudeCompact = text => /^\/compact(?:\s|$)/.test(text);
@@ -301,6 +302,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   let compacting = false; // the CLI is summarizing: it says nothing for up to minutes, so a reopened turn must not fall back to idle meanwhile
   // Claude: the message streaming right now per subagent ('' = main thread). Text deltas name no message; they belong to the latest start of their own stream.
   const streamIds = new Map(), toolInputSize = new Map();
+  let lastTaskActivity = Date.now(); // the last start/end of a background task; see dropStaleTasks
   const foregroundTasks = new Set(); // Agent/Bash calls the turn is blocked on (not backgrounded): a silent turn is not idle while one runs
   const taskIds = new Map(), approvals = new Map(), controls = new Map(), steers = new Map(); // steers: uuid -> { text, images, previews } sent into a running turn, not yet taken in by it
   const subTools = new Set(); // tool calls a subagent made; their results are not this conversation's turn
@@ -437,7 +439,19 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     clearTimeout(idleTimer);
     // Background subagents live in the child: it is kept while any of them runs (a silent leak of `liveTasks` ends with the child's exit or the chat's close).
     if (child && quiet()) { const proc = child; idleTimer = setTimeout(() => { if (child === proc && quiet()) { idleStopped = proc; killAgentTree(proc); } }, idleMs ?? (agent === 'cursor' ? CURSOR_IDLE_MS : IDLE_MS)); idleTimer.unref(); }
+    // Only background tasks keep it: ask the CLI whether any still runs once things go quiet, and give up on them after STALE_TASK_MS with no task activity.
+    else if (child && !turnOpen && !approvals.size && state.liveTasks.length) { const proc = child; idleTimer = setTimeout(() => void dropStaleTasks(proc), idleMs ?? IDLE_MS); idleTimer.unref(); }
   };
+  // The CLI's own state file says whether a subagent or background shell still runs (claude-busy.js). Tasks it no longer has, or none heard from in
+  // STALE_TASK_MS, are dropped from `liveTasks` so the idle countdown can end the child; their cards show as stopped.
+  async function dropStaleTasks(proc) {
+    if (child !== proc || turnOpen || approvals.size || !state.liveTasks.length) return;
+    const stale = Date.now() - lastTaskActivity >= STALE_TASK_MS;
+    const idle = !stale && agent === 'claude' && !protocol && proc.pid ? !(await claudeBusy(configDirOf(), proc.pid).catch(() => ({ busy: true }))).busy : false;
+    if (child !== proc || turnOpen || approvals.size) return;
+    if (stale || idle) { state.liveTasks = []; foregroundTasks.clear(); taskIds.clear(); publishSoon(); }
+    setStatus();
+  }
   // The view of the world the status line shows, derived from events so that a replayed transcript gives the same numbers.
   function fold(event, replay = false) {
     const reading = contextReading(event);
@@ -708,6 +722,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         }
         return;
       }
+      if (event.kind === 'task_gone') {
+        const toolUseId = taskAlias.get(event.toolUseId) ?? event.toolUseId;
+        if (state.liveTasks.includes(toolUseId)) handleEvent({ kind: 'task', phase: 'end', toolUseId, status: event.status, report: '' });
+        return;
+      }
       eventCount += 1;
       if (event.kind === 'usage') noteCursorAcpUsage(event);
       if (agent === 'claude' && event.kind === 'tool_result' && event.isError) noteAutoDenied(event);
@@ -903,7 +922,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     event.toolUseId = taskAlias.get(event.toolUseId) ?? event.toolUseId;
   };
   // A subagent counts as running only while the child that started it lives: after a crash or an ADE restart nothing reports its end.
-  const trackTask = event => { const live = new Set(state.liveTasks); if (event.phase === 'start') { live.add(event.toolUseId); if (event.background !== true) foregroundTasks.add(event.toolUseId); if (event.taskId) taskIds.set(event.toolUseId, event.taskId); } else { live.delete(event.toolUseId); foregroundTasks.delete(event.toolUseId); taskIds.delete(event.toolUseId); } state.liveTasks = [...live];
+  const trackTask = event => { if (typeof event.toolUseId !== 'string' || !event.toolUseId) return; // nothing could ever end a task without an id
+    lastTaskActivity = Date.now(); const live = new Set(state.liveTasks); if (event.phase === 'start') { live.add(event.toolUseId); if (event.background !== true) foregroundTasks.add(event.toolUseId); if (event.taskId) taskIds.set(event.toolUseId, event.taskId); } else { live.delete(event.toolUseId); foregroundTasks.delete(event.toolUseId); taskIds.delete(event.toolUseId); } state.liveTasks = [...live];
     // The last background task ended without a turn of its own: the pending restart or the idle countdown can go on now.
     if (event.phase !== 'start' && !live.size) { if (restartAfterTurn && quiet()) restart(); else setStatus(); }
   };
@@ -1013,7 +1033,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (agent === 'claude') { let pinned = false; if (!meta.model && state.model) { meta.model = state.model; pinned = true; } if (meta.effort === undefined && state.effort && state.capabilities.efforts.includes(state.effort)) { meta.effort = state.effort; pinned = true; } if (pinned) await saveMeta(); }
     const extra = agent === 'claude' && prepare ? await prepare(root, { chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd, interactiveUi: meta.interactiveUi === true, fileLinks: meta.fileLinks === true, mediaBlocks: meta.mediaBlocks === true, colorChips: meta.colorChips === true, leanContext: meta.leanContext === true, worktreeGuide: meta.worktreeGuide === true, busTag: meta.busTag, role: meta.role }) : {};
     // A lean chat (claude-lean.js) on Windows with Git Bash starts without the PowerShell tool, unless the user set that choice themselves.
-    const lean = agent === 'claude' && meta.leanContext ? await leanClaudeEnv({ env: { ...process.env, ...envNow() }, shells: detectShells(), configDir: meta.configDir, cwd: meta.worktreePath ?? cwd }) : {};
+    const lean = agent === 'claude' && meta.leanContext ? await leanClaudeEnv({ env: { ...process.env, ...envNow() }, shells: shellsNow(), configDir: meta.configDir, cwd: meta.worktreePath ?? cwd }) : {};
     const args = [...argsOf(executableArgs, meta.auth), ...(agent === 'claude' ? buildClaudeArgs({ sessionId: meta.sessionId, model: meta.model, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, resumeAt: meta.resumeAt, fork: meta.fork, ...extra }) : agent === 'codex' ? ['app-server'] : [...(meta.sandbox ? ['--sandbox', meta.sandbox] : []), 'acp'])];
     if (agent !== 'claude') protocol = createChatProtocol(agent, { write, emit: handleEvent, trusted,
       ...(agent === 'cursor' && { cursorInstructions: () => chatPrompt(meta.interactiveUi !== false, true, agent, true, true) }) });
@@ -1216,7 +1236,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     for (const event of saved.approvals ?? []) approvals.set(event.requestId, event);
     for (const [uuid, item] of saved.steers ?? []) steers.set(uuid, item);
     for (const [toolUseId, taskId] of saved.taskIds ?? []) taskIds.set(toolUseId, taskId);
-    state.liveTasks = saved.liveTasks ?? [];
+    state.liveTasks = saved.liveTasks ?? []; lastTaskActivity = Date.now();
     if (reopened) noteBackgroundActivity({ kind: 'message' });
     if (agent === 'cursor') startCursorStorePoll();
     setStatus();
@@ -1242,7 +1262,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const saved = { v: 1, procKey: proc.key, ack: proc.lastLine, turnOpen, reopened, turnSeq, inflight, restartAfterTurn, lastCommandOutput,
         approvals: [...approvals.values()], steers: [...steers], taskIds: [...taskIds], liveTasks: state.liveTasks, protocol: protocol?.snapshot() };
       proc.detach();
-      closed = true; child = null; protocol = null;
+      closed = true; child = null; protocol = null; unsubscribeSpend?.();
       clearTimeout(idleTimer); clearTimeout(activityTimer); clearTimeout(publishTimer); clearTimeout(cacheLater); clearInterval(limitTimer); stopIdleCompact(); stopCursorStorePoll();
       await worktreeChain.catch(() => {});
       await writing.catch(() => {});
@@ -1346,6 +1366,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (retry) await this.send(retryText(picked), [], { steer: turnOpen, by: 'ade' });
     },
     state: shown,
+    // The parts of the state a poll needs, without building the whole state (`shown`).
+    busy: () => state.status === 'working' || state.status === 'attention' || state.liveTasks.length > 0,
+    working: () => state.status === 'working',
     // What the user typed in this chat (not messages from other agents, plugins or ADE itself: those carry `by`), newest first. The agent bus quotes it, in full, to the chat it messages: ADE reads it from the
     // chat's own record, so the receiver sees what the user actually asked for and no agent can reword, shorten or invent it. A queued steer counts (the user typed it
     // already); its later 'applied' event repeats the same text and is skipped.
@@ -1849,7 +1872,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     async close({ forget = false, archiveAs } = {}) {
       if (closed) return;
       await endShells();
-      closed = true; unsubscribeSpend?.(); clearTimeout(idleTimer); clearTimeout(activityTimer); clearInterval(limitTimer); stopIdleCompact(); stopCursorStorePoll();
+      closed = true; unsubscribeSpend?.(); clearTimeout(idleTimer); clearTimeout(activityTimer); clearTimeout(publishTimer); clearTimeout(cacheLater); clearInterval(limitTimer); stopIdleCompact(); stopCursorStorePoll();
       if (agent === 'codex') dropSteers();
       if (child) {
         const proc = dropChild(); setTimeout(() => { if (proc.exitCode === null) proc.kill('SIGKILL'); }, 3000).unref();

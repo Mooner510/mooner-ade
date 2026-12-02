@@ -674,6 +674,22 @@ test('Claude: a running background subagent blocks /clear and handoff unless for
   await running(); await session.reset({ force: true }); assert.deepEqual(session.state().liveTasks, []);
 });
 
+test('Claude: background tasks never keep an idle child forever (notice-only end, no id, CLI says idle)', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-bgleak-')), config = path.join(directory, 'config');
+  const fixture = fileURLToPath(new URL('./fixtures/fake-claude-control.mjs', import.meta.url));
+  const session = await openChatSession({ directory, id: 'bgleak', cwd: directory, executable: process.execPath, executableArgs: [fixture], idleMs: 300, env: { ...process.env, CLAUDE_CONFIG_DIR: config }, onEvent: () => {} });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+  await session.send('bgnotice');
+  await until(() => session.state().status === 'idle' && session.state().liveTasks.length === 0);
+  await session.send('bgnoid');
+  await until(() => session.state().status === 'idle');
+  assert.deepEqual(session.state().liveTasks, [], 'a task without a call id is never tracked');
+  await session.send('bgstale');
+  await until(() => session.state().status === 'idle' && session.state().liveTasks.length === 1);
+  // The CLI's state file says idle: the task is dropped after one idle wait, and the child goes after the next.
+  await until(() => session.state().liveTasks.length === 0, 5000);
+});
+
 test('Claude: a turn that ends with its own text but without the echo of our message resends it once', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-swallowtext-'));
   const events = [];

@@ -18,11 +18,17 @@ function createUpdateStore(agent: CliAgent) {
   const set = (next: Partial<Snapshot>) => { snapshot = { ...snapshot, ...next }; listeners.forEach(listener => listener()); };
   const skipped = `ade.${agent}UpdateSnoozeUntil`;
 
+  let checkedAt = 0;
   async function check(force = false) {
-    try { set({ status: await api<CliStatus>('agent/update-check', { agent, force }) }); }
+    checkedAt = Date.now();
+    try {
+      const status = await api<CliStatus>('agent/update-check', { agent, force });
+      if (JSON.stringify(status) !== JSON.stringify(snapshot.status)) set({ status });
+    }
     catch { /* offline or the server is restarting: keep the last answer */ }
   }
-  const onFocus = () => void check();
+  // The server keeps its answer for half an hour; a focus asks again at most once a minute.
+  const onFocus = () => { if (Date.now() - checkedAt >= 60_000) void check(); };
   function subscribe(listener: () => void) {
     if (!listeners.size) {
       void check();

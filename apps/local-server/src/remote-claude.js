@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { cacheFromText } from './claude-cache.js';
-import { sshRunCommand } from './ssh-upload.js';
+import { sshMuxDir, sshRunCommand } from './ssh-upload.js';
 
 // A Claude Code running over ssh keeps the same files as a local one on its own host: sessions/<pid>.json (cwd, session id and
 // whether it is `busy` or `idle`) and the conversation transcript the cache timer reads. They are fetched with one non-interactive
@@ -93,8 +93,10 @@ export function createRemoteClaude() {
 }
 
 // Runs the script on the terminal's ssh host. Rejects when ssh cannot connect without a prompt.
-export function runRemote(command, script, { timeoutMs = 15_000, run = spawn } = {}) {
-  const target = sshRunCommand(command);
+// The poller asks every few seconds, so it goes over one kept connection per host (sshMuxDir) instead of a new login each time.
+let muxDir;
+export function runRemote(command, script, { timeoutMs = 15_000, run = spawn, mux = (muxDir ??= sshMuxDir()) } = {}) {
+  const target = sshRunCommand(command, { mux });
   if (!target) return Promise.reject(new Error('ssh 명령을 해석하지 못했습니다.'));
   return new Promise((resolve, reject) => {
     const child = run(target.binary, [...target.args, 'sh', '-s'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });

@@ -40,7 +40,7 @@ import { importCursorCliSession, readCodexConversation, readCursorConversation }
 import { cursorConfigDir, forkCursorSession, listCursorSessions } from './cursor-sessions.js';
 import { createCursorModelCache } from './cursor-model-cache.js';
 import { readSessionStats, sessionFiles, withSubagents } from './chat-stats.js';
-import { chatFolder, openChatSession, listChatSessions, listCommands, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, fetchApiModelCatalog } from './chat.js';
+import { chatFolder, openChatSession, listChatSessions, listCommands, collectCommandMetadata, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, fetchApiModelCatalog } from './chat.js';
 import { DEFAULT_K, validMinK } from './chat-idle-compact.js';
 import { spawnAgent } from './agent-spawn.js';
 import { readClaudeCache, transcriptOf } from './claude-cache.js';
@@ -58,6 +58,7 @@ import { MAX_CHAT_IMAGES, MAX_CHAT_SEND_BODY, MAX_IMAGE_BASE64, MAX_PREVIEW_CHAR
 import { signatureGuard } from './agent-signature.js';
 import { claudeBusy } from './claude-busy.js';
 import { createWakaTime, PULSE } from './wakatime.js';
+import { perfCounters } from './perf-counters.js';
 import { createAgentKeys } from './agent-keys.js';
 import { createApiSpend } from './api-spend.js';
 import { createAccountResolver, createUsage } from './usage.js';
@@ -284,7 +285,7 @@ function applyAppState(state) {
     idleCompactSetting = idle;
     for (const project of projects.values()) for (const chat of project.chats.values()) chat.resyncIdleCompact?.();
   }
-  wakatime.configure(state?.settings?.wakatime === true);
+  wakatime.configure(state?.settings?.wakatime === true, { ai: state?.settings?.wakatimeAiSync === true });
   wakatimeBackground = state?.settings?.wakatimeBackground !== false;
 }
 async function readJson(file, fallback) {
@@ -306,7 +307,10 @@ function send(socket, value, text) {
 function deliver(socket, value, text) {
   if (socket.readyState !== 1) return;
   const outgoing = socket.workspaceContract ? socket.workspaceContract.event(value) : value;
-  if (outgoing) socket.send(outgoing === value && text ? text() : JSON.stringify(outgoing));
+  if (!outgoing) return;
+  const body = outgoing === value && text ? text() : JSON.stringify(outgoing);
+  perfCounters?.ws(value.type, body.length);
+  socket.send(body);
 }
 // Every outbound message carries its project so a socket subscribed to several projects can route it.
 function broadcast(project, value) {
@@ -475,7 +479,7 @@ async function openChat(project, id, { cwd, agent, defaults }) {
   const chat = await openChatSession({ directory: project.directory, id, projectId: project.id, cwd, agent, env: chatEnv(agent), executableArgs: chatArgs(agent), procHost: chatProcHost,
     keyAvailable: () => agentKeys.hasKey(agent), trusted: () => mcpTrust[agent] ?? [], idleCompact: () => idleCompactSetting, spend: apiSpend, readUsage: (provider, options) => verifyUsage?.(provider) ?? usage.status(provider, { ...options, project }), cursorModels: agent === 'cursor' ? dir => cursorModels.bind(cursorModels.key(dir, agentKeys.signature('cursor'))) : null,
     onEvent: event => broadcast(project, { type: 'chat/event', id, event }), onState: state => broadcast(project, { type: 'chat/state', id, state }),
-    prepare: chatLaunchFiles(dataRoot), recover: () => checkAgents(), defaults, chatText,
+    prepare: chatLaunchFiles(dataRoot), recover: () => checkAgents({ force: true }), defaults, chatText,
     onLedger: info => { void ledger.ingestFile(info).catch(error => console.warn(`사용 기록을 남기지 못했습니다: ${error.message}`)); },
     // `!command` runs in the shell the terminal tab uses, with the terminal's environment (plugin additions), not the agent's API keys.
     shell: () => resolveShell(terminalShell), shellEnv: () => pluginEnv(),
@@ -495,7 +499,7 @@ async function adoptChats(project) {
   }
 }
 // A chat is busy while it answers, waits for an approval or still runs a background subagent.
-const chatBusy = chat => { const { status, liveTasks } = chat.state(); return status === 'working' || status === 'attention' || Boolean(liveTasks?.length); };
+const chatBusy = chat => chat.busy();
 // Releases everything a project holds. Without `force`, live terminals make it refuse so work is not killed by accident.
 // `detach` (server shutdown) leaves pty-host terminals running for the next server instead of killing them.
 // `keepChats` (default: with `detach`) leaves hosted chat agents running too; a plain quit ends them.
@@ -607,16 +611,19 @@ const cursorModels = createCursorModelCache({ file: path.join(dataRoot, 'cursor-
 await cursorModels.load();
 let modelsProbe = null; // { at, root, promise } for chat/models; the default model can come from a project's own settings, so it is per project folder
 const commandsProbes = new Map(); // cwd + config -> { at, promise }
+const commandMeta = new Map(); // agent + cwd + config -> { at, promise } of the command files' metadata
 // The only helper CLI start there is (see probeInit): its init event holds the folder's slash commands and the model it resolved, so the command menu and
-// the default model share one answer per folder and hour. Never rejects; a failed answer (null) is dropped so the next call asks again.
-const initProbes = new Map(); // cwd + config -> { at, promise }
+// the default model share one answer per folder and hour. Never rejects. A failed answer (null: no CLI, no login) is kept for five minutes, not
+// dropped at once: each ask starts the CLI for up to 25 seconds, and the menu and model list ask on every chat that opens.
+const initProbes = new Map(); // cwd + config -> { at, promise, failed }
 function claudeInit(cwd, env, refresh = false) {
   const configDir = (typeof env === 'function' ? env() : env)?.CLAUDE_CONFIG_DIR ?? '', key = JSON.stringify([cwd, configDir, agentKeys.signature('claude')]);
   let cached = initProbes.get(key);
-  if (!cached || refresh || Date.now() - cached.at > 3_600_000) {
-    cached = { at: Date.now(), promise: probeInit({ env, cwd }) };
+  if (!cached || refresh || Date.now() - cached.at > (cached.failed ? 5 * 60_000 : 3_600_000)) {
+    cached = { at: Date.now(), promise: probeInit({ env, cwd }), failed: false };
     initProbes.set(key, cached);
-    void cached.promise.then(init => { if (!init && initProbes.get(key) === cached) initProbes.delete(key); });
+    const entry = cached;
+    void entry.promise.then(init => { if (!init) { entry.failed = true; entry.at = Date.now(); } });
     if (initProbes.size > 32) initProbes.delete(initProbes.keys().next().value);
   }
   return cached.promise;
@@ -1015,6 +1022,7 @@ async function route(action, input, project, plugin = null) {
   if (action === 'project/clone') return snapshot(await cloneProject(input));
   if (action === 'project/create') return snapshot(await createProject(input));
   if (action === 'dialog/folder') return chooseFolder(input);
+  if (action === 'perf/counters' && perfCounters) return perfCounters.snapshot({ reset: input?.reset === true });
   if (action === 'wakatime/status') return wakatime.status();
   if (action === 'wakatime/config') return wakatime.writeConfig(input);
   if (action === 'agent-keys/status') return agentKeys.status();
@@ -1610,10 +1618,19 @@ async function route(action, input, project, plugin = null) {
       const env = { ...pluginEnv(), ...(configDir ? { [agent === 'codex' ? 'CODEX_HOME' : agent === 'cursor' ? 'CURSOR_CONFIG_DIR' : 'CLAUDE_CONFIG_DIR']: configDir } : {}) };
       const extraNames = Array.isArray(input.names) ? input.names.filter(name => typeof name === 'string') : [];
       // Names come from a running chat's own init event; without them the shared init answer (claudeInit) stands in until a chat has started.
+      // The command files (every plugin's SKILL.md and commands) are read once per folder and login; each chat's own name list only picks from them.
+      const metaKey = JSON.stringify([agent, cwd, configDir]);
+      let scanned = commandMeta.get(metaKey);
+      if (!scanned || input.refresh === true || Date.now() - scanned.at > 600_000) {
+        scanned = { at: Date.now(), promise: collectCommandMetadata(cwd, os.homedir(), env, agent) };
+        commandMeta.set(metaKey, scanned);
+        scanned.promise.catch(() => { if (commandMeta.get(metaKey) === scanned) commandMeta.delete(metaKey); });
+        if (commandMeta.size > 32) commandMeta.delete(commandMeta.keys().next().value);
+      }
       const key = JSON.stringify([agent, cwd, configDir, extraNames]);
       let cached = commandsProbes.get(key);
-      if (!cached || input.refresh === true || Date.now() - cached.at > 600_000) {
-        cached = { at: Date.now(), promise: (async () => listCommands(cwd, os.homedir(), { env, names: extraNames.length || agent !== 'claude' ? extraNames : (await claudeInit(cwd, env, input.refresh === true))?.slashCommands, agent, probe: false }))() };
+      if (!cached || input.refresh === true || cached.scanned !== scanned || Date.now() - cached.at > 600_000) {
+        cached = { at: Date.now(), scanned, promise: (async () => listCommands(cwd, os.homedir(), { env, names: extraNames.length || agent !== 'claude' ? extraNames : (await claudeInit(cwd, env, input.refresh === true))?.slashCommands, agent, probe: false, metadata: await scanned.promise }))() };
         commandsProbes.set(key, cached);
         cached.promise.catch(() => { if (commandsProbes.get(key) === cached) commandsProbes.delete(key); });
         if (commandsProbes.size > 32) commandsProbes.delete(commandsProbes.keys().next().value);
@@ -1696,7 +1713,7 @@ async function route(action, input, project, plugin = null) {
       if (terminal.lastFollowUp === requestId) return { accepted: true };
       // Recheck after ps: a CLI may have exited or redrawn its composer since the window observed completion.
       if (!agentProcess || agentProcess.agent !== 'claude' || agentProcess.ssh || terminal.exited || project.terminals.get(input.id) !== terminal || terminal.sequence !== input.sequence) return { accepted: false };
-      terminal.native.write(`\x1b[200~${prompt}\x1b[201~\r`);
+      terminal.native.write(`\x1b[200~${prompt}\x1b[201~\r`); terminal.commandAt = Date.now();
       terminal.lastFollowUp = requestId;
       return { accepted: true };
     }
@@ -1804,6 +1821,7 @@ const server = http.createServer(async (request, response) => {
         value = await recordClientError(input);
       } else {
         if (!authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
+        perfCounters?.api(url.pathname.slice(5));
         value = await route(url.pathname.slice(5), input, projects.get(input.projectId));
       }
       response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(value));
@@ -1929,6 +1947,8 @@ async function handleClientMessage(socket, message) {
       if (message.type === 'terminal/input') {
         if (typeof message.data !== 'string' || message.data.length > 16384) throw fault('INVALID_INPUT', '잘못된 터미널 입력입니다.');
         if (typedInput(message.data)) { terminal.sizing.input(socket); terminal.inputAt = Date.now(); }
+        // Enter, Ctrl+C or Ctrl+D is how a command (an agent, ssh) starts or ends: the process poller looks again on the next tick.
+        if (/[\r\x03\x04]/.test(message.data)) terminal.commandAt = Date.now();
         terminal.native.write(message.data);
       } else if (message.type === 'terminal/paste-image') {
         // Agent CLIs take an image by file path; write the pasted clipboard image to a file and type its path.
@@ -2112,21 +2132,27 @@ function pluginWorkspace(message) {
 // Keeps a plugin session that stopped reading from piling up output in this process.
 const pluginBufferTimer = setInterval(() => { for (const client of [...pluginSessions.values()]) if (client.bufferedAmount > PLUGIN_BUFFER) client.close(); }, 1000);
 pluginBufferTimer.unref();
-// While a window is connected the ADE counts as in use: the active project gets an app heartbeat, as "ai coding" when one of its
-// agents is working, and with `wakatimeBackground` so do other projects whose agents are working.
-// wakatime-cli also picks up Claude/Codex transcripts on each call.
+// While a window is connected the ADE counts as in use: the active project gets an app heartbeat, and with `wakatimeBackground` so do
+// other projects whose agents (terminal or chat) are working. A plugin's quiet session (no person behind it) does not count; a remote
+// window through a plugin does.
+// The category is always "coding": wakatime-cli 2.28 drops a plugin's "ai coding" heartbeats once `--sync-ai-disabled` is passed, and
+// that flag is what keeps each call from re-reading every transcript. AI activity comes from the CLI's own sync (`wakatimeAiSync`).
 applyAppState(await readJson(path.join(dataRoot, 'app-state.json'), null));
 applyMcpServers();
-const agentWorking = project => [...project.terminals.values()].some(terminal => !terminal.exited && terminal.status.status?.state === 'working');
-let wakatimeTurn = 0;
+const agentWorking = project => [...project.terminals.values()].some(terminal => !terminal.exited && terminal.status.status?.state === 'working')
+  || [...project.chats.values()].some(chat => chat.working());
 function wakatimePulse() {
-  if (!wakatime.enabled || !clients.size) return;
-  const beat = (project, category) => ({ entity: 'MoonerADE', entityType: 'app', folder: project.root, project: path.basename(project.root), category });
-  const active = projects.get(activeProjectId), beats = active ? [beat(active, agentWorking(active) ? 'ai coding' : 'coding')] : [];
-  if (wakatimeBackground) for (const project of projects.values()) if (project !== active && agentWorking(project)) beats.push(beat(project, 'ai coding'));
-  if (beats.length < 2) { if (beats.length) wakatime.heartbeat(beats[0]); return; }
-  // WakaTime credits each heartbeat with the time until the next one across all projects, so busy projects take turns every tick to split it evenly.
-  wakatime.heartbeat({ ...beats[wakatimeTurn++ % beats.length], force: true });
+  if (!wakatime.enabled) return;
+  const windowOpen = [...clients].some(client => !client.quiet);
+  const beat = project => ({ entity: 'MoonerADE', entityType: 'app', folder: project.root, project: path.basename(project.root) });
+  const active = windowOpen ? projects.get(activeProjectId) : null, beats = active ? [beat(active)] : [];
+  let agentWorked = false;
+  for (const project of projects.values()) {
+    if (!agentWorking(project)) continue;
+    agentWorked = true;
+    if (windowOpen && wakatimeBackground && project !== active) beats.push(beat(project));
+  }
+  wakatime.pulse(beats, { agentWorked });
 }
 const wakatimeTimer = setInterval(wakatimePulse, PULSE / 4);
 wakatimeTimer.unref();
@@ -2171,27 +2197,33 @@ remoteTimer.unref();
 // A terminal is "over ssh" while an ssh client runs anywhere below its shell. One process listing per tick serves every terminal.
 const processTable = createProcessTable();
 let sshPolling = false;
-let sshLook = { key: '', pids: '', at: 0 };
-// A terminal that keeps printing (an agent's spinner) changes `activeAt` at every tick; with the same terminals open it is looked at every 6 seconds, not every 3.
-const SSH_ACTIVE_RECHECK_MS = 6000;
+let sshLook = { key: '', at: 0 };
+const COMMAND_SETTLE_MS = 5000;
+// The process listing (`ps -A`, a process start every time) says which agent or ssh runs in each terminal. That only changes when a terminal
+// opens or closes, a command is entered or interrupted (commandAt), or, rarely, by itself (a script starting an agent): so it is taken on
+// those, or after QUIET_RECHECK_MS. In between the last answer stands, and only the per-terminal reads below follow the output.
 const sshTimer = setInterval(async () => {
   if (sshPolling) return;
   const live = [...projects.values()].flatMap(project => [...project.terminals.values()].filter(terminal => !terminal.exited && terminal.native.pid));
-  if (!live.length) { sshLook.key = ''; sshLook.pids = ''; return; }
-  // One process listing serves every terminal, so it is skipped only while none of them opened, closed or printed (see QUIET_RECHECK_MS).
-  const key = live.map(terminal => `${terminal.native.pid}:${terminal.activeAt}`).join(',');
-  const pids = live.map(terminal => terminal.native.pid).join(',');
-  if (key === sshLook.key && Date.now() - sshLook.at < QUIET_RECHECK_MS) return;
-  if (pids === sshLook.pids && Date.now() - sshLook.at < SSH_ACTIVE_RECHECK_MS) return;
-  sshLook = { key, pids, at: Date.now() };
+  if (!live.length) { sshLook.key = ''; return; }
+  const key = live.map(terminal => `${terminal.native.pid}:${terminal.commandAt ?? 0}`).join(',');
+  // A command takes a moment to start its process, so the ticks within COMMAND_SETTLE_MS of one look again too.
+  const scan = key !== sshLook.key || Date.now() - sshLook.at >= QUIET_RECHECK_MS || live.some(terminal => !terminal.procFound || (terminal.commandAt ?? 0) > sshLook.at - COMMAND_SETTLE_MS);
+  // Nothing to scan and no terminal printed since its last read: nothing to do.
+  if (!scan && live.every(terminal => quiet(terminal, 'cacheLook') || terminal.agent !== 'claude')) return;
   sshPolling = true;
   try {
-    const roots = live.map(terminal => terminal.native.pid);
-    const table = await processTable(roots, { maxAgeMs: 1000 }); if (!table) return; // the timer may use a listing up to a second old
-    const inspect = terminalProcesses(table);
+    if (scan) {
+      const roots = live.map(terminal => terminal.native.pid);
+      const table = await processTable(roots, { maxAgeMs: 1000 }); if (!table) return; // the timer may use a listing up to a second old
+      const found = terminalProcesses(table);
+      for (const terminal of live) terminal.procFound = found(terminal.native.pid);
+      sshLook = { key, at: Date.now() };
+    }
     for (const project of projects.values()) for (const [id, terminal] of project.terminals) {
       if (terminal.exited || !terminal.native.pid) continue;
-      const found = inspect(terminal.native.pid), { agentPid, ssh, sshCommand } = found, changedSsh = ssh !== Boolean(terminal.ssh);
+      const found = terminal.procFound; if (!found) continue;
+      const { agentPid, ssh, sshCommand } = found, changedSsh = ssh !== Boolean(terminal.ssh);
       terminal.sshCommand = sshCommand;
       // An agent seen before the ssh session ended belongs to that remote host; the next session starts clean.
       if (changedSsh && !ssh) terminal.remoteAgent.reset();
