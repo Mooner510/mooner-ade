@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { chatEventStats, eventWeightSince, readSessionStats, sessionFiles, subagentExtra, weightSince, withSubagents } from '../apps/local-server/src/chat-stats.js';
+import { chatEventStats, createSubagentTally, eventWeightSince, readSessionStats, sessionFiles, subagentExtra, weightSince, withSubagents } from '../apps/local-server/src/chat-stats.js';
 
 test('ADE statistics difference cumulative tokens once per response and leave missing usage unavailable', () => {
   const stats = chatEventStats([
@@ -247,5 +247,38 @@ test('stats: a subagent tool call and its failed result count together, and its 
     const stats = await readSessionStats([file, subFile]);
     assert.deepEqual(stats.tools, [{ name: 'Grep', count: 2, errors: 2 }]);
     assert.equal(stats.turns, 1);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('the subagent tally follows appended events, a /clear and a replaced list like subagentExtra', () => {
+  const tally = createSubagentTally(), sub = (seq, id, output) => ({ seq, kind: 'message', id, parentToolUseId: 'toolu_a', usage: { input: 10, output, cacheRead: 0, cacheCreate: 0 } });
+  let events = [sub(1, 'a', 100)];
+  const same = () => assert.equal(tally(events, 0.001), subagentExtra(events, { unitPrice: 0.001 }).cost);
+  same();
+  events.push(sub(2, 'b', 50)); same();
+  events.push({ seq: 3, kind: 'result', costUsd: 0.5 }); same();
+  events.push(sub(4, 'c', 20)); same();
+  events.push({ seq: 5, kind: 'divider' }); same();
+  events.push(sub(6, 'd', 70)); same();
+  events = events.slice(-2); same();
+  events.push(sub(7, 'd', 90)); same();
+  assert.equal(tally(events, 0), 0);
+});
+
+test('stats: a transcript read again parses only what was appended and comes out like a fresh read; a rewritten file is read anew', async () => {
+  const { appendFile } = await import('node:fs/promises');
+  const first = [user(0, 'a'), assistant('m1', 'r1', 1, usage(10, 5, 1000, 0))];
+  const { root, file } = await fixture(first);
+  const fresh = async lines => { const other = await fixture(lines); try { return await readSessionStats([other.file], [at(0)]); } finally { await rm(other.root, { recursive: true, force: true }); } };
+  try {
+    assert.equal((await readSessionStats([file], [at(0)])).requests, 1);
+    const more = [user(2, 'b'), assistant('m2', 'r2', 3, usage(20, 7, 2000, 500))];
+    await appendFile(file, more.join('\n')); // the last line has no newline yet
+    assert.deepEqual(await readSessionStats([file], [at(0)]), await fresh([...first, ...more]));
+    const last = [assistant('m3', 'r3', 4, usage(30, 9, 3000, 0))];
+    await appendFile(file, `\n${last.join('\n')}\n`);
+    assert.deepEqual(await readSessionStats([file], [at(0)]), await fresh([...first, ...more, ...last]));
+    await writeFile(file, [user(0, 'x'), assistant('n1', 'q1', 1, usage(1, 1, 1, 0))].join('\n') + '\n');
+    assert.equal((await readSessionStats([file], [at(0)])).requests, 1, 'a shorter rewrite starts over');
   } finally { await rm(root, { recursive: true, force: true }); }
 });

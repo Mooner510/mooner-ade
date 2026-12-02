@@ -338,6 +338,21 @@ test('Codex: cache writes survive cumulative usage updates and replay without co
   assert.deepEqual(restored.state().tokens, { input: 12, output: 4, cacheRead: 2, cacheCreate: 6 });
 });
 
+test('Codex: approving a tool with auto mode changes the reviewer for the next turn and persists the mode', async t => {
+  const ctx = await setup(t, 'codex', () => ({ EXPECT_AUTO_REVIEW: '1' }));
+  const { session } = ctx;
+  await session.send('approval');
+  await until(() => session.state().status === 'attention');
+  const [{ requestId }] = session.replay().approvals;
+  await session.approve(requestId, { allow: true, mode: 'auto' });
+  await until(() => session.state().status === 'idle');
+  assert.equal(session.state().permissionMode, 'auto');
+  await session.send('hello');
+  await until(() => session.state().status === 'idle');
+  assert.equal(ctx.events.filter(event => event.kind === 'result').at(-1)?.status, 'success');
+  assert.equal((await ctx.reopen()).state().permissionMode, 'auto');
+});
+
 test('Codex: older usage without cache writes still works and input cannot go negative', () => {
   const events = [], protocol = createChatProtocol('codex', { write: async () => {}, emit: event => events.push(event) });
   for (const total of [{ inputTokens: 10, cachedInputTokens: 4, outputTokens: 2 }, { inputTokens: 10, cachedInputTokens: 4, cacheWriteInputTokens: 8, outputTokens: 2 }]) {
@@ -489,6 +504,26 @@ test('Claude: while a turn runs the cost grows with its tokens (priced like the 
   await until(() => session.state().turns === 2 && session.state().status === 'idle');
   assert.ok(costs.some(cost => cost > 0.03), 'cost rose before the result');
   assert.equal(session.state().costUsd, 0.03);
+});
+
+test('a chat publishes the keys that changed (nothing when nothing did), and the patches put together give its whole state', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-patch-'));
+  const published = [];
+  const session = await openChatSession({ directory, id: 'patch', cwd: directory, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-usage-stream.mjs', import.meta.url))], onState: (state, patch) => published.push({ state: structuredClone(state), patch: structuredClone(patch) }) });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); });
+  await session.send('one');
+  await until(() => session.state().status === 'idle');
+  await session.send('two');
+  await until(() => session.state().turns === 2 && session.state().status === 'idle');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.ok(published.length > 3);
+  let merged = {};
+  for (const { state, patch } of published) {
+    assert.ok(patch && Object.keys(patch).length, 'an unchanged state is not published');
+    merged = { ...merged, ...patch };
+    assert.deepEqual(JSON.parse(JSON.stringify(merged)), JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(state).map(([key, value]) => [key, value ?? null])))));
+  }
+  assert.ok(published.slice(1).some(({ patch }) => !('capabilities' in patch) && !('slashCommands' in patch)), 'the unchanged static keys stay out of later patches');
 });
 
 test('Claude: a turn with several API calls only ever adds to the shown tokens, and ends on the result total', async t => {
@@ -672,6 +707,22 @@ test('Claude: a running background subagent blocks /clear and handoff unless for
   // The killed child's close handler skips a child already dropped: without clearing there, the task stayed "running" (no idle kill, chip kept spinning).
   await running(); await session.handoff({ force: true }); assert.deepEqual(session.state().liveTasks, []);
   await running(); await session.reset({ force: true }); assert.deepEqual(session.state().liveTasks, []);
+});
+
+test('Claude: background tasks never keep an idle child forever (notice-only end, no id, CLI says idle)', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-bgleak-')), config = path.join(directory, 'config');
+  const fixture = fileURLToPath(new URL('./fixtures/fake-claude-control.mjs', import.meta.url));
+  const session = await openChatSession({ directory, id: 'bgleak', cwd: directory, executable: process.execPath, executableArgs: [fixture], idleMs: 300, env: { ...process.env, CLAUDE_CONFIG_DIR: config }, onEvent: () => {} });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+  await session.send('bgnotice');
+  await until(() => session.state().status === 'idle' && session.state().liveTasks.length === 0);
+  await session.send('bgnoid');
+  await until(() => session.state().status === 'idle');
+  assert.deepEqual(session.state().liveTasks, [], 'a task without a call id is never tracked');
+  await session.send('bgstale');
+  await until(() => session.state().status === 'idle' && session.state().liveTasks.length === 1);
+  // The CLI's state file says idle: the task is dropped after one idle wait, and the child goes after the next.
+  await until(() => session.state().liveTasks.length === 0, 5000);
 });
 
 test('Claude: a turn that ends with its own text but without the echo of our message resends it once', async t => {
@@ -1495,6 +1546,17 @@ test('Claude: "allow this tool always" is a rule for the whole tool that the cha
 
 const said = events => events.filter(event => event.kind === 'message').flatMap(event => event.blocks.map(block => block.text ?? '')).at(-1);
 const cardsOf = events => events.filter(event => event.kind === 'approval' && event.phase === 'request').length;
+
+test('Claude: approving a tool with auto mode sends the mode with the approval and updates the chat', async t => {
+  const { session, events } = await controlSession(t);
+  await session.send('askx:Read stacks rules');
+  await until(() => session.state().status === 'attention');
+  const [{ requestId }] = session.replay().approvals;
+  await session.approve(requestId, { allow: true, mode: 'auto' });
+  await until(() => session.state().status === 'idle');
+  assert.equal(said(events), 'x=allow grants=[{"type":"setMode","mode":"auto","destination":"session"}]');
+  assert.equal(session.state().permissionMode, 'auto');
+});
 
 test('Claude: "allow this tool always" covers an MCP tool whose input differs every time, and survives a server restart', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-allow-')), events = [];

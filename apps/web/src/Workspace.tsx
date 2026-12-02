@@ -227,6 +227,8 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const [project, setProject] = useState<Snapshot | null>(null), [openError, setOpenError] = useState('');
   const [health, setHealth] = useState<Record<string, any>>({});
   const [gitVersion, setGitVersion] = useState(0);
+  // Bumped by the server's `git/changed` (a commit, stage or checkout, also from a terminal): the history and the tree's colours read again.
+  const [gitTick, setGitTick] = useState(0);
   const [gitOpen, setGitOpen] = useState(false), [errorsOpen, setErrorsOpen] = useState(false), [feedbackOpen, setFeedbackOpen] = useState(false), [pluginOpen, setPluginOpen] = useState(''), [reviewWide, setReviewWide] = useState(false);
   const [treeOpen, setTreeOpen] = useState(false);
   const mobile = useMobile();
@@ -314,7 +316,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   refs.focus.current = focus; refs.project.current = project;
   // Chat panes listen here for their own `chat/event` / `chat/state` messages; `chatPrev` remembers each chat's last status to tell "finished" from "started".
   const chatBus = useRef(new Map<string, (message: any) => void>()), chatPrev = useRef(new Map<string, ChatState['status']>()), bgChats = useRef(new Set<string>());
-  // Each chat's latest state: a device that saves data gets `chat/state` as the keys that changed (`patch`), put together here for everyone below.
+  // Each chat's latest state: `chat/state` brings the keys that changed (`patch`; a data-saving device only the status keys of a chat it has not opened), put together here for everyone below.
   const chatStates = useRef(new Map<string, ChatState>());
   // A remote device opens a chat only when its pane is shown, but its title (a status key, so no extra data) is all the sidebar needs: take it from the state.
   const seedStates = (chats: { id: string; state?: object }[] | undefined) => { for (const chat of chats ?? []) if (chat.state) { chatStates.current.set(chat.id, { ...chatStates.current.get(chat.id), ...chat.state } as ChatState); noteTitle(chat.id, (chat.state as ChatState).chatTitle); noteAccount(chat.id, (chat.state as ChatState).account); } };
@@ -404,9 +406,9 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   // Chat chips, the sidebar picker and the project tree share the same open menu.
   // Like a link, only the visible project answers a click.
   const askOpen = async (target: OpenTarget) => {
-    const [{ ides, fileManager }, { path, editor }] = await Promise.all([
+    const [{ ides, fileManager }, { path, editor, open }] = await Promise.all([
       ideList().catch(() => ({ ides: [] as IdeInfo[], fileManager: '파일 관리자' })),
-      call<{ path: string; editor?: { file: string; folder?: string } }>('ide/resolve', { path: target.path, chatId: target.chatId, editor: !target.folder })
+      call<{ path: string; open?: { browser: boolean; program: boolean }; editor?: { file: string; folder?: string } }>('ide/resolve', { path: target.path, chatId: target.chatId, editor: !target.folder })
     ]);
     const inAde = editor?.file && !readOnly && can('files/read') && (!editor.folder || !isRemote) ? editor : undefined;
     const last = lastIde(), where = target.line ? `${path}:${target.line}` : path, kind = target.folder ? '폴더를' : '파일을';
@@ -414,6 +416,8 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
 ${where}`, [
       ...(inAde ? [{ id: 'ade', label: 'ADE에서 열기', icon: 'fileOpen' as const, divider: true }] : []),
       ...byLastUsed(ides).map(ide => ({ id: `ide:${ide.id}`, label: `${ide.label}에서 열기`, icon: ideIcon(ide), ...(ide.id === last && { detail: '마지막 사용' }) })),
+      ...(open?.browser ? [{ id: 'browser', label: '브라우저에서 열기', icon: 'globe' as const }] : []),
+      ...(open?.program ? [{ id: 'default', label: '기본 프로그램으로 열기', icon: 'externalLink' as const }] : []),
       { id: 'files', label: `${fileManager}에서 ${target.folder ? '폴더' : '위치'} 열기`, icon: 'folderOpen' },
       { id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]);
     if (choice === 'ade' && inAde) {
@@ -421,9 +425,9 @@ ${where}`, [
       if (inAde.folder) await onOpenExternalFile(inAde.folder, inAde.file, location);
       else openProjectFile(inAde.file, location);
     } else if (choice === 'copy') copyText(path);
-    else if (choice === 'files' || choice?.startsWith('ide:')) {
-      const ide = choice === 'files' ? 'files' : choice.slice(4);
-      if (ide !== 'files') rememberIde(ide);
+    else if (choice === 'files' || choice === 'browser' || choice === 'default' || choice?.startsWith('ide:')) {
+      const ide = choice.startsWith('ide:') ? choice.slice(4) : choice;
+      if (choice.startsWith('ide:')) rememberIde(ide);
       await call('ide/open', { ide, path, line: target.line, column: target.column, chatId: target.chatId });
     }
   };
@@ -837,8 +841,9 @@ ${where}`, [
           // …or changed settings (local server `settings/patch`): they apply at once, and the next save writes them back unchanged.
           else if (message.type === 'settings/changed') { if (message.settings && typeof message.settings === 'object' && !Array.isArray(message.settings)) setSettings(previous => ({ ...previous, ...message.settings })); }
           // A stream of file events (an agent at work) refreshes Git at most twice a second; a hidden window catches up when it shows (visibilitychange).
-          else if (message.type === 'fs') {
-            for (const listener of fileListeners.current) listener(message.paths || []);
+          else if (message.type === 'fs' || message.type === 'git/changed') {
+            if (message.type === 'fs') for (const listener of fileListeners.current) listener(message.paths || []);
+            else setGitTick(value => value + 1);
             if (refs.active.current && !document.hidden && gitPollRef.current && !refs.fsRefresh.current) refs.fsRefresh.current = window.setTimeout(() => { refs.fsRefresh.current = 0; void refreshGit().catch(cause => { if (!silenceNotGit(cause)) report(cause); }); }, 500);
           }
           else if (message.type === 'terminal' || message.type === 'terminal/replay') {
@@ -929,6 +934,7 @@ ${where}`, [
     }, 400);
     return () => clearTimeout(timer);
   }, [project?.id, gitRepositoryId, restoring, paneTabs, activeTab, focus, gitOpen, treeExpanded, agentKey, call, report]);
+  // Changes arrive as `fs` and `git/changed` (above); the poll is only the safety net (`diffRefresh`, 30 s by default) for what no watcher sees.
   // Polling only runs for the project being shown and while the window is visible; coming back refreshes immediately.
   // With data saving (a phone), only while the Git panel is open: otherwise one read for the branch name.
   const gitPoll = !dataSaver || gitOpen, gitPollRef = useRef(gitPoll); gitPollRef.current = gitPoll;
@@ -936,7 +942,7 @@ ${where}`, [
     if (!project?.id || !active) return;
     const tick = () => { if (!document.hidden) void refreshGit().catch(cause => { if (!silenceNotGit(cause)) report(cause); }); };
     tick(); if (!gitPoll) return;
-    const timer = setInterval(tick, settings.diffRefresh * 1000);
+    const timer = setInterval(tick, Math.max(10, settings.diffRefresh) * 1000);
     document.addEventListener('visibilitychange', tick);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
   }, [project?.id, gitRepositoryId, active, settings.diffRefresh, gitPoll]);
@@ -988,6 +994,8 @@ ${where}`, [
     if (from) { const tree = treeOf(from); if (tree) commitFor(from, remove(tree, from)); }
     const existing = refs.paneTabs.current.find(tab => isOrchestratorTab(tab.pane));
     if (existing) { selectTab(existing.id); return; }
+    // The orchestrator is appointed in the PC's own window only (docs/ORCHESTRATOR.md); the PC would drop the tab's pin anyway (ui-state.js keepOrchestrator).
+    if (isRemote) throw new Error('오케스트레이터는 PC에서 열 수 있습니다.');
     const list = refs.paneTabs.current.filter(tab => tab.pane || tab.id !== refs.activeTab.current);
     if (list.length >= 16) throw new Error('프로젝트당 최대 16개 탭을 열 수 있습니다.');
     const leaf: Leaf = { ...chatLeaf(undefined, 'claude'), orchestrator: true }, tab: PaneTab = { id: newId(), title: '오케스트레이터', pane: leaf };
@@ -1781,7 +1789,7 @@ ${where}`, [
         else if (event.key === 'Enter') { event.preventDefault(); setSettings(previous => ({ ...previous, gitLogHeight: previous.gitLogHeight === 380 ? clampGit(window.innerHeight / 2) : 380 })); }
         else if (event.key === 'Home') { event.preventDefault(); setSettings(previous => ({ ...previous, gitLogHeight: 380 })); }
       }} />
-    <GitLog call={call} settings={settings} setSettings={setSettings} visible={active && gitOpen} ask={ask} fail={report} onClose={() => setGitOpen(false)} onChanged={() => run(refreshGit)}
+    <GitLog call={call} settings={settings} setSettings={setSettings} visible={active && gitOpen} ask={ask} fail={report} onClose={() => setGitOpen(false)} onChanged={() => run(refreshGit)} gitTick={gitTick}
       openDiff={openEditorTab} repoKey={`${project.id}:${gitRepositoryId}`} controls={gitControls || undefined} changes={git.changes}
       unavailable={!project.repositories.length ? 'Git 저장소가 없습니다.' : project.multiRepo && !gitRepositoryId ? '위에서 Git 저장소를 선택하세요.' : undefined} />
   </div>;
@@ -1849,7 +1857,7 @@ ${where}`, [
     <ErrorToast scope={root} active={active} />
     <div className="workbench">
       <ProjectTree key={project.root} projectId={project.id} root={project.root} visible={active} open={treeOpen} gitColors={settings.treeGitColors} expanded={treeExpanded} setExpanded={setTreeExpanded}
-        onClose={() => setTreeOpen(false)} call={call} watch={watchFiles} onOpen={openProjectFile} host={treeHost} />
+        onClose={() => setTreeOpen(false)} call={call} watch={watchFiles} onOpen={openProjectFile} host={treeHost} gitTick={gitTick} />
       {center}{rightOpen && rightPanel}{!settings.gitLogDock && gitDrawer}
     </div>
     {settings.gitLogDock && gitDrawer}

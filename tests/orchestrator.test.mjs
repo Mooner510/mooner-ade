@@ -7,7 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { digestEvents, finishRequest, judge, orchestratorSettings, overview, transcriptTail, validOrchestratorSettings, ORCHESTRATOR_DEFAULTS } from '../apps/local-server/src/orchestrator.js';
-import { validateLayout } from '../apps/local-server/src/ui-state.js';
+import { keepOrchestrator, validateLayout } from '../apps/local-server/src/ui-state.js';
+import * as workspaceV1 from '../apps/plugin-api/v1/workspace.js';
 import { busPrompt, chatPrompt, ORCHESTRATOR_PROMPT } from '../apps/local-server/src/chat-prompt.js';
 import { openChatSession, seedChat } from '../apps/local-server/src/chat.js';
 import { createOrchestrator } from '../apps/desktop/builtin-plugins/orchestrator/watch.mjs';
@@ -71,6 +72,41 @@ test('the orchestrator fills its tab alone in the saved layout, and there is onl
     [{ id: 't1', pane: { ...orch, orchestrator: 'yes' } }],
     [{ id: 't1', pane: orch }, { id: 't2', pane: { ...orch, id: 'o2' } }]
   ]) assert.throws(() => validateLayout(bad), /화면 상태/);
+});
+
+test('a remote device sees the orchestrator tab and its panel, but never appoints one (plugin API v1)', () => {
+  const tabs = [{ id: 't1', title: '오케스트레이터', pane: { id: 'o1', kind: 'chat', agent: 'claude', orchestrator: true } },
+    { id: 't2', pane: { id: 'k1', kind: 'console', plugin: 'demo' } }, { id: 't3', pane: { id: 'e1', kind: 'editor', tabs: ['file:a'], pinned: ['file:a'] } }];
+  // The layout reaches the device whole (the pin, a console tab's plugin, pinned editor tabs) and comes back valid.
+  const event = workspaceV1.event({ type: 'ui/changed', paneTabs: tabs });
+  assert.deepEqual(event.paneTabs, tabs);
+  assert.equal(validateLayout(workspaceV1.request('ui/layout', { paneTabs: tabs }).paneTabs).length, 3);
+  // The chat's role shows; it is never asked for.
+  assert.equal(workspaceV1.result('chat/open', { id: 'o1', state: { status: 'idle', role: 'orchestrator' } }).state.role, 'orchestrator');
+  assert.equal('role' in workspaceV1.request('chat/open', { id: 'o1', role: 'orchestrator' }), false);
+  // The panel reads the overview and sends the canned requests as ADE's.
+  assert.deepEqual(workspaceV1.request('orchestrator/overview', { projectId: 'p', scope: 'all' }), { projectId: 'p' });
+  assert.equal(workspaceV1.request('chat/send', { id: 'c1', text: 'x', by: 'ade' }).by, 'ade');
+  const view = workspaceV1.result('orchestrator/overview', { at: 1, settings: { auto: true }, agents: [{ id: 'c1', agent: 'codex', flags: ['error'], secret: 1, git: { branch: 'b', dirty: 1, files: ['x'] }, lastRequest: { at: 1, text: 'hi', state: 'done' } }],
+    waiting: [{ chatId: 'c1', kind: 'approval', requestId: 'r', tool: 'Bash', text: 'ls', at: 2, extra: 1 }], requests: [] });
+  assert.deepEqual(view, { at: 1, agents: [{ id: 'c1', agent: 'codex', flags: ['error'], git: { branch: 'b', dirty: 1 }, lastRequest: { at: 1, text: 'hi', state: 'done' } }],
+    waiting: [{ chatId: 'c1', kind: 'approval', requestId: 'r', tool: 'Bash', text: 'ls', at: 2 }], requests: [] });
+  assert.deepEqual(workspaceV1.result('app/state', { settings: { orchestrator: { auto: true }, nope: 1 } }).settings, { orchestrator: { auto: true } });
+});
+
+test('a layout from a remote device keeps the orchestrator pin where the PC put it, and adds none', () => {
+  const orch = { id: 'o1', kind: 'chat', agent: 'claude', orchestrator: true }, chat = { id: 'c1', kind: 'chat', agent: 'claude' };
+  const saved = [{ id: 't1', pane: orch }, { id: 't2', pane: chat }];
+  // The device lost the flag (an older plugin filter): it comes back on the same chat.
+  assert.deepEqual(keepOrchestrator(saved, [{ id: 't1', pane: { ...orch, orchestrator: undefined } }, { id: 't2', pane: chat }].map(tab => ({ ...tab, pane: JSON.parse(JSON.stringify(tab.pane)) }))), saved);
+  // The device put the flag on another chat: dropped there, kept on the PC's.
+  assert.deepEqual(keepOrchestrator(saved, [{ id: 't1', pane: { ...orch, orchestrator: undefined } }, { id: 't2', pane: { ...chat, orchestrator: true } }].map(tab => ({ ...tab, pane: JSON.parse(JSON.stringify(tab.pane)) }))), saved);
+  // No orchestrator on the PC: a device cannot make one.
+  assert.deepEqual(keepOrchestrator([{ id: 't2', pane: chat }], [{ id: 't9', pane: { id: 'n1', kind: 'chat', orchestrator: true } }]), [{ id: 't9', pane: { id: 'n1', kind: 'chat' } }]);
+  // The tab closed on the device stays closed; a split tab is left alone.
+  const split = { direction: 'row', sizes: [1, 1], children: [chat, { id: 'c2', kind: 'chat' }] };
+  assert.deepEqual(keepOrchestrator(saved, [{ id: 't2', pane: split }]), [{ id: 't2', pane: split }]);
+  assert.deepEqual(keepOrchestrator(saved, [{ id: 't3', pane: null }]), [{ id: 't3', pane: null }]);
 });
 
 test('the system prompt: bus rules with the chat\'s own tag, and the orchestrator\'s job only for the orchestrator', () => {
@@ -212,8 +248,9 @@ test('automatic mode stays off unless the setting is on, and stops at the hourly
   assert.equal(capped.sends().length, 2);
   // Saved as manual: the tick reads only the setting, and never builds an overview.
   const calls = [], manual = async (action, input) => { calls.push(action); return action === 'settings/get' ? { settings: { orchestrator: { auto: false } } } : off.api(action, input); };
-  await createOrchestrator({ api: manual }).tick();
+  assert.equal(await createOrchestrator({ api: manual }).tick(), false, 'manual: the host looks again only after a minute');
   assert.deepEqual(calls, ['settings/get']);
+  assert.equal(await createOrchestrator({ api: capped.api, now: () => 0 }).tick(), true);
   // Approvals and questions are the user's: they never wake the orchestrator.
   const asks = server({ peers, views: { p: { settings: { ...ORCHESTRATOR_DEFAULTS, auto: true }, agents: [{ id: 'c1', projectId: 'p', agent: 'codex', flags: ['approval', 'question'], turnAt: 1 }] } } });
   let clock = 0; const watcher = createOrchestrator({ api: asks.api, now: () => clock });

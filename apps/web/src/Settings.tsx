@@ -320,21 +320,23 @@ function WakaTimeSettings({ settings, set, onChange }: { settings: Settings; set
   const [apiKey, setApiKey] = useState(''), [apiUrl, setApiUrl] = useState<string | null>(null), [message, setMessage] = useState('');
   const load = () => api<WakaTimeStatus>('wakatime/status').then(setStatus, () => {});
   useEffect(() => {
-    void load(); const timer = setInterval(load, 5000);
+    // The server refreshes today's total every five minutes; this only picks up the last send and errors.
+    void load(); const timer = setInterval(() => { if (!document.hidden) void load(); }, 30_000);
     return () => clearInterval(timer);
   }, [settings.wakatime]);
   const save = (input: { apiKey?: string; apiUrl?: string }) => api('wakatime/config', input).then(() => { setMessage('저장했습니다.'); setApiKey(''); setApiUrl(null); void load(); }, (error: Error) => setMessage(error.message));
-  const toggle = (key: 'wakatime' | 'wakatimeBackground', label: string) =>
+  const toggle = (key: 'wakatime' | 'wakatimeBackground' | 'wakatimeAiSync', label: string) =>
     <input type="checkbox" role="switch" aria-label={label} checked={settings[key]} onChange={event => set(key, event.target.checked)} />;
   return <>
     <p className="setting-note">API 키와 주소는 ~/.wakatime.cfg에 저장되어 다른 WakaTime 플러그인과 공유되며, 대시보드에는 MoonerADE로 표시됩니다.</p>
-    <Row title="작업 시간 기록" hint="앱 창이 열려 있는 동안 보고 있는 프로젝트의 작업 시간을 기록합니다. 에이전트가 작업 중이면 ai coding으로 구분합니다.">
+    <Row title="작업 시간 기록" hint="앱 창이 열려 있는 동안 보고 있는 프로젝트의 작업 시간을 기록합니다.">
       {/* Turning recording on also puts today's total in the status bar; it can be hidden again below. */}
       <input type="checkbox" role="switch" aria-label="작업 시간 기록" checked={settings.wakatime} onChange={event => onChange({ ...settings, wakatime: event.target.checked, statusItems: event.target.checked && !settings.statusItems.includes('wakatime') ? [...settings.statusItems, 'wakatime'] : settings.statusItems })} />
     </Row>
     {settings.wakatime && <>
       <Row title="상태바에 오늘 기록 표시" hint="하단 상태바에 오늘 WakaTime에 기록된 시간을 표시합니다."><input type="checkbox" role="switch" aria-label="상태바에 오늘 기록 표시" checked={settings.statusItems.includes('wakatime')} onChange={event => set('statusItems', event.target.checked ? [...settings.statusItems, 'wakatime'] : settings.statusItems.filter(item => item !== 'wakatime'))} /></Row>
-      <Row title="백그라운드 에이전트 작업도 기록" hint="보고 있지 않은 프로젝트에서 에이전트가 작업 중이어도 ai coding으로 기록합니다. 겹치는 시간은 한 번만 집계됩니다.">{toggle('wakatimeBackground', '백그라운드 에이전트 작업도 기록')}</Row>
+      <Row title="백그라운드 에이전트 작업도 기록" hint="보고 있지 않은 프로젝트에서 에이전트가 작업 중이어도 기록합니다. 겹치는 시간은 한 번만 집계됩니다.">{toggle('wakatimeBackground', '백그라운드 에이전트 작업도 기록')}</Row>
+      <Row title="AI 작업 줄 수 집계" hint="에이전트 대화 기록을 읽어 AI가 바꾼 줄 수를 WakaTime에 보냅니다. 기록이 많으면 CPU를 많이 써서 15분에 한 번만 읽습니다.">{toggle('wakatimeAiSync', 'AI 작업 줄 수 집계')}</Row>
     </>}
     {status && <>
       <Row title="wakatime-cli" hint={status.cli ?? 'WakaTime 플러그인을 하나 설치하거나 wakatime-cli를 PATH에 두세요.'}><span>{status.cli ? '찾음' : '없음'}</span></Row>
@@ -1040,7 +1042,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
             <p className="setting-note">글꼴, 줄바꿈, 표시 방식, 구간 접기는 외관에서 바꿉니다.</p>
             <Row title="공백 변경 무시" hint="줄 앞뒤 공백만 바뀐 줄은 변경으로 표시하지 않습니다.">{toggle('diffIgnoreWhitespace')}</Row>
             <Advanced>
-              <Row title="Git 새로고침 주기" hint="상단 Git 버튼의 +/− 줄 수와 열려 있는 커밋 그래프를 다시 읽는 간격입니다. 초 단위 (1–60)">{number('diffRefresh', 1, 60)}</Row>
+              <Row title="Git 확인 주기" hint="Git 변경은 생기는 즉시 반영됩니다. 감시가 놓친 변경을 다시 확인하는 간격입니다. 초 단위 (10–300)">{number('diffRefresh', 10, 300)}</Row>
               <Row title="diff 계산 제한 시간" hint="큰 파일의 diff 계산을 기다리는 최대 시간입니다. 넘으면 단순 비교로 대체합니다. (1000–20000ms)">{number('diffComputeMs', 1000, 20000, 500)}</Row>
             </Advanced>
           </Group>

@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { tokenWeight } from './chat-stats.js';
 import { createAccountBook, dirAccountKey, identityFromProfile, keyAccount, providers, unknownKeyAccount } from './usage-accounts.js';
-import { EVAL_HOLD, EVAL_WORDING, buildReport, evaluationFingerprint, scopeKey } from './usage-report.js';
+import { buildReport } from './usage-report.js';
 
 const sha = value => createHash('sha256').update(String(value)).digest('hex');
 const num = value => Number.isFinite(value) ? value : 0;
@@ -120,7 +120,7 @@ const rowAdd = (map, key, label, turn) => {
   map.set(key, row);
 };
 
-export function summarize(records, { from = 0, to = Infinity, providers: wanted, projectId, accountKey, auth, device, deviceLabel, devices, timeZone = zoneOf(), book, sessionOffset = 0, sessionLimit = 50, snapshots = [], projectLabel = '', marks = [] } = {}) {
+export function summarize(records, { from = 0, to = Infinity, providers: wanted, projectId, accountKey, auth, device, deviceLabel, devices, timeZone = zoneOf(), book, sessionOffset = 0, sessionLimit = 50, snapshots = [], projectLabel = '', marks = [], now = Date.now() } = {}) {
   const turns = records.filter(turn => {
     if (turn.at < from || turn.at > to) return false;
     if (wanted?.length && !wanted.includes(turn.provider)) return false;
@@ -132,6 +132,7 @@ export function summarize(records, { from = 0, to = Infinity, providers: wanted,
     return true;
   });
   const tokens = zero();
+  const writeHeavy = { count: 0, examples: [] };
   let weight = 0, costUsd = 0, costTurns = 0, unknownCostTurns = 0, success = 0, failed = 0, interrupted = 0, activeMs = 0, compactions = 0, unknownTurns = 0, aliasedTurns = 0;
   const byDay = new Map(), byWeek = new Map(), byProject = new Map(), byProvider = new Map(), byAccount = new Map(), byModel = new Map(), byTool = new Map(), sessions = new Map();
   for (const turn of turns) {
@@ -157,6 +158,14 @@ export function summarize(records, { from = 0, to = Infinity, providers: wanted,
       row.count += tool.count; row.errors += tool.errors; byTool.set(tool.name, row);
     }
     const sessionKey = `${turn.deviceId}\0${turn.projectId}\0${turn.chatId}`;
+    const written = turn.tokens.cacheCreate;
+    const input = turn.tokens.input + turn.tokens.cacheRead + written;
+    if (written >= 10_000 && written >= input / 2) {
+      writeHeavy.count++;
+      writeHeavy.examples.push({ sessionKey, at: turn.at, written, input, provider: turn.provider });
+      writeHeavy.examples.sort((a, b) => b.written - a.written || b.at - a.at);
+      if (writeHeavy.examples.length > 3) writeHeavy.examples.pop();
+    }
     const session = sessions.get(sessionKey) ?? { deviceId: turn.deviceId, projectId: turn.projectId, chatId: turn.chatId, title: turn.projectLabel ? '' : '', provider: turn.provider, accountKey: resolved, model: turn.model, turns: 0, weight: 0, costUsd: null, firstAt: turn.at, lastAt: turn.at, projectLabel: turn.projectLabel || '' };
     session.turns += 1; session.weight += weighed; session.lastAt = Math.max(session.lastAt, turn.at); session.firstAt = Math.min(session.firstAt, turn.at);
     session.model = turn.model || session.model; session.accountKey = resolved; session.provider = turn.provider;
@@ -189,6 +198,10 @@ export function summarize(records, { from = 0, to = Infinity, providers: wanted,
     sessionPage: { total: rows.length, offset: sessionOffset, rows: rows.slice(sessionOffset, sessionOffset + sessionLimit) },
     snapshots: snapshots.filter(shot => shot.at >= from && shot.at <= to && (!wanted?.length || wanted.includes(shot.provider)) && (!accountKey || book.resolve(shot.accountKey) === accountKey || shot.accountKey === accountKey) && !(device === 'local' && shot.remote) && !(device && device !== 'all' && device !== 'local' && shot.deviceId !== device))
   };
+  const examples = writeHeavy.examples.map(({ sessionKey, ...turn }) => ({
+    ...turn, title: sessions.get(sessionKey).title
+  }));
+  summary.report = buildReport({ ...summary, writeHeavy: { count: writeHeavy.count, examples } }, now);
   return summary;
 }
 
@@ -214,11 +227,10 @@ export function createUsageLedger({ root, deviceId, now = Date.now, keyOf = (_pr
   const marksFile = path.join(root, 'marks.jsonl');
   const stateFile = path.join(root, 'state.json');
   const daysFile = path.join(root, 'days', 'index.json');
-  const evalFile = path.join(root, 'evaluations.json');
   const remoteDir = path.join(root, 'remote');
   const book = createAccountBook({ file: path.join(root, 'accounts.json'), now });
   const deviceName = clean(os.hostname(), 80) || '이 기기';
-  let turns = [], snapshots = [], marks = [], remote = [], evals = { entries: {} }, state = { cursors: {}, hubSent: 0, seq: 0, remoteSince: {}, remoteAfter: {} };
+  let turns = [], snapshots = [], marks = [], remote = [], state = { cursors: {}, hubSent: 0, seq: 0, remoteSince: {}, remoteAfter: {} };
   const ids = new Set(), dedupes = new Set();
   let chain = Promise.resolve();
   let opened = null;
@@ -235,8 +247,6 @@ export function createUsageLedger({ root, deviceId, now = Date.now, keyOf = (_pr
     await book.load();
     try { state = { cursors: {}, hubSent: 0, seq: 0, remoteSince: {}, remoteAfter: {}, ...JSON.parse(await fs.readFile(stateFile, 'utf8')) }; }
     catch (error) { if (error.code !== 'ENOENT') console.warn(`사용 기록 상태를 읽지 못했습니다: ${error.message}`); }
-    try { const saved = JSON.parse(await fs.readFile(evalFile, 'utf8')); if (saved?.entries) evals = saved; }
-    catch (error) { if (error.code !== 'ENOENT') console.warn(`사용 평가를 읽지 못했습니다: ${error.message}`); }
     turns = await readJsonl(turnsFile);
     snapshots = await readJsonl(snapshotsFile);
     marks = await readJsonl(marksFile);
@@ -246,21 +256,6 @@ export function createUsageLedger({ root, deviceId, now = Date.now, keyOf = (_pr
     const files = await fs.readdir(remoteDir).catch(() => []);
     for (const name of files) if (name.endsWith('.jsonl')) remote.push(...(await readJsonl(path.join(remoteDir, name))).map(row => ({ ...row, remote: true, deviceId: row.deviceId || name.replace(/\.jsonl$/, '') })));
   }
-  // Same scope keeps its sentences for EVAL_HOLD after the numbers move, and after that while the fingerprint is unchanged.
-  const remember = async (key, summary) => {
-    const fingerprint = evaluationFingerprint(summary);
-    const stored = evals.entries[key];
-    const hasTurns = summary.turns > 0;
-    if (stored?.wording === EVAL_WORDING && stored.hasTurns === hasTurns && (now() - stored.at < EVAL_HOLD || stored.fingerprint === fingerprint)) return stored.report;
-    const report = buildReport(summary);
-    evals.entries[key] = { at: now(), wording: EVAL_WORDING, fingerprint, report, hasTurns };
-    const keys = Object.keys(evals.entries);
-    if (keys.length > 80) for (const old of keys.sort((a, b) => evals.entries[a].at - evals.entries[b].at).slice(0, keys.length - 80)) delete evals.entries[old];
-    const tmp = `${evalFile}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(evals), { mode: 0o600 });
-    await fs.rename(tmp, evalFile);
-    return report;
-  };
   const persistState = async () => {
     const tmp = `${stateFile}.${process.pid}.tmp`;
     await fs.writeFile(tmp, JSON.stringify(state), { mode: 0o600 });
@@ -351,21 +346,29 @@ export function createUsageLedger({ root, deviceId, now = Date.now, keyOf = (_pr
       }
       state.cursors[file] = { offset: offset + consumed, cursor };
       await persistState();
-      await writeDays();
+      // turns.jsonl did not change when nothing was written, so the day file still matches it.
+      if (wrote) await writeDays();
       return { wrote };
     });
   }
 
+  // Day totals kept as turns arrive (turns are only ever appended): the end of every turn used to add up the whole history again, a time zone
+  // formatting per turn. A change of time zone counts them all again.
+  let dayTotals = null;
+  const dayRows = () => {
+    const zone = timeZone();
+    if (!dayTotals || dayTotals.zone !== zone || dayTotals.count > turns.length) dayTotals = { zone, days: new Map(), count: 0 };
+    for (; dayTotals.count < turns.length; dayTotals.count++) {
+      const turn = turns[dayTotals.count], day = dayKey(turn.at, zone);
+      const row = dayTotals.days.get(day) ?? { day, turns: 0, weight: 0 };
+      row.turns += 1; row.weight += tokenWeight(turn.tokens); dayTotals.days.set(day, row);
+    }
+    return [...dayTotals.days.values()].map(row => ({ ...row }));
+  };
   async function writeDays() {
     const stat = await fs.stat(turnsFile).catch(() => null);
-    const days = new Map();
-    for (const turn of turns) {
-      const day = dayKey(turn.at, timeZone());
-      const row = days.get(day) ?? { day, turns: 0, weight: 0 };
-      row.turns += 1; row.weight += tokenWeight(turn.tokens); days.set(day, row);
-    }
     await fs.mkdir(path.dirname(daysFile), { recursive: true, mode: 0o700 });
-    const body = JSON.stringify({ sourceBytes: stat?.size ?? 0, days: [...days.values()] });
+    const body = JSON.stringify({ sourceBytes: stat?.size ?? 0, days: dayRows() });
     await fs.writeFile(daysFile, body, { mode: 0o600 });
   }
 
@@ -438,9 +441,8 @@ export function createUsageLedger({ root, deviceId, now = Date.now, keyOf = (_pr
           from, to, providers: wanted, projectId: clean(input.projectId, 80), accountKey: clean(input.accountKey, 160), auth: input.auth === 'key' || input.auth === 'login' ? input.auth : '',
           device, deviceLabel: device === 'local' ? deviceName : remoteName(device), devices: deviceList(), timeZone: timeZone(), book, marks: titleMarks(),
           sessionOffset: Number.isSafeInteger(input.sessionOffset) ? input.sessionOffset : 0, sessionLimit: Math.min(100, Number.isSafeInteger(input.sessionLimit) ? input.sessionLimit : 50),
-          snapshots: shotsOf(device), projectLabel: clean(input.projectLabel, 80)
+          now: now(), snapshots: shotsOf(device), projectLabel: clean(input.projectLabel, 80)
         });
-        summary.report = await remember(scopeKey({ from, to, providers: wanted, projectId: summary.projectFilter, accountKey: summary.accountFilter, auth: input.auth === 'key' || input.auth === 'login' ? input.auth : '', device }, now()), summary);
         return { ...summary, deviceId, deviceName, catalog };
       });
     },
@@ -453,8 +455,7 @@ export function createUsageLedger({ root, deviceId, now = Date.now, keyOf = (_pr
         const rows = pool.filter(turn => turn.projectId === projectId && turn.chatId === chatId).sort((a, b) => a.at - b.at);
         const summary = summarize(rows, { from: 0, to: Infinity, device, deviceLabel: device === 'local' ? deviceName : remoteName(device), devices: deviceList(), timeZone: timeZone(), book, marks: titleMarks(), sessionLimit: 1 });
         const title = marks.find(mark => mark.kind === 'title' && mark.projectId === projectId && mark.chatId === chatId)?.title || rows[0]?.projectLabel || `대화 ${chatId.slice(0, 8)}`;
-        const report = await remember(scopeKey({ session: { device, projectId, chatId } }), summary);
-        return { title, turns: rows, report, summary: { turns: rows.length, weight: summary.weight, costUsd: summary.costUsd, tokens: summary.tokens, cacheHitRate: summary.cacheHitRate } };
+        return { title, turns: rows, report: summary.report, summary: { turns: rows.length, weight: summary.weight, costUsd: summary.costUsd, tokens: summary.tokens, cacheHitRate: summary.cacheHitRate } };
       });
     },
     pending(limit = 80) {
@@ -533,7 +534,7 @@ export function createUsageLedger({ root, deviceId, now = Date.now, keyOf = (_pr
 const remoteRow = (recordId, kind, at, deviceId, payload) => {
   const body = payload && typeof payload === 'object' ? payload : {};
   const base = { id: recordId, kind, at, deviceId, remote: true };
-  if (kind === 'snapshot') return { ...base, provider: providers.includes(body.provider) ? body.provider : '', accountKey: clean(body.accountKey, 160), plan: clean(body.plan, 80), windows: Array.isArray(body.windows) ? body.windows.slice(0, 8).map(item => ({ key: clean(item?.key, 40), label: clean(item?.label, 40), percent: num(item?.percent), resetsAt: Number.isFinite(item?.resetsAt) ? item.resetsAt : null })) : [], deviceName: clean(body.deviceName, 80) };
+  if (kind === 'snapshot') return { ...base, provider: providers.includes(body.provider) ? body.provider : '', accountKey: clean(body.accountKey, 160), plan: clean(body.plan, 80), windows: Array.isArray(body.windows) ? body.windows.slice(0, 8).map(item => ({ key: clean(item?.key, 40), label: clean(item?.label, 40), percent: Number.isFinite(item?.percent) ? item.percent : null, resetsAt: Number.isFinite(item?.resetsAt) ? item.resetsAt : null })) : [], deviceName: clean(body.deviceName, 80) };
   if (kind === 'mark') return { ...base, projectId: clean(body.projectId, 80), chatId: clean(body.chatId, 80), title: clean(body.title, 120), uuid: clean(body.uuid, 80), provider: providers.includes(body.provider) ? body.provider : '' };
   if (kind !== 'turn' || !providers.includes(body.provider)) return null;
   return {

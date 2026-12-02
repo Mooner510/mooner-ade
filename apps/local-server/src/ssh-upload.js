@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,9 +20,23 @@ export function sshUploadCommand(command) { return sshClientCommand(command, 'sf
 
 // The same host as an ssh invocation that runs a command (the caller appends it) with no tty, forwards or prompts.
 // Used to read a remote agent's own files, so it needs the same non-interactive authentication as an upload.
-export const sshRunCommand = command => sshClientCommand(command, 'ssh');
+export const sshRunCommand = (command, { mux = null } = {}) => sshClientCommand(command, 'ssh', mux);
 
-function sshClientCommand(command, client) {
+// A private folder for ssh's shared connections (ControlPath): the remote-agent poller asks the same host every few seconds, and one kept
+// connection (ControlPersist) saves a key exchange and login each time. Its own 0700 folder, never a shared /tmp path another user could
+// pre-create a socket in. null where ssh has no ControlMaster (Windows) or the folder is not private.
+export function sshMuxDir({ platform = process.platform, tmp = os.tmpdir(), uid = process.getuid?.() } = {}) {
+  if (platform === 'win32' || uid === undefined) return null;
+  const dir = path.join(tmp, `ade-ssh-${uid}`);
+  try {
+    try { fsSync.mkdirSync(dir, { mode: 0o700 }); } catch (error) { if (error.code !== 'EEXIST') throw error; }
+    const stat = fsSync.lstatSync(dir);
+    // %C (a hash of the connection) keeps the socket path short enough for macOS's 104-byte limit.
+    return stat.isDirectory() && stat.uid === uid && (stat.mode & 0o077) === 0 ? dir : null;
+  } catch { return null; }
+}
+
+function sshClientCommand(command, client, mux = null) {
   const sftpClient = client === 'sftp';
   const tokens = (command.match(/"[^"]*"|'[^']*'|\S+/g) || []).map(unquote);
   const [binary, ...rest] = tokens, kept = [];
@@ -47,7 +62,8 @@ function sshClientCommand(command, client) {
   const name = path.basename(binary.replaceAll('\\', '/')), sftp = /^ssh(\.exe)?$/i.test(name) && name !== binary
     ? binary.slice(0, -name.length) + name.replace(/^ssh/i, 'sftp') : 'sftp';
   // ssh keeps the first value it reads for an option, so these win over the user's flags and ssh_config.
-  const overrides = ['BatchMode=yes', 'ConnectTimeout=10', 'RemoteCommand=none', 'RequestTTY=no', 'ClearAllForwardings=yes', 'ControlMaster=no', 'ForwardX11=no', 'PermitLocalCommand=no', 'LogLevel=ERROR'];
+  const shared = mux ? ['ControlMaster=auto', `ControlPath=${path.join(mux, '%C')}`, 'ControlPersist=10m'] : ['ControlMaster=no'];
+  const overrides = ['BatchMode=yes', 'ConnectTimeout=10', 'RemoteCommand=none', 'RequestTTY=no', 'ClearAllForwardings=yes', ...shared, 'ForwardX11=no', 'PermitLocalCommand=no', 'LogLevel=ERROR'];
   const options = overrides.flatMap(option => ['-o', option]), target = sftpClient ? sftp : binary;
   return sftpClient ? { binary: target, args: [...options, ...kept, '-b', '-', destination.replace(/^ssh:\/\//, 'sftp://')] }
     : { binary: target, args: [...options, ...kept, destination] };

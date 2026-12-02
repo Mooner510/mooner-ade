@@ -780,17 +780,19 @@ test('IDE paths resolve from the chat worktree or project and can be copied as a
   const target = join(worktree, inWorktree);
   const projectRelative = relative(repo, target);
   const chatId = 'feature';
-  assert.deepEqual(await call('ide/resolve', { path: inWorktree, chatId }), { path: target });
-  assert.deepEqual(await call('ide/resolve', { path: projectRelative, chatId }), { path: target });
-  assert.deepEqual(await call('ide/resolve', { path: target, chatId }), { path: target });
-  assert.deepEqual(await call('ide/resolve', { path: inWorktree }), { path: join(repo, inWorktree) });
+  const opens = { browser: false, program: true }; // a source file: no browser, the system's own program for it
+  assert.deepEqual(await call('ide/resolve', { path: inWorktree, chatId }), { path: target, open: opens });
+  assert.deepEqual(await call('ide/resolve', { path: projectRelative, chatId }), { path: target, open: opens });
+  assert.deepEqual(await call('ide/resolve', { path: target, chatId }), { path: target, open: opens });
+  assert.deepEqual(await call('ide/resolve', { path: inWorktree }), { path: join(repo, inWorktree), open: opens });
   assert.deepEqual(await call('ide/resolve', { path: join(repo, inWorktree), editor: true }), {
-    path: join(repo, inWorktree), editor: { file: 'src/b.ts' }
+    path: join(repo, inWorktree), open: opens, editor: { file: 'src/b.ts' }
   });
   assert.deepEqual(await call('ide/resolve', { path: inWorktree, chatId, editor: true }), {
-    path: target, editor: { folder: join(worktree, 'src'), file: 'b.ts' }
+    path: target, open: opens, editor: { folder: join(worktree, 'src'), file: 'b.ts' }
   });
-  assert.deepEqual(await call('ide/resolve', { path: '.' }), { path: repo });
+  assert.deepEqual(await call('ide/resolve', { path: '.' }), { path: repo, open: { browser: false, program: false } }, 'a folder has no browser or default program entry');
+  assert.deepEqual(await call('ide/resolve', { path: 'gone.html' }), { path: join(repo, 'gone.html'), open: { browser: false, program: false } }, 'a file that is not there offers nothing');
   await call('ide/resolve', { path: '//server/share/file.txt', chatId }, 400);
 
   // Lookup of the editor happens after the file is found. Use an unavailable editor to avoid launching a GUI.
@@ -854,4 +856,55 @@ test('the older agent-keys API still answers and adds a key that new chats start
   assert.deepEqual((await api('agent-keys/status')).claude, { use: true, key: '••••••••cccc' });
   await api('agent-keys/config', { agent: 'claude', cacheTtl: '1h' });
   assert.equal((await api('agent-accounts/status')).cacheTtl, '1h');
+});
+
+test('a streaming chat reaches a window as joined text pieces and state patches', { skip: process.platform === 'win32' }, async t => {
+  const tmp = await mkdtemp(join(tmpdir(), 'ade-chat-stream-ws-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  await writeFile(join(tmp, 'ctl.json'), '{}');
+  const bin = fileURLToPath(new URL('../scripts/verify/bin', import.meta.url));
+  const { origin, cookie, projectId, call } = await boot(t, { PATH: `${bin}${delimiter}${process.env.PATH}`, CLAUDE_CONFIG_DIR: join(tmp, 'claude'), FAKE_LOG: join(tmp, 'log.jsonl'), FAKE_CTL: join(tmp, 'ctl.json') });
+  const ws = new WebSocket(`${origin.replace('http', 'ws')}/ws`, { headers: { Origin: origin, Cookie: cookie } }), messages = [];
+  t.after(() => ws.close());
+  ws.on('message', raw => messages.push(JSON.parse(String(raw))));
+  await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
+  ws.send(JSON.stringify({ type: 'subscribe', projectId }));
+  const id = 'stream-ws';
+  await call('chat/open', { id, agent: 'claude' });
+  await call('chat/send', { id, text: 'e2e-deltas 60 10' });
+  const end = Date.now() + 20_000;
+  while (Date.now() < end && !messages.some(message => message.type === 'chat/event' && message.id === id && message.event?.kind === 'result')) await new Promise(resolve => setTimeout(resolve, 50));
+  const pieces = messages.filter(message => message.type === 'chat/event' && message.id === id && message.event?.kind === 'delta' && message.event.phase === 'text');
+  assert.equal(pieces.map(message => message.event.text).join(''), Array.from({ length: 60 }, (_, at) => `단어${at + 1} `).join(''));
+  assert.ok(pieces.length < 60, `${pieces.length} messages for 60 pieces`);
+  const states = messages.filter(message => message.type === 'chat/state' && message.id === id);
+  assert.ok(states.length > 1 && states.every(message => message.patch === true));
+  assert.ok(states.slice(1).every(message => !('capabilities' in message.state)), 'unchanged keys are not sent again');
+});
+
+test('git: a git command run outside ADE tells the windows (git/changed) so they need not poll', async t => {
+  const { origin, cookie, projectId, repo } = await boot(t);
+  const ws = new WebSocket(`${origin.replace('http', 'ws')}/ws`, { headers: { Origin: origin, Cookie: cookie } }), messages = [];
+  t.after(() => ws.close());
+  ws.on('message', raw => messages.push(JSON.parse(String(raw))));
+  await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
+  ws.send(JSON.stringify({ type: 'subscribe', projectId }));
+  await new Promise(resolve => setTimeout(resolve, 800));
+  messages.length = 0;
+  await writeFile(join(repo, 'a.txt'), 'staged\n');
+  await git(repo, 'add', 'a.txt');
+  const end = Date.now() + 8000;
+  while (Date.now() < end && !messages.some(message => message.type === 'git/changed')) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.ok(messages.some(message => message.type === 'git/changed' && message.projectId === projectId));
+});
+
+test('git: the history answers unchanged while nothing moved, and a commit made outside ADE comes through at once', async t => {
+  const { call, repo } = await boot(t);
+  const first = await call('git/log', { limit: 100 });
+  assert.equal((await call('git/log', { limit: 100, signature: first.signature })).unchanged, true);
+  await writeFile(join(repo, 'a.txt'), 'next\n');
+  await git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'next');
+  const after = await call('git/log', { limit: 100, signature: first.signature });
+  assert.notEqual(after.unchanged, true);
+  assert.equal(after.commits.length, first.commits.length + 1);
 });

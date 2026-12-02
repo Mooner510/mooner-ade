@@ -5,6 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpa
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createPluginManager, createPluginStore } from '../apps/desktop/src/plugin-core.js';
+import { createSharedHost } from '../apps/desktop/src/builtin-host.js';
 
 // The wiring the app has, without the AI: the desktop's plugin manager with the real built-in plugin hosts and a third-party plugin, the real local server, and a fake
 // `claude` for the chats. The test plays the agent: it reads the MCP file the chat was started with and calls the servers in it. It checks that tools keep reaching the
@@ -38,10 +39,13 @@ process.on('message', message => { if (message.type === 'init') { process.send({
   const line = await new Promise((resolve, reject) => { server.stdout.once('data', chunk => resolve(String(chunk))); server.once('exit', () => reject(new Error('server exited'))); });
   const [, origin, token] = /(http:\/\/127\.0\.0\.1:\d+)\/#token=(\w+)/.exec(line);
   const store = createPluginStore({ file: path.join(work, 'plugins.bin'), crypto: sealer() }); store.load();
+  const builtinDir = path.join(ROOT, 'apps/desktop/builtin-plugins');
+  // As the app does it (plugins.js): the built-ins in one shared process, a third-party plugin in its own.
+  const builtins = createSharedHost({ launch: () => spawn(process.execPath, [path.join(builtinDir, 'shared-host.mjs')], { cwd: builtinDir, env: { ...process.env, ADE_PLUGIN: '1' }, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] }) });
   const manager = createPluginManager({
-    dir: plugins, builtinDir: path.join(ROOT, 'apps/desktop/builtin-plugins'), dataRoot: path.join(work, 'plugin-data'), store, nodeBinary: process.execPath, terminalNode: process.execPath, appVersion: '0.0.0-test',
+    dir: plugins, builtinDir, dataRoot: path.join(work, 'plugin-data'), store, nodeBinary: process.execPath, terminalNode: process.execPath, appVersion: '0.0.0-test',
     log: { log() {}, warn() {}, error() {} }, ask: async () => 0,
-    spawnHost: ({ dir, main }) => spawn(process.execPath, [main], { cwd: dir, env: { ...process.env, ADE_PLUGIN: '1' }, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] }),
+    spawnHost: ({ dir, main, builtin }) => builtin ? builtins.spawn({ id: path.basename(dir), main }) : spawn(process.execPath, [main], { cwd: dir, env: { ...process.env, ADE_PLUGIN: '1' }, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] }),
     onTerminal: config => { if (server.connected) server.send({ type: 'plugins/terminal', config }); },
     toServer: message => { if (!server.connected) return false; server.send(message); return true; }
   });

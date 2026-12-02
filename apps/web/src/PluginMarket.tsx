@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Icon, IconButton, type IconName } from './Icon';
 import { PluginNotes, newestNotes } from './PluginNotes';
+import { Modal } from './views';
 import type { HubGrants, HubPlugin, HubState, PluginsBridge, PluginsState } from './PluginSettings';
 import './plugin-market.css';
 
@@ -49,12 +50,21 @@ function Entry({ plugin, busy, run, bridge }: { plugin: HubPlugin; busy: string;
         <span className="plugin-tag">{sizeText(plugin.size)}</span></span>
       {plugin.description && <span className="plugin-row-desc plugin-market-desc">{plugin.description}</span>}
       {grants.length > 0 && <span className="plugin-market-grants" aria-label="요청하는 권한">{grants.map(label => <span key={label} className="plugin-tag" data-tone="warn">{label}</span>)}</span>}
-      {notes.length > 0 && <button type="button" className="plugin-market-notes-toggle" aria-expanded={showNotes} onClick={() => setShowNotes(open => !open)}>
-        <Icon name="chevronRight" size={13} />변경 내역<small>{notes.length}</small>{fresh > 0 && <span className="plugin-tag" data-tone="info">새 소식 {fresh}</span>}
+      {notes.length > 0 && <button type="button" className="plugin-market-notes-toggle" onClick={() => setShowNotes(true)}>
+        <Icon name="sparkles" size={13} />변경 내역<small>{notes.length}</small>{fresh > 0 && <span className="plugin-tag" data-tone="info">새 소식 {fresh}</span>}
       </button>}
     </span>
     <span className="plugin-market-action">{action}</span>
-    {showNotes && notes.length > 0 && <div className="plugin-market-notes"><PluginNotes notes={notes} installed={plugin.installed?.version ?? null} compact /></div>}
+    {/* The notes need room: a dialog of their own instead of a fold inside the row. */}
+    {showNotes && notes.length > 0 && <Modal className="plugin-notes-dialog" labelledBy={`${key}-notes`} region={`${plugin.name} 변경 내역`} onClose={() => setShowNotes(false)}>
+      <header>
+        <span className="plugin-mark"><Icon name="plugin" size={18} /></span>
+        <div><h2 id={`${key}-notes`}>{plugin.name} 변경 내역</h2>
+          <small>{plugin.installed ? `지금 v${plugin.installed.version}${plugin.updateAvailable ? `, 최신 v${plugin.version}` : ''}` : `최신 v${plugin.version}`}</small></div>
+        <IconButton icon="x" label="닫기" onClick={() => setShowNotes(false)} />
+      </header>
+      <div className="plugin-notes-dialog-body"><PluginNotes notes={notes} installed={plugin.installed?.version ?? null} /></div>
+    </Modal>}
   </li>;
 }
 

@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
 import { createPluginManager, createPluginStore, validManifest } from '../../apps/desktop/src/plugin-core.js';
 import { createHubClient } from '../../apps/desktop/src/hub-client.js';
+import { createSharedHost } from '../../apps/desktop/src/builtin-host.js';
 import { createGithub, githubClientId, machineAccounts, machineToken } from '../../apps/desktop/src/plugin-updates.js';
 
 export function createVerifyPlugins({ dataRoot, verifyOut, appVersion, env = process.env, onTerminal, onFeedback, toServer }) {
@@ -46,16 +47,20 @@ export function createVerifyPlugins({ dataRoot, verifyOut, appVersion, env = pro
   const github = createGithub({ credential: async () => store.state.github ? { token: store.state.github.token, via: 'ade' } : machineToken({ account: store.state.ghAccount }) });
   // The Hub is the fake one of the session (ADE_HUB_URL, scripts/verify/hub-fake.mjs); its sign-in page is never opened in a browser here.
   const hub = createHubClient({ store, ...(env.ADE_HUB_URL && { baseUrl: env.ADE_HUB_URL }) });
+  const builtinDir = path.resolve(import.meta.dirname, '../../apps/desktop/builtin-plugins');
+  const launch = (cwd, main) => {
+    const hostEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !/^(ADE_|VERIFY_|ELECTRON_)/.test(name)));
+    const child = spawn(process.execPath, [main], { cwd, env: { ...hostEnv, ADE_PLUGIN: '1' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
+    // Plugin output may contain credentials; views/errors use the existing bounded IPC protocol instead.
+    child.stdout.resume(); child.stderr.resume(); return child;
+  };
+  const builtins = createSharedHost({ launch: () => launch(builtinDir, path.join(builtinDir, 'shared-host.mjs')) });
   const manager = createPluginManager({
-    dir, builtinDir: path.resolve(import.meta.dirname, '../../apps/desktop/builtin-plugins'), dataRoot: path.join(root, 'plugin-data'), store, ask, nodeBinary: process.execPath, appVersion,
+    dir, builtinDir, dataRoot: path.join(root, 'plugin-data'), store, ask, nodeBinary: process.execPath, appVersion,
     onChange: () => { revision++; }, onConsole: event => { if (consoleEvents.length < 5000) consoleEvents.push(event); }, onTerminal, onFeedback, toServer, github, hub, clientId: githubClientId(),
     probeCredential: async () => { const accounts = await machineAccounts(); const found = accounts.ghAvailable ? null : await machineToken(); return { ...accounts, via: found?.via ?? null }; },
-    spawnHost({ dir: cwd, main }) {
-      const hostEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !/^(ADE_|VERIFY_|ELECTRON_)/.test(name)));
-      const child = spawn(process.execPath, [main], { cwd, env: { ...hostEnv, ADE_PLUGIN: '1' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
-      // Plugin output may contain credentials; views/errors use the existing bounded IPC protocol instead.
-      child.stdout.resume(); child.stderr.resume(); return child;
-    }
+    // As in the app (plugins.js): the built-ins share one process, a plugin of the user's runs in its own.
+    spawnHost({ dir: cwd, main, builtin }) { return builtin ? builtins.spawn({ id: path.basename(cwd), main }) : launch(cwd, main); }
   });
   manager.rescan();
   let rescanTimer;

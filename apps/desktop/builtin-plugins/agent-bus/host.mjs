@@ -1,4 +1,4 @@
-// Agent bus host: the built-in plugin process. It listens on a loopback port for the MCP servers the chats' agents run (mcp.mjs), applies
+// Agent bus host: the built-in plugin (it runs in the shared built-in process, shared-host.mjs). It listens on a loopback port for the MCP servers the chats' agents run (mcp.mjs), applies
 // the bus rules (bus.mjs) and reaches the chats through a workspace session of the local server (chat/peers, chat/send).
 import net from 'node:net';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -6,9 +6,11 @@ import { BusError, createBus } from './bus.mjs';
 import { listenMcpHttp } from '../mcp-shared.mjs';
 import { MCP } from './tools.mjs';
 import { AGENT_NAMES, DEFAULTS, MAX_PCS, PEER_ID, cleanSettings, fieldsFor, parseValues } from './settings.mjs';
+import { hostChannel } from '../host-channel.mjs';
 
 const SESSION = 'bus', MAX_REQUEST = 256 * 1024;
-const toApp = message => { if (process.send) process.send(message); };
+const io = hostChannel();
+const toApp = io.send;
 const log = (level, message) => toApp({ type: 'log', level, message });
 
 let settings = cleanSettings(), pcs = {}, link = null, server = null, httpServer = null, bus = null, stopping = false, viewTimer = null;
@@ -189,13 +191,11 @@ async function start({ storage }) {
   toApp({ type: 'ready' });
 }
 
-// The app is gone (crash, kill): nothing is left for this host to serve, and its listeners would keep it alive for good.
-process.on('disconnect', () => process.exit(0));
-process.on('message', message => {
+io.onMessage(message => {
   if (!message || typeof message.type !== 'string') return;
-  if (message.type === 'init') start(message).catch(error => { log('error', `agent bus failed to start: ${error.message}`); process.exit(1); });
+  if (message.type === 'init') start(message).catch(error => { log('error', `agent bus failed to start: ${error.message}`); io.exit(1); });
   else if (message.type === 'action') onAction(message);
   else if (message.type === 'workspace') onWorkspace(message);
   else if (message.type === 'peerbus') onPeerBus(message);
-  else if (message.type === 'shutdown') { stopping = true; bus?.stop(); server?.close(); httpServer?.close(); process.exit(0); }
+  else if (message.type === 'shutdown') { stopping = true; bus?.stop(); server?.close(); httpServer?.close(); io.exit(0); }
 });

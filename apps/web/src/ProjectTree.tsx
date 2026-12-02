@@ -8,7 +8,6 @@ import { copyText } from './toast';
 import { recordCopy, registerSendSource, requestSendToChat } from './send-to-chat';
 import type { SendPayload } from './chat-send';
 import { useActionKeys } from './shortcuts';
-import { isRemote } from './transport';
 
 type Entry = { name: string; folder: boolean };
 type Move = { from: string; to: string };
@@ -111,7 +110,7 @@ function Directory({ path, depth, ctx }: { path: string; depth: number; ctx: Tre
     const unsubscribe = watch(paths => {
       if (!paths.length || paths.some(changed => changed === path || parentOf(changed) === path || path.startsWith(`${changed}/`))) void load();
     });
-    const timer = setInterval(() => { if (!document.hidden) void load(); }, isRemote ? 30_000 : 15_000); // fs events already reload it; the poll is a safety net
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, 60_000); // fs events already reload it; each open folder's poll is only a safety net
     return () => { live = false; unsubscribe(); clearInterval(timer); };
   }, [path, visible, watch, call, prefetched]);
   return <div role="group">
@@ -120,8 +119,8 @@ function Directory({ path, depth, ctx }: { path: string; depth: number; ctx: Tre
   </div>;
 }
 
-export function ProjectTree({ projectId, root, visible, open, expanded, setExpanded, onClose, call, watch, onOpen, host, gitColors }: {
-  projectId: string; root: string; visible: boolean; open: boolean; gitColors: boolean; expanded: Set<string>; setExpanded: Dispatch<SetStateAction<Set<string>>>;
+export function ProjectTree({ projectId, root, visible, open, expanded, setExpanded, onClose, call, watch, onOpen, host, gitColors, gitTick = 0 }: {
+  projectId: string; root: string; visible: boolean; open: boolean; gitColors: boolean; gitTick?: number; expanded: Set<string>; setExpanded: Dispatch<SetStateAction<Set<string>>>;
   onClose(): void; call: TreeContext['call']; watch: TreeContext['watch']; onOpen(path: string): void; host: TreeHost;
 }) {
   // `selection` is the row with the keyboard focus (the "lead"); `picked` is everything selected, as the rows draw it. The same facts live in `live` too so a handler that
@@ -152,7 +151,8 @@ export function ProjectTree({ projectId, root, visible, open, expanded, setExpan
     const cache = prefetched.current;
     return () => { expansion.current?.abort(); cache.clear(); setNotice(''); };
   }, [visible, open]);
-  // The git colours: read again when the project's files change and every few seconds (a `git add` or commit touches nothing the watcher sees).
+  // The git colours: read again when the project's files change or git reports a change (`gitTick`: a `git add` or commit touches nothing the file
+  // watcher sees), and once a minute as a safety net.
   useEffect(() => {
     if (!visible || !open || !gitColors) { setGitStates(previous => Object.keys(previous).length ? {} : previous); return; }
     let live = true, running = false, again = false;
@@ -170,9 +170,9 @@ export function ProjectTree({ projectId, root, visible, open, expanded, setExpan
     };
     void load();
     const unsubscribe = watch(() => void load());
-    const timer = setInterval(() => { if (!document.hidden) void load(); }, isRemote ? 30_000 : 15_000); // fs events already reload it; the poll is a safety net
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, 60_000); // fs and git events already reload it; the poll is a safety net
     return () => { live = false; unsubscribe(); clearInterval(timer); };
-  }, [visible, open, gitColors, call, watch]);
+  }, [visible, open, gitColors, call, watch, gitTick]);
   const toggle = (path: string) => {
     expansion.current?.abort();
     const next = new Set(expanded);

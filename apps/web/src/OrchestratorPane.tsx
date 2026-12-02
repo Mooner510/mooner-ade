@@ -5,6 +5,8 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChatPane, type ChatCtx } from './ChatPane';
 import { Icon, IconButton, type IconName } from './Icon';
 import type { Leaf } from './api';
+import { useMobile } from './mobile';
+import { can, isRemote } from './transport';
 import './orchestrator.css';
 
 type Flag = 'approval' | 'question' | 'stalled' | 'limit' | 'error' | 'uncommitted' | 'unpushed';
@@ -44,7 +46,7 @@ const ago = (at: number) => { const minutes = Math.round((Date.now() - at) / 60_
 // How long the running turn has gone on.
 const running = (at: number) => { const minutes = Math.floor((Date.now() - at) / 60_000); return !at ? '작업 중' : minutes < 1 ? '방금 시작' : minutes < 60 ? `${minutes}분째` : `${Math.floor(minutes / 60)}시간째`; };
 const STATUS_ASK = 'Report your current status to the user in two or three sentences, in the language the user writes to you in: what you finished, what is left, and whether anything is blocked or uncommitted.';
-const PANEL_KEY = 'ade.orchestrator.panel', WIDTH_KEY = 'ade.orchestrator.width', SEEN_KEY = 'ade.orchestrator.seen', REQUESTS_SHOWN = 5;
+const PANEL_KEY = 'ade.orchestrator.panel', VIEW_KEY = 'ade.orchestrator.mobileView', WIDTH_KEY = 'ade.orchestrator.width', SEEN_KEY = 'ade.orchestrator.seen', REQUESTS_SHOWN = 5;
 // The right panel's width: dragged by its left edge, kept like the open state. From WIDE_AT on, agents and requests sit in two columns.
 const PANEL_MIN = 300, PANEL_MAX = 900, PANEL_DEFAULT = 380, WIDE_AT = 640, CHAT_MIN = 360;
 const readWidth = () => { const value = Number(localStorage.getItem(WIDTH_KEY)); return Number.isFinite(value) && value >= PANEL_MIN ? Math.min(value, PANEL_MAX) : 0; };
@@ -57,14 +59,21 @@ const urgency = (agent: Agent) => Math.min(agent.flags.length ? Math.min(...agen
 const matches = (agent: Agent, filter: Filter) => filter === 'all' || (filter === 'flagged' ? agent.flags.length > 0 : filter === 'working' ? agent.status === 'working' : agent.status !== 'working' && !agent.flags.length);
 
 export const OrchestratorPane = memo(function OrchestratorPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom }: { leaf: Leaf; focused: boolean; zoomed: boolean; visible: boolean; ctx: ChatCtx; onFocus(id: string): void; onZoom(id: string): void }) {
-  // The chat opens as the project's orchestrator (the server takes the role only from the window), and it stays in this tab.
-  const chatCtx = useMemo<ChatCtx>(() => ({ ...ctx, call: (action, input) => ctx.call(action, action === 'chat/open' ? { ...input, role: 'orchestrator' } : input),
+  // The chat opens as the project's orchestrator (the server takes the role only from the PC's own window; another device shows the one it appointed),
+  // and it stays in this tab.
+  const chatCtx = useMemo<ChatCtx>(() => ({ ...ctx, call: (action, input) => ctx.call(action, action === 'chat/open' && !isRemote ? { ...input, role: 'orchestrator' } : input),
     toTerminal: () => ctx.fail(new Error('오케스트레이터 채팅은 터미널로 옮길 수 없습니다.')) }), [ctx]);
   const [view, setView] = useState<Overview | null>(null), [error, setError] = useState(''), [editing, setEditing] = useState(false), [confirmAuto, setConfirmAuto] = useState(false);
   const [open, setOpen] = useState(() => localStorage.getItem(PANEL_KEY) !== 'closed'), [filter, setFilter] = useState<Filter>('all');
   const [showRequests, setShowRequests] = useState(false), [allRequests, setAllRequests] = useState(false), [seen, setSeen] = useState(readSeen), [holding, setHolding] = useState(false);
   const order = useRef<string[]>([]), root = useRef<HTMLDivElement>(null), panel = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(readWidth), [wide, setWide] = useState(false);
+  // Another device: its buttons act on the chats only with control, and the settings (app/state) stay the PC's own.
+  const control = can('chat/send'), locked = isRemote, readable = can('orchestrator/overview');
+  // A phone (or a window this narrow): the chat and the panel each take the whole tab, one at a time, switched at the top.
+  const mobile = useMobile(), [mobileView, setMobileView] = useState<'chat' | 'panel'>(() => localStorage.getItem(VIEW_KEY) === 'panel' ? 'panel' : 'chat');
+  const showView = (next: 'chat' | 'panel') => { setMobileView(next); localStorage.setItem(VIEW_KEY, next); };
+  const panelOpen = mobile || open;
   // The chat keeps CHAT_MIN, so the panel can never take the whole tab.
   const limit = () => Math.max(PANEL_MIN, Math.min(PANEL_MAX, (root.current?.clientWidth ?? 1200) - CHAT_MIN));
   const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -77,11 +86,21 @@ export const OrchestratorPane = memo(function OrchestratorPane({ leaf, focused, 
   const nudge = (to: number) => { const next = Math.max(PANEL_MIN, Math.min(limit(), Math.round(to))); setWidth(next); localStorage.setItem(WIDTH_KEY, String(next)); };
   const reset = () => { setWidth(0); localStorage.removeItem(WIDTH_KEY); };
   // Two columns follow the panel's real width (the window can also shrink it), not the saved one.
-  useEffect(() => { const el = panel.current; if (!el || typeof ResizeObserver !== 'function') return; const watch = new ResizeObserver(([entry]) => setWide(entry.borderBoxSize[0].inlineSize >= WIDE_AT)); watch.observe(el); return () => watch.disconnect(); }, [open]);
+  useEffect(() => { const el = panel.current; if (!el || typeof ResizeObserver !== 'function') return; const watch = new ResizeObserver(([entry]) => setWide(entry.borderBoxSize[0].inlineSize >= WIDE_AT)); watch.observe(el); return () => watch.disconnect(); }, [panelOpen]);
   const settings = ctx.settings.orchestrator;
-  const load = useCallback(() => ctx.call<Overview>('orchestrator/overview').then(next => { setView(next); setError(''); }, cause => setError(cause instanceof Error ? cause.message : String(cause))), [ctx]);
-  // Every 5 seconds on screen; every 30 while another tab is in front, so the count on this tab in the sidebar stays true.
-  useEffect(() => { void load(); const timer = setInterval(() => void load(), visible ? 5000 : 30_000); return () => clearInterval(timer); }, [visible, load]);
+  // Through a ref: the workspace context is a new object on many changes (a git refresh among them), which used to start the poll over and ask at once.
+  const callRef = useRef(ctx.call); callRef.current = ctx.call;
+  const load = useCallback(() => callRef.current<Overview>('orchestrator/overview').then(next => { setView(next); setError(''); }, cause => setError(cause instanceof Error ? cause.message : String(cause))), []);
+  // Every 5 seconds on screen; every 30 while another tab is in front, so the count on this tab in the sidebar stays true; not while the window is hidden.
+  useEffect(() => {
+    // A PC whose remote-access plugin predates the panel refuses the overview: say so once instead of asking every 5 seconds.
+    if (!readable) { setError('원격 접속 플러그인을 업데이트하면 현황을 볼 수 있습니다.'); return; }
+    void load();
+    const tick = () => { if (!document.hidden) void load(); };
+    const timer = setInterval(tick, visible ? 5000 : 30_000);
+    document.addEventListener('visibilitychange', tick);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
+  }, [visible, load, readable]);
   const toggle = (next: boolean) => { setOpen(next); localStorage.setItem(PANEL_KEY, next ? 'open' : 'closed'); };
   const act = (work: Promise<unknown>) => void work.then(load, ctx.fail);
   const reply = (id: string, text: string) => act(ctx.call('chat/send', { id, text }));
@@ -89,7 +108,8 @@ export const OrchestratorPane = memo(function OrchestratorPane({ leaf, focused, 
   const canned = (id: string, text: string) => act(ctx.call('chat/send', { id, text, by: 'ade' }));
   const save = (patch: Partial<OrchestratorSettings>) => ctx.onSettingsChange({ ...ctx.settings, orchestrator: { ...settings, ...patch } });
   const openChat = (id: string) => { const found = view?.agents.find(agent => agent.id === id); if (found) void ctx.resumeChat(found.id, found.agent).catch(ctx.fail); };
-  const ask = (text: string) => window.dispatchEvent(new CustomEvent('ade:ui-prefill', { detail: { chatId: leaf.id, text, replace: true } }));
+  // On a phone the chat is behind the switch: an example goes there with its text.
+  const ask = (text: string) => { if (mobile) showView('chat'); window.dispatchEvent(new CustomEvent('ade:ui-prefill', { detail: { chatId: leaf.id, text, replace: true } })); };
   const dismiss = (agent: Agent) => setSeen(previous => { const next = { ...previous, [agent.id]: agent.turnAt }; localStorage.setItem(SEEN_KEY, JSON.stringify(next)); return next; });
   // Each card with the findings the user has not set aside. While the pointer is over the list, the order holds still (it would move under the click).
   const agents = useMemo(() => {
@@ -109,26 +129,32 @@ export const OrchestratorPane = memo(function OrchestratorPane({ leaf, focused, 
   useEffect(() => { window.dispatchEvent(new CustomEvent('ade:orchestrator-alerts', { detail: { leafId: leaf.id, count: alerts } })); }, [leaf.id, alerts]);
   useEffect(() => () => { window.dispatchEvent(new CustomEvent('ade:orchestrator-alerts', { detail: { leafId: leaf.id, count: 0 } })); }, [leaf.id]);
 
-  return <div ref={root} className="orch" data-panel={open ? 'open' : 'closed'} style={width ? { '--orch-w': `${width}px` } as React.CSSProperties : undefined}>
+  return <div ref={root} className="orch" data-panel={panelOpen ? 'open' : 'closed'} data-mobile={mobile || undefined} data-view={mobile ? mobileView : undefined}
+    style={width && !mobile ? { '--orch-w': `${width}px` } as React.CSSProperties : undefined}>
+    {mobile && <div className="orch-switch" role="tablist" aria-label="오케스트레이터 보기" data-view={mobileView}>
+      <button type="button" role="tab" aria-selected={mobileView === 'chat'} onClick={() => showView('chat')}><Icon name="chat" size={13} />채팅</button>
+      <button type="button" role="tab" aria-selected={mobileView === 'panel'} onClick={() => showView('panel')}><Icon name="layers" size={13} />현황
+        {alerts > 0 && <span className="orch-count" data-tone="ask">{alerts}</span>}</button>
+    </div>}
     <div className="orch-chat"><ChatPane leaf={leaf} focused={focused} zoomed={zoomed} visible={visible} ctx={chatCtx} onFocus={onFocus} onZoom={onZoom} onSplit={() => {}} /></div>
-    {!open && <aside className="orch-rail" aria-label="오케스트레이터 패널">
+    {!panelOpen && <aside className="orch-rail" aria-label="오케스트레이터 패널">
       <IconButton icon="chevronsLeft" label="패널 열기" onClick={() => toggle(true)} />
       {alerts > 0 && <span className="orch-count" data-tone="ask" title="확인 필요">{alerts}</span>}
       {counts.working > 0 && <span className="orch-dot" data-status="working" title={`작업 중 ${counts.working}`} />}
     </aside>}
-    {open && <div className="orch-resizer" role="separator" tabIndex={0} aria-orientation="vertical" aria-label="패널 너비 조절 (더블클릭: 기본값)" aria-valuemin={PANEL_MIN} aria-valuemax={PANEL_MAX} aria-valuenow={width || PANEL_DEFAULT}
+    {panelOpen && !mobile && <div className="orch-resizer" role="separator" tabIndex={0} aria-orientation="vertical" aria-label="패널 너비 조절 (더블클릭: 기본값)" aria-valuemin={PANEL_MIN} aria-valuemax={PANEL_MAX} aria-valuenow={width || PANEL_DEFAULT}
       onPointerDown={startResize} onDoubleClick={reset}
       onKeyDown={event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); nudge((panel.current?.getBoundingClientRect().width ?? PANEL_DEFAULT) + (event.key === 'ArrowLeft' ? 16 : -16)); } }} />}
-    {open && <aside ref={panel} className="orch-panel" data-wide={wide || undefined} aria-label="오케스트레이터 패널">
+    {panelOpen && <aside ref={panel} className="orch-panel" data-wide={wide || undefined} aria-label="오케스트레이터 패널">
       <header className="orch-head">
         <div className="orch-head-row">
-          <div className="orch-mode" role="group" aria-label="모드" data-mode={settings.auto ? 'auto' : 'manual'}>
-            <button type="button" aria-pressed={!settings.auto} title="시킬 때만 움직임" onClick={() => { setConfirmAuto(false); if (settings.auto) save({ auto: false }); }}><Icon name="person" size={12} />수동</button>
-            <button type="button" aria-pressed={settings.auto} title="찾은 일을 알아서 처리" onClick={() => { if (!settings.auto) { setEditing(false); setConfirmAuto(true); } }}><Icon name="sparkles" size={12} />자동</button>
+          <div className="orch-mode" role="group" aria-label="모드" data-mode={settings.auto ? 'auto' : 'manual'} data-locked={locked || undefined} title={locked ? 'PC에서 바꿀 수 있습니다' : undefined}>
+            <button type="button" aria-pressed={!settings.auto} disabled={locked} title={locked ? undefined : '시킬 때만 움직임'} onClick={() => { setConfirmAuto(false); if (settings.auto) save({ auto: false }); }}><Icon name="person" size={12} />수동</button>
+            <button type="button" aria-pressed={settings.auto} disabled={locked} title={locked ? undefined : '찾은 일을 알아서 처리'} onClick={() => { if (!settings.auto) { setEditing(false); setConfirmAuto(true); } }}><Icon name="sparkles" size={12} />자동</button>
           </div>
           <span className="orch-spacer" />
-          <IconButton icon="settings" label="설정" pressed={editing} onClick={() => { setConfirmAuto(false); setEditing(value => !value); }} />
-          <IconButton icon="chevronsRight" label="패널 닫기" onClick={() => toggle(false)} />
+          {!locked && <IconButton icon="settings" label="설정" pressed={editing} onClick={() => { setConfirmAuto(false); setEditing(value => !value); }} />}
+          {!mobile && <IconButton icon="chevronsRight" label="패널 닫기" onClick={() => toggle(false)} />}
         </div>
         {agents.length > 0 && <div className="orch-filters" role="group" aria-label="에이전트 거르기">
           {([['all', '전체', agents.length], ['flagged', '확인 필요', counts.flagged], ['working', '작업 중', counts.working], ['idle', '쉬는 중', counts.idle]] as const).map(([key, text, count]) =>
@@ -164,7 +190,7 @@ export const OrchestratorPane = memo(function OrchestratorPane({ leaf, focused, 
 
       {waiting.length > 0 && <section className="orch-section">
         <h3><Icon name="bell" size={12} />나를 기다리는 것<span className="orch-count" data-tone="ask">{waiting.length}</span></h3>
-        {waiting.map(item => <WaitingItem key={`${item.chatId}:${item.requestId ?? item.at}`} item={item} chat={label(item.chatId)} onOpen={() => openChat(item.chatId)}
+        {waiting.map(item => <WaitingItem key={`${item.chatId}:${item.requestId ?? item.at}`} item={item} chat={label(item.chatId)} control={control} onOpen={() => openChat(item.chatId)}
           onApprove={allow => act(ctx.call('chat/approve', { id: item.chatId, requestId: item.requestId, allow }))} onReply={text => reply(item.chatId, text)} />)}
       </section>}
 
@@ -173,10 +199,10 @@ export const OrchestratorPane = memo(function OrchestratorPane({ leaf, focused, 
         {!agents.length ? <div className="orch-empty">
           <span className="orch-empty-mark"><Icon name="bot" size={22} /></span>
           <strong>감독할 채팅이 없습니다</strong>
-          <p>왼쪽에 할 일을 말하면 맞는 채팅에 맡기거나 새 채팅을 엽니다.</p>
-          <div className="orch-examples">{EXAMPLES.map(text => <button key={text} type="button" onClick={() => ask(text)}><Icon name="arrowRight" size={12} />{text}</button>)}</div>
+          <p>{mobile ? '채팅에' : '왼쪽에'} 할 일을 말하면 맞는 채팅에 맡기거나 새 채팅을 엽니다.</p>
+          {control && <div className="orch-examples">{EXAMPLES.map(text => <button key={text} type="button" onClick={() => ask(text)}><Icon name="arrowRight" size={12} />{text}</button>)}</div>}
         </div> : !shown.length ? <p className="orch-none">해당하는 채팅이 없습니다.</p>
-          : shown.map(agent => <AgentCard key={agent.id} agent={agent} done={settings.done} onOpen={() => openChat(agent.id)} onSend={text => canned(agent.id, text)}
+          : shown.map(agent => <AgentCard key={agent.id} agent={agent} done={settings.done} control={control} onOpen={() => openChat(agent.id)} onSend={text => canned(agent.id, text)}
             onStop={() => act(ctx.call('chat/interrupt', { id: agent.id }))} onDismiss={() => dismiss(agent)} />)}
       </section>}
 
@@ -200,7 +226,7 @@ export const OrchestratorPane = memo(function OrchestratorPane({ leaf, focused, 
   </div>;
 });
 
-function AgentCard({ agent, done, onOpen, onSend, onStop, onDismiss }: { agent: Agent; done: OrchestratorSettings['done']; onOpen(): void; onSend(text: string): void; onStop(): void; onDismiss(): void }) {
+function AgentCard({ agent, done, control, onOpen, onSend, onStop, onDismiss }: { agent: Agent; done: OrchestratorSettings['done']; control: boolean; onOpen(): void; onSend(text: string): void; onStop(): void; onDismiss(): void }) {
   // Stopping a running turn takes a second press within three seconds.
   const [arming, setArming] = useState(false);
   useEffect(() => { if (!arming) return; const timer = setTimeout(() => setArming(false), 3000); return () => clearTimeout(timer); }, [arming]);
@@ -221,18 +247,19 @@ function AgentCard({ agent, done, onOpen, onSend, onStop, onDismiss }: { agent: 
       {git && <span className="orch-git" title={git.own ? '이 채팅의 worktree' : '다른 채팅과 함께 쓰는 폴더'}><Icon name={git.own ? 'branch' : 'folder'} size={11} /><span className="orch-branch">{git.branch}</span>
         {git.dirty > 0 && <span className="orch-git-chip" title={git.own ? '커밋 안 한 파일' : '이 채팅이 바꾼, 커밋 안 한 파일'}><Icon name="edit" size={10} />{git.dirty}</span>}
         {git.own && git.unpushed > 0 && <span className="orch-git-chip" title="푸시 안 한 커밋"><Icon name="arrowUp" size={10} />{git.unpushed}</span>}</span>}
-      <span className="orch-actions">
+      {control && <span className="orch-actions">
         {agent.finish && idle && <button type="button" className="orch-primary" title={FINISH[done].asks} onClick={() => onSend(agent.finish!)}><Icon name="commit" size={12} />{FINISH[done].label}</button>}
         {working && <button type="button" className="orch-danger" data-armed={arming || undefined} onClick={() => { if (arming) { setArming(false); onStop(); } else setArming(true); }}>
           <Icon name="stop" size={12} />{arming ? '한 번 더 눌러 중단' : '중단'}</button>}
         {idle && <IconButton icon="chat" label="상태 묻기" size={13} onClick={() => onSend(STATUS_ASK)} />}
         {dismissible && <IconButton icon="check" label="확인함" size={13} onClick={onDismiss} />}
-      </span>
+      </span>}
+      {!control && dismissible && <span className="orch-actions"><IconButton icon="check" label="확인함" size={13} onClick={onDismiss} /></span>}
     </div>
   </article>;
 }
 
-function WaitingItem({ item, chat, onOpen, onApprove, onReply }: { item: Waiting; chat: string; onOpen(): void; onApprove(allow: boolean): void; onReply(text: string): void }) {
+function WaitingItem({ item, chat, control, onOpen, onApprove, onReply }: { item: Waiting; chat: string; control: boolean; onOpen(): void; onApprove(allow: boolean): void; onReply(text: string): void }) {
   const [reply, setReply] = useState(''), [full, setFull] = useState(false);
   // A question tool (AskUserQuestion and the like) has its own choices: it is answered in the chat itself. So is a command too long to show here
   // (the server cut it): nobody should allow what they cannot read.
@@ -243,12 +270,12 @@ function WaitingItem({ item, chat, onOpen, onApprove, onReply }: { item: Waiting
       <Icon name={question || choice ? 'chat' : 'shield'} size={12} /><b>{chat}</b><span className="orch-waiting-kind">{question || choice ? '질문' : item.tool}</span><span className="orch-time">{ago(item.at)}</span>
     </button>
     <p className="orch-line orch-waiting-text" data-full={full || undefined} title={full ? undefined : '모두 보기'} onClick={() => setFull(value => !value)}><span>{item.text}</span></p>
-    {question && <form className="orch-reply" onSubmit={event => { event.preventDefault(); submit(); }}>
+    {question && control && <form className="orch-reply" onSubmit={event => { event.preventDefault(); submit(); }}>
       <input value={reply} onChange={event => setReply(event.target.value)} placeholder="답하기" aria-label="답하기"
         onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); } }} />
       <IconButton icon="send" label="보내기" size={13} disabled={!reply.trim()} onClick={submit} />
     </form>}
-    {item.kind === 'approval' && <div className="orch-actions">
+    {item.kind === 'approval' && control && <div className="orch-actions">
       {choice ? <button type="button" className="orch-primary" onClick={onOpen}>채팅에서 고르기</button>
         : <><button type="button" onClick={() => onApprove(false)}>거부</button>{cut ? <button type="button" className="orch-primary" onClick={onOpen}>채팅에서 보기</button>
           : <button type="button" className="orch-primary" onClick={() => onApprove(true)}><Icon name="check" size={12} />허용</button>}</>}

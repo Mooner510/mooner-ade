@@ -98,6 +98,10 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     if (process.env.FAKE_CHAT_PROMPT_LOG) fs.writeFileSync(process.env.FAKE_CHAT_PROMPT_LOG, sentText);
     const text = cursor ? cursorMessageText(sentText) : sentText;
     if (!cursor) {
+      if (process.env.EXPECT_AUTO_REVIEW === '1') {
+        const reviewer = text === 'approval' ? 'user' : 'auto_review';
+        if (p.approvalsReviewer !== reviewer) throw new Error(`expected reviewer ${reviewer}`);
+      }
       reply(raw.id, { turn: { id: turnId } });
       notify('turn/started', { threadId: sessionId, turn: { id: turnId } });
       userMessage(p.input, null);

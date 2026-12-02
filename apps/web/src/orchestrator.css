@@ -14,8 +14,39 @@
 .orch-panel[data-wide] > * { grid-column: 1 / -1; }
 .orch-panel[data-wide] > .orch-agents, .orch-panel[data-wide] > .orch-reqs { grid-column: auto; }
 .orch-panel[data-wide] > .orch-agents:last-child { grid-column: 1 / -1; }
-/* A narrow window (a phone) shows the chat only. */
-@media (max-width: 760px) { .orch-panel, .orch-rail { display: none; } }
+/* A narrow window (a phone, useMobile): the chat and the panel each fill the tab, one at a time, switched by the bar at the top. */
+.orch[data-mobile] { flex-direction: column; }
+.orch-switch { position: relative; flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 2px; margin: 8px 10px 6px; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+.orch-switch::before { content: ""; position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 8px) / 2); border-radius: 7px; background: var(--raised); box-shadow: 0 1px 3px #0003; transition: transform .28s var(--ease-out); }
+.orch-switch[data-view=panel]::before { transform: translateX(calc(100% + 2px)); }
+.orch-switch button { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 13px; transition: color .2s; }
+.orch-switch button[aria-selected=true] { color: var(--fg); font-weight: 600; }
+.orch[data-mobile][data-view=panel] > .orch-chat, .orch[data-mobile][data-view=chat] > .orch-panel { display: none; }
+.orch[data-mobile] > .orch-chat { min-height: 0; }
+.orch[data-mobile] > .orch-panel { flex: 1 1 auto; max-width: none; padding: 0 10px calc(16px + env(safe-area-inset-bottom)); border-left: 0; border-top: 1px solid var(--border); font-size: 13px; animation: none; scrollbar-gutter: auto; }
+.orch[data-mobile] .orch-head { margin: 0 -10px; padding: 10px; }
+/* Fingers, not a pointer: taller targets, one row of filters that scrolls sideways. */
+.orch[data-mobile] .orch-mode button { min-height: 34px; padding: 0 14px; font-size: 13px; }
+.orch[data-mobile] .orch-filters { flex-wrap: nowrap; overflow-x: auto; margin: 0 -10px; padding: 0 10px; scrollbar-width: none; }
+.orch[data-mobile] .orch-filters::-webkit-scrollbar { display: none; }
+.orch[data-mobile] .orch-filters button { flex: none; height: 32px; padding: 0 12px; font-size: 12.5px; }
+.orch[data-mobile] .orch-card, .orch[data-mobile] .orch-waiting { gap: 8px; padding: 12px 12px 12px 15px; }
+.orch[data-mobile] .orch-card:hover, .orch[data-mobile] .orch-waiting:hover { translate: none; box-shadow: none; }
+.orch[data-mobile] .orch-card-head, .orch[data-mobile] .orch-waiting-head { min-height: 32px; }
+.orch[data-mobile] .orch-card-head strong { font-size: 13.5px; }
+.orch[data-mobile] .orch-card-foot { flex-wrap: wrap; row-gap: 8px; }
+.orch[data-mobile] .orch-actions > button:not(.icon-btn), .orch[data-mobile] .orch-settings-foot button { height: 36px; padding: 0 14px; font-size: 13px; }
+.orch[data-mobile] .orch-actions .icon-btn { width: 36px; height: 36px; }
+/* An approval: deny and allow side by side across the card. */
+.orch[data-mobile] .orch-waiting > .orch-actions { margin-left: 0; }
+.orch[data-mobile] .orch-waiting > .orch-actions > button { flex: 1; justify-content: center; }
+.orch[data-mobile] .orch-reply { padding-left: 12px; }
+.orch[data-mobile] .orch-reply input { padding: 8px 0; font-size: 16px; }
+.orch[data-mobile] .orch-requests button { min-height: 40px; }
+.orch[data-mobile] .orch-settings input, .orch[data-mobile] .orch-settings textarea { font-size: 16px; }
+/* Another device sees the mode but changes it on the PC. */
+.orch-mode[data-locked] button { cursor: default; }
+.orch-mode[data-locked] button:disabled { opacity: 1; }
 
 /* Header: the mode switch and, below it, the agent counts that also filter the list. */
 .orch-head { position: sticky; top: 0; z-index: 2; display: flex; flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 8px; margin: 0 -12px; padding: 10px 12px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter: blur(8px); }
@@ -164,7 +195,7 @@
 @keyframes orch-shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
 @media (prefers-reduced-motion: reduce) {
   .orch-panel, .orch-rail, .orch-card, .orch-waiting, .orch-flag, .orch-count, .orch-requests li, .orch-empty, .orch-empty-mark, .orch-error, .orch-skeleton, .orch-dot::after, .orch-card::before, .orch-mode .icon { animation: none !important; }
-  .orch-mode::before, .orch-collapse, .orch-card, .orch-waiting { transition: none; }
+  .orch-mode::before, .orch-switch::before, .orch-collapse, .orch-card, .orch-waiting { transition: none; }
 }
 
 /* Turning auto on: what it will send, before it does. */
@@ -182,6 +213,10 @@
 .orch-waiting-text[data-full] > span { display: block; -webkit-line-clamp: unset; white-space: pre-wrap; }
 .orch-panel .orch-danger[data-armed] { border-color: transparent; background: var(--error); color: #fff; animation: orch-pop .2s var(--ease-out) both; }
 /* The orchestrator tab in the sidebar: how many chats need the user (main.tsx). */
+/* It sits at the row's right edge whether or not the cache timer (an inactive tab) or the worktree mark precedes it: they already carry the auto margin. */
+.folder-tab > .orch-tab-count { margin-left: auto; margin-right: 2px; }
+.folder-tab > :is(.cache-timer, .wt-badge) ~ .orch-tab-count { margin-left: 0; }
+.folder-tab > .orch-tab-count + .ptab-close { margin-left: 0; }
 .orch-tab-count { flex: none; display: inline-grid; place-items: center; min-width: 16px; height: 16px; margin-left: 4px; padding: 0 4px; border-radius: 999px; background: var(--ask); color: #fff; font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; animation: orch-pop .3s var(--ease-out) both; }
 .orch-filters .orch-dot::after { content: none; }
 /* The pinned orchestrator tab heads the project's tabs, with a thin line under it. */
