@@ -61,6 +61,9 @@ import { devFolderCandidates } from './orchestration/discover.js';
 import { createRunners } from './orchestration/runners.js';
 import { createInbox } from './orchestration/inbox.js';
 import { createLedger } from './orchestration/ledger.js';
+import { createAccess, extraFolder, withinScope } from './orchestration/access.js';
+import { createClaims } from './orchestration/claims.js';
+import { createNotes } from './orchestration/notes.js';
 import { createChatKeys } from './orchestration/keys.js';
 import { formatMessage as busMessage } from '../../desktop/builtin-plugins/agent-bus/bus.mjs';
 import { finishLine, sharedGitState } from './orchestrator.js';
@@ -545,7 +548,7 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     accounts: chatAccounts(agent), trusted: () => mcpTrust[agent] ?? [], idleCompact: () => idleCompactSetting, spend: apiSpend,
     // The chat's own account decides its plan usage and limits: two chats of one project on different accounts read different numbers.
     readUsage: (provider, options) => verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: project.chats.get(id)?.accountId?.() ?? undefined }), cursorModels: agent === 'cursor' ? dir => cursorModels.bind(cursorModels.key(dir, agentKeys.signature('cursor'))) : null,
-    onEvent: event => { chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); }, onState: (state, patch) => broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }),
+    onEvent: event => { chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }),
     prepare: chatLaunchFiles(dataRoot), recover: () => checkAgents({ force: true }), defaults, chatText,
     onLedger: info => { void ledger.ingestFile(info).catch(error => console.warn(`사용 기록을 남기지 못했습니다: ${error.message}`)); },
     // `!command` runs in the shell the terminal tab uses, with the terminal's environment (plugin additions), not the agent's API keys.
@@ -605,7 +608,7 @@ const orchHost = {
     await chat.close({ forget });
   }),
   changed: orchChanged,
-  dropRunners: id => orchRunners.drop(id),
+  dropRunners: async id => { await orchRunners.drop(id); await orchClaims.dropOrch(id); },
   devFolders: async () => devFolderCandidates({ recent: (await readJson(path.join(dataRoot, 'recent.json'), []).catch(() => [])).map(item => item?.root), exclude: [dataRoot] })
 };
 
@@ -618,6 +621,7 @@ async function orchChat(orchId) {
   const home = await orchHome();
   return home.chats.get(entry.chatId) ?? orchHost.openChat(home, entry);
 }
+const orchMember = (projectId, chatId) => { const chat = projects.get(projectId)?.chats.get(chatId), role = chat?.role?.() ?? ''; return role ? { role, orchId: chat.orch() } : null; };
 const orchRunners = createRunners({ store: orchStore, host: {
   settings: () => orchSettings,
   project: root => openProject(root, { headless: true }),
@@ -649,18 +653,53 @@ const orchRunners = createRunners({ store: orchStore, host: {
   changed: orchChanged,
   waiting: orchId => orchInbox.waiting(orchId),
   retired: (orchId, runnerId) => orchInbox.dropRunner(orchId, runnerId),
+  prefs: root => orchNotes.prefs(root),
+  excerpt: root => orchNotes.excerpt(root),
+  grant: (orchId, root) => orchAccess.grant(orchId, root),
+  released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
+  claimCount: (orchId, runnerId) => orchClaims.count(orchId, runnerId),
   findTask: (orchId, token) => orchLedger.find(orchId, token),
   linkTask: (orchId, taskId, runnerId) => orchLedger.link(orchId, taskId, runnerId),
   ledgerView: orchId => orchLedger.view(orchId)
 } });
 // The board's contents (orchestration/ledger.js): tasks with their steps, what runners report, decisions.
-const orchLedger = createLedger({ store: orchStore, host: { runners: orchId => orchRunners.brief(orchId), changed: orchChanged } });
+const orchLedger = createLedger({ store: orchStore, host: { runners: orchId => orchRunners.brief(orchId), changed: orchChanged, released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
+  // The projects an orchestrator works in (its own list and where its runners are), each with its worktree rule and the size of its notes, and the claims there.
+  places: async (orchId, runners) => {
+    const config = await orchStore.config(orchId), roots = [...new Set([...config.projects, ...runners.filter(item => item.state !== 'archived').map(item => item.root)])];
+    return { projects: await Promise.all(roots.map(async root => ({ root, listed: config.projects.includes(root), worktree: (await orchNotes.prefs(root)).worktree, notes: await orchNotes.size(root) }))), claims: await orchClaims.board(orchId, roots) };
+  } } });
 // What waits on the user (orchestration/inbox.js): the runners' approvals and the questions asked with ask_user.
 const orchInbox = createInbox({ store: orchStore, host: {
   chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
   orchestratorChat: orchChat,
   runnerChat: (orchId, runnerId) => orchRunners.chatOf(orchId, runnerId),
-  member: (projectId, chatId) => { const chat = projects.get(projectId)?.chats.get(chatId), role = chat?.role?.() ?? ''; return role ? { role, orchId: chat.orch() } : null; },
+  member: orchMember,
+  grant: (orchId, root) => orchAccess.grant(orchId, root),
+  changed: orchChanged
+} });
+// Where an orchestrator may work (orchestration/access.js): finding projects, adding one, asking the user for one.
+const orchAccess = createAccess({ store: orchStore, host: {
+  settings: () => orchSettings,
+  known: async () => [...new Set([...[...projects.values()].filter(project => !project.internal && !project.headless).map(project => project.root), ...(await readJson(path.join(dataRoot, 'recent.json'), []).catch(() => [])).map(item => item?.root).filter(root => typeof root === 'string' && path.isAbsolute(root))])],
+  reserved: () => [dataRoot],
+  ask: (orchId, request) => orchInbox.request(orchId, request),
+  about: async root => ({ worktree: (await orchNotes.prefs(root)).worktree, notes: await orchNotes.size(root) }),
+  changed: orchChanged
+} });
+// What ADE keeps about a project for the runners (orchestration/notes.js): its notes and whether runners there get their own worktree.
+const orchNotes = createNotes({ root: path.join(dataRoot, 'orchestration', 'projects'), store: orchStore, host: { folder: (orchId, requested) => orchAccess.folder(orchId, requested), changed: orchChanged } });
+// Who edits what (orchestration/claims.js): the claim table, and what a turn changed where it should not have.
+const orchClaims = createClaims({ root: path.join(dataRoot, 'orchestration'), store: orchStore, host: {
+  chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
+  member: orchMember,
+  // A runner's own places: its project, the folder it works in now (a worktree ADE made lies in the project's data folder), its extra folders.
+  allowed: async (orchId, runner, folder) => {
+    const project = projects.get(runner.projectId), state = project?.chats.get(runner.chatId)?.state();
+    return withinScope(folder, { settings: orchSettings, config: await orchStore.config(orchId) }, [runner.root, runner.cwd, state?.worktreeInfo?.path, ...(state?.addDirs ?? []), ...(project ? [path.join(project.directory, 'worktrees')] : [])].filter(Boolean));
+  },
+  note: (orchId, key, line) => orchRunners.waker.note(orchId, key, line),
+  notice: (orchId, notice) => orchInbox.notify(orchId, notice),
   changed: orchChanged
 } });
 // The ports that are ADE's own: its server and the servers its plugins give the agents. A report may not frame them as "an app of the project".
@@ -677,7 +716,7 @@ const orchReports = createReports({ store: orchStore, host: {
   reserved: adePorts,
   changed: orchChanged
 } });
-const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners, reports: orchReports });
+const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners, reports: orchReports, notes: orchNotes, claims: orchClaims });
 // A runner that works without any output is reported to its orchestrator (runners.js tick); the check runs only while runners are open.
 setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); }, 60_000).unref();
 
@@ -1831,6 +1870,8 @@ async function route(action, input, project, plugin = null) {
     case 'chat/set': {
       const chat = project.chats.get(input.id);
       if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+      // A runner's extra folders stay inside its orchestrator's projects unless the user adds one in the window (orchestration/access.js).
+      if (plugin && input.addDirs !== undefined && chat.role?.() === 'runner') { const own = await orchStore.config(chat.orch()); for (const dir of Array.isArray(input.addDirs) ? input.addDirs : []) await extraFolder(dir, { settings: orchSettings, config: own }); }
       await chat.set({ auth: input.auth, account: input.account, configOption: input.configOption, model: input.model, effort: input.effort, worktree: input.worktree, addDirs: input.addDirs, permissionMode: input.permissionMode, sandbox: input.sandbox, network: input.network, runEverything: input.runEverything });
       // Remembered per project and agent for the next new chat: the mode, and the model with its effort as a pair (a new model drops the old effort,
       // like the chat itself does). bypassPermissions is never inherited. A Cursor model the CLI rejects is forgotten on the next start.
@@ -2494,7 +2535,7 @@ pluginBufferTimer.unref();
 // that flag is what keeps each call from re-reading every transcript. AI activity comes from the CLI's own sync (`wakatimeAiSync`).
 applyAppState(await readJson(path.join(dataRoot, 'app-state.json'), null));
 // Runners that were live when the last server stopped are opened again, so what their agents do goes on being stored and told to their orchestrators.
-void orchRunners.recover().catch(error => console.warn(`러너를 다시 열지 못했습니다: ${error.message}`)).then(() => orchInbox.recover()).catch(() => {});
+void orchRunners.recover().catch(error => console.warn(`러너를 다시 열지 못했습니다: ${error.message}`)).then(() => orchInbox.recover()).then(() => orchClaims.recover()).catch(() => {});
 applyMcpServers();
 const agentWorking = project => [...project.terminals.values()].some(terminal => !terminal.exited && terminal.status.status?.state === 'working')
   || [...project.chats.values()].some(chat => chat.working());

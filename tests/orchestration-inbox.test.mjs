@@ -89,7 +89,7 @@ test('a question returns at once and the answer reaches the orchestrator as the 
   assert.deepEqual(r.notices().filter(item => item.kind === 'needs'), [{ kind: 'needs', orchId: r.entry.id, title: '오케', reason: 'question', detail: '어느 브랜치에 올릴까요?' }], 'one notification for one card');
 
   const list = await r.route('orch/inbox', { id: r.entry.id });
-  assert.deepEqual(list.asks, [{ id: made.ask, from: { kind: 'orchestrator' }, question: '어느 브랜치에 올릴까요?', detail: '릴리스 직전입니다.', options: [{ label: 'develop', description: '권장' }, { label: 'main' }], multiple: false, at: 1_000_000 }]);
+  assert.deepEqual(list.asks, [{ id: made.ask, kind: 'question', from: { kind: 'orchestrator' }, question: '어느 브랜치에 올릴까요?', detail: '릴리스 직전입니다.', options: [{ label: 'develop', description: '권장' }, { label: 'main' }], multiple: false, at: 1_000_000 }]);
   assert.equal((await r.route('orch/state', {})).orchestrators[0].needs, 1, 'the number on the list and on the mode switch');
   assert.deepEqual((await r.call('overview')).asked, [{ ask: made.ask, question: '어느 브랜치에 올릴까요?' }], 'the orchestrator sees what it still waits for');
   await assert.rejects(r.route('orch/inbox', { id: r.entry.id }, 'orchestrator'), { code: 'FORBIDDEN' }, 'a plugin session never reads or answers the cards');

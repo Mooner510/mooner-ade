@@ -1,6 +1,6 @@
 // What a window may tell the user about the orchestration mode while they look elsewhere (docs/ORCHESTRATOR.md): something waits on them, the work
 // came to rest, a runner failed or stalled. The server names the moment (`orch/changed` events, inbox.js and runners.js); the words are made here.
-export type OrchEvent = { kind: 'needs' | 'done' | 'failed'; orchId: string; title: string; runner?: string; reason?: 'approval' | 'question' | 'error' | 'stalled' | 'blocked' | 'task' | 'done'; detail?: string };
+export type OrchEvent = { kind: 'needs' | 'done' | 'failed'; orchId: string; title: string; runner?: string; reason?: 'approval' | 'question' | 'project' | 'outside' | 'claimed' | 'error' | 'stalled' | 'blocked' | 'task' | 'done'; detail?: string };
 export type OrchNotice = { title: string; body: string; sound: 'attention' | 'done' };
 
 const KINDS = ['needs', 'done', 'failed'];
@@ -15,6 +15,9 @@ export function orchNotice(event: OrchEvent): OrchNotice {
     if (event.reason === 'task') return { title: `${name} - 작업 실패`, body: detail || '작업이 실패로 끝났습니다.', sound: 'attention' };
     return { title: `${name} - ${event.runner ? '러너 실패' : '응답 실패'}`, body: `${who}${detail || '턴이 실패로 끝났습니다.'}`, sound: 'attention' };
   }
+  if (event.reason === 'project') return { title: `${name} - 프로젝트 추가 요청`, body: detail ? `${detail} 프로젝트를 사용하려고 합니다.` : '프로젝트를 사용하려고 합니다.', sound: 'attention' };
+  if (event.reason === 'outside') return { title: `${name} - 프로젝트 밖 수정`, body: `${who}${detail ? `${detail} 폴더의 파일을 바꿨습니다.` : '프로젝트 밖의 파일을 바꿨습니다.'}`, sound: 'attention' };
+  if (event.reason === 'claimed') return { title: `${name} - 선점 충돌`, body: `${who}다른 러너가 선점한 파일을 바꿨습니다.`, sound: 'attention' };
   if (event.reason === 'approval') return { title: `${name} - 확인 필요`, body: `${who}${detail ? `${detail} 실행 승인` : '실행 승인'}`, sound: 'attention' };
   return { title: `${name} - 확인 필요`, body: `${who}${detail || '답변을 기다리고 있습니다.'}`, sound: 'attention' };
 }

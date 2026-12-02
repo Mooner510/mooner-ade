@@ -3,7 +3,9 @@
 // journal (store.js), not in a conversation, so a compacted or restarted orchestrator reads it back with `overview`.
 //   host: what the local server lends this module
 //     runners(orchId)     -> the orchestrator's runners as the board shows them (runners.js brief)
+//     places(orchId, runners)   -> { projects, claims }: the projects it works in and who holds what there (access.js, notes.js, claims.js)
 //     changed(events?)    tells the windows; `events` are what a window may notify about
+//     released(orchId, runnerId)   a runner is done with its task: what it claimed is free again (claims.js)
 import { randomUUID } from 'node:crypto';
 import { fault } from '../files.js';
 import { defineTool } from './tools.js';
@@ -92,6 +94,8 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         return { ...found };
       });
       await store.journal(caller.orch, { kind: 'runner_report', runner: runner.id, status, summary: flat(summary, 300), ...(runner.taskId && { task: runner.taskId }) });
+      // Done or failed: it edits nothing more. Blocked: it goes on once it has what it lacks, so it keeps what it holds.
+      if (status !== 'blocked') await host.released?.(caller.orch, runner.id);
       host.changed(status === 'done' ? [] : [{ kind: 'failed', orchId: caller.orch, title: entry.title, runner: runner.title, reason: status === 'blocked' ? 'blocked' : 'error', detail: flat(summary, 160) }]);
       return { recorded: status, note: 'Your orchestrator reads this when your turn ends. End your turn now; do not repeat the result in a message.' };
     },
@@ -113,7 +117,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     // What the window draws. `asks` holds the settled questions too: what the user decided belongs to the task's history.
     async board(orchId) {
       const ledger = await store.ledger(orchId), runners = await host.runners(orchId);
-      return { id: orchId, rev: ledger.rev, tasks: ledger.tasks, runners, asks: ledger.asks, reports: ledger.reports ?? [], decisions: await api.decisions(orchId, 20), config: await store.config(orchId),
+      return { id: orchId, rev: ledger.rev, tasks: ledger.tasks, runners, asks: ledger.asks, reports: ledger.reports ?? [], decisions: await api.decisions(orchId, 20), config: await store.config(orchId), ...await host.places?.(orchId, runners),
         totals: { costUsd: runners.reduce((sum, item) => sum + (item.costUsd ?? 0), 0), turns: runners.reduce((sum, item) => sum + (item.turns ?? 0), 0) } };
     }
   };
@@ -128,7 +132,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     inputSchema: { type: 'object', properties: { decision: text, task_id: text }, required: ['decision'], additionalProperties: false },
     run: (caller, args) => api.decide(caller.orch, args) });
   defineTool({ name: 'task_done', roles: ['runner'],
-    description: `Tell your orchestrator that your task is over, once: status ${REPORT_STATUS.join(', ')} (default done; blocked: you cannot go on without something), and a summary of one or two lines (what was done and where, or what stops you). Call it last, after the report blocks and after committing as your task's finish line says, then end your turn.`,
+    description: `Tell your orchestrator that your task is over, once: status ${REPORT_STATUS.join(', ')} (default done; blocked: you cannot go on without something), and a summary of one or two lines (what was done and where, or what stops you). Done and failed release what you claimed. Call it last, after the report blocks and after committing as your task's finish line says, then end your turn.`,
     inputSchema: { type: 'object', properties: { status: { type: 'string', enum: REPORT_STATUS }, summary: text }, required: ['summary'], additionalProperties: false },
     run: (caller, args) => api.report(caller, args) });
   return api;
