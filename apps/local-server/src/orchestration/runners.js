@@ -14,6 +14,8 @@
 //     git(folder)                                  -> the folder's repository state (orchestrator.js sharedGitState)
 //     message({ from, to, text, relation, finish }) -> the text ADE sends (agent-bus formatMessage)
 //     changed(events?)                             tells the windows
+//     waiting(orchId)                              -> { own: [{ ask, question }], byRunner: Map(runner id -> question) }: what waits for the user's answer (inbox.js)
+//     retired(orchId, runnerId)                    a runner was retired for good
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fault } from '../files.js';
@@ -72,7 +74,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     return working ? 'steered' : 'sent';
   }
 
-  async function describe(runner, gitOf) {
+  async function describe(runner, gitOf, asked) {
     const chat = host.chat(runner.projectId, runner.chatId), events = await eventsOf(runner), digest = digestEvents(events), state = chat?.state();
     const folder = state?.worktreeInfo?.path || state?.cwd || runner.cwd, own = Boolean(state?.worktreeInfo?.path);
     const repo = chatGit(await gitOf(folder), digest, own), judged = repo && !repo.own ? { ...repo, unpushed: 0 } : repo;
@@ -80,16 +82,17 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     return { id: runner.id, title: runner.title, state: runner.state, status, project: path.basename(runner.root), folder, agent: runner.agent, model: state?.model ?? runner.model ?? null, effort: state?.effort ?? runner.effort ?? null,
       flags: chat ? judge({ status, digest, git: judged, approvals }, { now: now(), stallMinutes: host.settings().stallMinutes }) : [], turns: runner.turns ?? 0, costUsd: runner.costUsd ?? 0,
       startedAt: runner.startedAt, lastEventAt: digest.lastEventAt || runner.startedAt, ...(state?.contextTokens !== undefined && { contextTokens: state.contextTokens }),
-      ...(digest.lastAnswer && { lastAnswer: clipEnd(digest.lastAnswer.text, 400) }), ...(repo && { git: repo }), ...(digest.limitStop && { limit: digest.limitStop }), ...(digest.error && { error: digest.error }) };
+      ...(digest.lastAnswer && { lastAnswer: clipEnd(digest.lastAnswer.text, 400) }), ...(repo && { git: repo }), ...(digest.limitStop && { limit: digest.limitStop }), ...(digest.error && { error: digest.error }), ...(asked && { asked }) };
   }
 
   const api = {
     async overview(orchId) {
       const { entry, config: own, effective: rules } = await config(orchId), ledger = await store.ledger(orchId), folders = new Map();
       const gitOf = folder => { if (!folders.has(folder)) folders.set(folder, host.git(folder).catch(() => null)); return folders.get(folder); };
-      const runners = await Promise.all(ledger.runners.filter(item => item.state !== 'archived').map(item => describe(item, gitOf)));
+      const waiting = await host.waiting?.(orchId) ?? { own: [], byRunner: new Map() };
+      const runners = await Promise.all(ledger.runners.filter(item => item.state !== 'archived').map(item => describe(item, gitOf, waiting.byRunner.get(item.id))));
       return { orchestrator: { id: entry.id, title: entry.title, access: own.access, projects: own.projects, ...(own.access === 'auto' && { devFolders: host.settings().devFolders }) },
-        limits: { maxActive: rules.runners.maxActive, live: ledger.runners.filter(item => item.state === 'live').length, finish: finishLine(rules.commit) }, runners, archived: ledger.runners.filter(item => item.state === 'archived').length };
+        limits: { maxActive: rules.runners.maxActive, live: ledger.runners.filter(item => item.state === 'live').length, finish: finishLine(rules.commit) }, runners, archived: ledger.runners.filter(item => item.state === 'archived').length, ...(waiting.own.length && { asked: waiting.own }) };
     },
     async start(orchId, args) {
       const { effective: rules, config: own } = await config(orchId);
@@ -168,6 +171,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       if (chat && project) await host.closeChat(project, runner.chatId, { forget: false });
       await patch(orchId, runner.id, { state: next, closedAt: now() });
       await store.journal(orchId, { kind: 'runner_close', runner: runner.id, state: next });
+      if (next === 'archived') await host.retired?.(orchId, runner.id);
       host.changed();
       return { runner: runner.id, state: next };
     },
@@ -182,6 +186,15 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       return { runner: runner.id, model: chat.state().model ?? null, effort: chat.state().effort ?? null };
     },
 
+    // A runner's session for what ADE itself has to tell it (the user's answer to its question, inbox.js): a parked runner is continued, a retired one is gone.
+    async chatOf(orchId, runnerId) {
+      const runner = (await store.ledger(orchId)).runners.find(item => item.id === runnerId);
+      if (!runner || runner.state === 'archived') return null;
+      const chat = await session(runner, { open: true });
+      if (runner.state !== 'live') { await patch(orchId, runner.id, { state: 'live' }); host.changed(); }
+      return chat;
+    },
+
     // ---- what the server tells this module ----
     // Every chat event passes here; only a runner's turn ending is acted on.
     onChatEvent(projectId, chatId, event) {
@@ -193,7 +206,8 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         if (!runner) return;
         const last = digestEvents(host.chat(projectId, chatId)?.storedEvents() ?? []).lastAnswer;
         const how = event.status === 'success' ? 'ended its turn' : `stopped (${event.status}${event.text ? `: ${clip(event.text, 200)}` : ''})`;
-        waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${event.status === 'success' && last ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}`);
+        const asked = (await host.waiting?.(mine.orchId))?.byRunner.get(runner.id);
+        waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${event.status === 'success' && last ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);
         host.changed();
       })().catch(() => {});
     },
@@ -207,7 +221,9 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         if (!lastAt || now() - lastAt < minutes * 60_000 || stalled.get(mine.runnerId) === lastAt) continue;
         stalled.set(mine.runnerId, lastAt);
         const runner = (await store.ledger(mine.orchId).catch(() => null))?.runners.find(item => item.id === mine.runnerId);
-        if (runner) waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" has been working without any output for ${Math.round((now() - lastAt) / 60_000)} minutes. It may be stuck: read its last messages before deciding.`);
+        if (!runner) continue;
+        waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" has been working without any output for ${Math.round((now() - lastAt) / 60_000)} minutes. It may be stuck: read its last messages before deciding.`);
+        host.changed([{ kind: 'failed', orchId: mine.orchId, title: (await store.get(mine.orchId))?.title ?? '', runner: runner.title, reason: 'stalled', detail: String(Math.round((now() - lastAt) / 60_000)) }]);
       }
     },
     live: () => byChat.size,
@@ -241,7 +257,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   // ---- the orchestrator's tools ----
   const runnerArg = { type: 'string', description: 'A runner id from overview (or its first 4+ characters).' };
   const tool = (name, description, properties, required, run, annotations) => defineTool({ name, roles: ['orchestrator'], description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, ...(annotations && { annotations }), run: (caller, args) => run(caller.orch, args) });
-  tool('overview', 'Your runners and where each stands: what it works on, its status and flags (approval, question, stalled, limit, error, uncommitted, unpushed), its last words, turns and cost, plus the projects you may use and how many more runners may be live. Look here before starting a runner and when a notice arrives.', {}, [], orchId => api.overview(orchId), { readOnlyHint: true });
+  tool('overview', 'Your runners and where each stands: what it works on, its status and flags (approval, question, stalled, limit, error, uncommitted, unpushed), its last words, turns and cost, "asked" when it waits for the answer of the user to a question (the user sees it; never answer for them), plus the projects you may use and how many more runners may be live. Look here before starting a runner and when a notice arrives.', {}, [], orchId => api.overview(orchId), { readOnlyHint: true });
   tool('runner_start', `Start a runner: a new AI agent chat in a project folder, with the task as its first message. ADE adds the verified header (that you are its orchestrator, what it may do with finished work, the user's own recent words). The task must be complete in itself: the runner has none of your context. You are told when its turn ends. agent: ${AGENTS.join(', ')}. model: claude takes opus, sonnet, haiku or a full id; codex and cursor a model id. effort: ${EFFORTS.join(', ')} (not for cursor). Omit model and effort to use the agent's defaults.`,
     { project: { type: 'string', description: 'Absolute path of the project folder (one you may use, see overview).' }, task: { type: 'string', description: 'What to do, what done looks like, what evidence belongs in the report.' }, title: { type: 'string', description: 'A short name for the board (default: the start of the task).' },
       agent: { type: 'string', enum: AGENTS }, model: { type: 'string' }, effort: { type: 'string', enum: EFFORTS }, account: { type: 'string', description: 'An account id from usage (default: the one new chats start on).' } }, ['project', 'task'], (orchId, args) => api.start(orchId, args));

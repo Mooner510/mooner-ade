@@ -61,7 +61,8 @@ import './mobile.css';
 import { WorktreeRowMark } from './ChatWorktree';
 import { OrchestrationView } from './orchestration/OrchestrationView';
 import { OrchestratorList, newOrchestrator } from './orchestration/OrchestratorList';
-import { needsCount, refreshOrchestration, useOrchestration } from './orchestration/store';
+import { needsCount, onOrchEvent, refreshOrchestration, tellOrchEvents, useOrchestration } from './orchestration/store';
+import { orchNotice } from './orchestration/notify';
 import { edgeHaptic, haptic, hapticTarget, setHapticEnabled } from './haptic';
 // Opened on demand, so they are loaded then and not with the first screen (a phone gets every file over a slow link).
 const SettingsModal = lazy(() => import('./Settings').then(module => ({ default: module.SettingsModal })));
@@ -132,7 +133,7 @@ function useHub(enabled: boolean) {
       // The feedback inbox is global: the screen with no project open (no subscribers) must hear it too; the store folds a burst into one reload.
       if (message.type === 'feedback/changed') { void refreshFeedback(); return; }
       // So is the orchestration mode's state (the list, what waits on the user): it is read again, whichever screen is in front.
-      if (message.type === 'orch/changed') { void refreshOrchestration(); return; }
+      if (message.type === 'orch/changed') { void refreshOrchestration(); tellOrchEvents(message.events); return; }
       // Errors that name no project are shown by every project; everything else goes to its owner.
       if (typeof message.projectId === 'string') state.current.subs.get(message.projectId)?.(message);
       else for (const handler of state.current.subs.values()) handler(message);
@@ -521,6 +522,25 @@ function Shell() {
     }
     if (settings.notifySound) playSound(alert.kind === 'done' ? settings.soundDone : settings.soundAttention, settings.soundVolume);
   }, [settings.agentsMuted, settings.notifyLooking, settings.notifyDone, settings.notifyApproval, settings.notifySound, settings.soundDone, settings.soundAttention, settings.soundVolume]);
+
+  // The orchestration mode: something waits on the user, the work came to rest, a runner failed or stalled. Each kind has its own switch
+  // (settings.orchestration.notify); a popup is skipped while the user looks at that very orchestrator, as for a terminal agent.
+  useEffect(() => {
+    if (isRemote) return;
+    return onOrchEvent(event => {
+      if (!settings.orchestration.notify[event.kind]) return;
+      const shown = (orch.state?.orchestrators ?? []).filter(item => !item.archivedAt), current = shown.find(item => item.id === orchSelected) ?? shown[0];
+      const looking = document.hasFocus() && orchestrating && current?.id === event.orchId, notice = orchNotice(event);
+      if ((!looking || settings.notifyLooking) && 'Notification' in window) {
+        if (Notification.permission === 'default') void Notification.requestPermission();
+        if (Notification.permission === 'granted') {
+          const popup = new Notification(notice.title, { body: notice.body, tag: `ade:orch:${event.orchId}:${event.kind}` });
+          popup.onclick = () => { window.focus(); setMode('orchestration'); selectOrch(event.orchId); popup.close(); };
+        }
+      }
+      if (settings.notifySound) playSound(notice.sound === 'done' ? settings.soundDone : settings.soundAttention, settings.soundVolume);
+    });
+  }, [settings.orchestration.notify, settings.notifyLooking, settings.notifySound, settings.soundDone, settings.soundAttention, settings.soundVolume, orch.state, orchSelected, orchestrating, setMode, selectOrch]);
 
   // ---- project list ----
   const addProject = useCallback((path: string) => openEntry('project/open', { path }), []);

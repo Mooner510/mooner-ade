@@ -182,3 +182,55 @@ test('a runner works in a project without a window, its orchestrator is told whe
   await second.api('orch/delete', { id: made.id });
   await assert.rejects(stat(runnerDir), error => error.code === 'ENOENT');
 });
+
+test('what waits on the user: a runner\'s approval and questions are gathered for the window, and answered from there', { timeout: 180_000 }, async t => {
+  const data = await dataDir(t), work = await realpath(await mkdtemp(join(tmpdir(), 'ade-orch-inbox-')));
+  t.after(() => rm(work, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }));
+  const project = join(work, 'proj'), home = join(work, 'home');
+  await mkdir(project); await mkdir(home);
+  // The fake `claude` asks to run a shell command when its message says `bashperm`.
+  const env = { HOME: home, USERPROFILE: home, PATH: `${fileURLToPath(new URL('../scripts/verify/bin', import.meta.url))}${delimiter}${process.env.PATH}`, FAKE_LOG: join(work, 'fake.jsonl'), FAKE_CTL: join(work, 'ctl.json') };
+  const server = await boot(t, data, env);
+  const made = await server.api('orch/create', { title: '확인 주인', access: 'manual', projects: [project] });
+  const { homeId } = await server.api('orch/state'), carrier = server.plugin('orchestrator');
+  const toolAs = async (self, name, args = {}) => { const answer = await carrier('orch/tool', { self: { ...self, key: await keyOf(data, self.projectId, self.chatId) }, name, args }); if (!answer.ok) throw Object.assign(new Error(answer.error.message), { code: answer.error.code }); return answer.value.value; };
+  const orchestrator = { projectId: homeId, chatId: made.chatId }, needs = async () => (await server.api('orch/state')).orchestrators[0].needs;
+  const wait = async (read, message) => { for (let tries = 0; tries < 300; tries++) { const value = await read(); if (value) return value; await new Promise(resolve => setTimeout(resolve, 100)); } assert.fail(message); };
+
+  const started = await toolAs(orchestrator, 'runner_start', { project, task: 'bashperm 빌드를 돌려라', title: '빌드' });
+  const inbox = await wait(async () => { const list = await server.api('orch/inbox', { id: made.id }); return list.approvals.length ? list : null; }, 'the runner\'s approval reaches the inbox');
+  const waiting = inbox.approvals[0], runner = { projectId: waiting.runner.projectId, chatId: waiting.runner.chatId };
+  assert.deepEqual([waiting.runner.id, waiting.runner.title, waiting.runner.agent, waiting.runner.root, waiting.approval.tool, waiting.approval.input.command], [started.runner, '빌드', 'claude', project, 'Bash', 'npm test']);
+  assert.ok(waiting.modes.includes('auto'));
+  assert.equal(await needs(), 1);
+  assert.deepEqual((await toolAs(orchestrator, 'overview')).runners[0].flags.includes('approval'), true, 'the orchestrator sees that its runner waits, and leaves the answer to the user');
+
+  // The window answers the approval the way a chat pane does, with the runner's project.
+  await server.api('chat/approve', { ...runner, id: runner.chatId, requestId: waiting.approval.requestId, allow: true, always: false });
+  await wait(async () => (await server.api('orch/inbox', { id: made.id })).approvals.length === 0, 'the approval is gone once answered');
+  await wait(async () => (await toolAs(orchestrator, 'overview')).runners[0].status === 'idle', 'the runner ends its turn');
+  assert.equal(await needs(), 0);
+
+  // The runner asks the user; the answer is the user's own message in the runner's conversation.
+  const asked = await toolAs(runner, 'ask_user', { question: '테스트 계정을 써도 되나요?', options: [{ label: '예', description: '권장' }, { label: '아니오' }] });
+  await assert.rejects(toolAs({ projectId: runner.projectId, chatId: 'not-a-runner' }, 'ask_user', { question: '?' }), { code: 'FORBIDDEN' });
+  const list = await server.api('orch/inbox', { id: made.id });
+  assert.deepEqual(list.asks.map(item => [item.id, item.from.kind, item.from.title, item.question, item.options.length]), [[asked.ask, 'runner', '빌드', '테스트 계정을 써도 되나요?', 2]]);
+  assert.equal(await needs(), 1);
+  assert.equal((await toolAs(orchestrator, 'overview')).runners[0].asked, '테스트 계정을 써도 되나요?');
+  await server.api('orch/ask/answer', { id: made.id, ask: asked.ask, answer: ['예'] });
+  const answered = await wait(async () => (await toolAs(orchestrator, 'runner_read', { runner: started.runner, limit: 20 })).messages.find(item => item.text === '> 테스트 계정을 써도 되나요?\n\n예'), 'the answer reaches the runner');
+  assert.equal(answered.from, 'user', 'the user\'s own words, not ADE\'s or the orchestrator\'s');
+  assert.equal(await needs(), 0);
+
+  // The orchestrator's own question, closed without an answer: it is told so by ADE.
+  const own = await toolAs(orchestrator, 'ask_user', { question: '배포 시각을 정해 주세요' });
+  assert.equal(await needs(), 1);
+  await server.api('orch/ask/dismiss', { id: made.id, ask: own.ask });
+  const told = await wait(async () => (await server.api('chat/open', { projectId: homeId, id: made.chatId })).events.find(event => event.kind === 'user' && event.text?.includes('closed your question')), 'the orchestrator is told');
+  assert.equal(told.by, 'ade');
+  assert.match(told.text, /^\[ADE orchestration\] ADE wrote this notice, not the user\.\n- The user closed your question "배포 시각을 정해 주세요" without answering\./);
+  assert.equal(await needs(), 0);
+  assert.deepEqual((await server.api('orch/board', { id: made.id })).asks.map(item => [item.state, item.delivered]), [['answered', true], ['dismissed', true]]);
+  await server.api('orch/delete', { id: made.id });
+});

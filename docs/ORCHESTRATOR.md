@@ -51,7 +51,19 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **재시작**: 서버가 시작할 때 오케스트레이터 채팅과 `live` 러너를 다시 엽니다. 프로젝트 폴더가 없어진 러너는 `parked`가 됩니다.
 - **채팅별 키**(`orchestration/keys.js`): 모든 채팅이 같은 MCP 주소와 토큰을 쓰므로 채팅 id만으로는 누가 불렀는지 증명되지 않습니다. 서버가 채팅 id를 서명해(`<데이터 폴더>/orchestration/key`) 그 채팅의 MCP 파일에 `X-Ade-Key`로 넣고, 도구 호출은 그 키가 맞을 때만 그 채팅의 것으로 봅니다.
 
-오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`. 작업, 보고서, 질문, 사용량, 예약 도구는 다음 단계에서 붙습니다.
+오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `ask_user`. 러너의 도구: `ask_user`. 작업, 보고서, 사용량, 예약 도구는 다음 단계에서 붙습니다.
+
+## 확인 필요
+
+사용자를 기다리는 것은 한곳에 모입니다(`orchestration/inbox.js`, 화면은 `orchestration/Inbox.tsx`). 러너의 대화를 열지 않고 그 자리에서 답합니다.
+
+- **러너의 승인과 도구 질문**: 채팅이 가진 승인 요청을 그대로 모읍니다(`orch/inbox`). 카드는 채팅과 같은 `ApprovalCard`, `QuestionCard`이고, 답은 러너의 프로젝트를 붙여 기존 `chat/approve`로 보냅니다. 오케스트레이터 자신의 승인은 그 대화 안에서 답합니다.
+- **질문(`ask_user`)**: 오케스트레이터와 러너가 부릅니다. 질문 하나, 선택지 2~6개(권장을 첫째로), 여러 개 선택 여부, 짧은 배경을 받습니다. 직접 입력은 항상 됩니다. 도구는 바로 돌아오고 질문은 장부(`asks`)에 남습니다. 같은 채팅의 같은 질문은 카드 하나이고, 열린 질문은 채팅당 5개, 오케스트레이터당 20개까지입니다.
+- **답**(`orch/ask/answer`): 질문한 채팅에 **사용자 자신의 메시지**로 갑니다(질문을 인용하고 그 아래에 답). ADE나 오케스트레이터의 말이 아니므로 사용자의 지시로 인용됩니다. 답을 받을 수 없는 턴 중이면 그 턴이 끝날 때 전달하고, 보관된(`parked`) 러너는 세션을 다시 열어 전달합니다. 서버가 꺼졌다 켜져도 전달하지 못한 답은 시작할 때 보냅니다.
+- **닫기**(`orch/ask/dismiss`): 답 없이 닫으면 질문한 채팅에 `[ADE orchestration #태그]` 알림으로 알립니다(`by: 'ade'`). 러너도 이 알림의 태그를 프롬프트로 압니다. 은퇴한 러너의 열린 질문은 목록에서 빠집니다.
+- **오케스트레이터가 아는 것**: `overview`에 자신의 열린 질문(`asked`)과 러너별 대기 중인 질문이 나오고, 러너의 턴 종료 알림에도 사용자의 답을 기다린다는 줄이 붙습니다. 사용자 대신 답하지 않게 하기 위해서입니다.
+- **개수**: 열린 질문과 러너의 승인 수가 오케스트레이터 목록과 모드 스위치에 나옵니다(오케스트레이터 자신이 승인을 기다리면 1을 더함).
+- **알림**: 서버가 `orch/changed`에 `events`를 실어 보냅니다. `needs`(승인이나 질문이 생김), `failed`(러너나 오케스트레이터의 턴이 실패, 러너가 출력 없이 멈춤), `done`(실행 중인 러너도 열린 질문도 없이 오케스트레이터의 턴이 끝남)입니다. 창은 `settings.orchestration.notify`의 종류별 스위치를 보고 띄우고(`orchestration/notify.ts`), 그 오케스트레이터를 보고 있을 때는 터미널 에이전트 알림과 같은 규칙으로 팝업을 생략합니다. 원격 창은 띄우지 않습니다.
 
 ## 채팅 판정
 
@@ -81,3 +93,5 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - `tests/orchestration-shell.test.mjs`: 한 줄 요약, 기본값 일치, 개발 폴더 후보.
 - `scripts/verify/t-orchestration-shell.mjs`: 화면(스위치, 개발 폴더, 만들기, 대화, 목록 메뉴, 접힌 사이드바). 끝나면 세션을 처음 상태로 되돌립니다.
 - `tests/orchestration-runners.test.mjs`: 러너 시작과 접근 범위, 상한, 보관과 이어 가기, 읽기와 검색, 깨우기와 상한, 채팅별 키, 버스의 관계 줄.
+- `tests/orchestration-inbox.test.mjs`: 질문과 답 전달(사용자 말로), 닫기 알림, 턴 중 보류와 재시작 뒤 전달, 러너 승인 모으기, 알림 종류와 문구. 실제 서버와 가짜 CLI로 승인과 질문을 한 바퀴 도는 것은 `tests/orchestration-home.test.mjs`에 있습니다.
+- `scripts/verify/t-orchestration-inbox.mjs`: 화면(스위치의 개수, 카드, 답하기와 닫기, 러너 승인). 공용 세션에는 내장 플러그인이 없어 질문을 장부에 써 넣고 서버를 다시 읽힙니다. 승인 부분은 세션의 `claude`가 가짜일 때만 돕니다.

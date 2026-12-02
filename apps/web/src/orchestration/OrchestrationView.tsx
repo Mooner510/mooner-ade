@@ -11,6 +11,7 @@ import { QuickInput, type QuickItem, type QuickRequest } from '../QuickInput';
 import type { Hub } from '../Workspace';
 import { DevFolders } from './DevFolders';
 import { NewOrchestrator } from './NewOrchestrator';
+import { Inbox } from './Inbox';
 import { refreshOrchestration, type OrchState } from './store';
 import './orchestration.css';
 
@@ -73,6 +74,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     {folders && <DevFolders active={active} onConfirm={devFolders => setSettings(all => ({ ...all, orchestration: { ...all.orchestration, devFolders, devFoldersSet: true } }))} report={report} />}
     {state && !folders && !list.length && <NewOrchestrator first projects={projects} settings={settings} onDone={onSelect} report={report} />}
     {state && !folders && list.length > 0 && <div className="orch-talk">
+      {current && <Inbox orch={current} state={state} settings={settings} report={report} />}
       {list.filter(item => shown.includes(item.id)).map(item => <div key={item.id} className="orch-chat" hidden={item.id !== current?.id}>
         <ChatPane embed="orchestrator" leaf={{ id: item.chatId, kind: 'chat', agent: item.agent }} focused={active && item.id === current?.id} zoomed={false} visible={active && item.id === current?.id} ctx={ctx} onFocus={noop} onZoom={noop} onSplit={noop} />
       </div>)}
