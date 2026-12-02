@@ -1,4 +1,4 @@
-// ADE control host: the built-in plugin process. The MCP server each chat's agent runs (mcp.mjs) asks it over loopback; it checks that the
+// ADE control host: the built-in plugin (it runs in the shared built-in process, shared-host.mjs). The MCP server each chat's agent runs (mcp.mjs) asks it over loopback; it checks that the
 // caller is an open chat and does the work through a workspace session of the local server: the window's own commands (`ui/command`),
 // settings (`settings/get`, `settings/patch`, app-internal for this plugin only), update checks, and feedback that MoonerADE shows the
 // person before it is sent (`feedback/propose`, plugin API v3).
@@ -8,9 +8,11 @@ import { COMMANDS, OPEN, TARGETS } from './commands.mjs';
 import { chatOptions } from '../agent-options.mjs';
 import { listenMcpHttp } from '../mcp-shared.mjs';
 import { MCP } from './tools.mjs';
+import { hostChannel } from '../host-channel.mjs';
 
 const SESSION = 'control', MAX_REQUEST = 256 * 1024, SESSION_IDLE_MS = 15_000;
-const toApp = message => { if (process.send) process.send(message); };
+const io = hostChannel();
+const toApp = io.send;
 const log = (level, message) => toApp({ type: 'log', level, message });
 const fail = (message, code = 'INVALID_INPUT') => Object.assign(new Error(message), { code });
 
@@ -261,11 +263,9 @@ async function start(init) {
   toApp({ type: 'ready' });
 }
 
-// The app is gone (crash, kill): nothing is left for this host to serve, and its listeners would keep it alive for good.
-process.on('disconnect', () => process.exit(0));
-process.on('message', message => {
+io.onMessage(message => {
   if (!message || typeof message.type !== 'string') return;
-  if (message.type === 'init') start(message).catch(error => { log('error', `ADE control failed to start: ${error.message}`); process.exit(1); });
+  if (message.type === 'init') start(message).catch(error => { log('error', `ADE control failed to start: ${error.message}`); io.exit(1); });
   else if (message.type === 'workspace') onWorkspace(message);
-  else if (message.type === 'shutdown') { server?.close(); httpServer?.close(); process.exit(0); }
+  else if (message.type === 'shutdown') { server?.close(); httpServer?.close(); io.exit(0); }
 });

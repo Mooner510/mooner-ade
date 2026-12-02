@@ -517,19 +517,42 @@ export function probeMcpTools({ command, args, cwd, env = process.env, timeoutMs
   });
 }
 
+// The same question to a server the plugin's own host serves over HTTP (a built-in: mcp-shared.mjs): no process is started for it.
+export async function probeMcpHttp({ url, token, timeoutMs = 15_000, fetchImpl = fetch }) {
+  const tools = [];
+  for (let id = 1, cursor = null; id < 10; id++) {
+    let response;
+    try {
+      response = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/list', params: cursor ? { cursor } : {} }), signal: AbortSignal.timeout(timeoutMs) });
+    } catch (error) { throw fail(error?.name === 'TimeoutError' ? 'MCP 서버가 응답하지 않습니다.' : `MCP 서버에 연결하지 못했습니다: ${error.message}`, error?.name === 'TimeoutError' ? 'MCP_TIMEOUT' : 'MCP_PROBE'); }
+    const text = await response.text();
+    if (!response.ok || text.length > 4 * 1024 * 1024) throw fail(`MCP 서버가 오류로 답했습니다: HTTP ${response.status}`, 'MCP_PROBE');
+    let message;
+    try { message = JSON.parse(text); } catch { throw fail('MCP 서버의 응답을 읽지 못했습니다.', 'MCP_PROBE'); }
+    if (message?.error) throw fail(`MCP 서버가 오류로 답했습니다: ${String(message.error.message ?? '').slice(0, 200)}`, 'MCP_PROBE');
+    if (Array.isArray(message?.result?.tools)) tools.push(...message.result.tools);
+    cursor = message?.result?.nextCursor;
+    if (typeof cursor !== 'string' || !cursor || tools.length >= 200) break;
+  }
+  return tools;
+}
+
 // ---- the manager --------------------------------------------------------------------------------------------------
-// spawnHost({ id, dir, main }) returns a ChildProcess-like object (send, kill, connected, on('message'|'exit')).
+// spawnHost({ id, dir, main, builtin }) returns a ChildProcess-like object (send, kill, connected, exitCode, on('message'|'exit')). The built-ins
+// (`builtin: true`) share one process (builtin-host.js).
 // ask({ title, message, detail, buttons, defaultId, cancelId }) resolves the chosen button index.
 // builtinDir holds the plugins that ship with the app: they need no approval and no "plugins on" switch, only their own on/off (setBuiltin).
 // toServer(message) hands a `plugin/workspace` message to the local server and returns false when there is none to take it.
 // extractZip({ zip, dest }) unpacks a plugin zip into `dest` (default: the OS's bsdtar); zips are unpacked under `stagingRoot`.
-// probeMcp({ command, args, cwd, env }) resolves the raw tools/list of a plugin's MCP server (default: probeMcpTools).
+// probeMcp({ command, args, cwd, env, http }) resolves the raw tools/list of a plugin's MCP server: over HTTP when its host serves one (`http`,
+// probeMcpHttp), else by starting the stdio command (probeMcpTools).
 // github: the release client (plugin-updates.js createGithub) for plugins that declared `source`; null turns updates off.
 // hub: the MoonerADE Hub client (hub-client.js) for the plugin market and for plugins whose `source.hub` is true; null turns both off.
 // probeCredential() resolves which login this PC has for GitHub ({ via } or null), for the settings page only.
 // clientId: the GitHub App / OAuth App MoonerADE signs in with (device flow); null offers token connection only.
 // openExternal(url) opens GitHub's sign-in page in the browser.
-export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingRoot = path.join(dataRoot, '..', 'plugin-staging'), store, spawnHost, ask, extractZip = createZipExtractor(), nodeBinary, terminalNode = nodeBinary, appVersion = '0.0.0', onChange = () => {}, onTerminal = () => {}, onFeedback = () => {}, onConsole = () => {}, onClipboard = () => {}, remoteLinks = null, toServer = () => false, notify = () => {}, probeMcp = options => probeMcpTools({ ...options, clientVersion: appVersion }), github = null, hub = null, probeCredential = async () => null, appActions = async () => { throw fail('이 MoonerADE에서는 쓸 수 없는 요청입니다.', 'UNSUPPORTED'); }, clientId = null, openExternal = () => {}, firstCheckMs = FIRST_CHECK_MS, checkEveryMs = CHECK_EVERY_MS, hubEveryMs = HUB_CHECK_EVERY_MS, selfUpdateWaitMs = 2 * 60_000, log = console, registry = pluginApi }) {
+export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingRoot = path.join(dataRoot, '..', 'plugin-staging'), store, spawnHost, ask, extractZip = createZipExtractor(), nodeBinary, terminalNode = nodeBinary, appVersion = '0.0.0', onChange = () => {}, onTerminal = () => {}, onFeedback = () => {}, onConsole = () => {}, onClipboard = () => {}, remoteLinks = null, toServer = () => false, notify = () => {}, probeMcp = options => options.http ? probeMcpHttp(options.http) : probeMcpTools({ ...options, clientVersion: appVersion }), github = null, hub = null, probeCredential = async () => null, appActions = async () => { throw fail('이 MoonerADE에서는 쓸 수 없는 요청입니다.', 'UNSUPPORTED'); }, clientId = null, openExternal = () => {}, firstCheckMs = FIRST_CHECK_MS, checkEveryMs = CHECK_EVERY_MS, hubEveryMs = HUB_CHECK_EVERY_MS, selfUpdateWaitMs = 2 * 60_000, log = console, registry = pluginApi }) {
   let list = [], closing = false;
   const hosts = new Map(); // id -> running host
   const crashes = new Map(); // id -> recent crash times, kept across restarts
@@ -669,11 +692,11 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   function discoverTools(host, force = false) {
     const mcp = host.terminal?.mcp;
     if (!mcp) return;
-    const key = JSON.stringify([host.item.hash, mcp.command, mcp.args]), before = tools.get(host.id);
+    const key = JSON.stringify([host.item.hash, mcp.command, mcp.args, mcp.http?.url ?? null]), before = tools.get(host.id);
     if (before?.key === key && (!force || before.status === 'loading')) return;
     const run = { key, status: 'loading', list: before?.list ?? null, error: null, at: before?.at ?? null };
     tools.set(host.id, run);
-    Promise.resolve().then(() => probeMcp({ command: mcp.command, args: [...mcp.args], cwd: host.item.dir, env: { ...host.terminal.env } })).then(raw => {
+    Promise.resolve().then(() => probeMcp({ command: mcp.command, args: [...mcp.args], cwd: host.item.dir, env: { ...host.terminal.env }, ...(mcp.http && { http: { ...mcp.http } }) })).then(raw => {
       if (tools.get(host.id) !== run) return;
       Object.assign(run, { status: 'ok', list: validTools(raw), error: null, at: Date.now() });
       changed();
@@ -696,7 +719,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     const host = { id: manifest.id, item, contract: registry.get(manifest.apiVersion), generation: randomUUID(), child: null, status: 'starting', error: null, view: null, badge: null, notices: [], terminal: null, pending: new Map(), feedback: null, feedbackPending: new Map(), feedbackStatusPending: new Map(), confirms: Promise.resolve(), stopping: false, backlog: 0 };
     hosts.set(manifest.id, host);
     let child;
-    try { child = spawnHost({ id: manifest.id, dir: item.dir, main: path.join(item.dir, ...manifest.main.split('/')) }); }
+    try { child = spawnHost({ id: manifest.id, dir: item.dir, main: path.join(item.dir, ...manifest.main.split('/')), builtin: item.builtin === true }); }
     catch (error) { host.status = 'error'; host.error = error.message; return; }
     host.child = child;
     child.on('message', message => { try { onHostMessage(host, message); } catch (error) { log.warn(`[plugin ${host.id}] 메시지 처리 실패: ${error.message}`); } });
