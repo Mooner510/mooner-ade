@@ -1710,6 +1710,11 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-bus { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .chat-bus + .chat-bus { padding-top: 8px; border-top: 1px dashed var(--border); }
 .chat-bus-head { display: flex; align-items: flex-start; gap: 6px; color: var(--muted); font-size: 11.5px; line-height: 1.4; } /* a long title wraps to a second line; the icon stays on the first */
+.chat-bus > summary { cursor: pointer; list-style: none; opacity: .75; }
+.chat-bus > summary::-webkit-details-marker { display: none; }
+.chat-bus > summary::after { content: '▸'; margin-left: auto; flex: none; }
+.chat-bus[open] > summary { opacity: 1; margin-bottom: 4px; }
+.chat-bus[open] > summary::after { content: '▾'; }
 .chat-bus-head .icon { flex: none; margin-top: 1px; color: var(--agent); }
 .chat-bus-head > span { min-width: 0; overflow-wrap: anywhere; }
 .chat-bus-head small { flex: none; margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }

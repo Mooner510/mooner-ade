@@ -600,6 +600,11 @@ test('the chat recognises what the bus delivered, one message or several that wa
   assert.deepEqual(many?.map(message => message.agent), ['codex', 'cursor']);
   for (const plain of ['hello', '[ADE agent bus] but not a message', '[ADE agent bus] Message from codex chat, chat id x.\nno separator', `${one}\n\n=====\n\nstray text`]) assert.equal(parseBusMessages(plain), null, plain);
 });
+test('the chat also recognises the header that carries the receiver bus tag', () => {
+  const tagged = formatMessage({ from: { id: 'c-1', agent: 'claude', title: 'T' }, to: { busTag: 'abcDEF12-x_yz' }, text: 'hello' });
+  assert.match(tagged, /^\[ADE agent bus #abcDEF12-x_yz\]/);
+  assert.deepEqual(parseBusMessages(tagged), [{ title: 'T', agent: 'claude', id: 'c-1', text: 'hello' }]);
+});
 test('the sticky preview of a message from the bus names the sender and starts with the body, never the raw header', () => {
   const first = formatMessage({ from: { id: 'codex-1', agent: 'codex', title: 'Reviewer' }, text: 'line 1\n\nline   2' });
   const second = formatMessage({ from: { id: 'c-2', agent: 'cursor', title: '' }, text: 'hi' });
