@@ -40,7 +40,7 @@ import { importCursorCliSession, readCodexConversation, readCursorConversation }
 import { cursorConfigDir, forkCursorSession, listCursorSessions } from './cursor-sessions.js';
 import { createCursorModelCache } from './cursor-model-cache.js';
 import { readSessionStats, sessionFiles, withSubagents } from './chat-stats.js';
-import { chatFolder, openChatSession, listChatSessions, listCommands, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, fetchApiModelCatalog } from './chat.js';
+import { chatFolder, openChatSession, listChatSessions, listCommands, collectCommandMetadata, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, fetchApiModelCatalog } from './chat.js';
 import { DEFAULT_K, validMinK } from './chat-idle-compact.js';
 import { spawnAgent } from './agent-spawn.js';
 import { readClaudeCache, transcriptOf } from './claude-cache.js';
@@ -592,16 +592,19 @@ const cursorModels = createCursorModelCache({ file: path.join(dataRoot, 'cursor-
 await cursorModels.load();
 let modelsProbe = null; // { at, root, promise } for chat/models; the default model can come from a project's own settings, so it is per project folder
 const commandsProbes = new Map(); // cwd + config -> { at, promise }
+const commandMeta = new Map(); // agent + cwd + config -> { at, promise } of the command files' metadata
 // The only helper CLI start there is (see probeInit): its init event holds the folder's slash commands and the model it resolved, so the command menu and
-// the default model share one answer per folder and hour. Never rejects; a failed answer (null) is dropped so the next call asks again.
-const initProbes = new Map(); // cwd + config -> { at, promise }
+// the default model share one answer per folder and hour. Never rejects. A failed answer (null: no CLI, no login) is kept for five minutes, not
+// dropped at once: each ask starts the CLI for up to 25 seconds, and the menu and model list ask on every chat that opens.
+const initProbes = new Map(); // cwd + config -> { at, promise, failed }
 function claudeInit(cwd, env, refresh = false) {
   const configDir = (typeof env === 'function' ? env() : env)?.CLAUDE_CONFIG_DIR ?? '', key = JSON.stringify([cwd, configDir, agentKeys.signature('claude')]);
   let cached = initProbes.get(key);
-  if (!cached || refresh || Date.now() - cached.at > 3_600_000) {
-    cached = { at: Date.now(), promise: probeInit({ env, cwd }) };
+  if (!cached || refresh || Date.now() - cached.at > (cached.failed ? 5 * 60_000 : 3_600_000)) {
+    cached = { at: Date.now(), promise: probeInit({ env, cwd }), failed: false };
     initProbes.set(key, cached);
-    void cached.promise.then(init => { if (!init && initProbes.get(key) === cached) initProbes.delete(key); });
+    const entry = cached;
+    void entry.promise.then(init => { if (!init) { entry.failed = true; entry.at = Date.now(); } });
     if (initProbes.size > 32) initProbes.delete(initProbes.keys().next().value);
   }
   return cached.promise;
@@ -1589,10 +1592,19 @@ async function route(action, input, project, plugin = null) {
       const env = { ...pluginEnv(), ...(configDir ? { [agent === 'codex' ? 'CODEX_HOME' : agent === 'cursor' ? 'CURSOR_CONFIG_DIR' : 'CLAUDE_CONFIG_DIR']: configDir } : {}) };
       const extraNames = Array.isArray(input.names) ? input.names.filter(name => typeof name === 'string') : [];
       // Names come from a running chat's own init event; without them the shared init answer (claudeInit) stands in until a chat has started.
+      // The command files (every plugin's SKILL.md and commands) are read once per folder and login; each chat's own name list only picks from them.
+      const metaKey = JSON.stringify([agent, cwd, configDir]);
+      let scanned = commandMeta.get(metaKey);
+      if (!scanned || input.refresh === true || Date.now() - scanned.at > 600_000) {
+        scanned = { at: Date.now(), promise: collectCommandMetadata(cwd, os.homedir(), env, agent) };
+        commandMeta.set(metaKey, scanned);
+        scanned.promise.catch(() => { if (commandMeta.get(metaKey) === scanned) commandMeta.delete(metaKey); });
+        if (commandMeta.size > 32) commandMeta.delete(commandMeta.keys().next().value);
+      }
       const key = JSON.stringify([agent, cwd, configDir, extraNames]);
       let cached = commandsProbes.get(key);
-      if (!cached || input.refresh === true || Date.now() - cached.at > 600_000) {
-        cached = { at: Date.now(), promise: (async () => listCommands(cwd, os.homedir(), { env, names: extraNames.length || agent !== 'claude' ? extraNames : (await claudeInit(cwd, env, input.refresh === true))?.slashCommands, agent, probe: false }))() };
+      if (!cached || input.refresh === true || cached.scanned !== scanned || Date.now() - cached.at > 600_000) {
+        cached = { at: Date.now(), scanned, promise: (async () => listCommands(cwd, os.homedir(), { env, names: extraNames.length || agent !== 'claude' ? extraNames : (await claudeInit(cwd, env, input.refresh === true))?.slashCommands, agent, probe: false, metadata: await scanned.promise }))() };
         commandsProbes.set(key, cached);
         cached.promise.catch(() => { if (commandsProbes.get(key) === cached) commandsProbes.delete(key); });
         if (commandsProbes.size > 32) commandsProbes.delete(commandsProbes.keys().next().value);
