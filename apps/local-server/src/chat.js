@@ -1262,7 +1262,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const saved = { v: 1, procKey: proc.key, ack: proc.lastLine, turnOpen, reopened, turnSeq, inflight, restartAfterTurn, lastCommandOutput,
         approvals: [...approvals.values()], steers: [...steers], taskIds: [...taskIds], liveTasks: state.liveTasks, protocol: protocol?.snapshot() };
       proc.detach();
-      closed = true; child = null; protocol = null;
+      closed = true; child = null; protocol = null; unsubscribeSpend?.();
       clearTimeout(idleTimer); clearTimeout(activityTimer); clearTimeout(publishTimer); clearTimeout(cacheLater); clearInterval(limitTimer); stopIdleCompact(); stopCursorStorePoll();
       await worktreeChain.catch(() => {});
       await writing.catch(() => {});
@@ -1872,7 +1872,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     async close({ forget = false, archiveAs } = {}) {
       if (closed) return;
       await endShells();
-      closed = true; unsubscribeSpend?.(); clearTimeout(idleTimer); clearTimeout(activityTimer); clearInterval(limitTimer); stopIdleCompact(); stopCursorStorePoll();
+      closed = true; unsubscribeSpend?.(); clearTimeout(idleTimer); clearTimeout(activityTimer); clearTimeout(publishTimer); clearTimeout(cacheLater); clearInterval(limitTimer); stopIdleCompact(); stopCursorStorePoll();
       if (agent === 'codex') dropSteers();
       if (child) {
         const proc = dropChild(); setTimeout(() => { if (proc.exitCode === null) proc.kill('SIGKILL'); }, 3000).unref();

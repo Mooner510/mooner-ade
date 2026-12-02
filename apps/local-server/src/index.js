@@ -1675,7 +1675,7 @@ async function route(action, input, project, plugin = null) {
       if (terminal.lastFollowUp === requestId) return { accepted: true };
       // Recheck after ps: a CLI may have exited or redrawn its composer since the window observed completion.
       if (!agentProcess || agentProcess.agent !== 'claude' || agentProcess.ssh || terminal.exited || project.terminals.get(input.id) !== terminal || terminal.sequence !== input.sequence) return { accepted: false };
-      terminal.native.write(`\x1b[200~${prompt}\x1b[201~\r`);
+      terminal.native.write(`\x1b[200~${prompt}\x1b[201~\r`); terminal.commandAt = Date.now();
       terminal.lastFollowUp = requestId;
       return { accepted: true };
     }
@@ -1907,6 +1907,8 @@ async function handleClientMessage(socket, message) {
       if (message.type === 'terminal/input') {
         if (typeof message.data !== 'string' || message.data.length > 16384) throw fault('INVALID_INPUT', '잘못된 터미널 입력입니다.');
         if (typedInput(message.data)) { terminal.sizing.input(socket); terminal.inputAt = Date.now(); }
+        // Enter, Ctrl+C or Ctrl+D is how a command (an agent, ssh) starts or ends: the process poller looks again on the next tick.
+        if (/[\r\x03\x04]/.test(message.data)) terminal.commandAt = Date.now();
         terminal.native.write(message.data);
       } else if (message.type === 'terminal/paste-image') {
         // Agent CLIs take an image by file path; write the pasted clipboard image to a file and type its path.
@@ -2155,27 +2157,33 @@ remoteTimer.unref();
 // A terminal is "over ssh" while an ssh client runs anywhere below its shell. One process listing per tick serves every terminal.
 const processTable = createProcessTable();
 let sshPolling = false;
-let sshLook = { key: '', pids: '', at: 0 };
-// A terminal that keeps printing (an agent's spinner) changes `activeAt` at every tick; with the same terminals open it is looked at every 6 seconds, not every 3.
-const SSH_ACTIVE_RECHECK_MS = 6000;
+let sshLook = { key: '', at: 0 };
+const COMMAND_SETTLE_MS = 5000;
+// The process listing (`ps -A`, a process start every time) says which agent or ssh runs in each terminal. That only changes when a terminal
+// opens or closes, a command is entered or interrupted (commandAt), or, rarely, by itself (a script starting an agent): so it is taken on
+// those, or after QUIET_RECHECK_MS. In between the last answer stands, and only the per-terminal reads below follow the output.
 const sshTimer = setInterval(async () => {
   if (sshPolling) return;
   const live = [...projects.values()].flatMap(project => [...project.terminals.values()].filter(terminal => !terminal.exited && terminal.native.pid));
-  if (!live.length) { sshLook.key = ''; sshLook.pids = ''; return; }
-  // One process listing serves every terminal, so it is skipped only while none of them opened, closed or printed (see QUIET_RECHECK_MS).
-  const key = live.map(terminal => `${terminal.native.pid}:${terminal.activeAt}`).join(',');
-  const pids = live.map(terminal => terminal.native.pid).join(',');
-  if (key === sshLook.key && Date.now() - sshLook.at < QUIET_RECHECK_MS) return;
-  if (pids === sshLook.pids && Date.now() - sshLook.at < SSH_ACTIVE_RECHECK_MS) return;
-  sshLook = { key, pids, at: Date.now() };
+  if (!live.length) { sshLook.key = ''; return; }
+  const key = live.map(terminal => `${terminal.native.pid}:${terminal.commandAt ?? 0}`).join(',');
+  // A command takes a moment to start its process, so the ticks within COMMAND_SETTLE_MS of one look again too.
+  const scan = key !== sshLook.key || Date.now() - sshLook.at >= QUIET_RECHECK_MS || live.some(terminal => !terminal.procFound || (terminal.commandAt ?? 0) > sshLook.at - COMMAND_SETTLE_MS);
+  // Nothing to scan and no terminal printed since its last read: nothing to do.
+  if (!scan && live.every(terminal => quiet(terminal, 'cacheLook') || terminal.agent !== 'claude')) return;
   sshPolling = true;
   try {
-    const roots = live.map(terminal => terminal.native.pid);
-    const table = await processTable(roots, { maxAgeMs: 1000 }); if (!table) return; // the timer may use a listing up to a second old
-    const inspect = terminalProcesses(table);
+    if (scan) {
+      const roots = live.map(terminal => terminal.native.pid);
+      const table = await processTable(roots, { maxAgeMs: 1000 }); if (!table) return; // the timer may use a listing up to a second old
+      const found = terminalProcesses(table);
+      for (const terminal of live) terminal.procFound = found(terminal.native.pid);
+      sshLook = { key, at: Date.now() };
+    }
     for (const project of projects.values()) for (const [id, terminal] of project.terminals) {
       if (terminal.exited || !terminal.native.pid) continue;
-      const found = inspect(terminal.native.pid), { agentPid, ssh, sshCommand } = found, changedSsh = ssh !== Boolean(terminal.ssh);
+      const found = terminal.procFound; if (!found) continue;
+      const { agentPid, ssh, sshCommand } = found, changedSsh = ssh !== Boolean(terminal.ssh);
       terminal.sshCommand = sshCommand;
       // An agent seen before the ssh session ended belongs to that remote host; the next session starts clean.
       if (changedSsh && !ssh) terminal.remoteAgent.reset();
