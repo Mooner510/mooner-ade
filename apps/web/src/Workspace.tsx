@@ -403,9 +403,9 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   // Chat chips, the sidebar picker and the project tree share the same open menu.
   // Like a link, only the visible project answers a click.
   const askOpen = async (target: OpenTarget) => {
-    const [{ ides, fileManager }, { path, editor }] = await Promise.all([
+    const [{ ides, fileManager }, { path, editor, open }] = await Promise.all([
       ideList().catch(() => ({ ides: [] as IdeInfo[], fileManager: '파일 관리자' })),
-      call<{ path: string; editor?: { file: string; folder?: string } }>('ide/resolve', { path: target.path, chatId: target.chatId, editor: !target.folder })
+      call<{ path: string; open?: { browser: boolean; program: boolean }; editor?: { file: string; folder?: string } }>('ide/resolve', { path: target.path, chatId: target.chatId, editor: !target.folder })
     ]);
     const inAde = editor?.file && !readOnly && can('files/read') && (!editor.folder || !isRemote) ? editor : undefined;
     const last = lastIde(), where = target.line ? `${path}:${target.line}` : path, kind = target.folder ? '폴더를' : '파일을';
@@ -413,6 +413,8 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
 ${where}`, [
       ...(inAde ? [{ id: 'ade', label: 'ADE에서 열기', icon: 'fileOpen' as const, divider: true }] : []),
       ...byLastUsed(ides).map(ide => ({ id: `ide:${ide.id}`, label: `${ide.label}에서 열기`, icon: ideIcon(ide), ...(ide.id === last && { detail: '마지막 사용' }) })),
+      ...(open?.browser ? [{ id: 'browser', label: '브라우저에서 열기', icon: 'globe' as const }] : []),
+      ...(open?.program ? [{ id: 'default', label: '기본 프로그램으로 열기', icon: 'externalLink' as const }] : []),
       { id: 'files', label: `${fileManager}에서 ${target.folder ? '폴더' : '위치'} 열기`, icon: 'folderOpen' },
       { id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]);
     if (choice === 'ade' && inAde) {
@@ -420,9 +422,9 @@ ${where}`, [
       if (inAde.folder) await onOpenExternalFile(inAde.folder, inAde.file, location);
       else openProjectFile(inAde.file, location);
     } else if (choice === 'copy') copyText(path);
-    else if (choice === 'files' || choice?.startsWith('ide:')) {
-      const ide = choice === 'files' ? 'files' : choice.slice(4);
-      if (ide !== 'files') rememberIde(ide);
+    else if (choice === 'files' || choice === 'browser' || choice === 'default' || choice?.startsWith('ide:')) {
+      const ide = choice.startsWith('ide:') ? choice.slice(4) : choice;
+      if (choice.startsWith('ide:')) rememberIde(ide);
       await call('ide/open', { ide, path, line: target.line, column: target.column, chatId: target.chatId });
     }
   };

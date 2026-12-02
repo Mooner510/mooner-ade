@@ -108,7 +108,8 @@ const glyphs = {
   shapeRect: 'crop_square',
   shapeArrow: 'north_east',
   plan: 'assignment',
-  statusBar: 'call_to_action'
+  statusBar: 'call_to_action',
+  globe: 'public'
 } as const;
 
 // VS Code's ribbon, shared by Insiders and VSCodium (the tint is in CSS).

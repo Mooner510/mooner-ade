@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { detectIdes, ideCommand, revealCommand, launch, openPath, outsideTarget } from '../apps/local-server/src/ide.js';
+import { browserCommand, defaultBrowser, defaultProgramCommand, detectIdes, ideCommand, openChoices, revealCommand, launch, openPath, outsideTarget } from '../apps/local-server/src/ide.js';
 import { COLOR_PROMPT, FILE_PROMPT, MEDIA_PROMPT, WORKTREE_PROMPT, chatPrompt } from '../apps/local-server/src/chat-prompt.js';
 import { UI_PROMPT } from '../apps/local-server/src/chat-ui-prompt.js';
 
@@ -70,6 +70,53 @@ test('the file manager command shows a file selected, or a folder opened', () =>
   assert.deepEqual(revealCommand({ target: 'C:\\p', directory: true, platform: 'win32' }).args, ['C:\\p']);
   assert.deepEqual(revealCommand({ target: '/p/a.ts', platform: 'darwin' }), { file: '/usr/bin/open', args: ['-R', '/p/a.ts'] });
   assert.deepEqual(revealCommand({ target: '/p/a.ts', platform: 'linux' }), { file: 'xdg-open', args: [path.dirname('/p/a.ts')] });
+});
+
+test('the browser is offered for what it can show, the default program for anything that would not run', () => {
+  const file = mode => ({ isFile: () => true, mode });
+  assert.deepEqual(openChoices('/p/a.HTML', file(0o644), 'darwin'), { browser: true, program: true });
+  assert.deepEqual(openChoices('/p/doc.pdf', file(0o644), 'linux'), { browser: true, program: true });
+  assert.deepEqual(openChoices('/p/sheet.xlsx', file(0o644), 'darwin'), { browser: false, program: true });
+  assert.deepEqual(openChoices('/p/setup.exe', file(0o644), 'win32'), { browser: false, program: false });
+  assert.deepEqual(openChoices('/p/run.sh', file(0o755), 'darwin'), { browser: false, program: false });
+  assert.deepEqual(openChoices('/p/tool', file(0o755), 'darwin'), { browser: false, program: false }, 'an executable file without an extension would be started');
+  assert.equal(openChoices('/p/a.js', file(0o644), 'win32').program, false, 'Windows Script Host runs it');
+  assert.equal(openChoices('/p/a.js', file(0o644), 'darwin').program, true);
+  assert.deepEqual(openChoices('/p', { isFile: () => false }, 'darwin'), { browser: false, program: false }, 'a folder has its own file manager entry');
+  assert.deepEqual(openChoices('/p/gone.html', null, 'darwin'), { browser: false, program: false });
+});
+
+test('the default program command is the system opener', () => {
+  assert.deepEqual(defaultProgramCommand({ target: '/p/a.pdf', platform: 'darwin' }), { file: '/usr/bin/open', args: ['/p/a.pdf'] });
+  assert.deepEqual(defaultProgramCommand({ target: '/p/a.pdf', platform: 'linux' }), { file: 'xdg-open', args: ['/p/a.pdf'] });
+  assert.deepEqual(defaultProgramCommand({ target: 'C:\\p\\a.pdf', platform: 'win32' }).args, ['C:\\p\\a.pdf']);
+});
+
+test('the default browser is read from what the system registered and opened with the file as a URL', async () => {
+  const mac = JSON.stringify({ LSHandlers: [{ LSHandlerURLScheme: 'mailto', LSHandlerRoleAll: 'com.apple.mail' }, { LSHandlerURLScheme: 'https', LSHandlerRoleAll: 'com.microsoft.edgemac' }] });
+  assert.deepEqual(await defaultBrowser({ platform: 'darwin', run: async () => mac }), { kind: 'bundle', id: 'com.microsoft.edgemac' });
+  assert.deepEqual(await defaultBrowser({ platform: 'darwin', run: async () => { throw new Error('no plist'); } }), { kind: 'bundle', id: 'com.apple.Safari' }, 'no choice made: Safari');
+  assert.deepEqual(browserCommand({ target: '/p/a b.html', browser: { kind: 'bundle', id: 'com.microsoft.edgemac' }, platform: 'darwin' }), { file: '/usr/bin/open', args: ['-b', 'com.microsoft.edgemac', 'file:///p/a%20b.html'] });
+  const reads = [];
+  const win = async (file, args) => { reads.push(args[1]); return args[1].includes('UserChoice') ? '\r\n    ProgId    REG_SZ    ChromeHTML\r\n' : '\r\n    (Default)    REG_SZ    "C:\\Program Files\\Google\\Chrome\\chrome.exe" --single-argument %1\r\n'; };
+  assert.deepEqual(await defaultBrowser({ platform: 'win32', run: win }), { kind: 'exe', id: 'C:\\Program Files\\Google\\Chrome\\chrome.exe' });
+  assert.ok(reads[1].endsWith('ChromeHTML\\shell\\open\\command'));
+  assert.equal(await defaultBrowser({ platform: 'win32', run: async () => '' }), null);
+  assert.throws(() => browserCommand({ target: 'C:\\p\\a.html', browser: null, platform: 'win32' }), { code: 'NOT_FOUND' });
+  assert.deepEqual(await defaultBrowser({ platform: 'linux', run: async () => 'firefox.desktop\n' }), { kind: 'desktop', id: 'firefox.desktop' });
+  assert.deepEqual(browserCommand({ target: '/p/a.html', browser: { kind: 'desktop', id: 'firefox.desktop' }, platform: 'linux' }), { file: 'gtk-launch', args: ['firefox.desktop', 'file:///p/a.html'] });
+  assert.deepEqual(browserCommand({ target: '/p/a.html', browser: { kind: 'open', id: '' }, platform: 'linux' }), { file: 'xdg-open', args: ['file:///p/a.html'] });
+});
+
+test('a file the browser cannot show, or one that would run, is refused before anything starts', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'ade-ide-'));
+  try {
+    await touch(path.join(root, 'a.ts')); await touch(path.join(root, 'setup.exe'));
+    await assert.rejects(openPath({ ide: 'browser', root, target: path.join(root, 'a.ts') }), { code: 'INVALID_INPUT' });
+    await assert.rejects(openPath({ ide: 'default', root, target: path.join(root, 'setup.exe') }), { code: 'INVALID_INPUT' });
+    await assert.rejects(openPath({ ide: 'default', root, target: root }), { code: 'INVALID_INPUT' });
+    await assert.rejects(openPath({ ide: 'browser', root, target: path.join(root, 'nope.html') }), { code: 'NOT_FOUND' });
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test('a started editor does not inherit Electron\'s run-as-node switch or ADE tokens, and a missing program is reported', async () => {

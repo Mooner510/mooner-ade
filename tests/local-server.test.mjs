@@ -780,17 +780,19 @@ test('IDE paths resolve from the chat worktree or project and can be copied as a
   const target = join(worktree, inWorktree);
   const projectRelative = relative(repo, target);
   const chatId = 'feature';
-  assert.deepEqual(await call('ide/resolve', { path: inWorktree, chatId }), { path: target });
-  assert.deepEqual(await call('ide/resolve', { path: projectRelative, chatId }), { path: target });
-  assert.deepEqual(await call('ide/resolve', { path: target, chatId }), { path: target });
-  assert.deepEqual(await call('ide/resolve', { path: inWorktree }), { path: join(repo, inWorktree) });
+  const opens = { browser: false, program: true }; // a source file: no browser, the system's own program for it
+  assert.deepEqual(await call('ide/resolve', { path: inWorktree, chatId }), { path: target, open: opens });
+  assert.deepEqual(await call('ide/resolve', { path: projectRelative, chatId }), { path: target, open: opens });
+  assert.deepEqual(await call('ide/resolve', { path: target, chatId }), { path: target, open: opens });
+  assert.deepEqual(await call('ide/resolve', { path: inWorktree }), { path: join(repo, inWorktree), open: opens });
   assert.deepEqual(await call('ide/resolve', { path: join(repo, inWorktree), editor: true }), {
-    path: join(repo, inWorktree), editor: { file: 'src/b.ts' }
+    path: join(repo, inWorktree), open: opens, editor: { file: 'src/b.ts' }
   });
   assert.deepEqual(await call('ide/resolve', { path: inWorktree, chatId, editor: true }), {
-    path: target, editor: { folder: join(worktree, 'src'), file: 'b.ts' }
+    path: target, open: opens, editor: { folder: join(worktree, 'src'), file: 'b.ts' }
   });
-  assert.deepEqual(await call('ide/resolve', { path: '.' }), { path: repo });
+  assert.deepEqual(await call('ide/resolve', { path: '.' }), { path: repo, open: { browser: false, program: false } }, 'a folder has no browser or default program entry');
+  assert.deepEqual(await call('ide/resolve', { path: 'gone.html' }), { path: join(repo, 'gone.html'), open: { browser: false, program: false } }, 'a file that is not there offers nothing');
   await call('ide/resolve', { path: '//server/share/file.txt', chatId }, 400);
 
   // Lookup of the editor happens after the file is found. Use an unavailable editor to avoid launching a GUI.
