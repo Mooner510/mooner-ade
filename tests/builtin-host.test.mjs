@@ -64,8 +64,9 @@ test('the three built-ins run in one process, each with its own channel, tools a
   for (const host of [hosts['ade-control'], hosts.orchestrator, again]) host.child.send({ type: 'shutdown' });
   await Promise.all([hosts['ade-control'].exited, hosts.orchestrator.exited, again.exited]);
   // It is asked to quit (and killed if it does not); the OS can take a moment to report the exit on a busy machine.
-  if (launched[0].exitCode === null) await new Promise(resolve => launched[0].once('exit', resolve));
-  assert.notEqual(launched[0].exitCode, null, 'no built-in left: the process is gone');
+  // Under load it may not quit within the grace period, and is then ended with a signal (exitCode stays null, signalCode is set).
+  if (launched[0].exitCode === null && launched[0].signalCode === null) await new Promise(resolve => launched[0].once('exit', resolve));
+  assert.ok(launched[0].exitCode !== null || launched[0].signalCode !== null, 'no built-in left: the process is gone');
   // The next start launches a new one.
   const later = start('ade-control');
   await later.next(message => message.type === 'ready');

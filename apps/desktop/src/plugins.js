@@ -7,11 +7,11 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readSystemClipboard, writeSystemClipboard } from './clipboard-share.js';
-import { createClipboardSync } from './clipboard-sync.js';
+import { createClipboardSync, watchClipboard } from './clipboard-sync.js';
 import { createPluginManager, createPluginStore, probeMcpHttp, probeMcpTools } from './plugin-core.js';
 import { createSharedHost } from './builtin-host.js';
 import { createHubClient } from './hub-client.js';
-import { createGithub, githubClientId, machineAccounts, machineToken } from './plugin-updates.js';
+import { createCredentialCache, createGithub, githubClientId, machineAccounts, machineToken } from './plugin-updates.js';
 import { localServerEnv } from './server-env.js';
 
 // `terminalNode` runs what plugins add to terminals (their CLIs, agents' MCP servers). Terminals outlive the app across an update, so
@@ -48,7 +48,7 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   };
   // A window can gain focus many times a minute: at most one try per 30 seconds from here.
   const retryNow = () => { if (store.problem !== 'unavailable' || Date.now() - triedAt < RETRY_FIRST_MS) return; retryDelay = RETRY_FIRST_MS; retryStorage(); scheduleRetry(); };
-  // The status-bar clipboard menu's auto-detect (clipboard-sync.js) follows whether the remote plugin runs; `sync` is made once the manager exists.
+  // The status-bar clipboard menu's auto-detect (clipboard-sync.js) follows whether the remote plugin runs and has a device connected (an older plugin that does not say keeps it on); `sync` is made once the manager exists.
   let sync = null, remoteRunning = false;
   const publish = snapshot => {
     const remote = snapshot.plugins.find(plugin => plugin.id === 'mooner-remote');
@@ -114,9 +114,11 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   // none (public repositories). ADE_PLUGIN_UPDATE_TEST_API points it at a fake GitHub on this machine for the tests; then
   // this PC's own login is never used.
   const testApi = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(process.env.ADE_PLUGIN_UPDATE_TEST_API ?? '') ? process.env.ADE_PLUGIN_UPDATE_TEST_API : null;
+  // `gh auth token` is a process: one lookup at a time, kept for ten minutes (a 401 drops it), per selected account.
+  const machineCredential = createCredentialCache(account => machineToken({ account: account || null }));
   const github = createGithub({
     ...(testApi && { api: testApi, web: testApi }),
-    credential: async () => store.state.github ? { token: store.state.github.token, via: 'ade' } : testApi ? null : machineToken({ account: store.state.ghAccount })
+    credential: Object.assign(async () => store.state.github ? { token: store.state.github.token, via: 'ade' } : testApi ? null : machineCredential(store.state.ghAccount ?? ''), { reset: machineCredential.reset })
   });
   // MoonerADE Hub (hub-client.js): the plugin market and the updates of plugins whose plugin.json says `source.hub`. Its address is
   // ADE_HUB_URL or the default Hub, never something a plugin names.
@@ -154,7 +156,7 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   for (const event of ['lock-screen', 'suspend']) powerMonitor.on(event, wake(false));
   for (const event of ['unlock-screen', 'resume']) powerMonitor.on(event, wake(true));
   sync = createClipboardSync({
-    clipboard, file: path.join(userData, 'clipboard-share.json'), hostRunning: () => remoteRunning && awake,
+    clipboard, file: path.join(userData, 'clipboard-share.json'), hostRunning: () => watchClipboard(remoteRunning && awake, manager.remoteDevices()),
     send: clip => manager.sendClipboard(clip, ''), stage: item => manager.stageClipboard(item),
     onState: state => { const window = getWindow(); if (window && !window.isDestroyed()) window.webContents.send('ade:clipboard-sync', state); }
   });

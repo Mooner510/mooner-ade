@@ -749,7 +749,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (hash !== item.hash) { item.hash = hash; return; }
     const dataDir = path.join(dataRoot, manifest.id);
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    const host = { id: manifest.id, item, contract: registry.get(manifest.apiVersion), generation: randomUUID(), child: null, status: 'starting', error: null, view: null, badge: null, notices: [], terminal: null, pending: new Map(), feedback: null, feedbackPending: new Map(), feedbackStatusPending: new Map(), confirms: Promise.resolve(), stopping: false, backlog: 0 };
+    const host = { id: manifest.id, item, contract: registry.get(manifest.apiVersion), generation: randomUUID(), child: null, status: 'starting', error: null, view: null, badge: null, badgeSeen: false, notices: [], terminal: null, pending: new Map(), feedback: null, feedbackPending: new Map(), feedbackStatusPending: new Map(), confirms: Promise.resolve(), stopping: false, backlog: 0 };
     hosts.set(manifest.id, host);
     let child;
     try { child = spawnHost({ id: manifest.id, dir: item.dir, main: path.join(item.dir, ...manifest.main.split('/')), builtin: item.builtin === true }); }
@@ -810,6 +810,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
 
   function onHostMessage(host, message) {
     if (hosts.get(host.id) !== host || !message || typeof message.type !== 'string') return;
+    if (message.type === 'badge') host.badgeSeen = true;
     // Only the remote-access plugin may move a clipboard, and only a clip that passes the same checks as the link.
     // The bytes go to the system clipboard (plugins.js); they are not kept here and not shown to any other plugin.
     if (message.type === 'clipboard' && host.id === 'mooner-remote') { onClipboard(message); return; }
@@ -821,6 +822,12 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     host.contract.host.onMessage(host, message, hostContext);
     if (message.type === 'ready' && host.id === 'agent-bus') pushPeers();
   }
+  // Whether the remote plugin has a device (a phone or another PC) connected right now: true or false, or null when that is not known (the plugin is
+  // not running, or it is a version that never sends the status-bar badge it keeps while a device is connected). A caller treats null as "maybe".
+  const remoteDevices = () => {
+    const host = hosts.get('mooner-remote');
+    return host?.status === 'running' && host.badgeSeen ? host.badge !== null : null;
+  };
   // The PC's clipboard, to one connected device (or every one when `deviceId` is empty). The plugin frames it onto the link.
   function sendClipboard(clip, deviceId) {
     const clean = validClip(clip);
@@ -1814,7 +1821,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     for (const host of [...hosts.values()]) stop(host);
   }
 
-  return { snapshot, rescan, storageRecovered, restart, setEnabled, setBuiltin, approve, revoke, action, consoleRequest, setMcp, refreshTools, installZip, droppedZips, close, emitTerminal, fromServer, serverReset, feedbackStatus, submitFeedback, queryFeedbackStatus, sendClipboard, stageClipboard, peerIn, linksChanged: pushPeers,
+  return { snapshot, rescan, storageRecovered, restart, setEnabled, setBuiltin, approve, revoke, action, consoleRequest, setMcp, refreshTools, installZip, droppedZips, close, emitTerminal, fromServer, serverReset, feedbackStatus, submitFeedback, queryFeedbackStatus, sendClipboard, stageClipboard, remoteDevices, peerIn, linksChanged: pushPeers,
     startUpdates, checkUpdates, installUpdate: id => installUpdate(id), setUpdateMode, connectGithub, disconnectGithub, signInGithub, cancelSignIn, probeGithub, selectGithubAccount, runUpdateRound: runRound,
     hubCatalog, installFromHub, signInHub, cancelHubSignIn, signOutHub };
 }
