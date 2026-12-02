@@ -141,3 +141,46 @@ test('a chat opened in a plain linked worktree (a project that is itself a workt
   const info = await session.enterWorktree();
   assert.ok(samePath(info.origin, plain)); assert.equal(info.managed, true);
 });
+
+test('/clear always brings the chat back to the project folder, with the worktree kept; reopening stays there', { timeout: 60_000 }, async t => {
+  const w = await world(t);
+  await w.session.send('hello'); await until(() => w.session.state().status === 'idle');
+  await mkdir(projectFolder(w.config, w.repo), { recursive: true });
+  await writeFile(path.join(projectFolder(w.config, w.repo), `${SESSION}.jsonl`), '{"type":"user"}\n');
+  const info = await w.session.enterWorktree();
+  await w.session.send('whereami'); await until(() => w.session.state().status === 'idle');
+
+  await w.session.reset();
+  assert.ok(samePath(w.session.cwd, w.repo)); assert.ok(samePath(w.session.state().cwd, w.repo));
+  const kept = w.session.worktreeInfo();
+  assert.equal(kept.inside, false); assert.equal(kept.managed, true, 'the worktree is not touched: the chat still keeps it');
+  assert.ok(await exists(info.path));
+  const tail = w.session.replay().events.filter(event => event.kind === 'divider' || event.kind === 'worktree').slice(-2).map(event => `${event.kind}:${event.reason ?? event.phase}`);
+  assert.deepEqual(tail, ['divider:clear', 'worktree:exit']);
+
+  // The fresh conversation runs in the project folder, and so does it after a reopen.
+  await w.session.send('whereami'); await until(() => w.session.state().status === 'idle');
+  assert.ok(lastText(w.session).replaceAll('\\\\', '\\').toLowerCase().includes(`cwd=${w.repo}`.toLowerCase()), lastText(w.session));
+  const again = await w.reopen();
+  assert.ok(samePath(again.cwd, w.repo)); assert.equal(again.state().sessionId, SESSION);
+
+  // A chat that never left the project gets no extra line.
+  await again.reset();
+  assert.deepEqual(again.replay().events.filter(event => event.kind === 'divider' || event.kind === 'worktree').slice(-1).map(event => event.kind), ['divider']);
+});
+
+test('/clear recovers a chat whose worktree folder was deleted: the next message starts in the project instead of failing', { timeout: 60_000 }, async t => {
+  const w = await world(t);
+  await w.session.send('hello'); await until(() => w.session.state().status === 'idle');
+  await mkdir(projectFolder(w.config, w.repo), { recursive: true });
+  await writeFile(path.join(projectFolder(w.config, w.repo), `${SESSION}.jsonl`), '{"type":"user"}\n');
+  const info = await w.session.enterWorktree();
+  await w.session.close();
+  await rm(info.path, { recursive: true, force: true }); await git(w.repo, 'worktree', 'prune');
+  const session = await w.reopen();
+  assert.ok(samePath(session.cwd, info.path), 'the folder it lost is still what the chat points at');
+  await session.reset();
+  assert.ok(samePath(session.cwd, w.repo));
+  await session.send('whereami'); await until(() => session.state().status === 'idle');
+  assert.ok(lastText(session).replaceAll('\\\\', '\\').toLowerCase().includes(`cwd=${w.repo}`.toLowerCase()), lastText(session));
+});
