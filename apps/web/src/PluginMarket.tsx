@@ -1,5 +1,6 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Icon, IconButton, type IconName } from './Icon';
+import { PluginNotes, newestNotes } from './PluginNotes';
 import type { HubGrants, HubPlugin, HubState, PluginsBridge, PluginsState } from './PluginSettings';
 import './plugin-market.css';
 
@@ -35,6 +36,9 @@ function Entry({ plugin, busy, run, bridge }: { plugin: HubPlugin; busy: string;
   else if (plugin.installed && plugin.updateAvailable) action = <Button className="primary" busy={working} running={busy === key} icon="download" onClick={install}>업데이트 v{plugin.version}</Button>;
   else if (plugin.installed) action = <span className="plugin-pill" data-tone="ok"><i aria-hidden="true" />설치됨</span>;
   else action = <Button className="primary" busy={working} running={busy === key} icon="download" onClick={install}>설치</Button>;
+  // The plugin's patch notes fold under its row; when an update is waiting, the versions the installed copy has not seen open first.
+  const notes = plugin.notes ?? [], fresh = plugin.installed && plugin.updateAvailable ? newestNotes(notes, plugin.installed.version).length : 0;
+  const [showNotes, setShowNotes] = useState(false);
   return <li className="plugin-market-row" data-installed={plugin.installed ? '' : undefined}>
     <span className="plugin-mark"><Icon name="plugin" size={18} /></span>
     <span className="plugin-row-text">
@@ -45,8 +49,12 @@ function Entry({ plugin, busy, run, bridge }: { plugin: HubPlugin; busy: string;
         <span className="plugin-tag">{sizeText(plugin.size)}</span></span>
       {plugin.description && <span className="plugin-row-desc plugin-market-desc">{plugin.description}</span>}
       {grants.length > 0 && <span className="plugin-market-grants" aria-label="요청하는 권한">{grants.map(label => <span key={label} className="plugin-tag" data-tone="warn">{label}</span>)}</span>}
+      {notes.length > 0 && <button type="button" className="plugin-market-notes-toggle" aria-expanded={showNotes} onClick={() => setShowNotes(open => !open)}>
+        <Icon name="chevronRight" size={13} />변경 내역<small>{notes.length}</small>{fresh > 0 && <span className="plugin-tag" data-tone="info">새 소식 {fresh}</span>}
+      </button>}
     </span>
     <span className="plugin-market-action">{action}</span>
+    {showNotes && notes.length > 0 && <div className="plugin-market-notes"><PluginNotes notes={notes} installed={plugin.installed?.version ?? null} compact /></div>}
   </li>;
 }
 

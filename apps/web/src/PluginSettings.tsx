@@ -6,6 +6,7 @@ import { copyText } from './toast';
 import { Modal } from './views';
 import { chooseFolder } from './api';
 import { PluginMarket } from './PluginMarket';
+import { PluginNotes, versionAfter, type PluginNote } from './PluginNotes';
 
 // Mirrors snapshot() in apps/desktop/src/plugin-core.js. Turning plugins on, approving one and installing a zip are
 // confirmed by the desktop app in native dialogs; these calls only start them. What a plugin shows here is plain text, never markup.
@@ -51,6 +52,8 @@ export type PluginApiStatus = 'supported' | 'deprecated' | 'removed' | 'unsuppor
 export type HubPlugin = {
   id: string; name: string; description: string; version: string; size: number; grants: HubGrants; publishedAt: number | null;
   apiVersion?: number | null; apiStatus?: PluginApiStatus | null; sha256?: string;
+  // The notes up to the version the Hub serves, newest first.
+  notes?: PluginNote[];
   installed: { version: string; apiVersion?: number | null } | null; updateAvailable: boolean;
   // A plugin that ships with the app owns this id.
   reserved: boolean;
@@ -78,6 +81,8 @@ export type PluginInfo = {
   console?: boolean;
   commands?: string[]; slash?: string[]; envPrefix?: string | null; env?: string[]; tools?: PluginTools | null;
   setup?: ManifestStep[]; update?: PluginUpdate | null;
+  // The plugin's own patch notes (changelog.json in its package), newest first.
+  notes?: PluginNote[];
 };
 export type PluginsState = { available: boolean; problem: 'unavailable' | 'unreadable' | null; error: string | null; enabled: boolean; dir: string; plugins: PluginInfo[]; updateMode: UpdateMode; github?: GithubAccount; hub?: HubState; message?: string | null };
 export type PluginsBridge = {
@@ -432,7 +437,7 @@ export function PluginSettings({ query = '' }: { query?: string }) {
   const noticeFor = (where: string) => notice?.where === where ? notice : null;
   const open = selected === null ? null : state.plugins.find(plugin => plugin.folder === selected) ?? null;
   if (open) return <div className="plugins plugin-page" ref={rootRef}>
-    <PluginDetail key={open.folder} plugin={open} enabled={state.enabled} busy={busy} notice={noticeFor(open.folder)} run={run} bridge={bridge} onBack={() => setSelected(null)} />
+    <PluginDetail key={open.folder} plugin={open} marketNotes={state.hub?.catalog?.plugins.find(entry => entry.id === open.id)?.notes} enabled={state.enabled} busy={busy} notice={noticeFor(open.folder)} run={run} bridge={bridge} onBack={() => setSelected(null)} />
   </div>;
 
   const global = noticeFor('global');
@@ -601,7 +606,7 @@ function Section({ title, hint, action, children }: { title: string; hint?: Reac
   </section>;
 }
 
-function PluginDetail({ plugin, enabled, busy, notice, run, bridge, onBack }: { plugin: PluginInfo; enabled: boolean; busy: string; notice: Notice | null; run: Run; bridge: PluginsBridge; onBack(): void }) {
+function PluginDetail({ plugin, marketNotes, enabled, busy, notice, run, bridge, onBack }: { plugin: PluginInfo; marketNotes?: PluginNote[]; enabled: boolean; busy: string; notice: Notice | null; run: Run; bridge: PluginsBridge; onBack(): void }) {
   const id = plugin.id, tone = stateTone(plugin.state);
   const backRef = useRef<HTMLButtonElement>(null);
   useEffect(() => { backRef.current?.focus(); }, []);
@@ -609,6 +614,9 @@ function PluginDetail({ plugin, enabled, busy, notice, run, bridge, onBack }: { 
     <BusyButton className={[options.primary ? 'primary' : '', options.className ?? ''].join(' ')} busy={Boolean(busy)} running={busy === `${plugin.folder}:${step}`} icon={options.icon} title={options.title}
       onClick={() => run(`${plugin.folder}:${step}`, action)}>{label}</BusyButton>;
   const approve = approvePlugin(plugin, enabled, bridge);
+  // The plugin's own notes. When the market serves a newer version its list is the longer one, and the one to read before updating.
+  const own = plugin.notes ?? [];
+  const notes = marketNotes?.length && (!own.length || versionAfter(marketNotes[0].version, own[0].version)) ? marketNotes : own;
 
   // The header switch (same as the one on the list row).
   const on = pluginOn(plugin);
@@ -695,6 +703,10 @@ function PluginDetail({ plugin, enabled, busy, notice, run, bridge, onBack }: { 
 
     {plugin.state !== 'invalid' && (plugin.terminal || plugin.mcp || plugin.workspace) && <Section title="제공하는 기능">
       <Provides plugin={plugin} busy={busy} run={run} bridge={bridge} />
+    </Section>}
+
+    {notes.length > 0 && <Section title="변경 내역" hint={plugin.update?.available ? `지금 v${plugin.version} · 새 버전의 내용이 먼저 열려 있어요.` : undefined}>
+      <PluginNotes notes={notes} installed={plugin.builtin ? null : plugin.version} />
     </Section>}
 
     <details className="plugin-about">

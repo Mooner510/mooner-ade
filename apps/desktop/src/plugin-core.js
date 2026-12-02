@@ -13,6 +13,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { pluginApi } from '../../plugin-api/active.js';
 import { fail, ID, plainText, pluginIdentity, pluginSource, str } from '../../plugin-api/metadata.js';
 import { validClip } from './clipboard-share.js';
+import { readChangelog } from './release-notes.js';
 import { CHECK_EVERY_MS, DEFAULT_UPDATE_MODE, FIRST_CHECK_MS, HUB_CHECK_EVERY_MS, UPDATE_MODES, credentialLabel, isNewer, sourceKey, sourceKind, sourceLabel, versionText } from './plugin-updates.js';
 
 // An MCP tool name as the agents see it (Claude: mcp__<server>__<tool>, Codex: disabled_tools). Also safe inside TOML literal strings.
@@ -126,6 +127,7 @@ export function scanPlugins(dir, { builtin = false, seen = new Set(), registry =
       item.hash = treeHash(folder);
       item.commands = binCommands(folder, item.manifest);
       item.icon = readIcon(folder, item.manifest);
+      item.notes = readChangelog(folder);
       item.slash = readSlashCommands(folder, item.manifest);
     } catch (error) { item.error = error.message; }
     list.push(item);
@@ -583,6 +585,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
           tools: item.manifest?.mcp ? toolsView(item.manifest.id, host) : null,
           // The setup guide from plugin.json (the running plugin's view.setup says how far it got).
           setup: item.manifest?.setup ?? [],
+          // The plugin's own history (its changelog.json), newest first; the page shows it as "변경 내역".
+          notes: item.notes ?? [],
           update: identity && !item.builtin ? updateView(item) : null
         };
       })
@@ -1616,7 +1620,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
         const installedItem = list.find(item => !item.builtin && identityOf(item)?.id === entry.id);
         const installed = installedItem ? identityOf(installedItem) : null;
         return {
-          id: entry.id, name: plainText(entry.name).slice(0, 60) || entry.id, description: plainText(entry.description), version: entry.version, apiVersion: entry.apiVersion ?? null, apiStatus: registry.status(entry.apiVersion ?? 1), sha256: entry.sha256, size: entry.size, grants: entry.grants, publishedAt: entry.publishedAt,
+          id: entry.id, name: plainText(entry.name).slice(0, 60) || entry.id, description: plainText(entry.description), version: entry.version, apiVersion: entry.apiVersion ?? null, apiStatus: registry.status(entry.apiVersion ?? 1), sha256: entry.sha256, size: entry.size, grants: entry.grants, publishedAt: entry.publishedAt, notes: entry.notes ?? [],
           installed: installed ? { version: installed.version, apiVersion: installed.apiVersion } : null,
           updateAvailable: Boolean(installed && compatible(entry) && (isNewer(entry.version, installed.version) || stateOf(installedItem) === 'incompatible')),
           // A plugin that ships with the app owns its id: the Hub's one cannot be installed.
