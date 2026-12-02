@@ -2,6 +2,8 @@
 // server a terminal can run, which asks the host over loopback) and the host itself (an HTTP MCP endpoint, so a chat needs no process of its own).
 // Only the chat the user appointed as the project's orchestrator gets tools: both transports ask the host for the calling chat's role first.
 
+import { OPTION_PROPERTIES, MODEL_HELP } from '../agent-options.mjs';
+
 export const VERSION = '0.1.0';
 
 const chat = { type: 'string', description: 'Chat id, title or agent name from agents_overview.' };
@@ -10,8 +12,8 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { title: 'Overview of the agent chats', readOnlyHint: true, openWorldHint: false } },
   { name: 'read_agent', description: 'Read-only. The last messages of a chat as text (requests and answers, no tool calls).',
     inputSchema: { type: 'object', properties: { chat, limit: { type: 'integer', minimum: 1, maximum: 40, description: 'How many messages (default 8).' } }, required: ['chat'], additionalProperties: false }, annotations: { title: 'Read a chat', readOnlyHint: true, openWorldHint: false } },
-  { name: 'open_agent', description: 'Open a new agent chat as a tab in the user\'s window and give it a task (its first message). Use it when no open chat fits the work. The task must stand on its own: the new agent has none of your context.',
-    inputSchema: { type: 'object', properties: { agent: { type: 'string', enum: ['claude', 'codex', 'cursor'], description: 'Default claude.' }, task: { type: 'string', description: 'The work itself, written to the new chat as the one who does it ("Create notes.txt with ..."), never the user\'s request to you ("open a chat that ..."). It has none of your context.' } }, required: ['task'], additionalProperties: false }, annotations: { title: 'Open a chat for a task', readOnlyHint: false, destructiveHint: false, openWorldHint: false } },
+  { name: 'open_agent', description: 'Open a new agent chat as a tab in the user\'s window and give it a task (its first message). Use it when no open chat fits the work. The task must stand on its own: the new agent has none of your context. The chat opens in the background: the focus stays where it is (the chat is not shown); use ade_focus from ade_control to show it. Optional model and effort pick what the new chat runs on (' + MODEL_HELP + ').',
+    inputSchema: { type: 'object', properties: { agent: { type: 'string', enum: ['claude', 'codex', 'cursor'], description: 'Default claude.' }, ...OPTION_PROPERTIES, task: { type: 'string', description: 'The work itself, written to the new chat as the one who does it ("Create notes.txt with ..."), never the user\'s request to you ("open a chat that ..."). It has none of your context.' } }, required: ['task'], additionalProperties: false }, annotations: { title: 'Open a chat for a task', readOnlyHint: false, destructiveHint: false, openWorldHint: false } },
   { name: 'wait_for_agent', description: 'Wait until a chat has worked on what it was given and is idle again (or needs the user), then return its last messages. Use after open_agent or after sending a task with agent_bus send_message.',
     inputSchema: { type: 'object', properties: { chat, timeout_seconds: { type: 'integer', minimum: 5, maximum: 600, description: 'Default 300.' } }, required: ['chat'], additionalProperties: false }, annotations: { title: 'Wait for a chat', readOnlyHint: true, openWorldHint: false } },
   { name: 'finish_agent', description: 'Send a chat that finished without committing or pushing the user\'s "finish your work" request from the orchestrator settings (commit, push its own branch, open a pull request, or report).',

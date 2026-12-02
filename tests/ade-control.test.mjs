@@ -59,7 +59,7 @@ test('ADE control: tools reach the window and settings of the calling chat\'s pr
   t.after(() => client.close());
   await client.call('initialize', { protocolVersion: '2025-06-18' });
   const { result: { tools } } = await client.call('tools/list');
-  assert.deepEqual(tools.map(tool => tool.name), ['ade_state', 'ade_command', 'ade_open', 'ade_open_file', 'ade_settings_get', 'ade_settings_set', 'ade_update_check', 'ade_feedback_submit', 'ade_notify']);
+  assert.deepEqual(tools.map(tool => tool.name), ['ade_state', 'ade_command', 'ade_focus', 'ade_open', 'ade_open_file', 'ade_settings_get', 'ade_settings_set', 'ade_update_check', 'ade_feedback_submit', 'ade_notify']);
   const commandTool = tools.find(tool => tool.name === 'ade_command');
   assert.equal(commandTool.inputSchema.properties.command.enum.includes('nextEditorTab'), true);
   assert.equal(commandTool.inputSchema.properties.command.enum.includes('prevEditorTab'), true);
@@ -88,6 +88,13 @@ test('ADE control: tools reach the window and settings of the calling chat\'s pr
     ['p1', 'nextEditorTab', 'ed', undefined, undefined, undefined, undefined],
     ['p1', 'openPath', 'ed', undefined, 'src/a.ts', 12, 3]
   ]);
+  assert.deepEqual(await client.tool('ade_command', { command: 'newclaude', model: 'haiku', effort: 'low' }), { done: 'newclaude', note: 'Sent to the ADE window. Call ade_state to see the result.' });
+  assert.deepEqual(host.calls('ui/command').at(-1).input, { projectId: 'p1', command: 'newclaude', model: 'haiku', effort: 'low', background: true });
+  assert.match((await client.tool('ade_command', { command: 'newcursor', effort: 'low' })).error, /not available for cursor/);
+  assert.match((await client.tool('ade_command', { command: 'splitRight', model: 'haiku' })).error, /only for new<agent>/);
+  await client.tool('ade_focus', { target: 'ed' });
+  assert.deepEqual(host.calls('ui/command').at(-1).input, { projectId: 'p1', command: 'focus', target: 'ed' });
+  assert.match((await client.tool('ade_focus', { target: 'nope' })).error, /No tab or pane/);
   assert.match((await client.tool('ade_command', { command: 'sendEof' })).error, /Unknown command/, 'only listed commands reach the window');
   assert.match((await client.tool('ade_open_file', { path: '../secret' })).error, /inside the project/);
   assert.match((await client.tool('ade_command', { command: 'splitRight', title: 'nope' })).error, /renameTab/);
@@ -118,7 +125,7 @@ test('ADE control: tools reach the window and settings of the calling chat\'s pr
   t.after(() => stranger.close());
   await stranger.call('initialize', {});
   assert.match((await stranger.tool('ade_command', { command: 'newTab' })).error, /not open/);
-  assert.equal(host.calls('ui/command').length, 6);
+  assert.equal(host.calls('ui/command').length, 8);
 });
 
 test('settings an agent changes: only known keys of the same type, never the locked ones', () => {

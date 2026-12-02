@@ -154,7 +154,8 @@ test('only the appointed orchestrator chat can use the tools', async () => {
 
 test('open_agent opens a tab and gives the task with the delegation header; wait_for_agent returns when the chat worked and is idle', async () => {
   const peers = [orchPeer];
-  const { api, sends } = server({ peers });
+  const { api, sends, calls: allCalls } = server({ peers });
+  const calls = action => allCalls.filter(call => call.action === action);
   let clock = 0;
   const orch = createOrchestrator({ api, now: () => clock, sleep: async ms => { clock += ms; const fresh = peers.at(-1); fresh.status = clock < 4000 ? 'working' : 'idle'; } });
   const opened = await orch.open({ chatId: 'o', projectId: 'p', agent: 'claude' }, { agent: 'codex', task: 'add a test for login' });
@@ -163,6 +164,10 @@ test('open_agent opens a tab and gives the task with the delegation header; wait
   assert.match(send.input.text, /^\[ADE agent bus #newchat_tag1\][\s\S]*the sender is the orchestrator the user appointed[\s\S]*keep the agents going[\s\S]*---\nadd a test for login$/);
   const waited = await orch.wait({ chatId: 'o', projectId: 'p', agent: 'claude' }, { chat: opened.id, timeout_seconds: 60 });
   assert.equal(waited.status, 'idle');
+  const second = await orch.open({ chatId: 'o', projectId: 'p', agent: 'claude' }, { agent: 'claude', task: 'x', model: 'haiku', effort: 'low' });
+  assert.deepEqual(calls('chat/open').at(-1).input, { projectId: 'p', id: second.id, agent: 'claude', show: true, background: true, model: 'haiku', effort: 'low' });
+  await assert.rejects(orch.open({ chatId: 'o', projectId: 'p', agent: 'claude' }, { agent: 'cursor', task: 'x', effort: 'low' }), /effort/);
+  await assert.rejects(orch.open({ chatId: 'o', projectId: 'p', agent: 'claude' }, { task: 'x', model: 'bad model!' }), /model/);
   assert.deepEqual(waited.messages, [{ from: 'assistant', text: 'done' }]);
 });
 

@@ -7,6 +7,7 @@ import { formatMessage } from '../agent-bus/bus.mjs';
 export class OrchestratorError extends Error {
   constructor(message, code = 'ORCHESTRATOR_ERROR') { super(message); this.code = code; }
 }
+import { chatOptions } from '../agent-options.mjs';
 const AGENTS = ['claude', 'codex', 'cursor'];
 const oneLine = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 const HISTORY = 30, BATCH_MS = 60_000, MAX_PENDING = 30, FINISH_GAP_MS = 10 * 60_000;
@@ -57,14 +58,16 @@ export function createOrchestrator({ api, notify = () => {}, now = Date.now, sle
       return { chat: { id: target.id, agent: target.agent, title: target.title }, ...await api('orchestrator/read', { projectId: target.projectId, id: target.id, ...(Number.isInteger(limit) && { limit }) }) };
     },
     // A new chat tab in the user's window, with the task as its first message.
-    async open(self, { agent = 'claude', task } = {}) {
+    async open(self, { agent = 'claude', task, model, effort } = {}) {
       const { me } = await orchestrator(self);
       if (!AGENTS.includes(agent)) throw new OrchestratorError('"agent" must be claude, codex or cursor.', 'INVALID_INPUT');
+      const picked = chatOptions(agent, { model, effort });
+      if (picked.error) throw new OrchestratorError(picked.error, 'INVALID_INPUT');
       const text = typeof task === 'string' ? task.trim() : '';
       if (!text) throw new OrchestratorError('"task" is empty.', 'INVALID_INPUT');
       if (text.length > 8000) throw new OrchestratorError('The task is longer than 8000 characters. Write the details to a file and send its path.', 'TOO_LONG');
       const id = randomUUID();
-      await api('chat/open', { projectId: self.projectId, id, agent, show: true });
+      await api('chat/open', { projectId: self.projectId, id, agent, show: true, background: true, ...picked });
       const target = (await api('chat/peers', { projectId: self.projectId })).find(peer => peer.id === id);
       if (!target) throw new OrchestratorError('The new chat did not open.', 'NOT_FOUND');
       await deliver(me, target, text);

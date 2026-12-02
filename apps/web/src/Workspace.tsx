@@ -329,6 +329,12 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     const id = typeof message === 'string' ? message : fields.command;
     if (typeof id !== 'string') return;
     if (typeof fields.target === 'string' && !focusCommandTarget(fields.target)) return;
+    if (id === 'focus') return;
+    const opening = /^(new|split)(claude|codex|cursor)$/.exec(id), asked = message as { model?: unknown; effort?: unknown; background?: unknown };
+    if (opening && asked.background === true) {
+      run(() => openChatInBackground(opening[2] as Agent, opening[1] === 'new' ? 'tab' : 'split', typeof asked.model === 'string' ? asked.model : undefined, typeof asked.effort === 'string' ? asked.effort : undefined));
+      return;
+    }
     if (id === 'openPath') {
       const filePath = safeProjectPath(fields.path);
       if (!filePath) return;
@@ -821,7 +827,8 @@ ${where}`, [
             }
           }
           // A plugin started a chat in this project (a header plugin's work): it shows up as a tab.
-          else if (message.type === 'plugin/chat') { if (!tabOf(message.id)) void takeOver(undefined, { ...chatLeaf(message.cwd, message.agent), id: message.id }); }
+          // `background` (the orchestrator, ADE control): the tab is added without moving the user to it; ade_focus does that.
+          else if (message.type === 'plugin/chat') { if (!tabOf(message.id)) void takeOver(undefined, { ...chatLeaf(message.cwd, message.agent), id: message.id }, message.background === true); }
           // The built-in ADE control plugin runs one of this window's own commands for an agent (new tab, split, a panel, a file, a rename).
           else if (message.type === 'ui/command') runUiCommand(message);
           // …or changed settings (local server `settings/patch`): they apply at once, and the next save writes them back unchanged.
@@ -1088,11 +1095,13 @@ ${where}`, [
     commitTabs([...refs.paneTabs.current, tab]); refs.activeTab.current = tab.id; setActiveTab(tab.id); setZoom(''); setFocusLeaf(leaf.id);
   }
   // Resume / 이전 대화 불러오기 takes over the pane it was asked from; the chat that was there ends but stays saved.
-  async function takeOver(from: string | undefined, leaf: Leaf) {
+  async function takeOver(from: string | undefined, leaf: Leaf, background = false) {
     const tree = from ? treeOf(from) : null;
     if (!from || !tree) {
       const tab: PaneTab = { id: newId(), pane: leaf };
-      commitTabs([...refs.paneTabs.current, tab]); refs.activeTab.current = tab.id; setActiveTab(tab.id); setZoom(''); setFocusLeaf(leaf.id); return;
+      commitTabs([...refs.paneTabs.current, tab]);
+      if (!background) { refs.activeTab.current = tab.id; setActiveTab(tab.id); setZoom(''); setFocusLeaf(leaf.id); }
+      return;
     }
     await call('chat/close', { id: from }).catch(report);
     chatBus.current.delete(from); chatPrev.current.delete(from); clearAttention(from);
@@ -1392,6 +1401,20 @@ ${where}`, [
     focusPane(target, { force: true });
   }
   // A tab id selects that tab; a pane id selects its tab and focuses the pane. Unknown ids do nothing, so a command never hits the wrong pane.
+  // An agent's new chat (ADE control: new<agent>, split<agent>): opened on the server first, with the model and effort it named on top of the
+  // user's defaults, and added without moving the user to it (ade_focus does that).
+  async function openChatInBackground(agent: Agent, where: 'tab' | 'split', model?: string, effort?: string, show = false) {
+    if (where === 'tab' && refs.paneTabs.current.length >= 16) throw new Error('프로젝트당 최대 16개 탭을 열 수 있습니다.');
+    const leaf = chatLeaf(undefined, agent);
+    const pickedEffort = effort ?? (settings.chatDefaultEffort !== 'auto' ? settings.chatDefaultEffort : undefined);
+    await call('chat/open', { id: leaf.id, agent, defaults: { ...(settings.chatDefaultPermission !== 'cli' ? { permissionMode: settings.chatDefaultPermission } : {}), ...(pickedEffort && agent !== 'cursor' ? { effort: pickedEffort } : {}) }, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+    if (where === 'tab') { await takeOver(undefined, leaf, !show); return; }
+    const current = activePane();
+    if (!current) { await takeOver(undefined, leaf, !show); return; }
+    const anchor = leaves(current).includes(refs.focus.current) ? refs.focus.current : leaves(current)[0];
+    commitPane(split(current, anchor, leaf, 'row'));
+    if (show) setFocusLeaf(leaf.id);
+  }
   function focusCommandTarget(id: string) {
     if (refs.paneTabs.current.some(tab => tab.id === id)) { revealPane(id); return true; }
     const owner = tabOf(id);
@@ -1516,9 +1539,22 @@ ${where}`, [
   const hiddenAgents = useHiddenAgents(settings.agentsOff);
   const launchers = launchersFor(settings.defaultMode, shellLabel(shells, settings.terminalShell)).filter(item => !hiddenAgents.includes(item.id));
   async function pickLauncher(where: 'tab' | 'split') {
-    const choice = await pick(where === 'tab' ? '새 탭에서 실행' : '오른쪽 pane에서 실행', launchers.map(item => ({ id: item.id, label: item.label, icon: item.icon, detail: item.detail })));
+    // Chat mode: each agent also has a "choose model and effort" entry (the plain entry still opens in one click on the defaults).
+    const chosen = settings.defaultMode === 'chat' ? launchers.filter(item => item.id !== 'shell') : [];
+    const choice = await pick(where === 'tab' ? '새 탭에서 실행' : '오른쪽 pane에서 실행', [...launchers.map(item => ({ id: item.id, label: item.label, icon: item.icon, detail: item.detail })), ...chosen.map(item => ({ id: `${item.id}:options`, label: `${item.label} — 모델·Effort 선택…`, icon: item.icon }))]);
     const item = launchers.find(entry => entry.id === choice);
-    if (item) await launch(item.command, where);
+    if (item) { await launch(item.command, where); return; }
+    const agent = /^(claude|codex|cursor):options$/.exec(choice ?? '')?.[1] as Agent | undefined;
+    if (!agent) return;
+    const model = (await ask.input(`${agent} 모델 (비우면 기본값${agent === 'claude' ? ', 예: opus, sonnet, haiku' : ''})`, ''))?.trim();
+    if (model === undefined) return;
+    let effort: string | undefined;
+    if (agent !== 'cursor') {
+      const level = await pick('Effort', [{ id: 'default', label: '기본값', icon: 'settings' as const }, ...['low', 'medium', 'high', 'xhigh', 'max'].map(id => ({ id, label: id, icon: 'settings' as const }))]);
+      if (!level) return;
+      if (level !== 'default') effort = level;
+    }
+    await openChatInBackground(agent, where, model || undefined, effort, true);
   }
   const navCommands: Command[] = [
     // Bound to plain Space by default, so then it only acts with the focus on nothing (not on a button, a field, the terminal, a dialog) while the focused pane is a chat;
