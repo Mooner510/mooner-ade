@@ -1,0 +1,134 @@
+// The board's contents (docs/ORCHESTRATOR.md): the tasks an orchestrator keeps for the user's requests, each with its steps as a to-do list and the
+// runners that work on it; what a runner reports when it is done; the decisions worth remembering. All of it lives in the orchestrator's ledger and
+// journal (store.js), not in a conversation, so a compacted or restarted orchestrator reads it back with `overview`.
+//   host: what the local server lends this module
+//     runners(orchId)     -> the orchestrator's runners as the board shows them (runners.js brief)
+//     changed(events?)    tells the windows; `events` are what a window may notify about
+import { randomUUID } from 'node:crypto';
+import { fault } from '../files.js';
+import { defineTool } from './tools.js';
+
+export const TASKS = { open: 40, kept: 200, steps: 30, decisions: 8 };
+export const TASK_STATUS = ['active', 'waiting', 'done', 'failed', 'cancelled'], STEP_STATE = ['todo', 'doing', 'done', 'skipped'], REPORT_STATUS = ['done', 'blocked', 'failed'];
+const CLOSED = ['done', 'failed', 'cancelled'];
+const flat = (value, max) => { const text = String(value ?? '').replace(/\s+/g, ' ').trim(); return text.length > max ? `${text.slice(0, max - 1)}…` : text; };
+const str = (value, name, max) => { if (typeof value !== 'string' || !value.trim() || value.length > max) throw fault('INVALID_INPUT', `"${name}" must be text of 1 to ${max} characters.`); return value.trim(); };
+const one = (value, name, list) => { if (!list.includes(value)) throw fault('INVALID_INPUT', `"${name}" must be one of ${list.join(', ')}.`); return value; };
+
+function steps(value) {
+  if (!Array.isArray(value) || value.length > TASKS.steps) throw fault('INVALID_INPUT', `"steps" must be a list of up to ${TASKS.steps} steps.`);
+  return value.map(item => {
+    const step = typeof item === 'string' ? { text: item } : item && typeof item === 'object' ? item : {};
+    return { text: flat(str(step.text, 'text', 300), 300), state: step.state === undefined ? 'todo' : one(step.state, 'state', STEP_STATE) };
+  });
+}
+// An id, or the start of one (4+ characters) when only one matches: what an agent copies from overview.
+export function pick(list, token, what) {
+  const wanted = str(token, what, 128), exact = list.filter(item => item.id === wanted), near = exact.length ? exact : wanted.length >= 4 ? list.filter(item => item.id.startsWith(wanted)) : [];
+  if (near.length === 1) return near[0];
+  throw fault(near.length ? 'AMBIGUOUS' : 'NOT_FOUND', near.length ? `"${wanted}" matches more than one ${what}. Use the full id from overview.` : `No ${what} matches "${wanted}". overview lists them.`, near.length ? 409 : 404);
+}
+const progress = task => `${task.steps.filter(step => step.state === 'done' || step.state === 'skipped').length}/${task.steps.length}`;
+
+export function createLedger({ store, host, now = Date.now, newId = randomUUID }) {
+  const api = {
+    // task_upsert: a new task (no `task`), or a change to one. `steps` replaces the list; `runners` names who works on it.
+    async upsert(orchId, args) {
+      const entry = await store.get(orchId);
+      if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404);
+      const change = {
+        ...(args.title !== undefined && { title: flat(str(args.title, 'title', 120), 120) }), ...(args.status !== undefined && { status: one(args.status, 'status', TASK_STATUS) }),
+        ...(args.steps !== undefined && { steps: steps(args.steps) }), ...(args.summary !== undefined && { summary: typeof args.summary === 'string' && args.summary.length <= 1000 ? args.summary.trim() : str(args.summary, 'summary', 1000) })
+      };
+      if (args.runners !== undefined && (!Array.isArray(args.runners) || args.runners.length > 32)) throw fault('INVALID_INPUT', '"runners" must be a list of runner ids.');
+      let before = '';
+      const task = await store.mutate(orchId, ledger => {
+        let found;
+        if (args.task === undefined) {
+          if (!change.title) throw fault('INVALID_INPUT', 'A new task needs a "title". To change a task, name it with "task".');
+          if (ledger.tasks.filter(item => !CLOSED.includes(item.status)).length >= TASKS.open) throw fault('TASK_LIMIT', `${TASKS.open} tasks are open. Close the ones that are done (status: done, failed or cancelled) first.`, 409);
+          found = { id: newId(), title: change.title, status: 'active', steps: [], runnerIds: [], reportIds: [], createdAt: now(), updatedAt: now() };
+          ledger.tasks.push(found);
+        } else { found = pick(ledger.tasks, args.task, 'task'); before = found.status; }
+        Object.assign(found, change, { updatedAt: now() });
+        if (!found.summary) delete found.summary;
+        if (CLOSED.includes(found.status)) found.closedAt ??= now(); else delete found.closedAt;
+        if (args.runners !== undefined) {
+          const ids = [...new Set(args.runners.map(token => pick(ledger.runners, token, 'runner').id))];
+          // A runner works on one task at a time: naming it here takes it off the task it was on.
+          for (const other of ledger.tasks) if (other !== found) other.runnerIds = other.runnerIds.filter(id => !ids.includes(id));
+          for (const runner of ledger.runners) { if (ids.includes(runner.id)) runner.taskId = found.id; else if (runner.taskId === found.id) delete runner.taskId; }
+          found.runnerIds = ids;
+        }
+        // Closed tasks are kept for the board's history; the oldest go first.
+        const closed = ledger.tasks.filter(item => CLOSED.includes(item.status)).sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0));
+        if (closed.length > TASKS.kept) { const drop = new Set(closed.slice(0, closed.length - TASKS.kept).map(item => item.id)); ledger.tasks = ledger.tasks.filter(item => !drop.has(item.id) || item.id === found.id); }
+        return structuredClone(found);
+      });
+      const closing = task.status !== before && CLOSED.includes(task.status);
+      if (closing || args.task === undefined) await store.journal(orchId, { kind: 'task', task: task.id, title: task.title, status: task.status, ...(task.summary && { summary: flat(task.summary, 300) }) });
+      host.changed(closing && task.status === 'done' ? [{ kind: 'done', orchId, title: entry.title, reason: 'done', detail: task.title }]
+        : closing && task.status === 'failed' ? [{ kind: 'failed', orchId, title: entry.title, reason: 'task', detail: task.summary ? `${task.title}: ${flat(task.summary, 120)}` : task.title }] : []);
+      return { task: task.id, title: task.title, status: task.status, steps: progress(task), runners: task.runnerIds };
+    },
+    // A runner is put on a task as it starts (runner_start `task_id`): the task is looked up before anything is started.
+    async find(orchId, token) { return pick((await store.ledger(orchId)).tasks, token, 'task').id; },
+    link: (orchId, taskId, runnerId) => store.mutate(orchId, ledger => {
+      const task = ledger.tasks.find(item => item.id === taskId), runner = ledger.runners.find(item => item.id === runnerId);
+      if (!task || !runner) return;
+      for (const other of ledger.tasks) if (other !== task) other.runnerIds = other.runnerIds.filter(id => id !== runnerId);
+      if (!task.runnerIds.includes(runnerId)) task.runnerIds.push(runnerId);
+      runner.taskId = taskId; task.updatedAt = now();
+    }),
+    // task_done, from a runner: what it reports is kept on its line of the ledger; its orchestrator reads it with the notice of the turn's end (runners.js).
+    async report(caller, args) {
+      const status = args.status === undefined ? 'done' : one(args.status, 'status', REPORT_STATUS), summary = flat(str(args.summary, 'summary', 1000), 1000);
+      const entry = await store.get(caller.orch);
+      if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404);
+      const runner = await store.mutate(caller.orch, ledger => {
+        const found = ledger.runners.find(item => item.id === caller.chatId && item.projectId === caller.projectId);
+        if (!found) throw fault('FORBIDDEN', 'This chat is not a runner of this orchestrator.', 403);
+        found.report = { status, summary, at: now() };
+        return { ...found };
+      });
+      await store.journal(caller.orch, { kind: 'runner_report', runner: runner.id, status, summary: flat(summary, 300), ...(runner.taskId && { task: runner.taskId }) });
+      host.changed(status === 'done' ? [] : [{ kind: 'failed', orchId: caller.orch, title: entry.title, runner: runner.title, reason: status === 'blocked' ? 'blocked' : 'error', detail: flat(summary, 160) }]);
+      return { recorded: status, note: 'Your orchestrator reads this when your turn ends. End your turn now; do not repeat the result in a message.' };
+    },
+    async decide(orchId, args) {
+      const text = flat(str(args.decision, 'decision', 600), 600), task = args.task_id === undefined ? undefined : await api.find(orchId, args.task_id);
+      await store.journal(orchId, { kind: 'decision', text, ...(task && { task }) });
+      host.changed();
+      return { logged: true };
+    },
+    decisions: async (orchId, limit = TASKS.decisions) => (await store.readJournal(orchId, 400)).filter(item => item.kind === 'decision').slice(-limit).map(item => ({ at: item.at, text: item.text, ...(item.task && { task: item.task }) })),
+    // What an orchestrator reads back: the open tasks in full, the last closed ones by name, the decisions.
+    async view(orchId) {
+      const ledger = await store.ledger(orchId), open = ledger.tasks.filter(task => !CLOSED.includes(task.status));
+      const closed = ledger.tasks.filter(task => CLOSED.includes(task.status)).sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0)).slice(0, 5);
+      return { tasks: open.map(task => ({ id: task.id, title: task.title, status: task.status, steps: task.steps.map(step => `[${step.state === 'done' ? 'x' : step.state === 'doing' ? '~' : step.state === 'skipped' ? '-' : ' '}] ${step.text}`), runners: task.runnerIds, ...(task.summary && { summary: task.summary }) })),
+        closed: closed.map(task => ({ id: task.id, title: task.title, status: task.status })), decisions: await api.decisions(orchId) };
+    },
+    // What the window draws. `asks` holds the settled questions too: what the user decided belongs to the task's history.
+    async board(orchId) {
+      const ledger = await store.ledger(orchId), runners = await host.runners(orchId);
+      return { id: orchId, rev: ledger.rev, tasks: ledger.tasks, runners, asks: ledger.asks, decisions: await api.decisions(orchId, 20), config: await store.config(orchId),
+        totals: { costUsd: runners.reduce((sum, item) => sum + (item.costUsd ?? 0), 0), turns: runners.reduce((sum, item) => sum + (item.turns ?? 0), 0) } };
+    }
+  };
+
+  const text = { type: 'string' };
+  defineTool({ name: 'task_upsert', roles: ['orchestrator'],
+    description: `Record or update a task on the user's board: one task per request of the user, with its steps as a to-do list. Without "task" a new one is made (it needs a title) and its id is returned; with "task" (an id from overview, or its first 4+ characters) only what you name changes. steps replaces the whole list: send every step each time, each { text, state } with state ${STEP_STATE.join(', ')} (default todo). status: ${TASK_STATUS.join(', ')} (waiting: on the user or on a queued job). runners: the runner ids working on it. summary: a line or two on the outcome when you close it. Keep it current while runners work: it is what the user watches instead of this chat.`,
+    inputSchema: { type: 'object', properties: { task: text, title: text, status: { type: 'string', enum: TASK_STATUS }, steps: { type: 'array', items: { type: 'object', properties: { text, state: { type: 'string', enum: STEP_STATE } }, required: ['text'], additionalProperties: false } }, runners: { type: 'array', items: text }, summary: text }, additionalProperties: false },
+    run: (caller, args) => api.upsert(caller.orch, args) });
+  defineTool({ name: 'decision_log', roles: ['orchestrator'],
+    description: 'Note a decision worth remembering beyond this conversation: what the user decided, a constraint you learned, why a runner or a model was chosen. One or two sentences. overview returns the latest ones, so they survive a compaction or a restart of this chat. task_id: the task it belongs to, if any.',
+    inputSchema: { type: 'object', properties: { decision: text, task_id: text }, required: ['decision'], additionalProperties: false },
+    run: (caller, args) => api.decide(caller.orch, args) });
+  defineTool({ name: 'task_done', roles: ['runner'],
+    description: `Tell your orchestrator that your task is over, once: status ${REPORT_STATUS.join(', ')} (default done; blocked: you cannot go on without something), and a summary of one or two lines (what was done and where, or what stops you). Call it last, after the report blocks and after committing as your task's finish line says, then end your turn.`,
+    inputSchema: { type: 'object', properties: { status: { type: 'string', enum: REPORT_STATUS }, summary: text }, required: ['summary'], additionalProperties: false },
+    run: (caller, args) => api.report(caller, args) });
+  return api;
+}

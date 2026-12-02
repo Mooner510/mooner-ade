@@ -58,6 +58,7 @@ import { effective, orchestrationSettings } from './orchestration/settings.js';
 import { devFolderCandidates } from './orchestration/discover.js';
 import { createRunners } from './orchestration/runners.js';
 import { createInbox } from './orchestration/inbox.js';
+import { createLedger } from './orchestration/ledger.js';
 import { createChatKeys } from './orchestration/keys.js';
 import { formatMessage as busMessage } from '../../desktop/builtin-plugins/agent-bus/bus.mjs';
 import { finishLine, sharedGitState } from './orchestrator.js';
@@ -645,8 +646,13 @@ const orchRunners = createRunners({ store: orchStore, host: {
   message: busMessage,
   changed: orchChanged,
   waiting: orchId => orchInbox.waiting(orchId),
-  retired: (orchId, runnerId) => orchInbox.dropRunner(orchId, runnerId)
+  retired: (orchId, runnerId) => orchInbox.dropRunner(orchId, runnerId),
+  findTask: (orchId, token) => orchLedger.find(orchId, token),
+  linkTask: (orchId, taskId, runnerId) => orchLedger.link(orchId, taskId, runnerId),
+  ledgerView: orchId => orchLedger.view(orchId)
 } });
+// The board's contents (orchestration/ledger.js): tasks with their steps, what runners report, decisions.
+const orchLedger = createLedger({ store: orchStore, host: { runners: orchId => orchRunners.brief(orchId), changed: orchChanged } });
 // What waits on the user (orchestration/inbox.js): the runners' approvals and the questions asked with ask_user.
 const orchInbox = createInbox({ store: orchStore, host: {
   chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
@@ -655,7 +661,7 @@ const orchInbox = createInbox({ store: orchStore, host: {
   member: (projectId, chatId) => { const chat = projects.get(projectId)?.chats.get(chatId), role = chat?.role?.() ?? ''; return role ? { role, orchId: chat.orch() } : null; },
   changed: orchChanged
 } });
-const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox });
+const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners });
 // A runner that works without any output is reported to its orchestrator (runners.js tick); the check runs only while runners are open.
 setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); }, 60_000).unref();
 

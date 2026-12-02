@@ -107,16 +107,20 @@ const initials = (name: string) => (name.length > 1 ? name[0] + name[name.length
 const shortName = (root: string) => basename(root.replace(/\\/g, '/'));
 
 // One event stream serves every open project (the /ws socket, or a phone's link to its PC). Each project subscribes by id and only receives messages tagged with it.
+// A project can have more than one listener (its workspace, and the orchestration mode reading a runner's conversation in it): the stream is
+// asked for the project once, by the first, and let go with the last.
 function useHub(enabled: boolean) {
   const [connection, setConnection] = useState('연결 대기');
-  const state = useRef({ events: null as Events | null, open: false, subs: new Map<string, (message: any) => void>() });
+  const state = useRef({ events: null as Events | null, open: false, subs: new Map<string, Set<(message: any) => void>>() });
   const hub = useMemo<Hub>(() => ({
     subscribe(projectId, handler) {
-      const { subs, events, open } = state.current;
-      subs.set(projectId, handler);
-      if (open) events?.send({ type: 'subscribe', projectId });
+      const { subs, events, open } = state.current, first = !subs.has(projectId);
+      if (first) subs.set(projectId, new Set());
+      subs.get(projectId)!.add(handler);
+      if (first && open) events?.send({ type: 'subscribe', projectId });
       return () => {
-        if (subs.get(projectId) !== handler) return;
+        const mine = subs.get(projectId);
+        if (!mine?.delete(handler) || mine.size) return;
         subs.delete(projectId);
         if (state.current.open) state.current.events?.send({ type: 'unsubscribe', projectId });
       };
@@ -135,8 +139,8 @@ function useHub(enabled: boolean) {
       // So is the orchestration mode's state (the list, what waits on the user): it is read again, whichever screen is in front.
       if (message.type === 'orch/changed') { void refreshOrchestration(); tellOrchEvents(message.events); return; }
       // Errors that name no project are shown by every project; everything else goes to its owner.
-      if (typeof message.projectId === 'string') state.current.subs.get(message.projectId)?.(message);
-      else for (const handler of state.current.subs.values()) handler(message);
+      const told = typeof message.projectId === 'string' ? [state.current.subs.get(message.projectId) ?? []] : [...state.current.subs.values()];
+      for (const handlers of told) for (const handler of [...handlers]) handler(message);
     }, open => {
       state.current.open = open;
       if (!open) { setConnection('연결 끊김, 재연결 중'); return; }
@@ -342,6 +346,8 @@ function Shell() {
   const clearFileRequest = useCallback((request: { path: string; location: FileLocation }) => {
     setRequestedFile(previous => previous === request ? undefined : previous);
   }, []);
+  const [requestedChat, setRequestedChat] = useState<{ root: string; id: string; agent: 'claude' | 'codex' | 'cursor'; cwd: string }>();
+  const clearChatRequest = useCallback((request: { id: string }) => setRequestedChat(previous => previous?.id === request.id ? undefined : previous), []);
   const [recent, setRecent] = useState<Recent[]>([]), [picker, setPicker] = useState(false);
   // splash: the launch animation, on every start once onboarded and when the tour ends.
   const [splash, setSplash] = useState(false);
@@ -546,6 +552,18 @@ function Shell() {
   const addProject = useCallback((path: string) => openEntry('project/open', { path }), []);
   const cloneProject = useCallback((url: string, parent: string, name: string) => openEntry('project/clone', name ? { url, parent, name } : { url, parent }), []);
   const createProject = useCallback((name: string, parent: string, git: boolean) => openEntry('project/create', { name, parent, git }), []);
+  // A runner taken out of the orchestration mode: its project is opened like any other, and its chat (which runs on, tab or no tab) gets a tab there.
+  async function openRunner(runner: { root: string; chatId: string; agent: 'claude' | 'codex' | 'cursor'; cwd: string }) {
+    try {
+      const opened = await api<{ id: string; root: string }>('project/open', { path: runner.root });
+      const existing = entriesRef.current.find(entry => entry.id === opened.id || entry.root === opened.root), root = existing?.root ?? opened.root;
+      if (!existing) commit([...entriesRef.current, { root: opened.root, id: opened.id }]);
+      setActiveRoot(root); setRequestedChat({ root, id: runner.chatId, agent: runner.agent, cwd: runner.cwd }); setMode('ade');
+      void api<Recent[]>('recent').then(setRecent).catch(() => {});
+    } catch (cause) { report(cause); }
+  }
+  const openRunnerRef = useRef(openRunner); openRunnerRef.current = openRunner;
+  const onOpenRunner = useCallback((runner: Parameters<typeof openRunner>[0]) => { void openRunnerRef.current(runner); }, []);
   async function openEntry(action: string, input: object, file?: { folder: string; path: string; location: FileLocation }) {
     try {
       const opened = await api<{ id: string; root: string }>(action, input);
@@ -987,9 +1005,9 @@ function Shell() {
       {entries.map(entry => <Workspace key={entry.root} ref={handleRef(entry.root)}
         root={entry.root} projectId={entry.id} active={!orchestrating && entry.root === current} hub={hub} connection={connection} settings={settings} setSettings={setSettings} projectCommands={projectCommands} onActivate={setActiveRoot}
         requestedFile={requestedFile?.root === entry.root ? requestedFile : undefined} onOpenExternalFile={openExternalFile}
-        onFileOpened={clearFileRequest}
+        onFileOpened={clearFileRequest} requestedChat={requestedChat?.root === entry.root ? requestedChat : undefined} onChatOpened={clearChatRequest}
         onLegacySettings={onLegacySettings} onStatus={onStatus} onFailed={onFailed} onOpenSettings={onOpenSettings} onOpenUsage={openUsage} onOpenRemotePc={canRemotePc ? openRemotePc : undefined} onOpenPlugins={onOpenPlugins} onAgentAlert={onAgentAlert} paletteHost={paletteHost} />)}
-      {!isRemote && (orchestrating || orchSeen.current) && <OrchestrationView active={orchestrating} hub={hub} state={orch.state} error={orch.error} selected={orchSelected} onSelect={selectOrch} settings={settings} setSettings={setSettings} onOpenSettings={onOpenSettings} report={report} projects={orchProjects} />}
+      {!isRemote && (orchestrating || orchSeen.current) && <OrchestrationView active={orchestrating} hub={hub} state={orch.state} error={orch.error} selected={orchSelected} onSelect={selectOrch} settings={settings} setSettings={setSettings} onOpenSettings={onOpenSettings} report={report} projects={orchProjects} onOpenRunner={onOpenRunner} />}
       <div id="worktree-merge-notices" className="wt-merge-notices" />
     </div>
     {projectMenu && <ProjectMenu target={projectMenu} handle={handles.current.get(projectMenu.root)} onPickFile={() => { setActiveRoot(projectMenu.root); handles.current.get(projectMenu.root)?.pickFile(); }} onClose={() => setProjectMenu(null)} />}

@@ -1,0 +1,48 @@
+// A runner's conversation, read without leaving the orchestration mode (docs/ORCHESTRATOR.md): the real chat pane bound to the runner's own
+// project, with nothing to type into. To talk to the runner the user takes it out into a tab of that project ("ADE 모드에서 열기").
+import { memo, useCallback, useEffect, useState } from 'react';
+import { api, basename } from '../api';
+import { ChatPane } from '../ChatPane';
+import type { Settings } from '../Editor';
+import { Icon, IconButton } from '../Icon';
+import type { QuickItem } from '../QuickInput';
+import type { Hub } from '../Workspace';
+import { RunnerFacts, runnerMark } from './Board';
+import { useChatCtx } from './chat-ctx';
+import type { BoardRunner } from './store';
+
+type Props = {
+  orchId: string; runner: BoardRunner; hub: Hub; active: boolean; settings: Settings; onSettingsChange(settings: Settings): void; onOpenSettings(agent?: 'claude' | 'codex' | 'cursor'): void;
+  pick(title: string, items: QuickItem[]): Promise<string | null>; report(cause: unknown): void; onOpenInAde(runner: BoardRunner): void; onClose(): void;
+};
+export const RunnerDrawer = memo(function RunnerDrawer({ orchId, runner, hub, active, settings, onSettingsChange, onOpenSettings, pick, report, onOpenInAde, onClose }: Props) {
+  const ctx = useChatCtx({ hub, projectId: runner.projectId, root: runner.root, settings, onSettingsChange, onOpenSettings, pick, report });
+  const noop = useCallback(() => {}, []), mark = runnerMark(runner);
+  // The runner's project is opened on the server before the pane asks for the chat (a parked runner's project may be closed), and let go after.
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setReady(false);
+    void api('orch/runner/view', { id: orchId, runner: runner.id }).then(() => { if (live) setReady(true); }, cause => { if (live) { report(cause); onClose(); } });
+    return () => { live = false; void api('orch/runner/rest', { id: orchId, runner: runner.id }).catch(() => {}); };
+  }, [orchId, runner.id]);
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) { event.preventDefault(); onClose(); } };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [active, onClose]);
+  return <aside className="orch-drawer" role="complementary" aria-label={`러너 ${runner.title}`} data-agent={runner.agent}>
+    <header className="orch-pane-head">
+      <Icon name={runner.agent} size={14} /><strong>{runner.title}</strong><small>{basename(runner.root)}</small>
+      <span className="orch-runner-state" data-tone={mark.tone}>{mark.icon ? <Icon name={mark.icon} size={12} /> : <i className="orch-dot" aria-hidden="true" />}{mark.label}</span>
+      <RunnerFacts runner={runner} />
+      {runner.state !== 'archived' && <IconButton icon="externalLink" label="ADE 모드에서 열기" onClick={() => onOpenInAde(runner)} />}
+      <IconButton icon="x" label="닫기" onClick={onClose} />
+    </header>
+    {/* A parked or retired runner has no session: its conversation is still read from disk when the pane opens it. */}
+    <div className="orch-drawer-body">
+      {ready && <ChatPane embed="reader" leaf={{ id: runner.chatId, kind: 'chat', agent: runner.agent }} focused={false} zoomed={false} visible={active} ctx={ctx} onFocus={noop} onZoom={noop} onSplit={noop} />}
+    </div>
+  </aside>;
+});

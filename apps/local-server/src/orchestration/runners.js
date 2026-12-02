@@ -16,6 +16,8 @@
 //     changed(events?)                             tells the windows
 //     waiting(orchId)                              -> { own: [{ ask, question }], byRunner: Map(runner id -> question) }: what waits for the user's answer (inbox.js)
 //     retired(orchId, runnerId)                    a runner was retired for good
+//     findTask(orchId, token) / linkTask(orchId, taskId, runnerId)   a runner is put on a task of the board (ledger.js)
+//     ledgerView(orchId)                           -> { tasks, closed, decisions }: what an orchestrator reads back from its ledger
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fault } from '../files.js';
@@ -82,7 +84,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     return { id: runner.id, title: runner.title, state: runner.state, status, project: path.basename(runner.root), folder, agent: runner.agent, model: state?.model ?? runner.model ?? null, effort: state?.effort ?? runner.effort ?? null,
       flags: chat ? judge({ status, digest, git: judged, approvals }, { now: now(), stallMinutes: host.settings().stallMinutes }) : [], turns: runner.turns ?? 0, costUsd: runner.costUsd ?? 0,
       startedAt: runner.startedAt, lastEventAt: digest.lastEventAt || runner.startedAt, ...(state?.contextTokens !== undefined && { contextTokens: state.contextTokens }),
-      ...(digest.lastAnswer && { lastAnswer: clipEnd(digest.lastAnswer.text, 400) }), ...(repo && { git: repo }), ...(digest.limitStop && { limit: digest.limitStop }), ...(digest.error && { error: digest.error }), ...(asked && { asked }) };
+      ...(digest.lastAnswer && { lastAnswer: clipEnd(digest.lastAnswer.text, 400) }), ...(repo && { git: repo }), ...(digest.limitStop && { limit: digest.limitStop }), ...(digest.error && { error: digest.error }), ...(asked && { asked }), ...(runner.taskId && { task: runner.taskId }), ...(runner.report && { report: { status: runner.report.status, summary: runner.report.summary } }) };
   }
 
   const api = {
@@ -92,7 +94,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const waiting = await host.waiting?.(orchId) ?? { own: [], byRunner: new Map() };
       const runners = await Promise.all(ledger.runners.filter(item => item.state !== 'archived').map(item => describe(item, gitOf, waiting.byRunner.get(item.id))));
       return { orchestrator: { id: entry.id, title: entry.title, access: own.access, projects: own.projects, ...(own.access === 'auto' && { devFolders: host.settings().devFolders }) },
-        limits: { maxActive: rules.runners.maxActive, live: ledger.runners.filter(item => item.state === 'live').length, finish: finishLine(rules.commit) }, runners, archived: ledger.runners.filter(item => item.state === 'archived').length, ...(waiting.own.length && { asked: waiting.own }) };
+        limits: { maxActive: rules.runners.maxActive, live: ledger.runners.filter(item => item.state === 'live').length, finish: finishLine(rules.commit) }, runners, archived: ledger.runners.filter(item => item.state === 'archived').length, ...(waiting.own.length && { asked: waiting.own }), ...await host.ledgerView?.(orchId) };
     },
     async start(orchId, args) {
       const { effective: rules, config: own } = await config(orchId);
@@ -101,6 +103,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const picked = chatOptions(agent, { model: args.model, effort: args.effort });
       if (picked.error) throw fault('INVALID_INPUT', picked.error);
       const root = await projectFolder(args.project, { settings: host.settings(), config: own });
+      const taskId = args.task_id === undefined ? undefined : await host.findTask(orchId, args.task_id);
       const ledger = await store.ledger(orchId), live = ledger.runners.filter(item => item.state === 'live').length;
       if (live >= Math.min(rules.runners.maxActive, HARD_LIMIT)) throw fault('RUNNER_LIMIT', `${live} runners are live and the limit is ${rules.runners.maxActive}. Continue one of them (runner_send), close one that is done (runner_close), or wait.`, 409);
       const { account, auth } = await host.account(agent, args.account);
@@ -110,6 +113,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       await chat.setRole('runner', orchId);
       const runner = { id, orchId, chatId: id, projectId: project.id, root, cwd: root, agent, ...picked, account, title, task: clip(task, 400), state: 'live', startedAt: now(), turns: 0, costUsd: 0 };
       await store.mutate(orchId, draft => { draft.runners.push(runner); });
+      if (taskId) await host.linkTask(orchId, taskId, id);
       byChat.set(key(project.id, id), { orchId, runnerId: id });
       try {
         try { await chat.rename(title); } catch { /* a label only */ }
@@ -122,7 +126,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       }
       await store.journal(orchId, { kind: 'runner_start', runner: id, project: root, agent, ...picked, account });
       host.changed();
-      return { runner: id, project: root, agent, model: chat.state().model ?? picked.model ?? null, effort: chat.state().effort ?? picked.effort ?? null, permissionMode: chat.state().permissionMode, note: 'The task was sent. You are told when its turn ends; do not wait or poll.' };
+      return { runner: id, ...(taskId && { task: taskId }), project: root, agent, model: chat.state().model ?? picked.model ?? null, effort: chat.state().effort ?? picked.effort ?? null, permissionMode: chat.state().permissionMode, note: 'The task was sent. You are told when its turn ends; do not wait or poll.' };
     },
     async send(orchId, args) {
       const runner = await find(orchId, args.runner), text = str(args.message, 'message', 20_000);
@@ -131,9 +135,13 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         const { effective: rules } = await config(orchId), live = (await store.ledger(orchId)).runners.filter(item => item.state === 'live').length;
         if (live >= Math.min(rules.runners.maxActive, HARD_LIMIT)) throw fault('RUNNER_LIMIT', `${live} runners are live and the limit is ${rules.runners.maxActive}. Close one first.`, 409);
       }
+      const taskId = args.task_id === undefined ? undefined : await host.findTask(orchId, args.task_id);
       const how = await deliver(orchId, runner, text);
-      if (runner.state !== 'live') { await patch(orchId, runner.id, { state: 'live' }); host.changed(); }
-      return { runner: runner.id, status: how };
+      if (taskId) await host.linkTask(orchId, taskId, runner.id);
+      // New work: what it reported about the last one is no longer its word on this one.
+      await store.mutate(orchId, draft => { const item = draft.runners.find(found => found.id === runner.id); if (item) { delete item.report; item.state = 'live'; } });
+      if (runner.state !== 'live' || taskId || runner.report) host.changed();
+      return { runner: runner.id, status: how, ...(taskId && { task: taskId }) };
     },
     // A range of a runner's conversation, oldest first. `before`: the seq to read back from (from an earlier answer's `more`).
     async read(orchId, args) {
@@ -186,6 +194,30 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       return { runner: runner.id, model: chat.state().model ?? null, effort: chat.state().effort ?? null };
     },
 
+    // The runners as the board draws them: where each stands, without asking Git (the board is read often).
+    async brief(orchId) {
+      const ledger = await store.ledger(orchId), waiting = await host.waiting?.(orchId) ?? { byRunner: new Map() };
+      return ledger.runners.map(runner => {
+        const chat = host.chat(runner.projectId, runner.chatId), state = chat?.state(), last = chat ? digestEvents(chat.storedEvents()).lastAnswer : null, asked = waiting.byRunner.get(runner.id);
+        return { id: runner.id, title: runner.title, task: runner.task, state: runner.state, status: chat ? state.status : 'closed', agent: runner.agent, model: state?.model ?? runner.model ?? null, effort: state?.effort ?? runner.effort ?? null,
+          projectId: runner.projectId, chatId: runner.chatId, root: runner.root, cwd: state?.worktreeInfo?.path || state?.cwd || runner.cwd, turns: runner.turns ?? 0, costUsd: runner.costUsd ?? 0, startedAt: runner.startedAt,
+          ...(runner.lastTurnAt && { lastTurnAt: runner.lastTurnAt }), ...(runner.taskId && { taskId: runner.taskId }), ...(state?.contextTokens !== undefined && { contextTokens: state.contextTokens }),
+          ...(last && { lastLine: clip(last.text.split('\n').find(line => line.trim()) ?? '', 200) }), ...(asked && { asked }), ...(chat && { approvals: chat.replay(Number.MAX_SAFE_INTEGER).approvals?.length ?? 0 }),
+          ...(runner.report && { report: { status: runner.report.status, summary: runner.report.summary, at: runner.report.at } }) };
+      });
+    },
+    // The window reads a runner's conversation (RunnerDrawer.tsx): the runner's project must be open here for a chat pane to ask for the chat.
+    async view(orchId, runnerId) {
+      const runner = await find(orchId, runnerId), project = await host.project(runner.root);
+      return { runner: runner.id, projectId: project.id, chatId: runner.chatId };
+    },
+    // ...and is done reading. A runner that holds no session of its own gets none from having been read; a project a window has open keeps what it shows.
+    async rest(orchId, runnerId) {
+      const runner = await find(orchId, runnerId), project = host.projectById(runner.projectId), chat = host.chat(runner.projectId, runner.chatId);
+      if (runner.state === 'live' || !project?.headless || (chat && ['working', 'attention'].includes(chat.state().status))) return {};
+      await host.closeChat(project, runner.chatId, { forget: false });
+      return {};
+    },
     // A runner's session for what ADE itself has to tell it (the user's answer to its question, inbox.js): a parked runner is continued, a retired one is gone.
     async chatOf(orchId, runnerId) {
       const runner = (await store.ledger(orchId)).runners.find(item => item.id === runnerId);
@@ -205,9 +237,12 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         const runner = await patch(mine.orchId, mine.runnerId, item => ({ turns: (item.turns ?? 0) + 1, costUsd: Number.isFinite(event.costUsd) ? event.costUsd : item.costUsd ?? 0, lastTurnAt: now(), lastStatus: event.status }));
         if (!runner) return;
         const last = digestEvents(host.chat(projectId, chatId)?.storedEvents() ?? []).lastAnswer;
-        const how = event.status === 'success' ? 'ended its turn' : `stopped (${event.status}${event.text ? `: ${clip(event.text, 200)}` : ''})`;
+        // What the runner itself reported with task_done is the news; it is told once.
+        const report = runner.report && !runner.report.told ? runner.report : null;
+        if (report) await patch(mine.orchId, mine.runnerId, item => ({ report: { ...item.report, told: true } }));
+        const how = report ? `reported ${report.status}: "${clip(report.summary, 400).replaceAll('"', "'")}"` : event.status === 'success' ? 'ended its turn' : `stopped (${event.status}${event.text ? `: ${clip(event.text, 200)}` : ''})`;
         const asked = (await host.waiting?.(mine.orchId))?.byRunner.get(runner.id);
-        waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${event.status === 'success' && last ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);
+        waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${event.status === 'success' && last && !report ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);
         host.changed();
       })().catch(() => {});
     },
@@ -257,11 +292,11 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   // ---- the orchestrator's tools ----
   const runnerArg = { type: 'string', description: 'A runner id from overview (or its first 4+ characters).' };
   const tool = (name, description, properties, required, run, annotations) => defineTool({ name, roles: ['orchestrator'], description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, ...(annotations && { annotations }), run: (caller, args) => run(caller.orch, args) });
-  tool('overview', 'Your runners and where each stands: what it works on, its status and flags (approval, question, stalled, limit, error, uncommitted, unpushed), its last words, turns and cost, "asked" when it waits for the answer of the user to a question (the user sees it; never answer for them), plus the projects you may use and how many more runners may be live. Look here before starting a runner and when a notice arrives.', {}, [], orchId => api.overview(orchId), { readOnlyHint: true });
+  tool('overview', 'Your runners and where each stands: what it works on, its status and flags (approval, question, stalled, limit, error, uncommitted, unpushed), its last words, turns and cost, "asked" when it waits for the answer of the user to a question (the user sees it; never answer for them), plus the projects you may use and how many more runners may be live. Also your ledger: the open tasks with their steps, the last closed ones, your latest decisions. Look here before starting a runner, when a notice arrives, and after this chat was compacted or restarted.', {}, [], orchId => api.overview(orchId), { readOnlyHint: true });
   tool('runner_start', `Start a runner: a new AI agent chat in a project folder, with the task as its first message. ADE adds the verified header (that you are its orchestrator, what it may do with finished work, the user's own recent words). The task must be complete in itself: the runner has none of your context. You are told when its turn ends. agent: ${AGENTS.join(', ')}. model: claude takes opus, sonnet, haiku or a full id; codex and cursor a model id. effort: ${EFFORTS.join(', ')} (not for cursor). Omit model and effort to use the agent's defaults.`,
     { project: { type: 'string', description: 'Absolute path of the project folder (one you may use, see overview).' }, task: { type: 'string', description: 'What to do, what done looks like, what evidence belongs in the report.' }, title: { type: 'string', description: 'A short name for the board (default: the start of the task).' },
-      agent: { type: 'string', enum: AGENTS }, model: { type: 'string' }, effort: { type: 'string', enum: EFFORTS }, account: { type: 'string', description: 'An account id from usage (default: the one new chats start on).' } }, ['project', 'task'], (orchId, args) => api.start(orchId, args));
-  tool('runner_send', 'Send a runner more work, an answer or a correction. A parked runner is continued (its conversation is kept). A working claude or codex runner takes the message into its running turn; a working cursor runner must end its turn first.', { runner: runnerArg, message: { type: 'string' } }, ['runner', 'message'], (orchId, args) => api.send(orchId, args));
+      agent: { type: 'string', enum: AGENTS }, model: { type: 'string' }, effort: { type: 'string', enum: EFFORTS }, account: { type: 'string', description: 'An account id from usage (default: the one new chats start on).' }, task_id: { type: 'string', description: 'The task of the board this runner works on (an id from task_upsert or overview).' } }, ['project', 'task'], (orchId, args) => api.start(orchId, args));
+  tool('runner_send', 'Send a runner more work, an answer or a correction. A parked runner is continued (its conversation is kept). A working claude or codex runner takes the message into its running turn; a working cursor runner must end its turn first.', { runner: runnerArg, message: { type: 'string' }, task_id: { type: 'string', description: 'Put the runner on this task of the board (when the message is work for another task).' } }, ['runner', 'message'], (orchId, args) => api.send(orchId, args));
   tool('runner_read', 'Read a runner\'s conversation: the last messages (what it was sent and what it answered), oldest first. limit: 1 to 40 (default 8). before: read further back, from the "more" of an earlier answer.', { runner: runnerArg, limit: { type: 'integer' }, before: { type: 'integer' } }, ['runner'], (orchId, args) => api.read(orchId, args), { readOnlyHint: true });
   tool('runner_search', 'Find text in your runners\' conversations (one runner, or all of them, parked and retired included). Returns the matching passages with the runner and position; read around one with runner_read.', { query: { type: 'string' }, runner: runnerArg, limit: { type: 'integer' } }, ['query'], (orchId, args) => api.search(orchId, args), { readOnlyHint: true });
   tool('runner_stop', 'Interrupt a runner\'s running turn. Its conversation and its work so far stay; send it what to do next.', { runner: runnerArg }, ['runner'], (orchId, args) => api.stop(orchId, args));

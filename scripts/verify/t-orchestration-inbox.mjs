@@ -74,7 +74,7 @@ try {
   await c.clickSel('.orch-list .folder-head', name);
 
   // ---- the cards ----
-  check('C1 the cards sit over the conversation', await waitFor(`document.querySelectorAll('.orch:not([hidden]) .orch-talk > .orch-inbox .orch-need').length === 3 && document.querySelector('.orch:not([hidden]) .orch-talk > .orch-inbox + .orch-chat, .orch:not([hidden]) .orch-talk > .orch-inbox ~ .orch-chat')`, 10000));
+  check('C1 the cards sit over the conversation', await waitFor(`document.querySelectorAll('.orch:not([hidden]) .orch-body > .orch-inbox .orch-need').length === 3 && document.querySelector('.orch:not([hidden]) .orch-body > .orch-inbox').getBoundingClientRect().bottom <= document.querySelector('.orch:not([hidden]) .orch-body > .orch-talk').getBoundingClientRect().top + 1`, 10000));
   if (!results.at(-1)) { await c.shot('orchestration-inbox-fail'); console.log('screen', await c.ev(`return document.querySelector('.orch')?.innerText.slice(0, 400)`)); throw new Error('the cards are not shown'); }
   check('C2 each says who asks and what', await cards(), [['ask', '', Q1], ['ask', '빌드 러너', Q2], ['ask', '', Q3]]);
   check('C3 the header counts them', await c.ev(`return document.querySelector('.orch-inbox > header')?.textContent.replace(/^[a-z_]+/, '')`), '확인 필요3');
