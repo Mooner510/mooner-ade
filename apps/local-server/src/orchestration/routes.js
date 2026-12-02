@@ -1,0 +1,74 @@
+// The orchestration mode's requests from the window (docs/ORCHESTRATOR.md): the list of orchestrators, making one, its own settings. They are the
+// user's own actions, so a plugin's workspace session (a remote device, an agent's tool) is refused: an agent never makes an orchestrator or
+// widens what one may do. What an agent can do goes through the tools (tools.js) instead.
+//   host: what the local server lends this module
+//     settings()                        the app-wide defaults (settings.js orchestrationSettings)
+//     home()                            -> the internal project the orchestrators' own chats live in
+//     openChat(home, entry, defaults)   -> the chat session of an orchestrator (opened once; its role is set here)
+//     closeChat(home, entry, forget)    ends the session; `forget` also deletes the conversation
+//     changed(events?)                  tells every window that the orchestration state changed
+import { fault, text } from '../files.js';
+import { ORCH_AGENTS, effective, orchConfig } from './settings.js';
+
+const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+
+export function createOrchRoutes({ store, host }) {
+  // An orchestrator's chat is opened with it and stays open: it holds no process until a message is sent, and what it is told later
+  // (a runner finished, a queued job is due) must find it.
+  async function chatOf(entry, defaults) {
+    const home = await host.home();
+    return { home, chat: await host.openChat(home, entry, defaults) };
+  }
+  const needs = ledger => ledger.asks.filter(ask => ask.state === 'open').length;
+  async function describe(entry) {
+    const [config, ledger] = [await store.config(entry.id), await store.ledger(entry.id)];
+    const state = entry.archivedAt ? null : (await chatOf(entry)).chat.state();
+    return { ...entry, config, rev: ledger.rev, needs: needs(ledger), active: ledger.tasks.filter(task => task.status === 'active').length,
+      ...(state && { status: state.status, model: state.model ?? null, effort: state.effort ?? null }) };
+  }
+  async function overview() {
+    const home = await host.home(), list = await store.list();
+    return { homeId: home.id, orchestrators: await Promise.all(list.map(describe)), settings: host.settings() };
+  }
+
+  return async function orchRoute(action, input, plugin) {
+    if (plugin) throw fault('FORBIDDEN', '플러그인은 이 작업을 할 수 없습니다.', 403);
+    if (action === 'orch/state') return overview();
+    if (action === 'orch/create') {
+      const agent = input.agent === undefined ? host.settings().model.agent : input.agent;
+      if (!ORCH_AGENTS.includes(agent)) throw fault('INVALID_INPUT', '오케스트레이터는 이 AI 에이전트로 만들 수 없습니다.');
+      if (input.title !== undefined && typeof input.title !== 'string') throw fault('INVALID_INPUT', '이름이 올바르지 않습니다.');
+      const entry = await store.create({ title: input.title, agent, config: orchConfig({ access: input.access, projects: input.projects }) });
+      try { await chatOf(entry, object(input.defaults)); }
+      catch (error) { await store.remove(entry.id).catch(() => {}); throw error; }
+      host.changed();
+      return describe(entry);
+    }
+    const id = text(input.id, '오케스트레이터 ID', 64), entry = await store.get(id);
+    if (!entry) throw fault('NOT_FOUND', '오케스트레이터를 찾을 수 없습니다.', 404);
+    if (action === 'orch/update') {
+      const change = { ...(input.title !== undefined && { title: input.title }), ...(input.order !== undefined && { order: input.order }), ...(typeof input.archived === 'boolean' && { archived: input.archived }) };
+      const next = await store.update(id, change);
+      // Archived: the session ends, the conversation and the ledger stay. Restored: it is opened again by the next `orch/state`.
+      if (next.archivedAt && !entry.archivedAt) await host.closeChat(await host.home(), next, false);
+      host.changed();
+      return describe(next);
+    }
+    if (action === 'orch/delete') {
+      await host.closeChat(await host.home(), entry, true);
+      await store.remove(id);
+      host.changed();
+      return {};
+    }
+    if (action === 'orch/config/set') {
+      const config = await store.setConfig(id, input.config);
+      host.changed();
+      return { config, effective: effective(host.settings(), config) };
+    }
+    if (action === 'orch/board') {
+      const ledger = await store.ledger(id);
+      return { id, rev: ledger.rev, tasks: ledger.tasks, runners: ledger.runners, asks: ledger.asks, config: await store.config(id) };
+    }
+    throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+  };
+}

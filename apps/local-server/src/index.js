@@ -52,6 +52,9 @@ import { createLazyOutput, filledMessage, head, MAX_REPLY } from './lazy-output.
 import { terminalAsks, terminalTitle } from './terminal-question.js';
 import { chatLaunchFiles } from './chat-launch-files.js';
 import { toolsFor, callTool } from './orchestration/tools.js';
+import { createOrchStore } from './orchestration/store.js';
+import { createOrchRoutes } from './orchestration/routes.js';
+import { orchestrationSettings } from './orchestration/settings.js';
 import { builtinWorkspaceRequest, chatWorktreeRoute, peerWorktree } from './chat-worktree-routes.js';
 import { pluginPrompt, withPluginCommands } from './slash-commands.js';
 import { createChatTextStore } from './chat-text.js';
@@ -287,11 +290,14 @@ const usage = createUsage({ version: appVersion, account: accounts, accountLogin
 } });
 const ledger = createUsageLedger({ root: path.join(dataRoot, 'usage-ledger'), deviceId: installationUUID, keyOf: (provider, key) => apiSpend.idOf(provider, key) });
 let activeProjectId = '', wakatimeBackground = true, terminalShell = '', feedbackAgentTool = true, mcpTrust = {}, idleCompactSetting = { enabled: false, minK: DEFAULT_K };
+// The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md), as saved in the app settings.
+let orchSettings = orchestrationSettings();
 function applyAppState(state) {
   activeProjectId = state?.activeProjectId || '';
   if (feedbackAgentTool !== (state?.settings?.feedbackAgentTool !== false)) { feedbackAgentTool = !feedbackAgentTool; applyMcpServers(); }
   terminalShell = typeof state?.settings?.terminalShell === 'string' ? state.settings.terminalShell : '';
   mcpTrust = state?.settings?.mcpTrust ?? {};
+  orchSettings = orchestrationSettings(state?.settings?.orchestration);
   const idle = { enabled: state?.settings?.idleCompact === true, minK: validMinK(state?.settings?.idleCompactMinK) ? state.settings.idleCompactMinK : DEFAULT_K };
   if (idle.enabled !== idleCompactSetting.enabled || idle.minK !== idleCompactSetting.minK) {
     idleCompactSetting = idle;
@@ -393,7 +399,9 @@ function repositoryRuntime(project, repo) {
     : repo.sourceRuntime;
 }
 
-async function openProject(requested) {
+// `internal`: a project of ADE's own (the orchestrators' home, orchestration/routes.js). It is never listed among the user's projects, nothing in it
+// is watched, and only its chats can be reached (see `route`).
+async function openProject(requested, { internal = false } = {}) {
   const root = await fs.realpath(text(requested, '프로젝트 경로'));
   if (!(await fs.stat(root)).isDirectory()) throw fault('INVALID_PROJECT', '폴더를 선택하세요.');
   const runtime = createLocalRuntime({ root, ptyFactory });
@@ -416,17 +424,19 @@ async function openProject(requested) {
         worktreePath: path.join(directory, 'worktrees', repo.id),
         branch: `ade/repo-${repo.id}`
       }));
-      const project = { id, root, directory, lockFile, runtime, state, multiRepo: discovered.multiRepo, repositories, terminals: new Map(), openingTerminals: 0, chats: new Map(), openingChats: 0, chatOpen: serial(), mutation: serial(), persist: serial(), fsVersion: 0, gitStats: new Map(), gitStatus: new Map() };
+      const project = { id, root, directory, lockFile, runtime, state, ...(internal && { internal: true }), multiRepo: discovered.multiRepo, repositories, terminals: new Map(), openingTerminals: 0, chats: new Map(), openingChats: 0, chatOpen: serial(), mutation: serial(), persist: serial(), fsVersion: 0, gitStats: new Map(), gitStatus: new Map() };
       project.save = () => project.persist(() => writeJson(path.join(directory, 'state.json'), state));
       for (const repo of repositories) if (repo.worktreeEnabled) await repoWorktree(project, repo);
       await project.save();
-      await registryWrite(async () => {
-        const recent = await readJson(path.join(dataRoot, 'recent.json'), []);
-        const previous = recent.find(item => item.id === id);
-        await writeJson(path.join(dataRoot, 'recent.json'), trimRecent([{ id, root, openedAt: Date.now(), ...(previous?.pinned ? { pinned: true } : {}) }, ...recent.filter(item => item.id !== id)]));
-      });
-      project.watcher = watchProject(project);
-      await syncGitWatch(project);
+      if (!internal) {
+        await registryWrite(async () => {
+          const recent = await readJson(path.join(dataRoot, 'recent.json'), []);
+          const previous = recent.find(item => item.id === id);
+          await writeJson(path.join(dataRoot, 'recent.json'), trimRecent([{ id, root, openedAt: Date.now(), ...(previous?.pinned ? { pinned: true } : {}) }, ...recent.filter(item => item.id !== id)]));
+        });
+        project.watcher = watchProject(project);
+        await syncGitWatch(project);
+      }
       // Adopt before registering: a snapshot taken in between would show live host terminals as dead and the UI would reopen/prune them.
       await adoptTerminals(project);
       projects.set(id, project);
@@ -540,6 +550,48 @@ async function adoptChats(project) {
       .catch(error => console.warn(`채팅 ${chatId}을 이어받지 못했습니다: ${error.message}`));
   }
 }
+// ---- the orchestration mode (docs/ORCHESTRATOR.md) ----
+// The orchestrators' own chats live in one internal project whose folder is ADE's (`<dataRoot>/orchestration/home`); each chat runs in its own
+// empty subfolder. Everything else about an orchestrator is in the store.
+const orchStore = createOrchStore({ root: path.join(dataRoot, 'orchestration') });
+async function orchHome() {
+  await fs.mkdir(orchStore.homeRoot, { recursive: true, mode: 0o700 });
+  return openProject(orchStore.homeRoot, { internal: true });
+}
+// Every window hears it (never a plugin's session): the list, a board or what waits on the user changed. `events` are what a window may notify about.
+function orchChanged(events = []) {
+  const message = { type: 'orch/changed', ...(events.length && { events }) };
+  for (const socket of clients) if (!socket.workspaceContract) send(socket, message);
+}
+const orchRoute = createOrchRoutes({ store: orchStore, host: {
+  settings: () => orchSettings,
+  home: orchHome,
+  openChat: (home, entry, defaults = {}) => home.chatOpen(async () => {
+    const open = home.chats.get(entry.chatId);
+    if (open) return open;
+    const cwd = orchStore.homeDir(entry.id);
+    await fs.mkdir(cwd, { recursive: true, mode: 0o700 });
+    const account = agentKeys.defaultId(entry.agent);
+    if (!account) throw fault('API_KEY_MISSING', 'API 키가 등록되어 있지 않습니다. 설정 → AI 툴에서 등록하세요.', 409);
+    // A new orchestrator starts on the model and effort the settings name; an existing one keeps what it runs on (openChatSession applies defaults to a new chat only).
+    const { model, effort } = orchSettings.model.agent === entry.agent ? orchSettings.model : { model: '', effort: 'high' };
+    const chat = await openChat(home, entry.chatId, { cwd, agent: entry.agent, defaults: { ...defaults, ...(model && { model }), effort, auth: agentKeys.authOf(entry.agent, account), account } });
+    await chat.setRole('orchestrator', entry.id);
+    return chat;
+  }),
+  closeChat: (home, entry, forget) => home.chatOpen(async () => {
+    const chat = home.chats.get(entry.chatId);
+    if (!chat) {
+      // Not open (archived earlier): the conversation is still on disk.
+      if (forget) await fs.rm(path.join(home.directory, 'chat', entry.chatId), { recursive: true, force: true });
+      return;
+    }
+    home.chats.delete(entry.chatId);
+    await chat.close({ forget });
+  }),
+  changed: orchChanged
+} });
+
 // A chat is busy while it answers, waits for an approval or still runs a background subagent.
 const chatBusy = chat => chat.busy();
 // Releases everything a project holds. Without `force`, live terminals make it refuse so work is not killed by accident.
@@ -1134,6 +1186,9 @@ async function feedbackRoute(action, input) {
     default: throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
   }
 }
+// What the internal project (the orchestrators' home) answers: its chats' conversation, and nothing that touches a folder or a shell.
+const INTERNAL_ACTIONS = new Set(['snapshot', 'chat/open', 'chat/history', 'chat/blocks', 'chat/media', 'chat/tool-output', 'chat/spend', 'chat/retry', 'chat/send', 'chat/btw', 'chat/btw-cancel',
+  'chat/cancel-steer', 'chat/interrupt', 'chat/stop-task', 'chat/approve', 'chat/set', 'chat/autocompact', 'chat/idlecompact', 'chat/limit', 'chat/mcp', 'chat/warm', 'chat/models', 'chat/model-catalog', 'chat/commands']);
 // `plugin`: the plugin whose workspace session asked (none for the window). The phone and other devices reach the app through the built-in remote plugin; what they send is the user's own.
 async function route(action, input, project, plugin = null) {
   if (action.startsWith('verify/plugins/') && verifyPlugins) return verifyPlugins.route(action.slice('verify/plugins/'.length), input);
@@ -1160,6 +1215,7 @@ async function route(action, input, project, plugin = null) {
     if (action === 'orch/tools') return { tools: toolsFor(caller.role) };
     return callTool(caller, text(input.name, '도구 이름', 64), input.args && typeof input.args === 'object' ? input.args : {});
   }
+  if (action.startsWith('orch/')) return orchRoute(action, input, plugin);
   if (action === 'recent/remove') {
     const root = text(input.root, '프로젝트 경로');
     return registryWrite(async () => {
@@ -1249,7 +1305,7 @@ async function route(action, input, project, plugin = null) {
     return { changed };
   }
   if (action === 'project/close') {
-    if (!project) throw fault('NOT_FOUND', '프로젝트를 찾을 수 없습니다.', 404);
+    if (!project || project.internal) throw fault('NOT_FOUND', '프로젝트를 찾을 수 없습니다.', 404);
     await closeProject(project, { force: input.force === true });
     return {};
   }
@@ -1257,6 +1313,8 @@ async function route(action, input, project, plugin = null) {
   if (action === 'agent/update') return cliUpdater(input.agent).update();
   if (action === 'readiness') return cachedReadiness(project?.root || os.homedir(), input.force === true);
   if (!project) throw fault('NOT_FOUND', '프로젝트를 먼저 여세요.', 404);
+  // ADE's own project (the orchestrators' home) holds chats and nothing else: no terminal, no file, no Git, no worktree, no shell command.
+  if (project.internal && !INTERNAL_ACTIONS.has(action)) throw fault('FORBIDDEN', '이 프로젝트에서는 할 수 없는 작업입니다.', 403);
   if (action.startsWith('chat/worktree/')) return chatWorktreeRoute(action, input, project);
   const repo = action.startsWith('git/') ? selectedRepository(project, input) : null;
   const runtime = repo ? (action === 'git/worktree-setting' || action === 'git/worktree/integrate' ? repo.sourceRuntime : repositoryRuntime(project, repo)) : project.runtime;
@@ -2320,6 +2378,7 @@ function wakatimePulse() {
   for (const project of projects.values()) {
     if (!agentWorking(project)) continue;
     agentWorked = true;
+    if (project.internal) continue; // ADE's own folder is not a project to report time on
     if (windowOpen && wakatimeBackground && project !== active) beats.push(beat(project));
   }
   wakatime.pulse(beats, { agentWorked });
