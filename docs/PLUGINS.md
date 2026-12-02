@@ -37,13 +37,13 @@ v2는 v1의 모듈을, v3는 v1·v2의 모듈을 다시 씁니다(`apps/plugin-a
 - **id는 내장 플러그인이 먼저 갖습니다.** 플러그인 폴더에 같은 id의 플러그인을 넣거나 같은 id의 zip을 설치할 수 없습니다.
 - 에이전트 도구를 **확인 없이 실행**하도록 요청할 수 있습니다(`terminal` 메시지의 `autoApprove`). 설치한 플러그인이 보내면 무시됩니다. 저장소를 바꾸는 도구(`ASK_MCP_TOOLS`, 지금은 에이전트 버스의 `merge_my_worktree`·`integrate_worktrees`)는 이때도 확인을 묻습니다.
 - MCP 서버를 **HTTP로도 내놓을 수 있습니다**(`terminal` 메시지의 `mcpHttp: { port, token }`, 127.0.0.1의 `/mcp`, Bearer 토큰). 채팅의 에이전트는 이 주소를 받아 채팅마다 프로세스를 띄우지 않고, 어느 채팅이 부르는지는 `X-Ade-Chat`·`X-Ade-Project`·`X-Ade-Agent` 헤더로 알립니다(`apps/desktop/builtin-plugins/mcp-shared.mjs`). 터미널과 HTTP를 못 쓰는 에이전트는 stdio 명령(`mcp.mjs`)을 그대로 씁니다. 설치한 플러그인이 보내면 무시됩니다.
-- 에이전트 버스와 오케스트레이터는 작업공간 계약(v1) 밖의 앱 내부 요청 몇 개(`chat/worktree/*`의 일부, 줄이지 않은 `chat/peers`, `orchestrator/*`)를 쓸 수 있습니다. 앱의 일부라서이며, 플러그인 API 계약이 아니고 설치한 플러그인에는 열리지 않습니다(`chat-worktree-routes.js`의 `builtinWorkspaceRequest`).
+- 에이전트 버스와 오케스트레이터는 작업공간 계약(v1) 밖의 앱 내부 요청 몇 개(`chat/worktree/*`의 일부, 줄이지 않은 `chat/peers`, `orch/tools`와 `orch/tool`)를 쓸 수 있습니다. 앱의 일부라서이며, 플러그인 API 계약이 아니고 설치한 플러그인에는 열리지 않습니다(`chat-worktree-routes.js`의 `builtinWorkspaceRequest`).
 
 지금 들어 있는 것:
 
 - **에이전트 버스**(`agent-bus`) — 채팅의 Claude·Codex·Cursor 에이전트가 서로 메시지를 주고받습니다. [AGENT_BUS.md](AGENT_BUS.md) 참고.
 - **ADE 조작**(`ade-control`, API v3) — 채팅의 에이전트가 MCP 도구(`ade_control`)로 MoonerADE를 조작합니다. 아래 [ADE 조작](#ade-조작-ade-control).
-- **오케스트레이터**(`orchestrator`) — 한 채팅이 프로젝트의 다른 에이전트 채팅을 감독하고 일을 나눠 맡깁니다. 전용 탭(분할 불가)과 감독 패널이 있습니다. [ORCHESTRATOR.md](ORCHESTRATOR.md) 참고.
+- **오케스트레이터**(`orchestrator`) — 오케스트레이션 모드의 오케스트레이터와 러너가 쓰는 도구를 나릅니다. 도구의 목록과 동작은 로컬 서버가 채팅의 역할로 정합니다. [ORCHESTRATOR.md](ORCHESTRATOR.md) 참고.
 
 ### ADE 조작 (`ade-control`)
 

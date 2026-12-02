@@ -204,49 +204,6 @@ try {
     const blocked = await win.ev('try { await fetch("https://example.com/", { mode: "no-cors" }); return false; } catch { return true; }');
     assert(blocked, 'a fetch to the internet was not blocked');
   });
-  // The orchestrator tab the other PC appointed (docs/ORCHESTRATOR.md, "다른 기기에서"): pinned and with its panel here too, and the layout this
-  // window saves back keeps the pin on that PC.
-  const ORCH = 'orch-leaf-1';
-  const orchFlag = async () => ((await other.api('snapshot', { projectId: other.projectId })).ui?.paneTabs ?? []).find(tab => tab.pane?.id === ORCH)?.pane?.orchestrator === true;
-  await check('the other PC\'s orchestrator tab shows here pinned first, with its panel and without split', async () => {
-    const tabs = (await other.api('snapshot', { projectId: other.projectId })).ui?.paneTabs ?? [];
-    await other.api('ui/layout', { projectId: other.projectId, paneTabs: [{ id: 'orch-tab-1', title: '오케스트레이터', pane: { id: ORCH, kind: 'chat', agent: 'claude', orchestrator: true } }, ...tabs] });
-    await win.waitFor('Boolean(document.querySelector(".projects .folder-tab[data-pinned]"))', 15000)
-      .catch(async () => { throw new Error(`no pinned row; rows: ${await win.ev('return [...document.querySelectorAll(".projects .folder-tab")].map(row => row.textContent.trim().slice(0, 30)).join(" | ")')}`); });
-    const row = await win.ev('const li = document.querySelector(".projects .folder-tab[data-pinned]").closest("li"); return { draggable: li.getAttribute("draggable"), first: li.parentElement.querySelector(":scope > li") === li, text: li.textContent }');
-    assert(row.draggable !== 'true' && row.first && row.text.includes('오케스트레이터'), JSON.stringify(row));
-    await win.ev('document.querySelector(".projects .folder-tab[data-pinned]").click();');
-    await win.waitFor('Boolean(document.querySelector(".orch .orch-panel"))', 15000);
-    assert(!(await win.ev('return Boolean(document.querySelector(".orch .split-button, .orch [aria-label^=\'분할\']"))')), 'the orchestrator chat offers a split');
-    // The panel read the overview through the plugin's allowlist; the mode is the PC's to change.
-    await win.waitFor('Boolean(document.querySelector(".orch-agents")) || Boolean(document.querySelector(".orch-error"))', 15000);
-    assert(!(await win.ev('return document.querySelector(".orch-error")?.textContent ?? ""')), await win.ev('return document.querySelector(".orch-error")?.textContent'));
-    assert(calls.includes('orchestrator/overview'), 'orchestrator/overview never went through');
-    assert(await win.ev('return [...document.querySelectorAll(".orch-mode button")].every(button => button.disabled)'), 'the mode can be changed here');
-  });
-  await check('the layout this window saves keeps the orchestrator pin on the other PC', async () => {
-    await sleep(1500);
-    assert(await orchFlag(), 'the pin is gone on the other PC');
-  });
-  await check('a narrow window switches between the orchestrator chat and its panel', async () => {
-    await win.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-    try {
-      await win.waitFor('Boolean(document.querySelector(".orch-switch"))', 10000);
-      await win.ev('[...document.querySelectorAll(".orch-switch button")].find(button => button.textContent.includes("현황")).click();');
-      await win.waitFor('getComputedStyle(document.querySelector(".orch-panel")).display !== "none" && getComputedStyle(document.querySelector(".orch-chat")).display === "none"', 5000);
-      // A chat for the panel to watch: its card fills the width with buttons a finger can press.
-      await other.api('chat/open', { projectId: other.projectId, id: 'agent-chat-1', agent: 'claude' });
-      await win.waitFor('Boolean(document.querySelector(".orch-card"))', 15000);
-      const card = await win.ev('const card = document.querySelector(".orch-card").getBoundingClientRect(), panel = document.querySelector(".orch-panel").getBoundingClientRect(); const buttons = [...document.querySelectorAll(".orch-card .orch-actions button")].map(button => button.getBoundingClientRect().height); return { card: card.width, panel: panel.width, buttons }');
-      assert(card.card > card.panel - 40 && card.buttons.every(height => height >= 36), JSON.stringify(card));
-      await sleep(400);
-      const media = process.env.ADE_MEDIA_DIR;
-      if (media) { const shot = await win.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(media, 'remote-orch-mobile-panel.png'), Buffer.from(shot.data, 'base64')); }
-      await win.ev('[...document.querySelectorAll(".orch-switch button")].find(button => button.textContent.includes("채팅")).click();');
-      await win.waitFor('getComputedStyle(document.querySelector(".orch-chat")).display !== "none" && getComputedStyle(document.querySelector(".orch-panel")).display === "none"', 5000);
-      if (media) { const shot = await win.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(media, 'remote-orch-mobile-chat.png'), Buffer.from(shot.data, 'base64')); }
-    } finally { await win.send('Emulation.clearDeviceMetricsOverride'); }
-  });
   await check('the window did nothing to the other PC that a window may not (no app/state write, ui, project/close)', async () => {
     assert(calls.length > 3, `calls ${calls.join(',')}`);
     for (const forbidden of ['ui', 'project/close', 'dialog/folder']) assert(!calls.includes(forbidden), `${forbidden} was called`);

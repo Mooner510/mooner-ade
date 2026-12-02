@@ -93,7 +93,6 @@
     "ide/list": "force",
     "ide/open": "chatId path editor ide line column",
     "ide/resolve": "chatId path editor ide line column",
-    "orchestrator/overview": "",
     "picker/parent": "",
     "plugins/list": "",
     "plugins/update": "id expected",

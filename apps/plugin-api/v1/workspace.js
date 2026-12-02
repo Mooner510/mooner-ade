@@ -13,10 +13,10 @@ export const limits = Object.freeze({ sessions: 16, terminals: 8 });
 const gitOps = new Set(requests.gitOps);
 const mcpOps = new Set(['status', 'reconnect', 'toggle', 'auth', 'clearAuth', 'callback']);
 const actionFields = new Map(Object.entries(requests.actions).map(([action, names]) => [action, ['projectId', ...keys(names)]]));
-// `orchestrator`, `plugin` (a console tab) and `pinned` (editor tabs) belong to the layout too: without them a device saving the tabs would drop
-// the orchestrator tab's pin (and its rules) on every window, refuse a layout with a console tab, and unpin editor tabs. ui-state.js validates all three.
+// `plugin` (a console tab) and `pinned` (editor tabs) belong to the layout too: without them a device saving the tabs would be refused
+// a layout with a console tab, and would unpin editor tabs on every window. ui-state.js validates both.
 const pane = value => {
-  const out = pick(value, 'id kind cwd agent tabs active pinned plugin orchestrator direction children sizes');
+  const out = pick(value, 'id kind cwd agent tabs active pinned plugin direction children sizes');
   if (out?.children) out.children = map(out.children, pane);
   return out;
 };
@@ -172,7 +172,7 @@ const settingFields = [
   'gitLongEdges gitMerges gitMine gitNoMerges gitPrettyDate gitProtected gitRefsLeft gitSaturation',
   'gitSort gitTagNames gitTipPending gitUpdateMethod hintsSeen idleCompact idleCompactMinK',
   'interactiveUi keymap letterSpacing lineHeight live mcpTrust merge minimumContrast narrow none',
-  'notifyApproval notifyDone notifyLooking notifySound onboarded optionAsMeta orchestrator reviewWidth',
+  'notifyApproval notifyDone notifyLooking notifySound onboarded optionAsMeta reviewWidth',
   'rightClickPaste scrollSensitivity scrollback sidebarCompact sidebarWidth soundAttention soundDone',
   'soundVolume soundVolumeExtended statusItems statusLeft statusRight summary systemRefresh termKeys',
   'terminalBell terminalFont terminalFontSize terminalFontWeight terminalGpu terminalShell theme tips',
@@ -305,20 +305,6 @@ export function result(action, value) {
     return out;
   }
   if (action === 'app/state') return appState(value);
-  // The orchestrator panel (OrchestratorPane.tsx) on another device: what it shows, never the settings (those come with app/state).
-  if (action === 'orchestrator/overview') {
-    const out = pick(value, 'at agents waiting requests');
-    if (out?.agents) out.agents = map(out.agents, item => {
-      const agent = pick(item, 'id projectId project tabId tabTitle agent title status role permissionMode startedAt lastEventAt turnAt flags git lastRequest lastAnswer finish');
-      if (agent?.git) agent.git = pick(agent.git, 'branch dirty unpushed own folderDirty');
-      if (agent?.lastRequest) agent.lastRequest = pick(agent.lastRequest, 'at text state');
-      if (agent?.lastAnswer) agent.lastAnswer = pick(agent.lastAnswer, 'at text');
-      return agent;
-    });
-    if (out?.waiting) out.waiting = map(out.waiting, item => pick(item, 'chatId projectId kind requestId tool text at'));
-    if (out?.requests) out.requests = map(out.requests, item => pick(item, 'chatId projectId at text state'));
-    return out;
-  }
   if (action === 'recent' || action === 'recent/remove' || action === 'recent/pin') return map(value, item => pick(item, 'id root name openedAt pinned multiRepo lastOpenedAt at'));
   if (action === 'chat/cursor-sessions' || action === 'terminal/chat-sessions' || action === 'chat/cli-sessions' || action === 'chat/sessions') {
     return map(value, item => pick(item, 'id sessionId title updatedAt running chatId cwd model agent startedAt imported exact file'));

@@ -46,6 +46,8 @@ const MAX_LINE = 8 * 1024 * 1024, KEEP_EVENTS = 4000, IDLE_MS = 10 * 60_000, CUR
 let echoesSeen = false;
 const isClaudeCompact = text => /^\/compact(?:\s|$)/.test(text);
 const BACKGROUND_QUIET_MS = 3 * 60_000;
+// A chat's role in the orchestration mode (docs/ORCHESTRATOR.md), kept in its meta with the id of the orchestrator it belongs to (`orch`).
+export const CHAT_ROLES = Object.freeze(['orchestrator', 'runner']);
 export const chatFolder = (directory, id) => {
   if (typeof id !== 'string' || !ID.test(id)) throw fault('INVALID_INPUT', '잘못된 채팅 ID입니다.');
   return path.join(directory, 'chat', id);
@@ -131,6 +133,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // This chat's secret for the agent bus header (chat-prompt.js busPrompt). Made with the chat, before its first message (the agent bus may write to it
   // before it ever started) and saved with the first send, so every start of the chat gets the same prompt.
   if (!meta.busTag) meta.busTag = randomBytes(12).toString('base64url');
+  // A role belongs to an orchestrator (orchestration/store.js). One saved without it is the older per-project orchestrator: that chat is an ordinary chat now.
+  if (!CHAT_ROLES.includes(meta.role) || typeof meta.orch !== 'string' || !meta.orch) { delete meta.role; delete meta.orch; }
   const projectCwd = cwd; // the project's own folder: where /clear brings the chat back to, whatever folder (a worktree) it moved to or lost
   cwd = meta.cwd ?? cwd;
   let events = [], seq = 0;
@@ -142,7 +146,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
 
   const state = { agent, capabilities: chatCapabilities(agent), status: 'idle', model: meta.model ?? null, effort: meta.effort ?? null, worktree: meta.worktree === true, addDirs: meta.addDirs, permissionMode: meta.permissionMode ?? 'default', sandbox: meta.sandbox ?? null, network: meta.network === true, runEverything: meta.runEverything === true, sessionId: meta.sessionId ?? null, costUsd: agent === 'claude' ? meta.costBase : null, turns: 0, durationMs: 0,
     contextTokens: 0, contextWindow: null, autoCompact: null, tokens: zero(), slashCommands: [], commandInfo: [], tools: [], pending: 0, error: null, startedAt: Date.now(),
-    segmentTitles: { custom: '', ai: '', agent: '' }, chatTitle: '', liveTasks: [], ...(meta.role === 'orchestrator' && { role: 'orchestrator' }) }; // liveTasks: subagents (Agent call ids) running in the current child
+    segmentTitles: { custom: '', ai: '', agent: '' }, chatTitle: '', liveTasks: [], ...(meta.role && { role: meta.role, orch: meta.orch }) }; // liveTasks: subagents (Agent call ids) running in the current child
   // apiKey: this chat's CLI runs on an API key (Settings > AI 툴, or the user's own environment), not the CLI login. The UI then shows "API Usage"
   // instead of a share of the plan's limits. Read from what the child is launched with, so it follows the setting from the next start on.
   state.cwd = meta.worktreePath ?? cwd; // the folder the CLI runs in: the UI shows file paths under it as relative paths
@@ -370,7 +374,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const since = kept.findLastIndex(event => event.kind === 'divider');
     state.chatTitle = resolveChatTitle(state.segmentTitles, segmentUserEvents(kept, since));
   };
-  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, account: meta.account, lastAccount: meta.lastAccount, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, busTag: meta.busTag, role: meta.role, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
+  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, account: meta.account, lastAccount: meta.lastAccount, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, busTag: meta.busTag, role: meta.role, orch: meta.orch, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
   // Most calls (every send, every child close) find nothing changed: identical content is not written again. A failed write is forgotten so the next call retries.
   let lastMeta = null;
   const saveMeta = () => {
@@ -1116,7 +1120,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (protocol) {
       try {
         const servers = chatMcpServers({ chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd });
-        const instructions = agent === 'codex' ? chatPrompt(meta.interactiveUi === true, meta.fileLinks === true, agent, meta.mediaBlocks === true, meta.colorChips === true, meta.worktreeGuide === true, servers.some(server => server.name === 'agent_bus') ? meta.busTag : undefined, meta.role === 'orchestrator') : undefined;
+        const instructions = agent === 'codex' ? chatPrompt(meta.interactiveUi === true, meta.fileLinks === true, agent, meta.mediaBlocks === true, meta.colorChips === true, meta.worktreeGuide === true, servers.some(server => server.name === 'agent_bus') ? meta.busTag : undefined, meta.role) : undefined;
         const ready = await protocol.initialize({ ...meta, tokens: state.tokens }, cwd, servers, instructions);
         if (agent === 'cursor') cursorAppliedModel = ready?.modelApplied ?? null;
         if (ready?.modelRejected) { meta.model = undefined; meta.effort = undefined; await forgetRememberedModel(directory, agent); }
@@ -1428,14 +1432,17 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       return out;
     },
     lastUserInstruction() { return this.recentUserInstructions(1)[0] ?? null; },
-    // The agent bus header's secret (chat-prompt.js busPrompt) and the chat's role: 'orchestrator' for the one chat the user appointed to supervise the project (docs/ORCHESTRATOR.md).
-    // Both reach only built-in plugins (index.js pluginApi); the role is set only from the window (orchestrator/appoint).
+    // The agent bus header's secret (chat-prompt.js busPrompt) and the chat's role in the orchestration mode (docs/ORCHESTRATOR.md): 'orchestrator' for a chat
+    // the user talks to there, 'runner' for a chat one of them started, each with the id of the orchestrator it belongs to. Only the server sets it
+    // (orchestration/), never an agent or a plugin, and the tools a chat is given follow from it.
     busTag: () => meta.busTag ?? '',
     role: () => meta.role ?? '',
-    async setRole(role) {
-      const next = role === 'orchestrator' ? role : undefined;
-      if (next === meta.role) return;
-      meta.role = next; if (next) state.role = next; else delete state.role;
+    orch: () => meta.orch ?? '',
+    async setRole(role, orch) {
+      const next = CHAT_ROLES.includes(role) && typeof orch === 'string' && orch ? role : undefined, owner = next ? orch : undefined;
+      if (next === meta.role && owner === meta.orch) return;
+      meta.role = next; meta.orch = owner;
+      if (next) { state.role = next; state.orch = owner; } else { delete state.role; delete state.orch; }
       await saveMeta(); publish();
       restartWhenQuiet(); // the role is part of the system prompt: a running child picks it up when it next starts
     },
@@ -1930,7 +1937,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (configuring) throw fault('CHAT_BUSY', '모델 설정을 적용 중입니다.', 409);
       if (turnOpen || approvals.size) throw fault('CHAT_BUSY', '응답이 끝난 뒤 새 대화를 시작할 수 있습니다.', 409);
       if (state.liveTasks.length && !force) throw fault('CHAT_BACKGROUND', '백그라운드 작업이 실행 중입니다. 새 대화를 시작하면 종료됩니다.', 409);
-      if (state.sessionId) await seedChat({ directory, id: randomUUID(), events: retainedEvents(), meta: { ...snapshotMeta(), limit: undefined, busTag: undefined, role: undefined } });
+      if (state.sessionId) await seedChat({ directory, id: randomUUID(), events: retainedEvents(), meta: { ...snapshotMeta(), limit: undefined, busTag: undefined, role: undefined, orch: undefined } });
       restart();
       meta.resumeAt = undefined; meta.fork = false;
       clearApprovals(); dropSteers(false); turnOpen = false; meta.sessionId = undefined; meta.sessionAllow = undefined; meta.allowTools = undefined; meta.costBase = 0; if (meta.limit?.stop) delete meta.limit.stop; state.sessionId = null; state.costUsd = agent === 'claude' ? 0 : null; state.contextTokens = 0; state.tokens = zero(); resetLive(); state.turns = 0; state.durationMs = 0;
