@@ -29,3 +29,14 @@ test('the question names both logins and what changes', () => {
   assert.match(toLogin, /지금까지 API 키로 답했습니다/); assert.match(toLogin, /CLI 플랜으로 보내면/); assert.match(toLogin, /플랜 한도/); assert.doesNotMatch(toLogin, /토큰\)/);
   assert.deepEqual(authWords, { login: 'CLI 플랜으로', key: 'API 키로' });
 });
+
+test('with accounts the question is about the account the last turn ran on, by name, even between two keys or two plans', () => {
+  const account = extra => chat({ account: { id: 'k_b', label: '팀 키' }, lastAccount: 'k_a', lastAccountLabel: '회사 키', auth: 'key', lastAuth: 'key', ...extra });
+  const warning = authSendWarning(account(), idle);
+  assert.deepEqual(warning, { from: 'key', to: 'key', tokens: 52_000, cache: true, fromAccount: { id: 'k_a', label: '회사 키' }, toAccount: { id: 'k_b', label: '팀 키' } });
+  const text = authSendWarningText(warning);
+  assert.match(text, /지금까지 「회사 키」\(으\)로 답했습니다/); assert.match(text, /「팀 키」\(으\)로 보내면 프롬프트 캐시를/); assert.match(text, /다른 키로 API 요금/);
+  assert.equal(authSendWarning(account({ lastAccount: 'k_b' }), idle), undefined); // the same account as the last turn
+  assert.equal(authSendWarning(account({ turns: 0 }), idle), undefined);
+  assert.match(authSendWarningText(authSendWarning(account({ auth: 'login', lastAuth: 'login', account: { id: 't_x', label: 'me@x.y' }, lastAccount: 'cli', lastAccountLabel: 'CLI 로그인' }), idle)), /다른 계정의 플랜 한도/);
+});

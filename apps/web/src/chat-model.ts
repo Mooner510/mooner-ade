@@ -25,12 +25,15 @@ export type ChatState = {
   auth?: 'login' | 'key'; // the login this chat starts on: kept by /clear, switched from the usage button
   mcpServers?: { name: string; disabledTools: string[]; autoApprove: boolean }[]; // ADE-attached servers, including tools the user turned off
   lastAuth?: 'login' | 'key' | null; // the login its last turn ran on: a message that would change it asks first
+  account?: ChatAccount | null; // the account this chat runs on (agent-accounts.js), the same one until the chat itself switches; kind 'missing' when it was removed
+  lastAccount?: string | null; lastAccountLabel?: string | null; // the account its last turn ran on (id and name): a message on another one asks first
   apiCostUsd?: number; // what the turns that ran on the API key cost: real money (a plan's turns are not)
   // Claude: the prompt cache clock read from the session's transcript (same shape as the terminal's ClaudeCache); null before the first reply.
   cache?: { at: number; ttl: number; tokens: number; model: string; compactAt?: number; compacted?: { at: number; trigger: 'auto' | 'manual'; before?: number; after?: number } } | null;
 };
 // `key` keeps a block's React identity from its first streamed character to the stored message (so nothing remounts or replays its entrance);
 // `partial` marks a block that is still streaming. `slot` is a streamed tool's content-block index, `partialJson` its input so far.
+export type ChatAccount = { id: string; kind: 'cli' | 'key' | 'token' | 'codex-login' | 'missing'; label: string; hint: string };
 type BlockBase = { key?: string; partial?: boolean };
 export type AsyncQuestion = { title: string; options?: string[] | null };
 // A device that saves data (server lazy-output.js) gets a tool's input cut to its summary (`lazyInput: true`) or, in a finished turn, none of it

@@ -800,29 +800,58 @@ test('IDE paths resolve from the chat worktree or project and can be copied as a
   assert.equal((await open('missing.sql')).error.message, `파일을 찾을 수 없습니다: ${missing}`);
 });
 
-test('a chat keeps the login it started on; the setting only decides where new chats start; Claude chats can switch', async t => {
-  const { call, api } = await boot(t);
-  const key = 'sk-ant-test-12345678901234567890', open = (id, extra = {}) => call('chat/open', { id, agent: 'claude', ...extra });
+test('a chat keeps the account it started on; Settings only decides where new chats start; each chat switches on its own', async t => {
+  const { call, api } = await boot(t, { ANTHROPIC_API_KEY: '' });
+  const open = (id, extra = {}) => call('chat/open', { id, agent: 'claude', ...extra });
+  const accountOf = async id => (await open(id)).state.account;
   await call('chat/open', { id: 'no-key', agent: 'claude', auth: 'key' }, 409); // no key is registered yet
   await call('chat/open', { id: 'bad', agent: 'claude', auth: 'nope' }, 400);
-  const before = (await open('before')).state; assert.deepEqual([before.auth, before.apiKey], ['login', false]);
-  await api('agent-keys/config', { agent: 'claude', key }); // saving a key turns "new chats on the API key" on
+  await call('chat/open', { id: 'ghost', agent: 'claude', account: 'k_nothere' }, 404);
+  const before = (await open('before')).state;
+  assert.deepEqual([before.auth, before.apiKey, before.account.id, before.account.kind], ['login', false, 'cli', 'cli']);
+  const a = await api('agent-accounts/add-key', { agent: 'claude', key: 'sk-ant-test-aaaaaaaaaaaaaaaaaaaa', label: '회사 키', makeDefault: true });
+  const b = await api('agent-accounts/add-key', { agent: 'claude', key: 'sk-ant-test-bbbbbbbbbbbbbbbbbbbb' });
+  await api('agent-accounts/add-key', { agent: 'claude', key: 'sk-ant-test-bbbbbbbbbbbbbbbbbbbb' }, 409); // the same key twice
+  assert.equal(a.hint, '••••••••aaaa'); // only the last four characters ever reach the page
   const first = (await open('first')).state;
-  assert.deepEqual([first.auth, first.apiKey, first.lastAuth, first.apiCostUsd], ['key', true, null, 0]);
-  await api('agent-keys/config', { agent: 'claude', use: false });
-  const second = (await open('second')).state;
-  assert.deepEqual([second.auth, second.apiKey], ['login', false]); // the new setting
-  assert.deepEqual([(await open('first')).state.auth, (await open('first')).state.apiKey], ['key', true]); // the open chat keeps its own
-  assert.equal((await open('before')).state.auth, 'login');
-  // switching: only the login changes, and the same chat answers on the other one
-  await call('chat/set', { id: 'second', auth: 'key' });
-  assert.deepEqual([(await open('second')).state.auth, (await open('second')).state.apiKey], ['key', true]);
-  await call('chat/set', { id: 'second', auth: 'login' });
-  assert.deepEqual([(await open('second')).state.auth, (await open('second')).state.apiKey], ['login', false]);
-  await call('chat/set', { id: 'second', auth: 'key', model: 'haiku' }, 400); // alone, like the model
-  await call('chat/set', { id: 'second', auth: 'nope' }, 400);
+  assert.deepEqual([first.auth, first.apiKey, first.account.id, first.account.label], ['key', true, a.id, '회사 키']);
+  // The setting for new chats moves to B: the open chats keep theirs, only the next new chat starts on B.
+  await api('agent-accounts/default', { agent: 'claude', id: b.id });
+  assert.equal((await accountOf('first')).id, a.id);
+  assert.equal((await accountOf('before')).id, 'cli');
+  assert.equal((await accountOf('second')).id, b.id);
+  // A rename shows in the chat at once; nothing else changes.
+  await api('agent-accounts/update', { agent: 'claude', id: a.id, label: '팀 키' });
+  assert.deepEqual([(await accountOf('first')).id, (await accountOf('first')).label], [a.id, '팀 키']);
+  // Each chat switches on its own; the older 'login' | 'key' names still work.
+  await call('chat/set', { id: 'first', account: b.id });
+  assert.equal((await accountOf('first')).id, b.id);
+  assert.equal((await accountOf('second')).id, b.id);
+  await call('chat/set', { id: 'first', auth: 'login' });
+  assert.deepEqual([(await open('first')).state.auth, (await open('first')).state.apiKey, (await accountOf('first')).id], ['login', false, 'cli']);
+  await call('chat/set', { id: 'first', account: a.id, model: 'haiku' }, 400); // alone, like the model
+  await call('chat/set', { id: 'first', account: 'k_nothere' }, 404);
+  await call('chat/set', { id: 'first', auth: 'nope' }, 400);
   await call('chat/open', { id: 'cx', agent: 'codex' });
-  await call('chat/set', { id: 'cx', auth: 'key' }, 409); // Claude only
-  await api('agent-keys/config', { agent: 'claude', key: '' });
-  await call('chat/set', { id: 'second', auth: 'key' }, 409); // the key is gone
+  await call('chat/set', { id: 'cx', auth: 'key' }, 409); // no Codex key
+  // Removing an account an open chat uses is refused unless forced; the chat then says so and never moves to another account by itself.
+  await call('chat/set', { id: 'first', account: a.id });
+  await api('agent-accounts/remove', { agent: 'claude', id: a.id }, 409);
+  await api('agent-accounts/remove', { agent: 'claude', id: a.id, force: true });
+  assert.deepEqual([(await accountOf('first')).id, (await accountOf('first')).kind], [a.id, 'missing']);
+  const status = await api('agent-accounts/status');
+  assert.deepEqual(status.agents.claude.accounts.map(item => item.id), ['cli', b.id]);
+  assert.equal(status.agents.claude.defaultId, b.id);
+  assert.equal(JSON.stringify(status).includes('bbbbbbbbbbbbbbbb'), false);
+});
+
+// The migration itself is covered in agent-accounts.test.mjs; here the older single-key API still answers (plugins, an older page).
+test('the older agent-keys API still answers and adds a key that new chats start on', async t => {
+  const { api } = await boot(t, { ANTHROPIC_API_KEY: '' });
+  const legacy = await api('agent-keys/status');
+  assert.deepEqual(legacy.claude, { use: false, key: '' });
+  await api('agent-keys/config', { agent: 'claude', key: 'sk-ant-test-cccccccccccccccccccc' });
+  assert.deepEqual((await api('agent-keys/status')).claude, { use: true, key: '••••••••cccc' });
+  await api('agent-keys/config', { agent: 'claude', cacheTtl: '1h' });
+  assert.equal((await api('agent-accounts/status')).cacheTtl, '1h');
 });

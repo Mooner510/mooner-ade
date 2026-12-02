@@ -17,7 +17,7 @@ import { BtwCard, UsageCard } from './ChatCards';
 import { CacheTimer } from './CacheTimer';
 import { CliUpdateNotice } from './ClaudeUpdateNotice';
 import { cacheSendWarning, cacheSendWarningText } from './claude-cache-warning';
-import { authSendWarning, authSendWarningText, authWords } from './claude-auth-warning';
+import { authSendWarning, authSendWarningText, warningWords } from './claude-auth-warning';
 import { Hint } from './Hint';
 import { hintCandidates } from './tips';
 import { useTipNotice } from './use-notice';
@@ -1317,7 +1317,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   useEffect(() => () => { const at = drainAt.current; cancelAnimationFrame(at.frame); if (at.timer) clearTimeout(at.timer); cancelAnimationFrame(follow.current); cancelAnimationFrame(pinFrame.current); }, []);
   const apply = (next: (view: ChatView) => ChatView) => { drain(); const value = next(viewRef.current); viewRef.current = value; setView(value); };
   const [optimistic, setOptimistic] = useState<Optimistic>({}), latest = useRef<Record<string, number>>({}), seq = useRef(0);
-  const share = useUsageShare({ id, agent, enabled: visible && !view.state.apiKey, ready: view.ready, call: ctx.call, projectId: ctx.projectId, refresh: ctx.settings.usageRefresh, status: view.state.status, model: view.state.model, meter: agent === 'claude' ? view.state.costUsd ?? 0 : tokenWeight(view.state.tokens) });
+  const share = useUsageShare({ id, agent, account: view.state.account?.id, enabled: visible && !view.state.apiKey, ready: view.ready, call: ctx.call, projectId: ctx.projectId, refresh: ctx.settings.usageRefresh, status: view.state.status, model: view.state.model, meter: agent === 'claude' ? view.state.costUsd ?? 0 : tokenWeight(view.state.tokens) });
   const setDiffLayout = useCallback((diffLayout: DiffLayoutChoice) => {
     const { settings, onSettingsChange } = ctxRef.current;
     if (settings.diffLayout !== diffLayout) onSettingsChange({ ...settings, diffLayout });
@@ -2043,8 +2043,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     // The login was switched (silently) after the chat's last turn: the first message on the other one asks, like a model change does.
     const authWarning = message.startsWith('/') ? undefined : authSendWarning(view.state, { working: busy || queue.length > 0 || queueSending });
     if (authWarning) {
-      const choice = await ctx.pick(authSendWarningText(authWarning), [{ id: 'yes', label: `${authWords[authWarning.to]} 보내기`, icon: 'send' }, { id: 'back', label: `${authWords[authWarning.from]} 되돌려 보내기`, icon: 'undo' }, { id: 'no', label: '취소' }]);
-      if (choice === 'back') { try { await setChat({ id, auth: authWarning.from }); } catch (cause) { ctx.fail(cause); return false; } } else if (choice !== 'yes') return false;
+      const choice = await ctx.pick(authSendWarningText(authWarning), [{ id: 'yes', label: `${warningWords(authWarning, 'to')} 보내기`, icon: 'send' }, { id: 'back', label: `${warningWords(authWarning, 'from')} 되돌려 보내기`, icon: 'undo' }, { id: 'no', label: '취소' }]);
+      if (choice === 'back') { try { await setChat(authWarning.fromAccount ? { id, account: authWarning.fromAccount.id } : { id, auth: authWarning.from }); } catch (cause) { ctx.fail(cause); return false; } } else if (choice !== 'yes') return false;
     }
     return true;
   }
@@ -2394,7 +2394,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
             <IconButton icon="edit" label="메시지 수정" size={12} onClick={() => setEditingQueue({ item, text: item.text })} />
             <IconButton icon="x" label="메시지 취소" size={12} onClick={() => { setQueue(items => items.filter((_, i) => i !== index)); if (editingQueue?.item === item) setEditingQueue(null); }} /></li>)}</ol></div>}
       {/* On the start screen only the usage item stays (API Usage / Plan Usage), where the meter sits once the chat has turns. */}
-      <div className="chat-status-slot"><div><ChatStatusLine settings={ctx.settings} context={{ state, share }} only={empty ? ['share'] : undefined} onSettings={() => ctx.onOpenSettings(agent)} onAuth={auth => void setChat({ id, auth }).catch(ctx.fail)} onLimit={limit => ctx.call('chat/limit', { id, limit })} /></div></div>
+      <div className="chat-status-slot"><div><ChatStatusLine settings={ctx.settings} context={{ state, share }} only={empty ? ['share'] : undefined} onSettings={() => ctx.onOpenSettings(agent)} onAccount={account => void setChat({ id, account }).catch(ctx.fail)} onLimit={limit => ctx.call('chat/limit', { id, limit })} /></div></div>
       {/* While a card waits for an answer (plan, permission, question) the card is the input: the composer steps aside and comes back as it was. */}
       <div ref={composer} className={`chat-composer${hint === 'keystash' || hint === 'keyturn' ? ' hint-anchor' : ''}`} hidden={view.approvals.length > 0} data-compact={oneLine || undefined} data-shell={isShellDraft(text) || undefined} data-feedback-region="채팅 입력창" onPointerDownCapture={() => ctx.keepChatAfterMerge?.(id)}>
         {matches.length > 0 && <ul className="chat-commands" role="listbox" aria-label="슬래시 명령">{matches.map((item, index) => <li key={item.name} role="option" aria-selected={index === menuAt} data-group-start={index === 0 || matches[index - 1].group !== item.group ? item.group : undefined}>
@@ -2565,7 +2565,7 @@ function ChatStatusRow({ active, visible, effort, tokens, label }: { active: boo
 function ContextRing({ state, ctx, active, agent, chatId }: { state: ChatState; ctx: ChatCtx; active: boolean; agent: 'claude' | 'codex' | 'cursor'; chatId: string }) {
   const { settings } = ctx, gauge = contextGauge(state), percent = gauge.percent, radius = 10.25, length = 2 * Math.PI * radius, panel = `chat-usage-${useId()}`;
   const usageProvider = agent === 'codex' ? 'codex' : agent === 'cursor' ? 'cursor' : 'claude';
-  const { usage, loading, load } = useUsage(usageProvider, ctx.projectId, active, settings.usageRefresh);
+  const { usage, loading, load } = useUsage(usageProvider, ctx.projectId, active, settings.usageRefresh, state.account?.id);
   const windows = usage ? (agent === 'cursor' ? usage.windows : (settings.claudeSession ? usage.windows : usage.windows.filter(item => item.key !== 'session'))) : [];
   const supported = state.capabilities?.context !== false;
   const shown = supported && contextReported(state);
