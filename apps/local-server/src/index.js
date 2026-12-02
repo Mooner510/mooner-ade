@@ -57,6 +57,7 @@ import { MAX_CHAT_IMAGES, MAX_CHAT_SEND_BODY, MAX_IMAGE_BASE64, MAX_PREVIEW_CHAR
 import { signatureGuard } from './agent-signature.js';
 import { claudeBusy } from './claude-busy.js';
 import { createWakaTime, PULSE } from './wakatime.js';
+import { perfCounters } from './perf-counters.js';
 import { createAgentKeys } from './agent-keys.js';
 import { createApiSpend } from './api-spend.js';
 import { createAccountResolver, createUsage } from './usage.js';
@@ -291,7 +292,10 @@ function send(socket, value, text) {
 function deliver(socket, value, text) {
   if (socket.readyState !== 1) return;
   const outgoing = socket.workspaceContract ? socket.workspaceContract.event(value) : value;
-  if (outgoing) socket.send(outgoing === value && text ? text() : JSON.stringify(outgoing));
+  if (!outgoing) return;
+  const body = outgoing === value && text ? text() : JSON.stringify(outgoing);
+  perfCounters?.ws(value.type, body.length);
+  socket.send(body);
 }
 // Every outbound message carries its project so a socket subscribed to several projects can route it.
 function broadcast(project, value) {
@@ -1003,6 +1007,7 @@ async function route(action, input, project, plugin = null) {
   if (action === 'project/clone') return snapshot(await cloneProject(input));
   if (action === 'project/create') return snapshot(await createProject(input));
   if (action === 'dialog/folder') return chooseFolder(input);
+  if (action === 'perf/counters' && perfCounters) return perfCounters.snapshot({ reset: input?.reset === true });
   if (action === 'wakatime/status') return wakatime.status();
   if (action === 'wakatime/config') return wakatime.writeConfig(input);
   if (action === 'agent-keys/status') return agentKeys.status();
@@ -1794,6 +1799,7 @@ const server = http.createServer(async (request, response) => {
         value = await recordClientError(input);
       } else {
         if (!authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
+        perfCounters?.api(url.pathname.slice(5));
         value = await route(url.pathname.slice(5), input, projects.get(input.projectId));
       }
       response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(value));
