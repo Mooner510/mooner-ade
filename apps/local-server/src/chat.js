@@ -296,7 +296,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // `cursorSurfaceLive` flips once that pick is echoed, and only then do the new model's Effort and options replace the ones on screen (one change, not two).
   let cursorModelHold = null, cursorSurfaceLive = true, cursorModeHold = null, cursorAppliedModel = null;
   const copiedBlobs = new Set(); // blob ids already archived for this chat; later checkpoints only copy what is new
-  let child = null, protocol = null, closed = false, turnOpen = false, followText = '', turnSeq = 0, restartAfterTurn = false, idleTimer = null, writing = Promise.resolve(), publishTimer = null, lastCommandOutput = null;
+  let child = null, protocol = null, closed = false, turnOpen = false, followText = '', turnSeq = 0, restartAfterTurn = false, idleTimer = null, idleStopped = null, writing = Promise.resolve(), publishTimer = null, lastCommandOutput = null;
   let reopened = false, activityTimer = null; // reopened: the turn is "open" only because background output arrived after a `result`
   let compacting = false; // the CLI is summarizing: it says nothing for up to minutes, so a reopened turn must not fall back to idle meanwhile
   // Claude: the message streaming right now per subagent ('' = main thread). Text deltas name no message; they belong to the latest start of their own stream.
@@ -436,7 +436,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // and comes back with session/load. `idleMs` (tests) sets the wait for every agent.
     clearTimeout(idleTimer);
     // Background subagents live in the child: it is kept while any of them runs (a silent leak of `liveTasks` ends with the child's exit or the chat's close).
-    if (child && quiet()) { const proc = child; idleTimer = setTimeout(() => { if (child === proc && quiet()) killAgentTree(proc); }, idleMs ?? (agent === 'cursor' ? CURSOR_IDLE_MS : IDLE_MS)); idleTimer.unref(); }
+    if (child && quiet()) { const proc = child; idleTimer = setTimeout(() => { if (child === proc && quiet()) { idleStopped = proc; killAgentTree(proc); } }, idleMs ?? (agent === 'cursor' ? CURSOR_IDLE_MS : IDLE_MS)); idleTimer.unref(); }
   };
   // The view of the world the status line shows, derived from events so that a replayed transcript gives the same numbers.
   function fold(event, replay = false) {
@@ -1102,7 +1102,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const wasTurn = turnOpen;
       child = null; protocol?.dispose(); protocol = null; turnOpen = false; reopened = false; compacting = false; clearTimeout(activityTimer); clearApprovals(); controls.clear(); dropSteers(); streamIds.clear(); toolInputSize.clear(); state.liveTasks = []; foregroundTasks.clear(); subTools.clear(); // A turn cut off before its result still spent these tokens.
       nextMessage(null); state.tokens = addTokens(state.tokens, turnDone); resetLive();
-      const abort = !closed && !agentExitBenign(code, signal);
+      // The idle stop is ADE's own doing: on Windows taskkill ends the CLI with exit code 1, which is not a failure to show.
+      const abort = !closed && idleStopped !== proc && !agentExitBenign(code, signal);
       const fail = (message, { store = true } = {}) => {
         state.error = message;
         if (store) emit({ kind: 'error', message, recoverable: canRetryTurn() });
