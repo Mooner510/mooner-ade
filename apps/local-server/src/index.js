@@ -2,6 +2,7 @@ import { pluginApi as pluginRegistry } from '../../plugin-api/active.js';
 import { listenMcpHttp } from '../../desktop/builtin-plugins/mcp-shared.mjs';
 import { feedbackMcpDefinition } from './feedback-mcp.js';
 import { createMcpGateway } from './mcp-gateway.js';
+import { createSystemInfo } from './system-info.js';
 import http from 'node:http';
 import { promises as fs } from 'node:fs';
 import fsSync from 'node:fs';
@@ -838,20 +839,8 @@ function branchFromHeader(header) {
   if (!header || header.startsWith('HEAD (')) return null;
   return header.replace(/ \[[^\]]*\]$/, '').split('...')[0];
 }
-// CPU usage is the busy share between two samples, so each call reports the time since the previous one.
-let cpuSample = os.cpus().map(cpu => ({ ...cpu.times }));
-function systemInfo() {
-  const now = os.cpus().map(cpu => ({ ...cpu.times }));
-  let busy = 0, total = 0;
-  now.forEach((times, index) => {
-    const before = cpuSample[index] || times;
-    const all = Object.values(times).reduce((a, b) => a + b, 0) - Object.values(before).reduce((a, b) => a + b, 0);
-    total += all; busy += all - (times.idle - before.idle);
-  });
-  cpuSample = now;
-  const memory = { total: os.totalmem(), used: os.totalmem() - os.freemem() };
-  return { cpu: total > 0 ? Math.round(busy / total * 100) : 0, cores: now.length, memory, uptime: Math.round(os.uptime()), platform: process.platform, hostname: os.hostname() };
-}
+// One reading shared by every window (system-info.js).
+const systemInfo = createSystemInfo();
 // `owner/repo`, https://github.com/owner/repo(.git) and git@github.com:owner/repo(.git) are accepted; anything else could point git at another transport.
 function parseGithubRepo(value) {
   const raw = text(value, 'GitHub 저장소').trim();

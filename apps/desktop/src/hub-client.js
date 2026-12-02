@@ -69,17 +69,17 @@ export function createHubClient({ store, baseUrl = process.env.ADE_HUB_URL || DE
   const origin = base?.origin ?? null;
   const unavailable = () => fail('MoonerADE Hub 주소가 올바르지 않습니다(https 주소여야 합니다).', 'HUB_UNAVAILABLE');
 
-  async function request(path, { method = 'GET', body, token = null, accept = 'application/json', timeout = timeoutMs, what = '요청' } = {}) {
+  async function request(path, { method = 'GET', body, token = null, accept = 'application/json', timeout = timeoutMs, what = '요청', headers: extra } = {}) {
     if (!origin) throw unavailable();
-    const headers = { Accept: accept, 'User-Agent': USER_AGENT, ...(body !== undefined && { 'Content-Type': 'application/json' }), ...(token && { Authorization: `Bearer ${token}` }) };
+    const headers = { ...extra, Accept: accept, 'User-Agent': USER_AGENT, ...(body !== undefined && { 'Content-Type': 'application/json' }), ...(token && { Authorization: `Bearer ${token}` }) };
     let response;
     try { response = await fetchImpl(new URL(path, origin), { method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(timeout) }); }
     catch (error) {
       if (error?.name === 'TimeoutError' || error?.name === 'AbortError') throw fail(`MoonerADE Hub가 제때 응답하지 않아 ${what}하지 못했습니다.`, 'TIMEOUT');
       throw fail(`MoonerADE Hub에 연결할 수 없어 ${what}하지 못했습니다. 인터넷 연결을 확인하세요.`, 'NETWORK');
     }
-    // The Hub answers directly; a redirect would carry the token somewhere else.
-    if (response.status >= 300 && response.status < 400) { await response.body?.cancel().catch(() => {}); throw fail('MoonerADE Hub가 예상하지 못한 주소로 보내 요청을 중단했습니다.', 'HTTP'); }
+    // The Hub answers directly; a redirect would carry the token somewhere else (a 304 is no redirect: it answers an If-None-Match).
+    if (response.status >= 300 && response.status < 400 && response.status !== 304) { await response.body?.cancel().catch(() => {}); throw fail('MoonerADE Hub가 예상하지 못한 주소로 보내 요청을 중단했습니다.', 'HTTP'); }
     return response;
   }
   // { code, message } of the Hub's error body (`{"error":{"code","message"}}`), codes with dashes and underscores alike.
@@ -172,6 +172,25 @@ export function createHubClient({ store, baseUrl = process.env.ADE_HUB_URL || DE
     return response;
   }
 
+  // A GET the Hub may answer with 304 (If-None-Match, from the ETag of the last answer): `{ cached }` is what was parsed from that answer, `{ response }` a
+  // new one. Kept in memory per path and device, a few at most; a Hub that sends no ETag is simply asked in full every time.
+  const etags = new Map();
+  async function authedCached(path, options) {
+    const device = session()?.deviceId ?? '', hit = etags.get(path);
+    const usable = hit && hit.device === device ? hit : null;
+    const response = await authed(path, { ...options, ...(usable && { headers: { 'If-None-Match': usable.etag } }) });
+    if (response.status === 304 && usable) { await response.body?.cancel().catch(() => {}); return { cached: usable.value }; }
+    return { response };
+  }
+  // What was parsed from `response` is kept for the next conditional request, when the Hub sent an ETag.
+  function rememberEtag(path, response, value) {
+    const etag = response.headers.get('etag');
+    etags.delete(path);
+    if (!etag || etag.length > 200) return;
+    etags.set(path, { etag, device: session()?.deviceId ?? '', value });
+    if (etags.size > 32) etags.delete(etags.keys().next().value);
+  }
+
   const versionQuery = versions => versions?.length ? `?apiVersions=${versions.join(',')}` : '';
   const assetQuery = found => found.apiVersion === undefined ? '' : '?' + new URLSearchParams({
     apiVersion: String(found.apiVersion), version: found.version, sha256: found.sha256
@@ -232,12 +251,15 @@ export function createHubClient({ store, baseUrl = process.env.ADE_HUB_URL || DE
         try { const response = await request('/v1/me', { method: 'DELETE', token: current.access, timeout: 10_000, what: '로그아웃' }); await response.body?.cancel().catch(() => {}); } catch { /* the device stays on the account's list until it is removed there */ }
       }
       save(null);
+      etags.clear();
     },
 
     // ---- plugins ------------------------------------------------------------------------------------------------------
     // Everything the Hub serves this account: { plugins: [entry], checkedAt }.
     async catalog(versions) {
-      const response = await authed(`/v1/plugins${versionQuery(versions)}`, { what: '플러그인 목록을 받지' });
+      const path = `/v1/plugins${versionQuery(versions)}`;
+      const { response, cached } = await authedCached(path, { what: '플러그인 목록을 받지' });
+      if (cached) return { ...cached, checkedAt: now() };
       if (!response.ok) throw await statusError(response, '플러그인 목록을 받지');
       const body = await readJson(response, '플러그인 목록');
       if (!Array.isArray(body?.plugins)) throw fail('MoonerADE Hub의 플러그인 목록이 올바르지 않습니다.', 'HTTP');
@@ -246,7 +268,9 @@ export function createHubClient({ store, baseUrl = process.env.ADE_HUB_URL || DE
       const managedIds = Array.isArray(body.managedIds)
         ? body.managedIds.slice(0, MAX_PLUGINS).filter(id => typeof id === 'string' && PLUGIN_ID.test(id))
         : plugins.map(entry => entry.id);
-      return { plugins, managedIds, incompatible: entries(body.incompatible), checkedAt: now() };
+      const list = { plugins, managedIds, incompatible: entries(body.incompatible), checkedAt: now() };
+      rememberEtag(path, response, list);
+      return list;
     },
     // The notes this account may read for app version `appVersion`: [{ version, date, items }], newest first. The Hub already holds back newer
     // versions and betas this app may not see, and the window shows them only on the entries that exist in the public changelog.
@@ -262,12 +286,16 @@ export function createHubClient({ store, baseUrl = process.env.ADE_HUB_URL || DE
     // The same call plugin-updates.js createGithub().latest makes: what the Hub has now for plugin `id`.
     async latest(_source, id, { apiVersions } = {}) {
       if (!PLUGIN_ID.test(String(id))) throw fail('플러그인 id가 올바르지 않습니다.', 'NOT_FOUND');
-      const response = await authed(`/v1/plugins/${id}${versionQuery(apiVersions)}`, { what: '업데이트를 확인' });
+      const path = `/v1/plugins/${id}${versionQuery(apiVersions)}`;
+      const { response, cached } = await authedCached(path, { what: '업데이트를 확인' });
+      if (cached) return { ...cached };
       if (response.status === 404) { await response.body?.cancel().catch(() => {}); throw fail(`MoonerADE Hub에 ${id} 플러그인이 없습니다.`, 'MISSING'); }
       if (!response.ok) throw await statusError(response, '업데이트를 확인');
       const entry = validEntry(await readJson(response, '플러그인 정보'));
       if (!entry || entry.id !== id) throw fail('MoonerADE Hub의 플러그인 정보가 올바르지 않습니다.', 'HTTP');
-      return { ...entry, via: 'hub', asset: { name: `${id}-${entry.version}.zip` } };
+      const found = { ...entry, via: 'hub', asset: { name: `${id}-${entry.version}.zip` } };
+      rememberEtag(path, response, found);
+      return found;
     },
     // The zip `latest` found, checked against the checksum the Hub listed: { data, sha256 }.
     async download(found) {
