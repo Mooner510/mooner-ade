@@ -98,7 +98,7 @@ test('a chat of the orchestration mode starts every shell command in its own fol
   assert.equal(ROLE_ENV.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR, '1');
   // The orchestrator hands the work out: no shell, no file writes, no subagents or web, and only ADE's MCP servers. A runner keeps all of them.
   const denied = JSON.parse(await readFile(orchestrator.settingsFile, 'utf8')).permissions?.deny ?? [];
-  for (const tool of ['Bash', 'Edit', 'Write', 'Agent', 'Task', 'WebFetch', 'WebSearch', 'Glob', 'Grep', 'Workflow', 'ScheduleWakeup']) assert.ok(denied.includes(tool), tool);
+  for (const tool of ['Bash', 'Edit', 'Write', 'Agent', 'Task', 'WebFetch', 'WebSearch', 'Glob', 'Grep', 'Workflow', 'ScheduleWakeup', 'RemoteTrigger', 'PublishPlugin']) assert.ok(denied.includes(tool), tool);
   assert.ok(!denied.includes('Read') && !ORCHESTRATOR_DENY.includes('ToolSearch'), 'attachments are still read, and its deferred tools still found');
   assert.equal(JSON.parse(await readFile(runner.settingsFile, 'utf8')).permissions?.deny?.includes('Bash') ?? false, false);
   assert.deepEqual([orchestrator.strictMcp, runner.strictMcp, plain.strictMcp], [true, undefined, undefined]);

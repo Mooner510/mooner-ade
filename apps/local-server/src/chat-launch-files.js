@@ -27,7 +27,9 @@ export const roleSettings = role => role === 'runner' || role === 'orchestrator'
 // ADE's MCP servers (`--strict-mcp-config`): the user's own servers (mail, wiki, trackers) are for the runners.
 export const ORCHESTRATOR_DENY = Object.freeze(['Bash', 'PowerShell', 'BashOutput', 'KillShell', 'Monitor', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Glob', 'Grep', 'WebFetch', 'WebSearch',
   // Work it would start itself instead of a runner: subagents and workflows, worktrees, and its own timers (the queue, queue_add, is the orchestrator's).
-  'Agent', 'Task', 'Workflow', 'SendMessage', 'ListAgents', 'TaskStop', 'TaskOutput', 'EnterWorktree', 'ExitWorktree', 'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup', 'DesignSync']);
+  'Agent', 'Task', 'Workflow', 'SendMessage', 'ListAgents', 'TaskStop', 'TaskOutput', 'EnterWorktree', 'ExitWorktree', 'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup', 'DesignSync',
+  // Outward actions a real run still showed it (CLI 2.1.335): cloud agents, publishing a plugin or a guide.
+  'RemoteTrigger', 'PublishPlugin', 'ShareOnboardingGuide']);
 
 export function chatLaunchFiles(dataRoot) {
   const shared = path.join(dataRoot, 'launch');
