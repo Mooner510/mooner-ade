@@ -97,6 +97,8 @@ type CommandInfo = { name: string; description: string; hint?: string };
 
 const PROVIDER_LABELS = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor' } as const;
 const MODES = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
+// An orchestrator runs only in the automatic mode or Bypass (the server enforces it too, chat.js ORCHESTRATOR_MODES).
+const ORCHESTRATOR_MODES = ['auto', 'bypassPermissions'];
 // Codex's sandbox is its own setting, apart from the approval mode: null follows the mode. Workspace-write has a network switch, shown as its own entry.
 const sandboxOptions = [
   { value: 'follow', label: '샌드박스: 모드에 따름', icon: 'security', hint: '기본/편집 허용/자동은 작업 폴더 쓰기, Bypass는 전체 접근, 계획은 읽기 전용' },
@@ -120,7 +122,7 @@ const cycleMode = (modes: string[], mode: string) => { const ring = modes.filter
 // A chat state patch that only moves the running turn's counters (the server publishes one several times a second while a turn streams).
 const LIVE_KEYS = new Set(['tokens', 'costUsd', 'apiCostUsd', 'limit']);
 const liveTick = (message: any) => message.type === 'chat/state' && message.delta && Object.keys(message.delta).every(key => LIVE_KEYS.has(key));
-const nextMode = (mode: string) => ({ default: 'acceptEdits', acceptEdits: 'plan', plan: 'auto', auto: 'default' } as Record<string, string>)[mode] ?? 'default';
+const nextMode = (mode: string, modes: string[]) => { const next = ({ default: 'acceptEdits', acceptEdits: 'plan', plan: 'auto', auto: 'default' } as Record<string, string>)[mode] ?? 'default'; return modes.includes(next) ? next : cycleMode(modes, mode); };
 // What the CLI offers, asked of the local server once per page load (chat/models: alias -> concrete id, plus the CLI's own model list).
 // Until it answers (or when the CLI has no list), the three aliases and Fable stand in.
 const baseCatalog = (aliases: Record<string, string> = {}): CatalogModel[] => [
@@ -984,7 +986,7 @@ function PlanActions({ modes, choices = true, onAnswer, onBack, keys, revise = 0
   </footer>;
   // Like Claude Code: two ways to approve, differing only in the permission mode the run continues in. Auto (the CLI decides) is the default
   // choice; "edits allowed" lets file edits through and still asks for commands. Without auto mode the edit choice becomes the primary one.
-  const auto = modes.includes('auto');
+  const auto = modes.includes('auto'), edits = modes.includes('acceptEdits') || !auto;
   // Cursor's plan has no permission mode to pick. A revision is the next user message, not a mode choice.
   if (!choices) return <footer className="plan-actions">
     {onBack && <button type="button" className="plan-back" onClick={onBack}>돌아가기</button>}
@@ -997,7 +999,7 @@ function PlanActions({ modes, choices = true, onAnswer, onBack, keys, revise = 0
     {onBack && <button type="button" className="plan-back" onClick={onBack}>돌아가기</button>}
     <button type="button" className="secondary plan-back" onClick={() => setRevising(true)}>수정 요청…<CardKey label={keys?.more} /></button>
     {keys && !onBack && !noKeyboard() && <span className="card-key-note">거부하고 중단<kbd>Esc</kbd></span>}
-    <button type="button" className={auto ? 'secondary' : 'primary'} onClick={() => onAnswer(true, { mode: 'acceptEdits' })} title="파일 편집 자동 허용, 명령 실행 확인">편집 허용으로 승인<CardKey label={auto ? keys?.allowMore : keys?.allow} /></button>
+    {edits && <button type="button" className={auto ? 'secondary' : 'primary'} onClick={() => onAnswer(true, { mode: 'acceptEdits' })} title="파일 편집 자동 허용, 명령 실행 확인">편집 허용으로 승인<CardKey label={auto ? keys?.allowMore : keys?.allow} /></button>}
     {auto && <button type="button" className="primary" onClick={() => onAnswer(true, { mode: 'auto' })} title="CLI 자동 승인 판단">자동 모드로 승인<CardKey label={keys?.allow} /></button>}
   </footer>;
 }
@@ -1354,7 +1356,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // What the user just did shows before the PC answers (on a phone that round trip is long): settings picked (`optimistic`), and a message on its way counts as
   // the turn running, until the server's own state and message take over.
   const lastItem = view.items[view.items.length - 1], sending = lastItem?.kind === 'user' && Boolean(lastItem.pending);
-  const shownState = withOptimistic(view.state, optimistic), state = sending && shownState.status === 'idle' ? { ...shownState, status: 'working' as const } : shownState, caps = state.capabilities, modes = caps?.permissionModes ?? (agent === 'cursor' ? ['default', 'plan', 'ask'] : MODES), effortOptions = caps?.efforts?.length ? caps.efforts : agent === 'claude' ? efforts : caps?.efforts ?? [],
+  const shownState = withOptimistic(view.state, optimistic), state = sending && shownState.status === 'idle' ? { ...shownState, status: 'working' as const } : shownState, caps = state.capabilities, offered = caps?.permissionModes ?? (agent === 'cursor' ? ['default', 'plan', 'ask'] : MODES), modes = embed === 'orchestrator' ? offered.filter(mode => ORCHESTRATOR_MODES.includes(mode)) : offered, effortOptions = caps?.efforts?.length ? caps.efforts : agent === 'claude' ? efforts : caps?.efforts ?? [],
     cursorOptions = agent === 'cursor' ? (caps?.configOptions ?? []).filter(option => option.id !== 'model' && option.id !== 'mode' && option.category !== 'model' && option.category !== 'mode') : [],
     maxOption = cursorOptions.find(option => isCursorMax(option) && option.options.length >= 2), contextOption = cursorOptions.find(option => option.id === 'context'), maxContext = !maxOption && contextOption ? contextEnds(contextOption) : null,
     setOption = (configId: string, value: string) => void setChat({ id, configOption: { configId, value } }).catch(ctx.fail),
@@ -2400,7 +2402,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     {resumeOpen && <ResumeModal agent={agent} exclude={id} call={ctx.call} isOpen={ctx.isOpen} onClose={() => setResumeOpen(false)} onPick={choice => void pickResume(choice)} />}
     {modelsOpen && <ModelsModal projectId={ctx.projectId} current={modelValue(selectedModel, aliases)} call={ctx.call} agent={agent} id={id} fallback={catalog} aliases={aliases} settings={ctx.settings} onSettingsChange={ctx.onSettingsChange} onClose={() => setModelsOpen(false)} onPick={value => { setModelsOpen(false); void chooseModel(value).catch(ctx.fail); }} />}
     <div className="chat-start-slot chat-greeting" inert={!startScreen} aria-hidden={!startScreen}>
-      <div><div className="chat-empty"><h2><span className="chat-empty-mark"><Icon name={agent} size={32} /></span><span className="chat-empty-text">{greeting.split(/(?<=[.?!])\s+/).map(line => <span key={line}>{line}</span>)}</span></h2></div></div>
+      <div><div className="chat-empty"><h2><span className="chat-empty-mark"><Icon name={agent} size={32} /></span><span className="chat-empty-text">{greeting.split(/(?<=[.?!])\s+/).map(line => <span key={line}>{line}</span>)}</span></h2>{embed === 'orchestrator' && <p className="chat-empty-hint">하고 싶은 일을 적어 주세요. 작업으로 나눠 러너에게 맡기고, 진행은 보드에 보여 드립니다.<br />예: "결제 모듈의 실패 테스트를 고쳐 줘"</p>}</div></div>
     </div>
     <div className="chat-dock">
       {away && <button type="button" className="chat-jump" aria-label="맨 아래로 이동" title={`맨 아래로 (${keyName('threadBottom')})`} onClick={() => { jumpToEnd(); setPicked('keyturn'); }}><Icon name="arrowDown" size={16} /></button>}
@@ -2475,7 +2477,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
               event.currentTarget.blur();
               return;
             }
-            if (event.key === 'Tab' && event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) { event.preventDefault(); hintSeen('keymode'); void chooseMode(agent === 'claude' ? nextMode(state.permissionMode) : cycleMode(modes, state.permissionMode)).catch(ctx.fail); return; }
+            if (event.key === 'Tab' && event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) { event.preventDefault(); hintSeen('keymode'); const next = agent === 'claude' ? nextMode(state.permissionMode, modes) : cycleMode(modes, state.permissionMode); if (next && next !== state.permissionMode) void chooseMode(next).catch(ctx.fail); return; }
             if (matches.length) {
               if (plain && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); setMenuAt(index => (index + (event.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length); return; }
               // Enter on a command typed out in full that takes no argument (/usage, /cost…) runs it at once instead of only completing it.

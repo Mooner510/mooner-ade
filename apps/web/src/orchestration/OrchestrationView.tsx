@@ -94,7 +94,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   return <section className="orch" hidden={!active} aria-label="오케스트레이션" data-feedback-region="오케스트레이션" data-layout={layout}>
     {error && !state && <div className="orch-fail" role="alert"><span>{error}</span><button type="button" className="secondary" onClick={() => void refreshOrchestration()}>다시 시도</button></div>}
     {folders && <DevFolders active={active} onConfirm={devFolders => setSettings(all => ({ ...all, orchestration: { ...all.orchestration, devFolders, devFoldersSet: true } }))} report={report} />}
-    {state && !folders && !list.length && <NewOrchestrator first projects={projects} settings={settings} onDone={onSelect} report={report} />}
+    {state && !folders && !list.length && <NewOrchestrator first projects={projects} onDone={onSelect} report={report} />}
     {state && !folders && list.length > 0 && <div className="orch-body" data-board={hasBoard || undefined}>
       {hasBoard && board && <TaskList board={board} selected={task?.id ?? ''} project={project?.root ?? ''} layout={layout} onSelect={selectTask} onProject={selectProject} onRunner={readRunner} onLayout={setLayout} report={report} />}
       {current && <Inbox orch={current} state={state} settings={settings} report={report} onRunner={board ? readRunner : undefined} />}
@@ -107,7 +107,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
       </div>
       {runner && current && <RunnerDrawer key={runner.id} orchId={current.id} runner={runner} hub={hub} active={active} settings={settings} onSettingsChange={setAll} onOpenSettings={onOpenSettings} pick={pick} report={report} onOpenInAde={openInAde} onClose={closeRunner} />}
     </div>}
-    {creating && state && list.length > 0 && <NewOrchestrator projects={projects} settings={settings} onDone={id => { setCreating(false); if (id) onSelect(id); }} onCancel={() => setCreating(false)} report={report} />}
+    {creating && state && list.length > 0 && <NewOrchestrator projects={projects} onDone={id => { setCreating(false); if (id) onSelect(id); }} onCancel={() => setCreating(false)} report={report} />}
     {quick && createPortal(<QuickInput key={quick.key} request={quick.request} onClose={() => setQuick(now => now?.key === quick.key ? null : now)} />, document.body)}
   </section>;
 });

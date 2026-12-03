@@ -48,6 +48,11 @@ const isClaudeCompact = text => /^\/compact(?:\s|$)/.test(text);
 const BACKGROUND_QUIET_MS = 3 * 60_000;
 // A chat's role in the orchestration mode (docs/ORCHESTRATOR.md), kept in its meta with the id of the orchestrator it belongs to (`orch`).
 export const CHAT_ROLES = Object.freeze(['orchestrator', 'runner']);
+// An orchestrator works on its own (it starts runners, writes the board, answers the bus), so it runs only in the automatic mode or Bypass; any
+// other mode (a saved one, Settings' default for new chats, a pick from the bar) becomes the automatic mode. Runners and other chats keep every mode.
+export const ORCHESTRATOR_MODES = Object.freeze(['auto', 'bypassPermissions']);
+export const orchestratorMode = mode => ORCHESTRATOR_MODES.includes(mode) ? mode : 'auto';
+const ORCHESTRATOR_MODE_FAULT = '오케스트레이터는 자동 모드와 Bypass 모드만 쓸 수 있습니다.';
 export const chatFolder = (directory, id) => {
   if (typeof id !== 'string' || !ID.test(id)) throw fault('INVALID_INPUT', '잘못된 채팅 ID입니다.');
   return path.join(directory, 'chat', id);
@@ -405,7 +410,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // The API Usage figure grows with the running turn too (the in-flight part is billed to the key), so it moves live like the session cost.
     const costUsd = typeof base === 'number' ? base + inflight : base;
     const mcpServers = chatMcpServers({ chatId: id, projectId, agent }).map(server => ({ name: server.name, disabledTools: [...(server.disabledTools ?? [])], autoApprove: server.autoApprove === true }));
-    return { ...state, tokens, costUsd, apiCostUsd: state.apiKey ? keyTotal() + inflight : state.apiCostUsd, pending: approvals.size, recoverable: canRetryTurn(), mcpServers,
+    return { ...state, ...(meta.role === 'orchestrator' && { capabilities: { ...state.capabilities, permissionModes: state.capabilities.permissionModes.filter(mode => ORCHESTRATOR_MODES.includes(mode)) } }), tokens, costUsd, apiCostUsd: state.apiKey ? keyTotal() + inflight : state.apiCostUsd, pending: approvals.size, recoverable: canRetryTurn(), mcpServers,
       limit: meta.limit ? limitView(meta.limit, { ...limitNow, ...(typeof costUsd === 'number' && { cost: costUsd }) }) : null, limitOptions: limitOptions({ agent, cost: state.capabilities.cost, apiKey: state.apiKey }),
       ...(agent === 'claude' && { idleCompact: { chat: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : null, on: idleSetting().on } }) };
   };
@@ -579,6 +584,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   }
   if (agent === 'codex' && meta.effort !== undefined) state.effort = meta.effort;
   if (agent === 'claude' && meta.permissionMode !== undefined) state.permissionMode = meta.permissionMode; // a mode picked since (or reported by the CLI) wins over older events
+  if (meta.role === 'orchestrator') meta.permissionMode = state.permissionMode = orchestratorMode(state.permissionMode);
   refreshChatTitle();
   state.sessionId = meta.sessionId ?? null;
   let surfaceSuppressed = false;
@@ -1475,6 +1481,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (next === meta.role && owner === meta.orch) return;
       meta.role = next; meta.orch = owner;
       if (next) { state.role = next; state.orch = owner; } else { delete state.role; delete state.orch; }
+      // Becoming an orchestrator moves the chat into its modes; the restart below gives a running child the new mode (Codex reads it with every turn).
+      if (next === 'orchestrator') meta.permissionMode = state.permissionMode = orchestratorMode(state.permissionMode);
       await saveMeta(); publish();
       restartWhenQuiet(); // the role is part of the system prompt: a running child picks it up when it next starts
     },
@@ -1586,13 +1594,15 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       }
       // Approving a Claude plan can also pick the mode to work in (auto, accept edits); anything else just returns to the mode before the plan.
       const planMode = agent === 'claude' && pending.tool === 'ExitPlanMode' && answer.allow === true && answer.mode ? answer.mode : undefined;
-      if (planMode !== undefined && (!PERMISSION_MODES.includes(planMode) || planMode === 'plan' || planMode === 'bypassPermissions')) throw fault('INVALID_INPUT', '계획 승인 후 사용할 수 없는 권한 모드입니다.');
+      if (planMode !== undefined && (!PERMISSION_MODES.includes(planMode) || planMode === 'plan' || planMode === 'bypassPermissions' || (meta.role === 'orchestrator' && !ORCHESTRATOR_MODES.includes(planMode)))) throw fault('INVALID_INPUT', '계획 승인 후 사용할 수 없는 권한 모드입니다.');
       const toolMode = planMode === undefined ? answer.mode : undefined;
       if (toolMode !== undefined && (toolMode !== 'auto' || answer.allow !== true || answer.always === true || answer.allowTool === true ||
         (agent !== 'claude' && agent !== 'codex') || !state.capabilities.permissionModes.includes(toolMode) || pending.questions ||
         !toolAllowable(pending.tool) || pending.tool === '계획 승인')) throw fault('INVALID_INPUT', '이 요청은 자동 모드로 변경할 수 없습니다.');
       if (answer.allowTool === true && (agent !== 'claude' || !toolAllowable(pending.tool))) throw fault('INVALID_INPUT', '이 요청은 도구 전체 허용을 지원하지 않습니다.');
-      if (agent === 'claude' && answer.allow === true) ownMode = planMode ?? toolMode ?? (answer.always === true ? uiPermissionMode(alwaysSuggestions(pending.tool, pending.suggestions).find(item => item.type === 'setMode')?.mode) : undefined);
+      // "Always allow" can carry a mode switch (allow all edits): an orchestrator keeps the rules and drops a switch out of its modes.
+      const always = () => alwaysSuggestions(pending.tool, pending.suggestions).filter(item => item.type !== 'setMode' || meta.role !== 'orchestrator' || ORCHESTRATOR_MODES.includes(uiPermissionMode(item.mode)));
+      if (agent === 'claude' && answer.allow === true) ownMode = planMode ?? toolMode ?? (answer.always === true ? uiPermissionMode(always().find(item => item.type === 'setMode')?.mode) : undefined);
       if (protocol) {
         await protocol.approve(requestId, answer);
         // Codex sends the reviewer with turn/start. The pending request still receives a one-time approval.
@@ -1600,7 +1610,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       } else {
         // A Claude question is answered inside the tool input; skipping it tells the model so, instead of the generic "rejected, STOP" refusal.
         const asking = pending.tool === 'AskUserQuestion' && pending.questions;
-        const grant = answer.allow !== true ? [] : answer.allowTool === true ? toolSuggestions(pending.tool) : answer.always === true ? alwaysSuggestions(pending.tool, pending.suggestions) : [];
+        const grant = answer.allow !== true ? [] : answer.allowTool === true ? toolSuggestions(pending.tool) : answer.always === true ? always() : [];
         await write(approvalLine(requestId, { allow: answer.allow === true, input: asking && answer.allow ? askUserInput(pending.input, pending.questions, answer.answers) : pending.input,
           message: pending.tool === 'ExitPlanMode' && answer.message ? planRevision(answer.message) : answer.message ? (asking ? answer.message : refusalWith(answer.message)) : asking ? ASK_SKIPPED : undefined, suggestions: grant, mode: planMode ?? toolMode }));
         // The CLI keeps a session rule only in its own memory; the chat keeps it too, so a child started later (idle kill, setting change) still has it.
@@ -1701,6 +1711,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if (sandbox !== undefined && sandbox !== null && !caps.sandboxes?.includes(sandbox)) throw fault('INVALID_INPUT', '지원하지 않는 샌드박스입니다.');
         if (network !== undefined && typeof network !== 'boolean') throw fault('INVALID_INPUT', '네트워크 설정을 확인하세요.');
         if (permissionMode !== undefined && !caps.permissionModes.includes(permissionMode)) throw fault('INVALID_INPUT', '지원하지 않는 권한 모드입니다.');
+        if (permissionMode !== undefined && meta.role === 'orchestrator' && !ORCHESTRATOR_MODES.includes(permissionMode)) throw fault('INVALID_INPUT', ORCHESTRATOR_MODE_FAULT);
         if (model !== undefined && model !== null && !(typeof model === 'string' && /^[\w.\[\],=:-]{1,200}$/.test(model))) throw fault('INVALID_INPUT', '잘못된 모델입니다.');
         if (effort != null && !caps.efforts.includes(effort)) throw fault('INVALID_INPUT', '선택한 모델이 지원하지 않는 Effort입니다.');
         if (worktree !== undefined && (meta.sessionId || child)) throw fault('INVALID_INPUT', '워크트리는 대화 시작 전에만 정할 수 있습니다.');
@@ -1777,6 +1788,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       }
       if (permissionMode !== undefined) {
         if (!PERMISSION_MODES.includes(permissionMode)) throw fault('INVALID_INPUT', '잘못된 권한 모드입니다.');
+        if (meta.role === 'orchestrator' && !ORCHESTRATOR_MODES.includes(permissionMode)) throw fault('INVALID_INPUT', ORCHESTRATOR_MODE_FAULT);
         if (child) {
           ownMode = permissionMode;
           const response = await control({ subtype: 'set_permission_mode', mode: cliPermissionMode(permissionMode) }).finally(() => { ownMode = undefined; });
