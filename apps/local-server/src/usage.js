@@ -66,6 +66,20 @@ export function parseClaudeUsage(body) {
   return windows;
 }
 
+// A setup-token (inference scope only) cannot call /api/oauth/usage (user:profile), but every inference response carries its plan limits:
+// anthropic-ratelimit-unified-{5h,7d}-utilization (a fraction, 0.69 = 69%) and -reset (epoch seconds). `get(name)` reads one response header.
+// A plan without a 5-hour window sends no 5h headers, so only the windows that came are returned.
+export function parseClaudeRateHeaders(get) {
+  const windows = [];
+  for (const [key, label, short] of [['session', '5시간', '5h'], ['weekly', '주간', '7d']]) {
+    const raw = get(`anthropic-ratelimit-unified-${short}-utilization`), fraction = raw == null || raw === '' ? NaN : Number(raw);
+    if (!Number.isFinite(fraction)) continue;
+    const reset = Number(get(`anthropic-ratelimit-unified-${short}-reset`));
+    windows.push({ key, label, percent: windowPercent(Math.round(fraction * 1000) / 10), resetsAt: Number.isFinite(reset) && reset > 0 ? reset * 1000 : null });
+  }
+  return windows;
+}
+
 // extra_usage: { is_enabled, monthly_limit, used_credits, utilization } in minor units (cents). A null limit means the org set no cap, so there is no ratio to show.
 // ponytail: field shape follows the community-documented endpoint, not verified against a live org response; amounts are assumed to be cents.
 // organization.seat_tier as Claude Code names it (team_tier_1 and the *_premium tiers are Premium seats; team_standard and the other Team or Enterprise seats are Standard).
@@ -299,10 +313,28 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
     if (claudeLogins.size > 32) claudeLogins.delete(claudeLogins.keys().next().value);
     return login;
   };
+  // The limits of a setup-token account, read from the headers of a one-token request (haiku, max_tokens 1) since its token has no profile access.
+  // A turn already over the limit answers 429 with the same headers, which is the reading the user wants then. The token only ever goes in the
+  // Authorization header: nothing of it reaches an error message or the result.
+  async function claudeTokenLimits(token) {
+    const response = await fetchImpl('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'anthropic-beta': 'oauth-2025-04-20', 'anthropic-version': '2023-06-01', 'content-type': 'application/json', 'User-Agent': 'claude-cli/2.1.334 (external, cli)' },
+      body: JSON.stringify({ model: 'claude-haiku-4-5', max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] }),
+      signal: AbortSignal.timeout(15_000)
+    });
+    const windows = parseClaudeRateHeaders(name => response.headers?.get?.(name) ?? null);
+    if (windows.length) return { windows, credit: null, plan: '', tier: '', source: 'headers', at: now() };
+    if (response.status === 401 || response.status === 403) throw new UsageError('이 구독 계정의 토큰이 유효하지 않습니다. 계정을 지우고 다시 추가하세요.', response.status);
+    if (response.status === 429) throw new UsageError('사용량 조회 한도에 걸렸습니다. 잠시 뒤 다시 확인합니다.', 429);
+    if (!response.ok) throw new UsageError(`사용량 조회 실패 (HTTP ${response.status})`, response.status);
+    throw new UsageError('이 계정의 응답에 사용량 정보가 없습니다.');
+  }
   const sources = {
     // `override`: a chat account's own subscription token (setup-token), read instead of the folder's login.
     async claude(env, override, fresh = false) {
-      const login = override ?? await cachedClaudeLogin(env, fresh);
+      if (override) return claudeTokenLimits(override.token);
+      const login = await cachedClaudeLogin(env, fresh);
       if (!login) throw new UsageError('Claude Code 로그인 정보를 찾지 못했습니다. claude를 실행해 로그인하세요.');
       if (login.expiresAt && login.expiresAt < now()) throw new UsageError('Claude Code 로그인 토큰이 만료되었습니다. claude를 한 번 실행하면 갱신됩니다.');
       const headers = { Authorization: `Bearer ${login.token}`, 'anthropic-beta': 'oauth-2025-04-20', 'User-Agent': userAgent };
