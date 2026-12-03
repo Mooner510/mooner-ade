@@ -135,8 +135,8 @@ const WakaTimeStat = memo(function WakaTimeStat() {
 });
 const usageNames = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor' };
 // The 5-hour and weekly plan limits of the login this project's agent CLI uses; clicking asks the server for a fresh reading.
-const UsageStat = memo(function UsageStat({ provider, colors, projectId, active, showSession, refresh, meters, style = 'bar' }: { provider: Usage['provider']; colors: boolean; projectId: string; active: boolean; showSession: boolean; refresh: number; meters?: string[]; style?: UsageStyle }) {
-  const { usage, loading, load } = useUsage(provider, projectId, active, refresh), panel = `usage-${useId()}`;
+const UsageStat = memo(function UsageStat({ provider, colors, projectId, active, showSession, refresh, meters, style = 'bar', account: chatAccount, accountLabel }: { provider: Usage['provider']; colors: boolean; projectId: string; active: boolean; showSession: boolean; refresh: number; meters?: string[]; style?: UsageStyle; account?: string; accountLabel?: string }) {
+  const { usage, loading, load } = useUsage(provider, projectId, active, refresh, chatAccount), panel = `usage-${useId()}`;
   const chosen = meters ?? defaultUsageMeters[provider];
   // Plans without a 5-hour window (Claude Ultra) still get a 0% reading from the API, so the setting hides it everywhere.
   const sessionOn = provider === 'cursor' || showSession;
@@ -152,7 +152,7 @@ const UsageStat = memo(function UsageStat({ provider, colors, projectId, active,
   const gone = missingMeters(provider, allWindows, chosen.filter(id => id !== 'session' || sessionOn));
   const peak = headlinePercent(compact, true, [credit?.percent, codexCredits?.limit?.percent]) ?? 0;
   const from = usage.source === 'log' ? `마지막 Codex 세션 기록 기준 (${new Date(usage.at).toLocaleString()})` : usage.at ? `갱신 ${new Date(usage.at).toLocaleTimeString()}` : '';
-  const account = `${usage.account?.dir || defaultAccountDir[provider]} (${accountSources[usage.account?.from] ?? '앱 환경'} 기준)`;
+  const account = accountLabel ? `${accountLabel} (포커스한 채팅의 계정)` : `${usage.account?.dir || defaultAccountDir[provider]} (${accountSources[usage.account?.from] ?? '앱 환경'} 기준)`;
   const level = colors ? '' : peak >= 95 ? 'full' : peak >= 80 ? 'warn' : '';
   const hue = usageHueStyle;
   return <>
@@ -180,16 +180,16 @@ const UsageStat = memo(function UsageStat({ provider, colors, projectId, active,
 // reading large and opens a sheet with every limit, its reset time and the account. ----
 type UsageProvider = Usage['provider'];
 const peakOf = (usage: Usage | null, sessionOn: boolean) => usage ? headlinePercent(usage.windows, sessionOn, [usage.credit?.percent, usage.codexCredits?.limit?.percent]) : null;
-const MobileUsageChip = memo(function MobileUsageChip({ provider, projectId, active, refresh, sessionOn, colors }: { provider: UsageProvider; projectId: string; active: boolean; refresh: number; sessionOn: boolean; colors: boolean }) {
-  const { usage } = useUsage(provider, projectId, active, refresh), peak = peakOf(usage, sessionOn);
+const MobileUsageChip = memo(function MobileUsageChip({ provider, account, projectId, active, refresh, sessionOn, colors }: { provider: UsageProvider; account?: string; projectId: string; active: boolean; refresh: number; sessionOn: boolean; colors: boolean }) {
+  const { usage } = useUsage(provider, projectId, active, refresh, account), peak = peakOf(usage, sessionOn);
   // Read but nothing to show (not installed, not signed in here): no chip, as on the desktop.
   if (usage && peak === null) return null;
   return <span className={`m-usage-chip ${peak !== null && peak >= 95 ? 'full' : peak !== null && peak >= 80 ? 'warn' : ''}`} style={colors && peak !== null ? usageHueStyle(peak) : undefined}>
     <Icon name={provider} size={14} /><b>{peak === null ? '…' : `${peak}%`}</b>
   </span>;
 });
-function MobileUsageSection({ provider, projectId, sessionOn, colors, onReview }: { provider: UsageProvider; projectId: string; sessionOn: boolean; colors: boolean; onReview(): void }) {
-  const { usage, loading, load } = useUsage(provider, projectId, true, 60);
+function MobileUsageSection({ provider, account, projectId, sessionOn, colors, onReview }: { provider: UsageProvider; account?: string; projectId: string; sessionOn: boolean; colors: boolean; onReview(): void }) {
+  const { usage, loading, load } = useUsage(provider, projectId, true, 60, account);
   const windows = usage?.windows.filter(item => item.key !== 'session' || sessionOn) ?? [];
   return <section className="m-usage-section" aria-label={`${usageNames[provider]} 사용량`}>
     <header><Icon name={provider} size={16} /><strong>{usageNames[provider]}</strong>{usage?.plan && <span className="plan">{usage.plan}</span>}
@@ -204,7 +204,7 @@ function MobileUsageSection({ provider, projectId, sessionOn, colors, onReview }
     </>}
   </section>;
 }
-function MobileStatus({ settings, projectId, active, connection, branch, onBranch }: { settings: Settings; projectId: string; active: boolean; connection: string; branch: string; onBranch(): void }) {
+function MobileStatus({ settings, projectId, active, connection, branch, onBranch, accountOf }: { settings: Settings; projectId: string; active: boolean; connection: string; branch: string; onBranch(): void; accountOf(provider: UsageProvider): string | undefined }) {
   const [open, setOpen] = useState(false);
   const typing = useKeyboardOpen();
   const providers = (['claude', 'codex', 'cursor'] as const).filter(provider => settings.statusItems.includes(`${provider}usage`));
@@ -215,11 +215,11 @@ function MobileStatus({ settings, projectId, active, connection, branch, onBranc
     <RemoteClipButton connection={connection} />
     <button className="m-branch" onClick={onBranch} aria-label={`브랜치 ${branch || '없음'}, 전환`}><Icon name="branch" size={14} /><span>{branch || '브랜치 없음'}</span></button>
     {providers.length > 0 && <button className="m-usage" aria-label="사용량 자세히 보기" onClick={() => setOpen(true)}>
-      {providers.map(provider => <MobileUsageChip key={provider} provider={provider} projectId={projectId} active={active} refresh={settings.usageRefresh} sessionOn={sessionOn(provider)} colors={settings.usageColors} />)}
+      {providers.map(provider => <MobileUsageChip key={provider} provider={provider} account={accountOf(provider)} projectId={projectId} active={active} refresh={settings.usageRefresh} sessionOn={sessionOn(provider)} colors={settings.usageColors} />)}
     </button>}
     {open && <Modal className="m-usage-sheet" labelledBy="m-usage-title" onClose={() => setOpen(false)}>
       <header className="m-sheet-head"><h2 id="m-usage-title">사용량</h2><IconButton icon="x" label="닫기" onClick={() => setOpen(false)} /></header>
-      <div className="m-sheet-body">{providers.map(provider => <MobileUsageSection key={provider} provider={provider} projectId={projectId} sessionOn={sessionOn(provider)} colors={settings.usageColors} onReview={() => { setOpen(false); openUsageReview(); }} />)}</div>
+      <div className="m-sheet-body">{providers.map(provider => <MobileUsageSection key={provider} provider={provider} account={accountOf(provider)} projectId={projectId} sessionOn={sessionOn(provider)} colors={settings.usageColors} onReview={() => { setOpen(false); openUsageReview(); }} />)}</div>
     </Modal>}
   </footer></div></div>;
 }
@@ -317,7 +317,13 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const seedStates = (chats: { id: string; state?: object }[] | undefined) => { for (const chat of chats ?? []) if (chat.state) { chatStates.current.set(chat.id, { ...chatStates.current.get(chat.id), ...chat.state } as ChatState); noteTitle(chat.id, (chat.state as ChatState).chatTitle); noteAccount(chat.id, (chat.state as ChatState).account); } };
   // The account each chat runs on, by name, for the tab list's tooltip (each chat keeps its own: agent-accounts.js).
   const [chatAccounts, setChatAccounts] = useState<Record<string, string>>({});
-  const noteAccount = (id: string, account: ChatState['account']) => { const label = account ? account.label : ''; setChatAccounts(previous => (previous[id] ?? '') === label ? previous : { ...previous, [id]: label }); };
+  // The account's id too: the status bar reads the focused chat's account (usageAccount below).
+  const [chatAccountIds, setChatAccountIds] = useState<Record<string, string>>({});
+  const noteAccount = (id: string, account: ChatState['account']) => {
+    const label = account ? account.label : '', accountId = account && account.kind !== 'missing' ? account.id : '';
+    setChatAccounts(previous => (previous[id] ?? '') === label ? previous : { ...previous, [id]: label });
+    setChatAccountIds(previous => (previous[id] ?? '') === accountId ? previous : { ...previous, [id]: accountId });
+  };
   const noteTitle = (id: string, title: unknown) => { if (typeof title === 'string' && title) { const text = title.slice(0, 60); setTitles(previous => previous[id] === text ? previous : { ...previous, [id]: text }); } };
   const bus = useRef<TerminalBus>({ buffers: new Map(), listeners: new Map(), sizes: new Map(), sizeListeners: new Map() });
   const call = useCallback(<T = any,>(action: string, input: object = {}) => api<T>(action, { projectId: refs.project.current?.id, ...(refs.project.current?.multiRepo && /^git\//.test(action) ? { repositoryId: refs.repository.current } : {}), ...input }), []);
@@ -1732,6 +1738,11 @@ ${where}`, [
   const shown = (id: string) => settings.statusItems.includes(id);
   const reviewCount = pendingReviewCount(feedback.items), newsCount = progressNews(feedback.items).length;
   const layout = statusLayout(settings);
+  // The bottom bar follows the focused pane: a focused chat shows the login its provider runs on (that chat's account); a terminal, editor
+  // or anything else keeps reading the project's CLI login as before. Only the focused chat's own provider changes, the other chips stay on the CLI login.
+  const focusLeaf = findLeaf(activePane(), focus), focusAccountId = focusLeaf?.kind === 'chat' ? chatAccountIds[focusLeaf.id] : '';
+  const focusProvider: Usage['provider'] | '' = focusLeaf?.kind === 'chat' ? focusLeaf.agent ?? 'claude' : '';
+  const usageAccount = (provider: Usage['provider']) => focusProvider === provider && focusAccountId && focusAccountId !== 'cli' ? { account: focusAccountId, accountLabel: chatAccounts[focusLeaf!.id] || undefined } : {};
   const statusNodes: Record<string, ReactNode> = {
     // Healthy is the normal case, so it shows nothing; only a dropped server connection appears, with words.
     connection: (connection !== '연결됨' || clipboardShare) && <>{connection !== '연결됨' && <span className="conn" role="status"><Icon name="wifi" size={13} />{connection}</span>}<RemoteClipButton connection={connection} /></>,
@@ -1740,9 +1751,9 @@ ${where}`, [
     // Only items that are shown get rendered, so the system poll runs only while one of these is on.
     cpu: <SystemStat kind="cpu" />,
     memory: <SystemStat kind="memory" />,
-    claudeusage: <UsageStat provider="claude" colors={settings.usageColors} projectId={project.id} active={active} showSession={settings.claudeSession} refresh={settings.usageRefresh} meters={settings.usageShown.claude} style={settings.usageStyle} />,
-    codexusage: <UsageStat provider="codex" colors={settings.usageColors} projectId={project.id} active={active} showSession refresh={settings.usageRefresh} meters={settings.usageShown.codex} style={settings.usageStyle} />,
-    cursorusage: <UsageStat provider="cursor" colors={settings.usageColors} projectId={project.id} active={active} showSession refresh={settings.usageRefresh} meters={settings.usageShown.cursor} style={settings.usageStyle} />,
+    claudeusage: <UsageStat provider="claude" {...usageAccount('claude')} colors={settings.usageColors} projectId={project.id} active={active} showSession={settings.claudeSession} refresh={settings.usageRefresh} meters={settings.usageShown.claude} style={settings.usageStyle} />,
+    codexusage: <UsageStat provider="codex" {...usageAccount('codex')} colors={settings.usageColors} projectId={project.id} active={active} showSession refresh={settings.usageRefresh} meters={settings.usageShown.codex} style={settings.usageStyle} />,
+    cursorusage: <UsageStat provider="cursor" {...usageAccount('cursor')} colors={settings.usageColors} projectId={project.id} active={active} showSession refresh={settings.usageRefresh} meters={settings.usageShown.cursor} style={settings.usageStyle} />,
     // Only the project on screen: every open project keeps its status bar mounted (hidden), and each would otherwise poll and tick.
     wakatime: settings.wakatime && active && <WakaTimeStat />,
     clock: active && <Clock hour12={settings.clock12h} seconds={settings.clockSeconds} />,
@@ -1797,7 +1808,7 @@ ${where}`, [
       {center}{rightOpen && rightPanel}{!settings.gitLogDock && gitDrawer}
     </div>
     {settings.gitLogDock && gitDrawer}
-{mobile ? <MobileStatus settings={settings} projectId={project.id} active={active} connection={connection} branch={git.branch} onBranch={() => run(switchBranch)} />
+{mobile ? <MobileStatus accountOf={provider => usageAccount(provider).account} settings={settings} projectId={project.id} active={active} connection={connection} branch={git.branch} onBranch={() => run(switchBranch)} />
       : <footer className="statusbar" data-feedback-region="상태바" ref={statusBar}>
       <div className="status-left">{layout.left.filter(shown).map(id => <Fragment key={id}>{statusNodes[id]}</Fragment>)}</div>
       <div className="status-right">{reviewCount > 0 && <button className="feedback-badge" title="검토할 피드백 초안, 피드백 요청 열기" aria-label={`검토할 피드백 초안 ${reviewCount}개`} onClick={showFeedback}><Icon name="feedback" size={13} />{reviewCount}</button>}<PluginBadges onOpen={onOpenPlugins} />{layout.right.filter(shown).map(id => <StatusSlot key={id} id={id}>{statusNodes[id]}</StatusSlot>)}<StatusMore ids={foldedStatus} labels={statusLabels} nodes={statusNodes} /></div>
