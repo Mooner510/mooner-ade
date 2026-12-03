@@ -338,6 +338,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // `cursorSurfaceLive` flips once that pick is echoed, and only then do the new model's Effort and options replace the ones on screen (one change, not two).
   let cursorModelHold = null, cursorSurfaceLive = true, cursorModeHold = null, cursorAppliedModel = null;
   const copiedBlobs = new Set(); // blob ids already archived for this chat; later checkpoints only copy what is new
+  let accountSwitched = false; // this chat changed account and its next CLI start has not reported yet: that start's MCP problems are told to the user
   let child = null, protocol = null, closed = false, turnOpen = false, followText = '', turnSeq = 0, restartAfterTurn = false, idleTimer = null, idleStopped = null, writing = Promise.resolve(), publishTimer = null, lastCommandOutput = null;
   let reopened = false, activityTimer = null; // reopened: the turn is "open" only because background output arrived after a `result`
   let compacting = false; // the CLI is summarizing: it says nothing for up to minutes, so a reopened turn must not fall back to idle meanwhile
@@ -915,6 +916,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (woke) void announceWake();
       if (event.kind === 'message' && event.usage && !event.parentToolUseId && agent === 'claude') { nextMessage(event.id); turnUsage = { ...event.usage, output: Math.max(event.usage.output, turnUsage?.output ?? 0) }; refreshCacheSoon(); publishSoon(); }
       if (event.kind === 'message' && event.parentToolUseId && event.id) subLive.delete(event.id);
+      // The MCP servers do not follow a login by themselves (a sign-in is the account's own): after an account change, say which ones did not connect.
+      if (event.kind === 'session' && accountSwitched && agent === 'claude') {
+        accountSwitched = false;
+        if (event.mcpProblems?.length) emit({ kind: 'agent_notice', subtype: 'account_mcp', text: `계정을 바꾼 뒤 MCP ${event.mcpProblems.length}개가 연결되지 않았습니다: ${event.mcpProblems.map(server => `${server.name} (${server.status === 'needs-auth' ? '로그인 필요' : '연결 실패'})`).join(', ')}. /mcp에서 다시 연결하세요.` });
+      }
       if (event.kind === 'session') {
         meta.sessionId = state.sessionId ?? undefined; meta.resumeAt = undefined; meta.fork = false;
         if (agent === 'claude') void refreshAutoCompact(event.model ?? state.model);
@@ -1759,6 +1765,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if (typeof account !== 'string' || !accounts.get(account)) throw fault('NOT_FOUND', '계정을 찾지 못했습니다.', 404);
         if ([model, effort, worktree, addDirs, permissionMode, configOption, sandbox, network, runEverything].some(value => value !== undefined)) throw fault('INVALID_INPUT', '계정은 다른 설정과 함께 바꿀 수 없습니다.');
         if (configuring || !quiet()) throw fault('CHAT_BUSY', '응답과 백그라운드 작업이 끝난 뒤 계정을 바꿀 수 있습니다.', 409);
+        if (account !== meta.account && agent === 'claude') accountSwitched = true;
         meta.account = account; meta.auth = state.auth = accounts.authOf(account); state.account = accountView();
         if (child) restart();
         state.apiKey = usesApiKey({ ...process.env, ...envNow() });

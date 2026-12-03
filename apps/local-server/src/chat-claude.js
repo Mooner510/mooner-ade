@@ -296,6 +296,8 @@ export function claudeSystemNotice(raw) {
   return text ? { kind: "agent_notice", subtype: raw.subtype, text } : null;
 }
 
+const mcpProblems = servers => (Array.isArray(servers) ? servers : []).filter(server => typeof server?.name === "string" && (server.status === "failed" || server.status === "needs-auth")).map(server => ({ name: server.name.slice(0, 100), status: server.status }));
+
 // raw JSON object from stdout -> list of events. `delta` events are live-only; the rest are stored in the transcript.
 export function normalizeClaude(raw, mainModel = null) {
   if (!raw || typeof raw !== "object") return [];
@@ -313,6 +315,8 @@ export function normalizeClaude(raw, mainModel = null) {
         slashCommands: Array.isArray(raw.slash_commands)
           ? raw.slash_commands
           : [],
+        // The servers the CLI could not connect (or that want a sign-in) when it started; absent when all is well.
+        ...(mcpProblems(raw.mcp_servers).length && { mcpProblems: mcpProblems(raw.mcp_servers) }),
       },
     ];
   }
