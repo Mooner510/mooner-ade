@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fault } from './files.js';
+import { agentExitMessage, hideIdleExitErrors } from './chat-exit.js';
 import { resolveAgentCommand, spawnAgent } from './agent-spawn.js';
 import { killAgentTree } from './agent-tree.js';
 import { withLoopbackNoProxy } from './agent-env.js';
@@ -163,7 +164,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // Only the tail is read: the log on disk keeps every event (history, stats and reviews can read it whole), a chat shows the last KEEP_EVENTS, and `seq` only grows.
     for (const line of await readLastLines(logFile, KEEP_EVENTS)) { if (!line) continue; try { const event = JSON.parse(line); events.push(event); seq = Math.max(seq, event.seq); } catch { /* torn last line after a crash */ } }
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  events = events.slice(-KEEP_EVENTS);
+  events = hideIdleExitErrors(events.slice(-KEEP_EVENTS), agent); // older versions stored the idle stop's exit code as an error (chat-exit.js); the log keeps it, the chat does not show it
 
   const state = { agent, capabilities: chatCapabilities(agent), status: 'idle', model: meta.model ?? null, effort: meta.effort ?? null, worktree: meta.worktree === true, addDirs: meta.addDirs, permissionMode: meta.permissionMode ?? 'default', sandbox: meta.sandbox ?? null, network: meta.network === true, runEverything: meta.runEverything === true, sessionId: meta.sessionId ?? null, costUsd: claudeUsage ? Math.max(meta.costBase, claudeUsage.segmentCost()) : null, turns: 0, durationMs: 0,
     contextTokens: 0, contextWindow: null, autoCompact: null, tokens: zero(), slashCommands: [], commandInfo: [], tools: [], pending: 0, error: null, startedAt: Date.now(),
@@ -1229,7 +1230,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       }
       if (Buffer.byteLength(buffer) > MAX_LINE) { buffer = ''; emit({ kind: 'error', message: '응답 한 줄이 너무 큽니다.' }); proc.kill('SIGTERM'); }
     });
-    proc.stderr.on('data', chunk => { if (stderr.length < 8192) stderr += chunk.toString('utf8'); });
+    proc.stderr.on('data', chunk => { stderr = (stderr + chunk.toString('utf8')).slice(-8192); }); // the end is what explains an exit
     proc.stdin.on('error', () => {}); // EPIPE once the child is gone; the exit handler reports it
     proc.once('close', (code, signal) => {
       if (child !== proc) return;
@@ -1247,7 +1248,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         const recoverable = Boolean(wasTurn && meta.sessionId && canRetryTurn());
         fail(recoverable
           ? `${agent} 연결이 끊겼습니다 (${code ?? signal ?? '오류'}). 세션 복구를 시도하거나 다시 보내세요.`
-          : `${agent}가 종료되었습니다 (${code ?? signal}). 설치와 로그인을 확인하세요.`, { store: true });
+          : agentExitMessage({ agent, code, signal, stderr, wasTurn }), { store: true });
       } else if (state.error) { state.error = null; publish(); }
       void saveMeta().catch(reportStorage); setStatus();
     });
