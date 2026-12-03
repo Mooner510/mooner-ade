@@ -408,8 +408,12 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         if (!quiet) {
           const how = report ? `reported ${report.status}: "${clip(report.summary, 400).replaceAll('"', "'")}"` : event.status === 'success' ? 'ended its turn' : `stopped (${event.status}${event.text ? `: ${clip(event.text, 200)}` : ''})`;
           // ADE closes a task once its runners reported it done (ledger.js report); one still open is named so the orchestrator closes it or keeps it current.
-          const task = report && runner.taskId ? (await store.ledger(mine.orchId)).tasks.find(item => item.id === runner.taskId) : null;
-          const taskLine = task?.status === 'active' ? ` Its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open on the user's board: close it with task_upsert when nothing is left, or keep its steps current.`
+          // A runner that answered and never sent task_done (seen with a small model on a short question) leaves its task open: the orchestrator is
+          // told, so the board does not keep an answered task "active".
+          const silent = !report && !runner.report && event.status === 'success' && Boolean(last);
+          const task = (report || silent) && runner.taskId ? (await store.ledger(mine.orchId)).tasks.find(item => item.id === runner.taskId) : null;
+          const taskLine = silent ? (task?.status === 'active' ? ` It sent no task_done and its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open: if its last words finish it, close it with task_upsert (status done, a summary); if not, tell it what is left.` : '')
+            : task?.status === 'active' ? ` Its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open on the user's board: close it with task_upsert when nothing is left, or keep its steps current.`
             : task?.status === 'done' && report.status === 'done' ? ` ADE closed its task "${clip(task.title, 60).replaceAll('"', "'")}" on the board${park ? ' and parked the runner' : ''}: unless more work follows from it, there is nothing to do.` : '';
           waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${taskLine}${event.status === 'success' && last && !report ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);
         }
