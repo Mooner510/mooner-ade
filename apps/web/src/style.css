@@ -852,6 +852,8 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .account-badge.done { display: inline-flex; align-items: center; gap: 2px; color: var(--add); background: color-mix(in srgb, var(--add) 14%, transparent); }
 .account-badge .icon { font-size: 13px; }
 .account-rename { flex: 1; min-width: 0; }
+.account-rename-row { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; }
+.account-rename-row .set-btn { min-height: 30px; padding: 3px 10px; }
 .account-confirm { display: flex; align-items: center; gap: 8px; width: 100%; margin: 2px 0 4px; padding: 8px 10px; box-sizing: border-box; font-size: 12px; border-radius: 7px; color: var(--fg); background: color-mix(in srgb, var(--error) 9%, transparent); }
 .account-confirm .set-btn { min-height: 28px; padding: 3px 10px; margin-left: auto; }
 .account-confirm .set-btn + .set-btn { margin-left: 0; }

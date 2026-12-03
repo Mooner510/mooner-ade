@@ -390,7 +390,11 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
   useEffect(() => {
     if (!login || login.state !== 'waiting') return;
     const timer = setInterval(() => void api<LoginRun>('agent-accounts/login-status', { id: login.id }).then(next => {
-      if (next.state === 'done') { setLogin(null); setMessage(`${next.account?.label ?? '계정'}을(를) 추가했습니다.`); void reload(); find(); } else setLogin(next);
+      if (next.state === 'done') {
+        setLogin(null); setMessage(`${next.account?.label ?? '계정'}을(를) 추가했습니다.`); void reload(); find();
+        // A subscription token cannot read its own e-mail (no profile access): the new account asks for a name right away instead of staying "구독 계정".
+        if (next.account && !next.account.hint && !next.account.label.includes('@')) { setRenaming({ id: next.account.id, label: next.account.label }); setNote({ text: `${next.account.label}의 이메일은 읽을 수 없습니다. 다른 계정과 구별할 이름을 정해 주세요.` }); }
+      } else setLogin(next);
     }, () => {}), 1500);
     return () => clearInterval(timer);
   }, [login?.id, login?.state]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -401,6 +405,7 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
   const [confirming, setConfirming] = useState<string | null>(null);
   const remove = (account: AgentAccount) => { setConfirming(null); void act('agent-accounts/remove', { id: account.id, force: true }, '지웠습니다.').then(find); };
   const importFound = (item: Discovered) => item.action === 'login' ? startLogin(item.email) : void api<AgentAccount>('agent-accounts/import', { agent, source: item.source }).then(added => { setMessage(`${added.label}을(를) 추가했습니다.`); void reload(); find(); }, fail);
+  const saveName = (id: string) => { if (!renaming?.label.trim()) return; void act('agent-accounts/update', { id, label: renaming.label }, '이름을 바꿨습니다.'); setRenaming(null); };
   const accountsList = entry?.accounts ?? [];
   return <>
     <h4 className="setting-group">채팅 계정</h4>
@@ -413,8 +418,12 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
       {accountsList.map(account => <div key={account.id} role="listitem" className="account-item">
         <span className="icon material-symbols-outlined account-icon" aria-hidden="true">{accountIcon[account.kind] ?? 'person'}</span>
         {renaming?.id === account.id
-          ? <input className="account-rename" value={renaming.label} autoFocus aria-label="계정 이름" maxLength={60} onChange={event => setRenaming({ id: account.id, label: event.target.value })}
-              onBlur={() => setRenaming(null)} onKeyDown={event => { if (event.key === 'Escape') setRenaming(null); if (event.key === 'Enter' && renaming.label.trim()) { void act('agent-accounts/update', { id: account.id, label: renaming.label }, '이름을 바꿨습니다.'); setRenaming(null); } }} />
+          ? <span className="account-rename-row">
+              <input className="account-rename" value={renaming.label} autoFocus placeholder="계정 이름 (예: 이메일)" aria-label="계정 이름" maxLength={60} onFocus={event => event.currentTarget.select()} onChange={event => setRenaming({ id: account.id, label: event.target.value })}
+                onKeyDown={event => { if (event.key === 'Escape') setRenaming(null); if (event.key === 'Enter') saveName(account.id); }} />
+              <button type="button" className="set-btn primary" disabled={!renaming.label.trim()} onClick={() => saveName(account.id)}>저장</button>
+              <button type="button" className="set-btn" onClick={() => setRenaming(null)}>취소</button>
+            </span>
           : <span className="account-text"><strong>{account.label}</strong><small>{account.locked ? '키체인 잠김' : accountDetail(account) || ' '}</small></span>}
         {entry?.defaultId === account.id && <span className="account-badge">새 채팅</span>}
         {(use[account.id] ?? 0) > 0 && <span className="account-badge muted">채팅 {use[account.id]}</span>}
