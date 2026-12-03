@@ -96,6 +96,28 @@ test('accounts: Claude tokens, Codex keys through -c overrides, Cursor keys', as
   } finally { await removeDir(dir); }
 });
 
+test('accounts: a subscription account is named by its e-mail; without one the name is numbered and later renamed by the e-mail it learns', async () => {
+  const { dir, accounts } = await store();
+  try {
+    // setup-token's token often cannot read its profile: the e-mail of the row the user signed in from names it (a hint), else a numbered name.
+    const hinted = await accounts.addToken('claude', { token: 'sk-ant-oat01-aaaaaaaaaaaaaaaaaaaa', label: 'work@example.com' });
+    assert.equal(hinted.label, 'work@example.com');
+    const plain = await accounts.addToken('claude', { token: 'sk-ant-oat01-bbbbbbbbbbbbbbbbbbbb' });
+    const second = await accounts.addToken('claude', { token: 'sk-ant-oat01-cccccccccccccccccccc' });
+    assert.deepEqual([plain.label, second.label], ['구독 계정 2', '구독 계정 3'], 'a second unnamed account is not called the same as the first');
+    // The e-mail read later replaces a default name, never one the user chose.
+    const read = await accounts.update('claude', plain.id, { identity: { accountKey: 'claude:u2', email: 'late@example.com', plan: 'Pro' } });
+    assert.equal(read.label, 'late@example.com');
+    await accounts.update('claude', second.id, { label: '내 계정' });
+    const kept = await accounts.update('claude', second.id, { identity: { accountKey: 'claude:u3', email: 'other@example.com' } });
+    assert.equal(kept.label, '내 계정');
+    const login = await accounts.addCodexLogin({ id: 'c_one', home: path.join(dir, 'home'), identity: { accountKey: 'codex:1', email: 'gpt@example.com' } });
+    assert.equal(login.label, 'gpt@example.com');
+    const noMail = await accounts.addCodexLogin({ id: 'c_two', home: path.join(dir, 'home2'), identity: { accountKey: 'codex:2' } });
+    assert.equal(noMail.label, 'ChatGPT 계정 2');
+  } finally { await removeDir(dir); }
+});
+
 test('accounts: Claude cache lifetime goes on every Claude account and survives a restart', async () => {
   const { dir, accounts, make } = await store();
   try {

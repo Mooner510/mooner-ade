@@ -978,7 +978,7 @@ const accountProfile = token => claudeProfile(token, { userAgent: `MoonerADE/${a
 const accountLogins = createAccountLogins({ terminal: new LocalTerminal({ ptyFactory }), dataRoot, baseEnv: () => pluginEnv(),
   resolve: (file, args, env) => resolveAgentCommand(file, args, { env: { ...process.env, ...env } }),
   fetchProfile: accountProfile,
-  onToken: async ({ token, identity }) => { const added = await agentKeys.addToken('claude', { token, identity }); accountsChanged(); return added; },
+  onToken: async ({ token, identity, label }) => { const added = await agentKeys.addToken('claude', { token, identity, label }); accountsChanged(); return added; },
   onCodexLogin: async ({ id, home, identity }) => { const added = await agentKeys.addCodexLogin({ id, home, identity }); accountsChanged(); return added; } });
 // The folders open projects' .envrc name for an agent's account (CLAUDE_CONFIG_DIR, CODEX_HOME): logins that may live outside the default folder.
 async function envrcAccountDirs(agent) {
@@ -1037,7 +1037,7 @@ async function agentAccountAction(action, input = {}) {
     if (!identity) throw fault('ACCOUNT_UNREADABLE', '계정 정보를 읽지 못했습니다.', 409);
     const updated = await agentKeys.update(agent, input.id, { identity }); accountsChanged(); return updated;
   }
-  if (action === 'agent-accounts/login-start') return accountLogins.start(agent);
+  if (action === 'agent-accounts/login-start') return accountLogins.start(agent, { hint: input.hint });
   if (action === 'agent-accounts/login-status') return accountLogins.status(input.id);
   if (action === 'agent-accounts/login-input') return accountLogins.input(input.id, input.text);
   if (action === 'agent-accounts/login-cancel') return accountLogins.cancel(input.id);

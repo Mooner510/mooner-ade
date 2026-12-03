@@ -44,7 +44,8 @@ export function createAccountLogins({ terminal, resolve, baseEnv = () => ({}), d
     await deleteKeychain(`Claude Code-credentials-${createHash('sha256').update(run.dir).digest('hex').slice(0, 8)}`);
     if (!token) throw new Error('토큰을 받지 못했습니다. 브라우저에서 승인을 마쳤는지 확인하세요.');
     const identity = await fetchProfile?.(token).catch(() => null) ?? null;
-    return onToken({ token, identity });
+    // setup-token's token often cannot read its own profile (no e-mail): the e-mail of the row the user signed in from (`hint`) names it then.
+    return onToken({ token, identity, label: identity?.email ? undefined : run.hint });
   }
   async function finishCodex(run) {
     const identity = await readCodexIdentity(path.join(run.home, 'auth.json'));
@@ -53,10 +54,10 @@ export function createAccountLogins({ terminal, resolve, baseEnv = () => ({}), d
   }
 
   return {
-    async start(agent) {
+    async start(agent, { hint } = {}) {
       if (agent !== 'claude' && agent !== 'codex') throw fault('INVALID_INPUT', '이 에이전트는 로그인을 추가할 수 없습니다. API 키를 등록하세요.');
       if ([...runs.values()].some(run => run.state === 'waiting')) throw fault('LOGIN_BUSY', '진행 중인 로그인이 있습니다. 먼저 끝내거나 취소하세요.', 409);
-      const id = randomBytes(8).toString('hex'), run = { id, agent, state: 'waiting', url: null, output: '', error: null, startedAt: now() };
+      const id = randomBytes(8).toString('hex'), run = { id, agent, state: 'waiting', url: null, output: '', error: null, startedAt: now(), hint: typeof hint === 'string' && /^[^\s@]+@[^\s@]+$/.test(hint.trim()) ? hint.trim().slice(0, 80) : '' };
       const env = cleanEnv(agent);
       let file, args;
       if (agent === 'claude') {

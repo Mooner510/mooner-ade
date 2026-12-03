@@ -841,25 +841,42 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .setting-row small { line-height: 1.4; color: var(--muted); }
 .setting-control { flex: none; }
 .account-list, .account-found { display: flex; flex-direction: column; padding: 6px 0; border-bottom: 1px solid var(--border); }
-.account-item { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 2px 0; flex-wrap: wrap; }
+.account-item { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 0; flex-wrap: wrap; }
+.account-item + .account-item { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
 .account-icon { font-size: 18px; color: var(--muted); }
 .account-text { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .account-text strong, .account-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-text small { color: var(--muted); }
 .account-badge { padding: 1px 6px; font-size: 11px; border-radius: 4px; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); white-space: nowrap; }
 .account-badge.muted { color: var(--muted); background: var(--hover); }
+.account-badge.done { display: inline-flex; align-items: center; gap: 2px; color: var(--add); background: color-mix(in srgb, var(--add) 14%, transparent); }
+.account-badge .icon { font-size: 13px; }
 .account-rename { flex: 1; min-width: 0; }
-.account-confirm { display: flex; align-items: center; gap: 6px; width: 100%; padding-left: 26px; font-size: 12px; color: var(--muted); }
-.account-confirm .danger { color: var(--error); }
+.account-confirm { display: flex; align-items: center; gap: 8px; width: 100%; margin: 2px 0 4px; padding: 8px 10px; box-sizing: border-box; font-size: 12px; border-radius: 7px; color: var(--fg); background: color-mix(in srgb, var(--error) 9%, transparent); }
+.account-confirm .set-btn { min-height: 28px; padding: 3px 10px; margin-left: auto; }
+.account-confirm .set-btn + .set-btn { margin-left: 0; }
 .account-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid var(--border); }
 .account-actions .setting-note { margin-right: auto; }
 .account-actions button { display: inline-flex; align-items: center; gap: 4px; padding: 5px 10px 5px 8px; border-radius: 7px; }
 .account-actions button .icon { font-size: 16px; }
-.account-login { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
-.account-login small { color: var(--muted); }
+.account-login { display: flex; flex-direction: column; gap: 10px; margin: 10px 0; padding: 12px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 8px; background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.account-login[data-state=failed] { border-color: color-mix(in srgb, var(--error) 55%, var(--border)); background: color-mix(in srgb, var(--error) 8%, transparent); }
+.account-login small { color: var(--muted); white-space: normal; }
 .account-login small.err { color: var(--error); }
+.account-login-head { display: flex; align-items: flex-start; gap: 10px; }
+.account-login-head .account-text strong, .account-login-head .account-text small { white-space: normal; }
+.account-login-icon { font-size: 22px; color: var(--accent); }
+.account-login[data-state=waiting] .account-login-icon { animation: spin 1.4s linear infinite; }
+.account-login[data-state=failed] .account-login-icon { color: var(--error); }
 .account-login-row { display: flex; gap: 8px; align-items: center; }
+.account-login-row.end { justify-content: flex-end; }
 .account-login-row input { flex: 1; min-width: 0; }
+@media (prefers-reduced-motion: reduce) { .account-login[data-state=waiting] .account-login-icon { animation: none; } }
+.account-message { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; padding: 8px 12px; font-size: 13px; border-radius: 8px; color: var(--fg); background: color-mix(in srgb, var(--add) 13%, transparent); }
+.account-message .icon { font-size: 18px; color: var(--add); }
+.account-message.error { background: color-mix(in srgb, var(--error) 12%, transparent); }
+.account-message.error .icon { color: var(--error); }
+.account-empty { margin: 0; padding: 10px 0 6px; font-size: 12px; color: var(--muted); }
 .account-found-head { display: flex; align-items: center; justify-content: space-between; }
 .setting-control input[type=number] { width: 90px; }
 .setting-control { display: flex; align-items: center; gap: 8px; }
@@ -873,11 +890,13 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .setting-control .dropdown > div button { padding: 7px 8px; border-radius: 4px; }
 .setting-control .dropdown > div button:focus-visible { background: var(--selected); outline: 1px solid var(--focus); }
 @media (prefers-reduced-motion: reduce) { .dropdown summary > .icon, .setting-control .dropdown summary { transition: none; } }
-.setting-control button:not(.icon-btn) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 6px 12px; white-space: nowrap; border-color: var(--border-strong); border-radius: 7px; transition: border-color .12s, background .12s; }
-.setting-control button:not(.icon-btn):hover:not(:disabled) { background: var(--raised); }
-.setting-control button.primary:not(.icon-btn) { border-color: var(--accent); }
-.setting-control button.primary:not(.icon-btn):hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
-.setting-control button:not(.icon-btn):focus-visible { outline: 1px solid var(--focus); outline-offset: 2px; }
+.setting-control button:not(.icon-btn), .set-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 6px 12px; white-space: nowrap; border-color: var(--border-strong); border-radius: 7px; transition: border-color .12s, background .12s; }
+.setting-control button:not(.icon-btn):hover:not(:disabled), .set-btn:hover:not(:disabled) { background: var(--raised); }
+.set-btn .icon { font-size: 16px; }
+.set-btn.danger { color: var(--error); border-color: color-mix(in srgb, var(--error) 55%, transparent); }
+.setting-control button.primary:not(.icon-btn), .set-btn.primary { border-color: var(--accent); }
+.setting-control button.primary:not(.icon-btn):hover:not(:disabled), .set-btn.primary:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
+.setting-control button:not(.icon-btn):focus-visible, .set-btn:focus-visible { outline: 1px solid var(--focus); outline-offset: 2px; }
 .setting-row:has(.theme-list) { flex-direction: column; align-items: stretch; gap: 8px; }
 .setting-row:has(.theme-list) .setting-control { display: block; flex: none; width: 100%; }
 .theme-list { display: flex; flex-direction: column; gap: 8px; }
@@ -1350,8 +1369,7 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .status-column li .status-sample .stat, .status-column li .status-sample .conn { padding: 0; }
 .status-intro { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .status-intro .setting-note { flex: 1; min-width: 0; }
-.status-intro button { flex: none; display: inline-flex; align-items: center; gap: 5px; margin-top: 4px; padding: 3px 10px; font-size: 12px; color: var(--muted); }
-.status-intro button:hover:not(:disabled) { color: var(--fg); background: var(--raised); }
+.status-intro button { flex: none; margin-top: 4px; font-size: 12px; }
 .status-layout { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 12px 0; }
 .status-column { border: 1px solid var(--border); border-radius: 8px; padding: 8px; min-height: 120px; transition: border-color .12s; }
 .status-column.drop-target { border-color: var(--accent); }
