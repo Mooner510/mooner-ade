@@ -76,6 +76,23 @@ test('a remote device learns a chat\'s role and can ask for none; the older pane
   assert.deepEqual(workspaceV1.result('app/state', { settings: { orchestrator: { auto: true }, orchestration: { devFolders: ['/x'] }, theme: 'dark' } }).settings, { theme: 'dark' });
 });
 
+test('a remote device reaches the orchestration mode through the contract (plugin API v1)', () => {
+  assert.deepEqual(workspaceV1.request('orch/state', { force: true }), { });
+  assert.deepEqual(workspaceV1.request('orch/ask/answer', { id: 'o', ask: 'a', answer: ['예'], by: 'ade' }), { id: 'o', ask: 'a', answer: ['예'] });
+  assert.deepEqual(workspaceV1.request('orch/settings/set', { settings: { notify: { done: false } }, extra: 1 }), { settings: { notify: { done: false } } });
+  assert.deepEqual(workspaceV1.request('orch/media', { id: 'o', report: 'r', asset: 'a.png', fit: 1024, path: '/etc/passwd' }), { id: 'o', report: 'r', asset: 'a.png', fit: 1024 });
+  assert.deepEqual(workspaceV1.request('orch/create', { title: 'x', access: 'manual', projects: ['/p'], defaults: { permissionMode: 'auto', role: 'runner' } }).defaults, { permissionMode: 'auto' });
+  assert.equal(workspaceV1.request('orch/tools', {}), null);
+  // The window's own previews and file views, which the remote plugin already allowed: they were missing here and came back NOT_FOUND.
+  assert.deepEqual(workspaceV1.request('chat/media', { projectId: 'p', id: 'c', path: 'a.png', fit: 1, info: true }), { projectId: 'p', id: 'c', path: 'a.png', fit: 1, info: true });
+  assert.deepEqual(workspaceV1.request('git/show', { projectId: 'p', path: 'a', staged: true }), { projectId: 'p', path: 'a', staged: true });
+  const changed = workspaceV1.event({ type: 'orch/changed', events: [{ kind: 'needs', orchId: 'o', title: 'T', reason: 'question', detail: 'd', secret: 1 }] });
+  assert.deepEqual(changed, { type: 'orch/changed', events: [{ kind: 'needs', orchId: 'o', title: 'T', reason: 'question', detail: 'd' }] });
+  assert.deepEqual(workspaceV1.event({ type: 'orch/changed' }), { type: 'orch/changed' });
+  const accounts = workspaceV1.result('agent-accounts/status', { storage: 'keychain', locked: false, cacheTtl: 'auto', agents: { claude: { defaultId: 'cli', accounts: [{ id: 'cli', kind: 'cli', label: 'CLI 로그인', hint: '' }, { id: 'c1', kind: 'claude-login', label: 'me', hint: 'a@b', home: '/secret/home', identity: { email: 'a@b', plan: 'max', accountKey: 'k' } }] } } });
+  assert.deepEqual(accounts.agents.claude.accounts[1], { id: 'c1', kind: 'claude-login', label: 'me', hint: 'a@b', identity: { email: 'a@b', plan: 'max' } });
+});
+
 test('the system prompt: bus rules with the chat\'s own tag, and a role\'s job only for a chat with that role', () => {
   const plain = chatPrompt(false, false, 'claude');
   assert.equal(plain, undefined);

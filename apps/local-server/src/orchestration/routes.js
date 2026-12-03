@@ -1,14 +1,17 @@
 // The orchestration mode's requests from the window (docs/ORCHESTRATOR.md): the list of orchestrators, making one, its own settings. They are the
-// user's own actions, so a plugin's workspace session (a remote device, an agent's tool) is refused: an agent never makes an orchestrator or
-// widens what one may do. What an agent can do goes through the tools (tools.js) instead.
+// user's own actions: the window's, and a remote device's (the phone and another PC's window reach the app through the built-in remote plugin,
+// `mooner-remote`, whose list lets a device paired for viewing only read). Any other plugin's workspace session is refused: an agent never makes an
+// orchestrator or widens what one may do. What an agent can do goes through the tools (tools.js) instead.
 //   host: what the local server lends this module
 //     settings()                        the app-wide defaults (settings.js orchestrationSettings)
+//     setSettings(value)                -> saves them whole (a remote device, which keeps no app settings of its own); every window takes them
 //     home()                            -> the internal project the orchestrators' own chats live in
 //     openChat(home, entry, defaults)   -> the chat session of an orchestrator (opened once; its role is set here)
 //     closeChat(home, entry, forget)    ends the session; `forget` also deletes the conversation
 //     changed(events?)                  tells every window that the orchestration state changed
 //     dropRunners(id)                   ends an orchestrator's runners (runners.js)
 //     devFolders()                      -> [{ path, projects }], where the user seems to keep projects
+//     media(opened, input)              -> a piece of an opened media file for a remote device (remote-media.js read)
 //   inbox: what waits on the user (inbox.js): the cards, and the user's answers to them
 //   ledger: the board's contents (ledger.js): tasks, runners as the board draws them, decisions
 //   runners: runners.js, for the window reading a runner's conversation
@@ -19,6 +22,8 @@ import { fault, text } from '../files.js';
 import { ORCH_AGENTS, effective, orchConfig } from './settings.js';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+// The built-in remote access plugin: what it sends is the user's own (index.js route).
+const REMOTE = 'mooner-remote';
 
 export function createOrchRoutes({ store, host, inbox, ledger: board, runners, reports, notes, claims, queue, limits }) {
   // A project the window names for its notes: one of the orchestrator's own, or one its runners work in (the board lists exactly these).
@@ -36,7 +41,9 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
   async function describe(entry) {
     const [config, ledger] = [await store.config(entry.id), await store.ledger(entry.id)];
     const state = entry.archivedAt ? null : (await chatOf(entry)).chat.state();
-    return { ...entry, config, rev: ledger.rev, needs: entry.archivedAt ? 0 : await inbox.count(entry.id), active: ledger.tasks.filter(task => task.status === 'active').length,
+    // `roots`: the folders its runners work in, so a remote device may open one of them in the ADE mode (the remote plugin opens only folders the PC knows).
+    const roots = [...new Set(ledger.runners.filter(item => item.state !== 'archived').map(item => item.root))];
+    return { ...entry, config, rev: ledger.rev, roots, needs: entry.archivedAt ? 0 : await inbox.count(entry.id), active: ledger.tasks.filter(task => task.status === 'active').length,
       ...(state && { status: state.status, model: state.model ?? null, effort: state.effort ?? null }) };
   }
   // Nothing of ADE's own is opened for someone who never made an orchestrator: the home project comes with the first one.
@@ -46,8 +53,9 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
   }
 
   return async function orchRoute(action, input, plugin) {
-    if (plugin) throw fault('FORBIDDEN', '플러그인은 이 작업을 할 수 없습니다.', 403);
+    if (plugin && plugin !== REMOTE) throw fault('FORBIDDEN', '플러그인은 이 작업을 할 수 없습니다.', 403);
     if (action === 'orch/state') return overview();
+    if (action === 'orch/settings/set') { await host.setSettings(input.settings); return { settings: host.settings() }; }
     // A proposal for the dev folders (discover.js); nothing is saved until the window sends the confirmed list as a setting.
     if (action === 'orch/dev-folders') return { candidates: await host.devFolders() };
     if (action === 'orch/create') {
@@ -95,6 +103,8 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     // A report as the window draws it, and one side of a diff block (pictures and videos come over /orch-media).
     if (action === 'orch/report') return reports.read(id, text(input.report, '보고서 ID', 64));
     if (action === 'orch/report/text') return reports.text(id, text(input.report, '보고서 ID', 64), text(input.asset, '파일 이름', 64));
+    // A picture or video of a report for a remote device, which cannot reach /orch-media: the same file, in pieces over the link (remote-media.js).
+    if (action === 'orch/media') return host.media(await reports.media(id, text(input.report, '보고서 ID', 64), text(input.asset, '파일 이름', 64)), input);
     // A project's notes and its worktree rule, as the user reads and edits them; and a claim the user releases.
     if (action === 'orch/project') return notes.get(await projectOf(id, input.project));
     if (action === 'orch/project/notes') return notes.set(await projectOf(id, input.project), input.notes);
