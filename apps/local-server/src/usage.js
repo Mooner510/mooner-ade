@@ -25,8 +25,9 @@ const keychain = service => new Promise(resolve => {
   execFile('security', ['find-generic-password', '-s', service, '-w'], { timeout: 10_000 }, (error, stdout) => resolve(error ? null : stdout.trim()));
 });
 
-export async function readClaudeLogin({ env = process.env, platform = process.platform, home = os.homedir(), readSecret = keychain, readFile = fs.readFile } = {}) {
-  const sources = platform === 'darwin' ? claudeKeychainServices(env).map(service => () => readSecret(service)) : [];
+// `strict`: a folder ADE made for one account. Its own entry or nothing: the CLI's login must never answer for it.
+export async function readClaudeLogin({ env = process.env, platform = process.platform, home = os.homedir(), readSecret = keychain, readFile = fs.readFile, strict = false } = {}) {
+  const sources = platform === 'darwin' ? claudeKeychainServices(env).slice(0, strict ? 1 : undefined).map(service => () => readSecret(service)) : [];
   sources.push(() => readFile(path.join(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), '.credentials.json'), 'utf8').catch(() => null));
   for (const source of sources) {
     const text = await source();
@@ -308,7 +309,7 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
   const cachedClaudeLogin = async (env, fresh = false) => {
     const key = env?.CLAUDE_CONFIG_DIR || '', hit = claudeLogins.get(key);
     if (!fresh && hit && now() < hit.until) return hit.login;
-    const login = await claudeLogin({ env });
+    const login = await claudeLogin({ env, strict: env?.ADE_ACCOUNT_HOME === '1' });
     claudeLogins.set(key, { login, until: now() + (login ? Math.min(LOGIN_KEEP, login.expiresAt ? login.expiresAt - now() - 5 * 60_000 : LOGIN_KEEP) : 60_000) });
     if (claudeLogins.size > 32) claudeLogins.delete(claudeLogins.keys().next().value);
     return login;
@@ -336,7 +337,7 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
       if (override) return claudeTokenLimits(override.token);
       const login = await cachedClaudeLogin(env, fresh);
       if (!login) throw new UsageError('Claude Code 로그인 정보를 찾지 못했습니다. claude를 실행해 로그인하세요.');
-      if (login.expiresAt && login.expiresAt < now()) throw new UsageError('Claude Code 로그인 토큰이 만료되었습니다. claude를 한 번 실행하면 갱신됩니다.');
+      if (login.expiresAt && login.expiresAt < now()) throw new UsageError(env?.ADE_ACCOUNT_HOME ? '이 계정의 로그인 토큰이 만료되었습니다. 이 계정으로 채팅을 한 번 보내면 갱신됩니다.' : 'Claude Code 로그인 토큰이 만료되었습니다. claude를 한 번 실행하면 갱신됩니다.');
       const headers = { Authorization: `Bearer ${login.token}`, 'anthropic-beta': 'oauth-2025-04-20', 'User-Agent': userAgent };
       const [body, profile] = await Promise.all([getJson(fetchImpl, 'https://api.anthropic.com/api/oauth/usage', headers).catch(error => {
         if (!fresh && (error.status === 401 || error.status === 403)) return null;
@@ -408,7 +409,7 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
     // Keeps the last good reading on failure so a flaky network or a 429 does not blank the indicator.
     // Each account folder has its own reading, so projects on different logins never share one. readAt: when the reading in `value` was asked for.
     // `accountId`: a chat's own account (agent-accounts.js). `accountLogin(provider, id)` says how to read it: null for the CLI login (the project's
-    // folder, as before), { key: true } for an API key (no plan), { token } for a Claude subscription token, { home } for a Codex ChatGPT account.
+    // folder, as before), { key: true } for an API key (no plan), { token } for a Claude subscription token, { home } for a Codex ChatGPT account or a Claude subscription signed in to its own folder.
     async status(provider, { force = false, project, account: accountId } = {}) {
       if (!providers.includes(provider)) throw fault('INVALID_INPUT', '알 수 없는 사용량 공급자입니다.');
       const own = accountId && accountId !== 'cli' ? accountLogin(provider, accountId) : null;
@@ -420,7 +421,7 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
       const stale = force ? age >= FORCE_GAP : age >= TTL;
       if (stale && now() >= entry.retryAt && !entry.pending) {
         const started = now();
-        const env = own?.home ? { CODEX_HOME: own.home } : dir && !own ? { [accountVariable[provider]]: dir } : {};
+        const env = own?.home ? { [accountVariable[provider]]: own.home, ...(provider === 'claude' && { ADE_ACCOUNT_HOME: '1' }) } : dir && !own ? { [accountVariable[provider]]: dir } : {};
         const override = own?.token ? { token: own.token, expiresAt: 0, plan: '' } : undefined;
         entry.pending = sources[provider](env, override).then(value => { entry.value = value; entry.error = null; entry.readAt = value.source === 'log' ? value.at : started; }, error => {
           entry.error = error.message;

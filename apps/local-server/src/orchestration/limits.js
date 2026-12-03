@@ -13,7 +13,7 @@
 // the limit). Plan numbers are an estimate read from the provider every 30 seconds to 3 minutes, so a stop comes that much late.
 //   host: what the local server lends this module
 //     settings()                       the app-wide orchestration settings
-//     accounts()                       -> { [agent]: { defaultId, accounts: [{ id, kind: 'cli' | 'key' | 'token' | 'codex-login', label }] } }
+//     accounts()                       -> { [agent]: { defaultId, accounts: [{ id, kind: 'cli' | 'key' | 'token' | 'claude-login' | 'codex-login', label }] } }
 //     usage(agent, account, { force }) -> the provider's reading for an account (usage.js status)
 //     chat(projectId, chatId)          -> an open chat session or undefined
 //     orchestratorCost(orchId)         -> what the orchestrator's own chat has cost so far

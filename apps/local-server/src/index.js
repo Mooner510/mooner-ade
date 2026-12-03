@@ -81,6 +81,7 @@ import { perfCounters } from './perf-counters.js';
 import { createAgentAccounts, CLI as CLI_ACCOUNT } from './agent-accounts.js';
 import { appSealer } from './secret-seal.js';
 import { ensureCodexHome, readCodexIdentity } from './codex-home.js';
+import { ensureClaudeHome, removeClaudeHome, readClaudeHomeIdentity } from './claude-home.js';
 import { createAccountLogins } from './account-login.js';
 import { claudeProfile, discoverAccounts, resolveSource } from './account-discovery.js';
 import { createApiSpend } from './api-spend.js';
@@ -299,7 +300,7 @@ const usage = createUsage({ version: appVersion, account: accounts, accountLogin
   if (!found) return { missing: true };
   if (found.kind === 'key') return { key: true };
   if (found.kind === 'token') { const token = agentKeys.tokenOf(provider, id); return token ? { token } : { missing: true }; }
-  if (found.kind === 'codex-login') return { home: found.home };
+  if (found.kind === 'codex-login' || found.kind === 'claude-login') return { home: found.home };
   return null;
 } });
 const ledger = createUsageLedger({ root: path.join(dataRoot, 'usage-ledger'), deviceId: installationUUID, keyOf: (provider, key) => apiSpend.idOf(provider, key) });
@@ -949,6 +950,11 @@ function claudeInit(cwd, env, refresh = false) {
 const launchOf = (agent, account) => agentKeys.launch(agent, account === undefined ? agentKeys.defaultId(agent) : account);
 const chatEnv = agent => account => ({ ...pluginEnv(), ...signatureEnv, ...launchOf(agent, account).env });
 const chatArgs = agent => account => launchOf(agent, account).args;
+// Where a Claude config folder keeps its state file (.claude.json): inside it, except the default folder, whose file is ~/.claude.json.
+const claudeStateFile = configDir => {
+  const inside = path.join(configDir, '.claude.json');
+  return configDir === path.join(os.homedir(), '.claude') && !fsSync.existsSync(inside) ? path.join(os.homedir(), '.claude.json') : inside;
+};
 // What a chat needs to know about the accounts (chat.js `accounts`). `prepare` runs before every start: the keychain may have been locked at
 // launch, and a Codex ChatGPT account's own CODEX_HOME is brought in line with the chat's history folder (codex-home.js).
 const chatAccounts = agent => ({
@@ -965,7 +971,11 @@ const chatAccounts = agent => ({
       try { await ensureCodexHome({ home: launch.codexHome, source: configDir, link: launch.link }); }
       catch (error) { throw fault('ACCOUNT_MISSING', `Codex 계정 폴더를 준비하지 못했습니다: ${error.message}`, 409); }
     }
-    return { codexHome: launch.codexHome ?? null };
+    if (launch.claudeHome) {
+      try { await ensureClaudeHome({ home: launch.claudeHome, source: configDir, stateFile: claudeStateFile(configDir) }); }
+      catch (error) { throw fault('ACCOUNT_MISSING', `Claude 계정 폴더를 준비하지 못했습니다: ${error.message}`, 409); }
+    }
+    return { codexHome: launch.codexHome ?? null, claudeHome: launch.claudeHome ?? null };
   }
 });
 // Settings changed the accounts: open chats only refresh what they show (a renamed or removed account); none restarts or changes account.
@@ -979,6 +989,7 @@ const accountLogins = createAccountLogins({ terminal: new LocalTerminal({ ptyFac
   resolve: (file, args, env) => resolveAgentCommand(file, args, { env: { ...process.env, ...env } }),
   fetchProfile: accountProfile,
   onToken: async ({ token, identity, label }) => { const added = await agentKeys.addToken('claude', { token, identity, label }); accountsChanged(); return added; },
+  onClaudeLogin: async ({ id, home, identity, label }) => { const added = await agentKeys.addClaudeLogin({ id, home, identity, label }); accountsChanged(); return added; },
   onCodexLogin: async ({ id, home, identity }) => { const added = await agentKeys.addCodexLogin({ id, home, identity }); accountsChanged(); return added; } });
 // The folders open projects' .envrc name for an agent's account (CLAUDE_CONFIG_DIR, CODEX_HOME): logins that may live outside the default folder.
 async function envrcAccountDirs(agent) {
@@ -1005,6 +1016,8 @@ async function agentAccountAction(action, input = {}) {
     if (using && input.force !== true) throw fault('ACCOUNT_IN_USE', `열린 채팅 ${using}개가 이 계정을 쓰고 있습니다.`, 409);
     const removed = await agentKeys.remove(agent, input.id);
     if (removed.kind === 'codex-login' && removed.home?.startsWith(path.join(dataRoot, 'codex-homes') + path.sep)) await fs.rm(removed.home, { recursive: true, force: true }).catch(() => {});
+    // The links go (never what they point to), then the sign-in is ended so its tokens are not left behind in the keychain.
+    if (removed.kind === 'claude-login' && removed.home?.startsWith(path.join(dataRoot, 'claude-homes') + path.sep)) await accountLogins.removeClaudeLogin(removed.home).catch(() => {});
     accountsChanged(); return { ok: true };
   }
   if (action === 'agent-accounts/discover') {
@@ -1034,10 +1047,11 @@ async function agentAccountAction(action, input = {}) {
     let identity = null;
     if (found.kind === 'token') identity = await accountProfile(agentKeys.tokenOf(agent, input.id)).catch(() => null);
     if (found.kind === 'codex-login') { const read = await readCodexIdentity(path.join(found.home, 'auth.json')); identity = read && { accountKey: read.accountKey, email: read.email, plan: read.plan }; }
+    if (found.kind === 'claude-login') { const read = await readClaudeHomeIdentity(found.home); identity = read && { accountKey: read.accountKey, email: read.email, plan: read.plan }; }
     if (!identity) throw fault('ACCOUNT_UNREADABLE', '계정 정보를 읽지 못했습니다.', 409);
     const updated = await agentKeys.update(agent, input.id, { identity }); accountsChanged(); return updated;
   }
-  if (action === 'agent-accounts/login-start') return accountLogins.start(agent, { hint: input.hint });
+  if (action === 'agent-accounts/login-start') return accountLogins.start(agent, { hint: input.hint, method: input.method });
   if (action === 'agent-accounts/login-status') return accountLogins.status(input.id);
   if (action === 'agent-accounts/login-input') return accountLogins.input(input.id, input.text);
   if (action === 'agent-accounts/login-cancel') return accountLogins.cancel(input.id);
@@ -1707,6 +1721,11 @@ async function route(action, input, project, plugin = null) {
           if (launch.codexHome) {
             await ensureCodexHome({ home: launch.codexHome, source: typeof input.configDir === 'string' && path.isAbsolute(input.configDir) ? input.configDir : process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), link: launch.link });
             accountEnv = { ...accountEnv, CODEX_HOME: launch.codexHome };
+          }
+          if (launch.claudeHome) {
+            const source = typeof input.configDir === 'string' && path.isAbsolute(input.configDir) ? input.configDir : process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+            await ensureClaudeHome({ home: launch.claudeHome, source, stateFile: claudeStateFile(source) });
+            accountEnv = { ...accountEnv, CLAUDE_CONFIG_DIR: launch.claudeHome };
           }
         }
         // xterm handles ConEmu's OSC 9;4 progress; an inherited Windows Terminal identity suppresses Claude's reports.
