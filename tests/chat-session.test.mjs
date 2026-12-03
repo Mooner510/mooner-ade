@@ -681,6 +681,36 @@ test('Claude: ADE never hands an Auto Compact window to the CLI; "auto" shows no
   }
 });
 
+// Seen with the real CLI 2.1.335: its "auto" window is 1M (the model's) until the first reply and 400k after it, while settings.json says nothing or "auto".
+// The gauge used to stay on the model's whole window (and the ring never showed Auto Compact); it follows what the running CLI says instead.
+test('Claude: an "auto" window is taken from the running CLI, at its start and again after each reply, and kept across a restart', async t => {
+  const saved = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, DISABLE_AUTO_COMPACT: process.env.DISABLE_AUTO_COMPACT };
+  delete process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW; delete process.env.DISABLE_AUTO_COMPACT;
+  t.after(() => { for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } });
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-cli-window-')), configDir = path.join(directory, 'claude-config'), folder = chatFolder(directory, 'cli');
+  await mkdir(configDir, { recursive: true }); await mkdir(folder, { recursive: true });
+  await writeFile(path.join(configDir, 'settings.json'), JSON.stringify({ autoCompactWindow: 'auto' }));
+  await writeFile(path.join(folder, 'meta.json'), JSON.stringify({ configDir, model: 'claude-sonnet-5-5[1m]' }));
+  const usage = (maxTokens, autocompactSource) => JSON.stringify({ maxTokens, rawMaxTokens: maxTokens, autocompactSource, isAutoCompactEnabled: true, autoCompactThreshold: maxTokens - 33_000 });
+  const env = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '', DISABLE_AUTO_COMPACT: '', FAKE_MODEL: 'claude-sonnet-5-5[1m]', FAKE_CONTEXT_USAGE: usage(1_000_000, 'model-default'), FAKE_CONTEXT_USAGE_AFTER: usage(400_000, 'experiment') };
+  const session = await openChatSession({ directory, id: 'cli', cwd: directory, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-stream.mjs', import.meta.url))],
+    env, spawnProcess: (command, args, options) => spawn(command, args, options) });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); });
+  assert.equal(session.state().autoCompact, null, 'before any process: the settings say "auto", nothing to show');
+  await session.send('hello'); await until(() => session.state().status === 'idle');
+  await until(() => session.state().autoCompact?.window === 400_000);
+  assert.deepEqual(session.state().autoCompact, { window: 400_000, maxWindow: 1_000_000, auto: true, source: 'experiment' });
+  assert.deepEqual(contextGauge({ ...session.state(), contextTokens: 100_000, contextWindow: 1_000_000 }), { percent: 25, used: 100_000, basis: 400_000, max: 1_000_000, autoCompact: true });
+  // Reopened later (an app restart): the ring is right before any process starts, not on the model's whole window until the first reply.
+  await session.close();
+  const again = await openChatSession({ directory, id: 'cli', cwd: directory, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-stream.mjs', import.meta.url))], env, spawnProcess: (command, args, options) => spawn(command, args, options) });
+  await until(() => again.state().autoCompact?.window === 400_000);
+  // The user's own choice replaces what was remembered: the file is shown at once, and the running process is replaced to take it.
+  await again.setAutoCompact('250k');
+  assert.equal(again.state().autoCompact?.window, 250_000);
+  await again.close();
+});
+
 test('Claude: the MCP startup wait is capped so a slow MCP server cannot hold the first message for ~30s; the user\'s own value wins', async t => {
   for (const [env, expected] of [[{ CLAUDE_CODE_MCP_STARTUP_WAIT_MS: undefined }, '3000'], [{ CLAUDE_CODE_MCP_STARTUP_WAIT_MS: '9000' }, '9000']]) {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-mcpwait-'));

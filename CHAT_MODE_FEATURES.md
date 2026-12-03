@@ -327,7 +327,7 @@ API 키는 설정 › AI 툴 › Claude Code·Codex·Cursor CLI 탭에서 한 �
 ### Auto Compact
 - `claude-auto-compact.js`가 Claude 설정 파일을 읽어 자동 압축 여부와 창 크기를 판단합니다. 켜져 있으면 게이지는 압축 창 기준으로 그려지고 보라색으로 바뀝니다.
 - 모델 별칭(예: `sonnet`)은 카탈로그에서 같은 계열 행으로 풀어 창 크기를 정합니다.
-- **auto 창 전달**: ADE가 정한 auto 창은 Claude Code 실행 시 `CLAUDE_CODE_AUTO_COMPACT_WINDOW`로 넘겨, 게이지와 CLI가 같은 창을 씁니다. 모델이 바뀌어 창이 달라지면 세션을 이어 프로세스를 다시 띄웁니다(응답 중이면 턴이 끝난 뒤). 사용자가 설정이나 환경 변수로 창을 정했으면 그 값을 그대로 따릅니다.
+- **실행 중인 CLI에게 묻기**: 설정 파일의 "auto"(또는 아무 값 없음)는 창 크기를 알려 주지 않고, 실제 창은 Claude Code가 모델·계정·실험에 따라 정합니다(2026-12 기준 이 계정은 첫 응답 뒤부터 400k, 첫 응답 전에는 모델 전체 창). 그래서 Claude 프로세스가 떠 있으면 제어 요청 `get_context_usage`(모델 호출 없음, 응답 중에도 가능)로 `maxTokens`(압축 창)·`autocompactSource`·`isAutoCompactEnabled`를 받아 게이지에 씁니다(`compactFromContextUsage`). 프로세스가 시작될 때(세션 init), 응답이 끝날 때마다, 모델을 바꾼 뒤에 다시 묻고, 마지막 답은 채팅 기록(`cliCompact`)에 남겨 앱을 다시 열어도 프로세스가 뜨기 전부터 링이 맞습니다. 답이 없으면(프로세스 없음·시간 초과) 위의 설정 파일 판단을 씁니다. `/autocompact`는 파일에만 저장하고 실행 중인 CLI는 파일을 다시 읽지 않으므로, 저장 직후에는 파일 값을 보여 주고 조용해졌을 때 프로세스를 다시 띄웁니다.
 - **채팅 자신의 창**: 채팅은 자기 Auto Compact 창을 가질 수 있습니다(채팅 기록의 `compactWindow`, 세션 API `setCompactWindow`). 지금은 오케스트레이션 모드의 러너만 씁니다([ORCHESTRATOR.md](docs/ORCHESTRATOR.md)의 "압축"). Claude는 채팅의 `--settings` 파일에 `autoCompactEnabled`와 `autoCompactWindow`로 넘겨 사용자 설정보다 우선하고(0이면 끔, 100,000 미만은 100,000으로, 모델의 창보다 큰 값은 CLI가 모델의 창으로 낮춤), Codex는 스레드 설정 `model_auto_compact_token_limit`로 넘기며 끌 수는 없고, Cursor는 조절할 수 없습니다. 실행 중에 바꾸면 조용해졌을 때 프로세스만 다시 띄웁니다. 창을 정하지 않은 채팅의 동작은 위와 같습니다.
 
 ### 수동 압축 `/compact`
