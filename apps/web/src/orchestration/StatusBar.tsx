@@ -75,11 +75,11 @@ export const OrchStatusBar = memo(function OrchStatusBar({ orch, state, board, a
       <div id={panel} popover="auto" className="usage-detail orch-usage-detail" role="dialog" aria-label="계정별 남은 사용량" onToggle={placeAbove}><UsagePanel usage={usage} loading={loading} onRefresh={refresh} /></div>
     </div>
     <div className="status-right">
-      <span className="stat" title={`살아 있는 러너 ${counts.live}개, 한 번에 최대 ${max}개`}><Icon name="hub" size={13} />러너 <b>{counts.live}/{max}</b></span>
-      {counts.working > 0 && <span className="stat orch-stat-work" title="지금 작업 중인 러너"><i className="orch-dot" aria-hidden="true" />작업 중 {counts.working}</span>}
-      {counts.waiting > 0 && <span className="stat" title="일을 마치고 다음 지시를 기다리는 러너">대기 {counts.waiting}</span>}
+      <span className="stat" title={`최대 ${max}개`}><Icon name="hub" size={13} />러너 <b>{counts.live}/{max}</b></span>
+      {counts.working > 0 && <span className="stat orch-stat-work" title="작업 중인 러너"><i className="orch-dot" aria-hidden="true" />작업 중 {counts.working}</span>}
+      {counts.waiting > 0 && <span className="stat" title="다음 지시를 기다리는 러너">대기 {counts.waiting}</span>}
       {counts.asking > 0 && <span className="stat warn" title="사용자의 확인을 기다리는 러너"><Icon name="alert" size={12} />확인 필요 {counts.asking}</span>}
-      <span className="stat" title="이 오케스트레이터의 러너들이 지금까지 쓴 비용 (오케스트레이터 자신의 비용은 채팅 아래 상태 줄)">누적 <b>{money(cost)}</b></span>
+      <span className="stat" title="러너 누적 비용">누적 <b>{money(cost)}</b></span>
       <IconButton icon="splitH" label={layout === 'board' ? '채팅을 왼쪽으로' : '채팅을 오른쪽으로'} onClick={() => onLayout(layout === 'board' ? 'columns' : 'board')} />
     </div>
   </footer>;

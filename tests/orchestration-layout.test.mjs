@@ -38,3 +38,12 @@ test('runners are counted as live out of the most allowed, working, resting, and
   assert.deepEqual(runnerCounts(board, 5), { live: 4, max: 5, working: 1, asking: 2, waiting: 1 });
   assert.deepEqual(runnerCounts(null, 4), { live: 0, max: 4, working: 0, asking: 0, waiting: 0 });
 });
+
+test('everything beside the sidebar shares one reading column: one left edge, centred on a wide screen', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const css = await readFile(new URL('../apps/web/src/orchestration/orchestration.css', import.meta.url), 'utf8');
+  assert.match(css, /\.orch-main \{ --orch-read: 760px; --orch-gutter: max\(14px, calc\(\(100% - var\(--orch-read\)\) \/ 2\)\); \}/);
+  assert.match(css, /\.orch-main :is\(\.orch-pane-head, \.orch-notes-strip, \.orch-inbox\) \{ padding-inline: var\(--orch-gutter\); \}/, 'the heading and the bands above the task line up with it');
+  assert.match(css, /\.orch-main \.orch-detail-scroll \{ padding: 14px var\(--orch-gutter\) 24px; \}/);
+  assert.match(css, /\.orch-main \.orch-detail-scroll > \* \{ max-width: none; margin: 0; \}/, 'no part is centred on its own (they would not line up)');
+});
