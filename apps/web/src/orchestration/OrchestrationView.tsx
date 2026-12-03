@@ -139,7 +139,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     {error && !state && <div className="orch-fail" role="alert"><span>{error}</span><button type="button" className="secondary" onClick={() => void refreshOrchestration()}>다시 시도</button></div>}
     {nothing && <div className="orch-empty" role="status"><span>아직 오케스트레이터가 없어요. PC나 제어 권한으로 연결한 기기에서 만들 수 있어요.</span></div>}
     {folders && <DevFolders active={active} onConfirm={devFolders => setSettings(all => ({ ...all, orchestration: { ...all.orchestration, devFolders, devFoldersSet: true } }))} report={report} />}
-    {!watching && state && !folders && !list.length && <NewOrchestrator first projects={projects} settings={settings} onDone={onSelect} report={report} />}
+    {!watching && state && !folders && !list.length && <NewOrchestrator first projects={projects} onDone={onSelect} report={report} />}
     {state && !folders && list.length > 0 && <div ref={body} className="orch-body" data-board={hasBoard || undefined} data-mpane={mobile ? shownPane : undefined} data-chat={layout === 'columns' ? 'left' : 'right'} style={{ '--orch-chat-w': `${chatWidth}px` } as React.CSSProperties}>
       <div className="orch-main">
         {current && <Inbox orch={current} state={state} settings={settings} report={report} onRunner={board ? readRunner : undefined} />}
@@ -161,8 +161,8 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
       </div>
       {runner && current && <RunnerDrawer key={runner.id} orchId={current.id} runner={runner} hub={hub} active={active} settings={settings} onSettingsChange={setAll} onOpenSettings={onOpenSettings} pick={pick} report={report} onOpenInAde={openInAde} onClose={closeRunner} />}
     </div>}
-    {state && !folders && current && <OrchStatusBar orch={current} state={state} board={board} active={active} layout={layout} onLayout={setLayout} />}
-    {creating && state && list.length > 0 && <NewOrchestrator projects={projects} settings={settings} onDone={id => { setCreating(false); if (id) onSelect(id); }} onCancel={() => setCreating(false)} report={report} />}
+    {state && !folders && current && <OrchStatusBar orch={current} state={state} board={board} active={active} layout={layout} onLayout={setLayout} colors={settings.usageColors} usageStyle={settings.usageStyle} />}
+    {creating && state && list.length > 0 && <NewOrchestrator projects={projects} onDone={id => { setCreating(false); if (id) onSelect(id); }} onCancel={() => setCreating(false)} report={report} />}
     {quick && createPortal(<QuickInput key={quick.key} request={quick.request} onClose={() => setQuick(now => now?.key === quick.key ? null : now)} />, document.body)}
   </section>;
 });
