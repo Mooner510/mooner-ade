@@ -26,8 +26,11 @@ export const AUTH_VARIABLES = {
 // Claude's prompt-cache lifetime: 'auto' leaves it to the CLI (5 minutes on an API key, 1 hour on a subscription login), the others force it with the CLI's own switches.
 export const CACHE_TTLS = ['auto', '5m', '1h'];
 const cacheEnv = { '5m': { FORCE_PROMPT_CACHING_5M: '1' }, '1h': { ENABLE_PROMPT_CACHING_1H: '1' } };
-// kinds: cli (the CLI's login: the chat's config folder, direnv included), key (API key), token (Claude subscription, setup-token), codex-login (a ChatGPT login in its own CODEX_HOME).
-const KINDS = { claude: ['key', 'token'], codex: ['key', 'codex-login'], cursor: ['key'] };
+// kinds: cli (the CLI's login: the chat's config folder, direnv included), key (API key), token (Claude subscription, setup-token), claude-login (a Claude
+// subscription signed in to its own CLAUDE_CONFIG_DIR: e-mail, plan and usage are known), codex-login (a ChatGPT login in its own CODEX_HOME).
+const KINDS = { claude: ['key', 'token', 'claude-login'], codex: ['key', 'codex-login'], cursor: ['key'] };
+// The kinds that run in a folder of their own (CODEX_HOME, CLAUDE_CONFIG_DIR), made by codex-home.js / claude-home.js.
+const HOME_KINDS = ['codex-login', 'claude-login'];
 
 export const maskAgentKey = key => key ? `${'•'.repeat(8)}${key.slice(-4)}` : '';
 export const validKey = key => typeof key === 'string' && key.length >= 8 && key.length <= 2048 && /^[\x21-\x7e]+$/.test(key);
@@ -41,7 +44,7 @@ function cleanAccount(agent, raw) {
   const identity = raw.identity && typeof raw.identity === 'object' ? { accountKey: text(raw.identity.accountKey, 160), email: text(raw.identity.email, 160), plan: text(raw.identity.plan, 80) } : null;
   return { id: raw.id, kind: raw.kind, label: text(raw.label, 60) || '계정', hint: text(raw.hint, 80), addedAt: Number(raw.addedAt) || 0,
     ...(identity?.accountKey || identity?.email || identity?.plan ? { identity } : {}),
-    ...(raw.kind === 'codex-login' && typeof raw.home === 'string' && { home: raw.home }),
+    ...(HOME_KINDS.includes(raw.kind) && typeof raw.home === 'string' && { home: raw.home }),
     ...(raw.kind === 'codex-login' && typeof raw.link === 'string' && raw.link && { link: raw.link }) };
 }
 
@@ -101,7 +104,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
   const secretOf = (agent, id) => secrets[`${id}:${agent}`];
   const setSecret = (agent, id, value) => { if (value === undefined) delete secrets[`${id}:${agent}`]; else secrets[`${id}:${agent}`] = value; };
 
-  const publicAccount = (agent, account) => ({ ...account, ...(account.kind === 'key' && { hint: maskAgentKey(secretOf(agent, account.id) || account.hint || '') }), ...(locked && account.kind !== 'cli' && account.kind !== 'codex-login' && { locked: true }) });
+  const publicAccount = (agent, account) => ({ ...account, ...(account.kind === 'key' && { hint: maskAgentKey(secretOf(agent, account.id) || account.hint || '') }), ...(locked && account.kind !== 'cli' && !HOME_KINDS.includes(account.kind) && { locked: true }) });
 
   const api = {
     async load() {
@@ -186,6 +189,15 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
       await save();
       return publicAccount('codex', clean);
     },
+    // A Claude subscription signed in to its own CLAUDE_CONFIG_DIR (`home`, made by account-login.js). The tokens stay in that folder (macOS: its keychain entry).
+    async addClaudeLogin({ id, home, label, identity } = {}) {
+      if (!validId(id) || typeof home !== 'string' || !home) throw fault('INVALID_INPUT', '잘못된 Claude 계정입니다.');
+      if (identity?.accountKey && list('claude').some(account => account.identity?.accountKey === identity.accountKey)) throw fault('ACCOUNT_EXISTS', '이미 등록된 구독 계정입니다.', 409);
+      const clean = cleanAccount('claude', { id, kind: 'claude-login', label: text(label, 60) || text(identity?.email, 60) || numbered('구독 계정', 'claude', 'claude-login'), hint: text(identity?.email || identity?.plan, 80), addedAt: now(), identity, home });
+      list('claude').push(clean);
+      await save();
+      return publicAccount('claude', clean);
+    },
     async update(agent, id, { label, identity } = {}) {
       requireAgent(agent);
       const account = find(agent, id);
@@ -226,6 +238,8 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
       const unset = Object.fromEntries(AUTH_VARIABLES[agent].map(name => [name, undefined]));
       // CODEX_HOME itself is set by the chat (it also decides the folder the history lives in), from `codexHome`.
       if (account.kind === 'codex-login') return { env: unset, args: [], codexHome: account.home, link: account.link ?? null };
+      // CLAUDE_CONFIG_DIR itself is set by the chat (it also decides the folder the history is read from), from `claudeHome`.
+      if (account.kind === 'claude-login') return { env: { ...unset, ...extra }, args: [], claudeHome: account.home };
       const secret = secretOf(agent, id);
       if (!secret) return { env: extra, args: [], missing: locked ? 'locked' : 'removed' };
       if (agent === 'claude') return { env: { ...unset, ...extra, ...(account.kind === 'token' ? { CLAUDE_CODE_OAUTH_TOKEN: secret } : { ANTHROPIC_API_KEY: secret }) }, args: [] };
@@ -235,7 +249,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
     // Changes whenever what `launch(agent, id)` returns would change, without carrying the secret (for cache keys).
     signature(agent, id = agents[agent]?.defaultId) {
       const account = id === CLI ? null : find(agent, id);
-      const base = !account ? 'login' : account.kind === 'codex-login' ? `home:${keyHash(account.home)}` : `${account.kind}:${keyHash(secretOf(agent, id) || id)}`;
+      const base = !account ? 'login' : HOME_KINDS.includes(account.kind) ? `home:${keyHash(account.home)}` : `${account.kind}:${keyHash(secretOf(agent, id) || id)}`;
       return base + (agent === 'claude' && cacheTtl !== 'auto' ? `:${cacheTtl}` : '');
     },
     flush: () => writing

@@ -34,7 +34,7 @@ export type ChatState = {
 };
 // `key` keeps a block's React identity from its first streamed character to the stored message (so nothing remounts or replays its entrance);
 // `partial` marks a block that is still streaming. `slot` is a streamed tool's content-block index, `partialJson` its input so far.
-export type ChatAccount = { id: string; kind: 'cli' | 'key' | 'token' | 'codex-login' | 'missing'; label: string; hint: string };
+export type ChatAccount = { id: string; kind: 'cli' | 'key' | 'token' | 'claude-login' | 'codex-login' | 'missing'; label: string; hint: string };
 type BlockBase = { key?: string; partial?: boolean };
 export type AsyncQuestion = { title: string; options?: string[] | null };
 // A device that saves data (server lazy-output.js) gets a tool's input cut to its summary (`lazyInput: true`) or, in a finished turn, none of it

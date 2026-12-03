@@ -3,12 +3,14 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { AUTH_VARIABLES } from './agent-accounts.js';
+import { readClaudeHomeIdentity, removeClaudeHome, unlinkClaudeHome } from './claude-home.js';
 import { readCodexIdentity } from './codex-home.js';
 import { fault } from './files.js';
 
 // Adding a subscription account from Settings: ADE runs the CLI's own sign-in in a hidden terminal and the browser does the rest.
-//   Claude: `claude setup-token` in an empty CLAUDE_CONFIG_DIR prints a long-lived token for that account (CLAUDE_CODE_OAUTH_TOKEN). The folder and
-//           whatever login it left in the keychain are removed afterwards, so the user's own login is never touched.
+//   Claude: `claude auth login` with CLAUDE_CONFIG_DIR set to the account's own folder (claude-home.js), where the login stays: it knows the e-mail and
+//           plan, and the usage API answers it. (`method: 'token'`: `claude setup-token` in an empty folder prints a long-lived, inference-only token
+//           instead. The folder and whatever login it left in the keychain are removed afterwards, so the user's own login is never touched.)
 //   Codex:  `codex login` with CODEX_HOME set to the account's own folder (codex-home.js), where its auth.json stays.
 // The page polls `status(id)`: the address to open (the CLI opens the browser itself too), what the CLI printed last, and the result.
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[()][A-Z0-9]|\u001b[=>78]/g;
@@ -30,10 +32,12 @@ const deleteKeychain = service => new Promise(resolve => {
   if (process.platform !== 'darwin') return resolve();
   execFile('security', ['delete-generic-password', '-s', service], { timeout: 10_000 }, () => resolve());
 });
+// macOS keeps a custom CLAUDE_CONFIG_DIR's login under a service named after a hash of the folder (usage.js claudeKeychainServices).
+export const claudeKeychainService = dir => `Claude Code-credentials-${createHash('sha256').update(dir).digest('hex').slice(0, 8)}`;
 
 // `terminal`: a LocalTerminal (runtime.js). `resolve(file, args, env)`: the agent's command (agent-spawn.js). `baseEnv()`: the plugin environment.
-// `onToken(token)` / `onCodexLogin({ id, home })` register the account and resolve to it (agent-accounts.js).
-export function createAccountLogins({ terminal, resolve, baseEnv = () => ({}), dataRoot, onToken, onCodexLogin, fetchProfile, now = Date.now }) {
+// `onToken(token)` / `onClaudeLogin({ id, home, identity, label })` / `onCodexLogin({ id, home })` register the account and resolve to it (agent-accounts.js).
+export function createAccountLogins({ terminal, resolve, baseEnv = () => ({}), dataRoot, onToken, onCodexLogin, onClaudeLogin, fetchProfile, run: runCommand = execFile, now = Date.now }) {
   const runs = new Map();
   const view = run => ({ id: run.id, agent: run.agent, state: run.state, url: run.url, output: tail(run.output), error: run.error, account: run.account ?? null });
   const cleanEnv = agent => { const env = { ...baseEnv() }; for (const name of AUTH_VARIABLES[agent]) env[name] = undefined; return env; };
@@ -41,11 +45,17 @@ export function createAccountLogins({ terminal, resolve, baseEnv = () => ({}), d
   async function finishClaude(run) {
     const token = findToken(run.output);
     await fs.rm(run.dir, { recursive: true, force: true }).catch(() => {});
-    await deleteKeychain(`Claude Code-credentials-${createHash('sha256').update(run.dir).digest('hex').slice(0, 8)}`);
+    await deleteKeychain(claudeKeychainService(run.dir));
     if (!token) throw new Error('토큰을 받지 못했습니다. 브라우저에서 승인을 마쳤는지 확인하세요.');
     const identity = await fetchProfile?.(token).catch(() => null) ?? null;
     // setup-token's token often cannot read its own profile (no e-mail): the e-mail of the row the user signed in from (`hint`) names it then.
     return onToken({ token, identity, label: identity?.email ? undefined : run.hint });
+  }
+  async function finishClaudeLogin(run) {
+    const identity = await readClaudeHomeIdentity(run.home);
+    if (run.code !== 0 && !identity) throw new Error('로그인을 마치지 못했습니다. 브라우저에서 승인을 마쳤는지 확인하세요.');
+    // The e-mail normally comes with the sign-in; if it did not, the row the user signed in from (`hint`) names the account.
+    return onClaudeLogin({ id: run.accountId, home: run.home, identity: identity && { accountKey: identity.accountKey, email: identity.email, plan: identity.plan }, label: identity?.email ? undefined : run.hint });
   }
   async function finishCodex(run) {
     const identity = await readCodexIdentity(path.join(run.home, 'auth.json'));
@@ -54,16 +64,23 @@ export function createAccountLogins({ terminal, resolve, baseEnv = () => ({}), d
   }
 
   return {
-    async start(agent, { hint } = {}) {
+    async start(agent, { hint, method } = {}) {
       if (agent !== 'claude' && agent !== 'codex') throw fault('INVALID_INPUT', '이 에이전트는 로그인을 추가할 수 없습니다. API 키를 등록하세요.');
       if ([...runs.values()].some(run => run.state === 'waiting')) throw fault('LOGIN_BUSY', '진행 중인 로그인이 있습니다. 먼저 끝내거나 취소하세요.', 409);
-      const id = randomBytes(8).toString('hex'), run = { id, agent, state: 'waiting', url: null, output: '', error: null, startedAt: now(), hint: typeof hint === 'string' && /^[^\s@]+@[^\s@]+$/.test(hint.trim()) ? hint.trim().slice(0, 80) : '' };
+      const id = randomBytes(8).toString('hex'), run = { id, agent, method: agent === 'claude' && method === 'token' ? 'token' : 'login', state: 'waiting', url: null, output: '', error: null, startedAt: now(), hint: typeof hint === 'string' && /^[^\s@]+@[^\s@]+$/.test(hint.trim()) ? hint.trim().slice(0, 80) : '' };
       const env = cleanEnv(agent);
       let file, args;
-      if (agent === 'claude') {
+      if (agent === 'claude' && run.method === 'token') {
         run.dir = await fs.mkdtemp(path.join(dataRoot, 'login-claude-'));
         env.CLAUDE_CONFIG_DIR = run.dir;
         ({ file, args } = resolve('claude', ['setup-token'], env));
+      } else if (agent === 'claude') {
+        // The login lives in this folder for good (the macOS keychain entry is named after it), so it is made where it stays.
+        run.accountId = `l_${randomBytes(6).toString('hex')}`;
+        run.home = path.join(dataRoot, 'claude-homes', run.accountId);
+        await fs.mkdir(run.home, { recursive: true, mode: 0o700 });
+        env.CLAUDE_CONFIG_DIR = run.home;
+        ({ file, args } = resolve('claude', ['auth', 'login'], env));
       } else {
         run.accountId = `c_${randomBytes(6).toString('hex')}`;
         run.home = path.join(dataRoot, 'codex-homes', run.accountId);
@@ -81,9 +98,10 @@ export function createAccountLogins({ terminal, resolve, baseEnv = () => ({}), d
       run.pty.onExit(({ exitCode } = {}) => {
         clearTimeout(run.timer); run.code = exitCode;
         if (run.state !== 'waiting') return;
-        (agent === 'claude' ? finishClaude(run) : finishCodex(run)).then(account => { run.account = account; run.state = 'done'; }, async error => {
-          run.state = 'failed'; run.error ??= error.message;
-          if (agent === 'codex') await fs.rm(run.home, { recursive: true, force: true }).catch(() => {});
+        (agent === 'codex' ? finishCodex(run) : run.method === 'token' ? finishClaude(run) : finishClaudeLogin(run)).then(account => { run.account = account; run.state = 'done'; }, async error => {
+          run.error ??= error.message;
+          if (run.home) await this.cleanup(run); // the page sees the failure only once the half-made folder (and keychain entry) is gone
+          run.state = 'failed';
         });
       });
       return view(run);
@@ -105,8 +123,22 @@ export function createAccountLogins({ terminal, resolve, baseEnv = () => ({}), d
       return view(run);
     },
     async cleanup(run) {
-      if (run.dir) { await fs.rm(run.dir, { recursive: true, force: true }).catch(() => {}); await deleteKeychain(`Claude Code-credentials-${createHash('sha256').update(run.dir).digest('hex').slice(0, 8)}`); }
-      if (run.home && run.state !== 'done') await fs.rm(run.home, { recursive: true, force: true }).catch(() => {});
+      if (run.dir) { await fs.rm(run.dir, { recursive: true, force: true }).catch(() => {}); await deleteKeychain(claudeKeychainService(run.dir)); }
+      if (run.home && run.state !== 'done') {
+        await fs.rm(run.home, { recursive: true, force: true }).catch(() => {});
+        if (run.agent === 'claude') await deleteKeychain(claudeKeychainService(run.home));
+      }
+    },
+    // Deleting a signed-in Claude account: its links first (the sign-out must not reach the shared folder), then the CLI's own sign-out, then the folder.
+    async removeClaudeLogin(home) {
+      await unlinkClaudeHome(home);
+      try {
+        const env = { ...cleanEnv('claude'), CLAUDE_CONFIG_DIR: home };
+        const { file, args } = resolve('claude', ['auth', 'logout'], env);
+        await new Promise(done => runCommand(file, args, { env: { ...process.env, ...env }, timeout: 15_000 }, () => done()));
+      } catch { /* the folder and the keychain entry are removed below anyway */ }
+      await removeClaudeHome(home);
+      await deleteKeychain(claudeKeychainService(home));
     },
     async closeAll() { for (const id of [...runs.keys()]) await this.cancel(id); }
   };

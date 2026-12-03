@@ -108,14 +108,15 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   let cursorSnapshot = Promise.resolve();
   const cursorDirOf = () => meta.configDir || cursorConfigDir({ ...process.env, ...envNow() });
   const codexDirOf = () => agent === 'codex' ? meta.configDir || { ...process.env, ...envNow() }.CODEX_HOME || path.join(os.homedir(), '.codex') : null;
-  // A Codex ChatGPT account runs in its own CODEX_HOME (codex-home.js) whose history entries point at this chat's folder; set by readyAccount().
+  // A Codex ChatGPT account runs in its own CODEX_HOME (codex-home.js), a Claude subscription login in its own CLAUDE_CONFIG_DIR (claude-home.js); the
+  // history entries of both point at this chat's folder (meta.configDir, where every read looks). Set by readyAccount().
   let accountHome = null;
   // The chat runs on its own account or not at all: a removed account or a locked keychain stops here instead of falling back to another login.
   async function readyAccount() {
     if (!accounts) return;
-    const ready = await accounts.prepare(meta.account, { configDir: codexDirOf() });
+    const ready = await accounts.prepare(meta.account, { configDir: agent === 'claude' ? configDirOf() : codexDirOf() });
     if (ready.missing) throw fault('ACCOUNT_MISSING', ready.missing === 'locked' ? '키체인이 잠겨 있어 이 채팅의 계정을 읽지 못했습니다. 잠금을 푼 뒤 다시 보내세요.' : '이 채팅의 계정이 삭제되었습니다. 상태바에서 계정을 고른 뒤 다시 보내세요.', 409);
-    accountHome = ready.codexHome ?? null;
+    accountHome = ready.codexHome ?? ready.claudeHome ?? null;
   }
   // Last catalog and per-model options, so the bar is filled before cursor-agent answers. `null` in tests and for other agents.
   const cursorModelCache = agent === 'cursor' && typeof cursorModels === 'function' ? cursorModels(cursorDirOf()) : null;
@@ -1144,7 +1145,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (liveCost) liveCost.attach(claudeListPrices(launchEnv, claudeEnv));
       state.apiKey = usesApiKey(launchEnv);
       if (agent === 'codex') { meta.configDir ??= launchEnv.CODEX_HOME || path.join(os.homedir(), '.codex'); launchEnv.CODEX_HOME = accountHome || meta.configDir; }
-      if (agent === 'claude' && meta.configDir) launchEnv.CLAUDE_CONFIG_DIR = meta.configDir;
+      if (agent === 'claude' && (accountHome || meta.configDir)) launchEnv.CLAUDE_CONFIG_DIR = accountHome || meta.configDir;
       Object.assign(launchEnv, lean);
       if (agent === 'cursor' && meta.configDir) launchEnv.CURSOR_CONFIG_DIR = meta.configDir;
       // Once a chat has used Artifact every restart and resume keeps it on, so the tools do not vanish (the CLI cannot take them back mid-session anyway).
@@ -1961,7 +1962,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       await readyAccount();
       const controller = new AbortController(), key = String(btwId ?? ''); if (key) btwRuns.set(key, controller);
       const launchEnv = withUtf8Ctype({ ...process.env, ...envNow() });
-      if (agent === 'claude' && meta.configDir) launchEnv.CLAUDE_CONFIG_DIR = meta.configDir;
+      if (agent === 'claude' && (accountHome || meta.configDir)) launchEnv.CLAUDE_CONFIG_DIR = accountHome || meta.configDir;
       if (agent === 'codex' && meta.configDir) launchEnv.CODEX_HOME = accountHome || meta.configDir;
       for (const [name, value] of Object.entries(launchEnv)) if (value === undefined) delete launchEnv[name];
       try {
