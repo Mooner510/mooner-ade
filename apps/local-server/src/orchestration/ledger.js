@@ -94,13 +94,15 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         const found = ledger.runners.find(item => item.id === caller.chatId && item.projectId === caller.projectId);
         if (!found) throw fault('FORBIDDEN', 'This chat is not a runner of this orchestrator.', 403);
         found.report = { status, summary, at: now() };
-        // Done: the steps it was on are done too. When it is the task's only runner, so is what it never marked (the work is over either way).
+        // Done: the steps it was on are done too (on a shared task only its own, the others may still be working). When it is the task's only runner,
+        // so is what it never marked (the work is over either way).
         const task = status === 'done' && found.taskId ? ledger.tasks.find(item => item.id === found.taskId) : undefined;
         if (task && !CLOSED.includes(task.status)) {
           // Every runner of the task has reported it done (since the task was made): ADE closes it now. Left to the orchestrator, the task stayed
-          // "in progress" and the user was told only after one more of its turns.
+          // "in progress" and the user was told only after one more of its turns. On a shared task a runner finishes only the steps it started.
           const over = task.runnerIds.every(id => { const item = ledger.runners.find(other => other.id === id); return item?.report?.status === 'done' && item.report.at >= task.createdAt; });
-          for (const step of task.steps) if (step.state === 'doing' || (over && step.state === 'todo')) step.state = 'done';
+          const alone = task.runnerIds.length <= 1;
+          for (const step of task.steps) if ((step.state === 'doing' && (over || alone || step.by === found.id)) || (over && step.state === 'todo')) step.state = 'done';
           task.updatedAt = now();
           if (over) {
             Object.assign(task, { status: 'done', closedAt: now() });
@@ -135,7 +137,12 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         if (args.step !== undefined) {
           const step = found.steps[args.step - 1];
           if (!step) throw fault('NOT_FOUND', `Your task has ${found.steps.length} steps.`, 404);
-          step.state = state;
+          // Runners sharing a task (one per repository) each mark their own steps: a step another runner marked is theirs, and one nobody started
+          // is not skipped by a runner whose work it is not (measured: each runner marked the other repository's step skipped).
+          const shared = found.runnerIds.length > 1, mine = !step.by || step.by === runner.id;
+          if (shared && !mine) throw fault('INVALID_INPUT', `Step ${args.step} is another runner's work on this task; leave it as it is.`);
+          if (shared && state === 'skipped' && !step.by) throw fault('INVALID_INPUT', `Other runners share this task: skip only a step you started. Leave step ${args.step} to the runner whose work it is.`);
+          step.state = state; step.by = runner.id;
         }
         if (added !== undefined) {
           if (found.steps.length >= TASKS.steps) throw fault('INVALID_INPUT', `A task holds up to ${TASKS.steps} steps.`);

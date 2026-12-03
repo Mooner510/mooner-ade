@@ -70,6 +70,15 @@ test('the tools: tasks and decisions for an orchestrator, task_done for a runner
   for (const [role, name] of [['orchestrator', 'runner_start'], ['orchestrator', 'overview'], ['runner', 'task_step'], ['runner', 'task_done']]) assert.deepEqual(toolsFor(role).find(tool => tool.name === name)._meta, { 'anthropic/alwaysLoad': true }, name);
   assert.equal(toolsFor('orchestrator').find(tool => tool.name === 'runner_limits')._meta, undefined, 'a rare one is still searched for');
   assert.match(RUNNER_PROMPT, /call task_done with one or two lines/);
+  // One runner per repository: a runner never reaches into another one (measured: 117 of 120 commands started with cd in a runner that did three).
+  assert.match(ORCHESTRATOR_PROMPT, /One runner works in one repository[^\n]*one runner per repository[^\n]*task_id for the others/);
+  assert.match(RUNNER_PROMPT, /You work in this one repository[^\n]*never edit it or make a worktree of it yourself[^\n]*task_done/);
+  assert.match(toolsFor('orchestrator').find(tool => tool.name === 'runner_start').description, /one runner in each, on the same task/);
+  // Runners sharing a task leave each other's steps alone (measured: each marked the other repository's step skipped).
+  assert.match(RUNNER_PROMPT, /Mark only the steps that are your work[^\n]*leave their steps as they are/);
+  // A runner checks what it changed; the full suite is CI's (measured: a 9-minute full run and a 5-minute one in one runner).
+  assert.match(ORCHESTRATOR_PROMPT, /never ask for the full test suite[^\n]*CI runs the full suite on the pull request[^\n]*screenshot only when the change shows on screen/);
+  assert.match(RUNNER_PROMPT, /Check what you changed, not everything[^\n]*Leave the full test suite[^\n]*to CI on the pull request, even where the project's own rules ask for them/);
 });
 
 test('a task is made, kept current and closed; closing it is what the user is told', async t => {
@@ -253,7 +262,7 @@ test('a runner gets its task and steps in one call, marks the steps itself, and 
   const chat = r.projects.get('p-allowed').chats.get(started.runner);
   assert.match(chat.sent[0].text, /버튼 간격을 고쳐라\n\nSteps of your task \(mark each with task_step as you start and finish it\):\n1\. \[ \] 원인 찾기\n2\. \[ \] 고치기\n3\. \[ \] 스크린샷/);
   // Neither model nor effort named: the user's runner default, not the last pick in the ADE mode.
-  assert.deepEqual([r.opened.at(-1).defaults.model, r.opened.at(-1).defaults.effort], ['sonnet', 'high']);
+  assert.deepEqual([r.opened.at(-1).defaults.model, r.opened.at(-1).defaults.effort], ['sonnet', 'medium']);
   await assert.rejects(r.call('runner_start', { project: r.allowed, task: 'x', task_id: started.task, new_task: { title: 'y' } }), { code: 'INVALID_INPUT' }, 'one or the other');
 
   const me = r.as(started.runner);
@@ -275,6 +284,25 @@ test('a runner gets its task and steps in one call, marks the steps itself, and 
   assert.deepEqual([ledger.tasks[0].status, ledger.tasks[0].summary], ['done', '고쳤습니다.'], 'ADE closes it: the user does not wait for another turn of the orchestrator');
 });
 
+test('runners sharing a task (one per repository) mark only their own steps', async t => {
+  const r = await rig(t);
+  const a = await r.call('runner_start', { project: r.allowed, task: 'web 쪽', new_task: { title: '인사 문구', steps: ['web 수정', 'api 수정', '테스트'] } });
+  const b = await r.call('runner_start', { project: r.allowed, task: 'api 쪽', task_id: a.task });
+  const A = r.as(a.runner), B = r.as(b.runner), states = async () => (await r.store.ledger(r.entry.id)).tasks[0].steps.map(step => step.state);
+  await r.call('task_step', { step: 1, state: 'doing' }, A);
+  await assert.rejects(r.call('task_step', { step: 2, state: 'skipped' }, A), { code: 'INVALID_INPUT', message: /skip only a step you started/ }, 'a step nobody started is not skipped by a runner whose work it is not');
+  await r.call('task_step', { step: 2, state: 'doing' }, B);
+  await assert.rejects(r.call('task_step', { step: 2, state: 'done' }, A), { code: 'INVALID_INPUT', message: /another runner's work/ });
+  await assert.rejects(r.call('task_step', { step: 1, state: 'skipped' }, B), { code: 'INVALID_INPUT', message: /another runner's work/ });
+  assert.deepEqual(await states(), ['doing', 'doing', 'todo']);
+  // A finishing first settles only its own steps: B is still at work on its own.
+  await r.call('task_done', { summary: 'web 끝' }, A);
+  assert.deepEqual(await states(), ['done', 'doing', 'todo']);
+  await r.call('task_step', { step: 3, state: 'done' }, B);
+  await r.call('task_done', { summary: 'api 끝' }, B);
+  assert.deepEqual(await states(), ['done', 'done', 'done']);
+});
+
 test('opus and deep effort need a reason, which is kept', async t => {
   const r = await rig(t);
   await assert.rejects(r.call('runner_start', { project: r.allowed, task: 'x', model: 'opus' }), { code: 'INVALID_INPUT', message: /reason/ });
@@ -285,7 +313,7 @@ test('opus and deep effort need a reason, which is kept', async t => {
   const strong = await r.call('runner_start', { project: r.allowed, task: '경쟁 상태 디버깅', title: '경쟁 상태', model: 'opus', reason: 'sonnet 러너가 두 번 실패했다' });
   const journal = await r.store.readJournal(r.entry.id);
   assert.equal(journal.find(item => item.kind === 'runner_start' && item.runner === strong.runner).reason, 'sonnet 러너가 두 번 실패했다');
-  assert.match(journal.findLast(item => item.kind === 'decision').text, /경쟁 상태: opus high \(sonnet 러너가 두 번 실패했다\)/);
+  assert.match(journal.findLast(item => item.kind === 'decision').text, /경쟁 상태: opus medium \(sonnet 러너가 두 번 실패했다\)/);
   await assert.rejects(r.call('runner_set', { runner: cheap.runner, effort: 'xhigh' }), { code: 'INVALID_INPUT', message: /reason/ });
   await r.call('runner_set', { runner: cheap.runner, effort: 'xhigh', reason: '설계가 어렵다' });
 });
