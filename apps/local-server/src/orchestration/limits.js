@@ -162,7 +162,7 @@ export function createLimits({ store, host, now = Date.now, setTimer = setTimeou
         if (paid) Object.assign(line, { credit: allowed.allow ? { allowed: true, ...(allowed.capUsd > 0 && { capUsd: allowed.capUsd, spentUsd: Math.round(await keySpend(agent, account.id) * 100) / 100 }) } : { allowed: false } });
         else {
           const reading = await read(agent, account.id, args.fresh === true), extra = creditUsed(reading);
-          Object.assign(line, { ...(reading.plan && { plan: reading.plan }), windows: (reading.windows ?? []).map(item => ({ window: item.label ?? item.key, usedPercent: item.percent, leftPercent: Math.max(0, 100 - item.percent), ...(item.resetsAt && { resetsAt: iso(item.resetsAt), resetsInMinutes: Math.max(0, Math.round((item.resetsAt - now()) / 60_000)) }) })),
+          Object.assign(line, { ...(reading.plan && { plan: reading.plan }), windows: (reading.windows ?? []).map(item => ({ window: item.label ?? item.key, key: item.key, usedPercent: item.percent, leftPercent: Math.max(0, 100 - item.percent), ...(item.resetsAt && { resetsAt: iso(item.resetsAt), resetsInMinutes: Math.max(0, Math.round((item.resetsAt - now()) / 60_000)) }) })),
             credit: { allowed: allowed.allow, ...(allowed.allow && allowed.capUsd > 0 && { capUsd: allowed.capUsd }), ...(extra !== null && { spentUsd: extra }) }, ...(reading.error && { error: clip(reading.error, 200) }), ...(!reading.windows?.length && !reading.error && { note: 'no plan numbers are known for this account' }) });
         }
         if (stop.length) line.stopped = stop.map(item => item.rule);

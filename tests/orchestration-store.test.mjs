@@ -31,9 +31,10 @@ test('only a whole, clean value is saved, and an agent cannot change it', () => 
   assert.ok(validOrchestrationSettings(orchestrationSettings({ devFolders: [abs('dev')], devFoldersSet: true, credit: { codex: { a1: { allow: true, capUsd: 20 } } } })));
   for (const bad of [{ extra: 1 }, { commit: { policy: 'pr' } }, { devFolders: ['relative'] }, { runners: { maxActive: 0, keepDays: 7 } }, { model: { agent: 'cursor', model: '', effort: 'high' } }, [], 'x', null])
     assert.ok(!validOrchestrationSettings(bad), JSON.stringify(bad));
-  const state = { version: 1, openProjects: [], activeProjectId: '', settings: { appMode: 'orchestration', orchestrationLayout: 'columns', orchestration: orchestrationSettings() } };
+  const state = { version: 1, openProjects: [], activeProjectId: '', settings: { appMode: 'orchestration', orchestrationLayout: 'columns', orchestrationChatWidth: 520, orchestration: orchestrationSettings() } };
   assert.deepEqual(validateAppState(state).settings.appMode, 'orchestration');
-  for (const settings of [{ appMode: 'other' }, { orchestrationLayout: 'grid' }, { orchestration: { nope: true } }]) assert.throws(() => validateAppState({ ...state, settings }));
+  assert.equal(validateAppState(state).settings.orchestrationChatWidth, 520);
+  for (const settings of [{ appMode: 'other' }, { orchestrationLayout: 'grid' }, { orchestrationChatWidth: 100 }, { orchestrationChatWidth: 480.5 }, { orchestrationChatWidth: '480' }, { orchestration: { nope: true } }]) assert.throws(() => validateAppState({ ...state, settings }));
   assert.ok(SETTINGS_LOCKED.has('orchestration'));
   assert.throws(() => patchSettings({}, { orchestration: orchestrationSettings() }), 'the agent-facing settings change refuses it');
 });

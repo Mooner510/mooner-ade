@@ -758,7 +758,7 @@ const orchQueue = createQueue({ root: path.join(dataRoot, 'orchestration'), stor
   note: (orchId, key, line) => orchRunners.waker.note(orchId, key, line),
   changed: orchChanged
 } });
-const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners, reports: orchReports, notes: orchNotes, claims: orchClaims, queue: orchQueue });
+const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners, reports: orchReports, notes: orchNotes, claims: orchClaims, queue: orchQueue, limits: orchLimits });
 // A runner that works without any output is reported to its orchestrator (runners.js tick), and the spending rules are looked at again (limits.js tick:
 // only for orchestrators with live runners or a stop). The queue keeps its own timer.
 setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();

@@ -1,6 +1,6 @@
 // What the window knows about the orchestration mode (docs/ORCHESTRATOR.md): the orchestrators and the internal project their chats live in.
 // One copy for the whole window; the server says `orch/changed` when it is stale (main.tsx useHub), and a burst of those is one reload.
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { api } from '../api';
 import type { FinishPolicy, OrchAgent, OrchestrationSettings } from './settings';
 import { isOrchEvent, type OrchEvent } from './notify';
@@ -68,16 +68,42 @@ export type BoardClaim = { id: string; folder: string; path: string; kind: 'file
 export type BoardStop = { id: string; scope: string; label: string; rule: string; at: number; resetsAt?: number; agent?: 'claude' | 'codex' | 'cursor'; name?: string };
 export type BoardJob = { id: string; status: 'waiting' | 'failed'; dueAt: number; tool: 'runner_start' | 'runner_send'; target: string; note: string; cond?: { agent: string; account: string; window: string }; ranAt?: number; error?: string };
 export type Board = { id: string; rev: number; tasks: OrchTask[]; runners: BoardRunner[]; reports: ReportHead[]; projects: BoardProject[]; claims: BoardClaim[]; stops: BoardStop[]; queue: BoardJob[]; decisions: { at: number; text: string; task?: string }[]; totals: { costUsd: number; turns: number } };
+// One copy of each board for the whole window: the sidebar (its task rows) and the screen (the selected task) read the same one, and a change
+// of the orchestration state is one request for both (the second caller sees the first one's request for that state still on its way).
+const boards = new Map<string, Board>(), loading = new Map<string, OrchState>(), boardListeners = new Set<() => void>();
+let boardVersion = 0;
+const boardChanged = () => { boardVersion++; for (const listener of boardListeners) listener(); };
+function loadBoard(orchId: string, state: OrchState | null) {
+  if (loading.get(orchId) === state) return;
+  loading.set(orchId, state as OrchState);
+  void api<Board>('orch/board', { id: orchId }).then(next => {
+    if (loading.get(orchId) !== state) return;
+    boards.set(orchId, { ...next, projects: next.projects ?? [], claims: next.claims ?? [], stops: next.stops ?? [], queue: next.queue ?? [] });
+    boardChanged();
+  }, () => {});
+}
 // Read again whenever the orchestration state is (the server says `orch/changed` for every change a board shows).
 export function useBoard(orchId: string | undefined, state: OrchState | null, enabled: boolean): Board | null {
-  const [board, setBoard] = useState<Board | null>(null), turn = useRef(0);
-  useEffect(() => {
-    const mine = ++turn.current;
-    if (!orchId || !enabled) return;
-    void api<Board>('orch/board', { id: orchId }).then(next => { if (turn.current === mine) setBoard({ ...next, projects: next.projects ?? [], claims: next.claims ?? [], stops: next.stops ?? [], queue: next.queue ?? [] }); }, () => {});
-  }, [orchId, state, enabled]);
+  useSyncExternalStore(listener => { boardListeners.add(listener); return () => { boardListeners.delete(listener); }; }, () => boardVersion);
+  useEffect(() => { if (orchId && enabled) loadBoard(orchId, state); }, [orchId, state, enabled]);
+  const board = orchId ? boards.get(orchId) : undefined;
   return board && board.id === orchId ? board : null;
 }
+
+// What is shown in full on the screen, per orchestrator: the task the user picked, and a project that takes the task's place. The sidebar sets
+// them and the screen reads them, so they live here and not in either of the two.
+type View = { picked: Record<string, string>; place: Record<string, string> };
+let view: View = { picked: {}, place: {} };
+const viewListeners = new Set<() => void>();
+const setView = (next: View) => { view = next; for (const listener of viewListeners) listener(); };
+export const useOrchView = () => useSyncExternalStore(listener => { viewListeners.add(listener); return () => { viewListeners.delete(listener); }; }, () => view);
+export const pickTask = (orchId: string, taskId: string) => setView({ picked: { ...view.picked, [orchId]: taskId }, place: { ...view.place, [orchId]: '' } });
+// The same project picked again goes back to the task.
+export const pickProject = (orchId: string, root: string) => setView({ ...view, place: { ...view.place, [orchId]: view.place[orchId] === root ? '' : root } });
+export const closeProject = (orchId: string) => setView({ ...view, place: { ...view.place, [orchId]: '' } });
+// The task shown in full: the one the user picked, else the first that is still open, else the last one closed.
+export const shownTask = (board: Board | null, picked: string | undefined) => !board ? undefined
+  : board.tasks.find(item => item.id === picked) ?? board.tasks.find(item => item.status === 'active' || item.status === 'waiting') ?? [...board.tasks].sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))[0];
 
 // What the server says a window may notify about, with its `orch/changed` (main.tsx useHub passes them on; the shell decides by the user's switches).
 const watchers = new Set<(event: OrchEvent) => void>();

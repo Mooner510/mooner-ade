@@ -14,12 +14,13 @@
 //   runners: runners.js, for the window reading a runner's conversation
 //   notes, claims: a project's notes and worktree rule (notes.js) and the claim table (claims.js), as the user sees and changes them
 //   queue: the work that was put off (queue.js), as the user cancels it or runs it now
+//   limits: limits.js, for the account readings the status bar shows
 import { fault, text } from '../files.js';
 import { ORCH_AGENTS, effective, orchConfig } from './settings.js';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 
-export function createOrchRoutes({ store, host, inbox, ledger: board, runners, reports, notes, claims, queue }) {
+export function createOrchRoutes({ store, host, inbox, ledger: board, runners, reports, notes, claims, queue, limits }) {
   // A project the window names for its notes: one of the orchestrator's own, or one its runners work in (the board lists exactly these).
   async function projectOf(id, requested) {
     const wanted = text(requested, '프로젝트 경로', 1024), config = await store.config(id), ledger = await store.ledger(id);
@@ -86,6 +87,8 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     if (action === 'orch/ask/answer') return inbox.answer(id, text(input.ask, '질문 ID', 64), input.answer);
     if (action === 'orch/ask/dismiss') return inbox.dismiss(id, text(input.ask, '질문 ID', 64));
     if (action === 'orch/board') return board.board(id);
+    // What is left to spend, as the orchestrator's `usage` tool reads it (the status bar of the mode shows it).
+    if (action === 'orch/usage') return limits.usage(id, { fresh: input.fresh === true });
     // The drawer that reads a runner's conversation opens it, and lets it go when it closes.
     if (action === 'orch/runner/view') return runners.view(id, text(input.runner, '러너 ID', 128));
     if (action === 'orch/runner/rest') return runners.rest(id, text(input.runner, '러너 ID', 128));
