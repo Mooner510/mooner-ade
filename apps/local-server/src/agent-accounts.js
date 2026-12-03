@@ -69,6 +69,8 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
   const list = agent => agents[agent].accounts;
   const find = (agent, id) => list(agent).find(account => account.id === id) ?? null;
   const cliAccount = agent => ({ id: CLI, kind: 'cli', label: cliLabel[agent], hint: '', addedAt: 0 });
+  // Without an e-mail to name an account, a second one of the same kind is not called the same as the first.
+  const numbered = (base, agent, kind) => { const count = list(agent).filter(account => account.kind === kind).length; return count ? `${base} ${count + 1}` : base; };
   const newId = prefix => `${prefix}_${randomBytes(6).toString('hex')}`;
   const requireAgent = agent => { if (!KEY_AGENTS.includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.'); };
   const requireUnlocked = () => { if (locked) throw fault('SECRETS_LOCKED', '키체인이 잠겨 있어 계정을 바꿀 수 없습니다. 잠금을 푼 뒤 다시 시도하세요.', 409); };
@@ -170,7 +172,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
       if (!validKey(trimmed)) throw fault('INVALID_INPUT', '토큰 형식이 올바르지 않습니다.');
       const existing = sameSecret(agent, trimmed);
       if (existing) throw fault('ACCOUNT_EXISTS', `이미 등록된 계정입니다 (${existing.label}).`, 409);
-      const clean = cleanAccount(agent, { id: newId('t'), kind: 'token', label: text(label, 60) || text(identity?.email, 60) || '구독 계정', hint: text(identity?.email, 80), addedAt: now(), identity });
+      const clean = cleanAccount(agent, { id: newId('t'), kind: 'token', label: text(label, 60) || text(identity?.email, 60) || numbered('구독 계정', agent, 'token'), hint: text(identity?.email, 80), addedAt: now(), identity });
       list(agent).push(clean); setSecret(agent, clean.id, trimmed);
       await save();
       return publicAccount(agent, clean);
@@ -179,7 +181,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
     async addCodexLogin({ id, home, link, label, identity } = {}) {
       if (!validId(id) || typeof home !== 'string' || !home) throw fault('INVALID_INPUT', '잘못된 Codex 계정입니다.');
       if (identity?.accountKey && list('codex').some(account => account.identity?.accountKey === identity.accountKey)) throw fault('ACCOUNT_EXISTS', '이미 등록된 ChatGPT 계정입니다.', 409);
-      const clean = cleanAccount('codex', { id, kind: 'codex-login', label: text(label, 60) || text(identity?.email, 60) || 'ChatGPT 계정', hint: text(identity?.email || identity?.plan, 80), addedAt: now(), identity, home, link });
+      const clean = cleanAccount('codex', { id, kind: 'codex-login', label: text(label, 60) || text(identity?.email, 60) || numbered('ChatGPT 계정', 'codex', 'codex-login'), hint: text(identity?.email || identity?.plan, 80), addedAt: now(), identity, home, link });
       list('codex').push(clean);
       await save();
       return publicAccount('codex', clean);
@@ -189,7 +191,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
       const account = find(agent, id);
       if (!account) throw fault('NOT_FOUND', '계정을 찾지 못했습니다.', 404);
       if (label !== undefined) { const next = text(label, 60); if (!next) throw fault('INVALID_INPUT', '이름을 입력하세요.'); account.label = next; }
-      if (identity && typeof identity === 'object') { Object.assign(account, cleanAccount(agent, { ...account, identity })); if (identity.email && account.kind !== 'key') account.hint = text(identity.email, 80); }
+      if (identity && typeof identity === 'object') { Object.assign(account, cleanAccount(agent, { ...account, identity })); if (identity.email && account.kind !== 'key') { account.hint = text(identity.email, 80); if (label === undefined && /^(구독 계정|ChatGPT 계정)( \d+)?$/.test(account.label)) account.label = text(identity.email, 60); } }
       await save();
       return publicAccount(agent, account);
     },

@@ -53,7 +53,7 @@ function FolderRows({ folders, max, addLabel, pickTitle, onChange, report }: { f
   };
   return <>
     {folders.map(folder => <Row key={folder} title={basename(folder.replace(/\\/g, '/'))} hint={LTR + folder}><IconButton icon="trash" label="목록에서 빼기" onClick={() => onChange(folders.filter(item => item !== folder))} /></Row>)}
-    <div className="setting-row orch-set-add"><button type="button" disabled={folders.length >= max} onClick={() => void add()}><Icon name="folderPlus" size={14} />{addLabel}</button></div>
+    <div className="setting-row orch-set-add"><button type="button" className="set-btn" disabled={folders.length >= max} onClick={() => void add()}><Icon name="folderPlus" size={14} />{addLabel}</button></div>
   </>;
 }
 function FinishRows({ value, onChange }: { value: OrchestrationSettings['commit']; onChange(value: OrchestrationSettings['commit']): void }) {

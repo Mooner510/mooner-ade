@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
 import { promises as fsp } from 'node:fs';
-import { claudeKeychainServices, claudeSeat, createAccountResolver, envrcAbove, createUsage, envFromPs, parseClaudeCredit, parseClaudeUsage, parseCodexCredits, parseCodexLogLine, parseCodexUsage, readClaudeLogin, readCodexLogin, TTL } from '../apps/local-server/src/usage.js';
+import { claudeKeychainServices, claudeSeat, createAccountResolver, envrcAbove, createUsage, envFromPs, parseClaudeCredit, parseClaudeRateHeaders, parseClaudeUsage, parseCodexCredits, parseCodexLogLine, parseCodexUsage, readClaudeLogin, readCodexLogin, TTL } from '../apps/local-server/src/usage.js';
 
 const json = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
@@ -288,4 +288,67 @@ test('the Claude login is read once per account and read again only when the API
   const status = await usage.status('claude', { force: true });
   assert.equal(status.error, null);
   assert.equal(reads, 2, 'a refused token is read again once');
+});
+
+test('inference response headers become 5-hour and weekly windows; a plan without a 5-hour window sends none', () => {
+  const headers = { 'anthropic-ratelimit-unified-7d-utilization': '0.69', 'anthropic-ratelimit-unified-7d-reset': '1796306400', 'anthropic-ratelimit-unified-5h-utilization': '0.034', 'anthropic-ratelimit-unified-5h-reset': '1796270000' };
+  assert.deepEqual(parseClaudeRateHeaders(name => headers[name] ?? null), [
+    { key: 'session', label: '5시간', percent: 3.4, resetsAt: 1796270000_000 },
+    { key: 'weekly', label: '주간', percent: 69, resetsAt: 1796306400_000 }
+  ]);
+  const weeklyOnly = { 'anthropic-ratelimit-unified-7d-utilization': '1.2', 'anthropic-ratelimit-unified-7d-reset': 'soon' };
+  assert.deepEqual(parseClaudeRateHeaders(name => weeklyOnly[name] ?? null), [{ key: 'weekly', label: '주간', percent: 100, resetsAt: null }], 'over the limit is capped, a bad reset time is not invented');
+  assert.deepEqual(parseClaudeRateHeaders(() => null), []);
+  assert.deepEqual(parseClaudeRateHeaders(() => ''), [], 'empty headers are no reading');
+});
+
+test('a subscription token account reads its limits from response headers, never from the profile endpoints, and its token stays out of the result', async () => {
+  const calls = [];
+  const secret = 'sk-ant-oat01-secretsecretsecretsecret';
+  const headers = { 'anthropic-ratelimit-unified-7d-utilization': '0.69', 'anthropic-ratelimit-unified-7d-reset': '1796306400' };
+  const usage = createUsage({
+    now: () => 5_000_000, accountLogin: (provider, id) => id === 't_1' ? { token: secret } : null,
+    claudeLogin: async () => ({ token: 'cli-token', expiresAt: 0, plan: 'max' }),
+    fetch: async (url, init) => {
+      calls.push({ url, auth: init.headers.Authorization, method: init.method ?? 'GET' });
+      if (url.endsWith('/v1/messages')) return { ok: true, status: 200, headers: { get: name => headers[name] ?? null }, json: async () => ({}) };
+      return json(url.endsWith('/profile') ? {} : { five_hour: { utilization: 10, resets_at: null } });
+    }
+  });
+  const token = await usage.status('claude', { account: 't_1' });
+  assert.deepEqual(token.windows, [{ key: 'weekly', label: '주간', percent: 69, resetsAt: 1796306400_000 }]);
+  assert.deepEqual([token.source, token.plan, token.error, token.account.id], ['headers', '', null, 't_1']);
+  assert.ok(!JSON.stringify(token).includes(secret), 'the token is not part of the reading');
+  assert.deepEqual(calls.map(call => [call.url, call.method, call.auth]), [['https://api.anthropic.com/v1/messages', 'POST', `Bearer ${secret}`]], 'one request, no oauth/usage or oauth/profile call');
+  await usage.status('claude', { account: 't_1' });
+  assert.equal(calls.length, 1, 'the next read inside the cache window asks nothing');
+  // The CLI login keeps its own path.
+  const cli = await usage.status('claude', {});
+  assert.equal(cli.windows[0].percent, 10);
+  assert.ok(calls.slice(1).every(call => call.url.includes('/api/oauth/')), 'the CLI login still reads the usage endpoint');
+});
+
+test('a token account keeps its last reading on a 429, says nothing of the token on a refusal, and reads the headers of an over-the-limit 429', async () => {
+  let time = 1_000_000, answer = 'ok';
+  const secret = 'sk-ant-oat01-secretsecretsecretsecret';
+  const headersOf = percent => name => name === 'anthropic-ratelimit-unified-7d-utilization' ? percent : null;
+  const usage = createUsage({
+    now: () => time, accountLogin: () => ({ token: secret }),
+    fetch: async () => answer === 'ok' ? { ok: true, status: 200, headers: { get: headersOf('0.5') }, json: async () => ({}) }
+      : answer === 'over' ? { ok: false, status: 429, headers: { get: headersOf('1') }, json: async () => ({}) }
+        : answer === 'limited' ? { ok: false, status: 429, headers: { get: () => null }, json: async () => ({}) }
+          : { ok: false, status: 403, headers: { get: () => null }, json: async () => ({ error: { message: `bad ${secret}` } }) }
+  });
+  assert.equal((await usage.status('claude', { account: 't_1' })).windows[0].percent, 50);
+  time += TTL + 1; answer = 'limited';
+  const limited = await usage.status('claude', { account: 't_1' });
+  assert.equal(limited.windows[0].percent, 50, 'the last good reading stays');
+  assert.match(limited.error, /한도/);
+  time += TTL + 11 * 60_000; answer = 'refused';
+  const refused = await usage.status('claude', { account: 't_1' });
+  assert.match(refused.error, /유효하지 않습니다/);
+  assert.ok(!JSON.stringify(refused).includes(secret));
+  time += TTL + 1; answer = 'over';
+  const over = await usage.status('claude', { account: 't_1' });
+  assert.deepEqual([over.windows[0].percent, over.error], [100, null], 'a limited account answers 429 with its headers: that is the reading');
 });
