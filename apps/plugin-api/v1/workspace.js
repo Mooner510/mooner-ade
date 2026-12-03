@@ -63,7 +63,7 @@ export function clientMessage(value) {
 
 const stateFields = 'agent capabilities status model effort worktree addDirs permissionMode sandbox network runEverything' +
   ' configuring restartPending sessionId costUsd turns durationMs contextTokens contextWindow contextUsageSource autoCompact' +
-  ' tokens slashCommands commandInfo tools pending error recoverable startedAt segmentTitles chatTitle liveTasks cwd' +
+  ' tokens slashCommands commandInfo tools pending error recoverable startedAt turnStartedAt segmentTitles chatTitle liveTasks cwd' +
   ' limit limitOptions idleCompact apiKey auth mcpServers lastAuth apiCostUsd cache role account lastAccount lastAccountLabel';
 function chatState(value) {
   const out = pick(value, stateFields);
@@ -298,9 +298,10 @@ export function result(action, value) {
   // `lastUser` ({ text, at }): what the user last typed in that chat. The agent bus quotes it to the chat it messages (bus.mjs formatMessage).
   if (action === 'chat/peers') return map(value, item => { const out = pick(item, 'id projectId project agent sessionId title status cwd permissionMode lastUser'); if (out && 'lastUser' in out) out.lastUser = pick(out.lastUser, 'text at') ?? null; return out; });
   if (action === 'chat/open' || action === 'chat/history' || action === 'chat/blocks') {
-    const out = pick(value, 'id agent user events state seq replace approvals before more');
+    const out = pick(value, 'id agent user events state seq replace approvals before more activeTaskEvents');
     if (out?.state) out.state = chatState(out.state);
     if (Array.isArray(out?.events)) out.events = out.events.map(chatEvent).filter(Boolean);
+    if (Array.isArray(out?.activeTaskEvents)) out.activeTaskEvents = out.activeTaskEvents.map(chatEvent).filter(Boolean);
     if (out?.approvals) out.approvals = map(out.approvals, item => pick(item, 'kind phase requestId tool input toolUseId suggestions questions exists mcp allow'));
     return out;
   }

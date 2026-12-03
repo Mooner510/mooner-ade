@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { agentsOf, fromReplay, prependPage } from '../apps/web/src/chat-model.ts';
 
 async function boot(t, extraEnv = {}) {
   const data = await mkdtemp(join(tmpdir(), 'ade-data-')), folder = await realpath(await mkdtemp(join(tmpdir(), 'ade-project-')));
@@ -205,6 +206,50 @@ test('a lazyOutput session gets a long Bash result of the agent on request (repl
   const windowReplay = (await api('window', 'chat/open', { projectId, id: chat, agent: 'claude' })).value.events;
   assert.equal(windowReplay.find(event => event.kind === 'tool_result' && event.toolUseId === 'toolu_big').content, whole.content);
   assert.equal(windowReplay.find(event => event.kind === 'message' && event.blocks.some(block => block.id === 'toolu_big')).blocks[0].input.command, 'seq 1 500', 'a window that does not save data gets it all');
+});
+
+test('a remote reconnect keeps the active turn and older background tasks on their original clocks', async t => {
+  const fakes = await mkdtemp(join(tmpdir(), 'ade-fake-'));
+  t.after(() => rm(fakes, { recursive: true, force: true }));
+  const { folder, send, api, received } = await boot(t, { PATH: `${join(process.cwd(), 'scripts/verify/bin')}:${process.env.PATH}`, FAKE_LOG: join(fakes, 'log'), FAKE_CTL: join(fakes, 'ctl') });
+  send('open', { session: 'window' });
+  const { id: projectId } = (await api('window', 'project/open', { path: folder })).value;
+  const chat = { projectId, id: 'clock' };
+  send('send', { session: 'window', message: { type: 'subscribe', projectId } });
+  assert.equal((await api('window', 'chat/open', chat)).ok, true);
+  assert.equal((await api('window', 'chat/send', { ...chat, text: 'bgtask' })).ok, true);
+  await received('window', message => message.type === 'chat/state' && message.id === chat.id && message.state.status === 'idle' && message.state.liveTasks.length === 2);
+
+  const sentAt = Date.now();
+  assert.equal((await api('window', 'chat/send', { ...chat, text: `ask ${'a'.repeat(1000)}` })).ok, true);
+  const beforeReconnect = JSON.parse((await received('window', message => message.type === 'chat/state' && message.id === chat.id && message.state.status === 'attention')).text).state;
+  assert.ok(beforeReconnect.turnStartedAt >= sentAt && beforeReconnect.turnStartedAt <= Date.now());
+
+  send('open', { session: 'phone', lazyOutput: true });
+  assert.equal((await api('phone', 'session/lazy', { on: true })).ok, true);
+  send('send', { session: 'phone', message: { type: 'subscribe', projectId } });
+  const first = (await api('phone', 'chat/open', { ...chat, outline: true })).value;
+  const full = (await api('window', 'chat/open', chat)).value;
+  const reconnected = (await api('phone', 'chat/open', { ...chat, since: first.seq, slim: true })).value;
+  assert.equal(first.state.status, 'attention');
+  assert.equal(first.state.turnStartedAt, beforeReconnect.turnStartedAt);
+  assert.equal(reconnected.state.turnStartedAt, beforeReconnect.turnStartedAt);
+  assert.deepEqual(reconnected.events, []);
+  assert.equal(first.more, true);
+  assert.equal(first.events.some(event => event.kind === 'task' && event.phase === 'start'), false);
+
+  const view = fromReplay(first);
+  const tracked = view => agentsOf(view.items, view.results, view.tasks, true, view.state.liveTasks, null, view.activeTaskCalls)
+    .map(({ id, job, status, startedAt }) => ({ id, job, status, startedAt }));
+  const expected = full.events.filter(event => event.kind === 'task' && event.phase === 'start')
+    .map(event => ({ id: event.toolUseId, job: event.toolUseId.startsWith('toolu_sh') ? true : undefined, status: 'running', startedAt: event.at }));
+  assert.equal(expected.length, 2);
+  assert.deepEqual(tracked(view), expected);
+  const older = (await api('phone', 'chat/history', { ...chat, before: first.before })).value;
+  assert.deepEqual(tracked(prependPage(view, older)), expected, 'loading the original calls does not duplicate the tracker rows');
+  assert.equal((await api('window', 'chat/interrupt', chat)).ok, true);
+  const idle = JSON.parse((await received('phone', message => message.type === 'chat/state' && message.state.status === 'idle')).text).state;
+  assert.equal(idle.turnStartedAt, null);
 });
 
 // A remote device keeps rarely changing answers and asks again with their hash (transport.ts cachedCall); a plain ask is answered as before.

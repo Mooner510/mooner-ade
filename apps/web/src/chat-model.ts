@@ -17,6 +17,7 @@ export type ChatState = {
   status: 'idle' | 'working' | 'attention' | 'closed'; model: string | null; effort: string | null; worktree: boolean; worktreeStarting?: boolean; addDirs: string[]; permissionMode: string; sandbox?: string | null; network?: boolean; runEverything?: boolean; configuring?: boolean; restartPending?: boolean; sessionId: string | null; costUsd: number | null; turns: number; durationMs: number;
   contextTokens: number | null; contextWindow: number | null; contextUsageSource?: 'acp' | 'store'; autoCompact?: AutoCompact | null; tokens: Tokens; slashCommands: string[]; commandInfo?: { name: string; description: string; hint?: string }[]; tools: string[]; pending: number; error: string | null; recoverable?: boolean; startedAt: number;
   segmentTitles?: ChatSegmentTitles; chatTitle?: string;
+  turnStartedAt?: number | null;
   liveTasks?: string[]; // Claude: the Agent calls whose subagent runs in the current child process
   cwd?: string; // the folder the CLI runs in (file paths under it are shown relative)
   limit?: ChatLimit | null; limitOptions?: { cost: boolean; windows: LimitWindow[] }; // what this chat can be limited by: cost where dollars are reported, plan windows on a plan login
@@ -70,7 +71,7 @@ export type Item = ItemBase & (
   | { kind: 'compact'; trigger: 'auto' | 'manual' | 'idle'; preTokens: number | null; postTokens: number | null }
   | { kind: 'error'; message: string; recoverable?: boolean }
   | { kind: 'command'; text: string; isError: boolean } // what a slash command printed (or that it finished with no output)
-  | { kind: 'note'; text: string; tones?: Tone[]; change?: SettingsChange; rev?: number; local?: boolean } // client-only system line (settings changes, /help): never stored
+  | { kind: 'note'; text: string; tones?: Tone[]; change?: SettingsChange; rev?: number; local?: boolean; fold?: boolean } // client-only system line (settings changes, /help): never stored
   | { kind: 'agent_end'; toolUseId: string; run?: number } // a background subagent/job ended: marks that point in the thread, so its report is not mistaken for a plain message
   | { kind: 'btw'; question: string; status: 'pending' | 'done' | 'error'; answer?: string; error?: string; costUsd?: number | null; tokens?: Tokens; local?: boolean } // /btw: a side question and its answer, client-only (never enters the agent's context)
   | { kind: 'mcp'; local?: boolean } // /mcp: the MCP server list with its controls, client-only
@@ -90,6 +91,7 @@ export type ChatView = {
   // `live`: message ids streaming in this turn and whether they belong to a subagent; `liveId` takes deltas that name no message.
   live: Record<string, { sub: boolean; parent?: string }>; liveId: string | null;
   tasks: Record<string, TaskInfo>; // what the CLI reported about each subagent, by its Agent call's tool_use id
+  activeTaskCalls?: AssistantItem[]; // calls outside the loaded transcript, used by the tracker
   blocked?: Record<string, BlockedAction>; // auto mode's refusals since the user's last message that they have not retried yet
   denied?: Record<string, true>; // tool calls the user refused at their approval card (their error result is a refusal, not a failure)
   thinkingTokens: number; compacting: boolean; reconnecting: boolean; steers: { uuid: string; text: string; images: number; previews?: string[]; pending?: true }[]; approvals: Approval[]; seq: number; state: ChatState; ready: boolean;
@@ -395,7 +397,7 @@ export function reduce(view: ChatView, event: any): ChatView {
       const noteKey = typeof event.uuid === 'string' && event.uuid ? `job-notice-${event.uuid}` : key;
       if (view.items.some(item => item.key === noteKey)) return view;
       const name = String(event.description ?? '').trim(), message = name ? `${name}: ${text}` : text;
-      return append(view, { kind: 'note', key: noteKey, text: `알림: ${message}`, tones: [{ value: '알림', color: 'var(--accent)', icon: 'notifications' }, ...(name ? [{ value: name, color: 'var(--fg)' }] : [])], fresh });
+      return append(view, { kind: 'note', key: noteKey, text: `알림: ${message}`, tones: [{ value: '알림', color: 'var(--accent)', icon: 'notifications' }, ...(name ? [{ value: name, color: 'var(--fg)' }] : [])], fold: true, fresh });
     }
     // A line the CLI wrote for the user between turns (a refusal fallback, a recap of what happened while the user was away).
     case 'agent_notice': {
@@ -435,7 +437,8 @@ export function reduce(view: ChatView, event: any): ChatView {
       const next: TaskInfo = { ...prev, ...info, ...(phase === 'start' && { startedAt: at, status: undefined, endedAt: undefined, report: '' }), ...(phase === 'end' && { endedAt: at, activity: '' }) };
       const tasks = { ...base, [id]: next };
       // Only background subagents get a marker: a foreground one's result is already right under its own card, and a shell/Monitor ends quietly (its chip just goes away).
-      const owner = view.items.find((item): item is AssistantItem => item.kind === 'assistant' && item.blocks.some(block => block.type === 'tool_use' && block.id === id && isJobTool(block)));
+      const ownsJob = (item: Item): item is AssistantItem => item.kind === 'assistant' && item.blocks.some(block => block.type === 'tool_use' && block.id === id && isJobTool(block));
+      const owner = view.items.find(ownsJob) ?? view.activeTaskCalls?.find(ownsJob);
       const isJob = Boolean(owner);
       // A job a subagent started is that subagent's to hear about (its end answers the subagent, not the main thread), so only a main-thread job gets the rule.
       const mainJob = Boolean(owner) && !owner!.sub;
@@ -578,8 +581,12 @@ export function prependPage(view: ChatView, page: { events?: any[] }): ChatView 
 // Rebuilds a view from `chat/open`'s replay: stored events in order, then the server's current state and pending approvals.
 // While a replay runs, its results map belongs to the replay alone and is filled in place: copying it for every result made opening a long chat quadratic.
 const replayOwned = new WeakSet<object>();
-export function fromReplay(replay: { events?: any[]; seq?: number; state?: ChatState; approvals?: any[] }): ChatView {
+export function fromReplay(replay: { events?: any[]; activeTaskEvents?: any[]; seq?: number; state?: ChatState; approvals?: any[] }): ChatView {
   let view = emptyView();
+  if (replay.activeTaskEvents?.length) {
+    const context = replay.activeTaskEvents.reduce(reduce, emptyView());
+    view = { ...view, tasks: context.tasks, activeTaskCalls: context.items.filter((item: Item): item is AssistantItem => item.kind === 'assistant') };
+  }
   replayOwned.add(view.results); replayOwned.add(view.items);
   for (const event of replay.events ?? []) view = reduce(view, event);
   view = { ...view, items: [...view.items], results: { ...view.results } };
@@ -875,14 +882,18 @@ type ToolUse = Extract<Block, { type: 'tool_use' }>;
 export const isJobTool = (block: { name: string; input?: any }) => block.name === 'Monitor' || ((block.name === 'Bash' || block.name === 'PowerShell') && block.input?.run_in_background === true);
 // Every Agent call in `items`, in order, with what its subagent did (its own messages are the items whose `parent` is the call), and every job.
 // Status: the CLI's end report wins; a background one without it runs while its child lives (`liveTasks`); a foreground one is over once its result is in.
-export function agentsOf(items: Item[], results: ChatView['results'], tasks: ChatView['tasks'], busy: boolean, liveTasks?: string[], sessionEffort?: string | null): SubAgent[] {
+export function agentsOf(items: Item[], results: ChatView['results'], tasks: ChatView['tasks'], busy: boolean, liveTasks?: string[], sessionEffort?: string | null, activeTaskCalls?: AssistantItem[]): SubAgent[] {
   const children = new Map<string, AssistantItem[]>();
   for (const item of items) if (item.kind === 'assistant' && item.parent) { const list = children.get(item.parent); if (list) list.push(item); else children.set(item.parent, [item]); }
   const agents: SubAgent[] = [];
-  for (const item of items) {
+  const sources = activeTaskCalls?.length ? [...items, ...activeTaskCalls] : items;
+  const seen = new Set<string>();
+  for (const [index, item] of sources.entries()) {
     if (item.kind !== 'assistant') continue;
     for (const block of item.blocks) {
       if (block.type !== 'tool_use') continue;
+      if (index >= items.length && (!liveTasks?.includes(block.id) || seen.has(block.id))) continue;
+      seen.add(block.id);
       const input = block.input ?? {}, task = tasks[block.id], result = results[block.id], kids = children.get(block.id) ?? [];
       if (isJobTool(block)) {
         const command = String(input.command ?? ''), status: AgentStatus = task?.status ? (task.status === 'completed' ? 'done' : task.status === 'failed' ? 'error' : 'stopped')

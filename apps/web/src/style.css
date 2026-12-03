@@ -1839,6 +1839,10 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-divider.note { color: var(--muted); font-size: 12px; }
 .chat-divider.note > span { max-width: min(80%, 560px); text-align: center; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5; }
 .chat-divider.note.error { color: var(--error); }
+/* A long 알림 folds to one line with an ellipsis; a click opens the whole text. */
+.chat-divider.note > span[data-fold] { min-width: 0; cursor: pointer; }
+.chat-divider.note > span[data-fold="closed"] { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-divider.note > span[data-fold]:hover { color: var(--fg); }
 .chat-divider.note b { font-weight: 600; }
 .chat-divider.note .icon { margin-right: 3px; font-size: 14px; vertical-align: -3px; }
 /* A line that was edited by another switch right after it fades its new words in instead of replaying the whole entrance. */
