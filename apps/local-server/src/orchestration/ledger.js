@@ -35,7 +35,8 @@ const progress = task => `${task.steps.filter(step => step.state === 'done' || s
 export function createLedger({ store, host, now = Date.now, newId = randomUUID }) {
   const api = {
     // task_upsert: a new task (no `task`), or a change to one. `steps` replaces the list; `runners` names who works on it.
-    async upsert(orchId, args) {
+    // `quiet` (ADE's own calls only, never a tool's input): no alert for a task that is made closed, as when the user hands over a finished chat.
+    async upsert(orchId, args, { quiet = false } = {}) {
       const entry = await store.get(orchId);
       if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404);
       const change = {
@@ -69,7 +70,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       });
       const closing = task.status !== before && CLOSED.includes(task.status);
       if (closing || args.task === undefined) await store.journal(orchId, { kind: 'task', task: task.id, title: task.title, status: task.status, ...(task.summary && { summary: flat(task.summary, 300) }) });
-      host.changed(closing && task.status === 'done' ? [{ kind: 'done', orchId, title: entry.title, reason: 'done', detail: task.title }]
+      host.changed(quiet ? [] : closing && task.status === 'done' ? [{ kind: 'done', orchId, title: entry.title, reason: 'done', detail: task.title }]
         : closing && task.status === 'failed' ? [{ kind: 'failed', orchId, title: entry.title, reason: 'task', detail: task.summary ? `${task.title}: ${flat(task.summary, 120)}` : task.title }] : []);
       return { task: task.id, title: task.title, status: task.status, steps: progress(task), runners: task.runnerIds };
     },

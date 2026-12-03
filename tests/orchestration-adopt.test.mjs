@@ -48,6 +48,23 @@ test('handing a chat over makes an orchestrator for its project, the chat and th
   assert.equal(cursor.role(), '');
 });
 
+test('a chat at rest that answered its request goes on the board as a done task, quietly; one asking or at work stays open', async t => {
+  const r = await orchRig(t);
+  const { project, chats } = await tabs(r, 3);
+  const reply = (chat, text) => chat.storedEvents().push({ kind: 'message', role: 'assistant', blocks: [{ type: 'text', text }], at: r.now() }, { kind: 'result', status: 'success', at: r.now() });
+  reply(chats[0], '오타를 고쳤습니다.\n자세한 내용은 아래와 같습니다.');
+  reply(chats[1], '어느 파일을 고칠까요?');
+  chats[2].work();
+  const before = r.changes.length;
+  const done = await r.route('orch/promote', { projectId: project.id, chatId: 'chat-0', attach: ['chat-1', 'chat-2'] });
+  const ledger = await r.store.ledger(done.orchId);
+  assert.deepEqual(ledger.tasks.map(item => [item.title, item.status, item.summary ?? null]), [['탭 0', 'done', '오타를 고쳤습니다.'], ['탭 1', 'active', null], ['탭 2', 'active', null]]);
+  assert.ok(!r.changes.slice(before).flat().some(alert => alert.kind === 'done'), 'no "task done" alert for a hand-over');
+  const told = r.projects.get('home').chats.get((await r.store.get(done.orchId)).chatId).sent.at(-1).text;
+  assert.match(told, /runner chat-0 "탭 0" \(idle, its last request answered: ADE put its task on the board as done\)/);
+  assert.match(told, /runner chat-1 "탭 1" \(idle\)/);
+});
+
 test('a handed-over chat is never closed or deleted: it is not parked when done, closing lets it go, and deleting the orchestrator leaves it', async t => {
   const r = await orchRig(t, { maxActive: 1 });
   const { project, chats } = await tabs(r, 2);

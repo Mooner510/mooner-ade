@@ -706,7 +706,7 @@ const orchRunners = createRunners({ store: orchStore, host: {
   reach: async orchId => { const scope = await scopeOf({ settings: orchSettings, config: await orchStore.config(orchId) }); return [...scope.projects, ...scope.devFolders]; },
   findTask: (orchId, token) => orchLedger.find(orchId, token),
   linkTask: (orchId, taskId, runnerId) => orchLedger.link(orchId, taskId, runnerId),
-  createTask: (orchId, args) => orchLedger.upsert(orchId, args),
+  createTask: (orchId, args, options) => orchLedger.upsert(orchId, args, options),
   stepsText: (orchId, taskId) => orchLedger.stepsText(orchId, taskId),
   ledgerView: orchId => orchLedger.view(orchId),
   // A start that found every runner place taken waits in the queue, and runs when a place comes free.

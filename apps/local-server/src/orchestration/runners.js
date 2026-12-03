@@ -17,7 +17,7 @@
 //     waiting(orchId)                              -> { own: [{ ask, question }], byRunner: Map(runner id -> question) }: what waits for the user's answer (inbox.js)
 //     retired(orchId, runnerId)                    a runner was retired for good
 //     findTask(orchId, token) / linkTask(orchId, taskId, runnerId)   a runner is put on a task of the board (ledger.js)
-//     createTask(orchId, { title, steps, status }) -> { task }: a new task (runner_start new_task, ledger.js upsert)
+//     createTask(orchId, { title, steps, status, summary }, { quiet }?) -> { task }: a new task (runner_start new_task, ledger.js upsert; quiet: no alert)
 //     stepsText(orchId, taskId)                    -> the task's steps as the runner reads them, numbered for task_step ('' without steps)
 //     ledgerView(orchId)                           -> { tasks, closed, decisions }: what an orchestrator reads back from its ledger
 //     prefs(root) / excerpt(root)                  a project's worktree rule and the start of its notes (notes.js)
@@ -527,11 +527,14 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         ...(chat.accountId?.() && { account: chat.accountId() }), title: name, task: clip(digest.requests.at(-1)?.text ?? name, 400), state: 'live', startedAt: now(), turns: 0, costUsd: Number.isFinite(state.costUsd) ? state.costUsd : 0, adopted: true };
       await store.mutate(orchId, draft => { draft.runners = [...draft.runners.filter(item => item.id !== chatId), runner]; });
       byChat.set(key(projectId, chatId), { orchId, runnerId: chatId });
-      const task = (await host.createTask(orchId, { title: name, status: 'active' })).task;
+      // A chat at rest whose last turn ended well and asks nothing has done what it was asked: its task is put on the board as done (seen with a real
+      // run: the answered chat's task stayed "active" and the orchestrator left it so). One still at work, asking, failed or stopped stays open.
+      const answered = !working(chat) && digest.turn?.state === 'done' && Boolean(digest.lastAnswer) && judge({ status: state.status, digest, git: null, approvals: chat.replay?.().approvals?.length ?? 0 }).length === 0;
+      const task = (await host.createTask(orchId, { title: name, status: answered ? 'done' : 'active', ...(answered && { summary: clip(digest.lastAnswer.text.split('\n').find(line => line.trim()) ?? '', 300) }) }, { quiet: true })).task;
       await host.linkTask(orchId, task, chatId);
       await store.journal(orchId, { kind: 'runner_adopt', runner: chatId, project: project.root, agent: chat.agent });
       host.changed();
-      return { runner: chatId, task, title: name, working: working(chat), requests: digest.requests.slice(-8) };
+      return { runner: chatId, task, title: name, working: working(chat), answered, requests: digest.requests.slice(-8) };
     },
     // The user takes a handed-over chat back: it is an ordinary chat again, the board keeps it as retired, and the orchestrator is told.
     async detach(orchId, runnerId) {

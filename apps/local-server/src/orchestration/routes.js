@@ -32,7 +32,7 @@ const REMOTE = 'mooner-remote';
 // What the orchestrator reads when the user hands it chats: each one with what the user asked of it and where it stands, and what to do now.
 const clipLine = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
 function handover(tag, root, adopted) {
-  const lines = adopted.map(item => `- runner ${item.runner.slice(0, 8)} "${item.title}" (${item.working ? 'working now' : 'idle'}), task ${item.task}. What the user asked in it, oldest first: ${item.requests.map((request, index) => `${index + 1}) ${clipLine(request.text, 160)} [${request.state}]`).join(' ') || 'nothing yet'}`);
+  const lines = adopted.map(item => `- runner ${item.runner.slice(0, 8)} "${item.title}" (${item.working ? 'working now' : item.answered ? 'idle, its last request answered: ADE put its task on the board as done' : 'idle'}), task ${item.task}. What the user asked in it, oldest first: ${item.requests.map((request, index) => `${index + 1}) ${clipLine(request.text, 160)} [${request.state}]`).join(' ') || 'nothing yet'}`);
   return [noticeHead(tag), `The user handed you ${adopted.length === 1 ? 'a chat' : `${adopted.length} chats`} of the project ${root}. ${adopted.length === 1 ? 'It goes' : 'They go'} on in the user's tabs as your runners, and ADE put a task for each on the board:`, ...lines,
     'Do not start their work again. Read what you need (runner_read), give each task its steps (task_upsert), and send more work to these runners as it comes. Answer in one short line what you will watch.'].join('\n');
 }
