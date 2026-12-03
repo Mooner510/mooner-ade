@@ -23,7 +23,8 @@ export const ORCH_DEFAULTS = Object.freeze({
   // only made the user wait longer for the first runner. `modelPicked`: the user chose the model in the settings (else an old saved default moves on).
   model: { agent: 'claude', model: 'sonnet', effort: 'medium' }, modelPicked: false,
   // What a runner starts on when its orchestrator names no model or effort (never the user's last pick in the ADE mode, which may be the most expensive).
-  runnerModel: { claude: { model: 'sonnet', effort: 'high' }, codex: { model: '', effort: 'medium' } },
+  // Medium: high spent most of a runner's time thinking on ordinary work; the orchestrator raises it for a hard task. `runnerModelPicked`: as `modelPicked`.
+  runnerModel: { claude: { model: 'sonnet', effort: 'medium' }, codex: { model: '', effort: 'medium' } }, runnerModelPicked: false,
   notify: { needs: true, done: true, failed: true, usage: true },
   // Extra usage beyond the plan, per account: { [provider]: { [accountId]: { allow, capUsd } } }. Nothing listed means not allowed.
   credit: {},
@@ -46,9 +47,12 @@ const model = (value, fallback) => {
 // What new orchestrators ran on before 0.7.0-beta9. A saved copy of it that the user never picked is the old default, not a choice.
 export const LEGACY_MODEL = Object.freeze({ agent: 'claude', model: 'opus', effort: 'high' });
 const sameModel = (a, b) => a.agent === b.agent && a.model === b.model && a.effort === b.effort;
-const runnerModel = (value, fallback) => {
+// What a Claude runner started on in 0.7.0-beta9, moved on like LEGACY_MODEL when the user never picked it.
+export const LEGACY_RUNNER_MODEL = Object.freeze({ model: 'sonnet', effort: 'high' });
+const runnerModel = (value, fallback, picked) => {
   const input = object(value) ?? {}, one = (item, base) => { const given = object(item) ?? {}; return { model: typeof given.model === 'string' && MODEL.test(given.model) ? given.model : base.model, effort: EFFORTS.includes(given.effort) ? given.effort : base.effort }; };
-  return { claude: one(input.claude, fallback.claude), codex: one(input.codex, fallback.codex) };
+  const claude = one(input.claude, fallback.claude), legacy = claude.model === LEGACY_RUNNER_MODEL.model && claude.effort === LEGACY_RUNNER_MODEL.effort;
+  return { claude: !picked && legacy ? { ...fallback.claude } : claude, codex: one(input.codex, fallback.codex) };
 };
 const compact = (value, fallback) => {
   const input = object(value) ?? {};
@@ -76,7 +80,8 @@ export function orchestrationSettings(value) {
   return {
     devFolders: folderList(input.devFolders, LIMITS.devFolders), devFoldersSet: input.devFoldersSet === true,
     commit: finishPolicy(input.commit), compact: compact(input.compact, ORCH_DEFAULTS.compact), runners: runners(input.runners, ORCH_DEFAULTS.runners),
-    model: !modelPicked && sameModel(chosen, LEGACY_MODEL) ? { ...ORCH_DEFAULTS.model } : chosen, modelPicked, runnerModel: runnerModel(input.runnerModel, ORCH_DEFAULTS.runnerModel),
+    model: !modelPicked && sameModel(chosen, LEGACY_MODEL) ? { ...ORCH_DEFAULTS.model } : chosen, modelPicked,
+    runnerModel: runnerModel(input.runnerModel, ORCH_DEFAULTS.runnerModel, input.runnerModelPicked === true), runnerModelPicked: input.runnerModelPicked === true,
     notify: Object.fromEntries(Object.keys(ORCH_DEFAULTS.notify).map(key => [key, typeof notify[key] === 'boolean' ? notify[key] : ORCH_DEFAULTS.notify[key]])),
     credit: credit(input.credit), stallMinutes: within(input.stallMinutes, 2, 120, ORCH_DEFAULTS.stallMinutes)
   };

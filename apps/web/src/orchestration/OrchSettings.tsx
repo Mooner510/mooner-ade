@@ -131,8 +131,8 @@ export function OrchestrationSection({ settings, onChange }: { settings: Setting
     <Group title="러너 기본 모델">
       <p className="setting-note">오케스트레이터가 모델을 정하지 않을 때 씁니다.</p>
       {(['claude', 'codex'] as const).map(agent => <Fragment key={agent}>
-        <Row title={`${agentNames[agent]} 모델`} hint={agent === 'codex' ? '비우면 기본 모델로 시작합니다.' : undefined}><Line label={`${agentNames[agent]} 모델`} value={value.runnerModel[agent].model} maxLength={100} placeholder="기본 모델" clean={cleanModel} onCommit={model => set({ runnerModel: { ...value.runnerModel, [agent]: { ...value.runnerModel[agent], model } } })} /></Row>
-        <Row title={`${agentNames[agent]} Effort`}><Dropdown label={`${agentNames[agent]} Effort`} value={value.runnerModel[agent].effort} options={EFFORTS.map(effort => ({ value: effort, label: effortLabel(effort) }))} onChange={effort => set({ runnerModel: { ...value.runnerModel, [agent]: { ...value.runnerModel[agent], effort: effort as typeof EFFORTS[number] } } })} /></Row>
+        <Row title={`${agentNames[agent]} 모델`} hint={agent === 'codex' ? '비우면 기본 모델로 시작합니다.' : undefined}><Line label={`${agentNames[agent]} 모델`} value={value.runnerModel[agent].model} maxLength={100} placeholder="기본 모델" clean={cleanModel} onCommit={model => set({ runnerModel: { ...value.runnerModel, [agent]: { ...value.runnerModel[agent], model } }, runnerModelPicked: true })} /></Row>
+        <Row title={`${agentNames[agent]} Effort`}><Dropdown label={`${agentNames[agent]} Effort`} value={value.runnerModel[agent].effort} options={EFFORTS.map(effort => ({ value: effort, label: effortLabel(effort) }))} onChange={effort => set({ runnerModel: { ...value.runnerModel, [agent]: { ...value.runnerModel[agent], effort: effort as typeof EFFORTS[number] } }, runnerModelPicked: true })} /></Row>
       </Fragment>)}
     </Group>
     <Group title="알림">
