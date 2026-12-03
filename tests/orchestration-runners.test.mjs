@@ -232,6 +232,15 @@ test('notices have a cap, and nothing is lost when the orchestrator cannot take 
   assert.deepEqual([got.at(-1).lines, got.at(-1).held], [['fresh'], 1], 'what was held back is counted in the next notice');
   clock += WAKE.hourMs; waker.note('o', 'r1', 'an hour later'); await fire();
   assert.deepEqual(got.at(-1).lines, ['an hour later']);
+  // At the orchestrator's own cap, what comes waits for the hour instead of being lost.
+  clock += WAKE.hourMs; const before = got.length;
+  for (let i = 0; i < WAKE.perHour; i++) { waker.note('o', `burst-${i}`, `line ${i}`); await fire(); }
+  assert.equal(got.length - before, WAKE.perHour);
+  waker.note('o', 'late', 'reported done'); await fire();
+  assert.equal(got.length - before, WAKE.perHour, 'held while the cap is reached');
+  assert.equal(timers.length, 1, 'a check is armed for when the hour frees a place');
+  clock += WAKE.hourMs; await fire();
+  assert.deepEqual(got.at(-1).lines, ['reported done'], 'and sent then, not dropped');
   assert.match(wakeText('T', ['a'], 2), /^\[ADE orchestration #T\] ADE wrote this notice, not the user\.\n- a\n- 2 more notices/);
 });
 

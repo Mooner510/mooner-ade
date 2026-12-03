@@ -80,6 +80,8 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       if (!task || !runner) return;
       for (const other of ledger.tasks) if (other !== task) other.runnerIds = other.runnerIds.filter(id => id !== runnerId);
       if (!task.runnerIds.includes(runnerId)) task.runnerIds.push(runnerId);
+      // A task that waited for a runner place is worked on now.
+      if (task.status === 'waiting') task.status = 'active';
       runner.taskId = taskId; task.updatedAt = now();
     }),
     // task_done, from a runner: what it reports is kept on its line of the ledger; its orchestrator reads it with the notice of the turn's end (runners.js).
@@ -87,6 +89,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       const status = args.status === undefined ? 'done' : one(args.status, 'status', REPORT_STATUS), summary = flat(str(args.summary, 'summary', 1000), 1000);
       const entry = await store.get(caller.orch);
       if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404);
+      let closed = null;
       const runner = await store.mutate(caller.orch, ledger => {
         const found = ledger.runners.find(item => item.id === caller.chatId && item.projectId === caller.projectId);
         if (!found) throw fault('FORBIDDEN', 'This chat is not a runner of this orchestrator.', 403);
@@ -95,16 +98,26 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         // so is what it never marked (the work is over either way).
         const task = status === 'done' && found.taskId ? ledger.tasks.find(item => item.id === found.taskId) : undefined;
         if (task && !CLOSED.includes(task.status)) {
+          // Every runner of the task has reported it done (since the task was made): ADE closes it now. Left to the orchestrator, the task stayed
+          // "in progress" and the user was told only after one more of its turns. On a shared task a runner finishes only the steps it started.
+          const over = task.runnerIds.every(id => { const item = ledger.runners.find(other => other.id === id); return item?.report?.status === 'done' && item.report.at >= task.createdAt; });
           const alone = task.runnerIds.length <= 1;
-          for (const step of task.steps) if ((step.state === 'doing' && (alone || step.by === found.id)) || (alone && step.state === 'todo')) step.state = 'done';
+          for (const step of task.steps) if ((step.state === 'doing' && (over || alone || step.by === found.id)) || (over && step.state === 'todo')) step.state = 'done';
           task.updatedAt = now();
+          if (over) {
+            Object.assign(task, { status: 'done', closedAt: now() });
+            if (task.runnerIds.length <= 1 || !task.summary) task.summary = summary;
+            closed = structuredClone(task);
+          }
         }
         return { ...found };
       });
       await store.journal(caller.orch, { kind: 'runner_report', runner: runner.id, status, summary: flat(summary, 300), ...(runner.taskId && { task: runner.taskId }) });
+      if (closed) await store.journal(caller.orch, { kind: 'task', task: closed.id, title: closed.title, status: 'done', summary: flat(closed.summary, 300), by: 'ade' });
       // Done or failed: it edits nothing more. Blocked: it goes on once it has what it lacks, so it keeps what it holds.
       if (status !== 'blocked') await host.released?.(caller.orch, runner.id);
-      host.changed(status === 'done' ? [] : [{ kind: 'failed', orchId: caller.orch, title: entry.title, runner: runner.title, reason: status === 'blocked' ? 'blocked' : 'error', detail: flat(summary, 160) }]);
+      host.changed(closed ? [{ kind: 'done', orchId: caller.orch, title: entry.title, reason: 'done', detail: closed.title }]
+        : status === 'done' ? [] : [{ kind: 'failed', orchId: caller.orch, title: entry.title, runner: runner.title, reason: status === 'blocked' ? 'blocked' : 'error', detail: flat(summary, 160) }]);
       return { recorded: status, note: 'Your orchestrator reads this when your turn ends. End your turn now; do not repeat the result in a message.' };
     },
     // task_step, from a runner: it marks the steps of its own task as it goes (the board shows them), or adds one it found it needs.

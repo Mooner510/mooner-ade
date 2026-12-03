@@ -706,7 +706,10 @@ const orchRunners = createRunners({ store: orchStore, host: {
   linkTask: (orchId, taskId, runnerId) => orchLedger.link(orchId, taskId, runnerId),
   createTask: (orchId, args) => orchLedger.upsert(orchId, args),
   stepsText: (orchId, taskId) => orchLedger.stepsText(orchId, taskId),
-  ledgerView: orchId => orchLedger.view(orchId)
+  ledgerView: orchId => orchLedger.view(orchId),
+  // A start that found every runner place taken waits in the queue, and runs when a place comes free.
+  enqueue: (orchId, job) => orchQueue.waitForSlot(orchId, job),
+  slotFreed: orchId => orchQueue.slotFreed(orchId)
 } });
 // The board's contents (orchestration/ledger.js): tasks with their steps, what runners report, decisions.
 const orchLedger = createLedger({ store: orchStore, host: { runners: orchId => orchRunners.brief(orchId), changed: orchChanged, released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
@@ -777,7 +780,7 @@ const orchLimits = createLimits({ store: orchStore, host: {
 } });
 // Work an orchestrator put off (orchestration/queue.js): it runs at its time whether or not that chat is awake, and after a restart when its time has passed.
 const orchQueue = createQueue({ root: path.join(dataRoot, 'orchestration'), store: orchStore, host: {
-  run: (orchId, tool, args) => tool === 'runner_start' ? orchRunners.start(orchId, args) : orchRunners.send(orchId, args),
+  run: (orchId, tool, args, options) => tool === 'runner_start' ? orchRunners.start(orchId, args, options) : orchRunners.send(orchId, args),
   check: (orchId, tool, args) => orchRunners.precheck(orchId, tool, args),
   usage: orchUsage,
   defaultAccount: agent => agentKeys.defaultId(agent),
