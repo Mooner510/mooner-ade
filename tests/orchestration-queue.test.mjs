@@ -192,6 +192,7 @@ test('a start that finds every runner place taken waits, and runs as soon as a p
   assert.deepEqual([ledger.runners.length, ledger.tasks.find(task => task.id === waits.task).status], [1, 'waiting'], 'the task is on the board, waiting');
   const [job] = await saved(r);
   assert.deepEqual([job.slot, job.action.args.task_id, job.action.args.new_task, job.note], [true, waits.task, undefined, '나중 할 일']);
+  assert.equal((await r.queue.board(r.entry.id))[0].slot, true, 'the board says it waits for a place, not for a time');
 
   // The first runner reports done and its turn ends: it is parked, and the start that waited runs at once.
   const done = await r.runnerCall(r, busy.runner);

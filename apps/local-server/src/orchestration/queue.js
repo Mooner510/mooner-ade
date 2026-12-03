@@ -164,7 +164,7 @@ export function createQueue({ root, store, host, now = Date.now, newId = randomU
     },
     // What the board draws: what waits, and what failed in the last day.
     async board(orchId) {
-      const list = (await all()).filter(item => item.orchId === orchId), line = item => ({ id: item.id, status: item.status, dueAt: item.dueAt, tool: item.action.tool, target: item.action.tool === 'runner_start' ? String(item.action.args.project ?? '') : String(item.action.args.runner ?? ''), note: item.note, ...(item.cond && { cond: item.cond }), ...(item.ranAt && { ranAt: item.ranAt }), ...(item.error && { error: item.error }) });
+      const list = (await all()).filter(item => item.orchId === orchId), line = item => ({ id: item.id, status: item.status, dueAt: item.dueAt, tool: item.action.tool, target: item.action.tool === 'runner_start' ? String(item.action.args.project ?? '') : String(item.action.args.runner ?? ''), note: item.note, ...(item.cond && { cond: item.cond }), ...(item.slot && { slot: true }), ...(item.ranAt && { ranAt: item.ranAt }), ...(item.error && { error: item.error }) });
       return [...list.filter(item => item.status === 'waiting').sort((a, b) => a.dueAt - b.dueAt), ...list.filter(item => item.status === 'failed' && now() - (item.ranAt ?? 0) < QUEUE.shownMs).sort((a, b) => (b.ranAt ?? 0) - (a.ranAt ?? 0)).slice(0, 3)].map(line);
     },
     // runner_start found every place taken (runners.js start): the start waits here and runs when one comes free.
