@@ -78,14 +78,26 @@ export async function ensureClaudeHome({ home, source, stateFile = null, platfor
 }
 
 // The user-scope MCP servers live in `.claude.json`, which is the account's own file; the servers are copied from the source's, nothing else.
+// The same goes for the local-scope ones (`claude mcp add` without --scope: `projects[<folder>].mcpServers`); the rest of a project's entry (trust, tool grants) stays the account's.
 async function shareMcpServers({ from, to }) {
   let source, own;
   try { source = JSON.parse(await fs.readFile(from, 'utf8')); } catch { return; }
   try { own = JSON.parse(await fs.readFile(to, 'utf8')); } catch (error) { if (error.code === 'ENOENT') return; return; } // not signed in yet, or unreadable: left alone
+  const next = { ...own };
   const servers = source?.mcpServers && typeof source.mcpServers === 'object' ? source.mcpServers : null;
-  if (!servers || JSON.stringify(own.mcpServers ?? {}) === JSON.stringify(servers)) return;
+  if (servers && JSON.stringify(own.mcpServers ?? {}) !== JSON.stringify(servers)) next.mcpServers = servers;
+  if (source?.projects && typeof source.projects === 'object') {
+    let projects = own.projects && typeof own.projects === 'object' ? own.projects : {}, changed = false;
+    for (const [folder, entry] of Object.entries(source.projects)) {
+      const local = entry?.mcpServers;
+      if (!local || typeof local !== 'object' || !Object.keys(local).length || JSON.stringify(projects[folder]?.mcpServers ?? {}) === JSON.stringify(local)) continue;
+      projects = { ...projects, [folder]: { ...projects[folder], mcpServers: local } }; changed = true;
+    }
+    if (changed) next.projects = projects;
+  }
+  if (next.mcpServers === own.mcpServers && next.projects === own.projects) return;
   const temp = `${to}.ade-${process.pid}.tmp`;
-  await fs.writeFile(temp, JSON.stringify({ ...own, mcpServers: servers }, null, 2), { mode: 0o600 });
+  await fs.writeFile(temp, JSON.stringify(next, null, 2), { mode: 0o600 });
   await fs.rename(temp, to);
 }
 

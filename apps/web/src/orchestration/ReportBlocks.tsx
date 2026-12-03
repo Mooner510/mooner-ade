@@ -33,7 +33,8 @@ function ReportDiff({ block, shared }: { block: Extract<ReportBlock, { type: 'di
 
 const Block = memo(function Block({ block, shared }: { block: ReportBlock; shared: Shared }) {
   const chat = useMemo(() => block.type === 'media' && block.asset
-    ? { projectId: '', chatId: shared.sendTo, enabled: true, fileChipLabel: shared.settings.chatFileChipLabel, mediaUrl: () => `/orch-media?${new URLSearchParams({ orch: shared.orchId, report: shared.reportId, asset: block.asset! })}` } : null,
+    ? { projectId: '', chatId: shared.sendTo, enabled: true, fileChipLabel: shared.settings.chatFileChipLabel, mediaUrl: () => `/orch-media?${new URLSearchParams({ orch: shared.orchId, report: shared.reportId, asset: block.asset! })}`,
+      orchMedia: { id: shared.orchId, report: shared.reportId, asset: block.asset } } : null,
   [block, shared.orchId, shared.reportId, shared.sendTo, shared.settings.chatFileChipLabel]);
   switch (block.type) {
     case 'text': return <div className="orch-report-text"><Markdown text={block.text} assistantReply /></div>;

@@ -29,11 +29,11 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 
 - **목록과 장부는 파일입니다**(`<데이터 폴더>/orchestration/`, `orchestration/store.js`): `index.json`(오케스트레이터 목록), `o/<id>/config.json`(그 오케스트레이터의 선택: 프로젝트 접근 `auto` 또는 `manual`, 허용한 프로젝트, 기본값을 덮는 값), `o/<id>/ledger.json`(작업, 러너, 확인 필요), `o/<id>/journal.jsonl`(결정과 비용 기록). 전역 기본값만 설정 `orchestration`에 있습니다(`orchestration/settings.js`).
 - **오케스트레이터의 대화는 ADE의 내부 프로젝트에 있습니다**(`<데이터 폴더>/orchestration/home`). 사용자의 프로젝트 목록과 최근 목록에 나오지 않고, 채팅 요청만 받습니다(파일, 터미널, Git 요청은 거부). 첫 오케스트레이터를 만들 때 열립니다. 오케스트레이터 자신은 파일을 바꾸지 않으므로 턴 스냅샷을 찍지 않습니다.
-- **창만 할 수 있는 요청**(`orchestration/routes.js`): `orch/state`, `orch/dev-folders`, `orch/create`, `orch/update`, `orch/delete`, `orch/config/set`, `orch/board`. 플러그인 세션(에이전트의 도구, 원격 기기)은 거부됩니다. 바뀌면 모든 창에 `orch/changed`가 갑니다.
+- **창과 원격 기기만 할 수 있는 요청**(`orchestration/routes.js`): `orch/state`, `orch/dev-folders`, `orch/create`, `orch/update`, `orch/delete`, `orch/config/set`, `orch/settings/set`, `orch/board` 등 화면이 쓰는 `orch/*` 전부. 플러그인 세션은 원격 접속 플러그인(`mooner-remote`)만 받고 나머지(에이전트의 도구 포함)는 거부됩니다. 보기 전용과 제어의 구분은 그 플러그인의 허용 목록이 합니다(아래 "원격과 폰"). 바뀌면 모든 창과 원격 세션에 `orch/changed`가 갑니다.
 
 ## 화면
 
-- **모드 스위치**(`main.tsx`): 사이드바 맨 위에서 ADE와 오케스트레이션을 오갑니다(설정 `appMode`). 오케스트레이션 쪽에는 확인 필요 개수가 붙습니다. 프로젝트 화면은 가려질 뿐 그대로 살아 있어 터미널과 채팅이 계속 돕니다. 원격으로 연 창에는 스위치가 없습니다.
+- **모드 스위치**(`main.tsx`): 사이드바 맨 위에서 ADE와 오케스트레이션을 오갑니다(설정 `appMode`). 오케스트레이션 쪽에는 확인 필요 개수가 붙습니다. 프로젝트 화면은 가려질 뿐 그대로 살아 있어 터미널과 채팅이 계속 돕니다. 원격으로 연 창과 폰에서는 PC의 원격 접속 플러그인이 `orch/state`를 허용할 때만 스위치가 보입니다(아래 "원격과 폰").
 - **목록**(`orchestration/OrchestratorList.tsx`): 프로젝트 목록 자리에 오케스트레이터가 나옵니다. 메뉴에서 이름 바꾸기, 설정(그 오케스트레이터의 선택, 아래 "설정"), 보관, 삭제(대화와 기록이 함께 지워지므로 먼저 묻습니다). 목록 머리의 톱니바퀴는 설정 창을 "오케스트레이션" 섹션으로 엽니다(이 모드에서는 프로젝트 화면의 설정 버튼이 가려져 있습니다).
 - **개발 폴더**(`DevFolders.tsx`, 서버 `orchestration/discover.js`): 처음 켤 때 앱이 모델 없이 후보(ADE가 아는 프로젝트의 상위 폴더, 홈 아래 흔한 이름 중 저장소가 있는 폴더)를 보여 줍니다. 15초 동안 손대지 않으면 후보 그대로 확정하고, 건드리면 기다립니다. 자동 접근 오케스트레이터는 이 폴더 안에서만 프로젝트를 찾습니다.
 - **만들기**(`NewOrchestrator.tsx`): 이름과 프로젝트 접근(자동, 수동)을 고릅니다. 두 번째부터는 하나로 충분하다는 안내가 붙습니다.
@@ -46,8 +46,10 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 
 - **어디서 일하나**(`orchestration/access.js`): 수동 접근이면 사용자가 준 프로젝트만, 자동 접근이면 거기에 더해 개발 폴더 안의 폴더까지입니다. 실제 경로로 비교하므로 링크로 밖에 나갈 수 없습니다. 자세한 것은 아래 "프로젝트 접근"에 있습니다.
 - **worktree와 추가 폴더**: `runner_start`의 `worktree: true`면 러너가 자기 git worktree와 브랜치에서 일하고(첫 메시지 때 ADE가 만듭니다), 기본은 프로젝트 폴더 그대로입니다. 사용자가 프로젝트에 "항상"이나 "사용 안 함"을 고정했으면 그것이 이깁니다. 러너의 worktree는 원본 체크아웃이 지금 있는 브랜치가 아니라 저장소의 기본 브랜치(`origin/HEAD`, 없으면 `master`, `main`)에서 시작하고, 시작 전에 그 브랜치를 한 번 fetch합니다(15초 제한, 실패해도 알던 커밋으로 시작). `base`로 다른 브랜치나 `"current"`(원본 폴더의 지금 커밋)를 고를 수 있습니다(`chat-worktree.js` `worktreeBase`). 일반 채팅의 worktree는 그대로 지금 커밋에서 시작합니다. `add_dirs`는 러너가 더 쓸 수 있는 폴더 8개까지이고 오케스트레이터의 프로젝트 안이어야 합니다(Cursor 러너는 받지 않음).
-- **모델**: 오케스트레이터가 모델과 effort를 정하지 않으면 설정 `orchestration.runnerModel`(기본 Claude는 sonnet과 높음, Codex는 기본 모델과 보통)로 시작합니다. ADE 모드에서 마지막으로 고른 모델을 따르지 않습니다. opus나 effort `xhigh`, `max`는 `reason`(한 줄)이 있어야 시작하거나 바꿀 수 있고, 이유는 일지의 `runner_start`와 결정 기록에 남습니다.
+- **모델**: 오케스트레이터가 모델과 effort를 정하지 않으면 설정 `orchestration.runnerModel`(기본 Claude는 sonnet과 보통, Codex는 기본 모델과 보통)로 시작합니다. ADE 모드에서 마지막으로 고른 모델을 따르지 않습니다. 0.7.0-beta9의 기본값(sonnet과 높음)이 저장돼 있고 사용자가 설정에서 고른 적이 없으면(`runnerModelPicked`) 새 기본값으로 옮깁니다(`settings.js` `LEGACY_RUNNER_MODEL`, 화면은 `settings.ts`). 높음은 보통 일에서 러너 시간의 대부분을 생각에 썼습니다. opus나 effort `xhigh`, `max`는 `reason`(한 줄)이 있어야 시작하거나 바꿀 수 있고, 이유는 일지의 `runner_start`와 결정 기록에 남습니다.
 - **셸 위치**: Claude 러너와 오케스트레이터는 `--settings` 파일의 `env`에 `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`을 받아, 셸 명령이 매번 작업 폴더에서 시작합니다. 이것이 없을 때 러너는 한 번 `cd`한 뒤 셸 위치를 믿지 못해 명령마다 worktree 전체 경로로 `cd`했습니다(`chat-launch-files.js` `roleSettings`).
+- **저장소 하나에 러너 하나**: 여러 저장소를 고치는 일은 저장소마다 러너를 그 프로젝트에서 시작하고 같은 작업에 붙입니다(첫 러너는 `new_task`, 나머지는 `task_id`). 러너는 다른 저장소를 절대 경로나 `git -C`로 읽기만 하고, 고쳐야 하면 `task_done`에 어느 저장소에 무엇이 필요한지 적어 오케스트레이터가 그곳에 러너를 띄우게 합니다. 셸 위치가 명령마다 자기 폴더로 돌아가므로, 러너 하나가 세 저장소를 맡았을 때는 형제 worktree를 손으로 만들고 명령 120개 중 117개를 `cd`로 시작했습니다(`chat-prompt.js`, `runner_start` 설명).
+- **검증 범위**: 러너는 고친 모듈의 테스트(새 로직은 테스트 추가)와 타입 검사만 돌립니다. 전체 테스트, 프로젝트 전체 lint, 기준선 실행과 전후 비교는 PR의 CI에 맡기고, 프로젝트 규칙이 요구해도 사용자가 직접 말하지 않았으면 하지 않습니다. 스크린샷은 화면에 보이는 변경에만 넣습니다. 오케스트레이터도 완료 기준에 이것들을 요구하지 않습니다. 한 러너가 전체 테스트에 9분, 또 다른 테스트 묶음에 5분을 썼습니다.
 - **시스템 프롬프트**: 러너는 파일 칩, UI 블록, 색상 칩, worktree 안내를 받지 않고(답을 읽는 것은 오케스트레이터), 오케스트레이터는 색상 칩과 worktree 안내를 받지 않습니다(`chat-prompt.js` `ROLE_LEAVES_OUT`).
 - **도구 바로 로딩**: 자주 쓰는 도구(`overview`, `task_upsert`, `runner_start`, `task_step`, `task_done` 등, `orchestration/tools.js` `ALWAYS_LOAD`)는 `_meta`의 `anthropic/alwaysLoad`로 세션과 함께 실립니다. 그렇지 않으면 Claude가 매 턴 도구 검색을 먼저 해서 러너 시작이 8초쯤 늦었습니다.
 - **창 없는 프로젝트**: ADE에 열려 있지 않은 프로젝트는 서버가 창 없이 엽니다(최근 목록에 넣지 않고 파일과 Git을 감시하지 않음). 사용자가 같은 폴더를 열면 보통 프로젝트가 되고, 닫아도 러너가 남아 있으면 러너만 계속 돕니다. 러너는 프로젝트당 채팅 16개 제한에 들지 않고 오케스트레이터의 상한(`runners.maxActive`)으로 셉니다.
@@ -70,7 +72,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **닫기**(`orch/ask/dismiss`): 답 없이 닫으면 질문한 채팅에 `[ADE orchestration #태그]` 알림으로 알립니다(`by: 'ade'`). 러너도 이 알림의 태그를 프롬프트로 압니다. 은퇴한 러너의 열린 질문은 목록에서 빠집니다.
 - **오케스트레이터가 아는 것**: `overview`에 자신의 열린 질문(`asked`)과 러너별 대기 중인 질문이 나오고, 러너의 턴 종료 알림에도 사용자의 답을 기다린다는 줄이 붙습니다. 사용자 대신 답하지 않게 하기 위해서입니다.
 - **개수**: 열린 질문과 러너의 승인 수가 오케스트레이터 목록과 모드 스위치에 나옵니다(오케스트레이터 자신이 승인을 기다리면 1을 더함).
-- **알림**: 서버가 `orch/changed`에 `events`를 실어 보냅니다. `needs`(승인이나 질문이 생김), `failed`(러너나 오케스트레이터의 턴이 실패, 러너가 출력 없이 멈춤), `done`(작업이 완료로 닫힘. 작업을 하나도 적지 않은 오케스트레이터는 실행 중인 러너도 열린 질문도 없이 턴이 끝날 때)입니다. 작업이 실패로 닫히거나 러너가 `task_done`으로 막힘이나 실패를 알리면 `failed`입니다. 창은 `settings.orchestration.notify`의 종류별 스위치를 보고 띄우고(`orchestration/notify.ts`), 그 오케스트레이터를 보고 있을 때는 터미널 에이전트 알림과 같은 규칙으로 팝업을 생략합니다. 원격 창은 띄우지 않습니다.
+- **알림**: 서버가 `orch/changed`에 `events`를 실어 보냅니다. `needs`(승인이나 질문이 생김), `failed`(러너나 오케스트레이터의 턴이 실패, 러너가 출력 없이 멈춤), `done`(작업이 완료로 닫힘. 작업을 하나도 적지 않은 오케스트레이터는 실행 중인 러너도 열린 질문도 없이 턴이 끝날 때)입니다. 작업이 실패로 닫히거나 러너가 `task_done`으로 막힘이나 실패를 알리면 `failed`입니다. 창은 `settings.orchestration.notify`의 종류별 스위치를 보고 띄우고(`orchestration/notify.ts`), 그 오케스트레이터를 보고 있을 때는 터미널 에이전트 알림과 같은 규칙으로 팝업을 생략합니다. 원격 창과 폰도 같은 규칙으로 띄우고, 폰은 진동합니다(`remoteVibrate`).
 
 ## 작업과 보드
 
@@ -107,7 +109,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 
 - **복사해 둠**: 블록을 낼 때 서버가 이미지와 영상, diff의 양쪽 원문을 보고서 폴더(`o/<id>/reports/<보고서 id>/assets`)에 복사하고 줄 수를 셉니다. 러너의 worktree나 임시 파일이 사라져도 보고서는 그대로입니다. 파일은 채팅의 미디어와 같은 규칙으로 읽습니다(작업 폴더 밖, 링크, 다른 형식은 거부). 오케스트레이터는 자기 프로젝트가 없으므로 파일이 있는 러너를 `runner`로 지목합니다. 호출이 실패하면 그 호출의 파일은 하나도 남지 않습니다.
 - **읽기**: 보드는 보고서마다 한 줄만 받고(`orch/board`의 `reports`), 펼칠 때 내용을 읽습니다(`orch/report`). 이미지와 영상은 `/orch-media`, diff 원문은 `orch/report/text`로 오고, 둘 다 그 보고서의 블록이 가리키는 이름만 내줍니다.
-- **실행 중인 앱**(`orchestration/app-frame.js`): 창은 ADE 자신만 프레임에 넣을 수 있어서, 그 앱 하나만 프레임에 넣는 ADE의 페이지(`/orch-app-frame.html`)를 거칩니다. 주소는 블록을 낼 때와 페이지를 줄 때 서버가 검사합니다(`http`, `localhost`나 `127.0.0.1`, ADE와 플러그인의 포트는 거부). 안쪽 프레임은 `credentialless`라서 ADE의 세션 쿠키가 앱 서버로 가지 않고, sandbox로 창을 이동시키거나 새 창을 열지 못합니다. 이 기능이 없는 브라우저와 원격 창에서는 링크만 나옵니다. 앱이 프레임을 거부하면 "브라우저에서 열기"로 봅니다.
+- **실행 중인 앱**(`orchestration/app-frame.js`): 창은 ADE 자신만 프레임에 넣을 수 있어서, 그 앱 하나만 프레임에 넣는 ADE의 페이지(`/orch-app-frame.html`)를 거칩니다. 주소는 블록을 낼 때와 페이지를 줄 때 서버가 검사합니다(`http`, `localhost`나 `127.0.0.1`, ADE와 플러그인의 포트는 거부). 안쪽 프레임은 `credentialless`라서 ADE의 세션 쿠키가 앱 서버로 가지 않고, sandbox로 창을 이동시키거나 새 창을 열지 못합니다. 이 기능이 없는 브라우저에서는 링크만 나옵니다. 원격 창과 폰에서는 앱이 PC의 loopback에서 돌아 띄울 수 없으므로 제목, 주소, 주소 복사 버튼과 "PC에서 실행 중인 앱이에요" 한 줄만 나옵니다. 앱이 프레임을 거부하면 "브라우저에서 열기"로 봅니다.
 - **보고서 안의 클릭**(`orchestration/chips.ts`): 링크는 여는지 먼저 묻고, 색 칩은 형식을 고르고, 파일 칩은 이 PC의 편집기나 파일 관리자로 엽니다(그 파일이 있는 러너의 프로젝트 기준). 오케스트레이터 대화의 칩도 같습니다. 폼이나 HTML 조각에서 보내는 글은 오케스트레이터의 입력창으로 갑니다.
 - **정리**: 작업이 지워지면 그 보고서도 지워지고, 오케스트레이터당 200개를 넘으면 닫힌 작업의 오래된 보고서부터 지웁니다. 오케스트레이터를 지우면 모두 지워집니다.
 
@@ -219,7 +221,20 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 | 크레딧 | 계정마다 허용과 상한(달러, 0은 상한 없음). 말할 것이 없는 계정은 저장하지 않습니다 | 모두 허용 안 함 |
 
 - **오케스트레이터별**(`o/<id>/config.json`, 창 전용 요청 `orch/config/set`): 목록 메뉴의 "설정"이 여는 창입니다. 프로젝트 접근(자동, 수동)과 프로젝트 목록, ADE 모드의 채팅에게 일도 맡길지(`adeChats`), 그리고 마무리, 러너, 압축을 기본값 대신 따로 정할지(끄면 그 부분 전체가 그 오케스트레이터의 것이 되고, 켜면 지워집니다), 사용 제한(`limit`: 비용 상한, 사용량 한도, 사용량 할당, 계정별로 같은 세 가지)입니다. 바꿀 때마다 바로 저장하고, 서버가 거절하면 저장된 값으로 되돌려 창 안에 이유를 보입니다.
-- 원격으로 연 창과 폰에는 이 섹션이 없습니다(`settings-sections.ts`의 `REMOTE_HIDDEN`).
+- 원격으로 연 창과 폰에서는 제어 권한(`orch/settings/set` 허용)일 때만 이 섹션이 보입니다(`settings-sections.ts`의 `REMOTE_HIDDEN`, `visibleSections`의 세 번째 인자).
+
+## 원격과 폰
+
+폰 앱과 다른 PC의 원격 창은 이 PC의 `apps/web`을 그대로 띄우므로(docs/REMOTE_UI.md) 같은 오케스트레이션 화면을 씁니다(`apps/web/src/orchestration/remote.ts`).
+
+- **켜지는 조건**: `can('orch/state')`. 옛 원격 접속 플러그인은 이 요청을 허용 목록에 두지 않으므로 스위치와 화면이 숨습니다. 옛 MoonerADE는 원격에서 스위치를 숨기는 웹 화면을 주므로, ADE와 플러그인 중 어느 쪽이 먼저 배포돼도 깨지지 않습니다(ADE 먼저가 순서).
+- **권한**: 보기 전용 기기는 `orch/state`, `orch/board`, `orch/inbox`, `orch/usage`, `orch/report`, `orch/report/text`, `orch/media`, `orch/project`, `orch/runner/view`, `orch/runner/rest`만 씁니다. 답 버튼, 목록 메뉴, 새 오케스트레이터, 메모 편집, 예약 취소와 실행, 선점 해제, worktree 선택은 `can()`으로 숨기거나 막습니다. 제어 기기는 PC와 같습니다. `orch/tools`와 `orch/tool`은 어느 원격 권한에도 없습니다.
+- **모드와 배치는 기기별**: 원격은 `app/state`를 쓰지 않습니다. `appMode`, `orchestrationLayout`, `orchestrationChatWidth`는 기기의 `localStorage`(`ade-remote-orch`)에 둡니다. 기본은 ADE 모드입니다.
+- **전역 설정은 PC의 값 하나**: 원격은 `orch/state`의 `settings`를 받아 화면의 `settings.orchestration`으로 쓰고, 바꾸면 400ms 뒤 `orch/settings/set`으로 통째로 저장합니다. 서버는 `validOrchestrationSettings`로 검사해 `app-state.json`에 쓰고, 창에 `settings/changed`, 모두에 `orch/changed`를 보냅니다. 거절되면 PC의 값으로 되돌립니다. 창은 `settings/changed`를 `main.tsx`에서 받으므로 열린 프로젝트가 없어도 반영됩니다.
+- **보고서 그림과 영상**: 원격 화면은 HTTP에 닿지 못하므로 `/orch-media` 대신 `orch/media { id, report, asset, start, length, fit, info }`로 링크를 거쳐 받습니다. 구간, 축소, 원본 보기는 채팅 미리보기(`chat/media`)와 같은 코드입니다.
+- **ADE 모드에서 열기**: `orch/state`의 각 오케스트레이터에 `roots`(보관하지 않은 러너의 프로젝트 루트)가 있어, 원격 접속 플러그인의 `project/open` 검사(열려 있거나 최근 목록에 있는 프로젝트만)가 러너의 프로젝트도 받습니다.
+- **폰 배치**(760px 이하): 상단 바에 서랍 버튼, 오케스트레이터 이름, `대화 | 보드` 전환(보드에 확인 필요 개수)이 있고 한 번에 하나만 보입니다. 목록에서 오케스트레이터를 고르면 대화로, 작업이나 프로젝트를 고르면 보드로 가며 서랍이 닫힙니다. 러너 서랍은 전체 화면입니다. 뒤로 가기는 대화상자, 러너 서랍, 보드, 사이드바 서랍 순으로 닫습니다(`orchBack`).
+- **푸시**: 폰이 연결되어 있지 않을 때 원격 접속 플러그인이 자기 세션으로 받은 `orch/changed`의 `needs`, `done`, `failed`, `usage`를 오케스트레이터 채팅의 `agent` 푸시로 보냅니다(플러그인 저장소의 docs/REMOTE_ACCESS.md "푸시 알림"). 누르면 그 PC 화면이 열립니다.
 
 ## 채팅 판정
 
@@ -247,6 +262,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - `tests/agent-bus.test.mjs`: 머리글의 관계 줄.
 - `tests/orchestration-store.test.mjs`, `tests/orchestration-home.test.mjs`: 설정 검증, 저장, 내부 프로젝트와 창 전용 요청, 가짜 CLI로 러너 한 바퀴와 재시작 복구(실제 서버).
 - `tests/orchestration-shell.test.mjs`: 한 줄 요약, 기본값 일치, 개발 폴더 후보.
+- 원격: `tests/orchestrator.test.mjs`(플러그인 계약의 `orch/*`와 결과 필드), `tests/orchestration-home.test.mjs`(원격 세션의 요청과 `orch/changed`, `orch/settings/set`의 검사와 방송, 다른 플러그인 거부), `tests/orchestration-reports.test.mjs`(`orch/media`). 화면은 `scripts/verify/t-orchestration-remote.mjs`.
 - `scripts/verify/t-orchestration-shell.mjs`: 화면(스위치, 개발 폴더, 만들기, 대화, 목록 메뉴, 접힌 사이드바). 끝나면 세션을 처음 상태로 되돌립니다.
 - `tests/orchestration-runners.test.mjs`: 러너 시작과 접근 범위, 상한, 보관과 이어 가기, 읽기와 검색, 깨우기와 상한, 채팅별 키, 버스의 관계 줄.
 - `tests/orchestration-inbox.test.mjs`: 질문과 답 전달(사용자 말로), 닫기 알림, 턴 중 보류와 재시작 뒤 전달, 러너 승인 모으기, 알림 종류와 문구. 실제 서버와 가짜 CLI로 승인과 질문을 한 바퀴 도는 것은 `tests/orchestration-home.test.mjs`에 있습니다.

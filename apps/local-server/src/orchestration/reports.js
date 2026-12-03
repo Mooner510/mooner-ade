@@ -236,12 +236,13 @@ export function createReports({ store, host, now = Date.now, newId = randomUUID 
       if (typeof asset !== 'string' || !ASSET.test(asset) || !report.blocks.some(block => block.type === 'diff' && (block.original === asset || block.modified === asset))) throw fault('NOT_FOUND', '보고서에 없는 파일입니다.', 404);
       return { text: await fs.readFile(path.join(folder(orchId, reportId), 'assets', asset), 'utf8') };
     },
-    // A picture or video of a media block, opened for the HTTP route (/orch-media). Only what a block of the report names is served.
+    // A picture or video of a media block, opened for the HTTP route (/orch-media) and a remote device (`orch/media`). Only what a block of the report names is served.
     async media(orchId, reportId, asset) {
       const report = await api.read(orchId, reportId), type = typeof asset === 'string' && ASSET.test(asset) ? mediaTypes[path.extname(asset)] : null;
       if (!type || !report.blocks.some(block => block.type === 'media' && block.asset === asset)) throw fault('NOT_FOUND', '보고서에 없는 파일입니다.', 404);
-      const handle = await fs.open(path.join(folder(orchId, reportId), 'assets', asset), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch(error => { throw error.code === 'ENOENT' ? fault('NOT_FOUND', '미디어 파일이 없습니다.', 404) : error; });
-      try { const stat = await handle.stat(); if (!stat.isFile()) throw fault('NOT_FOUND', '미디어 파일이 없습니다.', 404); return { handle, size: stat.size, type }; }
+      const file = path.join(folder(orchId, reportId), 'assets', asset);
+      const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch(error => { throw error.code === 'ENOENT' ? fault('NOT_FOUND', '미디어 파일이 없습니다.', 404) : error; });
+      try { const stat = await handle.stat(); if (!stat.isFile()) throw fault('NOT_FOUND', '미디어 파일이 없습니다.', 404); return { handle, size: stat.size, type, file }; }
       catch (error) { await handle.close(); throw error; }
     }
   };

@@ -9,11 +9,14 @@ import { createPortal } from 'react-dom';
 import { ChatPane } from '../ChatPane';
 import type { DiffLayoutChoice, Settings } from '../Editor';
 import type { OpenTarget } from '../ide-open';
+import { IconButton } from '../Icon';
+import { setDrawer, useMobile } from '../mobile';
 import { QuickInput, type QuickItem, type QuickRequest } from '../QuickInput';
 import type { Hub } from '../Workspace';
 import { BoardNotes, TaskDetail } from './Board';
 import { useFileChips, useLinkChips } from './chips';
 import { useChatCtx } from './chat-ctx';
+import { can, isRemote } from '../transport';
 import { DevFolders } from './DevFolders';
 import { Inbox } from './Inbox';
 import { NewOrchestrator } from './NewOrchestrator';
@@ -22,6 +25,7 @@ import { TaskReports } from './ReportViewer';
 import { RunnerDrawer } from './RunnerDrawer';
 import { OrchStatusBar } from './StatusBar';
 import { clampChatWidth, CHAT_WIDTH, normalizeChatWidth } from './split';
+import { orchBack } from './remote';
 import { closeProject as closeProjectOf, refreshOrchestration, shownTask, useBoard, useOrchView, type BoardRunner, type OrchState } from './store';
 import './orchestration.css';
 
@@ -99,13 +103,44 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const setDiffLayout = useCallback((diffLayout: DiffLayoutChoice) => setSettings(all => ({ ...all, diffLayout })), [setSettings]);
   // Nothing on the board yet: the conversation has the screen to itself.
   const hasBoard = Boolean(board && (board.tasks.length || board.runners.some(item => item.state !== 'archived') || board.queue.length || board.stops.length || project));
+  // A phone (760px and narrower, mobile.ts): one of the two at a time, the conversation or the board (what waits on the user, then the task), switched
+  // in a top bar that also opens the drawer. Picking a task or a project in the drawer shows the board, picking an orchestrator its conversation
+  // (main.tsx sends `ade:orch-pane`). New questions only change the number on the switch.
+  const mobile = useMobile(), [pane, setPane] = useState<'talk' | 'board'>('talk');
+  const panes = mobile && Boolean(current) && (hasBoard || (current?.needs ?? 0) > 0), shownPane = panes ? pane : 'talk';
+  useEffect(() => {
+    const show = (event: Event) => { const next = (event as CustomEvent<'talk' | 'board'>).detail; if (next === 'talk' || next === 'board') setPane(next); };
+    addEventListener('ade:orch-pane', show);
+    return () => removeEventListener('ade:orch-pane', show);
+  }, []);
+  // The back gesture closes a runner's conversation, then goes from the board back to the conversation.
+  const back = useRef<() => boolean>(() => false);
+  back.current = () => { if (reading) { setReading(null); return true; } if (panes && pane === 'board') { setPane('talk'); return true; } return false; };
+  useEffect(() => {
+    if (!active) return;
+    const handler = () => back.current();
+    orchBack.current = handler;
+    return () => { if (orchBack.current === handler) orchBack.current = null; };
+  }, [active]);
 
-  const folders = !settings.orchestration.devFoldersSet && Boolean(state);
+  // A device paired for viewing chooses and makes nothing: with no orchestrator yet it only says so.
+  // On a remote device the PC's value (orch/state) counts as soon as it arrives, before main.tsx lays it over the settings this page holds.
+  const devFoldersSet = settings.orchestration.devFoldersSet || (isRemote && state?.settings.devFoldersSet === true);
+  const watching = !can('orch/create'), folders = !watching && !devFoldersSet && Boolean(state), nothing = watching && Boolean(state) && !list.length;
   return <section className="orch" hidden={!active} aria-label="오케스트레이션" data-feedback-region="오케스트레이션" data-layout={layout}>
+    {mobile && <header className="orch-mhead">
+      <IconButton icon="panelLeft" className="bar-icon mobile-menu" label="오케스트레이터 목록" tip="header" onClick={() => setDrawer(open => !open)} />
+      <strong className="orch-mhead-title">{current?.title ?? '오케스트레이션'}</strong>
+      {panes && current && <span className="orch-mtabs" role="tablist" aria-label="화면">
+        <button type="button" role="tab" aria-selected={shownPane === 'talk'} onClick={() => setPane('talk')}>대화</button>
+        <button type="button" role="tab" aria-selected={shownPane === 'board'} onClick={() => setPane('board')}>보드{current.needs > 0 && <em className="mode-count" aria-label={`확인 필요 ${current.needs}개`}>{current.needs}</em>}</button>
+      </span>}
+    </header>}
     {error && !state && <div className="orch-fail" role="alert"><span>{error}</span><button type="button" className="secondary" onClick={() => void refreshOrchestration()}>다시 시도</button></div>}
+    {nothing && <div className="orch-empty" role="status"><span>아직 오케스트레이터가 없어요. PC나 제어 권한으로 연결한 기기에서 만들 수 있어요.</span></div>}
     {folders && <DevFolders active={active} onConfirm={devFolders => setSettings(all => ({ ...all, orchestration: { ...all.orchestration, devFolders, devFoldersSet: true } }))} report={report} />}
-    {state && !folders && !list.length && <NewOrchestrator first projects={projects} onDone={onSelect} report={report} />}
-    {state && !folders && list.length > 0 && <div ref={body} className="orch-body" data-board={hasBoard || undefined} data-chat={layout === 'columns' ? 'left' : 'right'} style={{ '--orch-chat-w': `${chatWidth}px` } as React.CSSProperties}>
+    {!watching && state && !folders && !list.length && <NewOrchestrator first projects={projects} onDone={onSelect} report={report} />}
+    {state && !folders && list.length > 0 && <div ref={body} className="orch-body" data-board={hasBoard || undefined} data-mpane={mobile ? shownPane : undefined} data-chat={layout === 'columns' ? 'left' : 'right'} style={{ '--orch-chat-w': `${chatWidth}px` } as React.CSSProperties}>
       <div className="orch-main">
         {current && <Inbox orch={current} state={state} settings={settings} report={report} onRunner={board ? readRunner : undefined} />}
         {hasBoard && board && <BoardNotes board={board} onRunner={readRunner} report={report} />}

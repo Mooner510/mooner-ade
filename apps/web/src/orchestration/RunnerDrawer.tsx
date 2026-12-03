@@ -2,6 +2,7 @@
 // project, with nothing to type into. To talk to the runner the user takes it out into a tab of that project ("ADE 모드에서 열기").
 import { memo, useCallback, useEffect, useState } from 'react';
 import { api, basename } from '../api';
+import { can } from '../transport';
 import { ChatPane } from '../ChatPane';
 import type { Settings } from '../Editor';
 import { Icon, IconButton } from '../Icon';
@@ -37,7 +38,7 @@ export const RunnerDrawer = memo(function RunnerDrawer({ orchId, runner, hub, ac
       <Icon name={runner.agent} size={14} /><strong>{runner.title}</strong><small>{basename(runner.root)}</small>
       <span className="orch-runner-state" data-tone={mark.tone}>{mark.icon ? <Icon name={mark.icon} size={12} /> : <i className="orch-dot" aria-hidden="true" />}{mark.label}</span>
       <RunnerFacts runner={runner} />
-      {runner.state !== 'archived' && <IconButton icon="externalLink" label="ADE 모드에서 열기" onClick={() => onOpenInAde(runner)} />}
+      {runner.state !== 'archived' && can('project/open') && <IconButton icon="externalLink" label="ADE 모드에서 열기" onClick={() => onOpenInAde(runner)} />}
       <IconButton icon="x" label="닫기" onClick={onClose} />
     </header>
     {/* A parked or retired runner has no session: its conversation is still read from disk when the pane opens it. */}

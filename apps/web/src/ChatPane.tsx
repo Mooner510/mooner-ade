@@ -38,6 +38,7 @@ import { UserMessageBubble } from './user-message-bubble';
 import { Dropdown, Modal, ModelLabel } from './views';
 import { useHiddenAgents } from './installed-agents';
 import { clearChatDevDraft, loadChatDevDraft, saveChatDevDraft } from './chat-dev-draft';
+import { saveFollowQueue, takeFollowQueue } from './chat-follow-queue';
 import type { QuickItem } from './QuickInput';
 import { busAgentName, busPreview, noticePreview, parseAdeNotice, parseBusMessages, type BusMessage } from './bus-message';
 import { filePaths } from './upload';
@@ -1449,9 +1450,12 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const slashKey = state.slashCommands.join('\n');
   useEffect(() => {
     if (!view.ready) return;
-    let alive = true;
+    let alive = true, full = false;
+    const input = { projectId: ctxRef.current.projectId, agent, ...(leaf.cwd ? { path: leaf.cwd } : {}) };
     // A remote device holding this list gets `unchanged` back (transport.ts cachedCall).
-    void cachedCall<CommandInfo[]>('chat/commands', { projectId: ctxRef.current.projectId, agent, ...(leaf.cwd ? { path: leaf.cwd } : {}), ...(slashKey ? { names: slashKey.split('\n') } : {}) }).then(list => { if (alive) setCommands(list); }, () => {});
+    void cachedCall<CommandInfo[]>('chat/commands', { ...input, ...(slashKey ? { names: slashKey.split('\n') } : {}) }).then(list => { full = true; if (alive) setCommands(list); }, () => {});
+    // Without names the server waits for the CLI's own list (seconds): the first `/` shows the skills from the command files meanwhile.
+    if (!slashKey && agent === 'claude') void cachedCall<CommandInfo[]>('chat/commands', { ...input, quick: true }).then(list => { if (alive && !full) setCommands(list); }, () => {});
     return () => { alive = false; };
   }, [agent, leaf.cwd, slashKey, view.ready]);
 
@@ -1749,6 +1753,22 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // A message typed while Claude answers waits here and goes out when the turn ends.
   // The waiting message being edited stays put: nothing is sent while it is open (a cleared queue ends the edit).
   const [editingQueue, setEditingQueue] = useState<{ item: (typeof queue)[number]; text: string } | null>(null);
+  // Follow-ups only live in this pane, so a reload or an app restart would drop them silently: they are saved on every change and come back
+  // in the composer (not sent on their own) the next time the chat opens. The restore effect must stay above the save effect (mount order).
+  const restoredQueue = useRef<{ count: number; skipped: number } | null>(null);
+  useEffect(() => {
+    const { texts, skipped } = takeFollowQueue(ctx.projectId, id);
+    if (!texts.length) return;
+    restoreDraft(texts.join('\n\n'), []);
+    restoredQueue.current = { count: texts.length, skipped };
+  }, [ctx.projectId, id]);
+  useEffect(() => saveFollowQueue(ctx.projectId, id, queue), [ctx.projectId, id, queue]);
+  useEffect(() => {
+    const restored = restoredQueue.current;
+    if (!restored || !view.ready) return;
+    restoredQueue.current = null;
+    note(`보내지 못한 Follow-up ${restored.count}개를 입력창으로 되돌렸습니다.${restored.skipped ? ' 이미지는 제외했습니다.' : ''}`);
+  }, [view.ready]);
   const editOpen = Boolean(editingQueue && queue.includes(editingQueue.item));
   const saveQueueEdit = () => {
     if (!editingQueue) return;

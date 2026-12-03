@@ -34,13 +34,14 @@ writeFileSync(join(otherData, 'app-state.json'), JSON.stringify({ version: 1, op
 const other = await boot({ data: otherData });
 cleanups.push(() => other.stop());
 const summary = scopeSummary('control');
-const calls = [], forwards = new Set(), typed = [];
+const calls = [], forwards = new Set(), typed = [], outside = new Set();
 const hub = await fakeHub(t, {
   hostName: 'Other PC', hello: { ...summary, host: { id: 'host-1', name: 'Other PC', platform: process.platform } },
   api: async (action, input) => {
     calls.push(action);
     const request = remoteApi(action, input, 'control');
     const shaped = contract.request(request.action, request.input ?? {});
+    if (!shaped) outside.add(request.action); // not in the plugin contract: the real ADE would answer NOT_FOUND
     const response = await fetch(`${other.origin}/api/${request.action}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: other.origin, Cookie: other.cookie }, body: JSON.stringify(shaped ?? request.input ?? {}) });
     const value = await response.json();
     if (!response.ok) throw Object.assign(new Error(value.error?.message ?? 'failed'), { code: value.error?.code ?? 'ERROR' });
@@ -203,6 +204,18 @@ try {
   await check('the page cannot reach any network of this PC', async () => {
     const blocked = await win.ev('try { await fetch("https://example.com/", { mode: "no-cors" }); return false; } catch { return true; }');
     assert(blocked, 'a fetch to the internet was not blocked');
+  });
+  await check('the orchestration mode opens in the window, its requests are in the plugin contract, and a setting made there is saved on the other PC', async () => {
+    await win.ev('const tab = [...document.querySelectorAll(".mode-switch [role=tab]")].find(item => item.textContent.includes("오케스트레이션")); if (!tab) throw new Error("no mode switch"); tab.click();');
+    await win.waitFor('Boolean(document.querySelector(".orch:not([hidden])"))', 15000);
+    await win.waitFor('[...document.querySelectorAll(".orch-card h2")].some(item => item.textContent === "개발 폴더") && !document.querySelector(".orch-card .primary")?.disabled', 15000);
+    await win.ev('document.querySelector(".orch-card .primary").click();');
+    await until(() => calls.includes('orch/settings/set'), 10000, 100).catch(() => { throw new Error(`no orch/settings/set; calls ${calls.filter(item => item.startsWith('orch')).join(',')}`); });
+    const saved = await until(async () => { const state = await (await fetch(`${other.origin}/api/app/state`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: other.origin, Cookie: other.cookie }, body: '{}' })).json(); return state.settings?.orchestration?.devFoldersSet ? state : null; }, 10000, 200);
+    assert(saved.settings.appMode !== 'orchestration', 'the window changed the other PC\'s own mode');
+    const orch = [...outside].filter(action => action.startsWith('orch/') || action === 'chat/media' || action === 'git/show');
+    assert(!orch.length, `outside the contract: ${orch.join(',')}`);
+    await win.ev('[...document.querySelectorAll(".mode-switch [role=tab]")].find(item => item.textContent.includes("ADE")).click();');
   });
   await check('the window did nothing to the other PC that a window may not (no app/state write, ui, project/close)', async () => {
     assert(calls.length > 3, `calls ${calls.join(',')}`);

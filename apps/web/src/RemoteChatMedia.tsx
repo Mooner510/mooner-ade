@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ChatMediaSpec } from './chat-media';
 import { Icon, IconButton } from './Icon';
 import { MenuImage, useMediaMenu } from './media-menu';
-import { hold, keep, loadFirst, loadOriginal, markOriginal, peek, savesData, sizeLabel, Stopped, wantsOriginal, type Loaded, type MediaRef } from './remote-media';
+import { hold, keep, loadFirst, loadOriginal, markOriginal, peek, savesData, sizeLabel, Stopped, wantsOriginal, type Loaded, type MediaRef, type OrchMedia } from './remote-media';
 import { Modal } from './views';
 
 // A chat's picture or video on a remote device (docs/REMOTE_UI.md, "미디어 미리보기"). The data and the limits are in remote-media.ts; this is what is shown.
@@ -19,9 +19,9 @@ type View =
 
 const readyOf = (loaded: Loaded, url: string): View => ({ s: 'ready', url, blob: loaded.blob, reduced: loaded.reduced, original: loaded.original });
 
-export function RemoteChatMedia({ media, projectId, chatId }: { media: ChatMediaSpec; projectId: string; chatId: string }) {
+export function RemoteChatMedia({ media, projectId, chatId, orch }: { media: ChatMediaSpec; projectId: string; chatId: string; orch?: OrchMedia }) {
   const { type, alt } = media, label = alt || (type === 'image' ? '이미지' : '영상');
-  const ref = useMemo<MediaRef>(() => ({ projectId, chatId, path: media.src }), [projectId, chatId, media.src]);
+  const ref = useMemo<MediaRef>(() => ({ projectId, chatId, path: media.src, ...(orch && { orch }) }), [projectId, chatId, media.src, orch?.id, orch?.report, orch?.asset]);
   const [view, setView] = useState<View>(() => { const held = peek(ref); return held ? readyOf(held.loaded, held.url) : { s: 'idle' }; });
   const [progress, setProgress] = useState<{ received: number; total: number } | null>(null), [near, setNear] = useState(false), [expanded, setExpanded] = useState(false);
   const figure = useRef<HTMLElement>(null), running = useRef<AbortController | null>(null), imageId = useId(), menu = useMediaMenu();

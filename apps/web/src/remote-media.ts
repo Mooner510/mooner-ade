@@ -13,8 +13,10 @@ export const VIDEO_LIMIT = (lowMemory ? 100 : 200) * MiB;       // the PC refuse
 const IMAGE_BUDGET = (lowMemory ? 20 : 40) * MiB;               // decoded-from-link pictures kept for the next time the chat scrolls back to them
 export const savesData = dataSaver;
 
-export type MediaRef = { projectId: string; chatId: string; path: string };
-export const mediaKey = (ref: MediaRef) => `${ref.projectId}\n${ref.chatId}\n${ref.path}`;
+// `orch`: a picture or video kept with an orchestration report, read with `orch/media` instead (the report, not a chat's folder, holds it).
+export type MediaRef = { projectId: string; chatId: string; path: string; orch?: OrchMedia };
+export type OrchMedia = { id: string; report: string; asset: string };
+export const mediaKey = (ref: MediaRef) => ref.orch ? `orch\n${ref.orch.id}\n${ref.orch.report}\n${ref.orch.asset}` : `${ref.projectId}\n${ref.chatId}\n${ref.path}`;
 export type Piece = { type: string; size: number; version: string; reduced?: boolean; original?: number; oversize?: boolean; start?: number; end?: number; data?: string };
 export type Loaded = { blob: Blob; size: number; reduced: boolean; original: number };
 export type Result = { kind: 'ready'; loaded: Loaded } | { kind: 'oversize'; size: number } | { kind: 'toolarge'; size: number } | { kind: 'info'; size: number };
@@ -37,7 +39,10 @@ function slot(signal: AbortSignal): Promise<() => void> {
 }
 async function ask(ref: MediaRef, input: object, signal: AbortSignal): Promise<Piece> {
   const release = await slot(signal);
-  try { if (signal.aborted) throw new Stopped(); return await call<Piece>('chat/media', { projectId: ref.projectId, id: ref.chatId, path: ref.path, ...input }); }
+  try {
+    if (signal.aborted) throw new Stopped();
+    return await (ref.orch ? call<Piece>('orch/media', { ...ref.orch, ...input }) : call<Piece>('chat/media', { projectId: ref.projectId, id: ref.chatId, path: ref.path, ...input }));
+  }
   finally { release(); }
 }
 
