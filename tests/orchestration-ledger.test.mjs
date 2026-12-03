@@ -74,6 +74,8 @@ test('the tools: tasks and decisions for an orchestrator, task_done for a runner
   assert.match(ORCHESTRATOR_PROMPT, /One runner works in one repository[^\n]*one runner per repository[^\n]*task_id for the others/);
   assert.match(RUNNER_PROMPT, /You work in this one repository[^\n]*never edit it or make a worktree of it yourself[^\n]*task_done/);
   assert.match(toolsFor('orchestrator').find(tool => tool.name === 'runner_start').description, /one runner in each, on the same task/);
+  // Runners sharing a task leave each other's steps alone (measured: each marked the other repository's step skipped).
+  assert.match(RUNNER_PROMPT, /Mark only the steps that are your work[^\n]*leave their steps as they are/);
   // A runner checks what it changed; the full suite is CI's (measured: a 9-minute full run and a 5-minute one in one runner).
   assert.match(ORCHESTRATOR_PROMPT, /never ask for the full test suite[^\n]*CI runs the full suite on the pull request[^\n]*screenshot only when the change shows on screen/);
   assert.match(RUNNER_PROMPT, /Check what you changed, not everything[^\n]*Leave the full test suite[^\n]*to CI on the pull request, even where the project's own rules ask for them/);
@@ -242,6 +244,25 @@ test('a runner gets its task and steps in one call, marks the steps itself, and 
   ledger = await r.store.ledger(r.entry.id);
   assert.deepEqual(ledger.tasks[0].steps.map(step => step.state), ['done', 'done', 'done', 'done']);
   assert.equal(ledger.tasks[0].status, 'active', 'closing the task stays the orchestrator\'s call');
+});
+
+test('runners sharing a task (one per repository) mark only their own steps', async t => {
+  const r = await rig(t);
+  const a = await r.call('runner_start', { project: r.allowed, task: 'web 쪽', new_task: { title: '인사 문구', steps: ['web 수정', 'api 수정', '테스트'] } });
+  const b = await r.call('runner_start', { project: r.allowed, task: 'api 쪽', task_id: a.task });
+  const A = r.as(a.runner), B = r.as(b.runner), states = async () => (await r.store.ledger(r.entry.id)).tasks[0].steps.map(step => step.state);
+  await r.call('task_step', { step: 1, state: 'doing' }, A);
+  await assert.rejects(r.call('task_step', { step: 2, state: 'skipped' }, A), { code: 'INVALID_INPUT', message: /skip only a step you started/ }, 'a step nobody started is not skipped by a runner whose work it is not');
+  await r.call('task_step', { step: 2, state: 'doing' }, B);
+  await assert.rejects(r.call('task_step', { step: 2, state: 'done' }, A), { code: 'INVALID_INPUT', message: /another runner's work/ });
+  await assert.rejects(r.call('task_step', { step: 1, state: 'skipped' }, B), { code: 'INVALID_INPUT', message: /another runner's work/ });
+  assert.deepEqual(await states(), ['doing', 'doing', 'todo']);
+  // A finishing first settles only its own steps: B is still at work on its own.
+  await r.call('task_done', { summary: 'web 끝' }, A);
+  assert.deepEqual(await states(), ['done', 'doing', 'todo']);
+  await r.call('task_step', { step: 3, state: 'done' }, B);
+  await r.call('task_done', { summary: 'api 끝' }, B);
+  assert.deepEqual(await states(), ['done', 'done', 'done']);
 });
 
 test('opus and deep effort need a reason, which is kept', async t => {
