@@ -12,11 +12,14 @@ export type ChatSegmentTitles = { custom?: string; ai?: string; agent?: string }
 /** This chat's limit (the status line's 제한 button, server chat-limit.js): the rules, the rule that stopped the chat (null: not stopped) and the last numbers. */
 export type LimitWindow = 'session' | 'weekly';
 export type ChatLimit = { cost?: number; share?: { window: LimitWindow; percent: number }; usage?: { window: LimitWindow; percent: number }; compact: boolean; stop: string | null; now: { cost?: number; share?: number; usage?: number } };
+export type OrchSuggest = { candidates: { chatId: string; title: string; status: string }[]; orchId?: string; orchTitle?: string };
 export type ChatState = {
   agent?: 'claude' | 'codex' | 'cursor'; capabilities?: ChatCapabilities;
   status: 'idle' | 'working' | 'attention' | 'closed'; model: string | null; effort: string | null; worktree: boolean; worktreeStarting?: boolean; addDirs: string[]; permissionMode: string; sandbox?: string | null; network?: boolean; runEverything?: boolean; configuring?: boolean; restartPending?: boolean; sessionId: string | null; costUsd: number | null; turns: number; durationMs: number;
   contextTokens: number | null; contextWindow: number | null; contextUsageSource?: 'acp' | 'store'; autoCompact?: AutoCompact | null; tokens: Tokens; slashCommands: string[]; commandInfo?: { name: string; description: string; hint?: string }[]; tools: string[]; pending: number; error: string | null; recoverable?: boolean; startedAt: number;
   segmentTitles?: ChatSegmentTitles; chatTitle?: string;
+  // The orchestration mode (docs/ORCHESTRATOR.md): its role, `adopted` when the user handed this chat over, and ADE's proposal to hand it over.
+  role?: 'orchestrator' | 'runner'; orch?: string; adopted?: boolean; orchSuggest?: OrchSuggest;
   turnStartedAt?: number | null;
   liveTasks?: string[]; // Claude: the Agent calls whose subagent runs in the current child process
   cwd?: string; // the folder the CLI runs in (file paths under it are shown relative)
@@ -794,7 +797,8 @@ export function duration(ms: number): string {
 }
 /** duration() for a card's elapsed time: under a second it is ms ("420ms"), so a quick agent does not read "0초". */
 export const briefDuration = (ms: number) => ms < 1000 ? `${Math.max(0, Math.round(ms))}ms` : duration(ms);
-const limitNames: Record<string, string> = { five_hour: '5시간', seven_day: '주간', seven_day_opus: '주간 Opus', seven_day_sonnet: '주간 Sonnet', seven_day_overage_included: '주간', overage: '추가 사용량' };
+// `seven_day_overage_included` is the CLI's own Fable window (its label table reads "Fable limit"), not the account's weekly one (`seven_day`).
+const limitNames: Record<string, string> = { five_hour: '5시간', seven_day: '주간', seven_day_opus: '주간 Opus', seven_day_sonnet: '주간 Sonnet', seven_day_overage_included: 'Fable', overage: '추가 사용량' };
 const dayClock = (at: Date) => `${at.toDateString() === new Date().toDateString() ? '' : `${at.getMonth() + 1}/${at.getDate()} `}${at.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false })}`;
 // A plan limit the CLI warned about or hit: which one, how far, and when it starts over (a time of day, with the date when it is not today).
 // `utilization` is the CLI's own reading (a 0-1 fraction of the window, from the anthropic-ratelimit-unified-*-utilization header). `threshold` is only the warning line it

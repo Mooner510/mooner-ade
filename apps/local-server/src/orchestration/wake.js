@@ -18,8 +18,16 @@ export function createWaker({ deliver, now = Date.now, setTimer = setTimeout, cl
   async function flush(orchId) {
     const slot = pending.get(orchId);
     if (!slot) return;
-    pending.delete(orchId); clearTimer(slot.timer);
-    if (recent(orchId).length >= WAKE.perHour) return;
+    clearTimer(slot.timer);
+    // At the cap the lines wait for the hour to free a place instead of being lost: an orchestrator that never hears a runner finished never
+    // closes its task or frees its place. Each runner keeps its newest line only, so what waits stays short.
+    const sentAt = recent(orchId);
+    if (sentAt.length >= WAKE.perHour) {
+      slot.timer = setTimer(() => void flush(orchId), Math.max(WAKE.delayMs, sentAt[0] + WAKE.hourMs - now()));
+      slot.timer.unref?.();
+      return;
+    }
+    pending.delete(orchId);
     const lines = [...slot.lines.values()];
     if (!lines.length) return;
     recent(orchId).push(now());

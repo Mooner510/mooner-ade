@@ -894,7 +894,8 @@ test('a plan-limit line follows the CLI\'s latest reading instead of freezing on
   // Without a reading, the warning line is only a lower bound.
   assert.match(reduce(emptyView(), warn()).items[0].text, /^5시간 한도의 90% 이상 사용했습니다, /);
   assert.match(reduce(emptyView(), warn({ threshold: null })).items[0].text, /^5시간 한도의 대부분을 사용했습니다, /);
-  assert.match(reduce(emptyView(), warn({ limit: 'seven_day_overage_included', utilization: 0.5 })).items[0].text, /^주간 한도의 50%를/);
+  assert.match(reduce(emptyView(), warn({ limit: 'seven_day_overage_included', utilization: 0.5 })).items[0].text, /^Fable 한도의 50%를/);
+  assert.match(reduce(emptyView(), warn({ limit: 'seven_day', utilization: 0.5 })).items[0].text, /^주간 한도의 50%를/);
   assert.match(reduce(emptyView(), warn({ limit: 'unheard_of', utilization: 0.5 })).items[0].text, /^사용 한도의 50%를/);
 });
 
