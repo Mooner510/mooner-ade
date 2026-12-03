@@ -38,7 +38,7 @@ export function chatLaunchFiles(dataRoot) {
     // Copies older versions left in the chat's own folder are no longer read.
     await Promise.all(['ade-ui-prompt.md', 'claude-settings.json'].map(name => fs.rm(path.join(root, name), { force: true }).catch(() => {})));
     // The chat instructions travel as a file so the argv stays short and a resumed session gets the same text.
-    const prompt = chatPrompt(context.interactiveUi, context.fileLinks, context.agent, context.mediaBlocks, context.colorChips, context.worktreeGuide, servers.some(server => server.name === 'agent_bus') ? context.busTag : undefined, context.role);
+    const prompt = chatPrompt(context.interactiveUi, context.fileLinks, context.agent, context.mediaBlocks, context.colorChips, context.worktreeGuide, servers.some(server => server.name === 'agent_bus') ? context.busTag : undefined, context.role, context.adopted === true);
     const promptFile = prompt ? await writeShared(shared, 'ade-ui-prompt', '.md', prompt) : undefined;
     // `context.guardRoots`: a runner's write guard (orchestration/write-guard.js), a hook that makes a file tool ask before it writes outside these folders.
     // `context.compactSettings`: the chat's own auto compact window (a runner's, claude-auto-compact.js chatCompactSettings); the CLI reads this file after the user's settings.

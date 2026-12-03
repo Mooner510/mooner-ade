@@ -2,6 +2,7 @@ import { pluginApi as pluginRegistry } from '../../plugin-api/active.js';
 import { listenMcpHttp } from '../../desktop/builtin-plugins/mcp-shared.mjs';
 import { feedbackMcpDefinition } from './feedback-mcp.js';
 import { createMcpGateway } from './mcp-gateway.js';
+import { installedVersion, restartVersion } from './app-version.js';
 import { createSystemInfo } from './system-info.js';
 import http from 'node:http';
 import { promises as fs } from 'node:fs';
@@ -56,6 +57,7 @@ import { createOrchStore } from './orchestration/store.js';
 import { createReports } from './orchestration/reports.js';
 import { appFrameCsp, appFrameHtml, appUrl } from './orchestration/app-frame.js';
 import { createOrchRoutes } from './orchestration/routes.js';
+import { suggestions } from './orchestration/suggest.js';
 import { LEGACY_MODEL, effective, orchestrationSettings, validOrchestrationSettings } from './orchestration/settings.js';
 import { devFolderCandidates } from './orchestration/discover.js';
 import { createRunners } from './orchestration/runners.js';
@@ -276,7 +278,8 @@ const bootstrapMatches = token => typeof token === 'string' && token.length === 
 // Earlier versions kept a reusable token for browser access.
 await fs.rm(path.join(dataRoot, 'token'), { force: true });
 let origin;
-const appVersion = JSON.parse(await fs.readFile(path.resolve(import.meta.dirname, '../../../package.json'), 'utf8').catch(() => '{}')).version || '0.0.0';
+const appPackageFile = path.resolve(import.meta.dirname, '../../../package.json');
+const appVersion = JSON.parse(await fs.readFile(appPackageFile, 'utf8').catch(() => '{}')).version || '0.0.0';
 const wakatime = createWakaTime({ version: appVersion });
 // How far each submitted feedback has come (feedback-progress.js, docs/FEEDBACK_STATUS.md): asked of the Hub now and then, quietly. ADE_FEEDBACK_STATUS=0 turns it off.
 const feedbackProgress = process.env.ADE_FEEDBACK_STATUS === '0' ? null : createFeedbackProgress({
@@ -614,6 +617,9 @@ async function moveOffLegacyModel(entry, chat) {
 }
 const orchHost = {
   settings: () => orchSettings,
+  // A chat of a project the window names (orch/promote, orch/detach, the suggestion card).
+  projectById: id => projects.get(id),
+  chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
   // From a remote device: the whole value, exactly as the window would save it (anything else is refused, not quietly changed).
   setSettings: async value => {
     if (value === undefined || !validOrchestrationSettings(value)) throw fault('INVALID_INPUT', '오케스트레이션 설정이 올바르지 않습니다.');
@@ -704,9 +710,12 @@ const orchRunners = createRunners({ store: orchStore, host: {
   reach: async orchId => { const scope = await scopeOf({ settings: orchSettings, config: await orchStore.config(orchId) }); return [...scope.projects, ...scope.devFolders]; },
   findTask: (orchId, token) => orchLedger.find(orchId, token),
   linkTask: (orchId, taskId, runnerId) => orchLedger.link(orchId, taskId, runnerId),
-  createTask: (orchId, args) => orchLedger.upsert(orchId, args),
+  createTask: (orchId, args, options) => orchLedger.upsert(orchId, args, options),
   stepsText: (orchId, taskId) => orchLedger.stepsText(orchId, taskId),
-  ledgerView: orchId => orchLedger.view(orchId)
+  ledgerView: orchId => orchLedger.view(orchId),
+  // A start that found every runner place taken waits in the queue, and runs when a place comes free.
+  enqueue: (orchId, job) => orchQueue.waitForSlot(orchId, job),
+  slotFreed: orchId => orchQueue.slotFreed(orchId)
 } });
 // The board's contents (orchestration/ledger.js): tasks with their steps, what runners report, decisions.
 const orchLedger = createLedger({ store: orchStore, host: { runners: orchId => orchRunners.brief(orchId), changed: orchChanged, released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
@@ -777,7 +786,7 @@ const orchLimits = createLimits({ store: orchStore, host: {
 } });
 // Work an orchestrator put off (orchestration/queue.js): it runs at its time whether or not that chat is awake, and after a restart when its time has passed.
 const orchQueue = createQueue({ root: path.join(dataRoot, 'orchestration'), store: orchStore, host: {
-  run: (orchId, tool, args) => tool === 'runner_start' ? orchRunners.start(orchId, args) : orchRunners.send(orchId, args),
+  run: (orchId, tool, args, options) => tool === 'runner_start' ? orchRunners.start(orchId, args, options) : orchRunners.send(orchId, args),
   check: (orchId, tool, args) => orchRunners.precheck(orchId, tool, args),
   usage: orchUsage,
   defaultAccount: agent => agentKeys.defaultId(agent),
@@ -789,6 +798,14 @@ const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: or
 // only for orchestrators with live runners or a stop). The queue keeps its own timer.
 setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
 setInterval(() => void orchRunners.sweep().catch(() => {}), 3_600_000).unref(); // parked runners past their keep time are retired
+// Chats that would go faster with an orchestrator get a card proposing it (orchestration/suggest.js): looked at every 20 seconds, cheap (no disk, no git).
+async function suggestOrchestrators() {
+  const open = [...projects.values()].filter(project => !project.internal && project.chats.size);
+  if (!open.length) return;
+  const orchestrators = await Promise.all((await orchStore.list()).filter(entry => !entry.archivedAt).map(async entry => ({ id: entry.id, title: entry.title, projects: (await orchStore.config(entry.id)).projects })));
+  for (const [chat, value] of suggestions(open, orchestrators)) chat.suggestOrch(value);
+}
+setInterval(() => void suggestOrchestrators().catch(() => {}), 20_000).unref();
 
 // A chat is busy while it answers, waits for an approval or still runs a background subagent.
 const chatBusy = chat => chat.busy();
@@ -1500,6 +1517,8 @@ async function route(action, input, project, plugin = null) {
   if (action === 'fs/folders') return listFolders(input, (await defaultParent()).path);
   if (action === 'recent') return readJson(path.join(dataRoot, 'recent.json'), []);
   if (action === 'project/open') return snapshot(await openProject(input.path));
+  // The version this server runs and the one installed on disk: they differ after an update was applied to the files but the app was not restarted.
+  if (action === 'app/version') return { running: appVersion, restart: restartVersion(appVersion, await installedVersion(appPackageFile)) };
   if (action === 'app/tip') return { claimed: await claimTip(input.id, input.version) };
   if (action === 'app/state') {
     const file = path.join(dataRoot, 'app-state.json');
@@ -2079,6 +2098,9 @@ async function route(action, input, project, plugin = null) {
         scanned.promise.catch(() => { if (commandMeta.get(metaKey) === scanned) commandMeta.delete(metaKey); });
         if (commandMeta.size > 32) commandMeta.delete(commandMeta.keys().next().value);
       }
+      // `quick`: a new Claude chat has no names yet and the CLI's init (claudeInit) takes seconds, up to 25. The command files answer at once so the first `/` already
+      // lists the skills; the menu asks again without `quick` for the CLI's own list.
+      if (input.quick === true && agent === 'claude' && !extraNames.length) return withPluginCommands(await listCommands(cwd, os.homedir(), { env, names: [], agent, probe: false, metadata: await scanned.promise }), pluginSlash);
       const key = JSON.stringify([agent, cwd, configDir, extraNames]);
       let cached = commandsProbes.get(key);
       if (!cached || input.refresh === true || cached.scanned !== scanned || Date.now() - cached.at > 600_000) {

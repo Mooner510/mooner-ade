@@ -337,3 +337,20 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
   /* A runner's conversation covers the screen. */
   .orch-drawer { width: 100%; min-width: 0; border-left: 0; box-shadow: none; }
 }
+
+/* ---- handing a chat to an orchestrator: the card above a chat's composer and the mark in its header (SuggestCard.tsx) ---- */
+.orch-suggest { display: flex; flex-direction: column; gap: 8px; padding: 6px 8px 8px 12px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 10px; background: color-mix(in srgb, var(--accent) 6%, var(--raised)); font-size: 12px; }
+.orch-suggest > header { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.orch-suggest > header > .icon { flex: none; color: var(--accent); }
+.orch-suggest > header > strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.orch-suggest-body { display: flex; align-items: flex-end; gap: 10px; }
+.orch-suggest-chats { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.orch-suggest-chip { display: inline-flex; flex-direction: row; align-items: center; gap: 5px; max-width: 220px; height: 24px; padding: 0 8px 0 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); cursor: pointer; }
+.orch-suggest-chip:has(input:checked) { border-color: var(--border-strong); }
+.orch-suggest-chip input { margin: 0; }
+.orch-suggest-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-suggest-chip[data-working] .orch-dot { background: var(--accent); }
+.orch-suggest-actions { flex: none; margin-left: auto; display: flex; }
+.orch-suggest-actions button { height: 28px; padding: 0 14px; }
+.orch-suggest[aria-busy] { opacity: .7; }
+.pane-orch { flex: none; display: inline-flex; align-items: center; color: var(--accent); }

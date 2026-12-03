@@ -179,7 +179,37 @@ test('what stands in the way only for now moves a job on instead of failing it',
   await r.call('queue_add', start(r, { in_minutes: 5, note: '끝내 못 함' }));
   for (let tries = 0; tries < QUEUE.tries; tries++) { r.tick(QUEUE.retryMs); await r.queue.tick(); }
   const failed = (await saved(r)).find(item => item.note === '끝내 못 함');
-  assert.equal(failed.status, 'failed'); assert.match(failed.error, /runners are live and the limit is 1/);
+  assert.equal(failed.status, 'failed'); assert.match(failed.error, /runners are working and the limit is 1/);
+});
+
+test('a start that finds every runner place taken waits, and runs as soon as a place comes free', async t => {
+  const r = await orchRig(t, { maxActive: 1 });
+  const busy = await r.call('runner_start', { project: r.allowed, task: '자리를 차지', new_task: { title: '먼저 할 일' } });
+  const waits = await r.call('runner_start', { project: r.allowed, task: '나중 일', new_task: { title: '나중 할 일', steps: ['고치기'] } });
+  assert.equal(waits.queued, true, 'not a refusal the orchestrator has to work around');
+  assert.match(waits.note, /ADE starts this one by itself as soon as a place is free/);
+  let ledger = await r.store.ledger(r.entry.id);
+  assert.deepEqual([ledger.runners.length, ledger.tasks.find(task => task.id === waits.task).status], [1, 'waiting'], 'the task is on the board, waiting');
+  const [job] = await saved(r);
+  assert.deepEqual([job.slot, job.action.args.task_id, job.action.args.new_task, job.note], [true, waits.task, undefined, '나중 할 일']);
+  assert.equal((await r.queue.board(r.entry.id))[0].slot, true, 'the board says it waits for a place, not for a time');
+
+  // The first runner reports done and its turn ends: it is parked, and the start that waited runs at once.
+  const done = await r.runnerCall(r, busy.runner);
+  await done('task_done', { summary: '끝냈습니다.' });
+  r.runners.onChatEvent('p-allowed', busy.runner, { kind: 'result', status: 'success' });
+  await r.until(async () => (await saved(r))[0].status === 'done');
+  ledger = await r.store.ledger(r.entry.id);
+  assert.deepEqual(ledger.runners.map(item => item.state), ['parked', 'live']);
+  assert.deepEqual([ledger.tasks.find(task => task.id === waits.task).status, ledger.runners[1].taskId], ['active', waits.task]);
+  assert.equal((await saved(r))[0].status, 'done');
+  await r.settled(); await r.fire();
+  assert.doesNotMatch(r.chat.sent.map(item => item.text).join('\n'), /queued job/, 'a start that only waited for a place is no news');
+
+  // A runner that waits keeps waiting while no place is free, without using up its tries.
+  await r.call('runner_start', { project: r.allowed, task: '셋째', title: '셋째' });
+  for (let round = 0; round < QUEUE.tries + 2; round++) { r.tick(QUEUE.retryMs); await r.queue.tick(); }
+  assert.equal((await saved(r)).find(item => item.note === '셋째').status, 'waiting');
 });
 
 test('a job that cannot run fails with its reason, and an orchestrator that is gone leaves nothing behind', async t => {

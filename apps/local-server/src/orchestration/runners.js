@@ -17,7 +17,7 @@
 //     waiting(orchId)                              -> { own: [{ ask, question }], byRunner: Map(runner id -> question) }: what waits for the user's answer (inbox.js)
 //     retired(orchId, runnerId)                    a runner was retired for good
 //     findTask(orchId, token) / linkTask(orchId, taskId, runnerId)   a runner is put on a task of the board (ledger.js)
-//     createTask(orchId, { title, steps, status }) -> { task }: a new task (runner_start new_task, ledger.js upsert)
+//     createTask(orchId, { title, steps, status, summary }, { quiet }?) -> { task }: a new task (runner_start new_task, ledger.js upsert; quiet: no alert)
 //     stepsText(orchId, taskId)                    -> the task's steps as the runner reads them, numbered for task_step ('' without steps)
 //     ledgerView(orchId)                           -> { tasks, closed, decisions }: what an orchestrator reads back from its ledger
 //     prefs(root) / excerpt(root)                  a project's worktree rule and the start of its notes (notes.js)
@@ -83,17 +83,55 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     if (near.length === 1) return near[0];
     throw fault(near.length ? 'AMBIGUOUS' : 'NOT_FOUND', near.length ? `"${wanted}" matches more than one runner. Use the full id from overview.` : `No runner matches "${wanted}". overview lists your runners.`, near.length ? 409 : 404);
   }
+  // A runner whose chat the user took back (detach) takes no more work from the orchestrator.
+  const active = async (orchId, token) => { const runner = await find(orchId, token); if (runner.detached) throw fault('DETACHED', 'The user took this chat back from you. Start a new runner for more work.', 409); return runner; };
   const patch = (orchId, runnerId, change) => store.mutate(orchId, ledger => { const runner = ledger.runners.find(item => item.id === runnerId); if (runner) Object.assign(runner, typeof change === 'function' ? change(runner) : change); return runner; });
+  // What takes one of the places the limit counts: a live runner, except one that reported its work done and is no longer working (it only waits to be
+  // parked or given more). Counted that way, finished runners no longer stop new work from starting.
+  const working = chat => Boolean(chat && ['working', 'attention'].includes(chat.state().status));
+  // A chat the user handed over (adopt) is theirs as much as the orchestrator's: it takes a place only while it works.
+  const occupies = runner => runner.state === 'live' && (runner.adopted ? working(host.chat(runner.projectId, runner.chatId)) : !(runner.report?.status === 'done' && !working(host.chat(runner.projectId, runner.chatId))));
+  const taken = async orchId => (await store.ledger(orchId)).runners.filter(occupies).length;
+  const limitOf = rules => Math.min(rules.runners.maxActive, HARD_LIMIT);
+  async function roomFor(orchId, rules) {
+    const live = await taken(orchId);
+    if (live >= limitOf(rules)) throw fault('RUNNER_LIMIT', `${live} runners are working and the limit is ${rules.runners.maxActive}. Continue one of them (runner_send), close one (runner_close), or queue the work (queue_add).`, 409);
+  }
+  // Parked: the session ends, the conversation stays. A place may have come free for work that waits for one (queue.js).
+  async function rest(orchId, runner, next, by) {
+    const project = host.projectById(runner.projectId), chat = host.chat(runner.projectId, runner.chatId);
+    byChat.delete(key(runner.projectId, runner.chatId)); stalled.delete(runner.id);
+    // A chat the user handed over stays open in their tab: it only stops being a runner.
+    if (runner.adopted) await letGo(runner, chat);
+    else if (chat && project) await host.closeChat(project, runner.chatId, { forget: false });
+    await patch(orchId, runner.id, { state: next, closedAt: now() });
+    await host.released?.(orchId, runner.id); // a runner that rests edits nothing
+    await store.journal(orchId, { kind: 'runner_close', runner: runner.id, state: next, ...(by && { by }) });
+    if (next === 'archived') await host.retired?.(orchId, runner.id);
+    host.changed();
+    void Promise.resolve(host.slotFreed?.(orchId)).catch(() => {});
+  }
+  const letGo = async (runner, chat = host.chat(runner.projectId, runner.chatId)) => {
+    if (!chat || chat.orch() !== runner.orchId) return;
+    await chat.setRole(undefined); await chat.setWriteGuard?.(null).catch(() => {});
+  };
+  const compactAsked = new Set(); // runners whose /compact their orchestrator asked for: its end is news, an idle compact's is not
   // A Claude runner's file tools ask before writing outside what its orchestrator may use (write-guard.js; the chat adds its own folders).
   // Best effort: a runner is never kept from starting because the guard could not be set.
   const guard = async (orchId, chat) => { try { const roots = await host.reach?.(orchId); if (roots) await chat.setWriteGuard?.(roots); } catch { /* the turn's end still tells (claims.js) */ } };
   // A parked runner's session is opened again when it is needed; its conversation resumes where it stopped.
   async function session(runner, { open = false } = {}) {
     const live = host.chat(runner.projectId, runner.chatId);
+    // A handed-over chat the orchestrator let go (it rested) is still open in the user's tab: it becomes the runner again.
+    if (live && open && runner.adopted && live.role() !== 'runner') {
+      if (live.role()) throw fault('FORBIDDEN', 'That chat belongs to another orchestrator now.', 409);
+      await live.setRole('runner', runner.orchId, { adopted: true }); await guard(runner.orchId, live);
+      byChat.set(key(runner.projectId, runner.chatId), { orchId: runner.orchId, runnerId: runner.id });
+    }
     if (live || !open) return live ?? null;
     const project = await host.project(runner.root);
     const chat = await host.openChat(project, runner.chatId, { cwd: runner.cwd, agent: runner.agent, defaults: {} });
-    await chat.setRole('runner', runner.orchId);
+    await chat.setRole('runner', runner.orchId, { adopted: runner.adopted === true });
     await guard(runner.orchId, chat); // the orchestrator's projects may have changed while it rested
     byChat.set(key(project.id, runner.chatId), { orchId: runner.orchId, runnerId: runner.id });
     return chat;
@@ -131,9 +169,10 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const waiting = await host.waiting?.(orchId) ?? { own: [], byRunner: new Map() };
       const runners = await Promise.all(ledger.runners.filter(item => item.state !== 'archived').map(item => describe(item, gitOf, waiting.byRunner.get(item.id))));
       return { orchestrator: { id: entry.id, title: entry.title, access: own.access, projects: own.projects, ...(own.access === 'auto' && { devFolders: host.settings().devFolders }) },
-        limits: { maxActive: rules.runners.maxActive, live: ledger.runners.filter(item => item.state === 'live').length, finish: finishLine(rules.commit), runnerDefault: rules.runnerModel }, runners, archived: ledger.runners.filter(item => item.state === 'archived').length, ...(waiting.own.length && { asked: waiting.own }), ...await host.ledgerView?.(orchId) };
+        limits: { maxActive: rules.runners.maxActive, live: ledger.runners.filter(occupies).length, finish: finishLine(rules.commit), runnerDefault: rules.runnerModel }, runners, archived: ledger.runners.filter(item => item.state === 'archived').length, ...(waiting.own.length && { asked: waiting.own }), ...await host.ledgerView?.(orchId) };
     },
-    async start(orchId, args) {
+    // `queued`: the queue runs a start that waited for a place (queue.js); it fails instead of waiting again.
+    async start(orchId, args, { queued = false } = {}) {
       const { effective: rules, config: own } = await config(orchId);
       const task = str(args.task, 'task', 20_000), agent = args.agent === undefined ? 'claude' : args.agent;
       if (!AGENTS.includes(agent)) throw fault('INVALID_INPUT', `"agent" must be one of ${AGENTS.join(', ')}.`);
@@ -156,18 +195,27 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       if (rule === 'auto' && args.worktree === true && !repo) throw fault('INVALID_INPUT', 'That folder is not a Git repository, so a runner there cannot have its own worktree. Start it without "worktree".');
       const worktree = repo && (rule === 'always' || (rule === 'auto' && args.worktree === true));
       let taskId = args.task_id === undefined ? undefined : await host.findTask(orchId, args.task_id);
-      const ledger = await store.ledger(orchId), live = ledger.runners.filter(item => item.state === 'live').length;
-      if (live >= Math.min(rules.runners.maxActive, HARD_LIMIT)) throw fault('RUNNER_LIMIT', `${live} runners are live and the limit is ${rules.runners.maxActive}. Continue one of them (runner_send), close one that is done (runner_close), or wait.`, 409);
+      // Every place taken: the start waits in the queue and runs by itself when a place comes free (queue.js waitForSlot), instead of failing and
+      // costing the orchestrator a close and a retry. A start the queue itself runs fails instead, and the queue keeps it waiting.
+      const full = await taken(orchId) >= limitOf(rules);
+      if (full && (queued || !host.enqueue)) await roomFor(orchId, rules);
       const { account, auth } = await host.account(agent, args.account);
-      // Nothing is started where a spending rule holds, or on an API key the user did not allow credit on (limits.js).
-      await host.allow?.(orchId, { agent, account });
+      // Nothing is started where a spending rule holds, or on an API key the user did not allow credit on (limits.js). A start that waits is checked when it runs.
+      if (!full) await host.allow?.(orchId, { agent, account });
       // The task and its runner in one call: the task is made once everything else has been checked (it stays when the start fails, for task_id).
       if (args.new_task !== undefined) {
         const draft = args.new_task && typeof args.new_task === 'object' && !Array.isArray(args.new_task) ? args.new_task : null;
         if (!draft) throw fault('INVALID_INPUT', '"new_task" is { title, steps }.');
-        taskId = (await host.createTask(orchId, { title: draft.title, ...(draft.steps !== undefined && { steps: draft.steps }), status: 'active' })).task;
+        taskId = (await host.createTask(orchId, { title: draft.title, ...(draft.steps !== undefined && { steps: draft.steps }), status: full ? 'waiting' : 'active' })).task;
       }
       const named = args.title ?? (args.new_task && typeof args.new_task.title === 'string' ? args.new_task.title : undefined);
+      if (full) {
+        const { new_task: _made, ...rest } = args, later = { ...rest, ...(taskId && { task_id: taskId }), ...(named !== undefined && { title: String(named) }) };
+        const job = await host.enqueue(orchId, { tool: 'runner_start', args: later, note: clip(named ?? task, 120) });
+        host.changed();
+        return { queued: true, job: job.job, position: job.position, ...(taskId && { task: taskId }),
+          note: `Every runner place (${rules.runners.maxActive}) is taken by a working runner. ADE starts this one by itself as soon as a place is free, and tells you only if it cannot: do not start it again, queue it or poll.` };
+      }
       const project = await host.project(root), id = newId(), title = named === undefined ? clip(task, 60) : str(clip(named, 80), 'title', 80);
       // Auto: safe steps run, risky ones ask the user. An agent without that mode keeps its own default (it asks).
       const chat = await host.openChat(project, id, { cwd: root, agent, defaults: { ...(agent !== 'cursor' && { permissionMode: 'auto' }), ...picked, auth, account } });
@@ -207,12 +255,10 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         note: `The task was sent${worktree ? ' and the runner works in its own git worktree' : '; the runner works in the project folder itself, shared with whoever else works there, so it claims what it edits'}. You are told when its turn ends; do not wait or poll.` };
     },
     async send(orchId, args) {
-      const runner = await find(orchId, args.runner), text = str(args.message, 'message', 20_000);
+      const runner = await active(orchId, args.runner), text = str(args.message, 'message', 20_000);
       if (runner.state === 'archived') throw fault('NOT_FOUND', 'That runner was retired. Start a new one.', 404);
-      if (runner.state === 'parked') {
-        const { effective: rules } = await config(orchId), live = (await store.ledger(orchId)).runners.filter(item => item.state === 'live').length;
-        if (live >= Math.min(rules.runners.maxActive, HARD_LIMIT)) throw fault('RUNNER_LIMIT', `${live} runners are live and the limit is ${rules.runners.maxActive}. Close one first.`, 409);
-      }
+      // A parked runner, or one that was done and waited, takes a place again with new work.
+      if (!occupies(runner)) await roomFor(orchId, (await config(orchId)).effective);
       const taskId = args.task_id === undefined ? undefined : await host.findTask(orchId, args.task_id);
       await host.allow?.(orchId, { agent: runner.agent, account: runner.account });
       // New work on a task: its steps come with it, numbered for task_step (runner_start does the same).
@@ -237,7 +283,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         await host.account(agent, args.account);
         if (args.task_id !== undefined) await host.findTask(orchId, args.task_id);
       } else {
-        const runner = await find(orchId, args.runner);
+        const runner = await active(orchId, args.runner);
         str(args.message, 'message', 20_000);
         if (runner.state === 'archived') throw fault('NOT_FOUND', 'That runner was retired. Queue a runner_start instead.', 404);
         if (args.task_id !== undefined) await host.findTask(orchId, args.task_id);
@@ -272,20 +318,13 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     },
     // Parked: the session ends, the conversation stays and can be continued. Retired (`archive`): it is out of the way for good.
     async close(orchId, args) {
-      const runner = await find(orchId, args.runner), next = args.archive === true ? 'archived' : 'parked', project = host.projectById(runner.projectId);
-      const chat = host.chat(runner.projectId, runner.chatId);
-      if (chat && ['working', 'attention'].includes(chat.state().status)) throw fault('CHAT_BUSY', 'This runner is still working. Stop it first (runner_stop) or wait for its turn to end.', 409);
-      byChat.delete(key(runner.projectId, runner.chatId)); stalled.delete(runner.id);
-      if (chat && project) await host.closeChat(project, runner.chatId, { forget: false });
-      await patch(orchId, runner.id, { state: next, closedAt: now() });
-      await host.released?.(orchId, runner.id); // a runner that rests edits nothing
-      await store.journal(orchId, { kind: 'runner_close', runner: runner.id, state: next });
-      if (next === 'archived') await host.retired?.(orchId, runner.id);
-      host.changed();
+      const runner = await find(orchId, args.runner), next = args.archive === true ? 'archived' : 'parked';
+      if (working(host.chat(runner.projectId, runner.chatId))) throw fault('CHAT_BUSY', 'This runner is still working. Stop it first (runner_stop) or wait for its turn to end.', 409);
+      await rest(orchId, runner, next);
       return { runner: runner.id, state: next };
     },
     async set(orchId, args) {
-      const runner = await find(orchId, args.runner), picked = chatOptions(runner.agent, { model: args.model, effort: args.effort });
+      const runner = await active(orchId, args.runner), picked = chatOptions(runner.agent, { model: args.model, effort: args.effort });
       if (picked.error) throw fault('INVALID_INPUT', picked.error);
       const reason = reasonFor(runner.agent, args);
       const window = compactArg(args.compact_window, runner.agent), idle = args.idle_compact;
@@ -294,6 +333,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       if (idle !== undefined && runner.agent !== 'claude') throw fault('INVALID_INPUT', 'Only a claude runner is compacted while idle.');
       if (!Object.keys(picked).length && window === undefined && idle === undefined) throw fault('INVALID_INPUT', 'Name what to change: "model", "effort", "compact_window", "idle_compact".');
       if (runner.state === 'archived') throw fault('NOT_FOUND', 'That runner was retired.', 404);
+      if (runner.state === 'parked') await roomFor(orchId, (await config(orchId)).effective);
       const chat = await session(runner, { open: true });
       if (Object.keys(picked).length) await chat.set(picked);
       if (window !== undefined) await chat.setCompactWindow(window);
@@ -306,12 +346,14 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     },
     // runner_compact: the runner summarizes its conversation now. It is a turn of the runner: its orchestrator is told when it ends.
     async compact(orchId, args) {
-      const runner = await find(orchId, args.runner);
+      const runner = await active(orchId, args.runner);
       if (runner.state === 'archived') throw fault('NOT_FOUND', 'That runner was retired.', 404);
       if (!(runner.turns > 0)) throw fault('INVALID_INPUT', 'This runner has not finished a turn yet: there is nothing to compact.');
+      if (runner.state === 'parked') await roomFor(orchId, (await config(orchId)).effective);
       await host.allow?.(orchId, { agent: runner.agent, account: runner.account }); // a compact spends too
       const chat = await session(runner, { open: true }), before = chat.state().contextTokens ?? null;
       if (['working', 'attention'].includes(chat.state().status)) throw fault('CHAT_BUSY', 'This runner is working. Compact it between tasks, once its turn has ended.', 409);
+      compactAsked.add(runner.id);
       await chat.send('/compact', [], { by: 'ade' });
       if (runner.state !== 'live') { await patch(orchId, runner.id, { state: 'live' }); host.changed(); }
       return { runner: runner.id, compacting: true, ...(before !== null && { contextTokens: before }), note: 'You are told when it is done; overview then shows the size before and after ("lastCompact").' };
@@ -324,6 +366,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         const chat = host.chat(runner.projectId, runner.chatId), state = chat?.state(), last = chat ? digestEvents(chat.storedEvents()).lastAnswer : null, asked = waiting.byRunner.get(runner.id);
         return { id: runner.id, title: runner.title, task: runner.task, state: runner.state, status: chat ? state.status : 'closed', agent: runner.agent, model: state?.model ?? runner.model ?? null, effort: state?.effort ?? runner.effort ?? null,
           projectId: runner.projectId, chatId: runner.chatId, root: runner.root, cwd: state?.worktreeInfo?.path || state?.cwd || runner.cwd, turns: runner.turns ?? 0, costUsd: runner.costUsd ?? 0, startedAt: runner.startedAt,
+          ...(runner.adopted && { adopted: true }), ...(runner.detached && { detached: true }),
           ...(runner.lastTurnAt && { lastTurnAt: runner.lastTurnAt }), ...(runner.taskId && { taskId: runner.taskId }), ...(state?.contextTokens !== undefined && { contextTokens: state.contextTokens }),
           ...(last && { lastLine: clip(last.text.split('\n').find(line => line.trim()) ?? '', 200) }), ...(asked && { asked }), ...(chat && { approvals: chat.replay(Number.MAX_SAFE_INTEGER).approvals?.length ?? 0 }),
           ...(runner.report && { report: { status: runner.report.status, summary: runner.report.summary, at: runner.report.at } }),
@@ -369,16 +412,33 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       void (async () => {
         const runner = await patch(mine.orchId, mine.runnerId, item => ({ turns: (item.turns ?? 0) + 1, costUsd: Number.isFinite(event.costUsd) ? event.costUsd : item.costUsd ?? 0, lastTurnAt: now(), lastStatus: event.status }));
         if (!runner) return;
-        const last = digestEvents(host.chat(projectId, chatId)?.storedEvents() ?? []).lastAnswer;
+        const chat = host.chat(projectId, chatId), events = chat?.storedEvents() ?? [], last = digestEvents(events).lastAnswer;
         // What the runner itself reported with task_done is the news; it is told once.
         const report = runner.report && !runner.report.told ? runner.report : null;
         if (report) await patch(mine.orchId, mine.runnerId, item => ({ report: { ...item.report, told: true } }));
-        const how = report ? `reported ${report.status}: "${clip(report.summary, 400).replaceAll('"', "'")}"` : event.status === 'success' ? 'ended its turn' : `stopped (${event.status}${event.text ? `: ${clip(event.text, 200)}` : ''})`;
         const asked = (await host.waiting?.(mine.orchId))?.byRunner.get(runner.id);
-        // Seen with real agents: the runner said it was done and the task stayed open on the user's board. The notice names what is left to close.
-        const open = report && runner.taskId ? (await store.ledger(mine.orchId)).tasks.find(task => task.id === runner.taskId && task.status === 'active') : null;
-        waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${open ? ` Its task "${clip(open.title, 60).replaceAll('"', "'")}" is still open on the user's board: close it with task_upsert when nothing is left, or keep its steps current.` : ''}${event.status === 'success' && last && !report ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);
-        host.changed();
+        // Turns that are no news wake nobody (seen with real agents: a finished runner's leftover waits ended four turns in a row, each one a turn of
+        // the orchestrator): a compact ADE ran by itself while the runner was idle, and a turn of a runner whose done was already told that asks nothing.
+        const lastUser = events.findLast(item => item.kind === 'user'), ownCompact = lastUser?.text === '/compact' && lastUser.by === 'ade';
+        const asked4compact = compactAsked.delete(runner.id);
+        const quiet = !report && !asked && event.status === 'success' && ((ownCompact && !asked4compact) || (runner.report?.told && runner.report.status === 'done'));
+        // Done and quiet: the runner is parked (its conversation stays, runner_send continues it), so it holds no place and leaves nothing running that
+        // could end another turn later. One that still runs something (a server the report points to) keeps its session; it holds no place either.
+        const park = !runner.adopted && runner.report?.status === 'done' && event.status === 'success' && !asked && Boolean(chat) && !chat.busy?.() && !(chat.replay?.().approvals?.length);
+        if (!quiet) {
+          const how = report ? `reported ${report.status}: "${clip(report.summary, 400).replaceAll('"', "'")}"` : event.status === 'success' ? 'ended its turn' : `stopped (${event.status}${event.text ? `: ${clip(event.text, 200)}` : ''})`;
+          // ADE closes a task once its runners reported it done (ledger.js report); one still open is named so the orchestrator closes it or keeps it current.
+          // A runner that answered and never sent task_done (seen with a small model on a short question) leaves its task open: the orchestrator is
+          // told, so the board does not keep an answered task "active".
+          const silent = !report && !runner.report && event.status === 'success' && Boolean(last);
+          const task = (report || silent) && runner.taskId ? (await store.ledger(mine.orchId)).tasks.find(item => item.id === runner.taskId) : null;
+          const taskLine = silent ? (task?.status === 'active' ? ` It sent no task_done and its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open: if its last words finish it, close it with task_upsert (status done, a summary); if not, tell it what is left.` : '')
+            : task?.status === 'active' ? ` Its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open on the user's board: close it with task_upsert when nothing is left, or keep its steps current.`
+            : task?.status === 'done' && report.status === 'done' ? ` ADE closed its task "${clip(task.title, 60).replaceAll('"', "'")}" on the board${park ? ' and parked the runner' : ''}: unless more work follows from it, there is nothing to do.` : '';
+          waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${taskLine}${event.status === 'success' && last && !report ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);
+        }
+        if (park) await rest(mine.orchId, runner, 'parked', 'done');
+        else { host.changed(); if (runner.report?.status === 'done') void Promise.resolve(host.slotFreed?.(mine.orchId)).catch(() => {}); }
       })().catch(() => {});
     },
     // Called now and then while runners are live: one that works but has said nothing for the stall time is reported once.
@@ -426,7 +486,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         await store.journal(orchId, { kind: 'runner_limits', maxActive: next.maxActive, keepDays: next.keepDays });
         host.changed();
       }
-      return { max_active: next.maxActive, keep_days: next.keepDays, live: (await store.ledger(orchId)).runners.filter(item => item.state === 'live').length };
+      return { max_active: next.maxActive, keep_days: next.keepDays, live: await taken(orchId) };
     },
     live: () => byChat.size,
     // After a start of the server: every orchestrator's chat and its live runners are opened again (an agent a previous server left running is picked up by
@@ -448,9 +508,51 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       waker.forget(orchId);
       for (const runner of (await store.ledger(orchId).catch(() => ({ runners: [] }))).runners) {
         byChat.delete(key(runner.projectId, runner.chatId)); stalled.delete(runner.id);
+        if (runner.adopted) { await letGo(runner).catch(() => {}); continue; } // the user's own conversation stays
         const project = host.projectById(runner.projectId) ?? await host.project(runner.root).catch(() => null);
         if (project) await host.closeChat(project, runner.chatId, { forget: true }).catch(() => {});
       }
+    },
+    // The user hands a chat of theirs to the orchestrator (orch/promote): it goes on in its tab as a runner, its id is the chat's (the runner tools find it by
+    // that), and a task on the board says what it works on. Their click is the consent: its project joins the orchestrator's. Cursor takes no role yet.
+    async adopt(orchId, { projectId, chatId, title } = {}) {
+      await config(orchId);
+      const project = host.projectById(projectId), chat = host.chat(projectId, chatId);
+      if (!project || !chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+      if (project.internal) throw fault('FORBIDDEN', '이 채팅은 넘길 수 없습니다.', 403);
+      if (chat.role()) throw fault('INVALID_INPUT', chat.orch() === orchId ? '이미 이 오케스트레이터의 러너입니다.' : '이미 다른 오케스트레이터에 속한 채팅입니다.', 409);
+      if (!['claude', 'codex'].includes(chat.agent)) throw fault('INVALID_INPUT', 'Cursor 채팅은 아직 오케스트레이터에 넘길 수 없습니다.', 409);
+      const state = chat.state(), digest = digestEvents(chat.storedEvents());
+      const name = clip(typeof title === 'string' && title.trim() ? title : state.chatTitle || digest.requests.at(-1)?.text || '채팅', 80);
+      await host.grant?.(orchId, project.root).catch(() => {});
+      await chat.setRole('runner', orchId, { adopted: true });
+      await guard(orchId, chat);
+      const runner = { id: chatId, orchId, chatId, projectId, root: project.root, cwd: state.worktreeInfo?.path || state.cwd || project.root, agent: chat.agent, model: state.model ?? null, effort: state.effort ?? null,
+        ...(chat.accountId?.() && { account: chat.accountId() }), title: name, task: clip(digest.requests.at(-1)?.text ?? name, 400), state: 'live', startedAt: now(), turns: 0, costUsd: Number.isFinite(state.costUsd) ? state.costUsd : 0, adopted: true };
+      await store.mutate(orchId, draft => { draft.runners = [...draft.runners.filter(item => item.id !== chatId), runner]; });
+      byChat.set(key(projectId, chatId), { orchId, runnerId: chatId });
+      // A chat at rest whose last turn ended well and asks nothing has done what it was asked: its task is put on the board as done (seen with a real
+      // run: the answered chat's task stayed "active" and the orchestrator left it so). One still at work, asking, failed or stopped stays open.
+      const answered = !working(chat) && digest.turn?.state === 'done' && Boolean(digest.lastAnswer) && judge({ status: state.status, digest, git: null, approvals: chat.replay?.().approvals?.length ?? 0 }).length === 0;
+      const task = (await host.createTask(orchId, { title: name, status: answered ? 'done' : 'active', ...(answered && { summary: clip(digest.lastAnswer.text.split('\n').find(line => line.trim()) ?? '', 300) }) }, { quiet: true })).task;
+      await host.linkTask(orchId, task, chatId);
+      await store.journal(orchId, { kind: 'runner_adopt', runner: chatId, project: project.root, agent: chat.agent });
+      host.changed();
+      return { runner: chatId, task, title: name, working: working(chat), answered, requests: digest.requests.slice(-8) };
+    },
+    // The user takes a handed-over chat back: it is an ordinary chat again, the board keeps it as retired, and the orchestrator is told.
+    async detach(orchId, runnerId) {
+      const runner = await find(orchId, runnerId);
+      if (!runner.adopted) throw fault('INVALID_INPUT', '오케스트레이터가 만든 러너는 뗄 수 없습니다. 보드에서 정리하세요.', 409);
+      byChat.delete(key(runner.projectId, runner.chatId)); stalled.delete(runner.id);
+      await letGo(runner);
+      await patch(orchId, runner.id, { state: 'archived', closedAt: now(), detached: true });
+      await host.released?.(orchId, runner.id);
+      await store.journal(orchId, { kind: 'runner_detach', runner: runner.id });
+      waker.note(orchId, runner.id, `The user took the chat "${clip(runner.title, 60)}" (runner ${runner.id.slice(0, 8)}) back: it is no longer your runner. Bring its task up to date.`);
+      host.changed();
+      void Promise.resolve(host.slotFreed?.(orchId)).catch(() => {});
+      return { runner: runner.id };
     },
     isRunner: (projectId, chatId) => byChat.has(key(projectId, chatId)),
     waker
@@ -472,7 +574,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   tool('runner_read', 'Read a runner\'s conversation: the last messages (what it was sent and what it answered), oldest first. limit: 1 to 40 (default 8). before: read further back, from the "more" of an earlier answer.', { runner: runnerArg, limit: { type: 'integer' }, before: { type: 'integer' } }, ['runner'], (orchId, args) => api.read(orchId, args), { readOnlyHint: true });
   tool('runner_search', 'Find text in your runners\' conversations (one runner, or all of them, parked and retired included). Returns the matching passages with the runner and position; read around one with runner_read.', { query: { type: 'string' }, runner: runnerArg, limit: { type: 'integer' } }, ['query'], (orchId, args) => api.search(orchId, args), { readOnlyHint: true });
   tool('runner_stop', 'Interrupt a runner\'s running turn. Its conversation and its work so far stay; send it what to do next.', { runner: runnerArg }, ['runner'], (orchId, args) => api.stop(orchId, args));
-  tool('runner_close', 'Park a runner that has nothing to do (its session ends, its conversation stays and runner_send continues it), or retire it for good with archive: true. Close runners you no longer need: only a limited number may be live.', { runner: runnerArg, archive: { type: 'boolean' } }, ['runner'], (orchId, args) => api.close(orchId, args));
+  tool('runner_close', 'Park a runner that has nothing to do (its session ends, its conversation stays and runner_send continues it), or retire it for good with archive: true. ADE parks a runner by itself once it reported its work done and its turn ended; close the others you no longer need.', { runner: runnerArg, archive: { type: 'boolean' } }, ['runner'], (orchId, args) => api.close(orchId, args));
   tool('runner_set', `Change what a runner works with: its model or effort (from its next turn on), its auto compact window (compact_window: tokens, ${LIMITS.compactMin} to ${LIMITS.compactMax}, capped at the model's own window; 0 turns auto compact off; claude and codex only, codex cannot turn it off), and whether it is compacted while idle before its cache goes cold (idle_compact, claude only). Raise the window or turn compacting off before one large task that must not lose its working state half-way.`,
     { runner: runnerArg, model: { type: 'string' }, effort: { type: 'string', enum: EFFORTS }, compact_window: { type: 'integer' }, idle_compact: { type: 'boolean' }, reason: { type: 'string', description: 'Why it needs opus, or effort xhigh or max (one line). Required for those.' } }, ['runner'], (orchId, args) => api.set(orchId, args));
   tool('runner_compact', 'Have a runner summarize its conversation now, between tasks: its context shrinks and its next turns cost less, at the price of detail it no longer has. Use it when the runner goes on with related work and its context is large (overview shows contextTokens and the last compaction); retire it instead (runner_close) when the next work is unrelated. Not while it works.', { runner: runnerArg }, ['runner'], (orchId, args) => api.compact(orchId, args));

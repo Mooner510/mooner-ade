@@ -1,7 +1,8 @@
 import { createPortal } from 'react-dom';
 import { firstSentence } from './orchestration/digest';
 import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type TouchEvent as ReactTouchEvent } from 'react';
-import { basename, type Leaf } from './api';
+import { api, basename, type Leaf } from './api';
+import { SuggestCard } from './orchestration/SuggestCard';
 import { DiffView, usageHue, type DiffLayoutChoice, type McpTrust, type Settings } from './Editor';
 import { addTrust } from './mcp-trust';
 import { listRoom, placeDonePop } from './popover-place';
@@ -38,6 +39,7 @@ import { UserMessageBubble } from './user-message-bubble';
 import { Dropdown, Modal, ModelLabel } from './views';
 import { useHiddenAgents } from './installed-agents';
 import { clearChatDevDraft, loadChatDevDraft, saveChatDevDraft } from './chat-dev-draft';
+import { saveFollowQueue, takeFollowQueue } from './chat-follow-queue';
 import type { QuickItem } from './QuickInput';
 import { busAgentName, busPreview, noticePreview, parseAdeNotice, parseBusMessages, type BusMessage } from './bus-message';
 import { filePaths } from './upload';
@@ -1449,9 +1451,12 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const slashKey = state.slashCommands.join('\n');
   useEffect(() => {
     if (!view.ready) return;
-    let alive = true;
+    let alive = true, full = false;
+    const input = { projectId: ctxRef.current.projectId, agent, ...(leaf.cwd ? { path: leaf.cwd } : {}) };
     // A remote device holding this list gets `unchanged` back (transport.ts cachedCall).
-    void cachedCall<CommandInfo[]>('chat/commands', { projectId: ctxRef.current.projectId, agent, ...(leaf.cwd ? { path: leaf.cwd } : {}), ...(slashKey ? { names: slashKey.split('\n') } : {}) }).then(list => { if (alive) setCommands(list); }, () => {});
+    void cachedCall<CommandInfo[]>('chat/commands', { ...input, ...(slashKey ? { names: slashKey.split('\n') } : {}) }).then(list => { full = true; if (alive) setCommands(list); }, () => {});
+    // Without names the server waits for the CLI's own list (seconds): the first `/` shows the skills from the command files meanwhile.
+    if (!slashKey && agent === 'claude') void cachedCall<CommandInfo[]>('chat/commands', { ...input, quick: true }).then(list => { if (alive && !full) setCommands(list); }, () => {});
     return () => { alive = false; };
   }, [agent, leaf.cwd, slashKey, view.ready]);
 
@@ -1522,6 +1527,9 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       return dropOptimistic(current, keys);
     });
   }, [view.state]);
+  // Handing this chat to an orchestrator, opened from its header (orchestration/SuggestCard.tsx); ADE's own proposal comes in the state.
+  const [promoting, setPromoting] = useState(false);
+  const handable = !embed && ctx.projectId !== 'tour' && (agent === 'claude' || agent === 'codex') && can('orch/promote');
   const [statsOpen, setStatsOpen] = useState(false), [modelsOpen, setModelsOpen] = useState(false), [resuming, setResuming] = useState(false), [resumeOpen, setResumeOpen] = useState(false);
   // Opening any chat counts as having tried Chat: the "try Chat" card in CLI terminals stops.
   useEffect(() => { if (ctxRef.current.settings.chatTipPending) ctxRef.current.onSettingsChange({ ...ctxRef.current.settings, chatTipPending: false }); }, []);
@@ -1749,6 +1757,22 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // A message typed while Claude answers waits here and goes out when the turn ends.
   // The waiting message being edited stays put: nothing is sent while it is open (a cleared queue ends the edit).
   const [editingQueue, setEditingQueue] = useState<{ item: (typeof queue)[number]; text: string } | null>(null);
+  // Follow-ups only live in this pane, so a reload or an app restart would drop them silently: they are saved on every change and come back
+  // in the composer (not sent on their own) the next time the chat opens. The restore effect must stay above the save effect (mount order).
+  const restoredQueue = useRef<{ count: number; skipped: number } | null>(null);
+  useEffect(() => {
+    const { texts, skipped } = takeFollowQueue(ctx.projectId, id);
+    if (!texts.length) return;
+    restoreDraft(texts.join('\n\n'), []);
+    restoredQueue.current = { count: texts.length, skipped };
+  }, [ctx.projectId, id]);
+  useEffect(() => saveFollowQueue(ctx.projectId, id, queue), [ctx.projectId, id, queue]);
+  useEffect(() => {
+    const restored = restoredQueue.current;
+    if (!restored || !view.ready) return;
+    restoredQueue.current = null;
+    note(`보내지 못한 Follow-up ${restored.count}개를 입력창으로 되돌렸습니다.${restored.skipped ? ' 이미지는 제외했습니다.' : ''}`);
+  }, [view.ready]);
   const editOpen = Boolean(editingQueue && queue.includes(editingQueue.item));
   const saveQueueEdit = () => {
     if (!editingQueue) return;
@@ -2369,12 +2393,15 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     <div className="pane-tools" role="toolbar" aria-label="채팅 pane">
       {agent === 'claude' && ctx.settings.cacheTimer && view.state.cache && <CacheTimer cache={view.state.cache} working={view.state.status === 'working'} warn={ctx.settings.cacheWarn} />}
       <span className="pane-title" data-copy={view.state.sessionId ? '' : undefined} title={view.state.sessionId ? '세션 ID 복사' : undefined} onClick={() => view.state.sessionId && copyText(view.state.sessionId)}><span className="pane-mark"><Icon name={agent} size={12} /></span><span className="pane-label">{title || `${agentLabel}, ${basename(cwd.replace(/\\/g, '/'))}`}</span>{worktree.head}
-        {view.approvals.length > 0 && <span className="question-alert" role="img" aria-label="승인 필요" title="도구 실행 승인 대기"><Icon name="alert" size={12} /></span>}</span>
+        {view.approvals.length > 0 && <span className="question-alert" role="img" aria-label="승인 필요" title="도구 실행 승인 대기"><Icon name="alert" size={12} /></span>}
+        {!embed && view.state.role === 'runner' && view.state.adopted && <span className="pane-orch" role="img" aria-label="오케스트레이터 러너" title="오케스트레이터 러너"><Icon name="hub" size={11} /></span>}</span>
       <span className="pane-actions">
         {/* Buttons that cannot work right now are hidden, not dimmed. */}
         {view.state.sessionId && <IconButton icon="chart" tip="header" label="세션 통계 (/stats)" className={hint === 'stats' ? 'hint-anchor' : ''} onClick={() => { hintSeen('stats'); setStatsOpen(true); }} />}
         {view.state.status === 'idle' && <IconButton icon="terminal" tip="header" label={view.state.sessionId ? '터미널로 전환 (같은 세션 이어가기)' : '터미널로 전환 (새 터미널 열기)'} className={hint === 'tocli' ? 'hint-anchor' : ''} onClick={() => { hintSeen('tocli'); ctx.toTerminal(id, !view.state.sessionId); }} />}
         {(view.state.status === 'idle' || (agent === 'claude' && view.state.sessionId)) && <i className="pane-sep" aria-hidden="true" />}
+        {handable && !view.state.role && <IconButton icon="hub" tip="header" label="오케스트레이터로 넘기기" onClick={() => setPromoting(true)} />}
+        {handable && view.state.role === 'runner' && view.state.adopted && <IconButton icon="hub" tip="header" className="active" label="오케스트레이터에서 떼기" onClick={() => void api('orch/detach', { projectId: ctx.projectId, chatId: id }).catch(ctx.fail)} />}
         <IconButton icon="plus" tip="header" label="새 대화 (/clear)" onClick={() => void resetChat().catch(ctx.fail)} />
         <SplitButton onSplit={direction => onSplit(id, direction)} />
         <IconButton icon={zoomed ? 'minimize' : 'maximize'} tip="header" label={zoomed ? '원래 크기로' : '최대화'} action="zoom" onClick={() => onZoom(id)} />
@@ -2406,6 +2433,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     </div>
     <div className="chat-dock">
       {away && <button type="button" className="chat-jump" aria-label="맨 아래로 이동" title={`맨 아래로 (${keyName('threadBottom')})`} onClick={() => { jumpToEnd(); setPicked('keyturn'); }}><Icon name="arrowDown" size={16} /></button>}
+      {handable && !view.state.role && (promoting || view.state.orchSuggest) && <SuggestCard projectId={ctx.projectId} chatId={id} proposal={view.state.orchSuggest} manual={promoting} onClose={() => setPromoting(false)} report={ctx.fail} />}
       {showTracker && <AgentTracker list={tracked} colors={agentColors} opened={openedAgent?.id ?? null} waiting={waitingAgents} onOpen={key => setAgentOpen(current => current === key ? null : key)} onHide={() => setTrackerHidden(lastTurnKey)} />}
       {view.approvals.map((approval, index) => <ApprovalCard key={approval.requestId} keys={index === 0 && focused ? cardBinding : undefined} order={view.approvals.length > 1 ? `${index + 1}/${view.approvals.length}` : undefined} approval={approval} modes={modes} settings={ctx.settings} claude={agent === 'claude'} autoMode={modes.includes('auto') && state.permissionMode !== 'auto' ? agent === 'claude' ? 'now' : agent === 'codex' ? 'nextTurn' : undefined : undefined} trust={agent === 'codex' ? undefined : entry => ctx.onSettingsChange({ ...ctx.settings, mcpTrust: { ...ctx.settings.mcpTrust, [agent]: addTrust(ctx.settings.mcpTrust[agent], entry) } })} asker={agentsValue.agents.get(askingAgents.get(approval.requestId) ?? '')} askerColor={agentColors.get(askingAgents.get(approval.requestId) ?? '')} onAnswer={(allow, always, answers, extra) => answer(approval, allow, always, answers, extra)} onInterrupt={() => interrupt()} />)}
       {!view.approvals.length && asyncQuestions.length > 0 && <QuestionCard key={asyncQuestions[0].id} questions={asyncQuestions} submitting={sendingQuestion} onAnswer={answerAsyncQuestion} />}

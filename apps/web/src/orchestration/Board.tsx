@@ -24,6 +24,7 @@ export function runnerMark(runner: BoardRunner): { label: string; tone: 'ask' | 
   if (runner.report?.status === 'blocked') return { label: '막힘', tone: 'fail', icon: 'block' };
   if (runner.report?.status === 'failed') return { label: '실패', tone: 'fail', icon: 'error' };
   if (runner.report?.status === 'done') return { label: '완료 보고', tone: 'done', icon: 'check' };
+  if (runner.detached) return { label: '떼어 냄', tone: 'rest' }; // the user took the chat back
   return { label: runner.state === 'live' ? '대기' : runner.state === 'parked' ? '보관' : '은퇴', tone: 'rest' };
 }
 

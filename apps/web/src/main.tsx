@@ -417,6 +417,12 @@ function Shell() {
   const orchNeeds = needsCount(orch.state);
   const [orchSelected, setOrchSelected] = useState(() => { try { return localStorage.getItem('ade-orch-selected') ?? ''; } catch { return ''; } });
   const selectOrch = useCallback((id: string) => { setOrchSelected(id); try { localStorage.setItem('ade-orch-selected', id); } catch { /* private mode */ } }, []);
+  // A chat was handed to an orchestrator (orchestration/SuggestCard.tsx): its screen comes to the front with that orchestrator.
+  useEffect(() => {
+    const open = (event: Event) => { const id = (event as CustomEvent<string>).detail; if (typeof id !== 'string' || !orchHere) return; selectOrch(id); setMode('orchestration'); void refreshOrchestration(); };
+    addEventListener('ade:orch-open', open);
+    return () => removeEventListener('ade:orch-open', open);
+  }, [selectOrch, setMode]);
   // Once shown, the orchestration screen stays mounted behind the projects (as each project's workspace does), so a draft or a scroll position survives a switch.
   const orchSeen = useRef(false); if (orchestrating) orchSeen.current = true;
   // The folders offered when an orchestrator is made: the open projects first, then the recent ones.
