@@ -10,7 +10,7 @@ export const NOTE_KINDS = ['신규 기능', '개선', '변경', '버그 수정',
 export const MAX_NOTE_ITEMS = 40;
 const clean = (value, max) => typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : '';
 
-// One version's note: { version, date, items: [{ kind, title, text, icon? }] }, or null when it is not one.
+// One version's note: { version, date, items: [{ kind, title, text, icon?, topic? }] }, or null when it is not one.
 export function validNote(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const version = versionText(value.version);
@@ -18,7 +18,9 @@ export function validNote(value) {
   const items = value.items.slice(0, MAX_NOTE_ITEMS).map(item => {
     const title = clean(item?.title, 80), text = clean(item?.text, 600);
     if (!NOTE_KINDS.includes(item?.kind) || !title || !text) return null;
-    return { kind: item.kind, title, text, ...(typeof item.icon === 'string' && /^[a-z0-9-]{1,30}$/.test(item.icon) && { icon: item.icon }) };
+    // `topic` is the title of a topic the public changelog entry of the same version has (the window groups the note under it); it is plain text like the rest and means nothing when no such topic exists.
+    const topic = clean(item?.topic, 80);
+    return { kind: item.kind, title, text, ...(typeof item.icon === 'string' && /^[a-z0-9-]{1,30}$/.test(item.icon) && { icon: item.icon }), ...(topic && { topic }) };
   }).filter(Boolean);
   return items.length ? { version, date: value.date, items } : null;
 }

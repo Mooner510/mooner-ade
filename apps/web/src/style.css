@@ -3318,11 +3318,22 @@ dialog.feedback-annotate[open] { max-height: calc(100dvh - 2 * max(16px, calc(va
 .changelog-entry [data-kind="변경"] { --kind: var(--ask); }
 .changelog-entry [data-kind="버그 수정"] { --kind: var(--error); }
 .changelog-entry [data-kind="최적화"] { --kind: var(--warn); }
+/* A topic gathers the notes of one subject (changelog.json `topics`): the subject as a title and a lead line, then the same kind groups as everywhere else (.changelog-group), indented under a line on the left. */
+.changelog-summary > span[data-topic] { --kind: var(--accent); color: var(--fg); font-weight: 600; }
+.changelog-topic { --kind: var(--accent); margin-top: 26px; }
+.changelog-topic > h4 { display: flex; align-items: center; gap: 10px; margin: 0 0 6px; font-size: 18px; font-weight: 700; color: var(--fg); }
+.changelog-topic > h4 > .icon { color: var(--kind); }
+.changelog-topic > h4 small { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; color: var(--kind); background: color-mix(in srgb, var(--kind) 14%, transparent); }
+.changelog-topic-lead { margin: 0 0 4px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.changelog-topic-body { margin: 14px 0 0 9px; padding-left: 18px; border-left: 2px solid color-mix(in srgb, var(--kind) 40%, var(--border)); }
+.changelog-topic-body > .changelog-group:first-child { margin-top: 0; }
+.changelog-rest { margin: 34px 0 0; padding-top: 18px; border-top: 1px solid var(--border); font-size: 13px; font-weight: 600; color: var(--muted); }
+.changelog-rest + .changelog-group { margin-top: 18px; }
 /* Opening a version: the heading fades in, then the counts, section titles and notes rise in one after another. The entry is remounted per version, so this replays on every switch. */
 @media (prefers-reduced-motion: no-preference) {
   .changelog-nav button { transition: background-color .15s, color .15s, opacity .15s; }
   .changelog-entry > h3 { animation: fade-in .25s ease-out backwards; }
-  .changelog-summary, .changelog-group > h4 { animation: rise-in .34s var(--ease-out) .05s backwards; }
+  .changelog-summary, .changelog-group > h4, .changelog-topic > h4 { animation: rise-in .34s var(--ease-out) .05s backwards; }
   .changelog-group > ul > li { animation: rise-in .4s var(--ease-out) calc(var(--i, 0) * 45ms + 90ms) backwards; }
 }
 @media (max-width: 640px) { .changelog-main { flex-direction: column; } .changelog-nav { width: auto; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); padding: calc(var(--bar) + 6px) 48px 6px 10px; } .changelog-nav button { flex: none; } .changelog-body { padding: 0 16px 32px; } .changelog-entry > h3 { margin: 0 -16px 8px; padding-left: 16px; } }

@@ -38,9 +38,30 @@ test('beta notes belong to the one version being built: no beta of a released ve
 
 test('release notes: one bullet per item, grouped by kind', () => {
   assert.equal(notes('9.9.9', changelog), null);
-  assert.equal(notes('0.5.5', changelog).trim().split('\n').length, changelog.find(entry => entry.version === '0.5.5').items.length);
+  assert.equal(notes('0.5.5', changelog).trim().split('\n').filter(line => line.startsWith('- ')).length, changelog.find(entry => entry.version === '0.5.5').items.length);
   const order = notes('0.5.5', changelog).trim().split('\n').map(line => kinds.indexOf(/\[(.+?)\]/.exec(line)[1]));
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
+});
+
+// Topics: notes about one subject (a feature that was rebuilt) are grouped under a title and a lead line instead of being scattered across the kinds.
+test('topics: each has a title, a lead line and at least two notes, and a note names a topic its entry has', () => {
+  for (const entry of changelog) {
+    const topics = entry.topics ?? [];
+    assert.equal(new Set(topics.map(topic => topic.title)).size, topics.length, `${entry.version}: topic titles must be unique`);
+    for (const topic of topics) {
+      assert.ok(topic.title?.trim() && topic.text?.trim(), `${entry.version}: a topic needs a title and a lead line`);
+      assert.ok(entry.items.filter(item => item.topic === topic.title).length >= 2, `${entry.version} "${topic.title}": a topic groups at least two notes (a single note is just a note)`);
+    }
+    for (const item of entry.items) if (item.topic) assert.ok(topics.some(topic => topic.title === item.topic), `${entry.version} "${item.title}": no topic called ${item.topic}`);
+  }
+});
+
+test('release notes: topics come first with their lead line, the rest follow by kind', () => {
+  const sample = [{ version: '1.0.0', topics: [{ title: '새 화면', text: '한 줄 소개.' }], items: [
+    { kind: '버그 수정', title: '고침', text: 'a' }, { kind: '개선', title: '다듬기', topic: '새 화면', text: 'b' }, { kind: '신규 기능', title: '새로움', topic: '새 화면', text: 'c' }, { kind: '개선', title: '따로', text: 'd' }] }];
+  assert.equal(notes('1.0.0', sample), '### 새 화면\n\n한 줄 소개.\n\n- **[신규 기능] 새로움**: c\n- **[개선] 다듬기**: b\n\n### 그 밖의 변경\n\n- **[개선] 따로**: d\n- **[버그 수정] 고침**: a\n');
+  const plain = notes('1.0.0', [{ version: '1.0.0', items: sample[0].items }]);
+  assert.doesNotMatch(plain, /###/, 'an entry without topics keeps the flat list');
 });
 
 test('changelog entries are ready to publish: a real date and KST time, an icon the app has, at least one item, and the current stable version is there', () => {
@@ -51,7 +72,7 @@ test('changelog entries are ready to publish: a real date and KST time, an icon 
     assert.ok(!Number.isNaN(Date.parse(`${entry.date}T00:00:00+09:00`)), `${entry.version} date is a real day`);
     assert.match(entry.time, /^([01]\d|2[0-3]):[0-5]\d$/, `${entry.version} time (KST, the sidebar shows how long ago it was)`);
     assert.ok(entry.items.length > 0, `${entry.version} has items`);
-    for (const item of entry.items) if (item.icon) assert.ok(glyphs.has(item.icon) || ['claude', 'codex', 'cursor'].includes(item.icon), `${entry.version} "${item.title}": no icon called ${item.icon}`);
+    for (const item of [...entry.items, ...(entry.topics ?? [])]) if (item.icon) assert.ok(glyphs.has(item.icon) || ['claude', 'codex', 'cursor'].includes(item.icon), `${entry.version} "${item.title}": no icon called ${item.icon}`);
     assert.equal(new Set(entry.items.map(item => item.title)).size, entry.items.length, `${entry.version}: item titles are the list keys, so each must be unique`);
   }
   // The release commit bumps package.json to a stable version; CI then fails until its notes exist, before anyone tags it (release.mjs checks again; a beta is checked there and above).
@@ -104,7 +125,7 @@ test('the release notes script prints the body when run from the command line, o
 // (docs/RELEASING.md). The words below give such a feature away; a note that needs one belongs on the Hub. "GitHub" is not "Hub".
 test('the public changelog does not describe Hub-only features', () => {
   const hubOnly = /(?<![A-Za-z])Hub|허브|폰(?!트)|원격 접속|다른 PC|마켓|페어링|MoonerADE 앱/;
-  for (const entry of changelog) for (const item of entry.items) {
+  for (const entry of changelog) for (const item of [...entry.items, ...(entry.topics ?? [])]) {
     assert.doesNotMatch(`${item.title} ${item.text}`, hubOnly, `${entry.version} "${item.title}": Hub-only features are not written here; put the note in the Hub repository (notes/changelog.json)`);
   }
 });

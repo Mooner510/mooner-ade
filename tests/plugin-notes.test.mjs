@@ -35,6 +35,13 @@ test('a note item is plain text of a known kind with the length caps', () => {
   assert.deepEqual(entry.items.slice(1).map(entry => entry.icon), [undefined, 'bolt']);
 });
 
+test('a note item may name a topic as plain text; a blank or non-text topic is dropped', () => {
+  const [entry] = validNotes([note('1.0.0', '2026-01-01', [
+    { kind: '신규 기능', title: 'a', text: 'b', topic: ' 오케스트레이션\u0000 ' }, { kind: '개선', title: 'c', text: 'd', topic: '' }, { kind: '개선', title: 'e', text: 'f', topic: { x: 1 } }, { kind: '개선', title: 'g', text: 'h', topic: 't'.repeat(200) }
+  ])], 5);
+  assert.deepEqual(entry.items.map(entry => entry.topic), ['오케스트레이션', undefined, undefined, 't'.repeat(80)]);
+});
+
 test('readChangelog reads changelog.json in a plugin folder and survives a missing, huge, linked or broken file', t => {
   const dir = temp(t);
   assert.deepEqual(readChangelog(dir), [], 'no file');

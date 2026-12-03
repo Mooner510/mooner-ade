@@ -6,12 +6,19 @@ import changelog from './changelog.json';
 import kinds from './changelog-kinds.json';
 import { changelogIsBeta, changelogIsFresh, changelogIsRich, changelogNewer, changelogPlaysIntro, changelogSeen, hasUnreadChangelogVersions, markChangelogSeen, readChangelogViewed, syncChangelogVersion, writeChangelogViewed } from './changelog-state';
 
-type Entry = { version: string; date: string; time?: string; intro?: { hue: number; tagline: string }; items: { kind: string; title: string; text: string; icon?: string; image?: string; demo?: string; hub?: boolean }[] };
+type Item = { kind: string; title: string; text: string; icon?: string; image?: string; demo?: string; hub?: boolean; topic?: string };
+// A topic gathers the notes of one subject (a feature that was rebuilt, say) under a title and a lead line, whatever their kind; items name it with `topic` (its title).
+// A topic holds notes of any kind, so its title is just the subject; inside, the notes are listed in the same kind groups as the rest, indented under a line on the left.
+type Topic = { title: string; text: string; icon?: string };
+type Entry = { version: string; date: string; time?: string; intro?: { hue: number; tagline: string }; topics?: Topic[]; items: Item[] };
 // Items are listed by kind, in the order of changelog-kinds.json (the release notes use the same order).
 const rank = (kind: string) => kinds.indexOf(kind);
 export const entries = (changelog as Entry[]).map(entry => ({ ...entry, items: [...entry.items].sort((a, b) => rank(a.kind) - rank(b.kind)) }));
 // One section per kind (same order as the release notes), so a long version reads as a patch-note page instead of one flat list.
-const groups = (entry: Entry) => kinds.map(kind => ({ kind, items: entry.items.filter(item => item.kind === kind) })).filter(group => group.items.length);
+// Notes that belong to a topic are shown together under it (topics in the order of the entry); the rest are listed by kind below them.
+const topicsOf = (entry: Entry) => (entry.topics ?? []).map(topic => ({ ...topic, items: entry.items.filter(item => item.topic === topic.title) })).filter(topic => topic.items.length);
+const kindsOf = (items: Item[]) => kinds.map(kind => ({ kind, items: items.filter(item => item.kind === kind) })).filter(group => group.items.length);
+const groups = (entry: Entry) => { const named = new Set(topicsOf(entry).map(topic => topic.title)); const rest = entry.items.filter(item => !item.topic || !named.has(item.topic)); return kinds.map(kind => ({ kind, items: rest.filter(item => item.kind === kind) })).filter(group => group.items.length); };
 // Notes only a signed-in Hub account reads. They are not in this repository: the desktop app fetches them from the Hub (nothing when signed out or in a browser)
 // and they are added to the entry of the same version (an entry that is not in changelog.json is not shown), marked with a Hub tag.
 type HubNotes = () => Promise<{ signedIn?: boolean; failed?: boolean; notes?: { version: string; items: Entry['items'] }[] }>;
@@ -116,17 +123,32 @@ export function Changelog({ onClose }: { onClose(): void }) {
           <h3><span className="changelog-version" ref={slot}>{rich ? <Letters text={`v${entry.version}`} /> : `v${entry.version}`}</span>{isBeta(entry.version) && <span className="changelog-beta">BETA</span>}{seen && newer(entry.version, seen) && <span className="changelog-new">새 소식</span>}<time>{entry.time ? `${entry.date} ${entry.time}` : entry.date}</time></h3>
           {phase === 'page' && <>
             {intro?.tagline && <p className="changelog-tagline">{intro.tagline}</p>}
-            <p className="changelog-summary">{groups(entry).map(group => <span key={group.kind} data-kind={group.kind}>{group.kind} <b>{group.items.length}</b></span>)}</p>
-            {groups(entry).map(group => <div key={group.kind} className="changelog-group" data-kind={group.kind}>
-              <h4>{group.kind}<small>{group.items.length}</small></h4>
-              <ul>{group.items.map(item => {
+            {(() => {
+              const topics = topicsOf(entry), kindGroups = groups(entry);
+              const note = (item: Item) => {
                 const demo = rich ? item.demo : undefined;
                 return <li key={`${item.hub ? 'hub:' : ''}${item.title}`} style={{ '--i': Math.min(order++, 10) } as CSSProperties} data-kind={item.kind} data-image={!rich && item.image ? '' : undefined} data-demo={demo ? '' : undefined} data-wide={demo && demoWide(demo) ? '' : undefined}>
                   <Icon name={(item.icon ?? 'sparkles') as Parameters<typeof Icon>[0]['name']} size={18} />
                   <div><strong>{item.title}{item.hub && <span className="changelog-hub">Hub</span>}</strong><p>{item.text}</p>{demo && <ChangelogDemo name={demo} />}{!rich && item.image && <img src={`/changelog/${item.image}`} alt={item.title} loading="lazy" />}</div>
                 </li>;
-              })}</ul>
-            </div>)}
+              };
+              return <>
+                <p className="changelog-summary">{topics.map(topic => <span key={topic.title} data-topic>{topic.title} <b>{topic.items.length}</b></span>)}{kindGroups.map(group => <span key={group.kind} data-kind={group.kind}>{group.kind} <b>{group.items.length}</b></span>)}</p>
+                {topics.map(topic => <section key={topic.title} className="changelog-topic">
+                  <h4><Icon name={(topic.icon ?? 'layers') as Parameters<typeof Icon>[0]['name']} size={20} />{topic.title}<small>{topic.items.length}</small></h4>
+                  <p className="changelog-topic-lead">{topic.text}</p>
+                  <div className="changelog-topic-body">{kindsOf(topic.items).map(group => <div key={group.kind} className="changelog-group" data-kind={group.kind}>
+                    <h4>{group.kind}<small>{group.items.length}</small></h4>
+                    <ul>{group.items.map(note)}</ul>
+                  </div>)}</div>
+                </section>)}
+                {topics.length > 0 && kindGroups.length > 0 && <h4 className="changelog-rest">그 밖의 변경</h4>}
+                {kindGroups.map(group => <div key={group.kind} className="changelog-group" data-kind={group.kind}>
+                  <h4>{group.kind}<small>{group.items.length}</small></h4>
+                  <ul>{group.items.map(item => note(item))}</ul>
+                </div>)}
+              </>;
+            })()}
           </>}
         </section>}
       </div>
