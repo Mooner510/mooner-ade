@@ -85,6 +85,8 @@ test('argv always asks for host-side permission prompts and resumes by session i
   assert.ok(buildClaudeArgs({ worktree: true }).includes('--worktree'));
   assert.ok(!buildClaudeArgs({ worktree: true, sessionId: 'abc' }).includes('--worktree'), 'a worktree is chosen only before the conversation starts');
   assert.ok(buildClaudeArgs({ addDirs: ['/a', '/b'] }).join(' ').includes('--add-dir /a /b'));
+  assert.ok(buildClaudeArgs({ strictMcp: true, mcpFile: '/m.json' }).includes('--strict-mcp-config'), 'an orchestrator loads only ADE\'s MCP servers');
+  assert.ok(!buildClaudeArgs({ mcpFile: '/m.json' }).includes('--strict-mcp-config'));
 });
 
 test('a user line carries images before the text', () => {

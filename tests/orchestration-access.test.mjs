@@ -193,3 +193,15 @@ test('a project\'s notes: runners add, an orchestrator rewrites, a new runner is
   const board = await r.ledger.board(r.entry.id);
   assert.deepEqual(board.projects, [{ root: r.allowed, listed: true, worktree: 'auto', notes: '사용자가 고친 메모\n'.length }]);
 });
+
+test('work that belongs to no project goes to a scratch runner, in a folder of the orchestrator\'s own', async t => {
+  const r = await orchRig(t);
+  const started = await r.call('runner_start', { project: 'scratch', task: '메일함에서 배포 일정 메일을 찾아 정리해라' });
+  const ledger = await r.store.ledger(r.entry.id), runner = ledger.runners.find(item => item.id === started.runner);
+  assert.equal(runner.root, path.join(r.data, 'scratch', r.entry.id), 'its own folder, outside every project');
+  assert.equal(started.worktree, false);
+  assert.deepEqual((await r.store.config(r.entry.id)).projects, [r.allowed], 'the scratch folder is not added to the orchestrator\'s projects');
+  await assert.rejects(r.call('runner_start', { project: 'scratch', task: 'x', worktree: true }), { code: 'INVALID_INPUT' }, 'no repository there');
+  // The queue checks it the same way.
+  await r.call('queue_add', { action: 'runner_start', args: { project: 'scratch', task: '내일 다시 확인' }, in_minutes: 30, note: '메일 다시 확인' });
+});

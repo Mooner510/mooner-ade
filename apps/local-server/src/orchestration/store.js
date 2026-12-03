@@ -81,6 +81,7 @@ export function createOrchStore({ root, now = Date.now, newId = randomUUID }) {
       await saveIndex((await index()).filter(item => item.id !== id));
       cache.configs.delete(id); cache.ledgers.delete(id);
       await fs.rm(file('o', id), { recursive: true, force: true });
+      await fs.rm(file('scratch', id), { recursive: true, force: true }); // its scratch runners' folder (runners.js SCRATCH)
       await fs.rm(file('home', id), { recursive: true, force: true });
       return found;
     }),

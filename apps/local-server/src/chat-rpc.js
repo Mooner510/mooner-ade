@@ -67,6 +67,8 @@ export const cursorEffortOption = (options = []) => options.find(option => /^(ef
 // network access for workspace-write) is a separate choice: `sandbox` null follows the mode. Plan is always read-only. `auto` asks Codex's own reviewer
 // (approvalsReviewer "auto_review") to decide instead of the user; bypassPermissions never asks.
 export const SANDBOXES = ['read-only', 'workspace-write', 'danger-full-access'];
+// An orchestrator (docs/ORCHESTRATOR.md) hands the work to its runners: whatever was picked, its shell only reads, without network.
+export const sandboxOf = chat => chat.role === 'orchestrator' ? ['read-only', false] : [chat.sandbox, chat.network];
 export const codexPermissions = (mode, cwd, addDirs = [], sandbox = null, network = false) => {
   const level = mode === 'plan' ? 'read-only' : SANDBOXES.includes(sandbox) ? sandbox : mode === 'bypassPermissions' ? 'danger-full-access' : 'workspace-write';
   return {
@@ -557,7 +559,7 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
         if (meta.discoverOnly) { emit({ kind: 'session', model: selected?.id }); return; }
         const availableSkills = await request('skills/list', { cwds: [cwd], forceReload: false }).catch(() => ({ data: [] }));
         for (const group of availableSkills.data ?? []) for (const skill of group.skills ?? []) if (skill.enabled !== false) skills.set(skill.name, skill);
-        const permissions = codexPermissions(meta.permissionMode, cwd, meta.addDirs, meta.sandbox, meta.network);
+        const permissions = codexPermissions(meta.permissionMode, cwd, meta.addDirs, ...sandboxOf(meta));
         const params = { cwd, model: meta.model ?? null, approvalPolicy: permissions.approvalPolicy, approvalsReviewer: permissions.approvalsReviewer, sandbox: permissions.sandboxMode,
           config: { ...(config.effort && { model_reasoning_effort: config.effort }), ...(meta.compactWindow > 0 && { model_auto_compact_token_limit: meta.compactWindow }), 'sandbox_workspace_write.writable_roots': [cwd, ...meta.addDirs], 'sandbox_workspace_write.network_access': meta.network === true,
             ...Object.fromEntries(servers.map(s => [`mcp_servers.${s.name}`, { ...(mcpHttpServer(s) ? { url: s.http.url, http_headers: mcpHttpHeaders(s) } : { command: s.command, args: s.args, ...(s.env && { env: s.env }) }), ...(s.autoApprove && { default_tools_approval_mode: 'approve' }), ...(askMcpTools(s).length && { tools: Object.fromEntries(askMcpTools(s).map(tool => [tool, { approval_mode: 'prompt' }])) }), ...(s.disabledTools?.length && { disabled_tools: s.disabledTools }) }])) } };
@@ -653,7 +655,7 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
         const input = [...images.map(image => ({ type: 'image', url: `data:${image.mime};base64,${image.data}` })), { type: 'text', text }];
         if (skill) input.push({ type: 'skill', name: skill.name, path: skill.path });
         if (steer) { if (!turnId) throw fault('CHAT_BUSY', '실행 중인 턴이 없습니다.', 409); await request('turn/steer', { threadId: sessionId, expectedTurnId: turnId, input, clientUserMessageId }); }
-        else { startedAt = Date.now(); const response = await request('turn/start', { threadId: sessionId, input, ...codexPermissions(config.permissionMode, config.cwd, config.addDirs, config.sandbox, config.network), ...(config.model && { model: config.model }), ...(config.effort && { effort: config.effort }) }); turnId = response.turn.id; }
+        else { startedAt = Date.now(); const response = await request('turn/start', { threadId: sessionId, input, ...codexPermissions(config.permissionMode, config.cwd, config.addDirs, ...sandboxOf(config)), ...(config.model && { model: config.model }), ...(config.effort && { effort: config.effort }) }); turnId = response.turn.id; }
       } else {
         if (steer) throw fault('CHAT_UNSUPPORTED', capabilities.limitations.steer, 409);
         clearTransportResumeTimer(); transportResumes = 0; transportDropped = false; dropDetail = '';

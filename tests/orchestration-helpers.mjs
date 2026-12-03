@@ -52,7 +52,7 @@ export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git =
   const orchChats = new Map();
   let inbox, ledger, access, notes, claims, limits, queue;
   const runners = createRunners({ store, now: () => clock, newId: () => `runner-${++ids}`.padEnd(12, '0'), setTimer: (run, ms) => { const timer = { run, ms, unref() {} }; timers.push(timer); return timer; }, clearTimer: timer => { const at = timers.indexOf(timer); if (at >= 0) timers.splice(at, 1); },
-    host: { settings: () => settings, project: async folder => projectAt(folder), projectById: id => projects.get(id), chat: chatAt,
+    host: { settings: () => settings, project: async folder => projectAt(folder), scratch: async orchId => { const folder = path.join(data, 'scratch', orchId); await fs.mkdir(folder, { recursive: true }); return folder; }, projectById: id => projects.get(id), chat: chatAt,
       openChat: async (project, id, options) => project.chats.get(id) ?? fakeChat(project, id, options),
       closeChat: async (project, id, options) => { const chat = project.chats.get(id); project.chats.delete(id); await chat?.close(options); },
       orchestratorChat: async orchId => orchChats.get(orchId), account: async (agent, id) => ({ account: id ?? 'cli', auth: id === 'k_1' ? 'key' : 'login' }), allow: (orchId, account) => limits.allow(orchId, account), events: async () => [], git: async folder => git(folder), message: formatMessage, changed,

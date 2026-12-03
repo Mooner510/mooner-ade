@@ -23,6 +23,12 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **역할은 채팅 기록에 있습니다.** 채팅 meta의 `role`(`orchestrator` 또는 `runner`)과 `orch`(속한 오케스트레이터 id)는 서버만 정합니다(`chat.js`의 `setRole`). 에이전트, 플러그인, 원격 기기는 역할을 줄 수 없습니다. 속한 오케스트레이터가 없는 역할(이전 버전이 저장한 것)은 읽을 때 지워져 일반 채팅이 됩니다.
 - **도구는 역할에서 나옵니다.** 에이전트가 MCP 서버 `orchestrator`에 `tools/list`나 `tools/call`을 보내면 플러그인은 채팅의 id만 붙여 서버의 `orch/tools`, `orch/tool`로 넘깁니다(이 두 경로는 내장 플러그인 `orchestrator`에만 열려 있습니다). 서버가 그 채팅의 기록에서 역할을 읽어 목록을 정하고 호출마다 다시 확인합니다(`orchestration/tools.js`). 역할이 없는 채팅의 목록은 비어 있습니다.
 - **프롬프트.** 역할이 있는 채팅은 시스템 프롬프트에 자기 일을 받습니다(`chat-prompt.js`의 `ORCHESTRATOR_PROMPT`, `RUNNER_PROMPT`). 사용자는 채팅이 아니라 보드를 보므로, 답의 첫 문장은 혼자 읽히는 한 문장이어야 하고 결과는 보고서로 냅니다.
+- **오케스트레이터는 일을 직접 하지 못합니다.** 프롬프트로만 말렸을 때 셸을 돌리고 메일과 위키를 직접 읽고 코드를 고쳤기 때문에, 도구 자체를 뺍니다.
+  - Claude: `--settings`의 `permissions.deny`로 셸(Bash, PowerShell, Monitor), 파일 쓰기와 검색(Edit, Write, NotebookEdit, Glob, Grep), 웹(WebFetch, WebSearch), 하위 에이전트와 워크플로, worktree, 자체 타이머(Cron, ScheduleWakeup)를 막습니다(`chat-launch-files.js` `ORCHESTRATOR_DENY`). 권한 모드가 bypass여도 목록에서 빠집니다(CLI 2.1.335에서 확인). 첨부를 위해 Read와 지연 도구를 찾는 ToolSearch는 남깁니다.
+  - `--strict-mcp-config`로 ADE의 MCP 서버(orchestrator, agent_bus, ade_control 등)만 싣습니다. 사용자의 MCP(메일, 위키, 트래커)는 러너만 씁니다.
+  - Codex: 고른 것과 상관없이 샌드박스를 `read-only`, 네트워크 없음으로 둡니다(`chat-rpc.js` `sandboxOf`). 셸로 읽는 것까지는 막지 못합니다.
+  - 프로젝트가 없는 일은 `runner_start`의 `project: "scratch"`로 보냅니다. 오케스트레이터마다 `<데이터 폴더>/orchestration/scratch/<id>` 폴더에서 러너가 시작하고(접근 검사 없음, 프로젝트 목록에 넣지 않음, worktree와 추가 폴더 없음), 오케스트레이터를 지우면 함께 지웁니다.
+  - 프롬프트는 overview, 장부, 메모, 보고서에 있는 사실로만 몇 줄 답하고, 조사와 설명도 러너에게 맡기게 합니다. 러너 프롬프트는 `task_done` 뒤 모니터나 백그라운드 대기를 남기지 않게 합니다(끝날 때마다 오케스트레이터를 깨웠음).
 - **위임.** 오케스트레이터가 다른 채팅에 보내는 메시지의 머리글은 ADE가 씁니다([AGENT_BUS.md](AGENT_BUS.md)). 서버가 두 채팅의 기록으로 관계를 정해 `ADE verified` 줄로 적습니다: 러너에게는 "이 채팅이 일하는 오케스트레이터", 사용자가 위임을 허용한 일반 채팅에게는 "일을 맡길 수 있는 오케스트레이터"이고, 그 밖에는 위임 줄이 없습니다(조율만). 관계가 있을 때만 마무리 범위(`finish` 줄: 커밋, 푸시, PR)가 함께 갑니다. 사용자의 말을 그대로 인용한 줄이 언제나 우선합니다.
 
 ## 저장과 내부 프로젝트

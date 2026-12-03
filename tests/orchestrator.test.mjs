@@ -114,7 +114,12 @@ test('the system prompt: bus rules with the chat\'s own tag, and a role\'s job o
   assert.match(RUNNER_PROMPT, /report_block/);
   // Seen with real agents: a runner tried to answer over the bus, an orchestrator checked the work with its own shell commands (each one asks the user).
   assert.match(RUNNER_PROMPT, /Never answer it over the agent bus/);
-  assert.match(ORCHESTRATOR_PROMPT, /Never use your own shell or file tools on a project or on anything a runner made/);
+  assert.match(ORCHESTRATOR_PROMPT, /Do not look into a project or a runner's work yourself/);
+  // An orchestrator did the work itself (read mail, explained code): it answers only from its ledger, and work outside every project goes to a scratch runner.
+  assert.match(ORCHESTRATOR_PROMPT, /Answer yourself only from what overview, the ledger, the notes and the reports already say/);
+  assert.match(ORCHESTRATOR_PROMPT, /project "scratch"/);
+  // A finished runner's monitor that ran out woke its orchestrator four times for nothing.
+  assert.match(RUNNER_PROMPT, /After task_done end your turn and leave nothing running behind/);
 });
 
 test('the last messages of a chat as text, with who wrote each', () => {

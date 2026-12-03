@@ -11,7 +11,7 @@ import { agentExitBenign, chatFolder, openChatSession, seedChat, probeAgentModel
 import { createCursorModelCache, cursorSurface } from '../apps/local-server/src/cursor-model-cache.js';
 import { createApiSpend } from '../apps/local-server/src/api-spend.js';
 import { listCommands } from '../apps/local-server/src/slash-commands.js';
-import { chatCapabilities, codexPermissions, createChatProtocol, elicitationContent, elicitationQuestions } from '../apps/local-server/src/chat-rpc.js';
+import { chatCapabilities, codexPermissions, createChatProtocol, sandboxOf, elicitationContent, elicitationQuestions } from '../apps/local-server/src/chat-rpc.js';
 import { chatLaunchFiles } from '../apps/local-server/src/chat-launch-files.js';
 import { contextGauge, contextReported, fromReplay, pendingAsyncQuestions } from '../apps/web/src/chat-model.ts';
 
@@ -312,6 +312,9 @@ test('Codex Branch and Rewind fork from the selected native turn and preserve th
 test('Codex permission modes keep approval and sandbox restrictions separate', () => {
   assert.equal(codexPermissions('default', '/repo').approvalPolicy, 'untrusted');
   assert.equal(codexPermissions('plan', '/repo').sandboxPolicy.type, 'readOnly');
+  // A Codex orchestrator's shell only reads, whatever sandbox was picked for it; its runners keep their own.
+  assert.equal(codexPermissions('bypassPermissions', '/repo', [], ...sandboxOf({ role: 'orchestrator', sandbox: 'danger-full-access', network: true })).sandboxPolicy.type, 'readOnly');
+  assert.deepEqual(sandboxOf({ role: 'runner', sandbox: 'workspace-write', network: true }), ['workspace-write', true]);
   assert.deepEqual(codexPermissions('acceptEdits', '/repo', ['/extra']).sandboxPolicy.writableRoots, ['/repo', '/extra']);
   assert.equal(codexPermissions('bypassPermissions', '/repo').sandboxPolicy.type, 'dangerFullAccess');
 });
