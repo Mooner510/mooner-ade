@@ -4,6 +4,8 @@
 //   A job is { id, orchId, dueAt, cond?: { agent, account, window }, action: { tool: 'runner_start' | 'runner_send', args }, note, status:
 //   'waiting' | 'done' | 'failed' | 'cancelled', createdAt, tries, ranAt?, error?, result? }. `cond`: the job waits for that window to reset;
 //   it is read again when the job is due, and a window that is still used up moves the job to its new reset time.
+//   `slot: true`: a runner_start that found every runner place taken (runners.js start). It runs as soon as a place comes free (slotFreed), keeps
+//   waiting while none is (up to maxDays), and its orchestrator is told only when it cannot run.
 //   When a job ran, its orchestrator is told (a started runner also reports its own turn, as always). The user sees the waiting jobs on the
 //   board and may cancel one or run it now.
 //   host: what the local server lends this module
@@ -30,7 +32,7 @@ const valid = item => item && typeof item === 'object' && typeof item.id === 'st
 
 export function createQueue({ root, store, host, now = Date.now, newId = randomUUID, setTimer = setTimeout, clearTimer = clearTimeout }) {
   const file = path.join(root, 'queue.json'), write = serial();
-  let cache = null, timer = null;
+  let cache = null, timer = null, ticking = Promise.resolve();
   // A file that is missing, broken or something else is an empty queue.
   const all = async () => cache ??= await fs.readFile(file, 'utf8').then(text => { const list = JSON.parse(text); return Array.isArray(list) ? list.filter(valid) : []; }).catch(() => []);
   const save = async list => {
@@ -70,12 +72,14 @@ export function createQueue({ root, store, host, now = Date.now, newId = randomU
       }
     }
     try {
-      const result = await host.run(item.orchId, item.action.tool, item.action.args);
+      const result = await host.run(item.orchId, item.action.tool, item.action.args, { queued: true });
       await finish(item, 'done', '', result);
     } catch (error) {
       // What stands in the way only for now (every runner slot taken, a busy runner, a spending rule): the user is told why and the job keeps
       // waiting; on its own time it is tried again a few times before it fails.
       if (byUser && Object.hasOwn(NOT_NOW, error?.code)) throw fault(error.code, NOT_NOW[error.code], 409);
+      // Waiting for a place is what a slot job is for: it waits on (slotFreed brings it forward) without using up its tries.
+      if (!byUser && item.slot && error?.code === 'RUNNER_LIMIT' && now() - item.createdAt < QUEUE.maxDays * 86_400_000) { await patch(item.id, { dueAt: now() + QUEUE.retryMs }); host.changed(); return; }
       if (!byUser && LATER.includes(error?.code) && item.tries + 1 < QUEUE.tries) { await patch(item.id, { tries: item.tries + 1, dueAt: now() + QUEUE.retryMs }); host.changed(); return; }
       await finish(item, 'failed', error?.message ?? String(error));
     }
@@ -90,6 +94,8 @@ export function createQueue({ root, store, host, now = Date.now, newId = randomU
     });
     if (!entry || entry.archivedAt) return;
     await store.journal(item.orchId, { kind: 'queue', job: item.id, status, note: clip(item.note, 200), ...(error && { error: clip(error, 200) }) }).catch(() => {});
+    // A start that only waited for a place is no news when it runs: the runner tells its turn's end like any other.
+    if (item.slot && status === 'done') { host.changed(); return; }
     host.note(item.orchId, `queue\0${item.id}`, status === 'done'
       ? `the queued job "${clip(item.note, 120)}" ran now: ${item.action.tool === 'runner_start' ? `runner ${String(result?.runner ?? '').slice(0, 8)} was started` : 'the message was sent'}. Bring the task of the board up to date.`
       : `the queued job "${clip(item.note, 120)}" (${about(item)}) could not run: ${clip(error, 300)} Decide what to do with that work: queue it again, do it another way, or tell the user.`);
@@ -161,16 +167,42 @@ export function createQueue({ root, store, host, now = Date.now, newId = randomU
       const list = (await all()).filter(item => item.orchId === orchId), line = item => ({ id: item.id, status: item.status, dueAt: item.dueAt, tool: item.action.tool, target: item.action.tool === 'runner_start' ? String(item.action.args.project ?? '') : String(item.action.args.runner ?? ''), note: item.note, ...(item.cond && { cond: item.cond }), ...(item.ranAt && { ranAt: item.ranAt }), ...(item.error && { error: item.error }) });
       return [...list.filter(item => item.status === 'waiting').sort((a, b) => a.dueAt - b.dueAt), ...list.filter(item => item.status === 'failed' && now() - (item.ranAt ?? 0) < QUEUE.shownMs).sort((a, b) => (b.ranAt ?? 0) - (a.ranAt ?? 0)).slice(0, 3)].map(line);
     },
-    dropOrch: async orchId => { await edit(list => [list.filter(item => item.orchId !== orchId), null]); await arm(); },
-    // Everything that is due runs, one after another (a job may start a runner the next one counts against).
-    async tick() {
-      const due = (await all()).filter(item => item.status === 'waiting' && item.dueAt <= now()).sort((a, b) => a.dueAt - b.dueAt);
-      for (const item of due) {
-        const entry = await store.get(item.orchId).catch(() => null);
-        if (!entry || entry.archivedAt) { await patch(item.id, { status: 'cancelled', ranAt: now() }); continue; }
-        await run(item);
-      }
+    // runner_start found every place taken (runners.js start): the start waits here and runs when one comes free.
+    async waitForSlot(orchId, { tool, args, note }) {
+      const made = { id: newId(), orchId, dueAt: now() + QUEUE.retryMs, action: { tool, args: structuredClone(args) }, note: clip(note, 200) || 'runner', status: 'waiting', createdAt: now(), tries: 0, slot: true };
+      const position = await edit(list => {
+        const waiting = list.filter(item => item.orchId === orchId && item.status === 'waiting');
+        if (waiting.length >= QUEUE.waiting) throw fault('QUEUE_LIMIT', `${QUEUE.waiting} of your jobs already wait. Cancel the ones that are no longer needed (queue_cancel).`, 409);
+        return [[...list, made], waiting.filter(item => item.slot).length + 1];
+      });
+      await store.journal(orchId, { kind: 'queue', job: made.id, status: 'waiting', note: made.note, slot: true });
       await arm();
+      return { job: made.id, position };
+    },
+    // A place came free (a runner parked, retired, or done): the starts that wait for one run now, oldest first.
+    async slotFreed(orchId) {
+      const ids = new Set((await all()).filter(item => item.orchId === orchId && item.slot && item.status === 'waiting').map(item => item.id));
+      if (!ids.size) return;
+      await edit(list => [list.map(item => ids.has(item.id) ? { ...item, dueAt: Math.min(item.dueAt, now()) } : item), null]);
+      await api.tick();
+    },
+    dropOrch: async orchId => { await edit(list => [list.filter(item => item.orchId !== orchId), null]); await arm(); },
+    // Everything that is due runs, one after another (a job may start a runner the next one counts against). One round at a time: the timer and a
+    // freed place may ask at once, and a job must not run twice.
+    tick() {
+      const round = ticking.then(async () => {
+        const due = (await all()).filter(item => item.status === 'waiting' && item.dueAt <= now()).sort((a, b) => a.dueAt - b.dueAt || a.createdAt - b.createdAt);
+        for (const item of due) {
+          const fresh = (await all()).find(other => other.id === item.id);
+          if (fresh?.status !== 'waiting' || fresh.dueAt > now()) continue;
+          const entry = await store.get(item.orchId).catch(() => null);
+          if (!entry || entry.archivedAt) { await patch(item.id, { status: 'cancelled', ranAt: now() }); continue; }
+          await run(fresh);
+        }
+        await arm();
+      });
+      ticking = round.catch(() => {});
+      return round;
     },
     // After a start of the server: what came due while ADE was closed runs now.
     recover: () => api.tick()
