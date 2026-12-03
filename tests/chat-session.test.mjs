@@ -50,7 +50,7 @@ test('Claude peer input is shown before its reply from either stream or transcri
 });
 
 const fixture = fileURLToPath(new URL('./fixtures/fake-chat-rpc.mjs', import.meta.url));
-const until = async (predicate, attempts = 200) => { for (let i = 0; i < attempts; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)); } assert.fail('chat did not settle'); };
+const until = async (predicate, message = 'chat did not settle', attempts = 200) => { for (let i = 0; i < attempts; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)); } assert.fail(message); };
 
 for (const agent of ['claude', 'codex']) {
   test(agent + ' adds color chip instructions at start and pins them across resume', async t => {
@@ -521,11 +521,11 @@ test('Claude: a streaming turn uses its model price while the previous reported 
   const session = await openChatSession({ directory, id: 'livecost', cwd: directory, env: { CLAUDE_CONFIG_DIR: directory, ANTHROPIC_BASE_URL: 'https://api.anthropic.com' }, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-usage-stream.mjs', import.meta.url))], onState: state => costs.push([state.costUsd, state.liveCostUsd]) });
   t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); });
   await session.send('one');
-  await until(() => session.state().status === 'idle', 1000);
+  await until(() => session.state().status === 'idle', 'first Claude turn did not settle', 1000);
   assert.equal(session.state().costUsd, 0.03);
   costs.length = 0;
   await session.send('two');
-  await until(() => session.state().turns === 2 && session.state().status === 'idle', 1000);
+  await until(() => session.state().turns === 2 && session.state().status === 'idle', 'second Claude turn did not settle', 1000);
   assert.ok(costs.length > 0);
   assert.ok(costs.every(([confirmed]) => confirmed === 0.03), 'the CLI total stays confirmed');
   assert.ok(costs.some(([, live]) => Math.abs(live - 0.00096) < 1e-9), '120 input tokens at the Fable rate');
@@ -728,9 +728,9 @@ test('Claude: sub-agent output after a turn result leaves the main chat idle unt
     }, onState: state => { if (statuses.at(-1) !== state.status) statuses.push(state.status); } });
   t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   await session.send('background');
-  await until(() => events.some(event => event.kind === 'result'), 1000);
+  await until(() => events.some(event => event.kind === 'result'), 'Claude did not report the main result', 1000);
   // The sub-agent is still producing output, including a tool result. That is not this conversation's turn.
-  await until(() => subagentState !== undefined, 1000);
+  await until(() => subagentState !== undefined, 'Claude did not report the background tool result', 1000);
   assert.equal(subagentState.status, 'idle');
   assert.deepEqual(subagentState.tokens, { input: 2, output: 18, cacheRead: 0, cacheCreate: 0 });
   assert.equal(subagentState.costUsd, 0.01);
