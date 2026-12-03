@@ -516,8 +516,10 @@ function Shell() {
   const orchSaved = useRef('');
   useEffect(() => {
     if (!isRemote || !orch.state) return;
-    const told = orch.state.settings;
-    orchSaved.current = JSON.stringify(orchSettingsOf(told));
+    const told = orch.state.settings, value = JSON.stringify(orchSettingsOf(told));
+    // Only news from the PC replaces it: `orch/state` is read again on every change of the mode, and a change made here a moment ago is not saved yet.
+    if (value === orchSaved.current) return;
+    orchSaved.current = value;
     setSettings(all => sameOrchSettings(all.orchestration, told) ? all : { ...all, orchestration: orchSettingsOf(told) });
   }, [orch.state]);
   useEffect(() => {
