@@ -12,11 +12,14 @@ export type ChatSegmentTitles = { custom?: string; ai?: string; agent?: string }
 /** This chat's limit (the status line's 제한 button, server chat-limit.js): the rules, the rule that stopped the chat (null: not stopped) and the last numbers. */
 export type LimitWindow = 'session' | 'weekly';
 export type ChatLimit = { cost?: number; share?: { window: LimitWindow; percent: number }; usage?: { window: LimitWindow; percent: number }; compact: boolean; stop: string | null; now: { cost?: number; share?: number; usage?: number } };
+export type OrchSuggest = { candidates: { chatId: string; title: string; status: string }[]; orchId?: string; orchTitle?: string };
 export type ChatState = {
   agent?: 'claude' | 'codex' | 'cursor'; capabilities?: ChatCapabilities;
   status: 'idle' | 'working' | 'attention' | 'closed'; model: string | null; effort: string | null; worktree: boolean; worktreeStarting?: boolean; addDirs: string[]; permissionMode: string; sandbox?: string | null; network?: boolean; runEverything?: boolean; configuring?: boolean; restartPending?: boolean; sessionId: string | null; costUsd: number | null; turns: number; durationMs: number;
   contextTokens: number | null; contextWindow: number | null; contextUsageSource?: 'acp' | 'store'; autoCompact?: AutoCompact | null; tokens: Tokens; slashCommands: string[]; commandInfo?: { name: string; description: string; hint?: string }[]; tools: string[]; pending: number; error: string | null; recoverable?: boolean; startedAt: number;
   segmentTitles?: ChatSegmentTitles; chatTitle?: string;
+  // The orchestration mode (docs/ORCHESTRATOR.md): its role, `adopted` when the user handed this chat over, and ADE's proposal to hand it over.
+  role?: 'orchestrator' | 'runner'; orch?: string; adopted?: boolean; orchSuggest?: OrchSuggest;
   turnStartedAt?: number | null;
   liveTasks?: string[]; // Claude: the Agent calls whose subagent runs in the current child process
   cwd?: string; // the folder the CLI runs in (file paths under it are shown relative)

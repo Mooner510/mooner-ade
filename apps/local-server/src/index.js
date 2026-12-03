@@ -56,6 +56,7 @@ import { createOrchStore } from './orchestration/store.js';
 import { createReports } from './orchestration/reports.js';
 import { appFrameCsp, appFrameHtml, appUrl } from './orchestration/app-frame.js';
 import { createOrchRoutes } from './orchestration/routes.js';
+import { suggestions } from './orchestration/suggest.js';
 import { LEGACY_MODEL, effective, orchestrationSettings, validOrchestrationSettings } from './orchestration/settings.js';
 import { devFolderCandidates } from './orchestration/discover.js';
 import { createRunners } from './orchestration/runners.js';
@@ -614,6 +615,9 @@ async function moveOffLegacyModel(entry, chat) {
 }
 const orchHost = {
   settings: () => orchSettings,
+  // A chat of a project the window names (orch/promote, orch/detach, the suggestion card).
+  projectById: id => projects.get(id),
+  chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
   // From a remote device: the whole value, exactly as the window would save it (anything else is refused, not quietly changed).
   setSettings: async value => {
     if (value === undefined || !validOrchestrationSettings(value)) throw fault('INVALID_INPUT', '오케스트레이션 설정이 올바르지 않습니다.');
@@ -790,6 +794,14 @@ const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: or
 // only for orchestrators with live runners or a stop). The queue keeps its own timer.
 setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
 setInterval(() => void orchRunners.sweep().catch(() => {}), 3_600_000).unref(); // parked runners past their keep time are retired
+// Chats that would go faster with an orchestrator get a card proposing it (orchestration/suggest.js): looked at every 20 seconds, cheap (no disk, no git).
+async function suggestOrchestrators() {
+  const open = [...projects.values()].filter(project => !project.internal && project.chats.size);
+  if (!open.length) return;
+  const orchestrators = await Promise.all((await orchStore.list()).filter(entry => !entry.archivedAt).map(async entry => ({ id: entry.id, title: entry.title, projects: (await orchStore.config(entry.id)).projects })));
+  for (const [chat, value] of suggestions(open, orchestrators)) chat.suggestOrch(value);
+}
+setInterval(() => void suggestOrchestrators().catch(() => {}), 20_000).unref();
 
 // A chat is busy while it answers, waits for an approval or still runs a background subagent.
 const chatBusy = chat => chat.busy();
