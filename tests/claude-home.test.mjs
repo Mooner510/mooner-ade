@@ -133,6 +133,23 @@ test('the user-scope MCP servers of the source are copied into the account, and 
   } finally { await removeDir(root); }
 });
 
+test('the local-scope MCP servers of a folder are copied too; the account keeps the rest of that folder entry', async () => {
+  const { root, source, home } = await setup();
+  try {
+    const stateFile = path.join(root, 'state.json'), server = { type: 'stdio', command: 'tool', args: [] };
+    await fs.writeFile(stateFile, JSON.stringify({ projects: { '/work/a': { mcpServers: { local: server }, hasTrustDialogAccepted: true }, '/work/b': { mcpServers: {} } } }));
+    await fs.mkdir(home, { recursive: true });
+    await fs.writeFile(path.join(home, '.claude.json'), JSON.stringify({ projects: { '/work/a': { hasTrustDialogAccepted: false, allowedTools: ['x'] } } }), { mode: 0o600 });
+    await ensureClaudeHome({ home, source, stateFile });
+    const own = JSON.parse(await fs.readFile(path.join(home, '.claude.json'), 'utf8'));
+    assert.deepEqual(own.projects, { '/work/a': { hasTrustDialogAccepted: false, allowedTools: ['x'], mcpServers: { local: server } } });
+    assert.equal(own.mcpServers, undefined);
+    const before = (await fs.stat(path.join(home, '.claude.json'))).mtimeMs;
+    await ensureClaudeHome({ home, source, stateFile });
+    assert.equal((await fs.stat(path.join(home, '.claude.json'))).mtimeMs, before, 'nothing to change: the file is not rewritten');
+  } finally { await removeDir(root); }
+});
+
 test('removing an account takes the links away and leaves the shared folder whole', async () => {
   const { root, source, home } = await setup();
   try {
