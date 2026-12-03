@@ -11,6 +11,7 @@
 - **Before any release work or any edit to `apps/web/src/changelog.json`, read `docs/RELEASING.md` in full.** It holds the flow, the beta/stable note rules, Hub-only notes and the update intro rules.
 - **Only master can be released.** Never tag, run `pnpm release`, or dispatch the Release workflow from another branch.
 - **Version must be explicit.** Never pick it yourself; ask (AskUserQuestion, one question, your recommendation first marked "(Recommended)").
+- **Group notes by topic.** Notes that are parts of one subject (a rebuilt or new feature, like the orchestration mode) go under one `topics` entry with `"topic"` on each note, not scattered by kind; standalone notes stay ungrouped (format in `docs/RELEASING.md`).
 - **Never in release notes (absolute):** anything usable only after signing in to the ADE Hub, and internal plugins or tooling. When unsure, leave it out.
 
 ## Merging PRs
