@@ -11,7 +11,7 @@ import { digestEvents, finishPolicy, finishRequest, judge, overview, transcriptT
 import { SETTINGS_LOCKED, validateLayout } from '../apps/local-server/src/ui-state.js';
 import * as workspaceV1 from '../apps/plugin-api/v1/workspace.js';
 import { busPrompt, chatPrompt, ORCHESTRATOR_PROMPT, RUNNER_PROMPT } from '../apps/local-server/src/chat-prompt.js';
-import { openChatSession, seedChat } from '../apps/local-server/src/chat.js';
+import { openChatSession, orchestratorMode, ORCHESTRATOR_MODES, seedChat } from '../apps/local-server/src/chat.js';
 import { callTool, defineTool, toolsFor } from '../apps/local-server/src/orchestration/tools.js';
 
 const answer = (text, at) => ({ kind: 'message', role: 'assistant', blocks: [{ type: 'text', text }], at });
@@ -172,6 +172,37 @@ test('a chat\'s role lives in its record with the orchestrator it belongs to; th
   assert.deepEqual([again.role(), again.orch()], ['runner', 'o1'], 'kept across a restart');
   await again.setRole('', '');
   assert.deepEqual([again.role(), 'role' in again.state()], ['', false]);
+});
+
+test('an orchestrator runs only in the automatic mode or Bypass; runners and plain chats keep every mode', async t => {
+  assert.deepEqual([...ORCHESTRATOR_MODES], ['auto', 'bypassPermissions']);
+  assert.deepEqual(['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions', undefined, 'made-up'].map(orchestratorMode), ['auto', 'auto', 'auto', 'auto', 'bypassPermissions', 'auto', 'auto']);
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-orch-mode-')), opened = [];
+  t.after(async () => { await Promise.all(opened.map(chat => chat.close())); await rm(directory, { recursive: true, force: true }); });
+  const open = async (id, defaults) => { const chat = await openChatSession({ directory, id, cwd: directory, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-control.mjs', import.meta.url))], env: {}, defaults }); opened.push(chat); return chat; };
+  // A new orchestrator: Settings' default for plain chats (plan) never reaches it; once it has the role it is in the automatic mode, with only the two modes offered.
+  const made = await open('new', { permissionMode: 'plan' });
+  assert.equal(made.state().permissionMode, 'plan', 'a plain chat takes the default');
+  assert.deepEqual(made.state().capabilities.permissionModes, ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions']);
+  await made.setRole('orchestrator', 'o1');
+  assert.equal(made.state().permissionMode, 'auto');
+  assert.deepEqual(made.state().capabilities.permissionModes, ['auto', 'bypassPermissions']);
+  for (const mode of ['default', 'acceptEdits', 'plan']) await assert.rejects(made.set({ permissionMode: mode }), /자동 모드와 Bypass/);
+  assert.equal(made.state().permissionMode, 'auto', 'a refused pick changes nothing');
+  await made.set({ permissionMode: 'bypassPermissions' });
+  assert.equal(made.state().permissionMode, 'bypassPermissions');
+  await made.set({ permissionMode: 'auto' });
+  assert.equal(made.state().permissionMode, 'auto');
+  // An orchestrator saved in another mode (before this rule) is in the automatic mode when it is loaded; one in Bypass stays there.
+  await seedChat({ directory, id: 'saved', events: [], meta: { agent: 'claude', cwd: directory, role: 'orchestrator', orch: 'o2', permissionMode: 'acceptEdits' } });
+  await seedChat({ directory, id: 'bypass', events: [], meta: { agent: 'claude', cwd: directory, role: 'orchestrator', orch: 'o3', permissionMode: 'bypassPermissions' } });
+  const saved = await open('saved'), bypass = await open('bypass');
+  assert.deepEqual([saved.state().permissionMode, bypass.state().permissionMode], ['auto', 'bypassPermissions']);
+  // A runner and a plain chat choose freely.
+  await made.setRole('runner', 'o1');
+  assert.deepEqual(made.state().capabilities.permissionModes, ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions']);
+  await made.set({ permissionMode: 'acceptEdits' });
+  assert.equal(made.state().permissionMode, 'acceptEdits');
 });
 
 test('the tools a chat has follow from its role, and a call is checked again', async () => {
