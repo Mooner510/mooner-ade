@@ -19,8 +19,11 @@ export const ORCH_DEFAULTS = Object.freeze({
   // A runner's auto compact window (a safety net; the orchestrator decides at task boundaries) and whether an idle runner is compacted before its cache goes cold.
   compact: { window: COMPACT_WINDOW, idle: true },
   runners: { maxActive: 4, keepDays: 7 },
-  // What a new orchestrator runs on. An empty model is the CLI's own default.
-  model: { agent: 'claude', model: 'opus', effort: 'high' },
+  // What a new orchestrator runs on. An empty model is the CLI's own default. Splitting work and writing short tasks needs no large model: a strong one
+  // only made the user wait longer for the first runner. `modelPicked`: the user chose the model in the settings (else an old saved default moves on).
+  model: { agent: 'claude', model: 'sonnet', effort: 'medium' }, modelPicked: false,
+  // What a runner starts on when its orchestrator names no model or effort (never the user's last pick in the ADE mode, which may be the most expensive).
+  runnerModel: { claude: { model: 'sonnet', effort: 'high' }, codex: { model: '', effort: 'medium' } },
   notify: { needs: true, done: true, failed: true, usage: true },
   // Extra usage beyond the plan, per account: { [provider]: { [accountId]: { allow, capUsd } } }. Nothing listed means not allowed.
   credit: {},
@@ -39,6 +42,13 @@ export function folderList(value, max) {
 const model = (value, fallback) => {
   const input = object(value) ?? {};
   return { agent: ORCH_AGENTS.includes(input.agent) ? input.agent : fallback.agent, model: typeof input.model === 'string' && MODEL.test(input.model) ? input.model : fallback.model, effort: EFFORTS.includes(input.effort) ? input.effort : fallback.effort };
+};
+// What new orchestrators ran on before 0.7.0-beta9. A saved copy of it that the user never picked is the old default, not a choice.
+export const LEGACY_MODEL = Object.freeze({ agent: 'claude', model: 'opus', effort: 'high' });
+const sameModel = (a, b) => a.agent === b.agent && a.model === b.model && a.effort === b.effort;
+const runnerModel = (value, fallback) => {
+  const input = object(value) ?? {}, one = (item, base) => { const given = object(item) ?? {}; return { model: typeof given.model === 'string' && MODEL.test(given.model) ? given.model : base.model, effort: EFFORTS.includes(given.effort) ? given.effort : base.effort }; };
+  return { claude: one(input.claude, fallback.claude), codex: one(input.codex, fallback.codex) };
 };
 const compact = (value, fallback) => {
   const input = object(value) ?? {};
@@ -62,10 +72,11 @@ function credit(value) {
 
 // The settings as the server uses them: every field present, anything invalid replaced by its default.
 export function orchestrationSettings(value) {
-  const input = object(value) ?? {}, notify = object(input.notify) ?? {};
+  const input = object(value) ?? {}, notify = object(input.notify) ?? {}, modelPicked = input.modelPicked === true, chosen = model(input.model, ORCH_DEFAULTS.model);
   return {
     devFolders: folderList(input.devFolders, LIMITS.devFolders), devFoldersSet: input.devFoldersSet === true,
-    commit: finishPolicy(input.commit), compact: compact(input.compact, ORCH_DEFAULTS.compact), runners: runners(input.runners, ORCH_DEFAULTS.runners), model: model(input.model, ORCH_DEFAULTS.model),
+    commit: finishPolicy(input.commit), compact: compact(input.compact, ORCH_DEFAULTS.compact), runners: runners(input.runners, ORCH_DEFAULTS.runners),
+    model: !modelPicked && sameModel(chosen, LEGACY_MODEL) ? { ...ORCH_DEFAULTS.model } : chosen, modelPicked, runnerModel: runnerModel(input.runnerModel, ORCH_DEFAULTS.runnerModel),
     notify: Object.fromEntries(Object.keys(ORCH_DEFAULTS.notify).map(key => [key, typeof notify[key] === 'boolean' ? notify[key] : ORCH_DEFAULTS.notify[key]])),
     credit: credit(input.credit), stallMinutes: within(input.stallMinutes, 2, 120, ORCH_DEFAULTS.stallMinutes)
   };

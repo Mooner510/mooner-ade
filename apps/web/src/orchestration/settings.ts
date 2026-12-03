@@ -4,12 +4,15 @@ import defaults from './defaults.json';
 
 export type FinishPolicy = 'report' | 'commit' | 'push' | 'pr';
 export type OrchAgent = 'claude' | 'codex';
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type OrchestrationSettings = {
   devFolders: string[]; devFoldersSet: boolean;
   commit: { policy: FinishPolicy; prBase: string; note: string };
   compact: { window: number; idle: boolean };
   runners: { maxActive: number; keepDays: number };
-  model: { agent: OrchAgent; model: string; effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max' };
+  model: { agent: OrchAgent; model: string; effort: Effort };
+  modelPicked: boolean;
+  runnerModel: Record<OrchAgent, { model: string; effort: Effort }>;
   notify: { needs: boolean; done: boolean; failed: boolean; usage: boolean };
   credit: Record<string, Record<string, { allow: boolean; capUsd: number }>>;
   stallMinutes: number;
@@ -17,6 +20,11 @@ export type OrchestrationSettings = {
 export const defaultOrchestration = defaults as OrchestrationSettings;
 
 const object = (value: unknown): Record<string, any> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : {};
+const modelOf = (input: Record<string, any>, base: OrchestrationSettings) => {
+  const model = { ...base.model, ...object(input.model) }, picked = input.modelPicked === true;
+  const legacy = model.agent === 'claude' && model.model === 'opus' && model.effort === 'high';
+  return { model: !picked && legacy ? { ...base.model } : model, modelPicked: picked };
+};
 // A saved value from any version: each part is laid over its default, so a part added later is never missing.
 // `legacy`: the settings of the per-project orchestrator this mode replaced; what it was told about finishing work carries over once.
 export function migrateOrchestration(saved: unknown, legacy?: unknown): OrchestrationSettings {
@@ -28,7 +36,9 @@ export function migrateOrchestration(saved: unknown, legacy?: unknown): Orchestr
     commit: { ...base.commit, ...(carried && { ...(['report', 'commit', 'push', 'pr'].includes(old.done) && { policy: old.done }), ...(typeof old.prBase === 'string' && { prBase: old.prBase }), ...(typeof old.note === 'string' && { note: old.note }) }), ...object(input.commit) },
     compact: { ...base.compact, ...object(input.compact) },
     runners: { ...base.runners, ...object(input.runners) },
-    model: { ...base.model, ...object(input.model) },
+    // An old saved default (opus, high) that the user never picked moves on to the new default, as the server does (settings.js LEGACY_MODEL).
+    ...modelOf(input, base),
+    runnerModel: { claude: { ...base.runnerModel.claude, ...object(object(input.runnerModel).claude) }, codex: { ...base.runnerModel.codex, ...object(object(input.runnerModel).codex) } },
     notify: { ...base.notify, ...object(input.notify) },
     credit: object(input.credit),
     stallMinutes: Number.isInteger(input.stallMinutes) ? input.stallMinutes : carried && Number.isInteger(old.stallMinutes) ? old.stallMinutes : base.stallMinutes

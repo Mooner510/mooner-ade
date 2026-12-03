@@ -18,6 +18,11 @@ import { askMcpTools, chatMcpServers, deniedMcpTools, mcpHttpHeaders, mcpHttpSer
 // (the feedback dialog waits up to 15 minutes). The per-server `timeout` raises both the silence limit and the call's own, to what stdio always had.
 export const HTTP_TOOL_TIMEOUT_MS = 30 * 60_000;
 
+// A chat of the orchestration mode starts every shell command in its own folder. Without it a runner that once cd'd somewhere no longer trusts where
+// its shell is and puts `cd "<its whole worktree path>"` in front of every command after that (measured: 56 of 67 commands in one runner).
+export const ROLE_ENV = Object.freeze({ CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1' });
+export const roleSettings = role => role === 'runner' || role === 'orchestrator' ? { env: { ...ROLE_ENV } } : {};
+
 export function chatLaunchFiles(dataRoot) {
   const shared = path.join(dataRoot, 'launch');
   return async function prepare(root, context) {
@@ -33,7 +38,7 @@ export function chatLaunchFiles(dataRoot) {
     const denied = deniedMcpTools(servers), allowed = servers.filter(server => server.autoApprove).map(server => `mcp__${server.name}`);
     const asked = servers.flatMap(server => askMcpTools(server).map(tool => `mcp__${server.name}__${tool}`));
     const permissions = { ...(allowed.length && { allow: allowed }), ...(asked.length && { ask: asked }), ...(denied.length && { deny: denied }) };
-    const settingsFile = await writeShared(shared, 'claude-settings', '.json', JSON.stringify({ ...ATTRIBUTION_OFF, ...(context.leanContext && LEAN_SETTINGS), ...(Object.keys(permissions).length && { permissions }), ...context.compactSettings, ...guardSettings(context.guardRoots) }));
+    const settingsFile = await writeShared(shared, 'claude-settings', '.json', JSON.stringify({ ...ATTRIBUTION_OFF, ...(context.leanContext && LEAN_SETTINGS), ...(Object.keys(permissions).length && { permissions }), ...context.compactSettings, ...guardSettings(context.guardRoots), ...roleSettings(context.role) }));
     if (!servers.length) return { settingsFile, promptFile };
     const mcpFile = path.join(root, 'claude-mcp.json');
     await writeIfChanged(mcpFile, JSON.stringify({ mcpServers: Object.fromEntries(servers.map(server => [server.name, mcpHttpServer(server) ? { type: 'http', url: server.http.url, headers: mcpHttpHeaders(server), timeout: HTTP_TOOL_TIMEOUT_MS } : { type: 'stdio', command: server.command, args: server.args, ...(server.env && { env: server.env }) }])) }));

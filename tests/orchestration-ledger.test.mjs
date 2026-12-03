@@ -24,10 +24,10 @@ async function rig(t) {
   const settings = orchestrationSettings({ devFolders: [path.join(root, 'dev')], devFoldersSet: true, runners: { maxActive: 4, keepDays: 7 } });
   const store = createOrchStore({ root: path.join(root, 'data'), now: () => clock });
   const entry = await store.create({ title: '오케', agent: 'claude', config: orchConfig({ access: 'manual', projects: [allowed] }) });
-  const projects = new Map(), timers = [], changes = [];
+  const projects = new Map(), timers = [], changes = [], opened = [];
   const fakeChat = (project, id, { agent }) => {
     const events = []; let role = '', orch = '', status = 'idle';
-    const chat = { agent, sent: [], busTag: () => `tag-${id}`, role: () => role, orch: () => orch, setRole: async (next, owner) => { role = next; orch = owner; }, setCompactWindow: async value => { chat.compactWindow = value; }, setIdleCompact: async value => { chat.idleCompact = value; },
+    const chat = { agent, sent: [], busTag: () => `tag-${id}`, role: () => role, orch: () => orch, setRole: async (next, owner) => { role = next; orch = owner; }, setCompactWindow: async value => { chat.compactWindow = value; }, setIdleCompact: async value => { chat.idleCompact = value; }, setWorktreeBase: async value => { chat.worktreeBase = value; },
       state: () => ({ status, model: 'haiku', effort: 'low', permissionMode: 'auto', cwd: project.root, sessionId: 's1', contextTokens: 1200, capabilities: { steer: true, permissionModes: ['default', 'auto'] } }),
       storedEvents: () => events, replay: () => ({ state: chat.state(), approvals: [] }), recentUserInstructions: () => [], rename: async () => {}, set: async () => {}, interrupt: async () => {}, close: async () => {},
       send: async (text, images, options = {}) => { chat.sent.push({ text, ...options }); },
@@ -41,16 +41,17 @@ async function rig(t) {
   let inbox, ledger;
   const runners = createRunners({ store, now: () => clock, newId: () => `runner-${++ids}`.padEnd(12, '0'), setTimer: (run, ms) => { const timer = { run, ms, unref() {} }; timers.push(timer); return timer; }, clearTimer: timer => { const at = timers.indexOf(timer); if (at >= 0) timers.splice(at, 1); },
     host: { settings: () => settings, project: async folder => { const id = `p-${path.basename(folder)}`; if (!projects.has(id)) projects.set(id, { id, root: folder, chats: new Map() }); return projects.get(id); },
-      projectById: id => projects.get(id), chat: chatAt, openChat: async (project, id, options) => project.chats.get(id) ?? fakeChat(project, id, options), closeChat: async (project, id) => { project.chats.delete(id); },
+      projectById: id => projects.get(id), chat: chatAt, openChat: async (project, id, options) => { opened.push(options); return project.chats.get(id) ?? fakeChat(project, id, options); }, closeChat: async (project, id) => { project.chats.delete(id); },
       orchestratorChat: async () => orchChat, account: async () => ({ account: 'cli', auth: 'login' }), events: async () => [], git: async () => null, message: formatMessage, changed,
-      waiting: orchId => inbox.waiting(orchId), retired: (orchId, runnerId) => inbox.dropRunner(orchId, runnerId), findTask: (orchId, token) => ledger.find(orchId, token), linkTask: (orchId, taskId, runnerId) => ledger.link(orchId, taskId, runnerId), ledgerView: orchId => ledger.view(orchId) } });
+      waiting: orchId => inbox.waiting(orchId), retired: (orchId, runnerId) => inbox.dropRunner(orchId, runnerId), findTask: (orchId, token) => ledger.find(orchId, token), linkTask: (orchId, taskId, runnerId) => ledger.link(orchId, taskId, runnerId), ledgerView: orchId => ledger.view(orchId),
+      createTask: (orchId, args) => ledger.upsert(orchId, args), stepsText: (orchId, taskId) => ledger.stepsText(orchId, taskId) } });
   inbox = createInbox({ store, now: () => clock, host: { chat: chatAt, orchestratorChat: async () => orchChat, runnerChat: (orchId, runnerId) => runners.chatOf(orchId, runnerId), changed, member: () => null } });
   ledger = createLedger({ store, now: () => clock, newId: () => `task-${++ids}`.padEnd(10, '0'), host: { runners: orchId => runners.brief(orchId), changed } });
   const caller = { projectId: 'home', chatId: entry.chatId, role: 'orchestrator', orch: entry.id };
   const call = (name, args = {}, who = caller) => callTool(who, name, args).then(answer => answer.value);
   const fire = async () => { for (const timer of timers.splice(0)) await timer.run(); await new Promise(resolve => setImmediate(resolve)); };
   const settled = () => new Promise(resolve => setTimeout(resolve, 80));
-  return { allowed, store, entry, runners, ledger, orchChat, call, fire, settled, changes, notices: () => changes.flat(), projects, tick: ms => { clock += ms; },
+  return { allowed, store, entry, runners, ledger, orchChat, call, fire, settled, changes, opened, notices: () => changes.flat(), projects, tick: ms => { clock += ms; },
     as: runnerId => ({ projectId: 'p-allowed', chatId: runnerId, role: 'runner', orch: entry.id }) };
 }
 
@@ -59,7 +60,15 @@ test('the tools: tasks and decisions for an orchestrator, task_done for a runner
   const names = role => toolsFor(role).map(tool => tool.name);
   for (const name of ['task_upsert', 'decision_log']) { assert.ok(names('orchestrator').includes(name), name); assert.ok(!names('runner').includes(name), name); }
   assert.ok(names('runner').includes('task_done')); assert.ok(!names('orchestrator').includes('task_done'));
-  assert.match(ORCHESTRATOR_PROMPT, /task_upsert[\s\S]*runner_start task_id[\s\S]*decision_log[\s\S]*overview gives the tasks and decisions back/);
+  assert.ok(names('runner').includes('task_step')); assert.ok(!names('orchestrator').includes('task_step'));
+  assert.match(ORCHESTRATOR_PROMPT, /new_task \{ title, steps \}[\s\S]*task_upsert[\s\S]*task_step[\s\S]*decision_log[\s\S]*overview gives the tasks and decisions back/);
+  assert.match(ORCHESTRATOR_PROMPT, /Leave out what the user already knows[^\n]*orchestration, orchestrator/, 'titles do not repeat the mode the user is in');
+  assert.match(ORCHESTRATOR_PROMPT, /never restate them/, 'a task does not repeat what the runner already gets');
+  assert.match(RUNNER_PROMPT, /never cd into it/);
+  assert.match(RUNNER_PROMPT, /\(task_step\)/);
+  // What a chat uses every turn comes with the session instead of a tool search first.
+  for (const [role, name] of [['orchestrator', 'runner_start'], ['orchestrator', 'overview'], ['runner', 'task_step'], ['runner', 'task_done']]) assert.deepEqual(toolsFor(role).find(tool => tool.name === name)._meta, { 'anthropic/alwaysLoad': true }, name);
+  assert.equal(toolsFor('orchestrator').find(tool => tool.name === 'runner_limits')._meta, undefined, 'a rare one is still searched for');
   assert.match(RUNNER_PROMPT, /call task_done with one or two lines/);
 });
 
@@ -195,3 +204,50 @@ test('the board is drawn from the ledger, and a runner is read in the real chat 
   assert.match(main, /setRequestedChat\(/, 'taking a runner out asks its project\'s workspace for the tab');
 });
 
+
+test('a runner gets its task and steps in one call, marks the steps itself, and starts on the cheap default', async t => {
+  const r = await rig(t);
+  const started = await r.call('runner_start', { project: r.allowed, task: '버튼 간격을 고쳐라', new_task: { title: '버튼 간격', steps: ['원인 찾기', '고치기', '스크린샷'] } });
+  let ledger = await r.store.ledger(r.entry.id);
+  assert.equal(ledger.tasks.length, 1, 'the task is made in the same call');
+  assert.deepEqual([ledger.tasks[0].title, ledger.tasks[0].runnerIds, ledger.runners[0].taskId, ledger.runners[0].title], ['버튼 간격', [started.runner], started.task, '버튼 간격']);
+  // The steps come under the task, numbered for task_step.
+  const chat = r.projects.get('p-allowed').chats.get(started.runner);
+  assert.match(chat.sent[0].text, /버튼 간격을 고쳐라\n\nSteps of your task \(mark each with task_step as you start and finish it\):\n1\. \[ \] 원인 찾기\n2\. \[ \] 고치기\n3\. \[ \] 스크린샷/);
+  // Neither model nor effort named: the user's runner default, not the last pick in the ADE mode.
+  assert.deepEqual([r.opened.at(-1).defaults.model, r.opened.at(-1).defaults.effort], ['sonnet', 'high']);
+  await assert.rejects(r.call('runner_start', { project: r.allowed, task: 'x', task_id: started.task, new_task: { title: 'y' } }), { code: 'INVALID_INPUT' }, 'one or the other');
+
+  const me = r.as(started.runner);
+  await assert.rejects(r.call('task_step', {}, me), { code: 'INVALID_INPUT' });
+  await assert.rejects(r.call('task_step', { step: 1 }, me), { code: 'INVALID_INPUT' }, 'a state is needed');
+  await assert.rejects(r.call('task_step', { step: 9, state: 'done' }, me), { code: 'NOT_FOUND' });
+  await assert.rejects(r.call('task_step', { step: 1, state: 'done' }, r.as('not-a-runner')), { code: 'FORBIDDEN' });
+  r.changes.length = 0;
+  assert.deepEqual(await r.call('task_step', { step: 1, state: 'done' }, me), { steps: '1/3' });
+  await r.call('task_step', { step: 2, state: 'doing' }, me);
+  await r.call('task_step', { add: '테스트 추가' }, me);
+  ledger = await r.store.ledger(r.entry.id);
+  assert.deepEqual(ledger.tasks[0].steps.map(step => step.state), ['done', 'doing', 'todo', 'todo']);
+  assert.equal(r.changes.length, 3, 'the board is told each time');
+  // Done: what it never marked is settled with it (it is the task's only runner).
+  await r.call('task_done', { summary: '고쳤습니다.' }, me);
+  ledger = await r.store.ledger(r.entry.id);
+  assert.deepEqual(ledger.tasks[0].steps.map(step => step.state), ['done', 'done', 'done', 'done']);
+  assert.equal(ledger.tasks[0].status, 'active', 'closing the task stays the orchestrator\'s call');
+});
+
+test('opus and deep effort need a reason, which is kept', async t => {
+  const r = await rig(t);
+  await assert.rejects(r.call('runner_start', { project: r.allowed, task: 'x', model: 'opus' }), { code: 'INVALID_INPUT', message: /reason/ });
+  await assert.rejects(r.call('runner_start', { project: r.allowed, task: 'x', effort: 'max' }), { code: 'INVALID_INPUT', message: /reason/ });
+  assert.equal((await r.store.ledger(r.entry.id)).runners.length, 0);
+  const cheap = await r.call('runner_start', { project: r.allowed, task: '문구 수정', model: 'haiku', effort: 'low' });
+  assert.deepEqual([r.opened.at(-1).defaults.model, r.opened.at(-1).defaults.effort], ['haiku', 'low']);
+  const strong = await r.call('runner_start', { project: r.allowed, task: '경쟁 상태 디버깅', title: '경쟁 상태', model: 'opus', reason: 'sonnet 러너가 두 번 실패했다' });
+  const journal = await r.store.readJournal(r.entry.id);
+  assert.equal(journal.find(item => item.kind === 'runner_start' && item.runner === strong.runner).reason, 'sonnet 러너가 두 번 실패했다');
+  assert.match(journal.findLast(item => item.kind === 'decision').text, /경쟁 상태: opus high \(sonnet 러너가 두 번 실패했다\)/);
+  await assert.rejects(r.call('runner_set', { runner: cheap.runner, effort: 'xhigh' }), { code: 'INVALID_INPUT', message: /reason/ });
+  await r.call('runner_set', { runner: cheap.runner, effort: 'xhigh', reason: '설계가 어렵다' });
+});

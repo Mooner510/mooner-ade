@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { firstSentence } from '../apps/web/src/orchestration/digest.ts';
-import { ORCH_DEFAULTS, orchestrationSettings, validOrchestrationSettings } from '../apps/local-server/src/orchestration/settings.js';
+import { LEGACY_MODEL, ORCH_DEFAULTS, orchestrationSettings, validOrchestrationSettings } from '../apps/local-server/src/orchestration/settings.js';
 import { devFolderCandidates } from '../apps/local-server/src/orchestration/discover.js';
 
 const read = file => fs.readFile(new URL(file, import.meta.url), 'utf8');
@@ -34,6 +34,26 @@ test('the window starts from the server\'s defaults, and what it would save is a
   assert.deepEqual(defaults.credit, {});
   assert.deepEqual(defaults.runners, { maxActive: 4, keepDays: 7 });
   assert.equal(defaults.compact.window, 388000);
+});
+
+test('a new orchestrator starts on sonnet with medium effort; an old saved default moves on, a picked model stays', async () => {
+  assert.deepEqual(ORCH_DEFAULTS.model, { agent: 'claude', model: 'sonnet', effort: 'medium' });
+  assert.deepEqual(ORCH_DEFAULTS.runnerModel.claude, { model: 'sonnet', effort: 'high' });
+  // What the window saved before: the whole value, with the old default in it.
+  const saved = { ...ORCH_DEFAULTS, model: { ...LEGACY_MODEL } }; delete saved.modelPicked; delete saved.runnerModel;
+  assert.deepEqual(orchestrationSettings(saved).model, ORCH_DEFAULTS.model, 'the server');
+  const migrated = orchestrationSettings(saved);
+  assert.equal(validOrchestrationSettings(migrated), true, 'what the window saves next is accepted');
+  // The window does the same (it imports defaults.json, which node reads only with an import attribute, so its source is checked).
+  const web = await read('../apps/web/src/orchestration/settings.ts');
+  assert.match(web, /model\.agent === 'claude' && model\.model === 'opus' && model\.effort === 'high'/);
+  assert.match(web, /!picked && legacy \? \{ \.\.\.base\.model \} : model/);
+  assert.match(await read('../apps/web/src/orchestration/OrchSettings.tsx'), /modelPicked: true/, 'a model picked in the settings is marked as picked');
+  const picked = { ...migrated, model: { ...LEGACY_MODEL }, modelPicked: true };
+  assert.deepEqual(orchestrationSettings(picked).model, LEGACY_MODEL, 'opus picked in the settings stays');
+  assert.equal(validOrchestrationSettings(picked), true);
+  assert.deepEqual(orchestrationSettings({ model: { agent: 'claude', model: 'opus', effort: 'max' } }).model.effort, 'max', 'anything but the exact old default is a choice');
+  assert.deepEqual(orchestrationSettings({ runnerModel: { claude: { model: 'haiku', effort: 'bad' } } }).runnerModel, { claude: { model: 'haiku', effort: 'high' }, codex: ORCH_DEFAULTS.runnerModel.codex });
 });
 
 test('the dev folder proposal: where the known projects lie and the usual folders that hold repositories', async t => {
