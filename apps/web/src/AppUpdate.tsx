@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
 import { errorText, pushError } from './errors';
+import { api } from './api';
 
 const countdownPositionLabels = {
   'top-left': '왼쪽 위', 'middle-left': '왼쪽 중앙', 'bottom-left': '왼쪽 아래',
@@ -55,7 +56,24 @@ export function AppUpdate({ compact }: { compact: boolean }) {
     void updates.status().then(value => { if (!received) setStatus(value); }, () => {});
     return () => { received = true; unsubscribe(); };
   }, [updates]);
-  if (!updates || !status) return null;
+  // An update already put into the files while this app keeps running the old version (the server read its version at start): the one thing a restart does.
+  const [restart, setRestart] = useState<string | null>(null);
+  useEffect(() => {
+    if (!updates) return;
+    const check = () => { void api<{ restart: string | null }>('app/version').then(value => setRestart(value.restart), () => {}); };
+    check();
+    const timer = window.setInterval(check, 5 * 60_000);
+    addEventListener('focus', check);
+    return () => { window.clearInterval(timer); removeEventListener('focus', check); };
+  }, [updates]);
+  if (!updates) return null;
+  if (!status && restart) {
+    const label = `v${restart} 설치됨`, hint = '재시작해야 적용됩니다';
+    return <div className="sidebar-update restart" id="ade-update-restart" role="status" data-tip={compact ? `${label}\n${hint}` : undefined}>
+      {compact ? <Icon name="update" size={16} /> : <span title={hint}>{label}, {hint}</span>}
+    </div>;
+  }
+  if (!status) return null;
   if (status.kind === 'countdown') return <RestartCountdown restartAt={status.restartAt} position={status.position} />;
   if (status.kind === 'ready') {
     const label = `v${status.version} 업데이트 준비 완료${status.onQuit ? ' · 종료 시 적용' : ''}`;

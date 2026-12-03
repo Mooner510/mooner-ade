@@ -2,6 +2,7 @@ import { pluginApi as pluginRegistry } from '../../plugin-api/active.js';
 import { listenMcpHttp } from '../../desktop/builtin-plugins/mcp-shared.mjs';
 import { feedbackMcpDefinition } from './feedback-mcp.js';
 import { createMcpGateway } from './mcp-gateway.js';
+import { installedVersion, restartVersion } from './app-version.js';
 import { createSystemInfo } from './system-info.js';
 import http from 'node:http';
 import { promises as fs } from 'node:fs';
@@ -276,7 +277,8 @@ const bootstrapMatches = token => typeof token === 'string' && token.length === 
 // Earlier versions kept a reusable token for browser access.
 await fs.rm(path.join(dataRoot, 'token'), { force: true });
 let origin;
-const appVersion = JSON.parse(await fs.readFile(path.resolve(import.meta.dirname, '../../../package.json'), 'utf8').catch(() => '{}')).version || '0.0.0';
+const appPackageFile = path.resolve(import.meta.dirname, '../../../package.json');
+const appVersion = JSON.parse(await fs.readFile(appPackageFile, 'utf8').catch(() => '{}')).version || '0.0.0';
 const wakatime = createWakaTime({ version: appVersion });
 // How far each submitted feedback has come (feedback-progress.js, docs/FEEDBACK_STATUS.md): asked of the Hub now and then, quietly. ADE_FEEDBACK_STATUS=0 turns it off.
 const feedbackProgress = process.env.ADE_FEEDBACK_STATUS === '0' ? null : createFeedbackProgress({
@@ -1498,6 +1500,8 @@ async function route(action, input, project, plugin = null) {
   if (action === 'fs/folders') return listFolders(input, (await defaultParent()).path);
   if (action === 'recent') return readJson(path.join(dataRoot, 'recent.json'), []);
   if (action === 'project/open') return snapshot(await openProject(input.path));
+  // The version this server runs and the one installed on disk: they differ after an update was applied to the files but the app was not restarted.
+  if (action === 'app/version') return { running: appVersion, restart: restartVersion(appVersion, await installedVersion(appPackageFile)) };
   if (action === 'app/tip') return { claimed: await claimTip(input.id, input.version) };
   if (action === 'app/state') {
     const file = path.join(dataRoot, 'app-state.json');
