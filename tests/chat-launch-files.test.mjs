@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile, readFile, readdir, stat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chatLaunchFiles } from '../apps/local-server/src/chat-launch-files.js';
+import { ROLE_ENV, chatLaunchFiles } from '../apps/local-server/src/chat-launch-files.js';
+import { FILE_PROMPT, MEDIA_PROMPT, WORKTREE_PROMPT } from '../apps/local-server/src/chat-prompt.js';
 import { setAgentMcpServers } from '../apps/local-server/src/terminal-sessions.js';
 import { UI_PROMPT } from '../apps/local-server/src/chat-ui-prompt.js';
 import { ATTRIBUTION_OFF } from '../apps/local-server/src/agent-signature.js';
@@ -83,4 +84,24 @@ test('a chat with its own auto compact window carries it in its settings file', 
   assert.deepEqual(JSON.parse(await readFile(off.settingsFile, 'utf8')), { ...ATTRIBUTION_OFF, autoCompactEnabled: false });
   assert.deepEqual(JSON.parse(await readFile(plain.settingsFile, 'utf8')), ATTRIBUTION_OFF, 'a chat without one says nothing about it');
   assert.equal(new Set([own.settingsFile, off.settingsFile, plain.settingsFile]).size, 3);
+});
+
+test('a chat of the orchestration mode starts every shell command in its own folder, and reads only the prompt blocks it uses', async t => {
+  const { prepare, chatRoot } = await setup(t, []);
+  const common = { projectId: 'p', agent: 'claude', interactiveUi: true, fileLinks: true, mediaBlocks: true, colorChips: true, worktreeGuide: true };
+  const runner = await prepare(await chatRoot('r'), { ...common, chatId: 'r', role: 'runner' });
+  const orchestrator = await prepare(await chatRoot('o'), { ...common, chatId: 'o', role: 'orchestrator' });
+  const plain = await prepare(await chatRoot('c'), { ...common, chatId: 'c' });
+  assert.deepEqual(JSON.parse(await readFile(runner.settingsFile, 'utf8')).env, ROLE_ENV);
+  assert.deepEqual(JSON.parse(await readFile(orchestrator.settingsFile, 'utf8')).env, ROLE_ENV);
+  assert.equal(JSON.parse(await readFile(plain.settingsFile, 'utf8')).env, undefined, 'an ordinary chat keeps the CLI\'s own behaviour');
+  assert.equal(ROLE_ENV.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR, '1');
+  const text = async file => readFile(file, 'utf8');
+  const brief = await text(runner.promptFile);
+  assert.ok(brief.startsWith(`${MEDIA_PROMPT}\n\n# You are a runner`), 'a runner\'s answers go to its orchestrator: no chips, forms, swatches or worktree advice');
+  for (const block of [FILE_PROMPT, UI_PROMPT, WORKTREE_PROMPT, '# Color chips']) assert.ok(!brief.includes(block));
+  const own = await text(orchestrator.promptFile);
+  assert.ok(own.includes(FILE_PROMPT) && own.includes(UI_PROMPT) && !own.includes(WORKTREE_PROMPT) && !own.includes('# Color chips'));
+  const all = await text(plain.promptFile);
+  assert.ok(all.includes(WORKTREE_PROMPT) && all.includes('# Color chips'), 'an ordinary chat is unchanged');
 });

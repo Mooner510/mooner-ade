@@ -4,7 +4,9 @@
   "commit": { "policy": "push", "prBase": "", "note": "" },
   "compact": { "window": 388000, "idle": true },
   "runners": { "maxActive": 4, "keepDays": 7 },
-  "model": { "agent": "claude", "model": "opus", "effort": "high" },
+  "model": { "agent": "claude", "model": "sonnet", "effort": "medium" },
+  "modelPicked": false,
+  "runnerModel": { "claude": { "model": "sonnet", "effort": "high" }, "codex": { "model": "", "effort": "medium" } },
   "notify": { "needs": true, "done": true, "failed": true, "usage": true },
   "credit": {},
   "stallMinutes": 10

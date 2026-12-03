@@ -3,7 +3,7 @@
 //                         clean value, orchestration/settings.js, so every control here writes a value that is already in range)
 //   OrchConfigDialog      one orchestrator's own choices (o/<id>/config.json through `orch/config/set`): how it reaches projects, and what it
 //                         overrides of the defaults. An override is a whole part (finishing, runners, compacting) or nothing.
-import { useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { api, basename, chooseFolder } from '../api';
 import { accountDetail, type AgentAccount, type AgentAccounts } from '../ChatStatus';
 import { effortLabel } from '../chat-model';
@@ -102,6 +102,7 @@ function CreditRows({ value, onChange }: { value: OrchestrationSettings['credit'
   })}</>;
 }
 
+const cleanModel = (text: string) => text.replace(/[^\w.[\]-]/g, '');
 // Both pages are dialogs, which cover the corner errors are shown in: what fails is said in the page itself.
 const Failure = ({ text }: { text: string }) => text ? <p className="setting-note orch-set-error" role="alert">{text}</p> : null;
 
@@ -123,9 +124,16 @@ export function OrchestrationSection({ settings, onChange }: { settings: Setting
     <Group title="마무리"><FinishRows value={value.commit} onChange={commit => set({ commit })} /></Group>
     <Group title="압축"><CompactRows value={value.compact} onChange={compact => set({ compact })} /></Group>
     <Group title="새 오케스트레이터">
-      <Row title="AI 에이전트"><Dropdown label="AI 에이전트" value={value.model.agent} options={(['claude', 'codex'] as const).map(agent => ({ value: agent, label: agentNames[agent] }))} onChange={agent => set({ model: { ...value.model, agent: agent as 'claude' | 'codex', model: '' } })} /></Row>
-      <Row title="모델" hint="비우면 AI 에이전트의 기본 모델로 시작합니다."><Line label="모델" value={value.model.model} maxLength={100} placeholder="기본 모델" clean={text => text.replace(/[^\w.[\]-]/g, '')} onCommit={model => set({ model: { ...value.model, model } })} /></Row>
-      <Row title="Effort"><Dropdown label="Effort" value={value.model.effort} options={EFFORTS.map(effort => ({ value: effort, label: effortLabel(effort) }))} onChange={effort => set({ model: { ...value.model, effort: effort as typeof EFFORTS[number] } })} /></Row>
+      <Row title="AI 에이전트"><Dropdown label="AI 에이전트" value={value.model.agent} options={(['claude', 'codex'] as const).map(agent => ({ value: agent, label: agentNames[agent] }))} onChange={agent => set({ model: { ...value.model, agent: agent as 'claude' | 'codex', model: '' }, modelPicked: true })} /></Row>
+      <Row title="모델" hint="비우면 AI 에이전트의 기본 모델로 시작합니다."><Line label="모델" value={value.model.model} maxLength={100} placeholder="기본 모델" clean={cleanModel} onCommit={model => set({ model: { ...value.model, model }, modelPicked: true })} /></Row>
+      <Row title="Effort"><Dropdown label="Effort" value={value.model.effort} options={EFFORTS.map(effort => ({ value: effort, label: effortLabel(effort) }))} onChange={effort => set({ model: { ...value.model, effort: effort as typeof EFFORTS[number] }, modelPicked: true })} /></Row>
+    </Group>
+    <Group title="러너 기본 모델">
+      <p className="setting-note">오케스트레이터가 모델을 정하지 않을 때 씁니다.</p>
+      {(['claude', 'codex'] as const).map(agent => <Fragment key={agent}>
+        <Row title={`${agentNames[agent]} 모델`} hint={agent === 'codex' ? '비우면 기본 모델로 시작합니다.' : undefined}><Line label={`${agentNames[agent]} 모델`} value={value.runnerModel[agent].model} maxLength={100} placeholder="기본 모델" clean={cleanModel} onCommit={model => set({ runnerModel: { ...value.runnerModel, [agent]: { ...value.runnerModel[agent], model } } })} /></Row>
+        <Row title={`${agentNames[agent]} Effort`}><Dropdown label={`${agentNames[agent]} Effort`} value={value.runnerModel[agent].effort} options={EFFORTS.map(effort => ({ value: effort, label: effortLabel(effort) }))} onChange={effort => set({ runnerModel: { ...value.runnerModel, [agent]: { ...value.runnerModel[agent], effort: effort as typeof EFFORTS[number] } } })} /></Row>
+      </Fragment>)}
     </Group>
     <Group title="알림">
       {notify('needs', '확인 필요', '질문, 승인 요청, 프로젝트 추가 요청이 생겼을 때')}

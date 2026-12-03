@@ -91,6 +91,13 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         const found = ledger.runners.find(item => item.id === caller.chatId && item.projectId === caller.projectId);
         if (!found) throw fault('FORBIDDEN', 'This chat is not a runner of this orchestrator.', 403);
         found.report = { status, summary, at: now() };
+        // Done: the steps it was on are done too. When it is the task's only runner, so is what it never marked (the work is over either way).
+        const task = status === 'done' && found.taskId ? ledger.tasks.find(item => item.id === found.taskId) : undefined;
+        if (task && !CLOSED.includes(task.status)) {
+          const alone = task.runnerIds.length <= 1;
+          for (const step of task.steps) if (step.state === 'doing' || (alone && step.state === 'todo')) step.state = 'done';
+          task.updatedAt = now();
+        }
         return { ...found };
       });
       await store.journal(caller.orch, { kind: 'runner_report', runner: runner.id, status, summary: flat(summary, 300), ...(runner.taskId && { task: runner.taskId }) });
@@ -98,6 +105,41 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       if (status !== 'blocked') await host.released?.(caller.orch, runner.id);
       host.changed(status === 'done' ? [] : [{ kind: 'failed', orchId: caller.orch, title: entry.title, runner: runner.title, reason: status === 'blocked' ? 'blocked' : 'error', detail: flat(summary, 160) }]);
       return { recorded: status, note: 'Your orchestrator reads this when your turn ends. End your turn now; do not repeat the result in a message.' };
+    },
+    // task_step, from a runner: it marks the steps of its own task as it goes (the board shows them), or adds one it found it needs.
+    async step(caller, args) {
+      const entry = await store.get(caller.orch);
+      if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404);
+      const state = args.state === undefined ? undefined : one(args.state, 'state', STEP_STATE), added = args.add === undefined ? undefined : flat(str(args.add, 'add', 300), 300);
+      if (args.step === undefined && added === undefined) throw fault('INVALID_INPUT', 'Name a step by its number ("step") with a "state", or add one ("add").');
+      if (args.step !== undefined && (!Number.isInteger(args.step) || args.step < 1)) throw fault('INVALID_INPUT', '"step" is the step\'s number, from 1.');
+      if (args.step !== undefined && state === undefined) throw fault('INVALID_INPUT', `Give the step a "state": ${STEP_STATE.join(', ')}.`);
+      const task = await store.mutate(caller.orch, ledger => {
+        const runner = ledger.runners.find(item => item.id === caller.chatId && item.projectId === caller.projectId);
+        if (!runner) throw fault('FORBIDDEN', 'This chat is not a runner of this orchestrator.', 403);
+        const found = runner.taskId && ledger.tasks.find(item => item.id === runner.taskId);
+        if (!found) throw fault('NOT_FOUND', 'You are on no task with steps. Just do the work.', 404);
+        if (CLOSED.includes(found.status)) throw fault('CLOSED', 'Your task is closed already.', 409);
+        if (args.step !== undefined) {
+          const step = found.steps[args.step - 1];
+          if (!step) throw fault('NOT_FOUND', `Your task has ${found.steps.length} steps.`, 404);
+          step.state = state;
+        }
+        if (added !== undefined) {
+          if (found.steps.length >= TASKS.steps) throw fault('INVALID_INPUT', `A task holds up to ${TASKS.steps} steps.`);
+          found.steps.push({ text: added, state: args.step === undefined && state ? state : 'todo' });
+        }
+        found.updatedAt = now();
+        return structuredClone(found);
+      });
+      host.changed();
+      return { steps: progress(task) };
+    },
+    // The steps as a runner reads them under its task (runners.js), numbered for task_step. Empty when it has no task with steps.
+    async stepsText(orchId, taskId) {
+      const task = taskId && (await store.ledger(orchId)).tasks.find(item => item.id === taskId);
+      if (!task?.steps.length) return '';
+      return `Steps of your task (mark each with task_step as you start and finish it):\n${task.steps.map((step, index) => `${index + 1}. [${step.state === 'done' ? 'x' : step.state === 'doing' ? '~' : step.state === 'skipped' ? '-' : ' '}] ${step.text}`).join('\n')}`;
     },
     async decide(orchId, args) {
       const text = flat(str(args.decision, 'decision', 600), 600), task = args.task_id === undefined ? undefined : await api.find(orchId, args.task_id);
@@ -131,6 +173,10 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     description: 'Note a decision worth remembering beyond this conversation: what the user decided, a constraint you learned, why a runner or a model was chosen. One or two sentences. overview returns the latest ones, so they survive a compaction or a restart of this chat. task_id: the task it belongs to, if any.',
     inputSchema: { type: 'object', properties: { decision: text, task_id: text }, required: ['decision'], additionalProperties: false },
     run: (caller, args) => api.decide(caller.orch, args) });
+  defineTool({ name: 'task_step', roles: ['runner'],
+    description: `Mark a step of your task on the user's board: step (its number, from 1) and state ${STEP_STATE.join(', ')}. Mark a step doing when you start it and done when it is finished; the user follows your progress here. add: a step the work turned out to need (state todo, or the state you give without a step).`,
+    inputSchema: { type: 'object', properties: { step: { type: 'integer' }, state: { type: 'string', enum: STEP_STATE }, add: text }, additionalProperties: false },
+    run: (caller, args) => api.step(caller, args) });
   defineTool({ name: 'task_done', roles: ['runner'],
     description: `Tell your orchestrator that your task is over, once: status ${REPORT_STATUS.join(', ')} (default done; blocked: you cannot go on without something), and a summary of one or two lines (what was done and where, or what stops you). Done and failed release what you claimed. Call it last, after the report blocks and after committing as your task's finish line says, then end your turn.`,
     inputSchema: { type: 'object', properties: { status: { type: 'string', enum: REPORT_STATUS }, summary: text }, required: ['summary'], additionalProperties: false },

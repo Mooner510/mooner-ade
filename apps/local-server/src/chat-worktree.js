@@ -66,15 +66,43 @@ export async function detectWorktree(cwd) {
   return { path: top, cwd: path.resolve(cwd), branch, origin, base: extra?.base ?? '', baseBranch: extra?.baseBranch ?? '', createdAt: extra?.createdAt ?? null, chatId: extra?.chatId ?? '', kind: extra ? 'ade' : claude ? 'claude' : 'other' };
 }
 
-// A new worktree for a chat, branched from the commit the chat's folder is on now. `cwd` may be a subfolder of the repository: the chat then
-// runs in the same subfolder of the worktree.
-export async function createChatWorktree({ directory, id, cwd }) {
+// Where a new worktree starts. Without `want` (an ordinary chat): the commit the folder is on now. 'default': the repository's default branch, freshly
+// fetched when the remote answers in time (a runner's work goes back to it as a pull request, and the user's own checkout may sit on an unrelated branch:
+// a runner once started from such a branch, found none of the code it was asked to change and spent its first turns finding its way back).
+// Anything else names a branch (local, or on origin). Returns { base: commit, baseBranch: name } or a fault.
+export async function worktreeBase(origin, want, { fetchMs = 15_000 } = {}) {
+  const at = async ref => await value(origin, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+  if (want === 'default') {
+    const remote = (await value(origin, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'])).replace(/^origin\//, '');
+    const names = [...new Set([remote, 'master', 'main'].filter(Boolean))];
+    for (const name of names) {
+      const known = await at(`refs/remotes/origin/${name}`);
+      if (known) {
+        await git(origin, ['fetch', '--quiet', '--no-tags', 'origin', name], { ok: [0, 1, 128], timeoutMs: fetchMs }).catch(() => null);
+        return { base: await at(`refs/remotes/origin/${name}`) || known, baseBranch: name };
+      }
+    }
+    for (const name of names) { const local = await at(`refs/heads/${name}`); if (local) return { base: local, baseBranch: name }; }
+    want = undefined; // no default branch to find: the folder's own commit
+  }
+  if (want) {
+    if (typeof want !== 'string' || !/^[\w./-]{1,200}$/.test(want) || want.includes('..')) throw fault('INVALID_INPUT', `"${want}" is not a branch name.`);
+    const name = want.replace(/^origin\//, ''), local = await at(`refs/heads/${name}`), remote = await at(`refs/remotes/origin/${name}`);
+    if (!local && !remote) throw fault('NOT_FOUND', `There is no branch "${want}" in this repository.`, 404);
+    return { base: local || remote, baseBranch: name };
+  }
+  const base = await value(origin, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+  if (!base) throw fault('NO_COMMITS', '커밋이 하나도 없는 저장소에서는 worktree를 만들 수 없습니다. 먼저 커밋하세요.', 409);
+  return { base, baseBranch: await value(origin, ['symbolic-ref', '--quiet', '--short', 'HEAD']) };
+}
+
+// A new worktree for a chat, branched from the commit the chat's folder is on now (or from `base`, see worktreeBase). `cwd` may be a subfolder of the
+// repository: the chat then runs in the same subfolder of the worktree.
+export async function createChatWorktree({ directory, id, cwd, base: want }) {
   const top = await value(cwd, ['rev-parse', '--show-toplevel']);
   if (!top) throw fault('NOT_A_REPOSITORY', '이 폴더는 Git 저장소가 아니라 worktree를 만들 수 없습니다.', 409);
   const origin = path.resolve(top), rel = path.relative(origin, path.resolve(cwd));
-  const base = await value(origin, ['rev-parse', '--verify', '--quiet', 'HEAD']);
-  if (!base) throw fault('NO_COMMITS', '커밋이 하나도 없는 저장소에서는 worktree를 만들 수 없습니다. 먼저 커밋하세요.', 409);
-  const baseBranch = await value(origin, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+  const { base, baseBranch } = await worktreeBase(origin, want);
   const taken = async name => Boolean(await value(origin, ['rev-parse', '--verify', '--quiet', `refs/heads/${name}`]));
   let branch = '';
   for (const candidate of branchCandidates(id)) if (!(await taken(candidate))) { branch = candidate; break; }

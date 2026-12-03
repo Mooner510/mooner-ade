@@ -56,7 +56,7 @@ import { createOrchStore } from './orchestration/store.js';
 import { createReports } from './orchestration/reports.js';
 import { appFrameCsp, appFrameHtml, appUrl } from './orchestration/app-frame.js';
 import { createOrchRoutes } from './orchestration/routes.js';
-import { effective, orchestrationSettings } from './orchestration/settings.js';
+import { LEGACY_MODEL, effective, orchestrationSettings } from './orchestration/settings.js';
 import { devFolderCandidates } from './orchestration/discover.js';
 import { createRunners } from './orchestration/runners.js';
 import { createInbox } from './orchestration/inbox.js';
@@ -585,6 +585,16 @@ function orchChanged(events = []) {
   const message = { type: 'orch/changed', ...(events.length && { events }) };
   for (const socket of clients) if (!socket.workspaceContract) send(socket, message);
 }
+// An orchestrator made before 0.7.0-beta9 started on opus with high effort, the old default. Once, it moves to what the settings name now, unless the
+// user picked that model in the settings or changed the chat's own model since (then it is not the old default). `model-moved.json` lists the ones done.
+async function moveOffLegacyModel(entry, chat) {
+  const file = path.join(dataRoot, 'orchestration', 'model-moved.json'), done = await readJson(file, []).catch(() => []);
+  if (!Array.isArray(done) || done.includes(entry.chatId)) return;
+  const state = chat.state(), wanted = orchSettings.model;
+  if (!orchSettings.modelPicked && wanted.agent === entry.agent && new RegExp(LEGACY_MODEL.model).test(String(state.model ?? '')) && state.effort === LEGACY_MODEL.effort && entry.agent === LEGACY_MODEL.agent)
+    await chat.set({ ...(wanted.model && { model: wanted.model }), effort: wanted.effort });
+  await writeJson(file, [...done, entry.chatId].slice(-200));
+}
 const orchHost = {
   settings: () => orchSettings,
   home: orchHome,
@@ -599,6 +609,7 @@ const orchHost = {
     const { model, effort } = orchSettings.model.agent === entry.agent ? orchSettings.model : { model: '', effort: 'high' };
     const chat = await openChat(home, entry.chatId, { cwd, agent: entry.agent, defaults: { ...defaults, ...(model && { model }), effort, auth: agentKeys.authOf(entry.agent, account), account } });
     await chat.setRole('orchestrator', entry.id);
+    await moveOffLegacyModel(entry, chat).catch(() => {});
     return chat;
   }),
   closeChat: (home, entry, forget) => home.chatOpen(async () => {
@@ -667,6 +678,8 @@ const orchRunners = createRunners({ store: orchStore, host: {
   reach: async orchId => { const scope = await scopeOf({ settings: orchSettings, config: await orchStore.config(orchId) }); return [...scope.projects, ...scope.devFolders]; },
   findTask: (orchId, token) => orchLedger.find(orchId, token),
   linkTask: (orchId, taskId, runnerId) => orchLedger.link(orchId, taskId, runnerId),
+  createTask: (orchId, args) => orchLedger.upsert(orchId, args),
+  stepsText: (orchId, taskId) => orchLedger.stepsText(orchId, taskId),
   ledgerView: orchId => orchLedger.view(orchId)
 } });
 // The board's contents (orchestration/ledger.js): tasks with their steps, what runners report, decisions.

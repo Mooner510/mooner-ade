@@ -44,7 +44,11 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 러너는 실제 프로젝트의 채팅이고, 탭에 나오지 않을 뿐 일반 채팅과 같습니다(`orchestration/runners.js`). 러너라는 사실은 채팅 기록의 역할과 오케스트레이터 장부의 한 줄에 있습니다.
 
 - **어디서 일하나**(`orchestration/access.js`): 수동 접근이면 사용자가 준 프로젝트만, 자동 접근이면 거기에 더해 개발 폴더 안의 폴더까지입니다. 실제 경로로 비교하므로 링크로 밖에 나갈 수 없습니다. 자세한 것은 아래 "프로젝트 접근"에 있습니다.
-- **worktree와 추가 폴더**: `runner_start`의 `worktree: true`면 러너가 자기 git worktree와 브랜치에서 일하고(첫 메시지 때 ADE가 만듭니다), 기본은 프로젝트 폴더 그대로입니다. 사용자가 프로젝트에 "항상"이나 "사용 안 함"을 고정했으면 그것이 이깁니다. `add_dirs`는 러너가 더 쓸 수 있는 폴더 8개까지이고 오케스트레이터의 프로젝트 안이어야 합니다(Cursor 러너는 받지 않음).
+- **worktree와 추가 폴더**: `runner_start`의 `worktree: true`면 러너가 자기 git worktree와 브랜치에서 일하고(첫 메시지 때 ADE가 만듭니다), 기본은 프로젝트 폴더 그대로입니다. 사용자가 프로젝트에 "항상"이나 "사용 안 함"을 고정했으면 그것이 이깁니다. 러너의 worktree는 원본 체크아웃이 지금 있는 브랜치가 아니라 저장소의 기본 브랜치(`origin/HEAD`, 없으면 `master`, `main`)에서 시작하고, 시작 전에 그 브랜치를 한 번 fetch합니다(15초 제한, 실패해도 알던 커밋으로 시작). `base`로 다른 브랜치나 `"current"`(원본 폴더의 지금 커밋)를 고를 수 있습니다(`chat-worktree.js` `worktreeBase`). 일반 채팅의 worktree는 그대로 지금 커밋에서 시작합니다. `add_dirs`는 러너가 더 쓸 수 있는 폴더 8개까지이고 오케스트레이터의 프로젝트 안이어야 합니다(Cursor 러너는 받지 않음).
+- **모델**: 오케스트레이터가 모델과 effort를 정하지 않으면 설정 `orchestration.runnerModel`(기본 Claude는 sonnet과 높음, Codex는 기본 모델과 보통)로 시작합니다. ADE 모드에서 마지막으로 고른 모델을 따르지 않습니다. opus나 effort `xhigh`, `max`는 `reason`(한 줄)이 있어야 시작하거나 바꿀 수 있고, 이유는 일지의 `runner_start`와 결정 기록에 남습니다.
+- **셸 위치**: Claude 러너와 오케스트레이터는 `--settings` 파일의 `env`에 `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`을 받아, 셸 명령이 매번 작업 폴더에서 시작합니다. 이것이 없을 때 러너는 한 번 `cd`한 뒤 셸 위치를 믿지 못해 명령마다 worktree 전체 경로로 `cd`했습니다(`chat-launch-files.js` `roleSettings`).
+- **시스템 프롬프트**: 러너는 파일 칩, UI 블록, 색상 칩, worktree 안내를 받지 않고(답을 읽는 것은 오케스트레이터), 오케스트레이터는 색상 칩과 worktree 안내를 받지 않습니다(`chat-prompt.js` `ROLE_LEAVES_OUT`).
+- **도구 바로 로딩**: 자주 쓰는 도구(`overview`, `task_upsert`, `runner_start`, `task_step`, `task_done` 등, `orchestration/tools.js` `ALWAYS_LOAD`)는 `_meta`의 `anthropic/alwaysLoad`로 세션과 함께 실립니다. 그렇지 않으면 Claude가 매 턴 도구 검색을 먼저 해서 러너 시작이 8초쯤 늦었습니다.
 - **창 없는 프로젝트**: ADE에 열려 있지 않은 프로젝트는 서버가 창 없이 엽니다(최근 목록에 넣지 않고 파일과 Git을 감시하지 않음). 사용자가 같은 폴더를 열면 보통 프로젝트가 되고, 닫아도 러너가 남아 있으면 러너만 계속 돕니다. 러너는 프로젝트당 채팅 16개 제한에 들지 않고 오케스트레이터의 상한(`runners.maxActive`)으로 셉니다.
 - **상태**: `live`(세션 열림) → `parked`(세션만 닫힘, 대화는 남아 `runner_send`로 이어 감) → `archived`(은퇴). 탭에서 러너를 닫아도 화면에서만 사라집니다. 오케스트레이터를 지우면 러너의 대화도 함께 지워집니다.
 - **상한과 보관**: 동시에 `live`인 러너는 `runners.maxActive`개(기본 4)까지입니다. `parked`인 채 `runners.keepDays`일(기본 7) 동안 다시 쓰이지 않은 러너는 서버가 `archived`로 옮깁니다(`sweep`: 서버 시작 때와 한 시간마다, 일지에 `runner_close`와 `by: 'keep'`). 대화는 지우지 않아 읽기와 검색은 계속 됩니다. 두 값은 설정에서 바꾸고, 사용자가 오케스트레이터에게 말해서 바꿀 수도 있습니다(`runner_limits`: 그 오케스트레이터 자신의 값만, 앱의 범위 안에서).
@@ -53,7 +57,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **재시작**: 서버가 시작할 때 오케스트레이터 채팅과 `live` 러너를 다시 엽니다. 프로젝트 폴더가 없어진 러너는 `parked`가 됩니다.
 - **채팅별 키**(`orchestration/keys.js`): 모든 채팅이 같은 MCP 주소와 토큰을 쓰므로 채팅 id만으로는 누가 불렀는지 증명되지 않습니다. 서버가 채팅 id를 서명해(`<데이터 폴더>/orchestration/key`) 그 채팅의 MCP 파일에 `X-Ade-Key`로 넣고, 도구 호출은 그 키가 맞을 때만 그 채팅의 것으로 봅니다.
 
-오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `runner_compact`, `runner_limits`, `ask_user`, `task_upsert`, `decision_log`, `report_publish`, `projects_find`, `project_register`, `project_request`, `claims_list`, `claims_release`, `notes_read`, `notes_write`, `usage`, `queue_add`, `queue_list`, `queue_cancel`. 러너의 도구: `ask_user`, `task_done`, `report_block`, `claim`, `release`, `notes_read`, `notes_append`.
+오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `runner_compact`, `runner_limits`, `ask_user`, `task_upsert`, `decision_log`, `report_publish`, `projects_find`, `project_register`, `project_request`, `claims_list`, `claims_release`, `notes_read`, `notes_write`, `usage`, `queue_add`, `queue_list`, `queue_cancel`. 러너의 도구: `ask_user`, `task_step`, `task_done`, `report_block`, `claim`, `release`, `notes_read`, `notes_append`.
 
 ## 확인 필요
 
@@ -72,7 +76,8 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 사용자의 요청 하나가 작업 하나입니다. 작업은 오케스트레이터의 대화가 아니라 앱의 장부(`orchestration/ledger.js`, `o/<id>/ledger.json`의 `tasks`)에 있어서, 대화가 압축되거나 새로 시작돼도 남습니다.
 
 - **작업**(`task_upsert`): 제목, 상태(`active`, `waiting`, `done`, `failed`, `cancelled`), 단계 목록(각각 `todo`, `doing`, `done`, `skipped`), 닫을 때의 한 줄 요약을 가집니다. 단계는 줄 때마다 전체를 바꿉니다. 열린 작업은 40개, 단계는 작업당 30개까지이고, 닫힌 작업은 200개를 넘으면 오래된 것부터 지웁니다.
-- **러너와 작업**: `runner_start`와 `runner_send`에 `task_id`를 주면 그 러너가 그 작업의 러너가 됩니다. 새 일을 받으면 앞선 보고는 지워집니다.
+- **러너와 작업**: `runner_start`와 `runner_send`에 `task_id`를 주면 그 러너가 그 작업의 러너가 됩니다. `runner_start`의 `new_task { title, steps }`는 작업을 같은 호출에서 만들고 러너를 붙입니다(검사를 모두 통과한 뒤에 만들고, 시작이 실패해도 작업은 남아 `task_id`로 다시 씁니다). 새 일을 받으면 앞선 보고는 지워집니다.
+- **단계**: 작업을 맡은 러너는 첫 메시지 끝에 번호 붙은 단계 목록을 받고, 시작할 때와 끝낼 때 `task_step`(`step`, `state`, 또는 `add`)으로 직접 표시합니다. 보드는 바뀔 때마다 갱신됩니다. 러너가 `task_done`을 `done`으로 보내면 진행 중인 단계는 완료가 되고, 그 작업의 유일한 러너였다면 남은 할 일도 완료가 됩니다. 작업을 닫는 것은 여전히 오케스트레이터입니다.
 - **러너의 보고**(`task_done`): 맡은 일이 끝났거나(`done`) 막혔거나(`blocked`) 실패했음(`failed`)을 한 줄 요약과 함께 알립니다. 오케스트레이터는 그 러너의 턴 종료 알림에서 한 번 읽습니다. 작업을 닫는 것은 오케스트레이터입니다.
 - **결정**(`decision_log`): 왜 그렇게 했는지 한 줄씩 `journal.jsonl`에 덧붙입니다. `overview`가 열린 작업과 최근 결정을 함께 돌려주므로, 기억이 비어도 거기서 이어 갑니다.
 - **비용**: 러너의 턴과 비용이 장부에 쌓이고, 보드는 작업별 합과 러너별 값을 보여 줍니다.
@@ -197,6 +202,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 
 두 층입니다(`orchestration/settings.js`). 화면은 둘 다 `apps/web/src/orchestration/OrchSettings.tsx`이고 설정 창의 행(`settings-rows.tsx`)을 그대로 씁니다.
 
+- **이전 기본 모델**: 0.7.0-beta8까지 새 오케스트레이터의 기본은 opus와 높음이었습니다. 저장된 설정이 그 값 그대로이고 사용자가 고른 적이 없으면(`modelPicked` 없음) 새 기본값으로 읽습니다. 이미 있는 오케스트레이터도 대화가 그 값 그대로면 처음 열 때 한 번 새 기본값으로 바꿉니다(`orchestration/model-moved.json`에 기록).
 - **전역 기본값**: 설정 창의 "오케스트레이션" 섹션(설정 `orchestration`, 에이전트가 바꿀 수 없는 잠긴 키). 서버는 범위를 벗어난 값을 고쳐 받지 않고 통째로 거절하므로, 화면의 입력은 범위 안의 값이 됐을 때만 저장합니다.
 
 | 묶음 | 항목 | 기본값 |
@@ -205,7 +211,8 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 | 러너 | 동시에 여는 러너(1에서 16), 쉬는 러너 보관(1에서 365일), 응답 없음 알림(2에서 120분) | 4, 7일, 10분 |
 | 마무리 | 작업을 마치면(보고만, 커밋, 커밋하고 푸시, PR까지), PR 대상 브랜치, 추가 지시 | 커밋하고 푸시 |
 | 압축 | 자동 압축과 창(천 토큰 단위 50에서 2000), 유휴 압축 | 388, 켬 |
-| 새 오케스트레이터 | AI 에이전트(Claude Code, Codex), 모델, Effort. 이미 만든 오케스트레이터는 자기 대화의 입력창에서 바꿉니다 | Claude Code, opus, 높음 |
+| 새 오케스트레이터 | AI 에이전트(Claude Code, Codex), 모델, Effort. 이미 만든 오케스트레이터는 자기 대화의 입력창에서 바꿉니다. 여기서 고르면 `modelPicked`가 켜집니다 | Claude Code, sonnet, 보통 |
+| 러너 기본 모델 | Claude Code와 Codex 각각의 모델과 Effort. 오케스트레이터가 정하지 않을 때 씁니다 | sonnet과 높음, 기본 모델과 보통 |
 | 알림 | 확인 필요, 작업 완료, 실패와 멈춤, 사용 제한 | 모두 켬 |
 | 크레딧 | 계정마다 허용과 상한(달러, 0은 상한 없음). 말할 것이 없는 계정은 저장하지 않습니다 | 모두 허용 안 함 |
 

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { execFile } from 'node:child_process';
-import { branchCandidates, commitWorktree, conflictPrompt, createChatWorktree, detectWorktree, integrateBranches, listChatWorktrees, mergePreview, mergeWorktree, moveClaudeSession, moveNote, readOwnWorktree, removeWorktree, samePath, worktreeDiff, worktreeStatus, writeOwnWorktree } from '../apps/local-server/src/chat-worktree.js';
+import { branchCandidates, commitWorktree, conflictPrompt, createChatWorktree, detectWorktree, integrateBranches, listChatWorktrees, mergePreview, mergeWorktree, moveClaudeSession, moveNote, readOwnWorktree, removeWorktree, samePath, worktreeBase, worktreeDiff, worktreeStatus, writeOwnWorktree } from '../apps/local-server/src/chat-worktree.js';
 import { chatWorktreeRoute } from '../apps/local-server/src/chat-worktree-routes.js';
 
 const run = promisify(execFile);
@@ -246,4 +246,32 @@ test('the note to the agent names the new folder and branch', () => {
   // Entering is no request to commit: the agent leaves its changes for the user's merge unless the user asks for a commit.
   assert.match(moveNote('enter', { cwd: '/w/x', branch: 'ade/chat-1' }, '/repo'), /Do not commit on your own.*Commit only when the user asks/s);
   assert.doesNotMatch(moveNote('enter', { cwd: '/w/x', branch: 'ade/chat-1' }, '/repo'), /Commit your work/);
+});
+
+test('a runner\'s worktree starts from the default branch, fetched first, not from whatever the user\'s checkout is on', async t => {
+  const { root, origin, data } = await repo(t);
+  // A remote with one more commit on main than the local checkout knows, and the checkout itself on an unrelated branch.
+  const remote = path.join(root, 'remote.git');
+  await git(root, 'clone', '-q', '--bare', origin, remote);
+  await git(origin, 'remote', 'add', 'origin', remote); await git(origin, 'fetch', '-q', 'origin');
+  await git(origin, 'remote', 'set-head', 'origin', 'main');
+  const pusher = path.join(root, 'pusher');
+  await git(root, 'clone', '-q', remote, pusher);
+  await git(pusher, 'config', 'user.name', 'test'); await git(pusher, 'config', 'user.email', 'test@example.invalid');
+  await writeFile(path.join(pusher, 'c.txt'), 'c\n'); await git(pusher, 'add', '-A'); await git(pusher, 'commit', '-q', '-m', 'newer'); await git(pusher, 'push', '-q', 'origin', 'main');
+  const newest = await git(pusher, 'rev-parse', 'HEAD');
+  await git(origin, 'checkout', '-q', '-b', 'chore/side'); await writeFile(path.join(origin, 'side.txt'), 's\n'); await git(origin, 'add', '-A'); await git(origin, 'commit', '-q', '-m', 'side');
+
+  assert.deepEqual(await worktreeBase(origin, 'default'), { base: newest, baseBranch: 'main' }, 'the remote default branch, fetched');
+  assert.deepEqual(await worktreeBase(origin, undefined), { base: await git(origin, 'rev-parse', 'HEAD'), baseBranch: 'chore/side' }, 'an ordinary chat: the folder\'s own commit');
+  assert.equal((await worktreeBase(origin, 'chore/side')).baseBranch, 'chore/side');
+  await assert.rejects(worktreeBase(origin, 'no-such'), { code: 'NOT_FOUND' });
+  await assert.rejects(worktreeBase(origin, '../x'), { code: 'INVALID_INPUT' });
+  const made = await createChatWorktree({ directory: data, id: 'feed0000-1111-2222-3333-444455556666', cwd: origin, base: 'default' });
+  assert.equal(await git(made.path, 'rev-parse', 'HEAD'), newest);
+  assert.ok(await exists(path.join(made.path, 'c.txt')) && !(await exists(path.join(made.path, 'side.txt'))));
+  // Without a remote: the local default branch.
+  const { origin: plain } = await repo(t);
+  await git(plain, 'checkout', '-q', '-b', 'feature');
+  assert.equal((await worktreeBase(plain, 'default')).baseBranch, 'main');
 });
