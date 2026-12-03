@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CLI_MIN_WINDOW, chatCompactSettings, modelSettingsFor, parseTokenAmount, resolveAutoCompact, writeAutoCompact } from '../apps/local-server/src/claude-auto-compact.js';
+import { CLI_MIN_WINDOW, chatCompactSettings, compactFromContextUsage, modelSettingsFor, parseTokenAmount, resolveAutoCompact, writeAutoCompact } from '../apps/local-server/src/claude-auto-compact.js';
 
 test('parseTokenAmount accepts numbers and k/M suffixes', () => {
   assert.equal(parseTokenAmount(350000), 350000);
@@ -70,4 +70,18 @@ test('a chat\'s own window comes before every setting, and 0 turns auto compact 
   // Seen with the real CLI: a runner on a 1M model started without its window, because the model's window was guessed as 200k before the first reply.
   assert.deepEqual(chatCompactSettings(2_000_000), { autoCompactEnabled: true, autoCompactWindow: 2_000_000 }, 'handed over whatever the model: the CLI caps it at the model\'s own window');
   assert.deepEqual(chatCompactSettings(-5), {});
+});
+
+test('the CLI\'s own answer (get_context_usage) is the window the gauge is drawn against, "auto" included', () => {
+  // Seen with the real CLI: 1M until the first reply, then 400k from an experiment, while settings.json says nothing or "auto".
+  assert.deepEqual(compactFromContextUsage({ maxTokens: 400_000, autocompactSource: 'experiment', isAutoCompactEnabled: true }, 1_000_000), { window: 400_000, maxWindow: 1_000_000, auto: true, source: 'experiment' });
+  assert.deepEqual(compactFromContextUsage({ maxTokens: 350_000, autocompactSource: 'env', isAutoCompactEnabled: true }, 1_000_000), { window: 350_000, maxWindow: 1_000_000, auto: false, source: 'env' });
+  assert.equal(compactFromContextUsage({ maxTokens: 350_000, autocompactSource: 'settings' }, 1_000_000).auto, false);
+  // The model's whole window, or auto compact off: nothing to draw.
+  assert.equal(compactFromContextUsage({ maxTokens: 1_000_000, autocompactSource: 'model-default', isAutoCompactEnabled: true }, 1_000_000), null);
+  assert.equal(compactFromContextUsage({ maxTokens: 400_000, isAutoCompactEnabled: false }, 1_000_000), null);
+  // ADE's idea of the model's window is a guess (200k for an alias before the first reply); the CLI's window cannot be above the model's.
+  assert.equal(compactFromContextUsage({ maxTokens: 400_000, autocompactSource: 'experiment', isAutoCompactEnabled: true }, 200_000), null);
+  // An answer that cannot be read is no answer.
+  for (const bad of [undefined, null, 'x', {}, { maxTokens: 'big' }, { maxTokens: 0 }]) assert.equal(compactFromContextUsage(bad, 1_000_000), undefined);
 });

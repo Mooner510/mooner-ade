@@ -22,7 +22,7 @@ import { claudeMcp, isTrusted } from './mcp-trust.js';
 import { chatAgents, chatCapabilities, createChatProtocol, cursorEffortOption } from './chat-rpc.js';
 import { cursorSurface } from './cursor-model-cache.js';
 import { cleanChatTitle, resolveChatTitle, segmentUserEvents } from './chat-title.js';
-import { autoCompactDisabled, chatCompactSettings, readAutoCompact, readClaudeSettingsLayers, resolveAutoCompact, writeAutoCompact } from './claude-auto-compact.js';
+import { autoCompactDisabled, chatCompactSettings, compactFromContextUsage, readClaudeSettingsLayers, resolveAutoCompact, writeAutoCompact } from './claude-auto-compact.js';
 import { IDLE_LEAD, idleCompactDue, idleCompactOn, idleCompactSkip } from './chat-idle-compact.js';
 import { readSessionCache, transcriptOf } from './claude-cache.js';
 import { claudeBusy } from './claude-busy.js';
@@ -248,17 +248,43 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const concreteModel = model => model && !state.capabilities.catalog?.some(item => item.id === model) ? state.capabilities.catalog?.find(item => item.family === model)?.id ?? model : model;
   // Where this chat's Claude Code keeps its settings and transcripts: the chat's own account, else the one a plain `claude` in this environment would use.
   // Several refreshes can be in flight (open, catalog, init, result); only the newest one's answer is applied.
-  // Only a window the user set (settings or env) is shown; "auto" is left to Claude Code, and the CLI reads the setting itself.
-  let compactGeneration = 0;
-  const refreshAutoCompact = async (model = state.model) => {
+  // The window the gauge is drawn against. The running CLI is asked (`get_context_usage`, compactFromContextUsage): only it knows an "auto" window, which Claude Code
+  // tunes per model, account and experiment, so the settings file alone (it says "auto", or nothing) would show the model's whole window while the CLI
+  // compacts much earlier. `cliCompact` keeps its last answer for the concrete model (the process exits after ~10 min idle, and a restart must not blank the gauge);
+  // with no answer yet, the settings files are read: a window the user set shows, "auto" stays on the model's full window until the CLI answers.
+  // The answer is kept with the chat (meta.cliCompact), so a chat opened after an app restart already has its ring right before its process starts.
+  // It is the answer of the process as it last ran, so it is dropped when the model is switched (the next answer follows at once), and a remembered one only
+  // counts for the model it was given for.
+  let compactGeneration = 0, cliCompact = meta.cliCompact?.usage && meta.cliCompact.model === (meta.model ?? meta.lastModel) ? { usage: meta.cliCompact.usage } : null; // cliCompact: { usage: the CLI's answer }
+  const compactFor = (model, layers) => {
+    const max = maxContextForModel(model);
+    if (meta.compactWindow === undefined || meta.compactWindow === null) {
+      const fromCli = cliCompact ? compactFromContextUsage(cliCompact.usage, max) : undefined;
+      if (fromCli !== undefined) return fromCli;
+    }
+    return resolveAutoCompact({ ...layers, model: concreteModel(model), maxWindow: max, chatWindow: meta.compactWindow });
+  };
+  // `ask`: put the question to the running CLI again (its process just started, or the setting just changed). A chat's own window (a runner's) is handed to the
+  // CLI in its --settings file, so the answer would be the same number, but it is read from the chat's meta alone: that one never depends on an answer.
+  const refreshAutoCompact = async (model = state.model, { ask = false } = {}) => {
     if (agent !== 'claude') { if (state.autoCompact) { state.autoCompact = null; publish(); } return; }
     const generation = ++compactGeneration, configDir = configDirOf();
-    const next = await readAutoCompact(configDir, cwd, concreteModel(model), maxContextForModel(model), meta.compactWindow);
-    if (generation !== compactGeneration) return;
+    if (ask && child && !protocol) {
+      const response = await control({ subtype: 'get_context_usage', detail: 'summary' }, 4000);
+      const answer = response?.subtype === 'success' ? response.response : null;
+      if (answer && typeof answer === 'object') {
+        const usage = { maxTokens: answer.maxTokens, autocompactSource: answer.autocompactSource, isAutoCompactEnabled: answer.isAutoCompactEnabled };
+        cliCompact = { usage };
+        const remembered = { model: meta.model ?? state.model ?? undefined, usage };
+        if (JSON.stringify(meta.cliCompact) !== JSON.stringify(remembered)) { meta.cliCompact = remembered; void saveMeta().catch(reportStorage); }
+      }
+    }
+    const layers = await readClaudeSettingsLayers(configDir, cwd);
+    if (generation !== compactGeneration) { if (ask && cliCompact) void refreshAutoCompact(model); return; } // a newer reading took no answer of the CLI's: take it again
+    const next = compactFor(model, layers);
     const prev = JSON.stringify(state.autoCompact), ready = JSON.stringify(next);
     if (prev !== ready) { state.autoCompact = next; publish(); }
   };
-  void refreshAutoCompact();
   // The prompt cache's clock, read from the session's transcript (the same reading the terminal's cache timer uses): `state.cache` = the last main-thread
   // request, its cache lifetime and the context size it read. Claude resets that clock at the start of every main-thread API call, so a main-thread
   // response re-reads the transcript (a subagent's usage does not), and so does a turn end or a compact. The countdown itself runs in the page.
@@ -349,6 +375,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   let lastTaskActivity = Date.now(); // the last start/end of a background task; see dropStaleTasks
   const foregroundTasks = new Set(); // Agent/Bash calls the turn is blocked on (not backgrounded): a silent turn is not idle while one runs
   const taskIds = new Map(), approvals = new Map(), controls = new Map(), steers = new Map(); // steers: uuid -> { text, images, previews } sent into a running turn, not yet taken in by it
+  void refreshAutoCompact(); // after `child` and `controls` exist: the refresh looks at both
   const subTools = new Set(); // tool calls a subagent made; their results are not this conversation's turn
   let cursorAcpUsageAt = 0, cursorStorePoll = null, cursorStoreUntil = 0, cursorSummaryCount = null, cursorManualCompact = false;
   const stopCursorStorePoll = () => { if (cursorStorePoll) { clearInterval(cursorStorePoll); cursorStorePoll = null; } };
@@ -388,7 +415,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const since = kept.findLastIndex(event => event.kind === 'divider');
     state.chatTitle = resolveChatTitle(state.segmentTitles, segmentUserEvents(kept, since));
   };
-  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, account: meta.account, lastAccount: meta.lastAccount, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, compactWindow: Number.isFinite(meta.compactWindow) ? meta.compactWindow : undefined, writeGuard: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? meta.writeGuard : undefined, worktreeBase: meta.worktreeBase || undefined, busTag: meta.busTag, role: meta.role, orch: meta.orch, adopted: meta.adopted || undefined, orchSuggestOff: meta.orchSuggestOff || undefined, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
+  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, account: meta.account, lastAccount: meta.lastAccount, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, compactWindow: Number.isFinite(meta.compactWindow) ? meta.compactWindow : undefined, cliCompact: meta.cliCompact || undefined, writeGuard: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? meta.writeGuard : undefined, worktreeBase: meta.worktreeBase || undefined, busTag: meta.busTag, role: meta.role, orch: meta.orch, adopted: meta.adopted || undefined, orchSuggestOff: meta.orchSuggestOff || undefined, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
   // Most calls (every send, every child close) find nothing changed: identical content is not written again. A failed write is forgotten so the next call retries.
   let lastMeta = null;
   const saveMeta = () => {
@@ -925,7 +952,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       }
       if (event.kind === 'session') {
         meta.sessionId = state.sessionId ?? undefined; meta.resumeAt = undefined; meta.fork = false;
-        if (agent === 'claude') void refreshAutoCompact(event.model ?? state.model);
+        if (agent === 'claude') void refreshAutoCompact(event.model ?? state.model, { ask: true }); // a new process (or a new model in it): the CLI's window is read again
         void saveMeta().catch(reportStorage); publish();
       }
       if (event.kind === 'capabilities' || event.kind === 'usage' || event.kind === 'settings' || event.kind === 'compact') publish();
@@ -963,7 +990,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
           followText = '';
           queueMicrotask(() => chatApi.send(saying, [], { by: 'ade' }).catch(error => { emit({ kind: 'error', message: error.message ?? '이어서 보내지 못했습니다.' }); publish(); }));
         }
-        if (agent === 'claude' && event.contextWindow) void refreshAutoCompact();
+        if (agent === 'claude') void refreshAutoCompact(state.model, { ask: true }); // the window an experiment sets only reaches the CLI with its first reply
         if (agent === 'claude') refreshCacheSoon();
         if (agent === 'cursor') startCursorStorePoll(Date.now() + 45_000);
         if (quiet() && restartAfterTurn) restart();
@@ -1152,7 +1179,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const layers = await readClaudeSettingsLayers(configDirOf(), cwd);
       claudeEnv = layers.env;
       const model = meta.model ?? state.model;
-      const compactNow = resolveAutoCompact({ ...layers, model: concreteModel(model), maxWindow: maxContextForModel(model), chatWindow: meta.compactWindow });
+      const compactNow = compactFor(model, layers);
       if (JSON.stringify(state.autoCompact) !== JSON.stringify(compactNow)) { state.autoCompact = compactNow; publish(); }
     }
     // shell:false and argv only: the message text never reaches a shell.
@@ -1417,7 +1444,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (agent !== 'claude') throw fault('CHAT_UNSUPPORTED', 'Auto Compact 창은 Claude 채팅에서만 바꿀 수 있습니다.', 409);
       const model = meta.model ?? state.model;
       try { await writeAutoCompact(configDirOf(), concreteModel(model), value); } catch (cause) { throw fault('INVALID_INPUT', cause.message); }
+      // A running CLI keeps the window it started with (it does not watch the settings file), so its answer would still be the old one: the file is shown
+      // until the process is replaced (the session stays), and the new process is asked.
+      cliCompact = null; meta.cliCompact = undefined;
       await refreshAutoCompact(model);
+      if (child) restartWhenQuiet();
       return { autoCompact: state.autoCompact };
     },
     // The chat's own auto compact window (a runner's; its orchestrator sets it, orchestration/runners.js): tokens, 0 for off, null to follow the user's
@@ -1897,7 +1928,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if (model !== null && !(typeof model === 'string' && /^[\w.\[\]-]{1,100}$/.test(model))) throw fault('INVALID_INPUT', '잘못된 모델입니다.');
         meta.model = model ?? undefined; lastMainModel = undefined;
         // The window reported for the previous model must not size the new one; the catalog stands in until the next result reports it.
-        if (agent === 'claude' && model !== state.model) state.contextWindow = null;
+        if (agent === 'claude' && model !== state.model) { state.contextWindow = null; cliCompact = null; meta.cliCompact = undefined; } // the window the CLI named belongs to the model it ran
         if (model === null) {
           // "Default model": the running CLI has no way to go back to its default, so it is restarted without --model (same session). Until the next
           // answer's init event reports the real model, none is shown as chosen.
@@ -1924,7 +1955,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         meta.addDirs = state.addDirs = [...new Set(addDirs)];
         if (child) { restartWhenQuiet(); }
       }
-      if (model !== undefined) void refreshAutoCompact(state.model);
+      if (model !== undefined) void refreshAutoCompact(state.model, { ask: true });
       await saveMeta(); publish();
     },
     // The state to start a Branch from: the transcript up to one assistant message, and the settings that make `claude` resume there as a fork.

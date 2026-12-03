@@ -1,15 +1,22 @@
 // Minimal fake `claude -p` stream-json child: prints init, then answers every user line with one text message and a result.
 import readline from 'node:readline';
 const send = message => process.stdout.write(JSON.stringify(message) + '\n');
-let subTimer = null;
+let subTimer = null, seenUser = false;
 const stopSub = () => { clearInterval(subTimer); subTimer = null; };
 const usage = { input_tokens: 1, output_tokens: 1 };
 const result = (text, cost = 0.01) => send({ type: 'result', is_error: false, result: text, session_id: 'fake-session', total_cost_usd: cost, duration_ms: 5, num_turns: 1 });
-send({ type: 'system', subtype: 'init', session_id: 'fake-session', model: 'fake-model', permissionMode: 'default', slash_commands: ['compact'], tools: ['Bash'] });
+send({ type: 'system', subtype: 'init', session_id: 'fake-session', model: process.env.FAKE_MODEL || 'fake-model', permissionMode: 'default', slash_commands: ['compact'], tools: ['Bash'] });
 readline.createInterface({ input: process.stdin }).on('line', line => {
   let message; try { message = JSON.parse(line); } catch { return; }
   if (message.type === 'control_request' && message.request?.subtype === 'set_permission_mode') {
     send({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: { permissionMode: message.request.mode } } });
+    return;
+  }
+  // `get_context_usage`: what the CLI says its Auto Compact window is. FAKE_CONTEXT_USAGE is the answer before the first user line, FAKE_CONTEXT_USAGE_AFTER the one after it
+  // (the real CLI reports its model's whole window until the first reply, then the window an experiment sets).
+  if (message.type === 'control_request' && message.request?.subtype === 'get_context_usage') {
+    const raw = (seenUser && process.env.FAKE_CONTEXT_USAGE_AFTER) || process.env.FAKE_CONTEXT_USAGE;
+    send({ type: 'control_response', response: raw ? { subtype: 'success', request_id: message.request_id, response: JSON.parse(raw) } : { subtype: 'error', request_id: message.request_id, error: 'unsupported' } });
     return;
   }
   // The CLI hands a question to its host as a can_use_tool request and continues once the host's control_response comes back.
@@ -20,6 +27,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     return;
   }
   if (message.type !== 'user') return;
+  seenUser = true;
   const said = message.message?.content?.find?.(part => part.type === 'text')?.text;
   // A subagent that keeps emitting after the main turn has ended, until the next user line. The main thread is idle the whole time.
   if (said === 'subrun') {

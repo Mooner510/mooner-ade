@@ -21,8 +21,11 @@ export function modelSettingsFor(model, settings) {
   if (!model || !settings?.modelSettings || typeof settings.modelSettings !== 'object') return null;
   const map = settings.modelSettings;
   if (map[model]) return map[model];
+  // The CLI matches the canonical name against the [1m] spelling too (writeAutoCompact saves under the name without it).
+  const bare = model.replace(/\[[^\]]*\]$/, '');
+  if (bare !== model && map[bare]) return map[bare];
   const keys = Object.keys(map).sort((a, b) => b.length - a.length);
-  const hit = keys.find(key => model === key || model.startsWith(`${key}-`));
+  const hit = keys.find(key => bare === key || bare.startsWith(`${key}-`));
   return hit ? map[hit] : null;
 }
 
@@ -55,6 +58,23 @@ export function resolveAutoCompact({ settings = {}, env = {}, model, maxWindow =
   if (perModel?.autoCompactWindow != null) source = 'modelSettings';
   else if (get('CLAUDE_CODE_AUTO_COMPACT_WINDOW')) source = 'env';
   return { window, maxWindow: max, auto: false, source };
+}
+
+// The window the running CLI itself works with, from its answer to the `get_context_usage` control request (no model call; it works mid-turn). It is the
+// only place that knows an "auto" window: Claude Code tunes it per model, account and experiment (a patch can move it, e.g. to 400k, with the settings
+// file still saying "auto"). `maxTokens` is the window the compact threshold is taken from; `autocompactSource` is where it came from
+// ("env", "settings", "experiment", "model-default", ...). Returns undefined for an answer that cannot be read, null when auto compact is off or the
+// window is the model's whole window (the gauge would duplicate it), else the window the gauge is drawn against.
+export function compactFromContextUsage(usage, maxWindow) {
+  if (!usage || typeof usage !== 'object') return undefined;
+  const window = Number(usage.maxTokens);
+  if (!Number.isFinite(window) || window <= 0) return undefined;
+  if (usage.isAutoCompactEnabled === false) return null;
+  // The CLI's window cannot exceed the model's: a guess below it (an alias before the first reply) gives way.
+  const max = Math.max(Number.isFinite(maxWindow) && maxWindow > 0 ? maxWindow : 0, window);
+  if (window >= max) return null;
+  const source = typeof usage.autocompactSource === 'string' ? usage.autocompactSource : 'cli';
+  return { window: Math.round(window), maxWindow: max, auto: source !== 'env' && source !== 'settings', source };
 }
 
 export async function readClaudeSettingsLayers(configDir, cwd) {

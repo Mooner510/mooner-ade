@@ -33,7 +33,7 @@ macOS의 기본 데이터 경로는 `~/Library/Application Support/mooner-ade`, 
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code 계정 폴더(설정·세션 기록·인증). 채팅 계정(configDir)이 따로 있으면 그것이 우선. 세션 통계·캐시 타이머·사용 한도 조회가 이 폴더를 읽는다 |
 | `CODEX_HOME` | `~/.codex` | Codex 계정 폴더(`auth.json`, 세션 기록). 사용 한도 조회와 Codex 채팅이 읽는다 |
 | `CLAUDE_CODE_EFFORT_LEVEL` | 없음 | Claude Code의 Effort. 설정 파일의 값보다 우선. 채팅을 시작하기 전 상태 줄 표시에만 쓰이고, 실제 적용은 CLI가 한다 |
-| `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | 없음 | Auto Compact 창 크기. 직접 지정하면 ADE가 게이지에서 정한 auto 창 대신 이 값을 따른다 |
+| `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | 없음 | Auto Compact 창 크기. 직접 지정하면 게이지가 이 값을 따른다(실행 중인 CLI가 `get_context_usage`로 알려 주는 창이 기준이고, 프로세스가 없으면 이 값을 직접 읽는다) |
 | `CLAUDE_CODE_MCP_STARTUP_WAIT_MS` | `3000` (Chat만) | Claude Chat이 첫 메시지 전에 MCP 서버 연결을 기다리는 최대 시간(ms). 느리거나 응답 없는 MCP 서버(예: 외부 커넥터)가 있어도 첫 응답이 최대 30초 지연되지 않도록 ADE가 3초로 제한한다. 직접 지정하면 그 값을 따른다 |
 | `LC_CTYPE` | `C.UTF-8` (Windows, 로케일 변수가 하나도 없을 때만, Chat 에이전트 전체) | 에이전트의 Bash 도구가 쓰는 Git Bash는 로그인 셸이 아니라 로케일이 비어 있어, `ls`가 한글 이름을 `'존'$'\236'…` 같은 바이트로 출력합니다. 인코딩만 UTF-8로 맞추고 메시지 언어(`LANG`, `LC_MESSAGES`)는 바꾸지 않습니다. 사용자가 `LANG`·`LC_ALL`·`LC_CTYPE` 중 하나라도 두면 그대로 둡니다(`withUtf8Ctype`). |
 | `CLAUDE_CODE_ARTIFACT` | 없음 | ADE가 Claude 채팅의 Artifact 도구를 켤 때 `1`로 넣는 값입니다. 메시지에 `artifact`·`아티팩트`가 있거나 설정 "Artifact 항상 켜기"가 켜졌을 때 설정되며, 한 번 켠 채팅은 다시 시작해도 유지됩니다. 사용자가 직접 설정하는 변수가 아닙니다. [채팅 기능 정리](CHAT_MODE_FEATURES.md) §7 |
