@@ -2077,6 +2077,9 @@ async function route(action, input, project, plugin = null) {
         scanned.promise.catch(() => { if (commandMeta.get(metaKey) === scanned) commandMeta.delete(metaKey); });
         if (commandMeta.size > 32) commandMeta.delete(commandMeta.keys().next().value);
       }
+      // `quick`: a new Claude chat has no names yet and the CLI's init (claudeInit) takes seconds, up to 25. The command files answer at once so the first `/` already
+      // lists the skills; the menu asks again without `quick` for the CLI's own list.
+      if (input.quick === true && agent === 'claude' && !extraNames.length) return withPluginCommands(await listCommands(cwd, os.homedir(), { env, names: [], agent, probe: false, metadata: await scanned.promise }), pluginSlash);
       const key = JSON.stringify([agent, cwd, configDir, extraNames]);
       let cached = commandsProbes.get(key);
       if (!cached || input.refresh === true || cached.scanned !== scanned || Date.now() - cached.at > 600_000) {

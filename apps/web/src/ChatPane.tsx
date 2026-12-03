@@ -1449,9 +1449,12 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const slashKey = state.slashCommands.join('\n');
   useEffect(() => {
     if (!view.ready) return;
-    let alive = true;
+    let alive = true, full = false;
+    const input = { projectId: ctxRef.current.projectId, agent, ...(leaf.cwd ? { path: leaf.cwd } : {}) };
     // A remote device holding this list gets `unchanged` back (transport.ts cachedCall).
-    void cachedCall<CommandInfo[]>('chat/commands', { projectId: ctxRef.current.projectId, agent, ...(leaf.cwd ? { path: leaf.cwd } : {}), ...(slashKey ? { names: slashKey.split('\n') } : {}) }).then(list => { if (alive) setCommands(list); }, () => {});
+    void cachedCall<CommandInfo[]>('chat/commands', { ...input, ...(slashKey ? { names: slashKey.split('\n') } : {}) }).then(list => { full = true; if (alive) setCommands(list); }, () => {});
+    // Without names the server waits for the CLI's own list (seconds): the first `/` shows the skills from the command files meanwhile.
+    if (!slashKey && agent === 'claude') void cachedCall<CommandInfo[]>('chat/commands', { ...input, quick: true }).then(list => { if (alive && !full) setCommands(list); }, () => {});
     return () => { alive = false; };
   }, [agent, leaf.cwd, slashKey, view.ready]);
 
