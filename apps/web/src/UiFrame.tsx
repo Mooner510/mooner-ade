@@ -5,7 +5,7 @@ import { MIN_HEIGHT, parseFrameMessage, sendGate, THEME_VARS } from './ui-frame-
 // The chat pane provides its id (so `ade.send` reaches the right chat) and whether the feature is on; without it a block stays a plain code block.
 // A report of the orchestration mode shows the same blocks outside a chat (orchestration/ReportBlocks.tsx): `sendTo` is the chat a form's answer goes to
 // (the orchestrator's, not the runner's that wrote the block) and `mediaUrl` where a picture kept with the report is read from.
-export const ChatUiContext = createContext<{ projectId: string; chatId: string; enabled: boolean; fileChipLabel: 'path' | 'name'; sendTo?: string; mediaUrl?(src: string): string } | null>(null);
+export const ChatUiContext = createContext<{ projectId: string; chatId: string; enabled: boolean; fileChipLabel: 'path' | 'name'; sendTo?: string; mediaUrl?(src: string): string; orchMedia?: { id: string; report: string; asset: string } } | null>(null);
 
 const themeNow = () => {
   const root = document.documentElement, css = getComputedStyle(root);

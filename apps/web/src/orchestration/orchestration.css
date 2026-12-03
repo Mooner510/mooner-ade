@@ -237,6 +237,7 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-app figcaption small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: var(--mono); font-size: 11px; }
 .orch-app figcaption .icon-btn:first-of-type { margin-left: auto; }
 .orch-app iframe { display: block; width: 100%; height: min(520px, 60vh); border: 0; background: #fff; }
+.orch-app-away { margin: 0; padding: 10px 12px; color: var(--muted); font-size: 12px; }
 
 /* ---- projects: the list under the tasks, and one project's worktree rule, notes and claims (ProjectPanel.tsx) ---- */
 .orch-projects h3, .orch-notes h3, .orch-claims h3 { margin: 0; color: var(--faint); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; }
@@ -315,3 +316,24 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-usage-account h4 .plan { font-style: normal; padding: 0 7px; border-radius: 9px; background: var(--hover); color: var(--muted); font-size: 11px; font-weight: 400; }
 .orch-usage-account .usage-note { margin: 0; }
 .orch-usage-detail header + .orch-usage-account { border-top: 0; padding-top: 0; }
+
+/* ---- a phone (760px and narrower, mobile.ts): a top bar, and the conversation or the board at a time (OrchestrationView `data-mpane`) ---- */
+.orch-empty { margin: auto; padding: 24px; max-width: 360px; color: var(--muted); font-size: 13px; line-height: 1.5; text-align: center; }
+@media (max-width: 760px) {
+  .orch-mhead { flex: none; height: calc(48px + env(safe-area-inset-top, 0px)); display: flex; align-items: center; gap: 6px; padding: env(safe-area-inset-top, 0px) max(6px, var(--win-edge, 0px)) 0 max(6px, var(--win-left, 0px)); border-bottom: 1px solid var(--border); background: var(--bg); }
+  .orch-mhead .bar-icon { width: 34px; height: 34px; }
+  .orch-mhead-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; }
+  .orch-mtabs { flex: none; display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--surface); border: 1px solid var(--border); }
+  .orch-mtabs [role=tab] { height: 30px; display: inline-flex; align-items: center; gap: 5px; padding: 0 12px; border: 0; border-radius: 7px; color: var(--muted); font-size: 13px; font-weight: 600; touch-action: manipulation; }
+  .orch-mtabs [role=tab][aria-selected=true] { color: var(--fg); background: var(--raised); box-shadow: 0 0 0 1px var(--border-strong); }
+  .orch-body[data-mpane=talk] { grid-template: "talk" minmax(0, 1fr) / minmax(0, 1fr) !important; }
+  .orch-body[data-mpane=board] { grid-template: "main" minmax(0, 1fr) / minmax(0, 1fr) !important; }
+  .orch-body[data-mpane=talk] > .orch-main, .orch-body[data-mpane=board] > .orch-talk { display: none; }
+  .orch-body[data-mpane] > .orch-talk { border: 0 !important; }
+  .orch-body[data-mpane] .orch-resizer { display: none; }
+  /* The board is the whole screen: what waits on the user may take what it needs, and the task scrolls under it. */
+  .orch-body[data-mpane=board] > .orch-main { overflow-y: auto; }
+  .orch-body[data-mpane=board] .orch-inbox { max-height: none; }
+  /* A runner's conversation covers the screen. */
+  .orch-drawer { width: 100%; min-width: 0; border-left: 0; box-shadow: none; }
+}

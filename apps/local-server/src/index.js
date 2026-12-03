@@ -56,7 +56,7 @@ import { createOrchStore } from './orchestration/store.js';
 import { createReports } from './orchestration/reports.js';
 import { appFrameCsp, appFrameHtml, appUrl } from './orchestration/app-frame.js';
 import { createOrchRoutes } from './orchestration/routes.js';
-import { LEGACY_MODEL, effective, orchestrationSettings } from './orchestration/settings.js';
+import { LEGACY_MODEL, effective, orchestrationSettings, validOrchestrationSettings } from './orchestration/settings.js';
 import { devFolderCandidates } from './orchestration/discover.js';
 import { createRunners } from './orchestration/runners.js';
 import { createInbox } from './orchestration/inbox.js';
@@ -573,6 +573,21 @@ async function adoptChats(project) {
       .catch(error => console.warn(`채팅 ${chatId}을 이어받지 못했습니다: ${error.message}`));
   }
 }
+// A change to the saved settings made away from the window (an agent's ade-control, a remote device's orchestration settings): it lands in
+// app-state.json and reaches the open windows at once (`settings/changed`, which the window lays over what it holds). `change(current)` -> { settings, changed }.
+async function writeSettings(change) {
+  const file = path.join(dataRoot, 'app-state.json');
+  const changed = await registryWrite(async () => {
+    const state = await readJson(file, { version: 1, openProjects: [], activeProjectId: '', settings: null });
+    const { settings, changed } = change(state.settings ?? {});
+    const next = validateAppState({ ...state, settings });
+    await writeJson(file, next);
+    applyAppState(next);
+    return changed;
+  });
+  for (const socket of clients) send(socket, { type: 'settings/changed', settings: changed });
+  return changed;
+}
 // ---- the orchestration mode (docs/ORCHESTRATOR.md) ----
 // The orchestrators' own chats live in one internal project whose folder is ADE's (`<dataRoot>/orchestration/home`); each chat runs in its own
 // empty subfolder. Everything else about an orchestrator is in the store.
@@ -581,10 +596,11 @@ async function orchHome() {
   await fs.mkdir(orchStore.homeRoot, { recursive: true, mode: 0o700 });
   return openProject(orchStore.homeRoot, { internal: true });
 }
-// Every window hears it (never a plugin's session): the list, a board or what waits on the user changed. `events` are what a window may notify about.
+// Every window and remote device hears it (no other plugin's session): the list, a board or what waits on the user changed. `events` are what a
+// window may notify about; the remote plugin also turns them into pushes for a phone that is not connected. A remote session gets it through its contract.
 function orchChanged(events = []) {
   const message = { type: 'orch/changed', ...(events.length && { events }) };
-  for (const socket of clients) if (!socket.workspaceContract) send(socket, message);
+  for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, message);
 }
 // An orchestrator made before 0.7.0-beta9 started on opus with high effort, the old default. Once, it moves to what the settings name now, unless the
 // user picked that model in the settings or changed the chat's own model since (then it is not the old default). `model-moved.json` lists the ones done.
@@ -598,6 +614,13 @@ async function moveOffLegacyModel(entry, chat) {
 }
 const orchHost = {
   settings: () => orchSettings,
+  // From a remote device: the whole value, exactly as the window would save it (anything else is refused, not quietly changed).
+  setSettings: async value => {
+    if (value === undefined || !validOrchestrationSettings(value)) throw fault('INVALID_INPUT', '오케스트레이션 설정이 올바르지 않습니다.');
+    await writeSettings(current => ({ settings: { ...current, orchestration: value }, changed: { orchestration: value } }));
+    orchChanged();
+  },
+  media: (opened, input) => remoteMedia.read(opened, input),
   home: orchHome,
   openChat: (home, entry, defaults = {}) => home.chatOpen(async () => {
     const open = home.chats.get(entry.chatId);
@@ -1492,19 +1515,7 @@ async function route(action, input, project, plugin = null) {
   // The built-in ADE control plugin (apps/desktop/builtin-plugins/ade-control) reads and changes settings for an agent. A change lands in
   // app-state.json and reaches the open windows at once (`settings/changed`); settings that move trust or permissions are refused (ui-state.js).
   if (action === 'settings/get') return { settings: (await readJson(path.join(dataRoot, 'app-state.json'), {}))?.settings ?? {}, locked: [...SETTINGS_LOCKED] };
-  if (action === 'settings/patch') {
-    const file = path.join(dataRoot, 'app-state.json');
-    const changed = await registryWrite(async () => {
-      const state = await readJson(file, { version: 1, openProjects: [], activeProjectId: '', settings: null });
-      const { settings, changed } = patchSettings(state.settings ?? {}, input.settings);
-      const next = validateAppState({ ...state, settings });
-      await writeJson(file, next);
-      applyAppState(next);
-      return changed;
-    });
-    for (const socket of clients) send(socket, { type: 'settings/changed', settings: changed });
-    return { changed };
-  }
+  if (action === 'settings/patch') return { changed: await writeSettings(current => patchSettings(current, input.settings)) };
   if (action === 'project/close') {
     if (!project || project.internal) throw fault('NOT_FOUND', '프로젝트를 찾을 수 없습니다.', 404);
     await closeProject(project, { force: input.force === true, keepRunners: true });

@@ -17,6 +17,8 @@ import { callTool, toolsFor } from '../apps/local-server/src/orchestration/tools
 import { openProjectMedia } from '../apps/local-server/src/project-files.js';
 import { LocalWorkspace } from '../apps/local-server/src/runtime.js';
 import { fault } from '../apps/local-server/src/files.js';
+import { createOrchRoutes } from '../apps/local-server/src/orchestration/routes.js';
+import { createRemoteMedia } from '../apps/local-server/src/remote-media.js';
 
 const run = promisify(execFile);
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
@@ -122,6 +124,13 @@ test('a picture is copied into the report and served from there; nothing outside
   for (const bad of ['../report.json', 'report.json', '../../ledger.json', 'aaaaaaaaaaaa.png', `${copy.asset}/..`, '']) await assert.rejects(r.reports.media(r.entry.id, made.report, bad), { code: 'NOT_FOUND' }, bad);
   await assert.rejects(r.reports.media(r.entry.id, '../..', copy.asset), { code: 'NOT_FOUND' });
   await assert.rejects(r.reports.read(r.entry.id, 'report-9'), { code: 'NOT_FOUND' });
+  // A remote device cannot reach /orch-media: it gets the same file through `orch/media`, read the way `chat/media` reads (remote-media.js).
+  const remoteMedia = createRemoteMedia(), route = createOrchRoutes({ store: r.store, reports: r.reports, host: { media: (opened, input) => remoteMedia.read(opened, input) } });
+  const whole = await route('orch/media', { id: r.entry.id, report: made.report, asset: copy.asset }, 'mooner-remote');
+  assert.deepEqual([whole.type, whole.size, Buffer.from(whole.data, 'base64').equals(PNG)], ['image/png', PNG.length, true]);
+  assert.deepEqual(Object.keys(await route('orch/media', { id: r.entry.id, report: made.report, asset: copy.asset, info: true }, 'mooner-remote')).sort(), ['size', 'type', 'version']);
+  for (const bad of ['../report.json', 'aaaaaaaaaaaa.png']) await assert.rejects(route('orch/media', { id: r.entry.id, report: made.report, asset: bad }, 'mooner-remote'), { code: 'NOT_FOUND' }, bad);
+  await assert.rejects(route('orch/media', { id: r.entry.id, report: made.report, asset: copy.asset }, 'example'), { code: 'FORBIDDEN' });
 });
 
 test('a diff is read when the block is made and kept: from Git, between commits, or from two texts', async t => {

@@ -141,6 +141,12 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
 
 ADE, 그다음 플러그인이다. 앱 변경은 없다(페이지 CSP는 매니페스트로 가므로 `media-src 'self' blob:`도 ADE가 준다).
 
+`chat/media`와 `git/show`는 한동안 플러그인 계약(`apps/plugin-api/v1/workspace-requests.json`)에 빠져 있어, 플러그인이 허용해도 ADE가 `NOT_FOUND`를 줬다. 지금은 계약에 있다.
+
+## 오케스트레이션 모드
+
+원격 창과 폰도 PC와 같은 오케스트레이션 화면을 쓴다. 권한, 기기별 모드, 전역 설정 저장, 보고서 미디어(`orch/media`), 폰 배치, 푸시는 docs/ORCHESTRATOR.md "원격과 폰"에 있다. `can('orch/state')`가 거짓인 옛 플러그인에서는 스위치가 숨는다. 배포는 ADE, 그다음 플러그인이다.
+
 ## 화면 배치 (`mobile.ts`, `mobile.css`)
 
 폭이 760px 이하이면 데스크톱 창이라도 같은 배치가 된다.
@@ -150,7 +156,7 @@ ADE, 그다음 플러그인이다. 앱 변경은 없다(페이지 CSP는 매니�
 - **터미널 보조 키 줄**: Esc, Tab, sticky Ctrl, 방향키, ^C 등을 둔다. 길게 누르면 기존 context menu가 열린다(Android의 contextmenu).
 - **Git, 파일 트리, 오른쪽 패널**: 작업 영역을 덮는다. 설정, 프로젝트 선택, 폴더 선택은 전체 화면으로 뜬다.
 - **폴더 선택**: 폰은 PC의 시스템 대화상자를 볼 수 없다. 그래서 `fs/folders`로 PC 폴더를 페이지 안에서 탐색한다(`remote-folder.tsx`).
-- **뒤로 가기 제스처**: 열린 대화상자, 서랍 순으로 닫는다. 닫을 것이 없으면 PC 목록으로 돌아간다.
+- **뒤로 가기 제스처**: 열린 대화상자, (오케스트레이션 모드면 러너 서랍과 보드,) 서랍 순으로 닫는다. 닫을 것이 없으면 PC 목록으로 돌아간다.
 
 ## 검증
 

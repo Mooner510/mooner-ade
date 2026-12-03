@@ -3,6 +3,7 @@
 // orchestrator's choice), the notes runners wrote for the next one (read as Markdown, edited as text), and who holds which files right now.
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { api, basename } from '../api';
+import { can } from '../transport';
 import { Icon, IconButton } from '../Icon';
 import { Markdown } from '../Markdown';
 import type { Board, BoardClaim, BoardProject } from './store';
@@ -51,11 +52,11 @@ export const ProjectDetail = memo(function ProjectDetail({ board, project, onClo
     <header className="orch-pane-head"><Icon name="folder" size={14} /><strong>{basename(project.root)}</strong><small title={project.root}>{project.root}</small><IconButton icon="x" label="닫기" onClick={onClose} /></header>
     <div className="orch-detail-scroll">
       <div className="orch-field"><span id="orch-worktree-label">러너의 worktree</span>
-        <span className="orch-seg" role="radiogroup" aria-labelledby="orch-worktree-label">{RULES.map(item => <button key={item.id} type="button" role="radio" aria-checked={rule === item.id} onClick={() => { if (rule !== item.id) setRule(item.id); }}>{item.label}</button>)}</span>
+        <span className="orch-seg" role="radiogroup" aria-labelledby="orch-worktree-label">{RULES.map(item => <button key={item.id} type="button" role="radio" aria-checked={rule === item.id} disabled={!can('orch/project/prefs')} onClick={() => { if (rule !== item.id) setRule(item.id); }}>{item.label}</button>)}</span>
       </div>
       <section className="orch-notes" aria-label="프로젝트 메모">
         <header><h3>프로젝트 메모</h3>
-          {draft === null ? <IconButton icon="edit" label="편집" disabled={!saved} onClick={() => setDraft(saved?.notes ?? '')} />
+          {draft === null ? can('orch/project/notes') && <IconButton icon="edit" label="편집" disabled={!saved} onClick={() => setDraft(saved?.notes ?? '')} />
             : <span className="orch-actions"><button type="button" className="secondary" disabled={busy} onClick={() => setDraft(null)}>취소</button><button type="button" className="primary" disabled={busy || draft.length > NOTES_MAX} onClick={save}>저장</button></span>}
         </header>
         {draft !== null ? <textarea className="orch-notes-edit" aria-label="프로젝트 메모" value={draft} maxLength={NOTES_MAX} autoFocus spellCheck={false} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === 's') { event.preventDefault(); save(); } }} />
@@ -66,7 +67,7 @@ export const ProjectDetail = memo(function ProjectDetail({ board, project, onClo
           <Icon name={claim.kind === 'dir' ? 'folder' : 'file'} size={13} /><code title={`${claim.folder}/${claim.path}`}>{where(claim)}</code>
           <span>{claim.runner || '러너'}{claim.orchestrator ? ` (${claim.orchestrator})` : ''}</span>
           {claim.note && <small>{claim.note}</small>}
-          <IconButton icon="x" label="선점 해제" onClick={() => void api('orch/claim/release', { id: board.id, claim: claim.id }).catch(report)} />
+          {can('orch/claim/release') && <IconButton icon="x" label="선점 해제" onClick={() => void api('orch/claim/release', { id: board.id, claim: claim.id }).catch(report)} />}
         </li>)}</ul>
       </section>}
     </div>

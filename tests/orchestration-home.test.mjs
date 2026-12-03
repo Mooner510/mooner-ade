@@ -30,13 +30,17 @@ async function boot(t, data, env = {}) {
     assert.equal(response.status, expected, `${action}: ${JSON.stringify(value)}`);
     return value;
   };
-  // A plugin's workspace session, the way the app relays it.
-  let ids = 0;
+  // A plugin's workspace session, the way the app relays it. `heard(predicate)`: the next event the session got that matches.
+  let ids = 0, sessions = 0;
   const until = async predicate => { const end = Date.now() + 20_000; while (Date.now() < end) { const index = messages.findIndex(predicate); if (index >= 0) return messages.splice(index, 1)[0]; await new Promise(resolve => setTimeout(resolve, 25)); } throw new Error('timeout'); };
   const plugin = name => {
+    const session = `s${++sessions}`;
     const send = (op, extra = {}) => child.send({ type: 'plugin/workspace', plugin: name, apiVersion: 1, generation: 'generation-one', op, ...extra });
-    send('open', { session: 's1' });
-    return async (action, input = {}) => { const id = ++ids; send('api', { session: 's1', id, action, input }); return until(message => message.type === 'plugin/workspace' && message.op === 'api-result' && message.id === id); };
+    send('open', { session });
+    const call = async (action, input = {}) => { const id = ++ids; send('api', { session, id, action, input }); return until(message => message.type === 'plugin/workspace' && message.op === 'api-result' && message.id === id); };
+    call.heard = predicate => until(message => message.type === 'plugin/workspace' && message.op === 'message' && message.plugin === name && message.session === session && predicate(JSON.parse(message.text)));
+    call.messages = () => messages.filter(message => message.type === 'plugin/workspace' && message.op === 'message' && message.plugin === name && message.session === session).map(message => JSON.parse(message.text));
+    return call;
   };
   return { origin, cookie, api, plugin, stop };
 }
@@ -83,10 +87,37 @@ test('an orchestrator is a chat of ADE\'s own project: made from the window, kep
     assert.equal((await first.api(action, { projectId: empty.homeId, ...body }, 403)).error.code, 'FORBIDDEN', action);
   await first.api('project/close', { projectId: empty.homeId }, 404);
 
-  // The user's own actions only. A plugin an agent or a remote device speaks through cannot list, make or change an orchestrator.
+  // The user's own actions only: the window's and a remote device's (the built-in remote plugin). A plugin an agent speaks through cannot list,
+  // make or change an orchestrator.
   const stranger = first.plugin('example'), carrier = first.plugin('orchestrator');
-  for (const action of ['orch/state', 'orch/create', 'orch/config/set', 'orch/delete', 'orch/tool']) assert.equal((await stranger(action, { id: made.id })).error.code, 'NOT_FOUND', action);
-  for (const action of ['orch/state', 'orch/create', 'orch/delete']) assert.equal((await carrier(action, { id: made.id })).error.code, 'NOT_FOUND', `the built-in plugin only carries tool calls: ${action}`);
+  for (const action of ['orch/state', 'orch/create', 'orch/config/set', 'orch/delete', 'orch/settings/set']) assert.equal((await stranger(action, { id: made.id })).error.code, 'FORBIDDEN', action);
+  assert.equal((await stranger('orch/tool', { id: made.id })).error.code, 'NOT_FOUND');
+  for (const action of ['orch/state', 'orch/create', 'orch/delete']) assert.equal((await carrier(action, { id: made.id })).error.code, 'FORBIDDEN', `the built-in plugin only carries tool calls: ${action}`);
+  const remote = first.plugin('mooner-remote');
+  const seen = await remote('orch/state');
+  assert.ok(seen.ok, JSON.stringify(seen));
+  assert.deepEqual(seen.value.orchestrators.map(item => [item.id, item.roots]), [[made.id, []]]);
+  assert.equal((await remote('orch/board', { id: made.id })).value.id, made.id);
+  assert.equal((await remote('orch/tool', { self: { projectId: empty.homeId, chatId: made.chatId }, name: 'overview' })).error.code, 'NOT_FOUND', 'the tools stay the built-in plugin\'s');
+  assert.equal((await remote('snapshot', { projectId: empty.homeId })).value.chats.find(item => item.id === made.chatId).state.role, 'orchestrator');
+  // It hears what the windows hear (through its contract), and no other plugin does.
+  const renamed = remote.heard(message => message.type === 'orch/changed');
+  assert.equal((await remote('orch/update', { id: made.id, title: '원격 이름' })).value.title, '원격 이름');
+  await renamed;
+  assert.ok(!stranger.messages().some(message => message.type === 'orch/changed') && !carrier.messages().some(message => message.type === 'orch/changed'));
+  // The app-wide settings: a remote device keeps none of its own, so it saves the whole value here and every window takes it at once.
+  const whole = { ...seen.value.settings, notify: { ...seen.value.settings.notify, done: false } };
+  const told = remote.heard(message => message.type === 'orch/changed');
+  assert.equal((await remote('orch/settings/set', { settings: whole })).value.settings.notify.done, false);
+  await told;
+  for (let tries = 0; tries < 100 && !heard.some(message => message.type === 'settings/changed'); tries++) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(heard.find(message => message.type === 'settings/changed').settings.orchestration.notify.done, false);
+  assert.equal((await first.api('orch/state')).settings.notify.done, false);
+  assert.equal(JSON.parse(await readFile(join(data, 'app-state.json'), 'utf8')).settings.orchestration.notify.done, false);
+  assert.equal(remote.messages().some(message => message.type === 'settings/changed'), false, 'the settings event is the windows\'; a device reads orch/state again');
+  assert.equal((await remote('orch/settings/set', { settings: { ...whole, runners: { maxActive: 999, keepDays: 7 } } })).error.code, 'INVALID_INPUT', 'never quietly changed');
+  assert.equal((await remote('orch/settings/set', { settings: { ...whole, surprise: 1 } })).error.code, 'INVALID_INPUT');
+  assert.equal((await remote('orch/media', { id: made.id, report: 'none', asset: 'a.png' })).error.code, 'NOT_FOUND');
   // The tools are asked for by the built-in plugin with the chat's ids; the role is read from the chat's record.
   // And the ids count only with the key ADE wrote into that chat's own MCP file: naming another chat's ids gets nothing.
   const key = await keyOf(data, empty.homeId, made.chatId);

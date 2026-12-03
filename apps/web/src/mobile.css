@@ -237,7 +237,7 @@
 }
 
 /* A phone paired for viewing (transport.ts readOnly): everything stays visible and live, the controls that change something are gone. */
-[data-remote="view"] :is(.chat-dock, .plan-actions, .chat-approval footer, .chat-q-options, .chat-q-input, .term-keys, .split-button, .pane-actions, .folder-actions, .ptab-close, .chat-msg-actions) { display: none !important; }
+[data-remote="view"] :is(.chat-dock, .plan-actions, .chat-approval footer, .chat-question footer, .chat-q-options, .chat-q-input, .term-keys, .split-button, .pane-actions, .folder-actions, .ptab-close, .chat-msg-actions) { display: none !important; }
 
 /* A phone's chat rows come in without animating their height and padding: those are layout properties, so every new row cost a layout per frame. */
 html[data-remote-client="phone"] .chat-thread .chat-row[data-enter], html[data-remote-client="phone"] .chat-thread .chat-row[data-enter] > div { animation: none; }

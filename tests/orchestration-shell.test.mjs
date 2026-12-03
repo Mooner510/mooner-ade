@@ -72,10 +72,10 @@ test('the dev folder proposal: where the known projects lie and the usual folder
   assert.deepEqual(await devFolderCandidates({ home: path.join(home, 'none') }), []);
 });
 
-test('the shell: one switch, the projects stay mounted, and a remote window gets neither', async () => {
+test('the shell: one switch, the projects stay mounted, and a remote window has them only when its PC lets it ask', async () => {
   const main = await read('../apps/web/src/main.tsx'), view = await read('../apps/web/src/orchestration/OrchestrationView.tsx'), css = await read('../apps/web/src/orchestration/orchestration.css');
-  assert.match(main, /const mode = isRemote \? 'ade' : settings\.appMode/, 'a remote window is always the ADE screen (the orchestration mode is this PC only for now)');
-  assert.match(main, /useOrchestration\(booted && !isRemote\)/);
+  assert.match(main, /const mode = orchHere \? settings\.appMode : 'ade'/, 'a remote window whose PC\'s plugin does not allow orch/state stays on the ADE screen');
+  assert.match(main, /useOrchestration\(booted && orchHere\)/);
   assert.match(main, /active=\{!orchestrating && entry\.root === current\}/, 'a project is hidden, not unmounted: terminals and chats keep running');
   assert.match(main, /<div className="folders" hidden=\{orchestrating\}/);
   assert.match(css, /\.folders\[hidden\] \{ display: none; \}/, 'the tree\'s own display rule would beat the attribute');
