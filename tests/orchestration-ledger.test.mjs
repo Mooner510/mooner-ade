@@ -70,6 +70,15 @@ test('the tools: tasks and decisions for an orchestrator, task_done for a runner
   for (const [role, name] of [['orchestrator', 'runner_start'], ['orchestrator', 'overview'], ['runner', 'task_step'], ['runner', 'task_done']]) assert.deepEqual(toolsFor(role).find(tool => tool.name === name)._meta, { 'anthropic/alwaysLoad': true }, name);
   assert.equal(toolsFor('orchestrator').find(tool => tool.name === 'runner_limits')._meta, undefined, 'a rare one is still searched for');
   assert.match(RUNNER_PROMPT, /call task_done with one or two lines/);
+  // One runner per repository: a runner never reaches into another one (measured: 117 of 120 commands started with cd in a runner that did three).
+  assert.match(ORCHESTRATOR_PROMPT, /One runner works in one repository[^\n]*one runner per repository[^\n]*task_id for the others/);
+  assert.match(RUNNER_PROMPT, /You work in this one repository[^\n]*never edit it or make a worktree of it yourself[^\n]*task_done/);
+  assert.match(toolsFor('orchestrator').find(tool => tool.name === 'runner_start').description, /one runner in each, on the same task/);
+  // Runners sharing a task leave each other's steps alone (measured: each marked the other repository's step skipped).
+  assert.match(RUNNER_PROMPT, /Mark only the steps that are your work[^\n]*leave their steps as they are/);
+  // A runner checks what it changed; the full suite is CI's (measured: a 9-minute full run and a 5-minute one in one runner).
+  assert.match(ORCHESTRATOR_PROMPT, /never ask for the full test suite[^\n]*CI runs the full suite on the pull request[^\n]*screenshot only when the change shows on screen/);
+  assert.match(RUNNER_PROMPT, /Check what you changed, not everything[^\n]*Leave the full test suite[^\n]*to CI on the pull request, even where the project's own rules ask for them/);
 });
 
 test('a task is made, kept current and closed; closing it is what the user is told', async t => {
@@ -132,15 +141,15 @@ test('a runner is put on a task as it starts, moves with new work, and its task_
   assert.equal(r.orchChat.sent.length, 1);
   assert.match(r.orchChat.sent[0].text, /runner runner-\d "로그인 러너" \(claude, allowed\) reported done: "간격을 '8px'로 맞추고 푸시했습니다\."\./);
   assert.doesNotMatch(r.orchChat.sent[0].text, /Its last words/, 'the report is the news, not the chat\'s last message');
-  assert.match(r.orchChat.sent[0].text, /Its task "로그인" is still open on the user's board: close it with task_upsert/, 'the task the runner worked on is named while it is open');
-  r.runners.onChatEvent('p-allowed', one.runner, chat.end('추가 질문에 답했습니다.'));
-  await r.settled(); await r.fire();
-  assert.match(r.orchChat.sent[1].text, /ended its turn\. Its last words: "추가 질문에 답했습니다\."/, 'a report is told once');
-  assert.doesNotMatch(r.orchChat.sent[1].text, /still open/, 'only with the report');
+  assert.match(r.orchChat.sent[0].text, /ADE closed its task "로그인" on the board and parked the runner: unless more work follows from it, there is nothing to do\./, 'its only runner is done: ADE closes the task');
+  let ledgerNow = await r.store.ledger(r.entry.id);
+  assert.deepEqual([ledgerNow.tasks[0].status, ledgerNow.tasks[0].summary, ledgerNow.runners[0].state], ['done', '간격을 "8px"로 맞추고 푸시했습니다.', 'parked'], 'closed with the runner\'s summary, and the runner rests');
+  assert.ok(r.notices().some(event => event.kind === 'done' && event.detail === '로그인'), 'the user is told the task is done without waiting for the orchestrator');
+  assert.equal(r.projects.get('p-allowed').chats.get(one.runner), undefined, 'its session ended: nothing left running to end another turn');
   const seen = await r.call('overview');
-  assert.deepEqual([seen.runners[0].task, seen.runners[0].report], [first.task, { status: 'done', summary: '간격을 "8px"로 맞추고 푸시했습니다.' }]);
+  assert.deepEqual([seen.runners[0].task, seen.runners[0].report, seen.limits.live], [first.task, { status: 'done', summary: '간격을 "8px"로 맞추고 푸시했습니다.' }, 0]);
 
-  // New work for another task: the runner moves, and its old report is no longer its word.
+  // New work for another task: the runner moves (its session opens again), and its old report is no longer its word.
   const moved = await r.call('runner_send', { runner: one.runner, message: '이제 결제 화면도 봐라', task_id: second.task });
   assert.equal(moved.task, second.task);
   ledger = await r.store.ledger(r.entry.id);
@@ -158,6 +167,44 @@ test('a runner is put on a task as it starts, moves with new work, and its task_
   await r.call('task_done', { status: 'blocked', summary: '테스트 계정이 없습니다.' }, r.as(one.runner));
   assert.deepEqual(r.notices(), [{ kind: 'failed', orchId: r.entry.id, title: '오케', runner: '로그인 러너', reason: 'blocked', detail: '테스트 계정이 없습니다.' }]);
   assert.deepEqual(orchNotice(r.notices()[0]), { title: '오케 - 러너 막힘', body: '로그인 러너: 테스트 계정이 없습니다.', sound: 'attention' });
+});
+
+test('a task with several runners closes when all of them are done; turns that are no news wake nobody', async t => {
+  const r = await rig(t);
+  const made = await r.call('runner_start', { project: r.allowed, task: '앞단', new_task: { title: '로그인 개편', steps: ['앞단', '뒷단'] } });
+  const other = await r.call('runner_start', { project: r.allowed, task: '뒷단', task_id: made.task });
+  const project = r.projects.get('p-allowed'), first = project.chats.get(made.runner), second = project.chats.get(other.runner);
+  // A runner that still runs something it started (a server its report points to) keeps its session when it is done.
+  first.busy = () => true;
+  await r.call('task_done', { summary: '앞단 끝' }, r.as(made.runner));
+  r.runners.onChatEvent('p-allowed', made.runner, first.end('앞단을 끝냈습니다.'));
+  await r.settled(); await r.fire();
+  let ledger = await r.store.ledger(r.entry.id);
+  assert.equal(ledger.tasks[0].status, 'active', 'one of two runners is done: the task stays open');
+  assert.match(r.orchChat.sent[0].text, /Its task "로그인 개편" is still open on the user's board/);
+  assert.equal(ledger.runners[0].state, 'live', 'it still runs something, so it is not parked');
+  assert.equal((await r.call('overview')).limits.live, 1, 'but a runner that is done holds no place');
+
+  // Its leftover wait ends another turn: nothing new, nobody is woken.
+  r.runners.onChatEvent('p-allowed', made.runner, first.end('대기 모니터가 끝났습니다. 할 일은 없습니다.'));
+  await r.settled(); await r.fire();
+  assert.equal(r.orchChat.sent.length, 1, 'a finished runner\'s idle turn is no news');
+
+  // A compact ADE ran by itself while the second runner was idle is no news either; one the orchestrator asked for is.
+  second.events = second.storedEvents();
+  second.events.push({ kind: 'user', text: '/compact', by: 'ade', seq: 99, at: 1 });
+  r.runners.onChatEvent('p-allowed', other.runner, second.end(''));
+  await r.settled(); await r.fire();
+  assert.equal(r.orchChat.sent.length, 1, 'an idle compact wakes nobody');
+  await r.call('runner_compact', { runner: other.runner });
+  r.runners.onChatEvent('p-allowed', other.runner, second.end('압축했습니다.'));
+  await r.settled(); await r.fire();
+  assert.equal(r.orchChat.sent.length, 2, 'a compact the orchestrator asked for is told');
+
+  // The second runner is done too: the task closes, and the summary is the orchestrator's to write when there were several.
+  await r.call('task_done', { summary: '뒷단 끝' }, r.as(other.runner));
+  ledger = await r.store.ledger(r.entry.id);
+  assert.deepEqual([ledger.tasks[0].status, ledger.tasks[0].steps.map(step => step.state)], ['done', ['done', 'done']]);
 });
 
 test('the ledger is what an orchestrator reads back, and what the board draws', async t => {
@@ -215,7 +262,7 @@ test('a runner gets its task and steps in one call, marks the steps itself, and 
   const chat = r.projects.get('p-allowed').chats.get(started.runner);
   assert.match(chat.sent[0].text, /버튼 간격을 고쳐라\n\nSteps of your task \(mark each with task_step as you start and finish it\):\n1\. \[ \] 원인 찾기\n2\. \[ \] 고치기\n3\. \[ \] 스크린샷/);
   // Neither model nor effort named: the user's runner default, not the last pick in the ADE mode.
-  assert.deepEqual([r.opened.at(-1).defaults.model, r.opened.at(-1).defaults.effort], ['sonnet', 'high']);
+  assert.deepEqual([r.opened.at(-1).defaults.model, r.opened.at(-1).defaults.effort], ['sonnet', 'medium']);
   await assert.rejects(r.call('runner_start', { project: r.allowed, task: 'x', task_id: started.task, new_task: { title: 'y' } }), { code: 'INVALID_INPUT' }, 'one or the other');
 
   const me = r.as(started.runner);
@@ -230,11 +277,30 @@ test('a runner gets its task and steps in one call, marks the steps itself, and 
   ledger = await r.store.ledger(r.entry.id);
   assert.deepEqual(ledger.tasks[0].steps.map(step => step.state), ['done', 'doing', 'todo', 'todo']);
   assert.equal(r.changes.length, 3, 'the board is told each time');
-  // Done: what it never marked is settled with it (it is the task's only runner).
+  // Done: what it never marked is settled with it, and the task closes (it is the task's only runner).
   await r.call('task_done', { summary: '고쳤습니다.' }, me);
   ledger = await r.store.ledger(r.entry.id);
   assert.deepEqual(ledger.tasks[0].steps.map(step => step.state), ['done', 'done', 'done', 'done']);
-  assert.equal(ledger.tasks[0].status, 'active', 'closing the task stays the orchestrator\'s call');
+  assert.deepEqual([ledger.tasks[0].status, ledger.tasks[0].summary], ['done', '고쳤습니다.'], 'ADE closes it: the user does not wait for another turn of the orchestrator');
+});
+
+test('runners sharing a task (one per repository) mark only their own steps', async t => {
+  const r = await rig(t);
+  const a = await r.call('runner_start', { project: r.allowed, task: 'web 쪽', new_task: { title: '인사 문구', steps: ['web 수정', 'api 수정', '테스트'] } });
+  const b = await r.call('runner_start', { project: r.allowed, task: 'api 쪽', task_id: a.task });
+  const A = r.as(a.runner), B = r.as(b.runner), states = async () => (await r.store.ledger(r.entry.id)).tasks[0].steps.map(step => step.state);
+  await r.call('task_step', { step: 1, state: 'doing' }, A);
+  await assert.rejects(r.call('task_step', { step: 2, state: 'skipped' }, A), { code: 'INVALID_INPUT', message: /skip only a step you started/ }, 'a step nobody started is not skipped by a runner whose work it is not');
+  await r.call('task_step', { step: 2, state: 'doing' }, B);
+  await assert.rejects(r.call('task_step', { step: 2, state: 'done' }, A), { code: 'INVALID_INPUT', message: /another runner's work/ });
+  await assert.rejects(r.call('task_step', { step: 1, state: 'skipped' }, B), { code: 'INVALID_INPUT', message: /another runner's work/ });
+  assert.deepEqual(await states(), ['doing', 'doing', 'todo']);
+  // A finishing first settles only its own steps: B is still at work on its own.
+  await r.call('task_done', { summary: 'web 끝' }, A);
+  assert.deepEqual(await states(), ['done', 'doing', 'todo']);
+  await r.call('task_step', { step: 3, state: 'done' }, B);
+  await r.call('task_done', { summary: 'api 끝' }, B);
+  assert.deepEqual(await states(), ['done', 'done', 'done']);
 });
 
 test('opus and deep effort need a reason, which is kept', async t => {
@@ -247,7 +313,17 @@ test('opus and deep effort need a reason, which is kept', async t => {
   const strong = await r.call('runner_start', { project: r.allowed, task: '경쟁 상태 디버깅', title: '경쟁 상태', model: 'opus', reason: 'sonnet 러너가 두 번 실패했다' });
   const journal = await r.store.readJournal(r.entry.id);
   assert.equal(journal.find(item => item.kind === 'runner_start' && item.runner === strong.runner).reason, 'sonnet 러너가 두 번 실패했다');
-  assert.match(journal.findLast(item => item.kind === 'decision').text, /경쟁 상태: opus high \(sonnet 러너가 두 번 실패했다\)/);
+  assert.match(journal.findLast(item => item.kind === 'decision').text, /경쟁 상태: opus medium \(sonnet 러너가 두 번 실패했다\)/);
   await assert.rejects(r.call('runner_set', { runner: cheap.runner, effort: 'xhigh' }), { code: 'INVALID_INPUT', message: /reason/ });
   await r.call('runner_set', { runner: cheap.runner, effort: 'xhigh', reason: '설계가 어렵다' });
+});
+
+test('a runner that answers on a task without task_done: the orchestrator is told the task is still open', async t => {
+  const r = await rig(t);
+  const started = await r.call('runner_start', { project: r.allowed, task: 'MCP가 무엇인지 두 줄로', new_task: { title: 'MCP 설명' } });
+  const chat = r.projects.get('p-allowed').chats.get(started.runner);
+  r.runners.onChatEvent('p-allowed', started.runner, chat.end('MCP는 도구를 잇는 프로토콜입니다.'));
+  await r.settled(); await r.fire();
+  assert.match(r.orchChat.sent.at(-1).text, /ended its turn\. It sent no task_done and its task "MCP 설명" is still open: if its last words finish it, close it with task_upsert[^\n]*Its last words: "MCP는/);
+  assert.equal((await r.store.ledger(r.entry.id)).tasks[0].status, 'active', 'ADE does not close it on a guess');
 });

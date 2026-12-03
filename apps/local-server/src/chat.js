@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fault } from './files.js';
+import { agentExitMessage, hideIdleExitErrors } from './chat-exit.js';
 import { resolveAgentCommand, spawnAgent } from './agent-spawn.js';
 import { killAgentTree } from './agent-tree.js';
 import { withLoopbackNoProxy } from './agent-env.js';
@@ -50,6 +51,11 @@ const isClaudeCompact = text => /^\/compact(?:\s|$)/.test(text);
 const BACKGROUND_QUIET_MS = 3 * 60_000;
 // A chat's role in the orchestration mode (docs/ORCHESTRATOR.md), kept in its meta with the id of the orchestrator it belongs to (`orch`).
 export const CHAT_ROLES = Object.freeze(['orchestrator', 'runner']);
+// An orchestrator works on its own (it starts runners, writes the board, answers the bus), so it runs only in the automatic mode or Bypass; any
+// other mode (a saved one, Settings' default for new chats, a pick from the bar) becomes the automatic mode. Runners and other chats keep every mode.
+export const ORCHESTRATOR_MODES = Object.freeze(['auto', 'bypassPermissions']);
+export const orchestratorMode = mode => ORCHESTRATOR_MODES.includes(mode) ? mode : 'auto';
+const ORCHESTRATOR_MODE_FAULT = '오케스트레이터는 자동 모드와 Bypass 모드만 쓸 수 있습니다.';
 export const chatFolder = (directory, id) => {
   if (typeof id !== 'string' || !ID.test(id)) throw fault('INVALID_INPUT', '잘못된 채팅 ID입니다.');
   return path.join(directory, 'chat', id);
@@ -136,6 +142,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   if (!meta.busTag) meta.busTag = randomBytes(12).toString('base64url');
   // A role belongs to an orchestrator (orchestration/store.js). One saved without it is the older per-project orchestrator: that chat is an ordinary chat now.
   if (!CHAT_ROLES.includes(meta.role) || typeof meta.orch !== 'string' || !meta.orch) { delete meta.role; delete meta.orch; }
+  if (meta.role !== 'runner') delete meta.adopted; // a chat the user had, handed to an orchestrator as its runner (runners.js adopt)
   const projectCwd = cwd; // the project's own folder: where /clear brings the chat back to, whatever folder (a worktree) it moved to or lost
   cwd = meta.cwd ?? cwd;
   const configDirOf = () => meta.configDir || envNow()?.CLAUDE_CONFIG_DIR || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
@@ -158,11 +165,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // Only the tail is read: the log on disk keeps every event (history, stats and reviews can read it whole), a chat shows the last KEEP_EVENTS, and `seq` only grows.
     for (const line of await readLastLines(logFile, KEEP_EVENTS)) { if (!line) continue; try { const event = JSON.parse(line); events.push(event); seq = Math.max(seq, event.seq); } catch { /* torn last line after a crash */ } }
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  events = events.slice(-KEEP_EVENTS);
+  events = hideIdleExitErrors(events.slice(-KEEP_EVENTS), agent); // older versions stored the idle stop's exit code as an error (chat-exit.js); the log keeps it, the chat does not show it
 
   const state = { agent, capabilities: chatCapabilities(agent), status: 'idle', model: meta.model ?? null, effort: meta.effort ?? null, worktree: meta.worktree === true, addDirs: meta.addDirs, permissionMode: meta.permissionMode ?? 'default', sandbox: meta.sandbox ?? null, network: meta.network === true, runEverything: meta.runEverything === true, sessionId: meta.sessionId ?? null, costUsd: claudeUsage ? Math.max(meta.costBase, claudeUsage.segmentCost()) : null, turns: 0, durationMs: 0,
     contextTokens: 0, contextWindow: null, autoCompact: null, tokens: zero(), slashCommands: [], commandInfo: [], tools: [], pending: 0, error: null, startedAt: Date.now(),
-    segmentTitles: { custom: '', ai: '', agent: '' }, chatTitle: '', turnStartedAt: null, liveTasks: [], ...(meta.role && { role: meta.role, orch: meta.orch }) }; // liveTasks: subagents (Agent call ids) running in the current child
+    segmentTitles: { custom: '', ai: '', agent: '' }, chatTitle: '', turnStartedAt: null, liveTasks: [], ...(meta.role && { role: meta.role, orch: meta.orch, ...(meta.adopted && { adopted: true }) }) }; // liveTasks: subagents (Agent call ids) running in the current child
   // apiKey: this chat's CLI runs on an API key (Settings > AI 툴, or the user's own environment), not the CLI login. The UI then shows "API Usage"
   // instead of a share of the plan's limits. Read from what the child is launched with, so it follows the setting from the next start on.
   state.cwd = meta.worktreePath ?? cwd; // the folder the CLI runs in: the UI shows file paths under it as relative paths
@@ -359,6 +366,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // `cursorSurfaceLive` flips once that pick is echoed, and only then do the new model's Effort and options replace the ones on screen (one change, not two).
   let cursorModelHold = null, cursorSurfaceLive = true, cursorModeHold = null, cursorAppliedModel = null;
   const copiedBlobs = new Set(); // blob ids already archived for this chat; later checkpoints only copy what is new
+  let accountSwitched = false; // this chat changed account and its next CLI start has not reported yet: that start's MCP problems are told to the user
   let child = null, protocol = null, closed = false, turnOpen = false, followText = '', turnSeq = 0, restartAfterTurn = false, idleTimer = null, idleStopped = null, writing = Promise.resolve(), publishTimer = null, lastCommandOutput = null;
   let reopened = false, activityTimer = null; // reopened: the turn is "open" only because background output arrived after a `result`
   let compacting = false; // the CLI is summarizing: it says nothing for up to minutes, so a reopened turn must not fall back to idle meanwhile
@@ -407,7 +415,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const since = kept.findLastIndex(event => event.kind === 'divider');
     state.chatTitle = resolveChatTitle(state.segmentTitles, segmentUserEvents(kept, since));
   };
-  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, account: meta.account, lastAccount: meta.lastAccount, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, compactWindow: Number.isFinite(meta.compactWindow) ? meta.compactWindow : undefined, cliCompact: meta.cliCompact || undefined, writeGuard: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? meta.writeGuard : undefined, worktreeBase: meta.worktreeBase || undefined, busTag: meta.busTag, role: meta.role, orch: meta.orch, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
+  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, account: meta.account, lastAccount: meta.lastAccount, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, compactWindow: Number.isFinite(meta.compactWindow) ? meta.compactWindow : undefined, cliCompact: meta.cliCompact || undefined, writeGuard: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? meta.writeGuard : undefined, worktreeBase: meta.worktreeBase || undefined, busTag: meta.busTag, role: meta.role, orch: meta.orch, adopted: meta.adopted || undefined, orchSuggestOff: meta.orchSuggestOff || undefined, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
   // Most calls (every send, every child close) find nothing changed: identical content is not written again. A failed write is forgotten so the next call retries.
   let lastMeta = null;
   const saveMeta = () => {
@@ -438,7 +446,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const tokens = tokensShown(), costUsd = totalCost(), limitedCost = limitCost();
     const mcpServers = chatMcpServers({ chatId: id, projectId, agent }).map(server => ({ name: server.name, disabledTools: [...(server.disabledTools ?? [])], autoApprove: server.autoApprove === true }));
     const liveCostUsd = liveCost?.estimate() ?? 0;
-    return { ...state, tokens, costUsd, ...(liveCost && { liveCostUsd }), apiCostUsd: state.apiKey ? keyTotal() : state.apiCostUsd, pending: approvals.size, recoverable: canRetryTurn(), mcpServers,
+    return { ...state, ...(meta.role === 'orchestrator' && { capabilities: { ...state.capabilities, permissionModes: state.capabilities.permissionModes.filter(mode => ORCHESTRATOR_MODES.includes(mode)) } }), tokens, costUsd, ...(liveCost && { liveCostUsd }), apiCostUsd: state.apiKey ? keyTotal() : state.apiCostUsd, pending: approvals.size, recoverable: canRetryTurn(), mcpServers,
       limit: meta.limit ? limitView(meta.limit, { ...limitNow, ...(typeof limitedCost === 'number' && { cost: limitedCost }) }) : null, limitOptions: limitOptions({ agent, cost: state.capabilities.cost, apiKey: state.apiKey }),
       ...(agent === 'claude' && { idleCompact: { chat: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : null, on: idleSetting().on } }) };
   };
@@ -613,6 +621,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   }
   if (agent === 'codex' && meta.effort !== undefined) state.effort = meta.effort;
   if (agent === 'claude' && meta.permissionMode !== undefined) state.permissionMode = meta.permissionMode; // a mode picked since (or reported by the CLI) wins over older events
+  if (meta.role === 'orchestrator') meta.permissionMode = state.permissionMode = orchestratorMode(state.permissionMode);
   refreshChatTitle();
   state.sessionId = meta.sessionId ?? null;
   let surfaceSuppressed = false;
@@ -936,6 +945,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (woke) void announceWake();
       if (event.kind === 'message' && event.usage && !event.parentToolUseId && agent === 'claude') { nextMessage(event.id); turnUsage = { ...event.usage, output: Math.max(event.usage.output, turnUsage?.output ?? 0) }; refreshCacheSoon(); publishSoon(); }
       if (event.kind === 'message' && event.parentToolUseId && event.id) subLive.delete(event.id);
+      // The MCP servers do not follow a login by themselves (a sign-in is the account's own): after an account change, say which ones did not connect.
+      if (event.kind === 'session' && accountSwitched && agent === 'claude') {
+        accountSwitched = false;
+        if (event.mcpProblems?.length) emit({ kind: 'agent_notice', subtype: 'account_mcp', text: `계정을 바꾼 뒤 MCP ${event.mcpProblems.length}개가 연결되지 않았습니다: ${event.mcpProblems.map(server => `${server.name} (${server.status === 'needs-auth' ? '로그인 필요' : '연결 실패'})`).join(', ')}. /mcp에서 다시 연결하세요.` });
+      }
       if (event.kind === 'session') {
         meta.sessionId = state.sessionId ?? undefined; meta.resumeAt = undefined; meta.fork = false;
         if (agent === 'claude') void refreshAutoCompact(event.model ?? state.model, { ask: true }); // a new process (or a new model in it): the CLI's window is read again
@@ -1151,7 +1165,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // Without a pick the CLI would follow ~/.claude/settings.json at every (re)start, so a change made in another project (or a terminal `/model`) would silently
     // switch this conversation on its next resume. The model and Effort it is running with are pinned to the chat instead.
     if (agent === 'claude') { let pinned = false; if (!meta.model && state.model) { meta.model = state.model; pinned = true; } if (meta.effort === undefined && state.effort && state.capabilities.efforts.includes(state.effort)) { meta.effort = state.effort; pinned = true; } if (pinned) await saveMeta(); }
-    const extra = agent === 'claude' && prepare ? await prepare(root, { chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd, interactiveUi: meta.interactiveUi === true, fileLinks: meta.fileLinks === true, mediaBlocks: meta.mediaBlocks === true, colorChips: meta.colorChips === true, leanContext: meta.leanContext === true, worktreeGuide: meta.worktreeGuide === true, busTag: meta.busTag, role: meta.role, compactSettings: chatCompactSettings(meta.compactWindow),
+    const extra = agent === 'claude' && prepare ? await prepare(root, { chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd, interactiveUi: meta.interactiveUi === true, fileLinks: meta.fileLinks === true, mediaBlocks: meta.mediaBlocks === true, colorChips: meta.colorChips === true, leanContext: meta.leanContext === true, worktreeGuide: meta.worktreeGuide === true, busTag: meta.busTag, role: meta.role, adopted: meta.adopted === true, compactSettings: chatCompactSettings(meta.compactWindow),
       // A runner's write guard: the folders its orchestrator may use, and always the chat's own (its folder or worktree, the folders it was given).
       guardRoots: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? [...meta.writeGuard, meta.worktreePath ?? cwd, ...(meta.addDirs ?? [])] : undefined }) : {};
     // A lean chat (claude-lean.js) on Windows with Git Bash starts without the PowerShell tool, unless the user set that choice themselves.
@@ -1200,7 +1214,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (protocol) {
       try {
         const servers = chatMcpServers({ chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd });
-        const instructions = agent === 'codex' ? chatPrompt(meta.interactiveUi === true, meta.fileLinks === true, agent, meta.mediaBlocks === true, meta.colorChips === true, meta.worktreeGuide === true, servers.some(server => server.name === 'agent_bus') ? meta.busTag : undefined, meta.role) : undefined;
+        const instructions = agent === 'codex' ? chatPrompt(meta.interactiveUi === true, meta.fileLinks === true, agent, meta.mediaBlocks === true, meta.colorChips === true, meta.worktreeGuide === true, servers.some(server => server.name === 'agent_bus') ? meta.busTag : undefined, meta.role, meta.adopted === true) : undefined;
         const ready = await protocol.initialize({ ...meta, tokens: state.tokens }, cwd, servers, instructions);
         if (agent === 'cursor') cursorAppliedModel = ready?.modelApplied ?? null;
         if (ready?.modelRejected) { meta.model = undefined; meta.effort = undefined; await forgetRememberedModel(directory, agent); }
@@ -1244,7 +1258,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       }
       if (Buffer.byteLength(buffer) > MAX_LINE) { buffer = ''; emit({ kind: 'error', message: '응답 한 줄이 너무 큽니다.' }); proc.kill('SIGTERM'); }
     });
-    proc.stderr.on('data', chunk => { if (stderr.length < 8192) stderr += chunk.toString('utf8'); });
+    proc.stderr.on('data', chunk => { stderr = (stderr + chunk.toString('utf8')).slice(-8192); }); // the end is what explains an exit
     proc.stdin.on('error', () => {}); // EPIPE once the child is gone; the exit handler reports it
     proc.once('close', (code, signal) => {
       if (child !== proc) return;
@@ -1262,7 +1276,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         const recoverable = Boolean(wasTurn && meta.sessionId && canRetryTurn());
         fail(recoverable
           ? `${agent} 연결이 끊겼습니다 (${code ?? signal ?? '오류'}). 세션 복구를 시도하거나 다시 보내세요.`
-          : `${agent}가 종료되었습니다 (${code ?? signal}). 설치와 로그인을 확인하세요.`, { store: true });
+          : agentExitMessage({ agent, code, signal, stderr, wasTurn }), { store: true });
       } else if (state.error) { state.error = null; publish(); }
       void saveMeta().catch(reportStorage); setStatus();
     });
@@ -1570,11 +1584,27 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     busTag: () => meta.busTag ?? '',
     role: () => meta.role ?? '',
     orch: () => meta.orch ?? '',
-    async setRole(role, orch) {
-      const next = CHAT_ROLES.includes(role) && typeof orch === 'string' && orch ? role : undefined, owner = next ? orch : undefined;
-      if (next === meta.role && owner === meta.orch) return;
-      meta.role = next; meta.orch = owner;
+    adopted: () => meta.adopted === true,
+    // ADE's proposal to hand this chat (and others of its project) to an orchestrator (index.js suggests): a card above the composer, never sent to the
+    // agent. Closed by the user it is not proposed again for this chat.
+    suggestOrch(value) {
+      const next = value && !meta.role && !meta.orchSuggestOff ? value : undefined;
+      if (JSON.stringify(next) === JSON.stringify(state.orchSuggest)) return;
+      if (next) state.orchSuggest = next; else delete state.orchSuggest;
+      publish();
+    },
+    orchSuggestOff: () => meta.orchSuggestOff === true,
+    async dismissOrchSuggest() { meta.orchSuggestOff = true; delete state.orchSuggest; await saveMeta(); publish(); },
+    // `adopted`: a chat the user had in a tab, handed to an orchestrator (orchestration/runners.js adopt). The user still reads it, so its prompt keeps their blocks.
+    async setRole(role, orch, { adopted = false } = {}) {
+      const next = CHAT_ROLES.includes(role) && typeof orch === 'string' && orch ? role : undefined, owner = next ? orch : undefined, mine = next === 'runner' && adopted === true ? true : undefined;
+      if (next === meta.role && owner === meta.orch && mine === meta.adopted) return;
+      meta.role = next; meta.orch = owner; meta.adopted = mine;
       if (next) { state.role = next; state.orch = owner; } else { delete state.role; delete state.orch; }
+      if (mine) state.adopted = true; else delete state.adopted;
+      if (next) delete state.orchSuggest;
+      // Becoming an orchestrator moves the chat into its modes; the restart below gives a running child the new mode (Codex reads it with every turn).
+      if (next === 'orchestrator') meta.permissionMode = state.permissionMode = orchestratorMode(state.permissionMode);
       await saveMeta(); publish();
       restartWhenQuiet(); // the role is part of the system prompt: a running child picks it up when it next starts
     },
@@ -1689,13 +1719,15 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       }
       // Approving a Claude plan can also pick the mode to work in (auto, accept edits); anything else just returns to the mode before the plan.
       const planMode = agent === 'claude' && pending.tool === 'ExitPlanMode' && answer.allow === true && answer.mode ? answer.mode : undefined;
-      if (planMode !== undefined && (!PERMISSION_MODES.includes(planMode) || planMode === 'plan' || planMode === 'bypassPermissions')) throw fault('INVALID_INPUT', '계획 승인 후 사용할 수 없는 권한 모드입니다.');
+      if (planMode !== undefined && (!PERMISSION_MODES.includes(planMode) || planMode === 'plan' || planMode === 'bypassPermissions' || (meta.role === 'orchestrator' && !ORCHESTRATOR_MODES.includes(planMode)))) throw fault('INVALID_INPUT', '계획 승인 후 사용할 수 없는 권한 모드입니다.');
       const toolMode = planMode === undefined ? answer.mode : undefined;
       if (toolMode !== undefined && (toolMode !== 'auto' || answer.allow !== true || answer.always === true || answer.allowTool === true ||
         (agent !== 'claude' && agent !== 'codex') || !state.capabilities.permissionModes.includes(toolMode) || pending.questions ||
         !toolAllowable(pending.tool) || pending.tool === '계획 승인')) throw fault('INVALID_INPUT', '이 요청은 자동 모드로 변경할 수 없습니다.');
       if (answer.allowTool === true && (agent !== 'claude' || !toolAllowable(pending.tool))) throw fault('INVALID_INPUT', '이 요청은 도구 전체 허용을 지원하지 않습니다.');
-      if (agent === 'claude' && answer.allow === true) ownMode = planMode ?? toolMode ?? (answer.always === true ? uiPermissionMode(alwaysSuggestions(pending.tool, pending.suggestions).find(item => item.type === 'setMode')?.mode) : undefined);
+      // "Always allow" can carry a mode switch (allow all edits): an orchestrator keeps the rules and drops a switch out of its modes.
+      const always = () => alwaysSuggestions(pending.tool, pending.suggestions).filter(item => item.type !== 'setMode' || meta.role !== 'orchestrator' || ORCHESTRATOR_MODES.includes(uiPermissionMode(item.mode)));
+      if (agent === 'claude' && answer.allow === true) ownMode = planMode ?? toolMode ?? (answer.always === true ? uiPermissionMode(always().find(item => item.type === 'setMode')?.mode) : undefined);
       if (protocol) {
         await protocol.approve(requestId, answer);
         // Codex sends the reviewer with turn/start. The pending request still receives a one-time approval.
@@ -1703,7 +1735,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       } else {
         // A Claude question is answered inside the tool input; skipping it tells the model so, instead of the generic "rejected, STOP" refusal.
         const asking = pending.tool === 'AskUserQuestion' && pending.questions;
-        const grant = answer.allow !== true ? [] : answer.allowTool === true ? toolSuggestions(pending.tool) : answer.always === true ? alwaysSuggestions(pending.tool, pending.suggestions) : [];
+        const grant = answer.allow !== true ? [] : answer.allowTool === true ? toolSuggestions(pending.tool) : answer.always === true ? always() : [];
         await write(approvalLine(requestId, { allow: answer.allow === true, input: asking && answer.allow ? askUserInput(pending.input, pending.questions, answer.answers) : pending.input,
           message: pending.tool === 'ExitPlanMode' && answer.message ? planRevision(answer.message) : answer.message ? (asking ? answer.message : refusalWith(answer.message)) : asking ? ASK_SKIPPED : undefined, suggestions: grant, mode: planMode ?? toolMode }));
         // The CLI keeps a session rule only in its own memory; the chat keeps it too, so a child started later (idle kill, setting change) still has it.
@@ -1780,6 +1812,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if (typeof account !== 'string' || !accounts.get(account)) throw fault('NOT_FOUND', '계정을 찾지 못했습니다.', 404);
         if ([model, effort, worktree, addDirs, permissionMode, configOption, sandbox, network, runEverything].some(value => value !== undefined)) throw fault('INVALID_INPUT', '계정은 다른 설정과 함께 바꿀 수 없습니다.');
         if (configuring || !quiet()) throw fault('CHAT_BUSY', '응답과 백그라운드 작업이 끝난 뒤 계정을 바꿀 수 있습니다.', 409);
+        if (account !== meta.account && agent === 'claude') accountSwitched = true;
         meta.account = account; meta.auth = state.auth = accounts.authOf(account); state.account = accountView();
         if (child) restart();
         state.apiKey = usesApiKey({ ...process.env, ...envNow() });
@@ -1804,6 +1837,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if (sandbox !== undefined && sandbox !== null && !caps.sandboxes?.includes(sandbox)) throw fault('INVALID_INPUT', '지원하지 않는 샌드박스입니다.');
         if (network !== undefined && typeof network !== 'boolean') throw fault('INVALID_INPUT', '네트워크 설정을 확인하세요.');
         if (permissionMode !== undefined && !caps.permissionModes.includes(permissionMode)) throw fault('INVALID_INPUT', '지원하지 않는 권한 모드입니다.');
+        if (permissionMode !== undefined && meta.role === 'orchestrator' && !ORCHESTRATOR_MODES.includes(permissionMode)) throw fault('INVALID_INPUT', ORCHESTRATOR_MODE_FAULT);
         if (model !== undefined && model !== null && !(typeof model === 'string' && /^[\w.\[\],=:-]{1,200}$/.test(model))) throw fault('INVALID_INPUT', '잘못된 모델입니다.');
         if (effort != null && !caps.efforts.includes(effort)) throw fault('INVALID_INPUT', '선택한 모델이 지원하지 않는 Effort입니다.');
         if (worktree !== undefined && (meta.sessionId || child)) throw fault('INVALID_INPUT', '워크트리는 대화 시작 전에만 정할 수 있습니다.');
@@ -1880,6 +1914,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       }
       if (permissionMode !== undefined) {
         if (!PERMISSION_MODES.includes(permissionMode)) throw fault('INVALID_INPUT', '잘못된 권한 모드입니다.');
+        if (meta.role === 'orchestrator' && !ORCHESTRATOR_MODES.includes(permissionMode)) throw fault('INVALID_INPUT', ORCHESTRATOR_MODE_FAULT);
         if (child) {
           ownMode = permissionMode;
           const response = await control({ subtype: 'set_permission_mode', mode: cliPermissionMode(permissionMode) }).finally(() => { ownMode = undefined; });

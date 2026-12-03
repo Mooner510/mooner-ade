@@ -35,7 +35,8 @@ const progress = task => `${task.steps.filter(step => step.state === 'done' || s
 export function createLedger({ store, host, now = Date.now, newId = randomUUID }) {
   const api = {
     // task_upsert: a new task (no `task`), or a change to one. `steps` replaces the list; `runners` names who works on it.
-    async upsert(orchId, args) {
+    // `quiet` (ADE's own calls only, never a tool's input): no alert for a task that is made closed, as when the user hands over a finished chat.
+    async upsert(orchId, args, { quiet = false } = {}) {
       const entry = await store.get(orchId);
       if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404);
       const change = {
@@ -69,7 +70,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       });
       const closing = task.status !== before && CLOSED.includes(task.status);
       if (closing || args.task === undefined) await store.journal(orchId, { kind: 'task', task: task.id, title: task.title, status: task.status, ...(task.summary && { summary: flat(task.summary, 300) }) });
-      host.changed(closing && task.status === 'done' ? [{ kind: 'done', orchId, title: entry.title, reason: 'done', detail: task.title }]
+      host.changed(quiet ? [] : closing && task.status === 'done' ? [{ kind: 'done', orchId, title: entry.title, reason: 'done', detail: task.title }]
         : closing && task.status === 'failed' ? [{ kind: 'failed', orchId, title: entry.title, reason: 'task', detail: task.summary ? `${task.title}: ${flat(task.summary, 120)}` : task.title }] : []);
       return { task: task.id, title: task.title, status: task.status, steps: progress(task), runners: task.runnerIds };
     },
@@ -80,6 +81,8 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       if (!task || !runner) return;
       for (const other of ledger.tasks) if (other !== task) other.runnerIds = other.runnerIds.filter(id => id !== runnerId);
       if (!task.runnerIds.includes(runnerId)) task.runnerIds.push(runnerId);
+      // A task that waited for a runner place is worked on now.
+      if (task.status === 'waiting') task.status = 'active';
       runner.taskId = taskId; task.updatedAt = now();
     }),
     // task_done, from a runner: what it reports is kept on its line of the ledger; its orchestrator reads it with the notice of the turn's end (runners.js).
@@ -87,23 +90,35 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       const status = args.status === undefined ? 'done' : one(args.status, 'status', REPORT_STATUS), summary = flat(str(args.summary, 'summary', 1000), 1000);
       const entry = await store.get(caller.orch);
       if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404);
+      let closed = null;
       const runner = await store.mutate(caller.orch, ledger => {
         const found = ledger.runners.find(item => item.id === caller.chatId && item.projectId === caller.projectId);
         if (!found) throw fault('FORBIDDEN', 'This chat is not a runner of this orchestrator.', 403);
         found.report = { status, summary, at: now() };
-        // Done: the steps it was on are done too. When it is the task's only runner, so is what it never marked (the work is over either way).
+        // Done: the steps it was on are done too (on a shared task only its own, the others may still be working). When it is the task's only runner,
+        // so is what it never marked (the work is over either way).
         const task = status === 'done' && found.taskId ? ledger.tasks.find(item => item.id === found.taskId) : undefined;
         if (task && !CLOSED.includes(task.status)) {
+          // Every runner of the task has reported it done (since the task was made): ADE closes it now. Left to the orchestrator, the task stayed
+          // "in progress" and the user was told only after one more of its turns. On a shared task a runner finishes only the steps it started.
+          const over = task.runnerIds.every(id => { const item = ledger.runners.find(other => other.id === id); return item?.report?.status === 'done' && item.report.at >= task.createdAt; });
           const alone = task.runnerIds.length <= 1;
-          for (const step of task.steps) if (step.state === 'doing' || (alone && step.state === 'todo')) step.state = 'done';
+          for (const step of task.steps) if ((step.state === 'doing' && (over || alone || step.by === found.id)) || (over && step.state === 'todo')) step.state = 'done';
           task.updatedAt = now();
+          if (over) {
+            Object.assign(task, { status: 'done', closedAt: now() });
+            if (task.runnerIds.length <= 1 || !task.summary) task.summary = summary;
+            closed = structuredClone(task);
+          }
         }
         return { ...found };
       });
       await store.journal(caller.orch, { kind: 'runner_report', runner: runner.id, status, summary: flat(summary, 300), ...(runner.taskId && { task: runner.taskId }) });
+      if (closed) await store.journal(caller.orch, { kind: 'task', task: closed.id, title: closed.title, status: 'done', summary: flat(closed.summary, 300), by: 'ade' });
       // Done or failed: it edits nothing more. Blocked: it goes on once it has what it lacks, so it keeps what it holds.
       if (status !== 'blocked') await host.released?.(caller.orch, runner.id);
-      host.changed(status === 'done' ? [] : [{ kind: 'failed', orchId: caller.orch, title: entry.title, runner: runner.title, reason: status === 'blocked' ? 'blocked' : 'error', detail: flat(summary, 160) }]);
+      host.changed(closed ? [{ kind: 'done', orchId: caller.orch, title: entry.title, reason: 'done', detail: closed.title }]
+        : status === 'done' ? [] : [{ kind: 'failed', orchId: caller.orch, title: entry.title, runner: runner.title, reason: status === 'blocked' ? 'blocked' : 'error', detail: flat(summary, 160) }]);
       return { recorded: status, note: 'Your orchestrator reads this when your turn ends. End your turn now; do not repeat the result in a message.' };
     },
     // task_step, from a runner: it marks the steps of its own task as it goes (the board shows them), or adds one it found it needs.
@@ -123,7 +138,12 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         if (args.step !== undefined) {
           const step = found.steps[args.step - 1];
           if (!step) throw fault('NOT_FOUND', `Your task has ${found.steps.length} steps.`, 404);
-          step.state = state;
+          // Runners sharing a task (one per repository) each mark their own steps: a step another runner marked is theirs, and one nobody started
+          // is not skipped by a runner whose work it is not (measured: each runner marked the other repository's step skipped).
+          const shared = found.runnerIds.length > 1, mine = !step.by || step.by === runner.id;
+          if (shared && !mine) throw fault('INVALID_INPUT', `Step ${args.step} is another runner's work on this task; leave it as it is.`);
+          if (shared && state === 'skipped' && !step.by) throw fault('INVALID_INPUT', `Other runners share this task: skip only a step you started. Leave step ${args.step} to the runner whose work it is.`);
+          step.state = state; step.by = runner.id;
         }
         if (added !== undefined) {
           if (found.steps.length >= TASKS.steps) throw fault('INVALID_INPUT', `A task holds up to ${TASKS.steps} steps.`);

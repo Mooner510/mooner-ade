@@ -276,6 +276,6 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     remoteHostId: () => { try { const id = JSON.parse(store.state.data['mooner-remote'] ?? 'null')?.hostId; return typeof id === 'string' && /^[\w-]{1,64}$/.test(id) ? id : null; } catch { return null; } },
     // Right after the one-time Keychain approval, so the saved plugins come back without waiting for the next 30 s round.
     retryStorage,
-    close: () => { clearInterval(storageRetry); sync.close(); manager.close(); }
+    close: () => { clearTimeout(retryTimer); sync.close(); manager.close(); }
   };
 }

@@ -11,7 +11,7 @@ import { digestEvents, finishPolicy, finishRequest, judge, overview, transcriptT
 import { SETTINGS_LOCKED, validateLayout } from '../apps/local-server/src/ui-state.js';
 import * as workspaceV1 from '../apps/plugin-api/v1/workspace.js';
 import { busPrompt, chatPrompt, ORCHESTRATOR_PROMPT, RUNNER_PROMPT } from '../apps/local-server/src/chat-prompt.js';
-import { openChatSession, seedChat } from '../apps/local-server/src/chat.js';
+import { openChatSession, orchestratorMode, ORCHESTRATOR_MODES, seedChat } from '../apps/local-server/src/chat.js';
 import { callTool, defineTool, toolsFor } from '../apps/local-server/src/orchestration/tools.js';
 
 const answer = (text, at) => ({ kind: 'message', role: 'assistant', blocks: [{ type: 'text', text }], at });
@@ -74,6 +74,23 @@ test('a remote device learns a chat\'s role and can ask for none; the older pane
   assert.equal(workspaceV1.request('orch/tool', { self: { projectId: 'p', chatId: 'o1' }, name: 'overview' }), null, 'the tools are for the built-in plugin only');
   assert.equal(workspaceV1.request('chat/send', { id: 'c1', text: 'x', by: 'ade' }).by, 'ade');
   assert.deepEqual(workspaceV1.result('app/state', { settings: { orchestrator: { auto: true }, orchestration: { devFolders: ['/x'] }, theme: 'dark' } }).settings, { theme: 'dark' });
+});
+
+test('a remote device reaches the orchestration mode through the contract (plugin API v1)', () => {
+  assert.deepEqual(workspaceV1.request('orch/state', { force: true }), { });
+  assert.deepEqual(workspaceV1.request('orch/ask/answer', { id: 'o', ask: 'a', answer: ['예'], by: 'ade' }), { id: 'o', ask: 'a', answer: ['예'] });
+  assert.deepEqual(workspaceV1.request('orch/settings/set', { settings: { notify: { done: false } }, extra: 1 }), { settings: { notify: { done: false } } });
+  assert.deepEqual(workspaceV1.request('orch/media', { id: 'o', report: 'r', asset: 'a.png', fit: 1024, path: '/etc/passwd' }), { id: 'o', report: 'r', asset: 'a.png', fit: 1024 });
+  assert.deepEqual(workspaceV1.request('orch/create', { title: 'x', access: 'manual', projects: ['/p'], defaults: { permissionMode: 'auto', role: 'runner' } }).defaults, { permissionMode: 'auto' });
+  assert.equal(workspaceV1.request('orch/tools', {}), null);
+  // The window's own previews and file views, which the remote plugin already allowed: they were missing here and came back NOT_FOUND.
+  assert.deepEqual(workspaceV1.request('chat/media', { projectId: 'p', id: 'c', path: 'a.png', fit: 1, info: true }), { projectId: 'p', id: 'c', path: 'a.png', fit: 1, info: true });
+  assert.deepEqual(workspaceV1.request('git/show', { projectId: 'p', path: 'a', staged: true }), { projectId: 'p', path: 'a', staged: true });
+  const changed = workspaceV1.event({ type: 'orch/changed', events: [{ kind: 'needs', orchId: 'o', title: 'T', reason: 'question', detail: 'd', secret: 1 }] });
+  assert.deepEqual(changed, { type: 'orch/changed', events: [{ kind: 'needs', orchId: 'o', title: 'T', reason: 'question', detail: 'd' }] });
+  assert.deepEqual(workspaceV1.event({ type: 'orch/changed' }), { type: 'orch/changed' });
+  const accounts = workspaceV1.result('agent-accounts/status', { storage: 'keychain', locked: false, cacheTtl: 'auto', agents: { claude: { defaultId: 'cli', accounts: [{ id: 'cli', kind: 'cli', label: 'CLI 로그인', hint: '' }, { id: 'c1', kind: 'claude-login', label: 'me', hint: 'a@b', home: '/secret/home', identity: { email: 'a@b', plan: 'max', accountKey: 'k' } }] } } });
+  assert.deepEqual(accounts.agents.claude.accounts[1], { id: 'c1', kind: 'claude-login', label: 'me', hint: 'a@b', identity: { email: 'a@b', plan: 'max' } });
 });
 
 test('the system prompt: bus rules with the chat\'s own tag, and a role\'s job only for a chat with that role', () => {
@@ -172,6 +189,37 @@ test('a chat\'s role lives in its record with the orchestrator it belongs to; th
   assert.deepEqual([again.role(), again.orch()], ['runner', 'o1'], 'kept across a restart');
   await again.setRole('', '');
   assert.deepEqual([again.role(), 'role' in again.state()], ['', false]);
+});
+
+test('an orchestrator runs only in the automatic mode or Bypass; runners and plain chats keep every mode', async t => {
+  assert.deepEqual([...ORCHESTRATOR_MODES], ['auto', 'bypassPermissions']);
+  assert.deepEqual(['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions', undefined, 'made-up'].map(orchestratorMode), ['auto', 'auto', 'auto', 'auto', 'bypassPermissions', 'auto', 'auto']);
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-orch-mode-')), opened = [];
+  t.after(async () => { await Promise.all(opened.map(chat => chat.close())); await rm(directory, { recursive: true, force: true }); });
+  const open = async (id, defaults) => { const chat = await openChatSession({ directory, id, cwd: directory, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-control.mjs', import.meta.url))], env: {}, defaults }); opened.push(chat); return chat; };
+  // A new orchestrator: Settings' default for plain chats (plan) never reaches it; once it has the role it is in the automatic mode, with only the two modes offered.
+  const made = await open('new', { permissionMode: 'plan' });
+  assert.equal(made.state().permissionMode, 'plan', 'a plain chat takes the default');
+  assert.deepEqual(made.state().capabilities.permissionModes, ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions']);
+  await made.setRole('orchestrator', 'o1');
+  assert.equal(made.state().permissionMode, 'auto');
+  assert.deepEqual(made.state().capabilities.permissionModes, ['auto', 'bypassPermissions']);
+  for (const mode of ['default', 'acceptEdits', 'plan']) await assert.rejects(made.set({ permissionMode: mode }), /자동 모드와 Bypass/);
+  assert.equal(made.state().permissionMode, 'auto', 'a refused pick changes nothing');
+  await made.set({ permissionMode: 'bypassPermissions' });
+  assert.equal(made.state().permissionMode, 'bypassPermissions');
+  await made.set({ permissionMode: 'auto' });
+  assert.equal(made.state().permissionMode, 'auto');
+  // An orchestrator saved in another mode (before this rule) is in the automatic mode when it is loaded; one in Bypass stays there.
+  await seedChat({ directory, id: 'saved', events: [], meta: { agent: 'claude', cwd: directory, role: 'orchestrator', orch: 'o2', permissionMode: 'acceptEdits' } });
+  await seedChat({ directory, id: 'bypass', events: [], meta: { agent: 'claude', cwd: directory, role: 'orchestrator', orch: 'o3', permissionMode: 'bypassPermissions' } });
+  const saved = await open('saved'), bypass = await open('bypass');
+  assert.deepEqual([saved.state().permissionMode, bypass.state().permissionMode], ['auto', 'bypassPermissions']);
+  // A runner and a plain chat choose freely.
+  await made.setRole('runner', 'o1');
+  assert.deepEqual(made.state().capabilities.permissionModes, ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions']);
+  await made.set({ permissionMode: 'acceptEdits' });
+  assert.equal(made.state().permissionMode, 'acceptEdits');
 });
 
 test('the tools a chat has follow from its role, and a call is checked again', async () => {

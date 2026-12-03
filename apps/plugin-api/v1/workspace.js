@@ -41,7 +41,7 @@ export function request(action, value) {
   if (action === 'ui/layout') input.paneTabs = paneTabs(input.paneTabs);
   if (action === 'app/state' && input.state) input.state = appState(input.state);
   if (action === 'files/move' && input.moves) input.moves = map(input.moves, item => pick(item, 'from to'));
-  if (action === 'chat/open' && input.defaults) input.defaults = pick(input.defaults, chatDefaults);
+  if ((action === 'chat/open' || action === 'orch/create') && input.defaults) input.defaults = pick(input.defaults, chatDefaults);
   return input;
 }
 
@@ -128,6 +128,8 @@ const events = new Map(Object.entries({
   error: 'error',
   'feedback/changed': 'id',
   fs: 'paths',
+  // The orchestration mode changed (its list, a board, what waits on the user); `events` are what a device may notify about.
+  'orch/changed': 'events',
   'plugin/chat': 'id agent cwd',
   snapshot: 'snapshot',
   terminal: 'id data sequence status',
@@ -153,6 +155,7 @@ export function event(value) {
   }
   if (out.type === 'error') out.error = pick(out.error, 'code message files');
   if (out.type === 'ui/changed') out.paneTabs = paneTabs(out.paneTabs);
+  if (out.type === 'orch/changed' && out.events) out.events = map(out.events, item => pick(item, 'kind orchId title runner reason detail'));
   return out;
 }
 
@@ -313,6 +316,16 @@ export function result(action, value) {
   if (action === 'agent-keys/status' || action === 'agent-keys/config') {
     const out = pick(value, 'claude codex cursor cacheTtl');
     for (const agent of ['claude', 'codex', 'cursor']) if (out?.[agent]) out[agent] = pick(out[agent], 'use key');
+    return out;
+  }
+  // The accounts a chat or the orchestration settings offer: names and what they bill, never where their sign-in is kept.
+  if (action === 'agent-accounts/status') {
+    const out = pick(value, 'storage locked cacheTtl agents use');
+    if (out?.agents) out.agents = record(out.agents, item => {
+      const agent = pick(item, 'defaultId accounts');
+      if (agent?.accounts) agent.accounts = map(agent.accounts, account => { const shown = pick(account, 'id kind label hint identity locked'); if (shown?.identity) shown.identity = pick(shown.identity, 'email plan'); return shown; });
+      return agent;
+    });
     return out;
   }
   if (action.startsWith('feedback/')) return feedbackResult(action, value);

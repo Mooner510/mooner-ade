@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from '../Icon';
 import { QuickInput, type QuickRequest } from '../QuickInput';
+import { can } from '../transport';
 import { menuKeys, useFitMenu } from '../use-fit-menu';
 import { OrchConfigDialog } from './OrchSettings';
 import { STATUS_LABEL, settled } from './Board';
@@ -78,6 +79,7 @@ export function OrchestratorList({ state, selected, compact, onSelect, report }:
     .then(choice => { if (choice === 'yes') return orchCall('orch/delete', { id: item.id }); }).catch(report);
   const openMenu = (event: React.MouseEvent | React.KeyboardEvent, id: string) => {
     event.preventDefault(); event.stopPropagation();
+    if (!can('orch/update')) return; // a device paired for viewing renames, archives and deletes nothing
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect(), mouse = 'clientX' in event && event.clientX ? event : null;
     setMenu({ x: mouse ? mouse.clientX : box.left + 24, y: mouse ? mouse.clientY : box.bottom, id });
   };

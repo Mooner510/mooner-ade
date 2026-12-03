@@ -1,4 +1,5 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, powerMonitor, safeStorage, screen, shell } from 'electron';
+import { createActivity } from './activity.js';
 import { setupAttention } from './attention.js';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -474,6 +475,10 @@ const updateTarget = (manual = false) => {
 };
 const fromMainWindow = event => event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame && sameOrigin(event.senderFrame?.url ?? '');
 // Tabs that need the user: window title count from the page, taskbar flash and dot (Windows) or Dock badge (macOS) from here.
+// What the remote-access plugin asks (`app/activity`) to hold a phone's push while the PC is in use: whether a window has the focus and
+// how long ago the person last used the app.
+const activity = createActivity({ isFocused: () => BrowserWindow.getAllWindows().some(window => !window.isDestroyed() && window.isFocused()), idleSeconds: () => powerMonitor.getSystemIdleTime() });
+app.on('browser-window-blur', () => activity.blurred());
 const attention = setupAttention({ ipcMain, app, nativeImage, getWindow: () => mainWindow, trusted: fromMainWindow });
 // Trackpad haptics (macOS): the helper sits in resources/runtime of a packaged build, or comes from the dev launcher (ADE_HAPTIC).
 setupHaptic({ ipcMain, spawn, file: process.env.ADE_HAPTIC || path.join(path.dirname(bundledNode), 'haptic'), exists: fs.existsSync, trusted: fromMainWindow });
@@ -509,6 +514,11 @@ ipcMain.handle('ade:update-status', event => fromMainWindow(event) ? updateStatu
 // A remote device (through the remote-access plugin) checks and installs this app's update without a dialog here (updater.js remoteUpdate).
 const remoteAppAction = async (action, input, { apiVersion, pluginId }) => {
   if (action === 'app/update-status') return remoteUpdateStatus(updateTarget());
+  // Only the remote-access plugin: whether the person is at this PC is not for every plugin to know.
+  if (action === 'app/activity') {
+    if (pluginId !== 'mooner-remote') throw Object.assign(new Error('이 플러그인에서는 쓸 수 없는 요청입니다.'), { code: 'UNSUPPORTED' });
+    return activity.snapshot();
+  }
   if (action === 'app/update') {
     if (quitting) throw Object.assign(new Error('앱이 종료되는 중입니다.'), { code: 'UPDATING' });
     if (process.platform === 'darwin' && pluginId !== 'mooner-remote') throw Object.assign(new Error('이 플러그인에서는 원격 재시작을 확인할 수 없습니다.'), { code: 'UNSUPPORTED' });

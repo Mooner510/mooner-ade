@@ -1,24 +1,41 @@
 // The orchestration mode's requests from the window (docs/ORCHESTRATOR.md): the list of orchestrators, making one, its own settings. They are the
-// user's own actions, so a plugin's workspace session (a remote device, an agent's tool) is refused: an agent never makes an orchestrator or
-// widens what one may do. What an agent can do goes through the tools (tools.js) instead.
+// user's own actions: the window's, and a remote device's (the phone and another PC's window reach the app through the built-in remote plugin,
+// `mooner-remote`, whose list lets a device paired for viewing only read). Any other plugin's workspace session is refused: an agent never makes an
+// orchestrator or widens what one may do. What an agent can do goes through the tools (tools.js) instead.
 //   host: what the local server lends this module
 //     settings()                        the app-wide defaults (settings.js orchestrationSettings)
+//     setSettings(value)                -> saves them whole (a remote device, which keeps no app settings of its own); every window takes them
 //     home()                            -> the internal project the orchestrators' own chats live in
 //     openChat(home, entry, defaults)   -> the chat session of an orchestrator (opened once; its role is set here)
 //     closeChat(home, entry, forget)    ends the session; `forget` also deletes the conversation
 //     changed(events?)                  tells every window that the orchestration state changed
 //     dropRunners(id)                   ends an orchestrator's runners (runners.js)
 //     devFolders()                      -> [{ path, projects }], where the user seems to keep projects
+//     media(opened, input)              -> a piece of an opened media file for a remote device (remote-media.js read)
+//     projectById(id), chat(projectId, chatId)  a project and one of its chats (handing chats over, orch/promote)
 //   inbox: what waits on the user (inbox.js): the cards, and the user's answers to them
 //   ledger: the board's contents (ledger.js): tasks, runners as the board draws them, decisions
 //   runners: runners.js, for the window reading a runner's conversation
 //   notes, claims: a project's notes and worktree rule (notes.js) and the claim table (claims.js), as the user sees and changes them
 //   queue: the work that was put off (queue.js), as the user cancels it or runs it now
 //   limits: limits.js, for the account readings the status bar shows
+import path from 'node:path';
 import { fault, text } from '../files.js';
+import { noticeHead } from './wake.js';
+import { proposal } from './suggest.js';
 import { ORCH_AGENTS, effective, orchConfig } from './settings.js';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+// The built-in remote access plugin: what it sends is the user's own (index.js route).
+const REMOTE = 'mooner-remote';
+
+// What the orchestrator reads when the user hands it chats: each one with what the user asked of it and where it stands, and what to do now.
+const clipLine = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
+function handover(tag, root, adopted) {
+  const lines = adopted.map(item => `- runner ${item.runner.slice(0, 8)} "${item.title}" (${item.working ? 'working now' : item.answered ? 'idle, its last request answered: ADE put its task on the board as done' : 'idle'}), task ${item.task}. What the user asked in it, oldest first: ${item.requests.map((request, index) => `${index + 1}) ${clipLine(request.text, 160)} [${request.state}]`).join(' ') || 'nothing yet'}`);
+  return [noticeHead(tag), `The user handed you ${adopted.length === 1 ? 'a chat' : `${adopted.length} chats`} of the project ${root}. ${adopted.length === 1 ? 'It goes' : 'They go'} on in the user's tabs as your runners, and ADE put a task for each on the board:`, ...lines,
+    'Do not start their work again. Read what you need (runner_read), give each task its steps (task_upsert), and send more work to these runners as it comes. Answer in one short line what you will watch.'].join('\n');
+}
 
 export function createOrchRoutes({ store, host, inbox, ledger: board, runners, reports, notes, claims, queue, limits }) {
   // A project the window names for its notes: one of the orchestrator's own, or one its runners work in (the board lists exactly these).
@@ -36,7 +53,9 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
   async function describe(entry) {
     const [config, ledger] = [await store.config(entry.id), await store.ledger(entry.id)];
     const state = entry.archivedAt ? null : (await chatOf(entry)).chat.state();
-    return { ...entry, config, rev: ledger.rev, needs: entry.archivedAt ? 0 : await inbox.count(entry.id), active: ledger.tasks.filter(task => task.status === 'active').length,
+    // `roots`: the folders its runners work in, so a remote device may open one of them in the ADE mode (the remote plugin opens only folders the PC knows).
+    const roots = [...new Set(ledger.runners.filter(item => item.state !== 'archived').map(item => item.root))];
+    return { ...entry, config, rev: ledger.rev, roots, needs: entry.archivedAt ? 0 : await inbox.count(entry.id), active: ledger.tasks.filter(task => task.status === 'active').length,
       ...(state && { status: state.status, model: state.model ?? null, effort: state.effort ?? null }) };
   }
   // Nothing of ADE's own is opened for someone who never made an orchestrator: the home project comes with the first one.
@@ -46,8 +65,9 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
   }
 
   return async function orchRoute(action, input, plugin) {
-    if (plugin) throw fault('FORBIDDEN', '플러그인은 이 작업을 할 수 없습니다.', 403);
+    if (plugin && plugin !== REMOTE) throw fault('FORBIDDEN', '플러그인은 이 작업을 할 수 없습니다.', 403);
     if (action === 'orch/state') return overview();
+    if (action === 'orch/settings/set') { await host.setSettings(input.settings); return { settings: host.settings() }; }
     // A proposal for the dev folders (discover.js); nothing is saved until the window sends the confirmed list as a setting.
     if (action === 'orch/dev-folders') return { candidates: await host.devFolders() };
     if (action === 'orch/create') {
@@ -59,6 +79,42 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
       catch (error) { await store.remove(entry.id).catch(() => {}); throw error; }
       host.changed();
       return describe(entry);
+    }
+    // Handing chats over (docs/ORCHESTRATOR.md "채팅에서 넘기기"): the chat the user is in and the ones they ticked become runners of an orchestrator,
+    // a new one for their project unless they picked one. The orchestrator is told by ADE what it now watches, with what the user asked of each.
+    if (action === 'orch/promote') {
+      const projectId = text(input.projectId, '프로젝트 ID', 128), chatId = text(input.chatId, '채팅 ID', 128), project = host.projectById(projectId);
+      if (!project || !host.chat(projectId, chatId)) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+      const attach = [...new Set((Array.isArray(input.attach) ? input.attach : []).filter(item => typeof item === 'string' && item && item !== chatId))].slice(0, 8);
+      let entry = input.orchId === undefined ? null : await store.get(text(input.orchId, '오케스트레이터 ID', 64)), made = false;
+      if (input.orchId !== undefined && (!entry || entry.archivedAt)) throw fault('NOT_FOUND', '오케스트레이터를 찾을 수 없습니다.', 404);
+      if (!entry) {
+        entry = await store.create({ title: path.basename(project.root), agent: host.settings().model.agent, config: orchConfig({ access: 'manual', projects: [project.root] }) });
+        made = true;
+        try { await chatOf(entry, {}); } catch (error) { await store.remove(entry.id).catch(() => {}); throw error; }
+      }
+      const adopted = [];
+      for (const id of [chatId, ...attach]) {
+        try { adopted.push(await runners.adopt(entry.id, { projectId, chatId: id })); }
+        catch (error) { if (id !== chatId) continue; if (made) { await host.dropRunners?.(entry.id); await host.closeChat(await host.home(), entry, true).catch(() => {}); await store.remove(entry.id).catch(() => {}); } throw error; }
+      }
+      const { chat } = await chatOf(entry), working = ['working', 'attention'].includes(chat.state().status);
+      await chat.send(handover(chat.busTag(), project.root, adopted), [], { by: 'ade', ...(working && { steer: true }) });
+      host.changed();
+      return { orchId: entry.id, made, runners: adopted.map(item => item.runner) };
+    }
+    if (action === 'orch/promote/preview') {
+      const projectId = text(input.projectId, '프로젝트 ID', 128), project = host.projectById(projectId), chatId = text(input.chatId, '채팅 ID', 128);
+      if (!project || !host.chat(projectId, chatId)) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+      const orchestrators = await Promise.all((await store.list()).filter(item => !item.archivedAt).map(async item => ({ id: item.id, title: item.title, projects: (await store.config(item.id)).projects })));
+      return proposal(project, chatId, orchestrators);
+    }
+    if (action === 'orch/detach' || action === 'orch/suggest/dismiss') {
+      const chat = host.chat(text(input.projectId, '프로젝트 ID', 128), text(input.chatId, '채팅 ID', 128));
+      if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+      if (action === 'orch/suggest/dismiss') { await chat.dismissOrchSuggest(); return {}; }
+      if (chat.role() !== 'runner' || !chat.adopted()) throw fault('INVALID_INPUT', '오케스트레이터에 넘긴 채팅이 아닙니다.', 409);
+      return runners.detach(chat.orch(), input.chatId);
     }
     const id = text(input.id, '오케스트레이터 ID', 64), entry = await store.get(id);
     if (!entry) throw fault('NOT_FOUND', '오케스트레이터를 찾을 수 없습니다.', 404);
@@ -95,6 +151,8 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     // A report as the window draws it, and one side of a diff block (pictures and videos come over /orch-media).
     if (action === 'orch/report') return reports.read(id, text(input.report, '보고서 ID', 64));
     if (action === 'orch/report/text') return reports.text(id, text(input.report, '보고서 ID', 64), text(input.asset, '파일 이름', 64));
+    // A picture or video of a report for a remote device, which cannot reach /orch-media: the same file, in pieces over the link (remote-media.js).
+    if (action === 'orch/media') return host.media(await reports.media(id, text(input.report, '보고서 ID', 64), text(input.asset, '파일 이름', 64)), input);
     // A project's notes and its worktree rule, as the user reads and edits them; and a claim the user releases.
     if (action === 'orch/project') return notes.get(await projectOf(id, input.project));
     if (action === 'orch/project/notes') return notes.set(await projectOf(id, input.project), input.notes);
