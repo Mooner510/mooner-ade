@@ -6,10 +6,10 @@
 // and the conversation is dragged and its width saved (settings.orchestrationChatWidth); a window too narrow for both stacks them. Below: the status bar.
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
-import { ChatPane } from '../ChatPane';
+import { ChatPane, type ChatCtx } from '../ChatPane';
 import type { DiffLayoutChoice, Settings } from '../Editor';
 import type { OpenTarget } from '../ide-open';
-import { IconButton } from '../Icon';
+import { Icon, IconButton } from '../Icon';
 import { setDrawer, useMobile } from '../mobile';
 import { QuickInput, type QuickItem, type QuickRequest } from '../QuickInput';
 import type { Hub } from '../Workspace';
@@ -20,14 +20,23 @@ import { can, isRemote } from '../transport';
 import { DevFolders } from './DevFolders';
 import { Inbox } from './Inbox';
 import { NewOrchestrator } from './NewOrchestrator';
+import { openOrchConfig } from './OrchestratorList';
 import { ProjectDetail } from './ProjectPanel';
 import { TaskReports } from './ReportViewer';
 import { RunnerDrawer } from './RunnerDrawer';
 import { OrchStatusBar } from './StatusBar';
-import { clampChatWidth, CHAT_WIDTH, normalizeChatWidth } from './split';
+import { chatWidthCss, clampChatWidth, CHAT_WIDTH, normalizeChatWidth } from './split';
 import { orchBack } from './remote';
-import { closeProject as closeProjectOf, refreshOrchestration, shownTask, useBoard, useOrchView, type BoardRunner, type OrchState } from './store';
+import { closeProject as closeProjectOf, pickTask, refreshOrchestration, shownTask, useBoard, useOrchView, type BoardRunner, type OrchState, type Orchestrator } from './store';
 import './orchestration.css';
+
+// One orchestrator's conversation. Its props stay the same while the board changes, so a board update does not render the chat again.
+const OrchChat = memo(function OrchChat({ item, shown, focused, visible, ctx }: { item: Orchestrator; shown: boolean; focused: boolean; visible: boolean; ctx: ChatCtx }) {
+  const leaf = useMemo(() => ({ id: item.chatId, kind: 'chat' as const, agent: item.agent }), [item.chatId, item.agent]), noop = useCallback(() => {}, []);
+  return <div className="orch-chat" hidden={!shown}>
+    <ChatPane embed="orchestrator" leaf={leaf} focused={focused} zoomed={false} visible={visible} ctx={ctx} onFocus={noop} onZoom={noop} onSplit={noop} />
+  </div>;
+});
 
 type Props = {
   active: boolean; hub: Hub; state: OrchState | null; error: string; selected: string; onSelect(id: string): void;
@@ -53,7 +62,6 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const [shown, setShown] = useState<string[]>([]);
   useEffect(() => { if (current && active) setShown(previous => previous.includes(current.id) ? previous : [...previous, current.id]); }, [current?.id, active]);
   useEffect(() => { setShown(previous => previous.some(id => !list.some(item => item.id === id)) ? previous.filter(id => list.some(item => item.id === id)) : previous); }, [list]);
-  const noop = useCallback(() => {}, []);
   const [creating, setCreating] = useState(false);
   useEffect(() => {
     const open = () => setCreating(true);
@@ -87,6 +95,11 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const runner = reading && board && reading.orchId === current?.id ? board.runners.find(item => item.id === reading.runnerId) : undefined;
   const readRunner = useCallback((id: string) => { if (current) setReading({ orchId: current.id, runnerId: id }); }, [current?.id]);
   const closeRunner = useCallback(() => setReading(null), []);
+  // With the sidebar folded its task rows are gone: the task's header picks another one.
+  const pickFrom = useCallback(() => {
+    if (!current || !board) return;
+    void pick('작업', board.tasks.map(item => ({ id: item.id, label: item.title, icon: item.status === 'done' ? 'check' as const : item.status === 'failed' ? 'error' as const : 'plan' as const, detail: item.status === 'active' ? '진행 중' : item.status === 'waiting' ? '자리 대기' : item.status === 'done' ? '완료' : item.status === 'failed' ? '실패' : '취소' }))).then(id => { if (id) pickTask(current.id, id); });
+  }, [current?.id, board, pick]);
   const openInAde = useCallback((item: BoardRunner) => { setReading(null); onOpenRunner({ root: item.root, chatId: item.chatId, agent: item.agent, cwd: item.cwd }); }, [onOpenRunner]);
   // The chips in the conversation and in reports: this screen answers them while it is in front (a project's workspace does for its tabs).
   const front = useRef({ active, board, homeId, chatId: current?.chatId ?? '' }); front.current = { active, board, homeId, chatId: current?.chatId ?? '' };
@@ -127,7 +140,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   // On a remote device the PC's value (orch/state) counts as soon as it arrives, before main.tsx lays it over the settings this page holds.
   const devFoldersSet = settings.orchestration.devFoldersSet || (isRemote && state?.settings.devFoldersSet === true);
   const watching = !can('orch/create'), folders = !watching && !devFoldersSet && Boolean(state), nothing = watching && Boolean(state) && !list.length;
-  return <section className="orch" hidden={!active} aria-label="오케스트레이션" data-feedback-region="오케스트레이션" data-layout={layout}>
+  return <section className="orch" hidden={!active} aria-label="오케스트레이션" data-feedback-region="오케스트레이션" data-layout={layout} style={{ '--chat-font': `${settings.chatFontSize}px` } as React.CSSProperties}>
     {mobile && <header className="orch-mhead">
       <IconButton icon="panelLeft" className="bar-icon mobile-menu" label="오케스트레이터 목록" tip="header" onClick={() => setDrawer(open => !open)} />
       <strong className="orch-mhead-title">{current?.title ?? '오케스트레이션'}</strong>
@@ -140,28 +153,31 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     {nothing && <div className="orch-empty" role="status"><span>아직 오케스트레이터가 없어요. PC나 제어 권한으로 연결한 기기에서 만들 수 있어요.</span></div>}
     {folders && <DevFolders active={active} onConfirm={devFolders => setSettings(all => ({ ...all, orchestration: { ...all.orchestration, devFolders, devFoldersSet: true } }))} report={report} />}
     {!watching && state && !folders && !list.length && <NewOrchestrator first projects={projects} onDone={onSelect} report={report} />}
-    {state && !folders && list.length > 0 && <div ref={body} className="orch-body" data-board={hasBoard || undefined} data-mpane={mobile ? shownPane : undefined} data-chat={layout === 'columns' ? 'left' : 'right'} style={{ '--orch-chat-w': `${chatWidth}px` } as React.CSSProperties}>
+    {state && !folders && list.length > 0 && <div ref={body} className="orch-body" data-board={hasBoard || undefined} data-mpane={mobile ? shownPane : undefined} data-chat={layout === 'columns' ? 'left' : 'right'} style={{ '--orch-chat-w': chatWidthCss(chatWidth) } as React.CSSProperties}>
       <div className="orch-main">
         {current && <Inbox orch={current} state={state} settings={settings} report={report} onRunner={board ? readRunner : undefined} />}
         {hasBoard && board && <BoardNotes board={board} onRunner={readRunner} report={report} />}
         {hasBoard && board && project && <ProjectDetail board={board} project={project} onClose={closeProject} report={report} />}
-        {hasBoard && board && task && !project && <TaskDetail board={board} task={task} onRunner={readRunner}><TaskReports board={board} task={task} home={home} settings={settings} onDiffLayout={setDiffLayout} /></TaskDetail>}
+        {hasBoard && board && task && !project && <TaskDetail board={board} task={task} onRunner={readRunner} onPick={pickFrom}><TaskReports board={board} task={task} home={home} settings={settings} onDiffLayout={setDiffLayout} /></TaskDetail>}
       </div>
-      <div className="orch-talk">
-        {hasBoard && <div className="orch-resizer" role="separator" tabIndex={0} aria-orientation="vertical" aria-label="채팅 너비 조절 (더블클릭: 기본값)" aria-valuemin={CHAT_WIDTH.min} aria-valuemax={CHAT_WIDTH.max} aria-valuenow={chatWidth}
+      <div className="orch-talk" data-agent={current?.agent}>
+        {hasBoard && <div className="orch-resizer" role="separator" tabIndex={0} aria-orientation="vertical" aria-label="채팅 너비 조절 (더블클릭: 기본값)" aria-valuemin={CHAT_WIDTH.min} aria-valuemax={CHAT_WIDTH.max} aria-valuenow={chatWidth || undefined}
           data-tip={'끌기: 너비 조절\n더블클릭: 기본 너비 (Enter)'} onPointerDown={startResize} onDoubleClick={() => setChatWidth(CHAT_WIDTH.fallback)}
           onKeyDown={event => {
             const grow = layout === 'columns' ? 'ArrowRight' : 'ArrowLeft';
-            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); setChatWidth(clampChatWidth(chatWidth + (event.key === grow ? 24 : -24), body.current?.clientWidth ?? 0)); }
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); const now = event.currentTarget.parentElement?.getBoundingClientRect().width ?? chatWidth; setChatWidth(clampChatWidth(now + (event.key === grow ? 24 : -24), body.current?.clientWidth ?? 0)); }
             else if (event.key === 'Enter' || event.key === 'Home') { event.preventDefault(); setChatWidth(CHAT_WIDTH.fallback); }
           }} />}
-        {list.filter(item => shown.includes(item.id)).map(item => <div key={item.id} className="orch-chat" hidden={item.id !== current?.id}>
-          <ChatPane embed="orchestrator" leaf={{ id: item.chatId, kind: 'chat', agent: item.agent }} focused={active && item.id === current?.id && !runner} zoomed={false} visible={active && item.id === current?.id} ctx={ctx} onFocus={noop} onZoom={noop} onSplit={noop} />
-        </div>)}
+        {current && !mobile && <header className="orch-pane-head orch-chat-head">
+          <Icon name={current.agent} size={14} /><strong>{current.title}</strong>{current.model && <small>{[current.model, current.effort].filter(Boolean).join(' ')}</small>}
+          {can('orch/update') && <IconButton icon="settings" label="설정" onClick={() => openOrchConfig(current.id)} />}
+          {hasBoard && <IconButton icon="splitH" label={layout === 'board' ? '채팅을 왼쪽으로' : '채팅을 오른쪽으로'} onClick={() => setLayout(layout === 'board' ? 'columns' : 'board')} />}
+        </header>}
+        {list.filter(item => shown.includes(item.id)).map(item => <OrchChat key={item.id} item={item} shown={item.id === current?.id} focused={active && item.id === current?.id && !runner} visible={active && item.id === current?.id} ctx={ctx} />)}
       </div>
       {runner && current && <RunnerDrawer key={runner.id} orchId={current.id} runner={runner} hub={hub} active={active} settings={settings} onSettingsChange={setAll} onOpenSettings={onOpenSettings} pick={pick} report={report} onOpenInAde={openInAde} onClose={closeRunner} />}
     </div>}
-    {state && !folders && current && <OrchStatusBar orch={current} state={state} board={board} active={active} layout={layout} onLayout={setLayout} colors={settings.usageColors} usageStyle={settings.usageStyle} />}
+    {state && !folders && current && <OrchStatusBar orch={current} state={state} board={board} active={active} colors={settings.usageColors} usageStyle={settings.usageStyle} />}
     {creating && state && list.length > 0 && <NewOrchestrator projects={projects} onDone={id => { setCreating(false); if (id) onSelect(id); }} onCancel={() => setCreating(false)} report={report} />}
     {quick && createPortal(<QuickInput key={quick.key} request={quick.request} onClose={() => setQuick(now => now?.key === quick.key ? null : now)} />, document.body)}
   </section>;

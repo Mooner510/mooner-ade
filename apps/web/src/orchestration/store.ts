@@ -66,16 +66,27 @@ export type BoardProject = { root: string; listed: boolean; worktree: 'auto' | '
 export type BoardClaim = { id: string; folder: string; path: string; kind: 'file' | 'dir'; runnerId: string; runner: string; mine: boolean; orchestrator?: string; at: number; note?: string };
 // A spending rule that holds right now (the runners of `scope` take no work), and a job that was put off (orchestration/queue.js).
 export type BoardStop = { id: string; scope: string; label: string; rule: string; at: number; resetsAt?: number; agent?: 'claude' | 'codex' | 'cursor'; name?: string };
-export type BoardJob = { id: string; status: 'waiting' | 'failed'; dueAt: number; tool: 'runner_start' | 'runner_send'; target: string; note: string; cond?: { agent: string; account: string; window: string }; ranAt?: number; error?: string };
+export type BoardJob = { id: string; status: 'waiting' | 'failed'; dueAt: number; tool: 'runner_start' | 'runner_send'; target: string; note: string; cond?: { agent: string; account: string; window: string }; ranAt?: number; error?: string;
+  // A runner_start that found every runner place taken: it runs as soon as one comes free (orchestration/queue.js waitForSlot).
+  slot?: boolean };
 export type Board = { id: string; rev: number; tasks: OrchTask[]; runners: BoardRunner[]; reports: ReportHead[]; projects: BoardProject[]; claims: BoardClaim[]; stops: BoardStop[]; queue: BoardJob[]; decisions: { at: number; text: string; task?: string }[]; totals: { costUsd: number; turns: number } };
 // One copy of each board for the whole window: the sidebar (its task rows) and the screen (the selected task) read the same one, and a change
 // of the orchestration state is one request for both (the second caller sees the first one's request for that state still on its way).
 const boards = new Map<string, Board>(), loading = new Map<string, OrchState>(), boardListeners = new Set<() => void>();
+// A busy runner changes the state many times a second: a board is asked for at most once a `BOARD_GAP`, and the last change is always read (trailing).
+const BOARD_GAP = 1000, askedAt = new Map<string, number>(), later = new Map<string, ReturnType<typeof setTimeout>>();
 let boardVersion = 0;
 const boardChanged = () => { boardVersion++; for (const listener of boardListeners) listener(); };
 function loadBoard(orchId: string, state: OrchState | null) {
   if (loading.get(orchId) === state) return;
   loading.set(orchId, state as OrchState);
+  const wait = (askedAt.get(orchId) ?? 0) + BOARD_GAP - Date.now();
+  if (wait <= 0) fetchBoard(orchId);
+  else if (!later.has(orchId)) later.set(orchId, setTimeout(() => { later.delete(orchId); fetchBoard(orchId); }, wait));
+}
+function fetchBoard(orchId: string) {
+  const state = loading.get(orchId);
+  askedAt.set(orchId, Date.now());
   void api<Board>('orch/board', { id: orchId }).then(next => {
     if (loading.get(orchId) !== state) return;
     boards.set(orchId, { ...next, projects: next.projects ?? [], claims: next.claims ?? [], stops: next.stops ?? [], queue: next.queue ?? [] });

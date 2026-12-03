@@ -40,11 +40,16 @@ export const Inbox = memo(function Inbox({ orch, state, settings, report, onRunn
   const hide = (key: string) => setGone(previous => new Set([...previous, key]));
   const back = (key: string, cause: unknown) => { setGone(previous => { const next = new Set(previous); next.delete(key); return next; }); report(cause); };
   const approvals = useMemo(() => data.approvals.filter(item => !gone.has(item.approval.requestId)), [data, gone]), asks = useMemo(() => data.asks.filter(item => !gone.has(item.id)), [data, gone]);
+  // Folded to its one line by the user; a new card opens it again.
+  const count = approvals.length + asks.length, [folded, setFolded] = useState(false), seen = useRef(count);
+  useEffect(() => { if (count > seen.current) setFolded(false); seen.current = count; }, [count]);
   if (!approvals.length && !asks.length) return null;
+  // The runner's own conversation, read beside the card (RunnerDrawer.tsx).
+  const open = (id: string) => onRunner && <button type="button" className="orch-need-open" onClick={() => onRunner(id)}>대화 보기</button>;
 
-  return <section className="orch-inbox" aria-label="확인 필요">
-    <header><Icon name="bell" size={14} /><strong>확인 필요</strong><em className="mode-count">{approvals.length + asks.length}</em></header>
-    <div className="orch-needs">
+  return <section className="orch-inbox" aria-label="확인 필요" data-folded={folded || undefined}>
+    <header><button type="button" aria-expanded={!folded} onClick={() => setFolded(value => !value)}><Icon name="bell" size={14} /><strong>확인 필요</strong><em className="mode-count">{count}</em><Icon name={folded ? 'chevronRight' : 'chevronDown'} size={13} /></button></header>
+    <div className="orch-needs" hidden={folded}>
       {asks.map(ask => ask.kind === 'notice' && ask.notice ? <article key={ask.id} className="orch-need" data-kind="notice" data-agent={ask.from.kind === 'runner' ? ask.from.agent : orch.agent}>
         {ask.from.kind === 'runner' && <p className="orch-need-from"><b>{ask.from.title || '러너'}</b><span>{folder(ask.from.root)}</span></p>}
         <div className="orch-notice" role="group" aria-label="알림">
@@ -63,7 +68,7 @@ export const Inbox = memo(function Inbox({ orch, state, settings, report, onRunn
           void (allow ? api('orch/ask/answer', { id: orch.id, ask: ask.id, answer: answers?.answer ?? [] }) : api('orch/ask/dismiss', { id: orch.id, ask: ask.id })).catch(cause => back(ask.id, cause));
         }} />
       </article> : <article key={ask.id} className="orch-need" data-kind="ask" data-agent={ask.from.kind === 'runner' ? ask.from.agent : orch.agent}>
-        {ask.from.kind === 'runner' && <p className="orch-need-from"><b>{ask.from.title || '러너'}</b><span>{folder(ask.from.root)}</span></p>}
+        {ask.from.kind === 'runner' && <p className="orch-need-from"><b>{ask.from.title || '러너'}</b><span>{folder(ask.from.root)}</span>{open(ask.from.id)}</p>}
         {ask.detail && <p className="orch-need-detail">{ask.detail}</p>}
         <QuestionCard questions={asQuestions(ask)} onAnswer={(allow, _always, answers) => {
           hide(ask.id);
@@ -73,7 +78,7 @@ export const Inbox = memo(function Inbox({ orch, state, settings, report, onRunn
       {approvals.map(({ runner, approval, modes, permissionMode }) => {
         const to = { projectId: runner.projectId, id: runner.chatId }, key = approval.requestId;
         return <article key={key} className="orch-need" data-kind="approval" data-agent={runner.agent}>
-          <p className="orch-need-from"><b>{runner.title || '러너'}</b><span>{folder(runner.root)}</span></p>
+          <p className="orch-need-from"><b>{runner.title || '러너'}</b><span>{folder(runner.root)}</span>{open(runner.id)}</p>
           <CwdContext.Provider value={runner.cwd}>
             <ApprovalCard approval={approval} modes={modes} settings={settings} claude={runner.agent === 'claude'}
               autoMode={modes.includes('auto') && permissionMode !== 'auto' ? runner.agent === 'claude' ? 'now' : runner.agent === 'codex' ? 'nextTurn' : undefined : undefined}

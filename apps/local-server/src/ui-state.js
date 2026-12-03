@@ -33,7 +33,7 @@ function validateSettings(settings, invalid) {
   if (!validOrchestrationSettings(settings.orchestration)) invalid();
   if (settings.appMode !== undefined && !['ade', 'orchestration'].includes(settings.appMode)) invalid();
   if (settings.orchestrationLayout !== undefined && !['board', 'columns'].includes(settings.orchestrationLayout)) invalid();
-  if (settings.orchestrationChatWidth !== undefined && !(Number.isInteger(settings.orchestrationChatWidth) && settings.orchestrationChatWidth >= 280 && settings.orchestrationChatWidth <= 1400)) invalid()
+  if (settings.orchestrationChatWidth !== undefined && !(Number.isInteger(settings.orchestrationChatWidth) && (settings.orchestrationChatWidth === 0 || (settings.orchestrationChatWidth >= 280 && settings.orchestrationChatWidth <= 1400)))) invalid()
   if (settings.defaultMode !== undefined && !['chat', 'cli'].includes(settings.defaultMode)) invalid();
   if (settings.cursorStyle !== undefined && !['bar', 'block', 'underline'].includes(settings.cursorStyle)) invalid();
   if (settings.sidebarWidth !== undefined && !(Number.isInteger(settings.sidebarWidth) && settings.sidebarWidth >= 160 && settings.sidebarWidth <= 480)) invalid();

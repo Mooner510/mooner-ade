@@ -3,7 +3,7 @@
 // (branch, changes, clock, CPU, path) says nothing about this screen, so it is not shown here.
 import { memo, useCallback, useEffect, useId, useState } from 'react';
 import { api } from '../api';
-import { Icon, IconButton } from '../Icon';
+import { Icon } from '../Icon';
 import { placeAbove, untilReset, usageHueStyle, usageStatusShort, type UsageStyle } from '../Usage';
 import { money } from './Board';
 import { chipWindows, runnerCounts, type OrchUsage, type UsageAccount, type UsageWindowLine } from './status-model';
@@ -62,24 +62,24 @@ function UsagePanel({ usage, loading, onRefresh }: { usage: OrchUsage | null; lo
   </>;
 }
 
-type Props = { orch: Orchestrator; state: OrchState; board: Board | null; active: boolean; layout: 'board' | 'columns'; onLayout(layout: 'board' | 'columns'): void; colors: boolean; usageStyle: UsageStyle };
-export const OrchStatusBar = memo(function OrchStatusBar({ orch, state, board, active, layout, onLayout, colors, usageStyle }: Props) {
+type Props = { orch: Orchestrator; state: OrchState; board: Board | null; active: boolean; colors: boolean; usageStyle: UsageStyle };
+export const OrchStatusBar = memo(function OrchStatusBar({ orch, state, board, active, colors, usageStyle }: Props) {
   const { usage, loading, refresh } = useOrchUsage(orch.id, active), panel = `orch-usage-${useId()}`;
   const max = orch.config.runners?.maxActive ?? state.settings.runners.maxActive, counts = runnerCounts(board, max), cost = board?.totals.costUsd ?? 0;
   const shown = (usage?.accounts ?? []).filter(account => account.billing === 'subscription' || account.credit?.allowed);
   const sameAgent = (agent: string) => shown.filter(account => account.agent === agent).length > 1;
   return <footer className="statusbar orch-status" data-feedback-region="오케스트레이션 상태바">
-    <div className="status-left" />
-    <div className="status-right">
+    <div className="status-left">
       <span className="stat" title={`최대 ${max}개`}><Icon name="hub" size={13} />러너 <b>{counts.live}/{max}</b></span>
       {counts.working > 0 && <span className="stat orch-stat-work" title="작업 중인 러너"><i className="orch-dot" aria-hidden="true" />작업 중 {counts.working}</span>}
-      {counts.waiting > 0 && <span className="stat" title="다음 지시를 기다리는 러너">대기 {counts.waiting}</span>}
+      {counts.waiting > 0 && <span className="stat" title="다음 지시를 기다리는 러너">유휴 {counts.waiting}</span>}
       {counts.asking > 0 && <span className="stat warn" title="사용자의 확인을 기다리는 러너"><Icon name="alert" size={12} />확인 필요 {counts.asking}</span>}
       <span className="stat" title="러너 누적 비용">누적 <b>{money(cost)}</b></span>
+    </div>
+    <div className="status-right">
       {shown.map(account => <AccountChip key={`${account.agent}:${account.account}`} account={account} named={sameAgent(account.agent)} colors={colors} style={usageStyle} panel={panel} loading={loading} />)}
       {!shown.length && <button type="button" className="stat usage warn" popoverTarget={panel} aria-label="계정별 남은 사용량 보기" aria-busy={loading}><Icon name="chart" size={13} />{usage ? '사용량 정보 없음' : '사용량 읽는 중'}</button>}
       <div id={panel} popover="auto" className="usage-detail orch-usage-detail" role="dialog" aria-label="계정별 남은 사용량" onToggle={event => placeAbove(event, 'right')}><UsagePanel usage={usage} loading={loading} onRefresh={refresh} /></div>
-      <IconButton icon="splitH" label={layout === 'board' ? '채팅을 왼쪽으로' : '채팅을 오른쪽으로'} onClick={() => onLayout(layout === 'board' ? 'columns' : 'board')} />
     </div>
   </footer>;
 });
