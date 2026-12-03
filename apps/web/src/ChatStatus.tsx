@@ -4,7 +4,7 @@ import { placeAbove } from './Usage';
 import { chatStatusLayout, usageHue, type Settings } from './Editor';
 import { LimitButton, type LimitSetter } from './LimitButton';
 import { costKinds, costPart, costSplit } from './cost-split';
-import { compact, dollars, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, duration, fillFormat, displayModel, modelAppearance, permissionLabel, permissionModeColor, statusLabelsKo, type ChatState } from './chat-model';
+import { compact, dollars, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, duration, fillFormat, displayCost, displayModel, modelAppearance, permissionLabel, permissionModeColor, statusLabelsKo, type ChatState } from './chat-model';
 
 // The chat tab's status line: only items that read the conversation. Branch, changes, usage, clock, CPU, memory and path live in the bottom status bar.
 export type ChatStatusContext = { state: ChatState; share?: string | null };
@@ -28,6 +28,8 @@ const costTip = (state: ChatState, title: string, money: boolean) => {
 };
 // Title and one detail line; StatBox draws them inline with a divider (누적 토큰 / 캐시 토큰).
 const statTipInline = (title: string, detail: string) => `${title}\n${detail}`;
+const totalTokens = ({ tokens }: ChatState) => tokens.input + tokens.output + tokens.cacheRead + tokens.cacheCreate;
+const costEstimateTip = (confirmed: number, live: number) => `누적 비용 추정\n확정 ${displayCost(confirmed)} · 집계 중 ${displayCost(0, live)}`;
 
 export const chatStatusDefs: Record<string, Def> = {
   status: { label: '진행 상태', icon: 'bolt', format: '{status}', values: ({ state }) => ({ status: state.pending ? `승인 대기 ${state.pending}` : statusLabelsKo[state.status] }),
@@ -46,12 +48,13 @@ export const chatStatusDefs: Record<string, Def> = {
     color: ({ state }) => contextGauge(state).autoCompact ? 'var(--term-magenta)' : undefined,
     hint: '마지막 응답까지 쌓인 토큰 ÷ 기준 창(Auto Compact 창, 없으면 최대 컨텍스트). {percent} {used} {window}',
     tip: () => '컨텍스트 사용률\n사용 토큰 / 기준 창' },
-  tokens: { label: '토큰', icon: 'token', format: '↑{input} ↓{output}', values: ({ state }) => ({ input: compact(state.tokens.input), output: compact(state.tokens.output), cache: compact(state.tokens.cacheRead), cacheWrite: compact(state.tokens.cacheCreate), total: compact(state.tokens.input + state.tokens.output) }),
+  tokens: { label: '토큰', icon: 'token', format: '↑{input} ↓{output}', values: ({ state }) => ({ input: compact(state.tokens.input), output: compact(state.tokens.output), cache: compact(state.tokens.cacheRead), cacheWrite: compact(state.tokens.cacheCreate), total: compact(totalTokens(state)) }),
     extra: { icon: 'database', format: '↑{cacheWrite} ↓{cache}', tip: statTipInline('누적 캐시 토큰', '↑ 쓰기, ↓ 읽기'), show: ({ state }) => state.tokens.cacheRead + state.tokens.cacheCreate > 0 },
-    tip: () => statTipInline('누적 토큰', '↑ 입력, ↓ 출력'),
-    hint: '이 채팅의 누적 토큰. 캐시 아이콘 뒤는 ↑캐시 쓰기 ↓캐시 읽기. {input} {output} {cache}(캐시 읽기) {cacheWrite}(캐시 쓰기) {total}' },
-  cost: { label: '비용', icon: 'payments', format: '${cost}', values: ({ state }) => state.costUsd === null ? { cost: '미제공' } : ({ cost: dollars(state.costUsd) }), hint: '이 채팅에서 든 비용(USD), CLI가 보고한 세션 비용' ,
-    tip: ({ state }) => costTip(state, '이 채팅에서 든 비용 (USD)', true) },
+    tip: ({ state }) => `누적 토큰 ${totalTokens(state).toLocaleString('ko-KR')}\n↑ 입력, ↓ 출력`,
+    hint: '이 채팅의 누적 토큰. Claude는 서브 에이전트 사용량도 포함합니다. 캐시 아이콘 뒤는 ↑캐시 쓰기 ↓캐시 읽기. {input} {output} {cache}(캐시 읽기) {cacheWrite}(캐시 쓰기) {total}' },
+  cost: { label: '비용', icon: 'payments', format: '{cost}', values: ({ state }) => ({ cost: state.costUsd === null ? '미제공' : displayCost(state.costUsd, state.liveCostUsd) }),
+    hint: '이 채팅의 누적 비용(USD). Claude의 집계 중인 토큰은 공개 요금으로 추정하고, 결과가 도착하면 보고 금액을 반영합니다.',
+    tip: ({ state }) => state.liveCostUsd ? costEstimateTip(state.costUsd ?? 0, state.liveCostUsd) : costTip(state, '이 채팅에서 든 비용 (USD)', true) },
   // Until a turn has been measured (and always on an API key, or for Codex/Cursor) the item names what this chat is billed against; the measured share replaces it.
   share: { label: '사용량 기여도', icon: 'speed', format: '{share}', values: ({ state, share }) => ({ share: usageBasis(state, share) }),
     tip: ({ state }) => costTip(state, '사용량 기여도', false),
@@ -70,7 +73,7 @@ export const chatItemView = (id: string, context: ChatStatusContext): { text: st
   const def = chatStatusDefs[id]; if (!def) return null;
   const values = def.values(context); if (!values) return null;
   const { state } = context;
-  // On a Claude API key the same dollars sit in the API Usage item, so the cost item would show them twice.
+  // Claude key chats show account spend in API Usage, with this chat's cost in its popover.
   if (id === 'cost' && (state.costUsd === null || state.apiKey === true && state.agent === 'claude') || id === 'tokens' && state.capabilities?.tokens === false) return null;
   if (id === 'context') {
     if (state.capabilities?.context === false) return null;
@@ -146,6 +149,7 @@ export const accountDetail = (account: { kind: string; label?: string; hint?: st
 function UsageButton({ state, share, align, onSettings, onAccount }: { state: ChatState; share?: string | null; align: 'left' | 'right'; onSettings?(): void; onAccount(account: string): void }) {
   const pop = useRef<HTMLSpanElement>(null), popId = useId(), [open, setOpen] = useState(false), [list, setList] = useState<AgentAccount[] | null>(null), [ttl, setTtl] = useState<CacheTtl>('auto');
   const key = state.apiKey === true, agent = state.agent === 'codex' || state.agent === 'cursor' ? state.agent : 'claude', locked = state.status !== 'idle', spent = state.apiCostUsd ?? 0;
+  const live = state.liveCostUsd ?? 0;
   const current = state.account ?? null, split = costSplit(state.tokens, state.costUsd, state.model);
   const choose = (id: string) => { if (!locked && id !== current?.id) { onAccount(id); pop.current?.hidePopover(); } };
   useEffect(() => { if (open) void api<AgentAccounts>('agent-accounts/status').then(status => { setList(status.agents[agent]?.accounts ?? []); setTtl(status.cacheTtl ?? 'auto'); }, () => setList(null)); }, [open, agent]);
@@ -157,7 +161,7 @@ function UsageButton({ state, share, align, onSettings, onAccount }: { state: Ch
       <span className="icon material-symbols-outlined" style={{ fontSize: 15 }} aria-hidden="true">{icon}</span>
       {current && <span className="usage-account">{current.label}</span>}
       {/* A key account's name already says it bills the API: only the money follows it. */}
-      <SwapText name={key ? 'API Usage' : share || 'Plan Usage'}>{key ? <>{!current && 'API Usage '}<b className="usage-money">${dollars(spent)}</b></> : share || 'Plan Usage'}</SwapText>
+      <SwapText name={key ? 'API Usage' : share || 'Plan Usage'}>{key ? <>{!current && 'API Usage '}<b className="usage-money">{displayCost(spent, live)}</b></> : share || 'Plan Usage'}</SwapText>
       <span className="icon material-symbols-outlined usage-caret" style={{ fontSize: 14 }} aria-hidden="true">expand_less</span>
     </button>
     <span ref={pop} id={popId} popover="auto" role="dialog" aria-label="이 채팅의 계정" className="chat-stat-tip usage-panel" onToggle={event => { const toggle = event as unknown as { newState: string; currentTarget: HTMLElement }; setOpen(toggle.newState === 'open'); placeAbove(toggle, align, 8); }}>
@@ -179,6 +183,7 @@ function UsageButton({ state, share, align, onSettings, onAccount }: { state: Ch
         </button>}
       </span>
       {agent === 'claude' ? <CacheTtlPicker value={ttl} onChange={chooseTtl} /> : <span className="usage-note">다음 메시지부터 이 채팅만 고른 계정으로 이어집니다.</span>}
+      {key && agent === 'claude' && state.costUsd !== null && (live > 0 || dollars(state.costUsd) !== dollars(spent)) && <span className="usage-note">이 채팅의 누적 비용 {displayCost(state.costUsd, live)}</span>}
       {locked && <span className="usage-note">계정은 응답이 끝난 뒤 바꿀 수 있습니다.</span>}
       {split && <span className="usage-split"><strong>비용 구성, 추정</strong>{costKinds.filter(([kind]) => split[kind] > 0).map(([kind, name]) => <span key={kind}>{name}<b>{costPart(split[kind], state.costUsd ?? 0, dollars)}</b></span>)}</span>}
     </span>
@@ -189,7 +194,7 @@ function ChatItem({ id, view, align, state, share, onSettings, onAccount }: { id
   const apiUsage = id === 'share' && state.apiKey;
   return <>
     {id === 'share' && onAccount ? <UsageButton state={state} share={share} align={align} onSettings={onSettings} onAccount={onAccount} />
-      : <StatBox cls={`chat-stat-${id}`} icon={apiUsage ? 'key' : view.icon} text={apiUsage ? `${view.text} $${dollars(state.apiCostUsd ?? 0)}` : view.text} tip={view.tip} color={view.color} align={align} />}
+      : <StatBox cls={`chat-stat-${id}`} icon={apiUsage ? 'key' : view.icon} text={apiUsage ? `${view.text} ${displayCost(state.apiCostUsd ?? 0, state.liveCostUsd)}` : view.text} tip={view.tip} color={view.color} align={align} />}
     {view.extra && <StatBox cls={`chat-stat-${id}-extra`} icon={view.extra.icon} text={view.extra.text} tip={view.extra.tip} color={view.color} align={align} />}
   </>;
 }

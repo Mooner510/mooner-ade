@@ -96,9 +96,17 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     const sub = (id, content) => send({ type: 'assistant', parent_tool_use_id: 'toolu_agent', message: { id, content, usage: { input_tokens: 1, output_tokens: 1 } } });
     send({ type: 'assistant', message: { id: 'main1', content: [{ type: 'tool_use', id: 'toolu_agent', name: 'Agent', input: {} }], usage: { input_tokens: 1, output_tokens: 1 } } });
     send({ type: 'result', is_error: false, result: 'waiting', session_id: 'fake-session', total_cost_usd: 0.01, duration_ms: 5, num_turns: 1 });
-    setTimeout(() => { sub('sub1', [{ type: 'tool_use', id: 'toolu_sub', name: 'Bash', input: {} }]); send({ type: 'stream_event', parent_tool_use_id: 'toolu_agent', event: { type: 'message_start', message: { id: 'sub2' } } }); }, 150);
+    setTimeout(() => {
+      send({ type: 'stream_event', parent_tool_use_id: 'toolu_agent', event: { type: 'message_start', message: { id: 'sub1', usage } } });
+      sub('sub1', [{ type: 'tool_use', id: 'toolu_sub', name: 'Bash', input: {} }]);
+      send({ type: 'stream_event', parent_tool_use_id: 'toolu_agent', event: { type: 'message_delta', usage: { output_tokens: 17 } } });
+    }, 150);
     setTimeout(() => send({ type: 'user', parent_tool_use_id: 'toolu_agent', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_sub', content: 'done' }] } }), 300);
-    setTimeout(() => { send({ type: 'assistant', message: { id: 'main2', content: [{ type: 'text', text: 'all done' }], usage: { input_tokens: 1, output_tokens: 1 } } }); send({ type: 'result', is_error: false, result: 'all done', session_id: 'fake-session', total_cost_usd: 0.02, duration_ms: 5, num_turns: 1 }); }, 450);
+    setTimeout(() => {
+      send({ type: 'assistant', message: { id: 'main2', content: [{ type: 'text', text: 'all done' }], usage } });
+      send({ type: 'result', is_error: false, result: 'all done', session_id: 'fake-session', total_cost_usd: 0.02, duration_ms: 5, num_turns: 1,
+        usage, modelUsage: { 'fake-model': { inputTokens: 3, outputTokens: 19 } } });
+    }, 450);
     return;
   }
   send({ type: 'assistant', message: { id: `m${Date.now()}`, content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1, output_tokens: 1 } } });

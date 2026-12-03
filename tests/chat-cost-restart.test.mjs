@@ -70,3 +70,17 @@ test('Claude: a resumed CLI that did not restore its cost state (another chat ra
   near(w.lastTurnCost(), 0.1, 'the turn of the replaced process');
   near(w.session.state().costUsd, 0.3, 'the chat total');
 });
+
+test('Claude: a result counter reset in a running process adds new costs without dropping the previous total', { timeout: 60_000 }, async t => {
+  const w = await world(t);
+  await w.turn('one'); await w.turn('two');
+  await w.turn('reset-counter');
+  near(w.session.state().costUsd, 0.3, 'total after the raw counter dropped from 0.20 to 0.10');
+  await w.turn('four');
+  near(w.session.state().costUsd, 0.4, 'next result from the new counter');
+  near(w.session.state().apiCostUsd, 0.4, 'API spend includes the reset');
+  await w.session.reset();
+  await w.turn('five');
+  near(w.session.state().costUsd, 0.5, 'the chat retains its earlier segment');
+  assert.equal(w.session.state().tokens.output, 5);
+});

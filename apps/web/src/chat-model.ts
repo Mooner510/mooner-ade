@@ -28,6 +28,7 @@ export type ChatState = {
   account?: ChatAccount | null; // the account this chat runs on (agent-accounts.js), the same one until the chat itself switches; kind 'missing' when it was removed
   lastAccount?: string | null; lastAccountLabel?: string | null; // the account its last turn ran on (id and name): a message on another one asks first
   apiCostUsd?: number; // what the turns that ran on the API key cost: real money (a plan's turns are not)
+  liveCostUsd?: number; // public list-price estimate for Claude usage awaiting a result
   // Claude: the prompt cache clock read from the session's transcript (same shape as the terminal's ClaudeCache); null before the first reply.
   cache?: { at: number; ttl: number; tokens: number; model: string; compactAt?: number; compacted?: { at: number; trigger: 'auto' | 'manual'; before?: number; after?: number } } | null;
 };
@@ -52,7 +53,7 @@ type ItemBase = { key: string; fresh?: boolean; pending?: string };
 export type UsageSnap = {
   at: number; agent: 'claude' | 'codex' | 'cursor'; model: string; apiKey: boolean;
   context: { used: number; basis: number; max: number; percent: number; autoCompact: boolean } | null;
-  costUsd: number | null; turns: number; tokens: Tokens | null; share: string | null;
+  costUsd: number | null; liveCostUsd?: number; turns: number; tokens: Tokens | null; share: string | null;
 };
 /** The part of a system line that names what changed (a model, an Effort, a permission mode) and the colour it is drawn in elsewhere in the UI. */
 export type Tone = { value: string; color: string; icon?: string; bars?: number };
@@ -960,6 +961,7 @@ export function limitChip(limit?: ChatLimit | null, costShown = false): { text: 
   return { text: limit.stop ? '제한 도달' : `제한 ${rules.map(said).join(', ')}`, stop: limit.stop, stopped: Boolean(limit.stop), ratio: limit.stop ? 1 : Math.max(0, ...rules.map(rule => rule.ratio)), rules };
 }
 export const dollars = (value: number) => value === 0 ? '0.00' : value < 1 ? value.toFixed(4) : value.toFixed(2);
+export const displayCost = (confirmed: number, live = 0) => `${live > 0 ? '≈' : ''}$${dollars(confirmed + live)}`;
 
 // One name for what a tool is called in the UI (internal ones read as what they do).
 const isMessageTool = (name: string, input: any) => (name === 'SendMessage' || name === 'mcp__agent_bus__send_message') && typeof input?.message === 'string' && (typeof input.to === 'string' || Array.isArray(input.to));

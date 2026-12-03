@@ -50,7 +50,7 @@ test('Claude peer input is shown before its reply from either stream or transcri
 });
 
 const fixture = fileURLToPath(new URL('./fixtures/fake-chat-rpc.mjs', import.meta.url));
-const until = async predicate => { for (let i = 0; i < 200; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)); } assert.fail('chat did not settle'); };
+const until = async (predicate, attempts = 200) => { for (let i = 0; i < attempts; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)); } assert.fail('chat did not settle'); };
 
 for (const agent of ['claude', 'codex']) {
   test(agent + ' adds color chip instructions at start and pins them across resume', async t => {
@@ -515,18 +515,22 @@ test('Claude streaming usage updates live tokens once and commits on result', as
   assert.ok(committedOutputs.includes(35));
 });
 
-test('Claude: while a turn runs the cost grows with its tokens (priced like the last turn) and lands on the reported total', async t => {
+test('Claude: a streaming turn uses its model price while the previous reported total stays confirmed', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-livecost-'));
   const costs = [];
-  const session = await openChatSession({ directory, id: 'livecost', cwd: directory, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-usage-stream.mjs', import.meta.url))], onState: state => costs.push(state.costUsd) });
+  const session = await openChatSession({ directory, id: 'livecost', cwd: directory, env: { CLAUDE_CONFIG_DIR: directory, ANTHROPIC_BASE_URL: 'https://api.anthropic.com' }, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-usage-stream.mjs', import.meta.url))], onState: state => costs.push([state.costUsd, state.liveCostUsd]) });
   t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); });
   await session.send('one');
-  await until(() => session.state().status === 'idle');
+  await until(() => session.state().status === 'idle', 1000);
   assert.equal(session.state().costUsd, 0.03);
   costs.length = 0;
   await session.send('two');
-  await until(() => session.state().turns === 2 && session.state().status === 'idle');
-  assert.ok(costs.some(cost => cost > 0.03), 'cost rose before the result');
+  await until(() => session.state().turns === 2 && session.state().status === 'idle', 1000);
+  assert.ok(costs.length > 0);
+  assert.ok(costs.every(([confirmed]) => confirmed === 0.03), 'the CLI total stays confirmed');
+  assert.ok(costs.some(([, live]) => Math.abs(live - 0.00096) < 1e-9), '120 input tokens at the Fable rate');
+  assert.ok(costs.some(([, live]) => Math.abs(live - 0.00236) < 1e-9), '35 reported output tokens at the Fable rate');
+  assert.equal(session.state().liveCostUsd, 0);
   assert.equal(session.state().costUsd, 0.03);
 });
 
@@ -712,18 +716,29 @@ test('Claude model catalog refresh keeps Effort choices', async t => {
 test('Claude: sub-agent output after a turn result leaves the main chat idle until the hand-back turn', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-bg-'));
   const statuses = [], events = [];
+  let subagentState, beforeHandback;
   const session = await openChatSession({ directory, id: 'bg', cwd: directory, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-stream.mjs', import.meta.url))],
-    onEvent: event => events.push(event), onState: state => { if (statuses.at(-1) !== state.status) statuses.push(state.status); } });
+    onEvent: event => {
+      events.push(event);
+      // Read the state when the subagent event arrives, before the hand-back can finish.
+      if (event.kind === 'tool_result' && event.parentToolUseId === 'toolu_agent') {
+        subagentState = session.state();
+        beforeHandback = statuses.length;
+      }
+    }, onState: state => { if (statuses.at(-1) !== state.status) statuses.push(state.status); } });
   t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   await session.send('background');
-  await until(() => events.filter(event => event.kind === 'result').length === 1);
+  await until(() => events.some(event => event.kind === 'result'), 1000);
   // The sub-agent is still producing output, including a tool result. That is not this conversation's turn.
-  await until(() => events.some(event => event.kind === 'tool_result' && event.parentToolUseId === 'toolu_agent'));
-  assert.equal(session.state().status, 'idle');
-  const at = statuses.length;
+  await until(() => subagentState !== undefined, 1000);
+  assert.equal(subagentState.status, 'idle');
+  assert.deepEqual(subagentState.tokens, { input: 2, output: 18, cacheRead: 0, cacheCreate: 0 });
+  assert.equal(subagentState.costUsd, 0.01);
   await until(() => events.filter(event => event.kind === 'result').length === 2);
   await until(() => session.state().status === 'idle');
-  assert.ok(statuses.slice(at).includes('working'), 'the hand-back is the main agent answering');
+  assert.deepEqual(session.state().tokens, { input: 3, output: 19, cacheRead: 0, cacheCreate: 0 });
+  assert.equal(session.state().costUsd, 0.02);
+  assert.ok(statuses.slice(beforeHandback).includes('working'), 'the hand-back is the main agent answering');
 });
 
 test('Claude: a running subagent does not take a new message as a steer', async t => {
@@ -1217,8 +1232,11 @@ test('Claude /compact ignores a startup result and drops the context gauge when 
   assert.equal(results.length, 1, 'the unrelated result must not finish /compact');
   assert.ok(compact.seq < results[0].seq);
   assert.equal(session.state().contextTokens, 14613);
+  assert.equal(session.state().tokens.cacheRead, 31000, 'compaction changes the context, not billed tokens');
+  assert.ok(Math.abs(session.state().costUsd - 0.03) < 1e-9);
   await session.send('follow-up');
   await until(() => session.state().status === 'idle');
+  assert.equal(session.state().tokens.cacheRead, 62000);
   assert.ok(results[0].seq < events.find(event => event.kind === 'user' && event.text === 'follow-up').seq);
   assert.equal(events.filter(event => event.kind === 'compact').length, 1);
   assert.deepEqual([compact.trigger, compact.preTokens, compact.postTokens], ['manual', 231097, 14613]);
@@ -1460,6 +1478,8 @@ test('Claude in the pty-host: a background subagent keeps running through the re
   const stored = next.replay().events;
   assert.equal(stored.filter(event => event.kind === 'message' && event.id === 'main2').length, 1);
   assert.equal(stored.filter(event => event.kind === 'message' && event.id === 'sub1').length, 1, 'output made while no server read it arrives once');
+  assert.deepEqual(next.state().tokens, { input: 3, output: 19, cacheRead: 0, cacheCreate: 0 });
+  assert.equal(next.state().costUsd, 0.02);
 });
 
 for (const agent of ['codex', 'cursor']) {

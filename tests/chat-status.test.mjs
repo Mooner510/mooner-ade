@@ -61,6 +61,7 @@ test('an API key chat shows its money once: the cost item is left to the API Usa
   await build({ stdin: { contents: `
     import { renderToStaticMarkup } from 'react-dom/server';
     import { ChatStatusLine } from './ChatStatus';
+    import { UsageCard } from './ChatCards';
     import { defaultSettings } from './Editor';
     import { emptyState } from './chat-model';
     const settings = { ...defaultSettings, chatStatusItems: ['cost', 'share'] };
@@ -68,12 +69,21 @@ test('an API key chat shows its money once: the cost item is left to the API Usa
     export const key = render({ ...emptyState(), agent: 'claude', auth: 'key', apiKey: true, costUsd: 0.4231, apiCostUsd: 0.4231 });
     export const login = render({ ...emptyState(), agent: 'claude', auth: 'login', costUsd: 0.4231 });
     export const codexKey = render({ ...emptyState(), agent: 'codex', apiKey: true, costUsd: 0.4231 });
-  `, loader: 'tsx', resolveDir: fileURLToPath(new URL('../apps/web/src/', import.meta.url)) }, bundle: true, jsx: 'automatic', platform: 'node', format: 'cjs', external: ['monaco-editor', 'monaco-editor/*'], outfile });
+    export const streaming = render({ ...emptyState(), agent: 'claude', costUsd: 0.4231, liveCostUsd: 0.25 });
+    export const streamingKey = render({ ...emptyState(), agent: 'claude', apiKey: true, costUsd: 0.4231, apiCostUsd: 2, liveCostUsd: 0.25 });
+    export const usage = renderToStaticMarkup(<UsageCard projectId="p" colors={false} showSession={false} snap={{ agent: 'claude',
+      at: 0, model: 'Fable', apiKey: true, context: null, tokens: null, share: null, turns: 1, costUsd: 0.4231, liveCostUsd: 0.25 }} />);
+  `, loader: 'tsx', resolveDir: fileURLToPath(new URL('../apps/web/src/', import.meta.url)) }, bundle: true, jsx: 'automatic', platform: 'node', format: 'cjs',
+    external: ['monaco-editor', 'monaco-editor/*'], banner: { js: 'const emptyGlob = () => ({});' }, define: { 'import.meta.glob': 'emptyGlob' }, outfile });
   globalThis.innerWidth = 1200; globalThis.innerHeight = 800; globalThis.document = { addEventListener() {} };
-  const { key, login, codexKey } = require(outfile);
+  const { key, login, codexKey, streaming, streamingKey, usage } = require(outfile);
   assert.equal(key.match(/\$0\.4231/g)?.length, 1, 'API key chat: the dollars appear once (in API Usage)');
   assert.doesNotMatch(key, /chat-stat-cost/);
   assert.match(login, /chat-stat-cost/, 'CLI login keeps the cost item');
   assert.match(codexKey, /chat-stat-cost/, 'only Claude has the API Usage item for its key cost, so other agents keep theirs');
+  assert.match(streaming, /≈\$0\.6731/);
+  assert.match(streaming, /확정 \$0\.4231/);
+  assert.match(streamingKey, /API Usage.*≈\$2\.25/);
+  assert.match(usage, /≈\$0\.6731/);
   delete globalThis.innerWidth; delete globalThis.innerHeight; delete globalThis.document;
 });
