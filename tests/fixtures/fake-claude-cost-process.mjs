@@ -9,6 +9,7 @@ let turns = 0;
 readline.createInterface({ input: process.stdin }).on('line', line => {
   let message; try { message = JSON.parse(line); } catch { return; }
   if (message.type !== 'user') return;
+  if (JSON.stringify(message.message).includes('reset-counter')) turns = 0;
   turns += 1;
   send({ type: 'assistant', uuid: randomUUID(), message: { id: 'm' + randomUUID(), content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1, output_tokens: 1 } } });
   send({ type: 'result', is_error: false, result: 'ok', session_id: session, total_cost_usd: Math.round(turns * 10) / 100, duration_ms: 5, num_turns: turns });

@@ -21,12 +21,14 @@ import { claudeMcp, isTrusted } from './mcp-trust.js';
 import { chatAgents, chatCapabilities, createChatProtocol, cursorEffortOption } from './chat-rpc.js';
 import { cursorSurface } from './cursor-model-cache.js';
 import { cleanChatTitle, resolveChatTitle, segmentUserEvents } from './chat-title.js';
-import { autoCompactDisabled, chatCompactSettings, readAutoCompact, readClaudeSettingsLayers, writeAutoCompact } from './claude-auto-compact.js';
+import { autoCompactDisabled, chatCompactSettings, readAutoCompact, readClaudeSettingsLayers, resolveAutoCompact, writeAutoCompact } from './claude-auto-compact.js';
 import { IDLE_LEAD, idleCompactDue, idleCompactOn, idleCompactSkip } from './chat-idle-compact.js';
 import { readSessionCache, transcriptOf } from './claude-cache.js';
 import { claudeBusy } from './claude-busy.js';
 import { renameCursorSession } from './cursor-sessions.js';
-import { chatEventStats, createSubagentTally, eventWeightSince, withSubagents } from './chat-stats.js';
+import { chatEventStats, eventWeightSince } from './chat-stats.js';
+import { claudeChatUsage, claudeCounterReset, claudeModelTokens, readClaudeUsageEvents, recoverClaudeUsage } from './claude-chat-usage.js';
+import { claudeLiveCost } from './claude-live-cost.js';
 import { readClaudeDefaults } from './claude-defaults.js';
 import { leanClaudeEnv } from './claude-lean.js';
 import { shellsNow } from './shells.js';
@@ -56,8 +58,6 @@ const zero = () => ({ input: 0, output: 0, cacheRead: 0, cacheCreate: 0 });
 // Normal child end and intentional idle kill must not read as a failed agent. macOS often reports SIGTERM as exit 143 (128+15) with no signal name.
 export const agentExitBenign = (code, signal) => code === 0 || signal === 'SIGTERM' || signal === 'SIGINT' || code === 143 || code === 130;
 const addTokens = (base, extra) => ({ input: base.input + extra.input, output: base.output + extra.output, cacheRead: base.cacheRead + extra.cacheRead, cacheCreate: base.cacheCreate + extra.cacheCreate });
-// The usual price ratios (output 5x input, cache read 0.1x, cache write 1.25x): one number per turn that the cost can be divided by.
-const weigh = usage => usage.input + usage.output * 5 + usage.cacheRead * 0.1 + usage.cacheCreate * 1.25;
 const mergeTurnUsage = (current, patch) => ({
   input: patch.input || current?.input || 0,
   output: patch.output || current?.output || 0,
@@ -137,6 +137,21 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   if (!CHAT_ROLES.includes(meta.role) || typeof meta.orch !== 'string' || !meta.orch) { delete meta.role; delete meta.orch; }
   const projectCwd = cwd; // the project's own folder: where /clear brings the chat back to, whatever folder (a worktree) it moved to or lost
   cwd = meta.cwd ?? cwd;
+  const configDirOf = () => meta.configDir || envNow()?.CLAUDE_CONFIG_DIR || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+  const usageHistory = agent === 'claude' ? await readClaudeUsageEvents(logFile) : [];
+  const recovery = agent === 'claude' && (usageHistory.length || meta.sessionId)
+    ? await recoverClaudeUsage(usageHistory, { configDir: configDirOf(), cwd: meta.worktreePath ?? cwd, sessionId: meta.sessionId })
+    : undefined;
+  const claudeUsage = agent === 'claude' ? claudeChatUsage(recovery) : null;
+  const liveCost = claudeUsage && claudeLiveCost();
+  if (claudeUsage) {
+    for (const event of usageHistory) {
+      for (const request of recovery?.missing.get(event.seq) ?? []) claudeUsage.note(request);
+      claudeUsage.note(event);
+    }
+    for (const request of recovery?.missing.get(Infinity) ?? []) claudeUsage.note(request);
+    recovery?.requests.clear();
+  }
   let events = [], seq = 0;
   try {
     // Only the tail is read: the log on disk keeps every event (history, stats and reviews can read it whole), a chat shows the last KEEP_EVENTS, and `seq` only grows.
@@ -144,7 +159,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
   events = events.slice(-KEEP_EVENTS);
 
-  const state = { agent, capabilities: chatCapabilities(agent), status: 'idle', model: meta.model ?? null, effort: meta.effort ?? null, worktree: meta.worktree === true, addDirs: meta.addDirs, permissionMode: meta.permissionMode ?? 'default', sandbox: meta.sandbox ?? null, network: meta.network === true, runEverything: meta.runEverything === true, sessionId: meta.sessionId ?? null, costUsd: agent === 'claude' ? meta.costBase : null, turns: 0, durationMs: 0,
+  const state = { agent, capabilities: chatCapabilities(agent), status: 'idle', model: meta.model ?? null, effort: meta.effort ?? null, worktree: meta.worktree === true, addDirs: meta.addDirs, permissionMode: meta.permissionMode ?? 'default', sandbox: meta.sandbox ?? null, network: meta.network === true, runEverything: meta.runEverything === true, sessionId: meta.sessionId ?? null, costUsd: claudeUsage ? Math.max(meta.costBase, claudeUsage.segmentCost()) : null, turns: 0, durationMs: 0,
     contextTokens: 0, contextWindow: null, autoCompact: null, tokens: zero(), slashCommands: [], commandInfo: [], tools: [], pending: 0, error: null, startedAt: Date.now(),
     segmentTitles: { custom: '', ai: '', agent: '' }, chatTitle: '', liveTasks: [], ...(meta.role && { role: meta.role, orch: meta.orch }) }; // liveTasks: subagents (Agent call ids) running in the current child
   // apiKey: this chat's CLI runs on an API key (Settings > AI 툴, or the user's own environment), not the CLI login. The UI then shows "API Usage"
@@ -184,16 +199,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // The API reports a message's real output_tokens only once, at its end (message_delta), so while it streams the shown output is the larger of that report and an
   // estimate: the CLI's thinking estimate plus the streamed text / tool input (`streamBytes`, ~4 bytes a token, so it runs under the real count and never overshoots).
   const btwRuns = new Map(); // /btw questions in flight, by the id the UI gave them (to cancel)
-  let costPerUnit = 0, subCostCache = { seq: -1, price: -1, cost: 0 };
-  const subagentTally = createSubagentTally();
   const subLive = new Map(); // a subagent's usage while its message is still streaming (not stored yet)
-  // Dollars of subagent usage the last total_cost_usd does not cover yet (a background agent that kept running after the result).
-  const uncoveredCost = () => {
-    if (subCostCache.seq !== seq || subCostCache.price !== costPerUnit) subCostCache = { seq, price: costPerUnit, cost: subagentTally(events, costPerUnit) };
-    let live = subCostCache.cost;
-    if (costPerUnit > 0) for (const usage of subLive.values()) live += weigh(usage) * costPerUnit;
-    return live;
-  };
   let turnUsage = null, thinkingTokens = 0, streamBytes = 0, outputFinal = false, turnDone = zero(), liveId = null;
   const resetLive = () => { turnUsage = null; thinkingTokens = 0; streamBytes = 0; outputFinal = false; turnDone = zero(); liveId = null; };
   const nextMessage = id => { if (id == null || id !== liveId) { if (turnUsage) turnDone = addTokens(turnDone, turnUsage); turnUsage = null; thinkingTokens = 0; streamBytes = 0; outputFinal = false; liveId = id ?? null; } };
@@ -233,7 +239,6 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // from the start; judged by its own key ("sonnet") the gauge would show a window that vanishes with the first reply.
   const concreteModel = model => model && !state.capabilities.catalog?.some(item => item.id === model) ? state.capabilities.catalog?.find(item => item.family === model)?.id ?? model : model;
   // Where this chat's Claude Code keeps its settings and transcripts: the chat's own account, else the one a plain `claude` in this environment would use.
-  const configDirOf = () => meta.configDir || envNow()?.CLAUDE_CONFIG_DIR || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
   // Several refreshes can be in flight (open, catalog, init, result); only the newest one's answer is applied.
   // Only a window the user set (settings or env) is shown; "auto" is left to Claude Code, and the CLI reads the setting itself.
   let compactGeneration = 0;
@@ -287,7 +292,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   async function idleCompactBlock(fire) {
     if (closed || !state.sessionId) return 'closed';
     if (fire && (!quiet() || steers.size)) return 'busy';
-    if (limitBypass || meta.limit?.stop || (meta.limit && evaluateLimit(meta.limit, { cost: shown().costUsd, windows: null }).hit)) return 'limit';
+    if (limitBypass || meta.limit?.stop || (meta.limit && evaluateLimit(meta.limit, { cost: limitCost(), windows: null }).hit)) return 'limit';
     const { settings, env } = await readClaudeSettingsLayers(configDirOf(), meta.worktreePath ?? cwd);
     return autoCompactDisabled(settings, env) ? 'auto-compact-off' : null;
   }
@@ -395,21 +400,20 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const tokensShown = () => {
     const reported = turnUsage ?? zero();
     const live = outputFinal ? reported : { ...reported, output: Math.max(reported.output, thinkingTokens + (streamBytes >> 2)) };
-    return addTokens(addTokens(state.tokens, turnDone), live);
+    return claudeUsage ? claudeUsage.tokens(addTokens(turnDone, live), subLive) : state.tokens;
   };
-  // The CLI reports the session cost in a turn's result (that total includes subagents that finished before it). While a turn runs, add the in-flight main-thread
-  // tokens at the last turn's price, plus subagent usage the total does not cover yet. ponytail: no estimate before the first priced result.
+  // Claude's dollar counter covers subagents too. Its last turn's cost cannot price the next
+  // turn's live tokens, which can come from other models and have a different cache mix.
+  const totalCost = () => claudeUsage ? state.costUsd + claudeUsage.previousCost() + claudeUsage.sideCost() : state.costUsd;
+  const limitCost = () => claudeUsage ? state.costUsd + claudeUsage.sideCost() : state.costUsd;
   const shown = () => {
-    const tokens = tokensShown(), live = weigh(tokens) - weigh(state.tokens), base = typeof state.costUsd === 'number' ? state.costUsd + uncoveredCost() : state.costUsd;
-    const inflight = typeof base === 'number' && costPerUnit && live > 0 ? live * costPerUnit : 0;
-    // The API Usage figure grows with the running turn too (the in-flight part is billed to the key), so it moves live like the session cost.
-    const costUsd = typeof base === 'number' ? base + inflight : base;
+    const tokens = tokensShown(), costUsd = totalCost(), limitedCost = limitCost();
     const mcpServers = chatMcpServers({ chatId: id, projectId, agent }).map(server => ({ name: server.name, disabledTools: [...(server.disabledTools ?? [])], autoApprove: server.autoApprove === true }));
-    return { ...state, tokens, costUsd, apiCostUsd: state.apiKey ? keyTotal() + inflight : state.apiCostUsd, pending: approvals.size, recoverable: canRetryTurn(), mcpServers,
-      limit: meta.limit ? limitView(meta.limit, { ...limitNow, ...(typeof costUsd === 'number' && { cost: costUsd }) }) : null, limitOptions: limitOptions({ agent, cost: state.capabilities.cost, apiKey: state.apiKey }),
+    const liveCostUsd = liveCost?.estimate() ?? 0;
+    return { ...state, tokens, costUsd, ...(liveCost && { liveCostUsd }), apiCostUsd: state.apiKey ? keyTotal() : state.apiCostUsd, pending: approvals.size, recoverable: canRetryTurn(), mcpServers,
+      limit: meta.limit ? limitView(meta.limit, { ...limitNow, ...(typeof limitedCost === 'number' && { cost: limitedCost }) }) : null, limitOptions: limitOptions({ agent, cost: state.capabilities.cost, apiKey: state.apiKey }),
       ...(agent === 'claude' && { idleCompact: { chat: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : null, on: idleSetting().on } }) };
   };
-  // Every publish (usage and result events, live token ticks) looks at the chat's own cost, so a cost limit stops the turn while it runs, with no polling.
   // Windows get the keys that changed since the last publish (`patch`) instead of the whole state several times a second: during a turn that is the
   // token counts and the cost, while the commands, tools and capabilities (most of the state's size) stay where they were. Nothing changed, nothing goes out.
   let published = new Map();
@@ -421,7 +425,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   };
   const publish = () => {
     clearTimeout(publishTimer); publishTimer = null;
-    const view = shown(), hit = meta.limit && !meta.limit.stop && !limitBypass ? limitStep(view.costUsd, null) : null;
+    const view = shown(), hit = meta.limit && !meta.limit.stop && !limitBypass ? limitStep(limitCost(), null) : null;
     if (hit) { stopByLimit(hit); return; }
     const patch = changedKeys(view);
     if (patch) onState?.(view, patch);
@@ -536,10 +540,10 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (Number.isFinite(event.costUsd) && event.costUsd >= 0) { state.costUsd = event.costUsd; state.capabilities.cost = true; }
     } else if (event.kind === 'result') {
       state.turns += 1; state.durationMs += event.durationMs ?? 0; if (event.contextWindow) state.contextWindow = event.contextWindow;
-      if (event.usage) for (const key of Object.keys(state.tokens)) state.tokens[key] += event.usage[key]; resetLive();
+      if (!claudeUsage && event.usage) state.tokens = addTokens(state.tokens, event.usage);
+      resetLive();
       // costUsd is the session total (sessionCost turns the CLI's per-process total into it, also for a child that started its count from 0).
-      if (!replay && event.costUsd != null) { const spent = weigh(event.usage ?? zero()); if (spent > 0 && event.costUsd > state.costUsd) costPerUnit = (event.costUsd - state.costUsd) / spent; state.costUsd = event.costUsd; void saveMeta().catch(() => {}); } // saveMeta reports its own failure
-      else if (event.turnCostUsd > 0) { const spent = weigh(event.usage ?? zero()); if (spent > 0) costPerUnit = event.turnCostUsd / spent; } // a reopened chat still prices subagent usage that landed after the last result
+      if (!replay && event.costUsd != null) { state.costUsd = event.costUsd; void saveMeta().catch(() => {}); } // saveMeta reports its own failure
       if (event.status === 'failed') state.error = event.text || '실패했습니다.'; else state.error = null;
     } else if (event.kind === 'rewind' && agent === 'claude') {
       const kept = retainedEvents();
@@ -584,22 +588,31 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   let surfaceSuppressed = false;
   // A stale Cursor model echo must not reach the page: the client would paint it, then paint the pick again.
   const suppressedCursorSurface = event => agent === 'cursor' && cursorModelHold !== null && !cursorSurfaceLive && (event.kind === 'capabilities' || (event.kind === 'settings' && event.effort !== undefined && event.permissionMode === undefined) || (event.kind === 'session' && event.model && event.model !== cursorModelHold));
-  function emit(event, { store = true } = {}) {
+  function emit(event, { store = true, billingKey } = {}) {
     // What the agent says or does while the chat is in Plan mode is marked, so the page can fold the planning stretch under one "계획" box (every agent has a Plan mode).
     if (state.permissionMode === 'plan' && (event.kind === 'delta' || (event.kind === 'message' && event.role !== 'user'))) event = { ...event, plan: true };
     surfaceSuppressed = suppressedCursorSurface(event);
     if (surfaceSuppressed) { if (event.sessionId) state.sessionId = event.sessionId; return; }
     // total_cost_usd is the session total; this turn's own cost is the step from the total before it (not when the old total is unknown: a session carried over from the CLI).
-    const turnCost = store && event.kind === 'result' && event.costUsd != null && (state.costUsd > 0 || state.turns === 0) ? event.costUsd - state.costUsd : 0;
+    const turnCost = store && event.kind === 'result' && event.costUsd != null ? event.costUsd - state.costUsd : 0;
     const stamped = store ? { ...event, ...(turnCost > 0 && { turnCostUsd: turnCost }), ...(event.kind === 'result' && { auth: state.apiKey ? 'key' : 'login', ...(accounts && { account: meta.account }) }), seq: ++seq, at: Date.now() } : event;
     if (store) {
+      claudeUsage?.note(stamped);
+      if (event.kind === 'result' || event.kind === 'side_usage') {
+        const key = event.kind === 'result' ? (stamped.auth === 'key' ? keyNow() : null) : billingKey;
+        const apiCost = event.kind === 'result' ? (stamped.auth === 'key' ? turnCost : 0) : (billingKey ? event.costUsd : 0);
+        if (apiCost > 0) {
+          meta.apiCostUsd = state.apiCostUsd = (meta.apiCostUsd ?? 0) + apiCost;
+          if (spend && key) {
+            if (!meta.apiCostAdopted && state.apiKey && keyNow() === key) adoptOwnSpend();
+            else spend.add(agent, key, apiCost);
+          }
+        }
+        if (event.kind === 'side_usage') void saveMeta().catch(reportStorage);
+      }
       if (event.kind === 'result') {
         meta.lastAuth = state.lastAuth = stamped.auth;
         if (stamped.account) { meta.lastAccount = state.lastAccount = stamped.account; state.lastAccountLabel = lastAccountLabel(); }
-        if (stamped.auth === 'key' && turnCost > 0) {
-          meta.apiCostUsd = state.apiCostUsd = (meta.apiCostUsd ?? 0) + turnCost;
-          if (spend && keyNow()) { if (meta.apiCostAdopted) spend.add(agent, keyNow(), turnCost); else adoptOwnSpend(); } // adopting adds the whole own spend, this turn included
-        }
         void saveMeta().catch(() => {});
       }
       events.push(stamped); if (events.length > KEEP_EVENTS * 1.5) events = events.slice(-KEEP_EVENTS);
@@ -719,17 +732,31 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const ids = raw.user_message_uuids ?? (raw.user_message_uuid ? [raw.user_message_uuid] : []);
       if (ids.length ? !ids.includes(inflight.uuid) : raw.local_command !== 'compact' && !inflight.acked && !inflight.compacted) return;
     }
-    for (const event of normalizeClaude(raw, meta.model ?? state.model)) handleEvent(event.kind === 'result' && Number.isFinite(event.costUsd) ? { ...event, costUsd: sessionCost(event.costUsd) } : event);
+    if (raw && liveCost?.note(raw)) publishSoon();
+    for (const event of normalizeClaude(raw, meta.model ?? state.model)) {
+      if (event.kind !== 'result') { handleEvent(event); continue; }
+      const modelTokens = claudeModelTokens(raw.modelUsage);
+      const cost = Number.isFinite(event.costUsd) && event.costUsd >= 0 ? sessionCost(event.costUsd, modelTokens) : { costUsd: null };
+      if (cost.costUsd !== null) liveCost?.confirm();
+      handleEvent({ ...event, ...cost, ...(modelTokens && { modelTokens }) });
+    }
   }
-  // Claude's total_cost_usd is the running total of its process. A resumed CLI starts from the session's earlier total only when it restored its cost
-  // state, which it keeps per project folder for the last session there: never for a fork (Rewind, Branch) or a resume in another folder (the chat moved
-  // into or out of its worktree), and not when another session ran in that folder since. Such a process counts from 0, so its totals sit on the chat's
-  // total so far (`procCost.base`, fixed by the process's first result). Without a sure sign, a first total below the chat's means it started from 0.
-  let procCost = { base: null, fresh: true }, costMoved = false;
-  function sessionCost(total) {
+  // A resumed CLI can restore a prior counter. Compare against the last raw reading, since
+  // the accumulated ADE total can already include several runs of the counter.
+  const lastCostEvent = usageHistory.findLast(event => !event.usageInherited && (event.kind === 'divider' || (event.kind === 'result' && Number.isFinite(event.costUsd))));
+  let lastCliCost = lastCostEvent?.cliCostUsd ?? lastCostEvent?.costUsd ?? state.costUsd;
+  let lastModelTokens = lastCostEvent?.modelTokens ?? recovery?.snapshots.get(lastCostEvent?.seq) ?? null;
+  let procCost = { last: null, fresh: true }, costMoved = false;
+  function sessionCost(total, modelTokens) {
     const before = state.costUsd ?? 0;
-    if (procCost.base === null) procCost.base = procCost.fresh || total < before ? before : 0;
-    return procCost.base + total;
+    const previous = procCost.last ?? lastCliCost ?? 0;
+    // An empty result can report zero even though the process still holds its previous cost.
+    if (total === 0 && previous > 0 && !modelTokens) return { costUsd: null };
+    const reset = total < previous || (procCost.last === null && (procCost.fresh ||
+      (total > previous && claudeCounterReset(modelTokens, lastModelTokens))));
+    procCost.last = lastCliCost = total;
+    if (modelTokens || reset) lastModelTokens = modelTokens;
+    return { costUsd: before + (reset ? total : total - previous), cliCostUsd: total, ...(reset && { costReset: true }) };
   }
   // The CLI says only in the result text that auto mode refused a call. The refusal is recorded next to the call it was for (its input, the reason and the exact allow rule
   // that would let it through), so the screen and a later "allow and retry" work from what the CLI really ran, never from what the page sends.
@@ -801,9 +828,19 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
           else if (event.phase === 'tool' && stream && event.id) subTools.add(event.id);
           else if (event.phase === 'thinkingTokens') { thinkingTokens = Number(event.tokens) || 0; publishSoon(); }
           else if (event.phase === 'usage') {
-            // A subagent's usage is not this conversation's context. It still counts toward the session cost once a turn has a price.
-            if (event.usage && stream) { const id = event.messageId || streamIds.get(stream) || stream; subLive.set(id, mergeTurnUsage(subLive.get(id), event.usage)); publishSoon(); }
-            else if (event.usage) { turnUsage = mergeTurnUsage(turnUsage, event.usage); if (event.final) outputFinal = true; publishSoon(); }
+            const id = event.messageId || streamIds.get(stream);
+            if (event.usage && stream) {
+              const usage = mergeTurnUsage(subLive.get(id ?? stream), event.usage);
+              if (id && event.final) { emit({ kind: 'request_usage', id, parentToolUseId: stream, usage }); subLive.delete(id); }
+              else subLive.set(id ?? stream, usage);
+            } else if (event.usage) {
+              turnUsage = mergeTurnUsage(turnUsage, event.usage);
+              if (event.final) {
+                outputFinal = true;
+                if (id) emit({ kind: 'request_usage', id, usage: turnUsage });
+              }
+            }
+            publishSoon();
             return;
           } else if (event.messageId === undefined && streamIds.has(stream)) event = { ...event, messageId: streamIds.get(stream) };
           // Thinking text is not counted: the CLI sends its token estimate instead (a CLI that streamed both would count it twice).
@@ -851,6 +888,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         meta.permissionMode = cliMode;
       }
       if (event.kind === 'compact' && inflight?.idle) event = { ...event, trigger: 'idle' }; // the CLI calls the /compact ADE sent "manual"; the thread says it was ADE's idle compact
+      if (event.kind === 'message' && event.parentToolUseId && event.id && subLive.has(event.id)) {
+        event = { ...event, usage: mergeTurnUsage(subLive.get(event.id), event.usage ?? zero()) };
+      }
       emit(event);
       if (surfaceSuppressed) return;
       if (moved) { emit(moved); publish(); }
@@ -898,8 +938,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         }
         clearTimeout(activityTimer); reopened = false; compacting = false;
         // The turn's cost is known now (Claude reports it only here): a cost limit reached by it stops the chat before the turn counts as over.
-        if (meta.limit && !meta.limit.stop && !limitBypass) { const hit = limitStep(shown().costUsd, null); if (hit) stopByLimit(hit, { interrupt: false }); }
-        streamIds.clear(); toolInputSize.clear(); resetLive(); turnOpen = steers.size > 0; setStatus(); limitAfterResult();
+        if (meta.limit && !meta.limit.stop && !limitBypass) { const hit = limitStep(limitCost(), null); if (hit) stopByLimit(hit, { interrupt: false }); }
+        for (const stream of streamIds.keys()) if (!stream || !subLive.has(streamIds.get(stream))) streamIds.delete(stream);
+        toolInputSize.clear(); resetLive(); turnOpen = steers.size > 0; setStatus(); limitAfterResult();
         if (followText && !turnOpen) {
           const saying = followText;
           followText = '';
@@ -1054,7 +1095,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   function restartWhenQuiet() { if (quiet()) restart(); else { restartAfterTurn = true; state.restartPending = true; } }
   // Ends the child on purpose (restart, handoff, close). child is nulled first, so its close handler returns early: the subagents/tasks it took with it are
   // dropped here, or `quiet()` stays false (no idle kill, stale task UI).
-  function dropChild() { const proc = child; child = null; protocol?.dispose(); protocol = null; state.liveTasks = []; taskIds.clear(); foregroundTasks.clear(); subTools.clear(); killAgentTree(proc); return proc; }
+  function dropChild() { const proc = child; child = null; protocol?.dispose(); protocol = null; state.liveTasks = []; taskIds.clear(); foregroundTasks.clear(); subTools.clear(); subLive.clear(); liveCost?.attach(false); killAgentTree(proc); return proc; }
   // --effort is a startup flag: a running child is replaced (the next message resumes the session) once it is not mid-turn.
   function restart() {
     restartAfterTurn = false; state.restartPending = false;
@@ -1088,14 +1129,19 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const args = [...argsOf(executableArgs, accountArg()), ...(agent === 'claude' ? buildClaudeArgs({ sessionId: meta.sessionId, model: meta.model, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, resumeAt: meta.resumeAt, fork: meta.fork, ...extra }) : agent === 'codex' ? ['app-server'] : [...(meta.sandbox ? ['--sandbox', meta.sandbox] : []), 'acp'])];
     if (agent !== 'claude') protocol = createChatProtocol(agent, { write, emit: handleEvent, trusted,
       ...(agent === 'cursor' && { cursorInstructions: () => chatPrompt(meta.interactiveUi !== false, true, agent, true, true) }) });
+    let claudeEnv;
     if (agent === 'claude') {
       // Resolved right now (the catalog and the model may have arrived after the chat was opened), so the gauge matches what the CLI starts with.
-      const model = meta.model ?? state.model, compactNow = await readAutoCompact(configDirOf(), cwd, concreteModel(model), maxContextForModel(model), meta.compactWindow);
+      const layers = await readClaudeSettingsLayers(configDirOf(), cwd);
+      claudeEnv = layers.env;
+      const model = meta.model ?? state.model;
+      const compactNow = resolveAutoCompact({ ...layers, model: concreteModel(model), maxWindow: maxContextForModel(model), chatWindow: meta.compactWindow });
       if (JSON.stringify(state.autoCompact) !== JSON.stringify(compactNow)) { state.autoCompact = compactNow; publish(); }
     }
     // shell:false and argv only: the message text never reaches a shell.
     const run = () => {
       const launchEnv = withLoopbackNoProxy(withUtf8Ctype({ ...process.env, ...envNow(), NO_COLOR: '1', ADE_MEDIA_DIR: mediaDir }));
+      if (liveCost) liveCost.attach(claudeListPrices(launchEnv, claudeEnv));
       state.apiKey = usesApiKey(launchEnv);
       if (agent === 'codex') { meta.configDir ??= launchEnv.CODEX_HOME || path.join(os.homedir(), '.codex'); launchEnv.CODEX_HOME = accountHome || meta.configDir; }
       if (agent === 'claude' && meta.configDir) launchEnv.CLAUDE_CONFIG_DIR = meta.configDir;
@@ -1150,8 +1196,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     } catch (error) { turnOpen = false; if (protocol) restart(); setStatus(); throw error; }
     setStatus();
   }
-  function attach(proc) {
-    if (agent === 'claude') { procCost = { base: null, fresh: !meta.sessionId || meta.fork === true || costMoved }; costMoved = false; }
+  function attach(proc, savedCost) {
+    if (agent === 'claude') { procCost = savedCost ?? { last: null, fresh: !meta.sessionId || meta.fork === true || costMoved }; costMoved = false; }
     child = proc; state.liveTasks = []; taskIds.clear(); foregroundTasks.clear(); subTools.clear(); // a replaced child took its subagents with it
     let buffer = '', stderr = '';
     const decoder = new StringDecoder('utf8');
@@ -1174,7 +1220,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (child !== proc) return;
       const wasTurn = turnOpen;
       child = null; protocol?.dispose(); protocol = null; turnOpen = false; reopened = false; compacting = false; clearTimeout(activityTimer); clearApprovals(); controls.clear(); dropSteers(); streamIds.clear(); toolInputSize.clear(); state.liveTasks = []; foregroundTasks.clear(); subTools.clear(); // A turn cut off before its result still spent these tokens.
-      nextMessage(null); state.tokens = addTokens(state.tokens, turnDone); resetLive();
+      subLive.clear(); resetLive(); liveCost?.attach(false);
       // The idle stop is ADE's own doing: on Windows taskkill ends the CLI with exit code 1, which is not a failure to show.
       const abort = !closed && idleStopped !== proc && !agentExitBenign(code, signal);
       const fail = (message, { store = true } = {}) => {
@@ -1243,7 +1289,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const poll = async () => {
       const windows = await readLimitWindows(true);
       if (closed || !hasWindowRule()) return;
-      const hit = limitStep(shown().costUsd, windows);
+      const hit = limitStep(limitCost(), windows);
       if (hit) stopByLimit(hit); else publishSoon();
     };
     limitTimer = setInterval(() => void poll(), limitPollMs); limitTimer.unref?.();
@@ -1255,7 +1301,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (!meta.limit || limitBypass) return;
     const windows = hasWindowRule() ? await readLimitWindows(true) : null;
     live();
-    const hit = limitStep(shown().costUsd, windows);
+    const hit = limitStep(limitCost(), windows);
     if (!meta.limit) return;
     if (!hit) { if (meta.limit.stop) { delete meta.limit.stop; await saveMeta(); publish(); } return; }
     stopByLimit(hit, { live: false });
@@ -1277,6 +1323,10 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   await refreshCache();
   // The agent a stopped server left running in the pty-host: attached again with the turn, approvals and background tasks it had.
   async function takeOver(saved) {
+    // A host started by an older ADE has no pricing snapshot yet. Use the chat's provider
+    // settings so subsequent requests can be priced as soon as they start streaming.
+    const listPrices = liveCost && !saved.liveCost && procHost && claudeListPrices({ ...process.env, ...envNow() },
+      (await readClaudeSettingsLayers(configDirOf(), cwd)).env);
     let proc = null;
     try { if (saved.v === 1 && procHost && typeof saved.procKey === 'string') proc = await procHost.attachProc(saved.procKey, saved.ack); } catch { /* gone meanwhile */ }
     if (proc?.missing) { proc.kill('SIGTERM'); proc = null; }
@@ -1285,7 +1335,14 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       return;
     }
     if (agent !== 'claude') { protocol = createChatProtocol(agent, { write, emit: handleEvent, trusted }); protocol.restore(saved.protocol ?? {}); }
-    attach(proc);
+    liveCost?.attach(Boolean(listPrices), saved.liveCost);
+    attach(proc, saved.procCost);
+    if (claudeUsage) {
+      for (const [stream, id] of saved.streamIds ?? []) streamIds.set(stream, id);
+      for (const [id, usage] of saved.subLive ?? []) subLive.set(id, usage);
+      turnUsage = saved.turnUsage ?? null; turnDone = saved.turnDone ?? zero();
+      liveId = saved.liveId ?? null; outputFinal = saved.outputFinal === true;
+    }
     turnOpen = saved.turnOpen === true; reopened = saved.reopened === true; turnSeq = saved.turnSeq ?? 0; inflight = saved.inflight ?? null;
     restartAfterTurn = state.restartPending = saved.restartAfterTurn === true; lastCommandOutput = saved.lastCommandOutput ?? null;
     for (const event of saved.approvals ?? []) approvals.set(event.requestId, event);
@@ -1315,6 +1372,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const proc = child;
       if (!proc?.detach || !proc.pid) return this.close();
       const saved = { v: 1, procKey: proc.key, ack: proc.lastLine, turnOpen, reopened, turnSeq, inflight, restartAfterTurn, lastCommandOutput,
+        ...(claudeUsage && { procCost, streamIds: [...streamIds], subLive: [...subLive], turnUsage, turnDone, liveId, outputFinal, liveCost: liveCost.snapshot() }),
         approvals: [...approvals.values()], steers: [...steers], taskIds: [...taskIds], liveTasks: state.liveTasks, protocol: protocol?.snapshot() };
       proc.detach();
       closed = true; child = null; protocol = null; unsubscribeSpend?.();
@@ -1388,7 +1446,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (input !== undefined) {
         try { meta.limit = normalizeLimit(input, limitOptions({ agent, cost: state.capabilities.cost, apiKey: state.apiKey }), meta.limit) ?? undefined; } catch (cause) { throw fault('INVALID_INPUT', cause.message); }
         limitNow = {};
-        const hit = limitStep(shown().costUsd, hasWindowRule() ? await readLimitWindows(true) : null);
+        const hit = limitStep(limitCost(), hasWindowRule() ? await readLimitWindows(true) : null);
         if (hit) stopByLimit(hit, { live: false });
         syncLimitPoll(); publish(); await saveMeta();
       }
@@ -1888,7 +1946,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const sessionId = agent === 'cursor' ? await exportCursorSession({ sessionId: meta.sessionId, cwd, configDir: cursorDirOf() }) : meta.sessionId;
       return { agent, sessionId, configDir: agent === 'cursor' ? cursorDirOf() : meta.configDir, account: accounts ? meta.account : undefined };
     },
-    // /btw: a side question answered from a fork of this conversation (see chat-btw.js). Needs no idle state: it runs beside a working turn and never touches the chat's events.
+    // /btw answers from a fork beside a working turn. Only its usage is recorded in the Claude chat.
     // It runs on the agent's cheap default model (BTW_DEFAULTS), not the chat's own; `pick` ({ model, effort }) overrides that.
     async btw(question, btwId, pick = {}) {
       const text = typeof question === 'string' ? question.trim() : '';
@@ -1899,7 +1957,14 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (agent === 'claude' && meta.configDir) launchEnv.CLAUDE_CONFIG_DIR = meta.configDir;
       if (agent === 'codex' && meta.configDir) launchEnv.CODEX_HOME = accountHome || meta.configDir;
       for (const [name, value] of Object.entries(launchEnv)) if (value === undefined) delete launchEnv[name];
-      try { return await runBtw({ agent, executable, executableArgs: argsOf(executableArgs, accountArg()), sessionId: state.sessionId ?? meta.sessionId ?? undefined, model: pick.model, effort: pick.effort, question: text, digest: agent === 'cursor' ? conversationDigest(events) : '', cwd: meta.worktreePath ?? cwd, env: launchEnv, spawnProcess, signal: controller.signal }); }
+      try {
+        const answer = await runBtw({ agent, executable, executableArgs: argsOf(executableArgs, accountArg()), sessionId: state.sessionId ?? meta.sessionId ?? undefined, model: pick.model, effort: pick.effort, question: text, digest: agent === 'cursor' ? conversationDigest(events) : '', cwd: meta.worktreePath ?? cwd, env: launchEnv, spawnProcess, signal: controller.signal });
+        if (claudeUsage && !closed && (answer.tokens || Number.isFinite(answer.costUsd))) {
+          emit({ kind: 'side_usage', usage: answer.tokens, costUsd: answer.costUsd }, { billingKey: launchEnv.ANTHROPIC_API_KEY });
+          publish();
+        }
+        return answer;
+      }
       finally { if (key) btwRuns.delete(key); }
     },
     // `!command`: starts the run and returns at once with its id; the card is filled by `shell` events. `done` (tests, callers that wait) settles when it ends.
@@ -1930,9 +1995,16 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     stopShell(runId) { const run = shellRuns.get(String(runId ?? '')); run?.abort(); return run !== undefined; },
     cancelBtw(btwId) { const run = btwRuns.get(String(btwId ?? '')); run?.abort(); return run !== undefined; },
     // Where this conversation's transcript lives, for the statistics view.
-    stats() { return { sessionId: state.sessionId ?? '', ...withSubagents(chatEventStats(retainedEvents()), events, costPerUnit) }; },
+    stats() { return { sessionId: state.sessionId ?? '', ...this.addUsageTotals(chatEventStats(retainedEvents())) }; },
+    addUsageTotals(stats) {
+      if (!claudeUsage) return stats;
+      const { input, output, cacheRead: read, cacheCreate } = claudeUsage.tokens();
+      const cost = { toolMs: 0, linesAdded: 0, linesRemoved: 0, ...stats.cost, totalUsd: totalCost() };
+      const write1h = Math.min(stats.tokens.write1h, cacheCreate);
+      return { ...stats, tokensAvailable: true, cost, tokens: { ...stats.tokens, input, output, read, write1h, write5m: cacheCreate - write1h },
+        cacheHitRate: input + read + cacheCreate ? read / (input + read + cacheCreate) : null };
+    },
     storedEvents() { return events; },
-    tokenPrice() { return costPerUnit; },
     // Codex and Cursor have no dollar transcript. The plan-share meter is the token weight their usage events accumulated since each window opened.
     spendSince(since) { return eventWeightSince(logFile, events, since); },
     soloTurn(from, to) { return soloTurn(agent, `${projectId}:${id}`, from, to); },
@@ -1969,16 +2041,19 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (configuring) throw fault('CHAT_BUSY', '모델 설정을 적용 중입니다.', 409);
       if (turnOpen || approvals.size) throw fault('CHAT_BUSY', '응답이 끝난 뒤 새 대화를 시작할 수 있습니다.', 409);
       if (state.liveTasks.length && !force) throw fault('CHAT_BACKGROUND', '백그라운드 작업이 실행 중입니다. 새 대화를 시작하면 종료됩니다.', 409);
-      if (state.sessionId) await seedChat({ directory, id: randomUUID(), events: retainedEvents(), meta: { ...snapshotMeta(), limit: undefined, busTag: undefined, role: undefined, orch: undefined } });
+      const previousCostUsd = state.costUsd;
+      if (state.sessionId) await seedChat({ directory, id: randomUUID(), events: retainedEvents(), meta: { ...snapshotMeta(), limit: undefined, busTag: undefined, role: undefined, orch: undefined }, preserveCost: Boolean(claudeUsage) });
       restart();
       meta.resumeAt = undefined; meta.fork = false;
       clearApprovals(); dropSteers(false); turnOpen = false; meta.sessionId = undefined; meta.sessionAllow = undefined; meta.allowTools = undefined; meta.costBase = 0; if (meta.limit?.stop) delete meta.limit.stop; state.sessionId = null; state.costUsd = agent === 'claude' ? 0 : null; state.contextTokens = 0; state.tokens = zero(); resetLive(); state.turns = 0; state.durationMs = 0;
       mirroredName = '';
+      lastCliCost = 0;
+      lastModelTokens = null;
       // A new conversation always starts in the project itself: the worktree it was moved into may be finished, merged or already removed (a start in a missing folder fails),
       // and there is no session left to carry along. The worktree is not touched: the chat still keeps it and can go back in from the thread.
       const left = cwd, moved = !samePath(left, projectCwd) || Boolean(meta.worktreePath);
       if (moved) { cwd = state.cwd = projectCwd; meta.worktreePath = undefined; }
-      emit({ kind: 'divider', reason: 'clear' });
+      emit({ kind: 'divider', reason: 'clear', ...(claudeUsage && { previousCostUsd }) });
       if (moved) emit({ kind: 'worktree', phase: 'exit', path: projectCwd, from: left, by: 'user' });
       await saveMeta(); setStatus();
       if (moved) await refreshWorktree();
@@ -2039,7 +2114,7 @@ export async function listChatSessions({ directory, agent, exclude }) {
 }
 
 // Writes a new chat's folder from a Branch snapshot; `openChatSession` then loads it like any stored chat.
-export async function seedChat({ directory, id, events, meta }) {
+export async function seedChat({ directory, id, events, meta, preserveCost = false }) {
   const root = chatFolder(directory, id);
   if (await fs.stat(path.join(root, 'meta.json')).then(() => true, () => false)) throw fault('INVALID_INPUT', '이미 있는 채팅입니다.');
   await fs.mkdir(root, { recursive: true, mode: 0o700 });
@@ -2053,8 +2128,8 @@ export async function seedChat({ directory, id, events, meta }) {
     }
     meta = { ...rest, sessionId: await forkCursorSession({ checkpoint: cursorCheckpoint, cwd: meta.cwd, configDir: meta.configDir }) };
   }
-  await fs.writeFile(path.join(root, 'events.jsonl'), events.map(event => JSON.stringify(event) + '\n').join(''), { mode: 0o600 });
-  await fs.writeFile(path.join(root, 'meta.json'), JSON.stringify({ ...meta, costBase: 0 }), { mode: 0o600 });
+  await fs.writeFile(path.join(root, 'events.jsonl'), events.map(event => JSON.stringify(meta.fork && (meta.agent ?? 'claude') === 'claude' ? { ...event, usageInherited: true } : event) + '\n').join(''), { mode: 0o600 });
+  await fs.writeFile(path.join(root, 'meta.json'), JSON.stringify({ ...meta, costBase: preserveCost ? meta.costBase : 0 }), { mode: 0o600 });
 }
 
 // Cursor publishes its catalog on a new ACP session; this empty session makes no model call.
@@ -2126,6 +2201,12 @@ export async function readAliasTargets(home = os.homedir()) {
 }
 
 const PROVIDER_FLAGS = { CLAUDE_CODE_USE_BEDROCK: 'bedrock', CLAUDE_CODE_USE_VERTEX: 'vertex', CLAUDE_CODE_USE_FOUNDRY: 'foundry' };
+const claudeProvider = get => Object.entries(PROVIDER_FLAGS).find(([flag]) => ['1', 'true'].includes(String(get(flag)).toLowerCase()))?.[1];
+const claudeListPrices = (env, settingsEnv) => {
+  const get = key => env[key] ?? settingsEnv[key];
+  const baseUrl = String(get('ANTHROPIC_BASE_URL') ?? '').replace(/\/+$/, '');
+  return !claudeProvider(get) && (!baseUrl || baseUrl === 'https://api.anthropic.com');
+};
 
 // { '': default model, opus, sonnet, haiku }, one way for everything and no helper child for the aliases: an ANTHROPIC_DEFAULT_*_MODEL override wins,
 // then the catalog entry for the provider in use. The default is the `model` setting (alias or id); only when none is set does `init()` (one CLI start,
@@ -2134,7 +2215,7 @@ export async function resolveModels({ env = {}, cwd = os.tmpdir(), home = os.hom
   const merged = { ...process.env, ...(typeof env === 'function' ? env() : env) };
   const [targets, layers] = await Promise.all([readAliasTargets(home), readClaudeSettingsLayers(merged.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), cwd)]);
   const get = key => merged[key] ?? layers.env[key];
-  const provider = Object.entries(PROVIDER_FLAGS).find(([flag]) => ['1', 'true'].includes(String(get(flag)).toLowerCase()))?.[1];
+  const provider = claudeProvider(get);
   const target = alias => (provider && targets[alias]?.perProvider[provider]) || targets[alias]?.default;
   const models = {};
   for (const alias of ['opus', 'sonnet', 'haiku']) { const id = get(`ANTHROPIC_DEFAULT_${alias.toUpperCase()}_MODEL`) ?? target(alias); if (id) models[alias] = id; }

@@ -1794,9 +1794,10 @@ async function route(action, input, project, plugin = null) {
         throw fault('NOT_FOUND', '이 세션의 기록 파일을 찾지 못했습니다. (/clear 했거나 CLI가 기록을 지웠을 수 있습니다)', 404);
       }
       const base = await readSessionStats(files, action === 'chat/spend' ? since : [], ref.costUsd);
-      const stats = withSubagents(base, chat.storedEvents(), chat.tokenPrice(), action === 'chat/spend' ? since : []);
-      if (action === 'chat/spend') return { spent: stats.spentSince };
-      return { sessionId: ref.sessionId, ...stats, report: buildSessionReport(stats) };
+      if (action === 'chat/spend') return { spent: base.spentSince };
+      const stats = withSubagents(base, chat.storedEvents());
+      const totals = chat.addUsageTotals(stats);
+      return { sessionId: ref.sessionId, ...totals, report: buildSessionReport(totals) };
     }
     // Meter per 1%p learned for the Plan Usage share (dollars for Claude, token weight for Codex and Cursor). Kept with the app data: the page's origin changes with every launch's port, so localStorage cannot hold it.
     case 'usage/k': {

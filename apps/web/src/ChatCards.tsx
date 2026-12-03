@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { api } from './api';
-import { compact, dollars, turnTokenRows, type Item, type Tokens, type UsageSnap } from './chat-model';
+import { compact, displayCost, dollars, turnTokenRows, type Item, type Tokens, type UsageSnap } from './chat-model';
 import { Icon, IconButton } from './Icon';
 import { Markdown } from './Markdown';
 import { placeDonePop } from './popover-place';
@@ -82,7 +82,7 @@ export function UsageCard({ snap, projectId, colors, showSession }: { snap: Usag
         <h4>이 채팅</h4>
         <div className="uc-stats">
           <div><small>모델</small><b>{snap.model || '—'}</b></div>
-          <div><small>비용</small><b>{snap.costUsd === null ? '미제공' : `$${dollars(snap.costUsd)}`}</b><em>{snap.turns}턴</em></div>
+          <div><small>비용</small><b>{snap.costUsd === null ? '미제공' : displayCost(snap.costUsd, snap.liveCostUsd)}</b><em>{snap.turns}턴</em></div>
           <div><small>총 토큰</small><b>{tokens ? compact(total) : '미제공'}</b></div>
         </div>
         {context ? <div className="uc-context">
