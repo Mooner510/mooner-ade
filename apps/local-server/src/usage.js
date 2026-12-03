@@ -319,7 +319,7 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
   async function claudeTokenLimits(token) {
     const response = await fetchImpl('https://api.anthropic.com/v1/messages', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'anthropic-beta': 'oauth-2025-04-20', 'anthropic-version': '2023-06-01', 'content-type': 'application/json', 'User-Agent': 'claude-cli/2.1.334 (external, cli)' },
+      headers: { Authorization: `Bearer ${token}`, 'anthropic-beta': 'oauth-2025-04-20', 'anthropic-version': '2023-06-01', 'content-type': 'application/json', 'User-Agent': userAgent },
       body: JSON.stringify({ model: 'claude-haiku-4-5', max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] }),
       signal: AbortSignal.timeout(15_000)
     });
