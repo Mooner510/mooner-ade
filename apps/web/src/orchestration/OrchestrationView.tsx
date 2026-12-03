@@ -126,7 +126,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
       </div>
       {runner && current && <RunnerDrawer key={runner.id} orchId={current.id} runner={runner} hub={hub} active={active} settings={settings} onSettingsChange={setAll} onOpenSettings={onOpenSettings} pick={pick} report={report} onOpenInAde={openInAde} onClose={closeRunner} />}
     </div>}
-    {state && !folders && current && <OrchStatusBar orch={current} state={state} board={board} active={active} layout={layout} onLayout={setLayout} />}
+    {state && !folders && current && <OrchStatusBar orch={current} state={state} board={board} active={active} layout={layout} onLayout={setLayout} colors={settings.usageColors} usageStyle={settings.usageStyle} />}
     {creating && state && list.length > 0 && <NewOrchestrator projects={projects} onDone={id => { setCreating(false); if (id) onSelect(id); }} onCancel={() => setCreating(false)} report={report} />}
     {quick && createPortal(<QuickInput key={quick.key} request={quick.request} onClose={() => setQuick(now => now?.key === quick.key ? null : now)} />, document.body)}
   </section>;
