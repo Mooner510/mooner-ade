@@ -21,11 +21,10 @@ const readingsOf = (windows: UsageWindow[] | undefined): Readings => {
   for (const item of windows ?? []) if (item.key in LABEL) out[item.key as Key] = { util: item.percent, resetsAt: item.resetsAt };
   return out;
 };
-// k belongs to a plan: its limits set how fast a window fills. Claude's tier (usage.js) tells seats and sizes apart that share one plan name (Team Standard/Premium,
-// Max 5x/20x); Codex has no seat field, so its plan_type is the finest there is. An unknown plan (a Codex reading from its log, a Claude profile that did not answer)
-// learns and shows nothing rather than mixing plans under one key.
+// k belongs to a plan: its limits set how fast a window fills. Claude uses the profile tier, and Codex uses the API plan_type so a display label change preserves learned values.
+// A Codex log reading or a Claude reading without a profile has no confirmed tier and cannot teach a usage estimate.
 // v2: pairs from before turns were checked for other chats working at the same time (usage-turns.js) made k too small, so it is learned again.
-const planOf = (usage: Usage | null | undefined) => (usage?.provider === 'claude' ? usage.tier : usage?.plan) || '';
+const planOf = (usage: Usage | null | undefined) => usage?.tier ?? (usage?.provider === 'claude' ? '' : usage?.plan ?? '');
 const kKey = (agent: Agent, plan: string, key: Key) => `v2|${agent}|${plan}|${key}`;
 const creditUsed = (fresh: Usage | null | undefined) => fresh?.credit?.used ?? fresh?.codexCredits?.limit?.used ?? 0;
 

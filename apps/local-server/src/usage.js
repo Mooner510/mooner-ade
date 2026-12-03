@@ -357,7 +357,9 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
       try {
         if (!login) throw new UsageError('Codex ChatGPT 로그인 정보를 찾지 못했습니다.');
         const body = await getJson(fetchImpl, 'https://chatgpt.com/backend-api/wham/usage', { Authorization: `Bearer ${login.token}`, ...(login.account ? { 'ChatGPT-Account-Id': login.account } : {}), 'User-Agent': userAgent });
-        return { windows: parseCodexUsage(body, now()), codexCredits: parseCodexCredits(body), plan: body?.plan_type || '', source: 'api', at: now(), identity: identityFromProfile('codex', { accountId: login.account, plan: body?.plan_type || '' }, env?.CODEX_HOME || '') };
+        const tier = body?.plan_type || '';
+        const plan = tier === 'team' ? 'Team Standard' : tier === 'self_serve_business_prolite' ? 'Team Premium' : tier;
+        return { windows: parseCodexUsage(body, now()), codexCredits: parseCodexCredits(body), plan, tier, source: 'api', at: now(), identity: identityFromProfile('codex', { accountId: login.account, plan }, env?.CODEX_HOME || '') };
       } catch (error) {
         const log = await codexLog({ env }).catch(() => null);
         if (!log) throw error;
