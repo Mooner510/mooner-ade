@@ -29,7 +29,7 @@ const RESTARTS = 3, RESTART_WINDOW_MS = 60_000, ACTION_TIMEOUT_MS = 5 * 60_000;
 // Workspace relay: what a host may ask for, and how much output may wait for a host that stops reading before its session is closed.
 const SESSION_ID = /^[\w-]{1,64}$/, WORKSPACE_BACKLOG = 8 * 1024 * 1024;
 // Workspace requests MoonerADE answers itself instead of passing them to the local server (relayWorkspace).
-const APP_ACTIONS = new Set(['app/update-status', 'app/update', 'plugins/list', 'plugins/update-status', 'plugins/update']);
+const APP_ACTIONS = new Set(['app/update-status', 'app/update', 'app/activity', 'plugins/list', 'plugins/update-status', 'plugins/update']);
 // Feedback submission (plugins that declared `feedback`): how long an upload may take before MoonerADE gives up on the answer.
 export const FEEDBACK_TIMEOUT_MS = 120_000;
 export const FEEDBACK_STATUS_TIMEOUT_MS = 40_000;

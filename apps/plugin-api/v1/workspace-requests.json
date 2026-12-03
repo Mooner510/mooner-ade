@@ -6,6 +6,7 @@
     "agent/installed": "cache",
     "agent/update": "agent",
     "agent/update-check": "agent force",
+    "app/activity": "",
     "app/state": "state",
     "app/tip": "id version",
     "app/update": "force",
