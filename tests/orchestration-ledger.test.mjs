@@ -317,3 +317,13 @@ test('opus and deep effort need a reason, which is kept', async t => {
   await assert.rejects(r.call('runner_set', { runner: cheap.runner, effort: 'xhigh' }), { code: 'INVALID_INPUT', message: /reason/ });
   await r.call('runner_set', { runner: cheap.runner, effort: 'xhigh', reason: '설계가 어렵다' });
 });
+
+test('a runner that answers on a task without task_done: the orchestrator is told the task is still open', async t => {
+  const r = await rig(t);
+  const started = await r.call('runner_start', { project: r.allowed, task: 'MCP가 무엇인지 두 줄로', new_task: { title: 'MCP 설명' } });
+  const chat = r.projects.get('p-allowed').chats.get(started.runner);
+  r.runners.onChatEvent('p-allowed', started.runner, chat.end('MCP는 도구를 잇는 프로토콜입니다.'));
+  await r.settled(); await r.fire();
+  assert.match(r.orchChat.sent.at(-1).text, /ended its turn\. It sent no task_done and its task "MCP 설명" is still open: if its last words finish it, close it with task_upsert[^\n]*Its last words: "MCP는/);
+  assert.equal((await r.store.ledger(r.entry.id)).tasks[0].status, 'active', 'ADE does not close it on a guess');
+});
