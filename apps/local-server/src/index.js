@@ -664,6 +664,8 @@ const orchMember = (projectId, chatId) => { const chat = projects.get(projectId)
 const orchRunners = createRunners({ store: orchStore, host: {
   settings: () => orchSettings,
   project: root => openProject(root, { headless: true }),
+  // A runner for work that belongs to no project works here (runner_start project "scratch").
+  scratch: async orchId => { const folder = path.join(orchStore.root, 'scratch', orchId); await fs.mkdir(folder, { recursive: true, mode: 0o700 }); return folder; },
   projectById: id => projects.get(id),
   // A runner's chat: not counted against the project's own 16 chats, opened once.
   openChat: (project, chatId, options) => project.chatOpen(async () => project.chats.get(chatId) ?? openChat(project, chatId, options)),

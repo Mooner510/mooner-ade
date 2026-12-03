@@ -22,6 +22,12 @@ export const HTTP_TOOL_TIMEOUT_MS = 30 * 60_000;
 // its shell is and puts `cd "<its whole worktree path>"` in front of every command after that (measured: 56 of 67 commands in one runner).
 export const ROLE_ENV = Object.freeze({ CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1' });
 export const roleSettings = role => role === 'runner' || role === 'orchestrator' ? { env: { ...ROLE_ENV } } : {};
+// An orchestrator gives the work to runners and answers from what its tools say (docs/ORCHESTRATOR.md "역할"). Asked in words only, it still ran
+// shells, read mail and wrote code itself; these tools are taken from it. Read stays for the files and images the user attaches. It also loads only
+// ADE's MCP servers (`--strict-mcp-config`): the user's own servers (mail, wiki, trackers) are for the runners.
+export const ORCHESTRATOR_DENY = Object.freeze(['Bash', 'PowerShell', 'BashOutput', 'KillShell', 'Monitor', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Glob', 'Grep', 'WebFetch', 'WebSearch',
+  // Work it would start itself instead of a runner: subagents and workflows, worktrees, and its own timers (the queue, queue_add, is the orchestrator's).
+  'Agent', 'Task', 'Workflow', 'SendMessage', 'ListAgents', 'TaskStop', 'TaskOutput', 'EnterWorktree', 'ExitWorktree', 'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup', 'DesignSync']);
 
 export function chatLaunchFiles(dataRoot) {
   const shared = path.join(dataRoot, 'launch');
@@ -37,11 +43,13 @@ export function chatLaunchFiles(dataRoot) {
     // The settings file always exists: it also tells Claude not to sign the user's commits and PRs (see agent-signature.js), and a lean chat lists fewer skills (claude-lean.js).
     const denied = deniedMcpTools(servers), allowed = servers.filter(server => server.autoApprove).map(server => `mcp__${server.name}`);
     const asked = servers.flatMap(server => askMcpTools(server).map(tool => `mcp__${server.name}__${tool}`));
-    const permissions = { ...(allowed.length && { allow: allowed }), ...(asked.length && { ask: asked }), ...(denied.length && { deny: denied }) };
+    const deny = [...denied, ...(context.role === 'orchestrator' ? ORCHESTRATOR_DENY : [])];
+    const permissions = { ...(allowed.length && { allow: allowed }), ...(asked.length && { ask: asked }), ...(deny.length && { deny }) };
     const settingsFile = await writeShared(shared, 'claude-settings', '.json', JSON.stringify({ ...ATTRIBUTION_OFF, ...(context.leanContext && LEAN_SETTINGS), ...(Object.keys(permissions).length && { permissions }), ...context.compactSettings, ...guardSettings(context.guardRoots), ...roleSettings(context.role) }));
-    if (!servers.length) return { settingsFile, promptFile };
+    const strict = context.role === 'orchestrator' ? { strictMcp: true } : {};
+    if (!servers.length) return { settingsFile, promptFile, ...strict };
     const mcpFile = path.join(root, 'claude-mcp.json');
     await writeIfChanged(mcpFile, JSON.stringify({ mcpServers: Object.fromEntries(servers.map(server => [server.name, mcpHttpServer(server) ? { type: 'http', url: server.http.url, headers: mcpHttpHeaders(server), timeout: HTTP_TOOL_TIMEOUT_MS } : { type: 'stdio', command: server.command, args: server.args, ...(server.env && { env: server.env }) }])) }));
-    return { mcpFile, settingsFile, promptFile };
+    return { mcpFile, settingsFile, promptFile, ...strict };
   };
 }

@@ -53,6 +53,7 @@ export function buildClaudeArgs({
   settingsFile,
   mcpFile,
   promptFile,
+  strictMcp,
   resumeAt,
   fork,
 } = {}) {
@@ -86,6 +87,8 @@ export function buildClaudeArgs({
   if (permissionMode) args.push("--permission-mode", cliPermissionMode(permissionMode));
   if (settingsFile) args.push("--settings", settingsFile);
   if (mcpFile) args.push("--mcp-config", mcpFile);
+  // An orchestrator: only the servers in that file (chat-launch-files.js ORCHESTRATOR_DENY says why).
+  if (strictMcp) args.push("--strict-mcp-config");
   if (promptFile) args.push("--append-system-prompt-file", promptFile);
   return args;
 }

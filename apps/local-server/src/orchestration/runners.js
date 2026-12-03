@@ -31,6 +31,8 @@ import { EFFORTS, chatOptions } from '../../../desktop/builtin-plugins/agent-opt
 import { chatGit, digestEvents, finishLine, judge, transcriptTail } from '../orchestrator.js';
 import { LIMITS, effective } from './settings.js';
 import { extraFolder, projectFolder } from './access.js';
+// runner_start's project for work outside every project (host.scratch: <data>/orchestration/scratch/<orchestrator id>).
+export const SCRATCH = 'scratch';
 import { defineTool } from './tools.js';
 import { createWaker, wakeText } from './wake.js';
 
@@ -142,7 +144,9 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       // Its auto compact window: what the orchestrator asks for, else the setting (a safety net: the orchestrator decides at task boundaries).
       // 0 is off. Cursor has none to set, and codex cannot turn it off.
       const window = compactArg(args.compact_window, agent), compactWindow = agent === 'cursor' || (agent === 'codex' && (window ?? rules.compact.window) === 0) ? undefined : window ?? rules.compact.window;
-      const root = await projectFolder(args.project, { settings: host.settings(), config: own });
+      // "scratch": work that belongs to no project (mail, a wiki, research) runs in a folder of the orchestrator's own, so the orchestrator never does it itself.
+      const scratch = args.project === SCRATCH, root = scratch ? await host.scratch(orchId) : await projectFolder(args.project, { settings: host.settings(), config: own });
+      if (scratch && (args.worktree || args.add_dirs?.length)) throw fault('INVALID_INPUT', 'A scratch runner has no repository: start it without "worktree" and "add_dirs".');
       if (args.worktree !== undefined && typeof args.worktree !== 'boolean') throw fault('INVALID_INPUT', '"worktree" must be true or false.');
       if (args.add_dirs !== undefined && (!Array.isArray(args.add_dirs) || args.add_dirs.length > ADD_DIRS)) throw fault('INVALID_INPUT', `"add_dirs" must list up to ${ADD_DIRS} folders.`);
       if (args.add_dirs?.length && agent === 'cursor') throw fault('INVALID_INPUT', 'A cursor runner takes no extra folders. Start it in the folder it needs, or use claude or codex.');
@@ -185,7 +189,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         const notes = await host.excerpt?.(root).catch(() => '') ?? '', steps = taskId ? await host.stepsText?.(orchId, taskId).catch(() => '') ?? '' : '';
         await deliver(orchId, runner, [task, steps, notes].filter(Boolean).join('\n\n'));
         // A project of the dev folders is listed from the first runner on (automatic access), so the user sees where this orchestrator works.
-        if (own.access === 'auto') await host.grant?.(orchId, root).catch(() => {});
+        if (own.access === 'auto' && !scratch) await host.grant?.(orchId, root).catch(() => {});
       }
       catch (error) { // a runner that never got its task is not left behind
         byChat.delete(key(project.id, id)); await host.closeChat(project, id, { forget: true }).catch(() => {});
@@ -229,7 +233,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         reasonFor(agent, args);
         const picked = chatOptions(agent, { model: args.model, effort: args.effort });
         if (picked.error) throw fault('INVALID_INPUT', picked.error);
-        await projectFolder(args.project, { settings: host.settings(), config: own });
+        if (args.project !== SCRATCH) await projectFolder(args.project, { settings: host.settings(), config: own });
         await host.account(agent, args.account);
         if (args.task_id !== undefined) await host.findTask(orchId, args.task_id);
       } else {
@@ -457,7 +461,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   const tool = (name, description, properties, required, run, annotations) => defineTool({ name, roles: ['orchestrator'], description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, ...(annotations && { annotations }), run: (caller, args) => run(caller.orch, args) });
   tool('overview', 'Your runners and where each stands: what it works on, its status and flags (approval, question, stalled, limit, error, uncommitted, unpushed), its last words, turns and cost, "asked" when it waits for the answer of the user to a question (the user sees it; never answer for them), plus the projects you may use and how many more runners may be live. Also your ledger: the open tasks with their steps, the last closed ones, your latest decisions. Look here before starting a runner, when a notice arrives, and after this chat was compacted or restarted.', {}, [], orchId => api.overview(orchId), { readOnlyHint: true });
   tool('runner_start', `Start a runner: a new AI agent chat in a project folder, with the task as its first message. ADE adds the verified header (that you are its orchestrator, what it may do with finished work, the user's own recent words). The task must be complete in itself: the runner has none of your context. A runner works in its one project: work across several repositories gets one runner in each, on the same task. You are told when its turn ends. agent: ${AGENTS.join(', ')}. model: claude takes opus, sonnet, haiku or a full id; codex and cursor a model id. effort: ${EFFORTS.join(', ')} (not for cursor). Omit model and effort for the user's runner default (overview limits.runnerDefault); opus, xhigh and max need a "reason". Put it on a task: new_task { title, steps } makes the task in the same call, task_id names one that exists; the runner gets the steps and marks them itself.`,
-    { project: { type: 'string', description: 'Absolute path of the project folder (one you may use, see overview).' }, task: { type: 'string', description: 'What to do, what done looks like, what evidence belongs in the report.' }, title: { type: 'string', description: 'A short name for the board (default: the start of the task).' },
+    { project: { type: 'string', description: 'Absolute path of the project folder (one you may use, see overview), or "scratch" for work that belongs to no project (mail, wiki, trackers, research): a folder of your own, with the user\'s tools.' }, task: { type: 'string', description: 'What to do, what done looks like, what evidence belongs in the report.' }, title: { type: 'string', description: 'A short name for the board (default: the start of the task).' },
       worktree: { type: 'boolean', description: 'true: the runner gets its own git worktree and branch (several runners editing one light repository at once). Default false: it works in the project folder itself (a heavy project, or one runner). The user may have fixed a project to always or never (projects_find, notes_read); that wins.' },
       add_dirs: { type: 'array', items: { type: 'string' }, description: `Up to ${ADD_DIRS} more folders the runner may write in (absolute paths inside your projects), for work that spans projects. Not for cursor.` },
       agent: { type: 'string', enum: AGENTS }, model: { type: 'string' }, effort: { type: 'string', enum: EFFORTS }, account: { type: 'string', description: 'An account id from usage (default: the one new chats start on).' }, compact_window: { type: 'integer', description: 'The runner\'s auto compact window in tokens (default: the user\'s setting), or 0 to turn auto compact off for one large task. Not for cursor.' }, task_id: { type: 'string', description: 'The task of the board this runner works on (an id from task_upsert or overview).' },

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile, readFile, readdir, stat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ROLE_ENV, chatLaunchFiles } from '../apps/local-server/src/chat-launch-files.js';
+import { ORCHESTRATOR_DENY, ROLE_ENV, chatLaunchFiles } from '../apps/local-server/src/chat-launch-files.js';
 import { FILE_PROMPT, MEDIA_PROMPT, WORKTREE_PROMPT } from '../apps/local-server/src/chat-prompt.js';
 import { setAgentMcpServers } from '../apps/local-server/src/terminal-sessions.js';
 import { UI_PROMPT } from '../apps/local-server/src/chat-ui-prompt.js';
@@ -96,6 +96,12 @@ test('a chat of the orchestration mode starts every shell command in its own fol
   assert.deepEqual(JSON.parse(await readFile(orchestrator.settingsFile, 'utf8')).env, ROLE_ENV);
   assert.equal(JSON.parse(await readFile(plain.settingsFile, 'utf8')).env, undefined, 'an ordinary chat keeps the CLI\'s own behaviour');
   assert.equal(ROLE_ENV.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR, '1');
+  // The orchestrator hands the work out: no shell, no file writes, no subagents or web, and only ADE's MCP servers. A runner keeps all of them.
+  const denied = JSON.parse(await readFile(orchestrator.settingsFile, 'utf8')).permissions?.deny ?? [];
+  for (const tool of ['Bash', 'Edit', 'Write', 'Agent', 'Task', 'WebFetch', 'WebSearch', 'Glob', 'Grep', 'Workflow', 'ScheduleWakeup']) assert.ok(denied.includes(tool), tool);
+  assert.ok(!denied.includes('Read') && !ORCHESTRATOR_DENY.includes('ToolSearch'), 'attachments are still read, and its deferred tools still found');
+  assert.equal(JSON.parse(await readFile(runner.settingsFile, 'utf8')).permissions?.deny?.includes('Bash') ?? false, false);
+  assert.deepEqual([orchestrator.strictMcp, runner.strictMcp, plain.strictMcp], [true, undefined, undefined]);
   const text = async file => readFile(file, 'utf8');
   const brief = await text(runner.promptFile);
   assert.ok(brief.startsWith(`${MEDIA_PROMPT}\n\n# You are a runner`), 'a runner\'s answers go to its orchestrator: no chips, forms, swatches or worktree advice');
