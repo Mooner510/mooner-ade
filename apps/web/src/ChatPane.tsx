@@ -38,6 +38,7 @@ import { UserMessageBubble } from './user-message-bubble';
 import { Dropdown, Modal, ModelLabel } from './views';
 import { useHiddenAgents } from './installed-agents';
 import { clearChatDevDraft, loadChatDevDraft, saveChatDevDraft } from './chat-dev-draft';
+import { saveFollowQueue, takeFollowQueue } from './chat-follow-queue';
 import type { QuickItem } from './QuickInput';
 import { busAgentName, busPreview, noticePreview, parseAdeNotice, parseBusMessages, type BusMessage } from './bus-message';
 import { filePaths } from './upload';
@@ -1752,6 +1753,22 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // A message typed while Claude answers waits here and goes out when the turn ends.
   // The waiting message being edited stays put: nothing is sent while it is open (a cleared queue ends the edit).
   const [editingQueue, setEditingQueue] = useState<{ item: (typeof queue)[number]; text: string } | null>(null);
+  // Follow-ups only live in this pane, so a reload or an app restart would drop them silently: they are saved on every change and come back
+  // in the composer (not sent on their own) the next time the chat opens. The restore effect must stay above the save effect (mount order).
+  const restoredQueue = useRef<{ count: number; skipped: number } | null>(null);
+  useEffect(() => {
+    const { texts, skipped } = takeFollowQueue(ctx.projectId, id);
+    if (!texts.length) return;
+    restoreDraft(texts.join('\n\n'), []);
+    restoredQueue.current = { count: texts.length, skipped };
+  }, [ctx.projectId, id]);
+  useEffect(() => saveFollowQueue(ctx.projectId, id, queue), [ctx.projectId, id, queue]);
+  useEffect(() => {
+    const restored = restoredQueue.current;
+    if (!restored || !view.ready) return;
+    restoredQueue.current = null;
+    note(`보내지 못한 Follow-up ${restored.count}개를 입력창으로 되돌렸습니다.${restored.skipped ? ' 이미지는 제외했습니다.' : ''}`);
+  }, [view.ready]);
   const editOpen = Boolean(editingQueue && queue.includes(editingQueue.item));
   const saveQueueEdit = () => {
     if (!editingQueue) return;
