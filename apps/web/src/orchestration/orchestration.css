@@ -301,22 +301,11 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 /* ---- the status bar: what is left to spend per account, the runners, what they cost (StatusBar.tsx). It takes the ADE mode's bar's own look. ---- */
 .orch-status { flex: none; border-top: 1px solid var(--border); }
 .orch-status .status-left { flex: 1 1 0; }
-.orch-status .status-right { flex: none; gap: 4px; }
-.orch-usage { flex: 0 1 auto; min-width: 0; overflow: hidden; display: inline-flex; align-items: center; gap: 10px; }
-.orch-account { flex: none; display: inline-flex; align-items: center; gap: 6px; }
-.orch-account > .icon { color: var(--muted); }
-.orch-account > small { color: var(--muted); font-size: 11px; }
-.orch-account-name { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
-.orch-account[data-state=off] { opacity: .65; }
-.orch-account[data-state=stopped] { color: var(--warn); }
-.orch-account b { font-weight: 600; }
-.orch-reset { margin-left: 3px; font-style: normal; font-size: 10px; color: var(--faint); }
-.orch-status .usage-window { padding-bottom: 3px; }
-.orch-status .usage-window i { max-width: 100%; }
+.orch-status .status-right { flex: none; gap: 4px; margin-left: auto; }
+.orch-account-name { max-width: 110px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 11px; }
 .orch-stat-work { color: var(--accent); }
-.orch-status .stat b { font-weight: 600; color: var(--fg); }
-@container orch (max-width: 899px) { .orch-reset { display: none; } }
-@container orch (max-width: 599px) { .orch-status .status-right .stat:not(:first-child, .warn) { display: none; } .orch-status .stat > .icon { display: none; } }
+.orch-status .stat:not(.usage) b { font-weight: 600; color: var(--fg); }
+@container orch (max-width: 599px) { .orch-status .status-right .stat:not(:first-child, .warn, .usage) { display: none; } .orch-status .stat:not(.usage) > .icon { display: none; } }
 .orch-usage-detail { width: 320px; flex-direction: column; gap: 10px; }
 .orch-usage-detail:popover-open { display: flex; }
 .orch-usage-account { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
