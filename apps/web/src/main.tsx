@@ -10,7 +10,7 @@ import { Spotlight } from './Spotlight';
 import { BgAnimTip } from './BgAnimTip';
 import { api, basename, chooseFolder } from './api';
 import { RemotePcDialog, remoteBridge } from './RemotePc';
-import { closeRemote, hello, isRemote, onRemoteBack, openEvents, remoteClient, remoteVibrate, startDataSaver, type Events } from './transport';
+import { can, closeRemote, hello, isRemote, onRemoteBack, openEvents, readOnly, remoteClient, remoteVibrate, startDataSaver, type Events } from './transport';
 import { useClipboardInbox, WelcomeClipBar } from './ClipboardShare';
 import { setDrawer, useDrawer, useMobile, useSwipeClose, useSwipeOpen, useSwipeOpenChoice, closeDrawer, openDrawer, noKeyboard } from './mobile';
 import { agentNames, defaultSettings, migrateSettings, syncMonacoTheme, TOUR_VERSION, type Settings } from './Editor';
@@ -63,6 +63,7 @@ import { OrchestrationView } from './orchestration/OrchestrationView';
 import { OrchestratorList, newOrchestrator } from './orchestration/OrchestratorList';
 import { needsCount, onOrchEvent, refreshOrchestration, tellOrchEvents, useOrchestration } from './orchestration/store';
 import { orchNotice } from './orchestration/notify';
+import { deviceView, keepDeviceView, orchBack, orchHere, orchSettingsHere, orchSettingsOf, sameOrchSettings } from './orchestration/remote';
 import { edgeHaptic, haptic, hapticTarget, setHapticEnabled } from './haptic';
 // Opened on demand, so they are loaded then and not with the first screen (a phone gets every file over a slow link).
 const SettingsModal = lazy(() => import('./Settings').then(module => ({ default: module.SettingsModal })));
@@ -109,8 +110,10 @@ const shortName = (root: string) => basename(root.replace(/\\/g, '/'));
 // One event stream serves every open project (the /ws socket, or a phone's link to its PC). Each project subscribes by id and only receives messages tagged with it.
 // A project can have more than one listener (its workspace, and the orchestration mode reading a runner's conversation in it): the stream is
 // asked for the project once, by the first, and let go with the last.
-function useHub(enabled: boolean) {
+// `onSettings`: settings changed away from this window (an agent's ade-control, a remote device's orchestration settings), to lay over what it holds.
+function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => void) {
   const [connection, setConnection] = useState('연결 대기');
+  const settingsSink = useRef(onSettings); settingsSink.current = onSettings;
   const state = useRef({ events: null as Events | null, open: false, subs: new Map<string, Set<(message: any) => void>>() });
   const hub = useMemo<Hub>(() => ({
     subscribe(projectId, handler) {
@@ -138,6 +141,8 @@ function useHub(enabled: boolean) {
       if (message.type === 'feedback/changed') { void refreshFeedback(); return; }
       // So is the orchestration mode's state (the list, what waits on the user): it is read again, whichever screen is in front.
       if (message.type === 'orch/changed') { void refreshOrchestration(); tellOrchEvents(message.events); return; }
+      // …and changed settings (local server `settings/patch`, `orch/settings/set`): they apply at once, and the next save writes them back unchanged.
+      if (message.type === 'settings/changed') { if (message.settings && typeof message.settings === 'object' && !Array.isArray(message.settings)) settingsSink.current(message.settings); return; }
       // Errors that name no project are shown by every project; everything else goes to its owner.
       const told = typeof message.projectId === 'string' ? [state.current.subs.get(message.projectId) ?? []] : [...state.current.subs.values()];
       for (const handlers of told) for (const handler of [...handlers]) handler(message);
@@ -387,11 +392,12 @@ function Shell() {
   useSwipeClose(shell, mobile && drawer, closeDrawer);
   const swipeOpenOn = useSwipeOpenChoice();
   // The shell is drawn only once a project is open (the welcome page comes first), so the hook must run again when it appears.
-  useSwipeOpen(shell, mobile && !drawer && swipeOpenOn && entries.length > 0, openDrawer);
+  useSwipeOpen(shell, mobile && !drawer && swipeOpenOn && (entries.length > 0 || (orchHere && settings.appMode === 'orchestration')), openDrawer);
   // On a phone the back gesture closes the dialog on top, then the drawer; with nothing open the app goes back to its PC list.
   useEffect(() => onRemoteBack(() => {
     const dialogs = document.querySelectorAll('dialog[open]'), top = dialogs[dialogs.length - 1];
     if (top) { top.dispatchEvent(new Event('cancel', { cancelable: true })); return true; }
+    if (!drawerRef.current && orchBack.current?.()) return true;
     if (drawerRef.current) { setDrawer(false); return true; }
     return false;
   }), []);
@@ -401,11 +407,13 @@ function Shell() {
   const endTabDrag = () => { setDrag(null); setDropAt(null); };
   const [menu, setMenu] = useState<TabMenuTarget | null>(null), [projectMenu, setProjectMenu] = useState<ProjectMenuTarget | null>(null);
   const [projectDrag, setProjectDrag] = useState(''), [projectDrop, setProjectDrop] = useState<{ root: string; after: boolean } | null>(null);
-  const { hub, connection } = useHub(ready);
-  // The two screens of the app (docs/ORCHESTRATOR.md). A remote window shows the projects only; the orchestration mode is this PC's for now.
-  const mode = isRemote ? 'ade' : settings.appMode, orchestrating = mode === 'orchestration';
+  const onSettingsChanged = useCallback((changed: Partial<Settings>) => setSettings(previous => ({ ...previous, ...changed })), []);
+  const { hub, connection } = useHub(ready, onSettingsChanged);
+  // The two screens of the app (docs/ORCHESTRATOR.md). A remote device has the orchestration mode when its PC's remote plugin lets it ask for it;
+  // which screen it shows is its own (orchestration/remote.ts), the orchestrators and their settings are the PC's.
+  const mode = orchHere ? settings.appMode : 'ade', orchestrating = mode === 'orchestration';
   const setMode = useCallback((next: Settings['appMode']) => setSettings(all => all.appMode === next ? all : { ...all, appMode: next }), []);
-  const orch = useOrchestration(booted && !isRemote);
+  const orch = useOrchestration(booted && orchHere);
   const orchNeeds = needsCount(orch.state);
   const [orchSelected, setOrchSelected] = useState(() => { try { return localStorage.getItem('ade-orch-selected') ?? ''; } catch { return ''; } });
   const selectOrch = useCallback((id: string) => { setOrchSelected(id); try { localStorage.setItem('ade-orch-selected', id); } catch { /* private mode */ } }, []);
@@ -463,6 +471,7 @@ function Shell() {
       const wasCompact = saved.settings?.sidebarCompact === undefined && (() => { try { return localStorage.getItem('ade-sidebar-compact') === '1'; } catch { return false; } })();
       if (loaded) setSettings(wasCompact ? { ...loaded, sidebarCompact: true } : loaded);
       else if (wasCompact) setSettings(all => ({ ...all, sidebarCompact: true }));
+      if (isRemote) setSettings(all => ({ ...all, ...deviceView() }));
       setSplash(Boolean(loaded?.onboarded));
       const open: Entry[] = saved.openProjects || [], active = open.find(entry => entry.id === saved.activeProjectId)?.root ?? open[0]?.root ?? '';
       commit(open); setActiveRoot(active); setReady(true); setBooted(true);
@@ -500,6 +509,25 @@ function Shell() {
     return () => clearTimeout(timer);
   }, [booted, entries, current, settings, report]);
 
+  // A remote device keeps its own screen and layout of the orchestration mode (it saves no app settings on the PC).
+  useEffect(() => { if (booted && isRemote) keepDeviceView({ appMode: settings.appMode, orchestrationLayout: settings.orchestrationLayout, orchestrationChatWidth: settings.orchestrationChatWidth }); }, [booted, settings.appMode, settings.orchestrationLayout, settings.orchestrationChatWidth]);
+  // …while the app-wide orchestration settings are the PC's: what `orch/state` says replaces what the device holds, and a change made here is
+  // saved whole (`orch/settings/set`) the way the PC window saves its settings, a moment after the last edit.
+  const orchSaved = useRef('');
+  useEffect(() => {
+    if (!isRemote || !orch.state) return;
+    const told = orch.state.settings;
+    orchSaved.current = JSON.stringify(orchSettingsOf(told));
+    setSettings(all => sameOrchSettings(all.orchestration, told) ? all : { ...all, orchestration: orchSettingsOf(told) });
+  }, [orch.state]);
+  useEffect(() => {
+    if (!isRemote || !booted || !orchSaved.current || readOnly || !orchHere) return;
+    const now = JSON.stringify(orchSettingsOf(settings.orchestration));
+    if (now === orchSaved.current) return;
+    const timer = setTimeout(() => { orchSaved.current = now; void api('orch/settings/set', { settings: settings.orchestration }).catch(cause => { orchSaved.current = ''; report(cause); void refreshOrchestration(); }); }, 400);
+    return () => clearTimeout(timer);
+  }, [booted, settings.orchestration, report]);
+
   const onLegacySettings = useCallback((legacy: Partial<Settings>) => {
     if (globalSettings.current) return;
     globalSettings.current = true; setSettings(migrateSettings(legacy));
@@ -534,11 +562,13 @@ function Shell() {
   // The orchestration mode: something waits on the user, the work came to rest, a runner failed or stalled. Each kind has its own switch
   // (settings.orchestration.notify); a popup is skipped while the user looks at that very orchestrator, as for a terminal agent.
   useEffect(() => {
-    if (isRemote) return;
+    if (!orchHere) return;
     return onOrchEvent(event => {
       if (!settings.orchestration.notify[event.kind]) return;
+      const notice0 = orchNotice(event);
+      remoteVibrate(notice0.sound === 'done' ? 'done' : 'ask'); // the phone app buzzes (its own pattern and switch), as for a chat
       const shown = (orch.state?.orchestrators ?? []).filter(item => !item.archivedAt), current = shown.find(item => item.id === orchSelected) ?? shown[0];
-      const looking = document.hasFocus() && orchestrating && current?.id === event.orchId, notice = orchNotice(event);
+      const looking = document.hasFocus() && orchestrating && current?.id === event.orchId, notice = notice0;
       if ((!looking || settings.notifyLooking) && 'Notification' in window) {
         if (Notification.permission === 'default') void Notification.requestPermission();
         if (Notification.permission === 'granted') {
@@ -678,7 +708,7 @@ function Shell() {
       }
       list.push({ id: `proj:${entry.root}`, kind: 'project', label: project, icon: 'folder', detail: entry.root, run: () => setActiveRoot(entry.root) });
     }
-    for (const section of visibleSections(remoteClient === 'phone', isRemote)) list.push({ id: `set:${section.id}`, kind: 'setting', label: `설정: ${section.label}`, icon: section.icon, run: () => openSettingsSection(section.id) });
+    for (const section of visibleSections(remoteClient === 'phone', isRemote, orchSettingsHere)) list.push({ id: `set:${section.id}`, kind: 'setting', label: `설정: ${section.label}`, icon: section.icon, run: () => openSettingsSection(section.id) });
     return list;
   };
   const paletteHost = useMemo<PaletteHost>(() => ({ entries: () => paletteEntries.current() }), []);
@@ -785,7 +815,7 @@ function Shell() {
     if (choice === 'yes') closeRemote?.();
   };
   const welcomeQuickDialog = welcomeQuick && createPortal(<QuickInput key={welcomeQuick.key} request={welcomeQuick.request} onClose={() => setWelcomeQuick(current => current?.key === welcomeQuick.key ? null : current)} />, document.body);
-  if (!entries.length && !(booted && orchestrating)) return booted ? <><main className="welcome" inert={touring}><PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} /><div className="welcome-links">{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}{!isRemote && <button type="button" className="welcome-remote welcome-orch" onClick={() => setMode('orchestration')}><Icon name="hub" /> 오케스트레이션 모드{orchNeeds > 0 && <em className="mode-count">{orchNeeds}</em>}</button>}</div><AppUpdate compact={false} /></main><WelcomeClipBar connection={connection} onOpen={() => setSettingsOpen('plugins')} /><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError && <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div>}</div>;
+  if (!entries.length && !(booted && orchestrating)) return booted ? <><main className="welcome" inert={touring}><PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} /><div className="welcome-links">{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}{orchHere && <button type="button" className="welcome-remote welcome-orch" onClick={() => setMode('orchestration')}><Icon name="hub" /> 오케스트레이션 모드{orchNeeds > 0 && <em className="mode-count">{orchNeeds}</em>}</button>}</div><AppUpdate compact={false} /></main><WelcomeClipBar connection={connection} onOpen={() => setSettingsOpen('plugins')} /><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError && <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div>}</div>;
 
   // The sidebar rows in screen order, for the arrow keys (tree-nav.ts) and the one row that is the Tab stop.
   const treeRows: (TreeRow & { key: string })[] = entries.flatMap(entry => {
@@ -813,10 +843,17 @@ function Shell() {
     {mobile && drawer && <button type="button" className="drawer-scrim" aria-label="프로젝트 목록 닫기" onClick={() => setDrawer(false)} />}
     <nav className="projects" aria-label="프로젝트와 탭" data-feedback-region="사이드바" inert={mobile && !drawer}
       // Picking a tab or pane in the drawer takes you there; the drawer gets out of the way (buttons on a row, like close or fold, keep it open).
-      onClickCapture={event => { if (mobile && (event.target as Element).closest('.folder-tab, .group-head, .group-pane') && !(event.target as Element).closest('button')) setTimeout(() => setDrawer(false)); }}>
+      onClickCapture={event => {
+        if (!mobile) return;
+        const target = event.target as Element;
+        if (target.closest('.folder-tab, .group-head, .group-pane') && !target.closest('button')) setTimeout(() => setDrawer(false));
+        // The orchestrators: a task or a project shows the board, an orchestrator its conversation (OrchestrationView), and the drawer gets out of the way.
+        const pick = target.closest('.orch-side-task, .orch-project') ? 'board' : target.closest('.orch-list .folder-head:not(.orch-archived-row)') && !target.closest('.folder-actions, .folder-chevron') ? 'talk' : '';
+        if (pick) { dispatchEvent(new CustomEvent('ade:orch-pane', { detail: pick })); setTimeout(() => setDrawer(false)); }
+      }}>
       {phoneHome && <button type="button" className="m-home" onClick={closeRemote!}><Icon name="arrowLeft" size={16} /><span><b>PC 목록으로</b>{hello?.host?.name && <small>{hello.host.name}에 연결됨</small>}</span></button>}
       {/* The switch between the two screens sits above everything in the sidebar; what waits on the user in the orchestration mode shows on it from either side. */}
-      {!isRemote && (compact
+      {orchHere && (compact
         ? <div className="mode-switch"><IconButton icon={orchestrating ? 'layers' : 'hub'} label={orchestrating ? 'ADE 모드로' : '오케스트레이션 모드로'} dot={!orchestrating && orchNeeds > 0} onClick={() => setMode(orchestrating ? 'ade' : 'orchestration')} /></div>
         : <div className="mode-switch" role="tablist" aria-label="모드">
           <button type="button" role="tab" aria-selected={!orchestrating} onClick={() => setMode('ade')}><Icon name="layers" size={14} />ADE</button>
@@ -825,7 +862,7 @@ function Shell() {
       <div className="projects-head">
         {!compact && <strong>{orchestrating ? '오케스트레이터' : '프로젝트'}</strong>}<span className="spacer" />
         {!compact && (orchestrating
-          ? <><IconButton icon="settings" label="설정" keys={showAppKey(appKeysOf(settings), 'settings')} onClick={() => { setSettingsAt('orchestration'); setSettingsOpen('default'); }} /><IconButton icon="plus" label="새 오케스트레이터" onClick={newOrchestrator} /></>
+          ? <><IconButton icon="settings" label="설정" keys={showAppKey(appKeysOf(settings), 'settings')} onClick={() => { setSettingsAt(orchSettingsHere ? 'orchestration' : 'appearance'); setSettingsOpen('default'); }} />{can('orch/create') && <IconButton icon="plus" label="새 오케스트레이터" onClick={newOrchestrator} />}</>
           : <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />)}
         <IconButton icon={compact ? 'chevronsRight' : 'chevronsLeft'} label={`사이드바 ${compact ? '펼치기' : '접기'}`} keys={showAppKey(appKeysOf(settings), 'toggleProjects')} onClick={() => setCompact(value => !value)} />
       </div>
@@ -988,7 +1025,7 @@ function Shell() {
       </div>
       <AppUpdate compact={compact} />
       <div className="projects-foot">
-        {compact && (orchestrating ? <IconButton icon="plus" label="새 오케스트레이터" onClick={newOrchestrator} /> : <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />)}
+        {compact && (orchestrating ? can('orch/create') && <IconButton icon="plus" label="새 오케스트레이터" onClick={newOrchestrator} /> : <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />)}
         <IconButton icon="sparkles" label={changelogUnread ? '변경 내역 (읽지 않은 버전 있음)' : '변경 내역'} dot={changelogUnread} onClick={() => setChangelogOpen(true)} />
         <span className="spacer" /><AppVersion /><span className="spacer" />
         {closeRemote ? <IconButton icon="exit" label="나가기" onClick={() => void confirmExit()} />
@@ -1009,8 +1046,8 @@ function Shell() {
         requestedFile={requestedFile?.root === entry.root ? requestedFile : undefined} onOpenExternalFile={openExternalFile}
         onFileOpened={clearFileRequest} requestedChat={requestedChat?.root === entry.root ? requestedChat : undefined} onChatOpened={clearChatRequest}
         onLegacySettings={onLegacySettings} onStatus={onStatus} onFailed={onFailed} onOpenSettings={onOpenSettings} onOpenUsage={openUsage} onOpenRemotePc={canRemotePc ? openRemotePc : undefined} onOpenPlugins={onOpenPlugins} onAgentAlert={onAgentAlert} paletteHost={paletteHost} />)}
-      {!isRemote && (orchestrating || orchSeen.current) && <OrchestrationView active={orchestrating} hub={hub} state={orch.state} error={orch.error} selected={orchSelected} onSelect={selectOrch} settings={settings} setSettings={setSettings} onOpenSettings={onOpenSettings} report={orchReport} projects={orchProjects} onOpenRunner={onOpenRunner} />}
-      {!isRemote && orchestrating && <ErrorCorner scope="orchestration" />}
+      {orchHere && (orchestrating || orchSeen.current) && <OrchestrationView active={orchestrating} hub={hub} state={orch.state} error={orch.error} selected={orchSelected} onSelect={selectOrch} settings={settings} setSettings={setSettings} onOpenSettings={onOpenSettings} report={orchReport} projects={orchProjects} onOpenRunner={onOpenRunner} />}
+      {orchHere && orchestrating && <ErrorCorner scope="orchestration" />}
       <div id="worktree-merge-notices" className="wt-merge-notices" />
     </div>
     {projectMenu && <ProjectMenu target={projectMenu} handle={handles.current.get(projectMenu.root)} onPickFile={() => { setActiveRoot(projectMenu.root); handles.current.get(projectMenu.root)?.pickFile(); }} onClose={() => setProjectMenu(null)} />}

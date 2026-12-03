@@ -5,6 +5,7 @@
 // something ADE saw (a runner changed files outside the projects or in another runner's claim), which is only read and closed.
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { api, basename } from '../api';
+import { can } from '../transport';
 import { ApprovalCard, CwdContext } from '../ChatPane';
 import { QuestionCard } from '../QuestionCard';
 import type { Approval, ChatQuestion } from '../chat-model';
@@ -52,7 +53,7 @@ export const Inbox = memo(function Inbox({ orch, state, settings, report, onRunn
           <ul>{ask.notice.files.map(file => <li key={file}>{file}</li>)}{ask.notice.count > ask.notice.files.length && <li>외 {ask.notice.count - ask.notice.files.length}개</li>}</ul>
           <div className="orch-actions">
             {ask.from.kind === 'runner' && onRunner && <button type="button" className="secondary" onClick={() => { if (ask.from.kind === 'runner') onRunner(ask.from.id); }}>대화 보기</button>}
-            <button type="button" className="primary" onClick={() => { hide(ask.id); void api('orch/ask/dismiss', { id: orch.id, ask: ask.id }).catch(cause => back(ask.id, cause)); }}>확인</button>
+            {can('orch/ask/dismiss') && <button type="button" className="primary" onClick={() => { hide(ask.id); void api('orch/ask/dismiss', { id: orch.id, ask: ask.id }).catch(cause => back(ask.id, cause)); }}>확인</button>}
           </div>
         </div>
       </article> : ask.kind === 'project' ? <article key={ask.id} className="orch-need" data-kind="project" data-agent={orch.agent}>

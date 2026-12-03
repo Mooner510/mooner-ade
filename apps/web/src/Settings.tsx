@@ -27,6 +27,7 @@ import { ApiError, call, remoteClient } from './transport';
 import { setSwipeOpenChoice, useMobile, useSwipeOpenChoice } from './mobile';
 import { Advanced, Group, Row, lookHover, queryHit, settingsQuery } from './settings-rows';
 import { OrchestrationSection } from './orchestration/OrchSettings';
+import { orchSettingsHere } from './orchestration/remote';
 export { lookHover };
 
 type Desktop = { setZoom(percent: number): void; appInfo(): Promise<{ version: string; dev?: boolean; lastSignature?: string }>; checkUpdate(): Promise<string>; getBetaUpdates(): Promise<boolean>; setBetaUpdates(beta: boolean): Promise<boolean>; getSystemCa(): Promise<boolean>; setSystemCa(on: boolean): Promise<boolean> };
@@ -727,9 +728,9 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
   // The phone app: the PC's settings (what this page edits, and does not keep: main.tsx) or this device's own, which live in the app.
   const phone = remoteClient === 'phone', [scope, setScope] = useState<'pc' | 'device'>('pc'), device = phone && scope === 'device';
   const searching = !device && query.trim() !== '';
-  const listed = visibleSections(phone, isRemote);
+  const listed = visibleSections(phone, isRemote, orchSettingsHere);
   const active: Section = listed.some(item => item.id === section) ? section : 'appearance'; // a link to a section the phone does not show lands on the first
-  const shown = (id: Section) => !device && (!phone || !PHONE_HIDDEN.includes(id)) && (!isRemote || !REMOTE_HIDDEN.includes(id)) && (searching || active === id);
+  const shown = (id: Section) => !device && (!phone || !PHONE_HIDDEN.includes(id)) && (!isRemote || orchSettingsHere || !REMOTE_HIDDEN.includes(id)) && (searching || active === id);
   const missing = useMissingAgents(true);
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...settings, [key]: value });
   const number = (key: 'fontSize' | 'terminalFontSize' | 'scrollback' | 'sidebarWidth' | 'diffRefresh' | 'lineHeight' | 'cacheWarn' | 'cacheSendWarnMinutes' | 'idleCompactMinK' | 'usageRefresh' | 'letterSpacing' | 'scrollSensitivity' | 'minimumContrast' | 'diffContextLines' | 'systemRefresh' | 'reviewWidth' | 'chatFontSize' | 'chatComposerMax' | 'uiZoom' | 'diffComputeMs', min: number, max: number, step = 1) =>

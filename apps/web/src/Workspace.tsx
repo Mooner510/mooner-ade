@@ -796,8 +796,7 @@ ${where}`, [
           else if (message.type === 'plugin/chat') { if (!tabOf(message.id)) void takeOver(undefined, { ...chatLeaf(message.cwd, message.agent), id: message.id }, message.background === true); }
           // The built-in ADE control plugin runs one of this window's own commands for an agent (new tab, split, a panel, a file, a rename).
           else if (message.type === 'ui/command') runUiCommand(message);
-          // …or changed settings (local server `settings/patch`): they apply at once, and the next save writes them back unchanged.
-          else if (message.type === 'settings/changed') { if (message.settings && typeof message.settings === 'object' && !Array.isArray(message.settings)) setSettings(previous => ({ ...previous, ...message.settings })); }
+          // (Changed settings, `settings/changed`, are the whole window's: main.tsx useHub takes them, with or without a project open.)
           // A stream of file events (an agent at work) refreshes Git at most twice a second; a hidden window catches up when it shows (visibilitychange).
           else if (message.type === 'fs' || message.type === 'git/changed') {
             if (message.type === 'fs') for (const listener of fileListeners.current) listener(message.paths || []);

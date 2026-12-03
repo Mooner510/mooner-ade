@@ -18,8 +18,10 @@ export const sections: { id: Section; label: string; icon: IconName }[] = [
 ];
 // The phone app has no use for these: shortcuts, the terminal and status bar tuning, WakaTime, Git's log and diff settings.
 export const PHONE_HIDDEN: readonly Section[] = ['keys', 'terminal', 'status', 'wakatime', 'git'];
-// The orchestration mode is this PC's own for now: a window that reaches the PC from elsewhere (the phone app included) does not show it.
+// A window that reaches the PC from elsewhere (the phone app included) shows the orchestration settings only when it may save them on the PC
+// (`orchSettings`: `orch/settings/set` is allowed, a device paired with control through a remote plugin that knows the mode; orchestration/remote.ts).
 export const REMOTE_HIDDEN: readonly Section[] = ['orchestration'];
-export const visibleSections = (phone: boolean, remote = phone) => phone || remote ? sections.filter(item => !(phone && PHONE_HIDDEN.includes(item.id)) && !(remote && REMOTE_HIDDEN.includes(item.id))) : sections;
+export const visibleSections = (phone: boolean, remote = phone, orchSettings = false) => phone || remote
+  ? sections.filter(item => !(phone && PHONE_HIDDEN.includes(item.id)) && !(remote && !orchSettings && REMOTE_HIDDEN.includes(item.id))) : sections;
 // The command palette's `,` search opens these (palette entries in main.tsx); on the phone app only the ones it shows.
 export const settingsSections: readonly { id: Section; label: string; icon: IconName }[] = sections;
