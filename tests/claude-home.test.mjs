@@ -27,9 +27,12 @@ test('the account home links everything except the login to the shared folder', 
     await fs.writeFile(path.join(source, '.credentials.json'), 'must-not-be-shared');
     await fs.writeFile(path.join(source, '.claude.json'), '{}');
     await fs.mkdir(path.join(source, 'backups'));
+    for (const name of ['policy-limits.json', 'policy-limits.json.stamp.json', 'remote-settings.json', 'remote-settings.json.synced-at']) await fs.writeFile(path.join(source, name), 'org');
+    await fs.mkdir(home, { recursive: true });
+    await fs.symlink(path.join(source, 'remote-settings.json'), path.join(home, 'remote-settings.json')); // a link made before these were told apart
     await ensureClaudeHome({ home, source });
     for (const name of ['projects', 'skills', 'settings.json', 'CLAUDE.md', 'sessions', 'plugins']) assert.ok(await isLink(path.join(home, name)), `${name} is a link`);
-    for (const name of ['.credentials.json', '.claude.json', 'backups']) assert.equal(await exists(path.join(home, name)), false, `${name} stays the account's own`);
+    for (const name of ['.credentials.json', '.claude.json', 'backups', 'policy-limits.json', 'policy-limits.json.stamp.json', 'remote-settings.json', 'remote-settings.json.synced-at']) assert.equal(await exists(path.join(home, name)), false, `${name} stays the account's own`);
     assert.equal(await fs.readFile(path.join(home, 'projects', 'p', 's.jsonl'), 'utf8'), 'history\n');
     // What the CLI writes through a link lands in the shared folder.
     await fs.writeFile(path.join(home, 'projects', 'p', 'new.jsonl'), 'more');

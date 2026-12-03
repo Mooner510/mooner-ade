@@ -5,11 +5,12 @@ import path from 'node:path';
 // Claude Code keeps exactly one login per config folder: the keychain entry on macOS is named after the folder, `.credentials.json` elsewhere.
 // Everything else in the home is a link to the chat's real config folder (~/.claude unless direnv or a plugin says otherwise): history (projects),
 // settings, CLAUDE.md, skills, commands, plugins, sessions, so a chat that changes account keeps its conversations and settings.
-// Never shared, because each belongs to one login: `.claude.json*` (who is signed in, caches), `.credentials.json`, `backups`.
+// Never shared, because each belongs to one login: `.claude.json*` (who is signed in, caches), `.credentials.json`, `backups`, and what the server hands
+// out per organization (`policy-limits.json*`, `remote-settings*`: one account's managed settings must never apply to another).
 //   macOS and Linux: every entry is a symbolic link.
 //   Windows: folders are junctions (no privilege needed). A file link needs a privilege (Developer Mode), so without it the file is a copy that is
 //   brought in line at every start: the newer of the two wins, in both directions.
-const ownName = name => name === '.credentials.json' || name.startsWith('.claude.json') || name === 'backups' || name === '.ade-account';
+const ownName = name => name === '.credentials.json' || name.startsWith('.claude.json') || name === 'backups' || name === '.ade-account' || name.startsWith('policy-limits.json') || name.startsWith('remote-settings');
 export const isOwnEntry = ownName;
 // Made in the shared folder first, so what Claude Code writes on its first run lands there and not in a folder of the account's own.
 const SHARED_FOLDERS = ['projects', 'sessions', 'session-env', 'shell-snapshots', 'plugins', 'todos', 'file-history'];
@@ -43,7 +44,7 @@ export async function ensureClaudeHome({ home, source, stateFile = null, platfor
   const wanted = new Map();
   for (const name of await fs.readdir(source)) if (!ownName(name)) wanted.set(name, path.join(source, name));
   for (const name of await fs.readdir(home)) {
-    if (ownName(name)) continue;
+    if (ownName(name)) { if (await linkTarget(path.join(home, name)) !== null) await dropLink(path.join(home, name)); continue; } // never a link into the shared folder
     const file = path.join(home, name), target = await linkTarget(file);
     if (target !== null) { if (!wanted.has(name) || !sameTarget(wanted.get(name), target)) await dropLink(file); continue; }
     // A real entry Claude Code made in the account's home (saving a file replaced a link, or the folder did not exist yet in the source).
