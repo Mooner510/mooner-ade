@@ -126,19 +126,27 @@ try {
   for (let i = 0; i < 5 && !await has('.orch:not([hidden]) .orch-body[data-board]').catch(() => false); i++) { await c.clickSel('.mode-switch [role=tab]', '오케스트레이션').catch(() => {}); await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body[data-board]')`, 6000); }
   check('L4 after a reload the same width is back', Math.abs((await box('.orch-talk')).w - dragged) <= 1, true);
   await c.ev(`document.querySelector('.orch:not([hidden]) .orch-resizer').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return 1`); await sleep(400);
-  check('L5 double-clicking the divider brings the default width back', (await box('.orch-talk')).w, 440);
+  const share = Math.round((await box('.orch-body')).w * 0.42), reset = (await box('.orch-talk')).w;
+  check('L5 double-clicking the divider brings the default back: 42% of the screen, not a fixed width', Math.abs(reset - share) <= 2 && await until(async () => (await call('app/state')).settings?.orchestrationChatWidth === 0, 5000), true);
+  if (!results.at(-1)) console.log('reset:', reset, 'share:', share);
   await c.ev(`const el = document.querySelector('.orch:not([hidden]) .orch-resizer'); el.focus(); return 1`); await c.key('ArrowLeft', 'ArrowLeft'); await sleep(300);
-  check('L5b the arrow keys move it too', (await box('.orch-talk')).w, 464);
-  await clickIn('.orch-status .icon-btn', '채팅을 왼쪽으로');
+  check('L5b the arrow keys move it too, from the width it has', Math.abs((await box('.orch-talk')).w - (reset + 24)) <= 1, true);
+  check('L5c the task beside it starts 14px from its edge, on a wide screen too (no centred column)', await c.ev(`const m = document.querySelector('.orch:not([hidden]) .orch-main').getBoundingClientRect(), h = document.querySelector('.orch:not([hidden]) .orch-detail .orch-pane-head strong').getBoundingClientRect(); return Math.round(h.x - m.x)`), 14);
+  check('H1 the conversation has a header: the orchestrator, its settings and the side switch', await c.ev(`const h = document.querySelector('.orch:not([hidden]) .orch-chat-head'); return [!!h?.querySelector('strong')?.textContent, [...h.querySelectorAll('.icon-btn')].map(b => b.getAttribute('aria-label')), Math.round(h.getBoundingClientRect().height) === Math.round(document.querySelector('.orch:not([hidden]) .orch-detail .orch-pane-head').getBoundingClientRect().height)]`), [true, ['설정', '채팅을 왼쪽으로'], true]);
+  await clickIn('.orch-chat-head .icon-btn', '설정');
+  check('H2 its settings button opens the orchestrator\'s settings', await waitFor(`document.querySelector('dialog.orch-config[open]')`, 4000));
+  await c.key('Escape', 'Escape'); await sleep(300);
+  await clickIn('.orch-chat-head .icon-btn', '채팅을 왼쪽으로');
   check('L6 the conversation can be put at the left', await waitFor(`document.querySelector('.orch-body[data-chat=left]')`, 3000) && await c.ev(`const t = document.querySelector('.orch-talk').getBoundingClientRect(), m = document.querySelector('.orch-main').getBoundingClientRect(); return t.x < m.x`), true);
   check('L6b the choice is kept', await until(async () => (await call('app/state')).settings?.orchestrationLayout === 'columns', 5000), true);
   await c.shot('orchestration-board-columns');
-  await clickIn('.orch-status .icon-btn', '채팅을 오른쪽으로');
+  await clickIn('.orch-chat-head .icon-btn', '채팅을 오른쪽으로');
   check('L7 and back', await waitFor(`document.querySelector('.orch-body[data-chat=right]')`, 3000));
 
   // ---- the status bar ----
-  check('S2 the mode has its own status bar: runners live out of the most allowed, at work, resting, and the cost; none of the ADE bar\'s branch, clock or path', await c.ev(`const bar = document.querySelector('.orch:not([hidden]) .orch-status'); const text = bar.textContent; return [!!bar, /러너\\s*\\d+\\/\\d+/.test(text), /누적\\s*\\$0\\.42/.test(text), /대기\\s*2/.test(text), !!bar.querySelector('.orch-usage'), !bar.querySelector('.stat-path, .stat-clock, .stat-branch')]`), [true, true, true, true, true, true]);
-  check('S3 it shows what is left per account with the time to the reset, or says there is nothing to show', await c.ev(`const bar = document.querySelector('.orch:not([hidden]) .orch-status'); return /\\d+%/.test(bar.querySelector('.orch-usage').textContent) || /사용량/.test(bar.querySelector('.orch-usage').textContent)`), true);
+  check('S2 the mode has its own status bar: runners live out of the most allowed, at work, resting, and the cost; none of the ADE bar\'s branch, clock or path', await c.ev(`const bar = document.querySelector('.orch:not([hidden]) .orch-status'); const text = bar.textContent; return [!!bar, /러너\\s*\\d+\\/\\d+/.test(text), /누적\\s*\\$0\\.42/.test(text), /유휴\\s*2/.test(text), !!bar.querySelector('.stat.usage'), !bar.querySelector('.stat-path, .stat-clock, .stat-branch')]`), [true, true, true, true, true, true]);
+  check('S3 it shows what is left per account with the time to the reset, or says there is nothing to show', await c.ev(`const bar = document.querySelector('.orch:not([hidden]) .orch-status'); const chip = bar.querySelector('.stat.usage'); return /\\d+%/.test(chip.textContent) || /사용량|—|크레딧/.test(chip.textContent)`), true);
+  check('S4 the runners and the cost are at the left of the bar, what is left to spend at the right', await c.ev(`const bar = document.querySelector('.orch:not([hidden]) .orch-status'); return [/러너/.test(bar.querySelector('.status-left').textContent), !!bar.querySelector('.status-right .stat.usage'), !bar.querySelector('[aria-label^="채팅을"]')]`), [true, true, true]);
   if (results.slice(-2).includes(false)) console.log('status bar:', JSON.stringify(await c.ev(`return document.querySelector('.orch:not([hidden]) .orch-status')?.innerText`)));
   await c.shot('orchestration-status');
 
@@ -154,7 +162,8 @@ try {
   await c.key('Escape', 'Escape'); await waitFor(`!document.querySelector('.orch-drawer')`, 3000);
   await clickIn('.orch-main .orch-loose .orch-runner-chip', '쉬는 러너');
   check('R5 a runner that rests is read from what it left, and still rests', await waitFor(`document.querySelector('.orch-drawer .chat-pane')?.textContent.includes(${JSON.stringify(RESTED)})`, 10000) && (await call('orch/board', { id: orch.id })).runners?.find(item => item.id === R3)?.state, 'parked');
-  await c.key('Escape', 'Escape'); await waitFor(`!document.querySelector('.orch-drawer')`, 3000);
+  await c.ev(`document.querySelector('.orch:not([hidden]) .orch-drawer-backdrop').click(); return 1`);
+  check('R5b a click beside the drawer closes it', await waitFor(`!document.querySelector('.orch-drawer')`, 3000));
   await clickIn('.orch-detail .orch-runner-row', RUNNER); await waitFor(`document.querySelector('.orch:not([hidden]) .orch-drawer .chat-pane')`, 8000);
   await clickIn('.orch-drawer .orch-pane-head .icon-btn', 'ADE 모드에서 열기'); tabOpened = true;
   check('R6 taken out: the ADE screen, the runner\'s project, its chat in a tab', await waitFor(`document.querySelector('.mode-switch [role=tab]')?.getAttribute('aria-selected') === 'true' && [...document.querySelectorAll('.folder-tab.active')].some(e => e.textContent.includes(${JSON.stringify(RUNNER)})) && [...document.querySelectorAll('.chat-pane:not([data-embed])')].some(e => e.getClientRects().length && e.textContent.includes(${JSON.stringify(SAID)}))`, 12000));

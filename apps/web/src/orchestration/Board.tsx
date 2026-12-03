@@ -3,11 +3,11 @@
 // (store.ts useBoard); the user changes it by talking to the orchestrator, not by editing the board.
 import { memo, type ReactNode } from 'react';
 import { basename } from '../api';
-import { Icon, type IconName } from '../Icon';
+import { Icon, IconButton, type IconName } from '../Icon';
 import { QueueList, SpendStops } from './QueueList';
 import type { Board, BoardRunner, OrchTask, TaskStep } from './store';
 
-export const STATUS_LABEL: Record<OrchTask['status'], string> = { active: '진행 중', waiting: '대기', done: '완료', failed: '실패', cancelled: '취소' };
+export const STATUS_LABEL: Record<OrchTask['status'], string> = { active: '진행 중', waiting: '자리 대기', done: '완료', failed: '실패', cancelled: '취소' };
 export const settled = (step: TaskStep) => step.state === 'done' || step.state === 'skipped';
 export const money = (usd: number) => usd >= 100 ? `$${usd.toFixed(0)}` : usd >= 0.005 ? `$${usd.toFixed(2)}` : '$0';
 export const tokens = (count: number) => count >= 1_000_000 ? `${(count / 1_000_000).toFixed(1)}M` : count >= 1000 ? `${Math.round(count / 1000)}k` : String(count);
@@ -25,7 +25,7 @@ export function runnerMark(runner: BoardRunner): { label: string; tone: 'ask' | 
   if (runner.report?.status === 'failed') return { label: '실패', tone: 'fail', icon: 'error' };
   if (runner.report?.status === 'done') return { label: '완료 보고', tone: 'done', icon: 'check' };
   if (runner.detached) return { label: '떼어 냄', tone: 'rest' }; // the user took the chat back
-  return { label: runner.state === 'live' ? '대기' : runner.state === 'parked' ? '보관' : '은퇴', tone: 'rest' };
+  return { label: runner.state === 'live' ? '유휴' : runner.state === 'parked' ? '쉬는 중' : '은퇴', tone: 'rest' };
 }
 
 function Steps({ steps }: { steps: TaskStep[] }) {
@@ -55,11 +55,11 @@ export const BoardNotes = memo(function BoardNotes({ board, onRunner, report }: 
 });
 
 // The selected task in full: its summary, every step, and each runner with what it costs and where it stands. The report of a task is shown here too.
-export const TaskDetail = memo(function TaskDetail({ board, task, onRunner, children }: { board: Board; task: OrchTask; onRunner(id: string): void; children?: ReactNode }) {
+export const TaskDetail = memo(function TaskDetail({ board, task, onRunner, onPick, children }: { board: Board; task: OrchTask; onRunner(id: string): void; onPick?(): void; children?: ReactNode }) {
   const runners = task.runnerIds.map(id => board.runners.find(runner => runner.id === id)).filter((runner): runner is BoardRunner => Boolean(runner));
   const decisions = board.decisions.filter(item => item.task === task.id), cost = runners.reduce((sum, runner) => sum + runner.costUsd, 0);
   return <section className="orch-detail" aria-label="작업 상세">
-    <header className="orch-pane-head"><strong>{task.title}</strong><em data-status={task.status}>{STATUS_LABEL[task.status]}</em>{cost > 0 && <small>{money(cost)}</small>}</header>
+    <header className="orch-pane-head"><strong>{task.title}</strong><em data-status={task.status}>{STATUS_LABEL[task.status]}</em>{cost > 0 && <small>{money(cost)}</small>}{onPick && board.tasks.length > 1 && <IconButton icon="chevronDown" className="orch-task-switch" label="다른 작업" onClick={onPick} />}</header>
     <div className="orch-detail-scroll">
       {task.summary && <p className="orch-summary">{task.summary}</p>}
       <Steps steps={task.steps} />

@@ -39,7 +39,7 @@ export const QueueList = memo(function QueueList({ board, report }: { board: Boa
       return <li key={job.id} className="orch-job" data-status={job.status} aria-busy={busy === job.id || undefined} title={job.status === 'failed' ? job.error : undefined}>
         <Icon name={job.status === 'failed' ? 'error' : 'clock'} size={13} />
         <span className="orch-job-text"><b>{job.note}</b>
-          <small>{job.status === 'failed' ? `${clock(job.ranAt ?? job.dueAt)} 실행 실패` : `${job.cond ? `${WINDOW[job.cond.window] ?? job.cond.window} 한도 초기화 후 ` : ''}${clock(job.dueAt)}`}<i>{where}</i></small></span>
+          <small>{job.status === 'failed' ? `${clock(job.ranAt ?? job.dueAt)} 실행 실패` : job.slot ? '러너 자리가 나면 바로' : `${job.cond ? `${WINDOW[job.cond.window] ?? job.cond.window} 한도 초기화 후 ` : ''}${clock(job.dueAt)}`}<i>{where}</i></small></span>
         {job.status === 'waiting' && can('orch/queue/run') && <span className="orch-job-actions">
           <IconButton icon="play" label="지금 실행" disabled={busy === job.id} onClick={() => act('orch/queue/run', job)} />
           <IconButton icon="trash" label="예약 취소" disabled={busy === job.id} onClick={() => act('orch/queue/cancel', job)} />

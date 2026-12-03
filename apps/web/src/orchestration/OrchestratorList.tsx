@@ -16,6 +16,8 @@ type Props = { state: OrchState | null; selected: string; compact: boolean; onSe
 type MenuTarget = { x: number; y: number; id: string };
 const initials = (name: string) => (name.length > 1 ? name[0] + name[name.length - 1] : name).toUpperCase();
 export const newOrchestrator = () => dispatchEvent(new Event('ade:orch-new'));
+// The conversation's header (OrchestrationView.tsx) opens the same settings as the row's menu.
+export const openOrchConfig = (id: string) => dispatchEvent(new CustomEvent('ade:orch-config', { detail: id }));
 
 const OPEN = ['active', 'waiting'];
 // One mark for where a task stands: a runner of it that needs the user first, then whether one is working on it.
@@ -72,6 +74,11 @@ export function OrchestratorList({ state, selected, compact, onSelect, report }:
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   const [menu, setMenu] = useState<MenuTarget | null>(null), [showArchived, setShowArchived] = useState(false), [configuring, setConfiguring] = useState('');
   const [quick, setQuick] = useState<{ key: number; request: QuickRequest } | null>(null);
+  useEffect(() => {
+    const open = (event: Event) => { const id = (event as CustomEvent<string>).detail; if (typeof id === 'string') setConfiguring(id); };
+    addEventListener('ade:orch-config', open);
+    return () => removeEventListener('ade:orch-config', open);
+  }, []);
   const rename = (item: Orchestrator) => void new Promise<string | null>(resolve => setQuick(previous => { previous?.request.resolve(null); return { key: (previous?.key ?? 0) + 1, request: { kind: 'input', title: '이름 바꾸기', initial: item.title, resolve } }; }))
     .then(title => { if (title?.trim() && title.trim() !== item.title) return orchCall('orch/update', { id: item.id, title: title.trim() }); }).catch(report);
   // Deleting takes the conversation and the ledger with it, so it asks first.

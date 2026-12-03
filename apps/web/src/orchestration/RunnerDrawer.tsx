@@ -33,17 +33,19 @@ export const RunnerDrawer = memo(function RunnerDrawer({ orchId, runner, hub, ac
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [active, onClose]);
-  return <aside className="orch-drawer" role="complementary" aria-label={`러너 ${runner.title}`} data-agent={runner.agent}>
+  return <><div className="orch-drawer-backdrop" aria-hidden="true" onClick={onClose} />
+  <aside className="orch-drawer" role="complementary" aria-label={`러너 ${runner.title}`} data-agent={runner.agent}>
     <header className="orch-pane-head">
       <Icon name={runner.agent} size={14} /><strong>{runner.title}</strong><small>{basename(runner.root)}</small>
       <span className="orch-runner-state" data-tone={mark.tone}>{mark.icon ? <Icon name={mark.icon} size={12} /> : <i className="orch-dot" aria-hidden="true" />}{mark.label}</span>
-      <RunnerFacts runner={runner} />
       {runner.state !== 'archived' && can('project/open') && <IconButton icon="externalLink" label="ADE 모드에서 열기" onClick={() => onOpenInAde(runner)} />}
       <IconButton icon="x" label="닫기" onClick={onClose} />
     </header>
+    <div className="orch-drawer-facts"><RunnerFacts runner={runner} /></div>
     {/* A parked or retired runner has no session: its conversation is still read from disk when the pane opens it. */}
     <div className="orch-drawer-body">
+      {!ready && <p className="orch-drawer-wait" role="status">대화를 불러오는 중…</p>}
       {ready && <ChatPane embed="reader" leaf={{ id: runner.chatId, kind: 'chat', agent: runner.agent }} focused={false} zoomed={false} visible={active} ctx={ctx} onFocus={noop} onZoom={noop} onSplit={noop} />}
     </div>
-  </aside>;
+  </aside></>;
 });

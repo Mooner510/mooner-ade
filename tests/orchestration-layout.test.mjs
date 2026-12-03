@@ -1,7 +1,7 @@
 // The orchestration screen's layout numbers (docs/ORCHESTRATOR.md): the conversation column's width and the status bar's counts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CHAT_WIDTH, DETAIL_MIN, clampChatWidth, normalizeChatWidth } from '../apps/web/src/orchestration/split.ts';
+import { CHAT_WIDTH, DETAIL_MIN, chatWidthCss, clampChatWidth, normalizeChatWidth } from '../apps/web/src/orchestration/split.ts';
 import { chipWindows, runnerCounts } from '../apps/web/src/orchestration/status-model.ts';
 
 test('a saved chat width is a whole number inside the range, else the default', () => {
@@ -11,6 +11,12 @@ test('a saved chat width is a whole number inside the range, else the default', 
   assert.equal(normalizeChatWidth(10), CHAT_WIDTH.min);
   assert.equal(normalizeChatWidth(99999), CHAT_WIDTH.max);
   assert.equal(normalizeChatWidth(512.4), 512);
+  // Nothing dragged is 0: the column takes its share of the screen. 440 was the old fixed default and is read as nothing dragged.
+  assert.equal(CHAT_WIDTH.fallback, 0);
+  assert.equal(normalizeChatWidth(0), 0);
+  assert.equal(normalizeChatWidth(440), 0);
+  assert.equal(chatWidthCss(0), `${CHAT_WIDTH.share}%`);
+  assert.equal(chatWidthCss(512), '512px');
 });
 
 test('a drag keeps the conversation and the task at their minimum widths', () => {
@@ -39,11 +45,13 @@ test('runners are counted as live out of the most allowed, working, resting, and
   assert.deepEqual(runnerCounts(null, 4), { live: 0, max: 4, working: 0, asking: 0, waiting: 0 });
 });
 
-test('everything beside the sidebar shares one reading column: one left edge, centred on a wide screen', async () => {
+test('the task uses the width beside the conversation: no centred reading column, the chat\'s type size', async () => {
   const { readFile } = await import('node:fs/promises');
   const css = await readFile(new URL('../apps/web/src/orchestration/orchestration.css', import.meta.url), 'utf8');
-  assert.match(css, /\.orch-main \{ --orch-read: 760px; --orch-gutter: max\(14px, calc\(\(100% - var\(--orch-read\)\) \/ 2\)\); \}/);
-  assert.match(css, /\.orch-main :is\(\.orch-pane-head, \.orch-notes-strip, \.orch-inbox\) \{ padding-inline: var\(--orch-gutter\); \}/, 'the heading and the bands above the task line up with it');
-  assert.match(css, /\.orch-main \.orch-detail-scroll \{ padding: 14px var\(--orch-gutter\) 24px; \}/);
-  assert.match(css, /\.orch-main \.orch-detail-scroll > \* \{ max-width: none; margin: 0; \}/, 'no part is centred on its own (they would not line up)');
+  const view = await readFile(new URL('../apps/web/src/orchestration/OrchestrationView.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(css, /--orch-gutter|--orch-read/, 'a wide screen no longer leaves its sides empty');
+  assert.doesNotMatch(css, /max-width: (780|960)px/);
+  assert.doesNotMatch(css, /--chat-font: 13px/, 'cards and reports follow the chat font size setting');
+  assert.match(view, /'--chat-font': `\$\{settings\.chatFontSize\}px`/);
+  assert.match(view, /'--orch-chat-w': chatWidthCss\(chatWidth\)/);
 });
