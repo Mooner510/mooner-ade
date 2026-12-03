@@ -1,8 +1,9 @@
 // The orchestration mode's screen (docs/ORCHESTRATOR.md): the user talks to one orchestrator, watches the board it keeps (tasks, their steps,
 // the runners on them), answers what waits on them, and reads what the runners produced. The conversation is the real chat pane (ChatPane,
 // `embed`), bound to ADE's internal project where the orchestrators' chats live, so everything a chat can do works here as it does in a tab.
-// Two arrangements of the same four parts (settings.orchestrationLayout): the board (tasks at the left; what waits, the selected task and the
-// conversation stacked beside them) and three columns (the conversation, the progress, the selected task).
+// The sidebar (OrchestratorList.tsx) lists the orchestrators with their tasks; here are what waits on the user and the selected task in full, and
+// the conversation as a column of its own, full height, on the right (or the left, settings.orchestrationLayout). The divider between the task
+// and the conversation is dragged and its width saved (settings.orchestrationChatWidth); a window too narrow for both stacks them. Below: the status bar.
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
 import { ChatPane } from '../ChatPane';
@@ -10,7 +11,7 @@ import type { DiffLayoutChoice, Settings } from '../Editor';
 import type { OpenTarget } from '../ide-open';
 import { QuickInput, type QuickItem, type QuickRequest } from '../QuickInput';
 import type { Hub } from '../Workspace';
-import { TaskDetail, TaskList } from './Board';
+import { BoardNotes, TaskDetail } from './Board';
 import { useFileChips, useLinkChips } from './chips';
 import { useChatCtx } from './chat-ctx';
 import { DevFolders } from './DevFolders';
@@ -19,7 +20,9 @@ import { NewOrchestrator } from './NewOrchestrator';
 import { ProjectDetail } from './ProjectPanel';
 import { TaskReports } from './ReportViewer';
 import { RunnerDrawer } from './RunnerDrawer';
-import { refreshOrchestration, useBoard, type BoardRunner, type OrchState } from './store';
+import { OrchStatusBar } from './StatusBar';
+import { clampChatWidth, CHAT_WIDTH, normalizeChatWidth } from './split';
+import { closeProject as closeProjectOf, refreshOrchestration, shownTask, useBoard, useOrchView, type BoardRunner, type OrchState } from './store';
 import './orchestration.css';
 
 type Props = {
@@ -57,18 +60,25 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   // ---- the board of the orchestrator in front ----
   const board = useBoard(current?.id, state, active), layout = settings.orchestrationLayout;
   const setLayout = useCallback((next: 'board' | 'columns') => setSettings(all => all.orchestrationLayout === next ? all : { ...all, orchestrationLayout: next }), [setSettings]);
-  // The task shown in full: the one the user picked, else the first that is still open, else the last one closed. Remembered per orchestrator.
-  const [picked, setPicked] = useState<Record<string, string>>({});
-  const task = useMemo(() => {
-    if (!board || !current) return undefined;
-    return board.tasks.find(item => item.id === picked[current.id]) ?? board.tasks.find(item => item.status === 'active' || item.status === 'waiting') ?? [...board.tasks].sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))[0];
-  }, [board, current?.id, picked]);
-  // A project shown in full takes the task's place until a task is picked again (or it is closed).
-  const [place, setPlace] = useState<Record<string, string>>({});
-  const project = current && board ? board.projects.find(item => item.root === place[current.id]) : undefined;
-  const selectTask = useCallback((id: string) => { if (current) { setPicked(previous => ({ ...previous, [current.id]: id })); setPlace(previous => ({ ...previous, [current.id]: '' })); } }, [current?.id]);
-  const selectProject = useCallback((root: string) => { if (current) setPlace(previous => ({ ...previous, [current.id]: previous[current.id] === root ? '' : root })); }, [current?.id]);
-  const closeProject = useCallback(() => { if (current) setPlace(previous => ({ ...previous, [current.id]: '' })); }, [current?.id]);
+  // The conversation's width: dragging moves a CSS variable only, and the width is saved once the pointer is released.
+  const body = useRef<HTMLDivElement>(null), chatWidth = normalizeChatWidth(settings.orchestrationChatWidth);
+  const setChatWidth = useCallback((value: number) => setSettings(all => all.orchestrationChatWidth === value ? all : { ...all, orchestrationChatWidth: value }), [setSettings]);
+  const startResize = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const handle = event.currentTarget, box = body.current, talk = handle.parentElement;
+    if (!box || !talk) return;
+    const startX = event.clientX, start = talk.getBoundingClientRect().width, sign = box.dataset.chat === 'left' ? 1 : -1; let width = clampChatWidth(start, box.clientWidth);
+    handle.setPointerCapture(event.pointerId); handle.classList.add('dragging'); document.body.classList.add('resizing');
+    const move = (e: PointerEvent) => { width = clampChatWidth(start + sign * (e.clientX - startX), box.clientWidth); box.style.setProperty('--orch-chat-w', `${width}px`); };
+    const up = () => { handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up); handle.classList.remove('dragging'); document.body.classList.remove('resizing'); setChatWidth(width); };
+    handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
+  }, [setChatWidth]);
+  // The task shown in full (the sidebar picks it, store.ts): the one picked, else the first still open, else the last one closed. A project shown in
+  // full takes the task's place until a task is picked again (or it is closed).
+  const view = useOrchView();
+  const task = useMemo(() => shownTask(board, current && view.picked[current.id]), [board, current?.id, view.picked]);
+  const project = current && board ? board.projects.find(item => item.root === view.place[current.id]) : undefined;
+  const closeProject = useCallback(() => { if (current) closeProjectOf(current.id); }, [current?.id]);
   const [reading, setReading] = useState<{ orchId: string; runnerId: string } | null>(null);
   const runner = reading && board && reading.orchId === current?.id ? board.runners.find(item => item.id === reading.runnerId) : undefined;
   const readRunner = useCallback((id: string) => { if (current) setReading({ orchId: current.id, runnerId: id }); }, [current?.id]);
@@ -95,18 +105,28 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     {error && !state && <div className="orch-fail" role="alert"><span>{error}</span><button type="button" className="secondary" onClick={() => void refreshOrchestration()}>다시 시도</button></div>}
     {folders && <DevFolders active={active} onConfirm={devFolders => setSettings(all => ({ ...all, orchestration: { ...all.orchestration, devFolders, devFoldersSet: true } }))} report={report} />}
     {state && !folders && !list.length && <NewOrchestrator first projects={projects} settings={settings} onDone={onSelect} report={report} />}
-    {state && !folders && list.length > 0 && <div className="orch-body" data-board={hasBoard || undefined}>
-      {hasBoard && board && <TaskList board={board} selected={task?.id ?? ''} project={project?.root ?? ''} layout={layout} onSelect={selectTask} onProject={selectProject} onRunner={readRunner} onLayout={setLayout} report={report} />}
-      {current && <Inbox orch={current} state={state} settings={settings} report={report} onRunner={board ? readRunner : undefined} />}
-      {hasBoard && board && project && <ProjectDetail board={board} project={project} onClose={closeProject} report={report} />}
-      {hasBoard && board && task && !project && <TaskDetail board={board} task={task} onRunner={readRunner}><TaskReports board={board} task={task} home={home} settings={settings} onDiffLayout={setDiffLayout} /></TaskDetail>}
+    {state && !folders && list.length > 0 && <div ref={body} className="orch-body" data-board={hasBoard || undefined} data-chat={layout === 'columns' ? 'left' : 'right'} style={{ '--orch-chat-w': `${chatWidth}px` } as React.CSSProperties}>
+      <div className="orch-main">
+        {current && <Inbox orch={current} state={state} settings={settings} report={report} onRunner={board ? readRunner : undefined} />}
+        {hasBoard && board && <BoardNotes board={board} onRunner={readRunner} report={report} />}
+        {hasBoard && board && project && <ProjectDetail board={board} project={project} onClose={closeProject} report={report} />}
+        {hasBoard && board && task && !project && <TaskDetail board={board} task={task} onRunner={readRunner}><TaskReports board={board} task={task} home={home} settings={settings} onDiffLayout={setDiffLayout} /></TaskDetail>}
+      </div>
       <div className="orch-talk">
+        {hasBoard && <div className="orch-resizer" role="separator" tabIndex={0} aria-orientation="vertical" aria-label="채팅 너비 조절 (더블클릭: 기본값)" aria-valuemin={CHAT_WIDTH.min} aria-valuemax={CHAT_WIDTH.max} aria-valuenow={chatWidth}
+          data-tip={'끌기: 너비 조절\n더블클릭: 기본 너비 (Enter)'} onPointerDown={startResize} onDoubleClick={() => setChatWidth(CHAT_WIDTH.fallback)}
+          onKeyDown={event => {
+            const grow = layout === 'columns' ? 'ArrowRight' : 'ArrowLeft';
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); setChatWidth(clampChatWidth(chatWidth + (event.key === grow ? 24 : -24), body.current?.clientWidth ?? 0)); }
+            else if (event.key === 'Enter' || event.key === 'Home') { event.preventDefault(); setChatWidth(CHAT_WIDTH.fallback); }
+          }} />}
         {list.filter(item => shown.includes(item.id)).map(item => <div key={item.id} className="orch-chat" hidden={item.id !== current?.id}>
           <ChatPane embed="orchestrator" leaf={{ id: item.chatId, kind: 'chat', agent: item.agent }} focused={active && item.id === current?.id && !runner} zoomed={false} visible={active && item.id === current?.id} ctx={ctx} onFocus={noop} onZoom={noop} onSplit={noop} />
         </div>)}
       </div>
       {runner && current && <RunnerDrawer key={runner.id} orchId={current.id} runner={runner} hub={hub} active={active} settings={settings} onSettingsChange={setAll} onOpenSettings={onOpenSettings} pick={pick} report={report} onOpenInAde={openInAde} onClose={closeRunner} />}
     </div>}
+    {state && !folders && current && <OrchStatusBar orch={current} state={state} board={board} active={active} layout={layout} onLayout={setLayout} />}
     {creating && state && list.length > 0 && <NewOrchestrator projects={projects} settings={settings} onDone={id => { setCreating(false); if (id) onSelect(id); }} onCancel={() => setCreating(false)} report={report} />}
     {quick && createPortal(<QuickInput key={quick.key} request={quick.request} onClose={() => setQuick(now => now?.key === quick.key ? null : now)} />, document.body)}
   </section>;
