@@ -126,7 +126,8 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   // A device paired for viewing chooses and makes nothing: with no orchestrator yet it only says so.
   // On a remote device the PC's value (orch/state) counts as soon as it arrives, before main.tsx lays it over the settings this page holds.
   const devFoldersSet = settings.orchestration.devFoldersSet || (isRemote && state?.settings.devFoldersSet === true);
-  const watching = !can('orch/create'), folders = !watching && !devFoldersSet && Boolean(state), nothing = watching && Boolean(state) && !list.length;
+  // The first-use question about where projects live comes before the first orchestrator; one handed a chat (its project is set) skips it.
+  const watching = !can('orch/create'), folders = !watching && !devFoldersSet && Boolean(state) && !list.length, nothing = watching && Boolean(state) && !list.length;
   return <section className="orch" hidden={!active} aria-label="오케스트레이션" data-feedback-region="오케스트레이션" data-layout={layout}>
     {mobile && <header className="orch-mhead">
       <IconButton icon="panelLeft" className="bar-icon mobile-menu" label="오케스트레이터 목록" tip="header" onClick={() => setDrawer(open => !open)} />
