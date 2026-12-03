@@ -1,4 +1,4 @@
-import { pageOf, slimEvents } from './chat-replay.js';
+import { activeTaskEvents, pageOf, slimEvents } from './chat-replay.js';
 import { spawn } from 'node:child_process';
 import { existsSync, promises as fs } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -162,7 +162,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
 
   const state = { agent, capabilities: chatCapabilities(agent), status: 'idle', model: meta.model ?? null, effort: meta.effort ?? null, worktree: meta.worktree === true, addDirs: meta.addDirs, permissionMode: meta.permissionMode ?? 'default', sandbox: meta.sandbox ?? null, network: meta.network === true, runEverything: meta.runEverything === true, sessionId: meta.sessionId ?? null, costUsd: claudeUsage ? Math.max(meta.costBase, claudeUsage.segmentCost()) : null, turns: 0, durationMs: 0,
     contextTokens: 0, contextWindow: null, autoCompact: null, tokens: zero(), slashCommands: [], commandInfo: [], tools: [], pending: 0, error: null, startedAt: Date.now(),
-    segmentTitles: { custom: '', ai: '', agent: '' }, chatTitle: '', liveTasks: [], ...(meta.role && { role: meta.role, orch: meta.orch }) }; // liveTasks: subagents (Agent call ids) running in the current child
+    segmentTitles: { custom: '', ai: '', agent: '' }, chatTitle: '', turnStartedAt: null, liveTasks: [], ...(meta.role && { role: meta.role, orch: meta.orch }) }; // liveTasks: subagents (Agent call ids) running in the current child
   // apiKey: this chat's CLI runs on an API key (Settings > AI 툴, or the user's own environment), not the CLI login. The UI then shows "API Usage"
   // instead of a share of the plan's limits. Read from what the child is launched with, so it follows the setting from the next start on.
   state.cwd = meta.worktreePath ?? cwd; // the folder the CLI runs in: the UI shows file paths under it as relative paths
@@ -479,7 +479,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const answerOf = uuid => ({ uuid, messageId: events.find(event => event.kind === 'message' && event.uuid === uuid)?.id });
   const setStatus = () => {
     noteTurnEdge();
-    state.status = closed ? 'closed' : approvals.size ? 'attention' : turnOpen ? 'working' : 'idle'; state.pending = approvals.size; syncLimitPoll(); publish();
+    state.status = closed ? 'closed' : approvals.size ? 'attention' : turnOpen ? 'working' : 'idle';
+    state.turnStartedAt = state.status === 'working' || state.status === 'attention' ? state.turnStartedAt ?? Date.now() : null;
+    state.pending = approvals.size; syncLimitPoll(); publish();
     noteBusy(agent, `${projectId}:${id}`, turnOpen && !closed);
     // An idle Claude or Codex child holds a few hundred MB; the conversation resumes from its session id, so it can go.
     // Cursor's process takes several seconds to start (and starts every MCP server of the user's Cursor config with it), so it gets a longer wait, 30 minutes,
@@ -941,7 +943,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         // The turn's cost is known now (Claude reports it only here): a cost limit reached by it stops the chat before the turn counts as over.
         if (meta.limit && !meta.limit.stop && !limitBypass) { const hit = limitStep(limitCost(), null); if (hit) stopByLimit(hit, { interrupt: false }); }
         for (const stream of streamIds.keys()) if (!stream || !subLive.has(streamIds.get(stream))) streamIds.delete(stream);
-        toolInputSize.clear(); resetLive(); turnOpen = steers.size > 0; setStatus(); limitAfterResult();
+        toolInputSize.clear(); resetLive(); turnOpen = steers.size > 0; state.turnStartedAt = null; setStatus(); limitAfterResult();
         if (followText && !turnOpen) {
           const saying = followText;
           followText = '';
@@ -1345,6 +1347,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       liveId = saved.liveId ?? null; outputFinal = saved.outputFinal === true;
     }
     turnOpen = saved.turnOpen === true; reopened = saved.reopened === true; turnSeq = saved.turnSeq ?? 0; inflight = saved.inflight ?? null;
+    state.turnStartedAt = saved.turnStartedAt ?? null;
     restartAfterTurn = state.restartPending = saved.restartAfterTurn === true; lastCommandOutput = saved.lastCommandOutput ?? null;
     for (const event of saved.approvals ?? []) approvals.set(event.requestId, event);
     for (const [uuid, item] of saved.steers ?? []) steers.set(uuid, item);
@@ -1372,7 +1375,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       await endShells();
       const proc = child;
       if (!proc?.detach || !proc.pid) return this.close();
-      const saved = { v: 1, procKey: proc.key, ack: proc.lastLine, turnOpen, reopened, turnSeq, inflight, restartAfterTurn, lastCommandOutput,
+      const saved = { v: 1, procKey: proc.key, ack: proc.lastLine, turnOpen, turnStartedAt: state.turnStartedAt, reopened, turnSeq, inflight, restartAfterTurn, lastCommandOutput,
         ...(claudeUsage && { procCost, streamIds: [...streamIds], subLive: [...subLive], turnUsage, turnDone, liveId, outputFinal, liveCost: liveCost.snapshot() }),
         approvals: [...approvals.values()], steers: [...steers], taskIds: [...taskIds], liveTasks: state.liveTasks, protocol: protocol?.snapshot() };
       proc.detach();
@@ -1555,8 +1558,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // One page of the chat for a device that saves data (chat-replay.js pageOf): the newest turns (`before` null, with the state, like `replay`)
     // or the turns before the seq `before`. Only what this process holds (the same range `replay` covers).
     page: ({ before = null, budget } = {}) => {
-      const found = pageOf(retainedEvents(), { before, budget }), list = slimEvents(found.events);
-      return before === null ? { events: list, before: found.before, more: found.more, seq, state: shown(), approvals: [...approvals.values()] } : { events: list, before: found.before, more: found.more };
+      const retained = retainedEvents(), found = pageOf(retained, { before, budget });
+      const page = { ...found, events: slimEvents(found.events) };
+      if (before !== null) return page;
+      const tasks = activeTaskEvents(retained, found.before, state.liveTasks);
+      return { ...page, ...(tasks.length && { activeTaskEvents: tasks }), seq, state: shown(), approvals: [...approvals.values()] };
     },
     // The stored messages of these ids (a folded process the device opened: the page asks for its tools and thinking).
     messages(ids) { const wanted = new Set(ids); return retainedEvents().filter(event => event.kind === 'message' && wanted.has(event.id)); },

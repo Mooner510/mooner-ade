@@ -86,6 +86,19 @@ test('readings are cached, forced refreshes are spaced, and a 429 keeps the last
   await assert.rejects(usage.status('gemini'), /알 수 없는/);
 });
 
+test('Codex displays Team seat names while retaining the API tier for usage estimates', async () => {
+  for (const [planType, label] of [['team', 'Team Standard'], ['self_serve_business_prolite', 'Team Premium'], ['prolite', 'prolite'], ['business', 'business'], [undefined, '']]) {
+    const usage = createUsage({
+      codexLogin: async () => ({ token: 'test', account: 'acc' }),
+      fetch: async () => json({ plan_type: planType })
+    });
+    const result = await usage.status('codex');
+    assert.equal(result.plan, label);
+    assert.equal(result.tier, planType ?? '');
+    assert.equal(result.identity.plan, label);
+  }
+});
+
 test('Codex falls back to its session log when the API is unavailable', async () => {
   const usage = createUsage({
     now: () => 0, codexLogin: async () => null,

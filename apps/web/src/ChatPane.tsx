@@ -2229,7 +2229,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // Subagents (Claude's Agent calls). Their steps leave the thread for their own card, tracker row and drawer.
   const agentsSeen = useRef<SubAgent[]>([]);
   // Subagents: Claude's Agent calls, and Cursor's Task calls (only drawn once the protocol reports them).
-  const agentList = useMemo(() => agentsSeen.current = keepAgents(agentsSeen.current, agent === 'claude' || agent === 'cursor' ? agentsOf(shown, view.results, view.tasks, busy, state.liveTasks, state.effort) : []), [agent, shown, view.results, view.tasks, busy, state.liveTasks, state.effort]);
+  const agentList = useMemo(() => agentsSeen.current = keepAgents(agentsSeen.current, agent === 'claude' || agent === 'cursor' ? agentsOf(shown, view.results, view.tasks, busy, state.liveTasks, state.effort, view.activeTaskCalls) : []), [agent, shown, view.results, view.tasks, busy, state.liveTasks, state.effort, view.activeTaskCalls]);
   const agentKey = agentList.map(item => item.id).join(' ');
   const agentIds = useMemo(() => new Set(agentKey ? agentKey.split(' ') : []), [agentKey]);
   const agentColors = useMemo(() => new Map(agentKey ? agentKey.split(' ').map((key, index) => [key, agentColor(index)] as const) : []), [agentKey]);
@@ -2390,7 +2390,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         {hiddenTurns === 0 && history.more && <button type="button" className="chat-earlier" onClick={loadOlder}>이전 대화 더 보기</button>}
         <TurnFilesContext.Provider value={turnFiles}>{renderedTurns.map((items, index) => { const current = index === renderedTurns.length - 1; return <Turn key={items[0].key} items={items} agentIds={agentIds} settled={!current || !busy} working={current && busy} results={view.results} settings={ctx.settings} plainThinking={agent === 'claude'} digest={embed === 'orchestrator'} onBranch={embed || caps?.branch === false ? undefined : branch} onRewind={caps?.rewind === false ? undefined : rewind} onRecover={state.recoverable ? recoverSession : undefined} recovering={recovering} />; })}</TurnFilesContext.Provider>
         {rewindAsk && <FilePlanDialog mode={{ kind: 'rewind', uuid: rewindAsk, changes: rewindChanges(view.items, rewindAsk) }} ctx={turnFiles} onClose={() => setRewindAsk('')} />}
-        {!empty && <ChatStatusRow active={busy} visible={visible} effort={state.effort} tokens={view.thinkingTokens} label={view.reconnecting ? 'Cursor 연결이 잠깐 끊겨 이어서 재시도하는 중…' : view.compacting ? '컨텍스트를 압축하는 중… 대화가 길수록 오래 걸립니다' : activityLabel || (state.configuring ? '설정을 적용하는 중' : '')} />}
+        {!empty && <ChatStatusRow active={busy} visible={visible} turnStartedAt={state.turnStartedAt} effort={state.effort} tokens={view.thinkingTokens} label={view.reconnecting ? 'Cursor 연결이 잠깐 끊겨 이어서 재시도하는 중…' : view.compacting ? '컨텍스트를 압축하는 중… 대화가 길수록 오래 걸립니다' : activityLabel || (state.configuring ? '설정을 적용하는 중' : '')} />}
         {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text); return notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{caps?.cancelSteer === false ? '스티어링, 반영 대기 중' : '스티어링, ↑ 수정, Esc 바로 보내기'}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
         {state.error && state.status === 'idle' && !turnError && <ChatErrorAlert message={state.error} recoverable={state.recoverable} recovering={recovering} onRecover={state.recoverable ? recoverSession : undefined} />}
       </div>
@@ -2562,7 +2562,7 @@ function EffortSparks({ level }: { level: string }) {
 // The status row under the running turn. It stays mounted for the whole turn (and collapses smoothly when it ends) and only its words change, so the
 // thread does not jump each time a tool starts or the first token arrives. The CLI sends no thinking text for current models, only a running token
 // estimate, so that and the elapsed time are what can be shown; after 8s of uninterrupted thinking it says how hard it is thinking (the Effort setting) and drifts to red.
-function ChatStatusRow({ active, visible, effort, tokens, label }: { active: boolean; visible: boolean; effort: string | null; tokens: number; label: string }) {
+function ChatStatusRow({ active, visible, turnStartedAt, effort, tokens, label }: { active: boolean; visible: boolean; turnStartedAt?: number | null; effort: string | null; tokens: number; label: string }) {
   // `seconds` is the whole turn (what the small counter shows); `thinking` is how long the current bare "thinking" stretch has lasted. It restarts every time the
   // words change, so a long tool run does not make the model look as if it had been thinking hard all along. The restart happens while rendering, not in an effect,
   // so the first frame after a tool ends cannot flash the old, deep value.
@@ -2571,7 +2571,7 @@ function ChatStatusRow({ active, visible, effort, tokens, label }: { active: boo
   useEffect(() => {
     if (!active) return;
     const start = Date.now(); setTurnAt(start); setNow(start); setPhase(current => ({ ...current, at: start }));
-  }, [active]);
+  }, [active, turnStartedAt]);
   useEffect(() => {
     if (!active || !visible) return;
     const tick = () => setNow(Date.now());
@@ -2579,7 +2579,7 @@ function ChatStatusRow({ active, visible, effort, tokens, label }: { active: boo
     const timer = setInterval(tick, 500);
     return () => clearInterval(timer);
   }, [active, visible]);
-  const seconds = Math.max(0, Math.floor((now - turnAt) / 1000)), thinking = Math.max(0, Math.floor((now - phase.at) / 1000));
+  const seconds = Math.max(0, Math.floor((now - (turnStartedAt ?? turnAt)) / 1000)), thinking = Math.max(0, Math.floor((now - phase.at) / 1000));
   // The red rises in 10% steps every 5 s, not 2% every second: each change restarts the label's .6s colour transition, which repainted the row nearly nonstop.
   const deep = active && !label && thinking >= 8, red = Math.min(100, Math.max(0, Math.floor((thinking - 8) / 5) * 10));
   return <div className="chat-status-row" data-active={active || undefined} aria-hidden={!active}>

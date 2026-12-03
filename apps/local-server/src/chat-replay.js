@@ -1,3 +1,5 @@
+import { slimMessage } from './lazy-output.js';
+
 // What a phone gets of a chat's stored events on open: the same events, but without what it cannot show or never reads. Image previews (data URLs of up to
 // 150,000 characters, which gzip hardly shrinks) stay on the last few messages; older ones show as a count (UserImages). A tool's output is cut at the
 // length the chat shows its text up to (the page clips at 6,000 characters), with some room. The PC's stored events are not touched.
@@ -46,4 +48,19 @@ export function pageOf(list, { before = null, budget = 1000 } = {}) {
     }
   }
   return { events: [...titles, ...list.slice(cut, end)], before: cut < end ? list[cut].seq : null, more };
+}
+
+// Active tasks may have started before the first page. Keep their call and start time without fetching their original turns.
+export function activeTaskEvents(list, before, liveTasks) {
+  if (before === null || !liveTasks.length) return [];
+  const calls = new Set(liveTasks), starts = new Set(liveTasks), context = [];
+  for (let at = list.length - 1; at >= 0 && (calls.size || starts.size); at--) {
+    const event = list[at];
+    if (event.kind === 'divider') break;
+    if (event.kind === 'task' && event.phase === 'start' && starts.delete(event.toolUseId) && event.seq < before) context.push(event);
+    if (event.kind !== 'message' || !Array.isArray(event.blocks)) continue;
+    const blocks = event.blocks.filter(block => block?.type === 'tool_use' && calls.delete(block.id));
+    if (event.seq < before && blocks.length) context.push(slimMessage({ kind: 'message', seq: event.seq, id: event.id, parentToolUseId: event.parentToolUseId, blocks }, false));
+  }
+  return context.reverse();
 }
