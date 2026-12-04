@@ -156,7 +156,7 @@ export function createLimits({ store, host, now = Date.now, setTimer = setTimeou
     async usage(orchId, args = {}) {
       if (args.agent !== undefined && !AGENTS.includes(args.agent)) throw fault('INVALID_INPUT', `"agent" must be one of ${AGENTS.join(', ')}.`);
       const stops = stopsOf(await store.ledger(orchId)), list = host.accounts() ?? {}, out = [];
-      for (const agent of args.agent ? [args.agent] : AGENTS) for (const account of list[agent]?.accounts ?? []) {
+      for (const agent of args.agent ? [args.agent] : AGENTS) for (const account of (list[agent]?.accounts ?? []).filter(item => host.allowedAccount?.(agent, item.id) ?? true)) {
         const allowed = permission(agent, account.id), paid = account.kind === 'key', stop = stops.filter(item => item.scope === key(agent, account.id) || item.scope === 'all');
         const line = { agent, account: account.id, name: clip(account.label ?? account.id, 60), ...(list[agent].defaultId === account.id && { default: true }), billing: paid ? 'api key (every use is credit)' : 'subscription' };
         if (paid) Object.assign(line, { credit: allowed.allow ? { allowed: true, ...(allowed.capUsd > 0 && { capUsd: allowed.capUsd, spentUsd: Math.round(await keySpend(agent, account.id) * 100) / 100 }) } : { allowed: false } });
@@ -170,7 +170,7 @@ export function createLimits({ store, host, now = Date.now, setTimer = setTimeou
       }
       const limit = (await store.config(orchId)).limit ?? null;
       return { accounts: out, ...(limit && { limits: limit }), ...(stops.length && { stops: stops.map(stop => ({ scope: stop.scope, rule: stop.rule, since: iso(stop.at), ...(stop.resetsAt && { resetsAt: iso(stop.resetsAt) }) })) }),
-        note: 'Start a runner only where something is left. Where "credit.allowed" is false, never plan on going past the plan (and never use an API key account): the user allows credit per account in Settings. A used-up account: take another one, or queue the work for its reset (queue_add when_reset).' };
+        note: 'Only the accounts the user allowed for runners are listed (Settings, Orchestration mode); no other one can be used. Spread the work over them by what is left: prefer the account with the most plan left and the furthest reset, and keep one that is nearly used up for later. Start a runner only where something is left. Where "credit.allowed" is false, never plan on going past the plan (and never use an API key account): the user allows credit per account in Settings. A used-up account: take another one, or queue the work for its reset (queue_add when_reset).' };
     },
     // Before a runner is started on or sent work on an account: refused while a stop covers it, and on an API key the user did not allow.
     async allow(orchId, { agent, account }) {

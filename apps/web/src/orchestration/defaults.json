@@ -10,5 +10,6 @@
   "runnerModelPicked": false,
   "notify": { "needs": true, "done": true, "failed": true, "usage": true },
   "credit": {},
+  "runnerAccess": { "providers": [], "accounts": {} },
   "stallMinutes": 10
 }

@@ -54,11 +54,12 @@ import { terminalAsks, terminalTitle } from './terminal-question.js';
 import { chatLaunchFiles } from './chat-launch-files.js';
 import { toolsFor, callTool } from './orchestration/tools.js';
 import { createOrchStore } from './orchestration/store.js';
+import { createGroup } from './orchestration/group.js';
 import { createReports } from './orchestration/reports.js';
 import { appFrameCsp, appFrameHtml, appUrl } from './orchestration/app-frame.js';
 import { createOrchRoutes } from './orchestration/routes.js';
 import { suggestions } from './orchestration/suggest.js';
-import { LEGACY_MODEL, effective, orchestrationSettings, validOrchestrationSettings } from './orchestration/settings.js';
+import { LEGACY_MODEL, accountAllowed, effective, orchestrationSettings, validOrchestrationSettings } from './orchestration/settings.js';
 import { devFolderCandidates } from './orchestration/discover.js';
 import { createRunners } from './orchestration/runners.js';
 import { createInbox } from './orchestration/inbox.js';
@@ -562,7 +563,7 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     accounts: chatAccounts(agent), trusted: () => mcpTrust[agent] ?? [], idleCompact: () => idleCompactSetting, spend: apiSpend,
     // The chat's own account decides its plan usage and limits: two chats of one project on different accounts read different numbers.
     readUsage: (provider, options) => verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: project.chats.get(id)?.accountId?.() ?? undefined }), cursorModels: agent === 'cursor' ? dir => cursorModels.bind(cursorModels.key(dir, agentKeys.signature('cursor'))) : null,
-    onEvent: event => { chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }),
+    onEvent: event => { chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); },
     // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
     guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
     prepare: chatLaunchFiles(dataRoot), recover: () => checkAgents({ force: true }), defaults, chatText,
@@ -675,6 +676,12 @@ async function orchChat(orchId) {
   return home.chats.get(entry.chatId) ?? orchHost.openChat(home, entry);
 }
 const orchMember = (projectId, chatId) => { const chat = projects.get(projectId)?.chats.get(chatId), role = chat?.role?.() ?? ''; return role ? { role, orchId: chat.orch() } : null; };
+const orchGroupChat = async orchId => { const entry = await orchStore.get(orchId), home = [...projects.values()].find(project => project.internal); return home?.chats.get(entry?.chatId); };
+const orchGroup = createGroup({ store: orchStore, host: {
+  chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
+  ownState: async orchId => (await orchGroupChat(orchId))?.state(),
+  publish: async (orchId, view) => (await orchGroupChat(orchId))?.setGroup(view)
+} });
 const orchRunners = createRunners({ store: orchStore, host: {
   settings: () => orchSettings,
   project: root => openProject(root, { headless: true }),
@@ -694,7 +701,9 @@ const orchRunners = createRunners({ store: orchStore, host: {
   orchestratorChat: orchChat,
   account: async (agent, id) => {
     if (id !== undefined && (typeof id !== 'string' || !agentKeys.get(agent, id))) throw fault('NOT_FOUND', `There is no ${agent} account "${id}".`, 404);
-    const account = id ?? agentKeys.defaultId(agent);
+    // The user's list of logins and providers runners may use (Settings, Orchestration mode): an empty list allows all.
+    if (!accountAllowed(orchSettings, agent, id)) throw fault('ACCOUNT_NOT_ALLOWED', id === undefined ? `The user does not allow runners on ${agent}. Use usage to see what is allowed.` : `The user does not allow runners on the ${agent} account "${id}". Use usage to see what is allowed.`, 409);
+    const account = id ?? [agentKeys.defaultId(agent), ...(agentKeys.status().agents[agent]?.accounts ?? []).map(item => item.id)].find(item => item && accountAllowed(orchSettings, agent, item));
     if (!account) throw fault('API_KEY_MISSING', `No ${agent} account is set up in ADE (Settings, AI tools).`, 409);
     return { account, auth: agentKeys.authOf(agent, account) };
   },
@@ -793,6 +802,7 @@ const orchUsage = (agent, account, { force = false } = {}) => verifyUsage?.(agen
 const orchLimits = createLimits({ store: orchStore, host: {
   settings: () => orchSettings,
   accounts: () => agentKeys.status().agents,
+  allowedAccount: (agent, id) => accountAllowed(orchSettings, agent, id),
   usage: orchUsage,
   chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
   orchestratorCost: async orchId => { const entry = await orchStore.get(orchId), home = [...projects.values()].find(project => project.internal); return Number(home?.chats.get(entry?.chatId)?.state().costUsd) || 0; },
