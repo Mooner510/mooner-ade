@@ -141,7 +141,7 @@
 @media (prefers-reduced-motion: reduce) { .orch-need, .orch-inbox, .orch-needs-fold { animation: none; transition: none; } }
 
 /* ---- the dashboard: every runner at once, under the task it works on (Dashboard.tsx) ---- */
-.orch-dash { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; padding: 16px clamp(12px, 2.4vw, 28px) calc(var(--orch-dock-h) + 40px); scroll-padding-bottom: calc(var(--orch-dock-h) + 40px); }
+.orch-dash { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; padding: max(16px, var(--win-top)) clamp(12px, 2.4vw, 28px) calc(var(--orch-dock-h) + 40px); scroll-padding-bottom: calc(var(--orch-dock-h) + 40px); }
 .orch-body:not([data-float]) .orch-dash { padding-bottom: 24px; }
 .orch-dash-head { flex: none; display: flex; align-items: center; gap: 14px; min-width: 0; min-height: 32px; }
 .orch-dash-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -297,7 +297,8 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-set-account .setting-row:last-child { border-bottom: 0; }
 
 /* ---- the board: tasks, their steps, the runners on them ---- */
-.orch-pane-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--border); min-width: 0; }
+/* One line always (the app's `header` wraps by default): a long path is cut, it never pushes the name to the top edge and the close button under it. */
+.orch-pane-head { flex: none; display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; min-height: 40px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--border); min-width: 0; }
 .orch-pane-head > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 650; }
 .orch-pane-head > small { color: var(--muted); font-size: 12px; flex: none; }
 .orch-pane-head > .icon-btn:first-of-type, .orch-pane-head > .orch-runner-facts + .icon-btn { margin-left: auto; }
@@ -366,10 +367,12 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 /* It glides in a little and fades; closing plays the same backwards before it goes (motion.ts useLinger, `data-leaving`). It sits over the floating conversation. */
 .orch-drawer-backdrop { position: absolute; inset: 0; z-index: 4; background: rgb(0 0 0 / .14); animation: orch-fade var(--orch-in) var(--orch-soft) backwards; transition: opacity var(--orch-out) var(--orch-soft); }
 .orch-drawer-backdrop[data-leaving] { opacity: 0; }
-.orch-drawer { --agent: var(--brand-claude); position: absolute; inset: 0 0 0 auto; z-index: 5; width: min(760px, 62%); min-width: min(420px, 100%); display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--border-strong); box-shadow: -16px 0 40px rgb(0 0 0 / .22);
+/* A panel that floats a little off the edges, below what the window's own controls cover (the macOS traffic lights' bar, Windows' overlay buttons: --win-top),
+   so its header is never flush against the top of the window. */
+.orch-drawer { --agent: var(--brand-claude); position: absolute; inset: max(8px, var(--win-top)) 8px 8px auto; z-index: 5; width: min(760px, calc(62% - 8px)); min-width: min(420px, calc(100% - 16px)); display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: -16px 0 40px rgb(0 0 0 / .22);
   animation: orch-drawer-in var(--orch-in) var(--orch-ease) backwards; transition: opacity var(--orch-out) var(--orch-soft), transform var(--orch-out) var(--orch-soft); }
 .orch-drawer[data-leaving] { opacity: 0; transform: translateX(14px); }
-.orch-panel { width: min(620px, 52%); }
+.orch-panel { width: min(620px, calc(52% - 8px)); }
 .orch-panel > .orch-detail { flex: 1; }
 @keyframes orch-drawer-in { from { transform: translateX(14px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .orch-drawer, .orch-drawer-backdrop { animation: none; transition: none; } }
@@ -421,7 +424,7 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-project > em { flex: none; font-style: normal; font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 8px; background: var(--hover); color: var(--muted); }
 .orch-project > small { flex: none; min-width: 16px; padding: 0 5px; line-height: 16px; text-align: center; border-radius: 8px; background: var(--hover); color: var(--muted); font-size: 10px; font-weight: 700; }
 .orch-pane-head > .icon:first-child { flex: none; color: var(--muted); }
-.orch-pane-head > small.orch-path { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; }
+.orch-pane-head > small.orch-path { min-width: 0; flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; }
 .orch-field { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
 .orch-field > span:first-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .orch-field > span:first-child > small { color: var(--muted); font-size: 11px; line-height: 1.45; }
@@ -514,7 +517,7 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
   .orch-body[data-mpane=board] .orch-inbox { max-height: none; }
   .orch-drawer-backdrop { display: none; }
   /* A runner's conversation covers the screen. */
-  .orch-drawer { width: 100%; min-width: 0; border-left: 0; box-shadow: none; }
+  .orch-drawer { inset: 0; width: 100%; min-width: 0; border: 0; border-radius: 0; box-shadow: none; }
 }
 
 /* ---- handing a chat to an orchestrator: the card above a chat's composer and the mark in its header (SuggestCard.tsx) ---- */
