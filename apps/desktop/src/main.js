@@ -481,6 +481,8 @@ const fromMainWindow = event => event.sender === mainWindow?.webContents && even
 // how long ago the person last used the app.
 const activity = createActivity({ isFocused: () => BrowserWindow.getAllWindows().some(window => !window.isDestroyed() && window.isFocused()), idleSeconds: () => powerMonitor.getSystemIdleTime() });
 app.on('browser-window-blur', () => activity.blurred());
+// The page tells that the person looked at a terminal or a chat that had finished or asked something; the plugin drops a held push about it.
+ipcMain.on('ade:seen', (event, id) => { if (fromMainWindow(event)) activity.seen(id); });
 const attention = setupAttention({ ipcMain, app, nativeImage, getWindow: () => mainWindow, trusted: fromMainWindow });
 // Trackpad haptics (macOS): the helper sits in resources/runtime of a packaged build, or comes from the dev launcher (ADE_HAPTIC).
 setupHaptic({ ipcMain, spawn, file: process.env.ADE_HAPTIC || path.join(path.dirname(bundledNode), 'haptic'), exists: fs.existsSync, trusted: fromMainWindow });
