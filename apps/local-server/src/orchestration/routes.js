@@ -74,7 +74,7 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
       const agent = input.agent === undefined ? host.settings().model.agent : input.agent;
       if (!ORCH_AGENTS.includes(agent)) throw fault('INVALID_INPUT', '오케스트레이터는 이 AI 에이전트로 만들 수 없습니다.');
       if (input.title !== undefined && typeof input.title !== 'string') throw fault('INVALID_INPUT', '이름이 올바르지 않습니다.');
-      const entry = await store.create({ title: input.title, agent, config: orchConfig({ access: input.access, projects: input.projects }) });
+      const entry = await store.create({ title: input.title, agent, config: orchConfig({ access: input.access ?? 'auto', projects: input.projects }) });
       try { await chatOf(entry, object(input.defaults)); }
       catch (error) { await store.remove(entry.id).catch(() => {}); throw error; }
       host.changed();

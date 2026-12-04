@@ -15,7 +15,7 @@ const ACCESS: { id: 'auto' | 'manual'; icon: IconName; label: string; detail: st
 ];
 
 export function NewOrchestrator({ first, projects, onDone, onCancel, report }: Props) {
-  const [title, setTitle] = useState(''), [access, setAccess] = useState<'auto' | 'manual'>('manual'), [busy, setBusy] = useState(false);
+  const [title, setTitle] = useState(''), [access, setAccess] = useState<'auto' | 'manual'>('auto'), [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState<string[]>(() => projects.map(project => project.root)), [extra, setExtra] = useState<string[]>([]);
   const all = [...projects, ...extra.filter(root => !projects.some(project => project.root === root)).map(root => ({ root, name: root.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() || root }))];
   const create = async () => {

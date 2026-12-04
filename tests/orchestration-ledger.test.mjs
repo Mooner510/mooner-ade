@@ -327,3 +327,13 @@ test('a runner that answers on a task without task_done: the orchestrator is tol
   assert.match(r.orchChat.sent.at(-1).text, /ended its turn\. It sent no task_done and its task "MCP 설명" is still open: if its last words finish it, close it with task_upsert[^\n]*Its last words: "MCP는/);
   assert.equal((await r.store.ledger(r.entry.id)).tasks[0].status, 'active', 'ADE does not close it on a guess');
 });
+
+test('an orchestrator names itself with orchestrator_rename; runners have no such tool', async t => {
+  const r = await rig(t);
+  assert.ok(toolsFor('orchestrator').some(tool => tool.name === 'orchestrator_rename'));
+  assert.ok(!toolsFor('runner').some(tool => tool.name === 'orchestrator_rename'));
+  assert.match(ORCHESTRATOR_PROMPT, /orchestrator_rename/);
+  assert.deepEqual(await r.call('orchestrator_rename', { name: '로그인 개선' }), { name: '로그인 개선' });
+  assert.equal((await r.store.get(r.entry.id)).title, '로그인 개선');
+  await assert.rejects(r.call('orchestrator_rename', { name: '  ' }), { code: 'INVALID_INPUT' });
+});

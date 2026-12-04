@@ -204,6 +204,9 @@ export function OrchConfigDialog({ orch, defaults, onClose }: { orch: Orchestrat
     <h2 id="orch-config-title">{orch.title}</h2>
     <div className="orch-config-scroll">
       <Failure text={error} />
+      <Group title="이름">
+        <Row title="이름" hint="비우면 그대로 두고, 오케스트레이터가 대화에 맞게 스스로 바꾸기도 합니다."><Line label="이름" value={orch.title} maxLength={80} onCommit={name => { if (name.trim()) void orchCall('orch/update', { id: orch.id, title: name.trim() }).catch(report); }} /></Row>
+      </Group>
       <Group title="프로젝트">
         <Row title="프로젝트 접근" hint={config.access === 'auto' ? '개발 폴더 안에서 프로젝트를 직접 찾아 씁니다.' : '아래 프로젝트 안에서만 일하고, 더 필요하면 요청합니다.'}>
           <span className="orch-seg" role="radiogroup" aria-label="프로젝트 접근">{(['auto', 'manual'] as const).map(access => <button key={access} type="button" role="radio" aria-checked={config.access === access} onClick={() => { if (config.access !== access) save({ access }); }}>{access === 'auto' ? '자동' : '수동'}</button>)}</span>
