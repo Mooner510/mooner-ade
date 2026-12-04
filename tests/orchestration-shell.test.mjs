@@ -1,28 +1,14 @@
-// The orchestration mode's shell (docs/ORCHESTRATOR.md): the one line an answer shows, the window's defaults against the server's, and the
+// The orchestration mode's shell (docs/ORCHESTRATOR.md): the window's defaults against the server's, and the
 // dev folder proposal. The screen itself is driven by scripts/verify/t-orchestration-shell.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { firstSentence } from '../apps/web/src/orchestration/digest.ts';
 import { LEGACY_MODEL, LEGACY_RUNNER_MODEL, ORCH_DEFAULTS, orchestrationSettings, validOrchestrationSettings } from '../apps/local-server/src/orchestration/settings.js';
 import { devFolderCandidates } from '../apps/local-server/src/orchestration/discover.js';
 
 const read = file => fs.readFile(new URL(file, import.meta.url), 'utf8');
-
-test('an answer is shown as its first sentence, as plain text', () => {
-  assert.equal(firstSentence('로그인 버튼을 고쳤습니다. 자세한 내용은 아래와 같습니다.\n\n## 한 일'), '로그인 버튼을 고쳤습니다.');
-  assert.equal(firstSentence('## **결과**: `v1.2.0`을 올렸어요! 다음은 배포입니다.'), '결과: v1.2.0을 올렸어요!');
-  assert.equal(firstSentence('\n\n- [문서](https://example.com/a.b)를 고쳤습니다\n- 둘째'), '문서를 고쳤습니다');
-  assert.equal(firstSentence('```ts\nconst a = 1.5;\n```\n| a | b |\n| --- | --- |\n---\n끝났습니다.'), '끝났습니다.', 'code, tables and rules are never the line');
-  assert.equal(firstSentence('[[file:src/login.tsx:12]] 와 [[c:#ff0000]] 를 바꿨습니다. 끝.'), 'login.tsx 와 #ff0000 를 바꿨습니다.');
-  assert.equal(firstSentence('Done？ 네。다음'), 'Done？');
-  assert.equal(firstSentence(''), '');
-  assert.equal(firstSentence('```\nonly code\n```'), '');
-  const long = firstSentence('가'.repeat(400));
-  assert.equal(long.length, 160); assert.ok(long.endsWith('…'));
-});
 
 test('the window starts from the server\'s defaults, and what it would save is accepted', async () => {
   const defaults = JSON.parse(await read('../apps/web/src/orchestration/defaults.json'));

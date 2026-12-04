@@ -1,4 +1,4 @@
-// The orchestration mode's shell (docs/ORCHESTRATOR.md): the switch over the sidebar, the dev folder proposal, making an orchestrator, its
+// The orchestration mode's shell (docs/ORCHESTRATOR.md): the switch over the sidebar, the first page, making an orchestrator, its
 // conversation as part of the screen with each answer as one line, the list's menu, the collapsed rail, and going back and forth without losing
 // either screen. It leaves the session as it found it: its own orchestrators are deleted, the mode and the dev folder setting are put back.
 // Needs the shared session (its `claude` is the fake: the one-line check sends `e2e-echo`). Usage: VERIFY_TAB=<name> node scripts/verify/t-orchestration-shell.mjs
@@ -26,7 +26,7 @@ const answer = async text => { // a real click: the list takes pointer input
 
 await c.waitFor(`!!document.querySelector('.mode-switch')`, 60000);
 const before = await call('app/state'), first = (await call('orch/state')).orchestrators.length === 0;
-const name = `검증 ${Date.now().toString(36)}`, renamed = `${name} 둘`, made = [];
+let name = `검증 ${Date.now().toString(36)}`, renamed = `${name} 둘`; const made = [];
 try {
   // ---- the switch ----
   await sleep(800); // the page has just been drawn: a click before its handlers are in place is lost
@@ -37,57 +37,48 @@ try {
   check('S3 the sidebar lists orchestrators, not projects', await c.ev(`return [document.querySelector('.projects-head strong')?.textContent, getComputedStyle(document.querySelector('.folders[role=tree]')).display, !!document.querySelector('.orch-list')]`), ['오케스트레이터', 'none', true]);
   check('S4 the projects stay mounted under it', await c.ev(`return document.querySelectorAll('.ws-stack > .app').length > 0 || ${JSON.stringify(before.openProjects.length === 0)}`));
 
-  // ---- dev folders: a proposal that confirms itself, unless the user touches it ----
-  if (await waitFor(`[...document.querySelectorAll('.orch-card h2')].some(e => e.textContent === '개발 폴더')`, 2500)) {
-    check('D1 the proposal counts down', await waitFor(`/^확인 \\(\\d+\\)$/.test(document.querySelector('.orch-card .primary')?.textContent ?? '')`, 5000));
-    if (await has('.orch-folder-list input[type=checkbox]')) {
-      await c.clickSel('.orch-folder-list input[type=checkbox]'); await sleep(300);
-      check('D2 touching it stops the countdown', await c.ev(`return document.querySelector('.orch-card .primary')?.textContent`), '확인');
-      await c.clickSel('.orch-folder-list input[type=checkbox]'); await sleep(200);
-    }
-    await c.clickSel('.orch-card .primary');
-    check('D3 confirming closes the proposal', await waitFor(`![...document.querySelectorAll('.orch-card h2')].some(e => e.textContent === '개발 폴더')`, 5000));
-    await sleep(1500);
-    check('D4 the folders are saved once', (await call('app/state')).settings?.orchestration?.devFoldersSet, true);
-  } else console.log('SKIP D1-D4 the dev folders were confirmed before');
-
-  // ---- making one ----
-  if (first) check('N1 with none yet, the screen is the form', await waitFor(`document.querySelector('.orch-card .orch-new')`, 5000));
-  else {
+  // ---- making one: with none yet, one page that says what the mode does and asks where to work; moving on is the user's click ----
+  const ids = new Set((await call('orch/state')).orchestrators.map(item => item.id)), form = first ? '.orch-start' : 'dialog.orch-modal';
+  if (first) {
+    check('N1 with none yet, the screen is the first page: what the mode does in three steps, then the form', await waitFor(`document.querySelector('.orch-start .orch-new')`, 5000) && await c.ev(`return [document.querySelector('.orch-start h2')?.textContent, document.querySelectorAll('.orch-start .orch-how li').length]`), ['오케스트레이션 시작하기', 3]);
+    await sleep(3500);
+    check('N1b nothing moves on by itself', await c.ev(`return [!!document.querySelector('.orch-start'), document.querySelector('.orch-start button.primary')?.textContent]`), [true, '시작하기']);
+  } else {
     await c.clickSel('.projects-head button', '새 오케스트레이터');
     check('N1 a second one is advised against', await waitFor(`/하나로 충분합니다/.test(document.querySelector('dialog.orch-modal .orch-note')?.textContent ?? '')`, 5000));
   }
-  await c.clickSel('.orch-new [role=radio]', '자동'); await sleep(200);
-  check('N2 automatic access asks for no project list', await has('.orch-new .orch-folder-list'), false);
-  await c.clickSel('.orch-new [role=radio]', '수동'); await sleep(200);
-  check('N3 manual access lists the projects to allow', await has('.orch-new .orch-folder-list'), before.openProjects.length > 0 || await has('.orch-new .orch-folder-list'));
-  await c.clickSel('.orch-new > input'); await c.type(name);
-  await c.clickSel('.orch-new button.primary', '만들기');
+  const lists = () => c.ev(`return document.querySelectorAll(${JSON.stringify(form + ' .orch-folder-list')}).length`);
+  check('N2 the projects to work in are listed, and only those', await lists(), 1);
+  await c.clickSel(`${form} .orch-switch-row input[role=switch]`);
+  check('N3 finding projects by itself shows the dev folders it looks in', await waitFor(`document.querySelectorAll(${JSON.stringify(form + ' .orch-folder-list')}).length === 2`, 8000));
+  // Off again, unless there is no project to tick: then the dev folders are what it works from.
+  if (before.openProjects.length > 0) await c.clickSel(`${form} .orch-switch-row input[role=switch]`);
+  if (!first) { await c.clickSel('.orch-new > input'); await c.type(name); }
+  await waitFor(`!document.querySelector(${JSON.stringify(form + ' button.primary')})?.disabled`, 8000);
+  await c.clickSel(`${form} button.primary`);
+  const mine = await (async () => { for (let i = 0; i < 50; i++) { const found = (await call('orch/state')).orchestrators.find(item => !ids.has(item.id)); if (found) return found; await sleep(200); } return null; })();
+  if (mine) { made.push(mine.id); if (first) { name = mine.title; renamed = `${name} 둘`; } }
   check('N4 it is listed and selected', await waitFor(`[...document.querySelectorAll('.orch-list .folder.active .folder-name')].some(e => e.textContent === ${JSON.stringify(name)})`, 15000));
-  const mine = (await call('orch/state')).orchestrators.find(item => item.title === name); if (mine) made.push(mine.id);
   check('N5 its conversation is part of the screen', await waitFor(`document.querySelector('.orch-chat:not([hidden]) .chat-pane[data-embed=orchestrator] textarea')`, 15000));
   check('N6 without tab tools or a resume row', await c.ev(`const p = document.querySelector('.orch-chat:not([hidden]) .chat-pane'); const tools = p.querySelector(':scope > .pane-tools'); return [!tools || getComputedStyle(tools).display === 'none', !!p.querySelector('.chat-resume')]`), [true, false]);
   const home = (await call('orch/state')).homeId;
-  check('N7 it lives in no project the user opened, with the access that was chosen', [Boolean(home), (await call('app/state')).openProjects.some(entry => entry.id === home), mine?.config.access], [true, false, 'manual']);
+  check('N7 it lives in no project the user opened, with the access that was chosen', [Boolean(home), (await call('app/state')).openProjects.some(entry => entry.id === home), mine?.config.access], [true, false, before.openProjects.length > 0 ? 'manual' : 'auto']);
 
-  // ---- one line per answer ----
+  // ---- every answer in full, as it was written (no one-line fold) ----
   await c.clickSel('.orch-chat:not([hidden]) textarea');
-  await c.type('e2e-echo 첫 문장입니다. 둘째 문장은 펼쳐야 보입니다.'); await c.key('Enter', 'Enter', 0, '\r');
-  const answered = await waitFor(`document.querySelector('.orch-chat:not([hidden]) .chat-digest')`, 20000);
+  await c.type('e2e-echo 첫 문장입니다. 둘째 문장도 그대로 보입니다.'); await c.key('Enter', 'Enter', 0, '\r');
+  const answered = await waitFor(`/둘째 문장도 그대로 보입니다/.test([...document.querySelectorAll('.orch-chat:not([hidden]) .chat-scroll .chat-row .md')].map(e => e.textContent).join(' '))`, 20000);
   if (!answered && await c.ev(`return /Not logged in/.test(document.querySelector('.orch-chat:not([hidden]) .chat-scroll')?.textContent ?? '')`)) check('T1 the fake `claude` answers (this session runs a real CLI: restart it)', false);
   else {
-    check('T1 an answer is one line', await c.ev(`const d = document.querySelector('.orch-chat:not([hidden]) .chat-digest'); return [d?.getAttribute('aria-expanded'), d?.querySelector('.chat-digest-line')?.textContent]`), ['false', 'echo: e2e-echo 첫 문장입니다.']);
-    check('T2 and the rest is not on screen', await c.ev(`return /둘째 문장은/.test([...document.querySelectorAll('.orch-chat:not([hidden]) .chat-scroll .chat-turn, .orch-chat:not([hidden]) .chat-scroll .md')].filter(e => !e.closest('.chat-user')).map(e => e.textContent).join(' '))`), false);
-    await c.clickSel('.orch-chat:not([hidden]) .chat-digest'); await sleep(400);
-    check('T3 the line opens the whole answer', await c.ev(`const s = document.querySelector('.orch-chat:not([hidden]) .chat-scroll'); return [s.querySelector('.chat-digest')?.getAttribute('aria-expanded'), /echo: e2e-echo 첫 문장입니다\\. 둘째 문장은 펼쳐야 보입니다\\./.test(s.textContent)]`), ['true', true]);
+    check('T1 the whole answer is on screen', answered);
+    check('T2 with nothing to open or fold', await c.ev(`return document.querySelectorAll('.orch-chat:not([hidden]) .chat-digest').length`), 0);
   }
-
   // ---- back and forth ----
   await c.clickSel('.mode-switch [role=tab]', 'ADE'); await sleep(600);
   check('M1 the ADE screen is back', await c.ev(`return [document.querySelector('.orch')?.hidden, getComputedStyle(document.querySelector('.folders[role=tree]')).display, document.querySelector('.projects-head strong')?.textContent]`), [true, 'flex', '프로젝트']);
   await c.clickSel('.mode-switch [role=tab]', '오케스트레이션'); await sleep(600);
   check('M2 the orchestration screen kept its place', await c.ev(`return [!!document.querySelector('.orch:not([hidden]) .orch-chat:not([hidden]) .chat-pane'), document.querySelector('.orch-list .folder.active .folder-name')?.textContent]`), [true, name]);
-  if (answered) check('M3 and an opened answer stays open', await c.ev(`return document.querySelector('.orch-chat:not([hidden]) .chat-digest')?.getAttribute('aria-expanded')`), 'true');
+  if (answered) check('M3 and the answer is still there in full', await c.ev(`return /둘째 문장도 그대로 보입니다/.test(document.querySelector('.orch-chat:not([hidden]) .chat-scroll')?.textContent ?? '')`), true);
 
   // ---- the list's menu ----
   check('L1 the menu renames', await menu(name, '이름 바꾸기') && await waitFor(`document.querySelector('.quick input')`, 3000));

@@ -242,6 +242,7 @@ test('notices have a cap, and nothing is lost when the orchestrator cannot take 
   clock += WAKE.hourMs; await fire();
   assert.deepEqual(got.at(-1).lines, ['reported done'], 'and sent then, not dropped');
   assert.match(wakeText('T', ['a'], 2), /^\[ADE orchestration #T\] ADE wrote this notice, not the user\.\n- a\n- 2 more notices/);
+  assert.match(wakeText('T', ['a']), /When the user has to choose or decide something, ask with ask_user[^\n]*not as a list of options in your reply\.$/, 'measured: a small orchestrator listed the choices in its reply, and 확인 필요 stayed 0');
 });
 
 test('a tool call is a chat\'s own only with that chat\'s key', async t => {
@@ -300,4 +301,24 @@ test('the chat folds a notice of ADE into a card: it is written for the agent, n
   assert.equal(noticePreview(notice), 'ADE 알림 2건');
   assert.equal(parseAdeNotice(wakeText('', ['one'])).count, 1);
   for (const plain of ['hello', '[ADE orchestration] no line break', 'said: [ADE orchestration #x] ADE wrote this notice, not the user.\n- x']) assert.equal(parseAdeNotice(plain), null, plain);
+});
+
+test('a notice of ADE says who did what, one line each, and falls back to the count only when nothing is understood', async () => {
+  const { parseAdeNotice, noticeLines, noticeLabel, noticePreview } = await import('../apps/web/src/bus-message.ts');
+  const notice = parseAdeNotice(wakeText('tag-1', [
+    'runner 1a2b3c4d "로그인 수정" (claude, web) reported done: "고쳤어요". ADE closed its task "로그인" on the board: unless more work follows from it, there is nothing to do.',
+    'runner 5e6f7a8b "결제 테스트" (codex, api) ended its turn. It asked the user "어느 쪽으로 할까요?" and waits for that answer: the user sees the question, so do not answer it for them.',
+    'runner 9c0d1e2f "빌드" (claude, app) stopped (error: boom).',
+    'runner 0a1b2c3d "문서" changed 2 files in /tmp/x, which is outside your projects (a, b). The user was told. Find out why, and have it undone unless the user wanted it.',
+    'runner 4e5f6a7b "조사" has been working without any output for 12 minutes. It may be stuck: read its last messages before deciding.',
+    'a spending rule was reached: 5시간 80%. 1 runner was stopped, and no runner takes work until it no longer holds.',
+    'something new ADE says one day'
+  ], 1));
+  const lines = noticeLines(notice.text);
+  assert.deepEqual(lines.map(noticeLabel), ['「로그인」 완료', '「결제 테스트」 질문 대기', '「빌드」 에러로 멈춤', '「문서」 범위 밖 파일 변경', '「조사」 12분째 출력 없음', '사용 한도 도달'], 'a report names its task, not the runner name (its first task); an unknown line and the held-back count are left out');
+  assert.deepEqual(lines.map(line => line.tone), ['done', 'ask', 'fail', 'warn', 'warn', 'fail']);
+  assert.equal(noticePreview(notice), '「로그인」 완료 외 5건');
+  assert.equal(noticeLabel(noticeLines('- runner 1a2b3c4d "' + '가'.repeat(40) + '" (claude, web) reported failed: "x".')[0]), `「${'가'.repeat(27)}…」 실패`);
+  assert.equal(noticeLines('- something else'), null);
+  assert.equal(noticePreview(parseAdeNotice(wakeText('', ['something else']))), 'ADE 알림 1건');
 });

@@ -26,7 +26,14 @@ export const guideLine = (text: GuideText, key: (name: string) => string) => gui
 
 /** The message box's placeholder for where the chat is: a steady line while it answers (what Enter, Tab and Esc do now), the stash when one is kept, and when idle
  *  one feature line that changes with each finished turn (never the same line twice in a row, never while typing). Tips off: only the plain defaults. */
-export type PlaceholderInput = { oneLine: boolean; busy: boolean; stash: boolean; foldIn: boolean; agent: string; modSend: boolean; tips: boolean; turns: number; noKeyboard?: boolean };
+export type PlaceholderInput = { oneLine: boolean; busy: boolean; stash: boolean; foldIn: boolean; agent: string; modSend: boolean; tips: boolean; turns: number; noKeyboard?: boolean; orchestrator?: boolean };
+/** The orchestrator's conversation (the orchestration mode): what to say to it, in the user's words, instead of a developer's keys and commands. */
+export const ORCH_FIRST = '무엇을 맡길까요? 여러 가지를 한 번에 적어도 나눠서 맡겨요';
+export const ORCH_LINES: GuideText[] = [
+  '이어서 맡길 일이나 궁금한 점을 적으세요',
+  '"main에 합쳐 줘", "테스트도 보강해 줘"처럼 말로 지시하면 돼요',
+  '진행이 궁금하면 "지금 어디까지 했어?"라고 물어보세요',
+];
 export const IDLE_LINES: GuideText[] = [
   '!명령으로 셸 실행, /btw 곁가지 질문, ↑ 이전 메시지',
   '{find} 대화 안 찾기, {threadBottom} 맨 아래로',
@@ -35,6 +42,7 @@ export const IDLE_LINES: GuideText[] = [
 ];
 export function composerPlaceholder(input: PlaceholderInput, key: (name: string) => string): string {
   const send = input.modSend ? 'Cmd/Ctrl+Enter' : 'Enter';
+  if (input.orchestrator && !input.busy && !input.stash) return input.turns === 0 ? ORCH_FIRST : ORCH_LINES[(input.turns - 1) % ORCH_LINES.length];
   // A phone has no keyboard shortcuts: no key names, no feature lines that are all keys.
   if (input.noKeyboard) return input.stash ? '보관된 입력이 있습니다' : input.busy ? (input.foldIn ? '응답 중, 입력해 끼워 넣기' : input.agent === 'cursor' ? '응답을 끊고 바로 보내기' : '응답이 끝나면 순서대로 보냅니다') : '작업을 설명하거나 질문하세요, !명령으로 셸 실행';
   if (input.oneLine && input.busy && !input.stash) return input.foldIn ? '응답 중, 입력해 끼워 넣기' : input.agent === 'cursor' ? '응답을 끊고 바로 보내기' : '응답이 끝나면 순서대로 보냅니다';

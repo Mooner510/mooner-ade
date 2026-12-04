@@ -71,6 +71,7 @@ import { createNotes } from './orchestration/notes.js';
 import { createChatKeys } from './orchestration/keys.js';
 import { formatMessage as busMessage } from '../../desktop/builtin-plugins/agent-bus/bus.mjs';
 import { finishLine, sharedGitState } from './orchestrator.js';
+import { headOf as taskHead, taskMark } from './orchestration/changes.js';
 import { builtinWorkspaceRequest, chatWorktreeRoute, peerWorktree } from './chat-worktree-routes.js';
 import { pluginPrompt, withPluginCommands } from './slash-commands.js';
 import { createChatTextStore } from './chat-text.js';
@@ -708,6 +709,7 @@ const orchRunners = createRunners({ store: orchStore, host: {
   allow: (orchId, account) => orchLimits.allow(orchId, account),
   // The folders an orchestrator may use, for its runners' write guard: its projects and, with automatic access, the dev folders.
   reach: async orchId => { const scope = await scopeOf({ settings: orchSettings, config: await orchStore.config(orchId) }); return [...scope.projects, ...scope.devFolders]; },
+  headOf: root => taskHead(root),
   findTask: (orchId, token) => orchLedger.find(orchId, token),
   linkTask: (orchId, taskId, runnerId) => orchLedger.link(orchId, taskId, runnerId),
   createTask: (orchId, args, options) => orchLedger.upsert(orchId, args, options),
@@ -719,6 +721,12 @@ const orchRunners = createRunners({ store: orchStore, host: {
 } });
 // The board's contents (orchestration/ledger.js): tasks with their steps, what runners report, decisions.
 const orchLedger = createLedger({ store: orchStore, host: { runners: orchId => orchRunners.brief(orchId), changed: orchChanged, released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
+  // The commits a runner made for its task, from its own folder (its worktree, or the project folder); diffs are read from the project folder later.
+  markOf: async ({ projectId, chatId }, since) => {
+    const project = projects.get(projectId), state = project?.chats.get(chatId)?.state(), folder = state?.worktreeInfo?.path || state?.cwd;
+    const mark = project && folder ? await taskMark(folder, since) : null;
+    return mark && { ...mark, root: project.root };
+  },
   // The projects an orchestrator works in (its own list and where its runners are), each with its worktree rule and the size of its notes, and the claims there.
   places: async (orchId, runners) => {
     const config = await orchStore.config(orchId), roots = [...new Set([...config.projects, ...runners.filter(item => item.state !== 'archived').map(item => item.root)])];

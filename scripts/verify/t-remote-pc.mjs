@@ -208,11 +208,18 @@ try {
   await check('the orchestration mode opens in the window, its requests are in the plugin contract, and a setting made there is saved on the other PC', async () => {
     await win.ev('const tab = [...document.querySelectorAll(".mode-switch [role=tab]")].find(item => item.textContent.includes("오케스트레이션")); if (!tab) throw new Error("no mode switch"); tab.click();');
     await win.waitFor('Boolean(document.querySelector(".orch:not([hidden])"))', 15000);
-    await win.waitFor('[...document.querySelectorAll(".orch-card h2")].some(item => item.textContent === "개발 폴더") && !document.querySelector(".orch-card .primary")?.disabled', 15000);
-    await win.ev('document.querySelector(".orch-card .primary").click();');
+    // The first page: "다른 프로젝트도 스스로 찾기" on lists the dev folders it proposes, which are confirmed (saved on the other PC) with the first orchestrator.
+    const otherApi = async (action, input = {}) => (await fetch(`${other.origin}/api/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: other.origin, Cookie: other.cookie }, body: JSON.stringify(input) })).json();
+    const had = new Set(((await otherApi('orch/state')).orchestrators ?? []).map(item => item.id));
+    await win.waitFor('[...document.querySelectorAll(".orch-card h2")].some(item => item.textContent === "오케스트레이션 시작하기")', 15000);
+    await win.ev('document.querySelector(".orch-start .orch-switch-row input[role=switch]").click();');
+    await win.waitFor('document.querySelectorAll(".orch-start .orch-folder-list").length === 2 && !document.querySelector(".orch-start .primary")?.disabled', 15000);
+    await win.ev('document.querySelector(".orch-start .primary").click();');
     await until(() => calls.includes('orch/settings/set'), 10000, 100).catch(() => { throw new Error(`no orch/settings/set; calls ${calls.filter(item => item.startsWith('orch')).join(',')}`); });
-    const saved = await until(async () => { const state = await (await fetch(`${other.origin}/api/app/state`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: other.origin, Cookie: other.cookie }, body: '{}' })).json(); return state.settings?.orchestration?.devFoldersSet ? state : null; }, 10000, 200);
+    const saved = await until(async () => { const state = await otherApi('app/state'); return state.settings?.orchestration?.devFoldersSet ? state : null; }, 10000, 200);
     assert(saved.settings.appMode !== 'orchestration', 'the window changed the other PC\'s own mode');
+    // The orchestrator the page made goes again: the other PC is left as it was.
+    for (const item of (await otherApi('orch/state')).orchestrators ?? []) if (!had.has(item.id)) await otherApi('orch/delete', { id: item.id });
     const orch = [...outside].filter(action => action.startsWith('orch/') || action === 'chat/media' || action === 'git/show');
     assert(!orch.length, `outside the contract: ${orch.join(',')}`);
     await win.ev('[...document.querySelectorAll(".mode-switch [role=tab]")].find(item => item.textContent.includes("ADE")).click();');

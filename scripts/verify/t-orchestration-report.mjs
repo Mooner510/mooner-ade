@@ -79,12 +79,15 @@ try {
   await c.waitFor(`!!document.querySelector('.mode-switch')`, 60000); await sleep(800); await expand();
   // The restarted server makes the page load once more by itself: the switch is pressed until the screen is really there.
   for (let i = 0; i < 5 && !await has('.orch:not([hidden])').catch(() => false); i++) { await c.waitFor(`!!document.querySelector('.mode-switch [role=tab]')`, 30000); await expand(); await c.clickSel('.mode-switch [role=tab]', '오케스트레이션').catch(() => {}); await waitFor(`document.querySelector('.orch:not([hidden])')`, 4000); }
-  await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body') || [...document.querySelectorAll('.orch-card h2')].some(e => e.textContent === '개발 폴더')`, 10000);
-  if (!await has('.orch:not([hidden]) .orch-body')) { // the first time the mode is shown it proposes the dev folders: confirmed as proposed, once loaded
+  await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body') || [...document.querySelectorAll('.orch-card h2')].some(e => e.textContent === '오케스트레이션 시작하기')`, 10000);
+  if (!await has('.orch:not([hidden]) .orch-body')) { // with none of its own yet the mode shows its first page: started from there as it stands
     await waitFor(`document.querySelector('.orch-card .primary') && !document.querySelector('.orch-card .primary').disabled`, 10000); await sleep(300);
     await c.clickSel('.orch-card .primary'); await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body')`, 8000);
   }
   await c.clickSel('.orch-list .folder-head', name);
+  // The task opens beside the dashboard: the only finished task is the "방금 끝난 일" card, opened with its 자세히 보기.
+  await waitFor(`document.querySelector('.orch:not([hidden]) .orch-dash .orch-latest')`, 10000);
+  await clickIn('.orch-dash .orch-latest footer button', '자세히 보기');
 
   // ---- the reports of the task ----
   const REPORT = `document.querySelector('.orch:not([hidden]) .orch-detail .orch-report')`;
@@ -95,7 +98,7 @@ try {
   check('V3 the picture comes from the report\'s own copy', await waitFor(`${REPORT}.querySelector('.md-media img')?.naturalWidth === 320`, 10000) && await c.ev(`const img = ${REPORT}.querySelector('.md-media img'); return [img.getAttribute('src').startsWith('/orch-media?'), img.alt]`), [true, '고친 화면']);
   check('V4 numbers and steps are the app\'s own blocks', await c.ev(`const r = ${REPORT}; return [[...r.querySelectorAll('.ui-stat')].map(e => e.querySelector('strong').textContent + '|' + (e.dataset.tone ?? '')), [...r.querySelectorAll('.ui-steps li')].map(e => e.dataset.state)]`), [['42|ok', '1.2s|'], ['done', 'done', 'todo']]);
   check('V5 a fragment runs in the sandboxed frame', await c.ev(`const frame = ${REPORT}.querySelector('iframe.ade-ui'); return [frame?.getAttribute('sandbox'), frame?.getAttribute('src')]`), ['allow-scripts', '/ade-ui-frame.html']);
-  check('V6 the diff is drawn from the two texts kept with the report', await waitFor(`${REPORT}.querySelector('.orch-report-diff .chat-diff-count')`, 15000) && await c.ev(`const d = ${REPORT}.querySelector('.orch-report-diff'); return [d.querySelector('.chat-diff-path')?.textContent, d.querySelector('.chat-diff-count')?.textContent, !!d.querySelector('.monaco-diff-editor, .monaco-editor')]`), ['src/login.css', '+2−1', true]);
+  check('V6 the diff is drawn from the two texts kept with the report', await waitFor(`${REPORT}.querySelector('.orch-report-diff .chat-diff-count') && ${REPORT}.querySelector('.orch-report-diff :is(.monaco-diff-editor, .monaco-editor)')`, 20000) && await c.ev(`const d = ${REPORT}.querySelector('.orch-report-diff'); return [d.querySelector('.chat-diff-path')?.textContent, d.querySelector('.chat-diff-count')?.textContent, !!d.querySelector('.monaco-diff-editor, .monaco-editor')]`), ['src/login.css', '+2−1', true]);
   await c.ev(`${REPORT}.querySelector('.orch-app')?.scrollIntoView({ block: 'center' }); return 1`);
   const framed = await c.ev(`return 'credentialless' in HTMLIFrameElement.prototype`);
   check('V7 the running app is framed through ADE\'s own page', await c.ev(`const a = ${REPORT}.querySelector('.orch-app'); return [a.querySelector('figcaption b')?.textContent, a.querySelector('figcaption small')?.textContent, a.querySelector('iframe')?.getAttribute('src')?.split('?')[0] ?? null]`), ['로그인 화면', APP.replace('http://', ''), framed ? '/orch-app-frame.html' : null]);

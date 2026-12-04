@@ -241,7 +241,8 @@ async function prune() {
 
 const commands = { status, up, tab, new: newSession, down, prune,
   build: async () => { await control(positional[0] ? sessionDir(positional[0]) : MAIN, 'build'); console.log('apps/web/dist를 다시 만들었습니다(폰이 받는 PC 화면).'); },
-  restart: async () => report(await control(positional[0] ? sessionDir(positional[0]) : MAIN, 'restart')),
+  // A driver run against an isolated session (VERIFY_OUT) restarts that one, not main under the feet of everyone else.
+  restart: async () => report(await control(positional[0] ? sessionDir(positional[0]) : process.env.VERIFY_OUT ? resolve(process.env.VERIFY_OUT) : MAIN, 'restart')),
   use: async () => { const to = resolve(positional[0] ?? ROOT); console.log(`main의 소스를 ${rel(to)} (${branchOf(to)})로 바꿉니다. main을 보는 다른 에이전트의 화면도 바뀝니다.`); report(await control(MAIN, 'source', { source: to })); },
   reset: async () => { console.log('main의 데이터(data·home·repo)를 비우고 서버를 다시 띄웁니다. Chrome 프로필은 그대로입니다.'); report(await control(MAIN, 'reset')); } };
 if (!commands[cmd]) fail(`알 수 없는 명령: ${cmd}\n${readFileSync(new URL(import.meta.url), 'utf8').split('\n').filter(l => l.startsWith('//   ')).join('\n')}`);

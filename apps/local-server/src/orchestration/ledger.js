@@ -6,6 +6,7 @@
 //     places(orchId, runners)   -> { projects, claims }: the projects it works in and who holds what there (access.js, notes.js, claims.js)
 //     changed(events?)    tells the windows; `events` are what a window may notify about
 //     released(orchId, runnerId)   a runner is done with its task: what it claimed is free again (claims.js)
+//     markOf(caller, since)  -> { root, branch, from, to }: the commits a runner made, read from its folder when it reports (changes.js taskMark)
 import { randomUUID } from 'node:crypto';
 import { fault } from '../files.js';
 import { defineTool } from './tools.js';
@@ -91,10 +92,20 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       const entry = await store.get(caller.orch);
       if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404);
       let closed = null;
+      // The commits it made for its task, read before the ledger is written (git is slow): from its last report or its start, to its HEAD (changes.js).
+      const before = (await store.ledger(caller.orch)).runners.find(item => item.id === caller.chatId && item.projectId === caller.projectId);
+      const mark = before?.taskId ? await Promise.resolve(host.markOf?.(caller, [before.lastHead, before.startHead].filter(Boolean))).catch(() => null) : null;
       const runner = await store.mutate(caller.orch, ledger => {
         const found = ledger.runners.find(item => item.id === caller.chatId && item.projectId === caller.projectId);
         if (!found) throw fault('FORBIDDEN', 'This chat is not a runner of this orchestrator.', 403);
         found.report = { status, summary, at: now() };
+        const own = found.taskId && ledger.tasks.find(item => item.id === found.taskId);
+        if (mark?.to) {
+          found.lastHead = mark.to;
+          // A second report on the same task (blocked, then done) moves the end; the start stays where its work on the task began.
+          const kept = own && (own.changes ?? []).find(item => item.runner === found.id), from = kept?.from ?? mark.from;
+          if (own && from !== mark.to) own.changes = [...(own.changes ?? []).filter(item => item.runner !== found.id), { runner: found.id, root: mark.root, branch: mark.branch, from, to: mark.to }];
+        }
         // Done: the steps it was on are done too (on a shared task only its own, the others may still be working). When it is the task's only runner,
         // so is what it never marked (the work is over either way).
         const task = status === 'done' && found.taskId ? ledger.tasks.find(item => item.id === found.taskId) : undefined;

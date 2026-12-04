@@ -8,7 +8,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { dirname, join } from 'node:path';
+import { dirname, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connect, env } from './cdp.mjs';
 const c = await connect(p => p.url.includes('127.0.0.1')), e = env();
@@ -52,7 +52,8 @@ try {
   ledger.runners.push({ id: runnerId, orchId: orch.id, chatId: runnerId, projectId: project.id, root: e.repo, cwd: e.repo, agent: 'claude', account: '', title: '빌드 러너', task: '빌드를 돌린다', state: 'live', startedAt: now, turns: 0, costUsd: 0 });
   ledger.asks.push(ask('orchestrator', Q1, { detail: '릴리스 직전입니다.', options: [{ label: 'develop', description: '권장' }, { label: 'main' }] }), ask(runnerId, Q2, { options: [{ label: '예' }, { label: '아니오' }] }), ask('orchestrator', Q3));
   writeFileSync(ledgerFile, JSON.stringify(ledger));
-  execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'session.mjs'), 'restart'], { stdio: 'ignore' });
+  // The session this runs on (VERIFY_OUT names a separate one): a bare `restart` would restart tmp/main instead.
+  execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'session.mjs'), 'restart', ...(process.env.VERIFY_OUT ? [basename(process.env.VERIFY_OUT)] : [])], { stdio: 'ignore' });
   const seeded = await until(async () => { const state = await call('orch/state'); return state.orchestrators?.find(item => item.id === orch.id)?.needs === 3 ? state : null; }, 60000);
   check('N1 the server counts what waits on the user', Boolean(seeded));
   await c.ev('location.reload(); return 1').catch(() => {});
@@ -65,7 +66,7 @@ try {
   await c.clickSel('.mode-switch [role=tab]', '오케스트레이션');
   check('N3 the orchestration screen opens', await waitFor(`document.querySelector('.orch:not([hidden])')`));
   // The first time the mode is shown it proposes the dev folders: confirmed as proposed (the setting is put back at the end).
-  await waitFor(`document.querySelector('.orch:not([hidden]) .orch-talk') || [...document.querySelectorAll('.orch-card h2')].some(e => e.textContent === '개발 폴더')`, 10000);
+  await waitFor(`document.querySelector('.orch:not([hidden]) .orch-talk') || [...document.querySelectorAll('.orch-card h2')].some(e => e.textContent === '오케스트레이션 시작하기')`, 10000);
   if (!await has('.orch:not([hidden]) .orch-talk')) { // the button is live once the proposal has loaded
     await waitFor(`document.querySelector('.orch-card .primary') && !document.querySelector('.orch-card .primary').disabled`, 10000); await sleep(300);
     await c.clickSel('.orch-card .primary'); await waitFor(`document.querySelector('.orch:not([hidden]) .orch-talk')`, 8000);
@@ -74,12 +75,12 @@ try {
   await c.clickSel('.orch-list .folder-head', name);
 
   // ---- the cards ----
-  check('C1 the cards are the first thing in the task column, beside or over the conversation', await waitFor(`document.querySelectorAll('.orch:not([hidden]) .orch-main > .orch-inbox .orch-need').length === 3 && Math.abs(document.querySelector('.orch:not([hidden]) .orch-main > .orch-inbox').getBoundingClientRect().top - document.querySelector('.orch:not([hidden]) .orch-main').getBoundingClientRect().top) <= 1`, 10000));
+  check('C1 the cards sit right above the floating composer, not at the top of the screen', await waitFor(`document.querySelectorAll('.orch:not([hidden]) .orch-dock-top > .orch-inbox .orch-need').length === 3 && (() => { const inbox = document.querySelector('.orch:not([hidden]) .orch-dock-top > .orch-inbox').getBoundingClientRect(), composer = document.querySelector('.orch:not([hidden]) .orch-chat:not([hidden]) .chat-composer').getBoundingClientRect(); return inbox.bottom <= composer.top + 1 && composer.top - inbox.bottom < 80; })()`, 10000));
   if (!results.at(-1)) { await c.shot('orchestration-inbox-fail'); console.log('screen', await c.ev(`return document.querySelector('.orch')?.innerText.slice(0, 400)`)); throw new Error('the cards are not shown'); }
   check('C2 each says who asks and what', await cards(), [['ask', '', Q1], ['ask', '빌드 러너', Q2], ['ask', '', Q3]]);
   check('C3 the header counts them', await c.ev(`return document.querySelector('.orch-inbox > header')?.textContent.replace(/^[a-z_]+/, '').replace(/[a-z_]+$/, '')`), '확인 필요3');
   await c.clickSel('.orch-inbox > header button');
-  check('C3b the header folds the cards to one line, and opens them again', await waitFor(`document.querySelector('.orch-inbox[data-folded] .orch-needs[hidden]') && document.querySelector('.orch-inbox').getBoundingClientRect().height < 48`, 3000) && (await c.clickSel('.orch-inbox > header button'), await waitFor(`!document.querySelector('.orch-inbox[data-folded]') && document.querySelectorAll('.orch-inbox .orch-need').length === 3`, 3000)), true);
+  check('C3b the header folds the cards to one line, and opens them again', await waitFor(`document.querySelector('.orch-inbox[data-folded] .orch-needs-fold[inert]') && document.querySelector('.orch-inbox').getBoundingClientRect().height < 48`, 3000) && (await c.clickSel('.orch-inbox > header button'), await waitFor(`!document.querySelector('.orch-inbox[data-folded]') && document.querySelectorAll('.orch-inbox .orch-need').length === 3`, 3000)), true);
   check('C3c a runner\'s card opens its conversation from its header line', await c.ev(`return [...document.querySelectorAll('.orch-inbox .orch-need[data-kind=approval] .orch-need-open, .orch-inbox .orch-need[data-kind=ask] .orch-need-open')].length > 0`), true);
   check('C4 a card is the chat\'s own question card: the choices, the recommendation, a row to type', await c.ev(`const card = document.querySelector('.orch-need'); return [card.querySelector('.orch-need-detail')?.textContent, [...card.querySelectorAll('.chat-q-option:not(.other) b')].map(e => e.textContent), card.querySelector('.chat-q-option small')?.textContent, !!card.querySelector('.chat-q-option.other .chat-q-input'), [...card.querySelectorAll('footer button')].map(e => e.textContent)]`), ['릴리스 직전입니다.', ['develop', 'main'], '권장', true, ['건너뛰기', '답변 보내기']]);
   check('C5 a runner\'s card names its project folder', await c.ev(`return document.querySelectorAll('.orch-need')[1]?.querySelector('.orch-need-from span')?.textContent`), e.repo.split('/').pop());

@@ -8,8 +8,8 @@ import { Icon } from '../Icon';
 import './orchestration.css';
 
 const why = (shown: OrchSuggest, manual: boolean) => manual ? '이 채팅을 오케스트레이터에게 넘길까요? 넘긴 뒤에도 이 탭에서 계속 볼 수 있어요.'
-  : shown.reason === 'together' ? `이 프로젝트에서 채팅 ${shown.working ?? 3}개가 동시에 일하고 있어요. 오케스트레이터에게 모아 맡기는 게 좋아 보여요.`
-  : '요청이 계속 쌓이고 있어요. 작업량이 커서 오케스트레이터에게 나눠 맡기는 게 좋아 보여요.';
+  : shown.reason === 'together' ? `이 프로젝트에서 채팅 ${shown.working ?? 3}개가 동시에 일하고 있어요. 오케스트레이터에게 모으면 나눠 맡기고 겹치는 파일을 조율해요.`
+  : '이 채팅에서 서로 다른 일을 차례로 하고 있어요. 오케스트레이터에게 넘기면 이런 일을 동시에 나눠 맡아요.';
 
 export const openOrchestration = (orchId: string) => dispatchEvent(new CustomEvent('ade:orch-open', { detail: orchId }));
 

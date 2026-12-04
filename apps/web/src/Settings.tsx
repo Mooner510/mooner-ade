@@ -6,7 +6,7 @@ import { agentNames, chatStatusLayout, defaultSettings, restoreDefaultSettings, 
 import { APP_THEMES, themeById, type ThemeId } from './themes';
 import { dialogYRange, windowBarHeight } from './window-chrome';
 import { accountDetail, accountIcon, chatItemView, chatStatusDefs, chatStatusLabels, type AgentAccount, type AgentAccounts, type CacheTtl } from './ChatStatus';
-import { chatKey, chatKeyDefs, comboOf, emptyState, showCombo, validCombo } from './chat-model';
+import { chatKey, chatKeyDefs, comboOf, effortLabel, emptyState, showCombo, validCombo } from './chat-model';
 import { chatKeyGroup } from './chat-key-guide';
 import { Icon, IconButton, type IconName } from './Icon';
 import { HubSignIn, PluginSettings, canListRemotePlugins, pluginsBridge, usePluginUpdateCount, usePluginsState } from './PluginSettings';
@@ -753,6 +753,9 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
   const soundPicker = (title: string, hint: string, key: 'soundDone' | 'soundAttention') =>
     <Row title={title} hint={hint}><Dropdown label={title} value={settings[key]} options={soundIds.map(id => ({ value: id, label: sounds[id].label }))} onChange={value => { set(key, value); playSound(value, settings.soundVolume); }} />
       <IconButton icon="bell" label={`${title} 미리 듣기`} onClick={() => playSound(settings[key], settings.soundVolume)} /></Row>;
+  // A section named in a note ("외관에서 바꿉니다") is a link to it, so the user does not go looking for it.
+  const goTo = (to: Section, label: string, tab?: AiTab) =>
+    <button type="button" className="setting-link" onClick={() => { setQuery(''); if (tab) setAiTab(tab); setSection(to); }}>{label}</button>;
   const root = useRef<HTMLDivElement>(null);
   // The section tabs are one scrolling row on a phone: keep the open one in view, whichever way it was opened (a link, the search, a tap).
   useEffect(() => { root.current?.querySelector<HTMLElement>('.settings-nav button[aria-pressed=true]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }, [section, searching]);
@@ -789,13 +792,13 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
       </>}
       {tab === 'codex' && <Row title="사용량 표시" hint="Codex ChatGPT 로그인 또는 최근 세션 기록으로 조회합니다.">{statusSwitch('codexusage', 'Codex 사용량 표시')}</Row>}
       <UsageMeters provider={tab} settings={settings} onChange={onChange} />
-      <p className="setting-note">색과 모양은 ‘외관’에서, 갱신 주기는 ‘공용’에서 정합니다.</p>
+      <p className="setting-note">색과 모양은 {goTo('appearance', '외관')}에서, 갱신 주기는 {goTo('ai', '공용', 'common')}에서 정합니다.</p>
     </>}
     {tab === 'cursor' && <>
       <h4 className="setting-group">사용량 (상태바)</h4>
       <Row title="사용량 표시" hint="청구 주기/모델 풀/Grok Bot 한도를 표시합니다. 터미널에서 cursor-agent login을 해 두면 조회됩니다.">{statusSwitch('cursorusage', 'Cursor 사용량 표시')}</Row>
       <UsageMeters provider={tab} settings={settings} onChange={onChange} />
-      <p className="setting-note">색과 모양은 ‘외관’에서, 갱신 주기는 ‘공용’에서 정합니다.</p>
+      <p className="setting-note">색과 모양은 {goTo('appearance', '외관')}에서, 갱신 주기는 {goTo('ai', '공용', 'common')}에서 정합니다.</p>
     </>}
     {tab === 'claude' && <>
       <h4 className="setting-group">프롬프트 캐시/입력</h4>
@@ -936,7 +939,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
         </SectionFrame>}
         {shown('terminal') && <SectionFrame label="터미널" searching={searching}>
           <ShellSetting settings={settings} set={set} />
-          <p className="setting-note">글꼴, 커서, 줄 간격은 외관에서 바꿉니다.</p>
+          <p className="setting-note">글꼴, 커서, 줄 간격은 {goTo('appearance', '외관')}에서 바꿉니다.</p>
           <Row title="터미널 벨" hint="프로그램이 벨(BEL)을 울릴 때의 동작입니다. 에이전트 알림은 ‘AI 툴’ 설정을 따릅니다.">
             <Dropdown label="터미널 벨" value={settings.terminalBell} options={[{ value: 'off', label: '끔' }, { value: 'visual', label: '화면 깜빡임' }, { value: 'sound', label: '소리' }]} onChange={value => set('terminalBell', value as Settings['terminalBell'])} /></Row>
           <Row title="선택하면 바로 복사" hint="드래그로 선택한 글자를 클립보드에 자동 복사합니다.">{toggle('copyOnSelect')}</Row>
@@ -992,7 +995,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
               {soundPicker('입력 요청 소리', '확인이 필요할 때 재생합니다.', 'soundAttention')}
             </>}
             <h4 className="setting-group">사용량 표시</h4>
-            <p className="setting-note">사용량 색은 외관에서 바꿉니다.</p>
+            <p className="setting-note">사용량 색은 {goTo('appearance', '외관')}에서 바꿉니다.</p>
             <Advanced>
               <Row title="사용량 갱신 주기" hint="초 단위 (60–600). 조회 결과는 3분간 재사용되어 더 짧게 해도 같은 값일 수 있습니다. 상태바의 사용량을 누르면 바로 새로고침합니다.">{number('usageRefresh', 60, 600, 10)}</Row>
             </Advanced>
@@ -1011,10 +1014,10 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
             <Row title="권한 모드" hint="모든 권한 건너뛰기(bypassPermissions)는 위험해서 기본값으로 고를 수 없습니다.">
               <Dropdown label="새 채팅 권한 모드" value={settings.chatDefaultPermission} options={[{ value: 'cli', label: 'CLI 설정 따름' }, { value: 'default', label: '기본 (매번 확인)' }, { value: 'acceptEdits', label: '편집 자동 승인' }, { value: 'plan', label: '계획 모드' }, { value: 'auto', label: '자동' }]} onChange={value => set('chatDefaultPermission', value as Settings['chatDefaultPermission'])} /></Row>
             <Row title="Effort" hint="자동은 에이전트의 기본값을 따릅니다. 높을수록 오래 생각하고 비용이 늘어납니다.">
-              <Dropdown label="새 채팅 Effort" value={settings.chatDefaultEffort} options={[{ value: 'auto', label: 'CLI 설정 따름' }, { value: 'low', label: 'low' }, { value: 'medium', label: 'medium' }, { value: 'high', label: 'high' }, { value: 'xhigh', label: 'xhigh' }, { value: 'max', label: 'max' }]} onChange={value => set('chatDefaultEffort', value as Settings['chatDefaultEffort'])} /></Row>
+              <Dropdown label="새 채팅 Effort" value={settings.chatDefaultEffort} options={[{ value: 'auto', label: 'CLI 설정 따름' }, ...['low', 'medium', 'high', 'xhigh', 'max'].map(value => ({ value, label: effortLabel(value) }))]} onChange={value => set('chatDefaultEffort', value as Settings['chatDefaultEffort'])} /></Row>
           </Group>
           <Group title="대화">
-            <p className="setting-note">글꼴, 너비, 도구 표시 등은 ‘외관’에서 바꿉니다.</p>
+            <p className="setting-note">글꼴, 너비, 도구 표시 등은 {goTo('appearance', '외관')}에서 바꿉니다.</p>
             <Row title="새 출력 따라가기" hint="맨 아래에 있을 때 새 출력을 따라 내려갑니다. 메시지를 보낼 때는 항상 맨 아래로 이동합니다.">{toggle('chatAutoScroll')}</Row>
           </Group>
           {/* A remote device's own choice (transport.ts): the PC does not keep it, and a change reloads the page. */}
@@ -1030,7 +1033,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
             <Row title="Git 상태 색상" hint="프로젝트 파일 트리에서 .gitignore에 걸리는 파일은 회색, 아직 git에 추가하지 않은 파일은 다홍색, 새로 추가(staged)한 파일은 초록색, 수정한 파일(과 그 폴더)은 파란색으로 표시합니다.">{toggle('treeGitColors')}</Row>
           </Group>
           <Group title="Diff">
-            <p className="setting-note">글꼴, 줄바꿈, 표시 방식, 구간 접기는 외관에서 바꿉니다.</p>
+            <p className="setting-note">글꼴, 줄바꿈, 표시 방식, 구간 접기는 {goTo('appearance', '외관')}에서 바꿉니다.</p>
             <Row title="공백 변경 무시" hint="줄 앞뒤 공백만 바뀐 줄은 변경으로 표시하지 않습니다.">{toggle('diffIgnoreWhitespace')}</Row>
             <Advanced>
               <Row title="Git 확인 주기" hint="Git 변경은 생기는 즉시 반영됩니다. 감시가 놓친 변경을 다시 확인하는 간격입니다. 초 단위 (10–300)">{number('diffRefresh', 10, 300)}</Row>
