@@ -9,6 +9,8 @@ overrides:
   'atom-material-icons@3.0.0>js-yaml': '-'
   # GHSA fixes in undici 7.30.1; @electron/get pulls it in as an optional dependency.
   '@electron/get>undici': '^7.30.1'
+  # GHSA-hrxw-jjj6-2g2j, GHSA-qm7q-q8h9-jg8q fixed in dompurify 3.5.0; mermaid pulls it in.
+  'mermaid>dompurify': '^3.5.0'
 allowBuilds:
   electron: true
   esbuild: true
