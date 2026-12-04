@@ -70,24 +70,21 @@ try {
   const home = (await call('orch/state')).homeId;
   check('N7 it lives in no project the user opened, with the access that was chosen', [Boolean(home), (await call('app/state')).openProjects.some(entry => entry.id === home), mine?.config.access], [true, false, 'manual']);
 
-  // ---- one line per answer ----
+  // ---- every answer in full, as it was written (no one-line fold) ----
   await c.clickSel('.orch-chat:not([hidden]) textarea');
-  await c.type('e2e-echo 첫 문장입니다. 둘째 문장은 펼쳐야 보입니다.'); await c.key('Enter', 'Enter', 0, '\r');
-  const answered = await waitFor(`document.querySelector('.orch-chat:not([hidden]) .chat-digest')`, 20000);
+  await c.type('e2e-echo 첫 문장입니다. 둘째 문장도 그대로 보입니다.'); await c.key('Enter', 'Enter', 0, '\r');
+  const answered = await waitFor(`/둘째 문장도 그대로 보입니다/.test([...document.querySelectorAll('.orch-chat:not([hidden]) .chat-scroll .chat-row .md')].map(e => e.textContent).join(' '))`, 20000);
   if (!answered && await c.ev(`return /Not logged in/.test(document.querySelector('.orch-chat:not([hidden]) .chat-scroll')?.textContent ?? '')`)) check('T1 the fake `claude` answers (this session runs a real CLI: restart it)', false);
   else {
-    check('T1 an answer is one line', await c.ev(`const d = document.querySelector('.orch-chat:not([hidden]) .chat-digest'); return [d?.getAttribute('aria-expanded'), d?.querySelector('.chat-digest-line')?.textContent]`), ['false', 'echo: e2e-echo 첫 문장입니다.']);
-    check('T2 and the rest is not on screen', await c.ev(`return /둘째 문장은/.test([...document.querySelectorAll('.orch-chat:not([hidden]) .chat-scroll .chat-turn, .orch-chat:not([hidden]) .chat-scroll .md')].filter(e => !e.closest('.chat-user')).map(e => e.textContent).join(' '))`), false);
-    await c.clickSel('.orch-chat:not([hidden]) .chat-digest'); await sleep(400);
-    check('T3 the line opens the whole answer', await c.ev(`const s = document.querySelector('.orch-chat:not([hidden]) .chat-scroll'); return [s.querySelector('.chat-digest')?.getAttribute('aria-expanded'), /echo: e2e-echo 첫 문장입니다\\. 둘째 문장은 펼쳐야 보입니다\\./.test(s.textContent)]`), ['true', true]);
+    check('T1 the whole answer is on screen', answered);
+    check('T2 with nothing to open or fold', await c.ev(`return document.querySelectorAll('.orch-chat:not([hidden]) .chat-digest').length`), 0);
   }
-
   // ---- back and forth ----
   await c.clickSel('.mode-switch [role=tab]', 'ADE'); await sleep(600);
   check('M1 the ADE screen is back', await c.ev(`return [document.querySelector('.orch')?.hidden, getComputedStyle(document.querySelector('.folders[role=tree]')).display, document.querySelector('.projects-head strong')?.textContent]`), [true, 'flex', '프로젝트']);
   await c.clickSel('.mode-switch [role=tab]', '오케스트레이션'); await sleep(600);
   check('M2 the orchestration screen kept its place', await c.ev(`return [!!document.querySelector('.orch:not([hidden]) .orch-chat:not([hidden]) .chat-pane'), document.querySelector('.orch-list .folder.active .folder-name')?.textContent]`), [true, name]);
-  if (answered) check('M3 and an opened answer stays open', await c.ev(`return document.querySelector('.orch-chat:not([hidden]) .chat-digest')?.getAttribute('aria-expanded')`), 'true');
+  if (answered) check('M3 and the answer is still there in full', await c.ev(`return /둘째 문장도 그대로 보입니다/.test(document.querySelector('.orch-chat:not([hidden]) .chat-scroll')?.textContent ?? '')`), true);
 
   // ---- the list's menu ----
   check('L1 the menu renames', await menu(name, '이름 바꾸기') && await waitFor(`document.querySelector('.quick input')`, 3000));

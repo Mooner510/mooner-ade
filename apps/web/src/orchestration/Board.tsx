@@ -4,7 +4,6 @@
 import { memo, type ReactNode } from 'react';
 import { basename } from '../api';
 import { Icon, IconButton, type IconName } from '../Icon';
-import { QueueList, SpendStops } from './QueueList';
 import type { Board, BoardRunner, OrchTask, TaskStep } from './store';
 
 export const STATUS_LABEL: Record<OrchTask['status'], string> = { active: '진행 중', waiting: '자리 대기', done: '완료', failed: '실패', cancelled: '취소' };
@@ -34,32 +33,13 @@ function Steps({ steps }: { steps: TaskStep[] }) {
     <i aria-hidden="true">{step.state === 'done' ? <Icon name="check" size={11} /> : step.state === 'skipped' ? <Icon name="x" size={10} /> : null}</i><span>{step.text}</span>
   </li>)}</ul>;
 }
-function RunnerChip({ runner, onOpen }: { runner: BoardRunner; onOpen(id: string): void }) {
-  const mark = runnerMark(runner);
-  return <button type="button" className="orch-runner-chip" data-tone={mark.tone} data-agent={runner.agent} aria-label={`${runner.title} ${mark.label}`} onClick={event => { event.stopPropagation(); onOpen(runner.id); }}>
-    <Icon name={runner.agent} size={12} /><span>{runner.title}</span>{mark.icon ? <Icon name={mark.icon} size={12} /> : <i className="orch-dot" aria-hidden="true" />}
-  </button>;
-}
-
-// What the sidebar's task rows leave out and still matters now: the spending rules that hold, the jobs that wait, and the runners that are on no task.
-// Nothing here when none of them exists. (The tasks themselves are the sidebar's rows, OrchestratorList.tsx.)
-export const BoardNotes = memo(function BoardNotes({ board, onRunner, report }: { board: Board; onRunner(id: string): void; report(cause: unknown): void }) {
-  // Runners on no task still do work the user may want to look at.
-  const loose = board.runners.filter(runner => runner.state !== 'archived' && !board.tasks.some(task => task.runnerIds.includes(runner.id)));
-  if (!board.stops.length && !board.queue.length && !loose.length) return null;
-  return <div className="orch-notes-strip">
-    <SpendStops board={board} />
-    <QueueList board={board} report={report} />
-    {loose.length > 0 && <section className="orch-loose" aria-label="러너"><h3>작업에 속하지 않은 러너</h3><div className="orch-runner-chips">{loose.map(runner => <RunnerChip key={runner.id} runner={runner} onOpen={onRunner} />)}</div></section>}
-  </div>;
-});
 
 // The selected task in full: its summary, every step, and each runner with what it costs and where it stands. The report of a task is shown here too.
-export const TaskDetail = memo(function TaskDetail({ board, task, onRunner, onPick, children }: { board: Board; task: OrchTask; onRunner(id: string): void; onPick?(): void; children?: ReactNode }) {
+export const TaskDetail = memo(function TaskDetail({ board, task, onRunner, onPick, onClose, children }: { board: Board; task: OrchTask; onRunner(id: string): void; onPick?(): void; onClose?(): void; children?: ReactNode }) {
   const runners = task.runnerIds.map(id => board.runners.find(runner => runner.id === id)).filter((runner): runner is BoardRunner => Boolean(runner));
   const decisions = board.decisions.filter(item => item.task === task.id), cost = runners.reduce((sum, runner) => sum + runner.costUsd, 0);
   return <section className="orch-detail" aria-label="작업 상세">
-    <header className="orch-pane-head"><strong>{task.title}</strong><em data-status={task.status}>{STATUS_LABEL[task.status]}</em>{cost > 0 && <small>{money(cost)}</small>}{onPick && board.tasks.length > 1 && <IconButton icon="chevronDown" className="orch-task-switch" label="다른 작업" onClick={onPick} />}</header>
+    <header className="orch-pane-head"><strong>{task.title}</strong><em data-status={task.status}>{STATUS_LABEL[task.status]}</em>{cost > 0 && <small>{money(cost)}</small>}{onPick && board.tasks.length > 1 && <IconButton icon="chevronDown" className="orch-task-switch" label="다른 작업" onClick={onPick} />}{onClose && <IconButton icon="x" className="orch-detail-close" label="닫기" onClick={onClose} />}</header>
     <div className="orch-detail-scroll">
       {task.summary && <p className="orch-summary">{task.summary}</p>}
       <Steps steps={task.steps} />
