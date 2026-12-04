@@ -394,9 +394,10 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-runner-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .orch-runner-row { --agent: var(--brand-claude); width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 4px 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); text-align: left; font-size: 12px; }
 .orch-runner-row:hover { border-color: var(--border-strong); }
-.orch-runner-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.orch-runner-name { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; min-width: 0; }
 .orch-runner-name b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .orch-runner-name small { flex: none; color: var(--muted); }
+.orch-runner-row > .orch-runner-facts { min-width: 0; flex-wrap: wrap; white-space: normal; }
 .orch-runner-facts { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .orch-runner-state { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11px; white-space: nowrap; }
 .orch-runner-line { grid-column: 1 / -1; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
