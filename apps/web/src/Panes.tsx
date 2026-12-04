@@ -893,10 +893,20 @@ function useCloseGhost(pane: Pane, visible: boolean, zoom: string, page: RefObje
   }, [pane, visible, zoom, page]);
 }
 
+// Moving a DOM node resets the scroll of every scroller inside it (a split turns the lone pane's anchor into a slot of a new split): put each position back.
+function moveKeepingScroll(host: HTMLElement, to: HTMLElement) {
+  const saved: [Element, number, number][] = [];
+  if (host.isConnected) for (const el of host.querySelectorAll('*')) if (el.scrollTop || el.scrollLeft) saved.push([el, el.scrollTop, el.scrollLeft]);
+  to.append(host);
+  const restore = () => { for (const [el, top, left] of saved) { el.scrollTop = top; el.scrollLeft = left; } };
+  restore();
+  if (saved.length) requestAnimationFrame(restore);
+}
+
 // The layout tree owns sizes and dividers. Portals keep each pane mounted when its split parent changes.
 function PaneAnchor({ host }: { host: HTMLDivElement }) {
   return <div className="pane-anchor" ref={node => {
-    if (node && host.parentNode !== node) node.append(host);
+    if (node && host.parentNode !== node) moveKeepingScroll(host, node);
   }} />;
 }
 
