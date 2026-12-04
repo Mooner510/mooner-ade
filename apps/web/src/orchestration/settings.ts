@@ -16,6 +16,7 @@ export type OrchestrationSettings = {
   runnerModelPicked: boolean;
   notify: { needs: boolean; done: boolean; failed: boolean; usage: boolean };
   credit: Record<string, Record<string, { allow: boolean; capUsd: number }>>;
+  runnerAccess: { providers: string[]; accounts: Record<string, string[]> };
   stallMinutes: number;
 };
 export const defaultOrchestration = defaults as OrchestrationSettings;
@@ -48,6 +49,7 @@ export function migrateOrchestration(saved: unknown, legacy?: unknown): Orchestr
     ...runnerModelOf(input, base),
     notify: { ...base.notify, ...object(input.notify) },
     credit: object(input.credit),
+    runnerAccess: { providers: Array.isArray(object(input.runnerAccess).providers) ? object(input.runnerAccess).providers.filter((item: unknown): item is string => typeof item === 'string') : [], accounts: object(object(input.runnerAccess).accounts) as Record<string, string[]> },
     stallMinutes: Number.isInteger(input.stallMinutes) ? input.stallMinutes : carried && Number.isInteger(old.stallMinutes) ? old.stallMinutes : base.stallMinutes
   };
 }
