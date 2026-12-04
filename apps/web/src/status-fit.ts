@@ -1,8 +1,9 @@
 // 하단 상태바 접기의 순수한 부분(StatusFit.tsx가 DOM을 재서 이 함수로 고른다). 노드 테스트가 바로 읽을 수 있게 JSX 없이 둔다.
-// 접는 순서: 순위가 낮은 쪽부터(CPU·메모리 → 시계·WakaTime → Codex·Cursor 사용량), 같은 순위끼리는 사용자가 정한 오른쪽 순서의 뒤쪽부터.
-// 순위가 없는 항목(경로·브랜치·연결 상태·Claude 사용량·준비 상태)은 끝까지 남긴다.
-export const foldRank: Record<string, number> = { cpu: 1, memory: 1, clock: 2, wakatime: 2, codexusage: 3, cursorusage: 3 };
-export const foldOrder = (right: string[]) => right.filter(id => id in foldRank).map((id, at) => ({ id, at })).sort((a, b) => foldRank[a.id] - foldRank[b.id] || b.at - a.at).map(item => item.id);
+// 접는 순서: 순위가 낮은 쪽부터(CPU·메모리 → 시계·WakaTime → 사용량), 같은 순위끼리는 사용자가 정한 오른쪽 순서의 뒤쪽부터.
+// 사용량은 활성 창의 AI 하나만 그려지므로 셋이 같은 순위이고, 가장 나중에 접힌다.
+// 순위가 없는 항목(경로·브랜치·연결 상태·준비 상태)은 끝까지 남긴다.
+export const foldRank: Record<string, number> = { cpu: 1, memory: 1, clock: 2, wakatime: 2, claudeusage: 3, codexusage: 3, cursorusage: 3 };
+export const foldOrder = (right: string[], rank: Record<string, number> = foldRank) => right.filter(id => id in rank).map((id, at) => ({ id, at })).sort((a, b) => rank[a.id] - rank[b.id] || b.at - a.at).map(item => item.id);
 
 export const STATUS_MENU_BUTTON = 30;
 

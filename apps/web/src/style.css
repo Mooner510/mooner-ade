@@ -1437,6 +1437,7 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .statusbar .usage[aria-busy=true] { opacity: .6; }
 .statusbar .usage-window { position: relative; display: inline-flex; align-items: baseline; gap: 3px; padding-bottom: 2px; }
 .statusbar .usage-window small { font-size: 10px; opacity: .75; }
+.statusbar .usage-account-name { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
 .statusbar .usage-window i { position: absolute; left: 0; bottom: 0; height: 2px; max-width: 100%; border-radius: 1px; background: currentColor; opacity: .55; }
 .usage[data-usage-style="text"] .usage-window,
 .look-usage[data-usage-style="text"] .usage-window { gap: 2px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, currentColor 12%, transparent); }

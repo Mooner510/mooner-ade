@@ -311,7 +311,6 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-status { flex: none; border-top: 1px solid var(--border); }
 .orch-status .status-left { flex: 1 1 0; }
 .orch-status .status-right { flex: none; gap: 4px; margin-left: auto; }
-.orch-account-name { max-width: 110px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 11px; }
 .orch-stat-work { color: var(--accent); }
 .orch-status .stat:not(.usage) b { font-weight: 600; color: var(--fg); }
 @container orch (max-width: 599px) { .orch-status .status-right .stat:not(:first-child, .warn, .usage) { display: none; } .orch-status .stat:not(.usage) > .icon { display: none; } }
