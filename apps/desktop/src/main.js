@@ -79,7 +79,9 @@ const repairKeychain = packaged && process.platform === 'darwin' && process.argv
 let requestKeychainApproval = () => {};
 const secureStorage = initializeSecureStorage({ packaged, safeStorage,
   userData: storageCheck ? path.dirname(process.argv[2] || '') : app.getPath('userData'),
-  probe: storageCheck, onApproval: storageCheck || repairKeychain ? undefined : () => requestKeychainApproval() });
+  probe: storageCheck, onApproval: storageCheck || repairKeychain ? undefined : () => requestKeychainApproval(),
+  // The key opened on a later look after a slow start (right after an update): bring the saved plugins back without waiting for their 30 s retry.
+  onRecovered: storageCheck || repairKeychain ? undefined : () => plugins?.retryStorage?.() });
 if (usingKeychainHelper && !storageCheck && !repairKeychain) {
   const parent = () => mainWindow && !mainWindow.isDestroyed() ? [mainWindow] : [];
   const say = async options => { await app.whenReady(); return dialog.showMessageBox(...parent(), { type: 'info', title: '무너에이드', buttons: ['확인'], defaultId: 0, cancelId: 0, ...options }); };
@@ -539,12 +541,22 @@ function installMenu() {
 
 if (storageCheck) {
   // The signed update candidate probes the current plugin data without opening a window or taking over the profile.
-  app.whenReady().then(() => {
-    try {
-      const saved = JSON.parse(secureStorage.decryptString(fs.readFileSync(process.argv[2])));
-      app.exit(saved?.version === 1 ? 0 : 1);
-    } catch { app.exit(1); }
-  });
+  // A freshly unpacked bundle can be slow for macOS to check, so a read that got no answer (or a "no" that may be that) is tried
+  // again before the update is refused: three tries, three seconds apart (updater.js waits long enough for all of them).
+  app.whenReady().then(async () => {
+    const sealed = fs.readFileSync(process.argv[2]);
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const saved = JSON.parse(secureStorage.decryptString(sealed));
+        app.exit(saved?.version === 1 ? 0 : 1);
+        return;
+      } catch {
+        if (attempt >= 3 || secureStorage.failure !== 'KEYCHAIN_BUSY') { app.exit(1); return; }
+        secureStorage.reset?.();
+        await new Promise(resolve => setTimeout(resolve, 3000));
+      }
+    }
+  }).catch(() => app.exit(1));
 } else if (repairKeychain) {
   // An operator explicitly starts the repair locally. Normal starts and updates cannot request this grant.
   app.whenReady().then(() => {

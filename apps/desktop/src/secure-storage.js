@@ -35,33 +35,78 @@ function installedHelper(source, userData, install) {
 // Why the key could not be read. `locked`: the login keychain is locked, which ends by itself when the Mac unlocks.
 // `approval`: the keychain item was made by an earlier build and has not approved our helper yet. Normal starts cannot
 // ask for that (no dialog is allowed there), so the app offers it once and runs the repair in a process of its own.
+// `busy`: the read got no answer (the helper timed out or could not run), or a "no" has not lasted long enough to trust.
+// That is what follows an update: for a while after the new bundle is in place macOS can be slow to check its signature
+// and the helper misses its 15 s (the keychain itself is fine and the next read opens it). It is never shown as something
+// to approve, since an update may have been started remotely with nobody at the Mac; the app looks again by itself.
 export const KEYCHAIN_LOCKED = 'KEYCHAIN_LOCKED';
 export const KEYCHAIN_APPROVAL = 'KEYCHAIN_APPROVAL';
+export const KEYCHAIN_BUSY = 'KEYCHAIN_BUSY';
 
-export function macKeychainStorage(readPassword, { locked = () => false, onApproval, securityWindows } = {}) {
+// A "no" means the approval is missing only when it is still a "no" this long after the first one.
+const CONFIRM_DENIAL_MS = 15_000;
+// The checks after a start or an action that could not open the key, each this long after the one before.
+const FOLLOW_UPS_MS = [5_000, 15_000, 40_000];
+
+export function macKeychainStorage(readPassword, { locked = () => false, onApproval, onRecovered, securityWindows, now = Date.now,
+  schedule = (run, ms) => { const timer = setTimeout(run, ms); timer.unref?.(); return () => clearTimeout(timer); } } = {}) {
   let key;
   let lastFailure;
   let failure;
+  let deniedSince;   // when the current run of "no" answers began
+  let followUp;      // cancels the pending check
+  const cancelFollowUp = () => { followUp?.(); followUp = undefined; };
+  const offer = () => { try { onApproval?.(); } catch { /* the offer must never turn a read failure into a crash */ } };
+  // After a start or something the user did could not open the key for a reason that may pass, look again a few times
+  // without asking anyone. A key that opens tells the app (the plugins come back at once); a "no" that stays makes the offer.
+  function checkLater(step = 0) {
+    cancelFollowUp();
+    if (step >= FOLLOW_UPS_MS.length || (!onApproval && !onRecovered)) return;
+    followUp = schedule(() => {
+      followUp = undefined;
+      try { getKey('read', true); }
+      catch {
+        if (failure === KEYCHAIN_APPROVAL) offer();
+        else if (failure === KEYCHAIN_BUSY) checkLater(step + 1);
+        return;
+      }
+      try { onRecovered?.(); } catch { /* the app's own retry timer brings the plugins back as well */ }
+    }, FOLLOW_UPS_MS[step]);
+  }
+  function classify(error, operation) {
+    // A failure that already names itself (the helper could not even be installed) is not something an approval fixes.
+    if (error.code === 'KEYCHAIN_SETUP') return error.code;
+    let isLocked = false;
+    try { isLocked = locked(); } catch { /* unknown: decided by the answer below */ }
+    if (isLocked) { deniedSince = undefined; return KEYCHAIN_LOCKED; }
+    // The repair was the approval itself; its failure is reported as it is.
+    if (operation === 'repair') return KEYCHAIN_APPROVAL;
+    // No answer is not a "no": a timeout or a helper that did not run says nothing about the item's access list.
+    // (An error without a code comes from a guard that cannot tell; it counts as a "no", which still has to last.)
+    if (error.code === 'KEYCHAIN_TIMEOUT' || error.code === 'KEYCHAIN_HELPER') return KEYCHAIN_BUSY;
+    deniedSince ??= now();
+    return now() - deniedSince >= CONFIRM_DENIAL_MS ? KEYCHAIN_APPROVAL : KEYCHAIN_BUSY;
+  }
   // `quiet`: a background probe (the retry timer) must never open the approval offer; only a start or something the user did may.
   function getKey(operation, quiet = false) {
     if (key && operation !== 'repair') return key;
-    if (operation === 'read' && lastFailure && Date.now() < lastFailure.until) throw lastFailure.error;
+    if (operation === 'read' && lastFailure && now() < lastFailure.until) throw lastFailure.error;
     let password;
     try { password = readPassword(operation); }
     catch (error) {
-      let isLocked = false;
-      try { isLocked = locked(); } catch { /* unknown: treat as needing approval */ }
-      // A failure that already names itself (the helper could not even be installed) is not something an approval fixes.
-      failure = error.code ?? (isLocked ? KEYCHAIN_LOCKED : KEYCHAIN_APPROVAL);
-      error.code ??= failure;
-      if (operation === 'read') lastFailure = { error, until: Date.now() + 2000 };
-      if (failure === KEYCHAIN_APPROVAL && operation !== 'repair' && !quiet) {
-        try { onApproval?.(); } catch { /* the offer must never turn a read failure into a crash */ }
+      failure = classify(error, operation);
+      error.code = failure;
+      if (operation === 'read') lastFailure = { error, until: now() + 2000 };
+      if (operation !== 'repair' && !quiet) {
+        if (failure === KEYCHAIN_APPROVAL) { cancelFollowUp(); offer(); }
+        else if (failure === KEYCHAIN_BUSY && !followUp) checkLater();
       }
       throw error;
     }
     lastFailure = undefined;
     failure = undefined;
+    deniedSince = undefined;
+    cancelFollowUp();
     try {
       // Electron's synchronous macOS format. Retain compatibility with the existing
       // sealed files and with the previous app if an update needs to roll back.
@@ -73,13 +118,15 @@ export function macKeychainStorage(readPassword, { locked = () => false, onAppro
     // Where macOS's Keychain window is on screen, for the guide beside it (keychain-guide.js).
     securityWindows: () => securityWindows?.() ?? [],
     // After the one-time approval: forget the cached failure so the next read asks the helper again at once.
-    reset() { lastFailure = undefined; failure = undefined; key = undefined; },
+    reset() { lastFailure = undefined; failure = undefined; key = undefined; deniedSince = undefined; cancelFollowUp(); },
     isEncryptionAvailable(options) {
       try { getKey('read', options?.quiet === true); return true; } catch { return false; }
     },
-    // Something the user did needs the saved data: offer the one-time approval again if that is what is missing.
+    // Something the user did needs the saved data: offer the one-time approval again if that is what is missing,
+    // or look again shortly if the keychain has not given an answer that can be trusted yet.
     requestApproval() {
-      if (failure === KEYCHAIN_APPROVAL) { try { onApproval?.(); } catch { /* the offer must never break the action */ } }
+      if (failure === KEYCHAIN_APPROVAL) offer();
+      else if (failure === KEYCHAIN_BUSY && !followUp) checkLater();
     },
     decryptString(blob) {
       if (!blob.subarray(0, version.length).equals(version)) throw new Error('보안 저장소 형식을 읽을 수 없습니다.');
@@ -99,7 +146,7 @@ export function macKeychainStorage(readPassword, { locked = () => false, onAppro
 }
 
 // A Mac without the guard must fail closed even if Electron could otherwise show a dialog.
-export function initializeSecureStorage({ packaged, safeStorage, userData, probe, onApproval }) {
+export function initializeSecureStorage({ packaged, safeStorage, userData, probe, onApproval, onRecovered }) {
   if (process.platform !== 'darwin') return safeStorage;
   const directory = packaged ? path.join(process.resourcesPath, 'runtime') : path.join(import.meta.dirname, '../dist');
   try {
@@ -111,7 +158,7 @@ export function initializeSecureStorage({ packaged, safeStorage, userData, probe
         try { file = installedHelper(helper, userData, !probe); }
         catch (error) { throw Object.assign(error, { code: 'KEYCHAIN_SETUP' }); }
         return guard.readKey(file, operation);
-      }, { locked: guard.locked, onApproval, securityWindows: guard.securityWindows });
+      }, { locked: guard.locked, onApproval, onRecovered, securityWindows: guard.securityWindows });
     }
     return safeStorage;
   } catch (error) {

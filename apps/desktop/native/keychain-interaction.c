@@ -53,10 +53,17 @@ static bool trusted_child(pid_t pid) {
   return valid;
 }
 
+// Why a read failed, as the thrown error's `code` (secure-storage.js decides from it whether the user is asked anything).
+// KEYCHAIN_DENIED: the helper ran, was checked and answered "no" (the item's access list has not approved it, or the
+// keychain is locked). KEYCHAIN_TIMEOUT: it did not answer in time, which happens right after an update while macOS
+// still checks the new bundle's signature. KEYCHAIN_HELPER: it could not be started or trusted. Only DENIED can be
+// something an approval fixes; the installed helper never changes (its code hash is what the keychain approved), so
+// these causes are told apart here, on the app's side.
 static napi_value read_key(napi_env env, napi_callback_info info) {
   size_t argc = 2, length = 0;
   napi_value argv[2], result;
   char file[PATH_MAX], operation[8];
+  const char *reason = "KEYCHAIN_HELPER";
   if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc != 2 ||
       napi_get_value_string_utf8(env, argv[0], NULL, 0, &length) != napi_ok || length >= sizeof(file) ||
       napi_get_value_string_utf8(env, argv[0], file, sizeof(file), &length) != napi_ok || length != strlen(file) ||
@@ -78,11 +85,13 @@ static napi_value read_key(napi_env env, napi_callback_info info) {
   unsigned char password[129];
   size_t used = 0;
   ssize_t count = -1;
-  if (trusted_child(pid) && write(pair[0], "K", 1) == 1) {
+  bool trusted = trusted_child(pid), timed_out = false;
+  if (trusted && write(pair[0], "K", 1) == 1) {
     do {
       count = read(pair[0], password + used, sizeof(password) - used);
       if (count > 0) used += count;
     } while ((count > 0 && used < sizeof(password)) || (count < 0 && errno == EINTR));
+    timed_out = count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
   }
   if (count != 0 || used == sizeof(password)) kill(pid, SIGKILL);
   close(pair[0]);
@@ -92,8 +101,11 @@ static napi_value read_key(napi_env env, napi_callback_info info) {
   if (valid) valid = napi_create_buffer_copy(env, used, password, NULL, &result) == napi_ok;
   memset_s(password, sizeof(password), 0, sizeof(password));
   if (valid) return result;
+  if (timed_out) reason = "KEYCHAIN_TIMEOUT";
+  // A trusted helper that closed the socket without a key and exited on its own with a failure: the keychain said no.
+  else if (trusted && count == 0 && used == 0 && waited == pid && WIFEXITED(status) && WEXITSTATUS(status) != 0) reason = "KEYCHAIN_DENIED";
 unavailable:
-  napi_throw_error(env, NULL, "Keychain key unavailable");
+  napi_throw_error(env, reason, "Keychain key unavailable");
   return NULL;
 }
 

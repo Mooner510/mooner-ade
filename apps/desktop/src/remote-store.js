@@ -9,6 +9,7 @@ export function createRemoteStore({ file, crypto }) {
   const storageError = () => Object.assign(new Error(
     crypto.failure === 'KEYCHAIN_LOCKED' ? '로그인 키체인이 잠겨 있어 로그인 정보를 저장하지 못했습니다. Mac의 잠금을 푼 뒤 다시 시도해 주세요.'
     : crypto.failure === 'KEYCHAIN_APPROVAL' ? '키체인 접근을 허용해야 로그인 정보를 저장할 수 있습니다. 나타나는 안내에서 허용한 뒤 다시 시도해 주세요.'
+    : crypto.failure === 'KEYCHAIN_BUSY' ? '키체인이 아직 응답하지 않아 로그인 정보를 저장하지 못했습니다. 잠시 뒤 다시 시도해 주세요.'
     : '이 PC에서는 보안 저장소를 쓸 수 없어 로그인 정보를 저장하지 못했습니다.'), { code: 'NO_SECURE_STORAGE' });
   return {
     get unavailable() { return unavailable; },

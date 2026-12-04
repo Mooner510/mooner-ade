@@ -578,7 +578,8 @@ async function stageMac({ zip, progress }) {
         const env = { ...process.env, ADE_USER_DATA_DIR: path.join(work, 'storage-check') };
         const file = path.join(app.getPath('userData'), 'plugins.bin');
         return new Promise((resolve, reject) => {
-          execFile(executable, [CHECK_PLUGIN_STORAGE, file], { env, timeout: 35_000, killSignal: 'SIGKILL' }, error => error ? reject(error) : resolve());
+          // Up to three reads of 15 s each with pauses between them (main.js), plus the start of the app.
+          execFile(executable, [CHECK_PLUGIN_STORAGE, file], { env, timeout: 75_000, killSignal: 'SIGKILL' }, error => error ? reject(error) : resolve());
         });
       },
       discard() { fs.rmSync(stage, { recursive: true, force: true }); },
