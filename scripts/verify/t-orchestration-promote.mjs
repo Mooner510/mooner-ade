@@ -41,12 +41,12 @@ try {
   await sleep(1500);
   check('P1 a chat of the project has the hand-over button in its header', await waitFor(`[...document.querySelectorAll('.chat-pane[data-kind=chat] .pane-actions .icon-btn')].some(b => b.getClientRects().length && b.getAttribute('aria-label') === '오케스트레이터로 넘기기')`, 15000));
   await clickIn('.chat-pane[data-kind=chat] .pane-actions .icon-btn', '오케스트레이터로 넘기기');
-  check('P2 the card opens above the composer with the other chats of the project ticked', await waitFor(`document.querySelectorAll('.chat-dock .orch-suggest .orch-suggest-chip input:checked').length === 2`, 8000)
+  check('P2 the card opens at the end of the conversation with the other chats of the project ticked', await waitFor(`document.querySelectorAll('.chat-thread .orch-suggest .orch-suggest-chip input:checked').length === 2`, 8000)
     && await c.ev(`return [...document.querySelectorAll('.orch-suggest .orch-suggest-chip span')].map(e => e.textContent).sort()`), ['다른 채팅 1', '다른 채팅 2']);
   await c.shot('orchestration-promote-card');
   // One of them is left out.
   await clickIn('.orch-suggest .orch-suggest-chip', '다른 채팅 2');
-  await clickIn('.orch-suggest .orch-suggest-actions button', '넘기기');
+  await clickIn('.orch-suggest .orch-suggest-actions button.primary', '넘기기');
   check('P3 one click shows the orchestration mode with the new orchestrator', await waitFor(`document.querySelector('.mode-switch [role=tab][aria-selected=true]')?.textContent.includes('오케스트레이션')`, 15000));
   const state = await until(async () => { const s = await call('orch/state'); return s.orchestrators?.find(item => item.config.projects.includes(project.root ?? FOLDER)); });
   if (state) made.push(state.id);

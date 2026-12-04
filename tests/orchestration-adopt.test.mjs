@@ -113,6 +113,7 @@ test('the proposal: requests piling up in one working chat, or several chats of 
   chats[0].asked = Array.from({ length: SUGGEST.requests }, (_, i) => ({ text: `할 일 ${i}`, at: at - 60_000 }));
   let shown = suggestions([project], [], at);
   assert.deepEqual(shown.get(chats[0]).candidates.map(item => item.chatId), ['chat-1', 'chat-2']);
+  assert.equal(shown.get(chats[0]).reason, 'piled', 'the card says why');
   assert.equal(shown.get(chats[1]), null);
   assert.equal(suggestions([project], [], at + SUGGEST.windowMs).get(chats[0]), null, 'old requests do not count');
   // Three at work at once: each of them shows it, and an orchestrator that has the project is offered.
@@ -120,7 +121,7 @@ test('the proposal: requests piling up in one working chat, or several chats of 
   chats[0].asked = [];
   shown = suggestions([project], [{ id: 'o1', title: '오케', projects: [r.other] }], at);
   assert.deepEqual(chats.map(chat => Boolean(shown.get(chat))), [true, true, true]);
-  assert.deepEqual([shown.get(chats[1]).orchId, shown.get(chats[1]).orchTitle], ['o1', '오케']);
+  assert.deepEqual([shown.get(chats[1]).orchId, shown.get(chats[1]).orchTitle, shown.get(chats[1]).reason, shown.get(chats[1]).working], ['o1', '오케', 'together', 3]);
   await chats[2].setRole('runner', 'o1');
   assert.equal(suggestions([project], [], at).get(chats[0]), null, 'a runner does not count, so two at work are not enough');
   assert.equal(suggestions([{ ...project, internal: true }], [], at).size, 0, 'ADE\'s own projects never');
