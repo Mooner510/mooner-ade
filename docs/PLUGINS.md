@@ -480,7 +480,7 @@ xterm 터미널을 그립니다. 글꼴, 색, 커서 같은 설정은 앱의 터
 | `{type:'workspace', op:'api', session, id, action, input}` | 화면의 API와 같은 작업을 실행합니다(예: `recent`, `app/state`, `project/open`, `snapshot`, `terminal/open`, `terminal/close`). `id`는 정수 |
 | `{type:'workspace', op:'send', session, message}` | 화면이 보내는 것과 같은 메시지를 보냅니다(예: `{type:'subscribe', projectId}`, `{type:'terminal/input', projectId, id, data}`, `{type:'terminal/resize', …}`). 터미널 크기는 [터미널 크기](#터미널-크기) |
 
-`action: 'app/activity'`(입력 없음)는 MoonerADE가 직접 답합니다(로컬 서버에 가지 않음). 지금 사람이 이 앱을 쓰는 중인지 `{focused, idleMs}`로 알려 줍니다. `focused`는 MoonerADE 창에 포커스가 있는지, `idleMs`는 포커스가 있으면 키보드·마우스 입력이 없던 시간(OS 기준), 없으면 마지막으로 포커스를 잃은 뒤 지난 시간입니다. 원격 접속 플러그인(`mooner-remote`)만 쓸 수 있고, 다른 플러그인은 `UNSUPPORTED`를 받습니다. 폰에 보낼 푸시를 사용 중에는 미루는 데 씁니다(마지막 포커스 뒤 정해 둔 시간이 지나면 보냄). 이 동작이 없는 옛 MoonerADE는 `NOT_FOUND`나 `INVALID_INPUT`을 주므로 플러그인은 막지 않고 그대로 동작해야 합니다.
+`action: 'app/activity'`(입력 없음)는 MoonerADE가 직접 답합니다(로컬 서버에 가지 않음). 지금 사람이 이 앱을 쓰는 중인지 `{focused, idleMs, seen}`으로 알려 줍니다. `focused`는 MoonerADE 창에 포커스가 있는지, `idleMs`는 포커스가 있으면 키보드·마우스 입력이 없던 시간(OS 기준), 없으면 마지막으로 포커스를 잃은 뒤 지난 시간입니다. `seen`은 사람이 확인한 터미널과 채팅의 `{id: 확인한 시각(ms)}`입니다. 끝났거나 답을 기다리는 채팅·터미널을 화면에서 보고 있거나 포커스를 줬을 때 화면이 알리고, 4시간 지나면 잊으며 500개까지만 갖습니다(`activity.js`). 이미 본 일의 푸시를 미루다 취소하는 데 씁니다. 원격 접속 플러그인(`mooner-remote`)만 쓸 수 있고, 다른 플러그인은 `UNSUPPORTED`를 받습니다. 폰에 보낼 푸시를 사용 중에는 미루는 데 씁니다(마지막 포커스 뒤 정해 둔 시간이 지나면 보냄). 이 동작이 없는 옛 MoonerADE는 `NOT_FOUND`나 `INVALID_INPUT`을 주므로 플러그인은 막지 않고 그대로 동작해야 합니다.
 
 MoonerADE → 플러그인
 

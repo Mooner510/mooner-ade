@@ -50,6 +50,7 @@ import { canCapture, endCapture, ensureDraft, feedbackCall, openFeedback, reques
 import { runPalette, type PaletteEntry, type PaletteHost } from './palette';
 import { focusInPanes, focusPane } from './pane-focus';
 import { pickChat } from './attention-nav';
+import { reportSeen } from './seen';
 import { swapLeaves } from './tree-nav';
 import { sendToChat, setActiveRoots, type SendGet, type SendHost } from './send-to-chat';
 import { WorktreeManager, WorktreeMergeNotice, type MergeResult, type WorktreeMergeJob, type WorktreeMergeRequest } from './ChatWorktree';
@@ -318,6 +319,9 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const chatStates = useRef(new Map<string, ChatState>());
   // A remote device opens a chat only when its pane is shown, but its title (a status key, so no extra data) is all the sidebar needs: take it from the state.
   const seedStates = (chats: { id: string; state?: object }[] | undefined) => { for (const chat of chats ?? []) if (chat.state) { chatStates.current.set(chat.id, { ...chatStates.current.get(chat.id), ...chat.state } as ChatState); noteTitle(chat.id, (chat.state as ChatState).chatTitle); noteAccount(chat.id, (chat.state as ChatState).account); } };
+  // A phone opens only the chat on screen, and a chat nobody looked at yet gets only the status patches that come after the snapshot. What the sidebar shows
+  // of every chat (asking, working, done, the cache timer) therefore starts from the state the snapshot carries. `silent`: it was already going on, so no alert.
+  const seedStatus = (chats: { id: string; state?: object }[] | undefined) => { if (!isRemote) return; for (const chat of chats ?? []) { const state = chatStates.current.get(chat.id); if (state) paneActions.current.onChatState(chat.id, state, true); } };
   // The account each chat runs on, by name, for the tab list's tooltip (each chat keeps its own: agent-accounts.js).
   const [chatAccounts, setChatAccounts] = useState<Record<string, string>>({});
   // The whole account too (id, kind, hint): the status bar reads the focused chat's account (usageAccount below) and names it.
@@ -698,7 +702,7 @@ ${where}`, [
   const needsYou = attention[focus] === 'done';
   useEffect(() => {
     if (!active || !focus || !needsYou) return;
-    const clear = () => { if (document.hasFocus()) setAttention(previous => { if (previous[focus] !== 'done') return previous; const { [focus]: _gone, ...rest } = previous; return rest; }); };
+    const clear = () => { if (!document.hasFocus()) return; reportSeen(focus); setAttention(previous => { if (previous[focus] !== 'done') return previous; const { [focus]: _gone, ...rest } = previous; return rest; }); };
     clear(); window.addEventListener('focus', clear);
     return () => window.removeEventListener('focus', clear);
   }, [active, focus, activeTab, needsYou]);
@@ -721,7 +725,7 @@ ${where}`, [
     seedStates(state.chats);
     refs.project.current = state; setProject(state); bus.current.buffers.clear(); setProcessAgents({}); setLaunched({}); setWorking(new Set()); setAttention({}); setSshSet(new Set()); setTitles(Object.fromEntries((state.chats ?? []).flatMap(chat => { const title = (chat.state as ChatState | undefined)?.chatTitle; return title ? [[chat.id, title.slice(0, 60)]] : []; })));
     // A phone opens a chat's replay only when its pane is shown (ChatPane), so the sidebar's working dots come from the snapshot until then.
-    if (isRemote) setWorking(new Set((state.chats ?? []).filter(chat => chat.state?.status === 'working' || chat.state?.status === 'attention').map(chat => chat.id)));
+    seedStatus(state.chats);
     const ui = state.ui || {};
     const nextRepoId = state.repositories.some(repo => repo.id === ui.gitRepositoryId) ? ui.gitRepositoryId : state.repositories[0]?.id || '';
     refs.repository.current = nextRepoId; setGitRepositoryId(nextRepoId);
@@ -783,7 +787,7 @@ ${where}`, [
           else if (message.type === 'snapshot') {
             // After a dropped link the layout may have changed meanwhile; the first snapshot of a project is the one loadProject already used.
             if (refs.snapshotSeen.current && !restoring && Array.isArray(message.snapshot?.ui?.paneTabs)) applyLayout(message.snapshot.ui.paneTabs); else refs.snapshotSeen.current = true;
-            seedStates(message.snapshot?.chats);
+            seedStates(message.snapshot?.chats); seedStatus(message.snapshot?.chats);
             setProject(message.snapshot); for (const listener of chatBus.current.values()) listener({ type: 'reconnect' }); for (const listener of fileListeners.current) listener([]); }
           else if (message.type === 'chat/event' || message.type === 'chat/state') {
             if (message.type === 'chat/state') {
@@ -1233,18 +1237,20 @@ ${where}`, [
     if (choice === 'release') return call('chat/worktree/remove', { id, deleteBranch: true, onlyIfClean: true }).then(() => true, cause => { report(cause); return false; });
     return choice === 'keep';
   }
-  function onAgentEvent(id: string, event: AgentEventKind | 'asyncQuestion') {
+  function onAgentEvent(id: string, event: AgentEventKind | 'asyncQuestion', silent = false) {
     const owner = tabOf(id), leaf = findLeaf(owner?.pane ?? null, id);
     const agent = leaf?.kind === 'chat' ? leaf.agent ?? 'claude' : agentOf(id);
     if (!agent || !owner) return;
     const kind = event === 'asyncQuestion' ? 'attention' : event;
     const looking = refs.active.current && document.hasFocus() && refs.focus.current === id && refs.activeTab.current === owner.id;
+    // Looking at it as it finishes or asks: that is seeing it, so the phone's push about it is not sent.
+    if (looking) reportSeen(id);
     if (kind === 'done' && looking) return;
     setAttention(previous => previous[id] === kind || previous[id] === 'attention' ? previous : { ...previous, [id]: kind });
-    onAgentAlert(root, { kind, agent, tabId: owner.id, paneId: id, name: tabLabel(owner), looking: Boolean(looking) });
+    if (!silent) onAgentAlert(root, { kind, agent, tabId: owner.id, paneId: id, name: tabLabel(owner), looking: Boolean(looking) });
   }
   // Status of a chat for the sidebar: working while it answers, attention while it waits for an approval, done (once) when it finishes.
-  function onChatState(id: string, state: ChatState) {
+  function onChatState(id: string, state: ChatState, silent = false) {
     chatStates.current.set(id, state);
     const before = chatPrev.current.get(id); chatPrev.current.set(id, state.status);
     noteWorktree(id, worktreeOf(state)); noteTitle(id, state.chatTitle); if ('account' in state) noteAccount(id, state.account);
@@ -1254,9 +1260,9 @@ ${where}`, [
     const cache = state.cache;
     if (!cache) dropCache(id);
     else setCaches(previous => { const old = previous[id]; return old && old.at === cache.at && old.ttl === cache.ttl && old.tokens === cache.tokens && old.compactAt === cache.compactAt && old.compacted?.at === cache.compacted?.at ? previous : { ...previous, [id]: cache }; });
-    if (state.status === 'attention' && before !== 'attention') onAgentEvent(id, 'attention');
+    if (state.status === 'attention' && before !== 'attention') onAgentEvent(id, 'attention', silent);
     else if (before === 'attention' && state.status !== 'attention') clearAttention(id);
-    if (state.status === 'idle' && before === 'working') onAgentEvent(id, 'done');
+    if (state.status === 'idle' && before === 'working') onAgentEvent(id, 'done', silent);
   }
   async function closeTerminal(id: string, forceAsk = false) {
     const leaf = findLeaf(treeOf(id), id);
@@ -1672,6 +1678,7 @@ ${where}`, [
     onAgentEvent: (id: string, kind: AgentEventKind) => paneActions.current.onAgentEvent(id, kind),
     onFocus: (id: string) => {
       paneActions.current.setFocusLeaf(id);
+      reportSeen(id);
       setAttention(previous => {
         if (previous[id] !== 'done') return previous;
         const { [id]: _gone, ...rest } = previous;
