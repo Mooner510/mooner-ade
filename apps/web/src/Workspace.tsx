@@ -170,7 +170,7 @@ const UsageStat = memo(function UsageStat({ provider, colors, projectId, active,
       {allWindows.length > 0 && <UsageRows windows={allWindows} colors={colors} />}
       {detailCredit && <CreditRow credit={detailCredit} colors={colors} />}
       {detailCodex && <CodexCreditRow value={detailCodex} colors={colors} />}
-      <dl><dt>계정</dt><dd>{who.name}{who.kind && who.kind !== who.name ? `, ${who.kind}` : ''}</dd>{who.hint && <><dt>식별</dt><dd>{who.hint}</dd></>}<dt>출처</dt><dd>{basis}</dd>{from && <><dt>기준</dt><dd>{from}</dd></>}</dl>
+      <dl><dt>계정</dt><dd>{who.name}{who.kind && who.kind !== who.name ? `, ${who.kind}` : ''}</dd>{who.hint && <><dt>식별</dt><dd>{who.hint}</dd></>}{who.org && <><dt>조직</dt><dd>{who.org}</dd></>}<dt>출처</dt><dd>{basis}</dd>{from && <><dt>기준</dt><dd>{from}</dd></>}</dl>
       {usage.error && <p className="usage-note warn">{usage.error}</p>}
       {usage.note && <p className="usage-note">{usage.note}</p>}
       {!usage.error && gone.length > 0 && <p className="usage-note">{gone.join(', ')} 한도는 이 계정에 없어 표시하지 않습니다.</p>}

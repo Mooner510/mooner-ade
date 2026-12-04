@@ -55,7 +55,7 @@ export function createAccountLogins({ terminal, resolve, baseEnv = () => ({}), d
     const identity = await readClaudeHomeIdentity(run.home);
     if (run.code !== 0 && !identity) throw new Error('로그인을 마치지 못했습니다. 브라우저에서 승인을 마쳤는지 확인하세요.');
     // The e-mail normally comes with the sign-in; if it did not, the row the user signed in from (`hint`) names the account.
-    return onClaudeLogin({ id: run.accountId, home: run.home, identity: identity && { accountKey: identity.accountKey, email: identity.email, plan: identity.plan }, label: identity?.email ? undefined : run.hint });
+    return onClaudeLogin({ id: run.accountId, home: run.home, identity: identity && { accountKey: identity.accountKey, email: identity.email, plan: identity.plan, ...(identity.org && { org: identity.org }) }, label: identity?.email ? undefined : run.hint });
   }
   async function finishCodex(run) {
     const identity = await readCodexIdentity(path.join(run.home, 'auth.json'));
