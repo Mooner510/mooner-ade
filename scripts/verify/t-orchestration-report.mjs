@@ -85,6 +85,9 @@ try {
     await c.clickSel('.orch-card .primary'); await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body')`, 8000);
   }
   await c.clickSel('.orch-list .folder-head', name);
+  // The task opens beside the dashboard: its row among the finished ones.
+  await waitFor(`document.querySelector('.orch:not([hidden]) .orch-dash .orch-closed')`, 10000);
+  await clickIn('.orch-dash .orch-closed', '로그인 버튼 정렬');
 
   // ---- the reports of the task ----
   const REPORT = `document.querySelector('.orch:not([hidden]) .orch-detail .orch-report')`;

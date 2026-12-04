@@ -1,4 +1,4 @@
-// The board of the orchestration mode (docs/ORCHESTRATOR.md): the detail of the task that is selected, with its steps as a to-do list and the
+// The pieces of the orchestration mode's board (docs/ORCHESTRATOR.md; the screen itself is Dashboard.tsx): a task in full, with its steps as a to-do list and the
 // runners working on it (the tasks are listed in the sidebar, OrchestratorList.tsx). Everything here is what the server's ledger says
 // (store.ts useBoard); the user changes it by talking to the orchestrator, not by editing the board. The words are the user's, not the
 // ledger's: a runner "waits for the next instruction", it is not "idle"; the facts that need a word of explanation carry it on hover.
@@ -6,7 +6,6 @@ import { memo, type ReactNode } from 'react';
 import { basename } from '../api';
 import { effortLabel, shortModel } from '../chat-model';
 import { Icon, IconButton, type IconName } from '../Icon';
-import { QueueList, SpendStops } from './QueueList';
 import type { Board, BoardRunner, OrchTask, TaskStep } from './store';
 
 export const STATUS_LABEL: Record<OrchTask['status'], string> = { active: '진행 중', waiting: '대기 중', done: '완료', failed: '실패', cancelled: '취소' };
@@ -31,7 +30,7 @@ export function RunnerFacts({ runner }: { runner: BoardRunner }) {
 }
 // Where a runner stands, as one word and one mark: what waits on the user first, then what it is doing. `tip` says it in a sentence.
 export function runnerMark(runner: BoardRunner): { label: string; tone: 'ask' | 'work' | 'fail' | 'done' | 'rest'; icon?: IconName; tip: string } {
-  if (runner.approvals || runner.asked || runner.status === 'attention') return { label: '확인 필요', tone: 'ask', icon: 'alert', tip: '승인이나 답을 기다려요. 위의 확인 필요에서 답할 수 있어요' };
+  if (runner.approvals || runner.asked || runner.status === 'attention') return { label: '확인 필요', tone: 'ask', icon: 'alert', tip: '승인이나 답을 기다려요. 입력창 위 확인 필요에서 답할 수 있어요' };
   if (runner.status === 'working') return { label: '일하는 중', tone: 'work', tip: '지금 일하고 있어요' };
   if (runner.report?.status === 'blocked') return { label: '막힘', tone: 'fail', icon: 'block', tip: '더 할 수 없는 이유를 보고했어요' };
   if (runner.report?.status === 'failed') return { label: '실패', tone: 'fail', icon: 'error', tip: '맡은 일을 끝내지 못했다고 보고했어요' };
@@ -54,49 +53,16 @@ function Steps({ steps }: { steps: TaskStep[] }) {
 export function StepProgress({ steps }: { steps: TaskStep[] }) {
   if (!steps.length) return null;
   const done = steps.filter(settled).length;
-  return <span className="orch-progress" title={`단계 ${steps.length}개 중 ${done}개 끝남`}><i><b style={{ width: `${Math.round(done / steps.length * 100)}%` }} /></i>{done}/{steps.length}</span>;
-}
-function RunnerChip({ runner, onOpen }: { runner: BoardRunner; onOpen(id: string): void }) {
-  const mark = runnerMark(runner);
-  return <button type="button" className="orch-runner-chip" data-tone={mark.tone} data-agent={runner.agent} aria-label={`${runner.title} ${mark.label}`} title={`${mark.label}: ${mark.tip}`} onClick={event => { event.stopPropagation(); onOpen(runner.id); }}>
-    <Icon name={runner.agent} size={12} /><span>{runner.title}</span>{mark.icon ? <Icon name={mark.icon} size={12} /> : <i className="orch-dot" aria-hidden="true" />}
-  </button>;
+  return <span className="orch-step-count" title={`단계 ${steps.length}개 중 ${done}개 끝남`}><i><b style={{ width: `${Math.round(done / steps.length * 100)}%` }} /></i>{done}/{steps.length}</span>;
 }
 
-// What holds the runners back right now, above everything else: the spending rules that hold. Nothing when none does.
-export const BoardAlerts = memo(function BoardAlerts({ board }: { board: Board }) {
-  return <SpendStops board={board} />;
-});
-// What the task rows leave out and may still matter, under the task: the jobs that wait, and the runners that are on no task.
-export const BoardNotes = memo(function BoardNotes({ board, onRunner, report }: { board: Board; onRunner(id: string): void; report(cause: unknown): void }) {
-  // Runners on no task still do work the user may want to look at.
-  const loose = board.runners.filter(runner => runner.state !== 'archived' && !board.tasks.some(task => task.runnerIds.includes(runner.id)));
-  if (!board.queue.length && !loose.length) return null;
-  return <div className="orch-notes-strip">
-    <QueueList board={board} report={report} />
-    {loose.length > 0 && <section className="orch-loose" aria-label="러너"><h3 title="지금 맡은 작업이 없는 러너예요. 누르면 대화를 볼 수 있어요">작업 없는 러너</h3><div className="orch-runner-chips">{loose.map(runner => <RunnerChip key={runner.id} runner={runner} onOpen={onRunner} />)}</div></section>}
-  </div>;
-});
-
-// No task yet: what this side of the screen will show, so it is not an empty hole and the screen does not jump when the first task comes.
-export function BoardEmpty() {
-  return <section className="orch-board-empty" aria-label="작업">
-    <Icon name="plan" size={22} />
-    <strong>작업이 생기면 여기에 보여요</strong>
-    <ol>
-      <li><Icon name="chat" size={14} /><span>옆의 대화에 할 일을 적으면 오케스트레이터가 작업으로 나눠요</span></li>
-      <li><Icon name="hub" size={14} /><span>러너(작업을 맡은 AI 채팅)가 프로젝트에서 일하고, 진행 단계가 여기에 표시돼요</span></li>
-      <li><Icon name="bell" size={14} /><span>승인이나 답이 필요하면 맨 위 확인 필요에 모여요</span></li>
-    </ol>
-  </section>;
-}
 
 // The selected task in full: its summary, every step, and each runner with what it costs and where it stands. The report of a task is shown here too.
-export const TaskDetail = memo(function TaskDetail({ board, task, onRunner, onPick, children }: { board: Board; task: OrchTask; onRunner(id: string): void; onPick?(): void; children?: ReactNode }) {
+export const TaskDetail = memo(function TaskDetail({ board, task, onRunner, onPick, onClose, children }: { board: Board; task: OrchTask; onRunner(id: string): void; onPick?(): void; onClose?(): void; children?: ReactNode }) {
   const runners = task.runnerIds.map(id => board.runners.find(runner => runner.id === id)).filter((runner): runner is BoardRunner => Boolean(runner));
   const decisions = board.decisions.filter(item => item.task === task.id), cost = runners.reduce((sum, runner) => sum + runner.costUsd, 0);
   return <section className="orch-detail" aria-label="작업 상세">
-    <header className="orch-pane-head"><strong>{task.title}</strong><em data-status={task.status} title={STATUS_TIP[task.status]}>{STATUS_LABEL[task.status]}</em><StepProgress steps={task.steps} />{cost > 0 && <small title="이 작업의 러너가 쓴 비용">{money(cost)}</small>}{onPick && board.tasks.length > 1 && <IconButton icon="chevronDown" className="orch-task-switch" label="다른 작업 보기" onClick={onPick} />}</header>
+    <header className="orch-pane-head"><strong>{task.title}</strong><em data-status={task.status} title={STATUS_TIP[task.status]}>{STATUS_LABEL[task.status]}</em><StepProgress steps={task.steps} />{cost > 0 && <small title="이 작업의 러너가 쓴 비용">{money(cost)}</small>}{onPick && board.tasks.length > 1 && <IconButton icon="chevronDown" className="orch-task-switch" label="다른 작업 보기" onClick={onPick} />}{onClose && <IconButton icon="x" className="orch-detail-close" label="닫기" onClick={onClose} />}</header>
     <div className="orch-detail-scroll">
       {task.summary && <p className="orch-summary">{task.summary}</p>}
       <Steps steps={task.steps} />

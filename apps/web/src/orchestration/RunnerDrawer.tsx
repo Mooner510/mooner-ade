@@ -15,8 +15,10 @@ import type { BoardRunner } from './store';
 type Props = {
   orchId: string; runner: BoardRunner; hub: Hub; active: boolean; settings: Settings; onSettingsChange(settings: Settings): void; onOpenSettings(agent?: 'claude' | 'codex' | 'cursor'): void;
   pick(title: string, items: QuickItem[]): Promise<string | null>; report(cause: unknown): void; onOpenInAde(runner: BoardRunner): void; onClose(): void;
+  // Closed and fading out (motion.ts useLinger): it stays on screen a moment more and takes no input.
+  leaving?: boolean;
 };
-export const RunnerDrawer = memo(function RunnerDrawer({ orchId, runner, hub, active, settings, onSettingsChange, onOpenSettings, pick, report, onOpenInAde, onClose }: Props) {
+export const RunnerDrawer = memo(function RunnerDrawer({ orchId, runner, hub, active, settings, onSettingsChange, onOpenSettings, pick, report, onOpenInAde, onClose, leaving }: Props) {
   const ctx = useChatCtx({ hub, projectId: runner.projectId, root: runner.root, settings, onSettingsChange, onOpenSettings, pick, report });
   const noop = useCallback(() => {}, []), mark = runnerMark(runner), open = runner.state !== 'archived' && can('project/open');
   // The runner's project is opened on the server before the pane asks for the chat (a parked runner's project may be closed), and let go after.
@@ -28,13 +30,13 @@ export const RunnerDrawer = memo(function RunnerDrawer({ orchId, runner, hub, ac
     return () => { live = false; void api('orch/runner/rest', { id: orchId, runner: runner.id }).catch(() => {}); };
   }, [orchId, runner.id]);
   useEffect(() => {
-    if (!active) return;
+    if (!active || leaving) return;
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) { event.preventDefault(); onClose(); } };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [active, onClose]);
-  return <><div className="orch-drawer-backdrop" aria-hidden="true" onClick={onClose} />
-  <aside className="orch-drawer" role="complementary" aria-label={`러너 ${runner.title}`} data-agent={runner.agent}>
+  }, [active, leaving, onClose]);
+  return <><div className="orch-drawer-backdrop" aria-hidden="true" data-leaving={leaving || undefined} onClick={onClose} />
+  <aside className="orch-drawer" role="complementary" aria-label={`러너 ${runner.title}`} data-agent={runner.agent} data-leaving={leaving || undefined} inert={leaving || undefined}>
     <header className="orch-pane-head">
       <Icon name={runner.agent} size={14} /><strong>{runner.title}</strong><small>{basename(runner.root)}</small>
       <span className="orch-runner-state" data-tone={mark.tone} title={mark.tip}>{mark.icon ? <Icon name={mark.icon} size={12} /> : <i className="orch-dot" aria-hidden="true" />}{mark.label}</span>

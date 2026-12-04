@@ -45,7 +45,7 @@ test('runners are counted as live out of the most allowed, working, resting, and
   assert.deepEqual(runnerCounts(null, 4), { live: 0, max: 4, working: 0, asking: 0, waiting: 0 });
 });
 
-test('the task uses the width beside the conversation: no centred reading column, the chat\'s type size', async () => {
+test('the board uses the whole width under the floating conversation: no centred reading column, the chat\'s type size', async () => {
   const { readFile } = await import('node:fs/promises');
   const css = await readFile(new URL('../apps/web/src/orchestration/orchestration.css', import.meta.url), 'utf8');
   const view = await readFile(new URL('../apps/web/src/orchestration/OrchestrationView.tsx', import.meta.url), 'utf8');
@@ -53,5 +53,5 @@ test('the task uses the width beside the conversation: no centred reading column
   assert.doesNotMatch(css, /max-width: (780|960)px/);
   assert.doesNotMatch(css, /--chat-font: 13px/, 'cards and reports follow the chat font size setting');
   assert.match(view, /'--chat-font': `\$\{settings\.chatFontSize\}px`/);
-  assert.match(view, /'--orch-chat-w': chatWidthCss\(chatWidth\)/);
+  assert.match(view, /data-float=\{floating \|\| undefined\}/, 'the conversation floats over the board instead of taking a column');
 });

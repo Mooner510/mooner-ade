@@ -111,6 +111,7 @@ test('the system prompt: bus rules with the chat\'s own tag, and a role\'s job o
   assert.equal(chatPrompt(false, false, 'claude', false, false, false, undefined, 'admin'), undefined, 'an unknown role adds nothing');
   // The user reads a board, not the chat: both roles are told to put results where the user sees them.
   assert.match(ORCHESTRATOR_PROMPT, /Start every reply with one sentence that stands on its own/);
+  assert.doesNotMatch(ORCHESTRATOR_PROMPT, /opens on demand|shows only that line/, 'every turn is shown in full: the reply is not written for a folded one-line view');
   assert.match(RUNNER_PROMPT, /report_block/);
   // Seen with real agents: a runner tried to answer over the bus, an orchestrator checked the work with its own shell commands (each one asks the user).
   assert.match(RUNNER_PROMPT, /Never answer it over the agent bus/);
