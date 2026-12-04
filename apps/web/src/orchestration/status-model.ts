@@ -9,11 +9,32 @@ export type UsageAccount = {
 };
 export type OrchUsage = { accounts: UsageAccount[]; stops?: { scope: string; rule: string }[] };
 
-// The windows a chip shows: the plan's 5-hour and weekly ones (what an account runs out of first); any other account shows its first two.
-export const chipWindows = (windows: UsageWindowLine[] = []) => {
-  const plan = windows.filter(item => item.key === 'session' || item.key === 'weekly');
-  return (plan.length ? plan : windows).slice(0, 2);
+// The windows a chip shows. With the user's meter choice (Settings > 상태바, the same one the ADE mode's bar follows) those windows, the 5-hour one
+// left out where the plan has none (`sessionOn`); with no choice, or when it leaves nothing, the plan's 5-hour and weekly ones (what an account
+// runs out of first), and any other account shows its first two.
+export const chipWindows = (windows: UsageWindowLine[] = [], choice?: { meters?: string[]; sessionOn?: boolean }) => {
+  const usable = windows.filter(item => item.key !== 'session' || choice?.sessionOn !== false);
+  const chosen = choice?.meters ? usable.filter(item => item.key !== undefined && choice.meters!.includes(item.key)) : [];
+  if (chosen.length) return chosen;
+  const plan = usable.filter(item => item.key === 'session' || item.key === 'weekly');
+  return (plan.length ? plan : usable).slice(0, 2);
 };
+const useKey = (agent: string, account: string) => `${agent}:${account}`;
+// How many live runners each account carries ("agent:account"). A runner with no account of its own (adopted before accounts were kept) runs on its agent's default.
+export function accountUse(accounts: UsageAccount[], board: Board | null) {
+  const use = new Map<string, number>(), defaults = new Map(accounts.filter(item => item.default).map(item => [item.agent, item.account]));
+  for (const runner of board?.runners ?? []) {
+    if (runner.state !== 'live') continue;
+    const account = runner.account ?? defaults.get(runner.agent);
+    if (account) use.set(useKey(runner.agent, account), (use.get(useKey(runner.agent, account)) ?? 0) + 1);
+  }
+  return use;
+}
+// The accounts that get a chip on the bar: those a runner is working on and each agent's default (where a new runner starts). The rest are in the detail.
+// An API key shows only where credit is allowed (the others can never be spent on).
+export const spendable = (accounts: UsageAccount[]) => accounts.filter(account => account.billing === 'subscription' || account.credit?.allowed);
+export const chipAccounts = (accounts: UsageAccount[], use: Map<string, number>) => spendable(accounts).filter(account => account.default || use.has(useKey(account.agent, account.account)));
+export const accountRunners = (use: Map<string, number>, account: UsageAccount) => use.get(useKey(account.agent, account.account)) ?? 0;
 // How the runners stand: live out of the most allowed, those at work, those that rest between turns, and those that wait on the user.
 export function runnerCounts(board: Board | null, max: number) {
   const live = (board?.runners ?? []).filter(item => item.state === 'live');

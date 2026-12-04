@@ -45,7 +45,7 @@ export const orchCall = <T = any>(action: string, input: object = {}) => api<T>(
 export type TaskStep = { text: string; state: 'todo' | 'doing' | 'done' | 'skipped' };
 export type OrchTask = { id: string; title: string; status: 'active' | 'waiting' | 'done' | 'failed' | 'cancelled'; steps: TaskStep[]; runnerIds: string[]; reportIds: string[]; summary?: string; createdAt: number; updatedAt: number; closedAt?: number };
 export type BoardRunner = {
-  id: string; title: string; task: string; state: 'live' | 'parked' | 'archived'; status: string; agent: 'claude' | 'codex' | 'cursor'; model: string | null; effort: string | null;
+  id: string; title: string; task: string; state: 'live' | 'parked' | 'archived'; status: string; agent: 'claude' | 'codex' | 'cursor'; account?: string; model: string | null; effort: string | null;
   projectId: string; chatId: string; root: string; cwd: string; turns: number; costUsd: number; startedAt: number; lastTurnAt?: number; adopted?: boolean; detached?: boolean; taskId?: string; contextTokens?: number; lastLine?: string; asked?: string; approvals?: number;
   report?: { status: 'done' | 'blocked' | 'failed'; summary: string; at: number };
   // Its auto compact window as set (0: off), where its context is compacted by itself right now, and what its compactions did.

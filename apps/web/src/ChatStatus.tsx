@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { api } from './api';
 import { placeAbove } from './Usage';
+import { accountKindWord } from './usage-account';
 import { chatStatusLayout, usageHue, type Settings } from './Editor';
 import { LimitButton, type LimitSetter } from './LimitButton';
 import { costKinds, costPart, costSplit } from './cost-split';
@@ -135,7 +136,7 @@ function SwapText({ name, children }: { name: string; children: ReactNode }) {
 export type AccountKind = 'cli' | 'key' | 'token' | 'claude-login' | 'codex-login';
 export type AgentAccount = { id: string; kind: AccountKind; label: string; hint: string; identity?: { email?: string; plan?: string }; locked?: boolean };
 export type AgentAccounts = { storage: 'keychain' | 'file'; locked: boolean; cacheTtl: CacheTtl; agents: Record<'claude' | 'codex' | 'cursor', { defaultId: string; accounts: AgentAccount[] }>; use?: Record<string, Record<string, number>> };
-export const accountKindWord: Record<AccountKind | 'missing', string> = { cli: 'CLI 로그인', key: 'API 키', token: '구독', 'claude-login': '구독', 'codex-login': 'ChatGPT', missing: '삭제됨' };
+export { accountKindWord };
 export const accountIcon: Record<AccountKind | 'missing', string> = { cli: 'terminal', key: 'key', token: 'workspace_premium', 'claude-login': 'workspace_premium', 'codex-login': 'workspace_premium', missing: 'error' };
 // The second line under an account's name: its e-mail or key, and what it bills.
 // The kind word is left out when the name already says it (the built-in CLI 로그인).

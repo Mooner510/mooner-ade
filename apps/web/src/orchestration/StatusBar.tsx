@@ -1,12 +1,15 @@
 // The orchestration mode's status bar (docs/ORCHESTRATOR.md): what is left to spend on each account (the reading the orchestrator's own `usage`
 // tool uses, orch/usage), how many runners are live out of how many are allowed and what they are doing, and what they cost. The ADE mode's bar
 // (branch, changes, clock, CPU, path) says nothing about this screen, so it is not shown here.
-import { memo, useCallback, useEffect, useId, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { api } from '../api';
 import { Icon } from '../Icon';
-import { placeAbove, untilReset, usageHueStyle, usageStatusShort, type UsageStyle } from '../Usage';
+import { placePopover } from '../popover-place';
+import { StatusMore, StatusSlot, useStatusFit } from '../StatusFit';
+import { untilReset, usageHueStyle, usageStatusShort, type UsageStyle } from '../Usage';
+import type { Settings } from '../Editor';
 import { money } from './Board';
-import { chipWindows, runnerCounts, type OrchUsage, type UsageAccount, type UsageWindowLine } from './status-model';
+import { accountRunners, accountUse, chipAccounts, chipWindows, runnerCounts, type OrchUsage, type UsageAccount, type UsageWindowLine } from './status-model';
 import type { Board, OrchState, Orchestrator } from './store';
 
 const resetText = (line: UsageWindowLine) => line.resetsAt ? untilReset(Date.parse(line.resetsAt)) : '';
@@ -29,13 +32,16 @@ export function useOrchUsage(orchId: string, active: boolean) {
 }
 
 // The same chip the ADE mode's bar shows (Workspace.tsx UsageStat): a `stat usage` button with the agent icon, then each window's used percent
-// and its thin bar, graded and styled by the same settings. The account name is added only where one agent has several accounts.
-function AccountChip({ account, named, colors, style, panel, loading }: { account: UsageAccount; named: boolean; colors: boolean; style: UsageStyle; panel: string; loading: boolean }) {
-  const lines = chipWindows(account.windows), subscription = account.billing === 'subscription';
+// and its thin bar, graded and styled by the same settings (the windows the user left on, the 5-hour one only where the plan has it). A registered
+// account is named on it; the CLI login is what a bare chip means.
+type Meters = { meters: Settings['usageShown']; claudeSession: boolean };
+function AccountChip({ account, runners, colors, style, panel, loading, meters }: { account: UsageAccount; runners: number; colors: boolean; style: UsageStyle; panel: string; loading: boolean; meters: Meters }) {
+  const lines = chipWindows(account.windows, { meters: meters.meters[account.agent], sessionOn: account.agent !== 'claude' || meters.claudeSession }), subscription = account.billing === 'subscription';
+  const named = account.account !== 'cli';
   const spent = account.credit?.spentUsd ?? 0, cap = account.credit?.capUsd;
   const warn = subscription ? !lines.length || Boolean(account.stopped?.length) : !account.credit?.allowed;
-  return <button type="button" className={`stat usage ${warn ? 'warn' : ''}`} data-usage-style={style} popoverTarget={panel} aria-label={`${account.name} 사용량 상세 보기`} aria-busy={loading}>
-    <Icon name={account.agent} size={13} />{named && <small className="orch-account-name">{account.name}</small>}
+  return <button type="button" className={`stat usage ${warn ? 'warn' : ''}`} data-usage-style={style} popoverTarget={panel} aria-label={`${account.name} 사용량 상세 보기`} title={runners ? `${account.name}, 러너 ${runners}개가 쓰는 중` : account.name} aria-busy={loading}>
+    <Icon name={account.agent} size={13} />{named && <small className="usage-account-name">{account.name}</small>}
     {!subscription ? <span className="usage-window"><small>크레딧</small>{account.credit?.allowed ? `${money(spent)}${cap ? ` / ${money(cap)}` : ''}` : '금지'}</span>
       : !lines.length ? <span className="usage-window" title={account.error ?? account.note}>—</span>
       : lines.map(line => <span key={line.window} className={`usage-window ${colors ? 'graded' : ''}`} style={colors ? usageHueStyle(line.usedPercent) : undefined} title={`${line.window}: ${line.usedPercent}% 사용${resetText(line) ? `, ${resetText(line)} 후 초기화` : ''}`}>
@@ -43,15 +49,15 @@ function AccountChip({ account, named, colors, style, panel, loading }: { accoun
   </button>;
 }
 
-function UsagePanel({ usage, loading, onRefresh }: { usage: OrchUsage | null; loading: boolean; onRefresh(): void }) {
+function UsagePanel({ usage, loading, onRefresh, use }: { usage: OrchUsage | null; loading: boolean; onRefresh(): void; use: Map<string, number> }) {
   return <>
-    <header><Icon name="chart" size={14} /><strong>계정별 남은 사용량</strong><button type="button" className="icon-btn" aria-label="새로고침" aria-busy={loading} onClick={onRefresh}><Icon name="refresh" size={13} /></button></header>
+    <header><Icon name="chart" size={14} /><strong>계정별 사용량</strong><button type="button" className="icon-btn" aria-label="새로고침" aria-busy={loading} onClick={onRefresh}><Icon name="refresh" size={13} /></button></header>
     {usage?.accounts.map(account => <section key={`${account.agent}:${account.account}`} className="orch-usage-account">
-      <h4><Icon name={account.agent} size={13} /><span>{account.name}</span>{account.plan && <em className="plan">{account.plan}</em>}{account.default && <small>기본</small>}</h4>
+      <h4><Icon name={account.agent} size={13} /><span>{account.name}</span>{account.plan && <em className="plan">{account.plan}</em>}{account.default && <small>기본</small>}{accountRunners(use, account) > 0 && <small>러너 {accountRunners(use, account)}</small>}</h4>
       {account.windows?.map(line => <div key={line.window} className="usage-row">
-        <div><span>{line.window}</span><b className="graded" style={usageHueStyle(line.usedPercent)}>{line.leftPercent}% 남음</b></div>
-        <progress className="graded" style={usageHueStyle(line.usedPercent)} value={line.leftPercent} max={100} aria-label={`${line.window} 남은 비율`} />
-        {line.resetsAt && <small>{resetText(line)} 후 초기화, {new Date(line.resetsAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}</small>}
+        <div><span>{line.window}</span><b className="graded" style={usageHueStyle(line.usedPercent)}>{line.usedPercent}%</b></div>
+        <progress className="graded" style={usageHueStyle(line.usedPercent)} value={line.usedPercent} max={100} aria-label={`${line.window} 사용률`} />
+        <small>{line.leftPercent}% 남음{line.resetsAt ? `, ${resetText(line)} 후 초기화, ${new Date(line.resetsAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}` : ''}</small>
       </div>)}
       {account.billing !== 'subscription' && <p className="usage-note">{account.credit?.allowed ? `API 키, 쓴 비용 ${money(account.credit.spentUsd ?? 0)}${account.credit.capUsd ? ` / 상한 ${money(account.credit.capUsd)}` : ''}` : 'API 키, 설정에서 크레딧을 허용하지 않았어요.'}</p>}
       {account.billing === 'subscription' && !account.windows?.length && <p className="usage-note">{account.error ?? account.note ?? '플랜 한도를 알 수 없어요.'}</p>}
@@ -62,13 +68,29 @@ function UsagePanel({ usage, loading, onRefresh }: { usage: OrchUsage | null; lo
   </>;
 }
 
-type Props = { orch: Orchestrator; state: OrchState; board: Board | null; active: boolean; colors: boolean; usageStyle: UsageStyle };
-export const OrchStatusBar = memo(function OrchStatusBar({ orch, state, board, active, colors, usageStyle }: Props) {
-  const { usage, loading, refresh } = useOrchUsage(orch.id, active), panel = `orch-usage-${useId()}`;
+// Where the usage detail opens: above the chip that was pressed (a chip folded into the "…" menu included), else above the last chip on the bar.
+function placeDetail(event: { newState: string; currentTarget: HTMLElement } & Partial<{ source: Element | null }>) {
+  if (event.newState !== 'open') return;
+  const menu = event.currentTarget, chips = [...menu.parentElement?.querySelectorAll<HTMLElement>('.stat.usage') ?? []].filter(item => item.getClientRects().length);
+  const anchor = event.source instanceof HTMLElement && event.source.getClientRects().length ? event.source : chips.at(-1) ?? menu.parentElement;
+  if (anchor) placePopover(menu, anchor, { align: 'right', gap: 14 });
+}
+// Fold order on a narrow bar: a chip of an account nobody is working on goes first (the default one), then those in use, the last chip of the list first.
+const chipRank = (id: string, use: Map<string, number>) => use.has(id) ? 2 : 1;
+
+type Props = { orch: Orchestrator; state: OrchState; board: Board | null; active: boolean; colors: boolean; usageStyle: UsageStyle; usageShown: Settings['usageShown']; claudeSession: boolean };
+export const OrchStatusBar = memo(function OrchStatusBar({ orch, state, board, active, colors, usageStyle, usageShown, claudeSession }: Props) {
+  const meters = { meters: usageShown, claudeSession };
+  const { usage, loading, refresh } = useOrchUsage(orch.id, active), panel = `orch-usage-${useId()}`, bar = useRef<HTMLElement>(null);
   const max = orch.config.runners?.maxActive ?? state.settings.runners.maxActive, counts = runnerCounts(board, max), cost = board?.totals.costUsd ?? 0;
-  const shown = (usage?.accounts ?? []).filter(account => account.billing === 'subscription' || account.credit?.allowed);
-  const sameAgent = (agent: string) => shown.filter(account => account.agent === agent).length > 1;
-  return <footer className="statusbar orch-status" data-feedback-region="오케스트레이션 상태바">
+  // Only the accounts a runner is working on and each agent's default get a chip; every account is in the detail.
+  const accounts = usage?.accounts ?? [], use = accountUse(accounts, board), shown = chipAccounts(accounts, use);
+  const idOf = (account: UsageAccount) => `${account.agent}:${account.account}`;
+  const rank = Object.fromEntries(shown.map(account => [idOf(account), chipRank(idOf(account), use)]));
+  const folded = useStatusFit(bar, shown.map(idOf), true, rank);
+  const chip = (account: UsageAccount) => <AccountChip account={account} runners={accountRunners(use, account)} colors={colors} style={usageStyle} panel={panel} loading={loading} meters={meters} />;
+  const nodes = Object.fromEntries(shown.map(account => [idOf(account), chip(account)])), labels = Object.fromEntries(shown.map(account => [idOf(account), account.name]));
+  return <footer ref={bar} className="statusbar orch-status" data-feedback-region="오케스트레이션 상태바">
     <div className="status-left">
       <span className="stat" title={`최대 ${max}개`}><Icon name="hub" size={13} />러너 <b>{counts.live}/{max}</b></span>
       {counts.working > 0 && <span className="stat orch-stat-work" title="작업 중인 러너"><i className="orch-dot" aria-hidden="true" />작업 중 {counts.working}</span>}
@@ -77,9 +99,10 @@ export const OrchStatusBar = memo(function OrchStatusBar({ orch, state, board, a
       <span className="stat" title="러너 누적 비용">누적 <b>{money(cost)}</b></span>
     </div>
     <div className="status-right">
-      {shown.map(account => <AccountChip key={`${account.agent}:${account.account}`} account={account} named={sameAgent(account.agent)} colors={colors} style={usageStyle} panel={panel} loading={loading} />)}
-      {!shown.length && <button type="button" className="stat usage warn" popoverTarget={panel} aria-label="계정별 남은 사용량 보기" aria-busy={loading}><Icon name="chart" size={13} />{usage ? '사용량 정보 없음' : '사용량 읽는 중'}</button>}
-      <div id={panel} popover="auto" className="usage-detail orch-usage-detail" role="dialog" aria-label="계정별 남은 사용량" onToggle={event => placeAbove(event, 'right')}><UsagePanel usage={usage} loading={loading} onRefresh={refresh} /></div>
+      {shown.map(account => <StatusSlot key={idOf(account)} id={idOf(account)}>{nodes[idOf(account)]}</StatusSlot>)}
+      <StatusMore ids={folded} labels={labels} nodes={nodes} />
+      {!shown.length && <button type="button" className="stat usage warn" popoverTarget={panel} aria-label="계정별 사용량 보기" aria-busy={loading}><Icon name="chart" size={13} />{usage ? '사용량 정보 없음' : '사용량 읽는 중'}</button>}
+      <div id={panel} popover="auto" className="usage-detail orch-usage-detail" role="dialog" aria-label="계정별 사용량" onToggle={placeDetail}><UsagePanel usage={usage} loading={loading} onRefresh={refresh} use={use} /></div>
     </div>
   </footer>;
 });
