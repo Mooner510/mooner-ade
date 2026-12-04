@@ -77,26 +77,29 @@
 /* No pane frame: a tab's focus ring would draw the float's whole box over the board. */
 .orch-body[data-float] .orch-chat > .terminal-pane.chat-pane, .orch-body[data-float] .orch-chat > .terminal-pane.chat-pane.focused[data-agent-state] { border: 0; box-shadow: none; }
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] { justify-content: flex-end; }
-/* The conversation takes the height it needs (up to all the room above the composer) and sits right on it. */
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll { flex: 0 1 auto; margin: 0 16px 8px; border-radius: 16px; border: 1px solid transparent; background: transparent; scrollbar-gutter: auto; scrollbar-width: thin; pointer-events: none; user-select: none;
-  /* Faint: a short trace of the latest words fading upwards. Risen: all of it, only the top edge soft. The mask's stops move, so the change is a fade, not a cut. */
-  --orch-veil: .24; --orch-solid: 0px; --orch-reach: 150px;
-  -webkit-mask-image: linear-gradient(to top, rgb(0 0 0 / var(--orch-veil)) 0, rgb(0 0 0 / var(--orch-veil)) var(--orch-solid), transparent var(--orch-reach));
-  mask-image: linear-gradient(to top, rgb(0 0 0 / var(--orch-veil)) 0, rgb(0 0 0 / var(--orch-veil)) var(--orch-solid), transparent var(--orch-reach));
-  transition: --orch-veil var(--orch-rise) var(--orch-soft), --orch-solid var(--orch-rise) var(--orch-ease), --orch-reach var(--orch-rise) var(--orch-ease), background-color var(--orch-rise) var(--orch-soft), border-color var(--orch-rise) var(--orch-soft), box-shadow var(--orch-rise) var(--orch-soft), -webkit-backdrop-filter var(--orch-rise) var(--orch-soft), backdrop-filter var(--orch-rise) var(--orch-soft); }
-.orch-body[data-float][data-engaged] .chat-pane[data-embed=orchestrator] .chat-scroll { pointer-events: auto; user-select: auto; --orch-veil: 1; --orch-solid: calc(100% - 28px); --orch-reach: 100%;
-  /* Glass without a frame: only a soft tint and the blur set it apart from the board behind it. */
-  background-color: color-mix(in srgb, var(--surface) 78%, transparent); box-shadow: 0 28px 70px -28px rgb(0 0 0 / .45);
-  -webkit-backdrop-filter: blur(22px) saturate(1.35); backdrop-filter: blur(22px) saturate(1.35); }
+/* The conversation takes the height it needs (up to all the room above the composer) and sits right on it. It has no box of its own: risen, it is
+   a haze over the board, a tint near the page's own colour and a blur, feathered away at every edge, so it reads apart from the board without a frame. */
+.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll { flex: 0 1 auto; margin: 0 0 4px; border: 0; border-radius: 0; background: transparent; scrollbar-gutter: auto; scrollbar-width: thin; pointer-events: none; user-select: none;
+  /* Faint: a short trace of the latest words fading upwards. Risen: all of it, only the edges soft. The mask's stops move, so the change is a fade, not a cut. */
+  --orch-veil: .24; --orch-solid: 0px; --orch-reach: 150px; --orch-feather: 32px;
+  -webkit-mask-image: linear-gradient(to top, transparent 0, rgb(0 0 0 / var(--orch-veil)) 10px, rgb(0 0 0 / var(--orch-veil)) var(--orch-solid), transparent var(--orch-reach)), linear-gradient(to right, transparent 0, #000 var(--orch-feather), #000 calc(100% - var(--orch-feather)), transparent 100%);
+  mask-image: linear-gradient(to top, transparent 0, rgb(0 0 0 / var(--orch-veil)) 10px, rgb(0 0 0 / var(--orch-veil)) var(--orch-solid), transparent var(--orch-reach)), linear-gradient(to right, transparent 0, #000 var(--orch-feather), #000 calc(100% - var(--orch-feather)), transparent 100%);
+  -webkit-mask-composite: source-in; mask-composite: intersect;
+  transition: --orch-veil var(--orch-rise) var(--orch-soft), --orch-solid var(--orch-rise) var(--orch-ease), --orch-reach var(--orch-rise) var(--orch-ease), background-color var(--orch-rise) var(--orch-soft), -webkit-backdrop-filter var(--orch-rise) var(--orch-soft), backdrop-filter var(--orch-rise) var(--orch-soft); }
+.orch-body[data-float][data-engaged] .chat-pane[data-embed=orchestrator] .chat-scroll { pointer-events: auto; user-select: auto; --orch-veil: 1; --orch-solid: calc(100% - 56px); --orch-reach: 100%;
+  background-color: color-mix(in srgb, var(--bg) 66%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15); backdrop-filter: blur(18px) saturate(1.15); }
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll::after { display: none; }
 /* Nothing said yet: no empty glass box over the board. */
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll:not(:has(.chat-thread > *)) { visibility: hidden; }
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-thread { padding: 16px 18px 18px; }
+.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-thread { padding: 40px 34px 18px; }
 /* The composer and what sits on it take the pointer; the empty space of the float does not. */
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-dock { pointer-events: auto; padding-bottom: 14px; }
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-composer { box-shadow: 0 18px 48px -20px rgb(0 0 0 / .6); transition: box-shadow var(--orch-rise) var(--orch-soft), border-color var(--orch-rise) var(--orch-soft); }
 .orch-body[data-float]:not([data-engaged]) .chat-pane[data-embed=orchestrator] .chat-status-slot { opacity: .55; }
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-status-slot { transition: grid-template-rows var(--chat-move), opacity var(--orch-rise) var(--orch-soft); }
+/* The one-line composer keeps the words of the mode and the effort here (a tab shows only their icons): the float has the room, and an orchestrator's mode matters. */
+.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-composer[data-compact] :is(.fit-mode .chat-mode, .effort-wrap) summary .dd-label { font-size: inherit; gap: 6px; }
 /* No start screen here: the composer stays at the bottom and the board says that nothing was asked yet. */
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-greeting, .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-bottom-space { display: none; }
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-dock::before { opacity: .55; }
