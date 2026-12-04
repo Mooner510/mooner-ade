@@ -28,6 +28,7 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   let terminal = { node: terminalNode, plugins: [] }, error = null;
   const storageError = () => store.problem === 'unavailable' ? (secureStorage?.failure === 'KEYCHAIN_LOCKED' ? '로그인 키체인이 잠겨 있어 저장된 승인이 필요한 플러그인을 시작하지 못했습니다. Mac의 잠금을 풀면 자동으로 다시 시작합니다.'
       : secureStorage?.failure === 'KEYCHAIN_APPROVAL' ? '키체인 접근을 허용해야 저장된 승인이 필요한 플러그인을 시작할 수 있습니다. 나타나는 안내에서 허용해 주세요.'
+      : secureStorage?.failure === 'KEYCHAIN_BUSY' ? '키체인 응답을 기다리는 중이라 저장된 승인이 필요한 플러그인을 아직 시작하지 못했습니다. 자동으로 다시 시도합니다.'
       : '보안 저장소를 열 수 없어 저장된 승인이 필요한 플러그인을 시작하지 못했습니다.')
     : store.problem === 'unreadable' ? '저장된 플러그인 설정을 열 수 없습니다.' : null;
 
