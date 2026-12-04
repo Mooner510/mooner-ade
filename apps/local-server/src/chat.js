@@ -185,7 +185,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const accountView = () => {
     if (!accounts) return null;
     const found = accounts.get(meta.account);
-    return found ? { id: found.id, kind: found.kind, label: found.label, hint: found.hint || '' } : { id: meta.account, kind: 'missing', label: '삭제된 계정', hint: '' };
+    return found ? { id: found.id, kind: found.kind, label: found.label, hint: found.hint || '', ...(found.identity?.org && { org: found.identity.org }) } : { id: meta.account, kind: 'missing', label: '삭제된 계정', hint: '' };
   };
   const lastAccountLabel = () => meta.lastAccount ? accounts?.get(meta.lastAccount)?.label ?? '삭제된 계정' : null;
   state.account = accountView(); state.lastAccount = meta.lastAccount ?? null; state.lastAccountLabel = lastAccountLabel();

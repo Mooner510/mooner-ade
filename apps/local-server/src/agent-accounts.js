@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { fault } from './files.js';
+import { personKeyOf } from './usage-accounts.js';
 
 // The Claude, Codex and Cursor accounts a chat can run on: the CLI's own login (`cli`, always there), API keys, Claude subscription tokens
 // (`claude setup-token`) and Codex ChatGPT logins kept in their own CODEX_HOME (codex-home.js).
@@ -41,9 +42,10 @@ const cliLabel = { claude: 'CLI 로그인', codex: 'CLI 로그인', cursor: 'CLI
 
 function cleanAccount(agent, raw) {
   if (!raw || !validId(raw.id) || raw.id === CLI || !KINDS[agent].includes(raw.kind)) return null;
-  const identity = raw.identity && typeof raw.identity === 'object' ? { accountKey: text(raw.identity.accountKey, 160), email: text(raw.identity.email, 160), plan: text(raw.identity.plan, 80) } : null;
+  // `org`: the organization a Claude login belongs to (its name; the id is part of `accountKey`). One e-mail can have several, each a login of its own.
+  const identity = raw.identity && typeof raw.identity === 'object' ? { accountKey: text(raw.identity.accountKey, 160), email: text(raw.identity.email, 160), plan: text(raw.identity.plan, 80), org: text(raw.identity.org, 80) } : null;
   return { id: raw.id, kind: raw.kind, label: text(raw.label, 60) || '계정', hint: text(raw.hint, 80), addedAt: Number(raw.addedAt) || 0,
-    ...(identity?.accountKey || identity?.email || identity?.plan ? { identity } : {}),
+    ...(identity?.accountKey || identity?.email || identity?.plan || identity?.org ? { identity } : {}),
     ...(HOME_KINDS.includes(raw.kind) && typeof raw.home === 'string' && { home: raw.home }),
     ...(raw.kind === 'codex-login' && typeof raw.link === 'string' && raw.link && { link: raw.link }) };
 }
@@ -74,6 +76,13 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
   const cliAccount = agent => ({ id: CLI, kind: 'cli', label: cliLabel[agent], hint: '', addedAt: 0 });
   // Without an e-mail to name an account, a second one of the same kind is not called the same as the first.
   const numbered = (base, agent, kind) => { const count = list(agent).filter(account => account.kind === kind).length; return count ? `${base} ${count + 1}` : base; };
+  // What an account is called when the user gave no name: its e-mail, and with the organization when another account has the same e-mail
+  // (one person in a personal and a company plan); without an e-mail, the numbered fallback.
+  const autoLabel = (agent, kind, identity, fallback) => {
+    const email = text(identity?.email, 60), org = text(identity?.org, 60);
+    if (!email) return numbered(fallback, agent, kind);
+    return org && list(agent).some(account => account.identity?.email === email) ? text(`${email} (${org})`, 60) : email;
+  };
   const newId = prefix => `${prefix}_${randomBytes(6).toString('hex')}`;
   const requireAgent = agent => { if (!KEY_AGENTS.includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.'); };
   const requireUnlocked = () => { if (locked) throw fault('SECRETS_LOCKED', '키체인이 잠겨 있어 계정을 바꿀 수 없습니다. 잠금을 푼 뒤 다시 시도하세요.', 409); };
@@ -152,7 +161,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
     // The key a chat asking for the older 'key' choice gets: the one new chats start on, else the first one.
     keyId(agent) { const preferred = find(agent, agents[agent]?.defaultId); return preferred?.kind === 'key' ? preferred.id : list(agent).find(account => account.kind === 'key')?.id ?? null; },
     // The stable login a token or a ChatGPT account is (for the usage ledger), when it is known; null for keys and the CLI login (the ledger works those out).
-    identity(agent, id) { const account = find(agent, id); return account && account.kind !== 'key' && account.identity?.accountKey ? { accountKey: account.identity.accountKey, label: account.label, plan: account.identity.plan || '', stable: true, provider: agent, auth: 'login' } : null; },
+    identity(agent, id) { const account = find(agent, id); return account && account.kind !== 'key' && account.identity?.accountKey ? { accountKey: account.identity.accountKey, ...(personKeyOf(account.identity.accountKey) && { legacyKey: personKeyOf(account.identity.accountKey) }), label: account.label, plan: account.identity.plan || '', ...(account.identity.org && { org: account.identity.org }), stable: true, provider: agent, auth: 'login' } : null; },
     // The secret of a token account, for reading its plan usage (usage.js); never sent to the page.
     tokenOf(agent, id) { const account = find(agent, id); return account?.kind === 'token' ? secretOf(agent, id) ?? null : null; },
     secretHash(agent, id) { const secret = secretOf(agent, id); return secret ? keyHash(secret) : ''; },
@@ -175,7 +184,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
       if (!validKey(trimmed)) throw fault('INVALID_INPUT', '토큰 형식이 올바르지 않습니다.');
       const existing = sameSecret(agent, trimmed);
       if (existing) throw fault('ACCOUNT_EXISTS', `이미 등록된 계정입니다 (${existing.label}).`, 409);
-      const clean = cleanAccount(agent, { id: newId('t'), kind: 'token', label: text(label, 60) || text(identity?.email, 60) || numbered('구독 계정', agent, 'token'), hint: text(identity?.email, 80), addedAt: now(), identity });
+      const clean = cleanAccount(agent, { id: newId('t'), kind: 'token', label: text(label, 60) || autoLabel(agent, 'token', identity, '구독 계정'), hint: text(identity?.email, 80), addedAt: now(), identity });
       list(agent).push(clean); setSecret(agent, clean.id, trimmed);
       await save();
       return publicAccount(agent, clean);
@@ -192,8 +201,8 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
     // A Claude subscription signed in to its own CLAUDE_CONFIG_DIR (`home`, made by account-login.js). The tokens stay in that folder (macOS: its keychain entry).
     async addClaudeLogin({ id, home, label, identity } = {}) {
       if (!validId(id) || typeof home !== 'string' || !home) throw fault('INVALID_INPUT', '잘못된 Claude 계정입니다.');
-      if (identity?.accountKey && list('claude').some(account => account.identity?.accountKey === identity.accountKey)) throw fault('ACCOUNT_EXISTS', '이미 등록된 구독 계정입니다.', 409);
-      const clean = cleanAccount('claude', { id, kind: 'claude-login', label: text(label, 60) || text(identity?.email, 60) || numbered('구독 계정', 'claude', 'claude-login'), hint: text(identity?.email || identity?.plan, 80), addedAt: now(), identity, home });
+      if (identity?.accountKey && list('claude').some(account => account.identity?.accountKey === identity.accountKey)) throw fault('ACCOUNT_EXISTS', `이미 등록된 구독 계정입니다${identity.org ? ` (${identity.org})` : ''}. 같은 이메일이어도 조직이 다르면 따로 추가할 수 있습니다.`, 409);
+      const clean = cleanAccount('claude', { id, kind: 'claude-login', label: text(label, 60) || autoLabel('claude', 'claude-login', identity, '구독 계정'), hint: text(identity?.email || identity?.plan, 80), addedAt: now(), identity, home });
       list('claude').push(clean);
       await save();
       return publicAccount('claude', clean);
@@ -203,7 +212,10 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
       const account = find(agent, id);
       if (!account) throw fault('NOT_FOUND', '계정을 찾지 못했습니다.', 404);
       if (label !== undefined) { const next = text(label, 60); if (!next) throw fault('INVALID_INPUT', '이름을 입력하세요.'); account.label = next; }
-      if (identity && typeof identity === 'object') { Object.assign(account, cleanAccount(agent, { ...account, identity })); if (identity.email && account.kind !== 'key') { account.hint = text(identity.email, 80); if (label === undefined && /^(구독 계정|ChatGPT 계정)( \d+)?$/.test(account.label)) account.label = text(identity.email, 60); } }
+      if (identity && typeof identity === 'object') { Object.assign(account, cleanAccount(agent, { ...account, identity })); if (identity.email && account.kind !== 'key') { account.hint = text(identity.email, 80); if (label === undefined && /^(구독 계정|ChatGPT 계정)( \d+)?$/.test(account.label)) {
+        const shared = identity.org && list(agent).some(other => other !== account && other.identity?.email === identity.email);
+        account.label = text(shared ? `${identity.email} (${identity.org})` : identity.email, 60);
+      } } }
       await save();
       return publicAccount(agent, account);
     },

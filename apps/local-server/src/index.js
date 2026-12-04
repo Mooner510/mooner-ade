@@ -295,6 +295,13 @@ const withProgress = item => item.track ? { ...item, progress: viewOf(item.track
 // Settings > AI 툴's accounts (CLI login, API keys, subscription tokens, ChatGPT logins). Each chat keeps its own; see agent-accounts.js.
 const agentKeys = createAgentAccounts({ file: path.join(dataRoot, 'agent-accounts.json'), legacyFile: path.join(dataRoot, 'agent-keys.json'), sealer: appSealer() });
 await agentKeys.load();
+// Subscription logins added before organizations were told apart know their person only: read the organization from the account's own folder (no network),
+// so the same e-mail in another organization is not mistaken for them and their usage can be split.
+for (const account of agentKeys.status().agents.claude.accounts) {
+  if (account.kind !== 'claude-login' || account.identity?.org || !account.home) continue;
+  const read = await readClaudeHomeIdentity(account.home).catch(() => null);
+  if (read && (read.org || read.accountKey !== account.identity?.accountKey)) await agentKeys.update('claude', account.id, { identity: { accountKey: read.accountKey, email: read.email, plan: read.plan, org: read.org } }).catch(() => {});
+}
 const apiSpend = createApiSpend({ file: path.join(dataRoot, 'api-key-spend.json') });
 await apiSpend.load();
 const accounts = createAccountResolver();
@@ -1089,7 +1096,7 @@ async function agentAccountAction(action, input = {}) {
     let identity = null;
     if (found.kind === 'token') identity = await accountProfile(agentKeys.tokenOf(agent, input.id)).catch(() => null);
     if (found.kind === 'codex-login') { const read = await readCodexIdentity(path.join(found.home, 'auth.json')); identity = read && { accountKey: read.accountKey, email: read.email, plan: read.plan }; }
-    if (found.kind === 'claude-login') { const read = await readClaudeHomeIdentity(found.home); identity = read && { accountKey: read.accountKey, email: read.email, plan: read.plan }; }
+    if (found.kind === 'claude-login') { const read = await readClaudeHomeIdentity(found.home); identity = read && { accountKey: read.accountKey, email: read.email, plan: read.plan, org: read.org }; }
     if (!identity) throw fault('ACCOUNT_UNREADABLE', '계정 정보를 읽지 못했습니다.', 409);
     const updated = await agentKeys.update(agent, input.id, { identity }); accountsChanged(); return updated;
   }

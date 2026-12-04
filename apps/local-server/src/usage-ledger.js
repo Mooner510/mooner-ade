@@ -262,12 +262,15 @@ export function createUsageLedger({ root, deviceId, now = Date.now, keyOf = (_pr
     await fs.rename(tmp, stateFile);
   };
 
+  // A Claude login that names its organization stands in for what was recorded for the person alone before (one organization: its history moves to it;
+  // a second one: the link is dropped and that older history stays under the person, since it cannot be told apart).
+  const alsoPerson = identity => { if (identity?.stable && identity.legacyKey) book.aliasSingle(identity.legacyKey, identity.accountKey); };
   const accountFor = (meta, info, source) => {
     const provider = providers.includes(meta?.agent) ? meta.agent : providers.includes(info.agent) ? info.agent : 'claude';
     const configDir = meta?.configDir || info.configDir || '';
     const auth = info.auth || meta?.auth || 'login';
     // A registered subscription token or ChatGPT account knows who it is (agent-accounts.js); the chat's folder would name the CLI login instead.
-    if (source === 'live' && info.identity?.accountKey) { book.note(info.identity); return info.identity; }
+    if (source === 'live' && info.identity?.accountKey) { book.note(info.identity); alsoPerson(info.identity); return info.identity; }
     if (auth === 'key') {
       if (source === 'live' && info.apiKey) {
         const identity = keyAccount(provider, keyOf(provider, info.apiKey));
@@ -400,6 +403,7 @@ export function createUsageLedger({ root, deviceId, now = Date.now, keyOf = (_pr
         if (!identity?.accountKey) return;
         book.note(identity);
         if (identity.stable) book.aliasSingle(dirAccountKey(identity.provider, configDir || ''), identity.accountKey);
+        alsoPerson(identity);
         await book.flush();
       });
     },
@@ -410,6 +414,7 @@ export function createUsageLedger({ root, deviceId, now = Date.now, keyOf = (_pr
         const identity = reading.identity;
         book.note(identity);
         if (identity.stable) book.aliasSingle(dirAccountKey(identity.provider, reading.account?.dir || ''), identity.accountKey);
+        alsoPerson(identity);
         const windows = (reading.windows || []).map(item => ({ key: item.key, label: item.label, percent: item.percent, resetsAt: item.resetsAt ?? null }));
         if (!windows.length && !reading.plan) return false;
         const accountKey = identity.accountKey;

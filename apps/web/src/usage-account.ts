@@ -12,11 +12,13 @@ export type UsageAccountView = {
   kind: string;
   /** Its e-mail or the tail of its key. */
   hint: string;
+  /** The Claude organization of a subscription login (one e-mail can have several), when it is known. */
+  org?: string;
 };
 
 /** `account`: the focused chat's account; none for a terminal or an editor, which read the project's CLI login. */
-export function usageAccountView(account: { label?: string; kind?: string; hint?: string } | null | undefined): UsageAccountView {
+export function usageAccountView(account: { label?: string; kind?: string; hint?: string; org?: string } | null | undefined): UsageAccountView {
   if (!account || account.kind === 'missing') return { name: accountKindWord.cli, chip: '', kind: accountKindWord.cli, hint: '' };
   const kind = account.kind as AccountKind, name = account.label?.trim() || accountKindWord[kind] || '계정';
-  return { name, chip: kind === 'cli' ? '' : name, kind: accountKindWord[kind] ?? '', hint: account.hint ?? '' };
+  return { name, chip: kind === 'cli' ? '' : name, kind: accountKindWord[kind] ?? '', hint: account.hint ?? '', ...(account.org && { org: account.org }) };
 }

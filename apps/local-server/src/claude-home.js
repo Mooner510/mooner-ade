@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { claudeAccountKey } from './usage-accounts.js';
 
 // A Claude subscription account added by signing in (`claude auth login`) runs with CLAUDE_CONFIG_DIR set to its own folder (its "home"), because
 // Claude Code keeps exactly one login per config folder: the keychain entry on macOS is named after the folder, `.credentials.json` elsewhere.
@@ -121,5 +122,5 @@ export async function readClaudeHomeIdentity(home) {
   const account = data?.oauthAccount;
   if (!account || typeof account !== 'object') return null;
   const text = value => typeof value === 'string' ? value : '';
-  return { accountKey: text(account.accountUuid) ? `claude:${account.accountUuid}` : '', email: text(account.emailAddress), plan: text(account.planDisplayName) || text(account.seatTier) };
+  return { accountKey: claudeAccountKey(text(account.accountUuid), text(account.organizationUuid)), email: text(account.emailAddress), plan: text(account.planDisplayName) || text(account.seatTier), ...(text(account.organizationName) && { org: text(account.organizationName).slice(0, 80) }) };
 }
