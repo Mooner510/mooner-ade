@@ -7,6 +7,7 @@ import { basename } from '../api';
 import { Icon, IconButton } from '../Icon';
 import { can } from '../transport';
 import { ModelTag, money, runnerMark, settled, STATUS_LABEL, STATUS_TIP, tokens } from './Board';
+import { TaskChanges } from './Changes';
 import { useFlip, usePresence } from './motion';
 import { QueueList, SpendStops } from './QueueList';
 import type { Board, BoardRunner, OrchTask, Orchestrator } from './store';
@@ -36,7 +37,7 @@ const RunnerTile = memo(function RunnerTile({ runner, selected, leaving, onOpen 
         {runner.turns > 0 && <span title="일을 받아 답한 횟수">{runner.turns}턴</span>}
         {runner.costUsd > 0 && <span title="이 러너가 쓴 비용">{money(runner.costUsd)}</span>}
         {runner.contextTokens !== undefined && runner.contextTokens > 0 && <span className="orch-tile-ctx" title={`대화 기억에 쓰고 있는 양 ${tokens(runner.contextTokens)}${runner.compactAt ? ` / ${tokens(runner.compactAt)}. 다 차면 자동으로 요약합니다` : ''}`}>
-          {tokens(runner.contextTokens)}{meter !== undefined && <i className="orch-meter" aria-hidden="true"><i style={{ transform: `scaleX(${meter})` }} /></i>}
+          기억 {tokens(runner.contextTokens)}{meter !== undefined && <i className="orch-meter" aria-hidden="true"><i style={{ transform: `scaleX(${meter})` }} /></i>}
         </span>}
         {runner.compactions !== undefined && runner.compactions > 0 && <span title="대화를 요약해 기억을 줄인 횟수">요약 {runner.compactions}회</span>}
       </span>
@@ -84,8 +85,24 @@ function ClosedRow({ task, board, selected, onTask }: { task: OrchTask; board: B
   </button></li>;
 }
 
-type Props = { orch: Orchestrator; board: Board | null; detail: DetailOf | null; onRunner(id: string): void; onTask(id: string): void; onSettings?(): void; report(cause: unknown): void };
-export const Dashboard = memo(function Dashboard({ orch, board, detail, onRunner, onTask, onSettings, report }: Props) {
+// A first request, for someone who does not know what to ask: a click puts it in the composer to be finished there, never sends it.
+const EXAMPLES = ['이 프로젝트가 어떻게 돌아가는지 설명해 줘', '버그를 찾아서 고쳐 줘: ', '테스트가 부족한 곳에 테스트를 추가해 줘', 'README를 처음 보는 사람도 알 수 있게 정리해 줘'];
+const prefill = (chatId: string, text: string) => window.dispatchEvent(new CustomEvent('ade:ui-prefill', { detail: { chatId, text, replace: true } }));
+
+// The last finished task while nothing else is open: what it did and what it changed in front, instead of one line at the end of an empty screen.
+function LatestResult({ task, board, onTask, ask }: { task: OrchTask; board: Board; onTask(id: string): void; ask?(text: string): void }) {
+  const cost = task.runnerIds.reduce((sum, id) => sum + (board.runners.find(runner => runner.id === id)?.costUsd ?? 0), 0);
+  return <section className="orch-latest" data-flip={`l:${task.id}`} data-status={task.status} aria-label="방금 끝난 일">
+    <header><Icon name={task.status === 'done' ? 'check' : task.status === 'failed' ? 'error' : 'x'} size={14} /><small>방금 끝난 일</small><strong>{task.title}</strong>
+      <em data-status={task.status} title={STATUS_TIP[task.status]}>{STATUS_LABEL[task.status]}</em>{cost > 0 && <small title="이 작업의 러너가 쓴 비용">{money(cost)}</small>}</header>
+    {task.summary && <p className="orch-latest-summary">{task.summary}</p>}
+    <TaskChanges orchId={board.id} task={task} ask={ask} compact />
+    <footer><button type="button" onClick={() => onTask(task.id)}>자세히 보기<Icon name="chevronRight" size={13} /></button><small>이어서 할 일은 아래 입력창에 적으세요</small></footer>
+  </section>;
+}
+
+type Props = { orch: Orchestrator; board: Board | null; detail: DetailOf | null; onRunner(id: string): void; onTask(id: string): void; onSettings?(): void; report(cause: unknown): void; ask?(text: string): void };
+export const Dashboard = memo(function Dashboard({ orch, board, detail, onRunner, onTask, onSettings, report, ask }: Props) {
   const groups = useMemo<Group[]>(() => {
     if (!board) return [];
     const byId = new Map(board.runners.map(runner => [runner.id, runner]));
@@ -104,6 +121,8 @@ export const Dashboard = memo(function Dashboard({ orch, board, detail, onRunner
   const live = board?.runners.filter(runner => runner.state !== 'archived') ?? [];
   const working = live.filter(runner => runner.status === 'working').length, asking = orch.needs; // what waits in 확인 필요 above the composer, the orchestrator's own questions too
   const empty = Boolean(board) && !groups.length && !closed.length && !board!.queue.length && !board!.stops.length;
+  // Nothing open: the last finished task leads the screen; the others stay one row each below it.
+  const latest = !groups.length && closed.length ? closed[0] : undefined, earlier = latest ? closed.slice(1) : closed;
 
   return <div ref={box} className="orch-dash" aria-label="대시보드">
     <header className="orch-dash-head">
@@ -123,11 +142,13 @@ export const Dashboard = memo(function Dashboard({ orch, board, detail, onRunner
         <li><Icon name="hub" size={14} /><span>러너(작업을 맡은 AI 채팅)가 프로젝트에서 일하고, 러너마다 진행 상황이 여기에 보여요</span></li>
         <li><Icon name="bell" size={14} /><span>승인이나 답이 필요하면 입력창 바로 위 확인 필요에 모여요</span></li>
       </ol>
+      {can('chat/send') && <div className="orch-examples" aria-label="이렇게 시작해 보세요"><small>이렇게 시작해 보세요</small>{EXAMPLES.map(text => <button type="button" key={text} onClick={() => prefill(orch.chatId, text)}>{text.replace(/: $/, '')}</button>)}</div>}
     </div>}
     {shown.map(({ item, key, leaving }) => <TaskGroup key={key} group={item} leaving={leaving} detail={detail} onRunner={onRunner} onTask={onTask} />)}
-    {closed.length > 0 && <section className="orch-group orch-done" data-flip="g:~closed" aria-label="끝난 작업">
-      <header className="orch-group-head" data-loose=""><span className="orch-group-title">끝난 작업</span><small>{closed.length}</small></header>
-      <ul className="orch-closed-list">{closed.map(task => <ClosedRow key={task.id} task={task} board={board!} selected={detail?.kind === 'task' && detail.id === task.id} onTask={onTask} />)}</ul>
+    {latest && <LatestResult task={latest} board={board!} onTask={onTask} ask={ask} />}
+    {earlier.length > 0 && <section className="orch-group orch-done" data-flip="g:~closed" aria-label="끝난 작업">
+      <header className="orch-group-head" data-loose=""><span className="orch-group-title">{latest ? '이전에 끝난 작업' : '끝난 작업'}</span><small>{earlier.length}</small></header>
+      <ul className="orch-closed-list">{earlier.map(task => <ClosedRow key={task.id} task={task} board={board!} selected={detail?.kind === 'task' && detail.id === task.id} onTask={onTask} />)}</ul>
     </section>}
   </div>;
 });

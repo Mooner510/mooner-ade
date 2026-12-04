@@ -89,6 +89,8 @@
 .orch-body[data-float][data-engaged] .chat-pane[data-embed=orchestrator] .chat-scroll { pointer-events: auto; user-select: auto; --orch-veil: 1; --orch-solid: calc(100% - 56px); --orch-reach: 100%;
   background-color: color-mix(in srgb, var(--bg) 66%, transparent);
   -webkit-backdrop-filter: blur(18px) saturate(1.15); backdrop-filter: blur(18px) saturate(1.15); }
+.orch-body[data-float][data-unread] .chat-pane[data-embed=orchestrator] .chat-scroll { --orch-veil: 1; --orch-solid: 240px; --orch-reach: 320px;
+  background-color: color-mix(in srgb, var(--bg) 66%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.15); backdrop-filter: blur(18px) saturate(1.15); }
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll::after { display: none; }
 /* No scrollbar on the glass: the feathered edge half-erased it into a ghost stripe. The wheel scrolls it, and the jump button brings the end back. */
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll::-webkit-scrollbar { display: none; }
@@ -229,8 +231,46 @@
 .orch-closed > span { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
 .orch-closed > small { flex: none; color: var(--faint); font-variant-numeric: tabular-nums; }
 .orch-closed > .orch-closed-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* First requests to try, on the empty screen: a click fills the composer. */
+.orch-examples { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; max-width: 520px; margin-top: 10px; }
+.orch-examples > small { flex-basis: 100%; color: var(--faint); font-size: 11px; }
+.orch-examples > button { min-height: 28px; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px; background: none; color: var(--muted); font-size: 12px; transition: background-color .3s var(--orch-soft), color .3s var(--orch-soft), border-color .3s var(--orch-soft); }
+.orch-examples > button:hover { background: var(--hover); color: var(--fg); border-color: var(--border-strong); }
+/* The last finished task, while nothing else is open. */
+.orch-latest { display: flex; flex-direction: column; gap: 10px; max-width: 760px; padding: 16px 18px; border: 1px solid var(--border); border-radius: 12px; background: color-mix(in srgb, var(--fg) 3%, transparent); animation: orch-fade 900ms var(--orch-soft) backwards; }
+.orch-latest > header { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: nowrap; }
+.orch-latest > header > .icon { flex: none; color: var(--add); }
+.orch-latest[data-status=failed] > header > .icon { color: var(--error); }
+.orch-latest[data-status=cancelled] > header > .icon { color: var(--faint); }
+.orch-latest > header > small { flex: none; color: var(--faint); font-size: 11px; }
+.orch-latest > header > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 650; }
+.orch-latest > header > em { flex: none; font-style: normal; font-size: 11px; color: var(--muted); }
+.orch-latest-summary { margin: 0; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg); }
+.orch-latest > footer { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.orch-latest > footer > button { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: none; color: var(--fg); font-size: 12px; }
+.orch-latest > footer > button:hover { background: var(--hover); }
+.orch-latest > footer > small { color: var(--faint); font-size: 11px; }
+/* What a task changed: the files with their lines, a file's diff, the merge state. */
+.orch-change { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.orch-change-head { margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.orch-change-head > code { padding: 1px 6px; border-radius: 6px; background: var(--hover); color: var(--muted); font-size: 11px; }
+.orch-change-head > button { margin-left: auto; min-height: 26px; padding: 0 12px; border-radius: 8px; font-size: 12px; }
+.orch-change-head > .orch-muted { margin-left: auto; }
+.orch-merged { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-style: normal; color: var(--add); }
+.orch-lines { display: inline-flex; gap: 6px; font-variant-numeric: tabular-nums; font-size: 11px; color: var(--faint); }
+.orch-lines > [data-add] { color: var(--add); } .orch-lines > [data-del] { color: var(--del); }
+.orch-change-files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.orch-change-files > li > button { width: 100%; display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 26px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--fg); font-size: 12px; text-align: left; }
+.orch-change-files > li > button:hover { background: var(--hover); }
+.orch-change-files > li > button > .icon { flex: none; color: var(--faint); }
+.orch-change-files .orch-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font-family: var(--mono, ui-monospace, monospace); }
+.orch-diff { margin: 2px 0 6px; max-height: 360px; overflow: auto; padding: 8px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--input); font: 12px/1.5 var(--mono, ui-monospace, monospace); white-space: pre; }
+.orch-diff > span { display: block; padding: 0 10px; }
+.orch-diff > [data-kind=add] { background: color-mix(in srgb, var(--add) 14%, transparent); color: var(--fg); }
+.orch-diff > [data-kind=del] { background: color-mix(in srgb, var(--del) 14%, transparent); color: var(--fg); }
+.orch-diff > [data-kind=hunk] { color: var(--faint); }
 @media (prefers-reduced-motion: reduce) {
-  .orch-dash-notes, .orch-dash-empty, .orch-group, .orch-tile-slot, .orch-tile-line, .orch-group-now { animation: none; }
+  .orch-dash-notes, .orch-dash-empty, .orch-group, .orch-tile-slot, .orch-tile-line, .orch-group-now, .orch-latest { animation: none; }
   .orch-tile[data-tone=work]::after { animation: none; opacity: .5; }
   .orch-tile, .orch-tile-slot, .orch-group, .orch-progress > i, .orch-meter > i, .orch-group-open > .icon { transition: none; }
   .orch-tile:hover { transform: none; }

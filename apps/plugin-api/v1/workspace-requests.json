@@ -118,6 +118,8 @@
     "orch/runner/view": "id runner",
     "orch/settings/set": "settings",
     "orch/state": "",
+    "orch/task/changes": "id task",
+    "orch/task/diff": "id task runner path",
     "orch/update": "id title order archived",
     "orch/usage": "id fresh",
     "picker/parent": "",

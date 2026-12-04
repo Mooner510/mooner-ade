@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createOrchStore } from '../apps/local-server/src/orchestration/store.js';
-import { createRunners } from '../apps/local-server/src/orchestration/runners.js';
+import { aboveDefault, createRunners } from '../apps/local-server/src/orchestration/runners.js';
 import { createInbox } from '../apps/local-server/src/orchestration/inbox.js';
 import { createLedger, TASKS } from '../apps/local-server/src/orchestration/ledger.js';
 import { orchestrationSettings, orchConfig } from '../apps/local-server/src/orchestration/settings.js';
@@ -24,7 +24,7 @@ async function rig(t) {
   const settings = orchestrationSettings({ devFolders: [path.join(root, 'dev')], devFoldersSet: true, runners: { maxActive: 4, keepDays: 7 } });
   const store = createOrchStore({ root: path.join(root, 'data'), now: () => clock });
   const entry = await store.create({ title: '오케', agent: 'claude', config: orchConfig({ access: 'manual', projects: [allowed] }) });
-  const projects = new Map(), timers = [], changes = [], opened = [];
+  const projects = new Map(), timers = [], changes = [], opened = [], hooks = {};
   const fakeChat = (project, id, { agent }) => {
     const events = []; let role = '', orch = '', status = 'idle';
     const chat = { agent, sent: [], busTag: () => `tag-${id}`, role: () => role, orch: () => orch, setRole: async (next, owner) => { role = next; orch = owner; }, setCompactWindow: async value => { chat.compactWindow = value; }, setIdleCompact: async value => { chat.idleCompact = value; }, setWorktreeBase: async value => { chat.worktreeBase = value; },
@@ -42,16 +42,16 @@ async function rig(t) {
   const runners = createRunners({ store, now: () => clock, newId: () => `runner-${++ids}`.padEnd(12, '0'), setTimer: (run, ms) => { const timer = { run, ms, unref() {} }; timers.push(timer); return timer; }, clearTimer: timer => { const at = timers.indexOf(timer); if (at >= 0) timers.splice(at, 1); },
     host: { settings: () => settings, project: async folder => { const id = `p-${path.basename(folder)}`; if (!projects.has(id)) projects.set(id, { id, root: folder, chats: new Map() }); return projects.get(id); },
       projectById: id => projects.get(id), chat: chatAt, openChat: async (project, id, options) => { opened.push(options); return project.chats.get(id) ?? fakeChat(project, id, options); }, closeChat: async (project, id) => { project.chats.delete(id); },
-      orchestratorChat: async () => orchChat, account: async () => ({ account: 'cli', auth: 'login' }), events: async () => [], git: async () => null, message: formatMessage, changed,
+      orchestratorChat: async () => orchChat, account: async () => ({ account: 'cli', auth: 'login' }), events: async () => [], git: async () => hooks.git ?? null, message: formatMessage, changed,
       waiting: orchId => inbox.waiting(orchId), retired: (orchId, runnerId) => inbox.dropRunner(orchId, runnerId), findTask: (orchId, token) => ledger.find(orchId, token), linkTask: (orchId, taskId, runnerId) => ledger.link(orchId, taskId, runnerId), ledgerView: orchId => ledger.view(orchId),
-      createTask: (orchId, args) => ledger.upsert(orchId, args), stepsText: (orchId, taskId) => ledger.stepsText(orchId, taskId) } });
+      createTask: (orchId, args) => ledger.upsert(orchId, args), stepsText: (orchId, taskId) => ledger.stepsText(orchId, taskId), headOf: async () => hooks.startHead ?? null } });
   inbox = createInbox({ store, now: () => clock, host: { chat: chatAt, orchestratorChat: async () => orchChat, runnerChat: (orchId, runnerId) => runners.chatOf(orchId, runnerId), changed, member: () => null } });
-  ledger = createLedger({ store, now: () => clock, newId: () => `task-${++ids}`.padEnd(10, '0'), host: { runners: orchId => runners.brief(orchId), changed } });
+  ledger = createLedger({ store, now: () => clock, newId: () => `task-${++ids}`.padEnd(10, '0'), host: { runners: orchId => runners.brief(orchId), changed, markOf: async (who, since) => hooks.mark?.(who, since) ?? null } });
   const caller = { projectId: 'home', chatId: entry.chatId, role: 'orchestrator', orch: entry.id };
   const call = (name, args = {}, who = caller) => callTool(who, name, args).then(answer => answer.value);
   const fire = async () => { for (const timer of timers.splice(0)) await timer.run(); await new Promise(resolve => setImmediate(resolve)); };
   const settled = () => new Promise(resolve => setTimeout(resolve, 80));
-  return { allowed, store, entry, runners, ledger, orchChat, call, fire, settled, changes, opened, notices: () => changes.flat(), projects, tick: ms => { clock += ms; },
+  return { allowed, store, entry, runners, ledger, orchChat, call, fire, settled, changes, opened, hooks, notices: () => changes.flat(), projects, tick: ms => { clock += ms; },
     as: runnerId => ({ projectId: 'p-allowed', chatId: runnerId, role: 'runner', orch: entry.id }) };
 }
 
@@ -326,4 +326,65 @@ test('a runner that answers on a task without task_done: the orchestrator is tol
   await r.settled(); await r.fire();
   assert.match(r.orchChat.sent.at(-1).text, /ended its turn\. It sent no task_done and its task "MCP 설명" is still open: if its last words finish it, close it with task_upsert[^\n]*Its last words: "MCP는/);
   assert.equal((await r.store.ledger(r.entry.id)).tasks[0].status, 'active', 'ADE does not close it on a guess');
+});
+
+test('new work for a runner whose task is closed is a task of its own, so the board shows every follow-up', async t => {
+  const r = await rig(t);
+  const first = await r.call('runner_start', { project: r.allowed, task: '번호 버그를 고쳐라', new_task: { title: '번호 버그', steps: ['고치기'] } });
+  await r.call('task_done', { summary: '고쳤습니다.' }, r.as(first.runner));
+  // Measured: the follow-up went to the same runner with no task, and the board kept showing only the first task.
+  await assert.rejects(r.call('runner_send', { runner: first.runner, message: 'undone 명령도 추가해라' }), { code: 'INVALID_INPUT', message: /"번호 버그" is done[^]*new_task/ });
+  await assert.rejects(r.call('runner_send', { runner: first.runner, message: 'x', task_id: first.task, new_task: { title: 'y' } }), { code: 'INVALID_INPUT' }, 'one or the other');
+  const next = await r.call('runner_send', { runner: first.runner, message: 'undone 명령도 추가해라', new_task: { title: 'undone 명령', steps: ['명령 추가', '테스트'] } });
+  const ledger = await r.store.ledger(r.entry.id), made = ledger.tasks.find(task => task.id === next.task);
+  assert.deepEqual([made.title, made.status, made.runnerIds, ledger.runners[0].taskId], ['undone 명령', 'active', [first.runner], next.task], 'made in the same call, the runner moved onto it');
+  const chat = r.projects.get('p-allowed').chats.get(first.runner);
+  assert.match(chat.sent.at(-1).text, /undone 명령도 추가해라\n\nSteps of your task[^]*1\. \[ \] 명령 추가\n2\. \[ \] 테스트/);
+  // While its task is open, answers and corrections need no task.
+  assert.equal((await r.call('runner_send', { runner: first.runner, message: '테스트 이름은 한국어로' })).status, 'sent');
+  assert.match(toolsFor('orchestrator').find(tool => tool.name === 'runner_send').description, /new_task makes one in the same call/);
+  assert.match(ORCHESTRATOR_PROMPT, /also when it goes to a runner that already worked: give runner_send a new_task/);
+  assert.match(RUNNER_PROMPT, /in the language of the user's own messages[^\n]*even when your orchestrator writes to you in another: task_done's summary/, 'measured: runners reported in English to a Korean user');
+  assert.match(ORCHESTRATOR_PROMPT, /When you still give them to one runner[^\n]*say why in a few words/);
+  // Measured with a small orchestrator: the prompt alone did not make it say why; the note at the moment of its reply did.
+  assert.match(made.note ?? next.note, /gave them all to this one runner, say why/);
+  // Measured: a runner in a shared folder branched its next task from its earlier unmerged branch, and the two tasks' commits mixed.
+  assert.match(RUNNER_PROMPT, /New work on a new task starts from the project's main branch, not from the branch of your earlier work/);
+});
+
+test('a model or effort above the user\'s runner default needs a reason, as opus does', async t => {
+  const r = await rig(t); // the default here: sonnet, medium
+  await assert.rejects(r.call('runner_start', { project: r.allowed, task: 'x', effort: 'high' }), { code: 'INVALID_INPUT', message: /effort high \(default medium\) costs more than the user's runner default/ });
+  await r.call('runner_start', { project: r.allowed, task: 'x', effort: 'high', reason: '여러 모듈의 경합 조건' });
+  await r.call('runner_start', { project: r.allowed, task: 'x', model: 'haiku', effort: 'low' }); // cheaper: no reason
+  assert.deepEqual(aboveDefault('claude', { model: 'sonnet' }, { model: 'haiku', effort: 'low' }), ['model sonnet (default haiku)'], 'measured: Sonnet picked over a Haiku default');
+  assert.deepEqual(aboveDefault('claude', { model: 'claude-haiku-5-5', effort: 'low' }, { model: 'haiku', effort: 'low' }), []);
+  assert.deepEqual(aboveDefault('claude', { model: 'sonnet' }, { model: '', effort: 'medium' }), [], 'the CLI\'s own default model is not ranked');
+  assert.deepEqual(aboveDefault('codex', { effort: 'high' }, { model: '', effort: 'low' }), ['effort high (default low)']);
+  assert.deepEqual(aboveDefault('cursor', { effort: 'high' }, undefined), []);
+  const decisions = (await r.store.readJournal(r.entry.id, 50)).filter(item => item.kind === 'decision');
+  assert.match(decisions.at(-1).text, /high \(여러 모듈의 경합 조건\)/, 'the reason is kept');
+});
+
+test('task_done marks the commits the runner made for its task; a later task starts where the last one ended', async t => {
+  const r = await rig(t);
+  r.hooks.startHead = 'a'.repeat(40); r.hooks.git = { branch: 'main', dirty: 0 };
+  const one = await r.call('runner_start', { project: r.allowed, task: '번호', new_task: { title: '번호 버그' } });
+  const asked = [];
+  r.hooks.mark = (who, since) => { asked.push(since); return { root: r.allowed, branch: 'fix', from: since[0], to: 'b'.repeat(40) }; };
+  await r.call('task_done', { summary: '끝' }, r.as(one.runner));
+  let ledger = await r.store.ledger(r.entry.id);
+  assert.deepEqual(asked[0], ['a'.repeat(40)], 'its first task starts at the commit it started on');
+  assert.deepEqual(ledger.tasks[0].changes, [{ runner: one.runner, root: r.allowed, branch: 'fix', from: 'a'.repeat(40), to: 'b'.repeat(40) }]);
+  const two = await r.call('runner_send', { runner: one.runner, message: '다음', new_task: { title: 'done 명령' } });
+  r.hooks.mark = (who, since) => { asked.push(since); return { root: r.allowed, branch: 'fix', from: since[0], to: 'c'.repeat(40) }; };
+  await r.call('task_done', { summary: '끝' }, r.as(one.runner));
+  ledger = await r.store.ledger(r.entry.id);
+  assert.deepEqual(asked[1], ['b'.repeat(40), 'a'.repeat(40)], 'the next task starts where the last report ended');
+  assert.deepEqual(ledger.tasks.find(task => task.id === two.task).changes.map(item => [item.from[0], item.to[0]]), [['b', 'c']]);
+  // No commit for a task (from = to): nothing is marked.
+  const three = await r.call('runner_send', { runner: one.runner, message: '조사만', new_task: { title: '조사' } });
+  r.hooks.mark = () => ({ root: r.allowed, branch: 'fix', from: 'c'.repeat(40), to: 'c'.repeat(40) });
+  await r.call('task_done', { summary: '조사 끝' }, r.as(one.runner));
+  assert.equal((await r.store.ledger(r.entry.id)).tasks.find(task => task.id === three.task).changes, undefined);
 });

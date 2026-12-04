@@ -14,6 +14,7 @@ import { setDrawer, useMobile } from '../mobile';
 import { QuickInput, type QuickItem, type QuickRequest } from '../QuickInput';
 import type { Hub } from '../Workspace';
 import { TaskDetail } from './Board';
+import { askOrchestrator } from './Changes';
 import { Dashboard, type DetailOf } from './Dashboard';
 import { useLinger } from './motion';
 import { useFileChips, useLinkChips } from './chips';
@@ -137,12 +138,22 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     return () => document.removeEventListener('keydown', onKey);
   }, [active, panel?.kind, closeDetail]);
 
+  // What the screen asks of the orchestrator in the user's words (merging a task's changes): sent in its conversation as if typed.
+  const chatId = current?.chatId, ask = useCallback((text: string) => { if (chatId) askOrchestrator(chatId, text); }, [chatId]);
   // ---- the floating conversation: it rises, as glass, while the pointer is near it or it has the focus ----
   const floating = !mobile, body = useRef<HTMLDivElement>(null), talk = useRef<HTMLDivElement>(null);
   // The body is there only once there is an orchestrator to show (it is not on the first paint after a load): the listener waits for it.
   const near = useNearChat(talk, body, floating && active && list.length > 0);
   const [focusIn, setFocusIn] = useState(false);
   const engaged = near || focusIn || (floating && !hasBoard);
+  // An answer that arrived while the user looked elsewhere (measured: a finished task's report sat at 24% under the board, unread) stays clear,
+  // its last lines over the board, until the user comes to the conversation.
+  const [unread, setUnread] = useState(false), wasBusy = useRef(false), engagedNow = useRef(engaged);
+  engagedNow.current = engaged;
+  const orchStatus = current?.status;
+  useEffect(() => { const busy = orchStatus === 'working'; if (wasBusy.current && !busy && !engagedNow.current) setUnread(true); wasBusy.current = busy; }, [orchStatus]);
+  useEffect(() => { if (engaged) setUnread(false); }, [engaged]);
+  useEffect(() => { setUnread(false); wasBusy.current = false; }, [current?.id]);
   // "확인 필요" sits right above the composer (ChatPane `dockTop`): a slot each conversation keeps, filled by a portal so the chat itself is not rendered again.
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -177,10 +188,10 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     {error && !state && <div className="orch-fail" role="alert"><span>{error}</span><button type="button" className="secondary" onClick={() => void refreshOrchestration()}>다시 시도</button></div>}
     {nothing && <div className="orch-empty" role="status"><span>아직 오케스트레이터가 없어요. PC나 제어 권한으로 연결한 기기에서 만들 수 있어요.</span></div>}
     {!watching && state && !list.length && <NewOrchestrator first projects={projects} devFolders={devFolders} onDevFolders={saveDevFolders} onDone={onSelect} report={report} />}
-    {state && list.length > 0 && <div ref={body} className="orch-body" data-board={hasBoard || undefined} data-float={floating || undefined} data-engaged={(floating && engaged) || undefined} data-mpane={mobile ? shownPane : undefined}>
+    {state && list.length > 0 && <div ref={body} className="orch-body" data-board={hasBoard || undefined} data-float={floating || undefined} data-engaged={(floating && engaged) || undefined} data-unread={(floating && unread && !engaged) || undefined} data-mpane={mobile ? shownPane : undefined}>
       <div className="orch-main">
         {mobile && inbox}
-        {current && <Dashboard orch={current} board={board} detail={showPanel ? open : null} onRunner={readRunner} onTask={openTask} onSettings={() => openOrchConfig(current.id)} report={report} />}
+        {current && <Dashboard orch={current} board={board} detail={showPanel ? open : null} onRunner={readRunner} onTask={openTask} onSettings={() => openOrchConfig(current.id)} report={report} ask={ask} />}
       </div>
       <div ref={talk} className="orch-talk" data-agent={current?.agent}
         onFocus={() => setFocusIn(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusIn(false); }}>
@@ -191,7 +202,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
       {showPanel && showPanel.kind !== 'runner' && board && <>
         <div className="orch-drawer-backdrop" aria-hidden="true" data-leaving={!panel || undefined} onClick={closeDetail} />
         <aside className="orch-drawer orch-panel" role="complementary" aria-label={showPanel.kind === 'task' ? '작업 상세' : '프로젝트 상세'} data-leaving={!panel || undefined} inert={!panel || undefined}>
-          {showPanel.kind === 'task' ? <TaskDetail key={showPanel.task.id} board={board} task={showPanel.task} onRunner={readRunner} onClose={closeDetail}><TaskReports board={board} task={showPanel.task} home={home} settings={settings} onDiffLayout={setDiffLayout} /></TaskDetail>
+          {showPanel.kind === 'task' ? <TaskDetail key={showPanel.task.id} board={board} task={showPanel.task} onRunner={readRunner} onClose={closeDetail} ask={ask}><TaskReports board={board} task={showPanel.task} home={home} settings={settings} onDiffLayout={setDiffLayout} /></TaskDetail>
             : <ProjectDetail key={showPanel.project.root} board={board} project={showPanel.project} onClose={closeDetail} report={report} />}
         </aside>
       </>}

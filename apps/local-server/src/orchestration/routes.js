@@ -24,6 +24,8 @@ import { fault, text } from '../files.js';
 import { noticeHead } from './wake.js';
 import { proposal } from './suggest.js';
 import { ORCH_AGENTS, effective, orchConfig } from './settings.js';
+import { pick } from './ledger.js';
+import { changesOf, fileDiff } from './changes.js';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 // The built-in remote access plugin: what it sends is the user's own (index.js route).
@@ -143,6 +145,14 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     if (action === 'orch/ask/answer') return inbox.answer(id, text(input.ask, '질문 ID', 64), input.answer);
     if (action === 'orch/ask/dismiss') return inbox.dismiss(id, text(input.ask, '질문 ID', 64));
     if (action === 'orch/board') return board.board(id);
+    // What a task changed (changes.js): the files of each runner's commits for it and whether they are on the main branch; one file's diff.
+    if (action === 'orch/task/changes' || action === 'orch/task/diff') {
+      const task = pick((await store.ledger(id)).tasks, text(input.task, '작업 ID', 64), 'task'), marks = task.changes ?? [];
+      if (action === 'orch/task/changes') return { task: task.id, changes: await Promise.all(marks.map(async mark => ({ runner: mark.runner, branch: mark.branch, ...(await changesOf(mark.root, mark) ?? { files: [], missing: true }) }))) };
+      const mark = marks.find(item => item.runner === input.runner), diff = mark && await fileDiff(mark.root, mark, text(input.path, '파일 경로', 1000));
+      if (!diff) throw fault('NOT_FOUND', '변경을 찾을 수 없습니다.', 404);
+      return diff;
+    }
     // What is left to spend, as the orchestrator's `usage` tool reads it (the status bar of the mode shows it).
     if (action === 'orch/usage') return limits.usage(id, { fresh: input.fresh === true });
     // The drawer that reads a runner's conversation opens it, and lets it go when it closes.

@@ -87,8 +87,9 @@ test('a handed-over chat is never closed or deleted: it is not parked when done,
   const { callTool } = await import('../apps/local-server/src/orchestration/tools.js');
   await callTool(caller, 'runner_close', { runner: 'chat-0' });
   assert.deepEqual([chats[0].closed, chats[0].role(), (await r.store.ledger(orchId)).runners.find(item => item.id === 'chat-0').state], [null, '', 'parked']);
-  // More work for it takes it back as a runner, in the same open tab.
-  await callTool(caller, 'runner_send', { runner: 'chat-0', message: '하나 더' });
+  // More work for it (its task is done, so the work is a task of its own) takes it back as a runner, in the same open tab.
+  await assert.rejects(callTool(caller, 'runner_send', { runner: 'chat-0', message: '하나 더' }), { code: 'INVALID_INPUT' });
+  await callTool(caller, 'runner_send', { runner: 'chat-0', message: '하나 더', new_task: { title: '하나 더' } });
   assert.deepEqual([chats[0].role(), chats[0].adopted(), chats[0].sent.at(-1).by], ['runner', true, 'plugin']);
   assert.ok(home);
 

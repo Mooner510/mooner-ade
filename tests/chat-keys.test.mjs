@@ -170,6 +170,11 @@ test('placeholder by situation, with the user\'s keys and nothing extra when tip
   assert.ok(idle.some(line => line.includes('<find>')) && idle.every(line => !line.includes('{')));
   assert.equal(composerPlaceholder({ ...base, tips: false, turns: 2 }, keys), '작업을 설명하거나 질문하세요, !명령으로 셸 실행');
   assert.ok(IDLE_LINES.length >= 3);
+  // The orchestrator's conversation: what to say to it, never a shell command or a key.
+  const orch = { ...base, orchestrator: true };
+  assert.equal(composerPlaceholder(orch, keys), '무엇을 맡길까요? 여러 가지를 한 번에 적어도 나눠서 맡겨요');
+  assert.ok([1, 2, 3].map(turns => composerPlaceholder({ ...orch, turns }, keys)).every(line => !/[!{<]|셸/.test(line.replace(/"[^"]*"/g, ''))));
+  assert.equal(composerPlaceholder({ ...orch, busy: true }, keys), 'Enter: 지금 끼워 넣기, Tab: 끝난 뒤 보내기, Esc: 중단', 'while it answers, the same keys as any chat');
   // No keyboard (the phone): no key names in any situation, and the feature lines (all keys) are not shown.
   const phone = { ...base, noKeyboard: true };
   for (const input of [phone, { ...phone, busy: true }, { ...phone, busy: true, foldIn: false, agent: 'cursor' }, { ...phone, stash: true }, { ...phone, turns: 2 }])

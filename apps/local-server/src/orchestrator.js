@@ -66,7 +66,7 @@ const statusPath = line => line.startsWith('1 ') ? line.split(' ').slice(8).join
 // Branch, uncommitted files, and commits no remote has (a branch never pushed counts too). No remote at all: nothing counts as unpushed.
 // Whether a folder's repository has a remote rarely changes: asked once a minute per folder, not on every overview.
 const remotesSeen = new Map(), REMOTES_KEEP = 60_000;
-async function hasRemotes(cwd) {
+export async function hasRemotes(cwd) {
   const seen = remotesSeen.get(cwd);
   if (seen && Date.now() - seen.at < REMOTES_KEEP) return seen.has;
   const has = Boolean((await git(cwd, ['remote']))?.trim());
@@ -173,8 +173,11 @@ export function finishRequest(policy, flags = []) {
 }
 
 // The same policy as the one line ADE writes into the header of a runner's task ("ADE verified: finish: ..."): what the runner may do with finished work.
-export function finishLine(policy) {
+// `remote: false`: the repository has no remote, so pushing (and a pull request) is impossible: the runner commits only, instead of trying and
+// reporting a failed push after every task (measured on a fresh `git init` project with the default "push").
+export function finishLine(policy, { remote = true } = {}) {
   const { policy: done, prBase, note } = finishPolicy(policy);
+  if (!remote && (done === 'push' || done === 'pr')) return finishLine({ policy: 'commit', note }).replace('; do not push', '; this repository has no remote, so there is nothing to push');
   const line = {
     report: 'do not commit; report what is done and what is left uncommitted',
     commit: 'commit your finished work on your own working branch; do not push',

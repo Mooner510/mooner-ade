@@ -36,7 +36,9 @@ export function noticeLine(line: string): NoticeLine | null {
   const runner = RUNNER.exec(line), who = runner?.[1] || undefined, rest = runner ? line.slice(runner[0].length) : line;
   if (runner) {
     const report = /\breported (done|blocked|failed)\b/.exec(rest);
-    if (report) return report[1] === 'done' ? { who, what: '완료', tone: 'done' } : report[1] === 'blocked' ? { who, what: '막힘', tone: 'fail' } : { who, what: '실패', tone: 'fail' };
+    // A runner keeps the name of its first task; a report names the task it was about (runners.js), and that is what the user knows it by.
+    const task = /\b(?:ADE closed its task|Its task) "([^"]*)"/.exec(rest)?.[1] || who;
+    if (report) return report[1] === 'done' ? { who: task, what: '완료', tone: 'done' } : report[1] === 'blocked' ? { who: task, what: '막힘', tone: 'fail' } : { who: task, what: '실패', tone: 'fail' };
     if (/ It asked the user /.test(rest)) return { who, what: '질문 대기', tone: 'ask' };
     const stopped = /\bstopped \((\w+)/.exec(rest);
     if (stopped) return { who, what: stopped[1] === 'error' ? '에러로 멈춤' : /limit|usage|rate/i.test(rest) ? '한도 도달' : '중단', tone: 'fail' };

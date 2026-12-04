@@ -314,9 +314,9 @@ test('a notice of ADE says who did what, one line each, and falls back to the co
     'something new ADE says one day'
   ], 1));
   const lines = noticeLines(notice.text);
-  assert.deepEqual(lines.map(noticeLabel), ['「로그인 수정」 완료', '「결제 테스트」 질문 대기', '「빌드」 에러로 멈춤', '「문서」 범위 밖 파일 변경', '「조사」 12분째 출력 없음', '사용 한도 도달'], 'an unknown line and the held-back count are left out');
+  assert.deepEqual(lines.map(noticeLabel), ['「로그인」 완료', '「결제 테스트」 질문 대기', '「빌드」 에러로 멈춤', '「문서」 범위 밖 파일 변경', '「조사」 12분째 출력 없음', '사용 한도 도달'], 'a report names its task, not the runner name (its first task); an unknown line and the held-back count are left out');
   assert.deepEqual(lines.map(line => line.tone), ['done', 'ask', 'fail', 'warn', 'warn', 'fail']);
-  assert.equal(noticePreview(notice), '「로그인 수정」 완료 외 5건');
+  assert.equal(noticePreview(notice), '「로그인」 완료 외 5건');
   assert.equal(noticeLabel(noticeLines('- runner 1a2b3c4d "' + '가'.repeat(40) + '" (claude, web) reported failed: "x".')[0]), `「${'가'.repeat(27)}…」 실패`);
   assert.equal(noticeLines('- something else'), null);
   assert.equal(noticePreview(parseAdeNotice(wakeText('', ['something else']))), 'ADE 알림 1건');

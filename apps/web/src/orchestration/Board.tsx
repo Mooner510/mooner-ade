@@ -6,6 +6,7 @@ import { memo, type ReactNode } from 'react';
 import { basename } from '../api';
 import { effortLabel, effortLevel, effortStyle, modelColor, shortModel } from '../chat-model';
 import { Icon, IconButton, SettingGlyph, type IconName } from '../Icon';
+import { TaskChanges } from './Changes';
 import type { Board, BoardRunner, OrchTask, TaskStep } from './store';
 
 export const STATUS_LABEL: Record<OrchTask['status'], string> = { active: '진행 중', waiting: '대기 중', done: '완료', failed: '실패', cancelled: '취소' };
@@ -66,7 +67,8 @@ export function StepProgress({ steps }: { steps: TaskStep[] }) {
 
 
 // The selected task in full: its summary, every step, and each runner with what it costs and where it stands. The report of a task is shown here too.
-export const TaskDetail = memo(function TaskDetail({ board, task, onRunner, onPick, onClose, children }: { board: Board; task: OrchTask; onRunner(id: string): void; onPick?(): void; onClose?(): void; children?: ReactNode }) {
+// `ask`: a request to the orchestrator in the user's words (merging what the task changed).
+export const TaskDetail = memo(function TaskDetail({ board, task, onRunner, onPick, onClose, ask, children }: { board: Board; task: OrchTask; onRunner(id: string): void; onPick?(): void; onClose?(): void; ask?(text: string): void; children?: ReactNode }) {
   const runners = task.runnerIds.map(id => board.runners.find(runner => runner.id === id)).filter((runner): runner is BoardRunner => Boolean(runner));
   const decisions = board.decisions.filter(item => item.task === task.id), cost = runners.reduce((sum, runner) => sum + runner.costUsd, 0);
   return <section className="orch-detail" aria-label="작업 상세">
@@ -74,6 +76,7 @@ export const TaskDetail = memo(function TaskDetail({ board, task, onRunner, onPi
     <div className="orch-detail-scroll">
       {task.summary && <p className="orch-summary">{task.summary}</p>}
       <Steps steps={task.steps} />
+      <TaskChanges orchId={board.id} task={task} ask={ask} />
       {runners.length > 0 && <section className="orch-detail-part" aria-label="맡은 러너"><h3>맡은 러너</h3><ul className="orch-runner-rows">{runners.map(runner => {
         const mark = runnerMark(runner);
         return <li key={runner.id}><button type="button" className="orch-runner-row" data-tone={mark.tone} data-agent={runner.agent} onClick={() => onRunner(runner.id)} title="대화 보기">
