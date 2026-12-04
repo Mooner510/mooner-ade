@@ -148,7 +148,7 @@ export function processGroups(blocks: { block: Block; sub: boolean; plan?: boole
   const isStep = (entry: { block: Block; sub: boolean }) => entry.block.type !== 'text' || entry.sub; // a sub-agent's text is process by nature
   // An Agent call is a card of its own (its subagent is tracked apart), so it never folds away under "과정". In Plan mode it is part of the exploration the plan
   // is built on, so it stays inside the "계획" box: the box runs from the first plan remark through the subagents' exploration up to the approval request.
-  const plain = blocks.map((entry, at) => at >= cut || (entry.block.type === 'text' && !entry.sub && !isPlanBlock(entry) && isResultText(entry.block.text)) || (entry.block.type === 'tool_use' && ((isAgentTool(entry.block.name) && !isPlanBlock(entry)) || isMessageTool(entry.block.name, entry.block.input))));
+  const plain = blocks.map((entry, at) => at >= cut || (entry.block.type === 'text' && !entry.sub && !isPlanBlock(entry) && isResultText(entry.block.text)) || (entry.block.type === 'tool_use' && ((isAgentTool(entry.block.name) && !isPlanBlock(entry)) || isMessageTool(entry.block.name, entry.block.input) || isHandoffWait(entry.block.name))));
   const groups: ProcessGroup[] = [];
   for (let at = 0; at < blocks.length;) {
     if (plain[at]) { at += 1; continue; }
@@ -166,7 +166,7 @@ export function processGroups(blocks: { block: Block; sub: boolean; plan?: boole
 export type ToolRun = { start: number; end: number; tools: number };
 // A thought drawn as plain text (`plainThinking`) has content of its own, so like a text it ends the run instead of hiding inside the bundle.
 export function toolRuns(blocks: { block: Block; sub: boolean }[], groups: ProcessGroup[], min = 3, plainThinking = false): ToolRun[] {
-  const runs: ToolRun[] = [], breaks = (block: Block) => block.type === 'text' || (block.type === 'tool_use' && isAgentTool(block.name)) || (plainThinking && block.type === 'thinking');
+  const runs: ToolRun[] = [], breaks = (block: Block) => block.type === 'text' || (block.type === 'tool_use' && (isAgentTool(block.name) || isHandoffWait(block.name))) || (plainThinking && block.type === 'thinking');
   for (const group of groups) {
     for (let at = group.start; at < group.end;) {
       if (breaks(blocks[at].block)) { at += 1; continue; }
@@ -979,6 +979,11 @@ export const dollars = (value: number) => value === 0 ? '0.00' : value < 1 ? val
 export const displayCost = (confirmed: number, live = 0) => `${live > 0 ? '≈' : ''}$${dollars(confirmed + live)}`;
 
 // One name for what a tool is called in the UI (internal ones read as what they do).
+// The server handoff wait (mooner server): the agent has left a script for the user to run with sudo and waits for the run. That is a request to the
+// user, so it is drawn as a card of its own (HandoffWaitCard) with the line to run, never folded away under "과정" or into a bundle.
+export const isHandoffWait = (name: string) => /^mcp__.+__handoff_wait$/.test(name);
+// The line the user runs: the script lives at /home/ai/handoff/<name>.sh (names are lowercase letters, digits and "-"); anything else is not shown as a command.
+export const handoffRunLine = (name: unknown) => typeof name === 'string' && /^[a-z0-9][a-z0-9-]{1,48}$/.test(name) ? `sudo bash /home/ai/handoff/${name}.sh` : null;
 const isMessageTool = (name: string, input: any) => (name === 'SendMessage' || name === 'mcp__agent_bus__send_message') && typeof input?.message === 'string' && (typeof input.to === 'string' || Array.isArray(input.to));
 export const toolLabel = (name: string) => name === 'SendMessage' || name === 'mcp__agent_bus__send_message' ? '메시지 전송' : name === 'SubagentHandback' ? '보고' : mcpTool(name) ? `${mcpTool(name)!.server}: ${mcpTool(name)!.tool}` : name;
 

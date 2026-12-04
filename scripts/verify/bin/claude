@@ -236,6 +236,15 @@ if (!stream) {
       result('mermaid'); return;
     }
     if (text.includes('uiblock')) { say('결과입니다.\n\n```ui\n["stats",["가동률","99%","ok","30일"],["지연","24ms"]]\n```\n\n```ui\n["form","계획","보내기",["slider","seats","좌석",2,1],["radio","c","결제","월","년"]]\n```\n\n```ui\n{깨진 json\n```\n'); result(); return; }
+    if (text.includes('handoffwait')) { // the agent left a sudo script and waits for the user to run it: with no answer yet, timed out ("handoffwaiterr") or answered ("handoffwaitok")
+      const n = Date.now(), name = 'install-clone-switch';
+      asst([{ type: 'tool_use', id: 'toolu_hw1_' + n, name: 'mcp__mooner_server__handoff_write', input: { name, title: '설치용 clone 전환', summary: ['x'], steps: [{ title: '전환' }] } }]); toolResult('toolu_hw1_' + n, `저장했습니다: /home/ai/handoff/${name}.sh\n\n사용자에게 이 줄을 그대로 전하세요:\n  sudo bash /home/ai/handoff/${name}.sh`);
+      say('서버 터미널에서 실행해 주세요.');
+      asst([{ type: 'tool_use', id: 'toolu_hw2_' + n, name: 'mcp__mooner_server__handoff_wait', input: { name } }]);
+      if (text.includes('handoffwaiterr')) { await wait(400); toolResult('toolu_hw2_' + n, '기다리는 시간이 지났습니다. 실행이 시작되지 않았습니다.', true); say('아직 실행되지 않았습니다.'); result(); }
+      else if (text.includes('handoffwaitok')) { await wait(400); toolResult('toolu_hw2_' + n, 'ok: 3단계 모두 끝났습니다'); say('끝났습니다.'); result(); }
+      return;
+    }
     if (text.includes('autoblock')) { // auto mode refuses two calls (a plain command with an exact rule, a substitution without) and says so only in the error result
       const n = Date.now(), why = 'Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Merge Without Review]. If you have other tasks that do not depend on this action, continue working on those.';
       asst([{ type: 'tool_use', id: 'toolu_ab1_' + n, name: 'Bash', input: { command: 'gh pr merge 13 --merge --delete-branch', description: 'PR 13 머지' } }]); toolResult('toolu_ab1_' + n, why, true);
