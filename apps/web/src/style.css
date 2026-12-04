@@ -493,7 +493,7 @@ body.resizing .right-panel { transition: none; }
 summary { cursor: pointer; }
 
 /* quick input */
-.quick-backdrop { position: fixed; inset: 0; z-index: 50; display: flex; justify-content: center; align-items: flex-start; padding: 12vh 16px 12px; background: #0005; }
+.quick-backdrop { position: fixed; inset: 0; z-index: 70; /* above the phone sidebar drawer (60) and its scrim (59) */ display: flex; justify-content: center; align-items: flex-start; padding: 12vh 16px 12px; background: #0005; }
 .quick { width: min(640px, 100%); background: var(--overlay); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow); overflow: hidden; }
 .quick { outline: 0; display: flex; flex-direction: column; max-height: 100%; } /* a short window: the list (and a long note) scroll inside, nothing runs off the screen */
 .quick-head { padding: 14px 16px 8px; flex: 0 1 auto; min-height: 0; overflow: auto; }
