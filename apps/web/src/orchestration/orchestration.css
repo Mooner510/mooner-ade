@@ -565,6 +565,19 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
   .orch-drawer { inset: 0; width: 100%; min-width: 0; border: 0; border-radius: 0; box-shadow: none; }
 }
 
+/* The per-orchestrator settings dialog is not inside .settings-body, so it gets the phone's stacked rows itself (mobile.css) instead of controls squeezed beside their text. */
+@media (max-width: 760px) {
+  dialog.orch-config { width: calc(100vw - 16px); max-width: none; }
+  .orch-config-scroll { max-height: 82dvh; overflow-x: hidden; }
+  .orch-config .setting-row { flex-direction: column; align-items: stretch; gap: 8px; padding: 12px 0; }
+  .orch-config .setting-row:has(> input[type=checkbox]:only-child), .orch-config .setting-row:has(> .setting-control > input[type=checkbox]:only-child) { flex-direction: row; align-items: center; }
+  .orch-config .setting-row > :not(:first-child) { min-width: 0; max-width: 100%; }
+  .orch-config .setting-row input[type=text], .orch-config .setting-row input[type=number], .orch-config .setting-row select { width: 100%; box-sizing: border-box; }
+  .orch-config .orch-seg { align-self: stretch; }
+  .orch-config .orch-seg button { flex: 1; padding: 7px 10px; }
+  .orch-choice { grid-template-columns: 1fr; }
+}
+
 /* ---- handing a chat to an orchestrator: the card above a chat's composer and the mark in its header (SuggestCard.tsx) ---- */
 .orch-suggest { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 12px; background: color-mix(in srgb, var(--accent) 6%, var(--raised)); }
 .orch-suggest-text { display: flex; align-items: flex-start; gap: 8px; margin: 0; line-height: 1.5; }

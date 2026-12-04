@@ -204,6 +204,10 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     description: 'Note a decision worth remembering beyond this conversation: what the user decided, a constraint you learned, why a runner or a model was chosen. One or two sentences. overview returns the latest ones, so they survive a compaction or a restart of this chat. task_id: the task it belongs to, if any.',
     inputSchema: { type: 'object', properties: { decision: text, task_id: text }, required: ['decision'], additionalProperties: false },
     run: (caller, args) => api.decide(caller.orch, args) });
+  defineTool({ name: 'orchestrator_rename', roles: ['orchestrator'],
+    description: 'Give this orchestrator a short name (up to about 20 characters, in the user\'s language) that says what the conversation is about, as soon as the work is clear. It is the name in the user\'s list and tabs; change it only when the subject really changes, and never when the user named it themselves.',
+    inputSchema: { type: 'object', properties: { name: text }, required: ['name'], additionalProperties: false },
+    run: async (caller, args) => { const renamed = await store.update(caller.orch, { title: args.name }); host.changed(); return { name: renamed.title }; } });
   defineTool({ name: 'task_step', roles: ['runner'],
     description: `Mark a step of your task on the user's board: step (its number, from 1) and state ${STEP_STATE.join(', ')}. Mark a step doing when you start it and done when it is finished; the user follows your progress here. add: a step the work turned out to need (state todo, or the state you give without a step).`,
     inputSchema: { type: 'object', properties: { step: { type: 'integer' }, state: { type: 'string', enum: STEP_STATE }, add: text }, additionalProperties: false },

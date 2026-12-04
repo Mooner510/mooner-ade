@@ -234,6 +234,9 @@ export function OrchConfigDialog({ orch, defaults, onClose }: { orch: Orchestrat
     <header className="orch-config-head"><h2 id="orch-config-title">{orch.title}</h2><small>이 오케스트레이터 설정</small><IconButton icon="x" label="닫기" onClick={onClose} /></header>
     <div className="orch-config-scroll">
       <Failure text={error} />
+      <Group title="이름">
+        <Row title="이름" hint="비우면 그대로 두고, 오케스트레이터가 대화에 맞게 스스로 바꾸기도 합니다."><Line label="이름" value={orch.title} maxLength={80} onCommit={name => { if (name.trim()) void orchCall('orch/update', { id: orch.id, title: name.trim() }).catch(report); }} /></Row>
+      </Group>
       <Group title="프로젝트">
         <FolderRows folders={config.projects} max={BOUNDS.projects} addLabel="프로젝트 추가" pickTitle="프로젝트 폴더 선택" onChange={projects => save({ projects })} report={report} />
         <Row title="다른 프로젝트도 스스로 찾기" hint={config.access === 'auto' ? '개발 폴더(설정 › 오케스트레이션) 안에서 필요한 프로젝트를 찾아 묻지 않고 씁니다.' : '위 프로젝트에서만 일하고, 더 필요하면 확인 필요로 먼저 묻습니다.'}>

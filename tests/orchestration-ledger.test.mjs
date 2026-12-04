@@ -388,3 +388,13 @@ test('task_done marks the commits the runner made for its task; a later task sta
   await r.call('task_done', { summary: '조사 끝' }, r.as(one.runner));
   assert.equal((await r.store.ledger(r.entry.id)).tasks.find(task => task.id === three.task).changes, undefined);
 });
+
+test('an orchestrator names itself with orchestrator_rename; runners have no such tool', async t => {
+  const r = await rig(t);
+  assert.ok(toolsFor('orchestrator').some(tool => tool.name === 'orchestrator_rename'));
+  assert.ok(!toolsFor('runner').some(tool => tool.name === 'orchestrator_rename'));
+  assert.match(ORCHESTRATOR_PROMPT, /orchestrator_rename/);
+  assert.deepEqual(await r.call('orchestrator_rename', { name: '로그인 개선' }), { name: '로그인 개선' });
+  assert.equal((await r.store.get(r.entry.id)).title, '로그인 개선');
+  await assert.rejects(r.call('orchestrator_rename', { name: '  ' }), { code: 'INVALID_INPUT' });
+});
