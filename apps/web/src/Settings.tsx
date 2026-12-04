@@ -174,9 +174,9 @@ import { statusLabels } from './status-labels';
 import { can, closeRemote, dataSaverChoice, hello, isRemote, setDataSaver } from './transport';
 export { statusLabels };
 const statusHints: Record<string, string> = {
-  claudeusage: '5시간/주간 한도 사용률. Claude Code 로그인 정보로 조회합니다.',
-  codexusage: '5시간/주간 한도 사용률. Codex ChatGPT 로그인 또는 최근 세션 기록으로 조회합니다.',
-  cursorusage: '청구 주기/모델 풀/Grok Bot 한도. cursor-agent 또는 Cursor 앱 로그인 정보로 조회합니다.'
+  claudeusage: '5시간/주간 한도 사용률. Claude Code 로그인 정보로 조회합니다. 선택한 창이 이 에이전트일 때만 나타납니다.',
+  codexusage: '5시간/주간 한도 사용률. Codex ChatGPT 로그인 또는 최근 세션 기록으로 조회합니다. 선택한 창이 이 에이전트일 때만 나타납니다.',
+  cursorusage: '청구 주기/모델 풀/Grok Bot 한도. cursor-agent 또는 Cursor 앱 로그인 정보로 조회합니다. 선택한 창이 이 에이전트일 때만 나타납니다.'
 };
 // Words that find an item through the settings search even though the row itself no longer spells them out.
 const statusKeywords: Record<string, string> = {

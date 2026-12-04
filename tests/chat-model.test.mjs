@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentsOf, planSections, autoDenial, emptyPick, isResultText, pickOption, pickOther, processGroups, toolRuns, questionAnswers, questionsAnswered, toolSummary, toolLabel, artifactsOf, classifyArtifactUrl, awaitingTools, approvalAgents, keepAgents, enqueueSendNow } from '../apps/web/src/chat-model.ts';
+import { agentsOf, planSections, autoDenial, emptyPick, isResultText, pickOption, pickOther, processGroups, toolRuns, isHandoffWait, handoffRunLine, questionAnswers, questionsAnswered, toolSummary, toolLabel, artifactsOf, classifyArtifactUrl, awaitingTools, approvalAgents, keepAgents, enqueueSendNow } from '../apps/web/src/chat-model.ts';
 import { contextEnds, contextGauge, contextPercent, contextReported, cursorSettingName, effortLabel, effortLevel, emptyView, fillFormat, fromReplay, cursorModelGroups, isChatSlashCommand, isCursorEffort, isCursorSwitch, modelDisplayName, modelAppearance, modelProvider, modelColor, modelQuickDefaults, modelQuickRows, modelRows, modelValue, parseChatSlashCommand, parseContextSetting, partialToolInput, permissionLabel, permissionModeColor, reduce, ro, settingsLine, shortModel, withSettingChange, hasStarted, turnAllowsMessageActions, turnDoneParts, turnTokenRows } from '../apps/web/src/chat-model.ts';
 
 const tool = id => ({ type: 'tool_use', id, name: 'Bash', input: {} }), say = text => ({ type: 'text', text });
@@ -15,6 +15,17 @@ test('message sends stay visible outside folded process and identify the destina
     assert.equal(shapeOf(flow(T('t1'), { block, sub: false }, '전달했습니다.')), 'PRR');
     assert.equal(toolSummary(name, input), 'wave-ac, 검수를 계속해 주세요.');
   }
+});
+
+test('a server handoff wait is a card of its own: never folded under 과정 or bundled, and its run line is derived from the name', () => {
+  const name = 'mcp__mooner_server__handoff_wait', wait = { ...tool('wait'), name, input: { name: 'install-clone-switch' } };
+  assert.equal(isHandoffWait(name), true);
+  assert.equal(isHandoffWait('mcp__mooner_server__handoff_write'), false);
+  assert.equal(shapeOf(flow(T('t1'), { block: wait, sub: false }, '아직 실행되지 않았습니다.')), 'PRR');
+  const turn = flow(T('a'), T('b'), T('c'), { block: wait, sub: false }, T('d'), T('e'), T('f'), '끝.');
+  assert.deepEqual(toolRuns(turn, processGroups(turn).groups).map(run => [run.start, run.end, run.tools]), [[0, 3, 3], [4, 7, 3]], 'the wait splits the bundles instead of hiding inside one');
+  assert.equal(handoffRunLine('install-clone-switch'), 'sudo bash /home/ai/handoff/install-clone-switch.sh');
+  for (const bad of [undefined, '', 'a', 'Bad Name', '../x', 'x;rm -rf /', 'x'.repeat(60)]) assert.equal(handoffRunLine(bad), null, `${String(bad)} is not shown as a command`);
 });
 
 test('process groups: each tool stretch folds, every result stays plain in between', () => {

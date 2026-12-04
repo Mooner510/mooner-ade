@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Icon } from './Icon';
-import { chooseFolded, foldOrder } from './status-fit';
+import { chooseFolded, foldOrder, foldRank } from './status-fit';
 
 // 하단 상태바가 좁을 때 항목을 우선순위대로 접는다. 접은 항목은 지우지 않고 "…" 메뉴에 그대로 들어 있다.
 // 폭은 항목마다 ResizeObserver로, 항목이 생기고 없어지는 것은 MutationObserver(childList)로 재고(contain 같은 CSS 격리는 fixed 팝오버에 영향을 줘서 쓰지 않는다), 항목 자리(.status-slot)는
@@ -13,11 +13,12 @@ export function StatusSlot({ id, children }: { id: string; children: ReactNode }
 }
 
 // Call from the component that renders `<footer ref={bar}>` with the user's right-hand order. `folded` lists what is hidden right now.
-export function useStatusFit(bar: RefObject<HTMLElement | null>, right: string[], ready = true) {
+// `rank`: what folds first, by item id (status-fit.ts foldRank is the ADE mode's); the orchestration mode's bar passes its own.
+export function useStatusFit(bar: RefObject<HTMLElement | null>, right: string[], ready = true, rank: Record<string, number> = foldRank) {
   const [folded, setFolded] = useState<string[]>([]);
   const widths = useRef(new Map<string, number>()), applied = useRef(''), shownOrder = useRef(right);
   shownOrder.current = right;
-  const order = foldOrder(right), orderKey = order.join(',');
+  const order = foldOrder(right, rank), orderKey = order.join(',');
   const fit = useCallback(() => {
     const footer = bar.current, group = footer?.querySelector<HTMLElement>(':scope > .status-right'), left = footer?.querySelector<HTMLElement>(':scope > .status-left');
     // A project that is not on screen has a hidden status bar: nothing to measure until it shows (the ResizeObserver fires then).

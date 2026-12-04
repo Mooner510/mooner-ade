@@ -2,8 +2,9 @@
 // one chat, never because a chat is simply used for long. Two cases: several chats of one project work at the same time (the orchestrator splits
 // and coordinates such work), or one chat keeps doing unrelated jobs, read from what it edited: its last few requests that changed files changed
 // none in common (work on one subject keeps coming back to its files). A run of follow-ups on one subject, however many, proposes nothing (the
-// earlier rule, three requests in fifteen minutes, did, and the user asked for it to stop). The proposal is a card above the chat's composer
-// (chat.js suggestOrch), never a message to the agent; one click hands the chat and the others of its project over (routes.js orch/promote).
+// earlier rule, three requests in fifteen minutes, did, and the user asked for it to stop). The proposal is a card at the end of the chat's
+// conversation (chat.js suggestOrch), never a message to the agent; `reason` says which case it was ('together' | 'varied', `working` = chats of
+// the project at work); one click hands the chat and the others of its project over (routes.js orch/promote).
 export const SUGGEST = { together: 3, varied: 4, scanEvents: 4000, candidates: 8 };
 
 const AGENTS = new Set(['claude', 'codex']); // a Cursor chat takes no role yet
@@ -49,8 +50,7 @@ export function proposal(project, chatId, orchestrators) {
 }
 
 // projects: [{ id, root, internal?, chats: Map<id, chat> }]; orchestrators: [{ id, title, projects: [root] }] (not archived).
-// -> Map<chat, { candidates: [{ chatId, title, status }], why: { kind: 'parallel' | 'varied', count }, orchId?, orchTitle? } | null>: what each
-// chat of a project should show now. `why` is what the card says the user gets from it here.
+// -> Map<chat, { reason, working, candidates: [{ chatId, title, status }], orchId?, orchTitle? } | null>: what each chat of a project should show now.
 export function suggestions(projects, orchestrators) {
   const out = new Map();
   for (const project of projects) {
@@ -60,12 +60,11 @@ export function suggestions(projects, orchestrators) {
     const many = working.length >= SUGGEST.together;
     const owner = orchestrators.find(item => item.projects.includes(project.root));
     for (const [id, chat] of chats) {
-      const why = many && working.some(([other]) => other === id) ? { kind: 'parallel', count: working.length }
-        : variedWork(chat.storedEvents?.() ?? []) ? { kind: 'varied', count: SUGGEST.varied } : null;
-      if (!why) { out.set(chat, null); continue; }
+      const reason = many && working.some(([other]) => other === id) ? 'together' : variedWork(chat.storedEvents?.() ?? []) ? 'varied' : null;
+      if (!reason) { out.set(chat, null); continue; }
       const candidates = chats.filter(([other]) => other !== id).map(([other, item]) => ({ chatId: other, title: item.state().chatTitle || '채팅', status: item.state().status }))
         .sort((a, b) => Number(busy(project.chats.get(b.chatId))) - Number(busy(project.chats.get(a.chatId)))).slice(0, SUGGEST.candidates);
-      out.set(chat, { candidates, why, ...(owner && { orchId: owner.id, orchTitle: owner.title }) });
+      out.set(chat, { reason, working: working.length, candidates, ...(owner && { orchId: owner.id, orchTitle: owner.title }) });
     }
   }
   return out;

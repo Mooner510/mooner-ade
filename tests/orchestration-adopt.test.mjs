@@ -121,7 +121,8 @@ test('the proposal comes only where orchestration does better: several chats at 
   for (const [i, files] of [['README.md'], ['src/export.js', 'test/export.test.js'], ['package.json'], ['.github/workflows/ci.yml']].entries()) chats[0].storedEvents().push(...request(`다른 일 ${i}`, files, i === 2 ? 'Patch' : 'Edit'));
   chats[0].storedEvents().push({ kind: 'user', text: '지금 몇 시야?' }, { kind: 'message', role: 'assistant', blocks: [{ type: 'text', text: '3시' }] });
   let shown = suggestions([project], []);
-  assert.deepEqual(shown.get(chats[0]).why, { kind: 'varied', count: SUGGEST.varied }, 'a question that edits nothing is passed over');
+  assert.equal(shown.get(chats[0]).reason, 'varied', 'the card says why; a question that edits nothing is passed over');
+  assert.equal(SUGGEST.varied, 4);
   assert.deepEqual(shown.get(chats[0]).candidates.map(item => item.chatId), ['chat-1', 'chat-2']);
   assert.equal(shown.get(chats[1]), null);
   chats[0].storedEvents().push(...request('패키지 또', ['package.json']));
@@ -129,8 +130,8 @@ test('the proposal comes only where orchestration does better: several chats at 
   // Three at work at once: each of them shows it, and an orchestrator that has the project is offered.
   chats[1].work(); chats[2].work();
   shown = suggestions([project], [{ id: 'o1', title: '오케', projects: [r.other] }]);
-  assert.deepEqual(chats.map(chat => shown.get(chat)?.why?.kind ?? null), ['parallel', 'parallel', 'parallel']);
-  assert.deepEqual([shown.get(chats[1]).why.count, shown.get(chats[1]).orchId, shown.get(chats[1]).orchTitle], [3, 'o1', '오케']);
+  assert.deepEqual(chats.map(chat => shown.get(chat)?.reason ?? null), ['together', 'together', 'together']);
+  assert.deepEqual([shown.get(chats[1]).orchId, shown.get(chats[1]).orchTitle, shown.get(chats[1]).working], ['o1', '오케', 3]);
   await chats[2].setRole('runner', 'o1');
   assert.equal(suggestions([project], []).get(chats[0]), null, 'a runner does not count, so two at work are not enough');
   assert.equal(suggestions([{ ...project, internal: true }], []).size, 0, 'ADE\'s own projects never');

@@ -207,7 +207,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
         </aside>
       </>}
     </div>}
-    {state && current && <OrchStatusBar orch={current} state={state} board={board} active={active} colors={settings.usageColors} usageStyle={settings.usageStyle} />}
+    {state && current && <OrchStatusBar orch={current} state={state} board={board} active={active} colors={settings.usageColors} usageStyle={settings.usageStyle} usageShown={settings.usageShown} claudeSession={settings.claudeSession} />}
     {creating && state && list.length > 0 && <NewOrchestrator projects={projects} devFolders={devFolders} onDevFolders={saveDevFolders} onDone={id => { setCreating(false); if (id) onSelect(id); }} onCancel={() => setCreating(false)} report={report} />}
     {quick && createPortal(<QuickInput key={quick.key} request={quick.request} onClose={() => setQuick(now => now?.key === quick.key ? null : now)} />, document.body)}
   </section>;
