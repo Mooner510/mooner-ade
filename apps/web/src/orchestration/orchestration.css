@@ -85,10 +85,12 @@
   mask-image: linear-gradient(to top, rgb(0 0 0 / var(--orch-veil)) 0, rgb(0 0 0 / var(--orch-veil)) var(--orch-solid), transparent var(--orch-reach));
   transition: --orch-veil var(--orch-rise) var(--orch-soft), --orch-solid var(--orch-rise) var(--orch-ease), --orch-reach var(--orch-rise) var(--orch-ease), background-color var(--orch-rise) var(--orch-soft), border-color var(--orch-rise) var(--orch-soft), box-shadow var(--orch-rise) var(--orch-soft), -webkit-backdrop-filter var(--orch-rise) var(--orch-soft), backdrop-filter var(--orch-rise) var(--orch-soft); }
 .orch-body[data-float][data-engaged] .chat-pane[data-embed=orchestrator] .chat-scroll { pointer-events: auto; user-select: auto; --orch-veil: 1; --orch-solid: calc(100% - 28px); --orch-reach: 100%;
-  background-color: color-mix(in srgb, var(--surface) 72%, transparent); border-color: color-mix(in srgb, var(--border-strong) 55%, transparent);
-  box-shadow: 0 1px 0 color-mix(in srgb, #fff 6%, transparent) inset, 0 28px 70px -28px rgb(0 0 0 / .55);
+  /* Glass without a frame: only a soft tint and the blur set it apart from the board behind it. */
+  background-color: color-mix(in srgb, var(--surface) 78%, transparent); box-shadow: 0 28px 70px -28px rgb(0 0 0 / .45);
   -webkit-backdrop-filter: blur(22px) saturate(1.35); backdrop-filter: blur(22px) saturate(1.35); }
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll::after { display: none; }
+/* Nothing said yet: no empty glass box over the board. */
+.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll:not(:has(.chat-thread > *)) { visibility: hidden; }
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-thread { padding: 16px 18px 18px; }
 /* The composer and what sits on it take the pointer; the empty space of the float does not. */
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-dock { pointer-events: auto; padding-bottom: 14px; }
@@ -266,7 +268,7 @@
 .orch-fail { margin: 12px; padding: 10px 14px; display: flex; align-items: center; gap: 12px; border: 1px solid color-mix(in srgb, var(--error) 40%, var(--border)); border-radius: 10px; color: var(--error); }
 .orch-fail span { flex: 1; min-width: 0; }
 dialog.orch-modal { width: min(520px, 94vw); padding: 14px; background: var(--bg); }
-.orch-modal-close { position: absolute; top: 8px; right: 8px; }
+dialog.orch-modal > .orch-modal-close { position: absolute; z-index: 1; top: 10px; right: 10px; }
 /* One orchestrator's settings: the settings window's own rows in a dialog that scrolls. */
 dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-config-head { display: flex; align-items: baseline; gap: 8px; padding: 0 8px 10px 14px; min-width: 0; border-bottom: 1px solid var(--border); }
