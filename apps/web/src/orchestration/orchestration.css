@@ -72,14 +72,14 @@
 @property --orch-veil { syntax: '<number>'; inherits: false; initial-value: 1; }
 @property --orch-solid { syntax: '<length-percentage>'; inherits: false; initial-value: 0px; }
 @property --orch-reach { syntax: '<length-percentage>'; inherits: false; initial-value: 100%; }
-.orch-body[data-float] > .orch-talk { position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; margin-inline: auto; width: min(calc(var(--chat-width, 780px) + 32px), calc(100% - 24px)); height: calc(100% - 16px); display: flex; flex-direction: column; pointer-events: none; }
+.orch-body[data-float] > .orch-talk { position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; top: calc(max(16px, var(--win-top)) + 40px); margin-inline: auto; width: min(calc(var(--chat-width, 780px) + 32px), calc(100% - 24px)); display: flex; flex-direction: column; pointer-events: none; }
 .orch-body[data-float] .orch-chat > .chat-pane { background: transparent; overflow: visible; isolation: auto; }
 /* No pane frame: a tab's focus ring would draw the float's whole box over the board. */
 .orch-body[data-float] .orch-chat > .terminal-pane.chat-pane, .orch-body[data-float] .orch-chat > .terminal-pane.chat-pane.focused[data-agent-state] { border: 0; box-shadow: none; }
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] { justify-content: flex-end; }
 /* The conversation takes the height it needs (up to all the room above the composer) and sits right on it. It has no box of its own: risen, it is
    a haze over the board, a tint near the page's own colour and a blur, feathered away at every edge, so it reads apart from the board without a frame. */
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll { flex: 0 1 auto; margin: 0 0 4px; border: 0; border-radius: 0; background: transparent; scrollbar-gutter: auto; scrollbar-width: thin; pointer-events: none; user-select: none;
+.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll { flex: 0 1 auto; margin: 0 0 4px; border: 0; border-radius: 0; background: transparent; scrollbar-gutter: auto; scrollbar-width: none; pointer-events: none; user-select: none;
   /* Faint: a short trace of the latest words fading upwards. Risen: all of it, only the edges soft. The mask's stops move, so the change is a fade, not a cut. */
   --orch-veil: .24; --orch-solid: 0px; --orch-reach: 150px; --orch-feather: 32px;
   -webkit-mask-image: linear-gradient(to top, transparent 0, rgb(0 0 0 / var(--orch-veil)) 10px, rgb(0 0 0 / var(--orch-veil)) var(--orch-solid), transparent var(--orch-reach)), linear-gradient(to right, transparent 0, #000 var(--orch-feather), #000 calc(100% - var(--orch-feather)), transparent 100%);
@@ -90,6 +90,8 @@
   background-color: color-mix(in srgb, var(--bg) 66%, transparent);
   -webkit-backdrop-filter: blur(18px) saturate(1.15); backdrop-filter: blur(18px) saturate(1.15); }
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll::after { display: none; }
+/* No scrollbar on the glass: the feathered edge half-erased it into a ghost stripe. The wheel scrolls it, and the jump button brings the end back. */
+.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll::-webkit-scrollbar { display: none; }
 /* Nothing said yet: no empty glass box over the board. */
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll:not(:has(.chat-thread > *)) { visibility: hidden; }
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-thread { padding: 40px 34px 18px; }
@@ -149,7 +151,10 @@
 .orch-dash-title[data-agent=codex] > .icon { color: var(--brand-codex); }
 .orch-dash-title[data-agent=cursor] > .icon { color: var(--brand-cursor); }
 .orch-dash-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 650; }
-.orch-dash-title small { flex: none; color: var(--muted); font-size: 12px; }
+.orch-model-tag { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 550; white-space: nowrap; }
+.orch-model-tag > span { display: inline-flex; align-items: center; gap: 3px; }
+.orch-model-tag .icon, .orch-model-tag svg { flex: none; }
+.orch-tile-where > .orch-model-tag { font-size: 11px; }
 .orch-dash-stats { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
 .orch-dash-stats > span { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); color: var(--muted); font-size: 12px; white-space: nowrap; transition: color var(--orch-in) var(--orch-soft), border-color var(--orch-in) var(--orch-soft), background-color var(--orch-in) var(--orch-soft); }
 .orch-dash-stats b { color: var(--fg); font-weight: 650; font-variant-numeric: tabular-nums; }

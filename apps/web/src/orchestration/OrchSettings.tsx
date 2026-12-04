@@ -135,7 +135,7 @@ export function OrchestrationSection({ settings, onChange }: { settings: Setting
   const efforts = EFFORTS.map(effort => ({ value: effort, label: effortLabel(effort) }));
   return <>
     <Failure text={error} />
-    <p className="setting-note">오케스트레이터마다 따로 바꿀 수 있습니다. 오케스트레이터 대화 머리줄의 톱니바퀴를 누르세요.</p>
+    <p className="setting-note">오케스트레이터마다 따로 바꿀 수 있습니다. 대시보드 오른쪽 위의 톱니바퀴를 누르세요.</p>
     <Group title="알림">
       {notify('needs', '확인 필요', '러너의 질문, 승인 요청, 프로젝트 추가 요청이 생겼을 때')}
       {notify('done', '작업 완료', '작업이 끝났을 때')}

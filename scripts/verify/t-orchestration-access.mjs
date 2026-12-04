@@ -61,7 +61,8 @@ try {
   const claimsFile = join(e.data, 'orchestration', 'claims.json'), kept = existsSync(claimsFile) ? JSON.parse(readFileSync(claimsFile, 'utf8')) : [];
   const claim = (id, runnerId, path, kind, note) => ({ id, folder: FOLDER, path, kind, projectId: 'seed-project', chatId: runnerId, orchId: orch.id, runnerId, taskId: T1, at: now, ...(note && { note }) });
   writeFileSync(claimsFile, JSON.stringify([...kept, claim(C1, R1, 'src', 'dir', '로그인 화면'), claim(C2, R2, 'README.md', 'file')]));
-  execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'session.mjs'), 'restart'], { stdio: 'ignore' });
+  // The session this runs on (VERIFY_OUT names a separate one): a bare `restart` would restart tmp/main instead.
+  execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'session.mjs'), 'restart', ...(process.env.VERIFY_OUT ? [basename(process.env.VERIFY_OUT)] : [])], { stdio: 'ignore' });
   const seeded = await until(async () => { const board = await call('orch/board', { id: orch.id }); return board.claims?.length === 2 ? board : null; }, 60000);
   check('S1 the board carries the projects and who holds what', [seeded?.projects, seeded?.claims.map(item => [item.path, item.kind, item.runner, item.mine])], [[{ root: FOLDER, listed: true, worktree: 'auto', notes: 0 }], [['src', 'dir', '정렬 담당', true], ['README.md', 'file', '문서 담당', true]]]);
   check('S2 three cards wait', (await call('orch/state')).orchestrators.find(item => item.id === orch.id)?.needs, 3);

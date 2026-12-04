@@ -8,7 +8,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { dirname, join } from 'node:path';
+import { dirname, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connect, env } from './cdp.mjs';
 const c = await connect(p => p.url.includes('127.0.0.1')), e = env();
@@ -52,7 +52,8 @@ try {
   ledger.runners.push({ id: runnerId, orchId: orch.id, chatId: runnerId, projectId: project.id, root: e.repo, cwd: e.repo, agent: 'claude', account: '', title: '빌드 러너', task: '빌드를 돌린다', state: 'live', startedAt: now, turns: 0, costUsd: 0 });
   ledger.asks.push(ask('orchestrator', Q1, { detail: '릴리스 직전입니다.', options: [{ label: 'develop', description: '권장' }, { label: 'main' }] }), ask(runnerId, Q2, { options: [{ label: '예' }, { label: '아니오' }] }), ask('orchestrator', Q3));
   writeFileSync(ledgerFile, JSON.stringify(ledger));
-  execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'session.mjs'), 'restart'], { stdio: 'ignore' });
+  // The session this runs on (VERIFY_OUT names a separate one): a bare `restart` would restart tmp/main instead.
+  execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'session.mjs'), 'restart', ...(process.env.VERIFY_OUT ? [basename(process.env.VERIFY_OUT)] : [])], { stdio: 'ignore' });
   const seeded = await until(async () => { const state = await call('orch/state'); return state.orchestrators?.find(item => item.id === orch.id)?.needs === 3 ? state : null; }, 60000);
   check('N1 the server counts what waits on the user', Boolean(seeded));
   await c.ev('location.reload(); return 1').catch(() => {});

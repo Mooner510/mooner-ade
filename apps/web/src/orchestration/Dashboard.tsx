@@ -6,7 +6,7 @@ import { memo, useMemo, useRef } from 'react';
 import { basename } from '../api';
 import { Icon, IconButton } from '../Icon';
 import { can } from '../transport';
-import { modelText, money, runnerMark, settled, STATUS_LABEL, STATUS_TIP, tokens } from './Board';
+import { ModelTag, money, runnerMark, settled, STATUS_LABEL, STATUS_TIP, tokens } from './Board';
 import { useFlip, usePresence } from './motion';
 import { QueueList, SpendStops } from './QueueList';
 import type { Board, BoardRunner, OrchTask, Orchestrator } from './store';
@@ -29,7 +29,7 @@ const RunnerTile = memo(function RunnerTile({ runner, selected, leaving, onOpen 
         <Icon name={runner.agent} size={13} /><b>{runner.title}</b>
         <span className="orch-runner-state" data-tone={mark.tone} title={mark.tip}>{mark.icon ? <Icon name={mark.icon} size={12} /> : <i className="orch-dot" aria-hidden="true" />}{mark.label}</span>
       </span>
-      <span className="orch-tile-where"><span title={runner.root}>{basename(runner.root)}</span>{modelText(runner.model, runner.effort) && <span title="모델과 Effort">{modelText(runner.model, runner.effort)}</span>}</span>
+      <span className="orch-tile-where"><span title={runner.root}>{basename(runner.root)}</span><ModelTag model={runner.model} effort={runner.effort} /></span>
       {/* The line changes as the runner works: it is keyed by its text so a new one fades in instead of snapping. */}
       <span className="orch-tile-line" key={line ?? ''}>{line || (mark.tone === 'work' ? '작업을 시작했어요' : '')}</span>
       <span className="orch-tile-foot">
@@ -102,12 +102,12 @@ export const Dashboard = memo(function Dashboard({ orch, board, detail, onRunner
   useFlip(box, ':scope > [data-flip]');
 
   const live = board?.runners.filter(runner => runner.state !== 'archived') ?? [];
-  const working = live.filter(runner => runner.status === 'working').length, asking = live.filter(runner => runner.approvals || runner.asked || runner.status === 'attention').length;
+  const working = live.filter(runner => runner.status === 'working').length, asking = orch.needs; // what waits in 확인 필요 above the composer, the orchestrator's own questions too
   const empty = Boolean(board) && !groups.length && !closed.length && !board!.queue.length && !board!.stops.length;
 
   return <div ref={box} className="orch-dash" aria-label="대시보드">
     <header className="orch-dash-head">
-      <span className="orch-dash-title" data-agent={orch.agent}><Icon name={orch.agent} size={15} /><strong>{orch.title}</strong>{orch.model && <small title="모델과 Effort. 입력창 아래에서 바꿉니다">{modelText(orch.model, orch.effort)}</small>}</span>
+      <span className="orch-dash-title" data-agent={orch.agent}><Icon name={orch.agent} size={15} /><strong>{orch.title}</strong>{orch.model && <ModelTag model={orch.model} effort={orch.effort} title="모델과 Effort. 입력창 아래에서 바꿉니다" />}</span>
       <span className="orch-dash-stats" role="list" aria-label="요약">
         <span role="listitem" data-tone={working ? 'work' : undefined} title="지금 일하고 있는 러너"><i className="orch-dot" aria-hidden="true" /><b>{working}</b>일하는 중</span>
         <span role="listitem" data-tone={asking ? 'ask' : undefined} title="승인이나 답을 기다리는 러너. 입력창 위에서 답할 수 있어요"><b>{asking}</b>확인 필요</span>

@@ -4,8 +4,8 @@
 // ledger's: a runner "waits for the next instruction", it is not "idle"; the facts that need a word of explanation carry it on hover.
 import { memo, type ReactNode } from 'react';
 import { basename } from '../api';
-import { effortLabel, shortModel } from '../chat-model';
-import { Icon, IconButton, type IconName } from '../Icon';
+import { effortLabel, effortLevel, effortStyle, modelColor, shortModel } from '../chat-model';
+import { Icon, IconButton, SettingGlyph, type IconName } from '../Icon';
 import type { Board, BoardRunner, OrchTask, TaskStep } from './store';
 
 export const STATUS_LABEL: Record<OrchTask['status'], string> = { active: '진행 중', waiting: '대기 중', done: '완료', failed: '실패', cancelled: '취소' };
@@ -17,11 +17,19 @@ export const settled = (step: TaskStep) => step.state === 'done' || step.state =
 export const money = (usd: number) => usd >= 100 ? `$${usd.toFixed(0)}` : usd >= 0.005 ? `$${usd.toFixed(2)}` : '$0';
 export const tokens = (count: number) => count >= 1_000_000 ? `${(count / 1_000_000).toFixed(1)}M` : count >= 1000 ? `${Math.round(count / 1000)}k` : String(count);
 // "Sonnet 보통": the model as the chat's picker names it, and the effort in words.
-export const modelText = (model: string | null | undefined, effort: string | null | undefined) => [model ? shortModel(model) : '', effort ? effortLabel(effort) : ''].filter(Boolean).join(' ');
+// Model and effort in the colors the composer gives them (the model family's color, the effort's color and bars), so the board reads the same way.
+export function ModelTag({ model, effort, title = '모델과 Effort' }: { model: string | null | undefined; effort: string | null | undefined; title?: string }) {
+  if (!model && !effort) return null;
+  const tone = effort ? effortStyle[effortLevel(effort)] : undefined;
+  return <span className="orch-model-tag" title={title}>
+    {model && <span style={{ color: modelColor(model) }}>{shortModel(model)}</span>}{model && effort && ' '}
+    {effort && <span style={{ color: tone?.color }}>{tone && (tone.bars != null || tone.icon) && <SettingGlyph icon={tone.icon} bars={tone.bars} size={12} />}{effortLabel(effort)}</span>}
+  </span>;
+}
 // What a runner runs on and what it has cost so far: model and effort, turns, money, how full its context is (against where it is compacted by itself) and how often it was compacted.
 export function RunnerFacts({ runner }: { runner: BoardRunner }) {
   return <span className="orch-runner-facts">
-    {modelText(runner.model, runner.effort) && <span title="모델과 Effort">{modelText(runner.model, runner.effort)}</span>}
+    <ModelTag model={runner.model} effort={runner.effort} />
     {runner.turns > 0 && <span title="일을 받아 답한 횟수">{runner.turns}턴</span>}
     {runner.costUsd > 0 && <span title="이 러너가 쓴 비용">{money(runner.costUsd)}</span>}
     {runner.contextTokens !== undefined && runner.contextTokens > 0 && <span title={`대화 기억에 쓰고 있는 양(토큰)${runner.compactAt ? `. ${tokens(runner.compactAt)}에 닿으면 자동으로 요약합니다` : ''}`}>기억 {tokens(runner.contextTokens)}{runner.compactAt ? ` / ${tokens(runner.compactAt)}` : ''}</span>}
