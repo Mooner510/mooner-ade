@@ -79,7 +79,7 @@ async function openRemote(as) {
 }
 const toOrchestration = async () => {
   for (let i = 0; i < 5 && !await has('.orch:not([hidden])').catch(() => false); i++) { await c.clickSel('.mode-switch [role=tab]', '오케스트레이션').catch(() => {}); await waitFor(`document.querySelector('.orch:not([hidden])')`, 4000); }
-  return waitFor(`document.querySelector('.orch:not([hidden]) .orch-body') || [...document.querySelectorAll('.orch-card h2')].some(e => e.textContent === '개발 폴더') || document.querySelector('.orch-empty')`, 10000);
+  return waitFor(`document.querySelector('.orch:not([hidden]) .orch-body') || [...document.querySelectorAll('.orch-card h2')].some(e => e.textContent === '오케스트레이션 시작하기') || document.querySelector('.orch-empty')`, 10000);
 };
 
 const before = await api('app/state');

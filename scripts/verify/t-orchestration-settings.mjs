@@ -54,13 +54,11 @@ try {
   if (!orch.id) throw new Error(`orch/create: ${q(orch)}`);
   made.push(orch.id);
   for (let i = 0; i < 5 && !await has('.orch:not([hidden])').catch(() => false); i++) { await c.clickSel('.mode-switch [role=tab]', '오케스트레이션').catch(() => {}); await waitFor(`document.querySelector('.orch:not([hidden])')`, 4000); }
-  await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body') || [...document.querySelectorAll('.orch-card h2')].some(e => e.textContent === '개발 폴더')`, 10000);
-  if (!await has('.orch:not([hidden]) .orch-body')) { // the first time the mode is shown it proposes the dev folders: confirmed as proposed, once loaded
-    await waitFor(`document.querySelector('.orch-card .primary') && !document.querySelector('.orch-card .primary').disabled`, 10000); await sleep(300);
-    await c.clickSel('.orch-card .primary'); await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body')`, 8000);
-  }
-  // What the checks below compare with: the settings once the confirmed dev folders are saved.
-  const start = await until(async () => { const now = await saved(); return now.devFoldersSet ? now : null; }) ?? await saved();
+  await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body') || [...document.querySelectorAll('.orch-card h2')].some(e => e.textContent === '오케스트레이션 시작하기')`, 10000);
+  // With an orchestrator there already, the mode opens on its screen (the first page is only for making the first one).
+  check('G-1 an orchestrator made elsewhere opens on its screen, not on the first page', await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body')`, 8000));
+  // What the checks below compare with.
+  const start = await saved();
 
   // ---- the settings window ----
   // The mode's own way in: the button beside "새 오케스트레이터" opens the settings window at this section.
@@ -69,23 +67,27 @@ try {
   check('G1 the settings window lists the section after 채팅', await waitFor(`document.querySelector('.settings-nav')`, 15000) && await c.ev(`const words = el => { const copy = el.cloneNode(true); copy.querySelectorAll('.icon, i').forEach(icon => icon.remove()); return copy.textContent.trim(); }; const all = [...document.querySelectorAll('.settings-nav button')].map(words), at = all.indexOf('채팅'); return all.slice(at, at + 2)`), ['채팅', '오케스트레이션']);
   await press(`[...document.querySelectorAll('.settings-nav button')].find(b => b.textContent.includes('오케스트레이션'))`);
   const S = 'dialog[open]';
-  check('G2 its parts: where projects are looked for, the runners, finishing, compacting, a new orchestrator, alerts, credit', await waitFor(`[...document.querySelectorAll('dialog[open] .setting-group')].some(e => e.textContent === '크레딧')`, 8000) && await groups(S), ['개발 폴더', '러너', '마무리', '압축', '새 오케스트레이터', '알림', '크레딧']);
+  check('G2 its parts, the often wanted first: alerts, finishing, the models, the runners, the dev folders, credit, and compacting folded away', await waitFor(`[...document.querySelectorAll('dialog[open] .setting-group')].some(e => e.textContent === '추가 사용과 API 키')`, 8000) && await groups(S), ['알림', '마무리', '새 오케스트레이터의 모델', '러너의 기본 모델', '러너', '개발 폴더', '추가 사용과 API 키', '대화 요약']);
+  check('G2b compacting is under 고급 옵션, folded', await c.ev(`const d = [...document.querySelectorAll('dialog[open] .setting-advanced')].find(e => e.textContent.includes('대화 요약')); return [!!d, d?.open]`), [true, false]);
+  check('G2c numbers say their unit beside the box', await c.ev(`${ROW} return ['동시에 일하는 러너', '쉬는 러너 정리', '멈춤으로 보는 시간'].map(title => rowOf('dialog[open]', title)?.querySelector('.orch-set-num small')?.textContent)`), ['개', '일 뒤', '분']);
+  check('G2d a Claude model is picked by name', await c.ev(`${ROW} return [...rowOf('dialog[open]', '모델')?.querySelectorAll('.dropdown') ?? []].length`), 1);
   if (!results.at(-1)) { await c.shot('orchestration-settings-fail'); console.log('screen', await c.ev(`return document.querySelector('dialog[open]')?.innerText.slice(0, 600)`)); throw new Error('the section is not shown'); }
   await c.shot('orchestration-settings');
 
-  await typeIn(S, '동시에 여는 러너', '6');
+  await typeIn(S, '동시에 일하는 러너', '6');
   check('G3 a typed number in range is saved', await until(async () => (await saved()).runners?.maxActive === 6) && (await saved()).runners, { maxActive: 6, keepDays: start.runners?.keepDays ?? 7 });
-  await typeIn(S, '동시에 여는 러너', '99');
+  await typeIn(S, '동시에 일하는 러너', '99');
   await sleep(700);
-  check('G4 one out of range is not, and the box goes back when it is left', [(await saved()).runners.maxActive, await valueOf(S, '동시에 여는 러너'), await leave().then(() => valueOf(S, '동시에 여는 러너'))], [6, '99', '6']);
+  check('G4 one out of range is not, and the box goes back when it is left', [(await saved()).runners.maxActive, await valueOf(S, '동시에 일하는 러너'), await leave().then(() => valueOf(S, '동시에 일하는 러너'))], [6, '99', '6']);
 
-  await flip(S, '자동 압축');
-  check('G5 auto compact off is a window of 0, and its size has nothing to ask', await until(async () => (await saved()).compact?.window === 0) && (await titles(S)).includes('자동 압축 창'), false);
-  await flip(S, '자동 압축');
-  check('G6 on again it is the default window, shown in thousands of tokens', await until(async () => (await saved()).compact?.window === 388000) && await valueOf(S, '자동 압축 창'), '388');
-  await typeIn(S, '자동 압축 창', '500');
+  await press(`[...document.querySelectorAll('dialog[open] .setting-advanced')].find(e => e.textContent.includes('대화 요약'))?.querySelector('summary')`);
+  await flip(S, '자동 요약');
+  check('G5 auto compact off is a window of 0, and its size has nothing to ask', await until(async () => (await saved()).compact?.window === 0) && (await titles(S)).includes('요약하는 크기'), false);
+  await flip(S, '자동 요약');
+  check('G6 on again it is the default window, shown in thousands of tokens', await until(async () => (await saved()).compact?.window === 388000) && await valueOf(S, '요약하는 크기'), '388');
+  await typeIn(S, '요약하는 크기', '500');
   check('G7 the window is typed in thousands', await until(async () => (await saved()).compact?.window === 500000), true);
-  await flip(S, '유휴 압축');
+  await flip(S, '쉬는 동안 요약');
   check('G8 idle compacting has its own switch', await until(async () => (await saved()).compact?.idle === false) && (await saved()).compact, { window: 500000, idle: false });
 
   await choose(S, '작업을 마치면', 'PR까지');
@@ -94,7 +96,7 @@ try {
   check('G10 a branch name is saved when the box is left, without what no branch name has', await until(async () => (await saved()).commit?.prBase === 'develop') && (await saved()).commit.policy, 'pr');
 
   await flip(S, '작업 완료');
-  check('G11 each kind of alert has its switch', await until(async () => (await saved()).notify?.done === false) && [await c.ev(`return [...document.querySelectorAll('dialog[open] .setting-block')].find(b => b.querySelector('.setting-group')?.textContent === '알림') ? [...[...document.querySelectorAll('dialog[open] .setting-block')].find(b => b.querySelector('.setting-group')?.textContent === '알림').querySelectorAll('.setting-row strong')].map(e => e.textContent) : null`), (await saved()).notify], [['확인 필요', '작업 완료', '실패와 멈춤', '사용 제한'], { ...start.notify, done: false }]);
+  check('G11 each kind of alert has its switch', await until(async () => (await saved()).notify?.done === false) && [await c.ev(`return [...document.querySelectorAll('dialog[open] .setting-block')].find(b => b.querySelector('.setting-group')?.textContent === '알림') ? [...[...document.querySelectorAll('dialog[open] .setting-block')].find(b => b.querySelector('.setting-group')?.textContent === '알림').querySelectorAll('.setting-row strong')].map(e => e.textContent) : null`), (await saved()).notify], [['확인 필요', '작업 완료', '실패와 멈춤', '멈춤으로 보는 시간', '사용 한도'], { ...start.notify, done: false }]);
 
   await withFolder(SECOND, () => press(`[...document.querySelectorAll('dialog[open] .orch-set-add button')].find(b => b.textContent.includes('폴더 추가'))`));
   check('G12 a dev folder is added with the folder dialog', await until(async () => (await saved()).devFolders?.includes(SECOND)) && (await titles(S)).includes(basename(SECOND)));
@@ -103,8 +105,8 @@ try {
 
   // Credit: one row per account the session knows. Allowed with a cap, then taken back: nothing is kept for an account that says nothing.
   const accounts = Object.entries((await call('agent-accounts/status')).agents ?? {}).flatMap(([agent, entry]) => (entry.accounts ?? []).map(account => ({ agent, ...account })));
-  const creditRows = await c.ev(`const block = [...document.querySelectorAll('dialog[open] .setting-block')].find(b => b.querySelector('.setting-group')?.textContent === '크레딧'); return [...block.querySelectorAll('.setting-row strong')].map(e => e.textContent)`);
-  check('G14 credit lists every account', creditRows, accounts.map(account => account.label));
+  const creditRows = await c.ev(`const block = [...document.querySelectorAll('dialog[open] .setting-block')].find(b => b.querySelector('.setting-group')?.textContent === '추가 사용과 API 키'); return [...block.querySelectorAll('.setting-row strong')].map(e => e.textContent)`);
+  check('G14 credit lists every account, each with its agent in front', creditRows.map(title => title.split(': ').slice(1).join(': ')), accounts.map(account => account.label));
   if (accounts.length) {
     const first = accounts[0], allow = `${first.label} 크레딧 허용`, cap = `${first.label} 크레딧 상한`;
     await flip(S, allow);
@@ -118,8 +120,8 @@ try {
   await press(`document.querySelector('dialog[open] .icon-btn[aria-label="설정 검색"]')`);
   await waitFor(`document.querySelector('dialog[open] input.settings-search')`, 4000);
   await c.ev(`document.querySelector('dialog[open] input.settings-search')?.focus(); return 1`);
-  await c.type('유휴 압축'); await sleep(600);
-  check('G18 the window\'s search finds these rows too', [await c.ev(`return document.querySelector('dialog[open] .settings-main header h3')?.textContent`), (await titles(S)).includes('유휴 압축'), (await titles(S)).includes('동시에 여는 러너')], ['검색', true, false]);
+  await c.type('쉬는 동안 요약'); await sleep(600);
+  check('G18 the window\'s search finds these rows too', [await c.ev(`return document.querySelector('dialog[open] .settings-main header h3')?.textContent`), (await titles(S)).includes('쉬는 동안 요약'), (await titles(S)).includes('동시에 일하는 러너')], ['검색', true, false]);
   await press(`document.querySelector('dialog[open] .icon-btn[aria-label="설정 닫기"]')`);
   await waitFor(`!document.querySelector('dialog[open]')`, 5000);
 
@@ -128,44 +130,47 @@ try {
   await c.ev(`const row = [...document.querySelectorAll('.orch-list .folder-head')].find(e => e.textContent.includes(${q(name)})); row.querySelector('.folder-actions button').click(); return 1`);
   check('C1 the row\'s menu has the settings', await waitFor(`document.querySelector('.menu[aria-label="오케스트레이터 메뉴"]')`, 5000) && await c.ev(`return [...document.querySelectorAll('.menu[aria-label="오케스트레이터 메뉴"] .menu-label')].map(e => e.textContent)`), ['이름 바꾸기', '설정', '보관', '삭제']);
   await press(`[...document.querySelectorAll('.menu[aria-label="오케스트레이터 메뉴"] [role=menuitem]')].find(b => b.textContent.includes('설정'))`);
-  check('C2 its dialog: the orchestrator\'s name, its projects, what it overrides, its spending rules', await waitFor(`document.querySelector(${q(DIALOG)})`, 8000) && [await c.ev(`return document.querySelector('#orch-config-title').textContent`), await groups(DIALOG), (await titles(DIALOG)).slice(0, 3)], [name, ['프로젝트', '마무리', '러너', '압축', '사용 제한'], ['프로젝트 접근', basename(FOLDER), 'ADE 모드의 채팅']]);
+  check('C2 its dialog: the orchestrator\'s name, its projects, what it overrides, its spending rules', await waitFor(`document.querySelector(${q(DIALOG)})`, 8000) && [await c.ev(`return document.querySelector('#orch-config-title').textContent`), await groups(DIALOG), (await titles(DIALOG)).slice(0, 3)], [name, ['프로젝트', '마무리', '러너', '사용 한도', '대화 요약'], [basename(FOLDER), '다른 프로젝트도 스스로 찾기', 'ADE 모드의 채팅에도 일 맡기기']]);
   if (!results.at(-1)) { await c.shot('orchestration-settings-fail'); throw new Error('the dialog is not shown'); }
 
-  await press(`[...document.querySelector(${q(DIALOG)}).querySelectorAll('.orch-seg [role=radio]')].find(b => b.textContent === '자동')`);
-  check('C3 how it reaches projects is switched here', await until(async () => (await config(orch.id))?.access === 'auto') && await c.ev(`return document.querySelector(${q(DIALOG)}).querySelector('.orch-seg [aria-checked=true]').textContent`), '자동');
+  const switched = label => c.ev(`return document.querySelector(${q(DIALOG)}).querySelector('input[role=switch][aria-label=${q(label)}]')?.checked ?? null`);
+  await flip(DIALOG, '다른 프로젝트도 스스로 찾기');
+  check('C3 how it reaches projects is switched here', await until(async () => (await config(orch.id))?.access === 'auto') && await switched('다른 프로젝트도 스스로 찾기'), true);
   await withFolder(SECOND, () => press(`[...document.querySelector(${q(DIALOG)}).querySelectorAll('.orch-set-add button')].find(b => b.textContent.includes('프로젝트 추가'))`));
   check('C4 a project is added', await until(async () => (await config(orch.id))?.projects.length === 2) && (await config(orch.id)).projects, [FOLDER, SECOND]);
   await press(`rowOf(${q(DIALOG)}, ${q(basename(SECOND))})?.querySelector('.icon-btn[aria-label="목록에서 빼기"]')`);
   check('C5 and taken away', await until(async () => (await config(orch.id))?.projects.length === 1) && (await config(orch.id)).projects, [FOLDER]);
-  await choose(DIALOG, 'ADE 모드의 채팅', '일도 맡김');
+  await flip(DIALOG, 'ADE 모드의 채팅에도 일 맡기기');
   check('C6 whether it may hand work to the chats of the ADE mode', await until(async () => (await config(orch.id))?.adeChats === 'delegate'), true);
 
-  check('C7 nothing is overridden at first: the three parts follow the defaults', [(await config(orch.id)).runners, (await titles(DIALOG)).filter(title => title === '기본값 사용').length, (await titles(DIALOG)).includes('동시에 여는 러너')], [undefined, 3, false]);
-  await flip(DIALOG, '러너 기본값 사용');
-  check('C8 its own runner limits start from the defaults', await until(async () => (await config(orch.id))?.runners) && [(await config(orch.id)).runners, await valueOf(DIALOG, '동시에 여는 러너')], [{ maxActive: 6, keepDays: start.runners?.keepDays ?? 7 }, '6']);
-  await typeIn(DIALOG, '동시에 여는 러너', '2');
+  // A part that follows the defaults shows them, locked: the user sees what holds before deciding to change it.
+  const locked = label => c.ev(`return document.querySelector(${q(DIALOG)}).querySelector('input[aria-label=${q(label)}]')?.matches(':disabled') ?? null`);
+  check('C7 nothing is overridden at first: the three parts follow the defaults, shown and locked', [(await config(orch.id)).runners, (await titles(DIALOG)).filter(title => title === '이 오케스트레이터만 따로 정하기').length, await valueOf(DIALOG, '동시에 일하는 러너'), await locked('동시에 일하는 러너')], [undefined, 3, '6', true]);
+  await flip(DIALOG, '러너: 따로 정하기');
+  check('C8 its own runner limits start from the defaults', await until(async () => (await config(orch.id))?.runners) && [(await config(orch.id)).runners, await valueOf(DIALOG, '동시에 일하는 러너'), await locked('동시에 일하는 러너')], [{ maxActive: 6, keepDays: start.runners?.keepDays ?? 7 }, '6', false]);
+  await typeIn(DIALOG, '동시에 일하는 러너', '2');
   check('C9 and are its own from then on', await until(async () => (await config(orch.id))?.runners?.maxActive === 2) && (await saved()).runners.maxActive, 6);
-  await flip(DIALOG, '러너 기본값 사용');
-  check('C10 back to the defaults, the override is gone', await until(async () => (await config(orch.id)) && !(await config(orch.id)).runners) && (await titles(DIALOG)).includes('동시에 여는 러너'), false);
+  await flip(DIALOG, '러너: 따로 정하기');
+  check('C10 back to the defaults, the override is gone and the default is shown again', await until(async () => (await config(orch.id)) && !(await config(orch.id)).runners) && [await valueOf(DIALOG, '동시에 일하는 러너'), await locked('동시에 일하는 러너')], ['6', true]);
 
   await typeIn(DIALOG, '비용 상한', '5');
   check('C11 a cost limit over the orchestrator and its runners', await until(async () => (await config(orch.id))?.limit?.cost === 5) && (await config(orch.id)).limit, { cost: 5 });
-  await choose(DIALOG, '사용량 한도', '주간');
-  check('C12 a plan window\'s usage, with a percent to set', await until(async () => (await config(orch.id))?.limit?.usage) && [(await config(orch.id)).limit, await valueOf(DIALOG, '사용량 한도 퍼센트')], [{ cost: 5, usage: { window: 'weekly', percent: 90 } }, '90']);
-  await typeIn(DIALOG, '사용량 한도 퍼센트', '80');
+  await choose(DIALOG, '플랜 사용률 한도', '주간');
+  check('C12 a plan window\'s usage, with a percent to set', await until(async () => (await config(orch.id))?.limit?.usage) && [(await config(orch.id)).limit, await valueOf(DIALOG, '플랜 사용률 한도 퍼센트')], [{ cost: 5, usage: { window: 'weekly', percent: 90 } }, '90']);
+  await typeIn(DIALOG, '플랜 사용률 한도 퍼센트', '80');
   check('C13 the percent is typed', await until(async () => (await config(orch.id))?.limit?.usage?.percent === 80), true);
   await c.shot('orchestration-settings-orchestrator');
-  await choose(DIALOG, '사용량 한도', '없음');
+  await choose(DIALOG, '플랜 사용률 한도', '없음');
   await typeIn(DIALOG, '비용 상한', '0');
-  check('C14 with every rule taken away there is no limit at all', await until(async () => (await config(orch.id)) && !(await config(orch.id)).limit) && await valueOf(DIALOG, '사용량 한도 퍼센트'), null);
+  check('C14 with every rule taken away there is no limit at all', await until(async () => (await config(orch.id)) && !(await config(orch.id)).limit) && await valueOf(DIALOG, '플랜 사용률 한도 퍼센트'), null);
   check('C15 nothing went wrong on the way', await c.ev(`return document.querySelector(${q(DIALOG)}).querySelector('.orch-set-error')?.textContent ?? ''`), '');
 
-  await press(`document.querySelector(${q(DIALOG)}).querySelector('.orch-modal-close')`);
+  await press(`document.querySelector(${q(DIALOG)}).querySelector('.orch-config-head .icon-btn[aria-label="닫기"]')`);
   await waitFor(`!document.querySelector(${q(DIALOG)})`, 5000);
   await c.ev(`const row = [...document.querySelectorAll('.orch-list .folder-head')].find(e => e.textContent.includes(${q(name)})); row.querySelector('.folder-actions button').click(); return 1`);
   await press(`[...document.querySelectorAll('.menu[aria-label="오케스트레이터 메뉴"] [role=menuitem]')].find(b => b.textContent.includes('설정'))`);
-  check('C16 opened again it shows what was saved', await waitFor(`document.querySelector(${q(DIALOG)})`, 8000) && await c.ev(`${ROW} const d = document.querySelector(${q(DIALOG)}); return [d.querySelector('.orch-seg [aria-checked=true]').textContent, rowOf(${q(DIALOG)}, 'ADE 모드의 채팅').querySelector('.dropdown summary').textContent.trim().includes('일도 맡김')]`), ['자동', true]);
-  await press(`document.querySelector(${q(DIALOG)}).querySelector('.orch-modal-close')`);
+  check('C16 opened again it shows what was saved', await waitFor(`document.querySelector(${q(DIALOG)})`, 8000) && [await switched('다른 프로젝트도 스스로 찾기'), await switched('ADE 모드의 채팅에도 일 맡기기')], [true, true]);
+  await press(`document.querySelector(${q(DIALOG)}).querySelector('.orch-config-head .icon-btn[aria-label="닫기"]')`);
 } finally {
   // Leave the shared session as it was: nothing of this run, the mode and the settings of before.
   await c.ev(`delete window.adeDesktop; for (const d of document.querySelectorAll('dialog[open]')) d.close(); return 1`).catch(() => {});

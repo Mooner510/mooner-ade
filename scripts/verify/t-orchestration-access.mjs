@@ -70,8 +70,8 @@ try {
   await c.waitFor(`!!document.querySelector('.mode-switch')`, 60000); await sleep(800); await expand();
   // The restarted server makes the page load once more by itself: the switch is pressed until the screen is really there.
   for (let i = 0; i < 5 && !await has('.orch:not([hidden])').catch(() => false); i++) { await c.waitFor(`!!document.querySelector('.mode-switch [role=tab]')`, 30000); await expand(); await c.clickSel('.mode-switch [role=tab]', '오케스트레이션').catch(() => {}); await waitFor(`document.querySelector('.orch:not([hidden])')`, 4000); }
-  await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body') || [...document.querySelectorAll('.orch-card h2')].some(e => e.textContent === '개발 폴더')`, 10000);
-  if (!await has('.orch:not([hidden]) .orch-body')) { // the first time the mode is shown it proposes the dev folders: confirmed as proposed, once loaded
+  await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body') || [...document.querySelectorAll('.orch-card h2')].some(e => e.textContent === '오케스트레이션 시작하기')`, 10000);
+  if (!await has('.orch:not([hidden]) .orch-body')) { // with none of its own yet the mode shows its first page: started from there as it stands
     await waitFor(`document.querySelector('.orch-card .primary') && !document.querySelector('.orch-card .primary').disabled`, 10000); await sleep(300);
     await c.clickSel('.orch-card .primary'); await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body')`, 8000);
   }
@@ -80,30 +80,30 @@ try {
   // ---- the cards ----
   check('I1 a project request and two notices wait beside each other', await waitFor(`document.querySelectorAll('.orch:not([hidden]) .orch-inbox .orch-need').length === 3`, 15000) && await c.ev(`return [...document.querySelectorAll('.orch:not([hidden]) .orch-need')].map(e => e.dataset.kind)`), ['project', 'notice', 'notice']);
   if (!results.at(-1)) { await c.shot('orchestration-access-fail'); console.log('screen', await c.ev(`return document.querySelector('.orch')?.innerText.slice(0, 500)`)); throw new Error('the cards are not shown'); }
-  check('I2 the request is the chat\'s own question card: the folder, the reason, allow or refuse', await c.ev(`const card = document.querySelector('.orch-need[data-kind=project]'); return [card.querySelector('.orch-need-detail')?.textContent, card.querySelector('.chat-q legend span')?.textContent, [...card.querySelectorAll('.chat-q-option:not(.other) b')].map(e => e.textContent), card.querySelector('.chat-q-option small')?.textContent, !!card.querySelector('.chat-q-option.other')]`),
-    [REASON, `${basename(OTHER)} 프로젝트를 사용해도 될까요?`, ['허용', '거절'], OTHER, false]);
+  check('I2 the request says in a sentence which project, shows its folder and the reason, and is answered with one of two buttons', await c.ev(`${WORDS} const card = document.querySelector('.orch-need[data-kind=project]'); return [card.querySelector('.orch-need-detail')?.textContent, words(card.querySelector('.orch-project-ask > p')), card.querySelector('.orch-project-ask > code')?.textContent.replace(/^\\u200e/, ''), [...card.querySelectorAll('.orch-actions button')].map(e => e.textContent)]`),
+    [REASON, `오케스트레이터가 ${basename(OTHER)} 프로젝트에서도 일하려고 해요`, OTHER, ['거절', '허용']]);
   check('I3 a notice says who did what, where, to which files', await c.ev(`${WORDS} return [...document.querySelectorAll('.orch-need[data-kind=notice]')].map(e => [e.querySelector('.orch-need-from b')?.textContent, words(e.querySelector('.orch-notice > p')), e.querySelector('.orch-notice > code')?.textContent, [...e.querySelectorAll('.orch-notice li')].map(li => li.textContent)])`),
     [['문서 담당', '다른 러너(정렬 담당)가 선점한 파일 5개를 바꿨습니다.', FOLDER, ['src/a.ts', 'src/b.ts', '외 3개']], ['정렬 담당', '프로젝트 밖의 폴더에서 파일 1개를 바꿨습니다.', FAR, ['x.txt']]]);
   await c.shot('orchestration-access-cards');
   const asks = async () => Object.fromEntries((await call('orch/board', { id: orch.id })).asks.map(item => [item.id, item.state]));
   await inCard('프로젝트 밖의 폴더', '.orch-notice button', '확인');
   check('I4 a notice is read and closed', await waitFor(`document.querySelectorAll('.orch:not([hidden]) .orch-need').length === 2`, 5000) && (await until(async () => (await asks())[A3] === 'dismissed' || null)));
-  check('I5 nothing is sent before a choice is made', await c.ev(`return document.querySelector('.orch-need[data-kind=project] footer .primary')?.disabled`), true);
-  await inCard(REASON, '.chat-q-option', '허용'); await inCard(REASON, 'footer button', '답변 보내기');
+  check('I5 nothing is sent before a button is pressed', (await asks())[A1], 'open');
+  await inCard(REASON, '.orch-actions button', '허용');
   check('I6 allowed: the project is the orchestrator\'s from now on', await until(async () => JSON.stringify((await call('orch/state')).orchestrators.find(item => item.id === orch.id)?.config.projects) === JSON.stringify([FOLDER, OTHER]) || null));
   check('I7 the orchestrator reads the answer as the user\'s message', await until(async () => (await call('chat/open', { projectId: (await call('orch/state')).homeId, id: orch.chatId })).events?.some(event => event.kind === 'user' && !event.by && event.text.startsWith(`> May I use the project ${OTHER}? ${REASON}`) && event.text.includes('Yes, use it.')) || null));
 
   // ---- the projects under the tasks, and one in full ----
-  const LIST = `[...document.querySelectorAll('.orch:not([hidden]) .orch-tasks .orch-project')]`;
+  const LIST = `[...document.querySelectorAll('.orch-list .orch-projects .orch-project')]`;
   check('P1 the projects are listed under the tasks, with how much is held there', await waitFor(`${LIST}.length === 2`, 8000) && await c.ev(`return ${LIST}.map(e => [e.querySelector(':scope > span:not(.icon)').textContent, e.querySelector('small')?.textContent ?? '', e.querySelector('em')?.textContent ?? ''])`), [[basename(FOLDER), '2', ''], [basename(OTHER), '', '']]);
-  await clickIn('.orch-tasks .orch-project', basename(FOLDER));
+  await clickIn('.orch-list .orch-projects .orch-project', basename(FOLDER));
   const DETAIL = `document.querySelector('.orch:not([hidden]) .orch-detail[aria-label="프로젝트 상세"]')`;
   check('P2 a project in full: its folder, the worktree rule, its notes, the claims', await waitFor(`${DETAIL}?.querySelector('.orch-claims li')`, 8000) && await c.ev(`const d = ${DETAIL}; return [d.querySelector('.orch-pane-head strong').textContent, d.querySelector('.orch-pane-head small').textContent, [...d.querySelectorAll('.orch-seg [role=radio]')].map(e => e.textContent + (e.getAttribute('aria-checked') === 'true' ? '*' : '')), d.querySelector('.orch-notes .orch-muted')?.textContent, [...d.querySelectorAll('.orch-claims li')].map(e => [e.querySelector('code').textContent, e.querySelector(':scope > span:not(.icon)').textContent, e.querySelector('small')?.textContent ?? ''])]`),
-    [basename(FOLDER), FOLDER, ['자동*', '항상', '사용 안 함'], '메모 없음', [['src/', '정렬 담당', '로그인 화면'], ['README.md', '문서 담당', '']]]);
-  check('P3 it takes the task\'s place, and the task is no longer marked', await c.ev(`return [!!document.querySelector('.orch:not([hidden]) .orch-detail[aria-label="작업 상세"]'), !!document.querySelector('.orch:not([hidden]) .orch-task[aria-current]'), !!document.querySelector('.orch:not([hidden]) .orch-project[aria-current]')]`), [false, false, true]);
+    [basename(FOLDER), FOLDER, ['자동*', '항상 분리', '분리 안 함'], '아직 메모가 없어요. 러너가 일하며 알아낸 것을 여기에 남깁니다.', [['src/', '정렬 담당', '로그인 화면'], ['README.md', '문서 담당', '']]]);
+  check('P3 it takes the task\'s place, and the task is no longer marked', await c.ev(`return [!!document.querySelector('.orch:not([hidden]) .orch-detail[aria-label="작업 상세"]'), !!document.querySelector('.orch-side-task[aria-current]'), !!document.querySelector('.orch-list .orch-project[aria-current]')]`), [false, false, true]);
   await c.shot('orchestration-access-project');
   await clickIn('.orch-detail .orch-seg [role=radio]', '항상');
-  check('P4 the rule is the user\'s to fix, and the list shows it', await until(async () => (await call('orch/project', { id: orch.id, project: FOLDER })).worktree === 'always' || null) && await waitFor(`${LIST}[0].querySelector('em')?.textContent === 'worktree' && ${DETAIL}.querySelector('.orch-seg [aria-checked=true]').textContent === '항상'`, 6000));
+  check('P4 the rule is the user\'s to fix, and the list shows it', await until(async () => (await call('orch/project', { id: orch.id, project: FOLDER })).worktree === 'always' || null) && await waitFor(`${LIST}[0].querySelector('em')?.textContent === '분리' && ${DETAIL}.querySelector('.orch-seg [aria-checked=true]').textContent === '항상 분리'`, 6000));
   await clickIn('.orch-detail .orch-notes .icon-btn', '편집');
   check('P5 the notes are edited as text', await waitFor(`${DETAIL}.querySelector('textarea.orch-notes-edit')`, 4000));
   await clickIn('.orch-detail textarea.orch-notes-edit'); await c.type('실행은 **pnpm dev** 입니다'); await sleep(300);
@@ -115,7 +115,7 @@ try {
   if (at) await c.click(...at);
   check('P8 the user releases a claim', await waitFor(`${DETAIL}.querySelectorAll('.orch-claims li').length === 1 && ${LIST}[0].querySelector('small')?.textContent === '1'`, 8000) && (await call('orch/board', { id: orch.id })).claims.map(item => item.path), ['src']);
   await c.shot('orchestration-access-notes');
-  await clickIn('.orch-tasks .orch-task', '로그인 버튼 정렬');
+  await clickIn('.orch-side-task', '로그인 버튼 정렬');
   check('P9 picking a task brings its detail back', await waitFor(`document.querySelector('.orch:not([hidden]) .orch-detail[aria-label="작업 상세"]') && !${DETAIL}`, 5000));
 } finally {
   // Leave the shared session as it was: nothing of this run (the orchestrator takes its claims along), its folders and notes, the mode and the dev folder setting of before.

@@ -13,11 +13,10 @@ import { Icon, IconButton } from '../Icon';
 import { setDrawer, useMobile } from '../mobile';
 import { QuickInput, type QuickItem, type QuickRequest } from '../QuickInput';
 import type { Hub } from '../Workspace';
-import { BoardNotes, TaskDetail } from './Board';
+import { BoardAlerts, BoardEmpty, BoardNotes, modelText, TaskDetail } from './Board';
 import { useFileChips, useLinkChips } from './chips';
 import { useChatCtx } from './chat-ctx';
 import { can, isRemote } from '../transport';
-import { DevFolders } from './DevFolders';
 import { Inbox } from './Inbox';
 import { NewOrchestrator } from './NewOrchestrator';
 import { openOrchConfig } from './OrchestratorList';
@@ -114,13 +113,15 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   }, pick, report);
   const home = useMemo(() => ({ projectId: homeId, chatId: current?.chatId ?? '' }), [homeId, current?.chatId]);
   const setDiffLayout = useCallback((diffLayout: DiffLayoutChoice) => setSettings(all => ({ ...all, diffLayout })), [setSettings]);
-  // Nothing on the board yet: the conversation has the screen to itself.
-  const hasBoard = Boolean(board && (board.tasks.length || board.runners.some(item => item.state !== 'archived') || board.queue.length || board.stops.length || project));
+  // The board keeps its place beside the conversation from the start: with nothing on it yet it says what will come there, so the screen does not
+  // rearrange itself under the user when the first task arrives. (A phone shows one of the two at a time and offers the board once it has something.)
+  const hasContent = Boolean(board && (board.tasks.length || board.runners.some(item => item.state !== 'archived') || board.queue.length || board.stops.length || project));
+  const hasBoard = Boolean(current);
   // A phone (760px and narrower, mobile.ts): one of the two at a time, the conversation or the board (what waits on the user, then the task), switched
   // in a top bar that also opens the drawer. Picking a task or a project in the drawer shows the board, picking an orchestrator its conversation
   // (main.tsx sends `ade:orch-pane`). New questions only change the number on the switch.
   const mobile = useMobile(), [pane, setPane] = useState<'talk' | 'board'>('talk');
-  const panes = mobile && Boolean(current) && (hasBoard || (current?.needs ?? 0) > 0), shownPane = panes ? pane : 'talk';
+  const panes = mobile && Boolean(current) && (hasContent || (current?.needs ?? 0) > 0), shownPane = panes ? pane : 'talk';
   useEffect(() => {
     const show = (event: Event) => { const next = (event as CustomEvent<'talk' | 'board'>).detail; if (next === 'talk' || next === 'board') setPane(next); };
     addEventListener('ade:orch-pane', show);
@@ -139,8 +140,9 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   // A device paired for viewing chooses and makes nothing: with no orchestrator yet it only says so.
   // On a remote device the PC's value (orch/state) counts as soon as it arrives, before main.tsx lays it over the settings this page holds.
   const devFoldersSet = settings.orchestration.devFoldersSet || (isRemote && state?.settings.devFoldersSet === true);
-  // The first-use question about where projects live comes before the first orchestrator; one handed a chat (its project is set) skips it.
-  const watching = !can('orch/create'), folders = !watching && !devFoldersSet && Boolean(state) && !list.length, nothing = watching && Boolean(state) && !list.length;
+  const devFolders = devFoldersSet ? (isRemote && state ? state.settings.devFolders : settings.orchestration.devFolders) : null;
+  const saveDevFolders = useCallback((folders: string[]) => setSettings(all => ({ ...all, orchestration: { ...all.orchestration, devFolders: folders, devFoldersSet: true } })), [setSettings]);
+  const watching = !can('orch/create'), nothing = watching && Boolean(state) && !list.length;
   return <section className="orch" hidden={!active} aria-label="오케스트레이션" data-feedback-region="오케스트레이션" data-layout={layout} style={{ '--chat-font': `${settings.chatFontSize}px` } as React.CSSProperties}>
     {mobile && <header className="orch-mhead">
       <IconButton icon="panelLeft" className="bar-icon mobile-menu" label="오케스트레이터 목록" tip="header" onClick={() => setDrawer(open => !open)} />
@@ -152,17 +154,19 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     </header>}
     {error && !state && <div className="orch-fail" role="alert"><span>{error}</span><button type="button" className="secondary" onClick={() => void refreshOrchestration()}>다시 시도</button></div>}
     {nothing && <div className="orch-empty" role="status"><span>아직 오케스트레이터가 없어요. PC나 제어 권한으로 연결한 기기에서 만들 수 있어요.</span></div>}
-    {folders && <DevFolders active={active} onConfirm={devFolders => setSettings(all => ({ ...all, orchestration: { ...all.orchestration, devFolders, devFoldersSet: true } }))} report={report} />}
-    {!watching && state && !folders && !list.length && <NewOrchestrator first projects={projects} onDone={onSelect} report={report} />}
-    {state && !folders && list.length > 0 && <div ref={body} className="orch-body" data-board={hasBoard || undefined} data-mpane={mobile ? shownPane : undefined} data-chat={layout === 'columns' ? 'left' : 'right'} style={{ '--orch-chat-w': chatWidthCss(chatWidth) } as React.CSSProperties}>
+    {!watching && state && !list.length && <NewOrchestrator first projects={projects} devFolders={devFolders} onDevFolders={saveDevFolders} onDone={onSelect} report={report} />}
+    {state && list.length > 0 && <div ref={body} className="orch-body" data-board={hasBoard || undefined} data-mpane={mobile ? shownPane : undefined} data-chat={layout === 'columns' ? 'left' : 'right'} style={{ '--orch-chat-w': chatWidthCss(chatWidth) } as React.CSSProperties}>
+      {/* One scroll for the whole column: what waits on the user, what holds the runners back, the task (or project) in full, then what was put off. */}
       <div className="orch-main">
         {current && <Inbox orch={current} state={state} settings={settings} report={report} onRunner={board ? readRunner : undefined} />}
-        {hasBoard && board && <BoardNotes board={board} onRunner={readRunner} report={report} />}
-        {hasBoard && board && project && <ProjectDetail board={board} project={project} onClose={closeProject} report={report} />}
-        {hasBoard && board && task && !project && <TaskDetail board={board} task={task} onRunner={readRunner} onPick={pickFrom}><TaskReports board={board} task={task} home={home} settings={settings} onDiffLayout={setDiffLayout} /></TaskDetail>}
+        {board && <BoardAlerts board={board} />}
+        {board && project && <ProjectDetail board={board} project={project} onClose={closeProject} report={report} />}
+        {board && task && !project && <TaskDetail board={board} task={task} onRunner={readRunner} onPick={pickFrom}><TaskReports board={board} task={task} home={home} settings={settings} onDiffLayout={setDiffLayout} /></TaskDetail>}
+        {board && !task && !project && <BoardEmpty />}
+        {board && <BoardNotes board={board} onRunner={readRunner} report={report} />}
       </div>
       <div className="orch-talk" data-agent={current?.agent}>
-        {hasBoard && <div className="orch-resizer" role="separator" tabIndex={0} aria-orientation="vertical" aria-label="채팅 너비 조절 (더블클릭: 기본값)" aria-valuemin={CHAT_WIDTH.min} aria-valuemax={CHAT_WIDTH.max} aria-valuenow={chatWidth || undefined}
+        {hasBoard && <div className="orch-resizer" role="separator" tabIndex={0} aria-orientation="vertical" aria-label="대화 너비 조절 (더블클릭: 기본값)" aria-valuemin={CHAT_WIDTH.min} aria-valuemax={CHAT_WIDTH.max} aria-valuenow={chatWidth || undefined}
           data-tip={'끌기: 너비 조절\n더블클릭: 기본 너비 (Enter)'} onPointerDown={startResize} onDoubleClick={() => setChatWidth(CHAT_WIDTH.fallback)}
           onKeyDown={event => {
             const grow = layout === 'columns' ? 'ArrowRight' : 'ArrowLeft';
@@ -170,16 +174,16 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
             else if (event.key === 'Enter' || event.key === 'Home') { event.preventDefault(); setChatWidth(CHAT_WIDTH.fallback); }
           }} />}
         {current && !mobile && <header className="orch-pane-head orch-chat-head">
-          <Icon name={current.agent} size={14} /><strong>{current.title}</strong>{current.model && <small>{[current.model, current.effort].filter(Boolean).join(' ')}</small>}
-          {can('orch/update') && <IconButton icon="settings" label="설정" onClick={() => openOrchConfig(current.id)} />}
-          {hasBoard && <IconButton icon="splitH" label={layout === 'board' ? '채팅을 왼쪽으로' : '채팅을 오른쪽으로'} onClick={() => setLayout(layout === 'board' ? 'columns' : 'board')} />}
+          <Icon name={current.agent} size={14} /><strong>{current.title}</strong>{current.model && <small title="모델과 Effort. 입력창 아래에서 바꿉니다">{modelText(current.model, current.effort)}</small>}
+          {can('orch/update') && <IconButton icon="settings" label="이 오케스트레이터 설정" onClick={() => openOrchConfig(current.id)} />}
+          {hasBoard && <IconButton icon="splitH" label={layout === 'board' ? '대화를 왼쪽으로' : '대화를 오른쪽으로'} onClick={() => setLayout(layout === 'board' ? 'columns' : 'board')} />}
         </header>}
         {list.filter(item => shown.includes(item.id)).map(item => <OrchChat key={item.id} item={item} shown={item.id === current?.id} focused={active && item.id === current?.id && !runner} visible={active && item.id === current?.id} ctx={ctx} />)}
       </div>
       {runner && current && <RunnerDrawer key={runner.id} orchId={current.id} runner={runner} hub={hub} active={active} settings={settings} onSettingsChange={setAll} onOpenSettings={onOpenSettings} pick={pick} report={report} onOpenInAde={openInAde} onClose={closeRunner} />}
     </div>}
-    {state && !folders && current && <OrchStatusBar orch={current} state={state} board={board} active={active} colors={settings.usageColors} usageStyle={settings.usageStyle} />}
-    {creating && state && list.length > 0 && <NewOrchestrator projects={projects} onDone={id => { setCreating(false); if (id) onSelect(id); }} onCancel={() => setCreating(false)} report={report} />}
+    {state && current && <OrchStatusBar orch={current} state={state} board={board} active={active} colors={settings.usageColors} usageStyle={settings.usageStyle} />}
+    {creating && state && list.length > 0 && <NewOrchestrator projects={projects} devFolders={devFolders} onDevFolders={saveDevFolders} onDone={id => { setCreating(false); if (id) onSelect(id); }} onCancel={() => setCreating(false)} report={report} />}
     {quick && createPortal(<QuickInput key={quick.key} request={quick.request} onClose={() => setQuick(now => now?.key === quick.key ? null : now)} />, document.body)}
   </section>;
 });

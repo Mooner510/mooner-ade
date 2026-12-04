@@ -33,11 +33,11 @@ export function useOrchUsage(orchId: string, active: boolean) {
 function AccountChip({ account, named, colors, style, panel, loading }: { account: UsageAccount; named: boolean; colors: boolean; style: UsageStyle; panel: string; loading: boolean }) {
   const lines = chipWindows(account.windows), subscription = account.billing === 'subscription';
   const spent = account.credit?.spentUsd ?? 0, cap = account.credit?.capUsd;
-  const warn = subscription ? !lines.length || Boolean(account.stopped?.length) : !account.credit?.allowed;
+  const warn = subscription ? Boolean(account.stopped?.length) : !account.credit?.allowed;
   return <button type="button" className={`stat usage ${warn ? 'warn' : ''}`} data-usage-style={style} popoverTarget={panel} aria-label={`${account.name} 사용량 상세 보기`} aria-busy={loading}>
     <Icon name={account.agent} size={13} />{named && <small className="orch-account-name">{account.name}</small>}
     {!subscription ? <span className="usage-window"><small>크레딧</small>{account.credit?.allowed ? `${money(spent)}${cap ? ` / ${money(cap)}` : ''}` : '금지'}</span>
-      : !lines.length ? <span className="usage-window" title={account.error ?? account.note}>—</span>
+      : !lines.length ? <span className="usage-window" title={account.error ?? account.note ?? '사용량을 읽지 못했어요'}>—</span>
       : lines.map(line => <span key={line.window} className={`usage-window ${colors ? 'graded' : ''}`} style={colors ? usageHueStyle(line.usedPercent) : undefined} title={`${line.window}: ${line.usedPercent}% 사용${resetText(line) ? `, ${resetText(line)} 후 초기화` : ''}`}>
         <small>{windowName(line)}</small>{line.usedPercent}%<i style={{ width: `${line.usedPercent}%` }} /></span>)}
   </button>;
@@ -70,11 +70,11 @@ export const OrchStatusBar = memo(function OrchStatusBar({ orch, state, board, a
   const sameAgent = (agent: string) => shown.filter(account => account.agent === agent).length > 1;
   return <footer className="statusbar orch-status" data-feedback-region="오케스트레이션 상태바">
     <div className="status-left">
-      <span className="stat" title={`최대 ${max}개`}><Icon name="hub" size={13} />러너 <b>{counts.live}/{max}</b></span>
-      {counts.working > 0 && <span className="stat orch-stat-work" title="작업 중인 러너"><i className="orch-dot" aria-hidden="true" />작업 중 {counts.working}</span>}
-      {counts.waiting > 0 && <span className="stat" title="다음 지시를 기다리는 러너">유휴 {counts.waiting}</span>}
-      {counts.asking > 0 && <span className="stat warn" title="사용자의 확인을 기다리는 러너"><Icon name="alert" size={12} />확인 필요 {counts.asking}</span>}
-      <span className="stat" title="러너 누적 비용">누적 <b>{money(cost)}</b></span>
+      <span className="stat" title={`지금 열린 러너 / 한 번에 열 수 있는 수(${max}개). 설정에서 바꿉니다`}><Icon name="hub" size={13} />러너 <b>{counts.live}/{max}</b></span>
+      {counts.working > 0 && <span className="stat orch-stat-work" title="지금 일하는 러너"><i className="orch-dot" aria-hidden="true" />일하는 중 {counts.working}</span>}
+      {counts.waiting > 0 && <span className="stat" title="다음 지시를 기다리는 러너">대기 {counts.waiting}</span>}
+      {counts.asking > 0 && <span className="stat warn" title="승인이나 답을 기다리는 러너"><Icon name="alert" size={12} />확인 필요 {counts.asking}</span>}
+      <span className="stat" title="이 오케스트레이터의 러너가 지금까지 쓴 비용">비용 <b>{money(cost)}</b></span>
     </div>
     <div className="status-right">
       {shown.map(account => <AccountChip key={`${account.agent}:${account.account}`} account={account} named={sameAgent(account.agent)} colors={colors} style={usageStyle} panel={panel} loading={loading} />)}

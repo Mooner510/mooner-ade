@@ -65,7 +65,7 @@ try {
   await c.clickSel('.mode-switch [role=tab]', '오케스트레이션');
   check('N3 the orchestration screen opens', await waitFor(`document.querySelector('.orch:not([hidden])')`));
   // The first time the mode is shown it proposes the dev folders: confirmed as proposed (the setting is put back at the end).
-  await waitFor(`document.querySelector('.orch:not([hidden]) .orch-talk') || [...document.querySelectorAll('.orch-card h2')].some(e => e.textContent === '개발 폴더')`, 10000);
+  await waitFor(`document.querySelector('.orch:not([hidden]) .orch-talk') || [...document.querySelectorAll('.orch-card h2')].some(e => e.textContent === '오케스트레이션 시작하기')`, 10000);
   if (!await has('.orch:not([hidden]) .orch-talk')) { // the button is live once the proposal has loaded
     await waitFor(`document.querySelector('.orch-card .primary') && !document.querySelector('.orch-card .primary').disabled`, 10000); await sleep(300);
     await c.clickSel('.orch-card .primary'); await waitFor(`document.querySelector('.orch:not([hidden]) .orch-talk')`, 8000);
