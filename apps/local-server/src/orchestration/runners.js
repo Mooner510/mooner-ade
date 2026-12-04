@@ -410,7 +410,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       if (!mine || event?.kind !== 'result') return;
       stalled.delete(mine.runnerId);
       void (async () => {
-        const runner = await patch(mine.orchId, mine.runnerId, item => ({ turns: (item.turns ?? 0) + 1, costUsd: Number.isFinite(event.costUsd) ? event.costUsd : item.costUsd ?? 0, lastTurnAt: now(), lastStatus: event.status }));
+        const runner = await patch(mine.orchId, mine.runnerId, item => ({ turns: (item.turns ?? 0) + 1, costUsd: Number.isFinite(event.costUsd) ? event.costUsd : item.costUsd ?? 0, ...(host.chat(projectId, chatId)?.state().tokens && { tokens: host.chat(projectId, chatId).state().tokens }), lastTurnAt: now(), lastStatus: event.status }));
         if (!runner) return;
         const chat = host.chat(projectId, chatId), events = chat?.storedEvents() ?? [], last = digestEvents(events).lastAnswer;
         // What the runner itself reported with task_done is the news; it is told once.

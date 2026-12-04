@@ -432,6 +432,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   };
   // Limits (chat-limit.js). limitNow: the last window readings for the chip. limitBypass: the automatic compact after a stop runs outside the limit.
   let limitNow = {}, limitTimer = null, limitBypass = false;
+  let groupView = null;
   const hasWindowRule = () => Boolean(meta.limit?.share || meta.limit?.usage);
   const tokensShown = () => {
     const reported = turnUsage ?? zero();
@@ -446,7 +447,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const tokens = tokensShown(), costUsd = totalCost(), limitedCost = limitCost();
     const mcpServers = chatMcpServers({ chatId: id, projectId, agent }).map(server => ({ name: server.name, disabledTools: [...(server.disabledTools ?? [])], autoApprove: server.autoApprove === true }));
     const liveCostUsd = liveCost?.estimate() ?? 0;
-    return { ...state, ...(meta.role === 'orchestrator' && { capabilities: { ...state.capabilities, permissionModes: state.capabilities.permissionModes.filter(mode => ORCHESTRATOR_MODES.includes(mode)) } }), tokens, costUsd, ...(liveCost && { liveCostUsd }), apiCostUsd: state.apiKey ? keyTotal() : state.apiCostUsd, pending: approvals.size, recoverable: canRetryTurn(), mcpServers,
+    return { ...state, ...(meta.role === 'orchestrator' && { capabilities: { ...state.capabilities, permissionModes: state.capabilities.permissionModes.filter(mode => ORCHESTRATOR_MODES.includes(mode)) } }), tokens, costUsd, ...(groupView && meta.role === 'orchestrator' && { group: groupView }), ...(liveCost && { liveCostUsd }), apiCostUsd: state.apiKey ? keyTotal() : state.apiCostUsd, pending: approvals.size, recoverable: canRetryTurn(), mcpServers,
       limit: meta.limit ? limitView(meta.limit, { ...limitNow, ...(typeof limitedCost === 'number' && { cost: limitedCost }) }) : null, limitOptions: limitOptions({ agent, cost: state.capabilities.cost, apiKey: state.apiKey }),
       ...(agent === 'claude' && { idleCompact: { chat: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : null, on: idleSetting().on } }) };
   };
@@ -1594,6 +1595,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       publish();
     },
     orchSuggestOff: () => meta.orchSuggestOff === true,
+    // The orchestrator's group figures (orchestration/group.js): its own and its runners' cost and tokens, shown in its status line.
+    setGroup(value) { if (meta.role !== 'orchestrator') return; groupView = value ?? null; publishSoon(); },
     async dismissOrchSuggest() { meta.orchSuggestOff = true; delete state.orchSuggest; await saveMeta(); publish(); },
     // `adopted`: a chat the user had in a tab, handed to an orchestrator (orchestration/runners.js adopt). The user still reads it, so its prompt keeps their blocks.
     async setRole(role, orch, { adopted = false } = {}) {

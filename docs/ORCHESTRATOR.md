@@ -301,3 +301,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - `scripts/verify/t-orchestration-inbox.mjs`: 화면(스위치의 개수, 카드, 답하기와 닫기, 러너 승인). 공용 세션에는 내장 플러그인이 없어 질문을 장부에 써 넣고 서버를 다시 읽힙니다. 승인 부분은 세션의 `claude`가 가짜일 때만 돕니다.
 - `tests/orchestration-adopt.test.mjs`: 채팅에서 넘기기(새 오케스트레이터와 기존 것에 붙이기, 러너와 작업, ADE 알림, Cursor와 이미 러너인 채팅 거부), 넘긴 채팅 보호(일할 때만 상한, 끝나도 닫지 않음, `runner_close`와 삭제는 역할만 풀기, 다시 일 주기), 떼기, 제안 조건, 넘긴 채팅의 프롬프트.
 - `scripts/verify/t-orchestration-promote.mjs`: 화면(머리줄 버튼, 다른 채팅이 체크된 카드, 하나 빼고 넘기기, 오케스트레이션 모드로 이동, 보드의 러너와 작업, 탭의 표식, 떼기). 자기 프로젝트 폴더를 세션 안에 만들어 쓰고, 끝나면 지우고 창의 프로젝트와 모드를 되돌립니다.
+
+## 러너 로그인과 Provider, 그룹 합계
+- **허용 목록**(`settings.orchestration.runnerAccess`): `providers`(claude, codex, cursor)와 `accounts[provider]`(계정 id). 비어 있으면 전부 허용합니다. `runner_start`와 `runner_send`의 계정 선택(`host.account`)과 `usage` 도구가 이 목록 안만 다루고, 목록 밖 계정은 `ACCOUNT_NOT_ALLOWED`로 거절합니다. 계정을 비우고 시작하면 허용된 계정 중 기본 계정, 없으면 첫 계정을 씁니다. 오케스트레이터 프롬프트는 `usage`의 남은 사용량을 보고 계정을 직접 나눠 고르게 합니다.
+- **그룹 합계**(`orchestration/group.js`): 오케스트레이터 채팅의 상태줄 비용은 자신과 모든 러너(닫은 러너 포함)의 합이고, 토큰은 모든 모델을 합쳐 보이며 툴팁이 모델별로 나눕니다(`state.group`).

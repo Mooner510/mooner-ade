@@ -102,6 +102,31 @@ function CreditRows({ value, onChange }: { value: OrchestrationSettings['credit'
   })}</>;
 }
 
+// Which providers and logins runners may use. Nothing listed means all of them; the AI picks among the allowed ones by what is left of their usage.
+// A switch is on while its item is allowed; the last allowed one stays on, and a list that names everything is saved as empty.
+function RunnerAccessRows({ value, onChange }: { value: OrchestrationSettings['runnerAccess']; onChange(value: OrchestrationSettings['runnerAccess']): void }) {
+  const accounts = useAccounts(), providers = AGENTS.filter(agent => accounts.some(item => item.agent === agent));
+  if (!accounts.length) return <p className="setting-note">등록된 계정이 없습니다.</p>;
+  const providerOn = (agent: typeof AGENTS[number]) => !value.providers.length || value.providers.includes(agent);
+  const accountOn = (agent: typeof AGENTS[number], id: string) => !value.accounts[agent]?.length || value.accounts[agent].includes(id);
+  const setProvider = (agent: typeof AGENTS[number], on: boolean) => {
+    const current = providers.filter(providerOn), next = on ? [...current, agent] : current.filter(item => item !== agent);
+    if (!next.length) return;
+    onChange({ ...value, providers: next.length === providers.length ? [] : AGENTS.filter(item => next.includes(item)) });
+  };
+  const setAccount = (agent: typeof AGENTS[number], id: string, on: boolean) => {
+    const mine = accounts.filter(item => item.agent === agent).map(item => item.account.id), current = mine.filter(item => accountOn(agent, item)), next = on ? [...current, id] : current.filter(item => item !== id);
+    if (!next.length) return;
+    const { [agent]: _, ...others } = value.accounts;
+    onChange({ ...value, accounts: next.length === mine.length ? others : { ...others, [agent]: mine.filter(item => next.includes(item)) } });
+  };
+  return <>{providers.map(agent => <Fragment key={agent}>
+    <Row title={agentNames[agent]} hint="이 Provider의 러너를 허용합니다."><Switch label={`${agentNames[agent]} 허용`} checked={providerOn(agent)} onChange={on => setProvider(agent, on)} /></Row>
+    {providerOn(agent) && accounts.filter(item => item.agent === agent).map(({ account, key }) => <Row key={key} title={account.label} hint={accountDetail(account)}>
+      <Switch label={`${account.label} 허용`} checked={accountOn(agent, account.id)} onChange={on => setAccount(agent, account.id, on)} /></Row>)}
+  </Fragment>)}</>;
+}
+
 const cleanModel = (text: string) => text.replace(/[^\w.[\]-]/g, '');
 // Both pages are dialogs, which cover the corner errors are shown in: what fails is said in the page itself.
 const Failure = ({ text }: { text: string }) => text ? <p className="setting-note orch-set-error" role="alert">{text}</p> : null;
@@ -140,6 +165,10 @@ export function OrchestrationSection({ settings, onChange }: { settings: Setting
       {notify('done', '작업 완료', '작업이 닫혔을 때')}
       {notify('failed', '실패와 멈춤', '러너가 실패하거나 응답이 없을 때')}
       {notify('usage', '사용 제한', '사용 제한에 걸려 러너가 멈추거나 예약이 실패했을 때')}
+    </Group>
+    <Group title="러너 로그인과 Provider">
+      <p className="setting-note">오케스트레이터가 러너에 쓸 수 있는 로그인과 Provider입니다. 오케스트레이터가 남은 사용량을 보고 이 안에서 알맞게 나눠 씁니다. 모두 켜 두면 제한이 없습니다.</p>
+      <RunnerAccessRows value={value.runnerAccess} onChange={runnerAccess => set({ runnerAccess })} />
     </Group>
     <Group title="크레딧">
       <p className="setting-note">플랜 한도를 넘는 추가 사용과 API 키 계정은 허용한 계정에서만 씁니다. 상한은 달러이고 0이면 두지 않습니다.</p>

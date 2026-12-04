@@ -28,6 +28,9 @@ export const ORCH_DEFAULTS = Object.freeze({
   notify: { needs: true, done: true, failed: true, usage: true },
   // Extra usage beyond the plan, per account: { [provider]: { [accountId]: { allow, capUsd } } }. Nothing listed means not allowed.
   credit: {},
+  // Which logins and providers an orchestrator may put its runners on: `providers` (agents) and `accounts[provider]` (account ids). An empty list means everything
+  // is available; the orchestrator's AI picks among the allowed ones by what is left of their usage (limits.js usage).
+  runnerAccess: { providers: [], accounts: {} },
   stallMinutes: 10
 });
 
@@ -74,6 +77,23 @@ function credit(value) {
   return out;
 }
 
+const PROVIDERS = ['claude', 'codex', 'cursor'];
+function runnerAccess(value) {
+  const input = object(value) ?? {}, accounts = {};
+  for (const [provider, ids] of Object.entries(object(input.accounts) ?? {})) {
+    if (!PROVIDERS.includes(provider) || !Array.isArray(ids)) continue;
+    const kept = [...new Set(ids.filter(id => typeof id === 'string' && /^[\w.:@-]{1,128}$/.test(id)))].slice(0, LIMITS.accounts);
+    if (kept.length) accounts[provider] = kept;
+  }
+  return { providers: PROVIDERS.filter(item => Array.isArray(input.providers) && input.providers.includes(item)), accounts };
+}
+/** Whether runners may run on this provider's account: an empty list allows everything. */
+export function accountAllowed(settings, agent, account) {
+  const rule = orchestrationSettings(settings).runnerAccess;
+  if (rule.providers.length && !rule.providers.includes(agent)) return false;
+  const ids = rule.accounts[agent];
+  return !ids?.length || account === undefined || ids.includes(account);
+}
 // The settings as the server uses them: every field present, anything invalid replaced by its default.
 export function orchestrationSettings(value) {
   const input = object(value) ?? {}, notify = object(input.notify) ?? {}, modelPicked = input.modelPicked === true, chosen = model(input.model, ORCH_DEFAULTS.model);
@@ -83,7 +103,7 @@ export function orchestrationSettings(value) {
     model: !modelPicked && sameModel(chosen, LEGACY_MODEL) ? { ...ORCH_DEFAULTS.model } : chosen, modelPicked,
     runnerModel: runnerModel(input.runnerModel, ORCH_DEFAULTS.runnerModel, input.runnerModelPicked === true), runnerModelPicked: input.runnerModelPicked === true,
     notify: Object.fromEntries(Object.keys(ORCH_DEFAULTS.notify).map(key => [key, typeof notify[key] === 'boolean' ? notify[key] : ORCH_DEFAULTS.notify[key]])),
-    credit: credit(input.credit), stallMinutes: within(input.stallMinutes, 2, 120, ORCH_DEFAULTS.stallMinutes)
+    credit: credit(input.credit), runnerAccess: runnerAccess(input.runnerAccess), stallMinutes: within(input.stallMinutes, 2, 120, ORCH_DEFAULTS.stallMinutes)
   };
 }
 // What may be saved: known keys only, each whole and exactly as cleaning leaves it (a saved setting is never silently different from what was sent).
