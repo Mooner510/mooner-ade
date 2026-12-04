@@ -242,6 +242,7 @@ test('notices have a cap, and nothing is lost when the orchestrator cannot take 
   clock += WAKE.hourMs; await fire();
   assert.deepEqual(got.at(-1).lines, ['reported done'], 'and sent then, not dropped');
   assert.match(wakeText('T', ['a'], 2), /^\[ADE orchestration #T\] ADE wrote this notice, not the user\.\n- a\n- 2 more notices/);
+  assert.match(wakeText('T', ['a']), /When the user has to choose or decide something, ask with ask_user[^\n]*not as a list of options in your reply\.$/, 'measured: a small orchestrator listed the choices in its reply, and 확인 필요 stayed 0');
 });
 
 test('a tool call is a chat\'s own only with that chat\'s key', async t => {

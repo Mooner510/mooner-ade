@@ -570,6 +570,7 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-suggest > header { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .orch-suggest > header > .icon { flex: none; color: var(--accent); }
 .orch-suggest > header > strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.orch-suggest-why { margin: -2px 0 0; color: var(--muted); line-height: 1.45; }
 .orch-suggest-body { display: flex; align-items: flex-end; gap: 10px; }
 .orch-suggest-chats { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .orch-suggest-chip { display: inline-flex; flex-direction: row; align-items: center; gap: 5px; max-width: 220px; height: 24px; padding: 0 8px 0 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); cursor: pointer; }

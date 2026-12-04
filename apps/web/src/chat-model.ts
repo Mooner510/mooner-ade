@@ -12,7 +12,8 @@ export type ChatSegmentTitles = { custom?: string; ai?: string; agent?: string }
 /** This chat's limit (the status line's 제한 button, server chat-limit.js): the rules, the rule that stopped the chat (null: not stopped) and the last numbers. */
 export type LimitWindow = 'session' | 'weekly';
 export type ChatLimit = { cost?: number; share?: { window: LimitWindow; percent: number }; usage?: { window: LimitWindow; percent: number }; compact: boolean; stop: string | null; now: { cost?: number; share?: number; usage?: number } };
-export type OrchSuggest = { candidates: { chatId: string; title: string; status: string }[]; orchId?: string; orchTitle?: string };
+// why: what ADE saw that makes the orchestration mode better here (orchestration/suggest.js); absent when the user opened the card.
+export type OrchSuggest = { candidates: { chatId: string; title: string; status: string }[]; why?: { kind: 'parallel' | 'varied'; count: number }; orchId?: string; orchTitle?: string };
 export type ChatState = {
   agent?: 'claude' | 'codex' | 'cursor'; capabilities?: ChatCapabilities;
   status: 'idle' | 'working' | 'attention' | 'closed'; model: string | null; effort: string | null; worktree: boolean; worktreeStarting?: boolean; addDirs: string[]; permissionMode: string; sandbox?: string | null; network?: boolean; runEverything?: boolean; configuring?: boolean; restartPending?: boolean; sessionId: string | null; costUsd: number | null; turns: number; durationMs: number;
