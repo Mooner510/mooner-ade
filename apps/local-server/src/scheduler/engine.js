@@ -9,7 +9,7 @@
 // Before a run the limits are checked (limits.js): the total used up ends the schedule; a full window skips (noted once per window).
 // A service schedule turns the service on (a new instance, as the Command's duplicate rule allows) or turns every instance off.
 import { randomUUID } from 'node:crypto';
-import { nextRun } from './cron.js';
+import { describeCron, nextRun } from './cron.js';
 import { checkLimits, counts, memoryMs } from './limits.js';
 
 export const GRACE_MS = 90_000;
@@ -169,7 +169,8 @@ export function createEngine({ store, executor, host = {}, now = Date.now, newId
         const from = Math.max(state.last || schedule.updatedAt, schedule.start === null ? 0 : schedule.start - 1, now());
         let next = schedule.enabled && !state.ended ? nextRun(schedule.cron, from, schedule.zone) : null;
         if (next !== null && schedule.end !== null && next >= schedule.end) next = null;
-        out[schedule.id] = { next, used: state.used, ended: state.ended, backlog: state.backlog, lastRun: state.lastRun ?? null };
+        let text = ''; try { text = describeCron(schedule.cron); } catch { /* checked when saved */ }
+        out[schedule.id] = { next, text, used: state.used, ended: state.ended, backlog: state.backlog, lastRun: state.lastRun ?? null };
       }
       return out;
     }

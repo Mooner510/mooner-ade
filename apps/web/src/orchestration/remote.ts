@@ -17,6 +17,7 @@ export function deviceView(): Partial<DeviceView> {
   try { saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') ?? {}; } catch { /* unreadable: the defaults */ }
   return {
     ...(saved.appMode === 'orchestration' && orchHere && { appMode: 'orchestration' as const }),
+    ...(saved.appMode === 'scheduler' && (can('sched/list')) && { appMode: 'scheduler' as const }),
     ...((saved.orchestrationLayout === 'board' || saved.orchestrationLayout === 'columns') && { orchestrationLayout: saved.orchestrationLayout }),
     ...(Number.isInteger(saved.orchestrationChatWidth) && { orchestrationChatWidth: saved.orchestrationChatWidth as number })
   };

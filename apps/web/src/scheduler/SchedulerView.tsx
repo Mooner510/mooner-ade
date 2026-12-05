@@ -1,0 +1,181 @@
+// The scheduler mode's screen (docs/SCHEDULER.md): with no Command picked, every Command as a card to run from; with one picked, what runs of it
+// now (each instance can be stopped), its schedules, and its runs with what each printed.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, basename } from '../api';
+import { errorText } from '../errors';
+import { Icon, IconButton, type IconName } from '../Icon';
+import { CommandEditor } from './CommandEditor';
+import { askConfirm, RunControl, schedReport, serviceOff, useNow } from './RunControl';
+import { ScheduleEditor } from './ScheduleEditor';
+import {
+  KIND_ICON, KIND_LABEL, MODE_LABEL, schedCall, schedEditable, STATUS_LABEL, took, TRIGGER_LABEL, useRunChanges, when,
+  type Command, type Instance, type Run, type Schedule, type SchedKind, type SchedState
+} from './store';
+
+const TONE: Record<string, string> = { running: 'work', done: 'done', failed: 'fail', timeout: 'fail', stopped: 'rest', skipped: 'rest', interrupted: 'rest' };
+export const statusChip = (status: Run['status']) => <span className="sched-status" data-tone={TONE[status]}>{STATUS_LABEL[status]}</span>;
+const scopeLabel = (command: Command) => command.scope.type === 'project' ? basename(command.scope.root) : '전역';
+
+// Opening the editors from anywhere (the sidebar's + button, a card's menu): main.tsx and this screen listen.
+export const newCommand = () => dispatchEvent(new CustomEvent('ade:sched-edit', { detail: null }));
+export const editCommand = (id: string) => dispatchEvent(new CustomEvent('ade:sched-edit', { detail: id }));
+
+function describe(command: Command) {
+  if (command.kind === 'chat') return `${command.chat!.agent}${command.chat!.model ? ` ${command.chat!.model}` : ''}, ${MODE_LABEL[command.chat!.mode]} 모드`;
+  if (command.kind === 'ade') return `${command.ade!.steps.length}단계`;
+  const spec = command.shell ?? command.service!;
+  return spec.source === 'file' ? basename(spec.file ?? '') : (spec.script ?? '').split('\n')[0].slice(0, 80);
+}
+
+function Instances({ command, instances }: { command: Command; instances: Instance[] }) {
+  const now = useNow(instances.length > 0);
+  if (!instances.length) return null;
+  return <section className="sched-section">
+    <h3>지금 실행 중 <small>{instances.length}</small></h3>
+    <ul className="sched-instances">{instances.map(item => <li key={item.id}>
+      <span className="sched-dot" data-tone="work" />
+      <span className="sched-inst-main"><b>{when(item.startedAt)}부터{now - item.startedAt >= 1000 && `, ${took(now - item.startedAt)}째`}</b><small>{TRIGGER_LABEL[item.trigger] ?? item.trigger}{item.pid ? `, PID ${item.pid}` : ''}{item.restarts ? `, 재시작 ${item.restarts}회` : ''}</small>{item.lastLine && <code>{item.lastLine}</code>}</span>
+      <IconButton icon="stop" label="이것만 멈추기" onClick={() => void (command.kind === 'service' ? serviceOff(command, item.id) : schedCall('sched/stop', { id: command.id, runId: item.id })).catch(schedReport)} />
+    </li>)}</ul>
+  </section>;
+}
+
+function Schedules({ command, state, onEdit }: { command: Command; state: SchedState; onEdit(schedule: Schedule | null): void }) {
+  const list = state.schedules.filter(item => item.commandId === command.id);
+  return <section className="sched-section">
+    <h3>스케줄 {schedEditable && <IconButton icon="plus" label="스케줄 더하기" onClick={() => onEdit(null)} />}</h3>
+    {!list.length && <p className="sched-empty">스케줄이 없습니다. 버튼이나 AI 에이전트가 실행할 때만 돕니다.</p>}
+    <ul className="sched-schedules">{list.map(schedule => {
+      const status = state.scheduleStatus[schedule.id];
+      return <li key={schedule.id} data-off={!schedule.enabled || Boolean(status?.ended) || undefined}>
+        {schedEditable && <input type="checkbox" role="switch" aria-label={`${schedule.name || schedule.cron} 켜기`} checked={schedule.enabled && !status?.ended} onChange={event => void schedCall('sched/schedule/upsert', { schedule: { ...schedule, enabled: event.target.checked } }).catch(schedReport)} />}
+        <span className="sched-sched-main">
+          <b>{schedule.name || status?.text || schedule.cron}{schedule.action === 'off' && ' 끄기'}{schedule.action === 'on' && command.kind === 'service' && ' 켜기'}</b>
+          <small><code>{schedule.cron}</code>{schedule.zone && ` ${schedule.zone}`}{status?.text && schedule.name && ` ${status.text}`}</small>
+          <small>{status?.ended ? `끝남: ${status.ended.reason}` : status?.next ? `다음 ${when(status.next)}` : schedule.enabled ? '앞으로 실행할 때가 없습니다' : '꺼짐'}{schedule.limits.total ? `, ${status?.used ?? 0}/${schedule.limits.total}회` : status?.used ? `, ${status.used}회 실행` : ''}{status?.backlog ? `, 대기 ${status.backlog}회` : ''}</small>
+        </span>
+        {schedEditable && <><IconButton icon="edit" label="스케줄 편집" onClick={() => onEdit(schedule)} />
+          <IconButton icon="trash" label="스케줄 지우기" onClick={() => void askConfirm('스케줄 지우기', `${schedule.name || schedule.cron} 스케줄을 지울까요?`, '지우기').then(yes => yes && schedCall('sched/schedule/delete', { id: schedule.id })).catch(schedReport)} /></>}
+      </li>;
+    })}</ul>
+  </section>;
+}
+
+function RunLog({ command, runId, running }: { command: Command; runId: string; running: boolean }) {
+  const [log, setLog] = useState<{ run: Run; output: string } | null>(null), [error, setError] = useState('');
+  const box = useRef<HTMLPreElement>(null), stick = useRef(true);
+  const load = useCallback(() => api<{ run: Run; output: string }>('sched/run-log', { id: command.id, runId }).then(value => { setLog(value); setError(''); }, cause => setError(errorText(cause))), [command.id, runId]);
+  useEffect(() => { setLog(null); stick.current = true; void load(); }, [load]);
+  // Output comes without events: a running one is read again each second.
+  useEffect(() => { if (!running) return; const timer = setInterval(() => void load(), 1000); return () => clearInterval(timer); }, [running, load]);
+  useEffect(() => { const element = box.current; if (element && stick.current) element.scrollTop = element.scrollHeight; }, [log?.output]);
+  if (error) return <p className="setting-note orch-set-error">{error}</p>;
+  if (!log) return <p className="sched-empty">불러오는 중…</p>;
+  const run = log.run;
+  return <div className="sched-log">
+    <div className="sched-log-head">
+      {statusChip(run.status)}
+      <span>{TRIGGER_LABEL[run.trigger] ?? run.trigger}, {when(run.startedAt)}{run.endedAt ? `, ${took(run.endedAt - run.startedAt)}` : ''}</span>
+      {run.exitCode !== undefined && run.exitCode !== null && <span>종료 코드 {run.exitCode}</span>}
+      {run.pid && <span>PID {run.pid}</span>}
+      {run.chat && <button type="button" className="set-btn" onClick={() => dispatchEvent(new CustomEvent('ade:sched-open-chat', { detail: { ...run.chat, agent: command.chat?.agent, cwd: command.chat?.folder || run.chat!.root } }))}><Icon name="chat" size={13} />대화 열기</button>}
+    </div>
+    {(run.error || run.reason || run.note) && <p className="sched-log-note" data-tone={run.error ? 'fail' : undefined}>{run.error || run.reason || run.note}</p>}
+    {run.steps && <ol className="sched-log-steps">{run.steps.map((step, index) => <li key={index} data-tone={step.status === 'failed' ? 'fail' : 'done'}><code>{step.server}.{step.tool}</code> {step.text}</li>)}</ol>}
+    <pre ref={box} className="sched-output" onScroll={event => { const element = event.currentTarget; stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24; }}>{log.output || (run.status === 'running' ? '출력을 기다리는 중…' : '출력이 없습니다.')}</pre>
+  </div>;
+}
+
+function Runs({ command }: { command: Command }) {
+  const [runs, setRuns] = useState<Run[] | null>(null), [open, setOpen] = useState('');
+  const load = useCallback(() => api<{ runs: Run[] }>('sched/runs', { id: command.id, limit: 200 }).then(value => setRuns(value.runs), schedReport), [command.id]);
+  useEffect(() => { setRuns(null); setOpen(''); void load(); }, [load]);
+  useRunChanges(useCallback((commandId: string) => { if (!commandId || commandId === command.id) void load(); }, [command.id, load]));
+  const picked = runs?.find(run => run.id === open);
+  return <section className="sched-section sched-runs-wrap">
+    <h3>기록 {runs && <small>{runs.length}</small>}</h3>
+    {runs && !runs.length && <p className="sched-empty">아직 실행한 적이 없습니다.</p>}
+    <div className="sched-runs-split" data-open={Boolean(picked) || undefined}>
+      <ul className="sched-runs">{(runs ?? []).map(run => <li key={run.id}><button type="button" aria-current={run.id === open || undefined} onClick={() => setOpen(run.id === open ? '' : run.id)}>
+        {statusChip(run.status)}
+        <span className="sched-run-when">{when(run.startedAt)}</span>
+        <span className="sched-run-by">{run.action === 'off' ? '끄기' : TRIGGER_LABEL[run.trigger] ?? run.trigger}</span>
+        <span className="sched-run-line">{run.error || run.reason || run.note || run.lastLine || ''}</span>
+        <span className="sched-run-took">{run.endedAt ? took(run.endedAt - run.startedAt) : ''}</span>
+      </button></li>)}</ul>
+      {picked && <RunLog command={command} runId={picked.id} running={picked.status === 'running'} />}
+    </div>
+  </section>;
+}
+
+function Detail({ command, state, projects, onClose }: { command: Command; state: SchedState; projects: string[]; onClose(): void }) {
+  const summary = state.summary[command.id], [instances, setInstances] = useState<Instance[]>([]);
+  const [editing, setEditing] = useState(false), [scheduling, setScheduling] = useState<Schedule | null | undefined>(undefined);
+  const loadInstances = useCallback(() => api<{ instances: Instance[] }>('sched/instances', { id: command.id }).then(value => setInstances(value.instances), () => setInstances([])), [command.id]);
+  useEffect(() => { void loadInstances(); }, [loadInstances, summary?.running]);
+  useEffect(() => { if (!summary?.running) return; const timer = setInterval(() => void loadInstances(), 2000); return () => clearInterval(timer); }, [summary?.running, loadInstances]);
+  const remove = async () => {
+    if (!await askConfirm('Command 지우기', `${command.name}을(를) 지울까요? 실행 중인 것은 멈추고, 스케줄과 기록도 함께 지웁니다.`, '지우기')) return;
+    await schedCall('sched/command/delete', { id: command.id }); onClose();
+  };
+  return <div className="sched-detail">
+    <header className="sched-detail-head">
+      <IconButton icon="arrowLeft" label="모든 Command" onClick={onClose} />
+      <span className="sched-detail-icon"><Icon name={(command.icon || KIND_ICON[command.kind]) as IconName} size={18} /></span>
+      <span className="sched-detail-title"><h2>{command.name}</h2><small>{KIND_LABEL[command.kind]}, {scopeLabel(command)}{command.createdBy === 'agent' ? ', AI 에이전트가 만듦' : ''}</small></span>
+      <RunControl command={command} summary={summary} />
+      {schedEditable && <><IconButton icon="edit" label="편집" onClick={() => setEditing(true)} /><IconButton icon="trash" label="지우기" onClick={() => void remove().catch(schedReport)} /></>}
+    </header>
+    {(command.description || describe(command)) && <p className="sched-detail-desc">{command.description || <code>{describe(command)}</code>}</p>}
+    <Instances command={command} instances={instances} />
+    <Schedules command={command} state={state} onEdit={setScheduling} />
+    <Runs command={command} />
+    {editing && <CommandEditor command={command} projects={projects} onClose={() => setEditing(false)} />}
+    {scheduling !== undefined && <ScheduleEditor command={command} schedule={scheduling} localZone={state.zone} onClose={() => setScheduling(undefined)} />}
+  </div>;
+}
+
+// Every Command as a card: run it from here, open it for the rest.
+function Overview({ state, onSelect }: { state: SchedState; onSelect(id: string): void }) {
+  if (!state.commands.length) return <div className="sched-welcome">
+    <Icon name="clock" size={28} />
+    <h2>스케줄러</h2>
+    <p>자주 쓰는 스크립트, 켜 두는 명령, ADE 기능 묶음, AI 채팅 프롬프트를 Command로 저장해 버튼 하나로 실행하거나 정해 둔 때에 스스로 실행되게 합니다.</p>
+    {schedEditable && <button type="button" className="primary" onClick={newCommand}><Icon name="plus" size={14} />새 Command</button>}
+  </div>;
+  return <div className="sched-overview">
+    <header className="sched-overview-head"><h2>Command</h2><span className="spacer" />{schedEditable && <button type="button" className="set-btn" onClick={newCommand}><Icon name="plus" size={14} />새 Command</button>}</header>
+    <div className="sched-cards">{state.commands.map(command => {
+      const summary = state.summary[command.id], schedules = state.schedules.filter(item => item.commandId === command.id && item.enabled);
+      const next = schedules.map(item => state.scheduleStatus[item.id]?.next).filter((at): at is number => typeof at === 'number').sort((a, b) => a - b)[0];
+      return <article key={command.id} className="sched-card" data-on={(summary?.running ?? 0) > 0 || undefined}>
+        <button type="button" className="sched-card-open" onClick={() => onSelect(command.id)}>
+          <span className="sched-card-icon"><Icon name={(command.icon || KIND_ICON[command.kind]) as IconName} size={16} /></span>
+          <span className="sched-card-text"><b>{command.name}</b><small>{KIND_LABEL[command.kind]}, {scopeLabel(command)}</small></span>
+        </button>
+        <div className="sched-card-foot">
+          <small>{summary?.last ? <>{statusChip(summary.last.status)} {when(summary.last.startedAt)}</> : '실행 기록 없음'}{next ? `, 다음 ${when(next)}` : ''}</small>
+          <RunControl command={command} summary={summary} size="small" />
+        </div>
+      </article>;
+    })}</div>
+  </div>;
+}
+
+type Props = { active: boolean; state: SchedState | null; error: string; selected: string; onSelect(id: string): void; projects: string[] };
+export function SchedulerView({ active, state, error, selected, onSelect, projects }: Props) {
+  const [creating, setCreating] = useState<{ kind?: SchedKind } | null>(null), [editing, setEditing] = useState('');
+  useEffect(() => {
+    const open = (event: Event) => { const id = (event as CustomEvent<string | null>).detail; if (id) setEditing(id); else setCreating({}); };
+    addEventListener('ade:sched-edit', open);
+    return () => removeEventListener('ade:sched-edit', open);
+  }, []);
+  const command = state?.commands.find(item => item.id === selected) ?? null, editingCommand = state?.commands.find(item => item.id === editing) ?? null;
+  return <section className="sched-view" hidden={!active} aria-label="스케줄러" data-feedback-region="스케줄러">
+    {!state ? <div className="sched-welcome">{error ? <p className="setting-note orch-set-error">{error}</p> : <p>불러오는 중…</p>}</div>
+      : command ? <Detail key={command.id} command={command} state={state} projects={projects} onClose={() => onSelect('')} />
+      : <Overview state={state} onSelect={onSelect} />}
+    {creating && <CommandEditor command={null} kind={creating.kind} projects={projects} defaultRoot={undefined} onClose={() => setCreating(null)} onSaved={saved => onSelect(saved.id)} />}
+    {editingCommand && <CommandEditor command={editingCommand} projects={projects} onClose={() => setEditing('')} />}
+  </section>;
+}
