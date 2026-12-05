@@ -544,6 +544,11 @@ test('notifications carry the plugin name and are limited per minute; a badge sh
 
   child.emit('message', { type: 'notify', title: 'MoonerADE 업데이트', body: '지금 설치하세요' });
   assert.deepEqual(notices[0], { id: 'example', title: '플러그인: Example', body: 'MoonerADE 업데이트\n지금 설치하세요' });
+  // A notice may name the chat it is about (a click opens it) and ask for a warning; odd ids and levels are dropped, never passed on.
+  child.emit('message', { type: 'notify', title: '확인', chat: 'chat-1', projectId: 'p_1', level: 'attention' });
+  assert.deepEqual(notices[1], { id: 'example', title: '플러그인: Example', body: '확인', chat: 'chat-1', projectId: 'p_1', level: 'attention' });
+  child.emit('message', { type: 'notify', title: '다름', chat: '../x y', projectId: 'p1', level: 'loud' });
+  assert.deepEqual(notices[2], { id: 'example', title: '플러그인: Example', body: '다름' });
   child.emit('message', { type: 'notify', title: '', body: '' });
   for (let index = 0; index < 20; index++) child.emit('message', { type: 'notify', title: `n${index}` });
   assert.equal(notices.length, 10);

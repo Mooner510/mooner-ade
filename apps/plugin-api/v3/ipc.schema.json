@@ -340,6 +340,18 @@
             },
             "body": {
               "type": "string"
+            },
+            "chat": {
+              "type": "string"
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "level": {
+              "enum": [
+                "info",
+                "attention"
+              ]
             }
           },
           "required": [
