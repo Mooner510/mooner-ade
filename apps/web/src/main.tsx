@@ -66,6 +66,7 @@ import { orchNotice } from './orchestration/notify';
 import { deviceView, keepDeviceView, orchBack, orchHere, orchSettingsHere, orchSettingsOf, sameOrchSettings } from './orchestration/remote';
 import { SchedulerView, newCommand } from './scheduler/SchedulerView';
 import { SchedulerList } from './scheduler/SchedulerList';
+import { QuickBar, schedPaletteEntries, WidgetLayer } from './scheduler/QuickRun';
 import { ConfirmHost } from './scheduler/RunControl';
 import { onSchedChanged, schedEditable, schedHere, useScheduler } from './scheduler/store';
 import { edgeHaptic, haptic, hapticTarget, setHapticEnabled } from './haptic';
@@ -441,6 +442,12 @@ function Shell() {
     addEventListener('ade:sched-open-chat', open);
     return () => removeEventListener('ade:sched-open-chat', open);
   }, []);
+  // A Command shown from a quick-run button's menu (scheduler/QuickRun.tsx): the scheduler screen with it.
+  useEffect(() => {
+    const show = (event: Event) => { const id = (event as CustomEvent<string>).detail; if (typeof id !== 'string' || !schedHere) return; selectSched(id); setMode('scheduler'); };
+    addEventListener('ade:sched-show', show);
+    return () => removeEventListener('ade:sched-show', show);
+  }, [selectSched, setMode]);
   // Once shown, the orchestration screen stays mounted behind the projects (as each project's workspace does), so a draft or a scroll position survives a switch.
   const orchSeen = useRef(false); if (orchestrating) orchSeen.current = true;
   // The folders offered when an orchestrator is made: the open projects first, then the recent ones.
@@ -734,6 +741,7 @@ function Shell() {
       }
       list.push({ id: `proj:${entry.root}`, kind: 'project', label: project, icon: 'folder', detail: entry.root, run: () => setActiveRoot(entry.root) });
     }
+    list.push(...schedPaletteEntries(entriesRef.current.map(entry => entry.root)));
     for (const section of visibleSections(remoteClient === 'phone', isRemote, orchSettingsHere)) list.push({ id: `set:${section.id}`, kind: 'setting', label: `설정: ${section.label}`, icon: section.icon, run: () => openSettingsSection(section.id) });
     return list;
   };
@@ -1066,6 +1074,7 @@ function Shell() {
           </section>;
         })}
       </div>
+      {!orchestrating && !scheduling && !mobile && <QuickBar state={sched.state} where="sidebar" roots={entries.map(entry => entry.root)} iconOnly={compact} />}
       <AppUpdate compact={compact} />
       <div className="projects-foot">
         {compact && (scheduling ? schedEditable && <IconButton icon="plus" label="새 Command" onClick={newCommand} /> : orchestrating ? can('orch/create') && <IconButton icon="plus" label="새 오케스트레이터" onClick={newOrchestrator} /> : <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />)}
@@ -1099,6 +1108,7 @@ function Shell() {
     {menu && <TabMenu target={menu} tabs={status[menu.root]?.tabs ?? []} handle={handles.current.get(menu.root)} onClose={() => setMenu(null)} />}
     {settingsModal}
     <ConfirmHost />
+    {!mobile && schedHere && <WidgetLayer state={sched.state} roots={entries.map(entry => entry.root)} />}
     {keyGuideModal}
     {welcomeQuickDialog}
     {animTipCard}

@@ -48,6 +48,8 @@ import { openUsageReview } from './usage-review-open';
 import { setDrawer, useKeyboardOpen, useMobile } from './mobile';
 import { canCapture, endCapture, ensureDraft, feedbackCall, openFeedback, requestCapture, useFeedback } from './feedback-store';
 import { runPalette, type PaletteEntry, type PaletteHost } from './palette';
+import { QuickBar, SchedRootContext } from './scheduler/QuickRun';
+import { schedHere, useScheduler } from './scheduler/store';
 import { focusInPanes, focusPane } from './pane-focus';
 import { pickChat } from './attention-nav';
 import { reportSeen } from './seen';
@@ -240,6 +242,8 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const [gitOpen, setGitOpen] = useState(false), [errorsOpen, setErrorsOpen] = useState(false), [feedbackOpen, setFeedbackOpen] = useState(false), [pluginOpen, setPluginOpen] = useState(''), [reviewWide, setReviewWide] = useState(false);
   const [treeOpen, setTreeOpen] = useState(false);
   const mobile = useMobile();
+  // Quick-run buttons placed on this project's bars (scheduler/QuickRun.tsx); the list is loaded by main.tsx.
+  const sched = useScheduler(false), schedRoots = useMemo(() => [root], [root]);
   const [treeExpanded, setTreeExpanded] = useState(() => new Set(['.']));
   const fileBuffers = useRef(new Map<string, FileBuffer>());
   const fileListeners = useRef(new Set<(paths: string[]) => void>());
@@ -1821,6 +1825,7 @@ ${where}`, [
         </button>
         : <button className="palette-button" onClick={() => run(openPalette)} aria-label="명령 팔레트"><Icon name="search" /><span>{basename(project.root.replace(/\\/g, '/'))}</span><kbd>{showAppKey(appKeysOf(settings), 'palette')}</kbd></button>}
       {/* One joined group like the split button on the left: each tool reads as its own button, with no loose gaps between them. */}
+      {!mobile && schedHere && <QuickBar state={sched.state} where="top" roots={schedRoots} />}
       <div className="bar-tools" role="group" aria-label="패널과 설정">
       <button className={`bar-button ${!noGit && gitOpen ? 'on' : ''}`} data-tip={noGit ? 'Git 저장소가 없습니다.' : `Git 커밋 그래프 (${showAppKey(appKeysOf(settings), 'gitLog')})`} aria-label="Git 커밋 그래프" aria-disabled={noGit || undefined} aria-pressed={noGit ? undefined : gitOpen} style={noGit ? { opacity: 0.4, cursor: 'default', background: 'transparent', color: 'var(--muted)' } : undefined} onPointerEnter={noGit ? undefined : preloadMonaco} onFocus={noGit ? undefined : preloadMonaco} onClick={() => { if (noGit) setGitNote(true); else toggleGit(); }}>
         <Icon name="graph" />{(git.additions > 0 || git.deletions > 0) && <span className="diffstat"><ins>+{git.additions}</ins><del>−{git.deletions}</del></span>}</button>{gitNote && noGit && <span className="bar-note" role="status">Git 저장소가 없는 폴더예요. 터미널에서 git init 을 하면 커밋 그래프를 쓸 수 있어요.</span>}
@@ -1833,16 +1838,16 @@ ${where}`, [
       </div>
     </header>
     <ErrorToast scope={root} active={active} />
-    <div className="workbench">
+    <SchedRootContext.Provider value={root}><div className="workbench">
       <ProjectTree key={project.root} projectId={project.id} root={project.root} visible={active} open={treeOpen} gitColors={settings.treeGitColors} expanded={treeExpanded} setExpanded={setTreeExpanded}
         onClose={() => setTreeOpen(false)} call={call} watch={watchFiles} onOpen={openProjectFile} host={treeHost} gitTick={gitTick} />
       {center}{rightOpen && rightPanel}{!settings.gitLogDock && gitDrawer}
-    </div>
+    </div></SchedRootContext.Provider>
     {settings.gitLogDock && gitDrawer}
 {mobile ? <MobileStatus accountOf={provider => usageAccount(provider).account} activeProvider={activeUsage} settings={settings} projectId={project.id} active={active} connection={connection} branch={git.branch} onBranch={() => run(switchBranch)} />
       : <footer className="statusbar" data-feedback-region="상태바" ref={statusBar}>
       <div className="status-left">{layout.left.filter(shown).map(id => <Fragment key={id}>{statusNodes[id]}</Fragment>)}</div>
-      <div className="status-right">{reviewCount > 0 && <button className="feedback-badge" title="검토할 피드백 초안, 피드백 요청 열기" aria-label={`검토할 피드백 초안 ${reviewCount}개`} onClick={showFeedback}><Icon name="feedback" size={13} />{reviewCount}</button>}<PluginBadges onOpen={onOpenPlugins} />{layout.right.filter(shown).map(id => <StatusSlot key={id} id={id}>{statusNodes[id]}</StatusSlot>)}<StatusMore ids={foldedStatus} labels={statusLabels} nodes={statusNodes} /></div>
+      <div className="status-right">{schedHere && <QuickBar state={sched.state} where="status" roots={schedRoots} />}{reviewCount > 0 && <button className="feedback-badge" title="검토할 피드백 초안, 피드백 요청 열기" aria-label={`검토할 피드백 초안 ${reviewCount}개`} onClick={showFeedback}><Icon name="feedback" size={13} />{reviewCount}</button>}<PluginBadges onOpen={onOpenPlugins} />{layout.right.filter(shown).map(id => <StatusSlot key={id} id={id}>{statusNodes[id]}</StatusSlot>)}<StatusMore ids={foldedStatus} labels={statusLabels} nodes={statusNodes} /></div>
     </footer>}
     {/* Until Chat was opened once: a low, compact card beside the focused agent CLI. Opening a chat (ChatPane) or "괜찮아요" ends it for good. */}
     {chatCard.mounted && <Spotlight target=".terminal-pane.focused" closing={chatCard.closing} />}

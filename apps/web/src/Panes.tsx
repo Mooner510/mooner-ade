@@ -1,4 +1,5 @@
 import { TERMINAL_KEYS, useMobile, withCtrl } from './mobile';
+import { PaneQuickBar } from './scheduler/QuickRun';
 import { can, dataSaver, remoteHaptic } from './transport';
 import { edgeHaptic, haptic } from './haptic';
 import { filePaths, quoteShellPath } from './upload';
@@ -691,6 +692,7 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live
       {agent === 'claude' && settings.cacheTimer && caches[id] && <CacheTimer cache={caches[id]} working={workingSet.has(id)} warn={settings.cacheWarn} />}
       {switchingToChat && agentState !== 'attention' ? <span className="pane-tip" role="status" onClick={() => setSwitchingToChat(false)}>Chat으로 전환하는 중…</span> : <span className="pane-title" data-copy={agent ? '' : undefined} title={agent ? `세션 ID 복사\n${cwds[id] ?? ''}` : cwds[id]} onClick={agent ? () => void chat.call<{ sessionId: string | null }>('terminal/session', { id, agent }).then(({ sessionId }) => sessionId ? copyText(sessionId) : chat.fail(new Error('아직 세션 ID를 알 수 없습니다. 대화를 시작한 뒤 다시 눌러 주세요.')), chat.fail) : undefined}><span className="pane-mark"><Icon name={agent || 'terminal'} size={12} /></span><span className="pane-label">{label}</span>{agentState === 'attention' && <span className="question-alert" role="img" aria-label="응답 필요" title="질문, 승인 대기"><Icon name="alert" size={15} /></span>}</span>}
       <span className="pane-actions">
+        {!mobile && <PaneQuickBar where="pane" />}
         {canChat && <><IconButton icon="claude-chat" tip="header" label="Chat으로 전환 (같은 대화 이어가기)" className={hint ? 'hint-anchor' : ''} onClick={() => { hintSeen(); setSwitchingToChat(true); onToChat(id); }} /><i className="pane-sep" aria-hidden="true" /></>}
         <SplitButton keys={{ row: showAppKey(appKeysOf(settings), 'splitRight'), column: showAppKey(appKeysOf(settings), 'splitDown') }} onSplit={direction => onSplit(id, direction)} />
         <IconButton icon={zoomed ? 'minimize' : 'maximize'} tip="header" label={zoomed ? '원래 크기로' : '최대화'} keys={showAppKey(appKeysOf(settings), 'zoom')} onClick={() => onZoom(id)} />

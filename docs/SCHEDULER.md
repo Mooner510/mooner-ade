@@ -1,6 +1,6 @@
 # 스케줄러
 
-사용자가 정의한 **Command**를 버튼, 스케줄, AI 에이전트가 실행하고 그 결과를 기록합니다. 이 문서는 지금까지 들어간 부분(서버 코어, 스케줄, 화면, AI 에이전트용 도구)을 설명하고, 이후 단계(빠른 실행, 워크플로, 인라인 플러그인)가 들어올 때 함께 늘어납니다.
+사용자가 정의한 **Command**를 버튼, 스케줄, AI 에이전트가 실행하고 그 결과를 기록합니다. 이 문서는 지금까지 들어간 부분(서버 코어, 스케줄, 화면, 빠른 실행, AI 에이전트용 도구)을 설명하고, 이후 단계(워크플로, 인라인 플러그인)가 들어올 때 함께 늘어납니다.
 
 ## 용어
 
@@ -26,6 +26,7 @@
 `<데이터 폴더>/scheduler/` 아래에 둡니다. 파일은 0600, 쓰기는 임시 파일 후 이름 바꾸기, 같은 파일의 쓰기는 차례로 합니다.
 
 - `commands.json`: Command 목록.
+- `placements.json`: 빠른 실행 버튼을 놓은 자리(아래 "빠른 실행").
 - `state.json`: 같은 채팅을 이어 쓰는 AI 채팅 Command의 채팅 위치.
 - `runs/<commandId>.jsonl`: 실행 기록. 덧붙이기만 하고, 읽을 때 id로 합칩니다.
 - `runs/<commandId>/<runId>.log`: 실행 출력.
@@ -168,6 +169,27 @@ ssh 포트 포워딩처럼 켜 두는 명령입니다. 셸 1회와 같은 실행
 - **확인 창**: 지속 실행을 켜고 끄기 전의 문구는 `RunControl.tsx`의 `askConfirm`이 띄웁니다. 실행 버튼(`RunControl`)은 다음 단계의 빠른 실행 자리에서도 그대로 씁니다.
 - **원격 창과 폰**: 기기 권한에 `sched/list`가 있을 때만 이 화면이 보이고, 바꾸는 요청이 허용되지 않은 기기에는 실행과 편집 컨트롤이 없습니다.
 
+## 빠른 실행 (`QuickRun.tsx`, 서버 `placements.js`)
+
+Command 페이지의 "버튼 위치"에서 버튼을 놓을 자리를 고릅니다. 자리는 서버의 `placements.json`에 있어서 모든 창과 기기에서 같습니다.
+
+| 자리 | 모양 |
+| --- | --- |
+| 상단 바 | 검색창 오른쪽, 패널 버튼 묶음 앞의 버튼 묶음 |
+| 상태 바 | 오른쪽 끝 묶음의 맨 앞 |
+| 사이드바 | ADE 화면 사이드바 아래쪽(접으면 아이콘만) |
+| 채팅 입력부 | 채팅 입력창 아래 줄, 모델 선택 앞 |
+| pane 머리 | 채팅과 터미널 pane 머리의 버튼 앞(아이콘만) |
+| 버튼 보드 | 스케줄러 화면 맨 위의 타일. 크기는 메뉴에서 1x1~4x3, 앞뒤로 옮기기 |
+| 떠 있는 위젯 | 모든 화면 위. 머리를 끌어 옮기고, 모서리로 크기를 바꾸고, 접으면 머리와 버튼만 남음. 한 Command를 여러 개 띄울 수 있음 |
+
+- 버튼을 누르면 1회성 Command는 실행합니다. 쿨다운이 남으면 남은 초를 보여 주고, 연속 실행을 막은 Command가 실행 중이면 멈춥니다. 지속 실행은 켜고 끄며, 확인 문구가 있으면 먼저 묻습니다.
+- 마지막 실행이 실패했으면 아이콘에 빨간 점이 붙습니다.
+- 버튼을 오른쪽 클릭하면 "스케줄러에서 열기"와 "(자리)에서 빼기"가 나옵니다.
+- 프로젝트 Command의 버튼은 그 프로젝트가 열려 있을 때만 보입니다. 바와 pane의 버튼은 그 프로젝트의 것입니다.
+- 명령 팔레트(`>`)에 "Command 실행: 이름", "Command 켜기: 이름" 항목이 있습니다.
+- 폰에서는 바, 사이드바, pane, 위젯의 버튼을 숨기고 스케줄러 화면의 버튼 보드로만 실행합니다.
+
 ## 실행 상태
 
 | 상태 | 뜻 |
@@ -200,8 +222,12 @@ ssh 포트 포워딩처럼 켜 두는 명령입니다. 셸 1회와 같은 실행
 | `sched/schedule/upsert` | `schedule`, `resetCount?` | `{ schedule, status }` |
 | `sched/schedule/delete` | `id` | 스케줄을 지움 |
 | `sched/cron/preview` | `cron`, `zone?`, `count?`, `after?` | `{ ok, text, next, zone }` 또는 `{ ok: false, error }` |
+| `sched/placements` | — | `{ placements }` |
+| `sched/placement/upsert` | `placement` | `{ placement }`. 새로 놓기(`kind`, `ref`, `where`) 또는 옮기기와 크기(`id`, `x`, `y`, `w`, `h`, `folded`) |
+| `sched/placement/delete` | `id` | 자리에서 빼기 |
+| `sched/placement/reorder` | `where`, `ids` | 한 자리 안의 순서 |
 
-`sched/list`에는 `schedules`, `scheduleStatus`, 이 컴퓨터의 시간대(`zone`)도 들어 있습니다.
+`sched/list`에는 `schedules`, `scheduleStatus`, `placements`, 이 컴퓨터의 시간대(`zone`)도 들어 있습니다.
 
 설치한 플러그인에는 아직 열려 있지 않습니다. 플러그인 API v4에서 목록, 실행, 멈춤, 기록 읽기를 엽니다.
 
@@ -223,5 +249,7 @@ ssh 포트 포워딩처럼 켜 두는 명령입니다. 셸 1회와 같은 실행
 - `tests/scheduler-engine.test.mjs`: 가짜 시계로 놓친 실행 세 가지 정책, 기간 제한 건너뜀(구간마다 한 번), 총 횟수 종료와 알림, 시작과 종료 일시, 지속 실행 켜기와 끄기, 저장 검사와 Bypass 스케줄 규칙.
 - `tests/scheduler-server.test.mjs`: 실제 서버에서 Command와 스케줄 요청, Cron 미리보기.
 - 화면은 공용 세션에서 `scripts/verify/t-scheduler.mjs`로 확인합니다. 모드 전환, 편집기로 셸 Command 만들기, 실행과 로그, 쿨다운, Cron 미리보기와 오류, 스케줄 저장, 지속 실행의 확인 창과 스위치와 인스턴스와 끄기.
+- `tests/scheduler-placements.test.mjs`: 자리 검사, 놓기와 옮기기와 순서, Command를 지우면 버튼도 지워짐, 설치형 플러그인은 놓지 못함.
+- 빠른 실행 화면은 `scripts/verify/t-scheduler-quickrun.mjs`로 확인합니다. 일곱 자리에 놓기와 각 자리에서 실행, 상단 바의 지속 실행 켜기와 끄기, 위젯 옮기기와 크기와 접기, 버튼 메뉴, 보드 타일 크기, 명령 팔레트, 폰 폭에서 보드만 보이기.
 - 내장 플러그인은 `tests/builtin-host.test.mjs`(한 프로세스에서 함께 실행)에서 확인합니다.
 - Windows 전용 경로는 이 Mac에서 확인하지 못했습니다. `.ps1`, `.bat`과 `taskkill`이 여기에 해당하고, 인자 조합만 단위 테스트로 확인합니다.
