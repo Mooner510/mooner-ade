@@ -1763,6 +1763,10 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-bus[open] > summary::after { content: '▾'; }
 .chat-bus-head .icon { flex: none; margin-top: 1px; color: var(--agent); }
 .chat-bus-head > span { min-width: 0; overflow-wrap: anywhere; }
+.chat-bubble.bus { padding-block: 10px; } /* the head line is 11.5px text in a taller line box, so its ink sits high; the equal block padding plus the trim below keeps top and bottom the same */
+.chat-bubble.bus .chat-bus:not(.chat-notice):not([open]) > .chat-bus-head > span { text-box: trim-both cap alphabetic; }
+.chat-bubble.bus .chat-bus:not([open]) > summary { align-items: center; }
+.chat-bubble.bus .chat-bus:not([open]) > .chat-bus-head .icon { margin-top: 0; }
 /* An ADE notice in the orchestration mode: one line per thing that happened (who, what), each with the mark of how it went (bus-message.ts noticeLines). */
 .chat-notice-lines { display: flex; flex-direction: column; gap: 3px; }
 .chat-bus.chat-notice > summary { opacity: .9; }
