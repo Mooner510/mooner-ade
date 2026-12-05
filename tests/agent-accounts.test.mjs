@@ -172,6 +172,44 @@ test('accounts: with the app the secrets are sealed and only the sealed text is 
   } finally { await removeDir(dir); }
 });
 
+test('accounts: while the keychain is locked no change is made, so the sealed keys and tokens are never overwritten with an empty set', async () => {
+  const sealer = { seal: async text => Buffer.from(`sealed:${text}`).toString('base64'), open: async value => { const text = Buffer.from(value, 'base64').toString('utf8'); if (!text.startsWith('sealed:')) throw new Error('bad'); return text.slice(7); } };
+  const { dir, file, accounts } = await store({ sealer });
+  try {
+    const a = await accounts.addKey('cursor', { key: 'key_cursor_sealed_1' });
+    const before = await fs.readFile(file, 'utf8');
+    const locked = createAgentAccounts({ file, sealer: { seal: sealer.seal, open: async () => { throw new Error('locked'); } } }); await locked.load();
+    const claudeLogin = { id: 'c_login_1', home: '/tmp/claude-home' };
+    await assert.rejects(locked.setDefault('cursor', a.id), { code: 'SECRETS_LOCKED' });
+    await assert.rejects(locked.update('cursor', a.id, { label: 'renamed' }), { code: 'SECRETS_LOCKED' });
+    await assert.rejects(locked.remove('cursor', a.id), { code: 'SECRETS_LOCKED' });
+    await assert.rejects(locked.setCacheTtl('1h'), { code: 'SECRETS_LOCKED' });
+    await assert.rejects(locked.addClaudeLogin(claudeLogin), { code: 'SECRETS_LOCKED' });
+    await assert.rejects(locked.addCodexLogin({ id: 'x_login_1', home: '/tmp/codex-home' }), { code: 'SECRETS_LOCKED' });
+    assert.equal(await fs.readFile(file, 'utf8'), before, 'the sealed file is untouched');
+    assert.equal(locked.status().agents.claude.accounts.some(account => account.id === claudeLogin.id), false, 'a refused change leaves nothing half added in memory');
+    const reopened = createAgentAccounts({ file, sealer }); await reopened.load();
+    assert.equal(reopened.launch('cursor', a.id).env.CURSOR_API_KEY, 'key_cursor_sealed_1');
+  } finally { await removeDir(dir); }
+});
+
+test('accounts: a keychain that answered late is tried again by the next change instead of staying locked until the status is read', async () => {
+  const seal = async text => Buffer.from(`sealed:${text}`).toString('base64');
+  const open = async value => { const text = Buffer.from(value, 'base64').toString('utf8'); if (!text.startsWith('sealed:')) throw new Error('bad'); return text.slice(7); };
+  const { dir, file, accounts } = await store({ sealer: { seal, open } });
+  try {
+    const a = await accounts.addKey('cursor', { key: 'key_cursor_sealed_1' });
+    let slow = true;
+    const late = createAgentAccounts({ file, sealer: { seal, open: async value => { if (slow) throw new Error('busy'); return open(value); } } }); await late.load();
+    assert.equal(late.status().locked, true);
+    slow = false; // the keychain answers now
+    await late.setDefault('cursor', a.id);
+    const reopened = createAgentAccounts({ file, sealer: { seal, open } }); await reopened.load();
+    assert.equal(reopened.launch('cursor', a.id).env.CURSOR_API_KEY, 'key_cursor_sealed_1', 'the key survived the change made after the late answer');
+    assert.equal(reopened.status().agents.cursor.defaultId, a.id);
+  } finally { await removeDir(dir); }
+});
+
 test('accounts: bad input is rejected', async () => {
   const { dir, accounts } = await store();
   try {

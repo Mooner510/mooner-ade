@@ -10,6 +10,12 @@ plugins.onOpen = listener => {
   ipcRenderer.on('ade:plugins-open', handler);
   return () => ipcRenderer.off('ade:plugins-open', handler);
 };
+// A notice about one chat: its click opens that chat (`onOpenChat`), and a warning-level one marks the chat on arrival (`onNotice`).
+for (const [name, channel] of [['onOpenChat', 'ade:plugins-open-chat'], ['onNotice', 'ade:plugins-notice']]) plugins[name] = listener => {
+  const handler = (_event, value) => listener(value);
+  ipcRenderer.on(channel, handler);
+  return () => ipcRenderer.off(channel, handler);
+};
 // The console tab of a plugin that declared `console` (API v2): requests out, events back. Desktop window only.
 plugins.consoleEvents = listener => {
   const handler = (_event, value) => listener(value);
