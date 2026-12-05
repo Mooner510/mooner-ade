@@ -180,9 +180,9 @@ function shell(runtimeSource, bridgeSource, placeCss) {
     // document.write (not innerHTML) so the reply's <script> tags run; the runtime is part of the written text because open() clears this page's listeners.
     document.open();
     const fonts = typeof data.fonts === 'string' ? data.fonts.replace(/</g, '') : '';
-    // nosemgrep: typescript.react.security.audit.react-unsanitized-method.react-unsanitized-method, javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- reply HTML is written into a sandboxed frame on purpose so its scripts run; theme values are stripped of ; { } <
     const place = data.place === 'bar' || data.place === 'panel' ? data.place : '';
     const extra = data.bridge === true ? `<script>(${bridgeSource})()</scr` + 'ipt>' : '';
+    // nosemgrep: typescript.react.security.audit.react-unsanitized-method.react-unsanitized-method, javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- reply HTML is written into a sandboxed frame on purpose so its scripts run; theme values are stripped of ; { } <
     document.write(`<!doctype html><html${place ? ` data-place="${place}"` : ''}><meta charset="utf-8"><style>${fonts}:root{${vars}}${base}${place ? placeCss : ''}</style><script>(${runtimeSource})()</scr` + `ipt>${extra}${data.html}`);
     document.close();
   });
