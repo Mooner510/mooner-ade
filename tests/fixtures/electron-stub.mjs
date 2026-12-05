@@ -20,4 +20,11 @@ export const dialog = {
   showErrorBox(title, content) { state().errors.push({ title, content }); },
 };
 
-export default { app, dialog };
+// Desktop notices: recorded in notifications (when a test set the list), never shown.
+export class Notification {
+  static isSupported() { return true; }
+  constructor(options) { this.options = options; }
+  show() { state().notifications?.push(this.options); }
+}
+
+export default { app, dialog, Notification };
