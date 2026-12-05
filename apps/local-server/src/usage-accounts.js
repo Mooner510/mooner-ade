@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { keepCorrupt } from './keep-corrupt.js';
 
 const hash = value => createHash('sha256').update(String(value ?? '')).digest('hex').slice(0, 16);
 const text = (value, max) => typeof value === 'string' ? value.replace(/[\u0000-\u001f]/g, '').trim().slice(0, max) : '';
@@ -68,7 +69,12 @@ export function createAccountBook({ file, now = Date.now }) {
   return {
     async load() {
       try { book = { ...emptyBook(), ...JSON.parse(await fs.readFile(file, 'utf8')) }; }
-      catch (error) { if (error.code !== 'ENOENT') console.warn(`계정 목록을 읽지 못했습니다: ${error.message}`); book = emptyBook(); }
+      catch (error) {
+        if (error.code !== 'ENOENT') console.warn(`계정 목록을 읽지 못했습니다: ${error.message}`);
+        const kept = await keepCorrupt(file, error);
+        if (kept) console.warn(`읽지 못한 원본을 ${kept}로 보관했습니다.`);
+        book = emptyBook();
+      }
       book.accounts ??= {}; book.aliases ??= {}; book.blocked ??= {};
     },
     note(identity) {
