@@ -17,6 +17,15 @@ export const OPS = ['eq', 'ne', 'contains', 'regex', 'gt', 'gte', 'lt', 'lte', '
 const YES_NO = ['service.on', 'port.open', 'file.exists'];
 const NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/, ID = /^[A-Za-z0-9-]{8,64}$/, JSON_PATH = /^[A-Za-z0-9_$.\[\]-]{1,200}$/;
 const bad = message => fault('INVALID_INPUT', message);
+// A regex the user wrote in a condition. It runs on the server's one thread, so one that can run away (a repeat inside a repeat, like (a+)+) or an
+// overlong one is refused when the workflow is saved and never run: the same check guards both places.
+const REGEX_LONGEST = 200, REPEAT_IN_REPEAT = /\([^)]*[+*}][^)]*\)\s*[+*{]/;
+function userRegex(source) {
+  const text = String(source ?? '');
+  if (text.length > REGEX_LONGEST || REPEAT_IN_REPEAT.test(text)) return null;
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- the pattern is the workflow author's own, capped at 200 characters, and refused above when it nests repeats (ReDoS)
+  try { return new RegExp(text); } catch { return null; }
+}
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 
 function cleanItem(value) {
@@ -38,7 +47,7 @@ function cleanItem(value) {
     if (typeof input.file !== 'string' || !path.isAbsolute(input.file) || input.file.includes('\0')) throw bad('파일 경로는 절대 경로여야 합니다.');
     item.file = path.normalize(input.file);
   }
-  if (op === 'regex') { try { new RegExp(String(input.value ?? '')); } catch { throw bad('정규식이 올바르지 않습니다.'); } }
+  if (op === 'regex' && !userRegex(input.value)) throw bad('정규식이 올바르지 않거나 너무 깁니다(200자까지, 반복 안의 반복은 쓸 수 없습니다).');
   if (subject === 'time' && op !== 'eq' && op !== 'ne' && !['gt', 'gte', 'lt', 'lte'].includes(op)) throw bad('시각은 같음, 다름, 크기 비교만 됩니다.');
   if (subject === 'time' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(input.value ?? ''))) throw bad('시각은 HH:MM으로 입력하세요.');
   if (!YES_NO.includes(subject)) item.value = String(input.value ?? '').slice(0, 2000);
@@ -58,7 +67,11 @@ export const conditionSteps = condition => condition.items.flatMap(item => item.
 export function jsonAt(text, at) {
   let value;
   try { value = JSON.parse(String(text ?? '').trim()); } catch { return undefined; }
-  for (const part of at.replace(/\[(\d+)\]/g, '.$1').split('.').filter(Boolean)) { if (value === null || typeof value !== 'object') return undefined; value = value[part]; }
+  // Only a value's own keys are followed: `__proto__`, `constructor` and the like answer undefined.
+  for (const part of at.replace(/\[(\d+)\]/g, '.$1').split('.').filter(Boolean)) {
+    if (value === null || typeof value !== 'object' || !Object.hasOwn(value, part)) return undefined;
+    value = Reflect.get(value, part);
+  }
   return value;
 }
 const portOpen = (host, port, ms = 800) => new Promise(resolve => {
@@ -74,7 +87,7 @@ function compare(actual, op, expected) {
     case 'eq': return numbers ? a === b : text.trim() === String(expected).trim();
     case 'ne': return numbers ? a !== b : text.trim() !== String(expected).trim();
     case 'contains': return text.includes(String(expected));
-    case 'regex': try { return new RegExp(String(expected)).test(text); } catch { return false; }
+    case 'regex': return userRegex(expected)?.test(text) ?? false;
     case 'in': return String(expected).split(',').map(item => item.trim()).includes(text.trim());
     case 'gt': return numbers ? a > b : text > String(expected);
     case 'gte': return numbers ? a >= b : text >= String(expected);
