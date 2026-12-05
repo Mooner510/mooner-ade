@@ -144,7 +144,7 @@ function SwapText({ name, children }: { name: string; children: ReactNode }) {
 // What Settings > AI 툴 holds for one agent (agent-accounts/status): the CLI login first, then the keys and logins added there. No secret: a key shows its last four.
 export type AccountKind = 'cli' | 'key' | 'token' | 'claude-login' | 'codex-login';
 export type AgentAccount = { id: string; kind: AccountKind; label: string; hint: string; identity?: { email?: string; plan?: string; org?: string }; locked?: boolean };
-export type AgentAccounts = { storage: 'keychain' | 'file'; locked: boolean; cacheTtl: CacheTtl; agents: Record<'claude' | 'codex' | 'cursor', { defaultId: string; accounts: AgentAccount[] }>; use?: Record<string, Record<string, number>> };
+export type AgentAccounts = { storage: 'keychain' | 'file'; locked: boolean; recovered?: string; cacheTtl: CacheTtl; agents: Record<'claude' | 'codex' | 'cursor', { defaultId: string; accounts: AgentAccount[] }>; use?: Record<string, Record<string, number>> };
 export { accountKindWord };
 export const accountIcon: Record<AccountKind | 'missing', string> = { cli: 'terminal', key: 'key', token: 'workspace_premium', 'claude-login': 'workspace_premium', 'codex-login': 'workspace_premium', missing: 'error' };
 // The second line under an account's name: its e-mail or key, and what it bills.

@@ -489,6 +489,7 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
     </Row>}
     {status?.storage === 'file' && <p className="setting-note">키체인을 쓸 수 없어 키를 이 PC의 파일(본인만 읽기)에 저장합니다.</p>}
     {status?.locked && <p className="setting-note">키체인이 잠겨 있어 키를 읽지 못했습니다. 잠금을 푼 뒤 다시 여세요.</p>}
+    {status?.recovered && <p className="setting-note">저장된 계정 파일을 읽지 못해 새로 시작했습니다. 원래 파일은 {status.recovered}로 보관해 두었습니다.</p>}
   </>;
 }
 
