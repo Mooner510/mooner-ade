@@ -356,6 +356,20 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const noteTitle = (id: string, title: unknown) => { if (typeof title === 'string' && title) { const text = title.slice(0, 60); setTitles(previous => previous[id] === text ? previous : { ...previous, [id]: text }); } };
   const bus = useRef<TerminalBus>({ buffers: new Map(), listeners: new Map(), sizes: new Map(), sizeListeners: new Map() });
   const call = useCallback(<T = any,>(action: string, input: object = {}) => api<T>(action, { projectId: refs.project.current?.id, ...(refs.project.current?.multiRepo && /^git\//.test(action) ? { repositoryId: refs.repository.current } : {}), ...input }), []);
+  const lastActivity = useRef<{ key: string; at: number } | null>(null);
+  useEffect(() => { lastActivity.current = null; }, [settings.wakatime, project?.id]);
+  const recordActivity = useCallback((kind: 'file' | 'focus' | 'save' | 'terminal' | 'chat', target: string) => {
+    if ((!isRemote && !settingsRef.current.wakatime) || readOnly || !can('wakatime/activity') || !refs.project.current) return;
+    const file = kind === 'file' || kind === 'focus' || kind === 'save';
+    const key = file ? `file:${target}` : `${kind}:${target}`;
+    const now = Date.now();
+    // Coalesce repeated input before crossing the remote link. The server applies WakaTime's heartbeat interval.
+    if (kind !== 'save' && kind !== 'focus' && lastActivity.current?.key === key && now - lastActivity.current.at < 30_000) return;
+    const event = { key, at: now };
+    lastActivity.current = event;
+    void call('wakatime/activity', { kind, ...(file ? { path: target } : { id: target }) })
+      .catch(() => { if (lastActivity.current === event) lastActivity.current = null; });
+  }, [call]);
   const report = useCallback((cause: unknown) => pushError(root, errorText(cause)), [root]);
   const switching = useRef(new Set<string>());
   const run = (operation: () => Promise<unknown>) => { void operation().catch(report); };
@@ -422,7 +436,7 @@ ${where}`, [
     if (choice === 'ade' && inAde) {
       const location = { line: target.line, column: target.column };
       if (inAde.folder) await onOpenExternalFile(inAde.folder, inAde.file, location);
-      else openProjectFile(inAde.file, location);
+      else openProjectFile(inAde.file, location, true);
     } else if (choice === 'copy') copyText(path);
     else if (choice === 'files' || choice === 'browser' || choice === 'default' || choice?.startsWith('ide:')) {
       const ide = choice.startsWith('ide:') ? choice.slice(4) : choice;
@@ -461,6 +475,11 @@ ${where}`, [
     const remembered = refs.tabFocus.current[id];
     setFocusLeaf(findLeaf(tab.pane, remembered || '') ? remembered : leaves(tab.pane)[0] || '');
   }
+  function recordFocusedFile() {
+    const leaf = findLeaf(activePane(), refs.focus.current);
+    const spec = leaf?.kind === 'editor' ? leaf.active ?? leaf.tabs?.[0] : '';
+    if (spec?.startsWith('file:')) recordActivity('focus', spec.slice(5));
+  }
   // Empty editor panes disappear.
   function compact(tree: Pane | null): Pane | null {
     let next = tree;
@@ -487,7 +506,8 @@ ${where}`, [
     const open = (event: Event) => { const detail = (event as CustomEvent<{ projectId: string; spec: string }>).detail; if (detail?.projectId === projectId && typeof detail.spec === 'string' && detail.spec.startsWith('diff:')) { preloadMonaco(); setZoom(''); openEditorTab(detail.spec); } };
     window.addEventListener(OPEN_DIFF_EVENT, open); return () => window.removeEventListener(OPEN_DIFF_EVENT, open);
   });
-  function openProjectFile(path: string, location?: FileLocation) {
+  function openProjectFile(path: string, location?: FileLocation, userSelected = false) {
+    if (userSelected) recordActivity('focus', path);
     const spec = `file:${path}`;
     if (location) fileBuffer(path).requestLocation(location);
     setZoom('');
@@ -515,7 +535,7 @@ ${where}`, [
   }, [active, project, restoring, requestedChat, onChatOpened]);
   function fileBuffer(path: string) {
     let buffer = fileBuffers.current.get(path);
-    if (!buffer) { buffer = new FileBuffer(path, call); fileBuffers.current.set(path, buffer); }
+    if (!buffer) { buffer = new FileBuffer(path, call, kind => recordActivity(kind, path)); fileBuffers.current.set(path, buffer); }
     return buffer;
   }
   // Closing tabs with unsaved edits asks first, like VS Code: save, don't save (drop the edits), or cancel and keep the tab.
@@ -653,7 +673,7 @@ ${where}`, [
       const chosen = await pick('열 파일을 고르세요', files.map(file => ({ id: file, label: file, icon: 'file' })));
       if (chosen) await askOpen({ path: chosen });
     }),
-    selectTab: id => selectTab(id), closePane: (id, forceAsk) => run(() => closeTerminal(id, forceAsk)),
+    selectTab: id => { selectTab(id); recordFocusedFile(); }, closePane: (id, forceAsk) => run(() => closeTerminal(id, forceAsk)),
     // Reordering only changes the list order; the saved layout follows it.
     mergeTabs,
     movePane, reveal: revealPane,
@@ -665,7 +685,7 @@ ${where}`, [
       commitTabs(next);
     },
     openPane: id => !!tabOf(id) && focusCommandTarget(id), flagPane: noticePane,
-    selectPane: (tabId, paneId) => { selectTab(tabId); setFocusLeaf(paneId); }, closeTab: (id, forceAsk) => run(() => closePaneTab(id, forceAsk)), newTab: () => run(() => newTab()), renameTab: id => run(() => renamePaneTab(id)), launcher: () => run(() => pickLauncher('tab')),
+    selectPane: (tabId, paneId) => { selectTab(tabId); setFocusLeaf(paneId); recordFocusedFile(); }, closeTab: (id, forceAsk) => run(() => closePaneTab(id, forceAsk)), newTab: () => run(() => newTab()), renameTab: id => run(() => renamePaneTab(id)), launcher: () => run(() => pickLauncher('tab')),
     async requestClose(forceAsk = false) {
       const projectId = refs.project.current?.id; if (!projectId) return true; // not loaded yet: nothing runs, and this branch never draws the confirm dialog
       if ([...mergeJobs.current.values()].some(job => worktreeMergeRunning(job.id))) return false;
@@ -1494,7 +1514,7 @@ ${where}`, [
       pick: ({ source, placeholder, initial: typed }) => new Promise<string | null>(resolve => openQuick({ kind: 'pick', title: '명령 팔레트', items: [], source, placeholder, initial: typed, resolve })),
       files: async () => ((await call<{ files: string[] }>('files/list')).files ?? []).filter(file => !file.endsWith('/')),
       // Straight into the ADE editor like VS Code's quick open; a window that cannot edit files asks how to open it instead.
-      openFile: path => editable ? openProjectFile(path) : askOpen({ path })
+      openFile: path => editable ? openProjectFile(path, undefined, true) : askOpen({ path })
     });
   }
   // The Git drawer rises from the bottom and lives beside the right panel (errors, feedback, plugins), so both can be open.
@@ -1660,13 +1680,18 @@ ${where}`, [
   const editorCtx = useMemo<EditorCtx>(() => ({
     settings, gitVersion, projectId: project?.id, loadDiff, fileBuffer, watchFiles,
     onDiffLayoutChange: diffLayout => setSettings(previous => ({ ...previous, diffLayout })),
-    onSelectTab: (group, path) => { commitFor(group, mapLeaf(treeOf(group)!, group, leaf => ({ ...leaf, active: path }))); setFocusLeaf(group); },
+    onSelectTab: (group, path) => {
+      const tree = treeOf(group)!;
+      if (path.startsWith('file:') && findLeaf(tree, group)?.active !== path) recordActivity('focus', path.slice(5));
+      commitFor(group, mapLeaf(tree, group, leaf => ({ ...leaf, active: path })));
+      setFocusLeaf(group);
+    },
     onCloseTab: (group, path) => run(() => paneActions.current.closeTab(group, path)),
     onTogglePin: (group, path) => paneActions.current.togglePinTab(group, path),
     onCloseGroup: group => run(() => paneActions.current.closeGroup(group))
-  }), [settings, gitVersion, project?.id, call, watchFiles, setSettings, report]);
+  }), [settings, gitVersion, project?.id, call, watchFiles, setSettings, report, recordActivity]);
   const chatCtx = useMemo<ChatCtx>(() => ({
-    call, settings, root: project?.root ?? root, projectId: project?.id ?? '', onTitle, onOpenSettings, onSettingsChange: setSettings, fail: report,
+    call, recordActivity, settings, root: project?.root ?? root, projectId: project?.id ?? '', onTitle, onOpenSettings, onSettingsChange: setSettings, fail: report,
     worktreeMerge, dismissWorktreeMerge: id => setWorktreeMerge(current => current?.id === id ? null : current),
     startWorktreeMerge: (request, message) => { void paneActions.current.startWorktreeMerge(request, message); },
     isWorktreeMerging: worktreeMergeRunning,
@@ -1682,7 +1707,7 @@ ${where}`, [
     importCliChat: (sessionId, from, agent) => paneActions.current.importCliChat(sessionId, from, agent),
     switchAgent: (id, agent, forget) => paneActions.current.switchChatAgent(id, agent, forget).catch(cause => { report(cause); return false; }),
     subscribe: (id, handler) => { chatBus.current.set(id, handler); return () => { if (chatBus.current.get(id) === handler) chatBus.current.delete(id); }; }
-  }), [call, settings, root, project?.root, project?.id, onTitle, onOpenSettings, setSettings, report, paneTabs, worktreeMerge, mergeNotices]);
+  }), [call, settings, root, project?.root, project?.id, onTitle, onOpenSettings, setSettings, report, paneTabs, worktreeMerge, mergeNotices, recordActivity]);
   const { live, cwds } = useMemo(() => {
     const terminals = project?.terminals ?? [];
     return {

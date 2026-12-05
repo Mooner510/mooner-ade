@@ -233,8 +233,16 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live
       setTimeout(() => { terminal.clearSelection(); terminal.options.theme = terminalTheme(host.current ?? undefined); }, 220);
     };
     // A clipboard image is saved by the server and its file path is typed instead, which Claude Code and Codex accept as an attachment.
+    const recordTerminalActivity = () => callbacks.current.chat.recordActivity?.('terminal', id);
+    terminal.onKey(({ domEvent }) => {
+      if (domEvent.isTrusted && (domEvent.key.length === 1 || domEvent.key === 'Enter' || domEvent.key === 'Backspace' || domEvent.key === 'Delete')) recordTerminalActivity();
+    });
+    const recordComposition = (event: Event) => {
+      if (event.isTrusted && event instanceof InputEvent && event.inputType.startsWith('insert') && event.data) recordTerminalActivity();
+    };
     const pasteImage = (event: ClipboardEvent) => {
       const file = Array.from(event.clipboardData?.items ?? []).find(item => item.kind === 'file' && /^image\/(png|jpeg|gif|webp)$/.test(item.type))?.getAsFile();
+      if (event.isTrusted && (file || event.clipboardData?.getData('text/plain'))) recordTerminalActivity();
       if (!file) return;
       event.preventDefault(); event.stopPropagation();
       void file.arrayBuffer().then(buffer => {
@@ -244,6 +252,7 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live
       });
     };
     const pasteHost = host.current!; pasteHost.addEventListener('paste', pasteImage, true);
+    terminal.textarea?.addEventListener('input', recordComposition, true);
     // Files dropped from the OS are typed as shell-quoted absolute paths, like Terminal.app: the file's own path in the desktop shell, or
     // the copy the server keeps when this window cannot name one (another PC's window, whose terminals run on that PC; a browser).
     const dropAllowed = can('files/upload');
@@ -256,6 +265,7 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live
       event.preventDefault(); event.stopPropagation();
       void filePaths(Array.from(event.dataTransfer.files), callbacks.current.chat.call).then(paths => {
         if (!paths.length) return;
+        if (event.isTrusted) recordTerminalActivity();
         terminal.paste(paths.map(quoteShellPath).join(' ') + ' '); terminal.focus(); toastAttached(paths.length);
       }, cause => callbacks.current.chat.fail(cause));
     };
@@ -264,7 +274,7 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live
       if (!settingsRef.current.rightClickPaste) return;
       event.preventDefault();
       if (terminal.hasSelection()) copySelection();
-      else void navigator.clipboard?.readText().then(text => { if (text) { terminal.paste(text); toastPasted(text); } }, () => {});
+      else void navigator.clipboard?.readText().then(text => { if (text) { if (event.isTrusted) recordTerminalActivity(); terminal.paste(text); toastPasted(text); } }, () => {});
     };
     pasteHost.addEventListener('contextmenu', rightClick);
     pasteHost.addEventListener('dragover', dragFiles); pasteHost.addEventListener('drop', dropFiles);
@@ -628,7 +638,7 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live
     // A size that arrived before this pane mounted (a hidden pane is never measured, so `resize` above did not draw it).
     if (serverSize) layout();
     const initial = bus.buffers.get(id); if (initial) receive({ ...initial, data: initial.data.slice(-262144), reset: true });
-    return () => { tmuxGuide.cancel(); terminal.textarea?.removeEventListener('blur', tmuxGuide.cancel); terminal.textarea?.removeEventListener('focus', anchorToast); terminal.textarea?.removeEventListener('blur', releaseToast); releaseToast(); clearTimeout(retryTimer); clearTimeout(watchTimer); clearTimeout(composedEnter); clearTimeout(anchorTimer); checkAgent.current = () => {}; flushQueue.current = () => {}; scrollAfterReplay.current = () => {}; cancelAnimationFrame(scrollFrame); progress.dispose(); osc52.dispose(); pasteHost.removeEventListener('paste', pasteImage, true); pasteHost.removeEventListener('contextmenu', rightClick); pasteHost.removeEventListener('dragover', dragFiles); pasteHost.removeEventListener('drop', dropFiles); observer.disconnect(); bus.listeners.delete(id); bus.sizeListeners.delete(id); clearTimeout(otherTimer); claimSize.current = () => {}; layoutRef.current = () => {}; webglRef.current = null; terminal.dispose(); term.current = null; };
+    return () => { tmuxGuide.cancel(); terminal.textarea?.removeEventListener('input', recordComposition, true); terminal.textarea?.removeEventListener('blur', tmuxGuide.cancel); terminal.textarea?.removeEventListener('focus', anchorToast); terminal.textarea?.removeEventListener('blur', releaseToast); releaseToast(); clearTimeout(retryTimer); clearTimeout(watchTimer); clearTimeout(composedEnter); clearTimeout(anchorTimer); checkAgent.current = () => {}; flushQueue.current = () => {}; scrollAfterReplay.current = () => {}; cancelAnimationFrame(scrollFrame); progress.dispose(); osc52.dispose(); pasteHost.removeEventListener('paste', pasteImage, true); pasteHost.removeEventListener('contextmenu', rightClick); pasteHost.removeEventListener('dragover', dragFiles); pasteHost.removeEventListener('drop', dropFiles); observer.disconnect(); bus.listeners.delete(id); bus.sizeListeners.delete(id); clearTimeout(otherTimer); claimSize.current = () => {}; layoutRef.current = () => {}; webglRef.current = null; terminal.dispose(); term.current = null; };
   }, [id, bus]);
   useEffect(() => { if (visible && replayScroll.current) { layoutRef.current(); scrollAfterReplay.current(); } }, [visible]);
   // WebGL contexts are reserved for visible panes, but a pane that is hidden keeps its context until a visible pane needs the slot:
@@ -701,10 +711,11 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live
     {sendMenu}
     {mobile && !exited && <div className="term-keys" role="toolbar" aria-label="터미널 보조 키" onPointerDown={event => event.preventDefault() /* keep the keyboard and focus on the terminal */}>
       {TERMINAL_KEYS.map(key => <button key={key.id} type="button" aria-label={key.aria} aria-pressed={key.ctrl ? ctrl : undefined}
-        onClick={() => {
+        onClick={event => {
           const terminal = term.current; if (!terminal) return;
           remoteHaptic();
           if (key.ctrl) { ctrlArmed.current = !ctrlArmed.current; setCtrl(ctrlArmed.current); terminal.focus(); return; }
+          if (event.nativeEvent.isTrusted) chat.recordActivity?.('terminal', id);
           terminal.input(key.data!, true); terminal.focus();
         }}>{key.label}</button>)}
     </div>}

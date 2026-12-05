@@ -196,7 +196,8 @@ const BUILTIN = { 'ade-control': { 'chat/peers': 'scope', 'ui/command': 'command
   scheduler: { 'sched/list': '', 'sched/get': 'id', 'sched/command/upsert': 'command', 'sched/command/delete': 'id', 'sched/run': 'id note', 'sched/stop': 'id runId', 'sched/instances': 'id', 'sched/runs': 'id limit', 'sched/run-log': 'id runId', 'sched/schedules': 'commandId', 'sched/schedule/upsert': 'schedule resetCount', 'sched/schedule/delete': 'id', 'sched/cron/preview': 'cron zone count' },
   // The built-in orchestrator (docs/ORCHESTRATOR.md) only carries tool calls: which tools the calling chat has, and one call. The server decides both
   // from the chat's own record (index.js `orch/tools`, `orch/tool`).
-  orchestrator: { 'orch/tools': 'self', 'orch/tool': 'self name args' } };
+  orchestrator: { 'orch/tools': 'self', 'orch/tool': 'self name args' },
+  'mooner-remote': { 'wakatime/activity': 'kind path id' } };
 export function builtinWorkspaceRequest(plugin, action, input) {
   const fields = BUILTIN[plugin]?.[action];
   if (fields === undefined || !input || typeof input !== 'object') return null;

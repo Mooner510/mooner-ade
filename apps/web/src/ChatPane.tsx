@@ -68,6 +68,7 @@ import type { MutableRefObject } from 'react';
 export type ChatCtx = {
   call<T = any>(action: string, input?: object): Promise<T>;
   subscribe(id: string, handler: (message: any) => void): () => void;
+  recordActivity?(kind: 'chat' | 'terminal', id: string): void;
   settings: Settings; root: string; projectId: string;
   worktreeMerge?: WorktreeMergeRequest | null; dismissWorktreeMerge?(id: string): void;
   startWorktreeMerge?: StartWorktreeMerge; isWorktreeMerging?(id: string): boolean; keepChatAfterMerge?(id: string): void;
@@ -2130,7 +2131,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       if (choice === 'run') runCommand = shellInput.command; else if (choice !== 'send') return;
     }
     if (runCommand) {
-      try { await ctx.call('chat/shell', { id, command: runCommand }); setText(''); setRecall(null); setCompact(true); clearChatDevDraft(ctx.projectId, id); } catch (cause) { note(cause instanceof Error ? cause.message : String(cause)); }
+      try { await ctx.call('chat/shell', { id, command: runCommand }); ctx.recordActivity?.('chat', id); setText(''); setRecall(null); setCompact(true); clearChatDevDraft(ctx.projectId, id); } catch (cause) { note(cause instanceof Error ? cause.message : String(cause)); }
       return;
     }
     const message = shellInput?.kind === 'escaped' ? shellInput.text.trim() : typed;
@@ -2139,6 +2140,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     if (command) setRecentSlash(recordSlashUse(command[1]));
     if (command && LOCAL.some(item => item.name === command[1])) { setText(''); setCompact(true); clearChatDevDraft(ctx.projectId, id); try { await runLocal(command[1], (command[2] ?? '').trim()); } catch (cause) { ctx.fail(cause); } return; }
     if (!await confirmSend(message)) return;
+    ctx.recordActivity?.('chat', id);
     const attachments = images; setText(''); setRecall(null); setImages([]); setCompact(true); setPicked(''); setModePicked(false); setPlanModelPicked(false); if (planFlowOn) setPlanSent(true); clearChatDevDraft(ctx.projectId, id);
     // Match the server's file threshold so a pasted log keeps its outer whitespace too.
     const body = message && !shellInput && !command && new Blob([text]).size > 64 * 1024 ? text : message || '(이미지)';
