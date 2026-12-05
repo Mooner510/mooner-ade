@@ -48,7 +48,7 @@ export function SuggestCard({ projectId, chatId, proposal, manual, onClose, repo
     </div>}
     <div className="orch-suggest-actions">
       <button type="button" disabled={busy} onClick={close}>{manual ? '취소' : '직접 할게요'}</button>
-      <button type="button" className="primary" disabled={busy} onClick={hand}>{shown.orchTitle ? `${shown.orchTitle}에 넘기기` : '오케스트레이터로 넘기기'}</button>
+      <button type="button" className="primary" disabled={busy} onClick={hand}>{shown.orchTitle ? `${shown.orchTitle}에 넘기기` : '새 오케스트레이터로 넘기기'}</button>
     </div>
   </section>;
 }
