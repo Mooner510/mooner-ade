@@ -22,6 +22,7 @@ import { createKeychainGuide } from './keychain-guide.js';
 import { clearRendezvous, markHostCopy, newEndpoint, prepareHostCopy, processAlive, readRendezvous, sweepHostCopies, writeRendezvous } from './pty-host-files.js';
 import { QUIT_CANCEL, QUIT_KEEP, quitPrompt } from './update-policy.js';
 import { lastSignature, loadSignatureStatus } from './release-signature.js';
+import { bundledNodePath } from './installed-build.js';
 import { applyDownloadedUpdate, applyStagedUpdate, checkForUpdate, discardPendingUpdate, remoteUpdate, remoteUpdateStatus, stagedUpdateVersion, sweepStaleUpdates, updateRestartPending, updateStatus, UPDATE_CHECK_INTERVAL_MS } from './updater.js';
 import { confirmMacRemoteRestart, MAC_UPDATE_WORK } from './update-mac.js';
 
@@ -60,10 +61,9 @@ function checkRemoteRestart() {
 }
 // Settings > 정보. Read again on each spawn (a dev reload included); the running server keeps the env it started with.
 let systemCaEnabled = () => false;
-// `app.isPackaged` is false whenever the executable is named electron/Electron, which is what the macOS bundle's is, so it cannot tell
-// an installed app from a dev one. The runtime/ folder (resources/runtime, beside resources/app) exists only in packaged builds; a dev
-// launcher has none and uses the system Node. A GUI launch (Finder, Dock) has no node on PATH, so never rely on the fallback there.
-const bundledNode = path.resolve(import.meta.dirname, '../../../../runtime', process.platform === 'win32' ? 'node.exe' : 'node');
+// An installed app is told from a dev one by the runtime/ folder (installed-build.js), not by app.isPackaged. A GUI launch (Finder, Dock)
+// has no node on PATH, so never rely on the system Node fallback there.
+const bundledNode = bundledNodePath(import.meta.dirname);
 const packaged = fs.existsSync(bundledNode);
 const usingKeychainHelper = process.platform === 'darwin' && packaged && fs.existsSync(path.join(process.resourcesPath, 'runtime', 'keychain-helper'));
 if (usingKeychainHelper) {

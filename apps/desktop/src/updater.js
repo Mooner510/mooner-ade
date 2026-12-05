@@ -1,6 +1,8 @@
+import { isInstalledBuild } from './installed-build.js';
 import { readBody } from './plugin-updates.js';
 import { observeSignature } from './release-signature.js';
 import { CHECK_PLUGIN_STORAGE } from './secure-storage.js';
+import { stallGuard } from './stall-guard.js';
 import { app, dialog, Notification } from 'electron';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -202,7 +204,7 @@ export async function remoteUpdate({ repo, asset, beta, window, getBusy, beforeR
       if (!wanted) throw coded('이미 최신 버전입니다.', 'LATEST');
       const { file, kind } = await pickPackage(wanted.release, asset, wanted.version);
       const signature = wanted.release.assets.find(item => item.name === file.name + '.sig');
-      current = await prepareUpdate({ version: wanted.version, file, signature, kind, window, autoDownload: true, manual: false });
+      current = await prepareUpdate({ version: wanted.version, file, signature, kind, window, autoDownload: true, manual: false, quiet: true });
     }
     try {
       let versions = null;
@@ -233,8 +235,9 @@ async function applyPrepared({ current, window, getBusy, beforeRestart }) {
 
 // ADE_UPDATE_ANSWER ('지금 업데이트|확인', button labels) answers the updater's prompts: native dialogs cannot be clicked by a test
 // driver. The prompt is still shown for a second (a sheet on the main window, as for a user) and then closed. Only for isolated test
-// runs (scripts/verify/t-update.mjs).
-const developmentOptions = !app.isPackaged;
+// runs (scripts/verify/t-update.mjs). Never in an installed app: isInstalledBuild looks at the runtime/ folder because app.isPackaged is false
+// for the macOS bundle, so the environment of a user's session cannot point an installed app at a fake release.
+const developmentOptions = !isInstalledBuild({ isPackaged: app.isPackaged, dir: import.meta.dirname, exists: fs.existsSync });
 const answers = developmentOptions ? process.env.ADE_UPDATE_ANSWER?.split('|') ?? [] : [];
 const ask = async (window, options) => {
   const auto = options.buttons?.findIndex(label => answers.includes(label)) ?? -1;
@@ -257,6 +260,8 @@ async function confirmInterrupt(window, report) {
 
 // A request that never answers would hold the one-check-at-a-time lock (and every later check) until undici gives up after minutes.
 const REQUEST_TIMEOUT_MS = 30_000;
+// A download that receives nothing for this long is dropped (the zip itself may take as long as the link needs).
+const STALL_TIMEOUT_MS = 60_000;
 // ADE_UPDATE_URL points the release lookup at a stand-in for api.github.com (a local fake release in scripts/verify/t-update.mjs).
 // The assets it names are checked against their sha256 digest and the code signature exactly as GitHub's are.
 const updateOrigin = developmentOptions ? process.env.ADE_UPDATE_URL : undefined;
@@ -271,26 +276,33 @@ const installedShell = () => {
 };
 
 // Streams a release asset to `dest` (or into memory without one) and refuses it unless it matches GitHub's sha256 digest.
-// `timeoutMs` bounds the whole request and is for the small manifest; the zips stream for as long as they need.
+// `timeoutMs` bounds the whole request and is for the small manifest; the zips stream for as long as they need, but a connection that
+// goes quiet for STALL_TIMEOUT_MS (no headers, no data) is given up, so a dead link cannot hold the update lock until the app restarts.
 async function fetchAsset(file, { dest, onProgress, timeoutMs } = {}) {
-  const response = await fetch(file.browser_download_url, { headers: { 'User-Agent': app.getName() }, ...timeoutMs && { signal: AbortSignal.timeout(timeoutMs) } });
-  if (!response.ok) throw new Error(`다운로드 실패 (HTTP ${response.status})`);
-  const hash = createHash('sha256');
-  const total = Number(response.headers.get('content-length')) || file.size || 0;
-  const chunks = [];
-  let received = 0;
-  const source = Readable.fromWeb(response.body);
-  const tap = async function* (input) {
-    for await (const chunk of input) {
-      hash.update(chunk); received += chunk.length;
-      onProgress?.(received, total);
-      yield chunk;
-    }
-  };
-  if (dest) await pipeline(source, tap, fs.createWriteStream(dest));
-  else for await (const chunk of tap(source)) chunks.push(chunk);
-  if (file.digest !== `sha256:${hash.digest('hex')}`) throw new Error('받은 업데이트 파일의 해시가 릴리스와 다릅니다.');
-  return dest ? null : Buffer.concat(chunks);
+  const guard = stallGuard(STALL_TIMEOUT_MS);
+  try {
+    const signals = [guard.signal, ...timeoutMs ? [AbortSignal.timeout(timeoutMs)] : []];
+    const response = await fetch(file.browser_download_url, { headers: { 'User-Agent': app.getName() }, signal: AbortSignal.any(signals) });
+    if (!response.ok) throw new Error(`다운로드 실패 (HTTP ${response.status})`);
+    guard.touch();
+    const hash = createHash('sha256');
+    const total = Number(response.headers.get('content-length')) || file.size || 0;
+    const chunks = [];
+    let received = 0;
+    const source = Readable.fromWeb(response.body);
+    const tap = async function* (input) {
+      for await (const chunk of input) {
+        guard.touch();
+        hash.update(chunk); received += chunk.length;
+        onProgress?.(received, total);
+        yield chunk;
+      }
+    };
+    if (dest) await pipeline(source, tap, fs.createWriteStream(dest), { signal: guard.signal });
+    else for await (const chunk of tap(source)) chunks.push(chunk);
+    if (file.digest !== `sha256:${hash.digest('hex')}`) throw new Error('받은 업데이트 파일의 해시가 릴리스와 다릅니다.');
+    return dest ? null : Buffer.concat(chunks);
+  } finally { guard.stop(); }
 }
 
 // The app-only zip applies when the release's manifest names the installed shell; anything missing or odd means full.
@@ -424,7 +436,17 @@ function reportUpdateFailure(error) {
   dialog.showErrorBox('업데이트', `업데이트하지 못했습니다: ${describeFailure(error)}\n\n지금 쓰는 버전은 그대로 사용할 수 있습니다. 설정에서 업데이트를 다시 확인할 수 있습니다.`);
 }
 
-async function prepareUpdate({ version, file, signature, kind, window, autoDownload, manual, getCountdownPosition }) {
+// A background download that fails (disk full, no write permission, a link that keeps dropping) used to reach only the log, so the user kept
+// using the old version without knowing why. One notice per version; the timer keeps retrying with its own back-off (createFailures).
+const notifiedFailures = new Set();
+function notifyDownloadFailure(version, error) {
+  if (notifiedFailures.has(version) || !Notification.isSupported()) return;
+  notifiedFailures.add(version);
+  try { new Notification({ title: '업데이트', body: `v${version}을 받지 못했습니다. ${describeFailure(error)} 설정에서 다시 확인할 수 있습니다.` }).show(); }
+  catch (failure) { console.warn(`업데이트 실패 알림을 띄우지 못했습니다: ${failure instanceof Error ? failure.message : String(failure)}`); }
+}
+
+async function prepareUpdate({ version, file, signature, kind, window, autoDownload, manual, quiet = false, getCountdownPosition }) {
   const progress = progressWindow(window);
   let work;
   try {
@@ -461,7 +483,10 @@ async function prepareUpdate({ version, file, signature, kind, window, autoDownl
     progress.close();
     if (work) fs.rmSync(work, { recursive: true, force: true });
     failures.record(version);
-    if (autoDownload && !manual) throw error;
+    if (autoDownload && !manual) {
+      if (!quiet) notifyDownloadFailure(version, error);
+      throw error;
+    }
     reportUpdateFailure(error);
     return null;
   }
