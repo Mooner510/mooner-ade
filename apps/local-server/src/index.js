@@ -44,7 +44,7 @@ import { createCursorModelCache } from './cursor-model-cache.js';
 import { readSessionStats, sessionFiles, withSubagents } from './chat-stats.js';
 import { chatFolder, openChatSession, listChatSessions, listCommands, collectCommandMetadata, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, fetchApiModelCatalog } from './chat.js';
 import { DEFAULT_K, validMinK } from './chat-idle-compact.js';
-import { resolveAgentCommand, spawnAgent } from './agent-spawn.js';
+import { resolveTerminalCommand, spawnAgent } from './agent-spawn.js';
 import { readClaudeCache, transcriptOf } from './claude-cache.js';
 import { UI_FRAME_CSP, UI_FRAME_HTML } from './ui-frame.js';
 import { createRemoteMedia } from './remote-media.js';
@@ -1172,7 +1172,7 @@ function accountsChanged() {
 }
 const accountProfile = token => claudeProfile(token, { userAgent: `MoonerADE/${appVersion}` });
 const accountLogins = createAccountLogins({ terminal: new LocalTerminal({ ptyFactory }), dataRoot, baseEnv: () => pluginEnv(),
-  resolve: (file, args, env) => resolveAgentCommand(file, args, { env: { ...process.env, ...env } }),
+  resolve: (file, args, env) => resolveTerminalCommand(file, args, { env: { ...process.env, ...env } }),
   fetchProfile: accountProfile,
   onToken: async ({ token, identity, label }) => { const added = await agentKeys.addToken('claude', { token, identity, label }); accountsChanged(); return added; },
   onClaudeLogin: async ({ id, home, identity, label }) => { const added = await agentKeys.addClaudeLogin({ id, home, identity, label }); accountsChanged(); return added; },
