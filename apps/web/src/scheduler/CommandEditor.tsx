@@ -53,13 +53,15 @@ function FolderField({ value, onChange, label, placeholder }: { value: string; o
 
 function ScriptFields({ value, onChange, service }: { value: Script; onChange(value: Script): void; service: boolean }) {
   const [env, setEnv] = useState(envText(value.env));
+  // Kept as typed: rebuilding the text from the parsed list on each key would drop the new line an Enter just made.
+  const [args, setArgs] = useState((value.args ?? []).join('\n'));
   return <>
     <Row title="스크립트"><Dropdown label="스크립트 출처" value={value.source} options={[{ value: 'inline', label: '직접 입력' }, { value: 'file', label: '파일' }]} onChange={source => onChange({ ...value, source: source as Script['source'], ...(source === 'file' ? { file: value.file ?? '', args: value.args ?? [] } : { script: value.script ?? '' }) })} /></Row>
     {value.source === 'inline'
       ? <textarea className="sched-code" aria-label="스크립트 내용" rows={6} spellCheck={false} value={value.script ?? ''} placeholder={service ? 'ssh -N -L 5432:localhost:5432 my-server' : 'echo hello'} onChange={event => onChange({ ...value, script: event.target.value })} />
       : <>
         <Row title="파일 경로" hint=".sh .ps1 .bat .cmd 같은 확장자로 실행할 프로그램을 고릅니다."><input type="text" className="sched-wide" aria-label="스크립트 파일 경로" spellCheck={false} value={value.file ?? ''} placeholder="/Users/me/scripts/backup.sh" onChange={event => onChange({ ...value, file: event.target.value })} /></Row>
-        <Row title="인자" hint="한 줄에 하나씩"><textarea className="sched-code small" aria-label="스크립트 인자" rows={2} spellCheck={false} value={(value.args ?? []).join('\n')} onChange={event => onChange({ ...value, args: event.target.value.split('\n').filter(item => item !== '') })} /></Row>
+        <Row title="인자" hint="한 줄에 하나씩"><textarea className="sched-code small" aria-label="스크립트 인자" rows={2} spellCheck={false} value={args} onChange={event => { setArgs(event.target.value); onChange({ ...value, args: event.target.value.split('\n').filter(item => item !== '') }); }} /></Row>
       </>}
     <Row title="작업 폴더" hint="비우면 프로젝트 폴더, 전역이면 홈 폴더"><FolderField label="작업 폴더" value={value.cwd} placeholder="기본" onChange={cwd => onChange({ ...value, cwd })} /></Row>
     <Row title="제한 시간" hint={service ? '0이면 끌 때까지 실행합니다' : '0이면 제한하지 않습니다'}><Num label="제한 시간" value={value.timeoutSec} max={7 * 86_400} unit="초" onChange={timeoutSec => onChange({ ...value, timeoutSec })} /></Row>
