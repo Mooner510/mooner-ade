@@ -12,6 +12,8 @@ test('the group cost adds every runner, retired ones too, and the tokens are sum
     { runner: { agent: 'codex', costUsd: 2, tokens: t(7, 3) }, state: undefined }
   ]);
   assert.equal(view.costUsd, 3.8);
+  assert.equal(view.ownCostUsd, 0.5);
+  assert.ok(Math.abs(view.runnersCostUsd - 3.3) < 1e-9);
   assert.deepEqual(view.tokens, { input: 118, output: 59, cacheRead: 0, cacheCreate: 0 });
   assert.equal(view.runners, 3);
   const sonnet = view.models.find(row => row.model === 'sonnet');

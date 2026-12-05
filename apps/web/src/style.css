@@ -2223,6 +2223,12 @@ dialog.image-modal .icon-btn { position: absolute; top: 8px; right: 8px; backgro
 .chat-stat-tip-inline:popover-open { display: inline-flex; align-items: center; gap: 8px; }
 .chat-stat-tip-inline strong { display: inline; margin: 0; }
 .chat-stat-tip-inline > span:not(.chat-stat-tip-sep) { display: inline; font-weight: 450; color: color-mix(in srgb, var(--fg) 72%, var(--muted)); }
+.chat-stat-tip-table { max-width: min(560px, calc(100vw - 12px)); }
+.chat-stat-tip-table table { border-collapse: collapse; font-size: inherit; font-variant-numeric: tabular-nums; }
+.chat-stat-tip-table th, .chat-stat-tip-table td { padding: 2px 0 2px 14px; text-align: right; white-space: nowrap; font-weight: 450; }
+.chat-stat-tip-table th:first-child { padding-left: 0; text-align: left; }
+.chat-stat-tip-table thead th { font-weight: 600; color: color-mix(in srgb, var(--fg) 60%, var(--muted)); border-bottom: 1px solid var(--border-strong); }
+.chat-stat-tip-table tr.total th, .chat-stat-tip-table tr.total td { font-weight: 600; border-top: 1px solid var(--border-strong); }
 .chat-stat-tip-sep { display: block; align-self: stretch; width: 1px; margin: 1px 0; background: rgb(128 128 128 / .3); }
 
 /* markdown */

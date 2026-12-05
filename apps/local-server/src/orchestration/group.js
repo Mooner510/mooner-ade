@@ -21,7 +21,8 @@ export function groupTotals(agent, own, members) {
     take(runner.agent, state?.model ?? runner.model, state?.tokens ?? runner.tokens, cost);
   }
   const list = [...models.values()].filter(row => KINDS.some(kind => row.tokens[kind] > 0) || row.costUsd > 0).sort((a, b) => KINDS.reduce((s, k) => s + b.tokens[k] - a.tokens[k], 0));
-  return { costUsd, tokens: total, models: list, runners: members.length };
+  const ownCostUsd = num(own?.costUsd);
+  return { costUsd, ownCostUsd, runnersCostUsd: costUsd - ownCostUsd, tokens: total, models: list, runners: members.length };
 }
 
 export function createGroup({ store, host, setTimer = setTimeout, delay = 800 }) {
