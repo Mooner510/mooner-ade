@@ -77,6 +77,8 @@ export function createBus({ api, remote = null, settings = DEFAULTS, now = Date.
     onChange();
   };
   const checkSelf = self => {
+    // A scheduler step the local server vouched for (host.mjs): it has no agent of its own to switch off.
+    if (self?.scheduler === true && self.chatId && self.projectId) return;
     if (!self || !AGENTS.includes(self.agent) || !self.chatId || !self.projectId) throw new BusError('This tool only works inside an ADE chat tab (Claude, Codex or Cursor).', 'NOT_A_CHAT');
     if (!config[self.agent]) throw new BusError('The agent bus is turned off for this agent in the ADE plugin settings.', 'AGENT_OFF');
   };
@@ -100,7 +102,7 @@ export function createBus({ api, remote = null, settings = DEFAULTS, now = Date.
     const list = Array.isArray(all) ? all : [];
     const me = list.find(peer => peer.id === self.chatId && peer.projectId === self.projectId);
     const others = list.filter(peer => peer !== me && config[peer.agent] === true);
-    return { me: me ?? { id: self.chatId, projectId: self.projectId, agent: self.agent, title: '' }, others: withRemote ? [...others, ...await remotePeers()] : others };
+    return { me: me ?? { id: self.chatId, projectId: self.projectId, agent: self.agent, title: self.scheduler ? String(self.title ?? '') : '' }, others: withRemote ? [...others, ...await remotePeers()] : others };
   }
   // The worktree tools work on this PC's own git only. A chat of another PC gets a clear answer instead of "no such chat".
   async function notRemote(self, token, error) {

@@ -59,6 +59,8 @@ function onWorkspace(message) {
 // ---- what the agents' MCP servers ask --------------------------------------------------------------------------------
 // The MCP server says which chat it serves (ADE_CHAT_* in its environment); it must be an open chat, and its project is where commands go.
 async function chatOf(self) {
+  // A step of a scheduler Command (docs/SCHEDULER.md) runs these tools without a chat: the local server confirms it signed that caller.
+  if (self?.agent === 'scheduler' && typeof self.chatId === 'string' && typeof self.projectId === 'string') return api('sched/caller', { projectId: self.projectId, chatId: self.chatId, key: self.key });
   if (!self || !AGENTS.includes(self.agent) || typeof self.chatId !== 'string' || !self.chatId || typeof self.projectId !== 'string' || !self.projectId) throw fail('These tools only work inside an ADE chat tab.', 'NOT_A_CHAT');
   const peers = await api('chat/peers', { projectId: self.projectId, scope: 'project' });
   const me = Array.isArray(peers) ? peers.find(peer => peer.id === self.chatId && peer.projectId === self.projectId) : null;
@@ -203,7 +205,7 @@ async function handle(request) {
       if (times.length >= NOTIFY_PER_MINUTE) throw fail('Too many notifications from this chat. Say it in the chat instead.', 'RATE_LIMITED');
       notified.set(me.id, [...times, now]);
       const chat = (typeof me.title === 'string' && me.title.trim() ? me.title.trim() : me.agent).slice(0, 40);
-      toApp({ type: 'notify', title: `${chat} 채팅이 기다립니다`, body: message, chat: me.id, projectId: me.projectId, ...args.level === 'attention' && { level: 'attention' } });
+      toApp({ type: 'notify', title: me.agent === 'scheduler' ? `스케줄러: ${chat}` : `${chat} 채팅이 기다립니다`, body: message, chat: me.id, projectId: me.projectId, ...args.level === 'attention' && { level: 'attention' } });
       remember('알림', true);
       return { done: 'notify', note: 'Shown as an OS notification on this PC. Keep going or wait; the person was told.' };
     }

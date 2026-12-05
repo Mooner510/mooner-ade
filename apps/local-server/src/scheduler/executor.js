@@ -1,0 +1,355 @@
+// Runs scheduler Commands (docs/SCHEDULER.md) and keeps what each run did. A run is { id, commandId, kind, trigger, status, startedAt, endedAt?, ... }:
+//   status   running | done | failed | timeout | stopped | skipped | interrupted
+//   trigger  button (the window, a remote device, a placed button) | schedule | agent (an MCP tool) | plugin | workflow
+// The rules of a run once (every kind but service): a second run while one still runs only when the Command allows it, and none before the cooldown
+// from the last start is over. A schedule that meets either is recorded as skipped; a person or an agent is told why instead.
+// A service runs until it is turned off; with `multi` each start is another instance, and each one can be turned off alone.
+//   host: what the local server lends this module
+//     home()                                   the folder a Command without one runs in
+//     shell(id)                                -> { id, path } (shells.js resolveShell)
+//     env()                                    the environment scripts get (the terminal's, with what plugins add)
+//     spawnProc(file, args, { cwd, env, meta }) -> a ChildProcess look-alike kept by the pty-host (outlives a server restart), or null
+//     attachProc(key)                          -> the same for one a previous server left
+//     listProcs()                              -> [{ key, meta }] of the pty-host
+//     terminal({ root, cwd, file, args, env, title }) -> { projectId, id, pid, onData, onExit, close } (a terminal tab of the window)
+//     chatProject(root)                        -> the project a chat Command runs in (opened without a window when not open)
+//     openChat(project, chatId, options), chat(projectId, chatId), closeChat(project, chatId)
+//     account(agent, id)                       -> { account, auth }
+//     callTool({ server, tool, args, command, run }) -> the MCP tool's result (ade_control, agent_bus, a plugin's)
+//     notify({ title, body })                  an OS notification (and a push to a phone)
+//     changed(event)                           tells the windows
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { fault } from '../files.js';
+import { runShell, shellInvocation } from '../chat-shell.js';
+import { digestEvents } from '../orchestrator.js';
+import { workFolder } from './model.js';
+
+const ENDED = ['done', 'failed', 'timeout', 'stopped', 'skipped', 'interrupted'];
+const TITLES = { done: '끝났습니다', failed: '실패했습니다', timeout: '시간 초과로 멈췄습니다', stopped: '중지했습니다', interrupted: '앱이 다시 시작되어 끊겼습니다' };
+const clip = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
+const POLL_MS = 5000;
+// How a run that was ended on purpose is recorded: its time ran out, the app quit under it, or someone turned it off.
+const stoppedAs = why => why === 'timeout' ? 'timeout' : why === 'shutdown' ? 'interrupted' : 'stopped';
+
+// The program and arguments that run a script file: its extension names the interpreter. Anything else is run as a program itself.
+export function fileInvocation(file, args, { shell, platform = process.platform } = {}) {
+  const ext = path.extname(file).toLowerCase(), name = path.basename(shell?.path ?? '').toLowerCase().replace(/\.exe$/, '');
+  if (ext === '.ps1') {
+    const program = name === 'pwsh' || name === 'powershell' ? shell.path : platform === 'win32' ? 'powershell.exe' : 'pwsh';
+    return { file: program, args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file, ...args], options: {} };
+  }
+  if (ext === '.bat' || ext === '.cmd') {
+    const quoted = [file, ...args].map(item => /[\s&()^%!"]/.test(item) ? `"${item.replaceAll('"', '""')}"` : item).join(' ');
+    return { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `"${quoted}"`], options: { windowsVerbatimArguments: true } };
+  }
+  if (ext === '.sh' || ext === '.bash' || ext === '.zsh') {
+    const program = ext === '.zsh' ? 'zsh' : platform === 'win32' && name === 'bash' ? shell.path : 'bash';
+    return { file: program, args: [file, ...args], options: {} };
+  }
+  return { file, args: [...args], options: {} };
+}
+export const invocationOf = (spec, shell, platform) => spec.source === 'file' ? fileInvocation(spec.file, spec.args ?? [], { shell, platform }) : shellInvocation(shell, spec.script, platform);
+
+export function createExecutor({ store, host, now = Date.now, newId = randomUUID, platform = process.platform, pollMs = POLL_MS, setTimer = setTimeout, clearTimer = clearTimeout }) {
+  // runId -> { run, command, stop(why), output }: what runs in this server.
+  const live = new Map();
+  // runId of a chat run -> its listener for the chat's events (onChatEvent).
+  const chatWaits = new Map();
+  // Tool calls of an `ade` run name it with a caller id only this server knows (sched/caller).
+  const callers = new Map();
+
+  const changed = (command, run) => host.changed({ commandId: command.id, run });
+  async function record(command, change) {
+    const run = await store.record(command.id, change);
+    const held = live.get(run.id); if (held) held.run = run;
+    changed(command, run);
+    return run;
+  }
+  function tell(command, run) {
+    const good = run.status === 'done', wanted = good ? command.notify.success : command.notify.failure && run.status !== 'stopped' && run.status !== 'skipped';
+    if (!wanted) return;
+    host.notify({ title: `${command.name} ${TITLES[run.status] ?? run.status}`, body: clip(run.error || run.lastLine || '', 200), commandId: command.id, runId: run.id, status: run.status });
+  }
+  async function finish(command, runId, status, extra = {}) {
+    const held = live.get(runId);
+    if (!held || held.ended) return held?.run ?? null;
+    held.ended = true;
+    await held.output?.close().catch(() => {});
+    live.delete(runId);
+    const run = await record(command, { id: runId, status, endedAt: now(), ...(held.output && { lastLine: held.output.lastLine() }), ...extra });
+    tell(command, run);
+    return run;
+  }
+  const runningOf = commandId => [...live.values()].filter(item => item.command.id === commandId && !item.ended);
+
+  // Whether a run of `command` may start now; a reason (Korean, shown as it is) when not.
+  async function blocked(command) {
+    if (command.kind === 'service') return !command.service.multi && runningOf(command.id).length ? '이미 켜져 있습니다.' : '';
+    if (!command.once.concurrent && runningOf(command.id).length) return '이전 실행이 아직 끝나지 않았습니다.';
+    if (command.once.cooldownSec) {
+      const last = (await store.runs(command.id, { limit: 20 })).find(item => item.status !== 'skipped');
+      const until = last ? last.startedAt + command.once.cooldownSec * 1000 : 0;
+      if (until > now()) return `쿨다운 중입니다(${Math.ceil((until - now()) / 1000)}초 남음).`;
+    }
+    return '';
+  }
+
+  // ---- shell: once, as a log, or in a terminal tab ----
+  async function shellRun(command, held) {
+    const spec = command.shell, shell = host.shell(spec.shell), cwd = workFolder(command, host.home()), env = { ...host.env(), ...spec.env };
+    if (spec.terminal) return terminalRun(command, held, { spec, shell, cwd, env, timeoutSec: spec.timeoutSec });
+    const controller = new AbortController();
+    held.stop = why => { held.why = why; controller.abort(); };
+    const { file, args, options } = invocationOf(spec, shell, platform);
+    const result = await runShell({ command: '', invocation: { file, args, options }, cwd, env, shell, timeoutMs: spec.timeoutSec * 1000, signal: controller.signal, platform, onOutput: (stream, text) => void held.output.write(text) });
+    const status = result.status === 'done' ? 'done' : result.status === 'timeout' ? 'timeout' : result.status === 'stopped' ? stoppedAs(held.why) : 'failed';
+    return finish(command, held.run.id, status, { exitCode: result.exitCode, ...(result.error && { error: clip(result.error, 300) }), ...(result.status === 'limit' && { error: '출력이 너무 많아 멈췄습니다.' }) });
+  }
+  async function terminalRun(command, held, { spec, shell, cwd, env, timeoutSec }) {
+    const { file, args } = invocationOf(spec, shell, platform);
+    const tab = await host.terminal({ root: command.scope.type === 'project' ? command.scope.root : '', cwd, file, args, env, title: command.name });
+    let timer = null;
+    held.stop = why => { held.why = why; tab.close(); };
+    tab.onData(data => void held.output.write(data));
+    if (timeoutSec) { timer = setTimer(() => held.stop('timeout'), timeoutSec * 1000); timer.unref?.(); }
+    await record(command, { id: held.run.id, pid: tab.pid, terminal: { projectId: tab.projectId, id: tab.id } });
+    return new Promise(resolve => tab.onExit(event => {
+      if (timer) clearTimer(timer);
+      const status = held.why ? stoppedAs(held.why) : event?.exitCode === 0 ? 'done' : 'failed';
+      resolve(finish(command, held.run.id, status, { exitCode: event?.exitCode ?? null }));
+    }));
+  }
+
+  // ---- service: runs until turned off, restarted when it ends by itself and the Command says so ----
+  function watchProc(command, held, proc, attempt) {
+    let ended = false;
+    held.proc = proc;
+    held.stop = why => { held.why = why; held.restarting = false; kill(proc); };
+    proc.stdout?.on('data', chunk => void held.output.write(String(chunk)));
+    proc.stderr?.on('data', chunk => void held.output.write(String(chunk)));
+    proc.on('error', error => { if (!ended) { ended = true; void exited(command, held, { error: error.message }, attempt); } });
+    proc.on('close', (code, signal) => { if (!ended) { ended = true; void exited(command, held, { code, signal }, attempt); } });
+  }
+  function kill(proc) {
+    if (proc.key) { proc.kill('SIGTERM'); return; } // the pty-host ends its whole process group
+    if (!proc.pid) return;
+    if (platform === 'win32') { try { spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => {}); } catch { proc.kill(); } return; }
+    try { process.kill(-proc.pid, 'SIGTERM'); } catch { try { proc.kill('SIGTERM'); } catch { /* gone */ } }
+    const late = setTimer(() => { try { process.kill(-proc.pid, 'SIGKILL'); } catch { /* gone */ } }, 3000); late.unref?.();
+  }
+  function startProc(command, held) {
+    const spec = command.service, shell = host.shell(spec.shell), cwd = workFolder(command, host.home()), env = { ...host.env(), ...spec.env };
+    const { file, args, options } = invocationOf(spec, shell, platform);
+    const meta = { kind: 'sched', commandId: command.id, runId: held.run.id, startedAt: held.run.startedAt };
+    return host.spawnProc?.(file, args, { cwd, env, meta }) ?? spawn(file, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: platform !== 'win32', ...options });
+  }
+  async function serviceRun(command, held) {
+    const spec = command.service;
+    if (spec.terminal) {
+      const shell = host.shell(spec.shell), cwd = workFolder(command, host.home()), env = { ...host.env(), ...spec.env };
+      return terminalRun(command, held, { spec, shell, cwd, env, timeoutSec: spec.timeoutSec });
+    }
+    const proc = startProc(command, held);
+    watchProc(command, held, proc, 0);
+    await new Promise(resolve => { proc.once('spawn', resolve); proc.once('error', resolve); });
+    if (proc.pid) await record(command, { id: held.run.id, pid: proc.pid, ...(proc.key && { procKey: proc.key }) });
+    if (spec.timeoutSec) { const timer = setTimer(() => { if (!held.ended) held.stop('timeout'); }, spec.timeoutSec * 1000); timer.unref?.(); }
+    return held.run;
+  }
+  async function exited(command, held, { code, signal, error }, attempt) {
+    if (held.ended) return;
+    const restart = command.service?.restart;
+    // Ended by itself (not turned off): started again after a pause, as many times as the Command allows.
+    if (!held.why && restart?.on && attempt < restart.max) {
+      await held.output.write(`\n[ADE] 프로세스가 끝났습니다(${error ?? `exit ${code ?? signal}`}). ${restart.delaySec}초 뒤 다시 시작합니다(${attempt + 1}/${restart.max}).\n`);
+      held.restarting = true;
+      await record(command, { id: held.run.id, restarts: attempt + 1 });
+      const timer = setTimer(() => {
+        if (held.ended || !held.restarting) return;
+        const proc = startProc(command, held);
+        watchProc(command, held, proc, attempt + 1);
+        proc.once('spawn', () => void record(command, { id: held.run.id, pid: proc.pid, ...(proc.key && { procKey: proc.key }) }));
+      }, restart.delaySec * 1000);
+      timer.unref?.();
+      held.stop = why => { held.why = why; held.restarting = false; clearTimer(timer); void finish(command, held.run.id, stoppedAs(why)); };
+      return;
+    }
+    const status = held.why ? stoppedAs(held.why) : 'failed';
+    await finish(command, held.run.id, status, { exitCode: code ?? null, ...(error && { error: clip(error, 300) }), ...(!held.why && { error: clip(error ?? `프로세스가 스스로 끝났습니다(exit ${code ?? signal}).`, 300) }) });
+  }
+
+  // ---- ade: steps that call ADE's own tools or a plugin's MCP tools ----
+  async function adeRun(command, held) {
+    const caller = `sched-${held.run.id}`;
+    callers.set(caller, { command, runId: held.run.id });
+    let stopped = false;
+    held.stop = why => { held.why = why; stopped = true; };
+    const steps = [];
+    try {
+      for (const [index, step] of command.ade.steps.entries()) {
+        if (stopped) break;
+        const started = now();
+        try {
+          const result = await host.callTool({ server: step.server, tool: step.tool, args: step.args, command, run: held.run, caller });
+          const text = resultText(result);
+          if (result?.isError) throw new Error(text || '도구가 오류를 돌려주었습니다.');
+          steps.push({ index, tool: `${step.server}.${step.tool}`, status: 'done', ms: now() - started });
+          await held.output.write(`[${index + 1}] ${step.server}.${step.tool}: ${text || '완료'}\n`);
+        } catch (error) {
+          steps.push({ index, tool: `${step.server}.${step.tool}`, status: 'failed', ms: now() - started, error: clip(error.message, 300) });
+          await held.output.write(`[${index + 1}] ${step.server}.${step.tool}: 실패 — ${error.message}\n`);
+          if (step.onFail === 'stop') { await record(command, { id: held.run.id, steps }); return finish(command, held.run.id, 'failed', { error: clip(`${index + 1}번째 단계: ${error.message}`, 300) }); }
+        }
+        await record(command, { id: held.run.id, steps });
+        if (step.waitMs && !stopped) await new Promise(resolve => { const timer = setTimer(resolve, step.waitMs); timer.unref?.(); held.stop = why => { held.why = why; stopped = true; clearTimer(timer); resolve(); }; });
+      }
+      return finish(command, held.run.id, stopped ? stoppedAs(held.why) : steps.some(item => item.status === 'failed') ? 'failed' : 'done', { steps });
+    } finally { callers.delete(caller); }
+  }
+
+  // ---- chat: a fixed prompt in an AI chat, opened without a tab ----
+  const permissionOf = ({ agent, mode }) => mode === 'plan' ? { permissionMode: 'plan' } : mode === 'ask' ? { permissionMode: 'ask' }
+    : agent === 'cursor' ? { permissionMode: 'default', runEverything: mode === 'bypass' } : { permissionMode: mode === 'bypass' ? 'bypassPermissions' : 'auto' };
+  async function chatRun(command, held) {
+    const spec = command.chat, root = command.scope.type === 'project' ? command.scope.root : spec.folder, cwd = spec.folder || root;
+    const project = await host.chatProject(root);
+    const kept = spec.session === 'reuse' ? await store.chatOf(command.id) : null;
+    const chatId = kept && kept.projectId === project.id ? kept.chatId : newId();
+    const { account, auth } = await host.account(spec.agent, spec.account || undefined);
+    let chat = host.chat(project.id, chatId);
+    const fresh = !chat && !kept?.chatId;
+    if (chat && ['working', 'attention'].includes(chat.state().status)) throw fault('CHAT_BUSY', '이어 쓰는 채팅이 아직 작업 중입니다.', 409);
+    chat ??= await host.openChat(project, chatId, { cwd, agent: spec.agent, defaults: { auth, account } });
+    if (spec.session === 'reuse') await store.setChat(command.id, { projectId: project.id, chatId, root });
+    await record(command, { id: held.run.id, chat: { projectId: project.id, chatId, root } });
+    if (fresh) { try { await chat.rename(command.name); } catch { /* a label only */ } }
+    // What the Command names, set after opening: a chat's last picks in the project would otherwise win over the defaults.
+    const set = async change => { try { await chat.set(change); } catch (error) { if (error?.code !== 'CHAT_UNSUPPORTED') throw error; } };
+    if (!fresh && chat.accountId?.() !== account) await set({ account });
+    if (spec.model || spec.effort) await set({ ...(spec.model && { model: spec.model }), ...(spec.effort && { effort: spec.effort }) });
+    const { runEverything, ...permission } = permissionOf(spec);
+    await set(permission);
+    if (spec.agent === 'codex') await set({ sandbox: 'danger-full-access' });
+    if (spec.agent === 'cursor') { await set({ sandbox: 'disabled' }); await set({ runEverything: runEverything === true }); }
+    if (fresh && spec.worktree) await set({ worktree: true });
+
+    return new Promise(resolve => {
+      let attentionSince = 0, poll = null, total = null, done = false;
+      const end = async (status, extra = {}) => {
+        if (done) return; done = true;
+        chatWaits.delete(`${project.id}\0${chatId}`); if (poll) clearTimer(poll); if (total) clearTimer(total);
+        const live = host.chat(project.id, chatId), answer = live ? digestEvents(live.storedEvents()).lastAnswer?.text ?? '' : '';
+        if (answer) await held.output.write(`${answer}\n`);
+        if (live && ['working', 'attention'].includes(live.state().status)) await live.interrupt().catch(() => {});
+        if (live) await host.closeChat(project, chatId).catch(() => {});
+        resolve(finish(command, held.run.id, status, extra));
+      };
+      held.stop = why => { held.why = why; void end(stoppedAs(why)); };
+      chatWaits.set(`${project.id}\0${chatId}`, event => {
+        if (event?.kind !== 'result') return;
+        void end(event.status === 'success' ? 'done' : event.status === 'interrupted' ? 'stopped' : 'failed', event.status === 'success' ? {} : { error: clip(event.error ?? event.message ?? `턴이 ${event.status}로 끝났습니다.`, 300) });
+      });
+      // A question or an approval waits for the person: they are told once, and past `waitMin` the turn is stopped.
+      const look = () => {
+        const state = host.chat(project.id, chatId)?.state();
+        if (!state) { void end('failed', { error: '채팅이 닫혔습니다.' }); return; }
+        if (state.status === 'attention') {
+          if (!attentionSince) { attentionSince = now(); host.notify({ title: `${command.name}: 응답이 필요합니다`, body: '스케줄러가 연 AI 채팅이 승인이나 답을 기다립니다.', commandId: command.id, runId: held.run.id, status: 'attention' }); }
+          else if (now() - attentionSince > spec.waitMin * 60_000) { void end('timeout', { error: `응답을 ${spec.waitMin}분 동안 기다려 멈췄습니다.` }); return; }
+        } else attentionSince = 0;
+        poll = setTimer(look, pollMs); poll.unref?.();
+      };
+      poll = setTimer(look, pollMs); poll.unref?.();
+      if (spec.timeoutMin) { total = setTimer(() => void end('timeout', { error: `제한 시간 ${spec.timeoutMin}분이 지났습니다.` }), spec.timeoutMin * 60_000); total.unref?.(); }
+      chat.send(spec.prompt, [], { by: 'ade' }).catch(error => void end('failed', { error: clip(error.message, 300) }));
+    });
+  }
+
+  const RUNNERS = { shell: shellRun, service: serviceRun, ade: adeRun, chat: chatRun };
+
+  const api = {
+    // Starts a run. `trigger`: who asked (see the top). A schedule that may not run now gets a skipped run; anyone else gets the reason as an error.
+    async start(commandId, { trigger = 'button', scheduleId, note } = {}) {
+      const command = await store.get(commandId);
+      if (!command) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404);
+      const why = await blocked(command), base = { id: newId(), commandId, kind: command.kind, trigger, ...(scheduleId && { scheduleId }), ...(note && { note: clip(note, 120) }), startedAt: now() };
+      if (why) {
+        if (trigger === 'schedule' || trigger === 'workflow') return record(command, { ...base, status: 'skipped', endedAt: now(), reason: why });
+        throw fault('SCHED_BLOCKED', why, 409);
+      }
+      const run = await store.record(command.id, { ...base, status: 'running' });
+      const held = { run, command, output: store.output(command.id, run.id), stop: () => {}, ended: false };
+      live.set(run.id, held);
+      changed(command, run);
+      if (command.kind === 'service' && command.service.on.notify) host.notify({ title: command.name, body: command.service.on.notifyText || '켜졌습니다.', commandId, runId: run.id, status: 'on' });
+      const work = RUNNERS[command.kind](command, held).catch(error => finish(command, run.id, 'failed', { error: clip(error.message, 300) }));
+      // A service is "started" once its process is; anything else answers at once and goes on (its end comes as an event).
+      if (command.kind === 'service') await Promise.race([work, new Promise(resolve => { const timer = setTimer(resolve, 3000); timer.unref?.(); })]);
+      return live.get(run.id)?.run ?? store.run(command.id, run.id);
+    },
+    // Stops one run, or every run of a Command (`runId` omitted): a service's instances are turned off.
+    async stop(commandId, runId, { why = 'user' } = {}) {
+      const targets = runningOf(commandId).filter(item => !runId || item.run.id === runId);
+      if (runId && !targets.length) throw fault('NOT_FOUND', '실행 중이 아닙니다.', 404);
+      const command = targets[0]?.command ?? await store.get(commandId);
+      for (const held of targets) held.stop(why);
+      if (command?.kind === 'service' && targets.length && command.service.off.notify) host.notify({ title: command.name, body: command.service.off.notifyText || '꺼졌습니다.', commandId, status: 'off' });
+      return { stopped: targets.length };
+    },
+    // What runs now, per Command: [{ id, startedAt, pid, trigger, lastLine }].
+    instances(commandId) {
+      return runningOf(commandId).map(({ run, output }) => ({ id: run.id, startedAt: run.startedAt, trigger: run.trigger, ...(run.pid && { pid: run.pid }), ...(run.restarts && { restarts: run.restarts }), lastLine: output?.lastLine() ?? '', ...(run.chat && { chat: run.chat }), ...(run.terminal && { terminal: run.terminal }) }));
+    },
+    // What a window draws for each Command: how many run now and when the cooldown ends.
+    async summary() {
+      const out = {};
+      for (const command of await store.list()) {
+        const last = (await store.runs(command.id, { limit: 20 })).find(item => item.status !== 'skipped');
+        out[command.id] = { running: runningOf(command.id).length, ...(last && { last: { id: last.id, status: last.status, startedAt: last.startedAt, endedAt: last.endedAt } }),
+          ...(command.once?.cooldownSec && last && last.startedAt + command.once.cooldownSec * 1000 > now() && { cooldownUntil: last.startedAt + command.once.cooldownSec * 1000 }) };
+      }
+      return out;
+    },
+    liveOutput: runId => live.get(runId)?.output ?? null,
+    // A tool call naming this caller id comes from a running `ade` run (sched/caller): which Command it is.
+    caller: id => callers.get(id) ?? null,
+    onChatEvent(projectId, chatId, event) { chatWaits.get(`${projectId}\0${chatId}`)?.(event); },
+    running: () => [...live.values()].filter(item => !item.ended).map(item => ({ commandId: item.command.id, runId: item.run.id, kind: item.command.kind, name: item.command.name })),
+    // After a start of the server: a service the previous server left in the pty-host is taken back; any other run it left is over.
+    async recover() {
+      const procs = await Promise.resolve(host.listProcs?.()).catch(() => []) ?? [];
+      for (const run of await store.open()) {
+        const command = await store.get(run.commandId);
+        if (!command) continue;
+        const item = command.kind === 'service' ? procs.find(proc => proc.meta?.kind === 'sched' && proc.meta.runId === run.id) : null;
+        if (item && host.attachProc) {
+          try {
+            const proc = await host.attachProc(item.key);
+            const held = { run, command, output: store.output(command.id, run.id), stop: () => {}, ended: false };
+            live.set(run.id, held);
+            watchProc(command, held, proc, run.restarts ?? 0);
+            continue;
+          } catch { /* it ended in the meantime */ }
+        }
+        await record(command, { id: run.id, status: 'interrupted', endedAt: now() });
+      }
+    },
+    // The app quits: services are turned off (they never outlive the app); anything else is stopped and recorded as such.
+    async shutdown({ stopServices = true } = {}) {
+      for (const held of [...live.values()]) {
+        if (held.command.kind === 'service' && !stopServices && held.proc?.key) { held.proc.detach?.(); live.delete(held.run.id); continue; }
+        held.stop('shutdown');
+      }
+      const deadline = now() + 3000;
+      while (live.size && now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+      for (const held of [...live.values()]) await finish(held.command, held.run.id, 'interrupted').catch(() => {});
+    },
+    ENDED
+  };
+  return api;
+}
+
+// The text of an MCP tools/call result.
+export const resultText = result => Array.isArray(result?.content) ? result.content.filter(item => item?.type === 'text').map(item => item.text).join('\n').trim().slice(0, 2000) : typeof result === 'string' ? result : result ? JSON.stringify(result).slice(0, 2000) : '';

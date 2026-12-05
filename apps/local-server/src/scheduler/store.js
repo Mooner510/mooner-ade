@@ -1,0 +1,172 @@
+// What ADE keeps for the scheduler, in `<dataRoot>/scheduler/` (docs/SCHEDULER.md):
+//   commands.json                 the Commands (model.js)
+//   state.json                    what runs leave behind for the next one: the chat a "same chat" Command continues
+//   runs/<commandId>.jsonl        one line per change of a run (it starts, it ends); the last line of a run is what it is now
+//   runs/<commandId>/<runId>.log  what the run printed: the first and last half of `outputBytes`, the middle left out
+// One process owns the folder: what was read stays in memory, every whole-file write goes to a temporary file first.
+import fs from 'node:fs/promises';
+import { createWriteStream } from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { fault, serial } from '../files.js';
+import { clean, LIMITS } from './model.js';
+
+export const RETENTION = { runs: 200, outputBytes: 1024 * 1024 };
+const ID = /^[A-Za-z0-9-]{8,64}$/;
+
+export function createSchedulerStore({ root, now = Date.now, newId = randomUUID, retention = RETENTION }) {
+  const write = serial(), cache = { commands: null, state: null, runs: new Map() };
+  const file = (...parts) => path.join(root, ...parts);
+  const read = async (target, fallback) => {
+    try { return JSON.parse(await fs.readFile(target, 'utf8')); }
+    catch (error) { if (error.code === 'ENOENT' || error instanceof SyntaxError) return fallback; throw error; }
+  };
+  const save = async (target, value) => {
+    await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+    const tmp = `${target}.${randomUUID()}.tmp`;
+    try { await fs.writeFile(tmp, JSON.stringify(value), { flag: 'wx', mode: 0o600 }); await fs.rename(tmp, target); }
+    finally { await fs.unlink(tmp).catch(() => {}); }
+  };
+  // A broken entry (edited by hand, from a newer version) is dropped rather than stopping the rest.
+  const commands = async () => cache.commands ??= (await read(file('commands.json'), [])).flatMap(item => { try { return [clean(item, { previous: item, now: item.updatedAt })]; } catch { return []; } });
+  const state = async () => cache.state ??= { chats: {}, ...await read(file('state.json'), {}) };
+  const need = async id => {
+    const found = (await commands()).find(item => item.id === id);
+    if (!found) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404);
+    return found;
+  };
+  const runsFile = commandId => file('runs', `${commandId}.jsonl`);
+  // A run's lines folded into what it is now, oldest first.
+  async function runsOf(commandId) {
+    if (cache.runs.has(commandId)) return cache.runs.get(commandId);
+    const text = await fs.readFile(runsFile(commandId), 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error; });
+    const byId = new Map();
+    for (const row of text.split('\n')) {
+      if (!row) continue;
+      try { const item = JSON.parse(row); if (ID.test(item?.id ?? '')) byId.set(item.id, { ...byId.get(item.id), ...item }); } catch { /* a line cut by a crash */ }
+    }
+    const list = [...byId.values()].sort((a, b) => a.startedAt - b.startedAt);
+    cache.runs.set(commandId, list);
+    return list;
+  }
+  // Past the limit the file is written again with what is kept; the outputs of dropped runs go with them.
+  async function trim(commandId) {
+    const list = await runsOf(commandId);
+    if (list.length <= retention.runs) return;
+    const dropped = list.slice(0, list.length - retention.runs).filter(item => item.status !== 'running');
+    if (!dropped.length) return;
+    const gone = new Set(dropped.map(item => item.id)), kept = list.filter(item => !gone.has(item.id));
+    cache.runs.set(commandId, kept);
+    await fs.mkdir(file('runs'), { recursive: true, mode: 0o700 });
+    const tmp = `${runsFile(commandId)}.${randomUUID()}.tmp`;
+    try { await fs.writeFile(tmp, kept.map(item => `${JSON.stringify(item)}\n`).join(''), { flag: 'wx', mode: 0o600 }); await fs.rename(tmp, runsFile(commandId)); }
+    finally { await fs.unlink(tmp).catch(() => {}); }
+    await Promise.all(dropped.map(item => fs.unlink(file('runs', commandId, `${item.id}.log`)).catch(() => {})));
+  }
+
+  return {
+    root,
+    list: async () => [...await commands()].sort((a, b) => a.order - b.order || a.createdAt - b.createdAt),
+    get: async id => (await commands()).find(item => item.id === id) ?? null,
+    // `by`: 'user' (the window, a remote device), 'agent' (an MCP tool), 'plugin'. Returns the stored Command.
+    upsert: (input, { by = 'user' } = {}) => write(async () => {
+      const list = await commands(), previous = typeof input?.id === 'string' ? list.find(item => item.id === input.id) ?? null : null;
+      if (!previous && list.length >= LIMITS.commands) throw fault('SCHED_LIMIT', `Command는 ${LIMITS.commands}개까지 만들 수 있습니다.`, 409);
+      const made = clean(input, { by, previous, newId, now: now() });
+      const next = previous ? list.map(item => item.id === made.id ? made : item) : [...list, made];
+      await save(file('commands.json'), next); cache.commands = next;
+      return made;
+    }),
+    remove: (id, { by = 'user' } = {}) => write(async () => {
+      const found = await need(id);
+      if (by === 'agent' && found.chat?.mode === 'bypass') throw fault('FORBIDDEN', 'Bypass 모드인 Command는 사용자만 지울 수 있습니다.', 403);
+      const next = (await commands()).filter(item => item.id !== id);
+      await save(file('commands.json'), next); cache.commands = next;
+      cache.runs.delete(id);
+      await fs.rm(runsFile(id), { force: true }); await fs.rm(file('runs', id), { recursive: true, force: true });
+      const current = await state();
+      if (current.chats[id]) { delete current.chats[id]; await save(file('state.json'), current); }
+      return found;
+    }),
+    reorder: ids => write(async () => {
+      const list = await commands(), order = new Map((Array.isArray(ids) ? ids : []).map((id, index) => [id, index]));
+      const next = list.map(item => order.has(item.id) ? { ...item, order: order.get(item.id) } : item);
+      await save(file('commands.json'), next); cache.commands = next;
+    }),
+    // The chat a "same chat" Command goes on in.
+    chatOf: async id => (await state()).chats[id] ?? null,
+    setChat: (id, value) => write(async () => {
+      const current = await state();
+      if (value) current.chats[id] = value; else delete current.chats[id];
+      await save(file('state.json'), current);
+    }),
+
+    runs: async (commandId, { limit = retention.runs } = {}) => (await runsOf(commandId)).slice(-limit).reverse(),
+    run: async (commandId, runId) => (await runsOf(commandId)).find(item => item.id === runId) ?? null,
+    // Every run that has not ended, of every Command (a restart finds the ones a previous server left).
+    open: async () => (await Promise.all((await commands()).map(async item => (await runsOf(item.id)).filter(run => run.status === 'running')))).flat(),
+    // A new run, or a change to one: the change is appended, the cache keeps the folded run.
+    record: (commandId, change) => write(async () => {
+      const list = await runsOf(commandId), found = list.find(item => item.id === change.id);
+      const next = found ? { ...found, ...change } : change;
+      if (found) list[list.indexOf(found)] = next; else list.push(next);
+      await fs.mkdir(file('runs'), { recursive: true, mode: 0o700 });
+      await fs.appendFile(runsFile(commandId), `${JSON.stringify(found ? { id: change.id, ...change } : next)}\n`, { mode: 0o600 });
+      if (!found) await trim(commandId);
+      return next;
+    }),
+    // What a run printed: a writer that keeps the head on disk and the tail in memory until it ends.
+    output: (commandId, runId) => createOutput(file('runs', commandId, `${runId}.log`), retention.outputBytes),
+    readOutput: async (commandId, runId, live) => {
+      const kept = await fs.readFile(file('runs', commandId, `${runId}.log`), 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error; });
+      return live ? kept + live.tail() : kept;
+    }
+  };
+}
+
+// The first half of `limit` bytes goes to the file as it comes; past it only the last half is kept (in memory) and is written after a note on what was
+// left out when the output ends. `tail()` is what a reader adds while it still runs.
+export function createOutput(target, limit) {
+  const half = Math.floor(limit / 2);
+  let written = 0, skipped = 0, tail = [], tailBytes = 0, stream = null, lastLine = '', closed = false;
+  const open = () => stream ??= (() => {
+    const made = createWriteStream(target, { flags: 'a', mode: 0o600 });
+    made.on('error', () => {});
+    return made;
+  })();
+  const ready = fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+  const note = () => skipped ? `\n… (가운데 ${skipped.toLocaleString('en-US')}바이트는 기록에서 생략했습니다) …\n` : '';
+  return {
+    async write(text) {
+      if (closed || !text) return;
+      const lines = String(text).split(/\r?\n/).map(item => item.trim()).filter(Boolean);
+      if (lines.length) lastLine = lines.at(-1).slice(0, 300);
+      await ready;
+      let chunk = Buffer.from(String(text));
+      if (written < half) {
+        // Cut on a character boundary; once a chunk spills over, the head is full so later text cannot land before it.
+        let cut = Math.min(half - written, chunk.length);
+        if (cut < chunk.length) while (cut > 0 && (chunk[cut] & 0xc0) === 0x80) cut--;
+        open().write(chunk.subarray(0, cut)); written = cut < chunk.length ? half : written + cut; chunk = chunk.subarray(cut);
+      }
+      if (!chunk.length) return;
+      tail.push(chunk); tailBytes += chunk.length;
+      while (tailBytes - tail[0].length >= half) { const first = tail.shift(); tailBytes -= first.length; skipped += first.length; }
+      if (tailBytes > half) {
+        let over = tailBytes - half;
+        while (over < tail[0].length && (tail[0][over] & 0xc0) === 0x80) over++;
+        tail[0] = tail[0].subarray(over); tailBytes -= over; skipped += over;
+        if (!tail[0].length) tail.shift();
+      }
+    },
+    lastLine: () => lastLine,
+    tail: () => note() + Buffer.concat(tail).toString('utf8'),
+    async close() {
+      if (closed) return; closed = true;
+      await ready;
+      if (tailBytes) { const out = open(); out.write(note()); out.write(Buffer.concat(tail)); }
+      tail = []; tailBytes = 0;
+      if (stream) await new Promise(resolve => stream.end(resolve));
+    }
+  };
+}

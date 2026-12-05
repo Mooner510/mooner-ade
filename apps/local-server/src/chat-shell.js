@@ -71,7 +71,8 @@ function killTree(child, platform, spawnProcess) {
  * status: done (exit 0), failed (any other exit), stopped (`signal` aborted), timeout, limit (printed more than `outputLimit`), error (could not start).
  * `onOutput(stream, text)` gets output as it arrives. stdin is closed, there is no terminal.
  */
-export function runShell({ command, cwd, env = process.env, shell, timeoutMs = SHELL_TIMEOUT_MS, outputLimit = SHELL_OUTPUT_LIMIT, onOutput, signal, platform = process.platform, spawnProcess = spawn }) {
+// `invocation` ({ file, args, options }): run that program instead of `command` in `shell` (the scheduler's script files).
+export function runShell({ command, invocation, cwd, env = process.env, shell, timeoutMs = SHELL_TIMEOUT_MS, outputLimit = SHELL_OUTPUT_LIMIT, onOutput, signal, platform = process.platform, spawnProcess = spawn }) {
   return new Promise(resolve => {
     const started = Date.now(), out = { stdout: '', stderr: '' }, decoders = { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8') };
     let total = 0, reason = null, settled = false, child, timer, graceTimer;
@@ -84,7 +85,7 @@ export function runShell({ command, cwd, env = process.env, shell, timeoutMs = S
     };
     const stop = why => { if (reason || settled) return; reason = why; if (child) killTree(child, platform, spawnProcess); };
     function onAbort() { stop('stopped'); }
-    const { file, args, options } = shellInvocation(shell, command, platform);
+    const { file, args, options } = invocation ?? shellInvocation(shell, command, platform);
     // Colour, pagers and prompts make no sense without a terminal; git must not wait for a password it cannot be given.
     const launchEnv = { ...env, TERM: 'dumb', NO_COLOR: '1', PAGER: 'cat', GIT_PAGER: 'cat', GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true' };
     try {

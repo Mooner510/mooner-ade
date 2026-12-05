@@ -1,4 +1,4 @@
-// One Node process for every built-in plugin (ade-control, agent-bus, orchestrator), instead of one each: they are small and always on, and a
+// One Node process for every built-in plugin (ade-control, agent-bus, orchestrator, scheduler), instead of one each: they are small and always on, and a
 // Node process costs about 50 MB however little it does. The app (src/builtin-host.js) loads each plugin's host.mjs here as a module and talks
 // to it in envelopes: `{ op: 'load', key, main }` starts one, `{ to: key, message }` is a message for it, and it answers `{ from: key, message }`
 // or `{ from: key, exit: code }` when it stops. `key` is new for every start, so a plugin turned off and on again gets a fresh module instance.
