@@ -46,6 +46,28 @@
 .folder-picker-hidden { margin-right: auto; display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .folder-picker-actions > button { min-height: 36px; padding: 0 14px; }
 
+/* ---- top bar ---- */
+.tabbar[data-mobile] { position: relative; height: calc(48px + env(safe-area-inset-top, 0px)); gap: 4px; padding: env(safe-area-inset-top, 0px) max(6px, var(--win-edge)) 0 max(6px, var(--win-left)) !important; }
+.m-title { flex: 1 1 auto; min-width: 0; padding: 0 6px; display: flex; flex-direction: column; gap: 2px; }
+.m-title-name, .m-title-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-title-name { color: var(--fg); font-size: 15px; font-weight: 600; line-height: 1.2; }
+.m-title-sub { color: var(--muted); font-size: 11.5px; line-height: 1.25; }
+.m-title-sub > .icon { vertical-align: text-bottom; margin-right: 3px; }
+.m-title-sub > i { font-style: normal; opacity: .6; margin-inline: 2px; }
+.tabbar[data-mobile] > .bar-icon, .tabbar[data-mobile] .split-button > .new-tab { flex: none; width: 40px; height: 40px; padding: 0; border-radius: 9px; }
+.tabbar[data-mobile] .split-button > .new-tab { border-right: 1px solid var(--border); }
+.tabbar[data-mobile] .new-tab > span:not(.icon) { display: none; }
+.tabbar[data-mobile] .split-button { position: static; }
+.tabbar[data-mobile] .launcher-menu { left: auto; right: max(6px, var(--win-edge)); }
+.mobile-tools-toggle { position: relative; }
+.tabbar:has(.mobile-tools :is(.error-tab.hot, .bar-news)) > .mobile-tools-toggle::after { content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; background: var(--error); border-radius: 50%; }
+.menu.mobile-tools { position: fixed; inset: calc(47px + env(safe-area-inset-top, 0px)) max(6px, var(--win-edge)) auto auto; margin: 0; width: min(248px, calc(100vw - 12px)); min-width: 0; max-height: calc(100dvh - 54px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); align-items: stretch; flex-wrap: nowrap; gap: 0; overflow: auto; overscroll-behavior: contain; color: var(--fg); }
+.mobile-tools:not(:popover-open) { display: none; }
+.mobile-tools > button { flex: none; justify-content: flex-start; width: 100%; height: auto; min-height: 42px; color: inherit; white-space: normal; }
+.mobile-tools > button[aria-pressed=true] { background: var(--selected); }
+.mobile-tools > button small { color: var(--muted); }
+.mobile-tools > button > .icon { flex: none; }
+
 @media (max-width: 760px) {
   /* ---- shell: the project sidebar becomes a drawer ---- */
   .shell.mobile { transition: none; }
@@ -78,23 +100,6 @@
   .shell.mobile .folder-actions button, .shell.mobile .ptab-close { min-width: 28px; min-height: 28px; }
   /* A split tab's count badge steps aside for the close button on hover; on a phone both fit, and the count is information. */
   .shell.mobile .group-head:hover .group-count { display: inline-block; }
-
-  /* ---- top bar: icons only, the palette button shrinks to the project name ---- */
-  /* The bar grows by the phone's top inset (border-box); in a desktop window --win-left / --win-edge keep the buttons out from under the window controls. */
-  .tabbar { height: calc(48px + env(safe-area-inset-top, 0px)); gap: 4px; padding: env(safe-area-inset-top, 0px) max(6px, var(--win-edge)) 0 max(6px, var(--win-left)) !important; overflow-x: auto; scrollbar-width: none; }
-  .tabbar::-webkit-scrollbar { display: none; }
-  .tabbar .new-tab > span:not(.icon), .palette-button > kbd, .bar-note, .tabbar .drag-space { display: none; }
-  /* No search field on a phone: the project's name, branch and folder take its place (Workspace.tsx), and tapping them searches. */
-  .palette-button.m-title { flex: 1 1 auto; min-width: 0; height: 40px; padding: 0 6px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; border: 0; background: transparent; }
-  .palette-button.m-title:active { background: var(--hover); }
-  .palette-button.m-title > .m-title-name { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-size: 15px; font-weight: 600; line-height: 1.2; }
-  .palette-button.m-title > .m-title-sub { max-width: 100%; display: flex; align-items: center; gap: 3px; overflow: hidden; white-space: nowrap; color: var(--muted); font-size: 11.5px; line-height: 1.2; }
-  .m-title-sub > i { font-style: normal; opacity: .6; margin-inline: 2px; }
-  /* The rest of the bar: new tab, then the panels; everything else is in the drawer or the palette. */
-  .tabbar .split-button .caret { display: none; }
-  .tabbar .bar-button, .tabbar .bar-icon, .bar-tools { height: 34px; }
-  .tabbar .bar-button { min-width: 36px; justify-content: center; }
-  .bar-tools .diffstat { display: none; }
 
   /* ---- workbench: one pane at a time, panels cover it ---- */
   .workbench { padding: 0; }
@@ -157,33 +162,6 @@
   .chat-statusbar { padding: 3px 12px 0; min-height: 0; }
   .chat-pane button { touch-action: manipulation; }
 
-  /* ---- settings: a slim bar on top (search and a clear close button), one line of section tabs, then the page. The page scrolls on its own and the
-     appearance preview stays pinned under it, so a change can be watched without scrolling down to it. .settings-main is dissolved so the bar, tabs and page order as siblings. ---- */
-  .settings { flex-direction: column; min-height: 0; overflow: hidden; }
-  .settings-main { display: contents; }
-  .settings-main > header { order: 0; flex: none; gap: 8px; padding: calc(6px + env(safe-area-inset-top, 0px)) max(8px, var(--win-edge)) 6px max(14px, var(--win-left)); }
-  .settings-main > header h3 { font-size: 16px; }
-  .settings-searchbar { order: 0; padding: 0 max(14px, var(--win-edge)) 8px max(14px, var(--win-left)); border-bottom: 0; }
-  .settings-searchbar .settings-search { height: 40px; font-size: 16px; }
-  .settings-main > header .icon-btn { flex: none; width: 40px; height: 40px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--raised, var(--surface)); color: var(--fg); touch-action: manipulation; }
-  .settings-main > header .icon-btn:active { background: var(--hover); }
-  /* The phone app: 연결한 PC | 이 기기, right under the bar. This device's page has no section tabs (nothing to switch between). */
-  .settings-scope { order: 0; flex: none; margin: 0 max(14px, var(--win-edge)) 6px max(14px, var(--win-left)); }
-  .settings-scope button { min-height: 40px; }
-  .settings.settings-device .settings-nav { display: none; }
-  .settings-nav { order: 1; flex: none; gap: 2px; padding: 4px 6px; scrollbar-width: none; }
-  .settings-nav::-webkit-scrollbar { display: none; }
-  .settings-nav button { flex: none; white-space: nowrap; min-height: 36px; padding: 4px 10px; font-size: 13px; }
-  .settings-content { order: 2; flex: 1 1 0; min-height: 0; }
-  .settings-body { padding: 8px 14px calc(16px + env(safe-area-inset-bottom, 0px)); overflow-x: hidden; }
-  .look-preview { order: 3; flex: none; max-height: min(168px, 24dvh); padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px)); }
-  /* A row stacks: the name and its explanation on top at the full width, the control under them. A lone switch keeps the one-line row. */
-  .settings-body .setting-row { flex-direction: column; align-items: stretch; gap: 8px; padding: 12px 0; }
-  .settings-body .setting-row:has(> .setting-control > input[type=checkbox]:only-child) { flex-direction: row; align-items: center; }
-  .settings-body .setting-row:has(> .setting-control > input[type=checkbox]:only-child):has(small) { align-items: flex-start; }
-  .settings-body .setting-control { flex-wrap: wrap; justify-content: flex-start; }
-  .settings-body .setting-control .dropdown, .settings-body .setting-control input[type=text], .settings-body .setting-control input[type=password], .settings-body .setting-control input[type=search] { width: 100%; max-width: 100%; }
-  .settings-body .setting-control input[type=range] { flex: 1; min-width: 0; width: auto; }
   /* ---- git log: the filter row wraps instead of squeezing every control ---- */
   .git-toolbar { flex-wrap: wrap; height: auto; row-gap: 4px; padding-block: 4px; }
   .git-search { flex: 1 1 100%; }
@@ -191,11 +169,7 @@
   .git-rows { min-width: max(100%, 480px); }
 
   /* ---- dialogs: full screen ---- */
-  .settings-modal, .project-modal { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; border: 0; }
-  /* The status-bar page leaves the PC's bar visible under the window (bar-live); the phone has its own strip and the window is full screen. */
-  .settings-modal.bar-live { height: 100dvh; max-height: 100dvh; }
-  dialog.settings-modal.bar-live::backdrop { mask-image: none; }
-  body:has(dialog.settings-modal.bar-live) .app > .statusbar, body:has(dialog.settings-modal.bar-live) .app > .m-status-slot .statusbar { box-shadow: none; }
+  .project-modal { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; border: 0; }
   .project-modal .welcome-card { padding: 18px 16px; }
   .project-modal .actions { padding: 8px 16px 16px; }
   .project-modal { padding-top: max(env(safe-area-inset-top, 0px), var(--win-top)); }
@@ -203,6 +177,43 @@
   input, select, textarea { font-size: max(16px, 1em); }
   .folder-picker { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; border: 0; padding-top: max(env(safe-area-inset-top, 0px), var(--win-top)); padding-bottom: env(safe-area-inset-bottom, 0px); }
 }
+/* The settings list scrolls with its scope selector. A detail page needs only one header. */
+.settings-modal.settings-mobile { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; }
+.settings-modal.settings-mobile[open] { animation: none; }
+.welcome > .welcome-settings { position: fixed; top: calc(4px + max(env(safe-area-inset-top, 0px), var(--win-top))); left: max(6px, var(--win-left)); width: 40px; height: 40px; }
+.settings-mobile .settings-main { min-height: 0; }
+.settings-mobile .settings-mobile-header { min-height: calc(48px + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) max(6px, var(--win-edge)) 0 max(6px, var(--win-left)); gap: 2px; background: var(--bg); }
+.settings-mobile-header > h2 { flex: 1; min-width: 0; margin: 0; padding-inline-start: 8px; font-size: 16px; }
+.settings-mobile-header > .icon-btn { flex: none; width: 42px; height: 42px; border: 0; background: transparent; color: var(--muted); }
+.settings-mobile-header > .icon-btn:hover, .settings-mobile-header > .icon-btn:active { background: var(--hover); color: var(--fg); }
+.settings-mobile-header > .settings-search { flex: 1; min-width: 0; height: 36px; font-size: 16px; }
+.settings-mobile .settings-body { padding: 12px 14px calc(16px + env(safe-area-inset-bottom, 0px)); overflow-x: hidden; overscroll-behavior: contain; }
+.settings-mobile-home { max-width: 560px; margin: 0 auto; }
+.settings-mobile-home > nav { display: block; }
+.settings-scope { display: flex; gap: 2px; padding: 2px; margin-bottom: 14px; border-radius: 9px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
+.settings-scope > button { flex: 1; min-height: 36px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-weight: 500; }
+.settings-scope > button[aria-pressed=true] { background: var(--selected); color: var(--fg); }
+.settings-category-group + .settings-category-group { margin-top: 16px; }
+.settings-category-group > h3 { margin: 0 0 6px 8px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.settings-category-list { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.settings-category-list > button.settings-category { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 7px 12px; border: 0; border-radius: 0; text-align: left; background: transparent; color: var(--fg); }
+.settings-category-list > button:first-child { border-start-start-radius: 11px; border-start-end-radius: 11px; }
+.settings-category-list > button:last-child { border-end-start-radius: 11px; border-end-end-radius: 11px; }
+.settings-category-list > button + button { border-top: 1px solid var(--border); }
+.settings-category-list > button.settings-category:hover, .settings-category-list > button.settings-category:active { background: var(--hover); }
+.settings-category > .icon:first-child { color: var(--accent); }
+.settings-category > span:not(.icon) { flex: 1; font-weight: 500; }
+.settings-category > .icon:last-child, .settings-category small { color: var(--muted); }
+.settings-category small { display: block; margin-top: 2px; font-weight: 400; }
+.settings-inline-preview { width: 100%; }
+.settings-inline-preview > summary { cursor: pointer; color: var(--muted); padding: 5px 0; }
+.settings-inline-preview .look-preview { width: auto; max-height: none; border: 1px solid var(--border); border-radius: 8px; }
+.settings-mobile .setting-row { flex-direction: column; align-items: stretch; gap: 8px; padding: 12px 0; }
+.settings-mobile .setting-row:has(> .setting-control > input[type=checkbox]:only-child) { flex-direction: row; align-items: center; }
+.settings-mobile .setting-control { flex-wrap: wrap; justify-content: flex-start; }
+.settings-mobile .setting-control :is(.dropdown, input[type=text], input[type=password], input[type=search]) { width: 100%; max-width: 100%; }
+.settings-mobile .setting-control input[type=range] { flex: 1; min-width: 0; width: auto; }
+
 @media (max-width: 760px) and (prefers-reduced-motion: reduce) {
   .shell.mobile > .projects, .drawer-scrim { transition: none; animation: none; }
   .m-status-slot, .m-status-slot .statusbar, .m-status-slot[data-hidden] .statusbar { transition: none; }

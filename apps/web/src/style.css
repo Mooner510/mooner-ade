@@ -1310,7 +1310,6 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .key-edit button { background: none; border: 0; color: inherit; cursor: pointer; padding: 0; display: inline-flex; }
 .key-edit .kbd-edit:focus-visible { outline: 1px solid var(--accent); border-radius: 4px; }
 .shortcut-list > div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
-@media (max-width: 760px) { .settings { flex-direction: column; } .settings-nav { width: auto; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); } .settings-nav h2, .settings-nav .spacer { display: none; } }
 .file-glyph { flex: none; display: block; object-fit: contain; }
 
 /* Sidebar rows mirror working, completion and unanswered questions. */

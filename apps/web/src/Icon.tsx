@@ -5,6 +5,7 @@ import { useActionKeys } from './shortcuts';
 const glyphs = {
   plus: 'add',
   more: 'more_horiz',
+  menu: 'menu',
   x: 'close',
   edit: 'edit',
   pin: 'push_pin',
