@@ -216,8 +216,8 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
 });
 
 // Whether the pointer is near the floating conversation: over the composer or a band around it, and once it has risen, anywhere over it. It
-// sinks back a moment after the pointer leaves, so a pointer that only passes by does not make it flicker.
-const REACH = { side: 56, above: 110, below: 24, linger: 480 };
+// sinks back at once when the pointer leaves.
+const REACH = { side: 56, above: 110, below: 24 };
 function useNearChat(talk: React.RefObject<HTMLDivElement | null>, body: React.RefObject<HTMLDivElement | null>, enabled: boolean) {
   const [near, setNear] = useState(false), nearNow = useRef(false);
   useEffect(() => {
@@ -235,10 +235,10 @@ function useNearChat(talk: React.RefObject<HTMLDivElement | null>, body: React.R
       const chat = talk.current?.querySelector('.orch-chat:not([hidden])');
       const hit = within(chat?.querySelector('.chat-dock'), REACH.side, REACH.above, REACH.below) || (nearNow.current && within(chat?.querySelector('.chat-scroll'), 16, 16, 0));
       if (hit) { if (off) { clearTimeout(off); off = null; } if (!nearNow.current) set(true); }
-      else if (nearNow.current && !off) off = setTimeout(() => { off = null; set(false); }, REACH.linger);
+      else if (nearNow.current) set(false);
     };
     const move = (event: PointerEvent) => { if (event.pointerType === 'touch') return; x = event.clientX; y = event.clientY; if (!frame) frame = requestAnimationFrame(check); };
-    const leave = () => { if (nearNow.current && !off) off = setTimeout(() => { off = null; set(false); }, REACH.linger); };
+    const leave = () => { if (nearNow.current) set(false); };
     host.addEventListener('pointermove', move, { passive: true });
     host.addEventListener('pointerleave', leave);
     return () => { host.removeEventListener('pointermove', move); host.removeEventListener('pointerleave', leave); if (frame) cancelAnimationFrame(frame); if (off) clearTimeout(off); };
