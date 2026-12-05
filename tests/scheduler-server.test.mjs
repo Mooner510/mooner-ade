@@ -48,6 +48,16 @@ test('the server keeps Commands, runs them, and a service turns on and off', { s
   assert.equal((await until(async () => { const { runs } = await api('sched/runs', { id: service.id }); return runs[0]?.status !== 'running' && runs; }))[0].status, 'stopped');
   assert.deepEqual((await api('sched/instances', { id: service.id })).instances, []);
 
+  // Schedules: the cron preview, a saved schedule with its next time, gone with its Command.
+  const preview = await api('sched/cron/preview', { cron: '0 9 * * 1-5', zone: 'Asia/Seoul', after: Date.parse('2026-12-05T00:00:00Z') });
+  assert.equal(preview.text, '평일 9시 0분'); assert.equal(new Date(preview.next[0]).toISOString(), '2026-12-07T00:00:00.000Z');
+  assert.match((await api('sched/cron/preview', { cron: '0 25 * * *' })).error, /0~23/);
+  const { schedule, status: scheduled } = await api('sched/schedule/upsert', { schedule: { commandId: command.id, cron: '@daily' } });
+  assert.ok(scheduled.next > Date.now());
+  assert.deepEqual((await api('sched/list')).schedules.map(item => item.id), [schedule.id]);
+  assert.equal((await call('sched/schedule/upsert', { schedule: { commandId: command.id, cron: 'nope' } })).status, 400);
+
   await api('sched/command/delete', { id: command.id });
+  assert.deepEqual((await api('sched/schedules')).schedules, []);
   assert.deepEqual((await api('sched/list')).commands.map(item => item.id), [service.id]);
 });
