@@ -170,3 +170,57 @@ dialog.sched-confirm { width: min(400px, 92vw); padding: 18px; background: var(-
 .sched-checks.sched-presets { padding: 0; }
 .sched-checks button { display: inline-flex; align-items: center; gap: 3px; }
 .sched-runs { align-self: start; }
+
+/* ---- quick run (QuickRun.tsx): a Command's button wherever it is placed ---- */
+.quick-bar { display: inline-flex; align-items: center; gap: 2px; flex: none; min-width: 0; }
+.quick-run { display: inline-flex; align-items: center; gap: 5px; height: 24px; max-width: 160px; padding: 0 7px; border-radius: 6px; border: 1px solid transparent; background: transparent; color: var(--muted); font-size: 12px; white-space: nowrap; cursor: pointer; }
+.quick-run:hover:not(:disabled) { color: var(--fg); background: var(--raised); }
+.quick-run:disabled { cursor: default; opacity: .6; }
+.quick-run[data-on] { color: var(--accent); }
+.quick-run[data-kind=service][data-on] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.quick-run[data-last=fail] .quick-run-icon::after { content: ''; position: absolute; right: -2px; top: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--error); }
+.quick-run-icon { position: relative; display: inline-grid; place-items: center; flex: none; }
+.quick-run-live { position: absolute; inset: -3px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: quick-spin 1s linear infinite; }
+@keyframes quick-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .quick-run-live { animation: none; border-right-color: currentColor; opacity: .5; } }
+.quick-run-name { overflow: hidden; text-overflow: ellipsis; }
+.quick-run-badge { font-style: normal; font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; padding: 0 4px; border-radius: 7px; background: var(--raised); color: var(--fg); }
+/* top bar: its own joined group, like .bar-tools */
+.quick-top { height: 28px; padding: 0 2px; margin-right: 6px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); -webkit-app-region: no-drag; app-region: no-drag; }
+.quick-status { margin-right: 6px; }
+.statusbar .quick-run { height: 20px; padding: 0 5px; }
+.pane-actions .quick-bar { margin-right: 4px; padding-right: 4px; border-right: 1px solid var(--border); }
+.pane-actions .quick-run { height: 20px; padding: 0 4px; }
+.chat-foot .quick-composer { margin-right: 4px; }
+.chat-foot .quick-composer .quick-run { max-width: 120px; }
+/* sidebar: a block above the foot, wrapping */
+.quick-sidebar { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px; border-top: 1px solid var(--border); }
+.quick-sidebar .quick-run { max-width: 100%; border-color: var(--border); }
+.shell.compact .quick-sidebar { flex-direction: column; align-items: center; padding: 6px 0; }
+
+/* the board: tiles on a grid, each as wide and tall as the user made it */
+.quick-board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(86px, auto); gap: 10px; grid-auto-flow: dense; }
+@media (max-width: 760px) { .quick-board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.quick-tile { display: flex; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 10px 12px; min-width: 0; }
+.quick-tile[data-on] { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); }
+.quick-tile-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; }
+.quick-tile-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.quick-tile-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.quick-tile-name .icon-btn { width: 22px; height: 22px; }
+.quick-tile-state { color: var(--muted); font-size: 11.5px; display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.quick-tile-body > .sched-run { margin-top: auto; align-self: flex-start; }
+.quick-board-wrap { margin-bottom: 18px; }
+
+/* floating widgets */
+.quick-widgets { position: fixed; inset: 0; pointer-events: none; z-index: 40; }
+.quick-widget { position: absolute; pointer-events: auto; display: flex; flex-direction: column; min-width: 140px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); box-shadow: 0 8px 28px rgba(0, 0, 0, .35); overflow: hidden; }
+.quick-widget[data-on] { border-color: color-mix(in srgb, var(--accent) 60%, var(--border-strong)); }
+.quick-widget-head { display: flex; align-items: center; gap: 4px; height: 28px; flex: none; padding: 0 2px 0 8px; color: var(--muted); cursor: grab; user-select: none; touch-action: none; }
+.quick-widget-head:active { cursor: grabbing; }
+.quick-widget-head .icon-btn { width: 22px; height: 22px; }
+.quick-widget-title { font-size: 12px; font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quick-widget:not([data-folded]) .quick-widget-head { border-bottom: 1px solid var(--border); }
+.quick-widget > .quick-tile-body { padding: 8px 10px; overflow: hidden; }
+.quick-widget > .quick-tile-body .quick-tile-name { display: none; }
+.quick-widget-size { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; touch-action: none; background: linear-gradient(135deg, transparent 50%, var(--border-strong) 50%, var(--border-strong) 60%, transparent 60%, transparent 75%, var(--border-strong) 75%, var(--border-strong) 85%, transparent 85%); }
+.quick-places { padding-top: 0; }

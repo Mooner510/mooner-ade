@@ -9,14 +9,14 @@ const object = value => value && typeof value === 'object' && !Array.isArray(val
 // What a plugin the user installed may do (plugin API v4 workspace requests): read and run, never change a Command.
 export const PLUGIN_ACTIONS = new Set(['sched/list', 'sched/run', 'sched/stop', 'sched/runs', 'sched/instances']);
 
-export function createSchedRoutes({ store, executor, engine = null, host = {}, now = Date.now }) {
+export function createSchedRoutes({ store, executor, engine = null, inline = null, host = {}, now = Date.now }) {
   const byOf = plugin => plugin === AGENT ? 'agent' : plugin && plugin !== REMOTE ? 'plugin' : 'user';
   const triggerOf = plugin => plugin === AGENT ? 'agent' : plugin === REMOTE ? 'remote' : plugin ? 'plugin' : 'button';
   const id = (value, name = 'Command') => text(value, `${name} ID`, 64);
   return async function route(action, input = {}, plugin = null) {
     if (plugin && plugin !== REMOTE && plugin !== AGENT && !PLUGIN_ACTIONS.has(action)) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
     switch (action) {
-      case 'sched/list': return { commands: await store.list(), summary: await executor.summary(), schedules: await store.schedules(), scheduleStatus: await engine?.status() ?? {}, zone: localZone() };
+      case 'sched/list': return { commands: await store.list(), summary: await executor.summary(), schedules: await store.schedules(), scheduleStatus: await engine?.status() ?? {}, placements: await store.placements(), zone: localZone() };
       case 'sched/schedules': return { schedules: await store.schedules(input.commandId === undefined ? undefined : id(input.commandId)), status: await engine?.status() ?? {} };
       case 'sched/schedule/upsert': {
         const saved = await store.upsertSchedule(object(input.schedule), { by: byOf(plugin), resetCount: input.resetCount === true });
@@ -54,6 +54,21 @@ export function createSchedRoutes({ store, executor, engine = null, host = {}, n
         return { removed: gone.id };
       }
       case 'sched/reorder': { await store.reorder(Array.isArray(input.ids) ? input.ids.filter(item => typeof item === 'string') : []); host.changed?.({}); return {}; }
+      // Quick-run controls: where each Command (or inline plugin) is placed. placements.js
+      case 'sched/placements': return { placements: await store.placements() };
+      case 'sched/placement/upsert': {
+        const exists = async item => item.kind === 'inline' ? Boolean(await inline?.get(item.ref)) : Boolean(await store.get(item.ref));
+        const saved = await store.upsertPlacement(object(input.placement), { exists });
+        host.changed?.({ placements: true });
+        return { placement: saved };
+      }
+      case 'sched/placement/delete': { const gone = await store.removePlacement(id(input.id, '버튼')); host.changed?.({ placements: true }); return { removed: gone.id }; }
+      case 'sched/placement/reorder': {
+        const where = typeof input.where === 'string' ? input.where : '';
+        await store.reorderPlacements(where, Array.isArray(input.ids) ? input.ids.filter(item => typeof item === 'string') : []);
+        host.changed?.({ placements: true });
+        return {};
+      }
       case 'sched/run': return executor.start(id(input.id), { trigger: triggerOf(plugin), note: typeof input.note === 'string' ? input.note : undefined });
       case 'sched/stop': return executor.stop(id(input.id), input.runId === undefined ? undefined : id(input.runId, '실행'));
       case 'sched/instances': return { instances: executor.instances(id(input.id)) };

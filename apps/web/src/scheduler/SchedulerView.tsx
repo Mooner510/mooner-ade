@@ -4,7 +4,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, basename } from '../api';
 import { errorText } from '../errors';
 import { Icon, IconButton, type IconName } from '../Icon';
+import { useMobile } from '../mobile';
 import { CommandEditor } from './CommandEditor';
+import { ButtonBoard, Placements } from './QuickRun';
 import { askConfirm, RunControl, schedReport, serviceOff, useNow } from './RunControl';
 import { ScheduleEditor } from './ScheduleEditor';
 import {
@@ -128,6 +130,7 @@ function Detail({ command, state, projects, onClose }: { command: Command; state
     </header>
     {(command.description || describe(command)) && <p className="sched-detail-desc">{command.description || <code>{describe(command)}</code>}</p>}
     <Instances command={command} instances={instances} />
+    <Placements command={command} state={state} />
     <Schedules command={command} state={state} onEdit={setScheduling} />
     <Runs command={command} />
     {editing && <CommandEditor command={command} projects={projects} onClose={() => setEditing(false)} />}
@@ -136,7 +139,8 @@ function Detail({ command, state, projects, onClose }: { command: Command; state
 }
 
 // Every Command as a card: run it from here, open it for the rest.
-function Overview({ state, onSelect }: { state: SchedState; onSelect(id: string): void }) {
+function Overview({ state, onSelect, projects }: { state: SchedState; onSelect(id: string): void; projects: string[] }) {
+  const mobile = useMobile();
   if (!state.commands.length) return <div className="sched-welcome">
     <Icon name="clock" size={28} />
     <h2>스케줄러</h2>
@@ -144,6 +148,7 @@ function Overview({ state, onSelect }: { state: SchedState; onSelect(id: string)
     {schedEditable && <button type="button" className="primary" onClick={newCommand}><Icon name="plus" size={14} />새 Command</button>}
   </div>;
   return <div className="sched-overview">
+    <ButtonBoard state={state} roots={projects} mobile={mobile} />
     <header className="sched-overview-head"><h2>Command</h2><span className="spacer" />{schedEditable && <button type="button" className="set-btn" onClick={newCommand}><Icon name="plus" size={14} />새 Command</button>}</header>
     <div className="sched-cards">{state.commands.map(command => {
       const summary = state.summary[command.id], schedules = state.schedules.filter(item => item.commandId === command.id && item.enabled);
@@ -174,7 +179,7 @@ export function SchedulerView({ active, state, error, selected, onSelect, projec
   return <section className="sched-view" hidden={!active} aria-label="스케줄러" data-feedback-region="스케줄러">
     {!state ? <div className="sched-welcome">{error ? <p className="setting-note orch-set-error">{error}</p> : <p>불러오는 중…</p>}</div>
       : command ? <Detail key={command.id} command={command} state={state} projects={projects} onClose={() => onSelect('')} />
-      : <Overview state={state} onSelect={onSelect} />}
+      : <Overview state={state} onSelect={onSelect} projects={projects} />}
     {creating && <CommandEditor command={null} kind={creating.kind} projects={projects} defaultRoot={undefined} onClose={() => setCreating(null)} onSaved={saved => onSelect(saved.id)} />}
     {editingCommand && <CommandEditor command={editingCommand} projects={projects} onClose={() => setEditing('')} />}
   </section>;

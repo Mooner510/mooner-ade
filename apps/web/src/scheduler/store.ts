@@ -34,7 +34,10 @@ export type Schedule = {
   limits: { total: number; windows: LimitWindow[]; count: RunStatus[] }; createdBy: 'user' | 'agent'; createdAt: number; updatedAt: number;
 };
 export type ScheduleStatus = { next: number | null; text: string; used: number; ended: { at: number; reason: string } | null; backlog: number; lastRun: { id: string; at: number; status: RunStatus } | null };
-export type SchedState = { commands: Command[]; summary: Record<string, Summary>; schedules: Schedule[]; scheduleStatus: Record<string, ScheduleStatus>; zone: string };
+export type Where = 'top' | 'status' | 'sidebar' | 'composer' | 'pane' | 'board' | 'widget';
+// Where a quick-run control sits (server placements.js): a widget has its spot and size in pixels, a board tile its size in grid cells.
+export type Placement = { id: string; kind: 'command' | 'inline'; ref: string; where: Where; order: number; x?: number; y?: number; w?: number; h?: number; folded?: boolean };
+export type SchedState = { commands: Command[]; summary: Record<string, Summary>; schedules: Schedule[]; scheduleStatus: Record<string, ScheduleStatus>; placements: Placement[]; zone: string };
 type Snapshot = { state: SchedState | null; error: string; rev: number };
 
 // A device paired for viewing reads the list only; one that may change things runs and edits too (the remote plugin's list says which).
@@ -58,6 +61,8 @@ export function useScheduler(enabled = true): Snapshot {
   useEffect(() => { if (enabled && schedHere && !snapshot.state && !pending) void refreshScheduler(); }, [enabled]);
   return value;
 }
+// What is known now, for code outside React (the command palette).
+export const schedSnapshot = () => snapshot.state;
 // A change the user made: the server's `sched/changed` reloads it too; this covers a window that missed it.
 export const schedCall = <T = any>(action: string, input: object = {}) => api<T>(action, input).finally(() => { void refreshScheduler(); });
 
@@ -75,6 +80,7 @@ export const KIND_LABEL: Record<SchedKind, string> = { shell: '셸 1회', servic
 export const KIND_ICON = { shell: 'terminal', service: 'sync', ade: 'tool', chat: 'chat' } as const;
 export const STATUS_LABEL: Record<RunStatus, string> = { running: '실행 중', done: '성공', failed: '실패', timeout: '시간 초과', stopped: '중지', skipped: '건너뜀', interrupted: '끊김' };
 export const TRIGGER_LABEL: Record<string, string> = { button: '버튼', schedule: '스케줄', agent: 'AI 에이전트', remote: '원격', plugin: '플러그인', workflow: '워크플로' };
+export const WHERE_LABEL: Record<Where, string> = { top: '상단 바', status: '상태 바', sidebar: '사이드바', composer: '채팅 입력부', pane: 'pane 머리', board: '버튼 보드', widget: '떠 있는 위젯' };
 export const MODE_LABEL: Record<SchedMode, string> = { plan: '계획', ask: '질문', auto: '자동', bypass: 'Bypass' };
 
 export function when(at: number, now = Date.now()) {

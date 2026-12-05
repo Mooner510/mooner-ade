@@ -1,6 +1,7 @@
 // What ADE keeps for the scheduler, in `<dataRoot>/scheduler/` (docs/SCHEDULER.md):
 //   commands.json                 the Commands (model.js)
 //   schedules.json                when Commands run by themselves (schedule.js)
+//   placements.json               where quick-run controls are placed (placements.js)
 //   state.json                    what runs leave behind for the next one: the chat a "same chat" Command continues, and per schedule the last time it
 //                                 handled, its recent runs (for its limits), how many counted, and why it ended
 //   runs/<commandId>.jsonl        one line per change of a run (it starts, it ends); the last line of a run is what it is now
@@ -13,12 +14,13 @@ import { randomUUID } from 'node:crypto';
 import { fault, serial } from '../files.js';
 import { clean, LIMITS } from './model.js';
 import { cleanSchedule, SCHEDULE_LIMITS } from './schedule.js';
+import { cleanPlacement, PLACEMENT_LIMITS } from './placements.js';
 
 export const RETENTION = { runs: 200, outputBytes: 1024 * 1024 };
 const ID = /^[A-Za-z0-9-]{8,64}$/;
 
 export function createSchedulerStore({ root, now = Date.now, newId = randomUUID, retention = RETENTION }) {
-  const write = serial(), cache = { commands: null, schedules: null, state: null, runs: new Map() };
+  const write = serial(), cache = { commands: null, schedules: null, placements: null, state: null, runs: new Map() };
   const file = (...parts) => path.join(root, ...parts);
   const read = async (target, fallback) => {
     try { return JSON.parse(await fs.readFile(target, 'utf8')); }
@@ -38,6 +40,7 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
     const known = new Map((await commands()).map(item => [item.id, item]));
     return cache.schedules = (await read(file('schedules.json'), [])).flatMap(item => { try { return [cleanSchedule(item, { previous: item, command: known.get(item?.commandId), now: item.updatedAt })]; } catch { return []; } });
   };
+  const placements = async () => cache.placements ??= (await read(file('placements.json'), [])).flatMap(item => { try { return [cleanPlacement(item, { previous: item })]; } catch { return []; } });
   const need = async id => {
     const found = (await commands()).find(item => item.id === id);
     if (!found) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404);
@@ -92,6 +95,8 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
       await save(file('commands.json'), next); cache.commands = next;
       const gone = (await schedules()).filter(item => item.commandId === id);
       if (gone.length) { const kept = (await schedules()).filter(item => item.commandId !== id); await save(file('schedules.json'), kept); cache.schedules = kept; }
+      const placed = await placements();
+      if (placed.some(item => item.kind === 'command' && item.ref === id)) { const kept = placed.filter(item => !(item.kind === 'command' && item.ref === id)); await save(file('placements.json'), kept); cache.placements = kept; }
       cache.runs.delete(id);
       await fs.rm(runsFile(id), { force: true }); await fs.rm(file('runs', id), { recursive: true, force: true });
       const current = await state();
@@ -129,6 +134,42 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
       const current = await state();
       if (current.schedules[id]) { delete current.schedules[id]; await save(file('state.json'), current); }
       return found;
+    }),
+    placements: async () => [...await placements()].sort((a, b) => a.order - b.order),
+    // Places a control, or moves or resizes one already placed (by id). Placing a Command where it already is returns that one.
+    upsertPlacement: (input, { exists = async () => true } = {}) => write(async () => {
+      const list = await placements(), previous = typeof input?.id === 'string' ? list.find(item => item.id === input.id) ?? null : null;
+      if (!previous) {
+        const same = list.find(item => item.kind === (input?.kind ?? 'command') && item.ref === input?.ref && item.where === input?.where && item.where !== 'widget');
+        if (same) return same;
+        if (list.length >= PLACEMENT_LIMITS.placements) throw fault('SCHED_LIMIT', `버튼은 ${PLACEMENT_LIMITS.placements}개까지 놓을 수 있습니다.`, 409);
+      }
+      const made = cleanPlacement(previous ? input : { ...input, order: Number.isFinite(input?.order) ? input.order : Math.max(-1, ...list.filter(item => item.where === input?.where).map(item => item.order)) + 1 }, { previous, newId });
+      if (!previous && !await exists(made)) throw fault('NOT_FOUND', made.kind === 'inline' ? '인라인 플러그인을 찾을 수 없습니다.' : 'Command를 찾을 수 없습니다.', 404);
+      const next = previous ? list.map(item => item.id === made.id ? made : item) : [...list, made];
+      await save(file('placements.json'), next); cache.placements = next;
+      return made;
+    }),
+    removePlacement: id => write(async () => {
+      const list = await placements(), found = list.find(item => item.id === id);
+      if (!found) throw fault('NOT_FOUND', '놓인 버튼을 찾을 수 없습니다.', 404);
+      const next = list.filter(item => item.id !== id);
+      await save(file('placements.json'), next); cache.placements = next;
+      return found;
+    }),
+    // Everything placed of an inline plugin goes with it.
+    removePlacementsOf: (kind, ref) => write(async () => {
+      const list = await placements(), next = list.filter(item => !(item.kind === kind && item.ref === ref));
+      if (next.length !== list.length) { await save(file('placements.json'), next); cache.placements = next; }
+    }),
+    // The order of the controls in one place: `ids` first to last, the others after them as they were.
+    reorderPlacements: (where, ids) => write(async () => {
+      const list = await placements(), order = new Map((Array.isArray(ids) ? ids : []).map((id, index) => [id, index]));
+      let after = order.size;
+      const rest = list.filter(item => item.where === where && !order.has(item.id)).sort((a, b) => a.order - b.order);
+      const placed = new Map(rest.map(item => [item.id, after++]));
+      const next = list.map(item => item.where !== where ? item : { ...item, order: order.get(item.id) ?? placed.get(item.id) ?? item.order });
+      await save(file('placements.json'), next); cache.placements = next;
     }),
     // What the engine remembers of a schedule: { last, used, fires: [{ at, runId, status }], ended: { at, reason } | null, backlog, noted }.
     scheduleState: async id => ({ last: 0, used: 0, fires: [], ended: null, backlog: 0, noted: 0, ...(await state()).schedules[id] }),
