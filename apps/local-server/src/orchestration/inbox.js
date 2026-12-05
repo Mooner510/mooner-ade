@@ -12,6 +12,8 @@
 //     runnerChat(orchId, runnerId)     -> a runner's chat session (a parked one is continued), or null when it is retired or gone
 //     member(projectId, chatId)        -> { role: 'orchestrator' | 'runner', orchId } for a chat of the orchestration mode, else null
 //     changed(events?)                 tells the windows; `events` are what a window may notify about
+//     openChats()                      -> [{ projectId, root, chat }] the ordinary projects' open chats (chats_list, chat_adopt)
+//     adopt(orchId, ask)               the user allowed taking a chat over (routes.js orch/promote)
 //     grant(orchId, project)           the user allowed a requested project: it joins the orchestrator's projects (access.js)
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -28,7 +30,7 @@ const str = (value, name, max) => { if (typeof value !== 'string' || !value.trim
 const quote = text => text.split('\n').map(line => `> ${line}`).join('\n');
 
 // What the chat that asked reads. An answer is the user's own message: the question quoted, then what they chose or typed.
-export const answerText = ask => `${quote(flat(ask.kind === 'project' ? `May I use the project ${ask.project}? ${ask.question}` : ask.question, 600))}\n\n${ask.answer.join(', ')}`;
+export const answerText = ask => `${quote(flat(ask.kind === 'project' ? `May I use the project ${ask.project}? ${ask.question}` : ask.kind === 'chat' ? `May I take over the chat "${ask.title}" (${ask.project})? ${ask.question}` : ask.question, 600))}\n\n${ask.answer.join(', ')}`;
 export const dismissText = (tag, ask) => [noticeHead(tag), `- The user closed your question "${flat(ask.question, 300).replaceAll('"', "'")}" without answering.`,
   'Go on with what does not depend on it. Where a safe default exists, take it and say which one you took; otherwise leave that part undone and report it. Do not ask the same question again.'].join('\n');
 
@@ -62,7 +64,7 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
     return list;
   }
   const asker = (ledger, ask) => { const runner = ask.by === 'orchestrator' ? null : ledger.runners.find(item => item.id === ask.by); return ask.by === 'orchestrator' ? { kind: 'orchestrator' } : { kind: 'runner', id: ask.by, title: runner?.title ?? '', agent: runner?.agent ?? 'claude', root: runner?.root ?? '' }; };
-  const shown = (ledger, ask) => ({ id: ask.id, kind: ask.kind ?? 'question', from: asker(ledger, ask), question: ask.question, ...(ask.project && { project: ask.project }), ...(ask.notice && { notice: ask.notice }), ...(ask.detail && { detail: ask.detail }), options: ask.options ?? [], multiple: ask.multiple === true, at: ask.at });
+  const shown = (ledger, ask) => ({ id: ask.id, kind: ask.kind ?? 'question', from: asker(ledger, ask), question: ask.question, ...(ask.project && { project: ask.project }), ...(ask.kind === 'chat' && { chat: { title: ask.title, agent: ask.agent, status: ask.status } }), ...(ask.notice && { notice: ask.notice }), ...(ask.detail && { detail: ask.detail }), options: ask.options ?? [], multiple: ask.multiple === true, at: ask.at });
   const patch = (orchId, askId, change) => store.mutate(orchId, ledger => { const ask = ledger.asks.find(item => item.id === askId); if (ask) Object.assign(ask, change); return ask ?? null; });
 
   // An answer or a closed question goes to the chat that asked. A chat in a turn that takes no message keeps it until that turn ends (onChatEvent).
@@ -152,6 +154,40 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
       }
       return { ask: ask.id };
     },
+    // chats_list: the user's ordinary chats open in ADE, which the orchestrator may offer to take over (never one that has a role, Cursor, or ADE's own).
+    chats(orchId, { project } = {}) {
+      const list = host.openChats().filter(item => !item.chat.role() && ['claude', 'codex'].includes(item.chat.agent) && (!project || item.root === project));
+      const rows = list.map(({ projectId, root, chat }) => {
+        const state = chat.state(), digest = digestEvents(chat.storedEvents?.() ?? []);
+        return { chat: chat.id, project: root, title: flat(state.chatTitle || digest.requests.at(-1)?.text || 'chat', 80), agent: chat.agent, status: BUSY.includes(state.status) ? 'working' : 'idle', lastRequest: flat(digest.requests.at(-1)?.text ?? '', 160), projectId };
+      }).sort((a, b) => Number(b.status === 'working') - Number(a.status === 'working')).slice(0, 30).map(({ projectId, ...row }) => row);
+      return { chats: rows, note: rows.length ? 'These are the user\'s own chats. Never take one without asking: chat_adopt puts a card before the user, and only their click makes it your runner.' : 'No chat of the user is open that you could take over.' };
+    },
+    // chat_adopt: a card for the user. Their answer arrives later as their message.
+    async adoptAsk(orchId, args) {
+      const entry = await store.get(orchId);
+      if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404);
+      const wanted = str(args.chat, 'chat', 128), reason = str(args.reason, 'reason', 400);
+      const found = host.openChats().filter(item => item.chat.id === wanted || (wanted.length >= 4 && item.chat.id.startsWith(wanted)));
+      if (found.length !== 1) throw fault(found.length ? 'AMBIGUOUS' : 'NOT_FOUND', found.length ? 'More than one chat matches. Use the full id from chats_list.' : 'No such open chat. chats_list shows the ones you may ask for.', found.length ? 409 : 404);
+      const { projectId, root, chat } = found[0];
+      if (chat.role() || !['claude', 'codex'].includes(chat.agent)) throw fault('INVALID_INPUT', 'This chat cannot be taken over (it already belongs to an orchestrator, or it is a Cursor chat).', 409);
+      const state = chat.state(), title = flat(state.chatTitle || 'chat', 80);
+      let fresh = false;
+      const ask = await store.mutate(orchId, ledger => {
+        const waiting = asked(ledger), same = waiting.find(item => item.kind === 'chat' && item.chatId === chat.id);
+        if (same) return same;
+        if (waiting.length >= ASKS.open) throw fault('ASK_LIMIT', 'Too many questions already wait for the user. Wait for those answers first.', 409);
+        const made = { id: newId(), kind: 'chat', by: 'orchestrator', chatId: chat.id, projectId, project: root, title, agent: chat.agent, status: BUSY.includes(state.status) ? 'working' : 'idle', question: reason, state: 'open', at: now() };
+        ledger.asks.push(made); fresh = true;
+        return made;
+      });
+      if (fresh) {
+        await store.journal(orchId, { kind: 'ask', ask: ask.id, by: 'orchestrator', question: `take over chat ${title}: ${flat(reason, 300)}` });
+        host.changed([{ kind: 'needs', orchId, title: entry.title, reason: 'question', detail: title }]);
+      }
+      return { ask: ask.id, note: 'The user sees the request as a card. Their answer arrives later as a message from the user: do not wait, poll or ask again, and do not touch that chat before they allowed it.' };
+    },
     // Something ADE saw about a runner (claims.js). The same thing seen again while its card is open adds to that card.
     async notify(orchId, { by, notice }) {
       const entry = await store.get(orchId);
@@ -186,6 +222,13 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
         if (choice !== 'allow' && choice !== 'deny') throw fault('INVALID_INPUT', '허용할지 고르세요.');
         if (choice === 'allow') await host.grant(orchId, ask.project);
         return settle(orchId, askId, { state: 'answered', answer: [choice === 'allow' ? `Yes, use it. (ADE added ${ask.project} to your projects.)` : 'No, do not use that project.'] });
+      }
+      // The user's click is the only way a chat of theirs becomes a runner (chat_adopt only asks). Allowing hands it over like the user's own promote.
+      if (ask?.kind === 'chat' && ask.state === 'open') {
+        const choice = Array.isArray(values) && values.length === 1 ? values[0] : '';
+        if (choice !== 'allow' && choice !== 'deny') throw fault('INVALID_INPUT', '가져올지 고르세요.');
+        if (choice === 'allow') await host.adopt(orchId, ask);
+        return settle(orchId, askId, { state: 'answered', answer: [choice === 'allow' ? 'Yes, take it over. (ADE made it your runner: a notice with what the user asked in it follows.)' : 'No, leave that chat to the user.'] });
       }
       const max = ask?.multiple ? ASKS.options + 1 : 1;
       if (!Array.isArray(values) || !values.length || values.length > max || values.some(value => typeof value !== 'string' || !value.trim() || value.length > 4000 || value.includes('\0'))) throw fault('INVALID_INPUT', '질문에 답변하세요.');
@@ -235,6 +278,10 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
     }
   };
 
+  defineTool({ name: 'chats_list', roles: ['orchestrator'], description: 'List the user\'s ordinary chats that are open in ADE (not runners): id, project, title, agent, status (working or idle) and their last request. Use it when the user asks you to take over or watch a chat they already have; then offer the right one with chat_adopt.',
+    inputSchema: { type: 'object', properties: { project: { type: 'string', description: 'Only chats of this project folder.' } }, additionalProperties: false }, annotations: { readOnlyHint: true }, run: (caller, args) => api.chats(caller.orch, args) });
+  defineTool({ name: 'chat_adopt', roles: ['orchestrator'], description: 'Ask the user to hand one of their open chats (chats_list) to you. They see a card with the chat and your reason and click to allow or refuse; nothing is taken without that click. It returns at once; the answer arrives later as the user\'s message. Once they allow it, the chat is your runner (it keeps going in its tab, its task is on the board): watch it with overview and runner_read, and when it is done go on with runner_send or runner_start.',
+    inputSchema: { type: 'object', properties: { chat: { type: 'string', description: 'A chat id from chats_list.' }, reason: { type: 'string', description: 'Why you want this chat, in a sentence.' } }, required: ['chat', 'reason'], additionalProperties: false }, run: (caller, args) => api.adoptAsk(caller.orch, args) });
   defineTool({ name: 'ask_user', roles: ['orchestrator', 'runner'],
     description: `Ask the user one question. It appears as a short card where the user looks (not in this chat), so it must stand on its own: say what it is about, keep it to a sentence or two, and give the choices as options with your recommendation first (the user can always type their own answer). Use it only for what the user alone can decide or what the request leaves in real doubt; settle the rest yourself. It returns at once and the answer arrives later as the user's message. options: 2 to ${ASKS.options} choices, each a short label and optionally a description. multiple: more than one option may be chosen. detail: background the user may need to decide, kept short.`,
     inputSchema: { type: 'object', properties: { question: { type: 'string' }, options: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, description: { type: 'string' } }, required: ['label'], additionalProperties: false } }, multiple: { type: 'boolean' }, detail: { type: 'string' } }, required: ['question'], additionalProperties: false },
