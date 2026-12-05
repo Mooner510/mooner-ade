@@ -102,6 +102,8 @@
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-composer { box-shadow: 0 18px 48px -20px rgb(0 0 0 / .6); transition: box-shadow var(--orch-rise) var(--orch-soft), border-color var(--orch-rise) var(--orch-soft); }
 .orch-body[data-float]:not([data-engaged]) .chat-pane[data-embed=orchestrator] .chat-status-slot { opacity: .55; }
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-status-slot { transition: grid-template-rows var(--chat-move), opacity var(--orch-rise) var(--orch-soft); }
+/* The cost, cache and login line sits on the board with no box: the words behind it showed through. Same glass as the conversation, so it reads on any background. */
+.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-status-slot > div { border-radius: 10px; background-color: color-mix(in srgb, var(--bg) 66%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.15); backdrop-filter: blur(18px) saturate(1.15); }
 /* The newest turns are always drawn. A turn that `content-visibility: auto` skips counts as its 400px placeholder, and this conversation is a short box over the board whose
    edge the end of the thread keeps touching: the last turn flipped between its real height and 400px from one frame to the next, and the scroll position followed it up and down. */
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-thread > .chat-turn:nth-last-child(-n+4) { content-visibility: visible; }
