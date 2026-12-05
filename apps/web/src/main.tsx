@@ -26,7 +26,7 @@ import { useWindowAttention } from './window-attention';
 import { toast } from './toast';
 import type { PaletteEntry, PaletteHost } from './palette';
 import { AppUpdate } from './AppUpdate';
-import { onPluginsOpen } from './PluginSettings';
+import { onPluginChatOpen, onPluginNotice, onPluginsOpen, type PluginChatNotice } from './PluginSettings';
 import { AppVersion, Modal } from './views';
 import { CacheTimer } from './Panes';
 import { Splash } from './Splash';
@@ -726,6 +726,18 @@ function Shell() {
   // Stable, like the others: an inline arrow was new on every render and made every project's memo(Workspace) render again.
   const openUsage = useCallback(() => setUsageOpen(true), []), openRemotePc = useCallback(() => setRemotePcOpen(true), []);
   useEffect(() => onPluginsOpen(onOpenPlugins), [onOpenPlugins]);
+  // A plugin's notice names the chat it is about: a click opens that chat (the project by its id first, else any project that has the pane),
+  // and a warning-level one marks the chat in the sidebar when it arrives, until the person focuses it.
+  const paneOwner = useCallback((notice: PluginChatNotice) => {
+    const roots = entriesRef.current.map(entry => entry.root), own = roots.filter(root => notice.projectId && statusRef.current[root]?.id === notice.projectId);
+    return [...own, ...roots.filter(root => !own.includes(root))];
+  }, []);
+  useEffect(() => onPluginChatOpen(notice => {
+    for (const root of paneOwner(notice)) if (handles.current.get(root)?.openPane(notice.chat)) { setActiveRoot(root); setMode('ade'); return; }
+  }), [paneOwner, setMode]);
+  useEffect(() => onPluginNotice(notice => {
+    for (const root of paneOwner(notice)) handles.current.get(root)?.flagPane(notice.chat);
+  }), [paneOwner]);
 
   // Dragging only moves a CSS variable; the width is committed to the settings (and saved) once the pointer is released.
   const clampWidth = (value: number) => Math.max(160, Math.min(480, Math.round(value)));

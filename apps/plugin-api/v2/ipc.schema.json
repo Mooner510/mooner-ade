@@ -18,7 +18,7 @@
       {"type":"object","properties":{"type":{"const":"ready"}},"required":["type"],"additionalProperties":false},
       {"type":"object","properties":{"type":{"const":"view"},"view":{"$ref":"#/$defs/view"}},"required":["type","view"],"additionalProperties":false},
       {"type":"object","properties":{"type":{"const":"badge"},"badge":{"type":["object","null"]}},"required":["type","badge"],"additionalProperties":false},
-      {"type":"object","properties":{"type":{"const":"notify"},"title":{"type":"string"},"body":{"type":"string"}},"required":["type"],"additionalProperties":false},
+      {"type":"object","properties":{"type":{"const":"notify"},"title":{"type":"string"},"body":{"type":"string"},"chat":{"type":"string"},"projectId":{"type":"string"},"level":{"enum":["info","attention"]}},"required":["type"],"additionalProperties":false},
       {"type":"object","properties":{"type":{"const":"storage"},"value":{}},"required":["type"],"additionalProperties":false},
       {"type":"object","properties":{"type":{"const":"confirm"},"id":{},"message":{"type":"string"},"detail":{"type":"string"},"confirmLabel":{"type":"string"}},"required":["type","id"],"additionalProperties":false},
       {"type":"object","properties":{"type":{"const":"terminal"},"env":{"type":"object"},"mcpArgs":{"type":"array","items":{"type":"string"}},"autoApprove":{"type":"boolean"},"enabled":{"type":"boolean"}},"required":["type"],"additionalProperties":false},

@@ -65,11 +65,20 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   const pushFeedback = () => { const child = getServer(); if (child?.connected && feedback) child.send({ type: 'feedback/status', status: feedback }); };
   const push = () => { const child = getServer(); if (child?.connected) child.send({ type: 'plugins/terminal', config: terminal }); pushFeedback(); };
   const toServer = message => { const child = getServer(); if (!child?.connected) return false; child.send(message); return true; };
-  // A click brings the window forward on the plugins page. Shown ones are kept referenced, or the click handler can be collected.
+  // A click brings the window forward: on the chat the notice is about (`chat`, set when the plugin knows which chat asked), else on the plugins page.
+  // `level: 'attention'` is something the person must act on: a warning mark in the title, a notice that stays, and a red mark on that chat in the window.
+  // Shown ones are kept referenced, or the click handler can be collected.
   const shown = new Set();
-  function notify({ title, body }) {
+  const toWindow = (channel, value) => {
+    const window = getWindow();
+    if (!window || window.isDestroyed()) return null;
+    window.webContents.send(channel, value);
+    return window;
+  };
+  function notify({ title, body, chat, projectId, level }) {
     if (!Notification.isSupported()) return;
-    const notification = new Notification({ title, body });
+    const warn = level === 'attention';
+    const notification = new Notification({ title: warn ? `⚠ ${title}` : title, body, ...warn && { subtitle: '확인이 필요합니다', urgency: 'critical', timeoutType: 'never' } });
     shown.add(notification);
     notification.on('close', () => shown.delete(notification));
     notification.on('click', () => {
@@ -78,9 +87,11 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
       if (!window || window.isDestroyed()) return;
       if (window.isMinimized()) window.restore();
       window.show(); window.focus();
-      window.webContents.send('ade:plugins-open');
+      if (chat) window.webContents.send('ade:plugins-open-chat', { chat, ...projectId && { projectId } });
+      else window.webContents.send('ade:plugins-open');
     });
     notification.show();
+    if (chat && warn) toWindow('ade:plugins-notice', { chat, ...projectId && { projectId }, level });
   }
   async function ask(options) {
     const window = getWindow();
