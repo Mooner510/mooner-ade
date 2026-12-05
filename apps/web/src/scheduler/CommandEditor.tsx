@@ -80,9 +80,15 @@ function NoticeFields({ title, value, onChange }: { title: string; value: Notice
   </>;
 }
 
-function StepFields({ steps, onChange }: { steps: AdeStep[]; onChange(steps: AdeStep[]): void }) {
+// The JSON object a step's argument text holds, or null when it is not one.
+function argsOf(text: string): Record<string, unknown> | null {
+  try { const args = JSON.parse(text || '{}'); return args && typeof args === 'object' && !Array.isArray(args) ? args : null; } catch { return null; }
+}
+// `onInvalid`: the message saving shows while a step's arguments are not a JSON object (the text on screen would otherwise be dropped for the last valid one).
+function StepFields({ steps, onChange, onInvalid }: { steps: AdeStep[]; onChange(steps: AdeStep[]): void; onInvalid(message: string): void }) {
   const [texts, setTexts] = useState(() => steps.map(step => JSON.stringify(step.args, null, 1)));
-  const [bad, setBad] = useState<Record<number, boolean>>({});
+  const bad = texts.map(text => argsOf(text) === null), first = bad.indexOf(true);
+  useEffect(() => { onInvalid(first < 0 ? '' : `${first + 1}번 단계의 인자가 JSON 객체가 아닙니다. 고친 다음 저장하세요.`); }, [first, onInvalid]);
   const put = (index: number, change: Partial<AdeStep>) => onChange(steps.map((step, at) => at === index ? { ...step, ...change } : step));
   return <div className="sched-steps">
     {steps.map((step, index) => <div key={index} className="sched-step">
@@ -95,8 +101,8 @@ function StepFields({ steps, onChange }: { steps: AdeStep[]; onChange(steps: Ade
       </div>
       <textarea className={`sched-code small${bad[index] ? ' bad' : ''}`} aria-label={`${index + 1}번 단계 인자 (JSON)`} rows={2} spellCheck={false} value={texts[index] ?? '{}'}
         onChange={event => {
-          const text = event.target.value; setTexts(texts.map((item, at) => at === index ? text : item));
-          try { const args = JSON.parse(text || '{}'); if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error(); setBad({ ...bad, [index]: false }); put(index, { args }); } catch { setBad({ ...bad, [index]: true }); }
+          const text = event.target.value, args = argsOf(text); setTexts(texts.map((item, at) => at === index ? text : item));
+          if (args) put(index, { args });
         }} />
       <div className="sched-step-foot">
         <label>뒤에 대기 <Num label={`${index + 1}번 단계 뒤 대기`} value={step.waitMs} max={3_600_000} unit="ms" onChange={waitMs => put(index, { waitMs })} /></label>
@@ -145,7 +151,7 @@ function WorkflowFields({ draft, onChange }: { draft: Draft; onChange(workflow: 
 type Props = { command: Command | null; kind?: SchedKind; projects: string[]; defaultRoot?: string; onClose(): void; onSaved?(command: Command): void };
 export function CommandEditor({ command, kind, projects, defaultRoot, onClose, onSaved }: Props) {
   const [draft, setDraft] = useState<Draft | null>(() => command ? structuredClone(command) : kind ? blankCommand(kind, defaultRoot) : null);
-  const [error, setError] = useState(''), [saving, setSaving] = useState(false);
+  const [error, setError] = useState(''), [saving, setSaving] = useState(false), [invalid, setInvalid] = useState('');
   const set = (change: Partial<Draft>) => setDraft(previous => previous && { ...previous, ...change });
   const title = command ? `${command.name} 편집` : '새 Command';
   let body: ReactNode;
@@ -174,7 +180,7 @@ export function CommandEditor({ command, kind, projects, defaultRoot, onClose, o
         </>}
         {draft.ade && <>
           {draft.scope.type === 'global' && <Row title="대상 프로젝트" hint="비우면 창에서 보고 있는 프로젝트"><Dropdown label="대상 프로젝트" value={draft.ade.project} options={[{ value: '', label: '보고 있는 프로젝트' }, ...[...new Set([...projects, ...(draft.ade.project ? [draft.ade.project] : [])])].map(root => ({ value: root, label: basename(root), hint: root }))]} onChange={project => set({ ade: { ...draft.ade!, project } })} /></Row>}
-          <StepFields steps={draft.ade.steps} onChange={steps => set({ ade: { ...draft.ade!, steps } })} />
+          <StepFields steps={draft.ade.steps} onChange={steps => set({ ade: { ...draft.ade!, steps } })} onInvalid={setInvalid} />
         </>}
         {draft.chat && <ChatFields value={draft.chat} global={draft.scope.type === 'global'} onChange={chat => set({ chat })} />}
         {draft.workflow && <WorkflowFields draft={draft} onChange={workflow => set({ workflow })} />}
@@ -191,6 +197,7 @@ export function CommandEditor({ command, kind, projects, defaultRoot, onClose, o
   }
   const save = async () => {
     if (!draft) return;
+    if (invalid && draft.ade) { setError(invalid); return; }
     setSaving(true); setError('');
     try { const { command: saved } = await schedCall<{ command: Command }>('sched/command/upsert', { command: { ...draft, name: draft.name.trim() || KIND_LABEL[draft.kind] } }); onSaved?.(saved); onClose(); }
     catch (cause) { setError(errorText(cause)); }
