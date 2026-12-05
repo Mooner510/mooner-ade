@@ -35,6 +35,16 @@ test('chats in one folder share one server process, another folder gets its own,
   assert.equal(gateway.running(), 2);
 });
 
+test('a tools/call carries the asking chat as _meta["ade/chat"], from ADE\'s headers only', async t => {
+  const { gateway, link } = await up(t), cwd = folder(t);
+  const call = (headers, params = {}) => fetch(`http://127.0.0.1:${link.port}/mcp/fake_tools`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${link.token}`, 'x-ade-cwd': encodeURIComponent(cwd), ...headers },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'where', arguments: {}, ...params } }) }).then(async response => JSON.parse((await response.json()).result.content[0].text).meta);
+  assert.deepEqual(await call({ 'x-ade-chat': 'c-1', 'x-ade-project': 'p1', 'x-ade-agent': 'claude' }), { 'ade/chat': { id: 'c-1', projectId: 'p1', agent: 'claude' } });
+  assert.deepEqual(await call({}, { _meta: { 'ade/chat': { id: 'forged', projectId: 'p9' }, progressToken: 7 } }), { progressToken: 7 }, 'a claim made in the call is dropped');
+  assert.equal(await call({ 'x-ade-chat': 'c1' }), null, 'without the project nothing is added');
+  assert.equal(gateway.running(), 1);
+});
+
 test('initialize and tools/list come from the server, ping is answered at once, notifications need no answer', async t => {
   const { post } = await up(t), cwd = folder(t);
   const init = await post('fake_tools', { jsonrpc: '2.0', id: 'a', method: 'initialize', params: { protocolVersion: '2025-06-18' } }, { cwd });
@@ -120,8 +130,8 @@ test('chats get a shared server as a URL with their folder; chat-only servers, t
   assert.ok(plain.http, 'a server shares without saying so');
   assert.equal(ownHttp.http.url, 'http://127.0.0.1:1/mcp', 'a server with its own HTTP address keeps it');
   assert.equal(shared.http.url, `http://127.0.0.1:${gateway.http('fake_tools').url.split(':')[2].split('/')[0]}/mcp/fake_tools`);
-  assert.equal(shared.env, undefined, 'it learns nothing about the chat');
-  assert.deepEqual(Object.keys(mcpHttpHeaders(shared)).sort(), ['Authorization', 'X-Ade-Cwd', 'X-Ade-Hide'], 'no chat id on the wire either');
+  assert.equal(shared.env, undefined, 'no chat environment: the process is shared');
+  assert.deepEqual(Object.keys(mcpHttpHeaders(shared)).sort(), ['Authorization', 'X-Ade-Agent', 'X-Ade-Chat', 'X-Ade-Cwd', 'X-Ade-Hide', 'X-Ade-Project'], 'the chat\'s ids ride on each call, never its key');
   assert.equal(bus.http, undefined, 'a chat-only server is never shared');
   assert.equal(chatMcpServers({ chatId: 'c1', projectId: 'p1', agent: 'claude' })[0].http, undefined, 'no folder, no sharing');
   fs.mkdirSync(path.join(root, 'chat'));

@@ -57,6 +57,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
   let writing = Promise.resolve();
   const save = () => {
     const run = async () => {
+      requireUnlocked(); // the last guard: whatever called this, never seal the empty set of a keychain that was not read
       let stored;
       if (sealer) {
         try { stored = { sealed: await sealer.seal(JSON.stringify(secrets)) }; storage = 'keychain'; sealed = stored.sealed; }
@@ -93,6 +94,10 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
     try { const opened = JSON.parse(await sealer.open(sealed)); secrets = opened && typeof opened === 'object' ? opened : {}; locked = false; }
     catch { locked = true; }
   }
+
+  // Every change rewrites the sealed file from `secrets`, which is empty while the keychain has not been read: a change made then would seal an empty
+  // set over the user's keys and tokens. So a change first tries the keychain once more (a slow answer right after an update), and stops while it is locked.
+  const ensureUnlocked = async () => { if (locked) await openSealed(); requireUnlocked(); };
 
   async function migrate() {
     if (!legacyFile) return false;
@@ -166,7 +171,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
     tokenOf(agent, id) { const account = find(agent, id); return account?.kind === 'token' ? secretOf(agent, id) ?? null : null; },
     secretHash(agent, id) { const secret = secretOf(agent, id); return secret ? keyHash(secret) : ''; },
     async addKey(agent, { key, label } = {}) {
-      requireAgent(agent); requireUnlocked();
+      requireAgent(agent); await ensureUnlocked();
       const trimmed = typeof key === 'string' ? key.trim() : '';
       if (!validKey(trimmed)) throw fault('INVALID_INPUT', 'API 키 형식이 올바르지 않습니다. 공백 없이 8자 이상이어야 합니다.');
       const existing = sameSecret(agent, trimmed);
@@ -178,7 +183,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
     },
     // A Claude subscription token from `claude setup-token` (sk-ant-oat…). `identity` is what /api/oauth/profile said about it, if it answered.
     async addToken(agent, { token, label, identity } = {}) {
-      requireAgent(agent); requireUnlocked();
+      requireAgent(agent); await ensureUnlocked();
       if (agent !== 'claude') throw fault('INVALID_INPUT', '구독 토큰은 Claude만 등록할 수 있습니다.');
       const trimmed = typeof token === 'string' ? token.trim() : '';
       if (!validKey(trimmed)) throw fault('INVALID_INPUT', '토큰 형식이 올바르지 않습니다.');
@@ -191,6 +196,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
     },
     // A Codex ChatGPT login in its own CODEX_HOME (`home`, made by codex-home.js). `link`: the auth.json of another CODEX_HOME it uses in place, never a copy.
     async addCodexLogin({ id, home, link, label, identity } = {}) {
+      await ensureUnlocked();
       if (!validId(id) || typeof home !== 'string' || !home) throw fault('INVALID_INPUT', '잘못된 Codex 계정입니다.');
       if (identity?.accountKey && list('codex').some(account => account.identity?.accountKey === identity.accountKey)) throw fault('ACCOUNT_EXISTS', '이미 등록된 ChatGPT 계정입니다.', 409);
       const clean = cleanAccount('codex', { id, kind: 'codex-login', label: text(label, 60) || text(identity?.email, 60) || numbered('ChatGPT 계정', 'codex', 'codex-login'), hint: text(identity?.email || identity?.plan, 80), addedAt: now(), identity, home, link });
@@ -200,6 +206,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
     },
     // A Claude subscription signed in to its own CLAUDE_CONFIG_DIR (`home`, made by account-login.js). The tokens stay in that folder (macOS: its keychain entry).
     async addClaudeLogin({ id, home, label, identity } = {}) {
+      await ensureUnlocked();
       if (!validId(id) || typeof home !== 'string' || !home) throw fault('INVALID_INPUT', '잘못된 Claude 계정입니다.');
       if (identity?.accountKey && list('claude').some(account => account.identity?.accountKey === identity.accountKey)) throw fault('ACCOUNT_EXISTS', `이미 등록된 구독 계정입니다${identity.org ? ` (${identity.org})` : ''}. 같은 이메일이어도 조직이 다르면 따로 추가할 수 있습니다.`, 409);
       const clean = cleanAccount('claude', { id, kind: 'claude-login', label: text(label, 60) || autoLabel('claude', 'claude-login', identity, '구독 계정'), hint: text(identity?.email || identity?.plan, 80), addedAt: now(), identity, home });
@@ -208,6 +215,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
       return publicAccount('claude', clean);
     },
     async update(agent, id, { label, identity } = {}) {
+      await ensureUnlocked();
       requireAgent(agent);
       const account = find(agent, id);
       if (!account) throw fault('NOT_FOUND', '계정을 찾지 못했습니다.', 404);
@@ -221,6 +229,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
     },
     // Removing an account never moves a chat to another one: a chat still pinned to it is asked to pick one at its next start (chat.js ACCOUNT_MISSING).
     async remove(agent, id) {
+      await ensureUnlocked();
       requireAgent(agent);
       if (id === CLI) throw fault('INVALID_INPUT', 'CLI 로그인은 지울 수 없습니다.');
       const account = find(agent, id);
@@ -231,12 +240,14 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
       return account;
     },
     async setDefault(agent, id) {
+      await ensureUnlocked();
       requireAgent(agent);
       if (id !== CLI && !find(agent, id)) throw fault('NOT_FOUND', '계정을 찾지 못했습니다.', 404);
       agents[agent].defaultId = id;
       await save();
     },
     async setCacheTtl(ttl) {
+      await ensureUnlocked();
       if (!CACHE_TTLS.includes(ttl)) throw fault('INVALID_INPUT', '잘못된 캐시 시간입니다.');
       cacheTtl = ttl; await save();
     },

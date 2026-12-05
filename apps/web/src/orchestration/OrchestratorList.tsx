@@ -81,8 +81,8 @@ export function OrchestratorList({ state, selected, compact, onSelect, report }:
   }, []);
   const rename = (item: Orchestrator) => void new Promise<string | null>(resolve => setQuick(previous => { previous?.request.resolve(null); return { key: (previous?.key ?? 0) + 1, request: { kind: 'input', title: '이름 바꾸기', initial: item.title, resolve } }; }))
     .then(title => { if (title?.trim() && title.trim() !== item.title) return orchCall('orch/update', { id: item.id, title: title.trim() }); }).catch(report);
-  // Deleting takes the conversation and the ledger with it, so it asks first.
-  const remove = (item: Orchestrator) => void new Promise<string | null>(resolve => setQuick(previous => { previous?.request.resolve(null); return { key: (previous?.key ?? 0) + 1, request: { kind: 'pick', title: `"${item.title}"의 대화와 기록을 지울까요?`, items: [{ id: 'yes', label: '확인' }, { id: 'no', label: '취소' }], resolve } }; }))
+  // Deleting takes the conversation and the ledger with it, so it asks first, and the safe answer is the first one: Enter alone never deletes.
+  const remove = (item: Orchestrator) => void new Promise<string | null>(resolve => setQuick(previous => { previous?.request.resolve(null); return { key: (previous?.key ?? 0) + 1, request: { kind: 'pick', title: `"${item.title}"의 대화와 기록을 지울까요?`, items: [{ id: 'no', label: '취소' }, { id: 'yes', label: '확인' }], resolve } }; }))
     .then(choice => { if (choice === 'yes') return orchCall('orch/delete', { id: item.id }); }).catch(report);
   const openMenu = (event: React.MouseEvent | React.KeyboardEvent, id: string) => {
     event.preventDefault(); event.stopPropagation();
