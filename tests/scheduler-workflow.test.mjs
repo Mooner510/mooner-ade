@@ -64,6 +64,12 @@ test('conditions: AND and OR groups, JSON paths, a port, a file, the time of day
   assert.equal(await is([{ subject: 'time', op: 'gte', value: '09:00' }, { subject: 'time', op: 'lt', value: '18:00' }, { subject: 'weekday', op: 'in', value: '1,2,3,4,5' }]), true);
   assert.equal(await is([{ mode: 'or', items: [{ subject: 'var', var: 'count', op: 'eq', value: '4' }, { subject: 'var', var: 'count', op: 'eq', value: '3.0' }] }]), true, 'a nested group, numbers compared as numbers');
   assert.throws(() => cleanCondition({ items: [{ subject: 'var', var: 'x', op: 'regex', value: '(' }] }), /정규식/);
+  // A pattern that could run away is refused when saved (a repeat in a repeat, too long) and never matches if it got in anyway; only a value's own keys are read from JSON.
+  for (const value of ['(a+)+$', '(.*)*x', 'a'.repeat(201)]) assert.throws(() => cleanCondition({ items: [{ subject: 'var', var: 'x', op: 'regex', value }] }), /정규식/);
+  assert.equal(await evaluate({ mode: 'and', items: [{ subject: 'var', var: 'x', op: 'regex', value: '(a+)+$' }] }, { ...context, vars: { x: `${'a'.repeat(40)}!` } }), false);
+  assert.equal(jsonAt('{"a":{"b":1}}', 'a.b'), 1);
+  assert.equal(jsonAt('{"a":{"b":1}}', 'a.__proto__'), undefined);
+  assert.equal(jsonAt('{"a":{"b":1}}', 'constructor.name'), undefined);
   assert.throws(() => cleanCondition({ items: [{ subject: 'time', op: 'contains', value: '09:00' }] }), /시각/);
 });
 
