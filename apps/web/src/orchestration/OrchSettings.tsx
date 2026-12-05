@@ -86,7 +86,7 @@ function RunnerRows({ value, onChange }: { value: OrchestrationSettings['runners
 function CompactRows({ value, onChange }: { value: OrchestrationSettings['compact']; onChange(value: OrchestrationSettings['compact']): void }) {
   return <>
     <Row title="자동 요약" hint="러너의 대화가 아래 크기에 닿으면 앞부분을 요약해 이어 갑니다. 끄면 오케스트레이터가 작업 사이에 직접 요약합니다."><Switch label="자동 요약" checked={value.window !== 0} onChange={on => onChange({ ...value, window: on ? 388_000 : 0 })} /></Row>
-    {value.window !== 0 && <Row title="요약하는 크기" hint={`모델이 기억할 수 있는 양이 더 작으면 그쪽을 따릅니다. (${BOUNDS.compactMinK}~${BOUNDS.compactMaxK})`}><Num label="요약하는 크기" unit="천 토큰" value={Math.round(value.window / 1000)} min={BOUNDS.compactMinK} max={BOUNDS.compactMaxK} onCommit={k => onChange({ ...value, window: k * 1000 })} /></Row>}
+    {value.window !== 0 && <Row title="요약하는 크기" hint={`모델의 컨텍스트 창이 더 작으면 그쪽을 따릅니다. (${BOUNDS.compactMinK}~${BOUNDS.compactMaxK})`}><Num label="요약하는 크기" unit="천 토큰" value={Math.round(value.window / 1000)} min={BOUNDS.compactMinK} max={BOUNDS.compactMaxK} onCommit={k => onChange({ ...value, window: k * 1000 })} /></Row>}
     <Row title="쉬는 동안 요약" hint="쉬는 러너를 프롬프트 캐시가 식기 전에 요약해 다음 일을 싸게 시작합니다."><Switch label="쉬는 동안 요약" checked={value.idle} onChange={idle => onChange({ ...value, idle })} /></Row>
   </>;
 }
