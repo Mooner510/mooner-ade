@@ -11,10 +11,23 @@ import { InlineDetail, InlineEditor } from './Inline';
 import { WorkflowGraph } from './WorkflowEditor';
 import { askConfirm, RunControl, schedReport, serviceOff, useNow } from './RunControl';
 import { ScheduleEditor } from './ScheduleEditor';
+import { josa } from './josa';
 import {
   KIND_ICON, KIND_LABEL, MODE_LABEL, schedCall, schedEditable, STATUS_LABEL, took, TRIGGER_LABEL, useRunChanges, when,
   type Command, type Instance, type NodeRun, type Run, type Schedule, type SchedKind, type SchedState
 } from './store';
+
+// A log as text: stderr (marked red by the server) is drawn red; a terminal's other escapes are dropped, not shown as codes.
+function LogText({ text }: { text: string }) {
+  const parts: { text: string; err: boolean }[] = [];
+  let err = false;
+  for (const piece of text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').split(/(\x1b\[[0-9;?]*[A-Za-z])/)) {
+    const code = /^\x1b\[([0-9;?]*)([A-Za-z])$/.exec(piece);
+    if (code) { if (code[2] === 'm') for (const n of (code[1] || '0').split(';')) { if (n === '31' || n === '91') err = true; else if (n === '0' || n === '39') err = false; } continue; }
+    if (piece) parts.push({ text: piece, err });
+  }
+  return <>{parts.map((part, index) => part.err ? <span key={index} className="sched-stderr">{part.text}</span> : part.text)}</>;
+}
 
 const TONE: Record<string, string> = { running: 'work', done: 'done', failed: 'fail', timeout: 'fail', stopped: 'rest', skipped: 'rest', interrupted: 'rest' };
 export const statusChip = (status: Run['status']) => <span className="sched-status" data-tone={TONE[status]}>{STATUS_LABEL[status]}</span>;
@@ -59,7 +72,7 @@ function Schedules({ command, state, onEdit }: { command: Command; state: SchedS
         <span className="sched-sched-main">
           <b>{title}{act && !title.includes(act) && ` ${act}`}</b>
           <small className="sched-cron-line"><code>{schedule.cron}</code>{status?.text && schedule.name && <span>{status.text}</span>}<span>{schedule.zone || '이 컴퓨터 시간대'}</span></small>
-          <small>{status?.ended ? `끝남: ${status.ended.reason}` : status?.next ? `다음 ${when(status.next)}` : schedule.enabled ? '앞으로 실행할 때가 없습니다' : '꺼짐'}{schedule.limits.total ? `, ${status?.used ?? 0}/${schedule.limits.total}회` : status?.used ? `, ${status.used}회 실행` : ''}{status?.backlog ? `, 대기 ${status.backlog}회` : ''}</small>
+          <small>{status?.ended ? `끝남: ${status.ended.reason}` : status?.limited ? `${status.limited.replace(/ 제한에 닿았습니다\.$/, ' 제한에 닿음')}${status.next ? `, 다음 ${when(status.next)}` : ''}` : status?.next ? `다음 ${when(status.next)}` : schedule.enabled ? '앞으로 실행할 때가 없습니다' : '꺼짐'}{schedule.limits.total ? `, ${status?.used ?? 0}/${schedule.limits.total}회` : status?.used ? `, ${status.used}회 실행` : ''}{status?.backlog ? `, 대기 ${status.backlog}회` : ''}</small>
         </span>
         {schedEditable && <><IconButton icon="edit" label="스케줄 편집" onClick={() => onEdit(schedule)} />
           <IconButton icon="trash" label="스케줄 지우기" onClick={() => void askConfirm('스케줄 지우기', `${schedule.name || schedule.cron} 스케줄을 지울까요?`, '지우기').then(yes => yes && schedCall('sched/schedule/delete', { id: schedule.id })).catch(schedReport)} /></>}
@@ -92,7 +105,7 @@ function RunLog({ command, runId, running, onNodes }: { command: Command; runId:
     </div>
     {(run.error || run.reason || (run.note && !run.parent)) && <p className="sched-log-note" data-tone={run.error ? 'fail' : undefined}>{run.error || run.reason || run.note}</p>}
     {run.steps && <ol className="sched-log-steps">{run.steps.map((step, index) => <li key={index} data-tone={step.status === 'failed' ? 'fail' : 'done'}><code>{step.server}.{step.tool}</code> {step.text}</li>)}</ol>}
-    <pre ref={box} className="sched-output" onScroll={event => { const element = event.currentTarget; stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24; }}>{log.output || (run.status === 'running' ? '출력을 기다리는 중…' : '출력이 없습니다.')}</pre>
+    <pre ref={box} className="sched-output" onScroll={event => { const element = event.currentTarget; stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24; }}>{log.output ? <LogText text={log.output} /> : run.status === 'running' ? '출력을 기다리는 중…' : '출력이 없습니다.'}</pre>
   </div>;
 }
 
@@ -133,7 +146,7 @@ function Detail({ command, state, projects, onClose }: { command: Command; state
   useEffect(() => { void loadInstances(); }, [loadInstances, summary?.running]);
   useEffect(() => { if (!summary?.running) return; const timer = setInterval(() => void loadInstances(), 2000); return () => clearInterval(timer); }, [summary?.running, loadInstances]);
   const remove = async () => {
-    if (!await askConfirm('Command 지우기', `${command.name}을(를) 지울까요? 실행 중인 것은 멈추고, 스케줄과 기록도 함께 지웁니다.`, '지우기')) return;
+    if (!await askConfirm('Command 지우기', `${command.name}${josa(command.name, '을/를')} 지울까요? 실행 중인 것은 멈추고, 스케줄과 기록도 함께 지웁니다.`, '지우기')) return;
     await schedCall('sched/command/delete', { id: command.id }); onClose();
   };
   return <div className="sched-detail">

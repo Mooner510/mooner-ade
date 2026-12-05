@@ -4,6 +4,7 @@
 import { fault, text } from '../files.js';
 import { describeCron, localZone, nextRuns, validZone } from './cron.js';
 import { STARTER } from './inline.js';
+import { josa } from './josa.js';
 
 const REMOTE = 'mooner-remote', AGENT = 'scheduler';
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -38,7 +39,7 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
       // What the editor shows under a cron field: the next times and the expression in Korean, or why it cannot be read.
       case 'sched/cron/preview': {
         const zone = typeof input.zone === 'string' ? input.zone.trim() : '';
-        if (!validZone(zone)) return { ok: false, error: `시간대 "${zone.slice(0, 60)}"를 알 수 없습니다.` };
+        if (!validZone(zone)) return { ok: false, error: `시간대 "${zone.slice(0, 60)}"${josa(zone.slice(0, 60), '을/를')} 알 수 없습니다.` };
         try {
           const after = Number.isFinite(input.after) ? input.after : now();
           return { ok: true, text: describeCron(input.cron), next: nextRuns(input.cron, after, zone, Math.min(Math.max(Number(input.count) || 5, 1), 20)), zone: zone || localZone() };
@@ -95,6 +96,8 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
         host.changed?.({ inline: gone.id, removed: true, placements: true });
         return { removed: gone.id };
       }
+      // What an `ade` step can call in that project's window (the editor's lists), with each tool's arguments.
+      case 'sched/tools': return { servers: await host.tools?.({ root: typeof input.root === 'string' ? input.root : '' }) ?? [] };
       case 'sched/run': return executor.start(id(input.id), { trigger: triggerOf(plugin), note: typeof input.note === 'string' ? input.note : undefined });
       case 'sched/stop': return executor.stop(id(input.id), input.runId === undefined ? undefined : id(input.runId, '실행'));
       case 'sched/instances': return { instances: executor.instances(id(input.id)) };

@@ -110,6 +110,20 @@ export function WorkflowGraph({ workflow, run, commands, height = 300 }: { workf
   </div></Lookup.Provider>;
 }
 
+// What the server accepts but is likely a slip: nodes no entry reaches (they never run), and conditions with nothing to check.
+const emptyCondition = (condition?: Condition): boolean => !condition || !condition.items.length || condition.items.every(item => 'items' in item && emptyCondition(item));
+export function workflowWarnings(flow: Workflow): string[] {
+  const reached = new Set<string>(), queue = flow.nodes.filter(node => ENTRIES.includes(node.type)).map(node => node.id);
+  while (queue.length) { const id = queue.pop()!; if (reached.has(id)) continue; reached.add(id); for (const edge of flow.edges) if (edge.from === id) queue.push(edge.to); }
+  const name = (node: WfNode) => `"${node.label || (node.type === 'command' ? node.name : META[node.type].label)}"`;
+  const out: string[] = [];
+  const lone = flow.nodes.filter(node => !reached.has(node.id));
+  if (lone.length) out.push(`${lone.map(name).join(', ')} 노드는 시작에서 이어지지 않아 실행되지 않습니다.`);
+  const empty = flow.nodes.filter(node => (node.type === 'wait' && node.mode === 'condition' && emptyCondition(node.condition)) || (node.type === 'branch' && node.branches?.some(branch => emptyCondition(branch.condition))));
+  if (empty.length) out.push(`${empty.map(name).join(', ')} 노드의 조건이 비어 있습니다.`);
+  return out;
+}
+
 // ---- conditions, as a form ----
 function ConditionEditor({ value, onChange, steps, commands, depth = 0 }: { value: Condition; onChange(value: Condition): void; steps: string[]; commands: Command[]; depth?: number }) {
   const put = (index: number, item: CondItem | Condition) => onChange({ ...value, items: value.items.map((entry, at) => at === index ? item : entry) });
@@ -247,7 +261,7 @@ function Editor({ workflow, commands, self, name, onDone, onClose }: EditorProps
     const exits = handlesOf(next);
     setEdges(list => list.filter(edge => edge.source !== next.id || exits.includes(edge.sourceHandle ?? 'out')));
   };
-  useEffect(() => { if (!note) return; const timer = setTimeout(() => setNote(''), 4000); return () => clearTimeout(timer); }, [note]);
+  useEffect(() => { if (!note) return; const timer = setTimeout(() => setNote(''), note.length > 60 ? 10000 : 4000); return () => clearTimeout(timer); }, [note]);
 
   // A new edge: none into an entry, and one that goes back (its target already reaches its source) gets a limit at once.
   const connect = useCallback((connection: Connection) => {
@@ -263,12 +277,22 @@ function Editor({ workflow, commands, self, name, onDone, onClose }: EditorProps
     if ((type === 'failure' || type === 'finally') && nodes.some(item => item.data.node.type === type)) { setNote(`${META[type].label} 노드는 하나만 둘 수 있습니다.`); return; }
     const area = box.current?.getBoundingClientRect();
     const at = area ? flow.screenToFlowPosition({ x: area.left + area.width / 2 - 80, y: area.top + area.height / 2 - 30 }) : { x: 0, y: 0 };
-    const offset = nodes.length % 5 * 24;
-    const node = blankNode(type, { x: at.x + offset, y: at.y + offset }, steps);
+    // The middle of the view, or the nearest place below or above it (then a column to the right) where it covers no node.
+    const free = (x: number, y: number) => !nodes.some(item => Math.abs(item.position.x - x) < 180 && Math.abs(item.position.y - y) < 100);
+    const spots = Array.from({ length: 40 }, (_, index) => ({ x: at.x + Math.floor(index / 8) * 200, y: at.y + (index % 8 % 2 ? -1 : 1) * Math.ceil(index % 8 / 2) * 104 }));
+    const spot = spots.find(item => free(item.x, item.y)) ?? { x: at.x + nodes.length % 5 * 24, y: at.y + nodes.length % 5 * 24 };
+    const node = blankNode(type, spot, steps);
     setNodes(list => [...list.map(item => ({ ...item, selected: false })), { ...nodeOf(node), selected: true }]);
   };
   const setEdgeMax = (id: string, max: number | undefined) => setEdges(list => list.map(item => item.id === id ? { ...item, data: { ...item.data, max }, label: max ? `최대 ${max}회` : undefined } : item));
-  const done = () => onDone(toWorkflow(nodes, edges, { vars: vars.filter(item => item.name.trim()), timeoutSec }));
+  // What saves but likely is not meant: a node no path reaches, a condition with nothing in it. Said once; a second 적용 applies anyway.
+  const [warned, setWarned] = useState('');
+  const done = () => {
+    const flow = toWorkflow(nodes, edges, { vars: vars.filter(item => item.name.trim()), timeoutSec }), problems = workflowWarnings(flow);
+    const key = problems.join('\n');
+    if (problems.length && warned !== key) { setWarned(key); setNote(`${problems.join(' ')} 그래도 적용하려면 한 번 더 누르세요.`); return; }
+    onDone(flow);
+  };
 
   return <Lookup.Provider value={lookup}>
     <header className="wf-head"><h2 id="wf-title">워크플로 편집</h2><small>{name}</small><span className="spacer" />{note && <span className="wf-note" role="status">{note}</span>}

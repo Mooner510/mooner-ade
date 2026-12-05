@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { createSchedulerStore } from '../apps/local-server/src/scheduler/store.js';
 import { createExecutor, fileInvocation } from '../apps/local-server/src/scheduler/executor.js';
 import { clean } from '../apps/local-server/src/scheduler/model.js';
@@ -58,15 +59,26 @@ test('a run once keeps its output and status, and its rules hold', { skip: !posi
   assert.equal(skipped.status, 'skipped'); assert.match(skipped.reason, /쿨다운/);
   assert.ok(events.some(event => event.run?.status === 'done'));
 
-  const failing = await store.upsert({ kind: 'shell', name: 'fail', shell: { source: 'inline', script: 'echo nope; exit 3' }, notify: { failure: true } });
+  const failing = await store.upsert({ kind: 'shell', name: 'fail', shell: { source: 'inline', script: 'echo nope; echo broken >&2; exit 3' }, notify: { failure: true } });
   const bad = await executor.start(failing.id);
   const ended = await until(async () => (await store.run(failing.id, bad.id))?.status === 'failed' && store.run(failing.id, bad.id));
   assert.equal(ended.exitCode, 3);
+  // stderr is marked red in the log; the last line is read without the mark.
+  assert.match(await store.readOutput(failing.id, bad.id), /\x1b\[31mbroken\n\x1b\[0m/);
+  assert.equal(ended.lastLine, 'broken');
 
   const slow = await store.upsert({ kind: 'shell', name: 'slow', shell: { source: 'inline', script: 'sleep 5', timeoutSec: 1 } });
   const timed = await executor.start(slow.id);
   await assert.rejects(executor.start(slow.id), /끝나지 않았습니다/);
   assert.equal((await until(async () => { const item = await store.run(slow.id, timed.id); return item?.status !== 'running' && item; })).status, 'timeout');
+  // A run that was stopped starts no cooldown.
+  const cooled = await store.upsert({ kind: 'shell', name: 'cool', shell: { source: 'inline', script: 'sleep 5' }, once: { cooldownSec: 60 } });
+  const first = await executor.start(cooled.id);
+  await executor.stop(cooled.id);
+  await until(async () => (await store.run(cooled.id, first.id))?.status === 'stopped');
+  const again = await executor.start(cooled.id);
+  assert.equal(again.status, 'running');
+  await executor.stop(cooled.id);
 });
 
 test('output past the limit keeps its start and its end', { skip: !posix }, async t => {
@@ -78,11 +90,38 @@ test('output past the limit keeps its start and its end', { skip: !posix }, asyn
   assert.match(text, /^HEAD/); assert.match(text, /TAIL\n$/); assert.match(text, /생략/);
 });
 
+test('a terminal run is titled after its Command, ends with its script, and leaves the tab open to read', { skip: !posix }, async t => {
+  const opened = [];
+  // A terminal without a pty: the program runs as given, its stdout is the tab's output, and the tab stays until it is closed.
+  const terminal = ({ file, args, cwd, env }) => {
+    const proc = spawn(file, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] }), tab = { proc, text: '' };
+    opened.push(tab);
+    return { projectId: 'p', id: `term-${opened.length}`, pid: proc.pid, onData: callback => proc.stdout.on('data', chunk => { tab.text += chunk; callback(String(chunk)); }), onExit: callback => proc.on('exit', code => callback({ exitCode: code })), close: () => proc.kill() };
+  };
+  const { store, executor } = setup(t, { terminal });
+  const command = await store.upsert({ kind: 'shell', name: '인사', shell: { source: 'inline', script: 'echo 반가워요; exit 3', terminal: true } });
+  const run = await executor.start(command.id);
+  const ended = await until(async () => { const item = await store.run(command.id, run.id); return item?.status !== 'running' && item; });
+  assert.equal(ended.status, 'failed'); assert.equal(ended.exitCode, 3);
+  const tab = opened[0];
+  assert.match(tab.text, /\x1b\]0;인사\x07/, 'the tab is titled after the Command');
+  assert.match(tab.text, /끝났습니다\(종료 코드 3\)/);
+  assert.equal(tab.proc.exitCode, null, 'the tab is still open');
+  const log = await store.readOutput(command.id, run.id);
+  assert.match(log, /반가워요/); assert.doesNotMatch(log, /633;ade-end/);
+  tab.proc.stdin.end('\n');
+  await until(() => tab.proc.exitCode !== null);
+});
+
 test('only the last runs are kept, with their outputs', { skip: !posix }, async t => {
   const { store, executor } = setup(t);
   const quick = await store.upsert({ kind: 'shell', name: 'q', shell: { source: 'inline', script: 'true' }, once: { concurrent: true } });
   for (let i = 0; i < 7; i++) { const run = await executor.start(quick.id); await until(async () => (await store.run(quick.id, run.id))?.status === 'done'); }
   assert.equal((await store.runs(quick.id)).length, 5);
+  // The limit is read on each write (the app settings change it in place).
+  store.retention.runs = 3;
+  const run = await executor.start(quick.id); await until(async () => (await store.run(quick.id, run.id))?.status === 'done');
+  assert.equal((await store.runs(quick.id)).length, 3);
 });
 
 test('a service stays on until turned off, restarts when it ends by itself, and instances stop one by one', { skip: !posix }, async t => {
@@ -131,6 +170,11 @@ test('ade steps call the tools in order and stop at a failure unless told to go 
   assert.ok(calls.every(call => call.caller === `sched-${run.id}`));
   assert.equal(executor.caller(`sched-${run.id}`), null); // the caller id is good only while the run runs
   assert.match(await store.readOutput(command.id, run.id), /ade_command ok/);
+  // Only steps that go on past a failure: the run is done and says how many failed.
+  const lenient = await store.upsert({ kind: 'ade', name: 'lenient', ade: { steps: [{ server: 'ade_control', tool: 'boom', onFail: 'continue' }, { server: 'ade_control', tool: 'ade_notify' }] } });
+  const second = await executor.start(lenient.id);
+  const passed = await until(async () => { const item = await store.run(lenient.id, second.id); return item?.status !== 'running' && item; });
+  assert.equal(passed.status, 'done'); assert.match(passed.note, /1개 단계가 실패했지만 계속했습니다/);
 });
 
 test('an AI chat run sets the Command\'s mode after opening, sends the prompt and ends with the turn', async t => {

@@ -65,7 +65,7 @@ function validateSettings(settings, invalid) {
   // bypassPermissions is deliberately not a valid default: it must be chosen per chat, never inherited.
   for (const [name, values] of [['chatSendKey', ['enter', 'mod-enter']], ['chatThinkingOpen', ['live', 'always', 'never']], ['chatToolDisplay', ['summary', 'detail']], ['chatWidth', ['narrow', 'default', 'wide', 'full']], ['chatDefaultPermission', ['cli', 'default', 'acceptEdits', 'plan', 'auto']],
     ['chatDefaultEffort', ['auto', 'low', 'medium', 'high', 'xhigh', 'max']], ['terminalBell', ['off', 'visual', 'sound']], ['keymap', ['ade', 'vscode', 'intellij']]]) if (settings[name] !== undefined && !values.includes(settings[name])) invalid();
-  for (const [name, min, max] of [['chatFontSize', 11, 20], ['chatComposerMax', 120, 600], ['uiZoom', 80, 150], ['diffComputeMs', 1000, 20000]])
+  for (const [name, min, max] of [['chatFontSize', 11, 20], ['chatComposerMax', 120, 600], ['uiZoom', 80, 150], ['diffComputeMs', 1000, 20000], ['schedKeepRuns', 20, 5000], ['schedKeepOutputKB', 64, 16384]])
     if (settings[name] !== undefined && !(Number.isInteger(settings[name]) && settings[name] >= min && settings[name] <= max)) invalid();
   if (settings.diffFont !== undefined && !(typeof settings.diffFont === 'string' && settings.diffFont.length <= 200)) invalid();
   // Git tool window

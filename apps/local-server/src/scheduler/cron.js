@@ -3,6 +3,7 @@
 // Times are wall-clock times in an IANA time zone ('' = this machine's). A time a DST change skips does not run; a time it repeats runs once.
 // When both day-of-month and day-of-week are restricted, either matching is enough (as in every cron).
 import { fault } from '../files.js';
+import { josa } from './josa.js';
 
 const ALIASES = { '@yearly': '0 0 1 1 *', '@annually': '0 0 1 1 *', '@monthly': '0 0 1 * *', '@weekly': '0 0 * * 0', '@daily': '0 0 * * *', '@midnight': '0 0 * * *', '@hourly': '0 * * * *' };
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
@@ -19,9 +20,9 @@ const bad = message => fault('INVALID_INPUT', message, 400);
 function value(text, field) {
   const upper = text.toUpperCase(), named = field.names?.indexOf(upper) ?? -1;
   if (named >= 0) return named + field.base;
-  if (!/^\d+$/.test(text)) throw bad(`${field.name} 값 "${text}"을(를) 읽을 수 없습니다.`);
+  if (!/^\d+$/.test(text)) throw bad(`${field.name} 값 "${text}"${josa(text, '을/를')} 읽을 수 없습니다.`);
   const number = Number(text);
-  if (number < field.min || number > field.max) throw bad(`${field.name} 값 ${number}은(는) ${field.min}~${field.max} 사이여야 합니다.`);
+  if (number < field.min || number > field.max) throw bad(`${field.name} 값 ${number}${josa(number, '은/는')} ${field.min}~${field.max} 사이여야 합니다.`);
   return number;
 }
 function field(text, spec) {

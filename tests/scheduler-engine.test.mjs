@@ -93,6 +93,9 @@ test('limits: a full window is skipped once until it frees, the total ends the s
   const first = (await runs(job.id))[0];
   await executor.end(first.id, 'failed'); await settle();
   assert.equal((await store.scheduleState(schedule.id)).used, 1);
+  // The window is full: the next time shown is the first one in the next hour, with why.
+  let shown = (await engine.status())[schedule.id];
+  assert.equal(new Date(shown.next).toISOString(), '2026-12-04T11:00:00.000Z'); assert.match(shown.limited, /이번 시간 1회/);
   await move('2026-12-04T10:50:05Z');
   await move('2026-12-04T10:50:40Z');
   let list = await runs(job.id);

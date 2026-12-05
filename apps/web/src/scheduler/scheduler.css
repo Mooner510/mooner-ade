@@ -112,6 +112,12 @@
 .sched-run-btn:not(:disabled) { color: var(--accent); }
 .sched-run-btn.stop:not(:disabled) { color: var(--error); }
 .sched-run.small .sched-run-btn { height: 24px; padding: 0 8px; font-size: 11.5px; }
+/* A finger needs a bigger target: the board's controls on a touch screen (the phone runs from the board). */
+@media (pointer: coarse) {
+  .quick-tile .sched-run-btn, .sched-run.small .sched-run-btn { height: 36px; min-width: 44px; justify-content: center; padding: 0 12px; }
+  .quick-tile .sched-run-btn .icon { font-size: 16px !important; }
+  .quick-tile input[role=switch] { transform: scale(1.2); }
+}
 .sched-run-count { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--accent-fg); font: 600 10.5px/16px var(--mono); font-style: normal; text-align: center; }
 
 /* editors */
@@ -145,6 +151,12 @@ input.sched-sub { width: 100%; }
 .sched-steps { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; }
 .sched-step { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .sched-step .sched-code.small { width: 100%; }
+.sched-stderr { color: var(--error); }
+.sched-preview-zone { display: block; margin: 1px 0 2px; color: var(--muted); }
+.sched-step-info { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+.sched-step-info.bad { color: var(--error); }
+.sched-step-info code { font-size: 11px; }
+.sched-step-info .set-btn { padding: 2px 8px; font-size: 11.5px; }
 .sched-step-head, .sched-step-foot { display: flex; align-items: center; gap: 6px; }
 .sched-step-head b { width: 20px; color: var(--muted); font-size: 12px; text-align: center; }
 .sched-step-head input { flex: 1; min-width: 0; }
@@ -275,6 +287,10 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .wf-out { position: relative; padding-right: 10px; font-size: 11px; color: var(--muted); min-height: 14px; }
 .wf-out[data-handle=fail] { color: var(--error); }
 .wf-out .react-flow__handle { right: -5px; }
+/* The editor's handles are bigger to aim at, and grow under the pointer. */
+/* (`scale`, not `transform`: the canvas places each handle with a translate.) */
+.wf-canvas .react-flow__handle { width: 11px; height: 11px; border-width: 2px; transition: scale .1s; }
+.wf-canvas .react-flow__handle:hover, .wf-canvas .react-flow__handle.connectingfrom, .wf-canvas .react-flow__handle.valid { scale: 1.4; border-color: var(--accent); background: var(--accent); }
 .wf-edge-fail .react-flow__edge-path { stroke: color-mix(in srgb, var(--error) 70%, var(--muted)); stroke-dasharray: 5 4; }
 .wf-modal { width: min(1400px, 96vw); height: min(900px, 92vh); max-width: none; max-height: none; padding: 0; display: flex; flex-direction: column; }
 .wf-modal[open] { display: flex; }

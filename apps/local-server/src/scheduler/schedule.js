@@ -3,6 +3,7 @@
 import { fault } from '../files.js';
 import { parseCron, validZone } from './cron.js';
 import { COUNTABLE, DEFAULT_COUNT, UNITS } from './limits.js';
+import { josa } from './josa.js';
 
 export const MISSED = ['skip', 'once', 'all'];
 export const SCHEDULE_LIMITS = { schedules: 500, windows: 10 };
@@ -12,12 +13,12 @@ const object = value => value && typeof value === 'object' && !Array.isArray(val
 const when = (value, name) => {
   if (value === undefined || value === null || value === '') return null;
   const at = typeof value === 'number' ? value : Date.parse(String(value));
-  if (!Number.isFinite(at)) throw bad(`${name}을(를) 읽을 수 없습니다.`);
+  if (!Number.isFinite(at)) throw bad(`${name}${josa(name, '을/를')} 읽을 수 없습니다.`);
   return at;
 };
 const count = (value, name, { min = 1, max = 1_000_000 } = {}) => {
   const n = Number(value);
-  if (!Number.isInteger(n) || n < min || n > max) throw bad(`${name}은(는) ${min}에서 ${max} 사이의 정수여야 합니다.`);
+  if (!Number.isInteger(n) || n < min || n > max) throw bad(`${name}${josa(name, '은/는')} ${min}에서 ${max} 사이의 정수여야 합니다.`);
   return n;
 };
 

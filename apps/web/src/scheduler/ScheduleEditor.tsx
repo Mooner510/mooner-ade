@@ -59,7 +59,7 @@ export function ScheduleEditor({ command, schedule, localZone, onClose }: { comm
         <Row title="Cron 식" hint="분 시 일 월 요일"><input type="text" className="sched-cron" aria-label="Cron 식" spellCheck={false} maxLength={200} value={draft.cron} onChange={event => set({ cron: event.target.value })} /></Row>
         <div className="sched-preview" aria-live="polite">
           {!preview ? <small>확인하는 중…</small> : preview.ok
-            ? <><b>{preview.text}</b><ol>{preview.next.map(at => <li key={at}>{new Date(at).toLocaleString('ko-KR', { timeZone: preview.zone, year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}</li>)}{!preview.next.length && <li>앞으로 실행할 때가 없습니다.</li>}</ol></>
+            ? <><b>{preview.text}</b><small className="sched-preview-zone">{preview.zone && preview.zone !== localZone ? `${preview.zone} 시간 기준` : '이 컴퓨터 시간 기준'}</small><ol>{preview.next.map(at => <li key={at}>{new Date(at).toLocaleString('ko-KR', { timeZone: preview.zone, year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}</li>)}{!preview.next.length && <li>앞으로 실행할 때가 없습니다.</li>}</ol></>
             : <p className="setting-note orch-set-error">{preview.error}</p>}
         </div>
         <Row title="시간대" hint={`비우면 이 컴퓨터의 시간대(${localZone})`}><input type="text" aria-label="시간대" list="sched-zones" spellCheck={false} value={draft.zone} placeholder={localZone} onChange={event => set({ zone: event.target.value.trim() })} /></Row>

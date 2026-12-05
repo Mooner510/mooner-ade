@@ -70,9 +70,10 @@ import { createAccess, extraFolder, scopeOf, withinScope } from './orchestration
 import { createClaims } from './orchestration/claims.js';
 import { createNotes } from './orchestration/notes.js';
 import { createChatKeys } from './orchestration/keys.js';
-import { createSchedulerStore } from './scheduler/store.js';
+import { createSchedulerStore, RETENTION } from './scheduler/store.js';
 import { createExecutor } from './scheduler/executor.js';
 import { createSchedRoutes } from './scheduler/routes.js';
+import { josa } from './scheduler/josa.js';
 import { createEngine } from './scheduler/engine.js';
 import { createInlineStore } from './scheduler/inline.js';
 import { formatMessage as busMessage } from '../../desktop/builtin-plugins/agent-bus/bus.mjs';
@@ -324,6 +325,8 @@ const ledger = createUsageLedger({ root: path.join(dataRoot, 'usage-ledger'), de
 let activeProjectId = '', wakatimeBackground = true, terminalShell = '', feedbackAgentTool = true, mcpTrust = {}, idleCompactSetting = { enabled: false, minK: DEFAULT_K };
 // The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md), as saved in the app settings.
 let orchSettings = orchestrationSettings();
+// How much run history the scheduler keeps (docs/SCHEDULER.md "보관"): the store reads this object on each write, so a change applies at once.
+const schedRetention = { ...RETENTION };
 function applyAppState(state) {
   activeProjectId = state?.activeProjectId || '';
   if (feedbackAgentTool !== (state?.settings?.feedbackAgentTool !== false)) { feedbackAgentTool = !feedbackAgentTool; applyMcpServers(); }
@@ -337,6 +340,9 @@ function applyAppState(state) {
   }
   wakatime.configure(state?.settings?.wakatime === true, { ai: state?.settings?.wakatimeAiSync === true });
   wakatimeBackground = state?.settings?.wakatimeBackground !== false;
+  const keep = state?.settings ?? {};
+  schedRetention.runs = Number.isInteger(keep.schedKeepRuns) ? keep.schedKeepRuns : RETENTION.runs;
+  schedRetention.outputBytes = Number.isInteger(keep.schedKeepOutputKB) ? keep.schedKeepOutputKB * 1024 : RETENTION.outputBytes;
 }
 async function readJson(file, fallback) {
   try { return JSON.parse(await fs.readFile(file, 'utf8')); }
@@ -826,7 +832,7 @@ const orchQueue = createQueue({ root: path.join(dataRoot, 'orchestration'), stor
 const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners, reports: orchReports, notes: orchNotes, claims: orchClaims, queue: orchQueue, limits: orchLimits });
 // ---- the scheduler (docs/SCHEDULER.md) ----
 // Commands the user runs from buttons, on a schedule, or through an agent's MCP tool: scripts, services, ADE's own tools, AI chats.
-const schedStore = createSchedulerStore({ root: path.join(dataRoot, 'scheduler') });
+const schedStore = createSchedulerStore({ root: path.join(dataRoot, 'scheduler'), retention: schedRetention });
 // Every window and remote device hears it; `events` (a run that ended) are what a remote plugin turns into a push for a phone that is not connected.
 // An installed plugin on API v4 hears it too, as its contract shapes it (which Command changed, never the run's notices).
 function schedChanged(event = {}) {
@@ -859,19 +865,40 @@ async function schedCallTool({ server, tool, args, command, caller }) {
   const project = root ? await openProject(root) : projects.get(activeProjectId);
   if (!project || project.internal) throw fault('NO_WINDOW', '도구를 실행할 프로젝트 창이 없습니다. 프로젝트를 연 뒤 다시 실행하세요.', 409);
   const found = chatMcpServers({ chatId: caller, projectId: project.id, agent: 'scheduler', cwd: project.root }).find(item => item.name === server);
-  if (!found) throw fault('NOT_FOUND', `MCP 서버 ${server}이(가) 켜져 있지 않습니다.`, 404);
-  const target = mcpHttpServer(found);
-  if (!target) throw fault('CHAT_UNSUPPORTED', `MCP 서버 ${server}은(는) 스케줄러에서 부를 수 없습니다.`, 409);
-  const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...mcpHttpHeaders(found) };
-  const post = async message => {
-    const response = await fetch(target.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', ...message }), signal: AbortSignal.timeout(15 * 60_000) });
-    if (!response.ok) throw fault('TOOL_FAILED', `MCP 서버 ${server}이(가) 거절했습니다(HTTP ${response.status}).`, 502);
+  if (!found) throw fault('NOT_FOUND', `MCP 서버 ${server}${josa(server, '이/가')} 켜져 있지 않습니다.`, 404);
+  if (!mcpHttpServer(found)) throw fault('CHAT_UNSUPPORTED', `MCP 서버 ${server}${josa(server, '은/는')} 스케줄러에서 부를 수 없습니다.`, 409);
+  const post = schedMcpPost(found, 15 * 60_000);
+  await post({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'ade-scheduler', version: appVersion } } });
+  return post({ id: 2, method: 'tools/call', params: { name: tool, arguments: args ?? {} } });
+}
+// One MCP server over HTTP, as a step reaches it: a JSON-RPC request in, its result out.
+function schedMcpPost(found, timeoutMs) {
+  const target = mcpHttpServer(found), headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...mcpHttpHeaders(found) };
+  return async message => {
+    const response = await fetch(target.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', ...message }), signal: AbortSignal.timeout(timeoutMs) });
+    if (!response.ok) throw fault('TOOL_FAILED', `MCP 서버 ${found.name}${josa(found.name, '이/가')} 거절했습니다(HTTP ${response.status}).`, 502);
     const reply = await response.json();
     if (reply?.error) throw fault('TOOL_FAILED', String(reply.error.message ?? '도구 호출에 실패했습니다.'), 502);
     return reply?.result;
   };
-  await post({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'ade-scheduler', version: appVersion } } });
-  return post({ id: 2, method: 'tools/call', params: { name: tool, arguments: args ?? {} } });
+}
+// The tools a step can call in a project's window (the step editor's lists): each MCP server a step reaches, with its tools and their arguments.
+// A server that does not answer in time is left out.
+async function schedTools({ root }) {
+  const project = root ? await openProject(root) : projects.get(activeProjectId);
+  if (!project || project.internal) return [];
+  const servers = chatMcpServers({ chatId: 'sched-tools', projectId: project.id, agent: 'scheduler', cwd: project.root }).filter(item => mcpHttpServer(item));
+  const lists = await Promise.all(servers.map(async found => {
+    try {
+      const post = schedMcpPost(found, 5000);
+      await post({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'ade-scheduler', version: appVersion } } });
+      const tools = (await post({ id: 2, method: 'tools/list', params: {} }))?.tools ?? [];
+      const disabled = new Set(found.disabledTools ?? []);
+      return { server: found.name, tools: tools.filter(item => typeof item?.name === 'string' && !disabled.has(item.name)).slice(0, 200)
+        .map(item => ({ name: item.name, description: String(item.description ?? '').slice(0, 400), input: item.inputSchema && typeof item.inputSchema === 'object' ? item.inputSchema : {} })) };
+    } catch { return null; }
+  }));
+  return lists.filter(Boolean);
 }
 const schedExecutor = createExecutor({ store: schedStore, host: {
   home: () => os.homedir(),
@@ -905,7 +932,7 @@ const schedEngine = createEngine({ store: schedStore, executor: schedExecutor, h
 // Inline plugins: pages in `scheduler/inline/`; one changed outside ADE reaches every frame showing it.
 const schedInline = createInlineStore({ root: path.join(dataRoot, 'scheduler', 'inline'), onChange: id => schedChanged({ inline: id }) });
 void schedInline.start().catch(error => console.warn(`인라인 플러그인 폴더를 지켜보지 못했습니다: ${error.message}`));
-const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, inline: schedInline, host: { changed: schedChanged } });
+const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, inline: schedInline, host: { changed: schedChanged, tools: schedTools } });
 // A runner that works without any output is reported to its orchestrator (runners.js tick), and the spending rules are looked at again (limits.js tick:
 // only for orchestrators with live runners or a stop). The queue keeps its own timer.
 setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();

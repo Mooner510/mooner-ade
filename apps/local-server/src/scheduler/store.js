@@ -15,12 +15,14 @@ import { fault, serial } from '../files.js';
 import { clean, LIMITS } from './model.js';
 import { cleanSchedule, SCHEDULE_LIMITS } from './schedule.js';
 import { cleanPlacement, PLACEMENT_LIMITS } from './placements.js';
-import { workflowLoop } from './workflow.js';
+import { plainText, workflowLoop } from './workflow.js';
+import { josa } from './josa.js';
 
 export const RETENTION = { runs: 200, outputBytes: 1024 * 1024 };
 const ID = /^[A-Za-z0-9-]{8,64}$/;
 
-export function createSchedulerStore({ root, now = Date.now, newId = randomUUID, retention = RETENTION }) {
+// `retention` is read on each write: whoever holds it (the app settings) may change it in place.
+export function createSchedulerStore({ root, now = Date.now, newId = randomUUID, retention = { ...RETENTION } }) {
   const write = serial(), cache = { commands: null, schedules: null, placements: null, state: null, runs: new Map() };
   const file = (...parts) => path.join(root, ...parts);
   const read = async (target, fallback) => {
@@ -78,6 +80,7 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
 
   return {
     root,
+    retention,
     list: async () => [...await commands()].sort((a, b) => a.order - b.order || a.createdAt - b.createdAt),
     get: async id => (await commands()).find(item => item.id === id) ?? null,
     // `by`: 'user' (the window, a remote device), 'agent' (an MCP tool), 'plugin'. Returns the stored Command.
@@ -88,7 +91,7 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
       if (made.kind === 'workflow') {
         const known = new Set(list.map(item => item.id));
         const missing = made.workflow.nodes.find(node => node.type === 'command' && !known.has(node.commandId));
-        if (missing) throw fault('INVALID_INPUT', `단계 "${missing.name}"이(가) 실행할 Command가 없습니다.`);
+        if (missing) throw fault('INVALID_INPUT', `단계 "${missing.name}"${josa(missing.name, '이/가')} 실행할 Command가 없습니다.`);
         const loop = workflowLoop(made, list);
         if (loop) throw fault('INVALID_INPUT', `워크플로가 자기 자신을 실행하게 됩니다: ${loop.join(' → ')}`);
       }
@@ -100,7 +103,7 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
       const found = await need(id);
       if (by === 'agent' && found.chat?.mode === 'bypass') throw fault('FORBIDDEN', 'Bypass 모드인 Command는 사용자만 지울 수 있습니다.', 403);
       const user = (await commands()).find(item => item.kind === 'workflow' && item.id !== id && item.workflow.nodes.some(node => node.type === 'command' && node.commandId === id));
-      if (user) throw fault('SCHED_IN_USE', `워크플로 "${user.name}"이(가) 이 Command를 씁니다. 그 단계를 먼저 빼세요.`, 409);
+      if (user) throw fault('SCHED_IN_USE', `워크플로 "${user.name}"${josa(user.name, '이/가')} 이 Command를 씁니다. 그 단계를 먼저 빼세요.`, 409);
       const next = (await commands()).filter(item => item.id !== id);
       await save(file('commands.json'), next); cache.commands = next;
       const gone = (await schedules()).filter(item => item.commandId === id);
@@ -236,7 +239,7 @@ export function createOutput(target, limit) {
   return {
     async write(text) {
       if (closed || !text) return;
-      const lines = String(text).split(/\r?\n/).map(item => item.trim()).filter(Boolean);
+      const lines = plainText(String(text)).split(/\r?\n/).map(item => item.trim()).filter(Boolean);
       if (lines.length) lastLine = lines.at(-1).slice(0, 300);
       await ready;
       let chunk = Buffer.from(String(text));
