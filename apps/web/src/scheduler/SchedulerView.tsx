@@ -51,11 +51,13 @@ function Schedules({ command, state, onEdit }: { command: Command; state: SchedS
     <h3>스케줄 {schedEditable && <IconButton icon="plus" label="스케줄 더하기" onClick={() => onEdit(null)} />}</h3>
     {!list.length && <p className="sched-empty">스케줄이 없습니다. 버튼이나 AI 에이전트가 실행할 때만 돕니다.</p>}
     <ul className="sched-schedules">{list.map(schedule => {
-      const status = state.scheduleStatus[schedule.id];
+      const status = state.scheduleStatus[schedule.id], title = schedule.name || status?.text || schedule.cron;
+      // A service schedule says what it does, unless its name already does ("매일 밤 서버 끄기" stays as it is).
+      const act = schedule.action === 'off' ? '끄기' : schedule.action === 'on' && command.kind === 'service' ? '켜기' : '';
       return <li key={schedule.id} data-off={!schedule.enabled || Boolean(status?.ended) || undefined}>
         {schedEditable && <input type="checkbox" role="switch" aria-label={`${schedule.name || schedule.cron} 켜기`} checked={schedule.enabled && !status?.ended} onChange={event => void schedCall('sched/schedule/upsert', { schedule: { ...schedule, enabled: event.target.checked } }).catch(schedReport)} />}
         <span className="sched-sched-main">
-          <b>{schedule.name || status?.text || schedule.cron}{schedule.action === 'off' && ' 끄기'}{schedule.action === 'on' && command.kind === 'service' && ' 켜기'}</b>
+          <b>{title}{act && !title.includes(act) && ` ${act}`}</b>
           <small><code>{schedule.cron}</code>{schedule.zone && ` ${schedule.zone}`}{status?.text && schedule.name && ` ${status.text}`}</small>
           <small>{status?.ended ? `끝남: ${status.ended.reason}` : status?.next ? `다음 ${when(status.next)}` : schedule.enabled ? '앞으로 실행할 때가 없습니다' : '꺼짐'}{schedule.limits.total ? `, ${status?.used ?? 0}/${schedule.limits.total}회` : status?.used ? `, ${status.used}회 실행` : ''}{status?.backlog ? `, 대기 ${status.backlog}회` : ''}</small>
         </span>

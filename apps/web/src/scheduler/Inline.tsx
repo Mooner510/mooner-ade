@@ -71,6 +71,12 @@ export const InlineFrame = memo(function InlineFrame({ id, html: draft, place, r
       cause => { if (live) setPage(previous => ({ html: `<p class="err">${errorText(cause).replace(/</g, '&lt;')}</p>`, n: (previous?.n ?? 0) + 1 })); });
     return () => { live = false; };
   }, [id, draft, version]);
+  // The page takes the theme once, when it loads: a widget or a board stays up for days, so a theme change loads it again (main.tsx sets these two).
+  useEffect(() => {
+    const watch = new MutationObserver(() => setPage(previous => previous && { ...previous, n: previous.n + 1 }));
+    watch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-scheme'] });
+    return () => watch.disconnect();
+  }, []);
   const frame = useRef<HTMLIFrameElement>(null), subscribed = useRef(false);
   const seen = useMemo(() => state ? seenOf(state, roots) : [], [state, roots]);
   const seenNow = useRef(seen); seenNow.current = seen;
