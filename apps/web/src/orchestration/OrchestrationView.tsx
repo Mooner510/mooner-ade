@@ -28,7 +28,7 @@ import { TaskReports } from './ReportViewer';
 import { RunnerDrawer } from './RunnerDrawer';
 import { OrchStatusBar } from './StatusBar';
 import { orchBack } from './remote';
-import { closeProject as closeProjectOf, pickTask, refreshOrchestration, useBoard, useOrchView, type BoardRunner, type OrchState, type Orchestrator } from './store';
+import { boardFailure, closeProject as closeProjectOf, pickTask, refreshOrchestration, useBoard, useOrchView, type BoardRunner, type OrchState, type Orchestrator } from './store';
 import './orchestration.css';
 
 // One orchestrator's conversation. Its props stay the same while the board changes, so a board update does not render the chat again.
@@ -185,13 +185,15 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
         <button type="button" role="tab" aria-selected={shownPane === 'board'} onClick={() => setPane('board')}>보드{current.needs > 0 && <em className="mode-count" aria-label={`확인 필요 ${current.needs}개`}>{current.needs}</em>}</button>
       </span>}
     </header>}
+    {!state && !error && <div className="orch-empty" role="status"><span>오케스트레이션을 불러오는 중이에요</span></div>}
+    {error && state && <div className="orch-fail" role="alert"><span>최신 내용을 불러오지 못했어요. 지금 보이는 것은 이전 내용이에요.</span><button type="button" className="secondary" onClick={() => void refreshOrchestration()}>다시 시도</button></div>}
     {error && !state && <div className="orch-fail" role="alert"><span>{error}</span><button type="button" className="secondary" onClick={() => void refreshOrchestration()}>다시 시도</button></div>}
     {nothing && <div className="orch-empty" role="status"><span>아직 오케스트레이터가 없어요. PC나 제어 권한으로 연결한 기기에서 만들 수 있어요.</span></div>}
     {!watching && state && !list.length && <NewOrchestrator first projects={projects} devFolders={devFolders} onDevFolders={saveDevFolders} onDone={onSelect} report={report} />}
     {state && list.length > 0 && <div ref={body} className="orch-body" data-board={hasBoard || undefined} data-float={floating || undefined} data-engaged={(floating && engaged) || undefined} data-unread={(floating && unread && !engaged) || undefined} data-mpane={mobile ? shownPane : undefined}>
       <div className="orch-main">
         {mobile && inbox}
-        {current && <Dashboard orch={current} board={board} detail={showPanel ? open : null} onRunner={readRunner} onTask={openTask} onSettings={() => openOrchConfig(current.id)} report={report} ask={ask} />}
+        {current && <Dashboard orch={current} board={board} failure={boardFailure(current.id)} detail={showPanel ? open : null} onRunner={readRunner} onTask={openTask} onSettings={() => openOrchConfig(current.id)} report={report} ask={ask} />}
       </div>
       <div ref={talk} className="orch-talk" data-agent={current?.agent}
         onFocus={() => setFocusIn(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusIn(false); }}>
