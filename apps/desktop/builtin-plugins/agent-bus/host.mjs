@@ -100,6 +100,13 @@ function onPeerBus(message) {
 
 // ---- what the agents' MCP servers ask --------------------------------------------------------------------------------
 async function handle(request) {
+  // A step of a scheduler Command (docs/SCHEDULER.md) has no chat of its own: the local server confirms it signed that caller, and such a step
+  // may only list the chats and message them (the worktree tools act on the caller's own worktree, which a step does not have).
+  if (request.self?.agent === 'scheduler') {
+    if (request.op !== 'peers' && request.op !== 'send') throw new BusError('A scheduler step can only list chats and send messages.', 'INVALID_INPUT');
+    const step = await api('sched/caller', { projectId: request.self.projectId, chatId: request.self.chatId, key: request.self.key });
+    request = { ...request, self: { chatId: step.id, projectId: step.projectId, agent: 'scheduler', scheduler: true, title: step.title } };
+  }
   if (request.op === 'peers') return bus.peers(request.self);
   if (request.op === 'send') return bus.send(request.self, { to: request.to, message: request.message });
   if (request.op === 'worktree-status') return bus.worktreeStatus(request.self, { chat: request.chat });

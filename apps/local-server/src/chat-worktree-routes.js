@@ -190,7 +190,10 @@ export async function chatWorktreeRoute(action, input, project) {
 // them). `chat/peers` answers it in full: the contract's shape drops what the bus needs (the user's latest message for the "ADE verified" line,
 // and each chat's worktree).
 // The built-in ADE control plugin (apps/desktop/builtin-plugins/ade-control) runs the window's commands and changes settings for an agent (index.js).
-const BUILTIN = { 'ade-control': { 'chat/peers': 'scope', 'ui/command': 'command arg target title path line column model effort background', 'settings/get': '', 'settings/patch': 'settings' }, 'agent-bus': { 'chat/peers': 'scope', 'chat/worktree/status': 'id detail', 'chat/worktree/diff': 'id file', 'chat/worktree/check': 'ids', 'chat/worktree/merge': 'id message by', 'chat/worktree/integrate': 'id from by', 'chat/worktree/list': '' },
+// Both also ask who a scheduler step is (`sched/caller`, index.js): a Command's `ade` steps call their tools without a chat.
+// The built-in scheduler plugin carries an agent's scheduler tools (docs/SCHEDULER.md); the server marks what it saves as the agent's.
+const BUILTIN = { 'ade-control': { 'chat/peers': 'scope', 'ui/command': 'command arg target title path line column model effort background', 'settings/get': '', 'settings/patch': 'settings', 'sched/caller': 'chatId key' }, 'agent-bus': { 'chat/peers': 'scope', 'chat/worktree/status': 'id detail', 'chat/worktree/diff': 'id file', 'chat/worktree/check': 'ids', 'chat/worktree/merge': 'id message by', 'chat/worktree/integrate': 'id from by', 'chat/worktree/list': '', 'sched/caller': 'chatId key' },
+  scheduler: { 'sched/list': '', 'sched/get': 'id', 'sched/command/upsert': 'command', 'sched/command/delete': 'id', 'sched/run': 'id note', 'sched/stop': 'id runId', 'sched/instances': 'id', 'sched/runs': 'id limit', 'sched/run-log': 'id runId' },
   // The built-in orchestrator (docs/ORCHESTRATOR.md) only carries tool calls: which tools the calling chat has, and one call. The server decides both
   // from the chat's own record (index.js `orch/tools`, `orch/tool`).
   orchestrator: { 'orch/tools': 'self', 'orch/tool': 'self name args' } };

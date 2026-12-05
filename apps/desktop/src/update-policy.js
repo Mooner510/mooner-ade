@@ -102,12 +102,15 @@ export function describeFailure(error) {
 // With an update downloaded and waiting, the quit installs it and starts the app again, and the terminals are kept through that restart as for any update
 // restart (whenever they can be kept at all): the plain "종료" would promise an end that does not happen, so it is worded as what it does then.
 export const QUIT_KEEP = '백그라운드로 남기기', QUIT_END = '종료', QUIT_UPDATE = '업데이트하고 다시 시작', QUIT_CANCEL = '취소';
-export function quitPrompt({ open, canKeep, chatsStop, lingerForever, stagedVersion = null }) {
+// `services`: scheduler services that are on (docs/SCHEDULER.md). They never outlive the app, whichever button is pressed.
+export function quitPrompt({ open, services = 0, canKeep, chatsStop, lingerForever, stagedVersion = null }) {
+  const off = services ? `\n\n켜져 있는 스케줄러 지속 실행 ${services}개는 어느 쪽을 골라도 꺼집니다.` : '';
+  const opened = open ? `${open}가 열려 있습니다.` : '';
   const keep = `백그라운드로 남기기: 창을 닫아도 터미널과 채팅은 계속 실행되고, 다음에 앱을 열면 그대로 이어집니다.${lingerForever ? '' : ' (이번에는 30분 동안만 남습니다.)'}${chatsStop ? ' (이번에는 채팅 응답이 중단됩니다. 앱을 한 번 다시 시작하면 채팅도 남길 수 있습니다.)' : ''}`;
   if (!stagedVersion) {
     return {
       buttons: canKeep ? [QUIT_KEEP, QUIT_END, QUIT_CANCEL] : [QUIT_END, QUIT_CANCEL],
-      detail: [`${open}가 열려 있습니다.`, [canKeep && keep, '종료: 터미널과 채팅을 모두 끝냅니다. 대화는 저장되어 나중에 다시 열 수 있습니다.'].filter(Boolean).join('\n')].join('\n\n'),
+      detail: [opened, [canKeep && keep, '종료: 터미널과 채팅을 모두 끝냅니다. 대화는 저장되어 나중에 다시 열 수 있습니다.'].filter(Boolean).join('\n')].filter(Boolean).join('\n\n') + off,
     };
   }
   const update = canKeep
@@ -115,7 +118,7 @@ export function quitPrompt({ open, canKeep, chatsStop, lingerForever, stagedVers
     : `${QUIT_UPDATE}: 받아 둔 업데이트(v${stagedVersion})를 설치하고 앱을 다시 실행합니다. 이 환경에서는 터미널과 채팅이 이어지지 않고 끝납니다. 대화는 저장되어 나중에 다시 열 수 있습니다.`;
   return {
     buttons: canKeep ? [QUIT_KEEP, QUIT_UPDATE, QUIT_CANCEL] : [QUIT_UPDATE, QUIT_CANCEL],
-    detail: [`${open}가 열려 있습니다.`, [canKeep && `${keep} 받아 둔 업데이트(v${stagedVersion})는 설치하지 않고 다음에 종료할 때로 미룹니다.`, update].filter(Boolean).join('\n')].join('\n\n'),
+    detail: [opened, [canKeep && `${keep} 받아 둔 업데이트(v${stagedVersion})는 설치하지 않고 다음에 종료할 때로 미룹니다.`, update].filter(Boolean).join('\n')].filter(Boolean).join('\n\n') + off,
   };
 }
 

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, powerMonitor, safeStorage, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, safeStorage, screen, shell } from 'electron';
 import { createActivity } from './activity.js';
 import { setupAttention } from './attention.js';
 import { spawn } from 'node:child_process';
@@ -215,6 +215,8 @@ function startServer() {
     child.on('message', message => {
       if (server !== child) return;
       if (message?.type === 'plugin/workspace') plugins?.fromServer(message);
+      // A scheduler run that ended or waits for the person (docs/SCHEDULER.md): an OS notification; a click brings the window forward.
+      else if (message?.type === 'notify' && typeof message.title === 'string') notifyFromServer(message);
       // Feedback submissions go out through the plugin that declared `feedback` (docs/PLUGINS.md); the answer goes back by id.
       // Where the feedback sent through the account has got to: the same way round (a plugin that can answer, else "unsupported").
       else if (message?.type === 'feedback/status-query' && Number.isSafeInteger(message.id) && Array.isArray(message.keys)) {
@@ -258,7 +260,23 @@ function startServer() {
 
 // Graceful stop lets the server save state and release the project lock; SIGKILL after 5 s. `keep: false` (a plain quit) ends the chat
 // agents instead of leaving them in the pty-host for the next server.
-function stopServer({ keep = true, clearChatText = !keep } = {}) {
+// Kept referenced until closed, or the click handler can be collected.
+const serverNotices = new Set();
+function notifyFromServer({ title, body }) {
+  if (!Notification.isSupported()) return;
+  const notification = new Notification({ title: title.slice(0, 120), body: String(body ?? '').slice(0, 200) });
+  serverNotices.add(notification);
+  notification.on('close', () => serverNotices.delete(notification));
+  notification.on('click', () => {
+    serverNotices.delete(notification);
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show(); mainWindow.focus();
+  });
+  notification.show();
+}
+// `quit`: the app quits (the scheduler's services end with it); a dev reload replaces only the server and leaves them running in the pty-host.
+function stopServer({ keep = true, clearChatText = !keep, quit = false } = {}) {
   if (!server) return Promise.resolve();
   const child = server;
   return new Promise(resolve => {
@@ -266,7 +284,7 @@ function stopServer({ keep = true, clearChatText = !keep } = {}) {
     // and a new server started earlier fails to open those projects. SIGTERM would only re-enter its running shutdown.
     const timer = setTimeout(() => child.kill('SIGKILL'), 5000);
     child.once('exit', () => { clearTimeout(timer); resolve(); });
-    if (child.connected) child.send({ type: 'shutdown', keep, clearChatText }, error => { if (error) child.kill(); }); else child.kill();
+    if (child.connected) child.send({ type: 'shutdown', keep, clearChatText, quit }, error => { if (error) child.kill(); }); else child.kill();
   });
 }
 
@@ -625,7 +643,7 @@ if (storageCheck) {
   const quitNow = () => {
     quitting = true;
     // Linger is set before the server lets go of the terminals; shutdown after it has saved the sessions it reads from them.
-    const steps = keepTerminalsOnQuit ? [releasePtyHost, () => stopServer({ clearChatText: leftInBackground })] : [() => stopServer({ keep: false }), releasePtyHost];
+    const steps = keepTerminalsOnQuit ? [releasePtyHost, () => stopServer({ clearChatText: leftInBackground, quit: true })] : [() => stopServer({ keep: false, quit: true }), releasePtyHost];
     void steps.reduce((chain, step) => chain.then(step).catch(error => console.warn(error.message)), Promise.resolve()).finally(() => app.quit());
   };
   // Quitting with terminals or chat agents running asks whether to end them or leave them running in the pty-host (the background), where the
@@ -634,11 +652,11 @@ if (storageCheck) {
   async function confirmQuit() {
     if (keepTerminalsOnQuit) return true;
     const report = await serverBusy().catch(() => null), live = report?.live;
-    if (!live?.terminals && !live?.chats) return true;
+    if (!live?.terminals && !live?.chats && !live?.services) return true;
     const canKeep = Boolean(ptyHostInfo && report.keepsTerminals), chatsStop = live.chats > 0 && !report.keepsChats;
     const open = [live.terminals && `터미널 ${live.terminals}개`, live.chats && `채팅 ${live.chats}개${live.answering ? `(응답 중 ${live.answering}개)` : ''}`].filter(Boolean).join('와 ');
     // With an update waiting, quitting installs it and starts the app again (terminals stay), so the question says that instead of "종료".
-    const { detail, buttons } = quitPrompt({ open, canKeep, chatsStop, lingerForever: Boolean(ptyHostInfo?.features?.includes('linger-forever')), stagedVersion: stagedUpdateVersion() });
+    const { detail, buttons } = quitPrompt({ open, services: live.services ?? 0, canKeep, chatsStop, lingerForever: Boolean(ptyHostInfo?.features?.includes('linger-forever')), stagedVersion: stagedUpdateVersion() });
     const window = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
     const { response } = await dialog.showMessageBox(...(window ? [window] : []), { type: 'question', buttons, defaultId: buttons.length - 1, cancelId: buttons.length - 1, title: '무너에이드', message: '무너에이드를 종료할까요?', detail });
     if (buttons[response] === QUIT_CANCEL) return false;

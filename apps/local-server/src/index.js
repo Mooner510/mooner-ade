@@ -36,7 +36,7 @@ import { createTerminalStatus } from './terminal-status.js';
 import { createTerminalBuffer } from './terminal-buffer.js';
 import { createTerminalSize, typedInput, validSize } from './terminal-size.js';
 import { watchProjectFiles } from './project-watch.js';
-import { mcpServers as agentMcpServerList, readLiveClaudeSession, readTerminalSession, seedTerminalSession, setAgentMcpServers, setChatKey, setMcpGateway, syncClaudeSession, terminalAgentCommand, terminalSessionShell } from './terminal-sessions.js';
+import { chatMcpServers, mcpHttpHeaders, mcpHttpServer, mcpServers as agentMcpServerList, readLiveClaudeSession, readTerminalSession, seedTerminalSession, setAgentMcpServers, setChatKey, setMcpGateway, syncClaudeSession, terminalAgentCommand, terminalSessionShell } from './terminal-sessions.js';
 import { listCliSessions, importCliSession, defaultClaudeDir } from './cli-sessions.js';
 import { importCursorCliSession, readCodexConversation, readCursorConversation } from './cli-conversations.js';
 import { cursorConfigDir, forkCursorSession, listCursorSessions } from './cursor-sessions.js';
@@ -70,6 +70,9 @@ import { createAccess, extraFolder, scopeOf, withinScope } from './orchestration
 import { createClaims } from './orchestration/claims.js';
 import { createNotes } from './orchestration/notes.js';
 import { createChatKeys } from './orchestration/keys.js';
+import { createSchedulerStore } from './scheduler/store.js';
+import { createExecutor } from './scheduler/executor.js';
+import { createSchedRoutes } from './scheduler/routes.js';
 import { formatMessage as busMessage } from '../../desktop/builtin-plugins/agent-bus/bus.mjs';
 import { finishLine, sharedGitState } from './orchestrator.js';
 import { headOf as taskHead, taskMark } from './orchestration/changes.js';
@@ -563,7 +566,7 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     accounts: chatAccounts(agent), trusted: () => mcpTrust[agent] ?? [], idleCompact: () => idleCompactSetting, spend: apiSpend,
     // The chat's own account decides its plan usage and limits: two chats of one project on different accounts read different numbers.
     readUsage: (provider, options) => verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: project.chats.get(id)?.accountId?.() ?? undefined }), cursorModels: agent === 'cursor' ? dir => cursorModels.bind(cursorModels.key(dir, agentKeys.signature('cursor'))) : null,
-    onEvent: event => { chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); },
+    onEvent: event => { chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); },
     // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
     guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
     prepare: chatLaunchFiles(dataRoot), recover: () => checkAgents({ force: true }), defaults, chatText,
@@ -819,6 +822,82 @@ const orchQueue = createQueue({ root: path.join(dataRoot, 'orchestration'), stor
   changed: orchChanged
 } });
 const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners, reports: orchReports, notes: orchNotes, claims: orchClaims, queue: orchQueue, limits: orchLimits });
+// ---- the scheduler (docs/SCHEDULER.md) ----
+// Commands the user runs from buttons, on a schedule, or through an agent's MCP tool: scripts, services, ADE's own tools, AI chats.
+const schedStore = createSchedulerStore({ root: path.join(dataRoot, 'scheduler') });
+// Every window and remote device hears it; `events` (a run that ended) are what a remote plugin turns into a push for a phone that is not connected.
+function schedChanged(event = {}) {
+  const message = { type: 'sched/changed', ...event };
+  for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, message);
+}
+// An OS notification on this PC (the app shows it), and the same news for a phone.
+const NOTICE_KIND = { done: 'done', attention: 'needs', on: 'on', off: 'off' };
+function schedNotify(notice) {
+  const title = String(notice.title ?? '').slice(0, 120), body = String(notice.body ?? '').slice(0, 200);
+  if (process.connected) process.send({ type: 'notify', title, body }, () => {});
+  schedChanged({ commandId: notice.commandId, events: [{ kind: NOTICE_KIND[notice.status] ?? 'failed', title, body, ...(notice.runId && { runId: notice.runId }) }] });
+}
+// A terminal tab for a Command that runs "in a terminal": in its project's window, else the window's active project. The script is the terminal's own
+// program, so the tab ends when the script does.
+async function schedTerminal({ root, cwd, file, args, env, title }) {
+  const project = root ? await openProject(root) : projects.get(activeProjectId);
+  if (!project || project.internal || project.headless) throw fault('NO_WINDOW', '터미널을 열 프로젝트가 없습니다. 프로젝트를 연 뒤 다시 실행하세요.', 409);
+  if (project.terminals.size + project.openingTerminals >= 32) throw fault('TERMINAL_LIMIT', '프로젝트당 최대 32개 터미널을 지원합니다.');
+  const id = randomUUID();
+  const native = await project.runtime.terminal.open({ shell: file, cwd, args, env: { ConEmuANSI: 'ON', WT_SESSION: '', TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MoonerADE', ...env }, meta: { projectId: project.id, id, cwd, startedAt: Date.now() } });
+  registerTerminal(project, id, native, cwd);
+  broadcast(project, { type: 'sched/terminal', id, cwd, title });
+  return { projectId: project.id, id, pid: native.pid, onData: callback => native.onData(callback), onExit: callback => native.onExit(callback), close: () => native.close() };
+}
+// One MCP tool call of an `ade` step, over the same HTTP endpoint a chat's agent uses. The built-in ADE control and agent bus plugins learn the
+// caller is a running step from `sched/caller` (its id is signed like a chat's); a plugin's own server is reached through the gateway.
+async function schedCallTool({ server, tool, args, command, caller }) {
+  const root = command.scope.type === 'project' ? command.scope.root : command.ade.project;
+  const project = root ? await openProject(root) : projects.get(activeProjectId);
+  if (!project || project.internal) throw fault('NO_WINDOW', '도구를 실행할 프로젝트 창이 없습니다. 프로젝트를 연 뒤 다시 실행하세요.', 409);
+  const found = chatMcpServers({ chatId: caller, projectId: project.id, agent: 'scheduler', cwd: project.root }).find(item => item.name === server);
+  if (!found) throw fault('NOT_FOUND', `MCP 서버 ${server}이(가) 켜져 있지 않습니다.`, 404);
+  const target = mcpHttpServer(found);
+  if (!target) throw fault('CHAT_UNSUPPORTED', `MCP 서버 ${server}은(는) 스케줄러에서 부를 수 없습니다.`, 409);
+  const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...mcpHttpHeaders(found) };
+  const post = async message => {
+    const response = await fetch(target.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', ...message }), signal: AbortSignal.timeout(15 * 60_000) });
+    if (!response.ok) throw fault('TOOL_FAILED', `MCP 서버 ${server}이(가) 거절했습니다(HTTP ${response.status}).`, 502);
+    const reply = await response.json();
+    if (reply?.error) throw fault('TOOL_FAILED', String(reply.error.message ?? '도구 호출에 실패했습니다.'), 502);
+    return reply?.result;
+  };
+  await post({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'ade-scheduler', version: appVersion } } });
+  return post({ id: 2, method: 'tools/call', params: { name: tool, arguments: args ?? {} } });
+}
+const schedExecutor = createExecutor({ store: schedStore, host: {
+  home: () => os.homedir(),
+  shell: id => resolveShell(id || terminalShell),
+  env: () => ({ ...process.env, ...pluginEnv() }),
+  // Services run in the pty-host so a server restart (an update, a dev reload) does not end them; the app's quit does (shutdown).
+  spawnProc: (file, args, options) => chatProcHost && !ptyHostLost ? ptyHost.spawnProc(file, args, options) : null,
+  attachProc: key => ptyHost && !ptyHostLost ? ptyHost.attachProc(key, 0) : Promise.reject(new Error('pty-host disconnected')),
+  listProcs: () => ptyHost && !ptyHostLost ? ptyHost.listProcs() : [],
+  terminal: schedTerminal,
+  chatProject: root => openProject(root, { headless: true }),
+  openChat: (project, chatId, options) => project.chatOpen(async () => project.chats.get(chatId) ?? openChat(project, chatId, options)),
+  chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
+  closeChat: (project, chatId) => project.chatOpen(async () => {
+    const chat = project.chats.get(chatId);
+    if (chat) { project.chats.delete(chatId); await chat.close(); }
+    if (project.headless && !project.chats.size && !project.terminals.size) await closeProject(project, { force: true }).catch(() => {});
+  }),
+  account: async (agent, id) => {
+    if (id !== undefined && !agentKeys.get(agent, id)) throw fault('NOT_FOUND', `${agent} 계정 "${id}"을(를) 찾을 수 없습니다.`, 404);
+    const account = id ?? agentKeys.defaultId(agent);
+    if (!account) throw fault('API_KEY_MISSING', `${agent} 계정이 없습니다. 설정 → AI 툴에서 등록하세요.`, 409);
+    return { account, auth: agentKeys.authOf(agent, account) };
+  },
+  callTool: schedCallTool,
+  notify: schedNotify,
+  changed: schedChanged
+} });
+const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, host: { changed: schedChanged } });
 // A runner that works without any output is reported to its orchestrator (runners.js tick), and the spending rules are looked at again (limits.js tick:
 // only for orchestrators with live runners or a stop). The queue keeps its own timer.
 setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
@@ -1484,6 +1563,14 @@ async function route(action, input, project, plugin = null) {
     return callTool(caller, text(input.name, '도구 이름', 64), input.args && typeof input.args === 'object' ? input.args : {});
   }
   if (action.startsWith('orch/')) return orchRoute(action, input, plugin);
+  // A running `ade` step calls ADE control or the agent bus with an id this server signed (schedCallTool): those plugins ask here who it is.
+  if (action === 'sched/caller') {
+    if (plugin !== 'ade-control' && plugin !== 'agent-bus') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+    const projectId = String(input.projectId ?? ''), chatId = String(input.chatId ?? ''), found = chatKeys.valid(projectId, chatId, input.key) ? schedExecutor.caller(chatId) : null;
+    if (!found) throw fault('NOT_A_CHAT', 'This call does not come from a running scheduler step.', 403);
+    return { id: chatId, projectId, agent: 'scheduler', title: found.command.name };
+  }
+  if (action.startsWith('sched/')) return schedRoute(action, input, plugin);
   if (action === 'recent/remove') {
     const root = text(input.root, '프로젝트 경로');
     return registryWrite(async () => {
@@ -2662,6 +2749,7 @@ applyAppState(await readJson(path.join(dataRoot, 'app-state.json'), null));
 void orchRunners.recover().catch(error => console.warn(`러너를 다시 열지 못했습니다: ${error.message}`)).then(() => orchRunners.sweep()).catch(() => {}).then(() => orchInbox.recover()).then(() => orchClaims.recover()).catch(() => {})
   // What came due while ADE was closed runs now, once the runners are back.
   .then(() => orchQueue.recover()).catch(error => console.warn(`예약한 작업을 실행하지 못했습니다: ${error.message}`));
+void schedExecutor.recover().catch(error => console.warn(`스케줄러 실행을 이어받지 못했습니다: ${error.message}`));
 applyMcpServers();
 const agentWorking = project => [...project.terminals.values()].some(terminal => !terminal.exited && terminal.status.status?.state === 'working')
   || [...project.chats.values()].some(chat => chat.working());
@@ -2802,7 +2890,7 @@ async function busyReport() {
   const kept = [];
   // `live`: what quitting would end (or leave running in the background), for the app's quit question.
   const running = chats.filter(item => item.chat.running);
-  const liveCount = { terminals: live.length, chats: running.length, answering: running.filter(item => chatBusy(item.chat)).length };
+  const liveCount = { terminals: live.length, chats: running.length, answering: running.filter(item => chatBusy(item.chat)).length, services: schedExecutor.running().filter(item => item.kind === 'service').length };
   const report = () => ({ busy: reasons.length + kept.length > 0, keepsTerminals, keepsChats, live: liveCount, reasons: [...reasons, ...kept.map(item => keepsTerminals ? { ...item, keeps: true } : item)] });
   if (!live.length) return report();
   const table = await processTable(live.filter(item => item.terminal.native.pid).map(item => item.terminal.native.pid)).catch(() => null);
@@ -2859,10 +2947,12 @@ async function syncSessionsBeforeExit() {
   await Promise.race([Promise.all(syncs), new Promise(resolve => setTimeout(resolve, 2000).unref())]);
 }
 // `keep: false` (the user quit the app): chats end instead of being left to the next server. Anything else (update, dev reload, background) keeps them.
-async function shutdown({ keep = true, clearChatText = !keep } = {}) {
+// `quit`: the app itself quits (not a dev reload or an update that replaces only this server): the scheduler's services end with it.
+async function shutdown({ keep = true, clearChatText = !keep, quit = true } = {}) {
   if (closing) return; closing = true; clearInterval(sshTimer); clearInterval(remoteTimer); clearInterval(wakatimeTimer); clearInterval(lockTimer); clearInterval(pasteTimer); clearInterval(pluginBufferTimer); feedbackQueue.stop(); feedbackProgress?.stop();
   clearInterval(chatTextTimer);
   await chatText.stop(clearChatText).catch(error => console.warn(`채팅 임시 파일 정리 실패: ${error.message}`));
+  await schedExecutor.shutdown({ stopServices: quit }).catch(error => console.warn(`스케줄러 실행 정리 실패: ${error.message}`));
   verifyPlugins?.close();
   for (const client of [...pluginSessions.values()]) client.close();
   await syncSessionsBeforeExit();
@@ -2882,7 +2972,7 @@ process.on('uncaughtException', error => console.error(`처리되지 않은 오�
 process.on('unhandledRejection', error => console.error(`처리되지 않은 거부: ${error?.stack || error}`));
 // The app asks over IPC because Windows has no SIGTERM for child processes.
 function fromApp(message) {
-  if (message?.type === 'shutdown') void shutdown({ keep: message.keep !== false, clearChatText: message.clearChatText }).finally(() => process.exit(0));
+  if (message?.type === 'shutdown') void shutdown({ keep: message.keep !== false, clearChatText: message.clearChatText, quit: message.quit !== false }).finally(() => process.exit(0));
   else if (message?.type === 'busy?') {
     const answer = report => process.send?.({ type: 'busy', id: message.id, ...report });
     busyReport().then(answer, error => answer({ busy: true, reasons: [{ project: '', terminal: '', kind: 'unknown', detail: error.message }] }));

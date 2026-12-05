@@ -1,0 +1,165 @@
+# 스케줄러
+
+사용자가 정의한 **Command**를 버튼, 스케줄, AI 에이전트가 실행하고 그 결과를 기록합니다. 이 문서는 지금까지 들어간 부분(서버 코어와 AI 에이전트용 도구)을 설명하고, 이후 단계(스케줄, 화면, 빠른 실행, 워크플로, 인라인 플러그인)가 들어올 때 함께 늘어납니다.
+
+## 용어
+
+| 용어 | 뜻 |
+| --- | --- |
+| Command | 실행할 일 하나. 종류는 셸 1회(`shell`), 지속 실행(`service`), ADE 기능(`ade`), AI 채팅(`chat`) |
+| 실행(run) | Command를 한 번 실행한 기록. 상태, 계기, 시각, 종료 코드, 출력이 남습니다 |
+| 인스턴스 | 켜져 있는 지속 실행 하나. 중복 실행을 허용하면 여러 개가 켜질 수 있습니다 |
+| 계기(trigger) | 실행을 시작한 쪽: `button`(사람), `schedule`, `agent`, `remote`, `plugin`, `workflow` |
+
+## 구조
+
+- **상태와 실행은 로컬 서버에 있습니다**(`apps/local-server/src/scheduler/`).
+  - `model.js`: Command 검사와 기본값.
+  - `store.js`: 저장과 보관.
+  - `executor.js`: 실행.
+  - `routes.js`: `sched/*` 요청.
+- **내장 플러그인 `scheduler`**(`apps/desktop/builtin-plugins/scheduler/`)는 채팅의 AI 에이전트에게 도구를 주는 전송 계층이고 상태가 없습니다. 오케스트레이터 플러그인과 같은 구조입니다(HTTP MCP, 터미널용 stdio MCP와 루프백 소켓).
+- 변경이 있을 때마다 서버는 창과 `mooner-remote`에 `sched/changed`(`{ commandId, run?, notice? }`)를 보냅니다.
+
+## 저장
+
+`<데이터 폴더>/scheduler/` 아래에 둡니다. 파일은 0600, 쓰기는 임시 파일 후 이름 바꾸기, 같은 파일의 쓰기는 차례로 합니다.
+
+- `commands.json`: Command 목록.
+- `state.json`: 같은 채팅을 이어 쓰는 AI 채팅 Command의 채팅 위치.
+- `runs/<commandId>.jsonl`: 실행 기록. 덧붙이기만 하고, 읽을 때 id로 합칩니다.
+- `runs/<commandId>/<runId>.log`: 실행 출력.
+
+보관 한도는 Command마다 최근 200회, 출력은 실행당 1MB입니다. 한도를 넘는 출력은 앞쪽 절반과 끝쪽 절반을 남기고 가운데를 생략했다는 줄을 넣습니다. 자를 때 글자를 쪼개지 않습니다. 오래된 실행은 그 출력 파일과 함께 지웁니다.
+
+## Command 종류
+
+모든 종류에 이름, 범위(전역 또는 프로젝트 `root`), 설명, 결과 알림(성공·실패 각각, 기본은 실패만)이 있습니다. 지속 실행을 뺀 종류에는 1회성 규칙(`once`)이 있습니다.
+
+- `concurrent`: 실행 중일 때 또 실행할 수 있는지.
+- `cooldownSec`: 쿨다운. 실행 시작 시각부터 셉니다.
+
+규칙에 막히면 사람·AI 에이전트·원격·플러그인이 시작한 실행은 `SCHED_BLOCKED`(409)로 거절됩니다. 스케줄과 워크플로가 시작한 실행은 이유와 함께 `skipped`로 기록됩니다.
+
+### 셸 1회 (`shell`)
+
+- 인라인 스크립트 또는 파일 경로와 인자.
+- 파일은 확장자로 인터프리터를 고릅니다(`executor.js` `fileInvocation`):
+  - `.ps1`: 고른 셸이 PowerShell이면 그 셸, 아니면 `pwsh`(Windows는 `powershell.exe`). `-NoProfile -ExecutionPolicy Bypass -File`로 실행합니다.
+  - `.bat`, `.cmd`: `cmd /d /s /c`.
+  - `.sh`, `.bash`: bash. `.zsh`: zsh.
+  - 그 밖의 파일은 직접 실행합니다.
+- 셸, 작업 폴더, 환경 변수, 제한 시간(기본 600초)을 정합니다.
+- 기본 출력은 읽기 전용 로그입니다. "터미널에서 실행"을 고르면 프로젝트 창에 터미널 탭으로 열리고(`sched/terminal` 이벤트), 실행 기록에는 PID와 터미널 id가 남습니다.
+
+### 지속 실행 (`service`)
+
+ssh 포트 포워딩처럼 켜 두는 명령입니다. 셸 1회와 같은 실행 항목에 다음이 더해집니다.
+
+- 중복 실행 허용(`multi`).
+- 자동 재시작(`restart`: 켜기, 간격, 최대 횟수). 재시작할 때 출력에 `[ADE] … 다시 시작합니다(n/max).` 줄을 남깁니다.
+- 켜기와 끄기 각각의 확인 창 문구(`confirm`, `confirmText`)와 알림 문구(`notify`, `notifyText`).
+
+동작 방식:
+
+- 프로세스는 pty-host에 `meta: { kind: 'sched', commandId, runId }`로 띄웁니다. 개발 중 서버가 다시 시작해도 계속 돌고, 새 서버가 `runId`로 다시 붙입니다(`recover`).
+- **앱을 종료하면 항상 끕니다.** "백그라운드로 남기기"를 골라도 끕니다. 종료 확인 창에 켜진 지속 실행 개수와 함께 꺼진다는 줄이 나옵니다(`update-policy.js` `quitPrompt`의 `services`).
+- 앱 종료와 개발 중 다시 불러오기는 main이 서버에 보내는 `quit` 값으로 구분합니다.
+
+### ADE 기능 (`ade`)
+
+단계 목록이며, 분기는 없습니다. 각 단계에는 다음을 정합니다.
+
+- 서버(`ade_control`, `agent_bus`, 플러그인 MCP 이름), 도구, JSON 인자.
+- 단계 뒤 대기.
+- 실패 시 멈춤 또는 계속.
+
+서버는 내장 플러그인의 MCP HTTP 엔드포인트에 `tools/call`을 직접 보냅니다. 핸들러를 다시 만들지 않기 위해서입니다.
+
+- 호출자는 채팅 대신 `sched-<runId>`라는 **스케줄러 호출자**이고, 서버가 서명한 키를 헤더에 담습니다.
+- 내장 플러그인은 `sched/caller`(ade-control과 agent-bus에만 열림)로 이 호출자가 지금 실행 중인지 확인합니다. 실행이 끝나면 그 호출자 id는 더 쓸 수 없습니다.
+- agent-bus에서 스케줄러 호출자는 `list_peers`와 `send_message`만 쓸 수 있습니다.
+
+### AI 채팅 (`chat`)
+
+고정 프롬프트를 AI 채팅에 보냅니다. 정하는 항목:
+
+- Provider, Model, Effort, 계정.
+- 폴더. 전역 Command는 반드시 정해야 합니다.
+- 워크트리 사용 여부.
+- 채팅 대상: 매번 새 채팅, 또는 같은 채팅 이어 쓰기.
+- 응답 대기 한도(`waitMin`, 기본 30분)와 전체 제한 시간.
+
+**모드**는 드롭다운 하나로 고르며, 각 에이전트에서 이렇게 바뀝니다.
+
+| 모드 | Claude | Codex | Cursor |
+| --- | --- | --- | --- |
+| 계획 | `plan` | `plan` | `plan` |
+| 질문 | — | — | `ask` |
+| 자동 | `auto` | `auto` | `default` |
+| Bypass | `bypassPermissions` | `bypassPermissions` | `default` + 모두 실행 |
+
+샌드박스는 두지 않습니다. Codex는 `danger-full-access`, Cursor는 `disabled`로 둡니다.
+
+실행 순서:
+
+1. 프로젝트를 창 없이 엽니다(`openProject(root, { headless: true })`).
+2. 채팅을 엽니다.
+3. **연 다음에** 계정, 모델, 모드, 샌드박스, 워크트리를 `chat.set`으로 맞춥니다. 프로젝트의 마지막 선택이 기본값을 덮기 때문입니다.
+4. 프롬프트를 `by: 'ade'`로 보냅니다.
+5. 첫 턴의 `result`로 끝납니다. 마지막 답은 출력에 남습니다.
+
+턴 중 승인이나 질문이 뜨면 OS 알림을 한 번 보내고 `waitMin`까지 기다립니다. 그 뒤에는 턴을 멈추고 `timeout`으로 기록합니다. 새 채팅은 끝나면 닫고 기록은 남깁니다. 이어 쓰는 채팅이 아직 작업 중이면 `CHAT_BUSY`로 시작하지 않습니다.
+
+**Bypass는 사람만 정합니다.**
+
+- AI 에이전트(내장 플러그인 `scheduler`의 요청)는 Bypass를 저장할 수 없습니다.
+- 이미 Bypass인 Command는 AI 에이전트가 고치거나 지울 수 없습니다(`FORBIDDEN`). 사람이 정한 Bypass에 AI가 다른 프롬프트를 넣는 경로를 막기 위해서입니다.
+
+## 실행 상태
+
+| 상태 | 뜻 |
+| --- | --- |
+| `running` | 실행 중 |
+| `done` | 성공 |
+| `failed` | 실패(0이 아닌 종료 코드, 도구 오류, 턴 오류) |
+| `timeout` | 제한 시간 또는 응답 대기 한도를 넘음 |
+| `stopped` | 사람이나 AI 에이전트가 멈춤 |
+| `skipped` | 규칙(쿨다운, 연속 실행)에 막혀 실행하지 않음 |
+| `interrupted` | 앱이나 서버가 다시 시작되어 끊김 |
+
+알림은 Command의 `notify`에 따라 OS 알림(main의 Electron `Notification`)으로 보냅니다. 같은 내용이 `sched/changed`의 `notice`로 원격 기기에도 갑니다.
+
+## 요청 (`sched/*`)
+
+| 요청 | 입력 | 결과 |
+| --- | --- | --- |
+| `sched/list` | — | `{ commands, summary }` (실행 중 개수, 마지막 실행, 쿨다운 끝) |
+| `sched/get` | `id` | Command |
+| `sched/command/upsert` | `command` | `{ command }` |
+| `sched/command/delete` | `id` | 실행 중인 것을 멈춘 뒤 지움 |
+| `sched/reorder` | `ids` | 순서 바꾸기 |
+| `sched/run` | `id`, `note?` | 시작한 실행 |
+| `sched/stop` | `id`, `runId?` | 실행 중인 것, 또는 그 하나를 멈춤 |
+| `sched/instances` | `id` | 지금 실행 중인 것(시작 시각, PID, 마지막 출력 줄) |
+| `sched/runs` | `id`, `limit?` | 최근 실행(최신 순) |
+| `sched/run-log` | `id`, `runId` | 실행 하나와 출력 |
+
+설치한 플러그인에는 아직 열려 있지 않습니다. 플러그인 API v4에서 목록, 실행, 멈춤, 기록 읽기를 엽니다.
+
+## AI 에이전트 도구 (MCP `scheduler`)
+
+도구는 `sched_list`, `sched_command_upsert`, `sched_command_delete`, `sched_run`, `sched_stop`, `sched_instances`, `sched_runs`, `sched_run_log`입니다. 각각 위 요청과 같습니다. 요청은 `agent` 계기로 기록되고, 위의 Bypass 규칙이 적용됩니다. 에이전트는 이미 셸을 돌릴 수 있으므로 셸 Command를 만들게 해도 위험이 더 커지지 않습니다.
+
+## 테스트
+
+- 단위 테스트는 `tests/scheduler-executor.test.mjs`입니다. 실제 셸을 쓰고, AI 채팅과 ADE 기능은 가짜 호스트로 확인합니다.
+  - Command 검사와 Bypass 규칙.
+  - 확장자별 인터프리터.
+  - 셸 1회의 성공, 실패, 시간 초과, 쿨다운과 연속 실행 거절 또는 건너뜀.
+  - 출력의 앞뒤 보관과 글자 단위 자르기, 보관 개수.
+  - 지속 실행의 여러 인스턴스, 하나씩 끄기, 끄기 알림, 중복 거절, 자동 재시작.
+  - ADE 단계의 순서와 실패 처리, 호출자 만료.
+  - AI 채팅의 모드와 샌드박스 설정, 프롬프트, 마지막 답, 닫기.
+- 내장 플러그인은 `tests/builtin-host.test.mjs`(한 프로세스에서 함께 실행)에서 확인합니다.
+- Windows 전용 경로는 이 Mac에서 확인하지 못했습니다. `.ps1`, `.bat`과 `taskkill`이 여기에 해당하고, 인자 조합만 단위 테스트로 확인합니다.

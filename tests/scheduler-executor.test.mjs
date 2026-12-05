@@ -1,0 +1,193 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createSchedulerStore } from '../apps/local-server/src/scheduler/store.js';
+import { createExecutor, fileInvocation } from '../apps/local-server/src/scheduler/executor.js';
+import { clean } from '../apps/local-server/src/scheduler/model.js';
+
+const posix = process.platform !== 'win32';
+const until = async (check, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { const value = await check(); if (value) return value; await new Promise(resolve => setTimeout(resolve, 20)); } throw new Error('timed out'); };
+
+function setup(t, hostOverrides = {}, outputBytes = 4096) {
+  const root = mkdtempSync(path.join(tmpdir(), 'ade-sched-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = createSchedulerStore({ root, retention: { runs: 5, outputBytes } });
+  const events = [], notices = [];
+  const host = { home: () => root, shell: () => ({ id: '/bin/sh', path: '/bin/sh' }), env: () => process.env, changed: event => events.push(event), notify: notice => notices.push(notice), ...hostOverrides };
+  const executor = createExecutor({ store, host, pollMs: 20 });
+  t.after(() => executor.shutdown());
+  return { root, store, executor, events, notices };
+}
+
+test('a Command is checked whoever saves it, and Bypass is the user\'s alone', () => {
+  let n = 0; const newId = () => `id-${String(++n).padStart(8, '0')}`;
+  assert.throws(() => clean({ kind: 'shell', name: 'x', shell: { source: 'inline', script: '' } }, { newId }), /스크립트/);
+  assert.throws(() => clean({ kind: 'chat', name: 'x', chat: { agent: 'claude', prompt: 'hi', mode: 'auto' } }, { newId }), /채팅 폴더/);
+  assert.throws(() => clean({ kind: 'chat', name: 'x', scope: { type: 'global' }, chat: { agent: 'claude', mode: 'ask', prompt: 'hi', folder: '/tmp' } }, { newId }), /Cursor/);
+  const bypass = { kind: 'chat', name: 'x', scope: { type: 'global' }, chat: { agent: 'claude', mode: 'bypass', prompt: 'hi', folder: '/tmp' } };
+  assert.throws(() => clean(bypass, { by: 'agent', newId }), /사용자가 직접/);
+  const saved = clean(bypass, { by: 'user', newId });
+  assert.equal(saved.chat.mode, 'bypass'); assert.equal(saved.once.concurrent, false);
+  assert.throws(() => clean({ ...bypass, chat: { ...bypass.chat, mode: 'auto' } }, { by: 'agent', previous: saved, newId }), error => error.code === 'FORBIDDEN');
+  const service = clean({ kind: 'service', name: 's', service: { source: 'inline', script: 'sleep 1' } }, { newId });
+  assert.equal(service.once, undefined); assert.equal(service.service.timeoutSec, 0); assert.equal(service.service.multi, false);
+});
+
+test('a script file runs with the interpreter its extension names', () => {
+  assert.deepEqual(fileInvocation('/a/b.sh', ['x']).args, ['/a/b.sh', 'x']);
+  assert.equal(fileInvocation('C:\\a\\b.ps1', [], { platform: 'win32' }).file, 'powershell.exe');
+  assert.ok(fileInvocation('C:\\a\\b.ps1', [], { platform: 'win32' }).args.includes('-File'));
+  const bat = fileInvocation('C:\\my dir\\b.bat', ['a b'], { platform: 'win32' });
+  assert.equal(bat.args.at(-1), '"\"C:\\my dir\\b.bat\" \"a b\""');
+  assert.deepEqual(fileInvocation('/usr/bin/true', []).args, []);
+});
+
+test('a run once keeps its output and status, and its rules hold', { skip: !posix }, async t => {
+  const { store, executor, events } = setup(t);
+  const ok = await store.upsert({ kind: 'shell', name: 'echo', shell: { source: 'inline', script: 'echo hello; echo world' }, once: { cooldownSec: 60 } });
+  const run = await executor.start(ok.id);
+  assert.equal(run.status, 'running');
+  const done = await until(async () => (await store.run(ok.id, run.id))?.status === 'done' && store.run(ok.id, run.id));
+  assert.equal(done.exitCode, 0); assert.equal(done.lastLine, 'world');
+  assert.match(await store.readOutput(ok.id, run.id), /hello\nworld/);
+  // The cooldown counts from the start: a person is told, a schedule records a skip.
+  await assert.rejects(executor.start(ok.id), error => error.code === 'SCHED_BLOCKED' && /쿨다운/.test(error.message));
+  const skipped = await executor.start(ok.id, { trigger: 'schedule' });
+  assert.equal(skipped.status, 'skipped'); assert.match(skipped.reason, /쿨다운/);
+  assert.ok(events.some(event => event.run?.status === 'done'));
+
+  const failing = await store.upsert({ kind: 'shell', name: 'fail', shell: { source: 'inline', script: 'echo nope; exit 3' }, notify: { failure: true } });
+  const bad = await executor.start(failing.id);
+  const ended = await until(async () => (await store.run(failing.id, bad.id))?.status === 'failed' && store.run(failing.id, bad.id));
+  assert.equal(ended.exitCode, 3);
+
+  const slow = await store.upsert({ kind: 'shell', name: 'slow', shell: { source: 'inline', script: 'sleep 5', timeoutSec: 1 } });
+  const timed = await executor.start(slow.id);
+  await assert.rejects(executor.start(slow.id), /끝나지 않았습니다/);
+  assert.equal((await until(async () => { const item = await store.run(slow.id, timed.id); return item?.status !== 'running' && item; })).status, 'timeout');
+});
+
+test('output past the limit keeps its start and its end', { skip: !posix }, async t => {
+  const { store, executor } = setup(t, {}, 64);
+  const loud = await store.upsert({ kind: 'shell', name: 'loud', shell: { source: 'inline', script: 'echo HEAD; i=0; while [ $i -lt 40 ]; do echo line$i; i=$((i+1)); done; echo TAIL' } });
+  const run = await executor.start(loud.id);
+  await until(async () => (await store.run(loud.id, run.id))?.status === 'done');
+  const text = await store.readOutput(loud.id, run.id);
+  assert.match(text, /^HEAD/); assert.match(text, /TAIL\n$/); assert.match(text, /생략/);
+});
+
+test('only the last runs are kept, with their outputs', { skip: !posix }, async t => {
+  const { store, executor } = setup(t);
+  const quick = await store.upsert({ kind: 'shell', name: 'q', shell: { source: 'inline', script: 'true' }, once: { concurrent: true } });
+  for (let i = 0; i < 7; i++) { const run = await executor.start(quick.id); await until(async () => (await store.run(quick.id, run.id))?.status === 'done'); }
+  assert.equal((await store.runs(quick.id)).length, 5);
+});
+
+test('a service stays on until turned off, restarts when it ends by itself, and instances stop one by one', { skip: !posix }, async t => {
+  const { store, executor, notices } = setup(t);
+  const service = await store.upsert({ kind: 'service', name: 'svc', service: { source: 'inline', script: 'echo up; sleep 30', multi: true, off: { notify: true, notifyText: '껐어요' } } });
+  const first = await executor.start(service.id), second = await executor.start(service.id);
+  assert.ok(first.pid && second.pid && first.pid !== second.pid);
+  assert.equal(executor.instances(service.id).length, 2);
+  await executor.stop(service.id, first.id);
+  await until(async () => (await store.run(service.id, first.id))?.status === 'stopped');
+  assert.equal(executor.instances(service.id).length, 1);
+  assert.ok(notices.some(notice => notice.body === '껐어요'));
+  await executor.stop(service.id);
+  await until(async () => (await store.run(service.id, second.id))?.status === 'stopped');
+
+  const single = await store.upsert({ kind: 'service', name: 'one', service: { source: 'inline', script: 'sleep 30' } });
+  await executor.start(single.id);
+  await assert.rejects(executor.start(single.id), /이미 켜져/);
+  await executor.stop(single.id);
+
+  const flaky = await store.upsert({ kind: 'service', name: 'flaky', service: { source: 'inline', script: 'echo boom; exit 1', restart: { on: true, delaySec: 1, max: 1 } } });
+  const run = await executor.start(flaky.id);
+  const ended = await until(async () => { const item = await store.run(flaky.id, run.id); return item?.status === 'failed' && item; }, 8000);
+  assert.equal(ended.restarts, 1);
+  assert.match(await store.readOutput(flaky.id, run.id), /다시 시작합니다/);
+});
+
+test('ade steps call the tools in order and stop at a failure unless told to go on', async t => {
+  const calls = [];
+  const { store, executor } = setup(t, { callTool: async ({ server, tool, args, caller }) => {
+    calls.push({ server, tool, args, caller });
+    if (tool === 'boom') return { isError: true, content: [{ type: 'text', text: 'broken' }] };
+    return { content: [{ type: 'text', text: `${tool} ok` }] };
+  } });
+  const command = await store.upsert({ kind: 'ade', name: 'layout', ade: { steps: [
+    { server: 'ade_control', tool: 'ade_command', args: { command: 'newclaude' } },
+    { server: 'ade_control', tool: 'boom', onFail: 'continue' },
+    { server: 'agent_bus', tool: 'send_message', args: { to: 'all', message: 'hi' } },
+    { server: 'ade_control', tool: 'boom' },
+    { server: 'ade_control', tool: 'never' }
+  ] } });
+  const run = await executor.start(command.id);
+  const ended = await until(async () => { const item = await store.run(command.id, run.id); return item?.status !== 'running' && item; });
+  assert.equal(ended.status, 'failed');
+  assert.deepEqual(calls.map(call => call.tool), ['ade_command', 'boom', 'send_message', 'boom']);
+  assert.ok(calls.every(call => call.caller === `sched-${run.id}`));
+  assert.equal(executor.caller(`sched-${run.id}`), null); // the caller id is good only while the run runs
+  assert.match(await store.readOutput(command.id, run.id), /ade_command ok/);
+});
+
+test('an AI chat run sets the Command\'s mode after opening, sends the prompt and ends with the turn', async t => {
+  const chats = new Map(), closed = [], opened = [];
+  let executor;
+  const fakeChat = (projectId, id, agent) => {
+    const chat = { agent, status: 'idle', sets: [], sent: [], events: [] };
+    chat.state = () => ({ status: chat.status });
+    chat.set = async change => { chat.sets.push(change); };
+    chat.rename = async () => {};
+    chat.accountId = () => 'cli';
+    chat.storedEvents = () => chat.events;
+    chat.interrupt = async () => { chat.status = 'idle'; };
+    chat.send = async (text, files, options) => {
+      chat.sent.push({ text, by: options?.by }); chat.status = 'working';
+      setTimeout(() => {
+        chat.events.push({ kind: 'message', role: 'assistant', at: 1, blocks: [{ type: 'text', text: 'all good' }] });
+        chat.status = 'idle';
+        executor.onChatEvent(projectId, id, { kind: 'result', status: 'success' });
+      }, 30);
+    };
+    chats.set(`${projectId}\0${id}`, chat);
+    return chat;
+  };
+  const made = setup(t, {
+    chatProject: async root => ({ id: 'p1', root }),
+    account: async () => ({ account: 'cli', auth: 'login' }),
+    chat: (projectId, chatId) => chats.get(`${projectId}\0${chatId}`),
+    openChat: async (project, chatId, options) => { const chat = fakeChat(project.id, chatId, options.agent); opened.push(chat); return chat; },
+    closeChat: async (project, chatId) => { closed.push(chatId); chats.delete(`${project.id}\0${chatId}`); }
+  });
+  const { store } = made;
+  executor = made.executor;
+  const command = await store.upsert({ kind: 'chat', name: 'daily', scope: { type: 'global' }, chat: { agent: 'codex', mode: 'bypass', model: 'gpt-5', prompt: 'check things', folder: '/tmp' } }, { by: 'user' });
+  const run = await executor.start(command.id);
+  const ended = await until(async () => { const item = await store.run(command.id, run.id); return item?.status !== 'running' && item; });
+  assert.equal(ended.status, 'done');
+  const chat = opened[0];
+  assert.deepEqual(chat.sent, [{ text: 'check things', by: 'ade' }]);
+  assert.ok(chat.sets.some(change => change.permissionMode === 'bypassPermissions'));
+  assert.ok(chat.sets.some(change => change.sandbox === 'danger-full-access'));
+  assert.ok(chat.sets.some(change => change.model === 'gpt-5'));
+  assert.equal(closed.length, 1); // a new chat is closed after its run; its history stays
+  assert.match(await store.readOutput(command.id, run.id), /all good/);
+  // An agent cannot put its own prompt into a person's Bypass Command.
+  await assert.rejects(store.upsert({ ...command, chat: { ...command.chat, prompt: 'other' } }, { by: 'agent' }), error => error.code === 'FORBIDDEN');
+});
+
+test('cutting long output never splits a character', async t => {
+  const { createOutput } = await import('../apps/local-server/src/scheduler/store.js');
+  const root = mkdtempSync(path.join(tmpdir(), 'ade-sched-out-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const target = path.join(root, 'a.log'), output = createOutput(target, 61);
+  for (let i = 0; i < 20; i++) await output.write(`가나다라마바사 ${i}\n`);
+  assert.ok(!output.tail().includes('�'));
+  await output.close();
+  const { readFile } = await import('node:fs/promises');
+  const text = await readFile(target, 'utf8');
+  assert.ok(!text.includes('�')); assert.match(text, /^가나다/); assert.match(text, /19\n$/);
+});

@@ -9,7 +9,7 @@ import { createSharedHost } from '../apps/desktop/src/builtin-host.js';
 import { probeMcpHttp } from '../apps/desktop/src/plugin-core.js';
 
 const DIR = path.resolve(import.meta.dirname, '../apps/desktop/builtin-plugins');
-const IDS = ['ade-control', 'agent-bus', 'orchestrator'];
+const IDS = ['ade-control', 'agent-bus', 'orchestrator', 'scheduler'];
 
 // The built-ins as the app runs them: one real shared process, each plugin a stand-in the test talks to as the plugin manager would.
 function setup(t) {
@@ -30,16 +30,16 @@ function setup(t) {
   return { shared, launched, start };
 }
 
-test('the three built-ins run in one process, each with its own channel, tools and stop', { timeout: 30_000 }, async t => {
+test('the built-ins run in one process, each with its own channel, tools and stop', { timeout: 30_000 }, async t => {
   const { launched, start } = setup(t);
   const hosts = Object.fromEntries(IDS.map(id => [id, start(id)]));
   for (const id of IDS) await hosts[id].next(message => message.type === 'ready');
-  assert.equal(launched.length, 1, 'one process for all three');
+  assert.equal(launched.length, 1, 'one process for all of them');
   assert.ok(IDS.every(id => hosts[id].child.pid === launched[0].pid));
 
-  // Each plugin's messages come back on its own stand-in: three different HTTP servers, the tools listed without starting anything.
+  // Each plugin's messages come back on its own stand-in: one HTTP server each, the tools listed without starting anything.
   const offers = Object.fromEntries(await Promise.all(IDS.map(async id => [id, await hosts[id].next(message => message.type === 'terminal')])));
-  assert.equal(new Set(IDS.map(id => offers[id].mcpHttp.port)).size, 3);
+  assert.equal(new Set(IDS.map(id => offers[id].mcpHttp.port)).size, IDS.length);
   const control = await probeMcpHttp({ url: `http://127.0.0.1:${offers['ade-control'].mcpHttp.port}/mcp`, token: offers['ade-control'].mcpHttp.token });
   assert.ok(control.some(tool => tool.name === 'ade_state'));
   const bus = await probeMcpHttp({ url: `http://127.0.0.1:${offers['agent-bus'].mcpHttp.port}/mcp`, token: offers['agent-bus'].mcpHttp.token });
@@ -61,8 +61,9 @@ test('the three built-ins run in one process, each with its own channel, tools a
   assert.ok((await probeMcpHttp({ url: `http://127.0.0.1:${(await again.next(message => message.type === 'terminal')).mcpHttp.port}/mcp`, token: (await again.next(message => message.type === 'terminal')).mcpHttp.token })).length > 0);
 
   // The last one stopped ends the process.
-  for (const host of [hosts['ade-control'], hosts.orchestrator, again]) host.child.send({ type: 'shutdown' });
-  await Promise.all([hosts['ade-control'].exited, hosts.orchestrator.exited, again.exited]);
+  const rest = [...IDS.filter(id => id !== 'agent-bus').map(id => hosts[id]), again];
+  for (const host of rest) host.child.send({ type: 'shutdown' });
+  await Promise.all(rest.map(host => host.exited));
   // It is asked to quit (and killed if it does not); the OS can take a moment to report the exit on a busy machine.
   // Under load it may not quit within the grace period, and is then ended with a signal (exitCode stays null, signalCode is set).
   if (launched[0].exitCode === null && launched[0].signalCode === null) await new Promise(resolve => launched[0].once('exit', resolve));
