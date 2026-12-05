@@ -19,7 +19,7 @@ const window = (r, percent, resetsIn) => ({ windows: [{ key: 'session', label: '
 
 test('queue_add takes one way to say when and refuses what could never run', async t => {
   const r = await orchRig(t);
-  assert.deepEqual(toolsFor('orchestrator').map(tool => tool.name).filter(name => name.startsWith('queue')), ['queue_add', 'queue_list', 'queue_cancel']);
+  assert.deepEqual(toolsFor('orchestrator').map(tool => tool.name).filter(name => name.startsWith('queue')), ['queue_add', 'queue_list', 'queue_cancel', 'queue_merge']);
   assert.equal(toolsFor('runner').some(tool => tool.name.startsWith('queue')), false);
   assert.match(ORCHESTRATOR_PROMPT, /queue_add/);
   for (const wrong of [start(r), start(r, { in_minutes: 5, at: iso(r.now() + HOUR) }), start(r, { in_minutes: 0 }), start(r, { at: 'tomorrow' }), start(r, { in_minutes: 5, note: '' }), start(r, { in_minutes: 5, action: 'runner_close' }), start(r, { in_minutes: 5, args: [] }),
@@ -237,4 +237,24 @@ test('a job that cannot run fails with its reason, and an orchestrator that is g
   await r.route('orch/delete', { id: r.entry.id });
   assert.deepEqual((await saved(r)).map(item => item.orchId), [second.entry.id]);
   assert.equal(r.queueTimers.length, 0);
+});
+
+test('queue_merge puts two waiting starts of one project into one job without losing a requirement, and the board holds the work once', async t => {
+  const r = await orchRig(t, { maxActive: 1 });
+  await r.call('runner_start', { project: r.allowed, task: '자리를 차지', new_task: { title: '먼저 할 일' } });
+  const first = await r.call('runner_start', { project: r.allowed, task: '로그인 버튼 색을 바꾼다', new_task: { title: '버튼 색', steps: ['색 바꾸기'] } });
+  const second = await r.call('runner_start', { project: r.allowed, task: '로그인 버튼 글자를 키운다', new_task: { title: '버튼 글자', steps: ['글자 키우기', '색 바꾸기'] } });
+  assert.deepEqual(second.similarJobs.map(item => item.job), [first.job], 'the queued start names the waiting start it may merge with');
+  assert.match(second.note, /queue_merge/);
+  await assert.rejects(r.call('queue_merge', { job: second.job, into_job: second.job }), { code: 'INVALID_INPUT' });
+  const merged = await r.call('queue_merge', { job: second.job, into_job: first.job });
+  assert.equal(merged.job, first.job);
+  const jobs = await saved(r), kept = jobs.find(item => item.id === first.job), folded = jobs.find(item => item.id === second.job);
+  assert.equal(folded.status, 'cancelled');
+  assert.match(kept.action.args.task, /로그인 버튼 색을 바꾼다[\s\S]*로그인 버튼 글자를 키운다/, 'both requests are kept whole');
+  const ledger = await r.store.ledger(r.entry.id), board = id => ledger.tasks.find(task => task.id === id);
+  assert.deepEqual([board(second.task).status, board(first.task).steps.map(step => step.text)], ['cancelled', ['색 바꾸기', '글자 키우기']], 'the folded task is closed and its new steps moved over');
+  assert.equal((await r.call('queue_list')).waiting.length, 1);
+  await assert.rejects(r.call('queue_merge', { job: second.job, into_job: first.job }), { code: 'NOT_FOUND' }, 'a folded job cannot be merged again');
+  assert.match(ORCHESTRATOR_PROMPT, /queue_merge/);
 });

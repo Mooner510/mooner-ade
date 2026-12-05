@@ -236,8 +236,9 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         const { new_task: _made, ...rest } = args, later = { ...rest, ...(taskId && { task_id: taskId }), ...(named !== undefined && { title: String(named) }) };
         const job = await host.enqueue(orchId, { tool: 'runner_start', args: later, note: clip(named ?? task, 120) });
         host.changed();
-        return { queued: true, job: job.job, position: job.position, ...(taskId && { task: taskId }),
-          note: `Every runner place (${rules.runners.maxActive}) is taken by a working runner. ADE starts this one by itself as soon as a place is free, and tells you only if it cannot: do not start it again, queue it or poll.` };
+        const knows = (await store.ledger(orchId)).runners.filter(item => item.state !== 'archived' && !item.detached && item.root === root).map(item => ({ runner: item.id.slice(0, 8), title: item.title, state: item.state }));
+        return { queued: true, job: job.job, position: job.position, ...(taskId && { task: taskId }), ...(job.similar && { similarJobs: job.similar }), ...(knows.length && { runnersInProject: knows }),
+          note: `Every runner place (${rules.runners.maxActive}) is taken by a working runner. ADE starts this one by itself as soon as a place is free, and tells you only if it cannot: do not start it again, queue it or poll. If it touches the same code or topic as a waiting job (similarJobs) or a runner in the project (runnersInProject), fold it in instead: queue_merge for a waiting job, or runner_send (task_id) to that runner and then queue_cancel this job, with every requirement carried over.` };
       }
       const project = await host.project(root), id = newId(), title = named === undefined ? clip(task, 60) : str(clip(named, 80), 'title', 80);
       // Auto: safe steps run, risky ones ask the user. An agent without that mode keeps its own default (it asks).
