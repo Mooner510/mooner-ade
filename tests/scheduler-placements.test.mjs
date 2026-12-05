@@ -14,7 +14,7 @@ function setup(t) {
   let n = 0; const newId = () => `id-${String(++n).padStart(6, '0')}`;
   const store = createSchedulerStore({ root, newId }), changes = [];
   const inlines = new Set();
-  const route = createSchedRoutes({ store, executor: { summary: async () => ({}), stop: async () => ({}) }, inline: { get: async id => inlines.has(id) ? { id } : null }, host: { changed: change => changes.push(change) } });
+  const route = createSchedRoutes({ store, executor: { summary: async () => ({}), stop: async () => ({}) }, inline: { get: async id => inlines.has(id) ? { id } : null, list: async () => [...inlines].map(id => ({ id })) }, host: { changed: change => changes.push(change) } });
   return { root, store, route, changes, inlines, newId };
 }
 const shell = name => ({ kind: 'shell', name, shell: { source: 'inline', script: 'echo hi' } });

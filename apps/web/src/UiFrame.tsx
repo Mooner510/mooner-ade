@@ -7,7 +7,7 @@ import { MIN_HEIGHT, parseFrameMessage, sendGate, THEME_VARS } from './ui-frame-
 // (the orchestrator's, not the runner's that wrote the block) and `mediaUrl` where a picture kept with the report is read from.
 export const ChatUiContext = createContext<{ projectId: string; chatId: string; enabled: boolean; fileChipLabel: 'path' | 'name'; sendTo?: string; mediaUrl?(src: string): string; orchMedia?: { id: string; report: string; asset: string } } | null>(null);
 
-const themeNow = () => {
+export const themeNow = () => {
   const root = document.documentElement, css = getComputedStyle(root);
   return { ...Object.fromEntries(THEME_VARS.map(name => [name, css.getPropertyValue(name).trim()])), '--scheme': root.dataset.scheme === 'light' ? 'light' : 'dark' };
 };
@@ -17,7 +17,7 @@ const themeNow = () => {
 // The phone app leaves the Korean web font out (it uses the system one, mobile.css), so the frame does not download it either.
 const APP_FONTS = () => document.documentElement.dataset.remoteClient === 'phone' ? /^Inter Variable$/ : /^(Inter Variable|Noto Sans KR Variable)$/;
 let fontCss = '';
-const fontsNow = () => fontCss ||= [...document.styleSheets].flatMap(sheet => {
+export const fontsNow = () => fontCss ||= [...document.styleSheets].flatMap(sheet => {
   try {
     return [...sheet.cssRules].filter((rule): rule is CSSFontFaceRule => rule instanceof CSSFontFaceRule && APP_FONTS().test(rule.style.getPropertyValue('font-family').replace(/["']/g, '').trim()))
       .map(rule => rule.cssText.replace(/url\((["']?)([^"')]+)\1\)/g, (_, _quote, src: string) => `url("${new URL(src, sheet.href ?? location.href).href}")`));

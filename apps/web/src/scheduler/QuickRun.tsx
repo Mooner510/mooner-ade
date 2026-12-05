@@ -9,22 +9,25 @@ import { Icon, IconButton, type IconName } from '../Icon';
 import type { PaletteEntry } from '../palette';
 import { RunControl, schedReport, serviceOff, serviceOn, useNow } from './RunControl';
 import { statusChip } from './SchedulerView';
+import { InlineFrame, showInline } from './Inline';
 import {
-  KIND_ICON, KIND_LABEL, schedCall, schedEditable, schedHere, schedRunnable, schedSnapshot, STATUS_LABEL, useScheduler, when, WHERE_LABEL,
-  type Command, type Placement, type SchedState, type Summary, type Where
+  KIND_ICON, KIND_LABEL, schedCall, schedEditable, schedHere, schedRunnable, schedSnapshot, STATUS_LABEL, useScheduler, visibleIn, when, WHERE_LABEL,
+  type Command, type InlinePlugin, type Placement, type SchedState, type Summary, type Where
 } from './store';
 
 // Shows a Command on the scheduler screen (main.tsx switches to it).
 export const showCommand = (id: string) => dispatchEvent(new CustomEvent('ade:sched-show', { detail: id }));
 const iconOf = (command: Command) => (command.icon || KIND_ICON[command.kind]) as IconName;
-// Global Commands everywhere; a project's only where that project is (`roots`: the projects open here, or the one a bar belongs to).
-export const visibleIn = (command: Command, roots: readonly string[]) => command.scope.type === 'global' || roots.includes(command.scope.root);
-
-type Item = { placement: Placement; command: Command; summary?: Summary };
+// A placed Command's button, or a placed inline plugin (Inline.tsx), which shows everywhere.
+type CommandItem = { placement: Placement; command: Command; summary?: Summary; inline?: undefined };
+type InlineItem = { placement: Placement; inline: InlinePlugin; command?: undefined; summary?: undefined };
+type Item = CommandItem | InlineItem;
+const nameOf = (item: Item) => item.command?.name ?? item.inline!.name;
 export function placed(state: SchedState | null, where: Where, roots: readonly string[]): Item[] {
   if (!state) return [];
-  const commands = new Map(state.commands.map(command => [command.id, command]));
-  return (state.placements ?? []).filter(item => item.where === where && item.kind === 'command').sort((a, b) => a.order - b.order).flatMap(placement => {
+  const commands = new Map(state.commands.map(command => [command.id, command])), inline = new Map((state.inline ?? []).map(item => [item.id, item]));
+  return (state.placements ?? []).filter(item => item.where === where).sort((a, b) => a.order - b.order).flatMap((placement): Item[] => {
+    if (placement.kind === 'inline') { const page = inline.get(placement.ref); return page ? [{ placement, inline: page }] : []; }
     const command = commands.get(placement.ref);
     return command && visibleIn(command, roots) ? [{ placement, command, summary: state.summary[command.id] }] : [];
   });
@@ -47,10 +50,10 @@ function useItemMenu() {
       event.preventDefault(); event.stopPropagation();
       const { command, placement, summary } = item;
       setMenu({ x: event.clientX, y: event.clientY, items: [
-        { header: command.name },
-        command.kind === 'service' && command.service!.multi && (summary?.running ?? 0) > 0 && schedRunnable && { label: '하나 더 켜기', icon: 'plus', run: () => void serviceOn(command).catch(schedReport) },
+        { header: nameOf(item) },
+        command?.kind === 'service' && command.service!.multi && (summary?.running ?? 0) > 0 && schedRunnable && { label: '하나 더 켜기', icon: 'plus', run: () => void serviceOn(command).catch(schedReport) },
         ...extra,
-        { label: '스케줄러에서 열기', icon: 'clock', run: () => showCommand(command.id) },
+        { label: '스케줄러에서 열기', icon: 'clock', run: () => command ? showCommand(command.id) : showInline(placement.ref) },
         schedEditable && { label: `${WHERE_LABEL[placement.where]}에서 빼기`, icon: 'x', run: () => void schedCall('sched/placement/delete', { id: placement.id }).catch(schedReport) }
       ] });
     },
@@ -59,7 +62,7 @@ function useItemMenu() {
 }
 
 // One small button: the Command's icon (its name too, unless `iconOnly`), the state on it.
-function QuickButton({ item, iconOnly, onMenu }: { item: Item; iconOnly: boolean; onMenu(event: ReactMouseEvent): void }) {
+function QuickButton({ item, iconOnly, onMenu }: { item: CommandItem; iconOnly: boolean; onMenu(event: ReactMouseEvent): void }) {
   const { command, summary } = item, [busy, setBusy] = useState(false);
   const running = summary?.running ?? 0, now = useNow(Boolean(summary?.cooldownUntil));
   const left = summary?.cooldownUntil ? Math.max(0, Math.ceil((summary.cooldownUntil - now) / 1000)) : 0;
@@ -81,7 +84,8 @@ export function QuickBar({ state, where, roots, iconOnly = false, className = ''
   const items = placed(state, where, roots), menu = useItemMenu();
   if (!items.length) return null;
   return <span className={`quick-bar quick-${where} ${className}`} role="group" aria-label="빠른 실행">
-    {items.map(item => <QuickButton key={item.placement.id} item={item} iconOnly={iconOnly} onMenu={menu.open(item)} />)}
+    {items.map(item => item.command ? <QuickButton key={item.placement.id} item={item} iconOnly={iconOnly} onMenu={menu.open(item)} />
+      : <span key={item.placement.id} className="quick-inline" onContextMenu={menu.open(item)}><InlineFrame id={item.inline.id} place="bar" roots={roots} title={item.inline.name} /></span>)}
     {menu.menu}
   </span>;
 }
@@ -95,7 +99,11 @@ export function PaneQuickBar({ where }: { where: 'composer' | 'pane' }) {
 }
 
 // A tile's body (the board, a widget): the name, the last run and the control.
-function Tile({ item, children }: { item: Item; children?: ReactNode }) {
+function Tile({ item, roots, children }: { item: Item; roots: readonly string[]; children?: ReactNode }) {
+  if (!item.command) return <div className="quick-tile-body quick-tile-inline">
+    <span className="quick-tile-name"><Icon name="code" size={14} /><b>{item.inline.name}</b>{children}</span>
+    <InlineFrame id={item.inline.id} place="panel" roots={roots} title={item.inline.name} />
+  </div>;
   const { command, summary } = item;
   return <div className="quick-tile-body">
     <span className="quick-tile-name"><Icon name={iconOf(command)} size={14} /><b>{command.name}</b>{children}</span>
@@ -125,8 +133,8 @@ export function ButtonBoard({ state, roots, mobile }: { state: SchedState; roots
           index < items.length - 1 && { label: '뒤로', icon: 'arrowRight', run: () => move(index, 1) }
         ] : [];
         const open = menu.open(item, extra);
-        return <article key={item.placement.id} className="quick-tile" style={{ gridColumn: `span ${w}`, gridRow: `span ${h}` } as CSSProperties} data-on={(item.summary?.running ?? 0) > 0 || undefined} onContextMenu={open}>
-          <Tile item={item}><span className="spacer" /><IconButton icon="more" label="버튼 메뉴" onClick={event => open(event)} /></Tile>
+        return <article key={item.placement.id} className="quick-tile" data-inline={item.inline ? true : undefined} style={{ gridColumn: `span ${w}`, gridRow: `span ${h}` } as CSSProperties} data-on={(item.summary?.running ?? 0) > 0 || undefined} onContextMenu={open}>
+          <Tile item={item} roots={roots}><span className="spacer" /><IconButton icon="more" label="버튼 메뉴" onClick={event => open(event)} /></Tile>
         </article>;
       })}</div>}
     {menu.menu}
@@ -139,7 +147,7 @@ const clampBox = (box: Box): Box => {
   const w = Math.min(box.w, innerWidth - 8), h = Math.min(box.h, innerHeight - 8);
   return { w, h, x: Math.max(0, Math.min(box.x, innerWidth - w)), y: Math.max(0, Math.min(box.y, innerHeight - 32)) };
 };
-function Widget({ item, onMenu }: { item: Item; onMenu: (extra?: MenuEntry[]) => (event: ReactMouseEvent) => void }) {
+function Widget({ item, roots, onMenu }: { item: Item; roots: readonly string[]; onMenu: (extra?: MenuEntry[]) => (event: ReactMouseEvent) => void }) {
   const { placement } = item, [live, setLive] = useState<Box | null>(null);
   const [, redraw] = useState(0);
   useEffect(() => { const fit = () => redraw(value => value + 1); addEventListener('resize', fit); return () => removeEventListener('resize', fit); }, []);
@@ -166,16 +174,16 @@ function Widget({ item, onMenu }: { item: Item; onMenu: (extra?: MenuEntry[]) =>
     target.addEventListener('pointermove', move); target.addEventListener('pointerup', end); target.addEventListener('pointercancel', end);
   };
   const folded = placement.folded === true;
-  return <div className="quick-widget" data-folded={folded || undefined} data-on={(item.summary?.running ?? 0) > 0 || undefined} role="group" aria-label={`${item.command.name} 위젯`}
+  return <div className="quick-widget" data-folded={folded || undefined} data-inline={item.inline ? true : undefined} data-on={(item.summary?.running ?? 0) > 0 || undefined} role="group" aria-label={`${nameOf(item)} 위젯`}
     style={{ left: box.x, top: box.y, width: box.w, height: folded ? undefined : box.h }} onContextMenu={onMenu()}>
     <div className="quick-widget-head" onPointerDown={track('move')}>
       <Icon name="grip" size={12} />
-      {folded ? <QuickButton item={item} iconOnly={false} onMenu={onMenu()} /> : <span className="quick-widget-title">{item.command.name}</span>}
+      {folded && item.command ? <QuickButton item={item} iconOnly={false} onMenu={onMenu()} /> : <span className="quick-widget-title">{nameOf(item)}</span>}
       <span className="spacer" />
       {schedEditable && <IconButton icon={folded ? 'chevronDown' : 'minimize'} label={folded ? '펼치기' : '접기'} onClick={() => save({ folded: !folded })} />}
       {schedEditable && <IconButton icon="x" label="위젯 닫기" onClick={() => void schedCall('sched/placement/delete', { id: placement.id }).catch(schedReport)} />}
     </div>
-    {!folded && <Tile item={item} />}
+    {!folded && (item.command ? <Tile item={item} roots={roots} /> : <InlineFrame id={item.inline.id} place="panel" roots={roots} title={item.inline.name} />)}
     {!folded && schedEditable && <span className="quick-widget-size" aria-hidden="true" onPointerDown={track('size')} />}
   </div>;
 }
@@ -184,33 +192,34 @@ export function WidgetLayer({ state, roots }: { state: SchedState | null; roots:
   const ref = useRef<HTMLDivElement>(null);
   if (!items.length) return null;
   return <div ref={ref} className="quick-widgets">
-    {items.map(item => <Widget key={item.placement.id} item={item} onMenu={(extra = []) => menu.open(item, extra)} />)}
+    {items.map(item => <Widget key={item.placement.id} item={item} roots={roots} onMenu={(extra = []) => menu.open(item, extra)} />)}
     {menu.menu}
   </div>;
 }
 
 // ---- where a Command is placed, on its page ----
 const PLACES: Where[] = ['top', 'status', 'sidebar', 'composer', 'pane', 'board', 'widget'];
-export function Placements({ command, state }: { command: Command; state: SchedState }) {
+// `kind`/`target`: a Command's buttons, or an inline plugin's spots (`project`: the project a Command belongs to, it shows only there).
+export function Placements({ kind = 'command', target, project, state }: { kind?: 'command' | 'inline'; target: string; project?: boolean; state: SchedState }) {
   if (!schedEditable) return null;
-  const mine = (state.placements ?? []).filter(item => item.kind === 'command' && item.ref === command.id);
+  const mine = (state.placements ?? []).filter(item => item.kind === kind && item.ref === target);
   const toggle = (where: Where) => {
     const here = mine.filter(item => item.where === where);
     // A widget opens near the middle of the window; the others go last in their place.
     const work = here.length && where !== 'widget' ? Promise.all(here.map(item => schedCall('sched/placement/delete', { id: item.id })))
-      : schedCall('sched/placement/upsert', { placement: { kind: 'command', ref: command.id, where, ...(where === 'widget' && { x: Math.round(innerWidth / 2 - 110 + here.length * 24), y: Math.round(innerHeight / 3 + here.length * 24) }) } });
+      : schedCall('sched/placement/upsert', { placement: { kind, ref: target, where, ...(where === 'widget' && { x: Math.round(innerWidth / 2 - 110 + here.length * 24), y: Math.round(innerHeight / 3 + here.length * 24) }) } });
     void work.catch(schedReport);
   };
   const widgets = mine.filter(item => item.where === 'widget').length;
   return <section className="sched-section">
-    <h3>버튼 위치</h3>
+    <h3>{kind === 'inline' ? '놓을 자리' : '버튼 위치'}</h3>
     <div className="sched-presets quick-places" role="group" aria-label="버튼 위치">{PLACES.map(where => {
       const on = mine.some(item => item.where === where);
       return <button key={where} type="button" aria-pressed={on} title={where === 'widget' ? '누를 때마다 위젯을 하나 더 띄웁니다. 위젯은 머리의 X로 닫습니다' : undefined} onClick={() => toggle(where)}>
         {on && <Icon name="check" size={12} />}{WHERE_LABEL[where]}{where === 'widget' && widgets > 1 ? ` ${widgets}` : ''}
       </button>;
     })}</div>
-    {command.scope.type === 'project' && <p className="sched-empty">이 프로젝트가 열려 있을 때만 보입니다.</p>}
+    {project && <p className="sched-empty">이 프로젝트가 열려 있을 때만 보입니다.</p>}
   </section>;
 }
 

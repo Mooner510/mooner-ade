@@ -74,6 +74,7 @@ import { createSchedulerStore } from './scheduler/store.js';
 import { createExecutor } from './scheduler/executor.js';
 import { createSchedRoutes } from './scheduler/routes.js';
 import { createEngine } from './scheduler/engine.js';
+import { createInlineStore } from './scheduler/inline.js';
 import { formatMessage as busMessage } from '../../desktop/builtin-plugins/agent-bus/bus.mjs';
 import { finishLine, sharedGitState } from './orchestrator.js';
 import { headOf as taskHead, taskMark } from './orchestration/changes.js';
@@ -827,9 +828,10 @@ const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: or
 // Commands the user runs from buttons, on a schedule, or through an agent's MCP tool: scripts, services, ADE's own tools, AI chats.
 const schedStore = createSchedulerStore({ root: path.join(dataRoot, 'scheduler') });
 // Every window and remote device hears it; `events` (a run that ended) are what a remote plugin turns into a push for a phone that is not connected.
+// An installed plugin on API v4 hears it too, as its contract shapes it (which Command changed, never the run's notices).
 function schedChanged(event = {}) {
   const message = { type: 'sched/changed', ...event };
-  for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, message);
+  for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote' || socket.apiVersion >= 4) send(socket, message);
 }
 // An OS notification on this PC (the app shows it), and the same news for a phone.
 const NOTICE_KIND = { done: 'done', attention: 'needs', on: 'on', off: 'off' };
@@ -900,7 +902,10 @@ const schedExecutor = createExecutor({ store: schedStore, host: {
 } });
 // Schedules start once the runs a previous server left are taken back (below), so a service it left on is not started twice.
 const schedEngine = createEngine({ store: schedStore, executor: schedExecutor, host: { changed: schedChanged, notify: schedNotify, log: message => console.warn(`스케줄러: ${message}`) } });
-const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, host: { changed: schedChanged } });
+// Inline plugins: pages in `scheduler/inline/`; one changed outside ADE reaches every frame showing it.
+const schedInline = createInlineStore({ root: path.join(dataRoot, 'scheduler', 'inline'), onChange: id => schedChanged({ inline: id }) });
+void schedInline.start().catch(error => console.warn(`인라인 플러그인 폴더를 지켜보지 못했습니다: ${error.message}`));
+const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, inline: schedInline, host: { changed: schedChanged } });
 // A runner that works without any output is reported to its orchestrator (runners.js tick), and the spending rules are looked at again (limits.js tick:
 // only for orchestrators with live runners or a stop). The queue keeps its own timer.
 setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
@@ -2649,6 +2654,8 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
   const internal = builtinWorkspaceRequest(plugin, action, input);
   const request = internal ?? workspaceContract.request(action, input);
   if (!request) throw fault('NOT_FOUND', '이 플러그인 API 버전에서는 지원하지 않는 작업입니다.', 404);
+  // The scheduler is the remote plugin's on any version (its own allow-list decides what a device may do), another plugin's from API v4 on.
+  if (action.startsWith('sched/') && plugin !== 'mooner-remote' && !(client.apiVersion >= 4) && !internal) throw fault('NOT_FOUND', '이 플러그인 API 버전에서는 지원하지 않는 작업입니다.', 404);
   const max = workspaceContract.limits.terminals;
   if (action === 'terminal/open' && pluginTerminals(plugin) >= max) throw fault('TERMINAL_LIMIT', `플러그인은 터미널을 최대 ${max}개까지 열 수 있습니다.`);
   // A remote device that opened a `!` card asks for its live output (and stops asking when it closes the card): what the run has printed so far comes back, the rest as events.

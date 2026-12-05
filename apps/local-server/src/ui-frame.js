@@ -71,7 +71,56 @@ function runtime() {
   });
 }
 
-function shell(runtimeSource) {
+// An inline plugin's page (docs/SCHEDULER.md "인라인 플러그인") gets this too, after the runtime: its Commands through the app, which checks every
+// call (scheduler/Inline.tsx). A chat reply's page never gets it; the app turns it on in `init` (`bridge`) for an inline plugin's frame only.
+function bridge() {
+  // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration -- sandboxed frame (opaque origin), "*" is the only possible target; the parent checks the source window
+  const post = message => parent.postMessage({ ade: 1, ...message }, '*');
+  let seq = 0, commands = null;
+  const waiting = new Map(), watchers = new Set();
+  addEventListener('message', event => {
+    const data = event.data;
+    if (event.source !== parent || !data || data.ade !== 1) return;
+    if (data.type === 'result') {
+      const entry = waiting.get(data.id);
+      if (!entry) return;
+      waiting.delete(data.id);
+      if (data.ok) entry.resolve(data.value); else entry.reject(new Error(typeof data.error === 'string' ? data.error : '실패했습니다.'));
+    } else if (data.type === 'state' && Array.isArray(data.commands)) {
+      commands = data.commands;
+      for (const watcher of watchers) { try { watcher(commands); } catch (error) { console.error(error); } }
+    }
+  });
+  // `active`: whether this page has a click or key press of its own now (the app also checks its window has one).
+  const call = (method, args) => new Promise((resolve, reject) => { const id = ++seq; waiting.set(id, { resolve, reject }); post({ type: 'call', id, method, args, active: navigator.userActivation?.isActive === true }); });
+  // Run and stop need a click or key press in the page (the app checks it), so a script cannot run Commands on its own.
+  window.ade = {
+    commands: () => call('commands', {}),
+    run: (id, note) => call('run', { id: String(id), ...(note !== undefined && { note: String(note) }) }),
+    stop: (id, runId) => call('stop', { id: String(id), ...(runId !== undefined && { runId: String(runId) }) }),
+    runs: (id, limit) => call('runs', { id: String(id), ...(limit !== undefined && { limit: Number(limit) }) }),
+    log: (id, runId) => call('log', { id: String(id), runId: String(runId) }),
+    subscribe: watcher => {
+      if (typeof watcher !== 'function') return () => {};
+      watchers.add(watcher);
+      if (commands) watcher(commands); else post({ type: 'subscribe' });
+      return () => { watchers.delete(watcher); };
+    }
+  };
+  // In a bar the page is as wide as what it shows: the app sizes the frame to it.
+  if (document.documentElement.dataset.place === 'bar') {
+    const size = () => post({ type: 'bar', width: Math.ceil(document.body.getBoundingClientRect().width) });
+    addEventListener('DOMContentLoaded', () => { new ResizeObserver(size).observe(document.body); size(); });
+  }
+}
+
+// Where an inline plugin sits: a bar (one short row), or a panel (a board tile or a widget, filled).
+const PLACE_CSS = 'html[data-place=bar],html[data-place=bar] body{height:100%;overflow:hidden}'
+  + 'html[data-place=bar] body{display:inline-flex;align-items:center;gap:6px;padding:0 2px;white-space:nowrap;font-size:12px}'
+  + 'html[data-place=bar] button{height:22px;padding:0 8px;font-size:12px}html[data-place=bar] select,html[data-place=bar] input{padding:2px 8px}html[data-place=bar] .ade-dd-button{padding:2px 26px 2px 8px}'
+  + 'html[data-place=bar] .row{flex-wrap:nowrap;gap:6px}html[data-place=panel] body{padding:10px 12px}';
+
+function shell(runtimeSource, bridgeSource, placeCss) {
   // Base look for what the model writes, in the app's own style: its fonts (handed over by the app), its controls (checkbox rows like the question
   // card's, radio groups as segmented buttons, the app's buttons and inputs), and a few layout classes the prompt names (card, row, stack, label,
   // bar, big, badge, muted, ok/warn/err) so a reply reads as part of ADE rather than as a bare web page.
@@ -130,11 +179,13 @@ function shell(runtimeSource) {
     document.open();
     const fonts = typeof data.fonts === 'string' ? data.fonts.replace(/</g, '') : '';
     // nosemgrep: typescript.react.security.audit.react-unsanitized-method.react-unsanitized-method, javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- reply HTML is written into a sandboxed frame on purpose so its scripts run; theme values are stripped of ; { } <
-    document.write(`<!doctype html><meta charset="utf-8"><style>${fonts}:root{${vars}}${base}</style><script>(${runtimeSource})()</scr` + `ipt>${data.html}`);
+    const place = data.place === 'bar' || data.place === 'panel' ? data.place : '';
+    const extra = data.bridge === true ? `<script>(${bridgeSource})()</scr` + 'ipt>' : '';
+    document.write(`<!doctype html><html${place ? ` data-place="${place}"` : ''}><meta charset="utf-8"><style>${fonts}:root{${vars}}${base}${place ? placeCss : ''}</style><script>(${runtimeSource})()</scr` + `ipt>${extra}${data.html}`);
     document.close();
   });
   // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration -- sandboxed frame has an opaque origin, "*" is the only possible target
   parent.postMessage({ ade: 1, type: 'ready' }, '*');
 }
 
-export const UI_FRAME_HTML = `<!doctype html><meta charset="utf-8"><title>ade-ui</title><script>(${shell})(${JSON.stringify(String(runtime))})</script>`;
+export const UI_FRAME_HTML = `<!doctype html><meta charset="utf-8"><title>ade-ui</title><script>(${shell})(${JSON.stringify(String(runtime))}, ${JSON.stringify(String(bridge))}, ${JSON.stringify(PLACE_CSS)})</script>`;

@@ -287,3 +287,28 @@ dialog.sched-confirm { width: min(400px, 92vw); padding: 18px; background: var(-
 .wf-cond-group { display: flex; gap: 4px; align-items: flex-start; }
 .wf-cond-group > .wf-cond { flex: 1; }
 .wf-cond-add { display: flex; gap: 6px; }
+
+/* ---- inline plugins (Inline.tsx): a sandboxed page in a bar, a tile, a widget, its own page and the editor ---- */
+.inline-frame { display: block; border: 0; background: transparent; color-scheme: normal; }
+.inline-bar { height: 24px; max-width: 360px; }
+.quick-inline { display: inline-flex; align-items: center; flex: none; }
+.quick-status .inline-bar { height: 20px; }
+.quick-top .inline-bar { height: 24px; }
+.inline-panel { width: 100%; height: 100%; min-height: 0; flex: 1; }
+.quick-tile[data-inline] { padding: 8px 4px 4px; }
+.quick-tile-inline { gap: 2px; }
+.quick-tile-inline > .quick-tile-name { padding: 0 8px; }
+.quick-widget[data-inline] > .inline-panel { flex: 1; }
+.inline-detail-frame { height: 260px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.sched-list-group small { display: block; padding: 12px 10px 2px; font-size: 11px; color: var(--muted); }
+.inline-name { width: 240px; margin-left: 8px; }
+.inline-edit { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); flex: 1; min-height: 0; }
+.inline-code { height: 100%; resize: none; border: 0; border-radius: 0; border-right: 1px solid var(--border); padding: 12px 14px; background: var(--input); color: var(--fg); font: 12.5px/1.55 var(--mono, monospace); tab-size: 2; white-space: pre; overflow: auto; }
+.inline-code:focus { outline: none; box-shadow: none; }
+.inline-preview { display: flex; flex-direction: column; gap: 12px; padding: 12px 14px; overflow: auto; min-height: 0; }
+.inline-preview h3 { margin: 0; font-size: 13px; }
+.inline-preview small { color: var(--muted); font-size: 11.5px; }
+.inline-preview-bar { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.inline-preview-panel { display: flex; flex-direction: column; gap: 6px; }
+.inline-preview-panel > .inline-panel { height: 240px; flex: none; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.sched-cards + .sched-overview-head, .sched-cards + .sched-empty { margin-top: 18px; }

@@ -79,10 +79,10 @@ test('the dev folder proposal: where the known projects lie and the usual folder
 
 test('the shell: one switch, the projects stay mounted, and a remote window has them only when its PC lets it ask', async () => {
   const main = await read('../apps/web/src/main.tsx'), view = await read('../apps/web/src/orchestration/OrchestrationView.tsx'), css = await read('../apps/web/src/orchestration/orchestration.css');
-  assert.match(main, /const mode = orchHere \? settings\.appMode : 'ade'/, 'a remote window whose PC\'s plugin does not allow orch/state stays on the ADE screen');
+  assert.match(main, /const mode = settings\.appMode === 'orchestration' \? \(orchHere \? 'orchestration' : 'ade'\) : settings\.appMode === 'scheduler' \? \(schedHere \? 'scheduler' : 'ade'\) : 'ade'/, 'a remote window whose PC\'s plugin does not allow orch/state (or sched/list) stays on the ADE screen');
   assert.match(main, /useOrchestration\(booted && orchHere\)/);
-  assert.match(main, /active=\{!orchestrating && entry\.root === current\}/, 'a project is hidden, not unmounted: terminals and chats keep running');
-  assert.match(main, /<div className="folders" hidden=\{orchestrating\}/);
+  assert.match(main, /active=\{mode === 'ade' && entry\.root === current\}/, 'a project is hidden, not unmounted: terminals and chats keep running');
+  assert.match(main, /<div className="folders" hidden=\{orchestrating \|\| scheduling\}/);
   assert.match(css, /\.folders\[hidden\] \{ display: none; \}/, 'the tree\'s own display rule would beat the attribute');
   assert.match(view, /embed="orchestrator"/, 'the conversation is the real chat pane, not a copy of it');
   // The turn snapshot of a chat follows its folder up to the repository around it; an orchestrator's folder is ADE's own.

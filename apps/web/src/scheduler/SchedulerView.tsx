@@ -7,6 +7,7 @@ import { Icon, IconButton, type IconName } from '../Icon';
 import { useMobile } from '../mobile';
 import { CommandEditor } from './CommandEditor';
 import { ButtonBoard, Placements } from './QuickRun';
+import { InlineDetail, InlineEditor } from './Inline';
 import { WorkflowGraph } from './WorkflowEditor';
 import { askConfirm, RunControl, schedReport, serviceOff, useNow } from './RunControl';
 import { ScheduleEditor } from './ScheduleEditor';
@@ -134,7 +135,7 @@ function Detail({ command, state, projects, onClose }: { command: Command; state
     </header>
     {(command.description || describe(command)) && <p className="sched-detail-desc">{command.description || <code>{describe(command)}</code>}</p>}
     <Instances command={command} instances={instances} />
-    <Placements command={command} state={state} />
+    <Placements target={command.id} project={command.scope.type === 'project'} state={state} />
     <Schedules command={command} state={state} onEdit={setScheduling} />
     {command.workflow && <section className="sched-section"><h3>그래프</h3><WorkflowGraph workflow={command.workflow} commands={state.commands} height={240} /></section>}
     <Runs command={command} commands={state.commands} />
@@ -144,7 +145,7 @@ function Detail({ command, state, projects, onClose }: { command: Command; state
 }
 
 // Every Command as a card: run it from here, open it for the rest.
-function Overview({ state, onSelect, projects }: { state: SchedState; onSelect(id: string): void; projects: string[] }) {
+function Overview({ state, onSelect, projects, onNewInline }: { state: SchedState; onSelect(id: string): void; projects: string[]; onNewInline(): void }) {
   const mobile = useMobile();
   if (!state.commands.length) return <div className="sched-welcome">
     <Icon name="clock" size={28} />
@@ -169,22 +170,35 @@ function Overview({ state, onSelect, projects }: { state: SchedState; onSelect(i
         </div>
       </article>;
     })}</div>
+    {(state.inline?.length > 0 || (schedEditable && !mobile)) && <>
+      <header className="sched-overview-head"><h2>인라인 플러그인</h2><span className="spacer" />{schedEditable && !mobile && <button type="button" className="set-btn" onClick={onNewInline}><Icon name="plus" size={14} />새 인라인 플러그인</button>}</header>
+      {!state.inline?.length ? <p className="sched-empty">직접 쓴 HTML과 JS로 Command를 실행하는 작은 화면을 만들어 바, 보드, 위젯에 놓습니다.</p>
+        : <div className="sched-cards">{state.inline.map(item => <article key={item.id} className="sched-card">
+          <button type="button" className="sched-card-open" onClick={() => onSelect(`inline:${item.id}`)}>
+            <span className="sched-card-icon"><Icon name="code" size={16} /></span>
+            <span className="sched-card-text"><b>{item.name}</b><small>인라인 플러그인, {when(item.updatedAt)} 수정</small></span>
+          </button>
+        </article>)}</div>}
+    </>}
   </div>;
 }
 
 type Props = { active: boolean; state: SchedState | null; error: string; selected: string; onSelect(id: string): void; projects: string[] };
 export function SchedulerView({ active, state, error, selected, onSelect, projects }: Props) {
-  const [creating, setCreating] = useState<{ kind?: SchedKind } | null>(null), [editing, setEditing] = useState('');
+  const [creating, setCreating] = useState<{ kind?: SchedKind } | null>(null), [editing, setEditing] = useState(''), [newInline, setNewInline] = useState(false);
   useEffect(() => {
     const open = (event: Event) => { const id = (event as CustomEvent<string | null>).detail; if (id) setEditing(id); else setCreating({}); };
     addEventListener('ade:sched-edit', open);
     return () => removeEventListener('ade:sched-edit', open);
   }, []);
   const command = state?.commands.find(item => item.id === selected) ?? null, editingCommand = state?.commands.find(item => item.id === editing) ?? null;
+  const inline = selected.startsWith('inline:') ? state?.inline?.find(item => item.id === selected.slice(7)) ?? null : null;
   return <section className="sched-view" hidden={!active} aria-label="스케줄러" data-feedback-region="스케줄러">
     {!state ? <div className="sched-welcome">{error ? <p className="setting-note orch-set-error">{error}</p> : <p>불러오는 중…</p>}</div>
       : command ? <Detail key={command.id} command={command} state={state} projects={projects} onClose={() => onSelect('')} />
-      : <Overview state={state} onSelect={onSelect} projects={projects} />}
+      : inline ? <InlineDetail key={inline.id} plugin={inline} state={state} projects={projects} onClose={() => onSelect('')} placements={<Placements kind="inline" target={inline.id} state={state} />} />
+      : <Overview state={state} onSelect={onSelect} projects={projects} onNewInline={() => setNewInline(true)} />}
+    {newInline && <InlineEditor plugin={null} onClose={() => setNewInline(false)} onSaved={id => onSelect(`inline:${id}`)} />}
     {creating && <CommandEditor command={null} kind={creating.kind} projects={projects} defaultRoot={undefined} onClose={() => setCreating(null)} onSaved={saved => onSelect(saved.id)} />}
     {editingCommand && <CommandEditor command={editingCommand} projects={projects} onClose={() => setEditing('')} />}
   </section>;
