@@ -6,7 +6,7 @@ import { memo, useMemo, useRef } from 'react';
 import { basename } from '../api';
 import { Icon, IconButton } from '../Icon';
 import { can } from '../transport';
-import { ModelTag, money, runnerMark, settled, STATUS_LABEL, STATUS_TIP, tokens } from './Board';
+import { ModelTag, money, runnerMark, settled, Steps, STATUS_LABEL, STATUS_TIP, tokens } from './Board';
 import { TaskChanges } from './Changes';
 import { useFlip, usePresence } from './motion';
 import { QueueList, SpendStops } from './QueueList';
@@ -20,6 +20,8 @@ const groupKey = (group: Group) => group.key;
 type Group = { key: string; task?: OrchTask; runners: BoardRunner[] };
 
 // How full a runner's context is against where it is compacted by itself, 0 to 1 (nothing known: no meter).
+// How long ago it started, in the largest unit (it is read again whenever the board is).
+const since = (at: number) => { const min = Math.max(0, Math.round((Date.now() - at) / 60000)); return min < 1 ? '방금 시작' : min < 60 ? `${min}분째` : min < 1440 ? `${Math.floor(min / 60)}시간째` : `${Math.floor(min / 1440)}일째`; };
 const fill = (runner: BoardRunner) => runner.contextTokens && runner.compactAt ? Math.min(1, runner.contextTokens / runner.compactAt) : undefined;
 
 const RunnerTile = memo(function RunnerTile({ runner, selected, leaving, onOpen }: { runner: BoardRunner; selected: boolean; leaving: boolean; onOpen(id: string): void }) {
@@ -33,12 +35,18 @@ const RunnerTile = memo(function RunnerTile({ runner, selected, leaving, onOpen 
       <span className="orch-tile-where"><span title={runner.root}>{basename(runner.root)}</span><ModelTag model={runner.model} effort={runner.effort} /></span>
       {/* The line changes as the runner works: it is keyed by its text so a new one fades in instead of snapping. */}
       <span className="orch-tile-line" key={line ?? ''}>{line || (mark.tone === 'work' ? '작업을 시작했어요' : '')}</span>
+      {<span className="orch-tile-tokens" aria-label="토큰 사용량">
+        {([['입력', runner.tokens?.input ?? 0, '새로 읽은 입력 토큰'], ['출력', runner.tokens?.output ?? 0, '쓴 출력 토큰'], ['캐시 읽기', runner.tokens?.cacheRead ?? 0, '캐시에서 다시 읽은 토큰. 싸게 처리됩니다'], ['캐시 쓰기', runner.tokens?.cacheCreate ?? 0, '캐시에 새로 기록한 토큰']] as const).map(([label, value, tip]) =>
+          <span key={label} title={tip}><small>{label}</small><b>{runner.tokens ? tokens(value) : '—'}</b></span>)}
+      </span>}
       <span className="orch-tile-foot">
-        {runner.turns > 0 && <span title="일을 받아 답한 횟수">{runner.turns}턴</span>}
-        {runner.costUsd > 0 && <span title="이 러너가 쓴 비용">{money(runner.costUsd)}</span>}
-        {runner.contextTokens !== undefined && runner.contextTokens > 0 && <span className="orch-tile-ctx" title={`대화 기억에 쓰고 있는 양 ${tokens(runner.contextTokens)}${runner.compactAt ? ` / ${tokens(runner.compactAt)}. 다 차면 자동으로 요약합니다` : ''}`}>
-          기억 {tokens(runner.contextTokens)}{meter !== undefined && <i className="orch-meter" aria-hidden="true"><i style={{ transform: `scaleX(${meter})` }} /></i>}
-        </span>}
+        {runner.startedAt > 0 && <span title="이 러너를 시작한 뒤 지난 시간">{since(runner.startedAt)}</span>}
+        <span title="일을 받아 답한 횟수">{runner.turns}턴</span>
+        <span title="이 러너가 쓴 비용">{money(runner.costUsd)}</span>
+        {/* Always there, so the tiles line up: nothing known yet is a dash and an empty track. */}
+        <span className="orch-tile-ctx" title={runner.contextTokens ? `대화 기억에 쓰고 있는 양 ${tokens(runner.contextTokens)}${runner.compactAt ? ` / ${tokens(runner.compactAt)}. 다 차면 자동으로 요약합니다` : '. 자동 요약 기준은 아직 몰라요'}` : '아직 대화 기억을 쓰지 않았어요'}>
+          기억 {runner.contextTokens ? tokens(runner.contextTokens) : '—'}<i className="orch-meter" aria-hidden="true"><i style={{ transform: `scaleX(${meter ?? 0})` }} /></i>
+        </span>
         {runner.compactions !== undefined && runner.compactions > 0 && <span title="대화를 요약해 기억을 줄인 횟수">요약 {runner.compactions}회</span>}
       </span>
     </button>
@@ -55,7 +63,7 @@ function GroupHead({ group, selected, onTask }: { group: Group; selected: boolea
       <span className="orch-group-title">{task.title}</span>
       <em data-status={task.status} title={STATUS_TIP[task.status]}>{STATUS_LABEL[task.status]}</em>
       {task.steps.length > 0 && <small className="orch-group-steps" title={`단계 ${task.steps.length}개 중 ${done}개 끝남`}>{done}/{task.steps.length}</small>}
-      {cost > 0 && <small title="이 작업의 러너가 쓴 비용">{money(cost)}</small>}
+      <small title="이 작업의 러너가 쓴 비용">{money(cost)}</small>
       <Icon name="chevronRight" size={13} />
     </button>
     {task.steps.length > 0 && <i className="orch-progress" aria-hidden="true"><i style={{ transform: `scaleX(${done / task.steps.length})` }} /></i>}
@@ -68,8 +76,11 @@ const TaskGroup = memo(function TaskGroup({ group, leaving, detail, onRunner, on
   useFlip(list, ':scope > [data-flip]');
   return <section className="orch-group" data-flip={`g:${group.key}`} data-leaving={leaving || undefined} aria-label={group.task?.title ?? '작업 없는 러너'}>
     <GroupHead group={group} selected={detail?.kind === 'task' && detail.id === group.task?.id} onTask={onTask} />
+    <div className="orch-group-body" data-steps={group.task?.steps.length ? '' : undefined}>
+    {group.task && group.task.steps.length > 0 && <div className="orch-group-steps-box" aria-label="할 일"><Steps steps={group.task.steps} /></div>}
     {tiles.length > 0 ? <ul ref={list} className="orch-tiles">{tiles.map(({ item, key, leaving: going }) => <RunnerTile key={key} runner={item} leaving={going} selected={detail?.kind === 'runner' && detail.id === item.id} onOpen={onRunner} />)}</ul>
       : <p className="orch-group-empty">러너를 기다리는 중</p>}
+    </div>
   </section>;
 });
 

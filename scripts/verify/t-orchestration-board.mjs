@@ -74,7 +74,7 @@ try {
       { id: T2, title: '결제 화면 조사', status: 'waiting', steps: [{ text: 'API 확인', state: 'todo' }], runnerIds: [], reportIds: [], createdAt: now + 1, updatedAt: now + 1 },
       { id: T3, title: '의존성 올리기', status: 'done', steps: [{ text: '버전 올리기', state: 'done' }], runnerIds: [], reportIds: [], summary: 'react를 19.2로 올렸습니다.', createdAt: now - 10, updatedAt: now - 5, closedAt: now - 5 }
     ],
-    runners: [runner(R1, RUNNER, { taskId: T1, turns: 3, costUsd: 0.42, compactWindow: 388000, compactions: [{ at: now, trigger: 'auto', pre: 240000, post: 31000 }], report: { status: 'done', summary: '간격을 8px로 맞추고 푸시했습니다.', at: now, told: true } }), runner(R2, '문서 러너'), runner(R3, '쉬는 러너', { state: 'parked', turns: 1 })] }));
+    runners: [runner(R1, RUNNER, { taskId: T1, turns: 3, costUsd: 0.42, tokens: { input: 12400, output: 3100, cacheRead: 480000, cacheCreate: 36000 }, compactWindow: 388000, compactions: [{ at: now, trigger: 'auto', pre: 240000, post: 31000 }], report: { status: 'done', summary: '간격을 8px로 맞추고 푸시했습니다.', at: now, told: true } }), runner(R2, '문서 러너'), runner(R3, '쉬는 러너', { state: 'parked', turns: 1 })] }));
   // The session this runs on (VERIFY_OUT names a separate one): a bare `restart` would restart tmp/main instead.
   execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'session.mjs'), 'restart', ...(process.env.VERIFY_OUT ? [basename(process.env.VERIFY_OUT)] : [])], { stdio: 'ignore' });
   const seeded = await until(async () => { const board = await call('orch/board', { id: orch.id }); return board.runners?.filter(item => item.status === 'idle').length === 2 ? board : null; }, 60000);

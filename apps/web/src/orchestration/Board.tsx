@@ -51,7 +51,7 @@ export function runnerMark(runner: BoardRunner): { label: string; tone: 'ask' | 
 }
 
 // The steps as a to-do list that is read, not ticked: round marks, so nothing looks like a box to click.
-function Steps({ steps }: { steps: TaskStep[] }) {
+export function Steps({ steps }: { steps: TaskStep[] }) {
   if (!steps.length) return null;
   const TIP = { todo: '할 일', doing: '하는 중', done: '끝남', skipped: '건너뜀' };
   return <ol className="orch-steps" aria-label="진행 단계">{steps.map((step, index) => <li key={index} data-state={step.state} title={TIP[step.state]}>
