@@ -90,7 +90,12 @@ export function createAccountLogins({ terminal, resolve, baseEnv = () => ({}), d
       }
       // Wide, so a token or an address is never wrapped across lines.
       try { run.pty = await terminal.open({ shell: file, args, cwd: dataRoot, cols: 1000, rows: 40, env: { ...env, NO_COLOR: '1' } }); }
-      catch (error) { await this.cleanup(run); throw fault('LOGIN_FAILED', `로그인을 시작하지 못했습니다: ${error.message}`, 409); }
+      catch (error) {
+        await this.cleanup(run);
+        // What node-pty says on Windows when the CLI is not on Path (it names no file).
+        const reason = /^File not found/.test(error.message) ? `${agent} 명령을 찾지 못했습니다. 설치되어 있는지 확인하세요.` : error.message;
+        throw fault('LOGIN_FAILED', `로그인을 시작하지 못했습니다: ${reason}`, 409);
+      }
       runs.set(id, run);
       run.pty.onData(data => { run.output = (run.output + data).slice(-200_000); run.url = findLoginUrl(run.output) ?? run.url; });
       run.timer = setTimeout(() => { if (run.state === 'waiting') { run.error = '시간이 지나 로그인을 취소했습니다.'; run.pty.close(); } }, LOGIN_MS);

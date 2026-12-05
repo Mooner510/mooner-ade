@@ -154,3 +154,15 @@ test('the usage of a signed-in account reads only its own login, never the CLI l
   assert.deepEqual(services, [claudeKeychainServices({ CLAUDE_CONFIG_DIR: '/data/claude-homes/l_one' })[0]]);
   assert.equal(services[0], claudeKeychainService('/data/claude-homes/l_one'));
 });
+
+test('a CLI the terminal cannot find is named in the error, and the folder made for it is removed', async () => {
+  const dataRoot = await tempDir('ade-claude-login-');
+  const terminal = { async open() { throw new Error('File not found: '); } };
+  const logins = createAccountLogins({ terminal, dataRoot, resolve: (file, args) => ({ file, args }), onClaudeLogin: async () => assert.fail('nothing to register') });
+  try {
+    await assert.rejects(logins.start('claude'), { code: 'LOGIN_FAILED', message: /claude 명령을 찾지 못했습니다/ });
+    assert.deepEqual(await fs.readdir(path.join(dataRoot, 'claude-homes')), []);
+    await logins.start('claude').catch(() => {}); // not left "busy" either
+    await assert.rejects(logins.start('claude'), { code: 'LOGIN_FAILED' });
+  } finally { await removeDir(dataRoot); }
+});
