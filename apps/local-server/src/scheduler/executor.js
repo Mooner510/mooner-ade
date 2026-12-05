@@ -320,9 +320,9 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
       if (command?.kind === 'service' && targets.length && command.service.off.notify) host.notify({ title: command.name, body: command.service.off.notifyText || '꺼졌습니다.', commandId, status: 'off' });
       return { stopped: targets.length };
     },
-    // What runs now, per Command: [{ id, startedAt, pid, trigger, lastLine }].
+    // What runs now, per Command: [{ id, startedAt, pid, trigger, cwd, lastLine }] (cwd: the folder a shell, service or chat runs in).
     instances(commandId) {
-      return runningOf(commandId).map(({ run, output }) => ({ id: run.id, startedAt: run.startedAt, trigger: run.trigger, ...(run.pid && { pid: run.pid }), ...(run.restarts && { restarts: run.restarts }), lastLine: output?.lastLine() ?? '', ...(run.chat && { chat: run.chat }), ...(run.terminal && { terminal: run.terminal }) }));
+      return runningOf(commandId).map(({ run, output, command }) => ({ id: run.id, startedAt: run.startedAt, trigger: run.trigger, ...(command.kind !== 'ade' && command.kind !== 'workflow' && { cwd: workFolder(command, host.home()) }), ...(run.pid && { pid: run.pid }), ...(run.restarts && { restarts: run.restarts }), lastLine: output?.lastLine() ?? '', ...(run.chat && { chat: run.chat }), ...(run.terminal && { terminal: run.terminal }) }));
     },
     // What a window draws for each Command: how many run now and when the cooldown ends.
     async summary() {

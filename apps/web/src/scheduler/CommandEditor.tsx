@@ -14,6 +14,8 @@ import { KIND_ICON, KIND_LABEL, schedCall, useScheduler, type AdeStep, type Comm
 
 type Draft = Omit<Command, 'id' | 'createdBy' | 'createdAt' | 'updatedAt' | 'order'> & { id?: string };
 const KINDS: SchedKind[] = ['shell', 'service', 'ade', 'chat', 'workflow'];
+// The name box's example: an empty name saves as the kind's label (the row says so), so the example must not look like that value.
+const NAME_EXAMPLE: Record<SchedKind, string> = { shell: '예: 디스크 정리', service: '예: 개발 서버', ade: '예: 작업 화면 열기', chat: '예: 할 일 요약', workflow: '예: 빌드 후 배포' };
 const KIND_HINT: Record<SchedKind, string> = { shell: '스크립트를 한 번 실행하고 출력을 기록합니다', service: 'ssh 포트 포워딩처럼 켜 두고 끄는 명령', ade: '탭 열기, 알림, 메시지 보내기 같은 ADE 기능을 차례로', chat: '정해 둔 프롬프트를 AI 채팅에 보냅니다', workflow: '여러 Command를 대기, 분기, 병렬로 엮습니다' };
 const script = (): Script => ({ source: 'inline', script: '', shell: '', cwd: '', env: {}, timeoutSec: 600, terminal: false });
 const notice = () => ({ confirm: false, confirmText: '', notify: false, notifyText: '' });
@@ -99,7 +101,7 @@ function StepFields({ steps, onChange, onInvalid }: { steps: AdeStep[]; onChange
         <IconButton icon="arrowUp" label="위로" disabled={index === 0} onClick={() => { const next = [...steps]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; const t = [...texts]; [t[index - 1], t[index]] = [t[index], t[index - 1]]; setTexts(t); onChange(next); }} />
         <IconButton icon="trash" label="단계 지우기" disabled={steps.length === 1} onClick={() => { setTexts(texts.filter((_, at) => at !== index)); onChange(steps.filter((_, at) => at !== index)); }} />
       </div>
-      <textarea className={`sched-code small${bad[index] ? ' bad' : ''}`} aria-label={`${index + 1}번 단계 인자 (JSON)`} rows={2} spellCheck={false} value={texts[index] ?? '{}'}
+      <textarea className={`sched-code small${bad[index] ? ' bad' : ''}`} aria-label={`${index + 1}번 단계 인자 (JSON)`} rows={Math.min(10, Math.max(3, (texts[index] ?? '').split('\n').length))} spellCheck={false} value={texts[index] ?? '{}'}
         onChange={event => {
           const text = event.target.value, args = argsOf(text); setTexts(texts.map((item, at) => at === index ? text : item));
           if (args) put(index, { args });
@@ -161,7 +163,7 @@ export function CommandEditor({ command, kind, projects, defaultRoot, onClose, o
     const scopeRoots = [...new Set([...projects, ...(scopeValue ? [scopeValue] : [])])];
     body = <>
       <Group>
-        <Row title="이름"><input type="text" aria-label="이름" maxLength={60} value={draft.name} autoFocus={!command} placeholder={KIND_LABEL[draft.kind]} onChange={event => set({ name: event.target.value })} /></Row>
+        <Row title="이름" hint={`비우면 "${KIND_LABEL[draft.kind]}"`}><input type="text" aria-label="이름" maxLength={60} value={draft.name} autoFocus={!command} placeholder={NAME_EXAMPLE[draft.kind]} onChange={event => set({ name: event.target.value })} /></Row>
         <Row title="범위" hint="프로젝트 Command는 그 프로젝트가 열려 있을 때 버튼이 보입니다."><Dropdown label="범위" value={scopeValue} options={[{ value: '', label: '전역' }, ...scopeRoots.map(root => ({ value: root, label: basename(root), hint: root }))]} onChange={root => set({ scope: root ? { type: 'project', root } : { type: 'global' } })} /></Row>
         <Row title="설명"><input type="text" className="sched-wide" aria-label="설명" maxLength={300} value={draft.description} onChange={event => set({ description: event.target.value })} /></Row>
       </Group>

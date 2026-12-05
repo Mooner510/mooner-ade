@@ -1,6 +1,6 @@
 // A workflow's graph (docs/SCHEDULER.md "워크플로", server workflow.js): the editor (node palette, canvas, the picked node's form) and the
 // read-only view that a Command's page and a run's log show, with each node's state of that run drawn on it.
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   addEdge, Background, Controls, Handle, MarkerType, MiniMap, Position, ReactFlow, ReactFlowProvider, useEdgesState, useNodesState, useReactFlow,
   type Connection, type Edge as FlowEdge, type Node as FlowNode, type NodeProps
@@ -85,14 +85,28 @@ function toWorkflow(nodes: FlowNodeT[], edges: FlowEdge[], rest: Pick<Workflow, 
   };
 }
 
+// A canvas fits its graph once, when it first measures its box. In a dialog that is still opening that box is 0 wide (or not yet its own
+// size) and the graph stays tiny in a corner or runs off the edges, so a canvas waits until its box has a size.
+function useSized() {
+  const box = useRef<HTMLDivElement>(null), [sized, setSized] = useState(false);
+  useEffect(() => {
+    const element = box.current; if (!element) return;
+    const watch = new ResizeObserver(() => { if (element.clientWidth && element.clientHeight) { setSized(true); watch.disconnect(); } });
+    watch.observe(element);
+    return () => watch.disconnect();
+  }, []);
+  return [box, sized] as const;
+}
+
 // The graph as it is, with a run's node states on it: a Command's page and a run's log.
 export function WorkflowGraph({ workflow, run, commands, height = 300 }: { workflow: Workflow; run?: Record<string, NodeRun>; commands: Command[]; height?: number }) {
   const lookup = useMemo(() => ({ commands: new Map(commands.map(item => [item.id, item])), readOnly: true }), [commands]);
   const nodes = useMemo(() => workflow.nodes.map(node => nodeOf(node, run?.[node.id])), [workflow, run]), edges = useMemo(() => workflow.edges.map(edgeOf), [workflow]);
-  return <Lookup.Provider value={lookup}><div className="wf-graph" style={{ height }}>
-    <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} fitView fitViewOptions={{ padding: 0.15, maxZoom: 1 }} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} proOptions={{ hideAttribution: true }} minZoom={0.2}>
+  const [box, sized] = useSized();
+  return <Lookup.Provider value={lookup}><div className="wf-graph" style={{ height }} ref={box}>
+    {sized && <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} fitView fitViewOptions={{ padding: '8%', maxZoom: 1 }} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} proOptions={{ hideAttribution: true }} minZoom={0.2}>
       <Background gap={16} size={1} />
-    </ReactFlow>
+    </ReactFlow>}
   </div></Lookup.Provider>;
 }
 
@@ -223,7 +237,7 @@ function Editor({ workflow, commands, self, name, onDone, onClose }: EditorProps
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNodeT>(workflow.nodes.map(node => nodeOf(node)));
   const [edges, setEdges, onEdgesChange] = useEdgesState<FlowEdge>(workflow.edges.map(edgeOf));
   const [vars, setVars] = useState(workflow.vars), [timeoutSec, setTimeoutSec] = useState(workflow.timeoutSec);
-  const [note, setNote] = useState(''), flow = useReactFlow();
+  const [note, setNote] = useState(''), flow = useReactFlow(), [box, sized] = useSized();
   const lookup = useMemo(() => ({ commands: new Map(commands.map(item => [item.id, item])), readOnly: false }), [commands]);
   const selectedNode = nodes.find(item => item.selected), selectedEdge = !selectedNode ? edges.find(item => item.selected) : undefined;
   const steps = nodes.map(item => item.data.node).filter(node => node.type === 'command' && node.name).map(node => node.name!);
@@ -247,8 +261,8 @@ function Editor({ workflow, commands, self, name, onDone, onClose }: EditorProps
   }, [nodes, edges, setEdges]);
   const add = (type: WfType) => {
     if ((type === 'failure' || type === 'finally') && nodes.some(item => item.data.node.type === type)) { setNote(`${META[type].label} 노드는 하나만 둘 수 있습니다.`); return; }
-    const box = document.querySelector('.wf-canvas')?.getBoundingClientRect();
-    const at = box ? flow.screenToFlowPosition({ x: box.left + box.width / 2 - 80, y: box.top + box.height / 2 - 30 }) : { x: 0, y: 0 };
+    const area = box.current?.getBoundingClientRect();
+    const at = area ? flow.screenToFlowPosition({ x: area.left + area.width / 2 - 80, y: area.top + area.height / 2 - 30 }) : { x: 0, y: 0 };
     const offset = nodes.length % 5 * 24;
     const node = blankNode(type, { x: at.x + offset, y: at.y + offset }, steps);
     setNodes(list => [...list.map(item => ({ ...item, selected: false })), { ...nodeOf(node), selected: true }]);
@@ -261,11 +275,11 @@ function Editor({ workflow, commands, self, name, onDone, onClose }: EditorProps
       <button type="button" onClick={onClose}>취소</button><button type="button" className="primary" onClick={done}>적용</button></header>
     <div className="wf-body">
       <aside className="wf-palette" aria-label="노드 더하기">{TYPES.map(item => <button key={item.type} type="button" title={item.hint} onClick={() => add(item.type)}><Icon name={item.icon} size={14} />{item.label}</button>)}</aside>
-      <div className="wf-canvas">
-        <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={connect} fitView fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
+      <div className="wf-canvas" ref={box}>
+        {sized && <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={connect} fitView fitViewOptions={{ padding: '10%', maxZoom: 1 }}
           deleteKeyCode={['Delete', 'Backspace']} proOptions={{ hideAttribution: true }} minZoom={0.2} snapToGrid snapGrid={[8, 8]} defaultEdgeOptions={{ markerEnd: { type: MarkerType.ArrowClosed } }}>
           <Background gap={16} size={1} /><Controls showInteractive={false} /><MiniMap pannable zoomable />
-        </ReactFlow>
+        </ReactFlow>}
       </div>
       <aside className="wf-inspector" aria-label="고른 것">
         {selectedNode ? <>

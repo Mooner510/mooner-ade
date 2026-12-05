@@ -213,7 +213,7 @@ export function runWorkflow({ command, run, api, store, host, write, progress, n
       const result = await api.stop(target.id, undefined, { why: 'workflow' });
       return { status: 'done', output: `${result.stopped}개를 껐습니다.` };
     }
-    const child = await api.start(target.id, { trigger: 'workflow', note: `${command.name} 워크플로`, context: { env: stepEnv(context), steps: context.steps, vars: context.vars, depth: context.depth, parent: { commandId: command.id, runId: run.id } } });
+    const child = await api.start(target.id, { trigger: 'workflow', note: command.name, context: { env: stepEnv(context), steps: context.steps, vars: context.vars, depth: context.depth, parent: { commandId: command.id, runId: run.id } } });
     mark(node.id, { runId: child.id, commandId: target.id });
     if (target.kind === 'service') return { status: child.status === 'running' ? 'done' : child.status, runId: child.id, error: child.error || child.reason };
     if (child.status !== 'running') return { status: child.status, runId: child.id, error: child.reason || child.error };

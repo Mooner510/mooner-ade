@@ -42,7 +42,7 @@ export type Run = {
   steps?: { server: string; tool: string; status: string; text?: string }[];
   nodes?: Record<string, NodeRun>; vars?: Record<string, string>; answer?: string; parent?: { commandId: string; runId: string };
 };
-export type Instance = { id: string; startedAt: number; trigger: string; pid?: number; restarts?: number; lastLine: string; chat?: Run['chat']; terminal?: { projectId: string; id: string } };
+export type Instance = { id: string; startedAt: number; trigger: string; pid?: number; restarts?: number; cwd?: string; lastLine: string; chat?: Run['chat']; terminal?: { projectId: string; id: string } };
 export type Summary = { running: number; last?: { id: string; status: RunStatus; startedAt: number; endedAt?: number }; cooldownUntil?: number };
 export type LimitWindow = { count: number; unit: 'minute' | 'hour' | 'day' | 'week' | 'month'; mode: 'calendar' | 'sliding'; size?: number };
 export type Schedule = {
