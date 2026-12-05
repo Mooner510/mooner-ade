@@ -33,8 +33,8 @@ export function RunnerFacts({ runner }: { runner: BoardRunner }) {
     <ModelTag model={runner.model} effort={runner.effort} />
     {runner.turns > 0 && <span title="일을 받아 답한 횟수">{runner.turns}턴</span>}
     {runner.costUsd > 0 && <span title="이 러너가 쓴 비용">{money(runner.costUsd)}</span>}
-    {runner.contextTokens !== undefined && runner.contextTokens > 0 && <span title={`대화 기억에 쓰고 있는 양(토큰)${runner.compactAt ? `. ${tokens(runner.compactAt)}에 닿으면 자동으로 요약합니다` : ''}`}>기억 {tokens(runner.contextTokens)}{runner.compactAt ? ` / ${tokens(runner.compactAt)}` : ''}</span>}
-    {runner.compactions !== undefined && runner.compactions > 0 && <span title={`대화를 요약해 기억을 줄인 횟수${runner.lastCompact?.pre && runner.lastCompact.post ? `\n마지막 요약 ${tokens(runner.lastCompact.pre)} → ${tokens(runner.lastCompact.post)}` : ''}`}>요약 {runner.compactions}회</span>}
+    {runner.contextTokens !== undefined && runner.contextTokens > 0 && <span title={`컨텍스트로 쓰고 있는 양(토큰)${runner.compactAt ? `. ${tokens(runner.compactAt)}에 닿으면 자동으로 요약합니다` : ''}`}>컨텍스트 {tokens(runner.contextTokens)}{runner.compactAt ? ` / ${tokens(runner.compactAt)}` : ''}</span>}
+    {runner.compactions !== undefined && runner.compactions > 0 && <span title={`대화를 요약해 컨텍스트를 줄인 횟수${runner.lastCompact?.pre && runner.lastCompact.post ? `\n마지막 요약 ${tokens(runner.lastCompact.pre)} → ${tokens(runner.lastCompact.post)}` : ''}`}>요약 {runner.compactions}회</span>}
   </span>;
 }
 // Where a runner stands, as one word and one mark: what waits on the user first, then what it is doing. `tip` says it in a sentence.

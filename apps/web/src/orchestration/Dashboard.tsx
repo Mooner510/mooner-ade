@@ -44,10 +44,10 @@ const RunnerTile = memo(function RunnerTile({ runner, selected, leaving, onOpen 
         <span title="일을 받아 답한 횟수">{runner.turns}턴</span>
         <span title="이 러너가 쓴 비용">{money(runner.costUsd)}</span>
         {/* Always there, so the tiles line up: nothing known yet is a dash and an empty track. */}
-        <span className="orch-tile-ctx" title={runner.contextTokens ? `대화 기억에 쓰고 있는 양 ${tokens(runner.contextTokens)}${runner.compactAt ? ` / ${tokens(runner.compactAt)}. 다 차면 자동으로 요약합니다` : '. 자동 요약 기준은 아직 몰라요'}` : '아직 대화 기억을 쓰지 않았어요'}>
-          기억 {runner.contextTokens ? tokens(runner.contextTokens) : '—'}<i className="orch-meter" aria-hidden="true"><i style={{ transform: `scaleX(${meter ?? 0})` }} /></i>
+        <span className="orch-tile-ctx" title={runner.contextTokens ? `컨텍스트로 쓰고 있는 양 ${tokens(runner.contextTokens)}${runner.compactAt ? ` / ${tokens(runner.compactAt)}. 다 차면 자동으로 요약합니다` : '. 자동 요약 기준은 아직 몰라요'}` : '아직 컨텍스트를 쓰지 않았어요'}>
+          컨텍스트 {runner.contextTokens ? tokens(runner.contextTokens) : '—'}<i className="orch-meter" aria-hidden="true"><i style={{ transform: `scaleX(${meter ?? 0})` }} /></i>
         </span>
-        {runner.compactions !== undefined && runner.compactions > 0 && <span title="대화를 요약해 기억을 줄인 횟수">요약 {runner.compactions}회</span>}
+        {runner.compactions !== undefined && runner.compactions > 0 && <span title="대화를 요약해 컨텍스트를 줄인 횟수">요약 {runner.compactions}회</span>}
       </span>
     </button>
   </li>;
