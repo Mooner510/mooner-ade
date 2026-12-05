@@ -64,6 +64,8 @@ function runtime() {
     });
     document.addEventListener('pointerdown', event => { if (!wrap.contains(event.target)) close(); });
     select.addEventListener('change', sync); sync();
+    // Options a script adds later (an inline plugin fills its list once the app answers) show at once, not only after the first pick.
+    new MutationObserver(sync).observe(select, { childList: true, subtree: true, characterData: true, attributes: true });
   };
   addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('select').forEach(enhance);
