@@ -4,13 +4,27 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { api } from '../api';
 import { can, isRemote } from '../transport';
 
-export type SchedKind = 'shell' | 'service' | 'ade' | 'chat';
+export type SchedKind = 'shell' | 'service' | 'ade' | 'chat' | 'workflow';
 export type SchedAgent = 'claude' | 'codex' | 'cursor';
 export type SchedMode = 'plan' | 'ask' | 'auto' | 'bypass';
 export type Script = { source: 'inline' | 'file'; script?: string; file?: string; args?: string[]; shell: string; cwd: string; env: Record<string, string>; timeoutSec: number; terminal: boolean };
 export type Notice = { confirm: boolean; confirmText: string; notify: boolean; notifyText: string };
 export type AdeStep = { server: string; tool: string; args: Record<string, unknown>; waitMs: number; onFail: 'stop' | 'continue' };
 export type ChatSpec = { agent: SchedAgent; model: string; effort: string; mode: SchedMode; account: string; folder: string; worktree: boolean; prompt: string; session: 'new' | 'reuse'; waitMin: number; timeoutMin: number };
+// A workflow (server workflow.js, conditions.js).
+export type CondItem = { subject: string; op: string; step?: string; path?: string; var?: string; commandId?: string; port?: number; host?: string; file?: string; value?: string };
+export type Condition = { mode: 'and' | 'or'; items: (CondItem | Condition)[] };
+export type WfType = 'start' | 'failure' | 'finally' | 'command' | 'wait' | 'branch' | 'parallel' | 'join' | 'notify' | 'set' | 'end';
+export type WfNode = {
+  id: string; type: WfType; x: number; y: number; label: string;
+  name?: string; commandId?: string; action?: 'on' | 'off'; retry?: { count: number; delaySec: number };
+  mode?: string; delaySec?: number; at?: string; condition?: Condition; intervalSec?: number; timeoutSec?: number;
+  branches?: { id: string; label: string; condition: Condition }[];
+  text?: string; phone?: boolean; assign?: { var: string; op: 'set' | 'add'; value: string }[]; status?: 'success' | 'failure';
+};
+export type WfEdge = { id: string; from: string; handle: string; to: string; max?: number };
+export type Workflow = { nodes: WfNode[]; edges: WfEdge[]; vars: { name: string; value: string }[]; timeoutSec: number };
+export type NodeRun = { status?: string; startedAt?: number; endedAt?: number; count?: number; attempts?: number; runId?: string; commandId?: string; error?: string };
 export type Command = {
   id: string; name: string; kind: SchedKind; scope: { type: 'global' } | { type: 'project'; root: string }; icon?: string; color?: string; description: string;
   notify: { success: boolean; failure: boolean }; createdBy: 'user' | 'agent'; createdAt: number; updatedAt: number; order: number;
@@ -19,12 +33,14 @@ export type Command = {
   service?: Script & { multi: boolean; restart: { on: boolean; delaySec: number; max: number }; on: Notice; off: Notice };
   ade?: { project: string; steps: AdeStep[] };
   chat?: ChatSpec;
+  workflow?: Workflow;
 };
 export type RunStatus = 'running' | 'done' | 'failed' | 'timeout' | 'stopped' | 'skipped' | 'interrupted';
 export type Run = {
   id: string; commandId: string; kind: SchedKind; trigger: string; status: RunStatus; startedAt: number; endedAt?: number; exitCode?: number | null; error?: string; reason?: string;
   lastLine?: string; pid?: number; restarts?: number; scheduleId?: string; action?: 'on' | 'off'; note?: string; missed?: number; chat?: { projectId: string; chatId: string; root: string };
   steps?: { server: string; tool: string; status: string; text?: string }[];
+  nodes?: Record<string, NodeRun>; vars?: Record<string, string>; answer?: string; parent?: { commandId: string; runId: string };
 };
 export type Instance = { id: string; startedAt: number; trigger: string; pid?: number; restarts?: number; lastLine: string; chat?: Run['chat']; terminal?: { projectId: string; id: string } };
 export type Summary = { running: number; last?: { id: string; status: RunStatus; startedAt: number; endedAt?: number }; cooldownUntil?: number };
@@ -76,8 +92,8 @@ export function useRunChanges(listener: (commandId: string) => void) {
   useEffect(() => { runListeners.add(listener); return () => { runListeners.delete(listener); }; }, [listener]);
 }
 
-export const KIND_LABEL: Record<SchedKind, string> = { shell: '셸 1회', service: '지속 실행', ade: 'ADE 기능', chat: 'AI 채팅' };
-export const KIND_ICON = { shell: 'terminal', service: 'sync', ade: 'tool', chat: 'chat' } as const;
+export const KIND_LABEL: Record<SchedKind, string> = { shell: '셸 1회', service: '지속 실행', ade: 'ADE 기능', chat: 'AI 채팅', workflow: '워크플로' };
+export const KIND_ICON = { shell: 'terminal', service: 'sync', ade: 'tool', chat: 'chat', workflow: 'graph' } as const;
 export const STATUS_LABEL: Record<RunStatus, string> = { running: '실행 중', done: '성공', failed: '실패', timeout: '시간 초과', stopped: '중지', skipped: '건너뜀', interrupted: '끊김' };
 export const TRIGGER_LABEL: Record<string, string> = { button: '버튼', schedule: '스케줄', agent: 'AI 에이전트', remote: '원격', plugin: '플러그인', workflow: '워크플로' };
 export const WHERE_LABEL: Record<Where, string> = { top: '상단 바', status: '상태 바', sidebar: '사이드바', composer: '채팅 입력부', pane: 'pane 머리', board: '버튼 보드', widget: '떠 있는 위젯' };

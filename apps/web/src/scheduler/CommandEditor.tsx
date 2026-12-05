@@ -8,11 +8,13 @@ import { errorText } from '../errors';
 import { Icon, IconButton } from '../Icon';
 import { Group, Row } from '../settings-rows';
 import { Dropdown, Modal } from '../views';
-import { KIND_ICON, KIND_LABEL, schedCall, type AdeStep, type Command, type Notice, type SchedAgent, type SchedKind, type Script } from './store';
+import { useMobile } from '../mobile';
+import { blankWorkflow, WorkflowEditor, WorkflowGraph } from './WorkflowEditor';
+import { KIND_ICON, KIND_LABEL, schedCall, useScheduler, type AdeStep, type Command, type Notice, type SchedAgent, type SchedKind, type Script } from './store';
 
 type Draft = Omit<Command, 'id' | 'createdBy' | 'createdAt' | 'updatedAt' | 'order'> & { id?: string };
-const KINDS: SchedKind[] = ['shell', 'service', 'ade', 'chat'];
-const KIND_HINT: Record<SchedKind, string> = { shell: '스크립트를 한 번 실행하고 출력을 기록합니다', service: 'ssh 포트 포워딩처럼 켜 두고 끄는 명령', ade: '탭 열기, 알림, 메시지 보내기 같은 ADE 기능을 차례로', chat: '정해 둔 프롬프트를 AI 채팅에 보냅니다' };
+const KINDS: SchedKind[] = ['shell', 'service', 'ade', 'chat', 'workflow'];
+const KIND_HINT: Record<SchedKind, string> = { shell: '스크립트를 한 번 실행하고 출력을 기록합니다', service: 'ssh 포트 포워딩처럼 켜 두고 끄는 명령', ade: '탭 열기, 알림, 메시지 보내기 같은 ADE 기능을 차례로', chat: '정해 둔 프롬프트를 AI 채팅에 보냅니다', workflow: '여러 Command를 대기, 분기, 병렬로 엮습니다' };
 const script = (): Script => ({ source: 'inline', script: '', shell: '', cwd: '', env: {}, timeoutSec: 600, terminal: false });
 const notice = () => ({ confirm: false, confirmText: '', notify: false, notifyText: '' });
 export function blankCommand(kind: SchedKind, root?: string): Draft {
@@ -20,6 +22,7 @@ export function blankCommand(kind: SchedKind, root?: string): Draft {
   if (kind === 'shell') return { ...base, once: { concurrent: false, cooldownSec: 0 }, shell: script() };
   if (kind === 'service') return { ...base, service: { ...script(), timeoutSec: 0, multi: false, restart: { on: false, delaySec: 5, max: 5 }, on: notice(), off: notice() } };
   if (kind === 'ade') return { ...base, once: { concurrent: false, cooldownSec: 0 }, ade: { project: '', steps: [{ server: 'ade_control', tool: 'ade_notify', args: { message: '' }, waitMs: 0, onFail: 'stop' }] } };
+  if (kind === 'workflow') return { ...base, once: { concurrent: false, cooldownSec: 0 }, workflow: blankWorkflow() };
   return { ...base, once: { concurrent: false, cooldownSec: 0 }, chat: { agent: 'claude', model: '', effort: '', mode: 'auto', account: '', folder: root ? '' : '', worktree: false, prompt: '', session: 'new', waitMin: 30, timeoutMin: 0 } };
 }
 const KNOWN_TOOLS: Record<string, string[]> = {
@@ -126,6 +129,17 @@ function ChatFields({ value, onChange, global }: { value: NonNullable<Command['c
   </>;
 }
 
+// The graph is edited in its own full-window editor; the form shows it small, with how big it is.
+function WorkflowFields({ draft, onChange }: { draft: Draft; onChange(workflow: NonNullable<Command['workflow']>): void }) {
+  const [open, setOpen] = useState(false), mobile = useMobile(), commands = useScheduler(false).state?.commands ?? [];
+  const flow = draft.workflow!, steps = flow.nodes.filter(node => node.type === 'command').length;
+  return <>
+    <Row title="그래프" hint={`노드 ${flow.nodes.length}개, 단계 ${steps}개, 연결 ${flow.edges.length}개`}>{mobile ? <small className="sched-empty">그래프는 PC에서 고칩니다.</small> : <button type="button" className="set-btn" onClick={() => setOpen(true)}><Icon name="edit" size={13} />그래프 편집</button>}</Row>
+    <WorkflowGraph workflow={flow} commands={commands} height={220} />
+    {open && <WorkflowEditor workflow={flow} commands={commands} self={draft.id} name={draft.name || '새 워크플로'} onClose={() => setOpen(false)} onDone={workflow => { onChange(workflow); setOpen(false); }} />}
+  </>;
+}
+
 type Props = { command: Command | null; kind?: SchedKind; projects: string[]; defaultRoot?: string; onClose(): void; onSaved?(command: Command): void };
 export function CommandEditor({ command, kind, projects, defaultRoot, onClose, onSaved }: Props) {
   const [draft, setDraft] = useState<Draft | null>(() => command ? structuredClone(command) : kind ? blankCommand(kind, defaultRoot) : null);
@@ -161,6 +175,7 @@ export function CommandEditor({ command, kind, projects, defaultRoot, onClose, o
           <StepFields steps={draft.ade.steps} onChange={steps => set({ ade: { ...draft.ade!, steps } })} />
         </>}
         {draft.chat && <ChatFields value={draft.chat} global={draft.scope.type === 'global'} onChange={chat => set({ chat })} />}
+        {draft.workflow && <WorkflowFields draft={draft} onChange={workflow => set({ workflow })} />}
       </Group>
       {draft.once && <Group title="실행 규칙">
         <Row title="연속 실행" hint="이전 실행이 끝나기 전에 또 실행할 수 있습니다."><Switch label="연속 실행" checked={draft.once.concurrent} onChange={concurrent => set({ once: { ...draft.once!, concurrent } })} /></Row>

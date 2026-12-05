@@ -7,6 +7,7 @@ import { Icon, IconButton, type IconName } from '../Icon';
 import { useMobile } from '../mobile';
 import { CommandEditor } from './CommandEditor';
 import { ButtonBoard, Placements } from './QuickRun';
+import { WorkflowGraph } from './WorkflowEditor';
 import { askConfirm, RunControl, schedReport, serviceOff, useNow } from './RunControl';
 import { ScheduleEditor } from './ScheduleEditor';
 import {
@@ -25,6 +26,7 @@ export const editCommand = (id: string) => dispatchEvent(new CustomEvent('ade:sc
 function describe(command: Command) {
   if (command.kind === 'chat') return `${command.chat!.agent}${command.chat!.model ? ` ${command.chat!.model}` : ''}, ${MODE_LABEL[command.chat!.mode]} 모드`;
   if (command.kind === 'ade') return `${command.ade!.steps.length}단계`;
+  if (command.kind === 'workflow') return `노드 ${command.workflow!.nodes.length}개, 단계 ${command.workflow!.nodes.filter(node => node.type === 'command').length}개`;
   const spec = command.shell ?? command.service!;
   return spec.source === 'file' ? basename(spec.file ?? '') : (spec.script ?? '').split('\n')[0].slice(0, 80);
 }
@@ -63,13 +65,13 @@ function Schedules({ command, state, onEdit }: { command: Command; state: SchedS
   </section>;
 }
 
-function RunLog({ command, runId, running }: { command: Command; runId: string; running: boolean }) {
+function RunLog({ command, runId, running, commands }: { command: Command; runId: string; running: boolean; commands: Command[] }) {
   const [log, setLog] = useState<{ run: Run; output: string } | null>(null), [error, setError] = useState('');
   const box = useRef<HTMLPreElement>(null), stick = useRef(true);
   const load = useCallback(() => api<{ run: Run; output: string }>('sched/run-log', { id: command.id, runId }).then(value => { setLog(value); setError(''); }, cause => setError(errorText(cause))), [command.id, runId]);
   useEffect(() => { setLog(null); stick.current = true; void load(); }, [load]);
-  // Output comes without events: a running one is read again each second.
-  useEffect(() => { if (!running) return; const timer = setInterval(() => void load(), 1000); return () => clearInterval(timer); }, [running, load]);
+  // Output comes without events: a running one is read again each second, and once more when it ends.
+  useEffect(() => { if (!running) { void load(); return; } const timer = setInterval(() => void load(), 1000); return () => clearInterval(timer); }, [running, load]);
   useEffect(() => { const element = box.current; if (element && stick.current) element.scrollTop = element.scrollHeight; }, [log?.output]);
   if (error) return <p className="setting-note orch-set-error">{error}</p>;
   if (!log) return <p className="sched-empty">불러오는 중…</p>;
@@ -80,15 +82,17 @@ function RunLog({ command, runId, running }: { command: Command; runId: string; 
       <span>{TRIGGER_LABEL[run.trigger] ?? run.trigger}, {when(run.startedAt)}{run.endedAt ? `, ${took(run.endedAt - run.startedAt)}` : ''}</span>
       {run.exitCode !== undefined && run.exitCode !== null && <span>종료 코드 {run.exitCode}</span>}
       {run.pid && <span>PID {run.pid}</span>}
+      {run.parent && <span>워크플로에서 실행</span>}
       {run.chat && <button type="button" className="set-btn" onClick={() => dispatchEvent(new CustomEvent('ade:sched-open-chat', { detail: { ...run.chat, agent: command.chat?.agent, cwd: command.chat?.folder || run.chat!.root } }))}><Icon name="chat" size={13} />대화 열기</button>}
     </div>
     {(run.error || run.reason || run.note) && <p className="sched-log-note" data-tone={run.error ? 'fail' : undefined}>{run.error || run.reason || run.note}</p>}
+    {command.workflow && run.nodes && <WorkflowGraph workflow={command.workflow} run={run.nodes} commands={commands} height={260} />}
     {run.steps && <ol className="sched-log-steps">{run.steps.map((step, index) => <li key={index} data-tone={step.status === 'failed' ? 'fail' : 'done'}><code>{step.server}.{step.tool}</code> {step.text}</li>)}</ol>}
     <pre ref={box} className="sched-output" onScroll={event => { const element = event.currentTarget; stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24; }}>{log.output || (run.status === 'running' ? '출력을 기다리는 중…' : '출력이 없습니다.')}</pre>
   </div>;
 }
 
-function Runs({ command }: { command: Command }) {
+function Runs({ command, commands }: { command: Command; commands: Command[] }) {
   const [runs, setRuns] = useState<Run[] | null>(null), [open, setOpen] = useState('');
   const load = useCallback(() => api<{ runs: Run[] }>('sched/runs', { id: command.id, limit: 200 }).then(value => setRuns(value.runs), schedReport), [command.id]);
   useEffect(() => { setRuns(null); setOpen(''); void load(); }, [load]);
@@ -105,7 +109,7 @@ function Runs({ command }: { command: Command }) {
         <span className="sched-run-line">{run.error || run.reason || run.note || run.lastLine || ''}</span>
         <span className="sched-run-took">{run.endedAt ? took(run.endedAt - run.startedAt) : ''}</span>
       </button></li>)}</ul>
-      {picked && <RunLog command={command} runId={picked.id} running={picked.status === 'running'} />}
+      {picked && <RunLog command={command} runId={picked.id} running={picked.status === 'running'} commands={commands} />}
     </div>
   </section>;
 }
@@ -132,7 +136,8 @@ function Detail({ command, state, projects, onClose }: { command: Command; state
     <Instances command={command} instances={instances} />
     <Placements command={command} state={state} />
     <Schedules command={command} state={state} onEdit={setScheduling} />
-    <Runs command={command} />
+    {command.workflow && <section className="sched-section"><h3>그래프</h3><WorkflowGraph workflow={command.workflow} commands={state.commands} height={240} /></section>}
+    <Runs command={command} commands={state.commands} />
     {editing && <CommandEditor command={command} projects={projects} onClose={() => setEditing(false)} />}
     {scheduling !== undefined && <ScheduleEditor command={command} schedule={scheduling} localZone={state.zone} onClose={() => setScheduling(undefined)} />}
   </div>;

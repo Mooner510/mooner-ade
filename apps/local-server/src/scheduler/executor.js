@@ -25,6 +25,7 @@ import { fault } from '../files.js';
 import { runShell, shellInvocation } from '../chat-shell.js';
 import { digestEvents } from '../orchestrator.js';
 import { workFolder } from './model.js';
+import { runWorkflow, substitute, substituteDeep } from './workflow.js';
 
 const ENDED = ['done', 'failed', 'timeout', 'stopped', 'skipped', 'interrupted'];
 const TITLES = { done: '끝났습니다', failed: '실패했습니다', timeout: '시간 초과로 멈췄습니다', stopped: '중지했습니다', interrupted: '앱이 다시 시작되어 끊겼습니다' };
@@ -106,7 +107,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
 
   // ---- shell: once, as a log, or in a terminal tab ----
   async function shellRun(command, held) {
-    const spec = command.shell, shell = host.shell(spec.shell), cwd = workFolder(command, host.home()), env = { ...host.env(), ...spec.env };
+    const spec = command.shell, shell = host.shell(spec.shell), cwd = workFolder(command, host.home()), env = { ...host.env(), ...spec.env, ...held.context?.env };
     if (spec.terminal) return terminalRun(command, held, { spec, shell, cwd, env, timeoutSec: spec.timeoutSec });
     const controller = new AbortController();
     held.stop = why => { held.why = why; controller.abort(); };
@@ -148,7 +149,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     const late = setTimer(() => { try { process.kill(-proc.pid, 'SIGKILL'); } catch { /* gone */ } }, 3000); late.unref?.();
   }
   function startProc(command, held) {
-    const spec = command.service, shell = host.shell(spec.shell), cwd = workFolder(command, host.home()), env = { ...host.env(), ...spec.env };
+    const spec = command.service, shell = host.shell(spec.shell), cwd = workFolder(command, host.home()), env = { ...host.env(), ...spec.env, ...held.context?.env };
     const { file, args, options } = invocationOf(spec, shell, platform);
     const meta = { kind: 'sched', commandId: command.id, runId: held.run.id, startedAt: held.run.startedAt };
     return host.spawnProc?.(file, args, { cwd, env, meta }) ?? spawn(file, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: platform !== 'win32', ...options });
@@ -156,7 +157,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
   async function serviceRun(command, held) {
     const spec = command.service;
     if (spec.terminal) {
-      const shell = host.shell(spec.shell), cwd = workFolder(command, host.home()), env = { ...host.env(), ...spec.env };
+      const shell = host.shell(spec.shell), cwd = workFolder(command, host.home()), env = { ...host.env(), ...spec.env, ...held.context?.env };
       return terminalRun(command, held, { spec, shell, cwd, env, timeoutSec: spec.timeoutSec });
     }
     const proc = startProc(command, held);
@@ -200,7 +201,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
         if (stopped) break;
         const started = now();
         try {
-          const result = await host.callTool({ server: step.server, tool: step.tool, args: step.args, command, run: held.run, caller });
+          const result = await host.callTool({ server: step.server, tool: step.tool, args: held.context ? substituteDeep(step.args, held.context) : step.args, command, run: held.run, caller });
           const text = resultText(result);
           if (result?.isError) throw new Error(text || '도구가 오류를 돌려주었습니다.');
           steps.push({ index, tool: `${step.server}.${step.tool}`, status: 'done', ms: now() - started });
@@ -252,7 +253,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
         if (answer) await held.output.write(`${answer}\n`);
         if (live && ['working', 'attention'].includes(live.state().status)) await live.interrupt().catch(() => {});
         if (live) await host.closeChat(project, chatId).catch(() => {});
-        resolve(finish(command, held.run.id, status, extra));
+        resolve(finish(command, held.run.id, status, { ...extra, ...(answer && { answer: clip(answer, 4000) }) }));
       };
       held.stop = why => { held.why = why; void end(stoppedAs(why)); };
       chatWaits.set(`${project.id}\0${chatId}`, event => {
@@ -271,24 +272,37 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
       };
       poll = setTimer(look, pollMs); poll.unref?.();
       if (spec.timeoutMin) { total = setTimer(() => void end('timeout', { error: `제한 시간 ${spec.timeoutMin}분이 지났습니다.` }), spec.timeoutMin * 60_000); total.unref?.(); }
-      chat.send(spec.prompt, [], { by: 'ade' }).catch(error => void end('failed', { error: clip(error.message, 300) }));
+      chat.send(held.context ? substitute(spec.prompt, held.context) : spec.prompt, [], { by: 'ade' }).catch(error => void end('failed', { error: clip(error.message, 300) }));
     });
   }
 
-  const RUNNERS = { shell: shellRun, service: serviceRun, ade: adeRun, chat: chatRun };
+  // ---- workflow: a graph of other Commands (workflow.js), each a run of its own ----
+  async function workflowRun(command, held) {
+    const flow = runWorkflow({
+      command, run: held.run, api, store, host, now, setTimer, clearTimer, depth: held.context?.depth ?? 0,
+      write: text => held.output.write(`${text}\n`),
+      progress: (nodes, vars) => held.ended ? null : record(command, { id: held.run.id, nodes, vars })
+    });
+    held.stop = why => { held.why = why; flow.stop(why); };
+    const result = await flow.run();
+    return finish(command, held.run.id, held.why && result.status === 'stopped' ? stoppedAs(held.why) : result.status, { nodes: result.nodes, vars: result.vars, ...(result.error && { error: clip(result.error, 300) }) });
+  }
+
+  const RUNNERS = { shell: shellRun, service: serviceRun, ade: adeRun, chat: chatRun, workflow: workflowRun };
 
   const api = {
     // Starts a run. `trigger`: who asked (see the top). A schedule that may not run now gets a skipped run; anyone else gets the reason as an error.
-    async start(commandId, { trigger = 'button', scheduleId, note } = {}) {
+    // `context`: what a workflow passes to its step (workflow.js): env for a shell, values for ${...} in a prompt or arguments, the parent run.
+    async start(commandId, { trigger = 'button', scheduleId, note, context } = {}) {
       const command = await store.get(commandId);
       if (!command) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404);
-      const why = await blocked(command), base = { id: newId(), commandId, kind: command.kind, trigger, ...(scheduleId && { scheduleId }), ...(note && { note: clip(note, 120) }), startedAt: now() };
+      const why = await blocked(command), base = { id: newId(), commandId, kind: command.kind, trigger, ...(scheduleId && { scheduleId }), ...(note && { note: clip(note, 120) }), startedAt: now(), ...(context?.parent && { parent: context.parent }) };
       if (why) {
         if (trigger === 'schedule' || trigger === 'workflow') { const run = await record(command, { ...base, status: 'skipped', endedAt: now(), reason: why }); ended(command, run); return run; }
         throw fault('SCHED_BLOCKED', why, 409);
       }
       const run = await store.record(command.id, { ...base, status: 'running' });
-      const held = { run, command, output: store.output(command.id, run.id), stop: () => {}, ended: false };
+      const held = { run, command, output: store.output(command.id, run.id), stop: () => {}, ended: false, context };
       live.set(run.id, held);
       changed(command, run);
       if (command.kind === 'service' && command.service.on.notify) host.notify({ title: command.name, body: command.service.on.notifyText || '켜졌습니다.', commandId, runId: run.id, status: 'on' });
