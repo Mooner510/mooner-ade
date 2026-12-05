@@ -12,11 +12,14 @@ const waitFor = (expr, ms = 10000) => c.waitFor(`!!(${expr})`, ms).then(() => tr
 const tag = `빠른 ${Date.now().toString(36)}`, ONCE = `${tag} 인사`, SERVICE = `${tag} 서버`;
 const runs = async id => (await call('sched/runs', { id })).runs ?? [];
 const mine = async id => ((await call('sched/placements')).placements ?? []).filter(item => item.ref === id);
+// The test's own widget: a session may float others too.
+const W = `.quick-widget[aria-label="${ONCE} 위젯"]`;
 const button = (scope, name) => `[...document.querySelectorAll(${JSON.stringify(`${scope} .quick-run`)})].find(e => e.getClientRects().length && (e.getAttribute('aria-label') ?? '').startsWith(${JSON.stringify(name)}))`;
 const clickEl = async expr => { const at = await c.ev(`const e = ${expr}; if (!e) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]`); if (!at) throw new Error(`no element: ${expr}`); await c.click(...at); };
 
 await c.waitFor(`!!document.querySelector('.mode-switch')`, 60000);
 const appMode = (await call('settings/get'))?.settings?.appMode ?? 'ade';
+await c.ev(`localStorage.removeItem('ade.sched.widgetsHidden')`); // widgets hidden on this device would hide the one under test
 const once = (await call('sched/command/upsert', { command: { kind: 'shell', name: ONCE, shell: { source: 'inline', script: 'echo quick hello' }, once: { concurrent: true, cooldownSec: 0 } } })).command;
 const service = (await call('sched/command/upsert', { command: { kind: 'service', name: SERVICE, service: { source: 'inline', script: 'echo serving; sleep 120', multi: false, on: { confirm: false }, off: { confirm: false } } } })).command;
 try {
@@ -36,7 +39,7 @@ try {
   await c.clickSel('.mode-switch [role=tab][aria-label="ADE"]');
   await waitFor(`document.querySelector('main.app:not([hidden]) .bar-tools')`);
   check('B1 the top bar has both buttons', await waitFor(`${button('.quick-top', ONCE)} && ${button('.quick-top', SERVICE)}`));
-  check('B2 the status bar, the sidebar and the widget have it', await waitFor(`${button('.quick-status', ONCE)} && ${button('.quick-sidebar', ONCE)} && document.querySelector('.quick-widget')`));
+  check('B2 the status bar, the sidebar and the widget have it', await waitFor(`${button('.quick-status', ONCE)} && ${button('.quick-sidebar', ONCE)} && document.querySelector('${W}')`));
   check('B3 a chat composer and a pane header have it', await waitFor(`${button('.chat-foot .quick-composer', ONCE)} && ${button('.pane-actions .quick-pane', ONCE)}`));
   await c.shot('quick-2-placed');
   const before = (await runs(once.id)).length;
@@ -44,7 +47,7 @@ try {
   check('R1 the top bar runs it', await waitFor(`true`, 10) && await (async () => { for (let i = 0; i < 30; i++) { const list = await runs(once.id); if (list.length > before && list[0].status === 'done') return true; await sleep(300); } return false; })());
   for (const scope of ['.quick-status', '.quick-sidebar', '.chat-foot .quick-composer', '.pane-actions .quick-pane']) await clickEl(button(scope, ONCE)).then(() => sleep(500));
   check('R2 so do the status bar, sidebar, composer and pane header', await (async () => { for (let i = 0; i < 30; i++) { if ((await runs(once.id)).length >= before + 5) return true; await sleep(300); } return false; })());
-  await clickEl(`document.querySelector('.quick-widget .sched-run-btn')`);
+  await clickEl(`document.querySelector('${W} .sched-run-btn')`);
   check('R3 and the widget', await (async () => { for (let i = 0; i < 30; i++) { if ((await runs(once.id)).length >= before + 6) return true; await sleep(300); } return false; })());
 
   // ---- a service from the top bar ----
@@ -54,18 +57,32 @@ try {
   await clickEl(button('.quick-top', SERVICE));
   check('V2 and off again', await waitFor(`${button('.quick-top', SERVICE)}?.getAttribute('aria-pressed') === 'false'`, 8000));
 
-  // ---- a widget: move, fold, resize ----
+  // ---- a widget: it opens at the top right; move (kept from the nearest corner, snapped to an edge), fold, resize, hide ----
   const widget = (await mine(once.id)).find(item => item.where === 'widget');
-  const head = await c.ev(`const r = document.querySelector('.quick-widget-head').getBoundingClientRect(); return [r.x + 20, r.y + r.height / 2]`);
-  await c.drag(head[0], head[1], head[0] + 120, head[1] + 60);
-  check('W1 dragging the head moves it and keeps the spot', await (async () => { for (let i = 0; i < 20; i++) { const now = (await mine(once.id)).find(item => item.id === widget.id); if (now && Math.abs(now.x - widget.x - 120) <= 4 && Math.abs(now.y - widget.y - 60) <= 4) return true; await sleep(250); } return false; })());
-  const corner = await c.ev(`const r = document.querySelector('.quick-widget-size').getBoundingClientRect(); return [r.x + 7, r.y + 7]`);
+  check('W0 a new widget opens at the top right under the bars', [widget.corner, widget.x >= 16, widget.y >= 96], ['tr', true, true]);
+  const head = await c.ev(`const r = document.querySelector('${W} .quick-widget-head').getBoundingClientRect(); return [r.x + 20, r.y + r.height / 2]`);
+  await c.drag(head[0], head[1], head[0] - 200, head[1] + 60);
+  check('W1 dragging the head moves it and keeps the spot from the top right', await (async () => { for (let i = 0; i < 20; i++) { const now = (await mine(once.id)).find(item => item.id === widget.id); if (now && now.corner === 'tr' && Math.abs(now.x - widget.x - 200) <= 4 && Math.abs(now.y - widget.y - 60) <= 4) return true; await sleep(250); } return false; })());
+  const corner = await c.ev(`const r = document.querySelector('${W} .quick-widget-size').getBoundingClientRect(); return [r.x + 7, r.y + 7]`);
   await c.drag(corner[0], corner[1], corner[0] + 80, corner[1] + 40);
   check('W2 the corner resizes it', await (async () => { for (let i = 0; i < 20; i++) { const now = (await mine(once.id)).find(item => item.id === widget.id); if (now && now.w >= widget.w + 76) return true; await sleep(250); } return false; })());
-  await c.clickSel('.quick-widget-head button[aria-label="접기"]');
-  check('W3 folded, it is its head with the button', await waitFor(`document.querySelector('.quick-widget[data-folded] .quick-widget-head .quick-run')`) && (await mine(once.id)).find(item => item.id === widget.id)?.folded === true);
+  const head2 = await c.ev(`const r = document.querySelector('${W} .quick-widget-head').getBoundingClientRect(); return [r.x + 20, r.y + r.height / 2, r.x]`);
+  const [vw, vh] = await c.ev('return [innerWidth, innerHeight]');
+  await c.drag(head2[0], head2[1], head2[0] - head2[2] + 10, vh - 60);
+  check('W5 dropped close to the left and bottom edges it snaps to the bottom left', await (async () => { for (let i = 0; i < 20; i++) { const now = (await mine(once.id)).find(item => item.id === widget.id); if (now && now.corner === 'bl' && now.x === 8) return true; await sleep(250); } return false; })());
+  await c.send('Emulation.setDeviceMetricsOverride', { width: vw - 300, height: vh - 100, deviceScaleFactor: 1, mobile: false }); await sleep(500);
+  check('W6 a smaller window keeps it at that corner', await c.ev(`const r = document.querySelector('${W}').getBoundingClientRect(); return [Math.round(r.x), Math.round(innerHeight - r.bottom) >= 8]`), [8, true]);
+  await c.send('Emulation.clearDeviceMetricsOverride'); await sleep(500);
+  await c.clickSel(W + ' .quick-widget-head button[aria-label="접기"]');
+  check('W3 folded, it is its head with the button', await waitFor(`document.querySelector('${W}[data-folded] .quick-widget-head .quick-run')`) && (await mine(once.id)).find(item => item.id === widget.id)?.folded === true);
   await c.shot('quick-4-widget-folded');
-  await c.clickSel('.quick-widget-head button[aria-label="펼치기"]');
+  await c.clickSel(W + ' .quick-widget-head button[aria-label="펼치기"]');
+  await c.clickSel(W + ' .quick-widget-head button[aria-label="위젯 숨기기"]');
+  check('W7 its X hides it and keeps it placed; the status bar switch says one is hidden', [await waitFor(`!document.querySelector('${W}')`), Boolean((await mine(once.id)).find(item => item.id === widget.id)), await c.ev(`return document.querySelector('.quick-widget-toggle')?.getAttribute('aria-label')`)], [true, true, '위젯 보이기 (1개 숨김)']);
+  await c.clickSel('.quick-widget-toggle');
+  check('W8 the switch brings it back, and hides every widget when pressed again', [await waitFor(`document.querySelector('${W}')`), await (async () => { await c.clickSel('.quick-widget-toggle'); return waitFor(`!document.querySelector('${W}')`); })()], [true, true]);
+  await c.clickSel('.quick-widget-toggle');
+  await waitFor(`document.querySelector('${W}')`);
 
   // ---- the button's menu ----
   const at = await c.ev(`const r = ${button('.quick-top', ONCE)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]`);

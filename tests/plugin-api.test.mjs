@@ -107,7 +107,7 @@ test('the packaging stage excludes an inactive API directory and checks bundled 
 test('v2 adds the console tab: manifest, init features, events to the window and requests to the plugin', async t => {
   const real = pluginApi.get(2);
   assert.ok(real, 'v2 is supported');
-  assert.deepEqual(pluginApi.versions, [1, 2, 3]);
+  assert.deepEqual(pluginApi.versions, [1, 2, 3, 4]);
   assert.equal(validManifest({ ...manifest(2), console: true }).console, true);
   assert.equal(validManifest({ ...manifest(1), console: true }).console, undefined, 'v1 never had a console');
   assert.throws(() => validManifest({ ...manifest(2), console: 'yes' }), { code: 'PLUGIN_INVALID' });
@@ -218,4 +218,24 @@ test('v3 adds chat commands, the supported API list in init, and feedback propos
   assert.equal(pluginPrompt('/plugin-maker', slash, ['plugin-maker']), undefined);
   assert.equal(pluginPrompt('/maker:plugin-maker x', slash, ['plugin-maker']), '버전 표부터 보여 주세요. 요청: x');
   assert.equal(pluginPrompt('plugin-maker', slash), undefined);
+});
+
+test('v4 adds the scheduler: read and run requests, a narrowed change event, and Commands without their scripts', () => {
+  const v4 = pluginApi.get(4), v3 = pluginApi.get(3);
+  assert.equal(validManifest(manifest(4)).apiVersion, 4);
+  assert.ok(v4.host.encode({ type: 'init' }, { apiVersions: [1, 2, 3, 4] }).features.includes('scheduler'));
+  assert.ok(!v3.host.encode({ type: 'init' }).features.includes('scheduler'));
+  for (const action of ['sched/list', 'sched/run', 'sched/stop', 'sched/runs', 'sched/instances', 'sched/run-log']) assert.ok(v4.workspace.request(action, { id: 'x' }), action);
+  for (const action of ['sched/command/upsert', 'sched/command/delete', 'sched/schedule/upsert', 'sched/placement/upsert', 'sched/inline/upsert', 'sched/inline/get'])
+    assert.equal(v4.workspace.request(action, {}), null, `${action} stays out of v4`);
+  assert.deepEqual(v4.workspace.request('sched/run', { id: 'c1', note: 'n', trigger: 'button' }), { id: 'c1', note: 'n' });
+  // The remote plugin (on v1) carries the whole surface; the server refuses it to other plugins before v4 (index.js pluginApi).
+  assert.deepEqual(pluginApi.get(1).workspace.request('sched/command/upsert', { command: { name: 'a' } }), { command: { name: 'a' } });
+  const listed = v4.workspace.result('sched/list', { commands: [{ id: 'c1', name: '빌드', kind: 'shell', scope: { type: 'global' }, shell: { script: 'echo secret', env: { TOKEN: 'x' } }, chat: { prompt: 'p' } }],
+    summary: { c1: { running: 1, last: { id: 'r', status: 'done' }, extra: 1 } }, schedules: [{}] });
+  assert.deepEqual(listed, { commands: [{ id: 'c1', name: '빌드', kind: 'shell', scope: { type: 'global' } }], summary: { c1: { running: 1, last: { id: 'r', status: 'done' } } } });
+  assert.deepEqual(v4.workspace.result('sched/run-log', { run: { id: 'r', status: 'done', chat: { root: '/x' } }, output: 'hi' }), { run: { id: 'r', status: 'done' }, output: 'hi' });
+  assert.deepEqual(v4.workspace.event({ type: 'sched/changed', commandId: 'c1', events: [{ kind: 'failed', title: 't' }] }), { type: 'sched/changed', commandId: 'c1' });
+  assert.equal(v4.workspace.event({ type: 'sched/changed', placements: true }), null, 'only a Command change reaches a plugin');
+  assert.deepEqual(pluginApi.get(1).workspace.event({ type: 'sched/changed', commandId: 'c1', events: [{ kind: 'failed', title: 't', secret: 1 }] }), { type: 'sched/changed', commandId: 'c1', events: [{ kind: 'failed', title: 't' }] });
 });

@@ -22,8 +22,9 @@ ADE 0.6.3의 플러그인 계약을 API v1로 정의합니다. `plugin.json`의 
 | v1 | 지원 | ADE 0.6.3의 계약 |
 | v2 | 지원 | v1에 [콘솔 탭](#콘솔-탭-console-api-v2)(`console`)을 더함. 매니페스트 `console`, `init.features`의 `console`, `console` 메시지. 작업공간은 v1과 같음 ([스키마](../apps/plugin-api/v2/manifest.schema.json), [IPC](../apps/plugin-api/v2/ipc.schema.json)) |
 | v3 | 지원 | v2에 [채팅 명령](#채팅-명령-slashcommands-api-v3)(`slashCommands`)과 [피드백 제안](#피드백-제안-feedbackpropose-api-v3)(`feedback/propose`)을 더함. `init.apiVersions`(이 앱이 실행하는 API 목록), `init.features`에 `slashCommands`·`feedback.propose`와 v1의 `workspace.quiet`·`workspace.lazyOutput`·`confirm.alt` ([스키마](../apps/plugin-api/v3/manifest.schema.json), [IPC](../apps/plugin-api/v3/ipc.schema.json)) |
+| v4 | 지원 | v3에 [스케줄러](#스케줄러-api-v4)를 더함. 작업공간 요청 `sched/list`·`sched/run`·`sched/stop`·`sched/runs`·`sched/instances`·`sched/run-log`와 이벤트 `sched/changed`, `init.features`의 `scheduler` ([스키마](../apps/plugin-api/v4/manifest.schema.json), [IPC](../apps/plugin-api/v4/ipc.schema.json)) |
 
-v2는 v1의 모듈을, v3는 v1·v2의 모듈을 다시 씁니다(`apps/plugin-api/v2/host.js`, `v3/host.js`, `v3/workspace.js`). 앞 버전을 종료하려면 뒤 버전이 쓰는 부분을 그 폴더로 먼저 옮깁니다.
+v2는 v1의 모듈을, v3는 v1·v2의 모듈을, v4는 v3의 모듈을 다시 씁니다(`apps/plugin-api/v2/host.js`, `v3/host.js`, `v3/workspace.js`, `v4/host.js`, `v4/workspace.js`). 앞 버전을 종료하려면 뒤 버전이 쓰는 부분을 그 폴더로 먼저 옮깁니다.
 
 ## 내장 플러그인
 
@@ -467,6 +468,23 @@ xterm 터미널을 그립니다. 글꼴, 색, 커서 같은 설정은 앱의 터
 - MoonerADE가 네이티브 확인 창(제목 `플러그인: <이름>`, 피드백 제목과 본문 앞부분, **제출**/취소)을 띄웁니다. **제출**을 누를 때만 사람이 확인한 피드백으로 피드백 요청에 남기고 보냅니다.
 - 취소하면 `CANCELLED` 오류로 답합니다. 보내지 못하면 오류로 답하고 피드백은 피드백 요청에 남습니다. 답은 사람이 고를 때까지 오지 않습니다.
 - 확인 창은 앱이 직접 띄우고 로컬 서버는 앱이 확인했다고 표시한 요청만 받으므로, 플러그인이 확인을 건너뛸 수 없습니다.
+
+### 스케줄러 (API v4)
+
+`workspace` 권한이 있는 v4 플러그인은 사용자의 [스케줄러](SCHEDULER.md) Command를 읽고 실행할 수 있습니다. 만들기, 고치기, 지우기, 스케줄과 버튼은 사용자의 것이라 쓰지 못합니다.
+
+| 요청 | 입력 | 결과 |
+| --- | --- | --- |
+| `sched/list` | — | `{ commands, summary }`. Command는 `id`, `name`, `kind`, `scope`, `description`, `icon`, `color`만(스크립트, 폴더, 환경 변수, 프롬프트는 빠짐). `summary[id]`는 `{ running, last, cooldownUntil }` |
+| `sched/run` | `id`, `note?` | 시작한 실행. 실행 기록의 계기는 "플러그인" |
+| `sched/stop` | `id`, `runId?` | `{ stopped }` |
+| `sched/runs` | `id`, `limit?` | `{ runs }` 최신 순 |
+| `sched/instances` | `id` | `{ instances }` 지금 실행 중인 것 |
+| `sched/run-log` | `id`, `runId` | `{ run, output }` |
+
+- 이벤트 `{ type: 'sched/changed', commandId, removed? }`가 Command가 바뀌거나 실행이 시작되고 끝날 때 옵니다. 실행 결과 알림의 내용은 오지 않습니다.
+- 쿨다운과 연속 실행 규칙은 버튼과 같습니다. 막히면 오류로 답합니다.
+- 사용자가 화면 안에 직접 만드는 [인라인 플러그인](SCHEDULER.md#인라인-플러그인-inlinetsx-서버-inlinejs)은 설치형 플러그인이 아닙니다. 프레임 안의 `window.ade`로 같은 일을 합니다.
 
 ### 작업공간 (`workspace`)
 

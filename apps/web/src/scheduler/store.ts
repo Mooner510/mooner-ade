@@ -52,8 +52,11 @@ export type Schedule = {
 export type ScheduleStatus = { next: number | null; text: string; used: number; ended: { at: number; reason: string } | null; backlog: number; lastRun: { id: string; at: number; status: RunStatus } | null };
 export type Where = 'top' | 'status' | 'sidebar' | 'composer' | 'pane' | 'board' | 'widget';
 // Where a quick-run control sits (server placements.js): a widget has its spot and size in pixels, a board tile its size in grid cells.
-export type Placement = { id: string; kind: 'command' | 'inline'; ref: string; where: Where; order: number; x?: number; y?: number; w?: number; h?: number; folded?: boolean };
-export type SchedState = { commands: Command[]; summary: Record<string, Summary>; schedules: Schedule[]; scheduleStatus: Record<string, ScheduleStatus>; placements: Placement[]; zone: string };
+export type Corner = 'tl' | 'tr' | 'bl' | 'br';
+export type Placement = { id: string; kind: 'command' | 'inline'; ref: string; where: Where; order: number; corner?: Corner; x?: number; y?: number; w?: number; h?: number; folded?: boolean };
+// An inline plugin (server inline.js): a page the user wrote, kept as a file; its HTML is read on its own (`sched/inline/get`).
+export type InlinePlugin = { id: string; name: string; size: number; createdAt: number; updatedAt: number };
+export type SchedState = { commands: Command[]; summary: Record<string, Summary>; schedules: Schedule[]; scheduleStatus: Record<string, ScheduleStatus>; placements: Placement[]; inline: InlinePlugin[]; zone: string };
 type Snapshot = { state: SchedState | null; error: string; rev: number };
 
 // A device paired for viewing reads the list only; one that may change things runs and edits too (the remote plugin's list says which).
@@ -91,6 +94,9 @@ export function onSchedChanged(message: { commandId?: string }) {
 export function useRunChanges(listener: (commandId: string) => void) {
   useEffect(() => { runListeners.add(listener); return () => { runListeners.delete(listener); }; }, [listener]);
 }
+
+// Global Commands everywhere; a project's only where that project is (`roots`: the projects open here, or the one a bar belongs to).
+export const visibleIn = (command: Command, roots: readonly string[]) => command.scope.type === 'global' || roots.includes(command.scope.root);
 
 export const KIND_LABEL: Record<SchedKind, string> = { shell: '셸 1회', service: '지속 실행', ade: 'ADE 기능', chat: 'AI 채팅', workflow: '워크플로' };
 export const KIND_ICON = { shell: 'terminal', service: 'sync', ade: 'tool', chat: 'chat', workflow: 'graph' } as const;

@@ -3,11 +3,12 @@
 // which matters for Bypass (model.js). `caller` is how a running `ade` step proves itself to the built-in ADE control and agent bus plugins.
 import { fault, text } from '../files.js';
 import { describeCron, localZone, nextRuns, validZone } from './cron.js';
+import { STARTER } from './inline.js';
 
 const REMOTE = 'mooner-remote', AGENT = 'scheduler';
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 // What a plugin the user installed may do (plugin API v4 workspace requests): read and run, never change a Command.
-export const PLUGIN_ACTIONS = new Set(['sched/list', 'sched/run', 'sched/stop', 'sched/runs', 'sched/instances']);
+export const PLUGIN_ACTIONS = new Set(['sched/list', 'sched/run', 'sched/stop', 'sched/runs', 'sched/instances', 'sched/run-log']);
 
 export function createSchedRoutes({ store, executor, engine = null, inline = null, host = {}, now = Date.now }) {
   const byOf = plugin => plugin === AGENT ? 'agent' : plugin && plugin !== REMOTE ? 'plugin' : 'user';
@@ -16,7 +17,11 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
   return async function route(action, input = {}, plugin = null) {
     if (plugin && plugin !== REMOTE && plugin !== AGENT && !PLUGIN_ACTIONS.has(action)) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
     switch (action) {
-      case 'sched/list': return { commands: await store.list(), summary: await executor.summary(), schedules: await store.schedules(), scheduleStatus: await engine?.status() ?? {}, placements: await store.placements(), zone: localZone() };
+      // An installed plugin (API v4) gets the Commands and what runs, not the schedules, the buttons or the inline plugins.
+      case 'sched/list': {
+        if (plugin && plugin !== REMOTE && plugin !== AGENT) return { commands: await store.list(), summary: await executor.summary() };
+        return { commands: await store.list(), summary: await executor.summary(), schedules: await store.schedules(), scheduleStatus: await engine?.status() ?? {}, placements: await store.placements(), inline: await inline?.list() ?? [], zone: localZone() };
+      }
       case 'sched/schedules': return { schedules: await store.schedules(input.commandId === undefined ? undefined : id(input.commandId)), status: await engine?.status() ?? {} };
       case 'sched/schedule/upsert': {
         const saved = await store.upsertSchedule(object(input.schedule), { by: byOf(plugin), resetCount: input.resetCount === true });
@@ -68,6 +73,27 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
         await store.reorderPlacements(where, Array.isArray(input.ids) ? input.ids.filter(item => typeof item === 'string') : []);
         host.changed?.({ placements: true });
         return {};
+      }
+      // Inline plugins (inline.js): their pages, kept as files the user may also edit elsewhere.
+      case 'sched/inline/list': return { inline: await inline?.list() ?? [] };
+      case 'sched/inline/starter': return { html: STARTER };
+      case 'sched/inline/get': {
+        const found = await inline?.get(id(input.id, '인라인 플러그인'));
+        if (!found) throw fault('NOT_FOUND', '인라인 플러그인을 찾을 수 없습니다.', 404);
+        return found;
+      }
+      case 'sched/inline/upsert': {
+        if (!inline) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+        const saved = await inline.upsert(object(input.plugin));
+        host.changed?.({ inline: saved.id });
+        return { plugin: saved };
+      }
+      case 'sched/inline/delete': {
+        if (!inline) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+        const gone = await inline.remove(id(input.id, '인라인 플러그인'));
+        await store.removePlacementsOf('inline', gone.id);
+        host.changed?.({ inline: gone.id, removed: true, placements: true });
+        return { removed: gone.id };
       }
       case 'sched/run': return executor.start(id(input.id), { trigger: triggerOf(plugin), note: typeof input.note === 'string' ? input.note : undefined });
       case 'sched/stop': return executor.stop(id(input.id), input.runId === undefined ? undefined : id(input.runId, '실행'));

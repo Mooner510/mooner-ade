@@ -29,7 +29,7 @@ try {
 
   // ---- a shell Command made in the editor ----
   await c.clickSel('.projects-head button[aria-label="새 Command"]');
-  check('E1 the editor asks for the kind first', await waitFor(`document.querySelectorAll('dialog.sched-editor .sched-kind').length === 4`));
+  check('E1 the editor asks for the kind first', await waitFor(`document.querySelectorAll('dialog.sched-editor .sched-kind').length === 5`));
   await c.shot('sched-2-kinds');
   await c.clickSel('dialog.sched-editor .sched-kind', '셸 1회');
   await waitFor(`document.querySelector('dialog.sched-editor textarea[aria-label="스크립트 내용"]')`);

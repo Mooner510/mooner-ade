@@ -212,14 +212,39 @@ Command 페이지의 "버튼 위치"에서 버튼을 놓을 자리를 고릅니�
 | 채팅 입력부 | 채팅 입력창 아래 줄, 모델 선택 앞 |
 | pane 머리 | 채팅과 터미널 pane 머리의 버튼 앞(아이콘만) |
 | 버튼 보드 | 스케줄러 화면 맨 위의 타일. 크기는 메뉴에서 1x1~4x3, 앞뒤로 옮기기 |
-| 떠 있는 위젯 | 모든 화면 위. 머리를 끌어 옮기고, 모서리로 크기를 바꾸고, 접으면 머리와 버튼만 남음. 한 Command를 여러 개 띄울 수 있음 |
+| 떠 있는 위젯 | ADE와 오케스트레이션 화면 위(스케줄러 화면에는 보드가 있어 띄우지 않음). 새 위젯은 오른쪽 위, 이미 있는 위젯 아래에 열림. 머리를 끌어 옮기면 가장 가까운 창 모서리를 기준으로 저장해 창 크기가 바뀌어도 그 가장자리에 남고, 가장자리 24px 안에 놓으면 8px 자리에 붙음. 모서리로 크기를 바꾸고, 접으면 머리와 버튼만 남음. 한 Command를 여러 개 띄울 수 있음 |
 
 - 버튼을 누르면 1회성 Command는 실행합니다. 쿨다운이 남으면 남은 초를 보여 주고, 연속 실행을 막은 Command가 실행 중이면 멈춥니다. 지속 실행은 켜고 끄며, 확인 문구가 있으면 먼저 묻습니다.
 - 마지막 실행이 실패했으면 아이콘에 빨간 점이 붙습니다.
 - 버튼을 오른쪽 클릭하면 "스케줄러에서 열기"와 "(자리)에서 빼기"가 나옵니다.
 - 프로젝트 Command의 버튼은 그 프로젝트가 열려 있을 때만 보입니다. 바와 pane의 버튼은 그 프로젝트의 것입니다.
 - 명령 팔레트(`>`)에 "Command 실행: 이름", "Command 켜기: 이름" 항목이 있습니다.
+- 위젯 머리의 X는 그 위젯을 숨기기만 하고 배치는 남깁니다. 상태 바의 눈 버튼과 팔레트의 "떠 있는 위젯 숨기기/보이기"는 모든 위젯을 숨기거나, 숨긴 위젯을 모두 다시 띄웁니다. 숨김은 그 기기의 선택이라 브라우저에 저장합니다. 위젯을 아예 빼려면 오른쪽 클릭 메뉴의 "떠 있는 위젯에서 빼기"나 Command 페이지의 버튼 위치를 씁니다.
 - 폰에서는 바, 사이드바, pane, 위젯의 버튼을 숨기고 스케줄러 화면의 버튼 보드로만 실행합니다.
+
+## 인라인 플러그인 (`Inline.tsx`, 서버 `inline.js`)
+
+직접 쓴 HTML과 JS로 만드는 작은 화면입니다. Command를 고르고 실행하는 패널, 여러 Command의 상태판처럼 버튼 하나로는 부족한 것을 만듭니다.
+
+- **만들기:** 스케줄러 화면의 "새 인라인 플러그인"에서 만듭니다. 편집기는 왼쪽에 HTML, 오른쪽에 바에 놓였을 때와 보드나 위젯에 놓였을 때의 미리보기를 보여 주고, 쓰는 대로 다시 그립니다. 새 것은 예제(Command를 고르고 실행하는 줄)로 시작합니다.
+- **파일:** `<dataRoot>/scheduler/inline/<id>.html`에 그대로 저장되고, 이름은 같은 폴더의 `index.json`에 둡니다. 다른 편집기로 파일을 고치거나 HTML 파일을 폴더에 넣어도 됩니다. 넣은 파일은 `<title>`이 이름이 됩니다. 한 개 256KB, 모두 100개까지입니다.
+- **즉시 반영:** 저장하면(ADE 안이든 밖이든, `fs.watch`) `sched/changed { inline: id }`가 가고, 그 페이지를 보여 주는 모든 프레임이 새 페이지로 바뀝니다. 앱은 다시 불러오지 않습니다.
+- **자리:** Command 버튼과 같은 일곱 자리에 놓습니다. 바, 사이드바, 채팅 입력부, pane 머리에서는 한 줄 높이로 줄어들고 폭은 페이지가 보여 주는 만큼입니다(최대 360px). 보드 타일(기본 2x1)과 위젯(기본 320x200)에서는 그 칸을 채웁니다. 페이지의 `<html data-place="bar">` 또는 `"panel"`로 자리에 맞춘 CSS를 쓸 수 있습니다.
+- **샌드박스:** 채팅의 인터랙티브 UI와 같은 프레임(`/ade-ui-frame.html`, `sandbox="allow-scripts"`, 네트워크 차단 CSP)에서 돕니다. 앱의 쿠키, 저장소, 화면에는 닿지 못하고, 아래 다리만 씁니다.
+- **다리(`window.ade`):** 모두 Promise를 돌려줍니다.
+
+| 함수 | 결과 |
+| --- | --- |
+| `ade.commands()` | 이 자리에서 보이는 Command 목록. 각각 `{ id, name, kind, running, last: { status, startedAt, endedAt } \| null, cooldownUntil }` |
+| `ade.subscribe(fn)` | 목록을 바로 한 번, 그 뒤 바뀔 때마다 `fn(목록)`으로 줍니다. 끊는 함수를 돌려줍니다 |
+| `ade.run(id, note?)` | 실행합니다. 지속 실행은 켜고, 확인 문구가 있으면 먼저 묻습니다 |
+| `ade.stop(id, runId?)` | 멈춥니다. 지속 실행은 끕니다 |
+| `ade.runs(id, limit?)` | 최근 실행(최대 50) |
+| `ade.log(id, runId)` | 실행 하나와 출력(끝 64KB) |
+
+- **실행 규칙:** 실행과 멈추기는 페이지 안을 클릭하거나 키를 눌렀을 때만 됩니다. 페이지가 자기에게 사용자 입력이 있다고 알리고, 앱 창에도 사용자 입력이 있어야 합니다. 그래서 불러오자마자 도는 스크립트나 타이머로는 실행되지 않습니다. 같은 Command는 0.8초에 한 번까지, 보기 권한 기기에서는 실행하지 않습니다.
+- Command의 스크립트, 폴더, 환경 변수, 프롬프트는 페이지에 주지 않습니다. 프로젝트 Command는 그 프로젝트가 열려 있을 때만 목록에 있습니다.
+- 지우면 놓아 둔 자리에서도 사라집니다.
 
 ## 실행 상태
 
@@ -257,10 +282,16 @@ Command 페이지의 "버튼 위치"에서 버튼을 놓을 자리를 고릅니�
 | `sched/placement/upsert` | `placement` | `{ placement }`. 새로 놓기(`kind`, `ref`, `where`) 또는 옮기기와 크기(`id`, `x`, `y`, `w`, `h`, `folded`) |
 | `sched/placement/delete` | `id` | 자리에서 빼기 |
 | `sched/placement/reorder` | `where`, `ids` | 한 자리 안의 순서 |
+| `sched/inline/list` | — | `{ inline }`. 각각 `{ id, name, size, createdAt, updatedAt }` |
+| `sched/inline/get` | `id` | 위 항목과 `html` |
+| `sched/inline/upsert` | `plugin` (`id?`, `name`, `html?`) | `{ plugin }`. 새 것에 `html`이 없으면 예제로 시작 |
+| `sched/inline/delete` | `id` | 지우고 놓아 둔 자리도 지움 |
+| `sched/inline/starter` | — | `{ html }` 예제 |
 
-`sched/list`에는 `schedules`, `scheduleStatus`, `placements`, 이 컴퓨터의 시간대(`zone`)도 들어 있습니다.
+`sched/list`에는 `schedules`, `scheduleStatus`, `placements`, `inline`, 이 컴퓨터의 시간대(`zone`)도 들어 있습니다.
 
-설치한 플러그인에는 아직 열려 있지 않습니다. 플러그인 API v4에서 목록, 실행, 멈춤, 기록 읽기를 엽니다.
+- **원격 접속 플러그인**(폰과 다른 PC)은 API 버전과 상관없이 모든 요청을 쓸 수 있습니다. 기기마다 무엇을 허용할지는 그 플러그인의 허용 목록이 정합니다. `sched/changed`도 받습니다.
+- **설치한 플러그인**은 [플러그인 API v4](PLUGINS.md#스케줄러-api-v4)부터 `sched/list`, `sched/run`, `sched/stop`, `sched/runs`, `sched/instances`, `sched/run-log`만 씁니다. 목록에는 Command와 `summary`만 있고, Command의 스크립트와 프롬프트는 빠집니다. 만들기, 고치기, 지우기, 스케줄, 버튼, 인라인 플러그인은 쓰지 못합니다. v3 이하 플러그인의 `sched/*` 요청은 거절합니다.
 
 ## AI 에이전트 도구 (MCP `scheduler`)
 
@@ -284,5 +315,7 @@ Command 페이지의 "버튼 위치"에서 버튼을 놓을 자리를 고릅니�
 - 워크플로 화면은 `scripts/verify/t-scheduler-workflow.mjs`로 확인합니다. 편집기에서 노드 더하기와 Command 고르기, 끌어서 연결하기, 연결 지우기, 저장, 실행 그래프의 노드 상태, 대기 중인 노드 표시, 단계 사이 값 전달.
 - `tests/scheduler-placements.test.mjs`: 자리 검사, 놓기와 옮기기와 순서, Command를 지우면 버튼도 지워짐, 설치형 플러그인은 놓지 못함.
 - 빠른 실행 화면은 `scripts/verify/t-scheduler-quickrun.mjs`로 확인합니다. 일곱 자리에 놓기와 각 자리에서 실행, 상단 바의 지속 실행 켜기와 끄기, 위젯 옮기기와 크기와 접기, 버튼 메뉴, 보드 타일 크기, 명령 팔레트, 폰 폭에서 보드만 보이기.
+- `tests/scheduler-inline.test.mjs`: 인라인 플러그인 만들기와 예제, 이름 유지, 크기 한도, 자리 놓기와 지우면 자리도 지워짐, 밖에서 고친 파일과 넣은 파일 감지(자기 저장은 한 번만 알림), 설치형 플러그인의 범위. `tests/ui-frame-protocol.test.mjs`는 다리 메시지 검사, `tests/plugin-api.test.mjs`는 API v4 계약을 확인합니다.
+- 인라인 플러그인 화면은 `scripts/verify/t-scheduler-inline.mjs`로 확인합니다. 편집기의 예제와 두 미리보기, 클릭 없는 실행 거절, 저장과 파일, 페이지 안 클릭으로 실행과 상태 갱신, 보드와 상단 바에 놓기(바 폭 맞춤), 밖에서 고친 파일의 즉시 반영, 지우기. 프레임은 따로 된 프로세스라 그 CDP 대상(`/json/list`의 `iframe`)으로 안을 읽습니다.
 - 내장 플러그인은 `tests/builtin-host.test.mjs`(한 프로세스에서 함께 실행)에서 확인합니다.
 - Windows 전용 경로는 이 Mac에서 확인하지 못했습니다. `.ps1`, `.bat`과 `taskkill`이 여기에 해당하고, 인자 조합만 단위 테스트로 확인합니다.

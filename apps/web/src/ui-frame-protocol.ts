@@ -22,6 +22,30 @@ export function parseFrameMessage(data: unknown): FrameMessage | null {
   return null;
 }
 
+// An inline plugin's frame (scheduler/Inline.tsx) also asks for its Commands: a call (answered by id), a wish to hear their state, its width in a bar.
+export const BRIDGE_METHODS = ['commands', 'run', 'stop', 'runs', 'log'] as const;
+export type BridgeMethod = typeof BRIDGE_METHODS[number];
+export type BridgeMessage = { type: 'call'; id: number; method: BridgeMethod; args: { id?: string; runId?: string; note?: string; limit?: number }; active: boolean } | { type: 'subscribe' } | { type: 'bar'; width: number };
+const BRIDGE_ID = /^[A-Za-z0-9-]{8,64}$/;
+export function parseBridgeMessage(data: unknown): BridgeMessage | null {
+  if (!data || typeof data !== 'object' || (data as { ade?: unknown }).ade !== 1) return null;
+  const { type, id, method, args, width, active } = data as { type?: unknown; id?: unknown; method?: unknown; args?: unknown; width?: unknown; active?: unknown };
+  if (type === 'subscribe') return { type };
+  if (type === 'bar') return typeof width === 'number' && Number.isFinite(width) ? { type, width: Math.min(360, Math.max(16, Math.ceil(width))) } : null;
+  if (type !== 'call' || !Number.isSafeInteger(id) || !BRIDGE_METHODS.includes(method as BridgeMethod)) return null;
+  const input = args && typeof args === 'object' && !Array.isArray(args) ? args as Record<string, unknown> : {};
+  const clean: { id?: string; runId?: string; note?: string; limit?: number } = {};
+  if (method !== 'commands') {
+    if (typeof input.id !== 'string' || !BRIDGE_ID.test(input.id)) return null;
+    clean.id = input.id;
+  }
+  if (typeof input.runId === 'string' && BRIDGE_ID.test(input.runId)) clean.runId = input.runId;
+  if (method === 'log' && !clean.runId) return null;
+  if (method === 'run' && typeof input.note === 'string') clean.note = input.note.replace(/\0/g, '').slice(0, 200);
+  if (method === 'runs' && typeof input.limit === 'number' && Number.isFinite(input.limit)) clean.limit = Math.min(50, Math.max(1, Math.round(input.limit)));
+  return { type, id: id as number, method: method as BridgeMethod, args: clean, active: active === true };
+}
+
 // ponytail: a time gap is the only guard against a script spamming `ade.send`; the app cannot tell a real click from a forged message. Add a confirm chip if abuse shows up.
 export function sendGate(gap = MIN_GAP_MS) {
   let last = -Infinity;

@@ -1108,7 +1108,8 @@ function Shell() {
     {menu && <TabMenu target={menu} tabs={status[menu.root]?.tabs ?? []} handle={handles.current.get(menu.root)} onClose={() => setMenu(null)} />}
     {settingsModal}
     <ConfirmHost />
-    {!mobile && schedHere && <WidgetLayer state={sched.state} roots={entries.map(entry => entry.root)} />}
+    {/* Not over the scheduler screen: its button board shows the same, and its pages are where widgets are placed from. */}
+    {!mobile && schedHere && !scheduling && <WidgetLayer state={sched.state} roots={entries.map(entry => entry.root)} />}
     {keyGuideModal}
     {welcomeQuickDialog}
     {animTipCard}

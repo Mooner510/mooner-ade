@@ -48,7 +48,7 @@ import { openUsageReview } from './usage-review-open';
 import { setDrawer, useKeyboardOpen, useMobile } from './mobile';
 import { canCapture, endCapture, ensureDraft, feedbackCall, openFeedback, requestCapture, useFeedback } from './feedback-store';
 import { runPalette, type PaletteEntry, type PaletteHost } from './palette';
-import { QuickBar, SchedRootContext } from './scheduler/QuickRun';
+import { QuickBar, SchedRootContext, WidgetToggle } from './scheduler/QuickRun';
 import { schedHere, useScheduler } from './scheduler/store';
 import { focusInPanes, focusPane } from './pane-focus';
 import { pickChat } from './attention-nav';
@@ -1847,7 +1847,7 @@ ${where}`, [
 {mobile ? <MobileStatus accountOf={provider => usageAccount(provider).account} activeProvider={activeUsage} settings={settings} projectId={project.id} active={active} connection={connection} branch={git.branch} onBranch={() => run(switchBranch)} />
       : <footer className="statusbar" data-feedback-region="상태바" ref={statusBar}>
       <div className="status-left">{layout.left.filter(shown).map(id => <Fragment key={id}>{statusNodes[id]}</Fragment>)}</div>
-      <div className="status-right">{schedHere && <QuickBar state={sched.state} where="status" roots={schedRoots} />}{reviewCount > 0 && <button className="feedback-badge" title="검토할 피드백 초안, 피드백 요청 열기" aria-label={`검토할 피드백 초안 ${reviewCount}개`} onClick={showFeedback}><Icon name="feedback" size={13} />{reviewCount}</button>}<PluginBadges onOpen={onOpenPlugins} />{layout.right.filter(shown).map(id => <StatusSlot key={id} id={id}>{statusNodes[id]}</StatusSlot>)}<StatusMore ids={foldedStatus} labels={statusLabels} nodes={statusNodes} /></div>
+      <div className="status-right">{schedHere && <QuickBar state={sched.state} where="status" roots={schedRoots} />}{schedHere && !mobile && <WidgetToggle state={sched.state} roots={schedRoots} />}{reviewCount > 0 && <button className="feedback-badge" title="검토할 피드백 초안, 피드백 요청 열기" aria-label={`검토할 피드백 초안 ${reviewCount}개`} onClick={showFeedback}><Icon name="feedback" size={13} />{reviewCount}</button>}<PluginBadges onOpen={onOpenPlugins} />{layout.right.filter(shown).map(id => <StatusSlot key={id} id={id}>{statusNodes[id]}</StatusSlot>)}<StatusMore ids={foldedStatus} labels={statusLabels} nodes={statusNodes} /></div>
     </footer>}
     {/* Until Chat was opened once: a low, compact card beside the focused agent CLI. Opening a chat (ChatPane) or "괜찮아요" ends it for good. */}
     {chatCard.mounted && <Spotlight target=".terminal-pane.focused" closing={chatCard.closing} />}

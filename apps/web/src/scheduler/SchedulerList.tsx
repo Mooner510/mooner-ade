@@ -18,5 +18,9 @@ export function SchedulerList({ state, selected, compact, onSelect }: { state: S
         {mark && <span className="sched-list-mark" data-tone={mark.tone}>{mark.icon ? <Icon name={mark.icon} size={11} /> : <i className="sched-dot" data-tone="work" />}{running > 1 && !compact && <small>{running}</small>}</span>}
       </button></li>;
     })}
+    {(state?.inline ?? []).length > 0 && <li className="sched-list-group">{!compact && <small>인라인 플러그인</small>}</li>}
+    {(state?.inline ?? []).map(item => <li key={item.id}><button type="button" className="sched-list-row" aria-current={`inline:${item.id}` === selected || undefined} title={`${item.name}\n인라인 플러그인`} onClick={() => onSelect(`inline:${item.id}`)}>
+      <Icon name="code" size={14} />{!compact && <span className="sched-list-name">{item.name}</span>}
+    </button></li>)}
   </ul>;
 }

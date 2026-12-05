@@ -14,7 +14,7 @@ function setup(t) {
   let n = 0; const newId = () => `id-${String(++n).padStart(6, '0')}`;
   const store = createSchedulerStore({ root, newId }), changes = [];
   const inlines = new Set();
-  const route = createSchedRoutes({ store, executor: { summary: async () => ({}), stop: async () => ({}) }, inline: { get: async id => inlines.has(id) ? { id } : null }, host: { changed: change => changes.push(change) } });
+  const route = createSchedRoutes({ store, executor: { summary: async () => ({}), stop: async () => ({}) }, inline: { get: async id => inlines.has(id) ? { id } : null, list: async () => [...inlines].map(id => ({ id })) }, host: { changed: change => changes.push(change) } });
   return { root, store, route, changes, inlines, newId };
 }
 const shell = name => ({ kind: 'shell', name, shell: { source: 'inline', script: 'echo hi' } });
@@ -42,8 +42,11 @@ test('placing, moving, ordering and removing, and a Command takes its buttons wi
   const w1 = (await route('sched/placement/upsert', { placement: { ref: a.id, where: 'widget' } })).placement;
   const w2 = (await route('sched/placement/upsert', { placement: { ref: a.id, where: 'widget', x: 300 } })).placement;
   assert.notEqual(w1.id, w2.id, 'a Command can float in more than one widget');
+  assert.deepEqual([w1.corner, w1.x, w1.y, w2.corner], ['tr', 16, 96, 'tl'], 'a new widget opens at the top right; one given a spot without a corner counts from the top left');
   const moved = (await route('sched/placement/upsert', { placement: { id: w1.id, x: 500, y: 40, folded: true } })).placement;
-  assert.deepEqual([moved.x, moved.y, moved.folded, moved.ref, moved.where], [500, 40, true, a.id, 'widget']);
+  assert.deepEqual([moved.x, moved.y, moved.folded, moved.ref, moved.where, moved.corner], [500, 40, true, a.id, 'widget', 'tr'], 'a move keeps the corner it does not name');
+  assert.equal((await route('sched/placement/upsert', { placement: { id: w1.id, corner: 'bl' } })).placement.corner, 'bl');
+  assert.equal((await route('sched/placement/upsert', { placement: { id: w1.id, corner: 'middle' } })).placement.corner, 'bl', 'an unknown corner keeps the saved one');
   await assert.rejects(route('sched/placement/upsert', { placement: { ref: 'nothing-here', where: 'top' } }), /찾을 수 없습니다/);
   await assert.rejects(route('sched/placement/upsert', { placement: { kind: 'inline', ref: 'inline-0001', where: 'board' } }), /인라인 플러그인/);
   inlines.add('inline-0001');

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_HEIGHT, MAX_SEND, MIN_HEIGHT, parseFrameMessage, sendGate } from '../apps/web/src/ui-frame-protocol.ts';
+import { MAX_HEIGHT, MAX_SEND, MIN_HEIGHT, parseBridgeMessage, parseFrameMessage, sendGate } from '../apps/web/src/ui-frame-protocol.ts';
 import { UI_FRAME_CSP, UI_FRAME_HTML } from '../apps/local-server/src/ui-frame.js';
 import { UI_PROMPT } from '../apps/local-server/src/chat-ui-prompt.js';
 
@@ -16,6 +16,19 @@ test('send text and frame height are clamped', () => {
   assert.equal(parseFrameMessage({ ade: 1, type: 'height', height: 1e6 }).height, MAX_HEIGHT);
   assert.equal(parseFrameMessage({ ade: 1, type: 'height', height: 0 }).height, MIN_HEIGHT);
   assert.equal(parseFrameMessage({ ade: 1, type: 'height', height: 100.2 }).height, 101);
+});
+
+test('an inline plugin\'s bridge calls are checked: method, Command id, run id, and only the fields each needs', () => {
+  const id = 'abcdefgh-1234';
+  assert.deepEqual(parseBridgeMessage({ ade: 1, type: 'call', id: 3, method: 'run', args: { id, note: 'a\0b', extra: 1 } }), { type: 'call', id: 3, method: 'run', args: { id, note: 'ab' }, active: false });
+  assert.deepEqual(parseBridgeMessage({ ade: 1, type: 'call', id: 1, method: 'commands' }), { type: 'call', id: 1, method: 'commands', args: {}, active: false });
+  assert.equal(parseBridgeMessage({ ade: 1, type: 'call', id: 4, method: 'stop', args: { id }, active: true }).active, true);
+  assert.deepEqual(parseBridgeMessage({ ade: 1, type: 'call', id: 2, method: 'runs', args: { id, limit: 900 } }).args, { id, limit: 50 });
+  assert.deepEqual(parseBridgeMessage({ ade: 1, type: 'subscribe' }), { type: 'subscribe' });
+  assert.deepEqual(parseBridgeMessage({ ade: 1, type: 'bar', width: 9999 }), { type: 'bar', width: 360 });
+  for (const bad of [{ ade: 1, type: 'call', id: 1, method: 'eval', args: { id } }, { ade: 1, type: 'call', id: 1, method: 'run', args: { id: '../x' } }, { ade: 1, type: 'call', id: 'x', method: 'run', args: { id } },
+    { ade: 1, type: 'call', id: 1, method: 'log', args: { id } }, { type: 'call', id: 1, method: 'commands' }, { ade: 1, type: 'bar', width: 'wide' }])
+    assert.equal(parseBridgeMessage(bad), null, JSON.stringify(bad));
 });
 
 test('the send gate lets one message through per gap', () => {

@@ -131,6 +131,9 @@ const events = new Map(Object.entries({
   // The orchestration mode changed (its list, a board, what waits on the user); `events` are what a device may notify about.
   'orch/changed': 'events',
   'plugin/chat': 'id agent cwd',
+  // The scheduler changed (docs/SCHEDULER.md): which Command, schedule or inline plugin, or the buttons; `events` are runs a device may notify about.
+  // The server sends it to the remote plugin and to API v4 plugins only (v4/workspace.js narrows it further).
+  'sched/changed': 'commandId scheduleId removed placements inline events',
   snapshot: 'snapshot',
   terminal: 'id data sequence status',
   'terminal/agent': 'id agent ssh',
@@ -156,6 +159,7 @@ export function event(value) {
   if (out.type === 'error') out.error = pick(out.error, 'code message files');
   if (out.type === 'ui/changed') out.paneTabs = paneTabs(out.paneTabs);
   if (out.type === 'orch/changed' && out.events) out.events = map(out.events, item => pick(item, 'kind orchId title runner reason detail'));
+  if (out.type === 'sched/changed' && out.events) out.events = map(out.events, item => pick(item, 'kind title body runId'));
   return out;
 }
 
