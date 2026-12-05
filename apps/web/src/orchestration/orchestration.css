@@ -102,8 +102,9 @@
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-composer { box-shadow: 0 18px 48px -20px rgb(0 0 0 / .6); transition: box-shadow var(--orch-rise) var(--orch-soft), border-color var(--orch-rise) var(--orch-soft); }
 .orch-body[data-float]:not([data-engaged]) .chat-pane[data-embed=orchestrator] .chat-status-slot { opacity: .55; }
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-status-slot { transition: grid-template-rows var(--chat-move), opacity var(--orch-rise) var(--orch-soft); }
-/* The one-line composer keeps the words of the mode and the effort here (a tab shows only their icons): the float has the room, and an orchestrator's mode matters. */
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-composer[data-compact] :is(.fit-mode .chat-mode, .effort-wrap) summary .dd-label { font-size: inherit; gap: 6px; }
+/* The newest turns are always drawn. A turn that `content-visibility: auto` skips counts as its 400px placeholder, and this conversation is a short box over the board whose
+   edge the end of the thread keeps touching: the last turn flipped between its real height and 400px from one frame to the next, and the scroll position followed it up and down. */
+.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-thread > .chat-turn:nth-last-child(-n+4) { content-visibility: visible; }
 /* No start screen here: the composer stays at the bottom and the board says that nothing was asked yet. */
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-greeting, .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-bottom-space { display: none; }
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-dock::before { opacity: .55; }
