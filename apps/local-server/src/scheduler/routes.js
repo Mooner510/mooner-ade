@@ -2,20 +2,43 @@
 // scheduler plugin (an agent's MCP tools) and, read and run only, an installed plugin (plugin API v4). Who asked decides who saved a Command (`by`),
 // which matters for Bypass (model.js). `caller` is how a running `ade` step proves itself to the built-in ADE control and agent bus plugins.
 import { fault, text } from '../files.js';
+import { describeCron, localZone, nextRuns, validZone } from './cron.js';
 
 const REMOTE = 'mooner-remote', AGENT = 'scheduler';
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 // What a plugin the user installed may do (plugin API v4 workspace requests): read and run, never change a Command.
 export const PLUGIN_ACTIONS = new Set(['sched/list', 'sched/run', 'sched/stop', 'sched/runs', 'sched/instances']);
 
-export function createSchedRoutes({ store, executor, host = {} }) {
+export function createSchedRoutes({ store, executor, engine = null, host = {}, now = Date.now }) {
   const byOf = plugin => plugin === AGENT ? 'agent' : plugin && plugin !== REMOTE ? 'plugin' : 'user';
   const triggerOf = plugin => plugin === AGENT ? 'agent' : plugin === REMOTE ? 'remote' : plugin ? 'plugin' : 'button';
   const id = (value, name = 'Command') => text(value, `${name} ID`, 64);
   return async function route(action, input = {}, plugin = null) {
     if (plugin && plugin !== REMOTE && plugin !== AGENT && !PLUGIN_ACTIONS.has(action)) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
     switch (action) {
-      case 'sched/list': return { commands: await store.list(), summary: await executor.summary() };
+      case 'sched/list': return { commands: await store.list(), summary: await executor.summary(), schedules: await store.schedules(), scheduleStatus: await engine?.status() ?? {}, zone: localZone() };
+      case 'sched/schedules': return { schedules: await store.schedules(input.commandId === undefined ? undefined : id(input.commandId)), status: await engine?.status() ?? {} };
+      case 'sched/schedule/upsert': {
+        const saved = await store.upsertSchedule(object(input.schedule), { by: byOf(plugin), resetCount: input.resetCount === true });
+        void engine?.reload();
+        host.changed?.({ commandId: saved.commandId, scheduleId: saved.id });
+        return { schedule: saved, status: (await engine?.status(saved.commandId))?.[saved.id] ?? null };
+      }
+      case 'sched/schedule/delete': {
+        const gone = await store.removeSchedule(id(input.id, '스케줄'), { by: byOf(plugin) });
+        void engine?.reload();
+        host.changed?.({ commandId: gone.commandId, scheduleId: gone.id, removed: true });
+        return { removed: gone.id };
+      }
+      // What the editor shows under a cron field: the next times and the expression in Korean, or why it cannot be read.
+      case 'sched/cron/preview': {
+        const zone = typeof input.zone === 'string' ? input.zone.trim() : '';
+        if (!validZone(zone)) return { ok: false, error: `시간대 "${zone.slice(0, 60)}"를 알 수 없습니다.` };
+        try {
+          const after = Number.isFinite(input.after) ? input.after : now();
+          return { ok: true, text: describeCron(input.cron), next: nextRuns(input.cron, after, zone, Math.min(Math.max(Number(input.count) || 5, 1), 20)), zone: zone || localZone() };
+        } catch (error) { return { ok: false, error: error.message }; }
+      }
       case 'sched/get': { const found = await store.get(id(input.id)); if (!found) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404); return found; }
       case 'sched/command/upsert': {
         const saved = await store.upsert(object(input.command), { by: byOf(plugin) });
@@ -26,6 +49,7 @@ export function createSchedRoutes({ store, executor, host = {} }) {
         const commandId = id(input.id);
         await executor.stop(commandId).catch(() => {});
         const gone = await store.remove(commandId, { by: byOf(plugin) });
+        void engine?.reload();
         host.changed?.({ commandId, removed: true });
         return { removed: gone.id };
       }

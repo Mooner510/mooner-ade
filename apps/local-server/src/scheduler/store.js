@@ -1,6 +1,8 @@
 // What ADE keeps for the scheduler, in `<dataRoot>/scheduler/` (docs/SCHEDULER.md):
 //   commands.json                 the Commands (model.js)
-//   state.json                    what runs leave behind for the next one: the chat a "same chat" Command continues
+//   schedules.json                when Commands run by themselves (schedule.js)
+//   state.json                    what runs leave behind for the next one: the chat a "same chat" Command continues, and per schedule the last time it
+//                                 handled, its recent runs (for its limits), how many counted, and why it ended
 //   runs/<commandId>.jsonl        one line per change of a run (it starts, it ends); the last line of a run is what it is now
 //   runs/<commandId>/<runId>.log  what the run printed: the first and last half of `outputBytes`, the middle left out
 // One process owns the folder: what was read stays in memory, every whole-file write goes to a temporary file first.
@@ -10,12 +12,13 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fault, serial } from '../files.js';
 import { clean, LIMITS } from './model.js';
+import { cleanSchedule, SCHEDULE_LIMITS } from './schedule.js';
 
 export const RETENTION = { runs: 200, outputBytes: 1024 * 1024 };
 const ID = /^[A-Za-z0-9-]{8,64}$/;
 
 export function createSchedulerStore({ root, now = Date.now, newId = randomUUID, retention = RETENTION }) {
-  const write = serial(), cache = { commands: null, state: null, runs: new Map() };
+  const write = serial(), cache = { commands: null, schedules: null, state: null, runs: new Map() };
   const file = (...parts) => path.join(root, ...parts);
   const read = async (target, fallback) => {
     try { return JSON.parse(await fs.readFile(target, 'utf8')); }
@@ -29,7 +32,12 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
   };
   // A broken entry (edited by hand, from a newer version) is dropped rather than stopping the rest.
   const commands = async () => cache.commands ??= (await read(file('commands.json'), [])).flatMap(item => { try { return [clean(item, { previous: item, now: item.updatedAt })]; } catch { return []; } });
-  const state = async () => cache.state ??= { chats: {}, ...await read(file('state.json'), {}) };
+  const state = async () => cache.state ??= { chats: {}, schedules: {}, ...await read(file('state.json'), {}) };
+  const schedules = async () => {
+    if (cache.schedules) return cache.schedules;
+    const known = new Map((await commands()).map(item => [item.id, item]));
+    return cache.schedules = (await read(file('schedules.json'), [])).flatMap(item => { try { return [cleanSchedule(item, { previous: item, command: known.get(item?.commandId), now: item.updatedAt })]; } catch { return []; } });
+  };
   const need = async id => {
     const found = (await commands()).find(item => item.id === id);
     if (!found) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404);
@@ -82,16 +90,54 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
       if (by === 'agent' && found.chat?.mode === 'bypass') throw fault('FORBIDDEN', 'Bypass 모드인 Command는 사용자만 지울 수 있습니다.', 403);
       const next = (await commands()).filter(item => item.id !== id);
       await save(file('commands.json'), next); cache.commands = next;
+      const gone = (await schedules()).filter(item => item.commandId === id);
+      if (gone.length) { const kept = (await schedules()).filter(item => item.commandId !== id); await save(file('schedules.json'), kept); cache.schedules = kept; }
       cache.runs.delete(id);
       await fs.rm(runsFile(id), { force: true }); await fs.rm(file('runs', id), { recursive: true, force: true });
       const current = await state();
-      if (current.chats[id]) { delete current.chats[id]; await save(file('state.json'), current); }
+      if (current.chats[id] || gone.length) { delete current.chats[id]; for (const item of gone) delete current.schedules[item.id]; await save(file('state.json'), current); }
       return found;
     }),
     reorder: ids => write(async () => {
       const list = await commands(), order = new Map((Array.isArray(ids) ? ids : []).map((id, index) => [id, index]));
       const next = list.map(item => order.has(item.id) ? { ...item, order: order.get(item.id) } : item);
       await save(file('commands.json'), next); cache.commands = next;
+    }),
+    schedules: async commandId => (await schedules()).filter(item => !commandId || item.commandId === commandId),
+    schedule: async id => (await schedules()).find(item => item.id === id) ?? null,
+    // Saving a schedule again starts it over from now (times before are not "missed"); `resetCount` also forgets how many times it ran.
+    upsertSchedule: (input, { by = 'user', resetCount = false } = {}) => write(async () => {
+      const list = await schedules(), previous = typeof input?.id === 'string' ? list.find(item => item.id === input.id) ?? null : null;
+      if (!previous && list.length >= SCHEDULE_LIMITS.schedules) throw fault('SCHED_LIMIT', `스케줄은 ${SCHEDULE_LIMITS.schedules}개까지 만들 수 있습니다.`, 409);
+      const command = (await commands()).find(item => item.id === (previous?.commandId ?? input?.commandId));
+      if (by === 'agent' && previous && command?.chat?.mode === 'bypass') throw fault('FORBIDDEN', 'Bypass 모드인 Command의 스케줄은 사용자만 바꿀 수 있습니다.', 403);
+      const made = cleanSchedule(input, { by, previous, command, newId, now: now() });
+      const next = previous ? list.map(item => item.id === made.id ? made : item) : [...list, made];
+      await save(file('schedules.json'), next); cache.schedules = next;
+      const current = await state(), kept = current.schedules[made.id] ?? {};
+      current.schedules[made.id] = { ...kept, last: now(), ended: null, ...(resetCount && { used: 0, fires: [] }) };
+      await save(file('state.json'), current);
+      return made;
+    }),
+    removeSchedule: (id, { by = 'user' } = {}) => write(async () => {
+      const list = await schedules(), found = list.find(item => item.id === id);
+      if (!found) throw fault('NOT_FOUND', '스케줄을 찾을 수 없습니다.', 404);
+      const command = (await commands()).find(item => item.id === found.commandId);
+      if (by === 'agent' && command?.chat?.mode === 'bypass') throw fault('FORBIDDEN', 'Bypass 모드인 Command의 스케줄은 사용자만 지울 수 있습니다.', 403);
+      const next = list.filter(item => item.id !== id);
+      await save(file('schedules.json'), next); cache.schedules = next;
+      const current = await state();
+      if (current.schedules[id]) { delete current.schedules[id]; await save(file('state.json'), current); }
+      return found;
+    }),
+    // What the engine remembers of a schedule: { last, used, fires: [{ at, runId, status }], ended: { at, reason } | null, backlog, noted }.
+    scheduleState: async id => ({ last: 0, used: 0, fires: [], ended: null, backlog: 0, noted: 0, ...(await state()).schedules[id] }),
+    setScheduleState: (id, change) => write(async () => {
+      const current = await state();
+      if (!(await schedules()).some(item => item.id === id)) return null;
+      current.schedules[id] = { ...current.schedules[id], ...change };
+      await save(file('state.json'), current);
+      return current.schedules[id];
     }),
     // The chat a "same chat" Command goes on in.
     chatOf: async id => (await state()).chats[id] ?? null,

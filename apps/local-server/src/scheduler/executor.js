@@ -61,6 +61,13 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
   const callers = new Map();
 
   const changed = (command, run) => host.changed({ commandId: command.id, run });
+  // Who wants to know when a run ends (the schedule engine counts it, a workflow waits for it), and the runs awaited by id.
+  const enders = new Set(), waiting = new Map();
+  function ended(command, run) {
+    for (const listener of enders) { try { listener(command, run); } catch { /* a listener's fault is its own */ } }
+    for (const resolve of waiting.get(run.id) ?? []) resolve(run);
+    waiting.delete(run.id);
+  }
   async function record(command, change) {
     const run = await store.record(command.id, change);
     const held = live.get(run.id); if (held) held.run = run;
@@ -80,6 +87,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     live.delete(runId);
     const run = await record(command, { id: runId, status, endedAt: now(), ...(held.output && { lastLine: held.output.lastLine() }), ...extra });
     tell(command, run);
+    ended(command, run);
     return run;
   }
   const runningOf = commandId => [...live.values()].filter(item => item.command.id === commandId && !item.ended);
@@ -276,7 +284,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
       if (!command) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404);
       const why = await blocked(command), base = { id: newId(), commandId, kind: command.kind, trigger, ...(scheduleId && { scheduleId }), ...(note && { note: clip(note, 120) }), startedAt: now() };
       if (why) {
-        if (trigger === 'schedule' || trigger === 'workflow') return record(command, { ...base, status: 'skipped', endedAt: now(), reason: why });
+        if (trigger === 'schedule' || trigger === 'workflow') { const run = await record(command, { ...base, status: 'skipped', endedAt: now(), reason: why }); ended(command, run); return run; }
         throw fault('SCHED_BLOCKED', why, 409);
       }
       const run = await store.record(command.id, { ...base, status: 'running' });
@@ -313,6 +321,15 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
       return out;
     },
     liveOutput: runId => live.get(runId)?.output ?? null,
+    onEnd(listener) { enders.add(listener); return () => enders.delete(listener); },
+    // The run as it ends (at once when it has already ended).
+    async waitEnd(commandId, runId) {
+      const run = await store.run(commandId, runId);
+      if (!run || run.status !== 'running' || !live.has(runId)) return run;
+      return new Promise(resolve => { const list = waiting.get(runId) ?? []; list.push(resolve); waiting.set(runId, list); });
+    },
+    isRunning: commandId => runningOf(commandId).length > 0,
+    blocked: async commandId => { const command = await store.get(commandId); return command ? blocked(command) : 'Command를 찾을 수 없습니다.'; },
     // A tool call naming this caller id comes from a running `ade` run (sched/caller): which Command it is.
     caller: id => callers.get(id) ?? null,
     onChatEvent(projectId, chatId, event) { chatWaits.get(`${projectId}\0${chatId}`)?.(event); },
@@ -333,7 +350,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
             continue;
           } catch { /* it ended in the meantime */ }
         }
-        await record(command, { id: run.id, status: 'interrupted', endedAt: now() });
+        ended(command, await record(command, { id: run.id, status: 'interrupted', endedAt: now() }));
       }
     },
     // The app quits: services are turned off (they never outlive the app); anything else is stopped and recorded as such.
