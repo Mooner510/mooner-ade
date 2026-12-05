@@ -601,3 +601,7 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 /* The composer's own height (--orch-dock-h) plus the gap it keeps under itself (16px), then a little air. */
 .orch-body[data-float] .orch-drawer-backdrop { bottom: calc(var(--orch-dock-h) + 20px); }
 .orch-body[data-float] .orch-drawer { bottom: calc(var(--orch-dock-h) + 28px); }
+/* The last message the user saw while the conversation was away: a line and a label under it, only while newer messages follow. */
+.orch-body[data-float] .chat-pane[data-embed=orchestrator] [data-seen-end] { position: relative; margin-bottom: 26px; }
+.orch-body[data-float] .chat-pane[data-embed=orchestrator] [data-seen-end]::after { content: '여기까지 봄'; position: absolute; left: 0; right: 0; bottom: -20px; display: flex; align-items: center; gap: 8px; font-size: 11px; line-height: 14px; color: var(--accent, #7cc4ff); }
+.orch-body[data-float] .chat-pane[data-embed=orchestrator] [data-seen-end]::before { content: ''; position: absolute; left: 0; right: 0; bottom: -14px; height: 1px; background: color-mix(in srgb, var(--accent, #7cc4ff) 45%, transparent); }

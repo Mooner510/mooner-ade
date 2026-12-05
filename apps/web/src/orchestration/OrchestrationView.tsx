@@ -50,6 +50,7 @@ type Props = {
   onOpenRunner(runner: { root: string; chatId: string; agent: 'claude' | 'codex' | 'cursor'; cwd: string }): void;
 };
 
+const UNREAD_SHOW_MS = 20000; // how long a new answer stays clear when the user is not looking (15 to 30 s)
 export const OrchestrationView = memo(function OrchestrationView({ active, hub, state, error, selected, onSelect, settings, setSettings, onOpenSettings, report, projects, onOpenRunner }: Props) {
   const homeId = state?.homeId ?? '', list = useMemo(() => (state?.orchestrators ?? []).filter(item => !item.archivedAt), [state]);
   const current = list.find(item => item.id === selected) ?? list[0];
@@ -140,12 +141,11 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
 
   // What the screen asks of the orchestrator in the user's words (merging a task's changes): sent in its conversation as if typed.
   const chatId = current?.chatId, ask = useCallback((text: string) => { if (chatId) askOrchestrator(chatId, text); }, [chatId]);
-  // ---- the floating conversation: it rises, as glass, while the pointer is near it or it has the focus ----
+  // ---- the floating conversation: it rises, as glass, only when the user clicks into it (the composer, the model or effort controls): the pointer passing over it does nothing ----
   const floating = !mobile, body = useRef<HTMLDivElement>(null), talk = useRef<HTMLDivElement>(null);
   // The body is there only once there is an orchestrator to show (it is not on the first paint after a load): the listener waits for it.
-  const near = useNearChat(talk, body, floating && active && list.length > 0);
   const [focusIn, setFocusIn] = useState(false);
-  const engaged = near || focusIn || (floating && !hasBoard);
+  const engaged = focusIn || (floating && !hasBoard);
   // An answer that arrived while the user looked elsewhere (measured: a finished task's report sat at 24% under the board, unread) stays clear,
   // its last lines over the board, until the user comes to the conversation.
   const [unread, setUnread] = useState(false), wasBusy = useRef(false), engagedNow = useRef(engaged);
@@ -153,6 +153,15 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const orchStatus = current?.status;
   useEffect(() => { const busy = orchStatus === 'working'; if (wasBusy.current && !busy && !engagedNow.current) setUnread(true); wasBusy.current = busy; }, [orchStatus]);
   useEffect(() => { if (engaged) setUnread(false); }, [engaged]);
+  // A new answer shows itself for UNREAD_SHOW_MS and then sinks back; "여기까지 봄" marks the last message the user saw, drawn on that message.
+  useEffect(() => { if (!unread) return; const timer = setTimeout(() => setUnread(false), UNREAD_SHOW_MS); return () => clearTimeout(timer); }, [unread]);
+  const leftAt = useRef<Element | null>(null);
+  useEffect(() => {
+    const items = () => [...(talk.current?.querySelectorAll('.orch-chat:not([hidden]) .chat-msg, .orch-chat:not([hidden]) .chat-turn') ?? [])];
+    const clear = () => talk.current?.querySelectorAll('[data-seen-end]').forEach(el => el.removeAttribute('data-seen-end'));
+    if (engaged) { leftAt.current = items().at(-1) ?? null; clear(); return; }
+    if (leftAt.current?.isConnected && items().at(-1) !== leftAt.current) leftAt.current.setAttribute('data-seen-end', '');
+  }, [engaged, unread, current?.id]);
   useEffect(() => { setUnread(false); wasBusy.current = false; }, [current?.id]);
   // "확인 필요" sits right above the composer (ChatPane `dockTop`): a slot each conversation keeps, filled by a portal so the chat itself is not rendered again.
   const [slot, setSlot] = useState<HTMLElement | null>(null);
@@ -215,33 +224,3 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   </section>;
 });
 
-// Whether the pointer is near the floating conversation: over the composer or a band around it, and once it has risen, anywhere over it. It
-// sinks back at once when the pointer leaves.
-const REACH = { side: 56, above: 110, below: 24 };
-function useNearChat(talk: React.RefObject<HTMLDivElement | null>, body: React.RefObject<HTMLDivElement | null>, enabled: boolean) {
-  const [near, setNear] = useState(false), nearNow = useRef(false);
-  useEffect(() => {
-    const host = body.current;
-    if (!enabled || !host) { nearNow.current = false; setNear(false); return; }
-    let frame = 0, off: ReturnType<typeof setTimeout> | null = null, x = 0, y = 0;
-    const set = (value: boolean) => { nearNow.current = value; setNear(value); };
-    const within = (node: Element | null | undefined, side: number, above: number, below: number) => {
-      if (!node) return false;
-      const box = node.getBoundingClientRect();
-      return box.height > 0 && x >= box.left - side && x <= box.right + side && y >= box.top - above && y <= box.bottom + below;
-    };
-    const check = () => {
-      frame = 0;
-      const chat = talk.current?.querySelector('.orch-chat:not([hidden])');
-      const hit = within(chat?.querySelector('.chat-dock'), REACH.side, REACH.above, REACH.below) || (nearNow.current && within(chat?.querySelector('.chat-scroll'), 16, 16, 0));
-      if (hit) { if (off) { clearTimeout(off); off = null; } if (!nearNow.current) set(true); }
-      else if (nearNow.current) set(false);
-    };
-    const move = (event: PointerEvent) => { if (event.pointerType === 'touch') return; x = event.clientX; y = event.clientY; if (!frame) frame = requestAnimationFrame(check); };
-    const leave = () => { if (nearNow.current) set(false); };
-    host.addEventListener('pointermove', move, { passive: true });
-    host.addEventListener('pointerleave', leave);
-    return () => { host.removeEventListener('pointermove', move); host.removeEventListener('pointerleave', leave); if (frame) cancelAnimationFrame(frame); if (off) clearTimeout(off); };
-  }, [enabled, talk, body]);
-  return near;
-}
