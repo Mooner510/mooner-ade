@@ -298,6 +298,8 @@
 .orch-switch-row b { font-size: 12px; font-weight: 600; }
 .orch-switch-row small { color: var(--muted); font-size: 11px; line-height: 1.45; }
 /* The settings window's switch, for the one outside a settings row. */
+.orch-mode { display: flex; flex-direction: column; gap: 8px; }
+.orch-switch-row input[type=radio] { flex: none; margin: 2px 0 0; accent-color: var(--accent); cursor: pointer; }
 .orch-switch-row input[role=switch] { appearance: none; flex: none; width: 34px; height: 20px; margin: 0; padding: 0; border: 0; border-radius: 10px; position: relative; cursor: pointer; background: var(--border-strong); transition: background .12s; }
 .orch-switch-row input[role=switch]::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .12s; }
 .orch-switch-row input[role=switch]:checked { background: var(--accent); }
