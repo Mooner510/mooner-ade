@@ -88,7 +88,7 @@ test('plugins turned off and on: the same chat reaches them again at once, new c
   const status = id => manager.snapshot().plugins.find(plugin => plugin.id === id)?.state;
   await startChat('c1');
   const first = servers('c1');
-  assert.deepEqual(Object.keys(first).sort(), ['ade_control', 'ade_feedback', 'agent_bus', 'echo_tools', 'orchestrator'], 'every server in the chat\'s file');
+  assert.deepEqual(Object.keys(first).sort(), ['ade_control', 'ade_feedback', 'agent_bus', 'echo_tools', 'orchestrator', 'scheduler'], 'every server in the chat\'s file');
   assert.ok(Object.values(first).every(entry => entry.type === 'http' && entry.timeout === 30 * 60_000), 'all over HTTP, with the long timeout');
   for (const [name, tool] of [['agent_bus', 'list_peers'], ['ade_control', 'ade_state'], ['ade_feedback', 'ade_feedback_draft'], ['echo_tools', 'where']]) assert.ok((await toolsOf(first[name])).includes(tool), `${name} offers ${tool}`);
 
