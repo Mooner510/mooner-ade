@@ -81,7 +81,9 @@ function Form({ chatId, spec }: { chatId: string; spec: Extract<Spec, { t: 'form
     window.dispatchEvent(new CustomEvent(fill ? 'ade:ui-prefill' : 'ade:ui-send', { detail: { chatId, text: message, form: formId, ...(fill && { replace: true }) } }));
     if (fill) setSent('fill');
   };
-  return <form className="ui-card ui-form" onSubmit={event => { event.preventDefault(); submit(true); }} onChange={() => setSent(null)}>
+  return <form className="ui-card ui-form" onSubmit={event => { event.preventDefault(); submit(true); }} onChange={() => setSent(null)}
+    // Ctrl/Cmd+Enter in any field sends at once, like "바로 보내기". Not while an IME composes (that Enter confirms the text); plain Enter is untouched.
+    onKeyDown={event => { if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing || event.repeat) return; event.preventDefault(); submit(false); }}>
     {spec.title && <h4>{spec.title}</h4>}
     {visibleFields(spec.fields, values).map(f => {
       const control = <Control f={f} value={values[f.k] ?? ''} set={value => { setSent(null); setValues(current => ({ ...current, [f.k]: value })); }} />;
@@ -91,7 +93,7 @@ function Form({ chatId, spec }: { chatId: string; spec: Extract<Spec, { t: 'form
         : f.type === 'select' ? <div key={f.k} className="ui-field ui-select" role="group" aria-label={f.label}><span>{f.label}</span>{control}</div>
         : <label key={f.k} className={`ui-field ui-${f.type}`}><span>{f.label}</span>{control}</label>;
     })}
-    <div className="ui-form-actions"><button type="submit" className="secondary">{sent === 'fill' ? '✓ 입력창에 채웠어요' : '입력창에 채우기'}</button>{/* 입력창에 채우기가 submit이라 Enter는 늘 채우기만 한다. AI가 붙인 라벨('선택 보내기' 등)은 보내기로 읽혀 "바로 보내기"와 헷갈리므로 동작 그대로 적고, AI의 라벨은 표시하지 않는다. */}<button type="button" className="primary" disabled={sendLocked} aria-live="polite" data-send={send && sendLocked ? send.stage : undefined} onClick={() => submit(false)}>{send && sendLocked ? SEND_LABEL[send.stage] : '바로 보내기'}</button></div>
+    <div className="ui-form-actions"><button type="submit" className="secondary">{sent === 'fill' ? '✓ 입력창에 채웠어요' : '입력창에 채우기'}</button>{/* 입력창에 채우기가 submit이라 Enter는 늘 채우기만 한다. AI가 붙인 라벨('선택 보내기' 등)은 보내기로 읽혀 "바로 보내기"와 헷갈리므로 동작 그대로 적고, AI의 라벨은 표시하지 않는다. */}<button type="button" className="primary" title="Ctrl+Enter" disabled={sendLocked} aria-live="polite" data-send={send && sendLocked ? send.stage : undefined} onClick={() => submit(false)}>{send && sendLocked ? SEND_LABEL[send.stage] : '바로 보내기'}</button></div>
   </form>;
 }
 

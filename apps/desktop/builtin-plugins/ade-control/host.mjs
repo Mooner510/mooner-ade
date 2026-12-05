@@ -200,11 +200,12 @@ async function handle(request) {
       if (typeof args.message !== 'string') throw fail('message must be text.');
       const message = args.message.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
       if (!message || message.length > NOTIFY_MAX) throw fail(`message must be 1 to ${NOTIFY_MAX} characters.`);
+      if (args.level !== undefined && args.level !== 'info' && args.level !== 'attention') throw fail("level must be 'info' or 'attention'.");
       const now = Date.now(), times = (notified.get(me.id) ?? []).filter(at => now - at < 60_000);
       if (times.length >= NOTIFY_PER_MINUTE) throw fail('Too many notifications from this chat. Say it in the chat instead.', 'RATE_LIMITED');
       notified.set(me.id, [...times, now]);
       const chat = (typeof me.title === 'string' && me.title.trim() ? me.title.trim() : me.agent).slice(0, 40);
-      toApp({ type: 'notify', title: me.agent === 'scheduler' ? `스케줄러: ${chat}` : `${chat} 채팅이 기다립니다`, body: message });
+      toApp({ type: 'notify', title: me.agent === 'scheduler' ? `스케줄러: ${chat}` : `${chat} 채팅이 기다립니다`, body: message, chat: me.id, projectId: me.projectId, ...args.level === 'attention' && { level: 'attention' } });
       remember('알림', true);
       return { done: 'notify', note: 'Shown as an OS notification on this PC. Keep going or wait; the person was told.' };
     }

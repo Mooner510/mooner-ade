@@ -60,7 +60,7 @@ v2는 v1의 모듈을, v3는 v1·v2의 모듈을 다시 씁니다(`apps/plugin-a
 | `ade_settings_get` / `ade_settings_set` | 앱 설정(`app-state.json`의 `settings`) 읽기와 바꾸기. 바꾼 값은 열린 창에 바로 적용됩니다(`settings/changed`) |
 | `ade_update_check` | 앱, CLI 에이전트, 설치한 플러그인의 새 버전 확인(설치는 하지 않음) |
 | `ade_feedback_submit` | MoonerADE에 대한 피드백을 [피드백 제안](#피드백-제안-feedbackpropose-api-v3)으로 보냄. 사용자가 확인 창에서 **제출**을 눌러야 보내집니다 |
-| `ade_notify` | 에이전트가 사용자에게 OS 알림을 띄웁니다(예: 사용자가 실행해야 할 명령, 오래 기다리다 끝난 일). 제목은 "<채팅 이름> 채팅이 기다립니다"로 고정이라 본문이 앱을 사칭할 수 없고, 본문은 200자까지(제어 문자는 공백으로), 채팅마다 1분에 3개까지입니다 |
+| `ade_notify` | 에이전트가 사용자에게 OS 알림을 띄웁니다(예: 사용자가 실행해야 할 명령, 오래 기다리다 끝난 일). 누르면 그 채팅이 열리고, `level: 'attention'`이면 경고 알림이며 그 채팅이 사이드바에 붉게 표시됩니다. 제목은 "<채팅 이름> 채팅이 기다립니다"로 고정이라 본문이 앱을 사칭할 수 없고, 본문은 200자까지(제어 문자는 공백으로), 채팅마다 1분에 3개까지입니다 |
 
 - **바꿀 수 없는 설정**(`ui-state.js`의 `SETTINGS_LOCKED`): 채팅 기본 권한과 자동 설정, 에이전트 실행 인자, 터미널 셸, MCP 신뢰, 피드백 초안 도구와 AI 문맥, WakaTime.
   플러그인 승인·켜기, 업데이트 방식, API 키, Hub·GitHub 로그인은 앱 설정 파일에 없으므로 도구가 닿지 않습니다. 이미 저장된 설정 키만, 같은 형식의 값으로만 바뀝니다.
@@ -298,8 +298,9 @@ Hub가 출처이고, GitHub는 Hub를 모르는 옛 MoonerADE와 Hub에 로그�
   렌더러로 보여 주며, HTML이나 플러그인 스크립트는 실행하지 않습니다. 중지·승인 취소 시 버튼과 패널은 사라집니다. 버튼은 프로젝트를 연 작업 화면의 상단 바에 있습니다.
 - `mcp.chatOnly: true`는 MCP 서버를 **채팅의 에이전트에게만** 주고 터미널에는 주지 않는다는 뜻입니다. 이 서버는 자기가 섬기는 채팅을
   환경 변수 `ADE_CHAT_ID`, `ADE_PROJECT_ID`, `ADE_CHAT_AGENT`(claude, codex, cursor)로 받습니다. 이 변수는 채팅에서만 생깁니다.
-- **stdio MCP 서버는 MoonerADE가 프로젝트 폴더마다 한 번만 띄우고 그 폴더의 모든 채팅이 HTTP로 함께 씁니다**(`apps/local-server/src/mcp-gateway.js`). 설정이나 `terminal` 메시지로 고르지 않으며(예전 `mcpShared`는 무시됩니다), 채팅마다 따로 프로세스가 뜨지 않습니다. 서버는 어느 채팅이 부르는지 모르므로 채팅 상태, 로그인, 브라우저 세션을 서버 메모리에 두면 채팅끼리 섞입니다. 어느 채팅인지 알아야 하는 서버만 매니페스트의 `mcp.chatOnly: true`로 선언하세요. 그 서버는 채팅마다 환경변수(`ADE_CHAT_*`)와 함께 따로 뜹니다.
-  - 첫 호출에 시작하고 10분 동안 아무도 부르지 않으면 멈추며, 다음 호출에 다시 시작합니다. 서버는 그 폴더에서 실행되고(`process.cwd()`), 환경 변수는 앱과 플러그인 것입니다. 어느 채팅이 부르는지는 알려 주지 않습니다.
+- **stdio MCP 서버는 MoonerADE가 프로젝트 폴더마다 한 번만 띄우고 그 폴더의 모든 채팅이 HTTP로 함께 씁니다**(`apps/local-server/src/mcp-gateway.js`). 설정이나 `terminal` 메시지로 고르지 않으며(예전 `mcpShared`는 무시됩니다), 채팅마다 따로 프로세스가 뜨지 않습니다. 서버 프로세스는 어느 채팅이 부르는지 모르므로(호출마다 `_meta`로 알 수 있을 뿐입니다) 채팅 상태, 로그인, 브라우저 세션을 서버 메모리에 두면 채팅끼리 섞입니다. 어느 채팅인지 알아야 하는 서버만 매니페스트의 `mcp.chatOnly: true`로 선언하세요. 그 서버는 채팅마다 환경변수(`ADE_CHAT_*`)와 함께 따로 뜹니다.
+  - **호출한 채팅 알아내기**: 서버 프로세스는 채팅을 모르지만, 채팅의 `tools/call`마다 MoonerADE가 `params._meta["ade/chat"] = { id, projectId, agent }`를 붙여 줍니다(채팅 설정 파일의 `X-Ade-Chat`·`X-Ade-Project`·`X-Ade-Agent` 헤더에서 옵니다. 도구 호출이 같은 키를 직접 넣어도 지워지고 MoonerADE의 값만 남습니다. 서명 키는 주지 않습니다). 이 값을 알림의 `chat`·`projectId`에 넣으면 알림을 눌렀을 때 그 채팅으로 갑니다. 터미널의 에이전트는 자기 프로세스로 서버를 띄우므로 환경 변수 `ADE_PANE_ID`(그 터미널 pane의 id)와 `ADE_PROJECT_ID`를 씁니다.
+  - 첫 호출에 시작하고 10분 동안 아무도 부르지 않으면 멈추며, 다음 호출에 다시 시작합니다. 서버는 그 폴더에서 실행되고(`process.cwd()`), 환경 변수는 앱과 플러그인 것입니다. 어느 채팅이 부르는지는 `tools/call`의 `_meta`로만 알려 줍니다(아래).
   - 여러 채팅이 같은 프로세스를 쓰므로 채팅마다 상태를 들고 있으면 안 됩니다. 도구 호출은 서로 독립이어야 합니다.
   - 서버가 보내는 진행 알림(progress)과 요청(sampling, roots)은 전달하지 않고(요청에는 오류로 답합니다), 취소도 전달하지 않아 호출은 끝까지 돕니다. 30분 동안 답이 없는 호출은 오류로 끝냅니다.
   - 터미널의 에이전트는 예전처럼 자기 프로세스로 띄웁니다. `ADE_MCP_SHARE=0`으로 앱을 시작하면 채팅도 전부 예전 방식입니다.
@@ -358,7 +359,7 @@ MoonerADE → 플러그인
 |---|---|
 | `{type:'ready'}` | 준비 끝. 이때부터 터미널 추가가 적용됩니다 |
 | `{type:'view', view}` | 설정 화면 내용: `{status:{tone,text}, info:[{key?,label,value,mono,copy}], fields:[{key,label,type,value,placeholder,hint,required?,options}], actions:[{id,label,primary,danger?}], qr:{label,value}, setup:[…], lists:[…]}`. `qr`의 `value`(1000자 이하)는 MoonerADE가 QR 코드로 그립니다. `type`은 `text`(기본), `select`(`options:[{value,label}]` 필요), `switch`, `number`이고 값은 늘 문자열입니다(스위치는 `'true'`/`'false'`). 입력칸은 24개, 버튼은 12개까지입니다. `required`는 입력칸에 `필수`를, `danger`는 버튼을 위험 표시로 그립니다. `info`의 `key`는 설정 단계가 그 줄을 가리킬 때 씁니다. `setup`은 [설정 단계](#설정-단계-setup), `lists`는 아래 |
-| `{type:'notify', title, body}` | OS 알림. 제목은 `플러그인: <이름>`이고, `title`(100자)과 `body`(300자)가 본문입니다. 플러그인마다 1분에 10개까지 보여 주고 나머지는 버립니다. 누르면 설정 → 플러그인이 열립니다 |
+| `{type:'notify', title, body, chat?, projectId?, level?}` | OS 알림. 제목은 `플러그인: <이름>`이고, `title`(100자)과 `body`(300자)가 본문입니다. 플러그인마다 1분에 10개까지 보여 주고 나머지는 버립니다. 누르면 설정 → 플러그인이 열립니다. `chat`(채팅 또는 터미널 pane의 id, `[\w.:-]` 128자 이하)을 주면 누를 때 그 채팅이 열리고(`projectId`는 어느 프로젝트인지 가려 주는 힌트이며 없어도 됩니다. 그 pane이 없으면 아무것도 열지 않습니다), `level: 'attention'`은 사용자가 직접 해야 할 일입니다: 제목에 ⚠가 붙고 알림이 저절로 사라지지 않으며, 그 채팅이 사이드바에서 붉은 경고로 표시되다가 사용자가 열면 지워집니다. 어느 채팅이 불렀는지는 아래 [호출한 채팅 알아내기](#호출한-채팅-알아내기)를 보세요 |
 | `{type:'badge', badge}` / `{type:'badge', badge:null}` | 상태바 표시 `{text, tone}`(24자, 한 줄) / 지움. 실행 중인 동안 항상 보이고(숨길 수 없음), 누르면 설정 → 플러그인이 열립니다. 플러그인이 멈추면 사라집니다 |
 | `{type:'storage', value}` | 봉인해 저장할 값(JSON 64 KiB 이하). 다음 `init`의 `storage`로 돌아옵니다 |
 | `{type:'confirm', id, message, detail, confirmLabel, altLabel?}` | 네이티브 확인 창. `altLabel`(30자)을 주면 두 번째 선택 버튼이 생깁니다(예: 보기만 허용 / 제어 허용). 기본 버튼은 늘 취소입니다(`init.features`의 `confirm.alt`. 없는 앱은 `altLabel`을 무시하고 버튼 2개만 그립니다) |

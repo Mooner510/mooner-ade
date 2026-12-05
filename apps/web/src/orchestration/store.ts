@@ -78,6 +78,10 @@ const boards = new Map<string, Board>(), loading = new Map<string, OrchState>(),
 // A busy runner changes the state many times a second: a board is asked for at most once a `BOARD_GAP`, and the last change is always read (trailing).
 const BOARD_GAP = 1000, askedAt = new Map<string, number>(), later = new Map<string, ReturnType<typeof setTimeout>>();
 let boardVersion = 0;
+// What the last read of a board said when it failed (cleared by the next one that works): the screen says so instead of showing an empty board.
+const boardErrors = new Map<string, string>();
+export const boardFailure = (orchId: string | undefined) => (orchId && boardErrors.get(orchId)) || '';
+export function retryBoard(orchId: string) { if (loading.has(orchId)) fetchBoard(orchId); }
 const boardChanged = () => { boardVersion++; for (const listener of boardListeners) listener(); };
 function loadBoard(orchId: string, state: OrchState | null) {
   if (loading.get(orchId) === state) return;
@@ -92,8 +96,13 @@ function fetchBoard(orchId: string) {
   void api<Board>('orch/board', { id: orchId }).then(next => {
     if (loading.get(orchId) !== state) return;
     boards.set(orchId, { ...next, projects: next.projects ?? [], claims: next.claims ?? [], stops: next.stops ?? [], queue: next.queue ?? [] });
+    boardErrors.delete(orchId);
     boardChanged();
-  }, () => {});
+  }, cause => {
+    if (loading.get(orchId) !== state) return;
+    boardErrors.set(orchId, cause instanceof Error && cause.message ? cause.message : '보드를 불러오지 못했어요');
+    boardChanged();
+  });
 }
 // Read again whenever the orchestration state is (the server says `orch/changed` for every change a board shows).
 export function useBoard(orchId: string | undefined, state: OrchState | null, enabled: boolean): Board | null {

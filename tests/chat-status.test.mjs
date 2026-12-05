@@ -31,7 +31,7 @@ test('the chat status line names the chat\'s account, shows its usage and lists 
   globalThis.innerWidth = 1200; globalThis.innerHeight = 800; globalThis.document = { addEventListener() {} };
   const { plan, measured, api, busy, missing, codex, cursor, basis } = require(outfile);
   assert.deepEqual(basis, ['API Usage', 'Plan Usage', '12%p']); // the measured share replaces the words
-  assert.match(plan, /<button[^>]*usage-basis plan[^>]*popoverTarget/); assert.match(plan, />Plan Usage</); // shown although the item is switched off in the settings
+  assert.match(plan, /<button[^>]*usage-basis plan[^>]*popoverTarget/); assert.doesNotMatch(plan, /Plan Usage/); // the account's name is enough: no "Plan Usage" beside it, and the button stays although the item is switched off in the settings
   // The button names the account this chat runs on.
   assert.match(plan, /<span class="usage-account">CLI 로그인<\/span>/); assert.match(api, /<span class="usage-account">회사 키<\/span>/);
   assert.match(measured, />12\.3%p</); assert.doesNotMatch(measured, /chat-stat-swap">Plan Usage/);

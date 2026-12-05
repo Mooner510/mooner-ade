@@ -66,7 +66,9 @@ export type WorkspaceStatus = { id: string; name: string; loaded: boolean; atten
 // `forceAsk`: the sidebar X and Delete on a sidebar row always confirm. Shortcuts, middle-click and the pane's own close button still follow the confirm settings.
 export type WorkspaceHandle = { requestClose(forceAsk?: boolean): Promise<boolean>; pickFile(): void; selectTab(id: string): void; selectPane(tabId: string, paneId: string): void; closePane(paneId: string, forceAsk?: boolean): void; moveTab(id: string, targetId: string, after: boolean): void; mergeTabs(id: string, targetId: string): void; movePane(tabId: string, paneId: string, targetId: string | undefined, mode: 'before' | 'after' | 'merge'): void; closeTab(id: string, forceAsk?: boolean): void; newTab(): void; renameTab(id: string): void; launcher(): void;
   // Selects a tab (and one of its panes) and moves the keyboard into it: the next-attention key and the palette's tab search.
-  reveal(tabId: string, paneId?: string): void };
+  reveal(tabId: string, paneId?: string): void;
+  // A plugin's notice about a chat or terminal: open it (false when this project has no such pane) / mark it as needing the person until they focus it.
+  openPane(id: string): boolean; flagPane(id: string): void };
 // when: the key only counts in that situation (Ctrl+Tab while an editor has the focus); otherwise it goes on to the field or the shell.
 // Commands an agent may not run through the ADE control plugin (`ui/command`): typing into a terminal, and the duplicate key bindings.
 const UI_COMMAND_BLOCKED = new Set(['sendEof', 'sendToChat', 'palette2', 'nextTab2', 'prevTab2']);
@@ -313,6 +315,14 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const chatUsed = useRef(new Map<string, number>());
   refs.repository.current = gitRepositoryId; refs.paneTabs.current = paneTabs; refs.activeTab.current = activeTab;
   refs.focus.current = focus; refs.project.current = project;
+  // Panes a plugin's warning notice marked: cleared when the person focuses them (onFocus), unlike a finished answer that only waits.
+  const noticed = useRef(new Set<string>());
+  const noticePane = useCallback((id: string) => {
+    if (!refs.paneTabs.current.some(tab => leafList(tab.pane).some(leaf => leaf.id === id))) return;
+    if (refs.active.current && document.hasFocus() && refs.focus.current === id) return;
+    noticed.current.add(id);
+    setAttention(previous => previous[id] === 'attention' ? previous : { ...previous, [id]: 'attention' });
+  }, []);
   // Chat panes listen here for their own `chat/event` / `chat/state` messages; `chatPrev` remembers each chat's last status to tell "finished" from "started".
   const chatBus = useRef(new Map<string, (message: any) => void>()), chatPrev = useRef(new Map<string, ChatState['status']>()), bgChats = useRef(new Set<string>());
   // Each chat's latest state: `chat/state` brings the keys that changed (`patch`; a data-saving device only the status keys of a chat it has not opened), put together here for everyone below.
@@ -647,6 +657,7 @@ ${where}`, [
       if (next.every((tab, index) => tab === list[index])) return;
       commitTabs(next);
     },
+    openPane: id => !!tabOf(id) && focusCommandTarget(id), flagPane: noticePane,
     selectPane: (tabId, paneId) => { selectTab(tabId); setFocusLeaf(paneId); }, closeTab: (id, forceAsk) => run(() => closePaneTab(id, forceAsk)), newTab: () => run(() => newTab()), renameTab: id => run(() => renamePaneTab(id)), launcher: () => run(() => pickLauncher('tab')),
     async requestClose(forceAsk = false) {
       const projectId = refs.project.current?.id; if (!projectId) return true; // not loaded yet: nothing runs, and this branch never draws the confirm dialog
@@ -1680,7 +1691,7 @@ ${where}`, [
       paneActions.current.setFocusLeaf(id);
       reportSeen(id);
       setAttention(previous => {
-        if (previous[id] !== 'done') return previous;
+        if (previous[id] !== 'done' && !noticed.current.delete(id)) return previous;
         const { [id]: _gone, ...rest } = previous;
         return rest;
       });
