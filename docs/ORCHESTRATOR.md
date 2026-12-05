@@ -66,7 +66,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **재시작**: 서버가 시작할 때 오케스트레이터 채팅과 `live` 러너를 다시 엽니다. 프로젝트 폴더가 없어진 러너는 `parked`가 됩니다.
 - **채팅별 키**(`orchestration/keys.js`): 모든 채팅이 같은 MCP 주소와 토큰을 쓰므로 채팅 id만으로는 누가 불렀는지 증명되지 않습니다. 서버가 채팅 id를 서명해(`<데이터 폴더>/orchestration/key`) 그 채팅의 MCP 파일에 `X-Ade-Key`로 넣고, 도구 호출은 그 키가 맞을 때만 그 채팅의 것으로 봅니다.
 
-오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `runner_compact`, `runner_limits`, `ask_user`, `task_upsert`, `decision_log`, `report_publish`, `projects_find`, `project_register`, `project_request`, `claims_list`, `claims_release`, `notes_read`, `notes_write`, `usage`, `queue_add`, `queue_list`, `queue_cancel`. 러너의 도구: `ask_user`, `task_step`, `task_done`, `report_block`, `claim`, `release`, `notes_read`, `notes_append`.
+오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `runner_compact`, `runner_limits`, `chats_list`, `chat_adopt`, `ask_user`, `task_upsert`, `decision_log`, `report_publish`, `projects_find`, `project_register`, `project_request`, `claims_list`, `claims_release`, `notes_read`, `notes_write`, `usage`, `queue_add`, `queue_list`, `queue_cancel`. 러너의 도구: `ask_user`, `task_step`, `task_done`, `report_block`, `claim`, `release`, `notes_read`, `notes_append`.
 
 ## 채팅에서 넘기기
 
@@ -77,6 +77,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **넘길 때 하는 일**(`orch/promote`, 창과 원격 기기 전용): 오케스트레이터를 새로 만들 때는 프로젝트 폴더 이름으로, 수동 접근과 그 프로젝트 하나로 만듭니다. 사용자의 클릭이 동의이므로 기존 오케스트레이터에 붙일 때도 프로젝트를 허용 목록에 넣습니다. 채팅마다 역할을 러너로 바꾸고(`chat.setRole`, 조용해지면 같은 세션으로 다시 이어 감) 장부에 러너(`id`는 채팅 id, `adopted: true`)와 작업(제목은 채팅 제목)을 서버가 직접 씁니다. 쉬고 있고 마지막 턴이 질문이나 오류 없이 끝난 채팅은 요청을 마친 것으로 보고 작업을 완료로 올립니다(요약은 마지막 답의 첫 줄, "작업 완료" 알림은 보내지 않음). 실제 실행에서 답을 끝낸 채팅의 작업이 "진행 중"으로 남았습니다. 그다음 오케스트레이터에게 ADE 알림(`by: 'ade'`)으로 넘겨받은 채팅과 각 채팅에서 사용자가 한 요청을 알리고, 이미 하던 일을 다시 시작하지 말라고 적습니다. 끝나면 창은 오케스트레이션 모드로 바뀌어 그 오케스트레이터를 엽니다.
 - **넘긴 채팅의 프롬프트**: 러너 규칙을 그대로 받되, "사용자는 이 채팅을 보지 않는다" 대신 사용자가 탭에서 계속 읽는다고 적힌 판(`ADOPTED_RUNNER_PROMPT`)을 받고, 파일 칩과 UI 블록도 그대로 씁니다(`ROLE_LEAVES_OUT.adopted`는 worktree 안내만 뺍니다).
 - **사용자의 대화는 지우지 않습니다**: 넘긴 채팅은 일하는 동안만 상한(`runners.maxActive`)에 듭니다. 끝나도 ADE가 세션을 닫지 않고(`parked`로 두지 않음), 오케스트레이터가 `runner_close`로 닫거나 오케스트레이터를 지우면 역할만 풀려 보통 채팅으로 돌아갑니다. 역할이 풀린 뒤 오케스트레이터가 `runner_send`로 일을 다시 주면 같은 탭에서 다시 러너가 됩니다.
+- **오케스트레이터가 먼저 가져오기**(`inbox.js`의 `chats_list`, `chat_adopt`): 사용자가 "열려 있는 채팅을 가져와서 봐 줘"라고 하면 오케스트레이터가 `chats_list`로 ADE에 열린 일반 채팅(러너·Cursor·내부 프로젝트 제외, 일하는 채팅 먼저, 30개까지)의 id, 프로젝트, 제목, 상태, 마지막 요청을 읽고, 맞는 채팅을 `chat_adopt`로 제안합니다. 이 도구는 카드(확인 필요, "가져오기"/"거절")만 띄우고 아무것도 가져오지 않습니다. 사용자가 "가져오기"를 눌러야 서버가 `orch/promote`와 같은 길로 러너로 편입하고 위 ADE 알림을 보냅니다. 거절하면 아무것도 바뀌지 않고 오케스트레이터는 "사용자에게 맡긴다"는 답을 받습니다. 가져온 뒤에는 위와 같이 보고 `runner_read`로 읽고, 끝나면 `runner_send`와 `runner_start`로 이어 갑니다.
 - **떼기**: 넘긴 채팅의 머리줄에는 허브 표식이 붙고, 같은 자리의 버튼("오케스트레이터에서 떼기", `orch/detach`)으로 되찾습니다. 장부에는 `archived`와 `detached: true`로 남고(보드에 "떼어 냄"), 오케스트레이터에게 그 사실을 알리며, 이후 그 러너에게 보내는 도구는 `DETACHED`로 거절됩니다.
 
 ## 확인 필요
