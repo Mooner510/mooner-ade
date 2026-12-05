@@ -213,6 +213,8 @@ dialog.sched-confirm { width: min(400px, 92vw); padding: 18px; background: var(-
 
 /* floating widgets */
 .quick-widgets { position: fixed; inset: 0; pointer-events: none; z-index: 40; }
+/* While a widget is dragged or resized no frame may take the pointer: a sandboxed page runs in its own process and would swallow the moves and the release. */
+html.quick-dragging iframe { pointer-events: none !important; }
 .quick-widget { position: absolute; pointer-events: auto; display: flex; flex-direction: column; min-width: 140px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); box-shadow: 0 8px 28px rgba(0, 0, 0, .35); overflow: hidden; }
 .quick-widget[data-on] { border-color: color-mix(in srgb, var(--accent) 60%, var(--border-strong)); }
 .quick-widget-head { display: flex; align-items: center; gap: 4px; height: 28px; flex: none; padding: 0 2px 0 8px; color: var(--muted); cursor: grab; user-select: none; touch-action: none; }

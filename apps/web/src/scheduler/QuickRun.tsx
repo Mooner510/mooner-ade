@@ -160,18 +160,22 @@ function Widget({ item, roots, onMenu }: { item: Item; roots: readonly string[];
     event.preventDefault();
     const target = event.currentTarget as HTMLElement, start = { px: event.clientX, py: event.clientY, ...box };
     target.setPointerCapture(event.pointerId);
+    document.documentElement.classList.add('quick-dragging');
     let last: Box = box;
     const move = (next: PointerEvent) => {
       const dx = next.clientX - start.px, dy = next.clientY - start.py;
       last = clampBox(mode === 'move' ? { ...start, x: start.x + dx, y: start.y + dy } : { ...start, w: Math.max(140, start.w + dx), h: Math.max(44, start.h + dy) });
       setLive(last);
     };
+    let ended = false;
     const end = () => {
-      target.removeEventListener('pointermove', move); target.removeEventListener('pointerup', end); target.removeEventListener('pointercancel', end);
+      if (ended) return; ended = true;
+      target.removeEventListener('pointermove', move); target.removeEventListener('pointerup', end); target.removeEventListener('pointercancel', end); target.removeEventListener('lostpointercapture', end);
+      document.documentElement.classList.remove('quick-dragging');
       if (last.x !== saved.x || last.y !== saved.y || last.w !== saved.w || last.h !== saved.h) save(mode === 'move' ? { x: Math.round(last.x), y: Math.round(last.y) } : { w: Math.round(last.w), h: Math.round(last.h) });
       setTimeout(() => setLive(null), 300); // the saved spot arrives with the next list; until then the dragged one stays
     };
-    target.addEventListener('pointermove', move); target.addEventListener('pointerup', end); target.addEventListener('pointercancel', end);
+    target.addEventListener('pointermove', move); target.addEventListener('pointerup', end); target.addEventListener('pointercancel', end); target.addEventListener('lostpointercapture', end);
   };
   const folded = placement.folded === true;
   return <div className="quick-widget" data-folded={folded || undefined} data-inline={item.inline ? true : undefined} data-on={(item.summary?.running ?? 0) > 0 || undefined} role="group" aria-label={`${nameOf(item)} 위젯`}
