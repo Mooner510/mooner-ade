@@ -45,6 +45,8 @@ const compactArg = (value, agent) => {
   if (value === 0 && agent === 'codex') throw fault('INVALID_INPUT', 'A codex runner cannot turn auto compact off. Give it a window instead.');
   return value;
 };
+// The token counts when any is above zero (a chat that was just opened reports zeros, which must not hide what the ledger kept).
+const usedTokens = tokens => tokens && Object.values(tokens).some(value => value > 0) ? tokens : undefined;
 const compactAt = (runner, state) => state?.autoCompact?.window ?? (runner.agent === 'codex' && runner.compactWindow > 0 && (!state?.contextWindow || runner.compactWindow < state.contextWindow) ? runner.compactWindow : undefined);
 // What an orchestrator reads about a runner's compacting: its window, whether it is compacted while idle, and the last compaction.
 const compactView = runner => ({ ...(runner?.compactWindow !== undefined && { compactWindow: runner.compactWindow === 0 ? 'off' : runner.compactWindow }), ...(typeof runner?.idleCompact === 'boolean' && { idleCompact: runner.idleCompact }),
@@ -403,7 +405,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
           // The account it runs on (the chat's own, which can be switched), so the status bar names the accounts in use.
           ...((state?.account?.id ?? runner.account) && { account: state?.account?.id ?? runner.account }),
           ...(runner.adopted && { adopted: true }), ...(runner.detached && { detached: true }),
-          ...(runner.lastTurnAt && { lastTurnAt: runner.lastTurnAt }), ...(runner.taskId && { taskId: runner.taskId }), ...(state?.contextTokens !== undefined && { contextTokens: state.contextTokens }),
+          ...(runner.lastTurnAt && { lastTurnAt: runner.lastTurnAt }), ...(runner.taskId && { taskId: runner.taskId }), ...(state?.contextTokens !== undefined && { contextTokens: state.contextTokens }), ...(usedTokens(state?.tokens) ?? usedTokens(runner.tokens) ? { tokens: usedTokens(state?.tokens) ?? usedTokens(runner.tokens) } : {}),
           ...(last && { lastLine: clip(last.text.split('\n').find(line => line.trim()) ?? '', 200) }), ...(asked && { asked }), ...(chat && { approvals: chat.replay(Number.MAX_SAFE_INTEGER).approvals?.length ?? 0 }),
           ...(runner.report && { report: { status: runner.report.status, summary: runner.report.summary, at: runner.report.at } }),
           // `compactAt`: where its context is compacted by itself, when that is below the model's own window (Claude says so itself; a codex window is taken as set).
