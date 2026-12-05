@@ -206,7 +206,7 @@ try {
     assert(blocked, 'a fetch to the internet was not blocked');
   });
   await check('the orchestration mode opens in the window, its requests are in the plugin contract, and a setting made there is saved on the other PC', async () => {
-    await win.ev('const tab = [...document.querySelectorAll(".mode-switch [role=tab]")].find(item => item.textContent.includes("오케스트레이션")); if (!tab) throw new Error("no mode switch"); tab.click();');
+    await win.ev('const tab = [...document.querySelectorAll(".mode-switch [role=tab]")].find(item => item.getAttribute("aria-label") === "오케스트레이션"); if (!tab) throw new Error("no mode switch"); tab.click();');
     await win.waitFor('Boolean(document.querySelector(".orch:not([hidden])"))', 15000);
     // The first page: "다른 프로젝트도 스스로 찾기" on lists the dev folders it proposes, which are confirmed (saved on the other PC) with the first orchestrator.
     const otherApi = async (action, input = {}) => (await fetch(`${other.origin}/api/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: other.origin, Cookie: other.cookie }, body: JSON.stringify(input) })).json();
@@ -222,7 +222,7 @@ try {
     for (const item of (await otherApi('orch/state')).orchestrators ?? []) if (!had.has(item.id)) await otherApi('orch/delete', { id: item.id });
     const orch = [...outside].filter(action => action.startsWith('orch/') || action === 'chat/media' || action === 'git/show');
     assert(!orch.length, `outside the contract: ${orch.join(',')}`);
-    await win.ev('[...document.querySelectorAll(".mode-switch [role=tab]")].find(item => item.textContent.includes("ADE")).click();');
+    await win.ev('[...document.querySelectorAll(".mode-switch [role=tab]")].find(item => item.getAttribute("aria-label") === "ADE").click();');
   });
   await check('the window did nothing to the other PC that a window may not (no app/state write, ui, project/close)', async () => {
     assert(calls.length > 3, `calls ${calls.join(',')}`);

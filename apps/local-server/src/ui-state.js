@@ -31,7 +31,7 @@ function validateSettings(settings, invalid) {
   if (settings.mcpTrust !== undefined && !validMcpTrust(settings.mcpTrust)) invalid();
   // The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md); each orchestrator's own choices are not settings (orchestration/store.js).
   if (!validOrchestrationSettings(settings.orchestration)) invalid();
-  if (settings.appMode !== undefined && !['ade', 'orchestration'].includes(settings.appMode)) invalid();
+  if (settings.appMode !== undefined && !['ade', 'orchestration', 'scheduler'].includes(settings.appMode)) invalid();
   if (settings.orchestrationLayout !== undefined && !['board', 'columns'].includes(settings.orchestrationLayout)) invalid();
   if (settings.orchestrationChatWidth !== undefined && !(Number.isInteger(settings.orchestrationChatWidth) && (settings.orchestrationChatWidth === 0 || (settings.orchestrationChatWidth >= 280 && settings.orchestrationChatWidth <= 1400)))) invalid()
   if (settings.defaultMode !== undefined && !['chat', 'cli'].includes(settings.defaultMode)) invalid();

@@ -64,6 +64,10 @@ import { OrchestratorList, newOrchestrator } from './orchestration/OrchestratorL
 import { needsCount, onOrchEvent, refreshOrchestration, tellOrchEvents, useOrchestration } from './orchestration/store';
 import { orchNotice } from './orchestration/notify';
 import { deviceView, keepDeviceView, orchBack, orchHere, orchSettingsHere, orchSettingsOf, sameOrchSettings } from './orchestration/remote';
+import { SchedulerView, newCommand } from './scheduler/SchedulerView';
+import { SchedulerList } from './scheduler/SchedulerList';
+import { ConfirmHost } from './scheduler/RunControl';
+import { onSchedChanged, schedEditable, schedHere, useScheduler } from './scheduler/store';
 import { edgeHaptic, haptic, hapticTarget, setHapticEnabled } from './haptic';
 // Opened on demand, so they are loaded then and not with the first screen (a phone gets every file over a slow link).
 const SettingsModal = lazy(() => import('./Settings').then(module => ({ default: module.SettingsModal })));
@@ -141,6 +145,8 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       if (message.type === 'feedback/changed') { void refreshFeedback(); return; }
       // So is the orchestration mode's state (the list, what waits on the user): it is read again, whichever screen is in front.
       if (message.type === 'orch/changed') { void refreshOrchestration(); tellOrchEvents(message.events); return; }
+      // …and the scheduler's (its Commands, what runs, the schedules): any window may have a run button somewhere.
+      if (message.type === 'sched/changed') { onSchedChanged(message); return; }
       // …and changed settings (local server `settings/patch`, `orch/settings/set`): they apply at once, and the next save writes them back unchanged.
       if (message.type === 'settings/changed') { if (message.settings && typeof message.settings === 'object' && !Array.isArray(message.settings)) settingsSink.current(message.settings); return; }
       // Errors that name no project are shown by every project; everything else goes to its owner.
@@ -392,7 +398,7 @@ function Shell() {
   useSwipeClose(shell, mobile && drawer, closeDrawer);
   const swipeOpenOn = useSwipeOpenChoice();
   // The shell is drawn only once a project is open (the welcome page comes first), so the hook must run again when it appears.
-  useSwipeOpen(shell, mobile && !drawer && swipeOpenOn && (entries.length > 0 || (orchHere && settings.appMode === 'orchestration')), openDrawer);
+  useSwipeOpen(shell, mobile && !drawer && swipeOpenOn && (entries.length > 0 || (orchHere && settings.appMode === 'orchestration') || (schedHere && settings.appMode === 'scheduler')), openDrawer);
   // On a phone the back gesture closes the dialog on top, then the drawer; with nothing open the app goes back to its PC list.
   useEffect(() => onRemoteBack(() => {
     const dialogs = document.querySelectorAll('dialog[open]'), top = dialogs[dialogs.length - 1];
@@ -411,7 +417,13 @@ function Shell() {
   const { hub, connection } = useHub(ready, onSettingsChanged);
   // The two screens of the app (docs/ORCHESTRATOR.md). A remote device has the orchestration mode when its PC's remote plugin lets it ask for it;
   // which screen it shows is its own (orchestration/remote.ts), the orchestrators and their settings are the PC's.
-  const mode = orchHere ? settings.appMode : 'ade', orchestrating = mode === 'orchestration';
+  // The scheduler is the third screen (docs/SCHEDULER.md); a device that may not read it stays on the others.
+  const mode = settings.appMode === 'orchestration' ? (orchHere ? 'orchestration' : 'ade') : settings.appMode === 'scheduler' ? (schedHere ? 'scheduler' : 'ade') : 'ade';
+  const orchestrating = mode === 'orchestration', scheduling = mode === 'scheduler', modes = orchHere || schedHere;
+  const sched = useScheduler(booted && schedHere);
+  const [schedSelected, setSchedSelected] = useState(() => { try { return localStorage.getItem('ade-sched-selected') ?? ''; } catch { return ''; } });
+  const selectSched = useCallback((id: string) => { setSchedSelected(id); try { localStorage.setItem('ade-sched-selected', id); } catch { /* private mode */ } }, []);
+  const schedSeen = useRef(false); if (scheduling) schedSeen.current = true;
   const setMode = useCallback((next: Settings['appMode']) => setSettings(all => all.appMode === next ? all : { ...all, appMode: next }), []);
   const orch = useOrchestration(booted && orchHere);
   const orchNeeds = needsCount(orch.state);
@@ -423,6 +435,12 @@ function Shell() {
     addEventListener('ade:orch-open', open);
     return () => removeEventListener('ade:orch-open', open);
   }, [selectOrch, setMode]);
+  // A scheduler run's AI chat, opened from its log (scheduler/SchedulerView.tsx): like a runner, its project is opened and the chat gets a tab.
+  useEffect(() => {
+    const open = (event: Event) => { const chat = (event as CustomEvent).detail; if (chat?.root && chat.chatId) void openRunnerRef.current({ root: chat.root, chatId: chat.chatId, agent: chat.agent ?? 'claude', cwd: chat.cwd || chat.root }); };
+    addEventListener('ade:sched-open-chat', open);
+    return () => removeEventListener('ade:sched-open-chat', open);
+  }, []);
   // Once shown, the orchestration screen stays mounted behind the projects (as each project's workspace does), so a draft or a scroll position survives a switch.
   const orchSeen = useRef(false); if (orchestrating) orchSeen.current = true;
   // The folders offered when an orchestrator is made: the open projects first, then the recent ones.
@@ -814,7 +832,7 @@ function Shell() {
     { id: 'palette2', label: '명령 팔레트(F1)', hidden: true, run: openWelcomePalette }
   ];
   welcomeCommands.current = welcomeList.map(command => ({ ...command, keys: appKey(appKeysOf(settings), command.id) }));
-  const welcome = booted && !entries.length && !orchestrating;
+  const welcome = booted && !entries.length && !orchestrating && !scheduling;
   useEffect(() => {
     if (!welcome) return;
     // The same rules as the workspace's handler (Workspace.tsx): the tour and a capture keep the keys, a dialog too (except the capture key), and so does a field's own Ctrl+letter.
@@ -835,7 +853,7 @@ function Shell() {
     if (choice === 'yes') closeRemote?.();
   };
   const welcomeQuickDialog = welcomeQuick && createPortal(<QuickInput key={welcomeQuick.key} request={welcomeQuick.request} onClose={() => setWelcomeQuick(current => current?.key === welcomeQuick.key ? null : current)} />, document.body);
-  if (!entries.length && !(booted && orchestrating)) return booted ? <><main className="welcome" inert={touring}><PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} /><div className="welcome-links">{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}{orchHere && <button type="button" className="welcome-remote welcome-orch" title="할 일을 말하면 AI 에이전트 여러 개가 나눠 맡아 일합니다" onClick={() => setMode('orchestration')}><Icon name="hub" /> 오케스트레이션 모드{orchNeeds > 0 && <em className="mode-count">{orchNeeds}</em>}</button>}</div><AppUpdate compact={false} /></main><WelcomeClipBar connection={connection} onOpen={() => setSettingsOpen('plugins')} /><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError && <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div>}</div>;
+  if (!entries.length && !(booted && (orchestrating || scheduling))) return booted ? <><main className="welcome" inert={touring}><PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} /><div className="welcome-links">{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}{orchHere && <button type="button" className="welcome-remote welcome-orch" title="할 일을 말하면 AI 에이전트 여러 개가 나눠 맡아 일합니다" onClick={() => setMode('orchestration')}><Icon name="hub" /> 오케스트레이션 모드{orchNeeds > 0 && <em className="mode-count">{orchNeeds}</em>}</button>}{schedHere && <button type="button" className="welcome-remote welcome-orch" title="스크립트와 AI 채팅을 버튼이나 정해 둔 때에 실행합니다" onClick={() => setMode('scheduler')}><Icon name="clock" /> 스케줄러</button>}</div><AppUpdate compact={false} /></main><WelcomeClipBar connection={connection} onOpen={() => setSettingsOpen('plugins')} /><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError && <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div>}</div>;
 
   // The sidebar rows in screen order, for the arrow keys (tree-nav.ts) and the one row that is the Tab stop.
   const treeRows: (TreeRow & { key: string })[] = entries.flatMap(entry => {
@@ -871,21 +889,28 @@ function Shell() {
         if (pick) { dispatchEvent(new CustomEvent('ade:orch-pane', { detail: pick })); setTimeout(() => setDrawer(false)); }
       }}>
       {/* The switch between the two screens sits above everything in the sidebar; what waits on the user in the orchestration mode shows on it from either side. */}
-      {orchHere && (compact
-        ? <div className="mode-switch"><IconButton icon={orchestrating ? 'layers' : 'hub'} label={orchestrating ? 'ADE 모드로' : '오케스트레이션 모드로'} dot={!orchestrating && orchNeeds > 0} onClick={() => setMode(orchestrating ? 'ade' : 'orchestration')} /></div>
+      {modes && (compact
+        ? <div className="mode-switch mode-switch-compact">
+          {mode !== 'ade' && <IconButton icon="layers" label="ADE 모드로" onClick={() => setMode('ade')} />}
+          {orchHere && !orchestrating && <IconButton icon="hub" label="오케스트레이션 모드로" dot={orchNeeds > 0} onClick={() => setMode('orchestration')} />}
+          {schedHere && !scheduling && <IconButton icon="clock" label="스케줄러로" onClick={() => setMode('scheduler')} />}
+        </div>
         : <div className="mode-switch" role="tablist" aria-label="모드">
-          <button type="button" role="tab" aria-selected={!orchestrating} onClick={() => setMode('ade')}><Icon name="layers" size={14} />ADE</button>
-          <button type="button" role="tab" aria-selected={orchestrating} onClick={() => setMode('orchestration')}><Icon name="hub" size={14} />오케스트레이션{orchNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${orchNeeds}개`}>{orchNeeds}</em>}</button>
+          {/* Three screens do not fit as words in the sidebar: the one in front is named, the others are their icons (named on hover). */}
+          <button type="button" role="tab" aria-selected={mode === 'ade'} aria-label="ADE" data-tip="ADE" onClick={() => setMode('ade')}><Icon name="layers" size={14} />{(mode === 'ade' || !(orchHere && schedHere)) && 'ADE'}</button>
+          {orchHere && <button type="button" role="tab" aria-selected={orchestrating} aria-label="오케스트레이션" data-tip="오케스트레이션" onClick={() => setMode('orchestration')}><Icon name="hub" size={14} />{(orchestrating || !schedHere) && '오케스트레이션'}{orchNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${orchNeeds}개`}>{orchNeeds}</em>}</button>}
+          {schedHere && <button type="button" role="tab" aria-selected={scheduling} aria-label="스케줄러" data-tip="스케줄러" onClick={() => setMode('scheduler')}><Icon name="clock" size={14} />{(scheduling || !orchHere) && '스케줄러'}</button>}
         </div>)}
       <div className="projects-head">
-        {!compact && <strong>{orchestrating ? '오케스트레이터' : '프로젝트'}</strong>}<span className="spacer" />
-        {!compact && (orchestrating
+        {!compact && <strong>{orchestrating ? '오케스트레이터' : scheduling ? 'Command' : '프로젝트'}</strong>}<span className="spacer" />
+        {!compact && (scheduling ? schedEditable && <IconButton icon="plus" label="새 Command" onClick={newCommand} /> : orchestrating
           ? <><IconButton icon="settings" label="설정" keys={showAppKey(appKeysOf(settings), 'settings')} onClick={() => { setSettingsAt(orchSettingsHere ? 'orchestration' : 'appearance'); setSettingsOpen('default'); }} />{can('orch/create') && <IconButton icon="plus" label="새 오케스트레이터" onClick={newOrchestrator} />}</>
           : <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />)}
         <IconButton icon={compact ? 'chevronsRight' : 'chevronsLeft'} label={`사이드바 ${compact ? '펼치기' : '접기'}`} keys={showAppKey(appKeysOf(settings), 'toggleProjects')} onClick={() => setCompact(value => !value)} />
       </div>
       {orchestrating && <OrchestratorList state={orch.state} selected={orchSelected} compact={compact} onSelect={selectOrch} report={report} />}
-      <div className="folders" hidden={orchestrating} role="tree" aria-label="프로젝트와 탭" onKeyDown={onTreeKey}
+      {scheduling && <SchedulerList state={sched.state} selected={schedSelected} compact={compact} onSelect={selectSched} />}
+      <div className="folders" hidden={orchestrating || scheduling} role="tree" aria-label="프로젝트와 탭" onKeyDown={onTreeKey}
         onDragOver={event => { if (!projectDrag) return; const last = entries[entries.length - 1]; if (!last || last.root === projectDrag) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; hapticTarget(`p:${last.root}:true`); setProjectDrop(previous => previous?.root === last.root && previous.after ? previous : { root: last.root, after: true }); }}
         onDrop={event => { if (!projectDrag) return; event.preventDefault(); const last = entries[entries.length - 1]; if (last && last.root !== projectDrag) { moveProject(projectDrag, last.root, true); haptic('generic'); } setProjectDrag(''); setProjectDrop(null); }}
         onDragLeave={event => { if (projectDrag && !event.currentTarget.contains(event.relatedTarget as Node | null)) setProjectDrop(null); }}>
@@ -1043,7 +1068,7 @@ function Shell() {
       </div>
       <AppUpdate compact={compact} />
       <div className="projects-foot">
-        {compact && (orchestrating ? can('orch/create') && <IconButton icon="plus" label="새 오케스트레이터" onClick={newOrchestrator} /> : <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />)}
+        {compact && (scheduling ? schedEditable && <IconButton icon="plus" label="새 Command" onClick={newCommand} /> : orchestrating ? can('orch/create') && <IconButton icon="plus" label="새 오케스트레이터" onClick={newOrchestrator} /> : <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />)}
         <IconButton icon="sparkles" label={changelogUnread ? '변경 내역 (읽지 않은 버전 있음)' : '변경 내역'} dot={changelogUnread} onClick={() => setChangelogOpen(true)} />
         <span className="spacer" /><AppVersion /><span className="spacer" />
         {closeRemote ? <IconButton icon="exit" label="나가기" onClick={() => void confirmExit()} />
@@ -1060,17 +1085,20 @@ function Shell() {
     </nav>
     <div className="ws-stack">
       {entries.map(entry => <Workspace key={entry.root} ref={handleRef(entry.root)}
-        root={entry.root} projectId={entry.id} active={!orchestrating && entry.root === current} hub={hub} connection={connection} settings={settings} setSettings={setSettings} projectCommands={projectCommands} onActivate={setActiveRoot}
+        root={entry.root} projectId={entry.id} active={mode === 'ade' && entry.root === current} hub={hub} connection={connection} settings={settings} setSettings={setSettings} projectCommands={projectCommands} onActivate={setActiveRoot}
         requestedFile={requestedFile?.root === entry.root ? requestedFile : undefined} onOpenExternalFile={openExternalFile}
         onFileOpened={clearFileRequest} requestedChat={requestedChat?.root === entry.root ? requestedChat : undefined} onChatOpened={clearChatRequest}
         onLegacySettings={onLegacySettings} onStatus={onStatus} onFailed={onFailed} onOpenSettings={onOpenSettings} onOpenUsage={openUsage} onOpenRemotePc={canRemotePc ? openRemotePc : undefined} onOpenPlugins={onOpenPlugins} onAgentAlert={onAgentAlert} paletteHost={paletteHost} />)}
       {orchHere && (orchestrating || orchSeen.current) && <OrchestrationView active={orchestrating} hub={hub} state={orch.state} error={orch.error} selected={orchSelected} onSelect={selectOrch} settings={settings} setSettings={setSettings} onOpenSettings={onOpenSettings} report={orchReport} projects={orchProjects} onOpenRunner={onOpenRunner} />}
       {orchHere && orchestrating && <ErrorCorner scope="orchestration" />}
+      {schedHere && (scheduling || schedSeen.current) && <SchedulerView active={scheduling} state={sched.state} error={sched.error} selected={schedSelected} onSelect={selectSched} projects={entries.map(entry => entry.root)} />}
+      {schedHere && scheduling && <ErrorCorner scope="scheduler" />}
       <div id="worktree-merge-notices" className="wt-merge-notices" />
     </div>
     {projectMenu && <ProjectMenu target={projectMenu} handle={handles.current.get(projectMenu.root)} onPickFile={() => { setActiveRoot(projectMenu.root); handles.current.get(projectMenu.root)?.pickFile(); }} onClose={() => setProjectMenu(null)} />}
     {menu && <TabMenu target={menu} tabs={status[menu.root]?.tabs ?? []} handle={handles.current.get(menu.root)} onClose={() => setMenu(null)} />}
     {settingsModal}
+    <ConfirmHost />
     {keyGuideModal}
     {welcomeQuickDialog}
     {animTipCard}

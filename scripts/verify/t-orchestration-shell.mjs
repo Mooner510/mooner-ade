@@ -31,7 +31,7 @@ try {
   // ---- the switch ----
   await sleep(800); // the page has just been drawn: a click before its handlers are in place is lost
   if (await has('.shell.compact')) { await c.clickSel('.projects-head button', '펼치기'); await waitFor(`document.querySelector('.mode-switch [role=tab]')`, 5000); }
-  check('S1 the switch has both screens', await c.ev(`return [...document.querySelectorAll('.mode-switch [role=tab]')].map(e => e.textContent.replace(/^[a-z_]+/, '').replace(/\\d+$/, ''))`), ['ADE', '오케스트레이션']);
+  check('S1 the switch has every screen', await c.ev(`return [...document.querySelectorAll('.mode-switch [role=tab]')].map(e => e.getAttribute('aria-label'))`), ['ADE', '오케스트레이션', '스케줄러']);
   await c.clickSel('.mode-switch [role=tab]', '오케스트레이션');
   check('S2 the orchestration screen opens', await waitFor(`document.querySelector('.orch:not([hidden])')`));
   check('S3 the sidebar lists orchestrators, not projects', await c.ev(`return [document.querySelector('.projects-head strong')?.textContent, getComputedStyle(document.querySelector('.folders[role=tree]')).display, !!document.querySelector('.orch-list')]`), ['오케스트레이터', 'none', true]);
@@ -93,7 +93,7 @@ try {
 
   // ---- the collapsed rail ----
   await c.clickSel('.projects-head button', '접기'); await sleep(600);
-  check('R1 collapsed, the switch is one button', await c.ev(`return [document.querySelectorAll('.mode-switch button').length, document.querySelector('.mode-switch button')?.getAttribute('aria-label'), document.querySelectorAll('.orch-list .rail-item').length > 0]`), [1, 'ADE 모드로', true]);
+  check('R1 collapsed, the switch is a button per other screen', await c.ev(`return [[...document.querySelectorAll('.mode-switch button')].map(e => e.getAttribute('aria-label')), document.querySelectorAll('.orch-list .rail-item').length > 0]`), [['ADE 모드로', '스케줄러로'], true]);
   await c.clickSel('.projects-head button', '펼치기'); await sleep(500);
 
   // ---- deleting asks ----

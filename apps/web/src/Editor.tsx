@@ -36,7 +36,7 @@ export type Settings = {
   tmuxGuide: 'auto' | 'always' | 'off'; tmuxPrefix: string;
   // attentionBadge: the window title, the Windows taskbar (flash, dot) and the macOS Dock show how many tabs need you (window-attention.ts).
   // The two screens of the app (docs/ORCHESTRATOR.md): the projects with their tabs, or the orchestrators. `orchestration` holds the mode's app-wide defaults.
-  appMode: 'ade' | 'orchestration'; orchestrationLayout: 'board' | 'columns'; orchestrationChatWidth: number; orchestration: OrchestrationSettings;
+  appMode: 'ade' | 'orchestration' | 'scheduler'; orchestrationLayout: 'board' | 'columns'; orchestrationChatWidth: number; orchestration: OrchestrationSettings;
   attentionBadge: boolean;
   // hapticFeedback: trackpad taps at limits, drops and copies in the macOS desktop app (haptic.ts). Other windows ignore it.
   hapticFeedback: boolean;
@@ -112,7 +112,7 @@ export function migrateSettings(saved: Partial<Settings>): Settings {
   // orchestration mode's settings once, and the old key is dropped so it is not sent back to the server (which no longer knows it).
   next.orchestration = migrateOrchestration(saved.orchestration, (saved as { orchestrator?: unknown }).orchestrator);
   delete (next as { orchestrator?: unknown }).orchestrator;
-  if (next.appMode !== 'orchestration') next.appMode = 'ade';
+  if (next.appMode !== 'orchestration' && next.appMode !== 'scheduler') next.appMode = 'ade';
   if (next.orchestrationLayout !== 'columns') next.orchestrationLayout = 'board';
   next.orchestrationChatWidth = normalizeChatWidth(next.orchestrationChatWidth);
   if (typeof next.theme !== 'string' || !isThemeId(next.theme)) next.theme = 'dark';

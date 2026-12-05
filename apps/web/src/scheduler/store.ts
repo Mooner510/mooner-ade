@@ -1,0 +1,93 @@
+// What the window knows about the scheduler (docs/SCHEDULER.md): the Commands, what runs now, the schedules. One copy for the whole window; the
+// server says `sched/changed` when it is stale (main.tsx useHub), and a burst of those is one reload.
+import { useEffect, useSyncExternalStore } from 'react';
+import { api } from '../api';
+import { can, isRemote } from '../transport';
+
+export type SchedKind = 'shell' | 'service' | 'ade' | 'chat';
+export type SchedAgent = 'claude' | 'codex' | 'cursor';
+export type SchedMode = 'plan' | 'ask' | 'auto' | 'bypass';
+export type Script = { source: 'inline' | 'file'; script?: string; file?: string; args?: string[]; shell: string; cwd: string; env: Record<string, string>; timeoutSec: number; terminal: boolean };
+export type Notice = { confirm: boolean; confirmText: string; notify: boolean; notifyText: string };
+export type AdeStep = { server: string; tool: string; args: Record<string, unknown>; waitMs: number; onFail: 'stop' | 'continue' };
+export type ChatSpec = { agent: SchedAgent; model: string; effort: string; mode: SchedMode; account: string; folder: string; worktree: boolean; prompt: string; session: 'new' | 'reuse'; waitMin: number; timeoutMin: number };
+export type Command = {
+  id: string; name: string; kind: SchedKind; scope: { type: 'global' } | { type: 'project'; root: string }; icon?: string; color?: string; description: string;
+  notify: { success: boolean; failure: boolean }; createdBy: 'user' | 'agent'; createdAt: number; updatedAt: number; order: number;
+  once?: { concurrent: boolean; cooldownSec: number };
+  shell?: Script;
+  service?: Script & { multi: boolean; restart: { on: boolean; delaySec: number; max: number }; on: Notice; off: Notice };
+  ade?: { project: string; steps: AdeStep[] };
+  chat?: ChatSpec;
+};
+export type RunStatus = 'running' | 'done' | 'failed' | 'timeout' | 'stopped' | 'skipped' | 'interrupted';
+export type Run = {
+  id: string; commandId: string; kind: SchedKind; trigger: string; status: RunStatus; startedAt: number; endedAt?: number; exitCode?: number | null; error?: string; reason?: string;
+  lastLine?: string; pid?: number; restarts?: number; scheduleId?: string; action?: 'on' | 'off'; note?: string; missed?: number; chat?: { projectId: string; chatId: string; root: string };
+  steps?: { server: string; tool: string; status: string; text?: string }[];
+};
+export type Instance = { id: string; startedAt: number; trigger: string; pid?: number; restarts?: number; lastLine: string; chat?: Run['chat']; terminal?: { projectId: string; id: string } };
+export type Summary = { running: number; last?: { id: string; status: RunStatus; startedAt: number; endedAt?: number }; cooldownUntil?: number };
+export type LimitWindow = { count: number; unit: 'minute' | 'hour' | 'day' | 'week' | 'month'; mode: 'calendar' | 'sliding'; size?: number };
+export type Schedule = {
+  id: string; commandId: string; name: string; enabled: boolean; cron: string; zone: string; start: number | null; end: number | null; missed: 'skip' | 'once' | 'all'; action?: 'on' | 'off';
+  limits: { total: number; windows: LimitWindow[]; count: RunStatus[] }; createdBy: 'user' | 'agent'; createdAt: number; updatedAt: number;
+};
+export type ScheduleStatus = { next: number | null; text: string; used: number; ended: { at: number; reason: string } | null; backlog: number; lastRun: { id: string; at: number; status: RunStatus } | null };
+export type SchedState = { commands: Command[]; summary: Record<string, Summary>; schedules: Schedule[]; scheduleStatus: Record<string, ScheduleStatus>; zone: string };
+type Snapshot = { state: SchedState | null; error: string; rev: number };
+
+// A device paired for viewing reads the list only; one that may change things runs and edits too (the remote plugin's list says which).
+export const schedHere = !isRemote || can('sched/list');
+export const schedEditable = !isRemote || can('sched/command/upsert');
+export const schedRunnable = !isRemote || can('sched/run');
+
+let snapshot: Snapshot = { state: null, error: '', rev: 0 }, pending: Promise<void> | null = null, again = false;
+const listeners = new Set<() => void>();
+const publish = (next: Snapshot) => { snapshot = next; for (const listener of listeners) listener(); };
+
+export function refreshScheduler(): Promise<void> {
+  if (pending) { again = true; return pending; }
+  pending = api<SchedState>('sched/list').then(state => publish({ state, error: '', rev: snapshot.rev + 1 }), cause => publish({ ...snapshot, error: cause instanceof Error ? cause.message : String(cause) }))
+    .finally(() => { pending = null; if (again) { again = false; void refreshScheduler(); } });
+  return pending;
+}
+// `enabled`: nothing is asked of the server until the scheduler is first shown (or a button needs it).
+export function useScheduler(enabled = true): Snapshot {
+  const value = useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => snapshot);
+  useEffect(() => { if (enabled && schedHere && !snapshot.state && !pending) void refreshScheduler(); }, [enabled]);
+  return value;
+}
+// A change the user made: the server's `sched/changed` reloads it too; this covers a window that missed it.
+export const schedCall = <T = any>(action: string, input: object = {}) => api<T>(action, input).finally(() => { void refreshScheduler(); });
+
+// Runs and logs change while they run: who shows them asks again on every `sched/changed` for their Command.
+const runListeners = new Set<(commandId: string) => void>();
+export function onSchedChanged(message: { commandId?: string }) {
+  void refreshScheduler();
+  for (const listener of runListeners) listener(message.commandId ?? '');
+}
+export function useRunChanges(listener: (commandId: string) => void) {
+  useEffect(() => { runListeners.add(listener); return () => { runListeners.delete(listener); }; }, [listener]);
+}
+
+export const KIND_LABEL: Record<SchedKind, string> = { shell: '셸 1회', service: '지속 실행', ade: 'ADE 기능', chat: 'AI 채팅' };
+export const KIND_ICON = { shell: 'terminal', service: 'sync', ade: 'tool', chat: 'chat' } as const;
+export const STATUS_LABEL: Record<RunStatus, string> = { running: '실행 중', done: '성공', failed: '실패', timeout: '시간 초과', stopped: '중지', skipped: '건너뜀', interrupted: '끊김' };
+export const TRIGGER_LABEL: Record<string, string> = { button: '버튼', schedule: '스케줄', agent: 'AI 에이전트', remote: '원격', plugin: '플러그인', workflow: '워크플로' };
+export const MODE_LABEL: Record<SchedMode, string> = { plan: '계획', ask: '질문', auto: '자동', bypass: 'Bypass' };
+
+export function when(at: number, now = Date.now()) {
+  const date = new Date(at), today = new Date(now);
+  const time = date.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
+  if (date.toDateString() === today.toDateString()) return time;
+  const sameYear = date.getFullYear() === today.getFullYear();
+  return `${date.toLocaleDateString('ko-KR', { ...(sameYear ? {} : { year: 'numeric' }), month: 'numeric', day: 'numeric' })} ${time}`;
+}
+export function took(ms: number) {
+  if (ms < 1000) return `${ms}ms`;
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}초`;
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m}분 ${s % 60}초` : `${Math.floor(m / 60)}시간 ${m % 60}분`;
+}
