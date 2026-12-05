@@ -20,6 +20,7 @@ import { useLinger } from './motion';
 import { useFileChips, useLinkChips } from './chips';
 import { useChatCtx } from './chat-ctx';
 import { can, isRemote } from '../transport';
+import { reportSeen } from '../seen';
 import { Inbox } from './Inbox';
 import { NewOrchestrator } from './NewOrchestrator';
 import { openOrchConfig } from './OrchestratorList';
@@ -163,6 +164,17 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     if (leftAt.current?.isConnected && items().at(-1) !== leftAt.current) leftAt.current.setAttribute('data-seen-end', '');
   }, [engaged, unread, current?.id]);
   useEffect(() => { setUnread(false); wasBusy.current = false; }, [current?.id]);
+  // The person has this orchestrator in front of them (window focused, its view shown): tell the desktop shell, so the remote-access plugin
+  // drops the phone push about its events (apps/desktop/src/activity.js `seen`). Repeated, as the plugin compares the time with each event's.
+  const seenChat = current?.chatId;
+  useEffect(() => {
+    if (!active || !seenChat) return;
+    const tell = () => { if (document.hasFocus()) reportSeen(seenChat); };
+    tell();
+    const timer = window.setInterval(tell, 5_000);
+    window.addEventListener('focus', tell);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', tell); };
+  }, [active, seenChat, orchStatus]);
   // "확인 필요" sits right above the composer (ChatPane `dockTop`): a slot each conversation keeps, filled by a portal so the chat itself is not rendered again.
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
