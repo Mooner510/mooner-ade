@@ -44,6 +44,14 @@ const groupTokenTip = (state: ChatState) => {
     ...group.models.map(m => row(groupModelName(m), m.tokens)),
     row('합계', group.tokens)].join('\n');
 };
+// Cost split: the orchestrator's own chat and its runners (retired ones too), then per model, as a table like the token tip.
+const groupCostTip = (group: NonNullable<ChatState['group']>) => {
+  const own = group.ownCostUsd ?? 0, runners = group.runnersCostUsd ?? Math.max(0, group.costUsd - own);
+  return [`누적 비용 ${displayCost(group.costUsd)}, 하위 러너 ${group.runners}개 포함`,
+    ['구분', '비용'].join('\t'), ['오케스트레이터', displayCost(own)].join('\t'), [`러너 ${group.runners}개`, displayCost(runners)].join('\t'),
+    ...group.models.filter(row => row.costUsd > 0).map(row => [groupModelName(row), displayCost(row.costUsd)].join('\t')),
+    ['합계', displayCost(group.costUsd)].join('\t')].join('\n');
+};
 const costEstimateTip = (confirmed: number, live: number) => `누적 비용 추정\n확정 ${displayCost(confirmed)} · 집계 중 ${displayCost(0, live)}`;
 
 export const chatStatusDefs: Record<string, Def> = {
@@ -69,7 +77,7 @@ export const chatStatusDefs: Record<string, Def> = {
     hint: '이 채팅의 누적 토큰. Claude는 서브 에이전트 사용량도 포함합니다. 캐시 아이콘 뒤는 ↑캐시 쓰기 ↓캐시 읽기. {input} {output} {cache}(캐시 읽기) {cacheWrite}(캐시 쓰기) {total}' },
   cost: { label: '비용', icon: 'payments', format: '{cost}', values: ({ state }) => ({ cost: state.group ? displayCost(state.group.costUsd, state.liveCostUsd) : state.costUsd === null ? '미제공' : displayCost(state.costUsd, state.liveCostUsd) }),
     hint: '이 채팅의 누적 비용(USD). Claude의 집계 중인 토큰은 공개 요금으로 추정하고, 결과가 도착하면 보고 금액을 반영합니다.',
-    tip: ({ state }) => state.group ? `오케스트레이터와 하위 러너 ${state.group.runners}개의 누적 비용 (USD)\n${state.group.models.filter(row => row.costUsd > 0).map(row => `${groupModelName(row)} ${displayCost(row.costUsd)}`).join('\n')}` : state.liveCostUsd ? costEstimateTip(state.costUsd ?? 0, state.liveCostUsd) : costTip(state, '이 채팅에서 든 비용 (USD)', true) },
+    tip: ({ state }) => state.group ? groupCostTip(state.group) : state.liveCostUsd ? costEstimateTip(state.costUsd ?? 0, state.liveCostUsd) : costTip(state, '이 채팅에서 든 비용 (USD)', true) },
   // Until a turn has been measured (and always on an API key, or for Codex/Cursor) the item names what this chat is billed against; the measured share replaces it.
   share: { label: '사용량 기여도', icon: 'speed', format: '{share}', values: ({ state, share }) => ({ share: usageBasis(state, share) }),
     tip: ({ state }) => costTip(state, '사용량 기여도', false),
