@@ -63,7 +63,9 @@ try {
   check('E2 the preview shows it in a bar and in a panel', await waitFor(`document.querySelectorAll('dialog.inline-modal iframe.inline-frame').length === 2`));
   await c.clickSel('dialog.inline-modal input[aria-label="이름"]'); await c.type(PAGE);
   await c.ev(`const box = document.querySelector('dialog.inline-modal textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, ${JSON.stringify(html)}); box.dispatchEvent(new Event('input', { bubbles: true })); return true`);
-  const preview = await framesFor(`return [document.getElementById('st')?.textContent, document.body.dataset.auto ?? '']`, list => list.length >= 2 && list.every(item => item?.[0] === 'idle' && item[1].startsWith('refused')));
+  // Only the frames of this page (#st): other inline plugins can be on the board behind the dialog.
+  const mine = list => (list ?? []).filter(Boolean);
+  const preview = mine(await framesFor(`return document.getElementById('st') ? [document.getElementById('st').textContent, document.body.dataset.auto ?? ''] : null`, list => mine(list).length >= 2 && mine(list).every(item => item[0] === 'idle' && item[1].startsWith('refused'))));
   check('E3 the preview runs the page as typed: it sees the Command, and a run without a click is refused', preview.length >= 2 && preview.every(item => item?.[0] === 'idle' && /버튼을 눌러야/.test(item[1])));
   await c.shot('inline-1-editor');
   await c.clickSel('dialog.inline-modal .wf-head button.primary', '저장');

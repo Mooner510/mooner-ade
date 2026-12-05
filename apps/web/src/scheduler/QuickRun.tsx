@@ -98,7 +98,7 @@ export function PaneQuickBar({ where }: { where: 'composer' | 'pane' }) {
   return <QuickBar state={state} where={where} roots={roots} iconOnly={where === 'pane'} />;
 }
 
-// A tile's body (the board, a widget): the name, the last run and the control.
+// A tile's body (the board, a widget): the name, then the last run and the control on one line (the control at the right, as on a card).
 function Tile({ item, roots, children }: { item: Item; roots: readonly string[]; children?: ReactNode }) {
   if (!item.command) return <div className="quick-tile-body quick-tile-inline">
     <span className="quick-tile-name"><Icon name="code" size={14} /><b>{item.inline.name}</b>{children}</span>
@@ -107,8 +107,10 @@ function Tile({ item, roots, children }: { item: Item; roots: readonly string[];
   const { command, summary } = item;
   return <div className="quick-tile-body">
     <span className="quick-tile-name"><Icon name={iconOf(command)} size={14} /><b>{command.name}</b>{children}</span>
-    <small className="quick-tile-state">{summary?.last ? <>{statusChip(summary.last.status)} {when(summary.last.startedAt)}</> : KIND_LABEL[command.kind]}</small>
-    <RunControl command={command} summary={summary} size="small" />
+    <div className="quick-tile-foot">
+      <small className="quick-tile-state">{summary?.last ? <>{statusChip(summary.last.status)} {when(summary.last.startedAt)}</> : KIND_LABEL[command.kind]}</small>
+      <RunControl command={command} summary={summary} size="small" />
+    </div>
   </div>;
 }
 
@@ -123,7 +125,7 @@ export function ButtonBoard({ state, roots, mobile }: { state: SchedState; roots
   };
   const resize = (placement: Placement, w: number, h: number) => void schedCall('sched/placement/upsert', { placement: { id: placement.id, w, h } }).catch(schedReport);
   return <section className="sched-section quick-board-wrap" aria-label="버튼 보드">
-    <h3>버튼 보드 <small>{items.length || ''}</small></h3>
+    <header className="sched-overview-head"><h2>버튼 보드</h2></header>
     {!items.length ? <p className="sched-empty">Command를 열고 "버튼 위치"에서 버튼 보드를 고르면 여기에 놓입니다.{mobile ? '' : ' 폰에서는 이 보드로 실행합니다.'}</p>
       : <div className="quick-board">{items.map((item, index) => {
         const w = Math.min(item.placement.w ?? 1, mobile ? 2 : 4), h = item.placement.h ?? 1;

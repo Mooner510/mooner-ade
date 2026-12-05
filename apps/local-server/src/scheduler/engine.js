@@ -167,10 +167,17 @@ export function createEngine({ store, executor, host = {}, now = Date.now, newId
       for (const schedule of await store.schedules(commandId)) {
         const state = await store.scheduleState(schedule.id);
         const from = Math.max(state.last || schedule.updatedAt, schedule.start === null ? 0 : schedule.start - 1, now());
-        let next = schedule.enabled && !state.ended ? nextRun(schedule.cron, from, schedule.zone) : null;
+        let next = schedule.enabled && !state.ended ? nextRun(schedule.cron, from, schedule.zone) : null, limited = null;
+        // A full window moves the next time to the first one after it frees (a used-up total has none): the cron's own next time would not run.
+        for (let tries = 0; next !== null && tries < 5; tries++) {
+          const check = checkLimits(schedule.limits, state, next, schedule.zone);
+          if (check.ok) break;
+          limited = check.reason;
+          next = check.ended || !check.until ? null : nextRun(schedule.cron, check.until - 1, schedule.zone);
+        }
         if (next !== null && schedule.end !== null && next >= schedule.end) next = null;
         let text = ''; try { text = describeCron(schedule.cron); } catch { /* checked when saved */ }
-        out[schedule.id] = { next, text, used: state.used, ended: state.ended, backlog: state.backlog, lastRun: state.lastRun ?? null };
+        out[schedule.id] = { next, text, used: state.used, ended: state.ended, limited, backlog: state.backlog, lastRun: state.lastRun ?? null };
       }
       return out;
     }

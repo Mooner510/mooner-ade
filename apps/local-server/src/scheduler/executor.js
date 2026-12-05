@@ -2,7 +2,7 @@
 //   status   running | done | failed | timeout | stopped | skipped | interrupted
 //   trigger  button (the window, a remote device, a placed button) | schedule | agent (an MCP tool) | plugin | workflow
 // The rules of a run once (every kind but service): a second run while one still runs only when the Command allows it, and none before the cooldown
-// from the last start is over. A schedule that meets either is recorded as skipped; a person or an agent is told why instead.
+// from the last start is over (a run that was stopped or skipped starts none). A schedule that meets either is recorded as skipped; a person or an agent is told why instead.
 // A service runs until it is turned off; with `multi` each start is another instance, and each one can be turned off alone.
 //   host: what the local server lends this module
 //     home()                                   the folder a Command without one runs in
@@ -23,6 +23,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fault } from '../files.js';
 import { runShell, shellInvocation } from '../chat-shell.js';
+import { josa } from './josa.js';
 import { digestEvents } from '../orchestrator.js';
 import { workFolder } from './model.js';
 import { runWorkflow, substitute, substituteDeep } from './workflow.js';
@@ -51,6 +52,13 @@ export function fileInvocation(file, args, { shell, platform = process.platform 
   }
   return { file, args: [...args], options: {} };
 }
+// stderr in a log: red, so it reads apart from stdout (the log view draws it; plainText drops it).
+const errText = text => text ? `\x1b[31m${text}\x1b[0m` : text;
+// The runs a cooldown counts from: not one that was skipped, nor one a person (or a stop of what ran it) stopped.
+const coolsDown = run => run.status !== 'skipped' && run.status !== 'stopped';
+// A terminal run's wrapper (POSIX): $1 the tab title, then the program and its arguments. The end mark carries the exit code.
+const TERMINAL_WRAP = 'printf "\\033]0;%s\\007" "$1"; shift; "$@"; code=$?; printf "\\033]633;ade-end;%s\\007" "$code"; printf "\\r\\n\\033[2m끝났습니다(종료 코드 %s). Enter를 누르면 탭을 닫습니다.\\033[0m\\r\\n" "$code"; read _; exit $code';
+const END_MARK = /\x1b\]633;ade-end;(\d+)\x07/, END_MARKS = /\x1b\]633;ade-end;\d*\x07?/g;
 export const invocationOf = (spec, shell, platform) => spec.source === 'file' ? fileInvocation(spec.file, spec.args ?? [], { shell, platform }) : shellInvocation(shell, spec.script, platform);
 
 export function createExecutor({ store, host, now = Date.now, newId = randomUUID, platform = process.platform, pollMs = POLL_MS, setTimer = setTimeout, clearTimer = clearTimeout }) {
@@ -76,9 +84,11 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     return run;
   }
   function tell(command, run) {
-    const good = run.status === 'done', wanted = good ? command.notify.success : command.notify.failure && run.status !== 'stopped' && run.status !== 'skipped';
+    // A service that ends without being turned off went down by itself, whatever its exit code: that is its failure notice (its on and off have their own).
+    const down = run.status !== 'stopped' && run.status !== 'skipped';
+    const wanted = command.kind === 'service' ? command.notify.failure && down : run.status === 'done' ? command.notify.success : command.notify.failure && down;
     if (!wanted) return;
-    host.notify({ title: `${command.name} ${TITLES[run.status] ?? run.status}`, body: clip(run.error || run.lastLine || '', 200), commandId: command.id, runId: run.id, status: run.status });
+    host.notify({ title: command.kind === 'service' && run.status !== 'interrupted' ? `${command.name}${josa(command.name, '이/가')} 저절로 꺼졌습니다` : `${command.name} ${TITLES[run.status] ?? run.status}`, body: clip(run.error || run.lastLine || '', 200), commandId: command.id, runId: run.id, status: run.status });
   }
   async function finish(command, runId, status, extra = {}) {
     const held = live.get(runId);
@@ -98,7 +108,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     if (command.kind === 'service') return !command.service.multi && runningOf(command.id).length ? '이미 켜져 있습니다.' : '';
     if (!command.once.concurrent && runningOf(command.id).length) return '이전 실행이 아직 끝나지 않았습니다.';
     if (command.once.cooldownSec) {
-      const last = (await store.runs(command.id, { limit: 20 })).find(item => item.status !== 'skipped');
+      const last = (await store.runs(command.id, { limit: 20 })).find(coolsDown);
       const until = last ? last.startedAt + command.once.cooldownSec * 1000 : 0;
       if (until > now()) return `쿨다운 중입니다(${Math.ceil((until - now()) / 1000)}초 남음).`;
     }
@@ -112,23 +122,35 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     const controller = new AbortController();
     held.stop = why => { held.why = why; controller.abort(); };
     const { file, args, options } = invocationOf(spec, shell, platform);
-    const result = await runShell({ command: '', invocation: { file, args, options }, cwd, env, shell, timeoutMs: spec.timeoutSec * 1000, signal: controller.signal, platform, onOutput: (stream, text) => void held.output.write(text) });
+    const result = await runShell({ command: '', invocation: { file, args, options }, cwd, env, shell, timeoutMs: spec.timeoutSec * 1000, signal: controller.signal, platform, onOutput: (stream, text) => void held.output.write(stream === 'stderr' ? errText(text) : text) });
     const status = result.status === 'done' ? 'done' : result.status === 'timeout' ? 'timeout' : result.status === 'stopped' ? stoppedAs(held.why) : 'failed';
     return finish(command, held.run.id, status, { exitCode: result.exitCode, ...(result.error && { error: clip(result.error, 300) }), ...(result.status === 'limit' && { error: '출력이 너무 많아 멈췄습니다.' }) });
   }
   async function terminalRun(command, held, { spec, shell, cwd, env, timeoutSec }) {
-    const { file, args } = invocationOf(spec, shell, platform);
+    const direct = invocationOf(spec, shell, platform), wrap = platform !== 'win32';
+    // On POSIX the tab outlives the script: a small sh names the tab after the Command, runs the script, marks its end (an OSC the terminal
+    // does not draw, read here to end the run) and waits for Enter, so the last output stays readable. Windows runs the script as it is.
+    const { file, args } = wrap ? { file: '/bin/sh', args: ['-c', TERMINAL_WRAP, 'ade-sched', command.name, direct.file, ...direct.args] } : direct;
     const tab = await host.terminal({ root: command.scope.type === 'project' ? command.scope.root : '', cwd, file, args, env, title: command.name });
-    let timer = null;
+    let timer = null, tail = '', done = null;
     held.stop = why => { held.why = why; tab.close(); };
-    tab.onData(data => void held.output.write(data));
+    const ended = new Promise(resolve => { done = resolve; });
+    const end = exitCode => {
+      if (timer) clearTimer(timer);
+      done(finish(command, held.run.id, held.why ? stoppedAs(held.why) : exitCode === 0 ? 'done' : 'failed', { exitCode: exitCode ?? null }));
+    };
+    tab.onData(data => {
+      if (held.ended) return;
+      // The mark may come split over two chunks: the end of the last one is kept to find it.
+      const mark = END_MARK.exec(tail + data);
+      tail = (tail + data).slice(-32);
+      void held.output.write(data.replace(END_MARKS, ''));
+      if (mark) end(Number(mark[1]));
+    });
+    tab.onExit(event => { if (!held.ended) end(event?.exitCode); });
     if (timeoutSec) { timer = setTimer(() => held.stop('timeout'), timeoutSec * 1000); timer.unref?.(); }
     await record(command, { id: held.run.id, pid: tab.pid, terminal: { projectId: tab.projectId, id: tab.id } });
-    return new Promise(resolve => tab.onExit(event => {
-      if (timer) clearTimer(timer);
-      const status = held.why ? stoppedAs(held.why) : event?.exitCode === 0 ? 'done' : 'failed';
-      resolve(finish(command, held.run.id, status, { exitCode: event?.exitCode ?? null }));
-    }));
+    return ended;
   }
 
   // ---- service: runs until turned off, restarted when it ends by itself and the Command says so ----
@@ -137,7 +159,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     held.proc = proc;
     held.stop = why => { held.why = why; held.restarting = false; kill(proc); };
     proc.stdout?.on('data', chunk => void held.output.write(String(chunk)));
-    proc.stderr?.on('data', chunk => void held.output.write(String(chunk)));
+    proc.stderr?.on('data', chunk => void held.output.write(errText(String(chunk))));
     proc.on('error', error => { if (!ended) { ended = true; void exited(command, held, { error: error.message }, attempt); } });
     proc.on('close', (code, signal) => { if (!ended) { ended = true; void exited(command, held, { code, signal }, attempt); } });
   }
@@ -214,7 +236,9 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
         await record(command, { id: held.run.id, steps });
         if (step.waitMs && !stopped) await new Promise(resolve => { const timer = setTimer(resolve, step.waitMs); timer.unref?.(); held.stop = why => { held.why = why; stopped = true; clearTimer(timer); resolve(); }; });
       }
-      return finish(command, held.run.id, stopped ? stoppedAs(held.why) : steps.some(item => item.status === 'failed') ? 'failed' : 'done', { steps });
+      // Steps told to go on past a failure do not fail the run (a "stop" one already ended it above); the run says how many failed.
+      const failed = steps.filter(item => item.status === 'failed').length;
+      return finish(command, held.run.id, stopped ? stoppedAs(held.why) : 'done', { steps, ...(failed && { note: `${failed}개 단계가 실패했지만 계속했습니다.` }) });
     } finally { callers.delete(caller); }
   }
 
@@ -320,17 +344,17 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
       if (command?.kind === 'service' && targets.length && command.service.off.notify) host.notify({ title: command.name, body: command.service.off.notifyText || '꺼졌습니다.', commandId, status: 'off' });
       return { stopped: targets.length };
     },
-    // What runs now, per Command: [{ id, startedAt, pid, trigger, lastLine }].
+    // What runs now, per Command: [{ id, startedAt, pid, trigger, cwd, lastLine }] (cwd: the folder a shell, service or chat runs in).
     instances(commandId) {
-      return runningOf(commandId).map(({ run, output }) => ({ id: run.id, startedAt: run.startedAt, trigger: run.trigger, ...(run.pid && { pid: run.pid }), ...(run.restarts && { restarts: run.restarts }), lastLine: output?.lastLine() ?? '', ...(run.chat && { chat: run.chat }), ...(run.terminal && { terminal: run.terminal }) }));
+      return runningOf(commandId).map(({ run, output, command }) => ({ id: run.id, startedAt: run.startedAt, trigger: run.trigger, ...(command.kind !== 'ade' && command.kind !== 'workflow' && { cwd: workFolder(command, host.home()) }), ...(run.pid && { pid: run.pid }), ...(run.restarts && { restarts: run.restarts }), lastLine: output?.lastLine() ?? '', ...(run.chat && { chat: run.chat }), ...(run.terminal && { terminal: run.terminal }) }));
     },
     // What a window draws for each Command: how many run now and when the cooldown ends.
     async summary() {
       const out = {};
       for (const command of await store.list()) {
-        const last = (await store.runs(command.id, { limit: 20 })).find(item => item.status !== 'skipped');
+        const recent = await store.runs(command.id, { limit: 20 }), last = recent.find(item => item.status !== 'skipped'), cool = recent.find(coolsDown);
         out[command.id] = { running: runningOf(command.id).length, ...(last && { last: { id: last.id, status: last.status, startedAt: last.startedAt, endedAt: last.endedAt } }),
-          ...(command.once?.cooldownSec && last && last.startedAt + command.once.cooldownSec * 1000 > now() && { cooldownUntil: last.startedAt + command.once.cooldownSec * 1000 }) };
+          ...(command.once?.cooldownSec && cool && cool.startedAt + command.once.cooldownSec * 1000 > now() && { cooldownUntil: cool.startedAt + command.once.cooldownSec * 1000 }) };
       }
       return out;
     },

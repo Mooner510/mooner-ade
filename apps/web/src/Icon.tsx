@@ -148,6 +148,8 @@ export function EffortSignalIcon({ bars, size = 15 }: { bars: number; size?: num
 export function SettingGlyph({ icon, bars, size = 15 }: { icon?: string; bars?: number; size?: number }) {
   if (bars != null) return <EffortSignalIcon bars={bars} size={size} />;
   if (!icon) return null;
+  // A brand (an AI agent's logo) is drawn, not looked up in the symbol font, where its name would show as letters.
+  if (icon in brands) return <Icon name={icon as keyof typeof brands} size={size - 2} />;
   return <span className="icon material-symbols-outlined" style={{ fontSize: size }} aria-hidden="true">{icon}</span>;
 }
 

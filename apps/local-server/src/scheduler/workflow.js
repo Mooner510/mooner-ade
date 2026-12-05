@@ -12,6 +12,10 @@
 import { fault } from '../files.js';
 import { cleanCondition, conditionSteps, evaluate } from './conditions.js';
 import { nextRun } from './cron.js';
+import { josa } from './josa.js';
+
+// A log keeps a terminal's escapes and marks stderr red (\x1b[31m); what is read as text (the last line, a workflow step's output) drops them.
+export const plainText = text => text.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
 
 export const NODE_TYPES = ['start', 'failure', 'finally', 'command', 'wait', 'branch', 'parallel', 'join', 'notify', 'set', 'end'];
 export const WORKFLOW_LIMITS = { nodes: 100, edges: 300, vars: 40, branches: 10, retries: 20, loop: 1000, depth: 5 };
@@ -23,7 +27,7 @@ const line = (value, max) => String(value ?? '').replace(/[\r\n\t]+/g, ' ').trim
 function int(value, { min = 0, max, fallback, name }) {
   if (value === undefined || value === null || value === '') return fallback;
   const n = Number(value);
-  if (!Number.isFinite(n) || n < min || n > max) throw bad(`${name}은(는) ${min}에서 ${max} 사이의 수여야 합니다.`);
+  if (!Number.isFinite(n) || n < min || n > max) throw bad(`${name}${josa(name, '은/는')} ${min}에서 ${max} 사이의 수여야 합니다.`);
   return Math.round(n);
 }
 // The handles a node's edges may leave from.
@@ -43,7 +47,7 @@ function cleanNode(value, names) {
   const where = `노드 "${node.label || node.id}"`;
   if (type === 'command') {
     if (!NAME.test(input.name ?? '')) throw bad(`${where}: 단계 이름은 영문자로 시작하는 영문, 숫자, _ 입니다(값을 넘길 때 씁니다).`);
-    if (names.has(input.name)) throw bad(`단계 이름 "${input.name}"이(가) 두 번 쓰였습니다.`);
+    if (names.has(input.name)) throw bad(`단계 이름 "${input.name}"${josa(input.name, '이/가')} 두 번 쓰였습니다.`);
     names.add(input.name);
     if (!ID.test(input.commandId ?? '')) throw bad(`${where}: 실행할 Command를 고르세요.`);
     const retry = object(input.retry);
@@ -129,7 +133,7 @@ export function cleanWorkflow(value) {
   for (const node of nodes) if (!state.has(node.id)) visit(node.id);
   // A condition may only read steps that exist.
   for (const node of nodes) for (const condition of [node.condition, ...(node.branches ?? []).map(item => item.condition)].filter(Boolean))
-    for (const step of conditionSteps(condition)) if (!names.has(step)) throw bad(`조건이 없는 단계 "${step}"을(를) 읽습니다.`);
+    for (const step of conditionSteps(condition)) if (!names.has(step)) throw bad(`조건이 없는 단계 "${step}"${josa(step, '을/를')} 읽습니다.`);
   const vars = (Array.isArray(input.vars) ? input.vars : []).slice(0, WORKFLOW_LIMITS.vars).map(item => {
     const entry = object(item);
     if (!NAME.test(entry.name ?? '')) throw bad('변수 이름은 영문자로 시작하는 영문, 숫자, _ 입니다.');
@@ -178,6 +182,8 @@ export const substituteDeep = (value, context) => typeof value === 'string' ? su
   : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, substituteDeep(item, context)])) : value;
 
 // ---- running one ----
+// A service a step turns on must still be up this long after: one that dies at once (its port taken, a typo) fails the step.
+export const SERVICE_SETTLE_MS = 2000;
 // `api`: the executor (start, stop, waitEnd, isRunning); `store` reads a step's output; `write(line)` adds to the run's log; `progress(nodes, vars)`
 // keeps the run's record of its nodes. Resolves to { status, error?, nodes, vars }.
 export function runWorkflow({ command, run, api, store, host, write, progress, now, setTimer, clearTimer, zone = '', depth = 0, pollMs = 1000 }) {
@@ -191,7 +197,8 @@ export function runWorkflow({ command, run, api, store, host, write, progress, n
     nodes[id] = { ...nodes[id], ...change };
     if (!saving) { saving = setTimer(() => { saving = null; void progress({ ...nodes }, { ...context.vars }); }, 250); saving.unref?.(); }
   };
-  const label = node => node.label || (node.type === 'command' ? node.name : node.id);
+  // What the log and messages call a node: its own label, a step's name, else its kind (never the inner id).
+  const label = node => node.label || (node.type === 'command' ? node.name : TYPE_WORD[node.type]);
   const sleep = (phase, ms) => new Promise(resolve => {
     if (phase.halted) { resolve(false); return; }
     const timer = setTimer(() => { phase.cancels.delete(cancel); resolve(true); }, ms); timer.unref?.();
@@ -213,15 +220,21 @@ export function runWorkflow({ command, run, api, store, host, write, progress, n
       const result = await api.stop(target.id, undefined, { why: 'workflow' });
       return { status: 'done', output: `${result.stopped}개를 껐습니다.` };
     }
-    const child = await api.start(target.id, { trigger: 'workflow', note: `${command.name} 워크플로`, context: { env: stepEnv(context), steps: context.steps, vars: context.vars, depth: context.depth, parent: { commandId: command.id, runId: run.id } } });
+    const child = await api.start(target.id, { trigger: 'workflow', note: command.name, context: { env: stepEnv(context), steps: context.steps, vars: context.vars, depth: context.depth, parent: { commandId: command.id, runId: run.id } } });
     mark(node.id, { runId: child.id, commandId: target.id });
-    if (target.kind === 'service') return { status: child.status === 'running' ? 'done' : child.status, runId: child.id, error: child.error || child.reason };
+    if (target.kind === 'service') {
+      if (child.status !== 'running') return { status: child.status, runId: child.id, error: child.error || child.reason };
+      if (!await sleep(phase, SERVICE_SETTLE_MS)) return { status: 'stopped', runId: child.id };
+      if (api.isRunning(target.id)) return { status: 'done', runId: child.id };
+      const ended = await store.run(target.id, child.id).catch(() => null);
+      return { status: 'failed', runId: child.id, error: `켠 뒤 ${SERVICE_SETTLE_MS / 1000}초 안에 꺼졌습니다${ended?.error || ended?.reason ? `: ${ended.error || ended.reason}` : '.'}` };
+    }
     if (child.status !== 'running') return { status: child.status, runId: child.id, error: child.reason || child.error };
     const cancel = () => void api.stop(target.id, child.id, { why: 'workflow' }).catch(() => {});
     phase.cancels.add(cancel);
     const ended = await api.waitEnd(target.id, child.id);
     phase.cancels.delete(cancel);
-    const output = await store.readOutput(target.id, child.id).catch(() => '');
+    const output = plainText(await store.readOutput(target.id, child.id).catch(() => ''));
     return { status: ended?.status ?? 'failed', exit: ended?.exitCode ?? null, output: output.slice(-256 * 1024), answer: ended?.answer ?? '', runId: child.id, error: ended?.error || ended?.reason };
   }
 
@@ -322,7 +335,7 @@ export function runWorkflow({ command, run, api, store, host, write, progress, n
       async function pass(node, handle) {
         const started = now();
         mark(node.id, { status: 'running', startedAt: started, count: (nodes[node.id]?.count ?? 0) + 1 });
-        await write(`[${new Date(started).toLocaleTimeString('ko-KR')}] ${TYPE_WORD[node.type]} ${label(node)}`);
+        await write(`[${new Date(started).toLocaleTimeString('ko-KR')}] ${TYPE_WORD[node.type]}${label(node) === TYPE_WORD[node.type] ? '' : ` ${label(node)}`}`);
         delete context.steps[node.name ?? '\0'];
         const next = handle ?? await act(phase, node), step = node.type === 'command' ? context.steps[node.name]?.status : undefined;
         mark(node.id, { status: step ? (step === 'done' ? 'done' : step === 'stopped' ? 'stopped' : 'failed') : next === null && phase.halted && node.type !== 'end' ? 'stopped' : 'done', endedAt: now() });

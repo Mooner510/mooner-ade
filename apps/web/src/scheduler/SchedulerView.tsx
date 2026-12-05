@@ -11,10 +11,23 @@ import { InlineDetail, InlineEditor } from './Inline';
 import { WorkflowGraph } from './WorkflowEditor';
 import { askConfirm, RunControl, schedReport, serviceOff, useNow } from './RunControl';
 import { ScheduleEditor } from './ScheduleEditor';
+import { josa } from './josa';
 import {
   KIND_ICON, KIND_LABEL, MODE_LABEL, schedCall, schedEditable, STATUS_LABEL, took, TRIGGER_LABEL, useRunChanges, when,
-  type Command, type Instance, type Run, type Schedule, type SchedKind, type SchedState
+  type Command, type Instance, type NodeRun, type Run, type Schedule, type SchedKind, type SchedState
 } from './store';
+
+// A log as text: stderr (marked red by the server) is drawn red; a terminal's other escapes are dropped, not shown as codes.
+function LogText({ text }: { text: string }) {
+  const parts: { text: string; err: boolean }[] = [];
+  let err = false;
+  for (const piece of text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').split(/(\x1b\[[0-9;?]*[A-Za-z])/)) {
+    const code = /^\x1b\[([0-9;?]*)([A-Za-z])$/.exec(piece);
+    if (code) { if (code[2] === 'm') for (const n of (code[1] || '0').split(';')) { if (n === '31' || n === '91') err = true; else if (n === '0' || n === '39') err = false; } continue; }
+    if (piece) parts.push({ text: piece, err });
+  }
+  return <>{parts.map((part, index) => part.err ? <span key={index} className="sched-stderr">{part.text}</span> : part.text)}</>;
+}
 
 const TONE: Record<string, string> = { running: 'work', done: 'done', failed: 'fail', timeout: 'fail', stopped: 'rest', skipped: 'rest', interrupted: 'rest' };
 export const statusChip = (status: Run['status']) => <span className="sched-status" data-tone={TONE[status]}>{STATUS_LABEL[status]}</span>;
@@ -39,8 +52,8 @@ function Instances({ command, instances }: { command: Command; instances: Instan
     <h3>지금 실행 중 <small>{instances.length}</small></h3>
     <ul className="sched-instances">{instances.map(item => <li key={item.id}>
       <span className="sched-dot" data-tone="work" />
-      <span className="sched-inst-main"><b>{when(item.startedAt)}부터{now - item.startedAt >= 1000 && `, ${took(now - item.startedAt)}째`}</b><small>{TRIGGER_LABEL[item.trigger] ?? item.trigger}{item.pid ? `, PID ${item.pid}` : ''}{item.restarts ? `, 재시작 ${item.restarts}회` : ''}</small>{item.lastLine && <code>{item.lastLine}</code>}</span>
-      <IconButton icon="stop" label="이것만 멈추기" onClick={() => void (command.kind === 'service' ? serviceOff(command, item.id) : schedCall('sched/stop', { id: command.id, runId: item.id })).catch(schedReport)} />
+      <span className="sched-inst-main"><b>{when(item.startedAt)}부터{now - item.startedAt >= 1000 && `, ${took(now - item.startedAt)}째`}</b><small>{TRIGGER_LABEL[item.trigger] ?? item.trigger}{item.pid ? `, PID ${item.pid}` : ''}{item.restarts ? `, 재시작 ${item.restarts}회` : ''}{item.cwd ? `, ${item.cwd}` : ''}</small>{item.lastLine && <code>{item.lastLine}</code>}</span>
+      <button type="button" className="set-btn sched-inst-stop" aria-label="이것만 멈추기" onClick={() => void (command.kind === 'service' ? serviceOff(command, item.id) : schedCall('sched/stop', { id: command.id, runId: item.id })).catch(schedReport)}><Icon name="stop" size={12} />멈추기</button>
     </li>)}</ul>
   </section>;
 }
@@ -48,7 +61,7 @@ function Instances({ command, instances }: { command: Command; instances: Instan
 function Schedules({ command, state, onEdit }: { command: Command; state: SchedState; onEdit(schedule: Schedule | null): void }) {
   const list = state.schedules.filter(item => item.commandId === command.id);
   return <section className="sched-section">
-    <h3>스케줄 {schedEditable && <IconButton icon="plus" label="스케줄 더하기" onClick={() => onEdit(null)} />}</h3>
+    <h3 className="sched-h3-add">스케줄 {schedEditable && <button type="button" className="set-btn sched-add" aria-label="스케줄 더하기" onClick={() => onEdit(null)}><Icon name="plus" size={12} />더하기</button>}</h3>
     {!list.length && <p className="sched-empty">스케줄이 없습니다. 버튼이나 AI 에이전트가 실행할 때만 돕니다.</p>}
     <ul className="sched-schedules">{list.map(schedule => {
       const status = state.scheduleStatus[schedule.id], title = schedule.name || status?.text || schedule.cron;
@@ -58,8 +71,8 @@ function Schedules({ command, state, onEdit }: { command: Command; state: SchedS
         {schedEditable && <input type="checkbox" role="switch" aria-label={`${schedule.name || schedule.cron} 켜기`} checked={schedule.enabled && !status?.ended} onChange={event => void schedCall('sched/schedule/upsert', { schedule: { ...schedule, enabled: event.target.checked } }).catch(schedReport)} />}
         <span className="sched-sched-main">
           <b>{title}{act && !title.includes(act) && ` ${act}`}</b>
-          <small><code>{schedule.cron}</code>{schedule.zone && ` ${schedule.zone}`}{status?.text && schedule.name && ` ${status.text}`}</small>
-          <small>{status?.ended ? `끝남: ${status.ended.reason}` : status?.next ? `다음 ${when(status.next)}` : schedule.enabled ? '앞으로 실행할 때가 없습니다' : '꺼짐'}{schedule.limits.total ? `, ${status?.used ?? 0}/${schedule.limits.total}회` : status?.used ? `, ${status.used}회 실행` : ''}{status?.backlog ? `, 대기 ${status.backlog}회` : ''}</small>
+          <small className="sched-cron-line"><code>{schedule.cron}</code>{status?.text && schedule.name && <span>{status.text}</span>}<span>{schedule.zone || '이 컴퓨터 시간대'}</span></small>
+          <small>{status?.ended ? `끝남: ${status.ended.reason}` : status?.limited ? `${status.limited.replace(/ 제한에 닿았습니다\.$/, ' 제한에 닿음')}${status.next ? `, 다음 ${when(status.next)}` : ''}` : status?.next ? `다음 ${when(status.next)}` : schedule.enabled ? '앞으로 실행할 때가 없습니다' : '꺼짐'}{schedule.limits.total ? `, ${status?.used ?? 0}/${schedule.limits.total}회` : status?.used ? `, ${status.used}회 실행` : ''}{status?.backlog ? `, 대기 ${status.backlog}회` : ''}</small>
         </span>
         {schedEditable && <><IconButton icon="edit" label="스케줄 편집" onClick={() => onEdit(schedule)} />
           <IconButton icon="trash" label="스케줄 지우기" onClick={() => void askConfirm('스케줄 지우기', `${schedule.name || schedule.cron} 스케줄을 지울까요?`, '지우기').then(yes => yes && schedCall('sched/schedule/delete', { id: schedule.id })).catch(schedReport)} /></>}
@@ -68,7 +81,7 @@ function Schedules({ command, state, onEdit }: { command: Command; state: SchedS
   </section>;
 }
 
-function RunLog({ command, runId, running, commands }: { command: Command; runId: string; running: boolean; commands: Command[] }) {
+function RunLog({ command, runId, running, onNodes }: { command: Command; runId: string; running: boolean; onNodes(nodes?: Record<string, NodeRun>): void }) {
   const [log, setLog] = useState<{ run: Run; output: string } | null>(null), [error, setError] = useState('');
   const box = useRef<HTMLPreElement>(null), stick = useRef(true);
   const load = useCallback(() => api<{ run: Run; output: string }>('sched/run-log', { id: command.id, runId }).then(value => { setLog(value); setError(''); }, cause => setError(errorText(cause))), [command.id, runId]);
@@ -76,6 +89,8 @@ function RunLog({ command, runId, running, commands }: { command: Command; runId
   // Output comes without events: a running one is read again each second, and once more when it ends.
   useEffect(() => { if (!running) { void load(); return; } const timer = setInterval(() => void load(), 1000); return () => clearInterval(timer); }, [running, load]);
   useEffect(() => { const element = box.current; if (element && stick.current) element.scrollTop = element.scrollHeight; }, [log?.output]);
+  useEffect(() => { onNodes(log?.run.nodes); }, [log?.run.nodes, onNodes]);
+  useEffect(() => () => onNodes(undefined), [onNodes]);
   if (error) return <p className="setting-note orch-set-error">{error}</p>;
   if (!log) return <p className="sched-empty">불러오는 중…</p>;
   const run = log.run;
@@ -85,18 +100,24 @@ function RunLog({ command, runId, running, commands }: { command: Command; runId
       <span>{TRIGGER_LABEL[run.trigger] ?? run.trigger}, {when(run.startedAt)}{run.endedAt ? `, ${took(run.endedAt - run.startedAt)}` : ''}</span>
       {run.exitCode !== undefined && run.exitCode !== null && <span>종료 코드 {run.exitCode}</span>}
       {run.pid && <span>PID {run.pid}</span>}
-      {run.parent && <span>워크플로에서 실행</span>}
+      {run.parent && <span>{run.note ? `${run.note}에서 실행` : '워크플로에서 실행'}</span>}
       {run.chat && <button type="button" className="set-btn" onClick={() => dispatchEvent(new CustomEvent('ade:sched-open-chat', { detail: { ...run.chat, agent: command.chat?.agent, cwd: command.chat?.folder || run.chat!.root } }))}><Icon name="chat" size={13} />대화 열기</button>}
     </div>
-    {(run.error || run.reason || run.note) && <p className="sched-log-note" data-tone={run.error ? 'fail' : undefined}>{run.error || run.reason || run.note}</p>}
-    {command.workflow && run.nodes && <WorkflowGraph workflow={command.workflow} run={run.nodes} commands={commands} height={260} />}
+    {(run.error || run.reason || (run.note && !run.parent)) && <p className="sched-log-note" data-tone={run.error ? 'fail' : undefined}>{run.error || run.reason || run.note}</p>}
     {run.steps && <ol className="sched-log-steps">{run.steps.map((step, index) => <li key={index} data-tone={step.status === 'failed' ? 'fail' : 'done'}><code>{step.server}.{step.tool}</code> {step.text}</li>)}</ol>}
-    <pre ref={box} className="sched-output" onScroll={event => { const element = event.currentTarget; stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24; }}>{log.output || (run.status === 'running' ? '출력을 기다리는 중…' : '출력이 없습니다.')}</pre>
+    <pre ref={box} className="sched-output" onScroll={event => { const element = event.currentTarget; stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24; }}>{log.output ? <LogText text={log.output} /> : run.status === 'running' ? '출력을 기다리는 중…' : '출력이 없습니다.'}</pre>
   </div>;
 }
 
-function Runs({ command, commands }: { command: Command; commands: Command[] }) {
+function Runs({ command, onNodes }: { command: Command; onNodes(nodes?: Record<string, NodeRun>): void }) {
   const [runs, setRuns] = useState<Run[] | null>(null), [open, setOpen] = useState('');
+  // With the newest run open, a run that starts takes its place in the log (watching the latest is what an open newest one means).
+  const newest = useRef('');
+  useEffect(() => {
+    const first = runs?.[0]?.id ?? '';
+    if (first && newest.current && first !== newest.current && open === newest.current) setOpen(first);
+    newest.current = first;
+  }, [runs, open]);
   const load = useCallback(() => api<{ runs: Run[] }>('sched/runs', { id: command.id, limit: 200 }).then(value => setRuns(value.runs), schedReport), [command.id]);
   useEffect(() => { setRuns(null); setOpen(''); void load(); }, [load]);
   useRunChanges(useCallback((commandId: string) => { if (!commandId || commandId === command.id) void load(); }, [command.id, load]));
@@ -109,10 +130,10 @@ function Runs({ command, commands }: { command: Command; commands: Command[] }) 
         {statusChip(run.status)}
         <span className="sched-run-when">{when(run.startedAt)}</span>
         <span className="sched-run-by">{run.action === 'off' ? '끄기' : TRIGGER_LABEL[run.trigger] ?? run.trigger}</span>
-        <span className="sched-run-line">{run.error || run.reason || run.note || run.lastLine || ''}</span>
+        <span className="sched-run-line">{run.error || run.reason || (run.parent && run.note ? `${run.note}에서` : run.note) || run.lastLine || ''}</span>
         <span className="sched-run-took">{run.endedAt ? took(run.endedAt - run.startedAt) : ''}</span>
       </button></li>)}</ul>
-      {picked && <RunLog command={command} runId={picked.id} running={picked.status === 'running'} commands={commands} />}
+      {picked && <RunLog command={command} runId={picked.id} running={picked.status === 'running'} onNodes={onNodes} />}
     </div>
   </section>;
 }
@@ -120,27 +141,28 @@ function Runs({ command, commands }: { command: Command; commands: Command[] }) 
 function Detail({ command, state, projects, onClose }: { command: Command; state: SchedState; projects: string[]; onClose(): void }) {
   const summary = state.summary[command.id], [instances, setInstances] = useState<Instance[]>([]);
   const [editing, setEditing] = useState(false), [scheduling, setScheduling] = useState<Schedule | null | undefined>(undefined);
+  const [runNodes, setRunNodes] = useState<Record<string, NodeRun> | undefined>(undefined);
   const loadInstances = useCallback(() => api<{ instances: Instance[] }>('sched/instances', { id: command.id }).then(value => setInstances(value.instances), () => setInstances([])), [command.id]);
   useEffect(() => { void loadInstances(); }, [loadInstances, summary?.running]);
   useEffect(() => { if (!summary?.running) return; const timer = setInterval(() => void loadInstances(), 2000); return () => clearInterval(timer); }, [summary?.running, loadInstances]);
   const remove = async () => {
-    if (!await askConfirm('Command 지우기', `${command.name}을(를) 지울까요? 실행 중인 것은 멈추고, 스케줄과 기록도 함께 지웁니다.`, '지우기')) return;
+    if (!await askConfirm('Command 지우기', `${command.name}${josa(command.name, '을/를')} 지울까요? 실행 중인 것은 멈추고, 스케줄과 기록도 함께 지웁니다.`, '지우기')) return;
     await schedCall('sched/command/delete', { id: command.id }); onClose();
   };
   return <div className="sched-detail">
     <header className="sched-detail-head">
       <IconButton icon="arrowLeft" label="모든 Command" onClick={onClose} />
       <span className="sched-detail-icon"><Icon name={(command.icon || KIND_ICON[command.kind]) as IconName} size={18} /></span>
-      <span className="sched-detail-title"><h2>{command.name}</h2><small>{KIND_LABEL[command.kind]}, {scopeLabel(command)}{command.createdBy === 'agent' ? ', AI 에이전트가 만듦' : ''}</small></span>
+      <span className="sched-detail-title"><h2>{command.name}</h2><small>{KIND_LABEL[command.kind]}, {scopeLabel(command)}{command.createdBy === 'agent' ? ', AI 에이전트가 만듦' : ''}</small>
+        {(command.description || describe(command)) && <span className="sched-detail-desc">{command.description || <code>{describe(command)}</code>}</span>}</span>
       <RunControl command={command} summary={summary} />
       {schedEditable && <><IconButton icon="edit" label="편집" onClick={() => setEditing(true)} /><IconButton icon="trash" label="지우기" onClick={() => void remove().catch(schedReport)} /></>}
     </header>
-    {(command.description || describe(command)) && <p className="sched-detail-desc">{command.description || <code>{describe(command)}</code>}</p>}
     <Instances command={command} instances={instances} />
     <Placements target={command.id} project={command.scope.type === 'project'} state={state} />
     <Schedules command={command} state={state} onEdit={setScheduling} />
-    {command.workflow && <section className="sched-section"><h3>그래프</h3><WorkflowGraph workflow={command.workflow} commands={state.commands} height={240} /></section>}
-    <Runs command={command} commands={state.commands} />
+    {command.workflow && <section className="sched-section"><h3>그래프 {runNodes && <small>열린 기록의 상태</small>}</h3><WorkflowGraph workflow={command.workflow} run={runNodes} commands={state.commands} height={260} /></section>}
+    <Runs command={command} onNodes={setRunNodes} />
     {editing && <CommandEditor command={command} projects={projects} onClose={() => setEditing(false)} />}
     {scheduling !== undefined && <ScheduleEditor command={command} schedule={scheduling} localZone={state.zone} onClose={() => setScheduling(undefined)} />}
   </div>;

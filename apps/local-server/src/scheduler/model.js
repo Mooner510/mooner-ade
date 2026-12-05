@@ -12,6 +12,7 @@
 import path from 'node:path';
 import { fault } from '../files.js';
 import { cleanWorkflow } from './workflow.js';
+import { josa } from './josa.js';
 
 export const KINDS = ['shell', 'service', 'ade', 'chat', 'workflow'];
 export const ONCE_KINDS = ['shell', 'ade', 'chat', 'workflow'];
@@ -33,18 +34,18 @@ const bool = (value, fallback = false) => typeof value === 'boolean' ? value : f
 function int(value, { min = 0, max, fallback, name }) {
   if (value === undefined || value === null || value === '') return fallback;
   const n = Number(value);
-  if (!Number.isFinite(n) || n < min || n > max) throw bad(`${name}은(는) ${min}에서 ${max} 사이의 수여야 합니다.`);
+  if (!Number.isFinite(n) || n < min || n > max) throw bad(`${name}${josa(name, '은/는')} ${min}에서 ${max} 사이의 수여야 합니다.`);
   return Math.round(n);
 }
 function body(value, max, name, { required = true } = {}) {
-  if (value === undefined || value === null) { if (required) throw bad(`${name}을(를) 입력하세요.`); return ''; }
-  if (typeof value !== 'string' || value.includes('\0') || value.length > max) throw bad(`${name}이(가) 올바르지 않습니다(최대 ${max}자).`);
-  if (required && !value.trim()) throw bad(`${name}을(를) 입력하세요.`);
+  if (value === undefined || value === null) { if (required) throw bad(`${name}${josa(name, '을/를')} 입력하세요.`); return ''; }
+  if (typeof value !== 'string' || value.includes('\0') || value.length > max) throw bad(`${name}${josa(name, '이/가')} 올바르지 않습니다(최대 ${max}자).`);
+  if (required && !value.trim()) throw bad(`${name}${josa(name, '을/를')} 입력하세요.`);
   return value;
 }
 const folder = (value, name, { required = false } = {}) => {
-  if (value === undefined || value === null || value === '') { if (required) throw bad(`${name}을(를) 지정하세요.`); return ''; }
-  if (typeof value !== 'string' || value.length > 4096 || value.includes('\0') || !path.isAbsolute(value)) throw bad(`${name}은(는) 절대 경로여야 합니다.`);
+  if (value === undefined || value === null || value === '') { if (required) throw bad(`${name}${josa(name, '을/를')} 지정하세요.`); return ''; }
+  if (typeof value !== 'string' || value.length > 4096 || value.includes('\0') || !path.isAbsolute(value)) throw bad(`${name}${josa(name, '은/는')} 절대 경로여야 합니다.`);
   return path.normalize(value);
 };
 
@@ -60,7 +61,7 @@ function script(value, kind) {
   const env = object(input.env), envNames = Object.keys(env);
   if (envNames.length > LIMITS.env) throw bad(`환경 변수는 ${LIMITS.env}개까지 넣을 수 있습니다.`);
   const cleanEnv = Object.fromEntries(envNames.map(name => {
-    if (!ENV_NAME.test(name)) throw bad(`환경 변수 이름 "${line(name, 40)}"이(가) 올바르지 않습니다.`);
+    if (!ENV_NAME.test(name)) throw bad(`환경 변수 이름 "${line(name, 40)}"${josa(line(name, 40), '이/가')} 올바르지 않습니다.`);
     if (typeof env[name] !== 'string' || env[name].length > 8192 || env[name].includes('\0')) throw bad(`환경 변수 ${name}의 값이 올바르지 않습니다.`);
     return [name, env[name]];
   }));

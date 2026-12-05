@@ -14,6 +14,8 @@ import { KIND_ICON, KIND_LABEL, schedCall, useScheduler, type AdeStep, type Comm
 
 type Draft = Omit<Command, 'id' | 'createdBy' | 'createdAt' | 'updatedAt' | 'order'> & { id?: string };
 const KINDS: SchedKind[] = ['shell', 'service', 'ade', 'chat', 'workflow'];
+// The name box's example: an empty name saves as the kind's label (the row says so), so the example must not look like that value.
+const NAME_EXAMPLE: Record<SchedKind, string> = { shell: '예: 디스크 정리', service: '예: 개발 서버', ade: '예: 작업 화면 열기', chat: '예: 할 일 요약', workflow: '예: 빌드 후 배포' };
 const KIND_HINT: Record<SchedKind, string> = { shell: '스크립트를 한 번 실행하고 출력을 기록합니다', service: 'ssh 포트 포워딩처럼 켜 두고 끄는 명령', ade: '탭 열기, 알림, 메시지 보내기 같은 ADE 기능을 차례로', chat: '정해 둔 프롬프트를 AI 채팅에 보냅니다', workflow: '여러 Command를 대기, 분기, 병렬로 엮습니다' };
 const script = (): Script => ({ source: 'inline', script: '', shell: '', cwd: '', env: {}, timeoutSec: 600, terminal: false });
 const notice = () => ({ confirm: false, confirmText: '', notify: false, notifyText: '' });
@@ -29,6 +31,21 @@ const KNOWN_TOOLS: Record<string, string[]> = {
   ade_control: ['ade_state', 'ade_command', 'ade_open', 'ade_open_file', 'ade_focus', 'ade_notify', 'ade_settings_get', 'ade_settings_set', 'ade_update_check'],
   agent_bus: ['list_peers', 'send_message']
 };
+// What the window's MCP servers offer (sched/tools): the step lists come from it, and a picked tool shows its arguments. Until it answers (or when
+// no project window is open) the built-in names above stand in.
+type ToolSchema = { type?: string; description?: string; properties?: Record<string, { type?: string; description?: string }>; required?: string[] };
+type ToolInfo = { name: string; description: string; input: ToolSchema };
+const TYPE_WORD: Record<string, string> = { string: '글자', number: '숫자', integer: '정수', boolean: '참/거짓', array: '목록', object: '객체' };
+const blankOf = (type?: string) => type === 'number' || type === 'integer' ? 0 : type === 'boolean' ? false : type === 'array' ? [] : type === 'object' ? {} : '';
+function useTools(root: string) {
+  const [servers, setServers] = useState<{ server: string; tools: ToolInfo[] }[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    api<{ servers: { server: string; tools: ToolInfo[] }[] }>('sched/tools', { root }).then(answer => { if (live) setServers(answer.servers); }, () => { if (live) setServers(null); });
+    return () => { live = false; };
+  }, [root]);
+  return servers;
+}
 const CLAUDE_MODELS = [{ value: '', label: '기본 모델' }, { value: 'haiku', label: 'Haiku' }, { value: 'sonnet', label: 'Sonnet' }, { value: 'opus', label: 'Opus' }];
 const EFFORTS = [{ value: '', label: '기본' }, ...['low', 'medium', 'high', 'xhigh', 'max'].map(value => ({ value, label: value }))];
 
@@ -71,12 +88,17 @@ function ScriptFields({ value, onChange, service }: { value: Script; onChange(va
   </>;
 }
 
-function NoticeFields({ title, value, onChange }: { title: string; value: Notice; onChange(value: Notice): void }) {
-  return <>
+// A service's turning on or off: the question asked before (with the service's settings) or the notice after (with the other notices).
+function NoticeFields({ title, part, value, onChange }: { title: '켜기' | '끄기'; part: 'confirm' | 'notify'; value: Notice; onChange(value: Notice): void }) {
+  const on = title === '켜기';
+  if (part === 'confirm') return <>
     <Row title={`${title} 전 확인`}><Switch label={`${title} 전 확인`} checked={value.confirm} onChange={confirm => onChange({ ...value, confirm })} /></Row>
-    {value.confirm && <input type="text" className="sched-wide sched-sub" aria-label={`${title} 확인 문구`} maxLength={300} value={value.confirmText} placeholder={`${title === '켜기' ? '켤까요?' : '끌까요?'}`} onChange={event => onChange({ ...value, confirmText: event.target.value })} />}
-    <Row title={`${title} 뒤 알림`}><Switch label={`${title} 뒤 알림`} checked={value.notify} onChange={notify => onChange({ ...value, notify })} /></Row>
-    {value.notify && <input type="text" className="sched-wide sched-sub" aria-label={`${title} 알림 문구`} maxLength={300} value={value.notifyText} placeholder={title === '켜기' ? '켜졌습니다.' : '꺼졌습니다.'} onChange={event => onChange({ ...value, notifyText: event.target.value })} />}
+    {value.confirm && <input type="text" className="sched-wide sched-sub" aria-label={`${title} 확인 문구`} maxLength={300} value={value.confirmText} placeholder={on ? '켤까요?' : '끌까요?'} onChange={event => onChange({ ...value, confirmText: event.target.value })} />}
+  </>;
+  const label = on ? '켜면 알림' : '끄면 알림';
+  return <>
+    <Row title={label}><Switch label={label} checked={value.notify} onChange={notify => onChange({ ...value, notify })} /></Row>
+    {value.notify && <input type="text" className="sched-wide sched-sub" aria-label={`${title} 알림 문구`} maxLength={300} value={value.notifyText} placeholder={on ? '켜졌습니다.' : '꺼졌습니다.'} onChange={event => onChange({ ...value, notifyText: event.target.value })} />}
   </>;
 }
 
@@ -85,8 +107,12 @@ function argsOf(text: string): Record<string, unknown> | null {
   try { const args = JSON.parse(text || '{}'); return args && typeof args === 'object' && !Array.isArray(args) ? args : null; } catch { return null; }
 }
 // `onInvalid`: the message saving shows while a step's arguments are not a JSON object (the text on screen would otherwise be dropped for the last valid one).
-function StepFields({ steps, onChange, onInvalid }: { steps: AdeStep[]; onChange(steps: AdeStep[]): void; onInvalid(message: string): void }) {
+function StepFields({ steps, root, onChange, onInvalid }: { steps: AdeStep[]; root: string; onChange(steps: AdeStep[]): void; onInvalid(message: string): void }) {
   const [texts, setTexts] = useState(() => steps.map(step => JSON.stringify(step.args, null, 1)));
+  const servers = useTools(root);
+  const serverNames = servers?.length ? servers.map(item => item.server) : Object.keys(KNOWN_TOOLS);
+  const toolsOf = (server: string) => servers?.find(item => item.server === server)?.tools.map(item => item.name) ?? KNOWN_TOOLS[server] ?? [];
+  const infoOf = (step: AdeStep) => servers?.find(item => item.server === step.server)?.tools.find(item => item.name === step.tool);
   const bad = texts.map(text => argsOf(text) === null), first = bad.indexOf(true);
   useEffect(() => { onInvalid(first < 0 ? '' : `${first + 1}번 단계의 인자가 JSON 객체가 아닙니다. 고친 다음 저장하세요.`); }, [first, onInvalid]);
   const put = (index: number, change: Partial<AdeStep>) => onChange(steps.map((step, at) => at === index ? { ...step, ...change } : step));
@@ -99,7 +125,17 @@ function StepFields({ steps, onChange, onInvalid }: { steps: AdeStep[]; onChange
         <IconButton icon="arrowUp" label="위로" disabled={index === 0} onClick={() => { const next = [...steps]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; const t = [...texts]; [t[index - 1], t[index]] = [t[index], t[index - 1]]; setTexts(t); onChange(next); }} />
         <IconButton icon="trash" label="단계 지우기" disabled={steps.length === 1} onClick={() => { setTexts(texts.filter((_, at) => at !== index)); onChange(steps.filter((_, at) => at !== index)); }} />
       </div>
-      <textarea className={`sched-code small${bad[index] ? ' bad' : ''}`} aria-label={`${index + 1}번 단계 인자 (JSON)`} rows={2} spellCheck={false} value={texts[index] ?? '{}'}
+      {(() => {
+        const info = infoOf(step), props = Object.entries(info?.input.properties ?? {}), required = info?.input.required ?? [];
+        if (!info) return step.tool && servers?.some(item => item.server === step.server) ? <small className="sched-step-info bad">이 서버에 없는 도구입니다.</small> : null;
+        const fill = () => { const args = Object.fromEntries(props.filter(([key]) => required.includes(key) || !required.length).map(([key, prop]) => [key, blankOf(prop.type)])); setTexts(texts.map((item, at) => at === index ? JSON.stringify(args, null, 1) : item)); put(index, { args }); };
+        return <small className="sched-step-info">
+          {info.description && <span>{info.description.split(/(?<=[.!?。])\s/)[0]}</span>}
+          {props.length > 0 && <span>인자: {props.map(([key, prop], at) => <span key={key} title={prop.description}>{at ? ', ' : ''}<code>{key}</code>{required.includes(key) ? ' (필수, ' : ' ('}{TYPE_WORD[prop.type ?? ''] ?? prop.type ?? '값'})</span>)}</span>}
+          {props.length > 0 && !Object.keys(step.args).length && <button type="button" className="set-btn" onClick={fill}>인자 틀 넣기</button>}
+        </small>;
+      })()}
+      <textarea className={`sched-code small${bad[index] ? ' bad' : ''}`} aria-label={`${index + 1}번 단계 인자 (JSON)`} rows={Math.min(10, Math.max(3, (texts[index] ?? '').split('\n').length))} spellCheck={false} value={texts[index] ?? '{}'}
         onChange={event => {
           const text = event.target.value, args = argsOf(text); setTexts(texts.map((item, at) => at === index ? text : item));
           if (args) put(index, { args });
@@ -109,8 +145,8 @@ function StepFields({ steps, onChange, onInvalid }: { steps: AdeStep[]; onChange
         <Dropdown label={`${index + 1}번 단계 실패 시`} value={step.onFail} options={[{ value: 'stop', label: '실패하면 멈춤' }, { value: 'continue', label: '실패해도 계속' }]} onChange={onFail => put(index, { onFail: onFail as AdeStep['onFail'] })} />
       </div>
     </div>)}
-    <datalist id="sched-servers"><option value="ade_control" /><option value="agent_bus" /></datalist>
-    {Object.entries(KNOWN_TOOLS).map(([server, tools]) => <datalist key={server} id={`sched-tools-${server}`}>{tools.map(tool => <option key={tool} value={tool} />)}</datalist>)}
+    <datalist id="sched-servers">{serverNames.map(server => <option key={server} value={server} />)}</datalist>
+    {serverNames.map(server => <datalist key={server} id={`sched-tools-${server}`}>{toolsOf(server).map(tool => <option key={tool} value={tool} />)}</datalist>)}
     <button type="button" className="set-btn" disabled={steps.length >= 30} onClick={() => { setTexts([...texts, '{}']); onChange([...steps, { server: 'ade_control', tool: '', args: {}, waitMs: 0, onFail: 'stop' }]); }}><Icon name="plus" size={14} />단계 더하기</button>
   </div>;
 }
@@ -161,7 +197,7 @@ export function CommandEditor({ command, kind, projects, defaultRoot, onClose, o
     const scopeRoots = [...new Set([...projects, ...(scopeValue ? [scopeValue] : [])])];
     body = <>
       <Group>
-        <Row title="이름"><input type="text" aria-label="이름" maxLength={60} value={draft.name} autoFocus={!command} placeholder={KIND_LABEL[draft.kind]} onChange={event => set({ name: event.target.value })} /></Row>
+        <Row title="이름" hint={`비우면 "${KIND_LABEL[draft.kind]}"`}><input type="text" aria-label="이름" maxLength={60} value={draft.name} autoFocus={!command} placeholder={NAME_EXAMPLE[draft.kind]} onChange={event => set({ name: event.target.value })} /></Row>
         <Row title="범위" hint="프로젝트 Command는 그 프로젝트가 열려 있을 때 버튼이 보입니다."><Dropdown label="범위" value={scopeValue} options={[{ value: '', label: '전역' }, ...scopeRoots.map(root => ({ value: root, label: basename(root), hint: root }))]} onChange={root => set({ scope: root ? { type: 'project', root } : { type: 'global' } })} /></Row>
         <Row title="설명"><input type="text" className="sched-wide" aria-label="설명" maxLength={300} value={draft.description} onChange={event => set({ description: event.target.value })} /></Row>
       </Group>
@@ -175,12 +211,12 @@ export function CommandEditor({ command, kind, projects, defaultRoot, onClose, o
             <label>간격 <Num label="재시작 간격" value={draft.service.restart.delaySec} min={1} max={3600} unit="초" onChange={delaySec => set({ service: { ...draft.service!, restart: { ...draft.service!.restart, delaySec } } })} /></label>
             <label>최대 <Num label="재시작 횟수" value={draft.service.restart.max} min={1} max={1000} unit="회" onChange={max => set({ service: { ...draft.service!, restart: { ...draft.service!.restart, max } } })} /></label>
           </div>}
-          <NoticeFields title="켜기" value={draft.service.on} onChange={on => set({ service: { ...draft.service!, on } })} />
-          <NoticeFields title="끄기" value={draft.service.off} onChange={off => set({ service: { ...draft.service!, off } })} />
+          <NoticeFields title="켜기" part="confirm" value={draft.service.on} onChange={on => set({ service: { ...draft.service!, on } })} />
+          <NoticeFields title="끄기" part="confirm" value={draft.service.off} onChange={off => set({ service: { ...draft.service!, off } })} />
         </>}
         {draft.ade && <>
           {draft.scope.type === 'global' && <Row title="대상 프로젝트" hint="비우면 창에서 보고 있는 프로젝트"><Dropdown label="대상 프로젝트" value={draft.ade.project} options={[{ value: '', label: '보고 있는 프로젝트' }, ...[...new Set([...projects, ...(draft.ade.project ? [draft.ade.project] : [])])].map(root => ({ value: root, label: basename(root), hint: root }))]} onChange={project => set({ ade: { ...draft.ade!, project } })} /></Row>}
-          <StepFields steps={draft.ade.steps} onChange={steps => set({ ade: { ...draft.ade!, steps } })} onInvalid={setInvalid} />
+          <StepFields steps={draft.ade.steps} root={draft.scope.type === 'project' ? draft.scope.root : draft.ade.project} onChange={steps => set({ ade: { ...draft.ade!, steps } })} onInvalid={setInvalid} />
         </>}
         {draft.chat && <ChatFields value={draft.chat} global={draft.scope.type === 'global'} onChange={chat => set({ chat })} />}
         {draft.workflow && <WorkflowFields draft={draft} onChange={workflow => set({ workflow })} />}
@@ -189,9 +225,16 @@ export function CommandEditor({ command, kind, projects, defaultRoot, onClose, o
         <Row title="연속 실행" hint="이전 실행이 끝나기 전에 또 실행할 수 있습니다."><Switch label="연속 실행" checked={draft.once.concurrent} onChange={concurrent => set({ once: { ...draft.once!, concurrent } })} /></Row>
         <Row title="쿨다운" hint="실행을 시작한 때부터 이 시간 동안 다시 실행하지 않습니다."><Num label="쿨다운" value={draft.once.cooldownSec} max={30 * 86_400} unit="초" onChange={cooldownSec => set({ once: { ...draft.once!, cooldownSec } })} /></Row>
       </Group>}
+      {/* A service has no success: it is turned on, turned off, or goes down by itself. */}
       <Group title="알림">
-        <Row title="성공하면 알림"><Switch label="성공하면 알림" checked={draft.notify.success} onChange={success => set({ notify: { ...draft.notify, success } })} /></Row>
-        <Row title="실패하면 알림"><Switch label="실패하면 알림" checked={draft.notify.failure} onChange={failure => set({ notify: { ...draft.notify, failure } })} /></Row>
+        {draft.service ? <>
+          <NoticeFields title="켜기" part="notify" value={draft.service.on} onChange={on => set({ service: { ...draft.service!, on } })} />
+          <NoticeFields title="끄기" part="notify" value={draft.service.off} onChange={off => set({ service: { ...draft.service!, off } })} />
+          <Row title="저절로 꺼지면 알림" hint="끄지 않았는데 멈췄을 때"><Switch label="저절로 꺼지면 알림" checked={draft.notify.failure} onChange={failure => set({ notify: { ...draft.notify, failure } })} /></Row>
+        </> : <>
+          <Row title="성공하면 알림"><Switch label="성공하면 알림" checked={draft.notify.success} onChange={success => set({ notify: { ...draft.notify, success } })} /></Row>
+          <Row title="실패하면 알림"><Switch label="실패하면 알림" checked={draft.notify.failure} onChange={failure => set({ notify: { ...draft.notify, failure } })} /></Row>
+        </>}
       </Group>
     </>;
   }

@@ -24,13 +24,20 @@ export const STARTER = `<title>새 인라인 플러그인</title>
 </div>
 <script>
   const pick = document.getElementById('pick'), state = document.getElementById('state');
+  const WORDS = { done: '성공', failed: '실패', timeout: '시간 초과', stopped: '중지', skipped: '건너뜀', interrupted: '끊김' };
+  let list = [];
+  const show = () => {
+    const current = list.find(item => item.id === pick.value);
+    state.textContent = !current ? '' : current.running ? '실행 중' : current.last ? WORDS[current.last.status] ?? current.last.status : '대기';
+  };
   ade.subscribe(commands => {
     const chosen = pick.value;
+    list = commands;
     pick.replaceChildren(...commands.map(item => new Option(item.name, item.id)));
     if (chosen) pick.value = chosen;
-    const current = commands.find(item => item.id === pick.value);
-    state.textContent = !current ? '' : current.running ? '실행 중' : current.last ? current.last.status : '대기';
+    show();
   });
+  pick.onchange = show;
   document.getElementById('run').onclick = () => ade.run(pick.value).catch(error => { state.textContent = error.message; });
 </script>
 `;

@@ -11,6 +11,7 @@ import { parseBridgeMessage, type BridgeMessage } from '../ui-frame-protocol';
 import { Modal } from '../views';
 import { askConfirm, schedReport, serviceOff, serviceOn } from './RunControl';
 import { schedCall, schedEditable, schedRunnable, schedSnapshot, useScheduler, visibleIn, when, type Command, type InlinePlugin, type Run, type SchedState } from './store';
+import { josa } from './josa';
 
 export const showInline = (id: string) => dispatchEvent(new CustomEvent('ade:sched-show', { detail: `inline:${id}` }));
 
@@ -162,7 +163,7 @@ export function InlineEditor({ plugin, onClose, onSaved }: { plugin: InlinePlugi
 export function InlineDetail({ plugin, state, projects, onClose, placements }: { plugin: InlinePlugin; state: SchedState; projects: string[]; onClose(): void; placements: ReactNode }) {
   const [editing, setEditing] = useState(false);
   const remove = async () => {
-    if (!await askConfirm('인라인 플러그인 지우기', `${plugin.name}을(를) 지울까요? 놓아 둔 자리에서도 사라집니다.`, '지우기')) return;
+    if (!await askConfirm('인라인 플러그인 지우기', `${plugin.name}${josa(plugin.name, '을/를')} 지울까요? 놓아 둔 자리에서도 사라집니다.`, '지우기')) return;
     await schedCall('sched/inline/delete', { id: plugin.id }); onClose();
   };
   return <div className="sched-detail">

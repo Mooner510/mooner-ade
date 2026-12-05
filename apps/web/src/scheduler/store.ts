@@ -42,14 +42,14 @@ export type Run = {
   steps?: { server: string; tool: string; status: string; text?: string }[];
   nodes?: Record<string, NodeRun>; vars?: Record<string, string>; answer?: string; parent?: { commandId: string; runId: string };
 };
-export type Instance = { id: string; startedAt: number; trigger: string; pid?: number; restarts?: number; lastLine: string; chat?: Run['chat']; terminal?: { projectId: string; id: string } };
+export type Instance = { id: string; startedAt: number; trigger: string; pid?: number; restarts?: number; cwd?: string; lastLine: string; chat?: Run['chat']; terminal?: { projectId: string; id: string } };
 export type Summary = { running: number; last?: { id: string; status: RunStatus; startedAt: number; endedAt?: number }; cooldownUntil?: number };
 export type LimitWindow = { count: number; unit: 'minute' | 'hour' | 'day' | 'week' | 'month'; mode: 'calendar' | 'sliding'; size?: number };
 export type Schedule = {
   id: string; commandId: string; name: string; enabled: boolean; cron: string; zone: string; start: number | null; end: number | null; missed: 'skip' | 'once' | 'all'; action?: 'on' | 'off';
   limits: { total: number; windows: LimitWindow[]; count: RunStatus[] }; createdBy: 'user' | 'agent'; createdAt: number; updatedAt: number;
 };
-export type ScheduleStatus = { next: number | null; text: string; used: number; ended: { at: number; reason: string } | null; backlog: number; lastRun: { id: string; at: number; status: RunStatus } | null };
+export type ScheduleStatus = { next: number | null; text: string; used: number; ended: { at: number; reason: string } | null; limited?: string | null; backlog: number; lastRun: { id: string; at: number; status: RunStatus } | null };
 export type Where = 'top' | 'status' | 'sidebar' | 'composer' | 'pane' | 'board' | 'widget';
 // Where a quick-run control sits (server placements.js): a widget has its spot and size in pixels, a board tile its size in grid cells.
 export type Corner = 'tl' | 'tr' | 'bl' | 'br';

@@ -134,6 +134,17 @@ test('a retry, a loop bounded by its edge, a failure taken by the fail edge', { 
   assert.match(await store.readOutput(rescue.id, (await store.runs(rescue.id))[0].id), /rescued after 3/);
 });
 
+test('a service step fails when the service is down again right after it was turned on', { skip: !posix }, async t => {
+  const { flow, run, store, executor, root } = setup(t);
+  const dies = await store.upsert({ kind: 'service', name: 'dies', service: { source: 'inline', script: 'echo port taken; exit 1', cwd: root } });
+  const failed = await run(await flow('dies', { nodes: [node('s', 'start'), step('a', 'dies', dies.id)], edges: [edge('s', 'a')] }));
+  assert.equal(failed.status, 'failed'); assert.match(failed.error, /켠 뒤 2초 안에 꺼졌습니다/);
+  const stays = await store.upsert({ kind: 'service', name: 'stays', service: { source: 'inline', script: 'sleep 30', cwd: root } });
+  const done = await run(await flow('stays', { nodes: [node('s', 'start'), step('a', 'stays', stays.id)], edges: [edge('s', 'a')] }));
+  assert.equal(done.status, 'done'); assert.equal(executor.isRunning(stays.id), true);
+  await executor.stop(stays.id);
+});
+
 test('a failure runs the failure path then the finally path; an end node can fail the run', { skip: !posix }, async t => {
   const { shell, flow, run, notices } = setup(t);
   const bad = await shell('bad', 'exit 1'), never = await shell('never', 'echo never');
