@@ -57,7 +57,7 @@ export type Settings = {
   chatPasteRefs: boolean;
   // A slash command typed with the Korean layout on (`/칟`) is read as the keys (`/cle`) and completed by Tab (설정 › 채팅 › 입력).
   chatKoreanSlash: boolean;
-  chatFontSize: number; chatWidth: 'narrow' | 'default' | 'wide' | 'full'; chatComposerMax: number; chatModelPins: Partial<Record<'claude' | 'codex' | 'cursor', string[]>>; chatDefaultPermission: 'cli' | 'default' | 'acceptEdits' | 'plan' | 'auto'; chatPermissionAutoSet: boolean; chatDefaultEffort: 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+  chatFontSize: number; chatWidth: 'narrow' | 'default' | 'wide' | 'full'; chatComposerMax: number; chatModelPins: Partial<Record<'claude' | 'codex' | 'cursor', string[]>>; chatModesOff: Partial<Record<'claude' | 'codex' | 'cursor', string[]>>; chatDefaultPermission: 'cli' | 'default' | 'acceptEdits' | 'plan' | 'auto'; chatPermissionAutoSet: boolean; chatDefaultEffort: 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   // App-wide look: uiZoom in percent, diffFont '' = same as the terminal font, sidebarCompact = the icon-only rail.
   uiZoom: number; diffFont: string; sidebarCompact: boolean; animateInBackground: boolean;
   terminalBell: 'off' | 'visual' | 'sound'; diffComputeMs: number; schedKeepRuns: number; schedKeepOutputKB: number; confirmCloseChat: boolean; confirmCloseProject: boolean; treeGitColors: boolean;
@@ -107,7 +107,7 @@ export const usageHue = (percent: number) => Math.round(120 * (1 - Math.max(0, M
 // Raise when the tutorial changes enough that users who finished it should go through it again.
 export const TOUR_VERSION = 2;
 export function migrateSettings(saved: Partial<Settings>): Settings {
-  const next = { ...defaultSettings, ...saved, chatModelPins: { ...defaultSettings.chatModelPins, ...(saved.chatModelPins ?? {}) } };
+  const next = { ...defaultSettings, ...saved, chatModelPins: { ...defaultSettings.chatModelPins, ...(saved.chatModelPins ?? {}) }, chatModesOff: { ...defaultSettings.chatModesOff, ...(saved.chatModesOff ?? {}) } };
   // Settings saved while the per-project orchestrator tab existed carry its `orchestrator` object: what it said about finishing work moves to the
   // orchestration mode's settings once, and the old key is dropped so it is not sent back to the server (which no longer knows it).
   next.orchestration = migrateOrchestration(saved.orchestration, (saved as { orchestrator?: unknown }).orchestrator);
@@ -182,7 +182,7 @@ export const defaultSettings: Settings = {
   chatSendKey: 'enter', chatToolsOpen: false, chatToolDisplay: 'summary', chatThinkingOpen: 'live', chatAutoScroll: true, chatSmoothStream: true,
   chatFileChipLabel: 'path',
   chatPasteRefs: true, chatKoreanSlash: true,
-  chatFontSize: 13, chatWidth: 'default', chatComposerMax: 220, chatModelPins: {}, chatDefaultPermission: 'auto', chatPermissionAutoSet: true, chatDefaultEffort: 'auto',
+  chatFontSize: 13, chatWidth: 'default', chatComposerMax: 220, chatModelPins: {}, chatModesOff: {}, chatDefaultPermission: 'auto', chatPermissionAutoSet: true, chatDefaultEffort: 'auto',
   uiZoom: 100, diffFont: '', sidebarCompact: false, animateInBackground: false,
   terminalBell: 'off', diffComputeMs: 2000, schedKeepRuns: 200, schedKeepOutputKB: 1024, confirmCloseChat: true, confirmCloseProject: true, treeGitColors: true,
   feedbackAgentTool: true, feedbackAiContext: true, feedbackAiModel: 'claude-haiku-5-5', feedbackAiEffort: 'low',

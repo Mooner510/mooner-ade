@@ -35,6 +35,8 @@
     "chat/history": "id before encoding",
     "chat/open": "id agent path defaults auth account show background model effort since slim outline encoding",
     "chat/peers": "scope",
+    "chat/plan-flow": "id autoPlan planHandoff",
+    "chat/plan-handoff": "id requestId",
     "chat/rename": "id title",
     "chat/reset": "id force",
     "chat/retry": "id",

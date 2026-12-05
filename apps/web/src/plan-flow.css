@@ -1,0 +1,25 @@
+/* 자동 계획 and 계획서 전달 (PlanFlow.tsx): the record of a plan decided without a card, and the model picker of the hand-off. */
+.chat-plan-flow { margin: 6px 0; border: 1px solid var(--border); border-left: 3px solid var(--plan, var(--accent)); border-radius: 10px; background: color-mix(in srgb, var(--plan, var(--accent)) 5%, var(--raised)); overflow: hidden; }
+.plan-flow-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px 12px; border: 0; background: transparent; color: var(--fg); font-size: 12.5px; text-align: left; cursor: pointer; }
+.plan-flow-head:hover { background: var(--hover); }
+.plan-flow-head > .icon:first-child { flex: none; color: var(--plan, var(--accent)); }
+.plan-flow-head strong { flex: none; font-weight: 600; }
+.plan-flow-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.plan-flow-time { flex: none; margin-left: auto; color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.plan-flow-more { flex: none; color: var(--muted); font-size: 11.5px; }
+.plan-flow-head:not(:has(.plan-flow-time)) .plan-flow-more { margin-left: auto; }
+.plan-flow-body { max-height: min(56dvh, 560px); overflow: auto; padding: 4px 16px 12px; border-top: 1px solid var(--border); font-size: 13px; line-height: 1.7; overscroll-behavior: contain; }
+.plan-flow-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 6px; }
+.plan-flow-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.plan-flow-tools > :last-child { margin-left: auto; }
+
+.plan-handoff-modal { width: min(460px, calc(100vw - 32px)); }
+.plan-handoff-modal > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 16px 6px; }
+.plan-handoff-modal > header h2 { margin: 0; font-size: 15px; }
+.plan-handoff-body { display: grid; gap: 14px; padding: 6px 16px 14px; }
+.plan-handoff-body > p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.plan-handoff-field { display: grid; gap: 6px; }
+.plan-handoff-field > span { color: var(--muted); font-size: 11.5px; }
+.plan-handoff-field .chat-providers { justify-self: start; }
+.plan-handoff-note { color: var(--warn); font-size: 12px; line-height: 1.5; }
+.plan-handoff-modal > footer { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px 14px; border-top: 1px solid var(--border); }

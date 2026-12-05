@@ -40,6 +40,12 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     result();
     return;
   }
+  if (message.type === 'control_response' && String(message.response?.request_id).startsWith('req-plan')) { // the answer to 'planask': decision, the mode it asked for, and the refusal's words
+    const answer = message.response.response;
+    send({ type: 'assistant', message: { id: `p${Date.now()}`, content: [{ type: 'text', text: `plan=${answer?.behavior}|${JSON.stringify(answer?.updatedPermissions ?? [])}|${answer?.message ?? ''}` }] } });
+    result();
+    return;
+  }
   if (message.type === 'control_response') { // the host's answer to a can_use_tool request: what it decided is the next assistant text
     const answer = message.response?.response;
     send({ type: 'assistant', message: { id: `a${Date.now()}`, content: [{ type: 'text', text: `${message.response?.request_id}=${answer?.behavior}` }] } });
@@ -97,6 +103,11 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   if (text === 'askmcp') { // an MCP tool the CLI offers no suggestions for
     mcpAnswer = 'grants';
     send({ type: 'control_request', request_id: 'req-mcp', request: { subtype: 'can_use_tool', tool_name: 'mcp__srv__run', input: { command: 'x' }, tool_use_id: 'toolu_mcp' } });
+    return;
+  }
+  if (text === 'planask') { // the end of planning: ExitPlanMode asks for the plan to be approved
+    send({ type: 'assistant', message: { id: 'm-plan', content: [{ type: 'tool_use', id: 'toolu_read', name: 'Read', input: { file_path: 'src/a.js' } }, { type: 'text', text: 'a.js를 읽었습니다.' }] } });
+    send({ type: 'control_request', request_id: `req-plan${++askx}`, request: { subtype: 'can_use_tool', tool_name: 'ExitPlanMode', input: { plan: '# 계획\n\n## 단계\n1. 구현' }, tool_use_id: 'toolu_plan' } });
     return;
   }
   if (text === 'bypass') { send({ type: 'system', subtype: 'status', permissionMode: 'bypassPermissions', session_id: 'control-session' }); result(); return; }

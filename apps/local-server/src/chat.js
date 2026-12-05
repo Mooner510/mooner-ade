@@ -20,6 +20,7 @@ import { backupCursorStore, cursorConfigDir, exportCursorSession, forkCursorSess
 import { cleanCursorSummarizeOutput, isCursorSummarizeCommand, runCursorSummarize } from './cursor-summarize.js';
 import { claudeMcp, isTrusted } from './mcp-trust.js';
 import { chatAgents, chatCapabilities, createChatProtocol, cursorEffortOption } from './chat-rpc.js';
+import { cleanPlanHandoff, handoffMode, handoffPrompt, isPlanRequest, planDigest, planFlowAgent, PLAN_HANDED_OFF, validPlanHandoff } from './chat-plan.js';
 import { cursorSurface } from './cursor-model-cache.js';
 import { cleanChatTitle, resolveChatTitle, segmentUserEvents } from './chat-title.js';
 import { autoCompactDisabled, chatCompactSettings, compactFromContextUsage, readClaudeSettingsLayers, resolveAutoCompact, writeAutoCompact } from './claude-auto-compact.js';
@@ -93,7 +94,7 @@ export function withUtf8Ctype(env, platform = process.platform) {
 
 // `procHost` (the pty-host's piped processes, pty-client.js) runs the agent outside this server: `detach()` then leaves it running for the
 // next server, which takes it over from `live.json` exactly where this one stopped reading. Without it the agent is a child of this server.
-export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, account, quietMs = BACKGROUND_QUIET_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, accounts = null, guard = null }) {
+export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, account, quietMs = BACKGROUND_QUIET_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, accounts = null, guard = null, onPlanHandoff = null }) {
   if (!chatAgents.includes(agent)) throw fault('INVALID_INPUT', '지원하지 않는 에이전트입니다.');
   const root = chatFolder(directory, id);
   // Captures the agent makes for the user (ADE_MEDIA_DIR): the one place outside the work folder that /chat-media may read, so it must not be /tmp or any shared folder.
@@ -132,6 +133,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (caps.permissionModes.includes(defaults.permissionMode) && defaults.permissionMode !== 'bypassPermissions') meta.permissionMode = defaults.permissionMode;
     if (typeof defaults.model === 'string' && (agent === 'cursor' ? /^[\w.\[\],=:-]{1,200}$/ : /^[\w.\[\]-]{1,100}$/).test(defaults.model)) meta.model = defaults.model;
     if (EFFORTS.includes(defaults.effort)) meta.effort = defaults.effort;
+    // Plan mode's two helpers (chat-plan.js): approve the plan on its own, and the model that builds it. Only where a plan has an approval step.
+    if (planFlowAgent(agent) && defaults.autoPlan === true) meta.autoPlan = true;
+    if (planFlowAgent(agent) && defaults.planHandoff) meta.planHandoff = cleanPlanHandoff(defaults.planHandoff) ?? undefined;
     if (defaults.auth === 'login' || defaults.auth === 'key') meta.auth = defaults.auth;
     // The account Settings named for new chats at this moment (or the one asked for), copied: later changes of that setting never reach this chat.
     if (accounts && typeof defaults.account === 'string' && accounts.get(defaults.account)) meta.account = defaults.account;
@@ -167,7 +171,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
   events = hideIdleExitErrors(events.slice(-KEEP_EVENTS), agent); // older versions stored the idle stop's exit code as an error (chat-exit.js); the log keeps it, the chat does not show it
 
-  const state = { agent, capabilities: chatCapabilities(agent), status: 'idle', model: meta.model ?? null, effort: meta.effort ?? null, worktree: meta.worktree === true, addDirs: meta.addDirs, permissionMode: meta.permissionMode ?? 'default', sandbox: meta.sandbox ?? null, network: meta.network === true, runEverything: meta.runEverything === true, sessionId: meta.sessionId ?? null, costUsd: claudeUsage ? Math.max(meta.costBase, claudeUsage.segmentCost()) : null, turns: 0, durationMs: 0,
+  const state = { agent, capabilities: chatCapabilities(agent), status: 'idle', model: meta.model ?? null, effort: meta.effort ?? null, worktree: meta.worktree === true, addDirs: meta.addDirs, permissionMode: meta.permissionMode ?? 'default', sandbox: meta.sandbox ?? null, network: meta.network === true, runEverything: meta.runEverything === true, autoPlan: meta.autoPlan === true, planHandoff: cleanPlanHandoff(meta.planHandoff), sessionId: meta.sessionId ?? null, costUsd: claudeUsage ? Math.max(meta.costBase, claudeUsage.segmentCost()) : null, turns: 0, durationMs: 0,
     contextTokens: 0, contextWindow: null, autoCompact: null, tokens: zero(), slashCommands: [], commandInfo: [], tools: [], pending: 0, error: null, startedAt: Date.now(),
     segmentTitles: { custom: '', ai: '', agent: '' }, chatTitle: '', turnStartedAt: null, liveTasks: [], ...(meta.role && { role: meta.role, orch: meta.orch, ...(meta.adopted && { adopted: true }) }) }; // liveTasks: subagents (Agent call ids) running in the current child
   // apiKey: this chat's CLI runs on an API key (Settings > AI 툴, or the user's own environment), not the CLI login. The UI then shows "API Usage"
@@ -415,7 +419,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const since = kept.findLastIndex(event => event.kind === 'divider');
     state.chatTitle = resolveChatTitle(state.segmentTitles, segmentUserEvents(kept, since));
   };
-  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, account: meta.account, lastAccount: meta.lastAccount, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, compactWindow: Number.isFinite(meta.compactWindow) ? meta.compactWindow : undefined, cliCompact: meta.cliCompact || undefined, writeGuard: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? meta.writeGuard : undefined, worktreeBase: meta.worktreeBase || undefined, busTag: meta.busTag, role: meta.role, orch: meta.orch, adopted: meta.adopted || undefined, orchSuggestOff: meta.orchSuggestOff || undefined, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
+  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, autoPlan: meta.autoPlan || undefined, planHandoff: meta.planHandoff || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, account: meta.account, lastAccount: meta.lastAccount, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, compactWindow: Number.isFinite(meta.compactWindow) ? meta.compactWindow : undefined, cliCompact: meta.cliCompact || undefined, writeGuard: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? meta.writeGuard : undefined, worktreeBase: meta.worktreeBase || undefined, busTag: meta.busTag, role: meta.role, orch: meta.orch, adopted: meta.adopted || undefined, orchSuggestOff: meta.orchSuggestOff || undefined, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
   // Most calls (every send, every child close) find nothing changed: identical content is not written again. A failed write is forgotten so the next call retries.
   let lastMeta = null;
   const saveMeta = () => {
@@ -822,6 +826,13 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     for (const event of [...approvals.values()]) if (bypassAllows(event)) { approvals.delete(event.requestId); emit({ kind: 'approval', phase: 'cancel', requestId: event.requestId }); void bypassAllow(event); }
     setStatus();
   }
+  // 자동 계획 (and the hand-off it can carry): approve the waiting plan; Claude continues in Auto mode, Cursor in its agent mode.
+  async function autoApprovePlan(event) {
+    if (cleanPlanHandoff(meta.planHandoff) && onPlanHandoff) { await chatApi.handoffPlan(event.requestId); return; }
+    const mode = agent === 'claude' && state.capabilities.permissionModes.includes('auto') ? 'auto' : undefined;
+    await chatApi.approve(event.requestId, { allow: true, ...(mode && { mode }) });
+    emit({ kind: 'plan_flow', phase: 'auto', tool: event.tool, plan: String(event.input.plan).trim(), mode: mode ?? state.permissionMode });
+  }
   function handleEvent(event) {
       if (event.kind === 'peer_message') { recordPeerMessage(event); return; }
       if (event.kind === 'codex_user_echo') {
@@ -853,6 +864,13 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if (event.phase === 'request' && agent === 'claude' && !event.questions && claudeMcp(event.tool)) event.mcp = claudeMcp(event.tool);
         if (event.phase === 'request' && agent === 'claude' && !protocol && !event.questions && (toolAllowedForChat(event.tool) || isTrusted(trusted(), event.mcp))) {
           void write(approvalLine(event.requestId, { allow: true, input: event.input })).catch(() => {});
+          return;
+        }
+        // 자동 계획: the plan is approved the moment it is asked for, so there is nothing to decide. It stays readable in the thread (a plan_flow note carries it).
+        // When this fails (the child is gone, the mode changed) the request is shown as usual.
+        if (isPlanRequest(event) && meta.autoPlan === true && planFlowAgent(agent) && !meta.role && state.permissionMode === 'plan') {
+          approvals.set(event.requestId, event);
+          void autoApprovePlan(event).catch(error => { if (approvals.get(event.requestId) === event) { emit({ kind: 'error', message: `자동 계획이 계획을 넘기지 못했습니다: ${error.message}` }); emit(event); setStatus(); } });
           return;
         }
         // A Write request says whether it creates the file or replaces one, so its card can read "새 파일" or "덮어쓰기".
@@ -1597,6 +1615,30 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     orchSuggestOff: () => meta.orchSuggestOff === true,
     // The orchestrator's group figures (orchestration/group.js): its own and its runners' cost and tokens, shown in its status line.
     setGroup(value) { if (meta.role !== 'orchestrator') return; groupView = value ?? null; publishSoon(); },
+    // Plan mode's two helpers (chat-plan.js): `autoPlan` approves each plan by itself, `planHandoff` ({ agent, model, effort? } or null) names the model that builds an approved plan in a chat of its own.
+    async setPlanFlow({ autoPlan, planHandoff }) {
+      live();
+      if (!planFlowAgent(agent)) throw fault('CHAT_UNSUPPORTED', '이 에이전트의 계획 모드에는 승인 단계가 없어 쓸 수 없습니다.', 409);
+      if (meta.role) throw fault('CHAT_UNSUPPORTED', '오케스트레이션 채팅에는 쓸 수 없습니다.', 409);
+      if (autoPlan !== undefined && typeof autoPlan !== 'boolean') throw fault('INVALID_INPUT', '자동 계획 설정을 확인하세요.');
+      if (planHandoff !== undefined && !validPlanHandoff(planHandoff)) throw fault('INVALID_INPUT', '계획서를 전달할 모델을 확인하세요.');
+      if (autoPlan !== undefined) { meta.autoPlan = autoPlan || undefined; state.autoPlan = autoPlan; }
+      if (planHandoff !== undefined) { meta.planHandoff = planHandoff ?? undefined; state.planHandoff = planHandoff; }
+      await saveMeta(); publish();
+    },
+    // The plan being asked for goes to the model set by `planHandoff`: a new chat starts there with the plan and a short digest of what this one learned, and this one stops
+    // without building it (the refusal says why, so the model does not revise the plan).
+    async handoffPlan(requestId) {
+      live();
+      const pending = approvals.get(requestId), target = cleanPlanHandoff(meta.planHandoff);
+      if (!pending || !isPlanRequest(pending) || !child) throw fault('NOT_FOUND', '이미 처리된 승인입니다.', 404);
+      if (!target || !onPlanHandoff) throw fault('INVALID_INPUT', '계획서를 전달할 모델을 먼저 정하세요.');
+      const plan = String(pending.input.plan).trim();
+      const started = await onPlanHandoff({ text: handoffPrompt({ plan, digest: planDigest(events), from: [agent === 'claude' ? 'Claude' : 'Cursor', state.model].filter(Boolean).join(' ') }), target });
+      await chatApi.approve(requestId, { allow: false, handedOff: true });
+      emit({ kind: 'plan_flow', phase: 'handoff', tool: pending.tool, plan, target, chatId: started.id });
+      await chatApi.interrupt().catch(() => {});
+    },
     async dismissOrchSuggest() { meta.orchSuggestOff = true; delete state.orchSuggest; await saveMeta(); publish(); },
     // `adopted`: a chat the user had in a tab, handed to an orchestrator (orchestration/runners.js adopt). The user still reads it, so its prompt keeps their blocks.
     async setRole(role, orch, { adopted = false } = {}) {
@@ -1740,7 +1782,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         const asking = pending.tool === 'AskUserQuestion' && pending.questions;
         const grant = answer.allow !== true ? [] : answer.allowTool === true ? toolSuggestions(pending.tool) : answer.always === true ? always() : [];
         await write(approvalLine(requestId, { allow: answer.allow === true, input: asking && answer.allow ? askUserInput(pending.input, pending.questions, answer.answers) : pending.input,
-          message: pending.tool === 'ExitPlanMode' && answer.message ? planRevision(answer.message) : answer.message ? (asking ? answer.message : refusalWith(answer.message)) : asking ? ASK_SKIPPED : undefined, suggestions: grant, mode: planMode ?? toolMode }));
+          message: answer.handedOff === true ? PLAN_HANDED_OFF : pending.tool === 'ExitPlanMode' && answer.message ? planRevision(answer.message) : answer.message ? (asking ? answer.message : refusalWith(answer.message)) : asking ? ASK_SKIPPED : undefined, suggestions: grant, mode: planMode ?? toolMode }));
         // The CLI keeps a session rule only in its own memory; the chat keeps it too, so a child started later (idle kill, setting change) still has it.
         const rules = agent === 'claude' ? sessionRuleStrings(grant) : [];
         if (answer.allow === true && answer.allowTool === true) { meta.allowTools = [...new Set([...(meta.allowTools ?? []), pending.tool])].slice(-50); void saveMeta().catch(reportStorage); }

@@ -103,6 +103,7 @@ import { detectShells, resolveShell, checkAgents } from './shells.js';
 import { chooseFolder } from './folder-dialog.js';
 import { createFeedbackStore, issueTitle } from './feedback-store.js';
 import { EFFORTS } from './chat-claude.js';
+import { handoffMode } from './chat-plan.js';
 import { runFeedbackDraft, FEEDBACK_MODELS, FEEDBACK_EFFORTS } from './feedback-agent.js';
 import { createFeedbackQueue } from './feedback-queue.js';
 import { DEFAULT_HUB_URL, anonymousDeviceId, fetchAnonymousStatus, postAnonymousFeedback } from './feedback-hub.js';
@@ -577,13 +578,33 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     onEvent: event => { chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); },
     // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
     guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
-    prepare: chatLaunchFiles(dataRoot), recover: () => checkAgents({ force: true }), defaults, chatText,
+    prepare: chatLaunchFiles(dataRoot), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
     onLedger: info => { void ledger.ingestFile(info).catch(error => console.warn(`사용 기록을 남기지 못했습니다: ${error.message}`)); },
     // `!command` runs in the shell the terminal tab uses, with the terminal's environment (plugin additions), not the agent's API keys.
     shell: () => resolveShell(terminalShell), shellEnv: () => pluginEnv(),
     account: () => accounts('claude', project).then(found => found.from === 'direnv' ? found.dir : '') });
   project.chats.set(id, chat);
   return chat;
+}
+// 계획서 전달 (chat-plan.js): the chat the user chose for building an approved plan starts on the model they named, in the same folder, with the plan and a digest as its
+// first message (`by: 'ade'`: a canned request, not the user's own words). Windows with the project add it as a tab, like a chat a plugin opened.
+async function handOffPlan(project, fromId, { text, target }) {
+  const source = project.chats.get(fromId);
+  if (!source) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+  const open = [...project.chats.values()].filter(chat => chat.role() !== 'runner').length + project.openingChats;
+  if (open >= 16) throw fault('CHAT_LIMIT', '프로젝트당 최대 16개 채팅을 지원합니다. 채팅을 닫은 뒤 다시 시도하세요.');
+  const account = agentKeys.defaultId(target.agent);
+  if (!account) throw fault('API_KEY_MISSING', 'API 키가 등록되어 있지 않습니다. 설정 → AI 툴에서 등록하세요.', 409);
+  const here = source.state().cwd, cwd = typeof here === 'string' && here && await fs.stat(here).then(info => info.isDirectory(), () => false) ? here : source.cwd;
+  const id = randomUUID();
+  project.openingChats++;
+  let chat;
+  try { chat = await openChat(project, id, { cwd, agent: target.agent, defaults: { permissionMode: handoffMode(target.agent), model: target.model, ...(target.effort && { effort: target.effort }), auth: agentKeys.authOf(target.agent, account), account } }); }
+  finally { project.openingChats--; }
+  try { await chat.send(text, [], { by: 'ade' }); }
+  catch (error) { await chat.close?.().catch(() => {}); project.chats.delete(id); throw error; }
+  broadcast(project, { type: 'plugin/chat', id, agent: target.agent, cwd });
+  return { id, agent: target.agent };
 }
 // Chats whose agent a previous server left running in the pty-host are opened right away (not when a screen shows them), so their
 // output goes on being handled and stored.
@@ -2129,6 +2150,24 @@ async function route(action, input, project, plugin = null) {
         const merged = Object.fromEntries(Object.entries({ ...all[chat.agent], ...pick }).filter(([, value]) => value != null));
         await writeJson(file, { ...all, [chat.agent]: merged }).catch(() => {});
       }
+      return {};
+    }
+    // 자동 계획 and the model for 계획서 전달 (chat-plan.js): kept in the chat, and remembered per project and agent for the next new chat.
+    case 'chat/plan-flow': {
+      const chat = project.chats.get(input.id);
+      if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+      await chat.setPlanFlow({ autoPlan: input.autoPlan, planHandoff: input.planHandoff });
+      if (!chat.role()) {
+        const file = path.join(project.directory, 'last-picks.json'), all = await readJson(file, {}).catch(() => ({}));
+        const merged = Object.fromEntries(Object.entries({ ...all[chat.agent], ...(input.autoPlan !== undefined && { autoPlan: input.autoPlan }), ...(input.planHandoff !== undefined && { planHandoff: input.planHandoff }) }).filter(([, value]) => value != null && value !== false));
+        await writeJson(file, { ...all, [chat.agent]: merged }).catch(() => {});
+      }
+      return {};
+    }
+    case 'chat/plan-handoff': {
+      const chat = project.chats.get(input.id);
+      if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+      await chat.handoffPlan(text(input.requestId, '승인 ID', 200));
       return {};
     }
     case 'chat/rename': {
