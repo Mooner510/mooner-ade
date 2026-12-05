@@ -172,7 +172,8 @@ function UsageButton({ state, share, align, onSettings, onAccount }: { state: Ch
       <span className="icon material-symbols-outlined" style={{ fontSize: 15 }} aria-hidden="true">{icon}</span>
       {current && <span className="usage-account">{current.label}</span>}
       {/* A key account's name already says it bills the API: only the money follows it. */}
-      <SwapText name={key ? 'API Usage' : share || 'Plan Usage'}>{key ? <>{!current && 'API Usage '}<b className="usage-money">{displayCost(spent, live)}</b></> : share || 'Plan Usage'}</SwapText>
+      {/* With an account named, the words "Plan Usage" say nothing more: the chip shows the measured share once there is one, else only the account. */}
+      <SwapText name={key ? 'API Usage' : share || (current ? '' : 'Plan Usage')}>{key ? <>{!current && 'API Usage '}<b className="usage-money">{displayCost(spent, live)}</b></> : share || (current ? null : 'Plan Usage')}</SwapText>
       <span className="icon material-symbols-outlined usage-caret" style={{ fontSize: 14 }} aria-hidden="true">expand_less</span>
     </button>
     <span ref={pop} id={popId} popover="auto" role="dialog" aria-label="이 채팅의 계정" className="chat-stat-tip usage-panel" onToggle={event => { const toggle = event as unknown as { newState: string; currentTarget: HTMLElement }; setOpen(toggle.newState === 'open'); placeAbove(toggle, align, 8); }}>

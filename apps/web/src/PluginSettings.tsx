@@ -93,7 +93,7 @@ export type PluginsBridge = {
   revoke(id: string, options?: { forget?: boolean }): Promise<PluginsState>; restart(id: string): Promise<PluginsState>;
   action(id: string, action: string, values: Record<string, string>, item?: string): Promise<PluginsState>; openFolder(): Promise<PluginsState>;
   setMcp(id: string, change: { tool?: string; enabled: boolean }): Promise<PluginsState>; refreshTools(id: string): Promise<PluginsState>;
-  pickZip(): Promise<PluginsState>; installZip(file: string): Promise<PluginsState>; onOpen?(listener: () => void): () => void;
+  pickZip(): Promise<PluginsState>; installZip(file: string): Promise<PluginsState>; onOpen?(listener: () => void): () => void; onOpenChat?(listener: (notice: PluginChatNotice) => void): () => void; onNotice?(listener: (notice: PluginChatNotice) => void): () => void;
   checkUpdates?(): Promise<PluginsState>; installUpdate?(id: string, expected?: PluginSelection): Promise<PluginsState>; setUpdateMode?(mode: UpdateMode): Promise<PluginsState>;
   connectGithub?(token: string): Promise<PluginsState>; disconnectGithub?(): Promise<PluginsState>; signInGithub?(): Promise<PluginsState>; cancelSignIn?(): Promise<PluginsState>;
   probeGithub?(): Promise<PluginsState>; openTokenPage?(): Promise<PluginsState>;
@@ -142,6 +142,10 @@ export function usePluginsState() {
 }
 // A plugin's notification was clicked: the app asks for the plugins page.
 export function onPluginsOpen(listener: () => void) { return pluginsBridge()?.onOpen?.(listener) ?? (() => {}); }
+// A notice that names the chat it is about (`level: 'attention'` = the person must act): its click opens that chat, and a warning one marks the chat when it arrives.
+export type PluginChatNotice = { chat: string; projectId?: string; level?: 'attention' };
+export function onPluginChatOpen(listener: (notice: PluginChatNotice) => void) { return pluginsBridge()?.onOpenChat?.(listener) ?? (() => {}); }
+export function onPluginNotice(listener: (notice: PluginChatNotice) => void) { return pluginsBridge()?.onNotice?.(listener) ?? (() => {}); }
 
 // A plugin's own icon (plugin.json `icon`, one SVG): drawn as a CSS mask filled with the text colour, so it follows the theme and the
 // state of the button it sits in like the app's line icons. An image used as a mask runs no script and loads nothing.

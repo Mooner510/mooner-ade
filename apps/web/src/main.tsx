@@ -10,7 +10,7 @@ import { Spotlight } from './Spotlight';
 import { BgAnimTip } from './BgAnimTip';
 import { api, basename, chooseFolder } from './api';
 import { RemotePcDialog, remoteBridge } from './RemotePc';
-import { can, closeRemote, hello, isRemote, onRemoteBack, openEvents, readOnly, remoteClient, remoteVibrate, startDataSaver, type Events } from './transport';
+import { can, closeRemote, isRemote, onRemoteBack, openEvents, readOnly, remoteClient, remoteVibrate, startDataSaver, type Events } from './transport';
 import { useClipboardInbox, WelcomeClipBar } from './ClipboardShare';
 import { setDrawer, useDrawer, useMobile, useSwipeClose, useSwipeOpen, useSwipeOpenChoice, closeDrawer, openDrawer, noKeyboard } from './mobile';
 import { agentNames, defaultSettings, migrateSettings, syncMonacoTheme, TOUR_VERSION, type Settings } from './Editor';
@@ -26,7 +26,7 @@ import { useWindowAttention } from './window-attention';
 import { toast } from './toast';
 import type { PaletteEntry, PaletteHost } from './palette';
 import { AppUpdate } from './AppUpdate';
-import { onPluginsOpen } from './PluginSettings';
+import { onPluginChatOpen, onPluginNotice, onPluginsOpen, type PluginChatNotice } from './PluginSettings';
 import { AppVersion, Modal } from './views';
 import { CacheTimer } from './Panes';
 import { Splash } from './Splash';
@@ -744,6 +744,18 @@ function Shell() {
   // Stable, like the others: an inline arrow was new on every render and made every project's memo(Workspace) render again.
   const openUsage = useCallback(() => setUsageOpen(true), []), openRemotePc = useCallback(() => setRemotePcOpen(true), []);
   useEffect(() => onPluginsOpen(onOpenPlugins), [onOpenPlugins]);
+  // A plugin's notice names the chat it is about: a click opens that chat (the project by its id first, else any project that has the pane),
+  // and a warning-level one marks the chat in the sidebar when it arrives, until the person focuses it.
+  const paneOwner = useCallback((notice: PluginChatNotice) => {
+    const roots = entriesRef.current.map(entry => entry.root), own = roots.filter(root => notice.projectId && statusRef.current[root]?.id === notice.projectId);
+    return [...own, ...roots.filter(root => !own.includes(root))];
+  }, []);
+  useEffect(() => onPluginChatOpen(notice => {
+    for (const root of paneOwner(notice)) if (handles.current.get(root)?.openPane(notice.chat)) { setActiveRoot(root); setMode('ade'); return; }
+  }), [paneOwner, setMode]);
+  useEffect(() => onPluginNotice(notice => {
+    for (const root of paneOwner(notice)) handles.current.get(root)?.flagPane(notice.chat);
+  }), [paneOwner]);
 
   // Dragging only moves a CSS variable; the width is committed to the settings (and saved) once the pointer is released.
   const clampWidth = (value: number) => Math.max(160, Math.min(480, Math.round(value)));
@@ -864,7 +876,6 @@ function Shell() {
   };
 
   // The phone app: leaving for the PC list is the first thing in the drawer, a labelled button apart from the small icons at the bottom.
-  const phoneHome = Boolean(closeRemote && mobile && remoteClient === 'phone');
   return <AppKeysContext.Provider value={appKeysOf(settings)}><div ref={shell} inert={touring} className={`shell ${compact ? 'compact' : ''} ${mobile ? 'mobile' : ''} ${mobile && drawer ? 'drawer-open' : ''}`} style={{ '--rail-w': mobile ? 'min(78vw, 288px)' : compact ? '52px' : `${settings.sidebarWidth}px` } as React.CSSProperties}>
     {mobile && drawer && <button type="button" className="drawer-scrim" aria-label="프로젝트 목록 닫기" onClick={() => setDrawer(false)} />}
     <nav className="projects" aria-label="프로젝트와 탭" data-feedback-region="사이드바" inert={mobile && !drawer}
@@ -877,7 +888,6 @@ function Shell() {
         const pick = target.closest('.orch-side-task, .orch-project') ? 'board' : target.closest('.orch-list .folder-head:not(.orch-archived-row)') && !target.closest('.folder-actions, .folder-chevron') ? 'talk' : '';
         if (pick) { dispatchEvent(new CustomEvent('ade:orch-pane', { detail: pick })); setTimeout(() => setDrawer(false)); }
       }}>
-      {phoneHome && <button type="button" className="m-home" onClick={closeRemote!}><Icon name="arrowLeft" size={16} /><span><b>PC 목록으로</b>{hello?.host?.name && <small>{hello.host.name}에 연결됨</small>}</span></button>}
       {/* The switch between the two screens sits above everything in the sidebar; what waits on the user in the orchestration mode shows on it from either side. */}
       {modes && (compact
         ? <div className="mode-switch mode-switch-compact">

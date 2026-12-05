@@ -173,8 +173,11 @@ export function onMessage(host, message, context) {
       const title = plainText(String(message.title ?? '')).slice(0, 100), body = plainText(String(message.body ?? '')).slice(0, 300);
       if (!title && !body) break;
       host.notices.push(now);
+      // `chat` (+ `projectId`): the chat the notice is about, which a click opens instead of the plugins page. `level: 'attention'`: the person must act (shown as a warning).
+      const chat = typeof message.chat === 'string' && /^[\w.:-]{1,128}$/.test(message.chat) ? message.chat : null;
+      const projectId = chat && typeof message.projectId === 'string' && /^[\w.:-]{1,128}$/.test(message.projectId) ? message.projectId : null;
       // Titled by MoonerADE with the plugin's name, like its dialogs, so it cannot pass for MoonerADE's own.
-      notify({ id: manifest.id, title: `플러그인: ${manifest.name}`, body: [title, body].filter(Boolean).join('\n') });
+      notify({ id: manifest.id, title: `플러그인: ${manifest.name}`, body: [title, body].filter(Boolean).join('\n'), ...chat && { chat, ...projectId && { projectId } }, ...message.level === 'attention' && { level: 'attention' } });
       break;
     }
     case 'storage': {
