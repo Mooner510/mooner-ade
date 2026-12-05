@@ -139,6 +139,7 @@ test('the proposal comes only where orchestration does better: several chats at 
   shown = suggestions([project], orch(), now);
   assert.deepEqual([shown.get(chats[1]).orchId, shown.get(chats[1]).orchTitle, shown.get(chats[1]).working], ['o1', '오케', 3], 'one at work on this project: handed to it');
   assert.equal(suggestions([project], orch(now - SUGGEST.activeMs - 1), now).get(chats[1]).orchId, undefined, 'a board untouched for a day is resting');
+  assert.deepEqual(suggestions([project], orch(now - SUGGEST.activeMs - 1), now).get(chats[1]).orchestrators.map(item => [item.id, item.here]), [['o1', true]], 'a resting orchestrator is still pickable by the user');
   runner.rest(); runner.storedEvents().push(...request('러너 일', ['src/other/a.js']));
   assert.equal(suggestions([project], orch(), now).get(chats[1]).orchId, undefined, 'not at work now');
   // With edits to compare, the chat goes to the orchestrator only when it works where the runners work.
