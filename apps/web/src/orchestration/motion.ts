@@ -58,12 +58,15 @@ export function useLinger(on: boolean, ms: number = MOTION.leave): { shown: bool
 // (a card that left, a group that grew). Places are measured inside the box, so scrolling it moves nothing. Measured after every render of
 // the component that calls it: each list calls it for its own items, so no item is moved twice.
 export function useFlip(box: RefObject<HTMLElement | null>, selector: string) {
-  const places = useRef(new Map<string, { x: number; y: number }>());
+  const places = useRef(new Map<string, { x: number; y: number }>()), order = useRef('');
   useLayoutEffect(() => {
     const root = box.current;
     if (!root) return;
     const origin = root.getBoundingClientRect(), next = new Map<string, { x: number; y: number }>();
-    const reduce = reducedMotion();
+    // Glide only when the items themselves changed (one came, left or changed its place in the list). A card whose text grew or shrank on a refresh
+    // moves everything under it by a few pixels: sliding those again on every refresh is the board shaking, so they just stay where they land.
+    const signature = [...root.querySelectorAll<HTMLElement>(selector)].map(node => node.dataset.flip).join('|'), reduce = reducedMotion() || signature === order.current;
+    order.current = signature;
     for (const node of root.querySelectorAll<HTMLElement>(selector)) {
       const key = node.dataset.flip!, rect = node.getBoundingClientRect();
       const place = { x: rect.left - origin.left + root.scrollLeft, y: rect.top - origin.top + root.scrollTop };
