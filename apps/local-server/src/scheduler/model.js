@@ -5,14 +5,16 @@
 //     service  a script that keeps running until it is turned off (an ssh port forward), any number of instances when `multi`
 //     ade      steps that call ADE's own tools (ade_control, agent_bus) or a plugin's MCP tools, without an AI
 //     chat     an AI chat that gets a fixed prompt: provider, model, effort, mode, account, folder
+//     workflow a graph of other Commands, waits, branches and joins (workflow.js)
 //   once:   for every kind but service: whether a run may start while another still runs, and the cooldown from a run's start
 //   notify: OS (and phone) notice when a run ends well or badly
 // Bypass (every tool call allowed without asking) is the user's own choice: an agent may neither save it nor change a Command that has it.
 import path from 'node:path';
 import { fault } from '../files.js';
+import { cleanWorkflow } from './workflow.js';
 
-export const KINDS = ['shell', 'service', 'ade', 'chat'];
-export const ONCE_KINDS = ['shell', 'ade', 'chat'];
+export const KINDS = ['shell', 'service', 'ade', 'chat', 'workflow'];
+export const ONCE_KINDS = ['shell', 'ade', 'chat', 'workflow'];
 export const AGENTS = ['claude', 'codex', 'cursor'];
 export const MODES = ['plan', 'ask', 'auto', 'bypass'];
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -159,6 +161,7 @@ export function clean(input, { by = 'user', previous = null, newId, now = Date.n
     command.ade = { project: scope.type === 'project' ? '' : folder(ade.project, '대상 프로젝트'), steps: steps.map(step) };
   }
   if (kind === 'chat') command.chat = chat(value.chat, scope, { by, previous });
+  if (kind === 'workflow') command.workflow = cleanWorkflow(value.workflow);
   return command;
 }
 

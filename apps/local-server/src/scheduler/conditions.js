@@ -1,0 +1,129 @@
+// The conditions of a workflow's branch and "wait until" nodes (docs/SCHEDULER.md "워크플로"): a form, not code. A group joins its items with AND
+// or OR (groups nest three deep); an item reads one thing and compares it.
+//   step.status   a step's result: done, failed, timeout, stopped, skipped     step.exit    its exit code
+//   step.output   what it printed                                            step.answer  an AI chat step's last answer
+//   step.json     a value at `path` (a.b[0].c) in its output read as JSON     var          a workflow variable
+//   service.on    whether a service Command runs now                          port.open    whether host:port accepts a connection
+//   file.exists   whether a path exists                                       time         the time of day, HH:MM          weekday  0 (Sun)~6
+// Comparisons: eq, ne, contains, regex, gt, gte, lt, lte, in (a comma list), true, false (the yes/no subjects).
+import fs from 'node:fs/promises';
+import net from 'node:net';
+import path from 'node:path';
+import { fault } from '../files.js';
+import { wallOf } from './cron.js';
+
+export const SUBJECTS = ['step.status', 'step.exit', 'step.output', 'step.answer', 'step.json', 'var', 'service.on', 'port.open', 'file.exists', 'time', 'weekday'];
+export const OPS = ['eq', 'ne', 'contains', 'regex', 'gt', 'gte', 'lt', 'lte', 'in', 'true', 'false'];
+const YES_NO = ['service.on', 'port.open', 'file.exists'];
+const NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/, ID = /^[A-Za-z0-9-]{8,64}$/, JSON_PATH = /^[A-Za-z0-9_$.\[\]-]{1,200}$/;
+const bad = message => fault('INVALID_INPUT', message);
+// A regex the user wrote in a condition. It runs on the server's one thread, so one that can run away (a repeat inside a repeat, like (a+)+) or an
+// overlong one is refused when the workflow is saved and never run: the same check guards both places.
+const REGEX_LONGEST = 200, REPEAT_IN_REPEAT = /\([^)]*[+*}][^)]*\)\s*[+*{]/;
+function userRegex(source) {
+  const text = String(source ?? '');
+  if (text.length > REGEX_LONGEST || REPEAT_IN_REPEAT.test(text)) return null;
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- the pattern is the workflow author's own, capped at 200 characters, and refused above when it nests repeats (ReDoS)
+  try { return new RegExp(text); } catch { return null; }
+}
+const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+
+function cleanItem(value) {
+  const input = object(value), subject = input.subject;
+  if (!SUBJECTS.includes(subject)) throw bad('조건의 대상을 고르세요.');
+  const op = YES_NO.includes(subject) ? (input.op === 'false' ? 'false' : 'true') : input.op;
+  if (!OPS.includes(op) || (!YES_NO.includes(subject) && (op === 'true' || op === 'false'))) throw bad('조건의 비교 방법을 고르세요.');
+  const item = { subject, op };
+  if (subject.startsWith('step.')) { if (!NAME.test(input.step ?? '')) throw bad('조건이 읽을 단계 이름을 고르세요.'); item.step = input.step; }
+  if (subject === 'step.json') { if (!JSON_PATH.test(input.path ?? '')) throw bad('JSON 경로를 입력하세요(예: data.items[0].id).'); item.path = input.path; }
+  if (subject === 'var') { if (!NAME.test(input.var ?? '')) throw bad('조건이 읽을 변수 이름을 입력하세요.'); item.var = input.var; }
+  if (subject === 'service.on') { if (!ID.test(input.commandId ?? '')) throw bad('조건이 볼 지속 실행 Command를 고르세요.'); item.commandId = input.commandId; }
+  if (subject === 'port.open') {
+    const port = Number(input.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw bad('포트는 1에서 65535 사이입니다.');
+    item.port = port; item.host = typeof input.host === 'string' && /^[A-Za-z0-9.:-]{1,253}$/.test(input.host) ? input.host : '127.0.0.1';
+  }
+  if (subject === 'file.exists') {
+    if (typeof input.file !== 'string' || !path.isAbsolute(input.file) || input.file.includes('\0')) throw bad('파일 경로는 절대 경로여야 합니다.');
+    item.file = path.normalize(input.file);
+  }
+  if (op === 'regex' && !userRegex(input.value)) throw bad('정규식이 올바르지 않거나 너무 깁니다(200자까지, 반복 안의 반복은 쓸 수 없습니다).');
+  if (subject === 'time' && op !== 'eq' && op !== 'ne' && !['gt', 'gte', 'lt', 'lte'].includes(op)) throw bad('시각은 같음, 다름, 크기 비교만 됩니다.');
+  if (subject === 'time' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(input.value ?? ''))) throw bad('시각은 HH:MM으로 입력하세요.');
+  if (!YES_NO.includes(subject)) item.value = String(input.value ?? '').slice(0, 2000);
+  return item;
+}
+
+// { mode: 'and' | 'or', items: [item | group] }: an empty group is true.
+export function cleanCondition(value, depth = 0) {
+  const input = object(value), items = Array.isArray(input.items) ? input.items : [];
+  if (depth > 3) throw bad('조건 묶음은 세 단계까지 넣을 수 있습니다.');
+  if (items.length > 20) throw bad('한 묶음에는 조건을 20개까지 넣을 수 있습니다.');
+  return { mode: input.mode === 'or' ? 'or' : 'and', items: items.map(item => object(item).items ? cleanCondition(item, depth + 1) : cleanItem(item)) };
+}
+// The step names a condition reads, to check they exist.
+export const conditionSteps = condition => condition.items.flatMap(item => item.items ? conditionSteps(item) : item.step ? [item.step] : []);
+
+export function jsonAt(text, at) {
+  let value;
+  try { value = JSON.parse(String(text ?? '').trim()); } catch { return undefined; }
+  // Only a value's own keys are followed: `__proto__`, `constructor` and the like answer undefined.
+  for (const part of at.replace(/\[(\d+)\]/g, '.$1').split('.').filter(Boolean)) {
+    if (value === null || typeof value !== 'object' || !Object.hasOwn(value, part)) return undefined;
+    value = Reflect.get(value, part);
+  }
+  return value;
+}
+const portOpen = (host, port, ms = 800) => new Promise(resolve => {
+  const socket = net.connect({ host, port });
+  const done = value => { socket.destroy(); resolve(value); };
+  socket.setTimeout(ms, () => done(false)); socket.once('connect', () => done(true)); socket.once('error', () => done(false));
+});
+
+function compare(actual, op, expected) {
+  const text = actual === undefined || actual === null ? '' : typeof actual === 'string' ? actual : JSON.stringify(actual);
+  const a = Number(text), b = Number(expected), numbers = text.trim() !== '' && String(expected).trim() !== '' && Number.isFinite(a) && Number.isFinite(b);
+  switch (op) {
+    case 'eq': return numbers ? a === b : text.trim() === String(expected).trim();
+    case 'ne': return numbers ? a !== b : text.trim() !== String(expected).trim();
+    case 'contains': return text.includes(String(expected));
+    case 'regex': return userRegex(expected)?.test(text) ?? false;
+    case 'in': return String(expected).split(',').map(item => item.trim()).includes(text.trim());
+    case 'gt': return numbers ? a > b : text > String(expected);
+    case 'gte': return numbers ? a >= b : text >= String(expected);
+    case 'lt': return numbers ? a < b : text < String(expected);
+    case 'lte': return numbers ? a <= b : text <= String(expected);
+    default: return false;
+  }
+}
+
+// `context`: { steps: { name: { status, exit, output, answer } }, vars, now(), zone, isRunning(commandId) }.
+export async function evaluate(condition, context) {
+  const results = [];
+  for (const item of condition.items) {
+    const value = item.items ? await evaluate(item, context) : await evaluateItem(item, context);
+    if (condition.mode === 'or' && value) return true;
+    if (condition.mode === 'and' && !value) return false;
+    results.push(value);
+  }
+  return condition.mode === 'and' ? true : results.length === 0;
+}
+async function evaluateItem(item, context) {
+  const step = item.step ? context.steps[item.step] : undefined;
+  if (YES_NO.includes(item.subject)) {
+    const yes = item.subject === 'service.on' ? Boolean(context.isRunning(item.commandId))
+      : item.subject === 'port.open' ? await portOpen(item.host, item.port)
+      : await fs.access(item.file).then(() => true, () => false);
+    return item.op === 'true' ? yes : !yes;
+  }
+  const wall = item.subject === 'time' || item.subject === 'weekday' ? wallOf(context.now(), context.zone) : null;
+  const actual = item.subject === 'step.status' ? step?.status ?? 'none'
+    : item.subject === 'step.exit' ? step?.exit ?? ''
+    : item.subject === 'step.output' ? step?.output ?? ''
+    : item.subject === 'step.answer' ? step?.answer ?? ''
+    : item.subject === 'step.json' ? jsonAt(step?.output, item.path)
+    : item.subject === 'var' ? context.vars[item.var] ?? ''
+    : item.subject === 'time' ? `${String(wall.hour).padStart(2, '0')}:${String(wall.minute).padStart(2, '0')}`
+    : String(wall.weekday);
+  return compare(actual, item.op, item.value);
+}

@@ -15,6 +15,7 @@ import { fault, serial } from '../files.js';
 import { clean, LIMITS } from './model.js';
 import { cleanSchedule, SCHEDULE_LIMITS } from './schedule.js';
 import { cleanPlacement, PLACEMENT_LIMITS } from './placements.js';
+import { workflowLoop } from './workflow.js';
 
 export const RETENTION = { runs: 200, outputBytes: 1024 * 1024 };
 const ID = /^[A-Za-z0-9-]{8,64}$/;
@@ -84,6 +85,13 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
       const list = await commands(), previous = typeof input?.id === 'string' ? list.find(item => item.id === input.id) ?? null : null;
       if (!previous && list.length >= LIMITS.commands) throw fault('SCHED_LIMIT', `Command는 ${LIMITS.commands}개까지 만들 수 있습니다.`, 409);
       const made = clean(input, { by, previous, newId, now: now() });
+      if (made.kind === 'workflow') {
+        const known = new Set(list.map(item => item.id));
+        const missing = made.workflow.nodes.find(node => node.type === 'command' && !known.has(node.commandId));
+        if (missing) throw fault('INVALID_INPUT', `단계 "${missing.name}"이(가) 실행할 Command가 없습니다.`);
+        const loop = workflowLoop(made, list);
+        if (loop) throw fault('INVALID_INPUT', `워크플로가 자기 자신을 실행하게 됩니다: ${loop.join(' → ')}`);
+      }
       const next = previous ? list.map(item => item.id === made.id ? made : item) : [...list, made];
       await save(file('commands.json'), next); cache.commands = next;
       return made;
@@ -91,6 +99,8 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
     remove: (id, { by = 'user' } = {}) => write(async () => {
       const found = await need(id);
       if (by === 'agent' && found.chat?.mode === 'bypass') throw fault('FORBIDDEN', 'Bypass 모드인 Command는 사용자만 지울 수 있습니다.', 403);
+      const user = (await commands()).find(item => item.kind === 'workflow' && item.id !== id && item.workflow.nodes.some(node => node.type === 'command' && node.commandId === id));
+      if (user) throw fault('SCHED_IN_USE', `워크플로 "${user.name}"이(가) 이 Command를 씁니다. 그 단계를 먼저 빼세요.`, 409);
       const next = (await commands()).filter(item => item.id !== id);
       await save(file('commands.json'), next); cache.commands = next;
       const gone = (await schedules()).filter(item => item.commandId === id);
