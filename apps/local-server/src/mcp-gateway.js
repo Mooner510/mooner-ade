@@ -10,7 +10,7 @@ import { killAgentTree, stopAgentsOnExit, trackAgent } from './agent-tree.js';
 // A stdio MCP server is started by whoever uses it, so every chat used to start (and keep) its own copy of every plugin's server: a dozen chats meant dozens of
 // idle Node processes. The gateway starts a server once, on the first call, speaks to it over stdio, and serves the chats over HTTP (/mcp/<name>); a server nobody
 // has called for a while is stopped and starts again on the next call. The folder is part of the key because a stdio server runs in the folder of the agent that
-// starts it, and servers do read it. What chats never learn nor tell: the server gets no chat id (it was never given one), only the same environment as before.
+// starts it, and servers do read it. The server has no chat of its own (no chat environment); it learns which chat a call comes from only through `_meta["ade/chat"]` of that call (see withChat).
 //
 // Every plugin stdio server goes through it, so chats share the server's memory (there is no per-server switch: one MCP process per folder is the rule). Not shared:
 // a `chatOnly` server (it needs to know its chat, and a plugin that keeps per-chat state must say so with it) and terminals (they outlive the app).
@@ -127,7 +127,17 @@ export function createMcpGateway({ env = () => process.env, spawnProcess = spawn
     runners.set(key, run);
     return run;
   }
-  async function route(message, { path: urlPath, cwd }) {
+  // Which chat asked, as the server may read it from a tools/call: `params._meta["ade/chat"] = { id, projectId, agent }` (from the headers ADE wrote into that
+  // chat's own MCP config). Whatever the caller put under that key is dropped first, so only ADE's value arrives.
+  function withChat(message, self) {
+    if (message.method !== 'tools/call' || !message.params || typeof message.params !== 'object') return message;
+    const { 'ade/chat': _claimed, ...meta } = message.params._meta && typeof message.params._meta === 'object' ? message.params._meta : {};
+    const chat = self?.chatId && self?.projectId ? { 'ade/chat': { id: self.chatId, projectId: self.projectId, ...(self.agent && { agent: self.agent }) } } : {};
+    const merged = { ...meta, ...chat };
+    const { _meta: _old, ...params } = message.params;
+    return { ...message, params: Object.keys(merged).length ? { ...params, _meta: merged } : params };
+  }
+  async function route(message, { path: urlPath, cwd, self }) {
     const name = urlPath.split('/')[2] ?? '', spec = specs.get(name);
     if (message.id === undefined) return null;
     if (!spec) return reply(message, failure(-32601, 'Unknown MCP server.'));
@@ -138,7 +148,7 @@ export function createMcpGateway({ env = () => process.env, spawnProcess = spawn
       const problem = await run.ensure();
       return reply(message, problem ?? (run.init ? { result: run.init } : failure(-32603, `${name}: MCP 서버가 멈췄습니다. 다시 시도하세요.`)));
     }
-    return run.call(message);
+    return run.call(withChat(message, self));
   }
   return {
     // Listens on the port and token of the last start (kept in `linkFile`) when they are free, so a chat that outlived the server still reaches it.

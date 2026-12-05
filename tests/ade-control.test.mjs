@@ -114,9 +114,14 @@ test('ADE control: tools reach the window and settings of the calling chat\'s pr
   const toasts = () => host.log.filter(message => message.type === 'notify');
   assert.deepEqual((await client.tool('ade_notify', { message: '서버에서\n실행해 주세요: sudo bash /home/ai/handoff/x.sh' })).done, 'notify');
   assert.deepEqual([toasts()[0].title, toasts()[0].body], ['Work 채팅이 기다립니다', '서버에서 실행해 주세요: sudo bash /home/ai/handoff/x.sh']);
+  // The click opens the asking chat; level 'attention' is only sent when asked for, and an unknown level is refused before it counts.
+  assert.ok(toasts()[0].chat && toasts()[0].projectId);
+  assert.equal(toasts()[0].level, undefined);
+  assert.match((await client.tool('ade_notify', { message: '값', level: 'urgent' })).error, /level must be/);
   assert.match((await client.tool('ade_notify', { message: '' })).error, /1 to 200/);
   assert.match((await client.tool('ade_notify', { message: 'x'.repeat(201) })).error, /1 to 200/);
-  await client.tool('ade_notify', { message: '둘' }); await client.tool('ade_notify', { message: '셋' });
+  await client.tool('ade_notify', { message: '둘', level: 'attention' }); await client.tool('ade_notify', { message: '셋' });
+  assert.equal(toasts()[1].level, 'attention');
   assert.match((await client.tool('ade_notify', { message: '넷' })).error, /Too many/);
   assert.equal(toasts().length, 3, 'refused ones show nothing');
 
