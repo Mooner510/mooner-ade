@@ -77,8 +77,8 @@
 .sched-log-steps li[data-tone=fail] { color: var(--error); }
 .sched-output { margin: 0; min-height: 120px; max-height: 480px; overflow: auto; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
 
-/* the sidebar list */
-.sched-list { list-style: none; margin: 0; padding: 0 6px; display: flex; flex-direction: column; gap: 1px; overflow-y: auto; }
+/* the sidebar list: it fills the height like the project tree, so the sidebar foot stays at the bottom */
+.sched-list { flex: 1; min-height: 0; list-style: none; margin: 0; padding: 0 6px 8px; display: flex; flex-direction: column; gap: 1px; overflow-y: auto; }
 .sched-list-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--fg); text-align: left; font-size: 13px; }
 .sched-list-row:hover { background: var(--hover); }
 .sched-list-row[aria-current] { background: var(--selected); }
