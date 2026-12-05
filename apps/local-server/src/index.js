@@ -55,6 +55,7 @@ import { chatLaunchFiles } from './chat-launch-files.js';
 import { toolsFor, callTool } from './orchestration/tools.js';
 import { createOrchStore } from './orchestration/store.js';
 import { createGroup } from './orchestration/group.js';
+import { createAutoName } from './orchestration/autoname.js';
 import { createReports } from './orchestration/reports.js';
 import { appFrameCsp, appFrameHtml, appUrl } from './orchestration/app-frame.js';
 import { createOrchRoutes } from './orchestration/routes.js';
@@ -574,7 +575,7 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     accounts: chatAccounts(agent), trusted: () => mcpTrust[agent] ?? [], idleCompact: () => idleCompactSetting, spend: apiSpend,
     // The chat's own account decides its plan usage and limits: two chats of one project on different accounts read different numbers.
     readUsage: (provider, options) => verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: project.chats.get(id)?.accountId?.() ?? undefined }), cursorModels: agent === 'cursor' ? dir => cursorModels.bind(cursorModels.key(dir, agentKeys.signature('cursor'))) : null,
-    onEvent: event => { chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); },
+    onEvent: event => { chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, state); },
     // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
     guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
     prepare: chatLaunchFiles(dataRoot), recover: () => checkAgents({ force: true }), defaults, chatText,
@@ -635,6 +636,7 @@ async function moveOffLegacyModel(entry, chat) {
     await chat.set({ ...(wanted.model && { model: wanted.model }), effort: wanted.effort });
   await writeJson(file, [...done, entry.chatId].slice(-200));
 }
+const orchAutoName = createAutoName({ store: orchStore, host: { changed: () => orchChanged() } });
 const orchHost = {
   settings: () => orchSettings,
   // A chat of a project the window names (orch/promote, orch/detach, the suggestion card).
@@ -829,6 +831,7 @@ const orchQueue = createQueue({ root: path.join(dataRoot, 'orchestration'), stor
   usage: orchUsage,
   defaultAccount: agent => agentKeys.defaultId(agent),
   note: (orchId, key, line) => orchRunners.waker.note(orchId, key, line),
+  fold: (orchId, fromTask, intoTask) => orchLedger.fold(orchId, fromTask, intoTask),
   changed: orchChanged
 } });
 const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners, reports: orchReports, notes: orchNotes, claims: orchClaims, queue: orchQueue, limits: orchLimits });

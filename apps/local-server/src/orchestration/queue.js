@@ -14,6 +14,7 @@
 //     usage(agent, account, { force })  -> the provider's reading for an account (usage.js status)
 //     defaultAccount(agent)             -> the account new chats of an agent start on
 //     note(orchId, key, line)           a line for the orchestrator's next notice (wake.js)
+//     fold(orchId, fromTask, intoTask)  the board's task of a merged job goes into the other's (ledger.js fold)
 //     changed(events?)                  tells the windows
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -149,6 +150,28 @@ export function createQueue({ root, store, host, now = Date.now, newId = randomU
       await arm(); host.changed();
       return { job: item.id, status: 'cancelled' };
     },
+    // queue_merge: one waiting runner_start goes into another (same project): the runner that gets it carries every requirement of both, the folded job
+    // is cancelled and its board task is folded into the other's, so nothing is lost and nothing is on the board twice.
+    async merge(orchId, args) {
+      const from = await mine(orchId, args.job), into = await mine(orchId, args.into_job);
+      if (from.id === into.id) throw fault('INVALID_INPUT', '"job" and "into_job" must be two different jobs.');
+      for (const item of [from, into]) {
+        if (item.status !== 'waiting') throw fault('NOT_FOUND', 'A job that is no longer waiting cannot be merged.', 404);
+        if (item.action.tool !== 'runner_start') throw fault('INVALID_INPUT', 'Only waiting runner_start jobs can be merged. For a runner_send job, cancel it and send the text to the runner you chose.');
+      }
+      if (from.action.args.project !== into.action.args.project) throw fault('INVALID_INPUT', 'Both jobs must start in the same project. Work in different projects is not merged.');
+      const a = String(into.action.args.task ?? ''), b = String(from.action.args.task ?? ''), label = clip(from.note, 120);
+      const task = `${a}\n\n--- Also, merged from the job "${label}": every requirement below counts as much as the ones above ---\n${b}`;
+      if (task.length > 20_000) throw fault('INVALID_INPUT', 'The merged task would be longer than 20000 characters. Merge less, or keep them apart.');
+      const keep = into.action.args.task_id ?? null, drop = from.action.args.task_id ?? null, taskId = keep ?? drop;
+      const note = clip(`${into.note} + ${from.note}`, 200);
+      await edit(list => [list.map(item => item.id === into.id ? { ...item, note, dueAt: Math.min(item.dueAt, from.dueAt), action: { tool: 'runner_start', args: { ...item.action.args, task, ...(taskId && { task_id: taskId }) } } }
+        : item.id === from.id ? { ...item, status: 'cancelled', ranAt: now() } : item), null]);
+      if (keep && drop && keep !== drop) await Promise.resolve(host.fold?.(orchId, drop, keep)).catch(() => {});
+      await store.journal(orchId, { kind: 'queue', job: from.id, status: 'merged', note: clip(`${label} -> ${into.id.slice(0, 8)}`, 200) }).catch(() => {});
+      await arm(); host.changed();
+      return { job: into.id, merged: from.id, note: 'The folded job is cancelled and its task is on the one that goes on. Tell the user in one line what was merged.' };
+    },
     // The user in the window: cancel a job (its orchestrator is told), or run it now without waiting for its window.
     async cancelByUser(orchId, id) {
       const done = await api.cancel(orchId, id), item = (await all()).find(other => other.id === done.job);
@@ -177,7 +200,9 @@ export function createQueue({ root, store, host, now = Date.now, newId = randomU
       });
       await store.journal(orchId, { kind: 'queue', job: made.id, status: 'waiting', note: made.note, slot: true });
       await arm();
-      return { job: made.id, position };
+      // Other starts that wait in the same project: candidates to merge with (queue_merge) instead of a second runner for the same code.
+      const similar = (await all()).filter(item => item.orchId === orchId && item.status === 'waiting' && item.id !== made.id && item.action.tool === 'runner_start' && item.action.args.project === args.project).map(item => ({ job: item.id, note: item.note }));
+      return { job: made.id, position, ...(similar.length && { similar }) };
     },
     // A place came free (a runner parked, retired, or done): the starts that wait for one run now, oldest first.
     async slotFreed(orchId) {
@@ -214,5 +239,6 @@ export function createQueue({ root, store, host, now = Date.now, newId = randomU
     ['action', 'args', 'note'], (orchId, args) => api.add(orchId, args));
   tool('queue_list', 'Your queued jobs: what waits (with when it is due and what it waits for) and the last ones that ran, failed or were cancelled.', {}, [], orchId => api.list(orchId), { readOnlyHint: true });
   tool('queue_cancel', 'Cancel a queued job that still waits. job: its id from queue_list (or its first 4+ characters).', { job: { type: 'string' } }, ['job'], (orchId, args) => api.cancel(orchId, args.job));
+  tool('queue_merge', 'Merge two waiting runner_start jobs of the same project into one, so one runner does both and no place is used twice. job is folded into into_job (ids from queue_list, or the "similar" candidates a queued runner_start returned): the task text of both is kept whole, the folded job is cancelled and its board task is folded into the other. Use it when the jobs touch the same files or topic; never for unrelated work.', { job: { type: 'string' }, into_job: { type: 'string' } }, ['job', 'into_job'], (orchId, args) => api.merge(orchId, args));
   return api;
 }
