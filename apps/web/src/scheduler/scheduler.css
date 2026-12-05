@@ -188,6 +188,8 @@ dialog.sched-confirm { width: min(400px, 92vw); padding: 18px; background: var(-
 /* top bar: its own joined group, like .bar-tools */
 .quick-top { height: 28px; padding: 0 2px; margin-right: 6px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); -webkit-app-region: no-drag; app-region: no-drag; }
 .quick-status { margin-right: 6px; }
+.quick-widget-toggle { margin-right: 6px; }
+.quick-widget-toggle[data-off] { color: var(--accent); }
 .statusbar .quick-run { height: 20px; padding: 0 5px; }
 .pane-actions .quick-bar { margin-right: 4px; padding-right: 4px; border-right: 1px solid var(--border); }
 .pane-actions .quick-run { height: 20px; padding: 0 4px; }

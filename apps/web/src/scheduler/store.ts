@@ -52,7 +52,8 @@ export type Schedule = {
 export type ScheduleStatus = { next: number | null; text: string; used: number; ended: { at: number; reason: string } | null; backlog: number; lastRun: { id: string; at: number; status: RunStatus } | null };
 export type Where = 'top' | 'status' | 'sidebar' | 'composer' | 'pane' | 'board' | 'widget';
 // Where a quick-run control sits (server placements.js): a widget has its spot and size in pixels, a board tile its size in grid cells.
-export type Placement = { id: string; kind: 'command' | 'inline'; ref: string; where: Where; order: number; x?: number; y?: number; w?: number; h?: number; folded?: boolean };
+export type Corner = 'tl' | 'tr' | 'bl' | 'br';
+export type Placement = { id: string; kind: 'command' | 'inline'; ref: string; where: Where; order: number; corner?: Corner; x?: number; y?: number; w?: number; h?: number; folded?: boolean };
 // An inline plugin (server inline.js): a page the user wrote, kept as a file; its HTML is read on its own (`sched/inline/get`).
 export type InlinePlugin = { id: string; name: string; size: number; createdAt: number; updatedAt: number };
 export type SchedState = { commands: Command[]; summary: Record<string, Summary>; schedules: Schedule[]; scheduleStatus: Record<string, ScheduleStatus>; placements: Placement[]; inline: InlinePlugin[]; zone: string };
