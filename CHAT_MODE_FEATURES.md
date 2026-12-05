@@ -728,7 +728,7 @@ API 키는 설정 › AI 툴 › Claude Code·Codex·Cursor CLI 탭에서 한 �
 | 채팅 탭 화면 | `apps/web/src/ChatPane.tsx` |
 | 질문 카드 | `apps/web/src/QuestionCard.tsx` |
 | 채팅 키(카드·대화 이동·찾기·복사)와 안내 | `apps/web/src/ChatKeys.tsx`, `chat-keys.ts`(판정), `ChatFind.tsx`·`chat-find.ts`(찾기), `chat-slash.ts`(슬래시 순서), `chat-hints.ts`(팁·안내문·시작 화면 문구), `chat-key-guide.ts`(키 목록), `chat-keys.css` |
-| 제한 카드(`/limit`) | `apps/web/src/LimitCard.tsx` |
+| 채팅별 제한(상태줄 버튼과 설정 패널) | `apps/web/src/LimitButton.tsx`, 서버 `chat.js`의 `setLimit`, 규칙 `chat-limit.js` |
 | 세션 통계 모달 | `apps/web/src/ChatStats.tsx` |
 | 캐시 타이머 | `apps/web/src/CacheTimer.tsx` |
 | 사용량 기여도 | `apps/web/src/usage-share.ts`, `apps/web/src/use-usage-share.ts` |

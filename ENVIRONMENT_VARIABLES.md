@@ -6,7 +6,7 @@
 |---|---|---|
 | `ADE_PORT` | 사용 가능한 임의 포트 | 서버는 항상 `127.0.0.1`에 바인딩. |
 | `ADE_DATA_DIR` | OS별 앱 데이터 경로 | 열린 프로젝트·레이아웃·설정, 터미널 세션 기록, 저장소 worktree 저장 |
-| `ADE_NODE` | `node` | Electron이 로컬 서버·PTY 호스트를 실행할 시스템 Node |
+| `ADE_NODE` | 설치된 앱은 번들 Node, 소스 실행은 `node` | Electron이 로컬 서버·PTY 호스트를 실행할 Node. `pnpm dev`의 런처는 자기 실행 파일을 넣음. 키체인 도우미를 쓰는 macOS 설치본에서는 지워짐 |
 | `ADE_DEV` | 꺼짐 | `1`이면 로컬 서버가 Vite를 같은 출처에서 제공. `pnpm dev`가 설정 |
 | `ADE_DEV_TOKEN` | 없음 | `ADE_DEV=1`일 때만 유효한 64자리 16진수. 접속 토큰과 세션 쿠키를 고정해, 서버가 재시작돼도 주소와 로그인이 유지된다. 설정하지 않으면 매번 새 토큰이 발급된다. 서버가 환경에서 지워 터미널에 전달되지 않는다. |
 | `CHROME_PATH` | OS의 일반 설치 경로 탐색 | E2E용 Chrome/Chromium 실행 파일 |
@@ -23,6 +23,21 @@
 | `ADE_HUB_URL` | `https://ade-hub.mooner510.kr` | 로그인 없이 보내는 피드백([피드백 요청](docs/ARCHITECTURE.md#피드백-요청))과 [플러그인 마켓·Hub 업데이트](docs/PLUGINS.md#hub-마켓)가 가는 MoonerADE Hub 주소. 서버와 앱 main이 읽습니다. 마켓은 https 주소(개발 중에는 이 PC의 http)만 받습니다 |
 | `ADE_FEEDBACK_ANONYMOUS` | 켜짐 | `0`이면 로그인 없는 피드백 제출을 끕니다. 제출 가능한 플러그인 계정이 없으면 피드백 제출을 할 수 없게 됩니다 |
 | `ADE_NVIDIA_CHECK` | 켜짐 | Windows에서 시작 후 GPU 프로세스에 NVIDIA RTX HDR 모듈(`nvppex.dll`)이 붙었는지 확인하고, 붙었으면 드라이버 설정으로 끄자고 묻습니다. `0`이면 확인하지 않습니다 |
+| `ADE_CHAT_KEY` | 없음 | 서버가 채팅의 프로젝트·채팅 id에 서명해 넣는 값. 오케스트레이터 도구가 다른 채팅 행세와 진짜 호출을 구별한다. 직접 설정하지 않음 |
+| `ADE_MCP_SHARE` | 켜짐 | `0`이면 플러그인의 stdio MCP 서버를 프로젝트 폴더당 하나로 공유하지 않고 채팅마다 따로 띄운다 |
+| `ADE_MCP_HIDE` | 없음 | 줄바꿈으로 구분한 MCP 도구 이름. MCP 필터가 이 도구를 목록에서 숨긴다. ADE가 넘김, 직접 설정하지 않음 |
+| `ADE_NO_AGENT_PROBE` | 꺼짐 | `1`이면 서버 시작 때 Cursor 모델 목록을 읽지 않는다. 테스트용 |
+| `ADE_FEEDBACK_STATUS` / `ADE_FEEDBACK_STATUS_MS` / `ADE_FEEDBACK_STATUS_FIRST_MS` | 켜짐 / 기본 간격 / 기본 대기 | `ADE_FEEDBACK_STATUS=0`이면 제출한 피드백의 진행 상황을 Hub에 묻지 않는다. 나머지 둘은 묻는 간격과 첫 확인까지의 대기(ms), 테스트용 |
+| `ADE_HAPTIC` | 설치본의 `runtime/haptic` | macOS 트랙패드 햅틱 도우미 실행 파일. 개발 런처가 넘김 |
+| `ADE_SIGN_IDENTITY` | 없음(ad-hoc 서명) | macOS 번들에 서명할 키체인 인증서 이름. [MAC_SIGNING](docs/MAC_SIGNING.md) |
+| `ADE_REACT_DEV` | 꺼짐 | `1`이면 `pnpm dev`에서 React 개발 빌드(경고 포함)를 쓴다. 기본은 운영 빌드 |
+| `ADE_PERF_COUNT` | 꺼짐 | `1`이면 서버가 동작과 메시지 종류별 횟수를 센다(`scripts/perf/census.mjs`용) |
+| `ADE_VERIFY_PLUGINS` | 꺼짐 | `ADE_DEV=1`과 함께 `1`이면 개발 서버가 `VERIFY_PLUGIN_DIR`의 검증용 플러그인을 읽는다. 검증 전용 |
+| `ADE_REMOTE_NO_BROWSER` | 꺼짐 | 설정하면 원격 연결 승인 페이지를 브라우저로 열지 않는다. 테스트용 |
+| `ADE_PLUGIN_UPDATE_TEST_API` | 없음 | 플러그인 업데이트가 조회할 GitHub API를 이 컴퓨터(`127.0.0.1`·`localhost`)의 가짜 서버로 바꾼다. 테스트용 |
+| `ADE_PLUGIN_UPDATE_TEST_FIRST_MS` | 기본 대기 | 플러그인 업데이트 첫 확인까지의 대기(ms). 테스트용 |
+| `ADE_TEST_SLOTS` / `ADE_TEST_WAIT_MINUTES` | CPU에 맞춘 값 / `30` | `scripts/test.mjs`가 동시에 돌 테스트 실행 수와, 자리가 날 때까지 기다리는 최대 시간(분). 넘으면 자리 없이 시작한다 |
+| `ADE_TEST_KEYCHAIN_LOG` / `ADE_TEST_KEYCHAIN_SLOW` | 없음 | `scripts/verify/t-update-keychain.mjs` 전용(키체인 호출 기록 파일, `1`이면 느린 응답 흉내) |
 | `ELECTRON_NO_ATTACH_CONSOLE` | 없음 | Windows에서 Electron은 자신을 띄운 PowerShell·cmd 창의 콘솔에 붙어, 그 창을 닫으면 앱도 같이 종료됩니다. 이 변수가 있으면 붙지 않습니다. 업데이트 도우미와 `install-windows.ps1`이 새 앱을 띄울 때만 넣고, 콘솔에 붙은 채 시작한 앱은 이 변수를 넣은 복사본으로 다시 시작하며, 앱은 시작하자마자 환경에서 지워 터미널에는 전달되지 않습니다. 직접 설정하지 않습니다 |
 | `ELECTRON_ENABLE_LOGGING` | 없음 | 패키지 앱을 터미널에서 직접 실행해 Chromium 로그를 보고 싶을 때(`--enable-logging`도 같음). 이때는 앱이 그 콘솔에서 분리되지 않고 붙은 채 실행되므로 창을 닫으면 앱도 종료됩니다 |
 
