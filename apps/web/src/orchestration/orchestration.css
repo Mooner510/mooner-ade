@@ -593,3 +593,9 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-suggest-actions button { height: 30px; padding: 0 14px; }
 .orch-suggest[aria-busy] { opacity: .7; }
 .pane-orch { flex: none; display: inline-flex; align-items: center; color: var(--accent); }
+
+.orch-dash-loading { margin: 0; padding: 18px 4px; color: var(--muted); font-size: 13px; }
+/* The conversation floats over the board: a runner's panel and its backdrop stop above its composer, so the composer stays usable while a runner is read. */
+/* The composer's own height (--orch-dock-h) plus the gap it keeps under itself (16px), then a little air. */
+.orch-body[data-float] .orch-drawer-backdrop { bottom: calc(var(--orch-dock-h) + 20px); }
+.orch-body[data-float] .orch-drawer { bottom: calc(var(--orch-dock-h) + 28px); }

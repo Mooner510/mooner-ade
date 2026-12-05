@@ -10,7 +10,7 @@ import { ModelTag, money, runnerMark, settled, STATUS_LABEL, STATUS_TIP, tokens 
 import { TaskChanges } from './Changes';
 import { useFlip, usePresence } from './motion';
 import { QueueList, SpendStops } from './QueueList';
-import type { Board, BoardRunner, OrchTask, Orchestrator } from './store';
+import { retryBoard, type Board, type BoardRunner, type OrchTask, type Orchestrator } from './store';
 
 export type DetailOf = { kind: 'runner'; id: string } | { kind: 'task'; id: string } | { kind: 'project'; root: string };
 
@@ -101,8 +101,9 @@ function LatestResult({ task, board, onTask, ask }: { task: OrchTask; board: Boa
   </section>;
 }
 
-type Props = { orch: Orchestrator; board: Board | null; detail: DetailOf | null; onRunner(id: string): void; onTask(id: string): void; onSettings?(): void; report(cause: unknown): void; ask?(text: string): void };
-export const Dashboard = memo(function Dashboard({ orch, board, detail, onRunner, onTask, onSettings, report, ask }: Props) {
+// `failure`: what the last read of the board said when it failed (empty when it worked): the board is not drawn as an empty one then.
+type Props = { orch: Orchestrator; board: Board | null; failure?: string; detail: DetailOf | null; onRunner(id: string): void; onTask(id: string): void; onSettings?(): void; report(cause: unknown): void; ask?(text: string): void };
+export const Dashboard = memo(function Dashboard({ orch, board, failure = '', detail, onRunner, onTask, onSettings, report, ask }: Props) {
   const groups = useMemo<Group[]>(() => {
     if (!board) return [];
     const byId = new Map(board.runners.map(runner => [runner.id, runner]));
@@ -127,14 +128,16 @@ export const Dashboard = memo(function Dashboard({ orch, board, detail, onRunner
   return <div ref={box} className="orch-dash" aria-label="대시보드">
     <header className="orch-dash-head">
       <span className="orch-dash-title" data-agent={orch.agent}><Icon name={orch.agent} size={15} /><strong>{orch.title}</strong>{orch.model && <ModelTag model={orch.model} effort={orch.effort} title="모델과 Effort. 입력창 아래에서 바꿉니다" />}</span>
-      <span className="orch-dash-stats" role="list" aria-label="요약">
+      {board && <span className="orch-dash-stats" role="list" aria-label="요약">
         <span role="listitem" data-tone={working ? 'work' : undefined} title="지금 일하고 있는 러너"><i className="orch-dot" aria-hidden="true" /><b>{working}</b>일하는 중</span>
         <span role="listitem" data-tone={asking ? 'ask' : undefined} title="승인이나 답을 기다리는 러너. 입력창 위에서 답할 수 있어요"><b>{asking}</b>확인 필요</span>
         <span role="listitem" title="러너는 작업을 맡아 프로젝트에서 일하는 AI 채팅이에요"><b>{live.length}</b>러너</span>
-        {board && board.totals.costUsd > 0 && <span role="listitem" title="이 오케스트레이터와 러너가 쓴 비용"><b>{money(board.totals.costUsd)}</b></span>}
-      </span>
+        {board.totals.costUsd > 0 && <span role="listitem" title="이 오케스트레이터와 러너가 쓴 비용"><b>{money(board.totals.costUsd)}</b></span>}
+      </span>}
       {onSettings && can('orch/update') && <IconButton icon="settings" label="이 오케스트레이터 설정" onClick={onSettings} />}
     </header>
+    {!board && !failure && <p className="orch-dash-loading" role="status">보드를 불러오는 중이에요</p>}
+    {failure && <div className="orch-fail" role="alert"><span>{board ? '최신 보드를 불러오지 못했어요. 지금 보이는 것은 이전 내용이에요.' : '보드를 불러오지 못했어요.'}</span><button type="button" className="secondary" onClick={() => retryBoard(orch.id)}>다시 시도</button></div>}
     {board && (board.stops.length > 0 || board.queue.length > 0) && <div className="orch-dash-notes"><SpendStops board={board} /><QueueList board={board} report={report} /></div>}
     {empty && <div className="orch-dash-empty" role="status"><Icon name="layers" size={22} /><strong>아직 맡긴 일이 없어요</strong>
       <ol>
