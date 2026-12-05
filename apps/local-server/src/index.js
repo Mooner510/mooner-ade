@@ -58,7 +58,7 @@ import { createGroup } from './orchestration/group.js';
 import { createReports } from './orchestration/reports.js';
 import { appFrameCsp, appFrameHtml, appUrl } from './orchestration/app-frame.js';
 import { createOrchRoutes } from './orchestration/routes.js';
-import { suggestions } from './orchestration/suggest.js';
+import { suggestions, describeOrchestrators } from './orchestration/suggest.js';
 import { LEGACY_MODEL, accountAllowed, effective, orchestrationSettings, validOrchestrationSettings } from './orchestration/settings.js';
 import { devFolderCandidates } from './orchestration/discover.js';
 import { createRunners } from './orchestration/runners.js';
@@ -941,7 +941,7 @@ setInterval(() => void orchRunners.sweep().catch(() => {}), 3_600_000).unref(); 
 async function suggestOrchestrators() {
   const open = [...projects.values()].filter(project => !project.internal && project.chats.size);
   if (!open.length) return;
-  const orchestrators = await Promise.all((await orchStore.list()).filter(entry => !entry.archivedAt).map(async entry => ({ id: entry.id, title: entry.title, projects: (await orchStore.config(entry.id)).projects })));
+  const orchestrators = await describeOrchestrators(orchStore);
   for (const [chat, value] of suggestions(open, orchestrators)) chat.suggestOrch(value);
 }
 setInterval(() => void suggestOrchestrators().catch(() => {}), 20_000).unref();

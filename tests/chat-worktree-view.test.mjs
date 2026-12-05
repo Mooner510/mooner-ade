@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultCommitMessage, worktreeBadge, worktreeHelpPrompt, worktreeLine, worktreeNeedsAttention, worktreeOf } from '../apps/web/src/chat-worktree.ts';
+import { clearWorktreeQuestion, defaultCommitMessage, worktreeBadge, worktreeHelpPrompt, worktreeLine, worktreeNeedsAttention, worktreeOf } from '../apps/web/src/chat-worktree.ts';
 
 const info = (status = {}, extra = {}) => ({ path: '/data/p/worktrees/chat-ab12', cwd: '/data/p/worktrees/chat-ab12', branch: 'ade/chat-ab12', origin: '/repo', kind: 'ade', inside: true, managed: true, status: { exists: true, at: 0, ahead: 0, behind: 0, dirty: 0, originBranch: 'main', ...status }, ...extra });
 
@@ -52,4 +52,14 @@ test('the default commit message is the chat title and the files', () => {
   assert.equal(defaultCommitMessage('  로그인 오류   고치기 ', [{ path: 'a.ts' }, { path: 'b.ts' }]), '로그인 오류 고치기\n\n- a.ts\n- b.ts');
   assert.equal(defaultCommitMessage('', []), '채팅 작업');
   assert.match(defaultCommitMessage('t', Array.from({ length: 15 }, (_, i) => ({ path: `f${i}` }))), /- 외 3개$/);
+});
+
+test('/clear asks first only when the chat works in or keeps a worktree, and says what stays', () => {
+  assert.equal(clearWorktreeQuestion(null), null);
+  assert.equal(clearWorktreeQuestion(info({}, { inside: false, managed: false })), null, 'not its own and not inside: nothing to let go of');
+  const clean = clearWorktreeQuestion(info({ exists: true }));
+  assert.match(clean, /^새 대화를 시작하면 worktree에서 나가요\n/);
+  assert.match(clean, /ade\/chat-ab12/);
+  assert.doesNotMatch(clean, /커밋하지 않은/);
+  assert.match(clearWorktreeQuestion(info({ exists: true, dirty: 2, ahead: 3 }, { inside: false })), /커밋하지 않은 변경 2개, 합치지 않은 커밋 3개도 worktree와 브랜치는 지워지지 않아요/);
 });

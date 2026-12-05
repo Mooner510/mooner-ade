@@ -2132,14 +2132,21 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       mirroredName = '';
       lastCliCost = 0;
       lastModelTokens = null;
-      // A new conversation always starts in the project itself: the worktree it was moved into may be finished, merged or already removed (a start in a missing folder fails),
-      // and there is no session left to carry along. The worktree is not touched: the chat still keeps it and can go back in from the thread.
-      const left = cwd, moved = !samePath(left, projectCwd) || Boolean(meta.worktreePath);
+      // A new conversation is the same as a new tab: it starts in the project itself (the worktree it was moved into may be finished, merged or already removed,
+      // and a start in a missing folder fails), and the chat lets go of the worktree it kept. The worktree itself, its branch and its changes are not touched:
+      // it stays on disk and the worktree list shows it as left over, to merge or clean up. The start screen offers "start in a worktree" again.
+      const left = cwd, moved = !samePath(left, projectCwd) || Boolean(meta.worktreePath), own = await readOwnWorktree(root);
       if (moved) { cwd = state.cwd = projectCwd; meta.worktreePath = undefined; }
+      if (own) await writeOwnWorktree(root, null);
+      meta.worktree = state.worktree = false;
+      // The proposal to hand the chat to an orchestrator belongs to the conversation that earned it; a closed card does not carry over either.
+      meta.orchSuggestOff = undefined; delete state.orchSuggest;
+      // The line about the worktree ends the old conversation (above the divider): anything below the divider would hide the start screen of the new one.
+      if (own) emit({ kind: 'worktree', phase: 'remove', path: own.path, ...(own.branch && { branch: own.branch }), by: 'user' });
+      else if (moved) emit({ kind: 'worktree', phase: 'exit', path: projectCwd, from: left, by: 'user' });
       emit({ kind: 'divider', reason: 'clear', ...(claudeUsage && { previousCostUsd }) });
-      if (moved) emit({ kind: 'worktree', phase: 'exit', path: projectCwd, from: left, by: 'user' });
       await saveMeta(); setStatus();
-      if (moved) await refreshWorktree();
+      if (moved || own) await refreshWorktree();
     },
     async close({ forget = false, archiveAs } = {}) {
       if (closed) return;
