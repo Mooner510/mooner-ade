@@ -71,13 +71,18 @@ export async function describeOrchestrators(store) {
   }));
 }
 
+// The orchestrators the card lets the user pick from (the user's click is the consent, so one that lacks this project is offered too): the ones that have
+// the project first, then the most recently active.
+export const pickable = (orchestrators, root) => [...orchestrators].sort((a, b) => Number(b.projects.includes(root)) - Number(a.projects.includes(root)) || (b.activeAt || 0) - (a.activeAt || 0))
+  .map(item => ({ id: item.id, title: item.title, here: item.projects.includes(root) })).slice(0, 12);
+
 // The card for one chat, asked for by the user (the chat's header): every other chat of its project that can be handed over, the working ones first.
 export function proposal(project, chatId, orchestrators, now = Date.now()) {
   const found = orchestrators.find(item => item.projects.includes(project.root)), owner = fits(found, project, project.chats.get(chatId), now) ? found : null;
   const candidates = [...project.chats.entries()].filter(([id, chat]) => id !== chatId && free(chat))
     .sort(([, a], [, b]) => Number(busy(b)) - Number(busy(a))).slice(0, SUGGEST.candidates)
     .map(([id, chat]) => ({ chatId: id, title: chat.state().chatTitle || '채팅', status: chat.state().status }));
-  return { candidates, ...(owner && { orchId: owner.id, orchTitle: owner.title }) };
+  return { candidates, orchestrators: pickable(orchestrators, project.root), ...(owner && { orchId: owner.id, orchTitle: owner.title }) };
 }
 
 // projects: [{ id, root, internal?, chats: Map<id, chat> }]; orchestrators: [{ id, title, projects: [root] }] (not archived).
@@ -96,7 +101,7 @@ export function suggestions(projects, orchestrators, now = Date.now()) {
       const candidates = chats.filter(([other]) => other !== id).map(([other, item]) => ({ chatId: other, title: item.state().chatTitle || '채팅', status: item.state().status }))
         .sort((a, b) => Number(busy(project.chats.get(b.chatId))) - Number(busy(project.chats.get(a.chatId)))).slice(0, SUGGEST.candidates);
       const owner = fits(found, project, chat, now) ? found : null;
-      out.set(chat, { reason, working: working.length, candidates, ...(owner && { orchId: owner.id, orchTitle: owner.title }) });
+      out.set(chat, { reason, working: working.length, candidates, orchestrators: pickable(orchestrators, project.root), ...(owner && { orchId: owner.id, orchTitle: owner.title }) });
     }
   }
   return out;

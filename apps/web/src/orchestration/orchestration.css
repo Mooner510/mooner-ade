@@ -601,3 +601,5 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 /* The composer's own height (--orch-dock-h) plus the gap it keeps under itself (16px), then a little air. */
 .orch-body[data-float] .orch-drawer-backdrop { bottom: calc(var(--orch-dock-h) + 20px); }
 .orch-body[data-float] .orch-drawer { bottom: calc(var(--orch-dock-h) + 28px); }
+.orch-suggest-pick { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.orch-suggest-pick select { min-width: 0; max-width: 260px; height: 24px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: inherit; font: inherit; padding: 0 8px; }

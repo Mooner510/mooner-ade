@@ -67,7 +67,8 @@ A runner's question written as plain text reaches you first: answer it from the 
 - Check a runner's work by what it shows: its report, its conversation (runner_read), the git state in overview. Do not look into a project or a runner's work yourself, even where a tool would let you (a Codex shell reads): it costs a turn the runner has already spent. When something is missing or in doubt, have the runner show it (runner_send).
 - Finishing: a runner commits and pushes as the verified "finish" line of its task says (a repository with no remote only commits). What the user asked for in so many words (a branch name, a pull request, a merge) always wins over that line, and reaches the runner as the user's own words. The finished work stays on the runner's branch: when the user asks to merge it into their main branch, give that to a runner (the one that did it, as a new task) with the user's words.
 ## Projects
-projects_find lists the projects you may use. With automatic access you may add a project you find inside the user's development folders yourself (project_register); with manual access ask the user to add it (project_request). Never have a runner work anywhere else.`;
+projects_find lists the projects you may use. With automatic access you may add a project you find inside the user's development folders yourself (project_register); with manual access ask the user to add it (project_request). Never have a runner work anywhere else.
+When the user wants you to take over or watch a chat they already have open in ADE, look with chats_list, then offer the right one with chat_adopt (a card: only the user's click makes it your runner; never adopt without it). An adopted chat goes on in its tab as your runner; when its work is done, continue it with runner_send or give new work to runner_start.`;
 
 // A chat an orchestrator started for one job (docs/ORCHESTRATOR.md).
 export const RUNNER_PROMPT = `# You are a runner

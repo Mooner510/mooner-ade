@@ -139,6 +139,7 @@ test('the proposal comes only where orchestration does better: several chats at 
   shown = suggestions([project], orch(), now);
   assert.deepEqual([shown.get(chats[1]).orchId, shown.get(chats[1]).orchTitle, shown.get(chats[1]).working], ['o1', '오케', 3], 'one at work on this project: handed to it');
   assert.equal(suggestions([project], orch(now - SUGGEST.activeMs - 1), now).get(chats[1]).orchId, undefined, 'a board untouched for a day is resting');
+  assert.deepEqual(suggestions([project], orch(now - SUGGEST.activeMs - 1), now).get(chats[1]).orchestrators.map(item => [item.id, item.here]), [['o1', true]], 'a resting orchestrator is still pickable by the user');
   runner.rest(); runner.storedEvents().push(...request('러너 일', ['src/other/a.js']));
   assert.equal(suggestions([project], orch(), now).get(chats[1]).orchId, undefined, 'not at work now');
   // With edits to compare, the chat goes to the orchestrator only when it works where the runners work.
@@ -172,4 +173,30 @@ test('a handed-over runner keeps the user\'s blocks in its prompt and is told th
   assert.doesNotMatch(ADOPTED_RUNNER_PROMPT, /The user watches a board, not this chat/);
   assert.notEqual(ADOPTED_RUNNER_PROMPT, RUNNER_PROMPT);
   assert.ok(mine.length > runner.length, 'file chips and ui blocks stay for a chat the user reads');
+});
+
+test('the orchestrator lists the user\'s open chats and takes one over only after the user allowed it', async t => {
+  const r = await orchRig(t);
+  const { chats } = await tabs(r, 2);
+  chats[0].work();
+  const orch = await r.orchestrator();
+  const listed = await orch.call('chats_list');
+  assert.deepEqual(listed.chats.map(item => [item.chat, item.title, item.status, item.project]), [['chat-0', '탭 0', 'working', r.other], ['chat-1', '탭 1', 'idle', r.other]], 'the chats at work first');
+  assert.match(listed.chats[0].lastRequest, /요청 0-2/);
+  await assert.rejects(orch.call('chat_adopt', { chat: 'nope', reason: '보고 싶다' }), { code: 'NOT_FOUND' });
+  const asked = await orch.call('chat_adopt', { chat: 'chat-1', reason: '이어서 일을 시키려고' });
+  assert.equal((await orch.call('chat_adopt', { chat: 'chat-1', reason: '이어서 일을 시키려고' })).ask, asked.ask, 'asked twice: one card');
+  assert.equal(chats[1].role(), '', 'a card only: nothing is taken yet');
+  assert.equal((await r.store.ledger(orch.entry.id)).runners.length, 0);
+  const card = (await r.inbox.list(orch.entry.id)).asks.find(item => item.kind === 'chat');
+  assert.deepEqual([card.chat.title, card.project], ['탭 1', r.other]);
+  await r.inbox.answer(orch.entry.id, asked.ask, ['allow']);
+  assert.deepEqual([chats[1].role(), chats[1].orch(), chats[1].adopted()], ['runner', orch.entry.id, true]);
+  assert.deepEqual((await r.store.ledger(orch.entry.id)).runners.map(item => [item.id, item.adopted]), [['chat-1', true]]);
+  assert.deepEqual((await orch.call('chats_list')).chats.map(item => item.chat), ['chat-0'], 'a runner is no longer offered');
+  assert.match(orch.chat.sent.find(item => item.by === 'ade').text, /runner chat-1 "탭 1"/);
+  const refused = await orch.call('chat_adopt', { chat: 'chat-0', reason: '또' });
+  await r.inbox.answer(orch.entry.id, refused.ask, ['deny']);
+  assert.equal(chats[0].role(), '');
+  assert.match(orch.chat.sent.at(-1).text, /leave that chat to the user/);
 });

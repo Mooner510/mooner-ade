@@ -768,6 +768,8 @@ const orchInbox = createInbox({ store: orchStore, host: {
   runnerChat: (orchId, runnerId) => orchRunners.chatOf(orchId, runnerId),
   member: orchMember,
   grant: (orchId, root) => orchAccess.grant(orchId, root),
+  openChats: () => [...projects.values()].filter(project => !project.internal && !project.headless).flatMap(project => [...project.chats.values()].map(chat => ({ projectId: project.id, root: project.root, chat }))),
+  adopt: (orchId, ask) => orchRoute('orch/promote', { projectId: ask.projectId, chatId: ask.chatId, orchId }),
   changed: orchChanged
 } });
 // Where an orchestrator may work (orchestration/access.js): finding projects, adding one, asking the user for one.
