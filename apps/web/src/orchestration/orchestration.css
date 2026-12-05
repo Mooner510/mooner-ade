@@ -102,6 +102,8 @@
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-composer { box-shadow: 0 18px 48px -20px rgb(0 0 0 / .6); transition: box-shadow var(--orch-rise) var(--orch-soft), border-color var(--orch-rise) var(--orch-soft); }
 .orch-body[data-float]:not([data-engaged]) .chat-pane[data-embed=orchestrator] .chat-status-slot { opacity: .55; }
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-status-slot { transition: grid-template-rows var(--chat-move), opacity var(--orch-rise) var(--orch-soft); }
+/* The cost, cache and login line sits on the board with no box: the words behind it showed through. Same glass as the conversation, so it reads on any background. */
+.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-status-slot > div { border-radius: 10px; background-color: color-mix(in srgb, var(--bg) 66%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.15); backdrop-filter: blur(18px) saturate(1.15); }
 /* The one-line composer keeps the words of the mode and the effort here (a tab shows only their icons): the float has the room, and an orchestrator's mode matters. */
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-composer[data-compact] :is(.fit-mode .chat-mode, .effort-wrap) summary .dd-label { font-size: inherit; gap: 6px; }
 /* No start screen here: the composer stays at the bottom and the board says that nothing was asked yet. */
