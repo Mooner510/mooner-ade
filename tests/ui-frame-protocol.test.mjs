@@ -54,3 +54,7 @@ test('a frame laid out at a fixed width reports how far it reaches, so its card 
   assert.equal('width' in parseFrameMessage({ ade: 1, type: 'height', height: 300, width: 'wide' }), false);
   assert.equal('width' in parseFrameMessage({ ade: 1, type: 'height', height: 300 }), false);
 });
+
+test('the frame lets neither send nor prefill go without a real click or key in it', () => {
+  for (const name of ['send', 'prefill']) assert.match(UI_FRAME_HTML, new RegExp(`${name}: text => \\{ if \\(navigator\\.userActivation && !navigator\\.userActivation\\.isActive\\) return false;`));
+});

@@ -40,7 +40,9 @@ export const UiFrame = memo(function UiFrame({ chatId, html }: { chatId: string;
       // A width only comes from content narrower than the frame; a report without one (fluid, or already fitted) keeps the width set before.
       else if (message.type === 'height') { setHeight(message.height); if (message.width) setWidth(message.width); }
       else if (message.type === 'send') { if (gate()) window.dispatchEvent(new CustomEvent('ade:ui-send', { detail: { chatId, text: message.text } })); }
-      else window.dispatchEvent(new CustomEvent('ade:ui-prefill', { detail: { chatId, text: message.text } }));
+      // A prefill only right after the user clicked or typed in this block (the frame then holds the focus): a script that posts it by itself, on load or on
+      // a replay, cannot rewrite the draft the user is typing or pull the focus into this chat.
+      else if (document.activeElement === frame.current) window.dispatchEvent(new CustomEvent('ade:ui-prefill', { detail: { chatId, text: message.text } }));
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
