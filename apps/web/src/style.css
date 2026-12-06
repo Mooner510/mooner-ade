@@ -2025,6 +2025,10 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-approval > header, .chat-approval > footer { flex: none; }
 .chat-approval header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; color: var(--warn); }
 .chat-approval header span { color: var(--muted); }
+/* The tool name can be a whole command (Cursor titles a shell request by it): one line with an ellipsis, so the header never pushes the body and buttons out of the card. */
+.chat-approval header.chat-approval-head { flex-wrap: nowrap; }
+.chat-approval header .chat-approval-tool { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-approval header .chat-approval-note { flex: none; white-space: nowrap; }
 .chat-approval-desc { margin: 0 0 8px; color: var(--muted); font-size: 12.5px; } /* a shell command's one-line purpose, above the command itself */
 /* A subagent's request names the subagent at the right of the header, in its colour (dot + type tag), as on its card. */
 .chat-approval header .chat-approval-agent { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--muted); white-space: nowrap; }
