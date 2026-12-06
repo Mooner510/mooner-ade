@@ -291,6 +291,11 @@ test('plan limit: only a warning or a hit is kept; worktree moves and picked mod
   assert.deepEqual(normalizeClaude(info('allowed')), []);
   assert.deepEqual(normalizeClaude(info('allowed_warning')), [{ kind: 'limit', status: 'allowed_warning', limit: 'five_hour', utilization: 0.99, threshold: 0.9, resetsAt: 1794808800, overage: false }]);
   assert.equal(normalizeClaude(info('rejected'))[0].status, 'rejected');
+  // Every report lists the windows of the turn's response: they go out on their own, ahead of a warning.
+  const unifiedWindows = { five_hour: { utilization: 0.04, resetsAt: 1796580000, status: 'allowed' }, seven_day: { utilization: 0.18, resetsAt: 1796976000, status: 'allowed' } };
+  assert.deepEqual(normalizeClaude({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', unifiedWindows } }), [{ kind: 'windows', unified: unifiedWindows }]);
+  assert.deepEqual(normalizeClaude({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', rateLimitType: 'five_hour', utilization: 0.99, unifiedWindows } }).map(event => event.kind), ['windows', 'limit']);
+  assert.deepEqual(normalizeClaude({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: 'x' } }), []);
   assert.deepEqual(worktreeMove({ name: 'EnterWorktree' }, 'Created worktree at “/p/.claude/worktrees/a” on branch “worktree-a”. The session is now working in the worktree.'), { phase: 'enter', path: '/p/.claude/worktrees/a', branch: 'worktree-a' });
   assert.deepEqual(worktreeMove({ name: 'ExitWorktree', input: { action: 'remove' } }, 'Exited worktree. Session is now back in “/p”.'), { phase: 'exit', path: '/p', removed: true });
   assert.equal(worktreeMove({ name: 'ExitWorktree', input: {} }, 'No active worktree session to exit.'), null);

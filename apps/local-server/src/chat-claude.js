@@ -345,11 +345,13 @@ export function normalizeClaude(raw, mainModel = null) {
   if (raw.type === "system" && raw.subtype === "compact_boundary")
     return [compactEvent(raw.compact_metadata)];
   if (raw.type === "system" && SYSTEM_NOTICES.has(raw.subtype)) { const notice = claudeSystemNotice(raw); return notice ? [notice] : []; }
-  // A plan limit the CLI warns about (past 90%) or has hit. Every turn repeats the plain "allowed" report; only the two that matter are kept.
+  // A plan limit the CLI warns about (past 90%) or has hit. Every turn repeats the plain "allowed" report; only the two that matter become a limit event.
+  // That report also lists every window the turn's response headers carried (unifiedWindows): it goes out on its own as a `windows` event for the usage reading.
   if (raw.type === "rate_limit_event") {
     const info = raw.rate_limit_info ?? {};
-    if (info.status !== "allowed_warning" && info.status !== "rejected") return [];
-    return [{ kind: "limit", status: info.status, limit: info.rateLimitType ?? null, utilization: Number.isFinite(info.utilization) ? info.utilization : null, threshold: Number.isFinite(info.surpassedThreshold) ? info.surpassedThreshold : null, resetsAt: Number.isFinite(info.resetsAt) ? info.resetsAt : null, overage: info.isUsingOverage === true }];
+    const out = info.unifiedWindows && typeof info.unifiedWindows === "object" && !Array.isArray(info.unifiedWindows) ? [{ kind: "windows", unified: info.unifiedWindows }] : [];
+    if (info.status !== "allowed_warning" && info.status !== "rejected") return out;
+    return [...out, { kind: "limit", status: info.status, limit: info.rateLimitType ?? null, utilization: Number.isFinite(info.utilization) ? info.utilization : null, threshold: Number.isFinite(info.surpassedThreshold) ? info.surpassedThreshold : null, resetsAt: Number.isFinite(info.resetsAt) ? info.resetsAt : null, overage: info.isUsingOverage === true }];
   }
   // A subagent (Agent/Task call) started, made progress (live only) or ended. Keyed by its Agent call's tool_use id, which the pane tracks it by.
   if (raw.type === "system" && TASK_PHASES[raw.subtype] && typeof raw.tool_use_id === "string")

@@ -5,13 +5,14 @@ import { usageHue } from './Editor';
 import { placePopover } from './popover-place';
 
 // The plan-limit readings of the login a project's agent CLI uses. Shared by the bottom status bar and the chat tab's usage ring.
-export type UsageWindow = { key: string; label: string; percent: number; resetsAt: number | null };
+// `share`: the part of the weekly limit this model window may use (Fable), when the account says.
+export type UsageWindow = { key: string; label: string; percent: number; resetsAt: number | null; share?: number };
 // Extra-usage credit (Claude): a null limit means no cap is set, so only the amount spent is known.
 export type UsageCredit = { used: number; limit: number | null; percent: number | null; currency: string };
 export type CodexCredits = { balance: number | null; unlimited: boolean; hasCredits: boolean; limit?: { used: number; limit: number; percent: number; resetsAt: number | null } };
 const credits = (value: number) => value.toLocaleString('ko-KR', { maximumFractionDigits: 1 });
 export const codexCreditsLabel = (value: CodexCredits) => value.limit ? `${value.limit.percent}%` : value.unlimited ? '무제한' : value.balance !== null ? credits(value.balance) : value.hasCredits ? '잔액 있음' : '0';
-export type Usage = { provider: 'claude' | 'codex' | 'cursor'; windows: UsageWindow[]; credit?: UsageCredit | null; codexCredits?: CodexCredits | null; plan: string; tier?: string; source: 'api' | 'log' | null; at: number; readAt?: number; error: string | null; note?: string; account: { dir: string; from: 'process' | 'direnv' | 'server' } };
+export type Usage = { provider: 'claude' | 'codex' | 'cursor'; windows: UsageWindow[]; credit?: UsageCredit | null; codexCredits?: CodexCredits | null; plan: string; tier?: string; source: 'api' | 'log' | 'headers' | 'stream' | null; at: number; readAt?: number; error: string | null; note?: string; account: { dir: string; from: 'process' | 'direnv' | 'server' } };
 export const accountSources = { process: '실행 중인 에이전트', direnv: '프로젝트 .envrc', server: '앱 환경' };
 export const defaultAccountDir = { claude: '~/.claude', codex: '~/.codex', cursor: 'Cursor 로그인(기기)' };
 export const usageStatusKeys: Record<Usage['provider'], string[]> = { claude: ['session', 'weekly'], codex: ['session', 'weekly'], cursor: ['auto', 'api', 'total', 'grok'] };
@@ -102,6 +103,7 @@ export function UsageRows({ windows, colors }: { windows: UsageWindow[]; colors:
     <div><span>{item.label}</span><b className={colors ? 'graded' : ''} style={colors ? usageHueStyle(item.percent) : undefined}>{item.percent}%</b></div>
     <progress className={colors ? 'graded' : ''} style={colors ? usageHueStyle(item.percent) : undefined} value={item.percent} max={100} aria-label={`${item.label} 사용률`} />
     {item.resetsAt && <small>{untilReset(item.resetsAt)} 후 초기화, {new Date(item.resetsAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}</small>}
+    {item.share !== undefined && <small>주간 한도의 {item.share}%까지 쓸 수 있음</small>}
   </div>)}</>;
 }
 

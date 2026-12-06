@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
 import { promises as fsp } from 'node:fs';
-import { claudeKeychainServices, claudeSeat, createAccountResolver, envrcAbove, createUsage, envFromPs, parseClaudeCredit, parseClaudeRateHeaders, parseClaudeUsage, parseCodexCredits, parseCodexLogLine, parseCodexUsage, readClaudeLogin, readCodexLogin, TTL } from '../apps/local-server/src/usage.js';
+import { claudeKeychainServices, claudeSeat, createAccountResolver, envrcAbove, createUsage, envFromPs, parseClaudeCredit, parseClaudeRateHeaders, parseClaudeUnifiedWindows, parseClaudeUsage, claudeTierPlan, parseCodexCredits, parseCodexLogLine, parseCodexUsage, readClaudeLogin, readCodexLogin, TTL } from '../apps/local-server/src/usage.js';
 
 const json = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
@@ -313,6 +313,37 @@ test('inference response headers become 5-hour and weekly windows; a plan withou
   assert.deepEqual(parseClaudeRateHeaders(name => weeklyOnly[name] ?? null), [{ key: 'weekly', label: '주간', percent: 100, resetsAt: null }], 'over the limit is capped, a bad reset time is not invented');
   assert.deepEqual(parseClaudeRateHeaders(() => null), []);
   assert.deepEqual(parseClaudeRateHeaders(() => ''), [], 'empty headers are no reading');
+  const fable = { ...headers, 'anthropic-ratelimit-unified-7d_oi-utilization': '0.08', 'anthropic-ratelimit-unified-7d_oi-reset': '1796306400' };
+  assert.deepEqual(parseClaudeRateHeaders(name => fable[name] ?? null).map(item => [item.key, item.percent]), [['session', 3.4], ['weekly', 69], ['fable', 8]], 'the Fable window rides on 7d_oi');
+});
+
+test('a token account on a plan without a 5-hour window gets its Fable window, and a plan name guessed from the headers', async () => {
+  const models = [];
+  const headers = { 'anthropic-ratelimit-unified-7d-utilization': '0.37', 'anthropic-ratelimit-unified-7d-reset': '1796306400', 'anthropic-ratelimit-unified-7d_oi-utilization': '0.12', 'anthropic-ratelimit-unified-7d_oi-reset': '1796306400' };
+  const usage = createUsage({
+    now: () => 5_000_000, accountLogin: () => ({ token: 'sk-ant-oat01-secretsecretsecretsecret' }),
+    fetch: async (url, init) => { models.push(JSON.parse(init.body).model); return { ok: true, status: 200, headers: { get: name => headers[name] ?? null }, json: async () => ({}) }; }
+  });
+  const reading = await usage.status('claude', { account: 't_1' });
+  assert.deepEqual(reading.windows.map(item => [item.key, item.percent]), [['weekly', 37], ['fable', 12]]);
+  assert.equal(reading.plan, 'Ultra (추정)');
+  assert.deepEqual(models, ['claude-fable-5-2'], 'one Fable request answers it all');
+});
+
+test('a token account without Fable access falls back to the Haiku request for its windows', async () => {
+  const models = [];
+  const usage = createUsage({
+    now: () => 5_000_000, accountLogin: () => ({ token: 'sk-ant-oat01-secretsecretsecretsecret' }),
+    fetch: async (url, init) => {
+      const model = JSON.parse(init.body).model; models.push(model);
+      const headers = { 'anthropic-ratelimit-unified-7d-utilization': '0.5', 'anthropic-ratelimit-unified-5h-utilization': '0.1' };
+      return model.includes('fable') ? { ok: false, status: 404, headers: { get: () => null }, json: async () => ({}) } : { ok: true, status: 200, headers: { get: name => headers[name] ?? null }, json: async () => ({}) };
+    }
+  });
+  const reading = await usage.status('claude', { account: 't_1' });
+  assert.deepEqual(reading.windows.map(item => item.key), ['session', 'weekly']);
+  assert.equal(reading.plan, '', 'a plan with a 5-hour window is not guessed');
+  assert.deepEqual(models, ['claude-fable-5-2', 'claude-haiku-4-5']);
 });
 
 test('a subscription token account reads its limits from response headers, never from the profile endpoints, and its token stays out of the result', async () => {
@@ -330,7 +361,7 @@ test('a subscription token account reads its limits from response headers, never
   });
   const token = await usage.status('claude', { account: 't_1' });
   assert.deepEqual(token.windows, [{ key: 'weekly', label: '주간', percent: 69, resetsAt: 1796306400_000 }]);
-  assert.deepEqual([token.source, token.plan, token.error, token.account.id], ['headers', '', null, 't_1']);
+  assert.deepEqual([token.source, token.plan, token.error, token.account.id], ['headers', 'Ultra (추정)', null, 't_1']);
   assert.ok(!JSON.stringify(token).includes(secret), 'the token is not part of the reading');
   assert.deepEqual(calls.map(call => [call.url, call.method, call.auth]), [['https://api.anthropic.com/v1/messages', 'POST', `Bearer ${secret}`]], 'one request, no oauth/usage or oauth/profile call');
   await usage.status('claude', { account: 't_1' });
@@ -364,4 +395,51 @@ test('a token account keeps its last reading on a 429, says nothing of the token
   time += TTL + 1; answer = 'over';
   const over = await usage.status('claude', { account: 't_1' });
   assert.deepEqual([over.windows[0].percent, over.error], [100, null], 'a limited account answers 429 with its headers: that is the reading');
+});
+
+test('usage bodies keep the tenth that the whole percent rounds away, and a Fable window says how much of the weekly limit it may use', () => {
+  const limit = (kind, scope, percent, precise) => ({ kind, percent, percent_precise: precise, severity: 'normal', resets_at: '2026-12-11T08:00:00+00:00', scope, is_active: false });
+  const live = { five_hour: { utilization: 4, utilization_precise: 3.8, resets_at: '2026-12-06T18:00:00+00:00' }, seven_day: { utilization: 18, utilization_precise: 17.9, resets_at: '2026-12-11T08:00:00+00:00' },
+    limits: [limit('session', null, 4, 3.8), limit('weekly_all', null, 18, 17.9), limit('weekly_scoped', { model: { id: null, display_name: 'Fable' }, surface: null }, 0, 0.4)],
+    weekly_scoped_shares: [{ limit_index: 2, used_percent_of_weekly: 0, allowance_percent_of_weekly: 50 }] };
+  assert.deepEqual(parseClaudeUsage(live).map(item => [item.key, item.percent, item.share]), [['session', 3.8, undefined], ['weekly', 17.9, undefined], ['fable', 0.4, 50]]);
+  assert.deepEqual(parseClaudeUsage({ ...live, weekly_scoped_shares: [{ limit_index: 1, allowance_percent_of_weekly: 20 }] }).find(item => item.key === 'fable').share, undefined, 'a share of another limit is not this one\'s');
+  assert.equal(parseClaudeUsage({ five_hour: { utilization: 4, utilization_precise: null, resets_at: null } })[0].percent, 4, 'without a precise value the whole one is used');
+});
+
+test('credit amounts follow decimal_places', () => {
+  const credit = (extra) => parseClaudeCredit({ extra_usage: { is_enabled: true, ...extra } });
+  assert.deepEqual(credit({ monthly_limit: 70000, used_credits: 4778, utilization: 6.8257, currency: 'USD', decimal_places: 2 }), { used: 47.78, limit: 700, percent: 7, currency: 'USD' });
+  assert.deepEqual(credit({ monthly_limit: 50000, used_credits: 12000, utilization: null, currency: 'KRW', decimal_places: 0 }), { used: 12000, limit: 50000, percent: 24, currency: 'KRW' }, 'a currency without minor units is not divided by 100');
+});
+
+test('the stream\'s unifiedWindows become windows, and a Max plan is named from its rate limit tier', () => {
+  const unified = { five_hour: { utilization: 0.07, resetsAt: 1796580000, status: 'allowed' }, seven_day: { utilization: 0.18, resetsAt: 1796976000, status: 'allowed' }, seven_day_overage_included: { utilization: 0, resetsAt: 1796976000, status: 'allowed' } };
+  assert.deepEqual(parseClaudeUnifiedWindows(unified).map(item => [item.key, item.percent, item.resetsAt]), [['session', 7, 1796580000_000], ['weekly', 18, 1796976000_000], ['fable', 0, 1796976000_000]]);
+  assert.deepEqual(parseClaudeUnifiedWindows({ seven_day: { utilization: 0.5 } }).map(item => item.key), ['weekly']);
+  assert.deepEqual(parseClaudeUnifiedWindows(null), []);
+  assert.equal(claudeTierPlan('default_claude_max_20x'), 'Max 20x');
+  assert.equal(claudeTierPlan('default_raven'), '');
+});
+
+test('a token account takes the windows its chat reported, which a bare probe cannot read, and skips the probe while they are fresh', async () => {
+  let time = 1_000_000, probes = 0;
+  const usage = createUsage({
+    now: () => time, accountLogin: (provider, id) => id === 't_1' ? { token: 'sk-ant-oat01-secretsecretsecretsecret' } : null,
+    fetch: async () => { probes++; return { ok: false, status: 500, headers: { get: () => null }, json: async () => ({}) }; }
+  });
+  const first = await usage.status('claude', { account: 't_1' });
+  assert.match(first.error, /조회 실패/, 'the probe alone fails');
+  time += 10_000;
+  usage.observe('claude', 't_1', { seven_day: { utilization: 0.37, resetsAt: 1796976000 }, seven_day_overage_included: { utilization: 0.12, resetsAt: 1796976000 } });
+  const read = await usage.status('claude', { account: 't_1' });
+  assert.deepEqual([read.windows.map(item => [item.key, item.percent]), read.error, read.source, read.plan], [[['weekly', 37], ['fable', 12]], null, 'stream', 'Ultra (추정)']);
+  const before = probes; time += TTL + 1; await usage.status('claude', { account: 't_1' });
+  assert.equal(probes, before + 2, 'once the report is old the probe runs again (Fable, then Haiku)');
+  // A Haiku turn reports no Fable window: the earlier one stays.
+  usage.observe('claude', 't_1', { five_hour: { utilization: 0.02, resetsAt: 1796580000 }, seven_day: { utilization: 0.38, resetsAt: 1796976000 } });
+  const later = await usage.status('claude', { account: 't_1' });
+  assert.deepEqual(later.windows.map(item => [item.key, item.percent]), [['session', 2], ['weekly', 38], ['fable', 12]]);
+  usage.observe('claude', 'cli', { seven_day: { utilization: 0.5 } });
+  assert.equal((await usage.status('claude', { account: 't_2' })).windows.length, 0, 'another account is untouched');
 });
