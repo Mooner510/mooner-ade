@@ -54,25 +54,45 @@ const percent = value => Math.max(0, Math.min(100, Math.round(Number(value) || 0
 const windowPercent = value => Math.min(100, Math.max(0, Number(value) || 0));
 const windowKey = seconds => seconds <= 6 * 3600 ? 'session' : seconds >= 6 * 86400 ? 'weekly' : 'other';
 
-// { five_hour: { utilization, resets_at }, seven_day: … } from api.anthropic.com/api/oauth/usage.
+// { five_hour: { utilization, utilization_precise, resets_at }, seven_day: … } from api.anthropic.com/api/oauth/usage.
+// `utilization` is a whole percent; `utilization_precise` (and `percent_precise` in `limits`) carries the tenth that the whole one rounds away.
 export function parseClaudeUsage(body) {
   const windows = [];
-  const add = (key, label, value) => { if (value?.utilization != null && Number.isFinite(Number(value.utilization))) windows.push({ key, label, percent: windowPercent(value.utilization), resetsAt: Date.parse(value.resets_at) || null }); };
+  const add = (key, label, value, extra) => {
+    const raw = value?.utilization_precise ?? value?.utilization;
+    if (raw != null && Number.isFinite(Number(raw))) windows.push({ key, label, percent: windowPercent(raw), resetsAt: Date.parse(value.resets_at) || null, ...extra });
+  };
   add('session', '5시간', body?.five_hour);
   add('weekly', '주간', body?.seven_day);
-  // Per-model weekly windows come in `limits`: { kind: 'weekly_scoped', percent, resets_at, scope: { model: { display_name: 'Fable' } } } (percent is on the same 0-100 scale as utilization).
+  // Per-model weekly windows come in `limits`: { kind: 'weekly_scoped', percent, percent_precise, resets_at, scope: { model: { display_name: 'Fable' } } } (percent is on the same 0-100 scale as utilization).
   // Only accounts that have a Fable window get that entry; a top-level seven_day_fable or bare `fable` object is still accepted (a string, i.e. a model name, is ignored).
-  const scoped = Array.isArray(body?.limits) ? body.limits.find(item => item?.kind === 'weekly_scoped' && /fable/i.test(item.scope?.model?.display_name ?? '')) : null;
-  add('fable', 'Fable', scoped ? { utilization: scoped.percent, resets_at: scoped.resets_at } : body?.seven_day_fable ?? (body?.fable && typeof body.fable === 'object' ? body.fable : null));
+  const limits = Array.isArray(body?.limits) ? body.limits : [];
+  const at = limits.findIndex(item => item?.kind === 'weekly_scoped' && /fable/i.test(item.scope?.model?.display_name ?? '')), scoped = at >= 0 ? limits[at] : null;
+  // `weekly_scoped_shares[{ limit_index, allowance_percent_of_weekly }]`: how much of the weekly limit that model window may use (index into `limits`).
+  const share = Number(Array.isArray(body?.weekly_scoped_shares) ? body.weekly_scoped_shares.find(item => item?.limit_index === at)?.allowance_percent_of_weekly : NaN);
+  add('fable', 'Fable', scoped ? { utilization: scoped.percent_precise ?? scoped.percent, resets_at: scoped.resets_at } : body?.seven_day_fable ?? (body?.fable && typeof body.fable === 'object' ? body.fable : null), scoped && Number.isFinite(share) ? { share } : undefined);
+  return windows;
+}
+
+// The CLI's `rate_limit_event` carries every window it saw in the turn's response headers as
+// `unifiedWindows: { five_hour | seven_day | seven_day_overage_included: { utilization (a 0-1 fraction), resetsAt (epoch seconds), status } }`,
+// on every turn and not only past a warning line. A Fable turn adds the Fable window; a Haiku turn does not.
+export function parseClaudeUnifiedWindows(unified) {
+  const windows = [];
+  for (const [key, label, name] of [['session', '5시간', 'five_hour'], ['weekly', '주간', 'seven_day'], ['fable', 'Fable', 'seven_day_overage_included']]) {
+    const item = unified?.[name], fraction = item?.utilization == null || item.utilization === '' ? NaN : Number(item.utilization), reset = Number(item?.resetsAt);
+    if (Number.isFinite(fraction)) windows.push({ key, label, percent: windowPercent(Math.round(fraction * 1000) / 10), resetsAt: Number.isFinite(reset) && reset > 0 ? reset * 1000 : null });
+  }
   return windows;
 }
 
 // A setup-token (inference scope only) cannot call /api/oauth/usage (user:profile), but every inference response carries its plan limits:
 // anthropic-ratelimit-unified-{5h,7d}-utilization (a fraction, 0.69 = 69%) and -reset (epoch seconds). `get(name)` reads one response header.
 // A plan without a 5-hour window sends no 5h headers, so only the windows that came are returned.
+// `7d_oi` is the CLI's own name for the Fable weekly window (rateLimitType seven_day_overage_included); only accounts that have one send it.
 export function parseClaudeRateHeaders(get) {
   const windows = [];
-  for (const [key, label, short] of [['session', '5시간', '5h'], ['weekly', '주간', '7d']]) {
+  for (const [key, label, short] of [['session', '5시간', '5h'], ['weekly', '주간', '7d'], ['fable', 'Fable', '7d_oi']]) {
     const raw = get(`anthropic-ratelimit-unified-${short}-utilization`), fraction = raw == null || raw === '' ? NaN : Number(raw);
     if (!Number.isFinite(fraction)) continue;
     const reset = Number(get(`anthropic-ratelimit-unified-${short}-reset`));
@@ -82,20 +102,26 @@ export function parseClaudeRateHeaders(get) {
 }
 
 // extra_usage: { is_enabled, monthly_limit, used_credits, utilization } in minor units (cents). A null limit means the org set no cap, so there is no ratio to show.
-// ponytail: field shape follows the community-documented endpoint, not verified against a live org response; amounts are assumed to be cents.
+// Checked against a live Team response (2026-12-06): monthly_limit 70000 and used_credits 4778 with decimal_places 2 are $700 and $47.78.
 // organization.seat_tier as Claude Code names it (team_tier_1 and the *_premium tiers are Premium seats; team_standard and the other Team or Enterprise seats are Standard).
 export const claudeSeat = tier => typeof tier !== 'string' || !tier ? '' : /premium|_tier_1$/.test(tier) ? 'Premium' : /standard|nonprofit|higher_ed/.test(tier) ? 'Standard' : '';
 
 export function parseClaudeCredit(body) {
   const extra = body?.extra_usage;
   if (!extra?.is_enabled) return null;
-  const dollars = value => Number.isFinite(Number(value)) && value !== null ? Number(value) / 100 : null;
+  // Amounts are in minor units; `decimal_places` (2 for USD) says how many, so a currency without cents is not divided by 100.
+  const places = Number.isInteger(extra.decimal_places) && extra.decimal_places >= 0 && extra.decimal_places <= 4 ? extra.decimal_places : 2;
+  const dollars = value => Number.isFinite(Number(value)) && value !== null ? Number(value) / 10 ** places : null;
   const used = dollars(extra.used_credits) ?? 0, limit = dollars(extra.monthly_limit);
   const ratio = Number.isFinite(Number(extra.utilization)) && extra.utilization !== null ? Number(extra.utilization) : limit ? used / limit * 100 : null;
   return { used, limit: limit || null, percent: limit && ratio !== null ? percent(ratio) : null, currency: extra.currency || 'USD' };
 }
 
 // The Ultra plan has no 5-hour window, so a 0% reading there would only mislead; the API leaves it out, and this covers it if it does not.
+// A setup-token cannot read its profile, so its plan is only a guess from the headers: a weekly window with no 5-hour one is how Ultra answers.
+export const claudePlanFromHeaders = windows => windows.some(item => item.key === 'weekly') && !windows.some(item => item.key === 'session') ? 'Ultra (추정)' : '';
+// organization.rate_limit_tier as the profile names it ('default_claude_max_5x'); the name of a Max plan when the profile gives no display name.
+export const claudeTierPlan = tier => { const match = /claude_max_(\d+)x/.exec(typeof tier === 'string' ? tier : ''); return match ? `Max ${match[1]}x` : ''; };
 export const claudeWindowsForPlan = (windows, plan) => /ultra/i.test(plan || '') ? windows.filter(item => item.key !== 'session') : windows;
 
 // { plan_type, rate_limit: { primary_window: { used_percent, limit_window_seconds, reset_at }, secondary_window } } from chatgpt.com/backend-api/wham/usage.
@@ -314,18 +340,24 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
     if (claudeLogins.size > 32) claudeLogins.delete(claudeLogins.keys().next().value);
     return login;
   };
-  // The limits of a setup-token account, read from the headers of a one-token request (haiku, max_tokens 1) since its token has no profile access.
+  // The limits of a setup-token account, read from the headers of a one-token request since its token has no profile access.
+  // Fable is asked first: the Fable weekly window may only ride on a Fable response. An account without Fable access answers without any
+  // limit header (or an error), and then the cheap Haiku request gives the 5-hour and weekly windows as before.
   // A turn already over the limit answers 429 with the same headers, which is the reading the user wants then. The token only ever goes in the
   // Authorization header: nothing of it reaches an error message or the result.
+  const tokenProbe = (token, model) => fetchImpl('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'anthropic-beta': 'oauth-2025-04-20', 'anthropic-version': '2023-06-01', 'content-type': 'application/json', 'User-Agent': userAgent },
+    body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] }),
+    signal: AbortSignal.timeout(15_000)
+  });
   async function claudeTokenLimits(token) {
-    const response = await fetchImpl('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'anthropic-beta': 'oauth-2025-04-20', 'anthropic-version': '2023-06-01', 'content-type': 'application/json', 'User-Agent': userAgent },
-      body: JSON.stringify({ model: 'claude-haiku-4-5', max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] }),
-      signal: AbortSignal.timeout(15_000)
-    });
-    const windows = parseClaudeRateHeaders(name => response.headers?.get?.(name) ?? null);
-    if (windows.length) return { windows, credit: null, plan: '', tier: '', source: 'headers', at: now() };
+    let response = await tokenProbe(token, 'claude-fable-5-2').catch(() => null), windows = response ? parseClaudeRateHeaders(name => response.headers?.get?.(name) ?? null) : [];
+    if (!windows.length) {
+      response = await tokenProbe(token, 'claude-haiku-4-5');
+      windows = parseClaudeRateHeaders(name => response.headers?.get?.(name) ?? null);
+    }
+    if (windows.length) return { windows, credit: null, plan: claudePlanFromHeaders(windows), tier: '', source: 'headers', at: now() };
     if (response.status === 401 || response.status === 403) throw new UsageError('이 구독 계정의 토큰이 유효하지 않습니다. 계정을 지우고 다시 추가하세요.', response.status);
     if (response.status === 429) throw new UsageError('사용량 조회 한도에 걸렸습니다. 잠시 뒤 다시 확인합니다.', 429);
     if (!response.ok) throw new UsageError(`사용량 조회 실패 (HTTP ${response.status})`, response.status);
@@ -346,7 +378,7 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
       if (body === null) return sources.claude(env, override, true);
       // The stored subscriptionType is the org type from sign-in (Ultra is a claude_max org); the profile names the plan.
       const org = profile?.organization, seat = claudeSeat(org?.seat_tier);
-      const plan = org?.plan_display_name || (seat && login.plan ? `${login.plan[0].toUpperCase()}${login.plan.slice(1)} ${seat}` : login.plan);
+      const plan = org?.plan_display_name || (seat && login.plan ? `${login.plan[0].toUpperCase()}${login.plan.slice(1)} ${seat}` : (!seat && claudeTierPlan(org?.rate_limit_tier)) || login.plan);
       // What a plan's limits are, for the learned usage share: subscriptionType is 'team' or 'max' for every seat and size (Team Standard/Premium, Max 5x/20x).
       // Empty when the profile did not answer, so a reading without it never teaches the plan-wide key.
       const tier = org ? [plan, org.seat_tier, org.rate_limit_tier].filter(Boolean).join('|') : '';
@@ -407,7 +439,20 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
     }
   };
   const cache = new Map();
+  // Windows a chat's own CLI reported in its stream (rate_limit_event.unifiedWindows), per chat account: the reading a setup-token account
+  // cannot ask for (its token has no profile access, and a bare probe request is often refused). Newer than the last probe, it wins.
+  const observed = new Map();
   return {
+    // `unified`: the stream's unifiedWindows of a turn of the chat whose account is `accountId`. Only accounts read by token use it.
+    observe(provider, accountId, unified) {
+      if (provider !== 'claude' || !accountId || accountId === 'cli') return;
+      const windows = parseClaudeUnifiedWindows(unified);
+      if (!windows.length) return;
+      const key = `${provider}\0account:${accountId}`, before = observed.get(key);
+      // A turn on another model reports fewer windows (Haiku has no Fable one): what this one did not say keeps its last reading.
+      observed.set(key, { at: now(), windows: [...(before?.windows ?? []).filter(item => !windows.some(next => next.key === item.key)), ...windows] });
+      if (observed.size > 32) observed.delete(observed.keys().next().value);
+    },
     // Keeps the last good reading on failure so a flaky network or a 429 does not blank the indicator.
     // Each account folder has its own reading, so projects on different logins never share one. readAt: when the reading in `value` was asked for.
     // `accountId`: a chat's own account (agent-accounts.js). `accountLogin(provider, id)` says how to read it: null for the CLI login (the project's
@@ -420,7 +465,9 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
       const key = own ? `${provider}\0account:${accountId}` : `${provider}\0${dir}`, entry = cache.get(key) ?? { checked: -Infinity, readAt: 0, retryAt: 0, value: null, error: null, pending: null };
       cache.set(key, entry);
       const age = now() - entry.checked;
-      const stale = force ? age >= FORCE_GAP : age >= TTL;
+      const seen = own?.token ? observed.get(key) : undefined;
+      // A token account whose chat reported its windows a moment ago needs no probe request.
+      const stale = (force ? age >= FORCE_GAP : age >= TTL) && !(seen && now() - seen.at < TTL);
       if (stale && now() >= entry.retryAt && !entry.pending) {
         const started = now();
         const env = own?.home ? { [accountVariable[provider]]: own.home, ...(provider === 'claude' && { ADE_ACCOUNT_HOME: '1' }) } : dir && !own ? { [accountVariable[provider]]: dir } : {};
@@ -431,7 +478,13 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
         }).finally(() => { entry.checked = now(); entry.pending = null; });
       }
       if (entry.pending) await entry.pending;
-      return { provider, ...(entry.value ?? { windows: [], plan: '', source: null, at: 0 }), error: entry.error, checked: entry.checked, readAt: entry.readAt, account: { ...(own && { id: accountId }), dir, from } };
+      const base = entry.value ?? { windows: [], plan: '', source: null, at: 0 };
+      // The chat's own report, when it is newer than the probe's: its windows replace the same keys (the probe's Fable-less Haiku answer keeps Fable from the stream).
+      if (seen && seen.at > (entry.value?.at ?? 0)) {
+        const windows = [...base.windows.filter(item => !seen.windows.some(next => next.key === item.key)), ...seen.windows].sort((a, b) => ['session', 'weekly', 'fable'].indexOf(a.key) - ['session', 'weekly', 'fable'].indexOf(b.key));
+        return { provider, ...base, windows, plan: base.plan || claudePlanFromHeaders(windows), source: 'stream', at: seen.at, error: null, checked: entry.checked, readAt: seen.at, account: { ...(own && { id: accountId }), dir, from } };
+      }
+      return { provider, ...base, error: entry.error, checked: entry.checked, readAt: entry.readAt, account: { ...(own && { id: accountId }), dir, from } };
     }
   };
 }
