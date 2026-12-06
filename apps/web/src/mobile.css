@@ -50,11 +50,8 @@
 .tabbar[data-mobile] { position: relative; height: calc(44px + env(safe-area-inset-top, 0px)); gap: 4px; padding: env(safe-area-inset-top, 0px) max(6px, var(--win-edge)) 0 max(6px, var(--win-left)) !important; }
 .m-title { flex: none; max-width: 40%; padding: 0 6px; }
 .m-title-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-size: 15px; font-weight: 600; line-height: 1.2; }
-/* The project and its tabs stay on the bar (the two most used things); a tap on the project opens the project list, a tap on a tab switches. */
-.m-project { flex: none; max-width: 36%; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--fg); font: 600 13px/1 inherit; touch-action: manipulation; }
-.m-project:active { background: var(--hover); }
-.m-project > .icon { flex: none; color: var(--muted); }
-.m-project > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The sidebar button (projects and all tabs) and this project's tabs stay on the bar, the two most used things; a tap on a tab switches. */
+.m-project { flex: none; }
 .m-tabs { flex: 1 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 2px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
 .m-tabs::-webkit-scrollbar { display: none; }
 .m-tab { flex: none; max-width: 150px; display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 9px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12.5px; touch-action: manipulation; }

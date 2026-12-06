@@ -1870,8 +1870,8 @@ ${where}`, [
   return <main className={`app ${settings.dimInactivePanes ? 'dim-inactive' : ''}`} hidden={!active}>
     <header className="tabbar" data-feedback-region="상단 바" ref={topBar} data-mobile={compactHeader || undefined}>
       {compactHeader ? <>
-        {/* The two things used most stay on the bar: the project (a tap opens the project list) and this project's tabs (a tap switches). */}
-        {mobile ? <button type="button" className="m-project" aria-label={`프로젝트 ${projectName}, 프로젝트와 탭 목록 열기`} onClick={() => setDrawer(true)}><Icon name="panelLeft" size={16} /><span>{projectName}</span></button>
+        {/* The two things used most stay on the bar: the sidebar button (projects and all tabs) and this project's tabs (a tap switches). */}
+        {mobile ? <button type="button" className="icon-btn bar-icon m-project" aria-label={`프로젝트와 탭 목록 (지금 ${projectName})`} onClick={() => setDrawer(true)}><Icon name="panelLeft" /></button>
           : <div className="m-title"><span className="m-title-name">{projectName}</span></div>}
         <nav className="m-tabs" role="tablist" aria-label="탭">
           {(JSON.parse(tabInfo) as TabInfo[]).map(tab => <button key={tab.id} type="button" role="tab" aria-selected={tab.id === activeTab} className={`m-tab ${tab.id === activeTab ? 'on' : ''}`} data-agent={tab.agent} data-agent-state={tab.asking ? 'asking' : tab.attention ? 'attention' : tab.working ? 'working' : undefined} onClick={() => selectTab(tab.id)}>
