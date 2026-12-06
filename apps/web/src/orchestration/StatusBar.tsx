@@ -6,7 +6,7 @@ import { api } from '../api';
 import { Icon } from '../Icon';
 import { placePopover } from '../popover-place';
 import { StatusMore, StatusSlot, useStatusFit } from '../StatusFit';
-import { untilReset, usageHueStyle, usageStatusShort, type UsageStyle } from '../Usage';
+import { subscribeUsageChanges, untilReset, usageHueStyle, usageStatusShort, type UsageStyle } from '../Usage';
 import type { Settings } from '../Editor';
 import { money } from './Board';
 import { accountRunners, accountUse, chipAccounts, chipWindows, runnerCounts, type OrchUsage, type UsageAccount, type UsageWindowLine } from './status-model';
@@ -15,18 +15,24 @@ import type { Board, OrchState, Orchestrator } from './store';
 const resetText = (line: UsageWindowLine) => line.resetsAt ? untilReset(Date.parse(line.resetsAt)) : '';
 const windowName = (line: UsageWindowLine) => (line.key && usageStatusShort[line.key]) || line.window;
 
-// Read now and then while the screen is in front (the server reuses a reading for a few minutes, so asking often costs little); `refresh` asks afresh.
+// Read when a provider reports new limits. Poll as a fallback for sessions without a stream.
 export function useOrchUsage(orchId: string, active: boolean) {
   const [usage, setUsage] = useState<OrchUsage | null>(null), [loading, setLoading] = useState(false);
+  const latest = useRef(0);
   const load = useCallback((fresh = false) => {
+    const request = ++latest.current;
     setLoading(true);
-    return api<OrchUsage>('orch/usage', { id: orchId, fresh }).then(setUsage, () => {}).finally(() => setLoading(false));
+    return api<OrchUsage>('orch/usage', { id: orchId, fresh }).then(value => {
+      if (request === latest.current) setUsage(value);
+    }, () => {}).finally(() => { if (request === latest.current) setLoading(false); });
   }, [orchId]);
   useEffect(() => {
     if (!active) return;
     void load();
-    const timer = setInterval(() => { if (!document.hidden) void load(); }, 60_000);
-    return () => clearInterval(timer);
+    const refresh = () => { if (!document.hidden) void load(); };
+    const timer = setInterval(refresh, 60_000), unsubscribe = subscribeUsageChanges(refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { clearInterval(timer); unsubscribe(); document.removeEventListener('visibilitychange', refresh); };
   }, [load, active]);
   return { usage, loading, refresh: () => void load(true) };
 }
