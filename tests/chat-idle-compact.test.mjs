@@ -18,6 +18,8 @@ test('the per-chat choice wins over the global setting; unset follows it', () =>
   assert.equal(idleCompactOn(undefined, null), false);
   assert.equal(idleCompactOn(false, { enabled: true }), false);
   assert.equal(idleCompactOn(true, { enabled: false }), true);
+  assert.equal(idleCompactOn(false, { enabled: false }, 'orchestrator'), true, 'an orchestrator ignores every setting');
+  assert.equal(idleCompactOn(false, { enabled: false }, 'runner'), false);
 });
 
 test('the threshold is in K tokens, never below 100K', () => {
@@ -77,6 +79,7 @@ test('/idlecompact tells where the choice comes from', () => {
   assert.match(idleCompactNote({ chat: null, on: false }, 200), /꺼짐 \(앱 설정을 따름\).*200K/);
   assert.match(idleCompactNote({ chat: true, on: true }, 150), /켜짐 \(이 채팅 설정\).*150K/);
   assert.match(idleCompactNote(undefined, 200), /꺼짐/);
+  assert.match(idleCompactNote({ chat: true, on: true, forced: true }, 200), /오케스트레이터는 항상/);
 });
 
 test('cache reads cost 0.025x for Fable/Mythos 5.1-5.2, 0.05x for Opus/Sonnet 5.5, 0.1x for the rest (Anthropic pricing, 2026-11)', () => {

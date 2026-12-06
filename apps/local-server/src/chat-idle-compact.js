@@ -12,7 +12,8 @@ export const validMinK = value => Number.isInteger(value) && value >= MIN_K && v
 export const minTokens = minK => (validMinK(minK) ? minK : DEFAULT_K) * 1000;
 
 // Whether this chat compacts on its own: its own choice wins over the global setting.
-export const idleCompactOn = (chat, global) => typeof chat === 'boolean' ? chat : global?.enabled === true;
+// An orchestrator chat is always on: it is used continuously, so neither the global setting nor its own choice can turn it off.
+export const idleCompactOn = (chat, global, role) => role === 'orchestrator' || (typeof chat === 'boolean' ? chat : global?.enabled === true);
 
 // When the compact is due (ms since the epoch), or undefined when this cache window gets none: off, not the 1h cache, already compacted, or a small context.
 export function idleCompactDue({ on, minK, cache, lead = IDLE_LEAD }) {

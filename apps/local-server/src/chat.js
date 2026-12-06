@@ -325,7 +325,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // idleCompactTried: the `at` of the window whose chance was used (sent or skipped). The CLI's compact_boundary marks a compact we sent as "manual": the chip calls it automatic.
   let idleCompactTimer = null, idleCompactSeq = 0, idleCompactTried = 0;
   const stopIdleCompact = () => { idleCompactSeq += 1; clearTimeout(idleCompactTimer); idleCompactTimer = null; };
-  const idleSetting = () => ({ on: idleCompactOn(meta.idleCompact, idleCompact()), minK: idleCompact()?.minK });
+  const idleSetting = () => ({ on: idleCompactOn(meta.idleCompact, idleCompact(), meta.role), minK: idleCompact()?.minK });
   // What stops a compact for reasons outside the cache's own numbers; `fire`: also what only matters at the moment it would be sent (work in progress).
   async function idleCompactBlock(fire) {
     if (closed || !state.sessionId) return 'closed';
@@ -453,7 +453,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const liveCostUsd = liveCost?.estimate() ?? 0;
     return { ...state, ...(meta.role === 'orchestrator' && { capabilities: { ...state.capabilities, permissionModes: state.capabilities.permissionModes.filter(mode => ORCHESTRATOR_MODES.includes(mode)) } }), tokens, costUsd, ...(groupView && meta.role === 'orchestrator' && { group: groupView }), ...(liveCost && { liveCostUsd }), apiCostUsd: state.apiKey ? keyTotal() : state.apiCostUsd, pending: approvals.size, recoverable: canRetryTurn(), mcpServers,
       limit: meta.limit ? limitView(meta.limit, { ...limitNow, ...(typeof limitedCost === 'number' && { cost: limitedCost }) }) : null, limitOptions: limitOptions({ agent, cost: state.capabilities.cost, apiKey: state.apiKey }),
-      ...(agent === 'claude' && { idleCompact: { chat: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : null, on: idleSetting().on } }) };
+      ...(agent === 'claude' && { idleCompact: { chat: meta.role === 'orchestrator' ? true : typeof meta.idleCompact === 'boolean' ? meta.idleCompact : null, on: idleSetting().on, ...(meta.role === 'orchestrator' && { forced: true }) } }) };
   };
   // Windows get the keys that changed since the last publish (`patch`) instead of the whole state several times a second: during a turn that is the
   // token counts and the cost, while the commands, tools and capabilities (most of the state's size) stay where they were. Nothing changed, nothing goes out.
@@ -1507,6 +1507,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     async setIdleCompact(value) {
       if (agent !== 'claude') throw fault('CHAT_UNSUPPORTED', '캐시 만료 전 압축은 Claude 채팅에서만 쓸 수 있습니다.', 409);
       live();
+      if (value !== undefined && meta.role === 'orchestrator') throw fault('CHAT_UNSUPPORTED', '오케스트레이터는 항상 캐시 만료 전에 압축합니다.', 409);
       if (value !== undefined) {
         if (value !== null && typeof value !== 'boolean') throw fault('INVALID_INPUT', 'on, off 또는 auto로 입력하세요.');
         meta.idleCompact = value ?? undefined; await syncIdleCompact(); publish(); await saveMeta();
