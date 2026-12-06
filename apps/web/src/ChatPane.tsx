@@ -1756,7 +1756,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     apply(view => reduce(view, { kind: 'pending', action: steer ? 'steer' : 'user', id: pendingId, text: message, images: attachments.length, previews: attachments.map(item => item.url) }));
     try {
       const previews = (await Promise.all(attachments.map(item => thumbnail(item.url)))).filter((url): url is string => url !== null);
-      const sent = await ctx.call<{ steered?: boolean }>('chat/send', { id, text: message, steer, clientMessageId, interactiveUi: ctx.settings.interactiveUi, artifact: ctx.settings.artifactAlways, images: attachments.map(({ mime, data }) => ({ mime, data })), previews: previews.length === attachments.length ? previews : [] });
+      const sent = await ctx.call<{ steered?: boolean }>('chat/send', { id, text: message, steer, clientMessageId, interactiveUi: ctx.settings.interactiveUi, worktreeGuide: ctx.settings.worktreeGuide, artifact: ctx.settings.artifactAlways, images: attachments.map(({ mime, data }) => ({ mime, data })), previews: previews.length === attachments.length ? previews : [] });
       if (clientMessageId && !sent?.steered) pendingSteers.current.delete(clientMessageId);
       settlePending(pendingId);
       return true;

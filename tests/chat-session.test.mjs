@@ -68,7 +68,14 @@ for (const agent of ['claude', 'codex']) {
     t.after(async () => { await session?.close(); await rm(directory, { recursive: true, force: true }); });
 
     const options = { id: 'fresh', env: { EXPECT_COLOR_CHIPS: 'yes', CLAUDE_CONFIG_DIR: path.join(directory, 'claude') } };
+    // The worktree guide is the user's choice now (Settings, off by default): it comes with the first message, like the UI setting.
+    const plain = await open({ id: 'plain', env: options.env });
+    await plain.send('hello');
+    await until(() => plain.state().status === 'idle');
+    if (agent === 'claude') assert.doesNotMatch(prompt, /# Working next to other chats/, 'off unless the user turned it on');
+    await plain.close();
     session = await open(options);
+    session.setInteractiveUi(true, true);
     await session.send('hello');
     await until(() => session.state().status === 'idle');
     const id = session.state().sessionId;

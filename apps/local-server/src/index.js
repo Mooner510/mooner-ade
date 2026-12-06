@@ -2077,7 +2077,7 @@ async function route(action, input, project, plugin = null) {
       const previews = (Array.isArray(input.previews) ? input.previews : []).slice(0, images.length).filter(url => typeof url === 'string' && url.length <= MAX_PREVIEW_CHARS && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(url));
       // `by: 'ade'`: a canned request from the window (a button). It goes as the user's click but is not the user's own words,
       // so it is not quoted to other agents or listed as a request. A plugin is marked by the server whatever it says.
-      chat.setInteractiveUi(input.interactiveUi);
+      chat.setInteractiveUi(input.interactiveUi, input.worktreeGuide);
       const prompt = typeof input.text === 'string' ? pluginPrompt(input.text, pluginSlash, chat.state().slashCommands) : undefined;
       return await chat.send(input.text, images.map(({ mime, data }) => ({ mime, data })), { steer: input.steer === true, artifact: input.artifact === true, previews, clientMessageId: input.clientMessageId, ...(prompt && { prompt }), ...(plugin && plugin !== 'mooner-remote' ? { by: 'plugin' } : input.by === 'ade' && { by: 'ade' }) }) ?? {};
     }

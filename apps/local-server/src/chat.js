@@ -1175,7 +1175,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (closed) throw fault('NOT_FOUND', '닫힌 채팅입니다.', 404);
     // The chat runs on its own account or not at all: a removed account or a locked keychain stops here instead of falling back to another login.
     await readyAccount();
-    if (agent !== 'cursor' && !state.sessionId && !meta.sessionId) { meta.mediaBlocks = true; meta.colorChips = true; if (agent === 'claude') { meta.leanContext = true; meta.worktreeGuide = true; } }
+    if (agent !== 'cursor' && !state.sessionId && !meta.sessionId) { meta.mediaBlocks = true; meta.colorChips = true; if (agent === 'claude') meta.leanContext = true; }
     // A new Claude chat runs on the account the project's allowed .envrc names (what its terminals use) and keeps it; an old chat keeps the folder its history is in.
     if (agent === 'claude' && account && !meta.configDir && !meta.sessionId) { const dir = await account().catch(() => ''); if (dir) { meta.configDir = dir; await saveMeta(); } }
     // "Start in a worktree" picked before the first message: ADE makes it for every agent (Claude too, instead of its own --worktree, whose folder
@@ -1825,10 +1825,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       catch (error) { emit({ kind: 'steer', phase: 'cancelled', uuid: '', text }); throw error; } // not sent: the text goes back into the input box
     },
     // Claude and Codex pin the setting when the chat starts to keep their system prompt cache. Cursor sends the current setting with the request.
-    setInteractiveUi(value) {
+    // `worktreeGuide` (Settings 채팅 › worktree 자동 이동 안내, off by default): a new Claude chat is told to move into a worktree by itself. Pinned with the rest.
+    setInteractiveUi(value, worktreeGuide) {
       if (typeof value !== 'boolean') return;
       if (agent === 'cursor') meta.interactiveUi = value;
-      else if (meta.interactiveUi === undefined && !state.sessionId && !child) { meta.interactiveUi = value; meta.fileLinks = true; }
+      else if (meta.interactiveUi === undefined && !state.sessionId && !child) { meta.interactiveUi = value; meta.fileLinks = true; if (agent === 'claude') meta.worktreeGuide = worktreeGuide === true || undefined; }
     },
     async warm() { live(); if (agent === 'cursor' && !closed && !child && !turnOpen) await start(); },
     async set({ model, effort, worktree, addDirs, permissionMode, configOption, sandbox, network, runEverything, auth, account }) {
