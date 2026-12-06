@@ -2627,7 +2627,7 @@ button.chat-chip:hover { transform: translateY(-1px); }
 /* With the window in the background (another app or a game in front) the endless loops pause until it is focused again (data-blurred, main.tsx;
    the working comets stop there too). Each running loop keeps the window drawing frames; entrance animations are not listed, they end on their own. */
 :root[data-blurred] :is(.chat-spin, .look-bundle-head i, .plugin-spinner, .usage-detail .icon, .feedback-spinner, .feedback-progress-bar, .feedback-empty-mark, .feedback-card.drafting, .feedback-dot::after, .feedback-status::before, .feedback-ai-btn .icon, .look-caret, .effort-wrap *),
-:root[data-blurred] .chat-send.stop::before, :root[data-blurred] .chat-agent-dot::after { animation-play-state: paused !important; }
+:root[data-blurred] .chat-send.stop::before, :root[data-blurred] .chat-agent-dot::after, :root[data-blurred] [style*="--model-mythos"] { animation-play-state: paused !important; }
 :root[data-blurred] .chat-working { transition: none; }
 /* Option lists open from their anchor with a little overshoot; rows nudge toward the cursor. */
 .chat-mode > div, .chat-model > div, .chat-effort > div { animation: chat-pop-up .28s var(--spring) both; transform-origin: 50% 100%; }
