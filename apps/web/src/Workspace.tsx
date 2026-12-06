@@ -1676,6 +1676,8 @@ ${where}`, [
   // 상단 바 줄이기(use-bar-fit.ts): 창 버튼 밑으로 오른쪽 버튼 묶음이 넘치지 않게 한다.
   const topBar = useRef<HTMLElement>(null);
   useBarFit(topBar, !compactHeader, Boolean(project));
+  // The phone's tab strip keeps the tab in use in view (the strip scrolls sideways).
+  useEffect(() => { topBar.current?.querySelector('.m-tab.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }, [activeTab, paneTabs.length]);
   // 상태바 접기: 훅이라 아래의 `!project` 조기 반환보다 위에 둔다(프로젝트가 열려 상태바가 생기면 그때 붙는다).
   const statusBar = useRef<HTMLElement>(null), foldedStatus = useStatusFit(statusBar, statusLayout(settings).right.filter(id => settings.statusItems.includes(id)), Boolean(project));
   // The one-time cards wait their turn (notices.ts) and are drawn in the dock strip below the workspaces (main.tsx): none covers a button or another card.
@@ -1868,16 +1870,21 @@ ${where}`, [
   return <main className={`app ${settings.dimInactivePanes ? 'dim-inactive' : ''}`} hidden={!active}>
     <header className="tabbar" data-feedback-region="상단 바" ref={topBar} data-mobile={compactHeader || undefined}>
       {compactHeader ? <>
-        <div className="m-title">
-          <span className="m-title-name">{projectName}</span>
-          <span className="m-title-sub"><Icon name="branch" size={11} />{git.branch || '브랜치 없음'}<i aria-hidden="true">, </i>{shortPath(project.root)}</span>
-        </div>
+        {/* The two things used most stay on the bar: the project (a tap opens the project list) and this project's tabs (a tap switches). */}
+        {mobile ? <button type="button" className="m-project" aria-label={`프로젝트 ${projectName}, 프로젝트와 탭 목록 열기`} onClick={() => setDrawer(true)}><Icon name="panelLeft" size={16} /><span>{projectName}</span></button>
+          : <div className="m-title"><span className="m-title-name">{projectName}</span></div>}
+        <nav className="m-tabs" role="tablist" aria-label="탭">
+          {(JSON.parse(tabInfo) as TabInfo[]).map(tab => <button key={tab.id} type="button" role="tab" aria-selected={tab.id === activeTab} className={`m-tab ${tab.id === activeTab ? 'on' : ''}`} data-agent={tab.agent} data-agent-state={tab.asking ? 'asking' : tab.attention ? 'attention' : tab.working ? 'working' : undefined} onClick={() => selectTab(tab.id)}>
+            <span className="folder-tab-mark" aria-hidden="true"><Icon name={tab.kind === 'launcher' ? 'plus' : tab.agent || (tab.kind === 'chat' ? 'claude' : 'terminal')} size={13} /></span>
+            <span className="m-tab-label">{tab.label}</span>
+            {tab.asking ? <span className="question-alert" role="img" aria-label="응답 필요"><Icon name="alert" size={13} /></span> : tab.attention ? <i className="attn-dot" aria-label="확인 필요" /> : tab.working ? <i className="m-working" aria-label="작업 중" /> : null}
+          </button>)}
+        </nav>
         {newTabButton}
         <button type="button" className="icon-btn bar-icon mobile-tools-toggle" aria-label="작업 메뉴" popoverTarget={mobileTools}><Icon name="menu" /></button>
-        {settingsButton}
         <nav id={mobileTools} className="menu mobile-tools" popover="auto" aria-label="작업 메뉴"
           onClickCapture={event => { if ((event.target as Element).closest('button:not(:disabled)')) event.currentTarget.hidePopover(); }}>
-          {mobile && <button type="button" className="bar-button" onClick={() => setDrawer(true)}><Icon name="panelLeft" /><span>프로젝트와 탭</span></button>}
+          <button type="button" className="bar-button" onClick={onOpenSettings}><Icon name="settings" /><span>설정{(pluginUpdates > 0 || cliUpdates > 0) && <small>{pluginUpdates > 0 ? `플러그인 업데이트 ${pluginUpdates}개` : 'CLI 업데이트 가능'}</small>}</span>{(pluginUpdates > 0 || cliUpdates > 0) && <i className="feedback-dot bar-news" aria-hidden="true" />}</button>
           <button type="button" className="bar-button" onClick={() => run(openPalette)}><Icon name="search" /><span>명령 팔레트</span></button>
           {!readOnly && <button type="button" className="bar-button" onClick={() => setMenuOpen(true)}><Icon name="plus" /><span>새 탭 종류 선택</span></button>}
           <button type="button" className="bar-button" aria-pressed={treeOpen} onClick={() => setTreeOpen(value => !value)}><Icon name="folderOpen" /><span>프로젝트 파일 트리</span></button>
