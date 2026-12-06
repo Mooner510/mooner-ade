@@ -22,7 +22,9 @@ export type Settings = {
   // AI tools: `agentsOff` hides an agent from the launchers, `agentsMuted` silences its alerts; *Args are appended to its launch command.
   agentsOff: string[]; agentsMuted: string[]; claudeArgs: string; codexArgs: string; cursorArgs: string; notifyLooking: boolean;
   // cacheSendWarn asks before a message goes to a Claude whose prompt cache is cold or has cacheSendWarnMinutes or less left.
-  cacheTimer: boolean; cacheWarn: number; cacheSendWarn: boolean; cacheSendWarnMinutes: number; followUpQueue: boolean; interactiveUi: boolean; artifactAlways: boolean; usageRefresh: number;
+  cacheTimer: boolean; cacheWarn: number; cacheSendWarn: boolean; cacheSendWarnMinutes: number; followUpQueue: boolean; interactiveUi: boolean;
+  // worktreeGuide: a new Claude chat is told to move into a git worktree by itself when other chats work in the repository (off: it stays where the user started it).
+  worktreeGuide: boolean; artifactAlways: boolean; usageRefresh: number;
   // idleCompact: ADE compacts a chat on the 1h cache before it goes cold, once its context is idleCompactMinK thousand tokens or more (a chat can override it with /idlecompact).
   idleCompact: boolean; idleCompactMinK: number;
   // Chat composer shortcut overrides (id -> combo, see chat-model chatKeyDefs); a missing id uses its default.
@@ -77,6 +79,8 @@ export type Settings = {
   gitTipPending: boolean;
   // The tip version last applied to settings.
   tipsVersion: number;
+  // `quietDefaultsSet`: the one-time move of interruptions that used to be on by default (the cache warning before sending) to off has run.
+  quietDefaultsSet: boolean;
 };
 export const agentNames = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor CLI' } as const;
 export const agentArgs = (settings: Settings, agent: string) => ({ claude: settings.claudeArgs, codex: settings.codexArgs, cursor: settings.cursorArgs } as Record<string, string>)[agent]?.trim() ?? '';
@@ -119,6 +123,9 @@ export function migrateSettings(saved: Partial<Settings>): Settings {
   if (saved.onboarded === undefined) next.onboarded = true;
   // New chats start in auto mode now. A saved 'cli' from before that is the old default, not a choice (the marker is set once this ran), so it moves to 'auto' one time.
   if (saved.chatPermissionAutoSet !== true) { next.chatPermissionAutoSet = true; if (saved.chatDefaultPermission === undefined || saved.chatDefaultPermission === 'cli') next.chatDefaultPermission = 'auto'; }
+  // The cache warning before sending stopped every other message, so it is off by default now. A saved `true` from before is the old default, not a
+  // choice (the marker is set once this ran): it moves to off one time; turning it on again in Settings sticks.
+  if (saved.quietDefaultsSet !== true) { next.quietDefaultsSet = true; next.cacheSendWarn = false; }
   // Missing mode marks the first upgrade to Chat: keep existing CLI habits and offer the new mode once.
   if (saved.defaultMode === undefined) { next.defaultMode = 'cli'; next.chatTipPending = next.onboarded; }
   // Tips reset: an untouched `saved.tipsVersion` below TIPS_VERSION means this install has not had it yet (new users save the current one).
@@ -170,7 +177,7 @@ export const defaultSettings: Settings = {
   theme: 'dark', chatDarker: false, fontSize: 13, terminalFontSize: 13, wordWrap: true, dimInactivePanes: true,
   terminalFont: '', lineHeight: 1.2, scrollback: 10000, cursorStyle: 'bar', cursorBlink: true, copyOnSelect: false,
   sidebarWidth: 252, statusItems: [...statusItemIds], statusLeft: defaultLeft, statusRight: defaultRight, usageColors: true, usageStyle: 'bar', usageShown: { claude: [...defaultUsageMeters.claude], codex: [...defaultUsageMeters.codex], cursor: [...defaultUsageMeters.cursor] }, notifyDone: true, notifyApproval: true, notifySound: true, soundDone: 'marimba', soundAttention: 'alert', soundVolume: 60, soundVolumeExtended: false, diffRefresh: 30, wakatime: false, wakatimeBackground: true, wakatimeAiSync: false, terminalShell: '', claudeSession: true,
-  agentsOff: [], agentsMuted: [], claudeArgs: '', codexArgs: '', cursorArgs: '', notifyLooking: false, cacheTimer: true, cacheWarn: 20, cacheSendWarn: true, cacheSendWarnMinutes: 10, followUpQueue: true, interactiveUi: true, artifactAlways: false, usageRefresh: 120, idleCompact: false, idleCompactMinK: 200, chatKeys: {}, appKeys: {}, termKeys: {}, keymap: 'ade', defaultMode: 'chat', chatTipPending: true, tips: true, hintsSeen: [],
+  agentsOff: [], agentsMuted: [], claudeArgs: '', codexArgs: '', cursorArgs: '', notifyLooking: false, cacheTimer: true, cacheWarn: 20, cacheSendWarn: false, cacheSendWarnMinutes: 10, followUpQueue: true, interactiveUi: true, worktreeGuide: false, artifactAlways: false, usageRefresh: 120, idleCompact: false, idleCompactMinK: 200, chatKeys: {}, appKeys: {}, termKeys: {}, keymap: 'ade', defaultMode: 'chat', chatTipPending: true, tips: true, hintsSeen: [],
   tmuxGuide: 'auto', tmuxPrefix: 'b',
   appMode: 'ade', orchestrationLayout: 'board', orchestrationChatWidth: CHAT_WIDTH.fallback, orchestration: defaultOrchestration,
   attentionBadge: true, hapticFeedback: true,
@@ -191,7 +198,7 @@ export const defaultSettings: Settings = {
   gitCompactRefs: true, gitTagNames: false, gitLongEdges: false, gitCommitTime: false, gitRefsLeft: false, gitColumns: ['author', 'date'],
   gitMine: true, gitMerges: true, gitCurrent: true, gitPrettyDate: true, gitSaturation: 60, gitBrightness: 85,
   gitDetails: true, gitDiffPreview: false, gitFilesByDir: true, gitBranchesPane: true, gitBranchClick: 'none', gitBranchDirs: true, gitBranchTags: false, gitFavorites: ['main', 'master', 'origin/main', 'origin/master'],
-  gitUpdateMethod: 'merge', gitFetchPrune: false, gitProtected: 'main, master', gitTipPending: false, tipsVersion: TIPS_VERSION
+  gitUpdateMethod: 'merge', gitFetchPrune: false, gitProtected: 'main, master', gitTipPending: false, tipsVersion: TIPS_VERSION, quietDefaultsSet: true
 };
 
 export function restoreDefaultSettings({ theme, onboarded, tourVersion, tipsVersion, hintsSeen, chatTipPending, gitTipPending }: Settings): Settings {

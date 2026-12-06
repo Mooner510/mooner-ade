@@ -10,6 +10,7 @@ import { createPortal } from 'react-dom';
 import { useExit, useTipNotice } from './use-notice';
 import { Spotlight } from './Spotlight';
 import { PluginIcon, PluginPanel, pluginUpdateCount, usePluginsState } from './PluginSettings';
+import { useCliUpdateCount } from './claude-update';
 import { PluginBadges, RemoteClipButton } from './ClipboardShare';
 import { usageAccountView } from './usage-account';
 import { accountSources, barWindows, CodexCreditRow, codexCreditsLabel, CreditRow, defaultAccountDir, defaultUsageMeters, headlinePercent, missingMeters, money, placeAbove, UsageRows, usageHueStyle, usageStatusShort, useUsage, type Usage, type UsageStyle } from './Usage';
@@ -60,7 +61,9 @@ import { worktreeBadge, worktreeMark, worktreeNeedsAttention, worktreeOf, type W
 
 // The app shell owns the single websocket; each open project subscribes to it and receives only its own messages.
 export type Hub = { subscribe(projectId: string, handler: (message: any) => void): () => void; send(message: object): boolean };
-export type AgentAlert = { kind: AgentEventKind; agent: Agent; tabId: string; paneId: string; name: string; looking?: boolean };
+// looking: the user is on that very pane; inWindow: the user is in this ADE window at all (another pane, tab or project of it), where the sidebar and the tab
+// already show it, so no OS banner is needed.
+export type AgentAlert = { kind: AgentEventKind; agent: Agent; tabId: string; paneId: string; name: string; looking?: boolean; inWindow?: boolean };
 export type PaneInfo = { id: string; label: string; kind: 'terminal' | 'editor' | 'chat' | 'launcher'; agent?: Agent; attention: boolean; asking: boolean; working: boolean; focused: boolean; cache?: ClaudeCache; worktree?: WorktreeMark; account?: string };
 export type TabInfo = { id: string; label: string; kind?: 'chat' | 'launcher'; count: number; panes: PaneInfo[]; agent?: Agent; attention: boolean; asking: boolean; working: boolean; cache?: ClaudeCache; worktree?: WorktreeMark; account?: string };
 export type WorkspaceStatus = { id: string; name: string; loaded: boolean; attention: number; tabs: TabInfo[]; activeTab: string };
@@ -263,7 +266,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   }, []);
   const feedback = useFeedback();
   // Plugins that declare `header` add one button to the top bar; it opens the plugin's panel in the right-panel slot.
-  const pluginsState = usePluginsState(), pluginUpdates = pluginUpdateCount(pluginsState);
+  const pluginsState = usePluginsState(), pluginUpdates = pluginUpdateCount(pluginsState), cliUpdates = useCliUpdateCount();
   const headerPlugins = (pluginsState?.plugins ?? []).filter(plugin => plugin.header && plugin.state === 'running');
   const pluginShown = headerPlugins.find(plugin => plugin.id === pluginOpen) ?? null;
   const [menuOpen, setMenuOpen] = useState(false);
@@ -821,8 +824,9 @@ ${where}`, [
           // A plugin started a chat in this project (a header plugin's work): it shows up as a tab.
           // `background` (ADE control): the tab is added without moving the user to it; ade_focus does that.
           else if (message.type === 'plugin/chat') { if (!tabOf(message.id)) void takeOver(undefined, { ...chatLeaf(message.cwd, message.agent), id: message.id }, message.background === true); }
-          // A scheduler Command that runs "in a terminal" (docs/SCHEDULER.md): its terminal shows up as a tab in front.
-          else if (message.type === 'sched/terminal') { if (typeof message.id === 'string' && !tabOf(message.id)) void takeOver(undefined, { id: message.id, kind: 'terminal' }); }
+          // A scheduler Command that runs "in a terminal" (docs/SCHEDULER.md): its terminal shows up as a tab, in front only when the user pressed its button;
+          // a scheduled or agent-started run adds it behind, so what the user is typing never lands in the script's terminal.
+          else if (message.type === 'sched/terminal') { if (typeof message.id === 'string' && !tabOf(message.id)) void takeOver(undefined, { id: message.id, kind: 'terminal' }, message.background === true); }
           // The built-in ADE control plugin runs one of this window's own commands for an agent (new tab, split, a panel, a file, a rename).
           else if (message.type === 'ui/command') runUiCommand(message);
           // (Changed settings, `settings/changed`, are the whole window's: main.tsx useHub takes them, with or without a project open.)
@@ -1264,7 +1268,7 @@ ${where}`, [
     if (looking) reportSeen(id);
     if (kind === 'done' && looking) return;
     setAttention(previous => previous[id] === kind || previous[id] === 'attention' ? previous : { ...previous, [id]: kind });
-    if (!silent) onAgentAlert(root, { kind, agent, tabId: owner.id, paneId: id, name: tabLabel(owner), looking: Boolean(looking) });
+    if (!silent) onAgentAlert(root, { kind, agent, tabId: owner.id, paneId: id, name: tabLabel(owner), looking: Boolean(looking), inWindow: document.hasFocus() });
   }
   // Status of a chat for the sidebar: working while it answers, attention while it waits for an approval, done (once) when it finishes.
   function onChatState(id: string, state: ChatState, silent = false) {
@@ -1834,7 +1838,7 @@ ${where}`, [
       {headerPlugins.map(plugin => <button key={plugin.id} className={`bar-button ${pluginShown?.id === plugin.id ? 'on' : ''}`} data-tip={`플러그인: ${plugin.name}`} aria-label={plugin.name} aria-pressed={pluginShown?.id === plugin.id} onClick={() => togglePlugin(plugin.id!)}><PluginIcon plugin={plugin} /></button>)}
       <ErrorTabButton scope={root} pressed={errorsOpen} onClick={toggleErrors} />
       <IconButton icon="chart" tip="header" label="사용 기록" className="bar-icon" onClick={onOpenUsage} />
-      <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : '설정'} dot={pluginUpdates > 0} keys={showAppKey(appKeysOf(settings), 'settings')} className="bar-icon" onClick={onOpenSettings} />
+      <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : cliUpdates ? '설정 (CLI 업데이트 가능)' : '설정'} dot={pluginUpdates > 0 || cliUpdates > 0} keys={showAppKey(appKeysOf(settings), 'settings')} className="bar-icon" onClick={onOpenSettings} />
       </div>
     </header>
     <ErrorToast scope={root} active={active} />

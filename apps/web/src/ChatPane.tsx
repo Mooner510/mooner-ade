@@ -17,7 +17,6 @@ import { ChatStatsModal } from './ChatStats';
 import { McpCard } from './McpCard';
 import { BtwCard, UsageCard } from './ChatCards';
 import { CacheTimer } from './CacheTimer';
-import { CliUpdateNotice } from './ClaudeUpdateNotice';
 import { cacheSendWarning, cacheSendWarningText } from './claude-cache-warning';
 import { authSendWarning, authSendWarningText, warningWords } from './claude-auth-warning';
 import { Hint } from './Hint';
@@ -1531,7 +1530,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       return dropOptimistic(current, keys);
     });
   }, [view.state]);
-  // Handing this chat to an orchestrator, opened from its header (orchestration/SuggestCard.tsx, a card at the end of the conversation); ADE's own proposal comes in the state.
+  // Handing this chat to an orchestrator, opened from its header (orchestration/SuggestCard.tsx, a card at the end of the conversation). ADE never proposes it by itself.
   const [promoting, setPromoting] = useState(false);
   const handable = !embed && ctx.projectId !== 'tour' && (agent === 'claude' || agent === 'codex') && can('orch/promote');
   const [statsOpen, setStatsOpen] = useState(false), [modelsOpen, setModelsOpen] = useState(false), [resuming, setResuming] = useState(false), [resumeOpen, setResumeOpen] = useState(false);
@@ -1757,7 +1756,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     apply(view => reduce(view, { kind: 'pending', action: steer ? 'steer' : 'user', id: pendingId, text: message, images: attachments.length, previews: attachments.map(item => item.url) }));
     try {
       const previews = (await Promise.all(attachments.map(item => thumbnail(item.url)))).filter((url): url is string => url !== null);
-      const sent = await ctx.call<{ steered?: boolean }>('chat/send', { id, text: message, steer, clientMessageId, interactiveUi: ctx.settings.interactiveUi, artifact: ctx.settings.artifactAlways, images: attachments.map(({ mime, data }) => ({ mime, data })), previews: previews.length === attachments.length ? previews : [] });
+      const sent = await ctx.call<{ steered?: boolean }>('chat/send', { id, text: message, steer, clientMessageId, interactiveUi: ctx.settings.interactiveUi, worktreeGuide: ctx.settings.worktreeGuide, artifact: ctx.settings.artifactAlways, images: attachments.map(({ mime, data }) => ({ mime, data })), previews: previews.length === attachments.length ? previews : [] });
       if (clientMessageId && !sent?.steered) pendingSteers.current.delete(clientMessageId);
       settlePending(pendingId);
       return true;
@@ -2422,7 +2421,6 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <IconButton icon={zoomed ? 'minimize' : 'maximize'} tip="header" label={zoomed ? '원래 크기로' : '최대화'} action="zoom" onClick={() => onZoom(id)} />
         <IconButton icon="x" label="채팅 닫기" onClick={() => ctx.onClose(id)} /></span></div>
     {/* 둘러보기(projectId 'tour')는 연습 화면이라 실제 CLI 업데이트 안내·실행 버튼을 띄우지 않는다. */}
-    {(agent === 'claude' || agent === 'codex') && ctx.projectId !== 'tour' && <CliUpdateNotice agent={agent} />}
     <div className="chat-scroll" ref={scroller} onScroll={onScroll} onWheel={event => { windowBlurred.current = false; readingTool.current = false; if (event.deltaY < 0) release(); }} onTouchStart={event => { touchFrom.current = event.touches[0]?.clientY ?? null; }} onTouchMove={event => { windowBlurred.current = false; onTouchMove(event); }} onTouchEnd={settleAtBottom} onTouchCancel={settleAtBottom}
       onClick={event => { if ((event.target as HTMLElement).closest('.chat-tool-head[aria-expanded="false"], .chat-bundle-head[aria-expanded="false"]')) { readingTool.current = true; release(); } }}
       onKeyDown={event => { if (['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) { windowBlurred.current = false; readingTool.current = false; } if (['PageUp', 'ArrowUp', 'Home'].includes(event.key)) release(); }} onPointerDown={event => { if (event.pointerType === 'mouse' && event.target === event.currentTarget) { windowBlurred.current = false; readingTool.current = false; release(); } }}>
@@ -2436,7 +2434,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         {rewindAsk && <FilePlanDialog mode={{ kind: 'rewind', uuid: rewindAsk, changes: rewindChanges(view.items, rewindAsk) }} ctx={turnFiles} onClose={() => setRewindAsk('')} />}
         {!empty && <ChatStatusRow active={busy} visible={visible} turnStartedAt={state.turnStartedAt} effort={state.effort} tokens={view.thinkingTokens} label={view.reconnecting ? 'Cursor 연결이 잠깐 끊겨 이어서 재시도하는 중…' : view.compacting ? '컨텍스트를 압축하는 중… 대화가 길수록 오래 걸립니다' : activityLabel || (state.configuring ? '설정을 적용하는 중' : '')} />}
         {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text); return notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{caps?.cancelSteer === false ? '스티어링, 반영 대기 중' : '스티어링, ↑ 수정, Esc 바로 보내기'}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
-        {handable && !view.state.role && (promoting || view.state.orchSuggest) && <SuggestCard projectId={ctx.projectId} chatId={id} proposal={view.state.orchSuggest} manual={promoting} onClose={() => setPromoting(false)} report={ctx.fail} />}
+        {handable && !view.state.role && promoting && <SuggestCard projectId={ctx.projectId} chatId={id} onClose={() => setPromoting(false)} report={ctx.fail} />}
         {state.error && state.status === 'idle' && !turnError && <ChatErrorAlert message={state.error} recoverable={state.recoverable} recovering={recovering} onRecover={state.recoverable ? recoverSession : undefined} />}
       </div>
     </div>

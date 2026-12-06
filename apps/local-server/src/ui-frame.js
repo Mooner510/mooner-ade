@@ -8,10 +8,11 @@ export const UI_FRAME_CSP = "default-src 'none'; script-src 'unsafe-inline'; sty
 function runtime() {
   // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration -- the frame is sandboxed (opaque origin), so "*" is the only possible target; the receiving parent checks the source window
   const post = message => parent.postMessage({ ade: 1, ...message }, '*');
-  // `send` needs a real click/keypress in this frame (userActivation), so a script cannot fire follow-up requests on its own.
+  // `send` and `prefill` need a real click/keypress in this frame (userActivation), so a script can neither fire follow-up requests nor rewrite the
+  // user's draft (and take the focus) on its own.
   window.ade = {
     send: text => { if (navigator.userActivation && !navigator.userActivation.isActive) return false; post({ type: 'send', text: String(text) }); return true; },
-    prefill: text => post({ type: 'prefill', text: String(text) }),
+    prefill: text => { if (navigator.userActivation && !navigator.userActivation.isActive) return false; post({ type: 'prefill', text: String(text) }); return true; },
   };
   // The width reported is where the content ends (its right edge plus the body's padding): a reply laid out at a fixed width lets the card shrink
   // to it instead of leaving most of the row empty. Content that reaches the frame's edge is fluid and reports 0 (no width): otherwise a shrunk

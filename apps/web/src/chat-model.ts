@@ -14,17 +14,17 @@ export type ChatSegmentTitles = { custom?: string; ai?: string; agent?: string }
 /** This chat's limit (the status line's 제한 button, server chat-limit.js): the rules, the rule that stopped the chat (null: not stopped) and the last numbers. */
 export type LimitWindow = 'session' | 'weekly';
 export type ChatLimit = { cost?: number; share?: { window: LimitWindow; percent: number }; usage?: { window: LimitWindow; percent: number }; compact: boolean; stop: string | null; now: { cost?: number; share?: number; usage?: number } };
-// reason: what ADE saw that makes the orchestration mode better here (orchestration/suggest.js): chats at work together, or unrelated jobs in one chat.
 /** The model that builds an approved plan, in a new chat (server chat-plan.js): a Provider and a model of it. */
 export type PlanHandoff = { agent: 'claude' | 'codex' | 'cursor'; model: string; effort?: string };
-export type OrchSuggest = { reason?: 'together' | 'varied'; working?: number; candidates: { chatId: string; title: string; status: string }[]; orchestrators?: { id: string; title: string; here: boolean }[]; orchId?: string; orchTitle?: string };
+/** What the hand-over card offers (server orchestration/suggest.js proposal): the other chats of the project and where they go. */
+export type OrchSuggest = { candidates: { chatId: string; title: string; status: string }[]; orchestrators?: { id: string; title: string; here: boolean }[]; orchId?: string; orchTitle?: string };
 export type ChatState = {
   agent?: 'claude' | 'codex' | 'cursor'; capabilities?: ChatCapabilities;
   status: 'idle' | 'working' | 'attention' | 'closed'; model: string | null; effort: string | null; worktree: boolean; worktreeStarting?: boolean; addDirs: string[]; permissionMode: string; autoPlan?: boolean; planHandoff?: PlanHandoff | null; sandbox?: string | null; network?: boolean; runEverything?: boolean; configuring?: boolean; restartPending?: boolean; sessionId: string | null; costUsd: number | null; turns: number; durationMs: number;
   contextTokens: number | null; contextWindow: number | null; contextUsageSource?: 'acp' | 'store'; autoCompact?: AutoCompact | null; tokens: Tokens; slashCommands: string[]; commandInfo?: { name: string; description: string; hint?: string }[]; tools: string[]; pending: number; error: string | null; recoverable?: boolean; startedAt: number;
   segmentTitles?: ChatSegmentTitles; chatTitle?: string;
   // The orchestration mode (docs/ORCHESTRATOR.md): its role, `adopted` when the user handed this chat over, and ADE's proposal to hand it over.
-  role?: 'orchestrator' | 'runner'; orch?: string; group?: OrchGroup; adopted?: boolean; orchSuggest?: OrchSuggest;
+  role?: 'orchestrator' | 'runner'; orch?: string; group?: OrchGroup; adopted?: boolean;
   turnStartedAt?: number | null;
   liveTasks?: string[]; // Claude: the Agent calls whose subagent runs in the current child process
   cwd?: string; // the folder the CLI runs in (file paths under it are shown relative)

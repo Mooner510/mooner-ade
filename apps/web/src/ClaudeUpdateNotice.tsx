@@ -3,20 +3,21 @@ import { useCliUpdate, type CliAgent } from './claude-update';
 
 const NAME: Record<CliAgent, string> = { claude: 'Claude Code', codex: 'Codex' };
 
-// A slim bar under a Claude or Codex chat's title: a newer CLI exists (or the update just ran). Running chats and terminals keep the
-// version they started with; only sessions started afterwards use the new one, so updating never interrupts anything.
-export function CliUpdateNotice({ agent }: { agent: CliAgent }) {
-  const { status, run, update, dismiss, snoozed, snooze } = useCliUpdate(agent);
+// The CLI's version and its update, in Settings › AI 툴 › Claude Code / Codex. Nothing is shown in the chats: a newer CLI only puts a dot on the settings
+// button (useCliUpdateCount). Running chats and terminals keep the version they started with; only sessions started afterwards use the new one.
+export function CliUpdateRow({ agent }: { agent: CliAgent }) {
+  const { status, run, update, dismiss } = useCliUpdate(agent);
   const name = NAME[agent];
-  if (run.phase === 'running') return <div className="chat-update" role="status"><Icon name="refresh" size={13} /><span className="chat-update-text">{name}를 업데이트하는 중…</span></div>;
-  if (run.phase === 'done') return <div className="chat-update done" role="status"><Icon name="check" size={13} />
-    <span className="chat-update-text">{run.changed ? `${name} ${run.before} → ${run.after} 업데이트 완료` : `${name} ${run.after ?? ''} 이미 최신입니다`}</span>
-    <button type="button" onClick={dismiss}>닫기</button></div>;
-  if (run.phase === 'failed') return <div className="chat-update failed" role="alert"><Icon name="alert" size={13} />
-    <span className="chat-update-text">업데이트하지 못했습니다{run.message && <small>{run.message}</small>}</span>
-    <button type="button" onClick={() => void update()}>다시 시도</button><button type="button" onClick={dismiss}>닫기</button></div>;
-  if (!status?.outdated || !status.current || !status.latest || snoozed()) return null;
-  return <CliUpdateBar name={name} current={status.current} latest={status.latest} onUpdate={() => void update()} onSnooze={snooze} />;
+  if (!status?.installed && run.phase === 'idle') return null;
+  const text = run.phase === 'running' ? `${name}를 업데이트하는 중…`
+    : run.phase === 'done' ? (run.changed ? `${run.before} → ${run.after} 업데이트 완료` : `${run.after ?? status?.current ?? ''} 이미 최신입니다`)
+    : run.phase === 'failed' ? `업데이트하지 못했습니다${run.message ? `: ${run.message}` : ''}`
+    : status?.outdated && status.latest ? `v${status.current} → v${status.latest} 업데이트 가능` : `v${status?.current ?? '?'} 최신`;
+  return <div className="cli-update-row" role="status">
+    <span className={run.phase === 'failed' ? 'err' : 'muted'}>{text}</span>
+    {run.phase === 'done' || run.phase === 'failed' ? <button type="button" onClick={dismiss}>확인</button>
+      : status?.outdated && <button type="button" className="primary" disabled={run.phase === 'running'} onClick={() => void update()}>업데이트</button>}
+  </div>;
 }
 
 /** The "update available" bar itself, without the update store behind it (the patch notes draw it for show). */

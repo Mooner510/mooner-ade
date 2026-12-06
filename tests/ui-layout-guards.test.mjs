@@ -18,9 +18,9 @@ test('둘러보기의 한 칸짜리 터미널은 탭 영역을 채운다', async
   assert.match(css, /\.tour \.tab-page > \.terminal-pane, \.tour \.tab-page > \.editor-group \{ flex: 1; min-width: 0; \}/);
 });
 
-test('둘러보기 연습 채팅은 실제 CLI 업데이트 안내를 띄우지 않고, 마지막 카드에는 건너뛰기 안내가 없다', async () => {
+test('채팅에는 CLI 업데이트 안내가 없고, 둘러보기 마지막 카드에는 건너뛰기 안내가 없다', async () => {
   const chat = await read('ChatPane.tsx'), tour = await read('Tutorial.tsx');
-  assert.match(chat, /ctx\.projectId !== 'tour' && <CliUpdateNotice/);
+  assert.doesNotMatch(chat, /CliUpdate/);
   assert.match(tour, /\{hero && !last && <p className="tour-skip-note">/);
   // 승인 질문 단계의 카드는 아래쪽에 놓아 터미널 출력(위에서부터 채워짐)을 가리지 않는다.
   assert.match(tour, /target\?\.includes\('\.terminal-pane'\) \? y\(H - h - 48\)/);

@@ -59,7 +59,6 @@ import { createAutoName } from './orchestration/autoname.js';
 import { createReports } from './orchestration/reports.js';
 import { appFrameCsp, appFrameHtml, appUrl } from './orchestration/app-frame.js';
 import { createOrchRoutes } from './orchestration/routes.js';
-import { suggestions, describeOrchestrators } from './orchestration/suggest.js';
 import { LEGACY_MODEL, accountAllowed, effective, orchestrationSettings, validOrchestrationSettings } from './orchestration/settings.js';
 import { devFolderCandidates } from './orchestration/discover.js';
 import { createRunners } from './orchestration/runners.js';
@@ -661,7 +660,7 @@ async function moveOffLegacyModel(entry, chat) {
 const orchAutoName = createAutoName({ store: orchStore, host: { changed: () => orchChanged() } });
 const orchHost = {
   settings: () => orchSettings,
-  // A chat of a project the window names (orch/promote, orch/detach, the suggestion card).
+  // A chat of a project the window names (orch/promote, orch/detach, the hand-over card).
   projectById: id => projects.get(id),
   chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
   // From a remote device: the whole value, exactly as the window would save it (anything else is refused, not quietly changed).
@@ -875,14 +874,14 @@ function schedNotify(notice) {
 }
 // A terminal tab for a Command that runs "in a terminal": in its project's window, else the window's active project. The script is the terminal's own
 // program, so the tab ends when the script does.
-async function schedTerminal({ root, cwd, file, args, env, title }) {
+async function schedTerminal({ root, cwd, file, args, env, title, front = false }) {
   const project = root ? await openProject(root) : projects.get(activeProjectId);
   if (!project || project.internal || project.headless) throw fault('NO_WINDOW', '터미널을 열 프로젝트가 없습니다. 프로젝트를 연 뒤 다시 실행하세요.', 409);
   if (project.terminals.size + project.openingTerminals >= 32) throw fault('TERMINAL_LIMIT', '프로젝트당 최대 32개 터미널을 지원합니다.');
   const id = randomUUID();
   const native = await project.runtime.terminal.open({ shell: file, cwd, args, env: { ConEmuANSI: 'ON', WT_SESSION: '', TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MoonerADE', ...env }, meta: { projectId: project.id, id, cwd, startedAt: Date.now() } });
   registerTerminal(project, id, native, cwd);
-  broadcast(project, { type: 'sched/terminal', id, cwd, title });
+  broadcast(project, { type: 'sched/terminal', id, cwd, title, background: !front });
   return { projectId: project.id, id, pid: native.pid, onData: callback => native.onData(callback), onExit: callback => native.onExit(callback), close: () => native.close() };
 }
 // One MCP tool call of an `ade` step, over the same HTTP endpoint a chat's agent uses. The built-in ADE control and agent bus plugins learn the
@@ -964,14 +963,6 @@ const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecuto
 // only for orchestrators with live runners or a stop). The queue keeps its own timer.
 setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
 setInterval(() => void orchRunners.sweep().catch(() => {}), 3_600_000).unref(); // parked runners past their keep time are retired
-// Chats that would go faster with an orchestrator get a card proposing it (orchestration/suggest.js): looked at every 20 seconds, cheap (no disk, no git).
-async function suggestOrchestrators() {
-  const open = [...projects.values()].filter(project => !project.internal && project.chats.size);
-  if (!open.length) return;
-  const orchestrators = await describeOrchestrators(orchStore);
-  for (const [chat, value] of suggestions(open, orchestrators)) chat.suggestOrch(value);
-}
-setInterval(() => void suggestOrchestrators().catch(() => {}), 20_000).unref();
 
 // A chat is busy while it answers, waits for an approval or still runs a background subagent.
 const chatBusy = chat => chat.busy();
@@ -2087,7 +2078,7 @@ async function route(action, input, project, plugin = null) {
       const previews = (Array.isArray(input.previews) ? input.previews : []).slice(0, images.length).filter(url => typeof url === 'string' && url.length <= MAX_PREVIEW_CHARS && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(url));
       // `by: 'ade'`: a canned request from the window (a button). It goes as the user's click but is not the user's own words,
       // so it is not quoted to other agents or listed as a request. A plugin is marked by the server whatever it says.
-      chat.setInteractiveUi(input.interactiveUi);
+      chat.setInteractiveUi(input.interactiveUi, input.worktreeGuide);
       const prompt = typeof input.text === 'string' ? pluginPrompt(input.text, pluginSlash, chat.state().slashCommands) : undefined;
       return await chat.send(input.text, images.map(({ mime, data }) => ({ mime, data })), { steer: input.steer === true, artifact: input.artifact === true, previews, clientMessageId: input.clientMessageId, ...(prompt && { prompt }), ...(plugin && plugin !== 'mooner-remote' ? { by: 'plugin' } : input.by === 'ade' && { by: 'ade' }) }) ?? {};
     }

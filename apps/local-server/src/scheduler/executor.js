@@ -11,7 +11,8 @@
 //     spawnProc(file, args, { cwd, env, meta }) -> a ChildProcess look-alike kept by the pty-host (outlives a server restart), or null
 //     attachProc(key)                          -> the same for one a previous server left
 //     listProcs()                              -> [{ key, meta }] of the pty-host
-//     terminal({ root, cwd, file, args, env, title }) -> { projectId, id, pid, onData, onExit, close } (a terminal tab of the window)
+//     terminal({ root, cwd, file, args, env, title, front }) -> { projectId, id, pid, onData, onExit, close } (a terminal tab of the window; `front`: the user pressed
+//       the button, so the tab comes to the front; a schedule, an agent, a plugin or a workflow adds it behind and never takes the user's focus)
 //     chatProject(root)                        -> the project a chat Command runs in (opened without a window when not open)
 //     openChat(project, chatId, options), chat(projectId, chatId), closeChat(project, chatId)
 //     account(agent, id)                       -> { account, auth }
@@ -131,7 +132,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     // On POSIX the tab outlives the script: a small sh names the tab after the Command, runs the script, marks its end (an OSC the terminal
     // does not draw, read here to end the run) and waits for Enter, so the last output stays readable. Windows runs the script as it is.
     const { file, args } = wrap ? { file: '/bin/sh', args: ['-c', TERMINAL_WRAP, 'ade-sched', command.name, direct.file, ...direct.args] } : direct;
-    const tab = await host.terminal({ root: command.scope.type === 'project' ? command.scope.root : '', cwd, file, args, env, title: command.name });
+    const tab = await host.terminal({ root: command.scope.type === 'project' ? command.scope.root : '', cwd, file, args, env, title: command.name, front: held.run.trigger === 'button' });
     let timer = null, tail = '', done = null;
     held.stop = why => { held.why = why; tab.close(); };
     const ended = new Promise(resolve => { done = resolve; });

@@ -120,3 +120,10 @@ test('the Git check interval is a safety net now: an old few-second value moves 
   assert.equal(migrateSettings({ diffRefresh: 45 }).diffRefresh, 45);
   assert.equal(migrateSettings({}).diffRefresh, 30);
 });
+
+test('the cache warning before sending is off by default, and an old saved default moves to off once; turning it on again sticks', () => {
+  assert.equal(defaultSettings.cacheSendWarn, false);
+  const upgraded = migrateSettings({ theme: 'dark', cacheSendWarn: true });
+  assert.deepEqual([upgraded.cacheSendWarn, upgraded.quietDefaultsSet], [false, true]);
+  assert.equal(migrateSettings({ ...upgraded, cacheSendWarn: true }).cacheSendWarn, true, 'the user turned it on in Settings');
+});
