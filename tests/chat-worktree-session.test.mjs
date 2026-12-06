@@ -159,7 +159,7 @@ test('a chat opened in a plain linked worktree (a project that is itself a workt
   assert.ok(samePath(info.origin, plain)); assert.equal(info.managed, true);
 });
 
-test('/clear always brings the chat back to the project folder, with the worktree kept; reopening stays there', { timeout: 60_000 }, async t => {
+test('/clear is a new tab: the chat is back in the project folder and lets go of its worktree, which stays on disk; reopening stays there', { timeout: 60_000 }, async t => {
   const w = await world(t);
   await w.session.send('hello'); await until(() => w.session.state().status === 'idle');
   await mkdir(projectFolder(w.config, w.repo), { recursive: true });
@@ -167,13 +167,20 @@ test('/clear always brings the chat back to the project folder, with the worktre
   const info = await w.session.enterWorktree();
   await w.session.send('whereami'); await until(() => w.session.state().status === 'idle');
 
+  w.session.suggestOrch({ reason: 'varied', candidates: [] });
+  assert.ok(w.session.state().orchSuggest);
+  await w.session.dismissOrchSuggest();
+  w.session.suggestOrch({ reason: 'varied', candidates: [] });
+  assert.equal(w.session.state().orchSuggest, undefined, 'closed by the user');
+
   await w.session.reset();
   assert.ok(samePath(w.session.cwd, w.repo)); assert.ok(samePath(w.session.state().cwd, w.repo));
-  const kept = w.session.worktreeInfo();
-  assert.equal(kept.inside, false); assert.equal(kept.managed, true, 'the worktree is not touched: the chat still keeps it');
-  assert.ok(await exists(info.path));
+  assert.equal(w.session.worktreeInfo(), null, 'a new tab keeps no worktree');
+  assert.equal(w.session.state().worktree, false);
+  assert.ok(await exists(info.path), 'the worktree itself is not touched');
+  assert.equal(w.session.orchSuggestOff(), false, 'the closed proposal does not carry over to the new conversation');
   const tail = w.session.replay().events.filter(event => event.kind === 'divider' || event.kind === 'worktree').slice(-2).map(event => `${event.kind}:${event.reason ?? event.phase}`);
-  assert.deepEqual(tail, ['divider:clear', 'worktree:exit']);
+  assert.deepEqual(tail, ['worktree:remove', 'divider:clear'], 'the line ends the old conversation, so the new one starts empty');
 
   // The fresh conversation runs in the project folder, and so does it after a reopen.
   await w.session.send('whereami'); await until(() => w.session.state().status === 'idle');

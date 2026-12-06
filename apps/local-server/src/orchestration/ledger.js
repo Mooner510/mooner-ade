@@ -75,6 +75,16 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         : closing && task.status === 'failed' ? [{ kind: 'failed', orchId, title: entry.title, reason: 'task', detail: task.summary ? `${task.title}: ${flat(task.summary, 120)}` : task.title }] : []);
       return { task: task.id, title: task.title, status: task.status, steps: progress(task), runners: task.runnerIds };
     },
+    // Two jobs were merged (queue.js merge): the steps of the folded task move to the one that goes on, and the folded task is closed as cancelled with a
+    // line saying where its work went, so the board holds the work once. A step already there (same text) is not copied.
+    fold: (orchId, fromId, intoId) => store.mutate(orchId, ledger => {
+      const from = ledger.tasks.find(item => item.id === fromId), into = ledger.tasks.find(item => item.id === intoId);
+      if (!from || !into || from === into) return null;
+      const have = new Set(into.steps.map(step => step.text));
+      for (const step of from.steps) if (!have.has(step.text) && into.steps.length < TASKS.steps) into.steps.push({ ...step });
+      from.status = 'cancelled'; from.summary = flat(`Merged into "${into.title}".`, 300); from.closedAt ??= now(); from.updatedAt = now(); into.updatedAt = now();
+      return { task: into.id, title: into.title };
+    }),
     // A runner is put on a task as it starts (runner_start `task_id`): the task is looked up before anything is started.
     async find(orchId, token) { return pick((await store.ledger(orchId)).tasks, token, 'task').id; },
     link: (orchId, taskId, runnerId) => store.mutate(orchId, ledger => {

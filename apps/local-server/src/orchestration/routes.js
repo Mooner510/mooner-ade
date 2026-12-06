@@ -22,7 +22,7 @@
 import path from 'node:path';
 import { fault, text } from '../files.js';
 import { noticeHead } from './wake.js';
-import { proposal } from './suggest.js';
+import { proposal, describeOrchestrators } from './suggest.js';
 import { ORCH_AGENTS, effective, orchConfig } from './settings.js';
 import { pick } from './ledger.js';
 import { changesOf, fileDiff } from './changes.js';
@@ -108,8 +108,7 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     if (action === 'orch/promote/preview') {
       const projectId = text(input.projectId, '프로젝트 ID', 128), project = host.projectById(projectId), chatId = text(input.chatId, '채팅 ID', 128);
       if (!project || !host.chat(projectId, chatId)) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
-      const orchestrators = await Promise.all((await store.list()).filter(item => !item.archivedAt).map(async item => ({ id: item.id, title: item.title, projects: (await store.config(item.id)).projects })));
-      return proposal(project, chatId, orchestrators);
+      return proposal(project, chatId, await describeOrchestrators(store));
     }
     if (action === 'orch/detach' || action === 'orch/suggest/dismiss') {
       const chat = host.chat(text(input.projectId, '프로젝트 ID', 128), text(input.chatId, '채팅 ID', 128));

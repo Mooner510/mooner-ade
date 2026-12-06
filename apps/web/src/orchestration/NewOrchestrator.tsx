@@ -1,5 +1,5 @@
-// Making an orchestrator (docs/ORCHESTRATOR.md): which projects it works in, and whether it may also find projects of its own inside the dev
-// folders ('auto' access; 'manual' works only in the projects ticked here and asks for more). `first`: the screen shown when there is none yet,
+// Making an orchestrator (docs/ORCHESTRATOR.md): how it reaches projects. 'auto' (the default) finds and registers projects of its own inside the
+// dev folders confirmed here; 'manual' works only in the projects ticked here (none ticked at the start) and asks for more. `first`: the screen shown when there is none yet,
 // one page that says in three lines what the mode does, then the same choice; it also confirms the dev folders (settings.orchestration.devFolders),
 // which used to be a page of its own that moved on by itself after a countdown. Otherwise a dialog, which says one orchestrator is usually enough.
 import { useEffect, useState } from 'react';
@@ -22,6 +22,11 @@ const HOW: { icon: IconName; title: string; text: string }[] = [
   { icon: 'plan', title: '보드에서 확인합니다', text: '진행 단계, 질문과 승인, 결과가 한 화면에 모입니다' }
 ];
 
+const MODES: { id: 'auto' | 'manual'; label: string; detail: string }[] = [
+  { id: 'auto', label: '자동', detail: '아래 개발 폴더 안에서 필요한 프로젝트를 스스로 찾아 등록하고 묻지 않고 씁니다' },
+  { id: 'manual', label: '수동', detail: '직접 고른 프로젝트에서만 일하고, 더 필요하면 먼저 묻습니다' }
+];
+
 function FolderChecks({ rows, onToggle, onRemove, addLabel, onAdd, empty }: { rows: Folder[]; onToggle(path: string, on: boolean): void; onRemove?(path: string): void; addLabel: string; onAdd(): void; empty?: string }) {
   return <ul className="orch-folder-list">
     {rows.map(row => <li key={row.path}>
@@ -36,12 +41,12 @@ function FolderChecks({ rows, onToggle, onRemove, addLabel, onAdd, empty }: { ro
 }
 
 export function NewOrchestrator({ first, projects, onDone, onCancel, report, devFolders = null, onDevFolders }: Props) {
-  const [title, setTitle] = useState(''), [auto, setAuto] = useState(false), [busy, setBusy] = useState(false);
-  const [rows, setRows] = useState<Folder[]>(() => projects.map(project => ({ path: project.root, on: true })));
+  const [title, setTitle] = useState(''), [auto, setAuto] = useState(true), [busy, setBusy] = useState(false);
+  const [rows, setRows] = useState<Folder[]>(() => projects.map(project => ({ path: project.root, on: false })));
   // The dev folders: the saved ones, or (never confirmed) what ADE finds without asking a model.
   const [dev, setDev] = useState<Folder[] | null>(() => devFolders ? devFolders.map(path => ({ path, on: true })) : null);
-  // Read once it is needed: on the first page at once (the list is confirmed with it), in the dialog when finding projects is switched on.
-  const wanted = dev === null && (first || auto);
+  // Read once it is needed: in the automatic mode (the default), which is the one that uses the dev folders.
+  const wanted = dev === null && auto;
   useEffect(() => {
     if (!wanted) return;
     let live = true;
@@ -50,14 +55,14 @@ export function NewOrchestrator({ first, projects, onDone, onCancel, report, dev
   }, [wanted]);
   const picked = rows.filter(row => row.on).map(row => row.path), devPicked = (dev ?? []).filter(row => row.on).map(row => row.path);
   // Nothing to work in: a manual orchestrator with no project could only ask for one, so it is not made that way.
-  const nothing = !picked.length && !(auto && devPicked.length);
+  const nothing = auto ? !devPicked.length : !picked.length;
   const create = async () => {
     setBusy(true);
     try {
-      // The first page confirms the dev folders as they stand (the proposal, if left alone); the dialog saves them only when they are used.
-      if (onDevFolders && dev && (first || auto)) onDevFolders(devPicked);
+      // The automatic mode saves the dev folders as they stand (the proposal, if left alone); the manual one does not use them.
+      if (onDevFolders && dev && auto) onDevFolders(devPicked);
       // An orchestrator starts in the automatic mode (it may only use that or Bypass), whatever Settings name for new chats.
-      const made = await orchCall<Orchestrator>('orch/create', { title: title.trim() || undefined, access: auto ? 'auto' : 'manual', projects: picked, defaults: { permissionMode: 'auto' } });
+      const made = await orchCall<Orchestrator>('orch/create', { title: title.trim() || undefined, access: auto ? 'auto' : 'manual', projects: auto ? [] : picked, defaults: { permissionMode: 'auto' } });
       onDone(made.id);
     } catch (cause) { report(cause); setBusy(false); }
   };
@@ -75,17 +80,21 @@ export function NewOrchestrator({ first, projects, onDone, onCancel, report, dev
     {first && <ol className="orch-how">{HOW.map(item => <li key={item.title}><Icon name={item.icon} size={18} /><b>{item.title}</b><small>{item.text}</small></li>)}</ol>}
     {!first && <p className="orch-note"><Icon name="info" size={14} />오케스트레이터는 하나로 충분합니다. 완전히 분리된 일일 때만 더 만드세요.</p>}
     {!first && <input aria-label="이름" placeholder="이름 (선택)" maxLength={80} value={title} onChange={event => setTitle(event.target.value)} autoFocus />}
-    <h3 className="orch-new-label">일할 프로젝트</h3>
-    <FolderChecks rows={rows} onToggle={toggle(setRows)} addLabel="프로젝트 추가" onAdd={() => void addProject()} empty="고른 프로젝트가 없어요. 프로젝트 폴더를 추가하세요." />
-    <label className="orch-switch-row">
-      <input type="checkbox" role="switch" checked={auto} onChange={event => setAuto(event.target.checked)} />
-      <span><b>다른 프로젝트도 스스로 찾기</b><small>{auto ? '아래 개발 폴더 안에서 필요한 프로젝트를 찾아 묻지 않고 씁니다.' : '꺼져 있으면 위 프로젝트에서만 일하고, 더 필요하면 먼저 묻습니다.'}</small></span>
-    </label>
-    {auto && (dev === null ? <p className="orch-muted">찾는 중…</p>
-      : <FolderChecks rows={dev} onToggle={toggle(setDev as typeof setRows)} onRemove={path => setDev(previous => previous && previous.filter(row => row.path !== path))} addLabel="폴더 추가" onAdd={() => void addDev()} empty="프로젝트가 모여 있는 폴더를 추가하세요." />)}
+    <div className="orch-mode" role="radiogroup" aria-label="프로젝트 접근">
+      {MODES.map(item => <label key={item.id} className="orch-switch-row"><input type="radio" name="orch-access" checked={auto === (item.id === 'auto')} onChange={() => setAuto(item.id === 'auto')} />
+        <span><b>{item.label}</b><small>{item.detail}</small></span></label>)}
+    </div>
+    {auto ? <>
+      <h3 className="orch-new-label">개발 폴더</h3>
+      {dev === null ? <p className="orch-muted">찾는 중…</p>
+        : <FolderChecks rows={dev} onToggle={toggle(setDev as typeof setRows)} onRemove={path => setDev(previous => previous && previous.filter(row => row.path !== path))} addLabel="폴더 추가" onAdd={() => void addDev()} empty="프로젝트가 모여 있는 폴더를 추가하세요." />}
+    </> : <>
+      <h3 className="orch-new-label">일할 프로젝트</h3>
+      <FolderChecks rows={rows} onToggle={toggle(setRows)} addLabel="프로젝트 추가" onAdd={() => void addProject()} empty="고른 프로젝트가 없어요. 프로젝트 폴더를 추가하세요." />
+    </>}
     <div className="orch-actions"><span className="spacer" />
       {onCancel && <button type="button" className="secondary" onClick={onCancel}>취소</button>}
-      <button type="submit" className="primary" disabled={busy || nothing} title={nothing ? '일할 프로젝트를 하나 이상 고르세요' : undefined}>{first ? '시작하기' : '만들기'}</button></div>
+      <button type="submit" className="primary" disabled={busy || nothing} title={nothing ? (auto ? '프로젝트를 찾을 개발 폴더를 하나 이상 고르세요' : '일할 프로젝트를 하나 이상 고르세요') : undefined}>{first ? '시작하기' : '만들기'}</button></div>
   </form>;
   if (first) return <div className="orch-card orch-start">{body}</div>;
   return <Modal className="orch-modal" labelledBy="orch-new-title" onClose={() => onCancel?.()}><IconButton icon="x" label="닫기" className="orch-modal-close" onClick={() => onCancel?.()} />{body}</Modal>;

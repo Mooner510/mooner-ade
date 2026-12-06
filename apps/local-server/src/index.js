@@ -44,7 +44,7 @@ import { createCursorModelCache } from './cursor-model-cache.js';
 import { readSessionStats, sessionFiles, withSubagents } from './chat-stats.js';
 import { chatFolder, openChatSession, listChatSessions, listCommands, collectCommandMetadata, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, fetchApiModelCatalog } from './chat.js';
 import { DEFAULT_K, validMinK } from './chat-idle-compact.js';
-import { resolveAgentCommand, spawnAgent } from './agent-spawn.js';
+import { resolveTerminalCommand, spawnAgent } from './agent-spawn.js';
 import { readClaudeCache, transcriptOf } from './claude-cache.js';
 import { UI_FRAME_CSP, UI_FRAME_HTML } from './ui-frame.js';
 import { createRemoteMedia } from './remote-media.js';
@@ -55,10 +55,11 @@ import { chatLaunchFiles } from './chat-launch-files.js';
 import { toolsFor, callTool } from './orchestration/tools.js';
 import { createOrchStore } from './orchestration/store.js';
 import { createGroup } from './orchestration/group.js';
+import { createAutoName } from './orchestration/autoname.js';
 import { createReports } from './orchestration/reports.js';
 import { appFrameCsp, appFrameHtml, appUrl } from './orchestration/app-frame.js';
 import { createOrchRoutes } from './orchestration/routes.js';
-import { suggestions } from './orchestration/suggest.js';
+import { suggestions, describeOrchestrators } from './orchestration/suggest.js';
 import { LEGACY_MODEL, accountAllowed, effective, orchestrationSettings, validOrchestrationSettings } from './orchestration/settings.js';
 import { devFolderCandidates } from './orchestration/discover.js';
 import { createRunners } from './orchestration/runners.js';
@@ -575,7 +576,7 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     accounts: chatAccounts(agent), trusted: () => mcpTrust[agent] ?? [], idleCompact: () => idleCompactSetting, spend: apiSpend,
     // The chat's own account decides its plan usage and limits: two chats of one project on different accounts read different numbers.
     readUsage: (provider, options) => verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: project.chats.get(id)?.accountId?.() ?? undefined }), cursorModels: agent === 'cursor' ? dir => cursorModels.bind(cursorModels.key(dir, agentKeys.signature('cursor'))) : null,
-    onEvent: event => { chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); },
+    onEvent: event => { chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, state); },
     // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
     guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
     prepare: chatLaunchFiles(dataRoot), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
@@ -656,6 +657,7 @@ async function moveOffLegacyModel(entry, chat) {
     await chat.set({ ...(wanted.model && { model: wanted.model }), effort: wanted.effort });
   await writeJson(file, [...done, entry.chatId].slice(-200));
 }
+const orchAutoName = createAutoName({ store: orchStore, host: { changed: () => orchChanged() } });
 const orchHost = {
   settings: () => orchSettings,
   // A chat of a project the window names (orch/promote, orch/detach, the suggestion card).
@@ -789,6 +791,8 @@ const orchInbox = createInbox({ store: orchStore, host: {
   runnerChat: (orchId, runnerId) => orchRunners.chatOf(orchId, runnerId),
   member: orchMember,
   grant: (orchId, root) => orchAccess.grant(orchId, root),
+  openChats: () => [...projects.values()].filter(project => !project.internal && !project.headless).flatMap(project => [...project.chats.values()].map(chat => ({ projectId: project.id, root: project.root, chat }))),
+  adopt: (orchId, ask) => orchRoute('orch/promote', { projectId: ask.projectId, chatId: ask.chatId, orchId }),
   changed: orchChanged
 } });
 // Where an orchestrator may work (orchestration/access.js): finding projects, adding one, asking the user for one.
@@ -848,6 +852,7 @@ const orchQueue = createQueue({ root: path.join(dataRoot, 'orchestration'), stor
   usage: orchUsage,
   defaultAccount: agent => agentKeys.defaultId(agent),
   note: (orchId, key, line) => orchRunners.waker.note(orchId, key, line),
+  fold: (orchId, fromTask, intoTask) => orchLedger.fold(orchId, fromTask, intoTask),
   changed: orchChanged
 } });
 const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners, reports: orchReports, notes: orchNotes, claims: orchClaims, queue: orchQueue, limits: orchLimits });
@@ -962,7 +967,7 @@ setInterval(() => void orchRunners.sweep().catch(() => {}), 3_600_000).unref(); 
 async function suggestOrchestrators() {
   const open = [...projects.values()].filter(project => !project.internal && project.chats.size);
   if (!open.length) return;
-  const orchestrators = await Promise.all((await orchStore.list()).filter(entry => !entry.archivedAt).map(async entry => ({ id: entry.id, title: entry.title, projects: (await orchStore.config(entry.id)).projects })));
+  const orchestrators = await describeOrchestrators(orchStore);
   for (const [chat, value] of suggestions(open, orchestrators)) chat.suggestOrch(value);
 }
 setInterval(() => void suggestOrchestrators().catch(() => {}), 20_000).unref();
@@ -1188,7 +1193,7 @@ function accountsChanged() {
 }
 const accountProfile = token => claudeProfile(token, { userAgent: `MoonerADE/${appVersion}` });
 const accountLogins = createAccountLogins({ terminal: new LocalTerminal({ ptyFactory }), dataRoot, baseEnv: () => pluginEnv(),
-  resolve: (file, args, env) => resolveAgentCommand(file, args, { env: { ...process.env, ...env } }),
+  resolve: (file, args, env) => resolveTerminalCommand(file, args, { env: { ...process.env, ...env } }),
   fetchProfile: accountProfile,
   onToken: async ({ token, identity, label }) => { const added = await agentKeys.addToken('claude', { token, identity, label }); accountsChanged(); return added; },
   onClaudeLogin: async ({ id, home, identity, label }) => { const added = await agentKeys.addClaudeLogin({ id, home, identity, label }); accountsChanged(); return added; },

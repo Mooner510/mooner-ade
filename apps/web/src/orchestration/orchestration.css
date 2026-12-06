@@ -102,8 +102,11 @@
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-composer { box-shadow: 0 18px 48px -20px rgb(0 0 0 / .6); transition: box-shadow var(--orch-rise) var(--orch-soft), border-color var(--orch-rise) var(--orch-soft); }
 .orch-body[data-float]:not([data-engaged]) .chat-pane[data-embed=orchestrator] .chat-status-slot { opacity: .55; }
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-status-slot { transition: grid-template-rows var(--chat-move), opacity var(--orch-rise) var(--orch-soft); }
-/* The one-line composer keeps the words of the mode and the effort here (a tab shows only their icons): the float has the room, and an orchestrator's mode matters. */
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-composer[data-compact] :is(.fit-mode .chat-mode, .effort-wrap) summary .dd-label { font-size: inherit; gap: 6px; }
+/* The cost, cache and login line sits on the board with no box: the words behind it showed through. Same glass as the conversation, so it reads on any background. */
+.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-status-slot > div { border-radius: 10px; background-color: color-mix(in srgb, var(--bg) 66%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.15); backdrop-filter: blur(18px) saturate(1.15); }
+/* The newest turns are always drawn. A turn that `content-visibility: auto` skips counts as its 400px placeholder, and this conversation is a short box over the board whose
+   edge the end of the thread keeps touching: the last turn flipped between its real height and 400px from one frame to the next, and the scroll position followed it up and down. */
+.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-thread > .chat-turn:nth-last-child(-n+4) { content-visibility: visible; }
 /* No start screen here: the composer stays at the bottom and the board says that nothing was asked yet. */
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-greeting, .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-bottom-space { display: none; }
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-dock::before { opacity: .55; }
@@ -193,7 +196,16 @@
 .orch-progress > i, .orch-meter > i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transform-origin: left; transition: transform 900ms var(--orch-ease); }
 .orch-group-now { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: orch-soft-in var(--orch-in) var(--orch-soft) backwards; }
 .orch-group-empty { margin: 0; padding: 14px; border: 1px dashed var(--border); border-radius: 12px; color: var(--faint); font-size: 12px; }
-.orch-tiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.orch-group { container-type: inline-size; }
+.orch-group-body { display: grid; gap: 12px; min-width: 0; align-items: start; }
+.orch-group-body[data-steps] { grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); }
+@container (max-width: 640px) { .orch-group-body[data-steps] { grid-template-columns: minmax(0, 1fr); } }
+.orch-group-steps-box { padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); max-height: 260px; overflow-y: auto; }
+.orch-tiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; min-width: 0; }
+.orch-tile-tokens { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; border-radius: 8px; overflow: hidden; background: var(--border); }
+.orch-tile-tokens > span { display: flex; flex-direction: column; gap: 1px; padding: 4px 6px; background: color-mix(in srgb, var(--surface) 70%, var(--bg)); min-width: 0; }
+.orch-tile-tokens small { color: var(--faint); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.orch-tile-tokens b { color: var(--fg); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .orch-tile-slot { min-width: 0; display: flex; animation: orch-enter var(--orch-in) var(--orch-ease) backwards; transition: opacity var(--orch-out) var(--orch-soft); }
 .orch-tile-slot[data-leaving] { opacity: 0; }
 .orch-tile { --agent: var(--brand-claude); position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--fg); text-align: left; font-size: 12px;
@@ -213,7 +225,7 @@
 .orch-tile-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .orch-tile-head > .icon { flex: none; color: var(--agent); }
 .orch-tile-head > b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 620; }
-.orch-tile-where { display: flex; gap: 8px; min-width: 0; color: var(--faint); font-size: 11px; }
+.orch-tile-where { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--faint); font-size: 11px; }
 .orch-tile-where > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orch-tile-where > span:first-child { flex: none; max-width: 50%; }
 .orch-tile-line { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: calc(2 * 1.5em); color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; animation: orch-soft-in var(--orch-in) var(--orch-soft) backwards; }
@@ -298,6 +310,8 @@
 .orch-switch-row b { font-size: 12px; font-weight: 600; }
 .orch-switch-row small { color: var(--muted); font-size: 11px; line-height: 1.45; }
 /* The settings window's switch, for the one outside a settings row. */
+.orch-mode { display: flex; flex-direction: column; gap: 8px; }
+.orch-switch-row input[type=radio] { flex: none; margin: 2px 0 0; accent-color: var(--accent); cursor: pointer; }
 .orch-switch-row input[role=switch] { appearance: none; flex: none; width: 34px; height: 20px; margin: 0; padding: 0; border: 0; border-radius: 10px; position: relative; cursor: pointer; background: var(--border-strong); transition: background .12s; }
 .orch-switch-row input[role=switch]::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .12s; }
 .orch-switch-row input[role=switch]:checked { background: var(--accent); }
@@ -512,7 +526,7 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-stops ul, .orch-queue ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .orch-stops li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 2px 6px; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border)); border-radius: 8px; background: var(--bg); font-size: 12px; min-width: 0; }
 .orch-stops li > .icon { flex: none; color: var(--warn); }
-.orch-stops li > span { grid-column: 2 / -1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.orch-stops li > span:not(.icon) { grid-column: 2 / -1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
 .orch-stops li > em { grid-column: 2; justify-self: start; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; font-size: 11px; color: var(--muted); }
 .orch-stops li > small { grid-column: 3; color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
 .orch-job { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 4px 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); min-width: 0; }
@@ -521,7 +535,7 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-job[aria-busy] { opacity: .6; }
 .orch-job-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .orch-job-text > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
-.orch-job-text > small { display: flex; flex-wrap: wrap; gap: 0 6px; min-width: 0; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.orch-job-text > small { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; min-width: 0; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .orch-job-text > small > i { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; color: var(--faint); }
 .orch-job-actions { flex: none; display: flex; gap: 2px; }
 
@@ -599,3 +613,9 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 /* The composer's own height (--orch-dock-h) plus the gap it keeps under itself (16px), then a little air. */
 .orch-body[data-float] .orch-drawer-backdrop { bottom: calc(var(--orch-dock-h) + 20px); }
 .orch-body[data-float] .orch-drawer { bottom: calc(var(--orch-dock-h) + 28px); }
+/* The last message the user saw while the conversation was away: a line and a label under it, only while newer messages follow. */
+.orch-body[data-float] .chat-pane[data-embed=orchestrator] [data-seen-end] { position: relative; margin-bottom: 26px; }
+.orch-body[data-float] .chat-pane[data-embed=orchestrator] [data-seen-end]::after { content: '여기까지 봄'; position: absolute; left: 0; right: 0; bottom: -20px; display: flex; align-items: center; gap: 8px; font-size: 11px; line-height: 14px; color: var(--accent, #7cc4ff); }
+.orch-body[data-float] .chat-pane[data-embed=orchestrator] [data-seen-end]::before { content: ''; position: absolute; left: 0; right: 0; bottom: -14px; height: 1px; background: color-mix(in srgb, var(--accent, #7cc4ff) 45%, transparent); }
+.orch-suggest-pick { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.orch-suggest-pick select { min-width: 0; max-width: 260px; height: 24px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: inherit; font: inherit; padding: 0 8px; }

@@ -4,7 +4,7 @@ import { applyFileRewind, attachTurnChanges, type FileRewindData, type TurnChang
 import { worktreeLine } from './chat-worktree.ts';
 
 /** An orchestrator's figures with all its runners (local-server orchestration/group.js): cost and tokens over every model, and per model. */
-export type OrchGroup = { costUsd: number; tokens: Tokens; runners: number; models: { agent: string; model: string | null; tokens: Tokens; costUsd: number; chats: number }[] };
+export type OrchGroup = { costUsd: number; ownCostUsd?: number; runnersCostUsd?: number; tokens: Tokens; runners: number; models: { agent: string; model: string | null; tokens: Tokens; costUsd: number; chats: number }[] };
 export type Tokens = { input: number; output: number; cacheRead: number; cacheCreate: number };
 export type ModelConfigOption = { id: string; name: string; description?: string; category?: string; type: 'select'; currentValue: string; options: { value: string; name: string; description?: string }[] };
 export type ChatCapabilities = { configOptions?: ModelConfigOption[]; images: boolean; steer: boolean; cancelSteer: boolean; branch: boolean; rewind: boolean; worktree: boolean; addDirs: boolean; terminal: boolean; terminalToChat: boolean; cost: boolean; tokens: boolean; context: boolean; permissionModes: string[]; planFlow?: boolean; sandboxes?: string[]; runEverything?: boolean; efforts: string[]; catalog: CatalogModel[]; limitations: Record<string, string> };
@@ -17,7 +17,7 @@ export type ChatLimit = { cost?: number; share?: { window: LimitWindow; percent:
 // reason: what ADE saw that makes the orchestration mode better here (orchestration/suggest.js): chats at work together, or unrelated jobs in one chat.
 /** The model that builds an approved plan, in a new chat (server chat-plan.js): a Provider and a model of it. */
 export type PlanHandoff = { agent: 'claude' | 'codex' | 'cursor'; model: string; effort?: string };
-export type OrchSuggest = { reason?: 'together' | 'varied'; working?: number; candidates: { chatId: string; title: string; status: string }[]; orchId?: string; orchTitle?: string };
+export type OrchSuggest = { reason?: 'together' | 'varied'; working?: number; candidates: { chatId: string; title: string; status: string }[]; orchestrators?: { id: string; title: string; here: boolean }[]; orchId?: string; orchTitle?: string };
 export type ChatState = {
   agent?: 'claude' | 'codex' | 'cursor'; capabilities?: ChatCapabilities;
   status: 'idle' | 'working' | 'attention' | 'closed'; model: string | null; effort: string | null; worktree: boolean; worktreeStarting?: boolean; addDirs: string[]; permissionMode: string; autoPlan?: boolean; planHandoff?: PlanHandoff | null; sandbox?: string | null; network?: boolean; runEverything?: boolean; configuring?: boolean; restartPending?: boolean; sessionId: string | null; costUsd: number | null; turns: number; durationMs: number;

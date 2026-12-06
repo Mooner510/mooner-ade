@@ -45,6 +45,8 @@ const compactArg = (value, agent) => {
   if (value === 0 && agent === 'codex') throw fault('INVALID_INPUT', 'A codex runner cannot turn auto compact off. Give it a window instead.');
   return value;
 };
+// The token counts when any is above zero (a chat that was just opened reports zeros, which must not hide what the ledger kept).
+const usedTokens = tokens => tokens && Object.values(tokens).some(value => value > 0) ? tokens : undefined;
 const compactAt = (runner, state) => state?.autoCompact?.window ?? (runner.agent === 'codex' && runner.compactWindow > 0 && (!state?.contextWindow || runner.compactWindow < state.contextWindow) ? runner.compactWindow : undefined);
 // What an orchestrator reads about a runner's compacting: its window, whether it is compacted while idle, and the last compaction.
 const compactView = runner => ({ ...(runner?.compactWindow !== undefined && { compactWindow: runner.compactWindow === 0 ? 'off' : runner.compactWindow }), ...(typeof runner?.idleCompact === 'boolean' && { idleCompact: runner.idleCompact }),
@@ -236,8 +238,9 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         const { new_task: _made, ...rest } = args, later = { ...rest, ...(taskId && { task_id: taskId }), ...(named !== undefined && { title: String(named) }) };
         const job = await host.enqueue(orchId, { tool: 'runner_start', args: later, note: clip(named ?? task, 120) });
         host.changed();
-        return { queued: true, job: job.job, position: job.position, ...(taskId && { task: taskId }),
-          note: `Every runner place (${rules.runners.maxActive}) is taken by a working runner. ADE starts this one by itself as soon as a place is free, and tells you only if it cannot: do not start it again, queue it or poll.` };
+        const knows = (await store.ledger(orchId)).runners.filter(item => item.state !== 'archived' && !item.detached && item.root === root).map(item => ({ runner: item.id.slice(0, 8), title: item.title, state: item.state }));
+        return { queued: true, job: job.job, position: job.position, ...(taskId && { task: taskId }), ...(job.similar && { similarJobs: job.similar }), ...(knows.length && { runnersInProject: knows }),
+          note: `Every runner place (${rules.runners.maxActive}) is taken by a working runner. ADE starts this one by itself as soon as a place is free, and tells you only if it cannot: do not start it again, queue it or poll. If it touches the same code or topic as a waiting job (similarJobs) or a runner in the project (runnersInProject), fold it in instead: queue_merge for a waiting job, or runner_send (task_id) to that runner and then queue_cancel this job, with every requirement carried over.` };
       }
       const project = await host.project(root), id = newId(), title = named === undefined ? clip(task, 60) : str(clip(named, 80), 'title', 80);
       // Auto: safe steps run, risky ones ask the user. An agent without that mode keeps its own default (it asks).
@@ -402,7 +405,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
           // The account it runs on (the chat's own, which can be switched), so the status bar names the accounts in use.
           ...((state?.account?.id ?? runner.account) && { account: state?.account?.id ?? runner.account }),
           ...(runner.adopted && { adopted: true }), ...(runner.detached && { detached: true }),
-          ...(runner.lastTurnAt && { lastTurnAt: runner.lastTurnAt }), ...(runner.taskId && { taskId: runner.taskId }), ...(state?.contextTokens !== undefined && { contextTokens: state.contextTokens }),
+          ...(runner.lastTurnAt && { lastTurnAt: runner.lastTurnAt }), ...(runner.taskId && { taskId: runner.taskId }), ...(state?.contextTokens !== undefined && { contextTokens: state.contextTokens }), ...(usedTokens(state?.tokens) ?? usedTokens(runner.tokens) ? { tokens: usedTokens(state?.tokens) ?? usedTokens(runner.tokens) } : {}),
           ...(last && { lastLine: clip(last.text.split('\n').find(line => line.trim()) ?? '', 200) }), ...(asked && { asked }), ...(chat && { approvals: chat.replay(Number.MAX_SAFE_INTEGER).approvals?.length ?? 0 }),
           ...(runner.report && { report: { status: runner.report.status, summary: runner.report.summary, at: runner.report.at } }),
           // `compactAt`: where its context is compacted by itself, when that is below the model's own window (Claude says so itself; a codex window is taken as set).

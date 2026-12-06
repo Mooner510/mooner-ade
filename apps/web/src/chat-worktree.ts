@@ -17,6 +17,18 @@ export function worktreeNeedsAttention(status: WorktreeStatus | null) {
   return !status || Boolean(status.exists && (status.ahead || status.dirty || status.midMerge || status.conflicted?.length));
 }
 
+// What /clear asks first when the chat works in, or keeps, a worktree: a new conversation is a new tab, so the chat lets go of it (the worktree, its branch and its
+// changes stay on disk; the worktree list shows it as left over). null: nothing to ask.
+export function clearWorktreeQuestion(info: WorktreeInfo | null): string | null {
+  if (!info || !(info.managed || info.inside)) return null;
+  const left: string[] = [];
+  if (info.status?.dirty) left.push(`커밋하지 않은 변경 ${info.status.dirty}개`);
+  if (info.status?.ahead) left.push(`합치지 않은 커밋 ${info.status.ahead}개`);
+  return ['새 대화를 시작하면 worktree에서 나가요',
+    `이 채팅은 ${info.branch ? `${info.branch} ` : ''}worktree와 연결이 끊기고, 새 탭을 연 것처럼 프로젝트 폴더에서 시작해요.`,
+    `${left.length ? `${left.join(', ')}도 ` : ''}worktree와 브랜치는 지워지지 않아요. worktree 목록에서 합치거나 정리할 수 있어요.`].join('\n');
+}
+
 export function worktreeHelpPrompt(info: WorktreeInfo, code: string, reason: string, files: string[] = []) {
   const guidance = code === 'MERGE_CONFLICT' && info.status?.originBranch
     ? `worktree 안에서 ${info.status.originBranch} 브랜치를 merge해 충돌을 해결하고, 검증 후 worktree에 merge 커밋을 남겨 줘. rebase와 squash는 하지 마.`

@@ -53,6 +53,7 @@ import { cached, cachedCall, can, dataSaver, isRemote, remoteClient, remoteReadC
 import { chatImageFile, clipImageFromApp, clipImageFromBrowser } from './clipboard-image';
 import { LAZY_HEAD, LazyMore, useLazyOutput, type LazyFetch, type LazyOutput } from './lazy-output';
 import { useChatWorktree, type StartWorktreeMerge, type WorktreeMergeRequest } from './ChatWorktree';
+import { clearWorktreeQuestion, worktreeOf } from './chat-worktree';
 import { pendingAsyncQuestions, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
 import { costPart, costSplit, type CostKind } from './cost-split';
 import { CardKey, GuideTextView, useCardBinding, useCardLabels, useKeyName, usePaneKeys, type CardActions, type CardKeyBinding, type CardKeyLabels } from './ChatKeys';
@@ -1909,7 +1910,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // /clear ends the child: a background subagent still running in it is asked about first, and the server is told it was agreed to.
   // false when cancelled at the background-task question.
   async function resetChat() {
-    const force = Boolean(state.liveTasks?.length);
+    const force = Boolean(state.liveTasks?.length), leaving = !busy && !view.approvals.length ? clearWorktreeQuestion(worktreeOf(state)) : null;
+    if (leaving && await ctx.pick(leaving, [{ id: 'yes', label: '새 대화 시작', icon: 'chat' }, { id: 'no', label: '취소' }]) !== 'yes') return false;
     if (force && await ctx.pick('백그라운드 작업이 실행 중입니다. 새 대화를 시작하면 작업이 종료됩니다.', [{ id: 'yes', label: '새 대화 시작', icon: 'chat' }, { id: 'no', label: '취소' }]) !== 'yes') return false;
     // The divider shows at once while nothing runs (the server refuses /clear during a turn anyway); the server's own divider takes its place.
     const pendingId = !busy && !view.approvals.length ? crypto.randomUUID() : '';
