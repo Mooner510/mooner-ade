@@ -6,14 +6,19 @@ export const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cur
 export const DEFAULTS = Object.freeze({
   scope: 'project', claude: true, codex: true, cursor: true, delivery: 'steer', broadcast: true, autoApprove: true,
   maxLength: 8000, queueSeconds: 300, logContent: false,
-  // PCs connected through 원격 접속 whose chats the agents here may list and message, and that may message these chats (peer id -> true). Off for every PC until the user turns it on.
+  // PCs connected through 원격 접속 whose chats the agents here may list and message, and that may message these chats (peer id -> on or off). A PC with
+  // no entry is off, except one connected for message only (scope `peer`), which is on: the person who approved that connection asked for exactly this
+  // (see pcEnabled). An explicit entry, either way, is the person's choice and wins.
   remotePcs: Object.freeze({})
 });
 const LIMITS = { maxLength: [200, 50_000], queueSeconds: [10, 3600] };
 const CHOICES = { scope: ['project', 'all'], delivery: ['steer', 'idle'] };
 export const PEER_ID = /^[\w:.-]{1,80}$/, MAX_PCS = 8;
-// { peerId: true } with only valid ids, `true` values and at most MAX_PCS entries; anything else is dropped (a PC that is not listed is off).
-const cleanPcs = value => Object.fromEntries(Object.entries(value && typeof value === 'object' && !Array.isArray(value) ? value : {}).filter(([id, on]) => PEER_ID.test(id) && on === true).slice(0, MAX_PCS));
+// { peerId: boolean } with only valid ids and at most MAX_PCS entries; anything else is dropped.
+const cleanPcs = value => Object.fromEntries(Object.entries(value && typeof value === 'object' && !Array.isArray(value) ? value : {}).filter(([id, on]) => PEER_ID.test(id) && typeof on === 'boolean').slice(0, MAX_PCS));
+// Whether the chats of the PC `id` take part. `scope` is what the connection says about it ('peer': message only, on until the person turns it off;
+// anything else, such as a PC that controls this one: off until the person turns it on).
+export const pcEnabled = (settings, id, scope) => typeof settings?.remotePcs?.[id] === 'boolean' ? settings.remotePcs[id] : scope === 'peer';
 
 // A saved value is trusted no further than its type and range; anything else falls back to the default.
 export function cleanSettings(value) {
@@ -42,7 +47,7 @@ export function parseValues(values, current = DEFAULTS) {
     if (!key.startsWith('pc:')) continue;
     const id = key.slice(3);
     if (!PEER_ID.test(id) || (raw !== 'true' && raw !== 'false')) throw new Error('PC 설정 값이 올바르지 않습니다.');
-    if (raw === 'true') next.remotePcs[id] = true; else delete next.remotePcs[id];
+    next.remotePcs[id] = raw === 'true';
   }
   for (const key of Object.keys(DEFAULTS)) {
     if (key === 'remotePcs') continue;
@@ -60,7 +65,7 @@ export function parseValues(values, current = DEFAULTS) {
 
 const field = (key, type, settings, extra = {}) => ({ key, label: LABELS[key], type, value: String(settings[key]), ...extra });
 // The settings page's inputs. Hints say what each does and when a change applies.
-export function fieldsFor(settings, pcs = {}) {
+export function fieldsFor(settings, pcs = {}, scopes = {}) {
   const known = Object.entries(pcs).filter(([id]) => PEER_ID.test(id)).slice(0, MAX_PCS);
   return [
     field('scope', 'select', settings, { options: [{ value: 'project', label: '같은 프로젝트의 채팅만' }, { value: 'all', label: '열려 있는 모든 프로젝트의 채팅' }], hint: '에이전트가 list_peers로 찾고 메시지를 보낼 수 있는 채팅의 범위입니다.' }),
@@ -74,7 +79,7 @@ export function fieldsFor(settings, pcs = {}) {
     field('queueSeconds', 'number', settings, { hint: '받는 채팅이 바빠서 대기 중인 메시지를 이 시간까지 기다렸다가, 못 보내면 버립니다.' }),
     field('logContent', 'switch', settings, { hint: '꺼져 있으면 최근 기록에 누가 누구에게 보냈는지만 남기고 내용은 남기지 않습니다.' }),
     // The PCs this PC is connected to through 원격 접속 (either way), seen since the plugin started or earlier. Off until turned on here.
-    ...known.map(([id, name], index) => ({ key: `pc:${id}`, label: `PC: ${String(name || id).slice(0, 60)}`, type: 'switch', value: String(settings.remotePcs[id] === true),
-      ...(index === 0 && { hint: '켜면 이 PC의 에이전트가 그 PC의 열린 채팅을 찾아 메시지를 보내고, 그 PC의 에이전트도 이 PC의 채팅에 메시지를 보낼 수 있습니다. 연결되어 있는 동안만 동작합니다.' }) }))
+    ...known.map(([id, name], index) => ({ key: `pc:${id}`, label: `PC: ${String(name || id).slice(0, 60)}${scopes[id] === 'peer' ? ' (메시지 전용)' : ''}`, type: 'switch', value: String(pcEnabled(settings, id, scopes[id])),
+      ...(index === 0 && { hint: '켜면 이 PC의 에이전트가 그 PC의 열린 채팅을 찾아 메시지(와 작은 텍스트 파일)를 보내고, 그 PC의 에이전트도 이 PC의 채팅에 보낼 수 있습니다. 연결되어 있는 동안만 동작합니다. 메시지 전용으로 연결한 PC는 처음부터 켜져 있고, 그 PC가 보낸 말은 사용자가 한 말로 치지 않습니다.' }) }))
   ];
 }

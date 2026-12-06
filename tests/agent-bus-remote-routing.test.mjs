@@ -39,9 +39,9 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 test('the bus lists the PCs this PC connected to and the ones that connected to it', async t => {
   const s = await setup(t, { links: [{ id: 'hostA', name: 'Office\nPC' }] });
   s.remote.emit('message', { type: 'bus/devices', devices: [{ id: 'dev-1', name: 'Laptop' }, { id: 'bad id!', name: 'x' }] });
-  assert.deepEqual(s.peerbus('pcs').at(-1).pcs, [{ id: 'h:hostA', name: 'Office PC' }, { id: 'd:dev-1', name: 'Laptop' }]);
+  assert.deepEqual(s.peerbus('pcs').at(-1).pcs, [{ id: 'h:hostA', name: 'Office PC', scope: 'control' }, { id: 'd:dev-1', name: 'Laptop', scope: 'control' }]);
   s.bus.emit('message', { type: 'peerbus', op: 'list', id: 7 });
-  assert.deepEqual(s.peerbus('result').at(-1), { type: 'peerbus', op: 'result', id: 7, ok: true, value: [{ id: 'h:hostA', name: 'Office PC' }, { id: 'd:dev-1', name: 'Laptop' }] });
+  assert.deepEqual(s.peerbus('result').at(-1), { type: 'peerbus', op: 'result', id: 7, ok: true, value: [{ id: 'h:hostA', name: 'Office PC', scope: 'control' }, { id: 'd:dev-1', name: 'Laptop', scope: 'control' }] });
 });
 
 test('a call to a PC this PC connected to goes down that link, and only peers and send are allowed', async t => {
@@ -80,7 +80,7 @@ test('a request from a connected device reaches the bus with the peer taken from
   s.remote.emit('message', { type: 'bus/devices', devices: [{ id: 'dev-1', name: 'Laptop' }] });
   s.remote.emit('message', { type: 'bus/in', id: 5, deviceId: 'dev-1', action: 'peers', input: { peer: { id: 'forged', name: 'x' } } });
   const incoming = s.peerbus('incoming').at(-1);
-  assert.deepEqual([incoming.peer, incoming.action], [{ id: 'd:dev-1', name: 'Laptop' }, 'peers']);
+  assert.deepEqual([incoming.peer, incoming.action], [{ id: 'd:dev-1', name: 'Laptop', scope: 'control' }, 'peers']);
   s.bus.emit('message', { type: 'peerbus', op: 'reply', id: incoming.id, ok: true, value: [{ id: 'c1' }] });
   await tick();
   assert.deepEqual(s.remote.sent.find(message => message.type === 'bus/in-result'), { type: 'bus/in-result', id: 5, ok: true, value: [{ id: 'c1' }] });
@@ -96,7 +96,7 @@ test('a request from a link goes to the bus, and an error from the bus is passed
   const s = await setup(t);
   const asked = s.manager.peerIn({ id: 'h:hostA', name: 'A\n' }, 'send', { text: 'hi' });
   const incoming = s.peerbus('incoming').at(-1);
-  assert.deepEqual(incoming.peer, { id: 'h:hostA', name: 'A' });
+  assert.deepEqual(incoming.peer, { id: 'h:hostA', name: 'A', scope: 'control' });
   s.bus.emit('message', { type: 'peerbus', op: 'reply', id: incoming.id, ok: false, error: { code: 'REMOTE_OFF', message: 'off', stack: 'secret' } });
   await assert.rejects(asked, error => error.code === 'REMOTE_OFF' && error.message === 'off' && !('stack' in error && /secret/.test(error.stack)));
   await assert.rejects(s.manager.peerIn({ id: 'h:hostA', name: 'A' }, 'chat/close', {}), { code: 'FORBIDDEN' });
@@ -113,4 +113,22 @@ test('only the built-in bus and the remote plugin can use these messages, and a 
   assert.equal(s.remote.sent.filter(message => message.type === 'bus/in-result').length, 0);
   s.bus.kill();
   await assert.rejects(s.manager.peerIn({ id: 'h:hostA', name: 'A' }, 'peers', {}), { code: 'BUS_OFF' });
+});
+
+test('the scope of a PC (message only or control) goes along: from the link\'s hello and from the remote plugin\'s device list, never from a request', async t => {
+  const s = await setup(t, { links: [{ id: 'hostA', name: 'A', scope: 'peer' }, { id: 'hostB', name: 'B' }, { id: 'hostC', name: 'C', scope: 'root' }] });
+  s.remote.emit('message', { type: 'bus/devices', devices: [{ id: 'dev-1', name: 'Laptop', scope: 'peer' }, { id: 'dev-2', name: 'Other', scope: 'control' }, { id: 'dev-3', name: 'Odd', scope: 'view' }] });
+  assert.deepEqual(s.peerbus('pcs').at(-1).pcs.map(pc => [pc.id, pc.scope]), [['h:hostA', 'peer'], ['h:hostB', 'control'], ['h:hostC', 'control'], ['d:dev-1', 'peer'], ['d:dev-2', 'control'], ['d:dev-3', 'control']]);
+  // A request's own fields cannot name a scope: the peer given to the bus comes from the connection.
+  s.remote.emit('message', { type: 'bus/in', id: 5, deviceId: 'dev-1', action: 'peers', input: { peer: { id: 'x', name: 'x', scope: 'control' }, scope: 'control' } });
+  assert.deepEqual(s.peerbus('incoming').at(-1).peer, { id: 'd:dev-1', name: 'Laptop', scope: 'peer' });
+  const asked = s.manager.peerIn({ id: 'h:hostA', name: 'A', scope: 'peer' }, 'peers', {});
+  assert.equal(s.peerbus('incoming').at(-1).peer.scope, 'peer');
+  s.bus.emit('message', { type: 'peerbus', op: 'reply', id: s.peerbus('incoming').at(-1).id, ok: true, value: [] });
+  assert.deepEqual(await asked, []);
+  // Anything but 'peer' is control for the bus, and a missing one too (a plugin from before message-only access).
+  const odd = s.manager.peerIn({ id: 'h:hostA', name: 'A', scope: 'view' }, 'peers', {});
+  assert.equal(s.peerbus('incoming').at(-1).peer.scope, 'control');
+  s.bus.emit('message', { type: 'peerbus', op: 'reply', id: s.peerbus('incoming').at(-1).id, ok: true, value: [] });
+  await odd;
 });

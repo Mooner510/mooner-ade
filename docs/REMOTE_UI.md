@@ -178,6 +178,7 @@ ADE, 그다음 플러그인이다. 앱 변경은 없다(페이지 CSP는 매니�
 2. 목록에서 아직 연결하지 않은 PC의 **연결 요청**을 누른다. 대화상자에 QR 코드가 뜬다. 그 PC에 제어 권한으로 연결된 폰의 앱으로 스캔하고 **허용**(생체 인증)을 누르면, 이 PC가 QR 코드의 비밀로 그 PC와 페어링하고 끝난다. 비교할 코드는 없다. 그 PC에는 확인 창이 뜨지 않고 설정의 연결 요청 목록에 **거부**만 있다. 폰에는 푸시 알림도 가지만, 알림을 놓쳐도 QR 코드를 스캔하면 된다. 그 PC의 원격 접속 플러그인이 0.9.0보다 오래되었으면 업데이트하라고 안내하고 멈춘다. 대화상자를 닫아도 요청은 메인 프로세스에서 이어지고, 다시 열면 그 요청이 보인다. 대화상자를 닫았거나 창이 뒤에 있으면 끝났을 때 알림이 뜨고, 승인 알림을 누르면 그 PC가 열린다. 10분 안에 답이 없거나 거부되면 아무것도 저장하지 않는다.
    - QR 코드(`moonerade://approve?v=1&h=&t=&d=&n=`)의 비밀 `t`가 페어링 psk가 된다. `d`는 이 PC의 Hub 기기 id로(로그인할 때 저장한 `deviceId`), 폰이 `pair/approve`에 같이 보내 그 PC가 `approve`와 기기 id가 모두 같은 요청만 승인하게 한다. 코드를 본 다른 기기가 같은 `approve`로 요청을 내도 거절된다. 이 PC는 요청에 그 해시(`approveId`)만 싣고, 폰이 스캔해 그 PC에 psk를 넘기면 그 PC가 `pair-now`로 알린다. 이 PC는 Hub 목록의 PC 키와 그 psk로 Noise IKpsk2 페어링을 하므로, Hub가 어느 쪽 키를 바꿔치든 handshake가 실패한다. 프로토콜은 mooner-ade-plugins `docs/REMOTE_ACCESS.md`의 "연결 요청".
    - 링크 방식도 그대로 쓸 수 있다. 접속할 PC의 설정 → 플러그인 → 원격 접속에서 **기기 추가**를 눌러 나온 `moonerade://pair?…` 링크를 복사해, 이 대화상자에 붙여넣고 **연결 요청**을 누른다. 그 PC의 확인 창에서 보기만 또는 제어로 승인하면 끝난다.
+   - **메시지만**을 누르면 같은 QR 승인으로 `peer` 권한(메시지 전용)이 맺어진다. 요청은 프로토콜 v3으로 나가고 `scope: 'peer'`이며, 허용된 권한이 다르면 저장하지 않는다. 이 PC는 창 없이 연결을 백그라운드로 유지하고(`remote-peer-links.js`), 목록에는 **메시지 전용**과 연결 상태(연결 중, 연결됨, 끊김) 태그가 붙고 **접속** 단추는 없다. 두 PC의 AI 에이전트가 메시지와 작은 텍스트 파일만 주고받는다. docs/AGENT_BUS.md "메시지 전용 PC".
 3. 목록에서 **접속**을 누르면 그 PC의 ADE가 새 창에 뜬다. 창 제목은 `<PC 이름> — Remote`이고, **앱 전체에 초록 테두리**가 있어 이 PC의 ADE와 구분된다(모달 뒤 배경에도 같은 테두리가 그려진다). 창은 PC마다 하나이고, 닫아도 이 ADE는 계속 켜져 있다.
 
 ### 구조 (`apps/desktop/src`)
@@ -187,7 +188,7 @@ ADE, 그다음 플러그인이다. 앱 변경은 없다(페이지 CSP는 매니�
 - `remote.js`: 봉인 저장소(`remote.bin`, safeStorage — 대화상자를 처음 쓸 때 한 번 읽는다), `ade-remote://<호스트 해시>/` 프로토콜, PC마다 별도 세션(partition)의 창, 메인 창의 대화상자용 IPC(`ade:remote:*`). 창의 페이지는 인터넷으로 나갈 수 없고(요청은 모두 링크를 거친다) 권한 요청은 모두 거부된다.
 - `remote-preload.cjs`: 창에는 `AdeRemoteNative`(`client: 'desktop'`)만 준다. `adeDesktop`을 주지 않는 이유: 폴더 선택·업데이트·플러그인 설정이 이 PC에 작용하기 때문이다. 메인 프레임만 브리지를 쓴다(채팅의 샌드박스 iframe은 못 쓴다).
 - `remote-bridge.js`: 페이지 ↔ 앱 메시지(`transport.ts`의 계약).
-- 에이전트 버스: 연결이 열려 있고 control이며 호스트가 `hello.features`에 `bus`를 알리면, `remote.js`의 `busLinks()`/`busCall()`이 그 PC를 에이전트 버스에 내줍니다. PC가 보내는 `peer` 프레임은 `remote-link.js`의 `on.peer`가 받고, 같은 조건을 다시 확인한 뒤에만 `peers`와 `send`를 에이전트 버스에 넘깁니다. 자세한 것은 docs/AGENT_BUS.md "다른 PC의 채팅".
+- 에이전트 버스: 연결이 열려 있고 control 또는 peer(메시지 전용, 창 없이 `remote-peer-links.js`가 유지)이며 호스트가 `hello.features`에 `bus`를 알리면, `remote.js`의 `busLinks()`/`busCall()`이 그 PC를 에이전트 버스에 내줍니다. PC가 보내는 `peer` 프레임은 `remote-link.js`의 `on.peer`가 받고, 같은 조건을 다시 확인한 뒤에만 `peers`와 `send`를 에이전트 버스에 넘깁니다. 자세한 것은 docs/AGENT_BUS.md "다른 PC의 채팅".
 
 ### 웹 UI
 

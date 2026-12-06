@@ -6,10 +6,12 @@
 // `AdeRemoteNative`. Its page may not reach any network: every request goes through the link.
 import { BrowserWindow, clipboard, dialog, ipcMain, nativeImage, Notification, protocol, session, shell } from 'electron';
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { readSystemClipboard, writeSystemClipboard } from './clipboard-share.js';
 import { createBridge, remoteRequestAllowed } from './remote-bridge.js';
 import { createRemoteClient } from './remote-link.js';
+import { createPeerLinks } from './remote-peer-links.js';
 import { createRemoteStore } from './remote-store.js';
 import { createUiProxy } from './remote-ui-proxy.js';
 
@@ -19,6 +21,14 @@ export function registerRemoteScheme() {
   protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 }
 
+// The ids of the PCs paired for message only, in a plain file (no key, no token): it tells the app at start whether any link has to come up
+// before the sealed store is read (remote-peer-links.js). Written whole through a temporary file.
+function peerMarker(file) {
+  return {
+    read() { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } },
+    write(value) { const temporary = `${file}.${process.pid}.tmp`; fs.writeFileSync(temporary, JSON.stringify(value)); fs.renameSync(temporary, file); }
+  };
+}
 const hostLabel = hostId => `h${createHash('sha256').update(hostId).digest('hex').slice(0, 24)}`;
 const b64url = value => Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
 
@@ -28,6 +38,8 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
   const remote = client ?? createRemoteClient({ store, ownHostId });
   const windows = new Map();   // hostId → { window, link }
   const byContents = new Map();   // webContents id → bridge
+  // The links with no window, to the PCs paired for message only. They answer what those PCs' agents ask of this one through the same `onPeer`.
+  const peerLinks = createPeerLinks({ remote, marker: peerMarker(path.join(userData, 'remote-peer-links.json')), onPeer, onChange: () => onLinks() });
 
   // ---- the main window's dialog -------------------------------------------------------------------------------------------
   // The answers are { ok, value } or { ok:false, error }, so the dialog gets the error text as written here, not wrapped by IPC.
@@ -52,6 +64,8 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
     notification.on('click', () => { shown.delete(notification); if (approved) void openHost(hostId).catch(() => {}); });
     notification.show();
   }
+  // A pairing just made or a sign-in just finished may have added a message-only PC: its link comes up now.
+  const synced = value => { peerLinks.sync({ force: true }); return value; };
   handle('state', () => ({ available: remote.available, hubHost: remote.hubHost, signedIn: remote.signedIn, account: remote.account, open: [...windows.keys()],
     asking: asking && { hostId: asking.hostId, link: asking.link } }));
   handle('sign-in-start', async () => {
@@ -59,14 +73,15 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
     if (!process.env.ADE_REMOTE_NO_BROWSER) void shell.openExternal(info.verifyUrl);   // the Hub's own page (checked in remote-link.js); tests never open a browser
     return { userCode: info.userCode, expiresAt: info.expiresAt };
   });
-  handle('sign-in-wait', () => remote.signInWait());
+  handle('sign-in-wait', async () => synced(await remote.signInWait()));
   handle('sign-in-cancel', () => remote.signInCancel());
-  handle('sign-out', async () => { for (const { window } of [...windows.values()]) window.close(); await remote.signOut(); });
-  handle('hosts', () => remote.hosts());
-  handle('pair', link => remote.pair(text(link)));
+  handle('sign-out', async () => { for (const { window } of [...windows.values()]) window.close(); peerLinks.signOut(); await remote.signOut(); });
+  // `link`: how the background link to a message-only PC is doing ('connecting', 'open', 'ended'), null for the others.
+  handle('hosts', async () => (await remote.hosts()).map(host => ({ ...host, link: peerLinks.stateOf(host.hostId)?.state ?? null, linkReason: peerLinks.stateOf(host.hostId)?.reason || undefined })));
+  handle('pair', async link => synced(await remote.pair(text(link))));
   handle('request-start', async (hostId, scope) => {
-    const started = await remote.requestStart(text(hostId), scope === 'view' ? 'view' : 'control');
-    const current = asking = { hostId: started.hostId, link: started.link, watched: true, done: remote.requestWait() };
+    const started = await remote.requestStart(text(hostId), ['view', 'peer'].includes(scope) ? scope : 'control');
+    const current = asking = { hostId: started.hostId, link: started.link, watched: true, done: remote.requestWait().then(synced) };
     current.done.then(host => announce(current, current.hostId, host), error => announce(current, current.hostId, error))
       .finally(() => { if (asking === current) asking = null; });
     return started;
@@ -75,7 +90,7 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
   // The dialog closed: the request goes on, and how it ends is told by a notification.
   handle('request-leave', () => { if (asking) asking.watched = false; });
   handle('request-cancel', () => remote.requestCancel());
-  handle('forget', hostId => { const open = windows.get(text(hostId)); open?.window.close(); remote.forget(text(hostId)); });
+  handle('forget', hostId => { const open = windows.get(text(hostId)); open?.window.close(); peerLinks.forget(text(hostId)); remote.forget(text(hostId)); });
   handle('open', hostId => openHost(text(hostId)));
 
   // ---- the page's messages ------------------------------------------------------------------------------------------------
@@ -90,6 +105,8 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
     if (open) { if (open.window.isMinimized()) open.window.restore(); open.window.focus(); return { reused: true }; }
     const host = remote.pairedHost(hostId);
     if (!host) throw Object.assign(new Error('페어링하지 않은 PC입니다.'), { code: 'NOT_PAIRED' });
+    // A message-only PC has no screen to open: only its agents' chats are reachable, and its link runs by itself.
+    if (host.scope === 'peer') throw Object.assign(new Error('이 PC는 에이전트 메시지 전용으로 연결되어 있어 화면을 열 수 없습니다. 화면을 쓰려면 연결을 해제하고 전체 접속을 요청하세요.'), { code: 'MESSAGE_ONLY' });
     const label = hostLabel(hostId), origin = `${SCHEME}://${label}`;
     let window = null, bridge = null, ended = false;
     const post = value => { if (window && !window.isDestroyed()) window.webContents.send('ade:remote-bridge:message', JSON.stringify(value)); };
@@ -104,7 +121,7 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
       // The PC's agents reach this PC's chats through the agent bus. Only a link with control, to a PC that offers it, may; everything else is refused here.
       peer: (action, input) => {
         if (!onPeer || link.hello?.scope !== 'control' || !link.hello.features?.includes('bus')) throw Object.assign(new Error('이 연결에서는 허용되지 않습니다.'), { code: 'FORBIDDEN' });
-        return onPeer({ id: `h:${hostId}`, name: host.name }, action, input);
+        return onPeer({ id: `h:${hostId}`, name: host.name, scope: 'control' }, action, input);
       },
       // The PC ended it for good (not allowed any more, a different key, too many failures): say why and close.
       closed: info => {
@@ -174,11 +191,17 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
   }
 
   // The PCs whose chats the agent bus may reach now: linked (open), with control, and offering the bus. Named by the pairing, not by what the PC says.
-  const busLinks = () => [...windows].filter(([, { link }]) => link.open && link.hello?.scope === 'control' && link.hello.features?.includes('bus')).map(([hostId]) => ({ id: hostId, name: remote.pairedHost(hostId)?.name ?? '' }));
+  // The windows' links (control) and the background links of the message-only PCs. `scope` is what the PC gave this one, from its own hello: the bus
+  // trusts what a controlling PC quotes of its user and does not trust it from a message-only one.
+  const windowLinks = () => [...windows].filter(([, { link }]) => link.open && link.hello?.scope === 'control' && link.hello.features?.includes('bus')).map(([hostId]) => ({ id: hostId, name: remote.pairedHost(hostId)?.name ?? '', scope: 'control' }));
+  const busLinks = () => { const open = windowLinks(); return [...open, ...peerLinks.open().filter(item => !open.some(other => other.id === item.id))]; };
   function busCall(hostId, action, input) {
     const entry = windows.get(hostId);
-    if (!entry || !busLinks().some(item => item.id === hostId)) return Promise.reject(Object.assign(new Error('그 PC와 연결되어 있지 않습니다.'), { code: 'NOT_CONNECTED' }));
-    return entry.link.call(`bus/${action}`, input, 30_000);
+    if (entry && windowLinks().some(item => item.id === hostId)) return entry.link.call(`bus/${action}`, input, 30_000);
+    return peerLinks.call(hostId, action, input, 30_000);
   }
-  return { busLinks, busCall, close() { for (const { window } of [...windows.values()]) if (!window.isDestroyed()) window.destroy(); } };
+  return { busLinks, busCall,
+    // At start: brings the links of the message-only PCs up when the marker names one (and reads nothing when it does not).
+    startPeerLinks() { peerLinks.sync(); },
+    close() { peerLinks.close(); for (const { window } of [...windows.values()]) if (!window.isDestroyed()) window.destroy(); } };
 }

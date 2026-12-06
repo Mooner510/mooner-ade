@@ -859,7 +859,10 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   const cleanName = value => String(value ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 60);
   const liveHost = id => { const host = hosts.get(id); return host?.status === 'running' && host.child?.connected ? host : null; };
   const busError = (message, code) => Object.assign(new Error(message), { code });
-  const peerList = () => [...(remoteLinks?.list() ?? []).map(link => ({ id: `h:${link.id}`, name: cleanName(link.name) })), ...[...busDevices].map(([id, name]) => ({ id: `d:${id}`, name }))];
+  // `scope`: what the other PC gave this one (`h:`, from its hello) or this PC gave it (`d:`): 'control', or 'peer' (message only). The bus trusts what a
+  // controlling PC quotes of its user; from a message-only PC nothing counts as the user's word.
+  const peerScope = value => value === 'peer' ? 'peer' : 'control';
+  const peerList = () => [...(remoteLinks?.list() ?? []).map(link => ({ id: `h:${link.id}`, name: cleanName(link.name), scope: peerScope(link.scope) })), ...[...busDevices].map(([id, device]) => ({ id: `d:${id}`, name: device.name, scope: device.scope }))];
   function pushPeers() { const host = liveHost('agent-bus'); if (host) sendHost(host, { type: 'peerbus', op: 'pcs', pcs: peerList() }); }
   function busWait(id, start) {
     return new Promise((resolve, reject) => {
@@ -895,7 +898,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     const host = liveHost('agent-bus');
     if (!host) return Promise.reject(busError('이 PC에서 에이전트 버스가 꺼져 있습니다.', 'BUS_OFF'));
     const call = ++busSequence;
-    return busWait(call, () => sendHost(host, { type: 'peerbus', op: 'incoming', id: call, peer: { id: peer.id, name: cleanName(peer.name) }, action, input }));
+    return busWait(call, () => sendHost(host, { type: 'peerbus', op: 'incoming', id: call, peer: { id: peer.id, name: cleanName(peer.name), scope: peerScope(peer.scope) }, action, input }));
   }
   function onBusMessage(host, message) {
     if (message.op === 'reply') { busSettle(message, '에이전트 버스가 요청을 거절했습니다.'); return; }
@@ -907,12 +910,12 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   function onRemotePluginBus(host, message) {
     if (message.type === 'bus/devices') {
       busDevices.clear();
-      for (const item of Array.isArray(message.devices) ? message.devices.slice(0, 32) : []) if (typeof item?.id === 'string' && /^[\w-]{1,64}$/.test(item.id)) busDevices.set(item.id, cleanName(item.name) || item.id);
+      for (const item of Array.isArray(message.devices) ? message.devices.slice(0, 32) : []) if (typeof item?.id === 'string' && /^[\w-]{1,64}$/.test(item.id)) busDevices.set(item.id, { name: cleanName(item.name) || item.id, scope: peerScope(item.scope) });
       pushPeers();
     } else if (message.type === 'bus/out-result') busSettle(message, '다른 PC가 요청을 거절했습니다.');
     else if (message.type === 'bus/in' && Number.isSafeInteger(message.id) && typeof message.deviceId === 'string' && busDevices.has(message.deviceId)) {
       const answer = (ok, rest) => { if (host.child?.connected) sendHost(host, { type: 'bus/in-result', id: message.id, ok, ...rest }); };
-      peerIn({ id: `d:${message.deviceId}`, name: busDevices.get(message.deviceId) }, message.action, message.input ?? {}).then(value => answer(true, { value }), error => answer(false, { error: { message: String(error?.message ?? error).slice(0, 300), code: error?.code ?? 'ERROR' } }));
+      peerIn({ id: `d:${message.deviceId}`, ...busDevices.get(message.deviceId) }, message.action, message.input ?? {}).then(value => answer(true, { value }), error => answer(false, { error: { message: String(error?.message ?? error).slice(0, 300), code: error?.code ?? 'ERROR' } }));
     }
   }
   // ---- workspace sessions (plugins that declared `workspace`) --------------------------------------------------------
