@@ -77,6 +77,13 @@ function validateSettings(settings, invalid) {
   if (settings.gitColumns !== undefined && !(Array.isArray(settings.gitColumns) && settings.gitColumns.length <= 3 && settings.gitColumns.every(item => ['author', 'date', 'hash'].includes(item)))) invalid();
   if (settings.gitFavorites !== undefined && !(Array.isArray(settings.gitFavorites) && settings.gitFavorites.length <= 64 && settings.gitFavorites.every(item => typeof item === 'string' && item.length <= 250))) invalid();
   if (settings.gitProtected !== undefined && !(typeof settings.gitProtected === 'string' && settings.gitProtected.length <= 500)) invalid();
+  // 설정 › 채팅 › 권한 모드: the modes a Provider's picker hides. Only the two that can be hidden (the others always stay), each at most once.
+  if (settings.chatModesOff !== undefined) {
+    if (!settings.chatModesOff || typeof settings.chatModesOff !== 'object' || Array.isArray(settings.chatModesOff) || Object.keys(settings.chatModesOff).length > 3) invalid();
+    for (const [agent, list] of Object.entries(settings.chatModesOff)) {
+      if (!['claude', 'codex', 'cursor'].includes(agent) || !Array.isArray(list) || list.length > 2 || list.some((mode, index) => !['default', 'acceptEdits'].includes(mode) || list.indexOf(mode) !== index) || (agent === 'cursor' && list.length)) invalid();
+    }
+  }
   if (settings.chatModelPins !== undefined) {
     if (!settings.chatModelPins || typeof settings.chatModelPins !== 'object' || Array.isArray(settings.chatModelPins)) invalid();
     if (Object.keys(settings.chatModelPins).length > 3) invalid();

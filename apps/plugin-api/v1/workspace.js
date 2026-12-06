@@ -30,7 +30,7 @@ function layout(value) {
   if (out?.paneTabs) out.paneTabs = paneTabs(out.paneTabs);
   return out;
 }
-const chatDefaults = 'model effort worktree addDirs permissionMode sandbox network runEverything auth idleCompact autoCompact limit configDir';
+const chatDefaults = 'model effort worktree addDirs permissionMode sandbox network runEverything auth idleCompact autoCompact limit configDir autoPlan planHandoff';
 export function request(action, value) {
   const allowed = actionFields.get(action);
   if (!allowed) return null;
@@ -64,11 +64,11 @@ export function clientMessage(value) {
 const stateFields = 'agent capabilities status model effort worktree addDirs permissionMode sandbox network runEverything' +
   ' configuring restartPending sessionId costUsd turns durationMs contextTokens contextWindow contextUsageSource autoCompact' +
   ' tokens slashCommands commandInfo tools pending error recoverable startedAt turnStartedAt segmentTitles chatTitle liveTasks cwd' +
-  ' limit limitOptions idleCompact apiKey auth mcpServers lastAuth apiCostUsd cache role account lastAccount lastAccountLabel';
+  ' limit limitOptions idleCompact apiKey auth mcpServers lastAuth apiCostUsd cache role account lastAccount lastAccountLabel autoPlan planHandoff';
 function chatState(value) {
   const out = pick(value, stateFields);
   if (!out) return out;
-  if (out.capabilities) out.capabilities = pick(out.capabilities, 'configOptions images steer cancelSteer branch rewind worktree addDirs terminal terminalToChat cost tokens context permissionModes sandboxes runEverything efforts catalog limitations');
+  if (out.capabilities) out.capabilities = pick(out.capabilities, 'configOptions images steer cancelSteer branch rewind worktree addDirs terminal terminalToChat cost tokens context permissionModes planFlow sandboxes runEverything efforts catalog limitations');
   if (out.tokens) out.tokens = pick(out.tokens, 'input output cacheRead cacheCreate');
   if (out.mcpServers) out.mcpServers = map(out.mcpServers, item => pick(item, 'name disabledTools autoApprove'));
   if (out.account) out.account = pick(out.account, 'id kind label hint');
@@ -103,6 +103,7 @@ const chatEvents = new Map(Object.entries({
   limit_stop: 'rule',
   message: 'role id uuid model parentToolUseId blocks usage',
   peer_message: 'uuid sender text receivedAt beforeSeq beforeMessageId',
+  plan_flow: 'phase tool plan mode target chatId',
   raw: 'original',
   result: 'status text sessionId costUsd usage contextWindow durationMs turns turnCostUsd auth',
   rewind: 'uuid',
@@ -166,7 +167,7 @@ export function event(value) {
 const settingFields = [
   'accentColor agentsMuted agentsOff animateInBackground appKeys artifactAlways boldBright',
   'cacheSendWarn cacheSendWarnMinutes cacheTimer cacheWarn chatAutoScroll chatComposerMax chatDarker',
-  'chatDefaultEffort chatDefaultPermission chatFontSize chatKeys chatModelPins chatPermissionAutoSet',
+  'chatDefaultEffort chatDefaultPermission chatFontSize chatKeys chatModelPins chatModesOff chatPermissionAutoSet',
   'chatSendKey chatSmoothStream chatStatusItems chatStatusLeft chatStatusRight chatStatusSeparator',
   'chatThinkingOpen chatTipPending chatToolDisplay chatToolsOpen chatWidth claudeArgs claudeSession cli',
   'clock12h clockSeconds codexArgs confirmClose confirmCloseChat confirmCloseProject contextTipK',
@@ -247,6 +248,8 @@ const resultFields = new Map(Object.entries({
   'chat/retry': '',
   'chat/rewind': '',
   'chat/set': '',
+  'chat/plan-flow': '',
+  'chat/plan-handoff': '',
   'chat/stop-task': '',
   'chat/warm': '',
   'files/create': '',

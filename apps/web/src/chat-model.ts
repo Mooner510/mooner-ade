@@ -7,7 +7,7 @@ import { worktreeLine } from './chat-worktree.ts';
 export type OrchGroup = { costUsd: number; ownCostUsd?: number; runnersCostUsd?: number; tokens: Tokens; runners: number; models: { agent: string; model: string | null; tokens: Tokens; costUsd: number; chats: number }[] };
 export type Tokens = { input: number; output: number; cacheRead: number; cacheCreate: number };
 export type ModelConfigOption = { id: string; name: string; description?: string; category?: string; type: 'select'; currentValue: string; options: { value: string; name: string; description?: string }[] };
-export type ChatCapabilities = { configOptions?: ModelConfigOption[]; images: boolean; steer: boolean; cancelSteer: boolean; branch: boolean; rewind: boolean; worktree: boolean; addDirs: boolean; terminal: boolean; terminalToChat: boolean; cost: boolean; tokens: boolean; context: boolean; permissionModes: string[]; sandboxes?: string[]; runEverything?: boolean; efforts: string[]; catalog: CatalogModel[]; limitations: Record<string, string> };
+export type ChatCapabilities = { configOptions?: ModelConfigOption[]; images: boolean; steer: boolean; cancelSteer: boolean; branch: boolean; rewind: boolean; worktree: boolean; addDirs: boolean; terminal: boolean; terminalToChat: boolean; cost: boolean; tokens: boolean; context: boolean; permissionModes: string[]; planFlow?: boolean; sandboxes?: string[]; runEverything?: boolean; efforts: string[]; catalog: CatalogModel[]; limitations: Record<string, string> };
 export type IdleCompactInfo = { chat: boolean | null; on: boolean };
 export type AutoCompact = { window: number; maxWindow: number; auto: boolean; source?: string };
 export type ChatSegmentTitles = { custom?: string; ai?: string; agent?: string };
@@ -15,10 +15,12 @@ export type ChatSegmentTitles = { custom?: string; ai?: string; agent?: string }
 export type LimitWindow = 'session' | 'weekly';
 export type ChatLimit = { cost?: number; share?: { window: LimitWindow; percent: number }; usage?: { window: LimitWindow; percent: number }; compact: boolean; stop: string | null; now: { cost?: number; share?: number; usage?: number } };
 // reason: what ADE saw that makes the orchestration mode better here (orchestration/suggest.js): chats at work together, or unrelated jobs in one chat.
+/** The model that builds an approved plan, in a new chat (server chat-plan.js): a Provider and a model of it. */
+export type PlanHandoff = { agent: 'claude' | 'codex' | 'cursor'; model: string; effort?: string };
 export type OrchSuggest = { reason?: 'together' | 'varied'; working?: number; candidates: { chatId: string; title: string; status: string }[]; orchestrators?: { id: string; title: string; here: boolean }[]; orchId?: string; orchTitle?: string };
 export type ChatState = {
   agent?: 'claude' | 'codex' | 'cursor'; capabilities?: ChatCapabilities;
-  status: 'idle' | 'working' | 'attention' | 'closed'; model: string | null; effort: string | null; worktree: boolean; worktreeStarting?: boolean; addDirs: string[]; permissionMode: string; sandbox?: string | null; network?: boolean; runEverything?: boolean; configuring?: boolean; restartPending?: boolean; sessionId: string | null; costUsd: number | null; turns: number; durationMs: number;
+  status: 'idle' | 'working' | 'attention' | 'closed'; model: string | null; effort: string | null; worktree: boolean; worktreeStarting?: boolean; addDirs: string[]; permissionMode: string; autoPlan?: boolean; planHandoff?: PlanHandoff | null; sandbox?: string | null; network?: boolean; runEverything?: boolean; configuring?: boolean; restartPending?: boolean; sessionId: string | null; costUsd: number | null; turns: number; durationMs: number;
   contextTokens: number | null; contextWindow: number | null; contextUsageSource?: 'acp' | 'store'; autoCompact?: AutoCompact | null; tokens: Tokens; slashCommands: string[]; commandInfo?: { name: string; description: string; hint?: string }[]; tools: string[]; pending: number; error: string | null; recoverable?: boolean; startedAt: number;
   segmentTitles?: ChatSegmentTitles; chatTitle?: string;
   // The orchestration mode (docs/ORCHESTRATOR.md): its role, `adopted` when the user handed this chat over, and ADE's proposal to hand it over.
@@ -78,6 +80,7 @@ export type Item = ItemBase & (
   | { kind: 'error'; message: string; recoverable?: boolean }
   | { kind: 'command'; text: string; isError: boolean } // what a slash command printed (or that it finished with no output)
   | { kind: 'note'; text: string; tones?: Tone[]; change?: SettingsChange; rev?: number; local?: boolean; fold?: boolean } // client-only system line (settings changes, /help): never stored
+  | { kind: 'plan_flow'; phase: 'auto' | 'handoff'; plan: string; at?: number; mode?: string; target?: PlanHandoff; chatId?: string } // a plan approved by itself (자동 계획) or handed to another model (계획서 전달): the plan stays here to read
   | { kind: 'agent_end'; toolUseId: string; run?: number } // a background subagent/job ended: marks that point in the thread, so its report is not mistaken for a plain message
   | { kind: 'btw'; question: string; status: 'pending' | 'done' | 'error'; answer?: string; error?: string; costUsd?: number | null; tokens?: Tokens; local?: boolean } // /btw: a side question and its answer, client-only (never enters the agent's context)
   | { kind: 'mcp'; local?: boolean } // /mcp: the MCP server list with its controls, client-only
@@ -545,6 +548,13 @@ export function reduce(view: ChatView, event: any): ChatView {
     }
     // A limit stopped the chat: a line in the style of the compact divider, the rule named in it.
     case 'limit_stop': { const rule = String(event.rule ?? ''); return append(view, { kind: 'note', key, text: `제한 규칙(${rule})에 따라 중지되었습니다`, tones: [{ value: rule, color: 'var(--warn)' }], fresh }); }
+    // 자동 계획 / 계획서 전달: the plan was decided without a card, so this line is the record: what happened, when, and the plan itself.
+    case 'plan_flow': {
+      const plan = String(event.plan ?? '').trim();
+      if (!plan || (event.phase !== 'auto' && event.phase !== 'handoff')) return view;
+      const target = event.target && typeof event.target === 'object' && typeof event.target.model === 'string' ? event.target as PlanHandoff : undefined;
+      return append(view, { kind: 'plan_flow', key, phase: event.phase, plan, ...(Number.isFinite(event.at) && { at: Number(event.at) }), ...(typeof event.mode === 'string' && { mode: event.mode }), ...(target && { target }), ...(typeof event.chatId === 'string' && { chatId: event.chatId }), fresh });
+    }
     case 'compact': return append(view, { kind: 'compact', key, trigger: event.trigger === 'auto' || event.trigger === 'idle' ? event.trigger : 'manual', preTokens: Number.isFinite(event.preTokens) ? event.preTokens : null, postTokens: Number.isFinite(event.postTokens) ? event.postTokens : null, fresh });
     case 'divider': {
       const drawn = view.items.some(item => item.kind === 'divider' && item.pending);
@@ -818,6 +828,14 @@ export const permissionLabels: Record<string, string> = { default: '기본', acc
 // Cursor's default mode is the Agent mode (ACP id `agent`, stored as `default`). Claude and Codex keep "기본".
 const cursorPermissionLabels: Record<string, string> = { default: '에이전트' };
 export const permissionLabel = (mode: string, agent?: string) => (agent === 'cursor' ? cursorPermissionLabels[mode] : undefined) ?? permissionLabels[mode] ?? mode;
+// 설정 › 채팅 › 권한 모드: which modes the picker offers, per Provider. Plan, Auto (Cursor's agent mode), Bypass and Ask (Cursor only) always stay; only these can be hidden.
+// The mode a chat is in is always listed, so the picker never shows a value it cannot name.
+export const hideableModes = (agent?: string) => agent === 'cursor' ? [] : ['default', 'acceptEdits'];
+export const shownModes = (offered: string[], agent: string | undefined, off: readonly string[] | undefined, current?: string) => {
+  const hidden = new Set((off ?? []).filter(mode => hideableModes(agent).includes(mode)));
+  const shown = offered.filter(mode => !hidden.has(mode) || mode === current);
+  return shown.length ? shown : offered;
+};
 export const modeIcons: Record<string, string> = { default: 'front_hand', acceptEdits: 'edit_note', plan: 'assignment', auto: 'bolt', bypassPermissions: 'lock_open', ask: 'help' };
 // Resolved on the chat pane via agent-scoped `--mode-*` vars in style.css (Claude Code theme.ts, Codex TUI, Cursor CLI).
 export const permissionModeColor = (mode: string) => `var(--mode-${mode}, var(--muted))`;
@@ -1245,8 +1263,10 @@ export function toolSummary(name: string, input: any, root = ''): string {
 export const planFile = (path: string) => path.replace(/^.*?[\\/](\.claude[\\/]plans[\\/].+)$/, (_, rest: string) => `~/${rest.replace(/\\/g, '/')}`);
 // The CLI answers an approval with "User has approved your plan…" and the whole plan again; a revision request (sent as planRevision on
 // the server) carries the user's words after "User feedback:". Only the decision and those words are worth showing.
-export function planVerdict(content: string, isError: boolean): { approved: boolean; feedback?: string } {
+export function planVerdict(content: string, isError: boolean): { approved: boolean; feedback?: string; handedOff?: true } {
   if (!isError) return { approved: true };
+  // 계획서 전달: approved, but another model builds it (the refusal sentence of the server's chat-plan.js PLAN_HANDED_OFF).
+  if (/handed it off to another model/.test(content)) return { approved: true, handedOff: true };
   const feedback = /User feedback:\n([\s\S]*)$/.exec(content)?.[1].trim();
   return feedback ? { approved: false, feedback } : { approved: false };
 }
