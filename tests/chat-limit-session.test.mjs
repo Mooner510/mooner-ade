@@ -43,6 +43,19 @@ test('a cost limit stops the chat when the turn brings the cost over it, compact
   assert.equal(again.state().limit, null);
 });
 
+test('a cost limit given as "more than now" counts from what the chat has cost, and keeps the other rules (a runner\'s budget)', async t => {
+  const chat = await open(t, 'fake-claude-compact-stream.mjs');
+  await chat.session.send('hello'); await until(() => chat.session.state().status === 'idle');
+  const spent = chat.session.state().costUsd;
+  assert.ok(spent > 0);
+  const { limit } = await chat.session.setLimit({ costMore: 2, compact: true });
+  assert.equal(limit.cost, Math.round((spent + 2) * 100) / 100);
+  assert.equal(limit.compact, true);
+  assert.equal(limit.stop, null, 'not reached: the budget starts now');
+  assert.equal((await chat.session.setLimit({ costMore: 3 })).limit.compact, true, 'a new budget keeps what the chat had besides the cost');
+  assert.equal((await chat.session.setLimit({ costMore: 3 })).limit.cost, Math.round((spent + 3) * 100) / 100, 'always from now on, never added to the old one');
+});
+
 test('a usage limit is read while the turn runs: it interrupts the turn like the stop button; a reset window lets sends through', async t => {
   let percent = 50, reads = 0, forced = [];
   const readUsage = async (provider, options) => { reads += 1; forced.push(options.force); if (reads === 3) percent = 85; return { windows: [{ key: 'session', percent, resetsAt: 9e12 }, { key: 'weekly', percent: 10, resetsAt: 9e12 }] }; };

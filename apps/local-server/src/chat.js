@@ -446,7 +446,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // Claude's dollar counter covers subagents too. Its last turn's cost cannot price the next
   // turn's live tokens, which can come from other models and have a different cache mix.
   const totalCost = () => claudeUsage ? state.costUsd + claudeUsage.previousCost() + claudeUsage.sideCost() : state.costUsd;
-  const limitCost = () => claudeUsage ? state.costUsd + claudeUsage.sideCost() : state.costUsd;
+  // What a cost rule looks at: the turns that ended, and for Claude an estimate of the turn in flight (its subagents too). A long turn that fans out is where the money
+  // goes, so a rule that waited for the result would be reached an hour late.
+  const limitCost = () => claudeUsage ? state.costUsd + claudeUsage.sideCost() + (liveCost?.estimate() ?? 0) : state.costUsd;
   const shown = () => {
     const tokens = tokensShown(), costUsd = totalCost(), limitedCost = limitCost();
     const mcpServers = chatMcpServers({ chatId: id, projectId, agent }).map(server => ({ name: server.name, disabledTools: [...(server.disabledTools ?? [])], autoApprove: server.autoApprove === true }));
@@ -1522,6 +1524,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     async setLimit(input) {
       live();
       if (input !== undefined) {
+        // `costMore`: this many dollars on top of what the chat has cost now (a runner's budget, orchestration/runners.js), instead of a total.
+        if (input && typeof input === 'object' && input.costMore != null) { const { costMore, ...rest } = input; input = { share: meta.limit?.share, usage: meta.limit?.usage, compact: meta.limit?.compact, ...rest, cost: (Number(limitCost()) || 0) + Number(costMore) }; }
         try { meta.limit = normalizeLimit(input, limitOptions({ agent, cost: state.capabilities.cost, apiKey: state.apiKey }), meta.limit) ?? undefined; } catch (cause) { throw fault('INVALID_INPUT', cause.message); }
         limitNow = {};
         const hit = limitStep(limitCost(), hasWindowRule() ? await readLimitWindows(true) : null);
