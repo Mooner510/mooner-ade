@@ -1886,8 +1886,8 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 /* A long label ellipsizes before the spinner or the timer is squeezed. */
 .chat-working .chat-spin { flex: none; }
 .chat-working-label { flex: 0 1 auto; }
-.chat-working.deep .chat-spin { border-color: color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; }
-.chat-spin { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--agent) 30%, transparent); border-top-color: var(--agent); animation: spin .8s linear infinite; }
+.chat-working.deep .chat-spin { border-color: color-mix(in srgb, currentColor 18%, transparent); border-top-color: currentColor; border-right-color: currentColor; }
+.chat-spin { display: inline-block; box-sizing: border-box; width: 13px; height: 13px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--agent) 18%, transparent); border-top-color: var(--agent); border-right-color: var(--agent); animation: spin .8s linear infinite; }
 /* A tool call is a line of its own, not a box: a coloured icon, the tool's name in bold and a muted monospaced summary set it apart from the
    answer text; hovering lights the line. Opened, its input and output hang under it along a thin rule from the icon. */
 .chat-tool { border-radius: 6px; }

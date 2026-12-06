@@ -807,7 +807,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
       {settings.cacheTimer && <Row title="식기 전 경고 시점" hint="남은 시간이 이 비율 이하이면 노란색(곧 식음)으로 바뀝니다. (5–50%)">{number('cacheWarn', 5, 50)}</Row>}
       <Row title="캐시 만료 시 전송 경고" hint="캐시가 식었거나 곧 식을 때 메시지를 보내려 하면 먼저 확인합니다. 후속 대기열의 자동 전송에도 적용됩니다.">{toggle('cacheSendWarn')}</Row>
       {settings.cacheSendWarn && <Row title="경고 기준 남은 시간(분)" hint="1시간 캐시의 남은 시간이 이 값 이하이면 경고합니다. 5분 캐시는 식은 뒤에만 경고합니다. (1–60분)">{number('cacheSendWarnMinutes', 1, 60)}</Row>}
-      <Row title="캐시 만료 전 자동 Compact (채팅)" hint="1시간 캐시의 채팅이 쉬는 동안 캐시가 식기 직전에 /compact를 한 번 실행해, 돌아왔을 때 요약만 새로 기록되게 합니다. 요약은 세부 내용을 잃고, 돌아오지 않아도 사용량을 씁니다. 5분 캐시는 제외, 채팅마다 /idlecompact로 바꿀 수 있습니다. 터미널은 Claude Code가 직접 합니다.">{toggle('idleCompact')}</Row>
+      <Row title="캐시 만료 전 자동 Compact (채팅)" hint="1시간 캐시의 채팅이 쉬는 동안 캐시가 식기 직전에 /compact를 한 번 실행해, 돌아왔을 때 요약만 새로 기록되게 합니다. 요약은 세부 내용을 잃고, 돌아오지 않아도 사용량을 씁니다. 5분 캐시는 제외, 오케스트레이터 채팅은 이 설정과 상관없이 항상 켜집니다. 채팅마다 /idlecompact로 바꿀 수 있습니다. 터미널은 Claude Code가 직접 합니다.">{toggle('idleCompact')}</Row>
       {settings.idleCompact && <Row title="자동 Compact 기준(k 토큰)" hint="컨텍스트가 이 크기 이상일 때만 합니다. 기본 200k, 최소 100k. (100–1000)">{number('idleCompactMinK', 100, 1000)}</Row>}
       {!isRemote && <Row title="팁 표시" hint="기능과 단축키를 소개하는 팁을 한 번씩 표시합니다.">{toggle('tips')}</Row>}
       <Row title="Follow-up 대기열 (Tab)" hint="Claude가 작업 중일 때 입력창에서 Tab을 누르면 메시지를 대기열에 넣고 작업이 끝나면 보냅니다. 끄면 Tab은 항상 Claude Code로 전달됩니다.">{toggle('followUpQueue')}</Row>
