@@ -1,12 +1,8 @@
-// When ADE proposes to hand chats to an orchestrator (docs/ORCHESTRATOR.md "채팅에서 넘기기"): only where the orchestration mode does better than
-// one chat, never because a chat is simply used for long. Two cases: several chats of one project work at the same time (the orchestrator splits
-// and coordinates such work), or one chat keeps doing unrelated jobs, read from what it edited: its last few requests that changed files changed
-// none in common (work on one subject keeps coming back to its files). A run of follow-ups on one subject, however many, proposes nothing (the
-// earlier rule, three requests in fifteen minutes, did, and the user asked for it to stop). The proposal is a card at the end of the chat's
-// conversation (chat.js suggestOrch), never a message to the agent; `reason` says which case it was ('together' | 'varied', `working` = chats of
-// the project at work); one click hands the chat and the others of its project over (routes.js orch/promote).
-// `activeMs`: an orchestrator whose open task was last touched longer ago than this is resting; a chat is not handed to it (see `fits`).
-export const SUGGEST = { together: 3, varied: 4, scanEvents: 4000, candidates: 8, activeMs: 24 * 3_600_000 };
+// Handing a chat to an orchestrator (docs/ORCHESTRATOR.md "채팅에서 넘기기") is only ever the user's own choice, from the chat's header: ADE never
+// proposes it (the automatic card was removed at the user's request). This reads what the card offers: the other chats of the project and the
+// orchestrator it goes to by default.
+// `activeMs`: an orchestrator whose open task was last touched longer ago than this is resting; a chat is not handed to it by default (see `fits`).
+export const SUGGEST = { recent: 4, scanEvents: 4000, candidates: 8, activeMs: 24 * 3_600_000 };
 
 const AGENTS = new Set(['claude', 'codex']); // a Cursor chat takes no role yet
 const free = chat => !chat.role() && AGENTS.has(chat.agent);
@@ -17,12 +13,12 @@ const typed = event => (event.kind === 'user' || (event.kind === 'steer' && even
 
 // The files each of the user's latest requests had the agent edit, newest first; requests that edited nothing are passed over. Read from the
 // chat's events in memory (the edit tools' paths, Codex's patches), the newest `scanEvents` only.
-export function editedPerRequest(events, want = SUGGEST.varied) {
+export function editedPerRequest(events, want = SUGGEST.recent) {
   const out = [];
   let files = new Set();
   for (let i = events.length - 1, seen = 0; i >= 0 && out.length < want && seen < SUGGEST.scanEvents; i--, seen++) {
     const event = events[i];
-    if (event.kind === 'divider') break; // /clear: what came before is another conversation, it proposes nothing now
+    if (event.kind === 'divider') break; // /clear: what came before is another conversation
     if (typed(event)) { if (files.size) out.push(files); files = new Set(); continue; }
     if (event.kind !== 'message' || event.role === 'user') continue;
     for (const block of event.blocks ?? []) {
@@ -33,15 +29,6 @@ export function editedPerRequest(events, want = SUGGEST.varied) {
   }
   return out;
 }
-// Unrelated jobs in one chat: the last `varied` requests that edited files have no file in common.
-export function variedWork(events) {
-  const turns = editedPerRequest(events);
-  if (turns.length < SUGGEST.varied) return false;
-  const all = new Set();
-  for (const files of turns) for (const file of files) { if (all.has(file)) return false; all.add(file); }
-  return true;
-}
-
 // The folders and files an orchestrator's runners in this project edited lately (their own conversations, read like a chat's own).
 const touchedBy = (project, orchId) => {
   const files = new Set();
@@ -51,8 +38,8 @@ const touchedBy = (project, orchId) => {
 const folderOf = file => file.replace(/[\\/][^\\/]*$/, '');
 // Whether an existing orchestrator of the project is the right place for this chat; otherwise a new one is proposed. Only an orchestrator that works now
 // counts (an open task touched within `activeMs`), and then only when the chat belongs to what it does: the chat edited a file, or a file in a folder,
-// that its runners edited; a chat with nothing edited to compare (several at work at once, or asked for by the user) fits one that has a runner at work
-// in this project. A resting orchestrator, or one on other work, is not offered: the user would get a card for the wrong board.
+// that its runners edited; a chat with nothing edited to compare fits one that has a runner at work
+// in this project. A resting orchestrator, or one on other work, is not offered: the card would default to the wrong board.
 export function fits(owner, project, chat, now = Date.now()) {
   if (!owner || !(owner.activeAt > now - SUGGEST.activeMs)) return false;
   const mine = new Set(); for (const set of editedPerRequest(chat?.storedEvents?.() ?? [])) for (const file of set) mine.add(file);
@@ -61,7 +48,7 @@ export function fits(owner, project, chat, now = Date.now()) {
   return [...mine].some(file => theirs.has(file) || folders.has(folderOf(file)));
 }
 
-// The orchestrators of the form `suggestions` and `proposal` read: [{ id, title, projects: [root], activeAt }] (not archived). `activeAt` is when the newest
+// The orchestrators `proposal` reads: [{ id, title, projects: [root], activeAt }] (not archived). `activeAt` is when the newest
 // open task of its board was touched (0: none open).
 export async function describeOrchestrators(store) {
   return Promise.all((await store.list()).filter(entry => !entry.archivedAt).map(async entry => {
@@ -83,26 +70,4 @@ export function proposal(project, chatId, orchestrators, now = Date.now()) {
     .sort(([, a], [, b]) => Number(busy(b)) - Number(busy(a))).slice(0, SUGGEST.candidates)
     .map(([id, chat]) => ({ chatId: id, title: chat.state().chatTitle || '채팅', status: chat.state().status }));
   return { candidates, orchestrators: pickable(orchestrators, project.root), ...(owner && { orchId: owner.id, orchTitle: owner.title }) };
-}
-
-// projects: [{ id, root, internal?, chats: Map<id, chat> }]; orchestrators: [{ id, title, projects: [root] }] (not archived).
-// -> Map<chat, { reason, working, candidates: [{ chatId, title, status }], orchId?, orchTitle? } | null>: what each chat of a project should show now.
-export function suggestions(projects, orchestrators, now = Date.now()) {
-  const out = new Map();
-  for (const project of projects) {
-    if (project.internal) continue;
-    const chats = [...project.chats.entries()].filter(([, chat]) => free(chat));
-    const working = chats.filter(([, chat]) => busy(chat));
-    const many = working.length >= SUGGEST.together;
-    const found = orchestrators.find(item => item.projects.includes(project.root));
-    for (const [id, chat] of chats) {
-      const reason = many && working.some(([other]) => other === id) ? 'together' : variedWork(chat.storedEvents?.() ?? []) ? 'varied' : null;
-      if (!reason) { out.set(chat, null); continue; }
-      const candidates = chats.filter(([other]) => other !== id).map(([other, item]) => ({ chatId: other, title: item.state().chatTitle || '채팅', status: item.state().status }))
-        .sort((a, b) => Number(busy(project.chats.get(b.chatId))) - Number(busy(project.chats.get(a.chatId)))).slice(0, SUGGEST.candidates);
-      const owner = fits(found, project, chat, now) ? found : null;
-      out.set(chat, { reason, working: working.length, candidates, orchestrators: pickable(orchestrators, project.root), ...(owner && { orchId: owner.id, orchTitle: owner.title }) });
-    }
-  }
-  return out;
 }

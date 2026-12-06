@@ -110,10 +110,9 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
       if (!project || !host.chat(projectId, chatId)) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
       return proposal(project, chatId, await describeOrchestrators(store));
     }
-    if (action === 'orch/detach' || action === 'orch/suggest/dismiss') {
+    if (action === 'orch/detach') {
       const chat = host.chat(text(input.projectId, '프로젝트 ID', 128), text(input.chatId, '채팅 ID', 128));
       if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
-      if (action === 'orch/suggest/dismiss') { await chat.dismissOrchSuggest(); return {}; }
       if (chat.role() !== 'runner' || !chat.adopted()) throw fault('INVALID_INPUT', '오케스트레이터에 넘긴 채팅이 아닙니다.', 409);
       return runners.detach(chat.orch(), input.chatId);
     }

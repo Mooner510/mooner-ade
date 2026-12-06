@@ -167,18 +167,11 @@ test('/clear is a new tab: the chat is back in the project folder and lets go of
   const info = await w.session.enterWorktree();
   await w.session.send('whereami'); await until(() => w.session.state().status === 'idle');
 
-  w.session.suggestOrch({ reason: 'varied', candidates: [] });
-  assert.ok(w.session.state().orchSuggest);
-  await w.session.dismissOrchSuggest();
-  w.session.suggestOrch({ reason: 'varied', candidates: [] });
-  assert.equal(w.session.state().orchSuggest, undefined, 'closed by the user');
-
   await w.session.reset();
   assert.ok(samePath(w.session.cwd, w.repo)); assert.ok(samePath(w.session.state().cwd, w.repo));
   assert.equal(w.session.worktreeInfo(), null, 'a new tab keeps no worktree');
   assert.equal(w.session.state().worktree, false);
   assert.ok(await exists(info.path), 'the worktree itself is not touched');
-  assert.equal(w.session.orchSuggestOff(), false, 'the closed proposal does not carry over to the new conversation');
   const tail = w.session.replay().events.filter(event => event.kind === 'divider' || event.kind === 'worktree').slice(-2).map(event => `${event.kind}:${event.reason ?? event.phase}`);
   assert.deepEqual(tail, ['worktree:remove', 'divider:clear'], 'the line ends the old conversation, so the new one starts empty');
 

@@ -2,7 +2,8 @@
 // orchestrator is told what it now watches, and the user's conversation is never closed or deleted by the orchestration mode.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { suggestions, SUGGEST } from '../apps/local-server/src/orchestration/suggest.js';
+import * as suggest from '../apps/local-server/src/orchestration/suggest.js';
+const { proposal, SUGGEST } = suggest;
 import { chatPrompt, ADOPTED_RUNNER_PROMPT, RUNNER_PROMPT } from '../apps/local-server/src/chat-prompt.js';
 import { orchRig } from './orchestration-helpers.mjs';
 
@@ -107,63 +108,34 @@ test('a handed-over chat is never closed or deleted: it is not parked when done,
 // One request of the user and the files the agent edited for it, as a chat's events.
 const request = (text, files, tool = 'Edit') => [{ kind: 'user', text }, { kind: 'message', role: 'assistant', blocks: files.map((file, i) => ({ type: 'tool_use', id: `${text}-${i}`, name: tool, input: tool === 'Patch' ? { changes: [{ path: file }] } : { file_path: file } })) }];
 
-test('the proposal comes only where orchestration does better: several chats at work at once, or unrelated jobs in one chat; never for a long run on one subject', async t => {
-  const r = await orchRig(t);
-  const { project, chats } = await tabs(r, 3);
-  const none = suggestions([project], []);
-  assert.ok([...none.values()].every(value => value === null), 'nothing works: nothing proposed');
-  // The user asked for this: one chat kept busy with follow-ups on one subject is no reason, however many come in a short time.
-  chats[0].work();
-  chats[0].asked = Array.from({ length: 6 }, (_, i) => ({ text: `로그인 고쳐 줘 ${i}`, at: r.now() - 60_000 }));
-  for (const [i, files] of [['src/login.js'], ['src/login.js', 'test/login.test.js'], ['src/session.js'], ['src/login.js'], ['src/login.css']].entries()) chats[0].storedEvents().push(...request(`로그인 ${i}`, files));
-  assert.equal(suggestions([project], []).get(chats[0]), null, 'follow-ups on one subject come back to its files');
-  // Unrelated jobs, one after another: the last four requests that edited files share none.
-  for (const [i, files] of [['README.md'], ['src/export.js', 'test/export.test.js'], ['package.json'], ['.github/workflows/ci.yml']].entries()) chats[0].storedEvents().push(...request(`다른 일 ${i}`, files, i === 2 ? 'Patch' : 'Edit'));
-  chats[0].storedEvents().push({ kind: 'user', text: '지금 몇 시야?' }, { kind: 'message', role: 'assistant', blocks: [{ type: 'text', text: '3시' }] });
-  let shown = suggestions([project], []);
-  assert.equal(shown.get(chats[0]).reason, 'varied', 'the card says why; a question that edits nothing is passed over');
-  assert.equal(SUGGEST.varied, 4);
-  assert.deepEqual(shown.get(chats[0]).candidates.map(item => item.chatId), ['chat-1', 'chat-2']);
-  assert.equal(shown.get(chats[1]), null);
-  chats[0].storedEvents().push(...request('패키지 또', ['package.json']));
-  assert.equal(suggestions([project], []).get(chats[0]), null, 'back to a file of an earlier job: the jobs are related after all');
-  // Three at work at once: each of them shows it, and an orchestrator that has the project is offered.
-  chats[1].work(); chats[2].work();
-  const now = r.now(), orch = (activeAt = now) => [{ id: 'o1', title: '오케', projects: [r.other], activeAt }];
-  shown = suggestions([project], orch(0), now);
-  assert.deepEqual(chats.map(chat => shown.get(chat)?.reason ?? null), ['together', 'together', 'together']);
-  assert.equal(shown.get(chats[1]).orchId, undefined, 'an orchestrator with nothing open is resting: a new one is proposed');
-  assert.equal(suggestions([project], orch(), now).get(chats[1]).orchId, undefined, 'an orchestrator with nobody at work in this project is not the place either');
-  const runner = r.fakeChat(project, 'runner-0', { agent: 'claude' });
-  await runner.setRole('runner', 'o1'); runner.work();
-  shown = suggestions([project], orch(), now);
-  assert.deepEqual([shown.get(chats[1]).orchId, shown.get(chats[1]).orchTitle, shown.get(chats[1]).working], ['o1', '오케', 3], 'one at work on this project: handed to it');
-  assert.equal(suggestions([project], orch(now - SUGGEST.activeMs - 1), now).get(chats[1]).orchId, undefined, 'a board untouched for a day is resting');
-  assert.deepEqual(suggestions([project], orch(now - SUGGEST.activeMs - 1), now).get(chats[1]).orchestrators.map(item => [item.id, item.here]), [['o1', true]], 'a resting orchestrator is still pickable by the user');
-  runner.rest(); runner.storedEvents().push(...request('러너 일', ['src/other/a.js']));
-  assert.equal(suggestions([project], orch(), now).get(chats[1]).orchId, undefined, 'not at work now');
-  // With edits to compare, the chat goes to the orchestrator only when it works where the runners work.
-  chats[0].storedEvents().length = 0;
-  for (const [i, files] of [['a.md'], ['b/b.js'], ['c/c.js'], ['d/d.js']].entries()) chats[0].storedEvents().push(...request(`다른 일 ${i}`, files));
-  runner.work();
-  assert.equal(suggestions([project], orch(), now).get(chats[0]).orchId, undefined, 'its files are elsewhere: a new orchestrator');
-  chats[0].storedEvents().push(...request('러너 곁', ['src/other/b.js']));
-  assert.equal(suggestions([project], orch(), now).get(chats[0]).orchId, 'o1', 'a file in the folder its runner edits');
-  runner.storedEvents().length = 0;
-  chats[0].storedEvents().push(...request('같은 파일 또', ['src/other/b.js']));
-  await chats[2].setRole('runner', 'o1');
-  runner.rest();
-  assert.equal(suggestions([project], []).get(chats[0]), null, 'a runner does not count, so two at work are not enough');
-  assert.equal(suggestions([{ ...project, internal: true }], []).size, 0, 'ADE\'s own projects never');
+test('ADE never proposes the hand-over by itself: no automatic proposal is left, only the card the user opens', () => {
+  assert.equal(suggest.suggestions, undefined);
+  assert.equal(suggest.variedWork, undefined);
 });
 
-test('a /clear ends the conversation: what was edited before it proposes nothing now', async t => {
+test('the card the user opens offers the other chats and defaults to an orchestrator only when the chat belongs to its work', async t => {
   const r = await orchRig(t);
-  const { project, chats } = await tabs(r, 1);
-  for (const [i, files] of [['README.md'], ['src/export.js'], ['package.json'], ['ci.yml']].entries()) chats[0].storedEvents().push(...request(`다른 일 ${i}`, files));
-  assert.equal(suggestions([project], []).get(chats[0]).reason, 'varied');
-  chats[0].storedEvents().push({ kind: 'divider', reason: 'clear' });
-  assert.equal(suggestions([project], []).get(chats[0]), null, 'a new conversation starts clean');
+  const { project, chats } = await tabs(r, 3);
+  chats[2].work();
+  let shown = proposal(project, 'chat-0', []);
+  assert.deepEqual(shown.candidates.map(item => item.chatId), ['chat-2', 'chat-1'], 'the working ones first');
+  assert.equal(shown.orchId, undefined);
+  const now = r.now(), orch = (activeAt = now) => [{ id: 'o1', title: '오케', projects: [r.other], activeAt }];
+  assert.equal(proposal(project, 'chat-1', orch(0), now).orchId, undefined, 'an orchestrator with nothing open is resting');
+  assert.equal(proposal(project, 'chat-1', orch(), now).orchId, undefined, 'nobody of it at work in this project');
+  const runner = r.fakeChat(project, 'runner-0', { agent: 'claude' });
+  await runner.setRole('runner', 'o1'); runner.work();
+  shown = proposal(project, 'chat-1', orch(), now);
+  assert.deepEqual([shown.orchId, shown.orchTitle], ['o1', '오케'], 'one at work on this project: the default');
+  assert.ok(!shown.candidates.some(item => item.chatId === 'runner-0'), 'a runner is not offered');
+  assert.equal(proposal(project, 'chat-1', orch(now - SUGGEST.activeMs - 1), now).orchId, undefined, 'a board untouched for a day is resting');
+  assert.deepEqual(proposal(project, 'chat-1', orch(now - SUGGEST.activeMs - 1), now).orchestrators.map(item => [item.id, item.here]), [['o1', true]], 'still pickable by the user');
+  // With edits to compare, the default is the orchestrator only when the chat works where its runners work.
+  runner.storedEvents().push(...request('러너 일', ['src/other/a.js']));
+  chats[0].storedEvents().push(...request('다른 일', ['d/d.js']));
+  assert.equal(proposal(project, 'chat-0', orch(), now).orchId, undefined, 'its files are elsewhere: a new orchestrator');
+  chats[0].storedEvents().push(...request('러너 곁', ['src/other/b.js']));
+  assert.equal(proposal(project, 'chat-0', orch(), now).orchId, 'o1', 'a file in the folder its runner edits');
 });
 
 test('a handed-over runner keeps the user\'s blocks in its prompt and is told the user still reads it', () => {

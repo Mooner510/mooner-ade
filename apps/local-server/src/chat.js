@@ -419,7 +419,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const since = kept.findLastIndex(event => event.kind === 'divider');
     state.chatTitle = resolveChatTitle(state.segmentTitles, segmentUserEvents(kept, since));
   };
-  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, autoPlan: meta.autoPlan || undefined, planHandoff: meta.planHandoff || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, account: meta.account, lastAccount: meta.lastAccount, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, compactWindow: Number.isFinite(meta.compactWindow) ? meta.compactWindow : undefined, cliCompact: meta.cliCompact || undefined, writeGuard: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? meta.writeGuard : undefined, worktreeBase: meta.worktreeBase || undefined, busTag: meta.busTag, role: meta.role, orch: meta.orch, adopted: meta.adopted || undefined, orchSuggestOff: meta.orchSuggestOff || undefined, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
+  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, autoPlan: meta.autoPlan || undefined, planHandoff: meta.planHandoff || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, account: meta.account, lastAccount: meta.lastAccount, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, compactWindow: Number.isFinite(meta.compactWindow) ? meta.compactWindow : undefined, cliCompact: meta.cliCompact || undefined, writeGuard: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? meta.writeGuard : undefined, worktreeBase: meta.worktreeBase || undefined, busTag: meta.busTag, role: meta.role, orch: meta.orch, adopted: meta.adopted || undefined, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
   // Most calls (every send, every child close) find nothing changed: identical content is not written again. A failed write is forgotten so the next call retries.
   let lastMeta = null;
   const saveMeta = () => {
@@ -1605,15 +1605,6 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     role: () => meta.role ?? '',
     orch: () => meta.orch ?? '',
     adopted: () => meta.adopted === true,
-    // ADE's proposal to hand this chat (and others of its project) to an orchestrator (index.js suggests): a card above the composer, never sent to the
-    // agent. Closed by the user it is not proposed again for this chat.
-    suggestOrch(value) {
-      const next = value && !meta.role && !meta.orchSuggestOff ? value : undefined;
-      if (JSON.stringify(next) === JSON.stringify(state.orchSuggest)) return;
-      if (next) state.orchSuggest = next; else delete state.orchSuggest;
-      publish();
-    },
-    orchSuggestOff: () => meta.orchSuggestOff === true,
     // The orchestrator's group figures (orchestration/group.js): its own and its runners' cost and tokens, shown in its status line.
     setGroup(value) { if (meta.role !== 'orchestrator') return; groupView = value ?? null; publishSoon(); },
     // Plan mode's two helpers (chat-plan.js): `autoPlan` approves each plan by itself, `planHandoff` ({ agent, model, effort? } or null) names the model that builds an approved plan in a chat of its own.
@@ -1640,7 +1631,6 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       emit({ kind: 'plan_flow', phase: 'handoff', tool: pending.tool, plan, target, chatId: started.id });
       await chatApi.interrupt().catch(() => {});
     },
-    async dismissOrchSuggest() { meta.orchSuggestOff = true; delete state.orchSuggest; await saveMeta(); publish(); },
     // `adopted`: a chat the user had in a tab, handed to an orchestrator (orchestration/runners.js adopt). The user still reads it, so its prompt keeps their blocks.
     async setRole(role, orch, { adopted = false } = {}) {
       const next = CHAT_ROLES.includes(role) && typeof orch === 'string' && orch ? role : undefined, owner = next ? orch : undefined, mine = next === 'runner' && adopted === true ? true : undefined;
@@ -1648,7 +1638,6 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       meta.role = next; meta.orch = owner; meta.adopted = mine;
       if (next) { state.role = next; state.orch = owner; } else { delete state.role; delete state.orch; }
       if (mine) state.adopted = true; else delete state.adopted;
-      if (next) delete state.orchSuggest;
       // Becoming an orchestrator moves the chat into its modes; the restart below gives a running child the new mode (Codex reads it with every turn).
       if (next === 'orchestrator') meta.permissionMode = state.permissionMode = orchestratorMode(state.permissionMode);
       await saveMeta(); publish();
@@ -2182,8 +2171,6 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (moved) { cwd = state.cwd = projectCwd; meta.worktreePath = undefined; }
       if (own) await writeOwnWorktree(root, null);
       meta.worktree = state.worktree = false;
-      // The proposal to hand the chat to an orchestrator belongs to the conversation that earned it; a closed card does not carry over either.
-      meta.orchSuggestOff = undefined; delete state.orchSuggest;
       // The line about the worktree ends the old conversation (above the divider): anything below the divider would hide the start screen of the new one.
       if (own) emit({ kind: 'worktree', phase: 'remove', path: own.path, ...(own.branch && { branch: own.branch }), by: 'user' });
       else if (moved) emit({ kind: 'worktree', phase: 'exit', path: projectCwd, from: left, by: 'user' });
