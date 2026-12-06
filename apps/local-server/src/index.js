@@ -20,7 +20,7 @@ import { listIdes, openChoices, openPath, resolveIdeTarget } from './ide.js';
 import { codexAuthenticated } from './agents.js';
 import { createClientErrorLog } from './client-error.js';
 import { fault, text, readText, serial } from './files.js';
-import { copyProjectEntries, createProjectEntry, deleteProjectEntries, moveDroppedFiles, moveProjectEntries, openProjectMedia, projectDirectory, readProjectFile, resolveProjectFile, writeProjectFile } from './project-files.js';
+import { copyProjectEntries, createProjectEntry, deleteProjectEntries, moveDroppedFiles, moveProjectEntries, openProjectMedia, projectDirectory, readProjectFile, resolveProjectFile, resolveWorkspaceFile, writeProjectFile } from './project-files.js';
 import { createTipClaims, validateUi, validateLayout, validateAppState, validAgentArgs, patchSettings, SETTINGS_LOCKED } from './ui-state.js';
 import { discoverRepositories } from './repositories.js';
 import { readTreeStates } from './tree-git.js';
@@ -323,13 +323,12 @@ const usage = createUsage({ version: appVersion, account: accounts, accountLogin
   return null;
 } });
 const ledger = createUsageLedger({ root: path.join(dataRoot, 'usage-ledger'), deviceId: installationUUID, keyOf: (provider, key) => apiSpend.idOf(provider, key) });
-let activeProjectId = '', wakatimeBackground = true, terminalShell = '', feedbackAgentTool = true, mcpTrust = {}, idleCompactSetting = { enabled: false, minK: DEFAULT_K };
+let terminalShell = '', feedbackAgentTool = true, mcpTrust = {}, idleCompactSetting = { enabled: false, minK: DEFAULT_K };
 // The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md), as saved in the app settings.
 let orchSettings = orchestrationSettings();
 // How much run history the scheduler keeps (docs/SCHEDULER.md "보관"): the store reads this object on each write, so a change applies at once.
 const schedRetention = { ...RETENTION };
 function applyAppState(state) {
-  activeProjectId = state?.activeProjectId || '';
   if (feedbackAgentTool !== (state?.settings?.feedbackAgentTool !== false)) { feedbackAgentTool = !feedbackAgentTool; applyMcpServers(); }
   terminalShell = typeof state?.settings?.terminalShell === 'string' ? state.settings.terminalShell : '';
   mcpTrust = state?.settings?.mcpTrust ?? {};
@@ -340,7 +339,6 @@ function applyAppState(state) {
     for (const project of projects.values()) for (const chat of project.chats.values()) chat.resyncIdleCompact?.();
   }
   wakatime.configure(state?.settings?.wakatime === true, { ai: state?.settings?.wakatimeAiSync === true });
-  wakatimeBackground = state?.settings?.wakatimeBackground !== false;
   const keep = state?.settings ?? {};
   schedRetention.runs = Number.isInteger(keep.schedKeepRuns) ? keep.schedKeepRuns : RETENTION.runs;
   schedRetention.outputBytes = Number.isInteger(keep.schedKeepOutputKB) ? keep.schedKeepOutputKB * 1024 : RETENTION.outputBytes;
@@ -518,7 +516,9 @@ function registerTerminal(project, id, native, cwd, initial = '', startedAt = Da
     broadcast(project, { type: 'terminal', id, data, sequence: terminal.sequence, status: current });
   };
   native.onData(data => {
+    const wasWorking = status.status?.state === 'working';
     status.feed(data); const remoteChanged = remoteAgent.feed(data);
+    if (terminal.agent && !terminal.ssh && (wasWorking || status.status?.state === 'working')) wakatime.markAiActivity();
     terminal.buffer.append(data); terminal.sequence++; terminal.pending += data; terminal.activeAt = Date.now();
     if (data.includes('\x1b]')) terminal.title = terminalTitle(data) ?? terminal.title;
     terminal.flushTimer ??= setTimeout(terminal.flush, 5);
@@ -575,7 +575,7 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     accounts: chatAccounts(agent), trusted: () => mcpTrust[agent] ?? [], idleCompact: () => idleCompactSetting, spend: apiSpend,
     // The chat's own account decides its plan usage and limits: two chats of one project on different accounts read different numbers.
     readUsage: (provider, options) => verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: project.chats.get(id)?.accountId?.() ?? undefined }), cursorModels: agent === 'cursor' ? dir => cursorModels.bind(cursorModels.key(dir, agentKeys.signature('cursor'))) : null,
-    onEvent: event => { chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, state); },
+    onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, state); },
     // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
     guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
     prepare: chatLaunchFiles(dataRoot), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
@@ -1718,6 +1718,21 @@ async function route(action, input, project, plugin = null) {
   const runtime = repo ? (action === 'git/worktree-setting' || action === 'git/worktree/integrate' ? repo.sourceRuntime : repositoryRuntime(project, repo)) : project.runtime;
   const workspace = runtime.workspace;
   switch (action) {
+    case 'wakatime/activity': {
+      if (!wakatime.enabled) return {};
+      const at = Date.now();
+      const folder = project.root, fallback = path.basename(folder);
+      if (input.kind === 'file' || input.kind === 'focus' || input.kind === 'save') {
+        const entity = await resolveWorkspaceFile(workspace, input.path);
+        wakatime.record({ entity, folder, project: fallback, write: input.kind === 'save' }, at);
+      } else if (input.kind === 'terminal' || input.kind === 'chat') {
+        const source = input.kind === 'terminal' ? project.terminals.get(input.id) : project.chats.get(input.id);
+        if (!source || source.exited) return {};
+        wakatime.record({ entity: `MoonerADE ${input.kind === 'terminal' ? 'Terminal' : 'Chat'}`, entityType: 'app',
+          folder, project: fallback, category: input.kind === 'chat' ? 'communicating' : 'coding' }, at);
+      } else throw fault('INVALID_INPUT', '지원하지 않는 WakaTime 활동입니다.');
+      return {};
+    }
     case 'snapshot': return snapshot(project);
     // The PC window saves the whole layout (`ui`); a phone saves only the tabs (`ui/layout`: its drawers and focus are its own).
     // Whoever changes the tabs, every other device subscribed to the project hears it at once (`ui/changed`), so a tab or terminal
@@ -2813,11 +2828,6 @@ function pluginWorkspace(message) {
 // Keeps a plugin session that stopped reading from piling up output in this process.
 const pluginBufferTimer = setInterval(() => { for (const client of [...pluginSessions.values()]) if (client.bufferedAmount > PLUGIN_BUFFER) client.close(); }, 1000);
 pluginBufferTimer.unref();
-// While a window is connected the ADE counts as in use: the active project gets an app heartbeat, and with `wakatimeBackground` so do
-// other projects whose agents (terminal or chat) are working. A plugin's quiet session (no person behind it) does not count; a remote
-// window through a plugin does.
-// The category is always "coding": wakatime-cli 2.28 drops a plugin's "ai coding" heartbeats once `--sync-ai-disabled` is passed, and
-// that flag is what keeps each call from re-reading every transcript. AI activity comes from the CLI's own sync (`wakatimeAiSync`).
 applyAppState(await readJson(path.join(dataRoot, 'app-state.json'), null));
 // Runners that were live when the last server stopped are opened again, so what their agents do goes on being stored and told to their orchestrators.
 void orchRunners.recover().catch(error => console.warn(`러너를 다시 열지 못했습니다: ${error.message}`)).then(() => orchRunners.sweep()).catch(() => {}).then(() => orchInbox.recover()).then(() => orchClaims.recover()).catch(() => {})
@@ -2825,23 +2835,7 @@ void orchRunners.recover().catch(error => console.warn(`러너를 다시 열지 
   .then(() => orchQueue.recover()).catch(error => console.warn(`예약한 작업을 실행하지 못했습니다: ${error.message}`));
 void schedExecutor.recover().catch(error => console.warn(`스케줄러 실행을 이어받지 못했습니다: ${error.message}`)).then(() => schedEngine.start()).catch(error => console.warn(`스케줄을 시작하지 못했습니다: ${error.message}`));
 applyMcpServers();
-const agentWorking = project => [...project.terminals.values()].some(terminal => !terminal.exited && terminal.status.status?.state === 'working')
-  || [...project.chats.values()].some(chat => chat.working());
-function wakatimePulse() {
-  if (!wakatime.enabled) return;
-  const windowOpen = [...clients].some(client => !client.quiet);
-  const beat = project => ({ entity: 'MoonerADE', entityType: 'app', folder: project.root, project: path.basename(project.root) });
-  const active = windowOpen ? projects.get(activeProjectId) : null, beats = active ? [beat(active)] : [];
-  let agentWorked = false;
-  for (const project of projects.values()) {
-    if (!agentWorking(project)) continue;
-    agentWorked = true;
-    if (project.internal) continue; // ADE's own folder is not a project to report time on
-    if (windowOpen && wakatimeBackground && project !== active) beats.push(beat(project));
-  }
-  wakatime.pulse(beats, { agentWorked });
-}
-const wakatimeTimer = setInterval(wakatimePulse, PULSE / 4);
+const wakatimeTimer = setInterval(() => wakatime.pulse(), PULSE / 4);
 wakatimeTimer.unref();
 // Heartbeat for lock(): keeps this server's locks fresh so only abandoned ones age out.
 const lockTimer = setInterval(() => {
@@ -3030,7 +3024,9 @@ async function shutdown({ keep = true, clearChatText = !keep, quit = true } = {}
   await schedExecutor.shutdown({ stopServices: quit }).catch(error => console.warn(`스케줄러 실행 정리 실패: ${error.message}`));
   verifyPlugins?.close();
   for (const client of [...pluginSessions.values()]) client.close();
-  await syncSessionsBeforeExit();
+  await Promise.all([syncSessionsBeforeExit(), Promise.race([
+    wakatime.drain(), new Promise(resolve => setTimeout(resolve, 2000).unref())
+  ])]);
   processTable.close();
   // One project failing to release must not leave the rest locked.
   for (const project of [...projects.values()]) await closeProject(project, { force: true, detach: true, keepChats: keep }).catch(error => console.error(`프로젝트 종료 실패 ${project.root}: ${error.message}`));

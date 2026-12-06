@@ -18,9 +18,12 @@ export class FileBuffer {
   readonly path: string;
   private call: <T>(action: string, input: object) => Promise<T>;
 
-  constructor(path: string, call: FileBuffer['call']) {
+  private readonly recordActivity?: (kind: 'file' | 'save') => void;
+
+  constructor(path: string, call: FileBuffer['call'], recordActivity?: FileBuffer['recordActivity']) {
     this.path = path;
     this.call = call;
+    this.recordActivity = recordActivity;
   }
 
   get = () => this.state;
@@ -78,6 +81,7 @@ export class FileBuffer {
   edit = (draft: string) => {
     if (draft === this.state.draft) return;
     this.update({ draft, error: undefined });
+    this.recordActivity?.('file');
   };
 
   // Drop the unsaved edits ("저장 안 함"): the draft goes back to what was last read from or written to disk.
@@ -103,6 +107,7 @@ export class FileBuffer {
       } finally { this.writing = false; }
       // `dirty` counts an in-flight write, so it must be over before the state change tells subscribers (a tab's unsaved dot) to read it.
       const latestDraft = this.state.draft;
+      if (!result.conflict && result.file?.content === draft && result.file.revision !== file?.revision) this.recordActivity?.('save');
       if (result.conflict && result.file?.content !== latestDraft) this.update({ conflict: { file: result.file } });
       else if (result.file?.content === latestDraft) this.accept(result.file);
       else this.update({ file: result.file, conflict: undefined });

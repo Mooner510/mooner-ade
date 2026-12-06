@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
+import { FileBuffer } from '../apps/web/src/file-buffer.ts';
 import { AI_SYNC_EVERY, aiSyncSlot, createWakaTime, findWakaTimeCli, heartbeatArgs, pluginName, PULSE } from '../apps/local-server/src/wakatime.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -27,54 +28,102 @@ test('heartbeat arguments carry the app entity, project fallback, write flag and
   assert.deepEqual(heartbeatArgs({ entity: '/p/a.ts', write: true, plugin: 'x/1' }), ['--entity', '/p/a.ts', '--entity-type', 'file', '--category', 'coding', '--plugin', 'x/1', '--write', '--sync-ai-disabled']);
 });
 
-const app = folder => ({ entity: 'MoonerADE', entityType: 'app', folder, project: folder.split('/').pop() });
+const file = entity => ({ entity, folder: '/p', project: 'p' });
 
-test('nothing is sent until enabled, and one project repeats only after the pulse', async () => {
+test('an enabled idle timer creates no activity, even with AI sync enabled', async () => {
   const { wakatime, calls, advance } = harness();
-  assert.equal(wakatime.pulse([app('/p/a')]), false);
+  assert.equal(wakatime.record(file('/p/a.ts')), false);
+  wakatime.configure(true, { ai: true });
+  assert.equal(wakatime.aiSync, true);
+  for (let i = 0; i < 32; i++) {
+    advance(PULSE / 4);
+    assert.equal(wakatime.pulse(), false);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test('same-file typing is throttled, but switches and successful writes are queued with their own times', async () => {
+  const { wakatime, calls, inputs, advance } = harness();
+  const a = file('/p/a.ts'), b = file('/p/b.ts');
   wakatime.configure(true);
-  assert.equal(wakatime.pulse([app('/p/a')]), true, 'the first beat goes out at once'); await tick();
+  assert.equal(wakatime.record(a), true);
+  assert.equal(wakatime.pulse(), true); await tick();
   assert.ok(calls[0].includes('MoonerADE/1.2.3 MoonerADE-wakatime/1.2.3'));
   assert.ok(calls[0].includes('--sync-ai-disabled'));
-  for (let i = 0; i < 3; i++) { advance(PULSE / 4); assert.equal(wakatime.pulse([app('/p/a')]), false); }
-  advance(PULSE / 4);
-  assert.equal(wakatime.pulse([app('/p/a')]), true); await tick();
-  assert.equal(calls.length, 2, 'one CLI call per pulse');
+  advance(10_000);
+  assert.equal(wakatime.record(a), false);
+  assert.equal(wakatime.record(b), true);
+  advance(10_000);
+  assert.equal(wakatime.record(a), true);
+  advance(10_000);
+  assert.equal(wakatime.record({ ...a, write: true }), true);
+  assert.equal(wakatime.pulse(), false);
+  advance(PULSE - 30_000);
+  assert.equal(wakatime.pulse(), true); await tick();
+  assert.deepEqual(JSON.parse(inputs[1]).map(beat => [beat.entity, beat.time]), [['/p/b.ts', 1010], ['/p/a.ts', 1020]]);
+  assert.ok(calls[1].includes('--write'));
+  assert.equal(calls[1][calls[1].indexOf('--time') + 1], '1030');
+  advance(PULSE);
+  assert.equal(wakatime.pulse(), false, 'the batch does not repeat on the next tick');
 });
 
-test('busy projects take turns tick by tick, and a pulse sends them all in one CLI call with their own times', async () => {
-  const { wakatime, calls, inputs, advance } = harness();
+test('draining on shutdown sends the final user event even within the batch interval', async () => {
+  const { wakatime, calls } = harness();
   wakatime.configure(true);
-  const beats = [app('/p/a'), app('/p/b')];
-  wakatime.pulse(beats); await tick();
-  for (let i = 0; i < 4; i++) { advance(PULSE / 4); wakatime.pulse(beats); await tick(); }
+  wakatime.record(file('/p/a.ts')); wakatime.pulse();
+  wakatime.record(file('/p/b.ts'));
+  await wakatime.drain();
   assert.equal(calls.length, 2);
-  const last = calls[1];
-  assert.ok(last.includes('--extra-heartbeats'));
-  const extra = JSON.parse(inputs[1]);
-  assert.equal(extra.length, 3, 'three earlier ticks ride along on stdin');
-  assert.deepEqual(extra.map(beat => beat.alternate_project), ['b', 'a', 'b']);
-  assert.ok(extra.every(beat => beat.type === 'app' && beat.category === 'coding' && beat.project_folder));
-  assert.deepEqual(extra.map(beat => beat.time), [1_000_000 + PULSE / 4, 1_000_000 + PULSE / 2, 1_000_000 + 3 * PULSE / 4].map(ms => ms / 1000));
-  assert.equal(last[last.indexOf('--alternate-project') + 1], 'a', 'the newest tick is the heartbeat itself');
+  assert.equal(calls[1][1], '/p/b.ts');
 });
 
-test('AI activity syncs only when turned on, after an agent worked, at most once per period across servers', async () => {
+test('the editor buffer records direct edits and successful saves, never reloads or conflicts', async () => {
+  const activities = [];
+  let saved = { revision: 'initial', content: 'initial' };
+  const buffer = new FileBuffer('a.ts', async (action, input) => {
+    if (action === 'files/read') return { file: saved };
+    if (input.revision !== saved.revision) return { file: saved, conflict: true };
+    saved = { revision: 'later', content: input.content };
+    return { file: saved, conflict: false };
+  }, kind => activities.push(kind));
+  await buffer.refresh();
+  saved = { revision: 'log', content: 'external update' };
+  await buffer.refresh();
+  await buffer.save();
+  assert.deepEqual(activities, []);
+  buffer.edit('user text');
+  await buffer.save();
+  assert.deepEqual(activities, ['file', 'save']);
+  buffer.edit('conflicted text');
+  saved = { revision: 'another', content: 'external update' };
+  await buffer.save();
+  assert.deepEqual(activities, ['file', 'save', 'file']);
+});
+
+test('AI sync is off until the user opts in, then requires AI activity and respects turning it off', async () => {
   let free = true;
   const { wakatime, calls, advance } = harness({ claim: () => free });
   wakatime.configure(true);
-  wakatime.pulse([], { agentWorked: true }); await tick();
-  assert.equal(calls.length, 0, 'off by default');
+  assert.equal(wakatime.aiSync, false);
+  wakatime.markAiActivity();
+  assert.equal(wakatime.pulse(), false, 'not opted in: no transcript is read');
   wakatime.configure(true, { ai: true });
-  assert.equal(wakatime.aiSync, true);
-  assert.equal(wakatime.pulse([]), false, 'nothing worked since it was turned on');
-  assert.equal(wakatime.pulse([], { agentWorked: true }), true); await tick();
+  assert.equal(wakatime.pulse(), false);
+  wakatime.markAiActivity();
+  assert.equal(wakatime.pulse(), true); await tick();
   assert.deepEqual(calls.at(-1), ['--sync-ai-activity', '--plugin', 'MoonerADE/1.2.3 MoonerADE-wakatime/1.2.3']);
   free = false;
-  assert.equal(wakatime.pulse([], { agentWorked: true }), false, 'another server took this period');
+  wakatime.markAiActivity();
+  assert.equal(wakatime.pulse(), false, 'another server took this period');
   free = true; advance(AI_SYNC_EVERY);
-  assert.equal(wakatime.pulse([]), true, 'the pending sync runs in the next period'); await tick();
-  assert.equal(calls.filter(args => args[0] === '--sync-ai-activity').length, 2);
+  assert.equal(wakatime.pulse(), true, 'the pending sync runs in the next period'); await tick();
+  assert.equal(calls.length, 2);
+  wakatime.markAiActivity();
+  wakatime.configure(true, { ai: false });
+  wakatime.markAiActivity();
+  assert.equal(wakatime.pulse(), false);
+  wakatime.configure(true);
+  assert.equal(wakatime.pulse(), false, 'disabling AI cleared the pending sync');
   wakatime.configure(false);
   assert.equal(wakatime.aiSync, false);
 });
@@ -120,10 +169,12 @@ test('a missing CLI and CLI failures are reported in status', async () => {
   let cli = null;
   const wakatime = createWakaTime({ version: '1', find: () => cli, run: async () => { throw Object.assign(new Error('API 키가 올바르지 않습니다.'), { code: 104 }); } });
   wakatime.configure(true);
-  assert.equal(wakatime.pulse([app('/p/a')]), false);
+  wakatime.record(file('/p/a.ts'));
+  assert.equal(wakatime.pulse(), false);
   assert.match((await wakatime.status()).lastError, /wakatime-cli/);
   cli = '/cli'; wakatime.configure(false); wakatime.configure(true);
-  assert.equal(wakatime.pulse([app('/p/a')]), true); await tick(); await tick();
+  wakatime.record(file('/p/a.ts'));
+  assert.equal(wakatime.pulse(), true); await tick(); await tick();
   const status = await wakatime.status();
   assert.equal(status.lastError, 'API 키가 올바르지 않습니다.');
   assert.equal(status.lastSent, 0);
