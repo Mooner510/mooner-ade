@@ -44,7 +44,7 @@ import { StatusMore, StatusSlot, useStatusFit } from './StatusFit';
 import { useBarFit } from './use-bar-fit';
 import { statusLabels } from './status-labels';
 import { aiContext, bytesToBase64, pendingReviewCount, progressNews } from './feedback-model';
-import { can, clipboardShare, dataSaver, isRemote, readOnly, remoteClient } from './transport';
+import { phoneScreenReady, can, clipboardShare, dataSaver, isRemote, readOnly, remoteClient } from './transport';
 import { openUsageReview } from './usage-review-open';
 import { setDrawer, useKeyboardOpen, useMobile } from './mobile';
 import { canCapture, endCapture, ensureDraft, feedbackCall, openFeedback, requestCapture, useFeedback } from './feedback-store';
@@ -60,7 +60,8 @@ import { WorktreeManager, WorktreeMergeNotice, type MergeResult, type WorktreeMe
 import { worktreeBadge, worktreeMark, worktreeNeedsAttention, worktreeOf, type WorktreeInfo, type WorktreeMark } from './chat-worktree.ts';
 
 // The app shell owns the single websocket; each open project subscribes to it and receives only its own messages.
-export type Hub = { subscribe(projectId: string, handler: (message: any) => void): () => void; send(message: object): boolean };
+export type TerminalCursors = Record<string, { stream: string; offset: number }>;
+export type Hub = { subscribe(projectId: string, handler: (message: any) => void, cursors?: () => TerminalCursors): () => void; send(message: object): boolean };
 // looking: the user is on that very pane; inWindow: the user is in this ADE window at all (another pane, tab or project of it), where the sidebar and the tab
 // already show it, so no OS banner is needed.
 export type AgentAlert = { kind: AgentEventKind; agent: Agent; tabId: string; paneId: string; name: string; looking?: boolean; inWindow?: boolean };
@@ -912,7 +913,16 @@ ${where}`, [
   };
   useEffect(() => {
     if (!project?.id) return;
-    return hub.subscribe(project.id, message => refs.onMessage.current(message));
+    return hub.subscribe(project.id, message => refs.onMessage.current(message), () => {
+      const cursors: TerminalCursors = Object.create(null);
+      let count = 0;
+      for (const [id, held] of bus.current.buffers) {
+        if (held.lazy || !held.stream || typeof held.offset !== 'number') continue;
+        cursors[id] = { stream: held.stream, offset: held.offset };
+        if (++count === 64) break; // The remote plugin accepts at most 64 cursors per subscription.
+      }
+      return cursors;
+    });
   }, [project?.id, hub]);
 
   // ---- persistence and background refresh ----
@@ -1744,7 +1754,11 @@ ${where}`, [
     onAgentWorking, onAgentResolved: clearAttention, onTitle, editor: editorCtx, chat: chatCtx
   };
 
-  if (!project) return <main className="app loading" hidden={!active}><ErrorToast scope={root} active={active} />{openError && <div className="open-failed"><p>프로젝트를 열지 못했습니다: {openError}</p><button onClick={open}>다시 시도</button></div>}{quickDialog}</main>;
+  useEffect(() => {
+    if (active && (project || openError)) phoneScreenReady();
+  }, [active, project, openError]);
+
+  if (!project) return <main className="app loading" hidden={!active}><ErrorToast scope={root} active={active} />{openError && <div className="open-failed"><p>프로젝트를 열지 못했습니다: {openError}</p><button onClick={open}>다시 시도</button></div>}{!openError && remoteClient === 'phone' && <p role="status" className="remote-boot">프로젝트를 불러오는 중…</p>}{quickDialog}</main>;
 
   const noGit = project.repositories.length === 0;
   const gitRepository = project.repositories.find(repo => repo.id === gitRepositoryId);
