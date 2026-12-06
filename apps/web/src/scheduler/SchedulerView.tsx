@@ -1,14 +1,12 @@
 // The scheduler mode's screen (docs/SCHEDULER.md): with no Command picked, every Command as a card to run from; with one picked, what runs of it
 // now (each instance can be stopped), its schedules, and its runs with what each printed.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { api, basename } from '../api';
 import { errorText } from '../errors';
 import { Icon, IconButton, type IconName } from '../Icon';
 import { useMobile } from '../mobile';
-import { CommandEditor } from './CommandEditor';
 import { ButtonBoard, Placements } from './QuickRun';
 import { InlineDetail, InlineEditor } from './Inline';
-import { WorkflowGraph } from './WorkflowEditor';
 import { askConfirm, RunControl, schedReport, serviceOff, useNow } from './RunControl';
 import { ScheduleEditor } from './ScheduleEditor';
 import { josa } from './josa';
@@ -16,6 +14,10 @@ import {
   KIND_ICON, KIND_LABEL, MODE_LABEL, schedCall, schedEditable, STATUS_LABEL, took, TRIGGER_LABEL, useRunChanges, when,
   type Command, type Instance, type NodeRun, type Run, type Schedule, type SchedKind, type SchedState
 } from './store';
+
+const CommandEditor = lazy(() => import('./CommandEditor').then(module => ({ default: module.CommandEditor })));
+const WorkflowGraph = lazy(() => import('./WorkflowEditor').then(module => ({ default: module.WorkflowGraph })));
+const loadingEditor = <p className="sched-empty" role="status">편집기를 불러오는 중…</p>;
 
 // A log as text: stderr (marked red by the server) is drawn red; a terminal's other escapes are dropped, not shown as codes.
 function LogText({ text }: { text: string }) {
@@ -161,9 +163,9 @@ function Detail({ command, state, projects, onClose }: { command: Command; state
     <Instances command={command} instances={instances} />
     <Placements target={command.id} project={command.scope.type === 'project'} state={state} />
     <Schedules command={command} state={state} onEdit={setScheduling} />
-    {command.workflow && <section className="sched-section"><h3>그래프 {runNodes && <small>열린 기록의 상태</small>}</h3><WorkflowGraph workflow={command.workflow} run={runNodes} commands={state.commands} height={260} /></section>}
+    {command.workflow && <section className="sched-section"><h3>그래프 {runNodes && <small>열린 기록의 상태</small>}</h3><Suspense fallback={loadingEditor}><WorkflowGraph workflow={command.workflow} run={runNodes} commands={state.commands} height={260} /></Suspense></section>}
     <Runs command={command} onNodes={setRunNodes} />
-    {editing && <CommandEditor command={command} projects={projects} onClose={() => setEditing(false)} />}
+    {editing && <Suspense fallback={loadingEditor}><CommandEditor command={command} projects={projects} onClose={() => setEditing(false)} /></Suspense>}
     {scheduling !== undefined && <ScheduleEditor command={command} schedule={scheduling} localZone={state.zone} onClose={() => setScheduling(undefined)} />}
   </div>;
 }
@@ -223,7 +225,9 @@ export function SchedulerView({ active, state, error, selected, onSelect, projec
       : inline ? <InlineDetail key={inline.id} plugin={inline} state={state} projects={projects} onClose={() => onSelect('')} placements={<Placements kind="inline" target={inline.id} state={state} />} />
       : <Overview state={state} onSelect={onSelect} projects={projects} onNewInline={() => setNewInline(true)} />}
     {newInline && <InlineEditor plugin={null} onClose={() => setNewInline(false)} onSaved={id => onSelect(`inline:${id}`)} />}
-    {creating && <CommandEditor command={null} kind={creating.kind} projects={projects} defaultRoot={undefined} onClose={() => setCreating(null)} onSaved={saved => onSelect(saved.id)} />}
-    {editingCommand && <CommandEditor command={editingCommand} projects={projects} onClose={() => setEditing('')} />}
+    <Suspense fallback={loadingEditor}>
+      {creating && <CommandEditor command={null} kind={creating.kind} projects={projects} defaultRoot={undefined} onClose={() => setCreating(null)} onSaved={saved => onSelect(saved.id)} />}
+      {editingCommand && <CommandEditor command={editingCommand} projects={projects} onClose={() => setEditing('')} />}
+    </Suspense>
   </section>;
 }

@@ -10,7 +10,7 @@ import { Spotlight } from './Spotlight';
 import { BgAnimTip } from './BgAnimTip';
 import { api, basename, chooseFolder } from './api';
 import { RemotePcDialog, remoteBridge } from './RemotePc';
-import { can, closeRemote, isRemote, onRemoteBack, openEvents, readOnly, remoteClient, remoteVibrate, startDataSaver, type Events } from './transport';
+import { can, closeRemote, isRemote, onRemoteBack, openEvents, phoneScreenReady, readOnly, remoteClient, remoteVibrate, startDataSaver, type Events } from './transport';
 import { useClipboardInbox, WelcomeClipBar } from './ClipboardShare';
 import { setDrawer, useDrawer, useMobile, useSwipeClose, useSwipeOpen, useSwipeOpenChoice, closeDrawer, openDrawer, noKeyboard } from './mobile';
 import { agentNames, defaultSettings, migrateSettings, syncMonacoTheme, TOUR_VERSION, type Settings } from './Editor';
@@ -35,7 +35,7 @@ import { changelogDue, changelogVersions, hasUnreadChangelog, setChangelogDue, s
 import { bindUsageReview } from './usage-review-open';
 import { syncUsageLedger } from './usage-sync';
 import { LEGACY_CHANGELOG_VERSION } from './changelog-state';
-import { Workspace, showKeys, type Command, type Hub, type AgentAlert, type WorkspaceHandle, type WorkspaceStatus } from './Workspace';
+import { Workspace, showKeys, type Command, type Hub, type AgentAlert, type WorkspaceHandle, type WorkspaceStatus, type TerminalCursors } from './Workspace';
 import { ErrorBoundary } from './error-boundary';
 import { errorText, pushError } from './errors';
 import { byLastUsed, ideList, rememberIde, type IdeList } from './ide-open';
@@ -59,7 +59,6 @@ addEventListener('focus', syncFocus); addEventListener('blur', () => setTimeout(
 import './style.css';
 import './mobile.css';
 import { WorktreeRowMark } from './ChatWorktree';
-import { OrchestrationView } from './orchestration/OrchestrationView';
 import { OrchestratorList, newOrchestrator } from './orchestration/OrchestratorList';
 import { needsCount, onOrchEvent, refreshOrchestration, tellOrchEvents, useOrchestration } from './orchestration/store';
 import { orchNotice } from './orchestration/notify';
@@ -75,6 +74,7 @@ const SettingsModal = lazy(() => import('./Settings').then(module => ({ default:
 const Tutorial = lazy(() => import('./Tutorial').then(module => ({ default: module.Tutorial })));
 const Changelog = lazy(() => import('./Changelog').then(module => ({ default: module.Changelog })));
 const UsageReview = lazy(() => import('./UsageReview').then(module => ({ default: module.UsageReview })));
+const OrchestrationView = lazy(() => import('./orchestration/OrchestrationView').then(module => ({ default: module.OrchestrationView })));
 installThemes();
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -119,13 +119,19 @@ const shortName = (root: string) => basename(root.replace(/\\/g, '/'));
 function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => void) {
   const [connection, setConnection] = useState('연결 대기');
   const settingsSink = useRef(onSettings); settingsSink.current = onSettings;
-  const state = useRef({ events: null as Events | null, open: false, subs: new Map<string, Set<(message: any) => void>>() });
+  const state = useRef({ events: null as Events | null, open: false, subs: new Map<string, Map<(message: any) => void, (() => TerminalCursors) | undefined>>() });
+  const sendSubscription = (projectId: string) => {
+    const { events, subs } = state.current;
+    const sources = subs.get(projectId);
+    const since = remoteClient === 'phone' && sources ? [...sources.values()].find(source => source)?.() : undefined;
+    events?.send({ type: 'subscribe', projectId, ...(since && Object.keys(since).length && { since }) });
+  };
   const hub = useMemo<Hub>(() => ({
-    subscribe(projectId, handler) {
-      const { subs, events, open } = state.current, first = !subs.has(projectId);
-      if (first) subs.set(projectId, new Set());
-      subs.get(projectId)!.add(handler);
-      if (first && open) events?.send({ type: 'subscribe', projectId });
+    subscribe(projectId, handler, cursors) {
+      const { subs, open } = state.current, first = !subs.has(projectId);
+      if (first) subs.set(projectId, new Map());
+      subs.get(projectId)!.set(handler, cursors);
+      if (first && open) sendSubscription(projectId);
       return () => {
         const mine = subs.get(projectId);
         if (!mine?.delete(handler) || mine.size) return;
@@ -137,7 +143,7 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
   }), []);
   useEffect(() => {
     if (!enabled) return;
-    let stopped = false;
+    let stopped = false, generation = 0;
     const events = openEvents(text => {
       if (stopped) return;
       let message: any;
@@ -151,18 +157,18 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       // …and changed settings (local server `settings/patch`, `orch/settings/set`): they apply at once, and the next save writes them back unchanged.
       if (message.type === 'settings/changed') { if (message.settings && typeof message.settings === 'object' && !Array.isArray(message.settings)) settingsSink.current(message.settings); return; }
       // Errors that name no project are shown by every project; everything else goes to its owner.
-      const told = typeof message.projectId === 'string' ? [state.current.subs.get(message.projectId) ?? []] : [...state.current.subs.values()];
-      for (const handlers of told) for (const handler of [...handlers]) handler(message);
+      const told = typeof message.projectId === 'string' ? [state.current.subs.get(message.projectId)] : [...state.current.subs.values()];
+      for (const handlers of told) if (handlers) for (const handler of [...handlers.keys()]) handler(message);
     }, open => {
-      state.current.open = open;
+      const opening = ++generation;
+      state.current.open = false;
       if (!open) { setConnection('연결 끊김, 재연결 중'); return; }
       setConnection('연결됨');
       // A session that saves data turns it on before its first subscription (each new session of the link starts with it off).
-      state.current.open = false;
       void startDataSaver().then(() => {
-        if (stopped || !state.current.events) return;
+        if (stopped || opening !== generation || !state.current.events) return;
         state.current.open = true;
-        for (const projectId of state.current.subs.keys()) state.current.events?.send({ type: 'subscribe', projectId });
+        for (const projectId of state.current.subs.keys()) sendSubscription(projectId);
       });
     });
     state.current.events = events;
@@ -489,8 +495,8 @@ function Shell() {
     // A phone is already signed in to its PC by the app's paired, encrypted link; there is no session cookie to get.
     (isRemote ? Promise.resolve({} as { verifyPlugins?: boolean }) : api('auth', { token })).then(async capabilities => {
       if (import.meta.env.DEV && capabilities.verifyPlugins) (await import('./verify-plugins')).installVerifyPlugins();
-      const [saved, list] = await Promise.all([api<{ openProjects: Entry[]; activeProjectId: string; settings: Settings | null }>('app/state'), api<Recent[]>('recent')]);
-      setRecent(list);
+      const state = api<{ openProjects: Entry[]; activeProjectId: string; settings: Settings | null }>('app/state');
+      const saved = remoteClient === 'phone' ? await state : await Promise.all([state, api<Recent[]>('recent')]).then(([value, list]) => { setRecent(list); return value; });
       globalSettings.current = Boolean(saved.settings);
       const loaded = saved.settings ? migrateSettings(saved.settings) : null;
       // Someone who finished an older tutorial gets the new one again (migrateSettings clears `onboarded`), but not the theme and font screen.
@@ -501,12 +507,19 @@ function Shell() {
       if (loaded) setSettings(wasCompact ? { ...loaded, sidebarCompact: true } : loaded);
       else if (wasCompact) setSettings(all => ({ ...all, sidebarCompact: true }));
       if (isRemote) setSettings(all => ({ ...all, ...deviceView() }));
-      setSplash(Boolean(loaded?.onboarded));
+      setSplash(remoteClient !== 'phone' && Boolean(loaded?.onboarded));
       const open: Entry[] = saved.openProjects || [], active = open.find(entry => entry.id === saved.activeProjectId)?.root ?? open[0]?.root ?? '';
       commit(open); setActiveRoot(active); setReady(true); setBooted(true);
       checkChangelog(Boolean(saved.settings));
     }).catch(cause => setBootError(errorText(cause)));
   }, [checkChangelog]);
+  useEffect(() => {
+    if (remoteClient !== 'phone' || !booted) return;
+    void api<Recent[]>('recent').then(setRecent).catch(() => {});
+  }, [booted]);
+  useEffect(() => {
+    if (bootError || (booted && (!entries.length || orchestrating || scheduling))) phoneScreenReady();
+  }, [bootError, booted, entries.length, orchestrating, scheduling]);
   useEffect(() => {
     const theme = themeById(settings.theme), root = document.documentElement;
     root.dataset.theme = theme.id; root.dataset.scheme = theme.scheme; syncMonacoTheme(theme.id);
@@ -855,7 +868,7 @@ function Shell() {
     if (choice === 'yes') closeRemote?.();
   };
   const welcomeQuickDialog = welcomeQuick && createPortal(<QuickInput key={welcomeQuick.key} request={welcomeQuick.request} onClose={() => setWelcomeQuick(current => current?.key === welcomeQuick.key ? null : current)} />, document.body);
-  if (!entries.length && !(booted && (orchestrating || scheduling))) return booted ? <><main className="welcome" inert={touring}><PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} /><div className="welcome-links">{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}{orchHere && <button type="button" className="welcome-remote welcome-orch" title="할 일을 말하면 AI 에이전트 여러 개가 나눠 맡아 일합니다" onClick={() => setMode('orchestration')}><Icon name="hub" /> 오케스트레이션 모드{orchNeeds > 0 && <em className="mode-count">{orchNeeds}</em>}</button>}{schedHere && <button type="button" className="welcome-remote welcome-orch" title="스크립트와 AI 채팅을 버튼이나 정해 둔 때에 실행합니다" onClick={() => setMode('scheduler')}><Icon name="clock" /> 스케줄러</button>}</div><AppUpdate compact={false} /></main><WelcomeClipBar connection={connection} onOpen={() => setSettingsOpen('plugins')} /><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError && <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div>}</div>;
+  if (!entries.length && !(booted && (orchestrating || scheduling))) return booted ? <><main className="welcome" inert={touring}><PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} /><div className="welcome-links">{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}{orchHere && <button type="button" className="welcome-remote welcome-orch" title="할 일을 말하면 AI 에이전트 여러 개가 나눠 맡아 일합니다" onClick={() => setMode('orchestration')}><Icon name="hub" /> 오케스트레이션 모드{orchNeeds > 0 && <em className="mode-count">{orchNeeds}</em>}</button>}{schedHere && <button type="button" className="welcome-remote welcome-orch" title="스크립트와 AI 채팅을 버튼이나 정해 둔 때에 실행합니다" onClick={() => setMode('scheduler')}><Icon name="clock" /> 스케줄러</button>}</div><AppUpdate compact={false} /></main><WelcomeClipBar connection={connection} onOpen={() => setSettingsOpen('plugins')} /><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError ? <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div> : remoteClient === 'phone' && <p role="status" className="remote-boot">PC 화면을 불러오는 중…</p>}</div>;
 
   // The sidebar rows in screen order, for the arrow keys (tree-nav.ts) and the one row that is the Tab stop.
   const treeRows: (TreeRow & { key: string })[] = entries.flatMap(entry => {
@@ -1092,7 +1105,7 @@ function Shell() {
         requestedFile={requestedFile?.root === entry.root ? requestedFile : undefined} onOpenExternalFile={openExternalFile}
         onFileOpened={clearFileRequest} requestedChat={requestedChat?.root === entry.root ? requestedChat : undefined} onChatOpened={clearChatRequest}
         onLegacySettings={onLegacySettings} onStatus={onStatus} onFailed={onFailed} onOpenSettings={onOpenSettings} onOpenUsage={openUsage} onOpenRemotePc={canRemotePc ? openRemotePc : undefined} onOpenPlugins={onOpenPlugins} onAgentAlert={onAgentAlert} paletteHost={paletteHost} />)}
-      {orchHere && (orchestrating || orchSeen.current) && <OrchestrationView active={orchestrating} hub={hub} state={orch.state} error={orch.error} selected={orchSelected} onSelect={selectOrch} settings={settings} setSettings={setSettings} onOpenSettings={onOpenSettings} report={orchReport} projects={orchProjects} onOpenRunner={onOpenRunner} />}
+      {orchHere && (orchestrating || orchSeen.current) && <Suspense fallback={orchestrating ? <p role="status" className="remote-boot">오케스트레이션 화면을 불러오는 중…</p> : null}><OrchestrationView active={orchestrating} hub={hub} state={orch.state} error={orch.error} selected={orchSelected} onSelect={selectOrch} settings={settings} setSettings={setSettings} onOpenSettings={onOpenSettings} report={orchReport} projects={orchProjects} onOpenRunner={onOpenRunner} /></Suspense>}
       {orchHere && orchestrating && <ErrorCorner scope="orchestration" />}
       {schedHere && (scheduling || schedSeen.current) && <SchedulerView active={scheduling} state={sched.state} error={sched.error} selected={schedSelected} onSelect={selectSched} projects={entries.map(entry => entry.root)} />}
       {schedHere && scheduling && <ErrorCorner scope="scheduler" />}
@@ -1115,7 +1128,9 @@ function Shell() {
 }
 // xterm and Monaco measure glyphs once when they are created, so the bundled fonts are loaded (local files, so quick) before the first render.
 // The phone app skips the Korean web font: it would come over the slow link, and the system font is the same Noto Sans (mobile.css).
-// It also waits less (600 ms): the files are in its cache after the first launch, and a first launch should not hold the screen back for a slow link.
+// The phone starts rendering while the fonts load so a relay download cannot hold up the first screen.
 const fontsReady = Promise.all([['Inter Variable', 'Aa'], ...(remoteClient === 'phone' ? [] : [['Noto Sans KR Variable', '가']]), ['JetBrains Mono Variable', 'Aa']].map(([font, sample]) => document.fonts.load(`13px "${font}"`, sample).catch(() => [])));
 installTooltips();
-void Promise.race([fontsReady, new Promise(resolve => setTimeout(resolve, remoteClient === 'phone' ? 600 : 1500))]).then(() => createRoot(document.getElementById('root')!).render(<ErrorBoundary><Shell /></ErrorBoundary>));
+const render = () => createRoot(document.getElementById('root')!).render(<ErrorBoundary><Shell /></ErrorBoundary>);
+if (remoteClient === 'phone') render();
+else void Promise.race([fontsReady, new Promise(resolve => setTimeout(resolve, 1500))]).then(render);

@@ -1,5 +1,5 @@
 // Phone <-> test PC end to end (docs/REMOTE_UI.md "폰 종단 테스트"): a real phone with the debug MoonerADE app (com.roufin.ade.dev) pairs with a throwaway ADE
-// through the real remote-access plugin over a local Hub, shows that ADE's own UI in RemoteUiActivity and chats with the fake `claude`. No fingerprint, no real
+// through the real remote-access plugin over a local Hub, shows that ADE's own UI in the app and chats with the fake `claude`. No fingerprint, no real
 // Hub login, no AI usage; nothing of the installed app or the user's data is touched.
 //
 //   node scripts/verify/t-phone-e2e.mjs up      [--hub <hub checkout>] [--plugins <plugins checkout>] [--keep]   start the Hub, relay, ADE (background owner)
@@ -113,11 +113,14 @@ async function link() {
   await until(async () => (await plugins.state()).plugins.find(p => p.id === m.plugin.id)?.state === 'running', 30000, 300);
   let view = await plugins.view();
   if (!view?.info?.some(i => i.key === 'account')) {
-    log('계정 연결: 플러그인이 Hub에 기기 코드를 요청');
+    log('계정 연결: 플러그인이 Hub에 로그인 주소를 요청');
     await ade.api('verify/plugins/action', { args: [m.plugin.id, 'connect', {}] });
-    const code = await until(async () => plugins.info('code'), 10000, 200), verifyUrl = await plugins.info('loginUrl');
-    log(`  코드 ${code}, 로그인 주소 ${verifyUrl} → Hub dev-login 폼으로 승인`);
-    await hubApprove(m.hubUrl, { verifyUrl, userCode: code, name: 'e2e' });
+    const verifyUrl = await until(async () => plugins.info('loginUrl'), 10000, 200);
+    const { loopbackLink } = await hubApprove(m.hubUrl, { verifyUrl, userCode: await plugins.info('code') ?? '', name: 'e2e' });
+    if (loopbackLink) {
+      const returned = await fetch(loopbackLink, { redirect: 'error' });
+      if (!returned.ok) throw new Error(`PC 로그인 복귀 실패: HTTP ${returned.status}`);
+    }
     await until(async () => plugins.info('account'), 30000, 500);
     log(`  연결된 계정: ${await plugins.info('account')}`);
   }

@@ -12,7 +12,7 @@ export class ApiError extends Error {
 }
 
 // What the PC told the phone it may do (the plugin's `hello`): actions and socket messages outside these lists are refused there.
-export type RemoteHello = { scope: 'view' | 'control'; api: string[]; messages: string[]; features: string[]; host?: { name?: string; platform?: string } };
+export type RemoteHello = { scope: 'view' | 'control'; api: string[]; messages: string[]; features: string[]; session?: string; host?: { name?: string; platform?: string } };
 
 // The app injects `AdeRemoteNative` into this page only (an Android web message listener: the main frame of the app's own origin, so
 // a chat's sandboxed UI frame never gets it) and passes what the PC said in the URL: `#remote=<base64url JSON of the hello>`.
@@ -28,7 +28,7 @@ function readHello(): RemoteHello | null {
   const encoded = new URLSearchParams(location.hash.slice(1)).get('remote');
   try {
     const value = JSON.parse(decodeURIComponent(escape(atob((encoded ?? '').replace(/-/g, '+').replace(/_/g, '/')))));
-    return { scope: value.scope === 'control' ? 'control' : 'view', api: value.api ?? [], messages: value.messages ?? [], features: value.features ?? [], host: value.host };
+    return { scope: value.scope === 'control' ? 'control' : 'view', api: value.api ?? [], messages: value.messages ?? [], features: value.features ?? [], session: typeof value.session === 'string' ? value.session : undefined, host: value.host };
   } catch { return { scope: 'view', api: [], messages: [], features: [] }; }
 }
 export const hello = readHello();
@@ -63,6 +63,13 @@ export async function gunzipReply<T>(reply: unknown): Promise<T> {
 }
 
 const post = (value: object) => native!.postMessage(JSON.stringify(value));
+if (remoteClient === 'phone') post({ k: 'booting' });
+let painted = false;
+export function phoneScreenReady() {
+  if (remoteClient !== 'phone' || painted) return;
+  painted = true;
+  post({ k: 'ready' });
+}
 const pending = new Map<string, { resolve(value: any): void; reject(error: Error): void }>();
 const clipWaiters = new Map<string, (value: { error?: string; clip?: unknown }) => void>();
 // Who takes a picture the keyboard inserted: the chat input that has the focus answers true. Nobody does: the page says so.
@@ -84,7 +91,13 @@ if (native && hello) native.addEventListener('message', event => {
   } else if (message.k === 'message' && typeof message.text === 'string') listeners?.message(message.text);
   else if (message.k === 'state') {
     // A dropped link fails what was in flight; the app reconnects and the UI asks again.
-    if (!message.open) for (const [id, waiter] of pending) { pending.delete(id); waiter.reject(new ApiError('REMOTE_DISCONNECTED', 'PC와의 연결이 끊겼습니다.')); }
+    if (message.open) {
+      remoteSession = typeof message.session === 'string' ? message.session : undefined;
+    } else if (!message.suspended) {
+      remoteSession = undefined;
+      lazySession = undefined;
+      for (const [id, waiter] of pending) { pending.delete(id); waiter.reject(new ApiError('REMOTE_DISCONNECTED', 'PC와의 연결이 끊겼습니다.')); }
+    }
     listeners?.state(Boolean(message.open));
   } else if (message.k === 'clip' && typeof message.id === 'string') {
     const waiter = clipWaiters.get(message.id);
@@ -103,17 +116,26 @@ if (native && hello) native.addEventListener('message', event => {
 });
 
 let sequence = 0;
+let remoteSession = remoteClient === 'phone' ? hello?.session : undefined;
+let lazySession: string | undefined;
+const BEFORE_LAZY = new Set(['session/lazy', 'app/state', 'recent', 'snapshot', 'project/open']);
 const GZIPPED = new Set(['chat/open', 'chat/history', 'chat/blocks', 'chat/tool-output', 'chat/sessions', 'files/list', 'files/read', 'git/log']);
 // Every request of a session waits for its `session/lazy`: a chat opened before it would come back whole and its events would not reach this page.
 let lazyReady: Promise<unknown> = Promise.resolve();
 // Sent off too: the link's session can outlive a reload of this page (the setting was just turned off).
 export function startDataSaver() {
   if (!isRemote || !can('session/lazy')) return Promise.resolve();
-  return lazyReady = call('session/lazy', { on: dataSaver }).catch(cause => console.warn('[remote] data saving not set:', cause));
+  if (remoteSession && remoteSession === lazySession) return lazyReady;
+  const session = lazySession = remoteSession;
+  const setting = call('session/lazy', { on: dataSaver }).catch(cause => {
+    if (lazyReady === setting && lazySession === session) lazySession = undefined;
+    console.warn('[remote] data saving not set:', cause);
+  });
+  return lazyReady = setting;
 }
 export async function call<T = any>(action: string, input: object = {}): Promise<T> {
   if (isRemote) {
-    if (action !== 'session/lazy') await lazyReady;
+    if (!BEFORE_LAZY.has(action)) await lazyReady;
     if (!can(action)) { console.warn('[remote] not allowed on this device:', action); throw new ApiError('REMOTE_FORBIDDEN', '이 기기에서는 할 수 없는 작업입니다.'); }
     const id = `r${++sequence}`;
     // The big replies cross the phone's slow link gzipped (the app and the PC pass `encoding` on; an older PC answers plain, which gunzipReply leaves as it is).

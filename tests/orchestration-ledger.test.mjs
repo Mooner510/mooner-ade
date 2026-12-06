@@ -246,8 +246,8 @@ test('the board is drawn from the ledger, and a runner is read in the real chat 
   assert.match(pane, /embed\?: 'orchestrator' \| 'reader'/);
   assert.match(css, /\.chat-pane\[data-embed=reader\] \.chat-dock \{ display: none; \}/, 'nothing to type into: talking to a runner is taking it out into a tab');
   // A project's messages go to every screen that shows it (its workspace and a runner's drawer): the first asks the server, the last lets go.
-  assert.match(main, /subscribe\(projectId, handler\) \{/);
-  assert.match(main, /for \(const handlers of told\) for \(const handler of \[\.\.\.handlers\]\) handler\(message\);/);
+  assert.match(main, /subscribe\(projectId, handler, cursors\) \{/);
+  assert.match(main, /for \(const handlers of told\)[^\n]*for \(const handler of \[\.\.\.handlers\.keys\(\)\]\) handler\(message\);/);
   assert.match(main, /setRequestedChat\(/, 'taking a runner out asks its project\'s workspace for the tab');
 });
 

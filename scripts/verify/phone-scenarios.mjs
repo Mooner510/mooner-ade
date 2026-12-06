@@ -1,4 +1,4 @@
-// The ready scenario checks of the phone <-> PC end-to-end rig (t-phone-e2e.mjs scenarios [names…]). Each one drives the real phone (RemoteUiActivity of the debug app),
+// The ready scenario checks of the phone <-> PC end-to-end rig (t-phone-e2e.mjs scenarios [names…]). Each one drives the Android debug app,
 // the test ADE and, where a second client is needed, a desktop-mode Chrome of its own (headless, its own profile, never the shared session's).
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { adeClient, alive, dir, log, needRig, netCheck, readManifest, shotsDir, sleep, until, writeManifest } from './phone-rig.mjs';
 import { adbTool, attach, findPage, listPages, PKG } from './phone-adb.mjs';
-import { isRemote, open as openPc } from './phone-steps.mjs';
+import { isMain, isRemote, open as openPc } from './phone-steps.mjs';
 import { defaultChrome } from './session-dirs.mjs';
 
 const COMPOSER = 'textarea[aria-label="메시지 입력"]';
@@ -194,6 +194,41 @@ export async function scenarios({ argv }) {
       if (missing.length) throw new Error(`빠진 줄: ${missing.join(',')}`);
       if (during && during.lines >= 24) throw new Error('끊긴 동안 이미 24줄이 보였습니다(끊김이 효과가 없었습니다)');
       return `끊김 9초, 중계 새 연결 ${(await relay('/relay')).accepted - accepted}개, 폰 줄 24/24 중복 ${dups}, (끊긴 동안 폰이 보던 줄 ${during?.lines ?? '?'}개)`;
+    });
+
+    await run('s7-shell-switch', '터미널로 갔다 돌아와도 화면을 유지하고, 그동안의 출력만 따라잡는다', async () => {
+      const url = new URL('/relay', `http://127.0.0.1:${m.ctlPort}`);
+      url.searchParams.set('token', m.ctlToken);
+      const traffic = async () => (await (await fetch(url)).json()).traffic['/v1/connect'];
+      const chat = (await ade.api('chat/peers', ade.project({}))).find(item => item.agent === 'claude');
+      if (!chat) throw new Error('테스트 채팅이 없습니다.');
+      const shell = await findPage(adb, isMain);
+      try {
+        const screen = 'retained-' + nonce(), tag = 'hidden' + nonce();
+        await phone.ev(`window.__switchProbe = ${JSON.stringify(screen)}`);
+        const top = adb.size().height / 5;
+        const adbName = await phone.ev(`const fragment = new URLSearchParams(location.hash.slice(1)).get('remote');
+          return JSON.parse(decodeURIComponent(escape(atob(fragment.replace(/-/g, '+').replace(/_/g, '/'))))).host.name;`);
+        const pc = adb.uiNodes().find(node => node.y < top && node.text === adbName)?.text;
+        if (!pc) throw new Error('전환 줄에서 PC를 찾을 수 없습니다.');
+        adb.uiTap(node => node.text === '터미널' && node.y < top);
+        await shell.waitFor('document.documentElement.dataset.remoteCover !== "1"', 10000, '터미널 화면으로 돌아옴');
+        await sleep(500);
+        const before = await traffic();
+        await ade.api('chat/send', ade.project({ id: chat.id, text: `e2e-heavy ${tag}` }));
+        await until(async () => JSON.stringify(await ade.api('chat/open', ade.project({ id: chat.id, agent: 'claude' }))).includes(`정리 ${tag}`), 30000, 300);
+        const hidden = await traffic();
+        if (hidden.down - before.down > 8192) throw new Error(`숨은 PC에서 ${hidden.down - before.down}B를 받았습니다.`);
+        if (await phone.ev(`return document.querySelector('.chat-scroll')?.innerText.includes(${JSON.stringify(tag)})`)) throw new Error('숨은 화면에 실시간 출력이 들어왔습니다.');
+        adb.uiTap(node => node.text === pc && node.y < top);
+        await shell.waitFor('document.documentElement.dataset.remoteCover === "1"', 10000, 'PC 화면으로 돌아옴');
+        await phone.waitFor(`document.querySelector('.chat-scroll')?.innerText.includes(${JSON.stringify('정리 ' + tag)})`, 20000, '숨겼던 동안의 대화 따라잡기');
+        if (await phone.ev('return window.__switchProbe') !== screen) throw new Error('PC 화면이 다시 로드됐습니다.');
+        if ((await traffic()).conns !== before.conns) throw new Error('PC에 새로 접속했습니다.');
+        return `숨은 동안 수신 ${hidden.down - before.down}B, 새 연결 0개`;
+      } finally {
+        shell.close();
+      }
     });
 
     await run('s6-offline-safety', '이 rig의 모든 프로세스가 loopback 밖으로 나가지 않았다', async () => {
