@@ -8,7 +8,7 @@ export type OrchGroup = { costUsd: number; ownCostUsd?: number; runnersCostUsd?:
 export type Tokens = { input: number; output: number; cacheRead: number; cacheCreate: number };
 export type ModelConfigOption = { id: string; name: string; description?: string; category?: string; type: 'select'; currentValue: string; options: { value: string; name: string; description?: string }[] };
 export type ChatCapabilities = { configOptions?: ModelConfigOption[]; images: boolean; steer: boolean; cancelSteer: boolean; branch: boolean; rewind: boolean; worktree: boolean; addDirs: boolean; terminal: boolean; terminalToChat: boolean; cost: boolean; tokens: boolean; context: boolean; permissionModes: string[]; planFlow?: boolean; sandboxes?: string[]; runEverything?: boolean; efforts: string[]; catalog: CatalogModel[]; limitations: Record<string, string> };
-export type IdleCompactInfo = { chat: boolean | null; on: boolean };
+export type IdleCompactInfo = { chat: boolean | null; on: boolean; forced?: boolean };
 export type AutoCompact = { window: number; maxWindow: number; auto: boolean; source?: string };
 export type ChatSegmentTitles = { custom?: string; ai?: string; agent?: string };
 /** This chat's limit (the status line's 제한 button, server chat-limit.js): the rules, the rule that stopped the chat (null: not stopped) and the last numbers. */
@@ -1484,5 +1484,6 @@ export function pickGreeting(user = '', now = new Date(), random = Math.random):
 /** The thread's divider for a finished compaction: `idle` is ADE's own compact before the prompt cache expires (idle auto-compact, /idlecompact). */
 export const compactLabel = (trigger: 'auto' | 'manual' | 'idle') => trigger === 'idle' ? '캐시 만료 전 자동 압축' : trigger === 'auto' ? '자동 압축' : '컨텍스트 압축';
 /** What /idlecompact prints without an argument. */
-export const idleCompactNote = (info: IdleCompactInfo | undefined, minK: number) =>
-  `캐시 만료 전 자동 Compact: ${info?.on ? '켜짐' : '꺼짐'} (${info && info.chat !== null ? '이 채팅 설정' : '앱 설정을 따름'}), 1시간 캐시, 컨텍스트 ${minK}K 이상일 때만. 변경: /idlecompact on|off|auto`;
+export const idleCompactNote = (info: IdleCompactInfo | undefined, minK: number) => info?.forced
+  ? `캐시 만료 전 자동 Compact: 켜짐 (오케스트레이터는 항상), 1시간 캐시, 컨텍스트 ${minK}K 이상일 때만.`
+  : `캐시 만료 전 자동 Compact: ${info?.on ? '켜짐' : '꺼짐'} (${info && info.chat !== null ? '이 채팅 설정' : '앱 설정을 따름'}), 1시간 캐시, 컨텍스트 ${minK}K 이상일 때만. 변경: /idlecompact on|off|auto`;
