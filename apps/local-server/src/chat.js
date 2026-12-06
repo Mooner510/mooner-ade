@@ -834,8 +834,14 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     emit({ kind: 'plan_flow', phase: 'auto', tool: event.tool, plan: String(event.input.plan).trim(), mode: mode ?? state.permissionMode });
   }
   function handleEvent(event) {
-      // The plan windows of a turn, for the usage reading of this chat's account only: neither stored nor shown.
-      if (event.kind === 'windows') { try { onWindows?.(event.unified, meta.account); } catch { /* a reading is never worth a turn */ } return; }
+      // Feed the account meter directly without appending the provider event to the conversation.
+      if (event.kind === 'windows') {
+        if (!state.apiKey) {
+          const dir = agent === 'claude' ? configDirOf() : codexDirOf();
+          try { onWindows?.(event.unified ?? event.rateLimits, meta.account, dir); } catch { /* a reading is never worth a turn */ }
+        }
+        return;
+      }
       if (event.kind === 'peer_message') { recordPeerMessage(event); return; }
       if (event.kind === 'codex_user_echo') {
         if (event.clientId) { applySteer(event.clientId); return; }

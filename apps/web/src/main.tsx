@@ -34,6 +34,7 @@ import { Hint } from './Hint';
 import { changelogDue, changelogVersions, hasUnreadChangelog, setChangelogDue, syncChangelogVersion } from './changelog-meta';
 import { bindUsageReview } from './usage-review-open';
 import { syncUsageLedger } from './usage-sync';
+import { refreshUsageMeters } from './Usage';
 import { LEGACY_CHANGELOG_VERSION } from './changelog-state';
 import { Workspace, showKeys, type Command, type Hub, type AgentAlert, type WorkspaceHandle, type WorkspaceStatus, type TerminalCursors } from './Workspace';
 import { ErrorBoundary } from './error-boundary';
@@ -154,6 +155,10 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       if (message.type === 'orch/changed') { void refreshOrchestration(); tellOrchEvents(message.events); return; }
       // …and the scheduler's (its Commands, what runs, the schedules): any window may have a run button somewhere.
       if (message.type === 'sched/changed') { onSchedChanged(message); return; }
+      if (message.type === 'usage/changed') {
+        if ((message.provider === 'claude' || message.provider === 'codex') && typeof message.account === 'string') refreshUsageMeters(message.provider, message.account);
+        return;
+      }
       // …and changed settings (local server `settings/patch`, `orch/settings/set`): they apply at once, and the next save writes them back unchanged.
       if (message.type === 'settings/changed') { if (message.settings && typeof message.settings === 'object' && !Array.isArray(message.settings)) settingsSink.current(message.settings); return; }
       // Errors that name no project are shown by every project; everything else goes to its owner.

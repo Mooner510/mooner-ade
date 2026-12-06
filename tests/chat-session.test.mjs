@@ -10,6 +10,7 @@ import { execFile, spawn } from 'node:child_process';
 import { agentExitBenign, chatFolder, openChatSession, seedChat, probeAgentModels } from '../apps/local-server/src/chat.js';
 import { createCursorModelCache, cursorSurface } from '../apps/local-server/src/cursor-model-cache.js';
 import { createApiSpend } from '../apps/local-server/src/api-spend.js';
+import { CODEX_KEY_ENV } from '../apps/local-server/src/agent-accounts.js';
 import { listCommands } from '../apps/local-server/src/slash-commands.js';
 import { chatCapabilities, codexPermissions, createChatProtocol, sandboxOf, elicitationContent, elicitationQuestions } from '../apps/local-server/src/chat-rpc.js';
 import { chatLaunchFiles } from '../apps/local-server/src/chat-launch-files.js';
@@ -372,6 +373,21 @@ test('Codex: older usage without cache writes still works and input cannot go ne
     { input: 6, output: 2, cacheRead: 4, cacheCreate: 0 },
     { input: 0, output: 2, cacheRead: 4, cacheCreate: 8 }
   ]);
+});
+
+test('Codex account rate-limit notifications go to the account meter outside the chat history', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-plan-usage-'));
+  const readings = [], configDir = path.join(directory, 'codex');
+  const session = await openChatSession({
+    directory, id: 'usage', cwd: directory, agent: 'codex', executable: process.execPath, executableArgs: [fixture, 'codex'],
+    env: { FAKE_CODEX_LIMITS: '1', CODEX_HOME: configDir, [CODEX_KEY_ENV]: undefined },
+    onWindows: (report, _account, dir) => readings.push({ report, dir })
+  });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true }); });
+  await session.send('hello');
+  await until(() => session.state().status === 'idle');
+  assert.deepEqual(readings, [{ report: { limitId: 'codex', primary: { usedPercent: 1, windowDurationMins: 300, resetsAt: 1796580000 } }, dir: configDir }]);
+  assert.equal(session.replay().events.some(event => event.kind === 'windows'), false);
 });
 
 test('Codex: switching to Bypass accepts the requests already waiting and the ones that follow, but never answers a question', async () => {

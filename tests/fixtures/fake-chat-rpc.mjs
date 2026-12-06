@@ -44,6 +44,7 @@ function finish(status = 'completed') {
     notify('item/agentMessage/delta', { threadId: sessionId, turnId, itemId: `m${count}`, delta: '안녕' });
     notify('item/completed', { threadId: sessionId, turnId, item: { id: `m${count}`, type: 'agentMessage', text: '안녕' } });
     notify('thread/tokenUsage/updated', { threadId: sessionId, turnId, tokenUsage: { total: { inputTokens: count * 10, cachedInputTokens: count, cacheWriteInputTokens: count * 3, outputTokens: count * 2 }, last: { totalTokens: 12 }, modelContextWindow: 1000 } });
+    if (process.env.FAKE_CODEX_LIMITS === '1') notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary: { usedPercent: count, windowDurationMins: 300, resetsAt: 1796580000 } } });
     notify('thread/name/updated', { threadId: sessionId, threadName: `Codex 테스트 ${count}` });
     notify('turn/completed', { threadId: sessionId, turn: { id: turnId, status } });
   }

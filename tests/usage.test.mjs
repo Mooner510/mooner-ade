@@ -425,7 +425,7 @@ test('the stream\'s unifiedWindows become windows, and a Max plan is named from 
 test('a token account takes the windows its chat reported, which a bare probe cannot read, and skips the probe while they are fresh', async () => {
   let time = 1_000_000, probes = 0;
   const usage = createUsage({
-    now: () => time, accountLogin: (provider, id) => id === 't_1' ? { token: 'sk-ant-oat01-secretsecretsecretsecret' } : null,
+    now: () => time, accountLogin: (provider, id) => id === 't_1' ? { token: 'sk-ant-oat01-secretsecretsecretsecret' } : { missing: true },
     fetch: async () => { probes++; return { ok: false, status: 500, headers: { get: () => null }, json: async () => ({}) }; }
   });
   const first = await usage.status('claude', { account: 't_1' });
@@ -442,4 +442,45 @@ test('a token account takes the windows its chat reported, which a bare probe ca
   assert.deepEqual(later.windows.map(item => [item.key, item.percent]), [['session', 2], ['weekly', 38], ['fable', 12]]);
   usage.observe('claude', 'cli', { seven_day: { utilization: 0.5 } });
   assert.equal((await usage.status('claude', { account: 't_2' })).windows.length, 0, 'another account is untouched');
+  assert.equal((await usage.status('claude')).windows[0].percent, 50);
+});
+
+test('Claude CLI headers replace the API reading immediately, even during a pending refresh', async () => {
+  let time = 1_000_000, finish;
+  const usage = createUsage({
+    now: () => time, account: async (provider, project) => ({ dir: project?.dir ?? '', from: 'server' }),
+    claudeLogin: async () => ({ token: 't', plan: 'pro' }),
+    fetch: url => url.endsWith('/profile') ? json({}) : new Promise(resolve => { finish = resolve; })
+  });
+  const pending = usage.status('claude');
+  await new Promise(resolve => setImmediate(resolve));
+  time++;
+  usage.observe('claude', 'cli', { five_hour: { utilization: 0.24 } }, path.join(os.homedir(), '.claude'));
+  assert.equal((await usage.status('claude')).windows[0].percent, 24);
+  finish(json({ five_hour: { utilization: 20 } }));
+  assert.equal((await pending).windows[0].percent, 24);
+  usage.observe('claude', 'cli', { five_hour: { utilization: 0.25 } }, '/other/claude');
+  assert.equal((await usage.status('claude')).windows[0].percent, 24);
+});
+
+test('Codex stream updates keep the main account quota, sparse windows and API spend cap', async () => {
+  let time = 1_000_000;
+  const usage = createUsage({
+    now: () => time, accountLogin: () => ({ home: '/codex-account' }), codexLogin: async () => ({ token: 't' }),
+    fetch: async () => json({ plan_type: 'team', rate_limit: { secondary_window: { used_percent: 17, limit_window_seconds: 604800 } }, spend_control: { individual_limit: { used: 5, limit: 50 } } })
+  });
+  const opts = { account: 'codex1' };
+  await usage.status('codex', opts);
+  time++;
+  const primary = { usedPercent: 31.5, windowDurationMins: 300, resetsAt: 7000 };
+  assert.equal(usage.observe('codex', 'codex1', { limitId: 'other-model', primary }), false);
+  usage.observe('codex', 'codex1', { limitId: 'codex', primary, credits: { hasCredits: true, unlimited: false, balance: null } });
+  time++;
+  usage.observe('codex', 'codex1', { secondary: { usedPercent: 19, windowDurationMins: 10080, resetsAt: 8000 } });
+  const reading = await usage.status('codex', opts);
+  assert.deepEqual(reading.windows.map(item => [item.key, item.percent, item.resetsAt]), [['session', 31.5, 7000000], ['weekly', 19, 8000000]]);
+  assert.equal(reading.source, 'stream');
+  assert.equal(reading.plan, 'Team Standard');
+  assert.equal(reading.codexCredits.limit.percent, 10);
+  assert.equal((await usage.status('codex', { account: 'codex2' })).source, 'api');
 });

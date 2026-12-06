@@ -145,7 +145,8 @@ const events = new Map(Object.entries({
   'terminal/ssh': 'id ssh',
   'terminal/status': 'id status title asking',
   'terminal/stream': 'id stream offset sequence',
-  'ui/changed': 'paneTabs from'
+  'ui/changed': 'paneTabs from',
+  'usage/changed': 'provider account'
 }).map(([type, names]) => [type, ['type', 'projectId', ...keys(names)]]));
 export function event(value) {
   const allowed = events.get(value.type);
