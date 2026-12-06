@@ -986,7 +986,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
             <p className="setting-note">모든 에이전트에 공통입니다. 에이전트마다 끄려면 해당 탭의 ‘알림’을 사용하세요.</p>
             <Row title="에이전트 작업 완료" hint="터미널의 AI 에이전트가 5초 넘게 출력을 멈추면(완료 또는 입력 대기) 알립니다.">{toggle('notifyDone')}</Row>
             <Row title="승인/입력 요청" hint="CLI가 벨(BEL)로 승인/입력을 요청할 때도 알립니다.">{toggle('notifyApproval')}</Row>
-            <Row title="보고 있는 터미널도 알림" hint="끄면 지금 보고 있는 터미널은 알리지 않습니다.">{toggle('notifyLooking')}</Row>
+            <Row title="ADE 창을 보고 있을 때도 알림" hint="끄면 ADE 창을 쓰는 동안에는 OS 알림을 띄우지 않습니다. 탭과 사이드바에 표시됩니다.">{toggle('notifyLooking')}</Row>
             {!phone && <Row title="창 제목과 작업 표시줄에 표시" hint="확인이 필요한 탭이 있으면 창 제목에 개수를 붙이고, 창이 뒤에 있을 때 Windows 작업 표시줄 아이콘을 깜빡이고 점을 붙입니다(macOS는 Dock 배지)."><input type="checkbox" role="switch" aria-label="창 제목과 작업 표시줄에 표시" checked={settings.attentionBadge} onChange={event => set('attentionBadge', event.target.checked)} /></Row>}
             {!phone && <Row title="알림 소리" hint="알림과 함께 짧은 효과음을 재생합니다. 알림 권한이 없어도 소리는 납니다.">{toggle('notifySound')}</Row>}
             {!phone && settings.notifySound && <>

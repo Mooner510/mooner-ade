@@ -578,8 +578,10 @@ function Shell() {
   const onAgentAlert = useCallback((root: string, alert: AgentAlert) => {
     if (settings.agentsMuted.includes(alert.agent)) return;
     remoteVibrate(alert.kind === 'done' ? 'done' : 'ask'); // the phone app buzzes (its own pattern and switch); nothing elsewhere. No name or title goes with it.
-    const wanted = (!alert.looking || settings.notifyLooking) && (alert.kind === 'done' ? settings.notifyDone : settings.notifyApproval);
-    if (!wanted && !settings.notifySound) return;
+    // No OS banner while the user is in this window (the tab and the sidebar show it), unless asked for; no sound for the pane the user is on (they see the request).
+    const wanted = (!(alert.inWindow ?? alert.looking) || settings.notifyLooking) && (alert.kind === 'done' ? settings.notifyDone : settings.notifyApproval);
+    const sound = settings.notifySound && !alert.looking;
+    if (!wanted && !sound) return;
     const project = statusRef.current[root]?.name || shortName(root), agent = agentNames[alert.agent];
     const title = `${project} - ${agent} ${alert.kind === 'done' ? '작업 멈춤' : '입력 요청'}`;
     if (wanted && 'Notification' in window) {
@@ -589,7 +591,7 @@ function Shell() {
         popup.onclick = () => { window.focus(); setActiveRoot(root); handles.current.get(root)?.selectPane(alert.tabId, alert.paneId); popup.close(); };
       }
     }
-    if (settings.notifySound) playSound(alert.kind === 'done' ? settings.soundDone : settings.soundAttention, settings.soundVolume);
+    if (sound) playSound(alert.kind === 'done' ? settings.soundDone : settings.soundAttention, settings.soundVolume);
   }, [settings.agentsMuted, settings.notifyLooking, settings.notifyDone, settings.notifyApproval, settings.notifySound, settings.soundDone, settings.soundAttention, settings.soundVolume]);
 
   // The orchestration mode: something waits on the user, the work came to rest, a runner failed or stalled. Each kind has its own switch
