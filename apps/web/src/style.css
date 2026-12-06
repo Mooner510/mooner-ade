@@ -2406,9 +2406,13 @@ dialog.mermaid-modal[open] { display: flex; flex-direction: column; }
 @media (prefers-reduced-motion: reduce) { .chat-spin { animation-duration: 2s; } }
 
 /* model family colors: one hue each, lightness per theme */
-:root { --model-l: 66%; --model-mythos: hsl(228 100% calc(var(--model-l) + 6%)); --model-fable: hsl(268 78% var(--model-l)); --model-opus: hsl(18 85% var(--model-l)); --model-sonnet: hsl(152 60% var(--model-l)); --model-haiku: hsl(198 90% calc(var(--model-l) + 4%));
+:root { --model-l: 66%; --model-mythos: hsl(44 100% calc(var(--model-l) + 4%)); --model-fable: hsl(268 78% var(--model-l)); --model-opus: hsl(18 85% var(--model-l)); --model-sonnet: hsl(152 60% var(--model-l)); --model-haiku: hsl(198 90% calc(var(--model-l) + 4%));
   --model-astra: hsl(325 75% var(--model-l)); --model-sol: hsl(44 92% var(--model-l)); --model-terra: hsl(95 55% var(--model-l)); --model-luna: hsl(188 75% var(--model-l)); }
 :root[data-scheme=light] { --model-l: 38%; }
+/* Mythos, the top model: its name is a slow-moving gold > rose > violet > cyan sheen instead of one flat colour (the var above is the plain fallback for places that cannot show a gradient). */
+@keyframes mythos-sheen { to { background-position: 200% 0; } }
+[style*="--model-mythos"] { color: transparent !important; background: linear-gradient(100deg, hsl(44 100% calc(var(--model-l) + 4%)), hsl(332 92% calc(var(--model-l) + 2%)), hsl(268 90% calc(var(--model-l) + 6%)), hsl(192 95% calc(var(--model-l) + 2%)), hsl(44 100% calc(var(--model-l) + 4%))) 0 0 / 200% 100%; -webkit-background-clip: text; background-clip: text; animation: mythos-sheen 7s linear infinite; }
+@media (prefers-reduced-motion: reduce) { [style*="--model-mythos"] { animation: none; } }
 /* Codex sandbox levels (the footer's sandbox dropdown): read-only green, workspace-write blue, with network amber, full access red. "Follow the mode" keeps the default colour. */
 :root { --sandbox-read-only: rgb(78, 186, 101); --sandbox-workspace: rgb(99, 168, 248); --sandbox-network: rgb(255, 193, 7); --sandbox-full: rgb(220, 38, 38); }
 :root[data-scheme=light] { --sandbox-read-only: rgb(44, 122, 57); --sandbox-workspace: rgb(28, 100, 200); --sandbox-network: rgb(150, 108, 30); --sandbox-full: rgb(171, 43, 63); }
