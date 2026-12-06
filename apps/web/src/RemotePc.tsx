@@ -8,12 +8,14 @@ import { Modal } from './views';
 // "다른 PC에 접속": opens the ADE of another PC of the same account in a window of its own (docs/REMOTE_UI.md, PC ↔ PC). The desktop app
 // does the work (apps/desktop/src/remote.js); this dialog signs in, lists the account's PCs, asks one to connect (a phone paired there scans
 // the QR code shown here) or pairs from the link its owner made there, and opens one.
-type Host = { hostId: string; name: string; platform: string; online: boolean; paired: boolean; scope: 'view' | 'control' | null; keyChanged: boolean; inAccount: boolean; canRequest?: boolean };
+// scope 'peer': message only (docs/AGENT_BUS.md). This PC keeps the link up by itself, with no window; `link` says how it is doing.
+type Scope = 'view' | 'control' | 'peer';
+type Host = { hostId: string; name: string; platform: string; online: boolean; paired: boolean; scope: Scope | null; keyChanged: boolean; inAccount: boolean; canRequest?: boolean; link?: 'connecting' | 'open' | 'ended' | null; linkReason?: string };
 type Asking = { hostId: string; link: string };
 type RemoteState = { available: boolean; hubHost: string | null; signedIn: boolean; account: string | null; open: string[]; asking?: Asking | null };
 export type RemoteBridge = {
   state(): Promise<RemoteState>; signInStart(): Promise<{ userCode: string | null; expiresAt: number }>; signInWait(): Promise<{ account: string }>; signInCancel(): Promise<void>; signOut(): Promise<void>;
-  hosts(): Promise<Host[]>; pair(link: string): Promise<{ hostId: string; name: string; scope: 'view' | 'control' }>; requestStart(hostId: string, scope?: 'view' | 'control'): Promise<Asking>; requestWait(): Promise<{ hostId: string; name: string; scope: 'view' | 'control' }>; requestLeave?(): Promise<void>; requestCancel(): Promise<void>;
+  hosts(): Promise<Host[]>; pair(link: string): Promise<{ hostId: string; name: string; scope: Scope }>; requestStart(hostId: string, scope?: Scope): Promise<Asking>; requestWait(): Promise<{ hostId: string; name: string; scope: Scope }>; requestLeave?(): Promise<void>; requestCancel(): Promise<void>;
   forget(hostId: string): Promise<void>; open(hostId: string): Promise<{ reused: boolean }>;
 };
 export const remoteBridge = () => (window as unknown as { adeDesktop?: { remote?: RemoteBridge } }).adeDesktop?.remote;
@@ -62,7 +64,7 @@ export function RemotePcDialog({ onClose }: { onClose(): void }) {
   const pair = () => void run('pair', async () => { await bridge.pair(link); setLink(''); await load(); });
   const open = (host: Host) => void run(`open-${host.hostId}`, async () => { await bridge.open(host.hostId); onClose(); });
   // Asking without a link: a phone paired there with control scans the QR code this dialog shows.
-  const request = (host: Host) => void run('request', async () => waitAnswer(await bridge.requestStart(host.hostId)));
+  const request = (host: Host, scope?: Scope) => void run('request', async () => waitAnswer(await bridge.requestStart(host.hostId, scope)));
   const forget = (host: Host) => void run('forget', async () => { await bridge.forget(host.hostId); await load(); });
 
   const working = Boolean(busy);
@@ -96,14 +98,18 @@ export function RemotePcDialog({ onClose }: { onClose(): void }) {
                   <span className="plugin-pill" data-tone={host.online ? 'ok' : undefined}><i aria-hidden="true" />{host.online ? '켜짐' : '꺼짐'}</span></span>
                 <span className="remote-pc-tags">
                   <span className="plugin-tag">{platformName(host.platform)}</span>
-                  {host.paired ? <span className="plugin-tag">{host.scope === 'control' ? '제어' : '보기만'}</span> : <span className="plugin-tag" data-tone="warn">연결 필요</span>}
+                  {host.paired ? <span className="plugin-tag">{host.scope === 'control' ? '제어' : host.scope === 'peer' ? '메시지 전용' : '보기만'}</span> : <span className="plugin-tag" data-tone="warn">연결 필요</span>}
+                  {host.paired && host.scope === 'peer' && <span className="plugin-tag" data-tone={host.link === 'open' ? 'ok' : host.link === 'ended' ? 'warn' : undefined} title={host.linkReason || undefined}>{host.link === 'open' ? '연결됨' : host.link === 'ended' ? '끊김' : '연결 중'}</span>}
                 </span>
               </span>
               <span className="remote-pc-actions">
                 {host.paired && <button type="button" className="plugin-button" onClick={() => forget(host)} disabled={working}>연결 해제</button>}
-                {!host.paired && host.canRequest && asking?.hostId !== host.hostId && <button type="button" className="plugin-button primary" disabled={working || !host.online} onClick={() => request(host)}>연결 요청</button>}
+                {!host.paired && host.canRequest && asking?.hostId !== host.hostId && <>
+                  <button type="button" className="plugin-button" disabled={working || !host.online} title="AI 에이전트끼리 메시지만 주고받습니다" onClick={() => request(host, 'peer')}>메시지만</button>
+                  <button type="button" className="plugin-button primary" disabled={working || !host.online} onClick={() => request(host)}>연결 요청</button>
+                </>}
                 {asking?.hostId === host.hostId && <button type="button" className="plugin-button" onClick={() => void bridge.requestCancel()}>취소</button>}
-                {host.paired && <button type="button" className="plugin-button primary" disabled={working || !host.online || host.keyChanged} aria-busy={busy === `open-${host.hostId}` || undefined} onClick={() => open(host)}>{busy === `open-${host.hostId}` && <span className="plugin-spinner" aria-hidden="true" />}접속</button>}
+                {host.paired && host.scope !== 'peer' && <button type="button" className="plugin-button primary" disabled={working || !host.online || host.keyChanged} aria-busy={busy === `open-${host.hostId}` || undefined} onClick={() => open(host)}>{busy === `open-${host.hostId}` && <span className="plugin-spinner" aria-hidden="true" />}접속</button>}
               </span>
             </div>
             {host.keyChanged && <Callout tone="error">키가 바뀌었습니다. 연결을 해제하고 다시 연결하세요.</Callout>}

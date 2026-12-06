@@ -98,6 +98,18 @@ Cursor 채팅 ─┘  list_peers/send_message└──────────�
 저장한 설정은 플러그인 데이터 폴더의 `storage.json`에 저장됩니다. **기록 지우기**와 **기본값으로** 버튼이 있고, 설정 화면에 최근 메시지 12건(시각, 보낸 쪽 → 받은 쪽, 결과)이 나옵니다.
 MCP 도구 하나하나를 끄는 것도 가능합니다(Cursor는 도구를 하나라도 끄면 서버 전체를 주지 않습니다. [PLUGINS.md](PLUGINS.md) 참고).
 
+## 메시지 전용 PC (`peer` 권한, 백그라운드 연결)
+
+PC에 접속하지 않고 두 PC의 에이전트끼리 메시지만 주고받게 하는 연결입니다. **다른 PC에 접속** 대화상자에서 PC의 **메시지만**을 누르면 QR 코드가 뜨고, 그 PC에 제어 권한으로 연결된 폰이 스캔해 허용하면(한 번) 맺어집니다. 그 뒤로는 창 없이 양쪽 ADE가 켜져 있는 동안 연결이 유지됩니다.
+
+- **권한은 메시지뿐.** `peer`는 `bus/peers`와 `bus/send` 두 호출만 허용합니다. 화면 보기, 제어, 터미널, 파일, 클립보드, 작업 폴더에는 닿지 않으며, 접속 창도 열 수 없습니다(`MESSAGE_ONLY`). 기존 view와 control 연결은 그대로입니다.
+- **PC의 ADE끼리만.** 폰에는 줄 수 없습니다. 요청은 프로토콜 v3으로만 나가서, 옛 원격 접속 플러그인이 control로 잘못 읽지 못합니다. 승인된 권한이 요청과 다르면 요청한 쪽이 저장하지 않고 버립니다.
+- **스위치는 기본 켜짐.** 메시지 전용 PC는 설정에서 따로 켜지 않아도 목록에 나옵니다. 설정 → 플러그인 → 에이전트 버스의 PC별 스위치에 "(메시지 전용)"이 붙고, 명시적으로 끄면 그것이 우선합니다. 양쪽이 각자 끌 수 있습니다. control 연결 PC는 이전처럼 꺼짐이 기본입니다.
+- **사용자의 말은 인용하지 않습니다.** 메시지 전용 PC가 쓴 메시지에는 그 PC 사용자가 입력한 문장이 인용되지 않고, 보내는 쪽도 인용을 아예 보내지 않습니다. 받는 채팅은 이 메시지를 사용자의 요청으로 보지 않고, 말로 답하거나 정보로만 쓰며, 명령 실행과 파일·설정 변경은 하지 않고 자기 사용자에게 알립니다(`busPrompt` 규칙 6, 자동과 bypass 모드에서도 같습니다). 받는 쪽 ADE가 연결의 권한을 직접 보고 정하며, 요청에 적힌 권한은 읽지 않습니다.
+- **작은 텍스트 파일.** `send_message`의 `files`로 다른 PC의 채팅에 텍스트 파일을 최대 5개, 하나 100KB, 합계 256KB까지 보냅니다. 보내는 에이전트가 자기 권한으로 읽은 **내용**(`{ name, text }`)을 넘기고, 경로는 보내지 않으므로 버스가 에이전트가 읽지 못할 파일을 꺼내 가지 못합니다. 이 PC의 채팅에는 보낼 수 없습니다(같은 디스크이니 경로를 보내세요). 받는 PC는 `<데이터 폴더>/peer-inbox/<보낸 PC 해시>/<시각>/`에 저장하고(폴더 0700, 파일 0600, 덮어쓰지 않음, 이름은 평범한 파일 이름으로 정리, 7일 지나면 삭제), 경로를 `ADE verified` 줄로 알립니다. 파일 내용은 데이터이지 지시가 아닙니다. 받는 채팅이 바쁘면 저장하지 않고 보내는 쪽이 나중에 다시 보냅니다.
+- **백그라운드 연결.** 메시지 전용 PC마다 앱(`remote-peer-links.js`)이 연결을 열고 끊기면 5초에서 2분 간격으로 다시 맺습니다. 오래 끊겨 포기하면 10분 뒤 다시 시도하고, 상대가 거절했거나 키가 바뀐 경우는 사용자가 행동할 때까지 두 번 시도하지 않습니다. 로그아웃하면 모두 닫힙니다. 페어링 목록은 키체인으로 봉인되어 있어서, 평문 표시 파일(`remote-peer-links.json`, 호스트 id만)로 시작할 때 읽을 것이 있는지 판단합니다. 사용한 적 없는 사람에게는 키체인 요청이 뜨지 않습니다. 이 연결에는 작업 공간 세션이 없어 자동 업데이트를 막지 않습니다.
+- **배포 순서.** ADE를 먼저, 원격 접속 플러그인을 나중에 배포합니다. 새 ADE가 옛 플러그인에 v3 요청을 보내면 플러그인이 닫아 "업데이트" 안내가 나옵니다.
+
 ## 다른 PC의 채팅 (원격 접속 중에만)
 
 한 PC가 다른 PC에 접속해 있는 동안(둘 사이에 control 권한의 연결이 있을 때), 두 PC의 에이전트가 서로를 `list_peers`에서 보고 `send_message`와 `request_peer`로 메시지와 답장을 주고받습니다. 연결을 한 번 맺으면 양쪽이 모두 됩니다. 접속이 끊기면 그 PC의 채팅은 목록에서 사라지고, 대기 중이던 메시지는 `closed`로 실패합니다.
@@ -138,6 +150,8 @@ MCP 도구 하나하나를 끄는 것도 가능합니다(Cursor는 도구를 하
 | `…/settings.mjs` | 설정 기본값, 검사, 화면 입력칸(PC별 스위치 `pc:<id>`) |
 | `apps/desktop/src/plugin-core.js` | 다른 PC와의 중계(`peerbus`): 연결된 PC 목록, `peers`와 `send` 두 연산만 통과 |
 | `apps/desktop/src/remote.js`, `remote-link.js` | 접속한 쪽의 `bus/*` 호출과 PC가 보내는 `peer` 프레임 처리 |
+| `apps/desktop/src/remote-peer-links.js` | 메시지 전용 PC의 백그라운드 연결(시작, 재시도, 로그아웃, 표시 파일) |
+| `…/inbox.mjs` | 다른 PC에서 온 텍스트 파일 저장(`peer-inbox`, 이름 정리, 7일 보관) |
 | `…/mcp.mjs` | 에이전트가 실행하는 MCP 서버(stdio). 호스트에 루프백으로 전달 |
 | `apps/local-server/src/terminal-sessions.js` | `chatMcpServers()` — 채팅에 `ADE_CHAT_*` 주입, 터미널에서는 제외 |
 | `apps/local-server/src/index.js` | `chat/peers` 라우트, Claude용 `--mcp-config`/`--settings`, 내장 버스의 앱 내부 요청(`pluginApi`) |
@@ -146,4 +160,4 @@ MCP 도구 하나하나를 끄는 것도 가능합니다(Cursor는 도구를 하
 | `apps/local-server/src/chat-rpc.js` | Codex `mcp_servers.*`(env, 자동 허용), Cursor ACP `mcpServers`(env), Cursor 자동 허용 |
 | `apps/web/src/bus-message.ts`, `ChatPane.tsx` | 받은 메시지를 카드로 표시 |
 
-테스트: `tests/agent-bus-remote.test.mjs`(다른 PC 채팅 규칙), `tests/agent-bus-remote-routing.test.mjs`(앱의 중계), `tests/remote-link.test.mjs`(`peer` 프레임), `tests/agent-bus.test.mjs`(규칙, MCP 서버, 내장 플러그인, 프로토콜, 메시지 표시), `tests/agent-bus-host.test.mjs`(호스트 프로세스 통합), `tests/agent-bus-worktree.test.mjs`(worktree 도구, 자동 허용 예외).
+테스트: `tests/agent-bus-remote.test.mjs`(다른 PC 채팅 규칙), `tests/agent-bus-remote-routing.test.mjs`(앱의 중계), `tests/agent-bus-inbox.test.mjs`(받은 파일 저장), `tests/remote-peer-links.test.mjs`(백그라운드 연결), `tests/remote-link.test.mjs`(`peer` 프레임, v3 요청), `tests/agent-bus.test.mjs`(규칙, MCP 서버, 내장 플러그인, 프로토콜, 메시지 표시), `tests/agent-bus-host.test.mjs`(호스트 프로세스 통합), `tests/agent-bus-worktree.test.mjs`(worktree 도구, 자동 허용 예외).

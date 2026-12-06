@@ -6,6 +6,7 @@ import { BusError, createBus } from './bus.mjs';
 import { listenMcpHttp } from '../mcp-shared.mjs';
 import { MCP } from './tools.mjs';
 import { AGENT_NAMES, DEFAULTS, MAX_PCS, PEER_ID, cleanSettings, fieldsFor, parseValues } from './settings.mjs';
+import { createInbox } from './inbox.mjs';
 import { hostChannel } from '../host-channel.mjs';
 
 const SESSION = 'bus', MAX_REQUEST = 256 * 1024;
@@ -13,7 +14,7 @@ const io = hostChannel();
 const toApp = io.send;
 const log = (level, message) => toApp({ type: 'log', level, message });
 
-let settings = cleanSettings(), pcs = {}, link = null, server = null, httpServer = null, bus = null, stopping = false, viewTimer = null;
+let settings = cleanSettings(), pcs = {}, pcScopes = {}, inbox = null, link = null, server = null, httpServer = null, bus = null, stopping = false, viewTimer = null;
 let apiId = 0, sessionOpen = false, idleTimer = null;
 const pendingApi = new Map();
 
@@ -75,11 +76,20 @@ function learn(list) {
     const name = String(item.name ?? '').replace(/[\x00-\x1f\x7f]/g, '').slice(0, 60);
     if (pcs[item.id] === undefined && Object.keys(pcs).length >= MAX_PCS) continue;
     if (pcs[item.id] !== name) { pcs[item.id] = name; changed = true; }
+    // What the connection says about it: a PC connected for messages only is on until the person turns it off (settings.mjs pcEnabled).
+    const scope = item.scope === 'peer' ? 'peer' : 'control';
+    if (pcScopes[item.id] !== scope) { pcScopes[item.id] = scope; changed = true; }
   }
   if (changed) { persist(); publishSoon(); }
 }
+// The latest list the app pushed (it does at start and whenever the PCs change). Asking the app again is worth it only when a PC could take part:
+// one is switched on, or one is connected for messages only (on by itself). Otherwise a list_peers call would wait on a question whose answer is "none".
+let pushedPcs = null;
 const remote = {
-  async list() { const list = await remoteAsk({ op: 'list' }); learn(list); return list; },
+  async list() {
+    if (!Object.keys(settings.remotePcs).length && !(pushedPcs ?? []).some(pc => pc?.scope === 'peer')) return [];
+    const list = await remoteAsk({ op: 'list' }); learn(list); return list;
+  },
   call: (peer, action, input) => remoteAsk({ op: 'call', peer, action, input })
 };
 function onPeerBus(message) {
@@ -89,7 +99,7 @@ function onPeerBus(message) {
     pendingRemote.delete(message.id); clearTimeout(pending.timer);
     if (message.ok) pending.resolve(message.value);
     else pending.reject(Object.assign(new Error(message.error?.message ?? 'The other PC refused the request.'), { code: message.error?.code }));
-  } else if (message.op === 'pcs') learn(message.pcs);
+  } else if (message.op === 'pcs') { pushedPcs = Array.isArray(message.pcs) ? message.pcs : []; learn(message.pcs); }
   else if (message.op === 'incoming' && Number.isSafeInteger(message.id)) {
     learn([message.peer]);
     const answer = (ok, rest) => toApp({ type: 'peerbus', op: 'reply', id: message.id, ok, ...rest });
@@ -108,7 +118,7 @@ async function handle(request) {
     request = { ...request, self: { chatId: step.id, projectId: step.projectId, agent: 'scheduler', scheduler: true, title: step.title } };
   }
   if (request.op === 'peers') return bus.peers(request.self);
-  if (request.op === 'send') return bus.send(request.self, { to: request.to, message: request.message });
+  if (request.op === 'send') return bus.send(request.self, { to: request.to, message: request.message, files: request.files });
   if (request.op === 'worktree-status') return bus.worktreeStatus(request.self, { chat: request.chat });
   if (request.op === 'worktree-diff') return bus.worktreeDiff(request.self, { chat: request.chat, file: request.file });
   if (request.op === 'merge-check') return bus.mergeCheck(request.self, { chats: request.chats });
@@ -160,14 +170,14 @@ function view() {
       { label: '사용법', value: '채팅의 에이전트에게 "Codex 채팅에 이 내용을 전달해"처럼 말하세요. 받는 쪽은 자기 권한 모드에 따라 바로 하거나 사용자에게 먼저 묻습니다.' },
       ...(recent.length ? recent : [{ label: '최근 메시지', value: '아직 없습니다.' }])
     ],
-    fields: fieldsFor(settings, pcs),
+    fields: fieldsFor(settings, pcs, pcScopes),
     actions: [{ id: 'save', label: '저장', primary: true }, { id: 'reset', label: '기본값으로' }, { id: 'clear-log', label: '기록 지우기' }]
   };
 }
 const publish = () => toApp({ type: 'view', view: view() });
 // Messages can come in bursts: the page is drawn again at most once a second.
 function publishSoon() { if (!viewTimer) { viewTimer = setTimeout(() => { viewTimer = null; publish(); }, 1000); viewTimer.unref?.(); } }
-const persist = () => toApp({ type: 'storage', value: { settings, pcs, link: { port: link.port, httpPort: link.httpPort, token: link.token } } });
+const persist = () => toApp({ type: 'storage', value: { settings, pcs, pcScopes, link: { port: link.port, httpPort: link.httpPort, token: link.token } } });
 const offer = () => toApp({ type: 'terminal', mcpArgs: ['--port', String(link.port), '--token', link.token], mcpHttp: { port: link.httpPort, token: link.token }, autoApprove: settings.autoApprove });
 
 function onAction({ id, action, values }) {
@@ -184,12 +194,16 @@ function onAction({ id, action, values }) {
   } catch (error) { done(false, error.message); }
 }
 
-async function start({ storage }) {
+async function start({ storage, dataDir }) {
   settings = cleanSettings(storage?.settings);
+  inbox = typeof dataDir === 'string' && dataDir ? createInbox({ dir: dataDir }) : null;
+  try { inbox?.prune(); } catch { /* a folder that cannot be listed is left alone */ }
   const saved = storage?.link;
   link = { port: Number.isInteger(saved?.port) ? saved.port : 0, httpPort: Number.isInteger(saved?.httpPort) ? saved.httpPort : 0, token: typeof saved?.token === 'string' && /^[0-9a-f]{48}$/.test(saved.token) ? saved.token : randomBytes(24).toString('hex') };
-  pcs = {}; learn(Object.entries(storage?.pcs && typeof storage.pcs === 'object' ? storage.pcs : {}).map(([id, name]) => ({ id, name })));
-  bus = createBus({ api, remote, settings, onChange: publishSoon });
+  pcs = {}; pcScopes = {};
+  const savedScopes = storage?.pcScopes && typeof storage.pcScopes === 'object' ? storage.pcScopes : {};
+  learn(Object.entries(storage?.pcs && typeof storage.pcs === 'object' ? storage.pcs : {}).map(([id, name]) => ({ id, name, scope: savedScopes[id] })));
+  bus = createBus({ api, remote, files: inbox, settings, onChange: publishSoon });
   server = await listen(link.port);
   link.port = server.address().port;
   httpServer = await listenMcpHttp({ definition: MCP, token: link.token, port: link.httpPort, ask: handle });

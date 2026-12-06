@@ -120,8 +120,10 @@ export async function fakeHub(t, { approve = true, ...first } = {}) {
           if (mine.denyPair) { send({ t: 'pair-denied' }); ws.close(4003, 'denied'); } else { mine.knownKey = sess.clientKey; mine.knownKeys.add(Buffer.from(sess.clientKey).toString('base64')); send({ t: 'paired', scope: granted, host: { id: hostId, name: hostName } }); setTimeout(() => ws.close(1000), 50); }
         } else if (message.t === 'request') {
           // A connection request: pending until a phone approves (approveRequest), or 'deny'. `oldPlugin`: one that still compares codes.
+          // A plugin from before message-only access closes a request version it does not know (v 3) instead of reading its scope as control.
+          if (mine.oldPlugin && message.v === 3) return ws.close(4003, 'update');
           mine.requests.push(message);
-          send(mine.oldPlugin ? { t: 'request-pending', code: '123 456' } : { t: 'request-pending', v: 2 });
+          send(mine.oldPlugin ? { t: 'request-pending', code: '123 456' } : { t: 'request-pending', v: message.v ?? 2 });
           if (mine.answerRequest === 'deny') setTimeout(() => { send({ t: 'pair-denied' }); ws.close(4003, 'denied'); }, 30);
         } else if (message.t === 'ws') onWs?.(message.message, sess);
         else if (message.t === 'ping') send({ t: 'pong' });

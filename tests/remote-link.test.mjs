@@ -297,3 +297,43 @@ test('forgetting a PC removes the pairing; linking to an unpaired PC is refused'
   assert.throws(() => client.link('host-1'), { code: 'NOT_PAIRED' });
   void hub; void keyHash;
 });
+
+test('a connection request for message only is a v3 request; the PC must answer with that scope or nothing is saved', async t => {
+  const { hub, client, store } = await signedIn(t);
+  await client.hosts();
+  const started = await client.requestStart('host-1', 'peer');
+  assert.deepEqual(hub.state.requests.map(item => [item.v, item.scope]), [[3, 'peer']]);
+  const waiting = client.requestWait();
+  hub.approveRequest(started.link);
+  assert.deepEqual(await waiting, { hostId: 'host-1', name: '작업 PC', scope: 'peer' });
+  assert.equal(store.value.hosts[0].scope, 'peer');
+  assert.deepEqual(client.pairedHosts().map(host => [host.hostId, host.scope]), [['host-1', 'peer']]);
+  assert.equal((await client.hosts())[0].scope, 'peer');
+  // view and control stay v 2.
+  client.forget('host-1');
+  await client.hosts();
+  await client.requestStart('host-1', 'control');
+  assert.deepEqual(hub.state.requests.map(item => [item.v, item.scope]), [[3, 'peer'], [2, 'control']]);
+  client.requestCancel();   // the request keeps a socket and a ping timer open until it ends
+});
+
+test('a PC that answers a message-only request with another scope is not saved, and an older plugin is told to update', async t => {
+  const { hub, client, store } = await signedIn(t);
+  await client.hosts();
+  // A plugin from before message-only access closes the v3 request: this PC says it needs the update.
+  hub.state.oldPlugin = true;
+  await assert.rejects(client.requestStart('host-1', 'peer'), { code: 'UPDATE' });
+  hub.state.oldPlugin = false;
+  const started = await client.requestStart('host-1', 'peer');
+  const waiting = client.requestWait();
+  hub.approveRequest(started.link);
+  hub.state.grantScope = 'control';   // the PC grants more than was asked
+  await assert.rejects(waiting, { code: 'SCOPE_MISMATCH' });
+  assert.deepEqual(store.value.hosts, []);
+});
+
+test('a scope this app does not know is never stored: it counts as view', async t => {
+  const { hub, client, store } = await signedIn(t, { hub: { scope: 'root' } });
+  await client.pair(hub.pairLink());
+  assert.equal(store.value.hosts[0].scope, 'view');
+});
