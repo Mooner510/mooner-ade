@@ -27,12 +27,12 @@ export const pluginName = version => `MoonerADE/${version} MoonerADE-wakatime/${
 export function heartbeatArgs({ entity, entityType = 'file', project, folder, category = 'coding', write = false, plugin, time }) {
   const args = ['--entity', entity, '--entity-type', entityType, '--category', category, '--plugin', plugin];
   if (folder) args.push('--project-folder', folder);
-  // An app entity has no file to detect the project from, so the folder name is the fallback.
+  // Let the CLI use the same autodetected project as other editors, with the ADE project as a fallback.
   if (project) args.push('--alternate-project', project);
   if (write) args.push('--write');
   if (Number.isFinite(time)) args.push('--time', String(time));
   // Without this flag every call re-parses every Claude/Codex/Cursor transcript on the machine (gigabytes; wakatime-cli 2.28), which
-  // made each heartbeat cost seconds of CPU. AI activity is synced by its own call instead, only when the user turns it on.
+  // made each heartbeat cost seconds of CPU. AI activity is synced by its own call instead, when AI tracking is enabled.
   args.push('--sync-ai-disabled');
   return args;
 }
@@ -68,52 +68,64 @@ export function createWakaTime({ version, find = findWakaTimeCli, run = runCli, 
   let enabled = false, aiSync = false, aiPending = false, aiRunning = false, cli, lastSent = 0, lastError = null, config = null, today = { at: 0, text: '' };
   // Beats wait here and go out together, at most once per PULSE, in one CLI call: the newest as the heartbeat, the rest on stdin with
   // their own times, so WakaTime still sees each moment (and splits time between projects) while one process runs instead of many.
-  let queue = [], last = null, lastFlush = -Infinity, flushing = false, turn = 0;
+  let queue = [], last = null, lastFlush = -Infinity, sending = null;
   const locate = () => (cli ??= find());
   const read = key => run(locate(), ['--config-read', key]).then(value => value.trim(), error => { if (error.code === MISSING_KEY) return ''; throw error; });
   const keyOf = beat => `${beat.entity}\0${beat.category || 'coding'}\0${beat.folder || ''}`;
   function flush(at) {
-    if (flushing || !queue.length || !locate()) return false;
-    const beats = queue; queue = []; flushing = true; lastFlush = at;
+    if (sending || !queue.length || !locate()) return false;
+    const beats = queue.sort((a, b) => a.time - b.time); queue = []; lastFlush = at;
     const main = beats.at(-1), extra = beats.slice(0, -1);
     const args = heartbeatArgs({ ...main, plugin });
     if (extra.length) args.push('--extra-heartbeats');
-    run(cli, args, extra.length ? JSON.stringify(extra.map(extraBeat)) : undefined)
+    sending = run(cli, args, extra.length ? JSON.stringify(extra.map(extraBeat)) : undefined)
       .then(() => { lastSent = now(); lastError = null; }, error => { if (error.code === 102) lastSent = now(); lastError = error.message; })
-      .finally(() => { flushing = false; });
+      .finally(() => { sending = null; });
     return true;
   }
   function syncAi(at) {
-    if (!aiSync || !aiPending || aiRunning || flushing || !locate() || !claimAiSync(at)) return false;
+    if (!aiSync || !aiPending || aiRunning || sending || !locate() || !claimAiSync(at)) return false;
     aiPending = false; aiRunning = true;
-    run(cli, ['--sync-ai-activity', '--plugin', plugin]).catch(error => { lastError = error.message; }).finally(() => { aiRunning = false; });
+    run(cli, ['--sync-ai-activity', '--plugin', plugin])
+      .then(() => { lastSent = now(); lastError = null; }, error => {
+        if (error.code === 102) lastSent = now();
+        lastError = error.message;
+        if (aiSync) aiPending = true; // Retry during the next shared sync period.
+      })
+      .finally(() => { aiRunning = false; });
     return true;
   }
   return {
     configure(on, { ai = aiSync } = {}) {
       if (on && !enabled) cli = undefined; // re-detect after the user installs the CLI and toggles again
-      enabled = on; aiSync = on && ai === true;
-      if (!enabled) { queue = []; last = null; }
+      enabled = on; aiSync = on && ai;
+      if (!enabled) { queue = []; last = null; lastFlush = -Infinity; }
+      if (!aiSync) aiPending = false;
     },
     get enabled() { return enabled; },
     get aiSync() { return aiSync; },
-    // Called on every tick with this moment's activity: the active project first, then busy background projects. Several busy projects
-    // take turns tick by tick (WakaTime credits each beat with the time until the next one), one project repeats only after a PULSE.
-    // Returns whether a CLI call was started.
-    pulse(beats, { agentWorked = false } = {}) {
+    record(beat, at = now()) {
       if (!enabled) return false;
+      const key = keyOf(beat);
+      if (!beat.write && key === last?.key && at - last.at < PULSE) return false;
+      queue.push({ ...beat, time: at / 1000 });
+      last = { key, at };
+      if (queue.length > QUEUE_MAX) queue.shift();
+      return true;
+    },
+    markAiActivity() {
+      if (aiSync) aiPending = true;
+    },
+    pulse() {
+      if (!enabled || (!queue.length && !aiPending)) return false;
       const at = now();
-      if (agentWorked && aiSync) aiPending = true;
-      if (beats.length) {
-        const beat = beats.length > 1 ? beats[turn++ % beats.length] : beats[0], key = keyOf(beat);
-        if (beats.length > 1 || key !== last?.key || at - last.at >= PULSE) {
-          queue.push({ ...beat, time: at / 1000 }); last = { key, at };
-          if (queue.length > QUEUE_MAX) queue.splice(0, queue.length - QUEUE_MAX);
-        }
-      }
       if (!locate()) { lastError = 'wakatime-cli를 찾을 수 없습니다. WakaTime 플러그인을 하나 설치하거나 wakatime-cli를 PATH에 두세요.'; return false; }
       if (at - lastFlush >= PULSE && flush(at)) return true;
       return syncAi(at);
+    },
+    async drain() {
+      if (sending) await sending;
+      if (enabled && flush(now())) await sending;
     },
     async status() {
       const base = { enabled, aiSync, cli: locate(), lastSent, lastError, apiKey: '', apiUrl: '', today: '' };

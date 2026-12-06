@@ -245,7 +245,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const [gitTick, setGitTick] = useState(0);
   const [gitOpen, setGitOpen] = useState(false), [errorsOpen, setErrorsOpen] = useState(false), [feedbackOpen, setFeedbackOpen] = useState(false), [pluginOpen, setPluginOpen] = useState(''), [reviewWide, setReviewWide] = useState(false);
   const [treeOpen, setTreeOpen] = useState(false);
-  const mobile = useMobile();
+  const mobile = useMobile(), compactHeader = mobile || remoteClient === 'phone';
   // Quick-run buttons placed on this project's bars (scheduler/QuickRun.tsx); the list is loaded by main.tsx.
   const sched = useScheduler(false), schedRoots = useMemo(() => [root], [root]);
   const [treeExpanded, setTreeExpanded] = useState(() => new Set(['.']));
@@ -270,6 +270,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const pluginsState = usePluginsState(), pluginUpdates = pluginUpdateCount(pluginsState), cliUpdates = useCliUpdateCount();
   const headerPlugins = (pluginsState?.plugins ?? []).filter(plugin => plugin.header && plugin.state === 'running');
   const pluginShown = headerPlugins.find(plugin => plugin.id === pluginOpen) ?? null;
+  const mobileTools = useId();
   const [menuOpen, setMenuOpen] = useState(false);
   const launcherButton = useRef<HTMLButtonElement>(null);
   const closeLauncherMenu = () => { setMenuOpen(false); launcherButton.current?.focus(); };
@@ -357,6 +358,20 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const noteTitle = (id: string, title: unknown) => { if (typeof title === 'string' && title) { const text = title.slice(0, 60); setTitles(previous => previous[id] === text ? previous : { ...previous, [id]: text }); } };
   const bus = useRef<TerminalBus>({ buffers: new Map(), listeners: new Map(), sizes: new Map(), sizeListeners: new Map() });
   const call = useCallback(<T = any,>(action: string, input: object = {}) => api<T>(action, { projectId: refs.project.current?.id, ...(refs.project.current?.multiRepo && /^git\//.test(action) ? { repositoryId: refs.repository.current } : {}), ...input }), []);
+  const lastActivity = useRef<{ key: string; at: number } | null>(null);
+  useEffect(() => { lastActivity.current = null; }, [settings.wakatime, project?.id]);
+  const recordActivity = useCallback((kind: 'file' | 'focus' | 'save' | 'terminal' | 'chat', target: string) => {
+    if ((!isRemote && !settingsRef.current.wakatime) || readOnly || !can('wakatime/activity') || !refs.project.current) return;
+    const file = kind === 'file' || kind === 'focus' || kind === 'save';
+    const key = file ? `file:${target}` : `${kind}:${target}`;
+    const now = Date.now();
+    // Coalesce repeated input before crossing the remote link. The server applies WakaTime's heartbeat interval.
+    if (kind !== 'save' && kind !== 'focus' && lastActivity.current?.key === key && now - lastActivity.current.at < 30_000) return;
+    const event = { key, at: now };
+    lastActivity.current = event;
+    void call('wakatime/activity', { kind, ...(file ? { path: target } : { id: target }) })
+      .catch(() => { if (lastActivity.current === event) lastActivity.current = null; });
+  }, [call]);
   const report = useCallback((cause: unknown) => pushError(root, errorText(cause)), [root]);
   const switching = useRef(new Set<string>());
   const run = (operation: () => Promise<unknown>) => { void operation().catch(report); };
@@ -423,7 +438,7 @@ ${where}`, [
     if (choice === 'ade' && inAde) {
       const location = { line: target.line, column: target.column };
       if (inAde.folder) await onOpenExternalFile(inAde.folder, inAde.file, location);
-      else openProjectFile(inAde.file, location);
+      else openProjectFile(inAde.file, location, true);
     } else if (choice === 'copy') copyText(path);
     else if (choice === 'files' || choice === 'browser' || choice === 'default' || choice?.startsWith('ide:')) {
       const ide = choice.startsWith('ide:') ? choice.slice(4) : choice;
@@ -462,6 +477,11 @@ ${where}`, [
     const remembered = refs.tabFocus.current[id];
     setFocusLeaf(findLeaf(tab.pane, remembered || '') ? remembered : leaves(tab.pane)[0] || '');
   }
+  function recordFocusedFile() {
+    const leaf = findLeaf(activePane(), refs.focus.current);
+    const spec = leaf?.kind === 'editor' ? leaf.active ?? leaf.tabs?.[0] : '';
+    if (spec?.startsWith('file:')) recordActivity('focus', spec.slice(5));
+  }
   // Empty editor panes disappear.
   function compact(tree: Pane | null): Pane | null {
     let next = tree;
@@ -488,7 +508,8 @@ ${where}`, [
     const open = (event: Event) => { const detail = (event as CustomEvent<{ projectId: string; spec: string }>).detail; if (detail?.projectId === projectId && typeof detail.spec === 'string' && detail.spec.startsWith('diff:')) { preloadMonaco(); setZoom(''); openEditorTab(detail.spec); } };
     window.addEventListener(OPEN_DIFF_EVENT, open); return () => window.removeEventListener(OPEN_DIFF_EVENT, open);
   });
-  function openProjectFile(path: string, location?: FileLocation) {
+  function openProjectFile(path: string, location?: FileLocation, userSelected = false) {
+    if (userSelected) recordActivity('focus', path);
     const spec = `file:${path}`;
     if (location) fileBuffer(path).requestLocation(location);
     setZoom('');
@@ -516,7 +537,7 @@ ${where}`, [
   }, [active, project, restoring, requestedChat, onChatOpened]);
   function fileBuffer(path: string) {
     let buffer = fileBuffers.current.get(path);
-    if (!buffer) { buffer = new FileBuffer(path, call); fileBuffers.current.set(path, buffer); }
+    if (!buffer) { buffer = new FileBuffer(path, call, kind => recordActivity(kind, path)); fileBuffers.current.set(path, buffer); }
     return buffer;
   }
   // Closing tabs with unsaved edits asks first, like VS Code: save, don't save (drop the edits), or cancel and keep the tab.
@@ -654,7 +675,7 @@ ${where}`, [
       const chosen = await pick('열 파일을 고르세요', files.map(file => ({ id: file, label: file, icon: 'file' })));
       if (chosen) await askOpen({ path: chosen });
     }),
-    selectTab: id => selectTab(id), closePane: (id, forceAsk) => run(() => closeTerminal(id, forceAsk)),
+    selectTab: id => { selectTab(id); recordFocusedFile(); }, closePane: (id, forceAsk) => run(() => closeTerminal(id, forceAsk)),
     // Reordering only changes the list order; the saved layout follows it.
     mergeTabs,
     movePane, reveal: revealPane,
@@ -666,7 +687,7 @@ ${where}`, [
       commitTabs(next);
     },
     openPane: id => !!tabOf(id) && focusCommandTarget(id), flagPane: noticePane,
-    selectPane: (tabId, paneId) => { selectTab(tabId); setFocusLeaf(paneId); }, closeTab: (id, forceAsk) => run(() => closePaneTab(id, forceAsk)), newTab: () => run(() => newTab()), renameTab: id => run(() => renamePaneTab(id)), launcher: () => run(() => pickLauncher('tab')),
+    selectPane: (tabId, paneId) => { selectTab(tabId); setFocusLeaf(paneId); recordFocusedFile(); }, closeTab: (id, forceAsk) => run(() => closePaneTab(id, forceAsk)), newTab: () => run(() => newTab()), renameTab: id => run(() => renamePaneTab(id)), launcher: () => run(() => pickLauncher('tab')),
     async requestClose(forceAsk = false) {
       const projectId = refs.project.current?.id; if (!projectId) return true; // not loaded yet: nothing runs, and this branch never draws the confirm dialog
       if ([...mergeJobs.current.values()].some(job => worktreeMergeRunning(job.id))) return false;
@@ -1504,7 +1525,7 @@ ${where}`, [
       pick: ({ source, placeholder, initial: typed }) => new Promise<string | null>(resolve => openQuick({ kind: 'pick', title: '명령 팔레트', items: [], source, placeholder, initial: typed, resolve })),
       files: async () => ((await call<{ files: string[] }>('files/list')).files ?? []).filter(file => !file.endsWith('/')),
       // Straight into the ADE editor like VS Code's quick open; a window that cannot edit files asks how to open it instead.
-      openFile: path => editable ? openProjectFile(path) : askOpen({ path })
+      openFile: path => editable ? openProjectFile(path, undefined, true) : askOpen({ path })
     });
   }
   // The Git drawer rises from the bottom and lives beside the right panel (errors, feedback, plugins), so both can be open.
@@ -1654,7 +1675,7 @@ ${where}`, [
   useEffect(() => { if (!gitNote) return; const timer = setTimeout(() => setGitNote(false), 4000); return () => clearTimeout(timer); }, [gitNote]);
   // 상단 바 줄이기(use-bar-fit.ts): 창 버튼 밑으로 오른쪽 버튼 묶음이 넘치지 않게 한다.
   const topBar = useRef<HTMLElement>(null);
-  useBarFit(topBar, !mobile, Boolean(project));
+  useBarFit(topBar, !compactHeader, Boolean(project));
   // 상태바 접기: 훅이라 아래의 `!project` 조기 반환보다 위에 둔다(프로젝트가 열려 상태바가 생기면 그때 붙는다).
   const statusBar = useRef<HTMLElement>(null), foldedStatus = useStatusFit(statusBar, statusLayout(settings).right.filter(id => settings.statusItems.includes(id)), Boolean(project));
   // The one-time cards wait their turn (notices.ts) and are drawn in the dock strip below the workspaces (main.tsx): none covers a button or another card.
@@ -1670,13 +1691,18 @@ ${where}`, [
   const editorCtx = useMemo<EditorCtx>(() => ({
     settings, gitVersion, projectId: project?.id, loadDiff, fileBuffer, watchFiles,
     onDiffLayoutChange: diffLayout => setSettings(previous => ({ ...previous, diffLayout })),
-    onSelectTab: (group, path) => { commitFor(group, mapLeaf(treeOf(group)!, group, leaf => ({ ...leaf, active: path }))); setFocusLeaf(group); },
+    onSelectTab: (group, path) => {
+      const tree = treeOf(group)!;
+      if (path.startsWith('file:') && findLeaf(tree, group)?.active !== path) recordActivity('focus', path.slice(5));
+      commitFor(group, mapLeaf(tree, group, leaf => ({ ...leaf, active: path })));
+      setFocusLeaf(group);
+    },
     onCloseTab: (group, path) => run(() => paneActions.current.closeTab(group, path)),
     onTogglePin: (group, path) => paneActions.current.togglePinTab(group, path),
     onCloseGroup: group => run(() => paneActions.current.closeGroup(group))
-  }), [settings, gitVersion, project?.id, call, watchFiles, setSettings, report]);
+  }), [settings, gitVersion, project?.id, call, watchFiles, setSettings, report, recordActivity]);
   const chatCtx = useMemo<ChatCtx>(() => ({
-    call, settings, root: project?.root ?? root, projectId: project?.id ?? '', onTitle, onOpenSettings, onSettingsChange: setSettings, fail: report,
+    call, recordActivity, settings, root: project?.root ?? root, projectId: project?.id ?? '', onTitle, onOpenSettings, onSettingsChange: setSettings, fail: report,
     worktreeMerge, dismissWorktreeMerge: id => setWorktreeMerge(current => current?.id === id ? null : current),
     startWorktreeMerge: (request, message) => { void paneActions.current.startWorktreeMerge(request, message); },
     isWorktreeMerging: worktreeMergeRunning,
@@ -1692,7 +1718,7 @@ ${where}`, [
     importCliChat: (sessionId, from, agent) => paneActions.current.importCliChat(sessionId, from, agent),
     switchAgent: (id, agent, forget) => paneActions.current.switchChatAgent(id, agent, forget).catch(cause => { report(cause); return false; }),
     subscribe: (id, handler) => { chatBus.current.set(id, handler); return () => { if (chatBus.current.get(id) === handler) chatBus.current.delete(id); }; }
-  }), [call, settings, root, project?.root, project?.id, onTitle, onOpenSettings, setSettings, report, paneTabs, worktreeMerge, mergeNotices]);
+  }), [call, settings, root, project?.root, project?.id, onTitle, onOpenSettings, setSettings, report, paneTabs, worktreeMerge, mergeNotices, recordActivity]);
   const { live, cwds } = useMemo(() => {
     const terminals = project?.terminals ?? [];
     return {
@@ -1822,38 +1848,51 @@ ${where}`, [
     {tab.pane ? <Panes {...paneProps} tabId={tab.id} pane={tab.pane} visible={active && tab.id === activeTab} onLayout={commitTab} focus={tab.id === activeTab ? focus : ''} zoom={mobileZoom(tab)} />
       : <Launchers onModeChange={onModeChange} shell={settings.terminalShell} mode={settings.defaultMode} title="새 탭" autoFocus hidden={hiddenAgents} nudge={settings.chatTipPending} onLaunch={command => run(() => launch(command, 'split'))} />}
   </div>)}</div>;
+  const projectName = basename(project.root.replace(/\\/g, '/'));
+  const newTabButton = <div className="split-button">
+    <button ref={compactHeader ? launcherButton : undefined} className="bar-button new-tab" aria-label="새 터미널 탭" onClick={() => run(() => newTab())}><Icon name="plus" /><span>새 탭</span></button>
+    {!compactHeader && <button ref={launcherButton} className="bar-button caret" data-tip={withKey('새 탭 종류 선택', showAppKey(appKeysOf(settings), 'launcher'))} aria-label="새 탭 종류 선택" aria-haspopup="dialog" aria-expanded={menuOpen} onPointerDown={event => { if (menuOpen) event.preventDefault(); }} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setMenuOpen(true); } }} onClick={() => { if (menuOpen) closeLauncherMenu(); else setMenuOpen(true); }}><Icon name="chevronDown" size={14} /></button>}
+    {menuOpen && <><button className="context-dismiss" aria-label="메뉴 닫기" tabIndex={-1} onClick={closeLauncherMenu} />
+      <LauncherMenu mode={settings.defaultMode} items={launchers} nudge={settings.chatTipPending} consoles={tabPlugins(pluginsState?.plugins).map(({ plugin, command, detail }) => ({ id: plugin.id!, name: plugin.name, icon: <PluginIcon plugin={plugin} size={18} />, command, detail }))} onModeChange={onModeChange} onClose={closeLauncherMenu} onLaunch={command => { closeLauncherMenu(); run(() => launch(command, 'tab')); }} /></>}
+  </div>;
+  const settingsButton = <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : cliUpdates ? '설정 (CLI 업데이트 가능)' : '설정'} dot={pluginUpdates > 0 || cliUpdates > 0} keys={showAppKey(appKeysOf(settings), 'settings')} className="bar-icon" onClick={onOpenSettings} />;
+  const panelActions = <>
+    <button className={`bar-button ${!noGit && gitOpen ? 'on' : ''}`} data-tip={noGit ? 'Git 저장소가 없습니다.' : `Git 커밋 그래프 (${showAppKey(appKeysOf(settings), 'gitLog')})`} aria-label="Git 커밋 그래프" aria-disabled={noGit || undefined} disabled={compactHeader && noGit} aria-pressed={noGit ? undefined : gitOpen} style={noGit ? { opacity: 0.4, cursor: 'default', background: 'transparent', color: 'var(--muted)' } : undefined} onPointerEnter={noGit ? undefined : preloadMonaco} onFocus={noGit ? undefined : preloadMonaco} onClick={() => { if (noGit) setGitNote(true); else toggleGit(); }}>
+      <Icon name="graph" />{compactHeader && <span>Git 커밋 그래프{noGit && <small>Git 저장소 없음</small>}</span>}{!compactHeader && (git.additions > 0 || git.deletions > 0) && <span className="diffstat"><ins>+{git.additions}</ins><del>−{git.deletions}</del></span>}</button>{!compactHeader && gitNote && noGit && <span className="bar-note" role="status">Git 저장소가 없는 폴더예요. 터미널에서 git init 을 하면 커밋 그래프를 쓸 수 있어요.</span>}
+    <button className={`bar-button ${feedbackOpen && !errorsOpen ? 'on' : ''}`} data-tip={`${withKey('피드백 요청', showAppKey(appKeysOf(settings), 'feedback'))}${newsCount ? ', 처리 상태가 바뀐 피드백이 있어요' : ''}`} aria-label="피드백 요청" aria-pressed={feedbackOpen && !errorsOpen} onClick={toggleFeedback}><Icon name="feedback" />{compactHeader && <span>피드백 요청</span>}{newsCount > 0 && <i className="feedback-dot bar-news" aria-hidden="true" />}</button>
+    {onOpenRemotePc && <button className="bar-button" data-tip="다른 PC에 접속" aria-label="다른 PC에 접속" onClick={onOpenRemotePc}><Icon name="laptop" />{compactHeader && <span>다른 PC에 접속</span>}</button>}
+    {headerPlugins.map(plugin => <button key={plugin.id} className={`bar-button ${pluginShown?.id === plugin.id ? 'on' : ''}`} data-tip={`플러그인: ${plugin.name}`} aria-label={plugin.name} aria-pressed={pluginShown?.id === plugin.id} onClick={() => togglePlugin(plugin.id!)}><PluginIcon plugin={plugin} />{compactHeader && <span>{plugin.name}</span>}</button>)}
+    <ErrorTabButton scope={root} pressed={errorsOpen} onClick={toggleErrors} showLabel={compactHeader} />
+    {compactHeader ? <button type="button" className="bar-button" onClick={onOpenUsage}><Icon name="chart" /><span>사용 기록</span></button> : <IconButton icon="chart" tip="header" label="사용 기록" className="bar-icon" onClick={onOpenUsage} />}
+  </>;
   return <main className={`app ${settings.dimInactivePanes ? 'dim-inactive' : ''}`} hidden={!active}>
-    <header className="tabbar" data-feedback-region="상단 바" ref={topBar}>
-      {mobile && <IconButton icon="panelLeft" className="bar-icon mobile-menu" label="프로젝트와 탭" tip="header" dot={false} onClick={() => setDrawer(open => !open)} />}
-      <div className="split-button">
-        <button className="bar-button new-tab" aria-label="새 터미널 탭" onClick={() => run(() => newTab())}><Icon name="plus" /><span>새 탭</span></button>
-        <button ref={launcherButton} className="bar-button caret" data-tip={withKey('새 탭 종류 선택', showAppKey(appKeysOf(settings), 'launcher'))} aria-label="새 탭 종류 선택" aria-haspopup="dialog" aria-expanded={menuOpen} onPointerDown={event => { if (menuOpen) event.preventDefault(); }} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setMenuOpen(true); } }} onClick={() => { if (menuOpen) closeLauncherMenu(); else setMenuOpen(true); }}><Icon name="chevronDown" size={14} /></button>
-        {menuOpen && <><button className="context-dismiss" aria-label="메뉴 닫기" tabIndex={-1} onClick={closeLauncherMenu} />
-          <LauncherMenu mode={settings.defaultMode} items={launchers} nudge={settings.chatTipPending} consoles={tabPlugins(pluginsState?.plugins).map(({ plugin, command, detail }) => ({ id: plugin.id!, name: plugin.name, icon: <PluginIcon plugin={plugin} size={18} />, command, detail }))} onModeChange={onModeChange} onClose={closeLauncherMenu} onLaunch={command => { closeLauncherMenu(); run(() => launch(command, 'tab')); }} /></>}
-      </div>
-      <button type="button" className="icon-btn bar-icon" data-tip="프로젝트 파일 트리" aria-label="프로젝트 파일 트리" aria-pressed={treeOpen} onClick={() => setTreeOpen(value => !value)}>
-        <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V6a1 1 0 0 1 1-1h4l3 3m0 3V4h5l3 3v4m-5-3h2M3 19l3-8h15l-3 8Z" /></svg>
-      </button>
-      <span className="drag-space" />
-      {mobile
-        // A phone has no room for a search field and no title bar: the project's name, branch and folder sit here, and tapping them searches.
-        ? <button className="palette-button m-title" onClick={() => run(openPalette)} aria-label={`${basename(project.root.replace(/\\/g, '/'))}, 명령 팔레트`}>
-          <span className="m-title-name">{basename(project.root.replace(/\\/g, '/'))}</span>
+    <header className="tabbar" data-feedback-region="상단 바" ref={topBar} data-mobile={compactHeader || undefined}>
+      {compactHeader ? <>
+        <div className="m-title">
+          <span className="m-title-name">{projectName}</span>
           <span className="m-title-sub"><Icon name="branch" size={11} />{git.branch || '브랜치 없음'}<i aria-hidden="true">, </i>{shortPath(project.root)}</span>
+        </div>
+        {newTabButton}
+        <button type="button" className="icon-btn bar-icon mobile-tools-toggle" aria-label="작업 메뉴" popoverTarget={mobileTools}><Icon name="menu" /></button>
+        {settingsButton}
+        <nav id={mobileTools} className="menu mobile-tools" popover="auto" aria-label="작업 메뉴"
+          onClickCapture={event => { if ((event.target as Element).closest('button:not(:disabled)')) event.currentTarget.hidePopover(); }}>
+          {mobile && <button type="button" className="bar-button" onClick={() => setDrawer(true)}><Icon name="panelLeft" /><span>프로젝트와 탭</span></button>}
+          <button type="button" className="bar-button" onClick={() => run(openPalette)}><Icon name="search" /><span>명령 팔레트</span></button>
+          {!readOnly && <button type="button" className="bar-button" onClick={() => setMenuOpen(true)}><Icon name="plus" /><span>새 탭 종류 선택</span></button>}
+          <button type="button" className="bar-button" aria-pressed={treeOpen} onClick={() => setTreeOpen(value => !value)}><Icon name="folderOpen" /><span>프로젝트 파일 트리</span></button>
+          {panelActions}
+        </nav>
+      </> : <>
+        {newTabButton}
+        <button type="button" className="icon-btn bar-icon" data-tip="프로젝트 파일 트리" aria-label="프로젝트 파일 트리" aria-pressed={treeOpen} onClick={() => setTreeOpen(value => !value)}>
+          <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V6a1 1 0 0 1 1-1h4l3 3m0 3V4h5l3 3v4m-5-3h2M3 19l3-8h15l-3 8Z" /></svg>
         </button>
-        : <button className="palette-button" onClick={() => run(openPalette)} aria-label="명령 팔레트"><Icon name="search" /><span>{basename(project.root.replace(/\\/g, '/'))}</span><kbd>{showAppKey(appKeysOf(settings), 'palette')}</kbd></button>}
-      {/* One joined group like the split button on the left: each tool reads as its own button, with no loose gaps between them. */}
-      {!mobile && schedHere && <QuickBar state={sched.state} where="top" roots={schedRoots} />}
-      <div className="bar-tools" role="group" aria-label="패널과 설정">
-      <button className={`bar-button ${!noGit && gitOpen ? 'on' : ''}`} data-tip={noGit ? 'Git 저장소가 없습니다.' : `Git 커밋 그래프 (${showAppKey(appKeysOf(settings), 'gitLog')})`} aria-label="Git 커밋 그래프" aria-disabled={noGit || undefined} aria-pressed={noGit ? undefined : gitOpen} style={noGit ? { opacity: 0.4, cursor: 'default', background: 'transparent', color: 'var(--muted)' } : undefined} onPointerEnter={noGit ? undefined : preloadMonaco} onFocus={noGit ? undefined : preloadMonaco} onClick={() => { if (noGit) setGitNote(true); else toggleGit(); }}>
-        <Icon name="graph" />{(git.additions > 0 || git.deletions > 0) && <span className="diffstat"><ins>+{git.additions}</ins><del>−{git.deletions}</del></span>}</button>{gitNote && noGit && <span className="bar-note" role="status">Git 저장소가 없는 폴더예요. 터미널에서 git init 을 하면 커밋 그래프를 쓸 수 있어요.</span>}
-      <button className={`bar-button ${feedbackOpen && !errorsOpen ? 'on' : ''}`} data-tip={`${withKey('피드백 요청', showAppKey(appKeysOf(settings), 'feedback'))}${newsCount ? ', 처리 상태가 바뀐 피드백이 있어요' : ''}`} aria-label="피드백 요청" aria-pressed={feedbackOpen && !errorsOpen} onClick={toggleFeedback}><Icon name="feedback" />{newsCount > 0 && <i className="feedback-dot bar-news" aria-hidden="true" />}</button>
-      {onOpenRemotePc && <button className="bar-button" data-tip="다른 PC에 접속" aria-label="다른 PC에 접속" onClick={onOpenRemotePc}><Icon name="laptop" /></button>}
-      {headerPlugins.map(plugin => <button key={plugin.id} className={`bar-button ${pluginShown?.id === plugin.id ? 'on' : ''}`} data-tip={`플러그인: ${plugin.name}`} aria-label={plugin.name} aria-pressed={pluginShown?.id === plugin.id} onClick={() => togglePlugin(plugin.id!)}><PluginIcon plugin={plugin} /></button>)}
-      <ErrorTabButton scope={root} pressed={errorsOpen} onClick={toggleErrors} />
-      <IconButton icon="chart" tip="header" label="사용 기록" className="bar-icon" onClick={onOpenUsage} />
-      <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : cliUpdates ? '설정 (CLI 업데이트 가능)' : '설정'} dot={pluginUpdates > 0 || cliUpdates > 0} keys={showAppKey(appKeysOf(settings), 'settings')} className="bar-icon" onClick={onOpenSettings} />
-      </div>
+        <span className="drag-space" />
+        {schedHere && <QuickBar state={sched.state} where="top" roots={schedRoots} />}
+        <button className="palette-button" onClick={() => run(openPalette)} aria-label="명령 팔레트"><Icon name="search" /><span>{projectName}</span><kbd>{showAppKey(appKeysOf(settings), 'palette')}</kbd></button>
+        <div className="bar-tools" role="group" aria-label="패널과 설정">{panelActions}{settingsButton}</div>
+      </>}
     </header>
     <ErrorToast scope={root} active={active} />
     <SchedRootContext.Provider value={root}><div className="workbench">

@@ -12,9 +12,9 @@ const runNode = `${process.platform === 'win32' ? '& ' : ''}"${process.execPath}
 const WebSocket = createRequire(new URL('../apps/local-server/package.json', import.meta.url))('ws');
 const git = (cwd, ...args) => new Promise((resolve, reject) => spawn('git', args, { cwd, stdio: 'ignore' }).on('exit', code => code ? reject(new Error(`git ${args}`)) : resolve()));
 
-async function boot(t, extraEnv = {}, { ipc = false } = {}) {
+async function boot(t, extraEnv = {}, { ipc = false, execArgs = [] } = {}) {
   const data = await mkdtemp(join(tmpdir(), 'ade-data-')), repo = await realpath(await mkdtemp(join(tmpdir(), 'ade-repo-')));
-  const child = spawn(process.execPath, ['apps/local-server/src/index.js'], { env: { ...process.env, ...extraEnv, ADE_PORT: '0', ADE_DATA_DIR: data, ADE_PTY_ENDPOINT: '', ADE_PTY_TOKEN: '' }, stdio: ['ignore', 'pipe', 'inherit', ...(ipc ? ['ipc'] : [])] });
+  const child = spawn(process.execPath, [...execArgs, 'apps/local-server/src/index.js'], { env: { ...process.env, ...extraEnv, ADE_PORT: '0', ADE_DATA_DIR: data, ADE_PTY_ENDPOINT: '', ADE_PTY_TOKEN: '' }, stdio: ['ignore', 'pipe', 'inherit', ...(ipc ? ['ipc'] : [])] });
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) {
       const exited = new Promise(resolve => child.once('exit', resolve));
@@ -46,6 +46,68 @@ async function boot(t, extraEnv = {}, { ipc = false } = {}) {
   const project = await api('project/open', { path: repo });
   return { origin, cookie, api, repo, data, child, projectId: project.id, call: (action, body, expected) => api(action, { projectId: project.id, ...body }, expected) };
 }
+
+test('WakaTime accepts explicit local and remote activity, while file reads never enqueue it', async t => {
+  const fixture = await mkdtemp(join(tmpdir(), 'ade-wakatime-api-'));
+  t.after(() => rm(fixture, { recursive: true, force: true }));
+  const log = join(fixture, 'cli.jsonl');
+  const preload = `
+    import fs from 'node:fs';
+    import childProcess from 'node:child_process';
+    import { syncBuiltinESMExports } from 'node:module';
+    import { basename } from 'node:path';
+    import { PassThrough } from 'node:stream';
+    const isWakaTime = file => /^wakatime-cli(?:\\.exe)?$/.test(basename(file));
+    const { existsSync } = fs, { execFile } = childProcess;
+    fs.existsSync = file => (typeof file === 'string' && isWakaTime(file)) || existsSync(file);
+    childProcess.execFile = (file, ...params) => {
+      if (!isWakaTime(file)) return execFile(file, ...params);
+      const [args, , callback] = params;
+      const stdin = new PassThrough();
+      let input = '';
+      stdin.setEncoding('utf8');
+      stdin.on('data', chunk => { input += chunk; });
+      stdin.on('end', () => {
+        fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, input }) + '\\n');
+        callback(null, '');
+      });
+      return { stdin };
+    };
+    syncBuiltinESMExports();
+  `;
+  const url = `data:text/javascript;base64,${Buffer.from(preload).toString('base64')}`;
+  const { api, call, child, repo, projectId } = await boot(t, {}, { ipc: true, execArgs: ['--import', url] });
+  await api('app/state', { state: { version: 1, openProjects: [{ id: projectId, root: repo }], activeProjectId: projectId, settings: { wakatime: true } } });
+  await call('files/read', { path: 'src/b.ts' });
+  await writeFile(join(repo, 'src', 'b.ts'), 'updated externally');
+  await call('files/read', { path: 'src/b.ts' });
+  await call('wakatime/activity', { kind: 'save', path: 'src/../a.txt' }, 400);
+  await call('wakatime/activity', { kind: 'save', path: 'a.txt' });
+
+  const address = { type: 'plugin/workspace', plugin: 'mooner-remote', apiVersion: 3, generation: 'test', session: 'test' };
+  const response = new Promise(resolve => {
+    const receive = message => {
+      if (message.op !== 'api-result' || message.id !== 42) return;
+      child.off('message', receive);
+      resolve(message);
+    };
+    child.on('message', receive);
+    child.send({ ...address, op: 'open' });
+    child.send({ ...address, op: 'api', id: 42, action: 'wakatime/activity', input: { projectId, kind: 'file', path: 'src/b.ts' } });
+  });
+  assert.equal((await response).ok, true);
+
+  const exited = new Promise(resolve => child.once('exit', resolve));
+  child.send({ type: 'shutdown' });
+  await exited;
+  const cli = (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(cli.length, 1);
+  assert.equal(cli[0].args[1], join(repo, 'src', 'b.ts'));
+  assert.ok(!cli[0].args.includes('--write'));
+  const [saved] = JSON.parse(cli[0].input);
+  assert.equal(saved.entity, join(repo, 'a.txt'));
+  assert.equal(saved.is_write, true);
+});
 
 test('chat/send passes a large pasted log to the CLI by temporary file, then deletes it at shutdown', { skip: process.platform === 'win32' }, async t => {
   const tmp = await mkdtemp(join(tmpdir(), 'ade-chat-text-api-'));

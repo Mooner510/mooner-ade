@@ -68,12 +68,12 @@ export function ErrorToast({ scope, active = true }: { scope: string; active?: b
   </div>;
 }
 
-export function ErrorTabButton({ scope, pressed, onClick, className = '' }: { scope: string; pressed: boolean; onClick(): void; className?: string }) {
+export function ErrorTabButton({ scope, pressed, onClick, className = '', showLabel = false }: { scope: string; pressed: boolean; onClick(): void; className?: string; showLabel?: boolean }) {
   const { items } = useLog(scope);
   // Only there once something failed (or while its panel is open, so clearing the list does not pull the button out from under the pointer).
   if (!items.length && !pressed) return null;
   return <button type="button" data-error-scope={scope} className={`bar-button error-tab ${pressed ? 'on' : ''} ${items.length ? 'hot' : ''} ${className}`} title="오류" aria-label={items.length ? `오류 ${items.length}개` : '오류'} aria-pressed={pressed} onClick={onClick}>
-    <Icon name="error" />{items.length > 0 && <span className="error-count">{items.length}</span>}
+    <Icon name="error" />{showLabel && <span>오류</span>}{items.length > 0 && <span className="error-count">{items.length}</span>}
   </button>;
 }
 
