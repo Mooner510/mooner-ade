@@ -1,8 +1,13 @@
 /* The orchestration mode (docs/ORCHESTRATOR.md). Gutters: 12px outside, 14px inside a card. */
 
 /* ---- sidebar: the switch between the two screens, and the orchestrators ---- */
-.mode-switch { flex: none; display: flex; gap: 2px; margin: 0 8px 10px; padding: 2px; border-radius: 9px; background: var(--surface); border: 1px solid var(--border); }
-.mode-switch [role=tab] { flex: 1 1 0; min-width: 0; height: 26px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 0 6px; border: 0; border-radius: 7px; color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.mode-switch { container-type: inline-size; flex: none; display: flex; gap: 2px; margin: 0 8px 10px; padding: 2px; border-radius: 9px; background: var(--surface); border: 1px solid var(--border); }
+.mode-switch [role=tab] { flex: 1 1 auto; min-width: 30px; height: 26px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 0 6px; border: 0; border-radius: 7px; color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+/* The tab in front is as wide as its name; the others are just their icon (a word cannot be squeezed into a third of the sidebar). A name too long for a narrow sidebar is cut with an ellipsis, never drawn outside the pill. */
+.mode-switch [role=tab]:not(:has(.mode-label)) { flex: 0 0 34px; padding: 0; }
+.mode-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Narrower than the longest name needs (the sidebar dragged to its minimum): icons only, the name is on hover; an ellipsis ("오…") would read worse than no word. */
+@container (max-width: 190px) { .mode-label { display: none; } .mode-switch [role=tab] { flex: 1 1 0; padding: 0; } .mode-switch [role=tab]:not(:has(.mode-label)) { flex: 1 1 0; } }
 .mode-switch [role=tab]:hover { color: var(--fg); background: var(--hover); }
 .mode-switch [role=tab][aria-selected=true] { color: var(--fg); background: var(--raised); box-shadow: 0 0 0 1px var(--border-strong); }
 .mode-switch [role=tab][aria-selected=true] .icon { color: var(--accent); }
