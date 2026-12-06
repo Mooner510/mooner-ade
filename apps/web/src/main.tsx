@@ -905,9 +905,9 @@ function Shell() {
         </div>
         : <div className="mode-switch" role="tablist" aria-label="모드">
           {/* Three screens do not fit as words in the sidebar: the one in front is named, the others are their icons (named on hover). */}
-          <button type="button" role="tab" aria-selected={mode === 'ade'} aria-label="ADE" data-tip="ADE" onClick={() => setMode('ade')}><Icon name="layers" size={14} />{(mode === 'ade' || !(orchHere && schedHere)) && 'ADE'}</button>
-          {orchHere && <button type="button" role="tab" aria-selected={orchestrating} aria-label="오케스트레이션" data-tip="오케스트레이션" onClick={() => setMode('orchestration')}><Icon name="hub" size={14} />{(orchestrating || !schedHere) && '오케스트레이션'}{orchNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${orchNeeds}개`}>{orchNeeds}</em>}</button>}
-          {schedHere && <button type="button" role="tab" aria-selected={scheduling} aria-label="스케줄러" data-tip="스케줄러" onClick={() => setMode('scheduler')}><Icon name="clock" size={14} />{(scheduling || !orchHere) && '스케줄러'}</button>}
+          <button type="button" role="tab" aria-selected={mode === 'ade'} aria-label="ADE" data-tip="ADE" onClick={() => setMode('ade')}><Icon name="layers" size={14} />{(mode === 'ade' || !(orchHere && schedHere)) && <span className="mode-label">ADE</span>}</button>
+          {orchHere && <button type="button" role="tab" aria-selected={orchestrating} aria-label="오케스트레이션" data-tip="오케스트레이션" onClick={() => setMode('orchestration')}><Icon name="hub" size={14} />{(orchestrating || !schedHere) && <span className="mode-label">오케스트레이션</span>}{orchNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${orchNeeds}개`}>{orchNeeds}</em>}</button>}
+          {schedHere && <button type="button" role="tab" aria-selected={scheduling} aria-label="스케줄러" data-tip="스케줄러" onClick={() => setMode('scheduler')}><Icon name="clock" size={14} />{(scheduling || !orchHere) && <span className="mode-label">스케줄러</span>}</button>}
         </div>)}
       <div className={`projects-head${scheduling ? ' sched-head' : ''}`}>
         {!compact && <strong>{orchestrating ? '오케스트레이터' : scheduling ? 'Command' : '프로젝트'}</strong>}<span className="spacer" />

@@ -19,7 +19,7 @@
 
 /* welcome and overview */
 .sched-welcome { margin: auto; max-width: 440px; padding: 32px 24px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; color: var(--muted); }
-.sched-welcome .icon { color: var(--accent); }
+.sched-welcome > .icon { color: var(--accent); } /* only the clock: with `.icon` alone the + inside the accent-filled button took the accent colour too and vanished */
 .sched-welcome h2 { color: var(--fg); }
 .sched-welcome p { margin: 0 0 6px; line-height: 1.55; font-size: 13px; }
 .sched-welcome button { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; }
