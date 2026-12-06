@@ -366,7 +366,6 @@ function Shell() {
   const [settings, setSettings] = useState<Settings>(defaultSettings), [settingsOpen, setSettingsOpen] = useState<false | 'default' | 'plugins' | 'claude' | 'codex' | 'cursor'>(false), [changelogOpen, setChangelogOpen] = useState(false), [usageOpen, setUsageOpen] = useState(false), [remotePcOpen, setRemotePcOpen] = useState(false), [changelogUnread, setChangelogUnread] = useState(hasUnreadChangelog), [animTip, setAnimTip] = useState(false);
   const settingsRef = useRef(settings); settingsRef.current = settings;
   const touringRef = useRef(false);
-  const [changelogPending, setChangelogPending] = useState(false);
   // The first time the window leaves the foreground, say that animations pause and where to keep them running.
   useEffect(() => {
     const onBlur = () => window.setTimeout(() => {
@@ -383,12 +382,11 @@ function Shell() {
   const checkChangelog = useCallback((existingUser: boolean) => {
     const desktop = (window as unknown as { adeDesktop?: { appInfo?(): Promise<{ version: string }> } }).adeDesktop;
     void (desktop?.appInfo?.().then(info => info.version, () => undefined) ?? Promise.resolve(undefined)).then(version => {
-      const updated = syncChangelogVersion(version ?? changelogVersions[0] ?? '0.0.0', undefined, existingUser ? LEGACY_CHANGELOG_VERSION : undefined);
-      const unread = hasUnreadChangelog();
-      setChangelogUnread(unread);
-      // `changelogDue`: this start is not the update itself, but an earlier start that did not get to show the notes (closed during the tour) left them due.
-      // A phone keeps no record of what it has read, so it would open the notes on every visit; it shows them only when asked.
-      if (unread && (updated || changelogDue()) && !isRemote) { setChangelogDue(true); setChangelogPending(true); }
+      syncChangelogVersion(version ?? changelogVersions[0] ?? '0.0.0', undefined, existingUser ? LEGACY_CHANGELOG_VERSION : undefined);
+      setChangelogUnread(hasUnreadChangelog());
+      // The notes never open by themselves after an update (they stopped the user's work): the red dot on the 변경 내역 button says there is something new.
+      // A record left by an older version that still meant to open them is cleared.
+      if (changelogDue()) setChangelogDue(false);
     });
   }, []);
   const shell = useRef<HTMLDivElement>(null);
@@ -786,10 +784,10 @@ function Shell() {
   // A remote window never runs the tutorial.
   const touring = booted && !settings.onboarded && !isRemote;
   touringRef.current = touring;
-  // Every card the app starts by itself waits its turn (notices.ts): the tour, then the changelog after an update, the Git card, the Chat card, this tip, the pointers. A card floats over the
+  // Every card the app starts by itself waits its turn (notices.ts): the tour, the changelog when the user opens it, the Git card, the Chat card, this tip, the pointers. A card floats over the
   // window with a very light blur behind it (Spotlight) that leaves the element it is about sharp.
   useNotice('tour', touring || splash);
-  useNotice('changelog', changelogPending || changelogOpen);
+  useNotice('changelog', changelogOpen);
   const animCardLife = useExit(Boolean(useTipNotice('bg-anim', [['bganim', animTip && settings.tips && !settings.animateInBackground]])));
   const animCard = <BgAnimTip closing={animCardLife.closing} onOpenSettings={() => { setAnimTip(false); setSettingsOpen('default'); }} onDone={() => setAnimTip(false)} />;
   const animTipCard = animCardLife.mounted && <>{<Spotlight target='button[aria-label="설정"]' closing={animCardLife.closing} />}{createPortal(animCard, document.body)}</>;
@@ -812,12 +810,6 @@ function Shell() {
   // Ending the tour plays the launch animation over it; the tour is removed once the splash has covered it.
   const [skippedTour, setSkippedTour] = useState(false);
   const tourHintShown = useTipNotice('tour-hint', [['tourhint', skippedTour && settings.tips && entries.length > 0 && !touring && !splash]]);
-  // After an update, open the notes once the tour and the launch splash are out of the way. Opening marks that version viewed, so the next launch stays quiet.
-  useEffect(() => {
-    if (!changelogPending || !booted || touring || splash) return;
-    setChangelogPending(false); setChangelogDue(false);
-    setChangelogOpen(true);
-  }, [changelogPending, booted, touring, splash]);
   // Seeing the tour to its end means seeing its Git graph step, which is what the one-time Git card says; skipping it does not (the card stays for that person).
   const finishTour = (skipped?: boolean) => { if (skipped) setSkippedTour(true); setSplash(true); setTimeout(() => setSettings(previous => ({ ...previous, onboarded: true, tourVersion: TOUR_VERSION, ...(skipped ? {} : { gitTipPending: false }) })), 450); };
   const tutorial = <>{touring && <Suspense fallback={null}><Tutorial settings={settings} onSettings={setSettings} setup={!onboardedOnce.current} onDone={finishTour} /></Suspense>}{splash && <Splash onDone={() => setSplash(false)} />}</>;

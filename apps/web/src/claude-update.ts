@@ -1,4 +1,4 @@
-// No React components here (the notice is ClaudeUpdateNotice.tsx); the hooks only read the stores.
+// No React components here (the settings row is ClaudeUpdateNotice.tsx); the hooks only read the stores.
 import { useSyncExternalStore } from 'react';
 import { api } from './api';
 
@@ -9,14 +9,11 @@ export type CliStatus = { installed: boolean; current: string | null; latest: st
 export type UpdateRun = { phase: 'idle' | 'running' | 'done' | 'failed'; message?: string; before?: string | null; after?: string | null; changed?: boolean };
 type Snapshot = { status: CliStatus | null; run: UpdateRun };
 
-const SNOOZE_MS = 12 * 60 * 60_000;
-
 function createUpdateStore(agent: CliAgent) {
   let snapshot: Snapshot = { status: null, run: { phase: 'idle' } };
   const listeners = new Set<() => void>();
   let timer = 0;
   const set = (next: Partial<Snapshot>) => { snapshot = { ...snapshot, ...next }; listeners.forEach(listener => listener()); };
-  const skipped = `ade.${agent}UpdateSnoozeUntil`;
 
   let checkedAt = 0;
   async function check(force = false) {
@@ -55,9 +52,6 @@ function createUpdateStore(agent: CliAgent) {
       } catch (error) { set({ run: { phase: 'failed', message: error instanceof Error ? error.message : String(error) } }); }
     },
     dismiss: () => set({ run: { phase: 'idle' } }),
-    snoozed: () => { try { return Number(localStorage.getItem(skipped)) > Date.now(); } catch { return false; } },
-    // "나중에" hides the notice for 12 hours, whatever the version; the periodic check re-renders it once the time is up.
-    snooze: () => { try { localStorage.setItem(skipped, String(Date.now() + SNOOZE_MS)); } catch { /* private mode */ } set({}); },
   };
 }
 
@@ -66,5 +60,10 @@ const stores = { claude: createUpdateStore('claude'), codex: createUpdateStore('
 export function useCliUpdate(agent: CliAgent) {
   const store = stores[agent];
   const snapshot = useSyncExternalStore(store.subscribe, store.get);
-  return { ...snapshot, update: store.update, dismiss: store.dismiss, snoozed: store.snoozed, snooze: store.snooze };
+  return { ...snapshot, update: store.update, dismiss: store.dismiss };
+}
+// How many of the CLIs have a newer release: a dot on the settings button, never a notice in the chats.
+export function useCliUpdateCount() {
+  const claude = useSyncExternalStore(stores.claude.subscribe, stores.claude.get), codex = useSyncExternalStore(stores.codex.subscribe, stores.codex.get);
+  return Number(Boolean(claude.status?.outdated)) + Number(Boolean(codex.status?.outdated));
 }

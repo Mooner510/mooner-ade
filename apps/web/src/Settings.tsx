@@ -11,6 +11,7 @@ import { chatKeyGroup } from './chat-key-guide';
 import { Icon, IconButton, type IconName } from './Icon';
 import { HubSignIn, PluginSettings, canListRemotePlugins, pluginsBridge, usePluginUpdateCount, usePluginsState } from './PluginSettings';
 import { useShells } from './shells';
+import { CliUpdateRow } from './ClaudeUpdateNotice';
 import { useMissingAgents } from './installed-agents';
 import { Dropdown, Modal } from './views';
 import { playSound, soundIds, sounds } from './sound';
@@ -778,6 +779,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection = 'a
     {tab === 'claude' && argsRow('claude', 'claudeArgs', '--model opus')}
     {tab === 'codex' && argsRow('codex', 'codexArgs', '--model gpt-5')}
     {tab === 'cursor' && argsRow('cursor', 'cursorArgs', '--model auto')}
+    {tab !== 'cursor' && !device && <Row title="CLI 버전" hint="새 버전이 나오면 설정 버튼에 점이 찍힙니다. 이미 열린 채팅과 터미널은 시작할 때의 버전을 그대로 씁니다."><CliUpdateRow agent={tab} /></Row>}
     <ChatAuthSettings agent={tab} />
     <h4 className="setting-group">알림</h4>
     <Row title="이 에이전트의 알림" hint="끄면 이 에이전트의 알림과 소리를 모두 끕니다. 알림 종류와 소리는 ‘공용’에서 정합니다.">{inList('agentsMuted', tab, `${agentNames[tab]} 알림`)}</Row>
