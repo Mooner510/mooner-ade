@@ -47,21 +47,32 @@
 .folder-picker-actions > button { min-height: 36px; padding: 0 14px; }
 
 /* ---- top bar ---- */
-.tabbar[data-mobile] { position: relative; height: calc(48px + env(safe-area-inset-top, 0px)); gap: 4px; padding: env(safe-area-inset-top, 0px) max(6px, var(--win-edge)) 0 max(6px, var(--win-left)) !important; }
-.m-title { flex: 1 1 auto; min-width: 0; padding: 0 6px; display: flex; flex-direction: column; gap: 2px; }
-.m-title-name, .m-title-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.m-title-name { color: var(--fg); font-size: 15px; font-weight: 600; line-height: 1.2; }
-.m-title-sub { color: var(--muted); font-size: 11.5px; line-height: 1.25; }
-.m-title-sub > .icon { vertical-align: text-bottom; margin-right: 3px; }
-.m-title-sub > i { font-style: normal; opacity: .6; margin-inline: 2px; }
-.tabbar[data-mobile] > .bar-icon, .tabbar[data-mobile] .split-button > .new-tab { flex: none; width: 40px; height: 40px; padding: 0; border-radius: 9px; }
+.tabbar[data-mobile] { position: relative; height: calc(44px + env(safe-area-inset-top, 0px)); gap: 4px; padding: env(safe-area-inset-top, 0px) max(6px, var(--win-edge)) 0 max(6px, var(--win-left)) !important; }
+.m-title { flex: none; max-width: 40%; padding: 0 6px; }
+.m-title-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-size: 15px; font-weight: 600; line-height: 1.2; }
+/* The sidebar button (projects and all tabs) and this project's tabs stay on the bar, the two most used things; a tap on a tab switches. */
+.m-project { flex: none; }
+.m-tabs { flex: 1 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 2px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.m-tabs::-webkit-scrollbar { display: none; }
+.m-tab { flex: none; max-width: 150px; display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 9px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12.5px; touch-action: manipulation; }
+.m-tab.on { background: var(--raised); color: var(--fg); box-shadow: inset 0 -2px 0 var(--accent); }
+.m-tab[data-agent="claude"] { --agent: var(--brand-claude); }
+.m-tab[data-agent="codex"] { --agent: var(--brand-codex); }
+.m-tab[data-agent="cursor"] { --agent: var(--brand-cursor); }
+.m-tab[data-agent] .folder-tab-mark { color: var(--agent); opacity: 1; }
+.m-tab[data-agent-state="working"] { color: var(--agent, var(--fg)); }
+.m-tab-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-working { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--agent, var(--accent)); animation: m-working 1.2s ease-in-out infinite; }
+@keyframes m-working { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .m-working { animation: none; } }
+.tabbar[data-mobile] > .bar-icon, .tabbar[data-mobile] .split-button > .new-tab { flex: none; width: 36px; height: 36px; padding: 0; border-radius: 9px; }
 .tabbar[data-mobile] .split-button > .new-tab { border-right: 1px solid var(--border); }
 .tabbar[data-mobile] .new-tab > span:not(.icon) { display: none; }
 .tabbar[data-mobile] .split-button { position: static; }
 .tabbar[data-mobile] .launcher-menu { left: auto; right: max(6px, var(--win-edge)); }
 .mobile-tools-toggle { position: relative; }
 .tabbar:has(.mobile-tools :is(.error-tab.hot, .bar-news)) > .mobile-tools-toggle::after { content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; background: var(--error); border-radius: 50%; }
-.menu.mobile-tools { position: fixed; inset: calc(47px + env(safe-area-inset-top, 0px)) max(6px, var(--win-edge)) auto auto; margin: 0; width: min(248px, calc(100vw - 12px)); min-width: 0; max-height: calc(100dvh - 54px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); align-items: stretch; flex-wrap: nowrap; gap: 0; overflow: auto; overscroll-behavior: contain; color: var(--fg); }
+.menu.mobile-tools { position: fixed; inset: calc(43px + env(safe-area-inset-top, 0px)) max(6px, var(--win-edge)) auto auto; margin: 0; width: min(248px, calc(100vw - 12px)); min-width: 0; max-height: calc(100dvh - 54px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); align-items: stretch; flex-wrap: nowrap; gap: 0; overflow: auto; overscroll-behavior: contain; color: var(--fg); }
 .mobile-tools:not(:popover-open) { display: none; }
 .mobile-tools > button { flex: none; justify-content: flex-start; width: 100%; height: auto; min-height: 42px; color: inherit; white-space: normal; }
 .mobile-tools > button[aria-pressed=true] { background: var(--selected); }
