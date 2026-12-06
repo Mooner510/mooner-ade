@@ -93,8 +93,8 @@ test('output past the limit keeps its start and its end', { skip: !posix }, asyn
 test('a terminal run is titled after its Command, ends with its script, and leaves the tab open to read', { skip: !posix }, async t => {
   const opened = [];
   // A terminal without a pty: the program runs as given, its stdout is the tab's output, and the tab stays until it is closed.
-  const terminal = ({ file, args, cwd, env }) => {
-    const proc = spawn(file, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] }), tab = { proc, text: '' };
+  const terminal = ({ file, args, cwd, env, front }) => {
+    const proc = spawn(file, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] }), tab = { proc, text: '', front };
     opened.push(tab);
     return { projectId: 'p', id: `term-${opened.length}`, pid: proc.pid, onData: callback => proc.stdout.on('data', chunk => { tab.text += chunk; callback(String(chunk)); }), onExit: callback => proc.on('exit', code => callback({ exitCode: code })), close: () => proc.kill() };
   };
@@ -107,10 +107,17 @@ test('a terminal run is titled after its Command, ends with its script, and leav
   assert.match(tab.text, /\x1b\]0;인사\x07/, 'the tab is titled after the Command');
   assert.match(tab.text, /끝났습니다\(종료 코드 3\)/);
   assert.equal(tab.proc.exitCode, null, 'the tab is still open');
+  assert.equal(tab.front, true, 'the user pressed the button: the tab comes to the front');
   const log = await store.readOutput(command.id, run.id);
   assert.match(log, /반가워요/); assert.doesNotMatch(log, /633;ade-end/);
   tab.proc.stdin.end('\n');
   await until(() => tab.proc.exitCode !== null);
+  // A scheduled run never takes the user's focus: its tab is added behind.
+  const timed = await executor.start(command.id, { trigger: 'schedule' });
+  await until(async () => (await store.run(command.id, timed.id))?.status !== 'running');
+  assert.equal(opened[1].front, false);
+  opened[1].proc.stdin.end('\n');
+  await until(() => opened[1].proc.exitCode !== null);
 });
 
 test('only the last runs are kept, with their outputs', { skip: !posix }, async t => {

@@ -873,14 +873,14 @@ function schedNotify(notice) {
 }
 // A terminal tab for a Command that runs "in a terminal": in its project's window, else the window's active project. The script is the terminal's own
 // program, so the tab ends when the script does.
-async function schedTerminal({ root, cwd, file, args, env, title }) {
+async function schedTerminal({ root, cwd, file, args, env, title, front = false }) {
   const project = root ? await openProject(root) : projects.get(activeProjectId);
   if (!project || project.internal || project.headless) throw fault('NO_WINDOW', '터미널을 열 프로젝트가 없습니다. 프로젝트를 연 뒤 다시 실행하세요.', 409);
   if (project.terminals.size + project.openingTerminals >= 32) throw fault('TERMINAL_LIMIT', '프로젝트당 최대 32개 터미널을 지원합니다.');
   const id = randomUUID();
   const native = await project.runtime.terminal.open({ shell: file, cwd, args, env: { ConEmuANSI: 'ON', WT_SESSION: '', TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MoonerADE', ...env }, meta: { projectId: project.id, id, cwd, startedAt: Date.now() } });
   registerTerminal(project, id, native, cwd);
-  broadcast(project, { type: 'sched/terminal', id, cwd, title });
+  broadcast(project, { type: 'sched/terminal', id, cwd, title, background: !front });
   return { projectId: project.id, id, pid: native.pid, onData: callback => native.onData(callback), onExit: callback => native.onExit(callback), close: () => native.close() };
 }
 // One MCP tool call of an `ade` step, over the same HTTP endpoint a chat's agent uses. The built-in ADE control and agent bus plugins learn the

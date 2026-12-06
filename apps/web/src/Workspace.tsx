@@ -821,8 +821,9 @@ ${where}`, [
           // A plugin started a chat in this project (a header plugin's work): it shows up as a tab.
           // `background` (ADE control): the tab is added without moving the user to it; ade_focus does that.
           else if (message.type === 'plugin/chat') { if (!tabOf(message.id)) void takeOver(undefined, { ...chatLeaf(message.cwd, message.agent), id: message.id }, message.background === true); }
-          // A scheduler Command that runs "in a terminal" (docs/SCHEDULER.md): its terminal shows up as a tab in front.
-          else if (message.type === 'sched/terminal') { if (typeof message.id === 'string' && !tabOf(message.id)) void takeOver(undefined, { id: message.id, kind: 'terminal' }); }
+          // A scheduler Command that runs "in a terminal" (docs/SCHEDULER.md): its terminal shows up as a tab, in front only when the user pressed its button;
+          // a scheduled or agent-started run adds it behind, so what the user is typing never lands in the script's terminal.
+          else if (message.type === 'sched/terminal') { if (typeof message.id === 'string' && !tabOf(message.id)) void takeOver(undefined, { id: message.id, kind: 'terminal' }, message.background === true); }
           // The built-in ADE control plugin runs one of this window's own commands for an agent (new tab, split, a panel, a file, a rename).
           else if (message.type === 'ui/command') runUiCommand(message);
           // (Changed settings, `settings/changed`, are the whole window's: main.tsx useHub takes them, with or without a project open.)
