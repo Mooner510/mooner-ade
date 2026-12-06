@@ -42,7 +42,7 @@ import { importCursorCliSession, readCodexConversation, readCursorConversation }
 import { cursorConfigDir, forkCursorSession, listCursorSessions } from './cursor-sessions.js';
 import { createCursorModelCache } from './cursor-model-cache.js';
 import { readSessionStats, sessionFiles, withSubagents } from './chat-stats.js';
-import { chatFolder, openChatSession, listChatSessions, listCommands, collectCommandMetadata, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, fetchApiModelCatalog } from './chat.js';
+import { chatFolder, openChatSession, listChatSessions, listCommands, collectCommandMetadata, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, refreshModelCatalog, fetchApiModelCatalog } from './chat.js';
 import { DEFAULT_K, validMinK } from './chat-idle-compact.js';
 import { resolveTerminalCommand, spawnAgent } from './agent-spawn.js';
 import { readClaudeCache, transcriptOf } from './claude-cache.js';
@@ -3004,6 +3004,16 @@ await new Promise((resolve, reject) => { server.once('error', reject); server.li
 void ledger.backfill(dataRoot).catch(error => console.warn(`사용 기록을 소급하지 못했습니다: ${error.message}`));
 // The start-up probe starts a real cursor-agent (with every MCP server the user's Cursor config names). A test run boots many servers and needs none of it.
 if (!process.env.NODE_TEST_CONTEXT && process.env.ADE_NO_AGENT_PROBE !== '1') refreshCursorModels();
+// Claude's model list is the CLI's own catalog file, which only the running CLI refreshes: a model the account gained meanwhile (Mythos after a CVP approval) would stay
+// out of the picker until a chat happens to start the CLI. At start (a little later, so the window opens first) and then hourly, a stale catalog is refreshed by one short CLI start.
+if (!process.env.NODE_TEST_CONTEXT && process.env.ADE_NO_AGENT_PROBE !== '1') {
+  const syncClaudeCatalog = async () => {
+    if (chatEnv('claude')().ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY) return; // with an API key the list comes from the Models API (claudeCatalog)
+    if ((await refreshModelCatalog({ env: chatEnv('claude') })).status === 'refreshed') modelsProbe = null; // the next chat/models answer reads the new list
+  };
+  setTimeout(() => void syncClaudeCatalog(), 5000).unref();
+  setInterval(() => void syncClaudeCatalog(), 3_600_000).unref();
+}
 origin = `http://127.0.0.1:${server.address().port}`;
 void watchFeedback();
 console.log(`무너에이드: ${origin}/#token=${bootstrap}`);
