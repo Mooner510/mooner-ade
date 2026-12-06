@@ -167,7 +167,7 @@ export function event(value) {
 const settingFields = [
   'accentColor agentsMuted agentsOff animateInBackground appKeys artifactAlways boldBright',
   'cacheSendWarn cacheSendWarnMinutes cacheTimer cacheWarn chatAutoScroll chatComposerMax chatDarker',
-  'chatDefaultEffort chatDefaultPermission chatFontSize chatKeys chatModelPins chatPermissionAutoSet',
+  'chatDefaultEffort chatDefaultPermission chatFontSize chatKeys chatModelPins chatModesOff chatPermissionAutoSet',
   'chatSendKey chatSmoothStream chatStatusItems chatStatusLeft chatStatusRight chatStatusSeparator',
   'chatThinkingOpen chatTipPending chatToolDisplay chatToolsOpen chatWidth claudeArgs claudeSession cli',
   'clock12h clockSeconds codexArgs confirmClose confirmCloseChat confirmCloseProject contextTipK',
