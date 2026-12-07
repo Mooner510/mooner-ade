@@ -12,6 +12,7 @@
 .sched-status[data-tone=work] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .sched-status[data-tone=done] { color: var(--add); border-color: color-mix(in srgb, var(--add) 40%, var(--border)); }
 .sched-status[data-tone=fail] { color: var(--error); border-color: color-mix(in srgb, var(--error) 45%, var(--border)); }
+.sched-status[data-tone=warn] { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
 .sched-dot { display: inline-block; width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--faint); }
 .sched-dot[data-tone=work] { background: var(--accent); animation: sched-pulse 1.6s ease-in-out infinite; }
 @keyframes sched-pulse { 50% { opacity: .35; } }
@@ -39,7 +40,10 @@
 .sched-card-foot > small { display: inline-flex; align-items: center; gap: 5px; min-width: 0; color: var(--muted); font-size: 11.5px; overflow: hidden; white-space: nowrap; }
 
 /* one Command */
-.sched-detail { padding: 14px 20px 28px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.sched-detail { flex: 1 0 auto; padding: 14px 20px 28px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+/* The runs take the height left under the rest, and an open run's output fills it (scrolling inside only past that, so a running log can follow its end). */
+.sched-runs-wrap { flex: 1 0 auto; display: flex; flex-direction: column; min-height: 0; }
+.sched-runs-wrap > .sched-runs-split { flex: 1 0 auto; }
 .sched-detail-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .sched-detail-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .sched-detail-title h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -76,14 +80,23 @@
 .sched-run-line { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sched-runs-split[data-open] .sched-runs button { grid-template-columns: auto auto minmax(0, 1fr) auto; }
 .sched-runs-split[data-open] .sched-run-line { display: none; }
-.sched-log { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sched-log { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
 .sched-log-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
 .sched-log-head .set-btn { margin-left: auto; height: 26px; padding: 0 10px; }
 .sched-log-note { margin: 0; padding: 6px 10px; border-radius: 7px; background: var(--surface); font-size: 12px; }
 .sched-log-note[data-tone=fail] { color: var(--error); }
+.sched-result { --tone: var(--add); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--tone) 40%, var(--border)); border-radius: 8px; background: color-mix(in srgb, var(--tone) 7%, var(--surface)); font-size: 13px; }
+.sched-result[data-tone=warn] { --tone: var(--warn); }
+.sched-result[data-tone=fail] { --tone: var(--error); }
+.sched-result-head { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.sched-result-head .icon { flex: none; color: var(--tone); }
+.sched-result-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.sched-result-actions .set-btn { height: 26px; padding: 0 10px; gap: 5px; }
+.sched-result-actions small { color: var(--faint); font-size: 11px; }
+.sched-output.sched-answer { font: inherit; font-size: 13px; line-height: 1.6; white-space: normal; padding: 4px 14px; background: var(--bg); }
 .sched-log-steps { margin: 0; padding-left: 20px; font-size: 12px; }
 .sched-log-steps li[data-tone=fail] { color: var(--error); }
-.sched-output { margin: 0; min-height: 120px; max-height: 480px; overflow: auto; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
+.sched-output { flex: 1 1 0; margin: 0; min-height: 360px; overflow: auto; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
 
 /* the sidebar list: it fills the height like the project tree, so the sidebar foot stays at the bottom */
 .sched-list { flex: 1; min-height: 0; list-style: none; margin: 0; padding: 0 6px 8px; display: flex; flex-direction: column; gap: 1px; overflow-y: auto; }
@@ -98,6 +111,7 @@
 .sched-list-mark { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
 .sched-list-mark[data-tone=done] .icon { color: var(--add); }
 .sched-list-mark[data-tone=fail] .icon { color: var(--error); }
+.sched-list-mark[data-tone=warn] .icon { color: var(--warn); }
 .compact .sched-list-row { position: relative; justify-content: center; padding: 0; }
 .compact .sched-list-mark { position: absolute; top: 3px; right: 6px; margin: 0; }
 .compact .sched-list-mark .icon { width: 9px; height: 9px; }
@@ -131,6 +145,7 @@ dialog.sched-editor { width: min(680px, 94vw); }
 input.sched-sub { width: 100%; }
 .sched-code { display: block; width: 100%; margin: 8px 0; padding: 8px 10px; font: 12.5px/1.5 var(--mono); resize: vertical; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--input, var(--surface)); color: var(--fg); }
 .sched-code.small { width: min(340px, 52vw); margin: 0; }
+.sched-notes { font: 13px/1.5 var(--font, inherit); margin-top: 0; }
 .sched-code.bad { border-color: var(--error); }
 .sched-num { display: inline-flex; align-items: center; gap: 5px; }
 .sched-num input { width: 90px; }
@@ -178,9 +193,9 @@ input.sched-sub { width: 100%; }
 .sched-checks label { display: inline-flex; align-items: center; gap: 4px; }
 
 /* the confirm dialog */
-dialog.sched-confirm { width: min(400px, 92vw); padding: 18px; background: var(--bg); }
+dialog.sched-confirm { width: min(520px, 92vw); padding: 18px; background: var(--bg); }
 .sched-confirm h2 { margin: 0 0 8px; font-size: 15px; }
-.sched-confirm p { margin: 0 0 16px; color: var(--muted); line-height: 1.5; white-space: pre-wrap; }
+.sched-confirm p { margin: 0 0 16px; color: var(--muted); line-height: 1.5; white-space: pre-wrap; max-height: 50vh; overflow: auto; word-break: break-word; }
 .sched-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .sched-confirm-actions button { height: 30px; padding: 0 14px; }
 
@@ -205,7 +220,8 @@ dialog.sched-confirm { width: min(400px, 92vw); padding: 18px; background: var(-
 .quick-run:disabled { cursor: default; opacity: .6; }
 .quick-run[data-on] { color: var(--accent); }
 .quick-run[data-kind=service][data-on] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
-.quick-run[data-last=fail] .quick-run-icon::after { content: ''; position: absolute; right: -2px; top: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--error); }
+.quick-run[data-last=warn] .quick-run-icon::after, .quick-run[data-last=fail] .quick-run-icon::after { content: ''; position: absolute; right: -2px; top: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--error); }
+.quick-run[data-last=warn] .quick-run-icon::after { background: var(--warn); }
 .quick-run-icon { position: relative; display: inline-grid; place-items: center; flex: none; }
 .quick-run-live { position: absolute; inset: -3px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: quick-spin 1s linear infinite; }
 @keyframes quick-spin { to { transform: rotate(360deg); } }

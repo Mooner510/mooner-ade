@@ -26,8 +26,8 @@ export type WfEdge = { id: string; from: string; handle: string; to: string; max
 export type Workflow = { nodes: WfNode[]; edges: WfEdge[]; vars: { name: string; value: string }[]; timeoutSec: number };
 export type NodeRun = { status?: string; startedAt?: number; endedAt?: number; count?: number; attempts?: number; runId?: string; commandId?: string; error?: string };
 export type Command = {
-  id: string; name: string; kind: SchedKind; scope: { type: 'global' } | { type: 'project'; root: string }; icon?: string; color?: string; description: string;
-  notify: { success: boolean; failure: boolean }; createdBy: 'user' | 'agent'; createdAt: number; updatedAt: number; order: number;
+  id: string; name: string; kind: SchedKind; scope: { type: 'global' } | { type: 'project'; root: string }; icon?: string; color?: string; description: string; notes?: string;
+  notify: { success: boolean; failure: boolean; attention?: boolean }; createdBy: 'user' | 'agent'; createdAt: number; updatedAt: number; order: number;
   once?: { concurrent: boolean; cooldownSec: number };
   shell?: Script;
   service?: Script & { multi: boolean; restart: { on: boolean; delaySec: number; max: number }; on: Notice; off: Notice };
@@ -35,15 +35,20 @@ export type Command = {
   chat?: ChatSpec;
   workflow?: Workflow;
 };
+// What an AI chat run reported (the server's result.js): an action runs a Command, or a script or a prompt the AI wrote, once a person presses it.
+export type Outcome = 'done' | 'failed' | 'attention';
+export type RunAction = { label: string; commandId?: string; shell?: string; prompt?: string };
+export type RunResult = { outcome: Outcome; title?: string; actions?: RunAction[] };
 export type RunStatus = 'running' | 'done' | 'failed' | 'timeout' | 'stopped' | 'skipped' | 'interrupted';
 export type Run = {
   id: string; commandId: string; kind: SchedKind; trigger: string; status: RunStatus; startedAt: number; endedAt?: number; exitCode?: number | null; error?: string; reason?: string;
   lastLine?: string; pid?: number; restarts?: number; scheduleId?: string; action?: 'on' | 'off'; note?: string; missed?: number; chat?: { projectId: string; chatId: string; root: string };
   steps?: { server: string; tool: string; status: string; text?: string }[];
   nodes?: Record<string, NodeRun>; vars?: Record<string, string>; answer?: string; parent?: { commandId: string; runId: string };
+  result?: RunResult; acted?: Record<number, { commandId: string; runId: string }>; from?: string;
 };
 export type Instance = { id: string; startedAt: number; trigger: string; pid?: number; restarts?: number; cwd?: string; lastLine: string; chat?: Run['chat']; terminal?: { projectId: string; id: string } };
-export type Summary = { running: number; last?: { id: string; status: RunStatus; startedAt: number; endedAt?: number }; cooldownUntil?: number };
+export type Summary = { running: number; last?: { id: string; status: RunStatus; startedAt: number; endedAt?: number; outcome?: Outcome }; cooldownUntil?: number };
 export type LimitWindow = { count: number; unit: 'minute' | 'hour' | 'day' | 'week' | 'month'; mode: 'calendar' | 'sliding'; size?: number };
 export type Schedule = {
   id: string; commandId: string; name: string; enabled: boolean; cron: string; zone: string; start: number | null; end: number | null; missed: 'skip' | 'once' | 'all'; action?: 'on' | 'off';
@@ -63,6 +68,7 @@ type Snapshot = { state: SchedState | null; error: string; rev: number };
 export const schedHere = !isRemote || can('sched/list');
 export const schedEditable = !isRemote || can('sched/command/upsert');
 export const schedRunnable = !isRemote || can('sched/run');
+export const schedActable = !isRemote || can('sched/act');
 
 let snapshot: Snapshot = { state: null, error: '', rev: 0 }, pending: Promise<void> | null = null, again = false;
 const listeners = new Set<() => void>();
@@ -101,6 +107,9 @@ export const visibleIn = (command: Command, roots: readonly string[]) => command
 export const KIND_LABEL: Record<SchedKind, string> = { shell: '셸 1회', service: '지속 실행', ade: 'ADE 기능', chat: 'AI 채팅', workflow: '워크플로' };
 export const KIND_ICON = { shell: 'terminal', service: 'sync', ade: 'tool', chat: 'chat', workflow: 'graph' } as const;
 export const STATUS_LABEL: Record<RunStatus, string> = { running: '실행 중', done: '성공', failed: '실패', timeout: '시간 초과', stopped: '중지', skipped: '건너뜀', interrupted: '끊김' };
+// A run that ended well but whose AI asks the person to look reads as that, not as a plain success.
+export const needsLook = (status: RunStatus, outcome?: Outcome) => status === 'done' && outcome === 'attention';
+export const runLabel = (status: RunStatus, outcome?: Outcome) => needsLook(status, outcome) ? '확인 필요' : STATUS_LABEL[status];
 export const TRIGGER_LABEL: Record<string, string> = { button: '버튼', schedule: '스케줄', agent: 'AI 에이전트', remote: '원격', plugin: '플러그인', workflow: '워크플로' };
 export const WHERE_LABEL: Record<Where, string> = { top: '상단 바', status: '상태 바', sidebar: '사이드바', composer: '채팅 입력부', pane: 'pane 머리', board: '버튼 보드', widget: '떠 있는 위젯' };
 export const MODE_LABEL: Record<SchedMode, string> = { plan: '계획', ask: '질문', auto: '자동', bypass: 'Bypass' };

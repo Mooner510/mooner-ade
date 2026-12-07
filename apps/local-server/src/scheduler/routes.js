@@ -99,6 +99,13 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
       // What an `ade` step can call in that project's window (the editor's lists), with each tool's arguments.
       case 'sched/tools': return { servers: await host.tools?.({ root: typeof input.root === 'string' ? input.root : '' }) ?? [] };
       case 'sched/run': return executor.start(id(input.id), { trigger: triggerOf(plugin), note: typeof input.note === 'string' ? input.note : undefined });
+      // An action a run's result offers (result.js): only a person presses it, in the window or on a remote device; never an agent or a plugin.
+      case 'sched/act': {
+        if (plugin && plugin !== REMOTE) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+        const index = Number(input.index);
+        if (!Number.isInteger(index) || index < 0) throw fault('INVALID_INPUT', '조치 번호가 올바르지 않습니다.');
+        return executor.act(id(input.id), id(input.runId, '실행'), index, { trigger: triggerOf(plugin) });
+      }
       case 'sched/stop': return executor.stop(id(input.id), input.runId === undefined ? undefined : id(input.runId, '실행'));
       case 'sched/instances': return { instances: executor.instances(id(input.id)) };
       case 'sched/runs': return { runs: await store.runs(id(input.id), { limit: Math.min(Math.max(Number(input.limit) || 50, 1), 200) }) };
