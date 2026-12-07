@@ -3,6 +3,7 @@
 import { plainText } from './workflow.js';
 
 export const DIGEST_LIMITS = { tail: 200, chars: 12_000, context: 5 };
+const GREP_LIMITS = { pattern: 200, line: 2000 };
 // A line that says something went wrong. Words, not substrings: "errors: 0" and "no warnings" still match, which is fine; a passing run shows only its tail.
 const PROBLEM = /\b(error|errors|err!|fail|failed|failing|failure|fatal|panic|exception|traceback|assertion|cannot|could not|not found|undefined reference|segmentation fault|denied)\b|✖|✗|✘|×|⨯/i;
 const WARNING = /\b(warn|warning|warnings|deprecated)\b|⚠/i;
@@ -48,9 +49,13 @@ export function digestOutput(text, { view = 'digest', status = '', lines: tailCo
   const tail = () => render(lines, lines.slice(tailFrom).map((_, offset) => tailFrom + offset), new Set(problemAt));
   if (view === 'tail') return { ...base, view, text: fit(tail(), limit) };
   if (view === 'grep') {
+    // The agent's own pattern over this run's output, on the user's PC: kept short, and each line is cut before it is tried, so a slow pattern stays bounded.
+    const source = String(grep);
+    if (source.length > GREP_LIMITS.pattern) throw Object.assign(new Error(`grep 패턴은 ${GREP_LIMITS.pattern}자까지입니다.`), { code: 'INVALID_INPUT' });
     let pattern;
-    try { pattern = new RegExp(String(grep), 'i'); } catch (error) { throw Object.assign(new Error(`grep 패턴을 읽을 수 없습니다: ${error.message}`), { code: 'INVALID_INPUT' }); }
-    const keep = new Set(), hits = lines.flatMap((line, index) => pattern.test(line) ? [index] : []);
+    // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- a short pattern the agent searches its own run's output with; lines are cut (GREP_LIMITS)
+    try { pattern = new RegExp(source, 'i'); } catch (error) { throw Object.assign(new Error(`grep 패턴을 읽을 수 없습니다: ${error.message}`), { code: 'INVALID_INPUT' }); }
+    const keep = new Set(), hits = lines.flatMap((line, index) => pattern.test(line.slice(0, GREP_LIMITS.line)) ? [index] : []);
     for (const index of hits) for (let at = Math.max(index - around, 0); at <= Math.min(index + around, lines.length - 1); at++) keep.add(at);
     return { ...base, view, matches: hits.length, text: fit(render(lines, keep, new Set(hits)), limit) };
   }
