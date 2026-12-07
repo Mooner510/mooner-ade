@@ -247,7 +247,7 @@ function StatusLayoutEditor({ settings, onChange, chat = false, onSection }: { s
       <Dropdown label="사용량 모양" value={settings.usageStyle} options={[{ value: 'bar', label: '막대' }, { value: 'text', label: '알약' }]} onChange={value => set('usageStyle', value as Settings['usageStyle'])} />
     </StatusOpt>
     <StatusOpt title="사용률 색" hint="초록 → 노랑 → 빨강으로 바꿉니다. 끄면 80% 이상만 경고색입니다. 모든 사용량에 같이 적용됩니다.">{sw('usageColors', '사용률 색')}</StatusOpt>
-    <StatusOpt title="갱신 주기 (초)" hint="60–600초. 조회 결과는 3분간 재사용됩니다. 모든 사용량에 같이 적용됩니다.">{num('usageRefresh', 60, 600, 10, '사용량 갱신 주기')}</StatusOpt>
+    <StatusOpt title="갱신 주기 (초)" hint="60–600초. 조용할 때는 조회 결과를 3분간 재사용합니다. 응답이 끝나면 그 계정을 한 번 다시 읽습니다.">{num('usageRefresh', 60, 600, 10, '사용량 갱신 주기')}</StatusOpt>
   </>;
   const systemPanel = <StatusOpt title="갱신 주기 (초)" hint="2–60초. 창이 보일 때만 조회합니다. CPU와 메모리에 같이 적용됩니다.">{num('systemRefresh', 2, 60, 1, 'CPU/메모리 갱신 주기')}</StatusOpt>;
   const panels: Record<string, ReactNode> = {
@@ -1081,7 +1081,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
             <h4 className="setting-group">사용량 표시</h4>
             <p className="setting-note">사용량 색은 {goTo('appearance', '외관')}에서 바꿉니다.</p>
             <Advanced>
-              <Row title="사용량 갱신 주기" hint="초 단위 (60–600). 조회 결과는 3분간 재사용되어 더 짧게 해도 같은 값일 수 있습니다. 상태바의 사용량을 누르면 바로 새로고침합니다.">{number('usageRefresh', 60, 600, 10)}</Row>
+              <Row title="사용량 갱신 주기" hint="초 단위 (60–600). 조용할 때는 조회 결과를 3분간 재사용합니다. 응답이 끝나면 그 계정을 한 번 다시 읽고, 상태바의 사용량을 누르면 바로 새로고침합니다.">{number('usageRefresh', 60, 600, 10)}</Row>
             </Advanced>
           </Group>}
           {(searching ? (['claude', 'codex', 'cursor'] as const) : aiTab === 'common' ? [] : [aiTab]).map(tab => <Group key={tab} title={searching ? agentNames[tab] : undefined}>{agentBody(tab)}</Group>)}

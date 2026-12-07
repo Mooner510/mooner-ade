@@ -144,8 +144,8 @@ const WakaTimeStat = memo(function WakaTimeStat() {
 });
 const usageNames = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', grok: 'Grok Build' };
 // The 5-hour and weekly plan limits of the login this project's agent CLI uses; clicking asks the server for a fresh reading.
-const UsageStat = memo(function UsageStat({ provider, colors, projectId, active, showSession, refresh, meters, style = 'bar', account: chatAccount, accountInfo }: { provider: Usage['provider']; colors: boolean; projectId: string; active: boolean; showSession: boolean; refresh: number; meters?: string[]; style?: UsageStyle; account?: string; accountInfo?: ChatAccount }) {
-  const { usage, loading, load } = useUsage(provider, projectId, active, refresh, chatAccount), panel = `usage-${useId()}`;
+const UsageStat = memo(function UsageStat({ provider, colors, projectId, active, showSession, refresh, meters, style = 'bar', account: chatAccount, accountInfo, chatId }: { provider: Usage['provider']; colors: boolean; projectId: string; active: boolean; showSession: boolean; refresh: number; meters?: string[]; style?: UsageStyle; account?: string; accountInfo?: ChatAccount; chatId?: string }) {
+  const { usage, loading, load } = useUsage(provider, projectId, active, refresh, chatAccount, chatId), panel = `usage-${useId()}`;
   const chosen = meters ?? defaultUsageMeters[provider];
   // Plans without a 5-hour window (Claude Ultra) still get a 0% reading from the API, so the setting hides it everywhere.
   const sessionOn = provider === 'cursor' || showSession;
@@ -190,16 +190,16 @@ const UsageStat = memo(function UsageStat({ provider, colors, projectId, active,
 // reading large and opens a sheet with every limit, its reset time and the account. ----
 type UsageProvider = Usage['provider'];
 const peakOf = (usage: Usage | null, sessionOn: boolean) => usage ? headlinePercent(usage.windows, sessionOn, [usage.credit?.percent, usage.codexCredits?.limit?.percent]) : null;
-const MobileUsageChip = memo(function MobileUsageChip({ provider, account, projectId, active, refresh, sessionOn, colors }: { provider: UsageProvider; account?: string; projectId: string; active: boolean; refresh: number; sessionOn: boolean; colors: boolean }) {
-  const { usage } = useUsage(provider, projectId, active, refresh, account), peak = peakOf(usage, sessionOn);
+const MobileUsageChip = memo(function MobileUsageChip({ provider, account, chatId, projectId, active, refresh, sessionOn, colors }: { provider: UsageProvider; account?: string; chatId?: string; projectId: string; active: boolean; refresh: number; sessionOn: boolean; colors: boolean }) {
+  const { usage } = useUsage(provider, projectId, active, refresh, account, chatId), peak = peakOf(usage, sessionOn);
   // Read but nothing to show (not installed, not signed in here): no chip, as on the desktop.
   if (usage && peak === null) return null;
   return <span className={`m-usage-chip ${peak !== null && peak >= 95 ? 'full' : peak !== null && peak >= 80 ? 'warn' : ''}`} style={colors && peak !== null ? usageHueStyle(peak) : undefined}>
     <Icon name={provider} size={14} /><b>{peak === null ? '…' : `${peak}%`}</b>
   </span>;
 });
-function MobileUsageSection({ provider, account, projectId, sessionOn, colors, onReview }: { provider: UsageProvider; account?: string; projectId: string; sessionOn: boolean; colors: boolean; onReview(): void }) {
-  const { usage, loading, load } = useUsage(provider, projectId, true, 60, account);
+function MobileUsageSection({ provider, account, chatId, projectId, sessionOn, colors, onReview }: { provider: UsageProvider; account?: string; chatId?: string; projectId: string; sessionOn: boolean; colors: boolean; onReview(): void }) {
+  const { usage, loading, load } = useUsage(provider, projectId, true, 60, account, chatId);
   const windows = usage?.windows.filter(item => item.key !== 'session' || sessionOn) ?? [];
   return <section className="m-usage-section" aria-label={`${usageNames[provider]} 사용량`}>
     <header><Icon name={provider} size={16} /><strong>{usageNames[provider]}</strong>{usage?.plan && <span className="plan">{usage.plan}</span>}
@@ -214,7 +214,7 @@ function MobileUsageSection({ provider, account, projectId, sessionOn, colors, o
     </>}
   </section>;
 }
-function MobileStatus({ settings, projectId, active, connection, branch, onBranch, accountOf, activeProvider }: { activeProvider?: UsageProvider; settings: Settings; projectId: string; active: boolean; connection: string; branch: string; onBranch(): void; accountOf(provider: UsageProvider): string | undefined }) {
+function MobileStatus({ settings, projectId, active, connection, branch, onBranch, accountOf, activeProvider }: { activeProvider?: UsageProvider; settings: Settings; projectId: string; active: boolean; connection: string; branch: string; onBranch(): void; accountOf(provider: UsageProvider): { account?: string; chatId?: string } }) {
   const [open, setOpen] = useState(false);
   const typing = useKeyboardOpen();
   // Only the agent of the focused pane, as on the desktop.
@@ -226,11 +226,11 @@ function MobileStatus({ settings, projectId, active, connection, branch, onBranc
     <RemoteClipButton connection={connection} />
     <button className="m-branch" onClick={onBranch} aria-label={`브랜치 ${branch || '없음'}, 전환`}><Icon name="branch" size={14} /><span>{branch || '브랜치 없음'}</span></button>
     {providers.length > 0 && <button className="m-usage" aria-label="사용량 자세히 보기" onClick={() => setOpen(true)}>
-      {providers.map(provider => <MobileUsageChip key={provider} provider={provider} account={accountOf(provider)} projectId={projectId} active={active} refresh={settings.usageRefresh} sessionOn={sessionOn(provider)} colors={settings.usageColors} />)}
+      {providers.map(provider => { const target = accountOf(provider); return <MobileUsageChip key={provider} provider={provider} account={target.account} chatId={target.chatId} projectId={projectId} active={active} refresh={settings.usageRefresh} sessionOn={sessionOn(provider)} colors={settings.usageColors} />; })}
     </button>}
     {open && <Modal className="m-usage-sheet" labelledBy="m-usage-title" onClose={() => setOpen(false)}>
       <header className="m-sheet-head"><h2 id="m-usage-title">사용량</h2><IconButton icon="x" label="닫기" onClick={() => setOpen(false)} /></header>
-      <div className="m-sheet-body">{providers.map(provider => <MobileUsageSection key={provider} provider={provider} account={accountOf(provider)} projectId={projectId} sessionOn={sessionOn(provider)} colors={settings.usageColors} onReview={() => { setOpen(false); openUsageReview(); }} />)}</div>
+      <div className="m-sheet-body">{providers.map(provider => { const target = accountOf(provider); return <MobileUsageSection key={provider} provider={provider} account={target.account} chatId={target.chatId} projectId={projectId} sessionOn={sessionOn(provider)} colors={settings.usageColors} onReview={() => { setOpen(false); openUsageReview(); }} />; })}</div>
     </Modal>}
   </footer></div></div>;
 }
@@ -1848,7 +1848,7 @@ ${where}`, [
   if (focusProvider) refs.lastUsage.current = { provider: focusProvider, ...(focusLeaf?.kind === 'chat' && { chat: focusLeaf.id }) };
   const usageNow = refs.lastUsage.current, usageChat = usageNow?.chat ? chatAccountInfo[usageNow.chat] : undefined;
   const activeUsage = usageNow && settings.statusItems.includes(`${usageNow.provider}usage`) ? usageNow.provider : undefined;
-  const usageAccount = (provider: Usage['provider']): { account?: string; accountInfo?: ChatAccount } => activeUsage === provider && usageChat && usageChat.kind !== 'missing' ? { ...(usageChat.id !== 'cli' && { account: usageChat.id }), accountInfo: usageChat } : {};
+  const usageAccount = (provider: Usage['provider']): { account?: string; accountInfo?: ChatAccount; chatId?: string } => activeUsage === provider && usageNow?.chat && usageChat?.kind !== 'missing' ? { ...(usageChat && usageChat.id !== 'cli' && { account: usageChat.id }), ...(usageChat && { accountInfo: usageChat }), chatId: usageNow.chat } : {};
   const statusNodes: Record<string, ReactNode> = {
     // Healthy is the normal case, so it shows nothing; only a dropped server connection appears, with words.
     connection: (connection !== '연결됨' || clipboardShare) && <>{connection !== '연결됨' && <span className="conn" role="status"><Icon name="wifi" size={13} />{connection}</span>}<RemoteClipButton connection={connection} /></>,
@@ -1934,7 +1934,7 @@ ${where}`, [
       {center}{rightOpen && rightPanel}{!settings.gitLogDock && gitDrawer}
     </div></SchedRootContext.Provider>
     {settings.gitLogDock && gitDrawer}
-{mobile ? <MobileStatus accountOf={provider => usageAccount(provider).account} activeProvider={activeUsage} settings={settings} projectId={project.id} active={active} connection={connection} branch={git.branch} onBranch={() => run(switchBranch)} />
+{mobile ? <MobileStatus accountOf={provider => { const { account, chatId } = usageAccount(provider); return { account, chatId }; }} activeProvider={activeUsage} settings={settings} projectId={project.id} active={active} connection={connection} branch={git.branch} onBranch={() => run(switchBranch)} />
       : <footer className="statusbar" data-feedback-region="상태바" ref={statusBar}>
       <div className="status-left">{layout.left.filter(shown).map(id => <Fragment key={id}>{statusNodes[id]}</Fragment>)}</div>
       <div className="status-right">{schedHere && <QuickBar state={sched.state} where="status" roots={schedRoots} />}{schedHere && !mobile && <WidgetToggle state={sched.state} roots={schedRoots} />}{reviewCount > 0 && <button className="feedback-badge" title="검토할 피드백 초안, 피드백 요청 열기" aria-label={`검토할 피드백 초안 ${reviewCount}개`} onClick={showFeedback}><Icon name="feedback" size={13} />{reviewCount}</button>}<PluginBadges onOpen={onOpenPlugins} />{layout.right.filter(shown).map(id => <StatusSlot key={id} id={id}>{statusNodes[id]}</StatusSlot>)}<StatusMore ids={foldedStatus} labels={statusLabels} nodes={statusNodes} /></div>

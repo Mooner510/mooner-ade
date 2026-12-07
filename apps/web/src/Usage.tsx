@@ -12,8 +12,8 @@ export type UsageCredit = { used: number; limit: number | null; percent: number 
 export type CodexCredits = { balance: number | null; unlimited: boolean; hasCredits: boolean; limit?: { used: number; limit: number; percent: number; resetsAt: number | null } };
 const credits = (value: number) => value.toLocaleString('ko-KR', { maximumFractionDigits: 1 });
 export const codexCreditsLabel = (value: CodexCredits) => value.limit ? `${value.limit.percent}%` : value.unlimited ? '무제한' : value.balance !== null ? credits(value.balance) : value.hasCredits ? '잔액 있음' : '0';
-export type Usage = { provider: 'claude' | 'codex' | 'cursor' | 'grok'; windows: UsageWindow[]; credit?: UsageCredit | null; codexCredits?: CodexCredits | null; plan: string; tier?: string; source: 'api' | 'log' | 'headers' | 'stream' | null; at: number; readAt?: number; error: string | null; note?: string; account: { dir: string; from: 'process' | 'direnv' | 'server' } };
-export const accountSources = { process: '실행 중인 에이전트', direnv: '프로젝트 .envrc', server: '앱 환경' };
+export type Usage = { provider: 'claude' | 'codex' | 'cursor' | 'grok'; windows: UsageWindow[]; credit?: UsageCredit | null; codexCredits?: CodexCredits | null; plan: string; tier?: string; source: 'api' | 'log' | 'headers' | 'stream' | null; at: number; readAt?: number; error: string | null; note?: string; account: { dir: string; from: 'process' | 'direnv' | 'server' | 'chat' } };
+export const accountSources = { process: '실행 중인 에이전트', direnv: '프로젝트 .envrc', server: '앱 환경', chat: '이 채팅' };
 export const defaultAccountDir = { claude: '~/.claude', codex: '~/.codex', cursor: 'Cursor 로그인(기기)', grok: '~/.grok' };
 export const usageStatusKeys: Record<Usage['provider'], string[]> = { claude: ['session', 'weekly'], codex: ['session', 'weekly'], cursor: ['auto', 'api', 'total', 'grok'], grok: ['weekly', 'daily', 'monthly', 'period'] };
 export const usageStatusShort: Record<string, string> = { session: '5h', weekly: '주', total: '전체', grok: 'Grok', auto: 'Cursor', api: '기타', 'on-demand': '추가', fable: 'FB' };
@@ -70,10 +70,10 @@ export function refreshUsageMeters(provider: Usage['provider'], account: string)
 }
 
 // `account`: a chat's own account (agent-accounts.js); without it the project's CLI login, as before. Two chats of one project on different
-// accounts read (and share) different numbers.
-function readUsage(provider: Usage['provider'], projectId: string, force: boolean, account?: string): Promise<Usage> {
-  const input = { provider, force, projectId, ...(account && { account }) };
-  const key = usagePrefix(provider, account) + projectId, hit = shared.get(key);
+// accounts read (and share) different numbers. `chatId`: that chat's folder, so a CLI login's headers land on the meter that is showing it.
+function readUsage(provider: Usage['provider'], projectId: string, force: boolean, account?: string, chatId?: string): Promise<Usage> {
+  const input = { provider, force, projectId, ...(account && { account }), ...(chatId && { chatId }) };
+  const key = usagePrefix(provider, account) + projectId + (chatId ? `\0${chatId}` : ''), hit = shared.get(key);
   if (!force && hit && (hit.pending || (provider === 'cursor' && Date.now() - hit.at < SHARED_MS))) return hit.reading;
   const reading = api<Usage>('usage/status', input);
   const entry = { at: Date.now(), reading, pending: true };
@@ -82,8 +82,9 @@ function readUsage(provider: Usage['provider'], projectId: string, force: boolea
   void reading.then(() => { entry.pending = false; if (provider !== 'cursor') remove(); }, remove);
   return reading;
 }
-export function useUsage(provider: Usage['provider'], projectId: string, active: boolean, refresh: number, account?: string) {
-  const cacheKey = account && account !== 'cli' ? `${provider}:${projectId}:${account}` : `${provider}:${projectId}`, own = account && account !== 'cli' ? account : undefined;
+export function useUsage(provider: Usage['provider'], projectId: string, active: boolean, refresh: number, account?: string, chatId?: string) {
+  const own = account && account !== 'cli' ? account : undefined;
+  const cacheKey = `${provider}:${projectId}${own ? `:${own}` : ''}${chatId ? `:${chatId}` : ''}`;
   const [result, setResult] = useState(() => ({ key: cacheKey, usage: provider === 'cursor' ? cachedUsage(cacheKey) : null }));
   const [loading, setLoading] = useState(false);
   const latest = useRef(0);
@@ -91,16 +92,16 @@ export function useUsage(provider: Usage['provider'], projectId: string, active:
   const load = useCallback((force = false) => {
     const request = ++latest.current;
     setLoading(force);
-    return readUsage(provider, projectId, force, own).then(value => {
+    return readUsage(provider, projectId, force, own, chatId).then(value => {
       if (request === latest.current) {
         setResult({ key: cacheKey, usage: value });
         if (provider === 'cursor' && value?.windows?.length) cacheUsage(cacheKey, value);
       }
       return value;
     }, () => undefined).finally(() => { if (request === latest.current) setLoading(false); });
-  }, [provider, projectId, own, cacheKey]);
+  }, [provider, projectId, own, chatId, cacheKey]);
   useEffect(() => {
-    if (!active || provider === 'cursor') return;
+    if (!active) return;
     return subscribeUsageChanges((changed, account) => {
       if (changed === provider && account === (own ?? 'cli') && !document.hidden) void load();
     });
