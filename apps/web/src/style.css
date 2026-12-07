@@ -2119,6 +2119,13 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-q-readonly p { margin: 0 0 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .chat-q-readonly ul { margin: 0; padding-left: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .chat-q-readonly li small { margin-left: 6px; }
+.chat-q-readonly.answered ul { list-style: none; padding-left: 0; gap: 3px; }
+.chat-q-readonly.answered li { display: flex; align-items: baseline; gap: 8px; padding: 4px 10px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); }
+.chat-q-readonly.answered li small { margin-left: 0; }
+.chat-q-readonly.answered li.on { border-color: var(--agent); background: color-mix(in srgb, var(--agent) 12%, var(--raised)); color: var(--fg); }
+.chat-q-readonly.answered li.on small { color: var(--muted); }
+.chat-q-pick { flex: none; align-self: center; display: inline-grid; place-items: center; width: 15px; height: 15px; border: 2px solid var(--border-strong, var(--muted)); border-radius: 50%; }
+.chat-q-readonly.answered li.on .chat-q-pick { border-color: var(--agent); background: var(--agent); color: var(--bg); }
 .chat-queue { color: var(--muted); font-size: 12px; }
 .chat-queue ol { margin: 4px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .chat-queue li { display: flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 6px; background: var(--raised); }
