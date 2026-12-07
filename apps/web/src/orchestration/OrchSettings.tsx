@@ -192,6 +192,11 @@ export function OrchestrationSection({ settings, onChange }: { settings: Setting
       <p className="setting-note">"다른 프로젝트도 스스로 찾기"를 켠 오케스트레이터는 이 폴더 안에서 프로젝트를 찾아 씁니다.</p>
       <FolderRows folders={value.devFolders} max={BOUNDS.devFolders} addLabel="폴더 추가" pickTitle="개발 폴더 선택" onChange={devFolders => set({ devFolders, devFoldersSet: true })} report={report} />
     </Group>
+    <Group title="지식 저장소">
+      <p className="setting-note">내가 모아 둔 자료 폴더와 그 안을 찾는 명령입니다. 설계·재설계·낯선 분야의 일은 러너가 만들기 전에 여기서 먼저 찾아봅니다. 비워 두면 쓰지 않습니다.</p>
+      <Row title="폴더" hint="자료가 있는 폴더의 절대 경로"><Line label="지식 저장소 폴더" value={value.knowledge.folder} maxLength={1024} placeholder="C:/Users/me/archive" onCommit={folder => set({ knowledge: { ...value.knowledge, folder: folder.trim() } })} /></Row>
+      <Row title="찾는 명령" hint="그 폴더에서 실행합니다. 과제를 넣을 자리는 따옴표로 둡니다."><Line label="지식 저장소 찾는 명령" value={value.knowledge.command} maxLength={300} placeholder='python tools/archive.py find "<과제>"' onCommit={command => set({ knowledge: { ...value.knowledge, command: command.trim() } })} /></Row>
+    </Group>
     <Group title="러너 로그인과 Provider">
       <p className="setting-note">오케스트레이터가 러너에 쓸 수 있는 로그인과 Provider입니다. 오케스트레이터가 남은 사용량을 보고 이 안에서 알맞게 나눠 씁니다. 모두 켜 두면 제한이 없습니다.</p>
       <RunnerAccessRows value={value.runnerAccess} onChange={runnerAccess => set({ runnerAccess })} />

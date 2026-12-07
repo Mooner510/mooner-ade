@@ -31,6 +31,7 @@ import { EFFORTS, chatOptions } from '../../../desktop/builtin-plugins/agent-opt
 import { chatGit, digestEvents, finishLine, hasRemotes, judge, transcriptTail } from '../orchestrator.js';
 import { LIMITS, effective } from './settings.js';
 import { extraFolder, projectFolder } from './access.js';
+import { knowledgeLine, knowledgeView } from './knowledge.js';
 // runner_start's project for work outside every project (host.scratch: <data>/orchestration/scratch/<orchestrator id>).
 export const SCRATCH = 'scratch';
 import { defineTool } from './tools.js';
@@ -253,7 +254,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const waiting = await host.waiting?.(orchId) ?? { own: [], byRunner: new Map() };
       const runners = await Promise.all(ledger.runners.filter(item => item.state !== 'archived').map(item => describe(item, gitOf, waiting.byRunner.get(item.id))));
       return { orchestrator: { id: entry.id, title: entry.title, access: own.access, projects: own.projects, ...(own.access === 'auto' && { devFolders: host.settings().devFolders }) },
-        limits: { maxActive: rules.runners.maxActive, live: ledger.runners.filter(occupies).length, finish: finishLine(rules.commit), runnerDefault: rules.runnerModel, budgetStart: BUDGET.start }, runners, archived: ledger.runners.filter(item => item.state === 'archived').length, ...(waiting.own.length && { asked: waiting.own }), ...await host.ledgerView?.(orchId) };
+        ...(knowledgeView(rules.knowledge) && { knowledge: knowledgeView(rules.knowledge) }), limits: { maxActive: rules.runners.maxActive, live: ledger.runners.filter(occupies).length, finish: finishLine(rules.commit), runnerDefault: rules.runnerModel, budgetStart: BUDGET.start }, runners, archived: ledger.runners.filter(item => item.state === 'archived').length, ...(waiting.own.length && { asked: waiting.own }), ...await host.ledgerView?.(orchId) };
     },
     // `queued`: the queue runs a start that waited for a place (queue.js); it fails instead of waiting again.
     async start(orchId, args, { queued = false } = {}) {
@@ -273,7 +274,8 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       if (args.worktree !== undefined && typeof args.worktree !== 'boolean') throw fault('INVALID_INPUT', '"worktree" must be true or false.');
       if (args.add_dirs !== undefined && (!Array.isArray(args.add_dirs) || args.add_dirs.length > ADD_DIRS)) throw fault('INVALID_INPUT', `"add_dirs" must list up to ${ADD_DIRS} folders.`);
       if (args.add_dirs?.length && agent === 'cursor') throw fault('INVALID_INPUT', 'A cursor runner takes no extra folders. Start it in the folder it needs, or use claude or codex.');
-      const addDirs = [...new Set(await Promise.all((args.add_dirs ?? []).map(item => extraFolder(item, { settings: host.settings(), config: own }))))].filter(item => item !== root);
+      // The user's knowledge store is theirs to name: a runner of an agent that takes extra folders can read it where it works.
+      const addDirs = [...new Set([...await Promise.all((args.add_dirs ?? []).map(item => extraFolder(item, { settings: host.settings(), config: own }))), ...(agent !== 'cursor' && rules.knowledge?.folder ? [rules.knowledge.folder] : [])])].filter(item => item !== root);
       // Its own git worktree: the user's rule for the project wins; without one it is the orchestrator's call (default: the shared folder).
       const rule = (await host.prefs?.(root))?.worktree ?? 'auto', repo = Boolean(await host.git(root).catch(() => null));
       if (rule === 'auto' && args.worktree === true && !repo) throw fault('INVALID_INPUT', 'That folder is not a Git repository, so a runner there cannot have its own worktree. Start it without "worktree".');
@@ -318,8 +320,8 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         if (agent === 'claude') await chat.setIdleCompact(rules.compact.idle);
         await guard(orchId, chat);
         if (agent !== 'cursor') budget = await grant(orchId, runner, chat, budgetUsd);
-        const notes = await host.excerpt?.(root).catch(() => '') ?? '', steps = taskId ? await host.stepsText?.(orchId, taskId).catch(() => '') ?? '' : '';
-        await deliver(orchId, runner, [task, steps, notes].filter(Boolean).join('\n\n'));
+        const notes = await host.excerpt?.(root).catch(() => '') ?? '', know = knowledgeLine(rules.knowledge), steps = taskId ? await host.stepsText?.(orchId, taskId).catch(() => '') ?? '' : '';
+        await deliver(orchId, runner, [task, steps, know, notes].filter(Boolean).join('\n\n'));
         // A project of the dev folders is listed from the first runner on (automatic access), so the user sees where this orchestrator works.
         if (own.access === 'auto' && !scratch) await host.grant?.(orchId, root).catch(() => {});
       }
@@ -357,7 +359,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       // New work on a task: its steps come with it, numbered for task_step (runner_start does the same).
       const steps = taskId ? await host.stepsText?.(orchId, taskId).catch(() => '') ?? '' : '';
       if (taskId) await host.linkTask(orchId, taskId, runner.id);
-      const how = await deliver(orchId, runner, steps ? `${text}\n\n${steps}` : text);
+      const how = await deliver(orchId, runner, [text, steps, args.new_task !== undefined ? knowledgeLine((await config(orchId)).effective.knowledge) : ''].filter(Boolean).join('\n\n'));
       // New work: what it reported about the last one is no longer its word on this one.
       await store.mutate(orchId, draft => { const item = draft.runners.find(found => found.id === runner.id); if (item) { delete item.report; item.state = 'live'; } });
       if (runner.state !== 'live' || taskId || runner.report) host.changed();

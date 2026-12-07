@@ -31,6 +31,8 @@ export const ORCH_DEFAULTS = Object.freeze({
   // Which logins and providers an orchestrator may put its runners on: `providers` (agents) and `accounts[provider]` (account ids). An empty list means everything
   // is available; the orchestrator's AI picks among the allowed ones by what is left of their usage (limits.js usage).
   runnerAccess: { providers: [], accounts: {} },
+  // The user's knowledge store: a folder and the command that searches it (knowledge.js). Runners are told to look there before design and unfamiliar work.
+  knowledge: { folder: '', command: '' },
   stallMinutes: 10
 });
 
@@ -56,6 +58,11 @@ const runnerModel = (value, fallback, picked) => {
   const input = object(value) ?? {}, one = (item, base) => { const given = object(item) ?? {}; return { model: typeof given.model === 'string' && MODEL.test(given.model) ? given.model : base.model, effort: EFFORTS.includes(given.effort) ? given.effort : base.effort }; };
   const claude = one(input.claude, fallback.claude), legacy = claude.model === LEGACY_RUNNER_MODEL.model && claude.effort === LEGACY_RUNNER_MODEL.effort;
   return { claude: !picked && legacy ? { ...fallback.claude } : claude, codex: one(input.codex, fallback.codex) };
+};
+// A command is one line of the user's own text: no control characters, so it cannot be more than the command it shows.
+const knowledge = value => {
+  const input = object(value) ?? {}, command = typeof input.command === 'string' ? input.command.trim() : '';
+  return { folder: folder(input.folder) ?? '', command: command.length <= 300 && !/[\u0000-\u001f\u007f]/.test(command) ? command : '' };
 };
 const compact = (value, fallback) => {
   const input = object(value) ?? {};
@@ -103,7 +110,7 @@ export function orchestrationSettings(value) {
     model: !modelPicked && sameModel(chosen, LEGACY_MODEL) ? { ...ORCH_DEFAULTS.model } : chosen, modelPicked,
     runnerModel: runnerModel(input.runnerModel, ORCH_DEFAULTS.runnerModel, input.runnerModelPicked === true), runnerModelPicked: input.runnerModelPicked === true,
     notify: Object.fromEntries(Object.keys(ORCH_DEFAULTS.notify).map(key => [key, typeof notify[key] === 'boolean' ? notify[key] : ORCH_DEFAULTS.notify[key]])),
-    credit: credit(input.credit), runnerAccess: runnerAccess(input.runnerAccess), stallMinutes: within(input.stallMinutes, 2, 120, ORCH_DEFAULTS.stallMinutes)
+    credit: credit(input.credit), runnerAccess: runnerAccess(input.runnerAccess), knowledge: knowledge(input.knowledge), stallMinutes: within(input.stallMinutes, 2, 120, ORCH_DEFAULTS.stallMinutes)
   };
 }
 // What may be saved: known keys only, each whole and exactly as cleaning leaves it (a saved setting is never silently different from what was sent).
