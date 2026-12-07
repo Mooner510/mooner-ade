@@ -3039,11 +3039,14 @@ dialog.plan-modal footer { border-top: 1px solid var(--border); } .plan-actions 
 .icon-btn.stop-task .icon { color: color-mix(in srgb, var(--error) 85%, var(--fg)); }
 .icon-btn.stop-task:hover { background: color-mix(in srgb, var(--error) 16%, transparent); }
 
-/* Opening or closing the drawer slides it in from the edge while the thread narrows (or widens) over the same time, so nothing jumps. */
-.chat-pane { transition: padding-right .28s cubic-bezier(.4, 0, .2, 1); } .chat-pane[data-drawer="dock"] { transition: padding-right .34s var(--ease); }
-.chat-pane[data-drawer="dock"] { padding-right: var(--drawer-w); }
-.chat-agent-drawer { position: absolute; z-index: 20; top: 0; right: 0; bottom: 0; width: var(--drawer-w); display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--border); animation: chat-drawer-in .34s var(--ease) both; }
-.chat-agent-drawer:not([data-docked]) { top: 25px; box-shadow: -12px 0 28px rgb(0 0 0 / .28); }
+/* The drawer floats over the thread (the thread keeps its width) and slides in from the right. The input stays above it, so typing is not covered. */
+.chat-pane[data-drawer] .chat-dock { z-index: 21; }
+.chat-agent-drawer { position: absolute; z-index: 20; top: 25px; right: 0; bottom: 0; display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--border); box-shadow: -12px 0 28px rgb(0 0 0 / .28); animation: chat-drawer-in .34s var(--ease) both; }
+.chat-pane[data-embed] .chat-agent-drawer { top: 0; }
+.chat-drawer-resizer { position: absolute; z-index: 2; top: 0; bottom: 0; left: 0; width: 8px; cursor: col-resize; touch-action: none; }
+.chat-drawer-resizer::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: transparent; transition: background .12s; }
+.chat-drawer-resizer:hover::after, .chat-drawer-resizer.dragging::after, .chat-drawer-resizer:focus-visible::after { background: var(--accent); }
+.chat-drawer-resizer:focus-visible { outline: 0; }
 @keyframes chat-drawer-in { from { transform: translateX(100%); } }
 .chat-agent-drawer[data-closing] { animation: chat-drawer-out .28s cubic-bezier(.4, 0, .2, 1) both; pointer-events: none; }
 @keyframes chat-drawer-out { to { transform: translateX(100%); } }
@@ -3060,7 +3063,7 @@ dialog.plan-modal footer { border-top: 1px solid var(--border); } .plan-actions 
 .chat-agent-live { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-family: var(--mono); font-size: 11.5px; }
 .chat-agent-report { padding-top: 8px; border-top: 1px solid var(--border); }
 .chat-agent-report h4 { margin: 0 0 4px; color: var(--add); font-size: 12px; }
-@media (prefers-reduced-motion: reduce) { .chat-agent-dot, .chat-agent-dot::after, .chat-agent-drawer { animation: none !important; } .chat-pane { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .chat-agent-dot, .chat-agent-dot::after, .chat-agent-drawer { animation: none !important; } }
 .chat-approval-preview { max-height: 220px; overflow: auto; margin-top: 6px; }
 /* feedback requests (피드백 요청): right panel, capture overlay, annotate dialog */
 .feedback-panel { container-type: inline-size; position: relative; --agent: var(--accent); }

@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type TouchEvent as ReactTouchEvent } from 'react';
+import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent as ReactTouchEvent } from 'react';
 import { api, basename, type Leaf } from './api';
 import { SuggestCard } from './orchestration/SuggestCard';
 import { RepeatCard } from './scheduler/RepeatCard';
@@ -21,6 +21,7 @@ import { CacheTimer } from './CacheTimer';
 import { cacheSendWarning, cacheSendWarningText } from './claude-cache-warning';
 import { authSendWarning, authSendWarningText, warningWords } from './claude-auth-warning';
 import { Hint } from './Hint';
+import { edgeHaptic, haptic } from './haptic';
 import { handoffLabel, PlanFlowCard, PlanFlowControls, PlanHandoffModal } from './PlanFlow';
 import { hintCandidates } from './tips';
 import { useTipNotice } from './use-notice';
@@ -271,7 +272,16 @@ const TOOL_ICONS: Record<string, string> = { Monitor: 'monitor_heart', CronCreat
 const TITLE_ICONS: [RegExp, string][] = [[/^web ?fetch|^fetch/i, 'language'], [/^web ?search/i, 'travel_explore'], [/^(read|view|open)\b/i, 'description'], [/^(grep|search|find|glob|codebase)/i, 'search'], [/^(list|ls)\b/i, 'folder_open'], [/^(edit|write|create|update|apply|patch)/i, 'edit'], [/^(delete|remove)/i, 'delete'], [/^(todo|plan)/i, 'checklist'], [/^(run|shell|terminal|bash|exec)/i, 'terminal'], [/^image/i, 'image']];
 const toolIcon = (name: string) => TOOL_ICONS[name] ?? TITLE_ICONS.find(([re]) => re.test(name))?.[1] ?? (mcpTool(name) ? 'extension' : 'build');
 const fileListCache = new Map<string, { files: string[]; at: number }>();
-const DRAWER_DOCK = 760, TURN_PAGE = 30, TURN_REACH = 1200;
+const TURN_PAGE = 30, TURN_REACH = 1200;
+// The subagent / background-job drawer floats over the thread. The saved width is the user's choice; a narrow pane only clamps what is drawn.
+const DRAWER_DEFAULT = 420, DRAWER_MIN = 280, DRAWER_MAX = 960, DRAWER_FLOOR = 200, DRAWER_GAP = 48;
+function clampDrawerWidth(pane: number, wanted: number) {
+  const base = Number.isFinite(wanted) ? Math.round(wanted) : DRAWER_DEFAULT;
+  const pref = Math.min(DRAWER_MAX, Math.max(DRAWER_FLOOR, base));
+  if (!(pane >= DRAWER_FLOOR + DRAWER_GAP)) return pane > 0 ? Math.min(pref, Math.max(DRAWER_FLOOR, pane - 16)) : pref;
+  const max = Math.min(DRAWER_MAX, pane - DRAWER_GAP);
+  return Math.min(max, Math.max(Math.min(DRAWER_MIN, max), pref));
+}
 
 type ChatScrollPosition = { top: number; anchor?: Element; offset: number };
 
@@ -596,7 +606,7 @@ function AgentTracker({ list: all, colors, opened, waiting, onOpen, onHide }: { 
 }
 
 // One subagent's whole run: its prompt, every step it took (the ordinary cards), and its report. It follows the end while it runs, until you scroll up.
-function AgentDrawer({ agent, closing, list, colors, results, settings, docked, onPick, onStop, onClose }: { agent: SubAgent; closing?: boolean; list: SubAgent[]; colors: Map<string, string>; results: ChatView['results']; settings: Settings; docked: boolean; onPick(id: string): void; onStop(id: string): void; onClose(): void }) {
+function AgentDrawer({ agent, closing, list, colors, results, settings, width, onResizeStart, onWidth, onPick, onStop, onClose }: { agent: SubAgent; closing?: boolean; list: SubAgent[]; colors: Map<string, string>; results: ChatView['results']; settings: Settings; width: number; onResizeStart(event: ReactPointerEvent<HTMLDivElement>): void; onWidth(next: number): void; onPick(id: string): void; onStop(id: string): void; onClose(): void }) {
   const now = useTick(agent.status === 'running'), body = useRef<HTMLDivElement>(null), follow = useRef(true), at = list.findIndex(item => item.id === agent.id);
   // An opened drawer is looked at: a device that saves data fetches its steps' tools and thoughts.
   const { fill } = useContext(LocalCardsContext);
@@ -627,7 +637,15 @@ function AgentDrawer({ agent, closing, list, colors, results, settings, docked, 
   useEffect(() => { follow.current = true; body.current?.focus({ preventScroll: true }); }, [agent.id]);
   useLayoutEffect(() => { const el = body.current; if (el && follow.current) el.scrollTop = el.scrollHeight; }, [agent.id, count, agent.status, agent.report]);
   const meta = agentMeta(agent, now);
-  return <aside className="chat-agent-drawer" data-docked={docked || undefined} data-closing={closing || undefined} inert={closing || undefined} style={dotStyle(colors.get(agent.id))} aria-label={`서브에이전트 ${agent.description}`} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
+  return <aside className="chat-agent-drawer" data-closing={closing || undefined} inert={closing || undefined} style={{ width, ...dotStyle(colors.get(agent.id)) }} aria-label={`서브에이전트 ${agent.description}`} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
+    <div className="chat-drawer-resizer" role="separator" tabIndex={0} aria-orientation="vertical" aria-label="패널 너비 조절 (더블클릭: 기본값)" aria-valuemin={DRAWER_FLOOR} aria-valuemax={DRAWER_MAX} aria-valuenow={width}
+      data-tip={'끌기: 너비 조절\n더블클릭: 기본 너비 (Enter)'}
+      onPointerDown={onResizeStart} onDoubleClick={() => { onWidth(DRAWER_DEFAULT); haptic('alignment'); }}
+      onKeyDown={event => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Enter' && event.key !== 'Home') return;
+        event.preventDefault(); event.stopPropagation();
+        onWidth(event.key === 'Enter' || event.key === 'Home' ? DRAWER_DEFAULT : width + (event.key === 'ArrowLeft' ? 24 : -24));
+      }} />
     <header>
       <i className="chat-agent-dot" data-status={agent.status} />
       <div><strong>{agent.description || '서브에이전트'}</strong><small>{agent.type}{agent.background ? ', 백그라운드' : ''}, {AGENT_STATUS[agent.status]}{meta && `, ${meta}`}</small></div>
@@ -2290,7 +2308,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const runningLabel = `${[runningAgents - runningJobs && `에이전트 ${runningAgents - runningJobs}개`, runningJobs && `백그라운드 작업 ${runningJobs}개`].filter(Boolean).join(', ')} 실행 중…`;
   const [agentOpen, setAgentOpen] = useState<string | null>(null), [trackerHidden, setTrackerHidden] = useState('');
   const openedAgent = agentList.find(item => item.id === agentOpen) ?? null;
-  // A closed drawer stays mounted for its exit slide (showing the agent it last showed) while the thread widens back under it.
+  // A closed drawer stays mounted for its exit slide (showing the agent it last showed) while it slides off the thread.
   const [leaving, setLeaving] = useState<SubAgent | null>(null), shownAgentRef = useRef<SubAgent | null>(null);
   useEffect(() => {
     if (openedAgent) { shownAgentRef.current = openedAgent; setLeaving(null); return; }
@@ -2304,23 +2322,52 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const lastTurnKey = lastTurn?.[0]?.key ?? '';
   const tracked = useMemo(() => { const own = new Set(toolIds(lastTurn ?? [])); return agentList.filter(item => item.status === 'running' || own.has(item.id)); }, [agentList, lastTurn]);
   const showTracker = tracked.length > 0 && (runningAgents > 0 || trackerHidden !== lastTurnKey);
-  // The width only matters while the drawer is open (dock or overlay) or when it crosses the dock threshold. Following every frame of a resizing pane (a split growing in) re-rendered the
-  // pane and changed `--drawer-w` on its root, so the style of the whole thread was recalculated each frame.
+  // Pane width is read only while the drawer is open, so a split growing in does not re-render the thread. The width lives on the drawer, not on the pane root.
   const [paneWidth, setPaneWidth] = useState(0), paneRef = useRef<HTMLElement>(null), drawerOpen = useRef(false); drawerOpen.current = Boolean(drawerAgent);
+  const drawerDrag = useRef(false), drawerLive = useRef(ctx.settings.agentDrawerWidth || DRAWER_DEFAULT), [drawerPick, setDrawerPick] = useState<number | null>(null);
+  useEffect(() => { setDrawerPick(null); }, [ctx.settings.agentDrawerWidth]);
+  if (!drawerDrag.current) drawerLive.current = drawerPick ?? ctx.settings.agentDrawerWidth ?? DRAWER_DEFAULT;
+  const drawerWidth = clampDrawerWidth(paneWidth, drawerLive.current);
   // 채팅으로 보내기 / ADE에서 복사한 것을 참조로 붙여넣기 (chat-send-ui.tsx). Paths are written against the chat's own working folder.
   const sendCwd = state.cwd || cwd;
   useChatSendTarget(id, sendCwd, setText, box, paneRef);
   const pasteRefs = useChatPasteRefs({ enabled: ctx.settings.chatPasteRefs !== false, box, cwd: sendCwd, root: ctx.root });
   useEffect(() => {
     const el = paneRef.current; if (!el || typeof ResizeObserver !== 'function') return;
-    const observer = new ResizeObserver(([entry]) => { const width = Math.round(entry.borderBoxSize[0].inlineSize); setPaneWidth(previous => drawerOpen.current || previous === 0 || (previous >= DRAWER_DOCK) !== (width >= DRAWER_DOCK) ? width : previous); });
+    const observer = new ResizeObserver(([entry]) => { if (!drawerOpen.current) return; const width = Math.round(entry.borderBoxSize[0].inlineSize); setPaneWidth(previous => previous === width ? previous : width); });
     observer.observe(el); return () => observer.disconnect();
   }, []);
-  // A drawer opening now needs the real width, not the one from the last threshold crossing.
+  // A drawer opening now needs the real width: it was not tracked while the drawer was closed.
   useLayoutEffect(() => { if (drawerAgent && paneRef.current) setPaneWidth(Math.round(paneRef.current.getBoundingClientRect().width)); }, [Boolean(drawerAgent)]);
-  // Border box, not contentRect: the docked drawer's padding-right shrinks the content box, which would flip it back to "over" and loop.
-  // Wide enough: the drawer sits beside the thread; narrower, it covers the thread's right side.
-  const drawerDocked = paneWidth >= DRAWER_DOCK, drawerWidth = drawerDocked ? Math.round(Math.min(460, paneWidth * 0.42)) : Math.min(440, Math.max(0, paneWidth - 24));
+  const commitDrawerWidth = (value: number) => {
+    const pane = paneRef.current?.getBoundingClientRect().width ?? paneWidth;
+    const shown = clampDrawerWidth(pane, value);
+    // A wider request the pane cannot show (arrow key at the edge) keeps the saved width. Dragging to that edge passes the size it actually landed on.
+    if (value !== DRAWER_DEFAULT && shown !== Math.round(value) && shown === clampDrawerWidth(pane, drawerLive.current)) return;
+    const stored = value === DRAWER_DEFAULT ? DRAWER_DEFAULT : Math.min(DRAWER_MAX, Math.max(DRAWER_FLOOR, shown));
+    drawerLive.current = stored; drawerDrag.current = false; setDrawerPick(stored);
+    const current = ctxRef.current.settings;
+    if (current.agentDrawerWidth !== stored) ctxRef.current.onSettingsChange({ ...current, agentDrawerWidth: stored });
+  };
+  // Drag writes the drawer's own width. A streaming re-render reads drawerLive, so the thread's layout is never restyled and the width does not jump back.
+  const startDrawerResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault(); event.stopPropagation();
+    const handle = event.currentTarget, pane = handle.closest<HTMLElement>('.chat-pane'), aside = handle.parentElement as HTMLElement;
+    const startX = event.clientX, paneW = pane?.getBoundingClientRect().width ?? paneWidth, startW = clampDrawerWidth(paneW, drawerLive.current);
+    let shown = startW, moved = false;
+    drawerDrag.current = true; handle.setPointerCapture(event.pointerId); handle.classList.add('dragging'); document.body.classList.add('resizing');
+    const edge = edgeHaptic();
+    const move = (e: PointerEvent) => {
+      const raw = Math.round(startW - (e.clientX - startX)), next = clampDrawerWidth(pane?.getBoundingClientRect().width ?? paneW, raw);
+      edge(next !== raw); if (next !== shown) moved = true; shown = next; drawerLive.current = next; aside.style.width = `${next}px`;
+    };
+    const up = () => {
+      handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up);
+      handle.classList.remove('dragging'); document.body.classList.remove('resizing'); drawerDrag.current = false;
+      if (moved) commitDrawerWidth(shown); else drawerLive.current = drawerPick ?? ctxRef.current.settings.agentDrawerWidth ?? DRAWER_DEFAULT;
+    };
+    handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
+  };
   // ---- Keys of the pane outside the message box: the waiting card (oldest first) and moving through the conversation (ChatKeys.tsx, chat-keys.ts) ----
   const keyName = useKeyName(ctx.settings.chatKeys), cardLabels = useCardLabels(ctx.settings.chatKeys), cardActions = useRef<MutableRefObject<CardActions> | null>(null);
   const cardBinding = useMemo<CardKeyBinding>(() => ({ labels: cardLabels, register: (actions, on) => { if (on) cardActions.current = actions; else if (cardActions.current === actions) cardActions.current = null; } }), [cardLabels]);
@@ -2411,7 +2458,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   </span>;
   const chatTheme = themeById(ctx.settings.theme);
   const chatDark = ctx.settings.chatDarker && chatTheme.scheme === 'dark' && chatTheme.id !== 'dark' ? chatDarkVars(chatTheme.vars) : undefined;
-  return <ChatUiContext.Provider value={uiBlocks}><SetDiffLayoutContext.Provider value={setDiffLayout}><CwdContext.Provider value={state.cwd ?? ''}><AwaitingContext.Provider value={awaiting}><DeniedContext.Provider value={view.denied ?? NO_DENIED}><AgentsContext.Provider value={agentsValue}><LocalCardsContext.Provider value={localCards}><section ref={paneRef} className={`terminal-pane chat-pane ${focused ? 'focused' : ''}`} data-chat-dark={chatDark ? '' : undefined} data-drawer={openedAgent ? (drawerDocked ? 'dock' : 'over') : undefined} data-feedback-region="채팅 pane" data-kind="chat" data-embed={embed} data-empty={startScreen || undefined} data-swap={providerSwap || undefined} data-agent={agent} data-agent-state={agentState} style={{ '--chat-font': `${ctx.settings.chatFontSize}px`, '--chat-width': chatWidths[ctx.settings.chatWidth], ...(drawerAgent && { '--drawer-w': `${drawerWidth}px` }), ...chatDark } as CSSProperties} onMouseDownCapture={() => onFocus(id)} onFocus={() => onFocus(id)}
+  return <ChatUiContext.Provider value={uiBlocks}><SetDiffLayoutContext.Provider value={setDiffLayout}><CwdContext.Provider value={state.cwd ?? ''}><AwaitingContext.Provider value={awaiting}><DeniedContext.Provider value={view.denied ?? NO_DENIED}><AgentsContext.Provider value={agentsValue}><LocalCardsContext.Provider value={localCards}><section ref={paneRef} className={`terminal-pane chat-pane ${focused ? 'focused' : ''}`} data-chat-dark={chatDark ? '' : undefined} data-drawer={drawerAgent ? 'over' : undefined} data-feedback-region="채팅 pane" data-kind="chat" data-embed={embed} data-empty={startScreen || undefined} data-swap={providerSwap || undefined} data-agent={agent} data-agent-state={agentState} style={{ '--chat-font': `${ctx.settings.chatFontSize}px`, '--chat-width': chatWidths[ctx.settings.chatWidth], ...chatDark } as CSSProperties} onMouseDownCapture={() => onFocus(id)} onFocus={() => onFocus(id)}
     onDragEnter={event => { if (isFileDrag(event)) { event.preventDefault(); dragDepth.current++; setDropping(true); } }}
     onDragOver={event => { if (isFileDrag(event)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropping(true); } }}
     onDragLeave={event => { if (isFileDrag(event) && --dragDepth.current <= 0) { dragDepth.current = 0; setDropping(false); } }}
@@ -2607,7 +2654,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       <div className="chat-providers" role="group" aria-label="Provider 전환">{providers.map(item => <button type="button" key={item} className="chat-provider" aria-pressed={item === agent} disabled={!view.ready || busy || providerSwap} onClick={() => { if (item === agent || providerSwap) return; setProviderSwap(true); void ctx.switchAgent(id, item, !view.items.length).then(done => { if (!done) setProviderSwap(false); }); }}><Icon name={item} size={14} />{PROVIDER_LABELS[item]}</button>)}</div>
     </div></div>}
     {worktree.dialogs}
-    {drawerAgent && <AgentDrawer agent={drawerAgent} closing={!openedAgent} list={agentList} colors={agentColors} results={view.results} settings={ctx.settings} docked={drawerDocked} onPick={setAgentOpen} onStop={stopTask} onClose={() => setAgentOpen(null)} />}
+    {drawerAgent && <AgentDrawer agent={drawerAgent} closing={!openedAgent} list={agentList} colors={agentColors} results={view.results} settings={ctx.settings} width={drawerWidth} onResizeStart={startDrawerResize} onWidth={commitDrawerWidth} onPick={setAgentOpen} onStop={stopTask} onClose={() => setAgentOpen(null)} />}
   </section></LocalCardsContext.Provider></AgentsContext.Provider></DeniedContext.Provider></AwaitingContext.Provider></CwdContext.Provider></SetDiffLayoutContext.Provider></ChatUiContext.Provider>;
 }
 
