@@ -8,7 +8,7 @@ import { can } from '../transport';
 import { menuKeys, useFitMenu } from '../use-fit-menu';
 import { OrchConfigDialog } from './OrchSettings';
 import { STATUS_LABEL, settled } from './Board';
-import { missingReport, reportsOf, unreadIn, useReadMap } from './report-read';
+import { isNewlyFinished, missingReport, reportsOf, unreadIn, useReadMap } from './report-read';
 import { orchCall, pickProject, pickTask, shownTask, useBoard, useOrchView, type Board, type OrchTask, type Orchestrator, type OrchState } from './store';
 import { ProjectList } from './ProjectPanel';
 import { createPortal } from 'react-dom';
@@ -33,12 +33,15 @@ function taskMark(board: Board, task: OrchTask): { icon?: IconName; tone: string
 function TaskRows({ orchId, board, selected, project }: { orchId: string; board: Board; selected: string; project: string }) {
   const [showClosed, setShowClosed] = useState(false), read = useReadMap();
   const open = board.tasks.filter(task => OPEN.includes(task.status)), closed = board.tasks.filter(task => !OPEN.includes(task.status)).sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0));
+  // What finished since the user last looked stays in sight while the finished ones are folded.
+  const fresh = closed.filter(task => isNewlyFinished(read, board.id, task));
   const row = (task: OrchTask) => {
-    const mark = taskMark(board, task), done = task.steps.filter(settled).length, heads = reportsOf(board, task), unread = unreadIn(read, board.id, heads), none = missingReport(board, task);
-    return <li key={task.id}><button type="button" className="orch-side-task" data-tone={mark.tone} aria-current={(task.id === selected && !project) || undefined} title={`${task.title}\n${mark.label}`} onClick={() => pickTask(orchId, task.id)}>
+    const mark = taskMark(board, task), done = task.steps.filter(settled).length, heads = reportsOf(board, task), unread = unreadIn(read, board.id, heads), none = missingReport(board, task), fresh = isNewlyFinished(read, board.id, task);
+    return <li key={task.id}><button type="button" className="orch-side-task" data-tone={mark.tone} data-new={fresh || undefined} aria-current={(task.id === selected && !project) || undefined} title={`${task.title}\n${mark.label}`} onClick={() => pickTask(orchId, task.id)}>
       <span className="orch-side-mark" aria-label={mark.label}>{mark.icon ? <Icon name={mark.icon} size={12} /> : <i className="orch-dot" aria-hidden="true" />}</span>
       <span className="orch-side-title">{task.title}</span>
-      {task.steps.length > 0 && <small>{done}/{task.steps.length}</small>}
+      {fresh && <i className="orch-fresh-dot" role="img" aria-label="새로 끝난 작업" />}
+      {task.steps.length > 0 && !task.closedAt && <small>{done}/{task.steps.length}</small>}
       {heads.length > 0 && <span className="orch-rbadge" data-unread={unread > 0 || undefined} title={unread ? `읽지 않은 보고서 ${unread}개` : `보고서 ${heads.length}개`}><Icon name="file" size={11} />{heads.length}{unread > 0 && <i aria-label={`읽지 않음 ${unread}`} />}</span>}
       {none && <span className="orch-rbadge" data-missing="" title="보고서 없음" aria-label="보고서 없음"><Icon name="file" size={11} /></span>}
     </button></li>;
@@ -47,8 +50,8 @@ function TaskRows({ orchId, board, selected, project }: { orchId: string; board:
     {open.length > 0 && <ul>{open.map(row)}</ul>}
     {!board.tasks.length && <p className="orch-side-empty">작업이 아직 없어요</p>}
     {closed.length > 0 && <>
-      <button type="button" className="orch-archived-head orch-side-closed" aria-expanded={showClosed} onClick={() => setShowClosed(value => !value)}><Icon name={showClosed ? 'chevronDown' : 'chevronRight'} size={12} />끝난 작업<small className="group-count">{closed.length}</small></button>
-      {showClosed && <ul>{closed.map(row)}</ul>}
+      <button type="button" className="orch-archived-head orch-side-closed" aria-expanded={showClosed} onClick={() => setShowClosed(value => !value)}><Icon name={showClosed ? 'chevronDown' : 'chevronRight'} size={12} />끝난 작업<small className="group-count">{closed.length}</small>{fresh.length > 0 && <span className="orch-fresh" aria-label={`새로 끝난 작업 ${fresh.length}개`}>새로 {fresh.length}</span>}</button>
+      {(showClosed || fresh.length > 0) && <ul>{(showClosed ? closed : fresh).map(row)}</ul>}
     </>}
   </div>;
 }
@@ -100,9 +103,12 @@ export function OrchestratorList({ state, selected, compact, onSelect, report }:
     else return;
     event.preventDefault();
   };
+  // What the row says first: something waits on the user, then reports not read (a count, like a chat app), then work that finished since they looked.
   const mark = (item: Orchestrator) => item.needs > 0 || item.status === 'attention'
     ? <span className="question-alert" role="img" aria-label="확인 필요"><Icon name="alert" size={15} /></span>
-    : item.active > 0 ? <em aria-label={`진행 중 ${item.active}개`}>{item.active}</em> : null;
+    : <>{(item.unread?.reports ?? 0) > 0 && <em className="orch-unread-count" aria-label={`읽지 않은 보고서 ${item.unread!.reports}개`}>{item.unread!.reports}</em>}
+      {!item.unread?.reports && (item.unread?.tasks ?? 0) > 0 && <i className="orch-fresh-dot" role="img" aria-label={`새로 끝난 작업 ${item.unread!.tasks}개`} />}
+      {item.active > 0 && <em aria-label={`진행 중 ${item.active}개`}>{item.active}</em>}</>;
   const target = menu && all.find(item => item.id === menu.id), configured = live.find(item => item.id === configuring);
   return <>
     <div className="folders orch-list" role="list" aria-label="오케스트레이터">
@@ -110,7 +116,9 @@ export function OrchestratorList({ state, selected, compact, onSelect, report }:
         ? <div key={item.id} role="listitem" tabIndex={0} aria-current={item.id === current} className={`rail-item ${item.id === current ? 'active' : ''}`} title={item.title} data-agent-state={item.status === 'working' ? 'working' : undefined}
           onClick={() => onSelect(item.id)} onKeyDown={event => keys(event, item)} onContextMenu={event => openMenu(event, item.id)}>
           <span className="rail-initial">{initials(item.title)}</span>
-          {(item.needs > 0 || item.status === 'attention') && <span className="question-alert rail-alert" role="img" aria-label="확인 필요"><Icon name="alert" size={15} /></span>}
+          {(item.needs > 0 || item.status === 'attention') ? <span className="question-alert rail-alert" role="img" aria-label="확인 필요"><Icon name="alert" size={15} /></span>
+            : (item.unread?.reports ?? 0) > 0 ? <em className="orch-unread-count rail-count" aria-label={`읽지 않은 보고서 ${item.unread!.reports}개`}>{item.unread!.reports}</em>
+            : (item.unread?.tasks ?? 0) > 0 && <i className="orch-fresh-dot rail-new" role="img" aria-label={`새로 끝난 작업 ${item.unread!.tasks}개`} />}
         </div>
         : <section key={item.id} role="listitem" className={`folder ${item.id === current ? 'active' : ''}`}>
           <div tabIndex={0} aria-current={item.id === current} className="folder-head" data-agent-state={item.status === 'working' ? 'working' : undefined}

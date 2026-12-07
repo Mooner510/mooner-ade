@@ -44,10 +44,11 @@
 .orch-side-task[data-tone=work] .orch-dot { background: var(--accent); animation: orch-pulse 2.4s ease-in-out infinite; }
 .orch-side-task[data-tone=done], .orch-side-task[data-tone=fail], .orch-side-task[data-tone=rest] { color: var(--faint); }
 .orch-side-task[data-tone=done][aria-current], .orch-side-task[data-tone=fail][aria-current], .orch-side-task[data-tone=rest][aria-current] { color: var(--muted); }
-.orch-side-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-side-title { flex: 1; min-width: 3.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orch-side-task > small { flex: none; color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
 .orch-side-empty { margin: 0; padding: 4px 6px; color: var(--faint); font-size: 12px; }
-.orch-side-closed { height: 24px; padding: 0 4px; text-transform: none; letter-spacing: 0; font-size: 11px; }
+.orch-side-closed { height: 24px; padding: 0 4px; text-transform: none; letter-spacing: 0; font-size: 11px; white-space: nowrap; }
+.orch-side-closed .orch-fresh { margin-left: auto; }
 .orch-side-closed small { margin-left: 2px; }
 .orch-list .orch-projects { margin-top: 10px; padding: 8px 0 0; border-top: 1px solid var(--border); }
 .orch-list .orch-projects h3 { padding: 0 6px; }
@@ -630,7 +631,16 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 /* ---- where the reports are: a badge on every task, the collection beside the board (report-read.ts, ReportViewer.tsx ReportCenter) ---- */
 .orch-rbadge { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 6px; border-radius: 9px; background: var(--hover); color: var(--muted); font-size: 11px; font-weight: 600; font-style: normal; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .orch-rbadge[data-unread] { color: var(--accent); background: var(--accent-soft); }
-.orch-rbadge[data-unread] > i, .orch-unread-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.orch-rbadge[data-unread] > i, .orch-unread-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--error); }
+/* What the user has not looked at (report-read.ts): a report to read is red and counted; a task that finished since they looked is tagged "새로". */
+.orch-unread-count { flex: none; font-style: normal; font-size: 10px; font-weight: 700; min-width: 16px; padding: 0 5px; line-height: 16px; text-align: center; border-radius: 8px; background: var(--error); color: #fff; }
+.orch-fresh { flex: none; display: inline-flex; align-items: center; height: 16px; padding: 0 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: 10.5px; font-weight: 700; font-style: normal; white-space: nowrap; }
+.orch-fresh-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.orch-side-task[data-new] .orch-side-title, .orch-closed[data-new] > span:first-of-type { color: var(--fg); font-weight: 600; }
+.orch-closed[data-new] { box-shadow: inset 2px 0 0 var(--accent); }
+.orch-latest[data-new] { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.rail-count { position: absolute; top: -6px; right: -6px; box-shadow: 0 0 0 2px var(--bg); }
+.rail-new { position: absolute; top: -3px; right: -3px; box-shadow: 0 0 0 2px var(--bg); }
 .orch-rbadge[data-missing] { color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
 .orch-side-task .orch-rbadge { height: 16px; padding: 0 4px; font-size: 10px; }
 .orch-closed > em { flex: none; font-style: normal; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 9px; background: var(--hover); color: var(--muted); }
