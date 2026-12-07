@@ -61,6 +61,8 @@ export type Settings = {
   // A slash command typed with the Korean layout on (`/칟`) is read as the keys (`/cle`) and completed by Tab (설정 › 채팅 › 입력).
   chatKoreanSlash: boolean;
   chatFontSize: number; chatWidth: 'narrow' | 'default' | 'wide' | 'full'; chatComposerMax: number; chatModelPins: Partial<Record<ChatAgent, string[]>>; chatModesOff: Partial<Record<ChatAgent, string[]>>; chatDefaultPermission: 'cli' | 'default' | 'acceptEdits' | 'plan' | 'auto'; chatPermissionAutoSet: boolean; chatDefaultEffort: 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+  // Width of the subagent / background-job drawer. It floats over the thread; dragging its left edge changes this and does not resize the thread.
+  agentDrawerWidth: number;
   // App-wide look: uiZoom in percent, diffFont '' = same as the terminal font, sidebarCompact = the icon-only rail.
   uiZoom: number; diffFont: string; sidebarCompact: boolean; animateInBackground: boolean;
   terminalBell: 'off' | 'visual' | 'sound'; diffComputeMs: number; schedKeepRuns: number; schedKeepOutputKB: number; confirmCloseChat: boolean; confirmCloseProject: boolean; treeGitColors: boolean;
@@ -198,7 +200,7 @@ export const defaultSettings: Settings = {
   chatSendKey: 'enter', chatToolsOpen: false, chatToolDisplay: 'summary', chatThinkingOpen: 'live', chatAutoScroll: true, chatSmoothStream: true,
   chatFileChipLabel: 'path',
   chatPasteRefs: true, chatKoreanSlash: true,
-  chatFontSize: 13, chatWidth: 'default', chatComposerMax: 220, chatModelPins: {}, chatModesOff: {}, chatDefaultPermission: 'auto', chatPermissionAutoSet: true, chatDefaultEffort: 'auto',
+  chatFontSize: 13, chatWidth: 'default', chatComposerMax: 220, chatModelPins: {}, chatModesOff: {}, chatDefaultPermission: 'auto', chatPermissionAutoSet: true, chatDefaultEffort: 'auto', agentDrawerWidth: 420,
   uiZoom: 100, diffFont: '', sidebarCompact: false, animateInBackground: false,
   terminalBell: 'off', diffComputeMs: 2000, schedKeepRuns: 200, schedKeepOutputKB: 1024, confirmCloseChat: true, confirmCloseProject: true, treeGitColors: true,
   feedbackAgentTool: true, feedbackAiContext: true, feedbackAiModel: 'claude-haiku-5-5', feedbackAiEffort: 'low',

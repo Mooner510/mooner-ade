@@ -166,7 +166,7 @@ export function event(value) {
 }
 
 const settingFields = [
-  'accentColor agentsMuted agentsOff animateInBackground appKeys artifactAlways boldBright',
+  'accentColor agentDrawerWidth agentsMuted agentsOff animateInBackground appKeys artifactAlways boldBright',
   'cacheSendWarn cacheSendWarnMinutes cacheTimer cacheWarn chatAutoScroll chatComposerMax chatDarker',
   'chatDefaultEffort chatDefaultPermission chatFontSize chatKeys chatModelPins chatModesOff chatPermissionAutoSet',
   'chatSendKey chatSmoothStream chatStatusItems chatStatusLeft chatStatusRight chatStatusSeparator',

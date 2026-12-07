@@ -5,7 +5,9 @@ import { api, basename, chooseFolder } from '../api';
 import type { AgentAccounts } from '../ChatStatus';
 import { agentNames } from '../Editor';
 import { errorText } from '../errors';
+import { efforts } from '../chat-model';
 import { Icon, IconButton } from '../Icon';
+import { EffortSelect, fitEffort, ModelSelect } from '../ModelSelect';
 import { Group, Row } from '../settings-rows';
 import { Dropdown, Modal } from '../views';
 import { useMobile } from '../mobile';
@@ -46,8 +48,8 @@ function useTools(root: string) {
   }, [root]);
   return servers;
 }
-const CLAUDE_MODELS = [{ value: '', label: '기본 모델' }, { value: 'haiku', label: 'Haiku' }, { value: 'sonnet', label: 'Sonnet' }, { value: 'opus', label: 'Opus' }];
-const EFFORTS = [{ value: '', label: '기본' }, ...['low', 'medium', 'high', 'xhigh', 'max'].map(value => ({ value, label: value }))];
+// What the server saves for a Command (model.js EFFORTS); the pickers offer the Provider's own models and each model's own levels within these.
+const SAVED_EFFORTS = efforts;
 
 function Num({ value, onChange, label, min = 0, max, unit }: { value: number; onChange(value: number): void; label: string; min?: number; max: number; unit?: string }) {
   const [draft, setDraft] = useState(String(value));
@@ -158,10 +160,8 @@ function ChatFields({ value, onChange, global }: { value: NonNullable<Command['c
   const modes = [{ value: 'plan', label: '계획', hint: '고치지 않고 계획만 세웁니다' }, ...(value.agent === 'cursor' ? [{ value: 'ask', label: '질문', hint: '답만 하고 아무것도 바꾸지 않습니다' }] : []), { value: 'auto', label: '자동', hint: '안전한 작업은 묻지 않고 합니다' }, { value: 'bypass', label: 'Bypass', hint: '모든 작업을 묻지 않고 합니다' }];
   return <>
     <Row title="AI 에이전트"><Dropdown label="AI 에이전트" value={value.agent} options={(['claude', 'codex', 'cursor'] as SchedAgent[]).map(agent => ({ value: agent, label: agentNames[agent], icon: agent }))} onChange={agent => onChange({ ...value, agent: agent as SchedAgent, model: '', effort: agent === 'cursor' ? '' : value.effort, mode: value.mode === 'ask' && agent !== 'cursor' ? 'auto' : value.mode, account: '' })} /></Row>
-    <Row title="모델">{value.agent === 'claude'
-      ? <Dropdown label="모델" value={value.model} options={CLAUDE_MODELS.some(item => item.value === value.model) ? CLAUDE_MODELS : [...CLAUDE_MODELS, { value: value.model, label: value.model }]} onChange={model => onChange({ ...value, model })} />
-      : <input type="text" aria-label="모델" spellCheck={false} maxLength={200} value={value.model} placeholder="기본 모델" onChange={event => onChange({ ...value, model: event.target.value.trim() })} />}</Row>
-    {value.agent !== 'cursor' && <Row title="Effort"><Dropdown label="Effort" value={value.effort} options={EFFORTS} onChange={effort => onChange({ ...value, effort })} /></Row>}
+    <Row title="모델"><ModelSelect agent={value.agent} call={api} defaultLabel="기본 모델" value={value.model} onChange={(model, models) => onChange({ ...value, model, effort: fitEffort(value.agent, models, model, value.effort, SAVED_EFFORTS, '') })} /></Row>
+    {value.agent !== 'cursor' && <Row title="Effort"><EffortSelect agent={value.agent} call={api} model={value.model} only={SAVED_EFFORTS} defaultLabel="기본" value={value.effort} onChange={effort => onChange({ ...value, effort })} /></Row>}
     <Row title="모드" hint={value.mode === 'bypass' ? '샌드박스 없이 모든 도구를 묻지 않고 씁니다.' : '샌드박스 없이 실행합니다.'}><Dropdown label="모드" value={value.mode} options={modes} onChange={mode => onChange({ ...value, mode: mode as typeof value.mode })} /></Row>
     <Row title="계정"><Dropdown label="계정" value={value.account} options={[{ value: '', label: '기본 계정' }, ...list.map(account => ({ value: account.id, label: account.label || account.id }))]} onChange={account => onChange({ ...value, account })} /></Row>
     <Row title="폴더" hint={global ? '전역 Command는 꼭 정해야 합니다.' : '비우면 프로젝트 폴더'}><FolderField label="채팅 폴더" value={value.folder} placeholder={global ? '폴더를 고르세요' : '프로젝트 폴더'} onChange={folder => onChange({ ...value, folder })} /></Row>

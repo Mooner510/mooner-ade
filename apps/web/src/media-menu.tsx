@@ -1,6 +1,7 @@
-import { useState, type ImgHTMLAttributes, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type ImgHTMLAttributes, type MouseEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { closeAll, PopupMenu, type MenuEntry } from './GitMenu';
+import { clampZoom, IMAGE_ZOOM_HOME, isZoomed, wheelFactor, zoomAt, type ImageZoom } from './image-zoom';
 import { copyText, toast, toastCopied, toastFailed } from './toast';
 
 // Right-click menu of a picture or video in a chat (the inline media, a sent or attached picture, and their enlarged view): copy, save, save as.
@@ -73,8 +74,72 @@ export function useMediaMenu() {
   };
 }
 
-// The enlarged picture of a modal.
-export function MenuImage({ src, alt, name, blob, ...rest }: ImgHTMLAttributes<HTMLImageElement> & { src: string; name?: string; blob?: Blob }) {
+// The enlarged picture of a modal. Wheel or Ctrl+wheel (trackpad pinch) zooms around the pointer, a drag moves it, two fingers pinch.
+// A click puts a zoomed picture back to its original size; at the original size it goes to `onClick` (the modals close).
+export function MenuImage({ src, alt, name, blob, onClick, ...rest }: ImgHTMLAttributes<HTMLImageElement> & { src: string; name?: string; blob?: Blob }) {
   const media = useMediaMenu();
-  return <><img {...rest} src={src} alt={alt} onContextMenu={media.open(src, 'image', name, blob)} />{media.menu}</>;
+  const [zoom, setZoom] = useState<ImageZoom>(IMAGE_ZOOM_HOME);
+  const frame = useRef<HTMLSpanElement>(null), zoomRef = useRef(zoom), pointers = useRef(new Map<number, { x: number; y: number }>()), moved = useRef(false), start = useRef({ x: 0, y: 0 }), pinch = useRef(0);
+  zoomRef.current = zoom;
+  useEffect(() => setZoom(IMAGE_ZOOM_HOME), [src]);
+  // Set from the frame's current box; the frame itself is not transformed, so its center is the zoom's origin.
+  const apply = (update: (zoom: ImageZoom, box: DOMRect) => ImageZoom) => {
+    const box = frame.current?.getBoundingClientRect();
+    if (box?.width && box.height) setZoom(update(zoomRef.current, box));
+  };
+  useEffect(() => {
+    const element = frame.current;
+    if (!element) return;
+    // Not passive: Ctrl+wheel must not zoom the whole page.
+    const wheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const box = element.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      setZoom(zoomAt(zoomRef.current, wheelFactor(event.deltaY, event.deltaMode, event.ctrlKey), event.clientX - box.left - box.width / 2, event.clientY - box.top - box.height / 2, box.width, box.height));
+    };
+    element.addEventListener('wheel', wheel, { passive: false });
+    return () => element.removeEventListener('wheel', wheel);
+  }, []);
+  const distance = () => { const [a, b] = [...pointers.current.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  const down = (event: PointerEvent) => {
+    if (event.button !== 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointers.current.size === 1) { moved.current = false; start.current = { x: event.clientX, y: event.clientY }; }
+    else { moved.current = true; pinch.current = distance(); }
+  };
+  const move = (event: PointerEvent) => {
+    const last = pointers.current.get(event.pointerId);
+    if (!last) return;
+    const dx = event.clientX - last.x, dy = event.clientY - last.y;
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointers.current.size >= 2) {
+      const next = distance(), before = pinch.current;
+      pinch.current = next;
+      if (!before || !next) return;
+      const [a, b] = [...pointers.current.values()];
+      apply((current, box) => zoomAt(current, next / before, (a.x + b.x) / 2 - box.left - box.width / 2, (a.y + b.y) / 2 - box.top - box.height / 2, box.width, box.height));
+    } else {
+      // Under 4px of travel from the press it is still a click.
+      if (!moved.current && Math.hypot(event.clientX - start.current.x, event.clientY - start.current.y) < 4) return;
+      moved.current = true;
+      apply((current, box) => clampZoom({ ...current, x: current.x + dx, y: current.y + dy }, box.width, box.height));
+    }
+  };
+  const up = (event: PointerEvent) => {
+    pointers.current.delete(event.pointerId);
+    if (pointers.current.size === 1) pinch.current = 0;
+  };
+  return <>
+    <span ref={frame} className="image-zoom" data-zoomed={isZoomed(zoom) ? '' : undefined} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+      onClick={event => {
+        // A drag or pinch ends with a click on the picture; that one is not a request to reset or close.
+        if (moved.current) { moved.current = false; return; }
+        if (isZoomed(zoomRef.current)) setZoom(IMAGE_ZOOM_HOME);
+        else onClick?.(event as unknown as MouseEvent<HTMLImageElement>);
+      }}>
+      <img {...rest} src={src} alt={alt} draggable={false} style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` }} onContextMenu={media.open(src, 'image', name, blob)} />
+    </span>
+    {media.menu}
+  </>;
 }
