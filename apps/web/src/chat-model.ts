@@ -1403,6 +1403,28 @@ export function pickOther(question: ChatQuestion, pick: QuestionPick, other: str
 export function questionAnswers(questions: ChatQuestion[], picks: Record<string, QuestionPick>): Record<string, string[]> {
   return Object.fromEntries(questions.map(question => { const pick = picks[question.id] ?? emptyPick(question), typed = pick.other?.trim(); return [question.id, [...pick.options, ...(typed ? [typed] : [])]]; }));
 }
+// Claude's AskUserQuestion result is one sentence: `Your questions have been answered: "Q1"="A1", "Q2"="A2". You can now continue ...`. Split it back per question
+// (matched on the known question texts, since answers may hold commas and quotes) and tell the options picked from the person's own wording.
+export type AskedAnswer = { picked: number[]; other: string };
+export function askedAnswers(questions: any[], text: string): AskedAnswer[] | null {
+  const marks = questions.map(question => { const mark = `"${String(question?.question ?? '')}"="`, at = text.indexOf(mark); return { at, end: at + mark.length }; });
+  if (!marks.length || marks.some((mark, index) => mark.at < 0 || (index > 0 && mark.at <= marks[index - 1].at))) return null;
+  return questions.map((question, index) => {
+    let answer = text.slice(marks[index].end, marks[index + 1]?.at ?? text.length).replace(/"(?:,\s*|\.(?:\s+You can[\s\S]*)?\s*)?$/, '');
+    const options: string[] = Array.isArray(question?.options) ? question.options.map((option: any) => String(option?.label ?? '')) : [], picked: number[] = [];
+    // The longest label first, so "포함" does not claim part of "포함 (권장)".
+    [...options.keys()].sort((a, b) => options[b].length - options[a].length).forEach(at => {
+      // A label counts only as a whole comma-separated piece: at the start or after ", ", and at the end or before ", ".
+      const label = options[at];
+      for (let from = label ? answer.indexOf(label) : -1; from >= 0; from = answer.indexOf(label, from + 1)) {
+        const end = from + label.length;
+        if ((from > 0 && answer.slice(from - 2, from) !== ', ') || (end < answer.length && answer.slice(end, end + 2) !== ', ')) continue;
+        picked.push(at); answer = answer.slice(0, from > 0 ? from - 2 : 0) + answer.slice(end); break;
+      }
+    });
+    return { picked: picked.sort((a, b) => a - b), other: answer.replace(/^,\s*/, '').trim() };
+  });
+}
 export const questionsAnswered = (questions: ChatQuestion[], answers: Record<string, string[]>) => questions.length > 0 && questions.every(question => (answers[question.id]?.length ?? 0) > 0);
 
 export function pendingAsyncQuestions(items: Item[], dismissed: ReadonlySet<string>): ChatQuestion[] {
