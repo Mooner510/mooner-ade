@@ -20,6 +20,7 @@ import { backupCursorStore, cursorConfigDir, exportCursorSession, forkCursorSess
 import { cleanCursorSummarizeOutput, isCursorSummarizeCommand, runCursorSummarize } from './cursor-summarize.js';
 import { claudeMcp, isTrusted } from './mcp-trust.js';
 import { chatAgents, chatCapabilities, createChatProtocol, cursorEffortOption, isAcpAgent } from './chat-rpc.js';
+import { isOwnMemoryFile, isOwnPlanFile, plansFolders, projectsFolders } from './cli-own-files.js';
 import { cleanPlanHandoff, handoffMode, handoffPrompt, isPlanRequest, planDigest, planFlowAgent, PLAN_HANDED_OFF, validPlanHandoff } from './chat-plan.js';
 import { cursorSurface } from './cursor-model-cache.js';
 import { cleanChatTitle, resolveChatTitle, segmentUserEvents } from './chat-title.js';
@@ -873,6 +874,14 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         // (or a hook) beats every allow rule, and the CLI then offers no suggestion at all, so the request would come back each time.
         // An MCP tool says which server it belongs to: the card offers to trust it, and a tool the user trusted in the settings is answered here the same way.
         if (event.phase === 'request' && agent === 'claude' && !event.questions && claudeMcp(event.tool)) event.mcp = claudeMcp(event.tool);
+        // The CLI's own files (cli-own-files.js): Plan mode's plan file, and its memory in any mode. The CLI allows them itself, so asking the user is only noise.
+        if (agent === 'claude' && !protocol && event.phase === 'request') {
+          const dir = configDirOf(), base = meta.worktreePath ?? cwd;
+          if ((state.permissionMode === 'plan' && isOwnPlanFile(event, base, plansFolders(dir))) || isOwnMemoryFile(event, base, projectsFolders(dir))) {
+            void write(approvalLine(event.requestId, { allow: true, input: event.input })).catch(() => {});
+            return;
+          }
+        }
         if (event.phase === 'request' && agent === 'claude' && !protocol && !event.questions && (toolAllowedForChat(event.tool) || isTrusted(trusted(), event.mcp))) {
           void write(approvalLine(event.requestId, { allow: true, input: event.input })).catch(() => {});
           return;

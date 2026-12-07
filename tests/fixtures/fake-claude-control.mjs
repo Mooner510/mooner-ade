@@ -105,6 +105,10 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     send({ type: 'control_request', request_id: 'req-mcp', request: { subtype: 'can_use_tool', tool_name: 'mcp__srv__run', input: { command: 'x' }, tool_use_id: 'toolu_mcp' } });
     return;
   }
+  if (text.startsWith('planfile:')) { // a Write of one file (the plan file in Plan mode); the answer comes back as the generic `req-pf<n>=allow|deny` text
+    send({ type: 'control_request', request_id: `req-pf${++askx}`, request: { subtype: 'can_use_tool', tool_name: 'Write', input: { file_path: text.slice(9), content: '# 계획' }, tool_use_id: `toolu_pf${askx}` } });
+    return;
+  }
   if (text === 'planask') { // the end of planning: ExitPlanMode asks for the plan to be approved
     send({ type: 'assistant', message: { id: 'm-plan', content: [{ type: 'tool_use', id: 'toolu_read', name: 'Read', input: { file_path: 'src/a.js' } }, { type: 'text', text: 'a.js를 읽었습니다.' }] } });
     send({ type: 'control_request', request_id: `req-plan${++askx}`, request: { subtype: 'can_use_tool', tool_name: 'ExitPlanMode', input: { plan: '# 계획\n\n## 단계\n1. 구현' }, tool_use_id: 'toolu_plan' } });
