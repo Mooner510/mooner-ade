@@ -119,6 +119,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const acp = isAcpAgent(agent);
   let cursorSnapshot = Promise.resolve();
   const cursorDirOf = () => meta.configDir || cursorConfigDir({ ...process.env, ...envNow() });
+  const grokDirOf = () => meta.configDir || { ...process.env, ...envNow() }.GROK_HOME || path.join(os.homedir(), '.grok');
   const codexDirOf = () => agent === 'codex' ? meta.configDir || { ...process.env, ...envNow() }.CODEX_HOME || path.join(os.homedir(), '.codex') : null;
   // A Codex ChatGPT account runs in its own CODEX_HOME (codex-home.js), a Claude subscription login in its own CLAUDE_CONFIG_DIR (claude-home.js); the
   // history entries of both point at this chat's folder (meta.configDir, where every read looks). Set by readyAccount().
@@ -131,7 +132,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     accountHome = ready.codexHome ?? ready.claudeHome ?? null;
   }
   // Last catalog and per-model options, so the bar is filled before cursor-agent answers. `null` in tests and for other agents.
-  const cursorModelCache = agent === 'cursor' && typeof cursorModels === 'function' ? cursorModels(cursorDirOf()) : null;
+  const cursorModelCache = (agent === 'cursor' || agent === 'grok') && typeof cursorModels === 'function' ? cursorModels(agent === 'grok' ? grokDirOf() : cursorDirOf()) : null;
   // Settings' defaults for a brand-new chat; a saved chat keeps what it has. Only modes this agent can apply, and never bypassPermissions.
   if (saved === null && defaults) {
     const caps = chatCapabilities(agent);
@@ -581,7 +582,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     else if (event.kind === 'capabilities') {
       state.capabilities = { ...event.capabilities, ...(cursorCheckpoints.size && { branch: true, rewind: true }),
         ...(state.capabilities.tokens && { tokens: true }), ...(state.capabilities.cost && { cost: true }) };
-      if (agent === 'cursor' && state.model && state.capabilities.configOptions?.length) cursorModelCache?.note({ model: state.model, catalog: state.capabilities.catalog, configOptions: state.capabilities.configOptions });
+      if ((agent === 'cursor' || agent === 'grok') && state.model && state.capabilities.configOptions?.length) cursorModelCache?.note({ model: state.model, catalog: state.capabilities.catalog, configOptions: state.capabilities.configOptions });
     }
     else if (event.kind === 'worktree') { if (typeof event.path === 'string' && (event.phase === 'enter' || event.phase === 'exit')) state.cwd = event.path; }
     else if (event.kind === 'settings') {
@@ -629,8 +630,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   if (lastClaudeRewind) state.contextTokens = rewoundClaudeContext(retainedEvents(), lastClaudeRewind);
   // Replaying old init events would show the model the child started with, not the one picked since (set_model sends no new init): the pick is stored, so it wins.
   if (meta.model) state.model = meta.model;
-  // A new Cursor chat has no capabilities in the log yet. Paint the last list (and this model's options, if seen) before the process starts.
-  if (agent === 'cursor' && !state.capabilities.catalog.length) {
+  // A new Cursor or Grok chat has no capabilities in the log yet. Paint the last list (and this model's options, if seen) before the process starts.
+  if ((agent === 'cursor' || agent === 'grok') && !state.capabilities.catalog.length) {
     const surface = cursorSurface(cursorModelCache?.get(), state.model);
     if (surface) {
       state.capabilities = { ...state.capabilities, catalog: surface.catalog, ...(surface.configOptions.length && { configOptions: surface.configOptions, efforts: surface.efforts, ...(surface.effortConfigId && { effortConfigId: surface.effortConfigId }) }) };
@@ -1600,7 +1601,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         tools: (s.tools ?? []).map(t => ({ name: t.name, description: t.description, annotations: t.annotations })) })) };
     },
     loadCatalog(catalog, defaultModel, configOptions = []) {
-      if (agent === 'cursor' && child) return;
+      // A running ACP chat already published its list. Replacing it from a picker read would drop Grok's Effort and repaint the thread.
+      if ((agent === 'cursor' || agent === 'grok') && child) return;
       state.capabilities.catalog = catalog;
       const selected = catalog.find(item => item.id === (meta.model ?? defaultModel));
       if (agent === 'cursor') {
@@ -1608,7 +1610,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         const effort = cursorEffortOption(state.capabilities.configOptions ?? []);
         state.capabilities.efforts = effort?.options.map(item => item.value) ?? [];
         state.effort = effort?.currentValue ?? null;
-      } else state.capabilities.efforts = selected?.efforts ?? (agent === 'claude' ? chatCapabilities('claude').efforts : []);
+      } else if (agent !== 'grok') state.capabilities.efforts = selected?.efforts ?? (agent === 'claude' ? chatCapabilities('claude').efforts : []);
+      else if (selected?.efforts?.length) state.capabilities.efforts = selected.efforts;
       state.capabilities.images = selected?.images !== false;
       publish();
       // The window comes from this catalog; without a refresh the gauge stayed on the full window (e.g. 9% of 1M) until the first turn finished.
