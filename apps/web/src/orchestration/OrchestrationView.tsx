@@ -146,15 +146,14 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const floating = !mobile, body = useRef<HTMLDivElement>(null), talk = useRef<HTMLDivElement>(null);
   // The body is there only once there is an orchestrator to show (it is not on the first paint after a load): the listener waits for it.
   // Open (risen glass) is a state of its own, not "the keyboard focus is inside": a click on the text moves the focus to the page, and that must not close it.
-  // It opens on a click or a key in the conversation (a focus the pane gave itself at start does not count), and closes on a click on the board or Esc.
+  // It opens on a click in the conversation or a Tab into it (a focus the pane gave itself, at start or when an orchestrator is picked, does not count), and closes on a click on the board or Esc.
   const [focusIn, setFocusIn] = useState(false);
   const engaged = focusIn || (floating && !hasBoard);
   const lastInput = useRef(0);
   useEffect(() => {
     if (!floating) return;
-    const mark = () => { lastInput.current = Date.now(); };
-    const outside = (event: PointerEvent) => { mark(); if (!(event.target as HTMLElement | null)?.closest?.('.orch-talk, .orch-drawer, .orch-drawer-backdrop, dialog, [role=menu], [role=dialog], .tooltip')) setFocusIn(false); };
-    const esc = (event: KeyboardEvent) => { mark(); if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented && !(event.target as HTMLElement | null)?.closest?.('.orch-talk')) setFocusIn(false); };
+        const outside = (event: PointerEvent) => { if (!(event.target as HTMLElement | null)?.closest?.('.orch-talk, .orch-drawer, .orch-drawer-backdrop, dialog, [role=menu], [role=dialog], .tooltip')) setFocusIn(false); };
+    const esc = (event: KeyboardEvent) => { if (event.key === 'Tab') lastInput.current = Date.now(); if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented && !document.querySelector('.quick-backdrop, dialog[open]') && !(event.target as HTMLElement | null)?.closest?.('.orch-talk')) setFocusIn(false); };
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('keydown', esc, true);
     return () => { document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', esc, true); };
@@ -231,7 +230,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
       </div>
       <div ref={talk} className="orch-talk" data-agent={current?.agent}
         onPointerDownCapture={() => setFocusIn(true)} onFocus={() => { if (Date.now() - lastInput.current < 400) setFocusIn(true); }}
-        onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing && engaged && hasBoard && !(event.target as HTMLElement).closest('[role=menu], [role=dialog], dialog')) setFocusIn(false); }}>
+        onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing && engaged && hasBoard && !document.querySelector('.quick-backdrop') && !(event.target as HTMLElement).closest('[role=menu], [role=dialog], dialog')) setFocusIn(false); }}>
         {list.filter(item => shown.includes(item.id)).map(item => <OrchChat key={item.id} item={item} shown={item.id === current?.id} focused={active && item.id === current?.id && !runner} visible={active && item.id === current?.id} ctx={ctx} floating={floating} />)}
         {floating && hasBoard && engaged && <IconButton icon="chevronDown" className="orch-talk-fold" label="접기" keys="Esc" onClick={fold} />}
       </div>
