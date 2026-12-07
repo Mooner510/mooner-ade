@@ -84,7 +84,7 @@
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] { justify-content: flex-end; }
 /* The conversation takes the height it needs (up to all the room above the composer) and sits right on it. It has no box of its own: risen, it is
    a haze over the board, a tint near the page's own colour and a blur, feathered away at every edge, so it reads apart from the board without a frame. */
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll { flex: 0 1 auto; margin: 0 0 4px; border: 0; border-radius: 0; background: transparent; scrollbar-gutter: auto; scrollbar-width: none; pointer-events: none; user-select: none;
+.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll { flex: 0 1 auto; margin: 0 0 4px; border: 0; border-radius: 0; background: transparent; scrollbar-gutter: auto; scrollbar-width: none; pointer-events: none; user-select: none; max-height: min(60vh, 640px);
   /* Faint: a short trace of the latest words fading upwards. Risen: all of it, only the edges soft. The mask's stops move, so the change is a fade, not a cut. */
   --orch-veil: .24; --orch-solid: 0px; --orch-reach: 150px; --orch-feather: 32px;
   -webkit-mask-image: linear-gradient(to top, transparent 0, rgb(0 0 0 / var(--orch-veil)) 10px, rgb(0 0 0 / var(--orch-veil)) var(--orch-solid), transparent var(--orch-reach)), linear-gradient(to right, transparent 0, #000 var(--orch-feather), #000 calc(100% - var(--orch-feather)), transparent 100%);
@@ -97,6 +97,8 @@
 .orch-body[data-float][data-unread] .chat-pane[data-embed=orchestrator] .chat-scroll { --orch-veil: 1; --orch-solid: 240px; --orch-reach: 320px;
   background-color: color-mix(in srgb, var(--bg) 66%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.15); backdrop-filter: blur(18px) saturate(1.15); }
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll::after { display: none; }
+/* Fold: right above the composer, at the glass's bottom edge. Only the button takes the pointer. */
+.orch-body[data-float] > .orch-talk > .orch-talk-fold { position: absolute; z-index: 1; right: 26px; bottom: calc(var(--orch-dock-h) + 2px); pointer-events: auto; background: color-mix(in srgb, var(--bg) 72%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); border-radius: 8px; }
 /* No scrollbar on the glass: the feathered edge half-erased it into a ghost stripe. The wheel scrolls it, and the jump button brings the end back. */
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll::-webkit-scrollbar { display: none; }
 /* Nothing said yet: no empty glass box over the board. */
