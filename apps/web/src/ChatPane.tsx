@@ -25,6 +25,8 @@ import { hintCandidates } from './tips';
 import { useTipNotice } from './use-notice';
 import { CodeBlock, inline, LiveMarkdown, Markdown } from './Markdown';
 import { ChatUiContext } from './UiFrame';
+import { useReadMap } from './orchestration/report-read';
+import { OPEN_REPORT_EVENT, reportLink, useBoardTick } from './orchestration/store';
 import { beginUiSend, releaseUiSends, syncUiSends, UI_SEND_GRACE_MS } from './ui-sent';
 import { Collapse, useHeightMorph } from './Collapse';
 import { ShellCard } from './ShellCard';
@@ -917,10 +919,14 @@ function BusCards({ messages }: { messages: BusMessage[] }) {
 // What it says is shown line by line (who and what happened, bus-message.ts noticeLines); the text the agent read opens under it.
 const NOTICE_ICON: Record<NoticeTone, IconName> = { done: 'check', ask: 'alert', fail: 'error', warn: 'alert', info: 'hub' };
 function NoticeCard({ notice }: { notice: { count: number; text: string } }) {
-  const lines = noticeLines(notice.text);
+  const lines = noticeLines(notice.text), read = useReadMap(), chatId = useContext(ChatUiContext)?.chatId ?? '';
+  useBoardTick();
+  // One line button for the first finished task that has a report to look at (the board knows; with none there is no button).
+  const done = lines?.find(line => line.tone === 'done' && reportLink(chatId, line.who, read)), link = done ? reportLink(chatId, done.who, read) : null;
   if (!lines) return <details className="chat-bus"><summary className="chat-bus-head"><Icon name="hub" size={12} /><span>{noticePreview(notice)}</span></summary><Markdown text={notice.text} /></details>;
   return <details className="chat-bus chat-notice"><summary className="chat-notice-lines" aria-label={lines.map(noticeLabel).join(', ')}>
     {lines.map((line, index) => <span key={index} className="chat-notice-line" data-tone={line.tone}><Icon name={NOTICE_ICON[line.tone]} size={12} /><span>{noticeLabel(line)}</span></span>)}
+    {link && <button type="button" className="chat-notice-report" onClick={event => { event.preventDefault(); event.stopPropagation(); window.dispatchEvent(new CustomEvent(OPEN_REPORT_EVENT, { detail: link })); }}><Icon name="file" size={12} />보고서 보기{link.unread && <i aria-label="읽지 않음" />}</button>}
   </summary><Markdown text={notice.text} /></details>;
 }
 
