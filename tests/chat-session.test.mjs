@@ -1881,3 +1881,16 @@ test('a tool result carries how long the call took, measured from its tool use',
   assert.ok(timed.length > 0, 'the fake sends a tool use and its result');
   for (const event of timed) assert.ok(Number.isInteger(event.ms) && event.ms >= 0, JSON.stringify(event).slice(0, 200));
 });
+
+test('Claude: a running handoff_wait marks the chat as waiting for the user until its result', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-handoff-'));
+  const flags = [];
+  const session = await openChatSession({ directory, id: 'hw', cwd: directory, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-control.mjs', import.meta.url))],
+    onState: state => { if (flags.at(-1) !== Boolean(state.handoff)) flags.push(Boolean(state.handoff)); } });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+  await session.send('handoffwait');
+  await until(() => session.state().handoff === true, 'the handoff_wait call did not mark the chat', 2000);
+  assert.equal(session.state().status, 'working');
+  await until(() => session.state().status === 'idle' && !session.state().handoff, 'the result did not clear the mark', 3000);
+  assert.deepEqual(flags.filter((flag, index) => index === 0 || flag !== flags[index - 1]).slice(-2), [true, false]);
+});

@@ -62,8 +62,3 @@ export function useCliUpdate(agent: CliAgent) {
   const snapshot = useSyncExternalStore(store.subscribe, store.get);
   return { ...snapshot, update: store.update, dismiss: store.dismiss };
 }
-// How many of the CLIs have a newer release: a dot on the settings button, never a notice in the chats.
-export function useCliUpdateCount() {
-  const claude = useSyncExternalStore(stores.claude.subscribe, stores.claude.get), codex = useSyncExternalStore(stores.codex.subscribe, stores.codex.get);
-  return Number(Boolean(claude.status?.outdated)) + Number(Boolean(codex.status?.outdated));
-}

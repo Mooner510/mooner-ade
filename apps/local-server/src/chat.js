@@ -44,6 +44,8 @@ import { interactiveHint, pendingShellRuns, runShell, SHELL_MAX_COMMAND, SHELL_T
 import { createTurnSnapshots, isTurnShell, turnFileActivity } from './chat-snapshots.js';
 import { noteBusy, soloTurn } from './usage-turns.js';
 import { createChatWorktree, detectWorktree, moveClaudeSession, moveNote, readOwnWorktree, samePath, worktreeStatus, writeOwnWorktree } from './chat-worktree.js';
+// The mooner server's handoff_wait tool, whatever the MCP server is named in the chat (chat-model.ts isHandoffWait).
+const HANDOFF_WAIT = /^mcp__.+__handoff_wait$/;
 
 const ID = /^[a-zA-Z0-9-]{1,128}$/;
 const MAX_LINE = 8 * 1024 * 1024, KEEP_EVENTS = 4000, IDLE_MS = 10 * 60_000, CURSOR_IDLE_MS = 30 * 60_000, STALE_TASK_MS = 2 * 60 * 60_000;
@@ -545,8 +547,14 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (stale || idle) { state.liveTasks = []; foregroundTasks.clear(); taskIds.clear(); publishSoon(); }
     setStatus();
   }
+  const handoffCalls = new Set(); // handoff_wait calls still waiting (fold)
   // The view of the world the status line shows, derived from events so that a replayed transcript gives the same numbers.
   function fold(event, replay = false) {
+    // A handoff_wait (the mooner server's tool) waits for the user to run a script with sudo: the chat works, but on the user, so the window marks it
+    // like a question (`state.handoff`). Live only: a replayed transcript says nothing about what waits now.
+    if (!replay && event.kind === 'message' && event.role === 'assistant') for (const block of event.blocks ?? []) if (block.type === 'tool_use' && HANDOFF_WAIT.test(block.name ?? '')) handoffCalls.add(block.id);
+    if (!replay && event.kind === 'tool_result') handoffCalls.delete(event.toolUseId);
+    if (!replay && Boolean(state.handoff) !== handoffCalls.size > 0) { state.handoff = handoffCalls.size > 0; publishSoon(); }
     const reading = contextReading(event);
     if (Number.isFinite(reading)) state.contextTokens = reading;
     if (event.kind === 'session') {
@@ -588,6 +596,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       state.turns += 1; state.durationMs += event.durationMs ?? 0; if (event.contextWindow) state.contextWindow = event.contextWindow;
       if (!claudeUsage && event.usage) state.tokens = addTokens(state.tokens, event.usage);
       resetLive();
+      handoffCalls.clear(); if (state.handoff) state.handoff = false;
       // costUsd is the session total (sessionCost turns the CLI's per-process total into it, also for a child that started its count from 0).
       if (!replay && event.costUsd != null) { state.costUsd = event.costUsd; void saveMeta().catch(() => {}); } // saveMeta reports its own failure
       if (event.status === 'failed') state.error = event.text || '실패했습니다.'; else state.error = null;

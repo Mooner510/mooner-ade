@@ -1,5 +1,5 @@
 // Where the reports are (docs/ORCHESTRATOR.md, "보고서"): every task shows whether it has reports and how many are unread, a done task with none says so, and the
-// 보고서 button over the board opens the collection (newest first, 전체 / 읽지 않음). Opening a report reads it (kept in this browser only).
+// 보고서 button over the board opens the collection (newest first, 전체 / 읽지 않음). Opening a report reads it, opening a finished task clears its 새로, and the server keeps both (seen.json) so the mode switch counts the unread reports.
 // Tasks and reports are written into the orchestrator's folder as reports.js and the ledger keep them, then the session's server is restarted to read them.
 // Usage: VERIFY_OUT=tmp/ade-<session> node scripts/verify/t-orchestration-report-badges.mjs [--keep]   (--keep leaves the orchestrator and the screen for a screenshot)
 import { execFileSync } from 'node:child_process';
@@ -38,9 +38,11 @@ try {
     task(T.seen, '테스트 보강', 'done', [R.c], [], 30 * minute),
     task(T.none, '의존성 점검', 'done', [], [], 40 * minute),
     task(T.failed, '배포 빌드', 'failed', [R.d], [], 50 * minute)] }));
+  // Kept from the start of time, so everything written above counts as new (a fresh orchestrator only counts what comes after it is first read).
+  writeFileSync(join(folder, 'seen.json'), JSON.stringify({ since: 0, reports: {}, tasks: {} }));
   execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'session.mjs'), 'restart', e.name ?? ''].filter(Boolean), { stdio: 'ignore', env: process.env });
   await until(async () => (await call('orch/board', { id: orch.id })).reports?.length === 4, 60000);
-  await c.ev(`localStorage.removeItem('ade.orch.reportsRead'); location.reload(); return 1`).catch(() => {});
+  await c.ev(`location.reload(); return 1`).catch(() => {});
   await c.waitFor(`!!document.querySelector('.mode-switch')`, 60000); await sleep(800); await expand();
   for (let i = 0; i < 5 && !await has('.orch:not([hidden]) .orch-dash'); i++) { await c.waitFor(`!!document.querySelector('.mode-switch [role=tab]')`, 30000); await expand(); await c.clickSel('.mode-switch [role=tab]', '오케스트레이션').catch(() => {}); await sleep(1500);
     if (await has('.orch-card .primary')) { await waitFor(`!document.querySelector('.orch-card .primary').disabled`, 8000); await c.clickSel('.orch-card .primary'); await sleep(1500); } }
@@ -58,6 +60,12 @@ try {
   check('B4 a failed task still says failed and has its report', rows.find(r => r[0] === '배포 빌드')?.slice(1, 4), ['1', true, '실패']);
   check('B5 the sidebar rows carry the same badges', await c.ev(`return [...document.querySelectorAll('.orch-side-task')].map(b => [b.querySelector('.orch-side-title').textContent, (b.querySelector('.orch-rbadge')?.textContent ?? '').replace('description', ''), b.querySelector('.orch-rbadge')?.dataset.unread !== undefined])`),
     [['문서 정리', '', false], ['로그인 버튼 정렬', '2', true], ['테스트 보강', '1', true], ['의존성 점검', '', false], ['배포 빌드', '1', true]]);
+  check('N1 the finished tasks are marked 새로 until opened', await c.ev(`return [...document.querySelectorAll('${D} .orch-closed[data-new]')].map(b => b.querySelector(':scope > span:not(.icon):not(.orch-fresh)')?.textContent)`), ['로그인 버튼 정렬', '테스트 보강', '의존성 점검', '배포 빌드']);
+  check('N2 the sidebar marks them too', await c.ev(`return document.querySelectorAll('.orch-side-task[data-new] .orch-fresh-dot').length`), 4);
+  const tabCount = () => c.ev(`return Number([...document.querySelectorAll('.mode-switch [role=tab]')].find(b => b.getAttribute('aria-label') === '오케스트레이션')?.querySelector('.mode-count')?.textContent || 0)`);
+  const before = await tabCount();
+  check('N3 the mode switch counts the unread reports', before >= 4);
+  check('N4 the orchestrator row shows its unread report count', await c.ev(`return [...document.querySelectorAll('.orch-list .folder-head')].find(h => h.textContent.includes(${JSON.stringify(name)}))?.querySelector('.orch-unread-count')?.textContent`), '4');
   check('C1 the button over the board counts what is unread', await c.ev(`return document.querySelector('${D} .orch-reports-open')?.textContent.replace('description', '')`), '보고서4');
   await c.shot('report-badges-board');
   await c.clickSel(`${D} .orch-reports-open`);
@@ -72,12 +80,14 @@ try {
   await waitFor(`document.querySelector('.orch-detail .orch-report[data-open]')`, 8000); await sleep(600);
   check('R1 the picked report is open and now read', await c.ev(`const r = [...document.querySelectorAll('.orch-detail .orch-report')].find(x => x.textContent.includes('테스트 보강 결과')); return [!!r?.hasAttribute('data-open'), !r?.hasAttribute('data-unread')]`), [true, true]);
   check('R2 the count follows (4 → 3)', await waitFor(`document.querySelector('${D} .orch-reports-open')?.textContent.replace('description', '') === '보고서3'`, 5000));
+  check('R2b the mode switch follows', await until(async () => await tabCount() === before - 1, 5000), true);
+  check('N5 opening the task cleared its 새로', await c.ev(`return [...document.querySelectorAll('${D} .orch-closed')].find(b => b.textContent.includes('테스트 보강'))?.hasAttribute('data-new')`), false);
   await sleep(500); await c.shot('report-badges-read');
   // The task opened from the board: the first report opens by itself and is read; the second stays unread until opened.
   await c.clickSel('.orch-detail-close'); await sleep(500);
   await c.clickSel(`${D} .orch-closed`, '로그인 버튼 정렬'); await waitFor(`document.querySelector('.orch-detail .orch-report[data-open]')`, 8000); await sleep(600);
   check('R3 only the open report was read', await c.ev(`return [...document.querySelectorAll('.orch-detail .orch-report')].map(r => [r.querySelector('strong').textContent, r.hasAttribute('data-unread')])`), [['로그인 정렬 결과', false], ['러너가 남긴 기록', true]]);
-  check('R4 the read state is kept in this browser', await c.ev(`return Object.keys(JSON.parse(localStorage.getItem('ade.orch.reportsRead') || '{}')).length`), 2);
+  check('R4 the server keeps what was read (other windows and the phone see it)', await until(async () => { const b = await call('orch/board', { id: orch.id }); return b.unread?.reports?.length === 2 && b.unread.tasks.length === 2 && JSON.stringify(b.unread.tasks.sort()); }, 5000), JSON.stringify([T.none, T.failed].sort()));
   await c.shot('report-badges-task');
 } finally {
   if (!keep) for (const id of made) await call('orch/delete', { id }).catch(() => {});

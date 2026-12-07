@@ -16,7 +16,7 @@ export type SpendRules = { cost?: number; share?: WindowRule; usage?: WindowRule
 export type GroupLimit = SpendRules & { accounts?: Record<string, SpendRules> };
 export type Orchestrator = {
   id: string; chatId: string; title: string; agent: OrchAgent; createdAt: number; order: number; archivedAt?: number;
-  config: OrchConfig; rev: number; needs: number; active: number; status?: 'idle' | 'working' | 'attention'; model?: string | null; effort?: string | null;
+  config: OrchConfig; rev: number; needs: number; unread?: { reports: number; tasks: number }; active: number; status?: 'idle' | 'working' | 'attention'; model?: string | null; effort?: string | null;
 };
 export type OrchState = { homeId: string; orchestrators: Orchestrator[]; settings: OrchestrationSettings };
 type Snapshot = { state: OrchState | null; error: string };
@@ -38,7 +38,8 @@ export function useOrchestration(enabled: boolean): Snapshot {
   return value;
 }
 // What waits on the user across every orchestrator: the number on the mode switch.
-export const needsCount = (state: OrchState | null) => (state?.orchestrators ?? []).reduce((sum, item) => sum + (item.archivedAt ? 0 : item.needs + (item.status === 'attention' ? 1 : 0)), 0);
+// Reports not read yet count too: reading them is what the user is asked to do. A finished task is only marked on its row (not counted).
+export const needsCount = (state: OrchState | null) => (state?.orchestrators ?? []).reduce((sum, item) => sum + (item.archivedAt ? 0 : item.needs + (item.status === 'attention' ? 1 : 0) + (item.unread?.reports ?? 0)), 0);
 // A change the user made: the answer is applied by the reload the server's `orch/changed` triggers; this reload covers a window that missed it.
 export const orchCall = <T = any>(action: string, input: object = {}) => api<T>(action, input).finally(() => { void refreshOrchestration(); });
 
@@ -72,7 +73,7 @@ export type BoardStop = { id: string; scope: string; label: string; rule: string
 export type BoardJob = { id: string; status: 'waiting' | 'failed'; dueAt: number; tool: 'runner_start' | 'runner_send'; target: string; note: string; cond?: { agent: string; account: string; window: string }; ranAt?: number; error?: string;
   // A runner_start that found every runner place taken: it runs as soon as one comes free (orchestration/queue.js waitForSlot).
   slot?: boolean };
-export type Board = { id: string; rev: number; tasks: OrchTask[]; runners: BoardRunner[]; reports: ReportHead[]; projects: BoardProject[]; claims: BoardClaim[]; stops: BoardStop[]; queue: BoardJob[]; decisions: { at: number; text: string; task?: string }[]; totals: { costUsd: number; turns: number } };
+export type Board = { id: string; rev: number; tasks: OrchTask[]; runners: BoardRunner[]; reports: ReportHead[]; unread?: { reports: string[]; tasks: string[] }; projects: BoardProject[]; claims: BoardClaim[]; stops: BoardStop[]; queue: BoardJob[]; decisions: { at: number; text: string; task?: string }[]; totals: { costUsd: number; turns: number } };
 // One copy of each board for the whole window: the sidebar (its task rows) and the screen (the selected task) read the same one, and a change
 // of the orchestration state is one request for both (the second caller sees the first one's request for that state still on its way).
 const boards = new Map<string, Board>(), loading = new Map<string, OrchState>(), boardListeners = new Set<() => void>();
@@ -137,12 +138,14 @@ export function tellOrchEvents(events: unknown) { if (Array.isArray(events)) for
 // The click is answered by the orchestration screen (OrchestrationView.tsx), which opens that task's reports.
 export type ReportLink = { orchId: string; taskId: string; reports: number; unread: boolean };
 export const OPEN_REPORT_EVENT = 'ade:orch-open-report';
-export function reportLink(chatId: string, title: string | undefined, read: Record<string, number>): ReportLink | null {
+export function reportLink(chatId: string, title: string | undefined, read: { report(orchId: string, id: string): boolean }): ReportLink | null {
   const orch = snapshot.state?.orchestrators.find(item => item.chatId === chatId), board = orch && boards.get(orch.id);
   if (!orch || !board || !title) return null;
   const tasks = board.tasks.filter(item => item.title === title).sort((a, b) => b.updatedAt - a.updatedAt), task = tasks.find(item => board.reports.some(head => head.taskId === item.id));
   if (!task) return null;
   const heads = board.reports.filter(head => head.taskId === task.id);
-  return { orchId: orch.id, taskId: task.id, reports: heads.length, unread: heads.some(head => (read[`${orch.id}:${head.id}`] ?? 0) < head.updatedAt) };
+  return { orchId: orch.id, taskId: task.id, reports: heads.length, unread: heads.some(head => read.report(orch.id, head.id)) };
 }
+// The board as last read, for what is drawn outside the orchestration screen (report-read.ts).
+export const boardOf = (orchId: string) => boards.get(orchId);
 export const useBoardTick = () => useSyncExternalStore(listener => { boardListeners.add(listener); return () => { boardListeners.delete(listener); }; }, () => boardVersion);
