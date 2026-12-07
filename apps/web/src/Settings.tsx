@@ -2,7 +2,7 @@ import { appKey, appKeyDefs, appKeysOf, combosOverlap, defaultKeys, keymaps, sho
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { api } from './api';
 import { edgeHaptic, haptic, hapticSupported, hapticTarget } from './haptic';
-import { agentNames, chatStatusLayout, defaultSettings, restoreDefaultSettings, statusLayout, terminalFontStack, usageHue, type Settings } from './Editor';
+import { agentNames, legacyAgent, chatStatusLayout, defaultSettings, restoreDefaultSettings, statusLayout, terminalFontStack, usageHue, type Settings } from './Editor';
 import { APP_THEMES, themeById, type ThemeId } from './themes';
 import { dialogYRange, windowBarHeight } from './window-chrome';
 import { accountDetail, accountIcon, chatItemView, chatStatusDefs, chatStatusLabels, type AgentAccount, type AgentAccounts, type CacheTtl } from './ChatStatus';
@@ -169,8 +169,8 @@ const aiTabs: { id: AiTab; label: string; icon: IconName }[] = [
   { id: 'common', label: '공용', icon: 'settings' },
   { id: 'claude', label: agentNames.claude, icon: 'claude' },
   { id: 'codex', label: agentNames.codex, icon: 'codex' },
-  { id: 'cursor', label: agentNames.cursor, icon: 'cursor' },
-  { id: 'grok', label: agentNames.grok, icon: 'grok' }
+  { id: 'grok', label: agentNames.grok, icon: 'grok' },
+  { id: 'cursor', label: agentNames.cursor, icon: 'cursor' } // legacy (Editor.tsx legacyAgent): Grok Build replaces it
 ];
 import { statusLabels } from './status-labels';
 import { can, closeRemote, dataSaverChoice, hello, isRemote, openDeviceSettings, setDataSaver } from './transport';
@@ -808,6 +808,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
     return () => { dialog.removeEventListener('transitionend', done); removeEventListener('resize', fit); };
   }, [barLive, narrow]);
   const agentBody = (tab: 'claude' | 'codex' | 'cursor' | 'grok') => <>
+    {tab === legacyAgent && <p className="setting-note">Cursor Agent는 레거시입니다. 새 작업에는 Grok Build를 쓰세요. 쓰던 채팅과 터미널은 그대로 쓸 수 있습니다.</p>}
     <h4 className="setting-group">실행</h4>
     <Row title="런처에 표시" hint="새 탭 메뉴, 새 pane, 명령 팔레트에 표시합니다. 끄면 목록에서만 숨깁니다.">{inList('agentsOff', tab, `${agentNames[tab]} 표시`)}</Row>
     {tab === 'claude' && argsRow('claude', 'claudeArgs', '--model opus')}

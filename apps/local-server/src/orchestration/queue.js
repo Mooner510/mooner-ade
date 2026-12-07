@@ -24,7 +24,7 @@ import { WINDOWS } from '../chat-limit.js';
 import { defineTool } from './tools.js';
 
 export const QUEUE = { waiting: 20, kept: 40, shownMs: 86_400_000, maxDays: 30, slackMs: 60_000, checkMs: 60_000, retryMs: 10 * 60_000, tries: 6 };
-const TOOLS = ['runner_start', 'runner_send'], AGENTS = ['claude', 'codex', 'cursor'];
+const TOOLS = ['runner_start', 'runner_send'], AGENTS = ['claude', 'codex', 'grok', 'cursor'];
 const LATER = ['RUNNER_LIMIT', 'CHAT_BUSY', 'SPEND_LIMIT'];
 const NOT_NOW = { RUNNER_LIMIT: '러너가 상한만큼 열려 있어 지금 실행할 수 없습니다. 예약은 그대로 둡니다.', CHAT_BUSY: '러너가 작업 중이라 지금 보낼 수 없습니다. 예약은 그대로 둡니다.', SPEND_LIMIT: '사용 제한에 걸려 있어 지금 실행할 수 없습니다. 예약은 그대로 둡니다.', CREDIT_NOT_ALLOWED: '크레딧을 허용하지 않은 계정이라 지금 실행할 수 없습니다. 예약은 그대로 둡니다.' };
 const clip = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };

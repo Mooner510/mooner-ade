@@ -42,7 +42,8 @@ const RunnerTile = memo(function RunnerTile({ runner, selected, leaving, onOpen 
       <span className="orch-tile-foot">
         {runner.startedAt > 0 && <span title="이 러너를 시작한 뒤 지난 시간">{since(runner.startedAt)}</span>}
         <span title="일을 받아 답한 횟수">{runner.turns}턴</span>
-        <span title="이 러너가 쓴 비용">{money(runner.costUsd)}</span>
+        {/* Only Claude reports what a turn cost: for the others $0 would be a wrong number, so the cost is a dash (their tokens show above). */}
+        {runner.agent === 'claude' ? <span title="이 러너가 쓴 비용">{money(runner.costUsd)}</span> : <span title="이 에이전트는 비용을 알려 주지 않아요">비용 —</span>}
         {/* Always there, so the tiles line up: nothing known yet is a dash and an empty track. */}
         <span className="orch-tile-ctx" title={runner.contextTokens ? `컨텍스트로 쓰고 있는 양 ${tokens(runner.contextTokens)}${runner.compactAt ? ` / ${tokens(runner.compactAt)}. 다 차면 자동으로 요약합니다` : '. 자동 요약 기준은 아직 몰라요'}` : '아직 컨텍스트를 쓰지 않았어요'}>
           컨텍스트 {runner.contextTokens ? tokens(runner.contextTokens) : '—'}<i className="orch-meter" aria-hidden="true"><i style={{ transform: `scaleX(${meter ?? 0})` }} /></i>
