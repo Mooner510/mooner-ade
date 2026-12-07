@@ -1117,7 +1117,7 @@ export function ApprovalCard({ approval, modes, settings, claude, autoMode, hand
       {written !== null && <div className="chat-approval-preview"><CodeBlock code={clip(written)} lang={writeLabel(summary, written, approval.exists)} syntax={filePath} /></div>}
       {changed !== null && <div className="chat-approval-diff"><ChatDiff named from={changed.from} to={changed.to} path={filePath || 'edit'} settings={settings} /></div>}</div>
     <footer>
-      <button type="button" onClick={() => { onAnswer(false, false); onInterrupt(); }} title="거부하고 응답을 중단합니다 (Esc)">거부<CardKey label={keys?.labels.deny} /></button>
+      <button type="button" onClick={() => { onAnswer(false, false); onInterrupt(); }}>거부<CardKey label={keys?.labels.deny} /></button>
       {autoMode && approval.tool !== 'ExitPlanMode' && approval.tool !== 'AskUserQuestion' && approval.tool !== '계획 승인' &&
         <button type="button" onClick={() => onAnswer(true, false, undefined, { mode: 'auto' })} title={autoMode === 'now' ? '현재 요청을 허용하고 이 채팅을 자동 모드로 전환합니다' : '현재 요청을 허용하고 이 채팅의 다음 응답부터 자동 모드를 적용합니다'}>자동 모드로 변경</button>}
       <div className="approve-split">
