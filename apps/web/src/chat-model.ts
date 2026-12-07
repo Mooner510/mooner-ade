@@ -1390,6 +1390,23 @@ export function toolInputFields(input: unknown, root = ''): ToolField[] {
 
 // ---- answering a question (Claude's AskUserQuestion, Codex's requestUserInput, Cursor's ask_question) ----
 // A person's picks for one question: the options chosen, and their own wording ("직접 입력"; null = not used, '' = chosen but still empty).
+// Claude's AskUserQuestion result is one sentence: `Your questions have been answered: "Q1"="A1", "Q2"="A2". You can now continue ...`. Split it back per question
+// (matched on the known question texts, since answers may hold commas and quotes) and tell the options picked from the person's own wording.
+export type AskedAnswer = { picked: number[]; other: string };
+export function askedAnswers(questions: any[], text: string): AskedAnswer[] | null {
+  const marks = questions.map(question => { const mark = `"${String(question?.question ?? '')}"="`, at = text.indexOf(mark); return { at, end: at + mark.length }; });
+  if (!marks.length || marks.some((mark, index) => mark.at < 0 || (index > 0 && mark.at <= marks[index - 1].at))) return null;
+  return questions.map((question, index) => {
+    let answer = text.slice(marks[index].end, marks[index + 1]?.at ?? text.length).replace(/"(?:,\s*|\.(?:\s+You can[\s\S]*)?\s*)?$/, '');
+    const options: string[] = Array.isArray(question?.options) ? question.options.map((option: any) => String(option?.label ?? '')) : [], picked: number[] = [];
+    // The longest label first, so "포함" does not claim part of "포함 (권장)".
+    [...options.keys()].sort((a, b) => options[b].length - options[a].length).forEach(at => {
+      const label = options[at], found = label ? new RegExp(`(^|, )${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=, |$)`).exec(answer) : null;
+      if (found) { picked.push(at); answer = answer.slice(0, found.index) + answer.slice(found.index + found[0].length); }
+    });
+    return { picked: picked.sort((a, b) => a - b), other: answer.replace(/^,\s*/, '').trim() };
+  });
+}
 export type QuestionPick = { options: string[]; other: string | null };
 export const emptyPick = (question: ChatQuestion): QuestionPick => ({ options: [], other: question.options?.length ? null : '' }); // a question with no options is only a text box
 export function pickOption(question: ChatQuestion, pick: QuestionPick, id: string): QuestionPick {

@@ -55,7 +55,7 @@ import { chatImageFile, clipImageFromApp, clipImageFromBrowser } from './clipboa
 import { LAZY_HEAD, LazyMore, useLazyOutput, type LazyFetch, type LazyOutput } from './lazy-output';
 import { useChatWorktree, type StartWorktreeMerge, type WorktreeMergeRequest } from './ChatWorktree';
 import { clearWorktreeQuestion, worktreeOf } from './chat-worktree';
-import { isAcpAgent, pendingAsyncQuestions, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
+import { askedAnswers, isAcpAgent, pendingAsyncQuestions, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
 import { costPart, costSplit, type CostKind } from './cost-split';
 import { CardKey, GuideTextView, useCardBinding, useCardLabels, useKeyName, usePaneKeys, type CardActions, type CardKeyBinding, type CardKeyLabels } from './ChatKeys';
 import { ChatFind } from './ChatFind';
@@ -421,12 +421,13 @@ function ToolBody({ block, input, result, settings, refused, lazyText }: { block
   const write = block.name === 'Write' ? String(input.content ?? '') : null;
   const patches = Array.isArray(input.changes) ? input.changes.map((item: any) => ({ path: item.path, diff: item.diff })) : Array.isArray(input.content) ? input.content.filter((item: any) => item.type === 'diff').map((item: any) => ({ path: item.path, oldText: item.oldText, newText: item.newText })) : [];
   const denial = result?.isError ? autoDenial(result.content) : null;
+  const answeredQuestions = block.name === 'AskUserQuestion' && Array.isArray(input.questions) && Boolean(result) && !result!.isError && !result!.lazy && askedAnswers(input.questions, result!.content) !== null;
   const quietSuccess = FILE_TOOLS.has(block.name) || patches.length > 0, plan = block.name === 'ExitPlanMode' && typeof input.plan === 'string';
   return <div className="chat-tool-body">
       {edit ? edit.map((item: { from: string; to: string }, index: number) => <ChatDiff key={index} from={item.from} to={item.to} path={String(input.file_path ?? 'edit')} settings={settings} />)
         : write !== null ? <CodeBlock code={clip(write)} lang={basename(String(input.file_path ?? ''))} />
         : notebookCell(input) ? <CodeBlock code={clip(notebookCell(input)!.code)} lang={notebookCell(input)!.label} syntax={notebookCell(input)!.syntax} />
-        : block.name === 'AskUserQuestion' && Array.isArray(input.questions) ? <QuestionList questions={input.questions} />
+        : block.name === 'AskUserQuestion' && Array.isArray(input.questions) ? <QuestionList questions={input.questions} answer={result && !result.isError && !result.lazy ? result.content : undefined} />
         : SHELLS[block.name] ? <CodeBlock code={String(input.command ?? '')} lang={SHELLS[block.name]} />
         : plan ? <PlanRecord input={input} result={result} />
         : patches.length ? null : <ToolInput input={input} cwd={cwd} />}
@@ -436,6 +437,7 @@ function ToolBody({ block, input, result, settings, refused, lazyText }: { block
       : result && !result.isError && block.name === 'WebSearch' && webSearchResult(result.content) ? <WebResults raw={result.content} />
       : result && !result.isError && loaded(block, result.content) ? <ToolResult label="불러옴" isError={false} text={loaded(block, result.content)!} />
       : result?.lazy && lazyText && !result.isError ? <LazyToolResult lazy={result.lazy} out={lazyText} />
+      : answeredQuestions ? null
       : result && !(quietSuccess && !result.isError) && <ToolResult label={result.isError ? block.name === 'AskUserQuestion' ? '건너뜀' : '오류' : block.name === 'AskUserQuestion' ? '답변' : '결과'} isError={result.isError} text={mcpTool(block.name) ? prettyResult(result.content) : result.content} />}
   </div>;
 }
