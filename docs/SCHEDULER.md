@@ -298,7 +298,7 @@ Command 페이지의 "버튼 위치"에서 버튼을 놓을 자리를 고릅니�
 
 ## AI 에이전트 도구 (MCP `scheduler`)
 
-도구는 `sched_list`, `sched_command_upsert`, `sched_command_delete`, `sched_schedule_upsert`, `sched_schedule_delete`, `sched_placement_upsert`, `sched_placement_delete`, `sched_placement_reorder`, `sched_cron_preview`, `sched_run`, `sched_stop`, `sched_instances`, `sched_runs`, `sched_run_log`입니다. 각각 위 요청과 같습니다. 요청은 `agent` 계기로 기록되고, 위의 Bypass 규칙이 적용됩니다. 버튼 도구(`sched_placement_*`)는 Command 페이지의 "버튼 위치"와 같은 요청이라 모든 창과 기기에 바로 반영되고, 사용자가 달라고 할 때만 쓰게 안내합니다. `placements.json`을 직접 고치지 않습니다(떠 있는 ADE의 메모리 목록이 덮어씁니다). 에이전트는 이미 셸을 돌릴 수 있으므로 셸 Command를 만들게 해도 위험이 더 커지지 않습니다.
+도구는 `sched_list`, `sched_command_upsert`, `sched_command_delete`, `sched_schedule_upsert`, `sched_schedule_delete`, `sched_placement_upsert`, `sched_placement_delete`, `sched_placement_reorder`, `sched_inline_list`, `sched_inline_get`, `sched_inline_starter`, `sched_inline_upsert`, `sched_inline_delete`, `sched_cron_preview`, `sched_run`, `sched_stop`, `sched_instances`, `sched_runs`, `sched_run_log`입니다. 각각 위 요청과 같습니다. 요청은 `agent` 계기로 기록되고, 위의 Bypass 규칙이 적용됩니다. 버튼 도구(`sched_placement_*`)는 Command 페이지의 "버튼 위치"와 같은 요청이라 모든 창과 기기에 바로 반영되고, 사용자가 달라고 할 때만 쓰게 안내합니다. 인라인 플러그인 도구(`sched_inline_*`)는 페이지를 만들고 고치고 지웁니다. 그 페이지는 사용자가 직접 만든 것과 같은 샌드박스에서 돌고, Command 실행은 페이지 안의 클릭이나 키 입력으로만 되므로 에이전트가 만든 페이지가 Command를 저절로 실행하지는 못합니다. `placements.json`을 직접 고치지 않습니다(떠 있는 ADE의 메모리 목록이 덮어씁니다). 에이전트는 이미 셸을 돌릴 수 있으므로 셸 Command를 만들게 해도 위험이 더 커지지 않습니다.
 
 ## 테스트
 
