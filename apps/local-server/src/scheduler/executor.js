@@ -57,6 +57,9 @@ export function fileInvocation(file, args, { shell, platform = process.platform 
 // stderr in a log: red, so it reads apart from stdout (the log view draws it; plainText drops it).
 const errText = text => text ? `\x1b[31m${text}\x1b[0m` : text;
 // The runs a cooldown counts from: not one that was skipped, nor one a person (or a stop of what ran it) stopped.
+// A run whose AI reported something for the person to look at, which they have not opened yet.
+const looks = run => run.status === 'done' && run.result?.outcome === 'attention' && !run.seen;
+const unseen = runs => runs.filter(looks).length;
 const coolsDown = run => run.status !== 'skipped' && run.status !== 'stopped';
 // A terminal run's wrapper (POSIX): $1 the tab title, then the program and its arguments. The end mark carries the exit code.
 const TERMINAL_WRAP = 'printf "\\033]0;%s\\007" "$1"; shift; "$@"; code=$?; printf "\\033]633;ade-end;%s\\007" "$code"; printf "\\r\\n\\033[2m끝났습니다(종료 코드 %s). Enter를 누르면 탭을 닫습니다.\\033[0m\\r\\n" "$code"; read _; exit $code';
@@ -395,9 +398,19 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
       for (const command of await store.list()) {
         const recent = await store.runs(command.id, { limit: 20 }), last = recent.find(item => item.status !== 'skipped' && !item.from), cool = recent.find(coolsDown);
         out[command.id] = { running: runningOf(command.id).length, ...(last && { last: { id: last.id, status: last.status, startedAt: last.startedAt, endedAt: last.endedAt, ...(last.result?.outcome && { outcome: last.result.outcome }) } }),
+          // Runs whose AI asked the person to look, not opened yet: the red marks of the window (sched/seen clears them).
+          ...(unseen(recent) && { unseen: unseen(recent) }),
           ...(command.once?.cooldownSec && cool && cool.startedAt + command.once.cooldownSec * 1000 > now() && { cooldownUntil: cool.startedAt + command.once.cooldownSec * 1000 }) };
       }
       return out;
+    },
+    // The person opened a run that needs a look (or all of a Command's, without `runId`): its red mark goes, in every window.
+    async seen(commandId, runId) {
+      const command = await store.get(commandId);
+      if (!command) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404);
+      const targets = (await store.runs(commandId, { limit: 20 })).filter(run => looks(run) && (!runId || run.id === runId));
+      for (const run of targets) await record(command, { id: run.id, seen: now() });
+      return { seen: targets.length };
     },
     liveOutput: runId => live.get(runId)?.output ?? null,
     onEnd(listener) { enders.add(listener); return () => enders.delete(listener); },

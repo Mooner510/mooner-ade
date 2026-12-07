@@ -43,9 +43,9 @@ export function SchedulerList({ state, selected, compact, onSelect }: { state: S
     </button></li>
     {commands.map(command => {
       const summary = state!.summary[command.id], running = summary?.running ?? 0, last = summary?.last?.status, look = last && needsLook(last, summary?.last?.outcome), mark = running ? { tone: 'work' } as { icon?: IconName; tone: string } : look ? MARK.attention : last ? MARK[last] : undefined;
-      return <li key={command.id}><button type="button" className="sched-list-row" aria-current={command.id === selected || undefined} title={`${command.name}\n${KIND_LABEL[command.kind]}${running ? `, 실행 중 ${running}개` : last ? `, 마지막: ${runLabel(last, summary?.last?.outcome)}` : ''}`}
+      return <li key={command.id}><button type="button" className="sched-list-row" aria-current={command.id === selected || undefined} title={`${command.name}\n${KIND_LABEL[command.kind]}${summary?.unseen ? `, 확인 필요 ${summary.unseen}개` : ''}${running ? `, 실행 중 ${running}개` : last ? `, 마지막: ${runLabel(last, summary?.last?.outcome)}` : ''}`}
         onClick={() => onSelect(command.id)} onContextMenu={openMenu(command)} onKeyDown={event => { if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) openMenu(command)(event); }}>
-        <Icon name={(command.icon || KIND_ICON[command.kind]) as IconName} size={14} />
+        <span className="sched-icon-dot"><Icon name={(command.icon || KIND_ICON[command.kind]) as IconName} size={14} />{(summary?.unseen ?? 0) > 0 && <i className="sched-unseen" aria-label={`확인 필요 ${summary!.unseen}개`} />}</span>
         {!compact && <span className="sched-list-name">{command.name}</span>}
         {mark && <span className="sched-list-mark" data-tone={mark.tone}>{mark.icon ? <Icon name={mark.icon} size={11} /> : <i className="sched-dot" data-tone="work" />}{running > 1 && !compact && <small>{running}</small>}</span>}
       </button></li>;

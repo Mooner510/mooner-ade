@@ -367,3 +367,8 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .inline-preview-panel { display: flex; flex-direction: column; gap: 6px; }
 .inline-preview-panel > .inline-panel { height: 240px; flex: none; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .sched-cards + .sched-overview-head, .sched-cards + .sched-empty { margin-top: 18px; }
+
+/* A run whose AI asked for a look and nobody opened yet: a red dot on what leads to it (the mode tab shows the count). */
+.sched-icon-dot { position: relative; display: inline-flex; flex: none; }
+.sched-unseen { position: absolute; top: -3px; right: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--error); box-shadow: 0 0 0 2px var(--bg); }
+.sched-card-icon.sched-icon-dot { display: inline-grid; }

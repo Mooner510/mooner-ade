@@ -35,10 +35,13 @@ try {
   await waitFor(`document.querySelector('.sched-view:not([hidden])')`);
   if (await c.ev(`return !!document.querySelector('.shell.compact')`)) { await press('.projects-head button', '펼치기'); await sleep(300); }
   await waitFor(`[...document.querySelectorAll('.sched-list-name')].some(e => e.textContent === ${JSON.stringify(`검증 결과 ${stamp}`)})`);
+  check('U1 the scheduler tab counts the runs waiting for a look', await waitFor(`document.querySelector('.mode-switch [aria-label="스케줄러"] .mode-count')?.textContent === '1'`));
+  check('U2 the Command has a red dot', await waitFor(`[...document.querySelectorAll('.sched-list-row')].find(e => e.title.startsWith(${JSON.stringify(`검증 결과 ${stamp}`)}))?.querySelector('.sched-unseen')`));
   await c.ev(`[...document.querySelectorAll('.sched-list-row')].find(e => e.title.startsWith(${JSON.stringify(`검증 결과 ${stamp}`)})).click(); return true`);
+  check('U3 opening the Command opens the run to look at, and the marks go', await waitFor(`document.querySelector('.sched-result[data-tone=warn]') && !document.querySelector('.mode-switch [aria-label="스케줄러"] .mode-count') && !document.querySelector('.sched-unseen')`));
   check('L1 the list marks the last run as needing a look', await waitFor(`[...document.querySelectorAll('.sched-list-row')].find(e => e.textContent.includes(${JSON.stringify(stamp)}) && e.title.includes('확인 필요'))?.querySelector('.sched-list-mark[data-tone=warn]')`));
   check('L2 the runs read 확인 필요 / 실패 / 성공 with their titles', await waitFor(`document.querySelectorAll('.sched-runs li').length === 3`) && await c.ev(`return [...document.querySelectorAll('.sched-runs li')].map(e => e.querySelector('.sched-status').textContent + ':' + e.querySelector('.sched-run-line').textContent)`), ['확인 필요:확인 필요 2건', '실패:메일 조회 실패', '성공:신규 없음']);
-  await c.ev(`document.querySelector('.sched-runs li button').click(); return true`);
+  await c.ev(`const b = document.querySelector('.sched-runs li button'); if (!b.getAttribute('aria-current')) b.click(); return true`);
   check('A1 the answer is drawn as Markdown (strong, list, table)', await waitFor(`document.querySelector('.sched-answer strong') && document.querySelector('.sched-answer ol, .sched-answer ul') && document.querySelector('.sched-answer table')`));
   check('A8 the answer is drawn in the chat font, not the log\'s', await c.ev(`return getComputedStyle(document.querySelector('.sched-answer')).fontFamily === getComputedStyle(document.querySelector('.sched-log')).fontFamily`));
   check('A2 the result card says what to look at, with its actions', await c.ev(`const card = document.querySelector('.sched-result'); return [card?.dataset.tone, card?.querySelector('b')?.textContent, [...card.querySelectorAll('.sched-result-actions button')].map(b => b.querySelector('.icon') ? b.textContent.replace(b.querySelector('.icon').textContent, '') : b.textContent)]`), ['warn', '확인 필요 2건', ['도우미 실행', '목록 보기']]);

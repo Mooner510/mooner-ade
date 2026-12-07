@@ -12,7 +12,7 @@ import { askConfirm, RunControl, schedReport, serviceOff, useNow } from './RunCo
 import { ScheduleEditor } from './ScheduleEditor';
 import { josa } from './josa';
 import {
-  KIND_ICON, KIND_LABEL, MODE_LABEL, needsLook, runLabel, schedActable, schedCall, schedEditable, took, TRIGGER_LABEL, useRunChanges, when,
+  KIND_ICON, KIND_LABEL, MODE_LABEL, isUnseen, markSeen, needsLook, runLabel, schedActable, schedCall, schedEditable, took, TRIGGER_LABEL, useRunChanges, when,
   type Command, type Outcome, type RunAction, type Instance, type NodeRun, type Run, type Schedule, type SchedKind, type SchedState
 } from './store';
 
@@ -121,6 +121,7 @@ function RunLog({ command, commands, listed, running, onNodes }: { command: Comm
   // A log follows its end; an AI chat's answer is a report, read from its top.
   useEffect(() => { const element = box.current; if (element && stick.current && log?.run.kind !== 'chat') element.scrollTop = element.scrollHeight; }, [log?.output, log?.run.kind]);
   useEffect(() => { onNodes(log?.run.nodes); }, [log?.run.nodes, onNodes]);
+  useEffect(() => { if (isUnseen(listed)) markSeen(command.id, listed.id); }, [command.id, listed]);
   useEffect(() => () => onNodes(undefined), [onNodes]);
   if (error) return <p className="setting-note orch-set-error">{error}</p>;
   if (!log) return <p className="sched-empty">불러오는 중…</p>;
@@ -157,6 +158,9 @@ function Runs({ command, commands, onNodes }: { command: Command; commands: Comm
   }, [runs, open]);
   const load = useCallback(() => api<{ runs: Run[] }>('sched/runs', { id: command.id, limit: 200 }).then(value => setRuns(value.runs), schedReport), [command.id]);
   useEffect(() => { setRuns(null); setOpen(''); void load(); }, [load]);
+  // Opening a Command that has runs waiting for a look opens the newest of them (opening it is what clears its mark).
+  const opened = useRef(false);
+  useEffect(() => { if (!runs || opened.current) return; opened.current = true; const first = runs.find(isUnseen); if (first) setOpen(first.id); }, [runs]);
   useRunChanges(useCallback((commandId: string) => { if (!commandId || commandId === command.id) void load(); }, [command.id, load]));
   const picked = runs?.find(run => run.id === open);
   return <section className="sched-section sched-runs-wrap">
@@ -164,7 +168,7 @@ function Runs({ command, commands, onNodes }: { command: Command; commands: Comm
     {runs && !runs.length && <p className="sched-empty">아직 실행한 적이 없습니다.</p>}
     <div className="sched-runs-split" data-open={Boolean(picked) || undefined}>
       <ul className="sched-runs">{(runs ?? []).map(run => <li key={run.id}><button type="button" aria-current={run.id === open || undefined} onClick={() => setOpen(run.id === open ? '' : run.id)}>
-        {statusChip(run.status, run.result?.outcome)}
+        <span className="sched-icon-dot">{statusChip(run.status, run.result?.outcome)}{isUnseen(run) && <i className="sched-unseen" aria-label="확인하지 않음" />}</span>
         <span className="sched-run-when">{when(run.startedAt)}</span>
         <span className="sched-run-by">{run.action === 'off' ? '끄기' : TRIGGER_LABEL[run.trigger] ?? run.trigger}</span>
         <span className="sched-run-line">{run.result?.title || run.error || run.reason || (run.parent && run.note ? `${run.note}에서` : run.note) || run.lastLine || ''}</span>
@@ -222,7 +226,7 @@ function Overview({ state, onSelect, projects, onNewInline }: { state: SchedStat
       const next = schedules.map(item => state.scheduleStatus[item.id]?.next).filter((at): at is number => typeof at === 'number').sort((a, b) => a - b)[0];
       return <article key={command.id} className="sched-card" data-on={(summary?.running ?? 0) > 0 || undefined}>
         <button type="button" className="sched-card-open" onClick={() => onSelect(command.id)}>
-          <span className="sched-card-icon"><Icon name={(command.icon || KIND_ICON[command.kind]) as IconName} size={16} /></span>
+          <span className="sched-card-icon sched-icon-dot"><Icon name={(command.icon || KIND_ICON[command.kind]) as IconName} size={16} />{(summary?.unseen ?? 0) > 0 && <i className="sched-unseen" aria-label={`확인 필요 ${summary!.unseen}개`} />}</span>
           <span className="sched-card-text"><b>{command.name}</b><small>{KIND_LABEL[command.kind]}, {scopeLabel(command)}</small></span>
         </button>
         <div className="sched-card-foot">

@@ -255,6 +255,11 @@ test('a chat run keeps the result its answer reports, and its actions run only w
   assert.deepEqual(run.result.actions, [{ label: '배포', commandId: other.id }, { label: '목록', shell: 'echo listed' }, { label: '초안', prompt: 'draft a reply' }]);
   assert.match(opened.at(-1).sent[0].text, /- deploy/); // the Commands it may name are listed
   await until(() => notices.length); assert.deepEqual(notices.map(item => item.status), ['attention']); // success and failure are silent, what needs a look is not
+  // Not opened yet: counted for the red marks until the person opens it.
+  assert.equal((await executor.summary())[command.id].unseen, 1);
+  assert.deepEqual(await executor.seen(command.id, run.id), { seen: 1 });
+  assert.equal((await executor.summary())[command.id].unseen, undefined);
+  assert.ok((await store.run(command.id, run.id)).seen > 0);
   // Pressing: a Command runs as itself; a script runs once as this Command, kept with its runs and marked as the action.
   const first = await executor.act(command.id, run.id, 0);
   assert.equal(first.commandId, other.id); assert.equal(first.note, '조치: 배포');

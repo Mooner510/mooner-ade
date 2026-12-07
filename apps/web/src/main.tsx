@@ -68,7 +68,7 @@ import { SchedulerView, newCommand } from './scheduler/SchedulerView';
 import { SchedulerList } from './scheduler/SchedulerList';
 import { QuickBar, schedPaletteEntries, WidgetLayer } from './scheduler/QuickRun';
 import { ConfirmHost } from './scheduler/RunControl';
-import { onSchedChanged, schedEditable, schedHere, useScheduler } from './scheduler/store';
+import { onSchedChanged, schedEditable, schedHere, unseenOf, useScheduler } from './scheduler/store';
 import { edgeHaptic, haptic, hapticTarget, setHapticEnabled } from './haptic';
 import type { ChatAgent } from './api';
 // Opened on demand, so they are loaded then and not with the first screen (a phone gets every file over a slow link).
@@ -435,7 +435,7 @@ function Shell() {
   // The scheduler is the third screen (docs/SCHEDULER.md); a device that may not read it stays on the others.
   const mode = settings.appMode === 'orchestration' ? (orchHere ? 'orchestration' : 'ade') : settings.appMode === 'scheduler' ? (schedHere ? 'scheduler' : 'ade') : 'ade';
   const orchestrating = mode === 'orchestration', scheduling = mode === 'scheduler', modes = orchHere || schedHere;
-  const sched = useScheduler(booted && schedHere);
+  const sched = useScheduler(booted && schedHere), schedNeeds = unseenOf(sched.state);
   const [schedSelected, setSchedSelected] = useState(() => { try { return localStorage.getItem('ade-sched-selected') ?? ''; } catch { return ''; } });
   const selectSched = useCallback((id: string) => { setSchedSelected(id); try { localStorage.setItem('ade-sched-selected', id); } catch { /* private mode */ } }, []);
   const schedSeen = useRef(false); if (scheduling) schedSeen.current = true;
@@ -918,13 +918,13 @@ function Shell() {
         ? <div className="mode-switch mode-switch-compact">
           {mode !== 'ade' && <IconButton icon="layers" label="ADE 모드로" onClick={() => setMode('ade')} />}
           {orchHere && !orchestrating && <IconButton icon="hub" label="오케스트레이션 모드로" dot={orchNeeds > 0} onClick={() => setMode('orchestration')} />}
-          {schedHere && !scheduling && <IconButton icon="clock" label="스케줄러로" onClick={() => setMode('scheduler')} />}
+          {schedHere && !scheduling && <IconButton icon="clock" label={schedNeeds ? `스케줄러로, 확인 필요 ${schedNeeds}개` : '스케줄러로'} dot={schedNeeds > 0} onClick={() => setMode('scheduler')} />}
         </div>
         : <div className="mode-switch" role="tablist" aria-label="모드">
           {/* Three screens do not fit as words in the sidebar: the one in front is named, the others are their icons (named on hover). */}
           <button type="button" role="tab" aria-selected={mode === 'ade'} aria-label="ADE" data-tip="ADE" onClick={() => setMode('ade')}><Icon name="layers" size={14} />{(mode === 'ade' || !(orchHere && schedHere)) && <span className="mode-label">ADE</span>}</button>
           {orchHere && <button type="button" role="tab" aria-selected={orchestrating} aria-label="오케스트레이션" data-tip="오케스트레이션" onClick={() => setMode('orchestration')}><Icon name="hub" size={14} />{(orchestrating || !schedHere) && <span className="mode-label">오케스트레이션</span>}{orchNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${orchNeeds}개`}>{orchNeeds}</em>}</button>}
-          {schedHere && <button type="button" role="tab" aria-selected={scheduling} aria-label="스케줄러" data-tip="스케줄러" onClick={() => setMode('scheduler')}><Icon name="clock" size={14} />{(scheduling || !orchHere) && <span className="mode-label">스케줄러</span>}</button>}
+          {schedHere && <button type="button" role="tab" aria-selected={scheduling} aria-label="스케줄러" data-tip="스케줄러" onClick={() => setMode('scheduler')}><Icon name="clock" size={14} />{(scheduling || !orchHere) && <span className="mode-label">스케줄러</span>}{schedNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${schedNeeds}개`}>{schedNeeds > 99 ? '99+' : schedNeeds}</em>}</button>}
         </div>)}
       <div className={`projects-head${scheduling ? ' sched-head' : ''}`}>
         {!compact && <strong>{orchestrating ? '오케스트레이터' : scheduling ? 'Command' : '프로젝트'}</strong>}<span className="spacer" />

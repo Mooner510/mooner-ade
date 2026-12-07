@@ -45,10 +45,10 @@ export type Run = {
   lastLine?: string; pid?: number; restarts?: number; scheduleId?: string; action?: 'on' | 'off'; note?: string; missed?: number; chat?: { projectId: string; chatId: string; root: string };
   steps?: { server: string; tool: string; status: string; text?: string }[];
   nodes?: Record<string, NodeRun>; vars?: Record<string, string>; answer?: string; parent?: { commandId: string; runId: string };
-  result?: RunResult; acted?: Record<number, { commandId: string; runId: string }>; from?: string;
+  result?: RunResult; seen?: number; acted?: Record<number, { commandId: string; runId: string }>; from?: string;
 };
 export type Instance = { id: string; startedAt: number; trigger: string; pid?: number; restarts?: number; cwd?: string; lastLine: string; chat?: Run['chat']; terminal?: { projectId: string; id: string } };
-export type Summary = { running: number; last?: { id: string; status: RunStatus; startedAt: number; endedAt?: number; outcome?: Outcome }; cooldownUntil?: number };
+export type Summary = { running: number; last?: { id: string; status: RunStatus; startedAt: number; endedAt?: number; outcome?: Outcome }; cooldownUntil?: number; unseen?: number };
 export type LimitWindow = { count: number; unit: 'minute' | 'hour' | 'day' | 'week' | 'month'; mode: 'calendar' | 'sliding'; size?: number };
 export type Schedule = {
   id: string; commandId: string; name: string; enabled: boolean; cron: string; zone: string; start: number | null; end: number | null; missed: 'skip' | 'once' | 'all'; action?: 'on' | 'off';
@@ -69,6 +69,12 @@ export const schedHere = !isRemote || can('sched/list');
 export const schedEditable = !isRemote || can('sched/command/upsert');
 export const schedRunnable = !isRemote || can('sched/run');
 export const schedActable = !isRemote || can('sched/act');
+const schedSeeable = !isRemote || can('sched/seen');
+// Runs whose AI asked the person to look and that nobody opened yet: the red marks (the mode tab's count, a Command's dot, a run's dot).
+export const unseenOf = (state: SchedState | null) => state ? Object.values(state.summary).reduce((sum, item) => sum + (item.unseen ?? 0), 0) : 0;
+export const isUnseen = (run: Run) => run.status === 'done' && run.result?.outcome === 'attention' && !run.seen;
+// Opening such a run clears its mark in every window (and on the phone).
+export const markSeen = (commandId: string, runId?: string) => { if (schedSeeable) void schedCall('sched/seen', { id: commandId, ...(runId && { runId }) }).catch(() => {}); };
 
 let snapshot: Snapshot = { state: null, error: '', rev: 0 }, pending: Promise<void> | null = null, again = false;
 const listeners = new Set<() => void>();
