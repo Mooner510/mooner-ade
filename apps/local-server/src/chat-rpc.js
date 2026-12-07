@@ -21,17 +21,19 @@ export function cursorMcpServers(servers, canHttp = false) {
 }
 const finiteCount = value => Number.isFinite(value) && value >= 0 ? value : null;
 
-export const chatAgents = ['claude', 'codex', 'cursor'];
+export const chatAgents = ['claude', 'codex', 'cursor', 'grok'];
+// Cursor and Grok Build are both driven over ACP by the same client code below; what differs is the launch command, the auth method and the id of the default mode.
+export const isAcpAgent = agent => agent === 'cursor' || agent === 'grok';
 export function chatCapabilities(agent) {
-  const cursor = agent === 'cursor';
+  const cursor = isAcpAgent(agent), name = agent === 'grok' ? 'Grok Build' : 'Cursor';
   return { images: true, steer: !cursor, cancelSteer: agent === 'claude', branch: !cursor, rewind: !cursor, worktree: true, addDirs: !cursor,
-    terminal: true, terminalToChat: true, cost: agent === 'claude', tokens: !cursor, context: true,
+    terminal: true, terminalToChat: true, cost: agent === 'claude', tokens: !cursor || agent === 'grok', context: true,
     permissionModes: cursor ? ['default', 'plan', 'ask'] : ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'],
     planFlow: agent !== 'codex',
-    sandboxes: agent === 'codex' ? SANDBOXES : cursor ? CURSOR_SANDBOXES : [], runEverything: cursor, efforts: agent === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : [], catalog: [], configOptions: [],
+    sandboxes: agent === 'codex' ? SANDBOXES : agent === 'cursor' ? CURSOR_SANDBOXES : [], runEverything: cursor, efforts: agent === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : [], catalog: [], configOptions: [],
     limitations: { branch: '완료된 응답의 분기 기록을 저장한 뒤 사용할 수 있습니다.', rewind: '완료된 응답의 복원 기록을 저장한 뒤 사용할 수 있습니다.',
-      steer: 'Cursor ACP는 실행 중 추가 지시를 제공하지 않습니다. 응답 후 순서대로 전송합니다.', cancelSteer: 'CLI가 받은 지시는 개별 취소할 수 없습니다.',
-      addDirs: 'Cursor ACP는 추가 작업 폴더를 제공하지 않습니다.', terminalToChat: '세션과 완전한 대기 상태를 확인할 수 없어 전환할 수 없습니다.' } };
+      steer: `${name} ACP는 실행 중 추가 지시를 제공하지 않습니다. 응답 후 순서대로 전송합니다.`, cancelSteer: 'CLI가 받은 지시는 개별 취소할 수 없습니다.',
+      addDirs: `${name} ACP는 추가 작업 폴더를 제공하지 않습니다.`, terminalToChat: '세션과 완전한 대기 상태를 확인할 수 없어 전환할 수 없습니다.' } };
 }
 
 const usage = value => ({ input: Math.max(0, (value?.inputTokens ?? 0) - (value?.cachedInputTokens ?? 0) - (value?.cacheWriteInputTokens ?? 0)), output: value?.outputTokens ?? 0,
@@ -42,7 +44,7 @@ const agentTitle = value => { const text = cleanChatTitle(value); return text ? 
 // `--sandbox enabled|disabled` is a Cursor launch switch (not an ACP mode). "Run Everything" is not passed as `--force`: this client accepts Cursor's
 // permission requests itself, so it can be switched at any time.
 export const CURSOR_SANDBOXES = ['enabled', 'disabled'];
-const modeOf = mode => mode === 'default' ? 'agent' : mode;
+const modeOf = (mode, agent) => mode === 'default' && agent !== 'grok' ? 'agent' : mode;
 // cursor-agent appends this and ends the turn (stopReason end_turn) when the backend drops the stream.
 // `[unavailable] HTTP 503` is the server form; `Stream ended without turnEnded — connection likely dropped mid-stream` is the client form when the stream closes before turnEnded. The useful answer is whatever came before it.
 export const CURSOR_TRANSPORT_DROP = /(?:^|\n{1,2})Error: RetriableError: ([^\n]*)\s*$/;
@@ -121,6 +123,9 @@ export function elicitationContent(params, answers) {
 // JSON-RPC transport is shared; the agents retain ownership of authentication, tools and model calls.
 export function createChatProtocol(agent, { write, emit, fail, transportResumeDelay = defaultTransportResumeDelay, trusted = () => [], cursorInstructions } = {}) {
   let cursorTokens = { input: 0, output: 0, cacheRead: 0, cacheCreate: 0 };
+  // Grok Build names each model's context window in session/new (`_meta.totalContextTokens`); the model in use decides the ring's size.
+  const modelWindows = new Map(); let acpModel = null;
+  const grokWindow = () => agent === 'grok' ? (modelWindows.get(acpModel) ?? 0) : 0;
   let nextId = 0, sessionId, turnId, startedAt = 0, textSerial = 0, said = false, config, capabilities = chatCapabilities(agent), compacting = false, disposed = false, runEverything = false, autoServers = [];
   let promptId = null; // Cursor: the session/prompt request whose answer ends the running turn
   let cursorPlan = null;
@@ -160,8 +165,9 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
   }
   function cursorInfo(info) {
     if (info.models) {
-      capabilities.catalog = (info.models.availableModels ?? []).map(item => ({ id: item.modelId, name: item.name, family: '', window: 0, main: true }));
-      if (info.models.currentModelId) emit({ kind: 'session', sessionId, model: info.models.currentModelId });
+      for (const item of info.models.availableModels ?? []) if (Number.isSafeInteger(item._meta?.totalContextTokens) && item._meta.totalContextTokens > 0) modelWindows.set(item.modelId, item._meta.totalContextTokens);
+      capabilities.catalog = (info.models.availableModels ?? []).map(item => ({ id: item.modelId, name: item.name, family: '', window: modelWindows.get(item.modelId) ?? 0, main: true }));
+      if (info.models.currentModelId) { acpModel = info.models.currentModelId; emit({ kind: 'session', sessionId, model: info.models.currentModelId }); }
     }
     if (info.modes) {
       capabilities.permissionModes = (info.modes.availableModes ?? []).map(item => item.id === 'agent' ? 'default' : item.id);
@@ -172,7 +178,8 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
       const model = capabilities.configOptions.find(option => option.id === 'model' || option.category === 'model');
       if (model) {
         capabilities.modelConfigId = model.id;
-        capabilities.catalog = model.options.map(item => ({ id: item.value, name: item.name, family: '', window: 0, main: true }));
+        capabilities.catalog = model.options.map(item => ({ id: item.value, name: item.name, family: '', window: modelWindows.get(item.value) ?? 0, main: true }));
+        acpModel = model.currentValue;
         emit({ kind: 'session', sessionId, model: model.currentValue });
       }
       const effort = cursorEffortOption(capabilities.configOptions);
@@ -180,7 +187,7 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
       capabilities.effortConfigId = effort?.id;
       emit({ kind: 'settings', effort: effort?.currentValue ?? null });
     }
-    const window = cursorContextWindow(capabilities.configOptions);
+    const window = cursorContextWindow(capabilities.configOptions) || grokWindow();
     if (window > 0) emit({ kind: 'usage', contextWindow: window });
     publishCapabilities();
   }
@@ -333,7 +340,7 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
       emit({ kind: 'session', sessionId, slashCommands: commands.map(item => item.name), commands });
     }
     else if (type === 'config_option_update') cursorInfo({ configOptions: update.configOptions });
-    else if (type === 'current_model_update') emit({ kind: 'session', sessionId, model: update.currentModelId });
+    else if (type === 'current_model_update') { acpModel = update.currentModelId; emit({ kind: 'session', sessionId, model: update.currentModelId }); if (grokWindow() > 0) emit({ kind: 'usage', contextWindow: grokWindow() }); }
     else if (type === 'current_mode_update' && !child) cursorModeUpdate(update.currentModeId);
     else if (type === 'usage_update') emit({ kind: 'usage', contextTokens: update.used, contextWindow: update.size, contextSource: 'acp',
       ...(update.cost?.currency === 'USD' && Number.isFinite(update.cost.amount) && update.cost.amount >= 0 && { costUsd: update.cost.amount }) });
@@ -393,7 +400,7 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
     cursorPrompt(CURSOR_TRANSPORT_RESUME);
   }
   async function setCursorMode(permissionMode) {
-    const info = await request('session/set_mode', { sessionId, modeId: modeOf(permissionMode) });
+    const info = await request('session/set_mode', { sessionId, modeId: modeOf(permissionMode, agent) });
     config.permissionMode = permissionMode;
     return info;
   }
@@ -447,7 +454,14 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
     const hasOutput = said || flushed || [...chunks.values()].some(value => typeof value === 'object');
     const status = response.stopReason === 'cancelled' ? 'interrupted' : response.stopReason === 'end_turn' && hasOutput ? 'success' : 'failed';
     const u = response.usage;
-    if (u && ['inputTokens', 'outputTokens'].every(key => Number.isSafeInteger(u[key]) && u[key] >= 0)
+    // Grok Build reports the whole turn in the answer's _meta: inputTokens counts the cached part too, and totalTokens is what the context holds now.
+    const g = agent === 'grok' ? response._meta : null;
+    if (g?.usage && [g.usage.inputTokens, g.usage.outputTokens].every(value => Number.isSafeInteger(value) && value >= 0)) {
+      const read = Math.max(0, g.usage.cachedReadTokens ?? 0), write = Math.max(0, g.usage.cacheCreationTokens ?? 0);
+      cursorTokens.input += Math.max(0, g.usage.inputTokens - read - write); cursorTokens.output += g.usage.outputTokens; cursorTokens.cacheRead += read; cursorTokens.cacheCreate += write;
+      emit({ kind: 'usage', tokens: { ...cursorTokens }, ...(Number.isSafeInteger(g.totalTokens) && g.totalTokens > 0 && { contextTokens: g.totalTokens, contextSource: 'acp' }), ...(grokWindow() > 0 && { contextWindow: grokWindow() }) });
+    }
+    else if (u && ['inputTokens', 'outputTokens'].every(key => Number.isSafeInteger(u[key]) && u[key] >= 0)
       && ['cachedReadTokens', 'cachedWriteTokens'].every(key => Number.isSafeInteger(u[key] ?? 0) && (u[key] ?? 0) >= 0)) {
       const tokens = { input: u.inputTokens, output: u.outputTokens, cacheRead: u.cachedReadTokens ?? 0, cacheCreate: u.cachedWriteTokens ?? 0 };
       for (const key of Object.keys(tokens)) cursorTokens[key] += Math.max(0, tokens[key]);
@@ -547,7 +561,7 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
     dispose() { disposed = true; clearTransportResumeTimer(); for (const item of pending.values()) { clearTimeout(item.timer); item.reject(fault('AGENT_UNAVAILABLE', '에이전트 연결이 종료되었습니다.', 503)); } pending.clear(); approvals.clear(); },
     async initialize(meta, cwd, servers = [], instructions) {
       config = { ...meta, cwd };
-      if (agent === 'cursor' && meta.tokens) cursorTokens = { ...cursorTokens, ...meta.tokens };
+      if (isAcpAgent(agent) && meta.tokens) cursorTokens = { ...cursorTokens, ...meta.tokens };
       if (agent === 'codex') {
         await request('initialize', { clientInfo: { name: 'mooner_ade', title: 'Mooner ADE', version: '0.5.1' }, capabilities: { experimentalApi: true } });
         await send({ method: 'initialized' });
@@ -583,8 +597,10 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
         const init = await request('initialize', { protocolVersion: 1, clientCapabilities: { _meta: { parameterizedModelPicker: true, subagents: true } }, clientInfo: { name: 'mooner_ade', version: '0.5.1' } });
         capabilities.images = init.agentCapabilities?.promptCapabilities?.image === true;
         capabilities.resume = init.agentCapabilities?.loadSession === true;
-        if (meta.sessionId && !capabilities.resume) throw fault('CHAT_UNSUPPORTED', '이 Cursor 버전은 세션 복원을 지원하지 않습니다.', 409);
-        await request('authenticate', { methodId: 'cursor_login' });
+        if (meta.sessionId && !capabilities.resume) throw fault('CHAT_UNSUPPORTED', `이 ${agent === 'grok' ? 'Grok Build' : 'Cursor'} 버전은 세션 복원을 지원하지 않습니다.`, 409);
+        // Cursor logs in with its own method. Grok Build lists what it accepts: the token its `grok login` cached, or a Cursor sign-in (the same account).
+        const methods = Array.isArray(init.authMethods) ? init.authMethods.map(item => item?.id).filter(Boolean) : [];
+        await request('authenticate', { methodId: agent === 'grok' ? (methods.includes('cached_token') ? 'cached_token' : methods[0] ?? 'cached_token') : 'cursor_login' });
         const mcpServers = cursorMcpServers(servers, init.agentCapabilities?.mcpCapabilities?.http === true);
         const opened = method => request(method, { cwd, ...(method === 'session/load' && { sessionId: meta.sessionId }), mcpServers });
         let response;
@@ -629,12 +645,12 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
       if (config.permissionMode === 'bypassPermissions') for (const id of [...approvals.keys()]) await autoAccept(id);
     },
     async setRunEverything(on) {
-      if (agent !== 'cursor') return;
+      if (!isAcpAgent(agent)) return;
       runEverything = on === true;
       if (runEverything) for (const [id, raw] of [...approvals]) if (raw.method === 'session/request_permission') { autoAllowCursor(raw, { required: true }); approvals.delete(id); emit({ kind: 'approval', phase: 'cancel', requestId: id }); }
     },
     async configure({ model, configOption, permissionMode }) {
-      if (agent !== 'cursor') throw fault('CHAT_UNSUPPORTED', 'Cursor 설정만 지원합니다.', 409);
+      if (!isAcpAgent(agent)) throw fault('CHAT_UNSUPPORTED', 'Cursor와 Grok Build 설정만 지원합니다.', 409);
       if (model !== undefined) {
         const selected = model ?? capabilities.catalog[0]?.id;
         if (!selected) throw fault('INVALID_INPUT', '선택할 모델이 없습니다.');

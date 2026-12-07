@@ -617,7 +617,7 @@ async function adoptChats(project) {
   if (!chatProcHost) return;
   for (const item of await ptyHost.listProcs().catch(() => [])) {
     const { chatId, projectId, agent } = item.meta ?? {};
-    if (projectId !== project.id || typeof chatId !== 'string' || project.chats.has(chatId) || !['claude', 'codex', 'cursor'].includes(agent)) continue;
+    if (projectId !== project.id || typeof chatId !== 'string' || project.chats.has(chatId) || !['claude', 'codex', 'cursor', 'grok'].includes(agent)) continue;
     await project.chatOpen(() => project.chats.has(chatId) ? null : openChat(project, chatId, { cwd: project.root, agent }))
       .catch(error => console.warn(`채팅 ${chatId}을 이어받지 못했습니다: ${error.message}`));
   }
@@ -1766,7 +1766,7 @@ async function route(action, input, project, plugin = null) {
           detail.model = input.model;
         }
         if (input.effort !== undefined) {
-          if (opening[1] === 'cursor' || !EFFORTS.includes(input.effort)) throw fault('INVALID_INPUT', '잘못된 Effort입니다.');
+          if (opening[1] === 'cursor' || opening[1] === 'grok' || !EFFORTS.includes(input.effort)) throw fault('INVALID_INPUT', '잘못된 Effort입니다.');
           detail.effort = input.effort;
         }
         if (input.background === true) detail.background = true;
@@ -1947,7 +1947,7 @@ async function route(action, input, project, plugin = null) {
         // xterm handles ConEmu's OSC 9;4 progress; an inherited Windows Terminal identity suppresses Claude's reports.
         // node-pty sets TERM only off Windows; without it (and WT_SESSION) CLIs fall back to ASCII glyphs, e.g. Claude's `>` prompt instead of `❯`.
         const native = await runtime.terminal.open({ shell, cwd, args: sessionShell.args, env: { ConEmuANSI: 'ON', WT_SESSION: '', TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MoonerADE', ...pluginEnv(), ADE_PANE_ID: id, ADE_PROJECT_ID: project.id, // which pane and project a CLI agent runs in: a plugin's notice names them so its click opens this pane
-           ...(typeof input.configDir === 'string' && path.isAbsolute(input.configDir) && input.configDir.length <= 1024 && !input.configDir.includes('\0') && { [input.agent === 'codex' ? 'CODEX_HOME' : input.agent === 'cursor' ? 'CURSOR_CONFIG_DIR' : 'CLAUDE_CONFIG_DIR']: input.configDir }), ...accountEnv, ...sessionShell.env }, meta: { projectId: project.id, id, cwd, startedAt: Date.now() } });
+           ...(typeof input.configDir === 'string' && path.isAbsolute(input.configDir) && input.configDir.length <= 1024 && !input.configDir.includes('\0') && { [input.agent === 'codex' ? 'CODEX_HOME' : input.agent === 'cursor' ? 'CURSOR_CONFIG_DIR' : input.agent === 'grok' ? 'GROK_HOME' : 'CLAUDE_CONFIG_DIR']: input.configDir }), ...accountEnv, ...sessionShell.env }, meta: { projectId: project.id, id, cwd, startedAt: Date.now() } });
         registerTerminal(project, id, native, cwd);
         return { id, ...(command && { command }) };
       } finally { project.openingTerminals--; }
@@ -1958,7 +1958,7 @@ async function route(action, input, project, plugin = null) {
     }
     case 'chat/open': return project.chatOpen(async () => {
       const id = text(input.id, '채팅 ID', 128);
-      if (input.agent !== undefined && !['claude', 'codex', 'cursor'].includes(input.agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
+      if (input.agent !== undefined && !['claude', 'codex', 'cursor', 'grok'].includes(input.agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
       let chat = project.chats.get(id);
       if (!chat) {
         // Runners are counted by their orchestrator (orchestration/runners.js), not against the project's own chats.
@@ -1979,7 +1979,7 @@ async function route(action, input, project, plugin = null) {
           const auth = agentKeys.authOf(agent, account);
           // A model or effort asked for by name beats everything else (the last pick); only what this agent can apply.
           if (input.model !== undefined && (typeof input.model !== 'string' || !(agent === 'cursor' ? /^[\w.\[\],=:-]{1,200}$/ : /^[\w.\[\]-]{1,100}$/).test(input.model))) throw fault('INVALID_INPUT', '잘못된 모델입니다.');
-          if (input.effort !== undefined && (agent === 'cursor' || !EFFORTS.includes(input.effort))) throw fault('INVALID_INPUT', '잘못된 Effort입니다.');
+          if (input.effort !== undefined && (agent === 'cursor' || agent === 'grok' || !EFFORTS.includes(input.effort))) throw fault('INVALID_INPUT', '잘못된 Effort입니다.');
           const asked = { ...(input.model !== undefined && { model: input.model }), ...(input.effort !== undefined && { effort: input.effort }) };
           chat = await openChat(project, id, { cwd, agent, defaults: { ...defaults, ...(last && typeof last === 'object' ? last : {}), ...asked, auth, account } });
           // A plugin asks for the chat to be shown: windows with this project open add it as a tab (`background`: without moving to it).
@@ -2226,7 +2226,7 @@ async function route(action, input, project, plugin = null) {
     // Concrete model behind each alias (see resolveModels). Cached for an hour.
     case 'chat/models': {
       const agent = input.agent ?? 'claude';
-      if (!['claude', 'codex', 'cursor'].includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
+      if (!['claude', 'codex', 'cursor', 'grok'].includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
       if (agent !== 'claude') {
         if (agent === 'cursor') {
           const listed = await cursorModelsAnswer(project, input);
@@ -2286,11 +2286,13 @@ async function route(action, input, project, plugin = null) {
     }
     case 'chat/commands': {
       const agent = input.agent ?? 'claude';
-      if (!['claude', 'codex', 'cursor'].includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
+      if (!['claude', 'codex', 'cursor', 'grok'].includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
       const cwd = input.path ? await workspace.resolve(text(input.path, '경로')) : workspace.root;
       const configDir = typeof input.configDir === 'string' && path.isAbsolute(input.configDir) ? input.configDir : '';
-      const env = { ...pluginEnv(), ...(configDir ? { [agent === 'codex' ? 'CODEX_HOME' : agent === 'cursor' ? 'CURSOR_CONFIG_DIR' : 'CLAUDE_CONFIG_DIR']: configDir } : {}) };
+      const env = { ...pluginEnv(), ...(configDir ? { [agent === 'codex' ? 'CODEX_HOME' : agent === 'cursor' ? 'CURSOR_CONFIG_DIR' : agent === 'grok' ? 'GROK_HOME' : 'CLAUDE_CONFIG_DIR']: configDir } : {}) };
       const extraNames = Array.isArray(input.names) ? input.names.filter(name => typeof name === 'string') : [];
+      // Grok Build publishes its own command list on the running session (available_commands_update); there are no command files of ours to scan.
+      if (agent === 'grok') return withPluginCommands(extraNames.map(name => ({ name, description: '' })), pluginSlash);
       // Names come from a running chat's own init event; without them the shared init answer (claudeInit) stands in until a chat has started.
       // The command files (every plugin's SKILL.md and commands) are read once per folder and login; each chat's own name list only picks from them.
       const metaKey = JSON.stringify([agent, cwd, configDir]);

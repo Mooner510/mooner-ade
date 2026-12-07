@@ -14,10 +14,10 @@ const app = settings => ({ openProjects: [], activeProjectId: '', settings });
 test('each mode has one launcher per provider and keeps the shell', () => {
   for (const mode of ['chat', 'cli']) {
     const items = launchersFor(mode);
-    assert.deepEqual(items.map(item => item.label), ['터미널', 'Claude', 'Codex', 'Cursor']);
-    assert.equal(new Set(items.map(item => item.id)).size, 4);
+    assert.deepEqual(items.map(item => item.label), ['터미널', 'Claude', 'Codex', 'Cursor', 'Grok Build']);
+    assert.equal(new Set(items.map(item => item.id)).size, 5);
     assert.deepEqual(items.map(item => item.command), mode === 'chat'
-      ? ['', 'ade:chat:claude', 'ade:chat:codex', 'ade:chat:cursor'] : ['', 'claude', 'codex', 'cursor-agent']);
+      ? ['', 'ade:chat:claude', 'ade:chat:codex', 'ade:chat:cursor', 'ade:chat:grok'] : ['', 'claude', 'codex', 'cursor-agent', 'grok']);
   }
 });
 

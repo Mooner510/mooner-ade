@@ -5,7 +5,8 @@ export const launchers: { id: string; label: string; detail: string; command: st
   { id: 'shell', label: '터미널', detail: '', command: '', icon: 'terminal' },
   { id: 'claude', label: 'Claude', detail: '', command: 'claude', icon: 'claude' },
   { id: 'codex', label: 'Codex', detail: '', command: 'codex', icon: 'codex' },
-  { id: 'cursor', label: 'Cursor', detail: '', command: 'cursor-agent', icon: 'cursor' }
+  { id: 'cursor', label: 'Cursor', detail: '', command: 'cursor-agent', icon: 'cursor' },
+  { id: 'grok', label: 'Grok Build', detail: '', command: 'grok', icon: 'grok' }
 ];
 export const launchersFor = (mode: AgentMode, shellName = '') => launchers.map(item => item.id === 'shell' ? { ...item, detail: shellName } : {
   ...item, command: mode === 'chat' ? `ade:chat:${item.id}` : item.command

@@ -12,9 +12,10 @@ import type { Hub } from '../Workspace';
 import { RunnerFacts, runnerMark } from './Board';
 import { useChatCtx } from './chat-ctx';
 import type { BoardRunner } from './store';
+import type { ChatAgent } from '../api';
 
 type Props = {
-  orchId: string; runner: BoardRunner; hub: Hub; active: boolean; settings: Settings; onSettingsChange(settings: Settings): void; onOpenSettings(agent?: 'claude' | 'codex' | 'cursor'): void;
+  orchId: string; runner: BoardRunner; hub: Hub; active: boolean; settings: Settings; onSettingsChange(settings: Settings): void; onOpenSettings(agent?: ChatAgent): void;
   pick(title: string, items: QuickItem[]): Promise<string | null>; report(cause: unknown): void; onOpenInAde(runner: BoardRunner): void; onClose(): void;
   // Closed and fading out (motion.ts useLinger): it stays on screen a moment more and takes no input.
   leaving?: boolean;

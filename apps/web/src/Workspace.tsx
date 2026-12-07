@@ -143,7 +143,7 @@ const WakaTimeStat = memo(function WakaTimeStat() {
   const sent = status.lastSent ? `마지막 전송 ${new Date(status.lastSent).toLocaleTimeString()}` : '아직 전송 전';
   return <span className={`stat ${status.lastError ? 'warn' : ''}`} title={`WakaTime 오늘 기록\n${sent}${status.lastError ? '\n전송 오류' : ''}`}><Icon name="clock" size={13} />{status.today ? compactDuration(status.today) : '—'}</span>;
 });
-const usageNames = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor' };
+const usageNames = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', grok: 'Grok Build' };
 // The 5-hour and weekly plan limits of the login this project's agent CLI uses; clicking asks the server for a fresh reading.
 const UsageStat = memo(function UsageStat({ provider, colors, projectId, active, showSession, refresh, meters, style = 'bar', account: chatAccount, accountInfo }: { provider: Usage['provider']; colors: boolean; projectId: string; active: boolean; showSession: boolean; refresh: number; meters?: string[]; style?: UsageStyle; account?: string; accountInfo?: ChatAccount }) {
   const { usage, loading, load } = useUsage(provider, projectId, active, refresh, chatAccount), panel = `usage-${useId()}`;
@@ -733,7 +733,7 @@ ${where}`, [
   const leafLabel = (leaf: Leaf, fallbackTitle?: string) => {
     if (leaf.kind === 'editor') return leaf.active ? basename(leaf.active.startsWith('file:') ? leaf.active.slice(5) : leaf.active.split(':').pop() || leaf.active) : '편집기';
     if (leaf.kind === 'launcher') return '새 창';
-    if (leaf.kind === 'chat') return titles[leaf.id] || `${leaf.agent === 'codex' ? 'Codex' : leaf.agent === 'cursor' ? 'Cursor' : 'Claude'} 채팅`;
+    if (leaf.kind === 'chat') return titles[leaf.id] || `${leaf.agent === 'codex' ? 'Codex' : leaf.agent === 'cursor' ? 'Cursor' : leaf.agent === 'grok' ? 'Grok Build' : 'Claude'} 채팅`;
     if (leaf.kind === 'console') return pluginsState?.plugins.find(plugin => plugin.id === leaf.plugin)?.name ?? '콘솔';
     const title = titles[leaf.id] || fallbackTitle, cwd = project?.terminals.find(terminal => terminal.id === leaf.id)?.cwd;
     // Windows shells title themselves with their executable path; show just the program name.
@@ -1839,7 +1839,7 @@ ${where}`, [
   // terminal whose agent CLI is running (the project's CLI login). An editor, a plain shell or a launcher has none, so the last one shown stays
   // (opening a file must not make the chip vanish); before any, nothing is shown.
   const focusLeaf = findLeaf(activePane(), focus);
-  const focusProvider: Usage['provider'] | undefined = focusLeaf?.kind === 'chat' ? focusLeaf.agent ?? 'claude' : focusLeaf && isTerminal(focusLeaf) ? agentOf(focusLeaf.id) : undefined;
+  const focusProvider: Usage['provider'] | undefined = focusLeaf?.kind === 'chat' ? focusLeaf.agent ?? 'claude' : focusLeaf && isTerminal(focusLeaf) ? agentOf(focusLeaf.id) as Usage['provider'] | undefined : undefined;
   if (focusProvider) refs.lastUsage.current = { provider: focusProvider, ...(focusLeaf?.kind === 'chat' && { chat: focusLeaf.id }) };
   const usageNow = refs.lastUsage.current, usageChat = usageNow?.chat ? chatAccountInfo[usageNow.chat] : undefined;
   const activeUsage = usageNow && settings.statusItems.includes(`${usageNow.provider}usage`) ? usageNow.provider : undefined;
@@ -1855,6 +1855,7 @@ ${where}`, [
     claudeusage: activeUsage === 'claude' && <UsageStat provider="claude" {...usageAccount('claude')} colors={settings.usageColors} projectId={project.id} active={active} showSession={settings.claudeSession} refresh={settings.usageRefresh} meters={settings.usageShown.claude} style={settings.usageStyle} />,
     codexusage: activeUsage === 'codex' && <UsageStat provider="codex" {...usageAccount('codex')} colors={settings.usageColors} projectId={project.id} active={active} showSession refresh={settings.usageRefresh} meters={settings.usageShown.codex} style={settings.usageStyle} />,
     cursorusage: activeUsage === 'cursor' && <UsageStat provider="cursor" {...usageAccount('cursor')} colors={settings.usageColors} projectId={project.id} active={active} showSession refresh={settings.usageRefresh} meters={settings.usageShown.cursor} style={settings.usageStyle} />,
+    grokusage: activeUsage === 'grok' && <UsageStat provider="grok" {...usageAccount('grok')} colors={settings.usageColors} projectId={project.id} active={active} showSession refresh={settings.usageRefresh} meters={settings.usageShown.grok} style={settings.usageStyle} />,
     // Only the project on screen: every open project keeps its status bar mounted (hidden), and each would otherwise poll and tick.
     wakatime: settings.wakatime && active && <WakaTimeStat />,
     clock: active && <Clock hour12={settings.clock12h} seconds={settings.clockSeconds} />,
@@ -1938,7 +1939,7 @@ ${where}`, [
     {chatCard.mounted && createPortal(<aside className="chat-mode-tip notice-card" aria-label="Chat 모드 안내" data-closing={chatCard.closing || undefined}>
       <img src="/chat-mode-preview.png" alt="Chat 모드에서 도구 실행, 코드 변경 diff, 결과 요약이 대화로 정리된 화면" width="960" height="632" />
       <div className="chat-mode-tip-body">
-        <strong>{{ claude: 'Claude', codex: 'Codex', cursor: 'Cursor' }[agentOf(focus) ?? 'claude']}를 Chat으로 써 보세요</strong>
+        <strong>{{ claude: 'Claude', codex: 'Codex', cursor: 'Cursor', grok: 'Grok Build' }[agentOf(focus) ?? 'claude']}를 Chat으로 써 보세요</strong>
         <p>요청과 코드 변경을 대화 화면에서 한눈에 봐요. CLI로는 언제든 돌아올 수 있어요.</p>
         <div className="chat-mode-tip-actions">
           <button className="primary" onClick={() => run(() => launch(`ade:chat:${agentOf(focus)}`, 'tab'))}>Chat으로 열기<Icon name="arrowRight" size={14} /></button>

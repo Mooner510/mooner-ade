@@ -2,6 +2,7 @@
 // Pure functions only, so tests/chat-model.test.mjs can load this file through Node's type stripping.
 import { applyFileRewind, attachTurnChanges, type FileRewindData, type TurnChanges } from './turn-changes.ts';
 import { worktreeLine } from './chat-worktree.ts';
+import type { ChatAgent } from './api';
 
 /** An orchestrator's figures with all its runners (local-server orchestration/group.js): cost and tokens over every model, and per model. */
 export type OrchGroup = { costUsd: number; ownCostUsd?: number; runnersCostUsd?: number; tokens: Tokens; runners: number; models: { agent: string; model: string | null; tokens: Tokens; costUsd: number; chats: number }[] };
@@ -15,11 +16,13 @@ export type ChatSegmentTitles = { custom?: string; ai?: string; agent?: string }
 export type LimitWindow = 'session' | 'weekly';
 export type ChatLimit = { cost?: number; share?: { window: LimitWindow; percent: number }; usage?: { window: LimitWindow; percent: number }; compact: boolean; stop: string | null; now: { cost?: number; share?: number; usage?: number } };
 /** The model that builds an approved plan, in a new chat (server chat-plan.js): a Provider and a model of it. */
-export type PlanHandoff = { agent: 'claude' | 'codex' | 'cursor'; model: string; effort?: string };
+// Cursor and Grok Build are both driven over ACP: they share the model picker, the permission modes and the way a message is sent while a reply runs.
+export const isAcpAgent = (agent?: string) => agent === 'cursor' || agent === 'grok';
+export type PlanHandoff = { agent: ChatAgent; model: string; effort?: string };
 /** What the hand-over card offers (server orchestration/suggest.js proposal): the other chats of the project and where they go. */
 export type OrchSuggest = { candidates: { chatId: string; title: string; status: string }[]; orchestrators?: { id: string; title: string; here: boolean }[]; orchId?: string; orchTitle?: string };
 export type ChatState = {
-  agent?: 'claude' | 'codex' | 'cursor'; capabilities?: ChatCapabilities;
+  agent?: ChatAgent; capabilities?: ChatCapabilities;
   status: 'idle' | 'working' | 'attention' | 'closed'; model: string | null; effort: string | null; worktree: boolean; worktreeStarting?: boolean; addDirs: string[]; permissionMode: string; autoPlan?: boolean; planHandoff?: PlanHandoff | null; sandbox?: string | null; network?: boolean; runEverything?: boolean; configuring?: boolean; restartPending?: boolean; sessionId: string | null; costUsd: number | null; turns: number; durationMs: number;
   contextTokens: number | null; contextWindow: number | null; contextUsageSource?: 'acp' | 'store'; autoCompact?: AutoCompact | null; tokens: Tokens; slashCommands: string[]; commandInfo?: { name: string; description: string; hint?: string }[]; tools: string[]; pending: number; error: string | null; recoverable?: boolean; startedAt: number;
   segmentTitles?: ChatSegmentTitles; chatTitle?: string;
@@ -60,7 +63,7 @@ export type ChatQuestion = { id: string; prompt: string; header?: string; secret
 type ItemBase = { key: string; fresh?: boolean; pending?: string };
 /** What /usage shows of the chat itself, frozen at the moment it was asked (the plan limits are read when the card opens). */
 export type UsageSnap = {
-  at: number; agent: 'claude' | 'codex' | 'cursor'; model: string; apiKey: boolean;
+  at: number; agent: ChatAgent; model: string; apiKey: boolean;
   context: { used: number; basis: number; max: number; percent: number; autoCompact: boolean } | null;
   costUsd: number | null; liveCostUsd?: number; turns: number; tokens: Tokens | null; share: string | null;
 };
@@ -669,7 +672,7 @@ export function modelProvider(model: string | null | undefined) {
 }
 export function modelAppearance(model: string | null | undefined, agent?: string) {
   const provider = modelProvider(model);
-  return agent === 'cursor' ? { color: provider ? provider.party === 'First Party' ? 'var(--provider-cursor)' : `var(--provider-${provider.id})` : undefined,
+  return isAcpAgent(agent) ? { color: provider ? provider.party === 'First Party' ? 'var(--provider-cursor)' : `var(--provider-${provider.id})` : undefined,
     hint: provider ? `${provider.party}, ${provider.name}` : 'Provider 미확인' }
     : { color: modelColor(model), hint: undefined };
 }
@@ -682,7 +685,7 @@ export function modelDisplayName(model: string | null | undefined): string {
   return model.replace(/\[.*\]$/, '').trim().replace(/(\d{1,2})-(?=\d{1,2}(?:-|$))/g, '$1.')
     .split(/[-\s]+/).map(part => names[part.toLowerCase()] ?? (/^[a-z]/i.test(part) ? part[0].toUpperCase() + part.slice(1) : part)).join(' ');
 }
-export const displayModel = (model: string | null | undefined, agent?: string) => agent === 'cursor' ? modelDisplayName(model) : shortModel(model ?? null);
+export const displayModel = (model: string | null | undefined, agent?: string) => isAcpAgent(agent) ? modelDisplayName(model) : shortModel(model ?? null);
 export function cursorModelGroups(rows: ModelRow[], party: string, query = '') {
   const groups = new Map<string, ModelRow[]>();
   for (const row of rows) {
@@ -745,12 +748,12 @@ const pickTopPerGroup = (rows: ModelRow[], group: (row: ModelRow) => string, kee
   return [...fixed, ...[...groups.values()].map(group => group.sort(rowNewestFirst)[0])];
 };
 // Quick menu: Claude keeps CLI `main` rows; Codex one top model per family; Cursor one top per third-party provider plus every Cursor provider model.
-export function modelQuickDefaults(rows: ModelRow[], agent: 'claude' | 'codex' | 'cursor'): ModelRow[] {
+export function modelQuickDefaults(rows: ModelRow[], agent: ChatAgent): ModelRow[] {
   if (agent === 'claude') return rows.filter(row => row.main);
   if (agent === 'codex') return pickTopPerGroup(rows, codexFamily);
   return pickTopPerGroup(rows, row => modelProvider(row.id)?.id ?? 'other', row => modelProvider(row.id)?.id === 'cursor');
 }
-export function modelQuickRows(rows: ModelRow[], agent: 'claude' | 'codex' | 'cursor', pins: string[] = []): ModelRow[] {
+export function modelQuickRows(rows: ModelRow[], agent: ChatAgent, pins: string[] = []): ModelRow[] {
   const byValue = new Map(rows.map(row => [row.value, row])), defaults = modelQuickDefaults(rows, agent), seen = new Set<string>();
   const push = (list: ModelRow[]) => list.filter(row => { if (seen.has(row.value)) return false; seen.add(row.value); return true; });
   const order = new Map(rows.map((row, index) => [row.value, index]));
@@ -835,10 +838,10 @@ export function limitLine(event: { status?: string; limit?: string | null; utili
 export const permissionLabels: Record<string, string> = { default: '기본', acceptEdits: '편집 허용', plan: '계획', auto: '자동', bypassPermissions: 'Bypass', ask: '질문' };
 // Cursor's default mode is the Agent mode (ACP id `agent`, stored as `default`). Claude and Codex keep "기본".
 const cursorPermissionLabels: Record<string, string> = { default: '에이전트' };
-export const permissionLabel = (mode: string, agent?: string) => (agent === 'cursor' ? cursorPermissionLabels[mode] : undefined) ?? permissionLabels[mode] ?? mode;
+export const permissionLabel = (mode: string, agent?: string) => (isAcpAgent(agent) ? cursorPermissionLabels[mode] : undefined) ?? permissionLabels[mode] ?? mode;
 // 설정 › 채팅 › 권한 모드: which modes the picker offers, per Provider. Plan, Auto (Cursor's agent mode), Bypass and Ask (Cursor only) always stay; only these can be hidden.
 // The mode a chat is in is always listed, so the picker never shows a value it cannot name.
-export const hideableModes = (agent?: string) => agent === 'cursor' ? [] : ['default', 'acceptEdits'];
+export const hideableModes = (agent?: string) => isAcpAgent(agent) ? [] : ['default', 'acceptEdits'];
 export const shownModes = (offered: string[], agent: string | undefined, off: readonly string[] | undefined, current?: string) => {
   const hidden = new Set((off ?? []).filter(mode => hideableModes(agent).includes(mode)));
   const shown = offered.filter(mode => !hidden.has(mode) || mode === current);

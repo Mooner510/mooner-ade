@@ -3,7 +3,7 @@
   --fg: #e4e6ea; --muted: #8b9099; --faint: #616670; --accent: #5ec8e5; --accent-strong: #2fb3d6; --accent-fg: #06141a; --accent-soft: #5ec8e51f;
   --hover: #ffffff0d; --selected: #5ec8e526; --input: #101114; --focus: #5ec8e5; --add: #3fb950; --del: #f85149; --warn: #e3b341; --done: #9bd94b; --ask: #e879ad; --shell: #e879ad; --error: #f85149; --info: #58a6ff; --beta: #38bdf8;
   --shadow: 0 12px 40px #000a;
-  --brand-claude: #d97757; --brand-codex: #b1a7ff; --brand-cursor: #ffffff;
+  --brand-claude: #d97757; --brand-codex: #b1a7ff; --brand-cursor: #ffffff; --brand-grok: #f2f2f2;
   --term-bg: #141518; --term-fg: #e4e6ea; --term-cursor: #5ec8e5; --term-selection: #5ec8e540;
   --term-black: #1d1f24; --term-red: #f0717a; --term-green: #7ccf8a; --term-yellow: #e6c46f; --term-blue: #6fa8f0; --term-magenta: #c792ea; --term-cyan: #5ec8e5; --term-white: #c9ccd3;
   --term-bright-black: #5c616b; --term-bright-red: #ff8c94; --term-bright-green: #9be3a7; --term-bright-yellow: #f5d98e; --term-bright-blue: #92c0ff; --term-bright-magenta: #ddb2ff; --term-bright-cyan: #8be0f5; --term-bright-white: #ffffff;
@@ -19,7 +19,7 @@ body { margin: 0; background: var(--bg); }
 .verify-plugin-confirm button { margin: 8px 8px 0 0; }
 /* scrollbars: a slim rounded thumb on a clear track, no arrow buttons; it widens and brightens under the pointer */
 :root { --scroll-thumb: #ffffff1c; --scroll-thumb-hover: #ffffff38; --scroll-thumb-active: #ffffff52; }
-:root[data-scheme=light] { --scroll-thumb: #0000001f; --scroll-thumb-hover: #0000003d; --scroll-thumb-active: #00000057; --brand-claude: #c6613f; --brand-codex: #7b61ff; --brand-cursor: #14120b; }
+:root[data-scheme=light] { --scroll-thumb: #0000001f; --scroll-thumb-hover: #0000003d; --scroll-thumb-active: #00000057; --brand-claude: #c6613f; --brand-codex: #7b61ff; --brand-cursor: #14120b; --brand-grok: #14120b; }
 ::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
@@ -358,6 +358,7 @@ body.resizing .right-panel { transition: none; }
 .terminal-pane[data-agent="claude"] { --agent: var(--brand-claude); }
 .terminal-pane[data-agent="codex"] { --agent: var(--brand-codex); }
 .terminal-pane[data-agent="cursor"] { --agent: var(--brand-cursor); }
+.terminal-pane[data-agent="grok"] { --agent: var(--brand-grok); }
 .terminal-pane[data-agent] .pane-mark { color: var(--agent); }
 .terminal-pane[data-agent]:not(.focused) { border-color: color-mix(in srgb, var(--agent) 45%, var(--border)); }
 .terminal-pane[data-agent-state="working"], .terminal-pane[data-agent-state="working"]:not(.focused) { border-color: var(--agent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--agent) 28%, transparent), 0 0 6px color-mix(in srgb, var(--agent) 20%, transparent); }
@@ -1316,6 +1317,7 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .folder-tab[data-agent="claude"], .group-pane[data-agent="claude"] { --agent: var(--brand-claude); }
 .folder-tab[data-agent="codex"], .group-pane[data-agent="codex"] { --agent: var(--brand-codex); }
 .folder-tab[data-agent="cursor"], .group-pane[data-agent="cursor"] { --agent: var(--brand-cursor); }
+.folder-tab[data-agent="grok"], .group-pane[data-agent="grok"] { --agent: var(--brand-grok); }
 .folder-tab[data-agent] .folder-tab-mark, .group-pane[data-agent] .folder-tab-mark { color: var(--agent); opacity: 1; }
 .folder-tab[data-agent-state="working"], .group-pane[data-agent-state="working"] { color: var(--agent); background: color-mix(in srgb, var(--agent) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--agent) 32%, transparent); }
 .folder-tab[data-agent-state="working"] .folder-tab-label, .group-pane[data-agent-state="working"] .folder-tab-label { font-weight: 600; }
@@ -1368,6 +1370,7 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .icon.brand-claude, .empty-tab .launchers button .icon.brand-claude { color: var(--brand-claude); }
 .icon.brand-codex, .empty-tab .launchers button .icon.brand-codex { color: var(--brand-codex); }
 .icon.brand-cursor, .empty-tab .launchers button .icon.brand-cursor { color: var(--brand-cursor); }
+.icon.brand-grok, .empty-tab .launchers button .icon.brand-grok { color: var(--brand-grok); }
 .terminal-pane[data-agent] .pane-mark .icon, .folder-tab[data-agent] .folder-tab-mark .icon, .group-pane[data-agent] .folder-tab-mark .icon { color: inherit; }
 
 /* Status bar layout editor: two columns mirror the bar's sides. */
@@ -2447,12 +2450,12 @@ dialog.mermaid-modal[open] { display: flex; flex-direction: column; }
   --mode-auto: rgb(150, 108, 30);
   --mode-bypassPermissions: rgb(171, 43, 63);
 }
-.terminal-pane[data-agent=cursor] {
+.terminal-pane[data-agent=cursor], .terminal-pane[data-agent=grok] {
   --mode-default: var(--muted); /* Agent (default) */
   --mode-plan: rgb(234, 179, 8); /* Plan: yellow in Cursor CLI */
   --mode-ask: rgb(34, 197, 94); /* Ask: green in Cursor CLI */
 }
-:root[data-scheme=light] .terminal-pane[data-agent=cursor] {
+:root[data-scheme=light] .terminal-pane[data-agent=cursor], :root[data-scheme=light] .terminal-pane[data-agent=grok] {
   --mode-plan: rgb(202, 138, 4);
   --mode-ask: rgb(22, 163, 74);
 }

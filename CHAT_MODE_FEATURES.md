@@ -11,7 +11,8 @@
 앱 화면 (apps/web)                 로컬 서버 (apps/local-server)                  에이전트 CLI (자식 프로세스)
 ChatPane.tsx  ──WebSocket/RPC──▶  chat.js (세션·상태·저장)  ──stdio──▶  claude -p  (stream-json)      [Claude]
  · 입력·렌더링                     chat-claude.js  (Claude 변환)          codex app-server (JSON-RPC) [Codex]
- · chat-model.ts (상태 리듀서)     chat-rpc.js     (Codex·Cursor 프로토콜) cursor-agent acp (JSON-RPC) [Cursor]
+ · chat-model.ts (상태 리듀서)     chat-rpc.js     (Codex·ACP 프로토콜)    cursor-agent acp (JSON-RPC) [Cursor]
+                                                                        grok agent stdio (ACP)      [Grok Build]
  · ChatStatus.tsx (상태 줄)        slash-commands.js (명령 목록)
  · ChatStats.tsx (/stats 모달)     chat-stats.js   (transcript 통계)
  · QuestionCard.tsx (질문 카드)    claude-cache.js · claude-defaults.js · claude-auto-compact.js
@@ -30,29 +31,30 @@ ChatPane.tsx  ──WebSocket/RPC──▶  chat.js (세션·상태·저장)  �
 
 `chat-rpc.js`의 `chatCapabilities(agent)`가 기준입니다. 화면은 이 값을 보고 버튼을 끄거나 "CLI가 지원하지 않음" 사유를 보여 줍니다.
 
-| 기능 | Claude Code | Codex | Cursor Agent |
-|---|:-:|:-:|:-:|
-| 채팅 시작·이어 가기 | ✅ | ✅ | ✅ (세션 복원은 Cursor 버전이 `loadSession`을 지원해야 함) |
-| 실행 중 추가 지시(스티어링) | ✅ | ✅ | 대기열 또는 중단 후 전송 (실시간 스티어링은 ACP 미제공) |
-| 스티어링 되돌리기(↑) · Esc로 중단 후 바로 보내기 | ✅ | ❌ | ❌ |
-| 과거 지점 분기(Branch) | ✅ | ✅ | 완료 응답의 분기 기록이 있을 때 지원 |
-| 과거 지점 되돌리기(Rewind) | ✅ | ✅ | 완료 응답의 복원 기록이 있을 때 지원 |
-| 이미지 입력 | ✅ | ✅ (모델별) | ✅ (ACP가 허용할 때) |
-| 추가 작업 폴더(`--add-dir`) | ✅ (최대 8개) | ✅ | ❌ |
-| 워크트리 격리(시작·진입·나가기·합치기·해제, §20) | ✅ | ✅ | ✅ |
-| 비용(USD) 표시 | ✅ | 미제공 | ACP 보고 또는 API 키·계정별 조건부 조회 |
-| 토큰 집계 | ✅ | ✅ | ACP 보고 또는 API 키·계정별 조건부 조회 |
-| 컨텍스트 사용률 | ✅ | ✅ (사용량 이벤트 수신 후) | ✅ (실험적: CLI 세션 저장소 읽기) |
-| 세션 통계(`/stats`) | ✅ | ADE 대화 범위 | ADE 대화 범위, 제공된 값만 표시 |
-| 프롬프트 캐시 타이머 | ✅ | ❌ | ❌ |
-| 터미널 → Chat 전환 | 유휴 로컬 | 중단 확인 후 같은 세션 | 대화 선택·중단 확인 후 복사본 |
-| Chat → 터미널 전환 | ✅ | ✅ | ✅ |
-| 권한 모드 | default, acceptEdits, plan, auto, bypassPermissions | 같음 | default(agent), plan, ask (ACP가 알려 준 목록) |
-| Effort | low, medium, high, xhigh, max | 모델 카탈로그가 알려 준 값 | ACP config option에서 찾은 값 |
-| 사용 한도 표시 | ✅ | ✅ | ✅ (`usage.js`의 Cursor 로그인 조회) |
-| 에이전트 버스(다른 채팅과 메시지) | ✅ | ✅ | ✅ (Cursor는 응답이 끝난 뒤 전달) |
+| 기능 | Claude Code | Codex | Cursor Agent | Grok Build |
+|---|:-:|:-:|:-:|:-:|
+| 채팅 시작·이어 가기 | ✅ | ✅ | ✅ (세션 복원은 Cursor 버전이 `loadSession`을 지원해야 함) | ✅ (`session/load`) |
+| 실행 중 추가 지시(스티어링) | ✅ | ✅ | 대기열 또는 중단 후 전송 (실시간 스티어링은 ACP 미제공) | 대기열 또는 중단 후 전송 |
+| 스티어링 되돌리기(↑) · Esc로 중단 후 바로 보내기 | ✅ | ❌ | ❌ | ❌ |
+| 과거 지점 분기(Branch) | ✅ | ✅ | 완료 응답의 분기 기록이 있을 때 지원 | ❌ |
+| 과거 지점 되돌리기(Rewind) | ✅ | ✅ | 완료 응답의 복원 기록이 있을 때 지원 | ❌ |
+| 이미지 입력 | ✅ | ✅ (모델별) | ✅ (ACP가 허용할 때) | ✅ (ACP가 허용할 때) |
+| 추가 작업 폴더(`--add-dir`) | ✅ (최대 8개) | ✅ | ❌ | ❌ |
+| 워크트리 격리(시작·진입·나가기·합치기·해제, §20) | ✅ | ✅ | ✅ | 대화 시작 전에만 (시작한 폴더에서만 이어 가므로 대화 중 이동 불가) |
+| 비용(USD) 표시 | ✅ | 미제공 | ACP 보고 또는 API 키·계정별 조건부 조회 | 미제공 |
+| 토큰 집계 | ✅ | ✅ | ACP 보고 또는 API 키·계정별 조건부 조회 | ✅ (턴 응답의 `_meta.usage`) |
+| 컨텍스트 사용률 | ✅ | ✅ (사용량 이벤트 수신 후) | ✅ (실험적: CLI 세션 저장소 읽기) | ✅ (응답의 `_meta.totalTokens` / 모델별 창 크기) |
+| 세션 통계(`/stats`) | ✅ | ADE 대화 범위 | ADE 대화 범위, 제공된 값만 표시 | ADE 대화 범위, 제공된 값만 표시 |
+| 프롬프트 캐시 타이머 | ✅ | ❌ | ❌ | ❌ |
+| 터미널 → Chat 전환 | 유휴 로컬 | 중단 확인 후 같은 세션 | 대화 선택·중단 확인 후 복사본 | ❌ |
+| Chat → 터미널 전환 | ✅ | ✅ | ✅ | ✅ (`grok --resume <세션>`) |
+| 권한 모드 | default, acceptEdits, plan, auto, bypassPermissions | 같음 | default(agent), plan, ask (ACP가 알려 준 목록) | default, plan, ask (ACP가 알려 준 목록) |
+| Effort | low, medium, high, xhigh, max | 모델 카탈로그가 알려 준 값 | ACP config option에서 찾은 값 | ACP config option `reasoning_effort` (Fast는 `fast` 옵션) |
+| 사용 한도 표시 | ✅ | ✅ | ✅ (`usage.js`의 Cursor 로그인 조회) | ✅ (`grok usage --json`의 플랜 한도) |
+| 에이전트 버스(다른 채팅과 메시지) | ✅ | ✅ | ✅ (Cursor는 응답이 끝난 뒤 전달) | ❌ (플러그인 대응 전) |
 
 - 제공되지 않는 기능은 이유를 안내합니다. Cursor 분기·복원은 완료 응답의 기록을 저장한 뒤 사용할 수 있습니다.
+- Grok Build는 `grok agent stdio`(ACP)로 연결하고 Cursor 계정과 같은 로그인(`grok login`)을 씁니다. 샌드박스(`--sandbox`)는 켜도 파일 쓰기와 네트워크가 막히는 것을 확인하지 못해 제공하지 않고, 컨텍스트 창(256k/500k)은 모델이 알려 준 값을 보여 줄 뿐 고르는 설정은 CLI에 없습니다. 입력창의 Run Everything은 승인 요청을 ADE가 대신 허용하는 방식이라 그대로 동작합니다.
 
 ---
 

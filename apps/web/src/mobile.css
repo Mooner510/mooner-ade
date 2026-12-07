@@ -59,6 +59,7 @@
 .m-tab[data-agent="claude"] { --agent: var(--brand-claude); }
 .m-tab[data-agent="codex"] { --agent: var(--brand-codex); }
 .m-tab[data-agent="cursor"] { --agent: var(--brand-cursor); }
+.m-tab[data-agent="grok"] { --agent: var(--brand-grok); }
 .m-tab[data-agent] .folder-tab-mark { color: var(--agent); opacity: 1; }
 .m-tab[data-agent-state="working"] { color: var(--agent, var(--fg)); }
 .m-tab-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
