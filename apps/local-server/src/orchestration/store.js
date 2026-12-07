@@ -5,6 +5,7 @@
 //   o/<id>/config.json       its own choices (settings.js orchConfig)
 //   o/<id>/ledger.json       tasks, runners, questions to the user: what the board shows
 //   o/<id>/journal.jsonl     append-only: decisions, costs, compactions, wake-ups
+//   o/<id>/seen.json         what the user opened of its reports and finished tasks (seen.js)
 // One process owns the folder, so what was read stays in memory; every write goes to a temporary file first and is renamed over the old one.
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -17,7 +18,16 @@ const title = value => String(value ?? '').replace(/[\r\n\t]+/g, ' ').trim().sli
 export const emptyLedger = () => ({ rev: 0, tasks: [], runners: [], asks: [], reports: [] });
 
 export function createOrchStore({ root, now = Date.now, newId = randomUUID }) {
-  const write = serial(), cache = { index: null, configs: new Map(), ledgers: new Map() };
+  const write = serial(), cache = { index: null, configs: new Map(), ledgers: new Map(), seen: new Map() };
+  // Called inside the write queue only.
+  const loadSeen = async id => {
+    if (cache.seen.has(id)) return cache.seen.get(id);
+    const kept = await read(file('o', id, 'seen.json'), null);
+    const value = kept && Number.isFinite(kept.since) ? { since: kept.since, reports: kept.reports ?? {}, tasks: kept.tasks ?? {} } : { since: now(), reports: {}, tasks: {} };
+    if (!kept) await save(file('o', id, 'seen.json'), value);
+    cache.seen.set(id, value);
+    return value;
+  };
   const file = (...parts) => path.join(root, ...parts);
   const read = async (target, fallback) => {
     try { return JSON.parse(await fs.readFile(target, 'utf8')); }
@@ -102,6 +112,19 @@ export function createOrchStore({ root, now = Date.now, newId = randomUUID }) {
       draft.rev = current.rev + 1;
       await save(file('o', id, 'ledger.json'), draft); cache.ledgers.set(id, draft);
       return answer;
+    }),
+    // seen.js: made on first read, from now on (what was there before counts as seen). Read and changed in the write queue, so two marks sent at
+    // once (a task and its report opened together) do not overwrite each other.
+    seen: async id => {
+      await need(id);
+      return cache.seen.get(id) ?? write(() => loadSeen(id));
+    },
+    // change(seen) → the next seen, or the same object for no change; answers the seen kept.
+    updateSeen: (id, change) => write(async () => {
+      await need(id);
+      const before = await loadSeen(id), next = await change(before);
+      if (next !== before) { await save(file('o', id, 'seen.json'), next); cache.seen.set(id, next); }
+      return next;
     }),
     journal: (id, record) => write(async () => {
       await need(id);

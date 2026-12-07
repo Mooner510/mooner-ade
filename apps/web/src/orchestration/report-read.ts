@@ -1,43 +1,34 @@
-// Which reports the user has read, and what the board says about the reports of a task (docs/ORCHESTRATOR.md, "보고서").
-// "Read" is kept per device (localStorage), not on the server: a report opened on the phone still shows as unread on the PC. A report counts as read
-// until it changes: the time it was read at is its `updatedAt`, so an update of the report makes it unread again.
+// Which reports and finished tasks the user has not opened (docs/ORCHESTRATOR.md "확인하지 않은 것"). The server keeps it (orchestration/seen.js) and
+// sends it with each board (`unread`), so the PC and the phone agree; what is opened here is marked at once and told to the server.
 import { useSyncExternalStore } from 'react';
-import type { Board, OrchTask, ReportHead } from './store';
+import { api } from '../api';
+import { boardOf, useBoardTick, type OrchTask, type ReportHead } from './store';
+import type { Read } from './report-heads';
+export * from './report-heads';
 
-const KEY = 'ade.orch.reportsRead', MAX = 500;
-type Read = Record<string, number>;
-const keyOf = (orchId: string, id: string) => `${orchId}:${id}`;
-
-let read: Read | null = null;
+// Marked here and not yet in a board from the server: report or task ids per orchestrator.
+const pending = new Map<string, Set<string>>();
 const listeners = new Set<() => void>();
-function load(): Read {
-  if (read) return read;
-  try { const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}'); read = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}; } catch { read = {}; }
-  return read!;
+let version = 0;
+const bump = () => { version++; for (const listener of listeners) listener(); };
+const read: Read = {
+  report: (orchId, id) => Boolean(boardOf(orchId)?.unread?.reports.includes(id)) && !pending.get(orchId)?.has(id),
+  task: (orchId, id) => Boolean(boardOf(orchId)?.unread?.tasks.includes(id)) && !pending.get(orchId)?.has(id)
+};
+export function useReadMap(): Read {
+  useBoardTick();
+  useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => version);
+  return read;
 }
-export const isUnread = (map: Read, orchId: string, head: ReportHead) => (map[keyOf(orchId, head.id)] ?? 0) < head.updatedAt;
-export function markRead(orchId: string, head: ReportHead) {
-  const map = load();
-  if (!isUnread(map, orchId, head)) return;
-  const next: Read = { ...map, [keyOf(orchId, head.id)]: head.updatedAt };
-  const keys = Object.keys(next);
-  if (keys.length > MAX) for (const key of keys.slice(0, keys.length - MAX)) delete next[key];
-  read = next;
-  try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* private mode: this page only */ }
-  for (const listener of listeners) listener();
+function markSeen(orchId: string, reports: string[], tasks: string[]) {
+  const fresh = [...reports, ...tasks].filter(id => !pending.get(orchId)?.has(id));
+  if (!fresh.length) return;
+  const set = pending.get(orchId) ?? new Set<string>(); for (const id of fresh) set.add(id); pending.set(orchId, set);
+  bump();
+  void api('orch/seen', { id: orchId, reports, tasks }).catch(() => { for (const id of fresh) set.delete(id); bump(); });
 }
-export const markAllRead = (orchId: string, heads: ReportHead[]) => { for (const head of heads) markRead(orchId, head); };
-export const useReadMap = (): Read => useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, load);
+export const markRead = (orchId: string, head: ReportHead) => { if (read.report(orchId, head.id)) markSeen(orchId, [head.id], []); };
+export const markAllRead = (orchId: string, heads: ReportHead[]) => markSeen(orchId, heads.filter(head => read.report(orchId, head.id)).map(head => head.id), []);
+// A finished task the user opened: its "새로 끝남" mark goes.
+export const markTaskSeen = (orchId: string, task: OrchTask) => { if (read.task(orchId, task.id)) markSeen(orchId, [], [task.id]); };
 
-// The reports of one task, the newest first.
-export const reportsOf = (board: Board, task: OrchTask) => board.reports.filter(item => item.taskId === task.id).sort((a, b) => b.updatedAt - a.updatedAt);
-export const unreadIn = (map: Read, orchId: string, heads: ReportHead[]) => heads.filter(head => isUnread(map, orchId, head)).length;
-// A task that is over with nothing reported: told apart from one that has reports (a cancelled task is not expected to report).
-export const missingReport = (board: Board, task: OrchTask) => task.status === 'done' && !board.reports.some(item => item.taskId === task.id);
-
-export type ReportRow = { head: ReportHead; task: OrchTask | undefined; unread: boolean };
-// Every report of the board, the newest first; `unreadOnly` keeps those not read yet.
-export function reportRows(board: Board, map: Read, unreadOnly: boolean): ReportRow[] {
-  const tasks = new Map(board.tasks.map(task => [task.id, task]));
-  return [...board.reports].sort((a, b) => b.updatedAt - a.updatedAt).map(head => ({ head, task: tasks.get(head.taskId), unread: isUnread(map, board.id, head) })).filter(row => !unreadOnly || row.unread);
-}

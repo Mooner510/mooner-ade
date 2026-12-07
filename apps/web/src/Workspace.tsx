@@ -10,7 +10,6 @@ import { createPortal } from 'react-dom';
 import { useExit, useTipNotice } from './use-notice';
 import { Spotlight } from './Spotlight';
 import { PluginIcon, PluginPanel, pluginUpdateCount, usePluginsState } from './PluginSettings';
-import { useCliUpdateCount } from './claude-update';
 import { PluginBadges, RemoteClipButton } from './ClipboardShare';
 import { usageAccountView } from './usage-account';
 import { accountSources, barWindows, CodexCreditRow, codexCreditsLabel, CreditRow, defaultAccountDir, defaultUsageMeters, headlinePercent, missingMeters, money, placeAbove, UsageRows, usageHueStyle, usageStatusShort, useUsage, type Usage, type UsageStyle } from './Usage';
@@ -267,7 +266,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   }, []);
   const feedback = useFeedback();
   // Plugins that declare `header` add one button to the top bar; it opens the plugin's panel in the right-panel slot.
-  const pluginsState = usePluginsState(), pluginUpdates = pluginUpdateCount(pluginsState), cliUpdates = useCliUpdateCount();
+  const pluginsState = usePluginsState(), pluginUpdates = pluginUpdateCount(pluginsState);
   const headerPlugins = (pluginsState?.plugins ?? []).filter(plugin => plugin.header && plugin.state === 'running');
   const pluginShown = headerPlugins.find(plugin => plugin.id === pluginOpen) ?? null;
   const mobileTools = useId();
@@ -1312,7 +1311,9 @@ ${where}`, [
   // Status of a chat for the sidebar: working while it answers, attention while it waits for an approval, done (once) when it finishes.
   function onChatState(id: string, state: ChatState, silent = false) {
     chatStates.current.set(id, state);
-    const before = chatPrev.current.get(id); chatPrev.current.set(id, state.status);
+    // A chat waiting for the user to run a server script (handoff_wait) still works, but on the user: it is marked like a question.
+    const status = state.status === 'working' && state.handoff ? 'attention' : state.status;
+    const before = chatPrev.current.get(id); chatPrev.current.set(id, status);
     noteWorktree(id, worktreeOf(state)); noteTitle(id, state.chatTitle); if ('account' in state) noteAccount(id, state.account);
     if (state.liveTasks?.length) bgChats.current.add(id); else bgChats.current.delete(id);
     onAgentWorking(id, state.status === 'working' || state.status === 'attention');
@@ -1320,9 +1321,9 @@ ${where}`, [
     const cache = state.cache;
     if (!cache) dropCache(id);
     else setCaches(previous => { const old = previous[id]; return old && old.at === cache.at && old.ttl === cache.ttl && old.tokens === cache.tokens && old.compactAt === cache.compactAt && old.compacted?.at === cache.compacted?.at ? previous : { ...previous, [id]: cache }; });
-    if (state.status === 'attention' && before !== 'attention') onAgentEvent(id, 'attention', silent);
-    else if (before === 'attention' && state.status !== 'attention') clearAttention(id);
-    if (state.status === 'idle' && before === 'working') onAgentEvent(id, 'done', silent);
+    if (status === 'attention' && before !== 'attention') onAgentEvent(id, 'attention', silent);
+    else if (before === 'attention' && status !== 'attention') clearAttention(id);
+    if (status === 'idle' && before === 'working') onAgentEvent(id, 'done', silent);
   }
   async function closeTerminal(id: string, forceAsk = false) {
     const leaf = findLeaf(treeOf(id), id);
@@ -1878,11 +1879,11 @@ ${where}`, [
     {menuOpen && <><button className="context-dismiss" aria-label="메뉴 닫기" tabIndex={-1} onClick={closeLauncherMenu} />
       <LauncherMenu mode={settings.defaultMode} items={launchers} nudge={settings.chatTipPending} consoles={tabPlugins(pluginsState?.plugins).map(({ plugin, command, detail }) => ({ id: plugin.id!, name: plugin.name, icon: <PluginIcon plugin={plugin} size={18} />, command, detail }))} onModeChange={onModeChange} onClose={closeLauncherMenu} onLaunch={command => { closeLauncherMenu(); run(() => launch(command, 'tab')); }} /></>}
   </div>;
-  const settingsButton = <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : cliUpdates ? '설정 (CLI 업데이트 가능)' : '설정'} dot={pluginUpdates > 0 || cliUpdates > 0} keys={showAppKey(appKeysOf(settings), 'settings')} className="bar-icon" onClick={onOpenSettings} />;
+  const settingsButton = <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : '설정'} count={pluginUpdates} keys={showAppKey(appKeysOf(settings), 'settings')} className="bar-icon" onClick={onOpenSettings} />;
   const panelActions = <>
     <button className={`bar-button ${!noGit && gitOpen ? 'on' : ''}`} data-tip={noGit ? 'Git 저장소가 없습니다.' : `Git 커밋 그래프 (${showAppKey(appKeysOf(settings), 'gitLog')})`} aria-label="Git 커밋 그래프" aria-disabled={noGit || undefined} disabled={compactHeader && noGit} aria-pressed={noGit ? undefined : gitOpen} style={noGit ? { opacity: 0.4, cursor: 'default', background: 'transparent', color: 'var(--muted)' } : undefined} onPointerEnter={noGit ? undefined : preloadMonaco} onFocus={noGit ? undefined : preloadMonaco} onClick={() => { if (noGit) setGitNote(true); else toggleGit(); }}>
       <Icon name="graph" />{compactHeader && <span>Git 커밋 그래프{noGit && <small>Git 저장소 없음</small>}</span>}{!compactHeader && (git.additions > 0 || git.deletions > 0) && <span className="diffstat"><ins>+{git.additions}</ins><del>−{git.deletions}</del></span>}</button>{!compactHeader && gitNote && noGit && <span className="bar-note" role="status">Git 저장소가 없는 폴더예요. 터미널에서 git init 을 하면 커밋 그래프를 쓸 수 있어요.</span>}
-    <button className={`bar-button ${feedbackOpen && !errorsOpen ? 'on' : ''}`} data-tip={`${withKey('피드백 요청', showAppKey(appKeysOf(settings), 'feedback'))}${newsCount ? ', 처리 상태가 바뀐 피드백이 있어요' : ''}`} aria-label="피드백 요청" aria-pressed={feedbackOpen && !errorsOpen} onClick={toggleFeedback}><Icon name="feedback" />{compactHeader && <span>피드백 요청</span>}{newsCount > 0 && <i className="feedback-dot bar-news" aria-hidden="true" />}</button>
+    <button className={`bar-button ${feedbackOpen && !errorsOpen ? 'on' : ''}`} data-tip={`${withKey('피드백 요청', showAppKey(appKeysOf(settings), 'feedback'))}${newsCount ? ', 처리 상태가 바뀐 피드백이 있어요' : ''}`} aria-label="피드백 요청" aria-pressed={feedbackOpen && !errorsOpen} onClick={toggleFeedback}><Icon name="feedback" />{compactHeader && <span>피드백 요청</span>}{newsCount > 0 && <i className="feedback-dot bar-news bar-count" aria-hidden="true">{newsCount > 99 ? '99+' : newsCount}</i>}</button>
     {onOpenRemotePc && <button className="bar-button" data-tip="다른 PC에 접속" aria-label="다른 PC에 접속" onClick={onOpenRemotePc}><Icon name="laptop" />{compactHeader && <span>다른 PC에 접속</span>}</button>}
     {headerPlugins.map(plugin => <button key={plugin.id} className={`bar-button ${pluginShown?.id === plugin.id ? 'on' : ''}`} data-tip={`플러그인: ${plugin.name}`} aria-label={plugin.name} aria-pressed={pluginShown?.id === plugin.id} onClick={() => togglePlugin(plugin.id!)}><PluginIcon plugin={plugin} />{compactHeader && <span>{plugin.name}</span>}</button>)}
     <ErrorTabButton scope={root} pressed={errorsOpen} onClick={toggleErrors} showLabel={compactHeader} />
@@ -1905,7 +1906,7 @@ ${where}`, [
         <button type="button" className="icon-btn bar-icon mobile-tools-toggle" aria-label="작업 메뉴" popoverTarget={mobileTools}><Icon name="menu" /></button>
         <nav id={mobileTools} className="menu mobile-tools" popover="auto" aria-label="작업 메뉴"
           onClickCapture={event => { if ((event.target as Element).closest('button:not(:disabled)')) event.currentTarget.hidePopover(); }}>
-          <button type="button" className="bar-button" onClick={onOpenSettings}><Icon name="settings" /><span>설정{(pluginUpdates > 0 || cliUpdates > 0) && <small>{pluginUpdates > 0 ? `플러그인 업데이트 ${pluginUpdates}개` : 'CLI 업데이트 가능'}</small>}</span>{(pluginUpdates > 0 || cliUpdates > 0) && <i className="feedback-dot bar-news" aria-hidden="true" />}</button>
+          <button type="button" className="bar-button" onClick={onOpenSettings}><Icon name="settings" /><span>설정{pluginUpdates > 0 && <small>{`플러그인 업데이트 ${pluginUpdates}개`}</small>}</span>{pluginUpdates > 0 && <i className="feedback-dot bar-news bar-count" aria-hidden="true">{pluginUpdates}</i>}</button>
           <button type="button" className="bar-button" onClick={() => run(openPalette)}><Icon name="search" /><span>명령 팔레트</span></button>
           {!readOnly && <button type="button" className="bar-button" onClick={() => setMenuOpen(true)}><Icon name="plus" /><span>새 탭 종류 선택</span></button>}
           <button type="button" className="bar-button" aria-pressed={treeOpen} onClick={() => setTreeOpen(value => !value)}><Icon name="folderOpen" /><span>프로젝트 파일 트리</span></button>

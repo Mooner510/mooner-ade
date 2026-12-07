@@ -110,3 +110,21 @@ test('there is a cap on orchestrators; archived ones do not count', async t => {
   await store.create({});
   await assert.rejects(store.update(made[0].id, { archived: false }), error => error.code === 'ORCH_LIMIT', 'restoring one must fit too');
 });
+
+test('what the user has seen starts from its first read, and two marks sent at once both stay', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ade-orch-seen-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let clock = 1000;
+  const store = createOrchStore({ root, now: () => clock });
+  const { id } = await store.create({});
+  clock = 2000;
+  assert.deepEqual(await store.seen(id), { since: 2000, reports: {}, tasks: {} });
+  clock = 3000;
+  assert.equal((await store.seen(id)).since, 2000, 'kept, not made again');
+  const add = (kind, key) => store.updateSeen(id, before => ({ ...before, [kind]: { ...before[kind], [key]: 1 } }));
+  await Promise.all([add('tasks', 'a'), add('reports', 'r')]);
+  assert.deepEqual(await store.seen(id), { since: 2000, reports: { r: 1 }, tasks: { a: 1 } });
+  assert.deepEqual(JSON.parse(await readFile(path.join(root, 'o', id, 'seen.json'), 'utf8')), { since: 2000, reports: { r: 1 }, tasks: { a: 1 } });
+  const same = await store.seen(id);
+  assert.equal(await store.updateSeen(id, before => before), same, 'no change, nothing written');
+});

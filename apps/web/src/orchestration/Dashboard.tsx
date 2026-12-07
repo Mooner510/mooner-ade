@@ -6,11 +6,11 @@ import { memo, useMemo, useRef } from 'react';
 import { basename } from '../api';
 import { Icon, IconButton } from '../Icon';
 import { can } from '../transport';
-import { ModelTag, ReportBadge, money, runnerMark, settled, Steps, STATUS_LABEL, STATUS_TIP, tokens } from './Board';
+import { ModelTag, NewMark, ReportBadge, money, runnerMark, settled, Steps, STATUS_LABEL, STATUS_TIP, tokens } from './Board';
 import { TaskChanges } from './Changes';
 import { useFlip, usePresence } from './motion';
 import { QueueList, SpendStops } from './QueueList';
-import { reportRows, useReadMap } from './report-read';
+import { isNewlyFinished, reportRows, useReadMap } from './report-read';
 import { retryBoard, type Board, type BoardRunner, type OrchTask, type Orchestrator } from './store';
 
 export type DetailOf = { kind: 'runner'; id: string } | { kind: 'task'; id: string; report?: string } | { kind: 'reports' } | { kind: 'project'; root: string };
@@ -91,9 +91,10 @@ const TaskGroup = memo(function TaskGroup({ group, board, leaving, detail, onRun
 function ClosedRow({ task, board, selected, onTask }: { task: OrchTask; board: Board; selected: boolean; onTask(id: string): void }) {
   const runners = task.runnerIds.map(id => board.runners.find(runner => runner.id === id)).filter((runner): runner is BoardRunner => Boolean(runner));
   const cost = runners.reduce((sum, runner) => sum + runner.costUsd, 0);
-  return <li data-flip={`c:${task.id}`}><button type="button" className="orch-closed" data-status={task.status} aria-current={selected || undefined} onClick={() => onTask(task.id)}>
+  const fresh = isNewlyFinished(useReadMap(), board.id, task);
+  return <li data-flip={`c:${task.id}`}><button type="button" className="orch-closed" data-status={task.status} data-new={fresh || undefined} aria-current={selected || undefined} onClick={() => onTask(task.id)}>
     <Icon name={task.status === 'done' ? 'check' : task.status === 'failed' ? 'error' : 'x'} size={12} />
-    <span>{task.title}</span><em data-status={task.status}>{STATUS_LABEL[task.status]}</em><ReportBadge board={board} task={task} />
+    <span>{task.title}</span>{fresh && <span className="orch-fresh">새로</span>}<em data-status={task.status}>{STATUS_LABEL[task.status]}</em><ReportBadge board={board} task={task} />
     {task.summary && <small className="orch-closed-summary">{task.summary}</small>}
     {cost > 0 && <small>{money(cost)}</small>}
   </button></li>;
@@ -106,8 +107,8 @@ const prefill = (chatId: string, text: string) => window.dispatchEvent(new Custo
 // The last finished task while nothing else is open: what it did and what it changed in front, instead of one line at the end of an empty screen.
 function LatestResult({ task, board, onTask, ask }: { task: OrchTask; board: Board; onTask(id: string): void; ask?(text: string): void }) {
   const cost = task.runnerIds.reduce((sum, id) => sum + (board.runners.find(runner => runner.id === id)?.costUsd ?? 0), 0);
-  return <section className="orch-latest" data-flip={`l:${task.id}`} data-status={task.status} aria-label="방금 끝난 일">
-    <header><Icon name={task.status === 'done' ? 'check' : task.status === 'failed' ? 'error' : 'x'} size={14} /><small>방금 끝난 일</small><strong>{task.title}</strong>
+  return <section className="orch-latest" data-flip={`l:${task.id}`} data-status={task.status} data-new={isNewlyFinished(useReadMap(), board.id, task) || undefined} aria-label="방금 끝난 일">
+    <header><Icon name={task.status === 'done' ? 'check' : task.status === 'failed' ? 'error' : 'x'} size={14} /><small>방금 끝난 일</small><strong>{task.title}</strong><NewMark board={board} task={task} />
       <em data-status={task.status} title={STATUS_TIP[task.status]}>{STATUS_LABEL[task.status]}</em><ReportBadge board={board} task={task} />{cost > 0 && <small title="이 작업의 러너가 쓴 비용">{money(cost)}</small>}</header>
     {task.summary && <p className="orch-latest-summary">{task.summary}</p>}
     <TaskChanges orchId={board.id} task={task} ask={ask} compact />

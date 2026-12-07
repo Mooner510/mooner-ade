@@ -30,6 +30,7 @@ export type ChatState = {
   role?: 'orchestrator' | 'runner'; orch?: string; group?: OrchGroup; adopted?: boolean;
   turnStartedAt?: number | null;
   liveTasks?: string[]; // Claude: the Agent calls whose subagent runs in the current child process
+  handoff?: boolean; // a handoff_wait call waits for the user to run a server script (local server chat.js fold)
   cwd?: string; // the folder the CLI runs in (file paths under it are shown relative)
   limit?: ChatLimit | null; limitOptions?: { cost: boolean; windows: LimitWindow[] }; // what this chat can be limited by: cost where dollars are reported, plan windows on a plan login
   idleCompact?: IdleCompactInfo; // Claude: whether ADE compacts this chat before its 1h prompt cache goes cold (chat: this chat's own choice, null = follows the setting)

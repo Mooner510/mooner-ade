@@ -771,7 +771,8 @@ function Shell() {
   const paletteHost = useMemo<PaletteHost>(() => ({ entries: () => paletteEntries.current() }), []);
   // "(2) 무너에이드" and the taskbar while tabs need you (window-attention.ts).
   useEffect(() => setHapticEnabled(settings.hapticFeedback !== false), [settings.hapticFeedback]); // trackpad haptics (haptic.ts)
-  useWindowAttention(Object.values(status).reduce((sum, item) => sum + item.attention, 0), settings.attentionBadge);
+  // The window title and the Dock count what waits across ADE: chats and terminals, the orchestrators' questions and unread reports, the scheduler's results.
+  useWindowAttention(Object.values(status).reduce((sum, item) => sum + item.attention, 0) + (orchHere ? orchNeeds : 0) + (schedHere ? schedNeeds : 0), settings.attentionBadge);
   // Stable, like the others: an inline arrow was new on every render and made every project's memo(Workspace) render again.
   const openUsage = useCallback(() => setUsageOpen(true), []), openRemotePc = useCallback(() => setRemotePcOpen(true), []);
   useEffect(() => onPluginsOpen(onOpenPlugins), [onOpenPlugins]);
@@ -917,8 +918,8 @@ function Shell() {
       {modes && (compact
         ? <div className="mode-switch mode-switch-compact">
           {mode !== 'ade' && <IconButton icon="layers" label="ADE 모드로" onClick={() => setMode('ade')} />}
-          {orchHere && !orchestrating && <IconButton icon="hub" label="오케스트레이션 모드로" dot={orchNeeds > 0} onClick={() => setMode('orchestration')} />}
-          {schedHere && !scheduling && <IconButton icon="clock" label={schedNeeds ? `스케줄러로, 확인 필요 ${schedNeeds}개` : '스케줄러로'} dot={schedNeeds > 0} onClick={() => setMode('scheduler')} />}
+          {orchHere && !orchestrating && <IconButton icon="hub" label={orchNeeds ? `오케스트레이션 모드로, 확인 필요 ${orchNeeds}개` : '오케스트레이션 모드로'} count={orchNeeds} onClick={() => setMode('orchestration')} />}
+          {schedHere && !scheduling && <IconButton icon="clock" label={schedNeeds ? `스케줄러로, 확인 필요 ${schedNeeds}개` : '스케줄러로'} count={schedNeeds} onClick={() => setMode('scheduler')} />}
         </div>
         : <div className="mode-switch" role="tablist" aria-label="모드">
           {/* Three screens do not fit as words in the sidebar: the one in front is named, the others are their icons (named on hover). */}
@@ -977,7 +978,7 @@ function Shell() {
           if (compact) return <div key={entry.root} role="treeitem" aria-selected={selected} {...treeItem(`p:${entry.root}`, 1)} className={`rail-item ${selected ? 'active' : ''} ${projectDrag === entry.root ? 'project-dragging' : ''} ${projectDrop?.root === entry.root ? `project-drop-${projectDrop.after ? 'after' : 'before'}` : ''}`} title={hint} {...projectSource} {...projectTarget} onContextMenu={openProjectMenu}
             onClick={() => setActiveRoot(entry.root)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') setActiveRoot(entry.root); else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) openProjectMenu(event); }} onAuxClick={event => { if (event.button === 1) void closeProject(entry.root); }}>
             <span className="rail-initial">{initials(name)}</span>
-            {asking ? <span className="question-alert rail-alert" role="img" aria-label="응답 필요"><Icon name="alert" size={15} /></span> : item.attention > 0 ? <i className="rail-dot attn" aria-label="확인 필요" /> : null}
+            {asking ? <span className="question-alert rail-alert" role="img" aria-label="응답 필요"><Icon name="alert" size={15} /></span> : item.attention > 0 ? <em className="attn-count" aria-label={`확인 필요 ${item.attention}개`}>{item.attention > 99 ? '99+' : item.attention}</em> : null}
           </div>;
           return <section key={entry.root} className={`folder ${selected ? 'active' : ''} ${projectDrag === entry.root ? 'project-dragging' : ''} ${projectDrop?.root === entry.root ? `project-drop-${projectDrop.after ? 'after' : 'before'}` : ''}`} {...projectTarget}>
             <div role="treeitem" aria-expanded={open} aria-selected={selected} {...treeItem(`p:${entry.root}`, 1)} className="folder-head" {...projectSource} onContextMenu={openProjectMenu}
@@ -985,7 +986,7 @@ function Shell() {
               <button className="folder-chevron" tabIndex={-1} aria-label={open ? `${name} 접기` : `${name} 펼치기`} onClick={event => { event.stopPropagation(); setFolded(previous => { const next = new Set(previous); if (!next.delete(entry.root)) next.add(entry.root); return next; }); }}><Icon name={open ? 'chevronDown' : 'chevronRight'} size={13} /></button>
               <span className="folder-icon"><Icon name="folder" size={15} /></span>
               <span className="folder-name" data-tip-overflow="">{name}</span>
-              {asking ? <span className="question-alert" role="img" aria-label="응답 필요" title="질문, 승인 대기"><Icon name="alert" size={15} /></span> : item.attention > 0 && <i className="attn-dot" aria-label="확인 필요" title={`확인이 필요한 터미널 ${item.attention}개`} />}
+              {asking ? <span className="question-alert" role="img" aria-label="응답 필요" title="질문, 승인 대기"><Icon name="alert" size={15} /></span> : item.attention > 0 && <em className="attn-count" aria-label={`확인 필요 ${item.attention}개`} title={`확인이 필요한 탭 ${item.attention}개`}>{item.attention > 99 ? '99+' : item.attention}</em>}
               <span className="folder-actions">
                 <button tabIndex={-1} aria-label={`${name}에 새 탭`} title={`새 터미널 탭 (${showAppKey(appKeysOf(settings), 'newTab')})`} onClick={event => { event.stopPropagation(); setActiveRoot(entry.root); owner()?.newTab(); }}><Icon name="plus" size={14} /></button>
                 <button tabIndex={-1} aria-label={`${name} 프로젝트 닫기`} onClick={event => { event.stopPropagation(); void closeProject(entry.root, true); }}><Icon name="x" size={14} /></button>

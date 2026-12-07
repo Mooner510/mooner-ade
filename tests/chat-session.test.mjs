@@ -1868,3 +1868,16 @@ test('/rename names the Codex thread and the Cursor store', async t => {
   const read = new DatabaseSync(file, { readOnly: true }), meta = JSON.parse(Buffer.from(read.prepare("SELECT value FROM meta WHERE key='0'").get().value, 'hex').toString('utf8')); read.close();
   assert.deepEqual(meta, { agentId: id, name: '내 세션', other: 1 });
 });
+
+test('Claude: a running handoff_wait marks the chat as waiting for the user until its result', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-handoff-'));
+  const flags = [];
+  const session = await openChatSession({ directory, id: 'hw', cwd: directory, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-control.mjs', import.meta.url))],
+    onState: state => { if (flags.at(-1) !== Boolean(state.handoff)) flags.push(Boolean(state.handoff)); } });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+  await session.send('handoffwait');
+  await until(() => session.state().handoff === true, 'the handoff_wait call did not mark the chat', 2000);
+  assert.equal(session.state().status, 'working');
+  await until(() => session.state().status === 'idle' && !session.state().handoff, 'the result did not clear the mark', 3000);
+  assert.deepEqual(flags.filter((flag, index) => index === 0 || flag !== flags[index - 1]).slice(-2), [true, false]);
+});

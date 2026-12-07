@@ -89,6 +89,15 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     result();
     return;
   }
+  if (text === 'handoffwait') { // a handoff_wait call holds the turn until the user runs the script: the chat asks for the user meanwhile
+    send({ type: 'assistant', message: { id: 'm-hw', content: [{ type: 'tool_use', id: 'toolu_hw', name: 'mcp__mooner_server__handoff_wait', input: { name: 'deploy' } }] } });
+    setTimeout(() => {
+      send({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_hw', content: 'done' }] } });
+      send({ type: 'assistant', message: { id: 'm-hw-2', content: [{ type: 'text', text: 'ran' }] } });
+      result();
+    }, 600);
+    return;
+  }
   if (text.includes('다시 실행해')) { send({ type: 'assistant', message: { id: `m${Date.now()}`, content: [{ type: 'text', text: `allow=${JSON.stringify(allow)}` }] } }); result(); return; }
   if (text.startsWith('askx:')) { // server_exec-like MCP tool whose input differs every time, with the CLI's own session-rule suggestion; the CLI here never honours an allow rule (an `ask` rule in settings beats it)
     send({ type: 'control_request', request_id: `req-x${++askx}`, request: { subtype: 'can_use_tool', tool_name: 'mcp__mooner_server__server_exec', input: { command: text.slice(5) }, tool_use_id: `toolu_x${askx}`,
