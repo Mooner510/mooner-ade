@@ -4,7 +4,7 @@
 import net from 'node:net';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { listenMcpHttp } from '../mcp-shared.mjs';
-import { CALL_TIMEOUT_MS, INSTRUCTIONS, NAME, VERSION, definitions, requestOf, toolResult } from './tools.mjs';
+import { CALL_TIMEOUT_MS, INSTRUCTIONS, NAME, VERSION, definitions, requestOf, timeoutOf, toolResult } from './tools.mjs';
 import { hostChannel } from '../host-channel.mjs';
 
 const SESSION = 'scheduler', MAX_REQUEST = 256 * 1024, SESSION_IDLE_MS = 15_000;
@@ -51,7 +51,7 @@ function onWorkspace(message) {
 
 export async function call(name, args) {
   const { action, input } = requestOf(name, args);
-  return api(action, input);
+  return api(action, input, timeoutOf(input));
 }
 const definition = { name: NAME, version: VERSION, instructions: INSTRUCTIONS, tools: definitions(), call: async (name, args) => toolResult(await call(name, args)) };
 
@@ -63,7 +63,7 @@ async function handle(request) {
 const sameToken = (given, wanted) => typeof given === 'string' && given.length === wanted.length && timingSafeEqual(Buffer.from(given), Buffer.from(wanted));
 function onConnection(socket) {
   let buffer = '', answered = false;
-  socket.setEncoding('utf8'); socket.setTimeout(CALL_TIMEOUT_MS + 30_000, () => socket.destroy());
+  socket.setEncoding('utf8'); socket.setTimeout(timeoutOf({ wait: 600 }) + 30_000, () => socket.destroy()); // a call may wait for a run
   socket.on('error', () => {});
   socket.on('data', chunk => {
     buffer += chunk;

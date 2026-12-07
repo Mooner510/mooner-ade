@@ -293,12 +293,13 @@ Command 페이지의 "버튼 위치"에서 버튼을 놓을 자리를 고릅니�
 | `sched/command/upsert` | `command` | `{ command }` |
 | `sched/command/delete` | `id` | 실행 중인 것을 멈춘 뒤 지움 |
 | `sched/reorder` | `ids` | 순서 바꾸기 |
-| `sched/run` | `id`, `note?` | 시작한 실행 |
+| `sched/run` | `id`, `note?`, `wait?`와 보기 옵션 | 시작한 실행. `wait`(초, 최대 600)를 주면 끝날 때까지 기다렸다가 `sched/wait`와 같은 답 |
+| `sched/wait` | `id`, `runId`, `wait`와 보기 옵션 | `{ run, ended, output? }`. 끝났으면 어떻게 끝났는지와 출력 요약, 기다림이 먼저 끝나면 `ended: false`와 마지막 줄 |
 | `sched/stop` | `id`, `runId?` | 실행 중인 것, 또는 그 하나를 멈춤 |
 | `sched/act` | `id`, `runId`, `index` | 실행 결과의 조치 하나를 실행하고 시작한 실행을 돌려줌. 창과 원격 접속만 |
 | `sched/instances` | `id` | 지금 실행 중인 것(시작 시각, PID, 마지막 출력 줄) |
 | `sched/runs` | `id`, `limit?` | 최근 실행(최신 순) |
-| `sched/run-log` | `id`, `runId` | 실행 하나와 출력 |
+| `sched/run-log` | `id`, `runId`, 보기 옵션 | 실행 하나와 출력. `view`가 없거나 `full`이면 출력 전체, 그 밖에는 요약 |
 | `sched/schedules` | `commandId?` | `{ schedules, status }`. status는 스케줄마다 다음 시각, 차감한 횟수, 끝난 이유, 대기 중인 수 |
 | `sched/schedule/upsert` | `schedule`, `resetCount?` | `{ schedule, status }` |
 | `sched/schedule/delete` | `id` | 스케줄을 지움 |
@@ -313,6 +314,16 @@ Command 페이지의 "버튼 위치"에서 버튼을 놓을 자리를 고릅니�
 | `sched/inline/delete` | `id` | 지우고 놓아 둔 자리도 지움 |
 | `sched/inline/starter` | — | `{ html }` 예제 |
 
+보기 옵션은 `view`(`digest`, `tail`, `grep`, `none`; `none`은 `sched/run`·`sched/wait`만), `lines`(마지막 줄 수, 기본 30, 최대 200), `grep`(대소문자 무시 정규식), `context`(문제 줄과 찾은 줄 앞뒤 줄 수, 기본 2, 최대 5), `chars`(출력 글자 수 상한, 기본 6000, 500~12000)입니다. 요약은 `{ lines, problems, warnings, view, text, matches? }`이고 `text`의 줄마다 줄 번호가 붙습니다. 이때 `run`은 줄인 모양(상태, 종료 코드, 걸린 초, 오류, 마지막 줄, AI 답, 워크플로 노드별 상태)입니다.
+
+### 에이전트가 읽는 요약
+
+빌드 로그 수천 줄이 에이전트의 컨텍스트에 들어가지 않게 하려는 것입니다(`scheduler/digest.js`).
+
+- 색과 `\r`로 다시 그린 진행 표시는 마지막 모습만 남기고, 빈 줄은 뺍니다.
+- `digest`: 잘 끝난 실행(`done`)은 마지막 줄만 보여 줍니다. 그 밖에는 문제 줄(error, failed, fatal, exception, ✖ 등. `0 errors` 같은 줄은 빼고)을 앞뒤 줄과 함께 먼저 보여 주고, 마지막 줄을 이어 붙입니다. 숫자만 다른 같은 메시지는 한 번만, 마지막 줄 구간과 겹치는 줄은 두 번 넣지 않습니다. 글자 수가 넘치면 앞의 문제 줄을 남깁니다(대개 첫 오류가 원인).
+- `tail`은 마지막 줄만, `grep`은 맞는 줄과 앞뒤 줄만 보여 주고 떨어진 구간 사이에 `…`를 넣습니다.
+
 `sched/list`에는 `schedules`, `scheduleStatus`, `placements`, `inline`, 이 컴퓨터의 시간대(`zone`)도 들어 있습니다.
 
 - **원격 접속 플러그인**(폰과 다른 PC)은 API 버전과 상관없이 모든 요청을 쓸 수 있습니다. 기기마다 무엇을 허용할지는 그 플러그인의 허용 목록이 정합니다. `sched/changed`도 받습니다.
@@ -320,7 +331,31 @@ Command 페이지의 "버튼 위치"에서 버튼을 놓을 자리를 고릅니�
 
 ## AI 에이전트 도구 (MCP `scheduler`)
 
-도구는 `sched_list`, `sched_command_upsert`, `sched_command_delete`, `sched_schedule_upsert`, `sched_schedule_delete`, `sched_placement_upsert`, `sched_placement_delete`, `sched_placement_reorder`, `sched_inline_list`, `sched_inline_get`, `sched_inline_starter`, `sched_inline_upsert`, `sched_inline_delete`, `sched_cron_preview`, `sched_run`, `sched_stop`, `sched_instances`, `sched_runs`, `sched_run_log`입니다. 각각 위 요청과 같습니다. 요청은 `agent` 계기로 기록되고, 위의 Bypass 규칙이 적용됩니다. 버튼 도구(`sched_placement_*`)는 Command 페이지의 "버튼 위치"와 같은 요청이라 모든 창과 기기에 바로 반영되고, 사용자가 달라고 할 때만 쓰게 안내합니다. 인라인 플러그인 도구(`sched_inline_*`)는 페이지를 만들고 고치고 지웁니다. 그 페이지는 사용자가 직접 만든 것과 같은 샌드박스에서 돌고, Command 실행은 페이지 안의 클릭이나 키 입력으로만 되므로 에이전트가 만든 페이지가 Command를 저절로 실행하지는 못합니다. `placements.json`을 직접 고치지 않습니다(떠 있는 ADE의 메모리 목록이 덮어씁니다). 에이전트는 이미 셸을 돌릴 수 있으므로 셸 Command를 만들게 해도 위험이 더 커지지 않습니다.
+도구는 `sched_list`, `sched_command_upsert`, `sched_command_delete`, `sched_schedule_upsert`, `sched_schedule_delete`, `sched_placement_upsert`, `sched_placement_delete`, `sched_placement_reorder`, `sched_inline_list`, `sched_inline_get`, `sched_inline_starter`, `sched_inline_upsert`, `sched_inline_delete`, `sched_cron_preview`, `sched_run`, `sched_wait`, `sched_stop`, `sched_instances`, `sched_runs`, `sched_run_log`입니다. 각각 위 요청과 같고, `sched_run_log`만 `view`의 기본값이 `digest`입니다(전체는 `view: "full"`). 반복하는 빌드나 테스트는 Command로 한 번 만들어 두고 `sched_run`에 `wait`를 주면, 에이전트는 셸 명령을 매번 쓰고 출력을 읽는 대신 한 번 불러 요약만 받습니다. `wait` 동안 도구 호출 하나가 열려 있으므로, 에이전트는 자기 MCP 도구 시간 제한보다 짧게 정하고 넘으면 `sched_wait`로 다시 기다립니다. 요청은 `agent` 계기로 기록되고, 위의 Bypass 규칙이 적용됩니다. 버튼 도구(`sched_placement_*`)는 Command 페이지의 "버튼 위치"와 같은 요청이라 모든 창과 기기에 바로 반영되고, 사용자가 달라고 할 때만 쓰게 안내합니다. 인라인 플러그인 도구(`sched_inline_*`)는 페이지를 만들고 고치고 지웁니다. 그 페이지는 사용자가 직접 만든 것과 같은 샌드박스에서 돌고, Command 실행은 페이지 안의 클릭이나 키 입력으로만 되므로 에이전트가 만든 페이지가 Command를 저절로 실행하지는 못합니다. `placements.json`을 직접 고치지 않습니다(떠 있는 ADE의 메모리 목록이 덮어씁니다). 에이전트는 이미 셸을 돌릴 수 있으므로 셸 Command를 만들게 해도 위험이 더 커지지 않습니다.
+
+### 반복 감지 (등록 제안 카드)
+
+오래 걸리거나 출력이 많은 같은 명령을 한 채팅에서 세 번 이상 돌리면 ADE가 대화 끝에 등록 제안 카드를 띄웁니다. 판단은 AI가 아니라 ADE가 하고, 등록은 사용자가 누를 때만 합니다(`scheduler/repeat.ts`, `scheduler/RepeatCard.tsx`).
+
+- **무거운 실행만**: 한 번에 5초 이상 걸렸거나, 출력이 100줄 또는 8,000자 이상인 실행을 무겁다고 봅니다. 세 번 이상 돌렸고 그중 두 번 이상이 무거운 명령만 묻습니다. 금방 끝나고 출력이 짧은 명령은 몇 번을 돌려도 묻지 않습니다. 등록해도 아낄 것이 없기 때문입니다. 한 번 우연히 느렸던 것도 묻지 않습니다.
+- **시간 재기**: 서버가 도구 호출(`message`의 `tool_use`)부터 그 결과(`tool_result`)까지를 재서 결과에 `ms`로 붙입니다(`chat.js`의 `emit`). 사용자 승인을 기다린 호출은 기다린 시간이 섞이므로 시간을 붙이지 않고 출력 크기로만 봅니다. `!` 명령은 원래 기록되는 `ms`와 출력을 씁니다. 원격 기기에 출력을 줄여 보낸 결과는 원래 크기(`lazy`)로 셉니다.
+- **카드 문구**: 왜 묻는지 짧게 붙입니다. 예: "`pnpm test`를 이 채팅에서 3번 실행했어요(한 번에 최대 12초, 출력 최대 840줄)." 
+
+- **세는 것**: AI 에이전트의 Bash 호출과 사용자의 `!` 명령. 한 줄을 `&&`, `;`, `|`, 줄바꿈으로 나눠 명령마다 세고, 리디렉션(`> 파일`, `2>&1`)은 빼고 봅니다. 한 호출 안에서는 한 번만 셉니다. 앞에 붙은 `cd 하위폴더`는 명령과 함께 둡니다. 서브에이전트의 호출과 다른 폴더(`cd /절대경로`)에서 도는 명령은 세지 않습니다. 터미널에서 친 명령은 ADE가 볼 수 없어 세지 않습니다.
+- **세지 않는 것**: 둘러보는 명령(`cat`, `ls`, `grep` 등), 프로젝트 밖을 바꾸거나 네트워크를 쓰는 명령(`git`, `gh`, `curl`, `ssh`, `docker`, `npx` 등, 패키지 관리자의 install, add, publish), `rm -r`, 비밀값처럼 보이는 단어(token, secret, password, api key)가 든 명령.
+- **카드**: 턴이 끝났을 때만 보입니다. 이름(기본은 짧게 줄인 명령)을 고칠 수 있고 [닫기] [다시 묻지 않기] [등록]이 있습니다. 등록하면 그 프로젝트 범위의 셸 Command(만든 사람은 사용자)가 생깁니다. 닫기는 그 채팅을 보는 동안만, 다시 묻지 않기는 그 프로젝트에서 그 명령에 대해 계속 유지됩니다(`state.json`의 `dismissed`).
+- **서버 요청**: `sched/suggest/check { root, commands }`는 그 프로젝트에 이미 같은 명령의 Command가 있거나 다시 묻지 않기로 한 것을 빼고 돌려줍니다. 여러 줄 스크립트는 줄마다 비교합니다. `sched/suggest/dismiss { root, command }`. 창과 원격 창만 쓰고, 원격 창은 원격 접속 플러그인의 허용 목록에 들어가야 보입니다.
+- worktree에서 도는 채팅, 오케스트레이터와 러너, 둘러보기에는 띄우지 않습니다. Command는 프로젝트 폴더에서 돌기 때문입니다.
+
+### 에이전트가 스스로 등록하는 경우
+
+에이전트는 사용자가 시킬 때만 Command를 만들고 고칩니다. 예외는 하나이고, 확실히 이득일 때만 해당합니다. 기준은 MCP 안내문(`tools.mjs`의 `INSTRUCTIONS`)에 있고, 모든 채팅이 매번 읽으므로 짧게 둡니다.
+
+- **등록해도 되는 것**: 이번 작업에서 계속 돌릴 셸 명령(고치고 다시 돌리는 빌드, typecheck, 테스트, lint. 이미 두 번 이상 돌렸거나 출력이 긴 것), 사용자가 손으로 자꾸 돌리는 명령이나 개발 서버(서비스).
+- **순서**: `sched_list`에서 같은 일을 하는 Command부터 찾고, 없을 때만 이 프로젝트 범위로 짧은 한국어 이름을 붙여 저장합니다. 저장했다고 한 줄로 알리고, 그다음부터 `sched_run`의 `wait`와 요약으로 씁니다.
+- **등록하지 않는 것**: 한 번만 쓰는 명령, 금방 끝나고 출력이 짧은 명령, 비밀값이 든 명령, 프로젝트 밖을 바꾸는 명령(배포, 푸시, 삭제, 설치). 스케줄은 사용자가 시킬 때만 겁니다.
+- **이미 있는 것 알려 주기**: Claude 채팅이 시작될 때 그 프로젝트의 셸·서비스 Command를 이름, id, 명령 한 줄씩 시스템 안내 끝에 붙입니다(최대 8개, `scheduler/hint.js`). 같은 명령을 셸로 돌리려 할 때 `sched_run`을 쓰라는 문장도 함께 붙습니다. 안내문에 "`sched_list`부터 보라"고만 적었을 때는 실제 에이전트(Haiku)가 저장된 Command를 두고도 셸로 세 번 돌렸기 때문입니다. Command가 없는 프로젝트와 오케스트레이터에는 아무것도 붙지 않아 비용이 들지 않습니다. Codex와 Cursor 채팅에는 아직 붙이지 않습니다.
+- 에이전트가 만든 Command는 상세 화면에 "AI 에이전트가 만듦"으로 표시됩니다(`createdBy: "agent"`).
 
 ## 테스트
 

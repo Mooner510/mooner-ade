@@ -95,7 +95,7 @@ export type Item = ItemBase & (
 /** How a `!command` run stands: still running, or how it ended (stopped: by the user, interrupted: the app closed under it, limit: it printed too much and was stopped). */
 // Output a remote device did not get in the event (server lazy-output.js): how much there is; the card asks for the text when it is opened.
 export type LazySizes = { stdout: number; stderr: number; stdoutLines: number; stderrLines: number };
-export type ToolResultValue = { content: string; isError: boolean; lazy?: { size: number; lines: number } };
+export type ToolResultValue = { content: string; isError: boolean; lazy?: { size: number; lines: number }; ms?: number }; // ms: how long the call took (the server times it)
 export type ShellStatus = 'running' | 'done' | 'failed' | 'stopped' | 'timeout' | 'limit' | 'interrupted' | 'error';
 export type AssistantItem = Extract<Item, { kind: 'assistant' }>;
 export type ChatView = {
@@ -465,7 +465,7 @@ export function reduce(view: ChatView, event: any): ChatView {
       return { ...view, tasks };
     }
     case 'tool_result': {
-      const value: ToolResultValue = { content: String(event.content ?? ''), isError: event.isError === true, ...(Number.isFinite(event.lazy?.size) && { lazy: { size: event.lazy.size, lines: Number(event.lazy.lines) || 0 } }) };
+      const value: ToolResultValue = { content: String(event.content ?? ''), isError: event.isError === true, ...(Number.isFinite(event.lazy?.size) && { lazy: { size: event.lazy.size, lines: Number(event.lazy.lines) || 0 } }), ...(Number.isFinite(event.ms) && { ms: event.ms }) };
       if (replayOwned.has(view.results)) { view.results[event.toolUseId] = value; return { ...view }; }
       return { ...view, results: { ...view.results, [event.toolUseId]: value } };
     }

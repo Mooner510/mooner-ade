@@ -73,6 +73,7 @@ import { createChatKeys } from './orchestration/keys.js';
 import { createSchedulerStore, RETENTION } from './scheduler/store.js';
 import { createExecutor } from './scheduler/executor.js';
 import { createSchedRoutes } from './scheduler/routes.js';
+import { schedulerHint } from './scheduler/hint.js';
 import { josa } from './scheduler/josa.js';
 import { createEngine } from './scheduler/engine.js';
 import { createInlineStore } from './scheduler/inline.js';
@@ -578,7 +579,7 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, state); },
     // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
     guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
-    prepare: chatLaunchFiles(dataRoot), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
+    prepare: chatLaunchFiles(dataRoot, { schedHint: async folders => schedulerHint(await schedStore.list(), folders) }), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
     onWindows: (report, account, dir) => {
       if (!usage.observe(agent, account, report, dir)) return;
       const message = { type: 'usage/changed', provider: agent, account: account || 'cli' };

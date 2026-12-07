@@ -644,7 +644,19 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   let surfaceSuppressed = false;
   // A stale Cursor model echo must not reach the page: the client would paint it, then paint the pick again.
   const suppressedCursorSurface = event => agent === 'cursor' && cursorModelHold !== null && !cursorSurfaceLive && (event.kind === 'capabilities' || (event.kind === 'settings' && event.effort !== undefined && event.permissionMode === undefined) || (event.kind === 'session' && event.model && event.model !== cursorModelHold));
+  // When each tool call started, so its result carries how long it took (`ms`): the repeat card offers only commands that take a while (scheduler/repeat.ts).
+  const toolStarts = new Map();
+  const timed = event => {
+    if (event.kind === 'message' && Array.isArray(event.blocks)) { for (const block of event.blocks) if (block?.type === 'tool_use' && block.id && !toolStarts.has(block.id)) toolStarts.set(block.id, Date.now()); if (toolStarts.size > 500) toolStarts.delete(toolStarts.keys().next().value); return event; }
+    // A call that waits for the user's approval would count the waiting: the calls under way lose their start (their output size still counts).
+    if (event.kind === 'approval' && event.phase === 'request') { toolStarts.clear(); return event; }
+    if (event.kind !== 'tool_result' || !toolStarts.has(event.toolUseId) || event.ms !== undefined) return event;
+    const ms = Date.now() - toolStarts.get(event.toolUseId);
+    toolStarts.delete(event.toolUseId);
+    return { ...event, ms };
+  };
   function emit(event, { store = true, billingKey } = {}) {
+    if (store) event = timed(event);
     // What the agent says or does while the chat is in Plan mode is marked, so the page can fold the planning stretch under one "계획" box (every agent has a Plan mode).
     if (state.permissionMode === 'plan' && (event.kind === 'delta' || (event.kind === 'message' && event.role !== 'user'))) event = { ...event, plan: true };
     surfaceSuppressed = suppressedCursorSurface(event);
@@ -1215,7 +1227,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // Without a pick the CLI would follow ~/.claude/settings.json at every (re)start, so a change made in another project (or a terminal `/model`) would silently
     // switch this conversation on its next resume. The model and Effort it is running with are pinned to the chat instead.
     if (agent === 'claude') { let pinned = false; if (!meta.model && state.model) { meta.model = state.model; pinned = true; } if (meta.effort === undefined && state.effort && state.capabilities.efforts.includes(state.effort)) { meta.effort = state.effort; pinned = true; } if (pinned) await saveMeta(); }
-    const extra = agent === 'claude' && prepare ? await prepare(root, { chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd, interactiveUi: meta.interactiveUi === true, fileLinks: meta.fileLinks === true, mediaBlocks: meta.mediaBlocks === true, colorChips: meta.colorChips === true, leanContext: meta.leanContext === true, worktreeGuide: meta.worktreeGuide === true, busTag: meta.busTag, role: meta.role, adopted: meta.adopted === true, compactSettings: chatCompactSettings(meta.compactWindow),
+    const extra = agent === 'claude' && prepare ? await prepare(root, { chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd, folders: [meta.worktreePath ?? cwd, cwd], interactiveUi: meta.interactiveUi === true, fileLinks: meta.fileLinks === true, mediaBlocks: meta.mediaBlocks === true, colorChips: meta.colorChips === true, leanContext: meta.leanContext === true, worktreeGuide: meta.worktreeGuide === true, busTag: meta.busTag, role: meta.role, adopted: meta.adopted === true, compactSettings: chatCompactSettings(meta.compactWindow),
       // A runner's write guard: the folders its orchestrator may use, and always the chat's own (its folder or worktree, the folders it was given).
       guardRoots: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? [...meta.writeGuard, meta.worktreePath ?? cwd, ...(meta.addDirs ?? [])] : undefined }) : {};
     // A lean chat (claude-lean.js) on Windows with Git Bash starts without the PowerShell tool, unless the user set that choice themselves.
