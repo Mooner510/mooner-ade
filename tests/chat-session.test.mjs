@@ -1868,3 +1868,16 @@ test('/rename names the Codex thread and the Cursor store', async t => {
   const read = new DatabaseSync(file, { readOnly: true }), meta = JSON.parse(Buffer.from(read.prepare("SELECT value FROM meta WHERE key='0'").get().value, 'hex').toString('utf8')); read.close();
   assert.deepEqual(meta, { agentId: id, name: '내 세션', other: 1 });
 });
+
+test('a tool result carries how long the call took, measured from its tool use', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-ms-'));
+  const events = [];
+  const session = await openChatSession({ directory, id: 'ms', cwd: directory, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-stream.mjs', import.meta.url))], onEvent: event => events.push(event) });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+  await session.send('background');
+  await until(() => events.filter(event => event.kind === 'result').length === 2);
+  const used = new Set(events.filter(event => event.kind === 'message').flatMap(event => (event.blocks ?? []).filter(block => block.type === 'tool_use').map(block => block.id)));
+  const timed = events.filter(event => event.kind === 'tool_result' && used.has(event.toolUseId));
+  assert.ok(timed.length > 0, 'the fake sends a tool use and its result');
+  for (const event of timed) assert.ok(Number.isInteger(event.ms) && event.ms >= 0, JSON.stringify(event).slice(0, 200));
+});

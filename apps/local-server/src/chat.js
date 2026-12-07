@@ -632,7 +632,19 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   let surfaceSuppressed = false;
   // A stale Cursor model echo must not reach the page: the client would paint it, then paint the pick again.
   const suppressedCursorSurface = event => agent === 'cursor' && cursorModelHold !== null && !cursorSurfaceLive && (event.kind === 'capabilities' || (event.kind === 'settings' && event.effort !== undefined && event.permissionMode === undefined) || (event.kind === 'session' && event.model && event.model !== cursorModelHold));
+  // When each tool call started, so its result carries how long it took (`ms`): the repeat card offers only commands that take a while (scheduler/repeat.ts).
+  const toolStarts = new Map();
+  const timed = event => {
+    if (event.kind === 'message' && Array.isArray(event.blocks)) { for (const block of event.blocks) if (block?.type === 'tool_use' && block.id && !toolStarts.has(block.id)) toolStarts.set(block.id, Date.now()); if (toolStarts.size > 500) toolStarts.delete(toolStarts.keys().next().value); return event; }
+    // A call that waits for the user's approval would count the waiting: the calls under way lose their start (their output size still counts).
+    if (event.kind === 'approval' && event.phase === 'request') { toolStarts.clear(); return event; }
+    if (event.kind !== 'tool_result' || !toolStarts.has(event.toolUseId) || event.ms !== undefined) return event;
+    const ms = Date.now() - toolStarts.get(event.toolUseId);
+    toolStarts.delete(event.toolUseId);
+    return { ...event, ms };
+  };
   function emit(event, { store = true, billingKey } = {}) {
+    if (store) event = timed(event);
     // What the agent says or does while the chat is in Plan mode is marked, so the page can fold the planning stretch under one "계획" box (every agent has a Plan mode).
     if (state.permissionMode === 'plan' && (event.kind === 'delta' || (event.kind === 'message' && event.role !== 'user'))) event = { ...event, plan: true };
     surfaceSuppressed = suppressedCursorSurface(event);

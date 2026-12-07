@@ -1,8 +1,15 @@
 // Repeat detection for the repeat card (docs/SCHEDULER.md "반복 감지"): which commands a chat ran again and again, by the AI agent (Bash) or by the
 // user (`!command`), that could be a scheduler Command. ADE counts and the user decides with one click, so nothing is saved that nobody asked for.
-import type { Item } from '../chat-model';
+// Only a command that is heavy (it takes a while or prints a lot) is offered: running a quick look again is no reason for a Command.
+import type { ChatView, Item } from '../chat-model';
 
 export const REPEAT_AT = 3;
+// A run is heavy from this long or this much output; a command needs HEAVY_RUNS heavy runs (one slow run by chance is not enough).
+export const HEAVY = { ms: 5000, lines: 100, chars: 8000 };
+export const HEAVY_RUNS = 2;
+type Run = { ms?: number; lines: number; chars: number };
+const heavy = (run: Run) => (run.ms ?? 0) >= HEAVY.ms || run.lines >= HEAVY.lines || run.chars >= HEAVY.chars;
+const sizeOf = (text: string): Pick<Run, 'lines' | 'chars'> => { const body = text.replace(/\r?\n$/, ''); return { lines: body ? body.split('\n').length : 0, chars: text.length }; };
 // Commands that only look at things, move files around or are too small to be worth a button: never asked about.
 const TRIVIAL = new Set(['cat', 'ls', 'll', 'echo', 'printf', 'grep', 'egrep', 'rg', 'find', 'fd', 'od', 'xxd', 'hexdump', 'head', 'tail', 'less', 'more', 'sed', 'awk', 'wc', 'sort', 'uniq',
   'cut', 'tr', 'tee', 'xargs', 'diff', 'cmp', 'mkdir', 'cp', 'mv', 'rm', 'rmdir', 'touch', 'ln', 'chmod', 'chown', 'cd', 'pushd', 'popd', 'pwd', 'export', 'unset', 'set', 'source', '.', 'which',
@@ -46,11 +53,12 @@ export function repeatable(part: string): string {
   return words;
 }
 
-export type Repeat = { command: string; count: number; cwd: string };
-// The commands of `items` run at least REPEAT_AT times, most-run first. A call counts each of its commands once; a `cd dir` before one is kept with it.
-export function repeatedCommands(items: Item[], at = REPEAT_AT): Repeat[] {
+export type Repeat = { command: string; count: number; cwd: string; heavy: number; ms: number; lines: number };
+// The heavy commands of `items` run at least REPEAT_AT times, most-run first. A call counts each of its commands once; a `cd dir` before one is kept with it.
+// `results`: the agent's tool results (output, and how long each call took). ms and lines: the most a run of it took and printed.
+export function repeatedCommands(items: Item[], results: ChatView['results'] = {}, at = REPEAT_AT): Repeat[] {
   const counts = new Map<string, Repeat>();
-  const count = (line: string, cwd: string) => {
+  const count = (line: string, cwd: string, run: Run) => {
     const seen = new Set<string>();
     let dir = '';
     for (const part of splitCommand(line)) {
@@ -58,19 +66,31 @@ export function repeatedCommands(items: Item[], at = REPEAT_AT): Repeat[] {
       if (cd) { dir = cd[1]; continue; }
       const command = repeatable(part);
       if (!command) continue;
-      const key = dir && !dir.startsWith('/') && !dir.startsWith('~') ? `cd ${dir} && ${command}` : command;
       if (dir.startsWith('/') || dir.startsWith('~')) continue; // somewhere else than the chat's folder
+      const key = dir ? `cd ${dir} && ${command}` : command;
       if (seen.has(key)) continue;
       seen.add(key);
-      const found = counts.get(key);
-      counts.set(key, { command: key, count: (found?.count ?? 0) + 1, cwd: found?.cwd || cwd });
+      const found = counts.get(key) ?? { command: key, count: 0, cwd, heavy: 0, ms: 0, lines: 0 };
+      counts.set(key, { ...found, count: found.count + 1, cwd: found.cwd || cwd, heavy: found.heavy + (heavy(run) ? 1 : 0), ms: Math.max(found.ms, run.ms ?? 0), lines: Math.max(found.lines, run.lines) });
     }
   };
   for (const item of items) {
-    if (item.kind === 'shell' && item.command) count(item.command, item.cwd);
-    else if (item.kind === 'assistant' && !item.sub) for (const block of item.blocks) if (block.type === 'tool_use' && block.name === 'Bash' && typeof block.input?.command === 'string') count(block.input.command, '');
+    if (item.kind === 'shell' && item.command) {
+      const lines = item.lazy ? item.lazy.stdoutLines + item.lazy.stderrLines : sizeOf(item.stdout).lines + sizeOf(item.stderr).lines;
+      const chars = item.lazy ? item.lazy.stdout + item.lazy.stderr : item.stdout.length + item.stderr.length;
+      count(item.command, item.cwd, { ms: item.ms, lines, chars });
+    } else if (item.kind === 'assistant' && !item.sub) for (const block of item.blocks) if (block.type === 'tool_use' && block.name === 'Bash' && typeof block.input?.command === 'string') {
+      const result = results[block.id];
+      count(block.input.command, '', { ms: result?.ms, ...(result?.lazy ? { lines: result.lazy.lines, chars: result.lazy.size } : sizeOf(result?.content ?? '')) });
+    }
   }
-  return [...counts.values()].filter(item => item.count >= at).sort((a, b) => b.count - a.count);
+  return [...counts.values()].filter(item => item.count >= at && item.heavy >= HEAVY_RUNS).sort((a, b) => b.count - a.count);
+}
+
+// Why the card offers it, in a few words: "한 번에 최대 12초", "출력 최대 840줄".
+export function repeatWhy(repeat: Repeat): string {
+  const parts = [...(repeat.ms >= HEAVY.ms ? [`한 번에 최대 ${repeat.ms >= 60_000 ? `${Math.round(repeat.ms / 60_000)}분` : `${Math.round(repeat.ms / 1000)}초`}`] : []), ...(repeat.lines >= HEAVY.lines ? [`출력 최대 ${repeat.lines.toLocaleString('ko-KR')}줄`] : [])];
+  return parts.join(', ');
 }
 
 // A short name for the Command: the script or program and what it runs ("check.sh", "pnpm test", "make build").

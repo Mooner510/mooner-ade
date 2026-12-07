@@ -1,19 +1,19 @@
-// The repeat card (docs/SCHEDULER.md "반복 감지"): at the end of a chat, once a turn is over, when the chat ran the same command three times or more
+// The repeat card (docs/SCHEDULER.md "반복 감지"): at the end of a chat, once a turn is over, when the chat ran the same heavy command three times or more
 // (by the AI agent or the user's `!command`). One click saves it as a shell Command of the project; "다시 묻지 않기" stops asking for it in this project.
 // It has the hand-over card's look (orchestration/SuggestCard.tsx).
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Item } from '../chat-model';
+import type { ChatView, Item } from '../chat-model';
 import { Icon } from '../Icon';
 import { josa } from './josa';
-import { repeatedCommands, repeatName } from './repeat';
+import { repeatedCommands, repeatName, repeatWhy } from './repeat';
 import '../orchestration/orchestration.css';
 import './scheduler.css';
 
-type Props = { root: string; items: Item[]; idle: boolean; call<T = any>(action: string, input?: object): Promise<T>; report(cause: unknown): void };
+type Props = { root: string; items: Item[]; results: ChatView['results']; idle: boolean; call<T = any>(action: string, input?: object): Promise<T>; report(cause: unknown): void };
 const inside = (folder: string, root: string) => folder === root || folder.startsWith(`${root.replace(/[\\/]+$/, '')}/`);
 
-export function RepeatCard({ root, items, idle, call, report }: Props) {
-  const repeats = useMemo(() => repeatedCommands(items), [items]);
+export function RepeatCard({ root, items, results, idle, call, report }: Props) {
+  const repeats = useMemo(() => repeatedCommands(items, results), [items, results]);
   const asked = repeats.map(item => item.command).join('\n');
   // Of the repeated commands, those the server says are neither saved nor dismissed. Asked again only when the list itself changes, after a turn.
   const [open, setOpen] = useState<string[]>([]), [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
@@ -43,7 +43,7 @@ export function RepeatCard({ root, items, idle, call, report }: Props) {
       .then(() => { close(shown.command); setSaved(title); }, report).finally(() => setBusy(false));
   };
   return <section ref={card} className="orch-suggest" aria-label="스케줄러에 등록 제안" aria-busy={busy || undefined}>
-    <p className="orch-suggest-text"><Icon name="clock" size={14} /><span><code>{shown.command}</code>{`${josa(shown.command, '을/를')} 이 채팅에서 ${shown.count}번 실행했어요. 스케줄러에 등록할까요?`}</span></p>
+    <p className="orch-suggest-text"><Icon name="clock" size={14} /><span><code>{shown.command}</code>{`${josa(shown.command, '을/를')} 이 채팅에서 ${shown.count}번 실행했어요(${repeatWhy(shown)}). 스케줄러에 등록할까요?`}</span></p>
     <div className="orch-suggest-actions sched-repeat-row">
       <label className="sched-repeat-name"><span className="orch-suggest-caption">이름</span>
         <input value={name} disabled={busy} maxLength={60} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) save(); }} aria-label="Command 이름" /></label>
