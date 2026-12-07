@@ -31,6 +31,7 @@ import { OrchStatusBar } from './StatusBar';
 import { orchBack } from './remote';
 import { boardFailure, closeProject as closeProjectOf, pickTask, refreshOrchestration, useBoard, useOrchView, type BoardRunner, type OrchState, type Orchestrator } from './store';
 import './orchestration.css';
+import type { ChatAgent } from '../api';
 
 // One orchestrator's conversation. Its props stay the same while the board changes, so a board update does not render the chat again.
 // Floating (not on a phone), it keeps an empty slot above its composer that the screen fills with "확인 필요" through a portal.
@@ -44,11 +45,11 @@ const OrchChat = memo(function OrchChat({ item, shown, focused, visible, ctx, fl
 
 type Props = {
   active: boolean; hub: Hub; state: OrchState | null; error: string; selected: string; onSelect(id: string): void;
-  settings: Settings; setSettings: Dispatch<SetStateAction<Settings>>; onOpenSettings(agent?: 'claude' | 'codex' | 'cursor'): void; report(cause: unknown): void;
+  settings: Settings; setSettings: Dispatch<SetStateAction<Settings>>; onOpenSettings(agent?: ChatAgent): void; report(cause: unknown): void;
   // The folders the user's projects are in (the open and recent ones), offered when an orchestrator is made.
   projects: { root: string; name: string }[];
   // "ADE 모드에서 열기": the runner's project is opened and its chat gets a tab there.
-  onOpenRunner(runner: { root: string; chatId: string; agent: 'claude' | 'codex' | 'cursor'; cwd: string }): void;
+  onOpenRunner(runner: { root: string; chatId: string; agent: ChatAgent; cwd: string }): void;
 };
 
 const UNREAD_SHOW_MS = 20000; // how long a new answer stays clear when the user is not looking (15 to 30 s)

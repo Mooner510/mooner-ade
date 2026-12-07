@@ -70,6 +70,7 @@ import { QuickBar, schedPaletteEntries, WidgetLayer } from './scheduler/QuickRun
 import { ConfirmHost } from './scheduler/RunControl';
 import { onSchedChanged, schedEditable, schedHere, useScheduler } from './scheduler/store';
 import { edgeHaptic, haptic, hapticTarget, setHapticEnabled } from './haptic';
+import type { ChatAgent } from './api';
 // Opened on demand, so they are loaded then and not with the first screen (a phone gets every file over a slow link).
 const SettingsModal = lazy(() => import('./Settings').then(module => ({ default: module.SettingsModal })));
 const Tutorial = lazy(() => import('./Tutorial').then(module => ({ default: module.Tutorial })));
@@ -369,12 +370,12 @@ function Shell() {
   const clearFileRequest = useCallback((request: { path: string; location: FileLocation }) => {
     setRequestedFile(previous => previous === request ? undefined : previous);
   }, []);
-  const [requestedChat, setRequestedChat] = useState<{ root: string; id: string; agent: 'claude' | 'codex' | 'cursor'; cwd: string }>();
+  const [requestedChat, setRequestedChat] = useState<{ root: string; id: string; agent: ChatAgent; cwd: string }>();
   const clearChatRequest = useCallback((request: { id: string }) => setRequestedChat(previous => previous?.id === request.id ? undefined : previous), []);
   const [recent, setRecent] = useState<Recent[]>([]), [picker, setPicker] = useState(false);
   // splash: the launch animation, on every start once onboarded and when the tour ends.
   const [splash, setSplash] = useState(false);
-  const [settings, setSettings] = useState<Settings>(defaultSettings), [settingsOpen, setSettingsOpen] = useState<false | 'default' | 'plugins' | 'claude' | 'codex' | 'cursor'>(false), [changelogOpen, setChangelogOpen] = useState(false), [usageOpen, setUsageOpen] = useState(false), [remotePcOpen, setRemotePcOpen] = useState(false), [changelogUnread, setChangelogUnread] = useState(hasUnreadChangelog), [animTip, setAnimTip] = useState(false);
+  const [settings, setSettings] = useState<Settings>(defaultSettings), [settingsOpen, setSettingsOpen] = useState<false | 'default' | 'plugins' | ChatAgent>(false), [changelogOpen, setChangelogOpen] = useState(false), [usageOpen, setUsageOpen] = useState(false), [remotePcOpen, setRemotePcOpen] = useState(false), [changelogUnread, setChangelogUnread] = useState(hasUnreadChangelog), [animTip, setAnimTip] = useState(false);
   const settingsRef = useRef(settings); settingsRef.current = settings;
   const touringRef = useRef(false);
   // The first time the window leaves the foreground, say that animations pause and where to keep them running.
@@ -640,7 +641,7 @@ function Shell() {
   const cloneProject = useCallback((url: string, parent: string, name: string) => openEntry('project/clone', name ? { url, parent, name } : { url, parent }), []);
   const createProject = useCallback((name: string, parent: string, git: boolean) => openEntry('project/create', { name, parent, git }), []);
   // A runner taken out of the orchestration mode: its project is opened like any other, and its chat (which runs on, tab or no tab) gets a tab there.
-  async function openRunner(runner: { root: string; chatId: string; agent: 'claude' | 'codex' | 'cursor'; cwd: string }) {
+  async function openRunner(runner: { root: string; chatId: string; agent: ChatAgent; cwd: string }) {
     try {
       const opened = await api<{ id: string; root: string }>('project/open', { path: runner.root });
       const existing = entriesRef.current.find(entry => entry.id === opened.id || entry.root === opened.root), root = existing?.root ?? opened.root;

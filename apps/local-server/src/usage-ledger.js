@@ -149,7 +149,7 @@ export function summarize(records, { from = 0, to = Infinity, providers: wanted,
     byDay.set(day, { day, turns: (byDay.get(day)?.turns || 0) + 1, weight: (byDay.get(day)?.weight || 0) + weighed });
     byWeek.set(week, { week, turns: (byWeek.get(week)?.turns || 0) + 1, weight: (byWeek.get(week)?.weight || 0) + weighed });
     rowAdd(byProject, turn.projectId, turn.projectLabel || turn.projectId.slice(0, 8), turn);
-    rowAdd(byProvider, turn.provider, turn.provider === 'claude' ? 'Claude Code' : turn.provider === 'codex' ? 'Codex' : turn.provider === 'cursor' ? 'Cursor' : turn.provider, turn);
+    rowAdd(byProvider, turn.provider, turn.provider === 'claude' ? 'Claude Code' : turn.provider === 'codex' ? 'Codex' : turn.provider === 'cursor' ? 'Cursor' : turn.provider === 'grok' ? 'Grok Build' : turn.provider, turn);
     const account = book.get(resolved);
     rowAdd(byAccount, resolved, account?.label || (String(resolved).startsWith('unknown:') ? '당시 계정 미기록' : resolved), turn);
     rowAdd(byModel, turn.model || 'unknown', turn.model || 'unknown', turn);

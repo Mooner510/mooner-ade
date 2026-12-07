@@ -20,7 +20,7 @@ function validateSettings(settings, invalid) {
   if (settings.usageStyle !== undefined && !['bar', 'text'].includes(settings.usageStyle)) invalid();
   if (settings.usageShown !== undefined) {
     // Older clients can still submit saved Opus and Sonnet meter IDs.
-    const meters = { claude: ['session', 'weekly', 'fable', 'weekly-opus', 'weekly-sonnet', 'credit'], codex: ['session', 'weekly', 'credit'], cursor: ['auto', 'api', 'total', 'grok', 'on-demand'] };
+    const meters = { claude: ['session', 'weekly', 'fable', 'weekly-opus', 'weekly-sonnet', 'credit'], codex: ['session', 'weekly', 'credit'], cursor: ['auto', 'api', 'total', 'grok', 'on-demand'], grok: ['weekly', 'daily', 'monthly', 'period'] };
     const shown = settings.usageShown;
     if (!shown || typeof shown !== 'object' || Array.isArray(shown)) invalid();
     for (const [provider, list] of Object.entries(shown)) {
@@ -44,7 +44,7 @@ function validateSettings(settings, invalid) {
   for (const name of ['soundDone', 'soundAttention']) if (settings[name] !== undefined && !(typeof settings[name] === 'string' && /^[a-z]{1,16}$/.test(settings[name]))) invalid();
   if (settings.terminalFont !== undefined && !(typeof settings.terminalFont === 'string' && settings.terminalFont.length <= 200)) invalid();
   if (settings.terminalShell !== undefined && !(typeof settings.terminalShell === 'string' && settings.terminalShell.length <= 512)) invalid();
-  for (const name of ['claudeArgs', 'codexArgs', 'cursorArgs']) if (settings[name] !== undefined && !validAgentArgs(settings[name])) invalid();
+  for (const name of ['claudeArgs', 'codexArgs', 'cursorArgs', 'grokArgs']) if (settings[name] !== undefined && !validAgentArgs(settings[name])) invalid();
   if (settings.idleCompactMinK !== undefined && !validMinK(settings.idleCompactMinK)) invalid();
   if (settings.cacheWarn !== undefined && !(Number.isInteger(settings.cacheWarn) && settings.cacheWarn >= 5 && settings.cacheWarn <= 50)) invalid();
   if (settings.cacheSendWarnMinutes !== undefined && !(Number.isInteger(settings.cacheSendWarnMinutes) && settings.cacheSendWarnMinutes >= 1 && settings.cacheSendWarnMinutes <= 60)) invalid();
@@ -55,7 +55,7 @@ function validateSettings(settings, invalid) {
   if (settings.diffLayout !== undefined && !['auto', 'inline', 'split'].includes(settings.diffLayout)) invalid();
   for (const [name, min, max, whole] of [['letterSpacing', 0, 5, true], ['scrollSensitivity', 0.5, 5, false], ['minimumContrast', 1, 21, false], ['diffContextLines', 1, 20, true], ['contextTipK', 50, 1000, true], ['systemRefresh', 2, 60, true], ['reviewWidth', 320, 1600, true], ['tourVersion', 0, 1000, true]])
     if (settings[name] !== undefined && !(typeof settings[name] === 'number' && settings[name] >= min && settings[name] <= max && (!whole || Number.isInteger(settings[name])))) invalid();
-  for (const name of ['agentsOff', 'agentsMuted']) if (settings[name] !== undefined && !(Array.isArray(settings[name]) && settings[name].length <= 8 && settings[name].every(item => ['claude', 'codex', 'cursor'].includes(item)))) invalid();
+  for (const name of ['agentsOff', 'agentsMuted']) if (settings[name] !== undefined && !(Array.isArray(settings[name]) && settings[name].length <= 8 && settings[name].every(item => ['claude', 'codex', 'cursor', 'grok'].includes(item)))) invalid();
   for (const name of ['chatKeys', 'appKeys']) if (settings[name] !== undefined && !(settings[name] && typeof settings[name] === 'object' && !Array.isArray(settings[name]) && Object.entries(settings[name]).length <= (name === 'appKeys' ? 64 : 16)
     && Object.entries(settings[name]).every(([id, combo]) => /^[a-zA-Z][a-zA-Z0-9]{0,23}$/.test(id) && typeof combo === 'string' && /^[a-z0-9+\[\]\\,.;'`=/-]{1,48}$/.test(combo)))) invalid();
   if (settings.termKeys !== undefined && !(settings.termKeys && typeof settings.termKeys === 'object' && !Array.isArray(settings.termKeys) && Object.entries(settings.termKeys).length <= 64
@@ -79,16 +79,16 @@ function validateSettings(settings, invalid) {
   if (settings.gitProtected !== undefined && !(typeof settings.gitProtected === 'string' && settings.gitProtected.length <= 500)) invalid();
   // 설정 › 채팅 › 권한 모드: the modes a Provider's picker hides. Only the two that can be hidden (the others always stay), each at most once.
   if (settings.chatModesOff !== undefined) {
-    if (!settings.chatModesOff || typeof settings.chatModesOff !== 'object' || Array.isArray(settings.chatModesOff) || Object.keys(settings.chatModesOff).length > 3) invalid();
+    if (!settings.chatModesOff || typeof settings.chatModesOff !== 'object' || Array.isArray(settings.chatModesOff) || Object.keys(settings.chatModesOff).length > 4) invalid();
     for (const [agent, list] of Object.entries(settings.chatModesOff)) {
-      if (!['claude', 'codex', 'cursor'].includes(agent) || !Array.isArray(list) || list.length > 2 || list.some((mode, index) => !['default', 'acceptEdits'].includes(mode) || list.indexOf(mode) !== index) || (agent === 'cursor' && list.length)) invalid();
+      if (!['claude', 'codex', 'cursor', 'grok'].includes(agent) || !Array.isArray(list) || list.length > 2 || list.some((mode, index) => !['default', 'acceptEdits'].includes(mode) || list.indexOf(mode) !== index) || ((agent === 'cursor' || agent === 'grok') && list.length)) invalid();
     }
   }
   if (settings.chatModelPins !== undefined) {
     if (!settings.chatModelPins || typeof settings.chatModelPins !== 'object' || Array.isArray(settings.chatModelPins)) invalid();
-    if (Object.keys(settings.chatModelPins).length > 3) invalid();
+    if (Object.keys(settings.chatModelPins).length > 4) invalid();
     for (const [agent, list] of Object.entries(settings.chatModelPins)) {
-      if (!['claude', 'codex', 'cursor'].includes(agent)) invalid();
+      if (!['claude', 'codex', 'cursor', 'grok'].includes(agent)) invalid();
       if (!Array.isArray(list) || list.length > 32 || list.some(item => typeof item !== 'string' || item.length > 128)) invalid();
     }
   }
@@ -140,7 +140,7 @@ export function validateLayout(paneTabs, invalid = () => { throw fault('INVALID_
       if (value.kind !== undefined && !['terminal', 'editor', 'launcher', 'chat', 'console'].includes(value.kind)) invalid();
       if (value.kind === 'console' ? typeof value.plugin !== 'string' || !/^[a-z0-9][a-z0-9-]{1,39}$/.test(value.plugin) : value.plugin !== undefined) invalid();
       if (value.cwd !== undefined && (typeof value.cwd !== 'string' || value.cwd.length > 8192)) invalid();
-      if (value.agent !== undefined && !['claude', 'codex', 'cursor'].includes(value.agent)) invalid();
+      if (value.agent !== undefined && !['claude', 'codex', 'cursor', 'grok'].includes(value.agent)) invalid();
       if (value.kind === 'editor') {
         if (!Array.isArray(value.tabs) || value.tabs.length > 30 || value.tabs.some(tab => typeof tab !== 'string' || !/^(diff:|file:.+)/s.test(tab) || tab.length > 8192)) invalid();
         if (value.active !== undefined && (typeof value.active !== 'string' || value.active.length > 8192)) invalid();
@@ -188,7 +188,7 @@ export function validateUi(ui) {
 // Settings the ADE control plugin (an agent) may not change: they decide what agents may do without asking, what runs at their launch,
 // which MCP servers are trusted, and what leaves this PC. A person changes them in Settings. (Plugins, updates, API keys and sign-ins
 // are not in app-state.json at all.)
-export const SETTINGS_LOCKED = new Set(['chatDefaultPermission', 'chatPermissionAutoSet', 'claudeArgs', 'codexArgs', 'cursorArgs', 'terminalShell', 'mcpTrust',
+export const SETTINGS_LOCKED = new Set(['chatDefaultPermission', 'chatPermissionAutoSet', 'claudeArgs', 'codexArgs', 'cursorArgs', 'grokArgs', 'terminalShell', 'mcpTrust',
   'feedbackAgentTool', 'feedbackAiContext', 'wakatime', 'wakatimeAiSync', 'orchestration']); // orchestration: what an orchestrator and its runners may do on their own (docs/ORCHESTRATOR.md)
 // `current` with `patch` applied. Only settings the window has already saved can change (the server does not know the defaults of new ones),
 // and every value is checked again by validateAppState. Returns the next settings and what changed.

@@ -14,8 +14,9 @@ import { Icon } from '../Icon';
 import { LTR } from './digest';
 import { usePresence } from './motion';
 import type { OrchState, Orchestrator } from './store';
+import type { ChatAgent } from '../api';
 
-type Agent = 'claude' | 'codex' | 'cursor';
+type Agent = ChatAgent;
 export type InboxApproval = { runner: { id: string; title: string; agent: Agent; projectId: string; chatId: string; root: string; cwd: string }; permissionMode: string; modes: string[]; approval: Approval };
 export type InboxNotice = { type: 'outside' | 'claimed'; folder: string; files: string[]; count: number; holder?: string; orchestrator?: string };
 export type InboxAsk = { id: string; kind?: 'question' | 'project' | 'chat' | 'notice'; project?: string; chat?: { title: string; agent: Agent; status: string }; notice?: InboxNotice; from: { kind: 'orchestrator' } | { kind: 'runner'; id: string; title: string; agent: Agent; root: string }; question: string; detail?: string; options: { label: string; description?: string }[]; multiple: boolean; at: number };

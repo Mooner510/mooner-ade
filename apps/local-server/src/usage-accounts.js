@@ -1,4 +1,4 @@
-// Stable ids for the Claude, Codex and Cursor logins a chat actually used.
+// Stable ids for the Claude, Codex, Cursor and Grok Build logins a chat actually used.
 // The ledger stores the key, never a token, an API key or a credential file.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -9,7 +9,7 @@ const hash = value => createHash('sha256').update(String(value ?? '')).digest('h
 const text = (value, max) => typeof value === 'string' ? value.replace(/[\u0000-\u001f]/g, '').trim().slice(0, max) : '';
 const pick = (object, path) => path.split('.').reduce((current, key) => current?.[key], object);
 
-export const providers = ['claude', 'codex', 'cursor'];
+export const providers = ['claude', 'codex', 'cursor', 'grok'];
 
 // A Claude login is one person in one organization: the same e-mail can belong to a personal plan and to a company's Team plan, and each has its own
 // limits and bill. The key names both (`claude:<account>/<organization>`); a key without an organization (`claude:<account>`) is how the person alone was
@@ -17,7 +17,7 @@ export const providers = ['claude', 'codex', 'cursor'];
 export const claudeAccountKey = (accountId, orgId) => accountId ? `claude:${accountId}${orgId ? `/${orgId}` : ''}` : '';
 // The key of the person alone, when `key` names an organization too; '' otherwise.
 export const personKeyOf = key => { const at = typeof key === 'string' ? key.indexOf('/') : -1; return at > 0 ? key.slice(0, at) : ''; };
-const names = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor' };
+const names = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor', grok: 'Grok Build' };
 
 // A folder we saw, not a confirmed login. Backfill uses this because the chat log never stored who was signed in.
 export const dirAccountKey = (provider, configDir) => `unknown:${provider}:${hash(configDir || `default:${provider}`)}`;

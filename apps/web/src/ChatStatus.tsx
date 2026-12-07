@@ -96,6 +96,8 @@ export const chatItemView = (id: string, context: ChatStatusContext): { text: st
   const def = chatStatusDefs[id]; if (!def) return null;
   const values = def.values(context); if (!values) return null;
   const { state } = context;
+  // Grok Build has no plan meter yet: nothing to name under "Plan Usage".
+  if (id === 'share' && state.agent === 'grok') return null;
   // Claude key chats show account spend in API Usage, with this chat's cost in its popover.
   if (id === 'cost' && (state.costUsd === null || state.apiKey === true && state.agent === 'claude') || id === 'tokens' && state.capabilities?.tokens === false) return null;
   if (id === 'context') {
