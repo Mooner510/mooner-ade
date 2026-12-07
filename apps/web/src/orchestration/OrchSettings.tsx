@@ -12,6 +12,7 @@ import { effortLabel } from '../chat-model';
 import { agentNames, legacyAgent, type Settings } from '../Editor';
 import { errorText } from '../errors';
 import { Icon, IconButton } from '../Icon';
+import { EffortSelect, fitEffort, ModelSelect, type AgentModels } from '../ModelSelect';
 import { Advanced, Group, Row } from '../settings-rows';
 import { Dropdown, Modal } from '../views';
 import { LTR } from './digest';
@@ -26,8 +27,6 @@ const POLICIES: { value: FinishPolicy; label: string; hint: string }[] = [
   { value: 'push', label: '커밋하고 푸시', hint: '작업 브랜치에 푸시까지 합니다' }, { value: 'pr', label: 'PR까지', hint: '푸시하고 PR을 엽니다' }
 ];
 const WINDOW_OPTIONS = [{ value: '', label: '없음' }, { value: 'session', label: '5시간' }, { value: 'weekly', label: '주간' }];
-// The Claude models a user picks by name; anything else that was saved stays offered as it is.
-const CLAUDE_MODELS = [{ value: '', label: '기본 모델' }, { value: 'haiku', label: 'Haiku', hint: '빠르고 가벼움' }, { value: 'sonnet', label: 'Sonnet', hint: '균형' }, { value: 'opus', label: 'Opus', hint: '가장 정교하지만 느리고 비쌈' }];
 const ACCOUNT_ID = /^[\w.:@-]{1,128}$/;
 // The same bounds as the server's (orchestration/settings.js LIMITS).
 const BOUNDS = { maxActive: 16, keepDays: 365, compactMinK: 50, compactMaxK: 2000, capUsd: 100_000, devFolders: 16, projects: 64 };
@@ -146,12 +145,17 @@ function RunnerAccessRows({ value, onChange }: { value: OrchestrationSettings['r
   </Fragment>)}</>;
 }
 
-const cleanModel = (text: string) => text.replace(/[^\w.[\]-]/g, '');
-// A Claude model as a choice of names; a value saved by hand (a full model id) is kept as one more choice.
-function ClaudeModel({ value, label, onChange }: { value: string; label: string; onChange(model: string): void }) {
-  const options = CLAUDE_MODELS.some(item => item.value === value) ? CLAUDE_MODELS : [...CLAUDE_MODELS, { value, label: value }];
-  return <Pick label={label} value={value} options={options} onChange={onChange} />;
+// A model is chosen from the Provider's own list (the chat's colors), and its Effort from the levels that model takes; nothing is typed.
+type OrchAgent = 'claude' | 'codex';
+function OrchModel({ agent, value, label, onChange }: { agent: OrchAgent; value: string; label: string; onChange(model: string, list: AgentModels | null): void }) {
+  const inherited = useContext(Inherited);
+  return <ModelSelect agent={agent} call={api} label={label} defaultLabel="기본 모델" locked={inherited || undefined} value={value} onChange={onChange} />;
 }
+function OrchEffort({ agent, model, value, label, onChange }: { agent: OrchAgent; model: string; value: string; label: string; onChange(effort: typeof EFFORTS[number]): void }) {
+  const inherited = useContext(Inherited);
+  return <EffortSelect agent={agent} call={api} label={label} only={EFFORTS} model={model} locked={inherited || undefined} value={value} onChange={effort => onChange(effort as typeof EFFORTS[number])} />;
+}
+const fit = (agent: OrchAgent, list: AgentModels | null, model: string, effort: typeof EFFORTS[number]) => fitEffort(agent, list, model, effort, EFFORTS) as typeof EFFORTS[number];
 // Both pages are dialogs, which cover the corner errors are shown in: what fails is said in the page itself.
 const Failure = ({ text }: { text: string }) => text ? <p className="setting-note orch-set-error" role="alert">{text}</p> : null;
 
@@ -160,7 +164,6 @@ export function OrchestrationSection({ settings, onChange }: { settings: Setting
   const value = settings.orchestration, set = (patch: Partial<OrchestrationSettings>) => onChange({ ...settings, orchestration: { ...value, ...patch } });
   const notify = (key: keyof OrchestrationSettings['notify'], title: string, hint: string) =>
     <Row title={title} hint={hint}><Switch label={title} checked={value.notify[key]} onChange={on => set({ notify: { ...value.notify, [key]: on } })} /></Row>;
-  const efforts = EFFORTS.map(effort => ({ value: effort, label: effortLabel(effort) }));
   return <>
     <Failure text={error} />
     <p className="setting-note">오케스트레이터마다 따로 바꿀 수 있습니다. 대시보드 오른쪽 위의 톱니바퀴를 누르세요.</p>
@@ -175,18 +178,16 @@ export function OrchestrationSection({ settings, onChange }: { settings: Setting
     <Group title="새 오케스트레이터의 모델">
       <p className="setting-note">이미 만든 오케스트레이터는 그 대화의 입력창 아래에서 바꿉니다.</p>
       <Row title="AI 에이전트"><Pick label="AI 에이전트" value={value.model.agent} options={(['claude', 'codex'] as const).map(agent => ({ value: agent, label: agentNames[agent] }))} onChange={agent => set({ model: { ...value.model, agent: agent as 'claude' | 'codex', model: '' }, modelPicked: true })} /></Row>
-      <Row title="모델">{value.model.agent === 'claude' ? <ClaudeModel label="모델" value={value.model.model} onChange={model => set({ model: { ...value.model, model }, modelPicked: true })} />
-        : <Line label="모델" value={value.model.model} maxLength={100} placeholder="기본 모델" clean={cleanModel} onCommit={model => set({ model: { ...value.model, model }, modelPicked: true })} />}</Row>
-      <Row title="Effort" hint="높을수록 오래 생각하고 비용이 늘어납니다."><Pick label="Effort" value={value.model.effort} options={efforts} onChange={effort => set({ model: { ...value.model, effort: effort as typeof EFFORTS[number] }, modelPicked: true })} /></Row>
+      <Row title="모델"><OrchModel agent={value.model.agent} label="모델" value={value.model.model} onChange={(model, list) => set({ model: { ...value.model, model, effort: fit(value.model.agent, list, model, value.model.effort) }, modelPicked: true })} /></Row>
+      <Row title="Effort" hint="높을수록 오래 생각하고 비용이 늘어납니다."><OrchEffort agent={value.model.agent} model={value.model.model} label="Effort" value={value.model.effort} onChange={effort => set({ model: { ...value.model, effort }, modelPicked: true })} /></Row>
     </Group>
     <Group title="러너의 기본 모델">
       <p className="setting-note">오케스트레이터가 일에 맞는 모델을 따로 정하지 않을 때 씁니다.</p>
       {(['claude', 'codex'] as const).map(agent => {
-        const name = `${agentNames[agent]} 모델`, pick = (model: string) => set({ runnerModel: { ...value.runnerModel, [agent]: { ...value.runnerModel[agent], model } }, runnerModelPicked: true });
+        const name = `${agentNames[agent]} 모델`, mine = value.runnerModel[agent];
         return <Fragment key={agent}>
-          <Row title={name}>{agent === 'claude' ? <ClaudeModel label={name} value={value.runnerModel.claude.model} onChange={pick} />
-            : <Line label={name} value={value.runnerModel[agent].model} maxLength={100} placeholder="기본 모델" clean={cleanModel} onCommit={pick} />}</Row>
-          <Row title={`${agentNames[agent]} Effort`}><Pick label={`${agentNames[agent]} Effort`} value={value.runnerModel[agent].effort} options={efforts} onChange={effort => set({ runnerModel: { ...value.runnerModel, [agent]: { ...value.runnerModel[agent], effort: effort as typeof EFFORTS[number] } }, runnerModelPicked: true })} /></Row>
+          <Row title={name}><OrchModel agent={agent} label={name} value={mine.model} onChange={(model, list) => set({ runnerModel: { ...value.runnerModel, [agent]: { ...mine, model, effort: fit(agent, list, model, mine.effort) } }, runnerModelPicked: true })} /></Row>
+          <Row title={`${agentNames[agent]} Effort`}><OrchEffort agent={agent} model={mine.model} label={`${agentNames[agent]} Effort`} value={mine.effort} onChange={effort => set({ runnerModel: { ...value.runnerModel, [agent]: { ...mine, effort } }, runnerModelPicked: true })} /></Row>
         </Fragment>;
       })}
     </Group>

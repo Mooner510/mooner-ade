@@ -739,6 +739,10 @@ export function modelRows(catalog: CatalogModel[], aliases: Record<string, strin
   });
   return rows.sort((a, b) => topRank(a.family) - topRank(b.family) || compareVersion(a.version, b.version) || familyRank(a.family) - familyRank(b.family) || codexFamilyRank(a) - codexFamilyRank(b) || a.family.localeCompare(b.family) || Number(a.oneM) - Number(b.oneM));
 }
+// Until the CLI answers (or when it has no list), the three aliases and Fable stand in for the Claude models.
+export const baseCatalog = (aliases: Record<string, string> = {}): CatalogModel[] => [
+  ...['opus', 'sonnet', 'haiku'].map(alias => ({ id: aliases[alias] ?? alias, name: aliases[alias] ? shortModel(aliases[alias]) : alias[0].toUpperCase() + alias.slice(1), family: alias, window: 1_000_000, main: true })),
+  { id: 'claude-fable-5-2', name: 'Fable 5.2', family: 'fable', window: 1_000_000, main: true }];
 const rowNewestFirst = (a: ModelRow, b: ModelRow) => compareVersion(a.version, b.version) || familyRank(a.family) - familyRank(b.family) || Number(a.oneM) - Number(b.oneM) || a.label.localeCompare(b.label);
 const pickTopPerGroup = (rows: ModelRow[], group: (row: ModelRow) => string, keepAll?: (row: ModelRow) => boolean) => {
   const fixed: ModelRow[] = [], groups = new Map<string, ModelRow[]>();
