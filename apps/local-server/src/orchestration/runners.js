@@ -75,6 +75,13 @@ export function aboveDefault(agent, args, base) {
 export const BUDGET = { start: 20, max: 10_000 };
 // Said where the orchestrator reads that a runner spent its budget: the choice is its own, and a model that is not told what to weigh gives more by habit.
 const BUDGET_HINT = ' This is the check you asked ADE for, not a failure. Read its last messages (runner_read) and compare what it has done with what you expected this work to cost: close to done, at about the pace you estimated, then give it a little more (runner_set budget_usd, then runner_send); far from that, slower than it should be, or costing what the task cannot be worth, leave it stopped and decide (a narrower task, a cheaper model, or one line to the user). Never raise it without having read what it did.';
+// A runner that ended its turn does nothing until it is sent on, and its orchestrator is the only one who can: measured, a task sat for a long time with
+// steps left because the notice said the turn ended and nothing more. So the notice names what is left and what to do, and a runner left idle with
+// steps open is reminded of once (tick).
+const openSteps = task => (task?.steps ?? []).filter(step => step.state === 'todo' || step.state === 'doing').map(step => `"${clip(step.text, 60).replaceAll('"', "'")}"`);
+const stepsLine = left => left.length ? ` Steps still open: ${left.slice(0, 3).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}. A runner that ended its turn does nothing until you send it on: when what is left needs nothing from the user, send it on now (runner_send, within its budget) instead of only reporting; ask the user (ask_user) only for what only they can decide.` : '';
+const TRAILING = new Set(['"', "'", ')', ']', '」', '』', ' ']);
+const endsWithQuestion = text => { const flat = String(text ?? '').trim(); let end = flat.length; while (end > 0 && TRAILING.has(flat[end - 1])) end--; return flat[end - 1] === '?' || flat[end - 1] === '？'; };
 const money = value => `$${(Math.round(value * 100) / 100).toFixed(2)}`;
 const budgetArg = value => {
   if (value === undefined) return undefined;
@@ -113,6 +120,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   // chat -> its runner, for the events every chat emits: only a runner's are looked at.
   const byChat = new Map(), key = (projectId, chatId) => `${projectId}\0${chatId}`;
   const stalled = new Map(); // runner id -> the last event time it was reported stalled at
+  const idleTold = new Map(); // runner id -> the turn end it was reminded about while idle with steps open
   const waker = createWaker({ now, setTimer, clearTimer, deliver: async (orchId, lines, held) => {
     const chat = await host.orchestratorChat(orchId);
     const working = ['working', 'attention'].includes(chat.state().status);
@@ -129,6 +137,17 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   // A runner whose chat the user took back (detach) takes no more work from the orchestrator.
   const active = async (orchId, token) => { const runner = await find(orchId, token); if (runner.detached) throw fault('DETACHED', 'The user took this chat back from you. Start a new runner for more work.', 409); return runner; };
   const patch = (orchId, runnerId, change) => store.mutate(orchId, ledger => { const runner = ledger.runners.find(item => item.id === runnerId); if (runner) Object.assign(runner, typeof change === 'function' ? change(runner) : change); return runner; });
+  // A runner whose turn ended with steps of its task still open, and nothing asked of the user, is told to the orchestrator once more when it has been idle
+  // for the stall time: the notice at the turn's end may have been read and left (a model that only reports does not send).
+  async function idleReminder(mine, chat, minutes) {
+    const ledger = await store.ledger(mine.orchId).catch(() => null), runner = ledger?.runners.find(item => item.id === mine.runnerId);
+    if (!runner || runner.state !== 'live' || runner.adopted || runner.report || !runner.taskId || !runner.lastTurnAt) return;
+    if (idleTold.get(runner.id) === runner.lastTurnAt || now() - runner.lastTurnAt < minutes * 60_000 || chat.state().limit?.stop || chat.replay?.().approvals?.length) return;
+    const task = ledger.tasks.find(item => item.id === runner.taskId), left = openSteps(task);
+    if (task?.status !== 'active' || !left.length || (await host.waiting?.(mine.orchId))?.byRunner.get(runner.id)) return;
+    idleTold.set(runner.id, runner.lastTurnAt);
+    waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" has been idle for ${Math.round((now() - runner.lastTurnAt) / 60_000)} minutes with its task "${clip(task.title, 60).replaceAll('"', "'")}" not done, and nothing asks the user.${stepsLine(left)} If it is done, close the task (task_upsert).`);
+  }
   // A runner's budget from now on. A chat that reports no cost takes none (the answer then says nothing about a budget).
   async function grant(orchId, runner, chat, usd) {
     if (typeof chat.setLimit !== 'function') return undefined;
@@ -515,10 +534,10 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
           // told, so the board does not keep an answered task "active".
           const silent = !report && !runner.report && event.status === 'success' && Boolean(last);
           const task = (report || silent) && runner.taskId ? (await store.ledger(mine.orchId)).tasks.find(item => item.id === runner.taskId) : null;
-          const taskLine = silent ? (task?.status === 'active' ? ` It sent no task_done and its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open: if its last words finish it, close it with task_upsert (status done, a summary); if not, tell it what is left.` : '')
+          const taskLine = silent ? (task?.status === 'active' ? ` It sent no task_done and its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open: if its last words finish it, close it with task_upsert (status done, a summary); if not, tell it what is left.${stepsLine(openSteps(task))}` : '')
             : task?.status === 'active' ? ` Its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open on the user's board: close it with task_upsert when nothing is left, or keep its steps current.`
             : task?.status === 'done' && report.status === 'done' ? ` ADE closed its task "${clip(task.title, 60).replaceAll('"', "'")}" on the board${park ? ' and parked the runner' : ''}: unless more work follows from it, there is nothing to do.` : '';
-          waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${taskLine}${spent ? BUDGET_HINT : ''}${event.status === 'success' && last && !report ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);
+          waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${taskLine}${spent ? BUDGET_HINT : ''}${event.status === 'success' && last && !report ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${event.status === 'success' && last && !report && !asked && endsWithQuestion(last.text) ? ` Its last words end with a question: when the user's request and the ledger settle it, answer it with runner_send; ask_user only when only the user can decide.` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);
         }
         if (park) await rest(mine.orchId, runner, 'parked', 'done');
         else { host.changed(); if (runner.report?.status === 'done') void Promise.resolve(host.slotFreed?.(mine.orchId)).catch(() => {}); }
@@ -529,6 +548,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const minutes = host.settings().stallMinutes;
       for (const [id, mine] of byChat) {
         const [projectId, chatId] = id.split('\0'), chat = host.chat(projectId, chatId);
+        if (chat?.state().status === 'idle') { await idleReminder(mine, chat, minutes).catch(() => {}); continue; }
         if (!chat || chat.state().status !== 'working') continue;
         const lastAt = chat.storedEvents().at(-1)?.at ?? 0;
         if (!lastAt || now() - lastAt < minutes * 60_000 || stalled.get(mine.runnerId) === lastAt) continue;
@@ -568,6 +588,8 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         await store.setConfig(orchId, { runners: next });
         await store.journal(orchId, { kind: 'runner_limits', maxActive: next.maxActive, keepDays: next.keepDays });
         host.changed();
+        // More places: the starts that wait for one run now, not at their next look (queue.js waitForSlot).
+        if (next.maxActive > rules.runners.maxActive) void Promise.resolve(host.slotFreed?.(orchId)).catch(() => {});
       }
       return { max_active: next.maxActive, keep_days: next.keepDays, live: await taken(orchId) };
     },

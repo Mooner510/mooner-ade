@@ -398,3 +398,38 @@ test('an orchestrator names itself with orchestrator_rename; runners have no suc
   assert.equal((await r.store.get(r.entry.id)).title, '로그인 개선');
   await assert.rejects(r.call('orchestrator_rename', { name: '  ' }), { code: 'INVALID_INPUT' });
 });
+
+
+test('a runner that ended its turn with steps left: the notice names them and says to send it on, and one left idle is reminded once', async t => {
+  const r = await rig(t);
+  const started = await r.call('runner_start', { project: r.allowed, task: '세 가지를 고쳐라', new_task: { title: '고치기', steps: ['하나', '둘', '셋'] } });
+  const chat = r.projects.get('p-allowed').chats.get(started.runner);
+  r.runners.onChatEvent('p-allowed', started.runner, chat.end('첫 번째를 고쳤습니다. 이어서 두 번째를 할까요?'));
+  await r.settled(); await r.fire();
+  const told = r.orchChat.sent.at(-1).text;
+  assert.match(told, /Steps still open: "하나", "둘", "셋"\. A runner that ended its turn does nothing until you send it on[^\n]*runner_send/);
+  assert.match(told, /Its last words end with a question: when the user's request and the ledger settle it, answer it with runner_send; ask_user only when only the user can decide/);
+  assert.match(ORCHESTRATOR_PROMPT, /A runner that ended its turn with steps left does nothing until you send it on/);
+  assert.match(RUNNER_PROMPT, /Keep going\.[^\n]*With steps of your task left, do the next one\. End your turn only when the task is done \(task_done\), when only the user can decide \(ask_user\)/);
+
+  // Nothing before the stall time; then once, and not again for the same turn end.
+  const sent = () => r.orchChat.sent.length, before = sent();
+  r.tick(5 * 60_000); await r.runners.tick(); await r.settled(); await r.fire();
+  assert.equal(sent(), before);
+  r.tick(6 * 60_000); await r.runners.tick(); await r.settled(); await r.fire();
+  assert.match(r.orchChat.sent.at(-1).text, /has been idle for 11 minutes with its task "고치기" not done, and nothing asks the user\. Steps still open: "하나"/);
+  const after = sent();
+  r.tick(30 * 60_000); await r.runners.tick(); await r.settled(); await r.fire();
+  assert.equal(sent(), after, 'once for one turn end');
+
+  // A runner that asked the user is not reminded (the card is the user\'s), nor one that reported.
+  await r.call('runner_send', { runner: started.runner, message: '계속' });
+  const asking = await r.call('runner_start', { project: r.allowed, task: '묻기', new_task: { title: '묻는 일', steps: ['물어보기'] } });
+  void r.call('ask_user', { question: '어느 쪽으로 할까요?', options: [{ label: 'A' }, { label: 'B' }] }, r.as(asking.runner)).catch(() => {});
+  await r.settled();
+  r.runners.onChatEvent('p-allowed', asking.runner, r.projects.get('p-allowed').chats.get(asking.runner).end('물어봤습니다.'));
+  await r.settled(); await r.fire();
+  const asked = sent();
+  r.tick(20 * 60_000); await r.runners.tick(); await r.settled(); await r.fire();
+  assert.equal(r.orchChat.sent.slice(asked).filter(item => /asking|묻는 일/.test(item.text)).length, 0, 'the user decides: no reminder to send it on');
+});
