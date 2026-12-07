@@ -155,7 +155,7 @@
 @media (prefers-reduced-motion: reduce) { .orch-need, .orch-inbox, .orch-needs-fold { animation: none; transition: none; } }
 
 /* ---- the dashboard: every runner at once, under the task it works on (Dashboard.tsx) ---- */
-.orch-dash { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; padding: max(16px, var(--win-top)) clamp(12px, 2.4vw, 28px) calc(var(--orch-dock-h) + 40px); scroll-padding-bottom: calc(var(--orch-dock-h) + 40px); }
+.orch-dash { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: max(16px, var(--win-top)) clamp(12px, 2.4vw, 28px) calc(var(--orch-dock-h) + 40px); scroll-padding-bottom: calc(var(--orch-dock-h) + 40px); }
 .orch-body:not([data-float]) .orch-dash { padding-bottom: 24px; }
 .orch-dash-head { flex: none; display: flex; align-items: center; gap: 14px; min-width: 0; min-height: 32px; }
 .orch-dash-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -182,7 +182,7 @@
 .orch-dash-empty ol { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-width: 380px; text-align: left; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .orch-dash-empty li { display: flex; align-items: flex-start; gap: 8px; }
 .orch-dash-empty li > .icon { flex: none; margin-top: 2px; color: var(--accent); }
-.orch-group { display: flex; flex-direction: column; gap: 10px; min-width: 0; animation: orch-enter var(--orch-in) var(--orch-ease) backwards; transition: opacity var(--orch-out) var(--orch-soft); }
+.orch-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; animation: orch-enter var(--orch-in) var(--orch-ease) backwards; transition: opacity var(--orch-out) var(--orch-soft); }
 .orch-group[data-leaving] { opacity: 0; }
 .orch-dash { text-align: left; }
 .orch-group-head { display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-width: 0; }
@@ -207,15 +207,15 @@
 .orch-group-body { display: grid; gap: 12px; min-width: 0; align-items: start; }
 .orch-group-body[data-steps] { grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); }
 @container (max-width: 640px) { .orch-group-body[data-steps] { grid-template-columns: minmax(0, 1fr); } }
-.orch-group-steps-box { padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); max-height: 260px; overflow-y: auto; }
+.orch-group-steps-box { padding: 8px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); max-height: 260px; overflow-y: auto; }
 .orch-tiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; min-width: 0; }
-.orch-tile-tokens { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; border-radius: 8px; overflow: hidden; background: var(--border); }
-.orch-tile-tokens > span { display: flex; flex-direction: column; gap: 1px; padding: 4px 6px; background: color-mix(in srgb, var(--surface) 70%, var(--bg)); min-width: 0; }
-.orch-tile-tokens small { color: var(--faint); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.orch-tile-tokens { display: flex; flex-wrap: wrap; gap: 2px 16px; min-width: 0; }
+.orch-tile-tokens > span { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; white-space: nowrap; }
+.orch-tile-tokens small { color: var(--faint); font-size: 10.5px; }
 .orch-tile-tokens b { color: var(--fg); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .orch-tile-slot { min-width: 0; display: flex; animation: orch-enter var(--orch-in) var(--orch-ease) backwards; transition: opacity var(--orch-out) var(--orch-soft); }
 .orch-tile-slot[data-leaving] { opacity: 0; }
-.orch-tile { --agent: var(--brand-claude); position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--fg); text-align: left; font-size: 12px;
+.orch-tile { --agent: var(--brand-claude); position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--fg); text-align: left; font-size: 12px;
   transition: border-color var(--orch-in) var(--orch-soft), background-color var(--orch-in) var(--orch-soft), box-shadow var(--orch-in) var(--orch-soft), transform 260ms var(--orch-ease); }
 .orch-tile:hover { border-color: var(--border-strong); background: color-mix(in srgb, var(--surface) 80%, var(--raised)); transform: translateY(-1px); }
 .orch-tile[aria-current] { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); }
@@ -235,7 +235,7 @@
 .orch-tile-where { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--faint); font-size: 11px; }
 .orch-tile-where > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orch-tile-where > span:first-child { flex: none; max-width: 50%; }
-.orch-tile-line { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: calc(2 * 1.5em); color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; animation: orch-soft-in var(--orch-in) var(--orch-soft) backwards; }
+.orch-tile-line { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 1.5em; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; animation: orch-soft-in var(--orch-in) var(--orch-soft) backwards; }
 .orch-tile[data-asked] .orch-tile-line { color: var(--fg); }
 .orch-tile-foot { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .orch-tile-ctx { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
@@ -373,7 +373,7 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-pane-head em[data-status=done] { color: var(--add); background: color-mix(in srgb, var(--add) 14%, transparent); }
 .orch-pane-head em[data-status=failed] { color: var(--error); background: color-mix(in srgb, var(--error) 14%, transparent); }
 .orch-pane-head em[data-status=waiting] { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
-.orch-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.orch-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
 .orch-steps li { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.45; color: var(--fg); min-width: 0; }
 .orch-steps li > span { min-width: 0; overflow-wrap: anywhere; }
 .orch-steps li > i { flex: none; width: 14px; height: 14px; margin-top: 2px; border: 1.5px solid var(--border-strong); border-radius: 50%; display: grid; place-items: center; color: var(--bg); }
@@ -668,3 +668,10 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-rc-row > time { flex: none; color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
 .orch-rc-missing { margin-top: 14px; display: flex; flex-direction: column; gap: 4px; }
 .orch-rc-missing h3 { margin: 0; color: var(--warn); font-size: 11px; font-weight: 600; letter-spacing: .5px; }
+.orch-tile-line:empty { display: none; }
+.orch-fold { display: inline-flex; align-items: center; gap: 3px; padding: 0; border: 0; background: none; color: inherit; font: inherit; }
+.orch-fold:hover { color: var(--fg); }
+.orch-change-head > .orch-fold { margin-left: 0; min-height: 0; padding: 0; border-radius: 0; background: none; }
+/* A long message grows the floating composer upward, and everything above it (the board's bottom padding, the side panels' bottom edge) follows its height: past a few lines the
+   input scrolls inside itself instead, so the board and the panels keep their room. */
+.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-composer textarea { max-height: min(110px, 16vh); }

@@ -131,3 +131,17 @@ export const shownTask = (board: Board | null, picked: string | undefined) => !b
 const watchers = new Set<(event: OrchEvent) => void>();
 export const onOrchEvent = (watcher: (event: OrchEvent) => void) => { watchers.add(watcher); return () => { watchers.delete(watcher); }; };
 export function tellOrchEvents(events: unknown) { if (Array.isArray(events)) for (const event of events) if (isOrchEvent(event)) for (const watcher of watchers) watcher(event); }
+
+// "보고서 보기" in the orchestrator's conversation: a notice that a task finished (its title is what the notice names) offers its report when the board has one.
+// The click is answered by the orchestration screen (OrchestrationView.tsx), which opens that task's reports.
+export type ReportLink = { orchId: string; taskId: string; reports: number; unread: boolean };
+export const OPEN_REPORT_EVENT = 'ade:orch-open-report';
+export function reportLink(chatId: string, title: string | undefined, read: Record<string, number>): ReportLink | null {
+  const orch = snapshot.state?.orchestrators.find(item => item.chatId === chatId), board = orch && boards.get(orch.id);
+  if (!orch || !board || !title) return null;
+  const tasks = board.tasks.filter(item => item.title === title).sort((a, b) => b.updatedAt - a.updatedAt), task = tasks.find(item => board.reports.some(head => head.taskId === item.id));
+  if (!task) return null;
+  const heads = board.reports.filter(head => head.taskId === task.id);
+  return { orchId: orch.id, taskId: task.id, reports: heads.length, unread: heads.some(head => (read[`${orch.id}:${head.id}`] ?? 0) < head.updatedAt) };
+}
+export const useBoardTick = () => useSyncExternalStore(listener => { boardListeners.add(listener); return () => { boardListeners.delete(listener); }; }, () => boardVersion);

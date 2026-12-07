@@ -86,6 +86,8 @@ export const TaskDetail = memo(function TaskDetail({ board, task, onRunner, onPi
     <header className="orch-pane-head"><strong>{task.title}</strong><em data-status={task.status} title={STATUS_TIP[task.status]}>{STATUS_LABEL[task.status]}</em><StepProgress steps={task.steps} /><ReportBadge board={board} task={task} />{cost > 0 && <small title="이 작업의 러너가 쓴 비용">{money(cost)}</small>}{onPick && board.tasks.length > 1 && <IconButton icon="chevronDown" className="orch-task-switch" label="다른 작업 보기" onClick={onPick} />}{onClose && <IconButton icon="x" className="orch-detail-close" label="닫기" onClick={onClose} />}</header>
     <div className="orch-detail-scroll">
       {task.summary && <p className="orch-summary">{task.summary}</p>}
+      {/* The reports come first: what the work came to matters more than what files it touched (those are folded in 바뀐 것). */}
+      {children}
       <Steps steps={task.steps} />
       <TaskChanges orchId={board.id} task={task} ask={ask} />
       {runners.length > 0 && <section className="orch-detail-part" aria-label="맡은 러너"><h3>맡은 러너</h3><ul className="orch-runner-rows">{runners.map(runner => {
@@ -98,7 +100,6 @@ export const TaskDetail = memo(function TaskDetail({ board, task, onRunner, onPi
         </button></li>;
       })}</ul></section>}
       {decisions.length > 0 && <section className="orch-detail-part" aria-label="결정"><h3 title="오케스트레이터가 이 작업에서 정한 것과 그 이유">결정</h3><ul className="orch-decisions">{decisions.map((item, index) => <li key={index}>{item.text}</li>)}</ul></section>}
-      {children}
     </div>
   </section>;
 });
