@@ -298,6 +298,7 @@ function ProjectMenu({ target, handle, onPickFile, onClose }: { target: ProjectM
   const [list, setList] = useState<IdeList | null>(null);
   useEffect(() => {
     let live = true;
+    if (isRemote) return; // this computer's editors and file manager open out of sight of a remote device
     ideList().then(value => { if (live) setList(value); }, () => { if (live) setList({ ides: [], fileManager: '파일 관리자' }); });
     return () => { live = false; };
   }, []);
@@ -309,9 +310,9 @@ function ProjectMenu({ target, handle, onPickFile, onClose }: { target: ProjectM
   useFitMenu(ref, target.x, target.y);
   return <><button className="context-dismiss" aria-label="메뉴 닫기" onClick={onClose} onContextMenu={event => { event.preventDefault(); onClose(); }} />
     <div ref={ref} className="menu tab-menu" role="menu" aria-label={`${shortName(target.root)} 메뉴`} onKeyDown={menuKeys(ref, onClose)}>
-      <button role="menuitem" onClick={() => open('files')}><Icon name="folderOpen" size={14} /><span className="menu-label">{list ? `${list.fileManager}에서 폴더 열기` : '폴더 열기'}</span></button>
+      {!isRemote && <button role="menuitem" onClick={() => open('files')}><Icon name="folderOpen" size={14} /><span className="menu-label">{list ? `${list.fileManager}에서 폴더 열기` : '폴더 열기'}</span></button>}
       {item('fileOpen', '파일 열기…', onPickFile)}
-      {(!list || ides.length > 0) && <>
+      {!isRemote && (!list || ides.length > 0) && <>
         <hr />
         {ides.map(ide => <button key={ide.id} role="menuitem" onClick={() => open(ide.id)}><IdeIcon ide={ide} size={14} /><span className="menu-label">{ide.label}에서 열기</span></button>)}
         {!list && <button role="menuitem" disabled>편집기를 찾는 중…</button>}

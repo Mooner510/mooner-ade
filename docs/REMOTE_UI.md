@@ -82,7 +82,7 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
 
 ### 자주 바뀌지 않는 정보
 
-- **해시로 묻기:** 모델 목록(`chat/models`, `chat/model-catalog`), 명령 목록(`chat/commands`), 설치된 에이전트(`agent/installed`), 피드백 목록(`feedback/list`)은 원격 기기가 받은 답을 `localStorage`(`ade-cache:`)에 둔다. 다시 물을 때는 가진 답의 해시를 `cache`로 보낸다.
+- **해시로 묻기:** 모델 목록(`chat/models`, `chat/model-catalog`), 명령 목록(`chat/commands`), 설치된 에이전트(`agent/installed`), 피드백 목록(`feedback/list`), 프로젝트 트리의 git 색(`files/git-status`)은 원격 기기가 받은 답을 `localStorage`(`ade-cache:`)에 둔다. 다시 물을 때는 가진 답의 해시를 `cache`로 보낸다.
   - 같으면 PC는 `{ cache, unchanged: true }`만 보낸다(`remote-ui.js cachedReply`). 화면은 가진 값을 그대로 쓰고 다시 그리지 않는다.
   - 다르면 `{ cache, value }`가 온다. 이것이 새 값이 된다.
   - 옛 PC는 `cache`를 무시하고 전체를 보낸다. 그 답도 같은 자리에 둔다.
@@ -90,6 +90,9 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
   - 모델 목록은 처음에는 가진 것을 쓰고, 모델 선택을 열 때마다 묻는다. Codex와 Cursor 채팅은 서버가 채팅의 선택지를 이 응답으로 정하므로 창이 뜰 때도 묻는다(답은 대개 `unchanged`).
   - 설치된 에이전트는 새 탭의 시작 화면을 열 때만 묻는다. 1분 간격 확인과 창 포커스 때의 확인은 하지 않는다.
   - 피드백 목록은 피드백 함이나 설정의 피드백을 열 때만 묻는다. 변경 푸시는 열려 있을 때만 다시 받는다.
+  - 프로젝트 트리의 git 색(`files/git-status`)과 열린 폴더 목록은 60초 폴링을 하지 않는다(원격 기기는 파일 변경 알림도 받지 않는다). 트리가 보일 때, git이 바뀌었다고 알릴 때, 트리 메뉴의 "새로고침"을 누를 때만 읽는다. 데이터 절약이 아닐 때는 60초마다 읽되, git 색은 바뀐 것이 없으면 `unchanged`만 받는다.
+- **큰 답은 gzip:** `chat/open`, `chat/history`, `chat/blocks`, `chat/tool-output`, `chat/sessions`, `files/list`, `files/read`, `git/log`, 턴의 파일 diff(`chat/turn-file`)는 `encoding: 'gzip'`을 붙여 묻는다.
+- **채팅 되돌리기, 턴 diff, worktree:** 카드나 diff 탭, worktree 창을 열 때만 한 번 묻고 폴링하지 않는다. worktree 상태 요약은 채팅 상태 이벤트로 오므로 따로 묻지 않는다.
 - **사용률:** 같은 AI 에이전트와 프로젝트의 사용률 표시는 한 번 받은 값을 나눠 쓴다. 3분마다 묻는다(서버도 3분 동안 같은 값을 쓴다). 턴의 시작과 끝에는 지금처럼 새로 읽는다.
 - **Git 상태(데이터 절약일 때):** 프로젝트를 열 때 브랜치 이름을 위해 한 번 읽는다. 주기적인 확인(`diffRefresh`)과 파일 변경 때의 확인은 Git 패널이 열려 있을 때만 한다.
 
