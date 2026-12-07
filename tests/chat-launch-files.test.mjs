@@ -111,3 +111,21 @@ test('a chat of the orchestration mode starts every shell command in its own fol
   const all = await text(plain.promptFile);
   assert.ok(all.includes(WORKTREE_PROMPT) && all.includes('# Color chips'), 'an ordinary chat is unchanged');
 });
+
+test('a chat with the scheduler tools is told the saved Commands of its project; without them, or as an orchestrator, nothing is added', async t => {
+  const scheduler = { name: 'scheduler', command: 'node', args: ['mcp.mjs', '--port', '1'], autoApprove: true };
+  const { dataRoot, chatRoot } = await setup(t, [scheduler]);
+  const asked = [];
+  const prepare = chatLaunchFiles(dataRoot, { schedHint: async folders => { asked.push(folders); return folders.includes('/p') ? '# Saved scheduler Commands for this project\n- 검사 (id c1): ./check.sh' : ''; } });
+  const root = await chatRoot('a');
+  const told = await prepare(root, { chatId: 'a', projectId: 'p', agent: 'claude', cwd: '/p/wt', folders: ['/p/wt', '/p'], interactiveUi: true });
+  assert.equal(await readFile(told.promptFile, 'utf8'), `${UI_PROMPT}\n\n# Saved scheduler Commands for this project\n- 검사 (id c1): ./check.sh`);
+  assert.deepEqual(asked, [['/p/wt', '/p']]);
+  assert.equal(await readFile((await prepare(root, { chatId: 'a', projectId: 'p', agent: 'claude', cwd: '/q', interactiveUi: true })).promptFile, 'utf8'), UI_PROMPT, 'another project: nothing added');
+  asked.length = 0;
+  await prepare(root, { chatId: 'a', projectId: 'p', agent: 'claude', cwd: '/p', role: 'orchestrator' });
+  assert.deepEqual(asked, [], 'an orchestrator runs no shells');
+  setAgentMcpServers([]);
+  await prepare(root, { chatId: 'a', projectId: 'p', agent: 'claude', cwd: '/p' });
+  assert.deepEqual(asked, [], 'no scheduler tools, no hint');
+});

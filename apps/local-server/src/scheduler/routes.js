@@ -5,8 +5,12 @@ import { fault, text } from '../files.js';
 import { describeCron, localZone, nextRuns, validZone } from './cron.js';
 import { STARTER } from './inline.js';
 import { josa } from './josa.js';
+import { briefRun, digestOutput } from './digest.js';
 
 const REMOTE = 'mooner-remote', AGENT = 'scheduler';
+// The longest one request waits for a run to end; a longer run is waited for again with sched/wait.
+export const MAX_WAIT_SEC = 600;
+const VIEWS = ['digest', 'tail', 'grep'];
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 // What a plugin the user installed may do (plugin API v4 workspace requests): read and run, never change a Command.
 export const PLUGIN_ACTIONS = new Set(['sched/list', 'sched/run', 'sched/stop', 'sched/runs', 'sched/instances', 'sched/run-log']);
@@ -15,6 +19,21 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
   const byOf = plugin => plugin === AGENT ? 'agent' : plugin && plugin !== REMOTE ? 'plugin' : 'user';
   const triggerOf = plugin => plugin === AGENT ? 'agent' : plugin === REMOTE ? 'remote' : plugin ? 'plugin' : 'button';
   const id = (value, name = 'Command') => text(value, `${name} ID`, 64);
+  const viewOf = input => ({ view: input.view ?? 'digest', lines: input.lines, grep: typeof input.grep === 'string' ? input.grep.slice(0, 200) : '', context: input.context, chars: input.chars });
+  // Waits up to `wait` seconds for a run to end. Ended: how, and a digest of what it printed. Still running: that, its last line, and to wait again.
+  async function awaitRun(commandId, runId, input) {
+    const seconds = Math.min(Math.max(Number(input.wait) || 0, 0), MAX_WAIT_SEC);
+    let timer;
+    const ended = await Promise.race([executor.waitEnd(commandId, runId), new Promise(resolve => { timer = setTimeout(resolve, seconds * 1000, null); timer.unref?.(); })]);
+    clearTimeout(timer);
+    const run = ended ?? await store.run(commandId, runId);
+    if (!run) throw fault('NOT_FOUND', '실행 기록을 찾을 수 없습니다.', 404);
+    const live = executor.liveOutput(runId);
+    if (run.status === 'running') return { run: briefRun({ ...run, lastLine: live?.lastLine() ?? run.lastLine }), ended: false };
+    if (input.view === 'none') return { run: briefRun(run), ended: true };
+    const view = input.view === undefined || input.view === 'full' ? { ...viewOf(input), view: 'digest' } : viewOf(input);
+    return { run: briefRun(run), ended: true, output: digestOutput(await store.readOutput(commandId, runId, live), { ...view, status: run.status }) };
+  }
   return async function route(action, input = {}, plugin = null) {
     if (plugin && plugin !== REMOTE && plugin !== AGENT && !PLUGIN_ACTIONS.has(action)) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
     switch (action) {
@@ -98,7 +117,13 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
       }
       // What an `ade` step can call in that project's window (the editor's lists), with each tool's arguments.
       case 'sched/tools': return { servers: await host.tools?.({ root: typeof input.root === 'string' ? input.root : '' }) ?? [] };
-      case 'sched/run': return executor.start(id(input.id), { trigger: triggerOf(plugin), note: typeof input.note === 'string' ? input.note : undefined });
+      // `wait` (seconds): answer when the run ends (or the wait is over) with how it ended and a digest of its output instead of at its start.
+      case 'sched/run': {
+        const commandId = id(input.id);
+        const run = await executor.start(commandId, { trigger: triggerOf(plugin), note: typeof input.note === 'string' ? input.note : undefined });
+        return input.wait === undefined || run.kind === 'service' ? run : awaitRun(commandId, run.id, input);
+      }
+      case 'sched/wait': return awaitRun(id(input.id), id(input.runId, '실행'), input);
       case 'sched/stop': return executor.stop(id(input.id), input.runId === undefined ? undefined : id(input.runId, '실행'));
       case 'sched/instances': return { instances: executor.instances(id(input.id)) };
       case 'sched/runs': return { runs: await store.runs(id(input.id), { limit: Math.min(Math.max(Number(input.limit) || 50, 1), 200) }) };
@@ -106,7 +131,11 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
         const commandId = id(input.id), runId = id(input.runId, '실행');
         const run = await store.run(commandId, runId);
         if (!run) throw fault('NOT_FOUND', '실행 기록을 찾을 수 없습니다.', 404);
-        return { run, output: await store.readOutput(commandId, runId, executor.liveOutput(runId)) };
+        const output = await store.readOutput(commandId, runId, executor.liveOutput(runId));
+        // `view` (digest, tail, grep): only part of the output, for an agent. Without it, the whole of it as the window reads it.
+        if (input.view === undefined || input.view === 'full') return { run, output };
+        if (!VIEWS.includes(input.view)) throw fault('INVALID_INPUT', `view는 ${VIEWS.join(', ')}, full 중 하나입니다.`);
+        return { run: briefRun(run), output: digestOutput(output, { ...viewOf(input), status: run.status }) };
       }
       default: throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
     }

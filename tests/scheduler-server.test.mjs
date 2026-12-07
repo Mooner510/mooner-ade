@@ -32,6 +32,24 @@ test('the server keeps Commands, runs them, and a service turns on and off', { s
   const done = await until(async () => (await api('sched/runs', { id: command.id })).runs[0]?.status === 'done' && api('sched/run-log', { id: command.id, runId: run.id }));
   assert.equal(done.run.trigger, 'button');
   assert.match(done.output, /hello from/);
+  // An agent waits for the end in one request and reads a digest, not the whole output.
+  const { command: build } = await api('sched/command/upsert', { command: { kind: 'shell', name: 'build', shell: { source: 'inline', script: 'for i in $(seq 1 200); do echo "compiling $i"; done; echo "src/a.ts(3,1): error TS2304: Cannot find name x"; for i in $(seq 201 400); do echo "compiling $i"; done; echo done; exit 2' } } });
+  const waited = await api('sched/run', { id: build.id, wait: 20, lines: 2, context: 0 });
+  assert.equal(waited.ended, true);
+  assert.equal(waited.run.status, 'failed');
+  assert.equal(waited.run.exitCode, 2);
+  assert.equal(waited.output.problems, 1);
+  assert.equal(waited.output.text, '201: src/a.ts(3,1): error TS2304: Cannot find name x\n── 마지막 2줄 ──\n401: compiling 400\n402: done');
+  assert.equal((await api('sched/run-log', { id: build.id, runId: waited.run.id, view: 'grep', grep: 'compiling 39[89]' })).output.matches, 2);
+  assert.match((await api('sched/run-log', { id: build.id, runId: waited.run.id })).output, /^compiling 1\n/);
+  // A wait that is over first says so; waiting again gets the end.
+  const { command: slow } = await api('sched/command/upsert', { command: { kind: 'shell', name: 'slow', shell: { source: 'inline', script: 'echo working; sleep 1.5; echo finished' } } });
+  const early = await api('sched/run', { id: slow.id, wait: 0 });
+  assert.equal(early.ended, false);
+  assert.equal(early.run.status, 'running');
+  const late = await api('sched/wait', { id: slow.id, runId: early.run.id, wait: 20, view: 'tail', lines: 1 });
+  assert.deepEqual([late.ended, late.run.status, late.output.text], [true, 'done', '2: finished']);
+  for (const made of [build, slow]) await api('sched/command/delete', { id: made.id });
   // The cooldown and second-run rules answer a person with 409.
   await api('sched/command/upsert', { command: { ...command, shell: { ...command.shell, script: 'sleep 3' } } });
   await api('sched/run', { id: command.id });
