@@ -735,6 +735,14 @@ test('a plan splits into its ## sections; the # line is its title and fenced cod
 test('MCP tools: readable label and summary instead of raw JSON', () => {
   assert.equal(toolLabel('mcp__claude_ai_Claude_Docs__update'), 'Claude Docs: update');
   assert.equal(toolLabel('Bash'), 'Bash');
+  // Cursor names an MCP tool without the prefix; underscores read as spaces, titles with a space stay as they are.
+  assert.equal(toolLabel('scheduler__sched_list'), 'Scheduler: sched list');
+  assert.equal(toolLabel('mcp__mooner_server__handoff_wait'), 'Mooner server: handoff wait');
+  assert.equal(toolLabel('oneauth-dev__oneauth_guide'), 'Oneauth dev: oneauth guide');
+  assert.equal(toolLabel('Read File'), 'Read File');
+  assert.equal(toolSummary('scheduler__sched_list', { variant: 'MCPTool', tool_name: 'scheduler__sched_list', tool_input: {}, description: 'scheduler__sched_list' }), '');
+  assert.equal(toolSummary('scheduler__sched_list', { variant: 'MCPTool', tool_input: { query: 'daily' }, description: 'scheduler__sched_list' }), 'daily');
+  assert.equal(toolLabel('__proto__'), '__proto__');
   assert.equal(toolSummary('mcp__claude_ai_Claude_Docs__guide', { items: ['topic.index', 'topic.editing'] }), 'topic.index, topic.editing');
   assert.equal(toolSummary('mcp__claude_ai_Claude_Docs__batch', { container: { kind: 'project', create: { name: '작업 내용' } } }), '작업 내용');
   assert.equal(toolSummary('mcp__x__update', { ref: { id: 'a' }, payload: { ops: [{ with: { from: { content: '## 개요\n본문' } } }] } }), '개요 본문');
