@@ -11,7 +11,8 @@
 앱 화면 (apps/web)                 로컬 서버 (apps/local-server)                  에이전트 CLI (자식 프로세스)
 ChatPane.tsx  ──WebSocket/RPC──▶  chat.js (세션·상태·저장)  ──stdio──▶  claude -p  (stream-json)      [Claude]
  · 입력·렌더링                     chat-claude.js  (Claude 변환)          codex app-server (JSON-RPC) [Codex]
- · chat-model.ts (상태 리듀서)     chat-rpc.js     (Codex·Cursor 프로토콜) cursor-agent acp (JSON-RPC) [Cursor]
+ · chat-model.ts (상태 리듀서)     chat-rpc.js     (Codex·ACP 프로토콜)    cursor-agent acp (JSON-RPC) [Cursor]
+                                                                        grok agent stdio (ACP)      [Grok Build]
  · ChatStatus.tsx (상태 줄)        slash-commands.js (명령 목록)
  · ChatStats.tsx (/stats 모달)     chat-stats.js   (transcript 통계)
  · QuestionCard.tsx (질문 카드)    claude-cache.js · claude-defaults.js · claude-auto-compact.js
@@ -30,29 +31,30 @@ ChatPane.tsx  ──WebSocket/RPC──▶  chat.js (세션·상태·저장)  �
 
 `chat-rpc.js`의 `chatCapabilities(agent)`가 기준입니다. 화면은 이 값을 보고 버튼을 끄거나 "CLI가 지원하지 않음" 사유를 보여 줍니다.
 
-| 기능 | Claude Code | Codex | Cursor Agent |
-|---|:-:|:-:|:-:|
-| 채팅 시작·이어 가기 | ✅ | ✅ | ✅ (세션 복원은 Cursor 버전이 `loadSession`을 지원해야 함) |
-| 실행 중 추가 지시(스티어링) | ✅ | ✅ | 대기열 또는 중단 후 전송 (실시간 스티어링은 ACP 미제공) |
-| 스티어링 되돌리기(↑) · Esc로 중단 후 바로 보내기 | ✅ | ❌ | ❌ |
-| 과거 지점 분기(Branch) | ✅ | ✅ | 완료 응답의 분기 기록이 있을 때 지원 |
-| 과거 지점 되돌리기(Rewind) | ✅ | ✅ | 완료 응답의 복원 기록이 있을 때 지원 |
-| 이미지 입력 | ✅ | ✅ (모델별) | ✅ (ACP가 허용할 때) |
-| 추가 작업 폴더(`--add-dir`) | ✅ (최대 8개) | ✅ | ❌ |
-| 워크트리 격리(시작·진입·나가기·합치기·해제, §20) | ✅ | ✅ | ✅ |
-| 비용(USD) 표시 | ✅ | 미제공 | ACP 보고 또는 API 키·계정별 조건부 조회 |
-| 토큰 집계 | ✅ | ✅ | ACP 보고 또는 API 키·계정별 조건부 조회 |
-| 컨텍스트 사용률 | ✅ | ✅ (사용량 이벤트 수신 후) | ✅ (실험적: CLI 세션 저장소 읽기) |
-| 세션 통계(`/stats`) | ✅ | ADE 대화 범위 | ADE 대화 범위, 제공된 값만 표시 |
-| 프롬프트 캐시 타이머 | ✅ | ❌ | ❌ |
-| 터미널 → Chat 전환 | 유휴 로컬 | 중단 확인 후 같은 세션 | 대화 선택·중단 확인 후 복사본 |
-| Chat → 터미널 전환 | ✅ | ✅ | ✅ |
-| 권한 모드 | default, acceptEdits, plan, auto, bypassPermissions | 같음 | default(agent), plan, ask (ACP가 알려 준 목록) |
-| Effort | low, medium, high, xhigh, max | 모델 카탈로그가 알려 준 값 | ACP config option에서 찾은 값 |
-| 사용 한도 표시 | ✅ | ✅ | ✅ (`usage.js`의 Cursor 로그인 조회) |
-| 에이전트 버스(다른 채팅과 메시지) | ✅ | ✅ | ✅ (Cursor는 응답이 끝난 뒤 전달) |
+| 기능 | Claude Code | Codex | Cursor Agent | Grok Build |
+|---|:-:|:-:|:-:|:-:|
+| 채팅 시작·이어 가기 | ✅ | ✅ | ✅ (세션 복원은 Cursor 버전이 `loadSession`을 지원해야 함) | ✅ (`session/load`) |
+| 실행 중 추가 지시(스티어링) | ✅ | ✅ | 대기열 또는 중단 후 전송 (실시간 스티어링은 ACP 미제공) | 대기열 또는 중단 후 전송 |
+| 스티어링 되돌리기(↑) · Esc로 중단 후 바로 보내기 | ✅ | ❌ | ❌ | ❌ |
+| 과거 지점 분기(Branch) | ✅ | ✅ | 완료 응답의 분기 기록이 있을 때 지원 | ❌ |
+| 과거 지점 되돌리기(Rewind) | ✅ | ✅ | 완료 응답의 복원 기록이 있을 때 지원 | ❌ |
+| 이미지 입력 | ✅ | ✅ (모델별) | ✅ (ACP가 허용할 때) | ✅ (ACP가 허용할 때) |
+| 추가 작업 폴더(`--add-dir`) | ✅ (최대 8개) | ✅ | ❌ | ❌ |
+| 워크트리 격리(시작·진입·나가기·합치기·해제, §20) | ✅ | ✅ | ✅ | 대화 시작 전에만 (시작한 폴더에서만 이어 가므로 대화 중 이동 불가) |
+| 비용(USD) 표시 | ✅ | 미제공 | ACP 보고 또는 API 키·계정별 조건부 조회 | 미제공 |
+| 토큰 집계 | ✅ | ✅ | ACP 보고 또는 API 키·계정별 조건부 조회 | ✅ (턴 응답의 `_meta.usage`) |
+| 컨텍스트 사용률 | ✅ | ✅ (사용량 이벤트 수신 후) | ✅ (실험적: CLI 세션 저장소 읽기) | ✅ (응답의 `_meta.totalTokens` / 모델별 창 크기) |
+| 세션 통계(`/stats`) | ✅ | ADE 대화 범위 | ADE 대화 범위, 제공된 값만 표시 | ADE 대화 범위, 제공된 값만 표시 |
+| 프롬프트 캐시 타이머 | ✅ | ❌ | ❌ | ❌ |
+| 터미널 → Chat 전환 | 유휴 로컬 | 중단 확인 후 같은 세션 | 대화 선택·중단 확인 후 복사본 | ❌ |
+| Chat → 터미널 전환 | ✅ | ✅ | ✅ | ✅ (`grok --resume <세션>`) |
+| 권한 모드 | default, acceptEdits, plan, auto, bypassPermissions | 같음 | default(agent), plan, ask (ACP가 알려 준 목록) | default, plan, ask (ACP가 알려 준 목록) |
+| Effort | low, medium, high, xhigh, max | 모델 카탈로그가 알려 준 값 | ACP config option에서 찾은 값 | ACP config option `reasoning_effort` (Fast는 `fast` 옵션) |
+| 사용 한도 표시 | ✅ | ✅ | ✅ (`usage.js`의 Cursor 로그인 조회) | ✅ (`grok usage --json`의 플랜 한도) |
+| 에이전트 버스(다른 채팅과 메시지) | ✅ | ✅ | ✅ (Cursor는 응답이 끝난 뒤 전달) | ❌ (플러그인 대응 전) |
 
 - 제공되지 않는 기능은 이유를 안내합니다. Cursor 분기·복원은 완료 응답의 기록을 저장한 뒤 사용할 수 있습니다.
+- Grok Build는 `grok agent stdio`(ACP)로 연결하고 Cursor 계정과 같은 로그인(`grok login`)을 씁니다. 샌드박스(`--sandbox`)는 켜도 파일 쓰기와 네트워크가 막히는 것을 확인하지 못해 제공하지 않고, 컨텍스트 창(256k/500k)은 모델이 알려 준 값을 보여 줄 뿐 고르는 설정은 CLI에 없습니다. 입력창의 Run Everything은 승인 요청을 ADE가 대신 허용하는 방식이라 그대로 동작합니다.
 
 ---
 
@@ -217,7 +219,7 @@ API 키는 설정 › AI 툴 › Claude Code·Codex·Cursor CLI 탭에서 한 �
 - 입력창 위에 **트래커**(`AgentTracker`)가 뜹니다. 마지막 요청에서 부른 서브에이전트와 아직 실행 중인 것을 모아 "서브에이전트 N개 · 실행 중/완료/오류/중단 수"를 한 줄로 보이고, 펼치면 서브에이전트마다 한 줄씩 보입니다. 접기(⌄)와 닫기(✕)는 머리줄 오른쪽 끝에 같은 크기로 나란히 있고, 접었을 때만 서브에이전트 색 점이 요약으로 보입니다. 모두 끝나면 "모두 완료"가 되고 ✕로 닫을 수 있으며, 닫은 트래커는 다음 요청 전까지 다시 뜨지 않습니다(`showTracker`).
 - **백그라운드 작업**: `Monitor`와 `run_in_background`로 띄운 셸(Bash·PowerShell)은 도구 결과가 바로 와도("시작함") CLI가 작업 종료를 알릴 때까지 실행 중입니다. 이런 작업도 같은 트래커에 "백그라운드 셸"·"Monitor" 태그로 명령·경과 시간과 함께 나오고(작업만 있으면 머리줄이 "백그라운드 작업 N개", 섞이면 "백그라운드 N개"), 누르면 드로어에 명령과 결과가 보입니다. 대화 속 그 도구 줄은 끝날 때까지 스피너와 "백그라운드 실행 중" 태그를 달고(태그를 누르면 드로어), 상태 줄은 "에이전트 N개 · 백그라운드 작업 M개 실행 중…"으로 따로 셉니다(`isJobTool`, `agentsOf`).
 - 대화 안의 Agent 카드는 실행 중에만 두 줄(지금 하는 일 + 도구 수·시간·토큰)이고, 끝나면 한 줄로 줄어듭니다.
-- **드로어**(`AgentDrawer`): 한 서브에이전트의 프롬프트(접힘), 단계(일반 도구 카드), 결과(핸드백 보고 또는 결과)를 보여 줍니다. 서브에이전트의 마지막 글이 결과와 같으면 단계 쪽에서는 빼서 한 번만 보입니다. ◀ ▶로 다른 서브에이전트로 넘어가고 Esc 또는 ✕로 닫습니다. 실행 중에는 끝을 따라가다가 위로 스크롤하면 멈춥니다. 패널 너비가 760px 이상이면 대화 옆에 붙고, 더 좁으면 대화 위에 겹쳐 열립니다(`drawerDocked`). 열 때는 오른쪽 끝에서 미끄러져 들어오고 대화 열이 같은 시간(약 0.34초) 동안 함께 좁아지며, 닫을 때는 드로어가 밖으로 미끄러져 나가는 동안 대화 열이 맞춰 넓어집니다(약 0.28초, 움직임 줄이기 설정이면 즉시).
+- **드로어**(`AgentDrawer`): 한 서브에이전트의 프롬프트(접힘), 단계(일반 도구 카드), 결과(핸드백 보고 또는 결과)를 보여 줍니다. 서브에이전트의 마지막 글이 결과와 같으면 단계 쪽에서는 빼서 한 번만 보입니다. ◀ ▶로 다른 서브에이전트로 넘어가고 Esc 또는 ✕로 닫습니다. 실행 중에는 끝을 따라가다가 위로 스크롤하면 멈춥니다. 대화 위에 겹쳐 열리고 대화 열의 너비는 바꾸지 않습니다(입력창은 그 위에 남아 가려지지 않습니다). 왼쪽 가장자리를 끌면 너비가 바뀌고(200–960px, 기본 420, 더블클릭·Enter는 기본값), 그 값은 `agentDrawerWidth`로 남습니다. 열 때는 오른쪽 끝에서 미끄러져 들어오고, 닫을 때는 밖으로 미끄러져 나갑니다(약 0.34초 / 0.28초, 움직임 줄이기 설정이면 즉시).
 - 서버는 CLI의 `task_started`·`task_progress`·`task_notification`을 `task` 이벤트로 바꿔 `Agent` 호출의 tool_use id로 묶습니다(`chat-claude.js`의 `taskEvent`). 진행(`progress`) 이벤트는 저장하지 않는 실시간 전용이고, 시작·종료만 기록에 남습니다(`chat.js`). 이 목록은 Claude 채팅에서만 만듭니다(`agentsOf`는 `agent === 'claude'`일 때만 호출).
 
 ### Artifact (Claude)

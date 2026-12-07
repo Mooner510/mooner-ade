@@ -1,4 +1,4 @@
-import { appKey, appKeyInTerminal, appKeysOf, keyBelongsToField, keyPlace, matches, showAppKey, withKey } from './shortcuts';
+import { appKey, appKeyInTerminal, appKeysOf, keyBelongsToField, keyPlace, matches, showAppKey, tabCloseBypassKey, withKey } from './shortcuts';
 export { matches } from './shortcuts';
 import { openSettingsSection } from './app-events';
 import { sections, type Section } from './settings-sections';
@@ -10,7 +10,6 @@ import { createPortal } from 'react-dom';
 import { useExit, useTipNotice } from './use-notice';
 import { Spotlight } from './Spotlight';
 import { PluginIcon, PluginPanel, pluginUpdateCount, usePluginsState } from './PluginSettings';
-import { useCliUpdateCount } from './claude-update';
 import { PluginBadges, RemoteClipButton } from './ClipboardShare';
 import { usageAccountView } from './usage-account';
 import { accountSources, barWindows, CodexCreditRow, codexCreditsLabel, CreditRow, defaultAccountDir, defaultUsageMeters, headlinePercent, missingMeters, money, placeAbove, UsageRows, usageHueStyle, usageStatusShort, useUsage, type Usage, type UsageStyle } from './Usage';
@@ -44,7 +43,7 @@ import { StatusMore, StatusSlot, useStatusFit } from './StatusFit';
 import { useBarFit } from './use-bar-fit';
 import { statusLabels } from './status-labels';
 import { aiContext, bytesToBase64, pendingReviewCount, progressNews } from './feedback-model';
-import { can, clipboardShare, dataSaver, isRemote, readOnly, remoteClient } from './transport';
+import { phoneScreenReady, can, clipboardShare, dataSaver, isRemote, readOnly, remoteClient } from './transport';
 import { openUsageReview } from './usage-review-open';
 import { setDrawer, useKeyboardOpen, useMobile } from './mobile';
 import { canCapture, endCapture, ensureDraft, feedbackCall, openFeedback, requestCapture, useFeedback } from './feedback-store';
@@ -60,7 +59,8 @@ import { WorktreeManager, WorktreeMergeNotice, type MergeResult, type WorktreeMe
 import { worktreeBadge, worktreeMark, worktreeNeedsAttention, worktreeOf, type WorktreeInfo, type WorktreeMark } from './chat-worktree.ts';
 
 // The app shell owns the single websocket; each open project subscribes to it and receives only its own messages.
-export type Hub = { subscribe(projectId: string, handler: (message: any) => void): () => void; send(message: object): boolean };
+export type TerminalCursors = Record<string, { stream: string; offset: number }>;
+export type Hub = { subscribe(projectId: string, handler: (message: any) => void, cursors?: () => TerminalCursors): () => void; send(message: object): boolean };
 // looking: the user is on that very pane; inWindow: the user is in this ADE window at all (another pane, tab or project of it), where the sidebar and the tab
 // already show it, so no OS banner is needed.
 export type AgentAlert = { kind: AgentEventKind; agent: Agent; tabId: string; paneId: string; name: string; looking?: boolean; inWindow?: boolean };
@@ -68,8 +68,8 @@ export type PaneInfo = { id: string; label: string; kind: 'terminal' | 'editor' 
 export type TabInfo = { id: string; label: string; kind?: 'chat' | 'launcher'; count: number; panes: PaneInfo[]; agent?: Agent; attention: boolean; asking: boolean; working: boolean; cache?: ClaudeCache; worktree?: WorktreeMark; account?: string };
 export type WorkspaceStatus = { id: string; name: string; loaded: boolean; attention: number; tabs: TabInfo[]; activeTab: string };
 // The shell lists every project's tabs in its sidebar, so a project exposes them here instead of drawing its own tab strip.
-// `forceAsk`: the sidebar X and Delete on a sidebar row always confirm. Shortcuts, middle-click and the pane's own close button still follow the confirm settings.
-export type WorkspaceHandle = { requestClose(forceAsk?: boolean): Promise<boolean>; pickFile(): void; selectTab(id: string): void; selectPane(tabId: string, paneId: string): void; closePane(paneId: string, forceAsk?: boolean): void; moveTab(id: string, targetId: string, after: boolean): void; mergeTabs(id: string, targetId: string): void; movePane(tabId: string, paneId: string, targetId: string | undefined, mode: 'before' | 'after' | 'merge'): void; closeTab(id: string, forceAsk?: boolean): void; newTab(): void; renameTab(id: string): void; launcher(): void;
+// `forceAsk` is for explicit project and pane controls. Tab controls confirm by default and pass `skipConfirmation` for the modifier shortcut.
+export type WorkspaceHandle = { requestClose(forceAsk?: boolean): Promise<boolean>; pickFile(): void; selectTab(id: string): void; selectPane(tabId: string, paneId: string): void; closePane(paneId: string, forceAsk?: boolean): void; moveTab(id: string, targetId: string, after: boolean): void; mergeTabs(id: string, targetId: string): void; movePane(tabId: string, paneId: string, targetId: string | undefined, mode: 'before' | 'after' | 'merge'): void; closeTab(id: string, skipConfirmation?: boolean): void; newTab(): void; renameTab(id: string): void; launcher(): void;
   // Selects a tab (and one of its panes) and moves the keyboard into it: the next-attention key and the palette's tab search.
   reveal(tabId: string, paneId?: string): void;
   // A plugin's notice about a chat or terminal: open it (false when this project has no such pane) / mark it as needing the person until they focus it.
@@ -142,10 +142,10 @@ const WakaTimeStat = memo(function WakaTimeStat() {
   const sent = status.lastSent ? `마지막 전송 ${new Date(status.lastSent).toLocaleTimeString()}` : '아직 전송 전';
   return <span className={`stat ${status.lastError ? 'warn' : ''}`} title={`WakaTime 오늘 기록\n${sent}${status.lastError ? '\n전송 오류' : ''}`}><Icon name="clock" size={13} />{status.today ? compactDuration(status.today) : '—'}</span>;
 });
-const usageNames = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor' };
+const usageNames = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', grok: 'Grok Build' };
 // The 5-hour and weekly plan limits of the login this project's agent CLI uses; clicking asks the server for a fresh reading.
-const UsageStat = memo(function UsageStat({ provider, colors, projectId, active, showSession, refresh, meters, style = 'bar', account: chatAccount, accountInfo }: { provider: Usage['provider']; colors: boolean; projectId: string; active: boolean; showSession: boolean; refresh: number; meters?: string[]; style?: UsageStyle; account?: string; accountInfo?: ChatAccount }) {
-  const { usage, loading, load } = useUsage(provider, projectId, active, refresh, chatAccount), panel = `usage-${useId()}`;
+const UsageStat = memo(function UsageStat({ provider, colors, projectId, active, showSession, refresh, meters, style = 'bar', account: chatAccount, accountInfo, chatId }: { provider: Usage['provider']; colors: boolean; projectId: string; active: boolean; showSession: boolean; refresh: number; meters?: string[]; style?: UsageStyle; account?: string; accountInfo?: ChatAccount; chatId?: string }) {
+  const { usage, loading, load } = useUsage(provider, projectId, active, refresh, chatAccount, chatId), panel = `usage-${useId()}`;
   const chosen = meters ?? defaultUsageMeters[provider];
   // Plans without a 5-hour window (Claude Ultra) still get a 0% reading from the API, so the setting hides it everywhere.
   const sessionOn = provider === 'cursor' || showSession;
@@ -190,16 +190,16 @@ const UsageStat = memo(function UsageStat({ provider, colors, projectId, active,
 // reading large and opens a sheet with every limit, its reset time and the account. ----
 type UsageProvider = Usage['provider'];
 const peakOf = (usage: Usage | null, sessionOn: boolean) => usage ? headlinePercent(usage.windows, sessionOn, [usage.credit?.percent, usage.codexCredits?.limit?.percent]) : null;
-const MobileUsageChip = memo(function MobileUsageChip({ provider, account, projectId, active, refresh, sessionOn, colors }: { provider: UsageProvider; account?: string; projectId: string; active: boolean; refresh: number; sessionOn: boolean; colors: boolean }) {
-  const { usage } = useUsage(provider, projectId, active, refresh, account), peak = peakOf(usage, sessionOn);
+const MobileUsageChip = memo(function MobileUsageChip({ provider, account, chatId, projectId, active, refresh, sessionOn, colors }: { provider: UsageProvider; account?: string; chatId?: string; projectId: string; active: boolean; refresh: number; sessionOn: boolean; colors: boolean }) {
+  const { usage } = useUsage(provider, projectId, active, refresh, account, chatId), peak = peakOf(usage, sessionOn);
   // Read but nothing to show (not installed, not signed in here): no chip, as on the desktop.
   if (usage && peak === null) return null;
   return <span className={`m-usage-chip ${peak !== null && peak >= 95 ? 'full' : peak !== null && peak >= 80 ? 'warn' : ''}`} style={colors && peak !== null ? usageHueStyle(peak) : undefined}>
     <Icon name={provider} size={14} /><b>{peak === null ? '…' : `${peak}%`}</b>
   </span>;
 });
-function MobileUsageSection({ provider, account, projectId, sessionOn, colors, onReview }: { provider: UsageProvider; account?: string; projectId: string; sessionOn: boolean; colors: boolean; onReview(): void }) {
-  const { usage, loading, load } = useUsage(provider, projectId, true, 60, account);
+function MobileUsageSection({ provider, account, chatId, projectId, sessionOn, colors, onReview }: { provider: UsageProvider; account?: string; chatId?: string; projectId: string; sessionOn: boolean; colors: boolean; onReview(): void }) {
+  const { usage, loading, load } = useUsage(provider, projectId, true, 60, account, chatId);
   const windows = usage?.windows.filter(item => item.key !== 'session' || sessionOn) ?? [];
   return <section className="m-usage-section" aria-label={`${usageNames[provider]} 사용량`}>
     <header><Icon name={provider} size={16} /><strong>{usageNames[provider]}</strong>{usage?.plan && <span className="plan">{usage.plan}</span>}
@@ -214,7 +214,7 @@ function MobileUsageSection({ provider, account, projectId, sessionOn, colors, o
     </>}
   </section>;
 }
-function MobileStatus({ settings, projectId, active, connection, branch, onBranch, accountOf, activeProvider }: { activeProvider?: UsageProvider; settings: Settings; projectId: string; active: boolean; connection: string; branch: string; onBranch(): void; accountOf(provider: UsageProvider): string | undefined }) {
+function MobileStatus({ settings, projectId, active, connection, branch, onBranch, accountOf, activeProvider }: { activeProvider?: UsageProvider; settings: Settings; projectId: string; active: boolean; connection: string; branch: string; onBranch(): void; accountOf(provider: UsageProvider): { account?: string; chatId?: string } }) {
   const [open, setOpen] = useState(false);
   const typing = useKeyboardOpen();
   // Only the agent of the focused pane, as on the desktop.
@@ -226,11 +226,11 @@ function MobileStatus({ settings, projectId, active, connection, branch, onBranc
     <RemoteClipButton connection={connection} />
     <button className="m-branch" onClick={onBranch} aria-label={`브랜치 ${branch || '없음'}, 전환`}><Icon name="branch" size={14} /><span>{branch || '브랜치 없음'}</span></button>
     {providers.length > 0 && <button className="m-usage" aria-label="사용량 자세히 보기" onClick={() => setOpen(true)}>
-      {providers.map(provider => <MobileUsageChip key={provider} provider={provider} account={accountOf(provider)} projectId={projectId} active={active} refresh={settings.usageRefresh} sessionOn={sessionOn(provider)} colors={settings.usageColors} />)}
+      {providers.map(provider => { const target = accountOf(provider); return <MobileUsageChip key={provider} provider={provider} account={target.account} chatId={target.chatId} projectId={projectId} active={active} refresh={settings.usageRefresh} sessionOn={sessionOn(provider)} colors={settings.usageColors} />; })}
     </button>}
     {open && <Modal className="m-usage-sheet" labelledBy="m-usage-title" onClose={() => setOpen(false)}>
       <header className="m-sheet-head"><h2 id="m-usage-title">사용량</h2><IconButton icon="x" label="닫기" onClick={() => setOpen(false)} /></header>
-      <div className="m-sheet-body">{providers.map(provider => <MobileUsageSection key={provider} provider={provider} account={accountOf(provider)} projectId={projectId} sessionOn={sessionOn(provider)} colors={settings.usageColors} onReview={() => { setOpen(false); openUsageReview(); }} />)}</div>
+      <div className="m-sheet-body">{providers.map(provider => { const target = accountOf(provider); return <MobileUsageSection key={provider} provider={provider} account={target.account} chatId={target.chatId} projectId={projectId} sessionOn={sessionOn(provider)} colors={settings.usageColors} onReview={() => { setOpen(false); openUsageReview(); }} />; })}</div>
     </Modal>}
   </footer></div></div>;
 }
@@ -266,7 +266,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   }, []);
   const feedback = useFeedback();
   // Plugins that declare `header` add one button to the top bar; it opens the plugin's panel in the right-panel slot.
-  const pluginsState = usePluginsState(), pluginUpdates = pluginUpdateCount(pluginsState), cliUpdates = useCliUpdateCount();
+  const pluginsState = usePluginsState(), pluginUpdates = pluginUpdateCount(pluginsState);
   const headerPlugins = (pluginsState?.plugins ?? []).filter(plugin => plugin.header && plugin.state === 'running');
   const pluginShown = headerPlugins.find(plugin => plugin.id === pluginOpen) ?? null;
   const mobileTools = useId();
@@ -413,6 +413,13 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   // The question is drawn on document.body, so a project that is not on screen can still ask. Name that project when it is not the one being viewed.
   const projectLabel = () => basename((refs.project.current?.root ?? root).replace(/\\/g, '/'));
   const askClose = (message: string) => ask.confirm(refs.active.current ? message : `‘${projectLabel()}’ — ${message}`);
+  const tabCloseNote = () => {
+    const keys = tabCloseBypassKey(refs.commands.current);
+    const shortcut = keys && showAppKey({ closeTab: keys }, 'closeTab', mac);
+    const action = shortcut ? `Shift를 누른 채 닫기 버튼을 클릭하거나 ${shortcut} 키를 누르면` : 'Shift를 누른 채 닫기 버튼을 클릭하면';
+    return `${action} 닫기 확인을 건너뜁니다.`;
+  };
+  const askTabClose = (message: string) => askClose(`${message}\n${tabCloseNote()}`);
   const pick = (title: string, items: QuickItem[]) => new Promise<string | null>(resolve => openQuick({ kind: 'pick', title, items, resolve }));
   // A link or a colour chip clicked in a terminal or a chat (orchestration/chips.ts). Only the visible project answers.
   useLinkChips(() => refs.active.current, pick);
@@ -420,9 +427,13 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   // Chat chips, the sidebar picker and the project tree share the same open menu.
   // Like a link, only the visible project answers a click.
   const askOpen = async (target: OpenTarget) => {
+    // A remote device cannot see this computer's screen: its editors, browser, default program and file manager would open out of sight, so only ADE (here) and the path are offered.
+    type Resolved = { path: string; open?: { browser: boolean; program: boolean }; editor?: { file: string; folder?: string } };
     const [{ ides, fileManager }, { path, editor, open }] = await Promise.all([
-      ideList().catch(() => ({ ides: [] as IdeInfo[], fileManager: '파일 관리자' })),
-      call<{ path: string; open?: { browser: boolean; program: boolean }; editor?: { file: string; folder?: string } }>('ide/resolve', { path: target.path, chatId: target.chatId, editor: !target.folder })
+      isRemote ? { ides: [] as IdeInfo[], fileManager: '' } : ideList().catch(() => ({ ides: [] as IdeInfo[], fileManager: '파일 관리자' })),
+      // A device paired for viewing may not ask the PC to find the file (`ide/resolve`): the menu then only offers the path.
+      can('ide/resolve') ? call<Resolved>('ide/resolve', { path: target.path, chatId: target.chatId, editor: !target.folder })
+        : Promise.resolve<Resolved>({ path: target.path })
     ]);
     const inAde = editor?.file && !readOnly && can('files/read') && (!editor.folder || !isRemote) ? editor : undefined;
     const last = lastIde(), where = target.line ? `${path}:${target.line}` : path, kind = target.folder ? '폴더를' : '파일을';
@@ -430,9 +441,9 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
 ${where}`, [
       ...(inAde ? [{ id: 'ade', label: 'ADE에서 열기', icon: 'fileOpen' as const, divider: true }] : []),
       ...byLastUsed(ides).map(ide => ({ id: `ide:${ide.id}`, label: `${ide.label}에서 열기`, icon: ideIcon(ide), ...(ide.id === last && { detail: '마지막 사용' }) })),
-      ...(open?.browser ? [{ id: 'browser', label: '브라우저에서 열기', icon: 'globe' as const }] : []),
-      ...(open?.program ? [{ id: 'default', label: '기본 프로그램으로 열기', icon: 'externalLink' as const }] : []),
-      { id: 'files', label: `${fileManager}에서 ${target.folder ? '폴더' : '위치'} 열기`, icon: 'folderOpen' },
+      ...(!isRemote && open?.browser ? [{ id: 'browser', label: '브라우저에서 열기', icon: 'globe' as const }] : []),
+      ...(!isRemote && open?.program ? [{ id: 'default', label: '기본 프로그램으로 열기', icon: 'externalLink' as const }] : []),
+      ...(!isRemote ? [{ id: 'files', label: `${fileManager}에서 ${target.folder ? '폴더' : '위치'} 열기`, icon: 'folderOpen' as const }] : []),
       { id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]);
     if (choice === 'ade' && inAde) {
       const location = { line: target.line, column: target.column };
@@ -686,7 +697,7 @@ ${where}`, [
       commitTabs(next);
     },
     openPane: id => !!tabOf(id) && focusCommandTarget(id), flagPane: noticePane,
-    selectPane: (tabId, paneId) => { selectTab(tabId); setFocusLeaf(paneId); recordFocusedFile(); }, closeTab: (id, forceAsk) => run(() => closePaneTab(id, forceAsk)), newTab: () => run(() => newTab()), renameTab: id => run(() => renamePaneTab(id)), launcher: () => run(() => pickLauncher('tab')),
+    selectPane: (tabId, paneId) => { selectTab(tabId); setFocusLeaf(paneId); recordFocusedFile(); }, closeTab: (id, skipConfirmation) => run(() => closePaneTab(id, skipConfirmation)), newTab: () => run(() => newTab()), renameTab: id => run(() => renamePaneTab(id)), launcher: () => run(() => pickLauncher('tab')),
     async requestClose(forceAsk = false) {
       const projectId = refs.project.current?.id; if (!projectId) return true; // not loaded yet: nothing runs, and this branch never draws the confirm dialog
       if ([...mergeJobs.current.values()].some(job => worktreeMergeRunning(job.id))) return false;
@@ -725,7 +736,7 @@ ${where}`, [
   const leafLabel = (leaf: Leaf, fallbackTitle?: string) => {
     if (leaf.kind === 'editor') return leaf.active ? basename(leaf.active.startsWith('file:') ? leaf.active.slice(5) : leaf.active.split(':').pop() || leaf.active) : '편집기';
     if (leaf.kind === 'launcher') return '새 창';
-    if (leaf.kind === 'chat') return titles[leaf.id] || `${leaf.agent === 'codex' ? 'Codex' : leaf.agent === 'cursor' ? 'Cursor' : 'Claude'} 채팅`;
+    if (leaf.kind === 'chat') return titles[leaf.id] || `${leaf.agent === 'codex' ? 'Codex' : leaf.agent === 'cursor' ? 'Cursor' : leaf.agent === 'grok' ? 'Grok Build' : 'Claude'} 채팅`;
     if (leaf.kind === 'console') return pluginsState?.plugins.find(plugin => plugin.id === leaf.plugin)?.name ?? '콘솔';
     const title = titles[leaf.id] || fallbackTitle, cwd = project?.terminals.find(terminal => terminal.id === leaf.id)?.cwd;
     // Windows shells title themselves with their executable path; show just the program name.
@@ -912,7 +923,16 @@ ${where}`, [
   };
   useEffect(() => {
     if (!project?.id) return;
-    return hub.subscribe(project.id, message => refs.onMessage.current(message));
+    return hub.subscribe(project.id, message => refs.onMessage.current(message), () => {
+      const cursors: TerminalCursors = Object.create(null);
+      let count = 0;
+      for (const [id, held] of bus.current.buffers) {
+        if (held.lazy || !held.stream || typeof held.offset !== 'number') continue;
+        cursors[id] = { stream: held.stream, offset: held.offset };
+        if (++count === 64) break; // The remote plugin accepts at most 64 cursors per subscription.
+      }
+      return cursors;
+    });
   }, [project?.id, hub]);
 
   // ---- persistence and background refresh ----
@@ -1172,9 +1192,9 @@ ${where}`, [
     } finally { switchingChats.current.delete(id); }
   }
   // Closing a chat ends its child process and keeps the transcript for /resume.
-  async function closeChat(id: string, forceAsk = false) {
+  async function closeChat(id: string, { forceAsk = false, fromTab = false } = {}) {
     if (worktreeMergeRunning(id)) return;
-    // A background subagent is always asked about: closing ends it silently otherwise. Sidebar X also asks before an idle chat disappears.
+    // Closing a chat pane with a background subagent asks even when the setting is off.
     const question = bgChats.current.has(id) ? '백그라운드 작업이 실행 중인 채팅을 닫을까요? 작업이 종료됩니다.' : working.has(id) && (forceAsk || settingsRef.current.confirmCloseChat) ? '응답 중인 채팅을 닫을까요? 진행 중인 작업이 중단됩니다.' : forceAsk ? '이 채팅을 닫을까요?' : '';
     // Nothing to ask and no worktree in its last state: the pane goes at once and the server ends the chat behind it (on a phone the close and the
     // worktree check are two round trips to the PC, and ending the child takes up to seconds).
@@ -1187,7 +1207,7 @@ ${where}`, [
       await call('chat/close', { id }).catch(report);
       return;
     }
-    if (!(await keepWorktreeOnClose(id, question))) return;
+    if (!(await keepWorktreeOnClose(id, question, fromTab))) return;
     await finishChatClose(id);
   }
   async function finishChatClose(id: string) {
@@ -1253,9 +1273,9 @@ ${where}`, [
     if (!cached) noteWorktree(id, info);
     return { info: info?.status?.exists === false ? null : info, closed };
   }
-  async function keepWorktreeOnClose(id: string, question: string) {
+  async function keepWorktreeOnClose(id: string, question: string, fromTab: boolean) {
     const { info: kept, closed } = await readClosingWorktree(id, true);
-    if (!kept || (!kept.managed && !worktreeNeedsAttention(kept.status))) return !question || askClose(question);
+    if (!kept || (!kept.managed && !worktreeNeedsAttention(kept.status))) return !question || (fromTab ? askTabClose(question) : askClose(question));
     const { status } = kept;
     const ahead = status?.ahead ?? 0, dirty = status?.dirty ?? 0;
     const needsAttention = worktreeNeedsAttention(status);
@@ -1267,7 +1287,8 @@ ${where}`, [
       !work && (status ? (needsAttention || status.merged) && `${badge.title.split('\n').at(-1)}.` : '현재 Git 상태를 확인하지 못했습니다.'),
       '닫아도 worktree와 브랜치는 남고, 다시 열거나 ‘채팅 worktree 관리’에서 정리할 수 있습니다.'
     ].filter(Boolean).join(' ');
-    const choice = await pick(question ? `${detail}\n${question}` : detail, [
+    const title = [detail, question, fromTab && tabCloseNote()].filter(Boolean).join('\n');
+    const choice = await pick(title, [
       { id: 'keep', label: '닫기 (worktree는 남김)', icon: 'x' },
       ...(needsAttention && can('chat/worktree/merge') ? [{ id: 'merge', label: '원본으로 합치고 닫기…', icon: 'merge' as const }] : []),
       ...(!needsAttention && !closed && kept.managed && idle && can('chat/worktree/remove') ? [{ id: 'release', label: 'worktree 해제하고 닫기', icon: 'trash' as const }] : []),
@@ -1294,7 +1315,9 @@ ${where}`, [
   // Status of a chat for the sidebar: working while it answers, attention while it waits for an approval, done (once) when it finishes.
   function onChatState(id: string, state: ChatState, silent = false) {
     chatStates.current.set(id, state);
-    const before = chatPrev.current.get(id); chatPrev.current.set(id, state.status);
+    // A chat waiting for the user to run a server script (handoff_wait) still works, but on the user: it is marked like a question.
+    const status = state.status === 'working' && state.handoff ? 'attention' : state.status;
+    const before = chatPrev.current.get(id); chatPrev.current.set(id, status);
     noteWorktree(id, worktreeOf(state)); noteTitle(id, state.chatTitle); if ('account' in state) noteAccount(id, state.account);
     if (state.liveTasks?.length) bgChats.current.add(id); else bgChats.current.delete(id);
     onAgentWorking(id, state.status === 'working' || state.status === 'attention');
@@ -1302,13 +1325,13 @@ ${where}`, [
     const cache = state.cache;
     if (!cache) dropCache(id);
     else setCaches(previous => { const old = previous[id]; return old && old.at === cache.at && old.ttl === cache.ttl && old.tokens === cache.tokens && old.compactAt === cache.compactAt && old.compacted?.at === cache.compacted?.at ? previous : { ...previous, [id]: cache }; });
-    if (state.status === 'attention' && before !== 'attention') onAgentEvent(id, 'attention', silent);
-    else if (before === 'attention' && state.status !== 'attention') clearAttention(id);
-    if (state.status === 'idle' && before === 'working') onAgentEvent(id, 'done', silent);
+    if (status === 'attention' && before !== 'attention') onAgentEvent(id, 'attention', silent);
+    else if (before === 'attention' && status !== 'attention') clearAttention(id);
+    if (status === 'idle' && before === 'working') onAgentEvent(id, 'done', silent);
   }
   async function closeTerminal(id: string, forceAsk = false) {
     const leaf = findLeaf(treeOf(id), id);
-    if (leaf?.kind === 'chat') return closeChat(id, forceAsk);
+    if (leaf?.kind === 'chat') return closeChat(id, { forceAsk });
     if (leaf?.kind === 'editor') {
       if (leaf.pinned?.length) return refusePinnedClose(leaf.id, leaf.pinned[0]);
       if (forceAsk && !(await askClose('이 편집기를 닫을까요?'))) return;
@@ -1323,28 +1346,33 @@ ${where}`, [
     removeTerminalPane(id);
     await refresh();
   }
-  async function closePaneTab(tabId: string, forceAsk = false) {
+  async function closePaneTab(tabId: string, skipConfirmation = false) {
     const tab = refs.paneTabs.current.find(item => item.id === tabId); if (!tab) return;
-    const held = leafList(tab.pane).find(leaf => leaf.pinned?.length); if (held) return refusePinnedClose(held.id, held.pinned![0]);
-    if (leafList(tab.pane).some(leaf => leaf.kind === 'chat' && worktreeMergeRunning(leaf.id))) return;
-    if (tab.pane && isLeaf(tab.pane) && tab.pane.kind === 'chat') return closeChat(tab.pane.id, forceAsk || settingsRef.current.confirmCloseChat);
-    if (!(await saveBeforeClose(leafList(tab.pane).flatMap(leaf => leaf.tabs ?? [])))) return;
-    const running = leafList(tab.pane).filter(leaf => leaf.kind !== 'editor' && refs.project.current?.terminals.some(terminal => terminal.id === leaf.id && !terminal.exited));
-    const chats = leafList(tab.pane).filter(leaf => leaf.kind === 'chat');
-    // Chats with work left in their worktree: one question for the tab (the worktrees stay; the palette lists them).
-    const worktreeStatuses = await Promise.all(chats.map(leaf => readClosingWorktree(leaf.id, true)));
-    const unmerged = worktreeStatuses.flatMap(({ info }) => info && worktreeNeedsAttention(info.status) ? [info.branch] : []);
-    if (unmerged.length && !(await askClose(`이 탭의 채팅 ${unmerged.length}개의 worktree에 확인할 작업이 있습니다(${unmerged.join(', ')}). 닫아도 worktree와 브랜치는 남고 ‘채팅 worktree 관리’에서 정리할 수 있습니다. 닫을까요?`))) return;
-    // Busy: answering, waiting for an approval, or running a background subagent. Background work is asked about whatever the setting says.
-    const busy = chats.filter(leaf => working.has(leaf.id) || bgChats.current.has(leaf.id)).length, background = chats.some(leaf => bgChats.current.has(leaf.id));
-    if (forceAsk || (running.length && settingsRef.current.confirmClose) || (chats.length && settingsRef.current.confirmCloseChat) || background) {
-      const closing = [running.length && `실행 중인 터미널 ${running.length}개`, chats.length && `채팅 ${chats.length}개`].filter(Boolean).join('와 ');
-      const detail = [busy && `응답 중이거나 백그라운드 작업이 있는 채팅 ${busy}개는 작업이 중단됩니다.`, chats.length && '닫은 채팅은 /resume으로 다시 열 수 있습니다.'].filter(Boolean).join(' ');
-      const head = `‘${tabLabel(tab)}’ 탭을 닫을까요?`;
-      if (!(await askClose(closing ? `${head} ${closing}가 닫힙니다.${detail ? ` ${detail}` : ''}` : head))) return;
+    const panes = leafList(tab.pane);
+    const held = panes.find(leaf => leaf.pinned?.length); if (held) return refusePinnedClose(held.id, held.pinned![0]);
+    const chats = panes.filter(leaf => leaf.kind === 'chat');
+    if (chats.some(leaf => worktreeMergeRunning(leaf.id))) return;
+    if (tab.pane && isLeaf(tab.pane) && tab.pane.kind === 'chat') {
+      return skipConfirmation ? finishChatClose(tab.pane.id) : closeChat(tab.pane.id, { forceAsk: true, fromTab: true });
     }
-    for (const leaf of leafList(tab.pane)) if (leaf.kind === 'chat') { await call('chat/close', { id: leaf.id }).catch(report); chatBus.current.delete(leaf.id); chatPrev.current.delete(leaf.id); }
-    for (const leaf of leafList(tab.pane)) if (leaf.kind !== 'editor' && refs.project.current?.terminals.some(terminal => terminal.id === leaf.id)) await call('terminal/close', { id: leaf.id });
+    if (!skipConfirmation) {
+      const terminals = refs.project.current?.terminals;
+      const running = panes.filter(leaf => leaf.kind !== 'editor' && terminals?.some(terminal => terminal.id === leaf.id && !terminal.exited)).length;
+      const worktreeStatuses = await Promise.all(chats.map(leaf => readClosingWorktree(leaf.id, true)));
+      const unmerged = worktreeStatuses.flatMap(({ info }) => info && worktreeNeedsAttention(info.status) ? [info.branch] : []);
+      const busy = chats.filter(leaf => working.has(leaf.id) || bgChats.current.has(leaf.id)).length;
+      const closing = [running && `실행 중인 터미널 ${running}개`, chats.length && `채팅 ${chats.length}개`].filter(Boolean).join('와 ');
+      const head = `‘${tabLabel(tab)}’ 탭을 닫을까요?`;
+      const message = [head, closing && `${closing}가 닫힙니다.`,
+        busy && `응답 중이거나 백그라운드 작업이 있는 채팅 ${busy}개는 작업이 중단됩니다.`,
+        chats.length && '닫은 채팅은 /resume으로 다시 열 수 있습니다.',
+        unmerged.length && `확인할 작업이 있는 worktree(${unmerged.join(', ')})와 브랜치는 남고 ‘채팅 worktree 관리’에서 정리할 수 있습니다.`
+      ].filter(Boolean).join(' ');
+      if (!(await askTabClose(message))) return;
+    }
+    if (!(await saveBeforeClose(panes.flatMap(leaf => leaf.tabs ?? [])))) return;
+    for (const leaf of chats) { await call('chat/close', { id: leaf.id }).catch(report); chatBus.current.delete(leaf.id); chatPrev.current.delete(leaf.id); }
+    for (const leaf of panes) if (leaf.kind !== 'editor' && refs.project.current?.terminals.some(terminal => terminal.id === leaf.id)) await call('terminal/close', { id: leaf.id });
     // The final tab stays open and empty, showing the launcher.
     if (refs.paneTabs.current.length < 2) { commitTab(tabId, null); setFocusLeaf(''); setZoom(''); await refresh(); return; }
     commitTab(tabId, null); dropEmptyTab(tabId); await refresh();
@@ -1643,15 +1671,22 @@ ${where}`, [
       if (!refs.project.current || !refs.active.current || event.isComposing) return;
       if (document.querySelector('.tour, .feedback-capture')) return; // the tutorial's practice keys must not touch real projects; a capture in progress owns the keys
       const inTerminal = event.target instanceof Element && event.target.closest('.xterm');
-      const command = refs.commands.current.find(item => item.keys && matches(item.keys, event) && (!item.when || item.when(event)));
-      if (!command) return;
+      const commands = refs.commands.current;
+      const command = commands.find(item => item.keys && matches(item.keys, event) && (!item.when || item.when(event)));
+      const bypass = !command && tabCloseBypassKey(commands);
+      const skipConfirmation = Boolean(bypass && matches(bypass, event));
+      const id = skipConfirmation ? 'closeTab' : command?.id;
+      if (!id) return;
       // A dialog keeps the keys to itself, except the feedback capture, which is how a dialog gets into a screenshot.
-      if ((document.querySelector('dialog[open]') || document.querySelector('.quick')) && command.id !== 'feedbackCapture') return;
+      if ((document.querySelector('dialog[open]') || document.querySelector('.quick')) && id !== 'feedbackCapture') return;
       // In a terminal, plain Ctrl+key stays with the shell unless the key is meant to work there or the user said so (settings.termKeys, per key).
-      if (inTerminal && !appKeyInTerminal(settingsRef.current, command.id, event)) return;
+      if (inTerminal && !appKeyInTerminal(settingsRef.current, id, event)) return;
       // In the editor (and in any text field on macOS) a plain Ctrl+letter is the field's own key, e.g. Monaco's Ctrl+D.
       if (!inTerminal && keyBelongsToField(event, keyPlace(event.target), mac)) return;
-      event.preventDefault(); event.stopPropagation(); run(async () => command.run());
+      event.preventDefault(); event.stopPropagation();
+      if (id === 'closeTab' && event.repeat) return;
+      if (skipConfirmation) run(() => closePaneTab(refs.activeTab.current, true));
+      else if (command) run(async () => command.run());
     };
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
@@ -1666,6 +1701,8 @@ ${where}`, [
   // 상단 바 줄이기(use-bar-fit.ts): 창 버튼 밑으로 오른쪽 버튼 묶음이 넘치지 않게 한다.
   const topBar = useRef<HTMLElement>(null);
   useBarFit(topBar, !compactHeader, Boolean(project));
+  // The phone's tab strip keeps the tab in use in view (the strip scrolls sideways).
+  useEffect(() => { topBar.current?.querySelector('.m-tab.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }, [activeTab, paneTabs.length]);
   // 상태바 접기: 훅이라 아래의 `!project` 조기 반환보다 위에 둔다(프로젝트가 열려 상태바가 생기면 그때 붙는다).
   const statusBar = useRef<HTMLElement>(null), foldedStatus = useStatusFit(statusBar, statusLayout(settings).right.filter(id => settings.statusItems.includes(id)), Boolean(project));
   // The one-time cards wait their turn (notices.ts) and are drawn in the dock strip below the workspaces (main.tsx): none covers a button or another card.
@@ -1744,7 +1781,11 @@ ${where}`, [
     onAgentWorking, onAgentResolved: clearAttention, onTitle, editor: editorCtx, chat: chatCtx
   };
 
-  if (!project) return <main className="app loading" hidden={!active}><ErrorToast scope={root} active={active} />{openError && <div className="open-failed"><p>프로젝트를 열지 못했습니다: {openError}</p><button onClick={open}>다시 시도</button></div>}{quickDialog}</main>;
+  useEffect(() => {
+    if (active && (project || openError)) phoneScreenReady();
+  }, [active, project, openError]);
+
+  if (!project) return <main className="app loading" hidden={!active}><ErrorToast scope={root} active={active} />{openError && <div className="open-failed"><p>프로젝트를 열지 못했습니다: {openError}</p><button onClick={open}>다시 시도</button></div>}{!openError && remoteClient === 'phone' && <p role="status" className="remote-boot">프로젝트를 불러오는 중…</p>}{quickDialog}</main>;
 
   const noGit = project.repositories.length === 0;
   const gitRepository = project.repositories.find(repo => repo.id === gitRepositoryId);
@@ -1803,11 +1844,11 @@ ${where}`, [
   // terminal whose agent CLI is running (the project's CLI login). An editor, a plain shell or a launcher has none, so the last one shown stays
   // (opening a file must not make the chip vanish); before any, nothing is shown.
   const focusLeaf = findLeaf(activePane(), focus);
-  const focusProvider: Usage['provider'] | undefined = focusLeaf?.kind === 'chat' ? focusLeaf.agent ?? 'claude' : focusLeaf && isTerminal(focusLeaf) ? agentOf(focusLeaf.id) : undefined;
+  const focusProvider: Usage['provider'] | undefined = focusLeaf?.kind === 'chat' ? focusLeaf.agent ?? 'claude' : focusLeaf && isTerminal(focusLeaf) ? agentOf(focusLeaf.id) as Usage['provider'] | undefined : undefined;
   if (focusProvider) refs.lastUsage.current = { provider: focusProvider, ...(focusLeaf?.kind === 'chat' && { chat: focusLeaf.id }) };
   const usageNow = refs.lastUsage.current, usageChat = usageNow?.chat ? chatAccountInfo[usageNow.chat] : undefined;
   const activeUsage = usageNow && settings.statusItems.includes(`${usageNow.provider}usage`) ? usageNow.provider : undefined;
-  const usageAccount = (provider: Usage['provider']): { account?: string; accountInfo?: ChatAccount } => activeUsage === provider && usageChat && usageChat.kind !== 'missing' ? { ...(usageChat.id !== 'cli' && { account: usageChat.id }), accountInfo: usageChat } : {};
+  const usageAccount = (provider: Usage['provider']): { account?: string; accountInfo?: ChatAccount; chatId?: string } => activeUsage === provider && usageNow?.chat && usageChat?.kind !== 'missing' ? { ...(usageChat && usageChat.id !== 'cli' && { account: usageChat.id }), ...(usageChat && { accountInfo: usageChat }), chatId: usageNow.chat } : {};
   const statusNodes: Record<string, ReactNode> = {
     // Healthy is the normal case, so it shows nothing; only a dropped server connection appears, with words.
     connection: (connection !== '연결됨' || clipboardShare) && <>{connection !== '연결됨' && <span className="conn" role="status"><Icon name="wifi" size={13} />{connection}</span>}<RemoteClipButton connection={connection} /></>,
@@ -1819,6 +1860,7 @@ ${where}`, [
     claudeusage: activeUsage === 'claude' && <UsageStat provider="claude" {...usageAccount('claude')} colors={settings.usageColors} projectId={project.id} active={active} showSession={settings.claudeSession} refresh={settings.usageRefresh} meters={settings.usageShown.claude} style={settings.usageStyle} />,
     codexusage: activeUsage === 'codex' && <UsageStat provider="codex" {...usageAccount('codex')} colors={settings.usageColors} projectId={project.id} active={active} showSession refresh={settings.usageRefresh} meters={settings.usageShown.codex} style={settings.usageStyle} />,
     cursorusage: activeUsage === 'cursor' && <UsageStat provider="cursor" {...usageAccount('cursor')} colors={settings.usageColors} projectId={project.id} active={active} showSession refresh={settings.usageRefresh} meters={settings.usageShown.cursor} style={settings.usageStyle} />,
+    grokusage: activeUsage === 'grok' && <UsageStat provider="grok" {...usageAccount('grok')} colors={settings.usageColors} projectId={project.id} active={active} showSession refresh={settings.usageRefresh} meters={settings.usageShown.grok} style={settings.usageStyle} />,
     // Only the project on screen: every open project keeps its status bar mounted (hidden), and each would otherwise poll and tick.
     wakatime: settings.wakatime && active && <WakaTimeStat />,
     clock: active && <Clock hour12={settings.clock12h} seconds={settings.clockSeconds} />,
@@ -1841,11 +1883,11 @@ ${where}`, [
     {menuOpen && <><button className="context-dismiss" aria-label="메뉴 닫기" tabIndex={-1} onClick={closeLauncherMenu} />
       <LauncherMenu mode={settings.defaultMode} items={launchers} nudge={settings.chatTipPending} consoles={tabPlugins(pluginsState?.plugins).map(({ plugin, command, detail }) => ({ id: plugin.id!, name: plugin.name, icon: <PluginIcon plugin={plugin} size={18} />, command, detail }))} onModeChange={onModeChange} onClose={closeLauncherMenu} onLaunch={command => { closeLauncherMenu(); run(() => launch(command, 'tab')); }} /></>}
   </div>;
-  const settingsButton = <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : cliUpdates ? '설정 (CLI 업데이트 가능)' : '설정'} dot={pluginUpdates > 0 || cliUpdates > 0} keys={showAppKey(appKeysOf(settings), 'settings')} className="bar-icon" onClick={onOpenSettings} />;
+  const settingsButton = <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : '설정'} count={pluginUpdates} keys={showAppKey(appKeysOf(settings), 'settings')} className="bar-icon" onClick={onOpenSettings} />;
   const panelActions = <>
     <button className={`bar-button ${!noGit && gitOpen ? 'on' : ''}`} data-tip={noGit ? 'Git 저장소가 없습니다.' : `Git 커밋 그래프 (${showAppKey(appKeysOf(settings), 'gitLog')})`} aria-label="Git 커밋 그래프" aria-disabled={noGit || undefined} disabled={compactHeader && noGit} aria-pressed={noGit ? undefined : gitOpen} style={noGit ? { opacity: 0.4, cursor: 'default', background: 'transparent', color: 'var(--muted)' } : undefined} onPointerEnter={noGit ? undefined : preloadMonaco} onFocus={noGit ? undefined : preloadMonaco} onClick={() => { if (noGit) setGitNote(true); else toggleGit(); }}>
       <Icon name="graph" />{compactHeader && <span>Git 커밋 그래프{noGit && <small>Git 저장소 없음</small>}</span>}{!compactHeader && (git.additions > 0 || git.deletions > 0) && <span className="diffstat"><ins>+{git.additions}</ins><del>−{git.deletions}</del></span>}</button>{!compactHeader && gitNote && noGit && <span className="bar-note" role="status">Git 저장소가 없는 폴더예요. 터미널에서 git init 을 하면 커밋 그래프를 쓸 수 있어요.</span>}
-    <button className={`bar-button ${feedbackOpen && !errorsOpen ? 'on' : ''}`} data-tip={`${withKey('피드백 요청', showAppKey(appKeysOf(settings), 'feedback'))}${newsCount ? ', 처리 상태가 바뀐 피드백이 있어요' : ''}`} aria-label="피드백 요청" aria-pressed={feedbackOpen && !errorsOpen} onClick={toggleFeedback}><Icon name="feedback" />{compactHeader && <span>피드백 요청</span>}{newsCount > 0 && <i className="feedback-dot bar-news" aria-hidden="true" />}</button>
+    <button className={`bar-button ${feedbackOpen && !errorsOpen ? 'on' : ''}`} data-tip={`${withKey('피드백 요청', showAppKey(appKeysOf(settings), 'feedback'))}${newsCount ? ', 처리 상태가 바뀐 피드백이 있어요' : ''}`} aria-label="피드백 요청" aria-pressed={feedbackOpen && !errorsOpen} onClick={toggleFeedback}><Icon name="feedback" />{compactHeader && <span>피드백 요청</span>}{newsCount > 0 && <i className="feedback-dot bar-news bar-count" aria-hidden="true">{newsCount > 99 ? '99+' : newsCount}</i>}</button>
     {onOpenRemotePc && <button className="bar-button" data-tip="다른 PC에 접속" aria-label="다른 PC에 접속" onClick={onOpenRemotePc}><Icon name="laptop" />{compactHeader && <span>다른 PC에 접속</span>}</button>}
     {headerPlugins.map(plugin => <button key={plugin.id} className={`bar-button ${pluginShown?.id === plugin.id ? 'on' : ''}`} data-tip={`플러그인: ${plugin.name}`} aria-label={plugin.name} aria-pressed={pluginShown?.id === plugin.id} onClick={() => togglePlugin(plugin.id!)}><PluginIcon plugin={plugin} />{compactHeader && <span>{plugin.name}</span>}</button>)}
     <ErrorTabButton scope={root} pressed={errorsOpen} onClick={toggleErrors} showLabel={compactHeader} />
@@ -1854,16 +1896,21 @@ ${where}`, [
   return <main className={`app ${settings.dimInactivePanes ? 'dim-inactive' : ''}`} hidden={!active}>
     <header className="tabbar" data-feedback-region="상단 바" ref={topBar} data-mobile={compactHeader || undefined}>
       {compactHeader ? <>
-        <div className="m-title">
-          <span className="m-title-name">{projectName}</span>
-          <span className="m-title-sub"><Icon name="branch" size={11} />{git.branch || '브랜치 없음'}<i aria-hidden="true">, </i>{shortPath(project.root)}</span>
-        </div>
+        {/* The two things used most stay on the bar: the sidebar button (projects and all tabs) and this project's tabs (a tap switches). */}
+        {mobile ? <button type="button" className="icon-btn bar-icon m-project" aria-label={`프로젝트와 탭 목록 (지금 ${projectName})`} onClick={() => setDrawer(true)}><Icon name="panelLeft" /></button>
+          : <div className="m-title"><span className="m-title-name">{projectName}</span></div>}
+        <nav className="m-tabs" role="tablist" aria-label="탭">
+          {(JSON.parse(tabInfo) as TabInfo[]).map(tab => <button key={tab.id} type="button" role="tab" aria-selected={tab.id === activeTab} className={`m-tab ${tab.id === activeTab ? 'on' : ''}`} data-agent={tab.agent} data-agent-state={tab.asking ? 'asking' : tab.attention ? 'attention' : tab.working ? 'working' : undefined} onClick={() => selectTab(tab.id)}>
+            <span className="folder-tab-mark" aria-hidden="true"><Icon name={tab.kind === 'launcher' ? 'plus' : tab.agent || (tab.kind === 'chat' ? 'claude' : 'terminal')} size={13} /></span>
+            <span className="m-tab-label">{tab.label}</span>
+            {tab.asking ? <span className="question-alert" role="img" aria-label="응답 필요"><Icon name="alert" size={13} /></span> : tab.attention ? <i className="attn-dot" aria-label="확인 필요" /> : tab.working ? <i className="m-working" aria-label="작업 중" /> : null}
+          </button>)}
+        </nav>
         {newTabButton}
         <button type="button" className="icon-btn bar-icon mobile-tools-toggle" aria-label="작업 메뉴" popoverTarget={mobileTools}><Icon name="menu" /></button>
-        {settingsButton}
         <nav id={mobileTools} className="menu mobile-tools" popover="auto" aria-label="작업 메뉴"
           onClickCapture={event => { if ((event.target as Element).closest('button:not(:disabled)')) event.currentTarget.hidePopover(); }}>
-          {mobile && <button type="button" className="bar-button" onClick={() => setDrawer(true)}><Icon name="panelLeft" /><span>프로젝트와 탭</span></button>}
+          <button type="button" className="bar-button" onClick={onOpenSettings}><Icon name="settings" /><span>설정{pluginUpdates > 0 && <small>{`플러그인 업데이트 ${pluginUpdates}개`}</small>}</span>{pluginUpdates > 0 && <i className="feedback-dot bar-news bar-count" aria-hidden="true">{pluginUpdates}</i>}</button>
           <button type="button" className="bar-button" onClick={() => run(openPalette)}><Icon name="search" /><span>명령 팔레트</span></button>
           {!readOnly && <button type="button" className="bar-button" onClick={() => setMenuOpen(true)}><Icon name="plus" /><span>새 탭 종류 선택</span></button>}
           <button type="button" className="bar-button" aria-pressed={treeOpen} onClick={() => setTreeOpen(value => !value)}><Icon name="folderOpen" /><span>프로젝트 파일 트리</span></button>
@@ -1887,7 +1934,7 @@ ${where}`, [
       {center}{rightOpen && rightPanel}{!settings.gitLogDock && gitDrawer}
     </div></SchedRootContext.Provider>
     {settings.gitLogDock && gitDrawer}
-{mobile ? <MobileStatus accountOf={provider => usageAccount(provider).account} activeProvider={activeUsage} settings={settings} projectId={project.id} active={active} connection={connection} branch={git.branch} onBranch={() => run(switchBranch)} />
+{mobile ? <MobileStatus accountOf={provider => { const { account, chatId } = usageAccount(provider); return { account, chatId }; }} activeProvider={activeUsage} settings={settings} projectId={project.id} active={active} connection={connection} branch={git.branch} onBranch={() => run(switchBranch)} />
       : <footer className="statusbar" data-feedback-region="상태바" ref={statusBar}>
       <div className="status-left">{layout.left.filter(shown).map(id => <Fragment key={id}>{statusNodes[id]}</Fragment>)}</div>
       <div className="status-right">{schedHere && <QuickBar state={sched.state} where="status" roots={schedRoots} />}{schedHere && !mobile && <WidgetToggle state={sched.state} roots={schedRoots} />}{reviewCount > 0 && <button className="feedback-badge" title="검토할 피드백 초안, 피드백 요청 열기" aria-label={`검토할 피드백 초안 ${reviewCount}개`} onClick={showFeedback}><Icon name="feedback" size={13} />{reviewCount}</button>}<PluginBadges onOpen={onOpenPlugins} />{layout.right.filter(shown).map(id => <StatusSlot key={id} id={id}>{statusNodes[id]}</StatusSlot>)}<StatusMore ids={foldedStatus} labels={statusLabels} nodes={statusNodes} /></div>
@@ -1897,7 +1944,7 @@ ${where}`, [
     {chatCard.mounted && createPortal(<aside className="chat-mode-tip notice-card" aria-label="Chat 모드 안내" data-closing={chatCard.closing || undefined}>
       <img src="/chat-mode-preview.png" alt="Chat 모드에서 도구 실행, 코드 변경 diff, 결과 요약이 대화로 정리된 화면" width="960" height="632" />
       <div className="chat-mode-tip-body">
-        <strong>{{ claude: 'Claude', codex: 'Codex', cursor: 'Cursor' }[agentOf(focus) ?? 'claude']}를 Chat으로 써 보세요</strong>
+        <strong>{{ claude: 'Claude', codex: 'Codex', cursor: 'Cursor', grok: 'Grok Build' }[agentOf(focus) ?? 'claude']}를 Chat으로 써 보세요</strong>
         <p>요청과 코드 변경을 대화 화면에서 한눈에 봐요. CLI로는 언제든 돌아올 수 있어요.</p>
         <div className="chat-mode-tip-actions">
           <button className="primary" onClick={() => run(() => launch(`ade:chat:${agentOf(focus)}`, 'tab'))}>Chat으로 열기<Icon name="arrowRight" size={14} /></button>

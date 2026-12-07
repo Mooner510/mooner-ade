@@ -17,7 +17,7 @@ test('shortcut overrides, defaults, punctuation and modifier conflicts', async t
   t.after(() => rm(directory, { recursive: true, force: true }));
   const outfile = join(directory, 'keys.cjs');
   await build({ stdin: { contents: `export * from './shortcuts'; export { chatKey, chatKeyDefs, validCombo } from './chat-model';`, resolveDir }, bundle: true, platform: 'node', format: 'cjs', outfile });
-  const { appKey, appKeyDefs, chatKey, chatKeyDefs, defaultKeys, normalizeCombo, matches, combosOverlap, showAppKey, validCombo, appKeyInTerminal, appKeyInTerminalByDefault } = require(outfile);
+  const { appKey, appKeyDefs, chatKey, chatKeyDefs, defaultKeys, normalizeCombo, matches, combosOverlap, showAppKey, validCombo, appKeyInTerminal, appKeyInTerminalByDefault, tabCloseBypassKey } = require(outfile);
   const key = (code, modifiers = {}) => ({ code, key: code, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...modifiers });
   assert.equal(new Set(appKeyDefs.map(def => def.id)).size, appKeyDefs.length);
   // The defaults differ by platform (the third argument): ⌘T / ⌘W / ⌘D / ⌘1…9 / ⌘⇧]/[ on a Mac, the Ctrl+Shift family elsewhere.
@@ -28,6 +28,10 @@ test('shortcut overrides, defaults, punctuation and modifier conflicts', async t
   assert.deepEqual(['splitRight', 'splitDown'].map(id => appKey({}, id, true)), ['meta+d', 'meta+shift+d']);
   assert.deepEqual(['closeTab', 'toggleProjects', 'nextTab', 'prevTab', 'nextTab2'].map(id => appKey({}, id, true)), ['meta+w', 'meta+b', 'meta+shift+]', 'meta+shift+[', '']);
   assert.deepEqual(['closeTab', 'toggleProjects', 'nextTab', 'prevTab', 'nextTab2'].map(id => appKey({}, id, false)), ['mod+shift+w', 'mod+alt+b', '', '', 'ctrl+pagedown']);
+  for (const [keys, bypass] of [['ctrl+w', 'ctrl+shift+w'], ['meta+w', 'meta+shift+w'], ['mod+shift+w', 'mod+alt+shift+w'], ['ctrl+f4', 'ctrl+shift+f4'], ['ctrl+alt+shift+w', undefined], ['', undefined]]) {
+    assert.equal(tabCloseBypassKey([{ id: 'closeTab', keys }]), bypass);
+  }
+  assert.equal(tabCloseBypassKey([{ id: 'closeTab', keys: 'meta+w' }, { id: 'closePane', keys: 'mod+shift+w' }]), undefined);
   assert.equal(appKey({}, 'project9', false), 'mod+alt+9');
   assert.equal(appKey({}, 'project9', true), 'meta+9');
   // Keys given up: nothing is bound by default on either platform (the palette still runs them).

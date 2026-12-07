@@ -8,6 +8,7 @@ import { copyText } from './toast';
 import { recordCopy, registerSendSource, requestSendToChat } from './send-to-chat';
 import type { SendPayload } from './chat-send';
 import { useActionKeys } from './shortcuts';
+import { cachedCall, dataSaver, isRemote } from './transport';
 
 type Entry = { name: string; folder: boolean };
 type Move = { from: string; to: string };
@@ -110,7 +111,7 @@ function Directory({ path, depth, ctx }: { path: string; depth: number; ctx: Tre
     const unsubscribe = watch(paths => {
       if (!paths.length || paths.some(changed => changed === path || parentOf(changed) === path || path.startsWith(`${changed}/`))) void load();
     });
-    const timer = setInterval(() => { if (!document.hidden) void load(); }, 60_000); // fs events already reload it; each open folder's poll is only a safety net
+    const timer = dataSaver ? undefined : setInterval(() => { if (!document.hidden) void load(); }, 60_000); // fs events already reload it; each open folder's poll is only a safety net (none while data saving: it loads when opened and on "새로고침")
     return () => { live = false; unsubscribe(); clearInterval(timer); };
   }, [path, visible, watch, call, prefetched]);
   return <div role="group">
@@ -160,7 +161,8 @@ export function ProjectTree({ projectId, root, visible, open, expanded, setExpan
       if (running) { again = true; return; }
       running = true;
       try {
-        const { states } = await call<{ states: GitStates }>('files/git-status', {});
+        // A remote device holding the last answer gets `unchanged` back while nothing changed, so a poll costs a few bytes (transport.ts cachedCall).
+        const { states } = await (isRemote ? cachedCall<{ states: GitStates }>('files/git-status', { projectId }, { projectId }) : call<{ states: GitStates }>('files/git-status', {}));
         if (live) setGitStates(previous => JSON.stringify(previous) === JSON.stringify(states) ? previous : states);
       } catch { /* colours are decoration: an unreadable status just leaves the names plain */ }
       finally {
@@ -170,9 +172,10 @@ export function ProjectTree({ projectId, root, visible, open, expanded, setExpan
     };
     void load();
     const unsubscribe = watch(() => void load());
-    const timer = setInterval(() => { if (!document.hidden) void load(); }, 60_000); // fs and git events already reload it; the poll is a safety net
+    // Data saving: no poll (a remote device gets no file events either), so the colours are read when shown, when git reports a change and on "새로고침".
+    const timer = dataSaver ? undefined : setInterval(() => { if (!document.hidden) void load(); }, 60_000); // fs and git events already reload it; the poll is a safety net
     return () => { live = false; unsubscribe(); clearInterval(timer); };
-  }, [visible, open, gitColors, call, watch, gitTick]);
+  }, [visible, open, gitColors, call, watch, gitTick, projectId]);
   const toggle = (path: string) => {
     expansion.current?.abort();
     const next = new Set(expanded);
@@ -394,8 +397,9 @@ export function ProjectTree({ projectId, root, visible, open, expanded, setExpan
       { label: '이름 바꾸기…', icon: 'edit', keys: 'F2', disabled: real.length !== 1, run: () => void rename(real[0]) },
       { label: '삭제…', icon: 'trash', keys: mac ? '⌘⌫' : 'Delete', danger: true, disabled: !real.length, run: () => void remove(real) },
       'separator',
-      !!lone && { label: mac ? 'Finder에서 보기' : '파일 관리자에서 보기', icon: 'folderOpen', run: () => void attempt(async () => { await call('ide/open', { ide: 'files', path: lone.path }); }) },
-      !!lone && { label: '다른 프로그램에서 열기…', icon: 'externalLink', run: () => host.openWith(lone.path, lone.folder) },
+      // Out of sight of a remote device: the file manager and other programs open on the host computer.
+      !!lone && !isRemote && { label: mac ? 'Finder에서 보기' : '파일 관리자에서 보기', icon: 'folderOpen', run: () => void attempt(async () => { await call('ide/open', { ide: 'files', path: lone.path }); }) },
+      !!lone && !isRemote && { label: '다른 프로그램에서 열기…', icon: 'externalLink', run: () => host.openWith(lone.path, lone.folder) },
       { label: '새로고침', icon: 'refresh', run: () => host.changed([]) }
     ];
   };

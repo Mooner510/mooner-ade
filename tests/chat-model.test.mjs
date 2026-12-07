@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { agentsOf, planSections, autoDenial, emptyPick, isResultText, pickOption, pickOther, processGroups, toolRuns, isHandoffWait, handoffRunLine, questionAnswers, questionsAnswered, toolSummary, toolLabel, artifactsOf, classifyArtifactUrl, awaitingTools, approvalAgents, keepAgents, enqueueSendNow } from '../apps/web/src/chat-model.ts';
-import { contextEnds, contextGauge, contextPercent, contextReported, cursorSettingName, effortLabel, effortLevel, emptyView, fillFormat, fromReplay, cursorModelGroups, isChatSlashCommand, isCursorEffort, isCursorSwitch, modelDisplayName, modelAppearance, modelProvider, modelColor, modelQuickDefaults, modelQuickRows, modelRows, modelValue, parseChatSlashCommand, parseContextSetting, partialToolInput, permissionLabel, permissionModeColor, reduce, ro, settingsLine, shortModel, withSettingChange, hasStarted, turnAllowsMessageActions, turnDoneParts, turnTokenRows } from '../apps/web/src/chat-model.ts';
+import { contextEnds, contextWindow, contextGauge, contextPercent, contextReported, cursorSettingName, effortLabel, effortLevel, emptyView, fillFormat, fromReplay, cursorModelGroups, isChatSlashCommand, isCursorEffort, isCursorSwitch, modelDisplayName, modelAppearance, modelProvider, modelColor, modelQuickDefaults, modelQuickRows, modelRows, cvpActive, modelValue, parseChatSlashCommand, parseContextSetting, partialToolInput, permissionLabel, permissionModeColor, reduce, ro, settingsLine, shortModel, withSettingChange, hasStarted, turnAllowsMessageActions, turnDoneParts, turnTokenRows } from '../apps/web/src/chat-model.ts';
 
 const tool = id => ({ type: 'tool_use', id, name: 'Bash', input: {} }), say = text => ({ type: 'text', text });
 const flow = (...entries) => entries.map(entry => typeof entry === 'string' ? { block: say(entry), sub: false } : entry);
@@ -281,8 +281,28 @@ test('cursor names its modes 에이전트, 계획, 질문; other agents keep 기
   assert.equal(permissionLabel('default'), '기본');
 });
 
+test('Mythos ranks above Fable and, only on an account whose list offers Mythos, CVP-covered models carry the CVP tag', () => {
+  const entry = (id, name, family, main = false) => ({ id, name, family, window: 1000000, main });
+  const base = [entry('claude-fable-5-2', 'Fable 5.2', 'fable', true), entry('claude-opus-5-5', 'Opus 5.5', 'opus', true), entry('claude-opus-4-8', 'Opus 4.8', 'opus'), entry('claude-sonnet-5-5', 'Sonnet 5.5', 'sonnet', true), entry('claude-sonnet-5', 'Sonnet 5', 'sonnet'), entry('claude-haiku-5-5', 'Haiku 5.5', 'haiku', true)];
+  assert.equal(cvpActive(base), false);
+  assert.ok(modelRows(base, {}).every(row => row.cvp === false));
+  const withMythos = [...base, entry('claude-mythos-5-1', 'Mythos 5.1', 'mythos'), entry('claude-mythos-5-2', 'Mythos 5.2', 'mythos', true)];
+  assert.equal(cvpActive(withMythos), true);
+  const rows = modelRows(withMythos, {});
+  assert.deepEqual(rows.slice(0, 4).map(row => row.label), ['Mythos 5.2', 'Mythos 5.1', 'Fable 5.2', 'Opus 5.5']);
+  assert.deepEqual(rows.filter(row => row.cvp).map(row => row.label).sort(), ['Mythos 5.1', 'Mythos 5.2', 'Opus 5.5', 'Sonnet 5.5']);
+  assert.equal(modelColor('claude-mythos-5-2'), 'var(--model-mythos)');
+  assert.notEqual(modelColor('claude-mythos-5-2'), modelColor('claude-fable-5-2'));
+  assert.equal(shortModel('claude-mythos-5-2'), 'Mythos 5.2');
+  assert.equal(modelDisplayName('claude-mythos-5-2'), 'Claude Mythos 5.2');
+  assert.equal(modelProvider('claude-mythos-5-2')?.id, 'anthropic');
+  assert.equal(contextWindow('claude-mythos-5-2'), 1_000_000);
+  // A catalog row without a family (Cursor, Codex) never reads as Mythos or CVP.
+  assert.equal(cvpActive([entry('claude-mythos-5-2', 'Mythos 5.2', '')]), false);
+});
+
 test('every model family has its own color and unknown models have none', () => {
-  const families = ['fable', 'opus', 'sonnet', 'haiku', 'astra', 'sol', 'terra', 'luna'];
+  const families = ['mythos', 'fable', 'opus', 'sonnet', 'haiku', 'astra', 'sol', 'terra', 'luna'];
   assert.equal(new Set(families.map(name => modelColor(`claude-${name}-5-1`))).size, families.length);
   assert.equal(modelColor('sonnet[1m]'), 'var(--model-sonnet)');
   assert.equal(modelColor('claude-console-1'), undefined);
@@ -715,6 +735,14 @@ test('a plan splits into its ## sections; the # line is its title and fenced cod
 test('MCP tools: readable label and summary instead of raw JSON', () => {
   assert.equal(toolLabel('mcp__claude_ai_Claude_Docs__update'), 'Claude Docs: update');
   assert.equal(toolLabel('Bash'), 'Bash');
+  // Cursor names an MCP tool without the prefix; underscores read as spaces, titles with a space stay as they are.
+  assert.equal(toolLabel('scheduler__sched_list'), 'Scheduler: sched list');
+  assert.equal(toolLabel('mcp__mooner_server__handoff_wait'), 'Mooner server: handoff wait');
+  assert.equal(toolLabel('oneauth-dev__oneauth_guide'), 'Oneauth dev: oneauth guide');
+  assert.equal(toolLabel('Read File'), 'Read File');
+  assert.equal(toolSummary('scheduler__sched_list', { variant: 'MCPTool', tool_name: 'scheduler__sched_list', tool_input: {}, description: 'scheduler__sched_list' }), '');
+  assert.equal(toolSummary('scheduler__sched_list', { variant: 'MCPTool', tool_input: { query: 'daily' }, description: 'scheduler__sched_list' }), 'daily');
+  assert.equal(toolLabel('__proto__'), '__proto__');
   assert.equal(toolSummary('mcp__claude_ai_Claude_Docs__guide', { items: ['topic.index', 'topic.editing'] }), 'topic.index, topic.editing');
   assert.equal(toolSummary('mcp__claude_ai_Claude_Docs__batch', { container: { kind: 'project', create: { name: '작업 내용' } } }), '작업 내용');
   assert.equal(toolSummary('mcp__x__update', { ref: { id: 'a' }, payload: { ops: [{ with: { from: { content: '## 개요\n본문' } } }] } }), '개요 본문');

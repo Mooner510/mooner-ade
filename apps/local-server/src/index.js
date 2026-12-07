@@ -41,8 +41,9 @@ import { listCliSessions, importCliSession, defaultClaudeDir } from './cli-sessi
 import { importCursorCliSession, readCodexConversation, readCursorConversation } from './cli-conversations.js';
 import { cursorConfigDir, forkCursorSession, listCursorSessions } from './cursor-sessions.js';
 import { createCursorModelCache } from './cursor-model-cache.js';
+import { pickGrokModelList, readGrokInstalledCatalog } from './grok-models.js';
 import { readSessionStats, sessionFiles, withSubagents } from './chat-stats.js';
-import { chatFolder, openChatSession, listChatSessions, listCommands, collectCommandMetadata, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, fetchApiModelCatalog } from './chat.js';
+import { chatFolder, openChatSession, listChatSessions, listCommands, collectCommandMetadata, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, refreshModelCatalog, fetchApiModelCatalog } from './chat.js';
 import { DEFAULT_K, validMinK } from './chat-idle-compact.js';
 import { resolveTerminalCommand, spawnAgent } from './agent-spawn.js';
 import { readClaudeCache, transcriptOf } from './claude-cache.js';
@@ -73,6 +74,7 @@ import { createChatKeys } from './orchestration/keys.js';
 import { createSchedulerStore, RETENTION } from './scheduler/store.js';
 import { createExecutor } from './scheduler/executor.js';
 import { createSchedRoutes } from './scheduler/routes.js';
+import { schedulerHint } from './scheduler/hint.js';
 import { josa } from './scheduler/josa.js';
 import { createEngine } from './scheduler/engine.js';
 import { createInlineStore } from './scheduler/inline.js';
@@ -570,16 +572,30 @@ function chatEventOut(project, id, event) {
   flushDelta(key);
   broadcast(project, { type: 'chat/event', id, event });
 }
+function tellUsage(agent, account) {
+  const message = { type: 'usage/changed', provider: agent, account: account || 'cli' };
+  for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, message);
+}
 async function openChat(project, id, { cwd, agent, defaults }) {
   const chat = await openChatSession({ directory: project.directory, id, projectId: project.id, cwd, agent, env: chatEnv(agent), executableArgs: chatArgs(agent), procHost: chatProcHost,
     accounts: chatAccounts(agent), trusted: () => mcpTrust[agent] ?? [], idleCompact: () => idleCompactSetting, spend: apiSpend,
     // The chat's own account decides its plan usage and limits: two chats of one project on different accounts read different numbers.
-    readUsage: (provider, options) => verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: project.chats.get(id)?.accountId?.() ?? undefined }), cursorModels: agent === 'cursor' ? dir => cursorModels.bind(cursorModels.key(dir, agentKeys.signature('cursor'))) : null,
+    readUsage: (provider, options) => {
+      const chat = project.chats.get(id), dir = chat?.usageDir?.();
+      return verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: chat?.accountId?.() ?? undefined, ...(dir && { dir }) });
+    }, cursorModels: agent === 'cursor' || agent === 'grok' ? dir => { const cache = agent === 'grok' ? grokModels : cursorModels; return cache.bind(cache.key(dir, agentKeys.signature(agent))); } : null,
     onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, state); },
     // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
     guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
-    prepare: chatLaunchFiles(dataRoot), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
-    onWindows: (unified, account) => usage.observe('claude', account, unified),
+    prepare: chatLaunchFiles(dataRoot, { schedHint: async folders => schedulerHint(await schedStore.list(), folders) }), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
+    onWindows: (report, account, dir) => {
+      if (!usage.observe(agent, account, report, dir)) return;
+      tellUsage(agent, account);
+    },
+    // A finished turn that carried no plan headers: one forced read of this chat's folder, then the same notice a header would send.
+    onTurnUsage: (account, dir) => {
+      void usage.status(agent, { force: true, project, account, dir }).then(() => tellUsage(agent, account), () => {});
+    },
     onLedger: info => { void ledger.ingestFile(info).catch(error => console.warn(`사용 기록을 남기지 못했습니다: ${error.message}`)); },
     // `!command` runs in the shell the terminal tab uses, with the terminal's environment (plugin additions), not the agent's API keys.
     shell: () => resolveShell(terminalShell), shellEnv: () => pluginEnv(),
@@ -613,7 +629,7 @@ async function adoptChats(project) {
   if (!chatProcHost) return;
   for (const item of await ptyHost.listProcs().catch(() => [])) {
     const { chatId, projectId, agent } = item.meta ?? {};
-    if (projectId !== project.id || typeof chatId !== 'string' || project.chats.has(chatId) || !['claude', 'codex', 'cursor'].includes(agent)) continue;
+    if (projectId !== project.id || typeof chatId !== 'string' || project.chats.has(chatId) || !['claude', 'codex', 'cursor', 'grok'].includes(agent)) continue;
     await project.chatOpen(() => project.chats.has(chatId) ? null : openChat(project, chatId, { cwd: project.root, agent }))
       .catch(error => console.warn(`채팅 ${chatId}을 이어받지 못했습니다: ${error.message}`));
   }
@@ -1124,6 +1140,8 @@ function applyMcpServers() {
 const agentModelProbes = new Map();
 const cursorModels = createCursorModelCache({ file: path.join(dataRoot, 'cursor-models.json') });
 await cursorModels.load();
+const grokModels = createCursorModelCache({ file: path.join(dataRoot, 'grok-models.json') });
+await grokModels.load();
 let modelsProbe = null; // { at, root, promise } for chat/models; the default model can come from a project's own settings, so it is per project folder
 const commandsProbes = new Map(); // cwd + config -> { at, promise }
 const commandMeta = new Map(); // agent + cwd + config -> { at, promise } of the command files' metadata
@@ -1310,6 +1328,28 @@ async function cursorModelsAnswer(project, input) {
     if (warmed) return remember(warmed);
   }
   return null;
+}
+// Grok Build's model screen. A stored list (the open chat, the last answer, or Grok's own models_cache.json) is returned
+// at once. Starting `grok agent stdio` just to list models takes several seconds and contends with the chat already running.
+async function grokModelsAnswer(project, input) {
+  if (input.refresh === true) return null;
+  const home = pluginEnv().GROK_HOME || path.join(os.homedir(), '.grok');
+  const key = grokModels.key(home, agentKeys.signature('grok'));
+  const read = chat => {
+    const state = chat.state(), catalog = state.capabilities?.catalog ?? [];
+    return catalog.length ? { models: state.model ? { '': state.model } : {}, catalog, configOptions: state.capabilities.configOptions ?? [] } : null;
+  };
+  const stored = grokModels.get(key);
+  const saved = stored?.catalog?.length ? { at: stored.at, models: stored.model ? { '': stored.model } : {}, catalog: stored.catalog, configOptions: stored.configOptions ?? [] } : null;
+  const installed = await readGrokInstalledCatalog(home);
+  const picked = pickGrokModelList({
+    live: [...project.chats.values()].filter(chat => chat.agent === 'grok').map(read).find(Boolean) ?? null,
+    saved, installed: installed.catalog, installedAt: installed.mtimeMs
+  });
+  if (!picked) return null;
+  if (picked.source === 'live') grokModels.note(key, { model: picked.models[''] || null, catalog: picked.catalog, configOptions: picked.configOptions });
+  else if (picked.source === 'file') grokModels.note(key, { model: stored?.model || null, catalog: picked.catalog });
+  return { models: picked.models ?? {}, catalog: picked.catalog, configOptions: picked.configOptions ?? [] };
 }
 function pluginEnv() {
   if (!pluginTerminal.plugins.length) return {};
@@ -1659,9 +1699,11 @@ async function route(action, input, project, plugin = null) {
   if (action.startsWith('agent-accounts/')) return agentAccountAction(action, input);
   if (action === 'usage/status') {
     if (verifyUsage) return verifyUsage(input.provider);
-    // `chatId`: that chat's own account (the status bar); `account`: one account by id (Settings); neither: the project's CLI login, as before.
-    const account = typeof input.account === 'string' ? input.account : typeof input.chatId === 'string' ? project?.chats.get(input.chatId)?.accountId?.() ?? undefined : undefined;
-    const reading = await usage.status(input.provider, { force: input.force === true, project, account });
+    // `chatId`: the status bar's focused chat. Its folder is where that chat's headers were stored; `account` alone is one account by id
+    // (Settings). Neither: the project's CLI login, as before.
+    const chat = typeof input.chatId === 'string' ? project?.chats.get(input.chatId) : undefined;
+    const account = typeof input.account === 'string' ? input.account : chat?.accountId?.() ?? undefined;
+    const reading = await usage.status(input.provider, { force: input.force === true, project, account, dir: chat?.usageDir?.() });
     void ledger.observeSnapshot(reading).catch(() => {});
     return reading;
   }
@@ -1762,7 +1804,7 @@ async function route(action, input, project, plugin = null) {
           detail.model = input.model;
         }
         if (input.effort !== undefined) {
-          if (opening[1] === 'cursor' || !EFFORTS.includes(input.effort)) throw fault('INVALID_INPUT', '잘못된 Effort입니다.');
+          if (opening[1] === 'cursor' || opening[1] === 'grok' || !EFFORTS.includes(input.effort)) throw fault('INVALID_INPUT', '잘못된 Effort입니다.');
           detail.effort = input.effort;
         }
         if (input.background === true) detail.background = true;
@@ -1943,7 +1985,7 @@ async function route(action, input, project, plugin = null) {
         // xterm handles ConEmu's OSC 9;4 progress; an inherited Windows Terminal identity suppresses Claude's reports.
         // node-pty sets TERM only off Windows; without it (and WT_SESSION) CLIs fall back to ASCII glyphs, e.g. Claude's `>` prompt instead of `❯`.
         const native = await runtime.terminal.open({ shell, cwd, args: sessionShell.args, env: { ConEmuANSI: 'ON', WT_SESSION: '', TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MoonerADE', ...pluginEnv(), ADE_PANE_ID: id, ADE_PROJECT_ID: project.id, // which pane and project a CLI agent runs in: a plugin's notice names them so its click opens this pane
-           ...(typeof input.configDir === 'string' && path.isAbsolute(input.configDir) && input.configDir.length <= 1024 && !input.configDir.includes('\0') && { [input.agent === 'codex' ? 'CODEX_HOME' : input.agent === 'cursor' ? 'CURSOR_CONFIG_DIR' : 'CLAUDE_CONFIG_DIR']: input.configDir }), ...accountEnv, ...sessionShell.env }, meta: { projectId: project.id, id, cwd, startedAt: Date.now() } });
+           ...(typeof input.configDir === 'string' && path.isAbsolute(input.configDir) && input.configDir.length <= 1024 && !input.configDir.includes('\0') && { [input.agent === 'codex' ? 'CODEX_HOME' : input.agent === 'cursor' ? 'CURSOR_CONFIG_DIR' : input.agent === 'grok' ? 'GROK_HOME' : 'CLAUDE_CONFIG_DIR']: input.configDir }), ...accountEnv, ...sessionShell.env }, meta: { projectId: project.id, id, cwd, startedAt: Date.now() } });
         registerTerminal(project, id, native, cwd);
         return { id, ...(command && { command }) };
       } finally { project.openingTerminals--; }
@@ -1954,7 +1996,7 @@ async function route(action, input, project, plugin = null) {
     }
     case 'chat/open': return project.chatOpen(async () => {
       const id = text(input.id, '채팅 ID', 128);
-      if (input.agent !== undefined && !['claude', 'codex', 'cursor'].includes(input.agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
+      if (input.agent !== undefined && !['claude', 'codex', 'cursor', 'grok'].includes(input.agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
       let chat = project.chats.get(id);
       if (!chat) {
         // Runners are counted by their orchestrator (orchestration/runners.js), not against the project's own chats.
@@ -1975,7 +2017,7 @@ async function route(action, input, project, plugin = null) {
           const auth = agentKeys.authOf(agent, account);
           // A model or effort asked for by name beats everything else (the last pick); only what this agent can apply.
           if (input.model !== undefined && (typeof input.model !== 'string' || !(agent === 'cursor' ? /^[\w.\[\],=:-]{1,200}$/ : /^[\w.\[\]-]{1,100}$/).test(input.model))) throw fault('INVALID_INPUT', '잘못된 모델입니다.');
-          if (input.effort !== undefined && (agent === 'cursor' || !EFFORTS.includes(input.effort))) throw fault('INVALID_INPUT', '잘못된 Effort입니다.');
+          if (input.effort !== undefined && (agent === 'cursor' || agent === 'grok' || !EFFORTS.includes(input.effort))) throw fault('INVALID_INPUT', '잘못된 Effort입니다.');
           const asked = { ...(input.model !== undefined && { model: input.model }), ...(input.effort !== undefined && { effort: input.effort }) };
           chat = await openChat(project, id, { cwd, agent, defaults: { ...defaults, ...(last && typeof last === 'object' ? last : {}), ...asked, auth, account } });
           // A plugin asks for the chat to be shown: windows with this project open add it as a tab (`background`: without moving to it).
@@ -2222,7 +2264,7 @@ async function route(action, input, project, plugin = null) {
     // Concrete model behind each alias (see resolveModels). Cached for an hour.
     case 'chat/models': {
       const agent = input.agent ?? 'claude';
-      if (!['claude', 'codex', 'cursor'].includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
+      if (!['claude', 'codex', 'cursor', 'grok'].includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
       if (agent !== 'claude') {
         if (agent === 'cursor') {
           const listed = await cursorModelsAnswer(project, input);
@@ -2230,6 +2272,10 @@ async function route(action, input, project, plugin = null) {
           const result = await cursorProbe(cursorModelKeyNow(), input.refresh === true);
           const chat = project.chats.get(input.id); if (chat?.agent === 'cursor') chat.loadCatalog(result.catalog, result.models[''], result.configOptions);
           return result;
+        }
+        if (agent === 'grok') {
+          const listed = await grokModelsAnswer(project, input);
+          if (listed) return listed;
         }
         const key = JSON.stringify([agent, workspace.root, pluginEnv().CODEX_HOME ?? '', pluginEnv().CURSOR_CONFIG_DIR ?? '', agentKeys.signature(agent)]);
         let cached = agentModelProbes.get(key);
@@ -2282,11 +2328,13 @@ async function route(action, input, project, plugin = null) {
     }
     case 'chat/commands': {
       const agent = input.agent ?? 'claude';
-      if (!['claude', 'codex', 'cursor'].includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
+      if (!['claude', 'codex', 'cursor', 'grok'].includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
       const cwd = input.path ? await workspace.resolve(text(input.path, '경로')) : workspace.root;
       const configDir = typeof input.configDir === 'string' && path.isAbsolute(input.configDir) ? input.configDir : '';
-      const env = { ...pluginEnv(), ...(configDir ? { [agent === 'codex' ? 'CODEX_HOME' : agent === 'cursor' ? 'CURSOR_CONFIG_DIR' : 'CLAUDE_CONFIG_DIR']: configDir } : {}) };
+      const env = { ...pluginEnv(), ...(configDir ? { [agent === 'codex' ? 'CODEX_HOME' : agent === 'cursor' ? 'CURSOR_CONFIG_DIR' : agent === 'grok' ? 'GROK_HOME' : 'CLAUDE_CONFIG_DIR']: configDir } : {}) };
       const extraNames = Array.isArray(input.names) ? input.names.filter(name => typeof name === 'string') : [];
+      // Grok Build publishes its own command list on the running session (available_commands_update); there are no command files of ours to scan.
+      if (agent === 'grok') return withPluginCommands(extraNames.map(name => ({ name, description: '' })), pluginSlash);
       // Names come from a running chat's own init event; without them the shared init answer (claudeInit) stands in until a chat has started.
       // The command files (every plugin's SKILL.md and commands) are read once per folder and login; each chat's own name list only picks from them.
       const metaKey = JSON.stringify([agent, cwd, configDir]);
@@ -2783,7 +2831,10 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
     return Promise.all(value.map(async peer => {
       const chat = projects.get(peer.projectId)?.chats.get(peer.id), role = chat?.role?.() ?? '', orch = chat?.orch?.() ?? '';
       const own = role === 'orchestrator' ? await orchStore.config(orch).catch(() => null) : null;
-      return { ...peer, worktree: peerWorktree(chat), busTag: chat?.busTag?.() ?? '', role, orch, ...(own && { delegates: own.adeChats === 'delegate', finish: finishLine(effective(orchSettings, own).commit) }) };
+      // A Claude chat's prompt cache clock (its cache timer): the bus holds a message that would wake a chat whose cache ran out until the user says yes (bus.mjs coldMinutes).
+      const cache = chat?.agent === 'claude' ? chat.state().cache : null;
+      return { ...peer, worktree: peerWorktree(chat), busTag: chat?.busTag?.() ?? '', role, orch, ...(own && { delegates: own.adeChats === 'delegate', finish: finishLine(effective(orchSettings, own).commit) }),
+        ...(Number.isFinite(cache?.at) && Number.isFinite(cache?.ttl) && { cache: { at: cache.at, ttl: cache.ttl } }) };
     }));
   }
   // After the contract's filter (what a plugin may see), and only for the replies worth it on a phone's slow link (web/src/transport.ts asks).
@@ -2792,7 +2843,7 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
   if (CACHED_ACTIONS.has(action) && typeof request.cache === 'string') return cachedReply(result, request);
   return GZIP_ACTIONS.has(action) ? gzipReply(result, request) : result;
 }
-const GZIP_ACTIONS = new Set(['chat/open', 'chat/history', 'chat/blocks', 'chat/tool-output', 'chat/sessions', 'files/list', 'files/read', 'git/log']);
+const GZIP_ACTIONS = new Set(['chat/open', 'chat/history', 'chat/blocks', 'chat/tool-output', 'chat/sessions', 'files/list', 'files/read', 'git/log', 'chat/turn-file']);
 
 function pluginWorkspace(message) {
   const { plugin, op, session, apiVersion, generation } = message;
@@ -3000,6 +3051,16 @@ await new Promise((resolve, reject) => { server.once('error', reject); server.li
 void ledger.backfill(dataRoot).catch(error => console.warn(`사용 기록을 소급하지 못했습니다: ${error.message}`));
 // The start-up probe starts a real cursor-agent (with every MCP server the user's Cursor config names). A test run boots many servers and needs none of it.
 if (!process.env.NODE_TEST_CONTEXT && process.env.ADE_NO_AGENT_PROBE !== '1') refreshCursorModels();
+// Claude's model list is the CLI's own catalog file, which only the running CLI refreshes: a model the account gained meanwhile (Mythos after a CVP approval) would stay
+// out of the picker until a chat happens to start the CLI. At start (a little later, so the window opens first) and then hourly, a stale catalog is refreshed by one short CLI start.
+if (!process.env.NODE_TEST_CONTEXT && process.env.ADE_NO_AGENT_PROBE !== '1') {
+  const syncClaudeCatalog = async () => {
+    if (chatEnv('claude')().ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY) return; // with an API key the list comes from the Models API (claudeCatalog)
+    if ((await refreshModelCatalog({ env: chatEnv('claude') })).status === 'refreshed') modelsProbe = null; // the next chat/models answer reads the new list
+  };
+  setTimeout(() => void syncClaudeCatalog(), 5000).unref();
+  setInterval(() => void syncClaudeCatalog(), 3_600_000).unref();
+}
 origin = `http://127.0.0.1:${server.address().port}`;
 void watchFeedback();
 console.log(`무너에이드: ${origin}/#token=${bootstrap}`);

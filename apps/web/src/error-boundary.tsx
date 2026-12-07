@@ -1,4 +1,4 @@
-import { reportClientError } from './transport';
+import { phoneScreenReady, reportClientError } from './transport';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 
 // The boundary's own screen is plain markup. A component used here (an icon, a button helper) could throw again and leave the window empty.
@@ -26,6 +26,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { message:
   componentDidCatch(error: unknown, info: ErrorInfo) {
     console.error(error);
     reportRenderError(error, info);
+    phoneScreenReady();
   }
 
   render() {

@@ -10,7 +10,7 @@ import { Spotlight } from './Spotlight';
 import { BgAnimTip } from './BgAnimTip';
 import { api, basename, chooseFolder } from './api';
 import { RemotePcDialog, remoteBridge } from './RemotePc';
-import { can, closeRemote, isRemote, onRemoteBack, openEvents, readOnly, remoteClient, remoteVibrate, startDataSaver, type Events } from './transport';
+import { can, closeRemote, isRemote, onRemoteBack, openEvents, phoneScreenReady, readOnly, remoteClient, remoteVibrate, startDataSaver, type Events } from './transport';
 import { useClipboardInbox, WelcomeClipBar } from './ClipboardShare';
 import { setDrawer, useDrawer, useMobile, useSwipeClose, useSwipeOpen, useSwipeOpenChoice, closeDrawer, openDrawer, noKeyboard } from './mobile';
 import { agentNames, defaultSettings, migrateSettings, syncMonacoTheme, TOUR_VERSION, type Settings } from './Editor';
@@ -34,8 +34,9 @@ import { Hint } from './Hint';
 import { changelogDue, changelogVersions, hasUnreadChangelog, setChangelogDue, syncChangelogVersion } from './changelog-meta';
 import { bindUsageReview } from './usage-review-open';
 import { syncUsageLedger } from './usage-sync';
+import { refreshUsageMeters } from './Usage';
 import { LEGACY_CHANGELOG_VERSION } from './changelog-state';
-import { Workspace, showKeys, type Command, type Hub, type AgentAlert, type WorkspaceHandle, type WorkspaceStatus } from './Workspace';
+import { Workspace, showKeys, type Command, type Hub, type AgentAlert, type WorkspaceHandle, type WorkspaceStatus, type TerminalCursors } from './Workspace';
 import { ErrorBoundary } from './error-boundary';
 import { errorText, pushError } from './errors';
 import { byLastUsed, ideList, rememberIde, type IdeList } from './ide-open';
@@ -59,7 +60,6 @@ addEventListener('focus', syncFocus); addEventListener('blur', () => setTimeout(
 import './style.css';
 import './mobile.css';
 import { WorktreeRowMark } from './ChatWorktree';
-import { OrchestrationView } from './orchestration/OrchestrationView';
 import { OrchestratorList, newOrchestrator } from './orchestration/OrchestratorList';
 import { needsCount, onOrchEvent, refreshOrchestration, tellOrchEvents, useOrchestration } from './orchestration/store';
 import { orchNotice } from './orchestration/notify';
@@ -68,13 +68,15 @@ import { SchedulerView, newCommand } from './scheduler/SchedulerView';
 import { SchedulerList } from './scheduler/SchedulerList';
 import { QuickBar, schedPaletteEntries, WidgetLayer } from './scheduler/QuickRun';
 import { ConfirmHost } from './scheduler/RunControl';
-import { onSchedChanged, schedEditable, schedHere, useScheduler } from './scheduler/store';
+import { onSchedChanged, schedEditable, schedHere, unseenOf, useScheduler } from './scheduler/store';
 import { edgeHaptic, haptic, hapticTarget, setHapticEnabled } from './haptic';
+import type { ChatAgent } from './api';
 // Opened on demand, so they are loaded then and not with the first screen (a phone gets every file over a slow link).
 const SettingsModal = lazy(() => import('./Settings').then(module => ({ default: module.SettingsModal })));
 const Tutorial = lazy(() => import('./Tutorial').then(module => ({ default: module.Tutorial })));
 const Changelog = lazy(() => import('./Changelog').then(module => ({ default: module.Changelog })));
 const UsageReview = lazy(() => import('./UsageReview').then(module => ({ default: module.UsageReview })));
+const OrchestrationView = lazy(() => import('./orchestration/OrchestrationView').then(module => ({ default: module.OrchestrationView })));
 installThemes();
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -119,13 +121,19 @@ const shortName = (root: string) => basename(root.replace(/\\/g, '/'));
 function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => void) {
   const [connection, setConnection] = useState('연결 대기');
   const settingsSink = useRef(onSettings); settingsSink.current = onSettings;
-  const state = useRef({ events: null as Events | null, open: false, subs: new Map<string, Set<(message: any) => void>>() });
+  const state = useRef({ events: null as Events | null, open: false, subs: new Map<string, Map<(message: any) => void, (() => TerminalCursors) | undefined>>() });
+  const sendSubscription = (projectId: string) => {
+    const { events, subs } = state.current;
+    const sources = subs.get(projectId);
+    const since = remoteClient === 'phone' && sources ? [...sources.values()].find(source => source)?.() : undefined;
+    events?.send({ type: 'subscribe', projectId, ...(since && Object.keys(since).length && { since }) });
+  };
   const hub = useMemo<Hub>(() => ({
-    subscribe(projectId, handler) {
-      const { subs, events, open } = state.current, first = !subs.has(projectId);
-      if (first) subs.set(projectId, new Set());
-      subs.get(projectId)!.add(handler);
-      if (first && open) events?.send({ type: 'subscribe', projectId });
+    subscribe(projectId, handler, cursors) {
+      const { subs, open } = state.current, first = !subs.has(projectId);
+      if (first) subs.set(projectId, new Map());
+      subs.get(projectId)!.set(handler, cursors);
+      if (first && open) sendSubscription(projectId);
       return () => {
         const mine = subs.get(projectId);
         if (!mine?.delete(handler) || mine.size) return;
@@ -137,7 +145,7 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
   }), []);
   useEffect(() => {
     if (!enabled) return;
-    let stopped = false;
+    let stopped = false, generation = 0;
     const events = openEvents(text => {
       if (stopped) return;
       let message: any;
@@ -148,21 +156,25 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       if (message.type === 'orch/changed') { void refreshOrchestration(); tellOrchEvents(message.events); return; }
       // …and the scheduler's (its Commands, what runs, the schedules): any window may have a run button somewhere.
       if (message.type === 'sched/changed') { onSchedChanged(message); return; }
+      if (message.type === 'usage/changed') {
+        if ((message.provider === 'claude' || message.provider === 'codex' || message.provider === 'cursor' || message.provider === 'grok') && typeof message.account === 'string') refreshUsageMeters(message.provider, message.account);
+        return;
+      }
       // …and changed settings (local server `settings/patch`, `orch/settings/set`): they apply at once, and the next save writes them back unchanged.
       if (message.type === 'settings/changed') { if (message.settings && typeof message.settings === 'object' && !Array.isArray(message.settings)) settingsSink.current(message.settings); return; }
       // Errors that name no project are shown by every project; everything else goes to its owner.
-      const told = typeof message.projectId === 'string' ? [state.current.subs.get(message.projectId) ?? []] : [...state.current.subs.values()];
-      for (const handlers of told) for (const handler of [...handlers]) handler(message);
+      const told = typeof message.projectId === 'string' ? [state.current.subs.get(message.projectId)] : [...state.current.subs.values()];
+      for (const handlers of told) if (handlers) for (const handler of [...handlers.keys()]) handler(message);
     }, open => {
-      state.current.open = open;
+      const opening = ++generation;
+      state.current.open = false;
       if (!open) { setConnection('연결 끊김, 재연결 중'); return; }
       setConnection('연결됨');
       // A session that saves data turns it on before its first subscription (each new session of the link starts with it off).
-      state.current.open = false;
       void startDataSaver().then(() => {
-        if (stopped || !state.current.events) return;
+        if (stopped || opening !== generation || !state.current.events) return;
         state.current.open = true;
-        for (const projectId of state.current.subs.keys()) state.current.events?.send({ type: 'subscribe', projectId });
+        for (const projectId of state.current.subs.keys()) sendSubscription(projectId);
       });
     });
     state.current.events = events;
@@ -286,6 +298,7 @@ function ProjectMenu({ target, handle, onPickFile, onClose }: { target: ProjectM
   const [list, setList] = useState<IdeList | null>(null);
   useEffect(() => {
     let live = true;
+    if (isRemote) return; // this computer's editors and file manager open out of sight of a remote device
     ideList().then(value => { if (live) setList(value); }, () => { if (live) setList({ ides: [], fileManager: '파일 관리자' }); });
     return () => { live = false; };
   }, []);
@@ -297,9 +310,9 @@ function ProjectMenu({ target, handle, onPickFile, onClose }: { target: ProjectM
   useFitMenu(ref, target.x, target.y);
   return <><button className="context-dismiss" aria-label="메뉴 닫기" onClick={onClose} onContextMenu={event => { event.preventDefault(); onClose(); }} />
     <div ref={ref} className="menu tab-menu" role="menu" aria-label={`${shortName(target.root)} 메뉴`} onKeyDown={menuKeys(ref, onClose)}>
-      <button role="menuitem" onClick={() => open('files')}><Icon name="folderOpen" size={14} /><span className="menu-label">{list ? `${list.fileManager}에서 폴더 열기` : '폴더 열기'}</span></button>
+      {!isRemote && <button role="menuitem" onClick={() => open('files')}><Icon name="folderOpen" size={14} /><span className="menu-label">{list ? `${list.fileManager}에서 폴더 열기` : '폴더 열기'}</span></button>}
       {item('fileOpen', '파일 열기…', onPickFile)}
-      {(!list || ides.length > 0) && <>
+      {!isRemote && (!list || ides.length > 0) && <>
         <hr />
         {ides.map(ide => <button key={ide.id} role="menuitem" onClick={() => open(ide.id)}><IdeIcon ide={ide} size={14} /><span className="menu-label">{ide.label}에서 열기</span></button>)}
         {!list && <button role="menuitem" disabled>편집기를 찾는 중…</button>}
@@ -317,8 +330,8 @@ function TabMenu({ target, tabs, handle, onClose }: { target: TabMenuTarget; tab
   useFitMenu(ref, target.x, target.y);
   if (!tab || !handle) return null;
   const pane = tab.panes.find(item => item.id === target.paneId);
-  const item = (icon: IconName, label: string, run: () => void, keys?: string, disabled?: boolean) =>
-    <button role="menuitem" disabled={disabled} onClick={() => { onClose(); run(); }}><Icon name={icon} size={14} /><span className="menu-label">{label}</span>{keys && <MenuKeys keys={keys} />}</button>;
+  const item = (icon: IconName, label: string, run: (event: React.MouseEvent) => void, keys?: string, disabled?: boolean) =>
+    <button role="menuitem" disabled={disabled} onClick={event => { onClose(); run(event); }}><Icon name={icon} size={14} /><span className="menu-label">{label}</span>{keys && <MenuKeys keys={keys} />}</button>;
   const onKey = menuKeys(ref, onClose);
   return <><button className="context-dismiss" aria-label="메뉴 닫기" onClick={onClose} onContextMenu={event => { event.preventDefault(); onClose(); }} />
     <div ref={ref} className="menu tab-menu" role="menu" aria-label={`${pane?.label ?? tab.label} 메뉴`} onKeyDown={onKey}>
@@ -330,7 +343,7 @@ function TabMenu({ target, tabs, handle, onClose }: { target: TabMenuTarget; tab
       </>}
       {item('copy', '탭 ID 복사', () => copyText(tab.id))}
       {item('edit', '이름 바꾸기', () => handle.renameTab(tab.id), 'F2')}
-      {item('x', '탭 닫기', () => handle.closeTab(tab.id), pane ? undefined : 'Del')}
+      {item('x', '탭 닫기', event => handle.closeTab(tab.id, event.shiftKey), pane ? undefined : 'Del')}
     </div></>;
 }
 
@@ -358,12 +371,12 @@ function Shell() {
   const clearFileRequest = useCallback((request: { path: string; location: FileLocation }) => {
     setRequestedFile(previous => previous === request ? undefined : previous);
   }, []);
-  const [requestedChat, setRequestedChat] = useState<{ root: string; id: string; agent: 'claude' | 'codex' | 'cursor'; cwd: string }>();
+  const [requestedChat, setRequestedChat] = useState<{ root: string; id: string; agent: ChatAgent; cwd: string }>();
   const clearChatRequest = useCallback((request: { id: string }) => setRequestedChat(previous => previous?.id === request.id ? undefined : previous), []);
   const [recent, setRecent] = useState<Recent[]>([]), [picker, setPicker] = useState(false);
   // splash: the launch animation, on every start once onboarded and when the tour ends.
   const [splash, setSplash] = useState(false);
-  const [settings, setSettings] = useState<Settings>(defaultSettings), [settingsOpen, setSettingsOpen] = useState<false | 'default' | 'plugins' | 'claude' | 'codex' | 'cursor'>(false), [changelogOpen, setChangelogOpen] = useState(false), [usageOpen, setUsageOpen] = useState(false), [remotePcOpen, setRemotePcOpen] = useState(false), [changelogUnread, setChangelogUnread] = useState(hasUnreadChangelog), [animTip, setAnimTip] = useState(false);
+  const [settings, setSettings] = useState<Settings>(defaultSettings), [settingsOpen, setSettingsOpen] = useState<false | 'default' | 'plugins' | ChatAgent>(false), [changelogOpen, setChangelogOpen] = useState(false), [usageOpen, setUsageOpen] = useState(false), [remotePcOpen, setRemotePcOpen] = useState(false), [changelogUnread, setChangelogUnread] = useState(hasUnreadChangelog), [animTip, setAnimTip] = useState(false);
   const settingsRef = useRef(settings); settingsRef.current = settings;
   const touringRef = useRef(false);
   // The first time the window leaves the foreground, say that animations pause and where to keep them running.
@@ -423,7 +436,7 @@ function Shell() {
   // The scheduler is the third screen (docs/SCHEDULER.md); a device that may not read it stays on the others.
   const mode = settings.appMode === 'orchestration' ? (orchHere ? 'orchestration' : 'ade') : settings.appMode === 'scheduler' ? (schedHere ? 'scheduler' : 'ade') : 'ade';
   const orchestrating = mode === 'orchestration', scheduling = mode === 'scheduler', modes = orchHere || schedHere;
-  const sched = useScheduler(booted && schedHere);
+  const sched = useScheduler(booted && schedHere), schedNeeds = unseenOf(sched.state);
   const [schedSelected, setSchedSelected] = useState(() => { try { return localStorage.getItem('ade-sched-selected') ?? ''; } catch { return ''; } });
   const selectSched = useCallback((id: string) => { setSchedSelected(id); try { localStorage.setItem('ade-sched-selected', id); } catch { /* private mode */ } }, []);
   const schedSeen = useRef(false); if (scheduling) schedSeen.current = true;
@@ -493,8 +506,8 @@ function Shell() {
     // A phone is already signed in to its PC by the app's paired, encrypted link; there is no session cookie to get.
     (isRemote ? Promise.resolve({} as { verifyPlugins?: boolean }) : api('auth', { token })).then(async capabilities => {
       if (import.meta.env.DEV && capabilities.verifyPlugins) (await import('./verify-plugins')).installVerifyPlugins();
-      const [saved, list] = await Promise.all([api<{ openProjects: Entry[]; activeProjectId: string; settings: Settings | null }>('app/state'), api<Recent[]>('recent')]);
-      setRecent(list);
+      const state = api<{ openProjects: Entry[]; activeProjectId: string; settings: Settings | null }>('app/state');
+      const saved = remoteClient === 'phone' ? await state : await Promise.all([state, api<Recent[]>('recent')]).then(([value, list]) => { setRecent(list); return value; });
       globalSettings.current = Boolean(saved.settings);
       const loaded = saved.settings ? migrateSettings(saved.settings) : null;
       // Someone who finished an older tutorial gets the new one again (migrateSettings clears `onboarded`), but not the theme and font screen.
@@ -505,12 +518,19 @@ function Shell() {
       if (loaded) setSettings(wasCompact ? { ...loaded, sidebarCompact: true } : loaded);
       else if (wasCompact) setSettings(all => ({ ...all, sidebarCompact: true }));
       if (isRemote) setSettings(all => ({ ...all, ...deviceView() }));
-      setSplash(Boolean(loaded?.onboarded));
+      setSplash(remoteClient !== 'phone' && Boolean(loaded?.onboarded));
       const open: Entry[] = saved.openProjects || [], active = open.find(entry => entry.id === saved.activeProjectId)?.root ?? open[0]?.root ?? '';
       commit(open); setActiveRoot(active); setReady(true); setBooted(true);
       checkChangelog(Boolean(saved.settings));
     }).catch(cause => setBootError(errorText(cause)));
   }, [checkChangelog]);
+  useEffect(() => {
+    if (remoteClient !== 'phone' || !booted) return;
+    void api<Recent[]>('recent').then(setRecent).catch(() => {});
+  }, [booted]);
+  useEffect(() => {
+    if (bootError || (booted && (!entries.length || orchestrating || scheduling))) phoneScreenReady();
+  }, [bootError, booted, entries.length, orchestrating, scheduling]);
   useEffect(() => {
     const theme = themeById(settings.theme), root = document.documentElement;
     root.dataset.theme = theme.id; root.dataset.scheme = theme.scheme; syncMonacoTheme(theme.id);
@@ -622,7 +642,7 @@ function Shell() {
   const cloneProject = useCallback((url: string, parent: string, name: string) => openEntry('project/clone', name ? { url, parent, name } : { url, parent }), []);
   const createProject = useCallback((name: string, parent: string, git: boolean) => openEntry('project/create', { name, parent, git }), []);
   // A runner taken out of the orchestration mode: its project is opened like any other, and its chat (which runs on, tab or no tab) gets a tab there.
-  async function openRunner(runner: { root: string; chatId: string; agent: 'claude' | 'codex' | 'cursor'; cwd: string }) {
+  async function openRunner(runner: { root: string; chatId: string; agent: ChatAgent; cwd: string }) {
     try {
       const opened = await api<{ id: string; root: string }>('project/open', { path: runner.root });
       const existing = entriesRef.current.find(entry => entry.id === opened.id || entry.root === opened.root), root = existing?.root ?? opened.root;
@@ -752,7 +772,8 @@ function Shell() {
   const paletteHost = useMemo<PaletteHost>(() => ({ entries: () => paletteEntries.current() }), []);
   // "(2) 무너에이드" and the taskbar while tabs need you (window-attention.ts).
   useEffect(() => setHapticEnabled(settings.hapticFeedback !== false), [settings.hapticFeedback]); // trackpad haptics (haptic.ts)
-  useWindowAttention(Object.values(status).reduce((sum, item) => sum + item.attention, 0), settings.attentionBadge);
+  // The window title and the Dock count what waits across ADE: chats and terminals, the orchestrators' questions and unread reports, the scheduler's results.
+  useWindowAttention(Object.values(status).reduce((sum, item) => sum + item.attention, 0) + (orchHere ? orchNeeds : 0) + (schedHere ? schedNeeds : 0), settings.attentionBadge);
   // Stable, like the others: an inline arrow was new on every render and made every project's memo(Workspace) render again.
   const openUsage = useCallback(() => setUsageOpen(true), []), openRemotePc = useCallback(() => setRemotePcOpen(true), []);
   useEffect(() => onPluginsOpen(onOpenPlugins), [onOpenPlugins]);
@@ -859,7 +880,7 @@ function Shell() {
     if (choice === 'yes') closeRemote?.();
   };
   const welcomeQuickDialog = welcomeQuick && createPortal(<QuickInput key={welcomeQuick.key} request={welcomeQuick.request} onClose={() => setWelcomeQuick(current => current?.key === welcomeQuick.key ? null : current)} />, document.body);
-  if (!entries.length && !(booted && (orchestrating || scheduling))) return booted ? <><main className="welcome" inert={touring}>{(mobile || remoteClient === 'phone') && <IconButton icon="settings" label="설정" className="welcome-settings" onClick={() => setSettingsOpen('default')} />}<PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} /><div className="welcome-links">{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}{orchHere && <button type="button" className="welcome-remote welcome-orch" title="할 일을 말하면 AI 에이전트 여러 개가 나눠 맡아 일합니다" onClick={() => setMode('orchestration')}><Icon name="hub" /> 오케스트레이션 모드{orchNeeds > 0 && <em className="mode-count">{orchNeeds}</em>}</button>}{schedHere && <button type="button" className="welcome-remote welcome-orch" title="스크립트와 AI 채팅을 버튼이나 정해 둔 때에 실행합니다" onClick={() => setMode('scheduler')}><Icon name="clock" /> 스케줄러</button>}</div><AppUpdate compact={false} /></main><WelcomeClipBar connection={connection} onOpen={() => setSettingsOpen('plugins')} /><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError && <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div>}</div>;
+  if (!entries.length && !(booted && (orchestrating || scheduling))) return booted ? <><main className="welcome" inert={touring}>{(mobile || remoteClient === 'phone') && <IconButton icon="settings" label="설정" className="welcome-settings" onClick={() => setSettingsOpen('default')} />}<PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} /><div className="welcome-links">{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}{orchHere && <button type="button" className="welcome-remote welcome-orch" title="할 일을 말하면 AI 에이전트 여러 개가 나눠 맡아 일합니다" onClick={() => setMode('orchestration')}><Icon name="hub" /> 오케스트레이션 모드{orchNeeds > 0 && <em className="mode-count">{orchNeeds}</em>}</button>}{schedHere && <button type="button" className="welcome-remote welcome-orch" title="스크립트와 AI 채팅을 버튼이나 정해 둔 때에 실행합니다" onClick={() => setMode('scheduler')}><Icon name="clock" /> 스케줄러</button>}</div><AppUpdate compact={false} /></main><WelcomeClipBar connection={connection} onOpen={() => setSettingsOpen('plugins')} /><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError ? <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div> : remoteClient === 'phone' && <p role="status" className="remote-boot">PC 화면을 불러오는 중…</p>}</div>;
 
   // The sidebar rows in screen order, for the arrow keys (tree-nav.ts) and the one row that is the Tab stop.
   const treeRows: (TreeRow & { key: string })[] = entries.flatMap(entry => {
@@ -898,14 +919,14 @@ function Shell() {
       {modes && (compact
         ? <div className="mode-switch mode-switch-compact">
           {mode !== 'ade' && <IconButton icon="layers" label="ADE 모드로" onClick={() => setMode('ade')} />}
-          {orchHere && !orchestrating && <IconButton icon="hub" label="오케스트레이션 모드로" dot={orchNeeds > 0} onClick={() => setMode('orchestration')} />}
-          {schedHere && !scheduling && <IconButton icon="clock" label="스케줄러로" onClick={() => setMode('scheduler')} />}
+          {orchHere && !orchestrating && <IconButton icon="hub" label={orchNeeds ? `오케스트레이션 모드로, 확인 필요 ${orchNeeds}개` : '오케스트레이션 모드로'} count={orchNeeds} onClick={() => setMode('orchestration')} />}
+          {schedHere && !scheduling && <IconButton icon="clock" label={schedNeeds ? `스케줄러로, 확인 필요 ${schedNeeds}개` : '스케줄러로'} count={schedNeeds} onClick={() => setMode('scheduler')} />}
         </div>
         : <div className="mode-switch" role="tablist" aria-label="모드">
           {/* Three screens do not fit as words in the sidebar: the one in front is named, the others are their icons (named on hover). */}
           <button type="button" role="tab" aria-selected={mode === 'ade'} aria-label="ADE" data-tip="ADE" onClick={() => setMode('ade')}><Icon name="layers" size={14} />{(mode === 'ade' || !(orchHere && schedHere)) && <span className="mode-label">ADE</span>}</button>
           {orchHere && <button type="button" role="tab" aria-selected={orchestrating} aria-label="오케스트레이션" data-tip="오케스트레이션" onClick={() => setMode('orchestration')}><Icon name="hub" size={14} />{(orchestrating || !schedHere) && <span className="mode-label">오케스트레이션</span>}{orchNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${orchNeeds}개`}>{orchNeeds}</em>}</button>}
-          {schedHere && <button type="button" role="tab" aria-selected={scheduling} aria-label="스케줄러" data-tip="스케줄러" onClick={() => setMode('scheduler')}><Icon name="clock" size={14} />{(scheduling || !orchHere) && <span className="mode-label">스케줄러</span>}</button>}
+          {schedHere && <button type="button" role="tab" aria-selected={scheduling} aria-label="스케줄러" data-tip="스케줄러" onClick={() => setMode('scheduler')}><Icon name="clock" size={14} />{(scheduling || !orchHere) && <span className="mode-label">스케줄러</span>}{schedNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${schedNeeds}개`}>{schedNeeds > 99 ? '99+' : schedNeeds}</em>}</button>}
         </div>)}
       <div className={`projects-head${scheduling ? ' sched-head' : ''}`}>
         {!compact && <strong>{orchestrating ? '오케스트레이터' : scheduling ? 'Command' : '프로젝트'}</strong>}<span className="spacer" />
@@ -958,7 +979,7 @@ function Shell() {
           if (compact) return <div key={entry.root} role="treeitem" aria-selected={selected} {...treeItem(`p:${entry.root}`, 1)} className={`rail-item ${selected ? 'active' : ''} ${projectDrag === entry.root ? 'project-dragging' : ''} ${projectDrop?.root === entry.root ? `project-drop-${projectDrop.after ? 'after' : 'before'}` : ''}`} title={hint} {...projectSource} {...projectTarget} onContextMenu={openProjectMenu}
             onClick={() => setActiveRoot(entry.root)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') setActiveRoot(entry.root); else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) openProjectMenu(event); }} onAuxClick={event => { if (event.button === 1) void closeProject(entry.root); }}>
             <span className="rail-initial">{initials(name)}</span>
-            {asking ? <span className="question-alert rail-alert" role="img" aria-label="응답 필요"><Icon name="alert" size={15} /></span> : item.attention > 0 ? <i className="rail-dot attn" aria-label="확인 필요" /> : null}
+            {asking ? <span className="question-alert rail-alert" role="img" aria-label="응답 필요"><Icon name="alert" size={15} /></span> : item.attention > 0 ? <em className="attn-count" aria-label={`확인 필요 ${item.attention}개`}>{item.attention > 99 ? '99+' : item.attention}</em> : null}
           </div>;
           return <section key={entry.root} className={`folder ${selected ? 'active' : ''} ${projectDrag === entry.root ? 'project-dragging' : ''} ${projectDrop?.root === entry.root ? `project-drop-${projectDrop.after ? 'after' : 'before'}` : ''}`} {...projectTarget}>
             <div role="treeitem" aria-expanded={open} aria-selected={selected} {...treeItem(`p:${entry.root}`, 1)} className="folder-head" {...projectSource} onContextMenu={openProjectMenu}
@@ -966,7 +987,7 @@ function Shell() {
               <button className="folder-chevron" tabIndex={-1} aria-label={open ? `${name} 접기` : `${name} 펼치기`} onClick={event => { event.stopPropagation(); setFolded(previous => { const next = new Set(previous); if (!next.delete(entry.root)) next.add(entry.root); return next; }); }}><Icon name={open ? 'chevronDown' : 'chevronRight'} size={13} /></button>
               <span className="folder-icon"><Icon name="folder" size={15} /></span>
               <span className="folder-name" data-tip-overflow="">{name}</span>
-              {asking ? <span className="question-alert" role="img" aria-label="응답 필요" title="질문, 승인 대기"><Icon name="alert" size={15} /></span> : item.attention > 0 && <i className="attn-dot" aria-label="확인 필요" title={`확인이 필요한 터미널 ${item.attention}개`} />}
+              {asking ? <span className="question-alert" role="img" aria-label="응답 필요" title="질문, 승인 대기"><Icon name="alert" size={15} /></span> : item.attention > 0 && <em className="attn-count" aria-label={`확인 필요 ${item.attention}개`} title={`확인이 필요한 탭 ${item.attention}개`}>{item.attention > 99 ? '99+' : item.attention}</em>}
               <span className="folder-actions">
                 <button tabIndex={-1} aria-label={`${name}에 새 탭`} title={`새 터미널 탭 (${showAppKey(appKeysOf(settings), 'newTab')})`} onClick={event => { event.stopPropagation(); setActiveRoot(entry.root); owner()?.newTab(); }}><Icon name="plus" size={14} /></button>
                 <button tabIndex={-1} aria-label={`${name} 프로젝트 닫기`} onClick={event => { event.stopPropagation(); void closeProject(entry.root, true); }}><Icon name="x" size={14} /></button>
@@ -1004,7 +1025,7 @@ function Shell() {
                   const box = (event.currentTarget as HTMLElement).getBoundingClientRect(), mouse = 'clientX' in event && event.clientX ? event : null;
                   setMenu({ x: mouse ? mouse.clientX : box.left + 24, y: mouse ? mouse.clientY : box.bottom, root: entry.root, tabId: tab.id, paneId });
                 };
-                // Keys on a focused sidebar row: F2 rename, Delete close (always asks first, like the X: a stray key must not close anything), Alt+↑/↓ move, Shift+F10 / menu key opens the menu.
+                // Keys on a focused sidebar row: F2 rename, Delete close, Alt+↑/↓ move, Shift+F10 / menu key opens the menu.
                 const rowKeys = (event: React.KeyboardEvent, onEnter: () => void, onDelete: () => void, paneId?: string) => {
                   const neighbour = item.tabs[tabIndex + (event.key === 'ArrowUp' ? -1 : 1)];
                   if (event.key === 'Enter' || event.key === ' ') onEnter();
@@ -1015,7 +1036,8 @@ function Shell() {
                   else return;
                   event.preventDefault();
                 };
-                const close = <button className="ptab-close" tabIndex={-1} aria-label={`${tab.label} 탭 닫기`} onClick={event => { event.stopPropagation(); owner()?.closeTab(tab.id, true); }}><Icon name="x" size={12} /></button>;
+                const closeTab = (event: { shiftKey: boolean }) => owner()?.closeTab(tab.id, event.shiftKey);
+                const close = <button className="ptab-close" tabIndex={-1} aria-label={`${tab.label} 탭 닫기`} onClick={event => { event.stopPropagation(); closeTab(event); }}><Icon name="x" size={12} /></button>;
                 const dragging = drag?.root === entry.root && drag.id === tab.id && !drag.pane;
                 const merging = drag?.root === entry.root && dropAt?.mode === 'merge' && dropAt.id === tab.id;
                 const dropHint = merging && <span className="drop-hint" aria-hidden="true">{drag?.pane ? '이 탭으로 옮기기' : '분할로 합치기'}</span>;
@@ -1036,17 +1058,17 @@ function Shell() {
                 const alert = (pane: { asking: boolean; attention: boolean }) => pane.asking ? <span className="question-alert" role="img" aria-label="응답 필요"><Icon name="alert" size={15} /></span> : pane.attention && <i className="attn-dot" aria-label="확인 필요" />;
                 if (!tab.panes.length) return <li key={tab.id} role="none" className={`${dragging ? 'dragging' : ''} ${merging ? 'drop-merge' : ''}`} {...dnd}>
                   <div role="treeitem" aria-selected={on} {...treeItem(`t:${entry.root}\t${tab.id}`, 2)} className={`folder-tab ${on ? 'active' : ''}`} data-kind={tab.kind} data-agent={tab.agent} data-agent-state={state(tab)}
-                    onClick={select} onKeyDown={event => rowKeys(event, select, () => owner()?.closeTab(tab.id, true))} onContextMenu={event => openMenu(event)}
-                    onDoubleClick={() => owner()?.renameTab(tab.id)} onAuxClick={event => { if (event.button === 1) owner()?.closeTab(tab.id); }}>
+                    onClick={select} onKeyDown={event => rowKeys(event, select, () => { if (!event.repeat) closeTab(event); })} onContextMenu={event => openMenu(event)}
+                    onDoubleClick={() => owner()?.renameTab(tab.id)} onAuxClick={event => { if (event.button === 1) closeTab(event); }}>
                     <span className="folder-tab-mark" aria-hidden="true"><Icon name={tab.kind === 'launcher' ? 'plus' : tab.agent || (tab.kind === 'chat' ? 'claude' : 'terminal')} size={13} />{tab.kind === 'chat' && <span className="mark-chat"><Icon name="chat" size={9} /></span>}</span><span className="folder-tab-label" data-tip-overflow="">{tab.label}</span>{on && trail(tab)}{tab.worktree && <WorktreeRowMark mark={tab.worktree} />}
                     {!on && settings.cacheTimer && tab.cache && <CacheTimer cache={tab.cache} working={tab.working} warn={settings.cacheWarn} quiet />}
                     {alert(tab)}{close}
                   </div>{dropHint}</li>;
                 // A split tab: a header that drags the whole tab, and one row per terminal that drags just that terminal.
                 return <li key={tab.id} role="none" className={`folder-group ${on ? 'active' : ''} ${dragging ? 'dragging' : ''} ${merging ? 'drop-merge' : ''}`} {...dnd}
-                  onAuxClick={event => { if (event.button === 1) owner()?.closeTab(tab.id); }}>
+                  onAuxClick={event => { if (event.button === 1) closeTab(event); }}>
                   <div role="treeitem" aria-selected={on} aria-expanded {...treeItem(`t:${entry.root}\t${tab.id}`, 2)} className="group-head"
-                    onClick={select} onKeyDown={event => rowKeys(event, select, () => owner()?.closeTab(tab.id, true))} onContextMenu={event => openMenu(event)} onDoubleClick={() => owner()?.renameTab(tab.id)}>
+                    onClick={select} onKeyDown={event => rowKeys(event, select, () => { if (!event.repeat) closeTab(event); })} onContextMenu={event => openMenu(event)} onDoubleClick={() => owner()?.renameTab(tab.id)}>
                     <span className="folder-tab-mark" aria-hidden="true"><Icon name="layers" size={13} /></span><span className="folder-tab-label" data-tip-overflow="">{tab.label}</span><small className="group-count">{tab.panes.length}</small>{close}
                   </div>
                   <ul className="group-panes" role="group" aria-label={`분할 ${tab.panes.length}개`}>
@@ -1096,7 +1118,7 @@ function Shell() {
         requestedFile={requestedFile?.root === entry.root ? requestedFile : undefined} onOpenExternalFile={openExternalFile}
         onFileOpened={clearFileRequest} requestedChat={requestedChat?.root === entry.root ? requestedChat : undefined} onChatOpened={clearChatRequest}
         onLegacySettings={onLegacySettings} onStatus={onStatus} onFailed={onFailed} onOpenSettings={onOpenSettings} onOpenUsage={openUsage} onOpenRemotePc={canRemotePc ? openRemotePc : undefined} onOpenPlugins={onOpenPlugins} onAgentAlert={onAgentAlert} paletteHost={paletteHost} />)}
-      {orchHere && (orchestrating || orchSeen.current) && <OrchestrationView active={orchestrating} hub={hub} state={orch.state} error={orch.error} selected={orchSelected} onSelect={selectOrch} settings={settings} setSettings={setSettings} onOpenSettings={onOpenSettings} report={orchReport} projects={orchProjects} onOpenRunner={onOpenRunner} />}
+      {orchHere && (orchestrating || orchSeen.current) && <Suspense fallback={orchestrating ? <p role="status" className="remote-boot">오케스트레이션 화면을 불러오는 중…</p> : null}><OrchestrationView active={orchestrating} hub={hub} state={orch.state} error={orch.error} selected={orchSelected} onSelect={selectOrch} settings={settings} setSettings={setSettings} onOpenSettings={onOpenSettings} report={orchReport} projects={orchProjects} onOpenRunner={onOpenRunner} /></Suspense>}
       {orchHere && orchestrating && <ErrorCorner scope="orchestration" />}
       {schedHere && (scheduling || schedSeen.current) && <SchedulerView active={scheduling} state={sched.state} error={sched.error} selected={schedSelected} onSelect={selectSched} projects={entries.map(entry => entry.root)} />}
       {schedHere && scheduling && <ErrorCorner scope="scheduler" />}
@@ -1119,7 +1141,9 @@ function Shell() {
 }
 // xterm and Monaco measure glyphs once when they are created, so the bundled fonts are loaded (local files, so quick) before the first render.
 // The phone app skips the Korean web font: it would come over the slow link, and the system font is the same Noto Sans (mobile.css).
-// It also waits less (600 ms): the files are in its cache after the first launch, and a first launch should not hold the screen back for a slow link.
+// The phone starts rendering while the fonts load so a relay download cannot hold up the first screen.
 const fontsReady = Promise.all([['Inter Variable', 'Aa'], ...(remoteClient === 'phone' ? [] : [['Noto Sans KR Variable', '가']]), ['JetBrains Mono Variable', 'Aa']].map(([font, sample]) => document.fonts.load(`13px "${font}"`, sample).catch(() => [])));
 installTooltips();
-void Promise.race([fontsReady, new Promise(resolve => setTimeout(resolve, remoteClient === 'phone' ? 600 : 1500))]).then(() => createRoot(document.getElementById('root')!).render(<ErrorBoundary><Shell /></ErrorBoundary>));
+const render = () => createRoot(document.getElementById('root')!).render(<ErrorBoundary><Shell /></ErrorBoundary>);
+if (remoteClient === 'phone') render();
+else void Promise.race([fontsReady, new Promise(resolve => setTimeout(resolve, 1500))]).then(render);

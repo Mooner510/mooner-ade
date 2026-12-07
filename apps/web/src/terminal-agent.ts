@@ -1,8 +1,8 @@
-export type Agent = 'claude' | 'codex' | 'cursor';
+export type Agent = 'claude' | 'codex' | 'cursor' | 'grok';
 
 // Task text and generic spinners can mention either provider; only a named title is evidence.
 export const detectAgent = (title = ''): Agent | undefined => /^\s*(?:[✳⠀-⣿]\s*)?claude(?: code)?\b/i.test(title) ? 'claude' : /^\s*(?:[✳⠀-⣿]\s*)?(?:OpenAI\s+)?codex\b/i.test(title) ? 'codex'
-  : /^\s*(?:[✳⠀-⣿]\s*)?cursor[- ]agent\b/i.test(title) ? 'cursor' : undefined;
+  : /^\s*(?:[✳⠀-⣿]\s*)?cursor[- ]agent\b/i.test(title) ? 'cursor' : /^\s*(?:[✳⠀-⣿]\s*)?grok(?: build)?\b/i.test(title) ? 'grok' : undefined;
 // Agent CLIs animate a spinner glyph in front of their title while they work. Only the rest names the pane: passing every frame on
 // re-rendered the whole workspace and sidebar several times a second per working agent.
 export const stableTitle = (title: string) => title.replace(/^\s*[✳⠀-⣿]\s*/, '');

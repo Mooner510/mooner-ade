@@ -2,11 +2,12 @@
 // runners working on it (the tasks are listed in the sidebar, OrchestratorList.tsx). Everything here is what the server's ledger says
 // (store.ts useBoard); the user changes it by talking to the orchestrator, not by editing the board. The words are the user's, not the
 // ledger's: a runner "waits for the next instruction", it is not "idle"; the facts that need a word of explanation carry it on hover.
-import { memo, type ReactNode } from 'react';
+import { memo, useEffect, type ReactNode } from 'react';
 import { basename } from '../api';
 import { effortLabel, effortLevel, effortStyle, modelColor, shortModel } from '../chat-model';
 import { Icon, IconButton, SettingGlyph, type IconName } from '../Icon';
 import { TaskChanges } from './Changes';
+import { isNewlyFinished, markTaskSeen, missingReport, reportsOf, unreadIn, useReadMap } from './report-read';
 import type { Board, BoardRunner, OrchTask, TaskStep } from './store';
 
 export const STATUS_LABEL: Record<OrchTask['status'], string> = { active: '진행 중', waiting: '대기 중', done: '완료', failed: '실패', cancelled: '취소' };
@@ -50,6 +51,16 @@ export function runnerMark(runner: BoardRunner): { label: string; tone: 'ask' | 
     : { label: '종료', tone: 'rest', tip: '더 쓰지 않는 러너예요. 대화는 남아 있어요' };
 }
 
+// Whether a task has reports, and whether the user has read them: a count with a dot while some are unread, a quiet count once all are read,
+// and "보고서 없음" for a task that is done with none (an open task with none shows nothing: it has not had the time to write one).
+// Read state is kept on this device only.
+export function ReportBadge({ board, task }: { board: Board | null; task: OrchTask }) {
+  const read = useReadMap(), heads = board ? reportsOf(board, task) : [], unread = unreadIn(read, board?.id ?? '', heads);
+  if (heads.length) return <span className="orch-rbadge" data-unread={unread > 0 || undefined} title={unread ? `읽지 않은 보고서 ${unread}개 (전체 ${heads.length}개). 이 기기에서 읽은 기준이에요` : `보고서 ${heads.length}개를 모두 읽었어요`}>
+    <Icon name="file" size={11} />{heads.length}{unread > 0 && <i aria-label={`읽지 않음 ${unread}`} />}</span>;
+  return board && missingReport(board, task) ? <span className="orch-rbadge" data-missing="" title="끝났지만 보고서를 남기지 않은 작업이에요"><Icon name="file" size={11} />보고서 없음</span> : null;
+}
+
 // The steps as a to-do list that is read, not ticked: round marks, so nothing looks like a box to click.
 export function Steps({ steps }: { steps: TaskStep[] }) {
   if (!steps.length) return null;
@@ -68,13 +79,21 @@ export function StepProgress({ steps }: { steps: TaskStep[] }) {
 
 // The selected task in full: its summary, every step, and each runner with what it costs and where it stands. The report of a task is shown here too.
 // `ask`: a request to the orchestrator in the user's words (merging what the task changed).
+// A task that finished since the user last opened it: a small "새로" tag (not counted on the mode switch; opening the task clears it).
+export function NewMark({ board, task }: { board: Board; task: OrchTask }) {
+  return isNewlyFinished(useReadMap(), board.id, task) ? <span className="orch-fresh" title="새로 끝난 작업">새로</span> : null;
+}
+
 export const TaskDetail = memo(function TaskDetail({ board, task, onRunner, onPick, onClose, ask, children }: { board: Board; task: OrchTask; onRunner(id: string): void; onPick?(): void; onClose?(): void; ask?(text: string): void; children?: ReactNode }) {
   const runners = task.runnerIds.map(id => board.runners.find(runner => runner.id === id)).filter((runner): runner is BoardRunner => Boolean(runner));
   const decisions = board.decisions.filter(item => item.task === task.id), cost = runners.reduce((sum, runner) => sum + runner.costUsd, 0);
+  useEffect(() => { markTaskSeen(board.id, task); }, [board.id, task]);
   return <section className="orch-detail" aria-label="작업 상세">
-    <header className="orch-pane-head"><strong>{task.title}</strong><em data-status={task.status} title={STATUS_TIP[task.status]}>{STATUS_LABEL[task.status]}</em><StepProgress steps={task.steps} />{cost > 0 && <small title="이 작업의 러너가 쓴 비용">{money(cost)}</small>}{onPick && board.tasks.length > 1 && <IconButton icon="chevronDown" className="orch-task-switch" label="다른 작업 보기" onClick={onPick} />}{onClose && <IconButton icon="x" className="orch-detail-close" label="닫기" onClick={onClose} />}</header>
+    <header className="orch-pane-head"><strong>{task.title}</strong><em data-status={task.status} title={STATUS_TIP[task.status]}>{STATUS_LABEL[task.status]}</em><StepProgress steps={task.steps} /><ReportBadge board={board} task={task} />{cost > 0 && <small title="이 작업의 러너가 쓴 비용">{money(cost)}</small>}{onPick && board.tasks.length > 1 && <IconButton icon="chevronDown" className="orch-task-switch" label="다른 작업 보기" onClick={onPick} />}{onClose && <IconButton icon="x" className="orch-detail-close" label="닫기" onClick={onClose} />}</header>
     <div className="orch-detail-scroll">
       {task.summary && <p className="orch-summary">{task.summary}</p>}
+      {/* The reports come first: what the work came to matters more than what files it touched (those are folded in 바뀐 것). */}
+      {children}
       <Steps steps={task.steps} />
       <TaskChanges orchId={board.id} task={task} ask={ask} />
       {runners.length > 0 && <section className="orch-detail-part" aria-label="맡은 러너"><h3>맡은 러너</h3><ul className="orch-runner-rows">{runners.map(runner => {
@@ -87,7 +106,6 @@ export const TaskDetail = memo(function TaskDetail({ board, task, onRunner, onPi
         </button></li>;
       })}</ul></section>}
       {decisions.length > 0 && <section className="orch-detail-part" aria-label="결정"><h3 title="오케스트레이터가 이 작업에서 정한 것과 그 이유">결정</h3><ul className="orch-decisions">{decisions.map((item, index) => <li key={index}>{item.text}</li>)}</ul></section>}
-      {children}
     </div>
   </section>;
 });

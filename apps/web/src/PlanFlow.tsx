@@ -1,20 +1,21 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Collapse } from './Collapse';
-import { displayModel, modelRows, permissionLabel, planSections, type CatalogModel, type Item, type PlanHandoff } from './chat-model';
+import { displayModel, effortLabel, efforts, isAcpAgent, permissionLabel, planSections, type Item, type PlanHandoff } from './chat-model';
 import { Icon, IconButton } from './Icon';
 import { Markdown } from './Markdown';
+import { EffortSelect, fitEffort, ModelSelect } from './ModelSelect';
 import { copyText } from './toast';
-import { Dropdown, Modal } from './views';
+import { Modal } from './views';
 import './plan-flow.css';
 
 // Plan mode's two helpers (server chat-plan.js): 자동 계획 approves a plan the moment it is asked for, 계획서 전달 sends it to another model in a new chat.
-// This file holds what they add to the chat: the two switches next to the mode picker, the model picker for the hand-off, and the record left in the thread.
+// This file holds what they add to the chat: the two switches next to the mode picker, the model and Effort pickers for the hand-off, and the record left in the thread.
 
 type Agent = PlanHandoff['agent'];
 const PROVIDERS: { id: Agent; label: string }[] = [{ id: 'claude', label: 'Claude' }, { id: 'codex', label: 'Codex' }, { id: 'cursor', label: 'Cursor' }];
 const providerLabel = (agent: Agent) => PROVIDERS.find(item => item.id === agent)?.label ?? agent;
 /** "Codex GPT-5.5": the Provider and the model, as the hand-off button and the record name the target. */
-export const handoffLabel = (target: PlanHandoff) => `${providerLabel(target.agent)} ${displayModel(target.model, target.agent)}`;
+export const handoffLabel = (target: PlanHandoff) => `${providerLabel(target.agent)} ${displayModel(target.model, target.agent)}${target.effort ? ` (${effortLabel(target.effort)})` : ''}`;
 
 /** When it happened: the time of day, with the date when it was not today. */
 export function planFlowTime(at: number, now = new Date()) {
@@ -30,39 +31,27 @@ export function PlanFlowControls({ auto, target, locked, onAuto, onTarget }: { a
   </>;
 }
 
-type ModelList = { models: Record<string, string>; catalog: CatalogModel[] };
-const CLAUDE_FALLBACK = ['opus', 'sonnet', 'haiku'].map(value => ({ value, label: value[0].toUpperCase() + value.slice(1) }));
-export const handoffModels = (agent: Agent, list: ModelList | null): { value: string; label: string }[] => {
-  if (!list) return agent === 'claude' ? CLAUDE_FALLBACK : [];
-  if (agent === 'claude') { const rows = modelRows(list.catalog, list.models).filter(row => row.main); return rows.length ? rows.map(row => ({ value: row.value, label: row.label })) : CLAUDE_FALLBACK; }
-  return list.catalog.map(item => ({ value: item.id, label: item.name || item.id }));
-};
+const HANDOFF_EFFORTS = efforts;
 
-/** Which model builds an approved plan: a Provider and one of its models. Saved with 저장, switched off with 전달 끄기. */
+/** Which model builds an approved plan: a Provider, one of its models and an Effort. Saved with 저장, switched off with 전달 끄기. */
 export function PlanHandoffModal({ current, source, call, onSave, onClose }: { current: PlanHandoff | null | undefined; source: Agent; call(action: string, input: Record<string, unknown>): Promise<any>; onSave(target: PlanHandoff | null): void; onClose(): void }) {
   const [agent, setAgent] = useState<Agent>(current?.agent ?? PROVIDERS.find(item => item.id !== source)?.id ?? 'claude');
-  const [model, setModel] = useState(current?.agent === agent ? current.model : ''), [list, setList] = useState<ModelList | null>(null), [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let alive = true; setList(null); setFailed(false);
-    void call('chat/models', { agent }).then(result => { if (alive) setList({ models: result?.models ?? {}, catalog: Array.isArray(result?.catalog) ? result.catalog : [] }); }, () => { if (alive) setFailed(true); });
-    return () => { alive = false; };
-  }, [agent]);
-  const options = useMemo(() => handoffModels(agent, list), [agent, list]);
-  const picked = options.some(option => option.value === model) ? model : '';
+  const [model, setModel] = useState(current?.agent === agent ? current.model : ''), [effort, setEffort] = useState(current?.agent === agent ? current.effort ?? '' : '');
   return <Modal className="plan-handoff-modal" labelledBy="plan-handoff-title" onClose={onClose}>
     <header><h2 id="plan-handoff-title">계획서 전달</h2><IconButton icon="x" label="닫기" onClick={onClose} /></header>
     <div className="plan-handoff-body">
       <p>계획을 승인하면 이 채팅은 멈추고, 고른 모델이 새 채팅에서 계획서와 조사 요약만 받아 바로 구현해요. 파일을 처음부터 다시 읽지 않아 비용을 아낄 수 있어요.</p>
       <div className="plan-handoff-field"><span>Provider</span>
-        <div className="chat-providers" role="group" aria-label="Provider">{PROVIDERS.map(item => <button type="button" key={item.id} className="chat-provider" aria-pressed={item.id === agent} onClick={() => { if (item.id !== agent) { setAgent(item.id); setModel(current?.agent === item.id ? current.model : ''); } }}><Icon name={item.id} size={14} />{item.label}</button>)}</div></div>
+        <div className="chat-providers" role="group" aria-label="Provider">{PROVIDERS.map(item => <button type="button" key={item.id} className="chat-provider" aria-pressed={item.id === agent} onClick={() => { if (item.id !== agent) { setAgent(item.id); setModel(current?.agent === item.id ? current.model : ''); setEffort(current?.agent === item.id ? current.effort ?? '' : ''); } }}><Icon name={item.id} size={14} />{item.label}</button>)}</div></div>
       <div className="plan-handoff-field"><span>모델</span>
-        {failed && !options.length ? <small className="plan-handoff-note">모델 목록을 불러오지 못했어요. 이 Provider를 설치하고 로그인했는지 확인해 주세요.</small>
-          : <Dropdown label="전달할 모델" className="plan-handoff-model" value={picked} placeholder={list || options.length ? '모델 선택' : '불러오는 중…'} options={options} onChange={setModel} />}</div>
+        <ModelSelect agent={agent} call={call} label="전달할 모델" className="plan-handoff-model" value={model} onChange={(value, list) => { setModel(value); setEffort(fitEffort(agent, list, value, effort, HANDOFF_EFFORTS, '')); }} /></div>
+      {!isAcpAgent(agent) && <div className="plan-handoff-field"><span>Effort</span>
+        <EffortSelect agent={agent} call={call} label="전달할 Effort" className="plan-handoff-effort" model={model} only={HANDOFF_EFFORTS} defaultLabel="기본값" value={effort} onChange={setEffort} /></div>}
     </div>
     <footer className="plan-actions">
       {current && <button type="button" className="secondary" onClick={() => onSave(null)}>전달 끄기</button>}
       <button type="button" className="secondary plan-back" onClick={onClose}>취소</button>
-      <button type="button" className="primary" disabled={!picked} onClick={() => onSave({ agent, model: picked })}>저장</button>
+      <button type="button" className="primary" disabled={!model} onClick={() => onSave({ agent, model, ...(effort && !isAcpAgent(agent) && { effort }) })}>저장</button>
     </footer>
   </Modal>;
 }

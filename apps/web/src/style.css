@@ -3,7 +3,7 @@
   --fg: #e4e6ea; --muted: #8b9099; --faint: #616670; --accent: #5ec8e5; --accent-strong: #2fb3d6; --accent-fg: #06141a; --accent-soft: #5ec8e51f;
   --hover: #ffffff0d; --selected: #5ec8e526; --input: #101114; --focus: #5ec8e5; --add: #3fb950; --del: #f85149; --warn: #e3b341; --done: #9bd94b; --ask: #e879ad; --shell: #e879ad; --error: #f85149; --info: #58a6ff; --beta: #38bdf8;
   --shadow: 0 12px 40px #000a;
-  --brand-claude: #d97757; --brand-codex: #b1a7ff; --brand-cursor: #ffffff;
+  --brand-claude: #d97757; --brand-codex: #b1a7ff; --brand-cursor: #ffffff; --brand-grok: #f2f2f2;
   --term-bg: #141518; --term-fg: #e4e6ea; --term-cursor: #5ec8e5; --term-selection: #5ec8e540;
   --term-black: #1d1f24; --term-red: #f0717a; --term-green: #7ccf8a; --term-yellow: #e6c46f; --term-blue: #6fa8f0; --term-magenta: #c792ea; --term-cyan: #5ec8e5; --term-white: #c9ccd3;
   --term-bright-black: #5c616b; --term-bright-red: #ff8c94; --term-bright-green: #9be3a7; --term-bright-yellow: #f5d98e; --term-bright-blue: #92c0ff; --term-bright-magenta: #ddb2ff; --term-bright-cyan: #8be0f5; --term-bright-white: #ffffff;
@@ -19,7 +19,7 @@ body { margin: 0; background: var(--bg); }
 .verify-plugin-confirm button { margin: 8px 8px 0 0; }
 /* scrollbars: a slim rounded thumb on a clear track, no arrow buttons; it widens and brightens under the pointer */
 :root { --scroll-thumb: #ffffff1c; --scroll-thumb-hover: #ffffff38; --scroll-thumb-active: #ffffff52; }
-:root[data-scheme=light] { --scroll-thumb: #0000001f; --scroll-thumb-hover: #0000003d; --scroll-thumb-active: #00000057; --brand-claude: #c6613f; --brand-codex: #7b61ff; --brand-cursor: #14120b; }
+:root[data-scheme=light] { --scroll-thumb: #0000001f; --scroll-thumb-hover: #0000003d; --scroll-thumb-active: #00000057; --brand-claude: #c6613f; --brand-codex: #7b61ff; --brand-cursor: #14120b; --brand-grok: #14120b; }
 ::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
@@ -358,6 +358,7 @@ body.resizing .right-panel { transition: none; }
 .terminal-pane[data-agent="claude"] { --agent: var(--brand-claude); }
 .terminal-pane[data-agent="codex"] { --agent: var(--brand-codex); }
 .terminal-pane[data-agent="cursor"] { --agent: var(--brand-cursor); }
+.terminal-pane[data-agent="grok"] { --agent: var(--brand-grok); }
 .terminal-pane[data-agent] .pane-mark { color: var(--agent); }
 .terminal-pane[data-agent]:not(.focused) { border-color: color-mix(in srgb, var(--agent) 45%, var(--border)); }
 .terminal-pane[data-agent-state="working"], .terminal-pane[data-agent-state="working"]:not(.focused) { border-color: var(--agent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--agent) 28%, transparent), 0 0 6px color-mix(in srgb, var(--agent) 20%, transparent); }
@@ -571,6 +572,12 @@ body.resizing .shell { transition: none; }
 .icon-btn[aria-pressed=true] { color: var(--accent); }
 .icon-btn:has(> .icon-dot) { position: relative; }
 .icon-dot { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--error); pointer-events: none; }
+/* How many are waiting behind a button, a project or a rail item, like a chat app's unread count. */
+.icon-btn:has(> .icon-count) { position: relative; }
+.icon-count, .attn-count { position: absolute; top: -3px; right: -4px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; background: var(--error); color: #fff; font: 700 9.5px/15px var(--font, inherit); font-variant-numeric: tabular-nums; text-align: center; box-shadow: 0 0 0 2px var(--bg); pointer-events: none; box-sizing: border-box; }
+.attn-count { position: static; flex: none; margin-left: auto; margin-right: 5px; box-shadow: none; }
+.rail-item > .attn-count { position: absolute; top: -5px; left: -5px; margin: 0; box-shadow: 0 0 0 2px var(--bg); }
+.folder-head > .attn-count ~ .folder-actions { margin-left: 0; }
 .folders { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 6px 8px; display: flex; flex-direction: column; gap: 4px; }
 .shell.compact .folders { align-items: center; gap: 8px; padding: 0 0 8px; scrollbar-width: none; }
 .folder { position: relative; min-width: 0; }
@@ -1316,6 +1323,7 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .folder-tab[data-agent="claude"], .group-pane[data-agent="claude"] { --agent: var(--brand-claude); }
 .folder-tab[data-agent="codex"], .group-pane[data-agent="codex"] { --agent: var(--brand-codex); }
 .folder-tab[data-agent="cursor"], .group-pane[data-agent="cursor"] { --agent: var(--brand-cursor); }
+.folder-tab[data-agent="grok"], .group-pane[data-agent="grok"] { --agent: var(--brand-grok); }
 .folder-tab[data-agent] .folder-tab-mark, .group-pane[data-agent] .folder-tab-mark { color: var(--agent); opacity: 1; }
 .folder-tab[data-agent-state="working"], .group-pane[data-agent-state="working"] { color: var(--agent); background: color-mix(in srgb, var(--agent) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--agent) 32%, transparent); }
 .folder-tab[data-agent-state="working"] .folder-tab-label, .group-pane[data-agent-state="working"] .folder-tab-label { font-weight: 600; }
@@ -1368,6 +1376,7 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .icon.brand-claude, .empty-tab .launchers button .icon.brand-claude { color: var(--brand-claude); }
 .icon.brand-codex, .empty-tab .launchers button .icon.brand-codex { color: var(--brand-codex); }
 .icon.brand-cursor, .empty-tab .launchers button .icon.brand-cursor { color: var(--brand-cursor); }
+.icon.brand-grok, .empty-tab .launchers button .icon.brand-grok { color: var(--brand-grok); }
 .terminal-pane[data-agent] .pane-mark .icon, .folder-tab[data-agent] .folder-tab-mark .icon, .group-pane[data-agent] .folder-tab-mark .icon { color: inherit; }
 
 /* Status bar layout editor: two columns mirror the bar's sides. */
@@ -2095,6 +2104,13 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-q-tabs button[aria-selected="true"] .chat-q-step { background: var(--agent); color: var(--bg); }
 .chat-q-tabs button[data-answered] .chat-q-step { background: color-mix(in srgb, var(--add) 22%, transparent); color: var(--add); }
 .chat-q-tabs + .chat-q { padding-top: 12px; animation: chat-q-in .26s var(--ease) both; }
+.chat-q-readonly.answered ul { list-style: none; padding-left: 0; gap: 3px; }
+.chat-q-readonly.answered li { display: flex; align-items: baseline; gap: 8px; padding: 4px 10px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); }
+.chat-q-readonly.answered li small { margin-left: 0; }
+.chat-q-readonly.answered li.on { border-color: var(--agent); background: color-mix(in srgb, var(--agent) 12%, var(--raised)); color: var(--fg); }
+.chat-q-readonly.answered li.on small { color: var(--muted); }
+.chat-q-pick { flex: none; align-self: center; display: inline-grid; place-items: center; width: 15px; height: 15px; border: 2px solid var(--border-strong, var(--muted)); border-radius: 50%; }
+.chat-q-readonly.answered li.on .chat-q-pick { border-color: var(--agent); background: var(--agent); color: var(--bg); }
 @keyframes chat-q-in { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .chat-q-tabs + .chat-q { animation: none; } }
 .chat-question footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); }
@@ -2103,6 +2119,13 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-q-readonly p { margin: 0 0 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .chat-q-readonly ul { margin: 0; padding-left: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .chat-q-readonly li small { margin-left: 6px; }
+.chat-q-readonly.answered ul { list-style: none; padding-left: 0; gap: 3px; }
+.chat-q-readonly.answered li { display: flex; align-items: baseline; gap: 8px; padding: 4px 10px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); }
+.chat-q-readonly.answered li small { margin-left: 0; }
+.chat-q-readonly.answered li.on { border-color: var(--agent); background: color-mix(in srgb, var(--agent) 12%, var(--raised)); color: var(--fg); }
+.chat-q-readonly.answered li.on small { color: var(--muted); }
+.chat-q-pick { flex: none; align-self: center; display: inline-grid; place-items: center; width: 15px; height: 15px; border: 2px solid var(--border-strong, var(--muted)); border-radius: 50%; }
+.chat-q-readonly.answered li.on .chat-q-pick { border-color: var(--agent); background: var(--agent); color: var(--bg); }
 .chat-queue { color: var(--muted); font-size: 12px; }
 .chat-queue ol { margin: 4px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .chat-queue li { display: flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 6px; background: var(--raised); }
@@ -2148,7 +2171,11 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-attachments .chat-attachment-remove:hover { background: var(--raised); color: var(--fg); }
 .chat-attachments .chat-attachment-remove .icon { font-size: 12px !important; line-height: 1; }
 dialog.image-modal { padding: 0; border: 0; background: transparent; box-shadow: none; max-width: calc(100vw - 48px); max-height: calc(100dvh - 2 * max(24px, calc(var(--win-top) + 4px))); overflow: visible; }
-dialog.image-modal img { display: block; max-width: calc(100vw - 48px); max-height: calc(100dvh - 2 * max(24px, calc(var(--win-top) + 4px))); border-radius: 8px; cursor: zoom-out; }
+dialog.image-modal img { display: block; max-width: calc(100vw - 48px); max-height: calc(100dvh - 2 * max(24px, calc(var(--win-top) + 4px))); border-radius: 8px; cursor: zoom-out; user-select: none; }
+/* The zoomed picture is clipped to its original box, so it never covers the close button or the dialog around it. */
+dialog.image-modal .image-zoom { display: block; overflow: hidden; border-radius: 8px; touch-action: none; }
+dialog.image-modal .image-zoom[data-zoomed] img { cursor: grab; }
+dialog.image-modal .image-zoom[data-zoomed]:active img { cursor: grabbing; }
 dialog.image-modal .icon-btn { position: absolute; top: 8px; right: 8px; background: var(--overlay); border: 1px solid var(--border-strong); }
 .chat-commands { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); margin: 0; padding: 4px; list-style: none; max-height: min(240px, var(--list-room, 240px)); overflow-y: auto; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--overlay); box-shadow: var(--shadow); z-index: 20; }
 .chat-commands button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border-radius: 6px; text-align: left; color: var(--fg); }
@@ -2405,9 +2432,13 @@ dialog.mermaid-modal[open] { display: flex; flex-direction: column; }
 @media (prefers-reduced-motion: reduce) { .chat-spin { animation-duration: 2s; } }
 
 /* model family colors: one hue each, lightness per theme */
-:root { --model-l: 66%; --model-fable: hsl(268 78% var(--model-l)); --model-opus: hsl(18 85% var(--model-l)); --model-sonnet: hsl(152 60% var(--model-l)); --model-haiku: hsl(198 90% calc(var(--model-l) + 4%));
+:root { --model-l: 66%; --model-mythos: hsl(44 100% calc(var(--model-l) + 4%)); --model-fable: hsl(268 78% var(--model-l)); --model-opus: hsl(18 85% var(--model-l)); --model-sonnet: hsl(152 60% var(--model-l)); --model-haiku: hsl(198 90% calc(var(--model-l) + 4%));
   --model-astra: hsl(325 75% var(--model-l)); --model-sol: hsl(44 92% var(--model-l)); --model-terra: hsl(95 55% var(--model-l)); --model-luna: hsl(188 75% var(--model-l)); }
 :root[data-scheme=light] { --model-l: 38%; }
+/* Mythos, the top model: its name is a slow-moving gold > rose > violet > cyan sheen instead of one flat colour (the var above is the plain fallback for places that cannot show a gradient). */
+@keyframes mythos-sheen { to { background-position: 200% 0; } }
+[style*="--model-mythos"] { color: transparent !important; background: linear-gradient(100deg, hsl(44 100% calc(var(--model-l) + 4%)), hsl(332 92% calc(var(--model-l) + 2%)), hsl(268 90% calc(var(--model-l) + 6%)), hsl(192 95% calc(var(--model-l) + 2%)), hsl(44 100% calc(var(--model-l) + 4%))) 0 0 / 200% 100%; -webkit-background-clip: text; background-clip: text; animation: mythos-sheen 7s linear infinite; }
+@media (prefers-reduced-motion: reduce) { [style*="--model-mythos"] { animation: none; } }
 /* Codex sandbox levels (the footer's sandbox dropdown): read-only green, workspace-write blue, with network amber, full access red. "Follow the mode" keeps the default colour. */
 :root { --sandbox-read-only: rgb(78, 186, 101); --sandbox-workspace: rgb(99, 168, 248); --sandbox-network: rgb(255, 193, 7); --sandbox-full: rgb(220, 38, 38); }
 :root[data-scheme=light] { --sandbox-read-only: rgb(44, 122, 57); --sandbox-workspace: rgb(28, 100, 200); --sandbox-network: rgb(150, 108, 30); --sandbox-full: rgb(171, 43, 63); }
@@ -2443,12 +2474,12 @@ dialog.mermaid-modal[open] { display: flex; flex-direction: column; }
   --mode-auto: rgb(150, 108, 30);
   --mode-bypassPermissions: rgb(171, 43, 63);
 }
-.terminal-pane[data-agent=cursor] {
+.terminal-pane[data-agent=cursor], .terminal-pane[data-agent=grok] {
   --mode-default: var(--muted); /* Agent (default) */
   --mode-plan: rgb(234, 179, 8); /* Plan: yellow in Cursor CLI */
   --mode-ask: rgb(34, 197, 94); /* Ask: green in Cursor CLI */
 }
-:root[data-scheme=light] .terminal-pane[data-agent=cursor] {
+:root[data-scheme=light] .terminal-pane[data-agent=cursor], :root[data-scheme=light] .terminal-pane[data-agent=grok] {
   --mode-plan: rgb(202, 138, 4);
   --mode-ask: rgb(22, 163, 74);
 }
@@ -2518,6 +2549,8 @@ button.chat-chip:hover { background: var(--hover); }
 .chat-model > div button[data-divider]::before { content: ''; position: absolute; left: 10px; right: 10px; top: -4px; height: 1px; background: var(--border); }
 .model-1m { margin-left: 4px; color: var(--faint); font-weight: 400; }
 .dd-hint { margin-left: 8px; color: var(--faint); font-size: 11px; }
+/* CVP tag: the model is covered by the account's Cyber Verification Program. */
+.cvp-tag { margin-left: 6px; padding: 0 5px; border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 4px; color: var(--accent); font-size: 10px; font-weight: 600; letter-spacing: .04em; line-height: 15px; }
 .chat-foot .dropdown summary:hover, .chat-foot .dropdown[open] summary { background: var(--hover); color: var(--fg); }
 .chat-foot .dropdown summary > .icon { display: none; }
 .chat-foot-note { padding: 0 8px; font-size: 12px; }
@@ -2620,7 +2653,7 @@ button.chat-chip:hover { transform: translateY(-1px); }
 /* With the window in the background (another app or a game in front) the endless loops pause until it is focused again (data-blurred, main.tsx;
    the working comets stop there too). Each running loop keeps the window drawing frames; entrance animations are not listed, they end on their own. */
 :root[data-blurred] :is(.chat-spin, .look-bundle-head i, .plugin-spinner, .usage-detail .icon, .feedback-spinner, .feedback-progress-bar, .feedback-empty-mark, .feedback-card.drafting, .feedback-dot::after, .feedback-status::before, .feedback-ai-btn .icon, .look-caret, .effort-wrap *),
-:root[data-blurred] .chat-send.stop::before, :root[data-blurred] .chat-agent-dot::after { animation-play-state: paused !important; }
+:root[data-blurred] .chat-send.stop::before, :root[data-blurred] .chat-agent-dot::after, :root[data-blurred] [style*="--model-mythos"] { animation-play-state: paused !important; }
 :root[data-blurred] .chat-working { transition: none; }
 /* Option lists open from their anchor with a little overshoot; rows nudge toward the cursor. */
 .chat-mode > div, .chat-model > div, .chat-effort > div { animation: chat-pop-up .28s var(--spring) both; transform-origin: 50% 100%; }
@@ -3006,11 +3039,14 @@ dialog.plan-modal footer { border-top: 1px solid var(--border); } .plan-actions 
 .icon-btn.stop-task .icon { color: color-mix(in srgb, var(--error) 85%, var(--fg)); }
 .icon-btn.stop-task:hover { background: color-mix(in srgb, var(--error) 16%, transparent); }
 
-/* Opening or closing the drawer slides it in from the edge while the thread narrows (or widens) over the same time, so nothing jumps. */
-.chat-pane { transition: padding-right .28s cubic-bezier(.4, 0, .2, 1); } .chat-pane[data-drawer="dock"] { transition: padding-right .34s var(--ease); }
-.chat-pane[data-drawer="dock"] { padding-right: var(--drawer-w); }
-.chat-agent-drawer { position: absolute; z-index: 20; top: 0; right: 0; bottom: 0; width: var(--drawer-w); display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--border); animation: chat-drawer-in .34s var(--ease) both; }
-.chat-agent-drawer:not([data-docked]) { top: 25px; box-shadow: -12px 0 28px rgb(0 0 0 / .28); }
+/* The drawer floats over the thread (the thread keeps its width) and slides in from the right. The input stays above it, so typing is not covered. */
+.chat-pane[data-drawer] .chat-dock { z-index: 21; }
+.chat-agent-drawer { position: absolute; z-index: 20; top: 25px; right: 0; bottom: 0; display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--border); box-shadow: -12px 0 28px rgb(0 0 0 / .28); animation: chat-drawer-in .34s var(--ease) both; }
+.chat-pane[data-embed] .chat-agent-drawer { top: 0; }
+.chat-drawer-resizer { position: absolute; z-index: 2; top: 0; bottom: 0; left: 0; width: 8px; cursor: col-resize; touch-action: none; }
+.chat-drawer-resizer::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: transparent; transition: background .12s; }
+.chat-drawer-resizer:hover::after, .chat-drawer-resizer.dragging::after, .chat-drawer-resizer:focus-visible::after { background: var(--accent); }
+.chat-drawer-resizer:focus-visible { outline: 0; }
 @keyframes chat-drawer-in { from { transform: translateX(100%); } }
 .chat-agent-drawer[data-closing] { animation: chat-drawer-out .28s cubic-bezier(.4, 0, .2, 1) both; pointer-events: none; }
 @keyframes chat-drawer-out { to { transform: translateX(100%); } }
@@ -3027,7 +3063,7 @@ dialog.plan-modal footer { border-top: 1px solid var(--border); } .plan-actions 
 .chat-agent-live { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-family: var(--mono); font-size: 11.5px; }
 .chat-agent-report { padding-top: 8px; border-top: 1px solid var(--border); }
 .chat-agent-report h4 { margin: 0 0 4px; color: var(--add); font-size: 12px; }
-@media (prefers-reduced-motion: reduce) { .chat-agent-dot, .chat-agent-dot::after, .chat-agent-drawer { animation: none !important; } .chat-pane { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .chat-agent-dot, .chat-agent-dot::after, .chat-agent-drawer { animation: none !important; } }
 .chat-approval-preview { max-height: 220px; overflow: auto; margin-top: 6px; }
 /* feedback requests (피드백 요청): right panel, capture overlay, annotate dialog */
 .feedback-panel { container-type: inline-size; position: relative; --agent: var(--accent); }
@@ -3074,6 +3110,8 @@ dialog.plan-modal footer { border-top: 1px solid var(--border); } .plan-actions 
 .bar-button { position: relative; }
 .bar-note { word-break: keep-all; position: fixed; z-index: 40; top: 46px; right: 12px; max-width: min(320px, calc(100vw - 24px)); padding: 7px 10px; font-size: 12px; line-height: 1.45; color: var(--fg); background: var(--overlay); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--shadow); animation: fade-in .15s var(--ease-out); }
 .bar-button .feedback-dot.bar-news { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; }
+.bar-button .feedback-dot.bar-news.bar-count { top: 1px; right: 0; width: auto; min-width: 14px; height: 14px; padding: 0 4px; border-radius: 7px; color: #fff; font: 700 9.5px/14px var(--font, inherit); font-style: normal; text-align: center; box-sizing: border-box; }
+.bar-button .feedback-dot.bar-count::after { border-radius: 7px; z-index: -1; }
 @keyframes feedback-ping { to { scale: 3; opacity: 0; } }
 /* Delete: a small round button on the card's top corner, shown on hover or keyboard focus (always on touch screens). */
 .feedback-row-wrap > .feedback-row-delete { position: absolute; top: -7px; right: 10px; width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 1px solid var(--border-strong); background: var(--overlay); color: var(--muted); opacity: 0; scale: .7; transition: opacity .15s, scale .18s var(--ease-out), color .15s, background .15s; }
@@ -4001,3 +4039,9 @@ dialog.usage-review > header .spacer { flex: 1; }
 .console-password-row label { display: flex; align-items: center; gap: 4px; color: var(--muted); }
 .console-composer { padding: 8px 12px; border-radius: 12px; }
 .console-composer textarea { font-family: var(--mono); font-size: 12px; }
+/* A notice of the orchestration mode is a line or two: it takes the padding of a plain chat message and no more (the folded card padding above is for a bus message's header). */
+.chat-bubble.bus:has(.chat-notice), .chat-bubble.bus:has(> .chat-bubble-preview > .chat-notice[open]) { padding: 5px 10px; gap: 4px; border-radius: 12px 12px 4px 12px; }
+.chat-notice-lines { gap: 2px; }
+.chat-notice-report { display: inline-flex; align-items: center; gap: 4px; height: 22px; margin-top: 2px; padding: 0 8px; border: 0; border-radius: 11px; background: var(--accent-soft); color: var(--accent); font-size: 11.5px; font-weight: 600; }
+.chat-notice-report:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.chat-notice-report i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }

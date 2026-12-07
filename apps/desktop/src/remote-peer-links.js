@@ -1,6 +1,7 @@
 // The links this PC keeps to the PCs paired for message only (scope `peer`, docs/AGENT_BUS.md "다른 PC의 채팅"): no window, no page, just the
-// encrypted link, so the agents of both PCs can list and message each other's chats for as long as both ADEs are on. Only peer pairings
-// start by themselves; a PC paired with view or control is opened by the person, in a window, as before.
+// encrypted link, so the agents of both PCs can list and message each other's chats for as long as both ADEs are on. Peer pairings start by
+// themselves, and so do control pairings the person turned the message link on for (`bus`, agreed by that PC: `bus/keep`). Every one of these
+// links asks for the bus alone (`start` with `bus`), which the other PC takes with its remote access off too; a window is opened by the person, as before.
 // Free of Electron: `remote` is the client of remote-link.js, `marker` keeps the host ids (see below), and the clock is injected.
 //
 // Why a marker: the pairings live in the sealed store (remote.bin), which the app reads only once something needs it, so a person who never
@@ -11,6 +12,8 @@ const RESTART_MS = 10 * 60_000, HEALTH_MS = 5 * 60_000;
 const BACKOFF = { baseMs: 5000, maxMs: 120_000 };
 const HOST_ID = /^[\w-]{1,64}$/;
 const BUS_SCOPES = ['control', 'peer'];
+// The pairings that keep a message link: message-only ones, and control ones the person turned it on for.
+export const keepsLink = host => host?.scope === 'peer' || (host?.scope === 'control' && host.bus === true);
 
 export function createPeerLinks({ remote, marker, onPeer, onChange = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, restartMs = RESTART_MS, healthMs = HEALTH_MS, backoff = BACKOFF }) {
   const entries = new Map(); // hostId -> { hostId, name, link, state: 'connecting' | 'open' | 'ended', reason, timer }
@@ -36,7 +39,12 @@ export function createPeerLinks({ remote, marker, onPeer, onChange = () => {}, s
     let link;
     try {
       link = remote.link(host.hostId, {
-        state: open => { if (entry.link !== link) return; entry.state = open ? 'open' : 'connecting'; onChange(); },
+        state: open => {
+          if (entry.link !== link) return;
+          // A PC whose plugin does not know message links answers with its full scope: this link is not for that, so it ends here.
+          if (open && link.hello?.scope !== 'peer') { entry.link = null; entry.state = 'ended'; entry.reason = '그 PC의 원격 접속 플러그인을 업데이트하세요.'; try { link.close(); } catch { /* closed */ } onChange(); return; }
+          entry.state = open ? 'open' : 'connecting'; onChange();
+        },
         // What the other PC's agents ask of this one: only over a link that offers the bus, with peer or control, and only `peers` and `send` (the app's
         // onPeer says which). The sender is the host id of this link, never anything the request names.
         peer: (action, input) => {
@@ -50,14 +58,14 @@ export function createPeerLinks({ remote, marker, onPeer, onChange = () => {}, s
           if (info?.code === 'GAVE_UP' && !closed) entry.timer = setTimer(() => { entry.timer = null; if (!closed && current(host.hostId)) begin(host); }, restartMs);
           onChange();
         }
-      }, { backoff });
+      }, { backoff, bus: true });
     } catch (error) { entry.state = 'ended'; entry.reason = String(error?.message ?? error); onChange(); return entry; }
     entry.link = link;
     onChange();
     return entry;
   }
   // The pairing this PC holds now (the sealed store), if it is still a message-only one.
-  const current = hostId => { const host = remote.pairedHost(hostId); return host?.scope === 'peer' ? host : null; };
+  const current = hostId => { const host = remote.pairedHost(hostId); return keepsLink(host) ? host : null; };
 
   function check() {
     if (closed) return;
@@ -81,7 +89,7 @@ export function createPeerLinks({ remote, marker, onPeer, onChange = () => {}, s
       if (closed) return;
       if (!force && !entries.size && !ids().length) return;
       let hosts = [];
-      try { hosts = remote.signedIn ? remote.pairedHosts().filter(host => host.scope === 'peer' && HOST_ID.test(host.hostId)) : []; } catch { hosts = []; }
+      try { hosts = remote.signedIn ? remote.pairedHosts().filter(host => keepsLink(host) && HOST_ID.test(host.hostId)) : []; } catch { hosts = []; }
       const wanted = new Set(hosts.map(host => host.hostId));
       for (const [hostId, entry] of [...entries]) if (!wanted.has(hostId)) { stop(entry); entries.delete(hostId); }
       for (const host of hosts) begin(host);

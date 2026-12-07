@@ -1,7 +1,7 @@
 import { Tick } from './Icon';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useHeightMorph } from './Collapse';
-import { emptyPick, pickOption, pickOther, questionAnswers, questionsAnswered, type ChatQuestion, type QuestionPick } from './chat-model';
+import { askedAnswers, emptyPick, pickOption, pickOther, questionAnswers, questionsAnswered, type ChatQuestion, type QuestionPick } from './chat-model';
 import { CardKey, useCardBinding, type CardKeyBinding } from './ChatKeys';
 import { noKeyboard } from './mobile';
 
@@ -87,7 +87,7 @@ export function QuestionCard({ questions, title = '질문', submitting = false, 
     <footer>
       {/* Several questions: "다음" (to the next one still unanswered) until every one is answered, then that same button becomes "답변 보내기". */}
       <span className="chat-q-hint">{ready ? (noKeyboard() ? '답변을 보낼 수 있어요' : `${keys?.labels.allow ?? 'Ctrl/⌘+Enter'}로 보내기`) : questions.length > 1 ? `${done}/${questions.length}개 답변함` : '답을 고르세요'}</span>
-      {onInterrupt && <button type="button" className="secondary" onClick={onInterrupt} title="중단 (Esc)">중단<CardKey label={keys?.labels.deny} /></button>}
+      {onInterrupt && <button type="button" className="secondary" onClick={onInterrupt}>중단<CardKey label={keys?.labels.deny} /></button>}
       <button type="button" disabled={submitting} onClick={() => onAnswer(false, false)}>{tabs ? '모두 건너뛰기' : '건너뛰기'}</button>
       {tabs && !ready ? <button type="button" className="primary" onClick={() => go(nextOpen)}>다음<CardKey label={keys?.labels.allow} /></button>
         : <button type="button" className="primary" disabled={!ready || submitting} onClick={submit}>{submitting ? '보내는 중…' : '답변 보내기'}<CardKey label={keys?.labels.allow} /></button>}
@@ -95,10 +95,15 @@ export function QuestionCard({ questions, title = '질문', submitting = false, 
   </div>;
 }
 
-// The same questions read-only, for the tool card in the thread (instead of the raw JSON input).
-export function QuestionList({ questions }: { questions: any[] }) {
-  return <div className="chat-q-readonly">{questions.map((question, index) => <div key={index}>
-    <p>{question?.header && <em className="chat-q-tag">{String(question.header)}</em>}<b>{String(question?.question ?? '')}</b>{question?.multiSelect && <small>여러 개 선택</small>}</p>
-    {Array.isArray(question?.options) && <ul>{question.options.map((option: any, at: number) => <li key={at}><b>{String(option?.label ?? '')}</b>{option?.description && <small>{String(option.description)}</small>}</li>)}</ul>}
-  </div>)}</div>;
+// The same questions read-only, for the tool card in the thread (instead of the raw JSON input). With the answer text it marks what was picked and shows the rest dimmed.
+export function QuestionList({ questions, answer }: { questions: any[]; answer?: string }) {
+  const answers = answer ? askedAnswers(questions, answer) : null;
+  return <div className={`chat-q-readonly${answers ? ' answered' : ''}`}>{questions.map((question, index) => { const given = answers?.[index];
+    return <div key={index}>
+      <p>{question?.header && <em className="chat-q-tag">{String(question.header)}</em>}<b>{String(question?.question ?? '')}</b>{question?.multiSelect && <small>여러 개 선택</small>}</p>
+      {Array.isArray(question?.options) && <ul>{question.options.map((option: any, at: number) => { const on = given?.picked.includes(at);
+        return <li key={at} className={on ? 'on' : undefined} aria-label={on ? `${String(option?.label ?? '')} (선택함)` : undefined}>{given && <span className="chat-q-pick" aria-hidden="true">{on && <Tick size={11} />}</span>}<b>{String(option?.label ?? '')}</b>{option?.description && <small>{String(option.description)}</small>}</li>; })}
+        {given?.other && <li className="on other"><span className="chat-q-pick" aria-hidden="true"><Tick size={11} /></span><small>직접 입력</small><b>{given.other}</b></li>}</ul>}
+      {given && !Array.isArray(question?.options) && given.other && <ul><li className="on other"><span className="chat-q-pick" aria-hidden="true"><Tick size={11} /></span><b>{given.other}</b></li></ul>}
+    </div>; })}</div>;
 }

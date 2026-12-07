@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ClipboardEvent, type CSSProperties, t
 import { api } from './api';
 import { Icon, IconButton, type IconName } from './Icon';
 import { Markdown } from './Markdown';
+import { CardKey } from './ChatKeys';
 import { toast } from './toast';
 import { Dropdown, type Ask } from './views';
 import { effortLabel, effortStyle, modelColor, showCombo } from './chat-model';
@@ -427,7 +428,7 @@ function FeedbackDetail({ item, available, queue, now, ask, fail, aiContext, aiM
           <Dropdown className={`chat-effort effort-${effort}`} label="Effort" value={effort} options={AI_EFFORTS} onChange={value => onAiChange({ feedbackAiEffort: value as AiEffort })} />
         </span>
         <span className="spacer" />
-        <button type="button" className="feedback-ai-btn" disabled={!canDraft} aria-label="AI로 다듬기" title={canDraft ? `AI로 다듬기 (${showCombo(/Mac|iPhone|iPad/.test(navigator.platform) ? 'meta+enter' : 'ctrl+enter')})` : '내용 또는 이미지 필요'} onClick={draft}><Icon name="edit" size={14} /><span className="feedback-btn-text">{drafting ? '다듬는 중…' : 'AI로 다듬기'}</span></button>
+        <button type="button" className="feedback-ai-btn" disabled={!canDraft} aria-label="AI로 다듬기" title={canDraft ? undefined : '내용 또는 이미지 필요'} onClick={draft}><Icon name="edit" size={14} /><span className="feedback-btn-text">{drafting ? '다듬는 중…' : <>AI로 다듬기<CardKey label={showCombo('mod+enter')} /></>}</span></button>
         <span title={verdict.ok && available?.mode === 'anonymous' ? '익명 제출' : undefined}>
           <button type="button" className="primary feedback-submit" disabled={!verdict.ok || !!busy} onClick={submit}><Icon name="send" size={14} />{busy === 'submit' ? '제출 중…' : item.status === 'failed' ? '다시 제출' : '제출'}</button>
         </span>

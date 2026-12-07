@@ -14,7 +14,7 @@ const lastReading = new Map<string, Usage>();
 const HOUR = 3_600_000;
 // Length of a limit window, for the "how far into the window are we" mark. Unknown windows get no mark.
 const windowLength = (key: string) => key === 'session' ? 5 * HOUR : key.startsWith('weekly') ? 168 * HOUR : 0;
-const providerName = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor' } as const;
+const providerName = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor', grok: 'Grok Build' } as const;
 
 function Ring({ percent, colors, size = 76 }: { percent: number; colors: boolean; size?: number }) {
   const stroke = 7, radius = (size - stroke) / 2, length = 2 * Math.PI * radius, center = size / 2;

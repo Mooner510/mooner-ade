@@ -24,7 +24,7 @@ import { evaluateLimit, normalizeLimit, ruleLabel, WINDOWS } from '../chat-limit
 import { defineTool } from './tools.js';
 import { spentBy } from './runners.js';
 
-const AGENTS = ['claude', 'codex', 'cursor'], OPTIONS = { cost: true, windows: Object.keys(WINDOWS) }, BUSY = ['working', 'attention'];
+const AGENTS = ['claude', 'codex', 'grok', 'cursor'], OPTIONS = { cost: true, windows: Object.keys(WINDOWS) }, BUSY = ['working', 'attention'];
 const HOLD_MS = 3_600_000, KEEP_MS = 6 * 3_600_000, READ_MS = 5000;
 // A plan window this full is told to the orchestrator once per level and period (a notice, never a stop: only the user's own rules stop work).
 // Measured: a weekly window went from 7% to 85% and a Fable one from 2% to 93% in about six hours, and nothing told the orchestrator on the way.
@@ -32,7 +32,7 @@ const WARN_AT = [70, 90];
 // A rule in the words an agent reads (`rule`) and in the user's (`label`, chat-limit.js ruleLabel).
 const said = (kind, rule) => ({ rule: kind === 'cost' ? `cost limit $${rule.toFixed(2)}` : `${rule.window} window ${kind === 'usage' ? 'usage' : 'share'} ${rule.percent}%`, label: ruleLabel(kind, rule) });
 const money = value => `$${value.toFixed(2)}`;
-const ACCOUNT_KEY = /^(claude|codex|cursor):[\w.:@-]{1,128}$/;
+const ACCOUNT_KEY = /^(claude|codex|cursor|grok):[\w.:@-]{1,128}$/;
 const clip = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
 const iso = at => at ? new Date(at).toISOString() : null;
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : null;

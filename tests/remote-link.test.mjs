@@ -337,3 +337,19 @@ test('a scope this app does not know is never stored: it counts as view', async 
   await client.pair(hub.pairLink());
   assert.equal(store.value.hosts[0].scope, 'view');
 });
+
+test('a message link asks for the bus alone in its start, and a control pairing remembers that it keeps one', async t => {
+  const { hub, client, store } = await paired(t);
+  const link = client.link('host-1', {}, { bus: true });
+  t.after(() => link.close());
+  await link.whenOpen();
+  const session = hub.state.sessions.at(-1);
+  await hub.until(() => session.messages.find(message => message.t === 'start'), 'a start');
+  assert.deepEqual(session.messages.find(message => message.t === 'start'), { t: 'start', bus: true });
+  client.setBus('host-1', true);
+  assert.equal(store.value.hosts[0].bus, true);
+  assert.equal(client.pairedHost('host-1').bus, true);
+  client.setBus('host-1', false);
+  assert.equal('bus' in store.value.hosts[0], false);
+  assert.throws(() => client.setBus('nobody', true), { code: 'NOT_PAIRED' });
+});

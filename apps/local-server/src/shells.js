@@ -48,7 +48,7 @@ export function resolveShell(preferred, shells = shellsNow(), { platform = proce
 }
 
 // Launcher agents and the command each one runs (apps/web/src/Panes.tsx).
-const agentCommands = { claude: 'claude', codex: 'codex', cursor: 'cursor-agent' };
+const agentCommands = { claude: 'claude', codex: 'codex', cursor: 'cursor-agent', grok: 'grok' };
 
 // Agent ids whose command is in none of `dirs`. Windows runs only these extensions from a terminal.
 export function missingAgents(dirs, { platform = process.platform, isFile = exists } = {}) {

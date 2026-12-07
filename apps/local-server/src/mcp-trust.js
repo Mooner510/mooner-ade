@@ -9,10 +9,10 @@ export const cursorMcp = toolCall => {
   return match ? { server: match[1], tool: match[2] } : null;
 };
 export const isTrusted = (list, mcp) => !!mcp && (list ?? []).some(entry => entry.server === mcp.server && (entry.tool === undefined || entry.tool === mcp.tool));
-// The settings value, checked: three providers, each a short list of `{ server, tool? }`.
+// The settings value, checked: the providers (Claude, Codex, Cursor, Grok Build), each a short list of `{ server, tool? }`.
 export function validMcpTrust(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const text = item => typeof item === 'string' && item.length > 0 && item.length <= 200 && !/[\x00-\x1f\x7f]/.test(item);
-  return Object.entries(value).every(([provider, list]) => ['claude', 'codex', 'cursor'].includes(provider) && Array.isArray(list) && list.length <= 200
+  return Object.entries(value).every(([provider, list]) => ['claude', 'codex', 'cursor', 'grok'].includes(provider) && Array.isArray(list) && list.length <= 200
     && list.every(entry => entry && typeof entry === 'object' && text(entry.server) && (entry.tool === undefined || text(entry.tool)) && Object.keys(entry).every(key => key === 'server' || key === 'tool')));
 }

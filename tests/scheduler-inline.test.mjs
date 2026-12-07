@@ -80,3 +80,13 @@ test('the frame page carries the scheduler bridge, used only when the app asks f
   assert.match(UI_FRAME_HTML, /data\.bridge === true/);
   assert.match(UI_FRAME_HTML, /subscribe/);
 });
+
+test('the built-in scheduler plugin (an agent\'s tools) makes and deletes inline plugins, an installed plugin may not', async t => {
+  const { route } = setup(t);
+  const made = (await route('sched/inline/upsert', { plugin: { name: '에이전트 화면', html: '<b>hi</b>' } }, 'scheduler')).plugin;
+  assert.equal((await route('sched/inline/get', { id: made.id }, 'scheduler')).html, '<b>hi</b>');
+  assert.equal((await route('sched/inline/starter', {}, 'scheduler')).html, STARTER);
+  await assert.rejects(route('sched/inline/upsert', { plugin: { name: 'x' } }, 'some-plugin'), /지원하지 않는/);
+  await route('sched/inline/delete', { id: made.id }, 'scheduler');
+  assert.deepEqual((await route('sched/inline/list', {}, 'scheduler')).inline, []);
+});

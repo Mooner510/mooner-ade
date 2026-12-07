@@ -16,7 +16,8 @@ import { freePort, pickPort, relayProxy } from './phone-relay.mjs';
 import { commandLines, ensureSession, mainCheckout, norm, real, sessionDir, tmpRoot, HERE, ROOT } from './session-dirs.mjs';
 
 export { HERE, ROOT, freePort, pickPort, relayProxy };
-export const RIG = 'ade-phone-e2e';
+export const RIG = process.env.PHONE_E2E_RIG ?? 'ade-phone-e2e';
+if (!/^ade-phone-[\w-]+$/.test(RIG)) throw new Error('PHONE_E2E_RIG는 ade-phone-으로 시작하는 세션 이름이어야 합니다.');
 export const dir = sessionDir(RIG);
 // lib.mjs makes <VERIFY_OUT>/shots on import and falls back to the shared tmp/main without it: it must never be that one.
 process.env.VERIFY_OUT = dir;
@@ -86,8 +87,10 @@ export async function hubApprove(hubUrl, { verifyUrl, userCode, name = 'e2e' }) 
   res = await go('/enroll/decide', form({ csrf, enrollId, deviceCode: userCode, decision: 'approve' }));
   const page = await res.text(), text = page.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   if (res.status !== 200 || !/연결했습니다|이미/.test(text)) throw new Error(`승인 실패(${res.status}): ${text.slice(0, 240)}`);
-  // A PKCE enrollment (the app's) ends on a page whose button goes back to the app with a one-time code: the link the browser would follow.
-  return { enrollId, appLink: /href="(moonerade:\/\/[^"]+)"/.exec(page)?.[1].replaceAll('&amp;', '&') };
+  // A PKCE enrollment ends on a page with the return link the browser would follow.
+  const appLink = /href="(moonerade:\/\/[^"]+)"/.exec(page)?.[1].replaceAll('&amp;', '&');
+  const loopbackLink = /href="(http:\/\/127\.0\.0\.1:[0-9]+\/enrolled\?[^"]+)"/.exec(page)?.[1].replaceAll('&amp;', '&');
+  return { enrollId, appLink, loopbackLink };
 }
 
 // ---- the plugin, staged like its release zip ----------------------------------------------------------------------------------------------

@@ -5,7 +5,9 @@ import { api, basename, chooseFolder } from '../api';
 import type { AgentAccounts } from '../ChatStatus';
 import { agentNames } from '../Editor';
 import { errorText } from '../errors';
+import { efforts } from '../chat-model';
 import { Icon, IconButton } from '../Icon';
+import { EffortSelect, fitEffort, ModelSelect } from '../ModelSelect';
 import { Group, Row } from '../settings-rows';
 import { Dropdown, Modal } from '../views';
 import { useMobile } from '../mobile';
@@ -20,7 +22,7 @@ const KIND_HINT: Record<SchedKind, string> = { shell: '스크립트를 한 번 �
 const script = (): Script => ({ source: 'inline', script: '', shell: '', cwd: '', env: {}, timeoutSec: 600, terminal: false });
 const notice = () => ({ confirm: false, confirmText: '', notify: false, notifyText: '' });
 export function blankCommand(kind: SchedKind, root?: string): Draft {
-  const base = { name: '', kind, scope: root ? { type: 'project' as const, root } : { type: 'global' as const }, description: '', notify: { success: false, failure: true } };
+  const base = { name: '', kind, scope: root ? { type: 'project' as const, root } : { type: 'global' as const }, description: '', notes: '', notify: { success: false, failure: true, attention: true } };
   if (kind === 'shell') return { ...base, once: { concurrent: false, cooldownSec: 0 }, shell: script() };
   if (kind === 'service') return { ...base, service: { ...script(), timeoutSec: 0, multi: false, restart: { on: false, delaySec: 5, max: 5 }, on: notice(), off: notice() } };
   if (kind === 'ade') return { ...base, once: { concurrent: false, cooldownSec: 0 }, ade: { project: '', steps: [{ server: 'ade_control', tool: 'ade_notify', args: { message: '' }, waitMs: 0, onFail: 'stop' }] } };
@@ -46,8 +48,8 @@ function useTools(root: string) {
   }, [root]);
   return servers;
 }
-const CLAUDE_MODELS = [{ value: '', label: '기본 모델' }, { value: 'haiku', label: 'Haiku' }, { value: 'sonnet', label: 'Sonnet' }, { value: 'opus', label: 'Opus' }];
-const EFFORTS = [{ value: '', label: '기본' }, ...['low', 'medium', 'high', 'xhigh', 'max'].map(value => ({ value, label: value }))];
+// What the server saves for a Command (model.js EFFORTS); the pickers offer the Provider's own models and each model's own levels within these.
+const SAVED_EFFORTS = efforts;
 
 function Num({ value, onChange, label, min = 0, max, unit }: { value: number; onChange(value: number): void; label: string; min?: number; max: number; unit?: string }) {
   const [draft, setDraft] = useState(String(value));
@@ -158,10 +160,8 @@ function ChatFields({ value, onChange, global }: { value: NonNullable<Command['c
   const modes = [{ value: 'plan', label: '계획', hint: '고치지 않고 계획만 세웁니다' }, ...(value.agent === 'cursor' ? [{ value: 'ask', label: '질문', hint: '답만 하고 아무것도 바꾸지 않습니다' }] : []), { value: 'auto', label: '자동', hint: '안전한 작업은 묻지 않고 합니다' }, { value: 'bypass', label: 'Bypass', hint: '모든 작업을 묻지 않고 합니다' }];
   return <>
     <Row title="AI 에이전트"><Dropdown label="AI 에이전트" value={value.agent} options={(['claude', 'codex', 'cursor'] as SchedAgent[]).map(agent => ({ value: agent, label: agentNames[agent], icon: agent }))} onChange={agent => onChange({ ...value, agent: agent as SchedAgent, model: '', effort: agent === 'cursor' ? '' : value.effort, mode: value.mode === 'ask' && agent !== 'cursor' ? 'auto' : value.mode, account: '' })} /></Row>
-    <Row title="모델">{value.agent === 'claude'
-      ? <Dropdown label="모델" value={value.model} options={CLAUDE_MODELS.some(item => item.value === value.model) ? CLAUDE_MODELS : [...CLAUDE_MODELS, { value: value.model, label: value.model }]} onChange={model => onChange({ ...value, model })} />
-      : <input type="text" aria-label="모델" spellCheck={false} maxLength={200} value={value.model} placeholder="기본 모델" onChange={event => onChange({ ...value, model: event.target.value.trim() })} />}</Row>
-    {value.agent !== 'cursor' && <Row title="Effort"><Dropdown label="Effort" value={value.effort} options={EFFORTS} onChange={effort => onChange({ ...value, effort })} /></Row>}
+    <Row title="모델"><ModelSelect agent={value.agent} call={api} defaultLabel="기본 모델" value={value.model} onChange={(model, models) => onChange({ ...value, model, effort: fitEffort(value.agent, models, model, value.effort, SAVED_EFFORTS, '') })} /></Row>
+    {value.agent !== 'cursor' && <Row title="Effort"><EffortSelect agent={value.agent} call={api} model={value.model} only={SAVED_EFFORTS} defaultLabel="기본" value={value.effort} onChange={effort => onChange({ ...value, effort })} /></Row>}
     <Row title="모드" hint={value.mode === 'bypass' ? '샌드박스 없이 모든 도구를 묻지 않고 씁니다.' : '샌드박스 없이 실행합니다.'}><Dropdown label="모드" value={value.mode} options={modes} onChange={mode => onChange({ ...value, mode: mode as typeof value.mode })} /></Row>
     <Row title="계정"><Dropdown label="계정" value={value.account} options={[{ value: '', label: '기본 계정' }, ...list.map(account => ({ value: account.id, label: account.label || account.id }))]} onChange={account => onChange({ ...value, account })} /></Row>
     <Row title="폴더" hint={global ? '전역 Command는 꼭 정해야 합니다.' : '비우면 프로젝트 폴더'}><FolderField label="채팅 폴더" value={value.folder} placeholder={global ? '폴더를 고르세요' : '프로젝트 폴더'} onChange={folder => onChange({ ...value, folder })} /></Row>
@@ -200,6 +200,8 @@ export function CommandEditor({ command, kind, projects, defaultRoot, onClose, o
         <Row title="이름" hint={`비우면 "${KIND_LABEL[draft.kind]}"`}><input type="text" aria-label="이름" maxLength={60} value={draft.name} autoFocus={!command} placeholder={NAME_EXAMPLE[draft.kind]} onChange={event => set({ name: event.target.value })} /></Row>
         <Row title="범위" hint="프로젝트 Command는 그 프로젝트가 열려 있을 때 버튼이 보입니다."><Dropdown label="범위" value={scopeValue} options={[{ value: '', label: '전역' }, ...scopeRoots.map(root => ({ value: root, label: basename(root), hint: root }))]} onChange={root => set({ scope: root ? { type: 'project', root } : { type: 'global' } })} /></Row>
         <Row title="설명"><input type="text" className="sched-wide" aria-label="설명" maxLength={300} value={draft.description} onChange={event => set({ description: event.target.value })} /></Row>
+        <Row title="AI 참고 사항" hint="고치는 AI 에이전트가 읽습니다. 만든 이유, 요청한 날짜, 바꾸면 안 되는 것"><span /></Row>
+        <textarea className="sched-code sched-notes" aria-label="AI 참고 사항" rows={3} maxLength={4000} value={draft.notes ?? ''} placeholder="예: 2026-12-07 인수인계 건을 놓치지 않으려고 만듦. 읽기 전용 조회만 할 것." onChange={event => set({ notes: event.target.value })} />
       </Group>
       <Group title={KIND_LABEL[draft.kind]}>
         {draft.shell && <ScriptFields value={draft.shell} service={false} onChange={shell => set({ shell })} />}
@@ -234,6 +236,7 @@ export function CommandEditor({ command, kind, projects, defaultRoot, onClose, o
         </> : <>
           <Row title="성공하면 알림"><Switch label="성공하면 알림" checked={draft.notify.success} onChange={success => set({ notify: { ...draft.notify, success } })} /></Row>
           <Row title="실패하면 알림"><Switch label="실패하면 알림" checked={draft.notify.failure} onChange={failure => set({ notify: { ...draft.notify, failure } })} /></Row>
+          {draft.chat && <Row title="확인 필요하면 알림" hint="AI가 확인할 것이 있다고 보고했을 때"><Switch label="확인 필요하면 알림" checked={draft.notify.attention !== false} onChange={attention => set({ notify: { ...draft.notify, attention } })} /></Row>}
         </>}
       </Group>
     </>;

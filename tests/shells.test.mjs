@@ -31,8 +31,8 @@ test('an agent counts as installed once its command sits in any PATH directory, 
   // so the fake file system compares paths with the separator normalized.
   const files = new Set(['/home/me/.local/bin/claude', 'C:/npm/codex.cmd', 'C:/npm/cursor-agent']);
   const isFile = file => files.has(file.replaceAll('\\', '/'));
-  assert.deepEqual(missingAgents(['/usr/bin', '/home/me/.local/bin'], { platform: 'linux', isFile }), ['codex', 'cursor']);
-  assert.deepEqual(missingAgents([], { platform: 'linux', isFile: () => true }), ['claude', 'codex', 'cursor']);
+  assert.deepEqual(missingAgents(['/usr/bin', '/home/me/.local/bin'], { platform: 'linux', isFile }), ['codex', 'cursor', 'grok']);
+  assert.deepEqual(missingAgents([], { platform: 'linux', isFile: () => true }), ['claude', 'codex', 'cursor', 'grok']);
   // A bare cursor-agent shim does not run on Windows, so only the .cmd one counts.
-  assert.deepEqual(missingAgents(['C:\\npm'], { platform: 'win32', isFile }), ['claude', 'cursor']);
+  assert.deepEqual(missingAgents(['C:\\npm'], { platform: 'win32', isFile }), ['claude', 'cursor', 'grok']);
 });

@@ -7,9 +7,12 @@ export function parseProcessTable(output) {
   });
 }
 
+// `grok` is the TUI, and also the front of one-off commands (`grok usage`, `grok agent stdio`, `grok mcp ...`); those are not a session in the terminal.
+const GROK_COMMANDS = new Set(['about', 'agent', 'agent-host', 'ah', 'automations', 'bedrock', 'clone', 'cloud', 'completions', 'dashboard', 'doctor', 'du', 'env', 'export', 'generate-rule', 'rule', 'help', 'inspect', 'leader', 'login', 'logout', 'mcp', 'memory', 'models', 'persist', 'plugin', 'sessions', 'setup', 'team', 'trace', 'update', 'usage', 'version', 'v', 'whoami', 'worker', 'worktree', 'wrap', 'disk-usage']);
 function agentCommand(command) {
   const args = command.match(/"[^"]*"|'[^']*'|\S+/g) || [], name = executable(args[0] || '');
   if (/^(claude|codex)(\.exe)?$/.test(name)) return name.split('.')[0];
+  if (/^grok(\.exe)?$/.test(name)) return GROK_COMMANDS.has(args[1] ?? '') ? null : 'grok';
   // Cursor's launcher execs its bundled node with argv[0] kept as `cursor-agent` or the `agent` alias.
   if (/^cursor-agent(\.exe)?$/.test(name)) return 'cursor';
   if (name === 'agent' && args.slice(1, 3).some(arg => /(?:^|\/)cursor-agent\/versions\/[^/]+\/index\.js$/.test(arg.replace(/^['"]|['"]$/g, '').replaceAll('\\', '/')))) return 'cursor';

@@ -5,8 +5,8 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
 ## 흐름
 
 1. **폰 앱**: 로그인하고, PC 목록에서 PC를 고르고, 페어링·생체 인증을 거쳐 Noise 링크를 연다(기존 그대로).
-2. **앱이 PC의 `hello.api`에 `ui/manifest`가 있는지 확인한다.** 있으면 `ui/manifest`를 부르고 `RemoteUiActivity`를 연다. 없거나 실패하면(옛 ADE나 옛 플러그인) 앱 자체 화면을 쓴다.
-3. **`RemoteUiActivity`가 `https://ade.remote/`를 WebView로 서빙한다.**
+2. **앱이 PC의 `hello.api`에 `ui/manifest`가 있는지 확인한다.** 있으면 `ui/manifest`를 부르고 앱 안에 그 PC의 화면 탭을 연다. 없거나 실패하면(옛 ADE나 옛 플러그인) 앱 자체 화면을 쓴다.
+3. **앱이 PC마다 다른 `*.ade.remote` 출처를 WebView로 서빙한다.**
    - 요청이 오면 manifest의 경로와 해시를 확인한다.
    - 캐시(앱 내부 저장소, 해시 기준)에 있으면 바로 쓴다.
    - 없으면 `ui/file`로 받아 SHA-256을 검증한 뒤 저장한다. 해시가 다르면 버린다.
@@ -14,6 +14,8 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
 4. **페이지는 `#remote=<hello base64url>`로 시작한다.**
    - `transport.ts`가 이것과 `AdeRemoteNative`를 보고 원격 모드로 동작한다.
    - 모든 `api()`는 `{k:'call'}`로, `/ws`는 `{k:'connect'|'send'}`로 링크를 탄다.
+   - 앱은 첫 화면 파일과 함께 `app/state`를 미리 요청하고, 화면이 그려질 때까지 로딩 표시를 유지한다.
+5. **상단에서 터미널과 열린 PC를 전환한다.** 앱이 그리는 얇은 띠(상태 표시줄 위까지 덮고 그 아래 32dp, ADE의 `--surface`·`--border` 색과 같은 모양)이며 키보드가 올라와 있는 동안은 접는다. 그 아래 PC 화면의 상단 바(프로젝트와 탭)가 따로 있다. 최근에 본 PC 화면을 최대 3개 유지한다. 숨긴 PC 화면은 프로젝트 구독을 해제한다. 돌아오면 같은 WebView에서 구독을 재개하고 이미 받은 터미널 출력의 위치를 넘긴다. 탭을 길게 누르면 화면을 닫을 수 있다.
 
 ## 보안
 
@@ -21,7 +23,7 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
   - CSP는 `connect-src 'none'`이다(`REMOTE_PAGE_CSP`, `apps/local-server/src/remote-ui.js`).
   - 모든 요청은 앱을 거쳐 플러그인 허용 목록(`mooner-ade-plugins/remote/lib/dispatch.js`)을 통과해야 한다.
 - **`AdeRemoteNative`는 메인 frame에만 주입한다.**
-  - 주입 방식은 `addWebMessageListener`이고, 허용 origin은 `https://ade.remote`, 메인 frame만이다.
+  - 주입 방식은 `addWebMessageListener`이고, 허용 origin은 해당 PC의 `*.ade.remote` 출처이며 메인 frame만이다.
   - 채팅의 인터랙티브 UI iframe은 sandbox 처리된 opaque origin이고 모델이 쓴 HTML을 실행한다. 이 iframe은 PC 제어에 닿지 못한다.
   - `addJavascriptInterface`는 모든 frame에 주입되므로 쓰지 않는다.
 - **페이지에는 계정 토큰, 기기 키, 페어링 정보가 넘어가지 않는다.**
@@ -80,7 +82,7 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
 
 ### 자주 바뀌지 않는 정보
 
-- **해시로 묻기:** 모델 목록(`chat/models`, `chat/model-catalog`), 명령 목록(`chat/commands`), 설치된 에이전트(`agent/installed`), 피드백 목록(`feedback/list`)은 원격 기기가 받은 답을 `localStorage`(`ade-cache:`)에 둔다. 다시 물을 때는 가진 답의 해시를 `cache`로 보낸다.
+- **해시로 묻기:** 모델 목록(`chat/models`, `chat/model-catalog`), 명령 목록(`chat/commands`), 설치된 에이전트(`agent/installed`), 피드백 목록(`feedback/list`), 프로젝트 트리의 git 색(`files/git-status`)은 원격 기기가 받은 답을 `localStorage`(`ade-cache:`)에 둔다. 다시 물을 때는 가진 답의 해시를 `cache`로 보낸다.
   - 같으면 PC는 `{ cache, unchanged: true }`만 보낸다(`remote-ui.js cachedReply`). 화면은 가진 값을 그대로 쓰고 다시 그리지 않는다.
   - 다르면 `{ cache, value }`가 온다. 이것이 새 값이 된다.
   - 옛 PC는 `cache`를 무시하고 전체를 보낸다. 그 답도 같은 자리에 둔다.
@@ -88,6 +90,9 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
   - 모델 목록은 처음에는 가진 것을 쓰고, 모델 선택을 열 때마다 묻는다. Codex와 Cursor 채팅은 서버가 채팅의 선택지를 이 응답으로 정하므로 창이 뜰 때도 묻는다(답은 대개 `unchanged`).
   - 설치된 에이전트는 새 탭의 시작 화면을 열 때만 묻는다. 1분 간격 확인과 창 포커스 때의 확인은 하지 않는다.
   - 피드백 목록은 피드백 함이나 설정의 피드백을 열 때만 묻는다. 변경 푸시는 열려 있을 때만 다시 받는다.
+  - 프로젝트 트리의 git 색(`files/git-status`)과 열린 폴더 목록은 60초 폴링을 하지 않는다(원격 기기는 파일 변경 알림도 받지 않는다). 트리가 보일 때, git이 바뀌었다고 알릴 때, 트리 메뉴의 "새로고침"을 누를 때만 읽는다. 데이터 절약이 아닐 때는 60초마다 읽되, git 색은 바뀐 것이 없으면 `unchanged`만 받는다.
+- **큰 답은 gzip:** `chat/open`, `chat/history`, `chat/blocks`, `chat/tool-output`, `chat/sessions`, `files/list`, `files/read`, `git/log`, 턴의 파일 diff(`chat/turn-file`)는 `encoding: 'gzip'`을 붙여 묻는다.
+- **채팅 되돌리기, 턴 diff, worktree:** 카드나 diff 탭, worktree 창을 열 때만 한 번 묻고 폴링하지 않는다. worktree 상태 요약은 채팅 상태 이벤트로 오므로 따로 묻지 않는다.
 - **사용률:** 같은 AI 에이전트와 프로젝트의 사용률 표시는 한 번 받은 값을 나눠 쓴다. 3분마다 묻는다(서버도 3분 동안 같은 값을 쓴다). 턴의 시작과 끝에는 지금처럼 새로 읽는다.
 - **Git 상태(데이터 절약일 때):** 프로젝트를 열 때 브랜치 이름을 위해 한 번 읽는다. 주기적인 확인(`diffRefresh`)과 파일 변경 때의 확인은 Git 패널이 열려 있을 때만 한다.
 
@@ -151,7 +156,7 @@ ADE, 그다음 플러그인이다. 앱 변경은 없다(페이지 CSP는 매니�
 
 폭이 760px 이하이면 데스크톱 창이라도 같은 배치가 된다.
 
-- **상단 바**: 프로젝트 이름 옆에 새 탭, 작업 메뉴, 설정 버튼이 있다. 프로젝트와 탭, 명령 팔레트, 파일 트리, Git, 사용 기록 등은 작업 메뉴에서 연다. 작업 메뉴의 프로젝트와 탭을 누르면 서랍이 열리고 탭이나 pane을 고르면 닫힌다.
+- **상단 바**: 한 줄(44px)에 사이드바 아이콘 버튼, 그 프로젝트의 탭 띠, 새 탭, 작업 메뉴를 둔다. 가장 자주 쓰는 프로젝트와 탭을 메뉴에 숨기지 않는다. 사이드바 버튼(프로젝트 이름은 접근성 이름에만 든다)을 누르면 서랍(프로젝트와 탭 전체)이 열리고, 탭 띠의 탭을 누르면 그 탭으로 바뀐다(`Workspace.tsx`의 `.m-project`, `.m-tabs`). 탭 띠는 가로로 스크롤하며 쓰는 탭이 항상 보이게 따라간다. 탭마다 작업 중, 확인 필요, 응답 필요 표시가 있다. 설정, 명령 팔레트, 파일 트리, Git, 사용 기록 등은 작업 메뉴에서 연다(설정이 맨 위). 서랍의 pane 분할 목록은 그대로다.
 - **분할 pane**: 탭 하나에 pane 하나씩, 포커스된 pane만 보인다. 기존 zoom을 재사용하고, 서랍에서 pane을 바꾼다.
 - **터미널 보조 키 줄**: Esc, Tab, sticky Ctrl, 방향키, ^C 등을 둔다. 길게 누르면 기존 context menu가 열린다(Android의 contextmenu).
 - **Git, 파일 트리, 오른쪽 패널**: 작업 영역을 덮는다. 설정, 프로젝트 선택, 폴더 선택은 전체 화면으로 뜬다.
@@ -240,7 +245,7 @@ node scripts/verify/t-phone-e2e.mjs all [--hub <mooner-ade-hub>] [--plugins <moo
 - 로그인: 앱의 설정 → "계정으로 로그인"을 누른다. 옛 Hub에서는 폰에 8자리 코드가 뜨고, 스크립트가 그 코드를 DOM에서 읽는다. PKCE를 쓰는 Hub에서는 코드가 없으므로, 앱이 연 로그인 주소(`/enroll?request=…`)를 로그인 패널의 props(React fiber)에서 읽는다. 그다음 Hub의 dev-login 폼(`POST /enroll/dev-login`, `POST /enroll/decide`)을 일반 HTTP로 눌러 승인한다. 사용자가 브라우저에서 하는 일과 같다. PKCE에서는 승인 화면의 "앱으로 돌아가기" 링크(`moonerade://enrolled?…`)를 `adb`로 앱에 넘긴다.
 - PC 쪽: 같은 방식으로 플러그인의 "계정 연결"을 승인하고, 플러그인 켜기·승인·원격 접속 켜기의 확인 창은 하네스 큐에서 승인한다.
 - 페어링: 플러그인의 "기기 추가 (제어)"가 만든 링크(`moonerade://pair?…`)를 `adb shell am start -a android.intent.action.VIEW -p com.roufin.ade.dev -d '…'`로 앱에 넘긴다(QR 스캔과 같은 경로, 릴리스 앱이 아닌 debug 앱만 지정). 앱의 "페어링 요청"을 누르고, PC의 승인 창을 승인한다. 앱이 보여 준 PC 키 지문이 플러그인의 것과 같은지 로그에 남긴다.
-- PC 열기: 앱의 PC 목록 카드를 눌러 `RemoteUiActivity`가 뜨는 것을 확인한다.
+- PC 열기: 앱의 PC 목록 카드를 눌러 해당 PC의 화면 탭이 뜨는 것을 확인한다.
 - 지문 확인 생략: debug 빌드이면서 Hub 주소가 로컬 http(127.0.0.1, localhost, 10.0.2.2)일 때만 제어 PC를 열기 전의 화면 잠금 확인을 건너뛴다(`ScreenLockPolicy`, mooner-webapps). 릴리스 빌드와 https Hub를 쓰는 debug 빌드는 그대로 묻는다. debug 빌드의 `network_security_config`는 127.0.0.1 http를 허용한다.
 
 ### 시나리오 (`scenarios`)
@@ -253,6 +258,7 @@ node scripts/verify/t-phone-e2e.mjs all [--hub <mooner-ade-hub>] [--plugins <moo
 | `s4-autoscroll` | 맨 아래에 있는 동안 새 줄이 올 때 폰의 채팅 스크롤이 따라간다(대화가 화면보다 길어져야 인정) |
 | `s5-reconnect` | 중계를 9초 끊었다 되살려도 폰이 다시 붙고, 끊긴 동안 PC에서 나온 줄까지 빠짐·중복 없이 따라잡는다 |
 | `s6-offline-safety` | rig의 모든 프로세스(소유 프로세스 아래 전부와 Chrome)가 loopback 밖으로 연결하지 않았다 |
+| `s7-shell-switch` | 터미널로 전환한 동안 원격 출력을 구독하지 않고, 돌아올 때 같은 페이지와 연결에서 누락된 대화를 이어받는다 |
 
 스크린샷은 `C:\AI\claude-temp\phone-e2e`(저장소 밖)에, 결과는 세션 폴더의 `results.json`에 남는다.
 
@@ -261,7 +267,7 @@ node scripts/verify/t-phone-e2e.mjs all [--hub <mooner-ade-hub>] [--plugins <moo
 - Hub 주소는 모든 곳에 명시한다(`MOONER_REMOTE_HUB_URL`은 중계 주소, 앱은 `-PhubUrl`, `ADE_HUB_URL`은 닫힌 포트). 실제 Hub로는 가지 않는다.
 - `scripts/verify/loopback-only.cjs`를 rig의 모든 Node 프로세스(소유 프로세스, ADE 서버, 플러그인 호스트)에 `NODE_OPTIONS --require`로 미리 올린다. 소켓은 loopback으로만 연결할 수 있고, 나머지(예: Claude Code 업데이트 알림이 부르는 npm 레지스트리)는 DNS·TCP 전에 거부하고 `blocked-connections.log`에 남긴다. Hub는 Go 바이너리이며 loopback에만 열고 바깥 설정이 없다. Chrome은 죽은 프록시와 `--host-resolver-rules`로 막는다. `s6`은 `Get-NetTCPConnection`으로 한 번 더 확인한다.
 - 프로세스는 기록한 PID와 명령줄이 맞을 때만 끝낸다(이름으로 죽이지 않는다). `down`은 앱을 로그아웃(Hub에서 폰 삭제, 키·페어링 삭제)하고, 이 rig가 더한 `adb reverse`/`forward`만 지운 뒤 owner를 멈춘다. 앱의 SSH 서버·설정과 `com.roufin.ade`는 건드리지 않는다.
-- 앱 `singleTask` 때문에 `RemoteUiActivity`가 떠 있을 때 `MainActivity`를 다시 시작하면 PC 화면이 닫힌다. 스크립트는 이미 PC 화면이면 그대로 쓴다.
+- 스크립트는 PC 화면이 이미 열려 있으면 그대로 쓴다.
 
 ### 데이터 측정 (`t-phone-measure.mjs`)
 

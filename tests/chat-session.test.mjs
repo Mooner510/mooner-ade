@@ -10,6 +10,7 @@ import { execFile, spawn } from 'node:child_process';
 import { agentExitBenign, chatFolder, openChatSession, seedChat, probeAgentModels } from '../apps/local-server/src/chat.js';
 import { createCursorModelCache, cursorSurface } from '../apps/local-server/src/cursor-model-cache.js';
 import { createApiSpend } from '../apps/local-server/src/api-spend.js';
+import { CODEX_KEY_ENV } from '../apps/local-server/src/agent-accounts.js';
 import { listCommands } from '../apps/local-server/src/slash-commands.js';
 import { chatCapabilities, codexPermissions, createChatProtocol, sandboxOf, elicitationContent, elicitationQuestions } from '../apps/local-server/src/chat-rpc.js';
 import { chatLaunchFiles } from '../apps/local-server/src/chat-launch-files.js';
@@ -372,6 +373,41 @@ test('Codex: older usage without cache writes still works and input cannot go ne
     { input: 6, output: 2, cacheRead: 4, cacheCreate: 0 },
     { input: 0, output: 2, cacheRead: 4, cacheCreate: 8 }
   ]);
+});
+
+test('Codex account rate-limit notifications go to the account meter outside the chat history', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-plan-usage-'));
+  const readings = [], turns = [], configDir = path.join(directory, 'codex');
+  const session = await openChatSession({
+    directory, id: 'usage', cwd: directory, agent: 'codex', executable: process.execPath, executableArgs: [fixture, 'codex'],
+    env: { FAKE_CODEX_LIMITS: '1', CODEX_HOME: configDir, [CODEX_KEY_ENV]: undefined },
+    onWindows: (report, _account, dir) => readings.push({ report, dir }),
+    onTurnUsage: (account, dir) => turns.push({ account, dir })
+  });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true }); });
+  await session.send('hello');
+  await until(() => session.state().status === 'idle');
+  assert.deepEqual(readings, [{ report: { limitId: 'codex', primary: { usedPercent: 1, windowDurationMins: 300, resetsAt: 1796580000 } }, dir: configDir }]);
+  assert.deepEqual(turns, [], 'headers already moved the meter, so the turn does not ask for another read');
+  assert.equal(session.replay().events.some(event => event.kind === 'windows'), false);
+});
+
+test('a finished turn with no plan headers asks once for this chat\'s usage folder', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-turn-usage-'));
+  const turns = [], configDir = path.join(directory, 'codex');
+  const session = await openChatSession({
+    directory, id: 'turn-usage', cwd: directory, agent: 'codex', executable: process.execPath, executableArgs: [fixture, 'codex'],
+    env: { CODEX_HOME: configDir, [CODEX_KEY_ENV]: undefined },
+    onTurnUsage: (account, dir) => turns.push({ account, dir })
+  });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true }); });
+  await session.send('hello');
+  await until(() => session.state().status === 'idle');
+  assert.deepEqual(turns, [{ account: undefined, dir: session.usageDir() }]);
+  assert.equal(session.usageDir(), configDir);
+  await session.send('hello');
+  await until(() => turns.length === 2 && session.state().status === 'idle');
+  assert.equal(turns.length, 2, 'the next turn asks again; the previous header flag does not stick');
 });
 
 test('Codex: switching to Bypass accepts the requests already waiting and the ones that follow, but never answers a question', async () => {
@@ -1173,9 +1209,9 @@ test('Cursor Run Everything applies at once (permission requests are accepted by
   assert.ok(!session.state().restartPending);
 });
 
-test('Run Everything is Cursor-only', async t => {
+test('Run Everything is for the ACP agents only', async t => {
   const ctx = await setup(t, 'codex');
-  await assert.rejects(ctx.session.set({ runEverything: true }), /Cursor에서만/);
+  await assert.rejects(ctx.session.set({ runEverything: true }), /Cursor와 Grok Build에서만/);
 });
 
 test('Claude: a permission mode picked after the first message survives /clear and reopening', async t => {
@@ -1851,4 +1887,30 @@ test('/rename names the Codex thread and the Cursor store', async t => {
   assert.equal(await renameCursorSession(file, '내 세션'), true);
   const read = new DatabaseSync(file, { readOnly: true }), meta = JSON.parse(Buffer.from(read.prepare("SELECT value FROM meta WHERE key='0'").get().value, 'hex').toString('utf8')); read.close();
   assert.deepEqual(meta, { agentId: id, name: '내 세션', other: 1 });
+});
+
+test('a tool result carries how long the call took, measured from its tool use', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-ms-'));
+  const events = [];
+  const session = await openChatSession({ directory, id: 'ms', cwd: directory, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-stream.mjs', import.meta.url))], onEvent: event => events.push(event) });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+  await session.send('background');
+  await until(() => events.filter(event => event.kind === 'result').length === 2);
+  const used = new Set(events.filter(event => event.kind === 'message').flatMap(event => (event.blocks ?? []).filter(block => block.type === 'tool_use').map(block => block.id)));
+  const timed = events.filter(event => event.kind === 'tool_result' && used.has(event.toolUseId));
+  assert.ok(timed.length > 0, 'the fake sends a tool use and its result');
+  for (const event of timed) assert.ok(Number.isInteger(event.ms) && event.ms >= 0, JSON.stringify(event).slice(0, 200));
+});
+
+test('Claude: a running handoff_wait marks the chat as waiting for the user until its result', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-handoff-'));
+  const flags = [];
+  const session = await openChatSession({ directory, id: 'hw', cwd: directory, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-control.mjs', import.meta.url))],
+    onState: state => { if (flags.at(-1) !== Boolean(state.handoff)) flags.push(Boolean(state.handoff)); } });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+  await session.send('handoffwait');
+  await until(() => session.state().handoff === true, 'the handoff_wait call did not mark the chat', 2000);
+  assert.equal(session.state().status, 'working');
+  await until(() => session.state().status === 'idle' && !session.state().handoff, 'the result did not clear the mark', 3000);
+  assert.deepEqual(flags.filter((flag, index) => index === 0 || flag !== flags[index - 1]).slice(-2), [true, false]);
 });

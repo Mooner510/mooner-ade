@@ -20,7 +20,7 @@ export const cursorUsagePool = (model: string | null | undefined): 'auto' | 'api
 
 type UsageKey = 'session' | 'weekly' | 'auto' | 'api' | 'total' | 'grok';
 // Claude and Codex: the 5-hour and weekly bars. Cursor: the pool this model draws from, plus the plan total when that is a separate bar.
-export function shareWindows(agent: 'claude' | 'codex' | 'cursor', model: string | null | undefined, windows: { key: string }[] | undefined): UsageKey[] {
+export function shareWindows(agent: 'claude' | 'codex' | 'cursor' | 'grok', model: string | null | undefined, windows: { key: string }[] | undefined): UsageKey[] {
   const have = new Set((windows ?? []).map(item => item.key));
   if (agent === 'cursor') {
     const pool = cursorUsagePool(model);
