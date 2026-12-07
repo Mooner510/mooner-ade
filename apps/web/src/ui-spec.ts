@@ -73,10 +73,42 @@ function one(raw: unknown): Spec | null {
 }
 
 // null when the fence is not valid JSON or holds no known component: the caller shows it as a plain code block.
+// Brackets an agent got wrong are mended before giving up, so a question is not shown as raw JSON: a closer that does not match is dropped, one that
+// closes the whole block before its end is taken as early (the rest belongs inside), and what is left open at the end is closed.
+function mend(code: string): unknown {
+  const stack: string[] = [];
+  let out = '', quoted = false, escaped = false;
+  const chars = [...code];
+  chars.forEach((ch, i) => {
+    if (quoted) { out += ch; if (escaped) escaped = false; else if (ch === '\\') escaped = true; else if (ch === '"') quoted = false; return; }
+    if (ch === '"') quoted = true;
+    else if (ch === '[' || ch === '{') stack.push(ch === '[' ? ']' : '}');
+    else if (ch === ']' || ch === '}') {
+      if (stack.at(-1) !== ch) return;
+      if (stack.length === 1 && chars.slice(i + 1).join('').trim()) return;
+      stack.pop();
+    }
+    out += ch;
+  });
+  if (quoted) throw new SyntaxError('unclosed string');
+  return JSON.parse(out + stack.reverse().join(''));
+}
+const FIELD_KINDS: readonly unknown[] = [...FIELDS, 'if'];
+// A field written after its form was closed (["form",...],["radio",...]) goes back into that form.
+function regroup(items: unknown[]): unknown[] {
+  const out: unknown[] = [];
+  for (const item of items) {
+    const last = out.at(-1);
+    if (Array.isArray(item) && FIELD_KINDS.includes(item[0]) && Array.isArray(last) && (last[0] === 'form' || last[0] === 'draft')) out[out.length - 1] = [...last, item];
+    else out.push(item);
+  }
+  return out;
+}
+
 export function parseUi(code: string): Spec[] | null {
   let json: unknown;
-  try { json = JSON.parse(code); } catch { return null; }
-  const specs = (Array.isArray(json) && typeof json[0] === 'string' ? [json] : list(json, 8)).map(one).filter((spec): spec is Spec => spec !== null);
+  try { json = JSON.parse(code); } catch { try { json = mend(code); } catch { return null; } }
+  const specs = (Array.isArray(json) && typeof json[0] === 'string' ? [json] : regroup(list(json, 12)).slice(0, 8)).map(one).filter((spec): spec is Spec => spec !== null);
   // A form left with nothing to ask (only the app's own box) is not drawn: [] means valid but empty, so the caller shows nothing instead of the raw JSON.
   return specs.length ? specs.filter(spec => spec.t !== 'form' || spec.fields.some(f => f.k !== EXTRA.k)) : null;
 }
