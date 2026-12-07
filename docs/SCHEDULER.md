@@ -311,6 +311,16 @@ Command 페이지의 "버튼 위치"에서 버튼을 놓을 자리를 고릅니�
 
 도구는 `sched_list`, `sched_command_upsert`, `sched_command_delete`, `sched_schedule_upsert`, `sched_schedule_delete`, `sched_cron_preview`, `sched_run`, `sched_wait`, `sched_stop`, `sched_instances`, `sched_runs`, `sched_run_log`입니다. 각각 위 요청과 같고, `sched_run_log`만 `view`의 기본값이 `digest`입니다(전체는 `view: "full"`). 반복하는 빌드나 테스트는 Command로 한 번 만들어 두고 `sched_run`에 `wait`를 주면, 에이전트는 셸 명령을 매번 쓰고 출력을 읽는 대신 한 번 불러 요약만 받습니다. `wait` 동안 도구 호출 하나가 열려 있으므로, 에이전트는 자기 MCP 도구 시간 제한보다 짧게 정하고 넘으면 `sched_wait`로 다시 기다립니다. 요청은 `agent` 계기로 기록되고, 위의 Bypass 규칙이 적용됩니다. 에이전트는 이미 셸을 돌릴 수 있으므로 셸 Command를 만들게 해도 위험이 더 커지지 않습니다.
 
+### 반복 감지 (등록 제안 카드)
+
+같은 명령을 한 채팅에서 세 번 이상 돌리면 ADE가 대화 끝에 등록 제안 카드를 띄웁니다. 판단은 AI가 아니라 ADE가 하고, 등록은 사용자가 누를 때만 합니다(`scheduler/repeat.ts`, `scheduler/RepeatCard.tsx`).
+
+- **세는 것**: AI 에이전트의 Bash 호출과 사용자의 `!` 명령. 한 줄을 `&&`, `;`, `|`, 줄바꿈으로 나눠 명령마다 세고, 리디렉션(`> 파일`, `2>&1`)은 빼고 봅니다. 한 호출 안에서는 한 번만 셉니다. 앞에 붙은 `cd 하위폴더`는 명령과 함께 둡니다. 서브에이전트의 호출과 다른 폴더(`cd /절대경로`)에서 도는 명령은 세지 않습니다. 터미널에서 친 명령은 ADE가 볼 수 없어 세지 않습니다.
+- **세지 않는 것**: 둘러보는 명령(`cat`, `ls`, `grep` 등), 프로젝트 밖을 바꾸거나 네트워크를 쓰는 명령(`git`, `gh`, `curl`, `ssh`, `docker`, `npx` 등, 패키지 관리자의 install, add, publish), `rm -r`, 비밀값처럼 보이는 단어(token, secret, password, api key)가 든 명령.
+- **카드**: 턴이 끝났을 때만 보입니다. 이름(기본은 짧게 줄인 명령)을 고칠 수 있고 [닫기] [다시 묻지 않기] [등록]이 있습니다. 등록하면 그 프로젝트 범위의 셸 Command(만든 사람은 사용자)가 생깁니다. 닫기는 그 채팅을 보는 동안만, 다시 묻지 않기는 그 프로젝트에서 그 명령에 대해 계속 유지됩니다(`state.json`의 `dismissed`).
+- **서버 요청**: `sched/suggest/check { root, commands }`는 그 프로젝트에 이미 같은 명령의 Command가 있거나 다시 묻지 않기로 한 것을 빼고 돌려줍니다. 여러 줄 스크립트는 줄마다 비교합니다. `sched/suggest/dismiss { root, command }`. 창과 원격 창만 쓰고, 원격 창은 원격 접속 플러그인의 허용 목록에 들어가야 보입니다.
+- worktree에서 도는 채팅, 오케스트레이터와 러너, 둘러보기에는 띄우지 않습니다. Command는 프로젝트 폴더에서 돌기 때문입니다.
+
 ### 에이전트가 스스로 등록하는 경우
 
 에이전트는 사용자가 시킬 때만 Command를 만들고 고칩니다. 예외는 하나이고, 확실히 이득일 때만 해당합니다. 기준은 MCP 안내문(`tools.mjs`의 `INSTRUCTIONS`)에 있고, 모든 채팅이 매번 읽으므로 짧게 둡니다.

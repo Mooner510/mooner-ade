@@ -351,3 +351,11 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .inline-preview-panel { display: flex; flex-direction: column; gap: 6px; }
 .inline-preview-panel > .inline-panel { height: 240px; flex: none; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .sched-cards + .sched-overview-head, .sched-cards + .sched-empty { margin-top: 18px; }
+
+/* ---- the repeat card at the end of a chat (RepeatCard.tsx): the hand-over card's look, the name and the buttons on one row ---- */
+.sched-repeat-name { display: flex; flex-direction: row; align-items: center; gap: 6px; margin: 0 auto 0 0; font-size: 12px; }
+.sched-repeat-name input { width: 180px; height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: inherit; font: inherit; }
+.orch-suggest.sched-repeat-done { flex-direction: row; align-items: center; justify-content: space-between; }
+.orch-suggest.sched-repeat-done .orch-suggest-text { flex: 1; align-items: center; text-align: start; }
+.orch-suggest.sched-repeat-done button { flex: none; height: 30px; padding: 0 14px; }
+.orch-suggest-actions

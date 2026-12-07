@@ -11,6 +11,8 @@ const REMOTE = 'mooner-remote', AGENT = 'scheduler';
 // The longest one request waits for a run to end; a longer run is waited for again with sched/wait.
 export const MAX_WAIT_SEC = 600;
 const VIEWS = ['digest', 'tail', 'grep'];
+// Two commands are the same one when only their spacing differs.
+const sameCommand = command => String(command).trim().replace(/\s+/g, ' ');
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 // What a plugin the user installed may do (plugin API v4 workspace requests): read and run, never change a Command.
 export const PLUGIN_ACTIONS = new Set(['sched/list', 'sched/run', 'sched/stop', 'sched/runs', 'sched/instances', 'sched/run-log']);
@@ -136,6 +138,21 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
         if (input.view === undefined || input.view === 'full') return { run, output };
         if (!VIEWS.includes(input.view)) throw fault('INVALID_INPUT', `view는 ${VIEWS.join(', ')}, full 중 하나입니다.`);
         return { run: briefRun(run), output: digestOutput(output, { ...viewOf(input), status: run.status }) };
+      }
+      // The repeat card (docs/SCHEDULER.md "반복 감지"): of the commands a chat ran again and again, the ones worth asking about, that is, not saved
+      // as a Command of that project already and not dismissed. The window only; the card itself saves with sched/command/upsert.
+      case 'sched/suggest/check': {
+        if (plugin && plugin !== REMOTE) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+        const root = text(input.root, '폴더', 4096), asked = (Array.isArray(input.commands) ? input.commands : []).filter(item => typeof item === 'string' && item.trim()).slice(0, 20).map(sameCommand);
+        const dismissed = new Set(await store.suggestDismissed(root));
+        const saved = (await store.list()).filter(command => command.scope?.type === 'project' && command.scope.root === root && (command.kind === 'shell' || command.kind === 'service'))
+          .flatMap(command => { const script = String((command.kind === 'service' ? command.service : command.shell)?.script ?? ''); return [sameCommand(script), ...script.split(/\n|&&|;/).map(sameCommand)]; });
+        return { commands: asked.filter(item => !dismissed.has(item) && !saved.includes(item)) };
+      }
+      case 'sched/suggest/dismiss': {
+        if (plugin && plugin !== REMOTE) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+        await store.dismissSuggest(text(input.root, '폴더', 4096), sameCommand(text(input.command, '명령', 2000)));
+        return {};
       }
       default: throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
     }

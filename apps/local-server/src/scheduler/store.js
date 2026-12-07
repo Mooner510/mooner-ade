@@ -193,6 +193,14 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
       await save(file('state.json'), current);
       return current.schedules[id];
     }),
+    // Repeated commands the user said not to be asked about again (the repeat card, docs/SCHEDULER.md "반복 감지"), per project folder.
+    suggestDismissed: async root => (await state()).dismissed?.[root] ?? [],
+    dismissSuggest: (root, command) => write(async () => {
+      const current = await state(), list = current.dismissed?.[root] ?? [];
+      if (list.includes(command)) return;
+      current.dismissed = { ...current.dismissed, [root]: [...list, command].slice(-200) };
+      await save(file('state.json'), current);
+    }),
     // The chat a "same chat" Command goes on in.
     chatOf: async id => (await state()).chats[id] ?? null,
     setChat: (id, value) => write(async () => {

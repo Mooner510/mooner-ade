@@ -50,6 +50,13 @@ test('the server keeps Commands, runs them, and a service turns on and off', { s
   const late = await api('sched/wait', { id: slow.id, runId: early.run.id, wait: 20, view: 'tail', lines: 1 });
   assert.deepEqual([late.ended, late.run.status, late.output.text], [true, 'done', '2: finished']);
   for (const made of [build, slow]) await api('sched/command/delete', { id: made.id });
+  // The repeat card asks which repeated commands are worth offering: not one the project already has, not one the user dismissed.
+  const { command: saved } = await api('sched/command/upsert', { command: { kind: 'shell', name: 'test', scope: { type: 'project', root: home }, shell: { source: 'inline', script: 'pnpm typecheck\npnpm  test' } } });
+  assert.deepEqual((await api('sched/suggest/check', { root: home, commands: ['pnpm test', './check.sh', 'make  build'] })).commands, ['./check.sh', 'make build']);
+  await api('sched/suggest/dismiss', { root: home, command: './check.sh' });
+  assert.deepEqual((await api('sched/suggest/check', { root: home, commands: ['./check.sh', 'make build'] })).commands, ['make build']);
+  assert.deepEqual((await api('sched/suggest/check', { root: data, commands: ['./check.sh'] })).commands, ['./check.sh'], 'dismissed in one project only');
+  await api('sched/command/delete', { id: saved.id });
   // The cooldown and second-run rules answer a person with 409.
   await api('sched/command/upsert', { command: { ...command, shell: { ...command.shell, script: 'sleep 3' } } });
   await api('sched/run', { id: command.id });
