@@ -45,7 +45,7 @@ function FileDiff({ orchId, taskId, runner, path }: { orchId: string; taskId: st
 
 // The changed files with the merge state. `ask`: sends the merge request to the orchestrator (absent where the user may only look).
 export const TaskChanges = memo(function TaskChanges({ orchId, task, ask, compact = false }: { orchId: string; task: OrchTask; ask?(text: string): void; compact?: boolean }) {
-  const read = useTaskChanges(orchId, task), [open, setOpen] = useState(''), [asked, setAsked] = useState<string[]>([]);
+  const read = useTaskChanges(orchId, task), [open, setOpen] = useState(''), [unfolded, setUnfolded] = useState<string[]>([]), [asked, setAsked] = useState<string[]>([]);
   // Commits that changed no file (a merge of work that was already there, measured on a "main에 합치기" task) are nothing to show.
   const changes = read?.filter(change => change.missing || change.files.length + (change.more ?? 0) > 0);
   if (!task.changes?.length || changes?.length === 0) return null;
@@ -53,16 +53,17 @@ export const TaskChanges = memo(function TaskChanges({ orchId, task, ask, compac
   return <section className="orch-detail-part orch-changes" aria-label="바뀐 것">
     {!compact && <h3 title="이 작업에서 러너가 커밋한 변경">바뀐 것</h3>}
     {changes.map(change => {
-      const sent = asked.includes(change.runner), files = change.files.length + (change.more ?? 0);
+      const sent = asked.includes(change.runner), files = change.files.length + (change.more ?? 0), listed = unfolded.includes(change.runner);
       return <div key={change.runner} className="orch-change">
         <p className="orch-change-head">
-          <span>{change.missing ? '변경을 읽지 못했어요' : `파일 ${files}개`}</span>{!change.missing && lines(change.add, change.del)}
+          {change.missing ? <span>변경을 읽지 못했어요</span> : compact ? <span>{`파일 ${files}개`}</span>
+            : <button type="button" className="orch-fold" aria-expanded={listed} title={listed ? '파일 목록 접기' : '파일 목록 펼치기'} onClick={() => setUnfolded(previous => listed ? previous.filter(id => id !== change.runner) : [...previous, change.runner])}><Icon name={listed ? 'chevronDown' : 'chevronRight'} size={12} />{`파일 ${files}개`}</button>}{!change.missing && lines(change.add, change.del)}
           {change.branch && <code title="변경이 있는 브랜치" dir="ltr">{change.branch}</code>}
           {change.merged ? <em className="orch-merged"><Icon name="check" size={12} />{change.base}에 합쳐짐</em>
             : change.base && change.branch !== change.base && ask && can('chat/send') ? <button type="button" className={compact ? 'primary' : undefined} disabled={sent} title="오케스트레이터에게 합쳐 달라고 요청해요" onClick={() => { ask(mergeRequest(task, change)); setAsked(previous => [...previous, change.runner]); }}>{sent ? '합치기를 요청했어요' : `${change.base}에 합치기`}</button>
             : change.base && change.branch !== change.base && <small className="orch-muted">{change.base}에 아직 합치지 않았어요</small>}
         </p>
-        {!compact && <ul className="orch-change-files">{change.files.map(file => {
+        {!compact && listed && <ul className="orch-change-files">{change.files.map(file => {
           const key = `${change.runner}:${file.path}`, shown = open === key;
           return <li key={file.path}><button type="button" aria-expanded={shown} onClick={() => setOpen(shown ? '' : key)}><Icon name={shown ? 'chevronDown' : 'chevronRight'} size={12} /><span className="orch-path" dir="ltr">{LTR}{file.path}</span>{lines(file.add, file.del)}</button>
             {shown && <FileDiff orchId={orchId} taskId={task.id} runner={change.runner} path={file.path} />}</li>;

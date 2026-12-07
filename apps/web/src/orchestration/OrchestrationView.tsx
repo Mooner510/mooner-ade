@@ -25,11 +25,11 @@ import { Inbox } from './Inbox';
 import { NewOrchestrator } from './NewOrchestrator';
 import { openOrchConfig } from './OrchestratorList';
 import { ProjectDetail } from './ProjectPanel';
-import { TaskReports } from './ReportViewer';
+import { ReportCenter, TaskReports } from './ReportViewer';
 import { RunnerDrawer } from './RunnerDrawer';
 import { OrchStatusBar } from './StatusBar';
 import { orchBack } from './remote';
-import { boardFailure, closeProject as closeProjectOf, pickTask, refreshOrchestration, useBoard, useOrchView, type BoardRunner, type OrchState, type Orchestrator } from './store';
+import { boardFailure, closeProject as closeProjectOf, pickTask, refreshOrchestration, useBoard, useOrchView, OPEN_REPORT_EVENT, type BoardRunner, type ReportLink, type OrchState, type Orchestrator } from './store';
 import './orchestration.css';
 import type { ChatAgent } from '../api';
 
@@ -80,7 +80,14 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const [detail, setDetail] = useState<{ orchId: string; of: DetailOf } | null>(null);
   const open = detail && detail.orchId === current?.id ? detail.of : null;
   const readRunner = useCallback((id: string) => { if (current) setDetail({ orchId: current.id, of: { kind: 'runner', id } }); }, [current?.id]);
-  const openTask = useCallback((id: string) => { if (current) { setDetail({ orchId: current.id, of: { kind: 'task', id } }); pickTask(current.id, id); } }, [current?.id]);
+  const openTask = useCallback((id: string, report?: string) => { if (current) { setDetail({ orchId: current.id, of: { kind: 'task', id, report } }); pickTask(current.id, id); } }, [current?.id]);
+  const openReports = useCallback(() => { if (current) setDetail(now => now?.orchId === current.id && now.of.kind === 'reports' ? null : { orchId: current.id, of: { kind: 'reports' } }); }, [current?.id]);
+  // "보고서 보기" in the conversation (ChatPane NoticeCard): the task opens with its reports, the newest first.
+  useEffect(() => {
+    const open = (event: Event) => { const link = (event as CustomEvent<ReportLink>).detail; if (!link || link.orchId !== current?.id) return; const first = board?.reports.filter(item => item.taskId === link.taskId).sort((a, b) => b.updatedAt - a.updatedAt)[0]; openTask(link.taskId, first?.id); setFocusIn(false); setPane('board'); };
+    addEventListener(OPEN_REPORT_EVENT, open);
+    return () => removeEventListener(OPEN_REPORT_EVENT, open);
+  }, [current?.id, board, openTask]);
   const closeDetail = useCallback(() => { setDetail(null); if (current) closeProjectOf(current.id); }, [current?.id]);
   // The sidebar picks a task or a project (store.ts): it opens beside the board. Only a pick made now does; the one remembered from before does not.
   const view = useOrchView(), seen = useRef(view);
@@ -95,7 +102,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const task = open?.kind === 'task' && board ? board.tasks.find(item => item.id === open.id) : undefined;
   const project = open?.kind === 'project' && board ? board.projects.find(item => item.root === open.root) : undefined;
   // What was open stays a moment after it closes, fading out (motion.ts).
-  const panel = runner ? { kind: 'runner' as const, runner } : task ? { kind: 'task' as const, task } : project ? { kind: 'project' as const, project } : null;
+  const panel = runner ? { kind: 'runner' as const, runner } : open?.kind === 'reports' && board ? { kind: 'reports' as const } : task ? { kind: 'task' as const, task } : project ? { kind: 'project' as const, project } : null;
   const lastPanel = useRef(panel); if (panel) lastPanel.current = panel;
   const linger = useLinger(Boolean(panel)), showPanel = panel ?? (linger.shown ? lastPanel.current : null);
   const openInAde = useCallback((item: BoardRunner) => { setDetail(null); onOpenRunner({ root: item.root, chatId: item.chatId, agent: item.agent, cwd: item.cwd }); }, [onOpenRunner]);
@@ -142,12 +149,24 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   }, [active, panel?.kind, closeDetail]);
 
   // What the screen asks of the orchestrator in the user's words (merging a task's changes): sent in its conversation as if typed.
-  const chatId = current?.chatId, ask = useCallback((text: string) => { if (chatId) askOrchestrator(chatId, text); }, [chatId]);
+  const chatId = current?.chatId, ask = useCallback((text: string) => { if (chatId) { askOrchestrator(chatId, text); setFocusIn(true); } }, [chatId]);
   // ---- the floating conversation: it rises, as glass, only when the user clicks into it (the composer, the model or effort controls): the pointer passing over it does nothing ----
   const floating = !mobile, body = useRef<HTMLDivElement>(null), talk = useRef<HTMLDivElement>(null);
   // The body is there only once there is an orchestrator to show (it is not on the first paint after a load): the listener waits for it.
+  // Open (risen glass) is a state of its own, not "the keyboard focus is inside": a click on the text moves the focus to the page, and that must not close it.
+  // It opens on a click in the conversation or a Tab into it (a focus the pane gave itself, at start or when an orchestrator is picked, does not count), and closes on a click on the board or Esc.
   const [focusIn, setFocusIn] = useState(false);
   const engaged = focusIn || (floating && !hasBoard);
+  const lastInput = useRef(0);
+  useEffect(() => {
+    if (!floating) return;
+        const outside = (event: PointerEvent) => { if (!(event.target as HTMLElement | null)?.closest?.('.orch-talk, .orch-drawer, .orch-drawer-backdrop, dialog, [role=menu], [role=dialog], .tooltip')) setFocusIn(false); };
+    const esc = (event: KeyboardEvent) => { if (event.key === 'Tab') lastInput.current = Date.now(); if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented && !document.querySelector('.quick-backdrop, dialog[open]') && !(event.target as HTMLElement | null)?.closest?.('.orch-talk')) setFocusIn(false); };
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', esc, true);
+    return () => { document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', esc, true); };
+  }, [floating]);
+  const fold = useCallback(() => { setFocusIn(false); const inside = talk.current?.contains(document.activeElement); if (inside) (document.activeElement as HTMLElement).blur(); }, []);
   // An answer that arrived while the user looked elsewhere (measured: a finished task's report sat at 24% under the board, unread) stays clear,
   // its last lines over the board, until the user comes to the conversation.
   const [unread, setUnread] = useState(false), wasBusy = useRef(false), engagedNow = useRef(engaged);
@@ -215,18 +234,21 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     {state && list.length > 0 && <div ref={body} className="orch-body" data-board={hasBoard || undefined} data-float={floating || undefined} data-engaged={(floating && engaged) || undefined} data-unread={(floating && unread && !engaged) || undefined} data-mpane={mobile ? shownPane : undefined}>
       <div className="orch-main">
         {mobile && inbox}
-        {current && <Dashboard orch={current} board={board} failure={boardFailure(current.id)} detail={showPanel ? open : null} onRunner={readRunner} onTask={openTask} onSettings={() => openOrchConfig(current.id)} report={report} ask={ask} />}
+        {current && <Dashboard orch={current} board={board} failure={boardFailure(current.id)} detail={showPanel ? open : null} onRunner={readRunner} onTask={openTask} onReports={openReports} onSettings={() => openOrchConfig(current.id)} report={report} ask={ask} />}
       </div>
       <div ref={talk} className="orch-talk" data-agent={current?.agent}
-        onFocus={() => setFocusIn(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusIn(false); }}>
+        onPointerDownCapture={() => setFocusIn(true)} onFocus={() => { if (Date.now() - lastInput.current < 400) setFocusIn(true); }}
+        onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing && engaged && hasBoard && !document.querySelector('.quick-backdrop') && !(event.target as HTMLElement).closest('[role=menu], [role=dialog], dialog')) setFocusIn(false); }}>
         {list.filter(item => shown.includes(item.id)).map(item => <OrchChat key={item.id} item={item} shown={item.id === current?.id} focused={active && item.id === current?.id && !runner} visible={active && item.id === current?.id} ctx={ctx} floating={floating} />)}
+        {floating && hasBoard && engaged && <IconButton icon="chevronDown" className="orch-talk-fold" label="접기" keys="Esc" onClick={fold} />}
       </div>
       {floating && slot && inbox && createPortal(inbox, slot)}
       {showPanel?.kind === 'runner' && current && <RunnerDrawer key={showPanel.runner.id} orchId={current.id} runner={showPanel.runner} hub={hub} active={active} settings={settings} onSettingsChange={setAll} onOpenSettings={onOpenSettings} pick={pick} report={report} onOpenInAde={openInAde} onClose={closeDetail} leaving={!panel} />}
       {showPanel && showPanel.kind !== 'runner' && board && <>
         <div className="orch-drawer-backdrop" aria-hidden="true" data-leaving={!panel || undefined} onClick={closeDetail} />
-        <aside className="orch-drawer orch-panel" role="complementary" aria-label={showPanel.kind === 'task' ? '작업 상세' : '프로젝트 상세'} data-leaving={!panel || undefined} inert={!panel || undefined}>
-          {showPanel.kind === 'task' ? <TaskDetail key={showPanel.task.id} board={board} task={showPanel.task} onRunner={readRunner} onClose={closeDetail} ask={ask}><TaskReports board={board} task={showPanel.task} home={home} settings={settings} onDiffLayout={setDiffLayout} /></TaskDetail>
+        <aside className="orch-drawer orch-panel" role="complementary" aria-label={showPanel.kind === 'task' ? '작업 상세' : showPanel.kind === 'reports' ? '보고서 모음' : '프로젝트 상세'} data-leaving={!panel || undefined} inert={!panel || undefined}>
+          {showPanel.kind === 'reports' ? <ReportCenter board={board} onOpen={(taskId, reportId) => openTask(taskId, reportId || undefined)} onClose={closeDetail} />
+            : showPanel.kind === 'task' ? <TaskDetail key={showPanel.task.id} board={board} task={showPanel.task} onRunner={readRunner} onClose={closeDetail} ask={ask}><TaskReports board={board} task={showPanel.task} focus={open?.kind === 'task' ? open.report : undefined} home={home} settings={settings} onDiffLayout={setDiffLayout} /></TaskDetail>
             : <ProjectDetail key={showPanel.project.root} board={board} project={showPanel.project} onClose={closeDetail} report={report} />}
         </aside>
       </>}

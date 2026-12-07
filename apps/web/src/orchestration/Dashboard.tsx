@@ -6,13 +6,14 @@ import { memo, useMemo, useRef } from 'react';
 import { basename } from '../api';
 import { Icon, IconButton } from '../Icon';
 import { can } from '../transport';
-import { ModelTag, money, runnerMark, settled, Steps, STATUS_LABEL, STATUS_TIP, tokens } from './Board';
+import { ModelTag, ReportBadge, money, runnerMark, settled, Steps, STATUS_LABEL, STATUS_TIP, tokens } from './Board';
 import { TaskChanges } from './Changes';
 import { useFlip, usePresence } from './motion';
 import { QueueList, SpendStops } from './QueueList';
+import { reportRows, useReadMap } from './report-read';
 import { retryBoard, type Board, type BoardRunner, type OrchTask, type Orchestrator } from './store';
 
-export type DetailOf = { kind: 'runner'; id: string } | { kind: 'task'; id: string } | { kind: 'project'; root: string };
+export type DetailOf = { kind: 'runner'; id: string } | { kind: 'task'; id: string; report?: string } | { kind: 'reports' } | { kind: 'project'; root: string };
 
 const OPEN: OrchTask['status'][] = ['active', 'waiting'];
 const runnerKey = (runner: BoardRunner) => runner.id;
@@ -54,7 +55,7 @@ const RunnerTile = memo(function RunnerTile({ runner, selected, leaving, onOpen 
   </li>;
 });
 
-function GroupHead({ group, selected, onTask }: { group: Group; selected: boolean; onTask(id: string): void }) {
+function GroupHead({ group, board, selected, onTask }: { group: Group; board: Board | null; selected: boolean; onTask(id: string): void }) {
   const task = group.task;
   if (!task) return <header className="orch-group-head" data-loose=""><span className="orch-group-title" title="지금 맡은 작업이 없는 러너예요. 누르면 대화를 볼 수 있어요">작업 없는 러너</span></header>;
   const done = task.steps.filter(settled).length, doing = task.steps.find(step => step.state === 'doing');
@@ -64,6 +65,7 @@ function GroupHead({ group, selected, onTask }: { group: Group; selected: boolea
       <span className="orch-group-title">{task.title}</span>
       <em data-status={task.status} title={STATUS_TIP[task.status]}>{STATUS_LABEL[task.status]}</em>
       {task.steps.length > 0 && <small className="orch-group-steps" title={`단계 ${task.steps.length}개 중 ${done}개 끝남`}>{done}/{task.steps.length}</small>}
+      <ReportBadge board={board} task={task} />
       <small title="이 작업의 러너가 쓴 비용">{money(cost)}</small>
       <Icon name="chevronRight" size={13} />
     </button>
@@ -72,11 +74,11 @@ function GroupHead({ group, selected, onTask }: { group: Group; selected: boolea
   </header>;
 }
 
-const TaskGroup = memo(function TaskGroup({ group, leaving, detail, onRunner, onTask }: { group: Group; leaving: boolean; detail: DetailOf | null; onRunner(id: string): void; onTask(id: string): void }) {
+const TaskGroup = memo(function TaskGroup({ group, board, leaving, detail, onRunner, onTask }: { group: Group; board: Board | null; leaving: boolean; detail: DetailOf | null; onRunner(id: string): void; onTask(id: string): void }) {
   const tiles = usePresence(group.runners, runnerKey), list = useRef<HTMLUListElement>(null);
   useFlip(list, ':scope > [data-flip]');
   return <section className="orch-group" data-flip={`g:${group.key}`} data-leaving={leaving || undefined} aria-label={group.task?.title ?? '작업 없는 러너'}>
-    <GroupHead group={group} selected={detail?.kind === 'task' && detail.id === group.task?.id} onTask={onTask} />
+    <GroupHead group={group} board={board} selected={detail?.kind === 'task' && detail.id === group.task?.id} onTask={onTask} />
     <div className="orch-group-body" data-steps={group.task?.steps.length ? '' : undefined}>
     {group.task && group.task.steps.length > 0 && <div className="orch-group-steps-box" aria-label="할 일"><Steps steps={group.task.steps} /></div>}
     {tiles.length > 0 ? <ul ref={list} className="orch-tiles">{tiles.map(({ item, key, leaving: going }) => <RunnerTile key={key} runner={item} leaving={going} selected={detail?.kind === 'runner' && detail.id === item.id} onOpen={onRunner} />)}</ul>
@@ -91,7 +93,7 @@ function ClosedRow({ task, board, selected, onTask }: { task: OrchTask; board: B
   const cost = runners.reduce((sum, runner) => sum + runner.costUsd, 0);
   return <li data-flip={`c:${task.id}`}><button type="button" className="orch-closed" data-status={task.status} aria-current={selected || undefined} onClick={() => onTask(task.id)}>
     <Icon name={task.status === 'done' ? 'check' : task.status === 'failed' ? 'error' : 'x'} size={12} />
-    <span>{task.title}</span>
+    <span>{task.title}</span><em data-status={task.status}>{STATUS_LABEL[task.status]}</em><ReportBadge board={board} task={task} />
     {task.summary && <small className="orch-closed-summary">{task.summary}</small>}
     {cost > 0 && <small>{money(cost)}</small>}
   </button></li>;
@@ -106,7 +108,7 @@ function LatestResult({ task, board, onTask, ask }: { task: OrchTask; board: Boa
   const cost = task.runnerIds.reduce((sum, id) => sum + (board.runners.find(runner => runner.id === id)?.costUsd ?? 0), 0);
   return <section className="orch-latest" data-flip={`l:${task.id}`} data-status={task.status} aria-label="방금 끝난 일">
     <header><Icon name={task.status === 'done' ? 'check' : task.status === 'failed' ? 'error' : 'x'} size={14} /><small>방금 끝난 일</small><strong>{task.title}</strong>
-      <em data-status={task.status} title={STATUS_TIP[task.status]}>{STATUS_LABEL[task.status]}</em>{cost > 0 && <small title="이 작업의 러너가 쓴 비용">{money(cost)}</small>}</header>
+      <em data-status={task.status} title={STATUS_TIP[task.status]}>{STATUS_LABEL[task.status]}</em><ReportBadge board={board} task={task} />{cost > 0 && <small title="이 작업의 러너가 쓴 비용">{money(cost)}</small>}</header>
     {task.summary && <p className="orch-latest-summary">{task.summary}</p>}
     <TaskChanges orchId={board.id} task={task} ask={ask} compact />
     <footer><button type="button" onClick={() => onTask(task.id)}>자세히 보기<Icon name="chevronRight" size={13} /></button><small>이어서 할 일은 아래 입력창에 적으세요</small></footer>
@@ -114,8 +116,9 @@ function LatestResult({ task, board, onTask, ask }: { task: OrchTask; board: Boa
 }
 
 // `failure`: what the last read of the board said when it failed (empty when it worked): the board is not drawn as an empty one then.
-type Props = { orch: Orchestrator; board: Board | null; failure?: string; detail: DetailOf | null; onRunner(id: string): void; onTask(id: string): void; onSettings?(): void; report(cause: unknown): void; ask?(text: string): void };
-export const Dashboard = memo(function Dashboard({ orch, board, failure = '', detail, onRunner, onTask, onSettings, report, ask }: Props) {
+type Props = { orch: Orchestrator; board: Board | null; failure?: string; detail: DetailOf | null; onRunner(id: string): void; onTask(id: string): void; onSettings?(): void; onReports?(): void; report(cause: unknown): void; ask?(text: string): void };
+export const Dashboard = memo(function Dashboard({ orch, board, failure = '', detail, onRunner, onTask, onSettings, onReports, report, ask }: Props) {
+  const read = useReadMap();
   const groups = useMemo<Group[]>(() => {
     if (!board) return [];
     const byId = new Map(board.runners.map(runner => [runner.id, runner]));
@@ -131,6 +134,7 @@ export const Dashboard = memo(function Dashboard({ orch, board, failure = '', de
   const box = useRef<HTMLDivElement>(null);
   useFlip(box, ':scope > [data-flip]');
 
+  const unread = board ? reportRows(board, read, true).length : 0;
   const live = board?.runners.filter(runner => runner.state !== 'archived') ?? [];
   const working = live.filter(runner => runner.status === 'working').length, asking = orch.needs; // what waits in 확인 필요 above the composer, the orchestrator's own questions too
   const empty = Boolean(board) && !groups.length && !closed.length && !board!.queue.length && !board!.stops.length;
@@ -146,6 +150,8 @@ export const Dashboard = memo(function Dashboard({ orch, board, failure = '', de
         <span role="listitem" title="러너는 작업을 맡아 프로젝트에서 일하는 AI 채팅이에요"><b>{live.length}</b>러너</span>
         {board.totals.costUsd > 0 && <span role="listitem" title="이 오케스트레이터와 러너가 쓴 비용"><b>{money(board.totals.costUsd)}</b></span>}
       </span>}
+      {board && onReports && <button type="button" className="orch-reports-open" aria-current={detail?.kind === 'reports' || undefined} data-unread={unread > 0 || undefined} onClick={onReports}
+        title={unread ? `읽지 않은 보고서 ${unread}개. 전체 ${board.reports.length}개를 모아 봅니다` : board.reports.length ? `보고서 ${board.reports.length}개를 모아 봅니다` : '아직 보고서가 없어요'}><Icon name="file" size={13} />보고서{unread > 0 ? <em aria-label={`읽지 않음 ${unread}`}>{unread}</em> : board.reports.length > 0 && <small>{board.reports.length}</small>}</button>}
       {onSettings && can('orch/update') && <IconButton icon="settings" label="이 오케스트레이터 설정" onClick={onSettings} />}
     </header>
     {!board && !failure && <p className="orch-dash-loading" role="status">보드를 불러오는 중이에요</p>}
@@ -159,7 +165,7 @@ export const Dashboard = memo(function Dashboard({ orch, board, failure = '', de
       </ol>
       {can('chat/send') && <div className="orch-examples" aria-label="이렇게 시작해 보세요"><small>이렇게 시작해 보세요</small>{EXAMPLES.map(text => <button type="button" key={text} onClick={() => prefill(orch.chatId, text)}>{text.replace(/: $/, '')}</button>)}</div>}
     </div>}
-    {shown.map(({ item, key, leaving }) => <TaskGroup key={key} group={item} leaving={leaving} detail={detail} onRunner={onRunner} onTask={onTask} />)}
+    {shown.map(({ item, key, leaving }) => <TaskGroup key={key} group={item} board={board} leaving={leaving} detail={detail} onRunner={onRunner} onTask={onTask} />)}
     {latest && <LatestResult task={latest} board={board!} onTask={onTask} ask={ask} />}
     {earlier.length > 0 && <section className="orch-group orch-done" data-flip="g:~closed" aria-label="끝난 작업">
       <header className="orch-group-head" data-loose=""><span className="orch-group-title">{latest ? '이전에 끝난 작업' : '끝난 작업'}</span><small>{earlier.length}</small></header>

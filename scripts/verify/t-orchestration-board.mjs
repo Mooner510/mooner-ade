@@ -65,6 +65,18 @@ try {
   };
   await says(R1, '로그인 버튼 정렬을 고쳐라', `${SAID}\n\n- \`src/b.ts\`를 고쳤습니다`);
   await says(R3, '의존성을 조사해라', RESTED);
+  // The orchestrator's own conversation: enough turns to scroll, one with a link and one to select.
+  const state0 = await call('orch/state'), orchChat = state0.orchestrators?.find(item => item.id === orch.id)?.chatId;
+  const orchEvents = join(e.data, state0.homeId, 'chat', orchChat ?? '', 'events.jsonl');
+  const stored0 = await until(async () => { try { return readFileSync(orchEvents, 'utf8').split('\n').filter(Boolean); } catch { return null; } }, 8000) ?? [];
+  { let seq = stored0.length;
+    const usage = { input: 10, output: 5, cacheRead: 0, cacheCreate: 0 }, lines = [];
+    for (let i = 1; i <= 12; i++) {
+      lines.push({ kind: 'user', text: `질문 ${i}: 지금 러너 상황을 알려 줘`, images: 0, previews: [], shells: 0, by: 'plugin', seq: ++seq, at: now });
+      lines.push({ kind: 'message', role: 'assistant', id: `orch-seed-${i}`, parentToolUseId: null, blocks: [{ type: 'text', text: i === 12 ? `드래그해서 복사할 문장입니다 ZXQ 끝.\n\n[링크 열기](https://example.com/orch)\n\n- 항목 하나\n- 항목 둘` : `답변 ${i}: 러너 둘이 일하는 중입니다. ${'내용 '.repeat(24)}` }], usage, seq: ++seq, at: now + i });
+      lines.push({ kind: 'result', status: 'success', text: 'done', sessionId: 'seed', costUsd: 0.01, usage, contextWindow: null, durationMs: 5, turns: 1, auth: 'login', seq: ++seq, at: now + i });
+    }
+    appendFileSync(orchEvents, lines.map(line => JSON.stringify(line)).join('\n') + '\n'); }
   const ledgerFile = join(e.data, 'orchestration', 'o', orch.id, 'ledger.json');
   mkdirSync(dirname(ledgerFile), { recursive: true });
   const runner = (id, title, more = {}) => ({ id, orchId: orch.id, chatId: id, projectId: project.id, root: project.root, cwd: project.root, agent: 'claude', model: 'haiku', effort: 'low', account: '', title, task: '맡은 일', state: 'live', startedAt: now, turns: 0, costUsd: 0, ...more });
@@ -116,22 +128,55 @@ try {
   await c.key('Escape', 'Escape');
   check('B9b Esc puts it away', await waitFor(`!document.querySelector('.orch-panel')`, 3000));
 
-  // ---- the floating conversation: only the composer at the bottom centre, the conversation over it when the pointer comes near ----
+  // ---- the floating conversation: folded at first (only the composer and a faint trace), opened by the user, and then a conversation like any other ----
   const box = s => c.ev(`const r = document.querySelector('.orch:not([hidden]) ' + ${JSON.stringify(s)}).getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }`);
   const move = (x, y) => c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
   const engaged = () => has('.orch:not([hidden]) .orch-body[data-engaged]');
+  const scrollCss = prop => c.ev(`return getComputedStyle(document.querySelector('.orch:not([hidden]) .orch-talk .orch-chat:not([hidden]) .chat-scroll')).${prop}`);
   const [body, main, dock] = [await box('.orch-body'), await box('.orch-main'), await box('.orch-talk .orch-chat:not([hidden]) .chat-composer')];
   check('L1 the dashboard takes the whole screen and the composer sits at the bottom centre of it', { full: main.w === body.w && main.h === body.h, centred: Math.abs((dock.x + dock.w / 2) - (body.x + body.w / 2)) <= 2, bottom: body.y + body.h - (dock.y + dock.h) <= 40 }, { full: true, centred: true, bottom: true });
   if (!results.at(-1)) console.log('boxes:', JSON.stringify({ body, main, composer: dock }));
-  await move(body.x + 40, body.y + 40); await sleep(1200);
-  check('L2 away from it the conversation is faint and lets the dashboard be clicked through', [await engaged(), await c.ev(`return getComputedStyle(document.querySelector('.orch:not([hidden]) .orch-talk .orch-chat:not([hidden]) .chat-scroll')).pointerEvents`)], [false, 'none']);
-  const above = [dock.x + dock.w / 2, dock.y - 50];
-  for (let i = 0; i <= 6; i++) { await move(above[0] - 120 + i * 20, above[1] - 60 + i * 10); await sleep(40); }
-  check('L3 near the composer it comes up and can be read and scrolled', await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body[data-engaged]')`, 2000) && await c.ev(`return getComputedStyle(document.querySelector('.orch:not([hidden]) .orch-talk .orch-chat:not([hidden]) .chat-scroll')).pointerEvents`), 'auto');
-  if (!results.at(-1)) console.log('near:', JSON.stringify(await c.ev(`const d = document.querySelector('.orch:not([hidden]) .orch-chat:not([hidden]) .chat-dock').getBoundingClientRect(), at = document.elementFromPoint(${above[0]}, ${above[1]}); return { at: [${above}], dock: [d.x, d.y, d.width, d.height].map(Math.round), under: at?.className, attrs: [...document.querySelector('.orch:not([hidden]) .orch-body').attributes].map(a => a.name) }`)));
-  await c.shot('orchestration-board-near');
-  await move(body.x + 40, body.y + 40);
-  check('L4 and goes back down a moment after the pointer leaves', await waitFor(`!document.querySelector('.orch:not([hidden]) .orch-body[data-engaged]')`, 3000));
+  await move(body.x + 40, body.y + 40); await sleep(600);
+  check('L2 it starts folded: the pointer going near does nothing, the conversation lets the dashboard be clicked through', [await engaged(), await scrollCss('pointerEvents'), await scrollCss('userSelect')], [false, 'none', 'none']);
+  await c.shot('orchestration-chat-folded');
+  for (let i = 0; i <= 6; i++) { await move(dock.x + dock.w / 2 - 120 + i * 20, dock.y - 110 + i * 10); await sleep(40); }
+  await sleep(500);
+  check('L2b the pointer passing over it still leaves it folded', await engaged(), false);
+  await c.clickSel('.orch:not([hidden]) .orch-talk .chat-composer textarea');
+  check('L3 a click in the composer opens it: it can be read, selected and scrolled, and takes at most 60% of the height', await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body[data-engaged]')`, 2000) && await c.ev(`const s = document.querySelector('.orch:not([hidden]) .orch-talk .orch-chat:not([hidden]) .chat-scroll'), cs = getComputedStyle(s); return [cs.pointerEvents, cs.userSelect, s.getBoundingClientRect().height <= innerHeight * 0.6 + 1, s.scrollHeight > s.clientHeight]`), ['auto', 'auto', true, true]);
+  await c.shot('orchestration-chat-open');
+  // Selecting text: a click on the message moves the focus to the page, and that must not close it.
+  const line = await c.ev(`const el = [...document.querySelectorAll('.orch:not([hidden]) .orch-talk .chat-thread p')].find(p => p.textContent.includes('ZXQ')); el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return [Math.round(r.x) + 2, Math.round(r.y + r.height / 2), Math.round(r.right) - 4]`);
+  await sleep(300);
+  const line2 = await c.ev(`const el = [...document.querySelectorAll('.orch:not([hidden]) .orch-talk .chat-thread p')].find(p => p.textContent.includes('ZXQ')); const r = el.getBoundingClientRect(); return [Math.round(r.x) + 2, Math.round(r.y + r.height / 2), Math.round(r.right) - 4]`);
+  await c.drag(line2[0], line2[1], line2[2], line2[1]); await sleep(300);
+  check('L4 dragging over a message selects its words and the conversation stays open', [await c.ev(`return getSelection().toString().includes('드래그해서')`), await engaged()], [true, true]);
+  await c.shot('orchestration-chat-selected');
+  await c.click(line2[0] + 30, line2[1]); await sleep(300);
+  check('L4b a plain click on the text keeps it open', await engaged(), true);
+  const link = await c.ev(`const a = [...document.querySelectorAll('.orch:not([hidden]) .orch-talk .chat-thread a')].find(a => a.textContent.includes('링크 열기')); if (!a) return null; a.scrollIntoView({ block: 'center' }); const r = a.getBoundingClientRect(); return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2), document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === a || a.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))]`);
+  check('L4c a link in it is under the pointer (nothing covers it) and a click on it keeps it open', link && link[2] && await (async () => { await c.ev(`window.__linkClicks = 0; document.addEventListener('click', e => { if (e.target.closest?.('.orch-talk a')) window.__linkClicks++; }, true); return 1`); await c.click(link[0], link[1]); await sleep(400); const out = [await c.ev(`return window.__linkClicks`), await engaged()]; if (await has('.quick-backdrop')) { await c.key('Escape', 'Escape'); await sleep(400); } return out; })(), [1, true]);
+  check('L4c2 the link\'s own prompt takes the Esc, and the conversation stays open', [await has('.quick-backdrop'), await engaged()], [false, true]);
+  await c.ev(`document.querySelector('.orch:not([hidden]) .orch-talk .chat-scroll').scrollTop = 0; return 1`);
+  const wheeled = await c.ev(`return document.querySelector('.orch:not([hidden]) .orch-talk .chat-scroll').scrollTop`);
+  await c.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: dock.x + dock.w / 2, y: dock.y - 150, deltaX: 0, deltaY: 300 }); await sleep(300);
+  check('L4d the wheel scrolls it', (await c.ev(`return document.querySelector('.orch:not([hidden]) .orch-talk .chat-scroll').scrollTop`)) > wheeled);
+  check('L5 it has a fold button right above the composer', await c.ev(`const b = document.querySelector('.orch:not([hidden]) .orch-talk-fold'); if (!b) return null; const r = b.getBoundingClientRect(), d = document.querySelector('.orch:not([hidden]) .orch-talk .chat-composer').getBoundingClientRect(); return [r.bottom <= d.top + 4, r.width > 0]`), [true, true]);
+  await c.clickSel('.orch:not([hidden]) .orch-talk-fold'); await sleep(400);
+  check('L6 the fold button folds it', await engaged(), false);
+  await c.clickSel('.orch:not([hidden]) .orch-talk .chat-composer textarea'); await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body[data-engaged]')`, 2000);
+  await c.key('Escape', 'Escape'); await sleep(400);
+  check('L7 Esc in the composer folds it', await engaged(), false);
+  await c.clickSel('.orch:not([hidden]) .orch-talk .chat-composer textarea'); await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body[data-engaged]')`, 2000);
+  await c.click(body.x + 40, body.y + 120); await sleep(400);
+  check('L8 a click on the board folds it', await engaged(), false);
+  // A conversation of its own with nothing on its board stays open.
+  const bare = await call('orch/create', { title: `${name} 빈 보드`, access: 'manual', projects: [FOLDER] });
+  if (bare.id) { made.push(bare.id); await sleep(800); await clickIn('.orch-list .folder-head', `${name} 빈 보드`); }
+  check('L9 with nothing on the board the conversation stays open', bare.id ? await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body[data-engaged]:not([data-board])')`, 5000) : false);
+  await clickIn('.orch-list .folder-head', name);
+  await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body[data-board]')`, 5000);
+  check('L10 picking an orchestrator in the sidebar does not open its conversation (the composer takes the focus by itself)', await engaged(), false);
   await clickIn('.orch-dash-head .icon-btn', '이 오케스트레이터 설정');
   check('H1 the dashboard\'s head opens the orchestrator\'s settings', await waitFor(`document.querySelector('dialog.orch-config[open]')`, 4000));
   await c.key('Escape', 'Escape'); await sleep(300);
