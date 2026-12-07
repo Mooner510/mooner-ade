@@ -7,7 +7,7 @@
 //     chat     an AI chat that gets a fixed prompt: provider, model, effort, mode, account, folder
 //     workflow a graph of other Commands, waits, branches and joins (workflow.js)
 //   once:   for every kind but service: whether a run may start while another still runs, and the cooldown from a run's start
-//   notify: OS (and phone) notice when a run ends well or badly
+//   notify: OS (and phone) notice when a run ends well or badly, and when an AI chat run's result needs the person to look
 // Bypass (every tool call allowed without asking) is the user's own choice: an agent may neither save it nor change a Command that has it.
 import path from 'node:path';
 import { fault } from '../files.js';
@@ -20,7 +20,7 @@ export const AGENTS = ['claude', 'codex', 'cursor'];
 export const MODES = ['plan', 'ask', 'auto', 'bypass'];
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const BUILTIN_SERVERS = ['ade_control', 'agent_bus'];
-export const LIMITS = { commands: 200, steps: 30, env: 40, args: 40, script: 100_000, prompt: 50_000, name: 60, text: 300 };
+export const LIMITS = { commands: 200, steps: 30, env: 40, args: 40, script: 100_000, prompt: 50_000, name: 60, text: 300, notes: 4000 };
 const ID = /^[A-Za-z0-9-]{8,64}$/;
 const MODEL = { claude: /^[\w.\[\]-]{1,100}$/, codex: /^[\w.\[\]-]{1,100}$/, cursor: /^[\w.\[\],=:-]{1,200}$/ };
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
@@ -134,7 +134,10 @@ export function clean(input, { by = 'user', previous = null, newId, now = Date.n
     ...(ICON.test(value.icon ?? '') && { icon: value.icon }),
     ...(COLOR.test(value.color ?? '') && { color: value.color }),
     description: line(value.description, LIMITS.text),
-    notify: { success: bool(object(value.notify).success), failure: bool(object(value.notify).failure, true) },
+    // For the AI agents that read or change it later: why it was made, what was asked and when (several lines; the window shows them in the editor).
+    notes: body(value.notes ?? '', LIMITS.notes, 'AI 참고 사항', { required: false }).trim(),
+    // `attention`: an AI chat run's result asks the person to look (result.js); it has its own notice so a Command may stay quiet otherwise.
+    notify: { success: bool(object(value.notify).success), failure: bool(object(value.notify).failure, true), attention: bool(object(value.notify).attention, true) },
     createdBy: previous?.createdBy ?? (by === 'agent' ? 'agent' : 'user'),
     createdAt: previous?.createdAt ?? now,
     updatedAt: now,

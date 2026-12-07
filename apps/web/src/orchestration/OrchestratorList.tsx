@@ -8,6 +8,7 @@ import { can } from '../transport';
 import { menuKeys, useFitMenu } from '../use-fit-menu';
 import { OrchConfigDialog } from './OrchSettings';
 import { STATUS_LABEL, settled } from './Board';
+import { missingReport, reportsOf, unreadIn, useReadMap } from './report-read';
 import { orchCall, pickProject, pickTask, shownTask, useBoard, useOrchView, type Board, type OrchTask, type Orchestrator, type OrchState } from './store';
 import { ProjectList } from './ProjectPanel';
 import { createPortal } from 'react-dom';
@@ -30,14 +31,16 @@ function taskMark(board: Board, task: OrchTask): { icon?: IconName; tone: string
   return { tone: runners.some(runner => runner.status === 'working') ? 'work' : task.status === 'waiting' ? 'wait' : 'active', label: STATUS_LABEL[task.status] };
 }
 function TaskRows({ orchId, board, selected, project }: { orchId: string; board: Board; selected: string; project: string }) {
-  const [showClosed, setShowClosed] = useState(false);
+  const [showClosed, setShowClosed] = useState(false), read = useReadMap();
   const open = board.tasks.filter(task => OPEN.includes(task.status)), closed = board.tasks.filter(task => !OPEN.includes(task.status)).sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0));
   const row = (task: OrchTask) => {
-    const mark = taskMark(board, task), done = task.steps.filter(settled).length;
+    const mark = taskMark(board, task), done = task.steps.filter(settled).length, heads = reportsOf(board, task), unread = unreadIn(read, board.id, heads), none = missingReport(board, task);
     return <li key={task.id}><button type="button" className="orch-side-task" data-tone={mark.tone} aria-current={(task.id === selected && !project) || undefined} title={`${task.title}\n${mark.label}`} onClick={() => pickTask(orchId, task.id)}>
       <span className="orch-side-mark" aria-label={mark.label}>{mark.icon ? <Icon name={mark.icon} size={12} /> : <i className="orch-dot" aria-hidden="true" />}</span>
       <span className="orch-side-title">{task.title}</span>
       {task.steps.length > 0 && <small>{done}/{task.steps.length}</small>}
+      {heads.length > 0 && <span className="orch-rbadge" data-unread={unread > 0 || undefined} title={unread ? `읽지 않은 보고서 ${unread}개` : `보고서 ${heads.length}개`}><Icon name="file" size={11} />{heads.length}{unread > 0 && <i aria-label={`읽지 않음 ${unread}`} />}</span>}
+      {none && <span className="orch-rbadge" data-missing="" title="보고서 없음" aria-label="보고서 없음"><Icon name="file" size={11} /></span>}
     </button></li>;
   };
   return <div className="orch-side-tasks" role="group" aria-label="작업">

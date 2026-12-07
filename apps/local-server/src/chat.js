@@ -19,7 +19,8 @@ import { cursorAutoCompact, cursorStorePath, readCursorStoreUsage } from './curs
 import { backupCursorStore, cursorConfigDir, exportCursorSession, forkCursorSession, readCursorBilledUsage, snapshotCursorSession } from './cursor-sessions.js';
 import { cleanCursorSummarizeOutput, isCursorSummarizeCommand, runCursorSummarize } from './cursor-summarize.js';
 import { claudeMcp, isTrusted } from './mcp-trust.js';
-import { chatAgents, chatCapabilities, createChatProtocol, cursorEffortOption } from './chat-rpc.js';
+import { chatAgents, chatCapabilities, createChatProtocol, cursorEffortOption, isAcpAgent } from './chat-rpc.js';
+import { isOwnMemoryFile, isOwnPlanFile, plansFolders, projectsFolders } from './cli-own-files.js';
 import { cleanPlanHandoff, handoffMode, handoffPrompt, isPlanRequest, planDigest, planFlowAgent, PLAN_HANDED_OFF, validPlanHandoff } from './chat-plan.js';
 import { cursorSurface } from './cursor-model-cache.js';
 import { cleanChatTitle, resolveChatTitle, segmentUserEvents } from './chat-title.js';
@@ -94,7 +95,7 @@ export function withUtf8Ctype(env, platform = process.platform) {
 
 // `procHost` (the pty-host's piped processes, pty-client.js) runs the agent outside this server: `detach()` then leaves it running for the
 // next server, which takes it over from `live.json` exactly where this one stopped reading. Without it the agent is a child of this server.
-export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, account, quietMs = BACKGROUND_QUIET_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, onWindows = null, accounts = null, guard = null, onPlanHandoff = null }) {
+export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent === 'grok' ? 'grok' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, account, quietMs = BACKGROUND_QUIET_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, onWindows = null, accounts = null, guard = null, onPlanHandoff = null }) {
   if (!chatAgents.includes(agent)) throw fault('INVALID_INPUT', '지원하지 않는 에이전트입니다.');
   const root = chatFolder(directory, id);
   // Captures the agent makes for the user (ADE_MEDIA_DIR): the one place outside the work folder that /chat-media may read, so it must not be /tmp or any shared folder.
@@ -112,6 +113,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const accountArg = () => accounts ? meta.account : meta.auth;
   const envNow = () => typeof env === 'function' ? env(accountArg()) : env;
   const cursorCheckpoints = new Map();
+  // Cursor and Grok Build both speak ACP (chat-rpc.js): the protocol, approvals, model and mode switching are shared. Cursor's own session store, checkpoints and summaries stay Cursor-only.
+  const acp = isAcpAgent(agent);
   let cursorSnapshot = Promise.resolve();
   const cursorDirOf = () => meta.configDir || cursorConfigDir({ ...process.env, ...envNow() });
   const codexDirOf = () => agent === 'codex' ? meta.configDir || { ...process.env, ...envNow() }.CODEX_HOME || path.join(os.homedir(), '.codex') : null;
@@ -131,7 +134,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   if (saved === null && defaults) {
     const caps = chatCapabilities(agent);
     if (caps.permissionModes.includes(defaults.permissionMode) && defaults.permissionMode !== 'bypassPermissions') meta.permissionMode = defaults.permissionMode;
-    if (typeof defaults.model === 'string' && (agent === 'cursor' ? /^[\w.\[\],=:-]{1,200}$/ : /^[\w.\[\]-]{1,100}$/).test(defaults.model)) meta.model = defaults.model;
+    if (typeof defaults.model === 'string' && ((agent === 'cursor' || agent === 'grok') ? /^[\w.\[\],=:-]{1,200}$/ : /^[\w.\[\]-]{1,100}$/).test(defaults.model)) meta.model = defaults.model;
     if (EFFORTS.includes(defaults.effort)) meta.effort = defaults.effort;
     // Plan mode's two helpers (chat-plan.js): approve the plan on its own, and the model that builds it. Only where a plan has an approval step.
     if (planFlowAgent(agent) && defaults.autoPlan === true) meta.autoPlan = true;
@@ -179,7 +182,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   state.cwd = meta.worktreePath ?? cwd; // the folder the CLI runs in: the UI shows file paths under it as relative paths
   state.worktreeInfo = null; // the git worktree this chat works in or keeps, with its status (refreshWorktree, chat-worktree.js)
   state.worktreeStarting = false; // the first message is making the chat's worktree right now (the screen shows "만드는 중")
-  const usesApiKey = launch => Boolean(agent === 'claude' ? launch.ANTHROPIC_API_KEY : agent === 'codex' ? launch[CODEX_KEY_ENV] : launch.CURSOR_API_KEY);
+  const usesApiKey = launch => Boolean(agent === 'claude' ? launch.ANTHROPIC_API_KEY : agent === 'codex' ? launch[CODEX_KEY_ENV] : agent === 'grok' ? launch.XAI_API_KEY : launch.CURSOR_API_KEY);
   // A chat made before the choice existed keeps what it runs on now: a later change of the setting for new chats must not move it.
   if (meta.auth !== 'login' && meta.auth !== 'key') meta.auth = usesApiKey({ ...process.env, ...(typeof env === 'function' ? env(undefined) : env) }) ? 'key' : 'login';
   // A chat from before accounts existed is pinned to what it ran on then (its one key, else the CLI login), never to today's setting for new chats.
@@ -196,7 +199,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   state.apiKey = usesApiKey({ ...process.env, ...envNow() });
   // The key this chat runs on right now (the setting, or the user's own environment) and what that key has cost across ALL chats (api-spend.js): the API Usage
   // figure is the key's total, so every chat on the same key shows the same, growing number. Without a ledger (tests) it is this chat's own spend.
-  const keyNow = () => { const launch = { ...process.env, ...envNow() }; return agent === 'claude' ? launch.ANTHROPIC_API_KEY : agent === 'codex' ? launch[CODEX_KEY_ENV] : launch.CURSOR_API_KEY; };
+  const keyNow = () => { const launch = { ...process.env, ...envNow() }; return agent === 'claude' ? launch.ANTHROPIC_API_KEY : agent === 'codex' ? launch[CODEX_KEY_ENV] : agent === 'grok' ? launch.XAI_API_KEY : launch.CURSOR_API_KEY; };
   const keyTotal = () => spend ? spend.total(agent, keyNow()) : (meta.apiCostUsd ?? 0);
   // Spend recorded by a version that kept it per chat joins the key's total once, the first time the key is known.
   const adoptOwnSpend = () => {
@@ -528,7 +531,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // and comes back with session/load. `idleMs` (tests) sets the wait for every agent.
     clearTimeout(idleTimer);
     // Background subagents live in the child: it is kept while any of them runs (a silent leak of `liveTasks` ends with the child's exit or the chat's close).
-    if (child && quiet()) { const proc = child; idleTimer = setTimeout(() => { if (child === proc && quiet()) { idleStopped = proc; killAgentTree(proc); } }, idleMs ?? (agent === 'cursor' ? CURSOR_IDLE_MS : IDLE_MS)); idleTimer.unref(); }
+    if (child && quiet()) { const proc = child; idleTimer = setTimeout(() => { if (child === proc && quiet()) { idleStopped = proc; killAgentTree(proc); } }, idleMs ?? (acp ? CURSOR_IDLE_MS : IDLE_MS)); idleTimer.unref(); }
     // Only background tasks keep it: ask the CLI whether any still runs once things go quiet, and give up on them after STALE_TASK_MS with no task activity.
     else if (child && !turnOpen && !approvals.size && state.liveTasks.length) { const proc = child; idleTimer = setTimeout(() => void dropStaleTasks(proc), idleMs ?? IDLE_MS); idleTimer.unref(); }
   };
@@ -699,6 +702,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         const last = (await readLastLines(file, 200).catch(() => [])).map(line => { try { return JSON.parse(line); } catch { return null; } }).findLast(raw => raw?.type === 'custom-title');
         if (last?.customTitle !== text) await fs.appendFile(file, JSON.stringify({ type: 'custom-title', customTitle: text, sessionId }) + '\n'); // the CLI's own line for /rename
       } else if (agent === 'codex') { if (!protocol) return; await protocol.rename(text); }
+      else if (agent === 'grok') return;
       else { const store = await cursorStorePath(sessionId, { env: { CURSOR_CONFIG_DIR: cursorDirOf() } }); if (!store || !(await renameCursorSession(store, text))) return; }
       mirroredName = text;
     } catch { /* not now: the next session or result event tries again */ }
@@ -730,7 +734,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (shellRuns.size >= 4) throw fault('CHAT_BUSY', '실행 중인 셸 명령이 너무 많습니다. 하나가 끝난 뒤 다시 실행하세요.', 409);
     const runId = randomUUID(), controller = new AbortController(), where = state.cwd || cwd;
     const picked = typeof shell === 'function' ? shell() : shell ?? { id: 'sh', label: 'sh', path: process.platform === 'win32' ? 'powershell.exe' : '/bin/sh' };
-    const accountEnv = meta.configDir ? { [agent === 'codex' ? 'CODEX_HOME' : agent === 'cursor' ? 'CURSOR_CONFIG_DIR' : 'CLAUDE_CONFIG_DIR']: meta.configDir } : {};
+    const accountEnv = meta.configDir ? { [agent === 'codex' ? 'CODEX_HOME' : agent === 'cursor' ? 'CURSOR_CONFIG_DIR' : agent === 'grok' ? 'GROK_HOME' : 'CLAUDE_CONFIG_DIR']: meta.configDir } : {};
     const launchEnv = withUtf8Ctype({ ...process.env, ...(typeof shellEnv === 'function' ? shellEnv() : shellEnv ?? {}), ...accountEnv });
     emit({ kind: 'shell', phase: 'start', id: runId, command: text, cwd: where, shell: picked.label ?? picked.id });
     // Live output goes out in batches (a chatty command would otherwise send an event per chunk).
@@ -829,7 +833,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // (ExitPlanMode) still reaches the user, since an answer is the point there. Codex does the same inside its protocol (chat-rpc.js).
   const bypassAllows = event => agent === 'claude' && state.permissionMode === 'bypassPermissions' && event.phase === 'request' && !event.questions && event.tool !== 'AskUserQuestion' && event.tool !== 'ExitPlanMode';
   // Cursor Bypass (Run Everything): tool prompts are answered in chat-rpc; if one still reaches here, auto-allow instead of showing a card.
-  const cursorRunEverything = event => agent === 'cursor' && state.runEverything === true && event.phase === 'request' && !event.questions && event.tool !== '계획 승인';
+  const cursorRunEverything = event => acp && state.runEverything === true && event.phase === 'request' && !event.questions && event.tool !== '계획 승인';
   // "Always allow" on a tool whose suggestion is one rule for the whole tool (an MCP tool) is the same grant as the "this tool" button: either way the chat answers it.
   const toolAllowedForChat = tool => toolAllowable(tool) && (meta.allowTools?.includes(tool) || meta.sessionAllow?.includes(tool));
   const bypassAllow = event => write(approvalLine(event.requestId, { allow: true, input: event.input })).catch(() => {});
@@ -882,6 +886,14 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         // (or a hook) beats every allow rule, and the CLI then offers no suggestion at all, so the request would come back each time.
         // An MCP tool says which server it belongs to: the card offers to trust it, and a tool the user trusted in the settings is answered here the same way.
         if (event.phase === 'request' && agent === 'claude' && !event.questions && claudeMcp(event.tool)) event.mcp = claudeMcp(event.tool);
+        // The CLI's own files (cli-own-files.js): Plan mode's plan file, and its memory in any mode. The CLI allows them itself, so asking the user is only noise.
+        if (agent === 'claude' && !protocol && event.phase === 'request') {
+          const dir = configDirOf(), base = meta.worktreePath ?? cwd;
+          if ((state.permissionMode === 'plan' && isOwnPlanFile(event, base, plansFolders(dir))) || isOwnMemoryFile(event, base, projectsFolders(dir))) {
+            void write(approvalLine(event.requestId, { allow: true, input: event.input })).catch(() => {});
+            return;
+          }
+        }
         if (event.phase === 'request' && agent === 'claude' && !protocol && !event.questions && (toolAllowedForChat(event.tool) || isTrusted(trusted(), event.mcp))) {
           void write(approvalLine(event.requestId, { allow: true, input: event.input })).catch(() => {});
           return;
@@ -1130,6 +1142,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // session for that folder, Codex resumes its thread with the new cwd. Nothing the agent wrote is deleted.
   async function relocate(nextCwd, { phase, worktreePath, branch, starting = false, announce = true }) {
     live();
+    // Grok Build keeps working in the folder a session was started in (session/load opens it there whatever cwd is sent), so a started conversation cannot move.
+    if (agent === 'grok' && !starting && (state.sessionId ?? meta.sessionId)) throw fault('CHAT_UNSUPPORTED', 'Grok Build는 대화를 시작한 폴더에서만 이어 갈 수 있어 대화 중에는 worktree로 옮길 수 없습니다. 새 채팅을 worktree로 시작하세요.', 409);
     // `starting`: the first message is starting the chat in its worktree (startNow), so there is no child and no session yet; its own turn is open.
     if (!starting && (turnOpen || approvals.size || steers.size || configuring)) throw fault('CHAT_BUSY', '응답이 끝난 뒤 옮길 수 있습니다.', 409);
     if (state.liveTasks.length) throw fault('CHAT_BACKGROUND', '백그라운드 작업이 끝난 뒤 옮길 수 있습니다.', 409);
@@ -1195,7 +1209,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (closed) throw fault('NOT_FOUND', '닫힌 채팅입니다.', 404);
     // The chat runs on its own account or not at all: a removed account or a locked keychain stops here instead of falling back to another login.
     await readyAccount();
-    if (agent !== 'cursor' && !state.sessionId && !meta.sessionId) { meta.mediaBlocks = true; meta.colorChips = true; if (agent === 'claude') meta.leanContext = true; }
+    if (!acp && !state.sessionId && !meta.sessionId) { meta.mediaBlocks = true; meta.colorChips = true; if (agent === 'claude') meta.leanContext = true; }
     // A new Claude chat runs on the account the project's allowed .envrc names (what its terminals use) and keeps it; an old chat keeps the folder its history is in.
     if (agent === 'claude' && account && !meta.configDir && !meta.sessionId) { const dir = await account().catch(() => ''); if (dir) { meta.configDir = dir; await saveMeta(); } }
     // "Start in a worktree" picked before the first message: ADE makes it for every agent (Claude too, instead of its own --worktree, whose folder
@@ -1209,9 +1223,12 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       guardRoots: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? [...meta.writeGuard, meta.worktreePath ?? cwd, ...(meta.addDirs ?? [])] : undefined }) : {};
     // A lean chat (claude-lean.js) on Windows with Git Bash starts without the PowerShell tool, unless the user set that choice themselves.
     const lean = agent === 'claude' && meta.leanContext ? await leanClaudeEnv({ env: { ...process.env, ...envNow() }, shells: shellsNow(), configDir: meta.configDir, cwd: meta.worktreePath ?? cwd }) : {};
-    const args = [...argsOf(executableArgs, accountArg()), ...(agent === 'claude' ? buildClaudeArgs({ sessionId: meta.sessionId, model: meta.model, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, resumeAt: meta.resumeAt, fork: meta.fork, ...extra }) : agent === 'codex' ? ['app-server'] : [...(meta.sandbox ? ['--sandbox', meta.sandbox] : []), 'acp'])];
+    const args = [...argsOf(executableArgs, accountArg()), ...(agent === 'claude' ? buildClaudeArgs({ sessionId: meta.sessionId, model: meta.model, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, resumeAt: meta.resumeAt, fork: meta.fork, ...extra }) : agent === 'codex' ? ['app-server'] : agent === 'grok' ? ['agent', 'stdio'] : [...(meta.sandbox ? ['--sandbox', meta.sandbox] : []), 'acp'])];
     if (agent !== 'claude') protocol = createChatProtocol(agent, { write, emit: handleEvent, trusted,
-      ...(agent === 'cursor' && { cursorInstructions: () => chatPrompt(meta.interactiveUi !== false, true, agent, true, true) }) });
+      // Cursor and Grok Build read the instructions with each message, so the bus rules and a runner's role go there too. Seen without them: a Cursor
+      // runner answered its orchestrator over the bus twice (both failed), a rule only the runner prompt gives.
+      ...(acp && { cursorInstructions: () => chatPrompt(meta.interactiveUi !== false, true, agent, true, true, false,
+        chatMcpServers({ chatId: id, projectId, agent }).some(server => server.name === 'agent_bus') ? meta.busTag : undefined, meta.role, meta.adopted === true) }) });
     let claudeEnv;
     if (agent === 'claude') {
       // Resolved right now (the catalog and the model may have arrived after the chat was opened), so the gauge matches what the CLI starts with.
@@ -1230,6 +1247,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (agent === 'claude' && (accountHome || meta.configDir)) launchEnv.CLAUDE_CONFIG_DIR = accountHome || meta.configDir;
       Object.assign(launchEnv, lean);
       if (agent === 'cursor' && meta.configDir) launchEnv.CURSOR_CONFIG_DIR = meta.configDir;
+      if (agent === 'grok' && meta.configDir) launchEnv.GROK_HOME = meta.configDir;
       // Once a chat has used Artifact every restart and resume keeps it on, so the tools do not vanish (the CLI cannot take them back mid-session anyway).
       if (agent === 'claude' && meta.artifact) launchEnv.CLAUDE_CODE_ARTIFACT = '1';
       // With --mcp-config (the agent bus) the CLI holds its init event until every MCP server of the user has connected, up to ~30s when one is slow or
@@ -1255,8 +1273,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         const servers = chatMcpServers({ chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd });
         const instructions = agent === 'codex' ? chatPrompt(meta.interactiveUi === true, meta.fileLinks === true, agent, meta.mediaBlocks === true, meta.colorChips === true, meta.worktreeGuide === true, servers.some(server => server.name === 'agent_bus') ? meta.busTag : undefined, meta.role, meta.adopted === true) : undefined;
         const ready = await protocol.initialize({ ...meta, tokens: state.tokens }, cwd, servers, instructions);
-        if (agent === 'cursor') cursorAppliedModel = ready?.modelApplied ?? null;
-        if (ready?.modelRejected) { meta.model = undefined; meta.effort = undefined; await forgetRememberedModel(directory, agent); }
+        if (acp) cursorAppliedModel = ready?.modelApplied ?? null;
+        // Live only: who started this chat (an orchestrator, runners.js) learns that the model it named runs on the agent's default instead.
+        if (ready?.modelRejected) { const asked = meta.model; meta.model = undefined; meta.effort = undefined; await forgetRememberedModel(directory, agent); emit({ kind: 'model_rejected', model: asked ?? null }, { store: false }); }
         await saveMeta();
         if (agent === 'cursor') startCursorStorePoll();
       } catch (error) { restart(); throw error; }
@@ -1493,7 +1512,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // The chat's own auto compact window (a runner's; its orchestrator sets it, orchestration/runners.js): tokens, 0 for off, null to follow the user's
     // settings again. The CLI reads it when it starts, so a running one is replaced once it is quiet (the session stays).
     async setCompactWindow(value) {
-      if (agent === 'cursor') throw fault('CHAT_UNSUPPORTED', 'This agent has no auto compact window to set.', 409);
+      if (acp) throw fault('CHAT_UNSUPPORTED', 'This agent has no auto compact window to set.', 409);
       if (value !== null && !(Number.isInteger(value) && (value === 0 || (value >= 50_000 && value <= 2_000_000)))) throw fault('INVALID_INPUT', 'The window must be 0 (off) or 50000 to 2000000 tokens.');
       if (agent === 'codex' && value === 0) throw fault('CHAT_UNSUPPORTED', 'A codex chat cannot turn auto compact off; give it a window instead.', 409);
       const next = value ?? undefined;
@@ -1848,10 +1867,10 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // `worktreeGuide` (Settings 채팅 › worktree 자동 이동 안내, off by default): a new Claude chat is told to move into a worktree by itself. Pinned with the rest.
     setInteractiveUi(value, worktreeGuide) {
       if (typeof value !== 'boolean') return;
-      if (agent === 'cursor') meta.interactiveUi = value;
+      if (acp) meta.interactiveUi = value;
       else if (meta.interactiveUi === undefined && !state.sessionId && !child) { meta.interactiveUi = value; meta.fileLinks = true; if (agent === 'claude') meta.worktreeGuide = worktreeGuide === true || undefined; }
     },
-    async warm() { live(); if (agent === 'cursor' && !closed && !child && !turnOpen) await start(); },
+    async warm() { live(); if (acp && !closed && !child && !turnOpen) await start(); },
     async set({ model, effort, worktree, addDirs, permissionMode, configOption, sandbox, network, runEverything, auth, account }) {
       live();
       // The older 'login' | 'key' choice names an account: the CLI login, or the key Settings starts new chats on (else the first key).
@@ -1884,8 +1903,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         state.apiKey = usesApiKey({ ...process.env, ...envNow() });
         await saveMeta(); publish(); return;
       }
-      if (runEverything !== undefined && (agent !== 'cursor' || typeof runEverything !== 'boolean')) throw fault(agent === 'cursor' ? 'INVALID_INPUT' : 'CHAT_UNSUPPORTED', agent === 'cursor' ? 'Run Everything 설정을 확인하세요.' : 'Run Everything은 Cursor에서만 설정할 수 있습니다.', agent === 'cursor' ? 400 : 409);
-      if (configOption !== undefined && (agent !== 'cursor' || !configOption || typeof configOption !== 'object' || typeof configOption.configId !== 'string' || typeof configOption.value !== 'string' || configOption.configId.length > 200 || configOption.value.length > 200)) throw fault('INVALID_INPUT', '모델 옵션을 확인하세요.');
+      if (runEverything !== undefined && (!acp || typeof runEverything !== 'boolean')) throw fault(acp ? 'INVALID_INPUT' : 'CHAT_UNSUPPORTED', acp ? 'Run Everything 설정을 확인하세요.' : 'Run Everything은 Cursor와 Grok Build에서만 설정할 수 있습니다.', acp ? 400 : 409);
+      if (configOption !== undefined && (!acp || !configOption || typeof configOption !== 'object' || typeof configOption.configId !== 'string' || typeof configOption.value !== 'string' || configOption.configId.length > 200 || configOption.value.length > 200)) throw fault('INVALID_INPUT', '모델 옵션을 확인하세요.');
       if (agent !== 'claude') {
         const caps = state.capabilities;
         if (worktree !== undefined && typeof worktree !== 'boolean') throw fault('INVALID_INPUT', '워크트리 설정을 확인하세요.');
@@ -1904,7 +1923,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         }
         // Run Everything is answered by this app (the ACP permission requests are accepted), so it applies at once, even mid-turn. Sandbox is a launch
         // flag: it is stored now and the process is replaced when the turn ends (or now, when idle).
-        if (agent === 'cursor' && (sandbox !== undefined || runEverything !== undefined)) {
+        if (acp && (sandbox !== undefined || runEverything !== undefined)) {
           if ([model, effort, configOption, permissionMode, worktree, addDirs].some(value => value !== undefined)) throw fault('INVALID_INPUT', '모델 설정은 한 번에 하나씩 바꾸세요.');
           if (runEverything !== undefined) { meta.runEverything = state.runEverything = runEverything; await protocol?.setRunEverything?.(runEverything); }
           if (sandbox !== undefined) {
@@ -1913,7 +1932,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
           }
           await saveMeta(); publish(); return;
         }
-        if (agent === 'cursor' && (model !== undefined || effort !== undefined || configOption !== undefined || permissionMode !== undefined)) {
+        if (acp && (model !== undefined || effort !== undefined || configOption !== undefined || permissionMode !== undefined)) {
           if ([model, effort, configOption, permissionMode].filter(value => value !== undefined).length > 1 || worktree !== undefined || addDirs !== undefined) throw fault('INVALID_INPUT', '모델 설정은 한 번에 하나씩 바꾸세요.');
           const previous = { model: meta.model, effort: meta.effort, permissionMode: meta.permissionMode, configValues: { ...(meta.configValues ?? {}) }, stateModel: state.model, stateEffort: state.effort, stateMode: state.permissionMode, options: state.capabilities.configOptions, efforts: state.capabilities.efforts, effortConfigId: state.capabilities.effortConfigId };
           const restore = () => {
@@ -2275,8 +2294,8 @@ export async function seedChat({ directory, id, events, meta, preserveCost = fal
 
 // Cursor publishes its catalog on a new ACP session; this empty session makes no model call.
 export async function probeAgentModels({ agent, cwd, env = {}, spawnProcess = spawnAgent, executable = agent === 'cursor' ? 'cursor-agent' : agent, executableArgs = [], timeoutMs = 30_000 }) {
-  if (!['codex', 'cursor'].includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
-  const proc = spawnProcess(executable, [...argsOf(executableArgs), agent === 'codex' ? 'app-server' : 'acp'], { cwd, env: { ...process.env, ...(typeof env === 'function' ? env() : env), NO_COLOR: '1' }, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  if (!['codex', 'cursor', 'grok'].includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
+  const proc = spawnProcess(executable, [...argsOf(executableArgs), ...(agent === 'codex' ? ['app-server'] : agent === 'grok' ? ['agent', 'stdio'] : ['acp'])], { cwd, env: { ...process.env, ...(typeof env === 'function' ? env() : env), NO_COLOR: '1' }, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   let buffer = '', catalog = [], configOptions = [], model = null;
   const decoder = new StringDecoder('utf8');
   const protocol = createChatProtocol(agent, { write: line => new Promise((resolve, reject) => proc.stdin.write(line, error => error ? reject(error) : resolve())),

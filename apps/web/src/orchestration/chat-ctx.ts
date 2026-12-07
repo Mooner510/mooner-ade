@@ -7,9 +7,10 @@ import type { ChatState } from '../chat-model';
 import type { Settings } from '../Editor';
 import type { QuickItem } from '../QuickInput';
 import type { Hub } from '../Workspace';
+import type { ChatAgent } from '../api';
 
 type Options = {
-  hub: Hub; projectId: string; root?: string; settings: Settings; onSettingsChange(settings: Settings): void; onOpenSettings(agent?: 'claude' | 'codex' | 'cursor'): void;
+  hub: Hub; projectId: string; root?: string; settings: Settings; onSettingsChange(settings: Settings): void; onOpenSettings(agent?: ChatAgent): void;
   pick(title: string, items: QuickItem[]): Promise<string | null>; report(cause: unknown): void; onStatus?(id: string, status: string): void;
 };
 

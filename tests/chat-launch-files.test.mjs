@@ -107,7 +107,8 @@ test('a chat of the orchestration mode starts every shell command in its own fol
   assert.ok(brief.startsWith(`${MEDIA_PROMPT}\n\n# You are a runner`), 'a runner\'s answers go to its orchestrator: no chips, forms, swatches or worktree advice');
   for (const block of [FILE_PROMPT, UI_PROMPT, WORKTREE_PROMPT, '# Color chips']) assert.ok(!brief.includes(block));
   const own = await text(orchestrator.promptFile);
-  assert.ok(own.includes(FILE_PROMPT) && own.includes(UI_PROMPT) && !own.includes(WORKTREE_PROMPT) && !own.includes('# Color chips'));
+  // The orchestrator asks with ask_user cards and works in a folder of its own: no forms, no file links either.
+  for (const block of [FILE_PROMPT, UI_PROMPT, WORKTREE_PROMPT, '# Color chips']) assert.ok(!own.includes(block));
   const all = await text(plain.promptFile);
   assert.ok(all.includes(WORKTREE_PROMPT) && all.includes('# Color chips'), 'an ordinary chat is unchanged');
 });

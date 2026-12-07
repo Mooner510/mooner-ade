@@ -4,6 +4,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { api } from '../api';
 import type { FinishPolicy, OrchAgent, OrchestrationSettings } from './settings';
 import { isOrchEvent, type OrchEvent } from './notify';
+import type { ChatAgent } from '../api';
 
 export type OrchConfig = {
   access: 'auto' | 'manual'; projects: string[]; adeChats: 'coordinate' | 'delegate';
@@ -47,7 +48,7 @@ export type OrchTask = { id: string; title: string; status: 'active' | 'waiting'
   // The commits each runner made for it (ledger.js report): read as files and diffs with `orch/task/changes` (Changes.tsx).
   changes?: { runner: string; branch: string; from: string; to: string }[] };
 export type BoardRunner = {
-  id: string; title: string; task: string; state: 'live' | 'parked' | 'archived'; status: string; agent: 'claude' | 'codex' | 'cursor'; account?: string; model: string | null; effort: string | null;
+  id: string; title: string; task: string; state: 'live' | 'parked' | 'archived'; status: string; agent: ChatAgent; account?: string; model: string | null; effort: string | null;
   projectId: string; chatId: string; root: string; cwd: string; turns: number; costUsd: number; startedAt: number; lastTurnAt?: number; adopted?: boolean; detached?: boolean; taskId?: string; contextTokens?: number; tokens?: { input: number; output: number; cacheRead: number; cacheCreate: number }; lastLine?: string; asked?: string; approvals?: number;
   report?: { status: 'done' | 'blocked' | 'failed'; summary: string; at: number };
   // Its auto compact window as set (0: off), where its context is compacted by itself right now, and what its compactions did.
@@ -67,7 +68,7 @@ export type Report = Omit<ReportHead, 'blocks'> & { blocks: ReportBlock[] };
 export type BoardProject = { root: string; listed: boolean; worktree: 'auto' | 'always' | 'never'; notes: number };
 export type BoardClaim = { id: string; folder: string; path: string; kind: 'file' | 'dir'; runnerId: string; runner: string; mine: boolean; orchestrator?: string; at: number; note?: string };
 // A spending rule that holds right now (the runners of `scope` take no work), and a job that was put off (orchestration/queue.js).
-export type BoardStop = { id: string; scope: string; label: string; rule: string; at: number; resetsAt?: number; agent?: 'claude' | 'codex' | 'cursor'; name?: string };
+export type BoardStop = { id: string; scope: string; label: string; rule: string; at: number; resetsAt?: number; agent?: ChatAgent; name?: string };
 export type BoardJob = { id: string; status: 'waiting' | 'failed'; dueAt: number; tool: 'runner_start' | 'runner_send'; target: string; note: string; cond?: { agent: string; account: string; window: string }; ranAt?: number; error?: string;
   // A runner_start that found every runner place taken: it runs as soon as one comes free (orchestration/queue.js waitForSlot).
   slot?: boolean };
@@ -131,3 +132,17 @@ export const shownTask = (board: Board | null, picked: string | undefined) => !b
 const watchers = new Set<(event: OrchEvent) => void>();
 export const onOrchEvent = (watcher: (event: OrchEvent) => void) => { watchers.add(watcher); return () => { watchers.delete(watcher); }; };
 export function tellOrchEvents(events: unknown) { if (Array.isArray(events)) for (const event of events) if (isOrchEvent(event)) for (const watcher of watchers) watcher(event); }
+
+// "보고서 보기" in the orchestrator's conversation: a notice that a task finished (its title is what the notice names) offers its report when the board has one.
+// The click is answered by the orchestration screen (OrchestrationView.tsx), which opens that task's reports.
+export type ReportLink = { orchId: string; taskId: string; reports: number; unread: boolean };
+export const OPEN_REPORT_EVENT = 'ade:orch-open-report';
+export function reportLink(chatId: string, title: string | undefined, read: Record<string, number>): ReportLink | null {
+  const orch = snapshot.state?.orchestrators.find(item => item.chatId === chatId), board = orch && boards.get(orch.id);
+  if (!orch || !board || !title) return null;
+  const tasks = board.tasks.filter(item => item.title === title).sort((a, b) => b.updatedAt - a.updatedAt), task = tasks.find(item => board.reports.some(head => head.taskId === item.id));
+  if (!task) return null;
+  const heads = board.reports.filter(head => head.taskId === task.id);
+  return { orchId: orch.id, taskId: task.id, reports: heads.length, unread: heads.some(head => (read[`${orch.id}:${head.id}`] ?? 0) < head.updatedAt) };
+}
+export const useBoardTick = () => useSyncExternalStore(listener => { boardListeners.add(listener); return () => { boardListeners.delete(listener); }; }, () => boardVersion);

@@ -17,7 +17,7 @@ import { createBus } from '../apps/desktop/builtin-plugins/agent-bus/bus.mjs';
 import { finishLine } from '../apps/local-server/src/orchestrator.js';
 import { chatMcpServers, mcpHttpHeaders, setAgentMcpServers, setChatKey } from '../apps/local-server/src/terminal-sessions.js';
 
-async function rig(t, { access = 'manual', maxActive = 2 } = {}) {
+async function rig(t, { access = 'manual', maxActive = 2, git = async () => null } = {}) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ade-orch-run-')));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const dev = path.join(root, 'dev'), allowed = path.join(dev, 'allowed'), other = path.join(dev, 'other'), outside = path.join(root, 'outside');
@@ -48,7 +48,7 @@ async function rig(t, { access = 'manual', maxActive = 2 } = {}) {
       openChat: async (project, id, options) => project.chats.get(id) ?? fakeChat(project, id, options),
       closeChat: async (project, id, options) => { const chat = project.chats.get(id); project.chats.delete(id); await chat?.close(options); project.forgot = [...(project.forgot ?? []), ...(options.forget ? [id] : [])]; },
       orchestratorChat: async () => orchChat, account: async (agent, id) => { if (id === 'nope') throw Object.assign(new Error('no account'), { code: 'NOT_FOUND' }); return { account: id ?? 'cli', auth: 'login' }; },
-      events: async () => [{ kind: 'user', text: '옛 대화의 비밀번호 재설정 요청', seq: 1, at: 5 }], git: async () => null, message: formatMessage, changed: events => changes.push(events ?? []) } });
+      events: async () => [{ kind: 'user', text: '옛 대화의 비밀번호 재설정 요청', seq: 1, at: 5 }], git, message: formatMessage, changed: events => changes.push(events ?? []) } });
   const fire = async () => { for (const timer of timers.splice(0)) await timer.run(); await new Promise(resolve => setImmediate(resolve)); };
   const settled = () => new Promise(resolve => setTimeout(resolve, 120));
   const caller = { projectId: 'home', chatId: entry.chatId, role: 'orchestrator', orch: entry.id };
@@ -61,7 +61,8 @@ test('a runner is a chat in a project the orchestrator may use, with its task un
   await assert.rejects(r.call('runner_start', { project: r.other, task: 'x' }), { code: 'FORBIDDEN' });
   await assert.rejects(r.call('runner_start', { project: 'relative', task: 'x' }), { code: 'INVALID_INPUT' });
   await assert.rejects(r.call('runner_start', { project: r.allowed, task: 'x', agent: 'gpt' }), { code: 'INVALID_INPUT' });
-  await assert.rejects(r.call('runner_start', { project: r.allowed, task: 'x', agent: 'cursor', effort: 'high' }), { code: 'INVALID_INPUT' }, 'only what the agent can apply');
+  await assert.rejects(r.call('runner_start', { project: r.allowed, task: 'x', agent: 'grok', add_dirs: [r.other] }), { code: 'INVALID_INPUT' }, 'only what the agent can apply');
+  await assert.rejects(r.call('runner_start', { project: r.allowed, task: 'x', agent: 'grok', effort: 'huge' }), { code: 'INVALID_INPUT' });
   await assert.rejects(r.call('runner_start', { project: r.allowed, task: 'x', account: 'nope' }), { code: 'NOT_FOUND' });
   assert.equal((await r.store.ledger(r.entry.id)).runners.length, 0, 'a refused start leaves nothing behind');
 
@@ -321,4 +322,45 @@ test('a notice of ADE says who did what, one line each, and falls back to the co
   assert.equal(noticeLabel(noticeLines('- runner 1a2b3c4d "' + '가'.repeat(40) + '" (claude, web) reported failed: "x".')[0]), `「${'가'.repeat(27)}…」 실패`);
   assert.equal(noticeLines('- something else'), null);
   assert.equal(noticePreview(parseAdeNotice(wakeText('', ['something else']))), 'ADE 알림 1건');
+});
+
+// Seen in a real run (2026-12-07): "grok-4.7-medium" ran as "grok-4.7" at the default effort because effort could not be named for an ACP agent,
+// a runner in a folder full of the user's uncommitted work made a worktree of its own, and a Cursor runner's cost showed as $0.
+test('Grok Build runners take an effort; a model the agent did not take is told at once; a folder with work in progress gets a worktree', async t => {
+  const r = await rig(t, { git: async () => ({ branch: 'fix/wip', dirty: 24, unpushed: 0, files: [] }) });
+  const made = await r.call('runner_start', { project: r.allowed, task: '원격 기능 정리', agent: 'grok', model: 'grok-4.7', effort: 'medium' });
+  const chat = r.projects.get('p-allowed').chats.get(made.runner);
+  assert.deepEqual([chat.defaults.model, chat.defaults.effort, chat.defaults.permissionMode], ['grok-4.7', 'medium', undefined], 'effort goes to the session option; ACP has no auto mode');
+  assert.equal(chat.worktree, true, 'the folder holds 24 uncommitted files: the runner gets its own worktree');
+  assert.match(made.worktreeRule, /24 uncommitted files[^\n]*worktree false/);
+  // Asked for in so many words: the shared folder, work in progress or not.
+  const shared = await r.call('runner_start', { project: r.allowed, task: '그 변경을 읽어라', agent: 'cursor', worktree: false });
+  assert.equal(r.projects.get('p-allowed').chats.get(shared.runner).worktree, undefined);
+  assert.equal(shared.worktreeRule, undefined);
+
+  // The agent turned the model down: the orchestrator hears it right away, and the ledger no longer claims that model.
+  chat.model = 'grok-4.7-default';
+  r.runners.onChatEvent('p-allowed', made.runner, { kind: 'model_rejected', model: 'grok-4.7' });
+  await r.settled(); await r.fire();
+  const notice = r.orchChat.sent.at(-1).text;
+  assert.match(notice, /its agent did not take the model "grok-4\.7" and works on "grok-4\.7-default" at the default effort/);
+  assert.match(notice, /effort is never part of one/);
+  const runner = (await r.store.ledger(r.entry.id)).runners.find(item => item.id === made.runner);
+  assert.deepEqual([runner.model, runner.effort], [undefined, undefined]);
+
+  // Only Claude reports a cost: the others show none instead of $0.
+  const overview = await r.call('overview');
+  const seen = overview.runners.find(item => item.id === made.runner);
+  assert.equal(seen.costUsd, null);
+  assert.match(seen.cost, /not reported by this agent/);
+});
+
+test('a folder with nothing uncommitted stays shared for one runner, and claude still reports its cost', async t => {
+  const r = await rig(t, { git: async () => ({ branch: 'master', dirty: 0, unpushed: 0, files: [] }) });
+  const made = await r.call('runner_start', { project: r.allowed, task: '한 파일 고치기' });
+  assert.equal(r.projects.get('p-allowed').chats.get(made.runner).worktree, undefined);
+  assert.equal(made.worktree, false);
+  const seen = (await r.call('overview')).runners.find(item => item.id === made.runner);
+  assert.equal(seen.costUsd, 0);
+  assert.equal(seen.cost, undefined);
 });

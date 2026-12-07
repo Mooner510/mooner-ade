@@ -4,6 +4,7 @@ import { Modal } from './views';
 import { compact, dollars, duration } from './chat-model';
 import { costPart, costSplit } from './cost-split';
 import { StatTile, UsageAssessment, type UsageReport } from './UsageStats';
+import type { ChatAgent } from './api';
 
 // Statistics of one Claude conversation (server: chat-stats.js, read from the transcript the CLI keeps; nothing is sent anywhere).
 export type Stats = {
@@ -193,7 +194,7 @@ function Body({ stats, costUsd }: { stats: Stats; costUsd: number | null }) {
   </div>;
 }
 
-export function ChatStatsModal({ id, title, agent, call, costUsd = null, onClose }: { id: string; title: string; agent: 'claude' | 'codex' | 'cursor'; call<T>(route: string, input: Record<string, unknown>): Promise<T>; costUsd?: number | null; onClose(): void }) {
+export function ChatStatsModal({ id, title, agent, call, costUsd = null, onClose }: { id: string; title: string; agent: ChatAgent; call<T>(route: string, input: Record<string, unknown>): Promise<T>; costUsd?: number | null; onClose(): void }) {
   const [stats, setStats] = useState<Stats | null>(null), [error, setError] = useState('');
   useEffect(() => { let live = true; call<Stats>('chat/stats', { id }).then(value => { if (live) setStats(value); }, (reason: Error) => { if (live) setError(reason.message); }); return () => { live = false; }; }, [call, id]);
   return <Modal onClose={onClose} className="chat-stats" labelledBy="chat-stats-title" region="세션 통계">

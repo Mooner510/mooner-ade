@@ -1189,9 +1189,9 @@ test('Cursor Run Everything applies at once (permission requests are accepted by
   assert.ok(!session.state().restartPending);
 });
 
-test('Run Everything is Cursor-only', async t => {
+test('Run Everything is for the ACP agents only', async t => {
   const ctx = await setup(t, 'codex');
-  await assert.rejects(ctx.session.set({ runEverything: true }), /Cursor에서만/);
+  await assert.rejects(ctx.session.set({ runEverything: true }), /Cursor와 Grok Build에서만/);
 });
 
 test('Claude: a permission mode picked after the first message survives /clear and reopening', async t => {

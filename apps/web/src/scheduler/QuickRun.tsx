@@ -11,7 +11,7 @@ import { RunControl, schedReport, serviceOff, serviceOn, useNow } from './RunCon
 import { statusChip } from './SchedulerView';
 import { InlineFrame, showInline } from './Inline';
 import {
-  KIND_ICON, KIND_LABEL, schedCall, schedEditable, schedHere, schedRunnable, schedSnapshot, STATUS_LABEL, useScheduler, visibleIn, when, WHERE_LABEL,
+  KIND_ICON, KIND_LABEL, schedCall, schedEditable, schedHere, schedRunnable, schedSnapshot, needsLook, runLabel, useScheduler, visibleIn, when, WHERE_LABEL,
   type Command, type Corner, type InlinePlugin, type Placement, type SchedState, type Summary, type Where
 } from './store';
 
@@ -69,9 +69,9 @@ function QuickButton({ item, iconOnly, onMenu }: { item: CommandItem; iconOnly: 
   const service = command.kind === 'service', held = !service && running > 0 && !command.once?.concurrent;
   const last = summary?.last && summary.last.status !== 'running' ? summary.last.status : undefined;
   const tip = service ? `${command.name}: ${running ? `켜짐${running > 1 ? ` (${running}개)` : ''}, 눌러서 끄기` : '꺼짐, 눌러서 켜기'}`
-    : held ? `${command.name}: 실행 중, 눌러서 멈추기` : left > 0 ? `${command.name}: 쿨다운 ${left}초 남음` : `${command.name} 실행${last ? ` (마지막: ${STATUS_LABEL[last]})` : ''}`;
+    : held ? `${command.name}: 실행 중, 눌러서 멈추기` : left > 0 ? `${command.name}: 쿨다운 ${left}초 남음` : `${command.name} 실행${last ? ` (마지막: ${runLabel(last, summary?.last?.outcome)})` : ''}`;
   const click = () => { setBusy(true); void quickRun(command, summary).catch(schedReport).finally(() => setBusy(false)); };
-  return <button type="button" className="quick-run" data-kind={command.kind} data-on={running > 0 || undefined} data-last={last === 'failed' || last === 'timeout' ? 'fail' : undefined}
+  return <button type="button" className="quick-run" data-kind={command.kind} data-on={running > 0 || undefined} data-last={last === 'failed' || last === 'timeout' ? 'fail' : last && needsLook(last, summary?.last?.outcome) ? 'warn' : undefined}
     aria-label={tip} data-tip={tip} aria-pressed={service ? running > 0 : undefined} disabled={!schedRunnable || busy || (left > 0 && !held && !service)} onClick={click} onContextMenu={onMenu}>
     <span className="quick-run-icon">{held ? <Icon name="stop" size={12} /> : <Icon name={iconOf(command)} size={13} />}{running > 0 && !held && <i className="quick-run-live" aria-hidden="true" />}</span>
     {!iconOnly && <span className="quick-run-name">{command.name}</span>}
@@ -108,7 +108,7 @@ function Tile({ item, roots, children }: { item: Item; roots: readonly string[];
   return <div className="quick-tile-body">
     <span className="quick-tile-name"><Icon name={iconOf(command)} size={14} /><b>{command.name}</b>{children}</span>
     <div className="quick-tile-foot">
-      <small className="quick-tile-state">{summary?.last ? <>{statusChip(summary.last.status)} {when(summary.last.startedAt)}</> : KIND_LABEL[command.kind]}</small>
+      <small className="quick-tile-state">{summary?.last ? <>{statusChip(summary.last.status, summary.last.outcome)} {when(summary.last.startedAt)}</> : KIND_LABEL[command.kind]}</small>
       <RunControl command={command} summary={summary} size="small" />
     </div>
   </div>;

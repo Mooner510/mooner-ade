@@ -4,7 +4,7 @@ import type { Board } from './store';
 
 export type UsageWindowLine = { window: string; key?: string; usedPercent: number; leftPercent: number; resetsAt?: string; resetsInMinutes?: number };
 export type UsageAccount = {
-  agent: 'claude' | 'codex' | 'cursor'; account: string; name: string; default?: boolean; billing: string; plan?: string; windows?: UsageWindowLine[];
+  agent: 'claude' | 'codex' | 'cursor' | 'grok'; account: string; name: string; default?: boolean; billing: string; plan?: string; windows?: UsageWindowLine[];
   credit?: { allowed: boolean; capUsd?: number; spentUsd?: number }; error?: string; note?: string; stopped?: string[];
 };
 export type OrchUsage = { accounts: UsageAccount[]; stops?: { scope: string; rule: string }[] };
@@ -22,7 +22,7 @@ export const chipWindows = (windows: UsageWindowLine[] = [], choice?: { meters?:
 const useKey = (agent: string, account: string) => `${agent}:${account}`;
 // How many live runners each account carries ("agent:account"). A runner with no account of its own (adopted before accounts were kept) runs on its agent's default.
 export function accountUse(accounts: UsageAccount[], board: Board | null) {
-  const use = new Map<string, number>(), defaults = new Map(accounts.filter(item => item.default).map(item => [item.agent, item.account]));
+  const use = new Map<string, number>(), defaults = new Map<string, string>(accounts.filter(item => item.default).map(item => [item.agent, item.account]));
   for (const runner of board?.runners ?? []) {
     if (runner.state !== 'live') continue;
     const account = runner.account ?? defaults.get(runner.agent);

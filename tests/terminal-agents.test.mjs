@@ -25,6 +25,11 @@ test('terminal processes detect native macOS CLIs, npm wrappers, exec and SSH wi
     91 90 /Users/me/.local/bin/agent --use-system-ca /Users/me/.local/share/cursor-agent/versions/2026.10.19-6bbf2c4/index.js --resume
     92 1 /usr/local/bin/agent --config cursor-agent.json index.js
     93 1 "C:\\Users\\me\\AppData\\Local\\cursor-agent\\versions\\2026.11.11-043ef28\\node.exe" "C:\\Users\\me\\AppData\\Local\\cursor-agent\\versions\\2026.11.11-043ef28\\index.js" acp
+    100 1 /bin/zsh
+    101 100 /Users/me/.local/bin/grok --resume 7a1c
+    110 1 /bin/zsh
+    111 110 /Users/me/.local/bin/grok usage --json
+    112 1 /Users/me/.local/bin/grok agent stdio
   `);
   const inspect = terminalProcesses(table);
   assert.partialDeepStrictEqual(inspect(10), { agent: 'claude', ssh: false });
@@ -38,6 +43,9 @@ test('terminal processes detect native macOS CLIs, npm wrappers, exec and SSH wi
   assert.partialDeepStrictEqual(inspect(90), { agent: 'cursor', agentPid: 91, ssh: false });
   assert.equal(inspect(92).agent, null);
   assert.equal(inspect(93).agent, 'cursor');
+  assert.partialDeepStrictEqual(inspect(100), { agent: 'grok', agentPid: 101, ssh: false });
+  assert.equal(inspect(110).agent, null, 'a one-off grok command is not a session');
+  assert.equal(inspect(112).agent, null, 'the chat\'s own `grok agent stdio` is not a terminal agent');
   assert.equal(terminalProcesses(table.filter(entry => entry.pid !== 11 && entry.pid !== 12))(10).agent, null);
 });
 

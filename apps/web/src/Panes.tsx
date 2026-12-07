@@ -124,7 +124,7 @@ export const CHAT_COMMAND = 'ade:chat:claude';
 export const tabPlugins = (plugins: PluginInfo[] = []) => plugins.filter(plugin => plugin.id && plugin.console).map(plugin => ({ plugin, command: `ade:console:${plugin.id}`, detail: '콘솔' }));
 // `ade:console:<plugin id>` opens that plugin's console tab.
 export const consolePlugin = (command: string) => /^ade:console:([a-z0-9][a-z0-9-]{1,39})$/.exec(command)?.[1];
-export const chatAgent = (command: string): Agent | undefined => ({ 'ade:chat:claude': 'claude', 'ade:chat:codex': 'codex', 'ade:chat:cursor': 'cursor' } as Record<string, Agent>)[command];
+export const chatAgent = (command: string): Agent | undefined => ({ 'ade:chat:claude': 'claude', 'ade:chat:codex': 'codex', 'ade:chat:cursor': 'cursor', 'ade:chat:grok': 'grok' } as Record<string, Agent>)[command];
 // The centered picker shown by an empty tab and by a fresh split; the shell button takes focus so Enter opens a plain terminal.
 export function Launchers({ title, onLaunch, autoFocus, hidden = [], mode, shell, onModeChange, nudge }: { onModeChange(mode: AgentMode): void; shell: string; mode: AgentMode; title?: string; onLaunch(command: string): void; autoFocus?: boolean; hidden?: string[]; nudge?: boolean }) {
   const hide = useHiddenAgents(hidden, true), shells = useShells(), greeting = useMemo(() => pickGreeting(), []);

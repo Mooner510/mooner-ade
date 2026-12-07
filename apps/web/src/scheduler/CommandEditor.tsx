@@ -20,7 +20,7 @@ const KIND_HINT: Record<SchedKind, string> = { shell: '스크립트를 한 번 �
 const script = (): Script => ({ source: 'inline', script: '', shell: '', cwd: '', env: {}, timeoutSec: 600, terminal: false });
 const notice = () => ({ confirm: false, confirmText: '', notify: false, notifyText: '' });
 export function blankCommand(kind: SchedKind, root?: string): Draft {
-  const base = { name: '', kind, scope: root ? { type: 'project' as const, root } : { type: 'global' as const }, description: '', notify: { success: false, failure: true } };
+  const base = { name: '', kind, scope: root ? { type: 'project' as const, root } : { type: 'global' as const }, description: '', notes: '', notify: { success: false, failure: true, attention: true } };
   if (kind === 'shell') return { ...base, once: { concurrent: false, cooldownSec: 0 }, shell: script() };
   if (kind === 'service') return { ...base, service: { ...script(), timeoutSec: 0, multi: false, restart: { on: false, delaySec: 5, max: 5 }, on: notice(), off: notice() } };
   if (kind === 'ade') return { ...base, once: { concurrent: false, cooldownSec: 0 }, ade: { project: '', steps: [{ server: 'ade_control', tool: 'ade_notify', args: { message: '' }, waitMs: 0, onFail: 'stop' }] } };
@@ -200,6 +200,8 @@ export function CommandEditor({ command, kind, projects, defaultRoot, onClose, o
         <Row title="이름" hint={`비우면 "${KIND_LABEL[draft.kind]}"`}><input type="text" aria-label="이름" maxLength={60} value={draft.name} autoFocus={!command} placeholder={NAME_EXAMPLE[draft.kind]} onChange={event => set({ name: event.target.value })} /></Row>
         <Row title="범위" hint="프로젝트 Command는 그 프로젝트가 열려 있을 때 버튼이 보입니다."><Dropdown label="범위" value={scopeValue} options={[{ value: '', label: '전역' }, ...scopeRoots.map(root => ({ value: root, label: basename(root), hint: root }))]} onChange={root => set({ scope: root ? { type: 'project', root } : { type: 'global' } })} /></Row>
         <Row title="설명"><input type="text" className="sched-wide" aria-label="설명" maxLength={300} value={draft.description} onChange={event => set({ description: event.target.value })} /></Row>
+        <Row title="AI 참고 사항" hint="고치는 AI 에이전트가 읽습니다. 만든 이유, 요청한 날짜, 바꾸면 안 되는 것"><span /></Row>
+        <textarea className="sched-code sched-notes" aria-label="AI 참고 사항" rows={3} maxLength={4000} value={draft.notes ?? ''} placeholder="예: 2026-12-07 인수인계 건을 놓치지 않으려고 만듦. 읽기 전용 조회만 할 것." onChange={event => set({ notes: event.target.value })} />
       </Group>
       <Group title={KIND_LABEL[draft.kind]}>
         {draft.shell && <ScriptFields value={draft.shell} service={false} onChange={shell => set({ shell })} />}
@@ -234,6 +236,7 @@ export function CommandEditor({ command, kind, projects, defaultRoot, onClose, o
         </> : <>
           <Row title="성공하면 알림"><Switch label="성공하면 알림" checked={draft.notify.success} onChange={success => set({ notify: { ...draft.notify, success } })} /></Row>
           <Row title="실패하면 알림"><Switch label="실패하면 알림" checked={draft.notify.failure} onChange={failure => set({ notify: { ...draft.notify, failure } })} /></Row>
+          {draft.chat && <Row title="확인 필요하면 알림" hint="AI가 확인할 것이 있다고 보고했을 때"><Switch label="확인 필요하면 알림" checked={draft.notify.attention !== false} onChange={attention => set({ notify: { ...draft.notify, attention } })} /></Row>}
         </>}
       </Group>
     </>;

@@ -26,7 +26,8 @@ import { fault } from '../files.js';
 import { runShell, shellInvocation } from '../chat-shell.js';
 import { josa } from './josa.js';
 import { digestEvents } from '../orchestrator.js';
-import { workFolder } from './model.js';
+import { clean, workFolder } from './model.js';
+import { parseResult, resultGuide } from './result.js';
 import { runWorkflow, substitute, substituteDeep } from './workflow.js';
 
 const ENDED = ['done', 'failed', 'timeout', 'stopped', 'skipped', 'interrupted'];
@@ -56,6 +57,9 @@ export function fileInvocation(file, args, { shell, platform = process.platform 
 // stderr in a log: red, so it reads apart from stdout (the log view draws it; plainText drops it).
 const errText = text => text ? `\x1b[31m${text}\x1b[0m` : text;
 // The runs a cooldown counts from: not one that was skipped, nor one a person (or a stop of what ran it) stopped.
+// A run whose AI reported something for the person to look at, which they have not opened yet.
+const looks = run => run.status === 'done' && run.result?.outcome === 'attention' && !run.seen;
+const unseen = runs => runs.filter(looks).length;
 const coolsDown = run => run.status !== 'skipped' && run.status !== 'stopped';
 // A terminal run's wrapper (POSIX): $1 the tab title, then the program and its arguments. The end mark carries the exit code.
 const TERMINAL_WRAP = 'printf "\\033]0;%s\\007" "$1"; shift; "$@"; code=$?; printf "\\033]633;ade-end;%s\\007" "$code"; printf "\\r\\n\\033[2m끝났습니다(종료 코드 %s). Enter를 누르면 탭을 닫습니다.\\033[0m\\r\\n" "$code"; read _; exit $code';
@@ -88,6 +92,11 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     // A service that ends without being turned off went down by itself, whatever its exit code: that is its failure notice (its on and off have their own).
     const down = run.status !== 'stopped' && run.status !== 'skipped';
     const wanted = command.kind === 'service' ? command.notify.failure && down : run.status === 'done' ? command.notify.success : command.notify.failure && down;
+    // What an AI reports for the person to look at has its own notice, not the success one.
+    if (run.result?.outcome === 'attention' && run.status === 'done') {
+      if (command.notify.attention !== false) host.notify({ title: `${command.name}: 확인이 필요합니다`, body: clip(run.result.title || run.lastLine || '', 200), commandId: command.id, runId: run.id, status: 'attention' });
+      return;
+    }
     if (!wanted) return;
     host.notify({ title: command.kind === 'service' && run.status !== 'interrupted' ? `${command.name}${josa(command.name, '이/가')} 저절로 꺼졌습니다` : `${command.name} ${TITLES[run.status] ?? run.status}`, body: clip(run.error || run.lastLine || '', 200), commandId: command.id, runId: run.id, status: run.status });
   }
@@ -269,13 +278,21 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     if (spec.agent === 'cursor') { await set({ sandbox: 'disabled' }); await set({ runEverything: runEverything === true }); }
     if (fresh && spec.worktree) await set({ worktree: true });
 
+    // The Commands an action of the result may name: the ones of this project and the global ones, not this one.
+    const others = (await store.list()).filter(item => item.id !== command.id && (item.scope.type === 'global' || item.scope.root === command.scope.root));
     return new Promise(resolve => {
       let attentionSince = 0, poll = null, total = null, done = false;
       const end = async (status, extra = {}) => {
         if (done) return; done = true;
         chatWaits.delete(`${project.id}\0${chatId}`); if (poll) clearTimer(poll); if (total) clearTimer(total);
-        const live = host.chat(project.id, chatId), answer = live ? digestEvents(live.storedEvents()).lastAnswer?.text ?? '' : '';
+        const live = host.chat(project.id, chatId), raw = live ? digestEvents(live.storedEvents()).lastAnswer?.text ?? '' : '';
+        // The answer's result block (result.js) says how the work went: a turn that ended well may still report a failure.
+        const { text: answer, result } = parseResult(raw, others);
         if (answer) await held.output.write(`${answer}\n`);
+        if (result) {
+          extra = { ...extra, result };
+          if (status === 'done' && result.outcome === 'failed') { status = 'failed'; extra.error = clip(result.title || 'AI 에이전트가 실패로 보고했습니다.', 300); }
+        }
         if (live && ['working', 'attention'].includes(live.state().status)) await live.interrupt().catch(() => {});
         if (live) await host.closeChat(project, chatId).catch(() => {});
         resolve(finish(command, held.run.id, status, { ...extra, ...(answer && { answer: clip(answer, 4000) }) }));
@@ -297,7 +314,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
       };
       poll = setTimer(look, pollMs); poll.unref?.();
       if (spec.timeoutMin) { total = setTimer(() => void end('timeout', { error: `제한 시간 ${spec.timeoutMin}분이 지났습니다.` }), spec.timeoutMin * 60_000); total.unref?.(); }
-      chat.send(held.context ? substitute(spec.prompt, held.context) : spec.prompt, [], { by: 'ade' }).catch(error => void end('failed', { error: clip(error.message, 300) }));
+      chat.send(`${held.context ? substitute(spec.prompt, held.context) : spec.prompt}\n${resultGuide(others)}`, [], { by: 'ade' }).catch(error => void end('failed', { error: clip(error.message, 300) }));
     });
   }
 
@@ -315,26 +332,51 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
 
   const RUNNERS = { shell: shellRun, service: serviceRun, ade: adeRun, chat: chatRun, workflow: workflowRun };
 
+  // Starts a run of `command` (its stored form, or one an action made): `why` is the rule that keeps it from starting now.
+  async function begin(command, { trigger, scheduleId, note, context, why = '', from }) {
+    const commandId = command.id, base = { id: newId(), commandId, kind: command.kind, trigger, ...(scheduleId && { scheduleId }), ...(note && { note: clip(note, 120) }), ...(from && { from }), startedAt: now(), ...(context?.parent && { parent: context.parent }) };
+    if (why) {
+      if (trigger === 'schedule' || trigger === 'workflow') { const run = await record(command, { ...base, status: 'skipped', endedAt: now(), reason: why }); ended(command, run); return run; }
+      throw fault('SCHED_BLOCKED', why, 409);
+    }
+    const run = await store.record(command.id, { ...base, status: 'running' });
+    const held = { run, command, output: store.output(command.id, run.id), stop: () => {}, ended: false, context };
+    live.set(run.id, held);
+    changed(command, run);
+    if (command.kind === 'service' && command.service.on.notify) host.notify({ title: command.name, body: command.service.on.notifyText || '켜졌습니다.', commandId, runId: run.id, status: 'on' });
+    const work = RUNNERS[command.kind](command, held).catch(error => finish(command, run.id, 'failed', { error: clip(error.message, 300) }));
+    // A service is "started" once its process is; anything else answers at once and goes on (its end comes as an event).
+    if (command.kind === 'service') await Promise.race([work, new Promise(resolve => { const timer = setTimer(resolve, 3000); timer.unref?.(); })]);
+    return live.get(run.id)?.run ?? store.run(command.id, run.id);
+  }
+
   const api = {
     // Starts a run. `trigger`: who asked (see the top). A schedule that may not run now gets a skipped run; anyone else gets the reason as an error.
     // `context`: what a workflow passes to its step (workflow.js): env for a shell, values for ${...} in a prompt or arguments, the parent run.
     async start(commandId, { trigger = 'button', scheduleId, note, context } = {}) {
       const command = await store.get(commandId);
       if (!command) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404);
-      const why = await blocked(command), base = { id: newId(), commandId, kind: command.kind, trigger, ...(scheduleId && { scheduleId }), ...(note && { note: clip(note, 120) }), startedAt: now(), ...(context?.parent && { parent: context.parent }) };
-      if (why) {
-        if (trigger === 'schedule' || trigger === 'workflow') { const run = await record(command, { ...base, status: 'skipped', endedAt: now(), reason: why }); ended(command, run); return run; }
-        throw fault('SCHED_BLOCKED', why, 409);
+      return begin(command, { trigger, scheduleId, note, context, why: await blocked(command) });
+    },
+    // Runs an action a run's result offers (result.js), once the person pressed it: a Command that exists runs as itself; a script or a prompt the AI
+    // wrote runs once as this Command (its record joins this Command's runs, marked as the action), without the Command's run-once rules.
+    async act(commandId, runId, index, { trigger = 'button' } = {}) {
+      const command = await store.get(commandId), source = command && await store.run(commandId, runId);
+      if (!source) throw fault('NOT_FOUND', '실행 기록을 찾을 수 없습니다.', 404);
+      const action = source.result?.actions?.[index];
+      if (!action) throw fault('NOT_FOUND', '조치를 찾을 수 없습니다.', 404);
+      const note = `조치: ${action.label}`;
+      let run;
+      if (action.commandId) run = await api.start(action.commandId, { trigger, note });
+      else {
+        const folder = workFolder(command, host.home()), base = { id: command.id, name: action.label, scope: command.scope, notify: { success: false, failure: true } };
+        const once = action.shell
+          ? clean({ ...base, kind: 'shell', shell: { script: action.shell, cwd: folder } }, { now: now() })
+          : clean({ ...base, kind: 'chat', chat: command.kind === 'chat' ? { ...command.chat, prompt: action.prompt, session: 'new', worktree: false } : { agent: 'claude', mode: 'auto', folder, prompt: action.prompt } }, { now: now() });
+        run = await begin(once, { trigger, note, from: runId });
       }
-      const run = await store.record(command.id, { ...base, status: 'running' });
-      const held = { run, command, output: store.output(command.id, run.id), stop: () => {}, ended: false, context };
-      live.set(run.id, held);
-      changed(command, run);
-      if (command.kind === 'service' && command.service.on.notify) host.notify({ title: command.name, body: command.service.on.notifyText || '켜졌습니다.', commandId, runId: run.id, status: 'on' });
-      const work = RUNNERS[command.kind](command, held).catch(error => finish(command, run.id, 'failed', { error: clip(error.message, 300) }));
-      // A service is "started" once its process is; anything else answers at once and goes on (its end comes as an event).
-      if (command.kind === 'service') await Promise.race([work, new Promise(resolve => { const timer = setTimer(resolve, 3000); timer.unref?.(); })]);
-      return live.get(run.id)?.run ?? store.run(command.id, run.id);
+      await record(command, { id: runId, acted: { ...source.acted, [index]: { commandId: action.commandId ?? command.id, runId: run.id } } });
+      return run;
     },
     // Stops one run, or every run of a Command (`runId` omitted): a service's instances are turned off.
     async stop(commandId, runId, { why = 'user' } = {}) {
@@ -349,15 +391,26 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     instances(commandId) {
       return runningOf(commandId).map(({ run, output, command }) => ({ id: run.id, startedAt: run.startedAt, trigger: run.trigger, ...(command.kind !== 'ade' && command.kind !== 'workflow' && { cwd: workFolder(command, host.home()) }), ...(run.pid && { pid: run.pid }), ...(run.restarts && { restarts: run.restarts }), lastLine: output?.lastLine() ?? '', ...(run.chat && { chat: run.chat }), ...(run.terminal && { terminal: run.terminal }) }));
     },
-    // What a window draws for each Command: how many run now and when the cooldown ends.
+    // What a window draws for each Command: how many run now, how its last run ended (not an action a result offered: the result stays what it
+    // reported) and when the cooldown ends.
     async summary() {
       const out = {};
       for (const command of await store.list()) {
-        const recent = await store.runs(command.id, { limit: 20 }), last = recent.find(item => item.status !== 'skipped'), cool = recent.find(coolsDown);
-        out[command.id] = { running: runningOf(command.id).length, ...(last && { last: { id: last.id, status: last.status, startedAt: last.startedAt, endedAt: last.endedAt } }),
+        const recent = await store.runs(command.id, { limit: 20 }), last = recent.find(item => item.status !== 'skipped' && !item.from), cool = recent.find(coolsDown);
+        out[command.id] = { running: runningOf(command.id).length, ...(last && { last: { id: last.id, status: last.status, startedAt: last.startedAt, endedAt: last.endedAt, ...(last.result?.outcome && { outcome: last.result.outcome }) } }),
+          // Runs whose AI asked the person to look, not opened yet: the red marks of the window (sched/seen clears them).
+          ...(unseen(recent) && { unseen: unseen(recent) }),
           ...(command.once?.cooldownSec && cool && cool.startedAt + command.once.cooldownSec * 1000 > now() && { cooldownUntil: cool.startedAt + command.once.cooldownSec * 1000 }) };
       }
       return out;
+    },
+    // The person opened a run that needs a look (or all of a Command's, without `runId`): its red mark goes, in every window.
+    async seen(commandId, runId) {
+      const command = await store.get(commandId);
+      if (!command) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404);
+      const targets = (await store.runs(commandId, { limit: 20 })).filter(run => looks(run) && (!runId || run.id === runId));
+      for (const run of targets) await record(command, { id: run.id, seen: now() });
+      return { seen: targets.length };
     },
     liveOutput: runId => live.get(runId)?.output ?? null,
     onEnd(listener) { enders.add(listener); return () => enders.delete(listener); },

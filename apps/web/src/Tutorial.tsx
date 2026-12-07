@@ -57,7 +57,7 @@ function Rich({ text }: { text: string }) {
 // The pointer that shows where to click (drawn three times: the cursor and two fading copies that trail it).
 const cursor = <svg viewBox="0 0 24 24"><path d="M4 2.5v16.8l4.4-4.2 2.8 6.4 2.8-1.2-2.8-6.3h6.2z" fill="#fff" stroke="#111" strokeWidth="1.3" strokeLinejoin="round" /></svg>;
 // A launcher command as a tour action: `ade:chat:<agent>` opens a chat pane, anything else that agent's CLI (or a shell).
-const launchOf = (target: string, command: string): Action => { const chat = chatAgent(command); return { type: 'launch', target, agent: chat ?? agentOf(command), chat: Boolean(chat) }; };
+const launchOf = (target: string, command: string): Action => { const found = chatAgent(command), chat = found === 'grok' ? undefined : found; return { type: 'launch', target, agent: chat ?? agentOf(command), chat: Boolean(chat) }; };
 // The chat pane's server in the tour: an empty conversation that sends nothing (typing a request is not part of the tour). While the Chat
 // showcase plays, chat-demo.ts answers the pane instead.
 function tourChatCall(action: string): any {

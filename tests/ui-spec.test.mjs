@@ -79,3 +79,18 @@ test('chart gridlines fall on round steps that cover every value', () => {
   assert.deepEqual(niceTicks(-3, 9), [-5, 0, 5, 10], 'negative values get their own steps below zero');
   assert.deepEqual(niceTicks(0, 0), [0]);
 });
+
+test('brackets an agent got wrong are mended instead of showing the raw JSON', () => {
+  // 2026-12-07: wrapped in an outer array and one `]` short at the end.
+  const short = '[["form","미확인","",["radio","base","기준","A (Recommended)","B"],["check","handoff","대기도 표시",true]]';
+  assert.deepEqual(parseUi(short)?.[0].fields.map(f => f.k), ['base', 'handoff', parseUi(short)[0].fields.at(-1).k]);
+  // 2026-12-05: the form closed after its first field; the rest went back into it.
+  const early = '["form","t","",["radio","a","A","x","y"]],["radio","b","B","x","y"]]';
+  assert.deepEqual(parseUi(early)?.[0].fields.slice(0, 2).map(f => f.k), ['a', 'b']);
+  const outside = '[["form","t","",["radio","a","A","x","y"]],["radio","b","B","x","y"]]';
+  assert.deepEqual(parseUi(outside)?.map(spec => spec.t), ['form']);
+  assert.deepEqual(parseUi(outside)[0].fields.slice(0, 2).map(f => f.k), ['a', 'b']);
+  // One too many at the end, and brackets inside strings are left alone.
+  assert.equal(parseUi('["steps",["a ]] [","done"]]]')?.[0].items[0][0], 'a ]] [');
+  assert.equal(parseUi('["steps",["unclosed'), null);
+});

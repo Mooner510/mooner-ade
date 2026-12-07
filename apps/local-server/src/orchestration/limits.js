@@ -23,12 +23,12 @@ import { fault } from '../files.js';
 import { evaluateLimit, normalizeLimit, ruleLabel, WINDOWS } from '../chat-limit.js';
 import { defineTool } from './tools.js';
 
-const AGENTS = ['claude', 'codex', 'cursor'], OPTIONS = { cost: true, windows: Object.keys(WINDOWS) }, BUSY = ['working', 'attention'];
+const AGENTS = ['claude', 'codex', 'grok', 'cursor'], OPTIONS = { cost: true, windows: Object.keys(WINDOWS) }, BUSY = ['working', 'attention'];
 const HOLD_MS = 3_600_000, KEEP_MS = 6 * 3_600_000, READ_MS = 5000;
 // A rule in the words an agent reads (`rule`) and in the user's (`label`, chat-limit.js ruleLabel).
 const said = (kind, rule) => ({ rule: kind === 'cost' ? `cost limit $${rule.toFixed(2)}` : `${rule.window} window ${kind === 'usage' ? 'usage' : 'share'} ${rule.percent}%`, label: ruleLabel(kind, rule) });
 const money = value => `$${value.toFixed(2)}`;
-const ACCOUNT_KEY = /^(claude|codex|cursor):[\w.:@-]{1,128}$/;
+const ACCOUNT_KEY = /^(claude|codex|cursor|grok):[\w.:@-]{1,128}$/;
 const clip = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
 const iso = at => at ? new Date(at).toISOString() : null;
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : null;

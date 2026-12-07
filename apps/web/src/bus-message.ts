@@ -70,7 +70,7 @@ export const noticePreview = (notice: { count: number; text?: string }) => {
   const lines = notice.text ? noticeLines(notice.text) : null;
   return lines ? `${noticeLabel(lines[0])}${lines.length > 1 ? ` 외 ${lines.length - 1}건` : ''}` : `ADE 알림 ${notice.count}건`;
 };
-export const busAgentName = (agent: string) => agent === 'claude' ? 'Claude' : agent === 'codex' ? 'Codex' : agent === 'cursor' ? 'Cursor' : agent;
+export const busAgentName = (agent: string) => agent === 'claude' ? 'Claude' : agent === 'codex' ? 'Codex' : agent === 'cursor' ? 'Cursor' : agent === 'grok' ? 'Grok Build' : agent;
 // What the sticky "요청한 내용으로 이동" bar shows for a message from another agent: who sent it and the start of what it says, not the raw `[ADE agent bus]` header the CLI received.
 export const busPreview = (messages: BusMessage[]) => {
   const first = messages[0], who = `${busAgentName(first.agent)}${first.title ? ` “${first.title}”` : ''}`;

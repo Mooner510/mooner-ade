@@ -36,8 +36,13 @@ export const SCRATCH = 'scratch';
 import { defineTool } from './tools.js';
 import { createWaker, wakeText } from './wake.js';
 
-const AGENTS = ['claude', 'codex', 'cursor'], HARD_LIMIT = 32, ADD_DIRS = 8; // runners of one orchestrator that hold a session, whatever the setting says
+const AGENTS = ['claude', 'codex', 'grok', 'cursor'], HARD_LIMIT = 32, ADD_DIRS = 8; // runners of one orchestrator that hold a session, whatever the setting says
 const COMPACTIONS = 20; // the last compactions kept with a runner
+// Cursor Agent and Grok Build run over ACP: no compact window, no extra folders, no message mid-turn, effort as a session option. Cursor is legacy
+// (Grok Build replaces it): it still runs, but only when the user names it (chat-prompt.js).
+const acp = agent => agent === 'cursor' || agent === 'grok';
+// Only Claude reports what a turn cost; the others report tokens (Grok Build, Codex) or nothing (Cursor). Their cost is unknown, not $0.
+const costed = agent => agent === 'claude';
 // compact_window as a tool takes it: tokens within the settings' range, or 0 for off.
 const compactArg = (value, agent) => {
   if (value === undefined) return undefined;
@@ -63,7 +68,7 @@ const family = model => /(fable|opus|sonnet|haiku)/i.exec(String(model ?? ''))?.
 export function aboveDefault(agent, args, base) {
   const out = [];
   if (agent === 'claude' && args.model !== undefined && base?.model) { const want = MODEL_RANK[family(args.model)], set = MODEL_RANK[family(base.model)]; if (want && set && want > set) out.push(`model ${args.model} (default ${base.model})`); }
-  if (agent !== 'cursor' && args.effort !== undefined && base?.effort && (EFFORT_RANK[args.effort] ?? 0) > (EFFORT_RANK[base.effort] ?? 0)) out.push(`effort ${args.effort} (default ${base.effort})`);
+  if (!acp(agent) && args.effort !== undefined && base?.effort && (EFFORT_RANK[args.effort] ?? 0) > (EFFORT_RANK[base.effort] ?? 0)) out.push(`effort ${args.effort} (default ${base.effort})`);
   return out;
 }
 // `base`: the user's runner default for this agent.
@@ -77,8 +82,8 @@ function reasonFor(agent, args, base) {
 }
 // What a runner starts on: what its orchestrator named, else the user's runner default (settings runnerModel), never the last pick of the ADE mode.
 const runnerPick = (agent, args, rules) => {
-  const fallback = agent === 'cursor' ? {} : rules.runnerModel?.[agent] ?? {};
-  return chatOptions(agent, { model: args.model ?? (fallback.model || undefined), effort: args.effort ?? (agent === 'cursor' ? undefined : fallback.effort) });
+  const fallback = acp(agent) ? {} : rules.runnerModel?.[agent] ?? {};
+  return chatOptions(agent, { model: args.model ?? (fallback.model || undefined), effort: args.effort ?? (acp(agent) ? undefined : fallback.effort) }, { acpEffort: true });
 };
 const CLOSED_TASK = ['done', 'failed', 'cancelled'];
 // Said where the orchestrator writes its reply: measured with a small orchestrator, two independent parts went to one runner twice and the user
@@ -166,7 +171,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   async function letter(orchId, target, text) {
     const { entry, effective: rules } = await config(orchId), from = await host.orchestratorChat(orchId), state = from.state(), to = target.state();
     return host.message({ from: { id: entry.chatId, agent: entry.agent, title: entry.title, sessionId: state.sessionId || '', lastUsers: from.recentUserInstructions() },
-      to: { busTag: target.busTag(), permissionMode: target.agent === 'cursor' && to.runEverything === true ? 'bypassPermissions' : to.permissionMode }, text, relation: 'runner', finish: finishLine(rules.commit, { remote: await remoteOf(to.worktreeInfo?.path || to.cwd || target.cwd) }) });
+      to: { busTag: target.busTag(), permissionMode: acp(target.agent) && to.runEverything === true ? 'bypassPermissions' : to.permissionMode }, text, relation: 'runner', finish: finishLine(rules.commit, { remote: await remoteOf(to.worktreeInfo?.path || to.cwd || target.cwd) }) });
   }
   // A folder that is no Git repository (or cannot be read) is taken as having a remote: its line stays the user's setting.
   const remoteOf = async folder => {
@@ -174,7 +179,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   };
   async function deliver(orchId, runner, text) {
     const chat = await session(runner, { open: true }), working = ['working', 'attention'].includes(chat.state().status);
-    if (working && chat.agent === 'cursor') throw fault('CHAT_BUSY', 'This runner is working and its agent takes no message mid-turn. Wait for its turn to end (you are told), or stop it first.', 409);
+    if (working && acp(chat.agent)) throw fault('CHAT_BUSY', 'This runner is working and its agent takes no message mid-turn. Wait for its turn to end (you are told), or stop it first.', 409);
     await chat.send(await letter(orchId, chat, text), [], { by: 'plugin', ...(working && { steer: true }) });
     return working ? 'steered' : 'sent';
   }
@@ -185,7 +190,8 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     const repo = chatGit(await gitOf(folder), digest, own), judged = repo && !repo.own ? { ...repo, unpushed: 0 } : repo;
     const status = chat ? state.status : 'closed', approvals = chat ? chat.replay().approvals?.length ?? 0 : 0, claims = await host.claimCount?.(runner.orchId, runner.id) ?? 0;
     return { id: runner.id, title: runner.title, state: runner.state, status, project: path.basename(runner.root), folder, agent: runner.agent, model: state?.model ?? runner.model ?? null, effort: state?.effort ?? runner.effort ?? null,
-      flags: chat ? judge({ status, digest, git: judged, approvals }, { now: now(), stallMinutes: host.settings().stallMinutes }) : [], turns: runner.turns ?? 0, costUsd: runner.costUsd ?? 0,
+      flags: chat ? judge({ status, digest, git: judged, approvals }, { now: now(), stallMinutes: host.settings().stallMinutes }) : [], turns: runner.turns ?? 0, costUsd: costed(runner.agent) ? runner.costUsd ?? 0 : null,
+      ...(!costed(runner.agent) && { cost: usedTokens(runner.tokens) ? 'not reported by this agent; tokens shows what it used' : 'not reported by this agent', ...(usedTokens(runner.tokens) && { tokens: runner.tokens }) }),
       startedAt: runner.startedAt, lastEventAt: digest.lastEventAt || runner.startedAt, ...(state?.contextTokens !== undefined && { contextTokens: state.contextTokens }),
       ...(digest.lastAnswer && { lastAnswer: clipEnd(digest.lastAnswer.text, 400) }), ...(repo && { git: repo }), ...(digest.limitStop && { limit: digest.limitStop }), ...(digest.error && { error: digest.error }), ...(asked && { asked }), ...(runner.taskId && { task: runner.taskId }), ...(runner.report && { report: { status: runner.report.status, summary: runner.report.summary } }),
       ...(own && { worktree: true }), ...(claims && { claims }), ...compactView(runner) };
@@ -211,18 +217,21 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       if (args.base !== undefined && (typeof args.base !== 'string' || !args.base.trim())) throw fault('INVALID_INPUT', '"base" is a branch name, or "current" for the commit the project folder is on.');
       // Its auto compact window: what the orchestrator asks for, else the setting (a safety net: the orchestrator decides at task boundaries).
       // 0 is off. Cursor has none to set, and codex cannot turn it off.
-      const window = compactArg(args.compact_window, agent), compactWindow = agent === 'cursor' || (agent === 'codex' && (window ?? rules.compact.window) === 0) ? undefined : window ?? rules.compact.window;
+      const window = compactArg(args.compact_window, agent), compactWindow = acp(agent) || (agent === 'codex' && (window ?? rules.compact.window) === 0) ? undefined : window ?? rules.compact.window;
       // "scratch": work that belongs to no project (mail, a wiki, research) runs in a folder of the orchestrator's own, so the orchestrator never does it itself.
       const scratch = args.project === SCRATCH, root = scratch ? await host.scratch(orchId) : await projectFolder(args.project, { settings: host.settings(), config: own });
       if (scratch && (args.worktree || args.add_dirs?.length)) throw fault('INVALID_INPUT', 'A scratch runner has no repository: start it without "worktree" and "add_dirs".');
       if (args.worktree !== undefined && typeof args.worktree !== 'boolean') throw fault('INVALID_INPUT', '"worktree" must be true or false.');
       if (args.add_dirs !== undefined && (!Array.isArray(args.add_dirs) || args.add_dirs.length > ADD_DIRS)) throw fault('INVALID_INPUT', `"add_dirs" must list up to ${ADD_DIRS} folders.`);
-      if (args.add_dirs?.length && agent === 'cursor') throw fault('INVALID_INPUT', 'A cursor runner takes no extra folders. Start it in the folder it needs, or use claude or codex.');
+      if (args.add_dirs?.length && acp(agent)) throw fault('INVALID_INPUT', `A ${agent} runner takes no extra folders. Start it in the folder it needs, or use claude or codex.`);
       const addDirs = [...new Set(await Promise.all((args.add_dirs ?? []).map(item => extraFolder(item, { settings: host.settings(), config: own }))))].filter(item => item !== root);
       // Its own git worktree: the user's rule for the project wins; without one it is the orchestrator's call (default: the shared folder).
-      const rule = (await host.prefs?.(root))?.worktree ?? 'auto', repo = Boolean(await host.git(root).catch(() => null));
+      const rule = (await host.prefs?.(root))?.worktree ?? 'auto', folderGit = await host.git(root).catch(() => null), repo = Boolean(folderGit);
       if (rule === 'auto' && args.worktree === true && !repo) throw fault('INVALID_INPUT', 'That folder is not a Git repository, so a runner there cannot have its own worktree. Start it without "worktree".');
-      const worktree = repo && (rule === 'always' || (rule === 'auto' && args.worktree === true));
+      // Left to ADE: a folder with uncommitted changes holds someone's work in progress (the user's, or another chat's), so the runner gets a worktree
+      // of its own. Seen: a runner in such a folder made a worktree of its own accord, and the board never learned what it committed.
+      const busyFolder = rule === 'auto' && args.worktree === undefined && repo && !scratch && (folderGit.dirty ?? 0) > 0;
+      const worktree = repo && (rule === 'always' || (rule === 'auto' && (args.worktree === true || busyFolder)));
       let taskId = args.task_id === undefined ? undefined : await host.findTask(orchId, args.task_id);
       // Every place taken: the start waits in the queue and runs by itself when a place comes free (queue.js waitForSlot), instead of failing and
       // costing the orchestrator a close and a retry. A start the queue itself runs fails instead, and the queue keeps it waiting.
@@ -244,7 +253,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       }
       const project = await host.project(root), id = newId(), title = named === undefined ? clip(task, 60) : str(clip(named, 80), 'title', 80);
       // Auto: safe steps run, risky ones ask the user. An agent without that mode keeps its own default (it asks).
-      const chat = await host.openChat(project, id, { cwd: root, agent, defaults: { ...(agent !== 'cursor' && { permissionMode: 'auto' }), ...picked, auth, account } });
+      const chat = await host.openChat(project, id, { cwd: root, agent, defaults: { ...(!acp(agent) && { permissionMode: 'auto' }), ...picked, auth, account } });
       await chat.setRole('runner', orchId);
       const startHead = repo ? await Promise.resolve(host.headOf?.(root)).catch(() => null) : null;
       const runner = { id, orchId, chatId: id, projectId: project.id, root, cwd: root, agent, ...picked, account, title, task: clip(task, 400), state: 'live', startedAt: now(), turns: 0, costUsd: 0, ...(startHead && { startHead }), ...(worktree && { worktree: true }), ...(addDirs.length && { addDirs }), ...(compactWindow !== undefined && { compactWindow }), ...(agent === 'claude' && { idleCompact: rules.compact.idle }) };
@@ -279,6 +288,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         worktree: worktree ? where || true : false, ...(addDirs.length && { add_dirs: addDirs }), compact_window: compactWindow === undefined ? 'not adjustable for this agent' : compactWindow === 0 ? 'off' : compactWindow,
         ...(rule !== 'auto' && args.worktree !== undefined && args.worktree !== worktree && { worktreeRule: `The user fixed this project to "${rule}": that wins over what you asked for.` }),
         ...(rule === 'always' && !repo && { worktreeRule: 'The user fixed this project to "always", but it is not a Git repository: the runner works in the folder itself.' }),
+        ...(busyFolder && { worktreeRule: `The project folder has ${folderGit.dirty} uncommitted file${folderGit.dirty === 1 ? '' : 's'} (someone's work in progress), so the runner got its own worktree from the default branch. Start it with worktree false only when it must see that work.` }),
         note: `The task was sent${worktree ? ' and the runner works in its own git worktree' : '; the runner works in the project folder itself, shared with whoever else works there, so it claims what it edits'}. You are told when its turn ends; do not wait or poll. ${ONE_RUNNER_WHY}` };
     },
     async send(orchId, args) {
@@ -364,7 +374,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       if (picked.error) throw fault('INVALID_INPUT', picked.error);
       const reason = reasonFor(runner.agent, args, (await config(orchId)).effective.runnerModel?.[runner.agent]);
       const window = compactArg(args.compact_window, runner.agent), idle = args.idle_compact;
-      if (window !== undefined && runner.agent === 'cursor') throw fault('INVALID_INPUT', 'A cursor runner has no auto compact window to set. Compact it yourself between tasks (runner_compact).');
+      if (window !== undefined && acp(runner.agent)) throw fault('INVALID_INPUT', `A ${runner.agent} runner has no auto compact window to set. Compact it yourself between tasks (runner_compact).`);
       if (idle !== undefined && typeof idle !== 'boolean') throw fault('INVALID_INPUT', '"idle_compact" must be true or false.');
       if (idle !== undefined && runner.agent !== 'claude') throw fault('INVALID_INPUT', 'Only a claude runner is compacted while idle.');
       if (!Object.keys(picked).length && window === undefined && idle === undefined) throw fault('INVALID_INPUT', 'Name what to change: "model", "effort", "compact_window", "idle_compact".');
@@ -443,6 +453,17 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         const record = { at: now(), trigger: typeof event.trigger === 'string' ? event.trigger : 'auto', pre: Number.isFinite(event.preTokens) ? event.preTokens : null, post: Number.isFinite(event.postTokens) ? event.postTokens : null };
         void patch(mine.orchId, mine.runnerId, item => ({ compactions: [...(item.compactions ?? []).slice(1 - COMPACTIONS), record] }))
           .then(runner => runner && store.journal(mine.orchId, { kind: 'compact', runner: mine.runnerId, trigger: record.trigger, pre: record.pre, post: record.post })).then(() => host.changed()).catch(() => {});
+        return;
+      }
+      // The agent did not take the model its orchestrator named and runs on its default (effort too). Told at once, not at the end of a long turn on the
+      // wrong model. Seen: "grok-4.7-medium" (effort written into the name) ran a whole task as "grok-4.7" at the default effort, and nobody knew.
+      if (mine && event?.kind === 'model_rejected') {
+        void patch(mine.orchId, mine.runnerId, { model: undefined, effort: undefined }).then(runner => {
+          if (!runner) return;
+          const using = host.chat(projectId, chatId)?.state().model;
+          waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}): its agent did not take the model "${clip(event.model ?? '', 80)}" and works on ${using ? `"${clip(using, 80)}"` : 'its default model'} at the default effort. Model names are the agent's own ids; effort is never part of one. If that model matters, stop it and start again with a model the agent lists; otherwise let it go on.`);
+          host.changed();
+        }).catch(() => {});
         return;
       }
       if (!mine || event?.kind !== 'result') return;
@@ -600,15 +621,15 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   const runnerArg = { type: 'string', description: 'A runner id from overview (or its first 4+ characters).' };
   const tool = (name, description, properties, required, run, annotations) => defineTool({ name, roles: ['orchestrator'], description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, ...(annotations && { annotations }), run: (caller, args) => run(caller.orch, args) });
   tool('overview', 'Your runners and where each stands: what it works on, its status and flags (approval, question, stalled, limit, error, uncommitted, unpushed), its last words, turns and cost, "asked" when it waits for the answer of the user to a question (the user sees it; never answer for them), plus the projects you may use and how many more runners may be live. Also your ledger: the open tasks with their steps, the last closed ones, your latest decisions. Look here before starting a runner, when a notice arrives, and after this chat was compacted or restarted.', {}, [], orchId => api.overview(orchId), { readOnlyHint: true });
-  tool('runner_start', `Start a runner: a new AI agent chat in a project folder, with the task as its first message. ADE adds the verified header (that you are its orchestrator, what it may do with finished work, the user's own recent words). The task must be complete in itself: the runner has none of your context. A runner works in its one project: work across several repositories gets one runner in each, on the same task. You are told when its turn ends. agent: ${AGENTS.join(', ')}. model: claude takes opus, sonnet, haiku or a full id; codex and cursor a model id. effort: ${EFFORTS.join(', ')} (not for cursor). Omit model and effort for the user's runner default (overview limits.runnerDefault); opus, xhigh, max and anything stronger than that default need a "reason". Put it on a task: new_task { title, steps } makes the task in the same call, task_id names one that exists; the runner gets the steps and marks them itself. Parts of a request that do not depend on each other go to separate runners (one runner_start each, in the same turn); when you give them to one runner, tell the user why in your reply.`,
+  tool('runner_start', `Start a runner: a new AI agent chat in a project folder, with the task as its first message. ADE adds the verified header (that you are its orchestrator, what it may do with finished work, the user's own recent words). The task must be complete in itself: the runner has none of your context. A runner works in its one project: work across several repositories gets one runner in each, on the same task. You are told when its turn ends. agent: ${AGENTS.join(', ')} (grok is Grok Build; cursor is legacy: only when the user names Cursor). model: claude takes opus, sonnet, haiku or a full id; codex, grok and cursor a model id as the agent lists it, never with the effort in it. effort: ${EFFORTS.join(', ')} (grok and cursor take the levels their model offers). Omit model and effort for the user's runner default (overview limits.runnerDefault); opus, xhigh, max and anything stronger than that default need a "reason". Put it on a task: new_task { title, steps } makes the task in the same call, task_id names one that exists; the runner gets the steps and marks them itself. Parts of a request that do not depend on each other go to separate runners (one runner_start each, in the same turn); when you give them to one runner, tell the user why in your reply.`,
     { project: { type: 'string', description: 'Absolute path of the project folder (one you may use, see overview), or "scratch" for work that belongs to no project (mail, wiki, trackers, research): a folder of your own, with the user\'s tools.' }, task: { type: 'string', description: 'What to do, what done looks like, what evidence belongs in the report.' }, title: { type: 'string', description: 'A short name for the board (default: the start of the task).' },
       worktree: { type: 'boolean', description: 'true: the runner gets its own git worktree and branch (several runners editing one light repository at once). Default false: it works in the project folder itself (a heavy project, or one runner). The user may have fixed a project to always or never (projects_find, notes_read); that wins.' },
-      add_dirs: { type: 'array', items: { type: 'string' }, description: `Up to ${ADD_DIRS} more folders the runner may write in (absolute paths inside your projects), for work that spans projects. Not for cursor.` },
-      agent: { type: 'string', enum: AGENTS }, model: { type: 'string' }, effort: { type: 'string', enum: EFFORTS }, account: { type: 'string', description: 'An account id from usage (default: the one new chats start on).' }, compact_window: { type: 'integer', description: 'The runner\'s auto compact window in tokens (default: the user\'s setting), or 0 to turn auto compact off for one large task. Not for cursor.' }, task_id: { type: 'string', description: 'The task of the board this runner works on (an id from task_upsert or overview).' },
+      add_dirs: { type: 'array', items: { type: 'string' }, description: `Up to ${ADD_DIRS} more folders the runner may write in (absolute paths inside your projects), for work that spans projects. Not for grok or cursor.` },
+      agent: { type: 'string', enum: AGENTS }, model: { type: 'string' }, effort: { type: 'string', enum: EFFORTS }, account: { type: 'string', description: 'An account id from usage (default: the one new chats start on).' }, compact_window: { type: 'integer', description: 'The runner\'s auto compact window in tokens (default: the user\'s setting), or 0 to turn auto compact off for one large task. Not for grok or cursor.' }, task_id: { type: 'string', description: 'The task of the board this runner works on (an id from task_upsert or overview).' },
       new_task: { type: 'object', description: 'A new task for the board, made in this same call: a short title and its steps (texts).', properties: { title: { type: 'string' }, steps: { type: 'array', items: { type: 'string' } } }, required: ['title'], additionalProperties: false },
       base: { type: 'string', description: 'With its own worktree: the branch it starts from (default: the repository\'s default branch, fetched first), or "current" for the commit the project folder is on.' },
       reason: { type: 'string', description: 'Why this task needs opus, effort xhigh or max, or more than the user\'s runner default (one line). Required for those.' } }, ['project', 'task'], (orchId, args) => api.start(orchId, args));
-  tool('runner_send', 'Send a runner more work, an answer or a correction. New work goes on a task: new_task makes one in the same call, task_id names an open one; a runner whose task is closed takes nothing without either. A parked runner is continued (its conversation is kept). A working claude or codex runner takes the message into its running turn; a working cursor runner must end its turn first.', { runner: runnerArg, message: { type: 'string' }, task_id: { type: 'string', description: 'Put the runner on this task of the board (when the message is work for another task).' },
+  tool('runner_send', 'Send a runner more work, an answer or a correction. New work goes on a task: new_task makes one in the same call, task_id names an open one; a runner whose task is closed takes nothing without either. A parked runner is continued (its conversation is kept). A working claude or codex runner takes the message into its running turn; a working grok or cursor runner must end its turn first.', { runner: runnerArg, message: { type: 'string' }, task_id: { type: 'string', description: 'Put the runner on this task of the board (when the message is work for another task).' },
     new_task: { type: 'object', description: 'New work: a task for the board made in this same call, a short title and its steps (texts). Needed when the runner\'s own task is closed.', properties: { title: { type: 'string' }, steps: { type: 'array', items: { type: 'string' } } }, required: ['title'], additionalProperties: false } }, ['runner', 'message'], (orchId, args) => api.send(orchId, args));
   tool('runner_read', 'Read a runner\'s conversation: the last messages (what it was sent and what it answered), oldest first. limit: 1 to 40 (default 8). before: read further back, from the "more" of an earlier answer.', { runner: runnerArg, limit: { type: 'integer' }, before: { type: 'integer' } }, ['runner'], (orchId, args) => api.read(orchId, args), { readOnlyHint: true });
   tool('runner_search', 'Find text in your runners\' conversations (one runner, or all of them, parked and retired included). Returns the matching passages with the runner and position; read around one with runner_read.', { query: { type: 'string' }, runner: runnerArg, limit: { type: 'integer' } }, ['query'], (orchId, args) => api.search(orchId, args), { readOnlyHint: true });
