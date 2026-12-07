@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { CardKey } from './ChatKeys';
 import { Icon, type IconName } from './Icon';
 import { captureRect, dragRect, type Box, type Point } from './feedback-model';
 import { canCapture, desktopCapture, openBrowserShare, type BrowserShare, type CaptureMode } from './feedback-store';
@@ -164,7 +165,7 @@ export function FeedbackCapture({ mode: initial, fallbackZoom, onCaptured, onCan
     <div className="feedback-capture-bar" role="toolbar" aria-label="캡쳐 방식">
       {modes.map(item => <button key={item.id} type="button" aria-pressed={mode === item.id} onClick={() => { setPick(null); setDrag(null); setMode(item.id); }}><Icon name={item.icon} size={15} />{item.label}</button>)}
       <span className="feedback-capture-hint">{current.hint}</span>
-      <button type="button" onClick={onCancel} title="취소 (Esc)"><Icon name="x" size={15} />취소</button>
+      <button type="button" onClick={onCancel}><Icon name="x" size={15} />취소<CardKey label="Esc" /></button>
     </div>
   </div>, host);
 }
