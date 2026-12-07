@@ -65,6 +65,9 @@ test('placing, moving, ordering and removing, and a Command takes its buttons wi
   assert.deepEqual((await route('sched/placements')).placements, []);
   // A plugin the user installed reads and runs, it does not place.
   await assert.rejects(route('sched/placement/upsert', { placement: { ref: b.id, where: 'top' } }, 'some-plugin'), /지원하지 않는/);
+  const byAgent = (await route('sched/placement/upsert', { placement: { ref: b.id, where: 'status' } }, 'scheduler')).placement;
+  assert.equal((await route('sched/placements', {}, 'scheduler')).placements.some(item => item.id === byAgent.id), true, 'the built-in scheduler plugin (an agent\'s tools) may place buttons');
+  await route('sched/placement/delete', { id: byAgent.id }, 'scheduler');
 });
 
 test('placements survive a new store on the same folder', async t => {
