@@ -184,7 +184,8 @@ test('ade steps call the tools in order and stop at a failure unless told to go 
   assert.equal(passed.status, 'done'); assert.match(passed.note, /1개 단계가 실패했지만 계속했습니다/);
 });
 
-test('an AI chat run sets the Command\'s mode after opening, sends the prompt and ends with the turn', async t => {
+// A host whose chats answer `reply()` a moment after each prompt.
+function chatSetup(t, reply = () => 'all good') {
   const chats = new Map(), closed = [], opened = [];
   let executor;
   const fakeChat = (projectId, id, agent) => {
@@ -198,7 +199,7 @@ test('an AI chat run sets the Command\'s mode after opening, sends the prompt an
     chat.send = async (text, files, options) => {
       chat.sent.push({ text, by: options?.by }); chat.status = 'working';
       setTimeout(() => {
-        chat.events.push({ kind: 'message', role: 'assistant', at: 1, blocks: [{ type: 'text', text: 'all good' }] });
+        chat.events.push({ kind: 'message', role: 'assistant', at: 1, blocks: [{ type: 'text', text: reply(chat) }] });
         chat.status = 'idle';
         executor.onChatEvent(projectId, id, { kind: 'result', status: 'success' });
       }, 30);
@@ -213,14 +214,20 @@ test('an AI chat run sets the Command\'s mode after opening, sends the prompt an
     openChat: async (project, chatId, options) => { const chat = fakeChat(project.id, chatId, options.agent); opened.push(chat); return chat; },
     closeChat: async (project, chatId) => { closed.push(chatId); chats.delete(`${project.id}\0${chatId}`); }
   });
-  const { store } = made;
   executor = made.executor;
+  return { ...made, opened, closed };
+}
+
+test('an AI chat run sets the Command\'s mode after opening, sends the prompt and ends with the turn', async t => {
+  const { store, executor, opened, closed } = chatSetup(t);
   const command = await store.upsert({ kind: 'chat', name: 'daily', scope: { type: 'global' }, chat: { agent: 'codex', mode: 'bypass', model: 'gpt-5', prompt: 'check things', folder: '/tmp' } }, { by: 'user' });
   const run = await executor.start(command.id);
   const ended = await until(async () => { const item = await store.run(command.id, run.id); return item?.status !== 'running' && item; });
   assert.equal(ended.status, 'done');
   const chat = opened[0];
-  assert.deepEqual(chat.sent, [{ text: 'check things', by: 'ade' }]);
+  // The prompt goes as written, with how to report the result after it (result.js).
+  assert.equal(chat.sent.length, 1); assert.equal(chat.sent[0].by, 'ade');
+  assert.ok(chat.sent[0].text.startsWith('check things\n')); assert.match(chat.sent[0].text, /```ade-result/);
   assert.ok(chat.sets.some(change => change.permissionMode === 'bypassPermissions'));
   assert.ok(chat.sets.some(change => change.sandbox === 'danger-full-access'));
   assert.ok(chat.sets.some(change => change.model === 'gpt-5'));
@@ -228,6 +235,49 @@ test('an AI chat run sets the Command\'s mode after opening, sends the prompt an
   assert.match(await store.readOutput(command.id, run.id), /all good/);
   // An agent cannot put its own prompt into a person's Bypass Command.
   await assert.rejects(store.upsert({ ...command, chat: { ...command.chat, prompt: 'other' } }, { by: 'agent' }), error => error.code === 'FORBIDDEN');
+});
+
+test('a chat run keeps the result its answer reports, and its actions run only when pressed', async t => {
+  let answer = '';
+  const { store, executor, opened, notices } = chatSetup(t, () => answer);
+  const other = await store.upsert({ kind: 'shell', name: 'deploy', scope: { type: 'global' }, shell: { script: 'echo deployed' } }, { by: 'user' });
+  const command = await store.upsert({ kind: 'chat', name: 'watch', scope: { type: 'global' }, notify: { success: false, failure: false, attention: true }, chat: { agent: 'claude', mode: 'auto', prompt: 'look', folder: '/tmp' } }, { by: 'user' });
+  const ends = async run => until(async () => { const item = await store.run(run.commandId, run.id); return item?.status !== 'running' && item; });
+  // A turn that ended well but reports a failure is a failed run.
+  answer = 'Mail could not be read.\n\n```ade-result\n{"outcome": "failed", "title": "메일 조회 실패"}\n```';
+  let run = await ends(await executor.start(command.id));
+  assert.equal(run.status, 'failed'); assert.equal(run.error, '메일 조회 실패'); assert.deepEqual(run.result, { outcome: 'failed', title: '메일 조회 실패' });
+  assert.equal((await store.readOutput(command.id, run.id)).trim(), 'Mail could not be read.');
+  // Something to look at: done, with the actions that read (an unknown Command is dropped), and its own notice.
+  answer = '## 확인 필요\n- a\n```ade-result\n{"outcome": "attention", "title": "확인 필요 1건", "actions": [{"label": "배포", "command": "deploy"}, {"label": "없음", "command": "nope"}, {"label": "목록", "shell": "echo listed"}, {"label": "초안", "prompt": "draft a reply"}]}\n```\n';
+  run = await ends(await executor.start(command.id));
+  assert.equal(run.status, 'done');
+  assert.deepEqual(run.result.actions, [{ label: '배포', commandId: other.id }, { label: '목록', shell: 'echo listed' }, { label: '초안', prompt: 'draft a reply' }]);
+  assert.match(opened.at(-1).sent[0].text, /- deploy/); // the Commands it may name are listed
+  await until(() => notices.length); assert.deepEqual(notices.map(item => item.status), ['attention']); // success and failure are silent, what needs a look is not
+  // Not opened yet: counted for the red marks until the person opens it.
+  assert.equal((await executor.summary())[command.id].unseen, 1);
+  assert.deepEqual(await executor.seen(command.id, run.id), { seen: 1 });
+  assert.equal((await executor.summary())[command.id].unseen, undefined);
+  assert.ok((await store.run(command.id, run.id)).seen > 0);
+  // Pressing: a Command runs as itself; a script runs once as this Command, kept with its runs and marked as the action.
+  const first = await executor.act(command.id, run.id, 0);
+  assert.equal(first.commandId, other.id); assert.equal(first.note, '조치: 배포');
+  if (posix) {
+    const once = await ends(await executor.act(command.id, run.id, 1));
+    assert.equal(once.commandId, command.id); assert.equal(once.kind, 'shell'); assert.equal(once.from, run.id); assert.equal(once.status, 'done');
+    assert.match(await store.readOutput(command.id, once.id), /listed/);
+  }
+  const chatAction = await executor.act(command.id, run.id, 2);
+  assert.equal(chatAction.kind, 'chat'); await ends(chatAction);
+  assert.ok(opened.at(-1).sent[0].text.startsWith('draft a reply\n'));
+  const acted = await store.run(command.id, run.id);
+  assert.equal(acted.acted[0].runId, first.id); assert.equal(acted.acted[2].runId, chatAction.id);
+  await assert.rejects(executor.act(command.id, run.id, 9), error => error.code === 'NOT_FOUND');
+  // No block: the run is what the turn was.
+  answer = 'plain';
+  run = await ends(await executor.start(command.id));
+  assert.equal(run.status, 'done'); assert.equal(run.result, undefined);
 });
 
 test('cutting long output never splits a character', async t => {
@@ -241,4 +291,16 @@ test('cutting long output never splits a character', async t => {
   const { readFile } = await import('node:fs/promises');
   const text = await readFile(target, 'utf8');
   assert.ok(!text.includes('�')); assert.match(text, /^가나다/); assert.match(text, /19\n$/);
+});
+
+test('a Command keeps notes for the agents that change it, and the result block reads only when it is whole', async () => {
+  const { parseResult } = await import('../apps/local-server/src/scheduler/result.js');
+  const saved = clean({ kind: 'shell', name: 'x', notes: '  2026-12-07 made for the handover.\nRead only.  ', shell: { script: 'true' } }, { newId: () => 'id-00000001' });
+  assert.equal(saved.notes, '2026-12-07 made for the handover.\nRead only.');
+  assert.equal(saved.notify.attention, true);
+  assert.throws(() => clean({ kind: 'shell', name: 'x', notes: 'a'.repeat(4001), shell: { script: 'true' } }, { newId: () => 'id-00000001' }), /AI 참고 사항/);
+  assert.deepEqual(parseResult('text\n```ade-result\n{not json}\n```'), { text: 'text', result: null });
+  assert.deepEqual(parseResult('text\n```ade-result\n{"outcome": "maybe"}\n```'), { text: 'text', result: null });
+  // Actions only come with something to look at.
+  assert.deepEqual(parseResult('ok\n```ade-result\n{"outcome": "done", "title": "신규 없음", "actions": [{"label": "a", "shell": "ls"}]}\n```').result, { outcome: 'done', title: '신규 없음' });
 });
