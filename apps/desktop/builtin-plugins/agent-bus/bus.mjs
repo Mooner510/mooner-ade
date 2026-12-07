@@ -1,5 +1,6 @@
 // The agent bus' rules: who may message whom, how often one chat may message another, and how a message reaches a chat that is busy.
 // No I/O of its own. `api(action, input)` is the local server (chat/peers, chat/send); the host wires it to the plugin's workspace session.
+import { createHash } from 'node:crypto';
 import { AGENTS, DEFAULTS, PEER_ID, cleanSettings, pcEnabled } from './settings.mjs';
 
 export class BusError extends Error {
@@ -15,6 +16,18 @@ const HISTORY = 30, PUMP_MS = 1500, REMOTE_BACKOFF_MAX_MS = 30_000, QUOTE_BUDGET
 const RATE = [{ count: 4, ms: 15_000 }, { count: 8, ms: 60_000 }];
 // Small text files an agent may attach to a message to a chat on another PC: the sender passes the text itself (it read the file under its own permission mode),
 // never a path for this host to read, so the bus can not be used to carry out a file the agent was not allowed to read.
+// A Claude chat whose prompt cache has run out re-reads its whole conversation at full price when a message wakes it. The first message to such a chat is held
+// and the sender is told to ask its user; the same message to the same chat within CONFIRM_MS is the user's yes and goes through. Only Claude says when its
+// cache runs out (the chat's cache timer, `cache`); a chat that is working has a warm cache. The receiving ADE decides, so a sender cannot skip it.
+export const CONFIRM_MS = 10 * 60_000;
+export function coldMinutes(target, t) {
+  const cache = target?.cache;
+  if (target?.agent !== 'claude' || target.status === 'working' || target.status === 'attention' || !cache || !Number.isFinite(cache.at) || !Number.isFinite(cache.ttl)) return null;
+  const expires = cache.at + cache.ttl * 1000;
+  return t < expires ? null : Math.floor((t - expires) / 60_000);
+}
+const digest = text => createHash('sha256').update(text).digest('hex');
+const coldNote = (id, minutes) => `Not sent: this chat's prompt cache expired${minutes ? ` ${minutes} min ago` : ''}, so this message would make it re-read its whole conversation at full price. Ask your user whether to send it anyway. Only if they agree, call send_message again with exactly the same message to "${id}" (that chat alone) within 10 minutes; ADE then delivers it.`;
 export const FILE_LIMITS = { count: 5, bytes: 100 * 1024, total: 256 * 1024, name: 64 };
 export function cleanFiles(value) {
   if (value === undefined || value === null) return [];
@@ -89,6 +102,7 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
   let config = cleanSettings(settings);
   const queue = new Map(); // chat key -> { target, items: [{ body, at, entry }] } waiting for a chat that is busy
   const sent = new Map(); // sender chat key + target chat key -> send times in the last minute
+  const held = new Map(); // sender chat key + target chat key -> { hash, at } of the message held for a cold cache (CONFIRM_MS)
   const history = [];
   const counts = { delivered: 0, failed: 0, rejected: 0 };
   let timer = null, pumping = false;
@@ -154,6 +168,14 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
     }
     throw new BusError(`No chat matches "${token}". Call list_peers to see the chats you can message.`, 'NOT_FOUND');
   }
+  // A message held for a cold cache before, the same one again within CONFIRM_MS: the user said yes. Otherwise it is held (remembered) now.
+  function confirmed(pair, text, t) {
+    for (const [key, item] of held) if (t - item.at > CONFIRM_MS) held.delete(key);
+    const hash = digest(text), before = held.get(pair);
+    if (before?.hash === hash) { held.delete(pair); return true; }
+    held.set(pair, { hash, at: t });
+    return false;
+  }
   function targetsFor(to, others) {
     const wanted = (Array.isArray(to) ? to : [to]).map(item => oneLine(item, 200)).filter(Boolean);
     if (!wanted.length || wanted.length > 8) throw new BusError('"to" needs 1 to 8 chats (ids, titles or "all").', 'INVALID_INPUT');
@@ -163,14 +185,17 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
       if (!here.length) throw new BusError('There is no other chat to send to.', 'NO_PEERS');
       return here; // "all" stays on this PC; name a chat of another PC to message it
     }
-    return [...new Map(wanted.map(item => find(item, others)).map(peer => [keyOf(peer.projectId, peer.id, peer.hostId), peer])).values()];
+    const targets = [...new Map(wanted.map(item => find(item, others)).map(peer => [keyOf(peer.projectId, peer.id, peer.hostId), peer])).values()];
+    // A chat of another PC is always messaged alone: one call, one chat. Nothing goes out to several PCs' chats at once.
+    if (targets.length > 1 && targets.some(peer => peer.remote)) throw new BusError('A chat on another PC can only be messaged on its own. Send to that one chat (its id from list_peers) in a call of its own.', 'ONE_REMOTE_CHAT');
+    return targets;
   }
   // 'sent', or 'busy' when it has to wait. A running turn takes a message in when the agent supports it (Claude, Codex); Cursor, and the
   // "after the response" setting, wait for the chat to be idle.
   async function attempt(target, body) {
     if (target.remote) {
       // `body` is the payload for the other PC: it builds the message itself and decides whether the chat can take it now.
-      try { return (await remote.call(target.hostId, 'send', body))?.status === 'sent' ? 'sent' : 'busy'; }
+      try { const status = (await remote.call(target.hostId, 'send', body))?.status; return status === 'sent' || status === 'cold' ? status : 'busy'; }
       catch (error) { if (error?.code === 'CHAT_BUSY' || error?.code === 'CHAT_UNSUPPORTED') return 'busy'; throw error; }
     }
     const working = target.status === 'working' || target.status === 'attention';
@@ -223,9 +248,19 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
       // runner works for it, an ordinary chat takes work from it only when the user turned that on for the orchestrator. Anything else is coordination.
       const relation = me.role !== 'orchestrator' || target.remote ? '' : target.role === 'runner' && target.orch === me.orch ? 'runner' : !target.role && me.delegates === true ? 'delegate' : '';
       const body = target.remote ? { to: { projectId: target.projectId, id: target.id }, text, from: fromOf(me, t), ...(attachments.length && { files: attachments }) } : formatMessage({ from: me, to: target, text, now: t, relation, finish: relation ? me.finish ?? '' : '' });
+      // A scheduled step is the user's own standing instruction: it is not asked about the cache again.
+      const minutes = target.remote || self.scheduler === true ? null : coldMinutes(target, t);
+      if (minutes !== null && !confirmed(`${senderKey}>${keyOf(target.projectId, target.id)}`, text, t)) {
+        record(me, target, 'rejected', { reason: 'cache', length: text.length });
+        results.push({ to: target.id, agent: target.agent, status: 'cache_expired', note: coldNote(target.id, minutes) });
+        continue;
+      }
       const entry = record(me, target, 'queued', { length: text.length, ...(target.remote && { pc: target.pc }), ...(attachments.length && { files: attachments.length }), ...(config.logContent && { preview: oneLine(text, 120) }) });
       try {
-        if (await attempt(target, body) === 'sent') { settle(entry, 'delivered'); results.push({ to: target.id, agent: target.agent, status: 'delivered' }); continue; }
+        const status = await attempt(target, body);
+        if (status === 'sent') { settle(entry, 'delivered'); results.push({ to: target.id, agent: target.agent, status: 'delivered' }); continue; }
+        // The other PC held it for a cold cache (and remembers it there): the same message again is the user's yes.
+        if (status === 'cold') { settle(entry, 'failed', 'cache expired'); results.push({ to: target.id, agent: target.agent, status: 'cache_expired', note: coldNote(target.id, 0) }); continue; }
       } catch (error) {
         settle(entry, 'failed', oneLine(error?.message, 120));
         results.push({ to: target.id, agent: target.agent, status: 'failed', error: oneLine(error?.message, 200) });
@@ -331,6 +366,8 @@ ${note.trim()}` : '';
     if (attachments.length && !files) throw new BusError('This PC does not take files.', 'INVALID_INPUT');
     const working = target.status === 'working' || target.status === 'attention';
     if (working && (config.delivery === 'idle' || target.agent === 'cursor')) return { status: 'busy' };
+    // Decided here, by the PC whose chat it is: a cold cache holds the first message; the same one from the same chat within CONFIRM_MS goes through.
+    if (coldMinutes(target, t) !== null && !confirmed(pair, text, t)) { record(who, target, 'rejected', { reason: 'cache', length: text.length, pc: peer.name }); return { status: 'cold' }; }
     const saved = attachments.length ? await files.save(peer, attachments) : [];
     const body = formatMessage({ from: who, to: target, text, now: t, pc: peer.name, peerOnly, files: saved });
     const logged = () => record(who, target, 'queued', { length: text.length, pc: peer.name, ...(saved.length && { files: saved.length }), ...(config.logContent && { preview: oneLine(text, 120) }) });
@@ -360,7 +397,13 @@ ${note.trim()}` : '';
           queue.delete(key);
           const waiting = [];
           for (const [index, item] of slot.items.entries()) {
-            try { if (await attempt(slot.target, item.body) === 'sent') { settle(item.entry, 'delivered'); continue; } waiting.push(...slot.items.slice(index)); break; }
+            try {
+              const status = await attempt(slot.target, item.body);
+              if (status === 'sent') { settle(item.entry, 'delivered'); continue; }
+              // Busy when it was sent, cold by now: the sender is not there to ask its user any more, so it is not delivered.
+              if (status === 'cold') { settle(item.entry, 'failed', 'cache expired'); continue; }
+              waiting.push(...slot.items.slice(index)); break;
+            }
             catch (error) { settle(item.entry, 'failed', ['NOT_FOUND', 'REMOTE_DISCONNECTED', 'NOT_CONNECTED', 'REMOTE_OFF'].includes(error?.code) ? 'closed' : oneLine(error?.message, 120)); }
           }
           if (waiting.length) { const delay = Math.min(REMOTE_BACKOFF_MAX_MS, (slot.delay ?? PUMP_MS / 2) * 2); queue.set(key, { target: slot.target, items: waiting, delay, nextAt: now() + delay }); }

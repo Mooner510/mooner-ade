@@ -2790,7 +2790,10 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
     return Promise.all(value.map(async peer => {
       const chat = projects.get(peer.projectId)?.chats.get(peer.id), role = chat?.role?.() ?? '', orch = chat?.orch?.() ?? '';
       const own = role === 'orchestrator' ? await orchStore.config(orch).catch(() => null) : null;
-      return { ...peer, worktree: peerWorktree(chat), busTag: chat?.busTag?.() ?? '', role, orch, ...(own && { delegates: own.adeChats === 'delegate', finish: finishLine(effective(orchSettings, own).commit) }) };
+      // A Claude chat's prompt cache clock (its cache timer): the bus holds a message that would wake a chat whose cache ran out until the user says yes (bus.mjs coldMinutes).
+      const cache = chat?.agent === 'claude' ? chat.state().cache : null;
+      return { ...peer, worktree: peerWorktree(chat), busTag: chat?.busTag?.() ?? '', role, orch, ...(own && { delegates: own.adeChats === 'delegate', finish: finishLine(effective(orchSettings, own).commit) }),
+        ...(Number.isFinite(cache?.at) && Number.isFinite(cache?.ttl) && { cache: { at: cache.at, ttl: cache.ttl } }) };
     }));
   }
   // After the contract's filter (what a plugin may see), and only for the replies worth it on a phone's slow link (web/src/transport.ts asks).

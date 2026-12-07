@@ -229,7 +229,8 @@ test('small text files go to a chat of another PC: saved by that PC, named in th
   // To a chat on this PC, or a list that includes one, files are refused whole: nothing is sent.
   const local = pair([mine(), chat('codex-1', 'codex')], [theirs()], { remotePcs: {} }, { remotePcs: {} }, peerOnly);
   await assert.rejects(local.a.bus.send(me('claude-1'), { to: 'codex-1', message: 'x', files: [{ name: 'a.txt', text: 'x' }] }), { code: 'INVALID_INPUT' });
-  await assert.rejects(local.a.bus.send(me('claude-1'), { to: ['codex-1', 'codex-b'], message: 'x', files: [{ name: 'a.txt', text: 'x' }] }), { code: 'INVALID_INPUT' });
+  // A list with a chat of another PC is refused before the files are looked at: that chat is only messaged alone.
+  await assert.rejects(local.a.bus.send(me('claude-1'), { to: ['codex-1', 'codex-b'], message: 'x', files: [{ name: 'a.txt', text: 'x' }] }), { code: 'ONE_REMOTE_CHAT' });
   assert.equal(local.a.sends().length + local.b.sends().length, 0);
 });
 
