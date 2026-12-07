@@ -198,6 +198,16 @@ export function combosOverlap(a: string, b: string): boolean {
   const expand = (value: string) => ['ctrl', 'meta'].map(mod => normalizeCombo(value.replace('mod+', `${mod}+`)));
   return expand(a).some(value => expand(b).includes(value));
 }
+export function tabCloseBypassKey(commands: readonly { id: string; keys?: string }[]): string | undefined {
+  const keys = commands.find(command => command.id === 'closeTab')?.keys;
+  if (!keys) return;
+  // Keep the normal shortcut intact even when it already uses Shift.
+  const modifiers = normalizeCombo(keys).split('+').slice(0, -1);
+  const extra = ['shift', 'alt'].find(modifier => !modifiers.includes(modifier));
+  if (!extra) return;
+  const bypass = normalizeCombo(`${extra}+${keys}`);
+  if (!commands.some(command => command.keys && combosOverlap(command.keys, bypass))) return bypass;
+}
 export function showAppKey(overrides: Record<string, string> | undefined, id: string, mac = onMac()): string {
   const combo = appKey(overrides, id, mac);
   if (!combo) return ''; // a command with no key (no default on this platform, none chosen)

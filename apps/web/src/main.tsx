@@ -328,8 +328,8 @@ function TabMenu({ target, tabs, handle, onClose }: { target: TabMenuTarget; tab
   useFitMenu(ref, target.x, target.y);
   if (!tab || !handle) return null;
   const pane = tab.panes.find(item => item.id === target.paneId);
-  const item = (icon: IconName, label: string, run: () => void, keys?: string, disabled?: boolean) =>
-    <button role="menuitem" disabled={disabled} onClick={() => { onClose(); run(); }}><Icon name={icon} size={14} /><span className="menu-label">{label}</span>{keys && <MenuKeys keys={keys} />}</button>;
+  const item = (icon: IconName, label: string, run: (event: React.MouseEvent) => void, keys?: string, disabled?: boolean) =>
+    <button role="menuitem" disabled={disabled} onClick={event => { onClose(); run(event); }}><Icon name={icon} size={14} /><span className="menu-label">{label}</span>{keys && <MenuKeys keys={keys} />}</button>;
   const onKey = menuKeys(ref, onClose);
   return <><button className="context-dismiss" aria-label="메뉴 닫기" onClick={onClose} onContextMenu={event => { event.preventDefault(); onClose(); }} />
     <div ref={ref} className="menu tab-menu" role="menu" aria-label={`${pane?.label ?? tab.label} 메뉴`} onKeyDown={onKey}>
@@ -341,7 +341,7 @@ function TabMenu({ target, tabs, handle, onClose }: { target: TabMenuTarget; tab
       </>}
       {item('copy', '탭 ID 복사', () => copyText(tab.id))}
       {item('edit', '이름 바꾸기', () => handle.renameTab(tab.id), 'F2')}
-      {item('x', '탭 닫기', () => handle.closeTab(tab.id), pane ? undefined : 'Del')}
+      {item('x', '탭 닫기', event => handle.closeTab(tab.id, event.shiftKey), pane ? undefined : 'Del')}
     </div></>;
 }
 
@@ -1022,7 +1022,7 @@ function Shell() {
                   const box = (event.currentTarget as HTMLElement).getBoundingClientRect(), mouse = 'clientX' in event && event.clientX ? event : null;
                   setMenu({ x: mouse ? mouse.clientX : box.left + 24, y: mouse ? mouse.clientY : box.bottom, root: entry.root, tabId: tab.id, paneId });
                 };
-                // Keys on a focused sidebar row: F2 rename, Delete close (always asks first, like the X: a stray key must not close anything), Alt+↑/↓ move, Shift+F10 / menu key opens the menu.
+                // Keys on a focused sidebar row: F2 rename, Delete close, Alt+↑/↓ move, Shift+F10 / menu key opens the menu.
                 const rowKeys = (event: React.KeyboardEvent, onEnter: () => void, onDelete: () => void, paneId?: string) => {
                   const neighbour = item.tabs[tabIndex + (event.key === 'ArrowUp' ? -1 : 1)];
                   if (event.key === 'Enter' || event.key === ' ') onEnter();
@@ -1033,7 +1033,8 @@ function Shell() {
                   else return;
                   event.preventDefault();
                 };
-                const close = <button className="ptab-close" tabIndex={-1} aria-label={`${tab.label} 탭 닫기`} onClick={event => { event.stopPropagation(); owner()?.closeTab(tab.id, true); }}><Icon name="x" size={12} /></button>;
+                const closeTab = (event: { shiftKey: boolean }) => owner()?.closeTab(tab.id, event.shiftKey);
+                const close = <button className="ptab-close" tabIndex={-1} aria-label={`${tab.label} 탭 닫기`} onClick={event => { event.stopPropagation(); closeTab(event); }}><Icon name="x" size={12} /></button>;
                 const dragging = drag?.root === entry.root && drag.id === tab.id && !drag.pane;
                 const merging = drag?.root === entry.root && dropAt?.mode === 'merge' && dropAt.id === tab.id;
                 const dropHint = merging && <span className="drop-hint" aria-hidden="true">{drag?.pane ? '이 탭으로 옮기기' : '분할로 합치기'}</span>;
@@ -1054,17 +1055,17 @@ function Shell() {
                 const alert = (pane: { asking: boolean; attention: boolean }) => pane.asking ? <span className="question-alert" role="img" aria-label="응답 필요"><Icon name="alert" size={15} /></span> : pane.attention && <i className="attn-dot" aria-label="확인 필요" />;
                 if (!tab.panes.length) return <li key={tab.id} role="none" className={`${dragging ? 'dragging' : ''} ${merging ? 'drop-merge' : ''}`} {...dnd}>
                   <div role="treeitem" aria-selected={on} {...treeItem(`t:${entry.root}\t${tab.id}`, 2)} className={`folder-tab ${on ? 'active' : ''}`} data-kind={tab.kind} data-agent={tab.agent} data-agent-state={state(tab)}
-                    onClick={select} onKeyDown={event => rowKeys(event, select, () => owner()?.closeTab(tab.id, true))} onContextMenu={event => openMenu(event)}
-                    onDoubleClick={() => owner()?.renameTab(tab.id)} onAuxClick={event => { if (event.button === 1) owner()?.closeTab(tab.id); }}>
+                    onClick={select} onKeyDown={event => rowKeys(event, select, () => { if (!event.repeat) closeTab(event); })} onContextMenu={event => openMenu(event)}
+                    onDoubleClick={() => owner()?.renameTab(tab.id)} onAuxClick={event => { if (event.button === 1) closeTab(event); }}>
                     <span className="folder-tab-mark" aria-hidden="true"><Icon name={tab.kind === 'launcher' ? 'plus' : tab.agent || (tab.kind === 'chat' ? 'claude' : 'terminal')} size={13} />{tab.kind === 'chat' && <span className="mark-chat"><Icon name="chat" size={9} /></span>}</span><span className="folder-tab-label" data-tip-overflow="">{tab.label}</span>{on && trail(tab)}{tab.worktree && <WorktreeRowMark mark={tab.worktree} />}
                     {!on && settings.cacheTimer && tab.cache && <CacheTimer cache={tab.cache} working={tab.working} warn={settings.cacheWarn} quiet />}
                     {alert(tab)}{close}
                   </div>{dropHint}</li>;
                 // A split tab: a header that drags the whole tab, and one row per terminal that drags just that terminal.
                 return <li key={tab.id} role="none" className={`folder-group ${on ? 'active' : ''} ${dragging ? 'dragging' : ''} ${merging ? 'drop-merge' : ''}`} {...dnd}
-                  onAuxClick={event => { if (event.button === 1) owner()?.closeTab(tab.id); }}>
+                  onAuxClick={event => { if (event.button === 1) closeTab(event); }}>
                   <div role="treeitem" aria-selected={on} aria-expanded {...treeItem(`t:${entry.root}\t${tab.id}`, 2)} className="group-head"
-                    onClick={select} onKeyDown={event => rowKeys(event, select, () => owner()?.closeTab(tab.id, true))} onContextMenu={event => openMenu(event)} onDoubleClick={() => owner()?.renameTab(tab.id)}>
+                    onClick={select} onKeyDown={event => rowKeys(event, select, () => { if (!event.repeat) closeTab(event); })} onContextMenu={event => openMenu(event)} onDoubleClick={() => owner()?.renameTab(tab.id)}>
                     <span className="folder-tab-mark" aria-hidden="true"><Icon name="layers" size={13} /></span><span className="folder-tab-label" data-tip-overflow="">{tab.label}</span><small className="group-count">{tab.panes.length}</small>{close}
                   </div>
                   <ul className="group-panes" role="group" aria-label={`분할 ${tab.panes.length}개`}>

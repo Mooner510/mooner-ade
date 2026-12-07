@@ -198,6 +198,33 @@ async function main() {
   await until(`fetch('/api/snapshot', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectId: window.e2eProjectId }) }).then(response => response.json()).then(state => state.ui.paneTabs?.length === 2)`, 'layout saved');
   await send('Page.reload');
   await until(`document.querySelector('main.app:not([hidden])')?.querySelectorAll('.tab-page').length === 2`, 'layout restored after reload');
+  const tabCount = `document.querySelector('main.app:not([hidden])')?.querySelectorAll('.tab-page').length`;
+  const openExtraTab = async () => {
+    await evaluate(`${visible('button[aria-label="새 터미널 탭"]')}.click()`);
+    await until(`${tabCount} === 3 && document.querySelector('.folder-tab.active .ptab-close')`, 'empty tab and sidebar close button');
+  };
+  const confirmClose = `document.querySelector('.quick .quick-note')?.textContent.includes('Shift를 누른 채')`;
+  const cancelClose = async () => {
+    await until(confirmClose, 'tab close confirmation and Shift hint');
+    await evaluate(`[...document.querySelectorAll('.quick [role="option"]')].find(option => option.textContent === '취소').click()`);
+    assert.equal(await evaluate(tabCount), 3, 'cancel leaves the tab open');
+  };
+  await openExtraTab();
+  await evaluate(`document.querySelector('.folder-tab.active .ptab-close').click()`);
+  await cancelClose();
+  await evaluate(`document.querySelector('.folder-tab.active .ptab-close').dispatchEvent(new MouseEvent('click', {bubbles:true, shiftKey:true}))`);
+  await until(`${tabCount} === 2 && !document.querySelector('.quick')`, 'Shift-click closes without confirmation');
+
+  await openExtraTab();
+  const closeKey = async bypass => evaluate(`(() => {
+    const mac = /Mac/.test(navigator.platform);
+    window.dispatchEvent(new KeyboardEvent('keydown', { code:'KeyW', key:'w', metaKey:mac, ctrlKey:!mac, shiftKey:!mac || ${bypass}, altKey:!mac && ${bypass} }));
+  })()`);
+  await closeKey(false);
+  await cancelClose();
+  await closeKey(true);
+  await until(`${tabCount} === 2 && !document.querySelector('.quick')`, 'modified shortcut closes without confirmation');
+  console.log('e2e: tab close confirmation, cancel, sidebar Shift-click and keyboard bypass passed');
   assert.deepEqual(problems, [], `browser errors: ${problems.join('\n')}`);
   await new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['--test', 'tests/sidebar-drag.test.mjs'], { cwd: root, env: { ...process.env, ADE_TEST_CDP: endpoint }, stdio: 'inherit' });
