@@ -428,9 +428,13 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   // Chat chips, the sidebar picker and the project tree share the same open menu.
   // Like a link, only the visible project answers a click.
   const askOpen = async (target: OpenTarget) => {
+    // A remote device cannot see this computer's screen: its editors, browser, default program and file manager would open out of sight, so only ADE (here) and the path are offered.
+    type Resolved = { path: string; open?: { browser: boolean; program: boolean }; editor?: { file: string; folder?: string } };
     const [{ ides, fileManager }, { path, editor, open }] = await Promise.all([
-      ideList().catch(() => ({ ides: [] as IdeInfo[], fileManager: '파일 관리자' })),
-      call<{ path: string; open?: { browser: boolean; program: boolean }; editor?: { file: string; folder?: string } }>('ide/resolve', { path: target.path, chatId: target.chatId, editor: !target.folder })
+      isRemote ? { ides: [] as IdeInfo[], fileManager: '' } : ideList().catch(() => ({ ides: [] as IdeInfo[], fileManager: '파일 관리자' })),
+      // A device paired for viewing may not ask the PC to find the file (`ide/resolve`): the menu then only offers the path.
+      can('ide/resolve') ? call<Resolved>('ide/resolve', { path: target.path, chatId: target.chatId, editor: !target.folder })
+        : Promise.resolve<Resolved>({ path: target.path })
     ]);
     const inAde = editor?.file && !readOnly && can('files/read') && (!editor.folder || !isRemote) ? editor : undefined;
     const last = lastIde(), where = target.line ? `${path}:${target.line}` : path, kind = target.folder ? '폴더를' : '파일을';
@@ -438,9 +442,9 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
 ${where}`, [
       ...(inAde ? [{ id: 'ade', label: 'ADE에서 열기', icon: 'fileOpen' as const, divider: true }] : []),
       ...byLastUsed(ides).map(ide => ({ id: `ide:${ide.id}`, label: `${ide.label}에서 열기`, icon: ideIcon(ide), ...(ide.id === last && { detail: '마지막 사용' }) })),
-      ...(open?.browser ? [{ id: 'browser', label: '브라우저에서 열기', icon: 'globe' as const }] : []),
-      ...(open?.program ? [{ id: 'default', label: '기본 프로그램으로 열기', icon: 'externalLink' as const }] : []),
-      { id: 'files', label: `${fileManager}에서 ${target.folder ? '폴더' : '위치'} 열기`, icon: 'folderOpen' },
+      ...(!isRemote && open?.browser ? [{ id: 'browser', label: '브라우저에서 열기', icon: 'globe' as const }] : []),
+      ...(!isRemote && open?.program ? [{ id: 'default', label: '기본 프로그램으로 열기', icon: 'externalLink' as const }] : []),
+      ...(!isRemote ? [{ id: 'files', label: `${fileManager}에서 ${target.folder ? '폴더' : '위치'} 열기`, icon: 'folderOpen' as const }] : []),
       { id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]);
     if (choice === 'ade' && inAde) {
       const location = { line: target.line, column: target.column };

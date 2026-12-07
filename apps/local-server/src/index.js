@@ -2796,7 +2796,7 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
   if (CACHED_ACTIONS.has(action) && typeof request.cache === 'string') return cachedReply(result, request);
   return GZIP_ACTIONS.has(action) ? gzipReply(result, request) : result;
 }
-const GZIP_ACTIONS = new Set(['chat/open', 'chat/history', 'chat/blocks', 'chat/tool-output', 'chat/sessions', 'files/list', 'files/read', 'git/log']);
+const GZIP_ACTIONS = new Set(['chat/open', 'chat/history', 'chat/blocks', 'chat/tool-output', 'chat/sessions', 'files/list', 'files/read', 'git/log', 'chat/turn-file']);
 
 function pluginWorkspace(message) {
   const { plugin, op, session, apiVersion, generation } = message;
