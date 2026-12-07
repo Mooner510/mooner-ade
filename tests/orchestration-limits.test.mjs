@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { groupLimit } from '../apps/local-server/src/orchestration/limits.js';
 import { orchConfig, patchConfig, orchestrationSettings } from '../apps/local-server/src/orchestration/settings.js';
 import { toolsFor } from '../apps/local-server/src/orchestration/tools.js';
-import { ORCHESTRATOR_PROMPT } from '../apps/local-server/src/chat-prompt.js';
+import { ORCHESTRATOR_PROMPT, RUNNER_PROMPT } from '../apps/local-server/src/chat-prompt.js';
 import { isOrchEvent, orchNotice } from '../apps/web/src/orchestration/notify.ts';
 import { orchRig } from './orchestration-helpers.mjs';
 
@@ -229,4 +229,115 @@ test('a stop is not carried by an orchestrator that is gone, and a restart keeps
   r.usage.set('claude:cli', reading(r, 1));
   await r.limits.tick();
   assert.deepEqual((await r.store.ledger(r.entry.id)).limit.stops.length, 1, 'an archived orchestrator is not looked at');
+});
+
+test('a plan window that fills is told to the orchestrator once per level and period', async t => {
+  const r = await orchRig(t);
+  const told = () => r.chat.sent.flatMap(item => item.text.split(String.fromCharCode(10))).filter(line => /plan window of account/.test(line));
+  r.usage.set('claude:cli', reading(r, 20, 50));
+  const first = await r.call('runner_start', { project: r.allowed, task: '여유' });
+  await r.fire();
+  assert.equal(told().length, 0, 'below the first level nothing is said');
+  r.usage.set('claude:cli', reading(r, 20, 72));
+  await r.limits.tick(); await r.fire();
+  assert.equal(told().length, 1);
+  assert.match(told()[0], /the 주간 plan window of account claude:cli is 72% used, resets at \d{4}-/);
+  assert.match(told()[0], /no runner on a stronger model or a higher effort than its task needs/);
+  assert.match(told()[0], /queue_add when_reset/);
+  assert.doesNotMatch(told()[0], /nearly used up/);
+  // The same level is not said again; a higher one is, once.
+  r.usage.set('claude:cli', reading(r, 20, 80));
+  await r.limits.tick(); await r.fire();
+  assert.equal(told().length, 1);
+  r.usage.set('claude:cli', reading(r, 20, 91));
+  await r.limits.tick(); await r.fire();
+  assert.equal(told().length, 2);
+  assert.match(told()[1], /91% used.*nearly used up: start only what cannot wait/);
+  await r.limits.tick(); await r.fire();
+  assert.equal(told().length, 2);
+  // The window resets and fills again: told again. Another window of the same account is told by itself.
+  r.usage.set('claude:cli', reading(r, 20, 10));
+  await r.limits.tick();
+  r.usage.set('claude:cli', reading(r, 75, 71));
+  await r.limits.tick(); await r.fire();
+  assert.deepEqual(told().slice(2).map(line => line.match(/the (\S+) plan window/)[1]).sort(), ['5시간', '주간']);
+  // It is a notice, not a stop: nothing is held back by it.
+  assert.deepEqual(await stops(r), []);
+  assert.equal((await r.call('runner_send', { runner: first.runner, message: '계속' })).runner ?? first.runner, first.runner);
+});
+
+test('a reading the provider could not renew is said to be old, and a running turn counts in what a runner cost', async t => {
+  const r = await orchRig(t);
+  r.usage.set('claude:cli', reading(r, 30, 60));
+  assert.equal((await r.call('usage', { agent: 'claude' })).accounts[0].stale, undefined, 'a clean reading is not marked');
+  r.usage.set('claude:cli', { ...reading(r, 30, 60), error: '사용량 조회 한도에 걸렸습니다.', readAt: r.now() - 7 * 60_000 });
+  const [plan] = (await r.call('usage', { agent: 'claude' })).accounts;
+  assert.equal(plan.stale, true); assert.equal(plan.readMinutesAgo, 7);
+  assert.match(plan.note, /these numbers are 7 minutes old: the provider did not answer this time.*at least this high and may be higher/);
+  assert.deepEqual(plan.windows.map(item => item.usedPercent), [30, 60], 'the numbers stay, flagged');
+  r.usage.set('claude:cli', { windows: [], error: 'timeout' });
+  const [none] = (await r.call('usage', { agent: 'claude' })).accounts;
+  assert.equal(none.stale, undefined, 'no numbers at all is a different thing: nothing old is shown');
+
+  // A rule over the cost of all runners looks at the turn in flight too, not only at the turns that ended.
+  r.usage.set('claude:cli', reading(r, 10, 10));
+  await r.route('orch/config/set', { id: r.entry.id, config: { limit: { cost: 10 } } });
+  const runner = await r.call('runner_start', { project: r.allowed, task: '길게' }), chat = chatOf(r, runner.runner);
+  chat.work(); chat.cost.usd = 4; chat.cost.live = 5;
+  await r.limits.tick();
+  assert.deepEqual(await stops(r), [], '$9 of $10');
+  chat.cost.live = 6.5;
+  await r.limits.tick();
+  assert.deepEqual((await stops(r)).map(stop => stop[0]), ['cost']);
+  assert.equal(chat.interrupted, 1);
+  const overview = await r.call('overview');
+  assert.equal(overview.runners.find(item => item.id === runner.runner).costUsd, 10.5, 'the board and overview show the same running total');
+});
+
+test('fable needs a reason like opus, also where the user\'s runner default is already that strong', async t => {
+  const r = await orchRig(t);
+  await assert.rejects(r.call('runner_start', { project: r.allowed, task: 'x', model: 'claude-fable-5-2' }), { code: 'INVALID_INPUT', message: /claude-fable-5-2 costs several times the default/ });
+  r.settings.runnerModel = { claude: { model: 'fable', effort: 'medium' }, codex: { model: '', effort: 'medium' } };
+  await assert.rejects(r.call('runner_start', { project: r.allowed, task: 'x', model: 'fable' }), { code: 'INVALID_INPUT', message: /fable costs several times the default/ }, 'not above that default, still costly');
+  await r.call('runner_start', { project: r.allowed, task: 'x', model: 'fable', reason: '끝을 알 수 없는 설계' });
+  await r.call('runner_start', { project: r.allowed, task: 'x', model: 'sonnet', effort: 'low' }); // cheaper: no reason
+  // The spending principle and the rule for subagents are said where each reads them (docs/ORCHESTRATOR.md "사용량과 크레딧").
+  assert.match(ORCHESTRATOR_PROMPT, /Spend only what the work needs: start at the lowest agent, model and effort that can do the task and go up only on evidence/);
+  assert.match(ORCHESTRATOR_PROMPT, /a model the user's words or a project's rules name for them is the most they may use, not a quota/);
+  assert.match(RUNNER_PROMPT, /Subagents cost like runners[^\n]*cheapest model that does its part[^\n]*at most three running at once/);
+});
+
+test('a runner has a budget from its start; spending it stops the runner, tells the orchestrator what went, and a raise lets it go on', async t => {
+  const r = await orchRig(t);
+  const first = await r.call('runner_start', { project: r.allowed, task: '기본' });
+  assert.deepEqual(first.budget, { usd: 20, capUsd: 20 }, 'a start without a budget gets the default');
+  const short = await r.call('runner_start', { project: r.allowed, task: '짧게', budget_usd: 5 });
+  assert.deepEqual(short.budget, { usd: 5, capUsd: 5 });
+  for (const wrong of [0, -1, 'x', 100_000]) await assert.rejects(r.call('runner_start', { project: r.allowed, task: '잘못', budget_usd: wrong }), { code: 'INVALID_INPUT', message: /budget_usd/ });
+  assert.equal((await r.call('overview')).limits.budgetStart, 20);
+
+  // The budget counts from now on, and the turn in flight counts too: a long turn that fans out is stopped inside the turn, not after it.
+  const chat = chatOf(r, short.runner);
+  chat.cost.usd = 3; chat.cost.live = 1.5;
+  const mine = async () => (await r.call('overview')).runners.find(item => item.id === short.runner);
+  assert.deepEqual((await mine()).budget, { capUsd: 5, leftUsd: 0.5 });
+  chat.cost.live = 2.4; chat.limitStop('비용 $5.00');
+  assert.equal((await mine()).budget.reached, true);
+  r.runners.onChatEvent(r.projectAt(r.allowed).id, short.runner, { kind: 'result', status: 'interrupted' });
+  await r.settled(); await r.fire();
+  const told = r.chat.sent.map(item => item.text).filter(text => /its budget of \$5\.00/.test(text)).at(-1) ?? '';
+  assert.match(told, /was stopped: its budget of \$5\.00 \(counted from \d{4}-[^)]*\) is spent, \$5\.40 in all over \d+ turns/);
+  assert.match(told, /Read its last messages \(runner_read\)[^]*runner_set budget_usd, then runner_send[^]*Never raise it without having read what it did/);
+
+  // Nothing is sent to it until the one who gave the work gives more, here or with runner_set.
+  await assert.rejects(r.call('runner_send', { runner: short.runner, message: '계속' }), { code: 'BUDGET_REACHED', message: /runner_read[^]*budget_usd/ });
+  const more = await r.call('runner_set', { runner: short.runner, budget_usd: 4 });
+  assert.deepEqual(more.budget, { usd: 4, capUsd: 9.4 }, 'counted from what it has cost now');
+  assert.equal((await r.call('runner_send', { runner: short.runner, message: '계속' })).status, 'sent');
+  // A runner that already has a budget keeps it on a plain message; one asked for more gets it from now on.
+  chat.limits = 0;
+  await r.call('runner_send', { runner: short.runner, message: '또' });
+  assert.equal(chat.limits, 0);
+  assert.deepEqual((await r.call('runner_send', { runner: short.runner, message: '더', budget_usd: 2 })).budget, { usd: 2, capUsd: 7.4 }, 'always from what it has cost now');
+  await assert.rejects(r.call('runner_set', { runner: short.runner }), { code: 'INVALID_INPUT', message: /budget_usd/ });
 });

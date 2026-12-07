@@ -45,8 +45,8 @@ function AccountChip({ account, runners, colors, style, panel, loading, meters }
   const lines = chipWindows(account.windows, { meters: meters.meters[account.agent], sessionOn: account.agent !== 'claude' || meters.claudeSession }), subscription = account.billing === 'subscription';
   const named = account.account !== 'cli';
   const spent = account.credit?.spentUsd ?? 0, cap = account.credit?.capUsd;
-  const warn = subscription ? !lines.length || Boolean(account.stopped?.length) : !account.credit?.allowed;
-  return <button type="button" className={`stat usage ${warn ? 'warn' : ''}`} data-usage-style={style} popoverTarget={panel} aria-label={`${account.name} 사용량 상세 보기`} title={runners ? `${account.name}, 러너 ${runners}개가 쓰는 중` : account.name} aria-busy={loading}>
+  const warn = subscription ? !lines.length || Boolean(account.stopped?.length) || account.stale === true : !account.credit?.allowed;
+  return <button type="button" className={`stat usage ${warn ? 'warn' : ''}`} data-usage-style={style} popoverTarget={panel} aria-label={`${account.name} 사용량 상세 보기`} title={`${runners ? `${account.name}, 러너 ${runners}개가 쓰는 중` : account.name}${account.stale ? `, ${account.readMinutesAgo ?? 0}분 전에 읽은 값(지금은 더 높을 수 있어요)` : ''}`} aria-busy={loading}>
     <Icon name={account.agent} size={13} />{named && <small className="usage-account-name">{account.name}</small>}
     {!subscription ? <span className="usage-window"><small>크레딧</small>{account.credit?.allowed ? `${money(spent)}${cap ? ` / ${money(cap)}` : ''}` : '금지'}</span>
       : !lines.length ? <span className="usage-window" title={account.error ?? account.note ?? '사용량을 읽지 못했어요'}>—</span>
@@ -66,6 +66,7 @@ function UsagePanel({ usage, loading, onRefresh, use }: { usage: OrchUsage | nul
         <small>{line.leftPercent}% 남음{line.resetsAt ? `, ${resetText(line)} 후 초기화, ${new Date(line.resetsAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}` : ''}</small>
       </div>)}
       {account.billing !== 'subscription' && <p className="usage-note">{account.credit?.allowed ? `API 키, 쓴 비용 ${money(account.credit.spentUsd ?? 0)}${account.credit.capUsd ? ` / 상한 ${money(account.credit.capUsd)}` : ''}` : 'API 키, 설정에서 크레딧을 허용하지 않았어요.'}</p>}
+      {account.stale && <p className="usage-note warn">{account.readMinutesAgo ?? 0}분 전에 읽은 값이에요. 제공자가 지금은 답하지 않아 실제 사용량은 이보다 높을 수 있어요.</p>}
       {account.billing === 'subscription' && !account.windows?.length && <p className="usage-note">{account.error ?? account.note ?? '플랜 한도를 알 수 없어요.'}</p>}
       {account.stopped?.map(rule => <p key={rule} className="usage-note warn">{rule}</p>)}
     </section>)}

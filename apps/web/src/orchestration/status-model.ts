@@ -6,6 +6,8 @@ export type UsageWindowLine = { window: string; key?: string; usedPercent: numbe
 export type UsageAccount = {
   agent: 'claude' | 'codex' | 'cursor' | 'grok'; account: string; name: string; default?: boolean; billing: string; plan?: string; windows?: UsageWindowLine[];
   credit?: { allowed: boolean; capUsd?: number; spentUsd?: number }; error?: string; note?: string; stopped?: string[];
+  // stale: the provider did not answer this time, so the windows are the last good reading (readMinutesAgo old): the real use is at least that high.
+  stale?: boolean; readMinutesAgo?: number;
 };
 export type OrchUsage = { accounts: UsageAccount[]; stops?: { scope: string; rule: string }[] };
 

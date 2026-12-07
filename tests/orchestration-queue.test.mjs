@@ -258,3 +258,37 @@ test('queue_merge puts two waiting starts of one project into one job without lo
   await assert.rejects(r.call('queue_merge', { job: second.job, into_job: first.job }), { code: 'NOT_FOUND' }, 'a folded job cannot be merged again');
   assert.match(ORCHESTRATOR_PROMPT, /queue_merge/);
 });
+
+
+test('raising the number of runners starts the starts that wait for a place at once, from the tool and from the window', async t => {
+  // (The ledger is read while it is waited for, not the queue file: a read of it while ADE writes it fails the rename on Windows.)
+  const r = await orchRig(t, { maxActive: 1 });
+  const count = async () => (await r.store.ledger(r.entry.id)).runners.length;
+  const placed = async n => { await r.until(async () => await count() >= n); assert.equal(await count(), n); };
+  await r.call('runner_start', { project: r.allowed, task: '자리를 차지', new_task: { title: '먼저' } });
+  const waits = await r.call('runner_start', { project: r.allowed, task: '나중 일', new_task: { title: '나중 할 일' } });
+  assert.equal(waits.queued, true);
+  assert.equal(await count(), 1);
+  // The orchestrator raised its own limit at the user's word: no ten minutes of waiting.
+  await r.call('runner_limits', { max_active: 2 });
+  await placed(2);
+
+  // The user raises it in the orchestrator's settings: the same.
+  const third = await r.call('runner_start', { project: r.allowed, task: '셋째 일', new_task: { title: '셋째' } });
+  assert.equal(third.queued, true);
+  await r.route('orch/config/set', { id: r.entry.id, config: { runners: { maxActive: 3, keepDays: 7 } } });
+  await placed(3);
+  // The start that was just placed is still writing its files: let it finish before the folder is removed.
+  await r.settled();
+});
+
+test('raising the number of runners in the app-wide settings starts the starts that wait, for every orchestrator', async t => {
+  const r = await orchRig(t, { maxActive: 1 });
+  const count = async () => (await r.store.ledger(r.entry.id)).runners.length;
+  await r.call('runner_start', { project: r.allowed, task: '자리를 차지', new_task: { title: '먼저' } });
+  assert.equal((await r.call('runner_start', { project: r.allowed, task: '나중 일', new_task: { title: '나중 할 일' } })).queued, true);
+  await r.route('orch/settings/set', { settings: { runners: { maxActive: 2, keepDays: 7 } } });
+  await r.until(async () => await count() >= 2);
+  assert.equal(await count(), 2);
+  await r.settled();
+});

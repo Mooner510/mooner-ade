@@ -22,9 +22,13 @@
 import { fault } from '../files.js';
 import { evaluateLimit, normalizeLimit, ruleLabel, WINDOWS } from '../chat-limit.js';
 import { defineTool } from './tools.js';
+import { spentBy } from './runners.js';
 
 const AGENTS = ['claude', 'codex', 'grok', 'cursor'], OPTIONS = { cost: true, windows: Object.keys(WINDOWS) }, BUSY = ['working', 'attention'];
 const HOLD_MS = 3_600_000, KEEP_MS = 6 * 3_600_000, READ_MS = 5000;
+// A plan window this full is told to the orchestrator once per level and period (a notice, never a stop: only the user's own rules stop work).
+// Measured: a weekly window went from 7% to 85% and a Fable one from 2% to 93% in about six hours, and nothing told the orchestrator on the way.
+const WARN_AT = [70, 90];
 // A rule in the words an agent reads (`rule`) and in the user's (`label`, chat-limit.js ruleLabel).
 const said = (kind, rule) => ({ rule: kind === 'cost' ? `cost limit $${rule.toFixed(2)}` : `${rule.window} window ${kind === 'usage' ? 'usage' : 'share'} ${rule.percent}%`, label: ruleLabel(kind, rule) });
 const money = value => `$${value.toFixed(2)}`;
@@ -67,8 +71,9 @@ export function createLimits({ store, host, now = Date.now, setTimer = setTimeou
     return Promise.race([Promise.resolve().then(() => host.usage(agent, id, { force })).catch(error => ({ windows: [], error: error.message })), late]).finally(() => clearTimer(timer));
   };
   const key = (agent, id) => `${agent}:${id}`;
-  // What a runner has cost: its line in the ledger is written when a turn ends, its chat knows the running turn too.
-  const costOf = runner => Math.max(runner.costUsd ?? 0, Number(host.chat(runner.projectId, runner.chatId)?.state().costUsd) || 0);
+  // What a runner has cost (runners.js spentBy): the turns that ended and an estimate of the one in flight, subagents included. A long turn of a
+  // runner that fans out is where the money goes, so a rule must not wait for it to end.
+  const costOf = runner => spentBy(runner, host.chat(runner.projectId, runner.chatId)?.state());
   const month = at => { const date = new Date(at); return date.getFullYear() * 12 + date.getMonth(); };
   // What every orchestrator's runners spent on an API key account this month: the cap on such an account is ADE's own count.
   async function keySpend(agent, id) {
@@ -88,7 +93,7 @@ export function createLimits({ store, host, now = Date.now, setTimer = setTimeou
     // An account that is stopped stays looked at until its rule no longer holds, with or without a runner on it.
     for (const stop of stopsOf(ledger)) if (stop.scope !== 'all') inUse.set(stop.scope, { agent: stop.scope.slice(0, stop.scope.indexOf(':')), id: stop.scope.slice(stop.scope.indexOf(':') + 1) });
     if (also) inUse.set(key(also.agent, also.id), also);
-    const hits = [], base = { ...ledger.limit?.base };
+    const hits = [], warnings = [], base = { ...ledger.limit?.base };
     const total = members.reduce((sum, runner) => sum + costOf(runner), 0) + (Number(await host.orchestratorCost?.(orchId)) || 0);
     if (limit?.cost && total >= limit.cost) hits.push({ id: 'cost', scope: 'all', ...said('cost', limit.cost) });
     for (const [name, account] of inUse) {
@@ -119,6 +124,13 @@ export function createLimits({ store, host, now = Date.now, setTimer = setTimeou
           hits.push({ id: `credit:${name}`, scope: name, rule: 'extra usage is being spent (credit not allowed)', label: '추가 사용량 발생, 크레딧 허용 안 함', resetsAt: base[`hold:${name}`] });
         }
       } else if (allowed.capUsd > 0 && extra !== null && extra >= allowed.capUsd) hits.push({ id: `credit:${name}`, scope: name, rule: `credit cap ${money(allowed.capUsd)}`, label: `크레딧 상한 ${money(allowed.capUsd)}` });
+      // A window that crossed a level since the last look (and every first look at one already over it) is told once; a new period starts it again.
+      for (const item of windows ?? []) {
+        if (!Number.isFinite(item.percent)) continue;
+        const id = `warn:${name}:${item.key}`, level = WARN_AT.filter(at => item.percent >= at).at(-1) ?? 0, seen = base[id] ?? 0;
+        if (level > seen) warnings.push({ name, item, level });
+        if (level) base[id] = Math.max(level, seen); else delete base[id];
+      }
       // The orchestrator's window rules apply to every account it uses; an account's own rules come on top.
       for (const [id, rule, cost] of [[`group:${name}`, limit && { share: limit.share, usage: limit.usage }, undefined], [`own:${name}`, own, spent]]) {
         if (!rule || (!rule.share && !rule.usage && !rule.cost)) continue;
@@ -127,11 +139,11 @@ export function createLimits({ store, host, now = Date.now, setTimer = setTimeou
         if (result.hit) hits.push({ id, scope: name, ...said(result.hit.kind, rule[result.hit.kind]), ...(result.hit.resetsAt && { resetsAt: result.hit.resetsAt }) });
       }
     }
-    return { entry, ledger, hits: hits.filter((hit, index) => hits.findIndex(other => other.id === hit.id) === index), base };
+    return { entry, ledger, hits: hits.filter((hit, index) => hits.findIndex(other => other.id === hit.id) === index), base, warnings };
   }
   // The ledger follows what `evaluate` found: new stops interrupt and are told, ended ones are told too.
   async function settle(orchId, options) {
-    const { entry, ledger, hits, base } = await evaluate(orchId, options);
+    const { entry, ledger, hits, base, warnings } = await evaluate(orchId, options);
     if (!entry || entry.archivedAt) return [];
     const before = stopsOf(ledger), fresh = hits.filter(hit => !before.some(stop => stop.id === hit.id)), ended = before.filter(stop => !hits.some(hit => hit.id === stop.id));
     const next = [...before.filter(stop => hits.some(hit => hit.id === stop.id)), ...fresh.map(hit => ({ ...hit, at: now() }))];
@@ -146,6 +158,10 @@ export function createLimits({ store, host, now = Date.now, setTimer = setTimeou
     for (const stop of ended) {
       await store.journal(orchId, { kind: 'limit_clear', id: stop.id, scope: stop.scope, rule: stop.rule });
       host.note(orchId, `limit\0${stop.id}`, `the spending rule "${stop.rule}"${stop.scope === 'all' ? '' : ` on account ${stop.scope}`} no longer holds: runners${stop.scope === 'all' ? '' : ' on that account'} take work again.`);
+    }
+    for (const { name, item, level } of warnings) {
+      const at = item.resetsAt > now() ? `, resets at ${iso(item.resetsAt)}` : '';
+      host.note(orchId, `usage\0${name}:${item.key}`, `the ${item.label ?? item.key} plan window of account ${name} is ${Math.round(item.percent)}% used${at}. From here spend by what is left: start no runner on a stronger model or a higher effort than its task needs (a window this full is not the place for opus, fable or xhigh), keep fewer runners working at once, and have runners use the cheapest model for reading and collecting. When the rest of the work will not fit, tell the user in one line and queue what can wait for the reset (queue_add when_reset). Only the user can change what is allowed.${level >= 90 ? ' This window is nearly used up: start only what cannot wait.' : ''}`);
     }
     if (ended.length && !fresh.length) host.changed();
     return next;
@@ -162,8 +178,13 @@ export function createLimits({ store, host, now = Date.now, setTimer = setTimeou
         if (paid) Object.assign(line, { credit: allowed.allow ? { allowed: true, ...(allowed.capUsd > 0 && { capUsd: allowed.capUsd, spentUsd: Math.round(await keySpend(agent, account.id) * 100) / 100 }) } : { allowed: false } });
         else {
           const reading = await read(agent, account.id, args.fresh === true), extra = creditUsed(reading);
+          // The provider limits how often it is asked: after a refusal or a timeout the last good reading comes back, in the same shape. Said here,
+          // it is not taken for the present (measured: the orchestrator judged by numbers that were lower than the real use).
+          const old = reading.readAt ? Math.max(0, Math.round((now() - reading.readAt) / 60_000)) : null, stale = Boolean(reading.error) && Boolean(reading.windows?.length);
           Object.assign(line, { ...(reading.plan && { plan: reading.plan }), windows: (reading.windows ?? []).map(item => ({ window: item.label ?? item.key, key: item.key, usedPercent: item.percent, leftPercent: Math.max(0, 100 - item.percent), ...(item.resetsAt && { resetsAt: iso(item.resetsAt), resetsInMinutes: Math.max(0, Math.round((item.resetsAt - now()) / 60_000)) }) })),
-            credit: { allowed: allowed.allow, ...(allowed.allow && allowed.capUsd > 0 && { capUsd: allowed.capUsd }), ...(extra !== null && { spentUsd: extra }) }, ...(reading.error && { error: clip(reading.error, 200) }), ...(!reading.windows?.length && !reading.error && { note: 'no plan numbers are known for this account' }) });
+            credit: { allowed: allowed.allow, ...(allowed.allow && allowed.capUsd > 0 && { capUsd: allowed.capUsd }), ...(extra !== null && { spentUsd: extra }) }, ...(reading.error && { error: clip(reading.error, 200) }), ...(old !== null && old >= 1 && { readMinutesAgo: old }),
+            ...(stale && { stale: true, note: `these numbers are ${old === null ? 'older' : `${old} minutes old`}: the provider did not answer this time (${clip(reading.error, 80)}), so the real use is at least this high and may be higher` }),
+            ...(!reading.windows?.length && !reading.error && { note: 'no plan numbers are known for this account' }) });
         }
         if (stop.length) line.stopped = stop.map(item => item.rule);
         out.push(line);

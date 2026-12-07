@@ -41,6 +41,10 @@ function handover(tag, root, adopted) {
 }
 
 export function createOrchRoutes({ store, host, inbox, ledger: board, runners, reports, notes, claims, queue, limits }) {
+  // The user raised the number of runners (a setting, or an orchestrator's own): the starts that wait for a place run now instead of at their next look,
+  // which was ten minutes away (measured: two starts waited after the limit was raised until the orchestrator cancelled and started them again).
+  // Nothing happens for an orchestrator with no waiting start, and one that still has no place leaves them waiting.
+  const placesMayBeFree = async only => { try { for (const entry of only ? [{ id: only }] : await store.list()) await queue?.slotFreed?.(entry.id); } catch { /* the next look finds them */ } };
   // A project the window names for its notes: one of the orchestrator's own, or one its runners work in (the board lists exactly these).
   async function projectOf(id, requested) {
     const wanted = text(requested, '프로젝트 경로', 1024), config = await store.config(id), ledger = await store.ledger(id);
@@ -72,7 +76,7 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
   return async function orchRoute(action, input, plugin) {
     if (plugin && plugin !== REMOTE) throw fault('FORBIDDEN', '플러그인은 이 작업을 할 수 없습니다.', 403);
     if (action === 'orch/state') return overview();
-    if (action === 'orch/settings/set') { await host.setSettings(input.settings); return { settings: host.settings() }; }
+    if (action === 'orch/settings/set') { await host.setSettings(input.settings); placesMayBeFree(); return { settings: host.settings() }; }
     // A proposal for the dev folders (discover.js); nothing is saved until the window sends the confirmed list as a setting.
     if (action === 'orch/dev-folders') return { candidates: await host.devFolders() };
     if (action === 'orch/create') {
@@ -139,6 +143,7 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     if (action === 'orch/config/set') {
       const config = await store.setConfig(id, input.config);
       host.changed();
+      placesMayBeFree(id);
       return { config, effective: effective(host.settings(), config) };
     }
     // What waits on the user: the runners' approvals as the chats hold them (answered with `chat/approve` and the runner's project), and the questions asked with ask_user.
