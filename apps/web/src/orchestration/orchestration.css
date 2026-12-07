@@ -626,3 +626,45 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] [data-seen-end]::before { content: ''; position: absolute; left: 0; right: 0; bottom: -14px; height: 1px; background: color-mix(in srgb, var(--accent, #7cc4ff) 45%, transparent); }
 .orch-suggest-pick { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .orch-suggest-pick select { min-width: 0; max-width: 260px; height: 24px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: inherit; font: inherit; padding: 0 8px; }
+
+/* ---- where the reports are: a badge on every task, the collection beside the board (report-read.ts, ReportViewer.tsx ReportCenter) ---- */
+.orch-rbadge { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 6px; border-radius: 9px; background: var(--hover); color: var(--muted); font-size: 11px; font-weight: 600; font-style: normal; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.orch-rbadge[data-unread] { color: var(--accent); background: var(--accent-soft); }
+.orch-rbadge[data-unread] > i, .orch-unread-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.orch-rbadge[data-missing] { color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.orch-side-task .orch-rbadge { height: 16px; padding: 0 4px; font-size: 10px; }
+.orch-closed > em { flex: none; font-style: normal; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 9px; background: var(--hover); color: var(--muted); }
+.orch-closed > em[data-status=done] { color: var(--add); background: color-mix(in srgb, var(--add) 14%, transparent); }
+.orch-closed > em[data-status=failed] { color: var(--error); background: color-mix(in srgb, var(--error) 14%, transparent); }
+.orch-pane-head .orch-rbadge { margin-left: 2px; }
+.orch-latest > header .orch-rbadge { margin-left: 2px; }
+.orch-reports-open { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+.orch-reports-open:hover, .orch-reports-open[aria-current] { color: var(--fg); background: var(--hover); }
+.orch-reports-open[data-unread] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+.orch-reports-open > em { font-style: normal; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--bg); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
+.orch-reports-open > small { color: var(--faint); font-size: 11px; }
+.orch-report[data-unread] { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.orch-report-head .orch-unread-dot { margin-left: -2px; }
+.orch-rcenter > .orch-pane-head small { color: var(--muted); font-size: 12px; }
+.orch-rc-all { margin-left: auto; height: 24px; padding: 0 10px; font-size: 12px; }
+.orch-rc-all + .orch-detail-close { margin-left: 0; }
+.orch-rc-filter { flex: none; display: flex; gap: 4px; padding: 6px 14px 0; border-bottom: 1px solid var(--border); }
+.orch-rc-filter button { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font-size: 12px; }
+.orch-rc-filter button[aria-selected=true] { color: var(--fg); border-bottom-color: var(--accent); }
+.orch-rc-filter small { color: var(--faint); font-variant-numeric: tabular-nums; }
+.orch-rc-list, .orch-rc-missing ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.orch-rc-row { width: 100%; display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 40px; padding: 4px 10px; border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 12px; text-align: left; }
+.orch-rc-row:hover { background: var(--hover); color: var(--fg); }
+.orch-rc-row > .icon { flex: none; color: var(--add); }
+.orch-rc-row .orch-unread-dot[data-off] { background: transparent; box-shadow: 0 0 0 1px var(--border-strong) inset; }
+.orch-rc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.orch-rc-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-weight: 600; }
+.orch-rc-row:not([data-unread]) .orch-rc-main strong { font-weight: 500; color: var(--muted); }
+.orch-rc-main small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }
+.orch-rc-by { margin-left: 8px; }
+.orch-rc-row > em { flex: none; font-style: normal; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 9px; background: var(--hover); color: var(--muted); }
+.orch-rc-row > em[data-status=done] { color: var(--add); background: color-mix(in srgb, var(--add) 14%, transparent); }
+.orch-rc-row > em[data-status=failed] { color: var(--error); background: color-mix(in srgb, var(--error) 14%, transparent); }
+.orch-rc-row > time { flex: none; color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+.orch-rc-missing { margin-top: 14px; display: flex; flex-direction: column; gap: 4px; }
+.orch-rc-missing h3 { margin: 0; color: var(--warn); font-size: 11px; font-weight: 600; letter-spacing: .5px; }

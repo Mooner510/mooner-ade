@@ -25,7 +25,7 @@ import { Inbox } from './Inbox';
 import { NewOrchestrator } from './NewOrchestrator';
 import { openOrchConfig } from './OrchestratorList';
 import { ProjectDetail } from './ProjectPanel';
-import { TaskReports } from './ReportViewer';
+import { ReportCenter, TaskReports } from './ReportViewer';
 import { RunnerDrawer } from './RunnerDrawer';
 import { OrchStatusBar } from './StatusBar';
 import { orchBack } from './remote';
@@ -79,7 +79,8 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const [detail, setDetail] = useState<{ orchId: string; of: DetailOf } | null>(null);
   const open = detail && detail.orchId === current?.id ? detail.of : null;
   const readRunner = useCallback((id: string) => { if (current) setDetail({ orchId: current.id, of: { kind: 'runner', id } }); }, [current?.id]);
-  const openTask = useCallback((id: string) => { if (current) { setDetail({ orchId: current.id, of: { kind: 'task', id } }); pickTask(current.id, id); } }, [current?.id]);
+  const openTask = useCallback((id: string, report?: string) => { if (current) { setDetail({ orchId: current.id, of: { kind: 'task', id, report } }); pickTask(current.id, id); } }, [current?.id]);
+  const openReports = useCallback(() => { if (current) setDetail(now => now?.orchId === current.id && now.of.kind === 'reports' ? null : { orchId: current.id, of: { kind: 'reports' } }); }, [current?.id]);
   const closeDetail = useCallback(() => { setDetail(null); if (current) closeProjectOf(current.id); }, [current?.id]);
   // The sidebar picks a task or a project (store.ts): it opens beside the board. Only a pick made now does; the one remembered from before does not.
   const view = useOrchView(), seen = useRef(view);
@@ -94,7 +95,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const task = open?.kind === 'task' && board ? board.tasks.find(item => item.id === open.id) : undefined;
   const project = open?.kind === 'project' && board ? board.projects.find(item => item.root === open.root) : undefined;
   // What was open stays a moment after it closes, fading out (motion.ts).
-  const panel = runner ? { kind: 'runner' as const, runner } : task ? { kind: 'task' as const, task } : project ? { kind: 'project' as const, project } : null;
+  const panel = runner ? { kind: 'runner' as const, runner } : open?.kind === 'reports' && board ? { kind: 'reports' as const } : task ? { kind: 'task' as const, task } : project ? { kind: 'project' as const, project } : null;
   const lastPanel = useRef(panel); if (panel) lastPanel.current = panel;
   const linger = useLinger(Boolean(panel)), showPanel = panel ?? (linger.shown ? lastPanel.current : null);
   const openInAde = useCallback((item: BoardRunner) => { setDetail(null); onOpenRunner({ root: item.root, chatId: item.chatId, agent: item.agent, cwd: item.cwd }); }, [onOpenRunner]);
@@ -226,7 +227,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     {state && list.length > 0 && <div ref={body} className="orch-body" data-board={hasBoard || undefined} data-float={floating || undefined} data-engaged={(floating && engaged) || undefined} data-unread={(floating && unread && !engaged) || undefined} data-mpane={mobile ? shownPane : undefined}>
       <div className="orch-main">
         {mobile && inbox}
-        {current && <Dashboard orch={current} board={board} failure={boardFailure(current.id)} detail={showPanel ? open : null} onRunner={readRunner} onTask={openTask} onSettings={() => openOrchConfig(current.id)} report={report} ask={ask} />}
+        {current && <Dashboard orch={current} board={board} failure={boardFailure(current.id)} detail={showPanel ? open : null} onRunner={readRunner} onTask={openTask} onReports={openReports} onSettings={() => openOrchConfig(current.id)} report={report} ask={ask} />}
       </div>
       <div ref={talk} className="orch-talk" data-agent={current?.agent}
         onPointerDownCapture={() => setFocusIn(true)} onFocus={() => { if (Date.now() - lastInput.current < 400) setFocusIn(true); }}
@@ -238,8 +239,9 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
       {showPanel?.kind === 'runner' && current && <RunnerDrawer key={showPanel.runner.id} orchId={current.id} runner={showPanel.runner} hub={hub} active={active} settings={settings} onSettingsChange={setAll} onOpenSettings={onOpenSettings} pick={pick} report={report} onOpenInAde={openInAde} onClose={closeDetail} leaving={!panel} />}
       {showPanel && showPanel.kind !== 'runner' && board && <>
         <div className="orch-drawer-backdrop" aria-hidden="true" data-leaving={!panel || undefined} onClick={closeDetail} />
-        <aside className="orch-drawer orch-panel" role="complementary" aria-label={showPanel.kind === 'task' ? '작업 상세' : '프로젝트 상세'} data-leaving={!panel || undefined} inert={!panel || undefined}>
-          {showPanel.kind === 'task' ? <TaskDetail key={showPanel.task.id} board={board} task={showPanel.task} onRunner={readRunner} onClose={closeDetail} ask={ask}><TaskReports board={board} task={showPanel.task} home={home} settings={settings} onDiffLayout={setDiffLayout} /></TaskDetail>
+        <aside className="orch-drawer orch-panel" role="complementary" aria-label={showPanel.kind === 'task' ? '작업 상세' : showPanel.kind === 'reports' ? '보고서 모음' : '프로젝트 상세'} data-leaving={!panel || undefined} inert={!panel || undefined}>
+          {showPanel.kind === 'reports' ? <ReportCenter board={board} onOpen={(taskId, reportId) => openTask(taskId, reportId || undefined)} onClose={closeDetail} />
+            : showPanel.kind === 'task' ? <TaskDetail key={showPanel.task.id} board={board} task={showPanel.task} onRunner={readRunner} onClose={closeDetail} ask={ask}><TaskReports board={board} task={showPanel.task} focus={open?.kind === 'task' ? open.report : undefined} home={home} settings={settings} onDiffLayout={setDiffLayout} /></TaskDetail>
             : <ProjectDetail key={showPanel.project.root} board={board} project={showPanel.project} onClose={closeDetail} report={report} />}
         </aside>
       </>}
