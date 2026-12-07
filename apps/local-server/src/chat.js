@@ -97,7 +97,7 @@ export function withUtf8Ctype(env, platform = process.platform) {
 
 // `procHost` (the pty-host's piped processes, pty-client.js) runs the agent outside this server: `detach()` then leaves it running for the
 // next server, which takes it over from `live.json` exactly where this one stopped reading. Without it the agent is a child of this server.
-export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent === 'grok' ? 'grok' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, account, quietMs = BACKGROUND_QUIET_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, onWindows = null, accounts = null, guard = null, onPlanHandoff = null }) {
+export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent === 'grok' ? 'grok' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, account, quietMs = BACKGROUND_QUIET_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, onWindows = null, onTurnUsage = null, accounts = null, guard = null, onPlanHandoff = null }) {
   if (!chatAgents.includes(agent)) throw fault('INVALID_INPUT', '지원하지 않는 에이전트입니다.');
   const root = chatFolder(directory, id);
   // Captures the agent makes for the user (ADE_MEDIA_DIR): the one place outside the work folder that /chat-media may read, so it must not be /tmp or any shared folder.
@@ -155,6 +155,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const projectCwd = cwd; // the project's own folder: where /clear brings the chat back to, whatever folder (a worktree) it moved to or lost
   cwd = meta.cwd ?? cwd;
   const configDirOf = () => meta.configDir || envNow()?.CLAUDE_CONFIG_DIR || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+  // The folder a plan-limit header is stored under. The status bar asks for this chat by id so it reads the same folder.
+  const usageDir = () => agent === 'claude' ? configDirOf() : agent === 'codex' ? (codexDirOf() || '') : agent === 'cursor' ? cursorDirOf() : (meta.configDir || { ...process.env, ...envNow() }.GROK_HOME || path.join(os.homedir(), '.grok'));
   const usageHistory = agent === 'claude' ? await readClaudeUsageEvents(logFile) : [];
   const recovery = agent === 'claude' && (usageHistory.length || meta.sessionId)
     ? await recoverClaudeUsage(usageHistory, { configDir: configDirOf(), cwd: meta.worktreePath ?? cwd, sessionId: meta.sessionId })
@@ -376,7 +378,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   let cursorModelHold = null, cursorSurfaceLive = true, cursorModeHold = null, cursorAppliedModel = null;
   const copiedBlobs = new Set(); // blob ids already archived for this chat; later checkpoints only copy what is new
   let accountSwitched = false; // this chat changed account and its next CLI start has not reported yet: that start's MCP problems are told to the user
-  let child = null, protocol = null, closed = false, turnOpen = false, followText = '', turnSeq = 0, restartAfterTurn = false, idleTimer = null, idleStopped = null, writing = Promise.resolve(), publishTimer = null, lastCommandOutput = null;
+  let child = null, protocol = null, closed = false, turnOpen = false, followText = '', turnSeq = 0, restartAfterTurn = false, idleTimer = null, idleStopped = null, writing = Promise.resolve(), publishTimer = null, lastCommandOutput = null, sawHeaders = false;
   let reopened = false, activityTimer = null; // reopened: the turn is "open" only because background output arrived after a `result`
   let compacting = false; // the CLI is summarizing: it says nothing for up to minutes, so a reopened turn must not fall back to idle meanwhile
   // Claude: the message streaming right now per subagent ('' = main thread). Text deltas name no message; they belong to the latest start of their own stream.
@@ -862,6 +864,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       // Feed the account meter directly without appending the provider event to the conversation.
       if (event.kind === 'windows') {
         if (!state.apiKey) {
+          sawHeaders = true;
           const dir = agent === 'claude' ? configDirOf() : codexDirOf();
           try { onWindows?.(event.unified ?? event.rateLimits, meta.account, dir); } catch { /* a reading is never worth a turn */ }
         }
@@ -1022,6 +1025,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       }
       // A steer the turn never took in (it finished first) becomes the next turn on its own: stay working until it has run.
       if (event.kind === 'result') {
+        // A turn the CLI reported no plan headers for still moves the account. Read it once here; the 3-minute cache would otherwise keep the old number until a click.
+        if (!sawHeaders && !state.apiKey) { try { onTurnUsage?.(meta.account, usageDir()); } catch { /* a reading is never worth a turn */ } }
+        sawHeaders = false;
         if (agent === 'codex') dropSteers();
         if (agent === 'claude' && inflight && isClaudeCompact(inflight.text)) inflight = null;
         if (agent === 'cursor' && state.sessionId) {
@@ -1063,7 +1069,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
           const sent = inflight, seen = eventCount;
           setTimeout(() => {
             if (inflight !== sent || sent.acked || eventCount !== seen || turnOpen || !child || closed) return;
-            sent.retried = true; sent.uuid = randomUUID(); turnOpen = true; reopened = false; turnSeq += 1; setStatus();
+            sent.retried = true; sent.uuid = randomUUID(); turnOpen = true; reopened = false; turnSeq += 1; sawHeaders = false; setStatus();
             void write(userLine(sent.text, sent.images, sent.uuid)).catch(() => { turnOpen = false; setStatus(); });
           }, 1500).unref();
         }
@@ -1084,7 +1090,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (protocol || closed || !child || !['message', 'tool_result', 'session'].includes(event.kind)) return;
     noteSubagentTools(event);
     if (fromSubagent(event)) return;
-    if (!turnOpen) { turnOpen = true; reopened = true; setStatus(); }
+    if (!turnOpen) { turnOpen = true; reopened = true; sawHeaders = false; setStatus(); }
     if (reopened) armQuiet();
   }
   // The Monitor line that woke the child is only in the session's transcript, and may land there a moment after the turn starts.
@@ -1297,7 +1303,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const last = lastUnansweredUser();
     if (!last?.text?.trim()) throw fault('INVALID_INPUT', '다시 시도할 메시지가 없습니다.', 409);
     if (last.images > 0) throw fault('CHAT_UNSUPPORTED', '이미지가 포함된 요청은 자동 복구할 수 없습니다. 같은 내용을 다시 보내세요.', 409);
-    state.error = null; turnOpen = true; reopened = false; turnSeq += 1;
+    state.error = null; turnOpen = true; reopened = false; turnSeq += 1; sawHeaders = false;
     const compact = agent === 'claude' && isClaudeCompact(last.text) ? { text: last.text, uuid: randomUUID(), acked: false } : null;
     if (compact) inflight = compact;
     try {
@@ -1370,7 +1376,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   }
 
   // ── limits (chat-limit.js) ──
-  const readLimitWindows = async force => { if (!readUsage) return null; try { return (await readUsage(agent, { force }))?.windows ?? null; } catch { return null; } };
+  const readLimitWindows = async force => { if (!readUsage) return null; try { return (await readUsage(agent, { force, dir: usageDir() }))?.windows ?? null; } catch { return null; } };
   // One look at the numbers; returns the rule reached. A new share baseline is stored (and kept across restarts).
   function limitStep(cost, windows) {
     const limit = meta.limit;
@@ -1697,6 +1703,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // An account was renamed or removed in Settings: only what the screen shows changes. The running process keeps its environment.
     refreshAccount() { if (!accounts) return; const next = accountView(), label = lastAccountLabel(); if (JSON.stringify(next) !== JSON.stringify(state.account) || label !== state.lastAccountLabel) { state.account = next; state.lastAccountLabel = label; publish(); } },
     accountId() { return accounts ? meta.account : null; },
+    usageDir,
     replay: (since, { slim = false } = {}) => ({ events: ((list) => slim ? slimEvents(list) : list)(events.filter(event => event.seq > (Number.isSafeInteger(since) ? since : 0))), seq, state: shown(),
       approvals: [...approvals.values()] }),
     // One page of the chat for a device that saves data (chat-replay.js pageOf): the newest turns (`before` null, with the state, like `replay`)
@@ -1738,7 +1745,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       }
       await assertLimit();
       if (turnOpen) throw fault('CHAT_BUSY', '이전 응답이 끝난 뒤 보내세요.', 409);
-      state.error = null; turnOpen = true; reopened = false; turnSeq += 1; stopIdleCompact();
+      state.error = null; turnOpen = true; reopened = false; turnSeq += 1; sawHeaders = false; stopIdleCompact();
       // What the user ran with `!` since their last message goes ahead of this one (the thread still shows only what they typed).
       const sendText = takeShellContext(text) + takeWorktreeNote() + agentText, shells = shellTaken;
       const codexCompact = agent === 'codex' && /^\/compact\s*$/.test(text);

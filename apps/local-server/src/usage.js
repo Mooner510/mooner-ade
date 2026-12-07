@@ -503,11 +503,13 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
     // Each account folder has its own reading, so projects on different logins never share one. readAt: when the reading in `value` was asked for.
     // `accountId`: a chat's own account (agent-accounts.js). `accountLogin(provider, id)` says how to read it: null for the CLI login (the project's
     // folder, as before), { key: true } for an API key (no plan), { token } for a Claude subscription token, { home } for a Codex ChatGPT account or a Claude subscription signed in to its own folder.
-    async status(provider, { force = false, project, account: accountId } = {}) {
+    // `dir`: the CLI login folder of one chat. Headers are stored under that folder; without it the project's resolved folder is used, which can be a different login.
+    async status(provider, { force = false, project, account: accountId, dir: pinned } = {}) {
       if (!providers.includes(provider)) throw fault('INVALID_INPUT', '알 수 없는 사용량 공급자입니다.');
       const own = accountId && accountId !== 'cli' ? accountLogin(provider, accountId) : null;
       if (own?.key || own?.missing) return { provider, windows: [], plan: '', source: null, at: 0, error: own.missing ? '이 계정을 찾지 못했습니다.' : null, checked: now(), readAt: 0, account: { id: accountId, dir: '', from: own.key ? 'key' : 'missing' } };
-      const { dir, from } = own ? { dir: own.home ?? '', from: 'account' } : await account(provider, project, { force });
+      const chatDir = !own && typeof pinned === 'string' && pinned ? { dir: pinned, from: 'chat' } : null;
+      const { dir, from } = own ? { dir: own.home ?? '', from: 'account' } : chatDir ?? await account(provider, project, { force });
       const key = usageKey(provider, own && accountId, dir), entry = cache.get(key) ?? { checked: -Infinity, readAt: 0, retryAt: 0, value: null, error: null, pending: null };
       cache.set(key, entry);
       const selected = { ...(own && { id: accountId }), dir, from };

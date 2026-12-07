@@ -157,7 +157,7 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       // …and the scheduler's (its Commands, what runs, the schedules): any window may have a run button somewhere.
       if (message.type === 'sched/changed') { onSchedChanged(message); return; }
       if (message.type === 'usage/changed') {
-        if ((message.provider === 'claude' || message.provider === 'codex') && typeof message.account === 'string') refreshUsageMeters(message.provider, message.account);
+        if ((message.provider === 'claude' || message.provider === 'codex' || message.provider === 'cursor' || message.provider === 'grok') && typeof message.account === 'string') refreshUsageMeters(message.provider, message.account);
         return;
       }
       // …and changed settings (local server `settings/patch`, `orch/settings/set`): they apply at once, and the next save writes them back unchanged.

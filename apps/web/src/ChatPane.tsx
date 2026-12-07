@@ -2656,7 +2656,7 @@ function ChatStatusRow({ active, visible, turnStartedAt, effort, tokens, label }
 function ContextRing({ state, ctx, active, agent, chatId }: { state: ChatState; ctx: ChatCtx; active: boolean; agent: ChatAgent; chatId: string }) {
   const { settings } = ctx, gauge = contextGauge(state), percent = gauge.percent, radius = 10.25, length = 2 * Math.PI * radius, panel = `chat-usage-${useId()}`;
   const usageProvider = agent;
-  const { usage, loading, load } = useUsage(usageProvider, ctx.projectId, active, settings.usageRefresh, state.account?.id);
+  const { usage, loading, load } = useUsage(usageProvider, ctx.projectId, active, settings.usageRefresh, state.account?.id, chatId);
   const windows = usage ? (isAcpAgent(agent) ? usage.windows : (settings.claudeSession ? usage.windows : usage.windows.filter(item => item.key !== 'session'))) : [];
   const supported = state.capabilities?.context !== false;
   const shown = supported && contextReported(state);

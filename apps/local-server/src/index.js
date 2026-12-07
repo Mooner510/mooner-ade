@@ -571,19 +571,29 @@ function chatEventOut(project, id, event) {
   flushDelta(key);
   broadcast(project, { type: 'chat/event', id, event });
 }
+function tellUsage(agent, account) {
+  const message = { type: 'usage/changed', provider: agent, account: account || 'cli' };
+  for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, message);
+}
 async function openChat(project, id, { cwd, agent, defaults }) {
   const chat = await openChatSession({ directory: project.directory, id, projectId: project.id, cwd, agent, env: chatEnv(agent), executableArgs: chatArgs(agent), procHost: chatProcHost,
     accounts: chatAccounts(agent), trusted: () => mcpTrust[agent] ?? [], idleCompact: () => idleCompactSetting, spend: apiSpend,
     // The chat's own account decides its plan usage and limits: two chats of one project on different accounts read different numbers.
-    readUsage: (provider, options) => verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: project.chats.get(id)?.accountId?.() ?? undefined }), cursorModels: agent === 'cursor' ? dir => cursorModels.bind(cursorModels.key(dir, agentKeys.signature('cursor'))) : null,
+    readUsage: (provider, options) => {
+      const chat = project.chats.get(id), dir = chat?.usageDir?.();
+      return verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: chat?.accountId?.() ?? undefined, ...(dir && { dir }) });
+    }, cursorModels: agent === 'cursor' ? dir => cursorModels.bind(cursorModels.key(dir, agentKeys.signature('cursor'))) : null,
     onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, state); },
     // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
     guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
     prepare: chatLaunchFiles(dataRoot, { schedHint: async folders => schedulerHint(await schedStore.list(), folders) }), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
     onWindows: (report, account, dir) => {
       if (!usage.observe(agent, account, report, dir)) return;
-      const message = { type: 'usage/changed', provider: agent, account: account || 'cli' };
-      for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, message);
+      tellUsage(agent, account);
+    },
+    // A finished turn that carried no plan headers: one forced read of this chat's folder, then the same notice a header would send.
+    onTurnUsage: (account, dir) => {
+      void usage.status(agent, { force: true, project, account, dir }).then(() => tellUsage(agent, account), () => {});
     },
     onLedger: info => { void ledger.ingestFile(info).catch(error => console.warn(`사용 기록을 남기지 못했습니다: ${error.message}`)); },
     // `!command` runs in the shell the terminal tab uses, with the terminal's environment (plugin additions), not the agent's API keys.
@@ -1664,9 +1674,11 @@ async function route(action, input, project, plugin = null) {
   if (action.startsWith('agent-accounts/')) return agentAccountAction(action, input);
   if (action === 'usage/status') {
     if (verifyUsage) return verifyUsage(input.provider);
-    // `chatId`: that chat's own account (the status bar); `account`: one account by id (Settings); neither: the project's CLI login, as before.
-    const account = typeof input.account === 'string' ? input.account : typeof input.chatId === 'string' ? project?.chats.get(input.chatId)?.accountId?.() ?? undefined : undefined;
-    const reading = await usage.status(input.provider, { force: input.force === true, project, account });
+    // `chatId`: the status bar's focused chat. Its folder is where that chat's headers were stored; `account` alone is one account by id
+    // (Settings). Neither: the project's CLI login, as before.
+    const chat = typeof input.chatId === 'string' ? project?.chats.get(input.chatId) : undefined;
+    const account = typeof input.account === 'string' ? input.account : chat?.accountId?.() ?? undefined;
+    const reading = await usage.status(input.provider, { force: input.force === true, project, account, dir: chat?.usageDir?.() });
     void ledger.observeSnapshot(reading).catch(() => {});
     return reading;
   }

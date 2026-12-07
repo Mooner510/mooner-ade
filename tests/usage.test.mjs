@@ -461,6 +461,10 @@ test('Claude CLI headers replace the API reading immediately, even during a pend
   assert.equal((await pending).windows[0].percent, 24);
   usage.observe('claude', 'cli', { five_hour: { utilization: 0.25 } }, '/other/claude');
   assert.equal((await usage.status('claude')).windows[0].percent, 24);
+  const pinned = await usage.status('claude', { dir: '/other/claude' });
+  assert.equal(pinned.windows[0].percent, 25);
+  assert.deepEqual(pinned.account, { dir: '/other/claude', from: 'chat' });
+  assert.equal((await usage.status('claude', { dir: '' })).windows[0].percent, 24, 'an empty folder does not pin');
 });
 
 test('Codex stream updates keep the main account quota, sparse windows and API spend cap', async () => {
