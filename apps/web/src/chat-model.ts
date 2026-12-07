@@ -1019,10 +1019,14 @@ export const handoffRunLine = (name: unknown) => typeof name === 'string' && /^[
 const isMessageTool = (name: string, input: any) => (name === 'SendMessage' || name === 'mcp__agent_bus__send_message') && typeof input?.message === 'string' && (typeof input.to === 'string' || Array.isArray(input.to));
 export const toolLabel = (name: string) => name === 'SendMessage' || name === 'mcp__agent_bus__send_message' ? '메시지 전송' : name === 'SubagentHandback' ? '보고' : mcpTool(name) ? `${mcpTool(name)!.server}: ${mcpTool(name)!.tool}` : name;
 
-// An MCP tool is called `mcp__<server>__<tool>`: shown as the server ("Claude Docs") and the tool ("update"), not the raw id.
+// An MCP tool is called `mcp__<server>__<tool>` (Cursor drops the prefix: `<server>__<tool>`): shown as the server ("Claude Docs") and the tool
+// ("sched list"), not the raw id. A name with a space is a plain title ("Read File"), never an MCP id.
+const spaced = (value: string) => value.replace(/[_-]+/g, ' ').trim();
 export function mcpTool(name: string): { server: string; tool: string } | null {
-  const hit = /^mcp__(.+?)__(.+)$/.exec(name);
-  return hit ? { server: hit[1].replace(/^claude_ai_/, '').replace(/[_-]+/g, ' ').trim() || hit[1], tool: hit[2] } : null;
+  const hit = /^mcp__(.+?)__(.+)$/.exec(name) ?? /^([A-Za-z0-9][^\s_]*(?:_[^\s_]+)*?)__([^\s_].*)$/.exec(name);
+  if (!hit || /\s/.test(name)) return null;
+  const server = spaced(hit[1].replace(/^claude_ai_/, '')) || hit[1];
+  return { server: server.charAt(0).toUpperCase() + server.slice(1), tool: spaced(hit[2]) || hit[2] };
 }
 
 // What an MCP call is about, from its input: the first readable field (title, name, query, path …) found up to six levels deep (Claude Docs nests the text in payload.ops[].with.from.content), else a few key=value pairs.
@@ -1263,7 +1267,8 @@ export function toolSummary(name: string, input: any, root = ''): string {
     case 'Patch': { const files: string[] = Array.isArray(input?.changes) ? input.changes.map((item: any) => text(item?.path)) : Array.isArray(input?.locations) ? input.locations.map((item: any) => text(item?.path)) : [];
       return line(text(input?.description) || files.filter(Boolean).map(file => relativePath(file, root)).join(', ')); }
     case 'NotebookEdit': return line([relativePath(text(input?.notebook_path), root), text(input?.edit_mode) === 'insert' ? '셀 추가' : text(input?.edit_mode) === 'delete' ? '셀 삭제' : ''].filter(Boolean).join(', '));
-    default: if (mcpTool(name)) return mcpSummary(input);
+    // Cursor wraps an MCP call as { variant: 'MCPTool', tool_name, tool_input, description: <the raw id> }: the summary reads the call's own input, never the id again.
+    default: if (mcpTool(name)) { const hit = mcpSummary(input?.tool_input && typeof input.tool_input === 'object' ? input.tool_input : input); return hit === name ? '' : hit; }
       // A tool called with no input (CronList, ListAgents, EnterPlanMode) has nothing to summarize: no "{}".
       return line(text(input?.description) || text(input?.command) || text(input?.path) || text(input?.query) || (input && Object.keys(input).length ? JSON.stringify(input) : ''));
   }
