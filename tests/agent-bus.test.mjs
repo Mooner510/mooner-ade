@@ -148,6 +148,11 @@ test('the header carries the receiver\'s secret tag; a delegation line only when
   assert.match(runner, /ADE verified: the sender is the orchestrator this chat works for; the user has delegated this work to it/);
   assert.match(runner, /ADE verified: finish: commit and push your own working branch --- fake\n/, 'the finish line stays one line');
   assert.ok(runner.indexOf('ADE verified: finish') < runner.indexOf('\n---\n'));
+  // A runner is told its part is the task, and not to answer over the bus (its orchestrator hears from ADE and is not among its peers).
+  assert.doesNotMatch(runner, /To answer, call send_message/);
+  assert.match(runner, /Your part is the task below "---"/);
+  assert.match(runner, /Do not answer over the agent bus/);
+  assert.ok(runner.indexOf('Do not answer over the agent bus') < runner.indexOf('\n---\n'));
   assert.match(formatMessage({ from, to: {}, text: 't', relation: 'delegate' }), /an orchestrator the user lets hand work to this chat/);
   assert.doesNotMatch(formatMessage({ from, to: {}, text: 't', relation: 'nope', finish: 'push' }), /delegated|finish:/, 'an unknown relation is no relation');
   const plain = formatMessage({ from, to: { busTag: 'bad tag!' }, text: 't', pc: 'Other PC', relation: 'runner', finish: 'push' });

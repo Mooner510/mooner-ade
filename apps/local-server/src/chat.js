@@ -133,7 +133,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   if (saved === null && defaults) {
     const caps = chatCapabilities(agent);
     if (caps.permissionModes.includes(defaults.permissionMode) && defaults.permissionMode !== 'bypassPermissions') meta.permissionMode = defaults.permissionMode;
-    if (typeof defaults.model === 'string' && (agent === 'cursor' ? /^[\w.\[\],=:-]{1,200}$/ : /^[\w.\[\]-]{1,100}$/).test(defaults.model)) meta.model = defaults.model;
+    if (typeof defaults.model === 'string' && ((agent === 'cursor' || agent === 'grok') ? /^[\w.\[\],=:-]{1,200}$/ : /^[\w.\[\]-]{1,100}$/).test(defaults.model)) meta.model = defaults.model;
     if (EFFORTS.includes(defaults.effort)) meta.effort = defaults.effort;
     // Plan mode's two helpers (chat-plan.js): approve the plan on its own, and the model that builds it. Only where a plan has an approval step.
     if (planFlowAgent(agent) && defaults.autoPlan === true) meta.autoPlan = true;
@@ -1204,7 +1204,10 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const lean = agent === 'claude' && meta.leanContext ? await leanClaudeEnv({ env: { ...process.env, ...envNow() }, shells: shellsNow(), configDir: meta.configDir, cwd: meta.worktreePath ?? cwd }) : {};
     const args = [...argsOf(executableArgs, accountArg()), ...(agent === 'claude' ? buildClaudeArgs({ sessionId: meta.sessionId, model: meta.model, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, resumeAt: meta.resumeAt, fork: meta.fork, ...extra }) : agent === 'codex' ? ['app-server'] : agent === 'grok' ? ['agent', 'stdio'] : [...(meta.sandbox ? ['--sandbox', meta.sandbox] : []), 'acp'])];
     if (agent !== 'claude') protocol = createChatProtocol(agent, { write, emit: handleEvent, trusted,
-      ...(acp && { cursorInstructions: () => chatPrompt(meta.interactiveUi !== false, true, agent, true, true) }) });
+      // Cursor and Grok Build read the instructions with each message, so the bus rules and a runner's role go there too. Seen without them: a Cursor
+      // runner answered its orchestrator over the bus twice (both failed), a rule only the runner prompt gives.
+      ...(acp && { cursorInstructions: () => chatPrompt(meta.interactiveUi !== false, true, agent, true, true, false,
+        chatMcpServers({ chatId: id, projectId, agent }).some(server => server.name === 'agent_bus') ? meta.busTag : undefined, meta.role, meta.adopted === true) }) });
     let claudeEnv;
     if (agent === 'claude') {
       // Resolved right now (the catalog and the model may have arrived after the chat was opened), so the gauge matches what the CLI starts with.
@@ -1250,7 +1253,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         const instructions = agent === 'codex' ? chatPrompt(meta.interactiveUi === true, meta.fileLinks === true, agent, meta.mediaBlocks === true, meta.colorChips === true, meta.worktreeGuide === true, servers.some(server => server.name === 'agent_bus') ? meta.busTag : undefined, meta.role, meta.adopted === true) : undefined;
         const ready = await protocol.initialize({ ...meta, tokens: state.tokens }, cwd, servers, instructions);
         if (acp) cursorAppliedModel = ready?.modelApplied ?? null;
-        if (ready?.modelRejected) { meta.model = undefined; meta.effort = undefined; await forgetRememberedModel(directory, agent); }
+        // Live only: who started this chat (an orchestrator, runners.js) learns that the model it named runs on the agent's default instead.
+        if (ready?.modelRejected) { const asked = meta.model; meta.model = undefined; meta.effort = undefined; await forgetRememberedModel(directory, agent); emit({ kind: 'model_rejected', model: asked ?? null }, { store: false }); }
         await saveMeta();
         if (agent === 'cursor') startCursorStorePoll();
       } catch (error) { restart(); throw error; }

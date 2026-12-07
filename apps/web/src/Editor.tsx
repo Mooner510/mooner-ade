@@ -84,6 +84,8 @@ export type Settings = {
   quietDefaultsSet: boolean;
 };
 export const agentNames = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor CLI', grok: 'Grok Build' } as const;
+// Cursor Agent is being phased out: Grok Build replaces it. It keeps working (existing chats, settings, terminals) but is listed last and marked legacy.
+export const legacyAgent = 'cursor' as const;
 export const agentArgs = (settings: Settings, agent: string) => ({ claude: settings.claudeArgs, codex: settings.codexArgs, cursor: settings.cursorArgs, grok: settings.grokArgs } as Record<string, string>)[agent]?.trim() ?? '';
 // statusItems is the shown set; statusLeft/statusRight hold every item's side and order, shown or not, so hiding one keeps its place.
 const defaultLeft = ['connection', 'path', 'branch'], defaultRight = ['cpu', 'memory', 'claudeusage', 'codexusage', 'cursorusage', 'grokusage', 'wakatime', 'clock', 'readiness'];

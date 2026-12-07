@@ -9,7 +9,7 @@ import { createContext, Fragment, useContext, useEffect, useState, type ReactNod
 import { api, basename, chooseFolder } from '../api';
 import { accountDetail, type AgentAccount, type AgentAccounts } from '../ChatStatus';
 import { effortLabel } from '../chat-model';
-import { agentNames, type Settings } from '../Editor';
+import { agentNames, legacyAgent, type Settings } from '../Editor';
 import { errorText } from '../errors';
 import { Icon, IconButton } from '../Icon';
 import { Advanced, Group, Row } from '../settings-rows';
@@ -18,7 +18,8 @@ import { LTR } from './digest';
 import type { FinishPolicy, OrchestrationSettings } from './settings';
 import { orchCall, type GroupLimit, type OrchConfig, type Orchestrator, type SpendRules, type WindowRule } from './store';
 
-const AGENTS = ['claude', 'codex', 'cursor'] as const;
+// Grok Build replaces Cursor Agent: Cursor stays, last, as legacy (Editor.tsx legacyAgent).
+const AGENTS = ['claude', 'codex', 'grok', 'cursor'] as const;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 const POLICIES: { value: FinishPolicy; label: string; hint: string }[] = [
   { value: 'report', label: '보고만', hint: '고친 내용을 그대로 두고 알립니다' }, { value: 'commit', label: '커밋', hint: '커밋까지 합니다' },
@@ -93,7 +94,9 @@ function CompactRows({ value, onChange }: { value: OrchestrationSettings['compac
 function useAccounts() {
   const [status, setStatus] = useState<AgentAccounts | null>(null);
   useEffect(() => { let live = true; api<AgentAccounts>('agent-accounts/status').then(next => { if (live) setStatus(next); }, () => {}); return () => { live = false; }; }, []);
-  return AGENTS.flatMap(agent => (status?.agents[agent]?.accounts ?? []).filter(account => ACCOUNT_ID.test(account.id)).map(account => ({ agent, account, key: `${agent}:${account.id}` })));
+  // The server lists Grok Build's logins too (agent-accounts.js KEY_AGENTS); the shared type names only the first three.
+  const agents = status?.agents as Partial<Record<typeof AGENTS[number], { accounts: AgentAccount[] }>> | undefined;
+  return AGENTS.flatMap(agent => (agents?.[agent]?.accounts ?? []).filter(account => ACCOUNT_ID.test(account.id)).map(account => ({ agent, account, key: `${agent}:${account.id}` })));
 }
 const accountHint = (agent: typeof AGENTS[number], account: AgentAccount) => [agentNames[agent], accountDetail(account)].filter(Boolean).join(', ');
 // An account's name with its agent in front: three "CLI 로그인" rows say nothing until each says whose it is.
@@ -137,7 +140,7 @@ function RunnerAccessRows({ value, onChange }: { value: OrchestrationSettings['r
     onChange({ ...value, accounts: next.length === mine.length ? others : { ...others, [agent]: mine.filter(item => next.includes(item)) } });
   };
   return <>{providers.map(agent => <Fragment key={agent}>
-    <Row title={agentNames[agent]} hint="이 Provider의 러너를 허용합니다."><Switch label={`${agentNames[agent]} 허용`} checked={providerOn(agent)} onChange={on => setProvider(agent, on)} /></Row>
+    <Row title={agentNames[agent]} hint={agent === legacyAgent ? '레거시입니다. 오케스트레이터는 사용자가 Cursor를 지정할 때만 씁니다.' : '이 Provider의 러너를 허용합니다.'}><Switch label={`${agentNames[agent]} 허용`} checked={providerOn(agent)} onChange={on => setProvider(agent, on)} /></Row>
     {providerOn(agent) && accounts.filter(item => item.agent === agent).map(({ account, key }) => <Row key={key} title={account.label} hint={accountDetail(account)}>
       <Switch label={`${account.label} 허용`} checked={accountOn(agent, account.id)} onChange={on => setAccount(agent, account.id, on)} /></Row>)}
   </Fragment>)}</>;

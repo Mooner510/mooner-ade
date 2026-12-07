@@ -4,7 +4,7 @@ import type { Board } from './store';
 
 export type UsageWindowLine = { window: string; key?: string; usedPercent: number; leftPercent: number; resetsAt?: string; resetsInMinutes?: number };
 export type UsageAccount = {
-  agent: 'claude' | 'codex' | 'cursor'; account: string; name: string; default?: boolean; billing: string; plan?: string; windows?: UsageWindowLine[];
+  agent: 'claude' | 'codex' | 'cursor' | 'grok'; account: string; name: string; default?: boolean; billing: string; plan?: string; windows?: UsageWindowLine[];
   credit?: { allowed: boolean; capUsd?: number; spentUsd?: number }; error?: string; note?: string; stopped?: string[];
 };
 export type OrchUsage = { accounts: UsageAccount[]; stops?: { scope: string; rule: string }[] };
