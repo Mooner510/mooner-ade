@@ -2175,7 +2175,7 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 dialog.image-modal { --image-gutter: 24px; padding: 0; border: 0; background: transparent; box-shadow: none; max-width: calc(100vw - 2 * var(--image-gutter)); max-height: calc(100dvh - 2 * max(24px, calc(var(--win-top) + 4px))); overflow: visible; }
 dialog.image-modal img { display: block; max-width: calc(100vw - 2 * var(--image-gutter)); max-height: calc(100dvh - 2 * max(24px, calc(var(--win-top) + 4px))); border-radius: 8px; cursor: zoom-out; user-select: none; }
 /* The zoomed picture is clipped to its original box, so it never covers the close button or the dialog around it. */
-dialog.image-modal .image-zoom { display: block; overflow: hidden; border-radius: 8px; touch-action: none; }
+dialog.image-modal .image-zoom { display: block; border-radius: 8px; touch-action: none; }
 dialog.image-modal .image-zoom[data-zoomed] img { cursor: grab; }
 dialog.image-modal .image-zoom[data-zoomed]:active img { cursor: grabbing; }
 dialog.image-modal .icon-btn { position: absolute; top: 8px; right: 8px; background: var(--overlay); border: 1px solid var(--border-strong); }
