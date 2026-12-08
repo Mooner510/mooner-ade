@@ -88,7 +88,7 @@ test('annotation geometry and base64', async t => {
 });
 
 test('queue eta and submit mode text', async t => {
-  const { queueEta, submitModeText, submitModeNote, feedbackModelId, feedbackEffort } = await load(t);
+  const { queueEta, undoSeconds, submitModeText, submitModeNote, feedbackModelId, feedbackEffort } = await load(t);
   const now = 1_000_000_000_000, queued = patch => ({ status: 'queued', ...patch });
   assert.equal(queueEta(queued({}), { size: 1 }, now), '곧 전송');
   assert.equal(queueEta(queued({ nextAttemptAt: now - 5000 }), { size: 1, nextAt: now + 30_000 }, now), '곧 전송');
@@ -96,6 +96,13 @@ test('queue eta and submit mode text', async t => {
   assert.equal(queueEta(queued({ nextAttemptAt: now + 600_000 }), { size: 2, nextAt: now + 60_000 }, now), '약 10분 뒤 전송');
   assert.equal(queueEta(queued({ nextAttemptAt: now + 90 * 60_000 }), null, now), '약 1시간 30분 뒤 전송');
   assert.equal(queueEta(queued({ nextAttemptAt: now + 120 * 60_000 }), undefined, now), '약 2시간 뒤 전송');
+  // Inside the undo window the item's own nextAttemptAt (submit time + window) is the wait.
+  assert.equal(queueEta(queued({ nextAttemptAt: now + 10_000, undoUntil: now + 10_000 }), { size: 1, nextAt: now + 10_000 }, now), '곧 전송');
+  assert.equal(undoSeconds(queued({ undoUntil: now + 9_100 }), now), 10);
+  assert.equal(undoSeconds(queued({ undoUntil: now + 1_000 }), now), 1);
+  assert.equal(undoSeconds(queued({ undoUntil: now - 1 }), now), 0);
+  assert.equal(undoSeconds(queued({}), now), 0);
+  assert.equal(undoSeconds({ status: 'submitting', undoUntil: now + 5_000 }, now), 0);
   assert.equal(queueEta({ status: 'submitting' }, { size: 1, nextAt: now + 600_000 }, now), '전송 중');
   assert.equal(submitModeText({ ok: true, mode: 'account', account: 'mooner' }), 'mooner 계정으로 제출');
   assert.equal(submitModeText({ ok: true, mode: 'anonymous' }), '로그인 없이 제출');

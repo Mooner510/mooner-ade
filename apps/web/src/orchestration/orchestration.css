@@ -137,6 +137,7 @@
 .orch-inbox > header > button:hover { background: var(--hover); }
 .orch-inbox[data-folded] { padding-block: 8px; gap: 0; }
 .orch-inbox > header strong { color: var(--fg); font-weight: 650; }
+.orch-inbox > header .orch-queued { margin-left: auto; padding-left: 8px; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
 .orch-inbox > header .icon:first-child { color: var(--warn); }
 .orch-needs-fold { min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr); opacity: 1; transition: grid-template-rows var(--orch-in) var(--orch-ease), opacity var(--orch-out) var(--orch-soft); }
 .orch-needs-fold[data-folded] { grid-template-rows: minmax(0, 0fr); opacity: 0; }

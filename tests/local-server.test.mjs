@@ -448,6 +448,19 @@ test('project file editor endpoints compare the revision before writing', async 
   assert.deepEqual((await call('snapshot')).ui.projectTreeExpanded, projectTreeExpanded);
 });
 
+test('the editor HTTP endpoints can round-trip a document above the former size limits', async t => {
+  const { call, repo } = await boot(t);
+  const path = 'large.txt', original = 'A'.repeat(14 * 1024 * 1024);
+  await writeFile(join(repo, path), original);
+  const { file } = await call('files/read', { path });
+  assert.ok(file.content === original);
+  const edited = `edited\n${original}`;
+  const result = await call('files/write', { path, content: edited, revision: file.revision });
+  assert.equal(result.conflict, false);
+  assert.ok(result.file.content === edited);
+  assert.ok(await readFile(join(repo, path), 'utf8') === edited);
+});
+
 test('git: a repository-configured core.fsmonitor command never runs during status', async t => {
   const { call, repo } = await boot(t);
   const marker = join(repo, '..', `fsmonitor-ran-${process.pid}`);

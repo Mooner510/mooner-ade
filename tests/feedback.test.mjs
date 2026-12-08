@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { cleanTypes, createFeedbackStore, FEEDBACK_TYPES, imageInfo, issueTitle, MAX_IMAGES, withoutBrackets } from '../apps/local-server/src/feedback-store.js';
 import { feedbackPrompt, LOGIN_HINT, parseFeedbackDraft, runFeedbackDraft } from '../apps/local-server/src/feedback-agent.js';
 import { createFeedbackMcp, writeDraft } from '../apps/local-server/src/feedback-mcp.js';
-import { backoffMs, createFeedbackQueue, nextStep, surelyNotCreated } from '../apps/local-server/src/feedback-queue.js';
+import { backoffMs, createFeedbackQueue, nextStep, surelyNotCreated, UNDO_MS } from '../apps/local-server/src/feedback-queue.js';
 import { ANONYMOUS_INTERVAL_MS, anonymousDeviceId, postAnonymousFeedback } from '../apps/local-server/src/feedback-hub.js';
 import http from 'node:http';
 
@@ -114,13 +114,13 @@ test('the queue backs off by error kind and gives up only on answers that waitin
 });
 
 // A queue on a real store with a hand-driven clock and timers.
-async function tempQueue(t, { mode = 'anonymous', results = [] } = {}) {
+async function tempQueue(t, { mode = 'anonymous', results = [], undoMs = 0 } = {}) {
   const way = { mode };
   const env = await tempStore(t);
   let clock = 1_000_000;
   const timers = [], sent = [];
   const queue = createFeedbackQueue({
-    store: env.store, stateFile: join(env.root, 'queue.json'), now: () => clock,
+    store: env.store, stateFile: join(env.root, 'queue.json'), now: () => clock, undoMs,
     availability: () => ({ ok: true, mode: way.mode }), metaOf: item => ({ clientKey: item.id }),
     sendAccount: async meta => { sent.push(['account', meta.clientKey]); return results.shift() ?? { ok: true, issueUrl: 'https://github.com/o/r/issues/1', issueNumber: 1 }; },
     sendAnonymous: async meta => { sent.push(['anonymous', meta.clientKey]); return results.shift() ?? { ok: true, issueUrl: 'https://github.com/o/r/issues/2', issueNumber: 2 }; },
@@ -147,7 +147,7 @@ async function tempQueue(t, { mode = 'anonymous', results = [] } = {}) {
   };
   // A distinct millisecond each, so the queue's tie-break on id cannot reorder drafts made in the same ms.
   const draft = async title => { await new Promise(r => setTimeout(r, 2)); return env.store.create({ title, body: 'b' }); };
-  return { ...env, queue, sent, timers, advance, settle, draft, way, now: () => clock };
+  return { ...env, queue, sent, timers, advance, settle, draft, way, results, now: () => clock };
 }
 
 test('anonymous submissions leave one per 5 minutes, in order, and the wait survives a restart', async t => {
@@ -169,6 +169,53 @@ test('anonymous submissions leave one per 5 minutes, in order, and the wait surv
   assert.equal(sent.length, 2);
   // The last anonymous send time is kept on disk.
   assert.equal(JSON.parse(await readFile(join(root, 'queue.json'), 'utf8')).lastAnonymousAt, now() - ANONYMOUS_INTERVAL_MS);
+});
+
+test('a fresh submit waits out the undo window, can be taken back unchanged, and the wait survives a restart', async t => {
+  assert.equal(UNDO_MS, 10_000);
+  const { store, queue, sent, advance, settle, draft, root, now } = await tempQueue(t, { mode: 'account', undoMs: UNDO_MS });
+  const a = await draft('a'), b = await draft('b');
+  const start = now();
+  const queued = await queue.enqueue(a.id);
+  assert.equal(queued.status, 'queued'); assert.equal(queued.undoUntil, start + UNDO_MS); assert.equal(queued.nextAttemptAt, start + UNDO_MS);
+  await settle();
+  assert.deepEqual(sent, [], 'nothing leaves inside the window');
+  assert.deepEqual(await queue.info(), { size: 1, nextAt: start + UNDO_MS });
+  // Undo: back to 작성 중, text kept, no trace of the window, and it can be edited and submitted again.
+  await advance(UNDO_MS - 1000);
+  const undone = await queue.cancel(a.id);
+  assert.equal(undone.status, 'draft'); assert.equal(undone.body, 'b'); assert.equal(undone.title, 'a');
+  assert.ok(!('undoUntil' in undone) && !('nextAttemptAt' in undone) && !('queuedAt' in undone));
+  await advance(UNDO_MS);
+  assert.deepEqual(sent, []);
+  await store.update(a.id, { body: 'edited' });
+  // A restart inside the window: a new queue over the same files sends at the original time, not at once and not never.
+  await queue.enqueue(b.id); await settle(); queue.stop(); // the app closes
+  const again = await store.get(b.id), restarted = createFeedbackQueue({
+    store, stateFile: join(root, 'queue.json'), now, undoMs: UNDO_MS, availability: () => ({ ok: true, mode: 'account' }), metaOf: item => ({ clientKey: item.id }),
+    sendAccount: async meta => { sent.push(['restarted', meta.clientKey]); return { ok: true, issueNumber: 3 }; }, sendAnonymous: async () => ({ ok: false, error: { code: 'x' } }),
+    setTimer: () => ({ unref() {} }), clearTimer() {}, log: { warn() {} }
+  });
+  t.after(() => restarted.stop());
+  await restarted.run(); await settle();
+  assert.deepEqual(sent, [], 'a restart does not send inside the window');
+  assert.equal((await store.get(b.id)).nextAttemptAt, again.nextAttemptAt);
+  await advance(UNDO_MS); await restarted.run(); await settle();
+  assert.deepEqual(sent, [['restarted', b.id]]);
+  const done = await store.get(b.id);
+  assert.equal(done.status, 'submitted'); assert.ok(!('undoUntil' in done));
+});
+
+test('the undo window also holds an anonymous submit back, and a window that passed while the app was closed sends at once', async t => {
+  const { store, queue, sent, advance, settle, draft } = await tempQueue(t, { undoMs: UNDO_MS });
+  const a = await draft('a');
+  await queue.enqueue(a.id); await settle();
+  assert.deepEqual(sent, []);
+  await advance(UNDO_MS); assert.deepEqual(sent, [['anonymous', a.id]]);
+  // A stored `queued` item whose window is long over (the app was closed): the first run sends it, and nothing waits any longer.
+  const b = await draft('b');
+  await store.setStatus(b.id, 'queued', { queuedAt: 1, nextAttemptAt: 1, undoUntil: 1, attempts: 0 }, { from: ['draft'] });
+  await queue.run(); await advance(5 * 60_000); assert.deepEqual(sent.map(([, id]) => id), [a.id, b.id]);
 });
 
 test('a refused attempt waits as told, a permanent refusal fails, and an account sends without the anonymous wait', async t => {
@@ -295,6 +342,8 @@ test('anonymous posts carry the install id and the multipart body, and map refus
 
 // ---- the server: API routes and both submit ways ---------------------------------------------------------------------
 async function boot(t, env = {}) {
+  // No undo window by default, so the tests below are not slowed by it; the undo tests set their own.
+  env = { ADE_FEEDBACK_UNDO_MS: '0', ...env };
   const data = await mkdtemp(join(tmpdir(), 'ade-data-'));
   const gitConfig = join(data, 'gitconfig');
   await writeFile(gitConfig, '[user]\nname = Test Git\nemail = test-prefix@example.com\n');
@@ -374,6 +423,25 @@ test('without an account, feedback goes to the Hub anonymously, one per 5 minute
   assert.equal(listed.items.find(item => item.id === b.id).status, 'queued');
   assert.equal((await api('feedback/unqueue', { id: b.id })).status, 'draft');
   assert.equal((await api('feedback/list')).queue.size, 0);
+});
+
+test('submit holds the item for the undo window; unqueue inside it gives the draft back unchanged and nothing is sent', async t => {
+  const hub = await fakeHub(t);
+  const { api, eventually } = await boot(t, { ADE_HUB_URL: hub.url, ADE_FEEDBACK_UNDO_MS: '3000' });
+  const item = await api('feedback/create', { title: '실수', body: '잘못 올림' });
+  await api('feedback/image/add', { id: item.id, data: png().toString('base64'), mime: 'image/png' });
+  const sentAt = Date.now(), queued = await api('feedback/submit', { id: item.id });
+  assert.equal(queued.status, 'queued'); assert.ok(queued.undoUntil >= sentAt + 2900 && queued.undoUntil <= sentAt + 4000);
+  assert.ok((await api('feedback/list')).queue.nextAt >= queued.undoUntil);
+  const back = await api('feedback/unqueue', { id: item.id });
+  assert.equal(back.status, 'draft'); assert.equal(back.body, '잘못 올림'); assert.equal(back.title, '실수'); assert.equal(back.images.length, 1); assert.equal(back.undoUntil, undefined);
+  await new Promise(resolve => setTimeout(resolve, 3500));
+  assert.equal(hub.requests.length, 0);
+  // Submitted again and left alone, it goes out only after the window.
+  const second = Date.now(); await api('feedback/submit', { id: item.id });
+  assert.equal(hub.requests.length, 0);
+  const sent = await eventually('feedback/get', { id: item.id }, value => value.status === 'submitted');
+  assert.ok(Date.now() >= second + 2900); assert.equal(hub.requests.length, 1); assert.equal(sent.undoUntil, undefined);
 });
 
 test('anonymous submission can be turned off, and agent drafts need a human look before they can be submitted', async t => {
@@ -486,7 +554,7 @@ test('the submit meta carries the composed title and the types (the Hub turns th
   const { store } = await tempStore(t);
   const sent = [];
   const queue = createFeedbackQueue({
-    store, stateFile: join(store.root, 'queue.json'), availability: () => ({ ok: true, mode: 'account' }),
+    store, stateFile: join(store.root, 'queue.json'), undoMs: 0, availability: () => ({ ok: true, mode: 'account' }),
     metaOf: item => ({ clientKey: item.id, title: issueTitle(item), types: item.types }),
     sendAccount: async meta => { sent.push(meta); return { ok: true, issueUrl: 'https://example.com/1', issueNumber: 1 }; }, sendAnonymous: async () => ({ ok: false, error: { code: 'x', message: 'x' } })
   });
