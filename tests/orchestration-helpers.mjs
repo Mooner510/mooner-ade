@@ -21,7 +21,7 @@ import { formatMessage } from '../apps/desktop/builtin-plugins/agent-bus/bus.mjs
 
 // Folders: <root>/dev/{allowed,other,deep/inner} inside the dev folder (`inner` and `other` are Git repositories by their `.git`), <root>/outside beside it.
 // `openReal(project, id, options, { onEvent })`: a measurement run (scripts/verify/orch-context-compare.mjs) opens real chat sessions instead of the rig's fake ones.
-export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git = () => null, contextMode, packInstructions = false, openReal = null, gateWaitMs = 30 } = {}) {
+export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git = () => null, contextMode, packInstructions = false, openReal = null, gateWaitMs = 30, gate = null } = {}) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ade-orch-rig-')));
   t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })); // a write ADE started in the last moment of the test may still land in the folder
   const dev = path.join(root, 'dev'), allowed = path.join(dev, 'allowed'), other = path.join(dev, 'other'), inner = path.join(dev, 'deep', 'inner'), outside = path.join(root, 'outside'), data = path.join(root, 'data');
@@ -59,7 +59,7 @@ export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git =
   const changed = events => changes.push(events ?? []);
   const orchChats = new Map();
   let inbox, ledger, access, notes, claims, limits, queue, blocked;
-  const runners = createRunners({ store, now: () => clock, gate: createStartGate({ now: () => clock, config: { maxWaitMs: gateWaitMs, ttlMs: 300_000 } }), newId: () => `runner-${++ids}`.padEnd(12, '0'), setTimer: (run, ms) => { const timer = { run, ms, unref() {} }; timers.push(timer); return timer; }, clearTimer: timer => { const at = timers.indexOf(timer); if (at >= 0) timers.splice(at, 1); },
+  const runners = createRunners({ store, now: () => clock, gate: gate ?? createStartGate({ now: () => clock, config: { maxWaitMs: gateWaitMs, ttlMs: 300_000 } }), newId: () => `runner-${++ids}`.padEnd(12, '0'), setTimer: (run, ms) => { const timer = { run, ms, unref() {} }; timers.push(timer); return timer; }, clearTimer: timer => { const at = timers.indexOf(timer); if (at >= 0) timers.splice(at, 1); },
     host: { settings: () => settings, project: async folder => projectAt(folder), scratch: async orchId => { const folder = path.join(data, 'scratch', orchId); await fs.mkdir(folder, { recursive: true }); return folder; }, projectById: id => projects.get(id), chat: chatAt,
       openChat: async (project, id, options) => project.chats.get(id) ?? (openReal ? openRealChat(project, id, options) : fakeChat(project, id, options)),
       closeChat: async (project, id, options) => { const chat = project.chats.get(id); project.chats.delete(id); await chat?.close(options); },
