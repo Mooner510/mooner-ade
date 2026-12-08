@@ -80,6 +80,6 @@ async function main() {
   { const { cwd, f } = one('r3'); const a = await session('r3.ref', { cwd, appendFile: f });
     await session('r3.fork1', { cwd, appendFile: f, resume: a.session_id, fork: true, prompt: YES }); await sleep(20000);
     await session('r3.fork2', { cwd, appendFile: f, resume: a.session_id, fork: true, prompt: YES }); }
-  console.log('done, total $' + spent.toFixed(3), 'log', LOG);
+  console.log("done, total $%s", spent.toFixed(3), 'log', LOG);
 }
 main().catch(e => { console.error(e); process.exit(1); });

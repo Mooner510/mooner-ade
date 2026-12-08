@@ -73,6 +73,6 @@ async function main() {
   // s1-s4: how big is the session-specific part, and which flag shrinks it? one session per variant, an empty prompt context, no pack file
   const base = { s1: [], s2: ['--disable-slash-commands'], s3: ['--strict-mcp-config'], s4: ['--disable-slash-commands', '--strict-mcp-config'] };
   for (const [k, args] of Object.entries(base)) { const cwd = repo(k); await session(`${k}.A`, { cwd, args }); await session(`${k}.B`, { cwd, args }); }
-  console.log('done, total $' + spent.toFixed(3), 'log', LOG);
+  console.log("done, total $%s", spent.toFixed(3), 'log', LOG);
 }
 main().catch(e => { console.error(e); process.exit(1); });

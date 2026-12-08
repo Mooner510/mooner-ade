@@ -113,6 +113,6 @@ async function main() {
   await pair('p13b', async () => { const { cwd, f } = one('p13b'); await session('p13b', { cwd, appendFile: f, env: { ...F, CLAUDE_CODE_FORK_SUBAGENT: '1' }, prompt: sub }); });
 
   await Promise.all(timers);
-  console.log('done, total $' + spent.toFixed(3), 'log', LOG);
+  console.log("done, total $%s", spent.toFixed(3), 'log', LOG);
 }
 main().catch(e => { console.error(e); process.exit(1); });

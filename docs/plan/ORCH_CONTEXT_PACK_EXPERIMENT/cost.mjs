@@ -49,7 +49,7 @@ for (const v of ['today', 'tag-out', 'fork']) {
 }
 // continuing an idle runner (--resume): the first resume rewrites E, the second reads everything (q5)
 const cont1 = perInput({ ctxBefore: 60000, hit: 60000 - E, newTokens: delta, w: P.w1 }), cont2 = perInput({ ctxBefore: 60000, hit: 60000, newTokens: delta, w: P.w1 });
-console.log('continue a 60k session: first resume $' + cont1.toFixed(3), 'later resumes $' + cont2.toFixed(3), 'extra for the first = $' + (cont1 - cont2).toFixed(3));
+console.log("continue a 60k session: first resume $%s, later resumes $%s, extra for the first = $%s", cont1.toFixed(3), cont2.toFixed(3), (cont1 - cont2).toFixed(3));
 // orchestrator: 20 triggers, long chat 45k start +6k per trigger, compaction at 150k to 55k; thin = new session per trigger with prefix F + 4k role + 2k L1o + 3k state
 function orch(hot, w, variant) {
   let ctx = 45000, long = 0, thin = 0;

@@ -86,6 +86,6 @@ async function main() {
   // q5: continue the same session twice in a row (is the 12k rewrite on every resume, or only the first?)
   { const { cwd, f } = one('q5'); const a = await session('q5.A', { cwd, appendFile: f });
     await session('q5.cont1', { cwd, appendFile: f, resume: a.session_id, prompt: YES }); await session('q5.cont2', { cwd, appendFile: f, resume: a.session_id, prompt: YES }); }
-  console.log('done, total $' + spent.toFixed(3), 'log', LOG);
+  console.log("done, total $%s", spent.toFixed(3), 'log', LOG);
 }
 main().catch(e => { console.error(e); process.exit(1); });
