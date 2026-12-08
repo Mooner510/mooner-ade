@@ -56,6 +56,9 @@ export function cleanCloseout(input) {
   return { ...out, ...(details && { details }), ...(feedback && { feedback }), ...(none && { none }) };
 }
 
+// One finished session as a line of a state: what it decided, learned, found in its way and left open.
+export const lineOf = item => `- session "${flat(item.title, 60)}" ended: ${item.none ? `nothing to add (${item.none})` : item.auto ? `no closeout; it reported "${item.summary}"` : [item.decided?.length && `decided ${item.decided.join('; ')}`, item.learned?.length && `learned ${item.learned.join('; ')}`, item.pitfalls?.length && `pitfalls ${item.pitfalls.join('; ')}`, item.open?.length && `open ${item.open.join('; ')}`].filter(Boolean).join(' | ')}${item.touched ? ` [${item.touched}]` : ''}`;
+
 export function createTopics({ root, host, now = Date.now, newId = randomUUID }) {
   const write = serial(), base = orchId => path.join(root, 'o', orchId, 'topics'), dir = (orchId, topicId) => path.join(base(orchId), topicId);
   const read = (file, fallback = '') => fs.readFile(file, 'utf8').catch(error => { if (error.code === 'ENOENT') return fallback; throw error; });
@@ -207,7 +210,9 @@ export function createTopics({ root, host, now = Date.now, newId = randomUUID })
     // What changed in a topic since a session read it (a session that is continued is told this, not given the pack again).
     async changesSince(orchId, topicId, { version = 0, at = 0 } = {}) {
       const topic = await need(orchId, topicId), fresh = (await closeouts(orchId, topicId)).filter(item => item.at > at);
-      return { changed: topic.version !== version || fresh.length > 0, version: topic.version, closeouts: fresh };
+      // Folded by ADE from closeouts is no news of its own; rewritten by someone (an orchestrator, the user) after `at` is.
+      const edited = Boolean(topic.updatedBy) && topic.updatedBy !== 'ade' && topic.updatedAt > at;
+      return { changed: topic.version !== version || fresh.length > 0, version: topic.version, closeouts: fresh, edited, ...(edited && { understanding: clip(await read(path.join(dir(orchId, topicId), 'understanding.md')), TOPIC.summary), by: topic.updatedBy }) };
     },
     // topic_detail
     async detail(orchId, topicId, { query, id } = {}, { runners = [] } = {}) {
@@ -287,7 +292,7 @@ export function createTopics({ root, host, now = Date.now, newId = randomUUID })
   async function stateOf(orchId, topic, waiting) {
     const lines = [];
     for (const task of await host.tasks?.(orchId, topic.id) ?? []) lines.push(`- task "${flat(task.title, 80)}" (${task.status}${task.steps ? `, steps ${task.steps}` : ''})${task.runners.length ? `: ${task.runners.map(item => `${item.title} ${item.state}`).join('; ')}` : ''}`);
-    for (const item of waiting) lines.push(`- session "${flat(item.title, 60)}" ended: ${item.none ? `nothing to add (${item.none})` : item.auto ? `no closeout; it reported "${item.summary}"` : [item.decided?.length && `decided ${item.decided.join('; ')}`, item.learned?.length && `learned ${item.learned.join('; ')}`, item.pitfalls?.length && `pitfalls ${item.pitfalls.join('; ')}`, item.open?.length && `open ${item.open.join('; ')}`].filter(Boolean).join(' | ')}${item.touched ? ` [${item.touched}]` : ''}`);
+    for (const item of waiting) lines.push(lineOf(item));
     return lines.length ? [clip(lines.join('\n'), TOPIC.state)] : ['(no other session on this topic yet)'];
   }
 

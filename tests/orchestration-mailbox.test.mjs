@@ -68,6 +68,7 @@ test('mail the runner did not read becomes its next turn, with the notice saying
   assert.match(next.text, /Amendment from your orchestrator\. ADE held it until you reached a place to read it/);
   assert.match(next.text, /\n- \(adds\) 버튼 색도 바꿔라$/);
   assert.match(next.text, /^\[ADE agent bus #tag-/, 'under ADE\'s verified header');
+  await r.until(async () => (await r.store.ledger(r.entry.id)).mail[0]?.state === 'read'); // the send is recorded by the chat before ADE marks the mail read
   const [item] = (await r.store.ledger(r.entry.id)).mail;
   assert.deepEqual([item.state, item.via], ['read', 'turn']);
   await r.until(() => r.runners.waker.mailbox === undefined);

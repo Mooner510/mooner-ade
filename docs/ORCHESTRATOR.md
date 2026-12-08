@@ -259,6 +259,9 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **마무리 기록**: 러너가 `task_done`에 `closeout`({ `decided`, `learned`: [{`fact`, `evidence`}], `pitfalls`, `open`, `details`, `none`, `pack_feedback` })을 주면 주제 폴더(`<저장소>/o/<오케스트레이터>/topics/<주제>/closeouts/`)에 남고, 고친 파일은 ADE가 채웁니다. 증거 없는 `learned`와 2000자를 넘는 기록은 `task_done`이 보고를 남기기 **전에** 거절합니다. 기록을 안 낸 세션은 보고 한 줄이 남습니다. 막힘(`blocked`)은 아직 끝나지 않았으므로 기록하지 않습니다.
 - **접기**: 접히지 않은 마무리가 3개가 되면 ADE가 모델 없이 `understanding.md`에 합칩니다(같은 줄은 한 번, 한 절은 1500자까지, 오래된 줄부터 빠짐, 사용자가 손으로 쓴 줄은 위쪽에 남김). 새 버전이 생기면 이전 것은 `history/v<N>.md`에 남고(10개) `topic_write`/창에서 되돌릴 수 있습니다. 쓰려면 읽은 버전을 대야 하고, 그 사이 바뀌었으면 거절하며 현재 글을 돌려줍니다(`CONFLICT`).
 - **세부 기록 층**: `closeout.details`는 `details/<id>.md`와 `details/INDEX.md`에만 쌓이고 맥락에는 안 실립니다. 세션은 `topic_detail`(색인 / `query` / `id`)로 찾고, 오케스트레이터는 주제 이름을 줍니다. `history_search`는 오케스트레이터 자신의 지난 대화(압축·세션 교체 전 것 포함)를 단어로 찾습니다. 주제마다 세부 기록은 300KB까지이고, 넘으면 오래된 본문부터 지우고 색인 줄은 남깁니다.
+- **이어 쓸지 새로 띄울지**(`advice.js`): 쉬는 러너의 `overview` 줄에 `advice`(`continue` | `fresh`, 일하는 러너는 `amend`)와 `adviceWhy`, `warm`(프롬프트 캐시가 남은 분)이 붙습니다. 대화가 120k토큰을 넘거나, 캐시가 수명의 20% 아래로 남았거나, 세션이 닫혀 있으면(parked) `fresh`입니다(처음 값, 일지의 `choice`로 보정). `auto`는 조언만 하고 막지 않으며, 새 일을 이어 보내거나(`runner_send`) 같은 주제에 새 러너를 띄울 때마다 일지에 `choice`를 남깁니다. **`pack`은 `fresh`인 러너에게 새 일을 보내는 `runner_send`를 `FRESH_BETTER`로 막고**, 오케스트레이터가 `continue_reason`을 적어야 보냅니다. `off`는 조언도 기록도 없습니다.
+- **이어 쓰는 러너에게는 바뀐 것만**: 주제를 가진 러너를 이어 쓰면(`new_task`/`task_id`) 그 러너가 맥락을 읽은 뒤 다른 세션이 남긴 마무리와, 누가 이해한 내용을 직접 고쳤는지가 메시지 앞에 한 번 붙습니다(`pack.at`을 갱신해 되풀이하지 않음).
+- **같은 폴더는 직렬(`pack`)**: worktree 없이 일하는 러너가 있는 폴더에 worktree 없는 새 러너를 시작하면 기존 자리 대기 큐(`waitForSlot`)에 넣고, 앞 러너가 끝나면 저절로 시작합니다. `worktree: true`면 병렬입니다. 스크래치 폴더는 해당 없음. 새 동시 세션 상한은 두지 않고 기존 오케스트레이터 설정(`maxActive`)을 따릅니다.
 - `overview`에 `topics`(이름, 이해 버전, 세션 수, 접히지 않은 기록 수)가 붙고, 시작 결과에 `topic`이 붙습니다. 일지에 `session_start`(층별 크기, 힌트 수)와 `closeout`이 남고, 주제별 `stats.jsonl`에 수정·접기·되돌리기·세부 조회가 쌓입니다.
 
 ## 설정
