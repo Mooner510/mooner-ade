@@ -208,7 +208,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     // What the window draws. `asks` holds the settled questions too: what the user decided belongs to the task's history.
     async board(orchId) {
       const ledger = await store.ledger(orchId), runners = await host.runners(orchId);
-      return { id: orchId, rev: ledger.rev, tasks: ledger.tasks, runners, asks: ledger.asks, reports: ledger.reports ?? [], decisions: await api.decisions(orchId, 20), config: await store.config(orchId), ...await host.places?.(orchId, runners), ...await host.spending?.(orchId),
+      return { id: orchId, rev: ledger.rev, tasks: ledger.tasks, runners, asks: ledger.asks, reports: ledger.reports ?? [], decisions: await api.decisions(orchId, 20), config: await store.config(orchId), ...await host.places?.(orchId, runners), ...await host.spending?.(orchId), ...await host.efficiency?.(orchId),
         totals: { costUsd: runners.reduce((sum, item) => sum + (item.costUsd ?? 0), 0), turns: runners.reduce((sum, item) => sum + (item.turns ?? 0), 0) } };
     }
   };

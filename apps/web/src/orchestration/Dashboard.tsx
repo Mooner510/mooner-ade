@@ -8,6 +8,7 @@ import { Icon, IconButton } from '../Icon';
 import { can } from '../transport';
 import { ModelTag, money, runnerMark, settled, Steps, STATUS_LABEL, STATUS_TIP, tokens } from './Board';
 import { TaskChanges } from './Changes';
+import { EfficiencyBlock, EfficiencyChip } from './Efficiency';
 import { useFlip, usePresence } from './motion';
 import { QueueList, SpendStops } from './QueueList';
 import { retryBoard, type Board, type BoardRunner, type OrchTask, type Orchestrator } from './store';
@@ -144,6 +145,7 @@ export const Dashboard = memo(function Dashboard({ orch, board, failure = '', de
         <span role="listitem" data-tone={asking ? 'ask' : undefined} title="승인이나 답을 기다리는 러너. 입력창 위에서 답할 수 있어요"><b>{asking}</b>확인 필요</span>
         <span role="listitem" title="러너는 작업을 맡아 프로젝트에서 일하는 AI 채팅이에요"><b>{live.length}</b>러너</span>
         {board.totals.costUsd > 0 && <span role="listitem" title="이 오케스트레이터와 러너가 쓴 비용"><b>{money(board.totals.costUsd)}</b></span>}
+        <EfficiencyChip efficiency={board.efficiency} />
       </span>}
       {onSettings && can('orch/update') && <IconButton icon="settings" label="이 오케스트레이터 설정" onClick={onSettings} />}
     </header>
@@ -160,6 +162,7 @@ export const Dashboard = memo(function Dashboard({ orch, board, failure = '', de
     </div>}
     {shown.map(({ item, key, leaving }) => <TaskGroup key={key} group={item} leaving={leaving} detail={detail} onRunner={onRunner} onTask={onTask} />)}
     {latest && <LatestResult task={latest} board={board!} onTask={onTask} ask={ask} />}
+    {board && <EfficiencyBlock board={board} report={report} />}
     {earlier.length > 0 && <section className="orch-group orch-done" data-flip="g:~closed" aria-label="끝난 작업">
       <header className="orch-group-head" data-loose=""><span className="orch-group-title">{latest ? '이전에 끝난 작업' : '끝난 작업'}</span><small>{earlier.length}</small></header>
       <ul className="orch-closed-list">{earlier.map(task => <ClosedRow key={task.id} task={task} board={board!} selected={detail?.kind === 'task' && detail.id === task.id} onTask={onTask} />)}</ul>

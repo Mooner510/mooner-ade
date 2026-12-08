@@ -41,6 +41,7 @@ import { IMPACT, MAIL, createMailbox, frame, impactOf } from './mailbox.js';
 import { createTopics, lineOf } from './topics.js';
 import { adviceOf } from './advice.js';
 import { THIN, changesSince, primerText, swapDue } from './thin.js';
+import { efficiencyOf, firstRequest } from './stats.js';
 
 const AGENTS = ['claude', 'codex', 'cursor'], HARD_LIMIT = 32, ADD_DIRS = 8; // runners of one orchestrator that hold a session, whatever the setting says
 const COMPACTIONS = 20; // the last compactions kept with a runner
@@ -327,6 +328,32 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     await store.journal(orchId, { kind: 'orch_primer', chars: text.length, tasks: overview.tasks?.length ?? 0, runners: overview.runners?.length ?? 0, ...(since && { sinceMin: Math.round((at - since) / 60_000) }) }).catch(() => {});
     return text;
   }
+  // The first request of the session ADE swapped in (thin.js): what it read from the cache and wrote, once.
+  async function swapStart(orchId, chat) {
+    const ledger = await store.ledger(orchId);
+    if (!ledger.thin || ledger.thin.first) return;
+    const events = chat.storedEvents?.() ?? [], at = events.findLastIndex(event => event.kind === 'divider' && event.reason === 'swap');
+    const first = at < 0 ? null : firstRequest(events, at);
+    if (!first) return;
+    await store.mutate(orchId, draft => { if (draft.thin) draft.thin.first = { ...first, at: now() }; });
+    await store.journal(orchId, { kind: 'orch_first_request', ...first });
+  }
+  // What the context work costs and saves (stats.js), read from the journal, the topics' counters and the runners. Kept for a few seconds: the board asks often.
+  const efficiencyAt = new Map();
+  async function efficiency(orchId, { fresh = false } = {}) {
+    const kept = efficiencyAt.get(orchId);
+    if (!fresh && kept && now() - kept.at < 10_000) return kept.value;
+    const list = await topics.summary(orchId).catch(() => []), withLines = await Promise.all(list.map(async topic => ({ ...topic, lines: await topics.stats(orchId, topic.id).catch(() => []) })));
+    const value = efficiencyOf({ journal: await store.readJournal(orchId, 2000), runners: (await store.ledger(orchId)).runners, topics: withLines, now: now(), mode: host.settings().contextMode });
+    efficiencyAt.set(orchId, { at: now(), value });
+    return value;
+  }
+  // Only what is wrong reaches the orchestrator's overview (stats.js SIGNALS); the board shows all of it.
+  async function efficiencyWarn(orchId) {
+    if (host.settings().contextMode === 'off') return {};
+    const found = await efficiency(orchId).catch(() => null);
+    return found?.signals.length ? { efficiency: { signals: found.signals } } : {};
+  }
   // An orchestrator that is quiet and big (or quiet for long) goes on in a new session of the same chat (thin.js). Claude only: the cache that makes the old one dear is Claude's.
   async function thinSessions() {
     if (host.settings().contextMode === 'off') return;
@@ -417,7 +444,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   }
 
   const api = {
-    topics, primer, thinSessions,
+    topics, primer, thinSessions, efficiency,
     // task_done's closeout (topics.js): kept for the runner's topic, folded into what is understood, its details put where topic_detail finds them.
     async closeout(caller, input, { summary = '' } = {}) {
       const runner = (await store.ledger(caller.orch)).runners.find(item => item.id === caller.chatId && item.projectId === caller.projectId);
@@ -434,7 +461,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const waiting = await host.waiting?.(orchId) ?? { own: [], byRunner: new Map() }, mail = await mailbox.counts(orchId);
       const runners = await Promise.all(ledger.runners.filter(item => item.state !== 'archived').map(async item => ({ ...await describe(item, gitOf, waiting.byRunner.get(item.id)), ...(mail.get(item.id) && { mail: mail.get(item.id) }) })));
       return { orchestrator: { id: entry.id, title: entry.title, access: own.access, projects: own.projects, ...(own.access === 'auto' && { devFolders: host.settings().devFolders }) },
-        ...(knowledgeView(rules.knowledge) && { knowledge: knowledgeView(rules.knowledge) }), limits: { maxActive: rules.runners.maxActive, live: ledger.runners.filter(occupies).length, finish: finishLine(rules.commit), runnerDefault: rules.runnerModel, budgetStart: BUDGET.start }, runners, ...(await topicsView(orchId)), archived: ledger.runners.filter(item => item.state === 'archived').length, ...(waiting.own.length && { asked: waiting.own }), ...await host.ledgerView?.(orchId) };
+        ...(knowledgeView(rules.knowledge) && { knowledge: knowledgeView(rules.knowledge) }), limits: { maxActive: rules.runners.maxActive, live: ledger.runners.filter(occupies).length, finish: finishLine(rules.commit), runnerDefault: rules.runnerModel, budgetStart: BUDGET.start }, runners, ...(await topicsView(orchId)), archived: ledger.runners.filter(item => item.state === 'archived').length, ...await efficiencyWarn(orchId), ...(waiting.own.length && { asked: waiting.own }), ...await host.ledgerView?.(orchId) };
     },
     // `queued`: the queue runs a start that waited for a place (queue.js); it fails instead of waiting again.
     async start(orchId, args, { queued = false } = {}) {
@@ -723,7 +750,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       // The orchestrator's own turn ended: the notices that waited for it go out now (after the status settled).
       if (!mine && event?.kind === 'result') {
         const own = host.chat(projectId, chatId);
-        if (own?.role?.() === 'orchestrator' && own.orch?.()) void new Promise(resolve => setImmediate(resolve)).then(() => waker.flush(own.orch())).catch(() => {});
+        if (own?.role?.() === 'orchestrator' && own.orch?.()) { void new Promise(resolve => setImmediate(resolve)).then(() => waker.flush(own.orch())).catch(() => {}); void swapStart(own.orch(), own).catch(() => {}); }
         return;
       }
       if (!mine || event?.kind !== 'result') return;
@@ -732,6 +759,8 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         const runner = await patch(mine.orchId, mine.runnerId, item => ({ turns: (item.turns ?? 0) + 1, costUsd: Number.isFinite(event.costUsd) ? event.costUsd : item.costUsd ?? 0, ...(host.chat(projectId, chatId)?.state().tokens && { tokens: host.chat(projectId, chatId).state().tokens }), lastTurnAt: now(), lastStatus: event.status }));
         if (!runner) return;
         const chat = host.chat(projectId, chatId), events = chat?.storedEvents() ?? [], last = digestEvents(events).lastAnswer;
+        // What the first request of its session read from the cache and what it wrote (stats.js): the start the shared prefix is meant to make cheap.
+        if (!runner.first && await modeOf(runner.root) !== 'off') { const first = firstRequest(events); if (first) { await patch(mine.orchId, mine.runnerId, { first: { ...first, at: now() } }); await store.journal(mine.orchId, { kind: 'first_request', runner: runner.id, ...(runner.topicId && { topic: runner.topicId }), pack: Boolean(runner.pack), tagIn: chat?.tagIn?.() ?? 'system', ...first }).catch(() => {}); } }
         // What the runner itself reported with task_done is the news; it is told once.
         const report = runner.report && !runner.report.told ? runner.report : null;
         if (report) await patch(mine.orchId, mine.runnerId, item => ({ report: { ...item.report, told: true } }));

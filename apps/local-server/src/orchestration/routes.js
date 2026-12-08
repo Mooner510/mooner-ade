@@ -148,6 +148,8 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     if (action === 'orch/ask/answer') return inbox.answer(id, text(input.ask, '질문 ID', 64), input.answer);
     if (action === 'orch/ask/dismiss') return inbox.dismiss(id, text(input.ask, '질문 ID', 64));
     if (action === 'orch/board') return board.board(id);
+    // The numbers behind the board's "효율" block, whole (the window exports them as JSON).
+    if (action === 'orch/efficiency') return runners.efficiency(id, { fresh: true });
     // What a task changed (changes.js): the files of each runner's commits for it and whether they are on the main branch; one file's diff.
     if (action === 'orch/task/changes' || action === 'orch/task/diff') {
       const task = pick((await store.ledger(id)).tasks, text(input.task, '작업 ID', 64), 'task'), marks = task.changes ?? [];

@@ -71,7 +71,19 @@ export type BoardStop = { id: string; scope: string; label: string; rule: string
 export type BoardJob = { id: string; status: 'waiting' | 'failed'; dueAt: number; tool: 'runner_start' | 'runner_send'; target: string; note: string; cond?: { agent: string; account: string; window: string }; ranAt?: number; error?: string;
   // A runner_start that found every runner place taken: it runs as soon as one comes free (orchestration/queue.js waitForSlot).
   slot?: boolean };
-export type Board = { id: string; rev: number; tasks: OrchTask[]; runners: BoardRunner[]; reports: ReportHead[]; projects: BoardProject[]; claims: BoardClaim[]; stops: BoardStop[]; queue: BoardJob[]; decisions: { at: number; text: string; task?: string }[]; totals: { costUsd: number; turns: number } };
+// What the context work costs and saves (local-server/src/orchestration/stats.js): counts and ids, read from the journal and the topics' counters. Absent where the context rules are off.
+export type EfficiencyTopic = { id: string; title: string; version: number; runners: number; costUsd: number; turns: number; startHit: number | null; folds: number; unchanged: number; edits: number; reverts: number; closeouts: number; lookups: number; emptyLookups: number };
+export type Efficiency = {
+  at: number; mode: string;
+  sessions: { packed: number; started: number; firstRequests: number; startHit: number | null; startHitMin: number | null; startWrite: number | null; startInstructions: number; startMessage: number };
+  choices: { continued: number; fresh: number; againstAdvice: number };
+  mail: { amended: number; read: number; viaStep: number; viaTurn: number; viaSteer: number; viaStop: number; steers: number; waitMs: number | null };
+  closeouts: { total: number; none: number; auto: number; withDetail: number };
+  orchestrator: { swaps: number; bySize: number; byIdle: number; primerChars: number | null; startHit: number | null };
+  topics: EfficiencyTopic[];
+  signals: { id: string; level: 'warn'; text: string; topic?: string }[];
+};
+export type Board = { efficiency?: Efficiency; id: string; rev: number; tasks: OrchTask[]; runners: BoardRunner[]; reports: ReportHead[]; projects: BoardProject[]; claims: BoardClaim[]; stops: BoardStop[]; queue: BoardJob[]; decisions: { at: number; text: string; task?: string }[]; totals: { costUsd: number; turns: number } };
 // One copy of each board for the whole window: the sidebar (its task rows) and the screen (the selected task) read the same one, and a change
 // of the orchestration state is one request for both (the second caller sees the first one's request for that state still on its way).
 const boards = new Map<string, Board>(), loading = new Map<string, OrchState>(), boardListeners = new Set<() => void>();

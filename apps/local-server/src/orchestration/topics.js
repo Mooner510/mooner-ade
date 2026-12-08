@@ -241,6 +241,11 @@ export function createTopics({ root, host, now = Date.now, newId = randomUUID })
       return out;
     },
     // What the topics hold, for overview and the window.
+    // The topic's own counters (stats.jsonl: folds, edits, reverts, lookups, closeouts), the newest `limit` lines; stats.js reads them.
+    async stats(orchId, topicId, limit = 400) {
+      const body = await fs.readFile(path.join(dir(orchId, topicId), 'stats.jsonl'), 'utf8').catch(() => '');
+      return body.split(String.fromCharCode(10)).filter(Boolean).slice(-limit).flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } });
+    },
     async summary(orchId) {
       const out = [];
       for (const topic of await list(orchId)) { const items = await closeouts(orchId, topic.id); out.push({ id: topic.id, title: topic.title, version: topic.version, sessions: items.length, unfolded: items.filter(item => !item.folded).length }); }

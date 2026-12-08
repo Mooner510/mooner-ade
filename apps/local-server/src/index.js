@@ -792,7 +792,9 @@ const orchLedger = createLedger({ store: orchStore, host: { runners: orchId => o
     return { projects: await Promise.all(roots.map(async root => ({ root, listed: config.projects.includes(root), worktree: (await orchNotes.prefs(root)).worktree, notes: await orchNotes.size(root) }))), claims: await orchClaims.board(orchId, roots) };
   },
   // The spending rules that hold right now, and the work that was put off.
-  spending: async orchId => ({ stops: (await orchLimits.view(orchId)).stops, queue: await orchQueue.board(orchId) }) } });
+  spending: async orchId => ({ stops: (await orchLimits.view(orchId)).stops, queue: await orchQueue.board(orchId) }),
+  // What the context work costs and saves (orchestration/stats.js): on the board unless the context rules are off.
+  efficiency: async orchId => orchSettings.contextMode === 'off' ? {} : { efficiency: await orchRunners.efficiency(orchId).catch(() => undefined) } } });
 // What waits on the user (orchestration/inbox.js): the runners' approvals and the questions asked with ask_user.
 const orchInbox = createInbox({ store: orchStore, host: {
   chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),

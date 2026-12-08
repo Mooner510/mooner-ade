@@ -624,3 +624,26 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] [data-seen-end]::before { content: ''; position: absolute; left: 0; right: 0; bottom: -14px; height: 1px; background: color-mix(in srgb, var(--accent, #7cc4ff) 45%, transparent); }
 .orch-suggest-pick { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .orch-suggest-pick select { min-width: 0; max-width: 260px; height: 24px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: inherit; font: inherit; padding: 0 8px; }
+
+/* The efficiency block (Efficiency.tsx): folded under the board, open when a loss criterion is met. */
+.orch-eff { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); margin-top: 8px; min-width: 0; }
+.orch-eff[data-warn] { border-color: color-mix(in srgb, var(--warn) 40%, var(--border)); }
+.orch-eff > summary { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 12px; cursor: pointer; list-style: none; color: var(--muted); font-size: 12px; }
+.orch-eff > summary::-webkit-details-marker { display: none; }
+.orch-eff > summary > span { color: var(--fg); font-weight: 600; }
+.orch-eff > summary em { margin-left: auto; font-style: normal; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--warn); color: var(--bg); font-size: 11px; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.orch-eff-body { display: flex; flex-direction: column; gap: 10px; padding: 2px 12px 12px; }
+.orch-eff-signals { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.orch-eff-signals li { display: flex; gap: 6px; align-items: flex-start; color: var(--warn); font-size: 12px; line-height: 1.45; }
+.orch-eff-signals li svg { flex: none; margin-top: 2px; }
+.orch-eff-stats { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 6px; }
+.orch-eff-stats li { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); }
+.orch-eff-stats small { color: var(--faint); font-size: 11px; }
+.orch-eff-stats b { color: var(--fg); font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.orch-eff-topics { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.orch-eff-topics th, .orch-eff-topics td { padding: 4px 6px; text-align: right; color: var(--muted); border-bottom: 1px solid var(--border); white-space: nowrap; }
+.orch-eff-topics thead th { color: var(--faint); font-weight: 500; font-size: 11px; }
+.orch-eff-topics tbody th { text-align: left; color: var(--fg); font-weight: 500; white-space: normal; }
+.orch-eff-body > footer { display: flex; align-items: center; gap: 8px; }
+.orch-eff-body > footer small { color: var(--faint); font-size: 11px; }
+.orch-eff-body > footer button { margin-left: auto; }

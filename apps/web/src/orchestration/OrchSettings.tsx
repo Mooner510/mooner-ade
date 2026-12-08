@@ -15,7 +15,7 @@ import { Icon, IconButton } from '../Icon';
 import { Advanced, Group, Row } from '../settings-rows';
 import { Dropdown, Modal } from '../views';
 import { LTR } from './digest';
-import type { FinishPolicy, OrchestrationSettings } from './settings';
+import type { ContextMode, FinishPolicy, OrchestrationSettings } from './settings';
 import { orchCall, type GroupLimit, type OrchConfig, type Orchestrator, type SpendRules, type WindowRule } from './store';
 
 const AGENTS = ['claude', 'codex', 'cursor'] as const;
@@ -23,6 +23,12 @@ const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 const POLICIES: { value: FinishPolicy; label: string; hint: string }[] = [
   { value: 'report', label: '보고만', hint: '고친 내용을 그대로 두고 알립니다' }, { value: 'commit', label: '커밋', hint: '커밋까지 합니다' },
   { value: 'push', label: '커밋하고 푸시', hint: '작업 브랜치에 푸시까지 합니다' }, { value: 'pr', label: 'PR까지', hint: '푸시하고 PR을 엽니다' }
+];
+// How the context work applies (docs/ORCHESTRATOR.md, "우편함과 맥락 스위치"). A project can say otherwise in its own panel.
+export const CONTEXT_MODES: { value: ContextMode; label: string; hint: string }[] = [
+  { value: 'off', label: '끔', hint: '예전 방식 그대로입니다. 일하는 러너에게 보낸 말은 바로 끼어들고, 러너는 주제의 맥락 없이 시작합니다' },
+  { value: 'auto', label: '자동', hint: '일하는 러너에게는 우편함으로 전하고, 새 러너는 주제의 맥락에서 시작하며, 이어 쓸지 새로 띄울지 조언합니다' },
+  { value: 'pack', label: '묶음', hint: '자동에 더해, 새로 띄우는 편이 싼 러너에게 이유 없이 이어 보내는 것을 막고 같은 폴더의 세션은 차례로 돌립니다' }
 ];
 const WINDOW_OPTIONS = [{ value: '', label: '없음' }, { value: 'session', label: '5시간' }, { value: 'weekly', label: '주간' }];
 // The Claude models a user picks by name; anything else that was saved stays offered as it is.
@@ -188,6 +194,10 @@ export function OrchestrationSection({ settings, onChange }: { settings: Setting
       })}
     </Group>
     <Group title="러너"><RunnerRows value={value.runners} onChange={runners => set({ runners })} /></Group>
+    <Group title="맥락 묶음">
+      <p className="setting-note">러너가 주제의 맥락에서 시작하고, 서로의 끼어들기를 우편함으로 막고, 오케스트레이터가 쉬면 가벼운 새 세션으로 이어 가게 합니다. 프로젝트마다 따로 정할 수 있습니다(대시보드의 프로젝트 칸).</p>
+      <Row title="맥락 묶음" hint={CONTEXT_MODES.find(item => item.value === value.contextMode)?.hint}><Pick label="맥락 묶음" value={value.contextMode} options={CONTEXT_MODES} onChange={contextMode => set({ contextMode: contextMode as ContextMode })} /></Row>
+    </Group>
     <Group title="개발 폴더">
       <p className="setting-note">"다른 프로젝트도 스스로 찾기"를 켠 오케스트레이터는 이 폴더 안에서 프로젝트를 찾아 씁니다.</p>
       <FolderRows folders={value.devFolders} max={BOUNDS.devFolders} addLabel="폴더 추가" pickTitle="개발 폴더 선택" onChange={devFolders => set({ devFolders, devFoldersSet: true })} report={report} />
