@@ -51,6 +51,7 @@ if (!stream) {
   const toolResult = (id, content, is_error = false) => send({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, ...(is_error && { is_error: true }) }] } });
   const task = (subtype, id, more = {}) => send({ type: 'system', subtype, session_id: sid, tool_use_id: id, ...more });
   let allow = []; // permissions.allow the host put into the flag settings (apply_flag_settings)
+  let askedLong = null; // the `asklong` question, answered as a real tool result (the answered card in the thread)
   let asking = false; // a can_use_tool request (approval, question, plan) is waiting for its reply
   let slowRun = null; const heldSteers = new Map(); // `slow` turn in flight (ctl.json {"slowms":N}, default 4 s) and steering lines queued behind it: uuid -> line
   // MCP servers for /mcp: alpha is fine, beta fails until reconnected twice, gamma needs a sign-in (mcp_authenticate answers a fake authUrl; the sign-in finishes 2 s later).
@@ -83,6 +84,7 @@ if (!stream) {
     }
     if (m.type === 'control_response') {
       const reply = m.response?.response ?? {}; asking = false; log({ kind: 'approval-reply', reply });
+      if (askedLong) { const answers = reply.updatedInput?.answers ?? {}; askedLong = null; toolResult('toolu_ql', 'User has answered your questions: ' + Object.entries(answers).map(([q, a]) => `"${q}"="${a}"`).join(', ') + '. You can now continue with the user\'s answers in mind.'); say('답변을 받았습니다.'); result('replied'); return; }
       say('reply=' + JSON.stringify(reply)); result('replied'); return;
     }
     if (m.type !== 'user') return;
@@ -185,6 +187,8 @@ if (!stream) {
     // Cursor names a shell request by the whole command as the tool title: a long name (not a Bash input) must not push the card's body and buttons out.
     if (text.includes('titlelong')) { asking = true; send({ type: 'control_request', request_id: 'perm-' + Date.now(), request: { subtype: 'can_use_tool', tool_name: '`' + Array.from({ length: 40 }, (_, i) => '$hash' + i + ' = "' + 'ab12'.repeat(16) + '"').join('\n') + '`', tool_use_id: 'toolu_perm', input: {}, permission_suggestions: [] } }); return; }
     if (text.includes('bashperm')) { asking = true; send({ type: 'control_request', request_id: 'perm-' + Date.now(), request: { subtype: 'can_use_tool', tool_name: 'Bash', tool_use_id: 'toolu_perm', input: { command: 'npm test', description: '테스트 실행' }, permission_suggestions: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }], behavior: 'allow', destination: 'session' }] } }); return; }
+    // A long question with long option descriptions: the answered card must show each option as label + description on two lines, not a narrow label column.
+    if (text.includes('asklong')) { asking = true; const input = { questions: [{ question: '보고서를 사내 전용 주소에 게시하려고 미리보기까지 마쳤습니다. 보고서에는 담당자 이름과 내부 코드값이 들어 있습니다. 어떻게 게시할까요?', header: '게시 방식', multiSelect: false, options: [{ label: '그대로 공개 게시', description: '위 정보를 그대로 둔 채 사내 전용 주소에 게시합니다. 회사 계정으로 로그인한 사람이면 링크로 누구나 열람할 수 있습니다.' }, { label: '가짜 정보로 바꿔 게시', description: '직원 실명과 구매 ID·토큰을 확실한 가짜 값으로 바꾼 사본을 만들어 게시합니다. 원본은 그대로 둡니다.' }, { label: '취소', description: '게시하지 않습니다.' }, { label: '설명 없는 선택지' }] }] }; askedLong = input; asst([{ type: 'tool_use', id: 'toolu_ql', name: 'AskUserQuestion', input }]); send({ type: 'control_request', request_id: 'ask-' + Date.now(), request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', tool_use_id: 'toolu_ql', input } }); return; }
     if (/\bask\b/.test(text)) { asking = true; send({ type: 'control_request', request_id: 'ask-' + Date.now(), request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', tool_use_id: 'toolu_q', input: { questions: [{ question: '고르세요', header: '선택', multiSelect: false, options: [{ label: 'A', description: '첫째' }, { label: 'B', description: '둘째' }] }] } } }); return; }
     if (text.includes('plan')) { say('계획을 세웠습니다.'); asking = true; send({ type: 'control_request', request_id: 'plan-' + Date.now(), request: { subtype: 'can_use_tool', tool_name: 'ExitPlanMode', tool_use_id: 'toolu_plan', input: { plan: '# 계획\n\n요약 한 줄\n\n## 1단계 준비\n- a\n- b\n\n## 2단계 구현\n- c\n\n## 3단계 검증\n- d' } } }); return; }
     // A Bash call with a long result (500 lines), and a short one: what a remote page gets left out of the chat events (apps/local-server/src/lazy-output.js).
