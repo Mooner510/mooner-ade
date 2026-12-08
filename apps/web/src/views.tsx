@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEventHandler, type ReactNode } from 'react';
 import { Icon, SettingGlyph } from './Icon';
 
 // The app's version in the middle of the sidebar footer. Only the desktop app knows it, so a plain browser shows nothing.
@@ -18,7 +18,7 @@ export type GitChange = { path: string; status: string; original?: string; added
 export type GitState = { branch: string; changes: GitChange[]; additions: number; deletions: number };
 
 // `region` names the dialog for the feedback element capture (data-feedback-region).
-export function Modal({ children, onClose, className = '', labelledBy, region = '대화상자', animateExit = true }: { children: ReactNode; onClose(): void; className?: string; labelledBy: string; region?: string; animateExit?: boolean }) {
+export function Modal({ children, onClose, onKeyDown, className = '', labelledBy, region = '대화상자', animateExit = true }: { children: ReactNode; onClose(): void; onKeyDown?: KeyboardEventHandler<HTMLDialogElement>; className?: string; labelledBy: string; region?: string; animateExit?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialog.current!; element.showModal();
@@ -40,7 +40,7 @@ export function Modal({ children, onClose, className = '', labelledBy, region = 
     const box = event.currentTarget.getBoundingClientRect();
     return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
   };
-  return <dialog ref={dialog} className={className} aria-labelledby={labelledBy} data-feedback-region={region} onCancel={event => { event.preventDefault(); onClose(); }}
+  return <dialog ref={dialog} className={className} aria-labelledby={labelledBy} data-feedback-region={region} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); onClose(); }}
     onMouseDown={event => { pressedOutside.current = outside(event); }}
     onClick={event => { if (pressedOutside.current && outside(event)) onClose(); pressedOutside.current = false; }}>{children}</dialog>;
 }

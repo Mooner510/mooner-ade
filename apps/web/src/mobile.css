@@ -23,6 +23,16 @@
 }
 :root[data-remote-client="phone"] :is(.card-key, .card-key-note, .menu kbd, .git-menu kbd, .quick kbd, .split-menu kbd, .tab-menu kbd, .palette-button > kbd, .desktop-only) { display: none !important; }
 
+@media (max-width: 760px), (pointer: coarse) {
+  dialog.image-modal { --image-gutter: max(4px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)); }
+  dialog.image-gallery .image-gallery-nav,
+  dialog.image-gallery .image-gallery-nav:not([aria-disabled="true"]):hover { border: 0; background: transparent; box-shadow: none; opacity: .5; }
+  dialog.image-gallery .image-gallery-nav[aria-disabled="true"] { opacity: .22; }
+  .image-gallery-nav .icon { color: #fff; filter: drop-shadow(0 0 2px #000) drop-shadow(0 1px 2px #000); }
+  .image-gallery-nav.previous { left: env(safe-area-inset-left, 0px); }
+  .image-gallery-nav.next { right: env(safe-area-inset-right, 0px); }
+}
+
 /* ---- terminal key row (rendered only in the phone layout) ---- */
 .term-keys { flex: none; display: flex; gap: 4px; padding: 5px 6px calc(5px + env(safe-area-inset-bottom, 0px)); overflow-x: auto; scrollbar-width: none; background: var(--surface); border-top: 1px solid var(--border); }
 .term-keys::-webkit-scrollbar { display: none; }
