@@ -2276,8 +2276,9 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const askingAgents = useMemo(() => approvalAgents(view.items, view.approvals), [view.items, view.approvals]);
   const waitingAgents = useMemo(() => new Set(askingAgents.values()), [askingAgents]);
   const shown = useMemo(() => { const from = lastIndexWhere(view.items, item => item.kind === 'divider'); return from < 0 ? view.items : view.items.slice(from + 1); }, [view.items]);
-  const tellLast = orchDock?.onLast, orchLast = useMemo(() => tellLast ? lastSaid(view.items) : null, [tellLast, view.items]);
-  useEffect(() => { tellLast?.(orchLast); }, [tellLast, orchLast?.from, orchLast?.text]);
+  const tellLast = orchDock?.onLast, orchLast = useMemo(() => tellLast ? lastSaid(view.items, view.results) : null, [tellLast, view.items, view.results]);
+  const orchLastKey = orchLast && JSON.stringify(orchLast);
+  useEffect(() => { tellLast?.(orchLast); }, [tellLast, orchLastKey]);
   const turns = useMemo(() => turnsOf(shown, busy), [shown, busy]), lastTurn = turns.at(-1);
   // The pin is measured on scroll, but a new conversation (/clear) replaces the thread without one: the previous conversation's last request (often a
   // message from the agent bus) stayed pinned above the new, empty chat. It is measured again whenever the thread starts somewhere else.

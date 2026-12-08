@@ -696,6 +696,8 @@ const orchHost = {
     orchChanged();
   },
   media: (opened, input) => remoteMedia.read(opened, input),
+  // What some chats spent turn by turn (orch/spend: the cost window of the orchestration screen).
+  spend: input => ledger.spend(input),
   home: orchHome,
   openChat: (home, entry, defaults = {}) => home.chatOpen(async () => {
     const open = home.chats.get(entry.chatId);

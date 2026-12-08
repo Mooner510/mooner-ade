@@ -116,14 +116,18 @@
 .orch-rcpt .rc-out { flex-basis: 100%; padding: 0 0 6px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---- 52: the status line right above the composer: small chips, the cost one step heavier; each opens its window ---- */
-.orch-talk .orch-sline { width: 100%; max-width: none; margin: 0; justify-content: space-between; gap: 2px 10px; flex-wrap: wrap; min-height: 36px; padding: 2px 4px 6px; border: 0; background: none; font-size: 12.5px; color: var(--muted); }
+.orch-talk .orch-sline { position: relative; width: 100%; max-width: none; margin: 0; justify-content: space-between; gap: 2px 10px; flex-wrap: wrap; min-height: 36px; padding: 2px 4px 6px; border: 0; background: none; font-size: 12.5px; color: var(--muted); }
 .orch-sline .status-left, .orch-sline .status-right { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; min-width: 0; }
 .orch-sl-lead { display: contents; }
 /* The mockup's token chip is the input and output only: the cache's reads and writes are in the cost window's split. */
 .orch-talk .orch-sline .chat-stat-tokens-extra { display: none; }
+/* 52: an item of the line is a button that opens its window (시안 sl-c). */
+.orch-sline .orch-item { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 2px 4px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; white-space: nowrap; cursor: pointer; }
+.orch-sline .orch-item:hover, .orch-sline .orch-item[aria-expanded=true] { background: var(--raised); color: var(--fg); }
 .orch-sline .orch-chip-more { min-width: 36px; justify-content: center; font-size: 16px; letter-spacing: 1px; }
 /* A phone keeps what waits on the user, the cost and ⋯ (the rest is in ⋯), as in the mockup. */
-@media (max-width: 700px) { .orch-talk .orch-sline .chat-stat-share { display: none; } }
+/* Out of the line but kept as the anchor of their own windows, which a row of ⋯ opens. */
+@media (max-width: 700px) { .orch-talk .orch-sline .chat-stat-share { position: absolute; right: 4px; top: 0; visibility: hidden; pointer-events: none; } }
 .orch-sline .orch-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 2px 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); font: 500 12.5px/1.3 inherit; white-space: nowrap; cursor: pointer; }
 .orch-sline .orch-chip:hover, .orch-sline .orch-chip[aria-expanded=true] { background: var(--raised); color: var(--fg); }
 .orch-sline .orch-chip b { font-weight: 700; color: var(--fg); }
@@ -139,11 +143,11 @@
 .orch-sdot.work::after { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--accent-fg); }
 /* Narrower, the less-needed chips step aside: the mockup's window widths (턴·시간·세션 below 1500px, 모델·모드·컨텍스트·토큰·제한 below 1180px). */
 @media (max-width: 1500px) { .orch-talk .orch-sline :is(.chat-stat-turns, .chat-stat-duration, .chat-stat-session) { display: none; } }
-@media (max-width: 1180px) { .orch-talk .orch-sline :is(.chat-stat-model, .chat-stat-mode, .chat-stat-context, .chat-stat-tokens, .chat-stat-tokens-extra, .chat-stat-limit) { display: none; } }
+@media (max-width: 1180px) { .orch-talk .orch-sline :is(.chat-stat-model, .chat-stat-mode, .chat-stat-context, .chat-stat-tokens, .chat-stat-tokens-extra) { display: none; } .orch-talk .orch-sline .chat-stat-limit { position: absolute; right: 4px; top: 0; visibility: hidden; pointer-events: none; } }
 @container orch (max-width: 700px) { .orch-talk .orch-sline { flex-wrap: nowrap; } .orch-sline .status-left, .orch-sline .status-right { flex-wrap: nowrap; } .orch-sline .orch-chip { min-height: 44px; padding: 2px 6px; } }
 
 /* ---- the chips' modeless windows (시안 k-pop): beside the chip, the composer stays usable ---- */
-.orch-pop { margin: 0; padding: 0; max-height: min(70vh, 560px); flex-direction: column; overflow: hidden; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface); color: var(--fg); box-shadow: 0 14px 44px rgb(0 0 0 / .5); }
+.orch-pop { margin: 0; padding: 0; white-space: normal; text-align: left; max-height: min(70vh, 560px); flex-direction: column; overflow: hidden; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface); color: var(--fg); box-shadow: 0 14px 44px rgb(0 0 0 / .5); }
 .orch-pop:popover-open { display: flex; }
 .orch-pop > header { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 4px 4px 14px; border-bottom: 1px solid var(--border); }
 .orch-pop > header h3 { flex: 1; margin: 0; font-size: 14px; line-height: 1.4; }
@@ -156,6 +160,12 @@
 .orch-pop-h small { font-weight: 500; }
 .orch-pop-note { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
 .orch-pop-go { justify-self: start; min-height: 36px; }
+/* 72: "잘못 갔어요": the other topics as a radio list */
+.orch-radios { display: grid; gap: 6px; }
+.orch-pop .orch-radio { display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 52px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface, var(--bg)); color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.orch-pop .orch-radio:hover, .orch-pop .orch-radio:focus-visible { border-color: var(--accent); }
+.orch-r { flex: none; width: 16px; height: 16px; margin-top: 3px; border-radius: 50%; border: 2px solid var(--border-strong, var(--muted)); }
+.orch-radio > span { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
 .orch-pt { width: 100%; border-collapse: collapse; font-size: 13px; }
 .orch-pt th, .orch-pt td { padding: 3px 4px; border-bottom: 1px solid var(--border); text-align: left; font-weight: 500; vertical-align: baseline; }
 .orch-pt thead th { font-size: 12px; color: var(--muted); font-weight: 700; }
@@ -168,6 +178,13 @@
 .orch-kind small { color: var(--muted); }
 .orch-bar { display: block; height: 8px; border-radius: 4px; background: var(--raised); overflow: hidden; }
 .orch-bar > i { display: block; height: 100%; background: var(--accent); }
+.orch-gauge[data-tone=warn] > i { background: var(--warn); } .orch-gauge[data-tone=err] > i { background: var(--error); }
+/* 67: ⋯, a row per item; a row opens that item window in its place */
+.orch-links li { padding: 0; }
+.orch-pop .orch-link { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 4px; border: 0; border-radius: 8px; background: none; color: var(--fg); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
+.orch-link > span:first-child { flex: 1; color: var(--muted); } .orch-link > b { font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+.orch-pop .orch-link:hover, .orch-pop .orch-link:focus-visible { background: var(--raised); }
+.orch-pop .mono { font-family: var(--mono, ui-monospace, monospace); font-size: 15px; overflow-wrap: anywhere; }
 .orch-kv { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .orch-kv li { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; padding: 3px 0; border-bottom: 1px solid var(--border); font-size: 13.5px; }
 .orch-kv li > span:first-child { color: var(--muted); }
