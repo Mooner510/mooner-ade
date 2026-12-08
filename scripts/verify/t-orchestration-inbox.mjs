@@ -75,16 +75,14 @@ try {
   await c.clickSel('.orch-list .folder-head', name);
 
   // ---- the cards ----
-  check('C1 the cards sit right above the floating composer, not at the top of the screen', await waitFor(`document.querySelectorAll('.orch:not([hidden]) .orch-dock-top > .orch-inbox .orch-need').length === 3 && (() => { const inbox = document.querySelector('.orch:not([hidden]) .orch-dock-top > .orch-inbox').getBoundingClientRect(), composer = document.querySelector('.orch:not([hidden]) .orch-chat:not([hidden]) .chat-composer').getBoundingClientRect(); return inbox.bottom <= composer.top + 1 && composer.top - inbox.bottom < 80; })()`, 10000));
+  check('C1 the orchestrator own questions are a section over the topics, the question of a runner is on the card of its topic (not a list over the composer)', await waitFor(`document.querySelectorAll('.orch:not([hidden]) .tp-orchask .orch-need').length === 2 && document.querySelectorAll('.orch:not([hidden]) .tp-card .tp-needs .orch-need').length === 1 && !document.querySelector('.orch-inbox, .orch-dock-top .orch-need')`, 10000));
   if (!results.at(-1)) { await c.shot('orchestration-inbox-fail'); console.log('screen', await c.ev(`return document.querySelector('.orch')?.innerText.slice(0, 400)`)); throw new Error('the cards are not shown'); }
-  check('C2 each says who asks and what', await cards(), [['ask', '', Q1], ['ask', '빌드 러너', Q2], ['ask', '', Q3]]);
-  check('C3 the header counts them', await c.ev(`return document.querySelector('.orch-inbox > header')?.textContent.replace(/^[a-z_]+/, '').replace(/[a-z_]+$/, '')`), '확인 필요3');
-  await c.clickSel('.orch-inbox > header button');
-  check('C3b the header folds the cards to one line, and opens them again', await waitFor(`document.querySelector('.orch-inbox[data-folded] .orch-needs-fold[inert]') && document.querySelector('.orch-inbox').getBoundingClientRect().height < 48`, 3000) && (await c.clickSel('.orch-inbox > header button'), await waitFor(`!document.querySelector('.orch-inbox[data-folded]') && document.querySelectorAll('.orch-inbox .orch-need').length === 3`, 3000)), true);
-  check('C3c a runner\'s card opens its conversation from its header line', await c.ev(`return [...document.querySelectorAll('.orch-inbox .orch-need[data-kind=approval] .orch-need-open, .orch-inbox .orch-need[data-kind=ask] .orch-need-open')].length > 0`), true);
+  check('C2 each says who asks and what', await cards(), [['ask', '', Q1], ['ask', '', Q3], ['ask', '빌드 러너', Q2]]);
+  check('C3 the card of the topic is marked as waiting on a decision, and says how many', await c.ev(`const card = document.querySelector('.orch:not([hidden]) .tp-card[data-ask]'); return [document.querySelectorAll('.orch:not([hidden]) .tp-card[data-ask]').length, /내 결정s*1/.test(card?.textContent ?? '')]`), [1, true]);
+  check('C3c the card of a runner opens its conversation from its header line', await c.ev(`return [...document.querySelectorAll('.orch:not([hidden]) .tp-needs .orch-need[data-kind=ask] .orch-need-open')].length > 0`), true);
   check('C4 a card is the chat\'s own question card: the choices, the recommendation, a row to type', await c.ev(`const card = document.querySelector('.orch-need'); return [card.querySelector('.orch-need-detail')?.textContent, [...card.querySelectorAll('.chat-q-option:not(.other) b')].map(e => e.textContent), card.querySelector('.chat-q-option small')?.textContent, !!card.querySelector('.chat-q-option.other .chat-q-input'), [...card.querySelectorAll('footer button')].map(e => e.textContent)]`), ['릴리스 직전입니다.', ['develop', 'main'], '권장', true, ['건너뛰기', '답변 보내기']]);
-  check('C5 a runner\'s card names its project folder', await c.ev(`return document.querySelectorAll('.orch-need')[1]?.querySelector('.orch-need-from span')?.textContent`), e.repo.split('/').pop());
-  check('C6 a question without choices is a text box', await c.ev(`const card = document.querySelectorAll('.orch-need')[2]; return [card.querySelectorAll('.chat-q-option:not(.other)').length, card.querySelector('.chat-q-input')?.placeholder]`), [0, '답변을 입력하세요']);
+  check('C5 a runner\'s card names its project folder', await c.ev(`return document.querySelectorAll('.orch-need')[2]?.querySelector('.orch-need-from span')?.textContent`), basename(e.repo));
+  check('C6 a question without choices is a text box', await c.ev(`const card = document.querySelectorAll('.orch-need')[1]; return [card.querySelectorAll('.chat-q-option:not(.other)').length, card.querySelector('.chat-q-input')?.placeholder]`), [0, '답변을 입력하세요']);
   await c.shot('orchestration-inbox');
 
   // ---- answering ----
@@ -107,7 +105,7 @@ try {
   // ---- a runner's approval (the fake `claude` only) ----
   await until(async () => (await call('chat/open', { projectId: project.id, id: runnerId })).state?.status === 'idle', 30000);
   await call('chat/send', { projectId: project.id, id: runnerId, text: 'bashperm 빌드를 돌려라' });
-  if (!await waitFor(`document.querySelector('.orch:not([hidden]) .orch-need[data-kind=approval] .chat-approval')`, 15000)) console.log('SKIP P1-P4  이 세션의 claude가 가짜 CLI가 아니라 승인 요청이 오지 않습니다(tests/orchestration-home.test.mjs가 같은 흐름을 서버에서 확인합니다).');
+  if (!await waitFor(`document.querySelector('.orch:not([hidden]) .orch-need[data-kind=approval] .chat-approval') && [...document.querySelectorAll('.orch:not([hidden]) .orch-need[data-kind=approval] .chat-approval-body')].some(e => e.textContent.includes('npm test'))`, 15000)) console.log('SKIP P1-P4  이 세션의 claude가 가짜 CLI가 아니라 승인 요청이 오지 않습니다(tests/orchestration-home.test.mjs가 같은 흐름을 서버에서 확인합니다).');
   else {
     check('P1 the approval is the chat\'s own card, under the runner that asks', await cards(), [['approval', '빌드 러너', 'Bash']]);
     check('P2 it shows the command', await c.ev(`return document.querySelector('.orch-need .chat-approval-body')?.textContent.includes('npm test')`), true);

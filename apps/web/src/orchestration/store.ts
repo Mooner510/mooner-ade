@@ -133,12 +133,13 @@ export function useBoard(orchId: string | undefined, state: OrchState | null, en
 
 // What is shown in full on the screen, per orchestrator: the task the user picked, and a project that takes the task's place. The sidebar sets
 // them and the screen reads them, so they live here and not in either of the two.
-type View = { picked: Record<string, string>; place: Record<string, string> };
-let view: View = { picked: {}, place: {} };
+type View = { picked: Record<string, string>; place: Record<string, string>; pick: number };
+let view: View = { picked: {}, place: {}, pick: 0 };
 const viewListeners = new Set<() => void>();
 const setView = (next: View) => { view = next; for (const listener of viewListeners) listener(); };
 export const useOrchView = () => useSyncExternalStore(listener => { viewListeners.add(listener); return () => { viewListeners.delete(listener); }; }, () => view);
-export const pickTask = (orchId: string, taskId: string) => setView({ picked: { ...view.picked, [orchId]: taskId }, place: { ...view.place, [orchId]: '' } });
+// `pick` counts the picks, so the row of the task that is already the picked one opens it again after its detail was closed.
+export const pickTask = (orchId: string, taskId: string) => setView({ picked: { ...view.picked, [orchId]: taskId }, place: { ...view.place, [orchId]: '' }, pick: view.pick + 1 });
 // The same project picked again goes back to the task.
 export const pickProject = (orchId: string, root: string) => setView({ ...view, place: { ...view.place, [orchId]: view.place[orchId] === root ? '' : root } });
 export const closeProject = (orchId: string) => setView({ ...view, place: { ...view.place, [orchId]: '' } });

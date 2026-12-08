@@ -122,7 +122,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     if (!current) return;
     const task = view.picked[current.id], place = view.place[current.id];
     if (place && place !== before.place[current.id]) setDetail({ orchId: current.id, of: { kind: 'project', root: place } });
-    else if (task && task !== before.picked[current.id]) setDetail(now => now?.orchId === current.id && now.of.kind === 'task' && now.of.id === task ? now : { orchId: current.id, of: { kind: 'task', id: task } });
+    else if (task && (task !== before.picked[current.id] || view.pick !== before.pick)) setDetail(now => now?.orchId === current.id && now.of.kind === 'task' && now.of.id === task ? now : { orchId: current.id, of: { kind: 'task', id: task } });
   }, [view, current?.id]);
   const runner = open?.kind === 'runner' && board ? board.runners.find(item => item.id === open.id) : undefined;
   const task = open?.kind === 'task' && board ? board.tasks.find(item => item.id === open.id) : undefined;
