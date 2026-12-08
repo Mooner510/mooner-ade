@@ -121,6 +121,16 @@ const newTask = draft => {
 };
 const said = event => (event.blocks ?? []).filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n').trim();
 
+// What the orchestrator reads when a runner's report put its task on waiting (ledger.js `blocked_on`): what ADE did for that kind of wait, and what is left to it.
+const WAIT_NEXT = {
+  user_decision: 'The user sees it as a card in 확인 필요 and their answer reaches you as their message: do not ask them again; go on from their answer.',
+  user_action: 'The user sees it as a card with a "done" button in 확인 필요 and their click reaches you as their message: do not ask them again; go on then.',
+  until_time: 'ADE looks again at that time, ends the wait and tells you: do not queue a reminder.',
+  external: 'ADE has you look again on a schedule and asks the user after a few checks without a result: do not queue a reminder.',
+  error: 'Nobody is told but you: decide how to get it going again (another account, a fix, the user through ask_user), or close the task.'
+};
+const waitLine = task => ` Its task "${clip(task.title, 60).replaceAll('"', "'")}" is now on waiting on the board (${task.blockedOn.kind}: "${clip(task.blockedOn.what, 120).replaceAll('"', "'")}"), not closed. ${WAIT_NEXT[task.blockedOn.kind] ?? ''}`;
+
 export function createRunners({ store, host, now = Date.now, newId = randomUUID, setTimer = setTimeout, clearTimer = clearTimeout }) {
   // chat -> its runner, for the events every chat emits: only a runner's are looked at.
   const byChat = new Map(), key = (projectId, chatId) => `${projectId}\0${chatId}`;
@@ -564,6 +574,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
           const silent = !report && !runner.report && event.status === 'success' && Boolean(last);
           const task = (report || silent) && runner.taskId ? (await store.ledger(mine.orchId)).tasks.find(item => item.id === runner.taskId) : null;
           const taskLine = silent ? (task?.status === 'active' ? ` It sent no task_done and its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open: if its last words finish it, close it with task_upsert (status done, a summary); if not, tell it what is left.${stepsLine(openSteps(task))}` : '')
+            : task?.status === 'waiting' && task.blockedOn ? waitLine(task)
             : task?.status === 'active' ? ` Its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open on the user's board: close it with task_upsert when nothing is left, or keep its steps current.`
             : task?.status === 'done' && report.status === 'done' ? ` ADE closed its task "${clip(task.title, 60).replaceAll('"', "'")}" on the board${park ? ' and parked the runner' : ''}: unless more work follows from it, there is nothing to do.` : '';
           waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${taskLine}${spent ? BUDGET_HINT : ''}${event.status === 'success' && last && !report ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${event.status === 'success' && last && !report && !asked && endsWithQuestion(last.text) ? ` Its last words end with a question: when the user's request and the ledger settle it, answer it with runner_send; ask_user only when only the user can decide.` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);

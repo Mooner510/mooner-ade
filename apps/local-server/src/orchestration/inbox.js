@@ -6,6 +6,9 @@
 //   Two more kinds of line share the list (`kind`): 'project', an orchestrator's request to use a project that is not its own (access.js; the
 //   user allows or refuses, and allowing adds the project), and 'notice', something ADE saw and the user should know (a runner changed files
 //   outside the projects or in another runner's claim, claims.js): a notice is only read and closed, nobody waits for an answer to it.
+//   A task that waits for the user (`blocked_on` user_decision or user_action, ledger.js) has one card of its own, made by ADE (blockCard) in the orchestrator's
+//   name, so the answer reaches the orchestrator like any other and it goes on from there: a question with free text or choices, or an 'action' card
+//   whose only answer is "done". The card goes when the task's wait ends otherwise (withdraw).
 //   host: what the local server lends this module
 //     chat(projectId, chatId)          -> an open chat session or undefined
 //     orchestratorChat(orchId)         -> the orchestrator's own chat session (opened when needed)
@@ -15,6 +18,7 @@
 //     openChats()                      -> [{ projectId, root, chat }] the ordinary projects' open chats (chats_list, chat_adopt)
 //     adopt(orchId, ask)               the user allowed taking a chat over (routes.js orch/promote)
 //     grant(orchId, project)           the user allowed a requested project: it joins the orchestrator's projects (access.js)
+//     settled(orchId, ask)             a card of a task's wait (`taskId`) was answered or closed: the task goes on (blocked.js)
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fault } from '../files.js';
@@ -30,11 +34,12 @@ const str = (value, name, max) => { if (typeof value !== 'string' || !value.trim
 const quote = text => text.split('\n').map(line => `> ${line}`).join('\n');
 
 // What the chat that asked reads. An answer is the user's own message: the question quoted, then what they chose or typed.
-export const answerText = ask => `${quote(flat(ask.kind === 'project' ? `May I use the project ${ask.project}? ${ask.question}` : ask.kind === 'chat' ? `May I take over the chat "${ask.title}" (${ask.project})? ${ask.question}` : ask.question, 600))}\n\n${ask.answer.join(', ')}`;
+export const answerText = ask => ask.kind === 'action' ? `${quote(flat(`The task "${ask.taskTitle}" waited for you to do this: ${ask.question}`, 600))}\n\nDone. I did it: go on with the task.`
+  : `${quote(flat(ask.kind === 'project' ? `May I use the project ${ask.project}? ${ask.question}` : ask.kind === 'chat' ? `May I take over the chat "${ask.title}" (${ask.project})? ${ask.question}` : ask.question, 600))}\n\n${ask.answer.join(', ')}`;
 export const dismissText = (tag, ask) => [noticeHead(tag), `- The user closed your question "${flat(ask.question, 300).replaceAll('"', "'")}" without answering.`,
   'Go on with what does not depend on it. Where a safe default exists, take it and say which one you took; otherwise leave that part undone and report it. Do not ask the same question again.'].join('\n');
 
-function options(value) {
+export function options(value) {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length < 2 || value.length > ASKS.options) throw fault('INVALID_INPUT', `"options" must list 2 to ${ASKS.options} choices (or be left out for a free answer).`);
   const list = value.map(item => {
@@ -64,7 +69,7 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
     return list;
   }
   const asker = (ledger, ask) => { const runner = ask.by === 'orchestrator' ? null : ledger.runners.find(item => item.id === ask.by); return ask.by === 'orchestrator' ? { kind: 'orchestrator' } : { kind: 'runner', id: ask.by, title: runner?.title ?? '', agent: runner?.agent ?? 'claude', root: runner?.root ?? '' }; };
-  const shown = (ledger, ask) => ({ id: ask.id, kind: ask.kind ?? 'question', from: asker(ledger, ask), question: ask.question, ...(ask.project && { project: ask.project }), ...(ask.kind === 'chat' && { chat: { title: ask.title, agent: ask.agent, status: ask.status } }), ...(ask.notice && { notice: ask.notice }), ...(ask.detail && { detail: ask.detail }), options: ask.options ?? [], multiple: ask.multiple === true, at: ask.at });
+  const shown = (ledger, ask) => ({ id: ask.id, kind: ask.kind ?? 'question', from: asker(ledger, ask), question: ask.question, ...(ask.taskTitle && { task: ask.taskTitle }), ...(ask.project && { project: ask.project }), ...(ask.kind === 'chat' && { chat: { title: ask.title, agent: ask.agent, status: ask.status } }), ...(ask.notice && { notice: ask.notice }), ...(ask.detail && { detail: ask.detail }), options: ask.options ?? [], multiple: ask.multiple === true, at: ask.at });
   const patch = (orchId, askId, change) => store.mutate(orchId, ledger => { const ask = ledger.asks.find(item => item.id === askId); if (ask) Object.assign(ask, change); return ask ?? null; });
 
   // An answer or a closed question goes to the chat that asked. A chat in a turn that takes no message keeps it until that turn ends (onChatEvent).
@@ -94,6 +99,7 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
     host.changed();
     // The card is gone for the user whatever happens next: a delivery that fails now is tried again when the chat's turn ends.
     await deliver(orchId, ask).catch(() => false);
+    if (ask.taskId) await Promise.resolve(host.settled?.(orchId, ask)).catch(() => {});
     return {};
   }
 
@@ -153,6 +159,37 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
         host.changed([{ kind: 'needs', orchId, title: entry.title, reason: 'project', detail: path.basename(project) }]);
       }
       return { ask: ask.id };
+    },
+    // The card of a task that waits for the user (ledger.js blocked_on, blocked.js): one per task, made in the orchestrator's name. The same wait said again
+    // leaves the card as it is; another one replaces what it says.
+    async blockCard(orchId, { taskId, taskTitle, kind, who, what, options: choices = [] }) {
+      const entry = await store.get(orchId);
+      if (!entry || entry.archivedAt) return null;
+      const cardKind = kind === 'user_action' ? 'action' : 'question', question = flat(who ? `${what} (${who})` : what, 600), title = flat(taskTitle, 120);
+      let fresh = false;
+      const ask = await store.mutate(orchId, ledger => {
+        const waiting = asked(ledger), same = waiting.find(item => item.taskId === taskId);
+        if (same) {
+          if (same.kind === cardKind && same.question === question) return same;
+          Object.assign(same, { kind: cardKind, question, taskTitle: title, options: choices, at: now() }); fresh = true;
+          return same;
+        }
+        if (waiting.length >= ASKS.open) throw fault('ASK_LIMIT', 'Too many questions already wait for the user.', 409);
+        const made = { id: newId(), kind: cardKind, by: 'orchestrator', taskId, taskTitle: title, question, ...(choices.length && { options: choices }), state: 'open', at: now() };
+        ledger.asks.push(made); fresh = true;
+        return made;
+      });
+      if (fresh) {
+        await store.journal(orchId, { kind: 'ask', ask: ask.id, by: 'orchestrator', task: taskId, question: flat(question, 300) });
+        host.changed([{ kind: 'needs', orchId, title: entry.title, reason: cardKind === 'action' ? 'action' : 'question', detail: flat(question, 160) }]);
+      } else host.changed();
+      return { ask: ask.id };
+    },
+    // The wait of a task ended some other way (the orchestrator cleared it, the task closed, a runner went on with it): nobody needs its card, and nobody is told.
+    async withdraw(orchId, taskId) {
+      const gone = await store.mutate(orchId, ledger => { const mine = ledger.asks.filter(ask => ask.taskId === taskId && ask.state === 'open'); for (const ask of mine) Object.assign(ask, { state: 'dismissed', closedAt: now(), delivered: true }); return mine.length; });
+      if (gone) host.changed();
+      return gone;
     },
     // chats_list: the user's ordinary chats open in ADE, which the orchestrator may offer to take over (never one that has a role, Cursor, or ADE's own).
     chats(orchId, { project } = {}) {
@@ -229,6 +266,11 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
         if (choice !== 'allow' && choice !== 'deny') throw fault('INVALID_INPUT', '가져올지 고르세요.');
         if (choice === 'allow') await host.adopt(orchId, ask);
         return settle(orchId, askId, { state: 'answered', answer: [choice === 'allow' ? 'Yes, take it over. (ADE made it your runner: a notice with what the user asked in it follows.)' : 'No, leave that chat to the user.'] });
+      }
+      // A task waited for the user to do something: their click is the whole answer.
+      if (ask?.kind === 'action' && ask.state === 'open') {
+        if (!Array.isArray(values) || values.length !== 1 || values[0] !== 'done') throw fault('INVALID_INPUT', '했는지 확인하세요.');
+        return settle(orchId, askId, { state: 'answered', answer: ['done'] });
       }
       const max = ask?.multiple ? ASKS.options + 1 : 1;
       if (!Array.isArray(values) || !values.length || values.length > max || values.some(value => typeof value !== 'string' || !value.trim() || value.length > 4000 || value.includes('\0'))) throw fault('INVALID_INPUT', '질문에 답변하세요.');

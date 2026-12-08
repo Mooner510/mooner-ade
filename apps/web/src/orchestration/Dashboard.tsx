@@ -6,7 +6,7 @@ import { memo, useMemo, useRef } from 'react';
 import { basename } from '../api';
 import { Icon, IconButton } from '../Icon';
 import { can } from '../transport';
-import { ModelTag, NewMark, ReportBadge, money, runnerMark, settled, Steps, STATUS_LABEL, STATUS_TIP, tokens } from './Board';
+import { BlockedLine, ModelTag, NewMark, ReportBadge, money, runnerMark, settled, statusLabel, statusTip, Steps, STATUS_LABEL, STATUS_TIP, tokens, waitMark } from './Board';
 import { TaskChanges } from './Changes';
 import { useFlip, usePresence } from './motion';
 import { QueueList, SpendStops } from './QueueList';
@@ -63,13 +63,14 @@ function GroupHead({ group, board, selected, onTask }: { group: Group; board: Bo
   return <header className="orch-group-head">
     <button type="button" className="orch-group-open" aria-current={selected || undefined} title="작업 상세 보기" onClick={() => onTask(task.id)}>
       <span className="orch-group-title">{task.title}</span>
-      <em data-status={task.status} title={STATUS_TIP[task.status]}>{STATUS_LABEL[task.status]}</em>
+      <em data-status={task.status} data-wait={waitMark(task)?.tone} title={statusTip(task)}>{statusLabel(task)}</em>
       {task.steps.length > 0 && <small className="orch-group-steps" title={`단계 ${task.steps.length}개 중 ${done}개 끝남`}>{done}/{task.steps.length}</small>}
       <ReportBadge board={board} task={task} />
       <small title="이 작업의 러너가 쓴 비용">{money(cost)}</small>
       <Icon name="chevronRight" size={13} />
     </button>
     {task.steps.length > 0 && <i className="orch-progress" aria-hidden="true"><i style={{ transform: `scaleX(${done / task.steps.length})` }} /></i>}
+    <BlockedLine task={task} />
     {doing && <p className="orch-group-now" key={doing.text}>{doing.text}</p>}
   </header>;
 }

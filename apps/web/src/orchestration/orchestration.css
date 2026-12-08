@@ -686,3 +686,12 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 /* A long message grows the floating composer upward, and everything above it (the board's bottom padding, the side panels' bottom edge) follows its height: past a few lines the
    input scrolls inside itself instead, so the board and the panels keep their room. */
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-composer textarea { max-height: min(110px, 16vh); }
+
+/* Why a task waits (Board.tsx BlockedLine): what it waits for in one line under the header, tinted by who has to act. */
+.orch-blocked { display: flex; align-items: baseline; gap: 8px; margin: 0; min-width: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.orch-blocked > .icon { flex: none; align-self: center; color: var(--warn); }
+.orch-blocked > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-blocked > span > b { margin-right: 6px; color: var(--fg); font-weight: 600; }
+.orch-blocked > small { flex: none; color: var(--faint); font-size: 11px; }
+.orch-blocked[data-tone=fail] > .icon { color: var(--error); }
+.orch-group-open em[data-wait=fail], .orch-pane-head em[data-wait=fail] { color: var(--error); background: color-mix(in srgb, var(--error) 14%, transparent); }
