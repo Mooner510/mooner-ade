@@ -138,7 +138,92 @@ test('a runner\'s question shows who asks, and its answer goes to the runner', a
   assert.deepEqual(r.orchChat.sent, [], 'the orchestrator is not woken for it');
 
   for (let at = 0; at < ASKS.perChat; at++) await r.call('ask_user', { question: `질문 ${at}` }, one.caller);
-  await assert.rejects(r.call('ask_user', { question: '하나 더' }, one.caller), { code: 'ASK_LIMIT' }, 'a chat cannot bury the user in cards');
+  const extra = await r.call('ask_user', { question: '하나 더' }, one.caller);
+  assert.equal(extra.queued, 1, 'a chat at its limit is not refused: its question waits in line');
+  assert.equal((await r.inbox.list(r.entry.id)).asks.length, ASKS.perChat, 'it is not a card yet');
+});
+
+test('a question that finds the cards full waits in line and becomes a card when a place frees up', async t => {
+  const r = await rig(t), one = await r.runner(), two = await r.runner();
+  const first = [];
+  for (let at = 0; at < ASKS.perChat; at++) first.push(await r.call('ask_user', { question: `첫째 ${at}` }, one.caller));
+  const waits = [await r.call('ask_user', { question: '대기 하나', options: ['예', '아니오'] }, one.caller), await r.call('ask_user', { question: '대기 둘' }, one.caller)];
+  assert.deepEqual(waits.map(item => item.queued), [1, 2]);
+  assert.match(waits[0].note, /number 1 in line/);
+  assert.equal((await r.call('ask_user', { question: '대기 하나' }, one.caller)).queued, 1, 'asked twice: the same place in line');
+  // Another chat is not held back by the first one's limit.
+  const other = await r.call('ask_user', { question: '다른 채팅' }, two.caller);
+  assert.equal(other.queued, undefined);
+  assert.equal(await r.inbox.count(r.entry.id), ASKS.perChat + 1, 'the line does not count as cards');
+  assert.equal((await r.inbox.list(r.entry.id)).queued, 2);
+  assert.equal((await r.route('orch/inbox', { id: r.entry.id })).queued, 2);
+  assert.ok((await r.call('overview')).runners.find(item => item.id === one.id).asked, 'the orchestrator sees that the runner waits for the user');
+  const notified = r.notices().filter(item => item.kind === 'needs').length;
+  await assert.rejects(r.route('orch/ask/answer', { id: r.entry.id, ask: waits[0].ask, answer: ['예'] }), { code: 'NOT_FOUND' }, 'a question in line cannot be answered yet');
+  assert.equal((await r.store.ledger(r.entry.id)).asks.find(item => item.id === waits[0].ask).state, 'queued');
+
+  one.chat.sent.length = 0;
+  await r.route('orch/ask/answer', { id: r.entry.id, ask: first[0].ask, answer: ['됨'] });
+  const list = await r.inbox.list(r.entry.id);
+  assert.deepEqual(list.asks.map(item => item.question), ['첫째 1', '첫째 2', '첫째 3', '첫째 4', '대기 하나', '다른 채팅'], 'the oldest in line is a card now, kept in the order it was asked');
+  assert.equal(list.queued, 1);
+  assert.equal(list.asks.find(item => item.question === '대기 하나').options.length, 2, 'its choices came with it');
+  assert.deepEqual(one.chat.sent, [{ text: '> 첫째 0\n\n됨' }], 'the answer goes to the one who asked, as ever');
+  assert.deepEqual(r.notices().filter(item => item.kind === 'needs').slice(notified), [{ kind: 'needs', orchId: r.entry.id, title: '오케', reason: 'question', runner: '로그인', detail: '대기 하나' }], 'the card that came off the line is told like a new one');
+
+  // A close frees a place too, and what was in line is answered and closed like any card: its asker is told.
+  one.chat.sent.length = 0;
+  await r.route('orch/ask/dismiss', { id: r.entry.id, ask: first[1].ask });
+  assert.ok((await r.inbox.list(r.entry.id)).asks.some(item => item.question === '대기 둘'));
+  assert.equal((await r.inbox.list(r.entry.id)).queued, 0);
+  assert.match(one.chat.sent[0].text, /closed your question "첫째 1"/);
+  await r.route('orch/ask/answer', { id: r.entry.id, ask: waits[0].ask, answer: ['아니오'] });
+  assert.deepEqual(one.chat.sent.at(-1), { text: '> 대기 하나\n\n아니오' });
+  await r.route('orch/ask/dismiss', { id: r.entry.id, ask: waits[1].ask });
+  assert.match(one.chat.sent.at(-1).text, /closed your question "대기 둘"/);
+  const kinds = (await r.store.readJournal(r.entry.id)).filter(item => item.kind.startsWith('ask')).map(item => item.kind);
+  assert.ok(kinds.includes('ask_promoted'));
+});
+
+test('the cards of the whole orchestrator are full: more wait in line, and only a full line refuses', async t => {
+  const r = await rig(t), runners = [];
+  for (let at = 0; at < 4; at++) runners.push(await r.runner());
+  const [last, ...holders] = [runners.at(-1), ...runners.slice(0, 3)];
+  for (const who of holders) for (let at = 0; at < ASKS.perChat; at++) await r.call('ask_user', { question: `${who.id} ${at}` }, who.caller);
+  for (let at = 0; at < ASKS.perChat; at++) await r.call('ask_user', { question: `오케 ${at}` });
+  assert.equal((await r.inbox.list(r.entry.id)).asks.length, ASKS.open, 'every card is taken');
+  const lined = [];
+  for (let at = 0; at < ASKS.queuedPerChat; at++) lined.push((await r.call('ask_user', { question: `줄 ${at}` }, last.caller)).queued);
+  assert.deepEqual(lined, Array.from({ length: ASKS.queuedPerChat }, (_, at) => at + 1));
+  await assert.rejects(r.call('ask_user', { question: '줄이 길다' }, last.caller), { code: 'ASK_LIMIT' }, 'one chat cannot fill the line');
+  // The other chats fill it to its end.
+  for (const who of holders) for (let at = 0; at < ASKS.queuedPerChat; at++) await r.call('ask_user', { question: `${who.id} 줄 ${at}` }, who.caller);
+  for (let at = 0; at < ASKS.queuedPerChat; at++) await r.call('ask_user', { question: `오케 줄 ${at}` });
+  assert.equal((await r.inbox.list(r.entry.id)).queued, ASKS.queued);
+  await assert.rejects(r.call('ask_user', { question: '넘침' }), { code: 'ASK_LIMIT', message: /50 more wait in line/ }, 'a full line refuses');
+  assert.ok((await r.call('overview')).runners.find(item => item.id === last.id).asked, 'a runner that waits only in line counts as waiting for the user');
+
+  // A runner that gave up its cards frees places, which go to the line, oldest first.
+  await r.inbox.dropRunner(r.entry.id, holders[0].id);
+  let list = await r.inbox.list(r.entry.id);
+  assert.equal(list.asks.length, ASKS.open);
+  assert.equal(list.queued, ASKS.queued - ASKS.queuedPerChat - ASKS.perChat, 'its own line is gone, and five of the others came up');
+  assert.deepEqual(list.asks.filter(item => /^줄 /.test(item.question)).map(item => item.question), Array.from({ length: ASKS.perChat }, (_, at) => `줄 ${at}`), 'the first in line came up first');
+  // A retired runner leaves the line too.
+  await r.inbox.dropRunner(r.entry.id, last.id);
+  list = await r.inbox.list(r.entry.id);
+  assert.equal(list.asks.every(item => item.from.kind !== 'runner' || item.from.id !== last.id), true);
+  assert.equal(list.asks.length, ASKS.open - ASKS.perChat, 'the other chats are at their own limit, so nobody in line may take the freed places');
+  assert.equal(list.queued, ASKS.queued - ASKS.queuedPerChat - ASKS.perChat - ASKS.perChat);
+});
+
+test('a ledger written before the line existed reads as before', async t => {
+  const r = await rig(t);
+  const made = await r.call('ask_user', { question: '어느 쪽?' });
+  const old = await r.store.ledger(r.entry.id);
+  assert.ok(!old.asks.some(item => item.state === 'queued') && old.asks[0].state === 'open');
+  assert.deepEqual(await r.inbox.list(r.entry.id), { id: r.entry.id, rev: old.rev, approvals: [], asks: [(await r.inbox.list(r.entry.id)).asks[0]], queued: 0 });
+  await r.inbox.answer(r.entry.id, made.ask, ['왼쪽']);
 });
 
 test('an answer a busy chat cannot take is kept until its turn ends; a parked runner is continued; a retired one drops its questions', async t => {

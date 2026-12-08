@@ -27,7 +27,7 @@ async function encode(content, type, input) {
 // A reply the phone asked for as `encoding: 'gzip'` (a chat's whole replay is megabytes of JSON; the link is slow): {encoding, data} for gunzipReply in web/src/transport.ts.
 // A reply the device keeps (web/src/transport.ts cachedCall: model lists, commands, installed agents, the feedback list). It asks with the
 // hash of what it holds (`cache`); while that is still the answer it gets only `unchanged`, otherwise the new answer and its hash.
-export const CACHED_ACTIONS = new Set(['chat/models', 'chat/model-catalog', 'chat/commands', 'agent/installed', 'feedback/list']);
+export const CACHED_ACTIONS = new Set(['chat/models', 'chat/model-catalog', 'chat/commands', 'agent/installed', 'feedback/list', 'files/git-status']);
 export function cachedReply(value, input) {
   const hash = createHash('sha256').update(JSON.stringify(value) ?? 'null').digest('base64url').slice(0, 22);
   return input?.cache === hash ? { cache: hash, unchanged: true } : { cache: hash, value };

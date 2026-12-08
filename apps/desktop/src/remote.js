@@ -92,6 +92,28 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
   handle('request-cancel', () => remote.requestCancel());
   handle('forget', hostId => { const open = windows.get(text(hostId)); open?.window.close(); peerLinks.forget(text(hostId)); remote.forget(text(hostId)); });
   handle('open', hostId => openHost(text(hostId)));
+  // The message link to a PC paired with control (docs/AGENT_BUS.md "메시지 연결"): turned on over a control session (the window's, or one opened just for
+  // this), where that PC records that it takes this PC's message links with its remote access off too. Turned off from here, and that PC is told over the link.
+  handle('bus-keep', async (hostId, on) => {
+    const id = text(hostId), host = remote.pairedHost(id);
+    if (!host) throw Object.assign(new Error('페어링하지 않은 PC입니다.'), { code: 'NOT_PAIRED' });
+    if (host.scope !== 'control') throw Object.assign(new Error(host.scope === 'peer' ? '이미 메시지 전용으로 연결된 PC입니다.' : '제어 권한으로 연결한 PC만 메시지 연결을 켤 수 있습니다.'), { code: 'FORBIDDEN' });
+    if (on === true) {
+      const shown = windows.get(id)?.link, link = shown?.open ? shown : remote.link(id, {});
+      try {
+        await link.whenOpen();
+        if (link.hello?.scope !== 'control') throw Object.assign(new Error('제어 권한으로 연결해야 메시지 연결을 켤 수 있습니다.'), { code: 'FORBIDDEN' });
+        if (!link.hello.api?.includes('bus/keep')) throw Object.assign(new Error('그 PC의 원격 접속 플러그인을 업데이트하세요.'), { code: 'UPDATE' });
+        await link.call('bus/keep', { on: true }, 15_000);
+      } finally { if (link !== shown) link.close(); }
+      remote.setBus(id, true);
+    } else {
+      await peerLinks.call(id, 'keep', { on: false }, 10_000).catch(() => {});
+      remote.setBus(id, false);
+    }
+    peerLinks.sync({ force: true });
+    return { bus: on === true };
+  });
 
   // ---- the page's messages ------------------------------------------------------------------------------------------------
   ipcMain.on('ade:remote-bridge:post', (event, raw) => {

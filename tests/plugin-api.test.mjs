@@ -239,3 +239,21 @@ test('v4 adds the scheduler: read and run requests, a narrowed change event, and
   assert.equal(v4.workspace.event({ type: 'sched/changed', placements: true }), null, 'only a Command change reaches a plugin');
   assert.deepEqual(pluginApi.get(1).workspace.event({ type: 'sched/changed', commandId: 'c1', events: [{ kind: 'failed', title: 't', secret: 1 }] }), { type: 'sched/changed', commandId: 'c1', events: [{ kind: 'failed', title: 't' }] });
 });
+
+test('the contract lets a remote device undo a turn, read a turn file, work a chat worktree and read the tree git colours', async () => {
+  const { request, result } = await import('../apps/plugin-api/v1/workspace.js');
+  const keep = (action, value) => request(action, { ...value, extra: 'dropped', force: true });
+  assert.deepEqual(keep('chat/rewind-preview', { projectId: 'p', id: 'c', uuid: 'u' }), { projectId: 'p', id: 'c', uuid: 'u' });
+  assert.deepEqual(keep('chat/rewind-undo', { projectId: 'p', id: 'c', seq: 3, preview: true }), { projectId: 'p', id: 'c', seq: 3, preview: true });
+  assert.deepEqual(keep('chat/turn-file', { projectId: 'p', id: 'c', from: 'a', to: 'b', path: 'x', original: 'x', encoding: 'gzip' }), { projectId: 'p', id: 'c', from: 'a', to: 'b', path: 'x', original: 'x', encoding: 'gzip' });
+  assert.deepEqual(keep('chat/worktree/status', { projectId: 'p', id: 'c', detail: true, forClose: true, cached: true }), { projectId: 'p', id: 'c', forClose: true, cached: true, detail: true });
+  assert.deepEqual(keep('chat/worktree/merge', { projectId: 'p', id: 'c', message: 'm', by: 'agent' }), { projectId: 'p', id: 'c', message: 'm' }); // `by` is the server's own, a device cannot pass itself off as the agent
+  assert.deepEqual(keep('chat/worktree/remove', { projectId: 'p', id: 'c', discard: true, confirm: 'b', deleteBranch: true, onlyIfClean: true, message: 'm' }), { projectId: 'p', id: 'c', onlyIfClean: true, discard: true, confirm: 'b', message: 'm', deleteBranch: true });
+  assert.deepEqual(keep('chat/worktree/cleanup', { projectId: 'p', path: '/x', discard: true }), { projectId: 'p', path: '/x', discard: true });
+  for (const action of ['chat/worktree/enter', 'chat/worktree/leave']) assert.deepEqual(keep(action, { projectId: 'p', id: 'c' }), { projectId: 'p', id: 'c' });
+  assert.deepEqual(keep('chat/worktree/list', { projectId: 'p' }), { projectId: 'p' });
+  assert.deepEqual(keep('files/git-status', { projectId: 'p', cache: 'h' }), { projectId: 'p', cache: 'h' });
+  assert.deepEqual(keep('sched/tools', { projectId: 'p', root: '/x' }), { projectId: 'p', root: '/x' }); // the scheduler editor's list of the tools an `ade` step can call
+  assert.equal(request('orch/promote', { projectId: 'p' }), null); // handing a chat over stays on the PC
+  assert.deepEqual(result('files/git-status', { states: { a: 'M' } }), { states: { a: 'M' } });
+});

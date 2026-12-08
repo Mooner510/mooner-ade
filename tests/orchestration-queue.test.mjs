@@ -278,6 +278,8 @@ test('raising the number of runners starts the starts that wait for a place at o
   assert.equal(third.queued, true);
   await r.route('orch/config/set', { id: r.entry.id, config: { runners: { maxActive: 3, keepDays: 7 } } });
   await placed(3);
+  // The start that was just placed is still writing its files: let it finish before the folder is removed.
+  await r.settled();
 });
 
 test('raising the number of runners in the app-wide settings starts the starts that wait, for every orchestrator', async t => {
@@ -288,4 +290,5 @@ test('raising the number of runners in the app-wide settings starts the starts t
   await r.route('orch/settings/set', { settings: { runners: { maxActive: 2, keepDays: 7 } } });
   await r.until(async () => await count() >= 2);
   assert.equal(await count(), 2);
+  await r.settled();
 });

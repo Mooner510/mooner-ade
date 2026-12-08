@@ -12,7 +12,7 @@ export const TTL = 3 * 60_000;
 const LOGIN_KEEP = 10 * 60_000;
 export const FORCE_GAP = 30_000; // a forced read is served from the cache while the last one is younger than this (a chat's limit check polls at this rate)
 const BACKOFF = 10 * 60_000;
-export const providers = ['claude', 'codex', 'cursor'];
+export const providers = ['claude', 'codex', 'cursor', 'grok'];
 
 // Claude Code keeps its OAuth login in the macOS keychain; a custom CLAUDE_CONFIG_DIR gets its own entry suffixed with a hash of that path.
 export function claudeKeychainServices(env = process.env) {
@@ -136,6 +136,21 @@ export function parseCodexUsage(body, now = Date.now()) {
   return windows;
 }
 
+// `grok usage --json`: the plan's limit for one period, as a percentage. The CLI asks Grok's background service, so this is a process, not an HTTP call.
+const GROK_PERIODS = { weekly: ['weekly', '주간'], daily: ['daily', '일간'], monthly: ['monthly', '월간'] };
+export function parseGrokUsage(body) {
+  const percent = Number(body?.usedPercent);
+  if ((body?.status && body.status !== 'ok') || body?.usedPercent == null || !Number.isFinite(percent)) return [];
+  const [key, label] = GROK_PERIODS[body.period] ?? ['period', '한도'];
+  return [{ key, label, percent: windowPercent(Math.round(percent)), resetsAt: Date.parse(body.resetsAt) || null }];
+}
+export const readGrokUsage = ({ env = {}, executable = 'grok' } = {}) => new Promise((resolve, reject) => {
+  execFile(executable, ['usage', '--json'], { env: { ...process.env, ...env }, timeout: 20_000, maxBuffer: 1 << 20 }, (error, stdout, stderr) => {
+    if (error) return reject(new UsageError(error.code === 'ENOENT' ? 'grok 명령을 찾지 못했습니다. Grok Build CLI를 설치하세요.' : `Grok 사용량을 읽지 못했습니다. 터미널에서 grok login을 확인하세요. ${String(stderr || error.message).trim().split('\n')[0].slice(0, 160)}`));
+    try { resolve(JSON.parse(stdout)); } catch { reject(new UsageError('Grok 사용량 응답을 읽지 못했습니다.')); }
+  });
+});
+
 const codexPlan = tier => tier === 'team' ? 'Team Standard' : tier === 'self_serve_business_prolite' ? 'Team Premium' : tier;
 
 // The app-server reports sparse updates from the active session. Named model pools are separate from the main Codex quota.
@@ -216,7 +231,7 @@ async function getJson(fetchImpl, url, headers, init = {}) {
 const connectHeaders = token => ({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1' });
 const connectPost = (fetchImpl, url, token, userAgent) => getJson(fetchImpl, url, { ...connectHeaders(token), 'User-Agent': userAgent }, { method: 'POST', body: '{}' });
 
-export const accountVariable = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME', cursor: 'CURSOR_APP_SUPPORT' };
+export const accountVariable = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME', cursor: 'CURSOR_APP_SUPPORT', grok: 'GROK_HOME' };
 
 // macOS `ps -E` appends the environment to the arguments, space-joined, so a value runs until the next NAME= token.
 export function envFromPs(output, name) {
@@ -323,7 +338,7 @@ export function createAccountResolver({ hasEnvrc = envrcAbove, env = process.env
         const configured = await fromDirenv(root, name);
         dir = await agentDir(provider, pid, configured, name) ?? configured ?? (env[name] || '');
       }
-      return dir || path.join(home, provider === 'claude' ? '.claude' : provider === 'cursor' ? '.cursor' : '.codex');
+      return dir || path.join(home, provider === 'claude' ? '.claude' : provider === 'cursor' ? '.cursor' : provider === 'grok' ? '.grok' : '.codex');
     }
   });
 }
@@ -342,7 +357,7 @@ async function refreshCursorToken(fetchImpl, refreshToken, userAgent) {
   return body.access_token;
 }
 
-export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.fetch, claudeLogin = readClaudeLogin, codexLogin = readCodexLogin, codexLog = readCodexLog, cursorLogin = readCursorLogin, account = async () => ({ dir: '', from: 'server' }), accountLogin = () => null, now = Date.now } = {}) {
+export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.fetch, claudeLogin = readClaudeLogin, codexLogin = readCodexLogin, codexLog = readCodexLog, cursorLogin = readCursorLogin, grokUsage = readGrokUsage, account = async () => ({ dir: '', from: 'server' }), accountLogin = () => null, now = Date.now } = {}) {
   const userAgent = `MoonerADE/${version}`;
   // Reading the login is a `security` process or two per account; a forced read at every turn edge made that one every 30 seconds while
   // agents worked. It is kept for up to LOGIN_KEEP (never past its expiry), a missing one for a minute, and dropped when the API refuses it
@@ -452,6 +467,12 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
         return { windows, plan, source: 'api', at: now(), identity: identityFromProfile('cursor', { userId: cursorUserId(token) || '', plan }, env?.CURSOR_APP_SUPPORT || '') };
       };
       return fetchCursor(login.token);
+    },
+    async grok(env) {
+      const body = await grokUsage({ env: env?.GROK_HOME ? { GROK_HOME: env.GROK_HOME } : {} });
+      if (body?.status && body.status !== 'ok') throw new UsageError('Grok 사용량을 읽지 못했습니다. 터미널에서 grok login을 확인하세요.');
+      const plan = typeof body?.plan === 'string' ? body.plan : '';
+      return { windows: parseGrokUsage(body), plan, source: 'cli', at: now(), identity: identityFromProfile('grok', { plan }, env?.GROK_HOME || '') };
     }
   };
   const cache = new Map();
@@ -482,11 +503,13 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
     // Each account folder has its own reading, so projects on different logins never share one. readAt: when the reading in `value` was asked for.
     // `accountId`: a chat's own account (agent-accounts.js). `accountLogin(provider, id)` says how to read it: null for the CLI login (the project's
     // folder, as before), { key: true } for an API key (no plan), { token } for a Claude subscription token, { home } for a Codex ChatGPT account or a Claude subscription signed in to its own folder.
-    async status(provider, { force = false, project, account: accountId } = {}) {
+    // `dir`: the CLI login folder of one chat. Headers are stored under that folder; without it the project's resolved folder is used, which can be a different login.
+    async status(provider, { force = false, project, account: accountId, dir: pinned } = {}) {
       if (!providers.includes(provider)) throw fault('INVALID_INPUT', '알 수 없는 사용량 공급자입니다.');
       const own = accountId && accountId !== 'cli' ? accountLogin(provider, accountId) : null;
       if (own?.key || own?.missing) return { provider, windows: [], plan: '', source: null, at: 0, error: own.missing ? '이 계정을 찾지 못했습니다.' : null, checked: now(), readAt: 0, account: { id: accountId, dir: '', from: own.key ? 'key' : 'missing' } };
-      const { dir, from } = own ? { dir: own.home ?? '', from: 'account' } : await account(provider, project, { force });
+      const chatDir = !own && typeof pinned === 'string' && pinned ? { dir: pinned, from: 'chat' } : null;
+      const { dir, from } = own ? { dir: own.home ?? '', from: 'account' } : chatDir ?? await account(provider, project, { force });
       const key = usageKey(provider, own && accountId, dir), entry = cache.get(key) ?? { checked: -Infinity, readAt: 0, retryAt: 0, value: null, error: null, pending: null };
       cache.set(key, entry);
       const selected = { ...(own && { id: accountId }), dir, from };

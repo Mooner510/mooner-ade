@@ -7,7 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { digestEvents, finishPolicy, finishRequest, judge, overview, transcriptTail } from '../apps/local-server/src/orchestrator.js';
+import { digestEvents, finishPolicy, finishRequest, judge, overview, stallDelay, stallOf, transcriptTail } from '../apps/local-server/src/orchestrator.js';
 import { SETTINGS_LOCKED, validateLayout } from '../apps/local-server/src/ui-state.js';
 import * as workspaceV1 from '../apps/plugin-api/v1/workspace.js';
 import { busPrompt, chatPrompt, ORCHESTRATOR_PROMPT, RUNNER_PROMPT } from '../apps/local-server/src/chat-prompt.js';
@@ -27,6 +27,21 @@ test('a chat\'s events give its requests, last answer and result; only what the 
   // A turn's result ends every request still open in it (a steer added one); a turn the user stopped is not a failure.
   const steered = digestEvents([user('build it', 1), { kind: 'steer', phase: 'queued', text: 'and test it', at: 2 }, result(3), user('deploy', 4), result(5, 'interrupted')]);
   assert.deepEqual(steered.requests.map(item => item.state), ['done', 'done', 'stopped']);
+});
+
+test('a chat that waits for a tool is given three times as long, and the digest names the tool', () => {
+  const minute = 60_000, use = (id, name, at) => ({ kind: 'message', role: 'assistant', blocks: [{ type: 'tool_use', id, name }], at });
+  assert.equal(stallDelay(10, false), 10 * minute);
+  assert.equal(stallDelay(10, true), 30 * minute);
+  assert.equal(stallDelay(2, true), 7 * minute, 'never less than five minutes more');
+  const events = [user('connect', NOW - 40 * minute), use('a', 'Bash', NOW - 35 * minute), use('b', 'server_exec', NOW - 20 * minute)];
+  const digest = digestEvents(events);
+  assert.deepEqual([digest.toolPending, digest.pendingTool], [true, { name: 'Bash', since: NOW - 35 * minute }], 'the one running longest');
+  assert.equal(stallOf(digest, { now: NOW + 10 * minute, stallMinutes: 10 }).tool.name, 'Bash');
+  assert.equal(stallOf(digest, { now: NOW + 9 * minute, stallMinutes: 10 }), null, '29 minutes since the last event');
+  assert.equal(stallOf(digestEvents([...events, { kind: 'tool_result', toolUseId: 'a', at: NOW - 19 * minute }, { kind: 'tool_result', toolUseId: 'b', at: NOW - 18 * minute }]), { now: NOW, stallMinutes: 10 }).tool, null, 'every tool returned: ordinary silence');
+  assert.deepEqual(judge({ status: 'working', digest, git: null }, { now: NOW + 10 * minute, stallMinutes: 10 }), ['stalled']);
+  assert.deepEqual(judge({ status: 'working', digest, git: null }, { now: NOW, stallMinutes: 10 }), [], 'same as the notice: 20 minutes is not yet 30');
 });
 
 test('a chat that only the orchestrator or another agent drives is judged too', () => {
@@ -110,6 +125,18 @@ test('the system prompt: bus rules with the chat\'s own tag, and a role\'s job o
   assert.ok(runner.includes(RUNNER_PROMPT));
   assert.match(runner, /notices to you [^\n]* start with the exact tag \[ADE orchestration #abcDEF123_-x\]\.[^\n]*is not one\.$/, 'a runner is told of a closed question the same way');
   assert.equal(chatPrompt(false, false, 'claude', false, false, false, undefined, 'admin'), undefined, 'an unknown role adds nothing');
+  // An orchestrator asks with ask_user and works in a folder of its own: no form blocks, no file links (seen: forms instead of cards, links to nowhere).
+  const withBlocks = chatPrompt(true, true, 'claude', true, true, true, 'abcDEF123_-x', 'orchestrator');
+  assert.doesNotMatch(withBlocks, /^# UI blocks|^# File paths/m);
+  assert.match(chatPrompt(true, true, 'claude', true, true, true, 'abcDEF123_-x'), /^# File paths/m, 'an ordinary chat keeps them');
+  // Cursor and Grok Build read the same rules with each message (chat.js cursorInstructions): a runner of theirs gets the runner prompt and the bus rules.
+  const acpRunner = chatPrompt(true, true, 'grok', true, true, false, 'abcDEF123_-x', 'runner');
+  assert.ok(acpRunner.includes(RUNNER_PROMPT) && acpRunner.includes(busPrompt('abcDEF123_-x')));
+  // Grok Build replaces Cursor Agent: the orchestrator takes cursor only when the user names it, and never writes the effort into a model name.
+  assert.match(ORCHESTRATOR_PROMPT, /cursor \(Cursor Agent\) is legacy[^\n]*only when the user names Cursor/);
+  assert.match(ORCHESTRATOR_PROMPT, /Effort is the effort level for every agent[^\n]*never part of the model name/);
+  // A report is opened, not retold (seen: 15 to 25 lines of bullets for each report).
+  assert.match(ORCHESTRATOR_PROMPT, /When a runner reports, answer in one to three lines/);
   // The user reads a board, not the chat: both roles are told to put results where the user sees them.
   assert.match(ORCHESTRATOR_PROMPT, /Start every reply with one sentence that stands on its own/);
   assert.doesNotMatch(ORCHESTRATOR_PROMPT, /opens on demand|shows only that line/, 'every turn is shown in full: the reply is not written for a folded one-line view');

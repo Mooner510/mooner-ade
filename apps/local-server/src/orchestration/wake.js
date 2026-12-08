@@ -10,7 +10,8 @@ export function wakeText(tag, lines, held = 0) {
     ...(held ? [`- ${held} more notice${held === 1 ? '' : 's'} about these runners ${held === 1 ? 'was' : 'were'} held back (too many in an hour); overview shows where they stand.`] : []),
     // Said where the reply is written: measured with a small orchestrator, a choice the user had to make went out as a numbered list in its reply,
     // so 확인 필요 stayed at 0 and the board showed the task done; the prompt's own rule (ask_user) was not followed.
-    'Read what you need (overview, runner_read). Answer only with what changes for the user, the one-sentence summary first; if nothing does, a single short line is enough. When the user has to choose or decide something, ask with ask_user (a card they answer with a click), not as a list of options in your reply.'].join('\n');
+    // Seen in a real run: every report was retold in 15 to 25 lines of bullets, though the user opens the report itself and the chat covers the board.
+    'Read what you need (overview, runner_read). Answer in one to three lines: what changed for the user and where to see it (the report, a pull request); never retell what the report shows. If nothing changes for the user, one short line. When the user has to choose or decide something, ask with ask_user (a card they answer with a click), not as a list of options in your reply.'].join('\n');
 }
 
 // deliver(orchId, lines, held) sends one notice; it may fail (the orchestrator is busy with something that takes no message): the lines are kept for the next one.

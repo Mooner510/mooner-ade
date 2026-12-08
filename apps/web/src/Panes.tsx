@@ -17,13 +17,13 @@ import '@xterm/xterm/css/xterm.css';
 import { basename, findLeaf, isLeaf, leafList, type Leaf, type Pane } from './api';
 import { useHiddenAgents } from './installed-agents';
 import { pickGreeting } from './chat-model';
-import { isMarkdownFile, MarkdownFileView } from './MarkdownFileView';
+import { FilePreviewEditor, isMarkdownFile, MarkdownFileView } from './FilePreviewEditor';
 import { DiffView, FileEditor, terminalFontStack, type DiffLayoutChoice, type Settings } from './Editor';
 import { useTerminalSend } from './send-to-chat-terminal';
 import { FileIcon } from './FileIcon';
 import type { FileBuffer } from './file-buffer';
 import { MediaViewer } from './MediaViewer';
-import { mediaKind } from './media-file';
+import { isSvgFile, mediaKind } from './media-file';
 import { Icon, IconButton, SplitButton, type IconName } from './Icon';
 import { CacheTimer, type ClaudeCache } from './CacheTimer';
 import { ChatPane, type ChatCtx } from './ChatPane';
@@ -124,7 +124,7 @@ export const CHAT_COMMAND = 'ade:chat:claude';
 export const tabPlugins = (plugins: PluginInfo[] = []) => plugins.filter(plugin => plugin.id && plugin.console).map(plugin => ({ plugin, command: `ade:console:${plugin.id}`, detail: '콘솔' }));
 // `ade:console:<plugin id>` opens that plugin's console tab.
 export const consolePlugin = (command: string) => /^ade:console:([a-z0-9][a-z0-9-]{1,39})$/.exec(command)?.[1];
-export const chatAgent = (command: string): Agent | undefined => ({ 'ade:chat:claude': 'claude', 'ade:chat:codex': 'codex', 'ade:chat:cursor': 'cursor' } as Record<string, Agent>)[command];
+export const chatAgent = (command: string): Agent | undefined => ({ 'ade:chat:claude': 'claude', 'ade:chat:codex': 'codex', 'ade:chat:cursor': 'cursor', 'ade:chat:grok': 'grok' } as Record<string, Agent>)[command];
 // The centered picker shown by an empty tab and by a fresh split; the shell button takes focus so Enter opens a plain terminal.
 export function Launchers({ title, onLaunch, autoFocus, hidden = [], mode, shell, onModeChange, nudge }: { onModeChange(mode: AgentMode): void; shell: string; mode: AgentMode; title?: string; onLaunch(command: string): void; autoFocus?: boolean; hidden?: string[]; nudge?: boolean }) {
   const hide = useHiddenAgents(hidden, true), shells = useShells(), greeting = useMemo(() => pickGreeting(), []);
@@ -779,7 +779,13 @@ function EditorTabMenu({ x, y, pinned, onPin, onClose }: { x: number; y: number;
       <button role="menuitem" onClick={() => { onClose(); onPin(); }}><Icon name="pin" size={14} /><span className="menu-label">{pinned ? '고정 해제' : '고정'}</span></button>
     </div></>;
 }
-function FileView(props: ComponentProps<typeof FileEditor>) { return isMarkdownFile(props.buffer.path) ? <MarkdownFileView {...props} /> : <FileEditor {...props} />; }
+function FileView({ projectId, ...props }: ComponentProps<typeof FileEditor> & { projectId?: string }) {
+  const path = props.buffer.path;
+  if (isSvgFile(path)) return <FilePreviewEditor editor={props} label="SVG 보기 방식" renderPreview={() =>
+    <MediaViewer path={path} projectId={projectId} visible={props.visible} watch={props.watch} />
+  } />;
+  return isMarkdownFile(path) ? <MarkdownFileView {...props} /> : <FileEditor {...props} />;
+}
 function EditorGroup({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom }: { leaf: Leaf; focused: boolean; zoomed: boolean; visible: boolean; ctx: EditorCtx; onFocus(id: string): void; onZoom(id: string): void }) {
   const tabs = leaf.tabs || [], active = leaf.active && tabs.includes(leaf.active) ? leaf.active : tabs[0] || '';
   const [menu, setMenu] = useState<{ spec: string; x: number; y: number } | null>(null), [refused, setRefused] = useState('');
@@ -811,8 +817,8 @@ function EditorGroup({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom }: {
         onSelect={() => ctx.onSelectTab(leaf.id, spec)} onClose={() => ctx.onCloseTab(leaf.id, spec)} onMenu={(x, y) => setMenu({ spec, x, y })} />;
     })}</div>
       <div className="group-actions"><IconButton icon={zoomed ? 'minimize' : 'maximize'} tip="header" label={zoomed ? '원래 크기로' : '최대화'} action="zoom" onClick={() => onZoom(leaf.id)} /><IconButton icon="x" label="편집기 패널 닫기" onClick={() => ctx.onCloseGroup(leaf.id)} /></div></header>
-    {path ? mediaKind(path) ? <MediaViewer key={path} path={path} projectId={ctx.projectId} visible={visible} watch={ctx.watchFiles} />
-      : <FileView key={path} buffer={ctx.fileBuffer(path)} settings={ctx.settings} visible={visible} focused={focused} watch={ctx.watchFiles} />
+    {path ? mediaKind(path) && !isSvgFile(path) ? <MediaViewer key={path} path={path} projectId={ctx.projectId} visible={visible} watch={ctx.watchFiles} />
+      : <FileView key={path} projectId={ctx.projectId} buffer={ctx.fileBuffer(path)} settings={ctx.settings} visible={visible} focused={focused} watch={ctx.watchFiles} />
       : active ? <DiffTab key={active} spec={active} ctx={ctx} />
         : <div className="empty"><h2>열린 파일이 없습니다</h2></div>}
     {refused && <div className="pin-notice" role="status"><Icon name="pin" size={13} />고정된 탭이에요. 닫으려면 탭을 우클릭해서 고정 해제를 눌러 주세요</div>}

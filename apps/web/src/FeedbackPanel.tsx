@@ -2,11 +2,12 @@ import { useEffect, useRef, useState, type ClipboardEvent, type CSSProperties, t
 import { api } from './api';
 import { Icon, IconButton, type IconName } from './Icon';
 import { Markdown } from './Markdown';
+import { CardKey } from './ChatKeys';
 import { toast } from './toast';
 import { Dropdown, type Ask } from './views';
 import { effortLabel, effortStyle, modelColor, showCombo } from './chat-model';
 import { AnnotateImage } from './AnnotateImage';
-import { ago, base64Bytes, canSubmit, displayTitle, feedbackGroup, feedbackTypes, groupLabels, toggleType, typeTag, feedbackEffort, feedbackModelId, isEditable, isEmptyDraft, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TITLE, needsReview, progressBadge, progressInApp, queueEta, sourceLabels, statusLabels, type Feedback, type FeedbackAvailability, type FeedbackGroup, type FeedbackProgress, type FeedbackProgressInfo, type FeedbackQueue, type FeedbackSource } from './feedback-model';
+import { ago, base64Bytes, canSubmit, displayTitle, feedbackGroup, feedbackTypes, groupLabels, toggleType, typeTag, feedbackEffort, feedbackModelId, isEditable, isEmptyDraft, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TITLE, needsReview, progressBadge, progressInApp, queueEta, sourceLabels, statusLabels, undoSeconds, type Feedback, type FeedbackAvailability, type FeedbackGroup, type FeedbackProgress, type FeedbackProgressInfo, type FeedbackQueue, type FeedbackSource } from './feedback-model';
 import './feedback-progress.css';
 import { canCapture, ensureDraft, feedbackCall, openFeedback, refreshProgress, removeLocal, requestCapture, startDraft, useFeedback, useQueueClock, type CaptureMode } from './feedback-store';
 
@@ -257,6 +258,18 @@ function DraftProgress({ since, label }: { since: number; label: string }) {
   </div>;
 }
 
+// Right after "제출": nothing is sent for a few seconds, and the item can still be taken back (back to 작성 중 with its text and images).
+function UndoNote({ item, queue, busy, onUndo }: { item: Feedback; queue: FeedbackQueue; busy: boolean; onUndo(): void }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(timer); }, []);
+  const left = undoSeconds(item, now);
+  if (!left) return <div className="feedback-note queued" role="status"><Icon name="clock" size={14} /><span>전송 대기, {queueEta(item, queue, now)}</span></div>;
+  return <div className="feedback-note queued feedback-undo" role="status">
+    <Icon name="check" size={14} /><span>제출했습니다<small>, {left}초 뒤 전송</small></span>
+    <button type="button" disabled={busy} onClick={onUndo}><Icon name="undo" size={13} />실행 취소</button>
+  </div>;
+}
+
 function FeedbackDetail({ item, available, queue, now, ask, fail, aiContext, aiModel, aiEffort, onAiChange }: PanelProps & { item: Feedback; available: FeedbackAvailability | null; queue: FeedbackQueue; now: number }) {
   const editable = isEditable(item);
   const [title, setTitle] = useState(item.title), [body, setBody] = useState(item.body), [tab, setTab] = useState<'edit' | 'preview'>(editable ? 'edit' : 'preview');
@@ -324,7 +337,7 @@ function FeedbackDetail({ item, available, queue, now, ask, fail, aiContext, aiM
     const how = available?.mode === 'anonymous' ? '로그인 없이 제출합니다.' : `${available?.account ? `${available.account} 계정으로` : '로그인한 계정으로'} 제출합니다.`;
     if (!(await ask.confirm(`피드백을 제출할까요? ${how}${item.images.length ? ' 스크린샷에 비밀 정보가 없는지 확인하세요.' : ''}`))) return;
     const sent = await feedbackCall('feedback/submit', { id });
-    toast('schedule_send', sent.status === 'submitted' ? '제출했습니다' : '전송 대기열에 넣었습니다');
+    toast('schedule_send', sent.status === 'submitted' || sent.undoUntil ? '제출했습니다' : '전송 대기열에 넣었습니다');
   });
   const effort = feedbackEffort(aiEffort), model = feedbackModelId(aiModel), canDraft = editable && !busy && !drafting && (!!body.trim() || !!item.images.length);
   const started = useRef(0);
@@ -354,7 +367,8 @@ function FeedbackDetail({ item, available, queue, now, ask, fail, aiContext, aiM
       {editable && <div className="feedback-types" role="group" aria-label="피드백 유형 (여러 개 선택 가능)">
         {feedbackTypeOptions.map(type => <button key={type.id} type="button" className="chat-chip" aria-pressed={types.includes(type.id)} disabled={drafting} onClick={() => toggle(type.id)}>{type.tag}</button>)}
       </div>}
-      {(item.status === 'queued' || item.status === 'submitting') && <div className="feedback-note queued" role="status">
+      {item.status === 'queued' && !!item.undoUntil && item.undoUntil > Date.now() && <UndoNote item={item} queue={queue} busy={!!busy} onUndo={() => run('unqueue', () => feedbackCall('feedback/unqueue', { id }))} />}
+      {(item.status === 'submitting' || (item.status === 'queued' && !(item.undoUntil && item.undoUntil > Date.now()))) && <div className="feedback-note queued" role="status">
         <Icon name={item.status === 'submitting' ? 'send' : 'clock'} size={14} />
         <span>{item.status === 'submitting' ? '전송 중…' : `전송 대기, ${queueEta(item, queue, now)}`}{item.attempts ? <small>, {item.attempts}번 시도함</small> : null}</span>
         {item.status === 'queued' && <button type="button" disabled={!!busy} onClick={() => run('unqueue', () => feedbackCall('feedback/unqueue', { id }))}><Icon name="x" size={13} />대기 취소</button>}
@@ -427,7 +441,7 @@ function FeedbackDetail({ item, available, queue, now, ask, fail, aiContext, aiM
           <Dropdown className={`chat-effort effort-${effort}`} label="Effort" value={effort} options={AI_EFFORTS} onChange={value => onAiChange({ feedbackAiEffort: value as AiEffort })} />
         </span>
         <span className="spacer" />
-        <button type="button" className="feedback-ai-btn" disabled={!canDraft} aria-label="AI로 다듬기" title={canDraft ? `AI로 다듬기 (${showCombo(/Mac|iPhone|iPad/.test(navigator.platform) ? 'meta+enter' : 'ctrl+enter')})` : '내용 또는 이미지 필요'} onClick={draft}><Icon name="edit" size={14} /><span className="feedback-btn-text">{drafting ? '다듬는 중…' : 'AI로 다듬기'}</span></button>
+        <button type="button" className="feedback-ai-btn" disabled={!canDraft} aria-label="AI로 다듬기" title={canDraft ? undefined : '내용 또는 이미지 필요'} onClick={draft}><Icon name="edit" size={14} /><span className="feedback-btn-text">{drafting ? '다듬는 중…' : <>AI로 다듬기<CardKey label={showCombo('mod+enter')} /></>}</span></button>
         <span title={verdict.ok && available?.mode === 'anonymous' ? '익명 제출' : undefined}>
           <button type="button" className="primary feedback-submit" disabled={!verdict.ok || !!busy} onClick={submit}><Icon name="send" size={14} />{busy === 'submit' ? '제출 중…' : item.status === 'failed' ? '다시 제출' : '제출'}</button>
         </span>

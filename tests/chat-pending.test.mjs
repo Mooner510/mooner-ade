@@ -37,6 +37,12 @@ test('a drawn steer gives way to the queued one with the same client id, or to a
   assert.equal(other.items.at(-1).fresh, false);
 });
 
+test('a queued steer that arrives without the client id still replaces the drawn one', () => {
+  let view = reduce(live(), { kind: 'pending', action: 'steer', id: 'c1', text: 'more' });
+  view = reduce(view, { seq: 1, kind: 'steer', phase: 'queued', uuid: 'u1', text: 'more' });
+  assert.deepEqual(view.steers.map(item => [item.uuid, item.pending]), [['u1', undefined]]);
+});
+
 test('/clear draws its divider at once and the server divider takes its place', () => {
   let view = reduce(live(), { seq: 1, kind: 'user', text: 'a' });
   view = reduce(view, { kind: 'pending', action: 'clear', id: 'r1' });

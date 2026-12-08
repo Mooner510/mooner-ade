@@ -1,13 +1,15 @@
 import { createPortal } from 'react-dom';
-import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type TouchEvent as ReactTouchEvent } from 'react';
+import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent as ReactTouchEvent } from 'react';
 import { api, basename, type Leaf } from './api';
 import { SuggestCard } from './orchestration/SuggestCard';
+import { RepeatCard } from './scheduler/RepeatCard';
 import { DiffView, usageHue, type DiffLayoutChoice, type McpTrust, type Settings } from './Editor';
 import { addTrust } from './mcp-trust';
 import { listRoom, placeDonePop } from './popover-place';
 import { chatDarkVars, themeById } from './themes';
 import { placeAbove, UsageRows, usageHueStyle, useUsage } from './Usage';
-import { MenuImage, useMediaMenu } from './media-menu';
+import { ImageGallery, ImageThumbnail } from './ImageGallery';
+import { useMediaMenu } from './media-menu';
 import { Icon, type IconName, IconButton, SettingGlyph, SplitButton } from './Icon';
 import { QuestionCard, QuestionList, usePlayedEntrance } from './QuestionCard';
 import { HandoffWaitCard } from './HandoffWaitCard';
@@ -20,18 +22,21 @@ import { CacheTimer } from './CacheTimer';
 import { cacheSendWarning, cacheSendWarningText } from './claude-cache-warning';
 import { authSendWarning, authSendWarningText, warningWords } from './claude-auth-warning';
 import { Hint } from './Hint';
+import { edgeHaptic, haptic } from './haptic';
 import { handoffLabel, PlanFlowCard, PlanFlowControls, PlanHandoffModal } from './PlanFlow';
 import { hintCandidates } from './tips';
 import { useTipNotice } from './use-notice';
 import { CodeBlock, inline, LiveMarkdown, Markdown } from './Markdown';
 import { ChatUiContext } from './UiFrame';
+import { useReadMap } from './orchestration/report-read';
+import { OPEN_REPORT_EVENT, reportLink, useBoardTick } from './orchestration/store';
 import { beginUiSend, releaseUiSends, syncUiSends, UI_SEND_GRACE_MS } from './ui-sent';
 import { Collapse, useHeightMorph } from './Collapse';
 import { ShellCard } from './ShellCard';
 import { isShellDraft, parseShellInput, shellBang, shownDraft } from './chat-shell';
 import { FileIcon } from './FileIcon';
 import { caretEdges } from './caret-lines';
-import { modeIcons as MODE_ICONS, type BlockedAction, agentsOf, keepAgents, isAgentTool, planSections, type AgentStatus, type SubAgent, autoDenial, chatKey, processGroups, toolRuns, isStub, prependPage, type ProcessGroup, type ToolRun, ro, withSettingChange, hasStarted, pickGreeting, comboOf, showCombo, compact, contextEnds, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, cursorSettingName, effortLabel, effortLevel, effortStyle, efforts, emptyView, enqueueSendNow, fromReplay, cursorModelGroups, displayCost, displayModel, isChatSlashCommand, isCursorEffort, isCursorMax, isCursorSwitch, lastIndexWhere, maxOffValue, maxOnValue, maxSelected, modelProvider, modelAppearance, modelQuickDefaults, modelQuickRows, modelRows, modelValue, parseChatSlashCommand, permissionLabel, permissionModeColor, reduce, shortModel, dollars, duration, briefDuration,toolLabel, toolSummary, toolInputFields, awaitingTools, webSearchResult, lineChanges, relativePath, mcpTool, artifactsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, type TurnDone, type Tokens, type Approval, type AssistantItem, type ToolResultValue, type Block, type CatalogModel, type ChatState, type ChatView, type Item, type SettingsChange, type Tone, type UsageSnap, planFile, planVerdict, approvalAgents, isHandoffWait, shownModes, type PlanHandoff } from './chat-model';
+import { modeIcons as MODE_ICONS, type BlockedAction, agentsOf, keepAgents, isAgentTool, planSections, type AgentStatus, type SubAgent, autoDenial, chatKey, processGroups, toolRuns, isStub, prependPage, type ProcessGroup, type ToolRun, ro, withSettingChange, hasStarted, pickGreeting, comboOf, showCombo, compact, contextEnds, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, cursorSettingName, effortLabel, effortLevel, effortStyle, efforts, emptyView, enqueueSendNow, fromReplay, cursorModelGroups, displayCost, displayModel, isChatSlashCommand, isCursorEffort, isCursorMax, isCursorSwitch, lastIndexWhere, maxOffValue, maxOnValue, maxSelected, modelProvider, modelAppearance, modelQuickDefaults, modelQuickRows, modelRows, modelValue, parseChatSlashCommand, permissionLabel, permissionModeColor, reduce, shortModel, dollars, duration, briefDuration,toolLabel, toolSummary, toolInputFields, awaitingTools, webSearchResult, lineChanges, relativePath, mcpTool, artifactsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, type TurnDone, type Tokens, type Approval, type AssistantItem, type ToolResultValue, type Block, type CatalogModel, type ChatState, type ChatView, type Item, type SettingsChange, type Tone, type UsageSnap, planFile, planVerdict, approvalAgents, isHandoffWait, shownModes, baseCatalog, type PlanHandoff } from './chat-model';
 import { dropOptimistic, mergeOptimistic, optimisticKeys, optimisticPatch, optimisticSettled, withOptimistic, type Optimistic } from './chat-optimistic';
 import { copyText, toastAttached } from './toast';
 import { MAX_CHAT_IMAGES, REMOTE_IMAGE_BYTES, prepareChatImage } from './image-fit';
@@ -44,7 +49,7 @@ import type { QuickItem } from './QuickInput';
 import { busAgentName, busPreview, noticeLabel, noticeLines, noticePreview, parseAdeNotice, parseBusMessages, type BusMessage, type NoticeTone } from './bus-message';
 import { filePaths } from './upload';
 import { useChatPasteRefs, useChatSendTarget } from './chat-send-ui';
-import { joinPath } from './chat-send';
+import { joinPath, mention as formatMention, pastedTextFile } from './chat-send';
 import { isMobile, noKeyboard } from './mobile';
 import { PaneQuickBar } from './scheduler/QuickRun';
 import { FilePlanDialog, FileRewindRow, rewindChanges, TurnChangesCard, turnChangesIn, TurnFilesContext } from './TurnChanges';
@@ -53,15 +58,16 @@ import { chatImageFile, clipImageFromApp, clipImageFromBrowser } from './clipboa
 import { LAZY_HEAD, LazyMore, useLazyOutput, type LazyFetch, type LazyOutput } from './lazy-output';
 import { useChatWorktree, type StartWorktreeMerge, type WorktreeMergeRequest } from './ChatWorktree';
 import { clearWorktreeQuestion, worktreeOf } from './chat-worktree';
-import { pendingAsyncQuestions, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
+import { askedAnswers, isAcpAgent, pendingAsyncQuestions, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
 import { costPart, costSplit, type CostKind } from './cost-split';
 import { CardKey, GuideTextView, useCardBinding, useCardLabels, useKeyName, usePaneKeys, type CardActions, type CardKeyBinding, type CardKeyLabels } from './ChatKeys';
 import { ChatFind } from './ChatFind';
 import { lastAnswer, lastCode, turnJumpTarget, type ThreadAction } from './chat-keys';
 import { slashMenu, loadRecentSlash, recordSlashUse, hangulToKeys } from './chat-slash';
-import { composerPlaceholder, HINTS, idleCompactOffer } from './chat-hints';
+import { composerPlaceholder, HINTS, idleCompactOffer, sendQueueLabel, steerLabel } from './chat-hints';
 import { toast } from './toast';
 import type { MutableRefObject } from 'react';
+import type { ChatAgent } from './api';
 
 // What the workspace gives a chat pane. `subscribe` delivers this chat's websocket messages (`chat/event`, `chat/state`) and
 // `reconnect` after the socket came back, which makes the pane ask the server for what it missed.
@@ -72,7 +78,7 @@ export type ChatCtx = {
   settings: Settings; root: string; projectId: string;
   worktreeMerge?: WorktreeMergeRequest | null; dismissWorktreeMerge?(id: string): void;
   startWorktreeMerge?: StartWorktreeMerge; isWorktreeMerging?(id: string): boolean; keepChatAfterMerge?(id: string): void;
-  onState(id: string, state: ChatState): void; onResolved?(id: string): void; onTitle(id: string, title: string): void; onClose(id: string): void; onOpenSettings(agent?: 'claude' | 'codex' | 'cursor'): void;
+  onState(id: string, state: ChatState): void; onResolved?(id: string): void; onTitle(id: string, title: string): void; onClose(id: string): void; onOpenSettings(agent?: ChatAgent): void;
   pick(title: string, items: QuickItem[]): Promise<string | null>; fail(cause: unknown): void;
   // Branch: opens a copy of chat `id` up to one assistant message as a new tab.
   branchChat(id: string, uuid: string, cwd?: string): Promise<void>;
@@ -80,11 +86,11 @@ export type ChatCtx = {
   toTerminal(id: string, fresh: boolean): void;
   // Is this chat already in a tab? (the resume list marks it; picking it switches to that tab)
   isOpen(id: string): boolean;
-  resumeChat(id: string, agent: 'claude' | 'codex' | 'cursor', from?: string): Promise<void>;
+  resumeChat(id: string, agent: ChatAgent, from?: string): Promise<void>;
   // Continue a conversation made with the plain `claude` CLI as a new chat tab.
-  importCliChat(sessionId: string, from?: string, agent?: 'claude' | 'codex' | 'cursor'): Promise<void>;
+  importCliChat(sessionId: string, from?: string, agent?: ChatAgent): Promise<void>;
   // Start screen only: replace this pane with an empty chat of another provider (forget = drop the stored empty chat).
-  switchAgent(id: string, agent: 'claude' | 'codex' | 'cursor', forget: boolean): Promise<boolean>;
+  switchAgent(id: string, agent: ChatAgent, forget: boolean): Promise<boolean>;
   onSettingsChange(settings: Settings): void;
 };
 // `embed`: the pane is part of another screen instead of a tab (the orchestration mode, docs/ORCHESTRATOR.md). 'orchestrator': the user talks to the
@@ -95,13 +101,13 @@ type Props = { leaf: Leaf; focused: boolean; zoomed: boolean; visible: boolean; 
 type Attachment = { mime: string; data: string; url: string; reduced?: boolean };
 
 /** The composer's picture thumbnails: open one large, or remove it. "줄임" marks a picture that was over 5MB and was shrunk before sending. */
-export function AttachmentStrip({ images, onOpen, onRemove }: { images: Pick<Attachment, 'url' | 'reduced'>[]; onOpen(url: string): void; onRemove(index: number): void }) {
+export function AttachmentStrip({ images, onOpen, onRemove }: { images: Pick<Attachment, 'url' | 'reduced'>[]; onOpen?(url: string): void; onRemove(index: number): void }) {
   const media = useMediaMenu();
-  return <div className="chat-attachments">{images.map((image, index) => <span key={index}><button type="button" className="chat-attachment-open" title={image.reduced ? '5MB를 넘겨 조금 줄였습니다. 크게 보기' : '크게 보기'} aria-label={image.reduced ? `첨부 이미지 ${index + 1} (5MB 아래로 줄임) 크게 보기` : `첨부 이미지 ${index + 1} 크게 보기`} onClick={() => onOpen(image.url)} onContextMenu={media.open(image.url, 'image')}><img src={image.url} alt={`첨부 이미지 ${index + 1}`} />{image.reduced && <small className="chat-reduced" aria-hidden="true">줄임</small>}</button><button type="button" className="chat-attachment-remove" aria-label="첨부 제거" onClick={() => onRemove(index)}><Icon name="x" size={11} /></button></span>)}{media.menu}</div>;
+  return <ImageGallery separate><div className="chat-attachments">{images.map((image, index) => <span key={index}><ImageThumbnail photo={{ src: image.url, alt: `첨부 이미지 ${index + 1}` }} className="chat-attachment-open" title={image.reduced ? '5MB를 넘겨 조금 줄였습니다. 크게 보기' : '크게 보기'} aria-label={image.reduced ? `첨부 이미지 ${index + 1} (5MB 아래로 줄임) 크게 보기` : `첨부 이미지 ${index + 1} 크게 보기`} onClick={onOpen && (() => onOpen(image.url))} onContextMenu={media.open(image.url, 'image')}><img src={image.url} alt={`첨부 이미지 ${index + 1}`} />{image.reduced && <small className="chat-reduced" aria-hidden="true">줄임</small>}</ImageThumbnail><button type="button" className="chat-attachment-remove" aria-label="첨부 제거" onClick={() => onRemove(index)}><Icon name="x" size={11} /></button></span>)}{media.menu}</div></ImageGallery>;
 }
 type CommandInfo = { name: string; description: string; hint?: string };
 
-const PROVIDER_LABELS = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor' } as const;
+const PROVIDER_LABELS = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor', grok: 'Grok Build' } as const;
 const MODES = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
 // An orchestrator runs only in the automatic mode or Bypass (the server enforces it too, chat.js ORCHESTRATOR_MODES).
 const ORCHESTRATOR_MODES = ['auto', 'bypassPermissions'];
@@ -131,12 +137,9 @@ const liveTick = (message: any) => message.type === 'chat/state' && message.delt
 const nextMode = (mode: string, modes: string[]) => { const next = ({ default: 'acceptEdits', acceptEdits: 'plan', plan: 'auto', auto: 'default' } as Record<string, string>)[mode] ?? 'default'; return modes.includes(next) ? next : cycleMode(modes, mode); };
 // What the CLI offers, asked of the local server once per page load (chat/models: alias -> concrete id, plus the CLI's own model list).
 // Until it answers (or when the CLI has no list), the three aliases and Fable stand in.
-const baseCatalog = (aliases: Record<string, string> = {}): CatalogModel[] => [
-  ...['opus', 'sonnet', 'haiku'].map(alias => ({ id: aliases[alias] ?? alias, name: aliases[alias] ? shortModel(aliases[alias]) : alias[0].toUpperCase() + alias.slice(1), family: alias, window: 1_000_000, main: true })),
-  { id: 'claude-fable-5-2', name: 'Fable 5.2', family: 'fable', window: 1_000_000, main: true }];
 const MORE_MODELS = '__more__';
 // The quick menu: one top model per provider (all Cursor-provider models stay), user-pinned models, the current one if missing, then "more models".
-function modelOptions(model: string | null, catalog = baseCatalog(), aliases: Record<string, string> = {}, agent: 'claude' | 'codex' | 'cursor' = 'claude', pins: string[] = []) {
+function modelOptions(model: string | null, catalog = baseCatalog(), aliases: Record<string, string> = {}, agent: ChatAgent = 'claude', pins: string[] = []) {
   const all = modelRows(catalog, aliases), quick = modelQuickRows(all, agent, pins), current = modelValue(model, aliases), known = all.find(row => row.value === current);
   return [...quick.map(row => ({ value: row.value, label: row.label, ...modelAppearance(`${row.family} ${row.id} ${row.label}`, agent), ...(row.cvp && { tag: 'CVP' }) })),
     ...(current && !quick.some(row => row.value === current) ? [{ value: current, label: known?.label ?? shortModel(model), ...modelAppearance(`${known?.family ?? ''} ${model}`, agent) }] : []),
@@ -152,7 +155,7 @@ const sizeOf = (bytes: number) => bytes < 1024 * 1024 ? `${Math.max(1, Math.roun
 // "이전 대화 불러오기": one list, newest created first. The order is fixed (opening or using a chat does not move it); a chat open in another tab is marked.
 // ADE's saved chats, Claude's plain CLI transcripts, and this project's Cursor CLI sessions.
 // A CLI conversation that already became a chat is listed once. Codex history is usage-only and is not listed.
-function ResumeModal({ agent, exclude, call, isOpen, onPick, onClose }: { agent: 'claude' | 'codex' | 'cursor'; exclude: string; call: ChatCtx['call']; isOpen(id: string): boolean; onPick(choice: ResumeChoice): void; onClose(): void }) {
+function ResumeModal({ agent, exclude, call, isOpen, onPick, onClose }: { agent: ChatAgent; exclude: string; call: ChatCtx['call']; isOpen(id: string): boolean; onPick(choice: ResumeChoice): void; onClose(): void }) {
   const search = useRef<HTMLInputElement>(null), [query, setQuery] = useState('');
   const [saved, setSaved] = useState<SavedChat[] | null>(null), [cli, setCli] = useState<CliChat[] | null>(null), [failed, setFailed] = useState<string | null>(null);
   useEffect(() => { search.current?.focus(); }, []);
@@ -190,7 +193,7 @@ function ResumeModal({ agent, exclude, call, isOpen, onPick, onClose }: { agent:
 }
 
 // "더 많은 모델": every model the CLI lists (read fresh on open), newest version first, the current one checked.
-function ModelsModal({ current, agent, fallback, aliases, settings, onSettingsChange, onPick, onClose, id, projectId }: { projectId: string; current: string; agent: 'claude' | 'codex' | 'cursor'; fallback: CatalogModel[]; aliases: Record<string, string>; settings: Settings; onSettingsChange: ChatCtx['onSettingsChange']; call: ChatCtx['call']; onPick(value: string): void; onClose(): void; id?: string }) {
+function ModelsModal({ current, agent, fallback, aliases, settings, onSettingsChange, onPick, onClose, id, projectId }: { projectId: string; current: string; agent: ChatAgent; fallback: CatalogModel[]; aliases: Record<string, string>; settings: Settings; onSettingsChange: ChatCtx['onSettingsChange']; call: ChatCtx['call']; onPick(value: string): void; onClose(): void; id?: string }) {
   const [catalog, setCatalog] = useState<CatalogModel[] | null>(() => cached<{ catalog?: CatalogModel[] }>('chat/model-catalog', { agent })?.catalog ?? null);
   const [party, setParty] = useState(modelProvider(current)?.party ?? 'First Party');
   const panelId = useId(), list = useRef<HTMLDivElement>(null), search = useRef<HTMLInputElement>(null);
@@ -207,27 +210,27 @@ function ModelsModal({ current, agent, fallback, aliases, settings, onSettingsCh
     const next = on ? [...list, value] : list.filter(item => item !== value);
     onSettingsChange({ ...settings, chatModelPins: { ...settings.chatModelPins, [agent]: [...new Set(next)] } });
   };
-  const groups = agent === 'cursor' ? cursorModelGroups(rows, party, query) : [{ provider: '', models: rows.filter(row => `${row.label} ${row.id}`.toLowerCase().includes(query.trim().toLowerCase())) }];
+  const groups = isAcpAgent(agent) ? cursorModelGroups(rows, party, query) : [{ provider: '', models: rows.filter(row => `${row.label} ${row.id}`.toLowerCase().includes(query.trim().toLowerCase())) }];
   const count = groups.reduce((sum, group) => sum + group.models.length, 0);
   useEffect(() => { list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' }); }, [catalog, party]);
   return <Modal className="models-modal" labelledBy="models-title" onClose={onClose}>
     <header><h2 id="models-title">모델 선택</h2><button type="button" className="models-close" aria-label="닫기" onClick={onClose}><Icon name="x" size={16} /></button></header>
     <div className="models-controls">
-    {agent === 'cursor' && <div className="ai-tabs models-tabs" role="tablist" aria-label="모델 분류">
+    {isAcpAgent(agent) && <div className="ai-tabs models-tabs" role="tablist" aria-label="모델 분류">
       {['First Party', 'Third Party'].map((name, index) => <button type="button" key={name} id={`${panelId}-tab-${index}`} role="tab" aria-selected={party === name} aria-controls={panelId} tabIndex={party === name ? 0 : -1}
         onClick={() => setParty(name)} onKeyDown={event => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) { event.preventDefault(); const next = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : 1 - index; setParty(['First Party', 'Third Party'][next]); document.getElementById(`${panelId}-tab-${next}`)?.focus(); } }}>{name}</button>)}
     </div>}
     <label className="models-search"><Icon name="search" size={15} /><input ref={search} type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="모델 또는 Provider 검색" aria-label="모델 또는 Provider 검색" /></label>
     </div>
-    <div ref={list} className="models-list" id={panelId} role={agent === 'cursor' ? 'tabpanel' : 'listbox'} aria-label="모델" aria-labelledby={agent === 'cursor' ? `${panelId}-tab-${party === 'First Party' ? 0 : 1}` : undefined}>
-      {groups.map(group => <div className="models-section" key={group.provider} role={agent === 'cursor' ? 'listbox' : undefined} aria-label={group.provider || undefined}>
+    <div ref={list} className="models-list" id={panelId} role={isAcpAgent(agent) ? 'tabpanel' : 'listbox'} aria-label="모델" aria-labelledby={isAcpAgent(agent) ? `${panelId}-tab-${party === 'First Party' ? 0 : 1}` : undefined}>
+      {groups.map(group => <div className="models-section" key={group.provider} role={isAcpAgent(agent) ? 'listbox' : undefined} aria-label={group.provider || undefined}>
         {group.provider && <h3 className="models-group"><span>{group.provider}</span><small>{group.models.length}</small></h3>}
         {group.models.map(row => {
           const inQuick = defaultQuick.has(row.value) || pinned.has(row.value);
           return <button type="button" role="option" key={row.value} className="models-row" aria-selected={current === row.value} title={row.id} onClick={() => onPick(row.value)}>
             <span className="models-check" aria-hidden="true">{current === row.value && <Icon name="check" size={14} />}</span>
             <span className="models-name" style={{ color: modelAppearance(`${row.family} ${row.id} ${row.label}`, agent).color }}><ModelLabel text={row.label} />{row.cvp && <small className="cvp-tag" title="Cyber Verification Program: 사이버 보안 작업용 완화 안전장치가 적용되는 모델">CVP</small>}</span>
-            {agent !== 'cursor' && <span className="models-id">{row.id}{row.oneM ? '[1m]' : ''}</span>}
+            {!isAcpAgent(agent) && <span className="models-id">{row.id}{row.oneM ? '[1m]' : ''}</span>}
             <label className="models-pin" title={defaultQuick.has(row.value) ? '기본으로 고정된 모델' : '빠른 메뉴에 표시'} onClick={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
               <input type="checkbox" role="switch" aria-label={`${row.label} 빠른 메뉴에 표시`} checked={inQuick} disabled={defaultQuick.has(row.value)} onChange={event => togglePin(row.value, event.target.checked)} />
             </label>
@@ -267,7 +270,16 @@ const TOOL_ICONS: Record<string, string> = { Monitor: 'monitor_heart', CronCreat
 const TITLE_ICONS: [RegExp, string][] = [[/^web ?fetch|^fetch/i, 'language'], [/^web ?search/i, 'travel_explore'], [/^(read|view|open)\b/i, 'description'], [/^(grep|search|find|glob|codebase)/i, 'search'], [/^(list|ls)\b/i, 'folder_open'], [/^(edit|write|create|update|apply|patch)/i, 'edit'], [/^(delete|remove)/i, 'delete'], [/^(todo|plan)/i, 'checklist'], [/^(run|shell|terminal|bash|exec)/i, 'terminal'], [/^image/i, 'image']];
 const toolIcon = (name: string) => TOOL_ICONS[name] ?? TITLE_ICONS.find(([re]) => re.test(name))?.[1] ?? (mcpTool(name) ? 'extension' : 'build');
 const fileListCache = new Map<string, { files: string[]; at: number }>();
-const DRAWER_DOCK = 760, TURN_PAGE = 30, TURN_REACH = 1200;
+const TURN_PAGE = 30, TURN_REACH = 1200;
+// The subagent / background-job drawer floats over the thread. The saved width is the user's choice; a narrow pane only clamps what is drawn.
+const DRAWER_DEFAULT = 420, DRAWER_MIN = 280, DRAWER_MAX = 960, DRAWER_FLOOR = 200, DRAWER_GAP = 48;
+function clampDrawerWidth(pane: number, wanted: number) {
+  const base = Number.isFinite(wanted) ? Math.round(wanted) : DRAWER_DEFAULT;
+  const pref = Math.min(DRAWER_MAX, Math.max(DRAWER_FLOOR, base));
+  if (!(pane >= DRAWER_FLOOR + DRAWER_GAP)) return pane > 0 ? Math.min(pref, Math.max(DRAWER_FLOOR, pane - 16)) : pref;
+  const max = Math.min(DRAWER_MAX, pane - DRAWER_GAP);
+  return Math.min(max, Math.max(Math.min(DRAWER_MIN, max), pref));
+}
 
 type ChatScrollPosition = { top: number; anchor?: Element; offset: number };
 
@@ -418,12 +430,13 @@ function ToolBody({ block, input, result, settings, refused, lazyText }: { block
   const write = block.name === 'Write' ? String(input.content ?? '') : null;
   const patches = Array.isArray(input.changes) ? input.changes.map((item: any) => ({ path: item.path, diff: item.diff })) : Array.isArray(input.content) ? input.content.filter((item: any) => item.type === 'diff').map((item: any) => ({ path: item.path, oldText: item.oldText, newText: item.newText })) : [];
   const denial = result?.isError ? autoDenial(result.content) : null;
+  const answeredQuestions = block.name === 'AskUserQuestion' && Array.isArray(input.questions) && Boolean(result) && !result!.isError && !result!.lazy && askedAnswers(input.questions, result!.content) !== null;
   const quietSuccess = FILE_TOOLS.has(block.name) || patches.length > 0, plan = block.name === 'ExitPlanMode' && typeof input.plan === 'string';
   return <div className="chat-tool-body">
       {edit ? edit.map((item: { from: string; to: string }, index: number) => <ChatDiff key={index} from={item.from} to={item.to} path={String(input.file_path ?? 'edit')} settings={settings} />)
         : write !== null ? <CodeBlock code={clip(write)} lang={basename(String(input.file_path ?? ''))} />
         : notebookCell(input) ? <CodeBlock code={clip(notebookCell(input)!.code)} lang={notebookCell(input)!.label} syntax={notebookCell(input)!.syntax} />
-        : block.name === 'AskUserQuestion' && Array.isArray(input.questions) ? <QuestionList questions={input.questions} />
+        : block.name === 'AskUserQuestion' && Array.isArray(input.questions) ? <QuestionList questions={input.questions} answer={result && !result.isError && !result.lazy ? result.content : undefined} />
         : SHELLS[block.name] ? <CodeBlock code={String(input.command ?? '')} lang={SHELLS[block.name]} />
         : plan ? <PlanRecord input={input} result={result} />
         : patches.length ? null : <ToolInput input={input} cwd={cwd} />}
@@ -433,6 +446,7 @@ function ToolBody({ block, input, result, settings, refused, lazyText }: { block
       : result && !result.isError && block.name === 'WebSearch' && webSearchResult(result.content) ? <WebResults raw={result.content} />
       : result && !result.isError && loaded(block, result.content) ? <ToolResult label="불러옴" isError={false} text={loaded(block, result.content)!} />
       : result?.lazy && lazyText && !result.isError ? <LazyToolResult lazy={result.lazy} out={lazyText} />
+      : answeredQuestions ? null
       : result && !(quietSuccess && !result.isError) && <ToolResult label={result.isError ? block.name === 'AskUserQuestion' ? '건너뜀' : '오류' : block.name === 'AskUserQuestion' ? '답변' : '결과'} isError={result.isError} text={mcpTool(block.name) ? prettyResult(result.content) : result.content} />}
   </div>;
 }
@@ -590,7 +604,7 @@ function AgentTracker({ list: all, colors, opened, waiting, onOpen, onHide }: { 
 }
 
 // One subagent's whole run: its prompt, every step it took (the ordinary cards), and its report. It follows the end while it runs, until you scroll up.
-function AgentDrawer({ agent, closing, list, colors, results, settings, docked, onPick, onStop, onClose }: { agent: SubAgent; closing?: boolean; list: SubAgent[]; colors: Map<string, string>; results: ChatView['results']; settings: Settings; docked: boolean; onPick(id: string): void; onStop(id: string): void; onClose(): void }) {
+function AgentDrawer({ agent, closing, list, colors, results, settings, width, onResizeStart, onWidth, onPick, onStop, onClose }: { agent: SubAgent; closing?: boolean; list: SubAgent[]; colors: Map<string, string>; results: ChatView['results']; settings: Settings; width: number; onResizeStart(event: ReactPointerEvent<HTMLDivElement>): void; onWidth(next: number): void; onPick(id: string): void; onStop(id: string): void; onClose(): void }) {
   const now = useTick(agent.status === 'running'), body = useRef<HTMLDivElement>(null), follow = useRef(true), at = list.findIndex(item => item.id === agent.id);
   // An opened drawer is looked at: a device that saves data fetches its steps' tools and thoughts.
   const { fill } = useContext(LocalCardsContext);
@@ -621,7 +635,15 @@ function AgentDrawer({ agent, closing, list, colors, results, settings, docked, 
   useEffect(() => { follow.current = true; body.current?.focus({ preventScroll: true }); }, [agent.id]);
   useLayoutEffect(() => { const el = body.current; if (el && follow.current) el.scrollTop = el.scrollHeight; }, [agent.id, count, agent.status, agent.report]);
   const meta = agentMeta(agent, now);
-  return <aside className="chat-agent-drawer" data-docked={docked || undefined} data-closing={closing || undefined} inert={closing || undefined} style={dotStyle(colors.get(agent.id))} aria-label={`서브에이전트 ${agent.description}`} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
+  return <aside className="chat-agent-drawer" data-closing={closing || undefined} inert={closing || undefined} style={{ width, ...dotStyle(colors.get(agent.id)) }} aria-label={`서브에이전트 ${agent.description}`} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
+    <div className="chat-drawer-resizer" role="separator" tabIndex={0} aria-orientation="vertical" aria-label="패널 너비 조절 (더블클릭: 기본값)" aria-valuemin={DRAWER_FLOOR} aria-valuemax={DRAWER_MAX} aria-valuenow={width}
+      data-tip={'끌기: 너비 조절\n더블클릭: 기본 너비 (Enter)'}
+      onPointerDown={onResizeStart} onDoubleClick={() => { onWidth(DRAWER_DEFAULT); haptic('alignment'); }}
+      onKeyDown={event => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Enter' && event.key !== 'Home') return;
+        event.preventDefault(); event.stopPropagation();
+        onWidth(event.key === 'Enter' || event.key === 'Home' ? DRAWER_DEFAULT : width + (event.key === 'ArrowLeft' ? 24 : -24));
+      }} />
     <header>
       <i className="chat-agent-dot" data-status={agent.status} />
       <div><strong>{agent.description || '서브에이전트'}</strong><small>{agent.type}{agent.background ? ', 백그라운드' : ''}, {AGENT_STATUS[agent.status]}{meta && `, ${meta}`}</small></div>
@@ -916,10 +938,14 @@ function BusCards({ messages }: { messages: BusMessage[] }) {
 // What it says is shown line by line (who and what happened, bus-message.ts noticeLines); the text the agent read opens under it.
 const NOTICE_ICON: Record<NoticeTone, IconName> = { done: 'check', ask: 'alert', fail: 'error', warn: 'alert', info: 'hub' };
 function NoticeCard({ notice }: { notice: { count: number; text: string } }) {
-  const lines = noticeLines(notice.text);
+  const lines = noticeLines(notice.text), read = useReadMap(), chatId = useContext(ChatUiContext)?.chatId ?? '';
+  useBoardTick();
+  // One line button for the first finished task that has a report to look at (the board knows; with none there is no button).
+  const done = lines?.find(line => line.tone === 'done' && reportLink(chatId, line.who, read)), link = done ? reportLink(chatId, done.who, read) : null;
   if (!lines) return <details className="chat-bus"><summary className="chat-bus-head"><Icon name="hub" size={12} /><span>{noticePreview(notice)}</span></summary><Markdown text={notice.text} /></details>;
   return <details className="chat-bus chat-notice"><summary className="chat-notice-lines" aria-label={lines.map(noticeLabel).join(', ')}>
     {lines.map((line, index) => <span key={index} className="chat-notice-line" data-tone={line.tone}><Icon name={NOTICE_ICON[line.tone]} size={12} /><span>{noticeLabel(line)}</span></span>)}
+    {link && <button type="button" className="chat-notice-report" onClick={event => { event.preventDefault(); event.stopPropagation(); window.dispatchEvent(new CustomEvent(OPEN_REPORT_EVENT, { detail: link })); }}><Icon name="file" size={12} />보고서 보기{link.unread && <i aria-label="읽지 않음" />}</button>}
   </summary><Markdown text={notice.text} /></details>;
 }
 
@@ -1117,7 +1143,7 @@ export function ApprovalCard({ approval, modes, settings, claude, autoMode, hand
       {written !== null && <div className="chat-approval-preview"><CodeBlock code={clip(written)} lang={writeLabel(summary, written, approval.exists)} syntax={filePath} /></div>}
       {changed !== null && <div className="chat-approval-diff"><ChatDiff named from={changed.from} to={changed.to} path={filePath || 'edit'} settings={settings} /></div>}</div>
     <footer>
-      <button type="button" onClick={() => { onAnswer(false, false); onInterrupt(); }} title="거부하고 응답을 중단합니다 (Esc)">거부<CardKey label={keys?.labels.deny} /></button>
+      <button type="button" onClick={() => { onAnswer(false, false); onInterrupt(); }}>거부<CardKey label={keys?.labels.deny} /></button>
       {autoMode && approval.tool !== 'ExitPlanMode' && approval.tool !== 'AskUserQuestion' && approval.tool !== '계획 승인' &&
         <button type="button" onClick={() => onAnswer(true, false, undefined, { mode: 'auto' })} title={autoMode === 'now' ? '현재 요청을 허용하고 이 채팅을 자동 모드로 전환합니다' : '현재 요청을 허용하고 이 채팅의 다음 응답부터 자동 모드를 적용합니다'}>자동 모드로 변경</button>}
       <div className="approve-split">
@@ -1157,12 +1183,11 @@ const thumbnail = (url: string) => new Promise<string | null>(resolve => {
 
 // Images of a sent message: thumbnails that open large, or just the count when the thread came from somewhere that kept no pictures.
 function UserImages({ previews, count }: { previews?: string[]; count: number }) {
-  const [big, setBig] = useState<string | null>(null), modalId = useId(), media = useMediaMenu();
+  const media = useMediaMenu();
   if (!previews?.length) return count > 0 ? <small className="chat-images"><Icon name="copy" size={11} />이미지 {count}장</small> : null;
   return <>
-    <div className="chat-user-images" style={{ '--cols': previews.length === 4 ? 2 : Math.min(previews.length, 3), '--tile': previews.length === 1 ? '220px' : undefined } as CSSProperties}>{previews.map((url, index) => <button type="button" key={index} title="크게 보기" aria-label={`첨부 이미지 ${index + 1} 크게 보기`} onClick={() => setBig(url)} onContextMenu={media.open(url, 'image')}><img src={url} alt={`첨부 이미지 ${index + 1}`} /></button>)}</div>
+    <div className="chat-user-images" style={{ '--cols': previews.length === 4 ? 2 : Math.min(previews.length, 3), '--tile': previews.length === 1 ? '220px' : undefined } as CSSProperties}>{previews.map((url, index) => <ImageThumbnail photo={{ src: url, alt: `첨부 이미지 ${index + 1}` }} key={index} title="크게 보기" aria-label={`첨부 이미지 ${index + 1} 크게 보기`} onContextMenu={media.open(url, 'image')}><img src={url} alt={`첨부 이미지 ${index + 1}`} /></ImageThumbnail>)}</div>
     {media.menu}
-    {big && <Modal className="image-modal" labelledBy={`image-modal-${modalId}`} region="이미지 크게 보기" onClose={() => setBig(null)}><span className="image-modal-frame"><MenuImage id={`image-modal-${modalId}`} src={big} alt="첨부 이미지 크게 보기" onClick={() => setBig(null)} /><IconButton icon="x" label="닫기" onClick={() => setBig(null)} /></span></Modal>}
   </>;
 }
 
@@ -1198,13 +1223,6 @@ function playFlip(root: HTMLElement, from: FlipSnapshot): Promise<unknown> {
   return Promise.allSettled(running.map(animation => animation.finished));
 }
 
-function sendQueueLabel(queue: { now?: boolean }[]) {
-  const now = queue.reduce((count, item) => count + (item.now ? 1 : 0), 0), later = queue.length - now;
-  if (now && later) return `응답을 끊고 보낼 메시지 ${now}개, 그 뒤 Follow-up ${later}개`;
-  if (now) return now > 1 ? `응답을 끊고 보낼 메시지 ${now}개` : '응답을 끊고 바로 보냅니다';
-  return `Follow-up ${later}개, 현재 응답이 끝나면 순서대로 전송`;
-}
-
 // Text streaming has no work for a hidden pane's UI. Keep folding it into the model, but publish state, approvals,
 // turn boundaries, tool events and interactive blocks so background actions and notifications still work.
 function onlyTranscriptText(message: any) {
@@ -1217,7 +1235,7 @@ function onlyTranscriptText(message: any) {
 }
 
 export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom, onSplit, embed, dockTop }: Props) {
-  const id = leaf.id, cwd = leaf.cwd || ctx.root, agent = leaf.agent ?? 'claude', agentLabel = agent === 'claude' ? 'Claude Code' : agent === 'codex' ? 'Codex' : 'Cursor Agent';
+  const id = leaf.id, cwd = leaf.cwd || ctx.root, agent = leaf.agent ?? 'claude', agentLabel = agent === 'claude' ? 'Claude Code' : agent === 'codex' ? 'Codex' : agent === 'grok' ? 'Grok Build' : 'Cursor Agent';
   type AgentModels = { models: Record<string, string>; catalog: CatalogModel[] };
   // A remote device starts from the lists it kept (transport.ts cachedCall); they are the project's, whichever chat asked.
   const modelsKey = { projectId: ctx.projectId, agent };
@@ -1239,6 +1257,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     return () => clearTimeout(timer);
   }, [ctx.projectId, id, text]);
   const [queueSending, setQueueSending] = useState(false);
+  const [attachingPaste, setAttachingPaste] = useState(false);
+  const pasteUploads = useRef({ pending: 0, tail: Promise.resolve() });
   const [dismissedQuestions, setDismissedQuestions] = useState<ReadonlySet<string>>(new Set());
   const [sendingQuestion, setSendingQuestion] = useState(false), sendingQuestionRef = useRef(false);
   const asyncQuestions = useMemo(() => agent === 'codex' ? pendingAsyncQuestions(view.items, dismissedQuestions) : [], [agent, view.items, dismissedQuestions]);
@@ -1247,7 +1267,6 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const [commands, setCommands] = useState<CommandInfo[]>([]), [menuAt, setMenuAt] = useState(0), [openError, setOpenError] = useState(''), [user, setUser] = useState(''), [away, setAway] = useState(false);
   const greeting = useMemo(() => pickGreeting(user), [user, id]);
   const [foot, setFoot] = useState<HTMLDivElement | null>(null), fitSig = useRef(''), flipping = useRef(0), tunePanel = `chat-tune-${useId()}`, scroller = useRef<HTMLDivElement>(null), thread = useRef<HTMLDivElement>(null), box = useRef<HTMLTextAreaElement>(null), stick = useRef(true), jump = useRef(false), ctxRef = useRef(ctx); ctxRef.current = ctx;
-  const [bigImage, setBigImage] = useState<string | null>(null);
   // Files dragged over the pane. enter/leave also fire for every child on the way, so they are counted; a drop or drag that ends anywhere resets it.
   const [dropping, setDropping] = useState(false), dragDepth = useRef(0);
   const isFileDrag = (event: { dataTransfer: DataTransfer }) => event.dataTransfer.types.includes('Files');
@@ -1356,7 +1375,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   useEffect(() => () => { const at = drainAt.current; cancelAnimationFrame(at.frame); if (at.timer) clearTimeout(at.timer); cancelAnimationFrame(follow.current); cancelAnimationFrame(pinFrame.current); }, []);
   const apply = (next: (view: ChatView) => ChatView) => { drain(); const value = next(viewRef.current); viewRef.current = value; setView(value); };
   const [optimistic, setOptimistic] = useState<Optimistic>({}), latest = useRef<Record<string, number>>({}), seq = useRef(0);
-  const share = useUsageShare({ id, agent, account: view.state.account?.id, enabled: visible && !view.state.apiKey, ready: view.ready, call: ctx.call, projectId: ctx.projectId, refresh: ctx.settings.usageRefresh, status: view.state.status, model: view.state.model, meter: agent === 'claude' ? view.state.costUsd ?? 0 : tokenWeight(view.state.tokens) });
+  const share = useUsageShare({ id, agent: agent === 'grok' ? 'claude' : agent, account: view.state.account?.id, enabled: agent !== 'grok' && visible && !view.state.apiKey, ready: view.ready, call: ctx.call, projectId: ctx.projectId, refresh: ctx.settings.usageRefresh, status: view.state.status, model: view.state.model, meter: agent === 'claude' ? view.state.costUsd ?? 0 : tokenWeight(view.state.tokens) });
   const setDiffLayout = useCallback((diffLayout: DiffLayoutChoice) => {
     const { settings, onSettingsChange } = ctxRef.current;
     if (settings.diffLayout !== diffLayout) onSettingsChange({ ...settings, diffLayout });
@@ -1364,8 +1383,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // What the user just did shows before the PC answers (on a phone that round trip is long): settings picked (`optimistic`), and a message on its way counts as
   // the turn running, until the server's own state and message take over.
   const lastItem = view.items[view.items.length - 1], sending = lastItem?.kind === 'user' && Boolean(lastItem.pending);
-  const shownState = withOptimistic(view.state, optimistic), state = sending && shownState.status === 'idle' ? { ...shownState, status: 'working' as const } : shownState, caps = state.capabilities, offered = caps?.permissionModes ?? (agent === 'cursor' ? ['default', 'plan', 'ask'] : MODES), modes = embed === 'orchestrator' ? offered.filter(mode => ORCHESTRATOR_MODES.includes(mode)) : shownModes(offered, agent, ctx.settings.chatModesOff?.[agent], state.permissionMode), effortOptions = caps?.efforts?.length ? caps.efforts : agent === 'claude' ? efforts : caps?.efforts ?? [],
-    cursorOptions = agent === 'cursor' ? (caps?.configOptions ?? []).filter(option => option.id !== 'model' && option.id !== 'mode' && option.category !== 'model' && option.category !== 'mode') : [],
+  const shownState = withOptimistic(view.state, optimistic), state = sending && shownState.status === 'idle' ? { ...shownState, status: 'working' as const } : shownState, caps = state.capabilities, offered = caps?.permissionModes ?? (isAcpAgent(agent) ? ['default', 'plan', 'ask'] : MODES), modes = embed === 'orchestrator' ? offered.filter(mode => ORCHESTRATOR_MODES.includes(mode)) : shownModes(offered, agent, ctx.settings.chatModesOff?.[agent], state.permissionMode), effortOptions = caps?.efforts?.length ? caps.efforts : agent === 'claude' ? efforts : caps?.efforts ?? [],
+    cursorOptions = isAcpAgent(agent) ? (caps?.configOptions ?? []).filter(option => option.id !== 'model' && option.id !== 'mode' && option.category !== 'model' && option.category !== 'mode') : [],
     maxOption = cursorOptions.find(option => isCursorMax(option) && option.options.length >= 2), contextOption = cursorOptions.find(option => option.id === 'context'), maxContext = !maxOption && contextOption ? contextEnds(contextOption) : null,
     setOption = (configId: string, value: string) => void setChat({ id, configOption: { configId, value } }).catch(ctx.fail),
     aliases = agentModels.models, catalog = caps?.catalog.length ? caps.catalog : agentModels.catalog.length ? agentModels.catalog : agent === 'claude' ? baseCatalog(agentModels.models) : [],
@@ -1376,7 +1395,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       return pick(selectedModel) || pick(aliases[''] ?? null) || modelChoices.find(option => option.value !== MORE_MODELS)?.value || ''; })(),
     busy = state.status === 'working' || state.status === 'attention',
     // Cursor ACP has no in-turn steer: a second session/prompt cancels the running turn. Enter does that and sends at once; Tab still waits.
-    foldIn = caps?.steer !== false && agent !== 'cursor' && !(agent === 'codex' && view.compacting);
+    foldIn = caps?.steer !== false && !isAcpAgent(agent) && !(agent === 'codex' && view.compacting);
 
   // Set while a provider switch is under way (close, re-render, the new agent's open); the buttons stay locked so quick clicks cannot interleave sessions.
   const [providerSwap, setProviderSwap] = useState(false);
@@ -1470,7 +1489,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const autoFocus = useRef(false);
   useEffect(() => { if (focused && visible) { autoFocus.current = true; box.current?.focus({ preventScroll: true }); autoFocus.current = false; } }, [focused, visible]);
   // Cursor's process takes several seconds to start. Warm it as soon as the pane is on screen, not only once it has focus.
-  useEffect(() => { if (agent === 'cursor' && view.ready && visible) void ctxRef.current.call('chat/warm', { id }).catch(() => {}); }, [agent, id, view.ready, visible]);
+  useEffect(() => { if (isAcpAgent(agent) && view.ready && visible) void ctxRef.current.call('chat/warm', { id }).catch(() => {}); }, [agent, id, view.ready, visible]);
   const [recovering, setRecovering] = useState(false);
   // Cursor changes are applied through its ACP session while it answers too, so nothing is locked: the choice shows at once (`optimistic`) and is taken
   // back if the server refuses it.
@@ -1994,7 +2013,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       case 'exit': ctx.onClose(id); return true;
       case 'config': ctx.onOpenSettings(); return true;
       case 'model': {
-        if (agent === 'cursor' && !argument) { setModelsOpen(true); return true; }
+        if (isAcpAgent(agent) && !argument) { setModelsOpen(true); return true; }
         const value = argument || await ctx.pick('모델 선택', modelRows(catalog, aliases).map(row => ({ id: row.value, label: row.label, icon: agent })));
         if (value) await chooseModel(value);
         return true;
@@ -2121,7 +2140,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // Enter while Claude or Codex works steers the running turn (sent now, folded into it); Tab is the follow-up (held until the turn ends). `/…` lines never steer.
   // Cursor cannot fold a line into the running turn, so Enter stops that turn and sends the line as the next one. Tab still waits.
   async function submit(mode: 'steer' | 'queue' = 'steer') {
-    if (ctxRef.current.isWorktreeMerging?.(id)) return;
+    if (pasteUploads.current.pending || ctxRef.current.isWorktreeMerging?.(id)) return;
     const typed = text.trim();
     if ((!typed && !images.length) || !view.ready) return;
     // `!command` runs a shell command (runs beside a working turn too); `!…` sends a message that starts with `!`.
@@ -2151,19 +2170,38 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       pendingSteers.current.set(clientMessageId, { text, images: attachments });
       if (!await transmit(body, attachments, true, clientMessageId) && pendingSteers.current.delete(clientMessageId)) restoreDraft(text, attachments);
     }
-    else if (busy && mode === 'steer' && agent === 'cursor' && !message.startsWith('/')) { setQueue(items => enqueueSendNow(items, { text: body, images: attachments, draft: text, now: true })); interrupt(false); }
+    else if (busy && mode === 'steer' && isAcpAgent(agent) && !message.startsWith('/')) { setQueue(items => enqueueSendNow(items, { text: body, images: attachments, draft: text, now: true })); interrupt(false); }
     else if (busy || queue.length || queueSending) setQueue(items => [...items, { text: body, images: attachments, draft: text }]);
     else if (!await transmit(body, attachments)) restoreDraft(text, attachments);
   }
   // Files that are not images go into the message as `@path` (the agent reads them itself): the dropped file's own path, or the copy
   // the server keeps when this window cannot name one (a browser, or another PC's window: filePaths).
-  async function mentionFiles(files: File[]) {
+  async function mentionFiles(files: File[], pasted?: string) {
     try {
       const paths = await filePaths(files, ctx.call);
       if (!paths.length) return;
-      setText(current => `${current}${current && !/\s$/.test(current) ? ' ' : ''}${paths.map(path => /\s/.test(path) ? `@"${path}"` : `@${path}`).join(' ')} `);
-      toastAttached(paths.length); box.current?.focus();
-    } catch (cause) { ctx.fail(cause); }
+      setText(current => `${current}${current && !/\s$/.test(current) ? ' ' : ''}${paths.map(path => formatMention(path)).join(' ')} `);
+      toastAttached(paths.length);
+      if (pasted === undefined) box.current?.focus();
+    } catch (cause) {
+      if (pasted !== undefined) {
+        setText(current => current ? `${current}\n\n${pasted}` : pasted);
+        const detail = cause instanceof Error ? ` ${cause.message}` : '';
+        ctx.fail(new Error(`텍스트 파일을 첨부하지 못해 원문을 입력창에 넣었습니다.${detail}`, { cause }));
+      } else ctx.fail(cause);
+    }
+  }
+  function attachPastedText(source: string) {
+    if (isShellDraft(text)) return false;
+    const file = pastedTextFile(source);
+    if (!file) return false;
+    const uploads = pasteUploads.current;
+    uploads.pending++;
+    setAttachingPaste(true);
+    uploads.tail = uploads.tail.then(() => mentionFiles([file], source)).finally(() => {
+      if (--uploads.pending === 0) setAttachingPaste(false);
+    });
+    return true;
   }
   // The copied picture: the phone's app reads its clipboard (a tap is needed), a browser asks for permission. It then goes the way a picked file does.
   async function attachClipboardImage() {
@@ -2271,7 +2309,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // Subagents (Claude's Agent calls). Their steps leave the thread for their own card, tracker row and drawer.
   const agentsSeen = useRef<SubAgent[]>([]);
   // Subagents: Claude's Agent calls, and Cursor's Task calls (only drawn once the protocol reports them).
-  const agentList = useMemo(() => agentsSeen.current = keepAgents(agentsSeen.current, agent === 'claude' || agent === 'cursor' ? agentsOf(shown, view.results, view.tasks, busy, state.liveTasks, state.effort, view.activeTaskCalls) : []), [agent, shown, view.results, view.tasks, busy, state.liveTasks, state.effort, view.activeTaskCalls]);
+  const agentList = useMemo(() => agentsSeen.current = keepAgents(agentsSeen.current, agent === 'claude' || isAcpAgent(agent) ? agentsOf(shown, view.results, view.tasks, busy, state.liveTasks, state.effort, view.activeTaskCalls) : []), [agent, shown, view.results, view.tasks, busy, state.liveTasks, state.effort, view.activeTaskCalls]);
   const agentKey = agentList.map(item => item.id).join(' ');
   const agentIds = useMemo(() => new Set(agentKey ? agentKey.split(' ') : []), [agentKey]);
   const agentColors = useMemo(() => new Map(agentKey ? agentKey.split(' ').map((key, index) => [key, agentColor(index)] as const) : []), [agentKey]);
@@ -2280,7 +2318,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const runningLabel = `${[runningAgents - runningJobs && `에이전트 ${runningAgents - runningJobs}개`, runningJobs && `백그라운드 작업 ${runningJobs}개`].filter(Boolean).join(', ')} 실행 중…`;
   const [agentOpen, setAgentOpen] = useState<string | null>(null), [trackerHidden, setTrackerHidden] = useState('');
   const openedAgent = agentList.find(item => item.id === agentOpen) ?? null;
-  // A closed drawer stays mounted for its exit slide (showing the agent it last showed) while the thread widens back under it.
+  // A closed drawer stays mounted for its exit slide (showing the agent it last showed) while it slides off the thread.
   const [leaving, setLeaving] = useState<SubAgent | null>(null), shownAgentRef = useRef<SubAgent | null>(null);
   useEffect(() => {
     if (openedAgent) { shownAgentRef.current = openedAgent; setLeaving(null); return; }
@@ -2294,23 +2332,52 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const lastTurnKey = lastTurn?.[0]?.key ?? '';
   const tracked = useMemo(() => { const own = new Set(toolIds(lastTurn ?? [])); return agentList.filter(item => item.status === 'running' || own.has(item.id)); }, [agentList, lastTurn]);
   const showTracker = tracked.length > 0 && (runningAgents > 0 || trackerHidden !== lastTurnKey);
-  // The width only matters while the drawer is open (dock or overlay) or when it crosses the dock threshold. Following every frame of a resizing pane (a split growing in) re-rendered the
-  // pane and changed `--drawer-w` on its root, so the style of the whole thread was recalculated each frame.
+  // Pane width is read only while the drawer is open, so a split growing in does not re-render the thread. The width lives on the drawer, not on the pane root.
   const [paneWidth, setPaneWidth] = useState(0), paneRef = useRef<HTMLElement>(null), drawerOpen = useRef(false); drawerOpen.current = Boolean(drawerAgent);
+  const drawerDrag = useRef(false), drawerLive = useRef(ctx.settings.agentDrawerWidth || DRAWER_DEFAULT), [drawerPick, setDrawerPick] = useState<number | null>(null);
+  useEffect(() => { setDrawerPick(null); }, [ctx.settings.agentDrawerWidth]);
+  if (!drawerDrag.current) drawerLive.current = drawerPick ?? ctx.settings.agentDrawerWidth ?? DRAWER_DEFAULT;
+  const drawerWidth = clampDrawerWidth(paneWidth, drawerLive.current);
   // 채팅으로 보내기 / ADE에서 복사한 것을 참조로 붙여넣기 (chat-send-ui.tsx). Paths are written against the chat's own working folder.
   const sendCwd = state.cwd || cwd;
   useChatSendTarget(id, sendCwd, setText, box, paneRef);
-  const pasteRefs = useChatPasteRefs({ enabled: ctx.settings.chatPasteRefs !== false, box, cwd: sendCwd, root: ctx.root });
+  const pasteRefs = useChatPasteRefs({ enabled: ctx.settings.chatPasteRefs !== false, box, cwd: sendCwd, root: ctx.root, acceptText: attachPastedText });
   useEffect(() => {
     const el = paneRef.current; if (!el || typeof ResizeObserver !== 'function') return;
-    const observer = new ResizeObserver(([entry]) => { const width = Math.round(entry.borderBoxSize[0].inlineSize); setPaneWidth(previous => drawerOpen.current || previous === 0 || (previous >= DRAWER_DOCK) !== (width >= DRAWER_DOCK) ? width : previous); });
+    const observer = new ResizeObserver(([entry]) => { if (!drawerOpen.current) return; const width = Math.round(entry.borderBoxSize[0].inlineSize); setPaneWidth(previous => previous === width ? previous : width); });
     observer.observe(el); return () => observer.disconnect();
   }, []);
-  // A drawer opening now needs the real width, not the one from the last threshold crossing.
+  // A drawer opening now needs the real width: it was not tracked while the drawer was closed.
   useLayoutEffect(() => { if (drawerAgent && paneRef.current) setPaneWidth(Math.round(paneRef.current.getBoundingClientRect().width)); }, [Boolean(drawerAgent)]);
-  // Border box, not contentRect: the docked drawer's padding-right shrinks the content box, which would flip it back to "over" and loop.
-  // Wide enough: the drawer sits beside the thread; narrower, it covers the thread's right side.
-  const drawerDocked = paneWidth >= DRAWER_DOCK, drawerWidth = drawerDocked ? Math.round(Math.min(460, paneWidth * 0.42)) : Math.min(440, Math.max(0, paneWidth - 24));
+  const commitDrawerWidth = (value: number) => {
+    const pane = paneRef.current?.getBoundingClientRect().width ?? paneWidth;
+    const shown = clampDrawerWidth(pane, value);
+    // A wider request the pane cannot show (arrow key at the edge) keeps the saved width. Dragging to that edge passes the size it actually landed on.
+    if (value !== DRAWER_DEFAULT && shown !== Math.round(value) && shown === clampDrawerWidth(pane, drawerLive.current)) return;
+    const stored = value === DRAWER_DEFAULT ? DRAWER_DEFAULT : Math.min(DRAWER_MAX, Math.max(DRAWER_FLOOR, shown));
+    drawerLive.current = stored; drawerDrag.current = false; setDrawerPick(stored);
+    const current = ctxRef.current.settings;
+    if (current.agentDrawerWidth !== stored) ctxRef.current.onSettingsChange({ ...current, agentDrawerWidth: stored });
+  };
+  // Drag writes the drawer's own width. A streaming re-render reads drawerLive, so the thread's layout is never restyled and the width does not jump back.
+  const startDrawerResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault(); event.stopPropagation();
+    const handle = event.currentTarget, pane = handle.closest<HTMLElement>('.chat-pane'), aside = handle.parentElement as HTMLElement;
+    const startX = event.clientX, paneW = pane?.getBoundingClientRect().width ?? paneWidth, startW = clampDrawerWidth(paneW, drawerLive.current);
+    let shown = startW, moved = false;
+    drawerDrag.current = true; handle.setPointerCapture(event.pointerId); handle.classList.add('dragging'); document.body.classList.add('resizing');
+    const edge = edgeHaptic();
+    const move = (e: PointerEvent) => {
+      const raw = Math.round(startW - (e.clientX - startX)), next = clampDrawerWidth(pane?.getBoundingClientRect().width ?? paneW, raw);
+      edge(next !== raw); if (next !== shown) moved = true; shown = next; drawerLive.current = next; aside.style.width = `${next}px`;
+    };
+    const up = () => {
+      handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up);
+      handle.classList.remove('dragging'); document.body.classList.remove('resizing'); drawerDrag.current = false;
+      if (moved) commitDrawerWidth(shown); else drawerLive.current = drawerPick ?? ctxRef.current.settings.agentDrawerWidth ?? DRAWER_DEFAULT;
+    };
+    handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
+  };
   // ---- Keys of the pane outside the message box: the waiting card (oldest first) and moving through the conversation (ChatKeys.tsx, chat-keys.ts) ----
   const keyName = useKeyName(ctx.settings.chatKeys), cardLabels = useCardLabels(ctx.settings.chatKeys), cardActions = useRef<MutableRefObject<CardActions> | null>(null);
   const cardBinding = useMemo<CardKeyBinding>(() => ({ labels: cardLabels, register: (actions, on) => { if (on) cardActions.current = actions; else if (cardActions.current === actions) cardActions.current = null; } }), [cardLabels]);
@@ -2368,7 +2435,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   }, [busy, lastTurn, view.approvals.length, view.results, runningAgents, runningLabel]);
   const hiddenAgents = useHiddenAgents(ctx.settings.agentsOff);
   // The switcher lists the current provider plus every visible one; with nobody to switch to, it is not shown at all.
-  const providers = (['claude', 'codex', 'cursor'] as const).filter(item => item === agent || !hiddenAgents.includes(item));
+  const providers = (['claude', 'codex', 'cursor', 'grok'] as const).filter(item => item === agent || !hiddenAgents.includes(item));
   const empty = view.ready && !shown.length && !busy;
   const startScreen = empty || providerSwap;
   const mergingWorktree = Boolean(ctx.isWorktreeMerging?.(id));
@@ -2379,13 +2446,13 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     mergeRequest: ctx.worktreeMerge, dismissMergeRequest: ctx.dismissWorktreeMerge, startMerge: ctx.startWorktreeMerge
   });
   const turnError = lastTurn?.some(item => item.kind === 'error');
-  const otherCursorOptions = agent === 'cursor' ? cursorOptions.filter(option => !isCursorEffort(option)) : [];
+  const otherCursorOptions = isAcpAgent(agent) ? cursorOptions.filter(option => !isCursorEffort(option)) : [];
   // Cursor models can come with many options: from two on (besides model and Effort) they all live behind one settings button.
   const forcePanel = otherCursorOptions.length >= 2;
   const modeDd = <Dropdown labelOnlyTip locked={locked} label="권한 모드" className={`chat-mode${hint === 'keymode' || hint === 'modeedit' || hint === 'planauto' || hint === 'planhandoff' ? ' hint-anchor' : ''}`} value={state.permissionMode} options={modes.map(mode => ({ value: mode, label: permissionLabel(mode, agent), icon: MODE_ICONS[mode] ?? 'tune', color: permissionModeColor(mode) }))} onChange={mode => { void chooseMode(mode).then(pickedBy('keymode'), ctx.fail); if (agent === 'codex' && mode === 'auto' && busy) note('자동 승인은 진행 중인 응답이 끝난 뒤 다음 응답부터 적용됩니다. (Bypass는 바로 적용됩니다)'); }} />;
   const sandboxDd = <>{agent === 'codex' && caps?.sandboxes?.length ? <Dropdown labelOnlyTip locked={locked} label="샌드박스" className="chat-mode chat-sandbox" value={sandboxKey(state.sandbox, state.network)} options={sandboxOptions} onChange={key => { const [sandbox, network] = sandboxFromKey(key); void setChat({ id, sandbox, network }).catch(ctx.fail); }} /> : null}{agent === 'cursor' && caps?.sandboxes?.length ? <Dropdown labelOnlyTip locked={locked} label="샌드박스" className="chat-mode chat-sandbox" value={state.sandbox ?? 'follow'} options={cursorSandboxOptions} onChange={key => { void setChat({ id, sandbox: key === 'follow' ? null : key }).catch(ctx.fail); }} /> : null}</>;
   const planFlowCtl = planFlowOn ? <PlanFlowControls auto={state.autoPlan === true} target={state.planHandoff} locked={locked || undefined} onAuto={() => { void ctx.call('chat/plan-flow', { id, autoPlan: !state.autoPlan }).catch(ctx.fail); }} onTarget={() => setHandoffOpen(true)} /> : null;
-  const bypassBtn = agent === 'cursor' && caps?.runEverything ? <button type="button" className="chat-switch run-everything" aria-pressed={state.runEverything === true} aria-label="Run Everything" disabled={Boolean(locked)} title={locked || '명령 실행 확인 생략'} onClick={() => { void setChat({ id, runEverything: !state.runEverything }).catch(ctx.fail); }}>Bypass</button> : null;
+  const bypassBtn = isAcpAgent(agent) && caps?.runEverything ? <button type="button" className="chat-switch run-everything" aria-pressed={state.runEverything === true} aria-label="Run Everything" disabled={Boolean(locked)} title={locked || '명령 실행 확인 생략'} onClick={() => { void setChat({ id, runEverything: !state.runEverything }).catch(ctx.fail); }}>Bypass</button> : null;
   const noteItems = <>{agent === 'cursor' && state.restartPending && <span className="chat-foot-note locked" role="status">샌드박스: 다음 응답부터 적용</span>}{!empty && state.addDirs.length > 0 && <span className="chat-foot-note" title={state.addDirs.join('\n')}>폴더 +{state.addDirs.length}</span>}</>;
   const effortCtl = <>{effortOptions.length > 0 && <span className="effort-wrap"><Dropdown labelOnlyTip locked={locked} label="Effort" className={`chat-effort effort-${effortLevel(state.effort) || 'medium'}${hint === 'keyeffort' ? ' hint-anchor' : ''}`} value={state.effort ?? (effortOptions.includes('medium') ? 'medium' : '')} placeholder="Effort" options={effortOptions.map(item => ({ value: item, label: effortLabel(item), ...effortStyle[effortLevel(item)] }))} onChange={effort => void chooseEffort(effort).then(pickedBy('keyeffort'), ctx.fail)} /><EffortSparks level={effortLevel(state.effort) || 'medium'} /></span>}</>;
   const optionItems = <>{cursorOptions.filter(isCursorSwitch).map(option => <button type="button" key={option.id} className={`chat-switch${option.id === 'fast' ? ' fast' : ''}`} aria-pressed={option.currentValue === 'true'} disabled={Boolean(locked)} title={locked || undefined} onClick={() => setOption(option.id, option.currentValue === 'true' ? 'false' : 'true')}>{option.id === 'fast' ? 'Fast' : option.name}</button>)}{maxOption && <button type="button" className="chat-max" aria-pressed={maxSelected(maxOption)} disabled={Boolean(locked)} title={locked || '최대 컨텍스트'} onClick={() => setOption(maxOption.id, maxSelected(maxOption) ? maxOffValue(maxOption) : maxOnValue(maxOption))}>MAX</button>}{!maxOption && maxContext && <button type="button" className="chat-max" aria-pressed={contextOption?.currentValue === maxContext.on} disabled={Boolean(locked)} title={locked || '이 모델의 최대 컨텍스트'} onClick={() => setOption(contextOption!.id, contextOption?.currentValue === maxContext.on ? maxContext.off : maxContext.on)}>MAX</button>}{cursorOptions.filter(option => !isCursorSwitch(option) && !isCursorEffort(option) && !(maxOption && option.id === maxOption.id)).map(option => { const name = cursorSettingName(option); return <span key={option.id}><Dropdown locked={locked} label={name} className="chat-model-config" value={option.currentValue} placeholder={name} options={option.options.map(item => ({ value: item.value, label: `${name}: ${item.name}`, hint: item.description }))} onChange={value => setOption(option.id, value)} /></span>; })}</>;
@@ -2394,19 +2461,19 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const tuneButton = <span className={`tune-wrap${forcePanel ? ' forced' : ''}${hasMore ? ' more' : ''}`}>
     <button type="button" className="chat-tune" popoverTarget={tunePanel} aria-label="채팅 옵션" title="채팅 옵션">
       <span className="tune-ico"><SettingGlyph icon="tune" size={15} /></span>
-      {agent === 'cursor' && state.runEverything && <span className="tune-ico" style={{ color: 'var(--sandbox-full)' }}><SettingGlyph icon="lock_open" size={15} /></span>}
+      {isAcpAgent(agent) && state.runEverything && <span className="tune-ico" style={{ color: 'var(--sandbox-full)' }}><SettingGlyph icon="lock_open" size={15} /></span>}
       {cursorOptions.filter(isCursorSwitch).filter(option => option.currentValue === 'true').map(option => <span className="tune-ico" key={option.id}><SettingGlyph icon={option.id === 'fast' ? 'bolt' : 'toggle_on'} size={15} /></span>)}
       {((maxOption && maxSelected(maxOption)) || (!maxOption && maxContext && contextOption?.currentValue === maxContext.on)) && <span className="tune-ico" style={{ color: '#f2566e' }}><SettingGlyph icon="local_fire_department" size={15} /></span>}</button>
     <div id={tunePanel} popover="auto" className="chat-tune-panel" role="dialog" aria-label="채팅 옵션" onToggle={event => placeAbove(event, 'right')}>{panelItems}</div>
   </span>;
   const chatTheme = themeById(ctx.settings.theme);
   const chatDark = ctx.settings.chatDarker && chatTheme.scheme === 'dark' && chatTheme.id !== 'dark' ? chatDarkVars(chatTheme.vars) : undefined;
-  return <ChatUiContext.Provider value={uiBlocks}><SetDiffLayoutContext.Provider value={setDiffLayout}><CwdContext.Provider value={state.cwd ?? ''}><AwaitingContext.Provider value={awaiting}><DeniedContext.Provider value={view.denied ?? NO_DENIED}><AgentsContext.Provider value={agentsValue}><LocalCardsContext.Provider value={localCards}><section ref={paneRef} className={`terminal-pane chat-pane ${focused ? 'focused' : ''}`} data-chat-dark={chatDark ? '' : undefined} data-drawer={openedAgent ? (drawerDocked ? 'dock' : 'over') : undefined} data-feedback-region="채팅 pane" data-kind="chat" data-embed={embed} data-empty={startScreen || undefined} data-swap={providerSwap || undefined} data-agent={agent} data-agent-state={agentState} style={{ '--chat-font': `${ctx.settings.chatFontSize}px`, '--chat-width': chatWidths[ctx.settings.chatWidth], ...(drawerAgent && { '--drawer-w': `${drawerWidth}px` }), ...chatDark } as CSSProperties} onMouseDownCapture={() => onFocus(id)} onFocus={() => onFocus(id)}
+  return <ChatUiContext.Provider value={uiBlocks}><SetDiffLayoutContext.Provider value={setDiffLayout}><CwdContext.Provider value={state.cwd ?? ''}><AwaitingContext.Provider value={awaiting}><DeniedContext.Provider value={view.denied ?? NO_DENIED}><AgentsContext.Provider value={agentsValue}><LocalCardsContext.Provider value={localCards}><section ref={paneRef} className={`terminal-pane chat-pane ${focused ? 'focused' : ''}`} data-chat-dark={chatDark ? '' : undefined} data-drawer={drawerAgent ? 'over' : undefined} data-feedback-region="채팅 pane" data-kind="chat" data-embed={embed} data-empty={startScreen || undefined} data-swap={providerSwap || undefined} data-agent={agent} data-agent-state={agentState} style={{ '--chat-font': `${ctx.settings.chatFontSize}px`, '--chat-width': chatWidths[ctx.settings.chatWidth], ...chatDark } as CSSProperties} onMouseDownCapture={() => onFocus(id)} onFocus={() => onFocus(id)}
     onDragEnter={event => { if (isFileDrag(event)) { event.preventDefault(); dragDepth.current++; setDropping(true); } }}
     onDragOver={event => { if (isFileDrag(event)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropping(true); } }}
     onDragLeave={event => { if (isFileDrag(event) && --dragDepth.current <= 0) { dragDepth.current = 0; setDropping(false); } }}
     onDrop={event => { dragDepth.current = 0; setDropping(false); if (!event.dataTransfer.files.length) return; event.preventDefault(); void attach([...event.dataTransfer.files]); }}>
-    <div className="chat-drop" data-on={dropping || undefined} aria-hidden="true"><div className="chat-drop-card"><span className="chat-drop-icon"><Icon name="plus" size={26} /></span><b>여기에 놓아 첨부</b><span>이미지는 그림으로, 그 밖의 파일은 경로(@)로 입력창에 붙여넣습니다</span></div></div>
+    <ImageGallery><div className="chat-drop" data-on={dropping || undefined} aria-hidden="true"><div className="chat-drop-card"><span className="chat-drop-icon"><Icon name="plus" size={26} /></span><b>여기에 놓아 첨부</b><span>이미지는 그림으로, 그 밖의 파일은 경로(@)로 입력창에 붙여넣습니다</span></div></div>
     <div className="pane-tools" role="toolbar" aria-label="채팅 pane">
       {agent === 'claude' && ctx.settings.cacheTimer && view.state.cache && <CacheTimer cache={view.state.cache} working={view.state.status === 'working'} warn={ctx.settings.cacheWarn} />}
       <span className="pane-title" data-copy={view.state.sessionId ? '' : undefined} title={view.state.sessionId ? '세션 ID 복사' : undefined} onClick={() => view.state.sessionId && copyText(view.state.sessionId)}><span className="pane-mark"><Icon name={agent} size={12} /></span><span className="pane-label">{title || `${agentLabel}, ${basename(cwd.replace(/\\/g, '/'))}`}</span>{worktree.head}
@@ -2437,8 +2504,10 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <TurnFilesContext.Provider value={turnFiles}>{renderedTurns.map((items, index) => { const current = index === renderedTurns.length - 1; return <Turn key={items[0].key} items={items} agentIds={agentIds} settled={!current || !busy} working={current && busy} results={view.results} settings={ctx.settings} plainThinking={agent === 'claude'} onBranch={embed || caps?.branch === false ? undefined : branch} onRewind={caps?.rewind === false ? undefined : rewind} onRecover={state.recoverable ? recoverSession : undefined} recovering={recovering} />; })}</TurnFilesContext.Provider>
         {rewindAsk && <FilePlanDialog mode={{ kind: 'rewind', uuid: rewindAsk, changes: rewindChanges(view.items, rewindAsk) }} ctx={turnFiles} onClose={() => setRewindAsk('')} />}
         {!empty && <ChatStatusRow active={busy} visible={visible} turnStartedAt={state.turnStartedAt} effort={state.effort} tokens={view.thinkingTokens} label={view.reconnecting ? 'Cursor 연결이 잠깐 끊겨 이어서 재시도하는 중…' : view.compacting ? '컨텍스트를 압축하는 중… 대화가 길수록 오래 걸립니다' : activityLabel || (state.configuring ? '설정을 적용하는 중' : '')} />}
-        {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text); return notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{caps?.cancelSteer === false ? '스티어링, 반영 대기 중' : '스티어링, ↑ 수정, Esc 바로 보내기'}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
+        {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text); return notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{steerLabel(caps?.cancelSteer !== false, embed === 'orchestrator')}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
         {handable && !view.state.role && promoting && <SuggestCard projectId={ctx.projectId} chatId={id} onClose={() => setPromoting(false)} report={ctx.fail} />}
+        {/* The repeat card: a command this chat ran again and again, offered as a scheduler Command (scheduler/RepeatCard.tsx). Not in a worktree: a Command runs in the project's folder. */}
+        {!embed && ctx.projectId !== 'tour' && !view.state.role && !worktreeOf(view.state) && can('sched/suggest/check') && <RepeatCard root={ctx.root} items={view.items} results={view.results} idle={!busy && view.ready} call={ctx.call} report={ctx.fail} />}
         {state.error && state.status === 'idle' && !turnError && <ChatErrorAlert message={state.error} recoverable={state.recoverable} recovering={recovering} onRecover={state.recoverable ? recoverSession : undefined} />}
       </div>
     </div>
@@ -2455,10 +2524,10 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       {away && <button type="button" className="chat-jump" aria-label="맨 아래로 이동" title={`맨 아래로 (${keyName('threadBottom')})`} onClick={() => { jumpToEnd(); setPicked('keyturn'); }}><Icon name="arrowDown" size={16} /></button>}
       {dockTop}
       {showTracker && <AgentTracker list={tracked} colors={agentColors} opened={openedAgent?.id ?? null} waiting={waitingAgents} onOpen={key => setAgentOpen(current => current === key ? null : key)} onHide={() => setTrackerHidden(lastTurnKey)} />}
-      {view.approvals.map((approval, index) => <ApprovalCard key={approval.requestId} handoff={state.planHandoff ? handoffLabel(state.planHandoff) : undefined} keys={index === 0 && focused ? cardBinding : undefined} order={view.approvals.length > 1 ? `${index + 1}/${view.approvals.length}` : undefined} approval={approval} modes={modes} settings={ctx.settings} claude={agent === 'claude'} autoMode={modes.includes('auto') && state.permissionMode !== 'auto' ? agent === 'claude' ? 'now' : agent === 'codex' ? 'nextTurn' : undefined : undefined} trust={agent === 'codex' ? undefined : entry => ctx.onSettingsChange({ ...ctx.settings, mcpTrust: { ...ctx.settings.mcpTrust, [agent]: addTrust(ctx.settings.mcpTrust[agent], entry) } })} asker={agentsValue.agents.get(askingAgents.get(approval.requestId) ?? '')} askerColor={agentColors.get(askingAgents.get(approval.requestId) ?? '')} onAnswer={(allow, always, answers, extra) => answer(approval, allow, always, answers, extra)} onInterrupt={() => interrupt()} />)}
+      {view.approvals.map((approval, index) => <ApprovalCard key={approval.requestId} handoff={state.planHandoff ? handoffLabel(state.planHandoff) : undefined} keys={index === 0 && focused ? cardBinding : undefined} order={view.approvals.length > 1 ? `${index + 1}/${view.approvals.length}` : undefined} approval={approval} modes={modes} settings={ctx.settings} claude={agent === 'claude'} autoMode={modes.includes('auto') && state.permissionMode !== 'auto' ? agent === 'claude' ? 'now' : agent === 'codex' ? 'nextTurn' : undefined : undefined} trust={agent === 'codex' ? undefined : entry => ctx.onSettingsChange({ ...ctx.settings, mcpTrust: { ...ctx.settings.mcpTrust, [agent]: addTrust(ctx.settings.mcpTrust[agent] ?? [], entry) } })} asker={agentsValue.agents.get(askingAgents.get(approval.requestId) ?? '')} askerColor={agentColors.get(askingAgents.get(approval.requestId) ?? '')} onAnswer={(allow, always, answers, extra) => answer(approval, allow, always, answers, extra)} onInterrupt={() => interrupt()} />)}
       {!view.approvals.length && asyncQuestions.length > 0 && <QuestionCard key={asyncQuestions[0].id} questions={asyncQuestions} submitting={sendingQuestion} onAnswer={answerAsyncQuestion} />}
       {agent === 'claude' && view.approvals.length === 0 && view.blocked && <BlockedCard items={Object.values(view.blocked)} onAllow={allowBlocked} />}
-      {queue.length > 0 && <div className="chat-queue"><div role="status">{sendQueueLabel(queue)}</div>
+      {queue.length > 0 && <div className="chat-queue"><div role="status">{sendQueueLabel(queue, embed === 'orchestrator')}</div>
         <ol>{queue.map((item, index) => editOpen && editingQueue!.item === item
           ? <li key={index} className="editing"><textarea autoFocus rows={2} aria-label="대기 메시지 수정" value={editingQueue!.text} onChange={event => setEditingQueue({ item, text: event.target.value })}
             onKeyDown={event => {
@@ -2493,9 +2562,9 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         {isShellDraft(text) && <p className="chat-command-args chat-shell-mode" role="status"><code>!</code><span>{noKeyboard() ? '셸 모드: 보내면 터미널 명령어로 실행' : `셸 모드: ${ctx.settings.chatSendKey === 'mod-enter' ? 'Cmd/Ctrl+Enter' : 'Enter'}로 터미널 명령어 실행`}</span></p>}
         {pasteRefs.notice}
         {commandDraft && <p className="chat-command-args stacked" role="status"><code>{commandDraft.hint}</code>{commandDraft.description ? <span>{commandDraft.description}</span> : null}</p>}
+        {attachingPaste && <div className="chat-attachments"><span className="chat-shrinking" role="status"><i className="chat-spin" aria-hidden="true" />텍스트 파일 첨부 중…</span></div>}
         {shrinking > 0 && <div className="chat-attachments"><span className="chat-shrinking" role="status"><i className="chat-spin" aria-hidden="true" />이미지를 5MB 아래로 줄이는 중…</span></div>}
-        {images.length > 0 && <AttachmentStrip images={images} onOpen={setBigImage} onRemove={index => setImages(items => items.filter((_, i) => i !== index))} />}
-        {bigImage && <Modal className="image-modal" labelledBy={`image-modal-${id}`} region="이미지 크게 보기" onClose={() => setBigImage(null)}><span className="image-modal-frame"><MenuImage id={`image-modal-${id}`} src={bigImage} alt="첨부 이미지 크게 보기" onClick={() => setBigImage(null)} /><IconButton icon="x" label="닫기" onClick={() => setBigImage(null)} /></span></Modal>}
+        {images.length > 0 && <AttachmentStrip images={images} onRemove={index => setImages(items => items.filter((_, i) => i !== index))} />}
         <div className="chat-input-row">
         <div className={`chat-input-field${commandHead ? ' has-command' : ''}`}>
         {commandHead && <div className="chat-input-mirror" aria-hidden ref={inputMirror}><span className="chat-input-command">{commandHead}</span>{`${text.slice(commandHead.length)} `}</div>}
@@ -2515,14 +2584,16 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
             if (keyOf('effortUp') || keyOf('effortDown')) { event.preventDefault(); if (!effortOptions.length) return; hintSeen('keyeffort'); const step = keyOf('effortUp') ? 1 : -1, at = effortOptions.indexOf(state.effort ?? 'medium'); const effort = effortOptions[Math.max(0, Math.min(effortOptions.length - 1, at + step))]; if (effort !== state.effort) void chooseEffort(effort).catch(ctx.fail); return; }
             if (keyOf('modelNext') || keyOf('modelPrev')) { event.preventDefault(); hintSeen('keymodel'); const values = optionsForModel(selectedModel).map(option => option.value).filter(value => value !== MORE_MODELS), current = modelValue(selectedModel, aliases), next = values[(values.indexOf(current) + (keyOf('modelNext') ? 1 : values.length - 1)) % values.length]; if (next) void chooseModel(next).catch(ctx.fail); return; }
             if (keyOf('stash')) { event.preventDefault(); hintSeen('keystash'); if (text.trim() || images.length) { setStash(text); setStashImages(images); setText(''); setImages([]); setRecall(null); } else if (stash || stashImages.length) { setText(stash); setImages(stashImages); setStash(''); setStashImages([]); } return; }
-            // One Esc does every composer role at once: close slash and @ menus, stop a running turn, then leave the field.
+            // Close composer menus and keep the field focused when Esc interrupts a turn.
             if (event.key === 'Escape' && plain) {
               event.preventDefault();
               if (slashQuery) setSlashOff(true);
               if (mentionAt >= 0) setMentionOff(mentionAt);
               event.currentTarget.closest('.chat-composer')?.querySelectorAll('details[open]').forEach(node => { (node as HTMLDetailsElement).open = false; });
-              if (busy) interrupt(view.steers.length > 0 && caps?.cancelSteer !== false);
-              event.currentTarget.blur();
+              if (busy) {
+                event.stopPropagation();
+                interrupt(view.steers.length > 0 && caps?.cancelSteer !== false);
+              } else event.currentTarget.blur();
               return;
             }
             if (event.key === 'Tab' && event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) { event.preventDefault(); hintSeen('keymode'); const next = agent === 'claude' ? nextMode(state.permissionMode, modes) : cycleMode(modes, state.permissionMode); if (next && next !== state.permissionMode) void chooseMode(next).catch(ctx.fail); return; }
@@ -2579,11 +2650,11 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <input ref={fileInput} type="file" multiple hidden onChange={event => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
         <span className="fit-mode">{modeDd}{sandboxDd}</span>{planFlowCtl && !forcePanel && <span className="fit-inline">{planFlowCtl}</span>}{bypassBtn && !forcePanel && <span className="fit-inline">{bypassBtn}</span>}<span className="fit-note">{noteItems}</span>
         <span className="drag-space" />{!embed && !isMobile() && <PaneQuickBar where="composer" />}
-        {agent === 'cursor' ? <button type="button" className="chat-model cursor-model" disabled={Boolean(locked)} title={locked || '모델'} aria-haspopup="dialog" aria-label="모델 선택" onClick={() => { refreshModels(); setModelsOpen(true); }}><span className="dd-label" style={{ color: modelAppearance(selectedModel, agent).color }}>{displayModel(selectedModel, agent)}</span><Icon name="chevronDown" size={14} /></button> : <Dropdown labelOnlyTip label="모델" className={`chat-model${hint === 'keymodel' ? ' hint-anchor' : ''}`} value={resolvedModelValue} options={modelChoices} onOpen={refreshModels} onChange={model => { if (model === MORE_MODELS) setModelsOpen(true); else void chooseModel(model).then(pickedBy('keymodel'), ctx.fail); }} />}
+        {isAcpAgent(agent) ? <button type="button" className="chat-model cursor-model" disabled={Boolean(locked)} title={locked || '모델'} aria-haspopup="dialog" aria-label="모델 선택" onClick={() => { refreshModels(); setModelsOpen(true); }}><span className="dd-label" style={{ color: modelAppearance(selectedModel, agent).color }}>{displayModel(selectedModel, agent)}</span><Icon name="chevronDown" size={14} /></button> : <Dropdown labelOnlyTip label="모델" className={`chat-model${hint === 'keymodel' ? ' hint-anchor' : ''}`} value={resolvedModelValue} options={modelChoices} onOpen={refreshModels} onChange={model => { if (model === MORE_MODELS) setModelsOpen(true); else void chooseModel(model).then(pickedBy('keymodel'), ctx.fail); }} />}
         {effortCtl}{!forcePanel && <span className="fit-inline">{optionItems}</span>}{tuneButton}
         <ContextRing state={state} ctx={ctx} active={visible} agent={agent} chatId={id} />
         {busy && !text.trim() && !images.length ? <button type="button" className="chat-send stop" title="중단 (Esc)" aria-label="응답 중단" onClick={() => interrupt()}><Icon name="stop" size={16} /></button>
-          : <button type="button" className={busy ? 'chat-send stop sending' : 'chat-send'} title={mergingWorktree ? 'worktree를 합치는 중입니다' : busy ? '보내기 (Enter), 중단은 Esc' : '보내기 (Enter)'} aria-label="보내기" disabled={mergingWorktree || !view.ready || (!text.trim() && !images.length)} onClick={() => void submit()}><Icon name="arrowUp" size={16} /></button>}
+          : <button type="button" className={busy ? 'chat-send stop sending' : 'chat-send'} title={mergingWorktree ? 'worktree를 합치는 중입니다' : busy ? '보내기 (Enter), 중단은 Esc' : '보내기 (Enter)'} aria-label="보내기" disabled={attachingPaste || mergingWorktree || !view.ready || (!text.trim() && !images.length)} onClick={() => void submit()}><Icon name="arrowUp" size={16} /></button>}
       </div>
       </div>
       {/* An orchestrator has one conversation and no folder of its own: nothing to load, no worktree to start in. */}
@@ -2595,8 +2666,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       <div className="chat-providers" role="group" aria-label="Provider 전환">{providers.map(item => <button type="button" key={item} className="chat-provider" aria-pressed={item === agent} disabled={!view.ready || busy || providerSwap} onClick={() => { if (item === agent || providerSwap) return; setProviderSwap(true); void ctx.switchAgent(id, item, !view.items.length).then(done => { if (!done) setProviderSwap(false); }); }}><Icon name={item} size={14} />{PROVIDER_LABELS[item]}</button>)}</div>
     </div></div>}
     {worktree.dialogs}
-    {drawerAgent && <AgentDrawer agent={drawerAgent} closing={!openedAgent} list={agentList} colors={agentColors} results={view.results} settings={ctx.settings} docked={drawerDocked} onPick={setAgentOpen} onStop={stopTask} onClose={() => setAgentOpen(null)} />}
-  </section></LocalCardsContext.Provider></AgentsContext.Provider></DeniedContext.Provider></AwaitingContext.Provider></CwdContext.Provider></SetDiffLayoutContext.Provider></ChatUiContext.Provider>;
+    {drawerAgent && <AgentDrawer agent={drawerAgent} closing={!openedAgent} list={agentList} colors={agentColors} results={view.results} settings={ctx.settings} width={drawerWidth} onResizeStart={startDrawerResize} onWidth={commitDrawerWidth} onPick={setAgentOpen} onStop={stopTask} onClose={() => setAgentOpen(null)} />}
+  </ImageGallery></section></LocalCardsContext.Provider></AgentsContext.Provider></DeniedContext.Provider></AwaitingContext.Provider></CwdContext.Provider></SetDiffLayoutContext.Provider></ChatUiContext.Provider>;
 }
 
 // Rising particles for the two highest Effort levels, kept inside the dropdown and under its label text. xhigh: a few small, faint, slow sparks, no glow or background. max: more, brighter and faster, with a few glowing flares. Every spark gets its own position, size, speed, drift and phase (rolled once per level), so nothing repeats in step.
@@ -2641,11 +2712,11 @@ function ChatStatusRow({ active, visible, turnStartedAt, effort, tokens, label }
 
 // The ring beside the model: how full the context window is (green to red like the status line's usage items). Clicking opens the popover with the context
 // reading and the plan's usage limits, the same readings as the status bar's Claude usage.
-function ContextRing({ state, ctx, active, agent, chatId }: { state: ChatState; ctx: ChatCtx; active: boolean; agent: 'claude' | 'codex' | 'cursor'; chatId: string }) {
+function ContextRing({ state, ctx, active, agent, chatId }: { state: ChatState; ctx: ChatCtx; active: boolean; agent: ChatAgent; chatId: string }) {
   const { settings } = ctx, gauge = contextGauge(state), percent = gauge.percent, radius = 10.25, length = 2 * Math.PI * radius, panel = `chat-usage-${useId()}`;
-  const usageProvider = agent === 'codex' ? 'codex' : agent === 'cursor' ? 'cursor' : 'claude';
-  const { usage, loading, load } = useUsage(usageProvider, ctx.projectId, active, settings.usageRefresh, state.account?.id);
-  const windows = usage ? (agent === 'cursor' ? usage.windows : (settings.claudeSession ? usage.windows : usage.windows.filter(item => item.key !== 'session'))) : [];
+  const usageProvider = agent;
+  const { usage, loading, load } = useUsage(usageProvider, ctx.projectId, active, settings.usageRefresh, state.account?.id, chatId);
+  const windows = usage ? (isAcpAgent(agent) ? usage.windows : (settings.claudeSession ? usage.windows : usage.windows.filter(item => item.key !== 'session'))) : [];
   const supported = state.capabilities?.context !== false;
   const shown = supported && contextReported(state);
   const waiting = supported && !contextReported(state);

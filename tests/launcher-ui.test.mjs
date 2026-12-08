@@ -26,11 +26,11 @@ test('quick launch groups providers by mode and keeps the configured shell separ
     const html = render(mode);
     assert.match(html, /role="dialog" aria-label="새 탭에서 실행"/);
     assert.match(html, new RegExp(`role="group" aria-label="${mode === 'chat' ? 'Chat으로' : 'CLI로'} 열기"`));
-    assert.equal(html.split(`<small>${mode === 'chat' ? '채팅 모드' : 'CLI 모드'}</small>`).length - 1, 3);
-    for (const name of ['Claude', 'Codex', 'Cursor']) assert.equal(html.split(`<strong>${name}</strong>`).length - 1, 1);
+    assert.equal(html.split(`<small>${mode === 'chat' ? '채팅 모드' : 'CLI 모드'}</small>`).length - 1, 4);
+    for (const name of ['Claude', 'Codex', 'Cursor', 'Grok Build']) assert.equal(html.split(`<strong>${name}</strong>`).length - 1, 1);
     assert.match(html, /class="launcher-menu-shell".*<strong>터미널<\/strong><small>zsh<\/small>/);
   }
-  const hidden = render('chat', ['claude', 'codex', 'cursor']);
+  const hidden = render('chat', ['claude', 'codex', 'cursor', 'grok']);
   assert.doesNotMatch(hidden, /launcher-menu-providers/);
   assert.match(hidden, /<strong>터미널<\/strong>/);
 });

@@ -55,3 +55,14 @@ test('the board uses the whole width under the floating conversation: no centred
   assert.match(view, /'--chat-font': `\$\{settings\.chatFontSize\}px`/);
   assert.match(view, /data-float=\{floating \|\| undefined\}/, 'the conversation floats over the board instead of taking a column');
 });
+
+// The floating conversation opens as a state of its own: the keyboard focus leaving it (a click on its text moves the focus to the page) must not close it.
+test('the floating conversation does not close when its focus is lost, and has a fold button and a height cap', async () => {
+  const { readFileSync } = await import('node:fs');
+  const view = readFileSync(new URL('../apps/web/src/orchestration/OrchestrationView.tsx', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../apps/web/src/orchestration/orchestration.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(view, /onBlur=\{[^}]*setFocusIn\(false\)/);
+  assert.match(view, /onPointerDownCapture=\{\(\) => setFocusIn\(true\)\}/);
+  assert.match(view, /className="orch-talk-fold"/);
+  assert.match(css, /\.chat-scroll \{[^\n]*max-height: min\(60vh/);
+});

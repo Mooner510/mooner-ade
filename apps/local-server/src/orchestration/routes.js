@@ -19,6 +19,8 @@
 //   notes, claims: a project's notes and worktree rule (notes.js) and the claim table (claims.js), as the user sees and changes them
 //   queue: the work that was put off (queue.js), as the user cancels it or runs it now
 //   limits: limits.js, for the account readings the status bar shows
+//   rules: the user's standing rules (rules.js): the list with its history, the user's own edits, taking one change back
+import { markSeen, unreadOf } from './seen.js';
 import path from 'node:path';
 import { fault, text } from '../files.js';
 import { noticeHead } from './wake.js';
@@ -40,7 +42,7 @@ function handover(tag, root, adopted) {
     'Do not start their work again. Read what you need (runner_read), give each task its steps (task_upsert), and send more work to these runners as it comes. Answer in one short line what you will watch.'].join('\n');
 }
 
-export function createOrchRoutes({ store, host, inbox, ledger: board, runners, reports, notes, claims, queue, limits }) {
+export function createOrchRoutes({ store, host, inbox, ledger: board, runners, reports, notes, claims, queue, limits, rules }) {
   // The topics as the window reads them (topic-view.js): their records, one per topic. Nothing is edited here: the cleanup session writes the understanding, the user reads it.
   let topicViewOf = null;
   const topicView = () => topicViewOf ??= createTopicView({ store, topics: runners.topics });
@@ -65,7 +67,9 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     const state = entry.archivedAt ? null : (await chatOf(entry)).chat.state();
     // `roots`: the folders its runners work in, so a remote device may open one of them in the ADE mode (the remote plugin opens only folders the PC knows).
     const roots = [...new Set(ledger.runners.filter(item => item.state !== 'archived').map(item => item.root))];
-    return { ...entry, config, rev: ledger.rev, roots, needs: entry.archivedAt ? 0 : await inbox.count(entry.id), active: ledger.tasks.filter(task => task.status === 'active').length,
+    // `unread`: how many reports and finished tasks the user has not opened (seen.js); the reports count on the mode switch.
+    const open = entry.archivedAt ? null : unreadOf(ledger, await store.seen(entry.id));
+    return { ...entry, config, rev: ledger.rev, roots, needs: entry.archivedAt ? 0 : await inbox.count(entry.id), unread: { reports: open?.reports.length ?? 0, tasks: open?.tasks.length ?? 0 }, active: ledger.tasks.filter(task => task.status === 'active').length,
       ...(state && { status: state.status, model: state.model ?? null, effort: state.effort ?? null }) };
   }
   // Nothing of ADE's own is opened for someone who never made an orchestrator: the home project comes with the first one.
@@ -124,6 +128,15 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
       if (chat.role() !== 'runner' || !chat.adopted()) throw fault('INVALID_INPUT', '오케스트레이터에 넘긴 채팅이 아닙니다.', 409);
       return runners.detach(chat.orch(), input.chatId);
     }
+    // The user's standing rules (rules.js), for every orchestrator: not an orchestrator's own, so no id. Only the user edits them, here: an orchestrator proposes
+    // with its rule_propose tool and the user applies that from a card (orch/ask/answer).
+    if (action === 'orch/rules') return rules.view();
+    if (action === 'orch/rules/set') {
+      if (!['add', 'edit', 'remove'].includes(input.op)) throw fault('INVALID_INPUT', '규칙 변경 종류가 올바르지 않습니다.');
+      await rules.change({ op: input.op, ...(input.rule !== undefined && { rule: text(input.rule, '규칙 ID', 64) }), ...(input.text !== undefined && { text: typeof input.text === 'string' ? input.text : '' }) }, { by: 'user' });
+      return rules.view();
+    }
+    if (action === 'orch/rules/revert') { await rules.revert(text(input.entry, '변경 ID', 64)); return rules.view(); }
     const id = text(input.id, '오케스트레이터 ID', 64), entry = await store.get(id);
     if (!entry) throw fault('NOT_FOUND', '오케스트레이터를 찾을 수 없습니다.', 404);
     if (action === 'orch/update') {
@@ -148,13 +161,26 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
       return { config, effective: effective(host.settings(), config) };
     }
     // What waits on the user: the runners' approvals as the chats hold them (answered with `chat/approve` and the runner's project), and the questions asked with ask_user.
-    if (action === 'orch/inbox') return entry.archivedAt ? { id, approvals: [], asks: [] } : inbox.list(id);
+    if (action === 'orch/inbox') return entry.archivedAt ? { id, approvals: [], asks: [], queued: 0 } : inbox.list(id);
     if (action === 'orch/ask/answer') return inbox.answer(id, text(input.ask, '질문 ID', 64), input.answer);
     if (action === 'orch/ask/dismiss') return inbox.dismiss(id, text(input.ask, '질문 ID', 64));
     if (action === 'orch/board') return board.board(id);
     // The numbers behind the board's "효율" block, whole (the window exports them as JSON).
     if (action === 'orch/efficiency') return runners.efficiency(id, { fresh: true });
     if (action === 'orch/topics') return { topics: await topicView().records(id) };
+    // The user opened reports or finished tasks (ids), or marks all of them: their marks go in every window and on the phone.
+    if (action === 'orch/seen') {
+      const ids = value => Array.isArray(value) ? value.filter(item => typeof item === 'string').slice(0, 500) : [];
+      const ledger = await store.ledger(id);
+      let changed = false;
+      const next = await store.updateSeen(id, before => {
+        const after = markSeen(ledger, before, { reports: ids(input.reports), tasks: ids(input.tasks), all: input.all === true });
+        changed = JSON.stringify(after) !== JSON.stringify(before);
+        return changed ? after : before;
+      });
+      if (changed) host.changed();
+      return { unread: unreadOf(ledger, next) };
+    }
     // What a task changed (changes.js): the files of each runner's commits for it and whether they are on the main branch; one file's diff.
     if (action === 'orch/task/changes' || action === 'orch/task/diff') {
       const task = pick((await store.ledger(id)).tasks, text(input.task, '작업 ID', 64), 'task'), marks = task.changes ?? [];

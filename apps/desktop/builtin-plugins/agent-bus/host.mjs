@@ -90,7 +90,9 @@ const remote = {
     if (!Object.keys(settings.remotePcs).length && !(pushedPcs ?? []).some(pc => pc?.scope === 'peer')) return [];
     const list = await remoteAsk({ op: 'list' }); learn(list); return list;
   },
-  call: (peer, action, input) => remoteAsk({ op: 'call', peer, action, input })
+  call: (peer, action, input) => remoteAsk({ op: 'call', peer, action, input }),
+  // The PCs seen before (kept in storage), connected or not: list_peers tells the agent which of them is off, not connected or failing.
+  known: () => Object.entries(pcs).map(([id, name]) => ({ id, name, scope: pcScopes[id] }))
 };
 function onPeerBus(message) {
   if (message.op === 'result') {
@@ -156,7 +158,7 @@ function listen(port) {
 
 // ---- the settings page ---------------------------------------------------------------------------------------------------
 const STATUS = { delivered: '전달함', queued: '대기 중', failed: '실패', rejected: '거부함', merged: '원본에 합침', integrated: 'worktree 통합', blocked: '합치기 멈춤' };
-const REASON = { rate: '전송 한도', timeout: '시간 초과', closed: '채팅이 닫힘', conflict: '충돌', MERGE_CONFLICT: '충돌', ORIGIN_DIRTY: '원본에 미커밋 변경', WORKTREE_DIRTY: '미커밋 변경' };
+const REASON = { rate: '전송 한도', cache: '캐시 만료, 사용자 확인 대기', 'cache expired': '캐시 만료', timeout: '시간 초과', closed: '채팅이 닫힘', conflict: '충돌', MERGE_CONFLICT: '충돌', ORIGIN_DIRTY: '원본에 미커밋 변경', WORKTREE_DIRTY: '미커밋 변경' };
 const clock = at => new Date(at).toTimeString().slice(0, 8);
 function view() {
   const { stats, history } = bus.snapshot();

@@ -103,7 +103,8 @@ async function firstMessage(io, channel, match, ms) {
 // `connect(refresh)` opens a socket to the Hub's relay (refresh: the last try may have failed on an expired token). The link keeps one
 // session at a time and starts the next after a drop: 1 s, 2 s, 4 s … up to 30 s with jitter, 40 tries in a row. A close the PC
 // meant (not allowed any more, protocol error, a different key) ends it for good; `on.closed` says why.
-export function createLink({ connect, hostId, hostKey, key, backoff = { baseMs: 1000, maxMs: 30_000 }, random = Math.random, on = {} }) {
+// `bus`: a message link (the agent bus only). The PC gives it the bus and nothing else, and takes it with remote access off too.
+export function createLink({ connect, hostId, hostKey, key, backoff = { baseMs: 1000, maxMs: 30_000 }, random = Math.random, on = {}, bus = false }) {
   const pending = new Map();
   let ids = 0, send = null, hello = null, open = false, stopped = false, final = null, socket = null, waiting = [], sessionUp = false;
   const setOpen = value => { if (open === value) return; open = value; on.state?.(value); if (value) for (const waiter of waiting.splice(0)) waiter.resolve(); };
@@ -121,7 +122,7 @@ export function createLink({ connect, hostId, hostKey, key, backoff = { baseMs: 
     await io.opened();
     const channel = await handshake({ socket, io, hostId, hostKey, key, mode: 'session' });
     send = sealer(socket, channel);
-    send({ t: 'start' });
+    send({ t: 'start', ...(bus && { bus: true }) });
     hello = await firstMessage(io, channel, message => message.t === 'hello', HELLO_MS);
     setOpen(true); sessionUp = true;
     const ping = setInterval(() => { try { send({ t: 'ping' }); } catch { /* the read loop sees the close */ } }, PING_MS);
@@ -403,7 +404,8 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
       const listed = (Array.isArray(body?.hosts) ? body.hosts : []).filter(item => typeof item?.id === 'string' && HOST_ID.test(item.id) && item.id !== own).map(item => {
         const known = paired.find(host => host.hostId === item.id);
         if (typeof item.key === 'string' && b64(item.key).length === 32) listedKeys.set(item.id, item.key);
-        return { hostId: item.id, name: String(item.name ?? '').slice(0, 80) || 'PC', platform: String(item.platform ?? '').slice(0, 20), online: item.online === true, paired: Boolean(known), scope: known?.scope ?? null,
+        // gate 'bus': the PC's remote access is off and it takes message links only (its screen can not be opened now).
+        return { hostId: item.id, name: String(item.name ?? '').slice(0, 80) || 'PC', platform: String(item.platform ?? '').slice(0, 20), online: item.online === true, ...(item.gate === 'bus' && { gate: 'bus' }), paired: Boolean(known), scope: known?.scope ?? null, ...(known?.bus === true && { bus: true }),
           keyChanged: Boolean(known && typeof item.keyHash === 'string' && item.keyHash !== keyHash(b64(known.key))), inAccount: true, canRequest: listedKeys.has(item.id) };
       });
       const extra = paired.filter(host => host.hostId !== own && !listed.some(item => item.hostId === host.hostId)).map(host => ({ hostId: host.hostId, name: host.name, platform: '', online: false, paired: true, scope: host.scope, keyChanged: false, inAccount: false, canRequest: false }));
@@ -477,13 +479,19 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
     forget(hostId) { save({ ...state(), hosts: state().hosts.filter(host => host.hostId !== hostId) }); },
     pairedHost: hostId => state().hosts.find(host => host.hostId === hostId) ?? null,
     pairedHosts: () => state().hosts.map(host => ({ ...host })),
+    // A PC paired with control keeps a message link too (it agreed, `bus/keep`): remote-peer-links.js keeps it up like a message-only PC's.
+    setBus(hostId, on) {
+      const hosts = state().hosts;
+      if (!hosts.some(host => host.hostId === hostId)) throw fail('페어링하지 않은 PC입니다.', 'NOT_PAIRED');
+      save({ ...state(), hosts: hosts.map(host => host.hostId !== hostId ? host : on ? { ...host, bus: true } : (({ bus, ...rest }) => rest)(host)) });
+    },
 
     // The link to a paired PC. `on`: { state(open), message(text), closed({ code, message }) }.
     // `options.backoff`: a link that is meant to stay up all day (message only) waits longer between tries than a window the person is looking at.
     link(hostId, on = {}, options = {}) {
       const host = state().hosts.find(item => item.hostId === hostId);
       if (!host) throw fail('페어링하지 않은 PC입니다.', 'NOT_PAIRED');
-      return createLink({ hostId, hostKey: b64(host.key), key: keyOf(), backoff: options.backoff ?? backoff, on,
+      return createLink({ hostId, hostKey: b64(host.key), key: keyOf(), backoff: options.backoff ?? backoff, on, bus: options.bus === true,
         connect: async forceRefresh => dial(`${origin.replace(/^http/, 'ws')}/v1/connect/${hostId}?mode=session`, { protocols: [SUBPROTOCOL], headers: { Authorization: `Bearer ${await accessToken(forceRefresh)}` } }) });
     }
   };

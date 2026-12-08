@@ -7,18 +7,22 @@
 // The order is how often a row is wanted: what the user is told and how work is finished first, the tuning of compaction last and folded.
 import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from 'react';
 import { api, basename, chooseFolder } from '../api';
+import { can } from '../transport';
 import { accountDetail, type AgentAccount, type AgentAccounts } from '../ChatStatus';
 import { effortLabel } from '../chat-model';
-import { agentNames, type Settings } from '../Editor';
+import { agentNames, legacyAgent, type Settings } from '../Editor';
 import { errorText } from '../errors';
 import { Icon, IconButton } from '../Icon';
+import { EffortSelect, fitEffort, ModelSelect, type AgentModels } from '../ModelSelect';
 import { Advanced, Group, Row } from '../settings-rows';
 import { Dropdown, Modal } from '../views';
 import { LTR } from './digest';
+import { RulesGroup } from './Rules';
 import type { ContextMode, FinishPolicy, OrchestrationSettings } from './settings';
 import { orchCall, type GroupLimit, type OrchConfig, type Orchestrator, type SpendRules, type WindowRule } from './store';
 
-const AGENTS = ['claude', 'codex', 'cursor'] as const;
+// Grok Build replaces Cursor Agent: Cursor stays, last, as legacy (Editor.tsx legacyAgent).
+const AGENTS = ['claude', 'codex', 'grok', 'cursor'] as const;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 const POLICIES: { value: FinishPolicy; label: string; hint: string }[] = [
   { value: 'report', label: '보고만', hint: '고친 내용을 그대로 두고 알립니다' }, { value: 'commit', label: '커밋', hint: '커밋까지 합니다' },
@@ -31,8 +35,6 @@ export const CONTEXT_MODES: { value: ContextMode; label: string; hint: string }[
   { value: 'pack', label: '묶음', hint: '자동에 더해, 새로 띄우는 편이 싼 러너에게 이유 없이 이어 보내는 것을 막고 같은 폴더의 세션은 차례로 돌립니다' }
 ];
 const WINDOW_OPTIONS = [{ value: '', label: '없음' }, { value: 'session', label: '5시간' }, { value: 'weekly', label: '주간' }];
-// The Claude models a user picks by name; anything else that was saved stays offered as it is.
-const CLAUDE_MODELS = [{ value: '', label: '기본 모델' }, { value: 'haiku', label: 'Haiku', hint: '빠르고 가벼움' }, { value: 'sonnet', label: 'Sonnet', hint: '균형' }, { value: 'opus', label: 'Opus', hint: '가장 정교하지만 느리고 비쌈' }];
 const ACCOUNT_ID = /^[\w.:@-]{1,128}$/;
 // The same bounds as the server's (orchestration/settings.js LIMITS).
 const BOUNDS = { maxActive: 16, keepDays: 365, compactMinK: 50, compactMaxK: 2000, capUsd: 100_000, devFolders: 16, projects: 64 };
@@ -99,7 +101,9 @@ function CompactRows({ value, onChange }: { value: OrchestrationSettings['compac
 function useAccounts() {
   const [status, setStatus] = useState<AgentAccounts | null>(null);
   useEffect(() => { let live = true; api<AgentAccounts>('agent-accounts/status').then(next => { if (live) setStatus(next); }, () => {}); return () => { live = false; }; }, []);
-  return AGENTS.flatMap(agent => (status?.agents[agent]?.accounts ?? []).filter(account => ACCOUNT_ID.test(account.id)).map(account => ({ agent, account, key: `${agent}:${account.id}` })));
+  // The server lists Grok Build's logins too (agent-accounts.js KEY_AGENTS); the shared type names only the first three.
+  const agents = status?.agents as Partial<Record<typeof AGENTS[number], { accounts: AgentAccount[] }>> | undefined;
+  return AGENTS.flatMap(agent => (agents?.[agent]?.accounts ?? []).filter(account => ACCOUNT_ID.test(account.id)).map(account => ({ agent, account, key: `${agent}:${account.id}` })));
 }
 const accountHint = (agent: typeof AGENTS[number], account: AgentAccount) => [agentNames[agent], accountDetail(account)].filter(Boolean).join(', ');
 // An account's name with its agent in front: three "CLI 로그인" rows say nothing until each says whose it is.
@@ -143,18 +147,23 @@ function RunnerAccessRows({ value, onChange }: { value: OrchestrationSettings['r
     onChange({ ...value, accounts: next.length === mine.length ? others : { ...others, [agent]: mine.filter(item => next.includes(item)) } });
   };
   return <>{providers.map(agent => <Fragment key={agent}>
-    <Row title={agentNames[agent]} hint="이 Provider의 러너를 허용합니다."><Switch label={`${agentNames[agent]} 허용`} checked={providerOn(agent)} onChange={on => setProvider(agent, on)} /></Row>
+    <Row title={agentNames[agent]} hint={agent === legacyAgent ? '레거시입니다. 오케스트레이터는 사용자가 Cursor를 지정할 때만 씁니다.' : '이 Provider의 러너를 허용합니다.'}><Switch label={`${agentNames[agent]} 허용`} checked={providerOn(agent)} onChange={on => setProvider(agent, on)} /></Row>
     {providerOn(agent) && accounts.filter(item => item.agent === agent).map(({ account, key }) => <Row key={key} title={account.label} hint={accountDetail(account)}>
       <Switch label={`${account.label} 허용`} checked={accountOn(agent, account.id)} onChange={on => setAccount(agent, account.id, on)} /></Row>)}
   </Fragment>)}</>;
 }
 
-const cleanModel = (text: string) => text.replace(/[^\w.[\]-]/g, '');
-// A Claude model as a choice of names; a value saved by hand (a full model id) is kept as one more choice.
-function ClaudeModel({ value, label, onChange }: { value: string; label: string; onChange(model: string): void }) {
-  const options = CLAUDE_MODELS.some(item => item.value === value) ? CLAUDE_MODELS : [...CLAUDE_MODELS, { value, label: value }];
-  return <Pick label={label} value={value} options={options} onChange={onChange} />;
+// A model is chosen from the Provider's own list (the chat's colors), and its Effort from the levels that model takes; nothing is typed.
+type OrchAgent = 'claude' | 'codex';
+function OrchModel({ agent, value, label, onChange }: { agent: OrchAgent; value: string; label: string; onChange(model: string, list: AgentModels | null): void }) {
+  const inherited = useContext(Inherited);
+  return <ModelSelect agent={agent} call={api} label={label} defaultLabel="기본 모델" locked={inherited || undefined} value={value} onChange={onChange} />;
 }
+function OrchEffort({ agent, model, value, label, onChange }: { agent: OrchAgent; model: string; value: string; label: string; onChange(effort: typeof EFFORTS[number]): void }) {
+  const inherited = useContext(Inherited);
+  return <EffortSelect agent={agent} call={api} label={label} only={EFFORTS} model={model} locked={inherited || undefined} value={value} onChange={effort => onChange(effort as typeof EFFORTS[number])} />;
+}
+const fit = (agent: OrchAgent, list: AgentModels | null, model: string, effort: typeof EFFORTS[number]) => fitEffort(agent, list, model, effort, EFFORTS) as typeof EFFORTS[number];
 // Both pages are dialogs, which cover the corner errors are shown in: what fails is said in the page itself.
 const Failure = ({ text }: { text: string }) => text ? <p className="setting-note orch-set-error" role="alert">{text}</p> : null;
 
@@ -163,7 +172,6 @@ export function OrchestrationSection({ settings, onChange }: { settings: Setting
   const value = settings.orchestration, set = (patch: Partial<OrchestrationSettings>) => onChange({ ...settings, orchestration: { ...value, ...patch } });
   const notify = (key: keyof OrchestrationSettings['notify'], title: string, hint: string) =>
     <Row title={title} hint={hint}><Switch label={title} checked={value.notify[key]} onChange={on => set({ notify: { ...value.notify, [key]: on } })} /></Row>;
-  const efforts = EFFORTS.map(effort => ({ value: effort, label: effortLabel(effort) }));
   return <>
     <Failure text={error} />
     <p className="setting-note">오케스트레이터마다 따로 바꿀 수 있습니다. 대시보드 오른쪽 위의 톱니바퀴를 누르세요.</p>
@@ -171,25 +179,24 @@ export function OrchestrationSection({ settings, onChange }: { settings: Setting
       {notify('needs', '확인 필요', '러너의 질문, 승인 요청, 프로젝트 추가 요청이 생겼을 때')}
       {notify('done', '작업 완료', '작업이 끝났을 때')}
       {notify('failed', '실패와 멈춤', '러너가 실패하거나 아래 시간 동안 아무 출력이 없을 때')}
-      <Row title="멈춤으로 보는 시간" hint="일하는 러너가 이 시간 동안 아무 출력이 없으면 멈춘 것으로 보고 알립니다. (2~120)"><Num label="멈춤으로 보는 시간" unit="분" value={value.stallMinutes} min={2} max={120} onCommit={stallMinutes => set({ stallMinutes })} /></Row>
+      <Row title="멈춤으로 보는 시간" hint="일하는 러너가 이 시간 동안 아무 출력이 없으면 알립니다. 실행 중인 도구가 있으면 3배까지 기다립니다. (2~120)"><Num label="멈춤으로 보는 시간" unit="분" value={value.stallMinutes} min={2} max={120} onCommit={stallMinutes => set({ stallMinutes })} /></Row>
       {notify('usage', '사용 한도', '사용 한도에 닿아 러너가 멈추거나 예약한 일을 실행하지 못했을 때')}
     </Group>
     <Group title="마무리"><FinishRows value={value.commit} onChange={commit => set({ commit })} /></Group>
+    {can('orch/rules') && <RulesGroup />}
     <Group title="새 오케스트레이터의 모델">
       <p className="setting-note">이미 만든 오케스트레이터는 그 대화의 입력창 아래에서 바꿉니다.</p>
       <Row title="AI 에이전트"><Pick label="AI 에이전트" value={value.model.agent} options={(['claude', 'codex'] as const).map(agent => ({ value: agent, label: agentNames[agent] }))} onChange={agent => set({ model: { ...value.model, agent: agent as 'claude' | 'codex', model: '' }, modelPicked: true })} /></Row>
-      <Row title="모델">{value.model.agent === 'claude' ? <ClaudeModel label="모델" value={value.model.model} onChange={model => set({ model: { ...value.model, model }, modelPicked: true })} />
-        : <Line label="모델" value={value.model.model} maxLength={100} placeholder="기본 모델" clean={cleanModel} onCommit={model => set({ model: { ...value.model, model }, modelPicked: true })} />}</Row>
-      <Row title="Effort" hint="높을수록 오래 생각하고 비용이 늘어납니다."><Pick label="Effort" value={value.model.effort} options={efforts} onChange={effort => set({ model: { ...value.model, effort: effort as typeof EFFORTS[number] }, modelPicked: true })} /></Row>
+      <Row title="모델"><OrchModel agent={value.model.agent} label="모델" value={value.model.model} onChange={(model, list) => set({ model: { ...value.model, model, effort: fit(value.model.agent, list, model, value.model.effort) }, modelPicked: true })} /></Row>
+      <Row title="Effort" hint="높을수록 오래 생각하고 비용이 늘어납니다."><OrchEffort agent={value.model.agent} model={value.model.model} label="Effort" value={value.model.effort} onChange={effort => set({ model: { ...value.model, effort }, modelPicked: true })} /></Row>
     </Group>
     <Group title="러너의 기본 모델">
       <p className="setting-note">오케스트레이터가 일에 맞는 모델을 따로 정하지 않을 때 씁니다.</p>
       {(['claude', 'codex'] as const).map(agent => {
-        const name = `${agentNames[agent]} 모델`, pick = (model: string) => set({ runnerModel: { ...value.runnerModel, [agent]: { ...value.runnerModel[agent], model } }, runnerModelPicked: true });
+        const name = `${agentNames[agent]} 모델`, mine = value.runnerModel[agent];
         return <Fragment key={agent}>
-          <Row title={name}>{agent === 'claude' ? <ClaudeModel label={name} value={value.runnerModel.claude.model} onChange={pick} />
-            : <Line label={name} value={value.runnerModel[agent].model} maxLength={100} placeholder="기본 모델" clean={cleanModel} onCommit={pick} />}</Row>
-          <Row title={`${agentNames[agent]} Effort`}><Pick label={`${agentNames[agent]} Effort`} value={value.runnerModel[agent].effort} options={efforts} onChange={effort => set({ runnerModel: { ...value.runnerModel, [agent]: { ...value.runnerModel[agent], effort: effort as typeof EFFORTS[number] } }, runnerModelPicked: true })} /></Row>
+          <Row title={name}><OrchModel agent={agent} label={name} value={mine.model} onChange={(model, list) => set({ runnerModel: { ...value.runnerModel, [agent]: { ...mine, model, effort: fit(agent, list, model, mine.effort) } }, runnerModelPicked: true })} /></Row>
+          <Row title={`${agentNames[agent]} Effort`}><OrchEffort agent={agent} model={mine.model} label={`${agentNames[agent]} Effort`} value={mine.effort} onChange={effort => set({ runnerModel: { ...value.runnerModel, [agent]: { ...mine, effort } }, runnerModelPicked: true })} /></Row>
         </Fragment>;
       })}
     </Group>

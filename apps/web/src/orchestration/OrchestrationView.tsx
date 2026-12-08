@@ -1,10 +1,10 @@
 // The orchestration mode's screen (docs/ORCHESTRATOR.md): the whole of it is the board of the orchestrator in front, every runner at once
-// (Dashboard.tsx). The orchestrator has no area of its own: its composer floats at the bottom centre, and its conversation rises over the board
+// (TopicBoard.tsx). The orchestrator has no area of its own: its composer floats at the bottom centre, and its conversation rises over the board
 // as glass while the pointer is near it or it has the focus, and otherwise fades to a faint trace. What waits on the user ("확인 필요") sits right
 // above the composer. A runner, a task or a project picked on the board or in the sidebar opens beside it. The conversation is the real chat
 // pane (ChatPane, `embed`), bound to ADE's internal project where the orchestrators' chats live. Below: the status bar. A phone shows the
 // conversation or the board at a time.
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
 import { ChatPane, type ChatCtx } from '../ChatPane';
 import type { DiffLayoutChoice, Settings } from '../Editor';
@@ -15,7 +15,8 @@ import { QuickInput, type QuickItem, type QuickRequest } from '../QuickInput';
 import type { Hub } from '../Workspace';
 import { TaskDetail } from './Board';
 import { askOrchestrator } from './Changes';
-import type { DetailOf } from './Dashboard';
+// What is open beside the topics: a runner's conversation, a task with its report, the reports, or a project.
+export type DetailOf = { kind: 'runner'; id: string } | { kind: 'task'; id: string; report?: string } | { kind: 'reports' } | { kind: 'project'; root: string };
 import { useLinger } from './motion';
 import { useFileChips, useLinkChips } from './chips';
 import { useChatCtx } from './chat-ctx';
@@ -25,7 +26,7 @@ import { useInbox } from './Inbox';
 import { NewOrchestrator } from './NewOrchestrator';
 import { openOrchConfig } from './OrchestratorList';
 import { ProjectDetail } from './ProjectPanel';
-import { TaskReports } from './ReportViewer';
+import { ReportCenter, TaskReports } from './ReportViewer';
 import { RunnerDrawer } from './RunnerDrawer';
 import { OrchStatusBar } from './StatusBar';
 import { StatusLine } from './StatusLine';
@@ -34,9 +35,10 @@ import { TopicView, firstTab, type TopicTab } from './TopicView';
 import { useSeen, useTopicRecords } from './topics-data';
 import { buildTopics } from './topics';
 import { orchBack } from './remote';
-import { boardFailure, closeProject as closeProjectOf, pickTask, refreshOrchestration, useBoard, useOrchView, type BoardRunner, type OrchState, type Orchestrator } from './store';
+import { boardFailure, closeProject as closeProjectOf, pickTask, refreshOrchestration, useBoard, useOrchView, OPEN_REPORT_EVENT, type BoardRunner, type ReportLink, type OrchState, type Orchestrator } from './store';
 import './orchestration.css';
 import './topics.css';
+import type { ChatAgent } from '../api';
 
 // One orchestrator's conversation. Its props stay the same while the board changes, so a board update does not render the chat again.
 // Floating (not on a phone), it keeps an empty slot above its composer that the screen fills with "확인 필요" through a portal.
@@ -50,15 +52,16 @@ const OrchChat = memo(function OrchChat({ item, shown, focused, visible, ctx, fl
 
 type Props = {
   active: boolean; hub: Hub; state: OrchState | null; error: string; selected: string; onSelect(id: string): void;
-  settings: Settings; setSettings: Dispatch<SetStateAction<Settings>>; onOpenSettings(agent?: 'claude' | 'codex' | 'cursor'): void; report(cause: unknown): void;
+  settings: Settings; setSettings: Dispatch<SetStateAction<Settings>>; onOpenSettings(agent?: ChatAgent): void; report(cause: unknown): void;
+  headerTools: ReactNode;
   // The folders the user's projects are in (the open and recent ones), offered when an orchestrator is made.
   projects: { root: string; name: string }[];
   // "ADE 모드에서 열기": the runner's project is opened and its chat gets a tab there.
-  onOpenRunner(runner: { root: string; chatId: string; agent: 'claude' | 'codex' | 'cursor'; cwd: string }): void;
+  onOpenRunner(runner: { root: string; chatId: string; agent: ChatAgent; cwd: string }): void;
 };
 
 const UNREAD_SHOW_MS = 20000; // how long a new answer stays clear when the user is not looking (15 to 30 s)
-export const OrchestrationView = memo(function OrchestrationView({ active, hub, state, error, selected, onSelect, settings, setSettings, onOpenSettings, report, projects, onOpenRunner }: Props) {
+export const OrchestrationView = memo(function OrchestrationView({ active, hub, state, error, selected, onSelect, settings, setSettings, onOpenSettings, report, projects, onOpenRunner, headerTools }: Props) {
   const homeId = state?.homeId ?? '', list = useMemo(() => (state?.orchestrators ?? []).filter(item => !item.archivedAt), [state]);
   const current = list.find(item => item.id === selected) ?? list[0];
 
@@ -103,7 +106,14 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const closeTopic = useCallback(() => setOpened(null), []);
   const open = detail && detail.orchId === current?.id ? detail.of : null;
   const readRunner = useCallback((id: string) => { if (current) setDetail({ orchId: current.id, of: { kind: 'runner', id } }); }, [current?.id]);
-  const openTask = useCallback((id: string) => { if (current) { setDetail({ orchId: current.id, of: { kind: 'task', id } }); pickTask(current.id, id); } }, [current?.id]);
+  const openTask = useCallback((id: string, report?: string) => { if (current) { setDetail({ orchId: current.id, of: { kind: 'task', id, report } }); pickTask(current.id, id); } }, [current?.id]);
+  const openReports = useCallback(() => { if (current) setDetail(now => now?.orchId === current.id && now.of.kind === 'reports' ? null : { orchId: current.id, of: { kind: 'reports' } }); }, [current?.id]);
+  // "보고서 보기" in the conversation (ChatPane NoticeCard): the task opens with its reports, the newest first.
+  useEffect(() => {
+    const open = (event: Event) => { const link = (event as CustomEvent<ReportLink>).detail; if (!link || link.orchId !== current?.id) return; const first = board?.reports.filter(item => item.taskId === link.taskId).sort((a, b) => b.updatedAt - a.updatedAt)[0]; openTask(link.taskId, first?.id); setFocusIn(false); setPane('board'); };
+    addEventListener(OPEN_REPORT_EVENT, open);
+    return () => removeEventListener(OPEN_REPORT_EVENT, open);
+  }, [current?.id, board, openTask]);
   const closeDetail = useCallback(() => { setDetail(null); if (current) closeProjectOf(current.id); }, [current?.id]);
   // The sidebar picks a task or a project (store.ts): it opens beside the board. Only a pick made now does; the one remembered from before does not.
   const view = useOrchView(), seen = useRef(view);
@@ -118,7 +128,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const task = open?.kind === 'task' && board ? board.tasks.find(item => item.id === open.id) : undefined;
   const project = open?.kind === 'project' && board ? board.projects.find(item => item.root === open.root) : undefined;
   // What was open stays a moment after it closes, fading out (motion.ts).
-  const panel = runner ? { kind: 'runner' as const, runner } : task ? { kind: 'task' as const, task } : project ? { kind: 'project' as const, project } : null;
+  const panel = runner ? { kind: 'runner' as const, runner } : open?.kind === 'reports' && board ? { kind: 'reports' as const } : task ? { kind: 'task' as const, task } : project ? { kind: 'project' as const, project } : null;
   const lastPanel = useRef(panel); if (panel) lastPanel.current = panel;
   const linger = useLinger(Boolean(panel)), showPanel = panel ?? (linger.shown ? lastPanel.current : null);
   const openInAde = useCallback((item: BoardRunner) => { setDetail(null); onOpenRunner({ root: item.root, chatId: item.chatId, agent: item.agent, cwd: item.cwd }); }, [onOpenRunner]);
@@ -165,12 +175,24 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   }, [active, panel?.kind, closeDetail]);
 
   // What the screen asks of the orchestrator in the user's words (merging a task's changes): sent in its conversation as if typed.
-  const chatId = current?.chatId, ask = useCallback((text: string) => { if (chatId) askOrchestrator(chatId, text); }, [chatId]);
+  const chatId = current?.chatId, ask = useCallback((text: string) => { if (chatId) { askOrchestrator(chatId, text); setFocusIn(true); } }, [chatId]);
   // ---- the floating conversation: it rises, as glass, only when the user clicks into it (the composer, the model or effort controls): the pointer passing over it does nothing ----
   const floating = !mobile, body = useRef<HTMLDivElement>(null), talk = useRef<HTMLDivElement>(null);
   // The body is there only once there is an orchestrator to show (it is not on the first paint after a load): the listener waits for it.
+  // Open (risen glass) is a state of its own, not "the keyboard focus is inside": a click on the text moves the focus to the page, and that must not close it.
+  // It opens on a click in the conversation or a Tab into it (a focus the pane gave itself, at start or when an orchestrator is picked, does not count), and closes on a click on the board or Esc.
   const [focusIn, setFocusIn] = useState(false);
   const engaged = focusIn || (floating && !hasBoard);
+  const lastInput = useRef(0);
+  useEffect(() => {
+    if (!floating) return;
+        const outside = (event: PointerEvent) => { if (!(event.target as HTMLElement | null)?.closest?.('.orch-talk, .orch-drawer, .orch-drawer-backdrop, dialog, [role=menu], [role=dialog], .tooltip')) setFocusIn(false); };
+    const esc = (event: KeyboardEvent) => { if (event.key === 'Tab') lastInput.current = Date.now(); if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented && !document.querySelector('.quick-backdrop, dialog[open]') && !(event.target as HTMLElement | null)?.closest?.('.orch-talk')) setFocusIn(false); };
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', esc, true);
+    return () => { document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', esc, true); };
+  }, [floating]);
+  const fold = useCallback(() => { setFocusIn(false); const inside = talk.current?.contains(document.activeElement); if (inside) (document.activeElement as HTMLElement).blur(); }, []);
   // An answer that arrived while the user looked elsewhere (measured: a finished task's report sat at 24% under the board, unread) stays clear,
   // its last lines over the board, until the user comes to the conversation.
   const [unread, setUnread] = useState(false), wasBusy = useRef(false), engagedNow = useRef(engaged);
@@ -222,13 +244,17 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const watching = !can('orch/create'), nothing = watching && Boolean(state) && !list.length;
   const status = current && <StatusLine orch={current} board={board} topics={topics} inbox={inbox} settings={settings} onOpen={openTopic} onHome={closeTopic} />;
   return <section className="orch" hidden={!active} aria-label="오케스트레이션" data-feedback-region="오케스트레이션" style={{ '--chat-font': `${settings.chatFontSize}px` } as React.CSSProperties}>
-    {mobile && <header className="orch-mhead">
+    {mobile ? <header className="orch-mhead">
       <IconButton icon="panelLeft" className="bar-icon mobile-menu" label="오케스트레이터 목록" tip="header" onClick={() => setDrawer(open => !open)} />
       <strong className="orch-mhead-title">{current?.title ?? '오케스트레이션'}</strong>
       {panes && current && <span className="orch-mtabs" role="tablist" aria-label="화면">
         <button type="button" role="tab" aria-selected={shownPane === 'talk'} onClick={() => setPane('talk')}>대화</button>
         <button type="button" role="tab" aria-selected={shownPane === 'board'} onClick={() => setPane('board')}>보드{current.needs > 0 && <em className="mode-count" aria-label={`확인 필요 ${current.needs}개`}>{current.needs}</em>}</button>
       </span>}
+      {headerTools}
+    </header> : <header className="tabbar orch-topbar" data-feedback-region="상단 바">
+      <span className="drag-space" />
+      {headerTools}
     </header>}
     {!state && !error && <div className="orch-empty" role="status"><span>오케스트레이션을 불러오는 중이에요</span></div>}
     {error && state && <div className="orch-fail" role="alert"><span>최신 내용을 불러오지 못했어요. 지금 보이는 것은 이전 내용이에요.</span><button type="button" className="secondary" onClick={() => void refreshOrchestration()}>다시 시도</button></div>}
@@ -243,15 +269,18 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
           : <TopicBoard orch={current} board={board} failure={boardFailure(current.id)} topics={topics} inbox={inbox} settings={settings} onOpen={openTopic} onTask={openTask} onRunner={readRunner} onSettings={() => openOrchConfig(current.id)} report={report} />)}
       </div>
       <div ref={talk} className="orch-talk" data-agent={current?.agent}
-        onFocus={() => setFocusIn(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusIn(false); }}>
+        onPointerDownCapture={() => setFocusIn(true)} onFocus={() => { if (Date.now() - lastInput.current < 400) setFocusIn(true); }}
+        onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing && engaged && hasBoard && !document.querySelector('.quick-backdrop') && !(event.target as HTMLElement).closest('[role=menu], [role=dialog], dialog')) setFocusIn(false); }}>
         {list.filter(item => shown.includes(item.id)).map(item => <OrchChat key={item.id} item={item} shown={item.id === current?.id} focused={active && item.id === current?.id && !runner} visible={active && item.id === current?.id} ctx={ctx} floating={floating} />)}
+        {floating && hasBoard && engaged && <IconButton icon="chevronDown" className="orch-talk-fold" label="접기" keys="Esc" onClick={fold} />}
       </div>
       {floating && slot && status && createPortal(status, slot)}
       {showPanel?.kind === 'runner' && current && <RunnerDrawer key={showPanel.runner.id} orchId={current.id} runner={showPanel.runner} hub={hub} active={active} settings={settings} onSettingsChange={setAll} onOpenSettings={onOpenSettings} pick={pick} report={report} onOpenInAde={openInAde} onClose={closeDetail} leaving={!panel} />}
       {showPanel && showPanel.kind !== 'runner' && board && <>
         <div className="orch-drawer-backdrop" aria-hidden="true" data-leaving={!panel || undefined} onClick={closeDetail} />
-        <aside className="orch-drawer orch-panel" role="complementary" aria-label={showPanel.kind === 'task' ? '작업 상세' : '프로젝트 상세'} data-leaving={!panel || undefined} inert={!panel || undefined}>
-          {showPanel.kind === 'task' ? <TaskDetail key={showPanel.task.id} board={board} task={showPanel.task} onRunner={readRunner} onClose={closeDetail} ask={ask}><TaskReports board={board} task={showPanel.task} home={home} settings={settings} onDiffLayout={setDiffLayout} /></TaskDetail>
+        <aside className="orch-drawer orch-panel" role="complementary" aria-label={showPanel.kind === 'task' ? '작업 상세' : showPanel.kind === 'reports' ? '보고서 모음' : '프로젝트 상세'} data-leaving={!panel || undefined} inert={!panel || undefined}>
+          {showPanel.kind === 'reports' ? <ReportCenter board={board} onOpen={(taskId, reportId) => openTask(taskId, reportId || undefined)} onClose={closeDetail} />
+            : showPanel.kind === 'task' ? <TaskDetail key={showPanel.task.id} board={board} task={showPanel.task} onRunner={readRunner} onClose={closeDetail} ask={ask}><TaskReports board={board} task={showPanel.task} focus={open?.kind === 'task' ? open.report : undefined} home={home} settings={settings} onDiffLayout={setDiffLayout} /></TaskDetail>
             : <ProjectDetail key={showPanel.project.root} board={board} project={showPanel.project} onClose={closeDetail} report={report} />}
         </aside>
       </>}

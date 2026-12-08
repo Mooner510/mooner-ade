@@ -26,7 +26,7 @@ import { useWindowAttention } from './window-attention';
 import { toast } from './toast';
 import type { PaletteEntry, PaletteHost } from './palette';
 import { AppUpdate } from './AppUpdate';
-import { onPluginChatOpen, onPluginNotice, onPluginsOpen, type PluginChatNotice } from './PluginSettings';
+import { onPluginChatOpen, onPluginNotice, onPluginsOpen, usePluginUpdateCount, type PluginChatNotice } from './PluginSettings';
 import { AppVersion, Modal } from './views';
 import { CacheTimer } from './Panes';
 import { Splash } from './Splash';
@@ -68,8 +68,9 @@ import { SchedulerView, newCommand } from './scheduler/SchedulerView';
 import { SchedulerList } from './scheduler/SchedulerList';
 import { QuickBar, schedPaletteEntries, WidgetLayer } from './scheduler/QuickRun';
 import { ConfirmHost } from './scheduler/RunControl';
-import { onSchedChanged, schedEditable, schedHere, useScheduler } from './scheduler/store';
+import { onSchedChanged, schedEditable, schedHere, unseenOf, useScheduler } from './scheduler/store';
 import { edgeHaptic, haptic, hapticTarget, setHapticEnabled } from './haptic';
+import type { ChatAgent } from './api';
 // Opened on demand, so they are loaded then and not with the first screen (a phone gets every file over a slow link).
 const SettingsModal = lazy(() => import('./Settings').then(module => ({ default: module.SettingsModal })));
 const Tutorial = lazy(() => import('./Tutorial').then(module => ({ default: module.Tutorial })));
@@ -156,7 +157,7 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       // …and the scheduler's (its Commands, what runs, the schedules): any window may have a run button somewhere.
       if (message.type === 'sched/changed') { onSchedChanged(message); return; }
       if (message.type === 'usage/changed') {
-        if ((message.provider === 'claude' || message.provider === 'codex') && typeof message.account === 'string') refreshUsageMeters(message.provider, message.account);
+        if ((message.provider === 'claude' || message.provider === 'codex' || message.provider === 'cursor' || message.provider === 'grok') && typeof message.account === 'string') refreshUsageMeters(message.provider, message.account);
         return;
       }
       // …and changed settings (local server `settings/patch`, `orch/settings/set`): they apply at once, and the next save writes them back unchanged.
@@ -297,6 +298,7 @@ function ProjectMenu({ target, handle, onPickFile, onClose }: { target: ProjectM
   const [list, setList] = useState<IdeList | null>(null);
   useEffect(() => {
     let live = true;
+    if (isRemote) return; // this computer's editors and file manager open out of sight of a remote device
     ideList().then(value => { if (live) setList(value); }, () => { if (live) setList({ ides: [], fileManager: '파일 관리자' }); });
     return () => { live = false; };
   }, []);
@@ -308,9 +310,9 @@ function ProjectMenu({ target, handle, onPickFile, onClose }: { target: ProjectM
   useFitMenu(ref, target.x, target.y);
   return <><button className="context-dismiss" aria-label="메뉴 닫기" onClick={onClose} onContextMenu={event => { event.preventDefault(); onClose(); }} />
     <div ref={ref} className="menu tab-menu" role="menu" aria-label={`${shortName(target.root)} 메뉴`} onKeyDown={menuKeys(ref, onClose)}>
-      <button role="menuitem" onClick={() => open('files')}><Icon name="folderOpen" size={14} /><span className="menu-label">{list ? `${list.fileManager}에서 폴더 열기` : '폴더 열기'}</span></button>
+      {!isRemote && <button role="menuitem" onClick={() => open('files')}><Icon name="folderOpen" size={14} /><span className="menu-label">{list ? `${list.fileManager}에서 폴더 열기` : '폴더 열기'}</span></button>}
       {item('fileOpen', '파일 열기…', onPickFile)}
-      {(!list || ides.length > 0) && <>
+      {!isRemote && (!list || ides.length > 0) && <>
         <hr />
         {ides.map(ide => <button key={ide.id} role="menuitem" onClick={() => open(ide.id)}><IdeIcon ide={ide} size={14} /><span className="menu-label">{ide.label}에서 열기</span></button>)}
         {!list && <button role="menuitem" disabled>편집기를 찾는 중…</button>}
@@ -348,11 +350,11 @@ function TabMenu({ target, tabs, handle, onClose }: { target: TabMenuTarget; tab
 // The feedback inbox is global, so it also opens from the screen with no project (the workspace has its own copy in its right panel).
 // ponytail: window.prompt/confirm stand in for the workspace's quick dialogs; no AI screen context without a project.
 const plainAsk = { input: async (title: string, initial = '') => window.prompt(title, initial), confirm: async (message: string) => window.confirm(message) };
-function WelcomeFeedback({ settings, setSettings, open, setOpen }: { settings: Settings; setSettings: Dispatch<SetStateAction<Settings>>; open: boolean; setOpen: Dispatch<SetStateAction<boolean>> }) {
+function WelcomeFeedback({ settings, setSettings, open, setOpen, inHeader = false }: { settings: Settings; setSettings: Dispatch<SetStateAction<Settings>>; open: boolean; setOpen: Dispatch<SetStateAction<boolean>>; inHeader?: boolean }) {
   const [wide, setWide] = useState(false), { capture } = useFeedback();
   const fail = (cause: unknown) => pushError('shell', errorText(cause));
   return <>
-    <button type="button" className="bar-button welcome-feedback-button" title="피드백 요청" aria-label="피드백 요청" aria-pressed={open} onClick={() => setOpen(value => !value)}><Icon name="feedback" /></button>
+    <button type="button" className={inHeader ? 'bar-button' : 'bar-button welcome-feedback-button'} title="피드백 요청" aria-label="피드백 요청" aria-pressed={open} onClick={() => setOpen(value => !value)}><Icon name="feedback" /></button>
     {open && <aside className={`right-panel welcome-feedback feedback-side ${wide ? 'wide' : ''}`} aria-label="피드백 요청">
       <FeedbackPanel ask={plainAsk} fail={fail} wide={wide} toggleWide={() => setWide(value => !value)} onClose={() => setOpen(false)} aiContext={async () => undefined} aiModel={settings.feedbackAiModel} aiEffort={settings.feedbackAiEffort} onAiChange={patch => setSettings(previous => ({ ...previous, ...patch }))} />
     </aside>}
@@ -369,12 +371,12 @@ function Shell() {
   const clearFileRequest = useCallback((request: { path: string; location: FileLocation }) => {
     setRequestedFile(previous => previous === request ? undefined : previous);
   }, []);
-  const [requestedChat, setRequestedChat] = useState<{ root: string; id: string; agent: 'claude' | 'codex' | 'cursor'; cwd: string }>();
+  const [requestedChat, setRequestedChat] = useState<{ root: string; id: string; agent: ChatAgent; cwd: string }>();
   const clearChatRequest = useCallback((request: { id: string }) => setRequestedChat(previous => previous?.id === request.id ? undefined : previous), []);
   const [recent, setRecent] = useState<Recent[]>([]), [picker, setPicker] = useState(false);
   // splash: the launch animation, on every start once onboarded and when the tour ends.
   const [splash, setSplash] = useState(false);
-  const [settings, setSettings] = useState<Settings>(defaultSettings), [settingsOpen, setSettingsOpen] = useState<false | 'default' | 'plugins' | 'claude' | 'codex' | 'cursor'>(false), [changelogOpen, setChangelogOpen] = useState(false), [usageOpen, setUsageOpen] = useState(false), [remotePcOpen, setRemotePcOpen] = useState(false), [changelogUnread, setChangelogUnread] = useState(hasUnreadChangelog), [animTip, setAnimTip] = useState(false);
+  const [settings, setSettings] = useState<Settings>(defaultSettings), [settingsOpen, setSettingsOpen] = useState<false | 'default' | 'plugins' | ChatAgent>(false), [changelogOpen, setChangelogOpen] = useState(false), [usageOpen, setUsageOpen] = useState(false), [remotePcOpen, setRemotePcOpen] = useState(false), [changelogUnread, setChangelogUnread] = useState(hasUnreadChangelog), [animTip, setAnimTip] = useState(false);
   const settingsRef = useRef(settings); settingsRef.current = settings;
   const touringRef = useRef(false);
   // The first time the window leaves the foreground, say that animations pause and where to keep them running.
@@ -434,7 +436,7 @@ function Shell() {
   // The scheduler is the third screen (docs/SCHEDULER.md); a device that may not read it stays on the others.
   const mode = settings.appMode === 'orchestration' ? (orchHere ? 'orchestration' : 'ade') : settings.appMode === 'scheduler' ? (schedHere ? 'scheduler' : 'ade') : 'ade';
   const orchestrating = mode === 'orchestration', scheduling = mode === 'scheduler', modes = orchHere || schedHere;
-  const sched = useScheduler(booted && schedHere);
+  const sched = useScheduler(booted && schedHere), schedNeeds = unseenOf(sched.state);
   const [schedSelected, setSchedSelected] = useState(() => { try { return localStorage.getItem('ade-sched-selected') ?? ''; } catch { return ''; } });
   const selectSched = useCallback((id: string) => { setSchedSelected(id); try { localStorage.setItem('ade-sched-selected', id); } catch { /* private mode */ } }, []);
   const schedSeen = useRef(false); if (scheduling) schedSeen.current = true;
@@ -640,7 +642,7 @@ function Shell() {
   const cloneProject = useCallback((url: string, parent: string, name: string) => openEntry('project/clone', name ? { url, parent, name } : { url, parent }), []);
   const createProject = useCallback((name: string, parent: string, git: boolean) => openEntry('project/create', { name, parent, git }), []);
   // A runner taken out of the orchestration mode: its project is opened like any other, and its chat (which runs on, tab or no tab) gets a tab there.
-  async function openRunner(runner: { root: string; chatId: string; agent: 'claude' | 'codex' | 'cursor'; cwd: string }) {
+  async function openRunner(runner: { root: string; chatId: string; agent: ChatAgent; cwd: string }) {
     try {
       const opened = await api<{ id: string; root: string }>('project/open', { path: runner.root });
       const existing = entriesRef.current.find(entry => entry.id === opened.id || entry.root === opened.root), root = existing?.root ?? opened.root;
@@ -770,7 +772,8 @@ function Shell() {
   const paletteHost = useMemo<PaletteHost>(() => ({ entries: () => paletteEntries.current() }), []);
   // "(2) 무너에이드" and the taskbar while tabs need you (window-attention.ts).
   useEffect(() => setHapticEnabled(settings.hapticFeedback !== false), [settings.hapticFeedback]); // trackpad haptics (haptic.ts)
-  useWindowAttention(Object.values(status).reduce((sum, item) => sum + item.attention, 0), settings.attentionBadge);
+  // The window title and the Dock count what waits across ADE: chats and terminals, the orchestrators' questions and unread reports, the scheduler's results.
+  useWindowAttention(Object.values(status).reduce((sum, item) => sum + item.attention, 0) + (orchHere ? orchNeeds : 0) + (schedHere ? schedNeeds : 0), settings.attentionBadge);
   // Stable, like the others: an inline arrow was new on every render and made every project's memo(Workspace) render again.
   const openUsage = useCallback(() => setUsageOpen(true), []), openRemotePc = useCallback(() => setRemotePcOpen(true), []);
   useEffect(() => onPluginsOpen(onOpenPlugins), [onOpenPlugins]);
@@ -836,6 +839,8 @@ function Shell() {
   const finishTour = (skipped?: boolean) => { if (skipped) setSkippedTour(true); setSplash(true); setTimeout(() => setSettings(previous => ({ ...previous, onboarded: true, tourVersion: TOUR_VERSION, ...(skipped ? {} : { gitTipPending: false }) })), 450); };
   const tutorial = <>{touring && <Suspense fallback={null}><Tutorial settings={settings} onSettings={setSettings} setup={!onboardedOnce.current} onDone={finishTour} /></Suspense>}{splash && <Splash onDone={() => setSplash(false)} />}</>;
   // Keys on the screen with no project: no Workspace is mounted to listen, so this one runs the keys that need no project (and its palette lists only those).
+  const pluginUpdates = usePluginUpdateCount();
+  const [orchFeedback, setOrchFeedback] = useState(false);
   const [welcomeFeedback, setWelcomeFeedback] = useState(false), [welcomeQuick, setWelcomeQuick] = useState<{ key: number; request: QuickRequest } | null>(null);
   const welcomeCommands = useRef<Command[]>([]);
   const openWelcomePalette = async () => {
@@ -916,19 +921,19 @@ function Shell() {
       {modes && (compact
         ? <div className="mode-switch mode-switch-compact">
           {mode !== 'ade' && <IconButton icon="layers" label="ADE 모드로" onClick={() => setMode('ade')} />}
-          {orchHere && !orchestrating && <IconButton icon="hub" label="오케스트레이션 모드로" dot={orchNeeds > 0} onClick={() => setMode('orchestration')} />}
-          {schedHere && !scheduling && <IconButton icon="clock" label="스케줄러로" onClick={() => setMode('scheduler')} />}
+          {orchHere && !orchestrating && <IconButton icon="hub" label={orchNeeds ? `오케스트레이션 모드로, 확인 필요 ${orchNeeds}개` : '오케스트레이션 모드로'} count={orchNeeds} onClick={() => setMode('orchestration')} />}
+          {schedHere && !scheduling && <IconButton icon="clock" label={schedNeeds ? `스케줄러로, 확인 필요 ${schedNeeds}개` : '스케줄러로'} count={schedNeeds} onClick={() => setMode('scheduler')} />}
         </div>
         : <div className="mode-switch" role="tablist" aria-label="모드">
           {/* Three screens do not fit as words in the sidebar: the one in front is named, the others are their icons (named on hover). */}
           <button type="button" role="tab" aria-selected={mode === 'ade'} aria-label="ADE" data-tip="ADE" onClick={() => setMode('ade')}><Icon name="layers" size={14} />{(mode === 'ade' || !(orchHere && schedHere)) && <span className="mode-label">ADE</span>}</button>
           {orchHere && <button type="button" role="tab" aria-selected={orchestrating} aria-label="오케스트레이션" data-tip="오케스트레이션" onClick={() => setMode('orchestration')}><Icon name="hub" size={14} />{(orchestrating || !schedHere) && <span className="mode-label">오케스트레이션</span>}{orchNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${orchNeeds}개`}>{orchNeeds}</em>}</button>}
-          {schedHere && <button type="button" role="tab" aria-selected={scheduling} aria-label="스케줄러" data-tip="스케줄러" onClick={() => setMode('scheduler')}><Icon name="clock" size={14} />{(scheduling || !orchHere) && <span className="mode-label">스케줄러</span>}</button>}
+          {schedHere && <button type="button" role="tab" aria-selected={scheduling} aria-label="스케줄러" data-tip="스케줄러" onClick={() => setMode('scheduler')}><Icon name="clock" size={14} />{(scheduling || !orchHere) && <span className="mode-label">스케줄러</span>}{schedNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${schedNeeds}개`}>{schedNeeds > 99 ? '99+' : schedNeeds}</em>}</button>}
         </div>)}
       <div className={`projects-head${scheduling ? ' sched-head' : ''}`}>
         {!compact && <strong>{orchestrating ? '오케스트레이터' : scheduling ? 'Command' : '프로젝트'}</strong>}<span className="spacer" />
         {!compact && (scheduling ? schedEditable && <IconButton icon="plus" label="새 Command" onClick={newCommand} /> : orchestrating
-          ? <><IconButton icon="settings" label="설정" keys={showAppKey(appKeysOf(settings), 'settings')} onClick={() => { setSettingsAt(orchSettingsHere ? 'orchestration' : 'appearance'); setSettingsOpen('default'); }} />{can('orch/create') && <IconButton icon="plus" label="새 오케스트레이터" onClick={newOrchestrator} />}</>
+          ? can('orch/create') && <IconButton icon="plus" label="새 오케스트레이터" onClick={newOrchestrator} />
           : <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />)}
         <IconButton icon={compact ? 'chevronsRight' : 'chevronsLeft'} label={`사이드바 ${compact ? '펼치기' : '접기'}`} keys={showAppKey(appKeysOf(settings), 'toggleProjects')} onClick={() => setCompact(value => !value)} />
       </div>
@@ -976,7 +981,7 @@ function Shell() {
           if (compact) return <div key={entry.root} role="treeitem" aria-selected={selected} {...treeItem(`p:${entry.root}`, 1)} className={`rail-item ${selected ? 'active' : ''} ${projectDrag === entry.root ? 'project-dragging' : ''} ${projectDrop?.root === entry.root ? `project-drop-${projectDrop.after ? 'after' : 'before'}` : ''}`} title={hint} {...projectSource} {...projectTarget} onContextMenu={openProjectMenu}
             onClick={() => setActiveRoot(entry.root)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') setActiveRoot(entry.root); else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) openProjectMenu(event); }} onAuxClick={event => { if (event.button === 1) void closeProject(entry.root); }}>
             <span className="rail-initial">{initials(name)}</span>
-            {asking ? <span className="question-alert rail-alert" role="img" aria-label="응답 필요"><Icon name="alert" size={15} /></span> : item.attention > 0 ? <i className="rail-dot attn" aria-label="확인 필요" /> : null}
+            {asking ? <span className="question-alert rail-alert" role="img" aria-label="응답 필요"><Icon name="alert" size={15} /></span> : item.attention > 0 ? <em className="attn-count" aria-label={`확인 필요 ${item.attention}개`}>{item.attention > 99 ? '99+' : item.attention}</em> : null}
           </div>;
           return <section key={entry.root} className={`folder ${selected ? 'active' : ''} ${projectDrag === entry.root ? 'project-dragging' : ''} ${projectDrop?.root === entry.root ? `project-drop-${projectDrop.after ? 'after' : 'before'}` : ''}`} {...projectTarget}>
             <div role="treeitem" aria-expanded={open} aria-selected={selected} {...treeItem(`p:${entry.root}`, 1)} className="folder-head" {...projectSource} onContextMenu={openProjectMenu}
@@ -984,7 +989,7 @@ function Shell() {
               <button className="folder-chevron" tabIndex={-1} aria-label={open ? `${name} 접기` : `${name} 펼치기`} onClick={event => { event.stopPropagation(); setFolded(previous => { const next = new Set(previous); if (!next.delete(entry.root)) next.add(entry.root); return next; }); }}><Icon name={open ? 'chevronDown' : 'chevronRight'} size={13} /></button>
               <span className="folder-icon"><Icon name="folder" size={15} /></span>
               <span className="folder-name" data-tip-overflow="">{name}</span>
-              {asking ? <span className="question-alert" role="img" aria-label="응답 필요" title="질문, 승인 대기"><Icon name="alert" size={15} /></span> : item.attention > 0 && <i className="attn-dot" aria-label="확인 필요" title={`확인이 필요한 터미널 ${item.attention}개`} />}
+              {asking ? <span className="question-alert" role="img" aria-label="응답 필요" title="질문, 승인 대기"><Icon name="alert" size={15} /></span> : item.attention > 0 && <em className="attn-count" aria-label={`확인 필요 ${item.attention}개`} title={`확인이 필요한 탭 ${item.attention}개`}>{item.attention > 99 ? '99+' : item.attention}</em>}
               <span className="folder-actions">
                 <button tabIndex={-1} aria-label={`${name}에 새 탭`} title={`새 터미널 탭 (${showAppKey(appKeysOf(settings), 'newTab')})`} onClick={event => { event.stopPropagation(); setActiveRoot(entry.root); owner()?.newTab(); }}><Icon name="plus" size={14} /></button>
                 <button tabIndex={-1} aria-label={`${name} 프로젝트 닫기`} onClick={event => { event.stopPropagation(); void closeProject(entry.root, true); }}><Icon name="x" size={14} /></button>
@@ -1115,8 +1120,13 @@ function Shell() {
         requestedFile={requestedFile?.root === entry.root ? requestedFile : undefined} onOpenExternalFile={openExternalFile}
         onFileOpened={clearFileRequest} requestedChat={requestedChat?.root === entry.root ? requestedChat : undefined} onChatOpened={clearChatRequest}
         onLegacySettings={onLegacySettings} onStatus={onStatus} onFailed={onFailed} onOpenSettings={onOpenSettings} onOpenUsage={openUsage} onOpenRemotePc={canRemotePc ? openRemotePc : undefined} onOpenPlugins={onOpenPlugins} onAgentAlert={onAgentAlert} paletteHost={paletteHost} />)}
-      {orchHere && (orchestrating || orchSeen.current) && <Suspense fallback={orchestrating ? <p role="status" className="remote-boot">오케스트레이션 화면을 불러오는 중…</p> : null}><OrchestrationView active={orchestrating} hub={hub} state={orch.state} error={orch.error} selected={orchSelected} onSelect={selectOrch} settings={settings} setSettings={setSettings} onOpenSettings={onOpenSettings} report={orchReport} projects={orchProjects} onOpenRunner={onOpenRunner} /></Suspense>}
-      {orchHere && orchestrating && <ErrorCorner scope="orchestration" />}
+      {orchHere && (orchestrating || orchSeen.current) && <Suspense fallback={orchestrating ? <p role="status" className="remote-boot">오케스트레이션 화면을 불러오는 중…</p> : null}><OrchestrationView active={orchestrating} hub={hub} state={orch.state} error={orch.error} selected={orchSelected} onSelect={selectOrch} settings={settings} setSettings={setSettings} onOpenSettings={onOpenSettings} report={orchReport} projects={orchProjects} onOpenRunner={onOpenRunner} headerTools={orchestrating && <div className="bar-tools" role="group" aria-label="패널과 설정">
+          <WelcomeFeedback settings={settings} setSettings={setSettings} open={orchFeedback} setOpen={setOrchFeedback} inHeader />
+          {canRemotePc && <IconButton icon="laptop" tip="header" label="다른 PC에 접속" className="bar-icon" onClick={openRemotePc} />}
+          <ErrorCorner scope="orchestration" inHeader />
+          <IconButton icon="chart" tip="header" label="사용 기록" className="bar-icon" onClick={openUsage} />
+          <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : '설정'} count={pluginUpdates} keys={showAppKey(appKeysOf(settings), 'settings')} className="bar-icon" onClick={onOpenSettings} />
+        </div>} /></Suspense>}
       {schedHere && (scheduling || schedSeen.current) && <SchedulerView active={scheduling} state={sched.state} error={sched.error} selected={schedSelected} onSelect={selectSched} projects={entries.map(entry => entry.root)} />}
       {schedHere && scheduling && <ErrorCorner scope="scheduler" />}
       <div id="worktree-merge-notices" className="wt-merge-notices" />

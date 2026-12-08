@@ -2,11 +2,11 @@ import { appKey, appKeyDefs, appKeysOf, combosOverlap, defaultKeys, keymaps, sho
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { api } from './api';
 import { edgeHaptic, haptic, hapticSupported, hapticTarget } from './haptic';
-import { agentNames, chatStatusLayout, defaultSettings, restoreDefaultSettings, statusLayout, terminalFontStack, usageHue, type Settings } from './Editor';
+import { agentNames, legacyAgent, chatStatusLayout, defaultSettings, restoreDefaultSettings, statusLayout, terminalFontStack, usageHue, type Settings } from './Editor';
 import { APP_THEMES, themeById, type ThemeId } from './themes';
 import { dialogYRange, windowBarHeight } from './window-chrome';
 import { accountDetail, accountIcon, chatItemView, chatStatusDefs, chatStatusLabels, type AgentAccount, type AgentAccounts, type CacheTtl } from './ChatStatus';
-import { chatKey, chatKeyDefs, comboOf, effortLabel, emptyState, hideableModes, permissionLabel, showCombo, validCombo } from './chat-model';
+import { chatKey, chatKeyDefs, comboOf, effortLabel, effortLevel, effortStyle, emptyState, hideableModes, permissionLabel, showCombo, validCombo } from './chat-model';
 import { chatKeyGroup } from './chat-key-guide';
 import { Icon, IconButton, type IconName } from './Icon';
 import { HubSignIn, PluginSettings, canListRemotePlugins, pluginsBridge, usePluginUpdateCount, usePluginsState } from './PluginSettings';
@@ -164,12 +164,13 @@ function ResetAll({ onReset }: { onReset(): void }) {
   </Row>;
 }
 
-type AiTab = 'common' | 'claude' | 'codex' | 'cursor';
+type AiTab = 'common' | 'claude' | 'codex' | 'cursor' | 'grok';
 const aiTabs: { id: AiTab; label: string; icon: IconName }[] = [
   { id: 'common', label: '공용', icon: 'settings' },
   { id: 'claude', label: agentNames.claude, icon: 'claude' },
   { id: 'codex', label: agentNames.codex, icon: 'codex' },
-  { id: 'cursor', label: agentNames.cursor, icon: 'cursor' }
+  { id: 'grok', label: agentNames.grok, icon: 'grok' },
+  { id: 'cursor', label: agentNames.cursor, icon: 'cursor' } // legacy (Editor.tsx legacyAgent): Grok Build replaces it
 ];
 import { statusLabels } from './status-labels';
 import { can, closeRemote, dataSaverChoice, hello, isRemote, openDeviceSettings, setDataSaver } from './transport';
@@ -177,22 +178,24 @@ export { statusLabels };
 const statusHints: Record<string, string> = {
   claudeusage: '5시간/주간 한도 사용률. Claude Code 로그인 정보로 조회합니다. 선택한 창이 이 에이전트일 때만 나타납니다.',
   codexusage: '5시간/주간 한도 사용률. Codex ChatGPT 로그인 또는 최근 세션 기록으로 조회합니다. 선택한 창이 이 에이전트일 때만 나타납니다.',
-  cursorusage: '청구 주기/모델 풀/Grok Bot 한도. cursor-agent 또는 Cursor 앱 로그인 정보로 조회합니다. 선택한 창이 이 에이전트일 때만 나타납니다.'
+  cursorusage: '청구 주기/모델 풀/Grok Bot 한도. cursor-agent 또는 Cursor 앱 로그인 정보로 조회합니다. 선택한 창이 이 에이전트일 때만 나타납니다.',
+  grokusage: '플랜의 기간별 한도 사용률. grok usage로 조회하므로 터미널에서 grok login을 해 두어야 합니다. 선택한 창이 이 에이전트일 때만 나타납니다.'
 };
 // Words that find an item through the settings search even though the row itself no longer spells them out.
 const statusKeywords: Record<string, string> = {
-  claudeusage: '5시간 주간 한도 모양 막대 알약 색 갱신 주기', codexusage: '5시간 주간 한도 모양 막대 알약 색 갱신 주기', cursorusage: '한도 모양 막대 알약 색 갱신 주기',
+  claudeusage: '5시간 주간 한도 모양 막대 알약 색 갱신 주기', codexusage: '5시간 주간 한도 모양 막대 알약 색 갱신 주기', cursorusage: '한도 모양 막대 알약 색 갱신 주기', grokusage: '주간 한도 모양 막대 알약 색 갱신 주기',
   cpu: '갱신 주기', memory: '갱신 주기', clock: '12시간제 오전 오후 초', wakatime: '작업 시간 기록 API 키'
 };
 
 // How each item looks in the real status bar, with sample values; shown under the item's name so its meaning is clear at a glance.
-const usageSamples: Record<'claude' | 'codex' | 'cursor', [string, string, number][]> = {
+const usageSamples: Record<UsageProvider, [string, string, number][]> = {
   claude: [['session', '5h', 23], ['weekly', '주', 41], ['fable', 'FB', 8], ['credit', '크레딧', 15]],
   codex: [['session', '5h', 8], ['weekly', '주', 17], ['credit', '크레딧', 40]],
-  cursor: [['auto', 'Cursor', 20], ['api', '기타', 40], ['total', '전체', 25], ['grok', 'Grok', 12], ['on-demand', '추가', 5]]
+  cursor: [['auto', 'Cursor', 20], ['api', '기타', 40], ['total', '전체', 25], ['grok', 'Grok', 12], ['on-demand', '추가', 5]],
+  grok: [['weekly', '주', 8]]
 };
 export function statusSamples(settings: Settings): Record<string, ReactNode> {
-  const usage = (provider: 'claude' | 'codex' | 'cursor') => {
+  const usage = (provider: UsageProvider) => {
     const on = settings.usageShown[provider];
     const windows = usageSamples[provider].filter(([id]) => on.includes(id) && !(provider === 'claude' && id === 'session' && !settings.claudeSession));
     return <span className="stat usage" data-usage-style={settings.usageStyle}><Icon name={provider} size={13} />
@@ -209,6 +212,7 @@ export function statusSamples(settings: Settings): Record<string, ReactNode> {
     claudeusage: usage('claude'),
     codexusage: usage('codex'),
     cursorusage: usage('cursor'),
+    grokusage: usage('grok'),
     wakatime: <span className="stat"><Icon name="clock" size={13} />2시간 14분</span>,
     clock: <span className="stat"><Icon name="clock" size={13} />{time}</span>,
     readiness: <span className="stat"><Icon name="info" size={13} /></span>
@@ -243,11 +247,11 @@ function StatusLayoutEditor({ settings, onChange, chat = false, onSection }: { s
       <Dropdown label="사용량 모양" value={settings.usageStyle} options={[{ value: 'bar', label: '막대' }, { value: 'text', label: '알약' }]} onChange={value => set('usageStyle', value as Settings['usageStyle'])} />
     </StatusOpt>
     <StatusOpt title="사용률 색" hint="초록 → 노랑 → 빨강으로 바꿉니다. 끄면 80% 이상만 경고색입니다. 모든 사용량에 같이 적용됩니다.">{sw('usageColors', '사용률 색')}</StatusOpt>
-    <StatusOpt title="갱신 주기 (초)" hint="60–600초. 조회 결과는 3분간 재사용됩니다. 모든 사용량에 같이 적용됩니다.">{num('usageRefresh', 60, 600, 10, '사용량 갱신 주기')}</StatusOpt>
+    <StatusOpt title="갱신 주기 (초)" hint="60–600초. 조용할 때는 조회 결과를 3분간 재사용합니다. 응답이 끝나면 그 계정을 한 번 다시 읽습니다.">{num('usageRefresh', 60, 600, 10, '사용량 갱신 주기')}</StatusOpt>
   </>;
   const systemPanel = <StatusOpt title="갱신 주기 (초)" hint="2–60초. 창이 보일 때만 조회합니다. CPU와 메모리에 같이 적용됩니다.">{num('systemRefresh', 2, 60, 1, 'CPU/메모리 갱신 주기')}</StatusOpt>;
   const panels: Record<string, ReactNode> = {
-    claudeusage: usagePanel('claude'), codexusage: usagePanel('codex'), cursorusage: usagePanel('cursor'), cpu: systemPanel, memory: systemPanel,
+    claudeusage: usagePanel('claude'), codexusage: usagePanel('codex'), cursorusage: usagePanel('cursor'), grokusage: usagePanel('grok'), cpu: systemPanel, memory: systemPanel,
     clock: <>
       <StatusOpt title="12시간제" hint="오전/오후로 표시합니다.">{sw('clock12h', '12시간제 시계')}</StatusOpt>
       <StatusOpt title="초 표시" hint="켜면 1초마다 갱신합니다.">{sw('clockSeconds', '시계에 초 표시')}</StatusOpt>
@@ -503,7 +507,7 @@ function ShellSetting({ settings, set }: { settings: Settings; set<K extends key
 }
 
 // What the approval card's "이 도구 신뢰" / "이 MCP 신뢰" added: allowed without asking until removed here. (Codex asks MCP tools through its own question, which names no server, so it has none.)
-function McpTrustList({ provider, settings, onChange }: { provider: 'claude' | 'cursor'; settings: Settings; onChange(settings: Settings): void }) {
+function McpTrustList({ provider, settings, onChange }: { provider: 'claude' | 'cursor' | 'grok'; settings: Settings; onChange(settings: Settings): void }) {
   const list = settings.mcpTrust[provider];
   if (!list.length) return <p className="setting-note">신뢰한 MCP가 없습니다. 승인 카드에서 허용 옆 ▾ 메뉴의 "이 도구 신뢰"나 "이 MCP 신뢰"를 고르면 여기에 추가됩니다.</p>;
   return <>{list.map(entry => <Row key={`${entry.server}\0${entry.tool ?? ''}`} title={entry.server} hint={entry.tool ?? '모든 도구'}>
@@ -759,7 +763,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
   const installedFonts = useMemo(() => installedTerminalFonts(), []);
   const terminalFontOptions = useMemo(() => monoFontDropdownOptions(settings.terminalFont, installedFonts, '시스템 기본'), [installedFonts, settings.terminalFont]);
   const diffFontOptions = useMemo(() => monoFontDropdownOptions(settings.diffFont, installedFonts, '터미널과 같음'), [installedFonts, settings.diffFont]);
-  const argsRow = (agent: 'claude' | 'codex' | 'cursor', key: 'claudeArgs' | 'codexArgs' | 'cursorArgs', example: string) =>
+  const argsRow = (agent: 'claude' | 'codex' | 'cursor' | 'grok', key: 'claudeArgs' | 'codexArgs' | 'cursorArgs' | 'grokArgs', example: string) =>
     <Row title={`${agentNames[agent]} 추가 실행 인자`} hint={`실행 명령 뒤에 붙는 인자입니다. 예: ${example}, 새로 열거나 복원하는 터미널부터 적용됩니다.`}>
       <input type="text" value={settings[key]} maxLength={512} placeholder={example} aria-label={`${agentNames[agent]} 추가 실행 인자`}
         onChange={event => set(key, event.target.value.replace(/[\x00-\x1f\x7f]/g, ''))} /></Row>;
@@ -803,21 +807,23 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
     addEventListener('resize', fit);
     return () => { dialog.removeEventListener('transitionend', done); removeEventListener('resize', fit); };
   }, [barLive, narrow]);
-  const agentBody = (tab: 'claude' | 'codex' | 'cursor') => <>
+  const agentBody = (tab: 'claude' | 'codex' | 'cursor' | 'grok') => <>
+    {tab === legacyAgent && <p className="setting-note">Cursor Agent는 레거시입니다. 새 작업에는 Grok Build를 쓰세요. 쓰던 채팅과 터미널은 그대로 쓸 수 있습니다.</p>}
     <h4 className="setting-group">실행</h4>
     <Row title="런처에 표시" hint="새 탭 메뉴, 새 pane, 명령 팔레트에 표시합니다. 끄면 목록에서만 숨깁니다.">{inList('agentsOff', tab, `${agentNames[tab]} 표시`)}</Row>
     {tab === 'claude' && argsRow('claude', 'claudeArgs', '--model opus')}
     {tab === 'codex' && argsRow('codex', 'codexArgs', '--model gpt-5')}
     {tab === 'cursor' && argsRow('cursor', 'cursorArgs', '--model auto')}
-    {tab !== 'cursor' && !device && <Row title="CLI 버전" hint="새 버전이 나오면 설정 버튼에 점이 찍힙니다. 이미 열린 채팅과 터미널은 시작할 때의 버전을 그대로 씁니다."><CliUpdateRow agent={tab} /></Row>}
-    <ChatAuthSettings agent={tab} />
+    {tab === 'grok' && argsRow('grok', 'grokArgs', '--model grok-4.7')}
+    {(tab === 'claude' || tab === 'codex') && !device && <Row title="CLI 버전" hint="새 버전이 나오면 설정 버튼에 점이 찍힙니다. 이미 열린 채팅과 터미널은 시작할 때의 버전을 그대로 씁니다."><CliUpdateRow agent={tab} /></Row>}
+    {tab === 'grok' ? <p className="setting-note">Grok Build는 터미널에서 grok login으로 한 번 로그인하면 채팅과 터미널이 같은 계정을 씁니다. Cursor 계정으로도 로그인할 수 있습니다.</p> : <ChatAuthSettings agent={tab} />}
     <h4 className="setting-group">알림</h4>
     <Row title="이 에이전트의 알림" hint="끄면 이 에이전트의 알림과 소리를 모두 끕니다. 알림 종류와 소리는 ‘공용’에서 정합니다.">{inList('agentsMuted', tab, `${agentNames[tab]} 알림`)}</Row>
     {tab !== 'codex' && <>
       <h4 className="setting-group">신뢰한 MCP</h4>
       <McpTrustList provider={tab} settings={settings} onChange={onChange} />
     </>}
-    {tab !== 'cursor' && <>
+    {tab !== 'cursor' && tab !== 'grok' && <>
       <h4 className="setting-group">사용량 (상태바)</h4>
       {tab === 'claude' && <>
         <Row title="사용량 표시" hint="5시간/주간 한도 사용률. Claude Code 로그인 정보로 조회합니다.">{statusSwitch('claudeusage', 'Claude Code 사용량 표시')}</Row>
@@ -830,6 +836,12 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
     {tab === 'cursor' && <>
       <h4 className="setting-group">사용량 (상태바)</h4>
       <Row title="사용량 표시" hint="청구 주기/모델 풀/Grok Bot 한도를 표시합니다. 터미널에서 cursor-agent login을 해 두면 조회됩니다.">{statusSwitch('cursorusage', 'Cursor 사용량 표시')}</Row>
+      <UsageMeters provider={tab} settings={settings} onChange={onChange} />
+      <p className="setting-note">색과 모양은 {goTo('appearance', '외관')}에서, 갱신 주기는 {goTo('ai', '공용', 'common')}에서 정합니다.</p>
+    </>}
+    {tab === 'grok' && <>
+      <h4 className="setting-group">사용량 (상태바)</h4>
+      <Row title="사용량 표시" hint="플랜의 기간별 한도 사용률을 표시합니다. 터미널에서 grok login을 해 두면 조회됩니다.">{statusSwitch('grokusage', 'Grok Build 사용량 표시')}</Row>
       <UsageMeters provider={tab} settings={settings} onChange={onChange} />
       <p className="setting-note">색과 모양은 {goTo('appearance', '외관')}에서, 갱신 주기는 {goTo('ai', '공용', 'common')}에서 정합니다.</p>
     </>}
@@ -1069,7 +1081,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
             <h4 className="setting-group">사용량 표시</h4>
             <p className="setting-note">사용량 색은 {goTo('appearance', '외관')}에서 바꿉니다.</p>
             <Advanced>
-              <Row title="사용량 갱신 주기" hint="초 단위 (60–600). 조회 결과는 3분간 재사용되어 더 짧게 해도 같은 값일 수 있습니다. 상태바의 사용량을 누르면 바로 새로고침합니다.">{number('usageRefresh', 60, 600, 10)}</Row>
+              <Row title="사용량 갱신 주기" hint="초 단위 (60–600). 조용할 때는 조회 결과를 3분간 재사용합니다. 응답이 끝나면 그 계정을 한 번 다시 읽고, 상태바의 사용량을 누르면 바로 새로고침합니다.">{number('usageRefresh', 60, 600, 10)}</Row>
             </Advanced>
           </Group>}
           {(searching ? (['claude', 'codex', 'cursor'] as const) : aiTab === 'common' ? [] : [aiTab]).map(tab => <Group key={tab} title={searching ? agentNames[tab] : undefined}>{agentBody(tab)}</Group>)}
@@ -1086,7 +1098,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
             <Row title="권한 모드" hint="모든 권한 건너뛰기(bypassPermissions)는 위험해서 기본값으로 고를 수 없습니다.">
               <Dropdown label="새 채팅 권한 모드" value={settings.chatDefaultPermission} options={[{ value: 'cli', label: 'CLI 설정 따름' }, { value: 'default', label: '기본 (매번 확인)' }, { value: 'acceptEdits', label: '편집 자동 승인' }, { value: 'plan', label: '계획 모드' }, { value: 'auto', label: '자동' }]} onChange={value => set('chatDefaultPermission', value as Settings['chatDefaultPermission'])} /></Row>
             <Row title="Effort" hint="자동은 에이전트의 기본값을 따릅니다. 높을수록 오래 생각하고 비용이 늘어납니다.">
-              <Dropdown label="새 채팅 Effort" value={settings.chatDefaultEffort} options={[{ value: 'auto', label: 'CLI 설정 따름' }, ...['low', 'medium', 'high', 'xhigh', 'max'].map(value => ({ value, label: effortLabel(value) }))]} onChange={value => set('chatDefaultEffort', value as Settings['chatDefaultEffort'])} /></Row>
+              <Dropdown label="새 채팅 Effort" className={`chat-effort effort-${effortLevel(settings.chatDefaultEffort) || 'medium'}`} value={settings.chatDefaultEffort} options={[{ value: 'auto', label: 'CLI 설정 따름' }, ...['low', 'medium', 'high', 'xhigh', 'max'].map(value => ({ value, label: effortLabel(value), ...effortStyle[effortLevel(value)] }))]} onChange={value => set('chatDefaultEffort', value as Settings['chatDefaultEffort'])} /></Row>
           </Group>
           <Group title="권한 모드 목록">
             <p className="setting-note">입력창의 권한 모드 목록에 보일 모드를 Provider별로 고릅니다. 계획, 자동(Cursor는 에이전트), Bypass, 질문(Cursor 전용)은 항상 보입니다. 지금 쓰는 모드는 숨겨도 그 채팅에서는 계속 보입니다.</p>

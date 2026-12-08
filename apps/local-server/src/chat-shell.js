@@ -31,8 +31,8 @@ export function shellInvocation(shell, command, platform = process.platform) {
 // Commands that only make sense with a keyboard and a terminal. They are not started (nothing could answer them); the terminal tab is the place.
 const FULL_SCREEN = new Set(['vi', 'vim', 'nvim', 'nano', 'emacs', 'pico', 'less', 'more', 'man', 'top', 'htop', 'btop', 'tmux', 'screen']);
 const REPLS = new Set(['python', 'python3', 'node', 'irb', 'ipython', 'psql', 'mysql', 'sqlite3', 'lua', 'ruby', 'php']);
-const AGENT_CLIS = new Set(['claude', 'codex', 'cursor-agent']);
-const LOGIN_CLIS = new Set(['claude', 'codex', 'cursor-agent', 'gh', 'npm', 'pnpm', 'yarn', 'docker', 'aws', 'gcloud', 'az', 'vercel', 'firebase', 'heroku', 'netlify', 'wrangler', 'supabase', 'fly', 'flyctl', 'railway', 'stripe', 'gt', 'glab', 'huggingface-cli', 'hf', 'op', 'bw']);
+const AGENT_CLIS = new Set(['claude', 'codex', 'cursor-agent', 'grok']);
+const LOGIN_CLIS = new Set(['claude', 'codex', 'cursor-agent', 'grok', 'gh', 'npm', 'pnpm', 'yarn', 'docker', 'aws', 'gcloud', 'az', 'vercel', 'firebase', 'heroku', 'netlify', 'wrangler', 'supabase', 'fly', 'flyctl', 'railway', 'stripe', 'gt', 'glab', 'huggingface-cli', 'hf', 'op', 'bw']);
 // The words of a command, ignoring leading `VAR=value`, `sudo`, and `command`/`exec`.
 const words = command => {
   const parts = String(command).trim().split(/\s+/).filter(Boolean);

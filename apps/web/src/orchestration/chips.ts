@@ -7,6 +7,7 @@ import { COLOR_COPY_EVENT, colorCopyFormats, type ColorCopyTarget } from '../col
 import { byLastUsed, FILE_EVENT, ideIcon, ideList, lastIde, rememberIde, type IdeInfo, type OpenTarget } from '../ide-open';
 import type { QuickItem } from '../QuickInput';
 import { copyText } from '../toast';
+import { isRemote } from '../transport';
 
 type Pick = (title: string, items: QuickItem[]) => Promise<string | null>;
 
@@ -49,12 +50,12 @@ export function useFileChips(isActive: () => boolean, projectOf: (target: OpenTa
       const { pick, projectOf } = live.current, where = projectOf(target), kind = target.folder ? '폴더를' : '파일을';
       const resolved = where ? await api<{ path: string; open?: { browser: boolean; program: boolean } }>('ide/resolve', { projectId: where.projectId, path: target.path, chatId: where.chatId }).catch(() => null) : null;
       if (!where || !resolved) { if (await pick(`${kind} 열 수 없어요.\n${target.path}`, [{ id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]) === 'copy') copyText(target.path); return; }
-      const { ides, fileManager } = await ideList().catch(() => ({ ides: [] as IdeInfo[], fileManager: '파일 관리자' })), last = lastIde();
+      const { ides, fileManager } = isRemote ? { ides: [] as IdeInfo[], fileManager: '' } : await ideList().catch(() => ({ ides: [] as IdeInfo[], fileManager: '파일 관리자' })), last = lastIde();
       const choice = await pick(`${kind} 열까요?\n${target.line ? `${resolved.path}:${target.line}` : resolved.path}`, [
         ...byLastUsed(ides).map(ide => ({ id: `ide:${ide.id}`, label: `${ide.label}에서 열기`, icon: ideIcon(ide), ...(ide.id === last && { detail: '마지막 사용' }) })),
-        ...(resolved.open?.browser ? [{ id: 'browser', label: '브라우저에서 열기', icon: 'globe' as const }] : []),
-        ...(resolved.open?.program ? [{ id: 'default', label: '기본 프로그램으로 열기', icon: 'externalLink' as const }] : []),
-        { id: 'files', label: `${fileManager}에서 ${target.folder ? '폴더' : '위치'} 열기`, icon: 'folderOpen' }, { id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]);
+        ...(!isRemote && resolved.open?.browser ? [{ id: 'browser', label: '브라우저에서 열기', icon: 'globe' as const }] : []),
+        ...(!isRemote && resolved.open?.program ? [{ id: 'default', label: '기본 프로그램으로 열기', icon: 'externalLink' as const }] : []),
+        ...(!isRemote ? [{ id: 'files', label: `${fileManager}에서 ${target.folder ? '폴더' : '위치'} 열기`, icon: 'folderOpen' as const }] : []), { id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]);
       if (choice === 'copy') copyText(resolved.path);
       else if (choice === 'files' || choice === 'browser' || choice === 'default' || choice?.startsWith('ide:')) {
         const ide = choice.startsWith('ide:') ? choice.slice(4) : choice;

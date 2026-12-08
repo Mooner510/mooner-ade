@@ -64,7 +64,8 @@ test('the plan record, the switches and the model picker render', async t => {
   const outfile = join(directory, 'flow.cjs');
   await build({ stdin: { contents: `
     import { renderToStaticMarkup } from 'react-dom/server';
-    import { PlanFlowCard, PlanFlowControls, PlanHandoffModal, handoffLabel, handoffModels, planFlowTime } from './PlanFlow';
+    import { PlanFlowCard, PlanFlowControls, PlanHandoffModal, handoffLabel, planFlowTime } from './PlanFlow';
+    import { effortChoices, fitEffort, modelChoices, modelSelectOptions } from './ModelSelect';
     const at = new Date(2026, 11, 6, 14, 5).getTime();
     export const auto = renderToStaticMarkup(<PlanFlowCard item={{ kind: 'plan_flow', key: 'a', phase: 'auto', plan: '# 로그인 고치기\\n\\n1. 구현', mode: 'auto', at }} />);
     export const handed = renderToStaticMarkup(<PlanFlowCard item={{ kind: 'plan_flow', key: 'b', phase: 'handoff', plan: '# 계획', target: { agent: 'codex', model: 'gpt-5.5' }, at }} />);
@@ -73,8 +74,14 @@ test('the plan record, the switches and the model picker render', async t => {
     export const modal = renderToStaticMarkup(<PlanHandoffModal current={{ agent: 'claude', model: 'sonnet' }} source="claude" call={async () => ({})} onSave={() => {}} onClose={() => {}} />);
     export const fresh = renderToStaticMarkup(<PlanHandoffModal current={null} source="claude" call={async () => ({})} onSave={() => {}} onClose={() => {}} />);
     export const label = handoffLabel({ agent: 'codex', model: 'gpt-5.5' });
-    export const claudeFallback = handoffModels('claude', null).map(item => item.value);
-    export const codexList = handoffModels('codex', { models: {}, catalog: [{ id: 'gpt-5.5', name: 'GPT-5.5', family: '', window: 0, main: true }] });
+    export const cursorModal = renderToStaticMarkup(<PlanHandoffModal current={{ agent: 'cursor', model: 'composer-2' }} source="claude" call={async () => ({})} onSave={() => {}} onClose={() => {}} />);
+    export const withEffort = handoffLabel({ agent: 'codex', model: 'gpt-5.5', effort: 'high' });
+    export const claudeFallback = modelChoices('claude', null).map(item => item.value);
+    const codex = { models: {}, catalog: [{ id: 'gpt-5.5-sol', name: 'GPT-5.5 Sol', family: 'sol', window: 0, main: true, efforts: ['high', 'low', 'xhigh'] }, { id: 'gpt-5.5-luna', name: 'GPT-5.5 Luna', family: 'luna', window: 0, main: false }] };
+    export const codexList = modelChoices('codex', codex);
+    export const codexOptions = modelSelectOptions('codex', codex, 'gpt-old', '기본 모델').map(item => item.value);
+    export const codexEfforts = effortChoices('codex', codex, 'gpt-5.5-sol'), plainEfforts = effortChoices('claude', null, 'sonnet'), narrowed = effortChoices('codex', codex, 'gpt-5.5-sol', ['low', 'medium', 'high']), cursorEfforts = effortChoices('cursor', null, 'composer-2');
+    export const kept = fitEffort('codex', codex, 'gpt-5.5-sol', 'xhigh', undefined), moved = fitEffort('codex', codex, 'gpt-5.5-sol', 'max', undefined), cleared = fitEffort('codex', codex, 'gpt-5.5-sol', 'max', undefined, ''), cursorFit = fitEffort('cursor', null, 'composer-2', 'high');
     export const today = planFlowTime(at, new Date(2026, 11, 6, 20, 0)), another = planFlowTime(at, new Date(2026, 11, 8, 9, 0));
   `, loader: 'tsx', resolveDir: fileURLToPath(new URL('../apps/web/src', import.meta.url)) }, bundle: true, external: ['monaco-editor'], platform: 'node', format: 'cjs', jsx: 'automatic', outfile,
     // FileIcon reads its icons with Vite's import.meta.glob and toast.ts listens on the document when it loads; neither is needed to draw these.
@@ -98,8 +105,22 @@ test('the plan record, the switches and the model picker render', async t => {
   assert.match(out.fresh, /disabled=""[^>]*>저장</);
   assert.match(out.modal, /aria-pressed="true"[^>]*>(?:<[^>]*>)*Claude/);
   assert.match(out.label, /^Codex /);
-  assert.deepEqual(out.claudeFallback, ['opus', 'sonnet', 'haiku']);
-  assert.deepEqual(out.codexList, [{ value: 'gpt-5.5', label: 'GPT-5.5' }]);
+  assert.match(out.modal, /전달할 Effort/);
+  assert.doesNotMatch(out.cursorModal, /전달할 Effort/);
+  assert.match(out.withEffort, /^Codex .* \(높음\)$/);
+  assert.deepEqual([...out.claudeFallback].sort(), ['claude-fable-5-2', 'haiku', 'opus', 'sonnet']);
+  // every model the Provider lists, not only the main ones, in the chat's colors
+  assert.deepEqual(out.codexList.map(item => item.value).sort(), ['gpt-5.5-luna', 'gpt-5.5-sol']);
+  assert.ok(out.codexList.every(item => item.color));
+  assert.deepEqual(out.codexOptions.slice(0, 2), ['', 'gpt-old']);
+  assert.deepEqual(out.codexEfforts, ['low', 'high', 'xhigh']);
+  assert.deepEqual(out.plainEfforts, ['low', 'medium', 'high', 'xhigh', 'max']);
+  assert.deepEqual(out.narrowed, ['low', 'high']);
+  assert.deepEqual(out.cursorEfforts, []);
+  assert.equal(out.kept, 'xhigh');
+  assert.equal(out.moved, 'low');
+  assert.equal(out.cleared, '');
+  assert.equal(out.cursorFit, '');
   assert.doesNotMatch(out.today, /월/);
   assert.match(out.another, /12월 6일/);
 });

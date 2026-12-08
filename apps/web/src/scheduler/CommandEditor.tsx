@@ -5,12 +5,14 @@ import { api, basename, chooseFolder } from '../api';
 import type { AgentAccounts } from '../ChatStatus';
 import { agentNames } from '../Editor';
 import { errorText } from '../errors';
+import { efforts } from '../chat-model';
 import { Icon, IconButton } from '../Icon';
+import { EffortSelect, fitEffort, ModelSelect } from '../ModelSelect';
 import { Group, Row } from '../settings-rows';
 import { Dropdown, Modal } from '../views';
 import { useMobile } from '../mobile';
 import { blankWorkflow, WorkflowEditor, WorkflowGraph } from './WorkflowEditor';
-import { KIND_ICON, KIND_LABEL, schedCall, useScheduler, type AdeStep, type Command, type Notice, type SchedAgent, type SchedKind, type Script } from './store';
+import { KIND_ICON, KIND_LABEL, callableCommands, flattenCommands, schedCall, useScheduler, type AdeStep, type Command, type Notice, type SchedAgent, type SchedKind, type Script } from './store';
 
 type Draft = Omit<Command, 'id' | 'createdBy' | 'createdAt' | 'updatedAt' | 'order'> & { id?: string };
 const KINDS: SchedKind[] = ['shell', 'service', 'ade', 'chat', 'workflow'];
@@ -20,12 +22,12 @@ const KIND_HINT: Record<SchedKind, string> = { shell: '스크립트를 한 번 �
 const script = (): Script => ({ source: 'inline', script: '', shell: '', cwd: '', env: {}, timeoutSec: 600, terminal: false });
 const notice = () => ({ confirm: false, confirmText: '', notify: false, notifyText: '' });
 export function blankCommand(kind: SchedKind, root?: string): Draft {
-  const base = { name: '', kind, scope: root ? { type: 'project' as const, root } : { type: 'global' as const }, description: '', notify: { success: false, failure: true } };
+  const base = { name: '', kind, scope: root ? { type: 'project' as const, root } : { type: 'global' as const }, description: '', notes: '', notify: { success: false, failure: true, attention: true } };
   if (kind === 'shell') return { ...base, once: { concurrent: false, cooldownSec: 0 }, shell: script() };
   if (kind === 'service') return { ...base, service: { ...script(), timeoutSec: 0, multi: false, restart: { on: false, delaySec: 5, max: 5 }, on: notice(), off: notice() } };
   if (kind === 'ade') return { ...base, once: { concurrent: false, cooldownSec: 0 }, ade: { project: '', steps: [{ server: 'ade_control', tool: 'ade_notify', args: { message: '' }, waitMs: 0, onFail: 'stop' }] } };
   if (kind === 'workflow') return { ...base, once: { concurrent: false, cooldownSec: 0 }, workflow: blankWorkflow() };
-  return { ...base, once: { concurrent: false, cooldownSec: 0 }, chat: { agent: 'claude', model: '', effort: '', mode: 'auto', account: '', folder: root ? '' : '', worktree: false, prompt: '', session: 'new', waitMin: 30, timeoutMin: 0 } };
+  return { ...base, once: { concurrent: false, cooldownSec: 0 }, chat: { agent: 'claude', model: '', effort: '', mode: 'auto', account: '', folder: root ? '' : '', worktree: false, prompt: '', session: 'new', noSubagents: false, waitMin: 30, timeoutMin: 0 } };
 }
 const KNOWN_TOOLS: Record<string, string[]> = {
   ade_control: ['ade_state', 'ade_command', 'ade_open', 'ade_open_file', 'ade_focus', 'ade_notify', 'ade_settings_get', 'ade_settings_set', 'ade_update_check'],
@@ -46,8 +48,8 @@ function useTools(root: string) {
   }, [root]);
   return servers;
 }
-const CLAUDE_MODELS = [{ value: '', label: '기본 모델' }, { value: 'haiku', label: 'Haiku' }, { value: 'sonnet', label: 'Sonnet' }, { value: 'opus', label: 'Opus' }];
-const EFFORTS = [{ value: '', label: '기본' }, ...['low', 'medium', 'high', 'xhigh', 'max'].map(value => ({ value, label: value }))];
+// What the server saves for a Command (model.js EFFORTS); the pickers offer the Provider's own models and each model's own levels within these.
+const SAVED_EFFORTS = efforts;
 
 function Num({ value, onChange, label, min = 0, max, unit }: { value: number; onChange(value: number): void; label: string; min?: number; max: number; unit?: string }) {
   const [draft, setDraft] = useState(String(value));
@@ -158,34 +160,36 @@ function ChatFields({ value, onChange, global }: { value: NonNullable<Command['c
   const modes = [{ value: 'plan', label: '계획', hint: '고치지 않고 계획만 세웁니다' }, ...(value.agent === 'cursor' ? [{ value: 'ask', label: '질문', hint: '답만 하고 아무것도 바꾸지 않습니다' }] : []), { value: 'auto', label: '자동', hint: '안전한 작업은 묻지 않고 합니다' }, { value: 'bypass', label: 'Bypass', hint: '모든 작업을 묻지 않고 합니다' }];
   return <>
     <Row title="AI 에이전트"><Dropdown label="AI 에이전트" value={value.agent} options={(['claude', 'codex', 'cursor'] as SchedAgent[]).map(agent => ({ value: agent, label: agentNames[agent], icon: agent }))} onChange={agent => onChange({ ...value, agent: agent as SchedAgent, model: '', effort: agent === 'cursor' ? '' : value.effort, mode: value.mode === 'ask' && agent !== 'cursor' ? 'auto' : value.mode, account: '' })} /></Row>
-    <Row title="모델">{value.agent === 'claude'
-      ? <Dropdown label="모델" value={value.model} options={CLAUDE_MODELS.some(item => item.value === value.model) ? CLAUDE_MODELS : [...CLAUDE_MODELS, { value: value.model, label: value.model }]} onChange={model => onChange({ ...value, model })} />
-      : <input type="text" aria-label="모델" spellCheck={false} maxLength={200} value={value.model} placeholder="기본 모델" onChange={event => onChange({ ...value, model: event.target.value.trim() })} />}</Row>
-    {value.agent !== 'cursor' && <Row title="Effort"><Dropdown label="Effort" value={value.effort} options={EFFORTS} onChange={effort => onChange({ ...value, effort })} /></Row>}
+    <Row title="모델"><ModelSelect agent={value.agent} call={api} defaultLabel="기본 모델" value={value.model} onChange={(model, models) => onChange({ ...value, model, effort: fitEffort(value.agent, models, model, value.effort, SAVED_EFFORTS, '') })} /></Row>
+    {value.agent !== 'cursor' && <Row title="Effort"><EffortSelect agent={value.agent} call={api} model={value.model} only={SAVED_EFFORTS} defaultLabel="기본" value={value.effort} onChange={effort => onChange({ ...value, effort })} /></Row>}
     <Row title="모드" hint={value.mode === 'bypass' ? '샌드박스 없이 모든 도구를 묻지 않고 씁니다.' : '샌드박스 없이 실행합니다.'}><Dropdown label="모드" value={value.mode} options={modes} onChange={mode => onChange({ ...value, mode: mode as typeof value.mode })} /></Row>
     <Row title="계정"><Dropdown label="계정" value={value.account} options={[{ value: '', label: '기본 계정' }, ...list.map(account => ({ value: account.id, label: account.label || account.id }))]} onChange={account => onChange({ ...value, account })} /></Row>
     <Row title="폴더" hint={global ? '전역 Command는 꼭 정해야 합니다.' : '비우면 프로젝트 폴더'}><FolderField label="채팅 폴더" value={value.folder} placeholder={global ? '폴더를 고르세요' : '프로젝트 폴더'} onChange={folder => onChange({ ...value, folder })} /></Row>
     <Row title="워크트리에서 실행"><Switch label="워크트리에서 실행" checked={value.worktree} onChange={worktree => onChange({ ...value, worktree })} /></Row>
     <Row title="채팅"><Dropdown label="채팅" value={value.session} options={[{ value: 'new', label: '매번 새 채팅', hint: '끝나면 닫고 기록만 남깁니다' }, { value: 'reuse', label: '같은 채팅 이어 쓰기' }]} onChange={session => onChange({ ...value, session: session as typeof value.session })} /></Row>
+    <Row title="하위 에이전트 금지" hint="하위 에이전트와 백그라운드 작업을 쓰지 말고 이 턴 안에서 끝내라고 프롬프트에 덧붙입니다."><Switch label="하위 에이전트 금지" checked={value.noSubagents === true} onChange={noSubagents => onChange({ ...value, noSubagents })} /></Row>
     <textarea className="sched-code" aria-label="프롬프트" rows={5} value={value.prompt} placeholder="AI 에이전트에게 보낼 프롬프트" onChange={event => onChange({ ...value, prompt: event.target.value })} />
+    <p className="setting-note">만든 파일은 답에 한 줄씩 ADE_ARTIFACT: 절대 경로로 적으면 실행 기록에 붙습니다.</p>
     <Row title="응답 대기" hint="승인이나 질문이 뜨면 알리고 이만큼 기다린 뒤 멈춥니다."><Num label="응답 대기" value={value.waitMin} min={1} max={1440} unit="분" onChange={waitMin => onChange({ ...value, waitMin })} /></Row>
     <Row title="제한 시간" hint="0이면 제한하지 않습니다"><Num label="AI 채팅 제한 시간" value={value.timeoutMin} max={1440} unit="분" onChange={timeoutMin => onChange({ ...value, timeoutMin })} /></Row>
   </>;
 }
 
 // The graph is edited in its own full-window editor; the form shows it small, with how big it is.
-function WorkflowFields({ draft, onChange }: { draft: Draft; onChange(workflow: NonNullable<Command['workflow']>): void }) {
-  const [open, setOpen] = useState(false), mobile = useMobile(), commands = useScheduler(false).state?.commands ?? [];
+function WorkflowFields({ draft, parentId, onChange }: { draft: Draft; parentId?: string; onChange(workflow: NonNullable<Command['workflow']>): void }) {
+  const [open, setOpen] = useState(false), mobile = useMobile(), tree = useScheduler(false).state?.commands ?? [];
+  const commands = flattenCommands(tree).map(item => item.command);
+  const callable = new Set(callableCommands(tree, { id: draft.id, parentId }).map(item => item.id));
   const flow = draft.workflow!, steps = flow.nodes.filter(node => node.type === 'command').length;
   return <>
     <Row title="그래프" hint={`노드 ${flow.nodes.length}개, 단계 ${steps}개, 연결 ${flow.edges.length}개`}>{mobile ? <small className="sched-empty">그래프는 PC에서 고칩니다.</small> : <button type="button" className="set-btn" onClick={() => setOpen(true)}><Icon name="edit" size={13} />그래프 편집</button>}</Row>
     <WorkflowGraph workflow={flow} commands={commands} height={220} />
-    {open && <WorkflowEditor workflow={flow} commands={commands} self={draft.id} name={draft.name || '새 워크플로'} onClose={() => setOpen(false)} onDone={workflow => { onChange(workflow); setOpen(false); }} />}
+    {open && <WorkflowEditor workflow={flow} commands={commands} callable={callable} self={draft.id} name={draft.name || '새 워크플로'} onClose={() => setOpen(false)} onDone={workflow => { onChange(workflow); setOpen(false); }} />}
   </>;
 }
 
-type Props = { command: Command | null; kind?: SchedKind; projects: string[]; defaultRoot?: string; onClose(): void; onSaved?(command: Command): void };
-export function CommandEditor({ command, kind, projects, defaultRoot, onClose, onSaved }: Props) {
+type Props = { command: Command | null; kind?: SchedKind; projects: string[]; defaultRoot?: string; parentId?: string; onClose(): void; onSaved?(command: Command): void };
+export function CommandEditor({ command, kind, projects, defaultRoot, parentId, onClose, onSaved }: Props) {
   const [draft, setDraft] = useState<Draft | null>(() => command ? structuredClone(command) : kind ? blankCommand(kind, defaultRoot) : null);
   const [error, setError] = useState(''), [saving, setSaving] = useState(false), [invalid, setInvalid] = useState('');
   const set = (change: Partial<Draft>) => setDraft(previous => previous && { ...previous, ...change });
@@ -200,6 +204,8 @@ export function CommandEditor({ command, kind, projects, defaultRoot, onClose, o
         <Row title="이름" hint={`비우면 "${KIND_LABEL[draft.kind]}"`}><input type="text" aria-label="이름" maxLength={60} value={draft.name} autoFocus={!command} placeholder={NAME_EXAMPLE[draft.kind]} onChange={event => set({ name: event.target.value })} /></Row>
         <Row title="범위" hint="프로젝트 Command는 그 프로젝트가 열려 있을 때 버튼이 보입니다."><Dropdown label="범위" value={scopeValue} options={[{ value: '', label: '전역' }, ...scopeRoots.map(root => ({ value: root, label: basename(root), hint: root }))]} onChange={root => set({ scope: root ? { type: 'project', root } : { type: 'global' } })} /></Row>
         <Row title="설명"><input type="text" className="sched-wide" aria-label="설명" maxLength={300} value={draft.description} onChange={event => set({ description: event.target.value })} /></Row>
+        <Row title="AI 참고 사항" hint="고치는 AI 에이전트가 읽습니다. 만든 이유, 요청한 날짜, 바꾸면 안 되는 것"><span /></Row>
+        <textarea className="sched-code sched-notes" aria-label="AI 참고 사항" rows={3} maxLength={4000} value={draft.notes ?? ''} placeholder="예: 2026-12-07 인수인계 건을 놓치지 않으려고 만듦. 읽기 전용 조회만 할 것." onChange={event => set({ notes: event.target.value })} />
       </Group>
       <Group title={KIND_LABEL[draft.kind]}>
         {draft.shell && <ScriptFields value={draft.shell} service={false} onChange={shell => set({ shell })} />}
@@ -219,7 +225,7 @@ export function CommandEditor({ command, kind, projects, defaultRoot, onClose, o
           <StepFields steps={draft.ade.steps} root={draft.scope.type === 'project' ? draft.scope.root : draft.ade.project} onChange={steps => set({ ade: { ...draft.ade!, steps } })} onInvalid={setInvalid} />
         </>}
         {draft.chat && <ChatFields value={draft.chat} global={draft.scope.type === 'global'} onChange={chat => set({ chat })} />}
-        {draft.workflow && <WorkflowFields draft={draft} onChange={workflow => set({ workflow })} />}
+        {draft.workflow && <WorkflowFields draft={draft} parentId={parentId} onChange={workflow => set({ workflow })} />}
       </Group>
       {draft.once && <Group title="실행 규칙">
         <Row title="연속 실행" hint="이전 실행이 끝나기 전에 또 실행할 수 있습니다."><Switch label="연속 실행" checked={draft.once.concurrent} onChange={concurrent => set({ once: { ...draft.once!, concurrent } })} /></Row>
@@ -234,6 +240,7 @@ export function CommandEditor({ command, kind, projects, defaultRoot, onClose, o
         </> : <>
           <Row title="성공하면 알림"><Switch label="성공하면 알림" checked={draft.notify.success} onChange={success => set({ notify: { ...draft.notify, success } })} /></Row>
           <Row title="실패하면 알림"><Switch label="실패하면 알림" checked={draft.notify.failure} onChange={failure => set({ notify: { ...draft.notify, failure } })} /></Row>
+          {draft.chat && <Row title="확인 필요하면 알림" hint="AI가 확인할 것이 있다고 보고했을 때"><Switch label="확인 필요하면 알림" checked={draft.notify.attention !== false} onChange={attention => set({ notify: { ...draft.notify, attention } })} /></Row>}
         </>}
       </Group>
     </>;
@@ -242,7 +249,13 @@ export function CommandEditor({ command, kind, projects, defaultRoot, onClose, o
     if (!draft) return;
     if (invalid && draft.ade) { setError(invalid); return; }
     setSaving(true); setError('');
-    try { const { command: saved } = await schedCall<{ command: Command }>('sched/command/upsert', { command: { ...draft, name: draft.name.trim() || KIND_LABEL[draft.kind] } }); onSaved?.(saved); onClose(); }
+    try {
+      // Sub-commands are saved on their own. Sending this form's copy would replace them with whatever was loaded when the editor opened.
+      const { children, ...body } = draft;
+      void children;
+      const { command: saved } = await schedCall<{ command: Command }>('sched/command/upsert', { command: { ...body, name: body.name.trim() || KIND_LABEL[body.kind], ...(!command && parentId ? { parentId } : {}) } });
+      onSaved?.(saved); onClose();
+    }
     catch (cause) { setError(errorText(cause)); }
     finally { setSaving(false); }
   };

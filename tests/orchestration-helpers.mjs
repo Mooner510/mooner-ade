@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createOrchStore } from '../apps/local-server/src/orchestration/store.js';
 import { createRunners } from '../apps/local-server/src/orchestration/runners.js';
+import { createStartGate } from '../apps/local-server/src/orchestration/start-gate.js';
 import { createInbox } from '../apps/local-server/src/orchestration/inbox.js';
 import { createLedger } from '../apps/local-server/src/orchestration/ledger.js';
 import { createAccess, scopeOf, withinScope } from '../apps/local-server/src/orchestration/access.js';
@@ -12,6 +13,7 @@ import { createNotes } from '../apps/local-server/src/orchestration/notes.js';
 import { createClaims } from '../apps/local-server/src/orchestration/claims.js';
 import { createLimits } from '../apps/local-server/src/orchestration/limits.js';
 import { createQueue } from '../apps/local-server/src/orchestration/queue.js';
+import { createBlocked } from '../apps/local-server/src/orchestration/blocked.js';
 import { createOrchRoutes } from '../apps/local-server/src/orchestration/routes.js';
 import { orchestrationSettings, orchConfig } from '../apps/local-server/src/orchestration/settings.js';
 import { callTool } from '../apps/local-server/src/orchestration/tools.js';
@@ -19,7 +21,7 @@ import { formatMessage } from '../apps/desktop/builtin-plugins/agent-bus/bus.mjs
 
 // Folders: <root>/dev/{allowed,other,deep/inner} inside the dev folder (`inner` and `other` are Git repositories by their `.git`), <root>/outside beside it.
 // `openReal(project, id, options, { onEvent })`: a measurement run (scripts/verify/orch-context-compare.mjs) opens real chat sessions instead of the rig's fake ones.
-export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git = () => null, contextMode, packInstructions = false, openReal = null } = {}) {
+export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git = () => null, contextMode, packInstructions = false, openReal = null, gateWaitMs = 30 } = {}) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ade-orch-rig-')));
   t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })); // a write ADE started in the last moment of the test may still land in the folder
   const dev = path.join(root, 'dev'), allowed = path.join(dev, 'allowed'), other = path.join(dev, 'other'), inner = path.join(dev, 'deep', 'inner'), outside = path.join(root, 'outside'), data = path.join(root, 'data');
@@ -56,8 +58,8 @@ export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git =
   const member = (projectId, chatId) => { const chat = chatAt(projectId, chatId), role = chat?.role() ?? ''; return role ? { role, orchId: chat.orch() } : null; };
   const changed = events => changes.push(events ?? []);
   const orchChats = new Map();
-  let inbox, ledger, access, notes, claims, limits, queue;
-  const runners = createRunners({ store, now: () => clock, newId: () => `runner-${++ids}`.padEnd(12, '0'), setTimer: (run, ms) => { const timer = { run, ms, unref() {} }; timers.push(timer); return timer; }, clearTimer: timer => { const at = timers.indexOf(timer); if (at >= 0) timers.splice(at, 1); },
+  let inbox, ledger, access, notes, claims, limits, queue, blocked;
+  const runners = createRunners({ store, now: () => clock, gate: createStartGate({ now: () => clock, config: { maxWaitMs: gateWaitMs, ttlMs: 300_000 } }), newId: () => `runner-${++ids}`.padEnd(12, '0'), setTimer: (run, ms) => { const timer = { run, ms, unref() {} }; timers.push(timer); return timer; }, clearTimer: timer => { const at = timers.indexOf(timer); if (at >= 0) timers.splice(at, 1); },
     host: { settings: () => settings, project: async folder => projectAt(folder), scratch: async orchId => { const folder = path.join(data, 'scratch', orchId); await fs.mkdir(folder, { recursive: true }); return folder; }, projectById: id => projects.get(id), chat: chatAt,
       openChat: async (project, id, options) => project.chats.get(id) ?? (openReal ? openRealChat(project, id, options) : fakeChat(project, id, options)),
       closeChat: async (project, id, options) => { const chat = project.chats.get(id); project.chats.delete(id); await chat?.close(options); },
@@ -67,11 +69,11 @@ export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git =
       reach: async orchId => { const scope = await scopeOf({ settings, config: await store.config(orchId) }); return [...scope.projects, ...scope.devFolders]; },
       createTask: (orchId, args, options) => ledger.upsert(orchId, args, options), stepsText: (orchId, taskId) => ledger.stepsText(orchId, taskId),
       enqueue: (orchId, job) => queue.waitForSlot(orchId, job), slotFreed: orchId => queue.slotFreed(orchId) } });
-  ledger = createLedger({ store, now: () => clock, host: { runners: orchId => runners.brief(orchId), changed, released: (orchId, runnerId) => claims.dropRunner(orchId, runnerId), mail: caller => runners.mailAtStep(caller), closeout: (caller, input, options) => runners.closeout(caller, input, options),
+  ledger = createLedger({ store, now: () => clock, host: { runners: orchId => runners.brief(orchId), changed, released: (orchId, runnerId) => claims.dropRunner(orchId, runnerId), blocked: (orchId, taskId, before, extra) => blocked.sync(orchId, taskId, before, extra), mail: caller => runners.mailAtStep(caller), closeout: (caller, input, options) => runners.closeout(caller, input, options),
     places: async (orchId, list) => { const config = await store.config(orchId), roots = [...new Set([...config.projects, ...list.map(item => item.root)])]; return { projects: await Promise.all(roots.map(async folder => ({ root: folder, listed: config.projects.includes(folder), worktree: (await notes.prefs(folder)).worktree, notes: await notes.size(folder) }))), claims: await claims.board(orchId, roots) }; },
     spending: async orchId => ({ stops: (await limits.view(orchId)).stops, queue: await queue.board(orchId) }),
     efficiency: async orchId => settings.contextMode === 'off' ? {} : { efficiency: await runners.efficiency(orchId).catch(() => undefined) } } });
-  inbox = createInbox({ store, now: () => clock, host: { chat: chatAt, orchestratorChat: async orchId => orchChats.get(orchId), runnerChat: (orchId, runnerId) => runners.chatOf(orchId, runnerId), member, openChats: () => [...projects.values()].filter(project => !project.internal && project.id !== 'home').flatMap(project => [...project.chats.values()].map(chat => ({ projectId: project.id, root: project.root, chat }))), adopt: (orchId, ask) => route('orch/promote', { projectId: ask.projectId, chatId: ask.chatId, orchId }), grant: (orchId, folder) => access.grant(orchId, folder), changed } });
+  inbox = createInbox({ store, now: () => clock, host: { chat: chatAt, orchestratorChat: async orchId => orchChats.get(orchId), runnerChat: (orchId, runnerId) => runners.chatOf(orchId, runnerId), member, openChats: () => [...projects.values()].filter(project => !project.internal && project.id !== 'home').flatMap(project => [...project.chats.values()].map(chat => ({ projectId: project.id, root: project.root, chat }))), adopt: (orchId, ask) => route('orch/promote', { projectId: ask.projectId, chatId: ask.chatId, orchId }), grant: (orchId, folder) => access.grant(orchId, folder), settled: (orchId, ask) => blocked.settled(orchId, ask), changed } });
   access = createAccess({ store, host: { settings: () => settings, known: () => known, reserved: () => [data], ask: (orchId, request) => inbox.request(orchId, request), about: async folder => ({ worktree: (await notes.prefs(folder)).worktree, notes: await notes.size(folder) }), changed } });
   notes = createNotes({ root: path.join(data, 'orchestration', 'projects'), store, now: () => clock, host: { folder: (orchId, requested) => access.folder(orchId, requested), changed } });
   claims = createClaims({ root: path.join(data, 'orchestration'), store, now: () => clock, host: { chat: chatAt, member,
@@ -82,8 +84,9 @@ export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git =
   limits = createLimits({ store, now: () => clock, host: { settings: () => settings, accounts: () => accounts, usage: readUsage, chat: chatAt, orchestratorCost: async orchId => orchChats.get(orchId)?.state().costUsd ?? 0, note, changed } });
   // The queue's own timers are kept apart: a test looks at what was armed and runs the queue's check itself.
   const queueOptions = { root: path.join(data, 'orchestration'), store, now: () => clock, newId: () => `job-${++ids}`.padEnd(10, '0'), setTimer: (run, ms) => { const timer = { run, ms, unref() {} }; queueTimers.push(timer); return timer; }, clearTimer: timer => { const at = queueTimers.indexOf(timer); if (at >= 0) queueTimers.splice(at, 1); },
-    host: { run: (orchId, tool, args, options) => tool === 'runner_start' ? runners.start(orchId, args, options) : runners.send(orchId, args), check: (orchId, tool, args) => runners.precheck(orchId, tool, args), usage: readUsage, defaultAccount: agent => accounts[agent].defaultId, note, fold: (orchId, from, into) => ledger.fold(orchId, from, into), changed } };
+    host: { run: (orchId, tool, args, options) => tool === 'task_recheck' ? blocked.recheck(orchId, args) : tool === 'runner_start' ? runners.start(orchId, args, options) : runners.send(orchId, args), rechecked: (orchId, taskId) => blocked.rechecked(orchId, taskId), check: (orchId, tool, args) => runners.precheck(orchId, tool, args), usage: readUsage, defaultAccount: agent => accounts[agent].defaultId, note, fold: (orchId, from, into) => ledger.fold(orchId, from, into), changed } };
   queue = createQueue(queueOptions);
+  blocked = createBlocked({ store, inbox, queue, now: () => clock, host: { stopped: async orchId => (await limits.view(orchId)).stops.some(stop => stop.scope === 'all'), note, changed } });
   const route = createOrchRoutes({ store, inbox, ledger, runners, reports: null, notes, claims, queue, host: { settings: () => settings, setSettings: async next => { Object.assign(settings, next); }, home: async () => home, openChat: async (owner, entry) => { if (!orchChats.has(entry.id)) { const made = fakeChat(home, entry.chatId, { agent: entry.agent }); await made.setRole('orchestrator', entry.id); orchChats.set(entry.id, made); } return orchChats.get(entry.id); }, closeChat: async () => {}, changed, projectById: id => projects.get(id), chat: chatAt, dropRunners: async id => { await runners.drop(id); await claims.dropOrch(id); await queue.dropOrch(id); }, devFolders: async () => [] } });
 
   // One orchestrator with its chat and the caller a tool call of it carries.
@@ -102,5 +105,5 @@ export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git =
   const settled = () => new Promise(resolve => setTimeout(resolve, 120));
   // What a chat event sets off runs on its own: wait for its outcome instead of for a time.
   const until = async check => { for (let tries = 0; tries < 300 && !await check(); tries++) await new Promise(resolve => setTimeout(resolve, 10)); };
-  return { root, dev, allowed, other, inner, outside, data, settings, store, runners, inbox, ledger, access, notes, claims, limits, queue, queueOptions, queueTimers, usage, usageReads, accounts, route, projects, projectAt, fakeChat, chatAt, known, changes, orchestrator, runnerCall, fire, settled, until, tick: ms => { clock += ms; }, now: () => clock, ...first };
+  return { root, dev, allowed, other, inner, outside, data, settings, store, runners, inbox, ledger, access, notes, claims, limits, queue, blocked, queueOptions, queueTimers, usage, usageReads, accounts, route, projects, projectAt, fakeChat, chatAt, known, changes, orchestrator, runnerCall, fire, settled, until, tick: ms => { clock += ms; }, now: () => clock, ...first };
 }

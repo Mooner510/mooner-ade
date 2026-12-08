@@ -1,0 +1,97 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createSchedulerStore } from '../apps/local-server/src/scheduler/store.js';
+import { createExecutor } from '../apps/local-server/src/scheduler/executor.js';
+import { jobStatus, parseTasks } from '../apps/local-server/src/scheduler/jobs.js';
+
+// Jobs (docs/SCHEDULER.md "Job"): the tasks a run reports become cards; one press starts the Command that takes a task, with that task alone.
+const posix = process.platform !== 'win32';
+const until = async (check, ms = 10000) => { const end = Date.now() + ms; while (Date.now() < end) { const value = await check(); if (value) return value; await new Promise(resolve => setTimeout(resolve, 20)); } return null; };
+const REPORT = ['조사 결과', '```json', JSON.stringify({ tasks: [
+  { id: 'T-1', status: '신규', title: '팝업 배너 제작', action: '배너 zip 만들기', due: '2026-12-09', priority: 'high', jobType: 'popup-build', sources: ['https://mail.example/1', { title: 'Teams 대화', url: 'https://teams.example/2' }] },
+  { id: 'T-2', title: '회신 초안', jobType: 'reply-draft', blockedBy: ['T-1'] },
+  { id: 'T-3', status: '완료', title: '이미 끝난 일', jobType: 'popup-build' },
+  { id: 'bad id!', title: 'x' }, { title: 'no id' }, { id: 'T-1', title: 'dup' }
+] }), '```'].join('\n');
+
+test('tasks are read from a report: a usable id, cleaned fields, sources, what blocks them', () => {
+  const tasks = parseTasks(REPORT);
+  assert.deepEqual(tasks.map(item => item.id), ['T-1', 'T-2', 'T-3']);
+  assert.deepEqual(tasks[0].sources, [{ label: 'https://mail.example/1', url: 'https://mail.example/1' }, { label: 'Teams 대화', url: 'https://teams.example/2' }]);
+  assert.deepEqual([tasks[1].blockedBy, tasks[1].jobType, tasks[0].priority], [['T-1'], 'reply-draft', 'high']);
+  assert.deepEqual(parseTasks('no json'), []); assert.deepEqual(parseTasks('{"tasks": "x"}'), []);
+  assert.equal(jobStatus({ status: '신규' }, []), 'new'); assert.equal(jobStatus({ status: '진행중' }, []), 'progress'); assert.equal(jobStatus({ status: '완료' }, []), 'done');
+  assert.equal(jobStatus({ status: '신규' }, [{ status: 'failed' }]), 'failed'); assert.equal(jobStatus({}, [{ status: 'failed' }, { status: 'done' }]), 'done'); assert.equal(jobStatus({}, [{ status: 'running' }]), 'progress');
+});
+
+test('a run\'s tasks become Job cards; a press starts the Command named like the jobType with that task alone, once', { skip: !posix }, async t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'ade-sched-jobs-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const reportFile = path.join(root, 'report.txt'); writeFileSync(reportFile, REPORT);
+  const store = createSchedulerStore({ root: path.join(root, 'data') });
+  const host = { home: () => root, shell: () => ({ id: '/bin/sh', path: '/bin/sh' }), env: () => process.env, changed: () => {}, notify: () => {} };
+  const executor = createExecutor({ store, host, pollMs: 20 });
+  t.after(() => executor.shutdown());
+  const shell = (name, script, extra = {}) => store.upsert({ kind: 'shell', name, shell: { source: 'inline', script, cwd: root }, once: { concurrent: true }, ...extra });
+  const ended = async (command, started) => until(async () => { const item = await store.run(command.id, started.id); return item?.status !== 'running' && item; });
+  const research = await shell('research', `cat '${reportFile}'`);
+  const build = await shell('popup-build', 'echo "built $ADE_VAR_TASK_ID: $ADE_VAR_TASK_TITLE"; echo "$ADE_VAR_TASK"');
+  // A report that is not finished (a failed run) leaves no cards.
+  const bad = await shell('flaky', `cat '${reportFile}'; exit 1`);
+  await ended(bad, await executor.start(bad.id));
+  assert.deepEqual((await executor.jobs(bad.id)).jobs, []);
+
+  const started = await executor.start(research.id); await ended(research, started);
+  let { jobs } = await executor.jobs(research.id);
+  assert.deepEqual(jobs.map(item => [item.id, item.status, item.current]), [['T-1', 'new', true], ['T-2', 'new', true], ['T-3', 'done', true]]);
+  assert.equal(jobs[0].handler.name, 'popup-build'); assert.equal(jobs[1].handler, undefined); assert.deepEqual(jobs[1].blocked, ['T-1']);
+
+  await assert.rejects(executor.startJob(research.id, 'T-2'), error => error.code === 'NO_HANDLER'); // no Command named reply-draft
+  await shell('reply-draft', 'echo draft');
+  await assert.rejects(executor.startJob(research.id, 'T-2'), error => error.code === 'JOB_BLOCKED'); // waits for T-1
+  await assert.rejects(executor.startJob(research.id, 'nope'), error => error.code === 'NOT_FOUND');
+
+  const attempts = await Promise.allSettled([executor.startJob(research.id, 'T-1'), executor.startJob(research.id, 'T-1')]);
+  assert.equal(attempts.filter(item => item.status === 'fulfilled').length, 1);
+  assert.equal(attempts.find(item => item.status === 'rejected').reason.code, 'JOB_STARTED');
+  const { run } = attempts.find(item => item.status === 'fulfilled').value;
+  const done = await ended(build, run);
+  assert.equal(done.status, 'done'); assert.deepEqual(done.job, { commandId: research.id, taskId: 'T-1' }); assert.equal(done.note, 'Job T-1');
+  const output = await store.readOutput(build.id, run.id);
+  assert.match(output, /built T-1: 팝업 배너 제작/); assert.match(output, /"jobType":"popup-build"/); assert.doesNotMatch(output, /T-2/); // that task alone
+  jobs = (await executor.jobs(research.id)).jobs;
+  assert.equal(jobs[0].status, 'done'); assert.equal(jobs[0].runs.length, 1); assert.deepEqual(jobs[1].blocked, []); // T-2 is free now
+  await assert.rejects(executor.startJob(research.id, 'T-1'), error => error.code === 'JOB_STARTED'); // never twice
+  assert.equal((await ended(build, (await executor.startJob(research.id, 'T-1', { force: true })).run)).status, 'done');
+
+  // The next report keeps the cards, marks which ones it lists, and a new one joins.
+  writeFileSync(reportFile, REPORT.replace('"T-3"', '"T-9"'));
+  await ended(research, await executor.start(research.id));
+  jobs = (await executor.jobs(research.id)).jobs;
+  assert.deepEqual(jobs.map(item => [item.id, item.current]).sort(), [['T-1', true], ['T-2', true], ['T-3', false], ['T-9', true]]);
+  assert.equal(jobs.find(item => item.id === 'T-1').runs.length, 2);
+
+  // A workflow shows the cards of the Commands its steps run.
+  const flow = await store.upsert({ kind: 'workflow', name: 'flow', once: { concurrent: true }, workflow: { nodes: [{ id: 's', type: 'start' }, { id: 'r', type: 'command', name: 'research', commandId: research.id }], edges: [{ from: 's', to: 'r' }] } });
+  assert.equal((await executor.jobs(flow.id)).jobs.length, 4);
+  await store.remove(flow.id);
+  await store.remove(research.id);
+  assert.deepEqual((await store.jobsOf(research.id)).items, {}); // a deleted Command takes its cards with it
+});
+
+test('a Job never chooses a handler from an unrelated project', async t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'ade-job-scope-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = createSchedulerStore({ root: path.join(root, 'data') });
+  const host = { home: () => root, changed: () => {}, notify: () => {} };
+  const executor = createExecutor({ store, host });
+  t.after(() => executor.shutdown());
+  const source = await store.upsert({ kind: 'shell', name: 'source', scope: { type: 'project', root: path.join(root, 'a') }, shell: { source: 'inline', script: 'true' } });
+  await store.upsert({ kind: 'shell', name: 'build', scope: { type: 'project', root: path.join(root, 'b') }, shell: { source: 'inline', script: 'true' } });
+  await store.jobsRecord(source.id, 'run-00001', [{ id: 'one', title: 'One', jobType: 'build', blockedBy: [] }], Date.now());
+  assert.equal((await executor.jobs(source.id)).jobs[0].handler, undefined);
+  await assert.rejects(executor.startJob(source.id, 'one'), error => error.code === 'NO_HANDLER');
+});

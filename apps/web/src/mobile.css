@@ -23,6 +23,16 @@
 }
 :root[data-remote-client="phone"] :is(.card-key, .card-key-note, .menu kbd, .git-menu kbd, .quick kbd, .split-menu kbd, .tab-menu kbd, .palette-button > kbd, .desktop-only) { display: none !important; }
 
+@media (max-width: 760px), (pointer: coarse) {
+  dialog.image-modal { --image-gutter: max(4px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)); }
+  dialog.image-gallery .image-gallery-nav,
+  dialog.image-gallery .image-gallery-nav:not([aria-disabled="true"]):hover { border: 0; background: transparent; box-shadow: none; opacity: .5; }
+  dialog.image-gallery .image-gallery-nav[aria-disabled="true"] { opacity: .22; }
+  .image-gallery-nav .icon { color: #fff; filter: drop-shadow(0 0 2px #000) drop-shadow(0 1px 2px #000); }
+  .image-gallery-nav.previous { left: env(safe-area-inset-left, 0px); }
+  .image-gallery-nav.next { right: env(safe-area-inset-right, 0px); }
+}
+
 /* ---- terminal key row (rendered only in the phone layout) ---- */
 .term-keys { flex: none; display: flex; gap: 4px; padding: 5px 6px calc(5px + env(safe-area-inset-bottom, 0px)); overflow-x: auto; scrollbar-width: none; background: var(--surface); border-top: 1px solid var(--border); }
 .term-keys::-webkit-scrollbar { display: none; }
@@ -47,31 +57,36 @@
 .folder-picker-actions > button { min-height: 36px; padding: 0 14px; }
 
 /* ---- top bar ---- */
-.tabbar[data-mobile] { position: relative; height: calc(44px + env(safe-area-inset-top, 0px)); gap: 4px; padding: env(safe-area-inset-top, 0px) max(6px, var(--win-edge)) 0 max(6px, var(--win-left)) !important; }
-.m-title { flex: none; max-width: 40%; padding: 0 6px; }
+/* --m-side is the wider cluster (new tab 36 + gap 4 + menu 36). Both sides use it as their flex base and neither shrinks,
+   so leftover width splits evenly and the tab strip's midpoint is the bar's midpoint. A long strip shrinks and scrolls. */
+.tabbar[data-mobile] { --m-side: 76px; position: relative; height: calc(44px + env(safe-area-inset-top, 0px)); gap: 4px; padding: env(safe-area-inset-top, 0px) max(6px, var(--win-edge)) 0 max(6px, var(--win-left)) !important; }
+.m-bar-side { flex: 1 0 var(--m-side); display: flex; align-items: center; gap: 4px; min-width: var(--m-side); }
+.m-bar-end { justify-content: flex-end; }
+.m-title { flex: 1 1 auto; min-width: 0; max-width: 100%; padding: 0 6px; }
 .m-title-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-size: 15px; font-weight: 600; line-height: 1.2; }
 /* The sidebar button (projects and all tabs) and this project's tabs stay on the bar, the two most used things; a tap on a tab switches. */
 .m-project { flex: none; }
-.m-tabs { flex: 1 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 2px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.m-tabs { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; align-self: stretch; display: flex; align-items: center; justify-content: safe center; gap: 2px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
 .m-tabs::-webkit-scrollbar { display: none; }
 .m-tab { flex: none; max-width: 150px; display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 9px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12.5px; touch-action: manipulation; }
 .m-tab.on { background: var(--raised); color: var(--fg); box-shadow: inset 0 -2px 0 var(--accent); }
 .m-tab[data-agent="claude"] { --agent: var(--brand-claude); }
 .m-tab[data-agent="codex"] { --agent: var(--brand-codex); }
 .m-tab[data-agent="cursor"] { --agent: var(--brand-cursor); }
+.m-tab[data-agent="grok"] { --agent: var(--brand-grok); }
 .m-tab[data-agent] .folder-tab-mark { color: var(--agent); opacity: 1; }
 .m-tab[data-agent-state="working"] { color: var(--agent, var(--fg)); }
 .m-tab-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .m-working { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--agent, var(--accent)); animation: m-working 1.2s ease-in-out infinite; }
 @keyframes m-working { 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .m-working { animation: none; } }
-.tabbar[data-mobile] > .bar-icon, .tabbar[data-mobile] .split-button > .new-tab { flex: none; width: 36px; height: 36px; padding: 0; border-radius: 9px; }
+.tabbar[data-mobile] .m-bar-side > .bar-icon, .tabbar[data-mobile] .split-button > .new-tab { flex: none; width: 36px; height: 36px; padding: 0; border-radius: 9px; }
 .tabbar[data-mobile] .split-button > .new-tab { border-right: 1px solid var(--border); }
 .tabbar[data-mobile] .new-tab > span:not(.icon) { display: none; }
 .tabbar[data-mobile] .split-button { position: static; }
 .tabbar[data-mobile] .launcher-menu { left: auto; right: max(6px, var(--win-edge)); }
 .mobile-tools-toggle { position: relative; }
-.tabbar:has(.mobile-tools :is(.error-tab.hot, .bar-news)) > .mobile-tools-toggle::after { content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; background: var(--error); border-radius: 50%; }
+.tabbar:has(.mobile-tools :is(.error-tab.hot, .bar-news)) .mobile-tools-toggle::after { content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; background: var(--error); border-radius: 50%; }
 .menu.mobile-tools { position: fixed; inset: calc(43px + env(safe-area-inset-top, 0px)) max(6px, var(--win-edge)) auto auto; margin: 0; width: min(248px, calc(100vw - 12px)); min-width: 0; max-height: calc(100dvh - 54px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); align-items: stretch; flex-wrap: nowrap; gap: 0; overflow: auto; overscroll-behavior: contain; color: var(--fg); }
 .mobile-tools:not(:popover-open) { display: none; }
 .mobile-tools > button { flex: none; justify-content: flex-start; width: 100%; height: auto; min-height: 42px; color: inherit; white-space: normal; }
@@ -159,6 +174,12 @@
   /* ---- chat: full width, the composer stays above the keyboard (the page resizes with it) ---- */
   .chat-pane { --chat-width: 100%; }
   .chat-composer { padding: 10px 8px 6px 12px; border-radius: 16px; }
+  /* The one-line composer folds the foot with display:contents and then clips whatever does not fit. On a phone that ate the Effort control. Keep the foot a real row under the field, and open its menus as a sheet: anchoring them to the button left a list a few pixels tall under the keyboard. */
+  .chat-composer[data-compact] { flex-direction: column; align-items: stretch; }
+  .chat-composer[data-compact] > .chat-foot { display: flex; flex-wrap: nowrap; width: 100%; }
+  .chat-composer[data-compact] > .chat-input-row { height: auto; min-height: 28px; }
+  .chat-composer .dropdown > div:popover-open { left: 0 !important; right: 0 !important; top: auto !important; bottom: 0 !important; width: 100% !important; min-width: 0 !important; max-width: 100% !important; max-height: min(70dvh, 420px) !important; margin: 0; border-radius: 16px 16px 0 0; padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px)); animation: none !important; transform: none !important; }
+  .chat-composer .effort-wrap summary { min-width: 40px; min-height: 40px; }
   /* 15px: the page's own 16px rule for inputs is for iOS, which zooms in on a smaller one; the Android WebView does not, and 16px was larger than the messages above it. */
   .chat-composer textarea { font-size: 15px; max-height: 40dvh; }
   /* The command-colour mirror sits behind the (transparent) textarea and must have the same glyph size, or the text shrinks when the command turns coloured. */

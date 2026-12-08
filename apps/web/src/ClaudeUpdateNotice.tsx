@@ -3,8 +3,8 @@ import { useCliUpdate, type CliAgent } from './claude-update';
 
 const NAME: Record<CliAgent, string> = { claude: 'Claude Code', codex: 'Codex' };
 
-// The CLI's version and its update, in Settings › AI 툴 › Claude Code / Codex. Nothing is shown in the chats: a newer CLI only puts a dot on the settings
-// button (useCliUpdateCount). Running chats and terminals keep the version they started with; only sessions started afterwards use the new one.
+// The CLI's version and its update, in Settings › AI 툴 › Claude Code / Codex. Nothing is shown in the chats nor on the settings
+// button: a newer CLI is told here only (a dot outside would lead to nothing marked inside). Running chats and terminals keep the version they started with; only sessions started afterwards use the new one.
 export function CliUpdateRow({ agent }: { agent: CliAgent }) {
   const { status, run, update, dismiss } = useCliUpdate(agent);
   const name = NAME[agent];

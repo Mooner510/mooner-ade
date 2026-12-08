@@ -6,6 +6,9 @@
 //   it is read again when the job is due, and a window that is still used up moves the job to its new reset time.
 //   `slot: true`: a runner_start that found every runner place taken (runners.js start). It runs as soon as a place comes free (slotFreed), keeps
 //   waiting while none is (up to maxDays), and its orchestrator is told only when it cannot run.
+//   `task_recheck` (args { task }) is ADE's own job, made by blocked.js for a task that waits on someone else or on a time: when it is due the orchestrator is
+//   asked to look again, and the wait goes on or ends there. It is not one of the orchestrator's `waiting` jobs (queue_add cannot make it, and it does not
+//   count against their number), and when it cannot run (a spending rule, six tries) the task goes to the user (host.rechecked).
 //   When a job ran, its orchestrator is told (a started runner also reports its own turn, as always). The user sees the waiting jobs on the
 //   board and may cancel one or run it now.
 //   host: what the local server lends this module
@@ -15,6 +18,7 @@
 //     defaultAccount(agent)             -> the account new chats of an agent start on
 //     note(orchId, key, line)           a line for the orchestrator's next notice (wake.js)
 //     fold(orchId, fromTask, intoTask)  the board's task of a merged job goes into the other's (ledger.js fold)
+//     rechecked(orchId, taskId, error)  a recheck could not run: the task's wait goes to the user (blocked.js)
 //     changed(events?)                  tells the windows
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -24,12 +28,13 @@ import { WINDOWS } from '../chat-limit.js';
 import { defineTool } from './tools.js';
 
 export const QUEUE = { waiting: 20, kept: 40, shownMs: 86_400_000, maxDays: 30, slackMs: 60_000, checkMs: 60_000, retryMs: 10 * 60_000, tries: 6 };
-const TOOLS = ['runner_start', 'runner_send'], AGENTS = ['claude', 'codex', 'cursor'];
+const TOOLS = ['runner_start', 'runner_send'], OWN = ['task_recheck'], AGENTS = ['claude', 'codex', 'grok', 'cursor'];
 const LATER = ['RUNNER_LIMIT', 'CHAT_BUSY', 'SPEND_LIMIT'];
 const NOT_NOW = { RUNNER_LIMIT: '러너가 상한만큼 열려 있어 지금 실행할 수 없습니다. 예약은 그대로 둡니다.', CHAT_BUSY: '러너가 작업 중이라 지금 보낼 수 없습니다. 예약은 그대로 둡니다.', SPEND_LIMIT: '사용 제한에 걸려 있어 지금 실행할 수 없습니다. 예약은 그대로 둡니다.', CREDIT_NOT_ALLOWED: '크레딧을 허용하지 않은 계정이라 지금 실행할 수 없습니다. 예약은 그대로 둡니다.' };
 const clip = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
 const iso = at => new Date(at).toISOString();
-const valid = item => item && typeof item === 'object' && typeof item.id === 'string' && typeof item.orchId === 'string' && Number.isFinite(item.dueAt) && TOOLS.includes(item.action?.tool) && item.action.args && typeof item.action.args === 'object' && ['waiting', 'done', 'failed', 'cancelled'].includes(item.status);
+const counted = item => !OWN.includes(item.action.tool);
+const valid = item => item && typeof item === 'object' && typeof item.id === 'string' && typeof item.orchId === 'string' && Number.isFinite(item.dueAt) && [...TOOLS, ...OWN].includes(item.action?.tool) && item.action.args && typeof item.action.args === 'object' && ['waiting', 'done', 'failed', 'cancelled'].includes(item.status);
 
 export function createQueue({ root, store, host, now = Date.now, newId = randomUUID, setTimer = setTimeout, clearTimer = clearTimeout }) {
   const file = path.join(root, 'queue.json'), write = serial();
@@ -55,7 +60,7 @@ export function createQueue({ root, store, host, now = Date.now, newId = randomU
     timer = setTimer(() => { timer = null; void api.tick().catch(() => {}); }, Math.min(Math.max(next - now(), 0), QUEUE.checkMs));
     timer.unref?.();
   }
-  const about = item => item.action.tool === 'runner_start' ? `start a runner in ${path.basename(String(item.action.args.project ?? ''))}` : `send runner ${String(item.action.args.runner ?? '').slice(0, 8)} a message`;
+  const about = item => item.action.tool === 'task_recheck' ? 'look again at a task that waits' : item.action.tool === 'runner_start' ? `start a runner in ${path.basename(String(item.action.args.project ?? ''))}` : `send runner ${String(item.action.args.runner ?? '').slice(0, 8)} a message`;
   // The window a job waits for, as the provider reports it now.
   async function windowOf(cond, force) {
     const reading = await Promise.resolve(host.usage(cond.agent, cond.account, { force })).catch(() => null);
@@ -95,6 +100,8 @@ export function createQueue({ root, store, host, now = Date.now, newId = randomU
     });
     if (!entry || entry.archivedAt) return;
     await store.journal(item.orchId, { kind: 'queue', job: item.id, status, note: clip(item.note, 200), ...(error && { error: clip(error, 200) }) }).catch(() => {});
+    // A recheck tells the orchestrator itself (blocked.js); one that could not run puts its task before the user.
+    if (item.action.tool === 'task_recheck') { if (status === 'failed') await Promise.resolve(host.rechecked?.(item.orchId, item.action.args.task, error)).catch(() => {}); host.changed(); return; }
     // A start that only waited for a place is no news when it runs: the runner tells its turn's end like any other.
     if (item.slot && status === 'done') { host.changed(); return; }
     host.note(item.orchId, `queue\0${item.id}`, status === 'done'
@@ -134,12 +141,32 @@ export function createQueue({ root, store, host, now = Date.now, newId = randomU
       await host.check(orchId, args.action, args.args);
       const made = { id: newId(), orchId, dueAt: Math.max(dueAt, now()), ...(cond && { cond }), action: { tool: args.action, args: structuredClone(args.args) }, note: clip(args.note, 200), status: 'waiting', createdAt: now(), tries: 0 };
       await edit(list => {
-        if (list.filter(item => item.orchId === orchId && item.status === 'waiting').length >= QUEUE.waiting) throw fault('QUEUE_LIMIT', `${QUEUE.waiting} of your jobs already wait. Cancel the ones that are no longer needed (queue_cancel).`, 409);
+        if (list.filter(item => item.orchId === orchId && item.status === 'waiting' && counted(item)).length >= QUEUE.waiting) throw fault('QUEUE_LIMIT', `${QUEUE.waiting} of your jobs already wait. Cancel the ones that are no longer needed (queue_cancel).`, 409);
         return [[...list, made], null];
       });
       await store.journal(orchId, { kind: 'queue', job: made.id, status: 'waiting', note: made.note, due: iso(made.dueAt) });
       await arm(); host.changed();
       return { job: made.id, due: iso(made.dueAt), ...(cond && { waitsFor: `${cond.agent}:${cond.account} ${cond.window} reset` }), note: 'ADE runs it then, also when this chat is asleep, and tells you. Put the task on "waiting" and tell the user in one line what waits and until when.' };
+    },
+    // blocked.js: the recheck of a task that waits on a time or on someone else. One waits per task; a new one replaces it, the same one (same time) stays.
+    async addRecheck(orchId, { task, dueAt, note }) {
+      const made = { id: newId(), orchId, dueAt: Math.max(dueAt, now()), action: { tool: 'task_recheck', args: { task } }, note: clip(note, 200), status: 'waiting', createdAt: now(), tries: 0 };
+      const added = await edit(list => {
+        const mine = list.filter(item => item.orchId === orchId && item.status === 'waiting' && item.action.tool === 'task_recheck' && item.action.args.task === task);
+        if (mine.length === 1 && mine[0].dueAt === made.dueAt) return [null, false];
+        return [[...list.map(item => mine.includes(item) ? { ...item, status: 'cancelled', ranAt: now() } : item), made], true];
+      });
+      if (!added) return;
+      await store.journal(orchId, { kind: 'queue', job: made.id, status: 'waiting', note: made.note, due: iso(made.dueAt) }).catch(() => {});
+      await arm(); host.changed();
+    },
+    // The wait of the task ended: its recheck is no longer needed (nobody is told).
+    async cancelRecheck(orchId, task) {
+      const gone = await edit(list => {
+        const mine = list.filter(item => item.orchId === orchId && item.status === 'waiting' && item.action.tool === 'task_recheck' && item.action.args.task === task);
+        return mine.length ? [list.map(item => mine.includes(item) ? { ...item, status: 'cancelled', ranAt: now() } : item), true] : [null, false];
+      });
+      if (gone) { await arm(); host.changed(); }
     },
     async list(orchId) { const list = (await all()).filter(item => item.orchId === orchId); return { waiting: list.filter(item => item.status === 'waiting').sort((a, b) => a.dueAt - b.dueAt).map(shown), recent: list.filter(item => item.status !== 'waiting').sort((a, b) => (b.ranAt ?? 0) - (a.ranAt ?? 0)).slice(0, 5).map(shown) }; },
     async cancel(orchId, token) {
@@ -187,14 +214,14 @@ export function createQueue({ root, store, host, now = Date.now, newId = randomU
     },
     // What the board draws: what waits, and what failed in the last day.
     async board(orchId) {
-      const list = (await all()).filter(item => item.orchId === orchId), line = item => ({ id: item.id, status: item.status, dueAt: item.dueAt, tool: item.action.tool, target: item.action.tool === 'runner_start' ? String(item.action.args.project ?? '') : String(item.action.args.runner ?? ''), note: item.note, ...(item.cond && { cond: item.cond }), ...(item.slot && { slot: true }), ...(item.ranAt && { ranAt: item.ranAt }), ...(item.error && { error: item.error }) });
+      const list = (await all()).filter(item => item.orchId === orchId), line = item => ({ id: item.id, status: item.status, dueAt: item.dueAt, tool: item.action.tool, target: item.action.tool === 'task_recheck' ? String(item.action.args.task ?? '') : item.action.tool === 'runner_start' ? String(item.action.args.project ?? '') : String(item.action.args.runner ?? ''), note: item.note, ...(item.cond && { cond: item.cond }), ...(item.slot && { slot: true }), ...((item.action.tool === 'task_recheck' ? item.action.args.task : item.action.args.task_id) && { taskId: item.action.tool === 'task_recheck' ? item.action.args.task : item.action.args.task_id }), ...(item.ranAt && { ranAt: item.ranAt }), ...(item.error && { error: item.error }) });
       return [...list.filter(item => item.status === 'waiting').sort((a, b) => a.dueAt - b.dueAt), ...list.filter(item => item.status === 'failed' && now() - (item.ranAt ?? 0) < QUEUE.shownMs).sort((a, b) => (b.ranAt ?? 0) - (a.ranAt ?? 0)).slice(0, 3)].map(line);
     },
     // runner_start found every place taken (runners.js start): the start waits here and runs when one comes free.
     async waitForSlot(orchId, { tool, args, note }) {
       const made = { id: newId(), orchId, dueAt: now() + QUEUE.retryMs, action: { tool, args: structuredClone(args) }, note: clip(note, 200) || 'runner', status: 'waiting', createdAt: now(), tries: 0, slot: true };
       const position = await edit(list => {
-        const waiting = list.filter(item => item.orchId === orchId && item.status === 'waiting');
+        const waiting = list.filter(item => item.orchId === orchId && item.status === 'waiting' && counted(item));
         if (waiting.length >= QUEUE.waiting) throw fault('QUEUE_LIMIT', `${QUEUE.waiting} of your jobs already wait. Cancel the ones that are no longer needed (queue_cancel).`, 409);
         return [[...list, made], waiting.filter(item => item.slot).length + 1];
       });

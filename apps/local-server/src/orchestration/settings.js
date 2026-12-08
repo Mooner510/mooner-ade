@@ -81,7 +81,7 @@ const runners = (value, fallback) => {
 function credit(value) {
   const out = {};
   for (const [provider, accounts] of Object.entries(object(value) ?? {})) {
-    if (!['claude', 'codex', 'cursor'].includes(provider) || !object(accounts)) continue;
+    if (!PROVIDERS.includes(provider) || !object(accounts)) continue;
     const kept = Object.entries(accounts).filter(([id, rule]) => /^[\w.:@-]{1,128}$/.test(id) && object(rule)).slice(0, LIMITS.accounts)
       .map(([id, rule]) => [id, { allow: rule.allow === true, capUsd: Number.isFinite(rule.capUsd) ? Math.min(LIMITS.capUsd, Math.max(0, Math.round(rule.capUsd * 100) / 100)) : 0 }]);
     if (kept.length) out[provider] = Object.fromEntries(kept);
@@ -89,7 +89,7 @@ function credit(value) {
   return out;
 }
 
-const PROVIDERS = ['claude', 'codex', 'cursor'];
+const PROVIDERS = ['claude', 'codex', 'cursor', 'grok'];
 function runnerAccess(value) {
   const input = object(value) ?? {}, accounts = {};
   for (const [provider, ids] of Object.entries(object(input.accounts) ?? {})) {

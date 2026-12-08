@@ -4,10 +4,10 @@
 //     shell    a script run once (inline text or a script file), its output kept as the run's log, or typed into a terminal tab
 //     service  a script that keeps running until it is turned off (an ssh port forward), any number of instances when `multi`
 //     ade      steps that call ADE's own tools (ade_control, agent_bus) or a plugin's MCP tools, without an AI
-//     chat     an AI chat that gets a fixed prompt: provider, model, effort, mode, account, folder
+//     chat     an AI chat that gets a fixed prompt: provider, model, effort, mode, account, folder, session, noSubagents
 //     workflow a graph of other Commands, waits, branches and joins (workflow.js)
 //   once:   for every kind but service: whether a run may start while another still runs, and the cooldown from a run's start
-//   notify: OS (and phone) notice when a run ends well or badly
+//   notify: OS (and phone) notice when a run ends well or badly, and when an AI chat run's result needs the person to look
 // Bypass (every tool call allowed without asking) is the user's own choice: an agent may neither save it nor change a Command that has it.
 import path from 'node:path';
 import { fault } from '../files.js';
@@ -20,7 +20,7 @@ export const AGENTS = ['claude', 'codex', 'cursor'];
 export const MODES = ['plan', 'ask', 'auto', 'bypass'];
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const BUILTIN_SERVERS = ['ade_control', 'agent_bus'];
-export const LIMITS = { commands: 200, steps: 30, env: 40, args: 40, script: 100_000, prompt: 50_000, name: 60, text: 300 };
+export const LIMITS = { commands: 200, steps: 30, env: 40, args: 40, script: 100_000, prompt: 50_000, name: 60, text: 300, notes: 4000, depth: 8 };
 const ID = /^[A-Za-z0-9-]{8,64}$/;
 const MODEL = { claude: /^[\w.\[\]-]{1,100}$/, codex: /^[\w.\[\]-]{1,100}$/, cursor: /^[\w.\[\],=:-]{1,200}$/ };
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
@@ -109,6 +109,8 @@ function chat(value, scope, { by, previous }) {
     worktree: bool(input.worktree),
     prompt: body(input.prompt, LIMITS.prompt, '프롬프트'),
     session: input.session === 'reuse' ? 'reuse' : 'new',
+    // Told in the prompt not to hand work to sub-agents or background tasks, which a turn that ends first would leave unfinished.
+    noSubagents: bool(input.noSubagents),
     // How long a question or an approval card may wait for the person before the turn is stopped and the run fails.
     waitMin: int(input.waitMin, { min: 1, max: 24 * 60, fallback: 30, name: '응답 대기 시간' }),
     // The whole turn: 0 is no limit.
@@ -121,7 +123,8 @@ function notice(value) {
   return { confirm: bool(input.confirm), confirmText: line(input.confirmText, LIMITS.text), notify: bool(input.notify), notifyText: line(input.notifyText, LIMITS.text) };
 }
 
-export function clean(input, { by = 'user', previous = null, newId, now = Date.now() } = {}) {
+export function clean(input, { by = 'user', previous = null, newId, now = Date.now(), depth = 0 } = {}) {
+  if (depth >= LIMITS.depth) throw bad(`Command는 맨 위부터 ${LIMITS.depth}단계까지 둘 수 있습니다.`);
   const value = object(input), kind = value.kind;
   if (!KINDS.includes(kind)) throw bad('Command 종류를 고르세요.');
   if (previous && previous.kind !== kind) throw bad('Command 종류는 바꿀 수 없습니다. 새로 만드세요.');
@@ -134,7 +137,10 @@ export function clean(input, { by = 'user', previous = null, newId, now = Date.n
     ...(ICON.test(value.icon ?? '') && { icon: value.icon }),
     ...(COLOR.test(value.color ?? '') && { color: value.color }),
     description: line(value.description, LIMITS.text),
-    notify: { success: bool(object(value.notify).success), failure: bool(object(value.notify).failure, true) },
+    // For the AI agents that read or change it later: why it was made, what was asked and when (several lines; the window shows them in the editor).
+    notes: body(value.notes ?? '', LIMITS.notes, 'AI 참고 사항', { required: false }).trim(),
+    // `attention`: an AI chat run's result asks the person to look (result.js); it has its own notice so a Command may stay quiet otherwise.
+    notify: { success: bool(object(value.notify).success), failure: bool(object(value.notify).failure, true), attention: bool(object(value.notify).attention, true) },
     createdBy: previous?.createdBy ?? (by === 'agent' ? 'agent' : 'user'),
     createdAt: previous?.createdAt ?? now,
     updatedAt: now,
@@ -163,6 +169,18 @@ export function clean(input, { by = 'user', previous = null, newId, now = Date.n
   }
   if (kind === 'chat') command.chat = chat(value.chat, scope, { by, previous });
   if (kind === 'workflow') command.workflow = cleanWorkflow(value.workflow);
+  // Sub-commands live inside this one (tree.js). Omitting `children` keeps the ones already stored; sending a list replaces them.
+  const listed = Array.isArray(value.children) ? value.children : value.children === undefined && previous?.children?.length ? previous.children : [];
+  if (value.children !== undefined && !Array.isArray(value.children)) throw bad('하위 Command가 올바르지 않습니다.');
+  if (listed.length) {
+    command.children = listed.map(child => {
+      const prior = previous?.children?.find(item => item?.id && item.id === child?.id) ?? null;
+      const kept = Number.isFinite(child?.updatedAt) ? child.updatedAt : now;
+      // Preserving stored sub-commands (the field was omitted) must not re-apply the caller's limits, so an agent
+      // editing the parent does not trip the Bypass guard of a sub-command it did not send.
+      return clean(child, { by: value.children === undefined ? 'user' : by, previous: prior, newId, now: prior ? prior.updatedAt : kept, depth: depth + 1 });
+    });
+  }
   return command;
 }
 

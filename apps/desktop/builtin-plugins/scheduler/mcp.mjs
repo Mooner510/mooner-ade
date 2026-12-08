@@ -2,12 +2,12 @@
 // loopback (--port, --token), which hands it to the local server (docs/SCHEDULER.md).
 import net from 'node:net';
 import readline from 'node:readline';
-import { CALL_TIMEOUT_MS, INSTRUCTIONS, NAME, VERSION, definitions, toolResult } from './tools.mjs';
+import { INSTRUCTIONS, NAME, VERSION, definitions, timeoutOf, toolResult } from './tools.mjs';
 
 const flag = name => { const at = process.argv.indexOf(name); return at > 0 ? process.argv[at + 1] : undefined; };
 const port = Number(flag('--port')), token = flag('--token');
 
-function ask(request, timeoutMs = CALL_TIMEOUT_MS + 15_000) {
+function ask(request, timeoutMs = timeoutOf(request.args) + 15_000) {
   return new Promise((resolve, reject) => {
     if (!Number.isInteger(port) || !token) return reject(new Error('The scheduler is not set up for this agent.'));
     const socket = net.connect({ host: '127.0.0.1', port }), chunks = [];

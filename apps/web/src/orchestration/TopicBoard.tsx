@@ -8,6 +8,7 @@ import { Icon, IconButton } from '../Icon';
 import { can } from '../transport';
 import { ModelTag, money } from './Board';
 import { NeedList, type InboxApi } from './Inbox';
+import { EfficiencyBlock } from './Efficiency';
 import { QueueList, SpendStops } from './QueueList';
 import { SubList, TopicChips, TopicMark } from './TopicParts';
 import { parseBrief, type Topic } from './topics';
@@ -66,5 +67,6 @@ export const TopicBoard = memo(function TopicBoard({ orch, board, failure = '', 
     {closed.length > 0 && <section className="tp-closed" aria-label="끝난 대주제"><header><h2>끝난 대주제</h2><small>{closed.length}</small></header>
       <ul>{closed.map(topic => <li key={topic.id}><button type="button" onClick={() => onOpen(topic.id)}><Icon name="check" size={12} /><span>{topic.title}</span>{topic.cost > 0 && <small>{money(topic.cost)}</small>}</button></li>)}</ul>
     </section>}
+    {board && <EfficiencyBlock board={board} report={report} />}
   </div>;
 });

@@ -5,8 +5,15 @@ import { fault, text } from '../files.js';
 import { describeCron, localZone, nextRuns, validZone } from './cron.js';
 import { STARTER } from './inline.js';
 import { josa } from './josa.js';
+import { briefRun, digestOutput } from './digest.js';
+import { previewArtifact } from './artifacts.js';
 
 const REMOTE = 'mooner-remote', AGENT = 'scheduler';
+// The longest one request waits for a run to end; a longer run is waited for again with sched/wait.
+export const MAX_WAIT_SEC = 600;
+const VIEWS = ['digest', 'tail', 'grep'];
+// Two commands are the same one when only their spacing differs.
+const sameCommand = command => String(command).trim().replace(/\s+/g, ' ');
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 // What a plugin the user installed may do (plugin API v4 workspace requests): read and run, never change a Command.
 export const PLUGIN_ACTIONS = new Set(['sched/list', 'sched/run', 'sched/stop', 'sched/runs', 'sched/instances', 'sched/run-log']);
@@ -15,6 +22,21 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
   const byOf = plugin => plugin === AGENT ? 'agent' : plugin && plugin !== REMOTE ? 'plugin' : 'user';
   const triggerOf = plugin => plugin === AGENT ? 'agent' : plugin === REMOTE ? 'remote' : plugin ? 'plugin' : 'button';
   const id = (value, name = 'Command') => text(value, `${name} ID`, 64);
+  const viewOf = input => ({ view: input.view ?? 'digest', lines: input.lines, grep: typeof input.grep === 'string' ? input.grep.slice(0, 200) : '', context: input.context, chars: input.chars });
+  // Waits up to `wait` seconds for a run to end. Ended: how, and a digest of what it printed. Still running: that, its last line, and to wait again.
+  async function awaitRun(commandId, runId, input) {
+    const seconds = Math.min(Math.max(Number(input.wait) || 0, 0), MAX_WAIT_SEC);
+    let timer;
+    const ended = await Promise.race([executor.waitEnd(commandId, runId), new Promise(resolve => { timer = setTimeout(resolve, seconds * 1000, null); timer.unref?.(); })]);
+    clearTimeout(timer);
+    const run = ended ?? await store.run(commandId, runId);
+    if (!run) throw fault('NOT_FOUND', '실행 기록을 찾을 수 없습니다.', 404);
+    const live = executor.liveOutput(runId);
+    if (run.status === 'running') return { run: briefRun({ ...run, lastLine: live?.lastLine() ?? run.lastLine }), ended: false };
+    if (input.view === 'none') return { run: briefRun(run), ended: true };
+    const view = input.view === undefined || input.view === 'full' ? { ...viewOf(input), view: 'digest' } : viewOf(input);
+    return { run: briefRun(run), ended: true, output: digestOutput(await store.readOutput(commandId, runId, live), { ...view, status: run.status }) };
+  }
   return async function route(action, input = {}, plugin = null) {
     if (plugin && plugin !== REMOTE && plugin !== AGENT && !PLUGIN_ACTIONS.has(action)) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
     switch (action) {
@@ -45,6 +67,40 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
           return { ok: true, text: describeCron(input.cron), next: nextRuns(input.cron, after, zone, Math.min(Math.max(Number(input.count) || 5, 1), 20)), zone: zone || localZone() };
         } catch (error) { return { ok: false, error: error.message }; }
       }
+      // The values a workflow keeps between runs (its `state.<name>` variables), and forgetting one or all of them.
+      case 'sched/state': { const commandId = id(input.id); if (!await store.get(commandId)) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404); return { state: await store.stateOf(commandId) }; }
+      case 'sched/state/clear': {
+        const commandId = id(input.id), key = input.key === undefined || input.key === null || input.key === '' ? undefined : String(input.key);
+        const cleared = await store.stateClear(commandId, key);
+        host.changed?.({ commandId });
+        return { cleared };
+      }
+      // A person's answer to a workflow's confirm node (workflow.js): `decision` is `approve` or `skip`.
+      case 'sched/confirm': {
+        const commandId = id(input.id), runId = id(input.runId, '실행');
+        if (!await store.run(commandId, runId)) throw fault('NOT_FOUND', '실행 기록을 찾을 수 없습니다.', 404);
+        return executor.answerConfirm(runId, String(input.node ?? ''), String(input.decision ?? ''));
+      }
+      // One kept file of a run (artifacts.js) as the window draws it; `entry`: a file inside a zip.
+      case 'sched/artifact': {
+        const run = await store.run(id(input.id), id(input.runId, '실행')), file = run?.artifacts?.[Number(input.index)];
+        if (!file) throw fault('NOT_FOUND', '산출물을 찾을 수 없습니다.', 404);
+        return await previewArtifact(file, { entry: typeof input.entry === 'string' && input.entry ? input.entry : undefined });
+      }
+      // The Job cards of a Command (the tasks its runs reported) and starting one (executor.startJob).
+      case 'sched/jobs': return await executor.jobs(id(input.id));
+      case 'sched/job/start': return await executor.startJob(id(input.id), text(input.taskId, 'Job ID', 80), { force: input.force === true, trigger: byOf(plugin) === 'agent' ? 'agent' : 'button' });
+      // The chat a "same chat" Command continues, and starting over from a new one.
+      case 'sched/session': { const commandId = id(input.id); if (!await store.get(commandId)) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404); return { chat: await store.chatOf(commandId) }; }
+      case 'sched/session/reset': {
+        const commandId = id(input.id);
+        if (!await store.get(commandId)) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404);
+        if (executor.isRunning(commandId)) throw fault('CHAT_BUSY', '실행 중에는 세션을 초기화할 수 없습니다.', 409);
+        const had = Boolean(await store.chatOf(commandId));
+        await store.setChat(commandId, null); // the next run opens a new chat; the old one stays in its project's history
+        host.changed?.({ commandId });
+        return { reset: had };
+      }
       case 'sched/get': { const found = await store.get(id(input.id)); if (!found) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404); return found; }
       case 'sched/command/upsert': {
         const saved = await store.upsert(object(input.command), { by: byOf(plugin) });
@@ -53,7 +109,8 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
       }
       case 'sched/command/delete': {
         const commandId = id(input.id);
-        await executor.stop(commandId).catch(() => {});
+        const ids = await store.subtree(commandId);
+        for (const item of ids) await executor.stop(item).catch(() => {});
         const gone = await store.remove(commandId, { by: byOf(plugin) });
         void engine?.reload();
         host.changed?.({ commandId, removed: true });
@@ -98,7 +155,24 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
       }
       // What an `ade` step can call in that project's window (the editor's lists), with each tool's arguments.
       case 'sched/tools': return { servers: await host.tools?.({ root: typeof input.root === 'string' ? input.root : '' }) ?? [] };
-      case 'sched/run': return executor.start(id(input.id), { trigger: triggerOf(plugin), note: typeof input.note === 'string' ? input.note : undefined });
+      // `wait` (seconds): answer when the run ends (or the wait is over) with how it ended and a digest of its output instead of at its start.
+      case 'sched/run': {
+        const commandId = id(input.id);
+        const run = await executor.start(commandId, { trigger: triggerOf(plugin), note: typeof input.note === 'string' ? input.note : undefined });
+        return input.wait === undefined || run.kind === 'service' ? run : awaitRun(commandId, run.id, input);
+      }
+      case 'sched/wait': return awaitRun(id(input.id), id(input.runId, '실행'), input);
+      // An action a run's result offers (result.js): only a person presses it, in the window or on a remote device; never an agent or a plugin.
+      case 'sched/act': {
+        if (plugin && plugin !== REMOTE) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+        const index = Number(input.index);
+        if (!Number.isInteger(index) || index < 0) throw fault('INVALID_INPUT', '조치 번호가 올바르지 않습니다.');
+        return executor.act(id(input.id), id(input.runId, '실행'), index, { trigger: triggerOf(plugin) });
+      }
+      case 'sched/seen': {
+        if (plugin && plugin !== REMOTE) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+        return executor.seen(id(input.id), input.runId === undefined ? undefined : id(input.runId, '실행'));
+      }
       case 'sched/stop': return executor.stop(id(input.id), input.runId === undefined ? undefined : id(input.runId, '실행'));
       case 'sched/instances': return { instances: executor.instances(id(input.id)) };
       case 'sched/runs': return { runs: await store.runs(id(input.id), { limit: Math.min(Math.max(Number(input.limit) || 50, 1), 200) }) };
@@ -106,7 +180,26 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
         const commandId = id(input.id), runId = id(input.runId, '실행');
         const run = await store.run(commandId, runId);
         if (!run) throw fault('NOT_FOUND', '실행 기록을 찾을 수 없습니다.', 404);
-        return { run, output: await store.readOutput(commandId, runId, executor.liveOutput(runId)) };
+        const output = await store.readOutput(commandId, runId, executor.liveOutput(runId));
+        // `view` (digest, tail, grep): only part of the output, for an agent. Without it, the whole of it as the window reads it.
+        if (input.view === undefined || input.view === 'full') return { run, output };
+        if (!VIEWS.includes(input.view)) throw fault('INVALID_INPUT', `view는 ${VIEWS.join(', ')}, full 중 하나입니다.`);
+        return { run: briefRun(run), output: digestOutput(output, { ...viewOf(input), status: run.status }) };
+      }
+      // The repeat card (docs/SCHEDULER.md "반복 감지"): of the commands a chat ran again and again, the ones worth asking about, that is, not saved
+      // as a Command of that project already and not dismissed. The window only; the card itself saves with sched/command/upsert.
+      case 'sched/suggest/check': {
+        if (plugin && plugin !== REMOTE) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+        const root = text(input.root, '폴더', 4096), asked = (Array.isArray(input.commands) ? input.commands : []).filter(item => typeof item === 'string' && item.trim()).slice(0, 20).map(sameCommand);
+        const dismissed = new Set(await store.suggestDismissed(root));
+        const saved = (await store.all()).filter(command => command.scope?.type === 'project' && command.scope.root === root && (command.kind === 'shell' || command.kind === 'service'))
+          .flatMap(command => { const script = String((command.kind === 'service' ? command.service : command.shell)?.script ?? ''); return [sameCommand(script), ...script.split(/\n|&&|;/).map(sameCommand)]; });
+        return { commands: asked.filter(item => !dismissed.has(item) && !saved.includes(item)) };
+      }
+      case 'sched/suggest/dismiss': {
+        if (plugin && plugin !== REMOTE) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+        await store.dismissSuggest(text(input.root, '폴더', 4096), sameCommand(text(input.command, '명령', 2000)));
+        return {};
       }
       default: throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
     }

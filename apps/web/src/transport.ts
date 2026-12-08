@@ -119,7 +119,7 @@ let sequence = 0;
 let remoteSession = remoteClient === 'phone' ? hello?.session : undefined;
 let lazySession: string | undefined;
 const BEFORE_LAZY = new Set(['session/lazy', 'app/state', 'recent', 'snapshot', 'project/open']);
-const GZIPPED = new Set(['chat/open', 'chat/history', 'chat/blocks', 'chat/tool-output', 'chat/sessions', 'files/list', 'files/read', 'git/log']);
+const GZIPPED = new Set(['chat/open', 'chat/history', 'chat/blocks', 'chat/tool-output', 'chat/sessions', 'files/list', 'files/read', 'git/log', 'chat/turn-file']);
 // Every request of a session waits for its `session/lazy`: a chat opened before it would come back whole and its events would not reach this page.
 let lazyReady: Promise<unknown> = Promise.resolve();
 // Sent off too: the link's session can outlive a reload of this page (the setting was just turned off).

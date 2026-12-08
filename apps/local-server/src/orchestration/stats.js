@@ -30,7 +30,7 @@ export function firstRequest(events, after = -1) {
 // journal: the last lines of the journal; runners: the ledger's; topics: [{ id, title, version, ...stats lines: lines }]; now; mode: the app-wide contextMode
 export function efficiencyOf({ journal = [], runners = [], topics = [], now = Date.now(), mode = 'auto' }) {
   const kind = name => journal.filter(line => line.kind === name);
-  const firsts = kind('first_request'), packed = kind('session_start'), choices = kind('choice'), reads = kind('amend_read'), steers = kind('steer'), swaps = kind('orch_swap'), primers = kind('orch_primer'), swapStarts = kind('orch_first_request');
+  const firsts = kind('first_request'), packed = kind('session_start'), choices = kind('choice'), reads = kind('amend_read'), steers = kind('steer'), swaps = kind('orch_swap'), primers = kind('orch_primer'), swapStarts = kind('orch_first_request'), gates = kind('start_gate');
   const fresh = firsts.filter(line => line.pack), hits = fresh.map(line => line.hit).filter(Number.isFinite);
   const byTopic = new Map(topics.map(topic => [topic.id, topic]));
   const viaOf = way => reads.filter(line => line.via === way).length;
@@ -38,6 +38,7 @@ export function efficiencyOf({ journal = [], runners = [], topics = [], now = Da
     at: now, mode,
     sessions: { packed: packed.length, started: runners.length, firstRequests: firsts.length, startHit: round(mean(hits)), startHitMin: hits.length ? round(Math.min(...hits)) : null, startWrite: round(mean(fresh.map(line => line.write)), 0),
       startInstructions: packed.filter(line => line.where === 'instructions').length, startMessage: packed.filter(line => line.where === 'message').length },
+    gate: { waits: gates.length, avoided: gates.filter(line => line.avoided).length, timeouts: gates.filter(line => line.role === 'timeout').length, waitMs: round(mean(gates.map(line => line.waitedMs).filter(Number.isFinite)), 0), maxWaitMs: gates.length ? Math.max(...gates.map(line => Number(line.waitedMs) || 0)) : null },
     choices: { continued: choices.filter(line => line.chose === 'continue').length, fresh: choices.filter(line => line.chose === 'fresh').length, againstAdvice: choices.filter(line => line.chose === 'continue' && line.advice === 'fresh').length },
     mail: { amended: kind('amend').length, read: reads.length, viaStep: viaOf('task_step'), viaTurn: viaOf('turn'), viaSteer: viaOf('steer'), viaStop: viaOf('stop'), steers: steers.length, waitMs: round(mean(reads.map(line => line.waitedMs).filter(Number.isFinite)), 0) },
     closeouts: { total: kind('closeout').length, none: kind('closeout').filter(line => line.none).length, auto: kind('closeout').filter(line => line.auto).length, withDetail: kind('closeout').filter(line => line.detail).length },

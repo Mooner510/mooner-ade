@@ -34,12 +34,13 @@ export const QueueList = memo(function QueueList({ board, report }: { board: Boa
   return <section className="orch-queue" aria-label="예약"><h3 title="오케스트레이터가 나중에 하기로 미뤄 둔 일이에요. 때가 되면 ADE가 실행합니다">예약된 일{waiting > 0 && <small>{waiting}</small>}</h3>
     <ul>{board.queue.map(job => {
       const runner = job.tool === 'runner_send' ? board.runners.find(item => item.id === job.target) : undefined;
-      const where = job.tool === 'runner_start' ? basename(job.target) : runner?.title ?? '러너';
+      // A recheck is ADE's own look at a task that waits on a time or on someone else (blocked.js): the task is where it points.
+      const recheck = job.tool === 'task_recheck', where = recheck ? board.tasks.find(item => item.id === job.target)?.title ?? '작업' : job.tool === 'runner_start' ? basename(job.target) : runner?.title ?? '러너';
       // Why a job failed is the orchestrator's to read (it was told); the user sees that it did, and the reason on hover.
       return <li key={job.id} className="orch-job" data-status={job.status} aria-busy={busy === job.id || undefined} title={job.status === 'failed' ? job.error : undefined}>
         <Icon name={job.status === 'failed' ? 'error' : 'clock'} size={13} />
         <span className="orch-job-text"><b>{job.note}</b>
-          <small>{job.status === 'failed' ? `${clock(job.ranAt ?? job.dueAt)} 실행 실패` : job.slot ? '러너 자리가 나면 바로' : `${job.cond ? `${WINDOW[job.cond.window] ?? job.cond.window} 한도 초기화 후 ` : ''}${clock(job.dueAt)}`}<i>{where}</i></small></span>
+          <small>{job.status === 'failed' ? `${clock(job.ranAt ?? job.dueAt)} ${recheck ? '확인 실패' : '실행 실패'}` : job.slot ? '러너 자리가 나면 바로' : `${recheck ? '다시 확인 ' : ''}${job.cond ? `${WINDOW[job.cond.window] ?? job.cond.window} 한도 초기화 후 ` : ''}${clock(job.dueAt)}`}<i>{where}</i></small></span>
         {job.status === 'waiting' && can('orch/queue/run') && <span className="orch-job-actions">
           <IconButton icon="play" label="지금 실행" disabled={busy === job.id} onClick={() => act('orch/queue/run', job)} />
           <IconButton icon="trash" label="예약 취소" disabled={busy === job.id} onClick={() => act('orch/queue/cancel', job)} />

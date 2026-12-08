@@ -59,7 +59,8 @@ async function rig(t) {
 test('the tools: a runner adds blocks, an orchestrator publishes', async t => {
   await rig(t);
   const names = role => toolsFor(role).map(tool => tool.name);
-  assert.ok(names('orchestrator').includes('report_publish') && !names('orchestrator').includes('report_block'));
+  assert.ok(names('orchestrator').includes('report_publish') && names('orchestrator').includes('report_read') && !names('orchestrator').includes('report_block'));
+  assert.ok(!names('runner').includes('report_read'));
   assert.ok(names('runner').includes('report_block') && !names('runner').includes('report_publish'));
   assert.deepEqual(names(''), []);
 });
@@ -221,4 +222,54 @@ test('a report is drawn with the chat\'s own parts, and its clicks are answered 
   assert.match(workspace, /useLinkChips\(\(\) => refs\.active\.current, pick\);/); assert.ok(!workspace.includes("addEventListener('ade:link'"));
   assert.match(view, /useLinkChips\(\(\) => front\.current\.active, pick\);/); assert.match(view, /useFileChips\(\(\) => front\.current\.active,/);
   assert.match(chips, /if \(!live\.current\.isActive\(\) \|\| typeof uri !== 'string'\) return;/);
+});
+
+test('the orchestrator can discover task reports and read their full text in bounded pages', async t => {
+  const r = await rig(t);
+  const draft = '초안\n' + 'a'.repeat(REPORTS.text - 3);
+  await r.block({ blocks: [
+    { type: 'text', text: draft },
+    { type: 'html', html: '<b>preview</b>' },
+    { type: 'text', text: '두 번째 초안' }
+  ] });
+  const read = (caller, args) => callTool(caller, 'report_read', args).then(answer => answer.value);
+  const { reports } = await read(r.orch, { task_id: 'task-aaaa' });
+  assert.deepEqual(reports.map(report => report.id), ['report-1']);
+  const page = await read(r.orch, { report: reports[0].id });
+  assert.deepEqual(page.blocks, [{ number: 1, type: 'text', text: draft }, { number: 2, type: 'html', characters: 14 }]);
+  assert.equal(page.total_blocks, 3);
+  assert.equal(page.next_after_block, 2);
+  assert.deepEqual((await read(r.orch, { report: 'report-1', after_block: 2 })).blocks, [{ number: 3, type: 'text', text: '두 번째 초안' }]);
+  await assert.rejects(read(r.runner, { report: 'report-1' }), { code: 'FORBIDDEN' });
+  const other = await r.store.create({ title: '다른 오케스트레이터', agent: 'claude' });
+  await assert.rejects(read({ ...r.orch, orch: other.id, chatId: other.chatId }, { report: 'report-1' }), { code: 'NOT_FOUND' });
+});
+
+test('report_read lists every report without arguments and outlines blocks that are not text', async t => {
+  const r = await rig(t);
+  await fs.writeFile(path.join(r.repo, 'src/a.txt'), 'two\n');
+  await r.block({ blocks: [
+    { type: 'text', text: '메시지 초안' },
+    { type: 'diff', path: 'src/a.txt' },
+    { type: 'metrics', items: [{ label: '테스트', value: 12 }] },
+    { type: 'app', url: 'http://localhost:5173/', title: '미리보기' },
+    { type: 'media', url: 'https://example.com/a.png', alt: '화면' }
+  ] });
+  const read = args => callTool(r.orch, 'report_read', args).then(answer => answer.value);
+  const { reports } = await read({});
+  assert.deepEqual(reports.map(item => [item.id, item.task, item.blocks]), [['report-1', 'task-aaaa', 5]]);
+  assert.ok(reports[0].task_title && reports[0].title);
+  assert.deepEqual((await read({ task_id: 'task-aaaa' })).reports, reports);
+  const page = await read({ report: 'report-1' });
+  assert.equal(page.next_after_block, undefined);
+  assert.deepEqual(page.blocks, [
+    { number: 1, type: 'text', text: '메시지 초안' },
+    { number: 2, type: 'diff', path: 'src/a.txt', added: 1, removed: 1 },
+    { number: 3, type: 'metrics', items: [{ label: '테스트', value: '12' }] },
+    { number: 4, type: 'app', url: 'http://localhost:5173/', title: '미리보기' },
+    { number: 5, type: 'media', kind: 'image', url: 'https://example.com/a.png', alt: '화면' }
+  ]);
+  await assert.rejects(read({ after_block: 1 }), { code: 'INVALID_INPUT' });
+  await assert.rejects(read({ report: 'report-1', task_id: 'task-aaaa' }), { code: 'INVALID_INPUT' });
+  await assert.rejects(read({ report: 'nope-nope' }), { code: 'NOT_FOUND' });
 });

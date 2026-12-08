@@ -110,7 +110,7 @@ const chatEvents = new Map(Object.entries({
   session: 'sessionId model permissionMode cwd tools slashCommands commands',
   settings: 'permissionMode by effort model from reason',
   shell: 'phase ids id command cwd shell stream text status exitCode signal ms stdout stderr on needsTerminal error skipped lazy',
-  steer: 'phase uuid text images previews shells resent',
+  steer: 'phase uuid text images previews shells resent clientMessageId',
   task: 'phase toolUseId description agentType background status report taskId summary usage lastToolName run pid',
   title: 'source text',
   tool_result: 'toolUseId isError content lazy',
@@ -166,7 +166,7 @@ export function event(value) {
 }
 
 const settingFields = [
-  'accentColor agentsMuted agentsOff animateInBackground appKeys artifactAlways boldBright',
+  'accentColor agentDrawerWidth agentsMuted agentsOff animateInBackground appKeys artifactAlways boldBright',
   'cacheSendWarn cacheSendWarnMinutes cacheTimer cacheWarn chatAutoScroll chatComposerMax chatDarker',
   'chatDefaultEffort chatDefaultPermission chatFontSize chatKeys chatModelPins chatModesOff chatPermissionAutoSet',
   'chatSendKey chatSmoothStream chatStatusItems chatStatusLeft chatStatusRight chatStatusSeparator',
@@ -196,7 +196,7 @@ function appState(value) {
 }
 
 function feedbackItem(value) {
-  const out = pick(value, 'id title body source status reviewed types images createdAt updatedAt error issue issueNumber submittedAt queuedAt nextAttemptAt attempts via track progress');
+  const out = pick(value, 'id title body source status reviewed types images createdAt updatedAt error issue issueNumber submittedAt queuedAt nextAttemptAt undoUntil attempts via track progress');
   if (out?.images) out.images = map(out.images, item => pick(item, 'name w h annotated original'));
   return out;
 }

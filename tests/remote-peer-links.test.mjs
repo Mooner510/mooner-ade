@@ -72,12 +72,27 @@ test('open() lists only links that are up, with the bus offered, and a scope tha
   const [a, b, c] = t.links;
   t.up(a);
   t.up(b, 'peer', ['view']);
+  // A PC that answers a message link with any other scope (a plugin from before message links) is not kept: the link ends and says to update.
   t.up(c, 'view', ['bus']);
-  assert.deepEqual(t.peerLinks.open(), [{ id: 'a', name: 'PC-A', scope: 'peer' }]);
+  assert.ok(c.closed);
+  assert.equal(t.peerLinks.stateOf('c').state, 'ended');
+  assert.match(t.peerLinks.stateOf('c').reason, /업데이트/);
   t.up(t.links[3], 'control');
-  assert.deepEqual(t.peerLinks.open().map(host => [host.id, host.scope]), [['a', 'peer'], ['d', 'control']]);
+  assert.ok(t.links[3].closed);
+  assert.deepEqual(t.peerLinks.open(), [{ id: 'a', name: 'PC-A', scope: 'peer' }]);
   a.open = false;
-  assert.deepEqual(t.peerLinks.open().map(host => host.id), ['d']);
+  assert.deepEqual(t.peerLinks.open(), []);
+});
+
+test('a control pairing with the message link on keeps a link too, and asks for the bus alone', () => {
+  const t = setup({ hosts: [{ hostId: 'a', name: 'PC-A', scope: 'control', bus: true }, { hostId: 'b', name: 'PC-B', scope: 'control' }] });
+  t.peerLinks.sync({ force: true });
+  assert.deepEqual(t.links.map(link => [link.hostId, link.options.bus]), [['a', true]]);
+  t.up(t.links[0]);
+  assert.deepEqual(t.peerLinks.open(), [{ id: 'a', name: 'PC-A', scope: 'peer' }]);
+  t.store.hosts[0].bus = false;
+  t.peerLinks.sync({ force: true });
+  assert.ok(t.links[0].closed, 'turning it off ends the link');
 });
 
 test('the other PC\'s requests come in with the id of this link, only over an open link that offers the bus', () => {
@@ -87,8 +102,6 @@ test('the other PC\'s requests come in with the id of this link, only over an op
   assert.throws(() => link.on.peer('peers', {}), { code: 'FORBIDDEN' }, 'not open yet');
   t.up(link, 'peer', ['view']);
   assert.throws(() => link.on.peer('peers', {}), { code: 'FORBIDDEN' }, 'the bus is not offered');
-  t.up(link, 'view', ['bus']);
-  assert.throws(() => link.on.peer('peers', {}), { code: 'FORBIDDEN' }, 'a scope that has no bus');
   t.up(link, 'peer', ['bus']);
   assert.deepEqual(link.on.peer('send', { text: 'hi', peer: { id: 'forged', scope: 'control' } }), { ok: true });
   assert.deepEqual(t.peers[0].peer, { id: 'h:a', name: 'PC-A', scope: 'peer' }, 'the sender is the link, never what the request names');

@@ -138,6 +138,35 @@ test('editor reloads clean buffers and leaves the external version on disk until
   assert.equal(buffer.get().file.revision, (await readProjectFile(workspace, 'note.txt')).revision);
 });
 
+test('saving a UTF-16 file preserves the BOM, byte order and text', async t => {
+  const { dir, workspace } = await project(t);
+  for (const name of ['le', 'be']) {
+    const file = `${name}.txt`;
+    const encode = value => {
+      const bytes = Buffer.from(`\uFEFF${value}`, 'utf16le');
+      return name === 'be' ? bytes.swap16() : bytes;
+    };
+    await writeFile(path.join(dir, file), encode('원본 🎨\r\n'));
+    const before = await readProjectFile(workspace, file);
+    assert.equal(before.content, '원본 🎨\r\n');
+    const result = await writeProjectFile(workspace, { path: file, revision: before.revision, content: '수정 🎨\r\n' });
+    assert.equal(result.conflict, false);
+    assert.equal(result.file.content, '수정 🎨\r\n');
+    assert.deepEqual(await readFile(path.join(dir, file)), encode('수정 🎨\r\n'));
+  }
+});
+
+test('files with undecodable bytes or NUL text are still rejected', async t => {
+  const { dir, workspace } = await project(t);
+  const file = 'binary.txt';
+  for (const bytes of [Buffer.from([0xff, 0x80]), Buffer.from('x\0y'), Buffer.from([0xff, 0xfe, 0x61])]) {
+    await writeFile(path.join(dir, file), bytes);
+    await assert.rejects(readProjectFile(workspace, file), { code: 'UNSUPPORTED_FILE' });
+    await assert.rejects(writeProjectFile(workspace, { path: file, revision: null, content: 'new text' }), { code: 'UNSUPPORTED_FILE' });
+    assert.deepEqual(await readFile(path.join(dir, file)), bytes);
+  }
+});
+
 test('concurrent ADE saves with the same base revision cannot both commit', async t => {
   const { dir, workspace } = await project(t);
   await writeFile(path.join(dir, 'note.txt'), 'base');

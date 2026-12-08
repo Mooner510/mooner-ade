@@ -21,7 +21,9 @@ export const HTTP_TOOL_TIMEOUT_MS = 30 * 60_000;
 // A chat of the orchestration mode starts every shell command in its own folder. Without it a runner that once cd'd somewhere no longer trusts where
 // its shell is and puts `cd "<its whole worktree path>"` in front of every command after that (measured: 56 of 67 commands in one runner).
 export const ROLE_ENV = Object.freeze({ CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1' });
-export const roleSettings = role => role === 'runner' || role === 'orchestrator' ? { env: { ...ROLE_ENV } } : {};
+// An orchestrator has no file tools, but the CLI's own memory tells the model to write notes into a memory folder with them: those notes could never be
+// written and are per orchestrator anyway. What an orchestrator keeps goes to its ledger and the user's standing rules (orchestration/rules.js).
+export const roleSettings = role => role === 'runner' ? { env: { ...ROLE_ENV } } : role === 'orchestrator' ? { env: { ...ROLE_ENV }, autoMemoryEnabled: false } : {};
 // An orchestrator gives the work to runners and answers from what its tools say (docs/ORCHESTRATOR.md "역할"). Asked in words only, it still ran
 // shells, read mail and wrote code itself; these tools are taken from it. Read stays for the files and images the user attaches. It also loads only
 // ADE's MCP servers (`--strict-mcp-config`): the user's own servers (mail, wiki, trackers) are for the runners.
@@ -31,7 +33,8 @@ export const ORCHESTRATOR_DENY = Object.freeze(['Bash', 'PowerShell', 'BashOutpu
   // Outward actions a real run still showed it (CLI 2.1.335): cloud agents, publishing a plugin or a guide.
   'RemoteTrigger', 'PublishPlugin', 'ShareOnboardingGuide']);
 
-export function chatLaunchFiles(dataRoot) {
+// `schedHint(folders)`: the project's saved scheduler Commands as a few lines for the prompt (scheduler/hint.js), '' when it has none.
+export function chatLaunchFiles(dataRoot, { schedHint = null } = {}) {
   const shared = path.join(dataRoot, 'launch');
   return async function prepare(root, context) {
     const servers = chatMcpServers(context);
@@ -39,7 +42,10 @@ export function chatLaunchFiles(dataRoot) {
     await Promise.all(['ade-ui-prompt.md', 'claude-settings.json'].map(name => fs.rm(path.join(root, name), { force: true }).catch(() => {})));
     // The chat instructions travel as a file so the argv stays short and a resumed session gets the same text.
     const prompt = chatPrompt(context.interactiveUi, context.fileLinks, context.agent, context.mediaBlocks, context.colorChips, context.worktreeGuide, servers.some(server => server.name === 'agent_bus') ? context.busTag : undefined, context.role, context.adopted === true, { inMessage: context.tagIn === 'message', pack: context.packPrompt });
-    const promptFile = prompt ? await writeShared(shared, 'ade-ui-prompt', '.md', prompt) : undefined;
+    // A chat that has the scheduler tools and runs shells is told which Commands its project already has, so it runs those instead of the same shell.
+    const hint = schedHint && context.role !== 'orchestrator' && servers.some(server => server.name === 'scheduler') ? await Promise.resolve(schedHint(context.folders ?? [context.cwd])).catch(() => '') : '';
+    const text = [prompt, hint].filter(Boolean).join('\n\n');
+    const promptFile = text ? await writeShared(shared, 'ade-ui-prompt', '.md', text) : undefined;
     // `context.guardRoots`: a runner's write guard (orchestration/write-guard.js), a hook that makes a file tool ask before it writes outside these folders.
     // `context.compactSettings`: the chat's own auto compact window (a runner's, claude-auto-compact.js chatCompactSettings); the CLI reads this file after the user's settings.
     // The settings file always exists: it also tells Claude not to sign the user's commits and PRs (see agent-signature.js), and a lean chat lists fewer skills (claude-lean.js).

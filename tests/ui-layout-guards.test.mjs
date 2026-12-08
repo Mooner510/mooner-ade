@@ -56,10 +56,10 @@ test('채팅 하단 드롭다운 summary는 키보드 포커스 때 링이 보�
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{ \.feedback-dot::after, \.feedback-empty-mark, \.chat-send\.stop:not\(:disabled\)::before, \.mini-main b \{ animation: none; \} \}/);
 });
 
-test('처리 상태가 바뀐 피드백이 있으면 상단 피드백 버튼에 점이 붙고, 세션 통계 닫기 버튼은 오른쪽 끝에 놓인다', async () => {
+test('처리 상태가 바뀐 피드백이 있으면 상단 피드백 버튼에 그 수가 붙고, 세션 통계 닫기 버튼은 오른쪽 끝에 놓인다', async () => {
   const css = await read('style.css'), workspace = await read('Workspace.tsx');
   assert.match(workspace, /progressNews\(feedback\.items\)\.length/);
-  assert.match(workspace, /newsCount > 0 && <i className="feedback-dot bar-news"/);
+  assert.match(workspace, /newsCount > 0 && <i className="feedback-dot bar-news bar-count" aria-hidden="true">\{newsCount > 99 \? '99\+' : newsCount\}<\/i>/);
   assert.match(rule(css, '.bar-button .feedback-dot.bar-news'), /position: absolute/);
   assert.match(css, /dialog\.chat-stats > header \.icon-button \{ margin-left: auto; \}/);
 });

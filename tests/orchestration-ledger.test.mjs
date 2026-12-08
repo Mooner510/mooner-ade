@@ -72,7 +72,7 @@ test('the tools: tasks and decisions for an orchestrator, task_done for a runner
   assert.match(RUNNER_PROMPT, /call task_done with one or two lines/);
   // One runner per repository: a runner never reaches into another one (measured: 117 of 120 commands started with cd in a runner that did three).
   assert.match(ORCHESTRATOR_PROMPT, /One runner works in one repository[^\n]*one runner per repository[^\n]*task_id for the others/);
-  assert.match(RUNNER_PROMPT, /You work in this one repository[^\n]*never edit it or make a worktree of it yourself[^\n]*task_done/);
+  assert.match(RUNNER_PROMPT, /You work in this one repository[^\n]*never edit it\. Never make a git worktree yourself[^\n]*task_done/);
   assert.match(toolsFor('orchestrator').find(tool => tool.name === 'runner_start').description, /one runner in each, on the same task/);
   // Runners sharing a task leave each other's steps alone (measured: each marked the other repository's step skipped).
   assert.match(RUNNER_PROMPT, /Mark only the steps that are your work[^\n]*leave their steps as they are/);

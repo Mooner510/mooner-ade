@@ -39,7 +39,7 @@ test('Cursor model modal renders party tabs, provider groups and readable names'
   await build({ stdin: { contents: `import { useState, useEffect, useMemo, useId, useRef } from 'react';
     import { Icon } from './Icon';
     import { Modal, ModelLabel } from './views';
-    import { modelRows, modelValue, modelAppearance, modelProvider, cursorModelGroups, modelQuickDefaults, modelQuickRows } from './chat-model';
+    import { modelRows, modelValue, modelAppearance, modelProvider, cursorModelGroups, modelQuickDefaults, modelQuickRows, isAcpAgent } from './chat-model';
     const cached = () => undefined, cachedCall = async () => ({});
   ` + source.slice(source.indexOf('function ModelsModal('), source.indexOf('// Handled here')) + `
     import { renderToStaticMarkup } from 'react-dom/server';

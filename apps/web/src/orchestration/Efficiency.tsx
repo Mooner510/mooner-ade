@@ -43,7 +43,8 @@ export const EfficiencyBlock = memo(function EfficiencyBlock({ board, report }: 
         <Stat label="시작 캐시" value={percent(sessions.startHit)} tip={`새로 시작한 러너 ${sessions.firstRequests}개의 첫 요청에서 캐시에서 읽은 몫(가장 낮은 것 ${percent(sessions.startHitMin)}). 지침이 모든 러너에서 같은 글이면 높아집니다`} />
         <Stat label="첫 요청 쓰기" value={sessions.startWrite === null ? '—' : `${sessions.startWrite}토큰`} tip="첫 요청이 캐시에 새로 써야 했던 평균 양" />
         <Stat label="맥락에서 시작" value={`${sessions.packed}개`} tip={`주제의 맥락으로 시작한 러너 (지침 ${sessions.startInstructions}, 메시지 ${sessions.startMessage})`} />
-        <Stat label="이어 쓰기" value={`${choices.continued}회`} tip={`쉬는 러너에게 이어 보낸 횟수. 새로 띄우라는 조언을 어기고 이어 쓴 것 ${choices.againstAdvice}회`} />
+        <Stat label="겹쳐 쓰기 피함" value={`${found.gate?.avoided ?? 0}회`} tip={`같은 앞부분을 쓰는 러너가 한꺼번에 시작될 때, 첫 러너의 첫 출력까지 나머지를 기다리게 해 캐시를 두 번 쓰지 않은 횟수. 기다린 러너 ${found.gate?.waits ?? 0}개, 평균 ${found.gate?.waitMs === null || found.gate?.waitMs === undefined ? '—' : `${(found.gate.waitMs / 1000).toFixed(1)}초`}, 상한에 걸려 그냥 시작한 것 ${found.gate?.timeouts ?? 0}개`} />
+        <Stat label="이어 쓰기"value={`${choices.continued}회`} tip={`쉬는 러너에게 이어 보낸 횟수. 새로 띄우라는 조언을 어기고 이어 쓴 것 ${choices.againstAdvice}회`} />
         <Stat label="새로 띄움" value={`${choices.fresh}회`} tip="조언대로 새 러너를 띄운 횟수" />
         <Stat label="끼어든 말" value={`${mail.steers}회`} tip={`일하는 러너의 턴에 끼어든 말. 우편함으로 전한 수정 ${mail.amended}개 중 읽힌 것 ${mail.read}개(단계 ${mail.viaStep}, 턴 ${mail.viaTurn}, 끼어듦 ${mail.viaSteer}, 중단 ${mail.viaStop}), 평균 ${seconds(mail.waitMs)} 기다렸어요`} />
         <Stat label="마무리 기록" value={`${closeouts.total}개`} tip={`없음 ${closeouts.none}개, 자동 ${closeouts.auto}개, 세부 기록이 붙은 것 ${closeouts.withDetail}개`} />

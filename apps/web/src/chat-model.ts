@@ -2,6 +2,7 @@
 // Pure functions only, so tests/chat-model.test.mjs can load this file through Node's type stripping.
 import { applyFileRewind, attachTurnChanges, type FileRewindData, type TurnChanges } from './turn-changes.ts';
 import { worktreeLine } from './chat-worktree.ts';
+import type { ChatAgent } from './api';
 
 /** An orchestrator's figures with all its runners (local-server orchestration/group.js): cost and tokens over every model, and per model. */
 export type OrchGroup = { costUsd: number; ownCostUsd?: number; runnersCostUsd?: number; tokens: Tokens; runners: number; models: { agent: string; model: string | null; tokens: Tokens; costUsd: number; chats: number }[] };
@@ -15,11 +16,13 @@ export type ChatSegmentTitles = { custom?: string; ai?: string; agent?: string }
 export type LimitWindow = 'session' | 'weekly';
 export type ChatLimit = { cost?: number; share?: { window: LimitWindow; percent: number }; usage?: { window: LimitWindow; percent: number }; compact: boolean; stop: string | null; now: { cost?: number; share?: number; usage?: number } };
 /** The model that builds an approved plan, in a new chat (server chat-plan.js): a Provider and a model of it. */
-export type PlanHandoff = { agent: 'claude' | 'codex' | 'cursor'; model: string; effort?: string };
+// Cursor and Grok Build are both driven over ACP: they share the model picker, the permission modes and the way a message is sent while a reply runs.
+export const isAcpAgent = (agent?: string) => agent === 'cursor' || agent === 'grok';
+export type PlanHandoff = { agent: ChatAgent; model: string; effort?: string };
 /** What the hand-over card offers (server orchestration/suggest.js proposal): the other chats of the project and where they go. */
 export type OrchSuggest = { candidates: { chatId: string; title: string; status: string }[]; orchestrators?: { id: string; title: string; here: boolean }[]; orchId?: string; orchTitle?: string };
 export type ChatState = {
-  agent?: 'claude' | 'codex' | 'cursor'; capabilities?: ChatCapabilities;
+  agent?: ChatAgent; capabilities?: ChatCapabilities;
   status: 'idle' | 'working' | 'attention' | 'closed'; model: string | null; effort: string | null; worktree: boolean; worktreeStarting?: boolean; addDirs: string[]; permissionMode: string; autoPlan?: boolean; planHandoff?: PlanHandoff | null; sandbox?: string | null; network?: boolean; runEverything?: boolean; configuring?: boolean; restartPending?: boolean; sessionId: string | null; costUsd: number | null; turns: number; durationMs: number;
   contextTokens: number | null; contextWindow: number | null; contextUsageSource?: 'acp' | 'store'; autoCompact?: AutoCompact | null; tokens: Tokens; slashCommands: string[]; commandInfo?: { name: string; description: string; hint?: string }[]; tools: string[]; pending: number; error: string | null; recoverable?: boolean; startedAt: number;
   segmentTitles?: ChatSegmentTitles; chatTitle?: string;
@@ -27,6 +30,7 @@ export type ChatState = {
   role?: 'orchestrator' | 'runner'; orch?: string; group?: OrchGroup; adopted?: boolean;
   turnStartedAt?: number | null;
   liveTasks?: string[]; // Claude: the Agent calls whose subagent runs in the current child process
+  handoff?: boolean; // a handoff_wait call waits for the user to run a server script (local server chat.js fold)
   cwd?: string; // the folder the CLI runs in (file paths under it are shown relative)
   limit?: ChatLimit | null; limitOptions?: { cost: boolean; windows: LimitWindow[] }; // what this chat can be limited by: cost where dollars are reported, plan windows on a plan login
   idleCompact?: IdleCompactInfo; // Claude: whether ADE compacts this chat before its 1h prompt cache goes cold (chat: this chat's own choice, null = follows the setting)
@@ -60,7 +64,7 @@ export type ChatQuestion = { id: string; prompt: string; header?: string; secret
 type ItemBase = { key: string; fresh?: boolean; pending?: string };
 /** What /usage shows of the chat itself, frozen at the moment it was asked (the plan limits are read when the card opens). */
 export type UsageSnap = {
-  at: number; agent: 'claude' | 'codex' | 'cursor'; model: string; apiKey: boolean;
+  at: number; agent: ChatAgent; model: string; apiKey: boolean;
   context: { used: number; basis: number; max: number; percent: number; autoCompact: boolean } | null;
   costUsd: number | null; liveCostUsd?: number; turns: number; tokens: Tokens | null; share: string | null;
 };
@@ -91,7 +95,7 @@ export type Item = ItemBase & (
 /** How a `!command` run stands: still running, or how it ended (stopped: by the user, interrupted: the app closed under it, limit: it printed too much and was stopped). */
 // Output a remote device did not get in the event (server lazy-output.js): how much there is; the card asks for the text when it is opened.
 export type LazySizes = { stdout: number; stderr: number; stdoutLines: number; stderrLines: number };
-export type ToolResultValue = { content: string; isError: boolean; lazy?: { size: number; lines: number } };
+export type ToolResultValue = { content: string; isError: boolean; lazy?: { size: number; lines: number }; ms?: number }; // ms: how long the call took (the server times it)
 export type ShellStatus = 'running' | 'done' | 'failed' | 'stopped' | 'timeout' | 'limit' | 'interrupted' | 'error';
 export type AssistantItem = Extract<Item, { kind: 'assistant' }>;
 export type ChatView = {
@@ -461,7 +465,7 @@ export function reduce(view: ChatView, event: any): ChatView {
       return { ...view, tasks };
     }
     case 'tool_result': {
-      const value: ToolResultValue = { content: String(event.content ?? ''), isError: event.isError === true, ...(Number.isFinite(event.lazy?.size) && { lazy: { size: event.lazy.size, lines: Number(event.lazy.lines) || 0 } }) };
+      const value: ToolResultValue = { content: String(event.content ?? ''), isError: event.isError === true, ...(Number.isFinite(event.lazy?.size) && { lazy: { size: event.lazy.size, lines: Number(event.lazy.lines) || 0 } }), ...(Number.isFinite(event.ms) && { ms: event.ms }) };
       if (replayOwned.has(view.results)) { view.results[event.toolUseId] = value; return { ...view }; }
       return { ...view, results: { ...view.results, [event.toolUseId]: value } };
     }
@@ -564,7 +568,9 @@ export function reduce(view: ChatView, event: any): ChatView {
     }
     // A steering message waits below the running reply until the turn takes it in; then it is an ordinary user message at that point. Cancelled: it just goes away.
     case 'steer': {
-      const rest = view.steers.filter(item => item.uuid !== event.uuid && !(item.pending && item.uuid === event.clientMessageId));
+      // The drawn steer gives way by its client id; an event that lost the id on the way (an older PC, a filtered remote link) takes the oldest drawn one with the same text.
+      const byId = view.steers.some(item => item.pending && item.uuid === event.clientMessageId), sameText = !byId && event.phase === 'queued' ? view.steers.findIndex(item => item.pending && item.text === String(event.text ?? '')) : -1;
+      const rest = view.steers.filter((item, at) => item.uuid !== event.uuid && !(item.pending && item.uuid === event.clientMessageId) && at !== sameText);
       if (event.phase === 'queued') return { ...view, steers: [...rest, { uuid: String(event.uuid), text: String(event.text ?? ''), images: Number(event.images) || 0, previews: previewsOf(event) }] };
       if (event.phase === 'applied') return { ...append(view, { kind: 'user', key, text: String(event.text ?? ''), images: Number(event.images) || 0, previews: previewsOf(event), shells: Number(event.shells) || undefined, fresh }), steers: rest };
       return { ...view, steers: rest };
@@ -671,7 +677,7 @@ export function modelProvider(model: string | null | undefined) {
 }
 export function modelAppearance(model: string | null | undefined, agent?: string) {
   const provider = modelProvider(model);
-  return agent === 'cursor' ? { color: provider ? provider.party === 'First Party' ? 'var(--provider-cursor)' : `var(--provider-${provider.id})` : undefined,
+  return isAcpAgent(agent) ? { color: provider ? provider.party === 'First Party' ? 'var(--provider-cursor)' : `var(--provider-${provider.id})` : undefined,
     hint: provider ? `${provider.party}, ${provider.name}` : 'Provider 미확인' }
     : { color: modelColor(model), hint: undefined };
 }
@@ -684,7 +690,7 @@ export function modelDisplayName(model: string | null | undefined): string {
   return model.replace(/\[.*\]$/, '').trim().replace(/(\d{1,2})-(?=\d{1,2}(?:-|$))/g, '$1.')
     .split(/[-\s]+/).map(part => names[part.toLowerCase()] ?? (/^[a-z]/i.test(part) ? part[0].toUpperCase() + part.slice(1) : part)).join(' ');
 }
-export const displayModel = (model: string | null | undefined, agent?: string) => agent === 'cursor' ? modelDisplayName(model) : shortModel(model ?? null);
+export const displayModel = (model: string | null | undefined, agent?: string) => isAcpAgent(agent) ? modelDisplayName(model) : shortModel(model ?? null);
 export function cursorModelGroups(rows: ModelRow[], party: string, query = '') {
   const groups = new Map<string, ModelRow[]>();
   for (const row of rows) {
@@ -737,6 +743,10 @@ export function modelRows(catalog: CatalogModel[], aliases: Record<string, strin
   });
   return rows.sort((a, b) => topRank(a.family) - topRank(b.family) || compareVersion(a.version, b.version) || familyRank(a.family) - familyRank(b.family) || codexFamilyRank(a) - codexFamilyRank(b) || a.family.localeCompare(b.family) || Number(a.oneM) - Number(b.oneM));
 }
+// Until the CLI answers (or when it has no list), the three aliases and Fable stand in for the Claude models.
+export const baseCatalog = (aliases: Record<string, string> = {}): CatalogModel[] => [
+  ...['opus', 'sonnet', 'haiku'].map(alias => ({ id: aliases[alias] ?? alias, name: aliases[alias] ? shortModel(aliases[alias]) : alias[0].toUpperCase() + alias.slice(1), family: alias, window: 1_000_000, main: true })),
+  { id: 'claude-fable-5-2', name: 'Fable 5.2', family: 'fable', window: 1_000_000, main: true }];
 const rowNewestFirst = (a: ModelRow, b: ModelRow) => compareVersion(a.version, b.version) || familyRank(a.family) - familyRank(b.family) || Number(a.oneM) - Number(b.oneM) || a.label.localeCompare(b.label);
 const pickTopPerGroup = (rows: ModelRow[], group: (row: ModelRow) => string, keepAll?: (row: ModelRow) => boolean) => {
   const fixed: ModelRow[] = [], groups = new Map<string, ModelRow[]>();
@@ -747,12 +757,12 @@ const pickTopPerGroup = (rows: ModelRow[], group: (row: ModelRow) => string, kee
   return [...fixed, ...[...groups.values()].map(group => group.sort(rowNewestFirst)[0])];
 };
 // Quick menu: Claude keeps CLI `main` rows; Codex one top model per family; Cursor one top per third-party provider plus every Cursor provider model.
-export function modelQuickDefaults(rows: ModelRow[], agent: 'claude' | 'codex' | 'cursor'): ModelRow[] {
+export function modelQuickDefaults(rows: ModelRow[], agent: ChatAgent): ModelRow[] {
   if (agent === 'claude') return rows.filter(row => row.main);
   if (agent === 'codex') return pickTopPerGroup(rows, codexFamily);
   return pickTopPerGroup(rows, row => modelProvider(row.id)?.id ?? 'other', row => modelProvider(row.id)?.id === 'cursor');
 }
-export function modelQuickRows(rows: ModelRow[], agent: 'claude' | 'codex' | 'cursor', pins: string[] = []): ModelRow[] {
+export function modelQuickRows(rows: ModelRow[], agent: ChatAgent, pins: string[] = []): ModelRow[] {
   const byValue = new Map(rows.map(row => [row.value, row])), defaults = modelQuickDefaults(rows, agent), seen = new Set<string>();
   const push = (list: ModelRow[]) => list.filter(row => { if (seen.has(row.value)) return false; seen.add(row.value); return true; });
   const order = new Map(rows.map((row, index) => [row.value, index]));
@@ -837,10 +847,10 @@ export function limitLine(event: { status?: string; limit?: string | null; utili
 export const permissionLabels: Record<string, string> = { default: '기본', acceptEdits: '편집 허용', plan: '계획', auto: '자동', bypassPermissions: 'Bypass', ask: '질문' };
 // Cursor's default mode is the Agent mode (ACP id `agent`, stored as `default`). Claude and Codex keep "기본".
 const cursorPermissionLabels: Record<string, string> = { default: '에이전트' };
-export const permissionLabel = (mode: string, agent?: string) => (agent === 'cursor' ? cursorPermissionLabels[mode] : undefined) ?? permissionLabels[mode] ?? mode;
+export const permissionLabel = (mode: string, agent?: string) => (isAcpAgent(agent) ? cursorPermissionLabels[mode] : undefined) ?? permissionLabels[mode] ?? mode;
 // 설정 › 채팅 › 권한 모드: which modes the picker offers, per Provider. Plan, Auto (Cursor's agent mode), Bypass and Ask (Cursor only) always stay; only these can be hidden.
 // The mode a chat is in is always listed, so the picker never shows a value it cannot name.
-export const hideableModes = (agent?: string) => agent === 'cursor' ? [] : ['default', 'acceptEdits'];
+export const hideableModes = (agent?: string) => isAcpAgent(agent) ? [] : ['default', 'acceptEdits'];
 export const shownModes = (offered: string[], agent: string | undefined, off: readonly string[] | undefined, current?: string) => {
   const hidden = new Set((off ?? []).filter(mode => hideableModes(agent).includes(mode)));
   const shown = offered.filter(mode => !hidden.has(mode) || mode === current);
@@ -1018,10 +1028,14 @@ export const handoffRunLine = (name: unknown) => typeof name === 'string' && /^[
 const isMessageTool = (name: string, input: any) => (name === 'SendMessage' || name === 'mcp__agent_bus__send_message') && typeof input?.message === 'string' && (typeof input.to === 'string' || Array.isArray(input.to));
 export const toolLabel = (name: string) => name === 'SendMessage' || name === 'mcp__agent_bus__send_message' ? '메시지 전송' : name === 'SubagentHandback' ? '보고' : mcpTool(name) ? `${mcpTool(name)!.server}: ${mcpTool(name)!.tool}` : name;
 
-// An MCP tool is called `mcp__<server>__<tool>`: shown as the server ("Claude Docs") and the tool ("update"), not the raw id.
+// An MCP tool is called `mcp__<server>__<tool>` (Cursor drops the prefix: `<server>__<tool>`): shown as the server ("Claude Docs") and the tool
+// ("sched list"), not the raw id. A name with a space is a plain title ("Read File"), never an MCP id.
+const spaced = (value: string) => value.replace(/[_-]+/g, ' ').trim();
 export function mcpTool(name: string): { server: string; tool: string } | null {
-  const hit = /^mcp__(.+?)__(.+)$/.exec(name);
-  return hit ? { server: hit[1].replace(/^claude_ai_/, '').replace(/[_-]+/g, ' ').trim() || hit[1], tool: hit[2] } : null;
+  const hit = /^mcp__(.+?)__(.+)$/.exec(name) ?? /^([A-Za-z0-9][^\s_]*(?:_[^\s_]+)*?)__([^\s_].*)$/.exec(name);
+  if (!hit || /\s/.test(name)) return null;
+  const server = spaced(hit[1].replace(/^claude_ai_/, '')) || hit[1];
+  return { server: server.charAt(0).toUpperCase() + server.slice(1), tool: spaced(hit[2]) || hit[2] };
 }
 
 // What an MCP call is about, from its input: the first readable field (title, name, query, path …) found up to six levels deep (Claude Docs nests the text in payload.ops[].with.from.content), else a few key=value pairs.
@@ -1262,7 +1276,8 @@ export function toolSummary(name: string, input: any, root = ''): string {
     case 'Patch': { const files: string[] = Array.isArray(input?.changes) ? input.changes.map((item: any) => text(item?.path)) : Array.isArray(input?.locations) ? input.locations.map((item: any) => text(item?.path)) : [];
       return line(text(input?.description) || files.filter(Boolean).map(file => relativePath(file, root)).join(', ')); }
     case 'NotebookEdit': return line([relativePath(text(input?.notebook_path), root), text(input?.edit_mode) === 'insert' ? '셀 추가' : text(input?.edit_mode) === 'delete' ? '셀 삭제' : ''].filter(Boolean).join(', '));
-    default: if (mcpTool(name)) return mcpSummary(input);
+    // Cursor wraps an MCP call as { variant: 'MCPTool', tool_name, tool_input, description: <the raw id> }: the summary reads the call's own input, never the id again.
+    default: if (mcpTool(name)) { const hit = mcpSummary(input?.tool_input && typeof input.tool_input === 'object' ? input.tool_input : input); return hit === name ? '' : hit; }
       // A tool called with no input (CronList, ListAgents, EnterPlanMode) has nothing to summarize: no "{}".
       return line(text(input?.description) || text(input?.command) || text(input?.path) || text(input?.query) || (input && Object.keys(input).length ? JSON.stringify(input) : ''));
   }
@@ -1395,6 +1410,28 @@ export function pickOther(question: ChatQuestion, pick: QuestionPick, other: str
 // The answers the server takes: per question id, the chosen option ids followed by the typed text.
 export function questionAnswers(questions: ChatQuestion[], picks: Record<string, QuestionPick>): Record<string, string[]> {
   return Object.fromEntries(questions.map(question => { const pick = picks[question.id] ?? emptyPick(question), typed = pick.other?.trim(); return [question.id, [...pick.options, ...(typed ? [typed] : [])]]; }));
+}
+// Claude's AskUserQuestion result is one sentence: `Your questions have been answered: "Q1"="A1", "Q2"="A2". You can now continue ...`. Split it back per question
+// (matched on the known question texts, since answers may hold commas and quotes) and tell the options picked from the person's own wording.
+export type AskedAnswer = { picked: number[]; other: string };
+export function askedAnswers(questions: any[], text: string): AskedAnswer[] | null {
+  const marks = questions.map(question => { const mark = `"${String(question?.question ?? '')}"="`, at = text.indexOf(mark); return { at, end: at + mark.length }; });
+  if (!marks.length || marks.some((mark, index) => mark.at < 0 || (index > 0 && mark.at <= marks[index - 1].at))) return null;
+  return questions.map((question, index) => {
+    let answer = text.slice(marks[index].end, marks[index + 1]?.at ?? text.length).replace(/"(?:,\s*|\.(?:\s+You can[\s\S]*)?\s*)?$/, '');
+    const options: string[] = Array.isArray(question?.options) ? question.options.map((option: any) => String(option?.label ?? '')) : [], picked: number[] = [];
+    // The longest label first, so "포함" does not claim part of "포함 (권장)".
+    [...options.keys()].sort((a, b) => options[b].length - options[a].length).forEach(at => {
+      // A label counts only as a whole comma-separated piece: at the start or after ", ", and at the end or before ", ".
+      const label = options[at];
+      for (let from = label ? answer.indexOf(label) : -1; from >= 0; from = answer.indexOf(label, from + 1)) {
+        const end = from + label.length;
+        if ((from > 0 && answer.slice(from - 2, from) !== ', ') || (end < answer.length && answer.slice(end, end + 2) !== ', ')) continue;
+        picked.push(at); answer = answer.slice(0, from > 0 ? from - 2 : 0) + answer.slice(end); break;
+      }
+    });
+    return { picked: picked.sort((a, b) => a - b), other: answer.replace(/^,\s*/, '').trim() };
+  });
 }
 export const questionsAnswered = (questions: ChatQuestion[], answers: Record<string, string[]>) => questions.length > 0 && questions.every(question => (answers[question.id]?.length ?? 0) > 0);
 
