@@ -2106,13 +2106,6 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-q-tabs button[aria-selected="true"] .chat-q-step { background: var(--agent); color: var(--bg); }
 .chat-q-tabs button[data-answered] .chat-q-step { background: color-mix(in srgb, var(--add) 22%, transparent); color: var(--add); }
 .chat-q-tabs + .chat-q { padding-top: 12px; animation: chat-q-in .26s var(--ease) both; }
-.chat-q-readonly.answered ul { list-style: none; padding-left: 0; gap: 3px; }
-.chat-q-readonly.answered li { display: flex; align-items: baseline; gap: 8px; padding: 4px 10px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); }
-.chat-q-readonly.answered li small { margin-left: 0; }
-.chat-q-readonly.answered li.on { border-color: var(--agent); background: color-mix(in srgb, var(--agent) 12%, var(--raised)); color: var(--fg); }
-.chat-q-readonly.answered li.on small { color: var(--muted); }
-.chat-q-pick { flex: none; align-self: center; display: inline-grid; place-items: center; width: 15px; height: 15px; border: 2px solid var(--border-strong, var(--muted)); border-radius: 50%; }
-.chat-q-readonly.answered li.on .chat-q-pick { border-color: var(--agent); background: var(--agent); color: var(--bg); }
 @keyframes chat-q-in { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .chat-q-tabs + .chat-q { animation: none; } }
 .chat-question footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); }
@@ -2120,10 +2113,12 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-q-readonly { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 2px 2px 0; overflow-wrap: anywhere; }
 .chat-q-readonly p { margin: 0 0 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .chat-q-readonly ul { margin: 0; padding-left: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
-.chat-q-readonly li small { margin-left: 6px; }
+/* An option is two lines, as in the live question: the label, then its description under it (never side by side, which squeezed the label into a narrow column). */
+.chat-q-readonly li > b, .chat-q-readonly li > small { display: block; margin-left: 0; }
 .chat-q-readonly.answered ul { list-style: none; padding-left: 0; gap: 3px; }
-.chat-q-readonly.answered li { display: flex; align-items: baseline; gap: 8px; padding: 4px 10px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); }
-.chat-q-readonly.answered li small { margin-left: 0; }
+.chat-q-readonly.answered li { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-items: center; padding: 4px 10px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); }
+.chat-q-readonly.answered li > .chat-q-pick { grid-row: 1 / span 2; }
+.chat-q-readonly.answered li > b, .chat-q-readonly.answered li > small { grid-column: 2; }
 .chat-q-readonly.answered li.on { border-color: var(--agent); background: color-mix(in srgb, var(--agent) 12%, var(--raised)); color: var(--fg); }
 .chat-q-readonly.answered li.on small { color: var(--muted); }
 .chat-q-pick { flex: none; align-self: center; display: inline-grid; place-items: center; width: 15px; height: 15px; border: 2px solid var(--border-strong, var(--muted)); border-radius: 50%; }
