@@ -83,6 +83,14 @@ test('Why·Look·Map 절이 있으면 그것을 쓰고, 빈 글은 비었다고 
   assert.equal(parseBrief('# 제목\n').empty, true);
 });
 
+test('Next 절은 오케스트레이터가 적은 순서 그대로 읽고(번호 줄도), 없으면 비워 둔다', () => {
+  assert.deepEqual(parseBrief('# 제목\n\n한 줄.\n\n## Next\n1. 병합 순서 정하기\n2. 아트 분야 채우기\n3) 찾기 낱말 보강').next, ['병합 순서 정하기', '아트 분야 채우기', '찾기 낱말 보강']);
+  assert.deepEqual(parseBrief('# 제목\n\n## Next\n- 시험 통과 확인').next, ['시험 통과 확인']);
+  const none = parseBrief('# 제목\n\n한 줄.\n\n## Open\n- 영상 길이');
+  assert.deepEqual(none.next, []);
+  assert.equal(none.def, '한 줄.', 'a numbered line is a list item, not a free line');
+});
+
 test('작은 말들', () => {
   assert.equal(ago(T, T + 30_000), '방금');
   assert.equal(ago(T, T + 5 * 60_000), '5분 전');

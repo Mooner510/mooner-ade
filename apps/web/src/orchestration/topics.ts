@@ -131,20 +131,24 @@ export function withTurns(topics: readonly Topic[], turns: readonly Turn[]): Top
 
 // ---- the overview text: what the topic's understanding says, in the parts the overview shows ----
 export type Brief = {
-  def: string; why: string[]; look: string[]; decided: { text: string; by: 'me' | 'assumed' | null }[]; map: string[]; open: string[]; learned: string[]; pitfalls: string[]; empty: boolean;
+  def: string; why: string[]; look: string[]; decided: { text: string; by: 'me' | 'assumed' | null }[]; map: string[]; open: string[]; learned: string[]; pitfalls: string[];
+  // `next`: what the topic does next, in the order the orchestrator set (## Next); empty when it wrote none (the 작업 tab says so, it invents no order).
+  next: string[]; empty: boolean;
 };
-const bullets = (text: string) => text.split('\n').map(line => /^\s*[-*]\s+(.*)$/.exec(line)?.[1]?.trim()).filter((line): line is string => Boolean(line));
+// A list item: a bullet, or a numbered line ("1. …", as ## Next is written).
+const ITEM = /^\s*(?:[-*]|\d+[.)])\s+(.*)$/;
+const bullets = (text: string) => text.split('\n').map(line => ITEM.exec(line)?.[1]?.trim()).filter((line): line is string => Boolean(line));
 const BY_ME = /\s*\((?:the user said so|사용자[^)]*)\)\s*$/i, BY_GUESS = /\s*\((?:assumed|가정[^)]*)\)\s*$/i;
-const SECTIONS: Record<string, keyof Brief | 'touched'> = { why: 'why', look: 'look', map: 'map', decided: 'decided', learned: 'learned', pitfalls: 'pitfalls', open: 'open', touched: 'touched' };
+const SECTIONS: Record<string, keyof Brief | 'touched'> = { why: 'why', look: 'look', map: 'map', decided: 'decided', learned: 'learned', pitfalls: 'pitfalls', open: 'open', next: 'next', touched: 'touched' };
 export function parseBrief(text: string): Brief {
-  const out: Brief = { def: '', why: [], look: [], decided: [], map: [], open: [], learned: [], pitfalls: [], empty: true }, touched: string[] = [];
+  const out: Brief = { def: '', why: [], look: [], decided: [], map: [], open: [], learned: [], pitfalls: [], next: [], empty: true }, touched: string[] = [];
   const parts = String(text ?? '').replace(/\r\n?/g, '\n').split(/\n(?=## )/), head: string[] = [];
   for (const part of parts) {
     const match = /^## (\w+)[ \t]*\n?([\s\S]*)$/.exec(part), field = match ? SECTIONS[match[1]!.toLowerCase()] : undefined;
     if (!match || !field) { head.push(part.replace(/^# .*\n?/, '').trim()); continue; }
     const body = match[2] ?? '';
     // A line under a known heading that is no bullet is somebody's own words: the overview keeps it with the free lines.
-    const own = body.split('\n').filter(line => line.trim() && !/^\s*[-*]\s+/.test(line)).join('\n');
+    const own = body.split('\n').filter(line => line.trim() && !ITEM.test(line)).join('\n');
     if (own) head.push(own);
     const list = bullets(body);
     if (field === 'decided') out.decided = list.map(line => {
@@ -152,6 +156,7 @@ export function parseBrief(text: string): Brief {
       return { text: cut ? line.slice(0, cut.index).trim() : line, by: mine ? 'me' : guess ? 'assumed' : null };
     });
     else if (field === 'touched') touched.push(...list);
+    else if (field === 'next') out.next = list;
     else if (field === 'why' || field === 'look' || field === 'map' || field === 'open' || field === 'learned' || field === 'pitfalls') out[field] = list.length || field === 'open' || field === 'learned' || field === 'pitfalls' ? list : body.split(/\n{2,}/).map(item => item.trim()).filter(Boolean);
   }
   const free = head.filter(Boolean).join('\n\n').split(/\n{2,}/).map(item => item.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);

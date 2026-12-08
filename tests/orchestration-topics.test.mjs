@@ -143,6 +143,19 @@ test('the understanding is replaced only at the version that was read; a stale w
   await assert.rejects(r.runners.topics.revert(r.entry.id, one.topic.id, 99), { code: 'NOT_FOUND' });
 });
 
+test('## Next is the orchestrator\'s order: a fold keeps it whole and in order, numbered', async t => {
+  const r = await orchRig(t, { contextMode: 'auto' });
+  const one = await start(r);
+  for (let n = 0; n < TOPIC.foldAt; n++) await r.runners.topics.closeout(r.entry.id, { id: `r${n}`, title: '세션', topicId: one.topic.id }, { decided: [`결정 ${n}`] });
+  const read = await r.call('topic_read', { topic: one.topic.id });
+  await r.call('topic_write', { topic: one.topic.id, version: read.version, text: `${read.understanding.trimEnd()}\n\n## Next\n1. 병합 순서 정하기\n2. 아트 분야 채우기\n- 찾기 낱말 보강` });
+  for (let n = 3; n < 6; n++) await r.runners.topics.closeout(r.entry.id, { id: `r${n}`, title: '세션', topicId: one.topic.id }, { decided: [`결정 ${n}`] });
+  const after = await r.call('topic_read', { topic: one.topic.id });
+  assert.equal(after.version, read.version + 2, 'written, then folded');
+  assert.match(after.understanding, /## Next\n1\. 병합 순서 정하기\n2\. 아트 분야 채우기\n3\. 찾기 낱말 보강/);
+  assert.match(after.understanding, /결정 5/);
+});
+
 test('the same closeouts fold to the same text, and a section never grows past its room', async t => {
   const make = async () => {
     const r = await orchRig(t, { contextMode: 'auto' });

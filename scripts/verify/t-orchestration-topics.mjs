@@ -83,7 +83,7 @@ try {
     ] }));
   const UI_MD = ['# UI 재설계', '', '오케스트레이션 화면을 대주제 카드로 처음부터 다시 짜는 일이에요.', '', '지금 화면은 러너가 많아지면 길게 쌓여서, 내가 정할 것이 어디 있는지 찾기 어려워요.', '',
     '## Look', '- 카드 목록과 대주제 안쪽 탭까지 그려져 있어요', '', '## Decided', '- 대주제는 주제별 묶음으로 둔다 (the user said so)', '- 폰은 최소로 둔다 (assumed)', '- 비용은 달러로 보인다', '',
-    '## Map', '- 전체 화면: 대주제 카드와 입력창', '- 대주제 화면: 개요, 내 차례, 작업, 결과물, 기록', '', '## Open', '- 영상 길이 한도', '', '## Learned', '- 카드 안에서 결정에 답한다 (evidence: 시안 3차)'].join('\n');
+    '## Map', '- 전체 화면: 대주제 카드와 입력창', '- 대주제 화면: 개요, 내 차례, 작업, 결과물, 기록', '', '## Open', '- 영상 길이 한도', '', '## Next', '1. 폰 화면 점검 받기', '2. 카드 간격 맞추고 시험 통과 확인', '', '## Learned', '- 카드 안에서 결정에 답한다 (evidence: 시안 3차)'].join('\n');
   const records = [
     { id: 'ui', title: 'UI 재설계', version: 4, updatedAt: now - 2 * H, updatedBy: 'ade', understanding: UI_MD, taskIds: [T1, T2, T5], pending: 1, versions: [{ version: 4, at: now - 2 * H, by: 'ade' }, { version: 3, at: now - 20 * H, by: 'orchestrator' }], details: [{ id: 'd1', at: now - 5 * H, title: '카드 간격', line: '카드 사이는 14px로 정했어요.' }] },
     { id: 'arc', title: '아카이브 개선', version: 1, updatedAt: now - 30 * H, updatedBy: 'ade', understanding: '# 아카이브 개선\n\n오래된 자료를 어디에 얼마나 보관할지 정하는 일이에요.\n\n## Open\n- 보관 기간', taskIds: [T3, T4] }
@@ -174,6 +174,7 @@ try {
   // ---- 작업 ----
   await clickIn('.tp-tabs button', '작업');
   check('K1 the work by state: at work, waiting, finished, each with its runner', await c.ev(`return [[...document.querySelectorAll('.tp-panel .tp-tg-h')].map(h => h.dataset.st), [...document.querySelectorAll('.tp-panel .tp-j-name')].map(e => e.textContent)]`), [['work', 'wait', 'done'], ['목록 화면 만들기', '폰 화면 점검', '로그인 화면 다듬기']]);
+  check('K2 다음에 할 일: the order the orchestrator wrote (## Next), numbered, above the work', await c.ev(`return [...document.querySelectorAll('.tp-panel [aria-label="다음에 할 일"] .tp-next li')].map(li => [li.querySelector('.tp-num')?.textContent, li.lastChild?.textContent])`), [['1', '폰 화면 점검 받기'], ['2', '카드 간격 맞추고 시험 통과 확인']]);
   await shot('topics-tasks');
   // ---- 기록 ----
   await clickIn('.tp-tabs button', '기록');
@@ -184,6 +185,9 @@ try {
   check('N1 "전체" goes back to the cards', await waitFor(`document.querySelectorAll('${O} .tp-blk').length === 5 && !document.querySelector('.tp-view')`, 5000), true);
   await clickIn(`${card('결제 화면 조사')} .tp-bname`);
   check('N2 a topic with nothing waiting opens on the overview (the draft note), and arrow keys move over the tabs', await c.ev(`return [document.querySelector('.tp-tabs [aria-selected=true]')?.dataset.tab, !!document.querySelector('.tp-doc .tp-note')]`).then(v => JSON.stringify(v) === '["ov",true]') && (await c.ev(`document.querySelector('.tp-tabs [aria-selected=true]').focus(); return 1`), await c.key('ArrowRight', 'ArrowRight'), await sleep(300), await c.ev(`return document.querySelector('.tp-tabs [aria-selected=true]')?.dataset.tab`) === 'turn'), true);
+  await clickIn('.tp-tabs button', '작업');
+  check('K3 with no ## Next written, 다음에 할 일 says so and makes up no order', await c.ev(`const sec = document.querySelector('.tp-panel [aria-label="다음에 할 일"]'); return [!!sec?.querySelector('.tp-next'), sec?.querySelector('.tp-calm')?.textContent]`), [false, '오케스트레이터가 아직 순서를 적지 않았어요.']);
+  await shot('topics-tasks-empty');
   await clickIn('.tp-back', '전체');
 
   // ---- the phone ----

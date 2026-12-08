@@ -102,7 +102,12 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
       {tab === 'ov' && <Overview topic={topic} brief={brief} cover={cover} coverBy={coverBy} orch={orch} settings={settings} onDiffLayout={onDiffLayout} home={home} onTab={onTab} />}
       {tab === 'turn' && <section className="tp-sec" aria-label="내 차례"><h3>내 차례 <small>결정 → 문제 → 새 결과 순</small></h3>
         {topic.turns.length ? <TurnList {...deck} turns={topic.turns} open={open} fallback={fallback} pri={pri} onOpen={setOpen} /> : <p className="tp-calm">지금 내가 할 일은 없어요. 일이 끝나거나 막히면 여기에 올라와요.</p>}</section>}
-      {tab === 'tk' && <section className="tp-sec"><h3>하위 작업 <small>상태별 묶음 · 누르면 마지막 말·모델·비용</small></h3><TaskGroups orch={orch} topic={topic} detail onTask={onTask} onRunner={onRunner} /></section>}
+      {tab === 'tk' && <div className="tp-col">
+        {/* The order the orchestrator set (## Next of the overview). None written: it says so, no order is made up from the tasks. */}
+        <section className="tp-sec" aria-label="다음에 할 일"><h3>다음에 할 일 <small>오케스트레이터가 잡은 순서예요</small></h3>
+          {brief.next.length ? <ol className="tp-next">{brief.next.map((text, index) => <li key={index}><span className="tp-num">{index + 1}</span>{text}</li>)}</ol> : <p className="tp-calm">오케스트레이터가 아직 순서를 적지 않았어요.</p>}</section>
+        <section className="tp-sec"><h3>하위 작업 <small>상태별 묶음 · 누르면 마지막 말·모델·비용</small></h3><TaskGroups orch={orch} topic={topic} detail onTask={onTask} onRunner={onRunner} /></section>
+      </div>}
       {tab === 'rs' && <div className="tp-col">
         <section className="tp-sec" aria-label="결과"><h3>결과 <small>새 것 {topic.fresh.length} · 확인한 것 {results.length - topic.fresh.length}</small></h3>
           {results.length ? <TurnList {...deck} turns={results} open={open} onOpen={setOpen} /> : <p className="tp-calm">아직 끝난 결과가 없어요.</p>}</section>

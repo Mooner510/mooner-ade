@@ -25,13 +25,16 @@ export const TOPIC = { title: 80, topics: 60, understanding: 8000, summary: 3000
   detailsTotal: 300_000, hits: 3000, foldAt: 3, versions: 10, hints: 5, section: 1500 };
 const ID = /^[\w-]{1,64}$/;
 const FIELDS = ['decided', 'learned', 'pitfalls', 'open']; // the closeout fields that fold into understanding.md
-const HEADINGS = { decided: 'Decided', learned: 'Learned', pitfalls: 'Pitfalls', open: 'Open', touched: 'Touched' };
+// `next`: what the topic does next, in the order the orchestrator set (topic_write); no closeout writes it, a fold keeps it as it is.
+const HEADINGS = { decided: 'Decided', learned: 'Learned', pitfalls: 'Pitfalls', open: 'Open', next: 'Next', touched: 'Touched' };
 const flat = (value, max) => { const text = String(value ?? '').replace(/\s+/g, ' ').trim(); return text.length > max ? `${text.slice(0, max - 1)}…` : text; };
 const clip = (value, max) => { const text = String(value ?? '').trim(); return text.length > max ? `${text.slice(0, max - 1)}…` : text; };
 const tail = (value, max) => { const text = String(value ?? '').trim(); return text.length > max ? `…${text.slice(text.length - max + 1)}` : text; };
 const norm = value => String(value ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
 const day = at => new Date(at).toISOString().slice(0, 10);
-const bullets = text => String(text ?? '').split('\n').map(line => /^\s*[-*]\s+(.*)$/.exec(line)?.[1]?.trim()).filter(Boolean);
+// A list item: a bullet, or a numbered line (an order is often written "1. …").
+const ITEM = /^\s*(?:[-*]|\d+[.)])\s+(.*)$/;
+const bullets = text => String(text ?? '').split('\n').map(line => ITEM.exec(line)?.[1]?.trim()).filter(Boolean);
 const text = (value, name, max) => { if (typeof value !== 'string' || value.length > max || value.includes('\0')) throw fault('INVALID_INPUT', `"${name}" must be text of up to ${max} characters.`); return value.replace(/\r\n?/g, '\n').trim(); };
 
 // A closeout as a session hands it in (task_done "closeout"), checked and cleaned. A list of lines, or text; `learned` needs the evidence for each fact.
@@ -104,7 +107,7 @@ export function createTopics({ root, host, now = Date.now, newId = randomUUID })
       if (field) {
         known[field] = bullets(match[2]);
         // A line that is no bullet under a known heading is somebody's own: it moves up with the free lines, it is not dropped.
-        head.push(match[2].split('\n').filter(line => line.trim() && !/^\s*[-*]\s+/.test(line)).join('\n'));
+        head.push(match[2].split('\n').filter(line => line.trim() && !ITEM.test(line)).join('\n'));
       } else head.push(part.replace(/^# .*\n?/, '').trim());
     }
     return { head: head.filter(Boolean).join('\n\n'), known };
@@ -112,8 +115,9 @@ export function createTopics({ root, host, now = Date.now, newId = randomUUID })
   function render(title, parsed) {
     const sections = Object.keys(HEADINGS).filter(name => parsed.known[name]?.length).map(name => {
       let list = parsed.known[name];
-      while (list.join('\n').length > TOPIC.section && list.length > 1) list = list.slice(1); // the oldest go first
-      return `## ${HEADINGS[name]}\n${list.map(line => `- ${line}`).join('\n')}`;
+      // the oldest go first; of what comes next, the farthest
+      while (list.join('\n').length > TOPIC.section && list.length > 1) list = name === 'next' ? list.slice(0, -1) : list.slice(1);
+      return `## ${HEADINGS[name]}\n${list.map((line, index) => `${name === 'next' ? `${index + 1}.` : '-'} ${line}`).join('\n')}`;
     });
     return clip([`# ${title}`, parsed.head && clip(parsed.head, 2000), ...sections].filter(Boolean).join('\n\n'), TOPIC.understanding) + '\n';
   }
@@ -347,7 +351,7 @@ export function createTopics({ root, host, now = Date.now, newId = randomUUID })
     inputSchema: { type: 'object', properties: { topic: arg }, required: ['topic'], additionalProperties: false },
     run: async (caller, args) => { const found = await topicOf(caller, args), got = await api.get(caller.orch, found.id); return { topic: got.topic.id, title: got.topic.title, version: got.topic.version, understanding: got.understanding, requests: got.requests, closeouts: got.closeouts.map(item => ({ id: item.id, session: item.title, folded: item.folded, ...(item.none && { none: item.none }), ...(item.auto && { auto: true, summary: item.summary }), ...Object.fromEntries(FIELDS.filter(name => item[name]?.length).map(name => [name, item[name]])) })) }; } });
   defineTool({ name: 'topic_write', roles: ['orchestrator'],
-    description: `Replace what is understood about a topic (up to ${TOPIC.understanding} characters of Markdown: a "# title" line, free lines, then the sections "## Decided", "## Learned", "## Pitfalls", "## Open", "## Touched" as bullet lists). Name the version you read (topic_read): when it is not the current one the write is refused and you get the current text. The first free line is the topic's one-line definition (the user's overview shows it first); the sections "## Why", "## Look" (how it stands now) and "## Map" (where things are) are kept and shown too. Closeouts fold into it by themselves; rewrite it only to correct or tidy what is there and to say what the topic is. The user's words are kept apart and never rewritten.`,
+    description: `Replace what is understood about a topic (up to ${TOPIC.understanding} characters of Markdown: a "# title" line, free lines, then the sections "## Decided", "## Learned", "## Pitfalls", "## Open", "## Next", "## Touched" as bullet lists). Name the version you read (topic_read): when it is not the current one the write is refused and you get the current text. The first free line is the topic's one-line definition (the user's overview shows it first); the sections "## Why", "## Look" (how it stands now) and "## Map" (where things are) are kept and shown too. "## Next" is what the topic does next in the order you set, first what comes first: keep it current when that order changes. Closeouts fold into it by themselves; rewrite it only to correct or tidy what is there and to say what the topic is. The user's words are kept apart and never rewritten.`,
     inputSchema: { type: 'object', properties: { topic: arg, text: arg, version: { type: 'integer' } }, required: ['topic', 'text', 'version'], additionalProperties: false },
     run: async (caller, args) => { const found = await topicOf(caller, args); return api.replace(caller.orch, found.id, args.text, args.version, 'orchestrator'); } });
   defineTool({ name: 'history_search', roles: ['orchestrator'], annotations: { readOnlyHint: true },
