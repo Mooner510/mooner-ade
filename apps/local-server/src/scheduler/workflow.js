@@ -7,7 +7,6 @@
 //   join      waits for every edge in (`all`) or goes on with the first (`any`)  notify    an OS (and phone) notice
 //   set       sets or adds to variables                                          end       ends the run as a success or a failure
 //   confirm   waits for a person to approve or skip (a notice goes out; handles `approve` and `skip`; no answer in time: `skip`, or the run fails)
-//   check     asks the MCP servers a step needs for their tools before the AI runs (handles `ok` and `fail`)
 // An edge that goes back (closes a loop) must say how many times it may be taken; a workflow may run another one but never itself, even through others.
 // Steps pass values on: a shell step gets ADE_STEP_<NAME>_OUTPUT / _EXIT / _STATUS, ADE_VAR_<NAME> and ADE_STATE_<NAME>; a chat prompt, an ade step's JSON
 // arguments, a notice and a `set` value get ${steps.<name>.output|exit|status|answer}, ${vars.<name>} and ${state.<name>} replaced, each with filters
@@ -45,7 +44,7 @@ export function handlesOf(node) {
   return ['out'];
 }
 
-function cleanNode(value, names) {
+function cleanNode(value, names, previous = null) {
   const input = object(value), type = input.type;
   if (!NODE_TYPES.includes(type)) throw bad('노드 종류가 올바르지 않습니다.');
   if (!NODE_ID.test(input.id ?? '')) throw bad('노드 id가 올바르지 않습니다.');
@@ -86,7 +85,7 @@ function cleanNode(value, names) {
     });
   }
   if (type === 'join') node.mode = input.mode === 'any' ? 'any' : 'all';
-  if (type === 'notify') { Object.assign(node, { text: line(input.text, 300) || '워크플로 알림', phone: input.phone === true }); checkTemplate(node.text, where); }
+  if (type === 'notify') { Object.assign(node, { text: line(input.text, 300) || '워크플로 알림', phone: input.phone === true }); if (previous?.type !== type || previous.text !== node.text) checkTemplate(node.text, where); }
   if (type === 'set') {
     const list = Array.isArray(input.assign) ? input.assign : [];
     if (!list.length) throw bad(`${where}: 바꿀 변수를 넣으세요.`);
@@ -94,24 +93,24 @@ function cleanNode(value, names) {
       const entry = object(item);
       if (!VAR_NAME.test(entry.var ?? '')) throw bad(`${where}: 변수 이름은 영문자로 시작하는 영문, 숫자, _ 입니다(실행 사이에 남기려면 state.이름).`);
       const assigned = { var: entry.var, op: ASSIGN_OPS.includes(entry.op) ? entry.op : 'set', value: String(entry.value ?? '').slice(0, 2000) };
-      checkTemplate(assigned.value, where);
+      if (previous?.type !== type || !previous.assign?.some(item => item.var === assigned.var && item.value === assigned.value)) checkTemplate(assigned.value, where);
       return assigned;
     });
   }
   if (type === 'confirm') {
     Object.assign(node, { text: line(input.text, 300) || '확인이 필요합니다', phone: input.phone !== false, timeoutSec: int(input.timeoutSec, { max: 7 * 86_400, fallback: 3600, name: '기다리는 시간' }), onTimeout: input.onTimeout === 'fail' ? 'fail' : 'skip' });
-    checkTemplate(node.text, where);
+    if (previous?.type !== type || previous.text !== node.text) checkTemplate(node.text, where);
   }
   if (type === 'end') node.status = input.status === 'failure' ? 'failure' : 'success';
   return node;
 }
 
 // The stored shape of `command.workflow`, or INVALID_INPUT naming what is wrong.
-export function cleanWorkflow(value) {
+export function cleanWorkflow(value, { previous = null } = {}) {
   const input = object(value), list = Array.isArray(input.nodes) ? input.nodes : [], links = Array.isArray(input.edges) ? input.edges : [];
   if (list.length > WORKFLOW_LIMITS.nodes) throw bad(`노드는 ${WORKFLOW_LIMITS.nodes}개까지 넣을 수 있습니다.`);
   if (links.length > WORKFLOW_LIMITS.edges) throw bad(`연결은 ${WORKFLOW_LIMITS.edges}개까지 넣을 수 있습니다.`);
-  const names = new Set(), nodes = list.map(item => cleanNode(item, names)), byId = new Map();
+  const names = new Set(), nodes = list.map(item => cleanNode(item, names, previous?.nodes?.find(node => node.id === item?.id))), byId = new Map();
   for (const node of nodes) { if (byId.has(node.id)) throw bad(`노드 id "${node.id}"가 겹칩니다.`); byId.set(node.id, node); }
   for (const type of ENTRIES) {
     const count = nodes.filter(node => node.type === type).length;
@@ -212,7 +211,7 @@ const FILTERS = {
   // The value at a JSON path in the text (the whole text, or its last ```json block); `[*]` gives a list of the elements' values.
   json: { check: arg => PATH.test(arg ?? ''), run: (text, arg) => jsonText(jsonAt(text, arg)) },
   // The items of a list that the list `state.name` or `vars.name` does not hold yet.
-  except: { check: arg => KEPT_REF.test(arg ?? ''), run: (text, arg, context) => { const [scope, name] = arg.split('.'), known = new Set(listOf(scope === 'state' ? context.state?.[name] : context.vars[name])); return listOf(text).filter(item => !known.has(item)).join(','); } }
+  except: { check: arg => KEPT_REF.test(arg ?? ''), run: (text, arg, context) => { const [scope, name] = arg.split('.'), known = new Set(listOf(scope === 'state' ? (Object.hasOwn(context.state ?? {}, name) ? context.state[name] : '') : context.vars[name])); return listOf(text).filter(item => !known.has(item)).join(','); } }
 };
 const filtersOf = raw => raw.split('|').slice(1).map(item => { const text = item.trim(), at = text.indexOf(':'); return at < 0 ? { name: text } : { name: text.slice(0, at), arg: text.slice(at + 1) }; });
 const badFilter = ({ name, arg }) => !Object.hasOwn(FILTERS, name) || !FILTERS[name].check(arg);
@@ -228,7 +227,7 @@ export function substitute(text, context) {
   return String(text).replace(REF, (whole, _all, step, field, name, saved, rawFilters) => {
     let value;
     if (name) { if (!(name in context.vars)) return whole; value = String(context.vars[name]); }
-    else if (saved) value = String(context.state?.[saved] ?? '');
+    else if (saved) value = Object.hasOwn(context.state ?? {}, saved) ? String(context.state[saved]) : '';
     else { const found = context.steps[step]; if (!found) return whole; value = String(found[field] ?? ''); }
     for (const filter of filtersOf(rawFilters)) { if (badFilter(filter)) return whole; value = FILTERS[filter.name].run(value, filter.arg, context); }
     return value;
@@ -257,7 +256,7 @@ export function runWorkflow({ command, run, api, store, host, write, progress, n
     if (!saving) { saving = setTimer(() => { saving = null; void progress({ ...nodes }, { ...context.vars }); }, 250); saving.unref?.(); }
   };
   // A kept value is changed in the store (it holds the one writer, so two runs never lose each other's change); what it answers is the value now.
-  const keep = async (key, change) => store.stateApply ? store.stateApply(command.id, key, change) : (change(context.state[key] ?? '') || '');
+  const keep = async (key, change) => store.stateApply ? store.stateApply(command.id, key, change) : (change(Object.hasOwn(context.state, key) ? context.state[key] : '') || '');
   const shown = value => { const text = String(value ?? ''); return text.length > 200 ? `${text.slice(0, 200)}…` : text; };
   // What the log and messages call a node: its own label, a step's name, else its kind (never the inner id).
   const label = node => node.label || (node.type === 'command' ? node.name : TYPE_WORD[node.type]);

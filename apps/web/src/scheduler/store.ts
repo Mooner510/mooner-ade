@@ -84,6 +84,8 @@ export const schedEditable = !isRemote || can('sched/command/upsert');
 export const schedRunnable = !isRemote || can('sched/run');
 export const schedActable = !isRemote || can('sched/act');
 export const schedConfirmable = !isRemote || can('sched/confirm');
+export const schedJobStartable = !isRemote || can('sched/job/start');
+export const schedSessionResettable = !isRemote || can('sched/session/reset');
 const schedSeeable = !isRemote || can('sched/seen');
 // Runs whose AI asked the person to look and that nobody opened yet: the red marks (the mode tab's count, a Command's dot, a run's dot).
 export const unseenOf = (state: SchedState | null) => state ? Object.values(state.summary).reduce((sum, item) => sum + (item.unseen ?? 0), 0) : 0;
