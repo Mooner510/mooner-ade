@@ -752,6 +752,8 @@ const orchRunners = createRunners({ store: orchStore, host: {
     if (project.headless && !project.chats.size && !project.terminals.size) await closeProject(project, { force: true }).catch(() => {});
   }),
   orchestratorChat: orchChat,
+  accounts: () => agentKeys.status().agents,
+  allowedAccount: (agent, id) => accountAllowed(orchSettings, agent, id),
   account: async (agent, id) => {
     if (id !== undefined && (typeof id !== 'string' || !agentKeys.get(agent, id))) throw fault('NOT_FOUND', `There is no ${agent} account "${id}".`, 404);
     // The user's list of logins and providers runners may use (Settings, Orchestration mode): an empty list allows all.

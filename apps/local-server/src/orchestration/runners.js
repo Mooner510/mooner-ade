@@ -9,7 +9,8 @@
 //     chat(projectId, chatId)                      -> an open chat session or undefined
 //     closeChat(project, chatId, { forget })       ends a session
 //     orchestratorChat(orchId)                     -> the orchestrator's own chat session (opened when needed)
-//     account(agent, id?)                          -> { account, auth } for a new chat, or a fault
+//     account(agent, id?)                          -> { account, auth } for a new chat (or a switch), or a fault; only accounts the user allowed for runners
+//     accounts() / allowedAccount(agent, id)       -> the accounts ADE knows by agent, and whether the user allowed runners on one (named in the sign-in notice)
 //     events(projectId, chatId)                    -> the stored events of a chat that is not open
 //     git(folder)                                  -> the folder's repository state (orchestrator.js sharedGitState)
 //     message({ from, to, text, relation, finish }) -> the text ADE sends (agent-bus formatMessage)
@@ -142,6 +143,31 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   // A runner whose chat the user took back (detach) takes no more work from the orchestrator.
   const active = async (orchId, token) => { const runner = await find(orchId, token); if (runner.detached) throw fault('DETACHED', 'The user took this chat back from you. Start a new runner for more work.', 409); return runner; };
   const patch = (orchId, runnerId, change) => store.mutate(orchId, ledger => { const runner = ledger.runners.find(item => item.id === runnerId); if (runner) Object.assign(runner, typeof change === 'function' ? change(runner) : change); return runner; });
+  // A turn failed for want of a login, and the runner is still on the account that failed. One switched to another account since waits for nothing.
+  const loginPending = (digest, account) => Boolean(digest.loginRequired) && !(digest.loginAccount && account && digest.loginAccount !== account);
+  // The other accounts of a runner's agent the user allowed for runners, as the notice names them (ids and names only).
+  const otherAccounts = (agent, current) => (host.accounts?.()?.[agent]?.accounts ?? []).filter(item => item.id !== current && (host.allowedAccount?.(agent, item.id) ?? true)).slice(0, 6).map(item => `${item.id} ("${clip(item.label ?? item.id, 40).replaceAll('"', "'")}")`);
+  // runner_set account: the runner's chat moves to another account the way the account chip of a chat does (chat.js set): the next message resumes the
+  // same conversation on the new account. That restarts the agent, so it is refused while the runner works (its turn would be cut): wait for the end
+  // of the turn, or stop it first. Handed-over (adopted) chats follow the same rule.
+  async function switchAccount(orchId, runner, chat, wanted) {
+    const was = chat.state().account?.id ?? runner.account;
+    if (wanted === was) return { account: wanted, was, note: 'The runner already runs on this account: nothing changed.' };
+    if (['working', 'attention'].includes(chat.state().status)) throw fault('CHAT_BUSY', 'This runner is working: moving it to another account restarts its agent and would cut its turn. Wait for its turn to end (you are told), or stop it first (runner_stop), then switch.', 409);
+    await host.allow?.(orchId, { agent: runner.agent, account: wanted }); // a spending rule or an API key the user did not allow credit on
+    try { await chat.set({ account: wanted }); } catch (error) {
+      if (error?.code === 'CHAT_BUSY') throw fault('CHAT_BUSY', 'This runner still has a background task running. Switch its account when that has ended, or stop it first (runner_stop).', 409);
+      if (error?.code === 'CHAT_UNSUPPORTED') throw fault('INVALID_INPUT', `A ${runner.agent} runner cannot change its account.`);
+      throw error;
+    }
+    await store.journal(orchId, { kind: 'decision', text: `${runner.title}: moved to the ${runner.agent} account ${wanted}${was ? ` (was ${was})` : ''}`, ...(runner.taskId && { task: runner.taskId }) });
+    return { account: wanted, was, note: 'The runner\'s next message goes out on the new account and its conversation continues. Nothing was sent to it: send it its next work (runner_send); a runner that failed on a login needs its task sent again.' };
+  }
+  // The turn failed on a login that ran out: which account, and that the orchestrator may move the runner to another one the user allowed.
+  function loginNotice(runner, chat) {
+    const view = chat?.state().account, id = view?.id ?? runner.account, others = otherAccounts(runner.agent, id);
+    return `could not run: its ${runner.agent} account${id ? ` ${id}${view?.label ? ` ("${clip(view.label, 40).replaceAll('"', "'")}")` : ''}` : ''} is not signed in (the login expired). This is not an error of the runner: only the user can sign in again. ${others.length ? `Meanwhile you can move it to another account the user allowed for runners (${others.join(', ')}) with runner_set account (nothing of the conversation is lost) and send it its task again with runner_send, or leave it and tell the user in one line that this account needs a sign-in` : 'No other account is allowed for runners: tell the user in one line that this account needs a sign-in'}`;
+  }
   // A runner whose turn ended with steps of its task still open, and nothing asked of the user, is told to the orchestrator once more when it has been idle
   // for the stall time: the notice at the turn's end may have been read and left (a model that only reports does not send).
   async function idleReminder(mine, chat, minutes) {
@@ -247,9 +273,10 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     const account = state?.account?.id ?? runner.account;
     const flags = chat ? judge({ status, digest, git: judged, approvals }, { now: now(), stallMinutes: host.settings().stallMinutes }) : [];
     if (digest.loginRequired && status !== 'working') {
+      // A failure of an account the runner was switched away from is no longer an error of the runner, and no login waits.
       const error = flags.indexOf('error');
       if (error >= 0) flags.splice(error, 1);
-      flags.push('login_required');
+      if (loginPending(digest, account)) flags.push('login_required');
     }
     return { id: runner.id, title: runner.title, state: runner.state, status, ...(account && { account }), ...(state?.account?.label && { accountLabel: state.account.label }), project: path.basename(runner.root), folder, agent: runner.agent, model: state?.model ?? runner.model ?? null, effort: state?.effort ?? runner.effort ?? null,
       flags, turns: runner.turns ?? 0, costUsd: costed(runner.agent) ? spentBy(runner, state) : null, ...(costed(runner.agent) && runner.budget && { budget: { capUsd: runner.budget.capUsd, ...(Number.isFinite(state?.limit?.now?.cost) && { leftUsd: Math.max(0, Math.round((runner.budget.capUsd - state.limit.now.cost) * 100) / 100) }), ...(state?.limit?.stop && { reached: true }) } }),
@@ -440,14 +467,19 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       if (picked.error) throw fault('INVALID_INPUT', picked.error);
       const reason = reasonFor(runner.agent, args, (await config(orchId)).effective.runnerModel?.[runner.agent]);
       const window = compactArg(args.compact_window, runner.agent), idle = args.idle_compact, asked = budgetArg(args.budget_usd);
+      if (args.account !== undefined && (typeof args.account !== 'string' || !args.account.trim())) throw fault('INVALID_INPUT', '"account" must be an account id from usage.');
       if (asked !== undefined && !costed(runner.agent)) throw fault('INVALID_INPUT', `A ${runner.agent} runner reports no cost, so it has no budget.`);
       if (window !== undefined && acp(runner.agent)) throw fault('INVALID_INPUT', `A ${runner.agent} runner has no auto compact window to set. Compact it yourself between tasks (runner_compact).`);
       if (idle !== undefined && typeof idle !== 'boolean') throw fault('INVALID_INPUT', '"idle_compact" must be true or false.');
       if (idle !== undefined && runner.agent !== 'claude') throw fault('INVALID_INPUT', 'Only a claude runner is compacted while idle.');
-      if (!Object.keys(picked).length && window === undefined && idle === undefined && asked === undefined) throw fault('INVALID_INPUT', 'Name what to change: "model", "effort", "compact_window", "idle_compact", "budget_usd".');
+      if (!Object.keys(picked).length && window === undefined && idle === undefined && asked === undefined && args.account === undefined) throw fault('INVALID_INPUT', 'Name what to change: "model", "effort", "account", "compact_window", "idle_compact", "budget_usd".');
       if (runner.state === 'archived') throw fault('NOT_FOUND', 'That runner was retired.', 404);
+      // Only an account the user allowed for runners (the same list as a start), whatever the chat's own account chip would take.
+      if (args.account !== undefined) await host.account(runner.agent, args.account.trim());
       if (runner.state === 'parked') await roomFor(orchId, (await config(orchId)).effective);
       const chat = await session(runner, { open: true });
+      const switched = args.account === undefined ? null : await switchAccount(orchId, runner, chat, args.account.trim());
+      if (switched) await patch(orchId, runner.id, { account: switched.account }); // the ledger follows the chat at once: spending rules and runner_send look at it
       if (Object.keys(picked).length) await chat.set(picked);
       if (window !== undefined) await chat.setCompactWindow(window);
       if (idle !== undefined) await chat.setIdleCompact(idle);
@@ -455,7 +487,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const next = await patch(orchId, runner.id, { ...picked, ...(window !== undefined && { compactWindow: window }), ...(idle !== undefined && { idleCompact: idle }), ...(runner.state === 'parked' && { state: 'live' }) });
       if (reason) await store.journal(orchId, { kind: 'decision', text: `${runner.title}: ${picked.model ?? ''} ${picked.effort ?? ''}`.replace(/\s+/g, ' ').trim() + ` (${reason})`, ...(runner.taskId && { task: runner.taskId }) });
       host.changed();
-      return { runner: runner.id, model: chat.state().model ?? null, effort: chat.state().effort ?? null, ...compactView(next),
+      return { runner: runner.id, model: chat.state().model ?? null, effort: chat.state().effort ?? null, ...(switched && { account: switched.account, ...(switched.was !== switched.account && { was: switched.was }), accountNote: switched.note }), ...compactView(next),
         ...(budget && { budget, note: 'The budget counts from now. A runner that was stopped by its budget takes work again: runner_send.' }),
         ...(window !== undefined && { note: 'The window holds from the runner\'s next start: ADE restarts its agent once it is quiet, the conversation stays.' }) };
     },
@@ -483,7 +515,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
           projectId: runner.projectId, chatId: runner.chatId, root: runner.root, cwd: state?.worktreeInfo?.path || state?.cwd || runner.cwd, turns: runner.turns ?? 0, costUsd: spentBy(runner, state), startedAt: runner.startedAt,
           // The account it runs on (the chat's own, which can be switched), so the status bar names the accounts in use.
           ...((state?.account?.id ?? runner.account) && { account: state?.account?.id ?? runner.account }),
-          ...(digest?.loginRequired && state?.status !== 'working' && { loginRequired: true }),
+          ...(digest && loginPending(digest, state?.account?.id ?? runner.account) && state?.status !== 'working' && { loginRequired: true }),
           ...(runner.adopted && { adopted: true }), ...(runner.detached && { detached: true }),
           ...(runner.lastTurnAt && { lastTurnAt: runner.lastTurnAt }), ...(runner.taskId && { taskId: runner.taskId }), ...(state?.contextTokens !== undefined && { contextTokens: state.contextTokens }), ...(usedTokens(state?.tokens) ?? usedTokens(runner.tokens) ? { tokens: usedTokens(state?.tokens) ?? usedTokens(runner.tokens) } : {}),
           ...(last && { lastLine: clip(last.text.split('\n').find(line => line.trim()) ?? '', 200) }), ...(asked && { asked }), ...(chat && { approvals: chat.replay(Number.MAX_SAFE_INTEGER).approvals?.length ?? 0 }),
@@ -557,7 +589,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         if (!quiet) {
           // A runner that spent its budget was stopped by ADE: the notice says how much went and what to weigh, because the next step is the orchestrator's.
           const spent = runner.budget && chat?.state().limit?.stop ? chat.state() : null;
-          const how = report ? `reported ${report.status}: "${clip(report.summary, 400).replaceAll('"', "'")}"` : spent ? `was stopped: its budget of ${money(runner.budget.usd)} (counted from ${new Date(runner.budget.at).toISOString()}) is spent, ${money(spentBy(runner, spent))} in all over ${runner.turns ?? 0} turns` : digest.loginRequired ? 'needs the user to sign in to its account before it can continue' : event.status === 'success' ? 'ended its turn' : `stopped (${event.status}${event.text ? `: ${clip(event.text, 200)}` : ''})`;
+          const how = report ? `reported ${report.status}: "${clip(report.summary, 400).replaceAll('"', "'")}"` : spent ? `was stopped: its budget of ${money(runner.budget.usd)} (counted from ${new Date(runner.budget.at).toISOString()}) is spent, ${money(spentBy(runner, spent))} in all over ${runner.turns ?? 0} turns` : loginPending(digest, chat?.state().account?.id ?? runner.account) ? loginNotice(runner, chat) : event.status === 'success' ? 'ended its turn' : `stopped (${event.status}${event.text ? `: ${clip(event.text, 200)}` : ''})`;
           // ADE closes a task once its runners reported it done (ledger.js report); one still open is named so the orchestrator closes it or keeps it current.
           // A runner that answered and never sent task_done (seen with a small model on a short question) leaves its task open: the orchestrator is
           // told, so the board does not keep an answered task "active".
@@ -718,8 +750,8 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   tool('runner_search', 'Find text in your runners\' conversations (one runner, or all of them, parked and retired included). Returns the matching passages with the runner and position; read around one with runner_read.', { query: { type: 'string' }, runner: runnerArg, limit: { type: 'integer' } }, ['query'], (orchId, args) => api.search(orchId, args), { readOnlyHint: true });
   tool('runner_stop', 'Interrupt a runner\'s running turn. Its conversation and its work so far stay; send it what to do next.', { runner: runnerArg }, ['runner'], (orchId, args) => api.stop(orchId, args));
   tool('runner_close', 'Park a runner that has nothing to do (its session ends, its conversation stays and runner_send continues it), or retire it for good with archive: true. ADE parks a runner by itself once it reported its work done and its turn ended; close the others you no longer need.', { runner: runnerArg, archive: { type: 'boolean' } }, ['runner'], (orchId, args) => api.close(orchId, args));
-  tool('runner_set', `Change what a runner works with: its model or effort (from its next turn on), its auto compact window (compact_window: tokens, ${LIMITS.compactMin} to ${LIMITS.compactMax}, capped at the model's own window; 0 turns auto compact off; claude and codex only, codex cannot turn it off), and whether it is compacted while idle before its cache goes cold (idle_compact, claude only). Raise the window or turn compacting off before one large task that must not lose its working state half-way. budget_usd: its budget from now on, in dollars (more or less than it has): how a runner that spent its budget is given more.`,
-    { runner: runnerArg, model: { type: 'string' }, effort: { type: 'string', enum: EFFORTS }, compact_window: { type: 'integer' }, idle_compact: { type: 'boolean' }, reason: { type: 'string', description: 'Why it needs opus, effort xhigh or max, or more than the user\'s runner default (one line). Required for those.' }, budget_usd: { type: 'number', description: 'Dollars this runner may cost from now on, subagents included.' } }, ['runner'], (orchId, args) => api.set(orchId, args));
+  tool('runner_set', `Change what a runner works with: its model or effort (from its next turn on), its account (account: an id from usage, so only an account the user allowed for runners; the conversation continues on it from the runner's next message, also for a handed-over chat; refused while the runner works, so wait for its turn to end or stop it; use it when a runner reports login_required, its account is used up, or the work should be spread over the accounts), its auto compact window (compact_window: tokens, ${LIMITS.compactMin} to ${LIMITS.compactMax}, capped at the model's own window; 0 turns auto compact off; claude and codex only, codex cannot turn it off), and whether it is compacted while idle before its cache goes cold (idle_compact, claude only). Raise the window or turn compacting off before one large task that must not lose its working state half-way. budget_usd: its budget from now on, in dollars (more or less than it has): how a runner that spent its budget is given more.`,
+    { runner: runnerArg, model: { type: 'string' }, effort: { type: 'string', enum: EFFORTS }, compact_window: { type: 'integer' }, idle_compact: { type: 'boolean' }, reason: { type: 'string', description: 'Why it needs opus, effort xhigh or max, or more than the user\'s runner default (one line). Required for those.' }, budget_usd: { type: 'number', description: 'Dollars this runner may cost from now on, subagents included.' }, account: { type: 'string', description: 'Move the runner to this account (an id from usage).' } }, ['runner'], (orchId, args) => api.set(orchId, args));
   tool('runner_compact', 'Have a runner summarize its conversation now, between tasks: its context shrinks and its next turns cost less, at the price of detail it no longer has. Use it when the runner goes on with related work and its context is large (overview shows contextTokens and the last compaction); retire it instead (runner_close) when the next work is unrelated. Not while it works.', { runner: runnerArg }, ['runner'], (orchId, args) => api.compact(orchId, args));
   tool('runner_limits', `Read or change your own runner limits: how many may be live at once (max_active, 1 to ${LIMITS.maxActive}) and after how many days a parked runner is retired (keep_days, 1 to ${LIMITS.keepDays}; its conversation stays readable). Change them only when the user told you to: these are the user's limits, not yours to raise for convenience. Without arguments it only reads.`,
     { max_active: { type: 'integer' }, keep_days: { type: 'integer' } }, [], (orchId, args) => api.limits(orchId, args));
