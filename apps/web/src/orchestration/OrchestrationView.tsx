@@ -107,6 +107,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   useEffect(() => { if (current && screen.kind === 'topic' && !screen.tab && topicNow) goTab(current.id, firstTab(topicNow)); }, [current?.id, screen, topicNow]);
   const openTopic = useCallback((id: string, tab?: string) => { if (current) go(current.id, { kind: 'topic', id, tab: tab as TopicTab | undefined }); }, [current?.id]);
   const closeTopic = useCallback(() => { if (current) go(current.id, { kind: 'all' }); }, [current?.id]);
+  const topicsRef = useRef(topics); topicsRef.current = topics;
   const need = needOf(topics, inbox.count, board?.stops.length ?? 0), effWarn = board?.efficiency?.signals.length ?? 0;
   useEffect(() => { if (current && board) publishFacts(current.id, { topics, need, effWarn, eff: Boolean(board.efficiency) }); }, [current?.id, board, topics, need, effWarn]);
   const open = detail && detail.orchId === current?.id ? detail.of : null;

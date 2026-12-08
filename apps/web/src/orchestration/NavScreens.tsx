@@ -6,8 +6,9 @@ import { basename } from '../api';
 import { Icon } from '../Icon';
 import { money } from './Board';
 import { EfficiencyBlock } from './Efficiency';
-import { useOrchUsage } from './StatusBar';
-import { StateMark, StateWord, TopicChips, TopicMark } from './TopicParts';
+import { Dot } from './Decisions';
+import { useOrchUsage } from './OrchDock';
+import { StateWord, TopicChips, TopicMark } from './TopicParts';
 import type { Topic } from './topics';
 import type { Board, Orchestrator, WindowRule } from './store';
 import './nav.css';
@@ -16,7 +17,7 @@ const day = (at: number) => new Date(at).toLocaleString('ko-KR', { month: 'long'
 const windowWord = (rule: WindowRule) => rule.window === 'session' ? '5시간' : '주간';
 // A topic's state in words, as the sidebar and the cards say it; one with nothing going on reads "모두 끝남" (the 시안), or "대기" when its work only waits.
 export const TopicState = ({ topic }: { topic: Topic }) => topic.counts.ask || topic.counts.problem || topic.fresh.length || topic.counts.work
-  ? <TopicChips topic={topic} /> : <span className="tp-chips">{topic.counts.wait ? <StateWord state="wait" count={topic.counts.wait} /> : <span className="tp-state" data-state="done"><StateMark state="done" />모두 끝남</span>}</span>;
+  ? <TopicChips topic={topic} /> : <span className="tp-chips">{topic.counts.wait ? <StateWord state="wait" count={topic.counts.wait} /> : <span className="tp-state" data-state="done"><Dot kind="done" size={14} />모두 끝남</span>}</span>;
 
 const Head = ({ title, sub, onBack, children }: { title: string; sub?: string; onBack(): void; children?: React.ReactNode }) => <header className="nav-head">
   <div className="tp-vhead"><button type="button" className="tp-back" onClick={onBack}><Icon name="chevronLeft" size={14} />전체</button><h2>{title}{sub && <small>{sub}</small>}</h2></div>
@@ -25,7 +26,7 @@ const Head = ({ title, sub, onBack, children }: { title: string; sub?: string; o
 
 type ProjectProps = { orch: Orchestrator; board: Board | null; topics: Topic[]; active: boolean; onBack(): void; onOpen(id: string): void; onProject(root: string): void };
 export const ProjectScreen = memo(function ProjectScreen({ orch, board, topics, active, onBack, onOpen, onProject }: ProjectProps) {
-  const { usage } = useOrchUsage(orch.id, active);
+  const usage = useOrchUsage(orch.id, active);
   const roots = board?.projects.map(project => project.root) ?? orch.config.projects, limit = orch.config.limit;
   const name = roots[0] ? basename(roots[0]) + (roots.length > 1 ? ` 외 ${roots.length - 1}` : '') : orch.title;
   return <div className="orch-dash nav-screen" aria-label="프로젝트">
