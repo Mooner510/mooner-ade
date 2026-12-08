@@ -46,6 +46,12 @@ export const IDLE_LINES: GuideText[] = [
 export function composerPlaceholder(input: PlaceholderInput, key: (name: string) => string): string {
   const send = input.modSend ? 'Cmd/Ctrl+Enter' : 'Enter';
   if (input.orchestrator && !input.busy && !input.stash) return input.turns === 0 ? ORCH_FIRST : ORCH_LINES[(input.turns - 1) % ORCH_LINES.length];
+  // While the orchestrator works its one turn: say where a new message goes (into this turn now, or after it), in the user's words.
+  if (input.orchestrator && input.busy && !input.stash) {
+    const cuts = input.agent === 'cursor' || input.agent === 'grok';
+    if (input.foldIn) return input.noKeyboard ? '일하는 중, 보내면 지금 턴에 반영돼요' : input.oneLine ? `일하는 중, ${send}: 지금 반영, Tab: 끝난 뒤` : `${send}: 지금 턴에 반영, Tab: 턴이 끝나면 보냄, Esc: 중단`;
+    if (!cuts) return '턴이 끝나면 순서대로 보내요';
+  }
   // A phone has no keyboard shortcuts: no key names, no feature lines that are all keys.
   if (input.noKeyboard) return input.stash ? '보관된 입력이 있습니다' : input.busy ? (input.foldIn ? '응답 중, 입력해 끼워 넣기' : (input.agent === 'cursor' || input.agent === 'grok') ? '응답을 끊고 바로 보내기' : '응답이 끝나면 순서대로 보냅니다') : '작업을 설명하거나 질문하세요, !명령으로 셸 실행';
   if (input.oneLine && input.busy && !input.stash) return input.foldIn ? '응답 중, 입력해 끼워 넣기' : (input.agent === 'cursor' || input.agent === 'grok') ? '응답을 끊고 바로 보내기' : '응답이 끝나면 순서대로 보냅니다';
@@ -57,3 +63,22 @@ export function composerPlaceholder(input: PlaceholderInput, key: (name: string)
 
 /** The cold-cache question before a send can also turn on the compact that prevents it next time (/idlecompact on), when it is off for this chat and tips are on. */
 export const idleCompactOffer = ({ agent, tips, idleCompactOn }: { agent: string; tips: boolean; idleCompactOn: boolean | undefined }) => agent === 'claude' && tips && idleCompactOn !== true;
+
+/** What waits in the send queue, above the composer. The orchestrator's wording says when it goes out (after its turn), not "Follow-up". */
+export function sendQueueLabel(queue: { now?: boolean }[], orchestrator = false): string {
+  const now = queue.reduce((count, item) => count + (item.now ? 1 : 0), 0), later = queue.length - now;
+  if (orchestrator) {
+    if (now && later) return `응답을 끊고 보낼 메시지 ${now}건, 턴이 끝나면 보낼 메시지 ${later}건`;
+    if (now) return now > 1 ? `응답을 끊고 보낼 메시지 ${now}건` : '응답을 끊고 바로 보냅니다';
+    return `턴이 끝나면 보냄 (대기 ${later}건)`;
+  }
+  if (now && later) return `응답을 끊고 보낼 메시지 ${now}개, 그 뒤 Follow-up ${later}개`;
+  if (now) return now > 1 ? `응답을 끊고 보낼 메시지 ${now}개` : '응답을 끊고 바로 보냅니다';
+  return `Follow-up ${later}개, 현재 응답이 끝나면 순서대로 전송`;
+}
+
+/** The small line over a steering message that the running turn has not taken in yet. */
+export function steerLabel(canCancel: boolean, orchestrator = false): string {
+  if (orchestrator) return canCancel ? '지금 턴에 반영 대기 중, ↑ 수정, Esc 바로 보내기' : '지금 턴에 반영 대기 중';
+  return canCancel ? '스티어링, ↑ 수정, Esc 바로 보내기' : '스티어링, 반영 대기 중';
+}
