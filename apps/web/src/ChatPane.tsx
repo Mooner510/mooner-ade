@@ -13,7 +13,8 @@ import { useMediaMenu } from './media-menu';
 import { Icon, type IconName, IconButton, SettingGlyph, SplitButton } from './Icon';
 import { QuestionCard, QuestionList, usePlayedEntrance } from './QuestionCard';
 import { HandoffWaitCard } from './HandoffWaitCard';
-import { ChatStatusLine } from './ChatStatus';
+import { ChatStatusLine, type OrchStatusParts } from './ChatStatus';
+import { lastSaid, type OrchLast } from './chat-last';
 import { tokenWeight, useUsageShare } from './use-usage-share';
 import { ChatStatsModal } from './ChatStats';
 import { McpCard } from './McpCard';
@@ -97,7 +98,11 @@ export type ChatCtx = {
 // orchestrator here, every turn in full; the tab's own tools (split, close, terminal) are not offered. 'reader': a runner's conversation, read in a
 // drawer of that screen: the whole of it, and nothing to type into (the user talks to a runner in a tab).
 // `dockTop`: what the embedding screen puts right above the composer (the orchestration mode's "확인 필요" cards).
-type Props = { leaf: Leaf; focused: boolean; zoomed: boolean; visible: boolean; ctx: ChatCtx; onFocus(id: string): void; onZoom(id: string): void; onSplit(id: string, direction: 'row' | 'column'): void; embed?: 'orchestrator' | 'reader'; dockTop?: ReactNode };
+type Props = { leaf: Leaf; focused: boolean; zoomed: boolean; visible: boolean; ctx: ChatCtx; onFocus(id: string): void; onZoom(id: string): void; onSplit(id: string, direction: 'row' | 'column'): void; embed?: 'orchestrator' | 'reader'; dockTop?: ReactNode; orchDock?: OrchDock };
+// `orchDock` (the orchestrator only, 7차 시안 입력 영역): its chips on the status line, the topic the screen shows (named in the placeholder), and what
+// the screen hears: each message sent (the receipt line) and the conversation's last message (the one line that opens the conversation).
+export type { OrchLast } from './chat-last';
+export type OrchDock = { status: OrchStatusParts; topic?: string; narrow?: boolean; inBox?: ReactNode; onSent?(text: string): void; onLast?(last: OrchLast | null): void };
 type Attachment = { mime: string; data: string; url: string; reduced?: boolean };
 
 /** The composer's picture thumbnails: open one large, or remove it. "줄임" marks a picture that was over 5MB and was shrunk before sending. */
@@ -1234,7 +1239,7 @@ function onlyTranscriptText(message: any) {
       !/^\s*(```+|~~~+)\s*(ade-ui|ade-media|ui)\b/m.test(block.text)));
 }
 
-export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom, onSplit, embed, dockTop }: Props) {
+export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom, onSplit, embed, dockTop, orchDock }: Props) {
   const id = leaf.id, cwd = leaf.cwd || ctx.root, agent = leaf.agent ?? 'claude', agentLabel = agent === 'claude' ? 'Claude Code' : agent === 'codex' ? 'Codex' : agent === 'grok' ? 'Grok Build' : 'Cursor Agent';
   type AgentModels = { models: Record<string, string>; catalog: CatalogModel[] };
   // A remote device starts from the lists it kept (transport.ts cachedCall); they are the project's, whichever chat asked.
@@ -2163,7 +2168,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     if (command) setRecentSlash(recordSlashUse(command[1]));
     if (command && LOCAL.some(item => item.name === command[1])) { setText(''); setCompact(true); clearChatDevDraft(ctx.projectId, id); try { await runLocal(command[1], (command[2] ?? '').trim()); } catch (cause) { ctx.fail(cause); } return; }
     if (!await confirmSend(message)) return;
-    ctx.recordActivity?.('chat', id);
+    ctx.recordActivity?.('chat', id); orchDock?.onSent?.(message);
     const attachments = images; setText(''); setRecall(null); setImages([]); setCompact(true); setPicked(''); setModePicked(false); setPlanModelPicked(false); if (planFlowOn) setPlanSent(true); clearChatDevDraft(ctx.projectId, id);
     // Match the server's file threshold so a pasted log keeps its outer whitespace too.
     const body = message && !shellInput && !command && new Blob([text]).size > 64 * 1024 ? text : message || '(이미지)';
@@ -2271,6 +2276,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const askingAgents = useMemo(() => approvalAgents(view.items, view.approvals), [view.items, view.approvals]);
   const waitingAgents = useMemo(() => new Set(askingAgents.values()), [askingAgents]);
   const shown = useMemo(() => { const from = lastIndexWhere(view.items, item => item.kind === 'divider'); return from < 0 ? view.items : view.items.slice(from + 1); }, [view.items]);
+  const tellLast = orchDock?.onLast, orchLast = useMemo(() => tellLast ? lastSaid(view.items) : null, [tellLast, view.items]);
+  useEffect(() => { tellLast?.(orchLast); }, [tellLast, orchLast?.from, orchLast?.text]);
   const turns = useMemo(() => turnsOf(shown, busy), [shown, busy]), lastTurn = turns.at(-1);
   // The pin is measured on scroll, but a new conversation (/clear) replaces the thread without one: the previous conversation's last request (often a
   // message from the agent bus) stayed pinned above the new, empty chat. It is measured again whenever the thread starts somewhere else.
@@ -2543,9 +2550,10 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
             <IconButton icon="edit" label="메시지 수정" size={12} onClick={() => setEditingQueue({ item, text: item.text })} />
             <IconButton icon="x" label="메시지 취소" size={12} onClick={() => { setQueue(items => items.filter((_, i) => i !== index)); if (editingQueue?.item === item) setEditingQueue(null); }} /></li>)}</ol></div>}
       {/* On the start screen only the usage item stays (API Usage / Plan Usage), where the meter sits once the chat has turns. */}
-      <div className="chat-status-slot"><div><ChatStatusLine settings={ctx.settings} context={{ state, share }} only={empty ? ['share'] : undefined} onSettings={() => ctx.onOpenSettings(agent)} onAccount={account => void setChat({ id, account }).catch(ctx.fail)} onLimit={limit => ctx.call('chat/limit', { id, limit })} /></div></div>
+      <div className="chat-status-slot"><div><ChatStatusLine settings={ctx.settings} context={{ state, share }} only={empty ? ['share'] : undefined} onSettings={() => ctx.onOpenSettings(agent)} onAccount={account => void setChat({ id, account }).catch(ctx.fail)} onLimit={limit => ctx.call('chat/limit', { id, limit })} orch={orchDock?.status} /></div></div>
       {/* While a card waits for an answer (plan, permission, question) the card is the input: the composer steps aside and comes back as it was. */}
-      <div ref={composer} className={`chat-composer${hint === 'keystash' || hint === 'keyturn' ? ' hint-anchor' : ''}`} hidden={view.approvals.length > 0} data-compact={oneLine || undefined} data-shell={isShellDraft(text) || undefined} data-feedback-region="채팅 입력창" onPointerDownCapture={() => ctx.keepChatAfterMerge?.(id)}>
+      <div ref={composer} className={`chat-composer${hint === 'keystash' || hint === 'keyturn' ? ' hint-anchor' : ''}`} hidden={view.approvals.length > 0} data-compact={(oneLine && !orchDock) || undefined} data-shell={isShellDraft(text) || undefined} data-feedback-region="채팅 입력창" onPointerDownCapture={() => ctx.keepChatAfterMerge?.(id)}>
+        {orchDock?.inBox}
         {matches.length > 0 && <ul className="chat-commands" role="listbox" aria-label="슬래시 명령">{matches.map((item, index) => <li key={item.name} role="option" aria-selected={index === menuAt} data-group-start={index === 0 || matches[index - 1].group !== item.group ? item.group : undefined}>
           <button type="button" tabIndex={-1} onMouseDown={event => { event.preventDefault(); complete(item.name); }}>
             <span className="chat-command-head"><b>/{item.name}</b>{item.hint && <code className="chat-command-hint">{item.hint}</code>}</span>
@@ -2570,7 +2578,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <div className="chat-input-row">
         <div className={`chat-input-field${commandHead ? ' has-command' : ''}`}>
         {commandHead && <div className="chat-input-mirror" aria-hidden ref={inputMirror}><span className="chat-input-command">{commandHead}</span>{`${text.slice(commandHead.length)} `}</div>}
-        <textarea ref={box} rows={1} value={shownDraft(text)} onScroll={event => { if (inputMirror.current) inputMirror.current.scrollTop = event.currentTarget.scrollTop; }} placeholder={composerPlaceholder({ oneLine, busy, stash: Boolean(stash || stashImages.length), foldIn, agent, modSend: ctx.settings.chatSendKey === 'mod-enter', tips: ctx.settings.tips && !isRemote, turns: turns.length, noKeyboard: noKeyboard(), orchestrator: embed === 'orchestrator' }, keyName)} aria-label="메시지 입력" disabled={!view.ready && !openError}
+        <textarea ref={box} rows={1} value={shownDraft(text)} onScroll={event => { if (inputMirror.current) inputMirror.current.scrollTop = event.currentTarget.scrollTop; }} placeholder={composerPlaceholder({ oneLine: orchDock ? Boolean(orchDock.narrow) : oneLine, busy, stash: Boolean(stash || stashImages.length), foldIn, agent, modSend: ctx.settings.chatSendKey === 'mod-enter', tips: ctx.settings.tips && !isRemote, turns: turns.length, noKeyboard: noKeyboard(), orchestrator: embed === 'orchestrator', topic: orchDock?.topic }, keyName)} aria-label="메시지 입력" disabled={!view.ready && !openError}
           onFocus={() => { if (!autoFocus.current) setCompact(false); }} onBlur={compactLater} onPointerDown={() => setCompact(false)}
           onChange={event => { ctx.keepChatAfterMerge?.(id); const next = shellBang(text) + event.target.value; if (!stash && text.trim().length >= 20 && !event.target.value.trim()) setPicked('keystash'); setText(next); setCaret(event.target.selectionStart + shellBang(next).length); }} onSelect={event => setCaret(event.currentTarget.selectionStart + shellBang(text).length)}
           onPaste={event => { const files = clipboardFiles(event.clipboardData); if (files.some(file => file.type.startsWith('image/'))) { event.preventDefault(); void attach(files); } pasteRefs.onPaste(event); }}

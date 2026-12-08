@@ -1,4 +1,4 @@
-// What the orchestration mode's status bar (StatusBar.tsx) is made of, apart from the screen: the account readings as the server's `usage` tool
+// What the orchestration dock's run chip (OrchDock.tsx) is made of, apart from the screen: the account readings as the server's `usage` tool
 // gives them (orch/usage) and the numbers taken from the board.
 import type { Board } from './store';
 
