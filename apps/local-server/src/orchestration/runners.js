@@ -24,7 +24,7 @@
 //     grant(orchId, root)                          a project joins the orchestrator's list (access.js)
 //     released(orchId, runnerId)                   a runner's session ended: what it claimed is free again (claims.js)
 //     claimCount(orchId, runnerId)                 -> how many claims a runner holds
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fault } from '../files.js';
 import { EFFORTS, chatOptions } from '../../../desktop/builtin-plugins/agent-options.mjs';
@@ -107,6 +107,10 @@ const runnerPick = (agent, args, rules) => {
   return chatOptions(agent, { model: args.model ?? (fallback.model || undefined), effort: args.effort ?? (agent === 'cursor' ? undefined : fallback.effort) });
 };
 const CLOSED_TASK = ['done', 'failed', 'cancelled'];
+// What a runner was last handed of its project's notes. A runner that goes on after a long time got them once, at its start: what the notes say now
+// reaches it with the next message only when they changed (the rules in the system prompt are read again whenever its agent process starts).
+const seen = text => createHash('sha256').update(text).digest('hex').slice(0, 16);
+const NOTES_CHANGED = 'The project notes changed since you last got them. Their start now (notes_read gives all):';
 // Said where the orchestrator writes its reply: measured with a small orchestrator, two independent parts went to one runner twice and the user
 // was never told why, though the prompt asks for it. The reminder at the moment of the reply is what a small model follows.
 const ONE_RUNNER_WHY = 'If the user asked for parts that could have run apart and you gave them all to this one runner, say why in a few words in your reply.';
@@ -322,6 +326,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         if (agent !== 'cursor') budget = await grant(orchId, runner, chat, budgetUsd);
         const notes = await host.excerpt?.(root).catch(() => '') ?? '', know = knowledgeLine(rules.knowledge), steps = taskId ? await host.stepsText?.(orchId, taskId).catch(() => '') ?? '' : '';
         await deliver(orchId, runner, [task, steps, know, notes].filter(Boolean).join('\n\n'));
+        await patch(orchId, id, { notesSeen: seen(notes) });
         // A project of the dev folders is listed from the first runner on (automatic access), so the user sees where this orchestrator works.
         if (own.access === 'auto' && !scratch) await host.grant?.(orchId, root).catch(() => {});
       }
@@ -359,7 +364,9 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       // New work on a task: its steps come with it, numbered for task_step (runner_start does the same).
       const steps = taskId ? await host.stepsText?.(orchId, taskId).catch(() => '') ?? '' : '';
       if (taskId) await host.linkTask(orchId, taskId, runner.id);
-      const how = await deliver(orchId, runner, [text, steps, args.new_task !== undefined ? knowledgeLine((await config(orchId)).effective.knowledge) : ''].filter(Boolean).join('\n\n'));
+      const notes = await host.excerpt?.(runner.root).catch(() => '') ?? '', fresh = seen(notes) !== runner.notesSeen;
+      const how = await deliver(orchId, runner, [text, steps, args.new_task !== undefined ? knowledgeLine((await config(orchId)).effective.knowledge) : '', fresh && notes ? `${NOTES_CHANGED}\n${notes}` : ''].filter(Boolean).join('\n\n'));
+      if (fresh) await patch(orchId, runner.id, { notesSeen: seen(notes) });
       // New work: what it reported about the last one is no longer its word on this one.
       await store.mutate(orchId, draft => { const item = draft.runners.find(found => found.id === runner.id); if (item) { delete item.report; item.state = 'live'; } });
       if (runner.state !== 'live' || taskId || runner.report) host.changed();

@@ -84,3 +84,28 @@ test('the orchestrator checks purpose, information and level before work, shows 
   assert.match(RUNNER_PROMPT, /what you assumed because you could not find it out/);
   assert.ok(ORCHESTRATOR_PROMPT.indexOf('## Before work starts') < ORCHESTRATOR_PROMPT.indexOf('## Runners') && ORCHESTRATOR_PROMPT.indexOf('A runner\'s question written') < ORCHESTRATOR_PROMPT.indexOf('## Before work starts'));
 });
+
+test('a screen the user works with: the thing to decide first, the orchestrator names no layout, and the store is asked about presentation too', () => {
+  assert.match(ORCHESTRATOR_PROMPT, /A report is itself a screen the user works with: what they must look at or decide .* comes first and alone, the grounds and the process are folded below it/);
+  assert.match(ORCHESTRATOR_PROMPT, /Say what a result must hold, never how it is laid out \(no order of its parts\)/);
+  assert.match(RUNNER_PROMPT, /is a screen they use: the thing to look at or decide first and alone/);
+  assert.match(RUNNER_PROMPT, /look up how to present it, as you look up the subject/);
+  assert.match(RUNNER_PROMPT, /again about how to present the result/);
+  assert.match(knowledgeLine({ folder: abs, command: 'find' }), /again about how to present the result to the user/);
+});
+
+test('a runner that goes on gets the project notes again when they changed, and only then', async t => {
+  const r = await orchRig(t);
+  const made = await r.call('runner_start', { project: r.allowed, task: '시작' });
+  const chat = r.projects.get('p-allowed').chats.get(made.runner);
+  await r.call('runner_send', { runner: made.runner, message: '이어서' });
+  assert.doesNotMatch(chat.sent.at(-1).text, /project notes changed/, 'no notes, nothing changed');
+  await r.notes.set(r.allowed, '실행: pnpm dev\n');
+  await r.call('runner_send', { runner: made.runner, message: '다시' });
+  assert.match(chat.sent.at(-1).text, /The project notes changed since you last got them[\s\S]*pnpm dev/);
+  await r.call('runner_send', { runner: made.runner, message: '또' });
+  assert.doesNotMatch(chat.sent.at(-1).text, /project notes changed/, 'once handed, not repeated');
+  await r.notes.set(r.allowed, '실행: pnpm dev\n테스트: node --test\n');
+  await r.call('runner_send', { runner: made.runner, message: '또또' });
+  assert.match(chat.sent.at(-1).text, /node --test/);
+});
