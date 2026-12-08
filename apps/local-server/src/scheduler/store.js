@@ -3,7 +3,8 @@
 //   schedules.json                when Commands run by themselves (schedule.js)
 //   placements.json               where quick-run controls are placed (placements.js)
 //   state.json                    what runs leave behind for the next one: the chat a "same chat" Command continues, and per schedule the last time it
-//                                 handled, its recent runs (for its limits), how many counted, and why it ended
+//                                 handled, its recent runs (for its limits), how many counted, and why it ended; `kept`: per workflow the values its
+//                                 `state.<name>` variables hold between runs; `jobs`: per Command the tasks its runs reported (jobs.js)
 //   runs/<commandId>.jsonl        one line per change of a run (it starts, it ends); the last line of a run is what it is now
 //   runs/<commandId>/<runId>.log  what the run printed: the first and last half of `outputBytes`, the middle left out
 // One process owns the folder: what was read stays in memory, every whole-file write goes to a temporary file first.
@@ -18,8 +19,12 @@ import { cleanPlacement, PLACEMENT_LIMITS } from './placements.js';
 import { plainText, workflowLoop } from './workflow.js';
 import { callError, canCall, commandRefs, flatten } from './tree.js';
 import { josa } from './josa.js';
+import { JOB_LIMITS } from './jobs.js';
 
 export const RETENTION = { runs: 200, outputBytes: 1024 * 1024 };
+// What a workflow may keep between runs (its `state.<name>` variables): names, and how much.
+export const STATE_LIMITS = { keys: 50, valueChars: 32_000 };
+const STATE_KEY = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 const ID = /^[A-Za-z0-9-]{8,64}$/;
 
 // `retention` is read on each write: whoever holds it (the app settings) may change it in place.
@@ -41,7 +46,7 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
   const placed = async () => flatten(await commands());
   const every = async () => (await placed()).map(item => item.command);
   const sortTree = list => [...list].sort((a, b) => a.order - b.order || a.createdAt - b.createdAt).map(item => item.children?.length ? { ...item, children: sortTree(item.children) } : item);
-  const state = async () => cache.state ??= { chats: {}, schedules: {}, ...await read(file('state.json'), {}) };
+  const state = async () => cache.state ??= { chats: {}, schedules: {}, kept: {}, jobs: {}, ...await read(file('state.json'), {}) };
   const schedules = async () => {
     if (cache.schedules) return cache.schedules;
     const known = new Map((await every()).map(item => [item.id, item]));
@@ -151,8 +156,8 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
         await fs.rm(runsFile(commandId), { force: true }); await fs.rm(file('runs', commandId), { recursive: true, force: true });
       }
       const current = await state();
-      if ([...subtree].some(commandId => current.chats[commandId]) || gone.length) {
-        for (const commandId of subtree) delete current.chats[commandId];
+      if ([...subtree].some(commandId => current.chats[commandId] || current.kept?.[commandId] || current.jobs?.[commandId]) || gone.length) {
+        for (const commandId of subtree) { delete current.chats[commandId]; delete current.kept?.[commandId]; delete current.jobs?.[commandId]; }
         for (const item of gone) delete current.schedules[item.id];
         await save(file('state.json'), current);
       }
@@ -244,6 +249,47 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
       await save(file('state.json'), current);
     }),
     // The chat a "same chat" Command goes on in.
+    // The values a workflow keeps between runs: { name: text }. `stateApply` changes one inside the store's one writer, so two runs never lose each other's
+    // change: `change(old)` gives the new text (an empty one drops the name) and the call answers what is kept now.
+    stateOf: async commandId => ({ ...(await state()).kept?.[commandId] }),
+    stateApply: (commandId, key, change) => write(async () => {
+      if (!STATE_KEY.test(key ?? '')) throw fault('INVALID_INPUT', '저장 변수 이름은 영문자로 시작하는 영문, 숫자, _ 입니다.');
+      const current = await state(), kept = { ...current.kept?.[commandId] }, next = String(change(kept[key] ?? '') ?? '');
+      if (next.length > STATE_LIMITS.valueChars) throw fault('SCHED_LIMIT', `저장 변수 "${key}"의 값은 ${STATE_LIMITS.valueChars}자까지 넣을 수 있습니다.`, 409);
+      if (next) { if (!(key in kept) && Object.keys(kept).length >= STATE_LIMITS.keys) throw fault('SCHED_LIMIT', `저장 변수는 Command마다 ${STATE_LIMITS.keys}개까지 만들 수 있습니다.`, 409); kept[key] = next; }
+      else delete kept[key];
+      current.kept = { ...current.kept, [commandId]: kept };
+      if (!Object.keys(kept).length) delete current.kept[commandId];
+      await save(file('state.json'), current);
+      return next;
+    }),
+    // Forgets one kept value (`key`) or all of a workflow's; answers how many went.
+    stateClear: (commandId, key) => write(async () => {
+      await need(commandId);
+      const current = await state(), kept = current.kept?.[commandId] ?? {}, gone = key === undefined ? Object.keys(kept).length : key in kept ? 1 : 0;
+      if (!gone) return 0;
+      if (key === undefined) delete current.kept[commandId]; else { delete kept[key]; if (!Object.keys(kept).length) delete current.kept[commandId]; }
+      await save(file('state.json'), current);
+      return gone;
+    }),
+    // The tasks the runs of a Command reported (jobs.js): { report: { runId, at } | null, items: { [taskId]: { task, firstSeen, lastSeen, seen, runs: [{ commandId, runId, startedAt }] } } }.
+    jobsOf: async commandId => structuredClone((await state()).jobs?.[commandId] ?? { report: null, items: {} }),
+    jobsRecord: (commandId, runId, tasks, at) => write(async () => {
+      const current = await state(), held = current.jobs?.[commandId] ?? { report: null, items: {} };
+      for (const task of tasks) { const old = held.items[task.id]; held.items[task.id] = { task, firstSeen: old?.firstSeen ?? at, lastSeen: at, seen: runId, runs: old?.runs ?? [] }; }
+      held.report = { runId, at };
+      // Past the limit the ones the latest report no longer lists go, oldest first.
+      const extra = Object.keys(held.items).length - JOB_LIMITS.kept;
+      if (extra > 0) for (const [id] of Object.entries(held.items).filter(([, item]) => item.seen !== runId).sort((a, b) => a[1].lastSeen - b[1].lastSeen).slice(0, extra)) delete held.items[id];
+      current.jobs = { ...current.jobs, [commandId]: held };
+      await save(file('state.json'), current);
+    }),
+    jobAddRun: (commandId, taskId, ref) => write(async () => {
+      const current = await state(), item = current.jobs?.[commandId]?.items?.[taskId];
+      if (!item) return;
+      item.runs = [...item.runs, ref].slice(-20);
+      await save(file('state.json'), current);
+    }),
     chatOf: async id => (await state()).chats[id] ?? null,
     setChat: (id, value) => write(async () => {
       const current = await state();

@@ -27,7 +27,7 @@ export function blankCommand(kind: SchedKind, root?: string): Draft {
   if (kind === 'service') return { ...base, service: { ...script(), timeoutSec: 0, multi: false, restart: { on: false, delaySec: 5, max: 5 }, on: notice(), off: notice() } };
   if (kind === 'ade') return { ...base, once: { concurrent: false, cooldownSec: 0 }, ade: { project: '', steps: [{ server: 'ade_control', tool: 'ade_notify', args: { message: '' }, waitMs: 0, onFail: 'stop' }] } };
   if (kind === 'workflow') return { ...base, once: { concurrent: false, cooldownSec: 0 }, workflow: blankWorkflow() };
-  return { ...base, once: { concurrent: false, cooldownSec: 0 }, chat: { agent: 'claude', model: '', effort: '', mode: 'auto', account: '', folder: root ? '' : '', worktree: false, prompt: '', session: 'new', waitMin: 30, timeoutMin: 0 } };
+  return { ...base, once: { concurrent: false, cooldownSec: 0 }, chat: { agent: 'claude', model: '', effort: '', mode: 'auto', account: '', folder: root ? '' : '', worktree: false, prompt: '', session: 'new', noSubagents: false, waitMin: 30, timeoutMin: 0 } };
 }
 const KNOWN_TOOLS: Record<string, string[]> = {
   ade_control: ['ade_state', 'ade_command', 'ade_open', 'ade_open_file', 'ade_focus', 'ade_notify', 'ade_settings_get', 'ade_settings_set', 'ade_update_check'],
@@ -167,7 +167,9 @@ function ChatFields({ value, onChange, global }: { value: NonNullable<Command['c
     <Row title="폴더" hint={global ? '전역 Command는 꼭 정해야 합니다.' : '비우면 프로젝트 폴더'}><FolderField label="채팅 폴더" value={value.folder} placeholder={global ? '폴더를 고르세요' : '프로젝트 폴더'} onChange={folder => onChange({ ...value, folder })} /></Row>
     <Row title="워크트리에서 실행"><Switch label="워크트리에서 실행" checked={value.worktree} onChange={worktree => onChange({ ...value, worktree })} /></Row>
     <Row title="채팅"><Dropdown label="채팅" value={value.session} options={[{ value: 'new', label: '매번 새 채팅', hint: '끝나면 닫고 기록만 남깁니다' }, { value: 'reuse', label: '같은 채팅 이어 쓰기' }]} onChange={session => onChange({ ...value, session: session as typeof value.session })} /></Row>
+    <Row title="하위 에이전트 금지" hint="하위 에이전트와 백그라운드 작업을 쓰지 말고 이 턴 안에서 끝내라고 프롬프트에 덧붙입니다."><Switch label="하위 에이전트 금지" checked={value.noSubagents === true} onChange={noSubagents => onChange({ ...value, noSubagents })} /></Row>
     <textarea className="sched-code" aria-label="프롬프트" rows={5} value={value.prompt} placeholder="AI 에이전트에게 보낼 프롬프트" onChange={event => onChange({ ...value, prompt: event.target.value })} />
+    <p className="setting-note">만든 파일은 답에 한 줄씩 ADE_ARTIFACT: 절대 경로로 적으면 실행 기록에 붙습니다.</p>
     <Row title="응답 대기" hint="승인이나 질문이 뜨면 알리고 이만큼 기다린 뒤 멈춥니다."><Num label="응답 대기" value={value.waitMin} min={1} max={1440} unit="분" onChange={waitMin => onChange({ ...value, waitMin })} /></Row>
     <Row title="제한 시간" hint="0이면 제한하지 않습니다"><Num label="AI 채팅 제한 시간" value={value.timeoutMin} max={1440} unit="분" onChange={timeoutMin => onChange({ ...value, timeoutMin })} /></Row>
   </>;

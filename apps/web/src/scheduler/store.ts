@@ -10,21 +10,23 @@ export type SchedMode = 'plan' | 'ask' | 'auto' | 'bypass';
 export type Script = { source: 'inline' | 'file'; script?: string; file?: string; args?: string[]; shell: string; cwd: string; env: Record<string, string>; timeoutSec: number; terminal: boolean };
 export type Notice = { confirm: boolean; confirmText: string; notify: boolean; notifyText: string };
 export type AdeStep = { server: string; tool: string; args: Record<string, unknown>; waitMs: number; onFail: 'stop' | 'continue' };
-export type ChatSpec = { agent: SchedAgent; model: string; effort: string; mode: SchedMode; account: string; folder: string; worktree: boolean; prompt: string; session: 'new' | 'reuse'; waitMin: number; timeoutMin: number };
+export type ChatSpec = { agent: SchedAgent; model: string; effort: string; mode: SchedMode; account: string; folder: string; worktree: boolean; prompt: string; session: 'new' | 'reuse'; noSubagents?: boolean; waitMin: number; timeoutMin: number };
 // A workflow (server workflow.js, conditions.js).
 export type CondItem = { subject: string; op: string; step?: string; path?: string; var?: string; commandId?: string; port?: number; host?: string; file?: string; value?: string };
 export type Condition = { mode: 'and' | 'or'; items: (CondItem | Condition)[] };
-export type WfType = 'start' | 'failure' | 'finally' | 'command' | 'wait' | 'branch' | 'parallel' | 'join' | 'notify' | 'set' | 'end';
+export type WfType = 'start' | 'failure' | 'finally' | 'command' | 'wait' | 'branch' | 'parallel' | 'join' | 'notify' | 'set' | 'end' | 'confirm';
+export type AssignOp = 'set' | 'add' | 'append' | 'remove';
 export type WfNode = {
   id: string; type: WfType; x: number; y: number; label: string;
   name?: string; commandId?: string; action?: 'on' | 'off'; retry?: { count: number; delaySec: number };
   mode?: string; delaySec?: number; at?: string; condition?: Condition; intervalSec?: number; timeoutSec?: number;
   branches?: { id: string; label: string; condition: Condition }[];
-  text?: string; phone?: boolean; assign?: { var: string; op: 'set' | 'add'; value: string }[]; status?: 'success' | 'failure';
+  onTimeout?: 'skip' | 'fail'; server?: string; tools?: string[];
+  text?: string; phone?: boolean; assign?: { var: string; op: AssignOp; value: string }[]; status?: 'success' | 'failure';
 };
 export type WfEdge = { id: string; from: string; handle: string; to: string; max?: number };
 export type Workflow = { nodes: WfNode[]; edges: WfEdge[]; vars: { name: string; value: string }[]; timeoutSec: number };
-export type NodeRun = { status?: string; startedAt?: number; endedAt?: number; count?: number; attempts?: number; runId?: string; commandId?: string; error?: string };
+export type NodeRun = { status?: string; startedAt?: number; endedAt?: number; count?: number; attempts?: number; runId?: string; commandId?: string; error?: string; waiting?: { text: string; until: number; onTimeout: 'skip' | 'fail' } | null; decision?: string };
 export type Command = {
   id: string; name: string; kind: SchedKind; scope: { type: 'global' } | { type: 'project'; root: string }; icon?: string; color?: string; description: string; notes?: string;
   notify: { success: boolean; failure: boolean; attention?: boolean }; createdBy: 'user' | 'agent'; createdAt: number; updatedAt: number; order: number;
@@ -48,7 +50,17 @@ export type Run = {
   steps?: { server: string; tool: string; status: string; text?: string }[];
   nodes?: Record<string, NodeRun>; vars?: Record<string, string>; answer?: string; parent?: { commandId: string; runId: string };
   result?: RunResult; seen?: number; acted?: Record<number, { commandId: string; runId: string }>; from?: string;
+  artifacts?: Artifact[]; job?: { commandId: string; taskId: string };
 };
+// A file a run made (server artifacts.js) and what the window is shown of it (`sched/artifact`).
+export type Artifact = { path: string; name: string; size: number; kind: 'image' | 'markdown' | 'html' | 'zip' | 'text' | 'other' | 'dir'; mime: string };
+export type Preview =
+  | { type: 'image'; name: string; mime: string; data: string } | { type: 'markdown' | 'text'; name: string; text: string } | { type: 'page'; name: string; html: string }
+  | { type: 'zip'; name: string; entries: { name: string; size: number }[]; total: number; page: string | null } | { type: 'dir' | 'none'; name: string; size?: number; reason?: string };
+// A Job card (server jobs.js): a task a run reported, where it stands, the Command that takes it, the runs started for it.
+export type JobTask = { id: string; status: string; title: string; action: string; due: string; priority: string; jobType?: string; sources?: { label: string; url?: string }[]; blockedBy?: string[] };
+export type JobStatus = 'new' | 'progress' | 'done' | 'failed';
+export type Job = { sourceId: string; id: string; task: JobTask; status: JobStatus; current: boolean; firstSeen: number; lastSeen: number; blocked: string[]; handler?: { id: string; name: string }; runs: { commandId: string; runId: string; status: RunStatus; startedAt: number; endedAt?: number; artifacts?: number }[] };
 export type Instance = { id: string; startedAt: number; trigger: string; pid?: number; restarts?: number; cwd?: string; lastLine: string; chat?: Run['chat']; terminal?: { projectId: string; id: string } };
 export type Summary = { running: number; last?: { id: string; status: RunStatus; startedAt: number; endedAt?: number; outcome?: Outcome }; cooldownUntil?: number; unseen?: number };
 export type LimitWindow = { count: number; unit: 'minute' | 'hour' | 'day' | 'week' | 'month'; mode: 'calendar' | 'sliding'; size?: number };
@@ -71,6 +83,7 @@ export const schedHere = !isRemote || can('sched/list');
 export const schedEditable = !isRemote || can('sched/command/upsert');
 export const schedRunnable = !isRemote || can('sched/run');
 export const schedActable = !isRemote || can('sched/act');
+export const schedConfirmable = !isRemote || can('sched/confirm');
 const schedSeeable = !isRemote || can('sched/seen');
 // Runs whose AI asked the person to look and that nobody opened yet: the red marks (the mode tab's count, a Command's dot, a run's dot).
 export const unseenOf = (state: SchedState | null) => state ? Object.values(state.summary).reduce((sum, item) => sum + (item.unseen ?? 0), 0) : 0;

@@ -4,7 +4,7 @@
 //     shell    a script run once (inline text or a script file), its output kept as the run's log, or typed into a terminal tab
 //     service  a script that keeps running until it is turned off (an ssh port forward), any number of instances when `multi`
 //     ade      steps that call ADE's own tools (ade_control, agent_bus) or a plugin's MCP tools, without an AI
-//     chat     an AI chat that gets a fixed prompt: provider, model, effort, mode, account, folder
+//     chat     an AI chat that gets a fixed prompt: provider, model, effort, mode, account, folder, session, noSubagents
 //     workflow a graph of other Commands, waits, branches and joins (workflow.js)
 //   once:   for every kind but service: whether a run may start while another still runs, and the cooldown from a run's start
 //   notify: OS (and phone) notice when a run ends well or badly, and when an AI chat run's result needs the person to look
@@ -109,6 +109,8 @@ function chat(value, scope, { by, previous }) {
     worktree: bool(input.worktree),
     prompt: body(input.prompt, LIMITS.prompt, '프롬프트'),
     session: input.session === 'reuse' ? 'reuse' : 'new',
+    // Told in the prompt not to hand work to sub-agents or background tasks, which a turn that ends first would leave unfinished.
+    noSubagents: bool(input.noSubagents),
     // How long a question or an approval card may wait for the person before the turn is stopped and the run fails.
     waitMin: int(input.waitMin, { min: 1, max: 24 * 60, fallback: 30, name: '응답 대기 시간' }),
     // The whole turn: 0 is no limit.

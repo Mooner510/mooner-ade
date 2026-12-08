@@ -79,7 +79,8 @@ export function Dropdown({ value, options, onChange, label, className = '', plac
       const menu = list.current!, open = root.current!.open;
       if (open && !menu.matches(':popover-open')) menu.showPopover();
       if (!open && menu.matches(':popover-open')) menu.hidePopover();
-      if (open) { place(); opened.current?.(); }
+      // The first measure can be 0 (the popover's box is not ready, or a display:contents ancestor has not generated it yet). A 0-tall list was placed in the few pixels under the button and looked missing.
+      if (open) { place(); requestAnimationFrame(() => { if (root.current?.open) place(); }); opened.current?.(); }
     });
     observer.observe(root.current!, { attributes: true, attributeFilter: ['open'] });
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('scroll', scroll, true); removeEventListener('resize', resize); observer.disconnect(); };
