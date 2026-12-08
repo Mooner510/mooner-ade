@@ -6,6 +6,11 @@ import { execFile } from 'node:child_process';
 // What a chat that finished is asked to do with its work (Settings > 오케스트레이션, or one orchestrator's own setting).
 export const DONE_POLICIES = ['report', 'commit', 'push', 'pr'];
 export const STALL_MINUTES = 10;
+const TOOL_STALL_GRACE_MINUTES = 5;
+
+export function stallDelay(stallMinutes, toolPending) {
+  return (stallMinutes + (toolPending ? TOOL_STALL_GRACE_MINUTES : 0)) * 60_000;
+}
 // A finish policy trusted no further than type and range: { policy, prBase, note }.
 export function finishPolicy(value) {
   const input = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -29,11 +34,19 @@ const loginFailure = value => /^(?:not logged in\b|please run \/login\b|login re
 // One pass over a chat's events: the user's requests and how each ended, the chat's last turn whoever started it (the user, the orchestrator, another
 // agent), the last answer and result, the time of the last event, and the files its turns changed (paths from the repository top, chat-snapshots.js).
 export function digestEvents(events) {
-  const requests = [], touched = new Set();
+  const requests = [], touched = new Set(), pendingTools = new Set();
   let turn = null, lastAnswer = null, lastResult = null, lastEventAt = 0, limitStop = null, error = null, loginRequired = false;
   for (const event of events) {
     if (Number.isFinite(event.at)) lastEventAt = Math.max(lastEventAt, event.at);
     if (event.kind === 'user' && typeof event.text === 'string' && event.text.trim()) { turn = { at: event.at ?? 0, state: 'working' }; limitStop = null; error = null; loginRequired = false; }
+    if (event.kind === 'user' || event.kind === 'result') pendingTools.clear();
+    if (event.kind === 'message' && event.role === 'assistant') {
+      for (const block of event.blocks ?? []) if (block?.type === 'tool_use' && block.id) pendingTools.add(block.id);
+    } else if (event.kind === 'tool_result' || (event.kind === 'task' && (event.phase === 'end' || event.background === true))) {
+      pendingTools.delete(event.toolUseId);
+    } else if (event.kind === 'task' && event.phase === 'start' && event.toolUseId) {
+      pendingTools.add(event.toolUseId);
+    }
     if (typed(event)) { requests.push({ at: event.at ?? 0, text: event.text.trim(), state: 'working' }); limitStop = null; error = null; continue; }
     if (event.kind === 'message' && event.role !== 'user' && !event.parentToolUseId) { const text = answerText(event); if (text) lastAnswer = { at: event.at ?? 0, text }; }
     else if (event.kind === 'result') {
@@ -50,14 +63,14 @@ export function digestEvents(events) {
     }
     else if (event.kind === 'turn_changes') for (const file of event.files ?? []) if (typeof file?.path === 'string') touched.add(file.path);
   }
-  return { requests, turn, lastAnswer, lastResult, lastEventAt, limitStop, error, touched, ...(loginRequired && { loginRequired }) };
+  return { toolPending: pendingTools.size > 0, requests, turn, lastAnswer, lastResult, lastEventAt, limitStop, error, touched, ...(loginRequired && { loginRequired }) };
 }
 
 // What looks wrong with one chat. `git` is null when its folder is not a git repository (or could not be read).
 export function judge({ status, digest, git, approvals = 0 }, { now = Date.now(), stallMinutes = STALL_MINUTES } = {}) {
   const flags = [], idle = status === 'idle', finished = Boolean(digest.turn) && digest.turn.state !== 'working';
   if (status === 'attention' || approvals > 0) flags.push('approval');
-  if (status === 'working' && digest.lastEventAt && now - digest.lastEventAt > stallMinutes * 60_000) flags.push('stalled');
+  if (status === 'working' && digest.lastEventAt && now - digest.lastEventAt >= stallDelay(stallMinutes, digest.toolPending)) flags.push('stalled');
   if (idle && digest.limitStop) flags.push('limit');
   if (idle && (digest.error || digest.lastResult?.status === 'failed') && !digest.limitStop) flags.push('error');
   if (idle && finished && digest.lastAnswer && digest.lastAnswer.at >= digest.turn.at && asks(digest.lastAnswer.text)) flags.push('question');

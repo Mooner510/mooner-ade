@@ -171,7 +171,7 @@ export function OrchestrationSection({ settings, onChange }: { settings: Setting
       {notify('needs', '확인 필요', '러너의 질문, 승인 요청, 프로젝트 추가 요청이 생겼을 때')}
       {notify('done', '작업 완료', '작업이 끝났을 때')}
       {notify('failed', '실패와 멈춤', '러너가 실패하거나 아래 시간 동안 아무 출력이 없을 때')}
-      <Row title="멈춤으로 보는 시간" hint="일하는 러너가 이 시간 동안 아무 출력이 없으면 멈춘 것으로 보고 알립니다. (2~120)"><Num label="멈춤으로 보는 시간" unit="분" value={value.stallMinutes} min={2} max={120} onCommit={stallMinutes => set({ stallMinutes })} /></Row>
+      <Row title="멈춤으로 보는 시간" hint="일하는 러너가 이 시간 동안 아무 출력이 없으면 알립니다. 실행 중인 도구가 있으면 5분 더 기다립니다. (2~120)"><Num label="멈춤으로 보는 시간" unit="분" value={value.stallMinutes} min={2} max={120} onCommit={stallMinutes => set({ stallMinutes })} /></Row>
       {notify('usage', '사용 한도', '사용 한도에 닿아 러너가 멈추거나 예약한 일을 실행하지 못했을 때')}
     </Group>
     <Group title="마무리"><FinishRows value={value.commit} onChange={commit => set({ commit })} /></Group>
