@@ -6,6 +6,7 @@ import { api } from '../api';
 import { ChatMedia } from '../ChatMedia';
 import { lineChanges } from '../chat-model';
 import { DiffView, type DiffLayoutChoice, type Settings } from '../Editor';
+import { ImageGallery } from '../ImageGallery';
 import { Markdown } from '../Markdown';
 import { parseUi, type Spec } from '../ui-spec';
 import { UiSpecView } from '../UiBlocks';
@@ -56,5 +57,6 @@ const Block = memo(function Block({ block, shared }: { block: ReportBlock; share
 export const ReportBlocks = memo(function ReportBlocks({ orchId, report, author, sendTo, settings, onDiffLayout }: { orchId: string; report: Report; author: { projectId: string; chatId: string }; sendTo: string; settings: Settings; onDiffLayout(layout: DiffLayoutChoice): void }) {
   const chat = useMemo(() => ({ projectId: author.projectId, chatId: author.chatId, enabled: settings.interactiveUi, fileChipLabel: settings.chatFileChipLabel, sendTo }), [author.projectId, author.chatId, settings.interactiveUi, settings.chatFileChipLabel, sendTo]);
   const shared = useMemo(() => ({ orchId, reportId: report.id, sendTo, settings, onDiffLayout }), [orchId, report.id, sendTo, settings, onDiffLayout]);
-  return <ChatUiContext.Provider value={chat}><div className="orch-report-blocks">{report.blocks.map((block, index) => <Block key={index} block={block} shared={shared} />)}</div></ChatUiContext.Provider>;
+  // A picture opens in the enlarged view only inside an ImageGallery (the chat has one); without it the click had nothing to open.
+  return <ChatUiContext.Provider value={chat}><ImageGallery><div className="orch-report-blocks">{report.blocks.map((block, index) => <Block key={index} block={block} shared={shared} />)}</div></ImageGallery></ChatUiContext.Provider>;
 });
