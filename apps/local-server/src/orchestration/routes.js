@@ -41,9 +41,9 @@ function handover(tag, root, adopted) {
 }
 
 export function createOrchRoutes({ store, host, inbox, ledger: board, runners, reports, notes, claims, queue, limits }) {
-  // The topics as the window reads them: the list's cards, one topic's overview page, the cover the user picks (topic-view.js). Nothing is edited here: the cleanup session writes the overview.
+  // The topics as the window reads them (topic-view.js): their records, one per topic. Nothing is edited here: the cleanup session writes the understanding, the user reads it.
   let topicViewOf = null;
-  const topicView = () => topicViewOf ??= createTopicView({ store, topics: runners.topics, reports });
+  const topicView = () => topicViewOf ??= createTopicView({ store, topics: runners.topics });
   // The user raised the number of runners (a setting, or an orchestrator's own): the starts that wait for a place run now instead of at their next look,
   // which was ten minutes away (measured: two starts waited after the limit was raised until the orchestrator cancelled and started them again).
   // Nothing happens for an orchestrator with no waiting start, and one that still has no place leaves them waiting.
@@ -154,9 +154,7 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     if (action === 'orch/board') return board.board(id);
     // The numbers behind the board's "효율" block, whole (the window exports them as JSON).
     if (action === 'orch/efficiency') return runners.efficiency(id, { fresh: true });
-    if (action === 'orch/topics') return topicView().cards(id);
-    if (action === 'orch/topic') return topicView().page(id, text(input.topic, '주제 ID', 64));
-    if (action === 'orch/topic/cover') return topicView().setCover(id, text(input.topic, '주제 ID', 64), input.report === undefined || input.report === null ? null : { report: text(input.report, '보고서 ID', 64), ...(input.asset === undefined ? { url: text(input.url, '주소', 2000) } : { asset: text(input.asset, '파일 이름', 64) }) });
+    if (action === 'orch/topics') return { topics: await topicView().records(id) };
     // What a task changed (changes.js): the files of each runner's commits for it and whether they are on the main branch; one file's diff.
     if (action === 'orch/task/changes' || action === 'orch/task/diff') {
       const task = pick((await store.ledger(id)).tasks, text(input.task, '작업 ID', 64), 'task'), marks = task.changes ?? [];

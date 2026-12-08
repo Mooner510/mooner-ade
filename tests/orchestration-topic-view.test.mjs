@@ -1,101 +1,89 @@
-// What the window reads of a topic (orchestration/topic-view.js, docs/plan/ORCH_CONTEXT_PACK_20261208.md 5.1): the cards of the list and one topic's overview page, read from the topic's
-// own files, the board and the reports of its tasks; the cover the user picks is the only thing written.
+// What the window reads of the topics (orchestration/topic-view.js, route `orch/topics`): one record per topic, read from the topic's own files and the board, in the shape the
+// orchestration screen's `TopicRecord` (apps/web/src/orchestration/topics.ts) names. Read-only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { orchRig } from './orchestration-helpers.mjs';
-import { createTopicView, overviewOf } from '../apps/local-server/src/orchestration/topic-view.js';
 
-test('the overview text is read apart: the free lines, and each section as a list', () => {
-  const out = overviewOf('# 로그인 개편\n\n사용자가 쓰는 로그인 화면을 쿠키 세션으로 바꾸는 일.\n\n## Decided\n- 세션은 쿠키로 둔다\n- 토큰은 쓰지 않는다\n\n## Open\n- 모바일 화면\n\n## Touched\n- login.js\n');
-  assert.equal(out.head, '사용자가 쓰는 로그인 화면을 쿠키 세션으로 바꾸는 일.');
-  assert.deepEqual([out.decided, out.open, out.touched, out.learned, out.pitfalls], [['세션은 쿠키로 둔다', '토큰은 쓰지 않는다'], ['모바일 화면'], ['login.js'], [], []]);
-  assert.deepEqual(overviewOf(undefined), { text: '', head: '', decided: [], learned: [], pitfalls: [], open: [], touched: [] });
-});
-
-// A rig with a topic, its task and runner on the board, and reports (their blocks are held here: the reports module is not in the rig).
-async function seeded(t, options = {}) {
+const topicDir = (r, id) => path.join(r.store.root, 'o', r.entry.id, 'topics', id);
+async function started(t, options = {}) {
   const r = await orchRig(t, { contextMode: 'auto', ...options });
   r.chat.asked.push({ text: '로그인 화면 개편 부탁', at: 1 });
   const made = await r.call('runner_start', { project: r.allowed, task: '로그인 화면을 고쳐라', new_task: { title: '로그인 개편', steps: ['앞단', '뒷단'] }, topic: '로그인 개편' });
-  const body = new Map(), at = { n: 1000 };
-  const reports = { read: async (orchId, id) => { if (!body.has(id)) throw new Error('no report'); return body.get(id); } };
-  const view = createTopicView({ store: r.store, topics: r.runners.topics, reports });
-  const task = (await r.store.ledger(r.entry.id)).tasks[0];
-  // A report on the topic's task: a head in the ledger, its blocks held here.
-  const report = async (id, title, blocks) => {
-    at.n += 10;
-    const head = { id, taskId: task.id, title, by: { kind: 'runner', id: made.runner }, createdAt: at.n, updatedAt: at.n, blocks: blocks.length };
-    body.set(id, { ...head, blocks });
-    await r.store.mutate(r.entry.id, draft => { draft.reports = [...(draft.reports ?? []).filter(item => item.id !== id), head]; });
-  };
-  return { r, made, view, task, report, topic: made.topic.id };
+  return { r, made, topic: made.topic.id, records: async () => (await r.route('orch/topics', { id: r.entry.id })).topics };
 }
 
-test('a topic card: its progress, who works on it, what waits for the user, and a cover chosen by itself', async t => {
-  const { r, made, view, report, topic, task } = await seeded(t);
-  await r.runners.topics.replace(r.entry.id, topic, '# 로그인 개편\n\n로그인 화면을 쿠키 세션으로 바꾼다.\n\n## Decided\n- 세션은 쿠키로 둔다\n', 0, 'orchestrator');
-  const empty = (await view.cards(r.entry.id)).topics[0];
-  assert.deepEqual([empty.title, empty.version, empty.summary, empty.cover], ['로그인 개편', 1, '로그인 화면을 쿠키 세션으로 바꾼다.', null], 'no media yet: no cover');
-  assert.deepEqual(empty.progress, { tasks: 1, open: 1, done: 0, steps: { done: 0, total: 2 }, now: ['로그인 개편'] });
-  assert.deepEqual([empty.runners, empty.waiting, empty.sessions], [{ live: 1, total: 1 }, 0, 0]);
-  await report('rep-1', '첫 보고', [{ type: 'text', text: '글' }, { type: 'media', kind: 'image', asset: 'aaaa.png', alt: '첫 시안' }]);
-  await report('rep-2', '둘째 보고', [{ type: 'media', kind: 'video', asset: 'bbbb.mp4' }, { type: 'media', kind: 'image', url: 'https://example.com/c.png', alt: '밖의 그림' }, { type: 'media', kind: 'image', asset: 'dddd.png' }]);
-  const card = (await view.cards(r.entry.id)).topics[0];
-  assert.deepEqual(card.cover && [card.cover.report, card.cover.kind, card.cover.url, card.cover.auto], ['rep-2', 'image', 'https://example.com/c.png', true], 'the newest report\'s first picture; a video only where there is no picture');
-  // A question of the topic's runner is a decision that waits.
-  await (await r.runnerCall(r, made.runner))('ask_user', { question: '쿠키를 쓸까요?', options: [{ label: '예' }, { label: '아니오' }] });
-  assert.equal((await view.cards(r.entry.id)).topics[0].waiting, 1);
-  // The task is done: the card says so.
-  await r.store.mutate(r.entry.id, draft => { const item = draft.tasks.find(found => found.id === task.id); item.status = 'done'; item.steps.forEach(step => { step.state = 'done'; }); });
-  assert.deepEqual((await view.cards(r.entry.id)).topics[0].progress, { tasks: 1, open: 0, done: 1, steps: { done: 2, total: 2 }, now: [] });
+test('a topic before its first fold: a record with no text and no version, and the tasks that belong to it', async t => {
+  const { r, topic, records, made } = await started(t);
+  const [record] = await records();
+  assert.deepEqual(record, { id: topic, title: '로그인 개편', version: 0, understanding: '', taskIds: [(await r.store.ledger(r.entry.id)).tasks[0].id], pending: 0, versions: [], details: [] });
+  assert.equal((await r.store.ledger(r.entry.id)).tasks[0].topicId, topic, 'the board\'s task names its topic too');
+  assert.ok(made.runner);
 });
 
-test('the overview page: the fixed layer, the state layer, the results with their media and what ended', async t => {
-  const { r, made, view, report, topic } = await seeded(t);
-  await r.runners.topics.replace(r.entry.id, topic, '# 로그인 개편\n\n로그인 화면을 쿠키 세션으로 바꾼다.\n\n## Decided\n- 세션은 쿠키로 둔다\n\n## Open\n- 모바일 화면\n', 0, 'orchestrator');
-  await report('rep-1', '첫 보고', [{ type: 'media', kind: 'image', asset: 'aaaa.png', alt: '첫 시안' }]);
-  await report('rep-2', '둘째 보고', [{ type: 'media', kind: 'video', asset: 'bbbb.mp4' }]);
-  r.tick(5000);
-  await (await r.runnerCall(r, made.runner))('task_done', { summary: '앞단 끝', closeout: { decided: ['쿠키 이름은 sid'], files: ['login.js'] } });
-  await (await r.runnerCall(r, made.runner))('ask_user', { question: '배포할까요?' });
-  const page = await view.page(r.entry.id, topic);
-  assert.deepEqual([page.title, page.version, page.updatedBy, page.overview.head, page.overview.decided, page.overview.open], ['로그인 개편', 1, 'orchestrator', '로그인 화면을 쿠키 세션으로 바꾼다.', ['세션은 쿠키로 둔다'], ['모바일 화면']]);
-  assert.ok(page.overview.text.startsWith('# 로그인 개편'));
-  assert.deepEqual(page.requests, ['로그인 화면 개편 부탁'], 'the user\'s words');
-  assert.equal(page.state.tasks.length, 1);
-  assert.deepEqual([page.state.tasks[0].title, page.state.tasks[0].status, page.state.tasks[0].steps, page.state.tasks[0].runners.map(item => item.id)], ['로그인 개편', 'done', { done: 2, total: 2 }, [made.runner]]);
-  assert.deepEqual(page.state.waiting.map(item => [item.question, item.runner]), [['배포할까요?', page.state.tasks[0].runners[0].title]]);
-  assert.deepEqual(page.results.map(item => [item.report, item.media]), [['rep-2', 1], ['rep-1', 1]], 'the newest report first');
-  assert.deepEqual(page.media.map(item => [item.report, item.kind, item.asset]), [['rep-2', 'video', 'bbbb.mp4'], ['rep-1', 'image', 'aaaa.png']]);
-  assert.equal(page.cover.asset, 'aaaa.png', 'a picture before a video');
-  assert.equal(page.closeouts.length, 1);
-  assert.deepEqual([page.closeouts[0].decided, page.closeouts[0].runner], [1, '로그인 개편']);
-  await assert.rejects(view.page(r.entry.id, 'nope'), { code: 'NOT_FOUND' });
-});
-
-test('the user picks the cover: only a picture or video of this topic\'s reports; it stays until they pick again, and goes when its report goes', async t => {
-  const { r, view, report, topic } = await seeded(t);
-  await report('rep-1', '첫 보고', [{ type: 'media', kind: 'image', asset: 'aaaa.png' }]);
-  await report('rep-2', '둘째 보고', [{ type: 'media', kind: 'image', asset: 'bbbb.png' }, { type: 'media', kind: 'video', asset: 'cccc.mp4' }]);
-  const cover = async () => (await view.cards(r.entry.id)).topics[0].cover;
-  assert.deepEqual([(await cover()).asset, (await cover()).auto], ['bbbb.png', true]);
-  assert.deepEqual((await view.setCover(r.entry.id, topic, { report: 'rep-1', asset: 'aaaa.png' })).cover, { report: 'rep-1', asset: 'aaaa.png' });
-  assert.deepEqual([(await cover()).asset, (await cover()).auto], ['aaaa.png', false]);
+test('the understanding, who wrote it and when, the versions with their authors, and the closeouts not folded yet', async t => {
+  const { r, topic, records, made } = await started(t);
   r.tick(1000);
-  await report('rep-3', '셋째 보고', [{ type: 'media', kind: 'image', asset: 'eeee.png' }]);
-  assert.equal((await cover()).asset, 'aaaa.png', 'a newer picture does not take the cover back');
-  for (const bad of [{ report: 'rep-1', asset: 'zzzz.png' }, { report: 'rep-9', asset: 'aaaa.png' }, { report: 'rep-1', asset: 'aaaa.png', url: 'https://x.test/a.png' }, { report: 'rep-1' }]) await assert.rejects(view.setCover(r.entry.id, topic, bad), { code: bad.url || !bad.asset ? 'INVALID_INPUT' : 'NOT_FOUND' });
-  // The report goes (its task was dropped, or the oldest of closed tasks went): the cover is automatic again.
-  await r.store.mutate(r.entry.id, draft => { draft.reports = draft.reports.filter(item => item.id !== 'rep-1'); });
-  assert.deepEqual([(await cover()).asset, (await cover()).auto], ['eeee.png', true]);
-  assert.equal((await view.setCover(r.entry.id, topic, null)).cover, null);
-  assert.equal((await r.runners.topics.get(r.entry.id, topic)).topic.cover, undefined, 'back to the automatic one');
-  assert.equal((await r.runners.topics.get(r.entry.id, topic)).topic.version, 0, 'the cover is no part of the understanding: no new version, the sessions\' prefix is the same');
+  await r.runners.topics.replace(r.entry.id, topic, '# 로그인 개편\n\n로그인 화면을 쿠키 세션으로 바꾼다.\n\n## Decided\n- 세션은 쿠키로 둔다\n', 0, 'orchestrator');
+  const first = r.now();
+  r.tick(5000);
+  await r.runners.topics.replace(r.entry.id, topic, '# 로그인 개편\n\n로그인 화면을 쿠키 세션으로 바꾼다.\n\n## Decided\n- 세션은 쿠키로 둔다\n- 쿠키 이름은 sid\n', 1, 'user');
+  const second = r.now();
+  r.tick(5000);
+  // A session of the topic ends: its closeout waits to be folded (one is below the fold count).
+  await (await r.runnerCall(r, made.runner))('task_done', { summary: '앞단 끝', closeout: { decided: ['토큰은 쓰지 않는다'] } });
+  const [record] = await records();
+  assert.deepEqual([record.version, record.updatedBy, record.updatedAt, record.pending], [2, 'user', second, 1]);
+  assert.match(record.understanding, /^# 로그인 개편\n\n로그인 화면을 쿠키 세션으로 바꾼다\.\n\n## Decided\n- 세션은 쿠키로 둔다\n- 쿠키 이름은 sid/);
+  assert.deepEqual(record.versions, [{ version: 2, at: second, by: 'user' }, { version: 1, at: first, by: 'orchestrator' }], 'newest first; the earlier one with the time and the author it had');
+  // The sidecar is no version of its own: the count of earlier texts is the number of `.md` files.
+  assert.equal((await r.runners.topics.get(r.entry.id, topic)).versions, 1);
+  assert.deepEqual((await fs.readdir(path.join(topicDir(r, topic), 'history'))).sort(), ['v1.json', 'v1.md']);
 });
 
-test('the routes: orch/topics, orch/topic and orch/topic/cover; contextMode off has no topics to list', async t => {
+test('an earlier version kept before the author was recorded still lists, with the time of its file and no author', async t => {
+  const { r, topic, records } = await started(t);
+  await r.runners.topics.replace(r.entry.id, topic, '# 로그인 개편\n\n하나\n', 0, 'ade');
+  await r.runners.topics.replace(r.entry.id, topic, '# 로그인 개편\n\n둘\n', 1, 'ade');
+  await fs.unlink(path.join(topicDir(r, topic), 'history', 'v1.json'));
+  const [record] = await records();
+  assert.deepEqual(record.versions.map(item => [item.version, item.by]), [[2, 'ade'], [1, '']]);
+  assert.ok(record.versions[1].at > 0);
+});
+
+test('the detail index as records: newest first, with the day, the title and the first line', async t => {
+  const { r, topic, records } = await started(t);
+  await fs.mkdir(path.join(topicDir(r, topic), 'details'), { recursive: true });
+  await fs.writeFile(path.join(topicDir(r, topic), 'details', 'INDEX.md'), ['- d1 | 2026-12-01 | 첫 세션 | login.js | 포트를 0으로 두면 된다', '- d2 | 2026-12-03 | 둘째 세션 | 쿠키가 안 지워진다', 'not a line', ''].join('\n'));
+  const [record] = await records();
+  assert.deepEqual(record.details, [{ id: 'd2', at: Date.parse('2026-12-03T00:00:00Z'), title: '둘째 세션', line: '쿠키가 안 지워진다' }, { id: 'd1', at: Date.parse('2026-12-01T00:00:00Z'), title: '첫 세션', line: '포트를 0으로 두면 된다' }]);
+});
+
+test('a task joins its topic by its runner too, and a topic with no task has none', async t => {
+  const { r, topic, records } = await started(t);
+  const other = await r.call('runner_start', { project: r.allowed, task: '다른 주제', new_task: { title: '결제', steps: [] }, topic: '결제' });
+  const list = await records(), ledger = await r.store.ledger(r.entry.id);
+  assert.deepEqual(list.map(item => [item.title, item.taskIds.length]), [['로그인 개편', 1], ['결제', 1]], 'in the order the topics were made');
+  assert.notEqual(list[0].taskIds[0], list[1].taskIds[0]);
+  // A task the ledger does not mark but its runner does is still the topic's.
+  await r.store.mutate(r.entry.id, draft => { for (const task of draft.tasks) delete task.topicId; });
+  assert.deepEqual((await records()).map(item => item.taskIds.length), [1, 1]);
+  assert.ok(ledger.runners.length === 2 && other.runner && topic);
+});
+
+test('contextMode off has no topics to list, and the route answers an empty list', async t => {
   const r = await orchRig(t, { contextMode: 'off' });
-  const got = await r.route('orch/topics', { id: r.entry.id });
-  assert.deepEqual(got, { topics: [] });
-  await assert.rejects(r.route('orch/topic', { id: r.entry.id, topic: 'nope' }), { code: 'NOT_FOUND' });
+  assert.deepEqual(await r.route('orch/topics', { id: r.entry.id }), { topics: [] });
+});
+
+test('the overview writer\'s own lines and sections (the definition, Why, Look, Map) survive the folds of later closeouts', async t => {
+  const { r, topic, records, made } = await started(t);
+  await r.runners.topics.replace(r.entry.id, topic, '# 로그인 개편\n\n로그인 화면을 쿠키 세션으로 바꾼다.\n\n## Why\n- 토큰 갱신이 자주 깨진다\n\n## Look\n- 로그인 화면 시안 두 장\n\n## Map\n- src/login.js\n', 0, 'orchestrator');
+  for (const n of [1, 2, 3]) await r.runners.topics.closeout(r.entry.id, { id: `x${n}`, title: `세션 ${n}`, topicId: topic }, { decided: [`결정 ${n}`] });
+  const [record] = await records();
+  assert.equal(record.pending, 0, 'three closeouts fold');
+  assert.ok(record.version >= 2 && record.updatedBy === 'ade');
+  for (const kept of ['로그인 화면을 쿠키 세션으로 바꾼다.', '## Why\n- 토큰 갱신이 자주 깨진다', '## Look\n- 로그인 화면 시안 두 장', '## Map\n- src/login.js', '## Decided\n- 결정 1\n- 결정 2\n- 결정 3']) assert.ok(record.understanding.includes(kept), kept);
+  assert.ok(made.runner);
 });
