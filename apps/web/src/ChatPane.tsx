@@ -48,7 +48,7 @@ import type { QuickItem } from './QuickInput';
 import { busAgentName, busPreview, noticeLabel, noticeLines, noticePreview, parseAdeNotice, parseBusMessages, type BusMessage, type NoticeTone } from './bus-message';
 import { filePaths } from './upload';
 import { useChatPasteRefs, useChatSendTarget } from './chat-send-ui';
-import { joinPath } from './chat-send';
+import { joinPath, mention as formatMention, pastedTextFile } from './chat-send';
 import { isMobile, noKeyboard } from './mobile';
 import { PaneQuickBar } from './scheduler/QuickRun';
 import { FilePlanDialog, FileRewindRow, rewindChanges, TurnChangesCard, turnChangesIn, TurnFilesContext } from './TurnChanges';
@@ -1257,6 +1257,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     return () => clearTimeout(timer);
   }, [ctx.projectId, id, text]);
   const [queueSending, setQueueSending] = useState(false);
+  const [attachingPaste, setAttachingPaste] = useState(false);
+  const pasteUploads = useRef({ pending: 0, tail: Promise.resolve() });
   const [dismissedQuestions, setDismissedQuestions] = useState<ReadonlySet<string>>(new Set());
   const [sendingQuestion, setSendingQuestion] = useState(false), sendingQuestionRef = useRef(false);
   const asyncQuestions = useMemo(() => agent === 'codex' ? pendingAsyncQuestions(view.items, dismissedQuestions) : [], [agent, view.items, dismissedQuestions]);
@@ -2139,7 +2141,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // Enter while Claude or Codex works steers the running turn (sent now, folded into it); Tab is the follow-up (held until the turn ends). `/…` lines never steer.
   // Cursor cannot fold a line into the running turn, so Enter stops that turn and sends the line as the next one. Tab still waits.
   async function submit(mode: 'steer' | 'queue' = 'steer') {
-    if (ctxRef.current.isWorktreeMerging?.(id)) return;
+    if (pasteUploads.current.pending || ctxRef.current.isWorktreeMerging?.(id)) return;
     const typed = text.trim();
     if ((!typed && !images.length) || !view.ready) return;
     // `!command` runs a shell command (runs beside a working turn too); `!…` sends a message that starts with `!`.
@@ -2175,13 +2177,32 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   }
   // Files that are not images go into the message as `@path` (the agent reads them itself): the dropped file's own path, or the copy
   // the server keeps when this window cannot name one (a browser, or another PC's window: filePaths).
-  async function mentionFiles(files: File[]) {
+  async function mentionFiles(files: File[], pasted?: string) {
     try {
       const paths = await filePaths(files, ctx.call);
       if (!paths.length) return;
-      setText(current => `${current}${current && !/\s$/.test(current) ? ' ' : ''}${paths.map(path => /\s/.test(path) ? `@"${path}"` : `@${path}`).join(' ')} `);
-      toastAttached(paths.length); box.current?.focus();
-    } catch (cause) { ctx.fail(cause); }
+      setText(current => `${current}${current && !/\s$/.test(current) ? ' ' : ''}${paths.map(path => formatMention(path)).join(' ')} `);
+      toastAttached(paths.length);
+      if (pasted === undefined) box.current?.focus();
+    } catch (cause) {
+      if (pasted !== undefined) {
+        setText(current => current ? `${current}\n\n${pasted}` : pasted);
+        const detail = cause instanceof Error ? ` ${cause.message}` : '';
+        ctx.fail(new Error(`텍스트 파일을 첨부하지 못해 원문을 입력창에 넣었습니다.${detail}`, { cause }));
+      } else ctx.fail(cause);
+    }
+  }
+  function attachPastedText(source: string) {
+    if (isShellDraft(text)) return false;
+    const file = pastedTextFile(source);
+    if (!file) return false;
+    const uploads = pasteUploads.current;
+    uploads.pending++;
+    setAttachingPaste(true);
+    uploads.tail = uploads.tail.then(() => mentionFiles([file], source)).finally(() => {
+      if (--uploads.pending === 0) setAttachingPaste(false);
+    });
+    return true;
   }
   // The copied picture: the phone's app reads its clipboard (a tap is needed), a browser asks for permission. It then goes the way a picked file does.
   async function attachClipboardImage() {
@@ -2321,7 +2342,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // 채팅으로 보내기 / ADE에서 복사한 것을 참조로 붙여넣기 (chat-send-ui.tsx). Paths are written against the chat's own working folder.
   const sendCwd = state.cwd || cwd;
   useChatSendTarget(id, sendCwd, setText, box, paneRef);
-  const pasteRefs = useChatPasteRefs({ enabled: ctx.settings.chatPasteRefs !== false, box, cwd: sendCwd, root: ctx.root });
+  const pasteRefs = useChatPasteRefs({ enabled: ctx.settings.chatPasteRefs !== false, box, cwd: sendCwd, root: ctx.root, acceptText: attachPastedText });
   useEffect(() => {
     const el = paneRef.current; if (!el || typeof ResizeObserver !== 'function') return;
     const observer = new ResizeObserver(([entry]) => { if (!drawerOpen.current) return; const width = Math.round(entry.borderBoxSize[0].inlineSize); setPaneWidth(previous => previous === width ? previous : width); });
@@ -2542,6 +2563,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         {isShellDraft(text) && <p className="chat-command-args chat-shell-mode" role="status"><code>!</code><span>{noKeyboard() ? '셸 모드: 보내면 터미널 명령어로 실행' : `셸 모드: ${ctx.settings.chatSendKey === 'mod-enter' ? 'Cmd/Ctrl+Enter' : 'Enter'}로 터미널 명령어 실행`}</span></p>}
         {pasteRefs.notice}
         {commandDraft && <p className="chat-command-args stacked" role="status"><code>{commandDraft.hint}</code>{commandDraft.description ? <span>{commandDraft.description}</span> : null}</p>}
+        {attachingPaste && <div className="chat-attachments"><span className="chat-shrinking" role="status"><i className="chat-spin" aria-hidden="true" />텍스트 파일 첨부 중…</span></div>}
         {shrinking > 0 && <div className="chat-attachments"><span className="chat-shrinking" role="status"><i className="chat-spin" aria-hidden="true" />이미지를 5MB 아래로 줄이는 중…</span></div>}
         {images.length > 0 && <AttachmentStrip images={images} onOpen={setBigImage} onRemove={index => setImages(items => items.filter((_, i) => i !== index))} />}
         {bigImage && <Modal className="image-modal" labelledBy={`image-modal-${id}`} region="이미지 크게 보기" onClose={() => setBigImage(null)}><span className="image-modal-frame"><MenuImage id={`image-modal-${id}`} src={bigImage} alt="첨부 이미지 크게 보기" onClick={() => setBigImage(null)} /><IconButton icon="x" label="닫기" onClick={() => setBigImage(null)} /></span></Modal>}
@@ -2634,7 +2656,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         {effortCtl}{!forcePanel && <span className="fit-inline">{optionItems}</span>}{tuneButton}
         <ContextRing state={state} ctx={ctx} active={visible} agent={agent} chatId={id} />
         {busy && !text.trim() && !images.length ? <button type="button" className="chat-send stop" title="중단 (Esc)" aria-label="응답 중단" onClick={() => interrupt()}><Icon name="stop" size={16} /></button>
-          : <button type="button" className={busy ? 'chat-send stop sending' : 'chat-send'} title={mergingWorktree ? 'worktree를 합치는 중입니다' : busy ? '보내기 (Enter), 중단은 Esc' : '보내기 (Enter)'} aria-label="보내기" disabled={mergingWorktree || !view.ready || (!text.trim() && !images.length)} onClick={() => void submit()}><Icon name="arrowUp" size={16} /></button>}
+          : <button type="button" className={busy ? 'chat-send stop sending' : 'chat-send'} title={mergingWorktree ? 'worktree를 합치는 중입니다' : busy ? '보내기 (Enter), 중단은 Esc' : '보내기 (Enter)'} aria-label="보내기" disabled={attachingPaste || mergingWorktree || !view.ready || (!text.trim() && !images.length)} onClick={() => void submit()}><Icon name="arrowUp" size={16} /></button>}
       </div>
       </div>
       {/* An orchestrator has one conversation and no folder of its own: nothing to load, no worktree to start in. */}
