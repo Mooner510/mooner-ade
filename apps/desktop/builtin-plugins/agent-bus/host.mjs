@@ -90,7 +90,9 @@ const remote = {
     if (!Object.keys(settings.remotePcs).length && !(pushedPcs ?? []).some(pc => pc?.scope === 'peer')) return [];
     const list = await remoteAsk({ op: 'list' }); learn(list); return list;
   },
-  call: (peer, action, input) => remoteAsk({ op: 'call', peer, action, input })
+  call: (peer, action, input) => remoteAsk({ op: 'call', peer, action, input }),
+  // The PCs seen before (kept in storage), connected or not: list_peers tells the agent which of them is off, not connected or failing.
+  known: () => Object.entries(pcs).map(([id, name]) => ({ id, name, scope: pcScopes[id] }))
 };
 function onPeerBus(message) {
   if (message.op === 'result') {
