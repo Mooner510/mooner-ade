@@ -35,10 +35,10 @@ const loginFailure = value => /^(?:not logged in\b|please run \/login\b|login re
 // agent), the last answer and result, the time of the last event, and the files its turns changed (paths from the repository top, chat-snapshots.js).
 export function digestEvents(events) {
   const requests = [], touched = new Set(), pendingTools = new Set();
-  let turn = null, lastAnswer = null, lastResult = null, lastEventAt = 0, limitStop = null, error = null, loginRequired = false;
+  let turn = null, lastAnswer = null, lastResult = null, lastEventAt = 0, limitStop = null, error = null, loginRequired = false, loginAccount = '';
   for (const event of events) {
     if (Number.isFinite(event.at)) lastEventAt = Math.max(lastEventAt, event.at);
-    if (event.kind === 'user' && typeof event.text === 'string' && event.text.trim()) { turn = { at: event.at ?? 0, state: 'working' }; limitStop = null; error = null; loginRequired = false; }
+    if (event.kind === 'user' && typeof event.text === 'string' && event.text.trim()) { turn = { at: event.at ?? 0, state: 'working' }; limitStop = null; error = null; loginRequired = false; loginAccount = ''; }
     if (event.kind === 'user' || event.kind === 'result') pendingTools.clear();
     if (event.kind === 'message' && event.role === 'assistant') {
       for (const block of event.blocks ?? []) if (block?.type === 'tool_use' && block.id) pendingTools.add(block.id);
@@ -52,6 +52,8 @@ export function digestEvents(events) {
     else if (event.kind === 'result') {
       lastResult = { at: event.at ?? 0, status: event.status === 'success' ? 'success' : event.status || 'failed' };
       loginRequired = lastResult.status === 'failed' && (loginRequired || loginFailure(event.text) || Boolean(turn && lastAnswer && lastAnswer.at >= turn.at && loginFailure(lastAnswer.text)));
+      // The account that turn ran on (result events carry it): a runner switched to another account since is no longer waiting for this one's login.
+      if (loginRequired && typeof event.account === 'string') loginAccount = event.account;
       // A turn ends every request still open in it (a steer adds one to the running turn). Stopped by the user is not a failure.
       const state = lastResult.status === 'success' ? 'done' : lastResult.status === 'interrupted' ? 'stopped' : 'failed';
       for (const request of requests) if (request.state === 'working') request.state = state;
@@ -63,7 +65,7 @@ export function digestEvents(events) {
     }
     else if (event.kind === 'turn_changes') for (const file of event.files ?? []) if (typeof file?.path === 'string') touched.add(file.path);
   }
-  return { toolPending: pendingTools.size > 0, requests, turn, lastAnswer, lastResult, lastEventAt, limitStop, error, touched, ...(loginRequired && { loginRequired }) };
+  return { toolPending: pendingTools.size > 0, requests, turn, lastAnswer, lastResult, lastEventAt, limitStop, error, touched, ...(loginRequired && { loginRequired, ...(loginAccount && { loginAccount }) }) };
 }
 
 // What looks wrong with one chat. `git` is null when its folder is not a git repository (or could not be read).

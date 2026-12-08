@@ -304,7 +304,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - `tests/orchestration-shell.test.mjs`: 한 줄 요약, 기본값 일치, 개발 폴더 후보.
 - 원격: `tests/orchestrator.test.mjs`(플러그인 계약의 `orch/*`와 결과 필드), `tests/orchestration-home.test.mjs`(원격 세션의 요청과 `orch/changed`, `orch/settings/set`의 검사와 방송, 다른 플러그인 거부), `tests/orchestration-reports.test.mjs`(`orch/media`). 화면은 `scripts/verify/t-orchestration-remote.mjs`.
 - `scripts/verify/t-orchestration-shell.mjs`: 화면(스위치, 첫 화면과 만들기, 개발 폴더 스위치, 대화, 목록 메뉴, 접힌 사이드바). 끝나면 세션을 처음 상태로 되돌립니다.
-- `tests/orchestration-runners.test.mjs`: 러너 시작과 접근 범위, 상한, 보관과 이어 가기, 읽기와 검색, 깨우기와 상한, 채팅별 키, 버스의 관계 줄.
+- `tests/orchestration-runners.test.mjs`: 러너 시작과 접근 범위, 상한, 보관과 이어 가기, 읽기와 검색, 깨우기와 상한, 채팅별 키, 버스의 관계 줄, `runner_set`의 계정 전환(허용 목록, 일하는 중 거절, 넘겨받은 채팅), 로그인 만료 알림.
 - `tests/orchestration-inbox.test.mjs`: 질문과 답 전달(사용자 말로), 닫기 알림, 턴 중 보류와 재시작 뒤 전달, 러너 승인 모으기, 알림 종류와 문구. 실제 서버와 가짜 CLI로 승인과 질문을 한 바퀴 도는 것은 `tests/orchestration-home.test.mjs`에 있습니다.
 - `tests/orchestration-ledger.test.mjs`: 작업 만들기와 고치기와 닫기, 닫을 때의 알림, 러너 연결과 `task_done`, `overview`와 보드가 읽는 내용, 보드 화면의 소스 가드, 닫힌 작업의 러너에게 보내는 새 일(`new_task`), 기본값보다 센 모델의 이유, 작업별 커밋 범위.
 - `tests/orchestration-changes.test.mjs`: 실제 저장소에서 커밋 범위, 파일과 줄 수, 한 파일의 diff, 합쳐짐 판정, 원격 없는 저장소의 마무리 줄.
@@ -326,4 +326,9 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 
 ## 러너 로그인과 Provider, 그룹 합계
 - **허용 목록**(`settings.orchestration.runnerAccess`): `providers`(claude, codex, cursor, grok)와 `accounts[provider]`(계정 id). 비어 있으면 전부 허용합니다. `runner_start`와 `runner_send`의 계정 선택(`host.account`)과 `usage` 도구가 이 목록 안만 다루고, 목록 밖 계정은 `ACCOUNT_NOT_ALLOWED`로 거절합니다. 계정을 비우고 시작하면 허용된 계정 중 기본 계정, 없으면 첫 계정을 씁니다. 오케스트레이터 프롬프트는 `usage`의 남은 사용량을 보고 계정을 직접 나눠 고르게 합니다.
+- **러너 계정 표시와 전환**(`runners.js`): `overview`의 러너와 보드 줄(`brief`)은 채팅이 지금 쓰는 계정(`account`, 이름은 `accountLabel`)을 보여 줍니다(비밀값은 싣지 않고 id와 이름만). 오케스트레이터는 `runner_set`의 `account`로 러너를 허용된 다른 계정으로 옮깁니다(`switchAccount`). 채팅 상태줄의 계정 칩과 같은 경로(`chat.set({ account })`)라서 에이전트가 새 계정으로 다시 뜨고 다음 메시지가 같은 대화를 새 계정에서 이어 갑니다. 넘겨받은(adopted) 채팅도 같습니다. 규칙은 다음과 같습니다.
+  - 계정 id는 `runner_start`와 같은 검사(`host.account`)를 거칩니다: 없는 계정은 `NOT_FOUND`, 허용 목록 밖은 `ACCOUNT_NOT_ALLOWED`로 거절합니다. 새 계정에도 사용 한도와 API 키 크레딧 허용 검사(`limits.js` `allow`)를 합니다.
+  - 러너가 일하는 중(`working`, `attention`)이거나 채팅의 백그라운드 작업이 남아 있으면 `CHAT_BUSY`로 거절합니다. 전환은 에이전트를 다시 띄우므로 진행 중인 턴을 끊게 되기 때문입니다. 턴이 끝난 뒤(알림이 옵니다) 또는 `runner_stop` 뒤에 다시 부르면 됩니다. 이미 그 계정이면 아무것도 바꾸지 않습니다.
+  - 성공하면 장부의 러너 계정이 바로 바뀌고(이후 `runner_send`와 사용 한도가 새 계정을 봅니다) 기록(journal)에 결정 한 줄이 남습니다. 전환만으로는 메시지를 보내지 않으므로 오케스트레이터가 `runner_send`로 이어 갑니다.
+  - 로그인 만료(`Not logged in`, `Please run /login`, `login required`, OAuth 토큰 만료)로 끝난 턴은 `error`가 아니라 `login_required`로 표시되고 보드에는 「계정 로그인 필요」로 나옵니다. 그 턴이 돈 계정(결과 이벤트의 `account`)에서 다른 계정으로 옮겨 가면 이 표시와 `error`는 없어집니다. 오케스트레이터에게 가는 알림은 어느 계정인지(id와 이름), 오류가 아니라는 것, 사용자만 다시 로그인할 수 있다는 것, 허용된 다른 계정 목록(`runner_set account`로 옮길 수 있음)을 알립니다. 허용된 다른 계정이 없으면 사용자에게 한 줄로 알리게 합니다.
 - **그룹 합계**(`orchestration/group.js`): 오케스트레이터 채팅의 상태줄 비용은 자신과 모든 러너(닫은 러너 포함)의 합이고, 토큰은 모든 모델을 합쳐 보이며 툴팁이 모델별로 나눕니다(`state.group`).
