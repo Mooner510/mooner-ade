@@ -24,13 +24,12 @@ import { can, isRemote } from '../transport';
 import { reportSeen } from '../seen';
 import { useInbox } from './Inbox';
 import { NewOrchestrator } from './NewOrchestrator';
-import { openOrchConfig } from './OrchestratorList';
 import { ProjectDetail } from './ProjectPanel';
 import { ReportCenter, TaskReports } from './ReportViewer';
 import { RunnerDrawer } from './RunnerDrawer';
 import { TopicBoard } from './TopicBoard';
 import { TopicView, firstTab, type TopicTab } from './TopicView';
-import { useSeen, useTopicRecords } from './topics-data';
+import { useSeen, useTopicRecords, useTopicScreen } from './topics-data';
 import { buildTopics, type Topic } from './topics';
 import { orchBack } from './remote';
 import { boardFailure, closeProject as closeProjectOf, pickTask, refreshOrchestration, useBoard, useOrchView, OPEN_REPORT_EVENT, type BoardRunner, type ReportLink, type OrchState, type Orchestrator } from './store';
@@ -96,14 +95,8 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const board = useBoard(current?.id, state, active);
   const [detail, setDetail] = useState<{ orchId: string; of: DetailOf } | null>(null);
   // ---- the topics: the cards of the whole screen, and the one opened (with its tab) ----
-  const inbox = useInbox(current, state, report), records = useTopicRecords(current?.id, state, active), looked = useSeen(current?.id);
-  const asked = useMemo(() => {
-    const out = new Map<string, number>();
-    for (const ask of inbox.asks) if (ask.from.kind === 'runner') out.set(ask.from.id, (out.get(ask.from.id) ?? 0) + 1);
-    for (const item of inbox.approvals) out.set(item.runner.id, (out.get(item.runner.id) ?? 0) + 1);
-    return out;
-  }, [inbox.asks, inbox.approvals]);
-  const topics = useMemo(() => buildTopics(board, records, { asks: asked, seen: looked.seen, base: looked.base }), [board, records, asked, looked.seen, looked.base]);
+  const inbox = useInbox(current, state, report), records = useTopicRecords(current?.id, state, active);
+  const { topics, turns, looked, later } = useTopicScreen(board, records, inbox, current?.id);
   const [opened, setOpened] = useState<{ orchId: string; id: string; tab: TopicTab } | null>(null);
   const topicNow = opened && opened.orchId === current?.id ? topics.find(item => item.id === opened.id) : undefined;
   const topicsRef = useRef(topics); topicsRef.current = topics;
@@ -255,8 +248,8 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     {state && list.length > 0 && <div ref={body} className="orch-body" data-board={hasBoard || undefined} data-history={history || undefined}>
       <div className="orch-main">
         {current && (topicNow && board
-          ? <TopicView key={topicNow.id} orch={current} board={board} topic={topicNow} tab={opened!.tab} settings={settings} inbox={inbox} home={home} onTab={tab => setOpened(now => now && { ...now, tab })} onBack={closeTopic} onTask={openTask} onRunner={readRunner} onSeen={() => looked.mark(topicNow.id)} onDiffLayout={setDiffLayout} />
-          : <TopicBoard orch={current} board={board} failure={boardFailure(current.id)} topics={topics} inbox={inbox} settings={settings} onOpen={openTopic} onTask={openTask} onRunner={readRunner} onSettings={() => openOrchConfig(current.id)} report={report} />)}
+          ? <TopicView key={topicNow.id} orch={current} board={board} topic={topicNow} tab={opened!.tab} settings={settings} inbox={inbox} turns={turns} later={later} looked={looked} home={home} onTab={tab => setOpened(now => now && { ...now, tab })} onBack={closeTopic} onTask={openTask} onRunner={readRunner} onSeen={() => looked.mark(topicNow.id)} onDiffLayout={setDiffLayout} />
+          : <TopicBoard orch={current} board={board} failure={boardFailure(current.id)} topics={topics} inbox={inbox} turns={turns} later={later} looked={looked} home={home} settings={settings} onOpen={openTopic} onTask={openTask} onRunner={readRunner} report={report} />)}
       </div>
       {history && <>
         <div className="orch-scrim" aria-hidden="true" onClick={closeHistory} />
