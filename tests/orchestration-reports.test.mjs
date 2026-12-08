@@ -222,3 +222,23 @@ test('a report is drawn with the chat\'s own parts, and its clicks are answered 
   assert.match(view, /useLinkChips\(\(\) => front\.current\.active, pick\);/); assert.match(view, /useFileChips\(\(\) => front\.current\.active,/);
   assert.match(chips, /if \(!live\.current\.isActive\(\) \|\| typeof uri !== 'string'\) return;/);
 });
+
+test('the orchestrator can discover task reports and read their full text in bounded pages', async t => {
+  const r = await rig(t);
+  const draft = '초안\n' + 'a'.repeat(REPORTS.text - 3);
+  await r.block({ blocks: [
+    { type: 'text', text: draft },
+    { type: 'html', html: '<b>preview</b>' },
+    { type: 'text', text: '두 번째 초안' }
+  ] });
+  const read = (caller, args) => callTool(caller, 'report_read', args).then(answer => answer.value);
+  const { reports } = await read(r.orch, { task_id: 'task-aaaa' });
+  assert.deepEqual(reports.map(report => report.id), ['report-1']);
+  const page = await read(r.orch, { report: reports[0].id });
+  assert.deepEqual(page.blocks, [{ number: 1, type: 'text', text: draft }, { number: 2, type: 'html' }]);
+  assert.equal(page.next_after_block, 2);
+  assert.deepEqual((await read(r.orch, { report: 'report-1', after_block: 2 })).blocks, [{ number: 3, type: 'text', text: '두 번째 초안' }]);
+  await assert.rejects(read(r.runner, { report: 'report-1' }), { code: 'FORBIDDEN' });
+  const other = await r.store.create({ title: '다른 오케스트레이터', agent: 'claude' });
+  await assert.rejects(read({ ...r.orch, orch: other.id, chatId: other.chatId }, { report: 'report-1' }), { code: 'NOT_FOUND' });
+});

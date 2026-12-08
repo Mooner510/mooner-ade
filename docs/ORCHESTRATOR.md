@@ -71,7 +71,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **재시작**: 서버가 시작할 때 오케스트레이터 채팅과 `live` 러너를 다시 엽니다. 프로젝트 폴더가 없어진 러너는 `parked`가 됩니다.
 - **채팅별 키**(`orchestration/keys.js`): 모든 채팅이 같은 MCP 주소와 토큰을 쓰므로 채팅 id만으로는 누가 불렀는지 증명되지 않습니다. 서버가 채팅 id를 서명해(`<데이터 폴더>/orchestration/key`) 그 채팅의 MCP 파일에 `X-Ade-Key`로 넣고, 도구 호출은 그 키가 맞을 때만 그 채팅의 것으로 봅니다.
 
-오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `runner_compact`, `runner_limits`, `chats_list`, `chat_adopt`, `ask_user`, `task_upsert`, `decision_log`, `report_publish`, `projects_find`, `project_register`, `project_request`, `claims_list`, `claims_release`, `notes_read`, `notes_write`, `usage`, `queue_add`, `queue_list`, `queue_cancel`, `queue_merge`. 러너의 도구: `ask_user`, `task_step`, `task_done`, `report_block`, `claim`, `release`, `notes_read`, `notes_append`.
+오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `runner_compact`, `runner_limits`, `chats_list`, `chat_adopt`, `ask_user`, `task_upsert`, `decision_log`, `report_publish`, `report_read`, `projects_find`, `project_register`, `project_request`, `claims_list`, `claims_release`, `notes_read`, `notes_write`, `usage`, `queue_add`, `queue_list`, `queue_cancel`, `queue_merge`. 러너의 도구: `ask_user`, `task_step`, `task_done`, `report_block`, `claim`, `release`, `notes_read`, `notes_append`.
 
 ## 채팅에서 넘기기
 
