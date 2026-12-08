@@ -19,7 +19,7 @@ const dump = JSON.parse(await fs.readFile(DUMP, 'utf8'));
 setAgentMcpServers(Object.keys(dump).map(name => ({ name, command: process.execPath, args: [path.join(HERE, 'stub-mcp.mjs'), DUMP, name], chatOnly: true, autoApprove: true })));
 const after = [], t = { after: fn => after.push(fn) }, chats = new Map();
 const claudeBin = process.env.PROBE_CLAUDE || 'C:/Users/hsung/.local/bin/claude.exe';
-const env = { CLAUDE_CONFIG_DIR: CFG, CLAUDE_CODE_ARTIFACT: '0', PROBE_CLAUDE: claudeBin, PROBE_EXTRA: process.env.PROBE_EXTRA ?? '', ...(process.env.PROXY && { ANTHROPIC_BASE_URL: process.env.PROXY }) };
+const env = { CLAUDE_CONFIG_DIR: CFG, CLAUDE_CODE_ARTIFACT: '0', PROBE_CLAUDE: claudeBin, PROBE_EXTRA: process.env.PROBE_EXTRA ?? '', ...(process.env.PROBE_LEADIN && { PROBE_LEADIN: process.env.PROBE_LEADIN }), ...(process.env.PROBE_ENV && JSON.parse(process.env.PROBE_ENV)), ...(process.env.PROXY && { ANTHROPIC_BASE_URL: process.env.PROXY }) };
 const opener = async (project, id, { cwd }, { onEvent }) => {
   await fs.mkdir(project.directory, { recursive: true });
   const chat = await openChatSession({ directory: project.directory, id, projectId: project.id, cwd, agent: 'claude', executable: process.execPath, executableArgs: [path.join(HERE, 'claude-wrap.mjs')], env, prepare: chatLaunchFiles(path.join(OUT, 'data')),
