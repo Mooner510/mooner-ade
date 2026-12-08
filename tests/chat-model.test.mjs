@@ -761,6 +761,21 @@ test('artifacts: a created doc is found by the claude.ai link in its result', ()
   assert.deepEqual(artifactsOf(blocks, { b: { content: url, isError: true } }), []);
 });
 
+test('artifacts: quickstart examples are not this chat\'s page, and publish_files / publish_version results are', () => {
+  const example = 'https://claude.ai/artifact/GZLZthZ2sQjn7T16skfdeF', real = 'https://claude.ai/artifact/CPDDEkqWvByRvqGzbJrWsC';
+  const call = (id, name, input) => ({ type: 'tool_use', id, name, input });
+  const quick = { content: `Quickstart. publish with \`type_url\`: "${example}" and "https://claude.ai/artifact/S4skLPbN9WeoFmuiTfaEFy"`, isError: false };
+  assert.deepEqual(artifactsOf([call('q', 'Artifact', { action: 'quickstart', intent: 'other' })], { q: quick }), []);
+  assert.deepEqual(artifactsOf([call('q', 'mcp__claude-artifacts__guide', { intent: 'other' })], { q: quick }), []);
+  const files = { content: JSON.stringify([{ type: 'text', text: JSON.stringify({ slug: 'x', title: '조사', url: real, read: 'owner' }) }]), isError: false };
+  const blocks = [call('q', 'Artifact', { action: 'quickstart' }), call('p', 'mcp__claude-artifacts__publish_files', { title: '조사 정리', files: [] })];
+  assert.deepEqual(artifactsOf(blocks, { q: quick, p: files }), [{ url: real, title: '조사 정리', toolUseId: 'p' }]);
+  const raw = { content: `[{"type":"text","text":"{\\"url\\":\\"${real}\\"}"}]`, isError: false };
+  assert.equal(artifactsOf([call('v', 'mcp__claude-artifacts__publish_version', { title: 'a' })], { v: raw })[0].url, real);
+  const published = { content: `Published /tmp/a.html at ${real} (Version 1)`, isError: false };
+  assert.equal(artifactsOf([call('a', 'Artifact', { file_path: '/tmp/a.html' })], { a: published })[0].url, real);
+});
+
 test('artifacts: a temporary or wrong url is not a durable link, and an expired result can be explained', () => {
   const real = 'https://claude.ai/artifact/1wrqK8ndBdUqv356KQ2syF';
   const doubled = 'https://claude.ai/artifact/artifact/1wrqK8ndBdUqv356KQ2syF';
