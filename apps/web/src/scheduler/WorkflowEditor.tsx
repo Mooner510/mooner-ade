@@ -86,26 +86,30 @@ function toWorkflow(nodes: FlowNodeT[], edges: FlowEdge[], rest: Pick<Workflow, 
 }
 
 // A canvas fits its graph once, when it first measures its box. In a dialog that is still opening that box is 0 wide (or not yet its own
-// size) and the graph stays tiny in a corner or runs off the edges, so a canvas waits until its box has a size.
+// size) and the graph stays tiny in a corner or runs off the edges, so a canvas waits until its box has a size. A box that already has a size
+// when the effect runs is measured immediately: a resize observer can miss that first size, and the graph then stays blank.
 function useSized() {
   const box = useRef<HTMLDivElement>(null), [sized, setSized] = useState(false);
   useEffect(() => {
     const element = box.current; if (!element) return;
-    const watch = new ResizeObserver(() => { if (element.clientWidth && element.clientHeight) { setSized(true); watch.disconnect(); } });
+    const ready = () => element.clientWidth > 0 && element.clientHeight > 0;
+    if (ready()) { setSized(true); return; }
+    const watch = new ResizeObserver(() => { if (ready()) { setSized(true); watch.disconnect(); } });
     watch.observe(element);
     return () => watch.disconnect();
   }, []);
   return [box, sized] as const;
 }
 
-// The graph as it is, with a run's node states on it: a Command's page and a run's log.
-export function WorkflowGraph({ workflow, run, commands, height = 300 }: { workflow: Workflow; run?: Record<string, NodeRun>; commands: Command[]; height?: number }) {
+// The graph as it is, with a run's node states on it. `fill` takes the height its tab leaves, with zoom controls, so a wide flow is not a short strip.
+export function WorkflowGraph({ workflow, run, commands, height = 300, fill = false }: { workflow: Workflow; run?: Record<string, NodeRun>; commands: Command[]; height?: number; fill?: boolean }) {
   const lookup = useMemo(() => ({ commands: new Map(commands.map(item => [item.id, item])), readOnly: true }), [commands]);
   const nodes = useMemo(() => workflow.nodes.map(node => nodeOf(node, run?.[node.id])), [workflow, run]), edges = useMemo(() => workflow.edges.map(edgeOf), [workflow]);
   const [box, sized] = useSized();
-  return <Lookup.Provider value={lookup}><div className="wf-graph" style={{ height }} ref={box}>
+  return <Lookup.Provider value={lookup}><div className={`wf-graph${fill ? ' fill' : ''}`} style={fill ? undefined : { height }} ref={box}>
     {sized && <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} fitView fitViewOptions={{ padding: '8%', maxZoom: 1 }} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} proOptions={{ hideAttribution: true }} minZoom={0.2}>
       <Background gap={16} size={1} />
+      {fill && <Controls showInteractive={false} />}
     </ReactFlow>}
   </div></Lookup.Provider>;
 }
