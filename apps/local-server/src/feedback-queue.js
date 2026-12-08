@@ -4,6 +4,8 @@
 // - anonymous: at most one per 5 minutes from this install (the Hub's per-device limit), remembered across restarts;
 // - a refused attempt (rate limit, network, Hub or GitHub trouble) waits (Retry-After, or a growing backoff) and tries again;
 //   only an answer that cannot change by waiting (bad request, too large, forbidden) ends as `failed`.
+// - undo window: a just-submitted item waits UNDO_MS (`undoUntil`, kept in feedback.json) before its first attempt, so a mistake can be taken back
+//   with `cancel`; the wait is the item's own `nextAttemptAt`, so it holds across restarts and counts from the submit time.
 // The item id is the Hub's idempotency key, so an attempt whose answer was lost is safe to send again.
 import { promises as fs } from 'node:fs';
 import { ANONYMOUS_INTERVAL_MS } from './feedback-hub.js';
@@ -12,6 +14,7 @@ const PERMANENT = new Set(['bad_request', 'too_large', 'forbidden', 'update_requ
 // Codes that mean "the other way (account / anonymous) may work now": tried again shortly with whatever is available then.
 const SWITCH = new Set(['not_logged_in', 'unauthorized', 'invalid_token', 'token_expired', 'FEEDBACK_UNAVAILABLE', 'PLUGIN_STOPPED']);
 const MAX_BACKOFF_MS = 30 * 60_000;
+export const UNDO_MS = 10_000;
 // Answers after which the Hub surely made no issue. After any other failure (a lost answer: network, timeout, a plugin that
 // died mid-upload) the issue may exist, and the Hub keeps account and anonymous submissions apart, so the retry must go the
 // same way (`pinnedVia`) or it could open a second issue.
@@ -30,7 +33,7 @@ export function nextStep(error, attempts, at) {
 }
 
 // availability() -> { ok, mode: 'account'|'anonymous' }; sendAccount / sendAnonymous(meta, images) resolve a result, never reject.
-export function createFeedbackQueue({ store, stateFile, availability, sendAccount, sendAnonymous, metaOf, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, log = console }) {
+export function createFeedbackQueue({ store, stateFile, availability, sendAccount, sendAnonymous, metaOf, undoMs = UNDO_MS, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, log = console }) {
   let state = { lastAnonymousAt: 0 }, loaded = false, running = false, again = false, timer = null, stopped = false;
   async function load() {
     if (loaded) return;
@@ -78,7 +81,7 @@ export function createFeedbackQueue({ store, stateFile, availability, sendAccoun
   async function attempt(item, anonymous) {
     let current;
     // Pinned before sending: if the app stops mid-upload, the resend after a restart goes the same way.
-    try { current = await store.setStatus(item.id, 'submitting', { pinnedVia: anonymous ? 'anonymous' : 'account' }, { from: ['queued'] }); }
+    try { current = await store.setStatus(item.id, 'submitting', { pinnedVia: anonymous ? 'anonymous' : 'account', undoUntil: undefined }, { from: ['queued'] }); }
     catch { return; } // cancelled or deleted meanwhile
     const attempts = (current.attempts ?? 0) + 1;
     if (anonymous) { state.lastAnonymousAt = now(); await save(); }
@@ -96,16 +99,17 @@ export function createFeedbackQueue({ store, stateFile, availability, sendAccoun
   }
 
   return {
-    // Puts a reviewed item at the end of the queue and starts sending if possible.
+    // Puts a reviewed item at the end of the queue; sending starts after the undo window.
     async enqueue(id) {
-      const item = await store.setStatus(id, 'queued', { queuedAt: now(), nextAttemptAt: now(), attempts: 0, error: undefined }, { from: ['draft', 'review', 'failed'] });
+      const at = now(), wait = Math.max(0, undoMs);
+      const item = await store.setStatus(id, 'queued', { queuedAt: at, nextAttemptAt: at + wait, undoUntil: wait ? at + wait : undefined, attempts: 0, error: undefined }, { from: ['draft', 'review', 'failed'] });
       void run();
       return item;
     },
-    // Takes a waiting item back out (only while it is not being sent).
+    // Takes a waiting item back out (only while it is not being sent): the undo of a fresh submit, or "대기 취소".
     async cancel(id) {
       const item = await store.get(id);
-      return store.setStatus(id, item.source === 'human' ? 'draft' : 'review', { queuedAt: undefined, nextAttemptAt: undefined, error: undefined }, { from: ['queued'] });
+      return store.setStatus(id, item.source === 'human' ? 'draft' : 'review', { queuedAt: undefined, nextAttemptAt: undefined, undoUntil: undefined, error: undefined }, { from: ['queued'] });
     },
     // Availability changed, the app started, or the network may be back: look again now.
     kick: () => { void run(); },

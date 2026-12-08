@@ -225,6 +225,8 @@ let feedbackDevice = null;
 // or anonymously at most once per 5 minutes. The item id is the Hub's idempotency key, so a resend never doubles an issue.
 const feedbackQueue = createFeedbackQueue({
   store: feedback, stateFile: path.join(feedback.root, 'queue.json'), availability: feedbackAvailability,
+  // ADE_FEEDBACK_UNDO_MS: the undo window after "제출" (default 10 s; 0 = none).
+  ...(process.env.ADE_FEEDBACK_UNDO_MS !== undefined && Number.isFinite(Number(process.env.ADE_FEEDBACK_UNDO_MS)) && { undoMs: Number(process.env.ADE_FEEDBACK_UNDO_MS) }),
   metaOf: item => ({ clientKey: item.id, title: issueTitle(item), body: item.body, types: item.types, source: item.source, appVersion, platform: `${process.platform}-${process.arch}` }),
   sendAccount: async (meta, images) => submitThroughApp({ ...meta, deviceUUID: installationUUID, ...await feedbackIdentity() }, images),
   sendAnonymous: async (meta, images) => postAnonymousFeedback({ hubUrl: feedbackHubUrl, deviceId: feedbackDevice ??= await anonymousDeviceId(feedback.root), meta: { ...meta, deviceUUID: installationUUID, ...await feedbackIdentity() }, images })
