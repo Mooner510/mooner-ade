@@ -4,7 +4,7 @@
 // above the composer. A runner, a task or a project picked on the board or in the sidebar opens beside it. The conversation is the real chat
 // pane (ChatPane, `embed`), bound to ADE's internal project where the orchestrators' chats live. Below: the status bar. A phone shows the
 // conversation or the board at a time.
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
 import { ChatPane, type ChatCtx } from '../ChatPane';
 import type { DiffLayoutChoice, Settings } from '../Editor';
@@ -46,6 +46,7 @@ const OrchChat = memo(function OrchChat({ item, shown, focused, visible, ctx, fl
 type Props = {
   active: boolean; hub: Hub; state: OrchState | null; error: string; selected: string; onSelect(id: string): void;
   settings: Settings; setSettings: Dispatch<SetStateAction<Settings>>; onOpenSettings(agent?: ChatAgent): void; report(cause: unknown): void;
+  headerTools: ReactNode;
   // The folders the user's projects are in (the open and recent ones), offered when an orchestrator is made.
   projects: { root: string; name: string }[];
   // "ADE 모드에서 열기": the runner's project is opened and its chat gets a tab there.
@@ -53,7 +54,7 @@ type Props = {
 };
 
 const UNREAD_SHOW_MS = 20000; // how long a new answer stays clear when the user is not looking (15 to 30 s)
-export const OrchestrationView = memo(function OrchestrationView({ active, hub, state, error, selected, onSelect, settings, setSettings, onOpenSettings, report, projects, onOpenRunner }: Props) {
+export const OrchestrationView = memo(function OrchestrationView({ active, hub, state, error, selected, onSelect, settings, setSettings, onOpenSettings, report, projects, onOpenRunner, headerTools }: Props) {
   const homeId = state?.homeId ?? '', list = useMemo(() => (state?.orchestrators ?? []).filter(item => !item.archivedAt), [state]);
   const current = list.find(item => item.id === selected) ?? list[0];
 
@@ -218,13 +219,17 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const watching = !can('orch/create'), nothing = watching && Boolean(state) && !list.length;
   const inbox = current && <Inbox orch={current} state={state} settings={settings} report={report} onRunner={board ? readRunner : undefined} />;
   return <section className="orch" hidden={!active} aria-label="오케스트레이션" data-feedback-region="오케스트레이션" style={{ '--chat-font': `${settings.chatFontSize}px` } as React.CSSProperties}>
-    {mobile && <header className="orch-mhead">
+    {mobile ? <header className="orch-mhead">
       <IconButton icon="panelLeft" className="bar-icon mobile-menu" label="오케스트레이터 목록" tip="header" onClick={() => setDrawer(open => !open)} />
       <strong className="orch-mhead-title">{current?.title ?? '오케스트레이션'}</strong>
       {panes && current && <span className="orch-mtabs" role="tablist" aria-label="화면">
         <button type="button" role="tab" aria-selected={shownPane === 'talk'} onClick={() => setPane('talk')}>대화</button>
         <button type="button" role="tab" aria-selected={shownPane === 'board'} onClick={() => setPane('board')}>보드{current.needs > 0 && <em className="mode-count" aria-label={`확인 필요 ${current.needs}개`}>{current.needs}</em>}</button>
       </span>}
+      {headerTools}
+    </header> : <header className="tabbar orch-topbar" data-feedback-region="상단 바">
+      <span className="drag-space" />
+      {headerTools}
     </header>}
     {!state && !error && <div className="orch-empty" role="status"><span>오케스트레이션을 불러오는 중이에요</span></div>}
     {error && state && <div className="orch-fail" role="alert"><span>최신 내용을 불러오지 못했어요. 지금 보이는 것은 이전 내용이에요.</span><button type="button" className="secondary" onClick={() => void refreshOrchestration()}>다시 시도</button></div>}
