@@ -40,6 +40,9 @@
 .sched-card-foot > small { display: inline-flex; align-items: center; gap: 5px; min-width: 0; color: var(--muted); font-size: 11.5px; overflow: hidden; white-space: nowrap; }
 
 /* one Command */
+.sched-crumb { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0; color: var(--muted); font-size: 12px; }
+.sched-crumb button { border: 0; background: none; padding: 0; color: var(--muted); }
+.sched-crumb button:hover { color: var(--fg); }
 .sched-detail { flex: 1 0 auto; padding: 14px 20px 28px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
 /* A workflow's page is tabs (graph, schedule, buttons, runs). The open tab fills the view instead of sharing a short strip. */
 .sched-detail[data-tabs] { flex: 1 1 auto; min-height: 0; overflow: hidden; gap: 12px; padding-bottom: 14px; }
@@ -122,7 +125,7 @@
 .sched-list-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sched-list-all { color: var(--muted); }
 .sched-list-all span { flex: 1; }
-.sched-list-all small, .sched-list-mark small { color: var(--faint); font-size: 11px; }
+.sched-list-all small, .sched-list-row > small, .sched-list-mark small { color: var(--faint); font-size: 11px; }
 .sched-list-mark { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
 .sched-list-mark[data-tone=done] .icon { color: var(--add); }
 .sched-list-mark[data-tone=fail] .icon { color: var(--error); }

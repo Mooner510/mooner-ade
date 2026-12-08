@@ -74,7 +74,8 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
       }
       case 'sched/command/delete': {
         const commandId = id(input.id);
-        await executor.stop(commandId).catch(() => {});
+        const ids = await store.subtree(commandId);
+        for (const item of ids) await executor.stop(item).catch(() => {});
         const gone = await store.remove(commandId, { by: byOf(plugin) });
         void engine?.reload();
         host.changed?.({ commandId, removed: true });
@@ -156,7 +157,7 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
         if (plugin && plugin !== REMOTE) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
         const root = text(input.root, '폴더', 4096), asked = (Array.isArray(input.commands) ? input.commands : []).filter(item => typeof item === 'string' && item.trim()).slice(0, 20).map(sameCommand);
         const dismissed = new Set(await store.suggestDismissed(root));
-        const saved = (await store.list()).filter(command => command.scope?.type === 'project' && command.scope.root === root && (command.kind === 'shell' || command.kind === 'service'))
+        const saved = (await store.all()).filter(command => command.scope?.type === 'project' && command.scope.root === root && (command.kind === 'shell' || command.kind === 'service'))
           .flatMap(command => { const script = String((command.kind === 'service' ? command.service : command.shell)?.script ?? ''); return [sameCommand(script), ...script.split(/\n|&&|;/).map(sameCommand)]; });
         return { commands: asked.filter(item => !dismissed.has(item) && !saved.includes(item)) };
       }

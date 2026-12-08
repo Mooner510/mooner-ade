@@ -279,7 +279,10 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     if (fresh && spec.worktree) await set({ worktree: true });
 
     // The Commands an action of the result may name: the ones of this project and the global ones, not this one.
-    const others = (await store.list()).filter(item => item.id !== command.id && (item.scope.type === 'global' || item.scope.root === command.scope.root));
+    const others = [];
+    for (const item of await store.all()) {
+      if (item.id !== command.id && (item.scope.type === 'global' || item.scope.root === command.scope.root) && await store.allows(command.id, item.id)) others.push(item);
+    }
     return new Promise(resolve => {
       let attentionSince = 0, poll = null, total = null, done = false;
       const end = async (status, extra = {}) => {
@@ -395,7 +398,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     // reported) and when the cooldown ends.
     async summary() {
       const out = {};
-      for (const command of await store.list()) {
+      for (const command of await store.all()) {
         const recent = await store.runs(command.id, { limit: 20 }), last = recent.find(item => item.status !== 'skipped' && !item.from), cool = recent.find(coolsDown);
         out[command.id] = { running: runningOf(command.id).length, ...(last && { last: { id: last.id, status: last.status, startedAt: last.startedAt, endedAt: last.endedAt, ...(last.result?.outcome && { outcome: last.result.outcome }) } }),
           // Runs whose AI asked the person to look, not opened yet: the red marks of the window (sched/seen clears them).
