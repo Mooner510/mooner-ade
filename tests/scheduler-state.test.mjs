@@ -222,3 +222,42 @@ test('a confirm node waits for a person: approve goes on, skip takes the other w
   assert.equal(ended.status, 'stopped');
   assert.throws(() => cleanWorkflow({ nodes: [node('s', 'start'), node('c', 'confirm', { text: '${vars.x|bogus}' })], edges: [edge('s', 'c')] }), /필터/);
 });
+
+test('legacy literal templates remain loadable and survive unrelated writes and edits', async t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'ade-legacy-workflow-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = createSchedulerStore({ root });
+  const made = await store.upsert({ kind: 'workflow', name: 'legacy', workflow: {
+    nodes: [node('s', 'start'), node('n', 'notify', { text: 'placeholder' }), node('v', 'set', { assign: [{ var: 'x', value: 'placeholder' }] })],
+    edges: [edge('s', 'n'), edge('n', 'v')]
+  } });
+  const commandsFile = path.join(root, 'commands.json');
+  const fs = await import('node:fs/promises');
+  const stored = JSON.parse(await fs.readFile(commandsFile, 'utf8'));
+  const literal = '$' + '{vars.x|old-literal}';
+  stored[0].workflow.nodes.find(item => item.id === 'n').text = literal;
+  stored[0].workflow.nodes.find(item => item.id === 'v').assign[0].value = literal;
+  await fs.writeFile(commandsFile, JSON.stringify(stored));
+  const reloaded = createSchedulerStore({ root });
+  const existing = await reloaded.get(made.id);
+  assert.equal(existing.workflow.nodes.find(item => item.id === 'n').text, literal);
+  await reloaded.upsert({ kind: 'shell', name: 'other', shell: { source: 'inline', script: 'true' } });
+  await reloaded.upsert({ ...existing, description: 'changed' });
+  const again = createSchedulerStore({ root });
+  assert.equal((await again.get(made.id)).workflow.nodes.find(item => item.id === 'n').text, literal);
+  const changed = structuredClone(await again.get(made.id));
+  changed.workflow.nodes.find(item => item.id === 'n').text = '$' + '{vars.x|new-invalid}';
+  await assert.rejects(again.upsert(changed), /필터/);
+});
+
+test('kept variables with object prototype names behave as ordinary missing and stored values', async t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'ade-state-own-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = createSchedulerStore({ root });
+  const flow = await store.upsert({ kind: 'workflow', name: 'w', workflow: { nodes: [node('s', 'start')], edges: [] } });
+  assert.equal(substitute('$' + '{state.constructor}', { steps: {}, vars: {}, state: {} }), '');
+  assert.equal(await store.stateClear(flow.id, 'constructor'), 0);
+  assert.equal(await store.stateApply(flow.id, 'constructor', old => old + 'first'), 'first');
+  assert.equal((await store.stateOf(flow.id)).constructor, 'first');
+  assert.equal(await store.stateClear(flow.id, 'constructor'), 1);
+});

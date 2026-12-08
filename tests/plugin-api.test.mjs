@@ -257,3 +257,17 @@ test('the contract lets a remote device undo a turn, read a turn file, work a ch
   assert.equal(request('orch/promote', { projectId: 'p' }), null); // handing a chat over stays on the PC
   assert.deepEqual(result('files/git-status', { states: { a: 'M' } }), { states: { a: 'M' } });
 });
+
+test('remote scheduler requests retain their required fields while plugin v4 stays read-and-run only', () => {
+  const remote = v1.workspace, v4 = pluginApi.get(4);
+  assert.deepEqual(remote.request('sched/confirm', { id: 'c', runId: 'r', node: 'n', decision: 'approve', extra: true }),
+    { id: 'c', runId: 'r', node: 'n', decision: 'approve' });
+  assert.deepEqual(remote.request('sched/artifact', { id: 'c', runId: 'r', index: 1, entry: 'a', extra: true }),
+    { id: 'c', runId: 'r', index: 1, entry: 'a' });
+  assert.deepEqual(remote.request('sched/job/start', { id: 'c', taskId: 't', sourceId: 's', force: true, extra: true }),
+    { id: 'c', taskId: 't', sourceId: 's', force: true });
+  assert.deepEqual(remote.request('sched/session/reset', { id: 'c', extra: true }), { id: 'c' });
+  for (const action of ['sched/confirm', 'sched/artifact', 'sched/jobs', 'sched/job/start', 'sched/session/reset']) {
+    assert.equal(v4.workspace.request(action, { id: 'c' }), null, action);
+  }
+});

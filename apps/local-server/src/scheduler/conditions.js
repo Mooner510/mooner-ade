@@ -137,7 +137,7 @@ async function evaluateItem(item, context) {
     : item.subject === 'step.output' ? step?.output ?? ''
     : item.subject === 'step.answer' ? step?.answer ?? ''
     : item.subject === 'step.json' ? jsonAt(step?.output, item.path)
-    : item.subject === 'var' ? (item.var.startsWith('state.') ? context.state?.[item.var.slice(6)] : context.vars[item.var]) ?? ''
+    : item.subject === 'var' ? (item.var.startsWith('state.') ? (Object.hasOwn(context.state ?? {}, item.var.slice(6)) ? context.state[item.var.slice(6)] : '') : context.vars[item.var]) ?? ''
     : item.subject === 'time' ? `${String(wall.hour).padStart(2, '0')}:${String(wall.minute).padStart(2, '0')}`
     : String(wall.weekday);
   return compare(actual, item.op, item.value);

@@ -89,7 +89,7 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
       }
       // The Job cards of a Command (the tasks its runs reported) and starting one (executor.startJob).
       case 'sched/jobs': return await executor.jobs(id(input.id));
-      case 'sched/job/start': return await executor.startJob(id(input.id), text(input.taskId, 'Job ID', 80), { force: input.force === true, trigger: byOf(plugin) === 'agent' ? 'agent' : 'button' });
+      case 'sched/job/start': return await executor.startJob(id(input.id), text(input.taskId, 'Job ID', 80), { force: input.force === true, trigger: byOf(plugin) === 'agent' ? 'agent' : 'button', ...(input.sourceId && { sourceId: id(input.sourceId) }) });
       // The chat a "same chat" Command continues, and starting over from a new one.
       case 'sched/session': { const commandId = id(input.id); if (!await store.get(commandId)) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404); return { chat: await store.chatOf(commandId) }; }
       case 'sched/session/reset': {

@@ -95,3 +95,36 @@ test('a Job never chooses a handler from an unrelated project', async t => {
   assert.equal((await executor.jobs(source.id)).jobs[0].handler, undefined);
   await assert.rejects(executor.startJob(source.id, 'one'), error => error.code === 'NO_HANDLER');
 });
+
+test('Job ids matching object prototype names survive saving and reload', async t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'ade-job-id-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = createSchedulerStore({ root });
+  const command = await store.upsert({ kind: 'shell', name: 'report', shell: { source: 'inline', script: 'true' } });
+  await store.jobsRecord(command.id, 'run-00001', [{ id: '__proto__', title: 'A' }, { id: 'constructor', title: 'B' }], Date.now());
+  const reloaded = createSchedulerStore({ root });
+  const items = (await reloaded.jobsOf(command.id)).items;
+  assert.deepEqual(Object.keys(items).sort(), ['__proto__', 'constructor']);
+  assert.equal(items.__proto__.task.title, 'A');
+});
+
+test('workflow Jobs with the same task id start the selected source only', { skip: !posix }, async t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'ade-job-source-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = createSchedulerStore({ root: path.join(root, 'data') });
+  const host = { home: () => root, shell: () => ({ id: '/bin/sh', path: '/bin/sh' }), env: () => process.env, changed: () => {}, notify: () => {} };
+  const executor = createExecutor({ store, host });
+  t.after(() => executor.shutdown());
+  const shell = name => store.upsert({ kind: 'shell', name, shell: { source: 'inline', script: 'echo ok' } });
+  const a = await shell('source-a'), b = await shell('source-b'), handler = await shell('handler');
+  await store.jobsRecord(a.id, 'run-00001', [{ id: 'same', title: 'first', jobType: 'handler' }], Date.now());
+  await store.jobsRecord(b.id, 'run-00002', [{ id: 'same', title: 'second', jobType: 'handler' }], Date.now());
+  const flow = await store.upsert({ kind: 'workflow', name: 'flow', workflow: {
+    nodes: [{ id: 's', type: 'start' }, { id: 'a', type: 'command', name: 'a', commandId: a.id }, { id: 'b', type: 'command', name: 'b', commandId: b.id }],
+    edges: [{ from: 's', to: 'a' }, { from: 'a', handle: 'ok', to: 'b' }]
+  } });
+  await assert.rejects(executor.startJob(flow.id, 'same'), error => error.code === 'JOB_AMBIGUOUS');
+  const started = await executor.startJob(flow.id, 'same', { sourceId: b.id });
+  assert.equal(started.run.commandId, handler.id);
+  assert.equal(started.run.job.commandId, b.id);
+});

@@ -6,7 +6,7 @@ import { errorText } from '../errors';
 import { Icon, type IconName } from '../Icon';
 import { Markdown } from '../Markdown';
 import { askConfirm, schedReport, useNow } from './RunControl';
-import { schedActable, schedCall, schedConfirmable, schedRunnable, STATUS_LABEL, useRunChanges, when, type Artifact, type Command, type Job, type JobStatus, type Preview, type Run } from './store';
+import { schedCall, schedConfirmable, schedJobStartable, schedSessionResettable, schedRunnable, STATUS_LABEL, useRunChanges, when, type Artifact, type Command, type Job, type JobStatus, type Preview, type Run } from './store';
 
 // ---- a workflow waits for a person (its confirm node) ----
 export function ConfirmCards({ command, runs }: { command: Command; runs: Run[] }) {
@@ -96,7 +96,7 @@ export function Jobs({ command, onSelect }: { command: Command; onSelect(id: str
     const again = job.status === 'done' || job.runs.some(run => run.commandId === job.handler?.id && run.status === 'done');
     if (again && !await askConfirm('다시 착수', `${job.id}${again ? '은 이미 착수해 끝났습니다. 한 번 더 실행할까요?' : ''}`, '실행')) return;
     setBusy(job.id);
-    try { await schedCall('sched/job/start', { id: command.id, taskId: job.id, ...(again && { force: true }) }); void load(); } catch (cause) { schedReport(cause); } finally { setBusy(''); }
+    try { await schedCall('sched/job/start', { id: command.id, taskId: job.id, sourceId: job.sourceId, ...(again && { force: true }) }); void load(); } catch (cause) { schedReport(cause); } finally { setBusy(''); }
   };
   return <section className="sched-section">
     <h3>Job <small>{jobs.length}</small></h3>
@@ -113,7 +113,7 @@ export function Jobs({ command, onSelect }: { command: Command; onSelect(id: str
       {job.blocked.length > 0 && <small className="sched-job-note">먼저 끝나야 함: {job.blocked.join(', ')}</small>}
       {!job.current && <small className="sched-job-note">최근 보고에는 없습니다</small>}
       <div className="sched-job-foot">
-        {schedRunnable && schedActable && (job.handler
+        {schedRunnable && schedJobStartable && (job.handler
           ? <button type="button" className="set-btn" disabled={busy === job.id || job.status === 'progress'} onClick={() => void start(job)}><Icon name="play" size={12} />{job.status === 'done' ? '다시 착수' : '착수'}<small>{job.handler.name}</small></button>
           : <small className="sched-job-note">{job.task.jobType ? `"${job.task.jobType}" 이름의 Command가 없습니다` : 'jobType이 없어 착수할 수 없습니다'}</small>)}
         {job.runs.length > 0 && <small className="sched-job-runs">{job.runs.slice(-3).map(run => `${when(run.startedAt)} ${STATUS_LABEL[run.status]}${run.artifacts ? `, 산출물 ${run.artifacts}개` : ''}`).join(' / ')}</small>}
@@ -135,7 +135,7 @@ export function SessionRow({ command, running }: { command: Command; running: bo
     {kept ? <div className="sched-session">
       <small>다음 실행도 이 대화를 이어 갑니다.</small>
       <button type="button" className="set-btn" onClick={() => dispatchEvent(new CustomEvent('ade:sched-open-chat', { detail: { ...kept, agent: command.chat!.agent, cwd: command.chat!.folder || kept.root } }))}><Icon name="chat" size={13} />대화 열기</button>
-      {schedActable && <button type="button" className="set-btn" disabled={running} title={running ? '실행 중에는 초기화할 수 없습니다' : undefined}
+      {schedSessionResettable && <button type="button" className="set-btn" disabled={running} title={running ? '실행 중에는 초기화할 수 없습니다' : undefined}
         onClick={() => void askConfirm('세션 초기화', '다음 실행부터 새 채팅으로 시작합니다. 지금 대화는 그 프로젝트의 기록에 남습니다.', '초기화').then(async yes => { if (yes) { await schedCall('sched/session/reset', { id: command.id }); await load(); } }).catch(schedReport)}><Icon name="sync" size={13} />세션 초기화</button>}
     </div> : <small className="sched-empty">아직 이어 갈 대화가 없습니다. 다음 실행이 새 채팅을 엽니다.</small>}
   </section>;
