@@ -27,10 +27,14 @@ const OPEN: OrchTask['status'][] = ['active', 'waiting'];
 const asking = (runner: BoardRunner) => Boolean(runner.approvals || runner.asked || runner.status === 'attention');
 const settledReport = (runner: BoardRunner) => runner.report?.status === 'done';
 
+// A task on waiting for a stated reason other than an error (the user's answer, a time, someone else): a plain wait, whatever its runner's last report says
+// ("blocked" is how a runner reports that it stopped for it).
+export const plainWait = (task: OrchTask | undefined) => task?.status === 'waiting' && Boolean(task.blockedOn) && task.blockedOn!.kind !== 'error';
+
 // Where one line of work stands, what waits on the user first: a question, a failure, work in progress, waiting, done.
 export function subState(task: OrchTask | undefined, runners: BoardRunner[], asks = 0): SubState {
   if (asks > 0 || runners.some(asking)) return 'ask';
-  if (task?.status === 'failed' || runners.some(runner => runner.report?.status === 'failed' || runner.report?.status === 'blocked')) return 'problem';
+  if (task?.status === 'failed' || runners.some(runner => runner.report?.status === 'failed' || (runner.report?.status === 'blocked' && !plainWait(task)))) return 'problem';
   if (runners.some(runner => runner.status === 'working')) return 'work';
   if (task && !OPEN.includes(task.status)) return 'done';
   if (runners.length && runners.every(settledReport)) return 'done';

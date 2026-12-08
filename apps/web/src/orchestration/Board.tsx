@@ -10,6 +10,7 @@ import { TaskChanges } from './Changes';
 import { clock } from './QueueList';
 import { isNewlyFinished, markTaskSeen, missingReport, reportsOf, unreadIn, useReadMap } from './report-read';
 import type { Board, BoardRunner, OrchTask, TaskStep } from './store';
+import { plainWait } from './topics';
 
 export const STATUS_LABEL: Record<OrchTask['status'], string> = { active: '진행 중', waiting: '대기 중', done: '완료', failed: '실패', cancelled: '취소' };
 // What each status means, for the hover of the status word.
@@ -61,10 +62,12 @@ export function RunnerFacts({ runner }: { runner: BoardRunner }) {
   </span>;
 }
 // Where a runner stands, as one word and one mark: what waits on the user first, then what it is doing. `tip` says it in a sentence.
-export function runnerMark(runner: BoardRunner): { label: string; tone: 'ask' | 'work' | 'fail' | 'done' | 'rest'; icon?: IconName; tip: string } {
+// `task`: the task it works on; a "blocked" report of a runner whose task waits for a stated reason is a rest, not trouble.
+export function runnerMark(runner: BoardRunner, task?: OrchTask): { label: string; tone: 'ask' | 'work' | 'fail' | 'done' | 'rest'; icon?: IconName; tip: string } {
   if (runner.approvals || runner.asked || runner.status === 'attention') return { label: '확인 필요', tone: 'ask', icon: 'alert', tip: '승인이나 답을 기다려요. 입력창 위 확인 필요에서 답할 수 있어요' };
   if (runner.status === 'working') return { label: '일하는 중', tone: 'work', tip: '지금 일하고 있어요' };
   if (runner.loginRequired) return { label: '계정 로그인 필요', tone: 'ask', icon: 'alert', tip: '러너가 사용하는 계정에 다시 로그인해야 계속할 수 있어요' };
+  if (runner.report?.status === 'blocked' && plainWait(task)) return { label: '대기 중', tone: 'rest', tip: '작업이 이유가 있어 기다리는 중이에요. 이유는 작업에 적혀 있어요' };
   if (runner.report?.status === 'blocked') return { label: '막힘', tone: 'fail', icon: 'block', tip: '더 할 수 없는 이유를 보고했어요' };
   if (runner.report?.status === 'failed') return { label: '실패', tone: 'fail', icon: 'error', tip: '맡은 일을 끝내지 못했다고 보고했어요' };
   if (runner.report?.status === 'done') return { label: '완료', tone: 'done', icon: 'check', tip: '맡은 일을 끝냈다고 보고했어요' };

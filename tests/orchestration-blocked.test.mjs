@@ -145,6 +145,14 @@ test('a runner\'s task_done: done with blocked_on leaves the task open on its re
   await (await r.runnerCall(r, needs.runner))('task_done', { status: 'blocked', summary: '토큰이 필요합니다.', blocked_on: { kind: 'user_action', what: '토큰을 입력' } });
   assert.deepEqual(notices(r).map(event => [event.kind, event.reason]), [['needs', 'action']]);
   assert.equal((await task(r, needs.task)).blockedOn.kind, 'user_action');
+  // Blocked on a time or someone's answer: a plain wait, so no "runner blocked" failure notice either.
+  for (const kind of ['until_time', 'external']) {
+    const plain = await r.call('runner_start', { project: r.allowed, task: kind, new_task: { title: kind } });
+    r.changes.length = 0;
+    await (await r.runnerCall(r, plain.runner))('task_done', { status: 'blocked', summary: '기다립니다.', blocked_on: { kind, what: '대기', ...(kind === 'until_time' ? { recheck_at: new Date(r.now() + 3_600_000).toISOString() } : {}) } });
+    assert.deepEqual(notices(r).filter(event => event.kind === 'failed'), [], kind);
+    assert.equal((await task(r, plain.task)).blockedOn.kind, kind);
+  }
   // failed takes none; the orchestrator is told what ADE did.
   await assert.rejects((await r.runnerCall(r, needs.runner))('task_done', { status: 'failed', summary: 'x', blocked_on: { kind: 'error', what: 'x' } }), { code: 'INVALID_INPUT' });
   r.runners.onChatEvent('p-allowed', needs.runner, { kind: 'result', status: 'success', costUsd: 0.1, seq: 1, at: r.now() });
