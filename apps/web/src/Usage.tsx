@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { api } from './api';
 import { dataSaver } from './transport';
 import { usageHue } from './Editor';
@@ -36,9 +36,7 @@ export const untilReset = (at: number) => {
 };
 export const usageHueStyle = (percent: number) => ({ '--usage-hue': usageHue(percent) } as CSSProperties);
 
-// Reads `usage/status` now and then. Hidden projects keep their last reading; showing them again refreshes it, since the agent may have changed accounts.
-// The last reading of each login is kept on this device, so the bar shows numbers at once (a phone reads them through its PC, which takes
-// a moment) and the next reading replaces them. A reading older than a day is not shown.
+// Cursor keeps its last API reading on this device so it can show a value while the server is queried.
 const USAGE_CACHE = 'ade:usage-last', USAGE_CACHE_MS = 24 * 60 * 60_000;
 // Keyed by project too: a project's .envrc may sign its agent in to another account.
 function cachedUsage(key: string): Usage | null {
@@ -54,46 +52,74 @@ function cacheUsage(key: string, usage: Usage) {
     localStorage.setItem(USAGE_CACHE, JSON.stringify(all));
   } catch { /* private mode or full storage: the bar just waits for the reading */ }
 }
-// Every meter of one agent and project in this window (the status bar, each chat's share) shares a reading: on the desktop for a few seconds, so
-// the meters polling side by side ask once; saving data for 3 minutes (the server reuses one that long anyway). A turn's start and end still
-// read afresh (use-usage-share.ts).
+// Share concurrent reads across meters. Only Cursor reuses a completed response.
 const SHARED_MS = dataSaver ? 180_000 : 10_000;
-const shared = new Map<string, { at: number; reading: Promise<Usage> }>();
+const shared = new Map<string, { at: number; reading: Promise<Usage>; pending: boolean }>();
+const listeners = new Set<(provider: Usage['provider'], account: string) => void>();
+const usagePrefix = (provider: Usage['provider'], account?: string) => `${provider}\0${account ?? 'cli'}\0`;
+
+export function subscribeUsageChanges(listener: (provider: Usage['provider'], account: string) => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+export function refreshUsageMeters(provider: Usage['provider'], account: string) {
+  const prefix = usagePrefix(provider, account);
+  for (const key of shared.keys()) if (key.startsWith(prefix)) shared.delete(key);
+  for (const listener of listeners) listener(provider, account);
+}
+
 // `account`: a chat's own account (agent-accounts.js); without it the project's CLI login, as before. Two chats of one project on different
 // accounts read (and share) different numbers.
 function readUsage(provider: Usage['provider'], projectId: string, force: boolean, account?: string): Promise<Usage> {
   const input = { provider, force, projectId, ...(account && { account }) };
-  const key = `${provider}:${projectId}:${account ?? ''}`, hit = shared.get(key);
-  if (!force && hit && Date.now() - hit.at < SHARED_MS) return hit.reading;
+  const key = usagePrefix(provider, account) + projectId, hit = shared.get(key);
+  if (!force && hit && (hit.pending || (provider === 'cursor' && Date.now() - hit.at < SHARED_MS))) return hit.reading;
   const reading = api<Usage>('usage/status', input);
-  shared.set(key, { at: Date.now(), reading });
-  reading.catch(() => { if (shared.get(key)?.reading === reading) shared.delete(key); });
+  const entry = { at: Date.now(), reading, pending: true };
+  shared.set(key, entry);
+  const remove = () => { if (shared.get(key) === entry) shared.delete(key); };
+  void reading.then(() => { entry.pending = false; if (provider !== 'cursor') remove(); }, remove);
   return reading;
 }
 export function useUsage(provider: Usage['provider'], projectId: string, active: boolean, refresh: number, account?: string) {
   const cacheKey = account && account !== 'cli' ? `${provider}:${projectId}:${account}` : `${provider}:${projectId}`, own = account && account !== 'cli' ? account : undefined;
-  const [usage, setUsage] = useState<Usage | null>(() => cachedUsage(cacheKey)), [loading, setLoading] = useState(false);
-  const [shownKey, setShownKey] = useState(cacheKey);
-  if (shownKey !== cacheKey) { setShownKey(cacheKey); setUsage(cachedUsage(cacheKey)); }
+  const [result, setResult] = useState(() => ({ key: cacheKey, usage: provider === 'cursor' ? cachedUsage(cacheKey) : null }));
+  const [loading, setLoading] = useState(false);
+  const latest = useRef(0);
+  if (result.key !== cacheKey) setResult({ key: cacheKey, usage: provider === 'cursor' ? cachedUsage(cacheKey) : null });
   const load = useCallback((force = false) => {
+    const request = ++latest.current;
     setLoading(force);
-    return readUsage(provider, projectId, force, own).then(value => { setUsage(value); if (value?.windows?.length) cacheUsage(cacheKey, value); return value; }, () => undefined).finally(() => setLoading(false));
+    return readUsage(provider, projectId, force, own).then(value => {
+      if (request === latest.current) {
+        setResult({ key: cacheKey, usage: value });
+        if (provider === 'cursor' && value?.windows?.length) cacheUsage(cacheKey, value);
+      }
+      return value;
+    }, () => undefined).finally(() => { if (request === latest.current) setLoading(false); });
   }, [provider, projectId, own, cacheKey]);
+  useEffect(() => {
+    if (!active || provider === 'cursor') return;
+    return subscribeUsageChanges((changed, account) => {
+      if (changed === provider && account === (own ?? 'cli') && !document.hidden) void load();
+    });
+  }, [active, provider, own, load]);
   useEffect(() => {
     if (!active) return;
     let live = true;
-    // The server reuses a reading for 3 minutes whatever the interval, so polling often is cheap; what it buys is that an account switch
-    // (`direnv allow`, a new .envrc) shows up within seconds instead of after the whole refresh period. That is something the user does in
-    // this window, so a window in the background (another one has the focus) reads only once per refresh period.
+    // Poll for account changes and for providers or sessions that have no active stream.
     let last = 0;
     const tick = () => {
       if (!live || document.hidden || (!document.hasFocus() && Date.now() - last < refresh * 1000)) return;
       last = Date.now(); void load();
     };
     tick(); const timer = setInterval(tick, dataSaver ? SHARED_MS : Math.min(refresh, 15) * 1000);
-    return () => { live = false; clearInterval(timer); };
-  }, [load, active, refresh]);
-  return { usage, loading, load };
+    const show = () => { if (!document.hidden) { last = 0; tick(); } };
+    if (provider !== 'cursor') document.addEventListener('visibilitychange', show);
+    return () => { live = false; clearInterval(timer); document.removeEventListener('visibilitychange', show); };
+  }, [load, active, provider, refresh]);
+  return { usage: result.usage, loading, load };
 }
 
 // One bar per limit window: label, reset time, percent.

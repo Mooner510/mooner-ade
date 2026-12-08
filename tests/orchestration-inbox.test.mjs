@@ -270,7 +270,8 @@ test('the cards are the chat\'s own, and each kind of notification has its switc
   assert.match(inbox, /import \{ ApprovalCard, CwdContext \} from '\.\.\/ChatPane'/);
   assert.match(inbox, /import \{ QuestionCard \} from '\.\.\/QuestionCard'/);
   assert.match(inbox, /api\('chat\/approve', \{ \.\.\.to, requestId: key/, 'an approval is answered in the runner\'s own chat');
-  assert.match(view, /<Inbox orch=\{current\}/);
+  assert.match(view, /useInbox\(current, state, report\)/, 'the screen reads the cards once and every card list shares them');
+  assert.match(await read('orchestration/TopicBoard.tsx'), /<NeedList orch=\{orch\} inbox=\{inbox\}/, 'a topic\'s card shows its questions where they are asked');
   assert.match(shell, /if \(!settings\.orchestration\.notify\[event\.kind\]\) return;/);
   assert.match(shell, /if \(!orchHere\) return;\n    return onOrchEvent/, 'wherever the mode is offered (a remote device too, docs/ORCHESTRATOR.md "원격과 폰")');
 });

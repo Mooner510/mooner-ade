@@ -624,10 +624,10 @@ export function fromReplay(replay: { events?: any[]; activeTaskEvents?: any[]; s
 // An alias ("opus") has no catalog row of its own: the family's first (newest) row stands in, as on the server.
 type CatalogRow = { id: string; family?: string; window?: number };
 const defaultsTo1m = (model: string) => {
-  const match = /(fable|opus|sonnet|haiku)-(\d+(?:-\d+)?)/i.exec(model);
+  const match = /(mythos|fable|opus|sonnet|haiku)-(\d+(?:-\d+)?)/i.exec(model);
   if (!match) return false;
   const family = match[1].toLowerCase(), version = modelVersion(match[2].replace('-', '.'));
-  return family === 'fable' ? versionAtLeast(version, [5]) : family === 'opus' ? versionAtLeast(version, [4, 7]) : family === 'sonnet' ? versionAtLeast(version, [5]) : versionAtLeast(version, [5, 5]);
+  return family === 'fable' || family === 'mythos' ? versionAtLeast(version, [5]) : family === 'opus' ? versionAtLeast(version, [4, 7]) : family === 'sonnet' ? versionAtLeast(version, [5]) : versionAtLeast(version, [5, 5]);
 };
 export const contextWindow = (model: string | null, reported?: number | null, catalog?: CatalogRow[]) =>
   reported || (model && /\[1m\]|-1m\b/i.test(model) ? 1_000_000 : (catalog?.find(item => item.id === model) ?? catalog?.find(item => item.family === model))?.window)
@@ -643,9 +643,9 @@ export const contextGauge = (state: Pick<ChatState, 'contextTokens' | 'model' | 
 };
 export const contextPercent = (state: Parameters<typeof contextGauge>[0]) => contextGauge(state).percent;
 // Each model family has its own color (CSS variables --model-*, defined per theme in style.css); unknown models stay uncolored.
-export const modelFamilies = ['fable', 'opus', 'sonnet', 'haiku', 'astra', 'sol', 'terra', 'luna'];
+export const modelFamilies = ['mythos', 'fable', 'opus', 'sonnet', 'haiku', 'astra', 'sol', 'terra', 'luna'];
 export const modelColor = (model: string | null | undefined) => {
-  const family = model && /(?:^|[^a-z])(fable|opus|sonnet|haiku|astra|sol|terra|luna)(?![a-z])/i.exec(model)?.[1].toLowerCase();
+  const family = model && /(?:^|[^a-z])(mythos|fable|opus|sonnet|haiku|astra|sol|terra|luna)(?![a-z])/i.exec(model)?.[1].toLowerCase();
   return family ? `var(--model-${family})` : undefined;
 };
 // Cursor groups Composer, Auto and Grok as First Party; Grok's provider remains xAI.
@@ -653,7 +653,7 @@ export function modelProvider(model: string | null | undefined) {
   if (!model) return undefined;
   const providers = [
     ['cursor', 'Cursor', /(?:^|[^a-z])(?:composer|auto)(?![a-z])/i],
-    ['anthropic', 'Anthropic', /(?:^|[^a-z])(?:claude|fable|opus|sonnet|haiku)(?![a-z])/i],
+    ['anthropic', 'Anthropic', /(?:^|[^a-z])(?:claude|mythos|fable|opus|sonnet|haiku)(?![a-z])/i],
     ['openai', 'OpenAI', /(?:^|[^a-z])(?:openai|gpt|codex|o[134]|astra|sol|terra|luna)(?![a-z])/i],
     ['google', 'Google', /(?:^|[^a-z])(?:google|gemini)(?![a-z])/i],
     ['xai', 'xAI', /(?:^|[^a-z])(?:xai|grok)(?![a-z])/i],
@@ -680,7 +680,7 @@ export function modelDisplayName(model: string | null | undefined): string {
   if (!model) return '모델 미정';
   const names: Record<string, string> = { claude: 'Claude', gpt: 'GPT', glm: 'GLM', grok: 'Grok', composer: 'Composer', gemini: 'Gemini',
     muse: 'Muse', deepseek: 'DeepSeek', kimi: 'Kimi', qwen: 'Qwen', minimax: 'MiniMax', auto: 'Auto', smart: 'Smart',
-    opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku', fable: 'Fable', codex: 'Codex', astra: 'Astra', sol: 'Sol', terra: 'Terra', luna: 'Luna' };
+    opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku', fable: 'Fable', mythos: 'Mythos', codex: 'Codex', astra: 'Astra', sol: 'Sol', terra: 'Terra', luna: 'Luna' };
   return model.replace(/\[.*\]$/, '').trim().replace(/(\d{1,2})-(?=\d{1,2}(?:-|$))/g, '$1.')
     .split(/[-\s]+/).map(part => names[part.toLowerCase()] ?? (/^[a-z]/i.test(part) ? part[0].toUpperCase() + part.slice(1) : part)).join(' ');
 }
@@ -701,8 +701,8 @@ export function cursorModelGroups(rows: ModelRow[], party: string, query = '') {
 }
 // ---- the model list ----
 export type CatalogModel = { id: string; name: string; family: string; window: number; main: boolean; efforts?: string[]; images?: boolean };
-export type ModelRow = { value: string; label: string; family: string; id: string; oneM: boolean; main: boolean; version: number[] };
-const ALIASES = ['opus', 'sonnet', 'haiku'], FAMILY_ORDER = ['fable', 'opus', 'sonnet', 'haiku'];
+export type ModelRow = { value: string; label: string; family: string; id: string; oneM: boolean; main: boolean; version: number[]; cvp: boolean };
+const ALIASES = ['opus', 'sonnet', 'haiku'], FAMILY_ORDER = ['mythos', 'fable', 'opus', 'sonnet', 'haiku'];
 export const modelVersion = (name: string) => (/(\d+(?:\.\d+)*)/.exec(name)?.[1] ?? '0').split('.').map(Number);
 const compareVersion = (a: number[], b: number[]) => { for (let i = 0; i < Math.max(a.length, b.length); i++) { const diff = (b[i] ?? 0) - (a[i] ?? 0); if (diff) return diff; } return 0; };
 const familyRank = (family: string) => { const at = FAMILY_ORDER.indexOf(family); return at < 0 ? FAMILY_ORDER.length : at; };
@@ -717,17 +717,25 @@ export function needsExplicit1mRow(family: string, version: number[]): boolean {
   if (family === 'sonnet') return versionAtLeast(version, [4, 6]) && versionBelow(version, [5, 0]);
   return false;
 }
-// One row per model, plus a "(1M)" row right behind Opus/Sonnet only when `[1m]` is still required (so Opus sits with Opus). Fable always comes
+// CVP (Cyber Verification Program): Anthropic documents no API or model-list field that says an account is enrolled (only the Verification Portal / Console settings show it),
+// so the one observable sign is the account's own model list offering a Mythos model, which only CVP-enrolled accounts reach. Only then the models CVP covers
+// (every Mythos, Opus and Sonnet from 5.5 on; Anthropic's CVP pages, checked 2026-12-07) carry the CVP tag. Rows from other providers have no `family`, so they never match.
+export const cvpActive = (catalog: CatalogModel[]) => catalog.some(model => model.family === 'mythos');
+const cvpCovered = (family: string, version: number[]) => family === 'mythos' || ((family === 'opus' || family === 'sonnet') && versionAtLeast(version, [5, 5]));
+// Mythos sits above Fable, Fable above the rest.
+const topRank = (family: string) => family === 'mythos' ? 0 : family === 'fable' ? 1 : 2;
+// One row per model, plus a "(1M)" row right behind Opus/Sonnet only when `[1m]` is still required (so Opus sits with Opus). Mythos and then Fable always come
 // first; the rest are newest version first (5.5 before 5.4), then the family, then the plain row before its 1M row. A row's value is what `--model` gets: the alias when it points at this
 // very model (so the choice keeps following "latest"), else the full id.
 export function modelRows(catalog: CatalogModel[], aliases: Record<string, string>): ModelRow[] {
+  const cvp = cvpActive(catalog);
   const rows = catalog.flatMap(model => {
     const alias = ALIASES.find(name => aliases[name] === model.id), value = alias ?? model.id, label = modelDisplayName(model.name);
     const version = modelVersion(model.name);
-    const base: ModelRow = { value, label, family: model.family, id: model.id, oneM: false, main: model.main, version };
+    const base: ModelRow = { value, label, family: model.family, id: model.id, oneM: false, main: model.main, version, cvp: cvp && cvpCovered(model.family, version) };
     return needsExplicit1mRow(model.family, version) ? [base, { ...base, value: `${value}[1m]`, label: `${label} (1M)`, oneM: true }] : [base];
   });
-  return rows.sort((a, b) => Number(b.family === 'fable') - Number(a.family === 'fable') || compareVersion(a.version, b.version) || familyRank(a.family) - familyRank(b.family) || codexFamilyRank(a) - codexFamilyRank(b) || a.family.localeCompare(b.family) || Number(a.oneM) - Number(b.oneM));
+  return rows.sort((a, b) => topRank(a.family) - topRank(b.family) || compareVersion(a.version, b.version) || familyRank(a.family) - familyRank(b.family) || codexFamilyRank(a) - codexFamilyRank(b) || a.family.localeCompare(b.family) || Number(a.oneM) - Number(b.oneM));
 }
 const rowNewestFirst = (a: ModelRow, b: ModelRow) => compareVersion(a.version, b.version) || familyRank(a.family) - familyRank(b.family) || Number(a.oneM) - Number(b.oneM) || a.label.localeCompare(b.label);
 const pickTopPerGroup = (rows: ModelRow[], group: (row: ModelRow) => string, keepAll?: (row: ModelRow) => boolean) => {
@@ -797,7 +805,7 @@ export function shortModel(model: string | null): string {
   const gpt = /^gpt-(\d+(?:\.\d+)?)-(astra|sol|terra|luna)(?=$|[\[-])/i.exec(model);
   if (gpt) return `GPT ${gpt[1]} ${gpt[2][0].toUpperCase()}${gpt[2].slice(1).toLowerCase()}${million}`;
   if (/^gpt-\d/i.test(model)) return modelDisplayName(model) + million; // gpt-6, gpt-6.1-codex …: no codename, still not shown raw
-  const match = /(?:^|[^a-z])(fable|opus|sonnet|haiku|astra|sol|terra|luna)(?:-(\d{1,2})(?!\d)(?:-(\d{1,2})(?!\d))?)?/i.exec(model);
+  const match = /(?:^|[^a-z])(mythos|fable|opus|sonnet|haiku|astra|sol|terra|luna)(?:-(\d{1,2})(?!\d)(?:-(\d{1,2})(?!\d))?)?/i.exec(model);
   if (!match) return model.replace(/^claude-/, '').replace(/-\d{8}$/, '').replace(/\[1m\]$/i, '') + million;
   return `${match[1][0].toUpperCase()}${match[1].slice(1).toLowerCase()}${match[2] ? ` ${match[2]}${match[3] ? `.${match[3]}` : ''}` : ''}${million}`;
 }

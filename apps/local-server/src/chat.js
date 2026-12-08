@@ -836,8 +836,14 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     emit({ kind: 'plan_flow', phase: 'auto', tool: event.tool, plan: String(event.input.plan).trim(), mode: mode ?? state.permissionMode });
   }
   function handleEvent(event) {
-      // The plan windows of a turn, for the usage reading of this chat's account only: neither stored nor shown.
-      if (event.kind === 'windows') { try { onWindows?.(event.unified, meta.account); } catch { /* a reading is never worth a turn */ } return; }
+      // Feed the account meter directly without appending the provider event to the conversation.
+      if (event.kind === 'windows') {
+        if (!state.apiKey) {
+          const dir = agent === 'claude' ? configDirOf() : codexDirOf();
+          try { onWindows?.(event.unified ?? event.rateLimits, meta.account, dir); } catch { /* a reading is never worth a turn */ }
+        }
+        return;
+      }
       if (event.kind === 'peer_message') { recordPeerMessage(event); return; }
       if (event.kind === 'codex_user_echo') {
         if (event.clientId) { applySteer(event.clientId); return; }
@@ -2414,6 +2420,43 @@ export async function fetchApiModelCatalog({ apiKey, baseURL, timeoutMs = 10_000
 // Every model the CLI offers right now. The CLI keeps its own catalog (fetched with the user's login, refreshed about hourly while it runs) in
 // ~/.claude/cache/model-catalog/*-cc.json; only the model list is read from the newest one: id, name, family, context window. Nothing else in the
 // file (and no credential) is used. [] when the CLI has no catalog yet or its format changed.
+// The newest catalog file's own clock: when it was fetched and when it goes stale (the CLI fetches a new one when it starts after that, and about hourly while it runs).
+// null when there is no catalog file at all.
+export async function catalogClock(home = os.homedir()) {
+  let best = null;
+  for (const file of await readCatalogFiles(path.join(home, '.claude', 'cache', 'model-catalog'))) {
+    if (!Array.isArray(file?.catalog?.config?.models)) continue;
+    const fetchedAt = Number(file.fetchedAt);
+    if (fetchedAt > (best?.fetchedAt ?? 0)) best = { fetchedAt, staleAt: Number(file.staleAt) || 0 };
+  }
+  return best;
+}
+// The CLI only refreshes its catalog while it runs, so a model the account gained since (Mythos after a CVP approval) stays missing from the picker until some chat or
+// terminal happens to start the CLI. This starts the same helper child as probeInit (`-p /cost`: no model call) when the newest catalog is stale, waits until the file
+// is rewritten (or the child ends, or `waitMs` is up) and stops it. Nothing is done when the file is still fresh, or when there is none (no CLI has run yet, so nothing
+// to refresh). Resolves { status: 'fresh' | 'missing' | 'refreshed' | 'unchanged' | 'failed' }; never throws.
+export async function refreshModelCatalog({ home = os.homedir(), env = {}, cwd = os.tmpdir(), executable = 'claude', spawnProcess = spawnAgent, now = Date.now, waitMs = 30_000, pollMs = 500 } = {}) {
+  try {
+    const before = await catalogClock(home);
+    if (!before) return { status: 'missing' };
+    if (before.staleAt > now()) return { status: 'fresh' };
+    let proc, ended = false;
+    try {
+      proc = spawnProcess(executable, ['-p', '/cost', '--output-format', 'stream-json', '--verbose', '--no-session-persistence'],
+        { cwd, env: { ...process.env, ...(typeof env === 'function' ? env() : env), NO_COLOR: '1' }, shell: false, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] });
+    } catch { return { status: 'failed' }; }
+    proc.once('error', () => { ended = true; }); proc.once('close', () => { ended = true; });
+    let after = before;
+    for (const deadline = Date.now() + waitMs; Date.now() < deadline;) {
+      await new Promise(resolve => setTimeout(resolve, pollMs));
+      const closed = ended;
+      after = await catalogClock(home) ?? before;
+      if (after.fetchedAt > before.fetchedAt || closed) break;
+    }
+    try { killAgentTree(proc); } catch {}
+    return { status: after.fetchedAt > before.fetchedAt ? 'refreshed' : 'unchanged' };
+  } catch { return { status: 'failed' }; }
+}
 export async function readModelCatalog(home = os.homedir()) {
   const dir = path.join(home, '.claude', 'cache', 'model-catalog');
   let best = null;

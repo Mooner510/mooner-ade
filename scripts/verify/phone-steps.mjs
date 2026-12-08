@@ -19,7 +19,7 @@ async function apk({ argv, where }) {
   const need = argv.includes('--rebuild') || !existsSync(apkFile) || built?.hubUrl !== m.hubUrl || built?.webapps !== webapps;
   if (need && !argv.includes('--no-build')) {
     // The web UI of the app is reused when its dist exists (a plain -PskipWebUi build); --web builds it first.
-    const skipWeb = existsSync(join(webapps, 'apps/ade/web/dist/index.html')) && !argv.includes('--web');
+    const skipWeb = existsSync(join(webapps, 'apps/ade/web/dist/web/index.html')) && !argv.includes('--web');
     const args = [...(skipWeb ? ['-PskipWebUi'] : []), '--offline', 'assembleDebug', `-PhubUrl=${m.hubUrl}`];
     const logFile = join(dir, 'gradle.log');
     log(`APK 빌드: gradlew ${args.join(' ')}  (로그: ${logFile})`);
@@ -89,8 +89,10 @@ async function pair({ argv }) {
   const m = needRig(), adb = adbTool(), ade = adeClient(m), plugins = ade.plugins;
   ensureReverse(m, adb);
   const control = !argv.includes('--view');
-  if ((await plugins.view()).lists?.[0]?.items?.length) { log('PC 쪽에 이미 페어링된 기기가 있습니다. 다시 하려면 down 뒤 up.'); return; }
-  if (!await plugins.info('pairing')) await ade.api('verify/plugins/action', { args: [m.plugin.id, control ? 'pair-control' : 'pair-view', {}] });
+  const view = await plugins.view();
+  if (view.lists?.[0]?.items?.length) { log('PC 쪽에 이미 페어링된 기기가 있습니다. 다시 하려면 down 뒤 up.'); return; }
+  const sharedPairLink = view.actions.some(action => action.id === 'pair');
+  if (!await plugins.info('pairing')) await ade.api('verify/plugins/action', { args: [m.plugin.id, sharedPairLink ? 'pair' : control ? 'pair-control' : 'pair-view', {}] });
   const uri = await until(() => plugins.info('pairing'), 10000, 200), hostPrint = await plugins.info('hostKey');
   log(`페어링 링크: ${uri.replace(/&t=[^&]+/, '&t=…')}  (PC 키 지문 ${hostPrint})`);
   adb.start();
@@ -112,29 +114,40 @@ async function pair({ argv }) {
   await page.waitFor('document.body.innerText.includes("페어링했습니다")', 30000, '페어링 완료 표시');
   adb.screencap('pair-2-done');
   await page.tap('button', '확인');
+  if (sharedPairLink && control) {
+    const device = (await plugins.view()).lists[0].items[0];
+    await plugins.actionWithDialog('scope-control', {}, device.id);
+  }
   log(`페어링 완료: ${JSON.stringify((await plugins.view()).lists[0].items.map(i => [i.label, i.detail]))}`);
   page.close();
 }
 
-// Opens the paired PC from the app's PC list (the card), which connects through the Hub and the plugin and starts RemoteUiActivity with the PC's own UI.
+// Opens the paired PC through the plugin. The app's main WebView stays mounted behind the PC screen.
 export async function open() {
   const m = needRig(), adb = adbTool();
   ensureReverse(m, adb);
-  // Already showing the PC: leave it alone (starting MainActivity again would close the activity above it, it is a singleTask).
-  if (!adb.focus().includes('RemoteUiActivity')) {
+  const legacy = adb.focus().includes('RemoteUiActivity');
+  if (!legacy) {
     adb.start();
     const page = await mainPage(adb, 30000);
-    await page.waitFor('document.querySelector("#root")?.children.length > 0', 30000);
-    await tabTo(page, 'PC');
-    await page.waitFor('document.querySelector(".card-main")', 20000, 'PC 카드');
-    log(`PC 카드: ${(await page.ev('return document.querySelector(".card-name")?.textContent')) ?? ''} → 탭`);
-    await page.tap('button.card-main');
-    page.close();
+    try {
+      await page.waitFor('document.querySelector("#root")?.children.length > 0', 30000);
+      if (await page.ev('return document.documentElement.dataset.remoteCover !== "1"')) {
+        const pcList = adb.uiNodes().find(node => node.text === 'PC 목록' && node.y < adb.size().height / 5);
+        if (pcList) adb.tapPx(pcList.x, pcList.y);
+        else await tabTo(page, 'PC');
+        await page.waitFor('[...document.querySelectorAll("button.card-main")].some(card => card.getClientRects().length)', 20000, 'PC 카드');
+        log(`PC 카드: ${(await page.ev('return document.querySelector(".card-name")?.textContent')) ?? ''} → 탭`);
+        await page.ev('document.querySelector("button.card-main").click()');
+      }
+    } finally {
+      page.close();
+    }
   }
   const remote = await findPage(adb, isRemote, 90000);
   await remote.waitFor('document.documentElement.dataset.remote', 30000, 'data-remote');
-  await remote.waitFor('document.querySelector(".shell, .welcome, .projects, main, #root > *")', 60000, 'PC 화면');
-  log(`RemoteUiActivity: ${remote.url.split('#')[0]} remote=${await remote.ev('return document.documentElement.dataset.remote + "/" + document.documentElement.dataset.remoteClient')}`);
+  await remote.waitFor('document.querySelector(".welcome, .boot-error, .app:not(.loading):not([hidden]), .open-failed, .ws-stack > :not(.app):not([hidden]):not(:empty)")', 60000, 'PC 화면');
+  log(`PC 화면: ${remote.url.split('#')[0]} remote=${await remote.ev('return document.documentElement.dataset.remote + "/" + document.documentElement.dataset.remoteClient')}`);
   return remote;
 }
 
@@ -155,9 +168,15 @@ export async function signOutApp(m, say = log) {
   const page = await mainPage(adb, 20000);
   await page.waitFor('document.querySelector("#root")?.children.length > 0', 20000);
   if (!await signedIn(page)) { say('폰 앱은 이미 로그아웃 상태입니다.'); return page.close(); }
-  await tabTo(page, '설정');
-  await page.tap('button', '로그아웃'); await sleep(400);
-  await page.tap('button', '한 번 더 눌러 로그아웃');
+  if (await page.ev('return document.documentElement.dataset.remoteCover === "1"')) {
+    adb.uiTap(node => node.text === 'PC 목록');
+    await page.waitFor('document.documentElement.dataset.remoteCover !== "1"');
+  }
+  // The native switcher can shift the WebView during cleanup, so use its DOM controls directly.
+  const click = (selector, label) => page.ev(`const button = [...document.querySelectorAll(${JSON.stringify(selector)})].find(b => b.textContent.trim() === ${JSON.stringify(label)} && b.getClientRects().length); if (!button) return false; button.click(); return true;`);
+  await until(() => click('nav.bottom-nav button', '설정'), 10000, 250);
+  await until(() => click('button', '로그아웃'), 10000, 250);
+  await until(() => click('button', '한 번 더 눌러 로그아웃'), 10000, 250);
   await page.waitFor(`![...document.querySelectorAll('nav.bottom-nav button')].some(b => b.textContent.trim() === 'PC')`, 20000, '로그아웃 완료');
   say('폰 앱 로그아웃 완료(Hub에서 이 폰 삭제, 키·페어링 삭제).');
   page.close();

@@ -1,4 +1,4 @@
-import { appKey, appKeyInTerminal, appKeysOf, keyBelongsToField, keyPlace, matches, showAppKey, withKey } from './shortcuts';
+import { appKey, appKeyInTerminal, appKeysOf, keyBelongsToField, keyPlace, matches, showAppKey, tabCloseBypassKey, withKey } from './shortcuts';
 export { matches } from './shortcuts';
 import { openSettingsSection } from './app-events';
 import { sections, type Section } from './settings-sections';
@@ -44,7 +44,7 @@ import { StatusMore, StatusSlot, useStatusFit } from './StatusFit';
 import { useBarFit } from './use-bar-fit';
 import { statusLabels } from './status-labels';
 import { aiContext, bytesToBase64, pendingReviewCount, progressNews } from './feedback-model';
-import { can, clipboardShare, dataSaver, isRemote, readOnly, remoteClient } from './transport';
+import { phoneScreenReady, can, clipboardShare, dataSaver, isRemote, readOnly, remoteClient } from './transport';
 import { openUsageReview } from './usage-review-open';
 import { setDrawer, useKeyboardOpen, useMobile } from './mobile';
 import { canCapture, endCapture, ensureDraft, feedbackCall, openFeedback, requestCapture, useFeedback } from './feedback-store';
@@ -60,7 +60,8 @@ import { WorktreeManager, WorktreeMergeNotice, type MergeResult, type WorktreeMe
 import { worktreeBadge, worktreeMark, worktreeNeedsAttention, worktreeOf, type WorktreeInfo, type WorktreeMark } from './chat-worktree.ts';
 
 // The app shell owns the single websocket; each open project subscribes to it and receives only its own messages.
-export type Hub = { subscribe(projectId: string, handler: (message: any) => void): () => void; send(message: object): boolean };
+export type TerminalCursors = Record<string, { stream: string; offset: number }>;
+export type Hub = { subscribe(projectId: string, handler: (message: any) => void, cursors?: () => TerminalCursors): () => void; send(message: object): boolean };
 // looking: the user is on that very pane; inWindow: the user is in this ADE window at all (another pane, tab or project of it), where the sidebar and the tab
 // already show it, so no OS banner is needed.
 export type AgentAlert = { kind: AgentEventKind; agent: Agent; tabId: string; paneId: string; name: string; looking?: boolean; inWindow?: boolean };
@@ -68,8 +69,8 @@ export type PaneInfo = { id: string; label: string; kind: 'terminal' | 'editor' 
 export type TabInfo = { id: string; label: string; kind?: 'chat' | 'launcher'; count: number; panes: PaneInfo[]; agent?: Agent; attention: boolean; asking: boolean; working: boolean; cache?: ClaudeCache; worktree?: WorktreeMark; account?: string };
 export type WorkspaceStatus = { id: string; name: string; loaded: boolean; attention: number; tabs: TabInfo[]; activeTab: string };
 // The shell lists every project's tabs in its sidebar, so a project exposes them here instead of drawing its own tab strip.
-// `forceAsk`: the sidebar X and Delete on a sidebar row always confirm. Shortcuts, middle-click and the pane's own close button still follow the confirm settings.
-export type WorkspaceHandle = { requestClose(forceAsk?: boolean): Promise<boolean>; pickFile(): void; selectTab(id: string): void; selectPane(tabId: string, paneId: string): void; closePane(paneId: string, forceAsk?: boolean): void; moveTab(id: string, targetId: string, after: boolean): void; mergeTabs(id: string, targetId: string): void; movePane(tabId: string, paneId: string, targetId: string | undefined, mode: 'before' | 'after' | 'merge'): void; closeTab(id: string, forceAsk?: boolean): void; newTab(): void; renameTab(id: string): void; launcher(): void;
+// `forceAsk` is for explicit project and pane controls. Tab controls confirm by default and pass `skipConfirmation` for the modifier shortcut.
+export type WorkspaceHandle = { requestClose(forceAsk?: boolean): Promise<boolean>; pickFile(): void; selectTab(id: string): void; selectPane(tabId: string, paneId: string): void; closePane(paneId: string, forceAsk?: boolean): void; moveTab(id: string, targetId: string, after: boolean): void; mergeTabs(id: string, targetId: string): void; movePane(tabId: string, paneId: string, targetId: string | undefined, mode: 'before' | 'after' | 'merge'): void; closeTab(id: string, skipConfirmation?: boolean): void; newTab(): void; renameTab(id: string): void; launcher(): void;
   // Selects a tab (and one of its panes) and moves the keyboard into it: the next-attention key and the palette's tab search.
   reveal(tabId: string, paneId?: string): void;
   // A plugin's notice about a chat or terminal: open it (false when this project has no such pane) / mark it as needing the person until they focus it.
@@ -413,6 +414,13 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   // The question is drawn on document.body, so a project that is not on screen can still ask. Name that project when it is not the one being viewed.
   const projectLabel = () => basename((refs.project.current?.root ?? root).replace(/\\/g, '/'));
   const askClose = (message: string) => ask.confirm(refs.active.current ? message : `‘${projectLabel()}’ — ${message}`);
+  const tabCloseNote = () => {
+    const keys = tabCloseBypassKey(refs.commands.current);
+    const shortcut = keys && showAppKey({ closeTab: keys }, 'closeTab', mac);
+    const action = shortcut ? `Shift를 누른 채 닫기 버튼을 클릭하거나 ${shortcut} 키를 누르면` : 'Shift를 누른 채 닫기 버튼을 클릭하면';
+    return `${action} 닫기 확인을 건너뜁니다.`;
+  };
+  const askTabClose = (message: string) => askClose(`${message}\n${tabCloseNote()}`);
   const pick = (title: string, items: QuickItem[]) => new Promise<string | null>(resolve => openQuick({ kind: 'pick', title, items, resolve }));
   // A link or a colour chip clicked in a terminal or a chat (orchestration/chips.ts). Only the visible project answers.
   useLinkChips(() => refs.active.current, pick);
@@ -686,7 +694,7 @@ ${where}`, [
       commitTabs(next);
     },
     openPane: id => !!tabOf(id) && focusCommandTarget(id), flagPane: noticePane,
-    selectPane: (tabId, paneId) => { selectTab(tabId); setFocusLeaf(paneId); recordFocusedFile(); }, closeTab: (id, forceAsk) => run(() => closePaneTab(id, forceAsk)), newTab: () => run(() => newTab()), renameTab: id => run(() => renamePaneTab(id)), launcher: () => run(() => pickLauncher('tab')),
+    selectPane: (tabId, paneId) => { selectTab(tabId); setFocusLeaf(paneId); recordFocusedFile(); }, closeTab: (id, skipConfirmation) => run(() => closePaneTab(id, skipConfirmation)), newTab: () => run(() => newTab()), renameTab: id => run(() => renamePaneTab(id)), launcher: () => run(() => pickLauncher('tab')),
     async requestClose(forceAsk = false) {
       const projectId = refs.project.current?.id; if (!projectId) return true; // not loaded yet: nothing runs, and this branch never draws the confirm dialog
       if ([...mergeJobs.current.values()].some(job => worktreeMergeRunning(job.id))) return false;
@@ -912,7 +920,16 @@ ${where}`, [
   };
   useEffect(() => {
     if (!project?.id) return;
-    return hub.subscribe(project.id, message => refs.onMessage.current(message));
+    return hub.subscribe(project.id, message => refs.onMessage.current(message), () => {
+      const cursors: TerminalCursors = Object.create(null);
+      let count = 0;
+      for (const [id, held] of bus.current.buffers) {
+        if (held.lazy || !held.stream || typeof held.offset !== 'number') continue;
+        cursors[id] = { stream: held.stream, offset: held.offset };
+        if (++count === 64) break; // The remote plugin accepts at most 64 cursors per subscription.
+      }
+      return cursors;
+    });
   }, [project?.id, hub]);
 
   // ---- persistence and background refresh ----
@@ -1172,9 +1189,9 @@ ${where}`, [
     } finally { switchingChats.current.delete(id); }
   }
   // Closing a chat ends its child process and keeps the transcript for /resume.
-  async function closeChat(id: string, forceAsk = false) {
+  async function closeChat(id: string, { forceAsk = false, fromTab = false } = {}) {
     if (worktreeMergeRunning(id)) return;
-    // A background subagent is always asked about: closing ends it silently otherwise. Sidebar X also asks before an idle chat disappears.
+    // Closing a chat pane with a background subagent asks even when the setting is off.
     const question = bgChats.current.has(id) ? '백그라운드 작업이 실행 중인 채팅을 닫을까요? 작업이 종료됩니다.' : working.has(id) && (forceAsk || settingsRef.current.confirmCloseChat) ? '응답 중인 채팅을 닫을까요? 진행 중인 작업이 중단됩니다.' : forceAsk ? '이 채팅을 닫을까요?' : '';
     // Nothing to ask and no worktree in its last state: the pane goes at once and the server ends the chat behind it (on a phone the close and the
     // worktree check are two round trips to the PC, and ending the child takes up to seconds).
@@ -1187,7 +1204,7 @@ ${where}`, [
       await call('chat/close', { id }).catch(report);
       return;
     }
-    if (!(await keepWorktreeOnClose(id, question))) return;
+    if (!(await keepWorktreeOnClose(id, question, fromTab))) return;
     await finishChatClose(id);
   }
   async function finishChatClose(id: string) {
@@ -1253,9 +1270,9 @@ ${where}`, [
     if (!cached) noteWorktree(id, info);
     return { info: info?.status?.exists === false ? null : info, closed };
   }
-  async function keepWorktreeOnClose(id: string, question: string) {
+  async function keepWorktreeOnClose(id: string, question: string, fromTab: boolean) {
     const { info: kept, closed } = await readClosingWorktree(id, true);
-    if (!kept || (!kept.managed && !worktreeNeedsAttention(kept.status))) return !question || askClose(question);
+    if (!kept || (!kept.managed && !worktreeNeedsAttention(kept.status))) return !question || (fromTab ? askTabClose(question) : askClose(question));
     const { status } = kept;
     const ahead = status?.ahead ?? 0, dirty = status?.dirty ?? 0;
     const needsAttention = worktreeNeedsAttention(status);
@@ -1267,7 +1284,8 @@ ${where}`, [
       !work && (status ? (needsAttention || status.merged) && `${badge.title.split('\n').at(-1)}.` : '현재 Git 상태를 확인하지 못했습니다.'),
       '닫아도 worktree와 브랜치는 남고, 다시 열거나 ‘채팅 worktree 관리’에서 정리할 수 있습니다.'
     ].filter(Boolean).join(' ');
-    const choice = await pick(question ? `${detail}\n${question}` : detail, [
+    const title = [detail, question, fromTab && tabCloseNote()].filter(Boolean).join('\n');
+    const choice = await pick(title, [
       { id: 'keep', label: '닫기 (worktree는 남김)', icon: 'x' },
       ...(needsAttention && can('chat/worktree/merge') ? [{ id: 'merge', label: '원본으로 합치고 닫기…', icon: 'merge' as const }] : []),
       ...(!needsAttention && !closed && kept.managed && idle && can('chat/worktree/remove') ? [{ id: 'release', label: 'worktree 해제하고 닫기', icon: 'trash' as const }] : []),
@@ -1308,7 +1326,7 @@ ${where}`, [
   }
   async function closeTerminal(id: string, forceAsk = false) {
     const leaf = findLeaf(treeOf(id), id);
-    if (leaf?.kind === 'chat') return closeChat(id, forceAsk);
+    if (leaf?.kind === 'chat') return closeChat(id, { forceAsk });
     if (leaf?.kind === 'editor') {
       if (leaf.pinned?.length) return refusePinnedClose(leaf.id, leaf.pinned[0]);
       if (forceAsk && !(await askClose('이 편집기를 닫을까요?'))) return;
@@ -1323,28 +1341,33 @@ ${where}`, [
     removeTerminalPane(id);
     await refresh();
   }
-  async function closePaneTab(tabId: string, forceAsk = false) {
+  async function closePaneTab(tabId: string, skipConfirmation = false) {
     const tab = refs.paneTabs.current.find(item => item.id === tabId); if (!tab) return;
-    const held = leafList(tab.pane).find(leaf => leaf.pinned?.length); if (held) return refusePinnedClose(held.id, held.pinned![0]);
-    if (leafList(tab.pane).some(leaf => leaf.kind === 'chat' && worktreeMergeRunning(leaf.id))) return;
-    if (tab.pane && isLeaf(tab.pane) && tab.pane.kind === 'chat') return closeChat(tab.pane.id, forceAsk || settingsRef.current.confirmCloseChat);
-    if (!(await saveBeforeClose(leafList(tab.pane).flatMap(leaf => leaf.tabs ?? [])))) return;
-    const running = leafList(tab.pane).filter(leaf => leaf.kind !== 'editor' && refs.project.current?.terminals.some(terminal => terminal.id === leaf.id && !terminal.exited));
-    const chats = leafList(tab.pane).filter(leaf => leaf.kind === 'chat');
-    // Chats with work left in their worktree: one question for the tab (the worktrees stay; the palette lists them).
-    const worktreeStatuses = await Promise.all(chats.map(leaf => readClosingWorktree(leaf.id, true)));
-    const unmerged = worktreeStatuses.flatMap(({ info }) => info && worktreeNeedsAttention(info.status) ? [info.branch] : []);
-    if (unmerged.length && !(await askClose(`이 탭의 채팅 ${unmerged.length}개의 worktree에 확인할 작업이 있습니다(${unmerged.join(', ')}). 닫아도 worktree와 브랜치는 남고 ‘채팅 worktree 관리’에서 정리할 수 있습니다. 닫을까요?`))) return;
-    // Busy: answering, waiting for an approval, or running a background subagent. Background work is asked about whatever the setting says.
-    const busy = chats.filter(leaf => working.has(leaf.id) || bgChats.current.has(leaf.id)).length, background = chats.some(leaf => bgChats.current.has(leaf.id));
-    if (forceAsk || (running.length && settingsRef.current.confirmClose) || (chats.length && settingsRef.current.confirmCloseChat) || background) {
-      const closing = [running.length && `실행 중인 터미널 ${running.length}개`, chats.length && `채팅 ${chats.length}개`].filter(Boolean).join('와 ');
-      const detail = [busy && `응답 중이거나 백그라운드 작업이 있는 채팅 ${busy}개는 작업이 중단됩니다.`, chats.length && '닫은 채팅은 /resume으로 다시 열 수 있습니다.'].filter(Boolean).join(' ');
-      const head = `‘${tabLabel(tab)}’ 탭을 닫을까요?`;
-      if (!(await askClose(closing ? `${head} ${closing}가 닫힙니다.${detail ? ` ${detail}` : ''}` : head))) return;
+    const panes = leafList(tab.pane);
+    const held = panes.find(leaf => leaf.pinned?.length); if (held) return refusePinnedClose(held.id, held.pinned![0]);
+    const chats = panes.filter(leaf => leaf.kind === 'chat');
+    if (chats.some(leaf => worktreeMergeRunning(leaf.id))) return;
+    if (tab.pane && isLeaf(tab.pane) && tab.pane.kind === 'chat') {
+      return skipConfirmation ? finishChatClose(tab.pane.id) : closeChat(tab.pane.id, { forceAsk: true, fromTab: true });
     }
-    for (const leaf of leafList(tab.pane)) if (leaf.kind === 'chat') { await call('chat/close', { id: leaf.id }).catch(report); chatBus.current.delete(leaf.id); chatPrev.current.delete(leaf.id); }
-    for (const leaf of leafList(tab.pane)) if (leaf.kind !== 'editor' && refs.project.current?.terminals.some(terminal => terminal.id === leaf.id)) await call('terminal/close', { id: leaf.id });
+    if (!skipConfirmation) {
+      const terminals = refs.project.current?.terminals;
+      const running = panes.filter(leaf => leaf.kind !== 'editor' && terminals?.some(terminal => terminal.id === leaf.id && !terminal.exited)).length;
+      const worktreeStatuses = await Promise.all(chats.map(leaf => readClosingWorktree(leaf.id, true)));
+      const unmerged = worktreeStatuses.flatMap(({ info }) => info && worktreeNeedsAttention(info.status) ? [info.branch] : []);
+      const busy = chats.filter(leaf => working.has(leaf.id) || bgChats.current.has(leaf.id)).length;
+      const closing = [running && `실행 중인 터미널 ${running}개`, chats.length && `채팅 ${chats.length}개`].filter(Boolean).join('와 ');
+      const head = `‘${tabLabel(tab)}’ 탭을 닫을까요?`;
+      const message = [head, closing && `${closing}가 닫힙니다.`,
+        busy && `응답 중이거나 백그라운드 작업이 있는 채팅 ${busy}개는 작업이 중단됩니다.`,
+        chats.length && '닫은 채팅은 /resume으로 다시 열 수 있습니다.',
+        unmerged.length && `확인할 작업이 있는 worktree(${unmerged.join(', ')})와 브랜치는 남고 ‘채팅 worktree 관리’에서 정리할 수 있습니다.`
+      ].filter(Boolean).join(' ');
+      if (!(await askTabClose(message))) return;
+    }
+    if (!(await saveBeforeClose(panes.flatMap(leaf => leaf.tabs ?? [])))) return;
+    for (const leaf of chats) { await call('chat/close', { id: leaf.id }).catch(report); chatBus.current.delete(leaf.id); chatPrev.current.delete(leaf.id); }
+    for (const leaf of panes) if (leaf.kind !== 'editor' && refs.project.current?.terminals.some(terminal => terminal.id === leaf.id)) await call('terminal/close', { id: leaf.id });
     // The final tab stays open and empty, showing the launcher.
     if (refs.paneTabs.current.length < 2) { commitTab(tabId, null); setFocusLeaf(''); setZoom(''); await refresh(); return; }
     commitTab(tabId, null); dropEmptyTab(tabId); await refresh();
@@ -1643,15 +1666,22 @@ ${where}`, [
       if (!refs.project.current || !refs.active.current || event.isComposing) return;
       if (document.querySelector('.tour, .feedback-capture')) return; // the tutorial's practice keys must not touch real projects; a capture in progress owns the keys
       const inTerminal = event.target instanceof Element && event.target.closest('.xterm');
-      const command = refs.commands.current.find(item => item.keys && matches(item.keys, event) && (!item.when || item.when(event)));
-      if (!command) return;
+      const commands = refs.commands.current;
+      const command = commands.find(item => item.keys && matches(item.keys, event) && (!item.when || item.when(event)));
+      const bypass = !command && tabCloseBypassKey(commands);
+      const skipConfirmation = Boolean(bypass && matches(bypass, event));
+      const id = skipConfirmation ? 'closeTab' : command?.id;
+      if (!id) return;
       // A dialog keeps the keys to itself, except the feedback capture, which is how a dialog gets into a screenshot.
-      if ((document.querySelector('dialog[open]') || document.querySelector('.quick')) && command.id !== 'feedbackCapture') return;
+      if ((document.querySelector('dialog[open]') || document.querySelector('.quick')) && id !== 'feedbackCapture') return;
       // In a terminal, plain Ctrl+key stays with the shell unless the key is meant to work there or the user said so (settings.termKeys, per key).
-      if (inTerminal && !appKeyInTerminal(settingsRef.current, command.id, event)) return;
+      if (inTerminal && !appKeyInTerminal(settingsRef.current, id, event)) return;
       // In the editor (and in any text field on macOS) a plain Ctrl+letter is the field's own key, e.g. Monaco's Ctrl+D.
       if (!inTerminal && keyBelongsToField(event, keyPlace(event.target), mac)) return;
-      event.preventDefault(); event.stopPropagation(); run(async () => command.run());
+      event.preventDefault(); event.stopPropagation();
+      if (id === 'closeTab' && event.repeat) return;
+      if (skipConfirmation) run(() => closePaneTab(refs.activeTab.current, true));
+      else if (command) run(async () => command.run());
     };
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
@@ -1666,6 +1696,8 @@ ${where}`, [
   // 상단 바 줄이기(use-bar-fit.ts): 창 버튼 밑으로 오른쪽 버튼 묶음이 넘치지 않게 한다.
   const topBar = useRef<HTMLElement>(null);
   useBarFit(topBar, !compactHeader, Boolean(project));
+  // The phone's tab strip keeps the tab in use in view (the strip scrolls sideways).
+  useEffect(() => { topBar.current?.querySelector('.m-tab.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }, [activeTab, paneTabs.length]);
   // 상태바 접기: 훅이라 아래의 `!project` 조기 반환보다 위에 둔다(프로젝트가 열려 상태바가 생기면 그때 붙는다).
   const statusBar = useRef<HTMLElement>(null), foldedStatus = useStatusFit(statusBar, statusLayout(settings).right.filter(id => settings.statusItems.includes(id)), Boolean(project));
   // The one-time cards wait their turn (notices.ts) and are drawn in the dock strip below the workspaces (main.tsx): none covers a button or another card.
@@ -1744,7 +1776,11 @@ ${where}`, [
     onAgentWorking, onAgentResolved: clearAttention, onTitle, editor: editorCtx, chat: chatCtx
   };
 
-  if (!project) return <main className="app loading" hidden={!active}><ErrorToast scope={root} active={active} />{openError && <div className="open-failed"><p>프로젝트를 열지 못했습니다: {openError}</p><button onClick={open}>다시 시도</button></div>}{quickDialog}</main>;
+  useEffect(() => {
+    if (active && (project || openError)) phoneScreenReady();
+  }, [active, project, openError]);
+
+  if (!project) return <main className="app loading" hidden={!active}><ErrorToast scope={root} active={active} />{openError && <div className="open-failed"><p>프로젝트를 열지 못했습니다: {openError}</p><button onClick={open}>다시 시도</button></div>}{!openError && remoteClient === 'phone' && <p role="status" className="remote-boot">프로젝트를 불러오는 중…</p>}{quickDialog}</main>;
 
   const noGit = project.repositories.length === 0;
   const gitRepository = project.repositories.find(repo => repo.id === gitRepositoryId);
@@ -1854,16 +1890,21 @@ ${where}`, [
   return <main className={`app ${settings.dimInactivePanes ? 'dim-inactive' : ''}`} hidden={!active}>
     <header className="tabbar" data-feedback-region="상단 바" ref={topBar} data-mobile={compactHeader || undefined}>
       {compactHeader ? <>
-        <div className="m-title">
-          <span className="m-title-name">{projectName}</span>
-          <span className="m-title-sub"><Icon name="branch" size={11} />{git.branch || '브랜치 없음'}<i aria-hidden="true">, </i>{shortPath(project.root)}</span>
-        </div>
+        {/* The two things used most stay on the bar: the sidebar button (projects and all tabs) and this project's tabs (a tap switches). */}
+        {mobile ? <button type="button" className="icon-btn bar-icon m-project" aria-label={`프로젝트와 탭 목록 (지금 ${projectName})`} onClick={() => setDrawer(true)}><Icon name="panelLeft" /></button>
+          : <div className="m-title"><span className="m-title-name">{projectName}</span></div>}
+        <nav className="m-tabs" role="tablist" aria-label="탭">
+          {(JSON.parse(tabInfo) as TabInfo[]).map(tab => <button key={tab.id} type="button" role="tab" aria-selected={tab.id === activeTab} className={`m-tab ${tab.id === activeTab ? 'on' : ''}`} data-agent={tab.agent} data-agent-state={tab.asking ? 'asking' : tab.attention ? 'attention' : tab.working ? 'working' : undefined} onClick={() => selectTab(tab.id)}>
+            <span className="folder-tab-mark" aria-hidden="true"><Icon name={tab.kind === 'launcher' ? 'plus' : tab.agent || (tab.kind === 'chat' ? 'claude' : 'terminal')} size={13} /></span>
+            <span className="m-tab-label">{tab.label}</span>
+            {tab.asking ? <span className="question-alert" role="img" aria-label="응답 필요"><Icon name="alert" size={13} /></span> : tab.attention ? <i className="attn-dot" aria-label="확인 필요" /> : tab.working ? <i className="m-working" aria-label="작업 중" /> : null}
+          </button>)}
+        </nav>
         {newTabButton}
         <button type="button" className="icon-btn bar-icon mobile-tools-toggle" aria-label="작업 메뉴" popoverTarget={mobileTools}><Icon name="menu" /></button>
-        {settingsButton}
         <nav id={mobileTools} className="menu mobile-tools" popover="auto" aria-label="작업 메뉴"
           onClickCapture={event => { if ((event.target as Element).closest('button:not(:disabled)')) event.currentTarget.hidePopover(); }}>
-          {mobile && <button type="button" className="bar-button" onClick={() => setDrawer(true)}><Icon name="panelLeft" /><span>프로젝트와 탭</span></button>}
+          <button type="button" className="bar-button" onClick={onOpenSettings}><Icon name="settings" /><span>설정{(pluginUpdates > 0 || cliUpdates > 0) && <small>{pluginUpdates > 0 ? `플러그인 업데이트 ${pluginUpdates}개` : 'CLI 업데이트 가능'}</small>}</span>{(pluginUpdates > 0 || cliUpdates > 0) && <i className="feedback-dot bar-news" aria-hidden="true" />}</button>
           <button type="button" className="bar-button" onClick={() => run(openPalette)}><Icon name="search" /><span>명령 팔레트</span></button>
           {!readOnly && <button type="button" className="bar-button" onClick={() => setMenuOpen(true)}><Icon name="plus" /><span>새 탭 종류 선택</span></button>}
           <button type="button" className="bar-button" aria-pressed={treeOpen} onClick={() => setTreeOpen(value => !value)}><Icon name="folderOpen" /><span>프로젝트 파일 트리</span></button>

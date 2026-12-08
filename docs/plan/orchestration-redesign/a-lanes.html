@@ -1,0 +1,370 @@
+<!-- 시안 A "상황판": 지금 누가 움직일 차례인가로 나눈 레인. 자체 완결 조각이라 보고서의 html 블록으로 그대로 올라간다(CSP: 스크립트·스타일 인라인만, 네트워크·이미지 없음).
+     ===== KIT 시작: 세 시안이 같은 말·같은 데이터를 쓴다. B, C는 KIT 부분(CSS 토큰, DATA, helper)을 그대로 복사한다. ===== -->
+<style>
+:where(:root) { --bg: #0c0d0f; --surface: #141518; --raised: #1b1d21; --overlay: #202227; --border: #24262b; --border-strong: #33363d; --fg: #e4e6ea; --muted: #8b9099; --faint: #616670; --accent: #5ec8e5; --accent-strong: #2fb3d6; --accent-fg: #06141a; --accent-soft: #5ec8e51f; --hover: #ffffff0d; --selected: #5ec8e526; --input: #101114; --add: #3fb950; --del: #f85149; --warn: #e3b341; --error: #f85149; --info: #58a6ff; --mono: Consolas, ui-monospace, monospace; color-scheme: dark; }
+:where(body) { margin: 0; background: var(--bg); }
+/* 위 두 줄은 이 파일을 브라우저에서 바로 열 때만 쓰이는 기본값이다(우선순위 0). 보고서 프레임이나 앱이 같은 변수를 주면 그쪽이 이긴다. */
+.stage, .stage *, .mock, .mock * { box-sizing: border-box; }
+.mock {
+  --ask: #e879ad; --done: #9bd94b; --work: var(--accent, #5ec8e5); --next: var(--warn, #e3b341); --fail: var(--error, #f85149); --rest: var(--faint, #616670);
+}
+.stage { display: flex; justify-content: center; width: 100%; }
+.mock {
+  --h: 540px; position: relative; width: 100%; height: var(--h); display: flex; flex-direction: column; overflow: hidden; container-type: inline-size; container-name: mock;
+  background: var(--bg, #0c0d0f); color: var(--fg, #e4e6ea); border: 1px solid var(--border, #24262b); border-radius: 10px;
+  font: 13px/1.5 "Inter Variable", "Noto Sans KR Variable", Inter, "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+}
+.stage[data-view=phone] .mock { width: 390px; }
+.mock button { font: inherit; height: auto; padding: 0; border: 0; background: none; color: inherit; border-radius: 0; cursor: pointer; text-align: left; transition: none; }
+.mock button:hover { background: none; }
+.mock h2, .mock h3, .mock h4, .mock p, .mock ul { margin: 0; padding: 0; }
+.mock ul { list-style: none; }
+.mock small { font-size: 11.5px; color: var(--muted, #8b9099); }
+.mock .num { font-variant-numeric: tabular-nums; }
+.mock .dim { color: var(--muted, #8b9099); }
+.mock .faint { color: var(--faint, #616670); }
+.mock .tgl { position: absolute; top: 8px; right: 10px; z-index: 20; display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--bg) 70%, transparent); border: 1px solid var(--border); }
+.mock .tgl button { padding: 2px 9px; border-radius: 6px; font-size: 11.5px; color: var(--muted); }
+.mock .tgl button[aria-pressed=true] { background: var(--selected, #5ec8e526); color: var(--fg); }
+html[data-shot] .mock .tgl { display: none; }
+/* 상태 점과 말: 일곱 가지가 전부다. 색만으로 구분하지 않도록 모양(맥박, 속이 빈 점, 체크)도 다르다. */
+.mock .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--rest); display: inline-block; }
+.mock .dot.work { background: var(--work); animation: pulse 2.4s ease-in-out infinite; }
+.mock .dot.ask { background: var(--ask); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ask) 25%, transparent); }
+.mock .dot.next { background: none; border: 2px solid var(--next); }
+.mock .dot.block, .mock .dot.fail { background: var(--fail); }
+.mock .dot.done { background: var(--done); }
+.mock .dot.rest { background: none; border: 2px solid var(--rest); }
+@keyframes pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .mock .dot.work { animation: none; } }
+.mock .pill { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 6px; font-size: 11.5px; font-weight: 500; white-space: nowrap; background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--muted); }
+.mock .pill.ask { background: color-mix(in srgb, var(--ask) 18%, transparent); color: var(--ask); }
+.mock .pill.work { background: color-mix(in srgb, var(--work) 16%, transparent); color: var(--work); }
+.mock .pill.next, .mock .pill.warn { background: color-mix(in srgb, var(--next) 16%, transparent); color: var(--next); }
+.mock .pill.block, .mock .pill.fail { background: color-mix(in srgb, var(--fail) 16%, transparent); color: var(--fail); }
+.mock .pill.done { background: color-mix(in srgb, var(--done) 16%, transparent); color: var(--done); }
+.mock .btn { display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 11px; border-radius: 7px; border: 1px solid var(--border-strong, #33363d); background: color-mix(in srgb, var(--fg) 6%, transparent); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.mock .btn:hover { background: color-mix(in srgb, var(--fg) 12%, transparent); }
+.mock .btn.pri { background: var(--accent); border-color: var(--accent); color: var(--accent-fg, #06141a); font-weight: 600; }
+.mock .btn.pri:hover { background: var(--accent-strong, #2fb3d6); }
+.mock .btn.ghost { border-color: transparent; background: none; color: var(--muted); }
+.mock .btn.ghost:hover { color: var(--fg); background: var(--hover, #ffffff0d); }
+.mock .bar { height: 5px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.mock .bar > i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.mock .bar.warn > i { background: var(--next); } .mock .bar.hot > i { background: var(--fail); }
+.mock .seg { display: flex; gap: 2px; height: 6px; }
+.mock .seg > i { flex: 1; border-radius: 2px; background: color-mix(in srgb, var(--fg) 12%, transparent); }
+.mock .seg > i.done { background: var(--done); } .mock .seg > i.doing { background: var(--work); animation: pulse 2.4s ease-in-out infinite; }
+.mock .ic { width: 14px; height: 14px; flex: none; }
+</style>
+<script>
+/* ===== KIT: 같은 가짜 데이터(러너 10개, 작업 6개). 숫자는 실제 서버가 이미 가진 값(러너 비용·턴·컨텍스트·예산, 작업 단계, 사용량 창)으로 채울 수 있다. ===== */
+const TASKS = [
+  { id: 't1', title: '오케스트레이션 UI 개편', steps: [['현황 파악', 'done'], ['정보 구조 설계', 'done'], ['시안 제작', 'doing'], ['구현', 'todo']] },
+  { id: 't2', title: '원격 알림 묶기', steps: [['이벤트 정리', 'done'], ['묶기 규칙', 'doing'], ['폰 푸시 연결', 'todo'], ['시험', 'todo']] },
+  { id: 't3', title: '릴리스 문서 정리', steps: [['변경 내역', 'done'], ['README', 'todo'], ['사용 가이드', 'todo']] },
+  { id: 't4', title: '사용량 보호 장치 PR 정리', closed: '3분 전', fresh: true, summary: 'PR #434를 열었어요. 러너 예산(기본 $20)과 사용량 70·90% 알림이 들어갔어요. 시험 실패 13개는 이전과 같은 Windows 환경 실패예요.', files: 6, add: 320, del: 45, reports: 3, shots: 2,
+    steps: [['예산 장치', 'done'], ['사용량 알림', 'done'], ['PR 정리', 'done']] },
+  { id: 't5', title: 'Windows 시험 실패 13개 조사', steps: [['실패 목록 정리', 'done'], ['원인 분류', 'doing'], ['고치기', 'todo']] },
+  { id: 't6', title: '릴리스 노트 초안', closed: '5시간 전', fresh: false, summary: '0.7.0-beta18 노트를 정리했어요.', files: 2, add: 48, del: 6, reports: 1, shots: 0, steps: [['초안', 'done']] },
+  { id: 't7', title: '0.7.0-beta19 릴리스 준비', hold: '러너 자리가 나면 바로 시작해요 (동시 러너 한도 4)', steps: [] }
+];
+const RUNNERS = [
+  { id: 'r1', name: '설계', task: 't1', proj: 'mooner-ade', model: 'Sonnet', effort: '보통', stage: 'work', now: '시안 2번의 폰 레이아웃을 그리는 중이에요', age: '8초 전', since: '12분째', turns: 6, ctx: .42, parts: [['본체 Sonnet', 1.62], ['Explore ×3 (Haiku)', .21], ['시안 검토 하위 세션 (Sonnet)', .58]], subs: 3 },
+  { id: 'r2', name: '시안', task: 't1', proj: 'mooner-ade', model: 'Sonnet', effort: '보통', stage: 'work', now: '시안 B의 작업 카드를 HTML로 만드는 중이에요', age: '3초 전', since: '9분째', turns: 4, ctx: .31, parts: [['본체 Sonnet', 1.07]], subs: 0 },
+  { id: 'r3', name: '알림', task: 't2', proj: 'mooner-ade', model: 'Sonnet', effort: '높음', stage: 'work', quiet: 9, now: '묶기 규칙 초안: 20초 안의 같은 종류 알림은 한 번에 보내요', age: '9분 전', since: '47분째', turns: 11, ctx: .63, budget: 20, parts: [['본체 Sonnet', 3.10], ['리뷰 하위 세션 ×2 (Sonnet)', 1.90], ['Explore ×2 (Haiku)', .80]], subs: 4 },
+  { id: 'r4', name: '문서', task: 't3', proj: 'mooner-ade', model: 'Haiku', effort: '보통', stage: 'next', left: 2, now: '변경 내역을 마치고 턴을 끝냈어요. README와 사용 가이드가 남았어요', age: '12분 전', since: '31분째', turns: 3, ctx: .18, parts: [['본체 Haiku', 1.12]], subs: 0 },
+  { id: 'r5', name: '시험', task: 't2', proj: 'mooner-ade', model: 'Sonnet', effort: '보통', stage: 'ask', now: '시험 결과를 올리려고 해요', age: '2분 전', since: '22분째', turns: 5, ctx: .27, parts: [['본체 Sonnet', .62], ['시험 실행 하위 세션', .30]], subs: 1,
+    ask: { tag: '승인', text: '묶기 규칙 시험을 올리려고 해요. 이 명령을 실행해도 될까요?', code: 'git push origin ade/orch-notify', actions: [['허용', 'pri'], ['이번만', ''], ['거절', '']] } },
+  { id: 'r6', name: '폰', task: 't1', proj: 'mooner-ade', model: 'Sonnet', effort: '보통', stage: 'ask', now: '질문을 남기고 기다려요', age: '5분 전', since: '18분째', turns: 4, ctx: .36, parts: [['본체 Sonnet', 2.10], ['폰 화면 확인 하위 세션', 1.20]], subs: 2,
+    ask: { tag: '질문', text: '폰 보드의 기본 보기를 무엇으로 할까요?', actions: [['러너 한 줄씩', 'pri'], ['작업 카드', ''], ['직접 입력…', '']] } },
+  { id: 'r7', name: '사용량', task: 't4', proj: 'mooner-ade', model: 'Sonnet', effort: '보통', stage: 'done', now: 'PR #434 열림', age: '3분 전', since: '1시간째', turns: 14, ctx: .55, parts: [['본체 Sonnet', 4.10], ['Explore ×4 (Haiku)', .90], ['리뷰 하위 세션 ×2 (Opus)', 2.30]], subs: 6 },
+  { id: 'r8', name: '리뷰', task: 't4', proj: 'mooner-ade', model: 'Sonnet', effort: '보통', stage: 'done', now: '검토 의견 4건, 모두 반영', age: '3분 전', since: '28분째', turns: 5, ctx: .22, parts: [['본체 Sonnet', 1.95]], subs: 0 },
+  { id: 'r9', name: '조사', task: 't5', proj: 'mooner-ade', model: 'Sonnet', effort: '높음', stage: 'block', now: '13개 중 4개는 경로 구분자 때문이고, 나머지 9개는 환경 문제로 보여요', age: '18분 전', since: '52분째', turns: 9, ctx: .58, parts: [['본체 Sonnet', 2.80], ['재현 하위 세션 ×3', 1.80]], subs: 3,
+    ask: { tag: '막힘', text: '실패 13개 중 9개는 코드가 아니라 Windows 환경 때문이에요. 이 9개까지 고쳐 볼까요, 아니면 알려진 실패로 두고 4개만 고칠까요?', actions: [['4개만 고치기', 'pri'], ['9개도 알아보기', ''], ['대화 보기', '']] } },
+  { id: 'r10', name: '정리', task: 't6', proj: 'mooner-ade', model: 'Haiku', effort: '낮음', stage: 'rest', now: '쉬는 중 · 5시간 전에 끝냈어요', age: '5시간 전', since: '', turns: 2, ctx: .08, parts: [['본체 Haiku', .60]], subs: 0 }
+];
+const ORCH = { name: 'MoonerADE 개선', model: 'Sonnet', effort: '보통', cost: 3.40, said: '시안 세 가지를 만들고 있어요. 끝나면 이 화면에서 고르실 수 있어요.' };
+const USAGE = [
+  { name: 'Claude 개인', agent: 'claude', stale: 7, windows: [['5시간', 62, '1시간 40분 뒤 초기화'], ['주간', 41, '3일 뒤']] },
+  { name: 'Codex', agent: 'codex', stale: 0, windows: [['주간', 12, '5일 뒤']] }
+];
+const NOTES = [
+  { tier: 'ask', text: '러너 2개가 확인을 기다려요 (시험, 폰)', ago: '2분 전' },
+  { tier: 'done', text: '「사용량 보호 장치 PR 정리」 끝남 · PR #434', ago: '3분 전' },
+  { tier: 'block', text: '조사 러너가 막혔어요', ago: '18분 전' },
+  { tier: 'info', text: 'Claude 5시간 창이 70%를 넘었어요', ago: '1시간 전' }
+];
+const sum = a => a.reduce((s, x) => s + x, 0), cost = r => sum(r.parts.map(p => p[1])), usd = n => '$' + n.toFixed(2);
+const task = id => TASKS.find(t => t.id === id), esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const STAGE = { ask: '내 차례', block: '막힘', work: '진행 중', next: '이어 갈 차례', done: '끝남', rest: '쉬는 중' };
+const ICON = {
+  bell: '<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3z"/><path d="M6.5 14a1.5 1.5 0 0 0 3 0"/></svg>',
+  chev: '<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg>',
+  check: '<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-6.5"/></svg>',
+  x: '<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg>'
+};
+/* ===== KIT 끝 ===== */
+</script>
+
+<style>
+/* ---- A 전용 ---- */
+.mock .shell { flex: 1; min-height: 0; display: flex; }
+.mock .side { width: 196px; flex: none; padding: 10px 8px; border-right: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 55%, var(--bg)); overflow: auto; }
+.mock .side h4 { padding: 4px 8px; font-size: 11px; font-weight: 500; letter-spacing: .04em; color: var(--faint); }
+.mock .side .it { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 8px; border-radius: 7px; color: var(--muted); }
+.mock .side .it.on { background: var(--surface); box-shadow: 0 0 0 1px var(--border-strong) inset; color: var(--fg); }
+.mock .side .it b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.mock .side .badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: grid; place-items: center; font-size: 11px; font-weight: 600; background: var(--ask); color: #1a0710; }
+.mock .main { flex: 1; min-width: 0; overflow: auto; padding: 14px 18px 20px; }
+.mock .top { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; padding-right: 96px; }
+.mock .top h1 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
+.mock .top .sp { flex: 1; }
+.mock .bellb { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; border-radius: 7px; color: var(--muted); }
+.mock .bellb:hover, .mock .bellb[aria-expanded=true] { background: var(--hover); color: var(--fg); }
+.mock .bellb em { font-style: normal; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; display: grid; place-items: center; font-size: 10.5px; font-weight: 700; background: var(--ask); color: #1a0710; }
+.mock .pop { position: absolute; z-index: 15; top: 44px; right: 14px; width: 320px; max-width: calc(100% - 20px); padding: 6px; border-radius: 10px; background: var(--overlay, #202227); border: 1px solid var(--border-strong); box-shadow: 0 12px 32px rgb(0 0 0 / .45); }
+.mock .pop h4 { padding: 6px 8px 4px; font-size: 11.5px; color: var(--muted); font-weight: 500; }
+.mock .pop li { display: flex; gap: 8px; padding: 7px 8px; border-radius: 7px; align-items: flex-start; }
+.mock .pop li:hover { background: var(--hover); }
+.mock .pop li span { flex: 1; font-size: 12.5px; }
+.mock .pop li small { white-space: nowrap; }
+.mock .pop .foot { padding: 6px 8px 4px; border-top: 1px solid var(--border); margin-top: 4px; }
+/* 한눈에: 다섯 질문 중 앞의 넷이 이 줄 하나에 있다. 누르면 그 레인으로 간다. */
+.mock .sum { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.mock .tile { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); }
+.mock button.tile:hover { border-color: var(--border-strong); background: color-mix(in srgb, var(--surface) 80%, var(--raised)); }
+.mock .tile .k { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
+.mock .tile .big { font-size: 24px; line-height: 1.15; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.mock .tile .big small { font-size: 12px; font-weight: 500; margin-left: 4px; }
+.mock .tile.ask { border-color: color-mix(in srgb, var(--ask) 45%, var(--border)); background: color-mix(in srgb, var(--ask) 7%, var(--surface)); }
+.mock .tile.ask .big { color: var(--ask); }
+.mock .tile.zero .big { color: var(--faint); }
+.mock .tile .sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mock .tile .sub.warn { color: var(--next); }
+.mock .use { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.mock .use div { display: grid; grid-template-columns: 38px 1fr 30px; gap: 6px; align-items: center; font-size: 11px; color: var(--muted); }
+.mock .use b { text-align: right; font-weight: 600; color: var(--fg); font-variant-numeric: tabular-nums; }
+.mock .stale { color: var(--next); font-size: 11px; }
+/* 레인 */
+.mock .lane { margin-bottom: 16px; scroll-margin-top: 6px; }
+.mock .lh { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; margin-bottom: 6px; }
+.mock .lh h2 { font-size: 13px; font-weight: 650; }
+.mock .lh em { font-style: normal; min-width: 20px; padding: 0 6px; height: 18px; border-radius: 9px; display: grid; place-items: center; font-size: 11px; font-weight: 600; background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--muted); }
+.mock .lh .hint { flex: 1; color: var(--faint); font-size: 12px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mock .lh .ic { color: var(--faint); transition: transform .15s; } .mock .lane:not([data-closed]) .lh .ic { transform: rotate(90deg); }
+.mock .lane[data-closed] .lbody { display: none; }
+.mock .lbody { display: flex; flex-direction: column; gap: 8px; }
+.mock .c { padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); transition: opacity .35s, transform .35s, max-height .35s; }
+.mock .c.ask { border-color: color-mix(in srgb, var(--ask) 40%, var(--border)); background: color-mix(in srgb, var(--ask) 5%, var(--surface)); }
+.mock .c.block { border-color: color-mix(in srgb, var(--fail) 38%, var(--border)); background: color-mix(in srgb, var(--fail) 5%, var(--surface)); }
+.mock .c.gone { opacity: 0; transform: translateY(-4px); pointer-events: none; }
+.mock .c header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; min-width: 0; }
+.mock .c header b { font-weight: 600; } .mock .c header small.num { flex: none; }
+.mock .c header small:not(.num) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mock .c .q { font-size: 13px; line-height: 1.5; }
+.mock .c.ask, .mock .c.block { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 20px; align-items: center; padding: 10px 14px; }
+.mock .c.ask header, .mock .c.block header { margin-bottom: 3px; } .mock .c.ask footer, .mock .c.block footer { margin: 0; flex-wrap: nowrap; }
+.mock .c.ask code { margin-top: 4px; }
+.mock .c code { display: inline-block; margin-top: 6px; padding: 3px 8px; border-radius: 6px; font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: 12px; background: var(--input, #101114); border: 1px solid var(--border); overflow-wrap: anywhere; }
+.mock .c footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.mock .c footer .sp { flex: 1; }
+.mock .c.done { border-color: color-mix(in srgb, var(--done) 35%, var(--border)); }
+.mock .c.done header .ck { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--done) 20%, transparent); color: var(--done); flex: none; }
+.mock .c.done header .ck .ic { width: 11px; height: 11px; }
+.mock .c.done header strong { font-size: 13.5px; font-weight: 650; }
+.mock .c.seen { background: none; border-color: var(--border); padding: 8px 12px; }
+.mock .c .meta { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.mock .c .meta b { color: var(--fg); font-weight: 600; } .mock .c .meta .a { color: var(--add); } .mock .c .meta .d { color: var(--del); }
+.mock .thumbs { display: flex; gap: 8px; margin-top: 10px; }
+.mock .thumbs > div { flex: 1; min-width: 0; height: 58px; border-radius: 8px; border: 1px solid var(--border); background: var(--input); display: flex; flex-direction: column; justify-content: flex-end; padding: 6px 8px; font-size: 11px; color: var(--muted); position: relative; overflow: hidden; }
+.mock .thumbs > div::before { content: ''; position: absolute; inset: 8px 8px 24px; border-radius: 4px; background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 22%, transparent), color-mix(in srgb, var(--done) 14%, transparent)); }
+.mock .thumbs > div.d::before { background: repeating-linear-gradient(0deg, color-mix(in srgb, var(--add) 22%, transparent) 0 3px, transparent 3px 7px); }
+.mock .thumbs > div.m::before { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 35%, transparent) 0 60%, color-mix(in srgb, var(--fg) 10%, transparent) 60%); height: 10px; bottom: auto; top: 14px; }
+.mock .new { font-size: 11px; font-weight: 600; color: var(--done); }
+/* 진행 중 줄: 한 줄에 상태, 누구, 무슨 일, 얼마나 조용한지, 비용 */
+.mock .rows { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.mock .r { display: grid; grid-template-columns: 14px 124px 148px minmax(0, 1fr) 92px 88px; gap: 10px; align-items: center; width: 100%; padding: 9px 12px; border-bottom: 1px solid var(--border); }
+.mock .r:last-child { border-bottom: 0; }
+.mock .r:hover, .mock .r[aria-current=true] { background: var(--hover); }
+.mock .r .who { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.mock .r .who b { font-weight: 600; } .mock .r .who small, .mock .r .tk, .mock .r .nw { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mock .r .tk { color: var(--muted); font-size: 12px; }
+.mock .r .nw { color: var(--fg); opacity: .9; font-size: 12.5px; min-width: 0; }
+.mock .r .ag { text-align: right; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.mock .r .co { text-align: right; font-variant-numeric: tabular-nums; font-size: 12.5px; line-height: 1.25; }
+.mock .r .co small { display: block; font-size: 11px; color: var(--faint); }
+.mock .r .co .bar { margin-top: 3px; }
+/* 오른쪽 상세 */
+.mock .detail { width: 336px; flex: none; padding: 14px; border-left: 1px solid var(--border); background: var(--surface); overflow: auto; }
+.mock .detail[hidden] { display: none; }
+.mock .detail header { display: flex; align-items: center; gap: 8px; }
+.mock .detail header b { font-size: 14px; font-weight: 650; flex: 1; min-width: 0; }
+.mock .detail section { margin-top: 14px; }
+.mock .detail h4 { font-size: 11.5px; font-weight: 500; color: var(--muted); margin-bottom: 6px; letter-spacing: .02em; }
+.mock .lines li { padding: 3px 0 3px 12px; position: relative; font-size: 12.5px; color: var(--fg); opacity: .92; }
+.mock .lines li::before { content: ''; position: absolute; left: 0; top: 11px; width: 4px; height: 4px; border-radius: 50%; background: var(--faint); }
+.mock .sbar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; gap: 2px; margin: 8px 0 8px; }
+.mock .sbar i { display: block; height: 100%; }
+.mock .leg li { display: flex; align-items: center; gap: 7px; padding: 2px 0; font-size: 12px; color: var(--muted); }
+.mock .leg li i { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.mock .leg li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mock .leg li b { color: var(--fg); font-weight: 500; font-variant-numeric: tabular-nums; }
+.mock .steps li { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 12.5px; color: var(--muted); }
+.mock .steps li i { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--faint); flex: none; }
+.mock .steps li.done i { background: var(--done); border-color: var(--done); } .mock .steps li.doing { color: var(--fg); } .mock .steps li.doing i { border-color: var(--work); background: color-mix(in srgb, var(--work) 40%, transparent); }
+.mock .detail .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.mock .notice { margin-top: 12px; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; background: color-mix(in srgb, var(--next) 10%, transparent); border: 1px solid color-mix(in srgb, var(--next) 30%, var(--border)); }
+/* 아래: 말 걸기와 사용량 */
+.mock .dock { flex: none; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 7px 12px; border-top: 1px solid var(--border); background: var(--surface); }
+.mock .dock .say { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 8px; background: var(--input); border: 1px solid var(--border); color: var(--faint); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mock .dock .chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; color: var(--muted); border: 1px solid var(--border); white-space: nowrap; }
+.mock .dock .chip b { color: var(--fg); font-weight: 600; }
+/* 좁은 화면(폰): 같은 레인, 같은 말. 줄이 두 줄이 되고 상세는 아래에서 올라온다. */
+@container mock (max-width: 820px) { .mock .side { display: none; } .mock .detail { position: absolute; z-index: 12; left: 0; right: 0; bottom: 0; width: auto; max-height: 72%; border-left: 0; border-top: 1px solid var(--border-strong); border-radius: 14px 14px 0 0; box-shadow: 0 -14px 40px rgb(0 0 0 / .5); } }
+@container mock (max-width: 640px) {
+  .mock .c.ask, .mock .c.block { grid-template-columns: minmax(0, 1fr); gap: 8px; } .mock .c.ask footer, .mock .c.block footer { flex-wrap: wrap; }
+  .mock .main { padding: 12px 12px 16px; } .mock .top { flex-wrap: wrap; }
+  .mock .sum { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; } .mock .tile .big { font-size: 21px; }
+  .mock .r { grid-template-columns: 12px minmax(0, 1fr) auto; grid-template-areas: 'dot who co' '. nw nw' '. tk ag'; row-gap: 3px; padding: 10px 12px; }
+  .mock .r > .dot { grid-area: dot; } .mock .r .who { grid-area: who; flex-direction: row; gap: 8px; align-items: baseline; } .mock .r .co { grid-area: co; } .mock .r .nw { grid-area: nw; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .mock .r .tk { grid-area: tk; } .mock .r .ag { grid-area: ag; } .mock .thumbs > div:nth-child(3) { display: none; }
+  .mock .dock .chip.hide { display: none; } .mock .lh .hint { display: none; }
+  .mock .tile { padding: 8px 10px; } .mock .tile:not(:last-child) .sub { display: none; } .mock .c.ask .btn.ghost, .mock .c.block .btn.ghost { display: none; }
+}
+</style>
+
+<div class="stage" id="stage" data-view="pc">
+ <div class="mock" id="m">
+  <div class="tgl" role="group" aria-label="화면 폭"><button type="button" data-act="view" data-v="pc" aria-pressed="true">PC</button><button type="button" data-act="view" data-v="phone" aria-pressed="false">폰</button></div>
+  <div class="shell">
+   <aside class="side" aria-label="오케스트레이터">
+    <h4>오케스트레이터</h4>
+    <button type="button" class="it on"><i class="dot work"></i><b>MoonerADE 개선</b><span class="badge" id="sb">3</span></button>
+    <button type="button" class="it"><i class="dot rest"></i><b>블로그 정리</b></button>
+    <h4 style="margin-top:14px">프로젝트</h4>
+    <button type="button" class="it"><b>mooner-ade</b><small>10</small></button>
+    <button type="button" class="it"><b>mooner-site</b><small>0</small></button>
+   </aside>
+   <main class="main" id="main">
+    <div class="top"><h1>MoonerADE 개선</h1><small id="who">Sonnet 보통</small><span class="sp"></span>
+     <button type="button" class="bellb" data-act="bell" aria-expanded="false" aria-label="알림"><span id="bi"></span><em id="bn">4</em></button></div>
+    <div class="sum" id="sum"></div>
+    <div id="lanes"></div>
+   </main>
+   <aside class="detail" id="detail" hidden></aside>
+  </div>
+  <div class="pop" id="pop" hidden></div>
+  <footer class="dock"><span class="say" id="say"></span><span id="dockuse"></span></footer>
+ </div>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id), st = { sel: '', open: new Set(), gone: new Set(), seen: new Set(['t6']), closed: { rest: true }, bell: false, preview: '' };
+  const stageOf = r => st.gone.has(r.id) ? 'work' : r.stage;
+  const quiet = r => stageOf(r) === 'work' && r.quiet;
+  const live = () => RUNNERS.map(r => st.gone.has(r.id) ? { ...r, stage: 'work', now: '답을 받고 이어서 하는 중이에요', age: '방금' } : r);
+  const eff = () => {
+    const rs = live(), me = rs.filter(r => r.stage === 'ask' || r.stage === 'block'), run = rs.filter(r => r.stage === 'work' || r.stage === 'next');
+    return { rs, me, run, rest: rs.filter(r => r.stage === 'rest'), done: TASKS.filter(t => t.closed), fresh: TASKS.filter(t => t.closed && t.fresh && !st.seen.has(t.id)), hold: TASKS.filter(t => t.hold) };
+  };
+  const dotOf = r => `<i class="dot ${r.stage}"></i>`;
+  const meters = u => u.windows.map(w => `<div><span>${w[0]}</span><span class="bar ${w[1] >= 90 ? 'hot' : w[1] >= 70 ? 'warn' : ''}"><i style="width:${w[1]}%"></i></span><b>${w[1]}%</b></div>`).join('');
+
+  function summary(e) {
+    const total = sum(e.rs.map(cost)) + ORCH.cost, asks = e.rs.filter(r => r.stage === 'ask').length, blocks = e.rs.filter(r => r.stage === 'block').length;
+    const work = e.rs.filter(r => r.stage === 'work').length, qn = e.rs.filter(quiet).length, nx = e.rs.filter(r => r.stage === 'next').length, me = e.me.length;
+    const claude = USAGE[0];
+    $('sum').innerHTML = `
+     <button type="button" class="tile ask ${me ? '' : 'zero'}" data-act="jump" data-to="me"><span class="k"><i class="dot ${me ? 'ask' : 'rest'}"></i>내 차례</span><span class="big">${me}</span><span class="sub">${me ? [asks && `승인·질문 ${asks}`, blocks && `막힘 ${blocks}`].filter(Boolean).join(' · ') : '지금 답할 것이 없어요'}</span></button>
+     <button type="button" class="tile" data-act="jump" data-to="run"><span class="k"><i class="dot work"></i>진행 중</span><span class="big">${work}${nx ? `<small>이어 갈 차례 ${nx}</small>` : ''}</span><span class="sub ${qn ? 'warn' : ''}">${qn ? `${qn}개가 ${e.rs.find(quiet).quiet}분째 조용해요` : '모두 출력이 오가고 있어요'}</span></button>
+     <button type="button" class="tile ${e.fresh.length ? '' : 'zero'}" data-act="jump" data-to="done"><span class="k"><i class="dot done"></i>끝남</span><span class="big">${e.fresh.length}<small>새 결과</small></span><span class="sub">${e.fresh.length ? e.fresh.map(t => t.title).join(', ') : `확인한 결과 ${e.done.length}`}</span></button>
+     <div class="tile"><span class="k">얼마 썼나</span><span class="big">${usd(total)}<small>오늘</small></span>
+      <span class="use">${meters(claude)}</span><span class="stale">${claude.name} · ${claude.stale}분 전에 읽은 값</span></div>`;
+    $('sb').textContent = me; $('sb').style.display = me ? '' : 'none';
+    $('bn').textContent = NOTES.length;
+  }
+
+  function askCard(r) {
+    const a = r.ask, kind = r.stage === 'block' ? 'block' : 'ask';
+    return `<article class="c ${kind} ${st.gone.has(r.id) ? 'gone' : ''}" data-card="${r.id}">
+      <div style="min-width:0"><header><span class="pill ${kind}">${a.tag}</span><b>${r.name}</b><small>${r.proj} · ${task(r.task).title}</small><small class="num">${r.age}</small></header>
+      <p class="q">${esc(a.text)}</p>${a.code ? `<code>${esc(a.code)}</code>` : ''}</div>
+      <footer>${a.actions.map(x => `<button type="button" class="btn ${x[1]}" data-act="answer" data-id="${r.id}">${esc(x[0])}</button>`).join('')}<span class="sp"></span><button type="button" class="btn ghost" data-act="row" data-id="${r.id}">대화 보기</button></footer></article>`;
+  }
+  function runRow(r) {
+    const c = cost(r), pct = r.budget ? Math.round(c / r.budget * 100) : 0;
+    const age = r.stage === 'next' ? `<span class="pill next">남은 단계 ${r.left}</span>` : r.quiet ? `<span class="pill warn" title="마지막 출력이 ${r.quiet}분 전이에요">조용함 ${r.quiet}분</span>` : `<span title="마지막 출력">${r.age}</span>`;
+    return `<button type="button" class="r" data-act="row" data-id="${r.id}" aria-current="${st.sel === r.id}">${dotOf(r)}
+      <span class="who"><b>${r.name}</b><small>${r.proj}</small></span><span class="tk">${task(r.task).title}</span><span class="nw" title="${esc(r.now)}">${esc(r.now)}</span>
+      <span class="ag">${age}</span><span class="co">${usd(c)}${r.budget ? `<span class="bar ${pct >= 80 ? 'hot' : pct >= 60 ? 'warn' : ''}"><i style="width:${pct}%"></i></span>` : `<small>${r.subs ? `하위 ${r.subs}` : ''}</small>`}</span></button>`;
+  }
+  function doneCard(t) {
+    const rs = RUNNERS.filter(r => r.task === t.id), c = sum(rs.map(cost)), fresh = t.fresh && !st.seen.has(t.id);
+    if (!fresh) return `<article class="c seen"><header style="margin:0"><span class="ck dot done"></span><b>${t.title}</b><small>${t.summary}</small><small class="num">${t.closed} · ${usd(c)}</small><button type="button" class="btn ghost" data-act="preview" data-id="${t.id}">결과 보기</button></header></article>`;
+    return `<article class="c done"><header><span class="ck">${ICON.check}</span><strong>${t.title}</strong>${fresh ? '<span class="new">새 결과</span>' : ''}<small></small><small class="num">${t.closed}</small></header>
+      <p class="q">${esc(t.summary)}</p>
+      <div class="meta"><span>파일 <b>${t.files}</b></span><span class="a">+${t.add}</span><span class="d">−${t.del}</span><span>러너 <b>${rs.length}</b></span><span>쓴 비용 <b>${usd(c)}</b></span></div>
+      ${st.preview === t.id ? `<div class="thumbs"><div>스크린샷 ${t.shots}</div><div class="d">diff ${t.files}파일</div><div class="m">수치 1</div></div>` : ''}
+      <footer><button type="button" class="btn pri" data-act="preview" data-id="${t.id}">${st.preview === t.id ? '접기' : '결과 보기'} · ${t.reports}</button><button type="button" class="btn">main에 합치기 요청</button><span class="sp"></span><button type="button" class="btn ghost" data-act="seen" data-id="${t.id}">확인함</button></footer></article>`;
+  }
+  function lane(key, title, dot, count, hint, body) {
+    return `<section class="lane" id="lane-${key}" ${st.closed[key] ? 'data-closed' : ''}><button type="button" class="lh" data-act="lane" data-id="${key}" aria-expanded="${!st.closed[key]}"><i class="dot ${dot}"></i><h2>${title}</h2><em>${count}</em><span class="hint">${hint}</span>${ICON.chev}</button><div class="lbody">${body}</div></section>`;
+  }
+  function lanes(e) {
+    const out = [];
+    out.push(lane('me', '내 차례', e.me.length ? 'ask' : 'rest', e.me.length, '당신이 답해야 다음으로 가요', e.me.length ? e.me.map(askCard).join('') : '<p class="dim" style="padding:2px 4px">지금 답할 것이 없어요</p>'));
+    out.push(lane('run', '진행 중', 'work', e.run.length, '러너가 일하는 중이에요. 누르면 비용과 지금 하는 일이 열려요', `<div class="rows">${e.run.map(runRow).join('')}</div>`));
+    out.push(lane('done', '끝남', 'done', e.done.length, '결과를 보고 확인하면 한 줄로 접혀요', e.done.sort((a, b) => Number(!!b.fresh && !st.seen.has(b.id)) - Number(!!a.fresh && !st.seen.has(a.id))).map(doneCard).join('')));
+    const restN = e.rest.length + e.hold.length;
+    out.push(lane('rest', '쉬는 중 · 예약', 'rest', restN, e.hold.length ? `자리 대기 ${e.hold.length} · 쉬는 러너 ${e.rest.length}` : `쉬는 러너 ${e.rest.length}`,
+      `<div class="rows">${e.hold.map(t => `<div class="r" style="grid-template-columns:14px 1fr auto"><i class="dot rest"></i><span class="nw"><b>${t.title}</b> <span class="dim">· ${t.hold}</span></span><span class="pill">자리 대기</span></div>`).join('')}${e.rest.map(r => `<button type="button" class="r" data-act="row" data-id="${r.id}">${dotOf(r)}<span class="who"><b>${r.name}</b><small>${r.proj}</small></span><span class="tk">${task(r.task).title}</span><span class="nw dim">${esc(r.now)}</span><span class="ag">${r.age}</span><span class="co">${usd(cost(r))}</span></button>`).join('')}</div>`));
+    $('lanes').innerHTML = out.join('');
+  }
+  function detail(e) {
+    const r = e.rs.find(x => x.id === st.sel), d = $('detail');
+    if (!r) { d.hidden = true; return; }
+    d.hidden = false;
+    const c = cost(r), t = task(r.task), COL = ['var(--accent)', 'var(--info, #58a6ff)', 'var(--next)', 'var(--ask)'], pct = r.budget ? Math.round(c / r.budget * 100) : 0;
+    d.innerHTML = `<header>${dotOf(r)}<b>${r.name}</b><span class="pill ${r.stage}">${STAGE[r.stage]}</span><button type="button" class="btn ghost" data-act="close" aria-label="닫기">${ICON.x}</button></header>
+     <small>${r.proj} · ${r.model} ${r.effort} · ${t.title}</small>
+     ${quiet(r) ? `<div class="notice"><b>${r.quiet}분째 출력이 없어요.</b> 멈춘 것일 수 있어요. 오케스트레이터에게 확인하라고 할 수 있어요.</div>` : ''}
+     ${r.stage === 'next' ? `<div class="notice"><b>턴이 끝났고 단계 ${r.left}개가 남았어요.</b> 오케스트레이터가 이어서 시킬 차례예요. 하지 않으면 ${r.age.replace(' 전', '')}째 이 상태예요.</div>` : ''}
+     <section><h4>지금</h4><ul class="lines"><li>${esc(r.now)}</li><li class="dim">마지막 출력 ${r.age} · ${r.since ? `${r.since} · ` : ''}${r.turns}턴</li></ul></section>
+     <section><h4>쓴 비용</h4><div style="display:flex;align-items:baseline;gap:8px"><span class="big" style="font-size:22px;font-weight:650">${usd(c)}</span>${r.budget ? `<small>예산 ${usd(r.budget)}의 ${pct}%</small>` : ''}</div>
+      ${r.budget ? `<div class="bar ${pct >= 80 ? 'hot' : pct >= 60 ? 'warn' : ''}" style="margin-top:6px"><i style="width:${pct}%"></i></div>` : ''}
+      <div class="sbar">${r.parts.map((p, i) => `<i style="width:${p[1] / c * 100}%;background:${COL[i % 4]}"></i>`).join('')}</div>
+      <ul class="leg">${r.parts.map((p, i) => `<li><i style="background:${COL[i % 4]}"></i><span>${p[0]}</span><b>${usd(p[1])}</b></li>`).join('')}</ul></section>
+     <section><h4>컨텍스트</h4><div class="bar ${r.ctx > .8 ? 'warn' : ''}"><i style="width:${r.ctx * 100}%"></i></div><small>${Math.round(r.ctx * 100)}% · 가득 차면 자동으로 요약해요</small></section>
+     <section><h4>작업 단계</h4><ul class="steps">${t.steps.map(s => `<li class="${s[1]}"><i></i>${s[0]}</li>`).join('')}</ul></section>
+     <div class="acts"><button type="button" class="btn pri">대화 보기</button><button type="button" class="btn">ADE 모드에서 열기</button></div>`;
+  }
+  function bell() {
+    const p = $('pop'); p.hidden = !st.bell;
+    p.innerHTML = `<h4>알림 · 같은 종류는 묶어서 보여요</h4><ul>${NOTES.map(n => `<li><i class="dot ${n.tier === 'info' ? 'rest' : n.tier}" style="margin-top:6px"></i><span>${n.text}</span><small>${n.ago}</small></li>`).join('')}</ul><div class="foot"><small>급한 것(승인·질문·막힘·실패·한도)만 바로 알려요. 끝난 일은 이 목록에 모아요.</small></div>`;
+    document.querySelector('[data-act=bell]').setAttribute('aria-expanded', st.bell);
+  }
+  function render() {
+    const e = eff(); $('bi').innerHTML = ICON.bell; summary(e); lanes(e); detail(e); bell();
+    $('who').textContent = `${ORCH.model} ${ORCH.effort}`;
+    $('say').textContent = `오케스트레이터 · ${ORCH.said}`;
+    $('dockuse').innerHTML = USAGE.map(u => `<span class="chip ${u.agent === 'codex' ? 'hide' : ''}">${u.name} ${u.windows.map(w => `${w[0]} <b>${w[1]}%</b>`).join(' · ')}</span>`).join(' ');
+  }
+  $('m').addEventListener('click', ev => {
+    const el = ev.target.closest('[data-act]'); if (!el) { if (st.bell && !ev.target.closest('#pop')) { st.bell = false; render(); } return; }
+    const a = el.dataset.act, id = el.dataset.id;
+    if (a === 'view') { $('stage').dataset.view = el.dataset.v; document.querySelectorAll('.tgl button').forEach(b => b.setAttribute('aria-pressed', b === el)); return; }
+    if (a === 'row') st.sel = st.sel === id ? '' : id;
+    else if (a === 'close') st.sel = '';
+    else if (a === 'bell') st.bell = !st.bell;
+    else if (a === 'lane') st.closed[id] = !st.closed[id];
+    else if (a === 'seen') { st.seen.add(id); st.preview = ''; }
+    else if (a === 'preview') st.preview = st.preview === id ? '' : id;
+    else if (a === 'jump') { const t = $('lane-' + el.dataset.to); st.closed[el.dataset.to] = false; render(); $('lane-' + el.dataset.to).scrollIntoView({ block: 'start' }); return; }
+    else if (a === 'answer') { const card = el.closest('.c'); card.classList.add('gone'); setTimeout(() => { st.gone.add(id); st.sel = st.sel === id ? '' : st.sel; render(); }, 320); return; }
+    render();
+  });
+  render();
+})();
+</script>

@@ -2405,9 +2405,13 @@ dialog.mermaid-modal[open] { display: flex; flex-direction: column; }
 @media (prefers-reduced-motion: reduce) { .chat-spin { animation-duration: 2s; } }
 
 /* model family colors: one hue each, lightness per theme */
-:root { --model-l: 66%; --model-fable: hsl(268 78% var(--model-l)); --model-opus: hsl(18 85% var(--model-l)); --model-sonnet: hsl(152 60% var(--model-l)); --model-haiku: hsl(198 90% calc(var(--model-l) + 4%));
+:root { --model-l: 66%; --model-mythos: hsl(44 100% calc(var(--model-l) + 4%)); --model-fable: hsl(268 78% var(--model-l)); --model-opus: hsl(18 85% var(--model-l)); --model-sonnet: hsl(152 60% var(--model-l)); --model-haiku: hsl(198 90% calc(var(--model-l) + 4%));
   --model-astra: hsl(325 75% var(--model-l)); --model-sol: hsl(44 92% var(--model-l)); --model-terra: hsl(95 55% var(--model-l)); --model-luna: hsl(188 75% var(--model-l)); }
 :root[data-scheme=light] { --model-l: 38%; }
+/* Mythos, the top model: its name is a slow-moving gold > rose > violet > cyan sheen instead of one flat colour (the var above is the plain fallback for places that cannot show a gradient). */
+@keyframes mythos-sheen { to { background-position: 200% 0; } }
+[style*="--model-mythos"] { color: transparent !important; background: linear-gradient(100deg, hsl(44 100% calc(var(--model-l) + 4%)), hsl(332 92% calc(var(--model-l) + 2%)), hsl(268 90% calc(var(--model-l) + 6%)), hsl(192 95% calc(var(--model-l) + 2%)), hsl(44 100% calc(var(--model-l) + 4%))) 0 0 / 200% 100%; -webkit-background-clip: text; background-clip: text; animation: mythos-sheen 7s linear infinite; }
+@media (prefers-reduced-motion: reduce) { [style*="--model-mythos"] { animation: none; } }
 /* Codex sandbox levels (the footer's sandbox dropdown): read-only green, workspace-write blue, with network amber, full access red. "Follow the mode" keeps the default colour. */
 :root { --sandbox-read-only: rgb(78, 186, 101); --sandbox-workspace: rgb(99, 168, 248); --sandbox-network: rgb(255, 193, 7); --sandbox-full: rgb(220, 38, 38); }
 :root[data-scheme=light] { --sandbox-read-only: rgb(44, 122, 57); --sandbox-workspace: rgb(28, 100, 200); --sandbox-network: rgb(150, 108, 30); --sandbox-full: rgb(171, 43, 63); }
@@ -2518,6 +2522,8 @@ button.chat-chip:hover { background: var(--hover); }
 .chat-model > div button[data-divider]::before { content: ''; position: absolute; left: 10px; right: 10px; top: -4px; height: 1px; background: var(--border); }
 .model-1m { margin-left: 4px; color: var(--faint); font-weight: 400; }
 .dd-hint { margin-left: 8px; color: var(--faint); font-size: 11px; }
+/* CVP tag: the model is covered by the account's Cyber Verification Program. */
+.cvp-tag { margin-left: 6px; padding: 0 5px; border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 4px; color: var(--accent); font-size: 10px; font-weight: 600; letter-spacing: .04em; line-height: 15px; }
 .chat-foot .dropdown summary:hover, .chat-foot .dropdown[open] summary { background: var(--hover); color: var(--fg); }
 .chat-foot .dropdown summary > .icon { display: none; }
 .chat-foot-note { padding: 0 8px; font-size: 12px; }
@@ -2620,7 +2626,7 @@ button.chat-chip:hover { transform: translateY(-1px); }
 /* With the window in the background (another app or a game in front) the endless loops pause until it is focused again (data-blurred, main.tsx;
    the working comets stop there too). Each running loop keeps the window drawing frames; entrance animations are not listed, they end on their own. */
 :root[data-blurred] :is(.chat-spin, .look-bundle-head i, .plugin-spinner, .usage-detail .icon, .feedback-spinner, .feedback-progress-bar, .feedback-empty-mark, .feedback-card.drafting, .feedback-dot::after, .feedback-status::before, .feedback-ai-btn .icon, .look-caret, .effort-wrap *),
-:root[data-blurred] .chat-send.stop::before, :root[data-blurred] .chat-agent-dot::after { animation-play-state: paused !important; }
+:root[data-blurred] .chat-send.stop::before, :root[data-blurred] .chat-agent-dot::after, :root[data-blurred] [style*="--model-mythos"] { animation-play-state: paused !important; }
 :root[data-blurred] .chat-working { transition: none; }
 /* Option lists open from their anchor with a little overshoot; rows nudge toward the cursor. */
 .chat-mode > div, .chat-model > div, .chat-effort > div { animation: chat-pop-up .28s var(--spring) both; transform-origin: 50% 100%; }

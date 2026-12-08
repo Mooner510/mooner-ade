@@ -136,6 +136,22 @@ export function parseCodexUsage(body, now = Date.now()) {
   return windows;
 }
 
+const codexPlan = tier => tier === 'team' ? 'Team Standard' : tier === 'self_serve_business_prolite' ? 'Team Premium' : tier;
+
+// The app-server reports sparse updates from the active session. Named model pools are separate from the main Codex quota.
+function codexStreamUsage(limits) {
+  if (!limits || (limits.limitId && limits.limitId !== 'codex')) return null;
+  const window = value => value?.windowDurationMins > 0 && { used_percent: value.usedPercent, limit_window_seconds: value.windowDurationMins * 60, reset_at: value.resetsAt };
+  const windows = parseCodexUsage({ rate_limit: { primary_window: window(limits.primary), secondary_window: window(limits.secondary) } });
+  const credits = limits.credits, spend = limits.individualLimit;
+  const codexCredits = parseCodexCredits({
+    credits: credits && { has_credits: credits.hasCredits, unlimited: credits.unlimited, balance: credits.balance },
+    individual_limit: spend && { used: spend.used, limit: spend.limit, reset_at: spend.resetsAt }
+  });
+  const tier = limits.planType || '';
+  return { windows, ...(codexCredits && { codexCredits }), ...(tier && { tier, plan: codexPlan(tier) }) };
+}
+
 // Codex credits: a workspace spend limit (`spend_control.individual_limit`, used/limit like Claude's extra usage) when the plan has one,
 // else a remaining balance (null on Team plans, which only report that credits exist).
 export function parseCodexCredits(body) {
@@ -390,7 +406,7 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
         if (!login) throw new UsageError('Codex ChatGPT 로그인 정보를 찾지 못했습니다.');
         const body = await getJson(fetchImpl, 'https://chatgpt.com/backend-api/wham/usage', { Authorization: `Bearer ${login.token}`, ...(login.account ? { 'ChatGPT-Account-Id': login.account } : {}), 'User-Agent': userAgent });
         const tier = body?.plan_type || '';
-        const plan = tier === 'team' ? 'Team Standard' : tier === 'self_serve_business_prolite' ? 'Team Premium' : tier;
+        const plan = codexPlan(tier);
         return { windows: parseCodexUsage(body, now()), codexCredits: parseCodexCredits(body), plan, tier, source: 'api', at: now(), identity: identityFromProfile('codex', { accountId: login.account, plan }, env?.CODEX_HOME || '') };
       } catch (error) {
         const log = await codexLog({ env }).catch(() => null);
@@ -439,19 +455,28 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
     }
   };
   const cache = new Map();
-  // Windows a chat's own CLI reported in its stream (rate_limit_event.unifiedWindows), per chat account: the reading a setup-token account
-  // cannot ask for (its token has no profile access, and a bare probe request is often refused). Newer than the last probe, it wins.
+  // Match the chat's actual login folder to the folder selected by usage/status, including an explicit default directory.
+  const usageKey = (provider, accountId, dir) => accountId && accountId !== 'cli'
+    ? `${provider}\0account:${accountId}`
+    : `${provider}\0${provider === 'cursor' ? dir : path.resolve(dir || path.join(os.homedir(), `.${provider}`))}`;
+  const mergeWindows = (before, next) => [
+    ...before.filter(item => !next.some(window => window.key === item.key)),
+    ...next.map(item => ({ ...before.find(window => window.key === item.key && window.resetsAt === item.resetsAt), ...item }))
+  ];
+  const windowOrder = ['session', 'weekly', 'fable'];
   const observed = new Map();
   return {
-    // `unified`: the stream's unifiedWindows of a turn of the chat whose account is `accountId`. Only accounts read by token use it.
-    observe(provider, accountId, unified) {
-      if (provider !== 'claude' || !accountId || accountId === 'cli') return;
-      const windows = parseClaudeUnifiedWindows(unified);
-      if (!windows.length) return;
-      const key = `${provider}\0account:${accountId}`, before = observed.get(key);
-      // A turn on another model reports fewer windows (Haiku has no Fable one): what this one did not say keeps its last reading.
-      observed.set(key, { at: now(), windows: [...(before?.windows ?? []).filter(item => !windows.some(next => next.key === item.key)), ...windows] });
+    observe(provider, accountId, report, dir = '') {
+      const next = provider === 'claude' ? { windows: parseClaudeUnifiedWindows(report) } : provider === 'codex' ? codexStreamUsage(report) : null;
+      if (!next?.windows.length && !next?.codexCredits) return false;
+      const key = usageKey(provider, accountId, dir), before = observed.get(key);
+      // A Haiku turn omits Fable and Codex updates may omit windows or credit fields.
+      const windows = mergeWindows(before?.windows ?? [], next.windows);
+      const codexCredits = next.codexCredits && { ...before?.codexCredits, ...next.codexCredits };
+      observed.delete(key);
+      observed.set(key, { ...before, ...next, ...(codexCredits && { codexCredits }), at: now(), windows });
       if (observed.size > 32) observed.delete(observed.keys().next().value);
+      return true;
     },
     // Keeps the last good reading on failure so a flaky network or a 429 does not blank the indicator.
     // Each account folder has its own reading, so projects on different logins never share one. readAt: when the reading in `value` was asked for.
@@ -462,12 +487,27 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
       const own = accountId && accountId !== 'cli' ? accountLogin(provider, accountId) : null;
       if (own?.key || own?.missing) return { provider, windows: [], plan: '', source: null, at: 0, error: own.missing ? '이 계정을 찾지 못했습니다.' : null, checked: now(), readAt: 0, account: { id: accountId, dir: '', from: own.key ? 'key' : 'missing' } };
       const { dir, from } = own ? { dir: own.home ?? '', from: 'account' } : await account(provider, project, { force });
-      const key = own ? `${provider}\0account:${accountId}` : `${provider}\0${dir}`, entry = cache.get(key) ?? { checked: -Infinity, readAt: 0, retryAt: 0, value: null, error: null, pending: null };
+      const key = usageKey(provider, own && accountId, dir), entry = cache.get(key) ?? { checked: -Infinity, readAt: 0, retryAt: 0, value: null, error: null, pending: null };
       cache.set(key, entry);
+      const selected = { ...(own && { id: accountId }), dir, from };
+      const streamReading = () => {
+        const seen = observed.get(key);
+        if (!seen || (now() - seen.at >= TTL && seen.at < entry.readAt)) return null;
+        const base = entry.value ?? {};
+        const windows = mergeWindows(base.windows ?? [], seen.windows).sort((a, b) => windowOrder.indexOf(a.key) - windowOrder.indexOf(b.key));
+        const plan = provider === 'claude' && own?.token ? claudePlanFromHeaders(windows) : base.plan || seen.plan || '';
+        return {
+          provider, ...base, ...(seen.tier && !base.tier && { tier: seen.tier }),
+          ...(seen.codexCredits && { codexCredits: { ...base.codexCredits, ...seen.codexCredits } }),
+          windows: provider === 'claude' && !own?.token ? claudeWindowsForPlan(windows, plan) : windows,
+          plan, source: 'stream', at: seen.at, error: null, checked: Math.max(entry.checked, seen.at), readAt: seen.at, account: selected
+        };
+      };
+      // A fresh stream report can answer even while a slower fallback request is already running.
+      const live = streamReading(), liveNow = live && now() - live.at < TTL;
       const age = now() - entry.checked;
-      const seen = own?.token ? observed.get(key) : undefined;
-      // A token account whose chat reported its windows a moment ago needs no probe request.
-      const stale = (force ? age >= FORCE_GAP : age >= TTL) && !(seen && now() - seen.at < TTL);
+      // Signed-in accounts still need API metadata such as plan and spend caps. Refresh it in the background while the stream is current.
+      const stale = liveNow ? !own?.token && age >= TTL : age >= (force ? FORCE_GAP : TTL);
       if (stale && now() >= entry.retryAt && !entry.pending) {
         const started = now();
         const env = own?.home ? { [accountVariable[provider]]: own.home, ...(provider === 'claude' && { ADE_ACCOUNT_HOME: '1' }) } : dir && !own ? { [accountVariable[provider]]: dir } : {};
@@ -477,14 +517,10 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
           if (error.status === 429) entry.retryAt = now() + BACKOFF;
         }).finally(() => { entry.checked = now(); entry.pending = null; });
       }
+      if (liveNow) return live;
       if (entry.pending) await entry.pending;
       const base = entry.value ?? { windows: [], plan: '', source: null, at: 0 };
-      // The chat's own report, when it is newer than the probe's: its windows replace the same keys (the probe's Fable-less Haiku answer keeps Fable from the stream).
-      if (seen && seen.at > (entry.value?.at ?? 0)) {
-        const windows = [...base.windows.filter(item => !seen.windows.some(next => next.key === item.key)), ...seen.windows].sort((a, b) => ['session', 'weekly', 'fable'].indexOf(a.key) - ['session', 'weekly', 'fable'].indexOf(b.key));
-        return { provider, ...base, windows, plan: base.plan || claudePlanFromHeaders(windows), source: 'stream', at: seen.at, error: null, checked: entry.checked, readAt: seen.at, account: { ...(own && { id: accountId }), dir, from } };
-      }
-      return { provider, ...base, error: entry.error, checked: entry.checked, readAt: entry.readAt, account: { ...(own && { id: accountId }), dir, from } };
+      return streamReading() ?? { provider, ...base, error: entry.error, checked: entry.checked, readAt: entry.readAt, account: selected };
     }
   };
 }
