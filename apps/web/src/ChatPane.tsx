@@ -1089,7 +1089,7 @@ const writeLabel = (file: string, content: string, exists?: boolean) => {
 };
 // What auto mode refused since the user's last message, with the choice the CLI's /permissions "Recently blocked" tab gives: allow for this chat (Enter), or allow and
 // have the agent run it again (r). Rows are picked by checkbox (all by default); the server applies what it recorded for each refusal, the page only names them.
-export function BlockedCard({ items, onAllow }: { items: BlockedAction[]; onAllow(ids: string[], retry: boolean): Promise<unknown> }) {
+export function BlockedCard({ items, onAllow, onDismiss }: { items: BlockedAction[]; onAllow(ids: string[], retry: boolean): Promise<unknown>; onDismiss?(ids: string[]): void }) {
   const played = usePlayedEntrance();
   const cwd = useContext(CwdContext), [hidden, setHidden] = useState<ReadonlySet<string>>(new Set()), [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set()), [busy, setBusy] = useState(false);
   const shown = items.filter(item => !hidden.has(item.toolUseId)), chosen = shown.filter(item => !skipped.has(item.toolUseId));
@@ -1108,7 +1108,7 @@ export function BlockedCard({ items, onAllow }: { items: BlockedAction[]; onAllo
       <p className="chat-blocked-note">승인은 이 채팅에서만 적용되고 설정 파일에는 저장되지 않습니다.</p>
     </div>
     <footer>
-      <button type="button" className="secondary approval-explain" disabled={busy} onClick={() => setHidden(current => new Set([...current, ...shown.map(item => item.toolUseId)]))} title="카드 닫기, 차단 유지">무시</button>
+      <button type="button" className="secondary approval-explain" disabled={busy} onClick={() => { const ids = shown.map(item => item.toolUseId); setHidden(current => new Set([...current, ...ids])); onDismiss?.(ids); }} title="카드 닫기, 차단 유지">무시</button>
       <button type="button" disabled={busy || !canRule} onClick={() => void run(false)} title={canRule ? '이 채팅에서만 허용, 자동 재시도 없음' : '규칙 등록 불가, 승인 후 재시도 필요'}>승인만</button>
       <button type="button" className="primary" disabled={busy || !chosen.length} onClick={() => void run(true)}>승인하고 다시 시도</button>
     </footer>
@@ -1260,6 +1260,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const [attachingPaste, setAttachingPaste] = useState(false);
   const pasteUploads = useRef({ pending: 0, tail: Promise.resolve() });
   const [dismissedQuestions, setDismissedQuestions] = useState<ReadonlySet<string>>(new Set());
+  // 무시한 차단 항목: 질문 카드가 뜨는 동안 BlockedCard가 언마운트되므로 카드 안이 아니라 여기에 기억해, 질문에 답한 뒤 다시 나타나지 않게 한다.
+  const [dismissedBlocked, setDismissedBlocked] = useState<ReadonlySet<string>>(new Set());
   const [sendingQuestion, setSendingQuestion] = useState(false), sendingQuestionRef = useRef(false);
   const asyncQuestions = useMemo(() => agent === 'codex' ? pendingAsyncQuestions(view.items, dismissedQuestions) : [], [agent, view.items, dismissedQuestions]);
   // Pictures of a steering message: the server keeps them only while the turn has not taken the message in, so the composer remembers them by uuid to restore them on withdraw (↑).
@@ -2526,7 +2528,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       {showTracker && <AgentTracker list={tracked} colors={agentColors} opened={openedAgent?.id ?? null} waiting={waitingAgents} onOpen={key => setAgentOpen(current => current === key ? null : key)} onHide={() => setTrackerHidden(lastTurnKey)} />}
       {view.approvals.map((approval, index) => <ApprovalCard key={approval.requestId} handoff={state.planHandoff ? handoffLabel(state.planHandoff) : undefined} keys={index === 0 && focused ? cardBinding : undefined} order={view.approvals.length > 1 ? `${index + 1}/${view.approvals.length}` : undefined} approval={approval} modes={modes} settings={ctx.settings} claude={agent === 'claude'} autoMode={modes.includes('auto') && state.permissionMode !== 'auto' ? agent === 'claude' ? 'now' : agent === 'codex' ? 'nextTurn' : undefined : undefined} trust={agent === 'codex' ? undefined : entry => ctx.onSettingsChange({ ...ctx.settings, mcpTrust: { ...ctx.settings.mcpTrust, [agent]: addTrust(ctx.settings.mcpTrust[agent] ?? [], entry) } })} asker={agentsValue.agents.get(askingAgents.get(approval.requestId) ?? '')} askerColor={agentColors.get(askingAgents.get(approval.requestId) ?? '')} onAnswer={(allow, always, answers, extra) => answer(approval, allow, always, answers, extra)} onInterrupt={() => interrupt()} />)}
       {!view.approvals.length && asyncQuestions.length > 0 && <QuestionCard key={asyncQuestions[0].id} questions={asyncQuestions} submitting={sendingQuestion} onAnswer={answerAsyncQuestion} />}
-      {agent === 'claude' && view.approvals.length === 0 && view.blocked && <BlockedCard items={Object.values(view.blocked)} onAllow={allowBlocked} />}
+      {agent === 'claude' && view.approvals.length === 0 && view.blocked && <BlockedCard items={Object.values(view.blocked).filter(item => !dismissedBlocked.has(item.toolUseId))} onAllow={allowBlocked} onDismiss={ids => setDismissedBlocked(current => new Set([...current, ...ids]))} />}
       {queue.length > 0 && <div className="chat-queue"><div role="status">{sendQueueLabel(queue, embed === 'orchestrator')}</div>
         <ol>{queue.map((item, index) => editOpen && editingQueue!.item === item
           ? <li key={index} className="editing"><textarea autoFocus rows={2} aria-label="대기 메시지 수정" value={editingQueue!.text} onChange={event => setEditingQueue({ item, text: event.target.value })}
