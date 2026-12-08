@@ -265,3 +265,40 @@ test('what waits on the user: a runner\'s approval and questions are gathered fo
   assert.deepEqual((await server.api('orch/board', { id: made.id })).asks.map(item => [item.state, item.delivered]), [['answered', true], ['dismissed', true]]);
   await server.api('orch/delete', { id: made.id });
 });
+
+test('the user\'s standing rules: the window edits them, an orchestrator reads them and only proposes, and they survive a restart', { timeout: 120_000 }, async t => {
+  const data = await dataDir(t);
+  const first = await boot(t, data);
+  const made = await first.api('orch/create', { title: '규칙' }), home = (await first.api('orch/state')).homeId;
+  const carrier = first.plugin('orchestrator'), remote = first.plugin('mooner-remote'), stranger = first.plugin('example');
+  const key = await keyOf(data, home, made.chatId), self = { projectId: home, chatId: made.chatId, key };
+  const tool = (name, args = {}) => carrier('orch/tool', { self, name, args });
+  assert.equal((await first.api('orch/rules')).rev, 0);
+  assert.equal((await tool('overview')).value.value.rules.rev, 0);
+  const added = await first.api('orch/rules/set', { op: 'add', text: 'haiku 는 high 로' });
+  assert.deepEqual([added.rev, added.rules.length], [1, 1]);
+  assert.deepEqual((await tool('overview')).value.value.rules, { rev: 1, count: 1 }, 'overview says the rules changed since the prompt was made');
+  assert.deepEqual((await tool('rules_read')).value.value.rules.map(rule => rule.text), ['haiku 는 high 로']);
+
+  // The orchestrator can only propose: the card waits, the rules are as they were until the user applies it.
+  assert.ok((await tool('rule_propose', { op: 'add', text: 'sonnet 은 xhigh 로', reason: '사용자가 정함' })).ok);
+  assert.equal((await tool('rule_write', { text: 'x' })).error.code, 'FORBIDDEN', 'there is no way to write them');
+  const waiting = await first.api('orch/inbox', { id: made.id });
+  assert.deepEqual(waiting.asks.map(ask => [ask.kind, ask.rule.op, ask.rule.text]), [['rule', 'add', 'sonnet 은 xhigh 로']]);
+  assert.equal((await first.api('orch/rules')).rev, 1);
+  await first.api('orch/ask/answer', { id: made.id, ask: waiting.asks[0].id, answer: ['allow'] });
+  const now = await first.api('orch/rules');
+  assert.deepEqual([now.rev, now.rules.map(rule => rule.text)], [2, ['haiku 는 high 로', 'sonnet 은 xhigh 로']]);
+  assert.deepEqual([now.history[0].by, now.history[0].orch], ['orchestrator', '규칙']);
+
+  // A device the user paired reads them; another plugin's session does not.
+  assert.equal((await remote('orch/rules')).value.rev, 2);
+  assert.equal((await stranger('orch/rules')).error.code, 'FORBIDDEN');
+  assert.equal((await stranger('orch/rules/set', { op: 'add', text: 'x' })).error.code, 'FORBIDDEN');
+
+  await first.stop();
+  const second = await boot(t, data);
+  assert.deepEqual((await second.api('orch/rules')).rules.map(rule => rule.text), ['haiku 는 high 로', 'sonnet 은 xhigh 로'], 'kept on disk');
+  const undone = await second.api('orch/rules/revert', { entry: now.history[0].id });
+  assert.deepEqual(undone.rules.map(rule => rule.text), ['haiku 는 high 로']);
+});

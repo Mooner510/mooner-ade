@@ -96,6 +96,8 @@ test('a chat of the orchestration mode starts every shell command in its own fol
   assert.deepEqual(JSON.parse(await readFile(orchestrator.settingsFile, 'utf8')).env, ROLE_ENV);
   assert.equal(JSON.parse(await readFile(plain.settingsFile, 'utf8')).env, undefined, 'an ordinary chat keeps the CLI\'s own behaviour');
   assert.equal(ROLE_ENV.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR, '1');
+  assert.equal(JSON.parse(await readFile(orchestrator.settingsFile, 'utf8')).autoMemoryEnabled, false, 'the CLI\'s memory folder needs file tools an orchestrator does not have');
+  assert.equal(JSON.parse(await readFile(runner.settingsFile, 'utf8')).autoMemoryEnabled, undefined);
   // The orchestrator hands the work out: no shell, no file writes, no subagents or web, and only ADE's MCP servers. A runner keeps all of them.
   const denied = JSON.parse(await readFile(orchestrator.settingsFile, 'utf8')).permissions?.deny ?? [];
   for (const tool of ['Bash', 'Edit', 'Write', 'Agent', 'Task', 'WebFetch', 'WebSearch', 'Glob', 'Grep', 'Workflow', 'ScheduleWakeup', 'RemoteTrigger', 'PublishPlugin']) assert.ok(denied.includes(tool), tool);

@@ -16,6 +16,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 | 장부 | 앱이 보관하는 오케스트레이터의 기억(작업, 러너, 결정, 예약, 비용). 대화가 압축되어도 남습니다 |
 | 선점표 | 러너가 고치기 전에 등록하는 파일과 폴더 영역 목록 |
 | 프로젝트 메모 | 러너가 알아낸 실행법과 구조 요약. 다음 러너에게 전달됩니다 |
+| 지속 규칙 | 사용자가 모든 오케스트레이터에게 정한 짧은 규칙(러너 모델과 effort 고르는 기준, 보고 방식, 금지 사항). 프로젝트와 무관하게 모든 오케스트레이터가 시작할 때 읽습니다 |
 
 ## 구조
 
@@ -33,7 +34,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 
 ## 저장과 내부 프로젝트
 
-- **목록과 장부는 파일입니다**(`<데이터 폴더>/orchestration/`, `orchestration/store.js`): `index.json`(오케스트레이터 목록), `o/<id>/config.json`(그 오케스트레이터의 선택: 프로젝트 접근 `auto` 또는 `manual`, 허용한 프로젝트, 기본값을 덮는 값), `o/<id>/ledger.json`(작업, 러너, 확인 필요), `o/<id>/journal.jsonl`(결정과 비용 기록), `o/<id>/seen.json`(사용자가 연 보고서와 끝난 작업, 아래 "확인하지 않은 것"). 전역 기본값만 설정 `orchestration`에 있습니다(`orchestration/settings.js`).
+- **목록과 장부는 파일입니다**(`<데이터 폴더>/orchestration/`, `orchestration/store.js`): `index.json`(오케스트레이터 목록), `o/<id>/config.json`(그 오케스트레이터의 선택: 프로젝트 접근 `auto` 또는 `manual`, 허용한 프로젝트, 기본값을 덮는 값), `o/<id>/ledger.json`(작업, 러너, 확인 필요), `o/<id>/journal.jsonl`(결정과 비용 기록), `o/<id>/seen.json`(사용자가 연 보고서와 끝난 작업, 아래 "확인하지 않은 것"). 전역 기본값만 설정 `orchestration`에 있습니다(`orchestration/settings.js`). 모든 오케스트레이터가 같이 읽는 지속 규칙은 `<데이터 폴더>/orchestration/rules.json` 한 파일입니다(아래 "지속 규칙").
 - **오케스트레이터의 대화는 ADE의 내부 프로젝트에 있습니다**(`<데이터 폴더>/orchestration/home`). 사용자의 프로젝트 목록과 최근 목록에 나오지 않고, 채팅 요청만 받습니다(파일, 터미널, Git 요청은 거부). 첫 오케스트레이터를 만들 때 열립니다. 오케스트레이터 자신은 파일을 바꾸지 않으므로 턴 스냅샷을 찍지 않습니다.
 - **창과 원격 기기만 할 수 있는 요청**(`orchestration/routes.js`): `orch/state`, `orch/dev-folders`, `orch/create`, `orch/update`, `orch/delete`, `orch/config/set`, `orch/settings/set`, `orch/board` 등 화면이 쓰는 `orch/*` 전부. 플러그인 세션은 원격 접속 플러그인(`mooner-remote`)만 받고 나머지(에이전트의 도구 포함)는 거부됩니다. 보기 전용과 제어의 구분은 그 플러그인의 허용 목록이 합니다(아래 "원격과 폰"). 바뀌면 모든 창과 원격 세션에 `orch/changed`가 갑니다.
 
@@ -71,7 +72,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **재시작**: 서버가 시작할 때 오케스트레이터 채팅과 `live` 러너를 다시 엽니다. 프로젝트 폴더가 없어진 러너는 `parked`가 됩니다.
 - **채팅별 키**(`orchestration/keys.js`): 모든 채팅이 같은 MCP 주소와 토큰을 쓰므로 채팅 id만으로는 누가 불렀는지 증명되지 않습니다. 서버가 채팅 id를 서명해(`<데이터 폴더>/orchestration/key`) 그 채팅의 MCP 파일에 `X-Ade-Key`로 넣고, 도구 호출은 그 키가 맞을 때만 그 채팅의 것으로 봅니다.
 
-오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `runner_compact`, `runner_limits`, `chats_list`, `chat_adopt`, `ask_user`, `task_upsert`, `decision_log`, `report_publish`, `report_read`, `projects_find`, `project_register`, `project_request`, `claims_list`, `claims_release`, `notes_read`, `notes_write`, `usage`, `queue_add`, `queue_list`, `queue_cancel`, `queue_merge`. 러너의 도구: `ask_user`, `task_step`, `task_done`, `report_block`, `claim`, `release`, `notes_read`, `notes_append`.
+오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `runner_compact`, `runner_limits`, `chats_list`, `chat_adopt`, `ask_user`, `task_upsert`, `decision_log`, `report_publish`, `report_read`, `projects_find`, `project_register`, `project_request`, `claims_list`, `claims_release`, `notes_read`, `notes_write`, `rules_read`, `rule_propose`, `usage`, `queue_add`, `queue_list`, `queue_cancel`, `queue_merge`. 러너의 도구: `ask_user`, `task_step`, `task_done`, `report_block`, `claim`, `release`, `notes_read`, `notes_append`.
 
 ## 채팅에서 넘기기
 
@@ -92,6 +93,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **질문(`ask_user`)**: 오케스트레이터와 러너가 부릅니다. 질문 하나, 선택지 2~6개(권장을 첫째로), 여러 개 선택 여부, 짧은 배경을 받습니다. 직접 입력은 항상 됩니다. 도구는 바로 돌아오고 질문은 장부(`asks`)에 남습니다. 같은 채팅의 같은 질문은 카드 하나이고, 열린 질문은 채팅당 5개, 오케스트레이터당 20개까지입니다.
 - **답**(`orch/ask/answer`): 질문한 채팅에 **사용자 자신의 메시지**로 갑니다(질문을 인용하고 그 아래에 답). ADE나 오케스트레이터의 말이 아니므로 사용자의 지시로 인용됩니다. 답을 받을 수 없는 턴 중이면 그 턴이 끝날 때 전달하고, 보관된(`parked`) 러너는 세션을 다시 열어 전달합니다. 서버가 꺼졌다 켜져도 전달하지 못한 답은 시작할 때 보냅니다.
 - **닫기**(`orch/ask/dismiss`): 답 없이 닫으면 질문한 채팅에 `[ADE orchestration #태그]` 알림으로 알립니다(`by: 'ade'`). 러너도 이 알림의 태그를 프롬프트로 압니다. 은퇴한 러너의 열린 질문은 목록에서 빠집니다.
+- **규칙 변경 제안**: 오케스트레이터의 `rule_propose`도 카드 하나로 이 목록에 들어옵니다("지속 규칙").
 - **오케스트레이터가 아는 것**: `overview`에 자신의 열린 질문(`asked`)과 러너별 대기 중인 질문이 나오고, 러너의 턴 종료 알림에도 사용자의 답을 기다린다는 줄이 붙습니다. 사용자 대신 답하지 않게 하기 위해서입니다. 모든 ADE 알림의 끝에는 "한 줄에서 세 줄로, 사용자에게 바뀐 것과 볼 곳(보고서, PR)만 말하고 보고서 내용을 다시 옮기지 말라", "사용자가 골라야 하면 답변에 목록을 적지 말고 `ask_user`로 물어라"는 줄이 있습니다(`wake.js` `wakeText`). 실제 실행에서 보고서마다 15~25줄 요약을 다시 적어 대화가 보드를 가렸습니다. 작은 오케스트레이터가 고를 것을 답변의 번호 목록으로 적어 확인 필요가 0이고 보드는 완료로만 보인 것이 측정됐습니다. 이 줄을 넣은 뒤 같은 상황(조사 뒤 사용자가 정할 일)에서 질문 카드를 띄웠습니다.
 - **개수**: 열린 질문과 러너의 승인 수에 읽지 않은 보고서 수를 더한 값이 모드 스위치에 숫자로 나옵니다(오케스트레이터 자신이 승인을 기다리면 1을 더함). 오케스트레이터 목록의 줄은 확인 필요가 있으면 경고 아이콘, 없고 읽지 않은 보고서가 있으면 빨간 숫자, 그것도 없고 새로 끝난 작업만 있으면 파란 점입니다. ADE 모드에서도 창 제목과 Dock 숫자에 이 수가 더해집니다.
 - **알림**: 서버가 `orch/changed`에 `events`를 실어 보냅니다. `needs`(승인이나 질문이 생김), `failed`(러너나 오케스트레이터의 턴이 실패, 러너가 출력 없이 멈춤), `done`(작업이 완료로 닫힘. 작업을 하나도 적지 않은 오케스트레이터는 실행 중인 러너도 열린 질문도 없이 턴이 끝날 때)입니다. 작업이 실패로 닫히거나 러너가 `task_done`으로 막힘이나 실패를 알리면 `failed`입니다. 창은 `settings.orchestration.notify`의 종류별 스위치를 보고 띄우고(`orchestration/notify.ts`), 그 오케스트레이터를 보고 있을 때는 터미널 에이전트 알림과 같은 규칙으로 팝업을 생략합니다. 원격 창과 폰도 같은 규칙으로 띄우고, 폰은 진동합니다(`remoteVibrate`).
@@ -179,6 +181,22 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - 새 러너에게는 일과 함께 메모의 앞 2,000자가 "확인해 볼 힌트"라는 표시와 함께 갑니다.
 - 메모는 에이전트에게 그대로 전달되므로 비밀값을 적는 곳이 아닙니다.
 - 화면: 보드의 작업 목록 아래에 프로젝트가 나옵니다(오케스트레이터의 프로젝트와 러너가 일하는 폴더). 하나를 고르면 작업 상세 자리에 worktree 규칙, 메모(읽기는 Markdown, 편집은 글), 그 폴더의 선점이 보입니다. 창의 요청은 `orch/project`, `orch/project/notes`, `orch/project/prefs`, `orch/claim/release`이고 그 오케스트레이터의 프로젝트와 보드에 보이는 선점만 받습니다.
+
+## 지속 규칙
+
+사용자가 오케스트레이터에게 "앞으로 이렇게 해라"고 정한 규칙이 새로 연 오케스트레이터에 이어지도록, 모든 오케스트레이터가 함께 읽는 규칙 목록을 둡니다(`orchestration/rules.js`). 결정 기록(`decision_log`)은 오케스트레이터 하나의 것이고, 프로젝트 메모는 프로젝트별이라 이런 규칙을 둘 자리가 없었습니다. 편집은 **사용자만** 합니다.
+
+- **저장**: `<데이터 폴더>/orchestration/rules.json` 한 파일(`{ rev, rules: [{ id, text, at }], history }`). 오케스트레이터별이 아니고 프로젝트와도 무관합니다. 규칙은 글 한 줄(공백과 줄바꿈은 접음)이고 상한은 20개, 하나 300자, 전체 3,000자입니다(`RULES`). 비밀값을 적는 곳이 아닙니다(설정 화면과 도구 설명에 적혀 있고, 규칙은 프롬프트에 그대로 들어갑니다).
+- **오케스트레이터는 쓰지 못합니다.** 도구는 `rules_read`(읽기)와 `rule_propose { op: add | edit | remove, rule?, text?, reason }`(제안)뿐이고 러너에게는 둘 다 없습니다. 제안은 상한과 중복, 없는 규칙을 바로 검사해 에이전트에게 영어로 거절하고, 통과하면 **확인 필요**에 카드(`kind: 'rule'`, `inbox.js` `ruleAsk`)가 뜹니다. 같은 제안은 카드 하나, 알림 종류는 `needs`(`reason: 'rule'`)입니다. 도구는 바로 돌아오고, 사용자의 답은 `ask_user`와 같이 오케스트레이터에게 사용자의 메시지로 갑니다(반영: "규칙이 rev N이 됐다", 거절: "받아들이지 않았다, 다시 제안하지 말라").
+- **카드**(`Inbox.tsx`, 프로젝트 요청 카드와 같은 틀): "오케스트레이터가 규칙을 추가하려고 해요"(바꾸려고, 지우려고), 수정이면 지금 규칙(취소선)과 바뀔 글, 이유, "거절"과 "반영". **"반영"을 누르면 바로 규칙이 바뀝니다**(`orch/ask/answer`의 `allow`). 누르는 순간 규칙을 다시 검사하므로(그동안 다른 변경이 있었을 수 있음) 이미 없는 규칙이면 반영하지 않고 이유를 알리며 카드는 남습니다.
+- **설정**(`Rules.tsx`, 설정 창 "오케스트레이션" 섹션의 "지속 규칙"): 규칙마다 입력칸(떠날 때 저장), 삭제, 새 규칙 추가, 접힌 "변경 이력". 창 요청은 `orch/rules`(목록과 이력), `orch/rules/set { op, rule?, text? }`(사용자의 직접 편집), `orch/rules/revert { entry }`이고, 바꾸면 모든 창과 원격 세션에 `orch/changed`가 갑니다. 에이전트의 플러그인 세션은 거절되고 원격 접속 플러그인(`mooner-remote`)만 받습니다.
+- **되돌리기**: 이력의 항목 하나가 카드 하나(또는 사용자의 직접 편집 하나)이고, 각각 **자기 변경만** 되돌립니다. 항목은 바꾸기 전 글(`before`)을 기억합니다. 규칙마다 리비전이 있고(그 규칙의 적용된 항목 중 가장 큰 `afterRev`), 항목은 그 규칙이 아직 자기가 만든 리비전일 때만 되돌릴 수 있습니다. 같은 규칙을 이후에 누군가 바꿨으면 충돌이라 되돌리기를 막고 "이후의 변경(누구의 무엇)이 같은 규칙을 바꿔서 되돌릴 수 없습니다. 그 변경을 먼저 되돌리세요."를 항목 아래에 보입니다. 다른 규칙의 변경은 방해하지 않으므로 마지막에 누른 카드가 아니어도 충돌이 없으면 되돌릴 수 있습니다. 되돌리기는 추가를 지우고, 수정을 이전 글로 돌리고, 삭제를 같은 id와 자리로 살립니다(상한을 넘으면 막고 이유를 보입니다). 되돌린 항목은 이력에 "되돌림"으로 남고(이력 100개까지, 규칙마다 가장 최근의 적용 항목은 밀려나지 않음) 같은 항목을 다시 되돌릴 수는 없습니다. 반영해서 사라진 카드의 되돌리기는 설정의 이력에서 합니다.
+- **오케스트레이터에게 가는 법과 비용**: 서버 전체의 리비전 `rev`가 반영과 되돌리기마다 올라갑니다.
+  - 시작할 때: 오케스트레이터 채팅의 시스템 프롬프트 끝에 `# The user's standing rules (rev N)`와 `- [id] 글` 줄이 붙습니다(`chat-prompt.js` `setStandingRules`, 채팅을 시작하거나 다시 열 때마다 읽음. 규칙이 한 번도 없으면 아무것도 붙지 않음). 오케스트레이터 프롬프트의 고정 부분("The user's standing rules")이 이 규칙들을 사용자의 말로 따르고 `rule_propose`로 제안하게 합니다. 규칙 본문의 비용은 최대 3,000자 안팎(영어 기준 1,000토큰 안쪽, 한국어는 더 듦)이고 고정 프롬프트의 일부라 캐시됩니다.
+  - 바뀔 때: 실행 중인 오케스트레이터의 프롬프트는 바꾸지 않습니다(캐시를 깨고, 모든 오케스트레이터를 깨우는 턴이 들기 때문). 대신 `overview`가 `rules: { rev, count }`만 돌려주고(몇 토큰), 프롬프트에 적힌 리비전과 다르면 `rules_read`로 다시 읽게 합니다. 제안한 오케스트레이터는 사용자의 답 메시지로 바로 압니다.
+- **CLI 메모리 폴더**: Claude CLI는 자기 메모리 폴더에 Write 도구로 쓰라고 안내하는데 오케스트레이터에게는 파일 쓰기 도구가 없었습니다(경로도 오케스트레이터별). 오케스트레이터의 `--settings`에 `autoMemoryEnabled: false`를 넣어(`chat-launch-files.js` `roleSettings`) 그 안내를 없앴습니다. 러너와 일반 채팅은 그대로입니다. `decision_log`는 그 오케스트레이터 하나의 기억으로 남고, 프롬프트가 규칙은 거기가 아니라 `rule_propose`로 보내라고 합니다.
+- **원격과 폰**: 카드는 이미 허용된 `orch/ask/answer`를 쓰므로 폰의 확인 필요에서 그대로 보이고 눌립니다(웹 화면은 PC가 줍니다). 설정의 "지속 규칙"은 `can('orch/rules')`일 때만 보이는데, 원격 접속 플러그인(다른 저장소)의 허용 목록에 `orch/rules`, `orch/rules/set`, `orch/rules/revert`가 들어가야 폰과 원격 창에서 보입니다. 계약(`apps/plugin-api/v1/workspace-requests.json`)에는 넣어 두었으니, 플러그인이 허용하면 따로 ADE를 고치지 않아도 됩니다(`orch/rules/set`과 `revert`는 제어 권한, `orch/rules`는 보기 권한). 그 전까지 폰에서는 설정의 규칙 편집과 되돌리기가 숨습니다.
+- **범위 밖**: 러너 기본값을 모델별 effort로 정하는 설정(이슈의 haiku와 fable은 high, sonnet과 opus는 xhigh)은 이 규칙 저장소와 별개의 설정 결정입니다. 규칙은 오케스트레이터가 따르는 지침일 뿐 `runnerModel` 설정을 바꾸지 않고, 앱이 강제하지 않습니다.
 
 ## 사용량과 크레딧
 
@@ -312,6 +330,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - `tests/orchestration-reports.test.mjs`: 러너의 블록과 오케스트레이터의 보고서, 복사와 원본 삭제 뒤 제공, 작업 폴더 밖과 보고서에 없는 이름 거부, Git과 두 글에서 만든 diff와 줄 수, 앱 주소 검사와 프레임 페이지, 바꾸기와 정리.
 - `scripts/verify/t-orchestration-report.mjs`: 화면(블록 종류별 표시, 실행 중인 앱이 실제로 뜨고 세션 쿠키가 가지 않음, 링크와 폼의 클릭). 앱은 드라이버가 띄운 작은 서버입니다.
 - `tests/orchestration-access.test.mjs`: 수동과 자동의 범위와 링크, 프로젝트 찾기와 등록과 요청(허용, 거절, 닫기), 러너의 worktree와 사용자의 고정, 추가 폴더, 프로젝트 메모(덧붙이기, 바꾸기, 발췌 전달, 창의 요청).
+- `tests/orchestration-rules.test.mjs`: 규칙 추가, 수정, 삭제와 상한, 재시작 뒤 읽기, 항목별 되돌리기(충돌 막기와 이유, 다른 규칙은 방해하지 않음, 삭제 복원, 상한 초과 막기), `rule_propose` 카드(반영, 거절, 규칙이 사라진 뒤 반영, 같은 제안은 카드 하나)와 오케스트레이터가 받는 메시지, 창 요청과 플러그인 권한, 시작 프롬프트에 규칙이 붙는지와 크기. 실제 서버 한 바퀴는 `tests/orchestration-home.test.mjs`(`overview`의 `rules`, 재시작 뒤 유지), `autoMemoryEnabled`는 `tests/chat-launch-files.test.mjs`에 있습니다.
 - `tests/orchestration-claims.test.mjs`: 선점과 거절, 오케스트레이터 사이의 공유, 해제되는 때, 재시작 뒤 정리, 턴 끝 감지와 알림 카드, 일반 채팅의 약한 선점. 두 파일은 `tests/orchestration-helpers.mjs`의 대역 서버를 같이 씁니다.
 - `tests/orchestration-limits.test.mjs`: 제한 규칙 검증과 저장, API 키 계정의 허용과 상한, 구독 계정의 창 소진과 추가 사용, 오케스트레이터 제한(전체 비용, 계정별 창, 계정 하나), 정지와 해제, `usage` 도구.
 - `tests/orchestration-queue.test.mjs`: 넣기 검증, 제때 실행과 알림, 꺼져 있던 동안 지난 예약, 창 초기화 대기와 옮기기, 취소와 지금 실행, 미루기와 실패, 오케스트레이터 보관과 삭제. 시계와 타이머는 가짜입니다.

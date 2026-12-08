@@ -21,7 +21,9 @@ export const HTTP_TOOL_TIMEOUT_MS = 30 * 60_000;
 // A chat of the orchestration mode starts every shell command in its own folder. Without it a runner that once cd'd somewhere no longer trusts where
 // its shell is and puts `cd "<its whole worktree path>"` in front of every command after that (measured: 56 of 67 commands in one runner).
 export const ROLE_ENV = Object.freeze({ CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1' });
-export const roleSettings = role => role === 'runner' || role === 'orchestrator' ? { env: { ...ROLE_ENV } } : {};
+// An orchestrator has no file tools, but the CLI's own memory tells the model to write notes into a memory folder with them: those notes could never be
+// written and are per orchestrator anyway. What an orchestrator keeps goes to its ledger and the user's standing rules (orchestration/rules.js).
+export const roleSettings = role => role === 'runner' ? { env: { ...ROLE_ENV } } : role === 'orchestrator' ? { env: { ...ROLE_ENV }, autoMemoryEnabled: false } : {};
 // An orchestrator gives the work to runners and answers from what its tools say (docs/ORCHESTRATOR.md "역할"). Asked in words only, it still ran
 // shells, read mail and wrote code itself; these tools are taken from it. Read stays for the files and images the user attaches. It also loads only
 // ADE's MCP servers (`--strict-mcp-config`): the user's own servers (mail, wiki, trackers) are for the runners.

@@ -523,6 +523,10 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-notice li { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 .orch-notice .orch-actions { justify-content: flex-end; }
 /* The orchestrator asks to work in one more project: a question, not a warning. */
+/* A proposed change of the standing rules: the rule as it is now (struck through, when it is changed) above what it would read. */
+.orch-rule-diff { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.orch-rule-diff p { margin: 0; padding: 6px 8px; border-radius: 6px; background: var(--hover); overflow-wrap: anywhere; white-space: pre-wrap; }
+.orch-rule-diff p[data-old] { color: var(--muted); text-decoration: line-through; }
 .orch-project-ask { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .orch-project-ask > p > .icon { color: var(--accent); }
 .orch-project-ask > p > span { min-width: 0; font-weight: 500; }
@@ -686,3 +690,10 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 /* A long message grows the floating composer upward, and everything above it (the board's bottom padding, the side panels' bottom edge) follows its height: past a few lines the
    input scrolls inside itself instead, so the board and the panels keep their room. */
 .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-composer textarea { max-height: min(110px, 16vh); }
+
+/* The standing rules in the settings (Rules.tsx): one input per rule, and the changes with the reason one cannot be taken back. */
+.orch-rule-row { display: flex; align-items: center; gap: 6px; padding: 4px 0; min-width: 0; }
+.orch-rule-row input[type=text] { flex: 1; min-width: 0; }
+.orch-rule-entry[data-state=reverted] { opacity: .55; }
+.orch-rule-entry small { display: block; overflow-wrap: anywhere; }
+.orch-rule-entry .orch-rule-blocked { color: var(--warn); }
