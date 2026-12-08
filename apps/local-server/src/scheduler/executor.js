@@ -483,12 +483,16 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     // Starts the Command that takes a task, with only that task handed over. A task whose Command already ran it (running, or done) is not started again
     // unless `force`; neither is one that waits for tasks not done yet.
     async startJob(commandId, taskId, { force = false, trigger = 'button' } = {}) {
-      const { jobs } = await api.jobs(commandId), card = jobs.find(item => item.id === taskId);
+      const { jobs } = await api.jobs(commandId);
+      let card = jobs.find(item => item.id === taskId);
       if (!card) throw fault('NOT_FOUND', 'Job을 찾을 수 없습니다.', 404);
       const key = `${card.sourceId}\0${card.id}`;
       if (startingJobs.has(key)) throw fault('JOB_STARTED', '이 Job은 이미 실행 중입니다.', 409);
       startingJobs.add(key);
       try {
+        const sourceId = card.sourceId;
+        card = (await api.jobs(commandId)).jobs.find(item => item.id === taskId && item.sourceId === sourceId);
+        if (!card) throw fault('NOT_FOUND', 'Job을 찾을 수 없습니다.', 404);
         if (!card.handler) throw fault('NO_HANDLER', card.task.jobType ? `"${card.task.jobType}"라는 이름의 Command가 없습니다. 그 이름으로 Command를 만들면 이 Job을 맡깁니다.` : '이 Job에는 jobType이 없어 맡길 Command를 정할 수 없습니다.', 409);
         if (!force) {
           const ran = card.runs.find(run => run.commandId === card.handler.id && (run.status === 'running' || run.status === 'done'));
