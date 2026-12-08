@@ -196,7 +196,7 @@ function appState(value) {
 }
 
 function feedbackItem(value) {
-  const out = pick(value, 'id title body source status reviewed types images createdAt updatedAt error issue issueNumber submittedAt queuedAt nextAttemptAt attempts via track progress');
+  const out = pick(value, 'id title body source status reviewed types images createdAt updatedAt error issue issueNumber submittedAt queuedAt nextAttemptAt undoUntil attempts via track progress');
   if (out?.images) out.images = map(out.images, item => pick(item, 'name w h annotated original'));
   return out;
 }

@@ -16,6 +16,7 @@ import { formatMessage } from '../apps/desktop/builtin-plugins/agent-bus/bus.mjs
 import { createBus } from '../apps/desktop/builtin-plugins/agent-bus/bus.mjs';
 import { finishLine } from '../apps/local-server/src/orchestrator.js';
 import { chatMcpServers, mcpHttpHeaders, setAgentMcpServers, setChatKey } from '../apps/local-server/src/terminal-sessions.js';
+import { orchNotice } from '../apps/web/src/orchestration/notify.ts';
 
 async function rig(t, { access = 'manual', maxActive = 2, git = async () => null } = {}) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ade-orch-run-')));
@@ -219,32 +220,41 @@ test('the orchestrator is told when a runner ends a turn: once, together, as ADE
   assert.deepEqual(project.forgot.sort(), [a, b].sort()); assert.equal(r.runners.live(), 0);
 });
 
-test('stall flags and notices give a running tool five extra minutes, then report it once', async t => {
+test('stall flags and notices wait three times as long for a running tool, name it, and report once', async t => {
   const r = await rig(t), minute = 60_000;
   const { runner } = await r.call('runner_start', { project: r.allowed, task: '서버 상태 확인' });
   const chat = r.projects.get('p-allowed').chats.get(runner);
   chat.work();
   const events = chat.storedEvents(), at = events.at(-1).at;
-  events.push({ kind: 'message', role: 'assistant', blocks: [{ type: 'tool_use', id: 'running-tool' }], at });
+  events.push({ kind: 'message', role: 'assistant', blocks: [{ type: 'tool_use', id: 'running-tool', name: 'server_exec' }], at });
   const flags = async () => (await r.call('overview')).runners[0].flags;
   const notices = () => r.changes.flat().filter(event => event.reason === 'stalled');
   r.tick(11 * minute);
   await r.runners.tick();
+  assert.ok(!(await flags()).includes('stalled'), 'past the ordinary time, but a tool is running');
+  r.tick(18 * minute);
+  await r.runners.tick();
   assert.ok(!(await flags()).includes('stalled'));
   assert.equal(notices().length, 0);
-  r.tick(4 * minute);
+  r.tick(2 * minute);
   await r.runners.tick();
   await r.runners.tick();
-  assert.ok((await flags()).includes('stalled'));
+  assert.ok((await flags()).includes('stalled'), 'the board and the notice agree');
   assert.equal(notices().length, 1);
+  assert.match(notices()[0].detail, /^server_exec 도구가 31분째 실행 중입니다\. 오래 도는 도구일 수 있습니다\.$/);
+  assert.deepEqual(orchNotice(notices()[0]), { title: '오케 - 러너 멈춤', body: `${notices()[0].runner}: ${notices()[0].detail}`, sound: 'attention' });
+  r.tick(30 * minute);
+  await r.runners.tick();
+  assert.equal(notices().length, 1, 'one notice for one quiet stretch');
 
-  events.push({ kind: 'tool_result', toolUseId: 'running-tool', at: at + 15 * minute });
+  events.push({ kind: 'tool_result', toolUseId: 'running-tool', at: at + 61 * minute });
   r.tick(10 * minute);
   await r.runners.tick();
   assert.ok((await flags()).includes('stalled'), 'ordinary silence after the tool returns uses the configured threshold');
   assert.equal(notices().length, 2);
+  assert.equal(notices()[1].detail, '10', 'no tool: the plain minutes');
 
-  const backgroundAt = at + 25 * minute;
+  const backgroundAt = at + 71 * minute;
   events.push({ kind: 'message', role: 'assistant', blocks: [{ type: 'tool_use', id: 'background' }], at: backgroundAt },
     { kind: 'task', phase: 'start', background: true, toolUseId: 'background', at: backgroundAt });
   r.tick(10 * minute);

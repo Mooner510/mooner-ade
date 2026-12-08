@@ -20,10 +20,11 @@ type Agent = ChatAgent;
 export type InboxApproval = { runner: { id: string; title: string; agent: Agent; projectId: string; chatId: string; root: string; cwd: string }; permissionMode: string; modes: string[]; approval: Approval };
 export type InboxNotice = { type: 'outside' | 'claimed'; folder: string; files: string[]; count: number; holder?: string; orchestrator?: string };
 export type InboxAsk = { id: string; kind?: 'question' | 'project' | 'chat' | 'notice'; project?: string; chat?: { title: string; agent: Agent; status: string }; notice?: InboxNotice; from: { kind: 'orchestrator' } | { kind: 'runner'; id: string; title: string; agent: Agent; root: string }; question: string; detail?: string; options: { label: string; description?: string }[]; multiple: boolean; at: number };
-type InboxData = { approvals: InboxApproval[]; asks: InboxAsk[] };
+// `queued`: questions that wait for a place among the cards (the server turns them into cards as places free up).
+type InboxData = { approvals: InboxApproval[]; asks: InboxAsk[]; queued?: number };
 type Entry = { key: string; ask?: InboxAsk; approval?: InboxApproval };
 const entryKey = (entry: Entry) => entry.key;
-const EMPTY: InboxData = { approvals: [], asks: [] };
+const EMPTY: InboxData = { approvals: [], asks: [], queued: 0 };
 const folder = (root: string) => basename(root);
 
 // One question as the card reads it. An option's id is its label: what the user picked reaches the agent as the words they saw.
@@ -39,7 +40,7 @@ export const Inbox = memo(function Inbox({ orch, state, settings, report, onRunn
   useEffect(() => {
     const mine = ++turn.current;
     if (!orch.needs) { setData(EMPTY); setGone(new Set()); return; }
-    void api<InboxData>('orch/inbox', { id: orch.id }).then(next => { if (turn.current === mine) { setData({ approvals: next.approvals ?? [], asks: next.asks ?? [] }); setGone(new Set()); } }, cause => { if (turn.current === mine) report(cause); });
+    void api<InboxData>('orch/inbox', { id: orch.id }).then(next => { if (turn.current === mine) { setData({ approvals: next.approvals ?? [], asks: next.asks ?? [], queued: next.queued ?? 0 }); setGone(new Set()); } }, cause => { if (turn.current === mine) report(cause); });
   }, [orch.id, orch.needs, state, report]);
   const hide = (key: string) => setGone(previous => new Set([...previous, key]));
   const back = (key: string, cause: unknown) => { setGone(previous => { const next = new Set(previous); next.delete(key); return next; }); report(cause); };
@@ -55,7 +56,7 @@ export const Inbox = memo(function Inbox({ orch, state, settings, report, onRunn
   const open = (id: string) => onRunner && <button type="button" className="orch-need-open" onClick={() => onRunner(id)}>대화 보기</button>;
 
   return <section className="orch-inbox" aria-label="확인 필요" data-folded={folded || undefined}>
-    <header><button type="button" aria-expanded={!folded} title={folded ? '펼치기' : '접기'} onClick={() => setFolded(value => !value)}><Icon name="bell" size={14} /><strong>확인 필요</strong><em className="mode-count">{count}</em><Icon name={folded ? 'chevronRight' : 'chevronDown'} size={13} /></button></header>
+    <header><button type="button" aria-expanded={!folded} title={folded ? '펼치기' : '접기'} onClick={() => setFolded(value => !value)}><Icon name="bell" size={14} /><strong>확인 필요</strong><em className="mode-count">{count}</em><Icon name={folded ? 'chevronRight' : 'chevronDown'} size={13} /></button>{!!data.queued && <span className="orch-queued">대기 중인 질문 {data.queued}건</span>}</header>
     <div className="orch-needs-fold" data-folded={folded || undefined} inert={folded || undefined}><div className="orch-needs">
       {cards.map(({ item, key: cardKey, leaving }) => { const ask = item.ask; if (!ask) return null; const fade = leaving || undefined; return ask.kind === 'notice' && ask.notice ? <article key={cardKey} data-leaving={fade} inert={fade} className="orch-need" data-kind="notice" data-agent={ask.from.kind === 'runner' ? ask.from.agent : orch.agent}>
         {ask.from.kind === 'runner' && <p className="orch-need-from"><b>{ask.from.title || '러너'}</b><span>{folder(ask.from.root)}</span></p>}

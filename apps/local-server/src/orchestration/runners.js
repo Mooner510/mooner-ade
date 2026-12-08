@@ -29,7 +29,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fault } from '../files.js';
 import { EFFORTS, chatOptions } from '../../../desktop/builtin-plugins/agent-options.mjs';
-import { chatGit, digestEvents, finishLine, hasRemotes, judge, stallDelay, transcriptTail } from '../orchestrator.js';
+import { chatGit, digestEvents, finishLine, hasRemotes, judge, stallOf, transcriptTail } from '../orchestrator.js';
 import { LIMITS, effective } from './settings.js';
 import { extraFolder, projectFolder } from './access.js';
 // runner_start's project for work outside every project (host.scratch: <data>/orchestration/scratch/<orchestrator id>).
@@ -612,15 +612,20 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         if (chat?.state().status === 'idle') { await idleReminder(mine, chat, minutes).catch(() => {}); continue; }
         if (!chat || chat.state().status !== 'working') continue;
         const events = chat.storedEvents(), lastAt = events.at(-1)?.at ?? 0;
-        const quietFor = now() - lastAt;
-        if (!lastAt || quietFor < stallDelay(minutes, false) || stalled.get(mine.runnerId) === lastAt) continue;
-        const { toolPending } = digestEvents(events);
-        if (quietFor < stallDelay(minutes, toolPending)) continue;
+        if (!lastAt || stalled.get(mine.runnerId) === lastAt) continue;
+        // The same time the board's flag uses (judge): a runner that waits for a tool gets longer, and the notice names the tool.
+        const stall = stallOf(digestEvents(events), { now: now(), stallMinutes: minutes });
+        if (!stall) continue;
         stalled.set(mine.runnerId, lastAt);
         const runner = (await store.ledger(mine.orchId).catch(() => null))?.runners.find(item => item.id === mine.runnerId);
         if (!runner) continue;
-        waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" has been working without any output for ${Math.round((now() - lastAt) / 60_000)} minutes. It may be stuck: read its last messages before deciding.`);
-        host.changed([{ kind: 'failed', orchId: mine.orchId, title: (await store.get(mine.orchId))?.title ?? '', runner: runner.title, reason: 'stalled', detail: String(Math.round((now() - lastAt) / 60_000)) }]);
+        const quiet = Math.round((now() - lastAt) / 60_000), toolFor = stall.tool ? Math.round((now() - stall.tool.since) / 60_000) : 0;
+        const head = `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" has been working without any output for ${quiet} minutes.`;
+        waker.note(mine.orchId, runner.id, stall.tool
+          ? `${head} It is waiting for the tool "${stall.tool.name}", which has been running for ${toolFor} minutes; a long command (a server login, a build, a test run) can take that long, so it may be fine. Read its last messages only if you doubt it.`
+          : `${head} It may be stuck: read its last messages before deciding.`);
+        host.changed([{ kind: 'failed', orchId: mine.orchId, title: (await store.get(mine.orchId))?.title ?? '', runner: runner.title, reason: 'stalled',
+          detail: stall.tool ? `${stall.tool.name} 도구가 ${toolFor}분째 실행 중입니다. 오래 도는 도구일 수 있습니다.` : String(quiet) }]);
       }
     },
     // A parked runner nobody went back to is retired after the keep time (`runners.keepDays`): its conversation stays to be read and searched, it only

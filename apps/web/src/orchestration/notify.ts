@@ -13,7 +13,7 @@ export function orchNotice(event: OrchEvent): OrchNotice {
   if (event.kind === 'usage') return { title: `${name} - 사용 제한`, body: detail || '사용 제한에 도달했습니다.', sound: 'attention' };
   if (event.kind === 'failed') {
     if (event.reason === 'queue') return { title: `${name} - 예약 실패`, body: detail || '예약한 작업을 실행하지 못했습니다.', sound: 'attention' };
-    if (event.reason === 'stalled') return { title: `${name} - 러너 멈춤`, body: `${who}${/^\d+$/.test(detail) ? `${detail}분째` : '오랫동안'} 출력이 없습니다.`, sound: 'attention' };
+    if (event.reason === 'stalled') return { title: `${name} - 러너 멈춤`, body: /^\d+$/.test(detail) ? `${who}${detail}분째 출력이 없습니다.` : detail ? `${who}${detail}` : `${who}오랫동안 출력이 없습니다.`, sound: 'attention' };
     if (event.reason === 'blocked') return { title: `${name} - 러너 막힘`, body: `${who}${detail || '진행할 수 없습니다.'}`, sound: 'attention' };
     if (event.reason === 'task') return { title: `${name} - 작업 실패`, body: detail || '작업이 실패로 끝났습니다.', sound: 'attention' };
     return { title: `${name} - ${event.runner ? '러너 실패' : '응답 실패'}`, body: `${who}${detail || '턴이 실패로 끝났습니다.'}`, sound: 'attention' };

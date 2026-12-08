@@ -5,6 +5,7 @@ import { createMcpGateway } from './mcp-gateway.js';
 import { installedVersion, restartVersion } from './app-version.js';
 import { createSystemInfo } from './system-info.js';
 import http from 'node:http';
+import { constants as bufferLimits } from 'node:buffer';
 import { promises as fs } from 'node:fs';
 import fsSync from 'node:fs';
 import path from 'node:path';
@@ -224,6 +225,8 @@ let feedbackDevice = null;
 // or anonymously at most once per 5 minutes. The item id is the Hub's idempotency key, so a resend never doubles an issue.
 const feedbackQueue = createFeedbackQueue({
   store: feedback, stateFile: path.join(feedback.root, 'queue.json'), availability: feedbackAvailability,
+  // ADE_FEEDBACK_UNDO_MS: the undo window after "제출" (default 10 s; 0 = none).
+  ...(process.env.ADE_FEEDBACK_UNDO_MS !== undefined && Number.isFinite(Number(process.env.ADE_FEEDBACK_UNDO_MS)) && { undoMs: Number(process.env.ADE_FEEDBACK_UNDO_MS) }),
   metaOf: item => ({ clientKey: item.id, title: issueTitle(item), body: item.body, types: item.types, source: item.source, appVersion, platform: `${process.platform}-${process.arch}` }),
   sendAccount: async (meta, images) => submitThroughApp({ ...meta, deviceUUID: installationUUID, ...await feedbackIdentity() }, images),
   sendAnonymous: async (meta, images) => postAnonymousFeedback({ hubUrl: feedbackHubUrl, deviceId: feedbackDevice ??= await anonymousDeviceId(feedback.root), meta: { ...meta, deviceUUID: installationUUID, ...await feedbackIdentity() }, images })
@@ -2397,7 +2400,7 @@ async function route(action, input, project, plugin = null) {
     }
     case 'files/read': {
       const file = await readProjectFile(workspace, input.path);
-      // The editor polls with the revision it holds: nothing to send back when the text is the same (a phone's slow link, a file of up to 2 MiB).
+      // The editor polls with the revision it holds: nothing to send back when the text is the same (especially large files over a slow link).
       return { file: file && typeof input.revision === 'string' && file.revision === input.revision ? { revision: file.revision, unchanged: true } : file };
     }
     case 'files/write': return writeProjectFile(workspace, input);
@@ -2506,7 +2509,7 @@ async function sendMedia(request, response, { handle, size, type }) {
   } finally { await handle.close(); }
 }
 
-// Images and escaped editor text can exceed the standard 3 MiB JSON body limit.
+// Most API calls use the small JSON limit; authenticated editor saves can hold much larger documents.
 async function body(request, limit = 3 * 1024 * 1024) {
   if (request.headers['content-type'] !== 'application/json') throw fault('INVALID_CONTENT_TYPE', 'JSON 요청만 허용됩니다.', 415);
   const chunks = []; let size = 0;
@@ -2541,8 +2544,10 @@ const server = http.createServer(async (request, response) => {
     } else if (url.pathname.startsWith('/api/')) {
       if (request.method !== 'POST' || !trusted(request)) throw fault('UNTRUSTED_ORIGIN', '동일 출처 POST만 허용됩니다.', 403);
       const wideBody = url.pathname.startsWith('/api/feedback/image/') || url.pathname === '/api/files/upload' || (verifyPlugins && url.pathname === '/api/verify/plugins/uploadZip');
+      const fileWrite = url.pathname === '/api/files/write';
+      if (fileWrite && !authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
       const input = await body(request, url.pathname === '/api/chat/send' ? MAX_CHAT_SEND_BODY :
-        url.pathname === '/api/files/write' ? 13 * 1024 * 1024 : wideBody ? 12 * 1024 * 1024 : undefined);
+        fileWrite ? bufferLimits.MAX_STRING_LENGTH : wideBody ? 12 * 1024 * 1024 : undefined);
       let value;
       if (url.pathname === '/api/auth') {
         if (!authenticated(request)) {

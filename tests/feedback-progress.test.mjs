@@ -250,7 +250,7 @@ async function boot(t, env = {}) {
   const data = await mkdtemp(join(tmpdir(), 'ade-data-'));
   const gitConfig = join(data, 'gitconfig');
   await writeFile(gitConfig, '[user]\nname = T\nemail = t@example.com\n');
-  const child = spawn(process.execPath, ['apps/local-server/src/index.js'], { env: { ...process.env, GH_CONFIG_DIR: join(data, 'gh'), GH_TOKEN: '', GITHUB_TOKEN: '', GIT_CONFIG_GLOBAL: gitConfig, ADE_PORT: '0', ADE_DATA_DIR: data, ADE_PTY_ENDPOINT: '', ADE_PTY_TOKEN: '', ADE_HUB_URL: 'http://127.0.0.1:9', ADE_FEEDBACK_STATUS_FIRST_MS: '200', ADE_FEEDBACK_STATUS_MS: '400', ...env }, stdio: ['ignore', 'pipe', 'inherit', 'ipc'] });
+  const child = spawn(process.execPath, ['apps/local-server/src/index.js'], { env: { ...process.env, GH_CONFIG_DIR: join(data, 'gh'), GH_TOKEN: '', GITHUB_TOKEN: '', GIT_CONFIG_GLOBAL: gitConfig, ADE_PORT: '0', ADE_DATA_DIR: data, ADE_PTY_ENDPOINT: '', ADE_PTY_TOKEN: '', ADE_HUB_URL: 'http://127.0.0.1:9', ADE_FEEDBACK_UNDO_MS: '0', ADE_FEEDBACK_STATUS_FIRST_MS: '200', ADE_FEEDBACK_STATUS_MS: '400', ...env }, stdio: ['ignore', 'pipe', 'inherit', 'ipc'] });
   const messages = [];
   child.on('message', message => messages.push(message));
   t.after(async () => {

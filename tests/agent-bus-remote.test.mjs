@@ -270,3 +270,74 @@ test('the settings show a message-only PC as on by default, and keep an explicit
   const off = fieldsFor(cleanSettings({ remotePcs: { 'h:B': false } }), { 'h:B': 'PC-B' }, { 'h:B': 'peer' });
   assert.equal(off.find(field => field.key === 'pc:h:B').value, 'false');
 });
+
+// list_peers says, per other PC, why it shows no chat. `pcs` is added next to `peers`; `peers` itself does not change.
+const diagBus = ({ list, call, known, settings = { remotePcs: { 'h:B': true } } }) => createBus({
+  settings, autoPump: false,
+  api: async action => { if (action === 'chat/peers') return [chat('claude-1', 'claude')]; throw new Error(`unexpected ${action}`); },
+  remote: { list, call, ...(known && { known }) }
+});
+const pcOf = async (bus, id = 'h:B') => (await bus.peers(me('claude-1'))).pcs.find(item => item.id === id);
+
+test('list_peers diagnoses a connected PC: how many chats it returned, listed and left out, and why', async () => {
+  const { a } = pair([chat('claude-1', 'claude')], [chat('codex-b', 'codex'), chat('cursor-b', 'cursor')]);
+  a.bus.setSettings({ remotePcs: { 'h:B': true }, cursor: false });
+  const result = await a.bus.peers(me('claude-1'));
+  assert.deepEqual(result.peers.map(peer => peer.id), ['codex-b'], 'peers is unchanged');
+  // B has every agent on, so it returns both chats; A has cursor off and leaves that one out.
+  assert.deepEqual(result.pcs, [{ id: 'h:B', pc: 'PC-B', enabled: true, state: 'connected', chats: { returned: 2, listed: 1, excluded: 1, reasons: { agent_off_in_this_bus_settings: 1 } } }]);
+  const empty = pair([chat('claude-1', 'claude')], []);
+  const none = (await empty.a.bus.peers(me('claude-1'))).pcs[0];
+  assert.deepEqual([none.state, none.chats], ['connected', { returned: 0, listed: 0, excluded: 0 }]);
+  assert.match(none.hint, /no chat open/);
+});
+
+test('list_peers diagnoses a PC that is off here, off on the other PC, not connected, or failing', async () => {
+  const known = () => [{ id: 'h:B', name: 'PC-B', scope: 'control' }];
+  // Switched off here: the PC is not even asked.
+  let asked = 0;
+  const off = diagBus({ settings: { remotePcs: {} }, list: async () => [{ id: 'h:B', name: 'PC-B', scope: 'control' }], call: async () => { asked += 1; return []; }, known });
+  assert.deepEqual([(await pcOf(off)).state, (await pcOf(off)).enabled, asked], ['off', false, 0]);
+  // Known and on, but not in the connected list.
+  const gone = diagBus({ list: async () => [], call: async () => [], known });
+  assert.equal((await pcOf(gone)).state, 'not_connected');
+  // The other PC refuses: it has this PC switched off.
+  const refused = diagBus({ list: async () => [{ id: 'h:B', name: 'PC-B' }], call: async () => { throw Object.assign(new Error('Messaging with this PC is turned off'), { code: 'REMOTE_OFF' }); } });
+  assert.equal((await pcOf(refused)).state, 'off_on_other_pc');
+  // The call fails: only a safe code is shown, never the text the other PC worded.
+  const failing = diagBus({ list: async () => [{ id: 'h:B', name: 'PC-B' }], call: async () => { throw Object.assign(new Error('secret /Users/x token=abc'), { code: 'weird code with spaces' }); } });
+  const failed = await pcOf(failing);
+  assert.deepEqual([failed.state, failed.error], ['lookup_failed', 'ERROR']);
+  assert.doesNotMatch(JSON.stringify(failed), /secret|token/);
+  // The list of connected PCs itself fails: a PC that is known and on is reported as a failed lookup, not as nothing.
+  const listFails = diagBus({ list: async () => { throw Object.assign(new Error('x'), { code: 'TIMEOUT' }); }, call: async () => [], known });
+  const lost = await pcOf(listFails);
+  assert.deepEqual([lost.state, lost.error], ['lookup_failed', 'TIMEOUT']);
+  assert.deepEqual((await listFails.peers(me('claude-1'))).peers, [], 'peers stays an empty list');
+  // An answer that is not a list.
+  const odd = diagBus({ list: async () => [{ id: 'h:B', name: 'PC-B' }], call: async () => ({ nope: true }) });
+  assert.deepEqual([(await pcOf(odd)).state, (await pcOf(odd)).error], ['lookup_failed', 'BAD_REPLY']);
+});
+
+test('list_peers counts the chats of the other PC it can not use, and cleans what that PC sent', async () => {
+  const sent = [
+    { id: 'codex-b', projectId: 'pb', agent: 'codex', title: 'ok', status: 'idle' },
+    { id: 'x', projectId: 'pb', agent: 'gemini', title: 'unknown agent' },
+    { projectId: 'pb', agent: 'codex' },
+    null,
+    { id: 'cursor-b', projectId: 'pb', agent: 'cursor', title: 'agent is off here' }
+  ];
+  const bus = diagBus({ settings: { remotePcs: { 'h:B': true }, cursor: false }, list: async () => [{ id: 'h:B', name: 'PC\nB\twith\nlines', scope: 'peer' }], call: async () => sent });
+  const item = await pcOf(bus);
+  assert.deepEqual(item.chats, { returned: 5, listed: 1, excluded: 4, reasons: { invalid_format: 3, agent_off_in_this_bus_settings: 1 } });
+  assert.deepEqual([item.pc, item.access], ['PC B with lines', 'message-only']);
+  const big = diagBus({ list: async () => [{ id: 'h:B', name: 'PC-B' }], call: async () => Array.from({ length: 230 }, (_, index) => ({ id: `c${index}`, projectId: 'pb', agent: 'codex' })) });
+  assert.deepEqual((await pcOf(big)).chats, { returned: 230, listed: 200, excluded: 30, reasons: { over_limit: 30 } });
+});
+
+test('list_peers has no pcs entry for a bus without remote access, and a connected PC is found when known() is missing', async () => {
+  const bus = createBus({ settings: {}, autoPump: false, api: async () => [chat('claude-1', 'claude')] });
+  assert.deepEqual((await bus.peers(me('claude-1'))).pcs, []);
+  const noKnown = diagBus({ list: async () => [{ id: 'h:B', name: 'PC-B' }], call: async () => [] });
+  assert.equal((await pcOf(noKnown)).state, 'connected');
+});
