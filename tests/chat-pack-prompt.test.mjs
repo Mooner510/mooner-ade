@@ -122,3 +122,16 @@ test('a new runner chat keeps its tag out of its instructions; the first message
   await old.setRole('runner', 'orch-1');
   assert.equal(old.tagIn(), 'system');
 });
+
+test('a runner is told that a general subagent starts empty and gets the context excerpt in its instruction; an orchestrator and a plain chat are not', () => {
+  // docs/plan/ORCH_CONTEXT_PACK_20261208.md 11 (S6): a general subagent reads neither the parent's cache nor the topic's context in the instructions.
+  const line = /A subagent starts empty: it gets neither your conversation and cache nor the project and topic context in your instructions \(a forked one inherits yours\)\. When its job needs part of that context, put the excerpt it needs into its instruction\./;
+  for (const options of [{ inMessage: true, pack: PACK }, {}]) assert.match(prompt('tag-AAAAAAAAAAAA', options), line, 'the runner, with the topic context or without');
+  assert.match(chatPrompt(false, false, 'claude', true, true, false, 'tag-AAAAAAAAAAAA', 'runner', true), line, 'a runner handed over from a tab');
+  assert.doesNotMatch(prompt('tag-AAAAAAAAAAAA', {}, 'orchestrator'), line);
+  assert.doesNotMatch(chatPrompt(false, false, 'claude', true, true, false, undefined, undefined), line);
+  // It is part of the runner's text before the topic's context, so it is the same text for every session of a topic.
+  const [a, b] = [prompt('tag-AAAAAAAAAAAA', { inMessage: true, pack: PACK }), prompt('tag-BBBBBBBBBBBB', { inMessage: true, pack: PACK })];
+  assert.equal(a, b);
+  assert.ok(a.indexOf('A subagent starts empty') < a.indexOf('# Context kept by ADE'));
+});
