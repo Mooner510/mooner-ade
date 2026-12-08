@@ -112,7 +112,7 @@
 |---|---|---|
 | 인증 없이 또는 다른 사이트에서 호출 | 다른 `/api`와 같이 동일 출처 POST와 세션 쿠키 인증을 거칩니다(`index.js`). `files/write` 본문 상한은 13 MiB입니다. | 코드 검토 (`index.js`) |
 | 프로젝트 밖·`.git` 경로를 읽거나 씀 | 모든 경로가 `targetOf`를 거칩니다: 상대 경로만 받고 NUL, 8,192자 초과, `..` 구성요소, `.git`과 저장용 임시 파일(`.ade-save-*.tmp`) 구성요소를 거절합니다. 이어 `workspace.resolve`(`runtime.js`)가 루트 밖이나 루트 밖으로 풀리는 심볼릭 링크를 거절하고, 부모 경로가 링크로 다른 곳에 풀리면 "심볼릭 링크 경로는 지원하지 않습니다"로 거절합니다. 폴더 목록에서도 `.git`과 임시 파일은 빠집니다. | `project-files.test.mjs` (`../note.txt`·링크 안 경로·`.git` 거절) |
-| 큰 파일·이진 파일·링크를 열어 문제가 생김 | 읽기는 정규 파일만, `O_NOFOLLOW`로 열고 2 MiB 이하의 NUL 없는 UTF-8 텍스트만 돌려줍니다(아니면 `UNSUPPORTED_FILE`). 읽는 동안 크기·inode·시각이 바뀌면 `FILE_CHANGING`(409)입니다. | 코드 검토 (`snapshot`) |
+| 큰 파일·이진 파일·링크를 열어 문제가 생김 | 읽기는 정규 파일만, `O_NOFOLLOW`로 열고 실행 환경에서 처리할 수 있는 크기의 NUL 없는 UTF-8 또는 BOM이 있는 UTF-16 텍스트를 돌려줍니다(아니면 `UNSUPPORTED_FILE`). 읽는 동안 크기·inode·시각이 바뀌면 `FILE_CHANGING`(409)입니다. | 코드 검토 (`snapshot`) |
 | 저장이 바깥(에이전트·다른 편집기)의 변경을 덮어씀 | 쓰기는 읽을 때 받은 내용 해시(SHA-256, `revision`)가 디스크와 같을 때만 합니다. 다르면 쓰지 않고 `conflict`와 디스크 내용을 돌려주며, 덮어쓰기는 화면에서 사용자가 고릅니다. 같은 폴더에 임시 파일(0600)을 쓰고 권한을 원래대로 맞춘 뒤 다시 확인하고 rename 한 번으로 바꿉니다. 지워진 파일을 다시 만들 때는 `link`로 만들어 동시에 생긴 파일을 덮지 않습니다. 저장·이동·복사·삭제는 한 줄로 차례대로 처리합니다(`serial`). | `project-files.test.mjs`, `local-server.test.mjs` (`project file editor endpoints compare the revision before writing`) |
 | 트리 조작이 프로젝트 폴더 자체를 지우거나 옮김 | 이동·복사·삭제 대상은 프로젝트 루트 자체가 될 수 없고(`inner`), 한 번에 500개까지입니다. 삭제는 대상 경로를 검사한 뒤 `fs.rm`(재귀)으로 지우며 휴지통을 거치지 않습니다. | `project-files.test.mjs`, 코드 검토 |
 

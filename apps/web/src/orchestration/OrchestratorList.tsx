@@ -7,7 +7,7 @@ import { QuickInput, type QuickRequest } from '../QuickInput';
 import { can } from '../transport';
 import { menuKeys, useFitMenu } from '../use-fit-menu';
 import { OrchConfigDialog } from './OrchSettings';
-import { STATUS_LABEL, settled } from './Board';
+import { STATUS_LABEL, settled, waitMark } from './Board';
 import { isNewlyFinished, missingReport, reportsOf, unreadIn, useReadMap } from './report-read';
 import { orchCall, pickProject, pickTask, shownTask, useBoard, useOrchView, type Board, type OrchTask, type Orchestrator, type OrchState } from './store';
 import { ProjectList } from './ProjectPanel';
@@ -25,6 +25,9 @@ const OPEN = ['active', 'waiting'];
 function taskMark(board: Board, task: OrchTask): { icon?: IconName; tone: string; label: string } {
   const runners = board.runners.filter(runner => task.runnerIds.includes(runner.id));
   if (runners.some(runner => runner.approvals || runner.asked || runner.status === 'attention')) return { icon: 'alert', tone: 'ask', label: '확인 필요' };
+  // What a waiting task waits for: what only the user can do reads like a runner that needs them; a task nobody looked at is marked too.
+  const wait = waitMark(task);
+  if (wait) return { icon: wait.icon, tone: wait.tone, label: wait.label };
   if (task.status === 'done') return { icon: 'check', tone: 'done', label: STATUS_LABEL.done };
   if (task.status === 'failed') return { icon: 'error', tone: 'fail', label: STATUS_LABEL.failed };
   if (task.status === 'cancelled') return { icon: 'x', tone: 'rest', label: STATUS_LABEL.cancelled };

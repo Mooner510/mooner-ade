@@ -45,7 +45,11 @@ export const orchCall = <T = any>(action: string, input: object = {}) => api<T>(
 
 // The board of one orchestrator (orchestration/ledger.js `board`): its tasks, its runners as they stand, what was asked and decided.
 export type TaskStep = { text: string; state: 'todo' | 'doing' | 'done' | 'skipped' };
+// Why a task waits (orchestration/ledger.js blockedOn): the user's decision, something the user does, a time, someone else, an error.
+export type BlockedOn = { kind: 'user_decision' | 'user_action' | 'until_time' | 'external' | 'error'; what: string; who?: string; since: number; recheckAt?: number; checks?: number };
 export type OrchTask = { id: string; title: string; status: 'active' | 'waiting' | 'done' | 'failed' | 'cancelled'; steps: TaskStep[]; runnerIds: string[]; reportIds: string[]; summary?: string; createdAt: number; updatedAt: number; closedAt?: number;
+  // Why it waits, and that nobody has looked at it for a long time though it waits for nothing (blocked.js sweep).
+  blockedOn?: BlockedOn; neglectedAt?: number;
   // The commits each runner made for it (ledger.js report): read as files and diffs with `orch/task/changes` (Changes.tsx).
   changes?: { runner: string; branch: string; from: string; to: string }[] };
 export type BoardRunner = {
@@ -70,7 +74,7 @@ export type BoardProject = { root: string; listed: boolean; worktree: 'auto' | '
 export type BoardClaim = { id: string; folder: string; path: string; kind: 'file' | 'dir'; runnerId: string; runner: string; mine: boolean; orchestrator?: string; at: number; note?: string };
 // A spending rule that holds right now (the runners of `scope` take no work), and a job that was put off (orchestration/queue.js).
 export type BoardStop = { id: string; scope: string; label: string; rule: string; at: number; resetsAt?: number; agent?: ChatAgent; name?: string };
-export type BoardJob = { id: string; status: 'waiting' | 'failed'; dueAt: number; tool: 'runner_start' | 'runner_send'; target: string; note: string; cond?: { agent: string; account: string; window: string }; ranAt?: number; error?: string;
+export type BoardJob = { id: string; status: 'waiting' | 'failed'; dueAt: number; tool: 'runner_start' | 'runner_send' | 'task_recheck'; target: string; taskId?: string; note: string; cond?: { agent: string; account: string; window: string }; ranAt?: number; error?: string;
   // A runner_start that found every runner place taken: it runs as soon as one comes free (orchestration/queue.js waitForSlot).
   slot?: boolean };
 export type Board = { id: string; rev: number; tasks: OrchTask[]; runners: BoardRunner[]; reports: ReportHead[]; unread?: { reports: string[]; tasks: string[] }; projects: BoardProject[]; claims: BoardClaim[]; stops: BoardStop[]; queue: BoardJob[]; decisions: { at: number; text: string; task?: string }[]; totals: { costUsd: number; turns: number } };

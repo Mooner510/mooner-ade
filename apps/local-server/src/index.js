@@ -5,6 +5,7 @@ import { createMcpGateway } from './mcp-gateway.js';
 import { installedVersion, restartVersion } from './app-version.js';
 import { createSystemInfo } from './system-info.js';
 import http from 'node:http';
+import { constants as bufferLimits } from 'node:buffer';
 import { promises as fs } from 'node:fs';
 import fsSync from 'node:fs';
 import path from 'node:path';
@@ -67,6 +68,7 @@ import { createInbox } from './orchestration/inbox.js';
 import { createLimits } from './orchestration/limits.js';
 import { createQueue } from './orchestration/queue.js';
 import { createLedger } from './orchestration/ledger.js';
+import { createBlocked } from './orchestration/blocked.js';
 import { createAccess, extraFolder, scopeOf, withinScope } from './orchestration/access.js';
 import { createClaims } from './orchestration/claims.js';
 import { createNotes } from './orchestration/notes.js';
@@ -226,6 +228,8 @@ let feedbackDevice = null;
 // or anonymously at most once per 5 minutes. The item id is the Hub's idempotency key, so a resend never doubles an issue.
 const feedbackQueue = createFeedbackQueue({
   store: feedback, stateFile: path.join(feedback.root, 'queue.json'), availability: feedbackAvailability,
+  // ADE_FEEDBACK_UNDO_MS: the undo window after "제출" (default 10 s; 0 = none).
+  ...(process.env.ADE_FEEDBACK_UNDO_MS !== undefined && Number.isFinite(Number(process.env.ADE_FEEDBACK_UNDO_MS)) && { undoMs: Number(process.env.ADE_FEEDBACK_UNDO_MS) }),
   metaOf: item => ({ clientKey: item.id, title: issueTitle(item), body: item.body, types: item.types, source: item.source, appVersion, platform: `${process.platform}-${process.arch}` }),
   sendAccount: async (meta, images) => submitThroughApp({ ...meta, deviceUUID: installationUUID, ...await feedbackIdentity() }, images),
   sendAnonymous: async (meta, images) => postAnonymousFeedback({ hubUrl: feedbackHubUrl, deviceId: feedbackDevice ??= await anonymousDeviceId(feedback.root), meta: { ...meta, deviceUUID: installationUUID, ...await feedbackIdentity() }, images })
@@ -751,6 +755,8 @@ const orchRunners = createRunners({ store: orchStore, host: {
     if (project.headless && !project.chats.size && !project.terminals.size) await closeProject(project, { force: true }).catch(() => {});
   }),
   orchestratorChat: orchChat,
+  accounts: () => agentKeys.status().agents,
+  allowedAccount: (agent, id) => accountAllowed(orchSettings, agent, id),
   account: async (agent, id) => {
     if (id !== undefined && (typeof id !== 'string' || !agentKeys.get(agent, id))) throw fault('NOT_FOUND', `There is no ${agent} account "${id}".`, 404);
     // The user's list of logins and providers runners may use (Settings, Orchestration mode): an empty list allows all.
@@ -789,6 +795,8 @@ const orchRunners = createRunners({ store: orchStore, host: {
 } });
 // The board's contents (orchestration/ledger.js): tasks with their steps, what runners report, decisions.
 const orchLedger = createLedger({ store: orchStore, host: { runners: orchId => orchRunners.brief(orchId), changed: orchChanged, released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
+  // A task's reason to wait changed: its card for the user and its recheck follow (orchestration/blocked.js).
+  blocked: (orchId, taskId, before, extra) => orchBlocked.sync(orchId, taskId, before, extra),
   // The commits a runner made for its task, from its own folder (its worktree, or the project folder); diffs are read from the project folder later.
   markOf: async ({ projectId, chatId }, since) => {
     const project = projects.get(projectId), state = project?.chats.get(chatId)?.state(), folder = state?.worktreeInfo?.path || state?.cwd;
@@ -816,6 +824,7 @@ const orchInbox = createInbox({ store: orchStore, host: {
   grant: (orchId, root) => orchAccess.grant(orchId, root),
   openChats: () => [...projects.values()].filter(project => !project.internal && !project.headless).flatMap(project => [...project.chats.values()].map(chat => ({ projectId: project.id, root: project.root, chat }))),
   adopt: (orchId, ask) => orchRoute('orch/promote', { projectId: ask.projectId, chatId: ask.chatId, orchId }),
+  settled: (orchId, ask) => orchBlocked.settled(orchId, ask),
   changed: orchChanged
 } });
 // Where an orchestrator may work (orchestration/access.js): finding projects, adding one, asking the user for one.
@@ -870,12 +879,19 @@ const orchLimits = createLimits({ store: orchStore, host: {
 } });
 // Work an orchestrator put off (orchestration/queue.js): it runs at its time whether or not that chat is awake, and after a restart when its time has passed.
 const orchQueue = createQueue({ root: path.join(dataRoot, 'orchestration'), store: orchStore, host: {
-  run: (orchId, tool, args, options) => tool === 'runner_start' ? orchRunners.start(orchId, args, options) : orchRunners.send(orchId, args),
+  run: (orchId, tool, args, options) => tool === 'task_recheck' ? orchBlocked.recheck(orchId, args) : tool === 'runner_start' ? orchRunners.start(orchId, args, options) : orchRunners.send(orchId, args),
+  rechecked: (orchId, taskId) => orchBlocked.rechecked(orchId, taskId),
   check: (orchId, tool, args) => orchRunners.precheck(orchId, tool, args),
   usage: orchUsage,
   defaultAccount: agent => agentKeys.defaultId(agent),
   note: (orchId, key, line) => orchRunners.waker.note(orchId, key, line),
   fold: (orchId, fromTask, intoTask) => orchLedger.fold(orchId, fromTask, intoTask),
+  changed: orchChanged
+} });
+// Why a task waits and what follows (orchestration/blocked.js): the user's card, the recheck in the queue, the task nobody looks at.
+const orchBlocked = createBlocked({ store: orchStore, inbox: orchInbox, queue: orchQueue, host: {
+  stopped: async orchId => (await orchLimits.view(orchId)).stops.some(stop => stop.scope === 'all'),
+  note: (orchId, key, line) => orchRunners.waker.note(orchId, key, line),
   changed: orchChanged
 } });
 const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners, reports: orchReports, notes: orchNotes, claims: orchClaims, queue: orchQueue, limits: orchLimits, rules: orchRules });
@@ -986,6 +1002,7 @@ const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecuto
 // only for orchestrators with live runners or a stop). The queue keeps its own timer.
 setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
 setInterval(() => void orchRunners.sweep().catch(() => {}), 3_600_000).unref(); // parked runners past their keep time are retired
+setInterval(() => void orchBlocked.sweep().catch(() => {}), 3_600_000).unref(); // a task that waits with no reason is marked and told to its orchestrator
 
 // A chat is busy while it answers, waits for an approval or still runs a background subagent.
 const chatBusy = chat => chat.busy();
@@ -2402,7 +2419,7 @@ async function route(action, input, project, plugin = null) {
     }
     case 'files/read': {
       const file = await readProjectFile(workspace, input.path);
-      // The editor polls with the revision it holds: nothing to send back when the text is the same (a phone's slow link, a file of up to 2 MiB).
+      // The editor polls with the revision it holds: nothing to send back when the text is the same (especially large files over a slow link).
       return { file: file && typeof input.revision === 'string' && file.revision === input.revision ? { revision: file.revision, unchanged: true } : file };
     }
     case 'files/write': return writeProjectFile(workspace, input);
@@ -2511,7 +2528,7 @@ async function sendMedia(request, response, { handle, size, type }) {
   } finally { await handle.close(); }
 }
 
-// Images and escaped editor text can exceed the standard 3 MiB JSON body limit.
+// Most API calls use the small JSON limit; authenticated editor saves can hold much larger documents.
 async function body(request, limit = 3 * 1024 * 1024) {
   if (request.headers['content-type'] !== 'application/json') throw fault('INVALID_CONTENT_TYPE', 'JSON 요청만 허용됩니다.', 415);
   const chunks = []; let size = 0;
@@ -2546,8 +2563,10 @@ const server = http.createServer(async (request, response) => {
     } else if (url.pathname.startsWith('/api/')) {
       if (request.method !== 'POST' || !trusted(request)) throw fault('UNTRUSTED_ORIGIN', '동일 출처 POST만 허용됩니다.', 403);
       const wideBody = url.pathname.startsWith('/api/feedback/image/') || url.pathname === '/api/files/upload' || (verifyPlugins && url.pathname === '/api/verify/plugins/uploadZip');
+      const fileWrite = url.pathname === '/api/files/write';
+      if (fileWrite && !authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
       const input = await body(request, url.pathname === '/api/chat/send' ? MAX_CHAT_SEND_BODY :
-        url.pathname === '/api/files/write' ? 13 * 1024 * 1024 : wideBody ? 12 * 1024 * 1024 : undefined);
+        fileWrite ? bufferLimits.MAX_STRING_LENGTH : wideBody ? 12 * 1024 * 1024 : undefined);
       let value;
       if (url.pathname === '/api/auth') {
         if (!authenticated(request)) {
@@ -2890,7 +2909,7 @@ applyAppState(await readJson(path.join(dataRoot, 'app-state.json'), null));
 // Runners that were live when the last server stopped are opened again, so what their agents do goes on being stored and told to their orchestrators.
 void orchRunners.recover().catch(error => console.warn(`러너를 다시 열지 못했습니다: ${error.message}`)).then(() => orchRunners.sweep()).catch(() => {}).then(() => orchInbox.recover()).then(() => orchClaims.recover()).catch(() => {})
   // What came due while ADE was closed runs now, once the runners are back.
-  .then(() => orchQueue.recover()).catch(error => console.warn(`예약한 작업을 실행하지 못했습니다: ${error.message}`));
+  .then(() => orchQueue.recover()).then(() => orchBlocked.sweep().catch(() => {})).catch(error => console.warn(`예약한 작업을 실행하지 못했습니다: ${error.message}`));
 void schedExecutor.recover().catch(error => console.warn(`스케줄러 실행을 이어받지 못했습니다: ${error.message}`)).then(() => schedEngine.start()).catch(error => console.warn(`스케줄을 시작하지 못했습니다: ${error.message}`));
 applyMcpServers();
 const wakatimeTimer = setInterval(() => wakatime.pulse(), PULSE / 4);

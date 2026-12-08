@@ -157,7 +157,7 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
       return { config, effective: effective(host.settings(), config) };
     }
     // What waits on the user: the runners' approvals as the chats hold them (answered with `chat/approve` and the runner's project), and the questions asked with ask_user.
-    if (action === 'orch/inbox') return entry.archivedAt ? { id, approvals: [], asks: [] } : inbox.list(id);
+    if (action === 'orch/inbox') return entry.archivedAt ? { id, approvals: [], asks: [], queued: 0 } : inbox.list(id);
     if (action === 'orch/ask/answer') return inbox.answer(id, text(input.ask, '질문 ID', 64), input.answer);
     if (action === 'orch/ask/dismiss') return inbox.dismiss(id, text(input.ask, '질문 ID', 64));
     if (action === 'orch/board') return board.board(id);

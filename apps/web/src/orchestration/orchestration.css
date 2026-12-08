@@ -137,6 +137,7 @@
 .orch-inbox > header > button:hover { background: var(--hover); }
 .orch-inbox[data-folded] { padding-block: 8px; gap: 0; }
 .orch-inbox > header strong { color: var(--fg); font-weight: 650; }
+.orch-inbox > header .orch-queued { margin-left: auto; padding-left: 8px; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
 .orch-inbox > header .icon:first-child { color: var(--warn); }
 .orch-needs-fold { min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr); opacity: 1; transition: grid-template-rows var(--orch-in) var(--orch-ease), opacity var(--orch-out) var(--orch-soft); }
 .orch-needs-fold[data-folded] { grid-template-rows: minmax(0, 0fr); opacity: 0; }
@@ -697,3 +698,11 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-rule-entry[data-state=reverted] { opacity: .55; }
 .orch-rule-entry small { display: block; overflow-wrap: anywhere; }
 .orch-rule-entry .orch-rule-blocked { color: var(--warn); }
+/* Why a task waits (Board.tsx BlockedLine): what it waits for in one line under the header, tinted by who has to act. */
+.orch-blocked { display: flex; align-items: baseline; gap: 8px; margin: 0; min-width: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.orch-blocked > .icon { flex: none; align-self: center; color: var(--warn); }
+.orch-blocked > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-blocked > span > b { margin-right: 6px; color: var(--fg); font-weight: 600; }
+.orch-blocked > small { flex: none; color: var(--faint); font-size: 11px; }
+.orch-blocked[data-tone=fail] > .icon { color: var(--error); }
+.orch-group-open em[data-wait=fail], .orch-pane-head em[data-wait=fail] { color: var(--error); background: color-mix(in srgb, var(--error) 14%, transparent); }
