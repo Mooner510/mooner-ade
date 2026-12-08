@@ -12,9 +12,20 @@ test('zooming keeps the point under the pointer fixed', () => {
 
 test('zoom is limited and the picture cannot be dragged off its frame', () => {
   assert.equal(zoomAt(IMAGE_ZOOM_HOME, 1000, 0, 0, 800, 600).scale, 8);
-  assert.equal(zoomAt(IMAGE_ZOOM_HOME, 0.0001, 0, 0, 800, 600).scale, 0.5);
+  assert.equal(zoomAt(IMAGE_ZOOM_HOME, 0.0001, 0, 0, 800, 600).scale, 1);
   assert.deepEqual(clampZoom({ scale: 2, x: 5000, y: -5000 }, 800, 600), { scale: 2, x: 400, y: -300 });
-  assert.deepEqual(clampZoom({ scale: 0.5, x: 50, y: 50 }, 800, 600), { scale: 0.5, x: 0, y: 0 });
+  assert.deepEqual(clampZoom({ scale: 0.5, x: 50, y: 50 }, 800, 600), { scale: 1, x: 0, y: 0 });
+  // Zoomed out from the original size is impossible, even after a zoom in.
+  assert.equal(zoomAt({ scale: 2, x: 0, y: 0 }, 0.01, 0, 0, 800, 600).scale, 1);
+});
+
+test('a picture may grow past its own frame up to the window edge', () => {
+  const view = { cx: 500, cy: 400, width: 1000, height: 800 };
+  // 800x600 frame centered in a 1000x800 window: at 2x it is 1600x1200, wider than the window, so it can move until its edge meets the window's.
+  assert.deepEqual(clampZoom({ scale: 2, x: 5000, y: -5000 }, 800, 600, view), { scale: 2, x: 300, y: -200 });
+  // At 1.2x it is 960x720, still inside the window: it stays centered instead of being cut at the original frame.
+  assert.deepEqual(clampZoom({ scale: 1.2, x: 50, y: 50 }, 800, 600, view), { scale: 1.2, x: 0, y: 0 });
+  assert.equal(zoomAt(IMAGE_ZOOM_HOME, 2, 0, 0, 800, 600, view).scale, 2);
 });
 
 test('the original size is the home state', () => {

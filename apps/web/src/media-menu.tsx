@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ImgHTMLAttributes, type MouseEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { closeAll, PopupMenu, type MenuEntry } from './GitMenu';
-import { clampZoom, IMAGE_ZOOM_HOME, isZoomed, wheelFactor, zoomAt, type ImageZoom } from './image-zoom';
+import { clampZoom, IMAGE_ZOOM_HOME, isZoomed, wheelFactor, zoomAt, zoomView, type ImageZoom } from './image-zoom';
 import { isMobile } from './mobile';
 import { copyText, toast, toastCopied, toastFailed } from './toast';
 
@@ -98,7 +98,7 @@ export function MenuImage({ src, alt, name, blob, onClick, onSwipe, ...rest }: I
       event.preventDefault();
       const box = element.getBoundingClientRect();
       if (!box.width || !box.height) return;
-      setZoom(zoomAt(zoomRef.current, wheelFactor(event.deltaY, event.deltaMode, event.ctrlKey), event.clientX - box.left - box.width / 2, event.clientY - box.top - box.height / 2, box.width, box.height));
+      setZoom(zoomAt(zoomRef.current, wheelFactor(event.deltaY, event.deltaMode, event.ctrlKey), event.clientX - box.left - box.width / 2, event.clientY - box.top - box.height / 2, box.width, box.height, zoomView(box)));
     };
     element.addEventListener('wheel', wheel, { passive: false });
     return () => element.removeEventListener('wheel', wheel);
@@ -129,7 +129,7 @@ export function MenuImage({ src, alt, name, blob, onClick, onSwipe, ...rest }: I
       pinch.current = next;
       if (!before || !next) return;
       const [a, b] = [...pointers.current.values()];
-      apply((current, box) => zoomAt(current, next / before, (a.x + b.x) / 2 - box.left - box.width / 2, (a.y + b.y) / 2 - box.top - box.height / 2, box.width, box.height));
+      apply((current, box) => zoomAt(current, next / before, (a.x + b.x) / 2 - box.left - box.width / 2, (a.y + b.y) / 2 - box.top - box.height / 2, box.width, box.height, zoomView(box)));
     } else {
       // Under 4px of travel from the press it is still a click.
       const travelX = event.clientX - start.current.x, travelY = event.clientY - start.current.y;
@@ -139,7 +139,7 @@ export function MenuImage({ src, alt, name, blob, onClick, onSwipe, ...rest }: I
         setSlideX(Math.abs(travelX) > Math.abs(travelY) * 1.3 ? travelX * 0.5 : 0);
         return;
       }
-      apply((current, box) => clampZoom({ ...current, x: current.x + dx, y: current.y + dy }, box.width, box.height));
+      apply((current, box) => clampZoom({ ...current, x: current.x + dx, y: current.y + dy }, box.width, box.height, zoomView(box)));
     }
   };
   const finish = (event: PointerEvent, commit: boolean) => {
