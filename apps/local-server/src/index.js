@@ -5,6 +5,7 @@ import { createMcpGateway } from './mcp-gateway.js';
 import { installedVersion, restartVersion } from './app-version.js';
 import { createSystemInfo } from './system-info.js';
 import http from 'node:http';
+import { constants as bufferLimits } from 'node:buffer';
 import { promises as fs } from 'node:fs';
 import fsSync from 'node:fs';
 import path from 'node:path';
@@ -2395,7 +2396,7 @@ async function route(action, input, project, plugin = null) {
     }
     case 'files/read': {
       const file = await readProjectFile(workspace, input.path);
-      // The editor polls with the revision it holds: nothing to send back when the text is the same (a phone's slow link, a file of up to 2 MiB).
+      // The editor polls with the revision it holds: nothing to send back when the text is the same (especially large files over a slow link).
       return { file: file && typeof input.revision === 'string' && file.revision === input.revision ? { revision: file.revision, unchanged: true } : file };
     }
     case 'files/write': return writeProjectFile(workspace, input);
@@ -2504,7 +2505,7 @@ async function sendMedia(request, response, { handle, size, type }) {
   } finally { await handle.close(); }
 }
 
-// Images and escaped editor text can exceed the standard 3 MiB JSON body limit.
+// Most API calls use the small JSON limit; authenticated editor saves can hold much larger documents.
 async function body(request, limit = 3 * 1024 * 1024) {
   if (request.headers['content-type'] !== 'application/json') throw fault('INVALID_CONTENT_TYPE', 'JSON 요청만 허용됩니다.', 415);
   const chunks = []; let size = 0;
@@ -2539,8 +2540,10 @@ const server = http.createServer(async (request, response) => {
     } else if (url.pathname.startsWith('/api/')) {
       if (request.method !== 'POST' || !trusted(request)) throw fault('UNTRUSTED_ORIGIN', '동일 출처 POST만 허용됩니다.', 403);
       const wideBody = url.pathname.startsWith('/api/feedback/image/') || url.pathname === '/api/files/upload' || (verifyPlugins && url.pathname === '/api/verify/plugins/uploadZip');
+      const fileWrite = url.pathname === '/api/files/write';
+      if (fileWrite && !authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
       const input = await body(request, url.pathname === '/api/chat/send' ? MAX_CHAT_SEND_BODY :
-        url.pathname === '/api/files/write' ? 13 * 1024 * 1024 : wideBody ? 12 * 1024 * 1024 : undefined);
+        fileWrite ? bufferLimits.MAX_STRING_LENGTH : wideBody ? 12 * 1024 * 1024 : undefined);
       let value;
       if (url.pathname === '/api/auth') {
         if (!authenticated(request)) {
