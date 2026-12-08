@@ -7,6 +7,7 @@
 // The order is how often a row is wanted: what the user is told and how work is finished first, the tuning of compaction last and folded.
 import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from 'react';
 import { api, basename, chooseFolder } from '../api';
+import { can } from '../transport';
 import { accountDetail, type AgentAccount, type AgentAccounts } from '../ChatStatus';
 import { effortLabel } from '../chat-model';
 import { agentNames, legacyAgent, type Settings } from '../Editor';
@@ -16,6 +17,7 @@ import { EffortSelect, fitEffort, ModelSelect, type AgentModels } from '../Model
 import { Advanced, Group, Row } from '../settings-rows';
 import { Dropdown, Modal } from '../views';
 import { LTR } from './digest';
+import { RulesGroup } from './Rules';
 import type { FinishPolicy, OrchestrationSettings } from './settings';
 import { orchCall, type GroupLimit, type OrchConfig, type Orchestrator, type SpendRules, type WindowRule } from './store';
 
@@ -175,6 +177,7 @@ export function OrchestrationSection({ settings, onChange }: { settings: Setting
       {notify('usage', '사용 한도', '사용 한도에 닿아 러너가 멈추거나 예약한 일을 실행하지 못했을 때')}
     </Group>
     <Group title="마무리"><FinishRows value={value.commit} onChange={commit => set({ commit })} /></Group>
+    {can('orch/rules') && <RulesGroup />}
     <Group title="새 오케스트레이터의 모델">
       <p className="setting-note">이미 만든 오케스트레이터는 그 대화의 입력창 아래에서 바꿉니다.</p>
       <Row title="AI 에이전트"><Pick label="AI 에이전트" value={value.model.agent} options={(['claude', 'codex'] as const).map(agent => ({ value: agent, label: agentNames[agent] }))} onChange={agent => set({ model: { ...value.model, agent: agent as 'claude' | 'codex', model: '' }, modelPicked: true })} /></Row>

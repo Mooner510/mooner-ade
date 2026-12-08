@@ -72,6 +72,8 @@ import { createBlocked } from './orchestration/blocked.js';
 import { createAccess, extraFolder, scopeOf, withinScope } from './orchestration/access.js';
 import { createClaims } from './orchestration/claims.js';
 import { createNotes } from './orchestration/notes.js';
+import { createRules } from './orchestration/rules.js';
+import { setStandingRules } from './chat-prompt.js';
 import { createChatKeys } from './orchestration/keys.js';
 import { createSchedulerStore, RETENTION } from './scheduler/store.js';
 import { createExecutor } from './scheduler/executor.js';
@@ -786,7 +788,7 @@ const orchRunners = createRunners({ store: orchStore, host: {
   linkTask: (orchId, taskId, runnerId) => orchLedger.link(orchId, taskId, runnerId),
   createTask: (orchId, args, options) => orchLedger.upsert(orchId, args, options),
   stepsText: (orchId, taskId) => orchLedger.stepsText(orchId, taskId),
-  ledgerView: orchId => orchLedger.view(orchId),
+  ledgerView: async orchId => ({ ...await orchLedger.view(orchId), rules: orchRules.brief() }),
   // A start that found every runner place taken waits in the queue, and runs when a place comes free.
   enqueue: (orchId, job) => orchQueue.waitForSlot(orchId, job),
   slotFreed: orchId => orchQueue.slotFreed(orchId)
@@ -808,8 +810,13 @@ const orchLedger = createLedger({ store: orchStore, host: { runners: orchId => o
   },
   // The spending rules that hold right now, and the work that was put off.
   spending: async orchId => ({ stops: (await orchLimits.view(orchId)).stops, queue: await orchQueue.board(orchId) }) } });
+// The user's standing rules for every orchestrator (orchestration/rules.js): only the user changes them; an orchestrator proposes, the user applies from a card.
+// Every orchestrator's prompt starts with them (chat-prompt.js), as they are when its chat starts.
+const orchRules = createRules({ file: path.join(dataRoot, 'orchestration', 'rules.json'), changed: () => orchChanged() });
+setStandingRules(() => orchRules.text());
 // What waits on the user (orchestration/inbox.js): the runners' approvals and the questions asked with ask_user.
 const orchInbox = createInbox({ store: orchStore, host: {
+  rules: orchRules,
   chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
   orchestratorChat: orchChat,
   runnerChat: (orchId, runnerId) => orchRunners.chatOf(orchId, runnerId),
@@ -887,7 +894,7 @@ const orchBlocked = createBlocked({ store: orchStore, inbox: orchInbox, queue: o
   note: (orchId, key, line) => orchRunners.waker.note(orchId, key, line),
   changed: orchChanged
 } });
-const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners, reports: orchReports, notes: orchNotes, claims: orchClaims, queue: orchQueue, limits: orchLimits });
+const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners, reports: orchReports, notes: orchNotes, claims: orchClaims, queue: orchQueue, limits: orchLimits, rules: orchRules });
 // ---- the scheduler (docs/SCHEDULER.md) ----
 // Commands the user runs from buttons, on a schedule, or through an agent's MCP tool: scripts, services, ADE's own tools, AI chats.
 const schedStore = createSchedulerStore({ root: path.join(dataRoot, 'scheduler'), retention: schedRetention });

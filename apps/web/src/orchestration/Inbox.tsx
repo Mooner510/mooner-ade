@@ -1,8 +1,9 @@
 // What waits on the user (docs/ORCHESTRATOR.md, "확인 필요"): the approvals and tool questions of the orchestrator's runners, and the questions asked
 // with ask_user, as the same cards a chat shows (ApprovalCard, QuestionCard). The user answers here without opening a runner's conversation:
 // an approval goes to the runner's own chat (`chat/approve` with its project), an ask_user answer to the server, which hands it to whoever asked.
-// Two more cards share the list: an orchestrator's request to use a project that is not its own (allowed or refused here), and a notice of
-// something ADE saw (a runner changed files outside the projects or in another runner's claim), which is only read and closed.
+// More cards share the list: an orchestrator's request to use a project that is not its own (allowed or refused here), its proposal to change the
+// user's standing rules (applied or refused here; taking an applied one back is in the settings, Rules.tsx), and a notice of something ADE saw
+// (a runner changed files outside the projects or in another runner's claim), which is only read and closed.
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { api, basename } from '../api';
 import { can } from '../transport';
@@ -19,7 +20,7 @@ import type { ChatAgent } from '../api';
 type Agent = ChatAgent;
 export type InboxApproval = { runner: { id: string; title: string; agent: Agent; projectId: string; chatId: string; root: string; cwd: string }; permissionMode: string; modes: string[]; approval: Approval };
 export type InboxNotice = { type: 'outside' | 'claimed'; folder: string; files: string[]; count: number; holder?: string; orchestrator?: string };
-export type InboxAsk = { id: string; kind?: 'question' | 'project' | 'chat' | 'notice' | 'action'; task?: string; project?: string; chat?: { title: string; agent: Agent; status: string }; notice?: InboxNotice; from: { kind: 'orchestrator' } | { kind: 'runner'; id: string; title: string; agent: Agent; root: string }; question: string; detail?: string; options: { label: string; description?: string }[]; multiple: boolean; at: number };
+export type InboxAsk = { id: string; kind?: 'question' | 'project' | 'chat' | 'notice' | 'action' | 'rule'; task?: string; rule?: { op: 'add' | 'edit' | 'remove'; id: string; text: string; before: string }; project?: string; chat?: { title: string; agent: Agent; status: string }; notice?: InboxNotice; from: { kind: 'orchestrator' } | { kind: 'runner'; id: string; title: string; agent: Agent; root: string }; question: string; detail?: string; options: { label: string; description?: string }[]; multiple: boolean; at: number };
 // `queued`: questions that wait for a place among the cards (the server turns them into cards as places free up).
 type InboxData = { approvals: InboxApproval[]; asks: InboxAsk[]; queued?: number };
 type Entry = { key: string; ask?: InboxAsk; approval?: InboxApproval };
@@ -78,6 +79,21 @@ export const Inbox = memo(function Inbox({ orch, state, settings, report, onRunn
             <span className="spacer" />
             <button type="button" className="secondary" onClick={() => { hide(ask.id); void api('orch/ask/answer', { id: orch.id, ask: ask.id, answer: ['deny'] }).catch(cause => back(ask.id, cause)); }}>거절</button>
             <button type="button" className="primary" title="이 폴더를 오케스트레이터의 프로젝트에 넣습니다" onClick={() => { hide(ask.id); void api('orch/ask/answer', { id: orch.id, ask: ask.id, answer: ['allow'] }).catch(cause => back(ask.id, cause)); }}>허용</button>
+          </div>}
+        </div>
+      </article> : ask.kind === 'rule' && ask.rule ? <article key={cardKey} data-leaving={fade} inert={fade} className="orch-need" data-kind="project" data-agent={orch.agent}>
+        <div className="orch-notice orch-project-ask" role="group" aria-label="규칙 변경 제안">
+          <p><Icon name="book" size={14} /><span>오케스트레이터가 규칙을 {ask.rule.op === 'add' ? '추가' : ask.rule.op === 'edit' ? '바꾸' : '지우'}려고 해요</span></p>
+          <div className="orch-rule-diff">
+            {ask.rule.op !== 'add' && <p data-old={ask.rule.op === 'edit' || undefined}>{ask.rule.before || '(이미 없는 규칙)'}</p>}
+            {ask.rule.op !== 'remove' && <p>{ask.rule.text}</p>}
+          </div>
+          {ask.question && <p className="orch-need-detail">{ask.question}</p>}
+          <p className="orch-need-detail">반영하면 모든 오케스트레이터가 따릅니다. 설정의 오케스트레이션에서 되돌릴 수 있어요.</p>
+          {can('orch/ask/answer') && <div className="orch-actions">
+            <span className="spacer" />
+            <button type="button" className="secondary" onClick={() => { hide(ask.id); void api('orch/ask/answer', { id: orch.id, ask: ask.id, answer: ['deny'] }).catch(cause => back(ask.id, cause)); }}>거절</button>
+            <button type="button" className="primary" onClick={() => { hide(ask.id); void api('orch/ask/answer', { id: orch.id, ask: ask.id, answer: ['allow'] }).catch(cause => back(ask.id, cause)); }}>반영</button>
           </div>}
         </div>
       </article> : ask.kind === 'chat' ? <article key={cardKey} data-leaving={fade} inert={fade} className="orch-need" data-kind="project" data-agent={ask.chat?.agent ?? orch.agent}>

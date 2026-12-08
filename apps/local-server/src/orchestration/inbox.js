@@ -5,7 +5,8 @@
 //   message, so it counts as their word there. A question the user closes is told to that chat as ADE's notice instead.
 //   A question that finds the cards full (ASKS.open, ASKS.perChat) is not refused: it waits in a line (state 'queued', in ledger order) and becomes a
 //   card by itself when a place frees up (an answer, a close, a retired runner). The asker is told its place; the user sees how many wait.
-//   Two more kinds of line share the list (`kind`): 'project', an orchestrator's request to use a project that is not its own (access.js; the
+//   More kinds of line share the list (`kind`): 'rule', an orchestrator's proposal to change the user's standing rules (rules.js; the user applies or refuses it,
+//   and applying it is what changes the rules), 'project', an orchestrator's request to use a project that is not its own (access.js; the
 //   user allows or refuses, and allowing adds the project), and 'notice', something ADE saw and the user should know (a runner changed files
 //   outside the projects or in another runner's claim, claims.js): a notice is only read and closed, nobody waits for an answer to it.
 //   A task that waits for the user (`blocked_on` user_decision or user_action, ledger.js) has one card of its own, made by ADE (blockCard) in the orchestrator's
@@ -20,6 +21,7 @@
 //     openChats()                      -> [{ projectId, root, chat }] the ordinary projects' open chats (chats_list, chat_adopt)
 //     adopt(orchId, ask)               the user allowed taking a chat over (routes.js orch/promote)
 //     grant(orchId, project)           the user allowed a requested project: it joins the orchestrator's projects (access.js)
+//     rules                            the standing rules (rules.js): check(spec, true), change(spec, who), get(id)
 //     settled(orchId, ask)             a card of a task's wait (`taskId`) was answered or closed: the task goes on (blocked.js)
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -36,8 +38,9 @@ const str = (value, name, max) => { if (typeof value !== 'string' || !value.trim
 const quote = text => text.split('\n').map(line => `> ${line}`).join('\n');
 
 // What the chat that asked reads. An answer is the user's own message: the question quoted, then what they chose or typed.
+const ruleLine = ask => ask.op === 'add' ? `add "${ask.text}"` : ask.op === 'edit' ? `change rule ${ask.rule} to "${ask.text}"` : `remove rule ${ask.rule}`;
 export const answerText = ask => ask.kind === 'action' ? `${quote(flat(`The task "${ask.taskTitle}" waited for you to do this: ${ask.question}`, 600))}\n\nDone. I did it: go on with the task.`
-  : `${quote(flat(ask.kind === 'project' ? `May I use the project ${ask.project}? ${ask.question}` : ask.kind === 'chat' ? `May I take over the chat "${ask.title}" (${ask.project})? ${ask.question}` : ask.question, 600))}\n\n${ask.answer.join(', ')}`;
+  : `${quote(flat(ask.kind === 'rule' ? `May I change your standing rules (${ruleLine(ask)})? ${ask.question}` : ask.kind === 'project' ? `May I use the project ${ask.project}? ${ask.question}` : ask.kind === 'chat' ? `May I take over the chat "${ask.title}" (${ask.project})? ${ask.question}` : ask.question, 600))}\n\n${ask.answer.join(', ')}`;
 export const dismissText = (tag, ask) => [noticeHead(tag), `- The user closed your question "${flat(ask.question, 300).replaceAll('"', "'")}" without answering.`,
   'Go on with what does not depend on it. Where a safe default exists, take it and say which one you took; otherwise leave that part undone and report it. Do not ask the same question again.'].join('\n');
 
@@ -73,7 +76,7 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
     return list;
   }
   const asker = (ledger, ask) => { const runner = ask.by === 'orchestrator' ? null : ledger.runners.find(item => item.id === ask.by); return ask.by === 'orchestrator' ? { kind: 'orchestrator' } : { kind: 'runner', id: ask.by, title: runner?.title ?? '', agent: runner?.agent ?? 'claude', root: runner?.root ?? '' }; };
-  const shown = (ledger, ask) => ({ id: ask.id, kind: ask.kind ?? 'question', from: asker(ledger, ask), question: ask.question, ...(ask.taskTitle && { task: ask.taskTitle }), ...(ask.project && { project: ask.project }), ...(ask.kind === 'chat' && { chat: { title: ask.title, agent: ask.agent, status: ask.status } }), ...(ask.notice && { notice: ask.notice }), ...(ask.detail && { detail: ask.detail }), options: ask.options ?? [], multiple: ask.multiple === true, at: ask.at });
+  const shown = (ledger, ask) => ({ id: ask.id, kind: ask.kind ?? 'question', from: asker(ledger, ask), question: ask.question, ...(ask.taskTitle && { task: ask.taskTitle }), ...(ask.project && { project: ask.project }), ...(ask.kind === 'chat' && { chat: { title: ask.title, agent: ask.agent, status: ask.status } }), ...(ask.kind === 'rule' && { rule: { op: ask.op, id: ask.rule ?? '', text: ask.text ?? '', before: host.rules?.get(ask.rule)?.text ?? '' } }), ...(ask.notice && { notice: ask.notice }), ...(ask.detail && { detail: ask.detail }), options: ask.options ?? [], multiple: ask.multiple === true, at: ask.at });
   // Whether another question of `by` may be a card now.
   const room = (ledger, by) => { const waiting = asked(ledger); return waiting.length < ASKS.open && waiting.filter(item => item.by === by).length < ASKS.perChat; };
   // Places that freed up go to the questions in line, oldest first; one whose chat is at its own limit lets the next pass it. Returns the new cards.
@@ -263,6 +266,26 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
       }
       return { ask: ask.id, note: 'The user sees the request as a card. Their answer arrives later as a message from the user: do not wait, poll or ask again, and do not touch that chat before they allowed it.' };
     },
+    // rule_propose: a card for the user, who alone changes the standing rules. Their answer arrives later as their message.
+    async ruleAsk(orchId, args) {
+      const entry = await store.get(orchId);
+      if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404);
+      const spec = host.rules.check({ op: args.op, rule: args.rule, text: args.text }, true), reason = str(args.reason, 'reason', 400);
+      let fresh = false;
+      const ask = await store.mutate(orchId, ledger => {
+        const waiting = asked(ledger), same = waiting.find(item => item.kind === 'rule' && item.op === spec.op && (item.rule ?? '') === (spec.rule ?? '') && (item.text ?? '') === (spec.text ?? ''));
+        if (same) return same;
+        if (waiting.length >= ASKS.open) throw fault('ASK_LIMIT', 'Too many questions already wait for the user. Wait for those answers first.', 409);
+        const made = { id: newId(), kind: 'rule', by: 'orchestrator', op: spec.op, ...(spec.rule && { rule: spec.rule }), ...(spec.text && { text: spec.text }), question: flat(reason, 400), state: 'open', at: now() };
+        ledger.asks.push(made); fresh = true;
+        return made;
+      });
+      if (fresh) {
+        await store.journal(orchId, { kind: 'ask', ask: ask.id, by: 'orchestrator', question: `rule ${spec.op}: ${flat(spec.text || spec.before, 200)} (${flat(reason, 200)})` });
+        host.changed([{ kind: 'needs', orchId, title: entry.title, reason: 'rule', detail: flat(spec.text || spec.before, 80) }]);
+      }
+      return { ask: ask.id, note: 'The user sees the proposal as a card. Nothing changes until they apply it, and the answer arrives later as a message from the user: do not wait, poll or propose it again. Go on under the rules as they stand.' };
+    },
     // Something ADE saw about a runner (claims.js). The same thing seen again while its card is open adds to that card.
     async notify(orchId, { by, notice }) {
       const entry = await store.get(orchId);
@@ -304,6 +327,14 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
         if (choice !== 'allow' && choice !== 'deny') throw fault('INVALID_INPUT', '가져올지 고르세요.');
         if (choice === 'allow') await host.adopt(orchId, ask);
         return settle(orchId, askId, { state: 'answered', answer: [choice === 'allow' ? 'Yes, take it over. (ADE made it your runner: a notice with what the user asked in it follows.)' : 'No, leave that chat to the user.'] });
+      }
+      // Only the user's click changes the standing rules (rule_propose only asks). Applying checks the rules as they are now: another change may have come first.
+      if (ask?.kind === 'rule' && ask.state === 'open') {
+        const choice = Array.isArray(values) && values.length === 1 ? values[0] : '';
+        if (choice !== 'allow' && choice !== 'deny') throw fault('INVALID_INPUT', '반영할지 고르세요.');
+        if (choice === 'deny') return settle(orchId, askId, { state: 'answered', answer: ['No, the user did not accept that rule change. Do not propose it again unless they ask.'] });
+        const done = await host.rules.change({ op: ask.op, rule: ask.rule, text: ask.text }, { by: 'orchestrator', orch: (await store.get(orchId))?.title, reason: ask.question });
+        return settle(orchId, askId, { state: 'answered', entry: done.entry, answer: [`Yes. ADE applied it: the standing rules are now rev ${done.rev} (rules_read lists them). They hold for every orchestrator from now on; the user can take the change back.`] });
       }
       // A task waited for the user to do something: their click is the whole answer.
       if (ask?.kind === 'action' && ask.state === 'open') {
@@ -363,6 +394,8 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
     inputSchema: { type: 'object', properties: { project: { type: 'string', description: 'Only chats of this project folder.' } }, additionalProperties: false }, annotations: { readOnlyHint: true }, run: (caller, args) => api.chats(caller.orch, args) });
   defineTool({ name: 'chat_adopt', roles: ['orchestrator'], description: 'Ask the user to hand one of their open chats (chats_list) to you. They see a card with the chat and your reason and click to allow or refuse; nothing is taken without that click. It returns at once; the answer arrives later as the user\'s message. Once they allow it, the chat is your runner (it keeps going in its tab, its task is on the board): watch it with overview and runner_read, and when it is done go on with runner_send or runner_start.',
     inputSchema: { type: 'object', properties: { chat: { type: 'string', description: 'A chat id from chats_list.' }, reason: { type: 'string', description: 'Why you want this chat, in a sentence.' } }, required: ['chat', 'reason'], additionalProperties: false }, run: (caller, args) => api.adoptAsk(caller.orch, args) });
+  defineTool({ name: 'rule_propose', roles: ['orchestrator'], description: 'Propose a change to the user\'s standing rules (rules_read): short rules that hold for every orchestrator and project, such as how to pick a runner\'s model and effort, how to report, or what never to do. Use it when the user tells you a rule that should outlast this conversation, or asks for one to change or go; never for a one-off instruction, and never put a secret, a token or a password in a rule. You cannot write the rules: the user sees a card with your proposal and applies or refuses it, and can take it back later. It returns at once; the answer arrives later as the user\'s message. op: add (text), edit (rule id and the new text) or remove (rule id). Rules are plain statements of one or two sentences, up to 300 characters each. reason: why, in a sentence (what the user said).',
+    inputSchema: { type: 'object', properties: { op: { type: 'string', enum: ['add', 'edit', 'remove'] }, rule: { type: 'string', description: 'A rule id from rules_read (edit, remove).' }, text: { type: 'string', description: 'The rule as it should read (add, edit).' }, reason: { type: 'string' } }, required: ['op', 'reason'], additionalProperties: false }, run: (caller, args) => api.ruleAsk(caller.orch, args) });
   defineTool({ name: 'ask_user', roles: ['orchestrator', 'runner'],
     description: `Ask the user one question. It appears as a short card where the user looks (not in this chat), so it must stand on its own: say what it is about, keep it to a sentence or two, and give the choices as options with your recommendation first (the user can always type their own answer). Use it only for what the user alone can decide or what the request leaves in real doubt; settle the rest yourself. It returns at once and the answer arrives later as the user's message. options: 2 to ${ASKS.options} choices, each a short label and optionally a description. multiple: more than one option may be chosen. detail: background the user may need to decide, kept short.`,
     inputSchema: { type: 'object', properties: { question: { type: 'string' }, options: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, description: { type: 'string' } }, required: ['label'], additionalProperties: false } }, multiple: { type: 'boolean' }, detail: { type: 'string' } }, required: ['question'], additionalProperties: false },
