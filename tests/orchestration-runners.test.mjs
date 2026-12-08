@@ -30,7 +30,7 @@ async function rig(t, { access = 'manual', maxActive = 2, git = async () => null
   const fakeChat = (project, id, { agent, defaults = {} }) => {
     const events = []; let role = '', orch = '', status = 'idle', title = '';
     const chat = { agent, sent: [], closed: null, interrupted: 0, busTag: () => `tag-${id}`, role: () => role, orch: () => orch, setRole: async (next, owner) => { role = next; orch = owner; }, setCompactWindow: async value => { chat.compactWindow = value; }, setIdleCompact: async value => { chat.idleCompact = value; },
-      state: () => ({ status, model: chat.model ?? defaults.model ?? null, effort: chat.effort ?? defaults.effort ?? null, permissionMode: defaults.permissionMode ?? 'default', sessionId: 's1', chatTitle: title }),
+      state: () => ({ status, account: chat.account, model: chat.model ?? defaults.model ?? null, effort: chat.effort ?? defaults.effort ?? null, permissionMode: defaults.permissionMode ?? 'default', sessionId: 's1', chatTitle: title }),
       storedEvents: () => events, replay: () => ({ approvals: [] }), recentUserInstructions: () => [{ text: '로그인 고쳐 줘', at: clock }],
       rename: async name => { title = name; }, set: async change => { Object.assign(chat, change); }, interrupt: async () => { chat.interrupted++; status = 'idle'; },
       send: async (text, images, options) => { chat.sent.push({ text, ...options }); events.push({ kind: 'user', text, seq: events.length + 1, at: clock, ...(options.by && { by: options.by }) }); },
@@ -363,4 +363,23 @@ test('a folder with nothing uncommitted stays shared for one runner, and claude 
   const seen = (await r.call('overview')).runners.find(item => item.id === made.runner);
   assert.equal(seen.costUsd, 0);
   assert.equal(seen.cost, undefined);
+});
+
+test('overview uses the live account and distinguishes a login failure from a generic error', async t => {
+  const r = await rig(t);
+  const { runner } = await r.call('runner_start', { project: r.allowed, task: '확인' });
+  const chat = r.projects.get('p-allowed').chats.get(runner);
+  const describe = async () => (await r.call('overview')).runners[0];
+  assert.equal((await describe()).account, 'cli');
+  chat.account = { id: 'current', label: '팀 계정' };
+  chat.answer('Not logged in · Please run /login', 'failed');
+  const overview = await describe();
+  assert.deepEqual([overview.account, overview.accountLabel], ['current', '팀 계정']);
+  assert.ok(overview.flags.includes('login_required'));
+  assert.ok(!overview.flags.includes('error'));
+  assert.equal((await r.runners.brief(r.entry.id))[0].loginRequired, true);
+  await r.call('runner_send', { runner, message: '계속' });
+  chat.answer('Continuing after login');
+  assert.ok(!(await describe()).flags.includes('login_required'));
+  assert.equal((await r.runners.brief(r.entry.id))[0].loginRequired, undefined);
 });
