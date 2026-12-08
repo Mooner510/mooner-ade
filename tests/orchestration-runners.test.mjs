@@ -218,6 +218,38 @@ test('the orchestrator is told when a runner ends a turn: once, together, as ADE
   assert.deepEqual(project.forgot.sort(), [a, b].sort()); assert.equal(r.runners.live(), 0);
 });
 
+test('stall flags and notices give a running tool five extra minutes, then report it once', async t => {
+  const r = await rig(t), minute = 60_000;
+  const { runner } = await r.call('runner_start', { project: r.allowed, task: '서버 상태 확인' });
+  const chat = r.projects.get('p-allowed').chats.get(runner);
+  chat.work();
+  const events = chat.storedEvents(), at = events.at(-1).at;
+  events.push({ kind: 'message', role: 'assistant', blocks: [{ type: 'tool_use', id: 'running-tool' }], at });
+  const flags = async () => (await r.call('overview')).runners[0].flags;
+  const notices = () => r.changes.flat().filter(event => event.reason === 'stalled');
+  r.tick(11 * minute);
+  await r.runners.tick();
+  assert.ok(!(await flags()).includes('stalled'));
+  assert.equal(notices().length, 0);
+  r.tick(4 * minute);
+  await r.runners.tick();
+  await r.runners.tick();
+  assert.ok((await flags()).includes('stalled'));
+  assert.equal(notices().length, 1);
+
+  events.push({ kind: 'tool_result', toolUseId: 'running-tool', at: at + 15 * minute });
+  r.tick(10 * minute);
+  await r.runners.tick();
+  assert.ok((await flags()).includes('stalled'), 'ordinary silence after the tool returns uses the configured threshold');
+  assert.equal(notices().length, 2);
+
+  const backgroundAt = at + 25 * minute;
+  events.push({ kind: 'message', role: 'assistant', blocks: [{ type: 'tool_use', id: 'background' }], at: backgroundAt },
+    { kind: 'task', phase: 'start', background: true, toolUseId: 'background', at: backgroundAt });
+  r.tick(10 * minute);
+  assert.ok((await flags()).includes('stalled'), 'a background task does not hold up the turn');
+});
+
 test('notices have a cap, and nothing is lost when the orchestrator cannot take one', async () => {
   let clock = 0, fail = false; const got = [], timers = [];
   const waker = createWaker({ now: () => clock, setTimer: (run, ms) => { const timer = { run, unref() {} }; timers.push(timer); return timer; }, clearTimer: timer => { const at = timers.indexOf(timer); if (at >= 0) timers.splice(at, 1); },

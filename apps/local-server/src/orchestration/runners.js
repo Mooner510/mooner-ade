@@ -28,7 +28,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fault } from '../files.js';
 import { EFFORTS, chatOptions } from '../../../desktop/builtin-plugins/agent-options.mjs';
-import { chatGit, digestEvents, finishLine, hasRemotes, judge, transcriptTail } from '../orchestrator.js';
+import { chatGit, digestEvents, finishLine, hasRemotes, judge, stallDelay, transcriptTail } from '../orchestrator.js';
 import { LIMITS, effective } from './settings.js';
 import { extraFolder, projectFolder } from './access.js';
 // runner_start's project for work outside every project (host.scratch: <data>/orchestration/scratch/<orchestrator id>).
@@ -579,8 +579,11 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         const [projectId, chatId] = id.split('\0'), chat = host.chat(projectId, chatId);
         if (chat?.state().status === 'idle') { await idleReminder(mine, chat, minutes).catch(() => {}); continue; }
         if (!chat || chat.state().status !== 'working') continue;
-        const lastAt = chat.storedEvents().at(-1)?.at ?? 0;
-        if (!lastAt || now() - lastAt < minutes * 60_000 || stalled.get(mine.runnerId) === lastAt) continue;
+        const events = chat.storedEvents(), lastAt = events.at(-1)?.at ?? 0;
+        const quietFor = now() - lastAt;
+        if (!lastAt || quietFor < stallDelay(minutes, false) || stalled.get(mine.runnerId) === lastAt) continue;
+        const { toolPending } = digestEvents(events);
+        if (quietFor < stallDelay(minutes, toolPending)) continue;
         stalled.set(mine.runnerId, lastAt);
         const runner = (await store.ledger(mine.orchId).catch(() => null))?.runners.find(item => item.id === mine.runnerId);
         if (!runner) continue;
