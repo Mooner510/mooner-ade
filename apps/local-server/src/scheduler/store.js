@@ -254,9 +254,9 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
     stateOf: async commandId => ({ ...(await state()).kept?.[commandId] }),
     stateApply: (commandId, key, change) => write(async () => {
       if (!STATE_KEY.test(key ?? '')) throw fault('INVALID_INPUT', '저장 변수 이름은 영문자로 시작하는 영문, 숫자, _ 입니다.');
-      const current = await state(), kept = { ...current.kept?.[commandId] }, next = String(change(kept[key] ?? '') ?? '');
+      const current = await state(), kept = { ...current.kept?.[commandId] }, next = String(change(Object.hasOwn(kept, key) ? kept[key] : '') ?? '');
       if (next.length > STATE_LIMITS.valueChars) throw fault('SCHED_LIMIT', `저장 변수 "${key}"의 값은 ${STATE_LIMITS.valueChars}자까지 넣을 수 있습니다.`, 409);
-      if (next) { if (!(key in kept) && Object.keys(kept).length >= STATE_LIMITS.keys) throw fault('SCHED_LIMIT', `저장 변수는 Command마다 ${STATE_LIMITS.keys}개까지 만들 수 있습니다.`, 409); kept[key] = next; }
+      if (next) { if (!Object.hasOwn(kept, key) && Object.keys(kept).length >= STATE_LIMITS.keys) throw fault('SCHED_LIMIT', `저장 변수는 Command마다 ${STATE_LIMITS.keys}개까지 만들 수 있습니다.`, 409); kept[key] = next; }
       else delete kept[key];
       current.kept = { ...current.kept, [commandId]: kept };
       if (!Object.keys(kept).length) delete current.kept[commandId];
@@ -266,7 +266,7 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
     // Forgets one kept value (`key`) or all of a workflow's; answers how many went.
     stateClear: (commandId, key) => write(async () => {
       await need(commandId);
-      const current = await state(), kept = current.kept?.[commandId] ?? {}, gone = key === undefined ? Object.keys(kept).length : key in kept ? 1 : 0;
+      const current = await state(), kept = current.kept?.[commandId] ?? {}, gone = key === undefined ? Object.keys(kept).length : Object.hasOwn(kept, key) ? 1 : 0;
       if (!gone) return 0;
       if (key === undefined) delete current.kept[commandId]; else { delete kept[key]; if (!Object.keys(kept).length) delete current.kept[commandId]; }
       await save(file('state.json'), current);
@@ -276,6 +276,7 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
     jobsOf: async commandId => structuredClone((await state()).jobs?.[commandId] ?? { report: null, items: {} }),
     jobsRecord: (commandId, runId, tasks, at) => write(async () => {
       const current = await state(), held = current.jobs?.[commandId] ?? { report: null, items: {} };
+      held.items = Object.assign(Object.create(null), held.items);
       for (const task of tasks) { const old = held.items[task.id]; held.items[task.id] = { task, firstSeen: old?.firstSeen ?? at, lastSeen: at, seen: runId, runs: old?.runs ?? [] }; }
       held.report = { runId, at };
       // Past the limit the ones the latest report no longer lists go, oldest first.
@@ -285,8 +286,9 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
       await save(file('state.json'), current);
     }),
     jobAddRun: (commandId, taskId, ref) => write(async () => {
-      const current = await state(), item = current.jobs?.[commandId]?.items?.[taskId];
-      if (!item) return;
+      const current = await state(), items = current.jobs?.[commandId]?.items;
+      if (!items || !Object.hasOwn(items, taskId)) return;
+      const item = items[taskId];
       item.runs = [...item.runs, ref].slice(-20);
       await save(file('state.json'), current);
     }),

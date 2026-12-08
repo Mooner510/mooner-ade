@@ -136,6 +136,14 @@ export async function previewArtifact(artifact, { entry } = {}) {
   const stat = await fs.stat(artifact.path), dir = path.dirname(artifact.path);
   if (stat.size > (artifact.kind === 'image' ? ARTIFACT_LIMITS.previewBytes : ARTIFACT_LIMITS.textChars * 4)) return { type: 'none', name: artifact.name, size: stat.size, reason: '크기가 커서 미리 볼 수 없습니다.' };
   // A page drawn from a file may use files beside it (below its folder, none behind a dot).
-  const load = async target => { const full = path.join(dir, target); return inside(dir, full) && plain(dir, full) ? fs.readFile(full).catch(() => null) : null; };
+  const load = async target => {
+    const full = path.join(dir, target);
+    if (!inside(dir, full) || !plain(dir, full)) return null;
+    const real = await realOr(full);
+    if (!real || !inside(dir, real) || !plain(dir, real)) return null;
+    const info = await fs.stat(real).catch(() => null);
+    if (!info?.isFile() || info.size > ARTIFACT_LIMITS.assetBytes) return null;
+    return fs.readFile(real).catch(() => null);
+  };
   return view(artifact.name, await fs.readFile(artifact.path), load);
 }

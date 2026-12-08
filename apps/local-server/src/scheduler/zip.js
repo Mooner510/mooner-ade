@@ -27,10 +27,12 @@ export function readZip(buffer) {
     if (!entry || entry.size > ZIP_LIMITS.entryBytes) return null;
     const head = entry.offset;
     if (head + 30 > buffer.length || buffer.readUInt32LE(head) !== LOCAL) return null;
-    const start = head + 30 + buffer.readUInt16LE(head + 26) + buffer.readUInt16LE(head + 28), data = buffer.subarray(start, start + entry.csize);
-    if (entry.method === 0) return Buffer.from(data);
+    const start = head + 30 + buffer.readUInt16LE(head + 26) + buffer.readUInt16LE(head + 28);
+    if (start > buffer.length || entry.csize > buffer.length - start) return null;
+    const data = buffer.subarray(start, start + entry.csize);
+    if (entry.method === 0) return entry.size === entry.csize ? Buffer.from(data) : null;
     if (entry.method !== 8) return null;
-    try { return zlib.inflateRawSync(data, { maxOutputLength: ZIP_LIMITS.entryBytes }); } catch { return null; }
+    try { const output = zlib.inflateRawSync(data, { maxOutputLength: ZIP_LIMITS.entryBytes }); return output.length === entry.size ? output : null; } catch { return null; }
   };
   return { entries: [...found.values()].map(({ name, size }) => ({ name, size })), has: name => found.has(name), read };
 }

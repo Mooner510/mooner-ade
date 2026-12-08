@@ -128,13 +128,13 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     if (!held || held.ended) return held?.run ?? null;
     held.ended = true;
     await held.output?.close().catch(() => {});
-    live.delete(runId);
     // What the run printed (an AI chat: its answer): its files (artifacts.js) and the tasks it reported (jobs.js) are read from it.
     const text = command.kind === 'workflow' || command.kind === 'service' ? '' : plainText(await store.readOutput(command.id, runId).catch(() => ''));
     const artifacts = await artifactsOf(command, text, extra.nodes);
     // The tasks are kept before the run reads as ended, so whoever waits for the end finds its cards.
     if (status === 'done' && text.includes('tasks')) { const tasks = parseTasks(text); if (tasks.length) await store.jobsRecord(command.id, runId, tasks, now()).catch(() => {}); }
     const run = await record(command, { id: runId, status, endedAt: now(), ...(held.output && { lastLine: held.output.lastLine() }), ...(artifacts.length && { artifacts }), ...extra });
+    live.delete(runId);
     tell(command, run);
     ended(command, run);
     return run;
@@ -457,7 +457,8 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     // The run as it ends (at once when it has already ended).
     async waitEnd(commandId, runId) {
       const run = await store.run(commandId, runId);
-      if (!run || run.status !== 'running' || !live.has(runId)) return run;
+      if (!run || run.status !== 'running') return run;
+      if (!live.has(runId)) return await store.run(commandId, runId);
       return new Promise(resolve => { const list = waiting.get(runId) ?? []; list.push(resolve); waiting.set(runId, list); });
     },
     isRunning: commandId => runningOf(commandId).length > 0,
@@ -482,16 +483,18 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     },
     // Starts the Command that takes a task, with only that task handed over. A task whose Command already ran it (running, or done) is not started again
     // unless `force`; neither is one that waits for tasks not done yet.
-    async startJob(commandId, taskId, { force = false, trigger = 'button' } = {}) {
+    async startJob(commandId, taskId, { force = false, trigger = 'button', sourceId = '' } = {}) {
       const { jobs } = await api.jobs(commandId);
-      let card = jobs.find(item => item.id === taskId);
+      const matching = jobs.filter(item => item.id === taskId && (!sourceId || item.sourceId === sourceId));
+      if (matching.length > 1) throw fault('JOB_AMBIGUOUS', '같은 ID의 Job이 여러 Command에 있습니다. 원본 Command를 지정하세요.', 409);
+      let card = matching[0];
       if (!card) throw fault('NOT_FOUND', 'Job을 찾을 수 없습니다.', 404);
       const key = `${card.sourceId}\0${card.id}`;
       if (startingJobs.has(key)) throw fault('JOB_STARTED', '이 Job은 이미 실행 중입니다.', 409);
       startingJobs.add(key);
       try {
-        const sourceId = card.sourceId;
-        card = (await api.jobs(commandId)).jobs.find(item => item.id === taskId && item.sourceId === sourceId);
+        const cardSource = card.sourceId;
+        card = (await api.jobs(commandId)).jobs.find(item => item.id === taskId && item.sourceId === cardSource);
         if (!card) throw fault('NOT_FOUND', 'Job을 찾을 수 없습니다.', 404);
         if (!card.handler) throw fault('NO_HANDLER', card.task.jobType ? `"${card.task.jobType}"라는 이름의 Command가 없습니다. 그 이름으로 Command를 만들면 이 Job을 맡깁니다.` : '이 Job에는 jobType이 없어 맡길 Command를 정할 수 없습니다.', 409);
         if (!force) {

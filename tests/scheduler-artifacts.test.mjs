@@ -107,3 +107,21 @@ test('a run that prints ADE_ARTIFACT keeps the files; a workflow gathers its ste
   const gathered = await ended(flow);
   assert.deepEqual(gathered.artifacts.map(item => item.name), ['a.zip']);
 });
+
+test('a page preview does not read symlinked resources outside its folder', { skip: !posix }, async t => {
+  const { root, home, work } = setup(t);
+  const outside = path.join(root, 'secret.png');
+  writeFileSync(outside, 'private-content');
+  writeFileSync(path.join(work, 'index.html'), '<img src="link.png">');
+  symlinkSync(outside, path.join(work, 'link.png'));
+  const [page] = await collectArtifacts(['index.html'], { home, cwd: work });
+  const preview = await previewArtifact(page);
+  assert.doesNotMatch(preview.html, new RegExp(Buffer.from('private-content').toString('base64')));
+});
+
+test('stored ZIP entries cannot bypass the uncompressed size limit with a forged size', () => {
+  const bytes = makeZip([{ name: 'a.txt', data: 'actual-content', stored: true }]);
+  const central = bytes.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+  bytes.writeUInt32LE(1, central + 24);
+  assert.equal(readZip(bytes).read('a.txt'), null);
+});

@@ -168,7 +168,7 @@ export function clean(input, { by = 'user', previous = null, newId, now = Date.n
     command.ade = { project: scope.type === 'project' ? '' : folder(ade.project, '대상 프로젝트'), steps: steps.map(step) };
   }
   if (kind === 'chat') command.chat = chat(value.chat, scope, { by, previous });
-  if (kind === 'workflow') command.workflow = cleanWorkflow(value.workflow);
+  if (kind === 'workflow') command.workflow = cleanWorkflow(value.workflow, { previous: previous?.workflow });
   // Sub-commands live inside this one (tree.js). Omitting `children` keeps the ones already stored; sending a list replaces them.
   const listed = Array.isArray(value.children) ? value.children : value.children === undefined && previous?.children?.length ? previous.children : [];
   if (value.children !== undefined && !Array.isArray(value.children)) throw bad('하위 Command가 올바르지 않습니다.');

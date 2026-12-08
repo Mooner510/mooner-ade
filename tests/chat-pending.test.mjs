@@ -59,3 +59,9 @@ test('a Codex sandbox and network pick shows at once and settles on the server s
   assert.equal(optimisticSettled(state, patch, 'network'), false);
   assert.equal(optimisticSettled({ ...state, network: true }, patch, 'network'), true);
 });
+
+test('a queued steer with a different client id does not remove a same-text pending steer', () => {
+  let view = reduce(live(), { kind: 'pending', action: 'steer', id: 'local-a', text: 'continue' });
+  view = reduce(view, { seq: 1, kind: 'steer', phase: 'queued', uuid: 'server-b', clientMessageId: 'remote-b', text: 'continue' });
+  assert.deepEqual(view.steers.map(item => [item.uuid, item.pending]), [['local-a', true], ['server-b', undefined]]);
+});
