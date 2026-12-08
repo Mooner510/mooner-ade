@@ -94,6 +94,17 @@ test('clear removes live approvals, steering and partial output', () => {
   assert.deepEqual(view.live, {}); assert.deepEqual(view.approvals, []); assert.deepEqual(view.steers, []);
 });
 
+test('a swapped session (ADE started the next one of the orchestrator) leaves the conversation on screen with a line, and clears what was live', () => {
+  let view = reduce(emptyView(), { kind: 'user', text: '로그인부터 하자' });
+  view = reduce(view, { kind: 'approval', phase: 'request', requestId: 'r', tool: 'Bash', input: {} });
+  view = reduce(view, { kind: 'divider', reason: 'swap' });
+  assert.deepEqual(view.items.map(item => item.kind), ['user', 'note'], 'no divider item: the thread is not cut');
+  assert.match(view.items[1].text, /세션을 가볍게 새로 시작/);
+  assert.deepEqual(view.approvals, []);
+  assert.ok(hasStarted(view.items), 'the start screen does not come back');
+  assert.equal(reduce(emptyView(), { kind: 'divider', reason: 'clear' }).items[0].kind, 'divider', 'a /clear still starts a new conversation');
+});
+
 test('a streamed reply grows in place and the stored message lands on the same item; a replayed seq is ignored', () => {
   let view = reduce({ ...emptyView(), ready: true }, { kind: 'delta', phase: 'start', messageId: 'm' });
   view = reduce(view, { kind: 'delta', phase: 'text', messageId: 'm', index: 0, text: 'He' });

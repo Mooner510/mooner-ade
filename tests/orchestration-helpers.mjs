@@ -38,6 +38,8 @@ export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git =
       storedEvents: () => events, replay: () => ({ state: chat.state(), approvals: [] }), recentUserInstructions: limit => chat.asked.slice(-limit).reverse(),
       rename: async name => { title = name; }, setLimit: async input => { if (input?.costMore != null) limit = { cost: Math.round((cost.usd + (cost.live ?? 0) + input.costMore) * 100) / 100, stop: null }; chat.limits = (chat.limits ?? 0) + 1; }, limitStop: rule => { limit.stop = rule; status = 'idle'; }, set: async change => { Object.assign(chat.settings, change); }, interrupt: async () => { status = 'idle'; chat.interrupted = (chat.interrupted ?? 0) + 1; },
       send: async (text, images, options = {}) => { chat.sent.push({ text, ...options }); },
+      // ADE starts the orchestrator's next session itself (thin.js): the new session starts small, and the old conversation is cut by a divider.
+      reset: async (options = {}) => { if (status !== 'idle') throw Object.assign(new Error('busy'), { code: 'CHAT_BUSY' }); (chat.resets ??= []).push(options); chat.contextTokens = 0; events.push({ kind: 'divider', reason: options.swap ? 'swap' : 'clear', at: clock }); },
       close: async options => { chat.closed = options; },
       work: () => { status = 'working'; }, rest: () => { status = 'idle'; },
       // A Claude chat takes the topic's context as the last part of its instructions (chat.js setPackPrompt); the rig's chats do only when asked to.

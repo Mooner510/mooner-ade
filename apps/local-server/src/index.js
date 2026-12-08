@@ -575,6 +575,8 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     accounts: chatAccounts(agent), trusted: () => mcpTrust[agent] ?? [], idleCompact: () => idleCompactSetting, spend: apiSpend,
     // A runner's tag goes into its messages, not its instructions, unless the context rules are off (orchestration/settings.js contextMode, chat-prompt.js busPrompt).
     tagInMessage: () => orchSettings.contextMode !== 'off',
+    // An orchestrator whose session ADE swapped starts the new one from what ADE's records say (orchestration/thin.js).
+    primer: (orchId, options) => orchRunners.primer(orchId, options),
     // The chat's own account decides its plan usage and limits: two chats of one project on different accounts read different numbers.
     readUsage: (provider, options) => verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: project.chats.get(id)?.accountId?.() ?? undefined }), cursorModels: agent === 'cursor' ? dir => cursorModels.bind(cursorModels.key(dir, agentKeys.signature('cursor'))) : null,
     onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, state); },
@@ -968,7 +970,7 @@ void schedInline.start().catch(error => console.warn(`인라인 플러그인 폴
 const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, inline: schedInline, host: { changed: schedChanged, tools: schedTools } });
 // A runner that works without any output is reported to its orchestrator (runners.js tick), and the spending rules are looked at again (limits.js tick:
 // only for orchestrators with live runners or a stop). The queue keeps its own timer.
-setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
+setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchRunners.thinSessions().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
 setInterval(() => void orchRunners.sweep().catch(() => {}), 3_600_000).unref(); // parked runners past their keep time are retired
 
 // A chat is busy while it answers, waits for an approval or still runs a background subagent.

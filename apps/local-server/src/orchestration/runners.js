@@ -40,6 +40,7 @@ import { createWaker, wakeText } from './wake.js';
 import { IMPACT, MAIL, createMailbox, frame, impactOf } from './mailbox.js';
 import { createTopics, lineOf } from './topics.js';
 import { adviceOf } from './advice.js';
+import { THIN, changesSince, primerText, swapDue } from './thin.js';
 
 const AGENTS = ['claude', 'codex', 'cursor'], HARD_LIMIT = 32, ADD_DIRS = 8; // runners of one orchestrator that hold a session, whatever the setting says
 const COMPACTIONS = 20; // the last compactions kept with a runner
@@ -138,7 +139,13 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     if (host.settings().contextMode === 'off') return false;
     try { return (await host.orchestratorChat(orchId)).state().status === 'working'; } catch { return false; }
   };
-  const waker = createWaker({ now, setTimer, clearTimer, hold: noticeHeld, deliver: async (orchId, lines, held) => {
+  // What waits to be told to an orchestrator is kept in its ledger too (`notices`), so a restart does not lose it (wake.js restore, recover below). Not where the context rules are off.
+  const keepNotices = async (orchId, snapshot) => {
+    if (host.settings().contextMode === 'off') return;
+    if (!snapshot && !(await store.ledger(orchId)).notices) return;
+    await store.mutate(orchId, draft => { if (snapshot) draft.notices = snapshot; else delete draft.notices; });
+  };
+  const waker = createWaker({ now, setTimer, clearTimer, hold: noticeHeld, persist: keepNotices, deliver: async (orchId, lines, held) => {
     const chat = await host.orchestratorChat(orchId);
     const working = ['working', 'attention'].includes(chat.state().status);
     await chat.send(wakeText(chat.busTag(), lines, held), [], { by: 'ade', ...(working && { steer: true }) });
@@ -311,6 +318,32 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     return items.length;
   }
 
+  // The first part of the message that starts an orchestrator's swapped session (thin.js): what ADE's records say, not what a model remembers.
+  async function primer(orchId, { tag } = {}) {
+    const chat = await host.orchestratorChat(orchId), ledger = await store.ledger(orchId), at = now(), since = ledger.thin?.since;
+    const [overview, journal] = [await api.overview(orchId), await store.readJournal(orchId, 400)];
+    const answer = digestEvents(chat.storedEvents?.() ?? []).lastAnswer?.text ?? '';
+    const text = primerText({ tag, at, since, overview, changes: changesSince({ ledger, journal, since, at }), users: chat.recentUserInstructions?.(THIN.users, THIN.userChars) ?? [], answer });
+    await store.journal(orchId, { kind: 'orch_primer', chars: text.length, tasks: overview.tasks?.length ?? 0, runners: overview.runners?.length ?? 0, ...(since && { sinceMin: Math.round((at - since) / 60_000) }) }).catch(() => {});
+    return text;
+  }
+  // An orchestrator that is quiet and big (or quiet for long) goes on in a new session of the same chat (thin.js). Claude only: the cache that makes the old one dear is Claude's.
+  async function thinSessions() {
+    if (host.settings().contextMode === 'off') return;
+    for (const entry of await store.list()) {
+      if (entry.archivedAt || entry.agent !== 'claude') continue;
+      const chat = await host.orchestratorChat(entry.id).catch(() => null);
+      if (!chat?.reset || chat.role?.() !== 'orchestrator') continue;
+      const ledger = await store.ledger(entry.id), lastEventAt = chat.storedEvents?.().at(-1)?.at ?? 0, asked = (await host.waiting?.(entry.id).catch(() => null))?.own?.length ?? 0;
+      const due = swapDue({ state: chat.state(), at: now(), lastEventAt, lastSwapAt: ledger.thin?.at ?? 0, asked });
+      if (!due) continue;
+      try { await chat.reset({ swap: true }); } catch { continue; } // busy, a background task: the next look
+      await store.mutate(entry.id, draft => { draft.thin = { at: now(), since: lastEventAt }; });
+      await store.journal(entry.id, { kind: 'orch_swap', ...due }).catch(() => {});
+      host.changed();
+    }
+  }
+
   async function describe(runner, gitOf, asked) {
     const chat = host.chat(runner.projectId, runner.chatId), events = await eventsOf(runner), digest = digestEvents(events), state = chat?.state();
     const folder = state?.worktreeInfo?.path || state?.cwd || runner.cwd, own = Boolean(state?.worktreeInfo?.path);
@@ -384,7 +417,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   }
 
   const api = {
-    topics,
+    topics, primer, thinSessions,
     // task_done's closeout (topics.js): kept for the runner's topic, folded into what is understood, its details put where topic_detail finds them.
     async closeout(caller, input, { summary = '' } = {}) {
       const runner = (await store.ledger(caller.orch)).runners.find(item => item.id === caller.chatId && item.projectId === caller.projectId);
@@ -795,6 +828,8 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         // The orchestrator's own chat too: a tool call or a notice must find it without a window having looked at the list first.
         await host.orchestratorChat(entry.id).catch(() => {});
         await mailbox.rearm(entry.id).catch(() => {}); // what was held when the server stopped is still held
+        const kept = host.settings().contextMode === 'off' ? null : (await store.ledger(entry.id)).notices; // and so is what was to be told to the orchestrator
+        if (kept) waker.restore(entry.id, kept);
         for (const runner of (await store.ledger(entry.id)).runners) {
           if (runner.state !== 'live') continue;
           try { await session({ ...runner, orchId: entry.id }, { open: true }); }
