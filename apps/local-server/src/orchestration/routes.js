@@ -12,6 +12,7 @@
 //     dropRunners(id)                   ends an orchestrator's runners (runners.js)
 //     devFolders()                      -> [{ path, projects }], where the user seems to keep projects
 //     media(opened, input)              -> a piece of an opened media file for a remote device (remote-media.js read)
+//     spend({ chats, from })            -> [{ at, costUsd }] those chats spent turn by turn (usage-ledger.js spend)
 //     projectById(id), chat(projectId, chatId)  a project and one of its chats (handing chats over, orch/promote)
 //   inbox: what waits on the user (inbox.js): the cards, and the user's answers to them
 //   ledger: the board's contents (ledger.js): tasks, runners as the board draws them, decisions
@@ -29,6 +30,7 @@ import { ORCH_AGENTS, effective, orchConfig } from './settings.js';
 import { pick } from './ledger.js';
 import { changesOf, fileDiff } from './changes.js';
 import { createTopicView } from './topic-view.js';
+import { hourlySpend, SPEND_WEEK } from './spend.js';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 // The built-in remote access plugin: what it sends is the user's own (index.js route).
@@ -191,6 +193,12 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     }
     // What is left to spend, as the orchestrator's `usage` tool reads it (the status bar of the mode shows it).
     if (action === 'orch/usage') return limits.usage(id, { fresh: input.fresh === true });
+    // What the orchestrator and its runners spent in the last hour and in a usual hour (the cost window; the usage ledger of this PC).
+    if (action === 'orch/spend') {
+      const ledger = await store.ledger(id), home = await host.home(), now = Date.now();
+      const chats = [{ projectId: home.id, chatId: entry.chatId }, ...ledger.runners.map(runner => ({ projectId: runner.projectId, chatId: runner.chatId }))];
+      return hourlySpend(host.spend ? await host.spend({ chats, from: now - SPEND_WEEK }) : [], now);
+    }
     // The drawer that reads a runner's conversation opens it, and lets it go when it closes.
     if (action === 'orch/runner/view') return runners.view(id, text(input.runner, '러너 ID', 128));
     if (action === 'orch/runner/rest') return runners.rest(id, text(input.runner, '러너 ID', 128));

@@ -781,7 +781,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
           ...(digest && loginPending(digest, state?.account?.id ?? runner.account) && state?.status !== 'working' && { loginRequired: true }),
           ...(runner.adopted && { adopted: true }), ...(runner.detached && { detached: true }),
           ...(runner.lastTurnAt && { lastTurnAt: runner.lastTurnAt }), ...(runner.taskId && { taskId: runner.taskId }), ...(state?.contextTokens !== undefined && { contextTokens: state.contextTokens }), ...(usedTokens(state?.tokens) ?? usedTokens(runner.tokens) ? { tokens: usedTokens(state?.tokens) ?? usedTokens(runner.tokens) } : {}),
-          ...(last && { lastLine: clip(last.text.split('\n').find(line => line.trim()) ?? '', 200) }), ...(asked && { asked }), ...(chat && { approvals: chat.replay(Number.MAX_SAFE_INTEGER).approvals?.length ?? 0 }),
+          ...(last && { lastLine: clip(last.text.split('\n').find(line => line.trim()) ?? '', 200) }), ...(asked && { asked }), ...(state?.liveTasks?.length && { subagents: state.liveTasks.length }), ...(chat && { approvals: chat.replay(Number.MAX_SAFE_INTEGER).approvals?.length ?? 0 }),
           ...(runner.report && { report: { status: runner.report.status, summary: runner.report.summary, at: runner.report.at } }),
           // `compactAt`: where its context is compacted by itself, when that is below the model's own window (Claude says so itself; a codex window is taken as set).
           ...(runner.compactWindow !== undefined && { compactWindow: runner.compactWindow }), ...(compactAt(runner, state) && { compactAt: compactAt(runner, state) }),

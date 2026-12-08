@@ -1,4 +1,4 @@
-// The orchestration screen's layout numbers (docs/ORCHESTRATOR.md): the conversation column's width and the status bar's counts.
+// The orchestration screen's layout (docs/ORCHESTRATOR.md): the conversation column's width, the runner counts, the board above the dock.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CHAT_WIDTH, DETAIL_MIN, chatWidthCss, clampChatWidth, normalizeChatWidth } from '../apps/web/src/orchestration/split.ts';
@@ -45,7 +45,7 @@ test('runners are counted as live out of the most allowed, working, resting, and
   assert.deepEqual(runnerCounts(null, 4), { live: 0, max: 4, working: 0, asking: 0, waiting: 0 });
 });
 
-test('the board uses the whole width under the floating conversation: no centred reading column, the chat\'s type size', async () => {
+test('the board uses the whole width above the dock: no centred reading column, the chat\'s type size', async () => {
   const { readFile } = await import('node:fs/promises');
   const css = await readFile(new URL('../apps/web/src/orchestration/orchestration.css', import.meta.url), 'utf8');
   const view = await readFile(new URL('../apps/web/src/orchestration/OrchestrationView.tsx', import.meta.url), 'utf8');
@@ -53,16 +53,21 @@ test('the board uses the whole width under the floating conversation: no centred
   assert.doesNotMatch(css, /max-width: (780|960)px/);
   assert.doesNotMatch(css, /--chat-font: 13px/, 'cards and reports follow the chat font size setting');
   assert.match(view, /'--chat-font': `\$\{settings\.chatFontSize\}px`/);
-  assert.match(view, /data-float=\{floating \|\| undefined\}/, 'the conversation floats over the board instead of taking a column');
 });
 
-// The floating conversation opens as a state of its own: the keyboard focus leaving it (a click on its text moves the focus to the page) must not close it.
-test('the floating conversation does not close when its focus is lost, and has a fold button and a height cap', async () => {
-  const { readFileSync } = await import('node:fs');
+// 7차 시안: the board ends where the dock begins (one row each), the conversation is not on the screen until the one line opens it in a sheet,
+// and there is no status bar under the dock or tab between the board and the conversation on a phone.
+test('the dock sits under the board and the conversation only opens in a sheet', async () => {
+  const { readFileSync, existsSync } = await import('node:fs');
   const view = readFileSync(new URL('../apps/web/src/orchestration/OrchestrationView.tsx', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../apps/web/src/orchestration/orchestration.css', import.meta.url), 'utf8');
-  assert.doesNotMatch(view, /onBlur=\{[^}]*setFocusIn\(false\)/);
-  assert.match(view, /onPointerDownCapture=\{\(\) => setFocusIn\(true\)\}/);
-  assert.match(view, /className="orch-talk-fold"/);
-  assert.match(css, /\.chat-scroll \{[^\n]*max-height: min\(60vh/);
+  assert.match(css, /\.orch-body \{[^\n]*grid-template: "main" minmax\(0, 1fr\) "dock" auto/);
+  assert.match(css, /\.orch-talk \{[^\n]*grid-area: dock/);
+  assert.doesNotMatch(css, /data-float|data-mpane|data-engaged|orch-mtabs|orch-dock-h/, 'nothing floats over the board');
+  assert.match(css, /\.orch-talk \.chat-pane\[data-embed=orchestrator\] \.chat-scroll, [^{]*\{ display: none; \}/, 'the conversation is hidden by default');
+  assert.match(css, /\.orch-body\[data-history\] \.orch-talk \.chat-pane\[data-embed=orchestrator\] \.chat-scroll \{ display: block; position: absolute;/);
+  assert.match(view, /data-history=\{history \|\| undefined\}/);
+  assert.match(view, /<h3>오케스트레이터와의 대화<\/h3>/);
+  assert.doesNotMatch(view, /OrchStatusBar|StatusLine'|data-float|data-mpane|orch-mtabs/);
+  for (const gone of ['StatusBar.tsx', 'StatusLine.tsx']) assert.equal(existsSync(new URL(`../apps/web/src/orchestration/${gone}`, import.meta.url)), false, gone);
 });

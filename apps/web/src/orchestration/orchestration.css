@@ -66,69 +66,156 @@
 @keyframes orch-enter { from { opacity: 0; transform: translateY(6px); } }
 @keyframes orch-soft-in { from { opacity: .35; } }
 .orch { container: orch / inline-size; }
-/* The board has the whole screen; the conversation floats over it at the bottom centre (data-float), and a phone shows one of the two (data-mpane). */
-.orch-body { --orch-dock-h: 150px; position: relative; flex: 1; min-height: 0; min-width: 0; display: grid; grid-template: "main" minmax(0, 1fr) / minmax(0, 1fr); }
+/* The board on top and the dock under it (7차 시안): the board ends where the dock begins, nothing covers it. The dock is the orchestrator's chat
+   (ChatPane `embed`) with only its dock showing: the one line (OrchDock.tsx DockLine), the status line, the composer. */
+.orch-body { position: relative; isolation: isolate; flex: 1; min-height: 0; min-width: 0; display: grid; grid-template: "main" minmax(0, 1fr) "dock" auto / minmax(0, 1fr); }
 .orch-main { grid-area: main; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
-.orch-chat { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.orch-talk { grid-area: dock; min-width: 0; border-top: 1px solid var(--border); background: var(--surface); }
+.orch-chat { min-width: 0; display: flex; }
 .orch-chat[hidden] { display: none; }
 .orch-chat > .chat-pane { flex: 1; min-width: 0; border: 0; border-radius: 0; }
 /* The conversation is part of this screen, not a tab: no tab tools, no provider switch (an orchestrator's agent is chosen when it is made). */
 .chat-pane[data-embed] > .pane-tools, .chat-pane[data-embed] .chat-providers { display: none; }
+/* No box of its own, no containment: the pane is as tall as its dock, and its conversation can leave it for the sheet (below). */
+.orch-talk .chat-pane[data-embed=orchestrator] { position: static; container-type: normal; isolation: auto; overflow: visible; background: transparent; }
+.orch-talk .orch-chat > .terminal-pane.chat-pane, .orch-talk .orch-chat > .terminal-pane.chat-pane.focused[data-agent-state] { border: 0; box-shadow: none; }
+/* The conversation is not on the screen until the one line opens it; no start screen, no jump button, no CLI update offer here. */
+.orch-talk .chat-pane[data-embed=orchestrator] .chat-scroll, .orch-talk .chat-pane[data-embed=orchestrator] .chat-greeting, .orch-talk .chat-pane[data-embed=orchestrator] .chat-bottom-space,
+.orch-talk .chat-pane[data-embed=orchestrator] .chat-jump, .orch-talk .chat-pane[data-embed=orchestrator] .chat-update, .orch-talk .chat-pane[data-embed=orchestrator] .chat-dock::before { display: none; }
+.orch-talk .chat-pane[data-embed=orchestrator] .chat-dock { max-width: calc(984px + 56px); padding: 6px 28px 14px; gap: 0; }
+.orch-talk .chat-pane[data-embed=orchestrator] .chat-status-slot { grid-template-rows: 1fr; opacity: 1; }
 
-/* ---- the floating conversation: the composer at the bottom centre, the conversation rising over the board as glass ---- */
-@property --orch-veil { syntax: '<number>'; inherits: false; initial-value: 1; }
-@property --orch-solid { syntax: '<length-percentage>'; inherits: false; initial-value: 0px; }
-@property --orch-reach { syntax: '<length-percentage>'; inherits: false; initial-value: 100%; }
-.orch-body[data-float] > .orch-talk { position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; top: calc(max(16px, var(--win-top)) + 40px); margin-inline: auto; width: min(calc(var(--chat-width, 780px) + 32px), calc(100% - 24px)); display: flex; flex-direction: column; pointer-events: none; }
-.orch-body[data-float] .orch-chat > .chat-pane { background: transparent; overflow: visible; isolation: auto; }
-/* No pane frame: a tab's focus ring would draw the float's whole box over the board. */
-.orch-body[data-float] .orch-chat > .terminal-pane.chat-pane, .orch-body[data-float] .orch-chat > .terminal-pane.chat-pane.focused[data-agent-state] { border: 0; box-shadow: none; }
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] { justify-content: flex-end; }
-/* The conversation takes the height it needs (up to all the room above the composer) and sits right on it. It has no box of its own: risen, it is
-   a haze over the board, a tint near the page's own colour and a blur, feathered away at every edge, so it reads apart from the board without a frame. */
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll { flex: 0 1 auto; margin: 0 0 4px; border: 0; border-radius: 0; background: transparent; scrollbar-gutter: auto; scrollbar-width: none; pointer-events: none; user-select: none; max-height: min(60vh, 640px);
-  /* Faint: a short trace of the latest words fading upwards. Risen: all of it, only the edges soft. The mask's stops move, so the change is a fade, not a cut. */
-  --orch-veil: .24; --orch-solid: 0px; --orch-reach: 150px; --orch-feather: 32px;
-  -webkit-mask-image: linear-gradient(to top, transparent 0, rgb(0 0 0 / var(--orch-veil)) 10px, rgb(0 0 0 / var(--orch-veil)) var(--orch-solid), transparent var(--orch-reach)), linear-gradient(to right, transparent 0, #000 var(--orch-feather), #000 calc(100% - var(--orch-feather)), transparent 100%);
-  mask-image: linear-gradient(to top, transparent 0, rgb(0 0 0 / var(--orch-veil)) 10px, rgb(0 0 0 / var(--orch-veil)) var(--orch-solid), transparent var(--orch-reach)), linear-gradient(to right, transparent 0, #000 var(--orch-feather), #000 calc(100% - var(--orch-feather)), transparent 100%);
-  -webkit-mask-composite: source-in; mask-composite: intersect;
-  transition: --orch-veil var(--orch-rise) var(--orch-soft), --orch-solid var(--orch-rise) var(--orch-ease), --orch-reach var(--orch-rise) var(--orch-ease), background-color var(--orch-rise) var(--orch-soft), -webkit-backdrop-filter var(--orch-rise) var(--orch-soft), backdrop-filter var(--orch-rise) var(--orch-soft); }
-.orch-body[data-float][data-engaged] .chat-pane[data-embed=orchestrator] .chat-scroll { pointer-events: auto; user-select: auto; --orch-veil: 1; --orch-solid: calc(100% - 56px); --orch-reach: 100%;
-  background-color: color-mix(in srgb, var(--bg) 66%, transparent);
-  -webkit-backdrop-filter: blur(18px) saturate(1.15); backdrop-filter: blur(18px) saturate(1.15); }
-.orch-body[data-float][data-unread] .chat-pane[data-embed=orchestrator] .chat-scroll { --orch-veil: 1; --orch-solid: 240px; --orch-reach: 320px;
-  background-color: color-mix(in srgb, var(--bg) 66%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.15); backdrop-filter: blur(18px) saturate(1.15); }
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll::after { display: none; }
-/* Fold: right above the composer, at the glass's bottom edge. Only the button takes the pointer. */
-.orch-body[data-float] > .orch-talk > .orch-talk-fold { position: absolute; z-index: 1; right: 26px; bottom: calc(var(--orch-dock-h) + 2px); pointer-events: auto; background: color-mix(in srgb, var(--bg) 72%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); border-radius: 8px; }
-/* No scrollbar on the glass: the feathered edge half-erased it into a ghost stripe. The wheel scrolls it, and the jump button brings the end back. */
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll::-webkit-scrollbar { display: none; }
-/* Nothing said yet: no empty glass box over the board. */
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll:not(:has(.chat-thread > *)) { visibility: hidden; }
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-thread { padding: 40px 34px 18px; }
-/* The composer and what sits on it take the pointer; the empty space of the float does not. */
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-dock { pointer-events: auto; padding-bottom: 14px; }
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-composer { box-shadow: 0 18px 48px -20px rgb(0 0 0 / .6); transition: box-shadow var(--orch-rise) var(--orch-soft), border-color var(--orch-rise) var(--orch-soft); }
-.orch-body[data-float]:not([data-engaged]) .chat-pane[data-embed=orchestrator] .chat-status-slot { opacity: .55; }
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-status-slot { transition: grid-template-rows var(--chat-move), opacity var(--orch-rise) var(--orch-soft); }
-/* The cost, cache and login line sits on the board with no box: the words behind it showed through. Same glass as the conversation, so it reads on any background. */
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-status-slot > div { border-radius: 10px; background-color: color-mix(in srgb, var(--bg) 66%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.15); backdrop-filter: blur(18px) saturate(1.15); }
-/* The newest turns are always drawn. A turn that `content-visibility: auto` skips counts as its 400px placeholder, and this conversation is a short box over the board whose
-   edge the end of the thread keeps touching: the last turn flipped between its real height and 400px from one frame to the next, and the scroll position followed it up and down. */
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-thread > .chat-turn:nth-last-child(-n+4) { content-visibility: visible; }
-/* No start screen here: the composer stays at the bottom and the board says that nothing was asked yet. */
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-greeting, .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-bottom-space { display: none; }
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-dock::before { opacity: .55; }
-.orch-body[data-float]:not([data-engaged]) .chat-pane[data-embed=orchestrator] .chat-jump { opacity: 0; pointer-events: none; }
-/* The CLI's update offer belongs to a tab: here it would float in the middle of the board (the ADE mode's tabs still show it). */
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-update { display: none; }
-/* "확인 필요" right above the composer (ChatPane `dockTop`). */
-.orch-dock-top:empty { display: none; }
-.orch-dock-top .orch-inbox { max-height: min(46vh, 520px); border: 1px solid color-mix(in srgb, var(--warn) 38%, var(--border)); border-radius: 14px; background: color-mix(in srgb, var(--surface) 82%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3); box-shadow: 0 18px 48px -24px rgb(0 0 0 / .6); animation: orch-enter var(--orch-in) var(--orch-ease) backwards; }
-@media (prefers-reduced-motion: reduce) {
-  .orch:not([hidden]), .orch-dock-top .orch-inbox { animation: none; }
-  .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-scroll, .orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-composer { transition: none; }
+/* ---- the conversation sheet: the chat's own thread, moved over the right side of the screen while it is open (시안 5, 아래 시트·옆 서랍) ---- */
+.orch-scrim { position: absolute; inset: 0; z-index: 40; background: rgb(0 0 0 / .5); }
+:root[data-theme=light] .orch-scrim { background: rgb(20 24 31 / .42); }
+.orch-history-head { position: absolute; z-index: 42; right: 0; top: 0; width: min(420px, 100%); height: 57px; display: flex; align-items: center; gap: 8px; padding: 12px 8px 8px 16px; border-left: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--surface); }
+.orch-history-head h3 { flex: 1; margin: 0; font-size: 16px; line-height: 1.4; }
+.orch-history-head .orch-history-x { width: 44px; height: 44px; }
+.orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] .chat-scroll { display: block; position: absolute; z-index: 41; right: 0; top: 57px; bottom: 0; width: min(420px, 100%); border-left: 1px solid var(--border); background: var(--surface); box-shadow: -12px 0 40px rgb(0 0 0 / .5); scrollbar-gutter: auto; }
+.orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] .chat-thread { padding: 14px 16px 18px; }
+@container orch (max-width: 640px) {
+  .orch-history-head { left: 0; width: auto; top: 18%; border-left: 0; border-radius: 18px 18px 0 0; border-top: 1px solid var(--border); }
+  .orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] .chat-scroll { left: 0; width: auto; top: calc(18% + 57px); border-left: 0; box-shadow: none; }
 }
+
+/* ---- 69/5: the one line above the status line: the receipt of what was sent, else the last message (a click opens the conversation) ---- */
+.orch-dock-top:empty { display: none; }
+.orch-last { display: flex; align-items: baseline; gap: 8px; width: 100%; min-height: 30px; padding: 0 4px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.orch-last .lw { flex: none; font-weight: 600; }
+.orch-last .lt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.orch-last:hover .lt { text-decoration: underline; text-underline-offset: 3px; }
+.orch-rcpt { display: flex; align-items: center; flex-wrap: wrap; gap: 0 10px; min-height: 44px; margin-bottom: 6px; padding: 2px 4px 2px 12px; border-left: 4px solid var(--accent); border-radius: 10px; background: var(--accent-soft); color: var(--muted); font-size: 13px; }
+.orch-rcpt .rc-k { flex: none; font-weight: 700; color: var(--accent); }
+.orch-rcpt .rc-t { min-width: 0; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-rcpt .rc-to { flex: 1 1 auto; min-width: 0; color: var(--fg); }
+.orch-rcpt .rc-to b { font-weight: 700; }
+.orch-rcpt .rc-b { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; }
+.orch-rcpt .rc-b button { min-height: 44px; padding: 4px 12px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+.orch-rcpt .rc-b button:hover { background: var(--raised); color: var(--fg); }
+.orch-rcpt .rc-b .rc-x { min-width: 44px; padding: 4px 0; display: inline-grid; place-items: center; }
+.orch-rcpt .rc-out { flex-basis: 100%; padding: 0 0 6px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- 52: the status line right above the composer: small chips, the cost one step heavier; each opens its window ---- */
+.orch-talk .orch-sline { position: relative; width: 100%; max-width: none; margin: 0; justify-content: space-between; gap: 2px 10px; flex-wrap: wrap; min-height: 36px; padding: 2px 4px 6px; border: 0; background: none; font-size: 12.5px; color: var(--muted); }
+.orch-sline .status-left, .orch-sline .status-right { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; min-width: 0; }
+.orch-sl-lead { display: contents; }
+/* The mockup's token chip is the input and output only: the cache's reads and writes are in the cost window's split. */
+.orch-talk .orch-sline .chat-stat-tokens-extra { display: none; }
+/* 52: an item of the line is a button that opens its window (시안 sl-c). */
+.orch-sline .orch-item { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 2px 4px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; white-space: nowrap; cursor: pointer; }
+.orch-sline .orch-item:hover, .orch-sline .orch-item[aria-expanded=true] { background: var(--raised); color: var(--fg); }
+.orch-sline .orch-chip-more { min-width: 36px; justify-content: center; font-size: 16px; letter-spacing: 1px; }
+/* A phone keeps what waits on the user, the cost and ⋯ (the rest is in ⋯), as in the mockup. */
+/* Out of the line but kept as the anchor of their own windows, which a row of ⋯ opens. */
+@media (max-width: 700px) { .orch-talk .orch-sline .chat-stat-share { position: absolute; right: 4px; top: 0; visibility: hidden; pointer-events: none; } }
+.orch-sline .orch-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 2px 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); font: 500 12.5px/1.3 inherit; white-space: nowrap; cursor: pointer; }
+.orch-sline .orch-chip:hover, .orch-sline .orch-chip[aria-expanded=true] { background: var(--raised); color: var(--fg); }
+.orch-sline .orch-chip b { font-weight: 700; color: var(--fg); }
+.orch-chip .orch-chip-sub, .orch-chip .orch-chip-k { color: var(--muted); }
+.orch-sline .orch-chip-cost { border-color: var(--border-strong); background: var(--surface); font-size: 13.5px; padding: 2px 12px; }
+.orch-sline .orch-chip-cost b { font-size: 14.5px; }
+.orch-sline .orch-chip-cost:hover, .orch-sline .orch-chip-cost[aria-expanded=true] { border-color: var(--accent); background: var(--accent-soft); }
+.orch-chip-run b { color: var(--ask); }
+.orch-sdot { flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; font: 700 9px/1 var(--font, inherit); font-style: normal; }
+.orch-sdot.ask { background: var(--ask); color: var(--surface); }
+.orch-sdot.ask::after { content: "?"; }
+.orch-sdot.work { background: var(--accent); }
+.orch-sdot.work::after { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--accent-fg); }
+/* Narrower, the less-needed chips step aside: the mockup's window widths (턴·시간·세션 below 1500px, 모델·모드·컨텍스트·토큰·제한 below 1180px). */
+@media (max-width: 1500px) { .orch-talk .orch-sline :is(.chat-stat-turns, .chat-stat-duration, .chat-stat-session) { display: none; } }
+@media (max-width: 1180px) { .orch-talk .orch-sline :is(.chat-stat-model, .chat-stat-mode, .chat-stat-context, .chat-stat-tokens, .chat-stat-tokens-extra) { display: none; } .orch-talk .orch-sline .chat-stat-limit { position: absolute; right: 4px; top: 0; visibility: hidden; pointer-events: none; } }
+@container orch (max-width: 700px) { .orch-talk .orch-sline { flex-wrap: nowrap; } .orch-sline .status-left, .orch-sline .status-right { flex-wrap: nowrap; } .orch-sline .orch-chip { min-height: 44px; padding: 2px 6px; } }
+
+/* ---- the chips' modeless windows (시안 k-pop): beside the chip, the composer stays usable ---- */
+.orch-pop { margin: 0; padding: 0; white-space: normal; text-align: left; max-height: min(70vh, 560px); flex-direction: column; overflow: hidden; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface); color: var(--fg); box-shadow: 0 14px 44px rgb(0 0 0 / .5); }
+.orch-pop:popover-open { display: flex; }
+.orch-pop > header { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 4px 4px 14px; border-bottom: 1px solid var(--border); }
+.orch-pop > header h3 { flex: 1; margin: 0; font-size: 14px; line-height: 1.4; }
+.orch-pop-x { width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 10px; background: none; color: var(--muted); cursor: pointer; }
+.orch-pop-x:hover { background: var(--raised); color: var(--fg); }
+.orch-pop-body { padding: 12px 14px 14px; overflow-y: auto; display: grid; gap: 10px; align-content: start; font-size: 13.5px; }
+.orch-pop-big { margin: 0; font-size: 15px; color: var(--muted); }
+.orch-pop-big b { font-size: 22px; color: var(--fg); font-variant-numeric: tabular-nums; }
+.orch-pop-h { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); font-weight: 700; }
+.orch-pop-h small { font-weight: 500; }
+.orch-pop-note { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+.orch-pop-go { justify-self: start; min-height: 36px; }
+/* 72: "잘못 갔어요": the other topics as a radio list */
+.orch-radios { display: grid; gap: 6px; }
+.orch-pop .orch-radio { display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 52px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface, var(--bg)); color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.orch-pop .orch-radio:hover, .orch-pop .orch-radio:focus-visible { border-color: var(--accent); }
+.orch-r { flex: none; width: 16px; height: 16px; margin-top: 3px; border-radius: 50%; border: 2px solid var(--border-strong, var(--muted)); }
+.orch-radio > span { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
+.orch-pt { width: 100%; border-collapse: collapse; font-size: 13px; }
+.orch-pt th, .orch-pt td { padding: 3px 4px; border-bottom: 1px solid var(--border); text-align: left; font-weight: 500; vertical-align: baseline; }
+.orch-pt thead th { font-size: 12px; color: var(--muted); font-weight: 700; }
+.orch-pt .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.orch-pt small { color: var(--muted); font-size: 12px; }
+.orch-pt tr.sub th { padding-left: 18px; color: var(--muted); }
+.orch-pt tr.tot th, .orch-pt tr.tot td { font-weight: 700; border-bottom: 0; }
+.orch-kinds { display: grid; gap: 6px; }
+.orch-kind { display: grid; grid-template-columns: 70px 1fr auto; align-items: center; gap: 8px; font-size: 12.5px; }
+.orch-kind small { color: var(--muted); }
+.orch-bar { display: block; height: 8px; border-radius: 4px; background: var(--raised); overflow: hidden; }
+.orch-bar > i { display: block; height: 100%; background: var(--accent); }
+.orch-gauge[data-tone=warn] > i { background: var(--warn); } .orch-gauge[data-tone=err] > i { background: var(--error); }
+/* 67: ⋯, a row per item; a row opens that item window in its place */
+.orch-links li { padding: 0; }
+.orch-pop .orch-link { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 4px; border: 0; border-radius: 8px; background: none; color: var(--fg); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
+.orch-link > span:first-child { flex: 1; color: var(--muted); } .orch-link > b { font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+.orch-pop .orch-link:hover, .orch-pop .orch-link:focus-visible { background: var(--raised); }
+.orch-pop .mono { font-family: var(--mono, ui-monospace, monospace); font-size: 15px; overflow-wrap: anywhere; }
+.orch-kv { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.orch-kv li { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; padding: 3px 0; border-bottom: 1px solid var(--border); font-size: 13.5px; }
+.orch-kv li > span:first-child { color: var(--muted); }
+.orch-kv li > b { font-variant-numeric: tabular-nums; }
+.orch-warn { color: var(--warn) !important; font-weight: 700; }
+
+/* ---- 1~4: the composer, the most visible thing on the screen: a strong frame, the text, the send button on its right, the questions in its top line ---- */
+.orch-talk .chat-pane[data-embed=orchestrator] .chat-composer { padding: 8px 70px 10px 18px; gap: 4px; border: 2px solid var(--accent); border-radius: 18px; background: var(--surface); box-shadow: 0 6px 24px rgb(0 0 0 / .35), 0 0 0 4px var(--accent-soft); }
+.orch-talk .chat-pane[data-embed=orchestrator] .chat-composer:focus-within { box-shadow: 0 6px 24px rgb(0 0 0 / .35), 0 0 0 6px color-mix(in srgb, var(--accent) 28%, transparent); }
+.orch-talk .chat-pane[data-embed=orchestrator] .chat-composer textarea { min-height: 56px; max-height: 160px; font-size: 16px; line-height: 1.55; }
+/* The model, the mode and the context are on the status line; the model and effort are the orchestrator's settings (⚙). Only the send button stays. */
+.orch-talk .chat-pane[data-embed=orchestrator] .chat-foot { position: absolute; right: 10px; bottom: 10px; margin: 0; min-height: 0; }
+.orch-talk .chat-pane[data-embed=orchestrator] .chat-foot > :not(.chat-send) { display: none; }
+.orch-talk .chat-pane[data-embed=orchestrator] .chat-send { width: 48px; height: 44px; border-radius: 12px; margin: 0; background: var(--accent); color: var(--accent-fg); }
+/* Nothing to send yet: a quiet grey button, as in the mockup. */
+.orch-talk .chat-pane[data-embed=orchestrator] .chat-send:disabled:not(.stop) { background: var(--raised); color: var(--muted); opacity: 1; }
+.orch-kc-slot:empty { display: none; }
+.orch-kc-chips { position: absolute; right: 14px; top: 8px; z-index: 2; display: flex; flex-wrap: nowrap; gap: 6px; }
+.orch-kc-chip { display: inline-flex; align-items: center; min-height: 30px; padding: 2px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--muted); font: 500 12.5px/1.3 inherit; white-space: nowrap; cursor: pointer; }
+.orch-kc-chip:hover { color: var(--fg); border-color: var(--accent); }
+/* As in the mockup the questions sit over the right end of the first line; in a window narrower than 1100px they step aside. */
+@media (max-width: 1099px) { .orch-kc-slot { display: none; } }
+@container orch (max-width: 700px) {
+  .orch-talk .chat-pane[data-embed=orchestrator] .chat-dock { padding: 4px 10px 8px; }
+  .orch-talk .chat-pane[data-embed=orchestrator] .chat-composer { border-radius: 16px; padding: 6px 64px 8px 14px; }
+  .orch-talk .chat-pane[data-embed=orchestrator] .chat-composer textarea { min-height: 44px; }
+  .orch-talk .chat-pane[data-embed=orchestrator] .chat-send { width: 48px; height: 48px; }
+  .orch-last { display: none; }
+  .orch-rcpt .rc-t { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .orch:not([hidden]) { animation: none; } }
 
 /* What waits on the user: the same cards a chat shows, each under the runner that asks. Its header folds it to one line, smoothly. */
 .orch-inbox { flex: none; min-height: 0; min-width: 0; max-height: 46vh; display: flex; flex-direction: column; gap: 8px; padding: 12px 12px 10px; border-bottom: 1px solid var(--border); background: var(--surface); transition: padding var(--orch-in) var(--orch-ease); }
@@ -158,8 +245,7 @@
 @media (prefers-reduced-motion: reduce) { .orch-need, .orch-inbox, .orch-needs-fold { animation: none; transition: none; } }
 
 /* ---- the dashboard: every runner at once, under the task it works on (TopicBoard.tsx) ---- */
-.orch-dash { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: max(16px, var(--win-top)) clamp(12px, 2.4vw, 28px) calc(var(--orch-dock-h) + 40px); scroll-padding-bottom: calc(var(--orch-dock-h) + 40px); }
-.orch-body:not([data-float]) .orch-dash { padding-bottom: 24px; }
+.orch-dash { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: max(16px, var(--win-top)) clamp(12px, 2.4vw, 28px) 24px; }
 .orch-dash-head { flex: none; display: flex; align-items: center; gap: 14px; min-width: 0; min-height: 32px; }
 .orch-dash-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .orch-dash-title > .icon { flex: none; color: var(--brand-claude); }
@@ -553,41 +639,12 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-job-text > small > i { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; color: var(--faint); }
 .orch-job-actions { flex: none; display: flex; gap: 2px; }
 
-/* ---- the status bar: what is left to spend per account, the runners, what they cost (StatusBar.tsx). It takes the ADE mode's bar's own look. ---- */
-.orch-status { flex: none; border-top: 1px solid var(--border); }
-.orch-status .status-left { flex: 1 1 0; }
-.orch-status .status-right { flex: none; gap: 4px; margin-left: auto; }
-.orch-stat-work { color: var(--accent); }
-.orch-status .stat:not(.usage) b { font-weight: 600; color: var(--fg); }
-@container orch (max-width: 599px) {
-  .orch-status .status-right .stat:not(:first-child, .warn, .usage) { display: none; } .orch-status .stat:not(.usage) > .icon { display: none; }
-  /* The runners, what waits on the user and the cost stay; how many work or wait is on the board itself. */
-  .orch-status .status-left .stat:not(:first-child, .warn, :last-child) { display: none; }
-}
-.orch-usage-detail { width: 320px; flex-direction: column; gap: 10px; }
-.orch-usage-detail:popover-open { display: flex; }
-.orch-usage-account { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
-.orch-usage-account h4 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; font-weight: 600; min-width: 0; }
-.orch-usage-account h4 > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orch-usage-account h4 > small { color: var(--muted); font-weight: 400; }
-.orch-usage-account h4 .plan { font-style: normal; padding: 0 7px; border-radius: 9px; background: var(--hover); color: var(--muted); font-size: 11px; font-weight: 400; }
-.orch-usage-account .usage-note { margin: 0; }
-.orch-usage-detail header + .orch-usage-account { border-top: 0; padding-top: 0; }
-
-/* ---- a phone (760px and narrower, mobile.ts): a top bar, and the conversation or the board at a time (OrchestrationView `data-mpane`) ---- */
+/* ---- a phone (760px and narrower, mobile.ts): a top bar; the board above the dock as on a wide screen ---- */
 .orch-empty { margin: auto; padding: 24px; max-width: 360px; color: var(--muted); font-size: 13px; line-height: 1.5; text-align: center; }
 @media (max-width: 760px) {
   .orch-mhead { flex: none; height: calc(48px + env(safe-area-inset-top, 0px)); display: flex; align-items: center; gap: 6px; padding: env(safe-area-inset-top, 0px) max(6px, var(--win-edge, 0px)) 0 max(6px, var(--win-left, 0px)); border-bottom: 1px solid var(--border); background: var(--bg); }
   .orch-mhead .bar-icon { width: 34px; height: 34px; }
   .orch-mhead-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; }
-  .orch-mtabs { flex: none; display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--surface); border: 1px solid var(--border); }
-  .orch-mtabs [role=tab] { height: 30px; display: inline-flex; align-items: center; gap: 5px; padding: 0 12px; border: 0; border-radius: 7px; color: var(--muted); font-size: 13px; font-weight: 600; touch-action: manipulation; }
-  .orch-mtabs [role=tab][aria-selected=true] { color: var(--fg); background: var(--raised); box-shadow: 0 0 0 1px var(--border-strong); }
-  .orch-body[data-mpane] > .orch-talk { grid-area: main; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
-  .orch-body[data-mpane=talk] > .orch-main, .orch-body[data-mpane=board] > .orch-talk { display: none; }
-  /* The board is the whole screen: what waits on the user may take what it needs, and the task scrolls under it. */
-  .orch-body[data-mpane=board] > .orch-main { overflow-y: auto; }
-  .orch-body[data-mpane=board] .orch-inbox { max-height: none; }
   .orch-drawer-backdrop { display: none; }
   /* A runner's conversation covers the screen. */
   .orch-drawer { inset: 0; width: 100%; min-width: 0; border: 0; border-radius: 0; box-shadow: none; }
@@ -623,14 +680,6 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .pane-orch { flex: none; display: inline-flex; align-items: center; color: var(--accent); }
 
 .orch-dash-loading { margin: 0; padding: 18px 4px; color: var(--muted); font-size: 13px; }
-/* The conversation floats over the board: a runner's panel and its backdrop stop above its composer, so the composer stays usable while a runner is read. */
-/* The composer's own height (--orch-dock-h) plus the gap it keeps under itself (16px), then a little air. */
-.orch-body[data-float] .orch-drawer-backdrop { bottom: calc(var(--orch-dock-h) + 20px); }
-.orch-body[data-float] .orch-drawer { bottom: calc(var(--orch-dock-h) + 28px); }
-/* The last message the user saw while the conversation was away: a line and a label under it, only while newer messages follow. */
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] [data-seen-end] { position: relative; margin-bottom: 26px; }
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] [data-seen-end]::after { content: '여기까지 봄'; position: absolute; left: 0; right: 0; bottom: -20px; display: flex; align-items: center; gap: 8px; font-size: 11px; line-height: 14px; color: var(--accent, #7cc4ff); }
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] [data-seen-end]::before { content: ''; position: absolute; left: 0; right: 0; bottom: -14px; height: 1px; background: color-mix(in srgb, var(--accent, #7cc4ff) 45%, transparent); }
 .orch-suggest-pick { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .orch-suggest-pick select { min-width: 0; max-width: 260px; height: 24px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: inherit; font: inherit; padding: 0 8px; }
 
@@ -712,7 +761,6 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-change-head > .orch-fold { margin-left: 0; min-height: 0; padding: 0; border-radius: 0; background: none; }
 /* A long message grows the floating composer upward, and everything above it (the board's bottom padding, the side panels' bottom edge) follows its height: past a few lines the
    input scrolls inside itself instead, so the board and the panels keep their room. */
-.orch-body[data-float] .chat-pane[data-embed=orchestrator] .chat-composer textarea { max-height: min(110px, 16vh); }
 
 /* The standing rules in the settings (Rules.tsx): one input per rule, and the changes with the reason one cannot be taken back. */
 .orch-rule-row { display: flex; align-items: center; gap: 6px; padding: 4px 0; min-width: 0; }

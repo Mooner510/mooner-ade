@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTopics, parseBrief, subState, subSummary, ago, markOf } from '../apps/web/src/orchestration/topics.ts';
+import { buildTopics, buildTurns, withTurns, placeOf, parseBrief, subState, subSummary, ago, markOf } from '../apps/web/src/orchestration/topics.ts';
 
 const T = 1_000_000;
 const task = (id, status, more = {}) => ({ id, title: `일 ${id}`, status, steps: [], runnerIds: [], reportIds: [], createdAt: T, updatedAt: T, ...more });
@@ -17,6 +17,11 @@ test('한 줄 일의 상태: 사용자를 기다리는 것이 먼저, 그다음 
   assert.equal(subState(task('a', 'active'), [runner('r')]), 'wait');
   assert.equal(subState(task('a', 'done'), [runner('r')]), 'done');
   assert.equal(subState(task('a', 'active'), [runner('r', { report: { status: 'done', summary: '', at: 1 } })]), 'done');
+  // a task that waits for the user's decision or action is the user's turn, like a question; other waits are only waiting
+  assert.equal(subState(task('a', 'waiting', { blockedOn: { kind: 'user_decision', what: '어느 쪽?', since: T } }), []), 'ask');
+  assert.equal(subState(task('a', 'waiting', { blockedOn: { kind: 'user_action', what: '로그인', since: T } }), []), 'ask');
+  assert.equal(subState(task('a', 'waiting', { blockedOn: { kind: 'until_time', what: '내일', since: T } }), []), 'wait');
+  assert.equal(subState(task('a', 'done', { blockedOn: { kind: 'user_decision', what: '어느 쪽?', since: T } }), []), 'done');
 });
 
 test('주제 기록이 없으면 일 하나가 대주제 하나이고, 우선순위 순서로 줄 세운다', () => {
@@ -24,8 +29,8 @@ test('주제 기록이 없으면 일 하나가 대주제 하나이고, 우선순
   const topics = buildTopics(board(tasks, [runner('rw', { status: 'working' }), runner('ra', { asked: '병합할까요?' })]), [], { base: T + 10 });
   assert.deepEqual(topics.map(topic => topic.title), ['일 ask', '일 bad', '일 work', '일 wait', '일 done']);
   assert.deepEqual(topics.map(topic => topic.rank), [0, 1, 3, 4, 5]);
-  assert.ok(topics.every(topic => topic.derived));
-  assert.equal(topics.at(-1).closed, true);
+  // every piece of work is the same kind of topic: nothing marks the ones not grouped yet, and a finished one stays a card like the rest
+  assert.ok(topics.every(topic => !('derived' in topic) && !('closed' in topic)));
 });
 
 test('주제 기록이 있으면 그 일들이 한 대주제로 묶이고, 새 결과는 마지막으로 본 때 뒤에 끝난 것이다', () => {
@@ -34,7 +39,6 @@ test('주제 기록이 있으면 그 일들이 한 대주제로 묶이고, 새 �
   const open = buildTopics(board(tasks, [runner('r1', { status: 'working', costUsd: 2 })]), records, { seen: { k1: T + 10 }, base: T });
   assert.equal(open.length, 2);
   const topic = open.find(item => item.id === 'k1');
-  assert.equal(topic.derived, false);
   assert.equal(topic.title, 'UI 재설계');
   assert.deepEqual(topic.subs.map(sub => sub.key), ['b', 'a']);
   assert.equal(topic.cost, 2);
@@ -44,11 +48,13 @@ test('주제 기록이 있으면 그 일들이 한 대주제로 묶이고, 새 �
   assert.equal(buildTopics(board(tasks, [runner('r1')]), records, { seen: { k1: T + 60 } }).find(item => item.id === 'k1').fresh.length, 0);
 });
 
-test('물어 둔 것이 있는 러너는 내 결정 줄이 되고, 일 없는 러너는 한 묶음에 모인다', () => {
+test('물어 둔 것이 있는 러너는 내 결정 줄이 되고, 일 없는 러너는 저마다 대주제 카드 하나가 된다', () => {
   const topics = buildTopics(board([task('a', 'active', { runnerIds: ['r1'] })], [runner('r1'), runner('lone', { status: 'working' })]), [], { asks: new Map([['r1', 2]]) });
   assert.equal(topics[0].counts.ask, 1);
-  const loose = topics.find(item => item.id === '~loose');
+  const loose = topics.find(item => item.id === 'r:lone');
+  assert.equal(loose.title, '러너 lone');
   assert.equal(loose.subs[0].state, 'work');
+  assert.ok(!topics.some(item => item.id === '~loose'));
   assert.equal(subSummary(topics[0].counts), '내 결정 1');
 });
 
@@ -77,6 +83,14 @@ test('Why·Look·Map 절이 있으면 그것을 쓰고, 빈 글은 비었다고 
   assert.equal(parseBrief('# 제목\n').empty, true);
 });
 
+test('Next 절은 오케스트레이터가 적은 순서 그대로 읽고(번호 줄도), 없으면 비워 둔다', () => {
+  assert.deepEqual(parseBrief('# 제목\n\n한 줄.\n\n## Next\n1. 병합 순서 정하기\n2. 아트 분야 채우기\n3) 찾기 낱말 보강').next, ['병합 순서 정하기', '아트 분야 채우기', '찾기 낱말 보강']);
+  assert.deepEqual(parseBrief('# 제목\n\n## Next\n- 시험 통과 확인').next, ['시험 통과 확인']);
+  const none = parseBrief('# 제목\n\n한 줄.\n\n## Open\n- 영상 길이');
+  assert.deepEqual(none.next, []);
+  assert.equal(none.def, '한 줄.', 'a numbered line is a list item, not a free line');
+});
+
 test('작은 말들', () => {
   assert.equal(ago(T, T + 30_000), '방금');
   assert.equal(ago(T, T + 5 * 60_000), '5분 전');
@@ -85,8 +99,40 @@ test('작은 말들', () => {
   assert.equal(markOf('moonerADE'), 'M');
 });
 
-test('끝난 대주제라도 아직 보지 않은 새 결과가 있으면 조용한 목록에 넣지 않는다', () => {
+test('끝난 일은 본 뒤에 끝났거나 하나씩 확인했다고 하면 새 결과가 아니다', () => {
   const tasks = [task('a', 'done', { closedAt: T + 50 })];
-  assert.equal(buildTopics(board(tasks), [], { base: T }).at(0).closed, false);
-  assert.equal(buildTopics(board(tasks), [], { base: T + 60 }).at(0).closed, true);
+  assert.equal(buildTopics(board(tasks), [], { base: T }).at(0).fresh.length, 1);
+  assert.equal(buildTopics(board(tasks), [], { base: T + 60 }).at(0).fresh.length, 0);
+  assert.equal(buildTopics(board(tasks), [], { base: T, acked: new Set(['a']) }).at(0).fresh.length, 0);
+});
+
+test('내 차례는 서버가 알려 준 대주제, 없으면 그 일, 그 러너의 대주제 카드 안에 놓이고, 어디에도 없으면 카드 위에 놓인다', () => {
+  const records = [{ id: 'k1', title: 'UI 재설계', version: 1, understanding: '', taskIds: ['a'] }];
+  const topics = buildTopics(board([task('a', 'active', { runnerIds: ['r1'] }), task('b', 'waiting')], [runner('r1')]), records);
+  assert.equal(placeOf(topics, { topicId: 'k1' }), 'k1');
+  assert.equal(placeOf(topics, { topicId: 'gone', taskId: 'b' }), 't:b');
+  assert.equal(placeOf(topics, { runnerId: 'r1' }), 'k1');
+  assert.equal(placeOf(topics, { runnerId: null }), null);
+  const turns = buildTurns(topics, [
+    { id: 'q1', runnerId: 'r1', at: T + 5 }, { id: 'q2', runnerId: null, taskId: 'b', at: T + 1 }, { id: 'q3', runnerId: null, at: T }, { id: 'n1', kind: 'notice', runnerId: 'r1', at: T }
+  ], [{ id: 'v1', runnerId: 'r1' }]);
+  assert.deepEqual(turns.map(turn => [turn.key, turn.t, turn.topicId]), [
+    ['a:q3', 'ask', null], ['a:q2', 'ask', 't:b'], ['a:q1', 'ask', 'k1'], ['v:v1', 'ask', 'k1'], ['a:n1', 'problem', 'k1']
+  ]);
+});
+
+test('카드의 숫자와 순서는 그 안의 내 차례에서 온다: 나중으로 미룬 것은 아래로 가고 순서를 정하지 않는다', () => {
+  const tasks = [task('a', 'active', { runnerIds: ['r1'] }), task('b', 'failed', { updatedAt: T + 3 }), task('c', 'done', { closedAt: T + 9 }), task('d', 'active', { runnerIds: ['r2'] })];
+  const topics = buildTopics(board(tasks, [runner('r1'), runner('r2', { status: 'working' })]), [], { base: T, asks: new Map([['r1', 1]]) });
+  const asks = [{ id: 'q1', runnerId: 'r1', at: T + 2 }];
+  const now = withTurns(topics, buildTurns(topics, asks, []));
+  assert.deepEqual(now.map(topic => topic.id), ['t:a', 't:b', 't:c', 't:d']);
+  assert.deepEqual(now.map(topic => [topic.asks, topic.problems, topic.turns.length]), [[1, 0, 1], [0, 1, 1], [0, 0, 1], [0, 0, 0]]);
+  const later = buildTurns(topics, asks, [], new Set(['a:q1']));
+  assert.equal(later.at(-1).key, 'a:q1');
+  assert.equal(later.at(-1).later, true);
+  const put = withTurns(topics, later);
+  // the decision put off for later still counts on its card, but the card no longer leads
+  assert.equal(put.find(topic => topic.id === 't:a').asks, 1);
+  assert.deepEqual(put.map(topic => topic.id).slice(0, 2), ['t:b', 't:c']);
 });
