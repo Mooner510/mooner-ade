@@ -25,7 +25,7 @@
 //     grant(orchId, root)                          a project joins the orchestrator's list (access.js)
 //     released(orchId, runnerId)                   a runner's session ended: what it claimed is free again (claims.js)
 //     claimCount(orchId, runnerId)                 -> how many claims a runner holds
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fault } from '../files.js';
 import { EFFORTS, chatOptions } from '../../../desktop/builtin-plugins/agent-options.mjs';
@@ -113,6 +113,10 @@ const runnerPick = (agent, args, rules) => {
   return chatOptions(agent, { model: args.model ?? (fallback.model || undefined), effort: args.effort ?? (agent === 'cursor' ? undefined : fallback.effort) });
 };
 const CLOSED_TASK = ['done', 'failed', 'cancelled'];
+// What a runner was last handed of its project's notes. A runner that goes on after a long time got them once, at its start: what the notes say now
+// reaches it with the next message only when they changed (the rules in the system prompt are read again whenever its agent process starts).
+const seen = text => createHash('sha256').update(text).digest('hex').slice(0, 16);
+const NOTES_CHANGED = 'The project notes changed since you last got them. Their start now (notes_read gives all):';
 // Said where the orchestrator writes its reply: measured with a small orchestrator, two independent parts went to one runner twice and the user
 // was never told why, though the prompt asks for it. The reminder at the moment of the reply is what a small model follows.
 const ONE_RUNNER_WHY = 'If the user asked for parts that could have run apart and you gave them all to this one runner, say why in a few words in your reply.';
@@ -532,13 +536,15 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         if (agent !== 'cursor') budget = await grant(orchId, runner, chat, budgetUsd);
         const know = knowledgeLine(rules.knowledge), steps = taskId ? await host.stepsText?.(orchId, taskId).catch(() => '') ?? '' : '';
         // With a topic the session starts from its layers (the project's notes in full, what is understood, the state now); without, from the start of the notes.
-        const pack = topic ? await packFor(orchId, runner, topic, task) : null, notes = pack ? '' : await host.excerpt?.(root).catch(() => '') ?? '';
+        // What the notes said when it started is kept either way (`notesSeen`): a later message of the orchestrator tells it only when they changed.
+        const pack = topic ? await packFor(orchId, runner, topic, task) : null, excerpt = await host.excerpt?.(root).catch(() => '') ?? '', notes = pack ? '' : excerpt;
         // A Claude runner takes the project base and the topic's understanding as the last part of its instructions (the same text for every session of the topic, so a prompt
         // cache shares it), and only the state with its task; another agent gets all of it in its first message.
         const inInstructions = Boolean(pack) && agent === 'claude' && typeof chat.setPackPrompt === 'function';
         if (inInstructions) await chat.setPackPrompt(pack.system);
         if (pack) await store.journal(orchId, { kind: 'session_start', runner: runner.id, topic: topic.id, topicTitle: topic.title, where: inInstructions ? 'instructions' : 'message', pack: pack.sizes, hints: pack.hints, waiting: pack.waiting, l2: pack.versions.l2, tagIn: chat.tagIn?.() ?? 'system' }).catch(() => {});
         await deliver(orchId, runner, [inInstructions ? pack.state : pack?.text, task, steps, know, notes].filter(Boolean).join('\n\n'));
+        await patch(orchId, id, { notesSeen: seen(excerpt) });
         // A project of the dev folders is listed from the first runner on (automatic access), so the user sees where this orchestrator works.
         if (own.access === 'auto' && !scratch) await host.grant?.(orchId, root).catch(() => {});
       }
@@ -591,7 +597,10 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       // New work on a task: its steps come with it, numbered for task_step (runner_start does the same).
       const steps = taskId ? await host.stepsText?.(orchId, taskId).catch(() => '') ?? '' : '';
       if (taskId) await host.linkTask(orchId, taskId, runner.id);
-      const how = await deliver(orchId, runner, [note, text, steps, args.new_task !== undefined ? knowledgeLine((await config(orchId)).effective.knowledge) : ''].filter(Boolean).join('\n\n'), { impact: args.impact });
+      // What changed since the runner last read it: the topic (note, above: the understanding and the sessions that ended meanwhile) and the project's notes (here, only when they differ from what it was handed).
+      const notes = await host.excerpt?.(runner.root).catch(() => '') ?? '', fresh = seen(notes) !== runner.notesSeen;
+      const how = await deliver(orchId, runner, [note, text, steps, args.new_task !== undefined ? knowledgeLine((await config(orchId)).effective.knowledge) : '', fresh && notes ? `${NOTES_CHANGED}\n${notes}` : ''].filter(Boolean).join('\n\n'), { impact: args.impact });
+      if (fresh) await patch(orchId, runner.id, { notesSeen: seen(notes) });
       // New work: what it reported about the last one is no longer its word on this one. A message held for a working runner is not new work yet.
       if (how !== 'queued') await store.mutate(orchId, draft => { const item = draft.runners.find(found => found.id === runner.id); if (item) { delete item.report; item.state = 'live'; } });
       if (runner.state !== 'live' || taskId || runner.report) host.changed();

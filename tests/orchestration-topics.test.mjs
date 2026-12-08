@@ -261,3 +261,25 @@ test('a Claude runner gets the project base and the understanding as its instruc
   assert.notEqual(three.chat.packPrompt, one.chat.packPrompt);
   assert.match(three.chat.packPrompt, /\(understanding v1\)[\s\S]*## Decided/);
 });
+
+test('a runner that started from the layers goes on: told what changed on its topic, and the project notes only when they changed since it was handed them', async t => {
+  const r = await orchRig(t, { contextMode: 'auto' });
+  await r.notes.set(r.allowed, '# 메모\n- 시험은 node --test');
+  const one = await start(r);
+  assert.match(one.chat.sent[0].text, /## L1 Project base/, 'the notes came in the layers');
+  assert.equal((await r.store.ledger(r.entry.id)).runners[0].notesSeen !== undefined, true, 'what it was handed is kept, though the layers carry the notes in full');
+  await r.call('runner_send', { runner: one.runner, message: '이어서' });
+  assert.doesNotMatch(one.chat.sent.at(-1).text, /project notes changed/, 'the notes did not change');
+  // The notes change and another session of the topic ends: the runner is told both, each once.
+  await r.notes.set(r.allowed, '# 메모\n- 시험은 pnpm test');
+  r.tick(5000);
+  await r.runners.topics.closeout(r.entry.id, { id: 'other', title: '다른 세션', topicId: one.topic.id }, { decided: ['세션은 쿠키로 둔다'] });
+  r.tick(5000);
+  one.chat.rest(); // resting: new work is a choice against a new session, and what changed on its topic comes with it
+  await r.call('runner_send', { runner: one.runner, message: '새 일', new_task: { title: '다음 일', steps: [] } });
+  const sent = one.chat.sent.at(-1).text;
+  assert.match(sent, /What changed on your topic since you started or last read it[\s\S]*세션은 쿠키로 둔다/);
+  assert.match(sent, /The project notes changed since you last got them[\s\S]*pnpm test/);
+  await r.call('runner_send', { runner: one.runner, message: '또' });
+  assert.doesNotMatch(one.chat.sent.at(-1).text, /project notes changed|What changed on your topic/, 'once each');
+});
