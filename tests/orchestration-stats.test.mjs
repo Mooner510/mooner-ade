@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { orchRig } from './orchestration-helpers.mjs';
-import { SIGNALS, efficiencyOf, firstRequest } from '../apps/local-server/src/orchestration/stats.js';
+import { SIGNALS, baselineOf, efficiencyOf, firstRequest, reworkOf } from '../apps/local-server/src/orchestration/stats.js';
 
 const HOUR = 3_600_000;
 const message = (usage, extra = {}) => ({ kind: 'message', role: 'assistant', blocks: [], usage, ...extra });
@@ -31,20 +31,64 @@ test('the numbers: sessions, choices, mail, closeouts and each topic; the signal
   const topic = { id: 'login', title: '로그인', version: 3, lines: [{ at: at(5), kind: 'fold', changed: true }, { at: at(4), kind: 'pack_unchanged' }, { at: at(3), kind: 'detail_lookup', hits: 2 }, { at: at(2), kind: 'detail_lookup', hits: 0 }] };
   const runners = [{ id: 'r0', topicId: 'login', costUsd: 0.4, turns: 2, first: { hit: 0.71 } }, { id: 'r1', topicId: 'login', costUsd: 0.1, turns: 1, first: { hit: 0.73 } }, { id: 'plain', costUsd: 9, turns: 1 }];
   const out = efficiencyOf({ journal, runners, topics: [topic], now });
-  assert.deepEqual(out.sessions, { packed: 2, started: 3, firstRequests: 4, startHit: 0.547, startHitMin: 0.2, startWrite: 453, startInstructions: 1, startMessage: 1 });
+  assert.deepEqual(out.sessions, { packed: 2, started: 3, firstRequests: 4, startHit: 0.465, startHitMin: 0.2, startWrite: 535, coldStarts: 1, coldHit: 0.71, startInstructions: 1, startMessage: 1 });
   assert.deepEqual(out.choices, { continued: 2, fresh: 1, againstAdvice: 1 });
   assert.deepEqual(out.mail, { amended: 1, read: 2, viaStep: 1, viaTurn: 0, viaSteer: 1, viaStop: 0, steers: 1, waitMs: 2000 });
   assert.deepEqual(out.closeouts, { total: 2, none: 1, auto: 1, withDetail: 1 });
   assert.deepEqual(out.orchestrator, { swaps: 2, bySize: 1, byIdle: 1, primerChars: 4000, startHit: 0.5 });
-  assert.deepEqual(out.topics, [{ id: 'login', title: '로그인', version: 3, runners: 2, costUsd: 0.5, turns: 3, startHit: 0.72, folds: 1, unchanged: 1, edits: 0, reverts: 0, closeouts: 0, lookups: 2, emptyLookups: 1 }]);
+  assert.deepEqual(out.topics, [{ id: 'login', title: '로그인', version: 3, runners: 2, costUsd: 0.5, turns: 3, startHit: 0.72, baselineUsd: null, costRatio: null, overlapping: 0, reportedRunners: 0, reopened: 0, reportedFiles: 0, endedAt: 0, folds: 1, unchanged: 1, edits: 0, reverts: 0, closeouts: 0, lookups: 2, emptyLookups: 1 }]);
   assert.deepEqual(out.signals, [], 'a good start, one steer, nothing rewritten: nothing to say');
   // The criteria: new sessions that do not read the shared prefix, steers that break in, a topic rewritten again and again, a topic the user keeps correcting.
-  const bad = efficiencyOf({ now, runners, journal: [...[0.1, 0.2, 0.3].map((hit, i) => ({ at: at(30 - i), kind: 'first_request', pack: true, hit, write: 900 })), ...Array.from({ length: SIGNALS.steersPerDay + 1 }, (_, i) => ({ at: at(60 + i), kind: 'steer' }))],
+  const bad = efficiencyOf({ now, runners, journal: [...[0.9, 0.1, 0.2, 0.3].map((hit, i) => ({ at: at(30 - i), kind: 'first_request', pack: true, hit, write: 900 })), ...Array.from({ length: SIGNALS.steersPerDay + 1 }, (_, i) => ({ at: at(60 + i), kind: 'steer' }))],
     topics: [{ id: 'login', title: '로그인', version: 9, lines: [...Array.from({ length: SIGNALS.revisionsPerHour + 1 }, (_, i) => ({ at: at(i + 1), kind: 'fold', changed: true })), { at: at(70), kind: 'edit', by: 'user' }, { at: at(71), kind: 'revert', by: 'user' }] }, { id: 'quiet', title: '조용', version: 1, lines: [{ at: at(10), kind: 'edit', by: 'orchestrator' }, { at: at(11), kind: 'edit', by: 'orchestrator' }] }] });
   assert.deepEqual(bad.signals.map(item => [item.id, item.topic]), [['start_cache', undefined], ['steer', undefined], ['revisions', 'login'], ['user_edits', 'login']]);
   assert.match(bad.signals[0].text, /20% of their first request/);
   assert.equal(efficiencyOf({ now, journal: [{ at: at(1), kind: 'first_request', pack: true, hit: 0.1 }], runners: [], topics: [] }).signals.length, 0, 'too few starts to judge');
+  const cold = efficiencyOf({ now, runners: [], topics: [], journal: [['m1', 'a', 0.0], ['m1', 'b', 0.0], ['m2', 'a', 0.0], ['m1', 'a', 0.6], ['m1', 'a', 0.6], ['m1', 'a', 0.7]].map(([model, topic, hit], i) => ({ at: at(60 - i), kind: 'first_request', pack: true, model, topic, hit, write: 100 })) });
+  assert.deepEqual([cold.sessions.coldStarts, cold.sessions.coldHit, cold.sessions.startHit, cold.signals.length], [3, 0, 0.633, 0], 'the first session of each model and topic starts cold and is not held against the rule');
   assert.deepEqual(efficiencyOf({ now }).signals, [], 'nothing at all');
+});
+
+const MIN = 60_000;
+const worker = (id, startedAt, extra = {}) => ({ id, topicId: 't', model: 'haiku', startedAt, lastTurnAt: startedAt + 2 * MIN, turns: 3, costUsd: 0.02, first: { input: 10, read: 0, write: 20_000 }, tokens: { input: 50, output: 2000, cacheRead: 300_000, cacheCreate: 40_000 }, ...extra });
+
+test('the cost against one continued session: what a later runner would not have paid for its start, and what it would have carried; a cold gap costs a rewrite', () => {
+  const warm = baselineOf([worker('a', 0), worker('b', 3 * MIN)]), cold = baselineOf([worker('a', 0), worker('b', 20 * MIN)]);
+  assert.equal(warm.runners, 2);
+  assert.ok(warm.ratio > 0 && warm.baselineUsd !== warm.actualUsd, 'an estimate of its own');
+  assert.equal(warm.actualUsd, 0.04);
+  assert.ok(cold.baselineUsd > warm.baselineUsd, 'the continued session would have rewritten the carried context');
+  assert.ok(warm.ratio < 1 || warm.ratio > 1);
+  assert.equal(baselineOf([worker('a', 0)]), null, 'one session: nothing to compare');
+  assert.equal(baselineOf([worker('a', 0), worker('b', MIN, { model: 'gpt-x' })]), null, 'a model without a price is left out, leaving one');
+  assert.equal(baselineOf([worker('a', 0), worker('b', MIN, { tokens: undefined })]), null);
+  assert.equal(baselineOf([worker('a', 0), worker('b', MIN, { costUsd: 0 })]), null);
+});
+
+test('rework and overlap: the same files at the same time, and files opened again after being handed back', () => {
+  const at = minutes => minutes * MIN, close = (runner, since, end, files) => ({ kind: 'closeout', topic: 't', runner, since: at(since), at: at(end), files });
+  const out = reworkOf([close('a', 0, 10, ['x.js', 'y.js']), close('b', 5, 15, ['y.js', 'z.js']), close('c', 20, 30, ['x.js']), { kind: 'closeout', topic: 't', runner: 'd', at: 1 }, close('e', 0, 1, ['q.js'])]).get('t');
+  assert.deepEqual(out, { runners: 4, overlapping: 2, files: 4, reopened: 1 });
+  assert.equal(reworkOf([]).size, 0);
+});
+
+test('the signals: costs over the line for three topics in a row, and runners clashing over files', () => {
+  const now = 100 * HOUR, topics = ['a', 'b', 'c'].map(id => ({ id, title: id, version: 1, lines: [] }));
+  const runners = topics.flatMap((topic, i) => [worker(`${topic.id}1`, i * HOUR, { topicId: topic.id }), worker(`${topic.id}2`, i * HOUR + 3 * MIN, { topicId: topic.id, costUsd: 0.03, first: { input: 10, read: 0, write: 100_000 } })]);
+  const out = efficiencyOf({ now, topics, runners, journal: [] });
+  assert.ok(out.topics.every(topic => topic.costRatio > SIGNALS.costRatio), 'a second runner that paid for a large start the continued session would not have');
+  assert.deepEqual(out.signals.map(item => item.id), ['cost_ratio']);
+  assert.equal(out.cost.topics, 3);
+  assert.ok(out.cost.ratio > SIGNALS.costRatio);
+  assert.deepEqual(efficiencyOf({ now, topics: topics.slice(0, 2), runners, journal: [] }).signals, [], 'two topics are not three in a row');
+  const clash = Array.from({ length: 6 }, (_, i) => ({ kind: 'closeout', topic: 'a', runner: `r${i}`, since: 0, at: 10 * MIN, files: ['same.js'] }));
+  const merged = efficiencyOf({ now, topics, runners: [], journal: clash });
+  assert.deepEqual(merged.merge, { runners: 6, overlapping: 6, overlapShare: 1, merges: 0, conflicts: 0, conflictShare: null });
+  assert.deepEqual(merged.rework, { files: 1, reopened: 0, share: 0 });
+  assert.deepEqual(merged.signals.map(item => item.id), ['merge']);
+  const real = efficiencyOf({ now, topics, runners: [], journal: [...clash, ...Array.from({ length: 5 }, (_, i) => ({ kind: 'merge', conflict: i === 0 }))] });
+  assert.deepEqual([real.merge.merges, real.merge.conflicts, real.merge.conflictShare], [5, 1, 0.2], 'a real merge result beats the proxy; 20% is not over 20%');
+  assert.deepEqual(real.signals, []);
 });
 
 test('a runner\'s first request is recorded once, from its own record, and what is wrong reaches the overview; the board and the export carry all of it', async t => {
@@ -66,11 +110,11 @@ test('a runner\'s first request is recorded once, from its own record, and what 
   assert.equal(board.efficiency.topics[0].runners, 1);
   assert.deepEqual(board.efficiency.signals, []);
   // Wrong: three more sessions that read almost nothing; the orchestrator is told in its overview, once it is asked again.
-  for (let i = 0; i < 3; i++) await r.store.journal(r.entry.id, { kind: 'first_request', runner: `x${i}`, pack: true, input: 900, read: 50, write: 50, hit: 0.05 });
+  for (let i = 0; i < 4; i++) await r.store.journal(r.entry.id, { kind: 'first_request', runner: `x${i}`, pack: true, input: 900, read: 50, write: 50, hit: 0.05 });
   r.tick(11_000);
   const seen = (await r.call('overview')).efficiency;
   assert.deepEqual(seen.signals.map(item => item.id), ['start_cache']);
-  assert.equal((await r.runners.efficiency(r.entry.id, { fresh: true })).sessions.firstRequests, 4);
+  assert.equal((await r.runners.efficiency(r.entry.id, { fresh: true })).sessions.firstRequests, 5);
 });
 
 test('the first request of the session ADE swapped in is recorded once', async t => {
