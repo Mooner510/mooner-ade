@@ -70,13 +70,20 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
       const chat = host.chat(runner.projectId, runner.chatId);
       if (!chat) continue;
       const replay = chat.replay(NOW), state = replay.state ?? {};
-      for (const approval of replay.approvals ?? []) list.push({ runner: { id: runner.id, title: runner.title, agent: runner.agent, projectId: runner.projectId, chatId: runner.chatId, root: runner.root, cwd: state.worktreeInfo?.path || state.cwd || runner.cwd },
+      for (const approval of replay.approvals ?? []) list.push({ runner: { id: runner.id, title: runner.title, agent: runner.agent, projectId: runner.projectId, chatId: runner.chatId, root: runner.root, ...(runner.taskId && { taskId: runner.taskId }), ...(runner.topicId && { topicId: runner.topicId }), cwd: state.worktreeInfo?.path || state.cwd || runner.cwd },
         permissionMode: state.permissionMode ?? '', modes: state.capabilities?.permissionModes ?? [], approval });
     }
     return list;
   }
   const asker = (ledger, ask) => { const runner = ask.by === 'orchestrator' ? null : ledger.runners.find(item => item.id === ask.by); return ask.by === 'orchestrator' ? { kind: 'orchestrator' } : { kind: 'runner', id: ask.by, title: runner?.title ?? '', agent: runner?.agent ?? 'claude', root: runner?.root ?? '' }; };
-  const shown = (ledger, ask) => ({ id: ask.id, kind: ask.kind ?? 'question', from: asker(ledger, ask), question: ask.question, ...(ask.taskTitle && { task: ask.taskTitle }), ...(ask.project && { project: ask.project }), ...(ask.kind === 'chat' && { chat: { title: ask.title, agent: ask.agent, status: ask.status } }), ...(ask.kind === 'rule' && { rule: { op: ask.op, id: ask.rule ?? '', text: ask.text ?? '', before: host.rules?.get(ask.rule)?.text ?? '' } }), ...(ask.notice && { notice: ask.notice }), ...(ask.detail && { detail: ask.detail }), options: ask.options ?? [], multiple: ask.multiple === true, at: ask.at });
+  // Where a card belongs on the board: the task it is about (a task's wait names it, a runner's question is about the runner's task) and that task's topic, so the
+  // screen puts the card inside the topic's card. An orchestrator's own question about nothing in particular has neither.
+  const placeOf = (ledger, ask) => {
+    const runner = ask.by === 'orchestrator' ? null : ledger.runners.find(item => item.id === ask.by), taskId = ask.taskId ?? runner?.taskId, task = taskId ? ledger.tasks.find(item => item.id === taskId) : null;
+    const topicId = task?.topicId ?? runner?.topicId ?? (task ? ledger.runners.find(item => item.taskId === task.id && item.topicId)?.topicId : undefined);
+    return { ...(task && { taskId: task.id }), ...(topicId && { topicId }) };
+  };
+  const shown = (ledger, ask) => ({ id: ask.id, kind: ask.kind ?? 'question', from: asker(ledger, ask), question: ask.question, ...(ask.taskTitle && { task: ask.taskTitle }), ...placeOf(ledger, ask), ...(ask.project && { project: ask.project }), ...(ask.kind === 'chat' && { chat: { title: ask.title, agent: ask.agent, status: ask.status } }), ...(ask.kind === 'rule' && { rule: { op: ask.op, id: ask.rule ?? '', text: ask.text ?? '', before: host.rules?.get(ask.rule)?.text ?? '' } }), ...(ask.notice && { notice: ask.notice }), ...(ask.detail && { detail: ask.detail }), options: ask.options ?? [], multiple: ask.multiple === true, at: ask.at });
   // Whether another question of `by` may be a card now.
   const room = (ledger, by) => { const waiting = asked(ledger); return waiting.length < ASKS.open && waiting.filter(item => item.by === by).length < ASKS.perChat; };
   // Places that freed up go to the questions in line, oldest first; one whose chat is at its own limit lets the next pass it. Returns the new cards.

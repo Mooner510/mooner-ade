@@ -120,6 +120,11 @@ test('a runner\'s task_done: done with blocked_on leaves the task open on its re
   const open = await task(r, start.task);
   assert.deepEqual([open.status, open.blockedOn.kind, open.blockedOn.what, open.closedAt], ['waiting', 'user_decision', '초안 승인', undefined], 'not closed as done');
   assert.equal((await asks(r)).length, 1, 'the card follows');
+  // The card says where it sits on the board: its task, and that task's topic (the screen puts it inside the topic's card).
+  const card = (await asks(r))[0], ledger = await r.store.ledger(r.entry.id), topicId = ledger.tasks.find(item => item.id === start.task).topicId ?? ledger.runners[0].topicId;
+  assert.equal(card.taskId, start.task);
+  assert.ok(topicId, 'the runner works on a topic');
+  assert.equal(card.topicId, topicId);
   assert.deepEqual(notices(r).map(event => event.kind), ['needs'], 'the user hears the card, not "done" or "blocked" besides');
   assert.equal((await r.store.ledger(r.entry.id)).runners[0].report.status, 'done', 'the runner\'s own part is done');
   await r.route('orch/ask/answer', { id: r.entry.id, ask: (await asks(r))[0].id, answer: ['승인'] });
