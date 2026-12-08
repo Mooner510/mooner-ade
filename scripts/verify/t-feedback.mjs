@@ -3,6 +3,7 @@ import { readFile, writeFile, stat, readdir } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 const b64 = b => b.toString('base64');
+process.env.ADE_FEEDBACK_UNDO_MS ??= '0'; // these checks do not wait out the undo window after "제출"
 const hub = await fakeHub();
 const mk = (extra = {}) => boot({ env: { ADE_HUB_URL: hub.url, ...extra } });
 const get = (s, path, cookie = true) => fetch(`${s.origin}${path}`, { headers: cookie ? { Cookie: s.cookie } : {} });
