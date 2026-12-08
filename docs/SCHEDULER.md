@@ -206,7 +206,8 @@ Command 안에 Command를 둘 수 있습니다. 그 Command 안에서만 쓰려�
 | 병렬 | 나가는 연결을 모두 동시에 실행합니다(다른 노드도 여러 곳으로 나갈 수 있음) | 여럿 |
 | 합류 | 들어오는 갈래가 모두 오거나(`all`) 하나가 오면(`any`) 이어 갑니다. 더 올 갈래가 없으면 온 것만으로 이어 갑니다 | 하나 |
 | 알림 | OS 알림(과 폰 알림) | 하나 |
-| 값 설정 | 변수에 값을 넣거나(`=`) 더합니다(`+=`) | 하나 |
+| 값 설정 | 변수에 값을 넣거나(`=`), 숫자를 더하거나(`+=`), 목록에 넣고 빼고(`append`, `remove`), 실행 사이에 남는 저장 변수(`state.이름`)를 바꿉니다 | 하나 |
+| 확인 | 사람이 승인하거나 건너뛸 때까지 기다립니다. 알림(OS와 폰)이 나가고, 스케줄러 화면의 기록(과 폰)에 문구와 [승인] [건너뛰기]가 뜹니다. 정한 시간(기본 3600초, 0은 계속) 안에 답이 없으면 `건너뜀` 쪽으로 가거나 실행이 실패합니다. AI 에이전트는 대신 답할 수 없습니다(MCP 도구 없음) | 승인, 건너뜀 |
 | 완료 | 성공이나 실패로 실행을 끝냅니다. 다른 갈래에서 실행 중인 단계는 멈춥니다 | 없음 |
 | 실패 처리 | 어느 단계든 실패하고 그 단계에 실패 연결이 없으면 실행을 멈추고 여기서 이어 갑니다(하나까지) | 하나 |
 | 마무리 | 성공, 실패, 중지 뒤에 마지막으로 실행합니다. 앱을 끌 때는 실행하지 않습니다(하나까지) | 하나 |
@@ -214,7 +215,25 @@ Command 안에 Command를 둘 수 있습니다. 그 Command 안에서만 쓰려�
 - **적용 전 확인**: 시작, 실패 처리, 마무리에서 이어지지 않는 노드나 조건이 빈 대기, 분기가 있으면 편집기가 한 번 알려 줍니다. 한 번 더 누르면 그대로 적용합니다. 새 노드는 화면 가운데에서 다른 노드와 겹치지 않는 자리에 놓입니다.
 - **반복**: 되돌아가는 연결(고리를 만드는 연결)에는 최대 반복 횟수가 꼭 있어야 하고, 그 횟수를 넘으면 그 연결로는 더 가지 않습니다. 편집기에서 고리를 만들면 3회로 먼저 정합니다.
 - **중첩**: 워크플로가 다른 워크플로를 단계로 실행할 수 있습니다(5단계까지). 여러 워크플로를 거쳐도 자기 자신을 실행하게 되면 저장을 거절합니다. 워크플로가 쓰는 Command는 그 단계를 빼기 전에 지울 수 없습니다.
-- **값 전달**: 셸 단계는 앞 단계의 결과를 환경 변수로 받습니다. 이름은 `ADE_STEP_<이름>_OUTPUT`(출력 끝 32KB), `_EXIT`, `_STATUS`, 그리고 변수 `ADE_VAR_<이름>`입니다. AI 채팅 프롬프트, ADE 단계의 JSON 인자, 알림 문구, 값 설정에는 `${steps.<이름>.output|exit|status|answer}`와 `${vars.<이름>}`을 그 값으로 바꿔 넣습니다.
+- **값 전달**: 셸 단계는 앞 단계의 결과를 환경 변수로 받습니다. 이름은 `ADE_STEP_<이름>_OUTPUT`(출력 끝 32KB), `_EXIT`, `_STATUS`, 변수 `ADE_VAR_<이름>`, 저장 변수 `ADE_STATE_<이름>`(끝 8KB)입니다. AI 채팅 프롬프트, ADE 단계의 JSON 인자, 알림 문구, 값 설정에는 `${steps.<이름>.output|exit|status|answer}`, `${vars.<이름>}`, `${state.<이름>}`을 그 값으로 바꿔 넣습니다.
+  - `answer`는 AI 채팅 단계의 마지막 답 **전체**입니다(줄바꿈 포함, 끝 256KB). 실행 기록에 남는 `answer`는 한 줄로 합쳐 4000자에서 자르지만, 워크플로 단계가 받는 값은 자르지 않습니다. `output`은 그 단계가 출력한 글(AI 채팅은 답과 같은 글)입니다.
+  - **필터**: 값 뒤에 `|`로 이어 왼쪽부터 적용합니다. 예: `${steps.research.output|lastline|head:200}`.
+    | 필터 | 하는 일 |
+    | --- | --- |
+    | `trim` | 앞뒤 공백 제거 |
+    | `firstline`, `lastline`, `line:N` | 빈 줄을 뺀 첫 줄, 마지막 줄, N번째 줄(1부터) |
+    | `head:N`, `tail:N` | 앞 N글자, 뒤 N글자(잘리면 `…`를 붙임) |
+    | `after:글자` | 그 글자가 든 마지막 줄에서 그 글자 뒤의 글(예: `after:WORK_READY=`가 `yes`). 정규식이 아니라 글자 그대로입니다. 글자에 `{` `}` `\|`는 쓸 수 없습니다 |
+    | `json:경로` | 글을 JSON으로 읽어 그 경로의 값(`tasks[0].id`). 글 전체가 JSON이 아니면 **마지막 ` ```json ` 코드 블록**을 읽습니다. `[*]`는 배열의 모든 원소로, 결과는 쉼표로 이은 목록입니다(`tasks[*].id`가 `T-1,T-2`) |
+    | `except:state.이름`, `except:vars.이름` | 목록에서 그 저장 변수나 변수의 목록에 이미 든 항목을 뺌 |
+    | `count` | 목록의 항목 수 |
+    없는 필터나 잘못된 인자는 저장할 때 거절합니다(알림 문구와 값 설정). 실행하는 중에 읽지 못하는 `${...}`(실행하지 않은 단계, 읽지 못하는 필터)는 쓴 그대로 남습니다. 저장 변수가 아직 없으면 빈 글입니다.
+  - **목록**은 쉼표나 줄바꿈으로 나눈 글입니다(앞뒤 공백 제거, 빈 항목과 중복 제거). `append`는 목록에 항목을 넣고(500개를 넘으면 오래된 것부터 버림), `remove`는 뺍니다.
+  - **조건**의 `step.json`도 같은 방식으로 읽습니다(글 전체가 JSON이 아니면 마지막 JSON 코드 블록). `var` 대상에는 저장 변수 `state.이름`도 쓸 수 있습니다.
+- **저장 변수** (실행 사이에 남는 값): 값 설정 노드에서 변수 이름을 `state.이름`으로 쓰면 그 워크플로가 다음 실행에도 읽는 값입니다(이름은 영문자로 시작하는 영문, 숫자, `_` 40자까지). 같은 일을 30분마다 다시 알리거나 착수하지 않게 하려는 장치입니다.
+  - 예: `fresh = ${steps.research.output|json:tasks[*].id|except:state.told}` → 분기에서 변수 `fresh`가 빈 글이 아니면 알림 → `state.told`에 `${vars.fresh}`를 `목록에 넣기`.
+  - 워크플로(Command)마다 따로 `state.json`의 `kept`에 쓰고(Command를 지우면 함께 지움), 값 하나는 32,000자, 한 워크플로는 50개까지입니다. 값을 빈 글로 만들면 그 이름이 없어집니다. 쓰는 즉시 저장하므로 실행이 중간에 실패해도 그 앞의 변경은 남습니다. 서로 겹쳐 도는 실행이 있어도 변경을 하나씩 처리해 서로의 변경을 덮지 않습니다.
+  - 보기와 지우기는 `sched/state`, `sched/state/clear`(MCP `sched_state`, `sched_state_clear`)로 합니다. 화면에는 아직 없습니다.
 - **조건**은 폼으로 만들고, "모두 맞으면"(AND)과 "하나라도 맞으면"(OR) 묶음을 세 단계까지 넣을 수 있습니다.
   - 대상: 단계 결과, 종료 코드, 출력, AI 마지막 답, 출력 JSON 값(경로 `a.b[0]`), 변수, 지속 실행 켜짐, 포트 열림, 파일 있음, 현재 시각, 요일.
   - 비교: 같음, 다름, 포함, 정규식, 크기, 다음 중 하나. 숫자는 숫자로 비교합니다.
@@ -224,6 +243,35 @@ Command 안에 Command를 둘 수 있습니다. 그 Command 안에서만 쓰려�
   - Command 페이지는 그래프, 스케줄, 버튼, 기록 탭으로 나뉩니다. 고른 탭이 남은 높이를 채우고, 그래프는 그 높이에 맞춰 확대할 수 있습니다. 기록을 열어 두면 그래프 탭에 그 실행의 노드 상태가 색으로 보입니다. 실행 중이면 1초마다 다시 읽습니다.
   - 편집기는 왼쪽 노드 목록, 가운데 캔버스, 오른쪽 고른 노드의 폼으로 나뉩니다. 노드 오른쪽 점을 끌어 연결하고, Delete 키로 지웁니다.
   - 폰에서는 그래프를 보고 실행만 하고, 고치기는 PC에서 합니다.
+
+## 산출물 (`artifacts.js`, `zip.js`)
+
+실행이 만든 파일을 기록에 붙이고 미리 봅니다. 실행이 **출력(AI 채팅은 답)에 한 줄에 하나씩 `ADE_ARTIFACT: <경로>`** 를 쓰면 실행이 끝날 때 경로를 확인해 실행 기록의 `artifacts`(`{ path, name, size, kind, mime, base }`)에 남깁니다. AI 채팅의 프롬프트 끝에는 이 규약 안내가 붙습니다.
+
+- **붙는 파일**: 홈 폴더나 그 Command의 작업 폴더 안의 파일과 폴더만(상대 경로는 작업 폴더 기준). 이름이 `.`으로 시작하는 폴더나 파일(`.ssh`, `.env`, `.claude`)을 지나는 경로, 그 밖의 경로, 심볼릭 링크로 밖을 가리키는 경로는 버립니다. 한 실행에 30개까지입니다. 워크플로 실행은 단계들이 만든 파일을 모아 보여 줍니다.
+- **미리보기** (`sched/artifact`, 기록에 남은 것만, 경로를 받지 않음): png·jpg·gif·webp·svg는 그림으로, md는 렌더링해서, txt·log·json 같은 글은 그대로, zip은 파일 목록(첫 페이지는 `main.html`, 없으면 `index.html`)과 안의 파일 하나를 열 수 있게, html은 화면으로 그립니다. 열 때마다 파일이 그대로인지(링크로 바뀌지 않았는지) 다시 확인합니다.
+- **화면 그리기**: 페이지의 스타일시트와 이미지·글꼴 중 번들 안에 있는 것은 data로 넣고, 파일에서 불러오는 스크립트와 밖으로 나가는 링크는 뺍니다. 모든 요청을 막는 정책(CSP)을 넣고, 프레임은 `sandbox=""`(스크립트 없음)로 그립니다. 폭 412px(폰)와 꽉 차게를 바꿔 볼 수 있습니다. zip은 항목 2000개, 한 파일 20MB(압축을 푼 크기), 페이지 자원 합계 20MB까지 읽습니다.
+- **알림**: 끝난 알림 본문에 `산출물 이름 외 N개`가 붙습니다. `sched_runs`와 `sched_run` 결과에는 산출물 경로가 들어갑니다.
+
+## Job (`jobs.js`)
+
+AI 실행이 보고한 할 일을 카드로 보여 주고 버튼 하나로 착수합니다. 실행이 잘 끝났고(`done`) 그 출력(답)에 아래 JSON 코드 블록이 있으면 그 Command의 Job으로 남습니다.
+
+```json
+{ "tasks": [{ "id": "T-1", "status": "신규", "title": "팝업 제작", "action": "배너 zip 만들기", "due": "2026-12-09", "priority": "high", "jobType": "popup-build", "sources": [{ "title": "Teams", "url": "https://..." }], "blockedBy": ["T-0"] }] }
+```
+
+- `id`는 영문, 숫자, `._:-` 80자까지(필수). 같은 id가 다시 보고되면 같은 Job이고 내용만 갱신합니다. 한 Command에 300개까지 두고 넘으면 최근 보고에 없는 오래된 것부터 버립니다.
+- **상태**: 신규, 진행중, 완료, 실패. ADE가 착수한 실행이 있으면 그 결과가 먼저이고, 없으면 보고의 `status` 글(완료, 진행 등)을 읽습니다. 최근 보고에 없는 카드는 흐리게 보입니다.
+- **착수**: `jobType`과 이름이 같은 Command(대소문자와 공백 차이는 무시, 같은 프로젝트의 것을 먼저, 없으면 전역)를 실행하고 **그 task 하나만** 넘깁니다. 프롬프트와 값에는 `${vars.task}`(task 전체 JSON, `${vars.task|json:action}`처럼 읽음), `${vars.task_id}`, `task_title`, `task_action`, `task_due`, `task_priority`, `task_type`, `task_status`가 들어가고, 셸에는 `ADE_VAR_TASK`와 `ADE_JOB_ID` 등이 환경 변수로 갑니다. 시작한 실행에는 `job`(`{ commandId, taskId }`)과 메모 `Job <id>`가 붙습니다.
+- **중복 방지(멱등)**: 그 Command가 이미 그 task로 실행 중이거나 성공한 Job은 다시 착수하지 않습니다(`force`로만). 아직 끝나지 않은 `blockedBy` Job이 있어도 착수하지 않습니다.
+- **어디서 보나**: 보고한 Command의 화면에 Job 칸이 생깁니다. 워크플로 화면에는 그 단계들이 보고한 Job이 모입니다. `jobType`과 같은 이름의 Command가 없으면 카드가 그렇게 알려 줍니다(하위 Command로 묶는 기능이 들어오면 그 안에서 먼저 찾도록 넓힐 수 있습니다).
+- 요청은 `sched/jobs`, `sched/job/start`, MCP는 `sched_jobs`, `sched_job_start`입니다.
+
+## 이어 쓰는 채팅과 AI 채팅 옵션
+
+- `session: reuse`인 AI 채팅 Command의 화면에 **이어 쓰는 채팅** 칸이 생깁니다: 이어받는 대화 열기와 **세션 초기화**(다음 실행이 새 채팅을 엽니다. 옛 대화는 그 프로젝트 기록에 남고, 실행 중에는 못 합니다. `sched/session`, `sched/session/reset`, MCP `sched_session_reset`).
+- `noSubagents`: 프롬프트 끝에 "하위 에이전트와 백그라운드 작업을 쓰지 말고 이 턴 안에서 끝내라"는 줄을 덧붙입니다(하위 작업을 기다리지 않고 턴을 끝내 불완전한 보고가 나오는 것을 줄이려는 안내이고, 강제는 아닙니다).
 
 ## 화면 (`apps/web/src/scheduler/`)
 
@@ -309,6 +357,14 @@ Command 페이지의 "버튼 위치"에서 버튼을 놓을 자리를 고릅니�
 | `sched/run` | `id`, `note?`, `wait?`와 보기 옵션 | 시작한 실행. `wait`(초, 최대 600)를 주면 끝날 때까지 기다렸다가 `sched/wait`와 같은 답 |
 | `sched/wait` | `id`, `runId`, `wait`와 보기 옵션 | `{ run, ended, output? }`. 끝났으면 어떻게 끝났는지와 출력 요약, 기다림이 먼저 끝나면 `ended: false`와 마지막 줄 |
 | `sched/stop` | `id`, `runId?` | 실행 중인 것, 또는 그 하나를 멈춤 |
+| `sched/confirm` | `id`, `runId`, `node`, `decision` (`approve` \| `skip`) | 워크플로 확인 노드에 답함. 기다리는 것이 없으면 404. 창과 원격 접속만(AI 에이전트 도구 없음) |
+| `sched/artifact` | `id`, `runId`, `index`, `entry?` | 기록된 산출물 하나의 미리보기(`{ type: image \| markdown \| text \| page \| zip \| dir \| none, ... }`). `entry`는 zip 안의 파일 |
+| `sched/jobs` | `id` | `{ jobs }`. 보고된 task마다 상태, 맡을 Command(`handler`), 시작한 실행, 막는 Job |
+| `sched/job/start` | `id`, `taskId`, `force?` | task 하나만 넘겨 Command를 실행(`{ run }`). 이미 착수했거나 막혀 있으면 409 |
+| `sched/session` | `id` | `{ chat }`. 이어 쓰는 채팅 |
+| `sched/session/reset` | `id` | 이어 쓰는 채팅을 잊음(실행 중이면 409) |
+| `sched/state` | `id` | `{ state }`. 워크플로가 실행 사이에 남긴 값(`{ 이름: 글 }`) |
+| `sched/state/clear` | `id`, `key?` | `{ cleared }`. 값 하나(`key`) 또는 모두 잊음 |
 | `sched/act` | `id`, `runId`, `index` | 실행 결과의 조치 하나를 실행하고 시작한 실행을 돌려줌. 창과 원격 접속만 |
 | `sched/instances` | `id` | 지금 실행 중인 것(시작 시각, PID, 마지막 출력 줄) |
 | `sched/runs` | `id`, `limit?` | 최근 실행(최신 순) |
@@ -344,7 +400,7 @@ Command 페이지의 "버튼 위치"에서 버튼을 놓을 자리를 고릅니�
 
 ## AI 에이전트 도구 (MCP `scheduler`)
 
-도구는 `sched_list`, `sched_command_upsert`, `sched_command_delete`, `sched_schedule_upsert`, `sched_schedule_delete`, `sched_placement_upsert`, `sched_placement_delete`, `sched_placement_reorder`, `sched_inline_list`, `sched_inline_get`, `sched_inline_starter`, `sched_inline_upsert`, `sched_inline_delete`, `sched_cron_preview`, `sched_run`, `sched_wait`, `sched_stop`, `sched_instances`, `sched_runs`, `sched_run_log`입니다. 각각 위 요청과 같고, `sched_run_log`만 `view`의 기본값이 `digest`입니다(전체는 `view: "full"`). 반복하는 빌드나 테스트는 Command로 한 번 만들어 두고 `sched_run`에 `wait`를 주면, 에이전트는 셸 명령을 매번 쓰고 출력을 읽는 대신 한 번 불러 요약만 받습니다. `wait` 동안 도구 호출 하나가 열려 있으므로, 에이전트는 자기 MCP 도구 시간 제한보다 짧게 정하고 넘으면 `sched_wait`로 다시 기다립니다. 요청은 `agent` 계기로 기록되고, 위의 Bypass 규칙이 적용됩니다. 버튼 도구(`sched_placement_*`)는 Command 페이지의 "버튼 위치"와 같은 요청이라 모든 창과 기기에 바로 반영되고, 사용자가 달라고 할 때만 쓰게 안내합니다. 인라인 플러그인 도구(`sched_inline_*`)는 페이지를 만들고 고치고 지웁니다. 그 페이지는 사용자가 직접 만든 것과 같은 샌드박스에서 돌고, Command 실행은 페이지 안의 클릭이나 키 입력으로만 되므로 에이전트가 만든 페이지가 Command를 저절로 실행하지는 못합니다. `placements.json`을 직접 고치지 않습니다(떠 있는 ADE의 메모리 목록이 덮어씁니다). 에이전트는 이미 셸을 돌릴 수 있으므로 셸 Command를 만들게 해도 위험이 더 커지지 않습니다.
+도구는 `sched_list`, `sched_command_upsert`, `sched_command_delete`, `sched_state`, `sched_state_clear`, `sched_jobs`, `sched_job_start`, `sched_session_reset`, `sched_schedule_upsert`, `sched_schedule_delete`, `sched_placement_upsert`, `sched_placement_delete`, `sched_placement_reorder`, `sched_inline_list`, `sched_inline_get`, `sched_inline_starter`, `sched_inline_upsert`, `sched_inline_delete`, `sched_cron_preview`, `sched_run`, `sched_wait`, `sched_stop`, `sched_instances`, `sched_runs`, `sched_run_log`입니다. 각각 위 요청과 같고, `sched_run_log`만 `view`의 기본값이 `digest`입니다(전체는 `view: "full"`). 반복하는 빌드나 테스트는 Command로 한 번 만들어 두고 `sched_run`에 `wait`를 주면, 에이전트는 셸 명령을 매번 쓰고 출력을 읽는 대신 한 번 불러 요약만 받습니다. `wait` 동안 도구 호출 하나가 열려 있으므로, 에이전트는 자기 MCP 도구 시간 제한보다 짧게 정하고 넘으면 `sched_wait`로 다시 기다립니다. 요청은 `agent` 계기로 기록되고, 위의 Bypass 규칙이 적용됩니다. 버튼 도구(`sched_placement_*`)는 Command 페이지의 "버튼 위치"와 같은 요청이라 모든 창과 기기에 바로 반영되고, 사용자가 달라고 할 때만 쓰게 안내합니다. 인라인 플러그인 도구(`sched_inline_*`)는 페이지를 만들고 고치고 지웁니다. 그 페이지는 사용자가 직접 만든 것과 같은 샌드박스에서 돌고, Command 실행은 페이지 안의 클릭이나 키 입력으로만 되므로 에이전트가 만든 페이지가 Command를 저절로 실행하지는 못합니다. `placements.json`을 직접 고치지 않습니다(떠 있는 ADE의 메모리 목록이 덮어씁니다). 에이전트는 이미 셸을 돌릴 수 있으므로 셸 Command를 만들게 해도 위험이 더 커지지 않습니다.
 
 ### 반복 감지 (등록 제안 카드)
 

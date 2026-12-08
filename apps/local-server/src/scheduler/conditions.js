@@ -2,7 +2,7 @@
 // or OR (groups nest three deep); an item reads one thing and compares it.
 //   step.status   a step's result: done, failed, timeout, stopped, skipped     step.exit    its exit code
 //   step.output   what it printed                                            step.answer  an AI chat step's last answer
-//   step.json     a value at `path` (a.b[0].c) in its output read as JSON     var          a workflow variable
+//   step.json     a value at `path` (a.b[0].c) in its output read as JSON     var          a workflow variable (`state.name`: one kept between runs)
 //   service.on    whether a service Command runs now                          port.open    whether host:port accepts a connection
 //   file.exists   whether a path exists                                       time         the time of day, HH:MM          weekday  0 (Sun)~6
 // Comparisons: eq, ne, contains, regex, gt, gte, lt, lte, in (a comma list), true, false (the yes/no subjects).
@@ -15,7 +15,7 @@ import { wallOf } from './cron.js';
 export const SUBJECTS = ['step.status', 'step.exit', 'step.output', 'step.answer', 'step.json', 'var', 'service.on', 'port.open', 'file.exists', 'time', 'weekday'];
 export const OPS = ['eq', 'ne', 'contains', 'regex', 'gt', 'gte', 'lt', 'lte', 'in', 'true', 'false'];
 const YES_NO = ['service.on', 'port.open', 'file.exists'];
-const NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/, ID = /^[A-Za-z0-9-]{8,64}$/, JSON_PATH = /^[A-Za-z0-9_$.\[\]-]{1,200}$/;
+const NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/, VAR_NAME = /^(?:state\.)?[A-Za-z][A-Za-z0-9_]{0,39}$/, ID = /^[A-Za-z0-9-]{8,64}$/, JSON_PATH = /^[A-Za-z0-9_$.*\[\]-]{1,200}$/;
 const bad = message => fault('INVALID_INPUT', message);
 // A regex the user wrote in a condition. It runs on the server's one thread, so one that can run away (a repeat inside a repeat, like (a+)+) or an
 // overlong one is refused when the workflow is saved and never run: the same check guards both places.
@@ -36,7 +36,7 @@ function cleanItem(value) {
   const item = { subject, op };
   if (subject.startsWith('step.')) { if (!NAME.test(input.step ?? '')) throw bad('조건이 읽을 단계 이름을 고르세요.'); item.step = input.step; }
   if (subject === 'step.json') { if (!JSON_PATH.test(input.path ?? '')) throw bad('JSON 경로를 입력하세요(예: data.items[0].id).'); item.path = input.path; }
-  if (subject === 'var') { if (!NAME.test(input.var ?? '')) throw bad('조건이 읽을 변수 이름을 입력하세요.'); item.var = input.var; }
+  if (subject === 'var') { if (!VAR_NAME.test(input.var ?? '')) throw bad('조건이 읽을 변수 이름을 입력하세요(저장 변수는 state.이름).'); item.var = input.var; }
   if (subject === 'service.on') { if (!ID.test(input.commandId ?? '')) throw bad('조건이 볼 지속 실행 Command를 고르세요.'); item.commandId = input.commandId; }
   if (subject === 'port.open') {
     const port = Number(input.port);
@@ -64,15 +64,30 @@ export function cleanCondition(value, depth = 0) {
 // The step names a condition reads, to check they exist.
 export const conditionSteps = condition => condition.items.flatMap(item => item.items ? conditionSteps(item) : item.step ? [item.step] : []);
 
+// Text read as JSON: the whole text, else the last fenced block (```json ... ```) that parses. An AI step's answer is prose with its data in such a block.
+export function parseJsonText(text) {
+  const source = String(text ?? '').trim();
+  try { return { value: JSON.parse(source) }; } catch { /* not JSON as a whole */ }
+  let found = null;
+  for (const match of source.matchAll(/```[A-Za-z]*[ \t]*\r?\n([\s\S]*?)```/g)) { try { found = { value: JSON.parse(match[1].trim()) }; } catch { /* not JSON */ } }
+  return found;
+}
+// The value at `at` (a.b[0].c; `[*]` takes every element of an array, giving a list), or undefined. Only a value's own keys are followed:
+// `__proto__`, `constructor` and the like answer undefined.
 export function jsonAt(text, at) {
-  let value;
-  try { value = JSON.parse(String(text ?? '').trim()); } catch { return undefined; }
-  // Only a value's own keys are followed: `__proto__`, `constructor` and the like answer undefined.
-  for (const part of at.replace(/\[(\d+)\]/g, '.$1').split('.').filter(Boolean)) {
+  const parsed = parseJsonText(text);
+  if (!parsed) return undefined;
+  const walk = (value, parts) => {
+    if (!parts.length) return value;
+    const [part, ...rest] = parts;
+    if (part === '*') {
+      if (!Array.isArray(value)) return undefined;
+      return value.flatMap(item => { const found = walk(item, rest); return found === undefined ? [] : rest.includes('*') && Array.isArray(found) ? found : [found]; });
+    }
     if (value === null || typeof value !== 'object' || !Object.hasOwn(value, part)) return undefined;
-    value = Reflect.get(value, part);
-  }
-  return value;
+    return walk(Reflect.get(value, part), rest);
+  };
+  return walk(parsed.value, at.replace(/\[(\d+|\*)\]/g, '.$1').split('.').filter(Boolean));
 }
 const portOpen = (host, port, ms = 800) => new Promise(resolve => {
   const socket = net.connect({ host, port });
@@ -97,7 +112,7 @@ function compare(actual, op, expected) {
   }
 }
 
-// `context`: { steps: { name: { status, exit, output, answer } }, vars, now(), zone, isRunning(commandId) }.
+// `context`: { steps: { name: { status, exit, output, answer } }, vars, state (kept between runs), now(), zone, isRunning(commandId) }.
 export async function evaluate(condition, context) {
   const results = [];
   for (const item of condition.items) {
@@ -122,7 +137,7 @@ async function evaluateItem(item, context) {
     : item.subject === 'step.output' ? step?.output ?? ''
     : item.subject === 'step.answer' ? step?.answer ?? ''
     : item.subject === 'step.json' ? jsonAt(step?.output, item.path)
-    : item.subject === 'var' ? context.vars[item.var] ?? ''
+    : item.subject === 'var' ? (item.var.startsWith('state.') ? context.state?.[item.var.slice(6)] : context.vars[item.var]) ?? ''
     : item.subject === 'time' ? `${String(wall.hour).padStart(2, '0')}:${String(wall.minute).padStart(2, '0')}`
     : String(wall.weekday);
   return compare(actual, item.op, item.value);

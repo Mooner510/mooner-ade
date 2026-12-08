@@ -85,5 +85,7 @@ export function briefRun(run, now = Date.now()) {
   if (run.startedAt) out.seconds = Math.round(((run.endedAt ?? now) - run.startedAt) / 100) / 10;
   // A workflow's nodes (id -> state): which ones ran and how each ended.
   if (run.nodes && typeof run.nodes === 'object') out.nodes = Object.fromEntries(Object.entries(run.nodes).filter(([, node]) => node?.status).map(([id, node]) => [id, node.count > 1 ? `${node.status} ×${node.count}` : node.status]));
+  // The files the run made (their paths), for an agent that wants to look at them.
+  if (Array.isArray(run.artifacts) && run.artifacts.length) out.artifacts = run.artifacts.map(item => item.path);
   return out;
 }

@@ -398,3 +398,51 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .sched-icon-dot { position: relative; display: inline-flex; flex: none; }
 .sched-unseen { position: absolute; top: -3px; right: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--error); box-shadow: 0 0 0 2px var(--bg); }
 .sched-card-icon.sched-icon-dot { display: inline-grid; }
+
+/* A workflow waiting for a person: the question with approve and skip. */
+.sched-confirms { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.sched-confirm-meta { flex-basis: 100%; color: var(--muted); font-size: 11.5px; }
+.sched-result-actions .set-btn.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+
+/* The files a run made and the preview of the one picked. */
+.sched-artifacts { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.sched-artifacts-title { font-size: 12.5px; }
+.sched-artifacts-title small { color: var(--muted); font-weight: 500; margin-left: 4px; }
+.sched-artifacts ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.sched-artifacts li button { display: inline-flex; align-items: center; gap: 6px; max-width: 280px; height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--fg); font-size: 12.5px; cursor: pointer; }
+.sched-artifacts li button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sched-artifacts li button small { color: var(--muted); font-size: 11px; }
+.sched-artifacts li button[aria-current] { border-color: var(--accent); }
+.sched-art-preview { min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 8px; background: var(--surface); }
+.sched-art-preview .sched-output { min-height: 0; max-height: 420px; }
+.sched-art-image { display: block; max-width: 100%; max-height: 480px; margin: 0 auto; object-fit: contain; }
+.sched-art-crumb { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; min-width: 0; }
+.sched-art-crumb code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.sched-zip { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.sched-zip ul { display: flex; flex-direction: column; flex-wrap: nowrap; gap: 0; width: 100%; max-height: 260px; overflow: auto; }
+.sched-zip li button { display: flex; justify-content: space-between; width: 100%; max-width: none; height: 26px; border: 0; border-radius: 4px; background: transparent; font: 12px var(--mono); }
+.sched-zip li button:hover { background: var(--hover, color-mix(in srgb, var(--fg) 8%, transparent)); }
+.sched-page { display: flex; flex-direction: column; gap: 8px; }
+.sched-page-bar { display: flex; gap: 6px; }
+.sched-page-bar .set-btn[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+.sched-page-stage { display: flex; justify-content: center; overflow: auto; padding: 8px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 6%, var(--bg)); }
+.sched-page-stage iframe { max-width: 100%; height: 520px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+
+/* Job cards. */
+.sched-jobs { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.sched-job { display: flex; flex-direction: column; gap: 4px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); min-width: 0; }
+.sched-job[data-dim] { opacity: .65; }
+.sched-job-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.sched-job-head b { min-width: 0; overflow-wrap: anywhere; }
+.sched-job-id { margin-left: auto; color: var(--faint); font-family: var(--mono); }
+.sched-badge { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 9px; font-size: 11px; background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--muted); }
+.sched-job-action { margin: 0; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.sched-job-sources { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0; font-size: 12px; }
+.sched-job-sources a { color: var(--accent); overflow-wrap: anywhere; }
+.sched-job-note, .sched-job-runs { color: var(--muted); font-size: 11.5px; }
+.sched-job-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 2px; }
+.sched-job-foot .set-btn { height: 26px; gap: 5px; }
+.sched-job-foot .set-btn small { color: var(--faint); font-size: 11px; }
+.sched-link { border: 0; background: none; padding: 0; color: var(--accent); font-size: 11.5px; cursor: pointer; }
+.sched-session { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.sched-session small { color: var(--muted); }

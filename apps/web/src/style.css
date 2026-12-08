@@ -1421,6 +1421,7 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .status-left .readiness > div { right: auto; left: 10px; }
 
 @keyframes spin { to { rotate: 360deg; } }
+@keyframes chat-spin-rotate { to { transform: rotate(360deg); } }
 /* Usage detail popover (click on a usage item). */
 .usage-detail { inset: auto; margin: 0; padding: 10px 12px; width: 280px; max-width: calc(100vw - 16px); z-index: 30; white-space: normal; color: var(--fg); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px #0005; font-size: 12px; overflow-y: auto; overscroll-behavior: contain; animation: pop-in .12s var(--ease-out); }
 :root[data-scheme=light] .usage-detail { box-shadow: 0 4px 16px #0000001f; }
@@ -1894,8 +1895,9 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 /* A long label ellipsizes before the spinner or the timer is squeezed. */
 .chat-working .chat-spin { flex: none; }
 .chat-working-label { flex: 0 1 auto; }
-.chat-working.deep .chat-spin { border-color: color-mix(in srgb, currentColor 18%, transparent); border-top-color: currentColor; border-right-color: currentColor; }
-.chat-spin { display: inline-block; box-sizing: border-box; width: 13px; height: 13px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--agent) 18%, transparent); border-top-color: var(--agent); border-right-color: var(--agent); animation: spin .8s linear infinite; }
+.chat-working.deep .chat-spin { --spin: currentColor; }
+/* A conic ring, not four borders: at 13px the border mitres leave a flat gap, so the mark next to a running command does not read as a circle. The mask is on this 13px box only (a mask on a scrolling ancestor repaints the window; docs/perf/FRAME_COST.md). */
+.chat-spin { --spin: var(--agent); --spin-stroke: 2px; display: inline-block; box-sizing: border-box; flex: none; align-self: center; width: 13px; height: 13px; border: 0; border-radius: 50%; background: conic-gradient(from -30deg, var(--spin) 0deg 110deg, color-mix(in srgb, var(--spin) 18%, transparent) 110deg 360deg); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - var(--spin-stroke)), #000 calc(100% - var(--spin-stroke) + .5px)); mask: radial-gradient(farthest-side, transparent calc(100% - var(--spin-stroke)), #000 calc(100% - var(--spin-stroke) + .5px)); animation: chat-spin-rotate .8s linear infinite; }
 /* A tool call is a line of its own, not a box: a coloured icon, the tool's name in bold and a muted monospaced summary set it apart from the
    answer text; hovering lights the line. Opened, its input and output hang under it along a thin rule from the icon. */
 .chat-tool { border-radius: 6px; }
@@ -2177,8 +2179,6 @@ dialog.image-modal .image-zoom { display: block; overflow: hidden; border-radius
 dialog.image-modal .image-zoom[data-zoomed] img { cursor: grab; }
 dialog.image-modal .image-zoom[data-zoomed]:active img { cursor: grabbing; }
 dialog.image-modal .icon-btn { position: absolute; top: 8px; right: 8px; background: var(--overlay); border: 1px solid var(--border-strong); }
-.chat-commands { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); margin: 0; padding: 4px; list-style: none; max-height: min(240px, var(--list-room, 240px)); overflow-y: auto; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--overlay); box-shadow: var(--shadow); z-index: 20; }
-.chat-commands button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border-radius: 6px; text-align: left; color: var(--fg); }
 dialog.image-gallery { --image-gutter: clamp(54px, 9vw, 76px); }
 .image-gallery-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .image-gallery-nav { position: fixed; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--overlay); color: var(--fg); box-shadow: var(--shadow); cursor: pointer; }
@@ -2186,6 +2186,8 @@ dialog.image-gallery { --image-gutter: clamp(54px, 9vw, 76px); }
 .image-gallery-nav.next { right: clamp(6px, calc(9vw - 48px), 24px); }
 .image-gallery-nav:not([aria-disabled="true"]):hover { background: var(--raised); }
 .image-gallery-nav[aria-disabled="true"] { opacity: .45; cursor: default; }
+.chat-commands { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); margin: 0; padding: 4px; list-style: none; max-height: min(240px, var(--list-room, 240px)); overflow-y: auto; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--overlay); box-shadow: var(--shadow); z-index: 20; }
+.chat-commands button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border-radius: 6px; text-align: left; color: var(--fg); }
 .chat-commands li[aria-selected="true"] button, .chat-commands button:hover { background: var(--selected); }
 .chat-commands .chat-command-head { display: flex; align-items: baseline; gap: 6px; flex: none; max-width: 55%; min-width: 0; font-family: var(--mono); font-size: 12.5px; }
 .chat-commands button b { flex: none; font-weight: 600; color: var(--fg); }
@@ -2657,7 +2659,7 @@ button.chat-chip:hover { background: var(--hover); }
 .chat-send.stop:not(:disabled)::before { animation: chat-breathe 1.6s ease-in-out infinite; }
 .chat-chip { transition: transform .3s var(--spring), background .15s; }
 button.chat-chip:hover { transform: translateY(-1px); }
-.chat-spin { transition: border-color .4s; }
+.chat-spin { transition: background-color .4s; }
 /* With the window in the background (another app or a game in front) the endless loops pause until it is focused again (data-blurred, main.tsx;
    the working comets stop there too). Each running loop keeps the window drawing frames; entrance animations are not listed, they end on their own. */
 :root[data-blurred] :is(.chat-spin, .look-bundle-head i, .plugin-spinner, .usage-detail .icon, .feedback-spinner, .feedback-progress-bar, .feedback-empty-mark, .feedback-card.drafting, .feedback-dot::after, .feedback-status::before, .feedback-ai-btn .icon, .look-caret, .effort-wrap *),
@@ -3832,7 +3834,7 @@ textarea.git-message { font: 12.5px var(--mono); resize: vertical; white-space: 
 .bg-tip-art::before { content: ''; position: absolute; inset: 8px; border: 2px solid var(--border-strong); border-radius: 8px; border-top-width: 14px; }
 .bg-tip-art > i { position: absolute; top: 12px; width: 4px; height: 4px; border-radius: 50%; background: var(--faint); left: 16px; }
 .bg-tip-art > i + i { left: 24px; }
-.bg-tip-art .chat-spin { --agent: var(--accent); position: relative; width: 40px; height: 40px; border-width: 6px; animation-play-state: running; }
+.bg-tip-art .chat-spin { --spin: var(--accent); --spin-stroke: 6px; position: relative; width: 40px; height: 40px; animation-play-state: running; }
 .bg-tip-art > b { position: relative; display: flex; gap: 6px; }
 .bg-tip-art > b u { width: 7px; height: 22px; border-radius: 2px; background: var(--muted); }
 /* The image lightbox close button sits on the picture, not on the empty dialog around it. */

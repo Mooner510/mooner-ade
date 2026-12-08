@@ -10,6 +10,7 @@ import { ButtonBoard, Placements } from './QuickRun';
 import { InlineDetail, InlineEditor } from './Inline';
 import { askConfirm, RunControl, schedReport, serviceOff, useNow } from './RunControl';
 import { ScheduleEditor } from './ScheduleEditor';
+import { Artifacts, ConfirmCards, Jobs, SessionRow } from './RunExtras';
 import { josa } from './josa';
 import {
   KIND_ICON, KIND_LABEL, MODE_LABEL, flattenCommands, isUnseen, markSeen, needsLook, runLabel, schedActable, schedCall, schedEditable, took, TRIGGER_LABEL, useRunChanges, when,
@@ -141,6 +142,7 @@ function RunLog({ command, commands, listed, running, onNodes }: { command: Comm
       {run.chat && <button type="button" className="set-btn" onClick={() => dispatchEvent(new CustomEvent('ade:sched-open-chat', { detail: { ...run.chat, agent: command.chat?.agent, cwd: command.chat?.folder || run.chat!.root } }))}><Icon name="chat" size={13} />대화 열기</button>}
     </div>
     <ResultCard command={command} run={{ ...run, ...listed }} commands={commands} />
+    <Artifacts command={command} run={{ ...run, ...listed }} />
     {((run.error && run.error !== run.result?.title) || run.reason || (run.note && !run.parent && !run.from)) && <p className="sched-log-note" data-tone={run.error ? 'fail' : undefined}>{run.error || run.reason || run.note}</p>}
     {run.steps && <ol className="sched-log-steps">{run.steps.map((step, index) => <li key={index} data-tone={step.status === 'failed' ? 'fail' : 'done'}><code>{step.server}.{step.tool}</code> {step.text}</li>)}</ol>}
     {markdown ? <div ref={box} className="sched-output sched-answer" onScroll={scrolled}><Markdown text={log.output} assistantReply /></div>
@@ -167,6 +169,7 @@ function Runs({ command, commands, onNodes }: { command: Command; commands: Comm
   return <section className="sched-section sched-runs-wrap">
     <h3>기록 {runs && <small>{runs.length}</small>}</h3>
     {runs && !runs.length && <p className="sched-empty">아직 실행한 적이 없습니다.</p>}
+    {runs && <ConfirmCards command={command} runs={runs} />}
     <div className="sched-runs-split" data-open={Boolean(picked) || undefined}>
       <ul className="sched-runs">{(runs ?? []).map(run => <li key={run.id}><button type="button" aria-current={run.id === open || undefined} onClick={() => setOpen(run.id === open ? '' : run.id)}>
         <span className="sched-icon-dot">{statusChip(run.status, run.result?.outcome)}{isUnseen(run) && <i className="sched-unseen" aria-label="확인하지 않음" />}</span>
@@ -240,6 +243,8 @@ function Detail({ command, ancestors, state, projects, onSelect }: { command: Co
       {schedEditable && <><IconButton icon="edit" label="편집" onClick={() => setEditing(true)} /><IconButton icon="trash" label="지우기" onClick={() => void remove().catch(schedReport)} /></>}
     </header>
     <Instances command={command} instances={instances} />
+    <SessionRow command={command} running={(summary?.running ?? 0) > 0} />
+    <Jobs command={command} onSelect={onSelect} />
     <Children command={command} state={state} onSelect={onSelect} />
     {workflow && <div className="sched-tabs" role="tablist" aria-label="Command 내용" onKeyDown={onTabKey}>
       {tabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} tabIndex={tab === item.id ? 0 : -1} onClick={() => pickTab(item.id)}>{item.label}{item.id === 'runs' && (summary?.unseen ?? 0) > 0 && <small>{summary!.unseen}</small>}</button>)}
