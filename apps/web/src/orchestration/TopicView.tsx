@@ -68,7 +68,7 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
   const keys = (event: KeyboardEvent) => {
     const ids = TOPIC_TABS.map(item => item.id), at = ids.indexOf(tab);
     const next = event.key === 'ArrowRight' ? ids[(at + 1) % ids.length] : event.key === 'ArrowLeft' ? ids[(at + ids.length - 1) % ids.length] : event.key === 'Home' ? ids[0] : event.key === 'End' ? ids.at(-1) : undefined;
-    if (next) { event.preventDefault(); onTab(next); requestAnimationFrame(() => (event.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-tab="${next}"]`)?.focus()); }
+    if (next) { event.preventDefault(); onTab(next); const list = event.currentTarget as HTMLElement; requestAnimationFrame(() => list.querySelector<HTMLElement>(`[data-tab="${next}"]`)?.focus()); }
   };
   const decisions = board.decisions.filter(item => item.task && topic.subs.some(sub => sub.task?.id === item.task));
   return <div className="orch-dash tp-view" aria-label={`대주제 ${topic.title}`}>

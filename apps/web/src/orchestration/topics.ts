@@ -73,7 +73,7 @@ export function buildTopics(board: Board | null, records: TopicRecord[] = [], op
     const counts = Object.fromEntries(SUB_ORDER.map(state => [state, subs.filter(sub => sub.state === state).length])) as Record<SubState, number>;
     const since = seen[raw.id] ?? base, fresh = subs.flatMap(sub => sub.task && sub.task.status === 'done' && (sub.task.closedAt ?? sub.task.updatedAt) > since ? [sub.task] : []);
     const rank = counts.ask ? 0 : counts.problem ? 1 : fresh.length ? 2 : counts.work ? 3 : counts.wait ? 4 : 5;
-    return { id: raw.id, title: raw.title, record, derived: !record, subs, counts, asks: counts.ask, problems: counts.problem, fresh, cost: subs.reduce((sum, sub) => sum + sub.cost, 0), rank, at: Math.max(0, ...subs.map(sub => sub.at), record?.updatedAt ?? 0), closed: subs.every(sub => sub.state === 'done') };
+    return { id: raw.id, title: raw.title, record, derived: !record, subs, counts, asks: counts.ask, problems: counts.problem, fresh, cost: subs.reduce((sum, sub) => sum + sub.cost, 0), rank, at: Math.max(0, ...subs.map(sub => sub.at), record?.updatedAt ?? 0), closed: subs.every(sub => sub.state === 'done') && !fresh.length };
   });
   // What waits on the user first, then trouble, then what is new, then what is running; inside a rank, the latest first.
   return out.sort((a, b) => a.rank - b.rank || b.at - a.at);

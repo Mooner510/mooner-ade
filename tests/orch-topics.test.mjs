@@ -84,3 +84,9 @@ test('작은 말들', () => {
   assert.equal(markOf('아카이브 구축'), '아');
   assert.equal(markOf('moonerADE'), 'M');
 });
+
+test('끝난 대주제라도 아직 보지 않은 새 결과가 있으면 조용한 목록에 넣지 않는다', () => {
+  const tasks = [task('a', 'done', { closedAt: T + 50 })];
+  assert.equal(buildTopics(board(tasks), [], { base: T }).at(0).closed, false);
+  assert.equal(buildTopics(board(tasks), [], { base: T + 60 }).at(0).closed, true);
+});

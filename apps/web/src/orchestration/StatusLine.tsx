@@ -19,7 +19,7 @@ export const StatusLine = memo(function StatusLine({ orch, board, topics, inbox,
     return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', key); };
   }, [costs]);
   const asks = Math.max(inbox.count, topics.reduce((sum, topic) => sum + topic.asks, 0)), first = topics.find(topic => topic.asks > 0);
-  const live = board?.runners.filter(runner => runner.state === 'live' && runner.status === 'working').length ?? 0;
+  const live = board?.runners.filter(runner => runner.state === 'live').length ?? 0;
   const max = orch.config.runners?.maxActive ?? settings.orchestration.runners.maxActive;
   const spent = board?.totals.costUsd ?? 0, byTopic = topics.filter(topic => topic.cost > 0).sort((a, b) => b.cost - a.cost);
   if (!board && !asks) return null;
@@ -27,7 +27,7 @@ export const StatusLine = memo(function StatusLine({ orch, board, topics, inbox,
     {asks > 0
       ? <button type="button" className="tp-st-ask" onClick={() => first ? onOpen(first.id, 'turn') : onHome()} title="정할 것이 있는 대주제를 엽니다"><Icon name="alert" size={13} />내 결정 <b>{asks}</b></button>
       : <span className="tp-st-calm"><Icon name="check" size={13} />정할 것 없음</span>}
-    <span className="tp-st-fact" title="지금 일하는 러너 / 한꺼번에 일할 수 있는 러너">러너 <b>{live}</b>/{max}</span>
+    <span className="tp-st-fact" title="지금 열린 러너 / 한 번에 열 수 있는 러너">러너 <b>{live}</b>/{max}</span>
     <span className="tp-st-cost" ref={box}>
       <button type="button" aria-expanded={costs} aria-haspopup="true" onClick={() => setCosts(value => !value)} title="대주제별 비용 보기">비용 <b>{money(spent)}</b><span aria-hidden="true">{costs ? '▾' : '▸'}</span></button>
       {costs && <div className="tp-st-pop" role="group" aria-label="대주제별 비용">
