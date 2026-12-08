@@ -4,6 +4,7 @@ import { ATTRIBUTION_OFF } from './agent-signature.js';
 import { LEAN_SETTINGS } from './claude-lean.js';
 import { chatPrompt } from './chat-prompt.js';
 import { guardSettings } from './orchestration/write-guard.js';
+import { preferSettings } from './scheduler/prefer-hook.js';
 import { writeIfChanged, writeShared } from './file-util.js';
 import { askMcpTools, chatMcpServers, deniedMcpTools, mcpHttpHeaders, mcpHttpServer } from './terminal-sessions.js';
 
@@ -34,7 +35,8 @@ export const ORCHESTRATOR_DENY = Object.freeze(['Bash', 'PowerShell', 'BashOutpu
   'RemoteTrigger', 'PublishPlugin', 'ShareOnboardingGuide']);
 
 // `schedHint(folders)`: the project's saved scheduler Commands as a few lines for the prompt (scheduler/hint.js), '' when it has none.
-export function chatLaunchFiles(dataRoot, { schedHint = null } = {}) {
+// `schedRoot`: the scheduler's data folder; with it, a chat that has the scheduler tools gets the hook that sends a saved Command's line to sched_run (scheduler/prefer-hook.js).
+export function chatLaunchFiles(dataRoot, { schedHint = null, schedRoot = null } = {}) {
   const shared = path.join(dataRoot, 'launch');
   return async function prepare(root, context) {
     const servers = chatMcpServers(context);
@@ -43,7 +45,8 @@ export function chatLaunchFiles(dataRoot, { schedHint = null } = {}) {
     // The chat instructions travel as a file so the argv stays short and a resumed session gets the same text.
     const prompt = chatPrompt(context.interactiveUi, context.fileLinks, context.agent, context.mediaBlocks, context.colorChips, context.worktreeGuide, servers.some(server => server.name === 'agent_bus') ? context.busTag : undefined, context.role, context.adopted === true, { inMessage: context.tagIn === 'message', pack: context.packPrompt });
     // A chat that has the scheduler tools and runs shells is told which Commands its project already has, so it runs those instead of the same shell.
-    const hint = schedHint && context.role !== 'orchestrator' && servers.some(server => server.name === 'scheduler') ? await Promise.resolve(schedHint(context.folders ?? [context.cwd])).catch(() => '') : '';
+    const schedChat = context.role !== 'orchestrator' && servers.some(server => server.name === 'scheduler');
+    const hint = schedHint && schedChat ? await Promise.resolve(schedHint(context.folders ?? [context.cwd])).catch(() => '') : '';
     const text = [prompt, hint].filter(Boolean).join('\n\n');
     const promptFile = text ? await writeShared(shared, 'ade-ui-prompt', '.md', text) : undefined;
     // `context.guardRoots`: a runner's write guard (orchestration/write-guard.js), a hook that makes a file tool ask before it writes outside these folders.
@@ -53,7 +56,9 @@ export function chatLaunchFiles(dataRoot, { schedHint = null } = {}) {
     const asked = servers.flatMap(server => askMcpTools(server).map(tool => `mcp__${server.name}__${tool}`));
     const deny = [...denied, ...(context.role === 'orchestrator' ? ORCHESTRATOR_DENY : [])];
     const permissions = { ...(allowed.length && { allow: allowed }), ...(asked.length && { ask: asked }), ...(deny.length && { deny }) };
-    const settingsFile = await writeShared(shared, 'claude-settings', '.json', JSON.stringify({ ...ATTRIBUTION_OFF, ...(context.leanContext && LEAN_SETTINGS), ...(Object.keys(permissions).length && { permissions }), ...context.compactSettings, ...guardSettings(context.guardRoots), ...roleSettings(context.role) }));
+    // A runner has the write guard's hook, a chat with the scheduler the Bash one (a runner is left out: it runs many shells and has its own budget).
+    const hooks = [guardSettings(context.guardRoots), schedRoot && schedChat && context.role !== 'runner' ? preferSettings(schedRoot) : {}].flatMap(part => part.hooks?.PreToolUse ?? []);
+    const settingsFile = await writeShared(shared, 'claude-settings', '.json', JSON.stringify({ ...ATTRIBUTION_OFF, ...(context.leanContext && LEAN_SETTINGS), ...(Object.keys(permissions).length && { permissions }), ...context.compactSettings, ...(hooks.length && { hooks: { PreToolUse: hooks } }), ...roleSettings(context.role) }));
     const strict = context.role === 'orchestrator' ? { strictMcp: true } : {};
     if (!servers.length) return { settingsFile, promptFile, ...strict };
     const mcpFile = path.join(root, 'claude-mcp.json');

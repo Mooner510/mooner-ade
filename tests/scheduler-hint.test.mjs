@@ -14,7 +14,7 @@ test('only the shell and service Commands of the chat\'s project are listed, one
   ];
   assert.equal(schedulerHint(commands, ['/work/app/packages/web']), [
     '# Saved scheduler Commands for this project',
-    'When you are about to run one of these by shell, call sched_run { id, wait: <seconds> } instead: it answers at the end with a digest of the output, which saves your context.',
+    'Do not run one of these by shell: call sched_run { id, wait: <seconds> } instead. It answers at the end with a digest of the output, which saves your context (a Bash call of the same line is refused once and pointed here).',
     '- c-a1 (id a1): pnpm build; pnpm test',
     '- dev (id s1, service): /work/app/dev.sh --port 3000'
   ].join('\n'));

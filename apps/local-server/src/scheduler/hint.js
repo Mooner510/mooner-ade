@@ -20,6 +20,6 @@ export function schedulerHint(commands, folders) {
     return `- ${command.name} (id ${command.id}${command.kind === 'service' ? ', service' : ''}): ${clip(what, 100)}`;
   });
   return ['# Saved scheduler Commands for this project',
-    'When you are about to run one of these by shell, call sched_run { id, wait: <seconds> } instead: it answers at the end with a digest of the output, which saves your context.',
+    'Do not run one of these by shell: call sched_run { id, wait: <seconds> } instead. It answers at the end with a digest of the output, which saves your context (a Bash call of the same line is refused once and pointed here).',
     ...lines, ...(mine.length > HINT_LIMIT ? [`(${mine.length - HINT_LIMIT} more in sched_list)`] : [])].join('\n');
 }
