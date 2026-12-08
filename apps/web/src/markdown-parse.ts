@@ -32,6 +32,14 @@ export function tableSpans(rows: string[][], columns: number): number[][] {
   return spans;
 }
 
+const IMAGE = /!\[(?<alt>[^\]\n]*)\]\((?<src>[^)\s]+)(?:\s+"[^"\n]*")?\)/;
+const BLOCK_IMAGE = new RegExp(String.raw`^\s*${IMAGE.source}\s*$`);
+
+export function markdownImageSource(value: string): string {
+  const src = value.replace(/^file:\/\/(?=\/)/i, '');
+  try { return decodeURI(src); } catch { return src; }
+}
+
 export function parse(source: string): Node[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n'), nodes: Node[] = [];
   let paragraph: string[] = [];
@@ -45,11 +53,9 @@ export function parse(source: string): Node[] {
     if (heading) { flush(); nodes.push({ t: 'h', level: heading[1].length, text: heading[2] }); continue; }
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { flush(); nodes.push({ t: 'hr' }); continue; }
     // `![alt](path)` alone on its line is what agents write for a picture; it takes the same route as an ade-media block. file:// and %20 are what they paste from a shell.
-    const image = /^\s*!\[([^\]\n]*)\]\(([^)\s]+)(?:\s+"[^"\n]*")?\)\s*$/.exec(line);
-    if (image) {
-      let src = image[2].replace(/^file:\/\/(?=\/)/i, '');
-      try { src = decodeURI(src); } catch { /* keep the raw text */ }
-      flush(); nodes.push({ t: 'img', alt: image[1], src }); continue;
+    const image = BLOCK_IMAGE.exec(line);
+    if (image?.groups) {
+      flush(); nodes.push({ t: 'img', alt: image.groups.alt, src: markdownImageSource(image.groups.src) }); continue;
     }
     if (line.startsWith('>')) {
       flush(); const quote = [line.replace(/^>\s?/, '')];
@@ -132,3 +138,5 @@ export function holdBack(tail: string): string {
 // at a word edge, so identifiers such as `mcp__server__tool` or `snake_case_name` stay plain text.
 const INLINE_TEXT = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\b__[^_\n]+__\b)|(\*[^*\s][^*\n]*\*)|(\b_[^_\s][^_\n]*_\b)|(\[(?:[^\[\]\n]|\[[^\]\n]*\])+\]\([^)\s]+\))|(https?:\/\/[^\s<>)]+)/;
 export const INLINE = new RegExp(String.raw`${INLINE_TEXT.source}|(\[\[file:${FILE_PATH_PART}+\]\])|\[\[c:(${COLOR_VALUE_PART}+)\]\]`, 'g');
+
+export const TABLE_INLINE = new RegExp(`${INLINE.source}|${IMAGE.source}`, 'g');
