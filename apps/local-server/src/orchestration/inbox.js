@@ -3,6 +3,8 @@
 //   An approval stays the chat's own (chat.js): it is only gathered here, and the window answers it with `chat/approve`, as a chat pane does.
 //   A question (ask_user) is a line in the ledger. The tool returns at once; the user's answer reaches the chat that asked as the user's own
 //   message, so it counts as their word there. A question the user closes is told to that chat as ADE's notice instead.
+//   A question that finds the cards full (ASKS.open, ASKS.perChat) is not refused: it waits in a line (state 'queued', in ledger order) and becomes a
+//   card by itself when a place frees up (an answer, a close, a retired runner). The asker is told its place; the user sees how many wait.
 //   Two more kinds of line share the list (`kind`): 'project', an orchestrator's request to use a project that is not its own (access.js; the
 //   user allows or refuses, and allowing adds the project), and 'notice', something ADE saw and the user should know (a runner changed files
 //   outside the projects or in another runner's claim, claims.js): a notice is only read and closed, nobody waits for an answer to it.
@@ -22,7 +24,7 @@ import { digestEvents } from '../orchestrator.js';
 import { defineTool } from './tools.js';
 import { noticeHead } from './wake.js';
 
-export const ASKS = { open: 20, perChat: 5, kept: 100, options: 6, notices: 12, files: 12 };
+export const ASKS = { open: 20, perChat: 5, queued: 50, queuedPerChat: 10, kept: 100, options: 6, notices: 12, files: 12 };
 const NOW = Number.MAX_SAFE_INTEGER; // chat.replay(since): nothing of the conversation, only what is pending
 const BUSY = ['working', 'attention'];
 const flat = (value, max) => { const text = String(value ?? '').replace(/\s+/g, ' ').trim(); return text.length > max ? `${text.slice(0, max - 1)}…` : text; };
@@ -48,6 +50,8 @@ function options(value) {
 
 export function createInbox({ store, host, now = Date.now, newId = randomUUID }) {
   const open = ledger => ledger.asks.filter(ask => ask.state === 'open');
+  // The line: questions that wait for a place among the cards (an older ledger has none).
+  const lined = ledger => ledger.asks.filter(ask => ask.state === 'queued');
   // What someone waits for an answer to (a notice is only read).
   const asked = ledger => open(ledger).filter(ask => ask.kind !== 'notice');
   // The approvals of the runners that hold a session, oldest first.
@@ -65,6 +69,26 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
   }
   const asker = (ledger, ask) => { const runner = ask.by === 'orchestrator' ? null : ledger.runners.find(item => item.id === ask.by); return ask.by === 'orchestrator' ? { kind: 'orchestrator' } : { kind: 'runner', id: ask.by, title: runner?.title ?? '', agent: runner?.agent ?? 'claude', root: runner?.root ?? '' }; };
   const shown = (ledger, ask) => ({ id: ask.id, kind: ask.kind ?? 'question', from: asker(ledger, ask), question: ask.question, ...(ask.project && { project: ask.project }), ...(ask.kind === 'chat' && { chat: { title: ask.title, agent: ask.agent, status: ask.status } }), ...(ask.notice && { notice: ask.notice }), ...(ask.detail && { detail: ask.detail }), options: ask.options ?? [], multiple: ask.multiple === true, at: ask.at });
+  // Whether another question of `by` may be a card now.
+  const room = (ledger, by) => { const waiting = asked(ledger); return waiting.length < ASKS.open && waiting.filter(item => item.by === by).length < ASKS.perChat; };
+  // Places that freed up go to the questions in line, oldest first; one whose chat is at its own limit lets the next pass it. Returns the new cards.
+  function promote(ledger) {
+    const cards = [];
+    for (const ask of lined(ledger)) {
+      if (asked(ledger).length >= ASKS.open) break;
+      if (!room(ledger, ask.by)) continue;
+      Object.assign(ask, { state: 'open', queuedAt: ask.at, at: now() });
+      cards.push({ ...ask });
+    }
+    return cards;
+  }
+  // What the user and the windows learn of a question that became a card (the same notification as for one that came straight in).
+  async function promoted(orchId, entry, cards) {
+    if (!cards.length) return;
+    const ledger = await store.ledger(orchId);
+    for (const ask of cards) await store.journal(orchId, { kind: 'ask_promoted', ask: ask.id, by: ask.by, question: flat(ask.question, 300) });
+    host.changed(cards.map(ask => { const runner = ask.by === 'orchestrator' ? '' : ledger.runners.find(item => item.id === ask.by)?.title ?? ''; return { kind: 'needs', orchId, title: entry?.title ?? '', reason: 'question', ...(runner && { runner }), detail: flat(ask.question, 160) }; }));
+  }
   const patch = (orchId, askId, change) => store.mutate(orchId, ledger => { const ask = ledger.asks.find(item => item.id === askId); if (ask) Object.assign(ask, change); return ask ?? null; });
 
   // An answer or a closed question goes to the chat that asked. A chat in a turn that takes no message keeps it until that turn ends (onChatEvent).
@@ -80,17 +104,21 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
     return true;
   }
   async function settle(orchId, askId, change) {
+    let cards = [];
     const ask = await store.mutate(orchId, ledger => {
       const found = ledger.asks.find(item => item.id === askId);
       if (!found) throw fault('NOT_FOUND', '질문을 찾을 수 없습니다.', 404);
+      if (found.state === 'queued') throw fault('NOT_FOUND', '아직 대기 중인 질문입니다. 카드가 되면 답할 수 있습니다.', 404);
       if (found.state !== 'open') throw fault('NOT_FOUND', '이미 처리된 질문입니다.', 404);
       Object.assign(found, change, { closedAt: now(), delivered: false });
-      // What is settled is kept for a while (the board shows what was decided); the oldest go first.
-      const closed = ledger.asks.filter(item => item.state !== 'open');
+      // What is settled is kept for a while (the board shows what was decided); the oldest go first. A question in line is not settled yet.
+      const closed = ledger.asks.filter(item => item.state !== 'open' && item.state !== 'queued');
       if (closed.length > ASKS.kept) { const drop = new Set(closed.slice(0, closed.length - ASKS.kept).map(item => item.id)); ledger.asks = ledger.asks.filter(item => !drop.has(item.id) || item.id === askId); }
+      cards = promote(ledger);
       return { ...found };
     });
     await store.journal(orchId, { kind: 'ask_closed', ask: ask.id, by: ask.by, state: ask.state, question: flat(ask.question, 300), ...(ask.answer && { answer: ask.answer.map(item => flat(item, 300)) }) });
+    await promoted(orchId, await store.get(orchId), cards);
     host.changed();
     // The card is gone for the user whatever happens next: a delivery that fails now is tried again when the chat's turn ends.
     await deliver(orchId, ask).catch(() => false);
@@ -102,11 +130,12 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
     async count(orchId) { const ledger = await store.ledger(orchId); return open(ledger).length + approvals(ledger).length; },
     async list(orchId) {
       const ledger = await store.ledger(orchId);
-      return { id: orchId, rev: ledger.rev, approvals: approvals(ledger), asks: open(ledger).map(ask => shown(ledger, ask)) };
+      return { id: orchId, rev: ledger.rev, approvals: approvals(ledger), asks: open(ledger).map(ask => shown(ledger, ask)), queued: lined(ledger).length };
     },
     // The questions that are open, as an orchestrator's overview names them: its own, and by runner.
     async waiting(orchId) {
-      const asks = asked(await store.ledger(orchId));
+      // The line counts as waiting too: its asker is as much without an answer as one with a card (the orchestrator must not decide for the user). Open ones are read last, so they show first.
+      const ledger = await store.ledger(orchId), asks = [...lined(ledger), ...asked(ledger)];
       return { own: asks.filter(ask => ask.by === 'orchestrator').map(ask => ({ ask: ask.id, question: flat(ask.question, 200) })), byRunner: new Map(asks.filter(ask => ask.by !== 'orchestrator').map(ask => [ask.by, flat(ask.question, 200)])) };
     },
     // ask_user. `caller`: the chat as the server knows it (index.js reads the role from the chat's own record).
@@ -118,20 +147,29 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
       if (args.multiple !== undefined && typeof args.multiple !== 'boolean') throw fault('INVALID_INPUT', '"multiple" must be true or false.');
       const by = caller.role === 'orchestrator' ? 'orchestrator' : caller.chatId;
       let fresh = false;
-      const ask = await store.mutate(caller.orch, ledger => {
+      const { ask, place } = await store.mutate(caller.orch, ledger => {
         if (by !== 'orchestrator' && !ledger.runners.some(item => item.id === by && item.projectId === caller.projectId)) throw fault('FORBIDDEN', 'This chat is not a runner of this orchestrator.', 403);
-        const waiting = asked(ledger), same = waiting.find(item => item.by === by && item.question === question);
-        if (same) return same; // asked twice: one card
-        if (waiting.filter(item => item.by === by).length >= ASKS.perChat) throw fault('ASK_LIMIT', `${ASKS.perChat} of your questions already wait for the user. Wait for those answers first.`, 409);
-        if (waiting.length >= ASKS.open) throw fault('ASK_LIMIT', 'Too many questions already wait for the user. Wait for those answers first.', 409);
+        const line = lined(ledger), same = [...asked(ledger), ...line].find(item => item.by === by && item.question === question);
+        if (same) return { ask: same, place: same.state === 'queued' ? line.indexOf(same) + 1 : 0 }; // asked twice: one card
         const made = { id: newId(), kind: 'question', by, question, ...(args.detail?.trim() && { detail: args.detail.trim() }), ...(choices.length && { options: choices }), ...(args.multiple === true && choices.length && { multiple: true }), state: 'open', at: now() };
+        // The cards are full: the question waits in line instead of being refused. Only a full line refuses.
+        if (!room(ledger, by)) {
+          if (line.length >= ASKS.queued) throw fault('ASK_LIMIT', `${ASKS.open} questions wait for the user and ${ASKS.queued} more wait in line. Wait for the user's answers before asking more.`, 409);
+          if (line.filter(item => item.by === by).length >= ASKS.queuedPerChat) throw fault('ASK_LIMIT', `${ASKS.queuedPerChat} more of your questions already wait in line for the user. Wait for those answers first.`, 409);
+          made.state = 'queued';
+        }
         ledger.asks.push(made); fresh = true;
-        return made;
+        return { ask: made, place: made.state === 'queued' ? line.length + 1 : 0 };
       });
-      if (fresh) {
+      if (fresh && place) await store.journal(caller.orch, { kind: 'ask', ask: ask.id, by, queued: place, question: flat(question, 300) });
+      else if (fresh) {
         await store.journal(caller.orch, { kind: 'ask', ask: ask.id, by, question: flat(question, 300) });
         const runner = by === 'orchestrator' ? '' : (await store.ledger(caller.orch)).runners.find(item => item.id === by)?.title ?? '';
         host.changed([{ kind: 'needs', orchId: caller.orch, title: entry.title, reason: 'question', ...(runner && { runner }), detail: flat(question, 160) }]);
+      }
+      if (place) {
+        host.changed(); // the number of questions in line is on the board
+        return { ask: ask.id, queued: place, note: `Accepted, number ${place} in line: the user's cards are full, so your question waits and becomes a card by itself when a place frees up. Their answer arrives later as a message from the user, like any other: do not wait for it, poll, or ask again. Go on with what does not depend on the answer, or end your turn.` };
       }
       return { ask: ask.id, note: 'The user sees the question as a card. Their answer arrives later as a message from the user: do not wait for it, poll, or ask again. Go on with what does not depend on the answer, or end your turn.' };
     },
@@ -237,8 +275,9 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
     dismiss: (orchId, askId) => settle(orchId, askId, { state: 'dismissed' }),
     // A runner is retired: nobody is left to read an answer, so its questions leave the list.
     async dropRunner(orchId, runnerId) {
-      const dropped = await store.mutate(orchId, ledger => { const mine = ledger.asks.filter(ask => ask.by === runnerId && ask.state === 'open'); for (const ask of mine) Object.assign(ask, { state: 'dismissed', closedAt: now(), delivered: true }); return mine.length; });
-      if (dropped) host.changed();
+      const dropped = await store.mutate(orchId, ledger => { const mine = ledger.asks.filter(ask => ask.by === runnerId && (ask.state === 'open' || ask.state === 'queued')); for (const ask of mine) Object.assign(ask, { state: 'dismissed', closedAt: now(), delivered: true }); return { count: mine.length, cards: mine.length ? promote(ledger) : [] }; });
+      await promoted(orchId, await store.get(orchId), dropped.cards);
+      if (dropped.count) host.changed();
     },
 
     // ---- what the server tells this module ----
