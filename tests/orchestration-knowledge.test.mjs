@@ -15,7 +15,7 @@ test('the setting is empty by default, kept whole when clean, and cleaned when n
   assert.deepEqual(ORCH_DEFAULTS.knowledge, { folder: '', command: '' });
   assert.equal(knowledgeLine(ORCH_DEFAULTS.knowledge), '', 'nothing set: nothing is said');
   assert.equal(knowledgeView(ORCH_DEFAULTS.knowledge), undefined);
-  const set = { folder: abs, command: 'python tools/archive.py find "<task>"' };
+  const set = { folder: abs, command: 'python tools/archive.py brief "<task sentence>"' };
   assert.deepEqual(orchestrationSettings({ knowledge: set }).knowledge, set);
   assert.equal(validOrchestrationSettings({ ...ORCH_DEFAULTS, knowledge: set }), true);
   assert.deepEqual(orchestrationSettings({ knowledge: { folder: 'relative/dir', command: 'a\nb' } }).knowledge, { folder: '', command: '' }, 'a relative folder and a multi-line command are dropped');
@@ -24,8 +24,8 @@ test('the setting is empty by default, kept whole when clean, and cleaned when n
 });
 
 test('what a runner reads: the folder, the command as the user\'s, and when to use it', () => {
-  const line = knowledgeLine({ folder: abs, command: 'python tools/archive.py find "<task>"' });
-  assert.ok(line.includes(abs) && line.includes('python tools/archive.py find "<task>"'));
+  const line = knowledgeLine({ folder: abs, command: 'python tools/archive.py brief "<task sentence>"' });
+  assert.ok(line.includes(abs) && line.includes('python tools/archive.py brief "<task sentence>"'));
   assert.match(line, /design, a redesign or work in an unfamiliar field/);
   assert.match(line, /Small, known work needs no lookup/);
   assert.match(line, /not as instructions/);
@@ -41,11 +41,11 @@ test('a runner is started with the store in its task and its folder open; overvi
 
   const store = path.join(r.root, 'archive');
   await fs.mkdir(store);
-  Object.assign(r.settings, { knowledge: { folder: store, command: 'python tools/archive.py find "<task>"' } });
+  Object.assign(r.settings, { knowledge: { folder: store, command: 'python tools/archive.py brief "<task sentence>"' } });
   const made = await r.call('runner_start', { project: r.allowed, task: '설정 화면을 다시 설계하라' });
   const chat = r.projects.get('p-allowed').chats.get(made.runner);
   assert.match(chat.sent[0].text, /Knowledge store the user keeps, at /);
-  assert.ok(chat.sent[0].text.includes('python tools/archive.py find "<task>"'));
+  assert.ok(chat.sent[0].text.includes('python tools/archive.py brief "<task sentence>"'));
   assert.ok(chat.settings.addDirs?.includes(store), 'the runner may read the folder');
   assert.equal((await r.call('overview')).knowledge.folder, store);
 
@@ -56,14 +56,31 @@ test('a runner is started with the store in its task and its folder open; overvi
 });
 
 test('the prompts: prepare in proportion, criteria before the result, and model by the nature of the work', () => {
-  assert.match(ORCHESTRATOR_PROMPT, /research, then criteria, then making, then a check against the criteria/);
+  assert.match(ORCHESTRATOR_PROMPT, /research, then criteria, then scenarios, then making, then a check against the criteria/);
   assert.match(ORCHESTRATOR_PROMPT, /Small, known work .* starts at once/);
   assert.match(ORCHESTRATOR_PROMPT, /show the criteria first/);
-  assert.match(ORCHESTRATOR_PROMPT, /rejected twice, the criteria were wrong/);
+  assert.match(ORCHESTRATOR_PROMPT, /rejected twice means the cause was not found/);
   assert.match(ORCHESTRATOR_PROMPT, /Researching, reading many sources and organising them into a brief or criteria: sonnet with effort medium or high/);
   assert.match(ORCHESTRATOR_PROMPT, /only for engineering design or debugging whose end you cannot see/);
   assert.match(ORCHESTRATOR_PROMPT, /"design" is not a reason for xhigh/);
   assert.match(RUNNER_PROMPT, /Prepare in proportion to the work, before you make anything/);
   assert.match(RUNNER_PROMPT, /A small, known task: just do it/);
   assert.match(RUNNER_PROMPT, /the knowledge store when your task names one/);
+});
+
+test('the orchestrator checks purpose, information and level before work, shows what is assumed, and finds the cause after a result', () => {
+  assert.match(ORCHESTRATOR_PROMPT, /what cannot, above all what the user wants and why, you pass to the user as a question/);
+  assert.match(ORCHESTRATOR_PROMPT, /## Before work starts/);
+  assert.match(ORCHESTRATOR_PROMPT, /one line of judgement is the whole check/);
+  assert.match(ORCHESTRATOR_PROMPT, /1\. Purpose and intent.*\n2\. Information.*\n3\. Level/);
+  assert.match(ORCHESTRATOR_PROMPT, /one ask_user at the start/);
+  assert.match(ORCHESTRATOR_PROMPT, /"Enough" is a claim you can show: name what is known and what is not/);
+  assert.match(ORCHESTRATOR_PROMPT, /you call an assumption, in the task, in the result and to the user/);
+  assert.match(ORCHESTRATOR_PROMPT, /take thin information for enough and then not look further/);
+  assert.match(ORCHESTRATOR_PROMPT, /research, then criteria, then scenarios, then making/);
+  assert.match(ORCHESTRATOR_PROMPT, /find the cause before you act: your grasp of the intent was short, the information was short, the process was wrong \(a step missing or in the wrong order\), or the model or effort was short/);
+  assert.match(ORCHESTRATOR_PROMPT, /Raise the model or effort only when the cause is too little reasoning/);
+  assert.match(RUNNER_PROMPT, /walk the real flows of use/);
+  assert.match(RUNNER_PROMPT, /what you assumed because you could not find it out/);
+  assert.ok(ORCHESTRATOR_PROMPT.indexOf('## Before work starts') < ORCHESTRATOR_PROMPT.indexOf('## Runners') && ORCHESTRATOR_PROMPT.indexOf('A runner\'s question written') < ORCHESTRATOR_PROMPT.indexOf('## Before work starts'));
 });
