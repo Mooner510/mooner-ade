@@ -74,16 +74,42 @@ async function splitRemote(runtime, ref) {
 }
 
 // ---- state: an operation that stopped half-way (conflicts, an "edit" stop) ----
+// The git directory from `.git` itself, so a log read does not spend a process on `rev-parse --git-dir`. A worktree's
+// `.git` is a file (`gitdir: …`). Anything else falls back to git.
 async function gitDir(runtime) {
+  const dot = path.join(runtime.workspace.root, '.git');
+  const entry = await fs.stat(dot).catch(() => null);
+  if (entry?.isDirectory()) return dot;
+  if (entry?.isFile()) {
+    const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(await fs.readFile(dot, 'utf8').catch(() => ''))?.[1];
+    if (pointer) {
+      const dir = path.resolve(runtime.workspace.root, pointer);
+      if ((await fs.stat(dir).catch(() => null))?.isDirectory()) return dir;
+    }
+  }
   const dir = (await git(runtime, ['rev-parse', '--git-dir'])).stdout.trim();
   return path.resolve(runtime.workspace.root, dir);
 }
+// HEAD from the file: `ref: refs/heads/…` or a detached hash. The commit hash of a symbolic ref comes from for-each-ref.
+async function readHead(runtime) {
+  const text = (await fs.readFile(path.join(await gitDir(runtime), 'HEAD'), 'utf8').catch(() => '')).trim();
+  const symbolic = /^ref:\s*(\S+)/.exec(text);
+  if (!symbolic) return { sha: /^[0-9a-f]{4,64}$/i.test(text) ? text.toLowerCase() : null, branch: null, ref: null };
+  const ref = symbolic[1];
+  return { sha: null, branch: ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null, ref };
+}
+const shaOfRef = (output, refname) => {
+  for (const line of output.split('\n')) if (line.startsWith(`${refname}${SEP}`)) return line.split(SEP)[1] || null;
+  return null;
+};
 export async function repoState(runtime) {
   const dir = await gitDir(runtime);
   const has = name => fs.stat(path.join(dir, name)).then(() => true, () => false);
-  const op = (await has('rebase-merge')) || (await has('rebase-apply')) ? 'rebase' : await has('MERGE_HEAD') ? 'merge' : await has('CHERRY_PICK_HEAD') ? 'cherry-pick' : await has('REVERT_HEAD') ? 'revert' : null;
+  const [rebaseMerge, rebaseApply, merge, cherry, revert] = await Promise.all([has('rebase-merge'), has('rebase-apply'), has('MERGE_HEAD'), has('CHERRY_PICK_HEAD'), has('REVERT_HEAD')]);
+  const op = rebaseMerge || rebaseApply ? 'rebase' : merge ? 'merge' : cherry ? 'cherry-pick' : revert ? 'revert' : null;
   // The index lists its unmerged entries (`<mode> <object> <stage>\t<path>`) without comparing every tracked file to the working tree as `git diff` does; this runs on each poll of the graph.
-  const unmerged = await git(runtime, ['ls-files', '-u', '-z'], { ok: false });
+  // A stash can leave conflicts with no operation in progress, so this is not skipped when `op` is null. --no-optional-locks keeps the read from rewriting the index, which the watcher would report as a new change.
+  const unmerged = await git(runtime, ['--no-optional-locks', 'ls-files', '-u', '-z'], { ok: false });
   const conflicts = unmerged.exitCode === 0 ? [...new Set(unmerged.stdout.split('\0').filter(Boolean).map(entry => entry.slice(entry.indexOf('\t') + 1)))] : [];
   let onto = '';
   if (op === 'rebase') {
@@ -127,26 +153,37 @@ export function parseLog(output) {
   return commits;
 }
 // The whole graph is read again only when a ref or HEAD moved (or the limit changed): the client sends the signature it holds.
+// HEAD and the git directory come from files, and the identity queries run beside `git log`, so opening the graph is two
+// rounds of git instead of a chain of rev-parse, symbolic-ref, config and remote.
 export async function readLog(runtime, input = {}) {
   const limit = Number.isSafeInteger(input.limit) ? Math.max(100, Math.min(LOG_LIMIT_MAX, input.limit)) : 5000;
-  const [refsResult, head] = await Promise.all([git(runtime, ['for-each-ref', `--format=%(refname)%1f%(objectname)%1f%(*objectname)%1f%(upstream)%1f%(upstream:track,nobracket)%1f%(HEAD)`, 'refs/heads', 'refs/remotes', 'refs/tags']), headHash(runtime)]);
+  const [refsResult, state, headInfo] = await Promise.all([
+    git(runtime, ['for-each-ref', `--format=%(refname)%1f%(objectname)%1f%(*objectname)%1f%(upstream)%1f%(upstream:track,nobracket)%1f%(HEAD)`, 'refs/heads', 'refs/remotes', 'refs/tags']),
+    repoState(runtime),
+    readHead(runtime)
+  ]);
   const refsOutput = refsResult.stdout;
-  const [branch, state] = await Promise.all([head || refsOutput ? currentBranchName(runtime) : null, repoState(runtime)]);
+  const head = headInfo.sha ?? (headInfo.ref ? shaOfRef(refsOutput, headInfo.ref) : null);
+  const branch = headInfo.branch;
   const signature = createHash('sha1').update(`${limit}\n${head}\n${branch}\n${refsOutput}`).digest('hex');
   if (input.signature === signature) return { unchanged: true, signature, state };
   const refs = parseRefs(refsOutput);
-  let commits = [];
-  if (head || refs.length) {
-    const output = await git(runtime, ['log', '--date-order', `-n${limit}`, `--format=${LOG_FORMAT}`, '--branches', '--remotes', '--tags', ...(head ? ['HEAD'] : []), '--'], { max: 256 * 1024 * 1024 });
-    commits = parseLog(output.stdout);
-  }
-  const [name, email] = await Promise.all(['user.name', 'user.email'].map(key => git(runtime, ['config', '--get', key], { ok: false }).then(result => result.stdout.trim())));
+  const commitsPromise = head || refs.length
+    ? git(runtime, ['--no-optional-locks', 'log', '--no-show-signature', '--no-notes', '--date-order', `-n${limit}`, `--format=${LOG_FORMAT}`, '--branches', '--remotes', '--tags', ...(head ? ['HEAD'] : []), '--'], { max: 256 * 1024 * 1024 }).then(result => parseLog(result.stdout))
+    : Promise.resolve([]);
+  const [commits, name, email, urlResult, remoteNames] = await Promise.all([
+    commitsPromise,
+    git(runtime, ['config', '--get', 'user.name'], { ok: false }).then(result => result.stdout.trim()),
+    git(runtime, ['config', '--get', 'user.email'], { ok: false }).then(result => result.stdout.trim()),
+    git(runtime, ['config', '--get-regexp', '^remote\\..*\\.url$'], { ok: false }),
+    remotes(runtime)
+  ]);
   const urls = {};
-  for (const line of (await git(runtime, ['config', '--get-regexp', '^remote\\..*\\.url$'], { ok: false })).stdout.split('\n')) {
+  for (const line of urlResult.stdout.split('\n')) {
     const match = /^remote\.(.+)\.url (.+)$/.exec(line.trim());
     if (match) urls[match[1]] = match[2];
   }
-  return { signature, head: { sha: head, branch }, refs, commits, truncated: commits.length >= limit, limit, state, me: { name, email }, remotes: await remotes(runtime), urls };
+  return { signature, head: { sha: head, branch }, refs, commits, truncated: commits.length >= limit, limit, state, me: { name, email }, remotes: remoteNames, urls };
 }
 
 // Commits that touch any of the paths (the log's path filter), from the same starting points as the graph.
