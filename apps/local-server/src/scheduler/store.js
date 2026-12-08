@@ -16,6 +16,7 @@ import { clean, LIMITS } from './model.js';
 import { cleanSchedule, SCHEDULE_LIMITS } from './schedule.js';
 import { cleanPlacement, PLACEMENT_LIMITS } from './placements.js';
 import { plainText, workflowLoop } from './workflow.js';
+import { callError, canCall, commandRefs, flatten } from './tree.js';
 import { josa } from './josa.js';
 
 export const RETENTION = { runs: 200, outputBytes: 1024 * 1024 };
@@ -37,18 +38,28 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
   };
   // A broken entry (edited by hand, from a newer version) is dropped rather than stopping the rest.
   const commands = async () => cache.commands ??= (await read(file('commands.json'), [])).flatMap(item => { try { return [clean(item, { previous: item, now: item.updatedAt })]; } catch { return []; } });
+  const placed = async () => flatten(await commands());
+  const every = async () => (await placed()).map(item => item.command);
+  const sortTree = list => [...list].sort((a, b) => a.order - b.order || a.createdAt - b.createdAt).map(item => item.children?.length ? { ...item, children: sortTree(item.children) } : item);
   const state = async () => cache.state ??= { chats: {}, schedules: {}, ...await read(file('state.json'), {}) };
   const schedules = async () => {
     if (cache.schedules) return cache.schedules;
-    const known = new Map((await commands()).map(item => [item.id, item]));
+    const known = new Map((await every()).map(item => [item.id, item]));
     return cache.schedules = (await read(file('schedules.json'), [])).flatMap(item => { try { return [cleanSchedule(item, { previous: item, command: known.get(item?.commandId), now: item.updatedAt })]; } catch { return []; } });
   };
   const placements = async () => cache.placements ??= (await read(file('placements.json'), [])).flatMap(item => { try { return [cleanPlacement(item, { previous: item })]; } catch { return []; } });
   const need = async id => {
-    const found = (await commands()).find(item => item.id === id);
+    const found = (await every()).find(item => item.id === id);
     if (!found) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404);
     return found;
   };
+  // `made` replaces an existing Command in place, or is appended under `parentId` (null: the top list).
+  const place = (list, made, previousId, parentId) => {
+    if (previousId) return list.map(item => item.id === previousId ? made : item.children?.length ? { ...item, children: place(item.children, made, previousId, parentId) } : item);
+    if (!parentId) return [...list, made];
+    return list.map(item => item.id === parentId ? { ...item, children: [...(item.children ?? []), made] } : item.children?.length ? { ...item, children: place(item.children, made, previousId, parentId) } : item);
+  };
+  const drop = (list, id) => list.filter(item => item.id !== id).map(item => item.children?.length ? { ...item, children: drop(item.children, id) } : item);
   const runsFile = commandId => file('runs', `${commandId}.jsonl`);
   // A run's lines folded into what it is now, oldest first.
   async function runsOf(commandId) {
@@ -81,39 +92,70 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
   return {
     root,
     retention,
-    list: async () => [...await commands()].sort((a, b) => a.order - b.order || a.createdAt - b.createdAt),
-    get: async id => (await commands()).find(item => item.id === id) ?? null,
+    // The top list, each Command carrying its sub-commands. `all` is every Command in the tree.
+    list: async () => sortTree(await commands()),
+    all: every,
+    get: async id => (await every()).find(item => item.id === id) ?? null,
+    // The Command and every Command stored inside it, outermost first. Missing: NOT_FOUND.
+    subtree: async id => {
+      const node = (await placed()).find(item => item.command.id === id);
+      if (!node) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404);
+      return flatten([node.command]).map(item => item.command.id);
+    },
+    // Whether `callerId` may run `targetId` (tree.js). A person running one from a button is not this check.
+    allows: async (callerId, targetId) => canCall(await placed(), callerId, targetId),
     // `by`: 'user' (the window, a remote device), 'agent' (an MCP tool), 'plugin'. Returns the stored Command.
+    // `parentId` on a new Command stores it inside that Command. A Command already stored keeps its parent.
     upsert: (input, { by = 'user' } = {}) => write(async () => {
-      const list = await commands(), previous = typeof input?.id === 'string' ? list.find(item => item.id === input.id) ?? null : null;
-      if (!previous && list.length >= LIMITS.commands) throw fault('SCHED_LIMIT', `Command는 ${LIMITS.commands}개까지 만들 수 있습니다.`, 409);
-      const made = clean(input, { by, previous, newId, now: now() });
-      if (made.kind === 'workflow') {
-        const known = new Set(list.map(item => item.id));
-        const missing = made.workflow.nodes.find(node => node.type === 'command' && !known.has(node.commandId));
-        if (missing) throw fault('INVALID_INPUT', `단계 "${missing.name}"${josa(missing.name, '이/가')} 실행할 Command가 없습니다.`);
-        const loop = workflowLoop(made, list);
-        if (loop) throw fault('INVALID_INPUT', `워크플로가 자기 자신을 실행하게 됩니다: ${loop.join(' → ')}`);
+      const list = await commands(), flat = flatten(list);
+      const previousNode = typeof input?.id === 'string' ? flat.find(item => item.command.id === input.id) ?? null : null;
+      const previous = previousNode?.command ?? null;
+      if (!previous && flat.length >= LIMITS.commands) throw fault('SCHED_LIMIT', `Command는 ${LIMITS.commands}개까지 만들 수 있습니다.`, 409);
+      const asked = typeof input?.parentId === 'string' ? input.parentId : '';
+      const parentId = previousNode ? (previousNode.parent?.id ?? '') : asked;
+      if (previousNode && asked && asked !== (previousNode.parent?.id ?? '')) throw fault('INVALID_INPUT', '하위 Command의 부모는 바꿀 수 없습니다.');
+      const parent = parentId ? flat.find(item => item.command.id === parentId) ?? null : null;
+      if (parentId && !parent) throw fault('NOT_FOUND', '상위 Command를 찾을 수 없습니다.', 404);
+      if (parent && parent.depth + 1 >= LIMITS.depth) throw fault('INVALID_INPUT', `Command는 맨 위부터 ${LIMITS.depth}단계까지 둘 수 있습니다.`);
+      const made = clean(input, { by, previous, newId, now: now(), depth: parent ? parent.depth + 1 : 0 });
+      if (!previous && flat.some(item => item.command.id === made.id)) throw fault('INVALID_INPUT', '같은 id의 Command가 이미 있습니다.');
+      const next = place(list, made, previous?.id ?? '', parentId);
+      const again = flatten(next);
+      if (new Set(again.map(item => item.command.id)).size !== again.length) throw fault('INVALID_INPUT', 'Command id가 겹칩니다.');
+      if (again.length > LIMITS.commands) throw fault('SCHED_LIMIT', `Command는 ${LIMITS.commands}개까지 만들 수 있습니다.`, 409);
+      for (const item of again) {
+        const denied = callError(again, item.command);
+        if (denied) throw denied;
+        if (item.command.kind === 'workflow') {
+          const loop = workflowLoop(item.command, again.map(entry => entry.command));
+          if (loop) throw fault('INVALID_INPUT', `워크플로가 자기 자신을 실행하게 됩니다: ${loop.join(' → ')}`);
+        }
       }
-      const next = previous ? list.map(item => item.id === made.id ? made : item) : [...list, made];
       await save(file('commands.json'), next); cache.commands = next;
       return made;
     }),
     remove: (id, { by = 'user' } = {}) => write(async () => {
       const found = await need(id);
-      if (by === 'agent' && found.chat?.mode === 'bypass') throw fault('FORBIDDEN', 'Bypass 모드인 Command는 사용자만 지울 수 있습니다.', 403);
-      const user = (await commands()).find(item => item.kind === 'workflow' && item.id !== id && item.workflow.nodes.some(node => node.type === 'command' && node.commandId === id));
-      if (user) throw fault('SCHED_IN_USE', `워크플로 "${user.name}"${josa(user.name, '이/가')} 이 Command를 씁니다. 그 단계를 먼저 빼세요.`, 409);
-      const next = (await commands()).filter(item => item.id !== id);
+      const subtree = new Set(flatten([found]).map(item => item.command.id));
+      if (by === 'agent' && flatten([found]).some(item => item.command.chat?.mode === 'bypass')) throw fault('FORBIDDEN', 'Bypass 모드인 Command는 사용자만 지울 수 있습니다.', 403);
+      const user = (await placed()).find(item => !subtree.has(item.command.id) && item.command.kind === 'workflow' && commandRefs(item.command).some(ref => subtree.has(ref)));
+      if (user) throw fault('SCHED_IN_USE', `워크플로 "${user.command.name}"${josa(user.command.name, '이/가')} 이 Command를 씁니다. 그 단계를 먼저 빼세요.`, 409);
+      const next = drop(await commands(), id);
       await save(file('commands.json'), next); cache.commands = next;
-      const gone = (await schedules()).filter(item => item.commandId === id);
-      if (gone.length) { const kept = (await schedules()).filter(item => item.commandId !== id); await save(file('schedules.json'), kept); cache.schedules = kept; }
-      const placed = await placements();
-      if (placed.some(item => item.kind === 'command' && item.ref === id)) { const kept = placed.filter(item => !(item.kind === 'command' && item.ref === id)); await save(file('placements.json'), kept); cache.placements = kept; }
-      cache.runs.delete(id);
-      await fs.rm(runsFile(id), { force: true }); await fs.rm(file('runs', id), { recursive: true, force: true });
+      const gone = (await schedules()).filter(item => subtree.has(item.commandId));
+      if (gone.length) { const kept = (await schedules()).filter(item => !subtree.has(item.commandId)); await save(file('schedules.json'), kept); cache.schedules = kept; }
+      const buttons = await placements();
+      if (buttons.some(item => item.kind === 'command' && subtree.has(item.ref))) { const kept = buttons.filter(item => !(item.kind === 'command' && subtree.has(item.ref))); await save(file('placements.json'), kept); cache.placements = kept; }
+      for (const commandId of subtree) {
+        cache.runs.delete(commandId);
+        await fs.rm(runsFile(commandId), { force: true }); await fs.rm(file('runs', commandId), { recursive: true, force: true });
+      }
       const current = await state();
-      if (current.chats[id] || gone.length) { delete current.chats[id]; for (const item of gone) delete current.schedules[item.id]; await save(file('state.json'), current); }
+      if ([...subtree].some(commandId => current.chats[commandId]) || gone.length) {
+        for (const commandId of subtree) delete current.chats[commandId];
+        for (const item of gone) delete current.schedules[item.id];
+        await save(file('state.json'), current);
+      }
       return found;
     }),
     reorder: ids => write(async () => {
@@ -127,7 +169,7 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
     upsertSchedule: (input, { by = 'user', resetCount = false } = {}) => write(async () => {
       const list = await schedules(), previous = typeof input?.id === 'string' ? list.find(item => item.id === input.id) ?? null : null;
       if (!previous && list.length >= SCHEDULE_LIMITS.schedules) throw fault('SCHED_LIMIT', `스케줄은 ${SCHEDULE_LIMITS.schedules}개까지 만들 수 있습니다.`, 409);
-      const command = (await commands()).find(item => item.id === (previous?.commandId ?? input?.commandId));
+      const command = (await every()).find(item => item.id === (previous?.commandId ?? input?.commandId));
       if (by === 'agent' && previous && command?.chat?.mode === 'bypass') throw fault('FORBIDDEN', 'Bypass 모드인 Command의 스케줄은 사용자만 바꿀 수 있습니다.', 403);
       const made = cleanSchedule(input, { by, previous, command, newId, now: now() });
       const next = previous ? list.map(item => item.id === made.id ? made : item) : [...list, made];
@@ -140,7 +182,7 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
     removeSchedule: (id, { by = 'user' } = {}) => write(async () => {
       const list = await schedules(), found = list.find(item => item.id === id);
       if (!found) throw fault('NOT_FOUND', '스케줄을 찾을 수 없습니다.', 404);
-      const command = (await commands()).find(item => item.id === found.commandId);
+      const command = (await every()).find(item => item.id === found.commandId);
       if (by === 'agent' && command?.chat?.mode === 'bypass') throw fault('FORBIDDEN', 'Bypass 모드인 Command의 스케줄은 사용자만 지울 수 있습니다.', 403);
       const next = list.filter(item => item.id !== id);
       await save(file('schedules.json'), next); cache.schedules = next;

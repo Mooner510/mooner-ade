@@ -129,7 +129,7 @@ export function workflowWarnings(flow: Workflow): string[] {
 }
 
 // ---- conditions, as a form ----
-function ConditionEditor({ value, onChange, steps, commands, depth = 0 }: { value: Condition; onChange(value: Condition): void; steps: string[]; commands: Command[]; depth?: number }) {
+function ConditionEditor({ value, onChange, steps, commands, callable, depth = 0 }: { value: Condition; onChange(value: Condition): void; steps: string[]; commands: Command[]; callable?: ReadonlySet<string>; depth?: number }) {
   const put = (index: number, item: CondItem | Condition) => onChange({ ...value, items: value.items.map((entry, at) => at === index ? item : entry) });
   const drop = (index: number) => onChange({ ...value, items: value.items.filter((_, at) => at !== index) });
   return <div className="wf-cond" data-depth={depth}>
@@ -137,15 +137,15 @@ function ConditionEditor({ value, onChange, steps, commands, depth = 0 }: { valu
       <div className="sched-presets" role="group" aria-label="조건 묶음 방식">{(['and', 'or'] as const).map(mode => <button key={mode} type="button" aria-pressed={value.mode === mode} onClick={() => onChange({ ...value, mode })}>{mode === 'and' ? '모두 맞으면' : '하나라도 맞으면'}</button>)}</div>
     </div>
     {value.items.map((item, index) => 'items' in item
-      ? <div key={index} className="wf-cond-group"><ConditionEditor value={item} onChange={next => put(index, next)} steps={steps} commands={commands} depth={depth + 1} /><IconButton icon="trash" label="묶음 빼기" onClick={() => drop(index)} /></div>
-      : <CondRow key={index} item={item} onChange={next => put(index, next)} onRemove={() => drop(index)} steps={steps} commands={commands} />)}
+      ? <div key={index} className="wf-cond-group"><ConditionEditor value={item} onChange={next => put(index, next)} steps={steps} commands={commands} callable={callable} depth={depth + 1} /><IconButton icon="trash" label="묶음 빼기" onClick={() => drop(index)} /></div>
+      : <CondRow key={index} item={item} onChange={next => put(index, next)} onRemove={() => drop(index)} steps={steps} commands={commands} callable={callable} />)}
     <div className="wf-cond-add">
       <button type="button" className="set-btn" onClick={() => onChange({ ...value, items: [...value.items, { subject: steps.length ? 'step.status' : 'var', op: 'eq', ...(steps.length ? { step: steps[steps.length - 1], value: 'done' } : { var: '', value: '' }) }] })}><Icon name="plus" size={13} />조건</button>
       {depth < 2 && <button type="button" className="set-btn" onClick={() => onChange({ ...value, items: [...value.items, { mode: value.mode === 'and' ? 'or' : 'and', items: [] }] })}><Icon name="plus" size={13} />묶음</button>}
     </div>
   </div>;
 }
-function CondRow({ item, onChange, onRemove, steps, commands }: { item: CondItem; onChange(item: CondItem): void; onRemove(): void; steps: string[]; commands: Command[] }) {
+function CondRow({ item, onChange, onRemove, steps, commands, callable }: { item: CondItem; onChange(item: CondItem): void; onRemove(): void; steps: string[]; commands: Command[]; callable?: ReadonlySet<string> }) {
   const set = (change: Partial<CondItem>) => onChange({ ...item, ...change });
   const yesNo = YES_NO.includes(item.subject);
   const subject = (next: string) => {
@@ -161,7 +161,7 @@ function CondRow({ item, onChange, onRemove, steps, commands }: { item: CondItem
     {item.subject.startsWith('step.') && <Dropdown label="단계" value={item.step ?? ''} options={steps.length ? steps.map(name => ({ value: name, label: name })) : [{ value: '', label: '단계 없음' }]} onChange={step => set({ step })} />}
     {item.subject === 'step.json' && <input type="text" aria-label="JSON 경로" placeholder="data.items[0].id" value={item.path ?? ''} onChange={event => set({ path: event.target.value })} />}
     {item.subject === 'var' && <input type="text" aria-label="변수 이름" placeholder="변수" value={item.var ?? ''} onChange={event => set({ var: event.target.value })} />}
-    {item.subject === 'service.on' && <Dropdown label="지속 실행" value={item.commandId ?? ''} options={[{ value: '', label: '고르세요' }, ...commands.filter(command => command.kind === 'service').map(command => ({ value: command.id, label: command.name }))]} onChange={commandId => set({ commandId })} />}
+    {item.subject === 'service.on' && <Dropdown label="지속 실행" value={item.commandId ?? ''} options={[{ value: '', label: '고르세요' }, ...commands.filter(command => command.kind === 'service' && (!callable || callable.has(command.id) || command.id === item.commandId)).map(command => ({ value: command.id, label: command.name }))]} onChange={commandId => set({ commandId })} />}
     {item.subject === 'port.open' && <><input type="text" aria-label="호스트" className="wf-short" value={item.host ?? '127.0.0.1'} onChange={event => set({ host: event.target.value })} /><input type="number" aria-label="포트" className="wf-short" min={1} max={65535} value={item.port ?? ''} onChange={event => set({ port: Number(event.target.value) })} /></>}
     {item.subject === 'file.exists' && <input type="text" aria-label="파일 경로" placeholder="/절대/경로" value={item.file ?? ''} onChange={event => set({ file: event.target.value })} />}
     {yesNo ? <Dropdown label="비교" value={item.op} options={[{ value: 'true', label: '예' }, { value: 'false', label: '아니오' }]} onChange={op => set({ op })} />
@@ -180,13 +180,13 @@ function Field({ label, children }: { label: string; children: ReactNode }) { re
 function NumberField({ label, value, onChange, min = 0, max }: { label: string; value: number | undefined; onChange(value: number): void; min?: number; max: number }) {
   return <Field label={label}><input type="number" aria-label={label} min={min} max={max} value={value ?? ''} onChange={event => onChange(Math.min(max, Math.max(min, Number(event.target.value) || 0)))} /></Field>;
 }
-function NodeForm({ node, onChange, steps, commands, self }: { node: WfNode; onChange(node: WfNode): void; steps: string[]; commands: Command[]; self?: string }) {
+function NodeForm({ node, onChange, steps, commands, callable, self }: { node: WfNode; onChange(node: WfNode): void; steps: string[]; commands: Command[]; callable?: ReadonlySet<string>; self?: string }) {
   const set = (change: Partial<WfNode>) => onChange({ ...node, ...change });
   const target = commands.find(item => item.id === node.commandId);
   return <div className="wf-form">
     <Field label="표시 이름"><input type="text" aria-label="표시 이름" maxLength={60} value={node.label} placeholder={node.type === 'command' ? node.name : META[node.type].label} onChange={event => set({ label: event.target.value })} /></Field>
     {node.type === 'command' && <>
-      <Field label="실행할 Command"><Dropdown label="실행할 Command" value={node.commandId ?? ''} options={[{ value: '', label: '고르세요' }, ...commands.filter(item => item.id !== self).map(item => ({ value: item.id, label: item.name, icon: KIND_ICON[item.kind] }))]} onChange={commandId => set({ commandId })} /></Field>
+      <Field label="실행할 Command"><Dropdown label="실행할 Command" value={node.commandId ?? ''} options={[{ value: '', label: '고르세요' }, ...commands.filter(item => item.id !== self && (!callable || callable.has(item.id) || item.id === node.commandId)).map(item => ({ value: item.id, label: item.name, icon: KIND_ICON[item.kind] }))]} onChange={commandId => set({ commandId })} /></Field>
       <Field label="단계 이름 (값 전달용)"><input type="text" aria-label="단계 이름" maxLength={40} value={node.name ?? ''} aria-invalid={!STEP_NAME.test(node.name ?? '') || undefined} onChange={event => set({ name: event.target.value })} /></Field>
       <small className="wf-hint">다음 단계에서 <code>{`\${steps.${node.name || '이름'}.output}`}</code>, 셸에서는 <code>{`ADE_STEP_${(node.name || '이름').toUpperCase()}_OUTPUT`}</code>로 읽습니다.</small>
       {target?.kind === 'service' && <Field label="동작"><Dropdown label="동작" value={node.action ?? 'on'} options={[{ value: 'on', label: '켜기' }, { value: 'off', label: '끄기' }]} onChange={action => set({ action: action as 'on' | 'off' })} /></Field>}
@@ -197,7 +197,7 @@ function NodeForm({ node, onChange, steps, commands, self }: { node: WfNode; onC
       {(node.mode ?? 'delay') === 'delay' && <NumberField label="대기 시간(초)" value={node.delaySec ?? 60} min={1} max={604800} onChange={delaySec => set({ delaySec })} />}
       {node.mode === 'until' && <Field label="시각"><input type="time" aria-label="시각" value={node.at ?? ''} onChange={event => set({ at: event.target.value })} /></Field>}
       {node.mode === 'condition' && <>
-        <ConditionEditor value={node.condition ?? { mode: 'and', items: [] }} onChange={condition => set({ condition })} steps={steps} commands={commands} />
+        <ConditionEditor value={node.condition ?? { mode: 'and', items: [] }} onChange={condition => set({ condition })} steps={steps} commands={commands} callable={callable} />
         <div className="wf-pair"><NumberField label="확인 간격(초)" value={node.intervalSec ?? 10} min={1} max={3600} onChange={intervalSec => set({ intervalSec })} /><NumberField label="제한 시간(초, 0은 없음)" value={node.timeoutSec ?? 600} max={604800} onChange={timeoutSec => set({ timeoutSec })} /></div>
       </>}
     </>}
@@ -205,7 +205,7 @@ function NodeForm({ node, onChange, steps, commands, self }: { node: WfNode; onC
       {(node.branches ?? []).map((branch, index) => <div key={branch.id} className="wf-branch">
         <div className="wf-branch-head"><input type="text" aria-label="갈래 이름" maxLength={40} value={branch.label} onChange={event => set({ branches: node.branches!.map(item => item.id === branch.id ? { ...item, label: event.target.value } : item) })} />
           {node.branches!.length > 1 && <IconButton icon="trash" label="갈래 빼기" onClick={() => set({ branches: node.branches!.filter(item => item.id !== branch.id) })} />}</div>
-        <ConditionEditor value={branch.condition} onChange={condition => set({ branches: node.branches!.map(item => item.id === branch.id ? { ...item, condition } : item) })} steps={steps} commands={commands} />
+        <ConditionEditor value={branch.condition} onChange={condition => set({ branches: node.branches!.map(item => item.id === branch.id ? { ...item, condition } : item) })} steps={steps} commands={commands} callable={callable} />
         {index === node.branches!.length - 1 && null}
       </div>)}
       <button type="button" className="set-btn" disabled={(node.branches?.length ?? 0) >= 10} onClick={() => { const used = new Set(node.branches?.map(item => item.id)); let n = 1; while (used.has(`b${n}`)) n++; set({ branches: [...(node.branches ?? []), { id: `b${n}`, label: `갈래 ${n}`, condition: { mode: 'and', items: [] } }] }); }}><Icon name="plus" size={13} />갈래</button>
@@ -247,11 +247,11 @@ function blankNode(type: WfType, at: { x: number; y: number }, steps: string[]):
   return node;
 }
 
-type EditorProps = { workflow: Workflow; commands: Command[]; self?: string; name: string; onDone(workflow: Workflow): void; onClose(): void };
+type EditorProps = { workflow: Workflow; commands: Command[]; callable?: ReadonlySet<string>; self?: string; name: string; onDone(workflow: Workflow): void; onClose(): void };
 export function WorkflowEditor(props: EditorProps) {
   return <Modal className="wf-modal" labelledBy="wf-title" onClose={props.onClose}><ReactFlowProvider><Editor {...props} /></ReactFlowProvider></Modal>;
 }
-function Editor({ workflow, commands, self, name, onDone, onClose }: EditorProps) {
+function Editor({ workflow, commands, callable, self, name, onDone, onClose }: EditorProps) {
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNodeT>(workflow.nodes.map(node => nodeOf(node)));
   const [edges, setEdges, onEdgesChange] = useEdgesState<FlowEdge>(workflow.edges.map(edgeOf));
   const [vars, setVars] = useState(workflow.vars), [timeoutSec, setTimeoutSec] = useState(workflow.timeoutSec);
@@ -312,7 +312,7 @@ function Editor({ workflow, commands, self, name, onDone, onClose }: EditorProps
       <aside className="wf-inspector" aria-label="고른 것">
         {selectedNode ? <>
           <h3><Icon name={META[selectedNode.data.node.type].icon} size={14} />{META[selectedNode.data.node.type].label}{selectedNode.data.node.type !== 'start' && <><span className="spacer" /><IconButton icon="trash" label="노드 지우기" onClick={() => { setNodes(list => list.filter(item => item.id !== selectedNode.id)); setEdges(list => list.filter(item => item.source !== selectedNode.id && item.target !== selectedNode.id)); }} /></>}</h3>
-          <NodeForm key={selectedNode.id} node={selectedNode.data.node} onChange={putNode} steps={steps.filter(item => item !== selectedNode.data.node.name)} commands={commands} self={self} />
+          <NodeForm key={selectedNode.id} node={selectedNode.data.node} onChange={putNode} steps={steps.filter(item => item !== selectedNode.data.node.name)} commands={commands} callable={callable} self={self} />
         </> : selectedEdge ? <>
           <h3><Icon name="arrowRight" size={14} />연결<span className="spacer" /><IconButton icon="trash" label="연결 지우기" onClick={() => setEdges(list => list.filter(item => item.id !== selectedEdge.id))} /></h3>
           <div className="wf-form">

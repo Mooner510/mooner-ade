@@ -34,6 +34,8 @@ export type Command = {
   ade?: { project: string; steps: AdeStep[] };
   chat?: ChatSpec;
   workflow?: Workflow;
+  // Commands kept inside this one (server tree.js). The top list is depth 0; these are the next depth.
+  children?: Command[];
 };
 // What an AI chat run reported (the server's result.js): an action runs a Command, or a script or a prompt the AI wrote, once a person presses it.
 export type Outcome = 'done' | 'failed' | 'attention';
@@ -109,6 +111,37 @@ export function useRunChanges(listener: (commandId: string) => void) {
 
 // Global Commands everywhere; a project's only where that project is (`roots`: the projects open here, or the one a bar belongs to).
 export const visibleIn = (command: Command, roots: readonly string[]) => command.scope.type === 'global' || roots.includes(command.scope.root);
+
+// The tree as a flat index (server tree.js): depth 0 is the top list. A Command may run every depth-0 Command, every
+// Command at its own depth, every Command inside itself, and its parent one step up.
+export type Placed = { command: Command; parent: Command | null; depth: number };
+export function flattenCommands(commands: Command[], parent: Command | null = null, depth = 0, out: Placed[] = []): Placed[] {
+  for (const command of commands) {
+    out.push({ command, parent, depth });
+    if (command.children?.length) flattenCommands(command.children, command, depth + 1, out);
+  }
+  return out;
+}
+export function canCallCommand(flat: Placed[], callerId: string, targetId: string) {
+  const caller = flat.find(item => item.command.id === callerId), target = flat.find(item => item.command.id === targetId);
+  if (!caller || !target) return false;
+  if (target.depth === 0 || target.depth === caller.depth) return true;
+  for (let above = target.parent; above; above = flat.find(item => item.command.id === above.id)?.parent ?? null) if (above.id === caller.command.id) return true;
+  return caller.parent?.id === target.command.id;
+}
+// What a Command that is being edited (or, with only `parentId`, one that is about to be created there) may run.
+export function callableCommands(commands: Command[], self: { id?: string; parentId?: string }) {
+  const flat = flattenCommands(commands);
+  const node = self.id ? flat.find(item => item.command.id === self.id) : undefined;
+  const parentNode = node ? flat.find(item => item.command.id === node.parent?.id) : self.parentId ? flat.find(item => item.command.id === self.parentId) : undefined;
+  const depth = node ? node.depth : parentNode ? parentNode.depth + 1 : 0;
+  return flat.filter(item => {
+    if (self.id && item.command.id === self.id) return false;
+    if (item.depth === 0 || item.depth === depth) return true;
+    if (node) for (let above = item.parent; above; above = flat.find(entry => entry.command.id === above.id)?.parent ?? null) if (above.id === node.command.id) return true;
+    return parentNode?.command.id === item.command.id;
+  }).map(item => item.command);
+}
 
 export const KIND_LABEL: Record<SchedKind, string> = { shell: '셸 1회', service: '지속 실행', ade: 'ADE 기능', chat: 'AI 채팅', workflow: '워크플로' };
 export const KIND_ICON = { shell: 'terminal', service: 'sync', ade: 'tool', chat: 'chat', workflow: 'graph' } as const;

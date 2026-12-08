@@ -20,7 +20,7 @@ export const AGENTS = ['claude', 'codex', 'cursor'];
 export const MODES = ['plan', 'ask', 'auto', 'bypass'];
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const BUILTIN_SERVERS = ['ade_control', 'agent_bus'];
-export const LIMITS = { commands: 200, steps: 30, env: 40, args: 40, script: 100_000, prompt: 50_000, name: 60, text: 300, notes: 4000 };
+export const LIMITS = { commands: 200, steps: 30, env: 40, args: 40, script: 100_000, prompt: 50_000, name: 60, text: 300, notes: 4000, depth: 8 };
 const ID = /^[A-Za-z0-9-]{8,64}$/;
 const MODEL = { claude: /^[\w.\[\]-]{1,100}$/, codex: /^[\w.\[\]-]{1,100}$/, cursor: /^[\w.\[\],=:-]{1,200}$/ };
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
@@ -121,7 +121,8 @@ function notice(value) {
   return { confirm: bool(input.confirm), confirmText: line(input.confirmText, LIMITS.text), notify: bool(input.notify), notifyText: line(input.notifyText, LIMITS.text) };
 }
 
-export function clean(input, { by = 'user', previous = null, newId, now = Date.now() } = {}) {
+export function clean(input, { by = 'user', previous = null, newId, now = Date.now(), depth = 0 } = {}) {
+  if (depth >= LIMITS.depth) throw bad(`Command는 맨 위부터 ${LIMITS.depth}단계까지 둘 수 있습니다.`);
   const value = object(input), kind = value.kind;
   if (!KINDS.includes(kind)) throw bad('Command 종류를 고르세요.');
   if (previous && previous.kind !== kind) throw bad('Command 종류는 바꿀 수 없습니다. 새로 만드세요.');
@@ -166,6 +167,18 @@ export function clean(input, { by = 'user', previous = null, newId, now = Date.n
   }
   if (kind === 'chat') command.chat = chat(value.chat, scope, { by, previous });
   if (kind === 'workflow') command.workflow = cleanWorkflow(value.workflow);
+  // Sub-commands live inside this one (tree.js). Omitting `children` keeps the ones already stored; sending a list replaces them.
+  const listed = Array.isArray(value.children) ? value.children : value.children === undefined && previous?.children?.length ? previous.children : [];
+  if (value.children !== undefined && !Array.isArray(value.children)) throw bad('하위 Command가 올바르지 않습니다.');
+  if (listed.length) {
+    command.children = listed.map(child => {
+      const prior = previous?.children?.find(item => item?.id && item.id === child?.id) ?? null;
+      const kept = Number.isFinite(child?.updatedAt) ? child.updatedAt : now;
+      // Preserving stored sub-commands (the field was omitted) must not re-apply the caller's limits, so an agent
+      // editing the parent does not trip the Bypass guard of a sub-command it did not send.
+      return clean(child, { by: value.children === undefined ? 'user' : by, previous: prior, newId, now: prior ? prior.updatedAt : kept, depth: depth + 1 });
+    });
+  }
   return command;
 }
 

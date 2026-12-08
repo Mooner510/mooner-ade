@@ -216,6 +216,7 @@ export function runWorkflow({ command, run, api, store, host, write, progress, n
   async function runStep(phase, node) {
     const target = await store.get(node.commandId);
     if (!target) return { status: 'failed', error: 'Command를 찾을 수 없습니다.' };
+    if (store.allows && !await store.allows(command.id, target.id)) return { status: 'failed', error: '이 Command는 여기서 호출할 수 없습니다.' };
     if (target.kind === 'service' && node.action === 'off') {
       const result = await api.stop(target.id, undefined, { why: 'workflow' });
       return { status: 'done', output: `${result.stopped}개를 껐습니다.` };

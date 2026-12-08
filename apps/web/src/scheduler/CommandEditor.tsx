@@ -12,7 +12,7 @@ import { Group, Row } from '../settings-rows';
 import { Dropdown, Modal } from '../views';
 import { useMobile } from '../mobile';
 import { blankWorkflow, WorkflowEditor, WorkflowGraph } from './WorkflowEditor';
-import { KIND_ICON, KIND_LABEL, schedCall, useScheduler, type AdeStep, type Command, type Notice, type SchedAgent, type SchedKind, type Script } from './store';
+import { KIND_ICON, KIND_LABEL, callableCommands, flattenCommands, schedCall, useScheduler, type AdeStep, type Command, type Notice, type SchedAgent, type SchedKind, type Script } from './store';
 
 type Draft = Omit<Command, 'id' | 'createdBy' | 'createdAt' | 'updatedAt' | 'order'> & { id?: string };
 const KINDS: SchedKind[] = ['shell', 'service', 'ade', 'chat', 'workflow'];
@@ -174,18 +174,20 @@ function ChatFields({ value, onChange, global }: { value: NonNullable<Command['c
 }
 
 // The graph is edited in its own full-window editor; the form shows it small, with how big it is.
-function WorkflowFields({ draft, onChange }: { draft: Draft; onChange(workflow: NonNullable<Command['workflow']>): void }) {
-  const [open, setOpen] = useState(false), mobile = useMobile(), commands = useScheduler(false).state?.commands ?? [];
+function WorkflowFields({ draft, parentId, onChange }: { draft: Draft; parentId?: string; onChange(workflow: NonNullable<Command['workflow']>): void }) {
+  const [open, setOpen] = useState(false), mobile = useMobile(), tree = useScheduler(false).state?.commands ?? [];
+  const commands = flattenCommands(tree).map(item => item.command);
+  const callable = new Set(callableCommands(tree, { id: draft.id, parentId }).map(item => item.id));
   const flow = draft.workflow!, steps = flow.nodes.filter(node => node.type === 'command').length;
   return <>
     <Row title="그래프" hint={`노드 ${flow.nodes.length}개, 단계 ${steps}개, 연결 ${flow.edges.length}개`}>{mobile ? <small className="sched-empty">그래프는 PC에서 고칩니다.</small> : <button type="button" className="set-btn" onClick={() => setOpen(true)}><Icon name="edit" size={13} />그래프 편집</button>}</Row>
     <WorkflowGraph workflow={flow} commands={commands} height={220} />
-    {open && <WorkflowEditor workflow={flow} commands={commands} self={draft.id} name={draft.name || '새 워크플로'} onClose={() => setOpen(false)} onDone={workflow => { onChange(workflow); setOpen(false); }} />}
+    {open && <WorkflowEditor workflow={flow} commands={commands} callable={callable} self={draft.id} name={draft.name || '새 워크플로'} onClose={() => setOpen(false)} onDone={workflow => { onChange(workflow); setOpen(false); }} />}
   </>;
 }
 
-type Props = { command: Command | null; kind?: SchedKind; projects: string[]; defaultRoot?: string; onClose(): void; onSaved?(command: Command): void };
-export function CommandEditor({ command, kind, projects, defaultRoot, onClose, onSaved }: Props) {
+type Props = { command: Command | null; kind?: SchedKind; projects: string[]; defaultRoot?: string; parentId?: string; onClose(): void; onSaved?(command: Command): void };
+export function CommandEditor({ command, kind, projects, defaultRoot, parentId, onClose, onSaved }: Props) {
   const [draft, setDraft] = useState<Draft | null>(() => command ? structuredClone(command) : kind ? blankCommand(kind, defaultRoot) : null);
   const [error, setError] = useState(''), [saving, setSaving] = useState(false), [invalid, setInvalid] = useState('');
   const set = (change: Partial<Draft>) => setDraft(previous => previous && { ...previous, ...change });
@@ -221,7 +223,7 @@ export function CommandEditor({ command, kind, projects, defaultRoot, onClose, o
           <StepFields steps={draft.ade.steps} root={draft.scope.type === 'project' ? draft.scope.root : draft.ade.project} onChange={steps => set({ ade: { ...draft.ade!, steps } })} onInvalid={setInvalid} />
         </>}
         {draft.chat && <ChatFields value={draft.chat} global={draft.scope.type === 'global'} onChange={chat => set({ chat })} />}
-        {draft.workflow && <WorkflowFields draft={draft} onChange={workflow => set({ workflow })} />}
+        {draft.workflow && <WorkflowFields draft={draft} parentId={parentId} onChange={workflow => set({ workflow })} />}
       </Group>
       {draft.once && <Group title="실행 규칙">
         <Row title="연속 실행" hint="이전 실행이 끝나기 전에 또 실행할 수 있습니다."><Switch label="연속 실행" checked={draft.once.concurrent} onChange={concurrent => set({ once: { ...draft.once!, concurrent } })} /></Row>
@@ -245,7 +247,13 @@ export function CommandEditor({ command, kind, projects, defaultRoot, onClose, o
     if (!draft) return;
     if (invalid && draft.ade) { setError(invalid); return; }
     setSaving(true); setError('');
-    try { const { command: saved } = await schedCall<{ command: Command }>('sched/command/upsert', { command: { ...draft, name: draft.name.trim() || KIND_LABEL[draft.kind] } }); onSaved?.(saved); onClose(); }
+    try {
+      // Sub-commands are saved on their own. Sending this form's copy would replace them with whatever was loaded when the editor opened.
+      const { children, ...body } = draft;
+      void children;
+      const { command: saved } = await schedCall<{ command: Command }>('sched/command/upsert', { command: { ...body, name: body.name.trim() || KIND_LABEL[body.kind], ...(!command && parentId ? { parentId } : {}) } });
+      onSaved?.(saved); onClose();
+    }
     catch (cause) { setError(errorText(cause)); }
     finally { setSaving(false); }
   };

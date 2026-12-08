@@ -47,6 +47,7 @@ export function SchedulerList({ state, selected, compact, onSelect }: { state: S
         onClick={() => onSelect(command.id)} onContextMenu={openMenu(command)} onKeyDown={event => { if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) openMenu(command)(event); }}>
         <span className="sched-icon-dot"><Icon name={(command.icon || KIND_ICON[command.kind]) as IconName} size={14} />{(summary?.unseen ?? 0) > 0 && <i className="sched-unseen" aria-label={`확인 필요 ${summary!.unseen}개`} />}</span>
         {!compact && <span className="sched-list-name">{command.name}</span>}
+        {!compact && (command.children?.length ?? 0) > 0 && <small>{command.children!.length}</small>}
         {mark && <span className="sched-list-mark" data-tone={mark.tone}>{mark.icon ? <Icon name={mark.icon} size={11} /> : <i className="sched-dot" data-tone="work" />}{running > 1 && !compact && <small>{running}</small>}</span>}
       </button></li>;
     })}
