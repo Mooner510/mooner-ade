@@ -63,10 +63,12 @@ try {
   await waitFor(`document.querySelector('.sched-detail-title h2')?.textContent === ${JSON.stringify(FLOW)}`);
   await sleep(400);
   check('R0 its page shows the graph', await waitFor(`document.querySelectorAll('.sched-detail .wf-graph .react-flow__node').length === 3`));
+  check('R0b the graph is its own tab and fills the page', await c.ev(`const box = document.querySelector('.sched-detail[data-tabs] .wf-graph.fill'); const tab = document.querySelector('.sched-tabs [role=tab][aria-selected]'); return !!(box && box.clientHeight > 260 && tab?.textContent.includes('그래프'))`));
   await c.clickSel('.sched-detail-head .sched-run-btn');
+  await c.clickSel('.sched-tabs [role=tab]', '기록');
   check('R1 the run succeeds', await waitFor(`[...document.querySelectorAll('.sched-runs .sched-status')].some(e => e.textContent === '성공')`, 15000));
   await c.clickSel('.sched-runs button');
-  check('R2 the run\'s graph marks each node done', await waitFor(`document.querySelectorAll('.sched-log .wf-graph .wf-node[data-tone=done]').length === 3`, 8000));
+  check('R2 the run\'s graph marks each node done', await waitFor(`document.querySelectorAll('.sched-detail .wf-graph .wf-node[data-tone=done]').length === 3`, 8000));
   await c.shot('flow-2-run');
 
   // ---- a value passed on, a branch, a wait seen while it runs ----
@@ -85,12 +87,13 @@ try {
   await c.clickSel('.sched-list-row', `${tag} 분기`);
   await waitFor(`document.querySelector('.sched-detail-title h2')?.textContent === ${JSON.stringify(`${tag} 분기`)}`);
   await sleep(300);
+  await c.clickSel('.sched-tabs [role=tab]', '기록');
   await c.clickSel('.sched-detail-head .sched-run-btn');
   await waitFor(`document.querySelector('.sched-runs button')`, 5000);
   await c.clickSel('.sched-runs button');
-  check('W1 while it waits, the wait node is the running one', await waitFor(`document.querySelector('.sched-log .wf-graph .react-flow__node[data-id="w"] .wf-node[data-tone=work]')`, 8000));
+  check('W1 while it waits, the wait node is the running one', await waitFor(`document.querySelector('.sched-detail .wf-graph .react-flow__node[data-id="w"] .wf-node[data-tone=work]')`, 8000));
   await c.shot('flow-3-running');
-  check('W2 it ends well, the failure end never reached', await waitFor(`document.querySelectorAll('.sched-log .wf-graph .wf-node[data-tone=done]').length === 6 && !document.querySelector('.sched-log .wf-graph .react-flow__node[data-id="no"] .wf-node[data-tone]')`, 15000));
+  check('W2 it ends well, the failure end never reached', await waitFor(`document.querySelectorAll('.sched-detail .wf-graph .wf-node[data-tone=done]').length === 6 && !document.querySelector('.sched-detail .wf-graph .react-flow__node[data-id="no"] .wf-node[data-tone]')`, 15000));
   const got = (await call('sched/runs', { id: b.id })).runs[0];
   const log = got && await call('sched/run-log', { id: b.id, runId: got.id });
   check('W3 the second step got the first one\'s output', /got build-7/.test(log?.output ?? ''));

@@ -1,6 +1,6 @@
 // The scheduler mode's screen (docs/SCHEDULER.md): with no Command picked, every Command as a card to run from; with one picked, what runs of it
 // now (each instance can be stopped), its schedules, and its runs with what each printed.
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { api, basename } from '../api';
 import { errorText } from '../errors';
 import { Markdown } from '../Markdown';
@@ -179,10 +179,14 @@ function Runs({ command, commands, onNodes }: { command: Command; commands: Comm
   </section>;
 }
 
+const WF_TABS = [{ id: 'graph', label: '그래프' }, { id: 'schedule', label: '스케줄' }, { id: 'buttons', label: '버튼' }, { id: 'runs', label: '기록' }] as const;
 function Detail({ command, state, projects, onClose }: { command: Command; state: SchedState; projects: string[]; onClose(): void }) {
   const summary = state.summary[command.id], [instances, setInstances] = useState<Instance[]>([]);
   const [editing, setEditing] = useState(false), [scheduling, setScheduling] = useState<Schedule | null | undefined>(undefined);
   const [runNodes, setRunNodes] = useState<Record<string, NodeRun> | undefined>(undefined);
+  const [tab, setTab] = useState<(typeof WF_TABS)[number]['id']>('graph');
+  // The run list marks an open run as seen. It stays unmounted until 기록 is opened, so looking at the graph does not clear that mark.
+  const [runsOn, setRunsOn] = useState(false);
   const loadInstances = useCallback(() => api<{ instances: Instance[] }>('sched/instances', { id: command.id }).then(value => setInstances(value.instances), () => setInstances([])), [command.id]);
   useEffect(() => { void loadInstances(); }, [loadInstances, summary?.running]);
   useEffect(() => { if (!summary?.running) return; const timer = setInterval(() => void loadInstances(), 2000); return () => clearInterval(timer); }, [summary?.running, loadInstances]);
@@ -190,7 +194,16 @@ function Detail({ command, state, projects, onClose }: { command: Command; state
     if (!await askConfirm('Command 지우기', `${command.name}${josa(command.name, '을/를')} 지울까요? 실행 중인 것은 멈추고, 스케줄과 기록도 함께 지웁니다.`, '지우기')) return;
     await schedCall('sched/command/delete', { id: command.id }); onClose();
   };
-  return <div className="sched-detail">
+  const workflow = command.workflow;
+  const tabs = WF_TABS.filter(item => item.id !== 'buttons' || schedEditable);
+  const pickTab = (id: (typeof WF_TABS)[number]['id']) => { setTab(id); if (id === 'runs') setRunsOn(true); };
+  const onTabKey = (event: KeyboardEvent) => {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    event.preventDefault();
+    const index = tabs.findIndex(item => item.id === tab);
+    pickTab(tabs[(index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length].id);
+  };
+  return <div className="sched-detail" data-tabs={workflow ? '' : undefined}>
     <header className="sched-detail-head">
       <IconButton icon="arrowLeft" label="모든 Command" onClick={onClose} />
       <span className="sched-detail-icon"><Icon name={(command.icon || KIND_ICON[command.kind]) as IconName} size={18} /></span>
@@ -200,10 +213,19 @@ function Detail({ command, state, projects, onClose }: { command: Command; state
       {schedEditable && <><IconButton icon="edit" label="편집" onClick={() => setEditing(true)} /><IconButton icon="trash" label="지우기" onClick={() => void remove().catch(schedReport)} /></>}
     </header>
     <Instances command={command} instances={instances} />
-    <Placements target={command.id} project={command.scope.type === 'project'} state={state} />
-    <Schedules command={command} state={state} onEdit={setScheduling} />
-    {command.workflow && <section className="sched-section"><h3>그래프 {runNodes && <small>열린 기록의 상태</small>}</h3><Suspense fallback={loadingEditor}><WorkflowGraph workflow={command.workflow} run={runNodes} commands={state.commands} height={260} /></Suspense></section>}
-    <Runs command={command} commands={state.commands} onNodes={setRunNodes} />
+    {workflow && <div className="sched-tabs" role="tablist" aria-label="Command 내용" onKeyDown={onTabKey}>
+      {tabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} tabIndex={tab === item.id ? 0 : -1} onClick={() => pickTab(item.id)}>{item.label}{item.id === 'runs' && (summary?.unseen ?? 0) > 0 && <small>{summary!.unseen}</small>}</button>)}
+    </div>}
+    {workflow && <div className="sched-tab-panel" role="tabpanel" hidden={tab !== 'graph'} data-fill>
+      {runNodes && <p className="sched-tab-note">열린 기록의 상태를 표시합니다.</p>}
+      <Suspense fallback={loadingEditor}><WorkflowGraph workflow={workflow} run={runNodes} commands={state.commands} fill /></Suspense>
+    </div>}
+    {workflow ? <div className="sched-tab-panel" role="tabpanel" hidden={tab !== 'schedule'}><Schedules command={command} state={state} onEdit={setScheduling} /></div>
+      : <Schedules command={command} state={state} onEdit={setScheduling} />}
+    {workflow ? (schedEditable && <div className="sched-tab-panel" role="tabpanel" hidden={tab !== 'buttons'}><Placements target={command.id} project={command.scope.type === 'project'} state={state} /></div>)
+      : <Placements target={command.id} project={command.scope.type === 'project'} state={state} />}
+    {workflow ? <div className="sched-tab-panel" role="tabpanel" hidden={tab !== 'runs'}>{runsOn && <Runs command={command} commands={state.commands} onNodes={setRunNodes} />}</div>
+      : <Runs command={command} commands={state.commands} onNodes={setRunNodes} />}
     {editing && <Suspense fallback={loadingEditor}><CommandEditor command={command} projects={projects} onClose={() => setEditing(false)} /></Suspense>}
     {scheduling !== undefined && <ScheduleEditor command={command} schedule={scheduling} localZone={state.zone} onClose={() => setScheduling(undefined)} />}
   </div>;

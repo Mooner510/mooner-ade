@@ -41,6 +41,21 @@
 
 /* one Command */
 .sched-detail { flex: 1 0 auto; padding: 14px 20px 28px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+/* A workflow's page is tabs (graph, schedule, buttons, runs). The open tab fills the view instead of sharing a short strip. */
+.sched-detail[data-tabs] { flex: 1 1 auto; min-height: 0; overflow: hidden; gap: 12px; padding-bottom: 14px; }
+.sched-tabs { display: flex; gap: 2px; flex: none; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
+.sched-tabs [role=tab] { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; border-radius: 6px 6px 0 0; background: none; color: var(--muted); white-space: nowrap; }
+.sched-tabs [role=tab][aria-selected=true] { color: var(--fg); border-bottom-color: var(--accent); }
+.sched-tabs [role=tab]:hover { color: var(--fg); background: var(--hover); }
+.sched-tabs small { color: var(--faint); font-size: 11px; font-weight: 600; }
+.sched-tab-panel { flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+.sched-tab-panel[hidden] { display: none; }
+.sched-tab-panel[data-fill] { overflow: hidden; }
+.sched-tab-note { flex: none; margin: 0 0 6px; color: var(--muted); font-size: 12px; }
+.sched-tab-panel > .sched-runs-wrap { flex: 1 1 auto; min-height: 0; }
+.sched-tab-panel .sched-runs-split { flex: 1 1 auto; min-height: 0; }
+.sched-tab-panel .sched-runs { max-height: none; }
+.sched-tab-panel .sched-output { min-height: 0; }
 /* The runs take the height left under the rest, and an open run's output fills it (scrolling inside only past that, so a running log can follow its end). */
 .sched-runs-wrap { flex: 1 0 auto; display: flex; flex-direction: column; min-height: 0; }
 .sched-runs-wrap > .sched-runs-split { flex: 1 0 auto; }
@@ -280,9 +295,10 @@ html.quick-dragging iframe { pointer-events: none !important; }
   --xy-controls-button-background-color: var(--surface); --xy-controls-button-background-color-hover: var(--raised); --xy-controls-button-color: var(--fg); --xy-controls-button-border-color: var(--border);
   --xy-edge-label-background-color: var(--surface); --xy-edge-label-color: var(--fg); --xy-attribution-background-color: transparent; }
 .wf-graph { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--bg); margin: 8px 0; }
+.wf-graph.fill { flex: 1 1 auto; height: auto; min-height: 0; margin: 0; }
 .wf-graph .react-flow__handle { opacity: .5; }
 .wf-canvas .react-flow__minimap { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
-.wf-canvas .react-flow__controls { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; box-shadow: none; }
+.wf-canvas .react-flow__controls, .wf-graph .react-flow__controls { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; box-shadow: none; }
 .wf-node { min-width: 150px; max-width: 240px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface); color: var(--fg); font-size: 12px; display: flex; flex-direction: column; gap: 3px; box-shadow: 0 2px 8px rgba(0, 0, 0, .2); }
 .wf-node[data-selected] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .wf-node[data-type=start], .wf-node[data-type=failure], .wf-node[data-type=finally] { border-radius: 18px; }
