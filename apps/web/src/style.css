@@ -441,13 +441,13 @@ body.resizing .right-panel { transition: none; }
 .group-actions { display: flex; padding: 0 4px; flex-shrink: 0; }
 .group-actions button { color: var(--muted); padding: 2px 6px; }
 .editor { flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
-.md-file-view { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
-.md-file-modes { position: absolute; top: 6px; right: 18px; z-index: 5; display: flex; gap: 1px; padding: 2px; border: 1px solid var(--border); border-radius: 7px; background: var(--raised); opacity: .4; transition: opacity .15s; }
-.md-file-modes:is(:hover, :focus-within) { opacity: 1; }
-.md-file-modes button { padding: 1px 8px; border-radius: 5px; color: var(--muted); font-size: 11.5px; }
-.md-file-modes button[aria-pressed=true] { color: var(--fg); background: var(--selected); }
-.md-file-edit { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
-.md-file-edit[hidden] { display: none; }
+.file-preview-editor { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.file-preview-modes { position: absolute; top: 6px; right: 18px; z-index: 5; display: flex; gap: 1px; padding: 2px; border: 1px solid var(--border); border-radius: 7px; background: var(--raised); opacity: .4; transition: opacity .15s; }
+.file-preview-modes:is(:hover, :focus-within) { opacity: 1; }
+.file-preview-modes button { padding: 1px 8px; border-radius: 5px; color: var(--muted); font-size: 11.5px; }
+.file-preview-modes button[aria-pressed=true] { color: var(--fg); background: var(--selected); }
+.file-preview-source { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.file-preview-source[hidden] { display: none; }
 .md-file-preview { flex: 1; min-height: 0; overflow: auto; padding: 34px 24px 16px; }
 .media-viewer { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .media-stage { flex: 1; min-height: 0; display: flex; overflow: auto; padding: 16px; background: repeating-conic-gradient(color-mix(in srgb, var(--fg) 6%, transparent) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
