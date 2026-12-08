@@ -2170,8 +2170,8 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-shrinking { display: inline-flex; align-items: center; gap: 8px; padding: 4px 2px; font-size: 12px; color: var(--muted); }
 .chat-attachments .chat-attachment-remove:hover { background: var(--raised); color: var(--fg); }
 .chat-attachments .chat-attachment-remove .icon { font-size: 12px !important; line-height: 1; }
-dialog.image-modal { padding: 0; border: 0; background: transparent; box-shadow: none; max-width: calc(100vw - 48px); max-height: calc(100dvh - 2 * max(24px, calc(var(--win-top) + 4px))); overflow: visible; }
-dialog.image-modal img { display: block; max-width: calc(100vw - 48px); max-height: calc(100dvh - 2 * max(24px, calc(var(--win-top) + 4px))); border-radius: 8px; cursor: zoom-out; user-select: none; }
+dialog.image-modal { --image-gutter: 24px; padding: 0; border: 0; background: transparent; box-shadow: none; max-width: calc(100vw - 2 * var(--image-gutter)); max-height: calc(100dvh - 2 * max(24px, calc(var(--win-top) + 4px))); overflow: visible; }
+dialog.image-modal img { display: block; max-width: calc(100vw - 2 * var(--image-gutter)); max-height: calc(100dvh - 2 * max(24px, calc(var(--win-top) + 4px))); border-radius: 8px; cursor: zoom-out; user-select: none; }
 /* The zoomed picture is clipped to its original box, so it never covers the close button or the dialog around it. */
 dialog.image-modal .image-zoom { display: block; overflow: hidden; border-radius: 8px; touch-action: none; }
 dialog.image-modal .image-zoom[data-zoomed] img { cursor: grab; }
@@ -2179,6 +2179,13 @@ dialog.image-modal .image-zoom[data-zoomed]:active img { cursor: grabbing; }
 dialog.image-modal .icon-btn { position: absolute; top: 8px; right: 8px; background: var(--overlay); border: 1px solid var(--border-strong); }
 .chat-commands { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); margin: 0; padding: 4px; list-style: none; max-height: min(240px, var(--list-room, 240px)); overflow-y: auto; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--overlay); box-shadow: var(--shadow); z-index: 20; }
 .chat-commands button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border-radius: 6px; text-align: left; color: var(--fg); }
+dialog.image-gallery { --image-gutter: clamp(54px, 9vw, 76px); }
+.image-gallery-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.image-gallery-nav { position: fixed; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--overlay); color: var(--fg); box-shadow: var(--shadow); cursor: pointer; }
+.image-gallery-nav.previous { left: clamp(6px, calc(9vw - 48px), 24px); }
+.image-gallery-nav.next { right: clamp(6px, calc(9vw - 48px), 24px); }
+.image-gallery-nav:not([aria-disabled="true"]):hover { background: var(--raised); }
+.image-gallery-nav[aria-disabled="true"] { opacity: .45; cursor: default; }
 .chat-commands li[aria-selected="true"] button, .chat-commands button:hover { background: var(--selected); }
 .chat-commands .chat-command-head { display: flex; align-items: baseline; gap: 6px; flex: none; max-width: 55%; min-width: 0; font-family: var(--mono); font-size: 12.5px; }
 .chat-commands button b { flex: none; font-weight: 600; color: var(--fg); }

@@ -13,6 +13,7 @@ import { NATIVE_LANG, parseUi } from './ui-spec';
 import { UiSpecView } from './UiBlocks';
 import { MermaidBlock } from './mermaid-block';
 import { ChatMedia } from './ChatMedia';
+import { ImageGallery } from './ImageGallery';
 import { MEDIA_LANG, markdownMedia, parseChatMedia } from './chat-media';
 import { remoteClient } from './transport';
 
@@ -176,13 +177,15 @@ const Nodes = memo(function Nodes({ text, prefix, live = false, assistantReply =
 
 // Only assistant reply text opts in to chat UI fences, media fences and Markdown images. Other chat content shares the same context for file chips.
 export const Markdown = memo(function Markdown({ text, assistantReply }: { text: string; assistantReply?: boolean }) {
-  return <div className="md"><Nodes text={text} prefix="n" assistantReply={assistantReply} /></div>;
+  const nodes = <Nodes text={text} prefix="n" assistantReply={assistantReply} />;
+  return <div className="md">{assistantReply ? <ImageGallery>{nodes}</ImageGallery> : nodes}</div>;
 });
 
 // A reply that is (or was) streaming: the stable head is parsed once per paragraph, only the tail on every step.
 // ponytail: reparse replies with stateful blocks so moving the head/tail split does not remount a form or reset a playing video.
 export function LiveMarkdown({ text, live, assistantReply }: { text: string; live: boolean; assistantReply?: boolean }) {
   const [head, tail] = assistantReply && HAS_STATEFUL_BLOCK.test(text) ? ['', text] : stableSplit(text);
-  return <div className="md">{head && <Nodes text={head} prefix="h" assistantReply={assistantReply} />}<Nodes text={live ? holdBack(tail) : tail} prefix="t" live={live} assistantReply={assistantReply} /></div>;
+  const nodes = <>{head && <Nodes text={head} prefix="h" assistantReply={assistantReply} />}<Nodes text={live ? holdBack(tail) : tail} prefix="t" live={live} assistantReply={assistantReply} /></>;
+  return <div className="md">{assistantReply ? <ImageGallery>{nodes}</ImageGallery> : nodes}</div>;
 }
 const HAS_STATEFUL_BLOCK = new RegExp(`^\\s*(\`{3,}|~{3,})\\s*(${UI_LANG}|${NATIVE_LANG}|${MEDIA_LANG})\\b`, 'm');
