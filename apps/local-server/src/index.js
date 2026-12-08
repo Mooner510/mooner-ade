@@ -585,6 +585,10 @@ function tellUsage(agent, account) {
 async function openChat(project, id, { cwd, agent, defaults }) {
   const chat = await openChatSession({ directory: project.directory, id, projectId: project.id, cwd, agent, env: chatEnv(agent), executableArgs: chatArgs(agent), procHost: chatProcHost,
     accounts: chatAccounts(agent), trusted: () => mcpTrust[agent] ?? [], idleCompact: () => idleCompactSetting, spend: apiSpend,
+    // A runner's tag goes into its messages, not its instructions, unless the context rules are off (orchestration/settings.js contextMode, chat-prompt.js busPrompt).
+    tagInMessage: () => orchSettings.contextMode !== 'off',
+    // An orchestrator whose session ADE swapped starts the new one from what ADE's records say (orchestration/thin.js).
+    primer: (orchId, options) => orchRunners.primer(orchId, options),
     // The chat's own account decides its plan usage and limits: two chats of one project on different accounts read different numbers.
     readUsage: (provider, options) => {
       const chat = project.chats.get(id), dir = chat?.usageDir?.();
@@ -777,6 +781,7 @@ const orchRunners = createRunners({ store: orchStore, host: {
   retired: (orchId, runnerId) => orchInbox.dropRunner(orchId, runnerId),
   prefs: root => orchNotes.prefs(root),
   excerpt: root => orchNotes.excerpt(root),
+  notesText: async root => (await orchNotes.get(root)).notes,
   grant: (orchId, root) => orchAccess.grant(orchId, root),
   released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
   claimCount: (orchId, runnerId) => orchClaims.count(orchId, runnerId),
@@ -795,6 +800,10 @@ const orchRunners = createRunners({ store: orchStore, host: {
 } });
 // The board's contents (orchestration/ledger.js): tasks with their steps, what runners report, decisions.
 const orchLedger = createLedger({ store: orchStore, host: { runners: orchId => orchRunners.brief(orchId), changed: orchChanged, released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
+  // The amendments held for a runner are read in the result of its task_step (orchestration/mailbox.js).
+  mail: caller => orchRunners.mailAtStep(caller),
+  // What a finished session adds to its topic (orchestration/topics.js).
+  closeout: (caller, input, options) => orchRunners.closeout(caller, input, options),
   // A task's reason to wait changed: its card for the user and its recheck follow (orchestration/blocked.js).
   blocked: (orchId, taskId, before, extra) => orchBlocked.sync(orchId, taskId, before, extra),
   // The commits a runner made for its task, from its own folder (its worktree, or the project folder); diffs are read from the project folder later.
@@ -809,7 +818,9 @@ const orchLedger = createLedger({ store: orchStore, host: { runners: orchId => o
     return { projects: await Promise.all(roots.map(async root => ({ root, listed: config.projects.includes(root), worktree: (await orchNotes.prefs(root)).worktree, notes: await orchNotes.size(root) }))), claims: await orchClaims.board(orchId, roots) };
   },
   // The spending rules that hold right now, and the work that was put off.
-  spending: async orchId => ({ stops: (await orchLimits.view(orchId)).stops, queue: await orchQueue.board(orchId) }) } });
+  spending: async orchId => ({ stops: (await orchLimits.view(orchId)).stops, queue: await orchQueue.board(orchId) }),
+  // What the context work costs and saves (orchestration/stats.js): on the board unless the context rules are off.
+  efficiency: async orchId => orchSettings.contextMode === 'off' ? {} : { efficiency: await orchRunners.efficiency(orchId).catch(() => undefined) } } });
 // The user's standing rules for every orchestrator (orchestration/rules.js): only the user changes them; an orchestrator proposes, the user applies from a card.
 // Every orchestrator's prompt starts with them (chat-prompt.js), as they are when its chat starts.
 const orchRules = createRules({ file: path.join(dataRoot, 'orchestration', 'rules.json'), changed: () => orchChanged() });
@@ -1000,7 +1011,7 @@ void schedInline.start().catch(error => console.warn(`인라인 플러그인 폴
 const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, inline: schedInline, host: { changed: schedChanged, tools: schedTools } });
 // A runner that works without any output is reported to its orchestrator (runners.js tick), and the spending rules are looked at again (limits.js tick:
 // only for orchestrators with live runners or a stop). The queue keeps its own timer.
-setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
+setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchRunners.thinSessions().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
 setInterval(() => void orchRunners.sweep().catch(() => {}), 3_600_000).unref(); // parked runners past their keep time are retired
 setInterval(() => void orchBlocked.sweep().catch(() => {}), 3_600_000).unref(); // a task that waits with no reason is marked and told to its orchestrator
 

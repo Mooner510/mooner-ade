@@ -1,0 +1,134 @@
+// The orchestrator's thin session (docs/plan/ORCH_CONTEXT_PACK_20261208.md 5.6, orchestration/thin.js): when its turn has ended and it is quiet and big (or quiet for long), ADE
+// starts its next session in the same chat from what its records say, and what waits to be told to it is kept in its ledger so a restart does not lose it.
+// contextMode off changes nothing.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { orchRig } from './orchestration-helpers.mjs';
+import { THIN, changesSince, primerText, swapDue } from '../apps/local-server/src/orchestration/thin.js';
+
+const MIN = 60_000;
+const journalOf = async (r, kind) => (await r.store.readJournal(r.entry.id)).filter(line => line.kind === kind);
+const said = (chat, text, at) => { chat.storedEvents().push({ kind: 'user', text, at }); (chat.asked ??= []).push({ text, at }); };
+
+test('the rule: quiet, big or long idle, nothing waiting on the user, not twice in a row', () => {
+  const at = 10_000_000, idle = tokens => ({ status: 'idle', contextTokens: tokens });
+  assert.deepEqual(swapDue({ state: idle(THIN.maxTokens + 1), at, lastEventAt: at - MIN }), { why: 'size', tokens: THIN.maxTokens + 1 });
+  assert.equal(swapDue({ state: idle(THIN.maxTokens), at, lastEventAt: at - MIN }), null, 'the limit itself is still fine');
+  assert.deepEqual(swapDue({ state: idle(20_000), at, lastEventAt: at - THIN.idleMs }), { why: 'idle', tokens: 20_000, idleMin: 10 });
+  assert.equal(swapDue({ state: idle(20_000), at, lastEventAt: at - THIN.idleMs + 1 }), null, 'not quiet long enough');
+  assert.equal(swapDue({ state: idle(THIN.floorTokens - 1), at, lastEventAt: 1 }), null, 'a small conversation is not worth a new session');
+  for (const status of ['working', 'attention']) assert.equal(swapDue({ state: { status, contextTokens: 900_000 }, at, lastEventAt: 1 }), null, status);
+  assert.equal(swapDue({ state: { ...idle(900_000), liveTasks: [{}] }, at, lastEventAt: 1 }), null, 'a background task is still running');
+  assert.equal(swapDue({ state: idle(900_000), at, lastEventAt: 1, asked: 1 }), null, 'the user has not answered its question');
+  assert.equal(swapDue({ state: idle(900_000), at, lastEventAt: 1, lastSwapAt: at - THIN.gapMs + 1 }), null);
+  assert.ok(swapDue({ state: idle(900_000), at, lastEventAt: 1, lastSwapAt: at - THIN.gapMs }));
+  assert.equal(swapDue({ state: undefined, at }), null);
+  assert.equal(swapDue({ state: { status: 'idle' }, at, lastEventAt: 1 }), null, 'no reading of its size, no guess');
+});
+
+test('what changed since the old session looked comes from the ledger and the journal, not from a queue', () => {
+  const since = 1_000, at = 1_000 + 30 * MIN;
+  const ledger = { runners: [
+    { id: 'aaaaaaaa1', title: '앞단', state: 'live', report: { status: 'done', summary: '버튼을 바꿨다', at: since + 5 * MIN }, lastTurnAt: since + 5 * MIN },
+    { id: 'bbbbbbbb2', title: '뒷단', state: 'live', lastTurnAt: since + 10 * MIN },
+    { id: 'cccccccc3', title: '예전', state: 'live', lastTurnAt: since - 1, report: { status: 'done', summary: '오래전', at: since - 1 } },
+    { id: 'dddddddd4', title: '치움', state: 'archived', lastTurnAt: since + MIN }
+  ], asks: [
+    { by: 'bbbbbbbb2', question: '어느 쪽?', state: 'open', at: since + 11 * MIN },
+    { by: 'orchestrator', question: '시작할까요?', state: 'answered', answer: { text: '네' }, at: since - 5, closedAt: since + 20 * MIN }
+  ] };
+  const journal = [{ at: since + 2 * MIN, kind: 'limit_stop', rule: 'cost 5' }, { at: since - 5, kind: 'limit_stop', rule: 'old' }];
+  const lines = changesSince({ ledger, journal, since, at });
+  assert.equal(lines.length, 5, lines.join('\n'));
+  assert.match(lines[0], /limit stopped runners: cost 5/);
+  assert.match(lines[1], /runner aaaaaaaa "앞단" reported done: 버튼을 바꿨다/);
+  assert.match(lines[2], /runner bbbbbbbb "뒷단" ended a turn 20 min ago/);
+  assert.match(lines[3], /opened by runner bbbbbbbb: 어느 쪽\?/);
+  assert.match(lines[4], /was answered: 시작할까요\? → 네/);
+  assert.deepEqual(changesSince({ ledger, journal, since: undefined, at }), [], 'a session that never looked has nothing to compare with');
+});
+
+test('the text a new session starts from: the base, the work, now, what changed and the last words; the same input is the same text; it fits its size', () => {
+  const overview = { orchestrator: { title: '로그인', access: 'manual', projects: ['/work/app'] }, limits: { maxActive: 4, live: 2, finish: 'commit and push', runnerDefault: { claude: 'sonnet' } },
+    decisions: [{ text: '시안은 두 가지만' }], tasks: [{ id: 'task-1234-xyz', title: '로그인 화면', status: 'doing', steps: ['[x] 시안', '[~] 구현', '[ ] 시험'], runners: ['runner-aaaa'] }], closed: [{ title: '문서', status: 'done' }],
+    runners: [{ id: 'runner-aaaa', title: '구현', agent: 'claude', project: 'app', state: 'live', status: 'working', flags: ['uncommitted'], taskId: 'task-1234-xyz', lastAnswer: '버튼 색을 바꾸는 중' }], topics: [{ id: 'login', title: '로그인', version: 2, sessions: 3, unfolded: 1 }] };
+  const input = { tag: 'tag-O', overview, at: 5_000_000, since: 5_000_000 - 20 * MIN, changes: ['runner runner-a "구현" ended a turn 3 min ago'], users: [{ text: '버튼은 파란색으로' }, { text: '로그인부터 하자' }], answer: '구현 러너를 시작했습니다.' };
+  const text = primerText(input);
+  assert.equal(text, primerText(input), 'the same bytes');
+  assert.ok(text.startsWith('[ADE orchestration #tag-O] ADE wrote this, not the user'));
+  for (const part of ['"로그인", access manual', 'up to 4 at once, 2 live now', '- 시안은 두 가지만', 'task-123', '"로그인 화면" [doing] 1/3 steps, now: 구현', 'recently closed: "문서"', 'topic "로그인" (login): understanding v2, 3 sessions on it, 1 not folded yet',
+    'runner-a "구현" claude in app: live/working [uncommitted] task task-123 — 버튼 색을 바꾸는 중', '## Since the old session last looked (20 min ago)', '> 버튼은 파란색으로', '> 로그인부터 하자', 'Your last answer: 구현 러너를 시작했습니다.']) assert.ok(text.includes(part), part);
+  assert.ok(text.trimEnd().endsWith('---'), 'what came in now follows the text');
+  assert.match(primerText({ overview: {} }), /nothing in the records changed[\s\S]*The user wrote nothing yet/);
+  // Many tasks and runners: the lists give way, the base and the last words do not.
+  const big = { ...overview, decisions: Array.from({ length: 40 }, (_, i) => ({ text: `결정 ${i} ${'가'.repeat(200)}` })), tasks: Array.from({ length: 60 }, (_, i) => ({ id: `task-${i}`.padEnd(12, '0'), title: `작업 ${i}`.padEnd(70, '나'), status: 'doing', steps: ['[x] a', '[ ] b'], summary: '다'.repeat(300) })),
+    runners: Array.from({ length: 60 }, (_, i) => ({ id: `runner-${i}`.padEnd(12, '0'), title: `러너 ${i}`, agent: 'claude', project: 'app', state: 'live', status: 'idle', lastAnswer: '라'.repeat(900) })) };
+  const fitted = primerText({ ...input, overview: big, changes: Array.from({ length: 60 }, (_, i) => `변화 ${i} ${'마'.repeat(150)}`) });
+  assert.ok(fitted.length <= THIN.size, `${fitted.length}`);
+  assert.ok(fitted.includes('> 버튼은 파란색으로') && fitted.includes('Your last answer:') && fitted.includes('"로그인", access manual'));
+});
+
+test('a quiet, big orchestrator goes on in a new session of the same chat; the records say where it stood', async t => {
+  const r = await orchRig(t);
+  const made = await r.call('runner_start', { project: r.allowed, task: '앞단 작업', new_task: { title: '앞단', steps: ['시안', '구현'] } });
+  await r.call('decision_log', { decision: '색은 파랑' });
+  said(r.chat, '앞단부터 하자', r.now() - 3 * MIN); r.chat.storedEvents().push({ kind: 'message', role: 'assistant', blocks: [{ type: 'text', text: '앞단 러너를 시작했습니다.' }], at: r.now() - 2 * MIN });
+  // Not yet: small, then working, then a question waits.
+  r.chat.contextTokens = 5_000; await r.runners.thinSessions(); assert.equal(r.chat.resets, undefined, 'too small');
+  r.chat.contextTokens = 80_000; r.chat.work(); await r.runners.thinSessions(); assert.equal(r.chat.resets, undefined, 'it works');
+  r.chat.rest();
+  const asked = await r.call('ask_user', { question: '어느 시안?', options: ['가', '나'] });
+  await r.runners.thinSessions(); assert.equal(r.chat.resets, undefined, 'the user has not answered');
+  await r.inbox.answer(r.entry.id, asked.ask, ['가']);
+  await r.runners.thinSessions();
+  assert.deepEqual(r.chat.resets, [{ swap: true }], 'the swap, not a /clear');
+  const thin = (await r.store.ledger(r.entry.id)).thin;
+  assert.equal(thin.since, r.now() - 2 * MIN, 'it looked last when it wrote its last words');
+  const [swap] = await journalOf(r, 'orch_swap');
+  assert.deepEqual([swap.why, swap.tokens], ['size', 80_000]);
+  r.tick(MIN); await r.runners.thinSessions(); assert.equal(r.chat.resets.length, 1, 'the new session is small and not twice in a row');
+  // What the new session starts from.
+  await r.runners.recover(); // a restart in between changes nothing about it
+  const text = await r.runners.primer(r.entry.id, { tag: 'tag-O' });
+  assert.match(text, /^\[ADE orchestration #tag-O\]/);
+  assert.match(text, /색은 파랑/);
+  assert.ok(text.includes(`"앞단" [`), 'the open task');
+  assert.ok(text.includes(made.runner.slice(0, 8)), 'its runner');
+  assert.match(text, /> 앞단부터 하자/);
+  assert.match(text, /Your last answer: 앞단 러너를 시작했습니다\./);
+  const [seen] = await journalOf(r, 'orch_primer');
+  assert.equal(seen.chars, text.length);
+});
+
+test('a notice that was not told when the server stopped is told when it starts; one that was told leaves the ledger', async t => {
+  const r = await orchRig(t);
+  const id = r.entry.id;
+  r.runners.waker.note(id, 'runner-aaaa', 'runner runner-a "앞단" ended a turn');
+  await r.until(async () => (await r.store.ledger(id)).notices?.lines.length === 1);
+  assert.deepEqual((await r.store.ledger(id)).notices, { lines: [['runner-aaaa', 'runner runner-a "앞단" ended a turn']], held: 0 });
+  // The server stops with it still waiting: the queue in memory is gone, the ledger kept it.
+  r.runners.waker.forget(id);
+  assert.equal(r.chat.sent.length, 0);
+  await r.runners.recover();
+  r.tick(5_000); await r.fire();
+  await r.until(() => r.chat.sent.length === 1);
+  assert.match(r.chat.sent[0].text, /^\[ADE orchestration #tag-/);
+  assert.match(r.chat.sent[0].text, /- runner runner-a "앞단" ended a turn/);
+  await r.until(async () => !(await r.store.ledger(id)).notices);
+  assert.equal((await r.store.ledger(id)).notices, undefined, 'told: nothing left to keep');
+  await r.runners.recover(); r.tick(5_000); await r.fire(); await r.settled();
+  assert.equal(r.chat.sent.length, 1, 'and not told again');
+});
+
+test('contextMode off: no swap, no kept notice, nothing in the ledger', async t => {
+  const r = await orchRig(t, { contextMode: 'off' });
+  r.chat.contextTokens = 900_000; r.chat.storedEvents().push({ kind: 'user', text: '안녕', at: 1 });
+  await r.runners.thinSessions();
+  assert.equal(r.chat.resets, undefined);
+  r.runners.waker.note(r.entry.id, 'runner-aaaa', '한 줄');
+  await r.settled();
+  const ledger = await r.store.ledger(r.entry.id);
+  assert.equal(ledger.notices, undefined);
+  assert.equal(ledger.thin, undefined);
+  assert.deepEqual(await journalOf(r, 'orch_swap'), []);
+});

@@ -561,6 +561,8 @@ export function reduce(view: ChatView, event: any): ChatView {
     }
     case 'compact': return append(view, { kind: 'compact', key, trigger: event.trigger === 'auto' || event.trigger === 'idle' ? event.trigger : 'manual', preTokens: Number.isFinite(event.preTokens) ? event.preTokens : null, postTokens: Number.isFinite(event.postTokens) ? event.postTokens : null, fresh });
     case 'divider': {
+      // ADE started the orchestrator's next CLI session itself (orchestration/thin.js): the conversation on screen goes on, with a line where it happened.
+      if (event.reason === 'swap') return { ...append({ ...view, items: settleItems(view.items) }, { kind: 'note', key, text: 'ADE가 이 대화의 세션을 가볍게 새로 시작했습니다. 대화는 그대로 이어지고, 진행 상황은 ADE의 기록으로 다시 채웁니다.', tones: [{ value: '세션 교체', color: 'var(--accent)', icon: 'history' }], fresh }), blocked: {}, live: {}, liveId: null, approvals: [], steers: [], thinkingTokens: 0 };
       const drawn = view.items.some(item => item.kind === 'divider' && item.pending);
       return refreshViewTitle({ ...append({ ...view, items: settleItems(drawn ? view.items.filter(item => !(item.kind === 'divider' && item.pending)) : view.items) }, { kind: 'divider', key, fresh: fresh && !drawn }), blocked: {}, live: {}, liveId: null, approvals: [], steers: [], thinkingTokens: 0 }, {});
     }

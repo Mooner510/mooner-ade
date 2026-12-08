@@ -7,6 +7,7 @@ import { can } from '../transport';
 import { Icon, IconButton } from '../Icon';
 import { Markdown } from '../Markdown';
 import type { Board, BoardClaim, BoardProject } from './store';
+import type { ContextMode } from './settings';
 
 type Rule = BoardProject['worktree'];
 const RULES: { id: Rule; label: string; tip: string }[] = [{ id: 'auto', label: '자동', tip: '오케스트레이터가 일마다 정합니다' }, { id: 'always', label: '항상 분리', tip: '러너마다 자기 worktree(별도 작업 폴더와 브랜치)에서 일합니다' }, { id: 'never', label: '분리 안 함', tip: '모든 러너가 프로젝트 폴더에서 그대로 일합니다' }];
@@ -27,7 +28,10 @@ export const ProjectList = memo(function ProjectList({ board, selected, onSelect
   </section>;
 });
 
-type Saved = { root: string; notes: string; worktree: Rule };
+// The project's own say on the context rules, or none: the app-wide setting (설정 > 오케스트레이션) decides then.
+type ProjectMode = ContextMode | 'inherit';
+const MODES: { id: ProjectMode; label: string; tip: string }[] = [{ id: 'inherit', label: '전체 설정', tip: '설정 > 오케스트레이션의 맥락 묶음을 따릅니다' }, { id: 'off', label: '끔', tip: '예전 방식 그대로: 주제의 맥락 없이 시작하고, 일하는 러너에게 보낸 말은 바로 끼어듭니다' }, { id: 'auto', label: '자동', tip: '우편함, 주제의 맥락, 이어 쓸지 새로 띄울지 조언' }, { id: 'pack', label: '묶음', tip: '자동에 더해 새로 띄울 러너를 이유 없이 이어 보내지 못하게 하고 같은 폴더는 차례로 돌립니다' }];
+type Saved = { root: string; notes: string; worktree: Rule; contextMode?: ProjectMode };
 export const ProjectDetail = memo(function ProjectDetail({ board, project, onClose, report }: { board: Board; project: BoardProject; onClose(): void; report(cause: unknown): void }) {
   const [saved, setSaved] = useState<Saved | null>(null), [draft, setDraft] = useState<string | null>(null), [busy, setBusy] = useState(false), turn = useRef(0);
   // Read again when a runner or the orchestrator changed the notes (their length is on the board), unless the user is editing them.
@@ -39,6 +43,10 @@ export const ProjectDetail = memo(function ProjectDetail({ board, project, onClo
   const setRule = useCallback((worktree: Rule) => {
     setSaved(previous => previous && { ...previous, worktree });
     void api('orch/project/prefs', { id: board.id, project: project.root, worktree }).catch(report);
+  }, [board.id, project.root, report]);
+  const setMode = useCallback((contextMode: ProjectMode) => {
+    setSaved(previous => previous && { ...previous, contextMode });
+    void api('orch/project/prefs', { id: board.id, project: project.root, contextMode }).catch(report);
   }, [board.id, project.root, report]);
   const save = () => {
     if (draft === null) return;
@@ -53,6 +61,9 @@ export const ProjectDetail = memo(function ProjectDetail({ board, project, onClo
     <div className="orch-detail-scroll">
       <div className="orch-field"><span><b id="orch-worktree-label">러너 작업 공간</b><small>{RULES.find(item => item.id === rule)?.tip}</small></span>
         <span className="orch-seg" role="radiogroup" aria-labelledby="orch-worktree-label">{RULES.map(item => <button key={item.id} type="button" role="radio" aria-checked={rule === item.id} title={item.tip} disabled={!can('orch/project/prefs')} onClick={() => { if (rule !== item.id) setRule(item.id); }}>{item.label}</button>)}</span>
+      </div>
+      <div className="orch-field"><span><b id="orch-context-label">맥락 묶음</b><small>{MODES.find(item => item.id === (saved?.contextMode ?? 'inherit'))?.tip}</small></span>
+        <span className="orch-seg" role="radiogroup" aria-labelledby="orch-context-label">{MODES.map(item => <button key={item.id} type="button" role="radio" aria-checked={(saved?.contextMode ?? 'inherit') === item.id} title={item.tip} disabled={!saved || !can('orch/project/prefs')} onClick={() => { if ((saved?.contextMode ?? 'inherit') !== item.id) setMode(item.id); }}>{item.label}</button>)}</span>
       </div>
       <section className="orch-notes" aria-label="프로젝트 메모">
         <header><h3 title="러너가 알아낸 실행법과 구조예요. 다음 러너에게 힌트로 전해집니다">프로젝트 메모</h3>

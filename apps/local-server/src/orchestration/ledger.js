@@ -7,12 +7,15 @@
 //     changed(events?)    tells the windows; `events` are what a window may notify about
 //     released(orchId, runnerId)   a runner is done with its task: what it claimed is free again (claims.js)
 //     markOf(caller, since)  -> { root, branch, from, to }: the commits a runner made, read from its folder when it reports (changes.js taskMark)
+//     mail(caller)           -> { amendments, note } | null: what its orchestrator sent while it worked, read at its next task_step (runners.js mailbox)
+//     closeout(caller, input, { summary }) -> what a finished session adds to its topic (topics.js), or null for a runner without one
 //     blocked(orchId, taskId, before, extra)   a task's reason for waiting changed (blocked.js sync): its card for the user and its recheck follow it
 import { unreadOf } from './seen.js';
 import { randomUUID } from 'node:crypto';
 import { fault } from '../files.js';
 import { defineTool } from './tools.js';
 import { options as cardOptions } from './inbox.js';
+import { cleanCloseout } from './topics.js';
 
 export const TASKS = { open: 40, kept: 200, steps: 30, decisions: 8 };
 export const TASK_STATUS = ['active', 'waiting', 'done', 'failed', 'cancelled'], STEP_STATE = ['todo', 'doing', 'done', 'skipped'], REPORT_STATUS = ['done', 'blocked', 'failed'];
@@ -153,6 +156,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     // task_done, from a runner: what it reports is kept on its line of the ledger; its orchestrator reads it with the notice of the turn's end (runners.js).
     async report(caller, args) {
       const status = args.status === undefined ? 'done' : one(args.status, 'status', REPORT_STATUS), summary = flat(str(args.summary, 'summary', 1000), 1000);
+      cleanCloseout(args.closeout); // a closeout that cannot be kept is refused now, while the runner can still fix it
       // `blocked_on`: the task is not over though this runner's part is (done), or the runner cannot go on (blocked): what the task waits for. The task stays
       // open, on waiting, with that reason on the board. A blocked report without one waits as an error.
       const wait = args.blocked_on;
@@ -209,7 +213,9 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       const userTurn = Boolean(waitTask) && BLOCKED_USER.includes(wait?.kind);
       host.changed(closed ? [{ kind: 'done', orchId: caller.orch, title: entry.title, reason: 'done', detail: closed.title }]
         : status === 'done' || userTurn ? [] : [{ kind: 'failed', orchId: caller.orch, title: entry.title, runner: runner.title, reason: status === 'blocked' ? 'blocked' : 'error', detail: flat(summary, 160) }]);
-      return { recorded: status, note: wait && !waitTask ? 'Your task has other runners or is closed, so ADE did not put it on waiting: your orchestrator reads this and decides what it waits for. End your turn now.' : 'Your orchestrator reads this when your turn ends. End your turn now; do not repeat the result in a message.' };
+      // A finished session adds what it learned to its topic. A blocked one goes on, and says it when it is done.
+      const kept = status === 'blocked' ? null : await Promise.resolve(host.closeout?.(caller, args.closeout, { summary, status })).catch(() => null);
+      return { recorded: status, ...(kept && { topic: kept.topic, closeout: kept.folded ? 'kept and folded into what is understood' : 'kept' }), note: wait && !waitTask ? 'Your task has other runners or is closed, so ADE did not put it on waiting: your orchestrator reads this and decides what it waits for. End your turn now.' : 'Your orchestrator reads this when your turn ends. End your turn now; do not repeat the result in a message.' };
     },
     // task_step, from a runner: it marks the steps of its own task as it goes (the board shows them), or adds one it found it needs.
     async step(caller, args) {
@@ -243,7 +249,9 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         return structuredClone(found);
       });
       host.changed();
-      return { steps: progress(task) };
+      // The amendments its orchestrator sent while it worked wait for this step (mailbox.js): the runner pauses here anyway, so it reads them in this result.
+      const mail = await Promise.resolve(host.mail?.(caller)).catch(() => null);
+      return { steps: progress(task), ...(mail && mail) };
     },
     // The steps as a runner reads them under its task (runners.js), numbered for task_step. Empty when it has no task with steps.
     async stepsText(orchId, taskId) {
@@ -269,7 +277,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     // What the window draws. `asks` holds the settled questions too: what the user decided belongs to the task's history.
     async board(orchId) {
       const ledger = await store.ledger(orchId), runners = await host.runners(orchId);
-      return { id: orchId, rev: ledger.rev, tasks: ledger.tasks, runners, asks: ledger.asks, reports: ledger.reports ?? [], unread: unreadOf(ledger, await store.seen(orchId)), decisions: await api.decisions(orchId, 20), config: await store.config(orchId), ...await host.places?.(orchId, runners), ...await host.spending?.(orchId),
+      return { id: orchId, rev: ledger.rev, tasks: ledger.tasks, runners, asks: ledger.asks, reports: ledger.reports ?? [], unread: unreadOf(ledger, await store.seen(orchId)), decisions: await api.decisions(orchId, 20), config: await store.config(orchId), ...await host.places?.(orchId, runners), ...await host.spending?.(orchId), ...await host.efficiency?.(orchId),
         totals: { costUsd: runners.reduce((sum, item) => sum + (item.costUsd ?? 0), 0), turns: runners.reduce((sum, item) => sum + (item.turns ?? 0), 0) } };
     }
   };
@@ -295,7 +303,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     run: (caller, args) => api.step(caller, args) });
   defineTool({ name: 'task_done', roles: ['runner'],
     description: `Tell your orchestrator that your task is over, once: status ${REPORT_STATUS.join(', ')} (default done; blocked: you cannot go on without something), and a summary of one or two lines (what was done and where, or what stops you). Done and failed release what you claimed. blocked_on: when your part is finished or you are stopped, but the task is not over because of something that is not yours to do, say what it waits for: ${BLOCKED_HELP} For example, a draft is ready and the user has to approve it: status done with blocked_on { kind: user_decision, what: "Approve the draft" }; the task then stays open on the board with that reason instead of closing as done. Without blocked_on, done closes the task and blocked leaves it waiting as an error. Call it last, after the report blocks and after committing as your task's finish line says, then end your turn.`,
-    inputSchema: { type: 'object', properties: { status: { type: 'string', enum: REPORT_STATUS }, summary: text, blocked_on: BLOCKED_SCHEMA }, required: ['summary'], additionalProperties: false },
+    inputSchema: { type: 'object', properties: { status: { type: 'string', enum: REPORT_STATUS }, summary: text, blocked_on: BLOCKED_SCHEMA, closeout: { type: 'object', description: 'Only when you work on a topic (your first message holds its context): what the next session on it should start from. decided: lines (what was decided, and by whom: the user, or you). learned: [{ fact, evidence }], only what you checked (a file and line, a command and its result). pitfalls: lines (what did not work). open: lines (what is not done or not known). details: free text for what is too small for the above (what you tried, a number, an odd file). none: a reason, when there is nothing worth adding. pack_feedback: what in your context was wrong or missing. Short: a few lines each.', additionalProperties: true } }, required: ['summary'], additionalProperties: false },
     run: (caller, args) => api.report(caller, args) });
   return api;
 }

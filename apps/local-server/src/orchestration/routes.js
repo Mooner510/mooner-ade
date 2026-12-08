@@ -28,6 +28,7 @@ import { proposal, describeOrchestrators } from './suggest.js';
 import { ORCH_AGENTS, effective, orchConfig } from './settings.js';
 import { pick } from './ledger.js';
 import { changesOf, fileDiff } from './changes.js';
+import { createTopicView } from './topic-view.js';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 // The built-in remote access plugin: what it sends is the user's own (index.js route).
@@ -42,6 +43,9 @@ function handover(tag, root, adopted) {
 }
 
 export function createOrchRoutes({ store, host, inbox, ledger: board, runners, reports, notes, claims, queue, limits, rules }) {
+  // The topics as the window reads them (topic-view.js): their records, one per topic. Nothing is edited here: the cleanup session writes the understanding, the user reads it.
+  let topicViewOf = null;
+  const topicView = () => topicViewOf ??= createTopicView({ store, topics: runners.topics });
   // The user raised the number of runners (a setting, or an orchestrator's own): the starts that wait for a place run now instead of at their next look,
   // which was ten minutes away (measured: two starts waited after the limit was raised until the orchestrator cancelled and started them again).
   // Nothing happens for an orchestrator with no waiting start, and one that still has no place leaves them waiting.
@@ -161,6 +165,9 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     if (action === 'orch/ask/answer') return inbox.answer(id, text(input.ask, '질문 ID', 64), input.answer);
     if (action === 'orch/ask/dismiss') return inbox.dismiss(id, text(input.ask, '질문 ID', 64));
     if (action === 'orch/board') return board.board(id);
+    // The numbers behind the board's "효율" block, whole (the window exports them as JSON).
+    if (action === 'orch/efficiency') return runners.efficiency(id, { fresh: true });
+    if (action === 'orch/topics') return { topics: await topicView().records(id) };
     // The user opened reports or finished tasks (ids), or marks all of them: their marks go in every window and on the phone.
     if (action === 'orch/seen') {
       const ids = value => Array.isArray(value) ? value.filter(item => typeof item === 'string').slice(0, 500) : [];
@@ -195,7 +202,7 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     // A project's notes and its worktree rule, as the user reads and edits them; and a claim the user releases.
     if (action === 'orch/project') return notes.get(await projectOf(id, input.project));
     if (action === 'orch/project/notes') return notes.set(await projectOf(id, input.project), input.notes);
-    if (action === 'orch/project/prefs') return notes.setPrefs(await projectOf(id, input.project), { worktree: input.worktree });
+    if (action === 'orch/project/prefs') return notes.setPrefs(await projectOf(id, input.project), { worktree: input.worktree, contextMode: input.contextMode });
     if (action === 'orch/claim/release') {
       const claimId = text(input.claim, '선점 ID', 64), shown = (await board.board(id)).claims ?? [];
       if (!shown.some(item => item.id === claimId)) throw fault('NOT_FOUND', '선점을 찾을 수 없습니다.', 404);

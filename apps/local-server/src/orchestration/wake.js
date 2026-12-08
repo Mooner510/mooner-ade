@@ -15,13 +15,25 @@ export function wakeText(tag, lines, held = 0) {
 }
 
 // deliver(orchId, lines, held) sends one notice; it may fail (the orchestrator is busy with something that takes no message): the lines are kept for the next one.
-export function createWaker({ deliver, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout }) {
+// hold(orchId) -> true: the orchestrator is in a turn the notice must not break into. The lines wait without using up a place of the hourly cap, and go out
+// when the owner calls flush (the turn ended) or at the next retry.
+// persist(orchId, { lines: [[runnerId, line], ...], held } | null) keeps what waits outside this process (the ledger, runners.js), and restore(orchId, saved) puts it back after
+// a restart: a notice that was not sent when the server stopped is sent when it starts again, instead of being lost with the queue in memory.
+export function createWaker({ deliver, hold, persist, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout }) {
   const pending = new Map(), sent = new Map();
+  const keep = orchId => { if (!persist) return; const slot = pending.get(orchId); void Promise.resolve(persist(orchId, slot ? { lines: [...slot.lines], held: slot.held } : null)).catch(() => {}); };
   const recent = key => { const list = (sent.get(key) ?? []).filter(at => now() - at < WAKE.hourMs); sent.set(key, list); return list; };
   async function flush(orchId) {
     const slot = pending.get(orchId);
     if (!slot) return;
     clearTimer(slot.timer);
+    const waits = hold ? await Promise.resolve(hold(orchId)).catch(() => false) : false;
+    if (pending.get(orchId) !== slot) return; // another flush took these lines while the hold was looked up
+    if (waits) {
+      slot.timer = setTimer(() => void flush(orchId), WAKE.delayMs * 15);
+      slot.timer.unref?.();
+      return;
+    }
     // At the cap the lines wait for the hour to free a place instead of being lost: an orchestrator that never hears a runner finished never
     // closes its task or frees its place. Each runner keeps its newest line only, so what waits stays short.
     const sentAt = recent(orchId);
@@ -32,13 +44,13 @@ export function createWaker({ deliver, now = Date.now, setTimer = setTimeout, cl
     }
     pending.delete(orchId);
     const lines = [...slot.lines.values()];
-    if (!lines.length) return;
+    if (!lines.length) { keep(orchId); return; }
     recent(orchId).push(now());
-    try { await deliver(orchId, lines, slot.held); }
+    try { await deliver(orchId, lines, slot.held); keep(orchId); }
     catch { // put back: the next notice (or the next retry) carries them
       const again = pending.get(orchId) ?? { lines: new Map(), held: 0, timer: setTimer(() => void flush(orchId), WAKE.delayMs * 15) };
       for (const [key, line] of slot.lines) if (!again.lines.has(key)) again.lines.set(key, line);
-      again.held += slot.held; again.timer.unref?.(); pending.set(orchId, again);
+      again.held += slot.held; again.timer.unref?.(); pending.set(orchId, again); keep(orchId);
     }
   }
   return {
@@ -50,6 +62,16 @@ export function createWaker({ deliver, now = Date.now, setTimer = setTimeout, cl
       else { if (!slot.lines.has(runnerId)) count.push(now()); slot.lines.set(runnerId, line); }
       if (!slot.timer) { slot.timer = setTimer(() => void flush(orchId), WAKE.delayMs); slot.timer.unref?.(); }
       pending.set(orchId, slot);
+      keep(orchId);
+    },
+    restore(orchId, saved) {
+      const slot = pending.get(orchId) ?? { lines: new Map(), held: 0, timer: null };
+      for (const [key, line] of Array.isArray(saved?.lines) ? saved.lines : []) if (typeof key === 'string' && typeof line === 'string' && !slot.lines.has(key)) slot.lines.set(key, line);
+      slot.held += Number.isInteger(saved?.held) && saved.held > 0 ? saved.held : 0;
+      if (!slot.lines.size) return 0;
+      if (!slot.timer) { slot.timer = setTimer(() => void flush(orchId), WAKE.delayMs); slot.timer.unref?.(); }
+      pending.set(orchId, slot);
+      return slot.lines.size;
     },
     flush,
     forget(orchId) { const slot = pending.get(orchId); if (slot) clearTimer(slot.timer); pending.delete(orchId); for (const key of [...sent.keys()]) if (key === orchId || key.startsWith(`${orchId}\0`)) sent.delete(key); }

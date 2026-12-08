@@ -1,4 +1,4 @@
-// The pieces of the orchestration mode's board (docs/ORCHESTRATOR.md; the screen itself is Dashboard.tsx): a task in full, with its steps as a to-do list and the
+// The pieces of the orchestration mode's board (docs/ORCHESTRATOR.md; the screen itself is TopicBoard.tsx and TopicView.tsx): a task in full, with its steps as a to-do list and the
 // runners working on it (the tasks are listed in the sidebar, OrchestratorList.tsx). Everything here is what the server's ledger says
 // (store.ts useBoard); the user changes it by talking to the orchestrator, not by editing the board. The words are the user's, not the
 // ledger's: a runner "waits for the next instruction", it is not "idle"; the facts that need a word of explanation carry it on hover.

@@ -1,8 +1,9 @@
 // What ADE keeps about a project for the orchestration mode (docs/ORCHESTRATOR.md, "프로젝트 메모"), in `<dataRoot>/orchestration/projects/<key>/`:
 //   notes.md     what runners found out and the next one would have to find out again: how to run the project, how to capture its result, where
 //                things are. Runners add to it, an orchestrator may rewrite it, and the user reads and edits it in the window.
-//   prefs.json   { root, worktree: 'auto' | 'always' | 'never' }: whether a runner here gets its own git worktree. 'auto' leaves it to the
-//                orchestrator; the other two are the user's word and win over what an orchestrator asks for.
+//   prefs.json   { root, worktree: 'auto' | 'always' | 'never', contextMode: 'inherit' | 'off' | 'auto' | 'pack' }: whether a runner here gets its own git worktree
+//                ('auto' leaves it to the orchestrator; the other two are the user's word and win over what an orchestrator asks for), and how the context
+//                work of docs/plan/ORCH_CONTEXT_PACK_20261208.md applies here ('inherit' follows the app-wide setting, 'off' is the behavior from before it).
 // `<key>` is made from the project's real folder, so the notes belong to the folder whichever orchestrator works there. Nothing here is a secret
 // store: the notes are handed to agents as they are.
 //   host: what the local server lends this module
@@ -16,6 +17,8 @@ import { defineTool } from './tools.js';
 
 export const NOTES = { chars: 24_000, append: 4000, excerpt: 2000 };
 export const WORKTREE = ['auto', 'always', 'never'];
+// A project's own contextMode, or 'inherit': the app-wide setting (settings.js contextMode) then decides.
+export const CONTEXT_MODE = ['inherit', 'off', 'auto', 'pack'];
 export const projectKey = root => createHash('sha256').update(root).digest('hex').slice(0, 32);
 
 export function createNotes({ root, store, host, now = Date.now }) {
@@ -29,7 +32,7 @@ export function createNotes({ root, store, host, now = Date.now }) {
   const readNotes = folder => fs.readFile(path.join(dir(folder), 'notes.md'), 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error; });
   const readPrefs = async folder => {
     const saved = await fs.readFile(path.join(dir(folder), 'prefs.json'), 'utf8').then(JSON.parse, () => ({}));
-    return { worktree: WORKTREE.includes(saved?.worktree) ? saved.worktree : 'auto' };
+    return { worktree: WORKTREE.includes(saved?.worktree) ? saved.worktree : 'auto', contextMode: CONTEXT_MODE.includes(saved?.contextMode) ? saved.contextMode : 'inherit' };
   };
   const clean = (value, max, name) => {
     if (typeof value !== 'string' || value.length > max || value.includes('\0')) throw fault('INVALID_INPUT', `"${name}" must be text of up to ${max} characters.`);
@@ -45,7 +48,7 @@ export function createNotes({ root, store, host, now = Date.now }) {
 
   const api = {
     // What the window shows and what a tool returns.
-    async get(folder) { const [notes, prefs] = await Promise.all([readNotes(folder), readPrefs(folder)]); return { root: folder, notes, worktree: prefs.worktree }; },
+    async get(folder) { const [notes, prefs] = await Promise.all([readNotes(folder), readPrefs(folder)]); return { root: folder, notes, worktree: prefs.worktree, contextMode: prefs.contextMode }; },
     prefs: readPrefs,
     // How much of the notes each project holds, for a list.
     async size(folder) { return (await readNotes(folder)).length; },
@@ -66,11 +69,14 @@ export function createNotes({ root, store, host, now = Date.now }) {
       host.changed();
       return { chars: next.length };
     }),
+    // Either rule may be given alone: what is not given stays as it is.
     setPrefs: (folder, value) => write(async () => {
-      if (!WORKTREE.includes(value?.worktree)) throw fault('INVALID_INPUT', '설정 값이 올바르지 않습니다.');
-      await save(path.join(dir(folder), 'prefs.json'), JSON.stringify({ root: folder, worktree: value.worktree, at: now() }));
+      const worktree = value?.worktree, contextMode = value?.contextMode;
+      if ((worktree === undefined && contextMode === undefined) || (worktree !== undefined && !WORKTREE.includes(worktree)) || (contextMode !== undefined && !CONTEXT_MODE.includes(contextMode))) throw fault('INVALID_INPUT', '설정 값이 올바르지 않습니다.');
+      const next = { ...await readPrefs(folder), ...(worktree !== undefined && { worktree }), ...(contextMode !== undefined && { contextMode }) };
+      await save(path.join(dir(folder), 'prefs.json'), JSON.stringify({ root: folder, ...next, at: now() }));
       host.changed();
-      return { root: folder, worktree: value.worktree };
+      return { root: folder, ...next };
     }),
     // What a new runner is handed with its task: the start of the notes, and where the rest is.
     async excerpt(folder) {
@@ -82,9 +88,9 @@ export function createNotes({ root, store, host, now = Date.now }) {
   };
 
   defineTool({ name: 'notes_read', roles: ['orchestrator', 'runner'], annotations: { readOnlyHint: true },
-    description: 'Read a project\'s notes: what earlier runners and the user wrote down about it (how to run it, how to capture its result, where things are), and whether runners there get their own git worktree ("worktree": auto, always or never; always and never are the user\'s decision). A runner reads the notes of its own project and names nothing; an orchestrator names the project.',
+    description: 'Read a project\'s notes: what earlier runners and the user wrote down about it (how to run it, how to capture its result, where things are), and whether runners there get their own git worktree ("worktree": auto, always or never; always and never are the user\'s decision) and how the context rules apply there ("contextMode": inherit, off, auto, pack: the user\'s switch). A runner reads the notes of its own project and names nothing; an orchestrator names the project.',
     inputSchema: { type: 'object', properties: { project: { type: 'string', description: 'Orchestrator only: the absolute path of one of your projects.' } }, additionalProperties: false },
-    run: async (caller, args) => { const found = await api.get(await projectOf(caller, args)); return { project: found.root, worktree: found.worktree, notes: found.notes || '(no notes yet)' }; } });
+    run: async (caller, args) => { const found = await api.get(await projectOf(caller, args)); return { project: found.root, worktree: found.worktree, contextMode: found.contextMode, notes: found.notes || '(no notes yet)' }; } });
   defineTool({ name: 'notes_append', roles: ['runner'],
     description: `Add to your project's notes what the next runner would otherwise have to find out again: the command that runs or tests the project, how to see or capture its result, a trap you hit. A few lines of Markdown, up to ${NOTES.append} characters; never a secret, a token or anything about this one task.`,
     inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'], additionalProperties: false },

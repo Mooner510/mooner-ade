@@ -41,7 +41,7 @@ export function chatLaunchFiles(dataRoot, { schedHint = null } = {}) {
     // Copies older versions left in the chat's own folder are no longer read.
     await Promise.all(['ade-ui-prompt.md', 'claude-settings.json'].map(name => fs.rm(path.join(root, name), { force: true }).catch(() => {})));
     // The chat instructions travel as a file so the argv stays short and a resumed session gets the same text.
-    const prompt = chatPrompt(context.interactiveUi, context.fileLinks, context.agent, context.mediaBlocks, context.colorChips, context.worktreeGuide, servers.some(server => server.name === 'agent_bus') ? context.busTag : undefined, context.role, context.adopted === true);
+    const prompt = chatPrompt(context.interactiveUi, context.fileLinks, context.agent, context.mediaBlocks, context.colorChips, context.worktreeGuide, servers.some(server => server.name === 'agent_bus') ? context.busTag : undefined, context.role, context.adopted === true, { inMessage: context.tagIn === 'message', pack: context.packPrompt });
     // A chat that has the scheduler tools and runs shells is told which Commands its project already has, so it runs those instead of the same shell.
     const hint = schedHint && context.role !== 'orchestrator' && servers.some(server => server.name === 'scheduler') ? await Promise.resolve(schedHint(context.folders ?? [context.cwd])).catch(() => '') : '';
     const text = [prompt, hint].filter(Boolean).join('\n\n');
