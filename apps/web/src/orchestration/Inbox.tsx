@@ -30,32 +30,35 @@ const noticeText = (notice: InboxNotice) => notice.type === 'outside' ? `프로�
   : `다른 러너${notice.holder ? `(${notice.orchestrator ? `${notice.orchestrator}, ` : ''}${notice.holder})` : ''}가 선점한 파일 ${notice.count}개를 바꿨습니다.`;
 const asQuestions = (ask: InboxAsk): ChatQuestion[] => [{ id: 'answer', prompt: ask.question, allowOther: true, ...(ask.multiple && { allowMultiple: true }), ...(ask.options.length && { options: ask.options.map(option => ({ id: option.label, label: option.label, ...(option.description && { description: option.description }) })) }) }];
 
-// `state`: the orchestration state as last read; the server says when it is stale (`orch/changed`), and the cards are read again with it.
-export const Inbox = memo(function Inbox({ orch, state, settings, report, onRunner }: { orch: Orchestrator; state: OrchState | null; settings: Settings; report(cause: unknown): void; onRunner?(id: string): void }) {
+// The cards waiting on the user, read from the server and answered here. One reading serves every place that shows cards (the topics' cards, a topic's 내 차례 tab).
+export function useInbox(orch: Orchestrator | undefined, state: OrchState | null, report: (cause: unknown) => void) {
   const [data, setData] = useState<InboxData>(EMPTY), turn = useRef(0);
   // Answered here: gone at once, before the server's own word arrives.
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     const mine = ++turn.current;
-    if (!orch.needs) { setData(EMPTY); setGone(new Set()); return; }
+    if (!orch?.needs) { setData(EMPTY); setGone(new Set()); return; }
     void api<InboxData>('orch/inbox', { id: orch.id }).then(next => { if (turn.current === mine) { setData({ approvals: next.approvals ?? [], asks: next.asks ?? [] }); setGone(new Set()); } }, cause => { if (turn.current === mine) report(cause); });
-  }, [orch.id, orch.needs, state, report]);
+  }, [orch?.id, orch?.needs, state, report]);
   const hide = (key: string) => setGone(previous => new Set([...previous, key]));
   const back = (key: string, cause: unknown) => { setGone(previous => { const next = new Set(previous); next.delete(key); return next; }); report(cause); };
   const approvals = useMemo(() => data.approvals.filter(item => !gone.has(item.approval.requestId)), [data, gone]), asks = useMemo(() => data.asks.filter(item => !gone.has(item.id)), [data, gone]);
   // Folded to its one line by the user; a new card opens it again.
-  const count = approvals.length + asks.length, [folded, setFolded] = useState(false), seen = useRef(count);
-  useEffect(() => { if (count > seen.current) setFolded(false); seen.current = count; }, [count]);
-  // One list for both kinds, so an answered card fades where it was (motion.ts) instead of vanishing, and the list itself fades out after the last.
-  const entries = useMemo<Entry[]>(() => [...asks.map(ask => ({ key: ask.id, ask })), ...approvals.map(item => ({ key: item.approval.requestId, approval: item }))], [asks, approvals]);
+  return { approvals, asks, hide, back, count: approvals.length + asks.length };
+}
+export type InboxApi = ReturnType<typeof useInbox>;
+
+// The runner a card comes from (null: the orchestrator's own question or a notice about the whole).
+export const cardRunner = (entry: { ask?: InboxAsk; approval?: InboxApproval }) => entry.approval?.runner.id ?? (entry.ask?.from.kind === 'runner' ? entry.ask.from.id : null);
+
+// The cards, as they are drawn wherever they sit. `only`: which of them (by the runner they come from) this place shows.
+export const NeedList = memo(function NeedList({ orch, inbox, only, settings, onRunner }: { orch: Orchestrator; inbox: InboxApi; only?(runnerId: string | null): boolean; settings: Settings; onRunner?(id: string): void }) {
+  const { approvals, asks, hide, back } = inbox;
+  const entries = useMemo<Entry[]>(() => [...asks.map(ask => ({ key: ask.id, ask })), ...approvals.map(item => ({ key: item.approval.requestId, approval: item }))].filter(entry => !only || only(cardRunner(entry))), [asks, approvals, only]);
   const cards = usePresence(entries, entryKey);
   if (!cards.length) return null;
-  // The runner's own conversation, read beside the card (RunnerDrawer.tsx).
   const open = (id: string) => onRunner && <button type="button" className="orch-need-open" onClick={() => onRunner(id)}>대화 보기</button>;
-
-  return <section className="orch-inbox" aria-label="확인 필요" data-folded={folded || undefined}>
-    <header><button type="button" aria-expanded={!folded} title={folded ? '펼치기' : '접기'} onClick={() => setFolded(value => !value)}><Icon name="bell" size={14} /><strong>확인 필요</strong><em className="mode-count">{count}</em><Icon name={folded ? 'chevronRight' : 'chevronDown'} size={13} /></button></header>
-    <div className="orch-needs-fold" data-folded={folded || undefined} inert={folded || undefined}><div className="orch-needs">
+  return <div className="orch-needs">
       {cards.map(({ item, key: cardKey, leaving }) => { const ask = item.ask; if (!ask) return null; const fade = leaving || undefined; return ask.kind === 'notice' && ask.notice ? <article key={cardKey} data-leaving={fade} inert={fade} className="orch-need" data-kind="notice" data-agent={ask.from.kind === 'runner' ? ask.from.agent : orch.agent}>
         {ask.from.kind === 'runner' && <p className="orch-need-from"><b>{ask.from.title || '러너'}</b><span>{folder(ask.from.root)}</span></p>}
         <div className="orch-notice" role="group" aria-label="알림">
@@ -111,6 +114,5 @@ export const Inbox = memo(function Inbox({ orch, state, settings, report, onRunn
           </CwdContext.Provider>
         </article>;
       })}
-    </div></div>
-  </section>;
+  </div>;
 });
