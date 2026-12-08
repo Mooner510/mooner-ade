@@ -2318,6 +2318,7 @@ dialog.image-modal .image-modal-original:disabled { cursor: default; color: var(
 .md-table [data-prose] { min-width: 12rem; } /* a column of sentences must not be squeezed to a few characters by a neighbour's long URL or path: the table scrolls sideways instead */
 .md-table.wide table { width: max-content; min-width: 100%; }
 .md-table.wide th, .md-table.wide td { max-width: 22rem; }
+.md-table .md-media { max-width: min(100%, 22rem); }
 .md-table td a, .md-table td code { overflow-wrap: anywhere; } /* 긴 URL·경로만 강제로 자른다. 일반 단어는 통째로 둬 열이 많으면 가로 스크롤 */
 .md-table tr:last-child th, .md-table tr:last-child td { border-bottom: 0; }
 .md-table th:last-child, .md-table td:last-child { border-right: 0; }

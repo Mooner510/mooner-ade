@@ -5,7 +5,7 @@ import { fileHref, fileRef, type FileRef } from './file-ref';
 import { Icon } from './Icon';
 import { requestOpen } from './ide-open';
 import { copyText } from './toast';
-import { holdBack, INLINE, parse, stableSplit, tableSpans, type Node } from './markdown-parse';
+import { holdBack, INLINE, markdownImageSource, parse, stableSplit, TABLE_INLINE, tableSpans, type Node } from './markdown-parse';
 import { COLOR_COPY_EVENT, swatchColor, type ColorCopyTarget } from './color-chip';
 import { ChatUiContext, UiFrame } from './UiFrame';
 import { UI_LANG } from './ui-frame-protocol';
@@ -50,13 +50,18 @@ function link(href: string, label: ReactNode, key: number) {
   if (!/^https?:\/\//i.test(href)) return <Fragment key={key}>{label}</Fragment>;
   return <a key={key} href={href} rel="noreferrer noopener" onClick={event => { event.preventDefault(); window.dispatchEvent(new CustomEvent('ade:link', { detail: href })); }}>{label}</a>;
 }
-export function inline(source: string): ReactNode[] {
+export function inline(source: string, tableCell = false, assistantReply = false): ReactNode[] {
   const out: ReactNode[] = []; let last = 0, key = 0;
-  for (const match of source.matchAll(INLINE)) {
+  for (const match of source.matchAll(tableCell ? TABLE_INLINE : INLINE)) {
     const [text] = match; if (match.index > last) out.push(source.slice(last, match.index));
-    if (match[1]) out.push(<code key={key++}>{text.slice(1, -1)}</code>);
-    else if (match[2] || match[3]) out.push(<strong key={key++}>{inline(text.slice(2, -2))}</strong>);
-    else if (match[4] || match[5]) out.push(<em key={key++}>{inline(text.slice(1, -1))}</em>);
+    if (match.groups?.src) {
+      const { alt, src } = match.groups;
+      const media = assistantReply && markdownMedia(markdownImageSource(src), alt);
+      out.push(media ? <ChatMedia key={`${key++}:${media.src}`} media={media} /> : alt || src);
+    }
+    else if (match[1]) out.push(<code key={key++}>{text.slice(1, -1)}</code>);
+    else if (match[2] || match[3]) out.push(<strong key={key++}>{inline(text.slice(2, -2), tableCell, assistantReply)}</strong>);
+    else if (match[4] || match[5]) out.push(<em key={key++}>{inline(text.slice(1, -1), tableCell, assistantReply)}</em>);
     else if (match[6]) { const split = text.indexOf(']('); out.push(link(text.slice(split + 2, -1), inline(text.slice(1, split)), key++)); }
     else if (match[8]) { const file = fileRef(text.slice(7, -2)); out.push(file ? <FileChip key={key++} file={file} /> : text); }
     else if (match[9]) out.push(<ColorChip key={key++} label={match[9]} />);
@@ -101,7 +106,7 @@ function UiBlock({ code, lang, open, live }: { code: string; lang: string; open?
 // Text with its line breaks: each line through `inline`, joined by <br>.
 const lines = (text: string) => text.split('\n').flatMap((line, index) => index ? [<br key={`br${index}`} />, <Fragment key={`l${index}`}>{inline(line)}</Fragment>] : [<Fragment key="l0">{inline(line)}</Fragment>]);
 
-function MarkdownTable({ head, rows }: Extract<Node, { t: 'table' }>) {
+function MarkdownTable({ head, rows, assistantReply }: Extract<Node, { t: 'table' }> & { assistantReply: boolean }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [left, setLeft] = useState(false);
   const [right, setRight] = useState(false);
@@ -128,12 +133,12 @@ function MarkdownTable({ head, rows }: Extract<Node, { t: 'table' }>) {
 
   return <div className={`md-table${head.length >= 5 ? ' wide' : ''}`} data-scroll-left={left || undefined} data-scroll-right={right || undefined}>
     <div className="md-table-scroll" ref={scrollRef}>
-      <table><thead><tr>{head.map((cell, i) => <th key={i} data-prose={prose[i] || undefined}>{inline(cell)}</th>)}</tr></thead>
+      <table><thead><tr>{head.map((cell, i) => <th key={i} data-prose={prose[i] || undefined}>{inline(cell, true, assistantReply)}</th>)}</tr></thead>
         <tbody>{rows.map((row, r) => <tr key={r}>{head.map((_, c) => {
           const span = spans[r][c];
           if (!span) return null;
           // A merged cell that reaches the last row would draw the table's bottom border inside the frame; `last:` rows drop theirs, so it must too.
-          return <td key={c} rowSpan={span > 1 ? span : undefined} data-prose={prose[c] || undefined} data-merge-end={span > 1 && r + span >= rows.length ? '' : undefined}>{inline(row[c] ?? '')}</td>;
+          return <td key={c} rowSpan={span > 1 ? span : undefined} data-prose={prose[c] || undefined} data-merge-end={span > 1 && r + span >= rows.length ? '' : undefined}>{inline(row[c] ?? '', true, assistantReply)}</td>;
         })}</tr>)}</tbody></table>
     </div>
   </div>;
@@ -162,7 +167,7 @@ function renderNode(node: Node, key: string, live: boolean, assistantReply: bool
       return <Tag key={key}>{node.items.map((item, i) => <li key={i} value={item.num} style={{ listStyleType: item.num === undefined ? 'disc' : 'decimal' }} className={item.depth ? 'nested' : ''}>
         {inline(item.text)}{item.blocks?.map((block, b) => renderNode(block, `${key}-${i}-${b}`, live, assistantReply))}</li>)}</Tag>;
     }
-    case 'table': return <MarkdownTable key={key} {...node} />;
+    case 'table': return <MarkdownTable key={key} {...node} assistantReply={assistantReply} />;
     default: return <p key={key}>{lines(node.text)}</p>;
   }
 }

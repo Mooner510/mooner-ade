@@ -24,6 +24,7 @@ test('ui, ade-ui and media fences render only in an assistant reply; elsewhere t
       '\`\`\`ade-ui\\n<div class="card">hello-frame</div>\\n\`\`\`',
       '\`\`\`ade-media\\n{"type":"image","src":"https://example.com/a.png","alt":"shot"}\\n\`\`\`',
       '![shot](https://example.com/b.png)',
+      '| ![head](https://example.com/head.png) | Notes |\\n| --- | --- |\\n| Before ![cell](https://example.com/cell.png "title") after | ![unsafe](javascript:invalid) |',
     ];
     export const reply = fences.map(text => render(<Markdown text={text} assistantReply />));
     export const other = fences.map(text => render(<Markdown text={text} />));
@@ -46,5 +47,9 @@ test('ui, ade-ui and media fences render only in an assistant reply; elsewhere t
   assert.doesNotMatch(reply[1], codeBlock); assert.match(reply[1], /<iframe[^>]*sandbox="allow-scripts"/);
   assert.doesNotMatch(reply[2], codeBlock);
   assert.notEqual(reply[3], other[3]);
+  assert.match(reply[4], /<th[^>]*><figure[^>]*>.*?<img[^>]*src="https:\/\/example.com\/head.png"/);
+  assert.match(reply[4], /Before .*?<img[^>]*src="https:\/\/example.com\/cell.png".*? after/);
+  assert.match(reply[4], /<td[^>]*>unsafe<\/td>/);
+  assert.doesNotMatch(other[4], /<img|<video/);
   assert.doesNotMatch(liveReply, codeBlock);
 });
