@@ -294,6 +294,8 @@ test('the user\'s standing rules: the window edits them, an orchestrator reads t
   // A device the user paired reads them; another plugin's session does not.
   assert.equal((await remote('orch/rules')).value.rev, 2);
   assert.equal((await stranger('orch/rules')).error.code, 'FORBIDDEN');
+  // A device marking reports read reaches the server (orch/seen is in the contract), with the fields it sends.
+  assert.ok(!(await remote('orch/seen', { id: made.id, reports: ['r1'], tasks: [], all: false })).error);
   assert.equal((await stranger('orch/rules/set', { op: 'add', text: 'x' })).error.code, 'FORBIDDEN');
 
   await first.stop();
