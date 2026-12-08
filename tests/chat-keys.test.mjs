@@ -172,8 +172,12 @@ test('placeholder by situation, with the user\'s keys and nothing extra when tip
   assert.ok(IDLE_LINES.length >= 3);
   // The orchestrator's conversation: what to say to it, never a shell command or a key.
   const orch = { ...base, orchestrator: true };
-  assert.equal(composerPlaceholder(orch, keys), '무엇을 맡길까요? 여러 가지를 한 번에 적어도 나눠서 맡겨요');
-  assert.ok([1, 2, 3].map(turns => composerPlaceholder({ ...orch, turns }, keys)).every(line => !/[!{<]|셸/.test(line.replace(/"[^"]*"/g, ''))));
+  // 7차 시안: one input for everything, sent to the right topic; on a topic's screen it names the topic; narrow, the short line.
+  assert.equal(composerPlaceholder(orch, keys), '새 일이든 추가 지시든 그냥 쓰세요. 알아서 맞는 대주제로 보내요');
+  assert.equal(composerPlaceholder({ ...orch, oneLine: true }, keys), '새 일이든 추가 지시든 그냥 쓰세요');
+  assert.equal(composerPlaceholder({ ...orch, topic: 'UI 재설계' }, keys), '「UI 재설계」 화면이에요. 새 일이든 이 얘기든 그냥 쓰세요');
+  assert.equal(composerPlaceholder({ ...orch, topic: 'UI 재설계', oneLine: true }, keys), '그냥 쓰면 알아서 맞는 곳으로 가요');
+  assert.ok([1, 2, 3].map(turns => composerPlaceholder({ ...orch, turns }, keys)).every(line => !/[!{<]|셸/.test(line)));
   // While it works its one turn: where a new message goes, in the user's words (the same keys as any chat, Enter steers and Tab waits).
   assert.equal(composerPlaceholder({ ...orch, busy: true }, keys), 'Enter: 지금 턴에 반영, Tab: 턴이 끝나면 보냄, Esc: 중단');
   assert.equal(composerPlaceholder({ ...orch, busy: true, modSend: true }, keys), 'Cmd/Ctrl+Enter: 지금 턴에 반영, Tab: 턴이 끝나면 보냄, Esc: 중단');
@@ -264,7 +268,7 @@ test('the orchestrator pane gets the same send queue, steer line and placeholder
   const pane = await readFile(new URL('../apps/web/src/ChatPane.tsx', import.meta.url), 'utf8');
   assert.match(pane, /sendQueueLabel\(queue, embed === 'orchestrator'\)/);
   assert.match(pane, /steerLabel\(caps\?\.cancelSteer !== false, embed === 'orchestrator'\)/);
-  assert.match(pane, /orchestrator: embed === 'orchestrator' \}, keyName\)/);
+  assert.match(pane, /orchestrator: embed === 'orchestrator', topic: orchDock\?\.topic \}, keyName\)/);
   const view = await readFile(new URL('../apps/web/src/orchestration/OrchestrationView.tsx', import.meta.url), 'utf8');
   assert.match(view, /<ChatPane embed="orchestrator"/);
 });

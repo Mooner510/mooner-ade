@@ -5,7 +5,7 @@ import { accountKindWord } from './usage-account';
 import { chatStatusLayout, usageHue, type Settings } from './Editor';
 import { LimitButton, type LimitSetter } from './LimitButton';
 import { costKinds, costPart, costSplit } from './cost-split';
-import { compact, dollars, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, duration, fillFormat, displayCost, displayModel, modelAppearance, permissionLabel, permissionModeColor, statusLabelsKo, type ChatState } from './chat-model';
+import { compact, dollars, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, duration, fillFormat, displayCost, displayModel, limitChip, modelAppearance, permissionLabel, permissionModeColor, statusLabelsKo, type ChatState } from './chat-model';
 
 // The chat tab's status line: only items that read the conversation. Branch, changes, usage, clock, CPU, memory and path live in the bottom status bar.
 export type ChatStatusContext = { state: ChatState; share?: string | null };
@@ -226,8 +226,42 @@ function ChatItem({ id, view, align, state, share, onSettings, onAccount }: { id
   </>;
 }
 
-// `only`: show just these items (the start screen keeps only the usage item, in its usual place).
-export function ChatStatusLine({ settings, context, only, onSettings, onAccount, onLimit }: { settings: Settings; context: ChatStatusContext; only?: string[]; onSettings?(): void; onAccount?(account: string): void; onLimit?: LimitSetter }) {
+// The orchestrator's line above its composer (7차 시안 52): a fixed set in a fixed order, whatever the chat status line settings say. The screen adds its own
+// chips: `lead` first (what waits on the user, the runners), `cost` after the tokens (the dollar cost first in weight, its detail one click away),
+// `more` last (⋯, every item of the line in one window, also the ones a narrow screen leaves out); `item`: an item of the line as a chip that opens its window.
+export type OrchStatusRow = { id: string; label: string; value: string };
+export type OrchItemView = NonNullable<ReturnType<typeof chatItemView>>;
+export type OrchStatusParts = { lead?: ReactNode; cost?(state: ChatState): ReactNode; more?(rows: OrchStatusRow[], state: ChatState): ReactNode; item?(id: string, view: OrchItemView, state: ChatState): ReactNode };
+const ORCH_LABELS: [string, string][] = [['model', '모델'], ['mode', '권한 모드'], ['context', '컨텍스트'], ['tokens', '토큰'], ['share', '사용량'], ['limit', '제한'], ['turns', '턴'], ['duration', '시간'], ['session', '세션']];
+const ORCH_LEFT = ['model', 'mode', 'context', 'tokens'], ORCH_RIGHT = ['share', 'turns', 'duration', 'session'];
+// The rows of ⋯ (시안 67): every item of the line; the context as its share and the tokens with the cache in, as their windows show them.
+// The limit is a row once the chat could be limited (its button is on the line).
+export function orchRows(context: ChatStatusContext, limits: boolean): OrchStatusRow[] {
+  const { state } = context, chip = limitChip(state.limit, true), options = state.limitOptions;
+  return ORCH_LABELS.flatMap(([id, label]) => {
+    if (id === 'limit') return limits && (chip || options?.cost || options?.windows.length) ? [{ id, label, value: chip?.text ?? '없음' }] : [];
+    const view = chatItemView(id, context);
+    if (!view?.text) return [];
+    if (id === 'context' && contextReported(state)) return [{ id, label, value: `${contextGauge(state).percent}%` }];
+    if (id === 'tokens') { const tokens = shownTokens(state); return [{ id, label, value: `↑${compact(tokens.input + tokens.cacheRead + tokens.cacheCreate)} ↓${compact(tokens.output)}` }]; }
+    return [{ id, label, value: view.text }];
+  });
+}
+function OrchChatStatusLine({ context, parts, onSettings, onAccount, onLimit }: { context: ChatStatusContext; parts: OrchStatusParts; onSettings?(): void; onAccount?(account: string): void; onLimit?: LimitSetter }) {
+  const node = (id: string, align: 'left' | 'right') => {
+    const view = chatItemView(id, context);
+    if (view && id !== 'share' && parts.item) return <Fragment key={id}>{parts.item(id, view, context.state)}</Fragment>;
+    return view ? <ChatItem key={id} id={id} view={view} align={align} state={context.state} share={context.share} onSettings={onSettings} onAccount={onAccount} /> : null;
+  };
+  return <footer className="statusbar chat-statusbar orch-sline" aria-label="채팅 상태">
+    <div className="status-left">{parts.lead}{ORCH_LEFT.map(id => node(id, 'left'))}{parts.cost?.(context.state)}</div>
+    <div className="status-right">{node('share', 'right')}{onLimit && <LimitButton state={context.state} setLimit={onLimit} align="right" costShown />}{ORCH_RIGHT.slice(1).map(id => node(id, 'right'))}{parts.more?.(orchRows(context, Boolean(onLimit)), context.state)}</div>
+  </footer>;
+}
+
+// `only`: show just these items (the start screen keeps only the usage item, in its usual place). `orch`: the orchestrator's own line (above).
+export function ChatStatusLine({ settings, context, only, onSettings, onAccount, onLimit, orch }: { settings: Settings; context: ChatStatusContext; only?: string[]; onSettings?(): void; onAccount?(account: string): void; onLimit?: LimitSetter; orch?: OrchStatusParts }) {
+  if (orch) return <OrchChatStatusLine context={context} parts={orch} onSettings={onSettings} onAccount={onAccount} onLimit={onLimit} />;
   // The usage item cannot be switched off: a chat always shows which login pays for it.
   const layout = chatStatusLayout(settings), shown = new Set([...settings.chatStatusItems, 'share'].filter(id => !only || only.includes(id))), separator = settings.chatStatusSeparator;
   // Each item's view is computed once (it was computed again inside the item).
