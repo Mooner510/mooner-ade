@@ -192,6 +192,14 @@ export function createTopics({ root, host, now = Date.now, newId = randomUUID })
       await stat(orchId, topicId, { kind: 'revert', to: version });
       return putUnderstanding(orchId, topic, old, 'user');
     }),
+    // The picture or video the user picked for the topic's card ({ report, asset } or { report, url }; null goes back to the automatic one). topic-view.js checks it still exists.
+    // Not part of the understanding: no new version, nothing a session reads changes.
+    cover: (orchId, topicId, cover) => write(async () => {
+      const topic = await need(orchId, topicId), next = { ...topic };
+      if (cover) next.cover = { report: flat(cover.report, 64), ...(cover.asset ? { asset: flat(cover.asset, 64) } : { url: flat(cover.url, 2000) }) }; else delete next.cover;
+      await saveTopic(orchId, next);
+      return next.cover ?? null;
+    }),
     // The layers of a new session. The same input gives the same text (nothing in L1 and L2 depends on the time), so what a session reads first matches
     // what the previous one read as long as the topic was not folded in between.
     async assemble(orchId, { topicId, root: projectRoot, task = '' }) {
