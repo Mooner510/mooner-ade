@@ -76,6 +76,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
   // runId of a chat run -> its listener for the chat's events (onChatEvent).
   const chatWaits = new Map();
   const fullAnswers = new Map();
+  const startingJobs = new Set();
   // Workflow nodes waiting for a person (`${runId}\0${nodeId}` -> answer(decision)); `answerConfirm` is what a press of approve or skip calls.
   const confirms = new Map();
   // Tool calls of an `ade` run name it with a caller id only this server knows (sched/caller).
@@ -484,16 +485,21 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     async startJob(commandId, taskId, { force = false, trigger = 'button' } = {}) {
       const { jobs } = await api.jobs(commandId), card = jobs.find(item => item.id === taskId);
       if (!card) throw fault('NOT_FOUND', 'Job을 찾을 수 없습니다.', 404);
-      if (!card.handler) throw fault('NO_HANDLER', card.task.jobType ? `"${card.task.jobType}"라는 이름의 Command가 없습니다. 그 이름으로 Command를 만들면 이 Job을 맡깁니다.` : '이 Job에는 jobType이 없어 맡길 Command를 정할 수 없습니다.', 409);
-      if (!force) {
-        const ran = card.runs.find(run => run.commandId === card.handler.id && (run.status === 'running' || run.status === 'done'));
-        if (ran) throw fault('JOB_STARTED', ran.status === 'running' ? '이 Job은 이미 실행 중입니다.' : '이 Job은 이미 착수해 끝났습니다.', 409);
-        if (card.blocked.length) throw fault('JOB_BLOCKED', `먼저 끝나야 하는 Job이 있습니다: ${card.blocked.join(', ')}`, 409);
-      }
-      const run = await api.start(card.handler.id, { trigger, note: `Job ${card.id}`, context: jobContext(card.task, card.sourceId) });
-      await store.jobAddRun(card.sourceId, card.id, { commandId: card.handler.id, runId: run.id, startedAt: run.startedAt });
-      changed(await store.get(card.sourceId), run);
-      return { run };
+      const key = `${card.sourceId}\0${card.id}`;
+      if (startingJobs.has(key)) throw fault('JOB_STARTED', '이 Job은 이미 실행 중입니다.', 409);
+      startingJobs.add(key);
+      try {
+        if (!card.handler) throw fault('NO_HANDLER', card.task.jobType ? `"${card.task.jobType}"라는 이름의 Command가 없습니다. 그 이름으로 Command를 만들면 이 Job을 맡깁니다.` : '이 Job에는 jobType이 없어 맡길 Command를 정할 수 없습니다.', 409);
+        if (!force) {
+          const ran = card.runs.find(run => run.commandId === card.handler.id && (run.status === 'running' || run.status === 'done'));
+          if (ran) throw fault('JOB_STARTED', ran.status === 'running' ? '이 Job은 이미 실행 중입니다.' : '이 Job은 이미 착수해 끝났습니다.', 409);
+          if (card.blocked.length) throw fault('JOB_BLOCKED', `먼저 끝나야 하는 Job이 있습니다: ${card.blocked.join(', ')}`, 409);
+        }
+        const run = await api.start(card.handler.id, { trigger, note: `Job ${card.id}`, context: jobContext(card.task, card.sourceId) });
+        await store.jobAddRun(card.sourceId, card.id, { commandId: card.handler.id, runId: run.id, startedAt: run.startedAt });
+        changed(await store.get(card.sourceId), run);
+        return { run };
+      } finally { startingJobs.delete(key); }
     },
     // A person's answer to a workflow's confirm node: `approve` or `skip`. Throws NOT_FOUND when nothing waits (answered, timed out or the run is over).
     answerConfirm(runId, nodeId, decision) {

@@ -54,7 +54,10 @@ test('a run\'s tasks become Job cards; a press starts the Command named like the
   await assert.rejects(executor.startJob(research.id, 'T-2'), error => error.code === 'JOB_BLOCKED'); // waits for T-1
   await assert.rejects(executor.startJob(research.id, 'nope'), error => error.code === 'NOT_FOUND');
 
-  const { run } = await executor.startJob(research.id, 'T-1');
+  const attempts = await Promise.allSettled([executor.startJob(research.id, 'T-1'), executor.startJob(research.id, 'T-1')]);
+  assert.equal(attempts.filter(item => item.status === 'fulfilled').length, 1);
+  assert.equal(attempts.find(item => item.status === 'rejected').reason.code, 'JOB_STARTED');
+  const { run } = attempts.find(item => item.status === 'fulfilled').value;
   const done = await ended(build, run);
   assert.equal(done.status, 'done'); assert.deepEqual(done.job, { commandId: research.id, taskId: 'T-1' }); assert.equal(done.note, 'Job T-1');
   const output = await store.readOutput(build.id, run.id);
