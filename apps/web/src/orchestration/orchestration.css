@@ -58,6 +58,7 @@
 /* Motion (motion.ts MOTION): long ease-out curves, small moves, opacity first, nothing that jumps. One set for the whole mode. */
 .orch { --orch-ease: cubic-bezier(.22, 1, .36, 1); --orch-soft: cubic-bezier(.4, 0, .2, 1); --orch-in: 520ms; --orch-out: 320ms; --orch-rise: 560ms; }
 .orch { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+.orch-topbar { display: flex; align-items: center; border-bottom: 1px solid var(--border); }
 .orch[hidden] { display: none; }
 /* Coming back from the ADE mode: the screen fades in instead of snapping into place. */
 .orch:not([hidden]) { animation: orch-fade var(--orch-in) var(--orch-ease) backwards; }
