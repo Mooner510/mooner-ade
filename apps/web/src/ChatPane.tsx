@@ -2571,14 +2571,16 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
             if (keyOf('effortUp') || keyOf('effortDown')) { event.preventDefault(); if (!effortOptions.length) return; hintSeen('keyeffort'); const step = keyOf('effortUp') ? 1 : -1, at = effortOptions.indexOf(state.effort ?? 'medium'); const effort = effortOptions[Math.max(0, Math.min(effortOptions.length - 1, at + step))]; if (effort !== state.effort) void chooseEffort(effort).catch(ctx.fail); return; }
             if (keyOf('modelNext') || keyOf('modelPrev')) { event.preventDefault(); hintSeen('keymodel'); const values = optionsForModel(selectedModel).map(option => option.value).filter(value => value !== MORE_MODELS), current = modelValue(selectedModel, aliases), next = values[(values.indexOf(current) + (keyOf('modelNext') ? 1 : values.length - 1)) % values.length]; if (next) void chooseModel(next).catch(ctx.fail); return; }
             if (keyOf('stash')) { event.preventDefault(); hintSeen('keystash'); if (text.trim() || images.length) { setStash(text); setStashImages(images); setText(''); setImages([]); setRecall(null); } else if (stash || stashImages.length) { setText(stash); setImages(stashImages); setStash(''); setStashImages([]); } return; }
-            // One Esc does every composer role at once: close slash and @ menus, stop a running turn, then leave the field.
+            // Close composer menus and keep the field focused when Esc interrupts a turn.
             if (event.key === 'Escape' && plain) {
               event.preventDefault();
               if (slashQuery) setSlashOff(true);
               if (mentionAt >= 0) setMentionOff(mentionAt);
               event.currentTarget.closest('.chat-composer')?.querySelectorAll('details[open]').forEach(node => { (node as HTMLDetailsElement).open = false; });
-              if (busy) interrupt(view.steers.length > 0 && caps?.cancelSteer !== false);
-              event.currentTarget.blur();
+              if (busy) {
+                event.stopPropagation();
+                interrupt(view.steers.length > 0 && caps?.cancelSteer !== false);
+              } else event.currentTarget.blur();
               return;
             }
             if (event.key === 'Tab' && event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) { event.preventDefault(); hintSeen('keymode'); const next = agent === 'claude' ? nextMode(state.permissionMode, modes) : cycleMode(modes, state.permissionMode); if (next && next !== state.permissionMode) void chooseMode(next).catch(ctx.fail); return; }
