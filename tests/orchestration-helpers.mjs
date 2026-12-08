@@ -18,7 +18,7 @@ import { callTool } from '../apps/local-server/src/orchestration/tools.js';
 import { formatMessage } from '../apps/desktop/builtin-plugins/agent-bus/bus.mjs';
 
 // Folders: <root>/dev/{allowed,other,deep/inner} inside the dev folder (`inner` and `other` are Git repositories by their `.git`), <root>/outside beside it.
-export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git = () => null, contextMode } = {}) {
+export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git = () => null, contextMode, packInstructions = false } = {}) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ade-orch-rig-')));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const dev = path.join(root, 'dev'), allowed = path.join(dev, 'allowed'), other = path.join(dev, 'other'), inner = path.join(dev, 'deep', 'inner'), outside = path.join(root, 'outside'), data = path.join(root, 'data');
@@ -39,7 +39,9 @@ export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git =
       rename: async name => { title = name; }, setLimit: async input => { if (input?.costMore != null) limit = { cost: Math.round((cost.usd + (cost.live ?? 0) + input.costMore) * 100) / 100, stop: null }; chat.limits = (chat.limits ?? 0) + 1; }, limitStop: rule => { limit.stop = rule; status = 'idle'; }, set: async change => { Object.assign(chat.settings, change); }, interrupt: async () => { status = 'idle'; chat.interrupted = (chat.interrupted ?? 0) + 1; },
       send: async (text, images, options = {}) => { chat.sent.push({ text, ...options }); },
       close: async options => { chat.closed = options; },
-      work: () => { status = 'working'; }, rest: () => { status = 'idle'; } };
+      work: () => { status = 'working'; }, rest: () => { status = 'idle'; },
+      // A Claude chat takes the topic's context as the last part of its instructions (chat.js setPackPrompt); the rig's chats do only when asked to.
+      ...(packInstructions && agent === 'claude' && { setPackPrompt: async text => { chat.packPrompt = text; }, tagIn: () => 'message' }) };
     project.chats.set(id, chat);
     return chat;
   };

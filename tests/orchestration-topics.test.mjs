@@ -233,3 +233,31 @@ test('the orchestrator finds its own earlier words with history_search', async t
   assert.equal((await r.call('history_search', { query: '로그인만' })).hits.length, 2);
   assert.deepEqual((await r.call('history_search', { query: '없는말' })).hits, []);
 });
+
+test('a Claude runner gets the project base and the understanding as its instructions and only the state in its message; another agent gets all of it in the message', async t => {
+  const r = await orchRig(t, { contextMode: 'auto', packInstructions: true });
+  await r.notes.set(r.allowed, '# 메모\n- 시험은 node --test');
+  const one = await start(r);
+  assert.match(one.chat.packPrompt, /^# Context kept by ADE for this topic/);
+  assert.match(one.chat.packPrompt, /## L1 Project base[\s\S]*시험은 node --test[\s\S]*## L2 Topic: 로그인 개편/);
+  assert.doesNotMatch(one.chat.packPrompt, /## L3/, 'what differs per session is not in the instructions');
+  const text = one.chat.sent[0].text;
+  assert.doesNotMatch(text, /## L1|## L2/);
+  assert.match(text, /\[State kept by ADE for this topic\. The project base and the topic's understanding are in your instructions/);
+  assert.match(text, /## L3 State now[\s\S]*로그인 화면을 고쳐라/);
+  // The next session of the topic gets the same instructions text, whatever its state.
+  await one.as('task_done', { summary: '끝', closeout });
+  const two = await start(r, { topic: one.topic.id, new_task: { title: '다음', steps: [] } });
+  assert.equal(two.chat.packPrompt, one.chat.packPrompt, 'byte-identical: the cache can share it');
+  assert.notEqual(two.chat.sent[0].text, text, 'the state is its own');
+  assert.ok((await r.store.readJournal(r.entry.id)).some(line => line.kind === 'session_start' && line.where === 'instructions' && line.tagIn === 'message'));
+  // Another agent has no instructions of ADE's to put it in: all in the first message.
+  const codex = await start(r, { agent: 'codex', topic: one.topic.id, new_task: { title: '코덱스', steps: [] } });
+  assert.equal(codex.chat.packPrompt, undefined);
+  assert.match(codex.chat.sent[0].text, /## L1 Project base[\s\S]*## L2 Topic[\s\S]*## L3 State now/);
+  // A topic with understanding folded in changes the instructions: a new text, and only then.
+  for (const n of [1, 2]) await r.runners.topics.closeout(r.entry.id, { id: `x${n}`, title: '세션', topicId: one.topic.id }, { decided: [`결정 ${n}`] });
+  const three = await start(r, { topic: one.topic.id, new_task: { title: '셋째', steps: [] } });
+  assert.notEqual(three.chat.packPrompt, one.chat.packPrompt);
+  assert.match(three.chat.packPrompt, /\(understanding v1\)[\s\S]*## Decided/);
+});

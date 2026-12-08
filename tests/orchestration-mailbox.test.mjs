@@ -72,6 +72,7 @@ test('mail the runner did not read becomes its next turn, with the notice saying
   const [item] = (await r.store.ledger(r.entry.id)).mail;
   assert.deepEqual([item.state, item.via], ['read', 'turn']);
   await r.until(() => r.runners.waker.mailbox === undefined);
+  await r.until(async () => (await r.store.ledger(r.entry.id)).runners[0].state === 'live'); // the runner is patched after the mail is marked read
   const runner = (await r.store.ledger(r.entry.id)).runners[0];
   assert.deepEqual([runner.state, runner.report], ['live', undefined], 'the report is no longer its word');
   assert.equal(r.chatAt('p-allowed', id), chat, 'not parked: it has work again');

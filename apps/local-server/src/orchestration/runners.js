@@ -374,7 +374,6 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     if (users.length) await topics.request(orchId, topic.id, users.reverse());
     const pack = await topics.assemble(orchId, { topicId: topic.id, root: runner.root, task });
     await store.mutate(orchId, draft => { const item = draft.runners.find(found => found.id === runner.id); if (item) item.pack = { l2: pack.versions.l2, at: now(), sizes: pack.sizes }; });
-    await store.journal(orchId, { kind: 'session_start', runner: runner.id, topic: topic.id, topicTitle: topic.title, pack: pack.sizes, hints: pack.hints, waiting: pack.waiting, l2: pack.versions.l2 }).catch(() => {});
     return pack;
   }
 
@@ -474,7 +473,12 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         const know = knowledgeLine(rules.knowledge), steps = taskId ? await host.stepsText?.(orchId, taskId).catch(() => '') ?? '' : '';
         // With a topic the session starts from its layers (the project's notes in full, what is understood, the state now); without, from the start of the notes.
         const pack = topic ? await packFor(orchId, runner, topic, task) : null, notes = pack ? '' : await host.excerpt?.(root).catch(() => '') ?? '';
-        await deliver(orchId, runner, [pack?.text, task, steps, know, notes].filter(Boolean).join('\n\n'));
+        // A Claude runner takes the project base and the topic's understanding as the last part of its instructions (the same text for every session of the topic, so a prompt
+        // cache shares it), and only the state with its task; another agent gets all of it in its first message.
+        const inInstructions = Boolean(pack) && agent === 'claude' && typeof chat.setPackPrompt === 'function';
+        if (inInstructions) await chat.setPackPrompt(pack.system);
+        if (pack) await store.journal(orchId, { kind: 'session_start', runner: runner.id, topic: topic.id, topicTitle: topic.title, where: inInstructions ? 'instructions' : 'message', pack: pack.sizes, hints: pack.hints, waiting: pack.waiting, l2: pack.versions.l2, tagIn: chat.tagIn?.() ?? 'system' }).catch(() => {});
+        await deliver(orchId, runner, [inInstructions ? pack.state : pack?.text, task, steps, know, notes].filter(Boolean).join('\n\n'));
         // A project of the dev folders is listed from the first runner on (automatic access), so the user sees where this orchestrator works.
         if (own.access === 'auto' && !scratch) await host.grant?.(orchId, root).catch(() => {});
       }
