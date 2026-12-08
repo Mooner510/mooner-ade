@@ -7,6 +7,7 @@
 //     changed(events?)    tells the windows; `events` are what a window may notify about
 //     released(orchId, runnerId)   a runner is done with its task: what it claimed is free again (claims.js)
 //     markOf(caller, since)  -> { root, branch, from, to }: the commits a runner made, read from its folder when it reports (changes.js taskMark)
+//     mail(caller)           -> { amendments, note } | null: what its orchestrator sent while it worked, read at its next task_step (runners.js mailbox)
 import { randomUUID } from 'node:crypto';
 import { fault } from '../files.js';
 import { defineTool } from './tools.js';
@@ -174,7 +175,9 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         return structuredClone(found);
       });
       host.changed();
-      return { steps: progress(task) };
+      // The amendments its orchestrator sent while it worked wait for this step (mailbox.js): the runner pauses here anyway, so it reads them in this result.
+      const mail = await Promise.resolve(host.mail?.(caller)).catch(() => null);
+      return { steps: progress(task), ...(mail && mail) };
     },
     // The steps as a runner reads them under its task (runners.js), numbered for task_step. Empty when it has no task with steps.
     async stepsText(orchId, taskId) {

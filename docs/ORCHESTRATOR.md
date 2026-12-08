@@ -69,7 +69,7 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **재시작**: 서버가 시작할 때 오케스트레이터 채팅과 `live` 러너를 다시 엽니다. 프로젝트 폴더가 없어진 러너는 `parked`가 됩니다.
 - **채팅별 키**(`orchestration/keys.js`): 모든 채팅이 같은 MCP 주소와 토큰을 쓰므로 채팅 id만으로는 누가 불렀는지 증명되지 않습니다. 서버가 채팅 id를 서명해(`<데이터 폴더>/orchestration/key`) 그 채팅의 MCP 파일에 `X-Ade-Key`로 넣고, 도구 호출은 그 키가 맞을 때만 그 채팅의 것으로 봅니다.
 
-오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `runner_compact`, `runner_limits`, `chats_list`, `chat_adopt`, `ask_user`, `task_upsert`, `decision_log`, `report_publish`, `projects_find`, `project_register`, `project_request`, `claims_list`, `claims_release`, `notes_read`, `notes_write`, `usage`, `queue_add`, `queue_list`, `queue_cancel`, `queue_merge`. 러너의 도구: `ask_user`, `task_step`, `task_done`, `report_block`, `claim`, `release`, `notes_read`, `notes_append`.
+오케스트레이터의 도구(MCP 서버 `orchestrator`): `overview`, `runner_start`, `runner_send`, `runner_amend`, `runner_read`, `runner_search`, `runner_stop`, `runner_close`, `runner_set`, `runner_compact`, `runner_limits`, `chats_list`, `chat_adopt`, `ask_user`, `task_upsert`, `decision_log`, `report_publish`, `projects_find`, `project_register`, `project_request`, `claims_list`, `claims_release`, `notes_read`, `notes_write`, `usage`, `queue_add`, `queue_list`, `queue_cancel`, `queue_merge`. 러너의 도구: `ask_user`, `task_step`, `task_done`, `report_block`, `claim`, `release`, `notes_read`, `notes_append`.
 
 ## 채팅에서 넘기기
 
@@ -245,6 +245,16 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **`runner_compact`**: 쉬고 있는 러너에게 ADE가 `/compact`를 보냅니다(한 턴이므로 끝나면 오케스트레이터에게 알림). 한 번도 턴을 끝내지 않은 러너와 작업 중인 러너는 거부합니다. 사용 제한이 걸린 계정에서도 거부합니다.
 - **기록**: 에이전트가 압축을 알리면(자동, 수동, 유휴) 러너 줄의 `compactions`에 `{ at, trigger, pre, post }`로 남기고(최근 20개) 일지에 `compact`로 적습니다. `overview`는 창, 유휴 압축 여부, 횟수와 마지막 압축을 돌려줍니다.
 - 화면: 러너 타일과 작업 상세의 러너 줄에 "컨텍스트" 크기와 자동 요약 지점(모델의 창보다 작을 때), "요약" 횟수가 나오고, 횟수에 올리면 마지막 요약의 전후 크기가 보입니다.
+
+## 우편함과 맥락 스위치
+
+설계는 [plan/ORCH_CONTEXT_PACK_20261208.md](plan/ORCH_CONTEXT_PACK_20261208.md)에 있고, 이 절은 지금 코드가 하는 것만 적습니다(단계별로 늘어납니다).
+
+- **스위치 `contextMode`**: `off` | `auto` | `pack`. 전역 기본은 설정 `orchestration.contextMode`(기본 `auto`), 프로젝트마다 `prefs.json`의 `contextMode`(`inherit`이면 전역을 따름, 창 요청 `orch/project/prefs`)가 덮습니다. **`off`는 이 작업 이전의 동작 그대로**입니다(일하는 러너에게 보낸 메시지를 진행 중인 턴에 접어 넣음, 알림도 접어 넣음). 시험(`tests/orchestration-mailbox.test.mjs`)이 `off`에서 옛 동작을, `auto`에서 새 동작을 따로 고정합니다. 오케스트레이터 자신의 알림 규칙은 전역 설정만 따릅니다(오케스트레이터는 한 프로젝트에 묶이지 않음).
+- **끼어들기 없애기**(`mailbox.js`): 일하는 러너에게 `runner_send`나 `runner_amend`(`impact`: `adds` 더함, `changes` 방향을 바꿈, `stops` 멈춤)를 보내면 `steer`로 접어 넣지 않고 장부의 `mail`(`ledger.json`)에 쌓습니다(`status: "queued"`). 러너는 ① **`task_step`의 결과**(`amendments`, `note`, 사용자 말 `userWords`), ② 그 턴이 끝난 뒤 **다음 턴의 첫 메시지**(ADE 머리글 아래, 턴이 잘 끝났을 때 ADE가 보냄, 쉬던 러너에게 `runner_send`를 하면 같이 실림)로 읽습니다. 3분(`MAIL.delayMs`) 넘게 안 읽히면 ADE가 `steer`로 접어 넣되 "수정이다, 하던 일을 취소하지 않는다"를 답니다. `stops`만 바로 `steer`로 갑니다(Cursor는 턴 중 메시지를 못 받으므로 `runner_stop`). 서버가 재시작해도 장부에 남아 시간을 다시 잽니다(`recover`). 러너가 이미 쉬고 있으면 `runner_amend`는 `runner_send`와 같습니다.
+- **알림도 같은 틀**: 오케스트레이터가 일하는 중(`working`)이면 러너 알림(`wake.js`)은 접어 넣지 않고 그 턴이 끝날 때까지 기다렸다가 다음 턴으로 갑니다(승인 대기 `attention`은 지금처럼 바로). 기다리는 동안은 시간당 상한(30)을 쓰지 않습니다(`createWaker`의 `hold`).
+- **기록**: 일지에 `amend`(보냄), `amend_read`(어떻게 읽혔나: `task_step`, `turn`, `steer`, `stop`, 기다린 시간), `steer`(접어 넣은 이유: `send`, `notice`, `amend-late`, `amend-stop`)가 남아 끼어든 횟수를 셉니다. 켜든 끄든 같습니다.
+- `overview`의 러너 줄에 `mail`(안 읽힌 수정 수)이 붙습니다.
 
 ## 설정
 

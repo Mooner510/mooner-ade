@@ -14,13 +14,22 @@ export function wakeText(tag, lines, held = 0) {
 }
 
 // deliver(orchId, lines, held) sends one notice; it may fail (the orchestrator is busy with something that takes no message): the lines are kept for the next one.
-export function createWaker({ deliver, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout }) {
+// hold(orchId) -> true: the orchestrator is in a turn the notice must not break into. The lines wait without using up a place of the hourly cap, and go out
+// when the owner calls flush (the turn ended) or at the next retry.
+export function createWaker({ deliver, hold, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout }) {
   const pending = new Map(), sent = new Map();
   const recent = key => { const list = (sent.get(key) ?? []).filter(at => now() - at < WAKE.hourMs); sent.set(key, list); return list; };
   async function flush(orchId) {
     const slot = pending.get(orchId);
     if (!slot) return;
     clearTimer(slot.timer);
+    const waits = hold ? await Promise.resolve(hold(orchId)).catch(() => false) : false;
+    if (pending.get(orchId) !== slot) return; // another flush took these lines while the hold was looked up
+    if (waits) {
+      slot.timer = setTimer(() => void flush(orchId), WAKE.delayMs * 15);
+      slot.timer.unref?.();
+      return;
+    }
     // At the cap the lines wait for the hour to free a place instead of being lost: an orchestrator that never hears a runner finished never
     // closes its task or frees its place. Each runner keeps its newest line only, so what waits stays short.
     const sentAt = recent(orchId);

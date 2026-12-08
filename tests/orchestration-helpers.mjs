@@ -18,13 +18,13 @@ import { callTool } from '../apps/local-server/src/orchestration/tools.js';
 import { formatMessage } from '../apps/desktop/builtin-plugins/agent-bus/bus.mjs';
 
 // Folders: <root>/dev/{allowed,other,deep/inner} inside the dev folder (`inner` and `other` are Git repositories by their `.git`), <root>/outside beside it.
-export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git = () => null } = {}) {
+export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git = () => null, contextMode } = {}) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ade-orch-rig-')));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const dev = path.join(root, 'dev'), allowed = path.join(dev, 'allowed'), other = path.join(dev, 'other'), inner = path.join(dev, 'deep', 'inner'), outside = path.join(root, 'outside'), data = path.join(root, 'data');
   for (const folder of [allowed, path.join(other, '.git'), path.join(inner, '.git'), outside, path.join(allowed, 'src')]) await fs.mkdir(folder, { recursive: true });
   let clock = 1_000_000, ids = 0;
-  const settings = orchestrationSettings({ devFolders: [dev], devFoldersSet: true, runners: { maxActive, keepDays: 7 } });
+  const settings = orchestrationSettings({ devFolders: [dev], devFoldersSet: true, runners: { maxActive, keepDays: 7 }, ...(contextMode && { contextMode }) });
   const store = createOrchStore({ root: path.join(data, 'orchestration'), now: () => clock });
   const projects = new Map(), timers = [], changes = [], known = [];
   // Accounts and what their provider reports: `cli` is the CLI login (a plan), `k_1` an API key. A test sets a reading with `usage.set('claude:cli', {...})`.
@@ -61,7 +61,7 @@ export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git =
       reach: async orchId => { const scope = await scopeOf({ settings, config: await store.config(orchId) }); return [...scope.projects, ...scope.devFolders]; },
       createTask: (orchId, args, options) => ledger.upsert(orchId, args, options), stepsText: (orchId, taskId) => ledger.stepsText(orchId, taskId),
       enqueue: (orchId, job) => queue.waitForSlot(orchId, job), slotFreed: orchId => queue.slotFreed(orchId) } });
-  ledger = createLedger({ store, now: () => clock, host: { runners: orchId => runners.brief(orchId), changed, released: (orchId, runnerId) => claims.dropRunner(orchId, runnerId),
+  ledger = createLedger({ store, now: () => clock, host: { runners: orchId => runners.brief(orchId), changed, released: (orchId, runnerId) => claims.dropRunner(orchId, runnerId), mail: caller => runners.mailAtStep(caller),
     places: async (orchId, list) => { const config = await store.config(orchId), roots = [...new Set([...config.projects, ...list.map(item => item.root)])]; return { projects: await Promise.all(roots.map(async folder => ({ root: folder, listed: config.projects.includes(folder), worktree: (await notes.prefs(folder)).worktree, notes: await notes.size(folder) }))), claims: await claims.board(orchId, roots) }; },
     spending: async orchId => ({ stops: (await limits.view(orchId)).stops, queue: await queue.board(orchId) }) } });
   inbox = createInbox({ store, now: () => clock, host: { chat: chatAt, orchestratorChat: async orchId => orchChats.get(orchId), runnerChat: (orchId, runnerId) => runners.chatOf(orchId, runnerId), member, openChats: () => [...projects.values()].filter(project => !project.internal && project.id !== 'home').flatMap(project => [...project.chats.values()].map(chat => ({ projectId: project.id, root: project.root, chat }))), adopt: (orchId, ask) => route('orch/promote', { projectId: ask.projectId, chatId: ask.chatId, orchId }), grant: (orchId, folder) => access.grant(orchId, folder), changed } });

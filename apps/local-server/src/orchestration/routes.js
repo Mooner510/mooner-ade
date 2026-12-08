@@ -169,7 +169,7 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     // A project's notes and its worktree rule, as the user reads and edits them; and a claim the user releases.
     if (action === 'orch/project') return notes.get(await projectOf(id, input.project));
     if (action === 'orch/project/notes') return notes.set(await projectOf(id, input.project), input.notes);
-    if (action === 'orch/project/prefs') return notes.setPrefs(await projectOf(id, input.project), { worktree: input.worktree });
+    if (action === 'orch/project/prefs') return notes.setPrefs(await projectOf(id, input.project), { worktree: input.worktree, contextMode: input.contextMode });
     if (action === 'orch/claim/release') {
       const claimId = text(input.claim, '선점 ID', 64), shown = (await board.board(id)).claims ?? [];
       if (!shown.some(item => item.id === claimId)) throw fault('NOT_FOUND', '선점을 찾을 수 없습니다.', 404);

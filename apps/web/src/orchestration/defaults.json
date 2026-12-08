@@ -12,5 +12,6 @@
   "credit": {},
   "runnerAccess": { "providers": [], "accounts": {} },
   "knowledge": { "folder": "", "command": "" },
-  "stallMinutes": 10
+  "stallMinutes": 10,
+  "contextMode": "auto"
 }

@@ -17,13 +17,13 @@ import { createBus } from '../apps/desktop/builtin-plugins/agent-bus/bus.mjs';
 import { finishLine } from '../apps/local-server/src/orchestrator.js';
 import { chatMcpServers, mcpHttpHeaders, setAgentMcpServers, setChatKey } from '../apps/local-server/src/terminal-sessions.js';
 
-async function rig(t, { access = 'manual', maxActive = 2 } = {}) {
+async function rig(t, { access = 'manual', maxActive = 2, contextMode } = {}) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ade-orch-run-')));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const dev = path.join(root, 'dev'), allowed = path.join(dev, 'allowed'), other = path.join(dev, 'other'), outside = path.join(root, 'outside');
   for (const folder of [allowed, other, outside]) await fs.mkdir(folder, { recursive: true });
   let clock = 1_000_000, ids = 0;
-  const settings = orchestrationSettings({ devFolders: [dev], devFoldersSet: true, runners: { maxActive, keepDays: 7 } });
+  const settings = orchestrationSettings({ devFolders: [dev], devFoldersSet: true, runners: { maxActive, keepDays: 7 }, ...(contextMode && { contextMode }) });
   const store = createOrchStore({ root: path.join(root, 'data'), now: () => clock });
   const entry = await store.create({ title: '오케', agent: 'claude', config: orchConfig({ access, projects: [allowed] }) });
   const projects = new Map(), timers = [], changes = [];
@@ -88,7 +88,7 @@ test('a runner is a chat in a project the orchestrator may use, with its task un
 });
 
 test('only so many runners are live; a parked one keeps its conversation and is continued', async t => {
-  const r = await rig(t);
+  const r = await rig(t, { contextMode: 'off' }); // off: a message to a working runner is folded into its turn, as before the mailbox
   const a = (await r.call('runner_start', { project: r.allowed, task: '첫 일' })).runner, b = (await r.call('runner_start', { project: r.allowed, task: '둘째 일' })).runner;
   await assert.rejects(r.call('runner_start', { project: r.allowed, task: '셋째 일' }), { code: 'RUNNER_LIMIT' });
   const project = r.projects.get('p-allowed'), first = project.chats.get(a);
@@ -265,7 +265,7 @@ test('a tool call is a chat\'s own only with that chat\'s key', async t => {
   assert.deepEqual(toolsFor(''), []);
   await assert.rejects(callTool({ role: '', orch: '' }, 'overview', {}), { code: 'FORBIDDEN' });
   await assert.rejects(callTool({ role: 'runner', orch: 'o' }, 'runner_start', {}), { code: 'FORBIDDEN' }, 'a runner starts no runner');
-  assert.deepEqual(toolsFor('orchestrator').map(tool => tool.name).sort(), ['overview', 'runner_close', 'runner_compact', 'runner_limits', 'runner_read', 'runner_search', 'runner_send', 'runner_set', 'runner_start', 'runner_stop']);
+  assert.deepEqual(toolsFor('orchestrator').map(tool => tool.name).sort(), ['overview', 'runner_amend', 'runner_close', 'runner_compact', 'runner_limits', 'runner_read', 'runner_search', 'runner_send', 'runner_set', 'runner_start', 'runner_stop']);
 });
 
 test('the bus writes an orchestrator\'s delegation from the roles the server read, never from what the agent says', async () => {

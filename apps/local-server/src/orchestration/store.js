@@ -26,8 +26,16 @@ export function createOrchStore({ root, now = Date.now, newId = randomUUID }) {
   const save = async (target, value) => {
     await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
     const tmp = `${target}.${randomUUID()}.tmp`;
-    try { await fs.writeFile(tmp, JSON.stringify(value), { flag: 'wx', mode: 0o600 }); await fs.rename(tmp, target); }
+    try { await fs.writeFile(tmp, JSON.stringify(value), { flag: 'wx', mode: 0o600 }); await renameOver(tmp, target); }
     finally { await fs.unlink(tmp).catch(() => {}); }
+  };
+  // Windows refuses to rename over a file that something (a scanner, an indexer) has open for a moment: the mailbox and the journal write the ledger often
+  // enough to meet that, so a few quick retries before giving up.
+  const renameOver = async (from, to) => {
+    for (let tries = 0; ; tries++) {
+      try { return await fs.rename(from, to); }
+      catch (error) { if (tries >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error; await new Promise(resolve => setTimeout(resolve, 20 * (tries + 1))); }
+    }
   };
   const entry = item => item && typeof item === 'object' && ID.test(item.id ?? '') && ID.test(item.chatId ?? '') && ORCH_AGENTS.includes(item.agent)
     ? { id: item.id, chatId: item.chatId, title: title(item.title), agent: item.agent, createdAt: Number(item.createdAt) || 0, order: Number.isFinite(item.order) ? item.order : 0, ...(Number.isFinite(item.archivedAt) && { archivedAt: item.archivedAt }) } : null;

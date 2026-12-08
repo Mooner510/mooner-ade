@@ -33,8 +33,13 @@ export const ORCH_DEFAULTS = Object.freeze({
   runnerAccess: { providers: [], accounts: {} },
   // The user's knowledge store: a folder and the command that searches it (knowledge.js). Runners are told to look there before design and unfamiliar work.
   knowledge: { folder: '', command: '' },
-  stallMinutes: 10
+  stallMinutes: 10,
+  // How the context work of docs/plan/ORCH_CONTEXT_PACK_20261208.md applies where a project does not say (notes.js prefs): 'off' is the behavior from before it
+  // (a message to a working runner is folded into its turn), 'auto' holds mail for a working runner (mailbox.js), shares the topic context and advises
+  // whether to continue a runner or start a new one, 'pack' also starts a new runner for new work instead of continuing an idle one.
+  contextMode: 'auto'
 });
+export const CONTEXT_MODES = ['off', 'auto', 'pack'];
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : null;
 const within = (value, min, max, fallback) => Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : fallback;
@@ -110,7 +115,8 @@ export function orchestrationSettings(value) {
     model: !modelPicked && sameModel(chosen, LEGACY_MODEL) ? { ...ORCH_DEFAULTS.model } : chosen, modelPicked,
     runnerModel: runnerModel(input.runnerModel, ORCH_DEFAULTS.runnerModel, input.runnerModelPicked === true), runnerModelPicked: input.runnerModelPicked === true,
     notify: Object.fromEntries(Object.keys(ORCH_DEFAULTS.notify).map(key => [key, typeof notify[key] === 'boolean' ? notify[key] : ORCH_DEFAULTS.notify[key]])),
-    credit: credit(input.credit), runnerAccess: runnerAccess(input.runnerAccess), knowledge: knowledge(input.knowledge), stallMinutes: within(input.stallMinutes, 2, 120, ORCH_DEFAULTS.stallMinutes)
+    credit: credit(input.credit), runnerAccess: runnerAccess(input.runnerAccess), knowledge: knowledge(input.knowledge), stallMinutes: within(input.stallMinutes, 2, 120, ORCH_DEFAULTS.stallMinutes),
+    contextMode: CONTEXT_MODES.includes(input.contextMode) ? input.contextMode : ORCH_DEFAULTS.contextMode
   };
 }
 // What may be saved: known keys only, each whole and exactly as cleaning leaves it (a saved setting is never silently different from what was sent).

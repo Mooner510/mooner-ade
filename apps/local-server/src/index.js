@@ -771,6 +771,8 @@ const orchRunners = createRunners({ store: orchStore, host: {
 } });
 // The board's contents (orchestration/ledger.js): tasks with their steps, what runners report, decisions.
 const orchLedger = createLedger({ store: orchStore, host: { runners: orchId => orchRunners.brief(orchId), changed: orchChanged, released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
+  // The amendments held for a runner are read in the result of its task_step (orchestration/mailbox.js).
+  mail: caller => orchRunners.mailAtStep(caller),
   // The commits a runner made for its task, from its own folder (its worktree, or the project folder); diffs are read from the project folder later.
   markOf: async ({ projectId, chatId }, since) => {
     const project = projects.get(projectId), state = project?.chats.get(chatId)?.state(), folder = state?.worktreeInfo?.path || state?.cwd;

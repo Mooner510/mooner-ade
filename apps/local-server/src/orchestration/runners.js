@@ -36,6 +36,7 @@ import { knowledgeLine, knowledgeView } from './knowledge.js';
 export const SCRATCH = 'scratch';
 import { defineTool } from './tools.js';
 import { createWaker, wakeText } from './wake.js';
+import { IMPACT, MAIL, createMailbox, frame, impactOf } from './mailbox.js';
 
 const AGENTS = ['claude', 'codex', 'cursor'], HARD_LIMIT = 32, ADD_DIRS = 8; // runners of one orchestrator that hold a session, whatever the setting says
 const COMPACTIONS = 20; // the last compactions kept with a runner
@@ -122,11 +123,26 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   const byChat = new Map(), key = (projectId, chatId) => `${projectId}\0${chatId}`;
   const stalled = new Map(); // runner id -> the last event time it was reported stalled at
   const idleTold = new Map(); // runner id -> the turn end it was reminded about while idle with steps open
-  const waker = createWaker({ now, setTimer, clearTimer, deliver: async (orchId, lines, held) => {
+  // How the context rules apply in a project (docs/plan/ORCH_CONTEXT_PACK_20261208.md): its own switch (notes.js prefs), else the app-wide one (settings.js).
+  // 'off' is the behavior from before the mailbox: a message to a working runner is folded into its turn.
+  async function modeOf(root) {
+    const own = (await Promise.resolve(host.prefs?.(root)).catch(() => null))?.contextMode;
+    return own && own !== 'inherit' ? own : host.settings().contextMode ?? 'auto';
+  }
+  // A notice does not break into a turn of the orchestrator either (unless the mode is off, or the turn waits on an approval): it waits for the turn's end,
+  // where onChatEvent flushes it. The user's own messages are the ones that fold in.
+  const noticeHeld = async orchId => {
+    if (host.settings().contextMode === 'off') return false;
+    try { return (await host.orchestratorChat(orchId)).state().status === 'working'; } catch { return false; }
+  };
+  const waker = createWaker({ now, setTimer, clearTimer, hold: noticeHeld, deliver: async (orchId, lines, held) => {
     const chat = await host.orchestratorChat(orchId);
     const working = ['working', 'attention'].includes(chat.state().status);
     await chat.send(wakeText(chat.busTag(), lines, held), [], { by: 'ade', ...(working && { steer: true }) });
+    if (working) await store.journal(orchId, { kind: 'steer', runner: 'orchestrator', why: 'notice' }).catch(() => {});
   } });
+  // What an orchestrator told a runner that was working waits here for the runner to reach a place to read it (mailbox.js).
+  const mailbox = createMailbox({ store, now, newId, setTimer, clearTimer, host: { steer: (orchId, runnerId, text) => steerMail(orchId, runnerId, text) } });
 
   const config = async orchId => { const entry = await store.get(orchId); if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404); return { entry, config: await store.config(orchId), effective: effective(host.settings(), await store.config(orchId)) }; };
   async function find(orchId, token) {
@@ -228,11 +244,49 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   const remoteOf = async folder => {
     try { return !folder || !host.git || !await host.git(folder) ? true : await (host.hasRemotes ?? hasRemotes)(folder); } catch { return true; }
   };
-  async function deliver(orchId, runner, text) {
+  // What a message to a runner does when it works (contextMode, mailbox.js). Off, or a runner that rests: as before. Otherwise the message is held in the
+  // runner's mailbox and read at its next step or the start of its next turn; only `stops` goes into the running turn at once.
+  async function deliver(orchId, runner, text, { impact } = {}) {
     const chat = await session(runner, { open: true }), working = ['working', 'attention'].includes(chat.state().status);
+    if (working && await modeOf(runner.root) !== 'off') return hold(orchId, runner, chat, text, impactOf(impact ?? 'adds'));
     if (working && chat.agent === 'cursor') throw fault('CHAT_BUSY', 'This runner is working and its agent takes no message mid-turn. Wait for its turn to end (you are told), or stop it first.', 409);
-    await chat.send(await letter(orchId, chat, text), [], { by: 'plugin', ...(working && { steer: true }) });
+    // A runner that rests reads what was held for it first, in the same turn.
+    const held = working ? [] : await mailbox.take(orchId, runner.id, 'turn');
+    await chat.send(await letter(orchId, chat, held.length ? `${frame(held)}\n\n${text}` : text), [], { by: 'plugin', ...(working && { steer: true }) });
+    if (working) await store.journal(orchId, { kind: 'steer', runner: runner.id, why: 'send' }).catch(() => {});
     return working ? 'steered' : 'sent';
+  }
+  async function hold(orchId, runner, chat, text, impact) {
+    const users = (await host.orchestratorChat(orchId).catch(() => null))?.recentUserInstructions?.(MAIL.users) ?? [];
+    if (impact === 'stops') {
+      if (chat.agent === 'cursor') throw fault('CHAT_BUSY', 'This runner is working and its agent takes no message mid-turn. Stop it with runner_stop.', 409);
+      const item = await mailbox.put(orchId, runner, { text, impact, users, task: runner.taskId });
+      await chat.send(await letter(orchId, chat, frame([item])), [], { by: 'plugin', steer: true });
+      await mailbox.read(orchId, [item.id], 'stop');
+      return 'steered';
+    }
+    await mailbox.put(orchId, runner, { text, impact, users, task: runner.taskId });
+    return 'queued';
+  }
+  // The delay of a held amendment is over (mailbox.js late): it goes into the running turn, framed as an amendment. False when the runner does not work.
+  async function steerMail(orchId, runnerId, text) {
+    const runner = (await store.ledger(orchId)).runners.find(item => item.id === runnerId), chat = runner && host.chat(runner.projectId, runner.chatId);
+    if (!chat || chat.agent === 'cursor' || !['working', 'attention'].includes(chat.state().status)) return false;
+    await chat.send(await letter(orchId, chat, text), [], { by: 'plugin', steer: true });
+    return true;
+  }
+  // What was held for a runner goes out as its next turn when its turn ended well (or, from tick, when it has waited the delay and the runner rests).
+  // Returns how many amendments it carried.
+  async function flushMail(orchId, runner, { force = false } = {}) {
+    if (await modeOf(runner.root) === 'off') return 0;
+    const items = (await mailbox.unread(orchId, runner.id)).filter(item => !force || now() - item.at >= MAIL.delayMs);
+    const chat = host.chat(runner.projectId, runner.chatId);
+    if (!items.length || !chat || chat.state().status !== 'idle') return 0;
+    try { await chat.send(await letter(orchId, chat, frame(items)), [], { by: 'plugin' }); } catch { return 0; } // it stays unread: the next send or tick carries it
+    await mailbox.read(orchId, items.map(item => item.id), 'turn');
+    // The amendment is work after what it reported: that report is no longer its word.
+    await patch(orchId, runner.id, { report: undefined, state: 'live' });
+    return items.length;
   }
 
   async function describe(runner, gitOf, asked) {
@@ -251,8 +305,8 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     async overview(orchId) {
       const { entry, config: own, effective: rules } = await config(orchId), ledger = await store.ledger(orchId), folders = new Map();
       const gitOf = folder => { if (!folders.has(folder)) folders.set(folder, host.git(folder).catch(() => null)); return folders.get(folder); };
-      const waiting = await host.waiting?.(orchId) ?? { own: [], byRunner: new Map() };
-      const runners = await Promise.all(ledger.runners.filter(item => item.state !== 'archived').map(item => describe(item, gitOf, waiting.byRunner.get(item.id))));
+      const waiting = await host.waiting?.(orchId) ?? { own: [], byRunner: new Map() }, mail = await mailbox.counts(orchId);
+      const runners = await Promise.all(ledger.runners.filter(item => item.state !== 'archived').map(async item => ({ ...await describe(item, gitOf, waiting.byRunner.get(item.id)), ...(mail.get(item.id) && { mail: mail.get(item.id) }) })));
       return { orchestrator: { id: entry.id, title: entry.title, access: own.access, projects: own.projects, ...(own.access === 'auto' && { devFolders: host.settings().devFolders }) },
         ...(knowledgeView(rules.knowledge) && { knowledge: knowledgeView(rules.knowledge) }), limits: { maxActive: rules.runners.maxActive, live: ledger.runners.filter(occupies).length, finish: finishLine(rules.commit), runnerDefault: rules.runnerModel, budgetStart: BUDGET.start }, runners, archived: ledger.runners.filter(item => item.state === 'archived').length, ...(waiting.own.length && { asked: waiting.own }), ...await host.ledgerView?.(orchId) };
     },
@@ -346,6 +400,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       // A parked runner, or one that was done and waited, takes a place again with new work.
       if (!occupies(runner)) await roomFor(orchId, (await config(orchId)).effective);
       if (args.task_id !== undefined && args.new_task !== undefined) throw fault('INVALID_INPUT', 'Give either "task_id" (a task that exists) or "new_task", not both.');
+      if (args.impact !== undefined) impactOf(args.impact);
       let taskId = args.task_id === undefined ? undefined : await host.findTask(orchId, args.task_id);
       // New work on no open task never shows on the board (measured: every follow-up of a long session went to the runner that did the first task,
       // after that task had closed, and the board kept showing only the first one). A runner still on an open task (or one never put on a task) takes messages as they are.
@@ -359,11 +414,17 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       // New work on a task: its steps come with it, numbered for task_step (runner_start does the same).
       const steps = taskId ? await host.stepsText?.(orchId, taskId).catch(() => '') ?? '' : '';
       if (taskId) await host.linkTask(orchId, taskId, runner.id);
-      const how = await deliver(orchId, runner, [text, steps, args.new_task !== undefined ? knowledgeLine((await config(orchId)).effective.knowledge) : ''].filter(Boolean).join('\n\n'));
-      // New work: what it reported about the last one is no longer its word on this one.
-      await store.mutate(orchId, draft => { const item = draft.runners.find(found => found.id === runner.id); if (item) { delete item.report; item.state = 'live'; } });
+      const how = await deliver(orchId, runner, [text, steps, args.new_task !== undefined ? knowledgeLine((await config(orchId)).effective.knowledge) : ''].filter(Boolean).join('\n\n'), { impact: args.impact });
+      // New work: what it reported about the last one is no longer its word on this one. A message held for a working runner is not new work yet.
+      if (how !== 'queued') await store.mutate(orchId, draft => { const item = draft.runners.find(found => found.id === runner.id); if (item) { delete item.report; item.state = 'live'; } });
       if (runner.state !== 'live' || taskId || runner.report) host.changed();
-      return { runner: runner.id, status: how, ...(taskId && { task: taskId }), ...(budget && { budget }), ...(args.new_task !== undefined && { note: ONE_RUNNER_WHY }) };
+      return { runner: runner.id, status: how, ...(taskId && { task: taskId }), ...(budget && { budget }),
+        ...(how === 'queued' ? { note: `It works, so ADE did not break into its turn: it reads this in the result of its next task_step or at the start of its next turn, and ADE folds it in as an amendment after ${MAIL.delayMs / 60_000} minutes at the latest. Do not send it again. (impact "stops" goes in at once.)` }
+          : args.new_task !== undefined ? { note: ONE_RUNNER_WHY } : {}) };
+    },
+    // runner_amend: a change or addition for what a runner is doing now. The same as runner_send for a runner that rests; for one that works it is held in its mailbox.
+    async amend(orchId, args) {
+      return api.send(orchId, { ...args, impact: impactOf(args.impact) });
     },
     // A job for later (queue.js) is refused now when it could never run: a project that is not the orchestrator's, a runner that does not exist.
     async precheck(orchId, tool, args) {
@@ -509,6 +570,12 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
           .then(runner => runner && store.journal(mine.orchId, { kind: 'compact', runner: mine.runnerId, trigger: record.trigger, pre: record.pre, post: record.post })).then(() => host.changed()).catch(() => {});
         return;
       }
+      // The orchestrator's own turn ended: the notices that waited for it go out now (after the status settled).
+      if (!mine && event?.kind === 'result') {
+        const own = host.chat(projectId, chatId);
+        if (own?.role?.() === 'orchestrator' && own.orch?.()) void new Promise(resolve => setImmediate(resolve)).then(() => waker.flush(own.orch())).catch(() => {});
+        return;
+      }
       if (!mine || event?.kind !== 'result') return;
       stalled.delete(mine.runnerId);
       void (async () => {
@@ -526,7 +593,9 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         const quiet = !report && !asked && event.status === 'success' && ((ownCompact && !asked4compact) || (runner.report?.told && runner.report.status === 'done'));
         // Done and quiet: the runner is parked (its conversation stays, runner_send continues it), so it holds no place and leaves nothing running that
         // could end another turn later. One that still runs something (a server the report points to) keeps its session; it holds no place either.
-        const park = !runner.adopted && runner.report?.status === 'done' && event.status === 'success' && !asked && Boolean(chat) && !chat.busy?.() && !(chat.replay?.().approvals?.length);
+        // Amendments held while it worked are its next turn (mailbox.js): a runner that got one is not parked.
+        const mailed = event.status === 'success' ? await flushMail(mine.orchId, runner) : 0;
+        const park = !mailed && !runner.adopted && runner.report?.status === 'done' && event.status === 'success' && !asked && Boolean(chat) && !chat.busy?.() && !(chat.replay?.().approvals?.length);
         if (!quiet) {
           // A runner that spent its budget was stopped by ADE: the notice says how much went and what to weigh, because the next step is the orchestrator's.
           const spent = runner.budget && chat?.state().limit?.stop ? chat.state() : null;
@@ -539,7 +608,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
           const taskLine = silent ? (task?.status === 'active' ? ` It sent no task_done and its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open: if its last words finish it, close it with task_upsert (status done, a summary); if not, tell it what is left.${stepsLine(openSteps(task))}` : '')
             : task?.status === 'active' ? ` Its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open on the user's board: close it with task_upsert when nothing is left, or keep its steps current.`
             : task?.status === 'done' && report.status === 'done' ? ` ADE closed its task "${clip(task.title, 60).replaceAll('"', "'")}" on the board${park ? ' and parked the runner' : ''}: unless more work follows from it, there is nothing to do.` : '';
-          waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${taskLine}${spent ? BUDGET_HINT : ''}${event.status === 'success' && last && !report ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${event.status === 'success' && last && !report && !asked && endsWithQuestion(last.text) ? ` Its last words end with a question: when the user's request and the ledger settle it, answer it with runner_send; ask_user only when only the user can decide.` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);
+          waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${taskLine}${spent ? BUDGET_HINT : ''}${mailed ? ` ADE then gave it the ${mailed} amendment${mailed === 1 ? '' : 's'} you sent while it worked, as its next turn: do not send them again.` : ''}${event.status === 'success' && last && !report ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${event.status === 'success' && last && !report && !asked && endsWithQuestion(last.text) ? ` Its last words end with a question: when the user's request and the ledger settle it, answer it with runner_send; ask_user only when only the user can decide.` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);
         }
         if (park) await rest(mine.orchId, runner, 'parked', 'done');
         else { host.changed(); if (runner.report?.status === 'done') void Promise.resolve(host.slotFreed?.(mine.orchId)).catch(() => {}); }
@@ -550,7 +619,12 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const minutes = host.settings().stallMinutes;
       for (const [id, mine] of byChat) {
         const [projectId, chatId] = id.split('\0'), chat = host.chat(projectId, chatId);
-        if (chat?.state().status === 'idle') { await idleReminder(mine, chat, minutes).catch(() => {}); continue; }
+        if (chat?.state().status === 'idle') {
+          // Mail a turn's end did not carry (the turn failed or was stopped, or the server restarted) goes out once it has waited the delay.
+          const runner = (await store.ledger(mine.orchId).catch(() => null))?.runners.find(item => item.id === mine.runnerId);
+          if (runner && !runner.adopted) await flushMail(mine.orchId, runner, { force: true }).catch(() => {});
+          await idleReminder(mine, chat, minutes).catch(() => {}); continue;
+        }
         if (!chat || chat.state().status !== 'working') continue;
         const lastAt = chat.storedEvents().at(-1)?.at ?? 0;
         if (!lastAt || now() - lastAt < minutes * 60_000 || stalled.get(mine.runnerId) === lastAt) continue;
@@ -603,6 +677,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         if (entry.archivedAt) continue;
         // The orchestrator's own chat too: a tool call or a notice must find it without a window having looked at the list first.
         await host.orchestratorChat(entry.id).catch(() => {});
+        await mailbox.rearm(entry.id).catch(() => {}); // what was held when the server stopped is still held
         for (const runner of (await store.ledger(entry.id)).runners) {
           if (runner.state !== 'live') continue;
           try { await session({ ...runner, orchId: entry.id }, { open: true }); }
@@ -612,7 +687,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     },
     // The orchestrator is deleted: its runners' sessions end and their conversations go with it.
     async drop(orchId) {
-      waker.forget(orchId);
+      waker.forget(orchId); mailbox.drop(orchId);
       for (const runner of (await store.ledger(orchId).catch(() => ({ runners: [] }))).runners) {
         byChat.delete(key(runner.projectId, runner.chatId)); stalled.delete(runner.id);
         if (runner.adopted) { await letGo(runner).catch(() => {}); continue; } // the user's own conversation stays
@@ -662,7 +737,9 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       return { runner: runner.id };
     },
     isRunner: (projectId, chatId) => byChat.has(key(projectId, chatId)),
-    waker
+    // The amendments a runner reads in the result of its task_step (ledger.js).
+    mailAtStep: caller => mailbox.forStep(caller.orch, caller.chatId),
+    waker, mailbox
   };
 
   // ---- the orchestrator's tools ----
@@ -677,8 +754,10 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       new_task: { type: 'object', description: 'A new task for the board, made in this same call: a short title and its steps (texts).', properties: { title: { type: 'string' }, steps: { type: 'array', items: { type: 'string' } } }, required: ['title'], additionalProperties: false },
       base: { type: 'string', description: 'With its own worktree: the branch it starts from (default: the repository\'s default branch, fetched first), or "current" for the commit the project folder is on.' },
       reason: { type: 'string', description: 'Why this task needs opus, effort xhigh or max, or more than the user\'s runner default (one line). Required for those.' }, budget_usd: { type: 'number', description: 'Dollars this work may cost from now on, subagents included (default: the budgetStart of overview). Start short, about what you expect the first stretch to cost; when it is spent you are told and decide to give more.' } }, ['project', 'task'], (orchId, args) => api.start(orchId, args));
-  tool('runner_send', 'Send a runner more work, an answer or a correction. New work goes on a task: new_task makes one in the same call, task_id names an open one; a runner whose task is closed takes nothing without either. A parked runner is continued (its conversation is kept). A working claude or codex runner takes the message into its running turn; a working cursor runner must end its turn first.', { runner: runnerArg, message: { type: 'string' }, task_id: { type: 'string', description: 'Put the runner on this task of the board (when the message is work for another task).' },
+  tool('runner_send', 'Send a runner more work, an answer or a correction. New work goes on a task: new_task makes one in the same call, task_id names an open one; a runner whose task is closed takes nothing without either. A parked runner is continued (its conversation is kept). A runner that works is not broken into: the message waits in its mailbox and it reads it in the result of its next task_step or at the start of its next turn (status "queued"; for a project the user switched to contextMode off it is folded into the running turn as before). For something meant for what it is doing now use runner_amend.', { runner: runnerArg, message: { type: 'string' }, impact: { type: 'string', enum: IMPACT, description: 'Only for a runner that works: adds (default), changes or stops (see runner_amend).' }, task_id: { type: 'string', description: 'Put the runner on this task of the board (when the message is work for another task).' },
     new_task: { type: 'object', description: 'New work: a task for the board made in this same call, a short title and its steps (texts). Needed when the runner\'s own task is closed.', properties: { title: { type: 'string' }, steps: { type: 'array', items: { type: 'string' } } }, required: ['title'], additionalProperties: false }, budget_usd: { type: 'number', description: 'Dollars this work may cost from now on, subagents included. Without it a runner that has no budget gets the default, and one that spent its own takes nothing until you raise it (here or with runner_set).' } }, ['runner', 'message'], (orchId, args) => api.send(orchId, args));
+  tool('runner_amend', `Change or add to what a runner is doing now, without breaking into it. A runner that works reads the amendment in the result of its next task_step, or at the start of its next turn, and ADE folds it into the running turn after ${MAIL.delayMs / 60_000} minutes unread, framed as an amendment that cancels nothing. Never send it twice. impact: adds (more for the same work), changes (a different direction for what it is doing), stops (stop something: it goes in at once). Use it when the user's new words concern work a runner has under way; independent work goes to a new runner (runner_start) instead, and a runner that rests is simply continued (this then does what runner_send does).`,
+    { runner: runnerArg, message: { type: 'string', description: 'What changes, complete in itself, as the runner will read it, with the user\'s words when they decide it.' }, impact: { type: 'string', enum: IMPACT }, budget_usd: { type: 'number' } }, ['runner', 'message', 'impact'], (orchId, args) => api.amend(orchId, args));
   tool('runner_read', 'Read a runner\'s conversation: the last messages (what it was sent and what it answered), oldest first. limit: 1 to 40 (default 8). before: read further back, from the "more" of an earlier answer.', { runner: runnerArg, limit: { type: 'integer' }, before: { type: 'integer' } }, ['runner'], (orchId, args) => api.read(orchId, args), { readOnlyHint: true });
   tool('runner_search', 'Find text in your runners\' conversations (one runner, or all of them, parked and retired included). Returns the matching passages with the runner and position; read around one with runner_read.', { query: { type: 'string' }, runner: runnerArg, limit: { type: 'integer' } }, ['query'], (orchId, args) => api.search(orchId, args), { readOnlyHint: true });
   tool('runner_stop', 'Interrupt a runner\'s running turn. Its conversation and its work so far stay; send it what to do next.', { runner: runnerArg }, ['runner'], (orchId, args) => api.stop(orchId, args));
