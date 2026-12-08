@@ -23,27 +23,34 @@ const typed = event => (event.kind === 'user' || (event.kind === 'steer' && even
 // The answer asks the user something: its last line is a question, or it ends with a choice form (ui blocks).
 const asks = text => { const tail = text.trim().split('\n').filter(line => line.trim() && !line.startsWith('```')).at(-1) ?? ''; return /[?？]\s*\**\s*$/.test(tail) || /"form"/.test(text.slice(-1500)); };
 
+// Match explicit CLI login failures; a generic exit or an invalid API key has its own meaning.
+const loginFailure = value => /^(?:not logged in\b|please run \/login\b|login required\b)|\boauth token has expired\b/i.test(String(value ?? '').trim());
+
 // One pass over a chat's events: the user's requests and how each ended, the chat's last turn whoever started it (the user, the orchestrator, another
 // agent), the last answer and result, the time of the last event, and the files its turns changed (paths from the repository top, chat-snapshots.js).
 export function digestEvents(events) {
   const requests = [], touched = new Set();
-  let turn = null, lastAnswer = null, lastResult = null, lastEventAt = 0, limitStop = null, error = null;
+  let turn = null, lastAnswer = null, lastResult = null, lastEventAt = 0, limitStop = null, error = null, loginRequired = false;
   for (const event of events) {
     if (Number.isFinite(event.at)) lastEventAt = Math.max(lastEventAt, event.at);
-    if (event.kind === 'user' && typeof event.text === 'string' && event.text.trim()) { turn = { at: event.at ?? 0, state: 'working' }; limitStop = null; error = null; }
+    if (event.kind === 'user' && typeof event.text === 'string' && event.text.trim()) { turn = { at: event.at ?? 0, state: 'working' }; limitStop = null; error = null; loginRequired = false; }
     if (typed(event)) { requests.push({ at: event.at ?? 0, text: event.text.trim(), state: 'working' }); limitStop = null; error = null; continue; }
     if (event.kind === 'message' && event.role !== 'user' && !event.parentToolUseId) { const text = answerText(event); if (text) lastAnswer = { at: event.at ?? 0, text }; }
     else if (event.kind === 'result') {
       lastResult = { at: event.at ?? 0, status: event.status === 'success' ? 'success' : event.status || 'failed' };
+      loginRequired = lastResult.status === 'failed' && (loginRequired || loginFailure(event.text) || Boolean(turn && lastAnswer && lastAnswer.at >= turn.at && loginFailure(lastAnswer.text)));
       // A turn ends every request still open in it (a steer adds one to the running turn). Stopped by the user is not a failure.
       const state = lastResult.status === 'success' ? 'done' : lastResult.status === 'interrupted' ? 'stopped' : 'failed';
       for (const request of requests) if (request.state === 'working') request.state = state;
       if (turn) turn.state = state;
     } else if (event.kind === 'limit_stop') limitStop = { at: event.at ?? 0, rule: String(event.rule ?? '') };
-    else if (event.kind === 'error') error = { at: event.at ?? 0, message: clip(event.message, 200) };
+    else if (event.kind === 'error') {
+      error = { at: event.at ?? 0, message: clip(event.message, 200) };
+      loginRequired ||= loginFailure(event.message);
+    }
     else if (event.kind === 'turn_changes') for (const file of event.files ?? []) if (typeof file?.path === 'string') touched.add(file.path);
   }
-  return { requests, turn, lastAnswer, lastResult, lastEventAt, limitStop, error, touched };
+  return { requests, turn, lastAnswer, lastResult, lastEventAt, limitStop, error, touched, ...(loginRequired && { loginRequired }) };
 }
 
 // What looks wrong with one chat. `git` is null when its folder is not a git repository (or could not be read).

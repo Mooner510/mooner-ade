@@ -42,6 +42,7 @@ export function RunnerFacts({ runner }: { runner: BoardRunner }) {
 export function runnerMark(runner: BoardRunner): { label: string; tone: 'ask' | 'work' | 'fail' | 'done' | 'rest'; icon?: IconName; tip: string } {
   if (runner.approvals || runner.asked || runner.status === 'attention') return { label: '확인 필요', tone: 'ask', icon: 'alert', tip: '승인이나 답을 기다려요. 입력창 위 확인 필요에서 답할 수 있어요' };
   if (runner.status === 'working') return { label: '일하는 중', tone: 'work', tip: '지금 일하고 있어요' };
+  if (runner.loginRequired) return { label: '계정 로그인 필요', tone: 'ask', icon: 'alert', tip: '러너가 사용하는 계정에 다시 로그인해야 계속할 수 있어요' };
   if (runner.report?.status === 'blocked') return { label: '막힘', tone: 'fail', icon: 'block', tip: '더 할 수 없는 이유를 보고했어요' };
   if (runner.report?.status === 'failed') return { label: '실패', tone: 'fail', icon: 'error', tip: '맡은 일을 끝내지 못했다고 보고했어요' };
   if (runner.report?.status === 'done') return { label: '완료', tone: 'done', icon: 'check', tip: '맡은 일을 끝냈다고 보고했어요' };
