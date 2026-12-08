@@ -66,7 +66,7 @@ export function createMailbox({ store, host, now = Date.now, newId = randomUUID,
   const api = {
     // A new item. `users`: the user's latest words as the orchestrator's chat records them (ADE's own record, so a runner can see what they asked for).
     async put(orchId, runner, { text, impact, users = [], task }) {
-      const item = { id: newId(), runner: runner.id, text, impact: impactOf(impact), at: now(), state: 'unread', users: users.slice(0, MAIL.users).map(line => flat(line, MAIL.userChars)), ...(task && { task }) };
+      const item = { id: newId(), runner: runner.id, text, impact: impactOf(impact), at: now(), state: 'unread', users: users.slice(0, MAIL.users).map(line => flat(line?.text ?? line, MAIL.userChars)), ...(task && { task }) };
       await store.mutate(orchId, ledger => { (ledger.mail ??= []).push(item); });
       await store.journal(orchId, { kind: 'amend', runner: runner.id, mail: item.id, impact: item.impact, ...(task && { task }) });
       if (item.impact !== 'stops') arm(orchId, item);

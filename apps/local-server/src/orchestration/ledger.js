@@ -8,9 +8,11 @@
 //     released(orchId, runnerId)   a runner is done with its task: what it claimed is free again (claims.js)
 //     markOf(caller, since)  -> { root, branch, from, to }: the commits a runner made, read from its folder when it reports (changes.js taskMark)
 //     mail(caller)           -> { amendments, note } | null: what its orchestrator sent while it worked, read at its next task_step (runners.js mailbox)
+//     closeout(caller, input, { summary }) -> what a finished session adds to its topic (topics.js), or null for a runner without one
 import { randomUUID } from 'node:crypto';
 import { fault } from '../files.js';
 import { defineTool } from './tools.js';
+import { cleanCloseout } from './topics.js';
 
 export const TASKS = { open: 40, kept: 200, steps: 30, decisions: 8 };
 export const TASK_STATUS = ['active', 'waiting', 'done', 'failed', 'cancelled'], STEP_STATE = ['todo', 'doing', 'done', 'skipped'], REPORT_STATUS = ['done', 'blocked', 'failed'];
@@ -100,6 +102,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     // task_done, from a runner: what it reports is kept on its line of the ledger; its orchestrator reads it with the notice of the turn's end (runners.js).
     async report(caller, args) {
       const status = args.status === undefined ? 'done' : one(args.status, 'status', REPORT_STATUS), summary = flat(str(args.summary, 'summary', 1000), 1000);
+      cleanCloseout(args.closeout); // a closeout that cannot be kept is refused now, while the runner can still fix it
       const entry = await store.get(caller.orch);
       if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404);
       let closed = null;
@@ -141,7 +144,9 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       if (status !== 'blocked') await host.released?.(caller.orch, runner.id);
       host.changed(closed ? [{ kind: 'done', orchId: caller.orch, title: entry.title, reason: 'done', detail: closed.title }]
         : status === 'done' ? [] : [{ kind: 'failed', orchId: caller.orch, title: entry.title, runner: runner.title, reason: status === 'blocked' ? 'blocked' : 'error', detail: flat(summary, 160) }]);
-      return { recorded: status, note: 'Your orchestrator reads this when your turn ends. End your turn now; do not repeat the result in a message.' };
+      // A finished session adds what it learned to its topic. A blocked one goes on, and says it when it is done.
+      const kept = status === 'blocked' ? null : await Promise.resolve(host.closeout?.(caller, args.closeout, { summary, status })).catch(() => null);
+      return { recorded: status, ...(kept && { topic: kept.topic, closeout: kept.folded ? 'kept and folded into what is understood' : 'kept' }), note: 'Your orchestrator reads this when your turn ends. End your turn now; do not repeat the result in a message.' };
     },
     // task_step, from a runner: it marks the steps of its own task as it goes (the board shows them), or adds one it found it needs.
     async step(caller, args) {
@@ -227,7 +232,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     run: (caller, args) => api.step(caller, args) });
   defineTool({ name: 'task_done', roles: ['runner'],
     description: `Tell your orchestrator that your task is over, once: status ${REPORT_STATUS.join(', ')} (default done; blocked: you cannot go on without something), and a summary of one or two lines (what was done and where, or what stops you). Done and failed release what you claimed. Call it last, after the report blocks and after committing as your task's finish line says, then end your turn.`,
-    inputSchema: { type: 'object', properties: { status: { type: 'string', enum: REPORT_STATUS }, summary: text }, required: ['summary'], additionalProperties: false },
+    inputSchema: { type: 'object', properties: { status: { type: 'string', enum: REPORT_STATUS }, summary: text, closeout: { type: 'object', description: 'Only when you work on a topic (your first message holds its context): what the next session on it should start from. decided: lines (what was decided, and by whom: the user, or you). learned: [{ fact, evidence }], only what you checked (a file and line, a command and its result). pitfalls: lines (what did not work). open: lines (what is not done or not known). details: free text for what is too small for the above (what you tried, a number, an odd file). none: a reason, when there is nothing worth adding. pack_feedback: what in your context was wrong or missing. Short: a few lines each.', additionalProperties: true } }, required: ['summary'], additionalProperties: false },
     run: (caller, args) => api.report(caller, args) });
   return api;
 }

@@ -21,6 +21,7 @@
 //     stepsText(orchId, taskId)                    -> the task's steps as the runner reads them, numbered for task_step ('' without steps)
 //     ledgerView(orchId)                           -> { tasks, closed, decisions }: what an orchestrator reads back from its ledger
 //     prefs(root) / excerpt(root)                  a project's worktree rule and the start of its notes (notes.js)
+//     notesText(root)                              -> a project's notes in full (the base layer of a topic's context, topics.js)
 //     grant(orchId, root)                          a project joins the orchestrator's list (access.js)
 //     released(orchId, runnerId)                   a runner's session ended: what it claimed is free again (claims.js)
 //     claimCount(orchId, runnerId)                 -> how many claims a runner holds
@@ -37,6 +38,7 @@ export const SCRATCH = 'scratch';
 import { defineTool } from './tools.js';
 import { createWaker, wakeText } from './wake.js';
 import { IMPACT, MAIL, createMailbox, frame, impactOf } from './mailbox.js';
+import { createTopics } from './topics.js';
 
 const AGENTS = ['claude', 'codex', 'cursor'], HARD_LIMIT = 32, ADD_DIRS = 8; // runners of one orchestrator that hold a session, whatever the setting says
 const COMPACTIONS = 20; // the last compactions kept with a runner
@@ -143,6 +145,25 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   } });
   // What an orchestrator told a runner that was working waits here for the runner to reach a place to read it (mailbox.js).
   const mailbox = createMailbox({ store, now, newId, setTimer, clearTimer, host: { steer: (orchId, runnerId, text) => steerMail(orchId, runnerId, text) } });
+
+  // The layers a new session starts from, per topic (topics.js). Only where the project's mode is not 'off'.
+  const topics = createTopics({ root: store.root, now, newId, host: {
+    notes: root => Promise.resolve(host.notesText?.(root)).then(item => item ?? ''),
+    tasks: (orchId, topicId) => topicTasks(orchId, topicId),
+    search: (orchId, ids, query, limit) => api.search(orchId, { query, limit }, ids).then(found => found.hits),
+    history: async orchId => (await host.orchestratorChat(orchId)).storedEvents?.() ?? [],
+    runner: async (orchId, chatId, projectId) => (await store.ledger(orchId)).runners.find(item => item.id === chatId && item.projectId === projectId),
+    runnersOf: async (orchId, topicId) => (await store.ledger(orchId)).runners.filter(item => item.topicId === topicId).map(item => item.id)
+  } });
+  // A topic's tasks as its sessions' L3 shows them: title, status, steps done, and who works on each.
+  async function topicTasks(orchId, topicId) {
+    const ledger = await store.ledger(orchId), out = [];
+    for (const task of ledger.tasks.filter(item => item.topicId === topicId || ledger.runners.some(runner => runner.taskId === item.id && runner.topicId === topicId))) {
+      out.push({ title: task.title, status: task.status, steps: task.steps.length ? `${task.steps.filter(step => step.state === 'done' || step.state === 'skipped').length}/${task.steps.length}` : '',
+        runners: ledger.runners.filter(runner => runner.taskId === task.id && runner.state !== 'archived').map(runner => ({ title: clip(runner.title, 50), state: runner.state })) });
+    }
+    return out.slice(-8);
+  }
 
   const config = async orchId => { const entry = await store.get(orchId); if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404); return { entry, config: await store.config(orchId), effective: effective(host.settings(), await store.config(orchId)) }; };
   async function find(orchId, token) {
@@ -301,14 +322,55 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       ...(own && { worktree: true }), ...(claims && { claims }), ...compactView(runner) };
   }
 
+  // The topic of a new runner. 'off': none. Named (id or title; a title that matches nothing makes a new topic), else the task's own, made from the task
+  // when it has none yet. A runner on no task and no topic has none: it starts as before.
+  async function topicFor(orchId, args, taskId, root) {
+    if (await modeOf(root) === 'off') return null;
+    const ledger = await store.ledger(orchId), task = taskId && ledger.tasks.find(item => item.id === taskId);
+    let topic;
+    if (args.topic !== undefined) {
+      if (typeof args.topic !== 'string' || !args.topic.trim() || args.topic.length > 200) throw fault('INVALID_INPUT', '"topic" is the id or the name of a topic (overview lists them), or a new name.');
+      topic = await topics.resolve(orchId, { topic: args.topic, title: args.topic });
+    } else if (task) topic = await topics.resolve(orchId, { topic: task.topicId, title: task.title });
+    else return null;
+    if (task && task.topicId !== topic.id) await store.mutate(orchId, draft => { const item = draft.tasks.find(found => found.id === task.id); if (item) item.topicId = topic.id; });
+    return topic;
+  }
+  // The layers a new runner is handed, and the user's words that belong to the topic (read from the orchestrator's own record, not from what it wrote).
+  async function packFor(orchId, runner, topic, task) {
+    const users = (await host.orchestratorChat(orchId).catch(() => null))?.recentUserInstructions?.(3).map(item => item?.text ?? item) ?? [];
+    if (users.length) await topics.request(orchId, topic.id, users.reverse());
+    const pack = await topics.assemble(orchId, { topicId: topic.id, root: runner.root, task });
+    await store.mutate(orchId, draft => { const item = draft.runners.find(found => found.id === runner.id); if (item) item.pack = { l2: pack.versions.l2, at: now(), sizes: pack.sizes }; });
+    await store.journal(orchId, { kind: 'session_start', runner: runner.id, topic: topic.id, topicTitle: topic.title, pack: pack.sizes, hints: pack.hints, waiting: pack.waiting, l2: pack.versions.l2 }).catch(() => {});
+    return pack;
+  }
+
+  // The topics an orchestrator has (overview): the name to give runner_start "topic", and how much each holds.
+  async function topicsView(orchId) {
+    const list = await topics.summary(orchId).catch(() => []);
+    return list.length ? { topics: list } : {};
+  }
+
   const api = {
+    topics,
+    // task_done's closeout (topics.js): kept for the runner's topic, folded into what is understood, its details put where topic_detail finds them.
+    async closeout(caller, input, { summary = '' } = {}) {
+      const runner = (await store.ledger(caller.orch)).runners.find(item => item.id === caller.chatId && item.projectId === caller.projectId);
+      if (!runner?.topicId) return null;
+      const chat = host.chat(runner.projectId, runner.chatId), files = [...digestEvents(chat?.storedEvents?.() ?? []).touched].sort();
+      const touched = files.length ? `${files.slice(0, 6).join(', ')}${files.length > 6 ? ` +${files.length - 6}` : ''}` : '';
+      const done = await topics.closeout(caller.orch, runner, input, { auto: { touched }, summary });
+      await store.journal(caller.orch, { kind: 'closeout', runner: runner.id, topic: runner.topicId, auto: Boolean(done.record.auto), none: Boolean(done.record.none), folded: Boolean(done.folded), detail: Boolean(done.record.details || input?.details) }).catch(() => {});
+      return { topic: runner.topicId, id: done.id, ...(done.folded && { folded: done.folded.version }) };
+    },
     async overview(orchId) {
       const { entry, config: own, effective: rules } = await config(orchId), ledger = await store.ledger(orchId), folders = new Map();
       const gitOf = folder => { if (!folders.has(folder)) folders.set(folder, host.git(folder).catch(() => null)); return folders.get(folder); };
       const waiting = await host.waiting?.(orchId) ?? { own: [], byRunner: new Map() }, mail = await mailbox.counts(orchId);
       const runners = await Promise.all(ledger.runners.filter(item => item.state !== 'archived').map(async item => ({ ...await describe(item, gitOf, waiting.byRunner.get(item.id)), ...(mail.get(item.id) && { mail: mail.get(item.id) }) })));
       return { orchestrator: { id: entry.id, title: entry.title, access: own.access, projects: own.projects, ...(own.access === 'auto' && { devFolders: host.settings().devFolders }) },
-        ...(knowledgeView(rules.knowledge) && { knowledge: knowledgeView(rules.knowledge) }), limits: { maxActive: rules.runners.maxActive, live: ledger.runners.filter(occupies).length, finish: finishLine(rules.commit), runnerDefault: rules.runnerModel, budgetStart: BUDGET.start }, runners, archived: ledger.runners.filter(item => item.state === 'archived').length, ...(waiting.own.length && { asked: waiting.own }), ...await host.ledgerView?.(orchId) };
+        ...(knowledgeView(rules.knowledge) && { knowledge: knowledgeView(rules.knowledge) }), limits: { maxActive: rules.runners.maxActive, live: ledger.runners.filter(occupies).length, finish: finishLine(rules.commit), runnerDefault: rules.runnerModel, budgetStart: BUDGET.start }, runners, ...(await topicsView(orchId)), archived: ledger.runners.filter(item => item.state === 'archived').length, ...(waiting.own.length && { asked: waiting.own }), ...await host.ledgerView?.(orchId) };
     },
     // `queued`: the queue runs a start that waited for a place (queue.js); it fails instead of waiting again.
     async start(orchId, args, { queued = false } = {}) {
@@ -354,11 +416,13 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
           note: `Every runner place (${rules.runners.maxActive}) is taken by a working runner. ADE starts this one by itself as soon as a place is free, and tells you only if it cannot: do not start it again, queue it or poll. If it touches the same code or topic as a waiting job (similarJobs) or a runner in the project (runnersInProject), fold it in instead: queue_merge for a waiting job, or runner_send (task_id) to that runner and then queue_cancel this job, with every requirement carried over.` };
       }
       const project = await host.project(root), id = newId(), title = named === undefined ? clip(task, 60) : str(clip(named, 80), 'title', 80);
+      // Its topic (topics.js): named by the orchestrator, else the task's own. Where the project's mode is 'off' nothing of this exists (old start).
+      const topic = await topicFor(orchId, args, taskId, root);
       // Auto: safe steps run, risky ones ask the user. An agent without that mode keeps its own default (it asks).
       const chat = await host.openChat(project, id, { cwd: root, agent, defaults: { ...(agent !== 'cursor' && { permissionMode: 'auto' }), ...picked, auth, account } });
       await chat.setRole('runner', orchId);
       const startHead = repo ? await Promise.resolve(host.headOf?.(root)).catch(() => null) : null;
-      const runner = { id, orchId, chatId: id, projectId: project.id, root, cwd: root, agent, ...picked, account, title, task: clip(task, 400), state: 'live', startedAt: now(), turns: 0, costUsd: 0, ...(startHead && { startHead }), ...(worktree && { worktree: true }), ...(addDirs.length && { addDirs }), ...(compactWindow !== undefined && { compactWindow }), ...(agent === 'claude' && { idleCompact: rules.compact.idle }) };
+      const runner = { id, orchId, chatId: id, projectId: project.id, root, cwd: root, agent, ...picked, account, title, task: clip(task, 400), state: 'live', startedAt: now(), turns: 0, costUsd: 0, ...(topic && { topicId: topic.id }), ...(startHead && { startHead }), ...(worktree && { worktree: true }), ...(addDirs.length && { addDirs }), ...(compactWindow !== undefined && { compactWindow }), ...(agent === 'claude' && { idleCompact: rules.compact.idle }) };
       await store.mutate(orchId, draft => { draft.runners.push(runner); });
       let budget;
       if (taskId) await host.linkTask(orchId, taskId, id);
@@ -374,8 +438,10 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         if (agent === 'claude') await chat.setIdleCompact(rules.compact.idle);
         await guard(orchId, chat);
         if (agent !== 'cursor') budget = await grant(orchId, runner, chat, budgetUsd);
-        const notes = await host.excerpt?.(root).catch(() => '') ?? '', know = knowledgeLine(rules.knowledge), steps = taskId ? await host.stepsText?.(orchId, taskId).catch(() => '') ?? '' : '';
-        await deliver(orchId, runner, [task, steps, know, notes].filter(Boolean).join('\n\n'));
+        const know = knowledgeLine(rules.knowledge), steps = taskId ? await host.stepsText?.(orchId, taskId).catch(() => '') ?? '' : '';
+        // With a topic the session starts from its layers (the project's notes in full, what is understood, the state now); without, from the start of the notes.
+        const pack = topic ? await packFor(orchId, runner, topic, task) : null, notes = pack ? '' : await host.excerpt?.(root).catch(() => '') ?? '';
+        await deliver(orchId, runner, [pack?.text, task, steps, know, notes].filter(Boolean).join('\n\n'));
         // A project of the dev folders is listed from the first runner on (automatic access), so the user sees where this orchestrator works.
         if (own.access === 'auto' && !scratch) await host.grant?.(orchId, root).catch(() => {});
       }
@@ -384,11 +450,12 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         await store.mutate(orchId, draft => { draft.runners = draft.runners.filter(item => item.id !== id); });
         throw error;
       }
-      await store.journal(orchId, { kind: 'runner_start', runner: id, project: root, agent, ...picked, account, ...(reason && { reason }) });
+      await store.journal(orchId, { kind: 'runner_start', runner: id, project: root, agent, ...picked, account, ...(reason && { reason }), ...(topic && { topic: topic.id }) });
       if (reason) await store.journal(orchId, { kind: 'decision', text: `${title}: ${picked.model ?? ''} ${picked.effort ?? ''}`.replace(/\s+/g, ' ').trim() + ` (${reason})`, ...(taskId && { task: taskId }) });
       host.changed();
       const where = chat.state().worktreeInfo?.path;
       return { runner: id, ...(taskId && { task: taskId }), project: root, agent, ...(budget && { budget }), model: chat.state().model ?? picked.model ?? null, effort: chat.state().effort ?? picked.effort ?? null, permissionMode: chat.state().permissionMode,
+        ...(topic && { topic: { id: topic.id, title: topic.title, ...(topic.created && { created: true }) } }), ...(args.topic !== undefined && !topic && { topicNote: 'The context rules are off for this project (contextMode), so the topic was not used.' }),
         worktree: worktree ? where || true : false, ...(addDirs.length && { add_dirs: addDirs }), compact_window: compactWindow === undefined ? 'not adjustable for this agent' : compactWindow === 0 ? 'off' : compactWindow,
         ...(rule !== 'auto' && args.worktree !== undefined && args.worktree !== worktree && { worktreeRule: `The user fixed this project to "${rule}": that wins over what you asked for.` }),
         ...(rule === 'always' && !repo && { worktreeRule: 'The user fixed this project to "always", but it is not a Git repository: the runner works in the folder itself.' }),
@@ -454,9 +521,9 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const messages = transcriptTail(upTo, limit), first = messages.length ? upTo.find(event => (event.at ?? 0) === messages[0].at)?.seq : undefined;
       return { runner: runner.id, messages, ...(first !== undefined && first > 1 && { more: { before: first } }) };
     },
-    async search(orchId, args) {
+    async search(orchId, args, only) {
       const query = str(args.query, 'query', 200).toLowerCase(), limit = Number.isInteger(args.limit) ? Math.min(Math.max(args.limit, 1), 50) : 20;
-      const runners = args.runner === undefined ? (await store.ledger(orchId)).runners : [await find(orchId, args.runner)], hits = [];
+      const runners = only ? (await store.ledger(orchId)).runners.filter(item => only.includes(item.id)) : args.runner === undefined ? (await store.ledger(orchId)).runners : [await find(orchId, args.runner)], hits = [];
       for (const runner of runners) {
         for (const event of await eventsOf(runner)) {
           const text = event.kind === 'user' ? event.text : event.kind === 'message' && event.role !== 'user' ? said(event) : '';
@@ -750,7 +817,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     { project: { type: 'string', description: 'Absolute path of the project folder (one you may use, see overview), or "scratch" for work that belongs to no project (mail, wiki, trackers, research): a folder of your own, with the user\'s tools.' }, task: { type: 'string', description: 'What to do, what done looks like, what evidence belongs in the report.' }, title: { type: 'string', description: 'A short name for the board (default: the start of the task).' },
       worktree: { type: 'boolean', description: 'true: the runner gets its own git worktree and branch (several runners editing one light repository at once). Default false: it works in the project folder itself (a heavy project, or one runner). The user may have fixed a project to always or never (projects_find, notes_read); that wins.' },
       add_dirs: { type: 'array', items: { type: 'string' }, description: `Up to ${ADD_DIRS} more folders the runner may write in (absolute paths inside your projects), for work that spans projects. Not for cursor.` },
-      agent: { type: 'string', enum: AGENTS }, model: { type: 'string' }, effort: { type: 'string', enum: EFFORTS }, account: { type: 'string', description: 'An account id from usage (default: the one new chats start on).' }, compact_window: { type: 'integer', description: 'The runner\'s auto compact window in tokens (default: the user\'s setting), or 0 to turn auto compact off for one large task. Not for cursor.' }, task_id: { type: 'string', description: 'The task of the board this runner works on (an id from task_upsert or overview).' },
+      agent: { type: 'string', enum: AGENTS }, model: { type: 'string' }, effort: { type: 'string', enum: EFFORTS }, account: { type: 'string', description: 'An account id from usage (default: the one new chats start on).' }, compact_window: { type: 'integer', description: 'The runner\'s auto compact window in tokens (default: the user\'s setting), or 0 to turn auto compact off for one large task. Not for cursor.' }, task_id: { type: 'string', description: 'The task of the board this runner works on (an id from task_upsert or overview).' }, topic: { type: 'string', description: 'The topic this work belongs to (an id or name from overview "topics"; a name that matches none makes a new topic). The runner starts from what is understood about the topic instead of from nothing. Default: the topic of the task. Give the same topic to work on the same subject, a new name for a new one.' },
       new_task: { type: 'object', description: 'A new task for the board, made in this same call: a short title and its steps (texts).', properties: { title: { type: 'string' }, steps: { type: 'array', items: { type: 'string' } } }, required: ['title'], additionalProperties: false },
       base: { type: 'string', description: 'With its own worktree: the branch it starts from (default: the repository\'s default branch, fetched first), or "current" for the commit the project folder is on.' },
       reason: { type: 'string', description: 'Why this task needs opus, effort xhigh or max, or more than the user\'s runner default (one line). Required for those.' }, budget_usd: { type: 'number', description: 'Dollars this work may cost from now on, subagents included (default: the budgetStart of overview). Start short, about what you expect the first stretch to cost; when it is spent you are told and decide to give more.' } }, ['project', 'task'], (orchId, args) => api.start(orchId, args));

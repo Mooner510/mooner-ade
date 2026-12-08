@@ -9,7 +9,7 @@ export function defineTool(tool) { registry.set(tool.name, tool); }
 // the search was one more model round trip, about 8 seconds, at the start of every orchestrator turn before anything was started.
 // runner_close, runner_stop and queue_add too: left to a search, they went unused and runners that were done kept their places.
 export const ALWAYS_LOAD = new Set(['overview', 'task_upsert', 'decision_log', 'runner_start', 'runner_send', 'runner_read', 'runner_close', 'runner_stop', 'queue_add', 'usage', 'projects_find', 'ask_user', 'report_publish',
-  'task_step', 'task_done', 'report_block', 'notes_read', 'claim', 'release']);
+  'task_step', 'task_done', 'report_block', 'notes_read', 'claim', 'release', 'topic_detail']);
 export const toolsFor = role => role ? [...registry.values()].filter(tool => tool.roles.includes(role)).map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, ...(annotations && { annotations }), ...(ALWAYS_LOAD.has(name) && { _meta: { 'anthropic/alwaysLoad': true } }) })) : [];
 export async function callTool(caller, name, args) {
   const tool = registry.get(name);
