@@ -9,3 +9,8 @@ ARM=both PROBE_EXTRA="--disable-slash-commands --strict-mcp-config" CLAUDE_CODE_
 node agg.mjs <출력 폴더들의 부모>      # 판 이름-번호 폴더의 result.json을 모아 표로
 node compact-test.mjs [플래그]           # stream-json에서 /compact가 먹는지
 ```
+
+## 두 세션의 요청 대조와 첫 메시지를 상수로 두는 시험 (같은 날 이어서)
+
+- `cmp-req.mjs <프록시 폴더> i,j ...`: 프록시가 기록한 첫 요청들(메시지 둘짜리)을 쌍으로 비교한다. 조각별(도구, 시스템 블록, 메시지) 같음/다름, 캐시 표시(`CC`), 환경 블록의 줄 차이.
+- `opener-test.mjs <설정 폴더> <덧붙임 파일> <작업 폴더> [세션 수]`: `ARMS=X,Y,Z`. X는 지금처럼 달라지는 첫 메시지 하나, Y는 상수 첫 메시지(`ok`로만 답하게 함) 뒤에 달라지는 메시지, Z는 첫 메시지를 지역 명령(`/context`)으로. `MCPFILE`로 `--mcp-config`를 주면 init이 MCP 연결까지 기다리는 ADE와 같아진다. 프록시를 쓰려면 `ANTHROPIC_BASE_URL`.
