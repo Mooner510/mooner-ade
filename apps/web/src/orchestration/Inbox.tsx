@@ -19,7 +19,7 @@ import type { ChatAgent } from '../api';
 type Agent = ChatAgent;
 export type InboxApproval = { runner: { id: string; title: string; agent: Agent; projectId: string; chatId: string; root: string; cwd: string }; permissionMode: string; modes: string[]; approval: Approval };
 export type InboxNotice = { type: 'outside' | 'claimed'; folder: string; files: string[]; count: number; holder?: string; orchestrator?: string };
-export type InboxAsk = { id: string; kind?: 'question' | 'project' | 'chat' | 'notice'; project?: string; chat?: { title: string; agent: Agent; status: string }; notice?: InboxNotice; from: { kind: 'orchestrator' } | { kind: 'runner'; id: string; title: string; agent: Agent; root: string }; question: string; detail?: string; options: { label: string; description?: string }[]; multiple: boolean; at: number };
+export type InboxAsk = { id: string; kind?: 'question' | 'project' | 'chat' | 'notice' | 'action'; task?: string; project?: string; chat?: { title: string; agent: Agent; status: string }; notice?: InboxNotice; from: { kind: 'orchestrator' } | { kind: 'runner'; id: string; title: string; agent: Agent; root: string }; question: string; detail?: string; options: { label: string; description?: string }[]; multiple: boolean; at: number };
 // `queued`: questions that wait for a place among the cards (the server turns them into cards as places free up).
 type InboxData = { approvals: InboxApproval[]; asks: InboxAsk[]; queued?: number };
 type Entry = { key: string; ask?: InboxAsk; approval?: InboxApproval };
@@ -91,8 +91,18 @@ export const Inbox = memo(function Inbox({ orch, state, settings, report, onRunn
             <button type="button" className="primary" title="이 채팅은 그 탭에서 계속 이어지고 오케스트레이터의 러너가 됩니다" onClick={() => { hide(ask.id); void api('orch/ask/answer', { id: orch.id, ask: ask.id, answer: ['allow'] }).catch(cause => back(ask.id, cause)); }}>가져오기</button>
           </div>}
         </div>
+      </article> : ask.kind === 'action' ? <article key={cardKey} data-leaving={fade} inert={fade} className="orch-need" data-kind="project" data-agent={orch.agent}>
+        <div className="orch-notice orch-project-ask" role="group" aria-label="직접 할 일">
+          <p><Icon name="person" size={14} /><span>{ask.task && <b>{ask.task}</b>}{ask.question}</span></p>
+          {can('orch/ask/answer') && <div className="orch-actions">
+            <span className="spacer" />
+            {can('orch/ask/dismiss') && <button type="button" className="secondary" onClick={() => { hide(ask.id); void api('orch/ask/dismiss', { id: orch.id, ask: ask.id }).catch(cause => back(ask.id, cause)); }}>닫기</button>}
+            <button type="button" className="primary" title="끝냈다고 오케스트레이터에게 알리고 작업을 이어 갑니다" onClick={() => { hide(ask.id); void api('orch/ask/answer', { id: orch.id, ask: ask.id, answer: ['done'] }).catch(cause => back(ask.id, cause)); }}>했어요</button>
+          </div>}
+        </div>
       </article> : <article key={cardKey} data-leaving={fade} inert={fade} className="orch-need" data-kind="ask" data-agent={ask.from.kind === 'runner' ? ask.from.agent : orch.agent}>
         {ask.from.kind === 'runner' && <p className="orch-need-from"><b>{ask.from.title || '러너'}</b><span>{folder(ask.from.root)}</span>{open(ask.from.id)}</p>}
+        {ask.task && ask.from.kind !== 'runner' && <p className="orch-need-from"><b>{ask.task}</b></p>}
         {ask.detail && <p className="orch-need-detail">{ask.detail}</p>}
         <QuestionCard questions={asQuestions(ask)} onAnswer={(allow, _always, answers) => {
           hide(ask.id);
