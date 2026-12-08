@@ -31,8 +31,10 @@ import { TopicBoard } from './TopicBoard';
 import { TopicView, firstTab, type TopicTab } from './TopicView';
 import { useSeen, useTopicRecords, useTopicScreen } from './topics-data';
 import { buildTopics, type Topic } from './topics';
+import { go, goTab, needOf, publishFacts, useScreen } from './topic-nav';
+import { EfficiencyScreen, ProjectScreen } from './NavScreens';
 import { orchBack } from './remote';
-import { boardFailure, closeProject as closeProjectOf, pickTask, refreshOrchestration, useBoard, useOrchView, OPEN_REPORT_EVENT, type BoardRunner, type ReportLink, type OrchState, type Orchestrator } from './store';
+import { boardFailure, closeProject as closeProjectOf, pickProject, pickTask, refreshOrchestration, useBoard, useOrchView, OPEN_REPORT_EVENT, type BoardRunner, type ReportLink, type OrchState, type Orchestrator } from './store';
 import './orchestration.css';
 import './topics.css';
 import type { ChatAgent } from '../api';
@@ -97,15 +99,16 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   // ---- the topics: the cards of the whole screen, and the one opened (with its tab) ----
   const inbox = useInbox(current, state, report), records = useTopicRecords(current?.id, state, active);
   const { topics, turns, looked, later } = useTopicScreen(board, records, inbox, current?.id);
-  const [opened, setOpened] = useState<{ orchId: string; id: string; tab: TopicTab } | null>(null);
-  const topicNow = opened && opened.orchId === current?.id ? topics.find(item => item.id === opened.id) : undefined;
-  const topicsRef = useRef(topics); topicsRef.current = topics;
-  const openTopic = useCallback((id: string, tab?: string) => {
-    if (!current) return;
-    const topic = topicsRef.current.find(item => item.id === id);
-    setOpened({ orchId: current.id, id, tab: (tab as TopicTab | undefined) ?? (topic ? firstTab(topic) : 'ov') });
-  }, [current?.id]);
-  const closeTopic = useCallback(() => setOpened(null), []);
+  // What is in front (the whole view, a topic, the project screen, the efficiency screen) is kept in topic-nav.ts, where the sidebar sets it too;
+  // the sidebar lists the topics built here, and counts what waits on the user the same way.
+  const screen = useScreen(current?.id);
+  const topicNow = screen.kind === 'topic' ? topics.find(item => item.id === screen.id) : undefined;
+  const topicTab: TopicTab = screen.kind === 'topic' && screen.tab ? screen.tab : topicNow ? firstTab(topicNow) : 'ov';
+  useEffect(() => { if (current && screen.kind === 'topic' && !screen.tab && topicNow) goTab(current.id, firstTab(topicNow)); }, [current?.id, screen, topicNow]);
+  const openTopic = useCallback((id: string, tab?: string) => { if (current) go(current.id, { kind: 'topic', id, tab: tab as TopicTab | undefined }); }, [current?.id]);
+  const closeTopic = useCallback(() => { if (current) go(current.id, { kind: 'all' }); }, [current?.id]);
+  const need = needOf(topics, inbox.count, board?.stops.length ?? 0), effWarn = board?.efficiency?.signals.length ?? 0;
+  useEffect(() => { if (current && board) publishFacts(current.id, { topics, need, effWarn, eff: Boolean(board.efficiency) }); }, [current?.id, board, topics, need, effWarn]);
   const open = detail && detail.orchId === current?.id ? detail.of : null;
   const readRunner = useCallback((id: string) => { if (current) setDetail({ orchId: current.id, of: { kind: 'runner', id } }); }, [current?.id]);
   const openTask = useCallback((id: string, report?: string) => { if (current) { setDetail({ orchId: current.id, of: { kind: 'task', id, report } }); pickTask(current.id, id); } }, [current?.id]);
@@ -176,7 +179,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   useEffect(() => { setHistory(false); }, [current?.id]);
   // The back gesture closes the conversation sheet, then what is open beside the board, then the topic.
   const back = useRef<() => boolean>(() => false);
-  back.current = () => { if (history) { setHistory(false); return true; } if (panel) { closeDetail(); return true; } if (topicNow) { closeTopic(); return true; } return false; };
+  back.current = () => { if (history) { setHistory(false); return true; } if (panel) { closeDetail(); return true; } if (screen.kind !== 'all') { closeTopic(); return true; } return false; };
   useEffect(() => {
     if (!active) return;
     const handler = () => back.current();
@@ -248,7 +251,9 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     {state && list.length > 0 && <div ref={body} className="orch-body" data-board={hasBoard || undefined} data-history={history || undefined}>
       <div className="orch-main">
         {current && (topicNow && board
-          ? <TopicView key={topicNow.id} orch={current} board={board} topic={topicNow} tab={opened!.tab} settings={settings} inbox={inbox} turns={turns} later={later} looked={looked} home={home} onTab={tab => setOpened(now => now && { ...now, tab })} onBack={closeTopic} onTask={openTask} onRunner={readRunner} onSeen={() => looked.mark(topicNow.id)} onDiffLayout={setDiffLayout} />
+          ? <TopicView key={topicNow.id} orch={current} board={board} topic={topicNow} tab={topicTab} settings={settings} inbox={inbox} turns={turns} later={later} looked={looked} home={home} onTab={tab => goTab(current.id, tab)} onBack={closeTopic} onTask={openTask} onRunner={readRunner} onSeen={() => looked.mark(topicNow.id)} onDiffLayout={setDiffLayout} />
+          : screen.kind === 'proj' ? <ProjectScreen orch={current} board={board} topics={topics} active={active} onBack={closeTopic} onOpen={openTopic} onProject={root => pickProject(current.id, root)} />
+          : screen.kind === 'eff' && board ? <EfficiencyScreen board={board} onBack={closeTopic} report={report} />
           : <TopicBoard orch={current} board={board} failure={boardFailure(current.id)} topics={topics} inbox={inbox} turns={turns} later={later} looked={looked} home={home} settings={settings} onOpen={openTopic} onTask={openTask} onRunner={readRunner} report={report} />)}
       </div>
       {history && <>

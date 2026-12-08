@@ -10,7 +10,6 @@ import { can } from '../transport';
 import { money } from './Board';
 import type { InboxApi } from './Inbox';
 import { TurnList } from './Decisions';
-import { EfficiencyBlock } from './Efficiency';
 import { QueueList, SpendStops } from './QueueList';
 import { SubSum, TaskGroups, TopicChips, TopicMark } from './TopicParts';
 import type { LaterApi, useSeen } from './topics-data';
@@ -64,6 +63,5 @@ export const TopicBoard = memo(function TopicBoard({ orch, board, failure = '', 
       {can('chat/send') && <div className="orch-examples" aria-label="이렇게 시작해 보세요"><small>이렇게 시작해 보세요</small>{EXAMPLES.map(text => <button type="button" key={text} onClick={() => prefill(orch.chatId, text)}>{text.replace(/: $/, '')}</button>)}</div>}
     </div>}
     {board && <div className="tp-blocks">{topics.map(topic => <TopicCard key={topic.id} {...deck} orch={orch} board={board} topic={topic} open={open} fallback={fallback} pri={pri} onOpenTurn={setOpen} onOpen={onOpen} />)}</div>}
-    {board && <EfficiencyBlock board={board} report={report} />}
   </div>;
 });

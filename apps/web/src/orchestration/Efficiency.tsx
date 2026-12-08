@@ -1,4 +1,5 @@
-// What the context work costs and saves (docs/plan/ORCH_CONTEXT_PACK_20261208.md 10.2, local-server/src/orchestration/stats.js): under the board, one folded block with the
+// What the context work costs and saves (docs/plan/ORCH_CONTEXT_PACK_20261208.md 10.2, local-server/src/orchestration/stats.js): a screen of its own, entered from the sidebar's
+// "효율" (OrchestratorList.tsx, NavScreens.tsx), with the
 // numbers that tell whether the shared context pays (the start of a new session reads from the cache, messages that broke in, what was continued or started anew, each
 // topic's cost) and, when one of the doc's loss criteria is met, a line that says so. The header carries a chip with the same word. Counts only, never text.
 import { memo, useState } from 'react';
@@ -35,8 +36,8 @@ export const EfficiencyBlock = memo(function EfficiencyBlock({ board, report }: 
       setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     }, report).finally(() => setBusy(false));
   };
-  return <details className="orch-eff" open={warn || undefined} data-warn={warn || undefined} aria-label="효율">
-    <summary><Icon name="chart" size={13} /><span>효율</span><small>{sessions.firstRequests ? `새 세션 시작 캐시 ${percent(sessions.startHit)}` : '아직 새로 시작한 러너가 없어요'}</small>{warn && <em>{found.signals.length}</em>}</summary>
+  return <div className="orch-eff" data-warn={warn || undefined}>
+    <p className="orch-eff-lede">{sessions.firstRequests ? `새 세션 시작 캐시 ${percent(sessions.startHit)}` : '아직 새로 시작한 러너가 없어요'}</p>
     <div className="orch-eff-body">
       {warn && <ul className="orch-eff-signals" role="alert">{found.signals.map(signal => <li key={`${signal.id}:${signal.topic ?? ''}`}><Icon name="alert" size={13} />{signal.text}</li>)}</ul>}
       <ul className="orch-eff-stats">
@@ -54,5 +55,5 @@ export const EfficiencyBlock = memo(function EfficiencyBlock({ board, report }: 
         <tbody>{found.topics.map(topic => <tr key={topic.id}><th scope="row" title={topic.id}>{topic.title}</th><td>{money(topic.costUsd)}</td><td>{topic.runners}</td><td>{percent(topic.startHit)}</td><td>v{topic.version}</td><td>{topic.folds}·{topic.edits}·{topic.reverts}</td><td>{topic.lookups}{topic.emptyLookups ? `(${topic.emptyLookups})` : ''}</td></tr>)}</tbody></table>}
       <footer><small>개수만 모으고 글은 저장하지 않아요. 바꾸기 전과 비교한 값은 아직 없어요.</small>{can('orch/efficiency') && <button type="button" className="secondary" disabled={busy} onClick={download}>JSON으로 내보내기</button>}</footer>
     </div>
-  </details>;
+  </div>;
 });
