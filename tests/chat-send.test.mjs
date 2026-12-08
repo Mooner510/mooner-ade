@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { absolutePath, changedRanges, copyIsReference, copyRecord, fence, formatForChat, gitCommandFor, hashText, joinDraft, joinPath, mention, pasteReference, pickTarget, rangeLabel, relativeTo, selectionLines, shorten, unifiedPatch, COPY_RECORD_MS, PATCH_LINES } from '../apps/web/src/chat-send.ts';
+import { absolutePath, changedRanges, copyIsReference, copyRecord, fence, formatForChat, gitCommandFor, hashText, joinDraft, joinPath, mention, pasteReference, pastedTextFile, PASTE_FILE_BYTES, pickTarget, rangeLabel, relativeTo, selectionLines, shorten, unifiedPatch, COPY_RECORD_MS, PATCH_LINES } from '../apps/web/src/chat-send.ts';
 
 const roots = { project: 'C:\\work\\app', repo: 'C:/work' };
 
@@ -137,4 +137,16 @@ test('selectionLines leaves out a line the selection only touches at its start',
   assert.deepEqual(selectionLines({ startLineNumber: 10, startColumn: 1, endLineNumber: 13, endColumn: 1 }), { start: 10, end: 12 });
   assert.deepEqual(selectionLines({ startLineNumber: 10, startColumn: 4, endLineNumber: 13, endColumn: 2 }), { start: 10, end: 13 });
   assert.deepEqual(selectionLines({ startLineNumber: 7, startColumn: 1, endLineNumber: 7, endColumn: 1 }), { start: 7, end: 7 });
+});
+
+test('clipboard text becomes an attachment at 50 KiB in UTF-8, without trimming or changing line breaks', async () => {
+  assert.equal(pastedTextFile('a'.repeat(PASTE_FILE_BYTES - 1)), null);
+  const ascii = pastedTextFile('a'.repeat(PASTE_FILE_BYTES));
+  assert.equal(ascii?.size, PASTE_FILE_BYTES);
+  const text = '  \r\n' + '한'.repeat(Math.ceil(PASTE_FILE_BYTES / 3)) + '\r\n ';
+  assert.ok(text.length < PASTE_FILE_BYTES);
+  const file = pastedTextFile(text);
+  assert.equal(file?.name, 'pasted-text.txt');
+  assert.equal(file?.size, Buffer.byteLength(text));
+  assert.equal(await file?.text(), text);
 });

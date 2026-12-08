@@ -47,17 +47,20 @@ function insertAtCaret(field: HTMLTextAreaElement, text: string) {
 type Pasted = { start: number; inserted: string; original: string; key: number };
 /**
  * A paste of text that was last copied in ADE's editor or project tree becomes a reference (`@path#lines`) instead of the text. For a few
- * seconds a notice offers the text back; Ctrl/⌘+Shift+V always pastes the text itself. `enabled` is the setting (채팅 › 입력).
+ * seconds a notice offers the text back. Ctrl/⌘+Shift+V skips editor references. `acceptText` handles long pastes in either mode.
  */
-export function useChatPasteRefs({ enabled, box, cwd, root }: { enabled: boolean; box: RefObject<HTMLTextAreaElement | null>; cwd: string; root: string }) {
+export function useChatPasteRefs({ enabled, box, cwd, root, acceptText }: { enabled: boolean; box: RefObject<HTMLTextAreaElement | null>; cwd: string; root: string; acceptText(text: string): boolean }) {
   const [pasted, setPasted] = useState<Pasted | null>(null);
   const raw = useRef(0);
   useEffect(() => { if (!pasted) return; const timer = setTimeout(() => setPasted(current => current?.key === pasted.key ? null : current), 7000); return () => clearTimeout(timer); }, [pasted]);
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const plainPaste = raw.current !== 0;
+    raw.current = 0;
     if (event.defaultPrevented) return; // an image the composer attached
-    if (raw.current) { raw.current = 0; return; }
-    if (!enabled) return;
-    const text = event.clipboardData.getData('text/plain'), ref = pasteReference(lastCopyRecord(), text, Date.now());
+    const text = event.clipboardData.getData('text/plain');
+    if (acceptText(text)) { event.preventDefault(); return; }
+    if (plainPaste || !enabled) return;
+    const ref = pasteReference(lastCopyRecord(), text, Date.now());
     if (!ref) return;
     event.preventDefault();
     const field = event.currentTarget, inserted = `${formatForChat(ref, { project: root }, cwd)} `, start = field.selectionStart;
@@ -67,13 +70,13 @@ export function useChatPasteRefs({ enabled, box, cwd, root }: { enabled: boolean
   /** True when the key was the raw paste (the caller stops there). */
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (!(mac ? event.metaKey : event.ctrlKey) || !event.shiftKey || event.altKey || event.code !== 'KeyV') return false;
-    // The browser pastes plain text on this key; mark that paste as raw. Where it does not paste at all (macOS without a menu item for
+    // The browser pastes plain text on this key. Where it does not paste at all (macOS without a menu item for
     // it), read the clipboard ourselves.
     const mark = raw.current = Date.now(), field = event.currentTarget;
     setTimeout(() => {
       if (raw.current !== mark) return;
       raw.current = 0;
-      void navigator.clipboard?.readText().then(text => { if (text) insertAtCaret(field, text); }, () => {});
+      void navigator.clipboard?.readText().then(text => { if (text && field.isConnected && !acceptText(text)) insertAtCaret(field, text); }, () => {});
     }, 120);
     return true;
   };
