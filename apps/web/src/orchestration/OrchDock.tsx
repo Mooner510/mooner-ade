@@ -39,9 +39,9 @@ export function useOrchUsage(orchId: string, active: boolean) {
 }
 type RunProps = { orch: Orchestrator; board: Board | null; topics: Topic[]; asks: number; max: number; active: boolean; onOpen(id: string, tab?: string): void };
 export const RunChip = memo(function RunChip({ orch, board, topics, asks, max, active, onOpen }: RunProps) {
-  const counts = runnerCounts(board, max), notices = topics.reduce((sum, topic) => sum + topic.notices, 0), need = asks + notices, usage = useOrchUsage(orch.id, active);
-  const first = topics.find(topic => topic.asks > 0) ?? topics.find(topic => topic.notices > 0);
-  const chip = <>{need ? <><i className="orch-sdot ask" aria-hidden="true" /><b>내 결정 {asks}{notices ? ` · 알림 ${notices}` : ''}</b></> : <><i className="orch-sdot work" aria-hidden="true" /><span>{counts.working ? '진행 중' : '쉬는 중'}</span></>}<span className="orch-chip-sub">러너 {counts.live}/{max}</span></>;
+  const counts = runnerCounts(board, max), need = asks, usage = useOrchUsage(orch.id, active);
+  const first = topics.find(topic => topic.asks > 0);
+  const chip = <>{need ? <><i className="orch-sdot ask" aria-hidden="true" /><b>내 결정 {asks}</b></> : <><i className="orch-sdot work" aria-hidden="true" /><span>{counts.working ? '진행 중' : '쉬는 중'}</span></>}<span className="orch-chip-sub">러너 {counts.live}/{max}</span></>;
   return <PopChip title="러너" width={340} className="orch-chip-run" label={`러너 ${counts.live}/${max}${need ? `, 확인 필요 ${need}` : ''}, 자세히`} chip={chip}>{() => {
     const accounts = usage?.accounts ?? [], use = accountUse(accounts, board), shown = accounts.filter(account => accountRunners(use, account) > 0);
     return <>

@@ -1,5 +1,5 @@
-// There is no "문제" state: a failed task is a result that says it failed, a runner's failed or blocked report is 진행 중 until the orchestrator handles it, and one nobody
-// handled for STUCK.minutes becomes a decision card (retry / close); a notice is called 알림. Seeded ledger, the real server (its stuck check runs at start).
+// There is no "문제" state: a task closed as failed is a plain result, a runner's failed or blocked report is 진행 중 until the orchestrator handles it, and one nobody
+// handled for STUCK.minutes becomes a decision card (retry / close); a notice (an old ledger's) is not shown at all. Seeded ledger, the real server (its stuck check runs at start).
 // Usage: VERIFY_OUT=<session> [NP_SHOTS=<folder>] node scripts/verify/t-orchestration-no-problem.mjs
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -80,8 +80,8 @@ try {
   const text = await c.ev(`return document.querySelector('.tp-board')?.innerText ?? ''`);
   console.log(text.slice(0, 2500));
   check('B1 the word 문제 is nowhere on the board', !text.includes('문제'));
-  check('B2 the failed task is a new result that says it failed', await c.ev(`return [...document.querySelectorAll('.tp-board .tp-line[data-t=review], .tp-board .tp-qcard[data-t=review]')].some(el => el.textContent.includes('배포 전 미리보기 검수') && el.textContent.includes('실패'))`));
-  check('B3 the notice is called 알림', await c.ev(`return [...document.querySelectorAll('.tp-board [data-t=notice]')].some(el => el.textContent.includes('알림'))`));
+  check('B2 the task closed as failed is a plain new result: no 실패 mark, its summary says what is missing', await c.ev(`const els = [...document.querySelectorAll('.tp-board .tp-line[data-t=review], .tp-board .tp-qcard[data-t=review]')].filter(el => el.textContent.includes('배포 전 미리보기 검수')); return els.length > 0 && els.every(el => !el.querySelector('[data-k=fail]') && !el.textContent.includes('실패') ) && els.some(el => el.textContent.includes('검수하지 못했어요'))`));
+  check('B3 no 알림 card or tag anywhere (an old ledger notice is not shown)', await c.ev(`return !document.querySelector('.tp-board [data-t=notice]') && !document.querySelector('.tp-board')?.innerText.includes('알림')`));
   check('B4 the runner that just failed is 진행 중 (not a problem)', await c.ev(`const b = [...document.querySelectorAll('.tp-board .tp-blk')].find(x => x.getAttribute('aria-label') === '실패를 막 보고한 일'); return !!b && b.textContent.includes('진행 중')`));
   check('B5 the two decision cards show on the board in their topics', await c.ev(`return document.querySelectorAll('.tp-board [data-t=ask]').length >= 2`));
   // open each: the stuck decisions and the failed result

@@ -18,7 +18,6 @@ export const StateWord = ({ state, count }: { state: SubState; count?: number })
 export function TopicChips({ topic }: { topic: Topic }) {
   const bits = [
     topic.asks > 0 && <span key="a" className="tp-state" data-state="ask"><Dot kind="ask" size={14} />내 결정 <b>{topic.asks}</b></span>,
-    topic.notices > 0 && <span key="p" className="tp-state" data-state="notice"><Dot kind="notice" size={14} />알림 <b>{topic.notices}</b></span>,
     topic.fresh.length > 0 && <span key="f" className="tp-state" data-state="fresh"><Dot kind="done" size={14} />새 결과 <b>{topic.fresh.length}</b></span>,
     // A runner at work on a piece of work that also waits on the user (a decision of an earlier step): both are true, so both show.
     (topic.counts.work > 0 || topic.subs.some(sub => sub.runners.some(runner => runner.status === 'working'))) && <span key="w" className="tp-state" data-state="work"><Dot kind="work" size={14} />진행 중{topic.counts.work > 0 && <b>{topic.counts.work}</b>}</span>
@@ -191,6 +190,6 @@ export function ResultLog({ results, line, render }: { results: WorkResult[]; li
   if (!results.length) return null;
   return <div className="wk-sec"><h4>확인한 결과 <b>{results.length}</b><small>누르면 그 자리에서 펼쳐져요</small></h4>
     <div className="wk-log">{results.map(result => open === result.key ? <div key={result.key}>{render(result, () => setOpen(null))}</div>
-      : <button type="button" key={result.key} className="wk-log-r" aria-expanded="false" onClick={() => setOpen(result.key)}><Dot kind={result.task.status === 'failed' ? 'fail' : 'done'} size={12} /><b>{line(result) || result.task.title}</b><time>{hm(result.at)}</time><Icon name="chevronDown" size={12} /></button>)}</div>
+      : <button type="button" key={result.key} className="wk-log-r" aria-expanded="false" onClick={() => setOpen(result.key)}><Dot kind="done" size={12} /><b>{line(result) || result.task.title}</b><time>{hm(result.at)}</time><Icon name="chevronDown" size={12} /></button>)}</div>
   </div>;
 }

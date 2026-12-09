@@ -1,6 +1,6 @@
 // What waits on the user (내 차례), drawn the way the 7차 시안 draws it (docs/plan/orchestration-redesign): inside the card of its topic, one line each, the first
 // one opened in place as a card. A decision card has the question, why it is asked, its choices as buttons that answer in one click (only the first thing
-// to look at on the screen has a filled one), "직접 답하기", and "나중에" on the right; it says how long it has waited. A notice card and a new result card
+// to look at on the screen has a filled one), "직접 답하기", and "나중에" on the right; it says how long it has waited. A new result card and a decision card
 // share the shape. What belongs to no topic (an orchestrator's own question) sits above the cards in the same shape, with no section of its own.
 import { memo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { api, basename } from '../api';
@@ -11,7 +11,7 @@ import { Icon } from '../Icon';
 import { Markdown } from '../Markdown';
 import { PurgeButton } from './Closed';
 import { aboutTask, Command, Evidence, FactTiles, LinkChips, Reply, speak } from './Rich';
-import type { InboxApi, InboxApproval, InboxAsk, InboxNotice } from './Inbox';
+import type { InboxApi, InboxApproval, InboxAsk } from './Inbox';
 import type { LaterApi, useSeen } from './topics-data';
 import { ago, outcomeOf, reportOf, resultCounts, stepAt, stepWords, type Turn, type TurnKind, type Topic } from './topics';
 import type { Board, Orchestrator } from './store';
@@ -20,24 +20,19 @@ export type Looked = ReturnType<typeof useSeen>;
 // What every card needs: where answers go, and the screen's ways to read a task or a runner.
 export type DeckProps = { orch: Orchestrator; board: Board; inbox: InboxApi; later: LaterApi; looked: Looked; settings: Settings; onTask(id: string): void; onRunner(id: string): void };
 
-export const TAG: Record<TurnKind, string> = { ask: '내 결정', notice: '알림', review: '새 결과' };
-const DOT: Record<TurnKind, 'ask' | 'notice' | 'done'> = { ask: 'ask', notice: 'notice', review: 'done' };
-// A result of a task that failed is drawn with its own mark: it is a result like any other (checked, asked about, redone), and says it failed.
-const failedResult = (turn: Turn) => turn.t === 'review' && turn.task?.status === 'failed';
-const dotOf = (turn: Turn) => failedResult(turn) ? 'fail' as const : DOT[turn.t];
+export const TAG: Record<TurnKind, string> = { ask: '내 결정', review: '새 결과' };
+const DOT: Record<TurnKind, 'ask' | 'done'> = { ask: 'ask', review: 'done' };
 const minutes = (at: number | undefined) => at ? Math.max(0, Math.floor((Date.now() - at) / 60000)) : null;
 const waited = (at: number | undefined) => { const min = minutes(at); return min === null ? '' : min < 60 ? `${min}분째` : min < 1440 ? `${Math.floor(min / 60)}시간째` : `${Math.floor(min / 1440)}일째`; };
 
 // A state as a filled circle with a glyph (?, !, ✓), a ring with a dot (work) or a dashed ring (wait): shape and word together, never a color alone.
-export function Dot({ kind, size = 16 }: { kind: 'ask' | 'notice' | 'fail' | 'done' | 'work' | 'wait'; size?: number }) {
+export function Dot({ kind, size = 16 }: { kind: 'ask' | 'done' | 'work' | 'wait'; size?: number }) {
   return <i className="tp-dot" data-k={kind} style={{ width: size, height: size }} aria-hidden="true" />;
 }
 
 // Text for the composer: the screen hands it what the user wants to say about something (the composer decides where it goes).
 export const say = (orch: Orchestrator, text: string) => window.dispatchEvent(new CustomEvent('ade:ui-prefill', { detail: { chatId: orch.chatId, text } }));
 
-const noticeText = (notice: InboxNotice) => notice.type === 'outside' ? `프로젝트 밖의 폴더에서 파일 ${notice.count}개를 바꿨어요.`
-  : `다른 러너${notice.holder ? `(${notice.orchestrator ? `${notice.orchestrator}, ` : ''}${notice.holder})` : ''}가 선점한 파일 ${notice.count}개를 바꿨어요.`;
 const approvalLine = (approval: InboxApproval['approval']) => {
   const input = approval.input ?? {};
   return String(input.command ?? input.file_path ?? input.notebook_path ?? input.url ?? input.pattern ?? input.path ?? '') || JSON.stringify(input).slice(0, 400);
@@ -68,7 +63,7 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
   const putLater = () => { later.put(turn.key, !turn.later); onFold(); };
   const fold = <button type="button" className="tp-fold" aria-label="접기" aria-expanded="true" onClick={onFold}><Icon name="chevronDown" size={14} /></button>;
   // `named`: the card's own title says what it is about (a result), so the head does not say it twice.
-  const head = (word: string, tail: string, extra?: ReactNode, named?: boolean) => { const who = named ? '' : job; return <p className="tp-dec-head"><Dot kind={dotOf(turn)} /><b className="tp-dec-tag">{word}</b>{topicName && <span className="tp-dec-job">{topicName}</span>}{who && <span className="tp-dec-job">{topicName ? `· ${who}` : who}</span>}{tail && <span>{who || topicName ? '· ' : ''}{tail}</span>}{extra}</p>; };
+  const head = (word: string, tail: string, extra?: ReactNode, named?: boolean) => { const who = named ? '' : job; return <p className="tp-dec-head"><Dot kind={DOT[turn.t]} /><b className="tp-dec-tag">{word}</b>{topicName && <span className="tp-dec-job">{topicName}</span>}{who && <span className="tp-dec-job">{topicName ? `· ${who}` : who}</span>}{tail && <span>{who || topicName ? '· ' : ''}{tail}</span>}{extra}</p>; };
   const runnerLink = runner && <button type="button" className="tp-btn ghost" onClick={() => onRunner(runner.id)}>대화 보기</button>;
   const laterBtn = <button type="button" className="tp-btn ghost tp-later" onClick={putLater}>{turn.later ? '지금 보기' : '나중에'}</button>;
   const buttons = (choices: Choice[], tail: ReactNode) => <div className="tp-dec-acts">{choices.map((choice, index) => <button key={choice.label} type="button" className={`tp-btn${index === 0 ? pri ? ' pri' : ' rec' : ''}`} title={choice.title} onClick={choice.run}>{choice.label}</button>)}{tail}{laterBtn}</div>;
@@ -82,7 +77,7 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
     const shown = task.evidence ?? (report && report.blocks > 0 ? { report: report.id, blocks: 'auto' as const } : undefined);
     const redo = (words: string) => { speak(orch, `${aboutTask(task)}를 다시 해 주세요. 고칠 것: ${words}`); if (!turn.done) looked.ack(task.id); };
     return <article className="tp-qcard tp-res" data-t="review" data-done={turn.done || undefined}>
-      {head(turn.done ? '확인함' : '새 결과', ago(task.closedAt ?? task.updatedAt), [...(failedResult(turn) ? [<em key="failed" className="tp-res-n" data-k="fail">실패</em>] : []), ...counts.map(word => <em key={word} className="tp-res-n" data-k={word.startsWith('못') ? 'gap' : word.endsWith('없음') ? 'none' : 'check'}>{word}</em>)], true)}
+      {head(turn.done ? '확인함' : '새 결과', ago(task.closedAt ?? task.updatedAt), counts.map(word => <em key={word} className="tp-res-n" data-k={word.startsWith('못') ? 'gap' : word.endsWith('없음') ? 'none' : 'check'}>{word}</em>), true)}
       <div><h4 className="tp-res-title">{task.title}</h4>
         {asked && <p className="tp-res-ask" title={asked}><span>맡긴 일</span>{asked}</p>}
         {verdict && <p className="tp-res-verdict">{verdict}</p>}
@@ -100,15 +95,6 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
         {turn.past ? null : turn.done ? <><button type="button" className="tp-btn ghost" title="확인한 것에서 새 결과로 되돌려요" onClick={() => { looked.unack(task.id); onFold(); }}>다시 열기</button><PurgeButton orch={orch} ids={[task.id]} /></>
           : <><button type="button" className={`tp-btn ${pri ? 'pri' : 'rec'}`} title="확인한 결과로 옮겨요(지워지지 않아요)" onClick={() => { looked.ack(task.id); onFold(); }}>확인하고 치우기</button><button type="button" className="tp-btn ghost" title="이 일의 결과 화면으로 가요(요약·증거는 여기서 다 보여요)" onClick={() => onTask(task.id)}>결과 화면으로</button>{laterBtn}</>}
       </div>{fold}
-    </article>;
-  }
-  if (ask?.kind === 'notice' && ask.notice) {
-    const notice = ask.notice;
-    return <article className="tp-qcard tp-dec" data-t="notice">
-      {head('알림', waited(ask.at))}
-      <h4 className="tp-dec-q">{noticeText(notice)}</h4>
-      <details className="tp-dec-raw"><summary>바뀐 파일 <Icon name="chevronRight" size={12} /></summary><code className="tp-code">{notice.folder}</code><ul>{notice.files.map(file => <li key={file}>{file}</li>)}{notice.count > notice.files.length && <li>외 {notice.count - notice.files.length}개</li>}</ul></details>
-      {buttons(can('orch/ask/dismiss') ? [{ label: '확인', run: dismiss }] : [], ask.from.kind === 'runner' && <button type="button" className="tp-btn ghost" onClick={() => { if (ask.from.kind === 'runner') onRunner(ask.from.id); }}>대화 보기</button>)}{fold}
     </article>;
   }
   if (approval) {
@@ -189,16 +175,16 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
 });
 
 // One line: its state as shape and word, the topic when it is shown outside its card, what it is, how long it waited, and a down arrow (it opens in place, as a
-// fold in the 확인한 결과 list does; a right arrow would say it goes to another page). A decision, a notice and a new result are this same line.
+// fold in the 확인한 결과 list does; a right arrow would say it goes to another page). A decision and a new result are this same line.
 function TurnLine({ board, inbox, turn, topicName, onOpen }: { board: Board; inbox: InboxApi; turn: Turn; topicName?: string; onOpen(): void }) {
   const ask = turn.ask ? inbox.asks.find(item => item.id === turn.ask) : undefined, approval = turn.approval ? inbox.approvals.find(item => item.approval.requestId === turn.approval) : undefined;
-  const title = turn.t === 'review' ? turn.task?.title : ask ? (ask.notice ? noticeText(ask.notice) : ask.question) : approval ? `${approvalName(approval.approval)}을(를) 실행해도 될까요?` : jobOf(board, turn);
+  const title = turn.t === 'review' ? turn.task?.title : ask ? ask.question : approval ? `${approvalName(approval.approval)}을(를) 실행해도 될까요?` : jobOf(board, turn);
   const when = turn.later ? '나중에' : turn.t === 'review' ? (turn.since ? ago(turn.since) : '') : waited(turn.since);
   // A result's line says how it came out and what is left for the user, so it can be cleared or picked out without opening it.
   const outcome = turn.t === 'review' && turn.task ? outcomeOf(board, turn.task) : '', counts = turn.t === 'review' && turn.task ? resultCounts(turn.task) : [];
   return <button type="button" className="tp-line" data-t={turn.done ? 'done' : turn.t} aria-expanded="false" title="누르면 이 자리에서 펼쳐져요" onClick={onOpen}>
-    <Dot kind={dotOf(turn)} /><span className="tp-line-tag">{turn.done ? '끝남' : TAG[turn.t]}</span>{topicName && <span className="tp-line-g">{topicName}</span>}<span className="tp-line-t">{title}{outcome && <span className="tp-line-o"> · {outcome}</span>}</span>
-    {failedResult(turn) && <em className="tp-res-n" data-k="fail">실패</em>}{counts.map(word => <em key={word} className="tp-res-n" data-k={word.startsWith('못') ? 'gap' : word.endsWith('없음') ? 'none' : 'check'}>{word}</em>)}{when && <span className="tp-line-w">{when}</span>}<Icon name="chevronDown" size={12} />
+    <Dot kind={DOT[turn.t]} /><span className="tp-line-tag">{turn.done ? '끝남' : TAG[turn.t]}</span>{topicName && <span className="tp-line-g">{topicName}</span>}<span className="tp-line-t">{title}{outcome && <span className="tp-line-o"> · {outcome}</span>}</span>
+    {counts.map(word => <em key={word} className="tp-res-n" data-k={word.startsWith('못') ? 'gap' : word.endsWith('없음') ? 'none' : 'check'}>{word}</em>)}{when && <span className="tp-line-w">{when}</span>}<Icon name="chevronDown" size={12} />
   </button>;
 }
 

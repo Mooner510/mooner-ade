@@ -17,7 +17,6 @@
 .orch-nav-topics { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .orch-nav.topic { align-items: center; }
 .orch-nav.topic[data-tier=ask] { box-shadow: inset 4px 0 0 var(--warn); }
-.orch-nav.topic[data-tier=notice] { box-shadow: inset 4px 0 0 var(--error); }
 .orch-nav.topic > .tp-mark { width: 30px; height: 30px; border-radius: 9px; font-size: 14px; background: var(--fg); color: var(--bg); }
 .orch-nav-m { flex: 1; min-width: 0; display: grid; gap: 3px; }
 .orch-nav-t { min-width: 0; overflow-wrap: anywhere; }

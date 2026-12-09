@@ -28,7 +28,7 @@ function TopicNav({ orchId }: { orchId: string }) {
   const facts = useNavFacts(orchId), screen = useScreen(orchId);
   if (!facts) return <div className="orch-nav-list"><p className="orch-side-empty">보드를 불러오는 중이에요</p></div>;
   const { topics, need, effWarn, eff } = facts;
-  const tier = (topic: Topic) => topic.asks ? 'ask' : topic.notices ? 'notice' : undefined;
+  const tier = (topic: Topic) => topic.asks ? 'ask' : undefined;
   // The finished topics fold under one line; the one open on the screen stays in the list so it never vanishes from under the user.
   const here = (topic: Topic) => screen.kind === 'topic' && screen.id === topic.id, live = topics.filter(topic => !isTidy(topic) || here(topic)), tidy = topics.filter(topic => isTidy(topic) && !here(topic));
   const row = (topic: Topic) => <button key={topic.id} type="button" className="orch-nav topic" data-tier={tier(topic)} aria-current={here(topic) || undefined} title={topic.title} onClick={() => go(orchId, { kind: 'topic', id: topic.id })}>

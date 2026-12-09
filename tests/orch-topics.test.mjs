@@ -129,10 +129,10 @@ test('내 차례는 서버가 알려 준 대주제, 없으면 그 일, 그 러�
   assert.equal(placeOf(topics, { runnerId: 'r1' }), 'k1');
   assert.equal(placeOf(topics, { runnerId: null }), null);
   const turns = buildTurns(topics, [
-    { id: 'q1', runnerId: 'r1', at: T + 5 }, { id: 'q2', runnerId: null, taskId: 'b', at: T + 1 }, { id: 'q3', runnerId: null, at: T }, { id: 'n1', kind: 'notice', runnerId: 'r1', at: T }
+    { id: 'q1', runnerId: 'r1', at: T + 5 }, { id: 'q2', runnerId: null, taskId: 'b', at: T + 1 }, { id: 'q3', runnerId: null, at: T }, { id: 'n1', kind: 'notice', runnerId: 'r1', at: T } // an old ledger's notice: not a turn
   ], [{ id: 'v1', runnerId: 'r1' }]);
   assert.deepEqual(turns.map(turn => [turn.key, turn.t, turn.topicId]), [
-    ['a:q3', 'ask', null], ['a:q2', 'ask', 't:b'], ['a:q1', 'ask', 'k1'], ['v:v1', 'ask', 'k1'], ['a:n1', 'notice', 'k1']
+    ['a:q3', 'ask', null], ['a:q2', 'ask', 't:b'], ['a:q1', 'ask', 'k1'], ['v:v1', 'ask', 'k1']
   ]);
 });
 
@@ -142,8 +142,8 @@ test('카드의 숫자와 순서는 그 안의 내 차례에서 온다: 나중�
   const asks = [{ id: 'q1', runnerId: 'r1', at: T + 2 }];
   const now = withTurns(topics, buildTurns(topics, asks, []));
   assert.deepEqual(now.map(topic => topic.id), ['t:a', 't:b', 't:c', 't:d']);
-  assert.deepEqual(now.map(topic => [topic.asks, topic.notices, topic.turns.length]), [[1, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 0]]);
-  // a task that failed is a result like any other: unchecked, it is a card that says it failed
+  assert.deepEqual(now.map(topic => [topic.asks, topic.turns.length]), [[1, 1], [0, 1], [0, 1], [0, 0]]);
+  // a task that did not get done is a result like any other: unchecked, a card (nothing marks it as a failure; its summary says what is missing)
   assert.deepEqual(now.find(topic => topic.id === 't:b').turns.map(turn => [turn.t, turn.key, turn.task.status]), [['review', 'r:b', 'failed']]);
   // a finished task the user has not checked is a card of 내 차례 that opens in place, after the decisions and notices, until it is checked
   assert.equal(now.find(topic => topic.id === 't:c').fresh.length, 1);
