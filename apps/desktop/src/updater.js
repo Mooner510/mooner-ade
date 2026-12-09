@@ -175,17 +175,21 @@ const coded = (message, code) => Object.assign(new Error(message), { code });
 const REMOTE_STATUS_TTL_MS = 5 * 60_000;
 const remoteLatest = new Map();
 export const clearRemoteStatusCache = () => remoteLatest.clear();
+const remoteKey = ({ repo, asset, beta }) => `${repo}|${asset}|${beta ? 'beta' : 'stable'}|${app.getVersion()}`;
 async function latestForRemote({ repo, asset, beta }, now = Date.now()) {
-  const key = `${repo}|${asset}|${beta ? 'beta' : 'stable'}|${app.getVersion()}`, kept = remoteLatest.get(key);
-  if (kept && (kept.pending || now - kept.at < REMOTE_STATUS_TTL_MS)) return kept.pending ?? kept.latest;
+  const key = remoteKey({ repo, asset, beta }), kept = remoteLatest.get(key);
+  if (kept && (kept.pending || now - kept.at < REMOTE_STATUS_TTL_MS)) return (await (kept.pending ?? kept.picked))?.version ?? null;
   const pending = (async () => {
     const seen = await probeLatest(repo, beta);
-    return seen && !isNewer(seen, app.getVersion()) ? null : (await newerRelease(repo, asset, beta))?.version ?? null;
+    return seen && !isNewer(seen, app.getVersion()) ? null : await newerRelease(repo, asset, beta);
   })();
   remoteLatest.set(key, { pending, at: now });
-  try { const latest = await pending; remoteLatest.set(key, { latest, at: Date.now() }); return latest; }
+  try { const picked = await pending; remoteLatest.set(key, { picked, at: Date.now() }); return picked?.version ?? null; }
   catch (error) { remoteLatest.delete(key); throw error; }
 }
+// The release the device was just shown (its info page read it a moment ago): the update it starts takes that one instead of asking
+// api.github.com again, whose 60 requests an hour an office's PCs share.
+const shownRelease = target => { const kept = remoteLatest.get(remoteKey(target)); return kept?.picked && Date.now() - kept.at < REMOTE_STATUS_TTL_MS ? kept.picked : null; };
 export async function remoteUpdateStatus(target) {
   const current = app.getVersion(), staged = pendingUpdate?.version ?? null;
   if (!portable()) return { current, supported: false, latest: null, staged, state: status };
@@ -204,7 +208,7 @@ export async function remoteUpdate({ repo, asset, beta, window, getBusy, beforeR
   running = true;
   let started = false;
   try {
-    const wanted = await newerRelease(repo, asset, beta);
+    const wanted = shownRelease({ repo, asset, beta }) ?? await newerRelease(repo, asset, beta);
     if (pendingUpdate && wanted && pendingUpdate.version !== wanted.version) discardPendingUpdate();
     if (!pendingUpdate && !wanted) throw coded('이미 최신 버전입니다.', 'LATEST');
     const version = pendingUpdate?.version ?? wanted.version;
