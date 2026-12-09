@@ -67,3 +67,36 @@ test('pixels shrink only after quality is not enough, and a hopeless encode fail
     /5MB 아래로 줄이지 못했습니다/,
   );
 });
+
+test('an opaque png over the cap leaves as a jpeg at its own size instead of shrinking', async () => {
+  const calls = [];
+  const fitted = await fitImageBytes(
+    { mime: 'image/png', byteLength: 4_000_000, width: 2000, height: 1000, opaque: true },
+    async spec => { calls.push(spec); return encoded(spec.mime, 900); },
+    1000,
+  );
+  assert.equal(fitted.mime, 'image/jpeg');
+  assert.deepEqual(calls.map(spec => [spec.mime, spec.width, spec.height, spec.quality]), [['image/jpeg', 2000, 1000, 0.92]]);
+});
+
+test('an opaque png that is still too big as a jpeg drops quality, then pixels', async () => {
+  const calls = [];
+  await fitImageBytes(
+    { mime: 'image/png', byteLength: 4_000_000, width: 1000, height: 1000, opaque: true },
+    async spec => { calls.push(spec); return encoded(spec.mime, spec.width >= 1000 ? 1500 : 900); },
+    1000,
+  );
+  assert.ok(calls.every(spec => spec.mime === 'image/jpeg'));
+  assert.deepEqual(calls.slice(0, 2).map(spec => [spec.width, spec.quality]), [[1000, 0.92], [1000, 0.86]]);
+  assert.ok(calls.at(-1).width < 1000);
+});
+
+test('a png with transparency is still a png', async () => {
+  const calls = [];
+  const fitted = await fitImageBytes(
+    { mime: 'image/png', byteLength: 2_000, width: 1000, height: 500, opaque: false },
+    async spec => { calls.push(spec); return encoded(spec.mime, spec.width); },
+    1000,
+  );
+  assert.equal(fitted.mime, 'image/png');
+});
