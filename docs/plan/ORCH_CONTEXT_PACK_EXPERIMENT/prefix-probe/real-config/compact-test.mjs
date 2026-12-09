@@ -1,0 +1,10 @@
+import { spawn } from 'node:child_process';
+const extra = process.argv.slice(2);
+const c = spawn('C:/Users/hsung/.local/bin/claude.exe', ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--model', 'claude-haiku-5-5', '--effort', 'low', ...extra], { cwd: process.env.CWD, env: { ...process.env, CLAUDE_CODE_ARTIFACT: '0' }, stdio: ['pipe', 'pipe', 'inherit'] });
+const line = t => c.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: t }] } }) + '\n');
+let results = 0, buf = ''; const seen = [];
+c.stdout.on('data', d => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); try { const m = JSON.parse(l); seen.push(m.type + (m.subtype ? ':' + m.subtype : ''));
+  if (m.type === 'result') { results++; console.log('result', results, 'is_error', m.is_error, JSON.stringify(m.result).slice(0, 120)); if (results === 1) line('/compact'); else c.stdin.end(); } } catch {} } });
+line('Say the word hello.');
+c.on('close', () => { console.log('events:', [...new Set(seen)].join(', ')); });
+setTimeout(() => c.kill(), 100000);

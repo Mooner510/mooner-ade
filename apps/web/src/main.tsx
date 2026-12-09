@@ -29,6 +29,7 @@ import { AppUpdate } from './AppUpdate';
 import { onPluginChatOpen, onPluginNotice, onPluginsOpen, usePluginUpdateCount, type PluginChatNotice } from './PluginSettings';
 import { AppVersion, Modal } from './views';
 import { CacheTimer } from './Panes';
+import { expiredCacheTabIds } from './cache-timer-state';
 import { Splash } from './Splash';
 import { Hint } from './Hint';
 import { changelogDue, changelogVersions, hasUnreadChangelog, setChangelogDue, syncChangelogVersion } from './changelog-meta';
@@ -293,7 +294,7 @@ function MenuKeys({ keys }: { keys: string }) {
 
 
 // Right-click menu for a sidebar project: show its folder in the file manager, pick a file to open, or open the whole project in an editor found on this computer.
-function ProjectMenu({ target, handle, onPickFile, onClose }: { target: ProjectMenuTarget; handle?: WorkspaceHandle; onPickFile(): void; onClose(): void }) {
+function ProjectMenu({ target, tabs, handle, onPickFile, onClose }: { target: ProjectMenuTarget; tabs: WorkspaceStatus['tabs']; handle?: WorkspaceHandle; onPickFile(): void; onClose(): void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [list, setList] = useState<IdeList | null>(null);
   useEffect(() => {
@@ -306,7 +307,7 @@ function ProjectMenu({ target, handle, onPickFile, onClose }: { target: ProjectM
   const fail = (cause: unknown) => pushError(target.root, errorText(cause));
   const open = (ide: string) => { onClose(); if (ide !== 'files') rememberIde(ide); void api('ide/open', { projectId: target.id, ide, path: target.root }).catch(fail); };
   const item = (icon: IconName, label: string, run: () => void) => <button role="menuitem" onClick={() => { onClose(); run(); }}><Icon name={icon} size={14} /><span className="menu-label">{label}</span></button>;
-  const ides = byLastUsed(list?.ides ?? []);
+  const ides = byLastUsed(list?.ides ?? []), expired = expiredCacheTabIds(tabs, Date.now());
   useFitMenu(ref, target.x, target.y);
   return <><button className="context-dismiss" aria-label="메뉴 닫기" onClick={onClose} onContextMenu={event => { event.preventDefault(); onClose(); }} />
     <div ref={ref} className="menu tab-menu" role="menu" aria-label={`${shortName(target.root)} 메뉴`} onKeyDown={menuKeys(ref, onClose)}>
@@ -319,6 +320,11 @@ function ProjectMenu({ target, handle, onPickFile, onClose }: { target: ProjectM
       </>}
       <hr />
       {item('copy', '경로 복사', () => copyText(target.root))}
+      {handle && <>
+        <hr />
+        <button role="menuitem" disabled={!tabs.length} onClick={() => { onClose(); handle.closeTabs(tabs.map(tab => tab.id)); }}><Icon name="x" size={14} /><span className="menu-label">모든 탭 닫기</span></button>
+        <button role="menuitem" disabled={!expired.length} onClick={() => { onClose(); handle.closeTabs(expired); }}><Icon name="x" size={14} /><span className="menu-label">캐시 만료된 모든 탭 닫기</span></button>
+      </>}
     </div></>;
 }
 
@@ -329,7 +335,8 @@ function TabMenu({ target, tabs, handle, onClose }: { target: TabMenuTarget; tab
   const index = tabs.findIndex(tab => tab.id === target.tabId), tab = tabs[index];
   useFitMenu(ref, target.x, target.y);
   if (!tab || !handle) return null;
-  const pane = tab.panes.find(item => item.id === target.paneId);
+  const pane = tab.panes.find(item => item.id === target.paneId), noun = tab.kind === 'chat' ? '채팅' : '탭';
+  const ids = tabs.map(item => item.id), others = ids.filter(id => id !== tab.id), before = ids.slice(0, index), after = ids.slice(index + 1);
   const item = (icon: IconName, label: string, run: (event: React.MouseEvent) => void, keys?: string, disabled?: boolean) =>
     <button role="menuitem" disabled={disabled} onClick={event => { onClose(); run(event); }}><Icon name={icon} size={14} /><span className="menu-label">{label}</span>{keys && <MenuKeys keys={keys} />}</button>;
   const onKey = menuKeys(ref, onClose);
@@ -344,6 +351,10 @@ function TabMenu({ target, tabs, handle, onClose }: { target: TabMenuTarget; tab
       {item('copy', '탭 ID 복사', () => copyText(tab.id))}
       {item('edit', '이름 바꾸기', () => handle.renameTab(tab.id), 'F2')}
       {item('x', '탭 닫기', event => handle.closeTab(tab.id, event.shiftKey), pane ? undefined : 'Del')}
+      <hr />
+      {item('x', `이 ${noun} 제외하고 모두 닫기`, () => handle.closeTabs(others), undefined, !others.length)}
+      {item('x', `이 ${noun} 이전 탭 모두 닫기`, () => handle.closeTabs(before), undefined, !before.length)}
+      {item('x', `이 ${noun} 다음 탭 모두 닫기`, () => handle.closeTabs(after), undefined, !after.length)}
     </div></>;
 }
 
@@ -1132,7 +1143,7 @@ function Shell() {
       {schedHere && scheduling && <ErrorCorner scope="scheduler" />}
       <div id="worktree-merge-notices" className="wt-merge-notices" />
     </div>
-    {projectMenu && <ProjectMenu target={projectMenu} handle={handles.current.get(projectMenu.root)} onPickFile={() => { setActiveRoot(projectMenu.root); handles.current.get(projectMenu.root)?.pickFile(); }} onClose={() => setProjectMenu(null)} />}
+    {projectMenu && <ProjectMenu target={projectMenu} tabs={status[projectMenu.root]?.tabs ?? []} handle={handles.current.get(projectMenu.root)} onPickFile={() => { setActiveRoot(projectMenu.root); handles.current.get(projectMenu.root)?.pickFile(); }} onClose={() => setProjectMenu(null)} />}
     {menu && <TabMenu target={menu} tabs={status[menu.root]?.tabs ?? []} handle={handles.current.get(menu.root)} onClose={() => setMenu(null)} />}
     {settingsModal}
     <ConfirmHost />

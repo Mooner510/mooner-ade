@@ -11,7 +11,7 @@ import type { Board, OrchTask, Report, ReportHead } from './store';
 
 // A report read once is kept until it changes (its `updatedAt` is part of the key).
 const cache = new Map<string, Report>();
-function useReport(orchId: string, head: ReportHead, wanted: boolean) {
+export function useReport(orchId: string, head: ReportHead, wanted: boolean) {
   const key = `${orchId}:${head.id}:${head.updatedAt}`, [report, setReport] = useState<Report | null>(() => cache.get(key) ?? null), [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!wanted) return;
@@ -33,7 +33,7 @@ const ReportCard = memo(function ReportCard({ orchId, head, open, focus, onToggl
   useEffect(() => { if (focus && open) card.current?.scrollIntoView({ block: 'nearest' }); }, [focus, open]);
   return <article ref={card} className="orch-report" data-open={open || undefined} data-unread={unread || undefined}>
     <button type="button" className="orch-report-head" aria-expanded={open} onClick={() => onToggle(head.id)}>
-      <Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} /><strong>{head.title}</strong>{unread && <i className="orch-unread-dot" role="img" aria-label="읽지 않음" />}
+      <Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} /><strong>{head.title}</strong>{head.verdict && <span className="orch-report-verdict">{head.verdict}</span>}{unread && <i className="orch-unread-dot" role="img" aria-label="읽지 않음" />}
       {head.by.kind === 'runner' && <small>{head.by.title}</small>}
       <time dateTime={new Date(head.updatedAt).toISOString()}>{new Date(head.updatedAt).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' })}</time>
     </button>
@@ -75,7 +75,7 @@ export const ReportCenter = memo(function ReportCenter({ board, onOpen, onClose 
       {rows.length > 0 && <ul className="orch-rc-list">{rows.map(({ head, task, unread: isNew }) => <li key={head.id}>
         <button type="button" className="orch-rc-row" data-unread={isNew || undefined} onClick={() => onOpen(head.taskId, head.id)}>
           <i className="orch-unread-dot" aria-hidden="true" data-off={!isNew || undefined} />
-          <span className="orch-rc-main"><strong>{head.title}</strong><small>{task?.title ?? '삭제된 작업'}{head.by.kind === 'runner' && <span className="orch-rc-by">{head.by.title}</span>}</small></span>
+          <span className="orch-rc-main"><strong>{head.title}</strong>{head.verdict && <span className="orch-report-verdict">{head.verdict}</span>}<small>{task?.title ?? '삭제된 작업'}{head.by.kind === 'runner' && <span className="orch-rc-by">{head.by.title}</span>}</small></span>
           {task && <em data-status={task.status}>{STATUS_LABEL[task.status]}</em>}
           <time dateTime={new Date(head.updatedAt).toISOString()}>{TIME(head.updatedAt)}</time>
         </button></li>)}</ul>}

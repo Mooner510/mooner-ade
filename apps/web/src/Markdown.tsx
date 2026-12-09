@@ -46,6 +46,9 @@ function ColorChip({ label }: { label: string }) {
 }
 
 function link(href: string, label: ReactNode, key: number) {
+  // A report or a task of the orchestration board (ade:report/<id>, ade:task/<id>): the board opens it in place.
+  const inner = /^ade:(report|task)\/([\w-]{4,64})$/.exec(href);
+  if (inner) return <a key={key} href={href} onClick={event => { event.preventDefault(); window.dispatchEvent(new CustomEvent('ade:orch-open', { detail: { [inner[1]]: inner[2] } })); }}>{label}</a>;
   const file = /^https?:\/\//i.test(href) ? null : fileHref(href);
   if (file) return <FileChip key={key} file={file} />;
   if (!/^https?:\/\//i.test(href)) return <Fragment key={key}>{label}</Fragment>;

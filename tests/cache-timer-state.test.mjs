@@ -28,3 +28,18 @@ test('a compaction after the cache expired is still 보관, not cold', () => {
 test('the next request arrives without `compacted` and the chip is a timer again', () => {
   assert.equal(cacheTimerState({ at: now, ttl: 3600 }, now, 20).state, 'hot');
 });
+
+test('expiredCacheTabIds picks only idle chat tabs whose cache ran out', async () => {
+  const { expiredCacheTabIds } = await import('../apps/web/src/cache-timer-state.ts');
+  const cold = hour(70 * MINUTE), warm = hour(30 * MINUTE), idle = { working: false, asking: false };
+  const chat = (id, cache, extra = {}) => ({ id, kind: 'chat', ...idle, cache, panes: [], ...extra });
+  const tabs = [
+    chat('cold', cold), chat('warm', warm), chat('none', undefined), chat('busy', cold, { working: true }), chat('asking', cold, { asking: true }),
+    chat('compacted', hour(10 * MINUTE, { compacted: done }), {}),
+    { id: 'terminal', ...idle, panes: [] },
+    { id: 'split-cold', ...idle, panes: [{ kind: 'chat', ...idle, cache: cold }, { kind: 'chat', ...idle, cache: cold }] },
+    { id: 'split-mixed', ...idle, panes: [{ kind: 'chat', ...idle, cache: cold }, { kind: 'terminal', ...idle }] },
+    { id: 'split-warm', ...idle, panes: [{ kind: 'chat', ...idle, cache: cold }, { kind: 'chat', ...idle, cache: warm }] }
+  ];
+  assert.deepEqual(expiredCacheTabIds(tabs, now), ['cold', 'split-cold']);
+});

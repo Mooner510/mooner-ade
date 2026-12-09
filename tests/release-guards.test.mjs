@@ -26,7 +26,7 @@ function repository(t, { version = '0.6.0', entries = changelog } = {}) {
   git(base, 'init', '-q', '--bare', '-b', 'master', origin);
   git(base, 'clone', '-q', origin, work);
   git(work, 'checkout', '-q', '-b', 'master');
-  for (const file of ['scripts/release.mjs', 'scripts/release-notes.mjs']) { fs.mkdirSync(path.dirname(path.join(work, file)), { recursive: true }); fs.copyFileSync(path.join(root, file), path.join(work, file)); }
+  for (const file of ['scripts/release.mjs', 'scripts/release-notes.mjs', 'scripts/release-coverage.mjs']) { fs.mkdirSync(path.dirname(path.join(work, file)), { recursive: true }); fs.copyFileSync(path.join(root, file), path.join(work, file)); }
   fs.mkdirSync(path.join(work, 'apps/web/src'), { recursive: true });
   fs.writeFileSync(path.join(work, 'apps/web/src/changelog-kinds.json'), JSON.stringify(kinds));
   fs.writeFileSync(path.join(work, 'apps/web/src/changelog.json'), JSON.stringify(entries));

@@ -589,6 +589,8 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     tagInMessage: () => orchSettings.contextMode !== 'off',
     // An orchestrator whose session ADE swapped starts the new one from what ADE's records say (orchestration/thin.js).
     primer: (orchId, options) => orchRunners.primer(orchId, options),
+    // The model of an orchestrator changed: a quiet, big conversation goes on in a new session instead of being written again for the new model.
+    modelSwap: (orchId, chat) => orchRunners.swapForModel(orchId, chat),
     // The chat's own account decides its plan usage and limits: two chats of one project on different accounts read different numbers.
     readUsage: (provider, options) => {
       const chat = project.chats.get(id), dir = chat?.usageDir?.();
@@ -987,6 +989,7 @@ const schedExecutor = createExecutor({ store: schedStore, host: {
   attachProc: key => ptyHost && !ptyHostLost ? ptyHost.attachProc(key, 0) : Promise.reject(new Error('pty-host disconnected')),
   listProcs: () => ptyHost && !ptyHostLost ? ptyHost.listProcs() : [],
   terminal: schedTerminal,
+  tools: schedTools,
   chatProject: root => openProject(root, { headless: true }),
   openChat: (project, chatId, options) => project.chatOpen(async () => project.chats.get(chatId) ?? openChat(project, chatId, options)),
   chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),

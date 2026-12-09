@@ -128,6 +128,10 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
   const grokWindow = () => agent === 'grok' ? (modelWindows.get(acpModel) ?? 0) : 0;
   let nextId = 0, sessionId, turnId, startedAt = 0, textSerial = 0, said = false, config, capabilities = chatCapabilities(agent), compacting = false, disposed = false, runEverything = false, autoServers = [];
   let promptId = null; // Cursor: the session/prompt request whose answer ends the running turn
+  // Cursor and Grok Build answer session/load by replaying the whole conversation as session/update notifications (that is how history is read, cli-conversations.js).
+  // The chat already holds that history, so while the load is pending those updates are dropped: taken as live output they would stream the old text onto the last reply again.
+  let loadingSession = false;
+  const REPLAYED_UPDATES = new Set(['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'subagent_spawned', 'subagent_state_update']);
   let cursorPlan = null;
   // cursor-agent prints `Error: RetriableError: ...` and ends the turn when the backend drops the stream (HTTP 503, DNS blips, or the stream closing before turnEnded). It does not retry (enableAgentRetries stays off). ADE keeps the same user turn open and re-prompts until the link is back.
   let transportResumes = 0, transportDropped = false, dropDetail = '', transportResumeTimer = null;
@@ -270,6 +274,7 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
     }
     if (method !== 'session/update') return;
     const update = params.update ?? {}, type = update.sessionUpdate;
+    if (loadingSession && REPLAYED_UPDATES.has(type)) return;
     if (type === 'user_message_chunk' && (!params.sessionId || params.sessionId === sessionId)) {
       if ((update.content?.text ?? '').trim() === CURSOR_TRANSPORT_RESUME) return;
     }
@@ -604,13 +609,13 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
         const mcpServers = cursorMcpServers(servers, init.agentCapabilities?.mcpCapabilities?.http === true);
         const opened = method => request(method, { cwd, ...(method === 'session/load' && { sessionId: meta.sessionId }), mcpServers });
         let response;
-        try { response = await opened(meta.sessionId ? 'session/load' : 'session/new'); }
+        try { loadingSession = Boolean(meta.sessionId); response = await opened(meta.sessionId ? 'session/load' : 'session/new'); }
         catch (error) {
           // The id is saved as soon as session/new returns, but cursor-agent writes no store until a turn runs. A process that exits before that
           // answers the next load with -32602 Invalid params ("Session … not found"), and every later message dies the same way.
           if (!meta.sessionId || !/not found/i.test(String(error.data?.message ?? ''))) throw error;
           response = await opened('session/new');
-        }
+        } finally { loadingSession = false; }
         autoServers = servers.filter(s => s.autoApprove).map(s => s.name);
         sessionId = response.sessionId ?? meta.sessionId; cursorInfo(response); runEverything = meta.runEverything === true;
         let modelApplied = null, modelRejected = false;

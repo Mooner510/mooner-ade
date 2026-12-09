@@ -8,6 +8,8 @@ import { can } from '../transport';
 import { ApprovalCard, CwdContext } from '../ChatPane';
 import type { Settings } from '../Editor';
 import { Icon } from '../Icon';
+import { Markdown } from '../Markdown';
+import { aboutTask, Command, Evidence, FactTiles, LinkChips, Reply, speak } from './Rich';
 import type { InboxApi, InboxApproval, InboxAsk, InboxNotice } from './Inbox';
 import type { LaterApi, useSeen } from './topics-data';
 import { ago, type Turn, type TurnKind, type Topic } from './topics';
@@ -53,34 +55,35 @@ type CardProps = DeckProps & { turn: Turn; pri: boolean; topicName?: string; onF
 // One card. `pri`: this is the first thing to look at on the screen, so its first choice is the one filled button.
 export const TurnCard = memo(function TurnCard(props: CardProps) {
   const { orch, board, inbox, later, looked, settings, onTask, onRunner, turn, pri, topicName, onFold } = props;
-  const [typing, setTyping] = useState(false), [text, setText] = useState(''), [picked, setPicked] = useState<string[]>([]);
+  const [picked, setPicked] = useState<string[]>([]);
   const ask = turn.ask ? inbox.asks.find(item => item.id === turn.ask) : undefined, approval = turn.approval ? inbox.approvals.find(item => item.approval.requestId === turn.approval) : undefined;
   const job = jobOf(board, turn, ask, approval), runner = turn.runnerId ? board.runners.find(item => item.id === turn.runnerId) : undefined;
   const answer = (value: string[]) => { if (!ask) return; inbox.hide(ask.id); void api('orch/ask/answer', { id: orch.id, ask: ask.id, answer: value }).catch(cause => inbox.back(ask.id, cause)); };
   const dismiss = () => { if (!ask) return; inbox.hide(ask.id); void api('orch/ask/dismiss', { id: orch.id, ask: ask.id }).catch(cause => inbox.back(ask.id, cause)); };
   const approve = (allow: boolean) => { if (!approval) return; const key = approval.approval.requestId; inbox.hide(key); void api('chat/approve', { projectId: approval.runner.projectId, id: approval.runner.chatId, requestId: key, allow, always: false }).catch(cause => inbox.back(key, cause)); };
-  // "직접 답하기": the composer takes the answer when it can (it says so by handling the event); otherwise the answer is written here, in the card.
-  const reply = () => { const event = new CustomEvent('ade:orch-reply', { cancelable: true, detail: { orchId: orch.id, chatId: orch.chatId, ask: ask?.id, question: ask?.question ?? '' } }); window.dispatchEvent(event); if (!event.defaultPrevented) setTyping(true); };
   const putLater = () => { later.put(turn.key, !turn.later); onFold(); };
   const fold = <button type="button" className="tp-fold" aria-label="접기" aria-expanded="true" onClick={onFold}><Icon name="chevronDown" size={14} /></button>;
-  const head = (word: string, tail: string, extra?: ReactNode) => <p className="tp-dec-head"><Dot kind={DOT[turn.t]} /><b className="tp-dec-tag">{word}</b>{topicName && <span className="tp-dec-job">{topicName}</span>}{job && <span className="tp-dec-job">{topicName ? `· ${job}` : job}</span>}{tail && <span>{job || topicName ? '· ' : ''}{tail}</span>}{extra}</p>;
+  // `named`: the card's own title says what it is about (a result), so the head does not say it twice.
+  const head = (word: string, tail: string, extra?: ReactNode, named?: boolean) => { const who = named ? '' : job; return <p className="tp-dec-head"><Dot kind={DOT[turn.t]} /><b className="tp-dec-tag">{word}</b>{topicName && <span className="tp-dec-job">{topicName}</span>}{who && <span className="tp-dec-job">{topicName ? `· ${who}` : who}</span>}{tail && <span>{who || topicName ? '· ' : ''}{tail}</span>}{extra}</p>; };
   const runnerLink = runner && <button type="button" className="tp-btn ghost" onClick={() => onRunner(runner.id)}>대화 보기</button>;
   const laterBtn = <button type="button" className="tp-btn ghost tp-later" onClick={putLater}>{turn.later ? '지금 보기' : '나중에'}</button>;
   const buttons = (choices: Choice[], tail: ReactNode) => <div className="tp-dec-acts">{choices.map((choice, index) => <button key={choice.label} type="button" className={`tp-btn${index === 0 ? pri ? ' pri' : ' rec' : ''}`} title={choice.title} onClick={choice.run}>{choice.label}</button>)}{tail}{laterBtn}</div>;
-  const typed = typing && <form className="tp-dec-type" onSubmit={event => { event.preventDefault(); if (text.trim()) answer([text.trim()]); }}>
-    <textarea value={text} autoFocus rows={2} aria-label="내 답" placeholder="답을 직접 써 주세요" onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); if (text.trim()) answer([text.trim()]); } }} />
-    <span><button type="submit" className="tp-btn rec" disabled={!text.trim()}>보내기</button><button type="button" className="tp-btn ghost" onClick={() => setTyping(false)}>취소</button></span>
-  </form>;
 
   if (turn.t === 'review' && turn.task) {
-    const task = turn.task;
-    return <article className="tp-qcard tp-res" data-t="review">
-      {head(turn.done ? '끝남' : '새 결과', ago(task.closedAt ?? task.updatedAt))}
-      <div><h4 className="tp-res-title">{task.title}</h4>{task.summary && <p className="tp-res-sum">{task.summary}</p>}</div>
+    const task = turn.task, report = board.reports.filter(item => item.taskId === task.id).sort((a, b) => b.updatedAt - a.updatedAt)[0], links = [...(task.links ?? []), ...(report && !task.links?.some(link => link.report === report.id) ? [{ label: '보고서', report: report.id }] : [])];
+    const long = (task.summary?.length ?? 0) > 140;
+    // The same words as everywhere: a question about the result, or having it done again with what to change. Both reach the orchestrator as the user's message about this work.
+    const redo = (words: string) => { speak(orch, `${aboutTask(task)}를 다시 해 주세요. 고칠 것: ${words}`); if (!turn.done) looked.ack(task.id); };
+    return <article className="tp-qcard tp-res" data-t="review" data-done={turn.done || undefined}>
+      {head(turn.done ? '확인함' : '새 결과', ago(task.closedAt ?? task.updatedAt), undefined, true)}
+      <div><h4 className="tp-res-title">{task.title}</h4>{task.summary && <p className={`tp-res-sum${long ? ' clamp' : ''}`}>{task.summary}</p>}</div>
+      <LinkChips links={links} board={board} orch={orch} />
+      {long && <details className="tp-dec-more"><summary>요약 전체 보기</summary><div className="tp-dec-md"><Markdown text={task.summary ?? ''} assistantReply /></div></details>}
+      <Reply label="이 결과에 대해 쓰기" placeholder="이 결과에 대해 묻거나, 고칠 것을 써 주세요" actions={[{ label: '묻기', title: '오케스트레이터에게 이 결과에 대한 질문으로 보내요', run: words => speak(orch, `${aboutTask(task)}에 대해 묻습니다: ${words}`) }, { label: '다시 시키기', title: '이 결과를 고쳐 다시 하라고 보내요', run: redo }]} />
       <div className="tp-dec-acts">
         <button type="button" className={`tp-btn ${pri ? 'pri' : 'rec'}`} onClick={() => onTask(task.id)}>결과 보기</button>
-        <button type="button" className="tp-btn" onClick={() => say(orch, `「${task.title}」 결과를 이렇게 고쳐 줘: `)}>고쳐 달라고 말하기</button>
-        {!turn.done && <><button type="button" className="tp-btn ghost" onClick={() => { looked.ack(task.id); onFold(); }}>확인했어요</button>{laterBtn}</>}
+        {turn.done ? <button type="button" className="tp-btn ghost" title="확인한 것에서 새 결과로 되돌려요" onClick={() => { looked.unack(task.id); onFold(); }}>다시 열기</button>
+          : <><button type="button" className="tp-btn" title="확인한 결과로 옮겨요(지워지지 않아요)" onClick={() => { looked.ack(task.id); onFold(); }}>확인하고 치우기</button>{laterBtn}</>}
       </div>{fold}
     </article>;
   }
@@ -91,7 +94,8 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
       {head('문제', failed ? '실패했어요' : '막혔어요')}
       <h4 className="tp-dec-q">{sub.title}{sub.line ? `: ${sub.line}` : ''}</h4>
       {said && <p className="tp-dec-why">마지막으로 한 말: “{said}”</p>}
-      {buttons([{ label: '이 일에 대해 물어보기', run: () => say(orch, `「${sub.title}」 `) }, ...(sub.task ? [{ label: '일 자세히', run: () => onTask(sub.task!.id) }] : [])], runnerLink)}{fold}
+      <Reply label="이 일에 대해 쓰기" placeholder="무엇을 하면 좋을지, 또는 궁금한 것을 쓰세요" actions={[{ label: '묻기', run: words => speak(orch, `「${sub.title}」${sub.task ? `(작업 ${sub.task.id.slice(0, 8)})` : ''}에 대해: ${words}`) }]} />
+      {buttons([...(sub.task ? [{ label: '일 자세히', run: () => onTask(sub.task!.id) }] : [])], runnerLink)}{fold}
     </article>;
   }
   if (ask?.kind === 'notice' && ask.notice) {
@@ -132,19 +136,47 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
     {request.raw && <details className="tp-dec-raw"><summary>경로 <Icon name="chevronRight" size={12} /></summary><code className="tp-code">{request.raw}</code></details>}
     {buttons(allow ? [{ label: request.yes, run: () => answer(['allow']) }, { label: request.no, run: () => answer(['deny']) }] : [], null)}{fold}
   </article>;
-  if (ask.kind === 'action') return <article className="tp-qcard tp-dec" data-t="ask">
-    {head('내 결정', `${waited(ask.at)} 기다려요`)}
+  // What a card holds besides its title (orchestration/rich.js): one line of why, the numbers, pictures of a report, links, the background behind a press.
+  const body = <>
+    {ask.summary && <p className="tp-dec-sum">{ask.summary}</p>}
+    <FactTiles facts={ask.facts} />
+    {ask.evidence && <Evidence board={board} orch={orch} evidence={ask.evidence} settings={settings} />}
+    <LinkChips links={ask.links} board={board} orch={orch} />
+    {ask.steps?.length ? <ol className="tp-do">{ask.steps.map((step, index) => <li key={index}><span>{step.text}</span>{step.command && <Command text={step.command} />}</li>)}</ol> : null}
+    {ask.then?.length ? <div className="tp-then"><small>이어서 하는 일</small><div>{ask.then.map((item, index) => <span key={index}>{item}</span>)}</div></div> : null}
+  </>;
+  const more = (ask.detail || ask.note) && <details className="tp-dec-more"><summary>{ask.detail ? '배경 더 보기' : '참고'}</summary><div className="tp-dec-md"><Markdown text={ask.detail ?? ask.note ?? ''} assistantReply /></div></details>;
+  if (ask.kind === 'action') return <article className="tp-qcard tp-dec" data-t="ask" data-k="action">
+    {head('내 할 일', `${waited(ask.at)} 기다려요`)}
     <h4 className="tp-dec-q">{ask.question}</h4>
-    {buttons(allow ? [{ label: '했어요', title: '끝냈다고 오케스트레이터에게 알리고 작업을 이어 가요', run: () => answer(['done']) }, ...(can('orch/ask/dismiss') ? [{ label: '닫기', run: dismiss }] : [])] : [], null)}{fold}
+    {body}
+    {ask.detail ? more : ask.note ? <details className="tp-dec-more"><summary>참고</summary><div className="tp-dec-md"><Markdown text={ask.note} assistantReply /></div></details> : null}
+    {/* A thing to do ends with a click, but it may not work out: the outcome is told in words, always. */}
+    {allow && <Reply label="결과가 다르거나 못 했다면" placeholder="안 됐거나 달랐던 것, 못 한 이유를 써 주세요" actions={[{ label: '문제 있어요', title: '했는데 문제가 있었다고 알려요', run: words => answer([`문제 있어요: ${words}`]) }, { label: '다른 말로 답하기', run: words => answer([words]) }]} />}
+    {buttons(allow ? [{ label: '했어요', title: '문제 없이 끝냈다고 알리고 작업을 이어 가요', run: () => answer(['done']) }, ...(can('orch/ask/dismiss') ? [{ label: '닫기', run: dismiss }] : [])] : [], null)}{fold}
   </article>;
-  // A question. A question with several answers at once is answered by picking them, then sending.
-  const choices: Choice[] = !allow ? [] : ask.multiple ? [] : ask.options.map(option => ({ label: option.label, title: option.description, run: () => answer([option.label]) }));
+  // A question: the title, why in a line, what decides it, then the choices with what each one means, and the background behind a press.
+  const toggle = (label: string) => setPicked(now => now.includes(label) ? now.filter(item => item !== label) : [...now, label]);
+  const recommended = (option: InboxAsk['options'][number]) => option.recommended === true || /\(권장\)\s*$/.test(option.label);
+  const rows = ask.options.length > 0 && <ul className="tp-opts">{ask.options.map((option, index) => {
+    const rec = recommended(option), name = option.label.replace(/\s*\(권장\)\s*$/, ''), on = picked.includes(option.label), first = rec && ask.options.findIndex(recommended) === index;
+    return <li key={option.label} className="tp-opt" data-rec={rec || undefined}>
+      <span className="tp-opt-l">{name}{rec && <em>권장</em>}</span>{option.description && <span className="tp-opt-d">{option.description}</span>}
+      {allow && (ask.multiple ? <button type="button" className="tp-btn" aria-pressed={on} onClick={() => toggle(option.label)}>{on ? '고름' : '고르기'}</button>
+        : <button type="button" className={`tp-btn${first ? pri ? ' pri' : ' rec' : ''}`} onClick={() => answer([option.label])}>이걸로</button>)}
+    </li>;
+  })}</ul>;
+  const tail = <>{ask.multiple && allow && ask.options.length > 0 && <button type="button" className="tp-btn pri" disabled={!picked.length} onClick={() => { if (picked.length) answer(picked); }}>{picked.length ? `${picked.length}개 골라 보내기` : '골라 주세요'}</button>}{runnerLink}</>;
+  // Always there beside the choices: the user's own words (a card without options is only this).
+  const typed = allow && <Reply label={ask.options.length ? '또는 직접 쓰기' : '답 쓰기'} placeholder="선택지에 없는 답도 여기에 쓰면 그대로 전달돼요" actions={[{ label: '이 답으로 보내기', kind: ask.options.length ? undefined : 'pri', run: words => answer([words]) }]} />;
   return <article className="tp-qcard tp-dec" data-t="ask">
     {head('내 결정', `${waited(ask.at)} 기다려요`)}
     <h4 className="tp-dec-q">{ask.question}</h4>
-    {ask.detail && <p className="tp-dec-why">{ask.detail}</p>}
-    {ask.multiple && ask.options.length > 0 && <div className="tp-dec-multi" role="group" aria-label="여러 개 고르기">{ask.options.map(option => <button key={option.label} type="button" className="tp-chip" aria-pressed={picked.includes(option.label)} title={option.description} onClick={() => setPicked(now => now.includes(option.label) ? now.filter(item => item !== option.label) : [...now, option.label])}>{option.label}</button>)}</div>}
-    {typed || buttons(ask.multiple && allow ? [{ label: picked.length ? `${picked.length}개 골라 보내기` : '골라 주세요', run: () => { if (picked.length) answer(picked); } }] : choices, <>{allow && <button type="button" className="tp-btn ghost" onClick={reply}>직접 답하기</button>}{runnerLink}</>)}
+    {body}
+    {rows}
+    {more}
+    {typed}
+    <div className="tp-dec-acts">{tail}{laterBtn}</div>
     {fold}
   </article>;
 });

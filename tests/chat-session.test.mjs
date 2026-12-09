@@ -278,6 +278,36 @@ test('Cursor: a session id with no store starts a new session instead of failing
   assert.deepEqual(sent.filter(message => message.method === 'session/load' || message.method === 'session/new').map(message => message.method), ['session/load', 'session/new']);
 });
 
+test('Cursor and Grok: the history session/load replays is not streamed onto the chat again', async () => {
+  for (const agent of ['cursor', 'grok']) {
+    const events = [];
+    let protocol;
+    const update = (sessionUpdate, extra) => protocol.handle({ method: 'session/update', params: { sessionId: 'old', update: { sessionUpdate, ...extra } } });
+    const write = async line => {
+      const message = JSON.parse(line);
+      queueMicrotask(() => {
+        if (message.method === 'initialize') protocol.handle({ id: message.id, result: { agentCapabilities: { loadSession: true } } });
+        else if (message.method === 'session/load') {
+          update('user_message_chunk', { content: { type: 'text', text: '질문' } });
+          update('agent_message_chunk', { content: { type: 'text', text: '지난 답' } });
+          update('agent_thought_chunk', { content: { type: 'text', text: '지난 생각' } });
+          update('tool_call', { toolCallId: 't1', title: 'Read File', kind: 'read', status: 'completed' });
+          update('available_commands_update', { availableCommands: [{ name: 'compact', description: '' }] });
+          protocol.handle({ id: message.id, result: { sessionId: 'old' } });
+        } else if (message.id !== undefined) protocol.handle({ id: message.id, result: {} });
+      });
+    };
+    protocol = createChatProtocol(agent, { write, emit: event => events.push(event) });
+    await protocol.initialize({ sessionId: 'old', permissionMode: 'default' }, '/repo');
+    assert.deepEqual(events.filter(event => event.kind === 'delta' || event.kind === 'message' || event.kind === 'tool_result'), [], `${agent}: replayed history is dropped`);
+    assert.ok(events.some(event => event.kind === 'session' && event.slashCommands?.includes('compact')), `${agent}: settings sent during the load still count`);
+    // Once the load is done the same updates are live again.
+    protocol.handle({ method: 'session/update', params: { sessionId: 'old', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '새 답' } } } });
+    assert.ok(events.some(event => event.kind === 'delta' && event.text === '새 답'), `${agent}: live text after the load is streamed`);
+    protocol.dispose();
+  }
+});
+
 test('Cursor: session/load Invalid params that is not a missing session still fails', async () => {
   let protocol;
   const write = async line => {

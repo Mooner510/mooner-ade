@@ -26,9 +26,11 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fault } from '../files.js';
+import { pick } from './ledger.js';
 import { digestEvents } from '../orchestrator.js';
 import { defineTool } from './tools.js';
 import { noticeHead } from './wake.js';
+import { RICH, line, optionalLine, links as richLinks, facts as richFacts, evidence as richEvidence } from './rich.js';
 
 export const ASKS = { open: 20, perChat: 5, queued: 50, queuedPerChat: 10, kept: 100, options: 6, notices: 12, files: 12 };
 const NOW = Number.MAX_SAFE_INTEGER; // chat.replay(since): nothing of the conversation, only what is pending
@@ -39,7 +41,7 @@ const quote = text => text.split('\n').map(line => `> ${line}`).join('\n');
 
 // What the chat that asked reads. An answer is the user's own message: the question quoted, then what they chose or typed.
 const ruleLine = ask => ask.op === 'add' ? `add "${ask.text}"` : ask.op === 'edit' ? `change rule ${ask.rule} to "${ask.text}"` : `remove rule ${ask.rule}`;
-export const answerText = ask => ask.kind === 'action' ? `${quote(flat(`The task "${ask.taskTitle}" waited for you to do this: ${ask.question}`, 600))}\n\nDone. I did it: go on with the task.`
+export const answerText = ask => ask.kind === 'action' ? `${quote(flat(`The task "${ask.taskTitle}" waited for you to do this: ${ask.question}`, 600))}\n\n${ask.answer?.[0] === 'done' || !ask.answer?.length ? 'Done. I did it: go on with the task.' : `I did not simply do it. Instead: ${ask.answer.join(', ')}`}`
   : `${quote(flat(ask.kind === 'rule' ? `May I change your standing rules (${ruleLine(ask)})? ${ask.question}` : ask.kind === 'project' ? `May I use the project ${ask.project}? ${ask.question}` : ask.kind === 'chat' ? `May I take over the chat "${ask.title}" (${ask.project})? ${ask.question}` : ask.question, 600))}\n\n${ask.answer.join(', ')}`;
 export const dismissText = (tag, ask) => [noticeHead(tag), `- The user closed your question "${flat(ask.question, 300).replaceAll('"', "'")}" without answering.`,
   'Go on with what does not depend on it. Where a safe default exists, take it and say which one you took; otherwise leave that part undone and report it. Do not ask the same question again.'].join('\n');
@@ -50,7 +52,8 @@ export function options(value) {
   const list = value.map(item => {
     const option = typeof item === 'string' ? { label: item } : item && typeof item === 'object' ? item : {};
     if (option.description !== undefined && (typeof option.description !== 'string' || option.description.length > 200)) throw fault('INVALID_INPUT', 'An option\'s "description" must be text of up to 200 characters.');
-    return { label: str(option.label, 'label', 80), ...(option.description?.trim() && { description: option.description.trim() }) };
+    if (option.recommended !== undefined && typeof option.recommended !== 'boolean') throw fault('INVALID_INPUT', 'An option\'s "recommended" must be true or false.');
+    return { label: str(option.label, 'label', 80), ...(option.description?.trim() && { description: option.description.trim() }), ...(option.recommended === true && { recommended: true }) };
   });
   if (new Set(list.map(item => item.label)).size !== list.length) throw fault('INVALID_INPUT', 'Two options have the same label.');
   return list;
@@ -79,11 +82,11 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
   // Where a card belongs on the board: the task it is about (a task's wait names it, a runner's question is about the runner's task) and that task's topic, so the
   // screen puts the card inside the topic's card. An orchestrator's own question about nothing in particular has neither.
   const placeOf = (ledger, ask) => {
-    const runner = ask.by === 'orchestrator' ? null : ledger.runners.find(item => item.id === ask.by), taskId = ask.taskId ?? runner?.taskId, task = taskId ? ledger.tasks.find(item => item.id === taskId) : null;
+    const runner = ask.by === 'orchestrator' ? null : ledger.runners.find(item => item.id === ask.by), taskId = ask.taskId ?? ask.about ?? runner?.taskId, task = taskId ? ledger.tasks.find(item => item.id === taskId) : null;
     const topicId = task?.topicId ?? runner?.topicId ?? (task ? ledger.runners.find(item => item.taskId === task.id && item.topicId)?.topicId : undefined);
     return { ...(task && { taskId: task.id }), ...(topicId && { topicId }) };
   };
-  const shown = (ledger, ask) => ({ id: ask.id, kind: ask.kind ?? 'question', from: asker(ledger, ask), question: ask.question, ...(ask.taskTitle && { task: ask.taskTitle }), ...placeOf(ledger, ask), ...(ask.project && { project: ask.project }), ...(ask.kind === 'chat' && { chat: { title: ask.title, agent: ask.agent, status: ask.status } }), ...(ask.kind === 'rule' && { rule: { op: ask.op, id: ask.rule ?? '', text: ask.text ?? '', before: host.rules?.get(ask.rule)?.text ?? '' } }), ...(ask.notice && { notice: ask.notice }), ...(ask.detail && { detail: ask.detail }), options: ask.options ?? [], multiple: ask.multiple === true, at: ask.at });
+  const shown = (ledger, ask) => ({ id: ask.id, kind: ask.kind ?? 'question', from: asker(ledger, ask), question: ask.question, ...(ask.taskTitle && { task: ask.taskTitle }), ...placeOf(ledger, ask), ...(ask.project && { project: ask.project }), ...(ask.kind === 'chat' && { chat: { title: ask.title, agent: ask.agent, status: ask.status } }), ...(ask.kind === 'rule' && { rule: { op: ask.op, id: ask.rule ?? '', text: ask.text ?? '', before: host.rules?.get(ask.rule)?.text ?? '' } }), ...(ask.notice && { notice: ask.notice }), ...(ask.detail && { detail: ask.detail }), ...(ask.summary && { summary: ask.summary }), ...(ask.links?.length && { links: ask.links }), ...(ask.facts?.length && { facts: ask.facts }), ...(ask.evidence && { evidence: ask.evidence }), ...(ask.steps?.length && { steps: ask.steps }), ...(ask.then?.length && { then: ask.then }), ...(ask.note && { note: ask.note }), options: ask.options ?? [], multiple: ask.multiple === true, at: ask.at });
   // Whether another question of `by` may be a card now.
   const room = (ledger, by) => { const waiting = asked(ledger); return waiting.length < ASKS.open && waiting.filter(item => item.by === by).length < ASKS.perChat; };
   // Places that freed up go to the questions in line, oldest first; one whose chat is at its own limit lets the next pass it. Returns the new cards.
@@ -158,7 +161,10 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
     async ask(caller, args) {
       const entry = await store.get(caller.orch);
       if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404);
-      const question = str(args.question, 'question', 600), choices = options(args.options);
+      const question = line(args.question, 'question', RICH.title, '"summary" (one line), "detail" and "links"'), choices = options(args.options), summary = optionalLine(args.summary, 'summary', RICH.summary, '"detail"'), more = { links: richLinks(args.links), facts: richFacts(args.facts), evidence: richEvidence(args.evidence) };
+      // The work a decision is about: named, else the task of a report or a task it links to. The card then sits in that work's card, not apart from it.
+      const ledgerNow = await store.ledger(caller.orch), reportTask = id => (ledgerNow.reports ?? []).find(item => item.id === id || (id.length >= 4 && item.id.startsWith(id)))?.taskId;
+      const about = args.task !== undefined ? pick(ledgerNow.tasks, args.task, 'task').id : (more.links.map(item => item.task ? pick(ledgerNow.tasks, item.task, 'task').id : item.report ? reportTask(item.report) : undefined).find(Boolean) ?? (more.evidence ? reportTask(more.evidence.report) : undefined));
       if (args.detail !== undefined && (typeof args.detail !== 'string' || args.detail.length > 2000)) throw fault('INVALID_INPUT', '"detail" must be text of up to 2000 characters.');
       if (args.multiple !== undefined && typeof args.multiple !== 'boolean') throw fault('INVALID_INPUT', '"multiple" must be true or false.');
       const by = caller.role === 'orchestrator' ? 'orchestrator' : caller.chatId;
@@ -167,7 +173,7 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
         if (by !== 'orchestrator' && !ledger.runners.some(item => item.id === by && item.projectId === caller.projectId)) throw fault('FORBIDDEN', 'This chat is not a runner of this orchestrator.', 403);
         const line = lined(ledger), same = [...asked(ledger), ...line].find(item => item.by === by && item.question === question);
         if (same) return { ask: same, place: same.state === 'queued' ? line.indexOf(same) + 1 : 0 }; // asked twice: one card
-        const made = { id: newId(), kind: 'question', by, question, ...(args.detail?.trim() && { detail: args.detail.trim() }), ...(choices.length && { options: choices }), ...(args.multiple === true && choices.length && { multiple: true }), state: 'open', at: now() };
+        const made = { id: newId(), kind: 'question', by, question, ...(about && { about }), ...(summary && { summary }), ...(args.detail?.trim() && { detail: args.detail.trim() }), ...(more.links.length && { links: more.links }), ...(more.facts.length && { facts: more.facts }), ...(more.evidence && { evidence: more.evidence }), ...(choices.length && { options: choices }), ...(args.multiple === true && choices.length && { multiple: true }), state: 'open', at: now() };
         // The cards are full: the question waits in line instead of being refused. Only a full line refuses.
         if (!room(ledger, by)) {
           if (line.length >= ASKS.queued) throw fault('ASK_LIMIT', `${ASKS.open} questions wait for the user and ${ASKS.queued} more wait in line. Wait for the user's answers before asking more.`, 409);
@@ -210,20 +216,21 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
     },
     // The card of a task that waits for the user (ledger.js blocked_on, blocked.js): one per task, made in the orchestrator's name. The same wait said again
     // leaves the card as it is; another one replaces what it says.
-    async blockCard(orchId, { taskId, taskTitle, kind, who, what, options: choices = [] }) {
+    async blockCard(orchId, { taskId, taskTitle, kind, who, what, options: choices = [], extra = {} }) {
       const entry = await store.get(orchId);
       if (!entry || entry.archivedAt) return null;
-      const cardKind = kind === 'user_action' ? 'action' : 'question', question = flat(who ? `${what} (${who})` : what, 600), title = flat(taskTitle, 120);
+      const cardKind = kind === 'user_action' && !choices.length ? 'action' : 'question', question = flat(who ? `${what} (${who})` : what, 600), title = flat(taskTitle, 120);
       let fresh = false;
       const ask = await store.mutate(orchId, ledger => {
         const waiting = asked(ledger), same = waiting.find(item => item.taskId === taskId);
         if (same) {
-          if (same.kind === cardKind && same.question === question) return same;
-          Object.assign(same, { kind: cardKind, question, taskTitle: title, options: choices, at: now() }); fresh = true;
+          if (same.kind === cardKind && same.question === question && JSON.stringify(same.extra ?? {}) === JSON.stringify(extra)) return same;
+          for (const key of ['summary', 'links', 'facts', 'evidence', 'steps', 'then', 'note', 'detail']) delete same[key];
+          Object.assign(same, { kind: cardKind, question, taskTitle: title, options: choices, ...extra, extra, at: now() }); fresh = true;
           return same;
         }
         if (waiting.length >= ASKS.open) throw fault('ASK_LIMIT', 'Too many questions already wait for the user.', 409);
-        const made = { id: newId(), kind: cardKind, by: 'orchestrator', taskId, taskTitle: title, question, ...(choices.length && { options: choices }), state: 'open', at: now() };
+        const made = { id: newId(), kind: cardKind, by: 'orchestrator', taskId, taskTitle: title, question, ...(choices.length && { options: choices }), ...extra, extra, state: 'open', at: now() };
         ledger.asks.push(made); fresh = true;
         return made;
       });
@@ -345,8 +352,9 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
       }
       // A task waited for the user to do something: their click is the whole answer.
       if (ask?.kind === 'action' && ask.state === 'open') {
-        if (!Array.isArray(values) || values.length !== 1 || values[0] !== 'done') throw fault('INVALID_INPUT', '했는지 확인하세요.');
-        return settle(orchId, askId, { state: 'answered', answer: ['done'] });
+        // "done", or the user's own words instead (they cannot do it, did it another way, or want something else first).
+        if (!Array.isArray(values) || values.length !== 1 || typeof values[0] !== 'string' || !values[0].trim() || values[0].length > 4000 || values[0].includes('\0')) throw fault('INVALID_INPUT', '했는지 확인하거나 하고 싶은 말을 쓰세요.');
+        return settle(orchId, askId, { state: 'answered', answer: [values[0] === 'done' ? 'done' : values[0].trim()] });
       }
       const max = ask?.multiple ? ASKS.options + 1 : 1;
       if (!Array.isArray(values) || !values.length || values.length > max || values.some(value => typeof value !== 'string' || !value.trim() || value.length > 4000 || value.includes('\0'))) throw fault('INVALID_INPUT', '질문에 답변하세요.');
@@ -403,9 +411,11 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
     inputSchema: { type: 'object', properties: { chat: { type: 'string', description: 'A chat id from chats_list.' }, reason: { type: 'string', description: 'Why you want this chat, in a sentence.' } }, required: ['chat', 'reason'], additionalProperties: false }, run: (caller, args) => api.adoptAsk(caller.orch, args) });
   defineTool({ name: 'rule_propose', roles: ['orchestrator'], description: 'Propose a change to the user\'s standing rules (rules_read): short rules that hold for every orchestrator and project, such as how to pick a runner\'s model and effort, how to report, or what never to do. Use it when the user tells you a rule that should outlast this conversation, or asks for one to change or go; never for a one-off instruction, and never put a secret, a token or a password in a rule. You cannot write the rules: the user sees a card with your proposal and applies or refuses it, and can take it back later. It returns at once; the answer arrives later as the user\'s message. op: add (text), edit (rule id and the new text) or remove (rule id). Rules are plain statements of one or two sentences, up to 300 characters each. reason: why, in a sentence (what the user said).',
     inputSchema: { type: 'object', properties: { op: { type: 'string', enum: ['add', 'edit', 'remove'] }, rule: { type: 'string', description: 'A rule id from rules_read (edit, remove).' }, text: { type: 'string', description: 'The rule as it should read (add, edit).' }, reason: { type: 'string' } }, required: ['op', 'reason'], additionalProperties: false }, run: (caller, args) => api.ruleAsk(caller.orch, args) });
+  const optionSchema = { type: 'object', properties: { label: { type: 'string' }, description: { type: 'string', description: 'One line of what choosing it means (shown under the label).' }, recommended: { type: 'boolean' } }, required: ['label'], additionalProperties: false };
+  const linkSchema = { type: 'object', properties: { label: { type: 'string' }, url: { type: 'string', description: 'An https address.' }, report: { type: 'string', description: 'A report id (report_block and report_publish return one).' }, task: { type: 'string', description: 'A task id.' } }, required: ['label'], additionalProperties: false };
   defineTool({ name: 'ask_user', roles: ['orchestrator', 'runner'],
-    description: `Ask the user one question. It appears as a short card where the user looks (not in this chat), so it must stand on its own: say what it is about, keep it to a sentence or two, and give the choices as options with your recommendation first (the user can always type their own answer). Use it only for what the user alone can decide or what the request leaves in real doubt; settle the rest yourself. It returns at once and the answer arrives later as the user's message. options: 2 to ${ASKS.options} choices, each a short label and optionally a description. multiple: more than one option may be chosen. detail: background the user may need to decide, kept short.`,
-    inputSchema: { type: 'object', properties: { question: { type: 'string' }, options: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, description: { type: 'string' } }, required: ['label'], additionalProperties: false } }, multiple: { type: 'boolean' }, detail: { type: 'string' } }, required: ['question'], additionalProperties: false },
+    description: `Ask the user one question. It appears as a card where the user looks (not in this chat). The card is a title that fits one line, and what you add opens under it when the user presses it, so the user can decide without looking anything up: question: the TITLE, a noun phrase of up to ${RICH.title} characters saying what is to be decided ("시작 메시지 순서 바꾸기"), never a sentence with the reasons in it (a longer one is refused); summary: one line (up to ${RICH.summary} characters) saying what hangs on it; facts: up to ${RICH.facts} numbers that decide it ({ label, value, sub? }); links: up to ${RICH.links} chips that open a report, a task or an https page ({ label, report | task | url }): never write a "see the report" or an address in the text, link it; evidence: { report, blocks } draws blocks of a report (pictures, a diff, numbers: put them there first with report_block) inside the card; detail: the background in Markdown, folded behind "배경 더 보기". options: 2 to ${ASKS.options} choices, each a short label with a one-line description of what it means and recommended: true on your recommendation (the user can always type their own answer). task: the task the decision is about (an id from overview), so the card is shown with that work and not apart from it; leave it out only when it concerns no work. One decision per question: ask two things with two calls, never "① … ② …". Use it only for what the user alone can decide or what the request leaves in real doubt; settle the rest yourself. It returns at once and the answer arrives later as the user's message. multiple: more than one option may be chosen.`,
+    inputSchema: { type: 'object', properties: { question: { type: 'string', description: `The title, a noun phrase of up to ${RICH.title} characters.` }, task: { type: 'string', description: 'The task this decision is about (an id from overview): the card then sits inside that work. Leave it out only for a question about no work.' }, summary: { type: 'string' }, options: { type: 'array', items: optionSchema }, multiple: { type: 'boolean' }, detail: { type: 'string', description: 'Background, Markdown.' }, facts: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, value: { type: 'string' }, sub: { type: 'string' }, tone: { type: 'string', enum: ['ok', 'warn', 'err', 'info'] } }, required: ['label', 'value'], additionalProperties: false } }, links: { type: 'array', items: linkSchema }, evidence: { type: 'object', properties: { report: { type: 'string' }, blocks: { type: 'array', items: { type: 'integer', minimum: 1 } } }, required: ['report', 'blocks'], additionalProperties: false } }, required: ['question'], additionalProperties: false },
     run: (caller, args) => api.ask(caller, args) });
   return api;
 }

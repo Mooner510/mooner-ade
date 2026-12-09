@@ -178,6 +178,8 @@
 /* ---- the questions asked most, one line above the status line: a click sends one ---- */
 .orch-kc-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 4px 6px; }
 .orch-kc-chip { display: inline-flex; align-items: center; min-height: 30px; padding: 2px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--muted); font: 500 12.5px/1.3 inherit; white-space: nowrap; cursor: pointer; }
+/* Once something is typed the chips step aside (they sit in the dock right over the composer, and wrap to two lines on a narrow window), and come back when the box is empty. */
+.chat-dock:has(.chat-composer textarea:not(:placeholder-shown)) .orch-kc-chips { display: none; }
 .orch-kc-chip:hover { color: var(--fg); border-color: var(--accent); }
 @container orch (max-width: 700px) {
   .orch-last { display: none; }
@@ -760,3 +762,17 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-usage-account h4 .plan { font-style: normal; padding: 0 7px; border-radius: 9px; background: var(--hover); color: var(--muted); font-size: 11px; font-weight: 400; }
 .orch-usage-account .usage-note { margin: 0; }
 .orch-usage-detail header + .orch-usage-account { border-top: 0; padding-top: 0; }
+
+/* 보고서: 결론 한 줄, 접힌 덩이, 링크 블록 */
+.orch-report-verdict { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; font-weight: 400; line-height: 1.4; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.orch-report-fold { margin: 8px 0; border: 1px solid var(--border); border-radius: 10px; padding: 0 12px; }
+.orch-report-fold > summary { min-height: 36px; display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
+.orch-report-fold > summary small { color: var(--muted); font-weight: 400; }
+.orch-report-fold-body { padding-bottom: 10px; }
+.orch-report-link { margin: 6px 0; }
+
+/* Typing while the orchestrator works: the send arrow as a filled agent-colour disc (the ring-and-arrow look of a plain chat showed only a grey hole here). */
+.orch-talk .chat-send.stop.sending { background: var(--agent); color: var(--bg); }
+.orch-talk .chat-send.stop.sending::before { display: none; }
+/* The stop button's glyph is an outlined square: on the round grey button it reads as a hole in the background. Fill it so it reads as a stop mark. */
+.orch-talk .chat-send.stop:not(.sending) .icon { font-variation-settings: 'FILL' 1; }
