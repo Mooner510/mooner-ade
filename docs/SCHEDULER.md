@@ -265,9 +265,9 @@ AI 실행이 보고한 할 일을 카드로 보여 주고 버튼 하나로 착�
 
 - `id`는 영문, 숫자, `._:-` 80자까지(필수). 같은 id가 다시 보고되면 같은 Job이고 내용만 갱신합니다. 한 Command에 300개까지 두고 넘으면 최근 보고에 없는 오래된 것부터 버립니다.
 - **상태**: 신규, 진행중, 완료, 실패. ADE가 착수한 실행이 있으면 그 결과가 먼저이고, 없으면 보고의 `status` 글(완료, 진행 등)을 읽습니다. 최근 보고에 없는 카드는 흐리게 보입니다.
-- **착수**: `jobType`과 이름이 같은 Command(대소문자와 공백 차이는 무시, 보고한 Command 자신의 하위 Command를 먼저, 다음에 같은 프로젝트의 것, 없으면 전역. 보고한 Command가 부를 수 있는 Command만 후보입니다)를 실행하고 **그 task 하나만** 넘깁니다. 프롬프트와 값에는 `${vars.task}`(task 전체 JSON, `${vars.task|json:action}`처럼 읽음), `${vars.task_id}`, `task_title`, `task_action`, `task_due`, `task_priority`, `task_type`, `task_status`가 들어가고, 셸에는 `ADE_VAR_TASK`와 `ADE_JOB_ID` 등이 환경 변수로 갑니다. 시작한 실행에는 `job`(`{ commandId, taskId }`)과 메모 `Job <id>`가 붙습니다.
+- **착수**: `jobType`과 이름이 같은 Command(대소문자와 공백 차이는 무시, 보고한 Command 자신의 하위 Command를 먼저, 워크플로 화면에서는 그 워크플로의 하위 Command를 그다음에, 다음에 같은 프로젝트의 것, 없으면 전역. 보고한 Command가 부를 수 있는 Command와 그 워크플로 안의 Command만 후보입니다)를 실행하고 **그 task 하나만** 넘깁니다. 프롬프트와 값에는 `${vars.task}`(task 전체 JSON, `${vars.task|json:action}`처럼 읽음), `${vars.task_id}`, `task_title`, `task_action`, `task_due`, `task_priority`, `task_type`, `task_status`가 들어가고, 셸에는 `ADE_VAR_TASK`와 `ADE_JOB_ID` 등이 환경 변수로 갑니다. 시작한 실행에는 `job`(`{ commandId, taskId }`)과 메모 `Job <id>`가 붙습니다.
 - **중복 방지(멱등)**: 그 Command가 이미 그 task로 실행 중이거나 성공한 Job은 다시 착수하지 않습니다(`force`로만). 아직 끝나지 않은 `blockedBy` Job이 있어도 착수하지 않습니다.
-- **어디서 보나**: 보고한 Command의 화면에 Job 칸이 생깁니다. 워크플로 화면에는 그 단계들이 보고한 Job이 모입니다. `jobType`과 같은 이름의 Command가 없으면 카드가 그렇게 알려 줍니다(처리 Command를 보고한 Command의 하위 Command로 두면 그 안에서 먼저 찾습니다).
+- **어디서 보나**: 보고한 Command의 화면에 Job 칸이 생깁니다. 워크플로 화면에는 그 단계들이 보고한 Job이 모입니다. `jobType`과 같은 이름의 Command가 없으면 카드가 그렇게 알려 줍니다(처리 Command를 보고한 Command의 하위 Command로 두면 그 안에서 먼저 찾고, 단계가 보고한 Job이면 워크플로의 하위 Command로 둬도 찾습니다).
 - 요청은 `sched/jobs`, `sched/job/start`, MCP는 `sched_jobs`, `sched_job_start`입니다.
 
 ## 이어 쓰는 채팅과 AI 채팅 옵션
