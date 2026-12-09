@@ -14,7 +14,7 @@ import { Icon, type IconName, IconButton, SettingGlyph, SplitButton } from './Ic
 import { QuestionCard, QuestionList, usePlayedEntrance } from './QuestionCard';
 import { HandoffWaitCard } from './HandoffWaitCard';
 import { ChatStatusLine, type OrchStatusParts } from './ChatStatus';
-import { lastSaid, type OrchLast } from './chat-last';
+import { hudSaid, lastSaid, type OrchLast } from './chat-last';
 import { tokenWeight, useUsageShare } from './use-usage-share';
 import { ChatStatsModal } from './ChatStats';
 import { McpCard } from './McpCard';
@@ -2307,7 +2307,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const askingAgents = useMemo(() => approvalAgents(view.items, view.approvals), [view.items, view.approvals]);
   const waitingAgents = useMemo(() => new Set(askingAgents.values()), [askingAgents]);
   const shown = useMemo(() => { const from = lastIndexWhere(view.items, item => item.kind === 'divider'); return from < 0 ? view.items : view.items.slice(from + 1); }, [view.items]);
-  const tellLast = orchDock?.onLast, orchLast = useMemo(() => tellLast ? lastSaid(view.items, view.results) : null, [tellLast, view.items, view.results]);
+  // The orchestrator's dock also hands the screen its last exchange and whether the turn runs, for the stream above the composer (orchestration/hud.ts).
+  const tellLast = orchDock?.onLast, orchLast = useMemo(() => { if (!tellLast) return null; const said = lastSaid(view.items, view.results), hud = hudSaid(view.items); return said || hud ? { ...(said ?? { from: 'me' as const, text: '' }), hud, working: busy } : null; }, [tellLast, view.items, view.results, busy]);
   const orchLastKey = orchLast && JSON.stringify(orchLast);
   useEffect(() => { tellLast?.(orchLast); }, [tellLast, orchLastKey]);
   const turns = useMemo(() => turnsOf(shown, busy), [shown, busy]), lastTurn = turns.at(-1);

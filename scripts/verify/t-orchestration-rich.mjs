@@ -110,13 +110,13 @@ try {
 
   const O = '.orch:not([hidden])', card = title => `${O} .tp-blk[aria-label="${title}"]`;
   // ---- 결정이 한 곳에: the one about a task sits in its topic's card, the one about nothing above the cards ----
-  await waitFor(`document.querySelectorAll('${O} .tp-board > .tp-qlist .tp-qcard, ${O} .tp-board > .tp-qlist .tp-line').length >= 1`, 15000);
-  check('A1 a decision about a task is in its topic\'s card (not above the cards); the one about no work is above them', [await texts(`${card('UI 재설계')} .tp-qcard .tp-dec-q, ${card('UI 재설계')} .tp-line .tp-line-t`), await texts(`${O} .tp-board > .tp-qlist .tp-dec-q, ${O} .tp-board > .tp-qlist .tp-line-t`)].map(list => list.length > 0), [true, true]);
-  check('A2 the question is its one-line title, and it sits above the cards as a line', await waitFor(`document.querySelector('${O} .tp-board > .tp-qlist .tp-line-t')`, 8000) && await texts(`${O} .tp-board > .tp-qlist .tp-line-t`), ['배포 브랜치 정하기']);
+  await waitFor(`document.querySelectorAll('${O} .tp-board .tp-loose .tp-qlist .tp-qcard, ${O} .tp-board .tp-loose .tp-qlist .tp-line').length >= 1`, 15000);
+  check('A1 a decision about a task is in its topic\'s card (not above the cards); the one about no work is above them', [await texts(`${card('UI 재설계')} .tp-qcard .tp-dec-q, ${card('UI 재설계')} .tp-line .tp-line-t`), await texts(`${O} .tp-board .tp-loose .tp-qlist .tp-dec-q, ${O} .tp-board .tp-loose .tp-qlist .tp-line-t`)].map(list => list.length > 0), [true, true]);
+  check('A2 the question is its one-line title, and it sits above the cards (the first thing on the screen, so open)', await waitFor(`document.querySelector('${O} .tp-board .tp-loose .tp-qlist .tp-dec-q')`, 8000) && await texts(`${O} .tp-board .tp-loose .tp-qlist .tp-dec-q`), ['배포 브랜치 정하기']);
   await shot(process.env.RICH_BEFORE ? 'rich-board-before' : 'rich-board');
   if (process.env.RICH_BEFORE) throw new Error('RICH_BEFORE: only the board of the old placement is taken');
   await clickIn(`${card('UI 재설계')} .tp-bname`);
-  check('T1 the topic opens on 내 차례 with the decisions and the checkable results', await waitFor(`document.querySelector('${O} .tp-view')`, 5000));
+  check('T1 the topic opens on 확인 필요 with the decisions and the checkable results', await waitFor(`document.querySelector('${O} .tp-view')`, 5000));
   // The question with options: choices with their meaning and the recommended one, facts, links, a picture of a report, background behind a fold.
   await clickIn('.tp-panel .tp-line', '시작 메시지 순서 바꾸기');
   check('Q1 the card: title, one line, numbers, links, a picture of the report, options with what they mean and the recommended one marked', await c.ev(`const q = document.querySelector('.tp-panel .tp-qcard[data-t=ask]:not([data-k=action])'); if (!q) return null; return [q.querySelector('.tp-dec-q').textContent, !!q.querySelector('.tp-dec-sum'), q.querySelectorAll('.tp-tile').length, q.querySelectorAll('.tp-lk').length, !!q.querySelector('.tp-evidence img, .tp-evidence canvas, .tp-evidence figure'), q.querySelectorAll('.tp-opt').length, q.querySelector('.tp-opt[data-rec] em')?.textContent, q.querySelectorAll('.tp-opt-d').length]`), ['시작 메시지 순서 바꾸기', true, 2, 2, true, 2, '권장', 2]);
@@ -132,7 +132,7 @@ try {
   // Free words on a question with options.
   check('Q5 own words answer a question that has choices', await c.ev(`const q = document.querySelector('.tp-panel .tp-qcard[data-t=ask]:not([data-k=action])'); const t = q.querySelector('.tp-reply textarea'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, '둘 다 말고 앞부분만 줄여 주세요'); t.dispatchEvent(new Event('input', { bubbles: true })); return 1`), 1);
   await sleep(200);
-  await clickIn('.tp-panel .tp-qcard[data-t=ask]:not([data-k=action]) .tp-reply .tp-btn', '이 답으로 보내기');
+  await clickIn('.tp-panel .tp-qcard[data-t=ask]:not([data-k=action]) .tp-reply .tp-btn', '보내기');
   check('Q6 the server got the free answer', await until(async () => { const b = await call('orch/board', { id: orch.id }); return b.asks?.filter(item => item.id === ASK1).map(item => [item.state, item.answer ?? null])?.[0]?.[0] === 'answered' ? b.asks.find(item => item.id === ASK1).answer : null; }, 8000), ['둘 다 말고 앞부분만 줄여 주세요']);
   // A check request asked with outcomes: choices and the box.
   await clickIn('.tp-panel .tp-line', '목록 화면 확인 결과');
@@ -140,14 +140,14 @@ try {
   await shot('rich-check');
   // The action card.
   await clickIn('.tp-panel .tp-line', '푸시 인증 로그인하기');
-  check('Q7 the thing-to-do card: steps with a copyable command, what follows, link, a box for other words', await c.ev(`const q = document.querySelector('.tp-panel .tp-qcard[data-k=action]'); if (!q) return null; return [q.querySelector('.tp-dec-q').textContent, q.querySelectorAll('.tp-do li').length, !!q.querySelector('.tp-cmd button'), q.querySelectorAll('.tp-then span').length, q.querySelectorAll('.tp-lk').length, [...q.querySelectorAll('.tp-reply-acts button')].map(b => b.textContent), [...q.querySelectorAll('.tp-dec-acts button')].map(b => b.textContent)]`), ['푸시 인증 로그인하기', 2, true, 2, 1, ['문제 있어요', '다른 말로 답하기'], ['했어요', '닫기', '나중에']]);
+  check('Q7 the thing-to-do card: steps with a copyable command, what follows, link, a box for other words', await c.ev(`const q = document.querySelector('.tp-panel .tp-qcard[data-k=action]'); if (!q) return null; return [q.querySelector('.tp-dec-q').textContent, q.querySelectorAll('.tp-do li').length, !!q.querySelector('.tp-cmd button'), q.querySelectorAll('.tp-then span').length, q.querySelectorAll('.tp-lk').length, [...q.querySelectorAll('.tp-reply-acts button')].map(b => b.textContent), [...q.querySelectorAll('.tp-dec-acts > button:not(.icon-btn)')].map(b => b.textContent), [...q.querySelectorAll('.tp-more [role=menuitem]')].map(b => b.textContent)]`), ['푸시 인증 로그인하기', 2, true, 2, 1, ['보내기'], ['했어요'], ['나중에 보기', '닫기']]);
   await shot('rich-action');
   // ---- 결과 카드: ask back, redo, check ----
   await clickIn('.tp-tabs button', '결과물');
   check('R1 results: new ones first, checked ones in their own folded place (the old one is there, not deleted)', await c.ev(`return [[...document.querySelectorAll('.tp-panel [aria-label="새 결과"] .tp-qcard .tp-res-title, .tp-panel [aria-label="새 결과"] .tp-line .tp-line-t')].map(e => e.textContent), document.querySelector('.tp-panel details.tp-checked > summary')?.textContent.replace(/\\s+/g, ' ')]`).then(r => [r[0].length, /확인한 결과/.test(r[1] ?? '')]), [2, true]);
   await shot('rich-results');
   await c.ev(`document.querySelector('.tp-panel [aria-label="새 결과"] .tp-line[data-t=review]')?.click(); return 1`); await sleep(300);
-  check('R2 a result card: title, one line, chips to its report, a box to ask or redo in place, 결과 보기 / 확인하고 치우기', await c.ev(`const q = document.querySelector('.tp-panel .tp-qcard[data-t=review]'); if (!q) return null; return [!!q.querySelector('.tp-res-title'), q.querySelectorAll('.tp-lk').length > 0, !!q.querySelector('.tp-reply textarea'), [...q.querySelectorAll('.tp-reply-acts button')].map(b => b.textContent), [...q.querySelectorAll('.tp-dec-acts button')].map(b => b.textContent)]`), [true, true, true, ['묻기', '다시 시키기'], ['결과 보기', '확인하고 치우기', '나중에']]);
+  check('R2 a result card: title, one line, chips to its report, a box to ask or redo in place, 확인함 / 결과 보기, 나중에 보기 in the … menu (removing waits until it is checked)', await c.ev(`const q = document.querySelector('.tp-panel .tp-qcard[data-t=review]'); if (!q) return null; return [!!q.querySelector('.tp-res-title'), q.querySelectorAll('.tp-lk').length > 0, !!q.querySelector('.tp-reply textarea'), [...q.querySelectorAll('.tp-reply-acts button')].map(b => b.textContent), [...q.querySelectorAll('.tp-dec-acts > button:not(.icon-btn)')].map(b => b.textContent), [...q.querySelectorAll('.tp-more [role=menuitem]')].map(b => b.textContent)]`), [true, true, true, ['묻기', '다시 시키기'], ['확인함', '결과 보기'], ['나중에 보기']]);
   await c.ev(`const q = document.querySelector('.tp-panel .tp-qcard[data-t=review]'); const t = q.querySelector('.tp-reply textarea'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, '버튼 색은 왜 이걸로 했나요?'); t.dispatchEvent(new Event('input', { bubbles: true })); return 1`); await sleep(200);
   await shot('rich-result-typed');
   await clickIn('.tp-panel .tp-qcard[data-t=review] .tp-reply-acts .tp-btn', '묻기');
@@ -161,11 +161,11 @@ try {
   check('R5 checked results gather in one folded place', await c.ev(`return document.querySelectorAll('.tp-panel [aria-label="새 결과"] .tp-qcard, .tp-panel [aria-label="새 결과"] .tp-line').length`), 1);
   await c.ev(`document.querySelector('.tp-panel details.tp-checked > summary')?.click(); return 1`); await sleep(300);
   await shot('rich-checked');
-  check('R6 a checked result can be opened again: it is new once more', (await clickIn('.tp-panel details.tp-checked .tp-line')) && (await clickIn('.tp-panel details.tp-checked .tp-qcard .tp-btn', '다시 열기')) && await waitFor(`document.querySelectorAll('.tp-panel [aria-label="새 결과"] .tp-qcard, .tp-panel [aria-label="새 결과"] .tp-line').length === 2`, 4000), true);
+  check('R6 a checked result can be opened again: it is new once more', (await clickIn('.tp-panel details.tp-checked .tp-line')) && (await clickIn('.tp-panel details.tp-checked .tp-qcard .tp-btn', '새 결과로 되돌리기')) && await waitFor(`document.querySelectorAll('.tp-panel [aria-label="새 결과"] .tp-qcard, .tp-panel [aria-label="새 결과"] .tp-line').length === 2`, 4000), true);
   // ---- 작업: finished work split by checked or not ----
   await clickIn('.tp-tabs button', '작업');
   await sleep(300);
-  check('K1 the work tab separates finished-unchecked from checked, and a work waiting on me jumps to its card', await c.ev(`return [[...document.querySelectorAll('.tp-tg-h')].map(h => h.textContent), [...document.querySelectorAll('.tp-tg-fold')].map(h => h.textContent.slice(0, 6))]`).then(r => r[0].some(x => /끝남/.test(x)) && r[1].some(x => /확인함/.test(x))), true);
+  check('K1 the work tab folds the finished work under one line that says how many results are new', await c.ev(`return [...document.querySelectorAll('.tp-panel .tp-tg-fold')].map(h => h.textContent)`).then(r => r.some(x => /끝난 작업/.test(x) && /새 결과 \d/.test(x))), true);
   await shot('rich-tasks');
 } finally {
   await c.send('Fetch.disable').catch(() => {});

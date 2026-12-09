@@ -16,7 +16,7 @@ export type TopicRecord = {
 };
 
 export type SubState = 'ask' | 'work' | 'wait' | 'done';
-export const SUB_LABEL: Record<SubState, string> = { ask: '내 결정', work: '진행 중', wait: '대기', done: '끝남' };
+export const SUB_LABEL: Record<SubState, string> = { ask: '결정', work: '진행 중', wait: '대기', done: '끝남' };
 export const SUB_ORDER: SubState[] = ['ask', 'work', 'wait', 'done'];
 // One line of a topic's work: a task of the ledger, or a runner that has no task.
 export type Sub = { key: string; task?: OrchTask; title: string; state: SubState; runners: BoardRunner[]; cost: number; line?: string; at: number;
@@ -198,7 +198,7 @@ export const ago = (at: number, now = Date.now()) => {
 };
 export const markOf = (title: string) => (Array.from(title.trim())[0] ?? '·').toUpperCase();
 // How a topic's work stands, in the words the cards use.
-export const subSummary = (counts: Record<SubState, number>) => SUB_ORDER.filter(state => counts[state] > 0).map(state => `${SUB_LABEL[state]} ${counts[state]}`).join(' · ');
+export const subSummary = (counts: Record<SubState, number>) => SUB_ORDER.filter(state => counts[state] > 0).map(state => `${SUB_LABEL[state]} ${counts[state]}`).join(', ');
 
 // ---- what a row says without being opened ----
 // Where a piece of work stands in its steps: the step it is on (the one marked doing, else the first still to do), its place and the count. None without one.
@@ -206,7 +206,7 @@ export function stepAt(task?: Pick<OrchTask, 'steps'>): { at: number; total: num
   const steps = task?.steps ?? [], doing = steps.findIndex(step => step.state === 'doing'), at = doing >= 0 ? doing : steps.findIndex(step => step.state === 'todo');
   return at < 0 ? null : { at: at + 1, total: steps.length, text: steps[at].text };
 }
-export const stepWords = (step: { at: number; total: number; text: string }) => `단계 ${step.at}/${step.total} · ${step.text}`;
+export const stepWords = (step: { at: number; total: number; text: string }) => `단계 ${step.at}/${step.total}, ${step.text}`;
 // The newest report of a task, if it has one.
 export const reportOf = (board: Pick<Board, 'reports'>, taskId: string) => board.reports.filter(item => item.taskId === taskId).sort((a, b) => b.updatedAt - a.updatedAt)[0];
 // A result in one line: its report's conclusion, else the first sentence of its summary.

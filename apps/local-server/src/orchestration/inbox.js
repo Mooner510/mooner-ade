@@ -39,12 +39,21 @@ const BUSY = ['working', 'attention'];
 const flat = (value, max) => { const text = String(value ?? '').replace(/\s+/g, ' ').trim(); return text.length > max ? `${text.slice(0, max - 1)}…` : text; };
 const str = (value, name, max) => { if (typeof value !== 'string' || !value.trim() || value.length > max) throw fault('INVALID_INPUT', `"${name}" must be text of 1 to ${max} characters.`); return value.trim(); };
 const TAG = /\s*[(（](?:권장|추천|recommended)[)）]/i;
+// chat_adopt's title and reason must be the orchestrator's own words: one that only repeats the chat's title or its last request says nothing about why.
+const bare = text => String(text ?? '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+export function adoptEcho({ title, reason }, said) {
+  const theirs = said.map(bare).filter(text => text.length >= 12);
+  const echoes = text => { const mine = bare(text); return mine.length > 0 && theirs.some(other => mine === other || (mine.length >= 12 && other.includes(mine)) || mine.includes(other)); };
+  if (echoes(title)) return '"title" repeats the chat\'s own words. Write what the user would agree to, as a short noun phrase in their language (e.g. "진행 중인 채팅을 러너로 넘겨받기"), not the chat\'s request.';
+  if (echoes(reason)) return '"reason" repeats the chat\'s own words. Say in a sentence why you want this chat (e.g. it already works on what the user asked you, so a new runner would do it twice), in the user\'s language.';
+  return '';
+}
 const quote = text => text.split('\n').map(line => `> ${line}`).join('\n');
 
 // What the chat that asked reads. An answer is the user's own message: the question quoted, then what they chose or typed.
 const ruleLine = ask => ask.op === 'add' ? `add "${ask.text}"` : ask.op === 'edit' ? `change rule ${ask.rule} to "${ask.text}"` : `remove rule ${ask.rule}`;
 export const answerText = ask => ask.kind === 'action' ? `${quote(flat(`The task "${ask.taskTitle}" waited for you to do this: ${ask.question}`, 600))}\n\n${ask.answer?.[0] === 'done' || !ask.answer?.length ? 'Done. I did it: go on with the task.' : `I did not simply do it. Instead: ${ask.answer.join(', ')}`}`
-  : `${quote(flat(ask.kind === 'rule' ? `May I change your standing rules (${ruleLine(ask)})? ${ask.question}` : ask.kind === 'project' ? `May I use the project ${ask.project}? ${ask.question}` : ask.kind === 'chat' ? `May I take over the chat "${ask.title}" (${ask.project})? ${ask.question}` : ask.question, 600))}\n\n${ask.answer.join(', ')}`;
+  : `${quote(flat(ask.kind === 'rule' ? `May I change your standing rules (${ruleLine(ask)})? ${ask.question}` : ask.kind === 'project' ? `May I use the project ${ask.project}? ${ask.question}` : ask.kind === 'chat' ? `May I take over the chat "${ask.title}" (${ask.project})? ${ask.question}${ask.summary ? `. ${ask.summary}` : ''}` : ask.question, 600))}\n\n${ask.answer.join(', ')}`;
 export const dismissText = (tag, ask) => [noticeHead(tag), `- The user closed your question "${flat(ask.question, 300).replaceAll('"', "'")}" without answering.`,
   'Go on with what does not depend on it. Where a safe default exists, take it and say which one you took; otherwise leave that part undone and report it. Do not ask the same question again.'].join('\n');
 
@@ -99,7 +108,7 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
     const topicId = task?.topicId ?? runner?.topicId ?? (task ? ledger.runners.find(item => item.taskId === task.id && item.topicId)?.topicId : undefined);
     return { ...(task && { taskId: task.id }), ...(topicId && { topicId }) };
   };
-  const shown = (ledger, ask) => ({ id: ask.id, kind: ask.kind ?? 'question', from: asker(ledger, ask), question: ask.question, ...(ask.taskTitle && { task: ask.taskTitle }), ...placeOf(ledger, ask), ...(ask.project && { project: ask.project }), ...(ask.kind === 'chat' && { chat: { title: ask.title, agent: ask.agent, status: ask.status } }), ...(ask.kind === 'rule' && { rule: { op: ask.op, id: ask.rule ?? '', text: ask.text ?? '', before: host.rules?.get(ask.rule)?.text ?? '' } }), ...(ask.notice && { notice: ask.notice }), ...(ask.detail && { detail: ask.detail }), ...(ask.summary && { summary: ask.summary }), ...(ask.links?.length && { links: ask.links }), ...(ask.facts?.length && { facts: ask.facts }), ...(ask.evidence && { evidence: ask.evidence }), ...(ask.steps?.length && { steps: ask.steps }), ...(ask.then?.length && { then: ask.then }), ...(ask.note && { note: ask.note }), options: ask.options ?? [], multiple: ask.multiple === true, at: ask.at });
+  const shown = (ledger, ask) => ({ id: ask.id, kind: ask.kind ?? 'question', from: asker(ledger, ask), question: ask.question, ...(ask.taskTitle && { task: ask.taskTitle }), ...placeOf(ledger, ask), ...(ask.project && { project: ask.project }), ...(ask.kind === 'chat' && { chat: { title: ask.title, agent: ask.agent, status: ask.status, ...(ask.lastRequest && { lastRequest: ask.lastRequest }) } }), ...(ask.kind === 'rule' && { rule: { op: ask.op, id: ask.rule ?? '', text: ask.text ?? '', before: host.rules?.get(ask.rule)?.text ?? '' } }), ...(ask.notice && { notice: ask.notice }), ...(ask.detail && { detail: ask.detail }), ...(ask.summary && { summary: ask.summary }), ...(ask.links?.length && { links: ask.links }), ...(ask.facts?.length && { facts: ask.facts }), ...(ask.evidence && { evidence: ask.evidence }), ...(ask.steps?.length && { steps: ask.steps }), ...(ask.then?.length && { then: ask.then }), ...(ask.note && { note: ask.note }), options: ask.options ?? [], multiple: ask.multiple === true, at: ask.at });
   // Whether another question of `by` may be a card now.
   const room = (ledger, by) => { const waiting = asked(ledger); return waiting.length < ASKS.open && waiting.filter(item => item.by === by).length < ASKS.perChat; };
   // Places that freed up go to the questions in line, oldest first; one whose chat is at its own limit lets the next pass it. Returns the new cards.
@@ -296,23 +305,30 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
     async adoptAsk(orchId, args) {
       const entry = await store.get(orchId);
       if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404);
-      const wanted = str(args.chat, 'chat', 128), reason = str(args.reason, 'reason', 400);
+      const wanted = str(args.chat, 'chat', 128);
+      // The card's title is what the user would agree to and its line is why, both in the orchestrator's own words: a card made of the chat's first message
+      // and a canned question said neither (a feature request read as "watch this chat" gave "<the request> 채팅을 가져와 지켜봐도 될까요?").
+      const title = line(args.title, 'title', RICH.title, 'reason'), reason = line(args.reason, 'reason', RICH.summary + 60, 'reason');
       const found = host.openChats().filter(item => item.chat.id === wanted || (wanted.length >= 4 && item.chat.id.startsWith(wanted)));
       if (found.length !== 1) throw fault(found.length ? 'AMBIGUOUS' : 'NOT_FOUND', found.length ? 'More than one chat matches. Use the full id from chats_list.' : 'No such open chat. chats_list shows the ones you may ask for.', found.length ? 409 : 404);
       const { projectId, root, chat } = found[0];
       if (chat.role() || !['claude', 'codex'].includes(chat.agent)) throw fault('INVALID_INPUT', 'This chat cannot be taken over (it already belongs to an orchestrator, or it is a Cursor chat).', 409);
-      const state = chat.state(), title = flat(state.chatTitle || 'chat', 80);
+      const state = chat.state(), digest = digestEvents(chat.storedEvents?.() ?? []), chatTitle = flat(state.chatTitle || digest.requests.at(-1)?.text || 'chat', 80);
+      const lastRequest = flat(digest.requests.at(-1)?.text ?? '', 160);
+      const echo = adoptEcho({ title, reason }, [chatTitle, lastRequest]);
+      if (echo) throw fault('INVALID_INPUT', echo);
       let fresh = false;
       const ask = await store.mutate(orchId, ledger => {
         const waiting = asked(ledger), same = waiting.find(item => item.kind === 'chat' && item.chatId === chat.id);
         if (same) return same;
         if (waiting.length >= ASKS.open) throw fault('ASK_LIMIT', 'Too many questions already wait for the user. Wait for those answers first.', 409);
-        const made = { id: newId(), kind: 'chat', by: 'orchestrator', chatId: chat.id, projectId, project: root, title, agent: chat.agent, status: BUSY.includes(state.status) ? 'working' : 'idle', question: reason, state: 'open', at: now() };
+        const made = { id: newId(), kind: 'chat', by: 'orchestrator', chatId: chat.id, projectId, project: root, title: chatTitle, agent: chat.agent, status: BUSY.includes(state.status) ? 'working' : 'idle',
+          ...(lastRequest && lastRequest !== chatTitle && { lastRequest }), question: title, summary: reason, state: 'open', at: now() };
         ledger.asks.push(made); fresh = true;
         return made;
       });
       if (fresh) {
-        await store.journal(orchId, { kind: 'ask', ask: ask.id, by: 'orchestrator', question: `take over chat ${title}: ${flat(reason, 300)}` });
+        await store.journal(orchId, { kind: 'ask', ask: ask.id, by: 'orchestrator', question: `take over chat ${chatTitle}: ${title}. ${flat(reason, 300)}` });
         host.changed([{ kind: 'needs', orchId, title: entry.title, reason: 'question', detail: title }]);
       }
       return { ask: ask.id, note: 'The user sees the request as a card. Their answer arrives later as a message from the user: do not wait, poll or ask again, and do not touch that chat before they allowed it.' };
@@ -418,10 +434,10 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
     }
   };
 
-  defineTool({ name: 'chats_list', roles: ['orchestrator'], description: 'List the user\'s ordinary chats that are open in ADE (not runners): id, project, title, agent, status (working or idle) and their last request. Use it when the user asks you to take over or watch a chat they already have; then offer the right one with chat_adopt.',
+  defineTool({ name: 'chats_list', roles: ['orchestrator'], description: 'List the user\'s ordinary chats that are open in ADE (not runners): id, project, title, agent, status (working or idle) and their last request. Use it when the user asks you to take over or watch a chat they already have, or before starting work that an open chat may already be doing; then offer the right one with chat_adopt.',
     inputSchema: { type: 'object', properties: { project: { type: 'string', description: 'Only chats of this project folder.' } }, additionalProperties: false }, annotations: { readOnlyHint: true }, run: (caller, args) => api.chats(caller.orch, args) });
-  defineTool({ name: 'chat_adopt', roles: ['orchestrator'], description: 'Ask the user to hand one of their open chats (chats_list) to you. They see a card with the chat and your reason and click to allow or refuse; nothing is taken without that click. It returns at once; the answer arrives later as the user\'s message. Once they allow it, the chat is your runner (it keeps going in its tab, its task is on the board): watch it with overview and runner_read, and when it is done go on with runner_send or runner_start.',
-    inputSchema: { type: 'object', properties: { chat: { type: 'string', description: 'A chat id from chats_list.' }, reason: { type: 'string', description: 'Why you want this chat, in a sentence.' } }, required: ['chat', 'reason'], additionalProperties: false }, run: (caller, args) => api.adoptAsk(caller.orch, args) });
+  defineTool({ name: 'chat_adopt', roles: ['orchestrator'], description: 'Ask the user to hand one of their open chats (chats_list) to you. Use it only when the user points at a chat they already have ("그 채팅 가져가서 봐 줘"), or when an open chat already does the very work the user asked you for, so a new runner would do it twice. A request to build a feature is never a reason by itself, even when the feature is about chats: that is a runner\'s task. They see a card with your title, the chat, your reason and what each button does, and click to allow or refuse; nothing is taken without that click. It returns at once; the answer arrives later as the user\'s message. Once they allow it, the chat is your runner (it keeps going in its tab, its task is on the board): watch it with overview and runner_read, and when it is done go on with runner_send or runner_start.',
+    inputSchema: { type: 'object', properties: { chat: { type: 'string', description: 'A chat id from chats_list.' }, title: { type: 'string', description: `What the user agrees to, a noun phrase of up to ${RICH.title} characters in the user\'s language ("진행 중인 채팅을 러너로 넘겨받기"). Never the chat\'s own title or request.` }, reason: { type: 'string', description: 'Why you want this chat, one sentence in the user\'s language, in your own words (what it already does and what taking it saves).' } }, required: ['chat', 'title', 'reason'], additionalProperties: false }, run: (caller, args) => api.adoptAsk(caller.orch, args) });
   defineTool({ name: 'rule_propose', roles: ['orchestrator'], description: 'Propose a change to the user\'s standing rules (rules_read): short rules that hold for every orchestrator and project, such as how to pick a runner\'s model and effort, how to report, or what never to do. Use it when the user tells you a rule that should outlast this conversation, or asks for one to change or go; never for a one-off instruction, and never put a secret, a token or a password in a rule. You cannot write the rules: the user sees a card with your proposal and applies or refuses it, and can take it back later. It returns at once; the answer arrives later as the user\'s message. op: add (text), edit (rule id and the new text) or remove (rule id). Rules are plain statements of one or two sentences, up to 300 characters each. reason: why, in a sentence (what the user said).',
     inputSchema: { type: 'object', properties: { op: { type: 'string', enum: ['add', 'edit', 'remove'] }, rule: { type: 'string', description: 'A rule id from rules_read (edit, remove).' }, text: { type: 'string', description: 'The rule as it should read (add, edit).' }, reason: { type: 'string' } }, required: ['op', 'reason'], additionalProperties: false }, run: (caller, args) => api.ruleAsk(caller.orch, args) });
   const optionSchema = { type: 'object', properties: { label: { type: 'string' }, description: { type: 'string', description: 'One line of what choosing it means (shown under the label).' }, recommended: { type: 'boolean' } }, required: ['label'], additionalProperties: false };

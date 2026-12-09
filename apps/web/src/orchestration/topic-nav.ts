@@ -9,13 +9,13 @@ export type NavTab = 'ov' | 'turn' | 'tk' | 'rs' | 'hi';
 // A topic opened without a tab opens on the one the screen picks for it (TopicView.tsx firstTab), as a click on its card does.
 // `focus`: the key of a turn (topics.ts Turn) to show unfolded, as when a notice of a finished task is clicked.
 export type Screen = { kind: 'all' } | { kind: 'topic'; id: string; tab?: NavTab; focus?: string } | { kind: 'proj' } | { kind: 'eff' };
-// What the sidebar lists for an orchestrator: its topics (in the screen's order), how many things wait on the user ("내 차례"), and whether the
+// What the sidebar lists for an orchestrator: its topics (in the screen's order), how many things wait on the user ("확인 필요"), and whether the
 // efficiency numbers carry a warning.
 export type NavFacts = { topics: Topic[]; need: number; effWarn: number; eff: boolean };
 
 const ALL: Screen = { kind: 'all' };
-type State = { screens: Record<string, Screen>; facts: Record<string, NavFacts> };
-let state: State = { screens: {}, facts: {} };
+type State = { screens: Record<string, Screen>; facts: Record<string, NavFacts>; needs: Record<string, number> };
+let state: State = { screens: {}, facts: {}, needs: {} };
 const listeners = new Set<() => void>();
 const set = (next: State) => { state = next; for (const listener of listeners) listener(); };
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -37,10 +37,12 @@ export const goTab = (orchId: string, tab: NavTab) => { const now = screenOf(orc
 export function publishFacts(orchId: string, facts: NavFacts) {
   const now = state.facts[orchId];
   if (now && now.topics === facts.topics && now.need === facts.need && now.effWarn === facts.effWarn && now.eff === facts.eff) return;
-  set({ ...state, facts: { ...state.facts, [orchId]: facts } });
+  set({ ...state, facts: { ...state.facts, [orchId]: facts }, needs: now?.need === facts.need ? state.needs : { ...state.needs, [orchId]: facts.need } });
 }
+// "확인 필요" of every orchestrator whose board this window has built (the others count from the server's list, store.ts needsCount): the mode switch's badge.
+export const useNeeds = () => useSyncExternalStore(subscribe, () => state.needs);
 
-// "내 차례": every thing that waits on the user, as the 시안 counts it: the questions (the inbox's cards, or the topics' lines that ask when that
-// is more), the new results not checked yet, and a spending rule that stopped the runners.
+// "확인 필요": every thing that waits on the user, counted the same everywhere (the sidebar, the status line, the mode switch): the questions (the
+// inbox's cards, or the topics' lines that ask when that is more), the new results not checked yet, and a spending rule that stopped the runners.
 export const needOf = (topics: Topic[], questions: number, stops: number) =>
   Math.max(questions, topics.reduce((sum, topic) => sum + topic.asks, 0)) + topics.reduce((sum, topic) => sum + topic.fresh.length, 0) + stops;

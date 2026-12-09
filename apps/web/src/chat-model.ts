@@ -650,8 +650,9 @@ export const contextGauge = (state: Pick<ChatState, 'contextTokens' | 'model' | 
 export const contextPercent = (state: Parameters<typeof contextGauge>[0]) => contextGauge(state).percent;
 // Each model family has its own color (CSS variables --model-*, defined per theme in style.css); unknown models stay uncolored.
 export const modelFamilies = ['mythos', 'fable', 'opus', 'sonnet', 'haiku', 'astra', 'sol', 'terra', 'luna'];
+export const modelFamily = (model: string | null | undefined) => (model && /(?:^|[^a-z])(mythos|fable|opus|sonnet|haiku|astra|sol|terra|luna)(?![a-z])/i.exec(model)?.[1].toLowerCase()) || undefined;
 export const modelColor = (model: string | null | undefined) => {
-  const family = model && /(?:^|[^a-z])(mythos|fable|opus|sonnet|haiku|astra|sol|terra|luna)(?![a-z])/i.exec(model)?.[1].toLowerCase();
+  const family = modelFamily(model);
   return family ? `var(--model-${family})` : undefined;
 };
 // Cursor groups Composer, Auto and Grok as First Party; Grok's provider remains xAI.
