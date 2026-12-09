@@ -15,6 +15,7 @@ import { watchRtxHdr } from './nvidia-rtx-hdr.js';
 import { setupPlugins } from './plugins.js';
 import { registerRemoteScheme, setupRemote } from './remote.js';
 import { localServerEnv } from './server-env.js';
+import { setupLoginStart } from './login-start.js';
 import { setupSystemCa } from './system-ca.js';
 import { CHECK_PLUGIN_STORAGE, initializeSecureStorage, REPAIR_KEYCHAIN } from './secure-storage.js';
 import { createKeychainApproval } from './keychain-approval.js';
@@ -614,6 +615,7 @@ if (storageCheck) {
   app.on('second-instance', () => { const window = mainWindow ?? BrowserWindow.getAllWindows()[0]; if (window) { if (window.isMinimized()) window.restore(); window.focus(); } });
   app.whenReady().then(async () => {
     loadSignatureStatus(app.getPath('userData'));
+    setupLoginStart({ app, ipcMain, userData: app.getPath('userData'), installed: packaged && !dev, trusted: fromMainWindow });
     installMenu();
     if (process.platform === 'darwin') app.dock?.setIcon(iconPath);
     try {
