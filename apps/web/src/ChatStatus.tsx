@@ -5,7 +5,7 @@ import { accountKindWord } from './usage-account';
 import { chatStatusLayout, usageHue, type Settings } from './Editor';
 import { LimitButton, type LimitSetter } from './LimitButton';
 import { costKinds, costPart, costSplit } from './cost-split';
-import { compact, dollars, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, duration, fillFormat, displayCost, displayModel, modelAppearance, permissionLabel, permissionModeColor, statusLabelsKo, type ChatState } from './chat-model';
+import { compact, dollars, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, duration, fillFormat, displayCost, displayModel, limitChip, modelAppearance, permissionLabel, permissionModeColor, statusLabelsKo, type ChatState } from './chat-model';
 
 // The chat tab's status line: only items that read the conversation. Branch, changes, usage, clock, CPU, memory and path live in the bottom status bar.
 export type ChatStatusContext = { state: ChatState; share?: string | null };
@@ -153,6 +153,8 @@ export function CacheTtlPicker({ value, onChange }: { value: CacheTtl; onChange(
 function SwapText({ name, children }: { name: string; children: ReactNode }) {
   const [shown, setShown] = useState({ name, turn: 0 });
   if (shown.name !== name) setShown({ name, turn: shown.turn + 1 });
+  // Nothing to show (an account is named and no share is measured yet): no empty box either, or its flex gap widens the space between the divider and the caret.
+  if (children === null || children === undefined || children === false || children === '') return null;
   return <span key={shown.turn} className={shown.turn ? 'chat-stat-swap' : undefined}>{children}</span>;
 }
 
@@ -226,8 +228,12 @@ function ChatItem({ id, view, align, state, share, onSettings, onAccount }: { id
   </>;
 }
 
-// `only`: show just these items (the start screen keeps only the usage item, in its usual place).
-export function ChatStatusLine({ settings, context, only, onSettings, onAccount, onLimit }: { settings: Settings; context: ChatStatusContext; only?: string[]; onSettings?(): void; onAccount?(account: string): void; onLimit?: LimitSetter }) {
+// The orchestrator's chat shows the same status line as any chat (the user's own chat status settings decide what is on it); the orchestration screen adds
+// two chips of its own: `lead` first (what waits on the user, the runners) and `cost` last on the left (the whole cost, its detail one click away).
+export type OrchStatusParts = { lead?: ReactNode; cost?(state: ChatState): ReactNode };
+
+// `only`: show just these items (the start screen keeps only the usage item, in its usual place). `orch`: the orchestration screen's two extra chips (above).
+export function ChatStatusLine({ settings, context, only, onSettings, onAccount, onLimit, orch }: { settings: Settings; context: ChatStatusContext; only?: string[]; onSettings?(): void; onAccount?(account: string): void; onLimit?: LimitSetter; orch?: OrchStatusParts }) {
   // The usage item cannot be switched off: a chat always shows which login pays for it.
   const layout = chatStatusLayout(settings), shown = new Set([...settings.chatStatusItems, 'share'].filter(id => !only || only.includes(id))), separator = settings.chatStatusSeparator;
   // Each item's view is computed once (it was computed again inside the item).
@@ -235,7 +241,7 @@ export function ChatStatusLine({ settings, context, only, onSettings, onAccount,
   const render = (list: { id: string; node: ReactNode }[]) => list.map((item, index) => <Fragment key={item.id}>{index > 0 && separator && <span className="chat-sep" aria-hidden="true">{separator}</span>}{item.node}</Fragment>);
   // This chat's own limit: always reachable here (a quiet icon until one is set), and shown whenever one is set, whatever the status line settings say.
   return <footer className="statusbar chat-statusbar" aria-label="채팅 상태 표시줄">
-    <div className="status-left">{render(nodes(layout.left, 'left'))}{!only && onLimit && <LimitButton state={context.state} setLimit={onLimit} align="left" costShown={shown.has('cost') && chatItemView('cost', context) !== null} />}</div>
+    <div className="status-left">{orch?.lead}{render(nodes(layout.left, 'left'))}{!only && onLimit && <LimitButton state={context.state} setLimit={onLimit} align="left" costShown={shown.has('cost') && chatItemView('cost', context) !== null} />}{!only && orch?.cost?.(context.state)}</div>
     <div className="status-right">{render(nodes(layout.right, 'right'))}</div>
   </footer>;
 }

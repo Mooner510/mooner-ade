@@ -1,0 +1,91 @@
+// The orchestrator's thin session (docs/plan/ORCH_CONTEXT_PACK_20261208.md 5.6). An orchestrator does not work itself, so what it must carry from one session to the next is small
+// and ADE already knows it: the ledger (tasks, runners, questions), the journal (decisions, what happened) and its own last words. When its turn has ended and it is quiet,
+// ADE starts the next CLI session in the same chat (chat.js reset({ swap })) and the first message of that session carries what this module writes. No model is asked to
+// summarize (a summary request on an old session pays the whole cold conversation again, which is the dearest thing there is).
+//   L1o  what does not change: the orchestrator's projects and access, the runner defaults, the finish line, the decisions it kept
+//   L2o  the open tasks and the topics
+//   L3o  now: each runner in a line, what waits on the user, and what changed since the old session last looked (computed from the ledger, not from a queue in memory)
+//   L4o  the user's last words and its own last answer; what came in now follows the text
+// Pure: runners.js reads the data and hands it over.
+export const THIN = {
+  idleMs: 10 * 60_000, // quiet for this long: a Claude prompt cache has gone cold (5 minutes, or the hour of an extended one), so going on rewrites the whole conversation at full price
+  maxTokens: 60_000, // a conversation this big is swapped as soon as its turn ends
+  floorTokens: 8_000, // a smaller one is not worth a new session: the layers cost about this much themselves
+  gapMs: 5 * 60_000, // two swaps are at least this far apart
+  users: 3, userChars: 1_200, answerChars: 1_500, decisions: 12, runnerChars: 240, size: 22_000
+};
+
+const clip = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
+const clipEnd = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `…${flat.slice(1 - max)}` : flat; };
+const ago = ms => { const minutes = Math.max(0, Math.round(ms / 60_000)); return minutes < 1 ? 'just now' : minutes < 90 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`; };
+
+// { why: 'size' | 'idle', tokens, idleMin? } when the orchestrator's session should be swapped now, else null.
+//   state: its chat's state; lastEventAt: when its chat last wrote anything; lastSwapAt: the last swap; asked: how many questions wait for the user
+export function swapDue({ state, at, lastEventAt = 0, lastSwapAt = 0, asked = 0 }) {
+  if (!state || state.status !== 'idle' || state.liveTasks?.length || state.approvals?.length) return null;
+  const tokens = Number.isFinite(state.contextTokens) ? state.contextTokens : undefined;
+  if (tokens === undefined || tokens < THIN.floorTokens) return null;
+  if (asked > 0) return null; // the question and what the user answers belong to this conversation
+  if (lastSwapAt && at - lastSwapAt < THIN.gapMs) return null;
+  if (tokens > THIN.maxTokens) return { why: 'size', tokens };
+  if (lastEventAt && at - lastEventAt >= THIN.idleMs) return { why: 'idle', tokens, idleMin: Math.round((at - lastEventAt) / 60_000) };
+  return null;
+}
+
+const stepsOf = task => {
+  const steps = task.steps ?? [], done = steps.filter(step => /^\[x\]/.test(step)).length, doing = steps.find(step => /^\[~\]/.test(step));
+  return steps.length ? ` ${done}/${steps.length} steps${doing ? `, now: ${clip(doing.replace(/^\[~\]\s*/, ''), 80)}` : ''}` : '';
+};
+
+// What changed since the old session last looked, as lines: runner turns and reports, questions opened or answered, limits. `ledger` and `journal` are the records.
+export function changesSince({ ledger, journal = [], since, at }) {
+  if (!Number.isFinite(since) || since <= 0) return [];
+  const lines = [];
+  for (const runner of ledger?.runners ?? []) {
+    if (runner.state === 'archived') continue;
+    const name = `runner ${String(runner.id).slice(0, 8)} "${clip(runner.title, 50)}"`;
+    if (runner.report?.at > since) lines.push({ at: runner.report.at, text: `${name} reported ${runner.report.status}: ${clip(runner.report.summary, 160)}` });
+    else if (runner.lastTurnAt > since) lines.push({ at: runner.lastTurnAt, text: `${name} ended a turn ${ago(at - runner.lastTurnAt)}` });
+    if (runner.closedAt > since) lines.push({ at: runner.closedAt, text: `${name} was closed (${runner.state})` });
+  }
+  for (const ask of ledger?.asks ?? []) {
+    if (ask.at > since && ask.state === 'open') lines.push({ at: ask.at, text: `a question to the user was opened by ${ask.by === 'orchestrator' ? 'you' : `runner ${String(ask.by).slice(0, 8)}`}: ${clip(ask.question, 140)}` });
+    else if (ask.closedAt > since) lines.push({ at: ask.closedAt, text: `a question to the user was ${ask.state === 'answered' ? 'answered' : ask.state}: ${clip(ask.question, 100)}${ask.answer ? ` → ${clip(Array.isArray(ask.answer) ? ask.answer.join(', ') : ask.answer?.text ?? ask.answer, 160)}` : ''}` });
+  }
+  for (const item of journal) {
+    if (!(item.at > since)) continue;
+    if (item.kind === 'limit_stop') lines.push({ at: item.at, text: `a spending or usage limit stopped runners: ${clip(item.rule ?? item.reason ?? '', 120)}` });
+    else if (item.kind === 'limit_clear') lines.push({ at: item.at, text: 'a limit was cleared' });
+  }
+  return lines.sort((a, b) => a.at - b.at).slice(-30).map(line => line.text);
+}
+
+// The message's first part for the first turn of a new session. `overview` is what the overview tool returns; `users` the user's last words (newest first), `answer` the old
+// session's last answer. Within THIN.size characters: the lists that grow (decisions, tasks, runners, changes) shrink step by step, the base and the last words never do.
+const FIT = [{ decisions: 12, runnerChars: 240, tasks: 40, runners: 40, changes: 30 }, { decisions: 6, runnerChars: 100, tasks: 25, runners: 25, changes: 15 }, { decisions: 3, runnerChars: 0, tasks: 12, runners: 12, changes: 8 }];
+export function primerText({ tag, overview = {}, changes = [], users = [], answer = '', at, since }) {
+  const head = `[ADE orchestration${tag ? ` #${tag}` : ''}] ADE wrote this, not the user: it started a new session of this conversation for you. The user's screen still shows the whole conversation; you start from ADE's records below instead of from it. Read more with overview, runner_read and runner_search; your own earlier words are found with history_search. What came in now follows the last line.`;
+  const own = overview.orchestrator ?? {}, limits = overview.limits ?? {};
+  const render = cap => {
+    const decisions = (overview.decisions ?? []).slice(-cap.decisions);
+    const base = [`## Base`, `- You are "${clip(own.title, 60)}", access ${own.access ?? 'listed'}. Projects: ${(own.projects ?? []).map(item => clip(item?.root ?? item?.name ?? item, 80)).join('; ') || 'none listed'}.`,
+      `- Runners: up to ${limits.maxActive ?? '?'} at once, ${limits.live ?? 0} live now. Finish line: ${clip(typeof limits.finish === 'string' ? limits.finish : JSON.stringify(limits.finish ?? ''), 200)}.`,
+      ...(limits.runnerDefault ? [`- Runner defaults: ${clip(JSON.stringify(limits.runnerDefault), 240)}.`] : []),
+      ...(overview.knowledge ? [`- Knowledge store: ${clip(typeof overview.knowledge === 'string' ? overview.knowledge : JSON.stringify(overview.knowledge), 200)}.`] : []),
+      `## Decisions you kept (decision_log, oldest first)`, ...(decisions.length ? decisions.map(item => `- ${clip(item.text, 260)}`) : ['- none'])];
+    const tasks = (overview.tasks ?? []).slice(0, cap.tasks).map(task => `- ${String(task.id).slice(0, 8)} "${clip(task.title, 70)}" [${task.status}]${stepsOf(task)}${task.summary ? ` — ${clip(task.summary, 120)}` : ''}${task.runners?.length ? ` (runners ${task.runners.map(id => String(id).slice(0, 8)).join(', ')})` : ''}`);
+    const closed = (overview.closed ?? []).map(task => `"${clip(task.title, 50)}" (${task.status})`).join('; ');
+    const topics = (overview.topics ?? []).slice(0, cap.tasks).map(topic => `- topic "${clip(topic.title, 60)}" (${topic.id}): understanding v${topic.version}, ${topic.sessions} session${topic.sessions === 1 ? '' : 's'} on it${topic.unfolded ? `, ${topic.unfolded} not folded yet` : ''}`);
+    const work = [`## Open tasks and topics`, ...(tasks.length ? tasks : ['- no open task']), ...(closed ? [`- recently closed: ${closed}`] : []), ...topics];
+    const runners = (overview.runners ?? []).filter(item => item.state !== 'archived').slice(0, cap.runners).map(item => `- ${String(item.id).slice(0, 8)} "${clip(item.title, 60)}" ${item.agent ?? ''} in ${item.project ?? '?'}: ${item.state}/${item.status}${item.flags?.length ? ` [${item.flags.join(', ')}]` : ''}${item.taskId ? ` task ${String(item.taskId).slice(0, 8)}` : ''}${item.advice ? ` · ${item.advice}` : ''}${item.mail ? ` · mail ${JSON.stringify(item.mail)}` : ''}${item.lastAnswer && cap.runnerChars ? ` — ${clipEnd(item.lastAnswer, cap.runnerChars)}` : ''}`);
+    const asked = (overview.asked ?? []).map(item => `- waits on the user: ${clip(item.question ?? item.ask?.question ?? '', 160)}`);
+    const now = [`## Now (${at ? new Date(at).toISOString() : 'at the start of this session'})`, ...(runners.length ? runners : ['- no runner']), ...asked];
+    const seen = [`## Since the old session last looked${since && at ? ` (${ago(at - since)})` : ''}`, ...(changes.length ? changes.slice(-cap.changes).map(line => `- ${line}`) : ['- nothing in the records changed'])];
+    const words = [`## The last of the conversation`, ...(users.length ? [`The user's last words, newest first (theirs, verbatim):`, ...users.map(item => `> ${clip(item.text ?? item, THIN.userChars)}`)] : ['The user wrote nothing yet.']),
+      ...(answer ? [`Your last answer: ${clip(answer, THIN.answerChars)}`] : [])];
+    return `${head}\n\n${[...base, ...work, ...now, ...seen, ...words].join('\n')}\n\n--- What came in now follows. Text after this line is the message of the moment: ADE's notice, or the user's words. ---\n`;
+  };
+  let text = '';
+  for (const cap of FIT) { text = render(cap); if (text.length <= THIN.size) break; }
+  return text;
+}

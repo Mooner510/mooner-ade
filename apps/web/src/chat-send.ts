@@ -5,6 +5,13 @@
 // the range). Codex and Cursor get the same text and read it as a path plus a line range. A path with spaces is `@"a b.ts"`, as the
 // composer already writes dropped files.
 
+export const PASTE_FILE_BYTES = 50 * 1024;
+
+export function pastedTextFile(text: string): File | null {
+  const file = new File([text], 'pasted-text.txt', { type: 'text/plain;charset=utf-8' });
+  return file.size >= PASTE_FILE_BYTES ? file : null;
+}
+
 export type LineRange = { start: number; end: number };
 /** A path as a source knows it: relative to the project root, to the Git repository the diff came from, or already absolute. */
 export type SourcePath = { path: string; base: 'project' | 'repo' | 'abs'; folder?: boolean };

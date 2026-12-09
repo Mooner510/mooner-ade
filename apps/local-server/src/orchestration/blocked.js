@@ -1,0 +1,109 @@
+// Why a task waits, and what follows from it (docs/ORCHESTRATOR.md, "멈춘 이유"). A task that stops carries `blockedOn` (ledger.js): the board shows the reason,
+// and ADE does what the reason needs, so a wait is never left for someone to remember:
+//   user_decision, user_action   one card in 확인 필요 (inbox.js blockCard) in the orchestrator's name: the answer or the click reaches the orchestrator as the
+//                                user's message, and the task is active again (settled). A card the user closes ends the wait too.
+//   until_time                   a recheck in the queue (queue.js, `task_recheck`) at that time; then the wait is over and the orchestrator is told to go on.
+//   external                     a recheck every `everyMs`; each one asks the orchestrator to look. After BLOCKED.rechecks checks without a result the
+//                                task goes to the user (a card), who decides whether to go on waiting.
+//   error                        shown on the board only (the runner's blocked notice already told the orchestrator).
+// Nothing here starts a conversation with the user: the orchestrator is told, and the user is asked only through the same cards as everything else.
+// A recheck costs one turn of the orchestrator: it is told through the waker (wake.js, capped per hour), it does not run while an overall spending rule
+// holds (it is tried again by the queue, six times), and the number of checks is bounded.
+//   host: what the local server lends this module
+//     stopped(orchId)               -> true while a spending rule for the orchestrator as a whole holds (limits.js)
+//     note(orchId, key, line)       a line for the orchestrator's next notice (wake.js)
+//     changed(events?)              tells the windows
+import { fault } from '../files.js';
+import { BLOCKED, BLOCKED_TIMED, BLOCKED_USER } from './ledger.js';
+
+export const NEGLECT = { hours: 12 };
+const clip = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
+const iso = at => new Date(at).toISOString();
+const quoted = text => clip(text, 120).replaceAll('"', "'");
+
+export function createBlocked({ store, inbox, queue, host, now = Date.now }) {
+  const find = async (orchId, taskId) => (await store.ledger(orchId)).tasks.find(item => item.id === taskId);
+  const key = taskId => `recheck\0${taskId}`;
+  // The card and the recheck a task's wait needs, and the end of the ones it no longer needs. Called after every change of a wait (ledger.js `blocked` host).
+  async function sync(orchId, taskId, before, { options } = {}) {
+    const task = await find(orchId, taskId), wait = task?.blockedOn;
+    if (wait && BLOCKED_USER.includes(wait.kind)) await inbox.blockCard(orchId, { taskId, taskTitle: task.title, kind: wait.kind, who: wait.who, what: wait.what, options, extra: Object.fromEntries(['summary', 'detail', 'facts', 'evidence', 'steps', 'then', 'note', 'links'].filter(key => wait[key] !== undefined).map(key => [key, wait[key]])) });
+    else await inbox.withdraw(orchId, taskId);
+    if (wait && BLOCKED_TIMED.includes(wait.kind)) await queue.addRecheck(orchId, { task: taskId, dueAt: wait.recheckAt, note: `${wait.who ? `${wait.who}: ` : ''}${wait.what}` });
+    else await queue.cancelRecheck(orchId, taskId);
+  }
+  // The task goes to the user: its wait becomes a decision (the card follows).
+  async function escalate(orchId, taskId, what, options) {
+    let before = null;
+    await store.mutate(orchId, ledger => {
+      const task = ledger.tasks.find(item => item.id === taskId);
+      if (!task?.blockedOn) return;
+      before = structuredClone(task.blockedOn);
+      task.blockedOn = { kind: 'user_decision', what: clip(what, 300), ...(task.blockedOn.who && { who: task.blockedOn.who }), since: now() };
+      task.status = 'waiting'; task.updatedAt = now();
+    });
+    if (!before) return;
+    await store.journal(orchId, { kind: 'task_blocked', task: taskId, on: 'user_decision', what: clip(what, 200), escalated: true });
+    await sync(orchId, taskId, before, { options });
+  }
+  const asking = (what, who, tail) => `${clip(what, 200)}${who ? ` (${who})` : ''}: ${tail}`;
+  const ESCALATION = ['계속 기다리기', '그만두기'].map(label => ({ label }));
+  return {
+    sync,
+    // The queue runs a recheck (queue.js host.run). Returns what it did; a throw is the queue's to retry or give up on.
+    async recheck(orchId, { task: taskId }) {
+      const entry = await store.get(orchId);
+      if (!entry || entry.archivedAt) return {};
+      const task = await find(orchId, taskId), wait = task?.blockedOn;
+      if (!task || !wait || !BLOCKED_TIMED.includes(wait.kind)) return { skipped: true };
+      if (await host.stopped?.(orchId)) throw fault('SPEND_LIMIT', 'A spending rule holds for this orchestrator: the recheck waits.', 409);
+      if (wait.kind === 'until_time') {
+        // The time came: the wait is over.
+        await store.mutate(orchId, ledger => { const item = ledger.tasks.find(other => other.id === taskId); if (item?.blockedOn) { delete item.blockedOn; if (item.status === 'waiting') item.status = 'active'; item.updatedAt = now(); } });
+        await store.journal(orchId, { kind: 'task_blocked', task: taskId, on: 'none', ended: 'time' });
+        host.note(orchId, key(taskId), `the time the task "${quoted(task.title)}" waited for has come (${quoted(wait.what)}). ADE ended the wait and put the task back on active: go on with it now (runner_send to its runner, or runner_start) and keep its steps current.`);
+        host.changed();
+        return { ended: true };
+      }
+      const checks = wait.checks ?? 0;
+      // The last check found nothing: the user decides whether to go on waiting.
+      if (checks >= BLOCKED.rechecks) { await escalate(orchId, taskId, asking(wait.what, wait.who, `${checks}번 확인했지만 아직 소식이 없어요. 계속 기다릴까요?`), ESCALATION); return { escalated: true }; }
+      const next = now() + (wait.everyMs ?? BLOCKED.defaultMinutes * 60_000);
+      await store.mutate(orchId, ledger => { const item = ledger.tasks.find(other => other.id === taskId); if (item?.blockedOn?.kind === 'external') { item.blockedOn.checks = checks + 1; item.blockedOn.recheckAt = next; } });
+      await queue.addRecheck(orchId, { task: taskId, dueAt: next, note: `${wait.who ? `${wait.who}: ` : ''}${wait.what}` });
+      host.note(orchId, key(taskId), `the task "${quoted(task.title)}" has waited since ${iso(wait.since)} for ${quoted(wait.who || 'someone')}: ${quoted(wait.what)}. This is check ${checks + 1} of ${BLOCKED.rechecks}: look whether it has happened (with the tools you have: a runner to read or send, a mail or chat, a page). If it has, go on with the task and end the wait (task_upsert status active, or runner_send). If not, leave it: ADE looks again at ${iso(next)}${checks + 1 >= BLOCKED.rechecks ? ', and asks the user then' : ''}. Do not queue a reminder of your own.`);
+      host.changed();
+      return { check: checks + 1 };
+    },
+    // A recheck could not run at all (the queue gave up): the task goes to the user rather than waiting unwatched.
+    async rechecked(orchId, taskId) {
+      const wait = (await find(orchId, taskId))?.blockedOn;
+      if (wait && BLOCKED_TIMED.includes(wait.kind)) await escalate(orchId, taskId, asking(wait.what, wait.who, 'ADE가 다시 확인하지 못했어요. 계속 기다릴까요?'), ESCALATION);
+    },
+    // The user answered or closed the card of a task: the wait is over, the task is active again, and the orchestrator has the answer as the user's message.
+    async settled(orchId, ask) {
+      let ended = false;
+      await store.mutate(orchId, ledger => {
+        const task = ledger.tasks.find(item => item.id === ask.taskId);
+        if (task?.blockedOn && BLOCKED_USER.includes(task.blockedOn.kind)) { delete task.blockedOn; if (task.status === 'waiting') task.status = 'active'; task.updatedAt = now(); ended = true; }
+      });
+      if (!ended) return;
+      await store.journal(orchId, { kind: 'task_blocked', task: ask.taskId, on: 'none', ended: ask.state === 'answered' ? 'answered' : 'closed' });
+      host.changed();
+    },
+    // Now and then: a task that waits with no reason (and nothing queued for it) for NEGLECT.hours is marked, and its orchestrator is told once.
+    async sweep() {
+      for (const entry of await store.list()) {
+        if (entry.archivedAt) continue;
+        // Something queued for the task (a start that waits for a place, a message to its runner) is a reason too.
+        const ledger = await store.ledger(entry.id), jobs = (await queue.board(entry.id)).filter(job => job.status === 'waiting'), queued = new Set(jobs.map(job => job.taskId).filter(Boolean)), sends = new Set(jobs.filter(job => job.tool === 'runner_send').map(job => job.target));
+        const late = ledger.tasks.filter(task => task.status === 'waiting' && !task.blockedOn && !task.neglectedAt && now() - task.updatedAt >= NEGLECT.hours * 3_600_000 && !queued.has(task.id) && !task.runnerIds.some(id => sends.has(id)));
+        for (const task of late) {
+          await store.mutate(entry.id, draft => { const item = draft.tasks.find(other => other.id === task.id); if (item?.status === 'waiting' && !item.blockedOn) item.neglectedAt = now(); });
+          host.note(entry.id, key(task.id), `the task "${quoted(task.title)}" has been on waiting for ${Math.round((now() - task.updatedAt) / 3_600_000)} hours with no reason, and nothing is queued for it: the board shows it as neglected. Decide now: go on with it (runner_send or runner_start), say what it waits for (task_upsert blocked_on), or close it.`);
+        }
+        if (late.length) host.changed();
+      }
+    }
+  };
+}

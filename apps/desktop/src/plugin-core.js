@@ -29,7 +29,7 @@ const RESTARTS = 3, RESTART_WINDOW_MS = 60_000, ACTION_TIMEOUT_MS = 5 * 60_000;
 // Workspace relay: what a host may ask for, and how much output may wait for a host that stops reading before its session is closed.
 const SESSION_ID = /^[\w-]{1,64}$/, WORKSPACE_BACKLOG = 8 * 1024 * 1024;
 // Workspace requests MoonerADE answers itself instead of passing them to the local server (relayWorkspace).
-const APP_ACTIONS = new Set(['app/update-status', 'app/update', 'app/activity', 'plugins/list', 'plugins/update-status', 'plugins/update']);
+const APP_ACTIONS = new Set(['app/update-status', 'app/update', 'app/update-prefs', 'app/update-prefs/set', 'app/activity', 'plugins/list', 'plugins/update-status', 'plugins/update']);
 // Feedback submission (plugins that declared `feedback`): how long an upload may take before MoonerADE gives up on the answer.
 export const FEEDBACK_TIMEOUT_MS = 120_000;
 export const FEEDBACK_STATUS_TIMEOUT_MS = 40_000;
@@ -946,6 +946,13 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
           if (answer !== 0) return reply({ op: 'api-result', id: message.id, ok: false, error: { code: 'CANCELLED', message: '사용자가 제출하지 않았습니다.' } });
           if (!toServer({ ...base, id: message.id, action: 'feedback/propose', input: { ...input, title, body }, confirmed: true })) reply({ op: 'api-result', id: message.id, ok: false, error: { code: 'SERVER_UNAVAILABLE', message: '로컬 서버가 실행 중이 아닙니다.' } });
         });
+        return;
+      }
+      // A restart without an update: only the built-in ADE control plugin (its agents), outside the plugin API's frozen request list.
+      if (message.action === 'app/restart' && host.id === 'ade-control' && host.item.builtin) {
+        appActions(message.action, {}, { pluginId: host.id, apiVersion: host.contract.version }).then(
+          value => reply({ op: 'api-result', id: message.id, ok: true, value: value ?? null }),
+          error => reply({ op: 'api-result', id: message.id, ok: false, error: { code: typeof error?.code === 'string' ? error.code : 'FAILED', message: String(error?.message ?? error).slice(0, 300) } }));
         return;
       }
       if (APP_ACTIONS.has(message.action)) {

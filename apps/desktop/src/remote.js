@@ -130,10 +130,25 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
     // A message-only PC has no screen to open: only its agents' chats are reachable, and its link runs by itself.
     if (host.scope === 'peer') throw Object.assign(new Error('이 PC는 에이전트 메시지 전용으로 연결되어 있어 화면을 열 수 없습니다. 화면을 쓰려면 연결을 해제하고 전체 접속을 요청하세요.'), { code: 'MESSAGE_ONLY' });
     const label = hostLabel(hostId), origin = `${SCHEME}://${label}`;
-    let window = null, bridge = null, ended = false;
+    let window = null, bridge = null, ended = false, proxy = null, shown = '';
+    // What the page was loaded with: the PC's UI files (manifest version) and what the PC allows (hello). After the PC restarts (an update) and the
+    // link comes back, a different one reloads the window, so it runs the PC's new UI without being closed and opened again.
+    const screenKey = (version, hello) => JSON.stringify([version, hello?.scope, hello?.api ?? [], hello?.messages ?? [], hello?.features ?? [], hello?.host?.version ?? '']);
+    const pageUrl = (entry, version, hello) => `${origin}${entry}?v=${encodeURIComponent(version)}#remote=${b64url({ scope: hello.scope, api: hello.api ?? [], messages: hello.messages ?? [], features: hello.features ?? [], host: hello.host })}`;
+    let refreshing = null;
+    const refreshScreen = () => {
+      if (refreshing || !proxy || !window || window.isDestroyed()) return;
+      refreshing = (async () => {
+        const { entry, version } = await proxy.prepare();
+        const hello = link.hello;
+        if (!hello || !window || window.isDestroyed() || screenKey(version, hello) === shown) return;
+        shown = screenKey(version, hello);
+        await window.loadURL(pageUrl(entry, version, hello));
+      })().catch(error => console.warn(`원격 화면을 새로 불러오지 못했습니다: ${error.message}`)).finally(() => { refreshing = null; });
+    };
     const post = value => { if (window && !window.isDestroyed()) window.webContents.send('ade:remote-bridge:message', JSON.stringify(value)); };
     const link = remote.link(hostId, {
-      state: value => { bridge?.onState(value); onLinks(); },
+      state: value => { bridge?.onState(value); onLinks(); if (value) refreshScreen(); },
       message: value => bridge?.onMessage(value),
       // The other PC sent its clipboard. It lands on this PC's clipboard; the window only says that it arrived.
       clipboard: clip => {
@@ -156,9 +171,10 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
     });
     try {
       await link.whenOpen();
-      const proxy = createUiProxy({ link, cacheDir: path.join(userData, 'remote-ui'), origin });
-      const { entry } = await proxy.prepare();
+      proxy = createUiProxy({ link, cacheDir: path.join(userData, 'remote-ui'), origin });
+      const { entry, version } = await proxy.prepare();
       const hello = link.hello;
+      shown = screenKey(version, hello);
 
       // A session of its own per PC: its page storage, its permissions, its protocol. Nothing but the page protocol may leave it.
       const partition = session.fromPartition(`persist:ade-remote-${label}`);
@@ -201,7 +217,7 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
       window.webContents.on('will-navigate', guard);
       window.webContents.on('will-redirect', guard);
       window.on('closed', () => { ended = true; byContents.delete(contentsId); if (windows.get(hostId)?.window === window) windows.delete(hostId); link.close(); onLinks(); });
-      await window.loadURL(`${origin}${entry}#remote=${b64url({ scope: hello.scope, api: hello.api ?? [], messages: hello.messages ?? [], features: hello.features ?? [], host: hello.host })}`);
+      await window.loadURL(pageUrl(entry, version, hello));
       return { reused: false };
     } catch (error) {
       ended = true;

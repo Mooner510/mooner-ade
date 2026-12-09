@@ -1,0 +1,60 @@
+// The parts a card or a report holds besides its one-line title (orchestration/rich.js): chips that open a page, a report or a task in place, the few numbers
+// that decide it, a command to copy, and pictures of a report drawn inside the card. Each one is the same on a question, a thing to do, a result and a report.
+import { useMemo, useState } from 'react';
+import type { DiffLayoutChoice, Settings } from '../Editor';
+import { Icon } from '../Icon';
+import { ReportBlocks } from './ReportBlocks';
+import { useReport } from './ReportViewer';
+import { findReport, findTask, openItem, type Board, type Fact, type Link, type Orchestrator } from './store';
+
+// A chip per link that leads somewhere: a page opens through the app's own "open external link?" dialog, a report or a task opens in place. A link to something
+// that is gone from the board shows no chip.
+export function LinkChips({ links, board, orch }: { links?: readonly Link[]; board: Pick<Board, 'reports' | 'tasks'>; orch?: Pick<Orchestrator, 'id'> }) {
+  const shown = (links ?? []).filter(link => link.url || (link.report && findReport(board, link.report)) || (link.task && findTask(board, link.task)));
+  if (!shown.length) return null;
+  return <div className="tp-chips-row" role="group" aria-label="바로 가기">{shown.map((link, index) => link.url
+    ? <a key={index} className="tp-lk" href={link.url} rel="noreferrer noopener" onClick={event => { event.preventDefault(); window.dispatchEvent(new CustomEvent('ade:link', { detail: link.url })); }}>{link.label}<Icon name="externalLink" size={12} /></a>
+    : <button key={index} type="button" className="tp-lk" data-in="" onClick={() => openItem({ orchId: orch?.id, report: link.report, task: link.task })}>{link.label}<Icon name="chevronRight" size={12} /></button>)}</div>;
+}
+
+export function FactTiles({ facts }: { facts?: readonly Fact[] }) {
+  if (!facts?.length) return null;
+  return <div className="tp-tiles">{facts.map((fact, index) => <div key={index} className="tp-tile" data-tone={fact.tone}><small>{fact.label}</small><b>{fact.value}</b>{fact.sub && <small>{fact.sub}</small>}</div>)}</div>;
+}
+
+// A command in a box with a button that copies it: never a command lost in a sentence.
+export function Command({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return <code className="tp-cmd"><span>{text}</span><button type="button" onClick={() => { void navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200); }, () => {}); }}>{copied ? '복사됨' : '복사'}</button></code>;
+}
+
+// Blocks of a report (pictures, numbers, a diff) drawn inside a card: what the asker put there to be seen, so the user need not look it up.
+// `blocks: 'auto'`: a result written before results named their evidence: its report's first numbers and first picture, outside any fold (what the report shows
+// first, not its process).
+export function Evidence({ board, orch, evidence, settings, onDiffLayout }: { board: Pick<Board, 'id' | 'reports'>; orch: Pick<Orchestrator, 'id' | 'chatId'>; evidence: { report: string; blocks: number[] | 'auto' }; settings: Settings; onDiffLayout?(layout: DiffLayoutChoice): void }) {
+  const head = findReport(board, evidence.report), { report } = useReport(orch.id, head ?? { id: '', taskId: '', title: '', by: { kind: 'orchestrator' }, createdAt: 0, updatedAt: 0, blocks: 0 }, Boolean(head));
+  const picked = useMemo(() => {
+    if (!report || !head) return null;
+    const open = report.blocks.filter(block => !block.fold), blocks = evidence.blocks === 'auto' ? (['metrics', 'media'] as const).flatMap(type => open.filter(block => block.type === type).slice(0, 1)) : evidence.blocks.map(number => report.blocks[number - 1]);
+    return { ...report, blocks: blocks.filter(Boolean).map(block => ({ ...block, fold: undefined })) };
+  }, [report, head, evidence.blocks]);
+  if (!picked?.blocks.length) return null;
+  return <div className="tp-evidence"><ReportBlocks orchId={orch.id} report={picked} author={{ projectId: '', chatId: orch.chatId }} sendTo={orch.chatId} settings={settings} onDiffLayout={onDiffLayout ?? (() => {})} /></div>;
+}
+
+// A line of text for the user's own words, the same on a question, a problem, a new result and one already checked: what is written goes with the thing it is about,
+// through the button that says what it is for (answer, ask, have it done again). Enter sends with the first one and Shift+Enter breaks the line, as in the chat (Ctrl/Cmd+Enter sends when the chat's send key is set so); a composing Enter never sends.
+export type ReplyAction = { label: string; title?: string; kind?: 'pri' | 'rec'; run(text: string): void };
+export function Reply({ label, placeholder, actions, sendKey = 'enter' }: { label: string; placeholder: string; actions: ReplyAction[]; sendKey?: 'enter' | 'mod-enter' }) {
+  const [text, setText] = useState(''), [sent, setSent] = useState('');
+  const go = (action: ReplyAction) => { const value = text.trim(); if (!value) return; action.run(value); setText(''); setSent(action.label); };
+  return <form className="tp-reply" onSubmit={event => { event.preventDefault(); if (actions[0]) go(actions[0]); }}>
+    <textarea value={text} rows={1} aria-label={label} placeholder={placeholder} onChange={event => { setText(event.target.value); setSent(''); }} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && actions[0] && (sendKey === 'mod-enter' ? event.ctrlKey || event.metaKey : !event.shiftKey && !event.altKey)) { event.preventDefault(); go(actions[0]); } }} />
+    <span className="tp-reply-acts">{actions.map(action => <button key={action.label} type="button" className={`tp-btn${action.kind ? ` ${action.kind}` : ''}`} title={action.title} disabled={!text.trim()} onClick={() => go(action)}>{action.label}</button>)}</span>
+    {sent && <small role="status" className="tp-reply-sent">보냈어요 ({sent})</small>}
+  </form>;
+}
+
+// What the user says about a result goes to the orchestrator as their own message, with the work it is about named, so the orchestrator knows which result is meant.
+export const speak = (orch: Pick<Orchestrator, 'chatId'>, text: string) => window.dispatchEvent(new CustomEvent('ade:ui-send', { detail: { chatId: orch.chatId, text } }));
+export const aboutTask = (task: { id: string; title: string }) => `「${task.title}」 결과(작업 ${task.id.slice(0, 8)})`;

@@ -50,12 +50,19 @@ const run = (file, args, env = {}) => new Promise((resolve, reject) => {
 // The current status can also be read by a renderer that missed an event while starting or reloading.
 let status = null;
 export const updateStatus = () => status;
+// Remote devices see the same progress, countdown and restart (main.js passes it on to the local server, which tells every window and device).
+let statusListener = null;
+export const onUpdateStatus = listener => { statusListener = listener; };
+function publishStatus(value) {
+  status = value;
+  try { statusListener?.(value); } catch (error) { console.warn(`업데이트 상태를 알리지 못했습니다: ${error instanceof Error ? error.message : String(error)}`); }
+}
 
 function progressWindow(parent) {
   const main = () => parent && !parent.isDestroyed() ? parent : null;
   let last = 0;
   const publish = value => {
-    status = value;
+    publishStatus(value);
     main()?.webContents.send('ade:update-progress', value);
   };
   return {
@@ -82,19 +89,21 @@ const declined = createDeclined();
 // Versions whose install failed (update-policy.js createFailures): the timer waits longer each time and finally leaves the version alone.
 const failures = createFailures(() => Date.now());
 
-// Resolves to 'unsupported' | 'latest' | 'declined' | 'staged' | 'updating' | 'error'. `manual` (the settings button) also answers
-// "up to date" and failures in a dialog, asks again about a version turned down earlier, and can install or drop an update already
-// downloaded; background checks stay silent unless a new version is there. `getBusy()` asks the server what a restart would cut off.
-export async function checkForUpdate({ repo, asset, window, manual = false, beta = false, autoDownload = true, getBusy, getCountdownPosition, beforeRestart }) {
+// Resolves to 'unsupported' | 'off' | 'latest' | 'declined' | 'staged' | 'updating' | 'error'. `manual` (the settings button) also answers
+// "up to date" and failures in a dialog and asks again about a version turned down earlier; background checks run only with `detect` on and
+// stay silent unless a new version is there. With `auto` they also take it at once (as "지금 업데이트" would), without asking.
+// `getBusy()` asks the server what a restart would cut off.
+export async function checkForUpdate({ repo, asset, window, manual = false, beta = false, detect = true, auto = false, getBusy, getCountdownPosition, beforeRestart, remoteGuard }) {
   if (!portable()) {
     if (manual) await say(window, { type: 'info', title: '업데이트', message: '설치된 앱(Windows 포터블, macOS .app)에서만 자동 업데이트를 지원합니다.', detail: '소스에서 실행 중이면 git pull로 직접 갱신하세요.' });
     return 'unsupported';
   }
+  if (!manual && !detect) return 'off';
   if (running || applying) return 'updating';
   running = true;
   try {
-    if (pendingUpdate) return manual ? await manageStaged({ window, getBusy, beforeRestart }) : 'staged';
-    return await check({ repo, asset, window, manual, beta, autoDownload, getBusy, getCountdownPosition, beforeRestart });
+    if (pendingUpdate) return manual ? await manageStaged({ window, getBusy, beforeRestart, remoteGuard }) : 'staged';
+    return await check({ repo, asset, window, manual, beta, auto: detect && auto, getBusy, getCountdownPosition, beforeRestart, remoteGuard });
   }
   catch (error) {
     if (manual) await say(window, { type: 'error', title: '업데이트', message: `업데이트를 확인하지 못했습니다: ${describeFailure(error)}` });
@@ -103,7 +112,6 @@ export async function checkForUpdate({ repo, asset, window, manual = false, beta
   } finally { running = false; }
 }
 
-// The version of an update waiting to be installed on the next quit (the quit question words itself after it), or null.
 export const stagedUpdateVersion = () => pendingUpdate?.onQuit ? pendingUpdate.version : null;
 export const updateRestartPending = () => startingRestart;
 
@@ -119,7 +127,7 @@ export async function applyStagedUpdate(window) {
   if (!current?.onQuit || applying) return false;
   applying = true;
   try {
-    await launchPrepared(current, window);
+    await launchPrepared(current, window, false, false);
     pendingUpdate = null;
     return true;
   } catch (error) {
@@ -136,30 +144,25 @@ async function readBusy(getBusy) {
   catch (error) { return unknownReport(error instanceof Error ? error.message : String(error)); }
 }
 
-// The settings button after an update has been downloaded: install on the next quit, install now, or drop it.
-async function manageStaged({ window, getBusy, beforeRestart }) {
+// The settings button while a downloaded update waits (the automatic update waits for running work to end): install it now, or later.
+async function manageStaged({ window, getBusy, beforeRestart, remoteGuard }) {
   const current = pendingUpdate;
-  const wait = current.onQuit ? '종료할 때까지 대기' : '나중에';
-  const options = {
-    type: 'info', buttons: ['지금 재시작', '받지 않기', wait], defaultId: 2, cancelId: 2, title: '업데이트',
+  const { response } = await ask(window, {
+    type: 'info', buttons: ['지금 업데이트', '나중에'], defaultId: 1, cancelId: 1, title: '업데이트',
     message: `v${current.version}을 받아 두었습니다.`,
-    detail: current.onQuit ? '앱을 종료하면 이 버전을 설치하고 다시 실행합니다. 그 전까지 작업은 계속하면 됩니다.' : '현재 실행 중인 앱의 사이드바 하단에서 언제든 적용할 수 있습니다.',
-  };
-  const { response } = await ask(window, options);
+    detail: '나중에를 선택하면 앱을 종료할 때 설치합니다. 사이드바 하단에서 언제든 적용할 수도 있습니다.',
+  });
   if (pendingUpdate !== current || applying) return 'updating';
-  if (response === 1) { declined.add(current.version); discardPendingUpdate(); showPrepared(window); return 'declined'; }
   if (response !== 0) return 'staged';
-  if (current.autoDownload) return applyPrepared({ current, window, getBusy, beforeRestart });
-  app.quit();
-  return 'updating';
+  return applyPrepared({ current, window, getBusy, beforeRestart, remoteGuard });
 }
 
-export async function applyDownloadedUpdate({ window, getBusy, beforeRestart }) {
+export async function applyDownloadedUpdate({ window, getBusy, beforeRestart, remoteGuard }) {
   if (running || applying) return 'updating';
   const current = pendingUpdate;
-  if (!current?.autoDownload) return 'declined';
+  if (!current) return 'declined';
   running = true;
-  try { return await applyPrepared({ current, window, getBusy, beforeRestart }); }
+  try { return await applyPrepared({ current, window, getBusy, beforeRestart, remoteGuard }); }
   finally { running = false; }
 }
 
@@ -172,65 +175,77 @@ const coded = (message, code) => Object.assign(new Error(message), { code });
 const REMOTE_STATUS_TTL_MS = 5 * 60_000;
 const remoteLatest = new Map();
 export const clearRemoteStatusCache = () => remoteLatest.clear();
+const remoteKey = ({ repo, asset, beta }) => `${repo}|${asset}|${beta ? 'beta' : 'stable'}|${app.getVersion()}`;
 async function latestForRemote({ repo, asset, beta }, now = Date.now()) {
-  const key = `${repo}|${asset}|${beta ? 'beta' : 'stable'}|${app.getVersion()}`, kept = remoteLatest.get(key);
-  if (kept && (kept.pending || now - kept.at < REMOTE_STATUS_TTL_MS)) return kept.pending ?? kept.latest;
+  const key = remoteKey({ repo, asset, beta }), kept = remoteLatest.get(key);
+  if (kept && (kept.pending || now - kept.at < REMOTE_STATUS_TTL_MS)) return (await (kept.pending ?? kept.picked))?.version ?? null;
   const pending = (async () => {
     const seen = await probeLatest(repo, beta);
-    return seen && !isNewer(seen, app.getVersion()) ? null : (await newerRelease(repo, asset, beta))?.version ?? null;
+    return seen && !isNewer(seen, app.getVersion()) ? null : await newerRelease(repo, asset, beta);
   })();
   remoteLatest.set(key, { pending, at: now });
-  try { const latest = await pending; remoteLatest.set(key, { latest, at: Date.now() }); return latest; }
+  try { const picked = await pending; remoteLatest.set(key, { picked, at: Date.now() }); return picked?.version ?? null; }
   catch (error) { remoteLatest.delete(key); throw error; }
 }
+// The release the device was just shown (its info page read it a moment ago): the update it starts takes that one instead of asking
+// api.github.com again, whose 60 requests an hour an office's PCs share.
+const shownRelease = target => { const kept = remoteLatest.get(remoteKey(target)); return kept?.picked && Date.now() - kept.at < REMOTE_STATUS_TTL_MS ? kept.picked : null; };
 export async function remoteUpdateStatus(target) {
   const current = app.getVersion(), staged = pendingUpdate?.version ?? null;
-  if (!portable()) return { current, supported: false, latest: null, staged };
-  return { current, supported: true, latest: await latestForRemote(target), staged };
+  if (!portable()) return { current, supported: false, latest: null, staged, state: status };
+  return { current, supported: true, latest: await latestForRemote(target), staged, state: status };
 }
 
-// Downloads (or takes the one already downloaded) and installs the newest release, after two checks the PC's own update does not make:
-// the new bundle must still run the asking plugin's API version (`apiVersion`), or the remote link could not come back, and work a restart
-// would cut off is reported back ({ busy, reasons }) unless the remote user already chose to go ahead (`force`).
+// Starts the newest release's install for a remote device and answers at once ({ started, version }): the download takes longer than a remote
+// call may wait, so the progress, the countdown and the restart reach the device as update status events instead (onUpdateStatus), and so does
+// a failure. Two checks the PC's own update does not make: the new bundle must still run the asking plugin's API version (`apiVersion`), or the
+// remote link could not come back, and work a restart would cut off is reported back first ({ busy, reasons }) unless the remote user already
+// chose to go ahead (`force`).
 export async function remoteUpdate({ repo, asset, beta, window, getBusy, beforeRestart }, { apiVersion, force = false }) {
   if (!portable()) throw coded('이 PC의 ADE는 자동 업데이트를 지원하지 않습니다.', 'UNSUPPORTED');
+  if (running && !applying && openPrompts.size) await closePrompts();
   if (running || applying) throw coded('이미 업데이트를 확인하거나 설치하는 중입니다.', 'UPDATING');
   running = true;
+  let started = false;
   try {
-    const wanted = await newerRelease(repo, asset, beta);
+    const wanted = shownRelease({ repo, asset, beta }) ?? await newerRelease(repo, asset, beta);
     if (pendingUpdate && wanted && pendingUpdate.version !== wanted.version) discardPendingUpdate();
-    let current = pendingUpdate;
-    if (!current) {
-      if (!wanted) throw coded('이미 최신 버전입니다.', 'LATEST');
-      const { file, kind } = await pickPackage(wanted.release, asset, wanted.version);
-      const signature = wanted.release.assets.find(item => item.name === file.name + '.sig');
-      current = await prepareUpdate({ version: wanted.version, file, signature, kind, window, autoDownload: true, manual: false, quiet: true });
-    }
-    try {
-      let versions = null;
-      try { versions = JSON.parse(fs.readFileSync(path.join(current.appDir, 'apps', 'plugin-api', 'versions.json'), 'utf8')); } catch { /* an older build: unknown */ }
-      if (!pluginApiSupported(versions, apiVersion)) throw coded(`v${current.version}에서는 원격 접속을 쓸 수 없어 PC에서만 업데이트할 수 있습니다.`, 'INCOMPATIBLE');
-      const report = await readBusy(getBusy);
-      if (report.busy && !force) return { busy: true, version: current.version, reasons: describeReasons(report.reasons) };
-      if (current.verifyRemoteRestart) {
-        try { await current.verifyRemoteRestart(); }
-        catch { throw coded('새 버전에서 보안 저장소를 열 수 없어 원격 접속을 유지할 수 없습니다. 현재 버전을 계속 실행합니다.', 'SECURE_STORAGE_UNAVAILABLE'); }
-      }
-      if (pendingUpdate !== current || applying) throw coded('이미 업데이트를 설치하는 중입니다.', 'UPDATING');
-      if (Notification.isSupported()) new Notification({ title: '업데이트', body: `원격 기기에서 v${current.version} 업데이트를 시작했습니다.` }).show();
-      await restartNow({ current, window, beforeRestart, remote: true, quitAfterMs: 1500, onFailure: error => { throw coded(`업데이트하지 못했습니다: ${describeFailure(error)}`, 'FAILED'); } });
-      return { busy: false, version: current.version, restarting: true };
-    } finally {
-      if (pendingUpdate === current && !applying) showPrepared(window);
-    }
-  } finally { running = false; }
+    if (!pendingUpdate && !wanted) throw coded('이미 최신 버전입니다.', 'LATEST');
+    const version = pendingUpdate?.version ?? wanted.version;
+    const report = await readBusy(getBusy);
+    if (report.busy && !force) return { busy: true, version, reasons: describeReasons(report.reasons) };
+    started = true;
+    void installForRemote({ wanted, asset, window, getBusy, beforeRestart, apiVersion })
+      .catch(error => {
+        const message = error?.code === 'UPDATING' ? error.message : `업데이트하지 못했습니다: ${error?.code ? error.message : describeFailure(error)}`;
+        progressWindow(window).close({ kind: 'error', version, message });
+        if (pendingUpdate && !applying) showPrepared(window);
+      })
+      .finally(() => { running = false; });
+    return { busy: false, started: true, version };
+  } finally { if (!started) running = false; }
 }
 
-async function applyPrepared({ current, window, getBusy, beforeRestart }) {
+async function installForRemote({ wanted, asset, window, getBusy, beforeRestart, apiVersion }) {
+  let current = pendingUpdate;
+  if (!current) {
+    const { file, kind } = await pickPackage(wanted.release, asset, wanted.version);
+    const signature = wanted.release.assets.find(item => item.name === file.name + '.sig');
+    current = await prepareUpdate({ version: wanted.version, file, signature, kind, window, auto: true, manual: false, quiet: true });
+  }
+  let versions = null;
+  try { versions = JSON.parse(fs.readFileSync(path.join(current.appDir, 'apps', 'plugin-api', 'versions.json'), 'utf8')); } catch { /* an older build: unknown */ }
+  if (!pluginApiSupported(versions, apiVersion)) throw coded(`v${current.version}에서는 원격 접속을 쓸 수 없어 PC에서만 업데이트할 수 있습니다.`, 'INCOMPATIBLE');
+  if (pendingUpdate !== current || applying) throw coded('이미 업데이트를 설치하는 중입니다.', 'UPDATING');
+  if (Notification.isSupported()) new Notification({ title: '업데이트', body: `원격 기기에서 v${current.version} 업데이트를 시작했습니다.` }).show();
+  await restartNow({ current, window, beforeRestart, remote: true, onFailure: error => { throw error; } });
+}
+
+async function applyPrepared({ current, window, getBusy, beforeRestart, remoteGuard }) {
   const report = await readBusy(getBusy);
   if (report.busy && !(await confirmInterrupt(window, report))) return 'staged';
   if (pendingUpdate !== current || applying) return 'updating';
-  return restartNow({ current, window, beforeRestart });
+  return restartNow({ current, window, beforeRestart, remote: remoteGuard?.() === true });
 }
 
 // ADE_UPDATE_ANSWER ('지금 업데이트|확인', button labels) answers the updater's prompts: native dialogs cannot be clicked by a test
@@ -239,12 +254,31 @@ async function applyPrepared({ current, window, getBusy, beforeRestart }) {
 // for the macOS bundle, so the environment of a user's session cannot point an installed app at a fake release.
 const developmentOptions = !isInstalledBuild({ isPackaged: app.isPackaged, dir: import.meta.dirname, exists: fs.existsSync });
 const answers = developmentOptions ? process.env.ADE_UPDATE_ANSWER?.split('|') ?? [] : [];
+// The update prompts open on the PC. A prompt waits for a click with the one-check lock held, and the PC asked from a phone often has
+// nobody in front of it: a remote update closes them (as if cancelled, `takenOver`) instead of being refused for as long as one is open.
+const openPrompts = new Set();
 const ask = async (window, options) => {
   const auto = options.buttons?.findIndex(label => answers.includes(label)) ?? -1;
-  if (auto < 0) return window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options);
+  if (auto < 0) {
+    const controller = new AbortController(), shown = { ...options, signal: controller.signal };
+    openPrompts.add(controller);
+    try {
+      const result = await (window ? dialog.showMessageBox(window, shown) : dialog.showMessageBox(shown));
+      return controller.signal.aborted ? { ...result, response: options.cancelId ?? result.response, takenOver: true } : result;
+    } finally { openPrompts.delete(controller); }
+  }
   if (window && !window.isDestroyed()) await dialog.showMessageBox(window, { ...options, signal: AbortSignal.timeout(1000) }).catch(() => {});
   return { response: auto, checkboxChecked: false };
 };
+// Closes the PC's open update prompts and waits (a few seconds at most) for the check that opened them to let go of the lock.
+async function closePrompts() {
+  const until = Date.now() + 5000;
+  while (running && openPrompts.size && Date.now() < until) {
+    for (const controller of openPrompts) controller.abort();
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  for (let wait = 0; running && wait < 20; wait++) await new Promise(resolve => setTimeout(resolve, 50));
+}
 const say = (window, options) => ask(window, { buttons: ['확인'], ...options });
 
 // Shown only for "지금 업데이트" when a restart would cut something off. Cancel leaves this version to be asked about again.
@@ -355,7 +389,7 @@ async function newerRelease(repo, asset, beta) {
   return picked && isNewer(picked.version, app.getVersion()) ? picked : null;
 }
 
-async function check({ repo, asset, window, manual, beta, autoDownload, getBusy, getCountdownPosition, beforeRestart }) {
+async function check({ repo, asset, window, manual, beta, auto, getBusy, getCountdownPosition, beforeRestart, remoteGuard }) {
   const upToDate = async () => {
     if (manual) await say(window, { type: 'info', title: '업데이트', message: '최신 버전을 사용 중입니다.', detail: `현재 버전은 ${app.getVersion()}입니다.${beta ? ' (베타 포함)' : ''}` });
     return 'latest';
@@ -376,60 +410,59 @@ async function check({ repo, asset, window, manual, beta, autoDownload, getBusy,
   if (!manual && failures.blocked(version)) return 'error';
   const { file, kind } = await pickPackage(release, asset, version);
   const signature = release.assets.find(asset => asset.name === file.name + '.sig');
-  const prepare = () => prepareUpdate({ version, file, signature, kind, window, autoDownload, manual, getCountdownPosition });
-  if (autoDownload) {
-    const current = await prepare();
-    if (!current) return 'error';
-    try {
-      const report = await readBusy(getBusy);
-      const listed = report.busy ? `\n\n지금 업데이트하면 아래 작업이 중단됩니다.\n${describeReasons(report.reasons)}` : '';
-      const { response } = await ask(window, {
-        type: report.busy ? 'warning' : 'info', buttons: ['종료할 때 업데이트', '지금 업데이트', '나중에'], defaultId: 2, cancelId: 2, title: '업데이트',
-        message: `새 ${label} ${version}을 받아 두었습니다.`,
-        detail: `나중에를 선택하면 현재 실행 중인 앱의 사이드바 하단에서 적용할 수 있습니다.${listed}`,
-      });
-      if (response === 0) current.onQuit = true;
-      if (response === 1) return await applyPrepared({ current, window, getBusy, beforeRestart });
-      return 'staged';
-    } finally {
-      if (pendingUpdate === current && !applying) showPrepared(window);
-    }
-  }
+  const remote = remoteGuard?.() === true;
+  const prepare = quiet => prepareUpdate({ version, file, signature, kind, window, auto: quiet, manual, quiet, getCountdownPosition });
 
-  const report = await readBusy(getBusy), size = `다운로드 크기는 ${mb(file.size || 0)} MB입니다.`, listed = report.busy ? describeReasons(report.reasons) : '';
-  // "나중에" is the default: the prompt can appear while typing, and a stray Enter must not end every session.
-  // Nothing an update would cut off (terminals and chats live on through the restart): updating now is safe, so waiting for the quit is not offered.
-  const buttons = report.busy ? ['종료할 때 업데이트', '지금 업데이트', '나중에'] : ['지금 업데이트', '나중에'];
-  const note = report.busy
-    ? `지금 업데이트하면 아래 작업이 중단됩니다.\n${listed}\n\n종료할 때 업데이트는 지금 받아 두고 앱을 끌 때 설치합니다.`
-    : '지금 업데이트해도 터미널과 채팅 작업은 끊기지 않습니다(무중단 업데이트).';
-  const prompt = {
-    type: report.busy ? 'warning' : 'info', buttons, defaultId: buttons.length - 1, cancelId: buttons.length - 1, title: '업데이트',
-    message: `새 ${label} ${version}을 사용할 수 있습니다.`,
-    detail: `현재 버전은 ${app.getVersion()}입니다. ${size}\n\n${note}`,
-  };
-  const { response: choice } = await ask(window, prompt);
-  if (choice === buttons.length - 1) { declined.add(version); return 'declined'; }
-  const now = buttons[choice] === '지금 업데이트';
-  if (now && report.busy && !(await confirmInterrupt(window, report))) return 'declined';
-  const current = await prepare();
-  if (!current) return 'error';
-  if (!now) {
+  // Automatic update: what "지금 업데이트" does, without asking. A restart never cuts off running work on its own: the downloaded update waits
+  // (sidebar card, and it is installed on quit) until nothing would be interrupted, then the countdown starts.
+  if (auto && !manual) {
+    const current = await prepare(true);
     current.onQuit = true;
-    await say(window, { type: 'info', title: '업데이트', message: `v${version}을 받아 두었습니다.`, detail: '앱을 종료하면 설치되고 다시 실행됩니다. 그 전까지 작업은 계속하면 됩니다.' });
+    showPrepared(window);
+    whenIdle(current, { window, getBusy, beforeRestart, remoteGuard });
     return 'staged';
   }
-  // Work may have started during the download if the user accepted while idle.
+
+  // "나중에" is the default: the prompt can appear while typing, and a stray Enter must not end every session.
+  const { response, takenOver } = await ask(window, {
+    type: 'info', buttons: ['지금 업데이트', '나중에'], defaultId: 1, cancelId: 1, title: '업데이트',
+    message: `새 ${label} ${version}을 사용할 수 있습니다.`,
+    detail: `현재 버전은 ${app.getVersion()}입니다. 다운로드 크기는 ${mb(file.size || 0)} MB입니다.\n\n지금 업데이트를 선택하면 내려받은 뒤 ${COUNTDOWN_MS / 1000}초 뒤에 다시 시작합니다. 터미널과 채팅 작업은 끊기지 않습니다.`,
+  });
+  // Closed by a remote update: nobody said "나중에", so the version is not set aside.
+  if (takenOver) return 'updating';
+  if (response !== 0) { declined.add(version); return 'declined'; }
+  const report = await readBusy(getBusy);
+  if (report.busy && !(await confirmInterrupt(window, report))) return 'declined';
+  const current = await prepare(false);
+  if (!current) return 'error';
+  // Work may have started during the download.
   if (!report.busy) {
     const again = await readBusy(getBusy);
-    if (again.busy && !(await confirmInterrupt(window, again))) { discardPendingUpdate(); return 'declined'; }
+    if (again.busy && !(await confirmInterrupt(window, again))) { current.onQuit = true; showPrepared(window); return 'staged'; }
   }
-  return restartNow({ current, window, beforeRestart });
+  return restartNow({ current, window, beforeRestart, remote });
+}
+
+// Waits without holding the one-check lock (the settings button and "지금 적용" stay usable), then restarts once nothing would be cut off.
+function whenIdle(current, { window, getBusy, beforeRestart, remoteGuard }) {
+  const look = async () => {
+    if (pendingUpdate !== current || applying) return;
+    if (running || startingRestart) { setTimeout(look, IDLE_WAIT_MS).unref?.(); return; }
+    running = true;
+    try {
+      const report = await readBusy(getBusy);
+      if (pendingUpdate !== current || applying) return;
+      if (report.busy) { setTimeout(look, IDLE_WAIT_MS).unref?.(); return; }
+      await restartNow({ current, window, beforeRestart, remote: remoteGuard?.() === true });
+    } finally { running = false; }
+  };
+  setTimeout(look, 1000).unref?.();
 }
 
 function showPrepared(window) {
   const current = pendingUpdate;
-  progressWindow(window).close(current?.autoDownload ? { kind: 'ready', version: current.version, onQuit: current.onQuit } : null);
+  progressWindow(window).close(current ? { kind: 'ready', version: current.version, onQuit: current.onQuit } : null);
 }
 
 function reportUpdateFailure(error) {
@@ -446,7 +479,7 @@ function notifyDownloadFailure(version, error) {
   catch (failure) { console.warn(`업데이트 실패 알림을 띄우지 못했습니다: ${failure instanceof Error ? failure.message : String(failure)}`); }
 }
 
-async function prepareUpdate({ version, file, signature, kind, window, autoDownload, manual, quiet = false, getCountdownPosition }) {
+async function prepareUpdate({ version, file, signature, kind, window, auto, manual, quiet = false, getCountdownPosition }) {
   const progress = progressWindow(window);
   let work;
   try {
@@ -472,7 +505,7 @@ async function prepareUpdate({ version, file, signature, kind, window, autoDownl
     const staged = process.platform === 'darwin' ? await stageMac({ zip, progress }) : await stageWindows({ zip, work, kind });
     progress.close();
     pendingUpdate = {
-      version, autoDownload, onQuit: false, getCountdownPosition, appDir: staged.appDir,
+      version, onQuit: false, getCountdownPosition, appDir: staged.appDir,
       verifyRemoteRestart: staged.verifyRemoteRestart && (() => staged.verifyRemoteRestart(work)),
       discard() { try { staged.discard(); } finally { fs.rmSync(work, { recursive: true, force: true }); } },
       launch: remote => staged.launch({ work, remote }),
@@ -483,8 +516,8 @@ async function prepareUpdate({ version, file, signature, kind, window, autoDownl
     progress.close();
     if (work) fs.rmSync(work, { recursive: true, force: true });
     failures.record(version);
-    if (autoDownload && !manual) {
-      if (!quiet) notifyDownloadFailure(version, error);
+    if (auto && !manual) {
+      notifyDownloadFailure(version, error);
       throw error;
     }
     reportUpdateFailure(error);
@@ -492,37 +525,47 @@ async function prepareUpdate({ version, file, signature, kind, window, autoDownl
   }
 }
 
-const RESTART_DELAY_MS = 10_000;
-async function launchPrepared(current, window, remote) {
+// The countdown before the restart: a see-through number that takes no focus and no clicks, on the PC and on every remote device (they show
+// "이 기기가 업데이트 중입니다" after it until the PC is back).
+const COUNTDOWN_MS = 30_000;
+// The automatic update looks this often whether the work a restart would cut off has ended.
+const IDLE_WAIT_MS = 60_000;
+async function launchPrepared(current, window, remote, countdown = true) {
   const progress = progressWindow(window);
   progress.set('설치를 위해 앱을 다시 시작합니다…');
   await current.launch(remote);
-  if (!current.autoDownload && window && !window.isDestroyed()) {
-    progress.close({ kind: 'countdown', restartAt: Date.now() + RESTART_DELAY_MS, position: current.getCountdownPosition?.() });
-    await new Promise(resolve => setTimeout(resolve, RESTART_DELAY_MS));
-  }
+  if (!countdown) return;
+  progress.close({ kind: 'countdown', version: current.version, restartAt: Date.now() + COUNTDOWN_MS, position: current.getCountdownPosition?.() });
+  await new Promise(resolve => setTimeout(resolve, COUNTDOWN_MS));
 }
 
-// `quitAfterMs` leaves a moment before the quit, for a remote request to get its answer back before the link goes down with the app.
+// `remote`: macOS keeps the previous version until the restarted app has its remote link back (update-mac.js), and first checks that the new
+// bundle can open the saved plugin approvals: on for a request from a remote device and for any update of a PC with remote access running.
 // `onFailure` is the PC's error box; a remote request takes the error back instead (nobody may be at the PC to close a box).
-async function restartNow({ current, window, beforeRestart, remote = false, quitAfterMs = 0, onFailure = reportUpdateFailure }) {
+async function restartNow({ current, window, beforeRestart, remote = false, onFailure = reportUpdateFailure }) {
   startingRestart = true;
   try {
+    if (remote && current.verifyRemoteRestart) {
+      try { await current.verifyRemoteRestart(); }
+      catch { throw coded('새 버전에서 보안 저장소를 열 수 없어 원격 접속을 유지할 수 없습니다. 현재 버전을 계속 실행합니다.', 'SECURE_STORAGE_UNAVAILABLE'); }
+    }
     await launchPrepared(current, window, remote);
     pendingUpdate = null;
     applying = true;
     failures.clear(current.version);
   } catch (error) {
-    if (!current.autoDownload) discardPendingUpdate();
     showPrepared(window);
     failures.record(current.version);
+    startingRestart = false;
     onFailure(error);
     return 'error';
   } finally {
     startingRestart = false;
   }
-  const quit = () => { beforeRestart?.(); app.quit(); };
-  if (quitAfterMs) setTimeout(quit, quitAfterMs); else quit();
+  progressWindow(window).close({ kind: 'restarting', version: current.version });
+  beforeRestart?.();
+  // A moment for the last status to leave over the remote link before it goes down with the app.
+  setTimeout(() => app.quit(), 500);
   return 'updating';
 }
 

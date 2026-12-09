@@ -11,6 +11,8 @@ const keyOf = (projectId, id, hostId = '') => hostId ? `${hostId}\0${projectId}\
 // The receiver's secret tag, when it has one (an old chat started before tags gets the plain header and reads the MCP instructions only).
 const tagOf = to => /^[\w-]{8,64}$/.test(String(to?.busTag ?? '')) ? ` #${to.busTag}` : '';
 const oneLine = (value, max) => String(value ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, max);
+// An error code that is safe to show: capital letters and underscores only. Anything else (a message another PC worded itself) becomes ERROR.
+const errorCode = error => /^[A-Z_]{1,40}$/.test(String(error?.code)) ? error.code : 'ERROR';
 const HISTORY = 30, PUMP_MS = 1500, REMOTE_BACKOFF_MAX_MS = 30_000, QUOTE_BUDGET = 6000; // characters of the user's own words quoted to a receiver, all quoted messages together
 // Messages from one chat to the same chat: at most 4 in 15 s and 8 in 60 s. Replies may chain as long as they like; this only stops a tight loop.
 const RATE = [{ count: 4, ms: 15_000 }, { count: 8, ms: 60_000 }];
@@ -96,7 +98,8 @@ export function formatMessage({ from, to, text, now = Date.now(), pc = '', relat
   ].join('\n');
 }
 
-// `remote` (optional) reaches the other PCs connected through 원격 접속: `list()` -> [{ id, name, scope }], `call(peerId, 'peers' | 'send', input)`. `scope`
+// `remote` (optional) reaches the other PCs connected through 원격 접속: `list()` -> [{ id, name, scope }], `call(peerId, 'peers' | 'send', input)`, and (optional)
+// `known()` -> [{ id, name, scope }], the PCs this one has seen before whether or not they are connected now (list_peers tells them apart from the connected ones). `scope`
 // is 'peer' for a PC connected for messages only. `files` (optional) saves the text files that came with a message from another PC: `save(peer, files)` -> [{ name, path, size }].
 export function createBus({ api, remote = null, files = null, settings = DEFAULTS, now = Date.now, onChange = () => {}, autoPump = true }) {
   let config = cleanSettings(settings);
@@ -126,27 +129,58 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
     if (!self || !AGENTS.includes(self.agent) || !self.chatId || !self.projectId) throw new BusError('This tool only works inside an ADE chat tab (Claude, Codex or Cursor).', 'NOT_A_CHAT');
     if (!config[self.agent]) throw new BusError('The agent bus is turned off for this agent in the ADE plugin settings.', 'AGENT_OFF');
   };
-  // The chats of the PCs that are on in the settings and connected right now. What another PC sends is cut down to plain fields here; it never reaches an agent as it came.
+  // The chats of the PCs that are on in the settings and connected right now, and one diagnosis per PC (`pcs`) that says why a PC shows no chat:
+  // not connected, switched off here or on the other PC, the lookup failed, or how many of its chats were left out and why. What another PC sends is cut down
+  // to plain fields here; it never reaches an agent as it came, and a diagnosis holds only fixed words, counts, and the PC's name and id.
   async function remotePeers() {
-    if (!remote) return [];
-    let pcs;
-    try { pcs = await remote.list(); } catch { return []; }
-    const found = await Promise.all((Array.isArray(pcs) ? pcs : []).filter(pc => PEER_ID.test(String(pc?.id)) && pcEnabled(config, pc.id, pc.scope)).map(async pc => {
+    if (!remote) return { peers: [], pcs: [] };
+    const known = (() => { try { const list = remote.known?.(); return Array.isArray(list) ? list : []; } catch { return []; } })();
+    let connected = [], listError = '';
+    try { const list = await remote.list(); connected = Array.isArray(list) ? list : []; } catch (error) { listError = errorCode(error); }
+    const diagnoses = new Map();
+    for (const pc of connected) if (PEER_ID.test(String(pc?.id))) diagnoses.set(pc.id, { pc, isConnected: true });
+    for (const pc of known) if (PEER_ID.test(String(pc?.id)) && !diagnoses.has(pc.id)) diagnoses.set(pc.id, { pc, isConnected: false });
+    const peers = [];
+    const pcs = await Promise.all([...diagnoses.values()].map(async ({ pc, isConnected }) => {
+      const enabled = pcEnabled(config, pc.id, pc.scope);
+      const base = { id: oneLine(pc.id, 80), pc: oneLine(pc.name, 60) || oneLine(pc.id, 80), ...(pc.scope === 'peer' && { access: 'message-only' }), enabled };
+      if (!enabled) return { ...base, state: 'off', hint: 'Turned off for the agent bus in this PC\'s ADE plugin settings (Settings, Plugins, Agent bus). The user can switch it on there.' };
+      if (!isConnected) {
+        if (listError) return { ...base, state: 'lookup_failed', error: listError, hint: 'ADE could not ask which PCs are connected right now. Try list_peers again.' };
+        return { ...base, state: 'not_connected', hint: 'This PC is known but not connected right now. The user has to connect to it (remote access) first.' };
+      }
       try {
         const list = await remote.call(pc.id, 'peers', {});
-        return (Array.isArray(list) ? list : []).slice(0, 200).filter(item => typeof item?.id === 'string' && typeof item.projectId === 'string' && AGENTS.includes(item.agent) && config[item.agent] === true).map(item => ({
-          id: oneLine(item.id, 128), projectId: oneLine(item.projectId, 128), ...(item.project && { project: oneLine(item.project, 80) }), ...(item.tabId && { tabId: oneLine(item.tabId, 128), ...(item.tabTitle && { tabTitle: oneLine(item.tabTitle, 80) }) }),
-          ...(item.sessionId && { sessionId: oneLine(item.sessionId, 128) }), title: oneLine(item.title, 80), agent: item.agent, status: oneLine(item.status, 20), remote: true, hostId: pc.id, pc: oneLine(pc.name, 60) || pc.id, pcScope: pc.scope === 'peer' ? 'peer' : 'control' }));
-      } catch { return []; }
+        if (!Array.isArray(list)) return { ...base, state: 'lookup_failed', error: 'BAD_REPLY', hint: 'The PC answered in a form this ADE does not understand. Both PCs may need the same ADE version.' };
+        const reasons = {}, skip = reason => { reasons[reason] = (reasons[reason] ?? 0) + 1; };
+        const kept = [];
+        for (const item of list.slice(0, 200)) {
+          if (typeof item?.id !== 'string' || typeof item.projectId !== 'string' || !AGENTS.includes(item.agent)) { skip('invalid_format'); continue; }
+          if (config[item.agent] !== true) { skip('agent_off_in_this_bus_settings'); continue; }
+          kept.push({
+            id: oneLine(item.id, 128), projectId: oneLine(item.projectId, 128), ...(item.project && { project: oneLine(item.project, 80) }), ...(item.tabId && { tabId: oneLine(item.tabId, 128), ...(item.tabTitle && { tabTitle: oneLine(item.tabTitle, 80) }) }),
+            ...(item.sessionId && { sessionId: oneLine(item.sessionId, 128) }), title: oneLine(item.title, 80), agent: item.agent, status: oneLine(item.status, 20), remote: true, hostId: pc.id, pc: oneLine(pc.name, 60) || pc.id, pcScope: pc.scope === 'peer' ? 'peer' : 'control' });
+        }
+        if (list.length > 200) reasons.over_limit = list.length - 200;
+        peers.push(...kept);
+        const excluded = list.length - kept.length;
+        return { ...base, state: 'connected', chats: { returned: list.length, listed: kept.length, excluded, ...(excluded && { reasons }) },
+          ...(!kept.length && { hint: list.length ? 'The PC answered, but every chat it returned was left out here (see reasons). Turn the agent on in this PC\'s agent bus settings.' : 'The PC answered with no chat that takes part: it has no chat open, or the agent bus is off for its agents there.' }) };
+      } catch (error) {
+        const code = errorCode(error);
+        if (code === 'REMOTE_OFF') return { ...base, state: 'off_on_other_pc', hint: 'The other PC has this PC switched off in its own agent bus settings, so it shows no chat. Its user has to switch this PC on there.' };
+        return { ...base, state: 'lookup_failed', error: code, hint: code === 'REMOTE_DISCONNECTED' || code === 'NOT_CONNECTED' ? 'The connection closed while asking. Try list_peers again.' : 'Asking this PC for its chats failed. Try list_peers again; if it keeps failing, the user should check the connection.' };
+      }
     }));
-    return found.flat();
+    return { peers, pcs };
   }
   async function roster(self, { withRemote = true } = {}) {
     const all = await api('chat/peers', { projectId: self.projectId, scope: config.scope });
     const list = Array.isArray(all) ? all : [];
     const me = list.find(peer => peer.id === self.chatId && peer.projectId === self.projectId);
     const others = list.filter(peer => peer !== me && config[peer.agent] === true);
-    return { me: me ?? { id: self.chatId, projectId: self.projectId, agent: self.agent, title: self.scheduler ? String(self.title ?? '') : '' }, others: withRemote ? [...others, ...await remotePeers()] : others };
+    const far = withRemote ? await remotePeers() : { peers: [], pcs: [] };
+    return { me: me ?? { id: self.chatId, projectId: self.projectId, agent: self.agent, title: self.scheduler ? String(self.title ?? '') : '' }, others: [...others, ...far.peers], pcs: far.pcs };
   }
   // The worktree tools work on this PC's own git only. A chat of another PC gets a clear answer instead of "no such chat".
   async function notRemote(self, token, error) {
@@ -211,8 +245,8 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
 
   async function peers(self) {
     checkSelf(self);
-    const { me, others } = await roster(self);
-    return { self: describe(me), peers: others.map(describe) };
+    const { me, others, pcs } = await roster(self);
+    return { self: describe(me), peers: others.map(describe), pcs };
   }
 
   // How long to wait before the next message may go from each sender>target pair (0: now), and the send times still counted.

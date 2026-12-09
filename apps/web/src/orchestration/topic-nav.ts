@@ -1,0 +1,36 @@
+// What the orchestration screen shows, per orchestrator, and what the sidebar needs to list it (7차 시안's left list): the screen is the whole
+// view (전체 보기), one topic with its tab, the project screen or the efficiency screen. The sidebar (OrchestratorList.tsx) and the screen
+// (OrchestrationView.tsx) are apart in the page, so both read and set it here. The screen also hands over the topics it built from the board,
+// so the sidebar lists the same topics in the same order without reading the board a second time.
+import { useSyncExternalStore } from 'react';
+import type { Topic } from './topics';
+
+export type NavTab = 'ov' | 'turn' | 'tk' | 'rs' | 'hi';
+// A topic opened without a tab opens on the one the screen picks for it (TopicView.tsx firstTab), as a click on its card does.
+export type Screen = { kind: 'all' } | { kind: 'topic'; id: string; tab?: NavTab } | { kind: 'proj' } | { kind: 'eff' };
+// What the sidebar lists for an orchestrator: its topics (in the screen's order), how many things wait on the user ("내 차례"), and whether the
+// efficiency numbers carry a warning.
+export type NavFacts = { topics: Topic[]; need: number; effWarn: number; eff: boolean };
+
+const ALL: Screen = { kind: 'all' };
+type State = { screens: Record<string, Screen>; facts: Record<string, NavFacts> };
+let state: State = { screens: {}, facts: {} };
+const listeners = new Set<() => void>();
+const set = (next: State) => { state = next; for (const listener of listeners) listener(); };
+const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+
+export const screenOf = (orchId: string | undefined): Screen => (orchId && state.screens[orchId]) || ALL;
+export const useScreen = (orchId: string | undefined) => useSyncExternalStore(subscribe, () => screenOf(orchId));
+export const useNavFacts = (orchId: string | undefined) => useSyncExternalStore(subscribe, () => (orchId ? state.facts[orchId] : undefined));
+export const go = (orchId: string, screen: Screen) => set({ ...state, screens: { ...state.screens, [orchId]: screen } });
+export const goTab = (orchId: string, tab: NavTab) => { const now = screenOf(orchId); if (now.kind === 'topic') go(orchId, { ...now, tab }); };
+export function publishFacts(orchId: string, facts: NavFacts) {
+  const now = state.facts[orchId];
+  if (now && now.topics === facts.topics && now.need === facts.need && now.effWarn === facts.effWarn && now.eff === facts.eff) return;
+  set({ ...state, facts: { ...state.facts, [orchId]: facts } });
+}
+
+// "내 차례": every thing that waits on the user, as the 시안 counts it: the questions (the inbox's cards, or the topics' lines that ask when that
+// is more), the troubles, and a spending rule that stopped the runners.
+export const needOf = (topics: Topic[], questions: number, stops: number) =>
+  Math.max(questions, topics.reduce((sum, topic) => sum + topic.asks, 0)) + topics.reduce((sum, topic) => sum + topic.problems, 0) + stops;

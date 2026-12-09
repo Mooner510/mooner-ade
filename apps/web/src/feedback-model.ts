@@ -11,7 +11,9 @@ export interface Feedback {
   // While queued, `error` is the last refused attempt's message; after `failed`, why it ended.
   error?: string;
   // Server-side send queue: when it was queued, when it may be tried next (ms epoch), how many tries so far, and how it went out.
-  queuedAt?: number; nextAttemptAt?: number; attempts?: number; via?: 'account' | 'anonymous';
+  queuedAt?: number; nextAttemptAt?: number; attempts?: number;
+  // Set only in the short undo window right after "제출" (ms epoch): until then nothing is sent and the item can be taken back.
+  undoUntil?: number; via?: 'account' | 'anonymous';
   // How far a submitted item has come, from the Hub (docs/FEEDBACK_STATUS.md). Absent until the Hub has answered: the item then just reads "제출됨".
   progress?: FeedbackProgress;
 }
@@ -153,6 +155,8 @@ export function queueEta(item: Pick<Feedback, 'status' | 'nextAttemptAt'>, queue
   const hours = Math.floor(minutes / 60), rest = minutes % 60;
   return `약 ${hours}시간${rest ? ` ${rest}분` : ''} 뒤 전송`;
 }
+// Whole seconds left in the undo window right after submitting (0 when it is over or the item has none).
+export const undoSeconds = (item: Pick<Feedback, 'status' | 'undoUntil'>, now: number) => item.status === 'queued' && item.undoUntil ? Math.max(0, Math.ceil((item.undoUntil - now) / 1000)) : 0;
 // How a submission will be sent, for the confirm dialog and the settings row.
 export function submitModeText(available: FeedbackAvailability | null | undefined): string {
   if (!available?.ok) return available?.reason || '지금은 피드백을 보낼 수 없습니다.';

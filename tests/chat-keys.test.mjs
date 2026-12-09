@@ -174,9 +174,20 @@ test('placeholder by situation, with the user\'s keys and nothing extra when tip
   assert.ok(IDLE_LINES.length >= 3);
   // The orchestrator's conversation: what to say to it, never a shell command or a key.
   const orch = { ...base, orchestrator: true };
-  assert.equal(composerPlaceholder(orch, keys), '무엇을 맡길까요? 여러 가지를 한 번에 적어도 나눠서 맡겨요');
-  assert.ok([1, 2, 3].map(turns => composerPlaceholder({ ...orch, turns }, keys)).every(line => !/[!{<]|셸/.test(line.replace(/"[^"]*"/g, ''))));
-  assert.equal(composerPlaceholder({ ...orch, busy: true }, keys), 'Enter: 지금 끼워 넣기, Tab: 끝난 뒤 보내기, Esc: 중단', 'while it answers, the same keys as any chat');
+  // 7차 시안: one input for everything, sent to the right topic; on a topic's screen it names the topic; narrow, the short line.
+  assert.equal(composerPlaceholder(orch, keys), '새 일이든 추가 지시든 그냥 쓰세요. 알아서 맞는 대주제로 보내요');
+  assert.equal(composerPlaceholder({ ...orch, oneLine: true }, keys), '새 일이든 추가 지시든 그냥 쓰세요');
+  assert.equal(composerPlaceholder({ ...orch, topic: 'UI 재설계' }, keys), '「UI 재설계」 화면이에요. 새 일이든 이 얘기든 그냥 쓰세요');
+  assert.equal(composerPlaceholder({ ...orch, topic: 'UI 재설계', oneLine: true }, keys), '그냥 쓰면 알아서 맞는 곳으로 가요');
+  assert.ok([1, 2, 3].map(turns => composerPlaceholder({ ...orch, turns }, keys)).every(line => !/[!{<]|셸/.test(line)));
+  // While it works its one turn: where a new message goes, in the user's words (the same keys as any chat, Enter steers and Tab waits).
+  assert.equal(composerPlaceholder({ ...orch, busy: true }, keys), 'Enter: 지금 턴에 반영, Tab: 턴이 끝나면 보냄, Esc: 중단');
+  assert.equal(composerPlaceholder({ ...orch, busy: true, modSend: true }, keys), 'Cmd/Ctrl+Enter: 지금 턴에 반영, Tab: 턴이 끝나면 보냄, Esc: 중단');
+  assert.equal(composerPlaceholder({ ...orch, busy: true, oneLine: true }, keys), '일하는 중, Enter: 지금 반영, Tab: 끝난 뒤');
+  assert.equal(composerPlaceholder({ ...orch, busy: true, noKeyboard: true }, keys), '일하는 중, 보내면 지금 턴에 반영돼요');
+  assert.equal(composerPlaceholder({ ...orch, busy: true, foldIn: false, agent: 'codex' }, keys), '턴이 끝나면 순서대로 보내요');
+  assert.equal(composerPlaceholder({ ...orch, busy: true, foldIn: false, agent: 'cursor' }, keys), 'Enter: 응답을 끊고 바로 보내기, Tab: 끝난 뒤 보내기, Esc: 중단', 'Cursor cannot fold a line in: unchanged');
+  assert.ok(composerPlaceholder({ ...orch, busy: true, stash: true }, keys).startsWith('보관된 입력'), 'a stash still shows first');
   // No keyboard (the phone): no key names in any situation, and the feature lines (all keys) are not shown.
   const phone = { ...base, noKeyboard: true };
   for (const input of [phone, { ...phone, busy: true }, { ...phone, busy: true, foldIn: false, agent: 'cursor' }, { ...phone, stash: true }, { ...phone, turns: 2 }])
@@ -237,4 +248,29 @@ test('a lone Ctrl/Shift/Alt/Meta press never runs an unbound chat key (it used t
     assert.equal(action(event), null, name);
   }
   assert.equal(matches('', key('a')), false);
+});
+
+test('the send queue and a waiting steer say when the message goes out; the orchestrator\'s wording differs from a chat\'s', async t => {
+  const { sendQueueLabel, steerLabel } = await load(t);
+  assert.equal(sendQueueLabel([{}, {}]), 'Follow-up 2개, 현재 응답이 끝나면 순서대로 전송');
+  assert.equal(sendQueueLabel([{ now: true }]), '응답을 끊고 바로 보냅니다');
+  assert.equal(sendQueueLabel([{ now: true }, {}]), '응답을 끊고 보낼 메시지 1개, 그 뒤 Follow-up 1개');
+  assert.equal(sendQueueLabel([{}, {}, {}], true), '턴이 끝나면 보냄 (대기 3건)');
+  assert.equal(sendQueueLabel([{ now: true }], true), '응답을 끊고 바로 보냅니다');
+  assert.equal(sendQueueLabel([{ now: true }, {}, {}], true), '응답을 끊고 보낼 메시지 1건, 턴이 끝나면 보낼 메시지 2건');
+  assert.ok(![[{}], [{ now: true }, {}]].some(queue => /Follow-up|스티어링|·/.test(sendQueueLabel(queue, true))));
+  assert.equal(steerLabel(true), '스티어링, ↑ 수정, Esc 바로 보내기');
+  assert.equal(steerLabel(false), '스티어링, 반영 대기 중');
+  assert.equal(steerLabel(true, true), '지금 턴에 반영 대기 중, ↑ 수정, Esc 바로 보내기');
+  assert.equal(steerLabel(false, true), '지금 턴에 반영 대기 중');
+});
+
+test('the orchestrator pane gets the same send queue, steer line and placeholder as a chat, only worded for it', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const pane = await readFile(new URL('../apps/web/src/ChatPane.tsx', import.meta.url), 'utf8');
+  assert.match(pane, /sendQueueLabel\(queue, embed === 'orchestrator'\)/);
+  assert.match(pane, /steerLabel\(caps\?\.cancelSteer !== false, embed === 'orchestrator'\)/);
+  assert.match(pane, /orchestrator: embed === 'orchestrator', topic: orchDock\?\.topic \}, keyName\)/);
+  const view = await readFile(new URL('../apps/web/src/orchestration/OrchestrationView.tsx', import.meta.url), 'utf8');
+  assert.match(view, /<ChatPane embed="orchestrator"/);
 });

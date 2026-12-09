@@ -58,3 +58,13 @@ test('a short name for the Command', () => {
   assert.equal(repeatName('CI=1 pnpm test'), 'pnpm test');
   assert.equal(repeatName('cd web && make build'), 'make build');
 });
+
+test('a heredoc body and script fragments are not commands: `done`, `c.clear()` and `EOF` never get offered', () => {
+  const script = `node - <<'EOF'\nconst c = await connect();\nc.clear()\ndone\nEOF\nfor f in a b; do\n  ./check.sh $f\ndone`;
+  assert.deepEqual(splitCommand(script), ["node - <<'EOF'", 'for f in a b', 'do', './check.sh $f', 'done']);
+  for (const part of ["node - <<'EOF'", 'cat <<-EOF', 'done', 'fi', 'EOF', 'c.clear()', 'then', '}']) assert.equal(repeatable(part), '', part);
+  assert.equal(splitCommand('cat <<<"a b" && ./check.sh').length, 2);
+  const results = {}, slow = { content: 'ok', isError: false, ms: 12_000 };
+  const items = [1, 2, 3].map(() => { const item = bash(script); results[item.blocks[0].id] = slow; return item; });
+  assert.deepEqual(repeatedCommands(items, results).map(item => item.command), ['./check.sh $f']);
+});

@@ -37,6 +37,12 @@ test('a drawn steer gives way to the queued one with the same client id, or to a
   assert.equal(other.items.at(-1).fresh, false);
 });
 
+test('a queued steer that arrives without the client id still replaces the drawn one', () => {
+  let view = reduce(live(), { kind: 'pending', action: 'steer', id: 'c1', text: 'more' });
+  view = reduce(view, { seq: 1, kind: 'steer', phase: 'queued', uuid: 'u1', text: 'more' });
+  assert.deepEqual(view.steers.map(item => [item.uuid, item.pending]), [['u1', undefined]]);
+});
+
 test('/clear draws its divider at once and the server divider takes its place', () => {
   let view = reduce(live(), { seq: 1, kind: 'user', text: 'a' });
   view = reduce(view, { kind: 'pending', action: 'clear', id: 'r1' });
@@ -52,4 +58,10 @@ test('a Codex sandbox and network pick shows at once and settles on the server s
   assert.deepEqual([withOptimistic(state, patch).sandbox, withOptimistic(state, patch).network], ['workspace-write', true]);
   assert.equal(optimisticSettled(state, patch, 'network'), false);
   assert.equal(optimisticSettled({ ...state, network: true }, patch, 'network'), true);
+});
+
+test('a queued steer with a different client id does not remove a same-text pending steer', () => {
+  let view = reduce(live(), { kind: 'pending', action: 'steer', id: 'local-a', text: 'continue' });
+  view = reduce(view, { seq: 1, kind: 'steer', phase: 'queued', uuid: 'server-b', clientMessageId: 'remote-b', text: 'continue' });
+  assert.deepEqual(view.steers.map(item => [item.uuid, item.pending]), [['local-a', true], ['server-b', undefined]]);
 });

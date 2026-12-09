@@ -187,7 +187,7 @@ test('a project\'s notes: runners add, an orchestrator rewrites, a new runner is
 
   // The window: the user reads and edits them, for this orchestrator's projects.
   await r.route('orch/project/notes', { id: r.entry.id, project: r.allowed, notes: '사용자가 고친 메모' });
-  assert.deepEqual(await r.route('orch/project', { id: r.entry.id, project: r.allowed }), { root: r.allowed, notes: '사용자가 고친 메모\n', worktree: 'auto' });
+  assert.deepEqual(await r.route('orch/project', { id: r.entry.id, project: r.allowed }), { root: r.allowed, notes: '사용자가 고친 메모\n', worktree: 'auto', contextMode: 'inherit' });
   await assert.rejects(r.route('orch/project/notes', { id: r.entry.id, project: r.other, notes: 'x' }), { code: 'NOT_FOUND' });
   await assert.rejects(r.route('orch/project', { id: r.entry.id, project: r.allowed }, 'some-plugin'), { code: 'FORBIDDEN' }, 'never through a plugin\'s session');
   const board = await r.ledger.board(r.entry.id);

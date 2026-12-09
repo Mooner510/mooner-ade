@@ -441,13 +441,13 @@ body.resizing .right-panel { transition: none; }
 .group-actions { display: flex; padding: 0 4px; flex-shrink: 0; }
 .group-actions button { color: var(--muted); padding: 2px 6px; }
 .editor { flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
-.md-file-view { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
-.md-file-modes { position: absolute; top: 6px; right: 18px; z-index: 5; display: flex; gap: 1px; padding: 2px; border: 1px solid var(--border); border-radius: 7px; background: var(--raised); opacity: .4; transition: opacity .15s; }
-.md-file-modes:is(:hover, :focus-within) { opacity: 1; }
-.md-file-modes button { padding: 1px 8px; border-radius: 5px; color: var(--muted); font-size: 11.5px; }
-.md-file-modes button[aria-pressed=true] { color: var(--fg); background: var(--selected); }
-.md-file-edit { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
-.md-file-edit[hidden] { display: none; }
+.file-preview-editor { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.file-preview-modes { position: absolute; top: 6px; right: 18px; z-index: 5; display: flex; gap: 1px; padding: 2px; border: 1px solid var(--border); border-radius: 7px; background: var(--raised); opacity: .4; transition: opacity .15s; }
+.file-preview-modes:is(:hover, :focus-within) { opacity: 1; }
+.file-preview-modes button { padding: 1px 8px; border-radius: 5px; color: var(--muted); font-size: 11.5px; }
+.file-preview-modes button[aria-pressed=true] { color: var(--fg); background: var(--selected); }
+.file-preview-source { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.file-preview-source[hidden] { display: none; }
 .md-file-preview { flex: 1; min-height: 0; overflow: auto; padding: 34px 24px 16px; }
 .media-viewer { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .media-stage { flex: 1; min-height: 0; display: flex; overflow: auto; padding: 16px; background: repeating-conic-gradient(color-mix(in srgb, var(--fg) 6%, transparent) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
@@ -697,9 +697,18 @@ body.resizing .shell { transition: none; }
   animation: update-countdown-tick .25s ease-out;
 }
 @keyframes update-countdown-tick { from { opacity: .55; transform: scale(.88); } }
+/* A remote device while the PC restarts into its new version (AppUpdate.tsx UpdatingScreen): covers the screen until the PC is back. */
+.update-restarting {
+  position: fixed; inset: 0; z-index: 2147483000; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 24px;
+  background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(6px); color: var(--fg); text-align: center;
+}
+.update-restarting > b { font-size: 16px; }
+.update-restarting > span:last-child { color: var(--muted); font-size: 13px; max-width: 320px; }
+.update-restarting-spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); animation: update-restarting-spin .9s linear infinite; }
+@keyframes update-restarting-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
   .sidebar-update-track > div { transition: none; }
-  .sidebar-update-track:not([aria-valuenow]) > div, .update-countdown-number { animation: none; }
+  .sidebar-update-track:not([aria-valuenow]) > div, .update-countdown-number, .update-restarting-spinner { animation: none; }
 }
 .app-version { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; user-select: text; }
 .app-version.beta { color: var(--beta); }
@@ -1421,6 +1430,7 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .status-left .readiness > div { right: auto; left: 10px; }
 
 @keyframes spin { to { rotate: 360deg; } }
+@keyframes chat-spin-rotate { to { transform: rotate(360deg); } }
 /* Usage detail popover (click on a usage item). */
 .usage-detail { inset: auto; margin: 0; padding: 10px 12px; width: 280px; max-width: calc(100vw - 16px); z-index: 30; white-space: normal; color: var(--fg); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px #0005; font-size: 12px; overflow-y: auto; overscroll-behavior: contain; animation: pop-in .12s var(--ease-out); }
 :root[data-scheme=light] .usage-detail { box-shadow: 0 4px 16px #0000001f; }
@@ -1894,8 +1904,9 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 /* A long label ellipsizes before the spinner or the timer is squeezed. */
 .chat-working .chat-spin { flex: none; }
 .chat-working-label { flex: 0 1 auto; }
-.chat-working.deep .chat-spin { border-color: color-mix(in srgb, currentColor 18%, transparent); border-top-color: currentColor; border-right-color: currentColor; }
-.chat-spin { display: inline-block; box-sizing: border-box; width: 13px; height: 13px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--agent) 18%, transparent); border-top-color: var(--agent); border-right-color: var(--agent); animation: spin .8s linear infinite; }
+.chat-working.deep .chat-spin { --spin: currentColor; }
+/* A conic ring, not four borders: at 13px the border mitres leave a flat gap, so the mark next to a running command does not read as a circle. The mask is on this 13px box only (a mask on a scrolling ancestor repaints the window; docs/perf/FRAME_COST.md). */
+.chat-spin { --spin: var(--agent); --spin-stroke: 2px; display: inline-block; box-sizing: border-box; flex: none; align-self: center; width: 13px; height: 13px; border: 0; border-radius: 50%; background: conic-gradient(from -30deg, var(--spin) 0deg 110deg, color-mix(in srgb, var(--spin) 18%, transparent) 110deg 360deg); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - var(--spin-stroke)), #000 calc(100% - var(--spin-stroke) + .5px)); mask: radial-gradient(farthest-side, transparent calc(100% - var(--spin-stroke)), #000 calc(100% - var(--spin-stroke) + .5px)); animation: chat-spin-rotate .8s linear infinite; }
 /* A tool call is a line of its own, not a box: a coloured icon, the tool's name in bold and a muted monospaced summary set it apart from the
    answer text; hovering lights the line. Opened, its input and output hang under it along a thin rule from the icon. */
 .chat-tool { border-radius: 6px; }
@@ -2104,13 +2115,6 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-q-tabs button[aria-selected="true"] .chat-q-step { background: var(--agent); color: var(--bg); }
 .chat-q-tabs button[data-answered] .chat-q-step { background: color-mix(in srgb, var(--add) 22%, transparent); color: var(--add); }
 .chat-q-tabs + .chat-q { padding-top: 12px; animation: chat-q-in .26s var(--ease) both; }
-.chat-q-readonly.answered ul { list-style: none; padding-left: 0; gap: 3px; }
-.chat-q-readonly.answered li { display: flex; align-items: baseline; gap: 8px; padding: 4px 10px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); }
-.chat-q-readonly.answered li small { margin-left: 0; }
-.chat-q-readonly.answered li.on { border-color: var(--agent); background: color-mix(in srgb, var(--agent) 12%, var(--raised)); color: var(--fg); }
-.chat-q-readonly.answered li.on small { color: var(--muted); }
-.chat-q-pick { flex: none; align-self: center; display: inline-grid; place-items: center; width: 15px; height: 15px; border: 2px solid var(--border-strong, var(--muted)); border-radius: 50%; }
-.chat-q-readonly.answered li.on .chat-q-pick { border-color: var(--agent); background: var(--agent); color: var(--bg); }
 @keyframes chat-q-in { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .chat-q-tabs + .chat-q { animation: none; } }
 .chat-question footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); }
@@ -2118,10 +2122,12 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-q-readonly { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 2px 2px 0; overflow-wrap: anywhere; }
 .chat-q-readonly p { margin: 0 0 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .chat-q-readonly ul { margin: 0; padding-left: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
-.chat-q-readonly li small { margin-left: 6px; }
+/* An option is two lines, as in the live question: the label, then its description under it (never side by side, which squeezed the label into a narrow column). */
+.chat-q-readonly li > b, .chat-q-readonly li > small { display: block; margin-left: 0; }
 .chat-q-readonly.answered ul { list-style: none; padding-left: 0; gap: 3px; }
-.chat-q-readonly.answered li { display: flex; align-items: baseline; gap: 8px; padding: 4px 10px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); }
-.chat-q-readonly.answered li small { margin-left: 0; }
+.chat-q-readonly.answered li { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-items: center; padding: 4px 10px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); }
+.chat-q-readonly.answered li > .chat-q-pick { grid-row: 1 / span 2; }
+.chat-q-readonly.answered li > b, .chat-q-readonly.answered li > small { grid-column: 2; }
 .chat-q-readonly.answered li.on { border-color: var(--agent); background: color-mix(in srgb, var(--agent) 12%, var(--raised)); color: var(--fg); }
 .chat-q-readonly.answered li.on small { color: var(--muted); }
 .chat-q-pick { flex: none; align-self: center; display: inline-grid; place-items: center; width: 15px; height: 15px; border: 2px solid var(--border-strong, var(--muted)); border-radius: 50%; }
@@ -2170,13 +2176,20 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-shrinking { display: inline-flex; align-items: center; gap: 8px; padding: 4px 2px; font-size: 12px; color: var(--muted); }
 .chat-attachments .chat-attachment-remove:hover { background: var(--raised); color: var(--fg); }
 .chat-attachments .chat-attachment-remove .icon { font-size: 12px !important; line-height: 1; }
-dialog.image-modal { padding: 0; border: 0; background: transparent; box-shadow: none; max-width: calc(100vw - 48px); max-height: calc(100dvh - 2 * max(24px, calc(var(--win-top) + 4px))); overflow: visible; }
-dialog.image-modal img { display: block; max-width: calc(100vw - 48px); max-height: calc(100dvh - 2 * max(24px, calc(var(--win-top) + 4px))); border-radius: 8px; cursor: zoom-out; user-select: none; }
+dialog.image-modal { --image-gutter: 24px; padding: 0; border: 0; background: transparent; box-shadow: none; max-width: calc(100vw - 2 * var(--image-gutter)); max-height: calc(100dvh - 2 * max(24px, calc(var(--win-top) + 4px))); overflow: visible; }
+dialog.image-modal img { display: block; max-width: calc(100vw - 2 * var(--image-gutter)); max-height: calc(100dvh - 2 * max(24px, calc(var(--win-top) + 4px))); border-radius: 8px; cursor: zoom-out; user-select: none; }
 /* The zoomed picture is clipped to its original box, so it never covers the close button or the dialog around it. */
-dialog.image-modal .image-zoom { display: block; overflow: hidden; border-radius: 8px; touch-action: none; }
+dialog.image-modal .image-zoom { display: block; border-radius: 8px; touch-action: none; }
 dialog.image-modal .image-zoom[data-zoomed] img { cursor: grab; }
 dialog.image-modal .image-zoom[data-zoomed]:active img { cursor: grabbing; }
 dialog.image-modal .icon-btn { position: absolute; top: 8px; right: 8px; background: var(--overlay); border: 1px solid var(--border-strong); }
+dialog.image-gallery { --image-gutter: clamp(54px, 9vw, 76px); }
+.image-gallery-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.image-gallery-nav { position: fixed; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--overlay); color: var(--fg); box-shadow: var(--shadow); cursor: pointer; }
+.image-gallery-nav.previous { left: clamp(6px, calc(9vw - 48px), 24px); }
+.image-gallery-nav.next { right: clamp(6px, calc(9vw - 48px), 24px); }
+.image-gallery-nav:not([aria-disabled="true"]):hover { background: var(--raised); }
+.image-gallery-nav[aria-disabled="true"] { opacity: .45; cursor: default; }
 .chat-commands { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); margin: 0; padding: 4px; list-style: none; max-height: min(240px, var(--list-room, 240px)); overflow-y: auto; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--overlay); box-shadow: var(--shadow); z-index: 20; }
 .chat-commands button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border-radius: 6px; text-align: left; color: var(--fg); }
 .chat-commands li[aria-selected="true"] button, .chat-commands button:hover { background: var(--selected); }
@@ -2318,6 +2331,7 @@ dialog.image-modal .image-modal-original:disabled { cursor: default; color: var(
 .md-table [data-prose] { min-width: 12rem; } /* a column of sentences must not be squeezed to a few characters by a neighbour's long URL or path: the table scrolls sideways instead */
 .md-table.wide table { width: max-content; min-width: 100%; }
 .md-table.wide th, .md-table.wide td { max-width: 22rem; }
+.md-table .md-media { max-width: min(100%, 22rem); }
 .md-table td a, .md-table td code { overflow-wrap: anywhere; } /* 긴 URL·경로만 강제로 자른다. 일반 단어는 통째로 둬 열이 많으면 가로 스크롤 */
 .md-table tr:last-child th, .md-table tr:last-child td { border-bottom: 0; }
 .md-table th:last-child, .md-table td:last-child { border-right: 0; }
@@ -2649,7 +2663,7 @@ button.chat-chip:hover { background: var(--hover); }
 .chat-send.stop:not(:disabled)::before { animation: chat-breathe 1.6s ease-in-out infinite; }
 .chat-chip { transition: transform .3s var(--spring), background .15s; }
 button.chat-chip:hover { transform: translateY(-1px); }
-.chat-spin { transition: border-color .4s; }
+.chat-spin { transition: background-color .4s; }
 /* With the window in the background (another app or a game in front) the endless loops pause until it is focused again (data-blurred, main.tsx;
    the working comets stop there too). Each running loop keeps the window drawing frames; entrance animations are not listed, they end on their own. */
 :root[data-blurred] :is(.chat-spin, .look-bundle-head i, .plugin-spinner, .usage-detail .icon, .feedback-spinner, .feedback-progress-bar, .feedback-empty-mark, .feedback-card.drafting, .feedback-dot::after, .feedback-status::before, .feedback-ai-btn .icon, .look-caret, .effort-wrap *),
@@ -3027,7 +3041,9 @@ dialog.plan-modal footer { border-top: 1px solid var(--border); } .plan-actions 
 .chat-agent-state:has(> .stop-task), .chat-tool-state:has(> .stop-task) { position: relative; align-items: center; }
 .chat-agent-state > .stop-task ~ .chat-spin, .chat-tool-state > .stop-task ~ .chat-spin { transition: opacity .12s; }
 :is(.chat-agent-card, .chat-agents li button, .chat-tool-head):is(:hover, :focus-visible) .stop-task ~ .chat-spin, .stop-task:focus-visible ~ .chat-spin { opacity: 0; }
-.chat-agent-state > .stop-task, .chat-tool-state > .stop-task { position: absolute; top: 50%; left: 50%; translate: -50% -50%; pointer-events: none; }
+/* z-index: the spinner animates and is masked, so it is its own stacking context and, coming later in the DOM, paints (and takes the click) above the ■ unless the ■ is lifted. */
+.chat-agent-state > .stop-task, .chat-tool-state > .stop-task { position: absolute; z-index: 1; top: 50%; left: 50%; translate: -50% -50%; pointer-events: none; }
+.chat-agent-state > .stop-task ~ .chat-spin, .chat-tool-state > .stop-task ~ .chat-spin { pointer-events: none; }
 :is(.chat-agent-card, .chat-agents li button, .chat-tool-head):is(:hover, :focus-visible) .stop-task { pointer-events: auto; }
 .stop-task { display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; width: 18px; height: 18px; border-radius: 50%; cursor: pointer; color: color-mix(in srgb, var(--error) 85%, var(--fg)); border: 1.5px solid color-mix(in srgb, var(--error) 55%, transparent); opacity: 0; transition: opacity .12s, color .12s, border-color .12s, background-color .12s; }
 .stop-task::before { content: ''; width: 6px; height: 6px; border-radius: 1.5px; background: currentColor; }
@@ -3302,8 +3318,8 @@ dialog.feedback-annotate[open] { max-height: calc(100dvh - 2 * max(16px, calc(va
 
 /* feedback inbox on the no-project screen */
 .welcome-feedback-button { position: fixed; top: 8px; right: calc(12px + var(--win-edge)); z-index: 21; -webkit-app-region: no-drag; app-region: no-drag; }
-.welcome > .welcome-feedback { position: fixed; z-index: 20; top: 48px; bottom: 6px; right: 6px; width: min(480px, 92%); display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: var(--bg); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--shadow); }
-.welcome > .welcome-feedback.wide { width: calc(100% - 12px); }
+:is(.welcome, .orch) .welcome-feedback { position: fixed; z-index: 20; top: 48px; bottom: 6px; right: 6px; width: min(480px, 92%); display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: var(--bg); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--shadow); }
+:is(.welcome, .orch) .welcome-feedback.wide { width: calc(100% - 12px); }
 /* The one tooltip (tooltip.ts): replaces the browser's title tooltip everywhere and the data-tip of IconButton. Top layer, so above dialogs and never clipped; :popover-open beats the default popover box. */
 .icon-btn { position: relative; }
 .app-tooltip:popover-open { position: fixed; inset: auto; margin: 0; z-index: 100; width: max-content; max-width: min(320px, calc(100vw - 12px)); padding: 4px 8px; overflow: visible; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--overlay); color: var(--fg); box-shadow: 0 4px 14px rgba(0, 0, 0, .25); font-size: 11.5px; font-weight: 400; line-height: 1.4; text-align: left; white-space: pre-line; word-break: keep-all; overflow-wrap: anywhere; pointer-events: none; animation: tooltip-in .08s ease-out; }
@@ -3824,7 +3840,7 @@ textarea.git-message { font: 12.5px var(--mono); resize: vertical; white-space: 
 .bg-tip-art::before { content: ''; position: absolute; inset: 8px; border: 2px solid var(--border-strong); border-radius: 8px; border-top-width: 14px; }
 .bg-tip-art > i { position: absolute; top: 12px; width: 4px; height: 4px; border-radius: 50%; background: var(--faint); left: 16px; }
 .bg-tip-art > i + i { left: 24px; }
-.bg-tip-art .chat-spin { --agent: var(--accent); position: relative; width: 40px; height: 40px; border-width: 6px; animation-play-state: running; }
+.bg-tip-art .chat-spin { --spin: var(--accent); --spin-stroke: 6px; position: relative; width: 40px; height: 40px; animation-play-state: running; }
 .bg-tip-art > b { position: relative; display: flex; gap: 6px; }
 .bg-tip-art > b u { width: 7px; height: 22px; border-radius: 2px; background: var(--muted); }
 /* The image lightbox close button sits on the picture, not on the empty dialog around it. */

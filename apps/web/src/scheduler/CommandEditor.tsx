@@ -12,7 +12,7 @@ import { Group, Row } from '../settings-rows';
 import { Dropdown, Modal } from '../views';
 import { useMobile } from '../mobile';
 import { blankWorkflow, WorkflowEditor, WorkflowGraph } from './WorkflowEditor';
-import { KIND_ICON, KIND_LABEL, schedCall, useScheduler, type AdeStep, type Command, type Notice, type SchedAgent, type SchedKind, type Script } from './store';
+import { KIND_ICON, KIND_LABEL, callableCommands, flattenCommands, schedCall, useScheduler, type AdeStep, type Command, type Notice, type SchedAgent, type SchedKind, type Script } from './store';
 
 type Draft = Omit<Command, 'id' | 'createdBy' | 'createdAt' | 'updatedAt' | 'order'> & { id?: string };
 const KINDS: SchedKind[] = ['shell', 'service', 'ade', 'chat', 'workflow'];
@@ -27,7 +27,7 @@ export function blankCommand(kind: SchedKind, root?: string): Draft {
   if (kind === 'service') return { ...base, service: { ...script(), timeoutSec: 0, multi: false, restart: { on: false, delaySec: 5, max: 5 }, on: notice(), off: notice() } };
   if (kind === 'ade') return { ...base, once: { concurrent: false, cooldownSec: 0 }, ade: { project: '', steps: [{ server: 'ade_control', tool: 'ade_notify', args: { message: '' }, waitMs: 0, onFail: 'stop' }] } };
   if (kind === 'workflow') return { ...base, once: { concurrent: false, cooldownSec: 0 }, workflow: blankWorkflow() };
-  return { ...base, once: { concurrent: false, cooldownSec: 0 }, chat: { agent: 'claude', model: '', effort: '', mode: 'auto', account: '', folder: root ? '' : '', worktree: false, prompt: '', session: 'new', waitMin: 30, timeoutMin: 0 } };
+  return { ...base, once: { concurrent: false, cooldownSec: 0 }, chat: { agent: 'claude', model: '', effort: '', mode: 'auto', account: '', folder: root ? '' : '', worktree: false, prompt: '', session: 'new', noSubagents: false, waitMin: 30, timeoutMin: 0 } };
 }
 const KNOWN_TOOLS: Record<string, string[]> = {
   ade_control: ['ade_state', 'ade_command', 'ade_open', 'ade_open_file', 'ade_focus', 'ade_notify', 'ade_settings_get', 'ade_settings_set', 'ade_update_check'],
@@ -167,27 +167,42 @@ function ChatFields({ value, onChange, global }: { value: NonNullable<Command['c
     <Row title="폴더" hint={global ? '전역 Command는 꼭 정해야 합니다.' : '비우면 프로젝트 폴더'}><FolderField label="채팅 폴더" value={value.folder} placeholder={global ? '폴더를 고르세요' : '프로젝트 폴더'} onChange={folder => onChange({ ...value, folder })} /></Row>
     <Row title="워크트리에서 실행"><Switch label="워크트리에서 실행" checked={value.worktree} onChange={worktree => onChange({ ...value, worktree })} /></Row>
     <Row title="채팅"><Dropdown label="채팅" value={value.session} options={[{ value: 'new', label: '매번 새 채팅', hint: '끝나면 닫고 기록만 남깁니다' }, { value: 'reuse', label: '같은 채팅 이어 쓰기' }]} onChange={session => onChange({ ...value, session: session as typeof value.session })} /></Row>
+    <Row title="하위 에이전트 금지" hint="하위 에이전트와 백그라운드 작업을 쓰지 말고 이 턴 안에서 끝내라고 프롬프트에 덧붙입니다."><Switch label="하위 에이전트 금지" checked={value.noSubagents === true} onChange={noSubagents => onChange({ ...value, noSubagents })} /></Row>
     <textarea className="sched-code" aria-label="프롬프트" rows={5} value={value.prompt} placeholder="AI 에이전트에게 보낼 프롬프트" onChange={event => onChange({ ...value, prompt: event.target.value })} />
+    <p className="setting-note">만든 파일은 답에 한 줄씩 ADE_ARTIFACT: 절대 경로로 적으면 실행 기록에 붙습니다.</p>
     <Row title="응답 대기" hint="승인이나 질문이 뜨면 알리고 이만큼 기다린 뒤 멈춥니다."><Num label="응답 대기" value={value.waitMin} min={1} max={1440} unit="분" onChange={waitMin => onChange({ ...value, waitMin })} /></Row>
     <Row title="제한 시간" hint="0이면 제한하지 않습니다"><Num label="AI 채팅 제한 시간" value={value.timeoutMin} max={1440} unit="분" onChange={timeoutMin => onChange({ ...value, timeoutMin })} /></Row>
   </>;
 }
 
+// Where a stored Command sits: the top list or inside another Command. Not into itself, its own sub-commands, or past the depth limit.
+const MAX_DEPTH = 8;
+function PlaceField({ command, value, onChange }: { command: Command; value: string; onChange(parentId: string): void }) {
+  const tree = useScheduler(false).state?.commands ?? [], flat = flattenCommands(tree);
+  const own = flattenCommands([command]), inside = new Set(own.map(item => item.command.id)), height = Math.max(...own.map(item => item.depth));
+  const options = [{ value: '', label: '맨 위' }, ...flat.filter(item => !inside.has(item.command.id) && item.depth + 1 + height < MAX_DEPTH).map(item => ({ value: item.command.id, label: `${'  '.repeat(item.depth)}${item.command.name}` }))];
+  return <Row title="위치" hint="맨 위 목록이나 다른 Command 안. 안에 둔 하위 Command도 함께 옮깁니다."><Dropdown label="위치" value={value} options={options} onChange={onChange} /></Row>;
+}
+
 // The graph is edited in its own full-window editor; the form shows it small, with how big it is.
-function WorkflowFields({ draft, onChange }: { draft: Draft; onChange(workflow: NonNullable<Command['workflow']>): void }) {
-  const [open, setOpen] = useState(false), mobile = useMobile(), commands = useScheduler(false).state?.commands ?? [];
+function WorkflowFields({ draft, parentId, onChange }: { draft: Draft; parentId?: string; onChange(workflow: NonNullable<Command['workflow']>): void }) {
+  const [open, setOpen] = useState(false), mobile = useMobile(), tree = useScheduler(false).state?.commands ?? [];
+  const commands = flattenCommands(tree).map(item => item.command);
+  const callable = new Set(callableCommands(tree, { id: draft.id, parentId }).map(item => item.id));
   const flow = draft.workflow!, steps = flow.nodes.filter(node => node.type === 'command').length;
   return <>
     <Row title="그래프" hint={`노드 ${flow.nodes.length}개, 단계 ${steps}개, 연결 ${flow.edges.length}개`}>{mobile ? <small className="sched-empty">그래프는 PC에서 고칩니다.</small> : <button type="button" className="set-btn" onClick={() => setOpen(true)}><Icon name="edit" size={13} />그래프 편집</button>}</Row>
     <WorkflowGraph workflow={flow} commands={commands} height={220} />
-    {open && <WorkflowEditor workflow={flow} commands={commands} self={draft.id} name={draft.name || '새 워크플로'} onClose={() => setOpen(false)} onDone={workflow => { onChange(workflow); setOpen(false); }} />}
+    {open && <WorkflowEditor workflow={flow} commands={commands} callable={callable} self={draft.id} name={draft.name || '새 워크플로'} onClose={() => setOpen(false)} onDone={workflow => { onChange(workflow); setOpen(false); }} />}
   </>;
 }
 
-type Props = { command: Command | null; kind?: SchedKind; projects: string[]; defaultRoot?: string; onClose(): void; onSaved?(command: Command): void };
-export function CommandEditor({ command, kind, projects, defaultRoot, onClose, onSaved }: Props) {
+type Props = { command: Command | null; kind?: SchedKind; projects: string[]; defaultRoot?: string; parentId?: string; onClose(): void; onSaved?(command: Command): void };
+export function CommandEditor({ command, kind, projects, defaultRoot, parentId, onClose, onSaved }: Props) {
   const [draft, setDraft] = useState<Draft | null>(() => command ? structuredClone(command) : kind ? blankCommand(kind, defaultRoot) : null);
   const [error, setError] = useState(''), [saving, setSaving] = useState(false), [invalid, setInvalid] = useState('');
+  const tree = useScheduler(false).state?.commands ?? [], currentParent = command ? flattenCommands(tree).find(item => item.command.id === command.id)?.parent?.id ?? '' : '';
+  const [place, setPlace] = useState<string | null>(null), parentNow = place ?? currentParent;
   const set = (change: Partial<Draft>) => setDraft(previous => previous && { ...previous, ...change });
   const title = command ? `${command.name} 편집` : '새 Command';
   let body: ReactNode;
@@ -199,6 +214,7 @@ export function CommandEditor({ command, kind, projects, defaultRoot, onClose, o
       <Group>
         <Row title="이름" hint={`비우면 "${KIND_LABEL[draft.kind]}"`}><input type="text" aria-label="이름" maxLength={60} value={draft.name} autoFocus={!command} placeholder={NAME_EXAMPLE[draft.kind]} onChange={event => set({ name: event.target.value })} /></Row>
         <Row title="범위" hint="프로젝트 Command는 그 프로젝트가 열려 있을 때 버튼이 보입니다."><Dropdown label="범위" value={scopeValue} options={[{ value: '', label: '전역' }, ...scopeRoots.map(root => ({ value: root, label: basename(root), hint: root }))]} onChange={root => set({ scope: root ? { type: 'project', root } : { type: 'global' } })} /></Row>
+        {command && <PlaceField command={command} value={parentNow} onChange={setPlace} />}
         <Row title="설명"><input type="text" className="sched-wide" aria-label="설명" maxLength={300} value={draft.description} onChange={event => set({ description: event.target.value })} /></Row>
         <Row title="AI 참고 사항" hint="고치는 AI 에이전트가 읽습니다. 만든 이유, 요청한 날짜, 바꾸면 안 되는 것"><span /></Row>
         <textarea className="sched-code sched-notes" aria-label="AI 참고 사항" rows={3} maxLength={4000} value={draft.notes ?? ''} placeholder="예: 2026-12-07 인수인계 건을 놓치지 않으려고 만듦. 읽기 전용 조회만 할 것." onChange={event => set({ notes: event.target.value })} />
@@ -221,7 +237,7 @@ export function CommandEditor({ command, kind, projects, defaultRoot, onClose, o
           <StepFields steps={draft.ade.steps} root={draft.scope.type === 'project' ? draft.scope.root : draft.ade.project} onChange={steps => set({ ade: { ...draft.ade!, steps } })} onInvalid={setInvalid} />
         </>}
         {draft.chat && <ChatFields value={draft.chat} global={draft.scope.type === 'global'} onChange={chat => set({ chat })} />}
-        {draft.workflow && <WorkflowFields draft={draft} onChange={workflow => set({ workflow })} />}
+        {draft.workflow && <WorkflowFields draft={draft} parentId={parentId} onChange={workflow => set({ workflow })} />}
       </Group>
       {draft.once && <Group title="실행 규칙">
         <Row title="연속 실행" hint="이전 실행이 끝나기 전에 또 실행할 수 있습니다."><Switch label="연속 실행" checked={draft.once.concurrent} onChange={concurrent => set({ once: { ...draft.once!, concurrent } })} /></Row>
@@ -245,7 +261,13 @@ export function CommandEditor({ command, kind, projects, defaultRoot, onClose, o
     if (!draft) return;
     if (invalid && draft.ade) { setError(invalid); return; }
     setSaving(true); setError('');
-    try { const { command: saved } = await schedCall<{ command: Command }>('sched/command/upsert', { command: { ...draft, name: draft.name.trim() || KIND_LABEL[draft.kind] } }); onSaved?.(saved); onClose(); }
+    try {
+      // Sub-commands are saved on their own. Sending this form's copy would replace them with whatever was loaded when the editor opened.
+      const { children, ...body } = draft;
+      void children;
+      const { command: saved } = await schedCall<{ command: Command }>('sched/command/upsert', { command: { ...body, name: body.name.trim() || KIND_LABEL[body.kind], ...(!command && parentId ? { parentId } : {}), ...(command && place !== null && place !== currentParent ? { parentId: place } : {}) } });
+      onSaved?.(saved); onClose();
+    }
     catch (cause) { setError(errorText(cause)); }
     finally { setSaving(false); }
   };

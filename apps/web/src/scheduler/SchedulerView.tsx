@@ -1,6 +1,6 @@
 // The scheduler mode's screen (docs/SCHEDULER.md): with no Command picked, every Command as a card to run from; with one picked, what runs of it
 // now (each instance can be stopped), its schedules, and its runs with what each printed.
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { api, basename } from '../api';
 import { errorText } from '../errors';
 import { Markdown } from '../Markdown';
@@ -10,10 +10,11 @@ import { ButtonBoard, Placements } from './QuickRun';
 import { InlineDetail, InlineEditor } from './Inline';
 import { askConfirm, RunControl, schedReport, serviceOff, useNow } from './RunControl';
 import { ScheduleEditor } from './ScheduleEditor';
+import { Artifacts, ConfirmCards, Jobs, SessionRow } from './RunExtras';
 import { josa } from './josa';
 import {
-  KIND_ICON, KIND_LABEL, MODE_LABEL, isUnseen, markSeen, needsLook, runLabel, schedActable, schedCall, schedEditable, took, TRIGGER_LABEL, useRunChanges, when,
-  type Command, type Outcome, type RunAction, type Instance, type NodeRun, type Run, type Schedule, type SchedKind, type SchedState
+  KIND_ICON, KIND_LABEL, MODE_LABEL, flattenCommands, isUnseen, markSeen, needsLook, runLabel, schedActable, schedCall, schedEditable, took, TRIGGER_LABEL, useRunChanges, when,
+  type Command, type Outcome, type RunAction, type Instance, type NodeRun, type Run, type Schedule, type SchedState
 } from './store';
 
 const CommandEditor = lazy(() => import('./CommandEditor').then(module => ({ default: module.CommandEditor })));
@@ -38,6 +39,7 @@ const scopeLabel = (command: Command) => command.scope.type === 'project' ? base
 
 // Opening the editors from anywhere (the sidebar's + button, a card's menu): main.tsx and this screen listen.
 export const newCommand = () => dispatchEvent(new CustomEvent('ade:sched-edit', { detail: null }));
+export const newChild = (parentId: string) => dispatchEvent(new CustomEvent('ade:sched-edit', { detail: { parentId } }));
 export const editCommand = (id: string) => dispatchEvent(new CustomEvent('ade:sched-edit', { detail: id }));
 
 function describe(command: Command) {
@@ -140,6 +142,7 @@ function RunLog({ command, commands, listed, running, onNodes }: { command: Comm
       {run.chat && <button type="button" className="set-btn" onClick={() => dispatchEvent(new CustomEvent('ade:sched-open-chat', { detail: { ...run.chat, agent: command.chat?.agent, cwd: command.chat?.folder || run.chat!.root } }))}><Icon name="chat" size={13} />대화 열기</button>}
     </div>
     <ResultCard command={command} run={{ ...run, ...listed }} commands={commands} />
+    <Artifacts command={command} run={{ ...run, ...listed }} />
     {((run.error && run.error !== run.result?.title) || run.reason || (run.note && !run.parent && !run.from)) && <p className="sched-log-note" data-tone={run.error ? 'fail' : undefined}>{run.error || run.reason || run.note}</p>}
     {run.steps && <ol className="sched-log-steps">{run.steps.map((step, index) => <li key={index} data-tone={step.status === 'failed' ? 'fail' : 'done'}><code>{step.server}.{step.tool}</code> {step.text}</li>)}</ol>}
     {markdown ? <div ref={box} className="sched-output sched-answer" onScroll={scrolled}><Markdown text={log.output} assistantReply /></div>
@@ -166,6 +169,7 @@ function Runs({ command, commands, onNodes }: { command: Command; commands: Comm
   return <section className="sched-section sched-runs-wrap">
     <h3>기록 {runs && <small>{runs.length}</small>}</h3>
     {runs && !runs.length && <p className="sched-empty">아직 실행한 적이 없습니다.</p>}
+    {runs && <ConfirmCards command={command} runs={runs} />}
     <div className="sched-runs-split" data-open={Boolean(picked) || undefined}>
       <ul className="sched-runs">{(runs ?? []).map(run => <li key={run.id}><button type="button" aria-current={run.id === open || undefined} onClick={() => setOpen(run.id === open ? '' : run.id)}>
         <span className="sched-icon-dot">{statusChip(run.status, run.result?.outcome)}{isUnseen(run) && <i className="sched-unseen" aria-label="확인하지 않음" />}</span>
@@ -179,20 +183,59 @@ function Runs({ command, commands, onNodes }: { command: Command; commands: Comm
   </section>;
 }
 
-function Detail({ command, state, projects, onClose }: { command: Command; state: SchedState; projects: string[]; onClose(): void }) {
+const WF_TABS = [{ id: 'graph', label: '그래프' }, { id: 'schedule', label: '스케줄' }, { id: 'buttons', label: '버튼' }, { id: 'runs', label: '기록' }] as const;
+// Commands stored inside this one: the same cards as the overview, and only this Command keeps them.
+function Children({ command, state, onSelect }: { command: Command; state: SchedState; onSelect(id: string): void }) {
+  const kids = command.children ?? [];
+  return <section className="sched-section">
+    <h3 className="sched-h3-add">하위 Command {kids.length > 0 && <small>{kids.length}</small>}{schedEditable && <button type="button" className="set-btn sched-add" onClick={() => newChild(command.id)}><Icon name="plus" size={12} />더하기</button>}</h3>
+    {!kids.length && <p className="sched-empty">이 Command 안에서만 쓰는 Command를 여기에 둡니다. 워크플로는 같은 단계, 자신의 하위, 바로 위, 맨 위 Command만 실행할 수 있습니다.</p>}
+    {kids.length > 0 && <div className="sched-cards">{kids.map(child => {
+      const summary = state.summary[child.id];
+      return <article key={child.id} className="sched-card" data-on={(summary?.running ?? 0) > 0 || undefined}>
+        <button type="button" className="sched-card-open" onClick={() => onSelect(child.id)}>
+          <span className="sched-card-icon sched-icon-dot"><Icon name={(child.icon || KIND_ICON[child.kind]) as IconName} size={16} />{(summary?.unseen ?? 0) > 0 && <i className="sched-unseen" aria-label={`확인 필요 ${summary!.unseen}개`} />}</span>
+          <span className="sched-card-text"><b>{child.name}</b><small>{KIND_LABEL[child.kind]}{(child.children?.length ?? 0) > 0 ? `, 하위 ${child.children!.length}개` : ''}</small></span>
+        </button>
+        <div className="sched-card-foot">
+          <small>{summary?.last ? <>{statusChip(summary.last.status, summary.last.outcome)} {when(summary.last.startedAt)}</> : '실행 기록 없음'}</small>
+          <RunControl command={child} summary={summary} size="small" />
+        </div>
+      </article>;
+    })}</div>}
+  </section>;
+}
+function Detail({ command, ancestors, state, projects, onSelect }: { command: Command; ancestors: Command[]; state: SchedState; projects: string[]; onSelect(id: string): void }) {
   const summary = state.summary[command.id], [instances, setInstances] = useState<Instance[]>([]);
   const [editing, setEditing] = useState(false), [scheduling, setScheduling] = useState<Schedule | null | undefined>(undefined);
   const [runNodes, setRunNodes] = useState<Record<string, NodeRun> | undefined>(undefined);
+  const [tab, setTab] = useState<(typeof WF_TABS)[number]['id']>('graph');
+  // The run list marks an open run as seen. It stays unmounted until 기록 is opened, so looking at the graph does not clear that mark.
+  const [runsOn, setRunsOn] = useState(false);
   const loadInstances = useCallback(() => api<{ instances: Instance[] }>('sched/instances', { id: command.id }).then(value => setInstances(value.instances), () => setInstances([])), [command.id]);
   useEffect(() => { void loadInstances(); }, [loadInstances, summary?.running]);
   useEffect(() => { if (!summary?.running) return; const timer = setInterval(() => void loadInstances(), 2000); return () => clearInterval(timer); }, [summary?.running, loadInstances]);
   const remove = async () => {
-    if (!await askConfirm('Command 지우기', `${command.name}${josa(command.name, '을/를')} 지울까요? 실행 중인 것은 멈추고, 스케줄과 기록도 함께 지웁니다.`, '지우기')) return;
-    await schedCall('sched/command/delete', { id: command.id }); onClose();
+    const nested = (command.children?.length ?? 0) > 0 ? ' 안에 둔 하위 Command도 함께 지웁니다.' : '';
+    if (!await askConfirm('Command 지우기', `${command.name}${josa(command.name, '을/를')} 지울까요? 실행 중인 것은 멈추고, 스케줄과 기록도 함께 지웁니다.${nested}`, '지우기')) return;
+    await schedCall('sched/command/delete', { id: command.id }); onSelect(ancestors.at(-1)?.id ?? '');
   };
-  return <div className="sched-detail">
+  const workflow = command.workflow, known = flattenCommands(state.commands).map(item => item.command);
+  const tabs = WF_TABS.filter(item => item.id !== 'buttons' || schedEditable);
+  const pickTab = (id: (typeof WF_TABS)[number]['id']) => { setTab(id); if (id === 'runs') setRunsOn(true); };
+  const onTabKey = (event: KeyboardEvent) => {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    event.preventDefault();
+    const index = tabs.findIndex(item => item.id === tab);
+    pickTab(tabs[(index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length].id);
+  };
+  return <div className="sched-detail" data-tabs={workflow ? '' : undefined}>
+    {ancestors.length > 0 && <nav className="sched-crumb" aria-label="상위 Command">
+      <button type="button" onClick={() => onSelect('')}>모든 Command</button>
+      {ancestors.map(item => <span key={item.id}><span aria-hidden="true">/</span><button type="button" onClick={() => onSelect(item.id)}>{item.name}</button></span>)}
+    </nav>}
     <header className="sched-detail-head">
-      <IconButton icon="arrowLeft" label="모든 Command" onClick={onClose} />
+      <IconButton icon="arrowLeft" label={ancestors.at(-1)?.name ?? '모든 Command'} onClick={() => onSelect(ancestors.at(-1)?.id ?? '')} />
       <span className="sched-detail-icon"><Icon name={(command.icon || KIND_ICON[command.kind]) as IconName} size={18} /></span>
       <span className="sched-detail-title"><h2>{command.name}</h2><small>{KIND_LABEL[command.kind]}, {scopeLabel(command)}{command.createdBy === 'agent' ? ', AI 에이전트가 만듦' : ''}</small>
         {(command.description || describe(command)) && <span className="sched-detail-desc">{command.description || <code>{describe(command)}</code>}</span>}</span>
@@ -200,10 +243,22 @@ function Detail({ command, state, projects, onClose }: { command: Command; state
       {schedEditable && <><IconButton icon="edit" label="편집" onClick={() => setEditing(true)} /><IconButton icon="trash" label="지우기" onClick={() => void remove().catch(schedReport)} /></>}
     </header>
     <Instances command={command} instances={instances} />
-    <Placements target={command.id} project={command.scope.type === 'project'} state={state} />
-    <Schedules command={command} state={state} onEdit={setScheduling} />
-    {command.workflow && <section className="sched-section"><h3>그래프 {runNodes && <small>열린 기록의 상태</small>}</h3><Suspense fallback={loadingEditor}><WorkflowGraph workflow={command.workflow} run={runNodes} commands={state.commands} height={260} /></Suspense></section>}
-    <Runs command={command} commands={state.commands} onNodes={setRunNodes} />
+    <SessionRow command={command} running={(summary?.running ?? 0) > 0} />
+    <Jobs command={command} onSelect={onSelect} />
+    <Children command={command} state={state} onSelect={onSelect} />
+    {workflow && <div className="sched-tabs" role="tablist" aria-label="Command 내용" onKeyDown={onTabKey}>
+      {tabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} tabIndex={tab === item.id ? 0 : -1} onClick={() => pickTab(item.id)}>{item.label}{item.id === 'runs' && (summary?.unseen ?? 0) > 0 && <small>{summary!.unseen}</small>}</button>)}
+    </div>}
+    {workflow && <div className="sched-tab-panel" role="tabpanel" hidden={tab !== 'graph'} data-fill>
+      {runNodes && <p className="sched-tab-note">열린 기록의 상태를 표시합니다.</p>}
+      <Suspense fallback={loadingEditor}><WorkflowGraph workflow={workflow} run={runNodes} commands={known} fill /></Suspense>
+    </div>}
+    {workflow ? <div className="sched-tab-panel" role="tabpanel" hidden={tab !== 'schedule'}><Schedules command={command} state={state} onEdit={setScheduling} /></div>
+      : <Schedules command={command} state={state} onEdit={setScheduling} />}
+    {workflow ? (schedEditable && <div className="sched-tab-panel" role="tabpanel" hidden={tab !== 'buttons'}><Placements target={command.id} project={command.scope.type === 'project'} state={state} /></div>)
+      : <Placements target={command.id} project={command.scope.type === 'project'} state={state} />}
+    {workflow ? <div className="sched-tab-panel" role="tabpanel" hidden={tab !== 'runs'}>{runsOn && <Runs command={command} commands={known} onNodes={setRunNodes} />}</div>
+      : <Runs command={command} commands={known} onNodes={setRunNodes} />}
     {editing && <Suspense fallback={loadingEditor}><CommandEditor command={command} projects={projects} onClose={() => setEditing(false)} /></Suspense>}
     {scheduling !== undefined && <ScheduleEditor command={command} schedule={scheduling} localZone={state.zone} onClose={() => setScheduling(undefined)} />}
   </div>;
@@ -250,22 +305,31 @@ function Overview({ state, onSelect, projects, onNewInline }: { state: SchedStat
 
 type Props = { active: boolean; state: SchedState | null; error: string; selected: string; onSelect(id: string): void; projects: string[] };
 export function SchedulerView({ active, state, error, selected, onSelect, projects }: Props) {
-  const [creating, setCreating] = useState<{ kind?: SchedKind } | null>(null), [editing, setEditing] = useState(''), [newInline, setNewInline] = useState(false);
+  const [creating, setCreating] = useState<{ parentId?: string } | null>(null), [editing, setEditing] = useState(''), [newInline, setNewInline] = useState(false);
   useEffect(() => {
-    const open = (event: Event) => { const id = (event as CustomEvent<string | null>).detail; if (id) setEditing(id); else setCreating({}); };
+    const open = (event: Event) => {
+      const detail = (event as CustomEvent<string | { parentId?: string } | null>).detail;
+      if (typeof detail === 'string') setEditing(detail);
+      else setCreating(detail ?? {});
+    };
     addEventListener('ade:sched-edit', open);
     return () => removeEventListener('ade:sched-edit', open);
   }, []);
-  const command = state?.commands.find(item => item.id === selected) ?? null, editingCommand = state?.commands.find(item => item.id === editing) ?? null;
+  const flat = flattenCommands(state?.commands ?? []);
+  const placed = selected ? flat.find(item => item.command.id === selected) ?? null : null;
+  const command = placed?.command ?? null;
+  const ancestors = (() => { const chain: Command[] = []; for (let parent = placed?.parent ?? null; parent; parent = flat.find(item => item.command.id === parent!.id)?.parent ?? null) chain.unshift(parent); return chain; })();
+  const editingCommand = editing ? flat.find(item => item.command.id === editing)?.command ?? null : null;
+  const creatingParent = creating?.parentId ? flat.find(item => item.command.id === creating.parentId)?.command ?? null : null;
   const inline = selected.startsWith('inline:') ? state?.inline?.find(item => item.id === selected.slice(7)) ?? null : null;
   return <section className="sched-view" hidden={!active} aria-label="스케줄러" data-feedback-region="스케줄러">
     {!state ? <div className="sched-welcome">{error ? <p className="setting-note orch-set-error">{error}</p> : <p>불러오는 중…</p>}</div>
-      : command ? <Detail key={command.id} command={command} state={state} projects={projects} onClose={() => onSelect('')} />
+      : command ? <Detail key={command.id} command={command} ancestors={ancestors} state={state} projects={projects} onSelect={onSelect} />
       : inline ? <InlineDetail key={inline.id} plugin={inline} state={state} projects={projects} onClose={() => onSelect('')} placements={<Placements kind="inline" target={inline.id} state={state} />} />
       : <Overview state={state} onSelect={onSelect} projects={projects} onNewInline={() => setNewInline(true)} />}
     {newInline && <InlineEditor plugin={null} onClose={() => setNewInline(false)} onSaved={id => onSelect(`inline:${id}`)} />}
     <Suspense fallback={loadingEditor}>
-      {creating && <CommandEditor command={null} kind={creating.kind} projects={projects} defaultRoot={undefined} onClose={() => setCreating(null)} onSaved={saved => onSelect(saved.id)} />}
+      {creating && <CommandEditor command={null} projects={projects} parentId={creating.parentId} defaultRoot={creatingParent?.scope.type === 'project' ? creatingParent.scope.root : undefined} onClose={() => setCreating(null)} onSaved={saved => onSelect(saved.id)} />}
       {editingCommand && <CommandEditor command={editingCommand} projects={projects} onClose={() => setEditing('')} />}
     </Suspense>
   </section>;

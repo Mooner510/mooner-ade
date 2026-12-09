@@ -9,13 +9,17 @@ const base64 = (file: File) => new Promise<string>((resolve, reject) => {
   reader.onerror = () => reject(reader.error); reader.readAsDataURL(file);
 });
 
-// Files given to the window (dropped or picked) as paths the agents can read. The desktop shell knows a local file's path. A browser,
-// the phone app and another PC's window (where the agents run on that PC, so a path on this one would mean nothing there) send the
-// bytes to the ADE server instead, 8MB each, which keeps a copy and answers its path.
+// A dropped or picked desktop file may already have a path. Browser files, files on another PC, and files made from clipboard text
+// have no usable path on the agent's machine. The ADE server keeps a copy of those bytes and returns its path.
 export async function filePaths(files: File[], call: Call): Promise<string[]> {
   const pathForFile = desktopPath();
-  if (pathForFile) return files.map(file => pathForFile(file)).filter(Boolean);
-  return Promise.all(files.map(async file => (await call<{ path: string }>('files/upload', { name: file.name, data: await base64(file) })).path));
+  return Promise.all(files.map(async file => {
+    const local = pathForFile?.(file);
+    if (local) return local;
+    const { path } = await call<{ path: string }>('files/upload', { name: file.name, data: await base64(file) });
+    if (!path) throw new Error('첨부 파일의 경로를 받지 못했습니다.');
+    return path;
+  }));
 }
 
 // Whether the shell that receives a typed path is Windows: the PC the terminals run on (another PC's, in a remote window).

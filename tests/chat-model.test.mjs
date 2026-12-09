@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentsOf, planSections, autoDenial, emptyPick, isResultText, pickOption, pickOther, processGroups, toolRuns, isHandoffWait, handoffRunLine, questionAnswers, questionsAnswered, toolSummary, toolLabel, artifactsOf, classifyArtifactUrl, awaitingTools, approvalAgents, keepAgents, enqueueSendNow } from '../apps/web/src/chat-model.ts';
+import { agentsOf, planSections, autoDenial, emptyPick, isResultText, pickOption, pickOther, processGroups, toolRuns, isHandoffWait, handoffArgs, handoffRunLine, questionAnswers, questionsAnswered, toolSummary, toolLabel, artifactsOf, classifyArtifactUrl, awaitingTools, approvalAgents, keepAgents, enqueueSendNow } from '../apps/web/src/chat-model.ts';
 import { contextEnds, contextWindow, contextGauge, contextPercent, contextReported, cursorSettingName, effortLabel, effortLevel, emptyView, fillFormat, fromReplay, cursorModelGroups, isChatSlashCommand, isCursorEffort, isCursorSwitch, modelDisplayName, modelAppearance, modelProvider, modelColor, modelQuickDefaults, modelQuickRows, modelRows, cvpActive, modelValue, parseChatSlashCommand, parseContextSetting, partialToolInput, permissionLabel, permissionModeColor, reduce, ro, settingsLine, shortModel, withSettingChange, hasStarted, turnAllowsMessageActions, turnDoneParts, turnTokenRows } from '../apps/web/src/chat-model.ts';
 
 const tool = id => ({ type: 'tool_use', id, name: 'Bash', input: {} }), say = text => ({ type: 'text', text });
@@ -21,6 +21,10 @@ test('a server handoff wait is a card of its own: never folded under 과정 or b
   const name = 'mcp__mooner_server__handoff_wait', wait = { ...tool('wait'), name, input: { name: 'install-clone-switch' } };
   assert.equal(isHandoffWait(name), true);
   assert.equal(isHandoffWait('mcp__mooner_server__handoff_write'), false);
+  assert.equal(isHandoffWait('mooner_server__handoff_wait'), true, 'Cursor drops the mcp__ prefix');
+  assert.equal(isHandoffWait('mooner_server__handoff_write'), false);
+  assert.deepEqual(handoffArgs({ tool_name: 'x', tool_input: { name: 'a-b' } }), { name: 'a-b' });
+  assert.deepEqual(handoffArgs({ name: 'a-b' }), { name: 'a-b' });
   assert.equal(shapeOf(flow(T('t1'), { block: wait, sub: false }, '아직 실행되지 않았습니다.')), 'PRR');
   const turn = flow(T('a'), T('b'), T('c'), { block: wait, sub: false }, T('d'), T('e'), T('f'), '끝.');
   assert.deepEqual(toolRuns(turn, processGroups(turn).groups).map(run => [run.start, run.end, run.tools]), [[0, 3, 3], [4, 7, 3]], 'the wait splits the bundles instead of hiding inside one');
@@ -92,6 +96,17 @@ test('clear removes live approvals, steering and partial output', () => {
   view = reduce(view, { kind: 'divider', reason: 'clear' });
   assert.equal(view.items[0].blocks[0].partial, undefined, 'the partial text is settled, not left streaming');
   assert.deepEqual(view.live, {}); assert.deepEqual(view.approvals, []); assert.deepEqual(view.steers, []);
+});
+
+test('a swapped session (ADE started the next one of the orchestrator) leaves the conversation on screen with a line, and clears what was live', () => {
+  let view = reduce(emptyView(), { kind: 'user', text: '로그인부터 하자' });
+  view = reduce(view, { kind: 'approval', phase: 'request', requestId: 'r', tool: 'Bash', input: {} });
+  view = reduce(view, { kind: 'divider', reason: 'swap' });
+  assert.deepEqual(view.items.map(item => item.kind), ['user', 'note'], 'no divider item: the thread is not cut');
+  assert.match(view.items[1].text, /세션을 가볍게 새로 시작/);
+  assert.deepEqual(view.approvals, []);
+  assert.ok(hasStarted(view.items), 'the start screen does not come back');
+  assert.equal(reduce(emptyView(), { kind: 'divider', reason: 'clear' }).items[0].kind, 'divider', 'a /clear still starts a new conversation');
 });
 
 test('a streamed reply grows in place and the stored message lands on the same item; a replayed seq is ignored', () => {
@@ -761,6 +776,21 @@ test('artifacts: a created doc is found by the claude.ai link in its result', ()
   assert.deepEqual(artifactsOf(blocks, { b: { content: url, isError: true } }), []);
 });
 
+test('artifacts: quickstart examples are not this chat\'s page, and publish_files / publish_version results are', () => {
+  const example = 'https://claude.ai/artifact/GZLZthZ2sQjn7T16skfdeF', real = 'https://claude.ai/artifact/CPDDEkqWvByRvqGzbJrWsC';
+  const call = (id, name, input) => ({ type: 'tool_use', id, name, input });
+  const quick = { content: `Quickstart. publish with \`type_url\`: "${example}" and "https://claude.ai/artifact/S4skLPbN9WeoFmuiTfaEFy"`, isError: false };
+  assert.deepEqual(artifactsOf([call('q', 'Artifact', { action: 'quickstart', intent: 'other' })], { q: quick }), []);
+  assert.deepEqual(artifactsOf([call('q', 'mcp__claude-artifacts__guide', { intent: 'other' })], { q: quick }), []);
+  const files = { content: JSON.stringify([{ type: 'text', text: JSON.stringify({ slug: 'x', title: '조사', url: real, read: 'owner' }) }]), isError: false };
+  const blocks = [call('q', 'Artifact', { action: 'quickstart' }), call('p', 'mcp__claude-artifacts__publish_files', { title: '조사 정리', files: [] })];
+  assert.deepEqual(artifactsOf(blocks, { q: quick, p: files }), [{ url: real, title: '조사 정리', toolUseId: 'p' }]);
+  const raw = { content: `[{"type":"text","text":"{\\"url\\":\\"${real}\\"}"}]`, isError: false };
+  assert.equal(artifactsOf([call('v', 'mcp__claude-artifacts__publish_version', { title: 'a' })], { v: raw })[0].url, real);
+  const published = { content: `Published /tmp/a.html at ${real} (Version 1)`, isError: false };
+  assert.equal(artifactsOf([call('a', 'Artifact', { file_path: '/tmp/a.html' })], { a: published })[0].url, real);
+});
+
 test('artifacts: a temporary or wrong url is not a durable link, and an expired result can be explained', () => {
   const real = 'https://claude.ai/artifact/1wrqK8ndBdUqv356KQ2syF';
   const doubled = 'https://claude.ai/artifact/artifact/1wrqK8ndBdUqv356KQ2syF';
@@ -854,8 +884,16 @@ test('a Monitor or background shell is tracked as a job until the CLI reports it
     { type: 'tool_use', id: 'b2', name: 'Bash', input: { command: 'ls' } },
   ] }];
   const results = { m1: { content: 'Monitor started', isError: false }, b1: { content: 'running in background', isError: false }, b2: { content: 'a', isError: false } };
-  const running = agentsOf(items, results, { m1: { description: 'ping three times' }, b1: {} }, true);
+  const running = agentsOf(items, results, { m1: { description: 'ping three times' }, b1: {} }, true, ['m1', 'b1']);
   assert.deepEqual(running.map(job => [job.id, job.type, job.status, job.job]), [['m1', 'Monitor', 'running', true], ['b1', '백그라운드 셸', 'running', true]], 'a plain shell call is no job');
+  const resumed = agentsOf(items, results, {}, true, []);
+  assert.deepEqual(resumed.map(job => job.status), ['done', 'done'], 'a new turn cannot revive calls from an imported transcript');
+  const started = { m1: { startedAt: 1 }, b1: { startedAt: 1 } };
+  assert.deepEqual(agentsOf(items, results, started, true, []).map(job => job.status), ['stopped', 'stopped']);
+  assert.deepEqual(agentsOf(items, results, started, true).map(job => job.status), ['unknown', 'unknown'], 'a legacy view lacks the live list');
+  const fresh = items.map(item => ({ ...item, fresh: true }));
+  assert.deepEqual(agentsOf(fresh, {}, {}, true, []).map(job => job.status), ['starting', 'starting'], 'tool call arrived before task_started');
+  assert.deepEqual(agentsOf([...fresh, { kind: 'user', key: 'next' }], results, {}, true, []).map(job => job.status), ['done', 'done'], 'a previous turn does not keep showing starting');
   const ended = agentsOf(items, results, { m1: { status: 'completed', report: 'stream ended' }, b1: { status: 'failed' } }, false);
   assert.deepEqual(ended.map(job => job.status), ['done', 'error']);
   assert.match(ended[0].prompt, /ping -n 3/);

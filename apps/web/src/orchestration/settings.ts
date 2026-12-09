@@ -4,12 +4,15 @@ import defaults from './defaults.json';
 
 export type FinishPolicy = 'report' | 'commit' | 'push' | 'pr';
 export type OrchAgent = 'claude' | 'codex';
+export type ContextMode = 'off' | 'auto' | 'pack';
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type OrchestrationSettings = {
   devFolders: string[]; devFoldersSet: boolean;
   commit: { policy: FinishPolicy; prBase: string; note: string };
   compact: { window: number; idle: boolean };
   runners: { maxActive: number; keepDays: number };
+  // Finished work: days it waits in "끝난 작업" before it is removed for good (1~30).
+  tasks: { keepDays: number };
   model: { agent: OrchAgent; model: string; effort: Effort };
   modelPicked: boolean;
   runnerModel: Record<OrchAgent, { model: string; effort: Effort }>;
@@ -17,7 +20,10 @@ export type OrchestrationSettings = {
   notify: { needs: boolean; done: boolean; failed: boolean; usage: boolean };
   credit: Record<string, Record<string, { allow: boolean; capUsd: number }>>;
   runnerAccess: { providers: string[]; accounts: Record<string, string[]> };
+  knowledge: { folder: string; command: string };
   stallMinutes: number;
+  // How the context work applies where a project does not say (local-server/src/orchestration/settings.js contextMode): off is the behavior from before it.
+  contextMode: ContextMode;
 };
 export const defaultOrchestration = defaults as OrchestrationSettings;
 
@@ -44,12 +50,15 @@ export function migrateOrchestration(saved: unknown, legacy?: unknown): Orchestr
     commit: { ...base.commit, ...(carried && { ...(['report', 'commit', 'push', 'pr'].includes(old.done) && { policy: old.done }), ...(typeof old.prBase === 'string' && { prBase: old.prBase }), ...(typeof old.note === 'string' && { note: old.note }) }), ...object(input.commit) },
     compact: { ...base.compact, ...object(input.compact) },
     runners: { ...base.runners, ...object(input.runners) },
+    tasks: { ...base.tasks, ...object(input.tasks) },
     // An old saved default (opus, high) that the user never picked moves on to the new default, as the server does (settings.js LEGACY_MODEL).
     ...modelOf(input, base),
     ...runnerModelOf(input, base),
     notify: { ...base.notify, ...object(input.notify) },
     credit: object(input.credit),
     runnerAccess: { providers: Array.isArray(object(input.runnerAccess).providers) ? object(input.runnerAccess).providers.filter((item: unknown): item is string => typeof item === 'string') : [], accounts: object(object(input.runnerAccess).accounts) as Record<string, string[]> },
-    stallMinutes: Number.isInteger(input.stallMinutes) ? input.stallMinutes : carried && Number.isInteger(old.stallMinutes) ? old.stallMinutes : base.stallMinutes
+    knowledge: { folder: typeof object(input.knowledge).folder === 'string' ? object(input.knowledge).folder : '', command: typeof object(input.knowledge).command === 'string' ? object(input.knowledge).command : '' },
+    stallMinutes: Number.isInteger(input.stallMinutes) ? input.stallMinutes : carried && Number.isInteger(old.stallMinutes) ? old.stallMinutes : base.stallMinutes,
+    contextMode: input.contextMode === 'off' || input.contextMode === 'auto' || input.contextMode === 'pack' ? input.contextMode : base.contextMode
   };
 }

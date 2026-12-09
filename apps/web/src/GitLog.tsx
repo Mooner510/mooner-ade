@@ -68,27 +68,34 @@ export function GitLog(props: GitLogProps) {
   }, []);
 
   // ---- loading ----
+  // Bumped when the repository changes, so a log that comes back afterwards is dropped instead of filling the new repository.
+  const generation = useRef(0), loaded = useRef(false);
   const load = useCallback(async (force = false) => {
     if (demo || (!force && Date.now() < quietUntil.current)) return;
+    const gen = generation.current;
     try {
       const next = await call<LogData & { unchanged?: boolean }>('git/log', { limit, ...(force ? {} : { signature: signature.current }) });
+      if (gen !== generation.current) return;
       setState(previous => JSON.stringify(previous) === JSON.stringify(next.state) ? previous : next.state);
       quietUntil.current = 0;
-      if (next.unchanged) return;
-      signature.current = next.signature; setData(next); setLoadError('');
+      // A matching signature with no commits on screen (the repository just changed, or the list was cleared) is asked again in full.
+      if (next.unchanged) { if (loaded.current) return; signature.current = ''; void load(true); return; }
+      signature.current = next.signature; loaded.current = true; setData(next); setLoadError('');
     } catch (cause) {
+      if (gen !== generation.current) return;
       const message = cause instanceof Error ? cause.message : String(cause);
       setLoadError(message);
       if (notAGitRepository(message)) quietUntil.current = Date.now() + GIT_STATUS_RETRY_MS;
     }
   }, [call, limit, demo]);
-  useEffect(() => { signature.current = ''; quietUntil.current = 0; if (!demo) setData(null); setSelected([]); setCollapsed(new Set()); setCompare(null); setFilters(noFilters); }, [props.repoKey]);
+  useEffect(() => { generation.current += 1; signature.current = ''; loaded.current = false; quietUntil.current = 0; if (!demo) setData(null); setSelected([]); setCollapsed(new Set()); setCompare(null); setFilters(noFilters); }, [props.repoKey]);
   useEffect(() => {
     if (!visible || props.unavailable || demo) return;
-    void load(true);
+    // While this drawer stays mounted, a later look sends the signature it holds. A new repository has none and reads in full.
+    void load(!signature.current);
     const timer = setInterval(() => { if (!document.hidden && Date.now() >= quietUntil.current) void load(); }, Math.max(10, settings.diffRefresh) * 1000);
     return () => clearInterval(timer);
-  }, [visible, load, settings.diffRefresh, props.unavailable, demo]);
+  }, [visible, load, settings.diffRefresh, props.unavailable, demo, props.repoKey]);
   useEffect(() => { if (props.gitTick && visible && !props.unavailable && !demo && Date.now() >= quietUntil.current) void load(); }, [props.gitTick]);
   useEffect(() => {
     if (!filters.paths.length || demo) { setPathHashes(null); return; }

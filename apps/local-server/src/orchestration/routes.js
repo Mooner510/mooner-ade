@@ -12,6 +12,7 @@
 //     dropRunners(id)                   ends an orchestrator's runners (runners.js)
 //     devFolders()                      -> [{ path, projects }], where the user seems to keep projects
 //     media(opened, input)              -> a piece of an opened media file for a remote device (remote-media.js read)
+//     spend({ chats, from })            -> [{ at, costUsd }] those chats spent turn by turn (usage-ledger.js spend)
 //     projectById(id), chat(projectId, chatId)  a project and one of its chats (handing chats over, orch/promote)
 //   inbox: what waits on the user (inbox.js): the cards, and the user's answers to them
 //   ledger: the board's contents (ledger.js): tasks, runners as the board draws them, decisions
@@ -19,6 +20,7 @@
 //   notes, claims: a project's notes and worktree rule (notes.js) and the claim table (claims.js), as the user sees and changes them
 //   queue: the work that was put off (queue.js), as the user cancels it or runs it now
 //   limits: limits.js, for the account readings the status bar shows
+//   rules: the user's standing rules (rules.js): the list with its history, the user's own edits, taking one change back
 import { markSeen, unreadOf } from './seen.js';
 import path from 'node:path';
 import { fault, text } from '../files.js';
@@ -27,6 +29,8 @@ import { proposal, describeOrchestrators } from './suggest.js';
 import { ORCH_AGENTS, effective, orchConfig } from './settings.js';
 import { pick } from './ledger.js';
 import { changesOf, fileDiff } from './changes.js';
+import { createTopicView } from './topic-view.js';
+import { hourlySpend, SPEND_WEEK } from './spend.js';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 // The built-in remote access plugin: what it sends is the user's own (index.js route).
@@ -40,7 +44,10 @@ function handover(tag, root, adopted) {
     'Do not start their work again. Read what you need (runner_read), give each task its steps (task_upsert), and send more work to these runners as it comes. Answer in one short line what you will watch.'].join('\n');
 }
 
-export function createOrchRoutes({ store, host, inbox, ledger: board, runners, reports, notes, claims, queue, limits }) {
+export function createOrchRoutes({ store, host, inbox, ledger: board, runners, reports, notes, claims, queue, limits, rules }) {
+  // The topics as the window reads them (topic-view.js): their records, one per topic. Nothing is edited here: the cleanup session writes the understanding, the user reads it.
+  let topicViewOf = null;
+  const topicView = () => topicViewOf ??= createTopicView({ store, topics: runners.topics });
   // The user raised the number of runners (a setting, or an orchestrator's own): the starts that wait for a place run now instead of at their next look,
   // which was ten minutes away (measured: two starts waited after the limit was raised until the orchestrator cancelled and started them again).
   // Nothing happens for an orchestrator with no waiting start, and one that still has no place leaves them waiting.
@@ -123,6 +130,15 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
       if (chat.role() !== 'runner' || !chat.adopted()) throw fault('INVALID_INPUT', '오케스트레이터에 넘긴 채팅이 아닙니다.', 409);
       return runners.detach(chat.orch(), input.chatId);
     }
+    // The user's standing rules (rules.js), for every orchestrator: not an orchestrator's own, so no id. Only the user edits them, here: an orchestrator proposes
+    // with its rule_propose tool and the user applies that from a card (orch/ask/answer).
+    if (action === 'orch/rules') return rules.view();
+    if (action === 'orch/rules/set') {
+      if (!['add', 'edit', 'remove'].includes(input.op)) throw fault('INVALID_INPUT', '규칙 변경 종류가 올바르지 않습니다.');
+      await rules.change({ op: input.op, ...(input.rule !== undefined && { rule: text(input.rule, '규칙 ID', 64) }), ...(input.text !== undefined && { text: typeof input.text === 'string' ? input.text : '' }) }, { by: 'user' });
+      return rules.view();
+    }
+    if (action === 'orch/rules/revert') { await rules.revert(text(input.entry, '변경 ID', 64)); return rules.view(); }
     const id = text(input.id, '오케스트레이터 ID', 64), entry = await store.get(id);
     if (!entry) throw fault('NOT_FOUND', '오케스트레이터를 찾을 수 없습니다.', 404);
     if (action === 'orch/update') {
@@ -147,10 +163,13 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
       return { config, effective: effective(host.settings(), config) };
     }
     // What waits on the user: the runners' approvals as the chats hold them (answered with `chat/approve` and the runner's project), and the questions asked with ask_user.
-    if (action === 'orch/inbox') return entry.archivedAt ? { id, approvals: [], asks: [] } : inbox.list(id);
+    if (action === 'orch/inbox') return entry.archivedAt ? { id, approvals: [], asks: [], queued: 0 } : inbox.list(id);
     if (action === 'orch/ask/answer') return inbox.answer(id, text(input.ask, '질문 ID', 64), input.answer);
     if (action === 'orch/ask/dismiss') return inbox.dismiss(id, text(input.ask, '질문 ID', 64));
     if (action === 'orch/board') return board.board(id);
+    // The numbers behind the board's "효율" block, whole (the window exports them as JSON).
+    if (action === 'orch/efficiency') return runners.efficiency(id, { fresh: true });
+    if (action === 'orch/topics') return { topics: await topicView().records(id) };
     // The user opened reports or finished tasks (ids), or marks all of them: their marks go in every window and on the phone.
     if (action === 'orch/seen') {
       const ids = value => Array.isArray(value) ? value.filter(item => typeof item === 'string').slice(0, 500) : [];
@@ -164,6 +183,12 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
       if (changed) host.changed();
       return { unread: unreadOf(ledger, next) };
     }
+    // The user removes closed tasks for good (with their reports): the ones named, or all that are closed. An open task is refused.
+    if (action === 'orch/task/remove') {
+      const tasks = Array.isArray(input.tasks) ? input.tasks.filter(item => typeof item === 'string').slice(0, 500) : undefined;
+      if (!tasks?.length && input.closed !== true) throw fault('INVALID_INPUT', '지울 작업(tasks) 또는 닫힌 작업 전체(closed)를 알려 주세요.');
+      return board.remove(id, input.closed === true ? { all: true } : { tasks });
+    }
     // What a task changed (changes.js): the files of each runner's commits for it and whether they are on the main branch; one file's diff.
     if (action === 'orch/task/changes' || action === 'orch/task/diff') {
       const task = pick((await store.ledger(id)).tasks, text(input.task, '작업 ID', 64), 'task'), marks = task.changes ?? [];
@@ -174,6 +199,12 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     }
     // What is left to spend, as the orchestrator's `usage` tool reads it (the status bar of the mode shows it).
     if (action === 'orch/usage') return limits.usage(id, { fresh: input.fresh === true });
+    // What the orchestrator and its runners spent in the last hour and in a usual hour (the cost window; the usage ledger of this PC).
+    if (action === 'orch/spend') {
+      const ledger = await store.ledger(id), home = await host.home(), now = Date.now();
+      const chats = [{ projectId: home.id, chatId: entry.chatId }, ...ledger.runners.map(runner => ({ projectId: runner.projectId, chatId: runner.chatId }))];
+      return hourlySpend(host.spend ? await host.spend({ chats, from: now - SPEND_WEEK }) : [], now);
+    }
     // The drawer that reads a runner's conversation opens it, and lets it go when it closes.
     if (action === 'orch/runner/view') return runners.view(id, text(input.runner, '러너 ID', 128));
     if (action === 'orch/runner/rest') return runners.rest(id, text(input.runner, '러너 ID', 128));
@@ -185,7 +216,7 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     // A project's notes and its worktree rule, as the user reads and edits them; and a claim the user releases.
     if (action === 'orch/project') return notes.get(await projectOf(id, input.project));
     if (action === 'orch/project/notes') return notes.set(await projectOf(id, input.project), input.notes);
-    if (action === 'orch/project/prefs') return notes.setPrefs(await projectOf(id, input.project), { worktree: input.worktree });
+    if (action === 'orch/project/prefs') return notes.setPrefs(await projectOf(id, input.project), { worktree: input.worktree, contextMode: input.contextMode });
     if (action === 'orch/claim/release') {
       const claimId = text(input.claim, '선점 ID', 64), shown = (await board.board(id)).claims ?? [];
       if (!shown.some(item => item.id === claimId)) throw fault('NOT_FOUND', '선점을 찾을 수 없습니다.', 404);

@@ -54,8 +54,9 @@ function repositoryFilters(cwd, env) {
   });
 }
 
-// Ref and branch queries never read file contents, so they skip the filter probe (itself a git process).
-const NO_CONTENT = new Set(['rev-parse', 'branch', 'for-each-ref', 'show-ref']);
+// Queries that never read file contents skip the filter probe (itself a git process). `log` here is the graph's
+// metadata format, which does not diff blobs; a diff still goes through the probe.
+const NO_CONTENT = new Set(['rev-parse', 'branch', 'for-each-ref', 'show-ref', 'symbolic-ref', 'ls-files', 'log', 'config', 'remote']);
 
 // The probe answer is reused while the repository's .git/config is unchanged (by mtime and size), for at most a minute so a
 // change in an included config file or a worktree's shared config is still picked up. Polling Git every few seconds would
@@ -73,7 +74,9 @@ async function cachedFilters(cwd, env) {
 }
 
 export async function gitEnv(cwd, env, args) {
-  const filters = NO_CONTENT.has(args[0]) ? [] : await cachedFilters(cwd, env);
+  // Options such as --no-optional-locks come before the subcommand.
+  const command = args.find(arg => !arg.startsWith('-'));
+  const filters = !command || NO_CONTENT.has(command) ? [] : await cachedFilters(cwd, env);
   const overrides = [...GIT_TRUSTED_REPO_CONFIG, ...filters.map(key => [key, ''])];
   const result = { ...env, GIT_CONFIG_COUNT: String(overrides.length) };
   overrides.forEach(([key, value], index) => { result[`GIT_CONFIG_KEY_${index}`] = key; result[`GIT_CONFIG_VALUE_${index}`] = value; });

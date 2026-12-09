@@ -23,7 +23,7 @@ import { graphColor, javaHash } from './git-graph';
 import { usageMeterCatalog, type UsageProvider } from './usage-meters';
 import { accentChoices } from './Setup';
 import { trustLabel } from './mcp-trust';
-import { countdownPositionOptions, updatesBridge, type CountdownPosition } from './AppUpdate';
+import { countdownPositionOptions, useUpdatePrefs, type CountdownPosition } from './AppUpdate';
 import { ApiError, call, remoteClient } from './transport';
 import { setSwipeOpenChoice, useMobile, useSwipeOpenChoice } from './mobile';
 import { Advanced, Group, Row, lookHover, queryHit, settingsQuery } from './settings-rows';
@@ -31,7 +31,7 @@ import { OrchestrationSection } from './orchestration/OrchSettings';
 import { orchSettingsHere } from './orchestration/remote';
 export { lookHover };
 
-type Desktop = { setZoom(percent: number): void; appInfo(): Promise<{ version: string; dev?: boolean; lastSignature?: string }>; checkUpdate(): Promise<string>; getBetaUpdates(): Promise<boolean>; setBetaUpdates(beta: boolean): Promise<boolean>; getSystemCa(): Promise<boolean>; setSystemCa(on: boolean): Promise<boolean> };
+type Desktop = { setZoom(percent: number): void; appInfo(): Promise<{ version: string; dev?: boolean }>; checkUpdate(): Promise<string>; getSystemCa(): Promise<boolean>; setSystemCa(on: boolean): Promise<boolean>; getLoginStart(): Promise<boolean | null>; setLoginStart(on: boolean): Promise<boolean | null> };
 const desktop = () => (window as unknown as { adeDesktop?: Partial<Desktop> }).adeDesktop;
 
 // Whether feedback can be sent right now: the remote-access plugin reports the login it would submit with.
@@ -77,10 +77,11 @@ function RemoteUpdates() {
   };
   useEffect(load, []);
   const run = (key: string, task: () => Promise<void>) => { setWorking(key); setNote(''); void task().catch((error: Error) => setNote(error.message)).finally(() => setWorking('')); };
+  // The PC answers as soon as the install starts; the download, the countdown and the restart then show over this screen (AppUpdate.tsx).
   const updateApp = (force: boolean) => run('app', async () => {
-    const result = await call<{ busy: boolean; version: string; reasons?: string }>('app/update', { force });
+    const result = await call<{ busy: boolean; version: string; reasons?: string; started?: boolean }>('app/update', { force });
     setReasons(result.busy ? result.reasons ?? '' : '');
-    if (!result.busy) setNote(`v${result.version}을 설치하고 PC의 앱을 다시 시작합니다. 잠시 뒤 다시 연결됩니다.`);
+    if (!result.busy) setNote(`v${result.version} 버전을 내려받고 있습니다. 설치가 끝나면 30초 뒤 PC의 앱을 다시 시작합니다.`);
   });
   const next = pc?.staged ?? pc?.latest;
   return <>
@@ -108,44 +109,37 @@ function RemoteUpdates() {
 }
 
 function AboutSettings() {
-  const [version, setVersion] = useState(''), [checking, setChecking] = useState(false), [beta, setBeta] = useState<boolean | null>(null), [systemCa, setSystemCa] = useState<boolean | null>(null);
-  const [autoDownload, setAutoDownload] = useState<boolean | null>(null), [savingDownload, setSavingDownload] = useState(false);
-  const [countdownPosition, setCountdownPosition] = useState<CountdownPosition | null>(null), [savingPosition, setSavingPosition] = useState(false);
-  const [signature, setSignature] = useState('');
+  const [version, setVersion] = useState(''), [checking, setChecking] = useState(false), [systemCa, setSystemCa] = useState<boolean | null>(null), [loginStart, setLoginStart] = useState<boolean | null>(null);
   const hubState = usePluginsState();
-  useEffect(() => { void desktop()?.appInfo?.().then(info => { setVersion(info.dev ? `${info.version} (dev)` : info.version); setSignature(info.lastSignature ?? ''); }, () => {}); void desktop()?.getBetaUpdates?.().then(setBeta, () => {}); void desktop()?.getSystemCa?.().then(setSystemCa, () => {}); }, []);
-  const updates = updatesBridge();
-  useEffect(() => {
-    void updates?.getAutoDownload().then(setAutoDownload, () => {});
-    void updates?.getCountdownPosition?.().then(setCountdownPosition, () => {});
-  }, [updates]);
+  useEffect(() => { void desktop()?.appInfo?.().then(info => { setVersion(info.dev ? `${info.version} (dev)` : info.version); }, () => {}); void desktop()?.getSystemCa?.().then(setSystemCa, () => {}); void desktop()?.getLoginStart?.().then(setLoginStart, () => {}); }, []);
+  // The PC's update settings: the same rows here and on a remote device (`app/update-prefs`), which changes them on the PC.
+  const { prefs, editable, saving, change } = useUpdatePrefs();
   const canCheck = typeof desktop()?.checkUpdate === 'function';
+  const locked = !editable || saving;
   return <>
-    {!isRemote && <Row title="현재 버전" hint="새 버전은 자동으로 확인하며, 찾으면 종료할 때 또는 바로 설치할 수 있습니다."><span>{version || '—'}</span></Row>}
-    {signature && <Row title="최근 다운로드 서명"><span>{signature}</span></Row>}
-    {updates && autoDownload !== null && <Row title="업데이트 자동 다운로드" hint="새 버전을 먼저 내려받고 적용할 시점을 묻습니다. 끄면 내려받기 전에 묻습니다.">
-      <input type="checkbox" role="switch" aria-label="업데이트 자동 다운로드" checked={autoDownload} disabled={savingDownload} onChange={event => {
-        setSavingDownload(true);
-        void updates.setAutoDownload(event.target.checked).then(setAutoDownload, () => {}).finally(() => setSavingDownload(false));
-      }} />
+    {!isRemote && <Row title="현재 버전"><span>{version || '—'}</span></Row>}
+    {isRemote && can('app/update-status') && <RemoteUpdates />}
+    {prefs && <Row title="새 업데이트 감지" hint="새 버전이 나오면 알리고 지금 업데이트할지 묻습니다.">
+      <input type="checkbox" role="switch" aria-label="새 업데이트 감지" checked={prefs.detect} disabled={locked} onChange={event => change({ detect: event.target.checked })} />
     </Row>}
-    {updates && countdownPosition && <Row title="업데이트 카운트다운 위치" hint="업데이트로 다시 시작할 때 카운트다운을 표시할 위치입니다.">
-      <Dropdown label="업데이트 카운트다운 위치" value={countdownPosition} options={countdownPositionOptions} locked={savingPosition ? '저장 중…' : undefined} onChange={value => {
-        if (savingPosition) return;
-        setSavingPosition(true);
-        void updates.setCountdownPosition(value as CountdownPosition).then(setCountdownPosition, () => {}).finally(() => setSavingPosition(false));
-      }} />
+    {prefs && <Row title="자동 업데이트" hint={`새 버전을 묻지 않고 받아서 설치합니다. 진행 중인 작업이 끝나면 30초 뒤 다시 시작합니다.${prefs.detect ? '' : ' 새 업데이트 감지를 켜야 쓸 수 있습니다.'}`}>
+      <input type="checkbox" role="switch" aria-label="자동 업데이트" checked={prefs.detect && prefs.auto} disabled={locked || !prefs.detect} onChange={event => change({ auto: event.target.checked })} />
     </Row>}
-    {beta !== null && <Row title="베타 업데이트 받기" hint="정식 버전이 아닌 개발 버전도 받습니다. 정식 버전보다 불안정할 수 있습니다.">
-      <input type="checkbox" role="switch" aria-label="베타 업데이트 받기" checked={beta} onChange={event => { const next = event.target.checked; setBeta(next); void desktop()!.setBetaUpdates!(next).then(setBeta, () => setBeta(!next)); }} />
+    {prefs && <Row title="베타 업데이트 받기" hint="정식 버전이 아닌 개발 버전도 받습니다. 정식 버전보다 불안정할 수 있습니다.">
+      <input type="checkbox" role="switch" aria-label="베타 업데이트 받기" checked={prefs.beta} disabled={locked} onChange={event => change({ beta: event.target.checked })} />
+    </Row>}
+    {prefs && <Row title="업데이트 카운트다운 위치" hint="업데이트로 다시 시작하기 전 카운트다운을 표시할 위치입니다.">
+      <Dropdown label="업데이트 카운트다운 위치" value={prefs.countdownPosition} options={countdownPositionOptions} locked={!editable ? 'PC에서 바꿀 수 있습니다' : saving ? '저장 중…' : undefined} onChange={value => change({ countdownPosition: value as CountdownPosition })} />
+    </Row>}
+    {loginStart !== null && <Row title="PC 시작 시 자동 실행" hint="이 PC에 로그인하면 무너에이드가 저절로 켜집니다. 로그인하기 전에는 켜지지 않으며, 관리자 권한이나 비밀번호는 필요 없습니다.">
+      <input type="checkbox" role="switch" aria-label="PC 시작 시 자동 실행" checked={loginStart} onChange={event => { const next = event.target.checked; setLoginStart(next); void desktop()!.setLoginStart!(next).then(setLoginStart, () => setLoginStart(!next)); }} />
     </Row>}
     {systemCa !== null && <Row title="시스템 인증서 신뢰" hint="회사 등 HTTPS를 검사하는 네트워크에서 Hub에 연결하지 못할 때(‘fetch failed’) 켭니다. Hub로 가는 모든 연결(로그인, 마켓, 플러그인, 피드백)이 운영체제가 신뢰하는 인증서를 함께 신뢰하며, 바꾸면 앱을 다시 시작해야 적용됩니다.">
       <input type="checkbox" role="switch" aria-label="시스템 인증서 신뢰" checked={systemCa} onChange={event => { const next = event.target.checked; setSystemCa(next); void desktop()!.setSystemCa!(next).then(setSystemCa, () => setSystemCa(!next)); }} />
     </Row>}
-    {canCheck && <Row title="업데이트 확인" hint="GitHub 최신 릴리스와 비교하고, 새 버전이 있으면 설치 여부를 묻습니다.">
-      <button type="button" disabled={checking} onClick={() => { setChecking(true); void desktop()!.checkUpdate!().finally(() => { setChecking(false); void desktop()?.appInfo?.().then(info => setSignature(info.lastSignature ?? ''), () => {}); }); }}><Icon name="refresh" />{checking ? '확인 중…' : '지금 확인'}</button>
+    {canCheck && <Row title="업데이트 확인" hint="GitHub 최신 릴리스와 비교하고, 새 버전이 있으면 지금 업데이트할지 묻습니다.">
+      <button type="button" disabled={checking} onClick={() => { setChecking(true); void desktop()!.checkUpdate!().finally(() => { setChecking(false); }); }}><Icon name="refresh" />{checking ? '확인 중…' : '지금 확인'}</button>
     </Row>}
-    {isRemote && can('app/update-status') && <RemoteUpdates />}
     <HubSignIn hub={hubState?.hub} bridge={pluginsBridge()} />
   </>;
 }

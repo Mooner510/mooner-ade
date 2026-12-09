@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatMediaSpec } from './chat-media';
 import { Icon, IconButton } from './Icon';
-import { MenuImage, useMediaMenu } from './media-menu';
+import { ImageThumbnail } from './ImageGallery';
+import { useMediaMenu } from './media-menu';
 import { hold, keep, loadFirst, loadOriginal, markOriginal, peek, savesData, sizeLabel, Stopped, wantsOriginal, type Loaded, type MediaRef, type OrchMedia } from './remote-media';
-import { Modal } from './views';
 
 // A chat's picture or video on a remote device (docs/REMOTE_UI.md, "미디어 미리보기"). The data and the limits are in remote-media.ts; this is what is shown.
 //   picture, data saving    fetched when it comes near the screen, small (1 MB; a PC window 4 MB); the enlarged view has "원본 보기"; one too big to make small is a card
@@ -23,8 +23,8 @@ export function RemoteChatMedia({ media, projectId, chatId, orch }: { media: Cha
   const { type, alt } = media, label = alt || (type === 'image' ? '이미지' : '영상');
   const ref = useMemo<MediaRef>(() => ({ projectId, chatId, path: media.src, ...(orch && { orch }) }), [projectId, chatId, media.src, orch?.id, orch?.report, orch?.asset]);
   const [view, setView] = useState<View>(() => { const held = peek(ref); return held ? readyOf(held.loaded, held.url) : { s: 'idle' }; });
-  const [progress, setProgress] = useState<{ received: number; total: number } | null>(null), [near, setNear] = useState(false), [expanded, setExpanded] = useState(false);
-  const figure = useRef<HTMLElement>(null), running = useRef<AbortController | null>(null), imageId = useId(), menu = useMediaMenu();
+  const [progress, setProgress] = useState<{ received: number; total: number } | null>(null), [near, setNear] = useState(false);
+  const figure = useRef<HTMLElement>(null), running = useRef<AbortController | null>(null), menu = useMediaMenu();
 
   // Near the screen (a screen's height around it): only then does anything go over the link.
   useEffect(() => {
@@ -61,7 +61,6 @@ export function RemoteChatMedia({ media, projectId, chatId, orch }: { media: Cha
   useEffect(() => () => running.current?.abort(), []);
   const url = view.s === 'ready' ? view.url : null;
   useEffect(() => { if (!url) return; hold(ref, true); return () => hold(ref, false); }, [ref, url]);
-  useEffect(() => { if (!expanded) return; if (view.s !== 'ready') setExpanded(false); }, [expanded, view.s]);
 
   const percent = progress && progress.total ? Math.min(100, Math.floor(100 * progress.received / progress.total)) : null;
   const busy = progress !== null;
@@ -73,19 +72,14 @@ export function RemoteChatMedia({ media, projectId, chatId, orch }: { media: Cha
 
   let body;
   if (view.s === 'ready' && type === 'image') {
+    const original = view.reduced && <button type="button" className="image-modal-original" disabled={busy} onClick={() => void start({ original: true })}>
+      {busy ? `원본 받는 중${percent === null ? '' : ` ${percent}%`}` : `원본 보기 ${sizeLabel(view.original)}`}
+    </button>;
     body = <>
-      <button type="button" aria-label={`${label} 크게 보기`} onClick={() => setExpanded(true)} onContextMenu={menu.open(view.url, 'image', media.src, view.blob)}>
+      <ImageThumbnail photo={{ src: view.url, alt: label, name: media.src, blob: view.blob, original }} aria-label={`${label} 크게 보기`} onContextMenu={menu.open(view.url, 'image', media.src, view.blob)}>
         <img src={view.url} alt={label} decoding="async" referrerPolicy="no-referrer" onError={() => setView({ s: 'error' })} />
-      </button>
+      </ImageThumbnail>
       {(view.reduced || alt) && <figcaption>{alt}{view.reduced && <small> 줄임, 원본 {sizeLabel(view.original)}</small>}</figcaption>}
-      {expanded && <Modal className="image-modal" labelledBy={imageId} region="이미지 크게 보기" onClose={() => setExpanded(false)}>
-        <span className="image-modal-frame"><MenuImage id={imageId} src={view.url} alt={label} name={media.src} blob={view.blob} referrerPolicy="no-referrer" onClick={() => setExpanded(false)} />
-          <IconButton icon="x" label="닫기" onClick={() => setExpanded(false)} />
-          {view.reduced && <button type="button" className="image-modal-original" disabled={busy} onClick={() => void start({ original: true })}>
-            {busy ? `원본 받는 중${percent === null ? '' : ` ${percent}%`}` : `원본 보기 ${sizeLabel(view.original)}`}
-          </button>}
-        </span>
-      </Modal>}
     </>;
   } else if (view.s === 'ready') {
     body = <video src={view.url} aria-label={label} controls playsInline preload="metadata" onContextMenu={menu.open(view.url, 'video', media.src, view.blob)} onError={() => setView({ s: 'error' })} />;

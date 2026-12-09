@@ -110,7 +110,7 @@ const chatEvents = new Map(Object.entries({
   session: 'sessionId model permissionMode cwd tools slashCommands commands',
   settings: 'permissionMode by effort model from reason',
   shell: 'phase ids id command cwd shell stream text status exitCode signal ms stdout stderr on needsTerminal error skipped lazy',
-  steer: 'phase uuid text images previews shells resent',
+  steer: 'phase uuid text images previews shells resent clientMessageId',
   task: 'phase toolUseId description agentType background status report taskId summary usage lastToolName run pid',
   title: 'source text',
   tool_result: 'toolUseId isError content lazy',
@@ -126,6 +126,8 @@ function chatEvent(value) {
 const events = new Map(Object.entries({
   'chat/event': 'id event',
   'chat/state': 'id state patch',
+  // The PC's own update: its progress, the countdown before the restart and the restart itself (updater.js), for every device.
+  'app/update': 'state',
   error: 'error',
   'feedback/changed': 'id',
   fs: 'paths',
@@ -196,7 +198,7 @@ function appState(value) {
 }
 
 function feedbackItem(value) {
-  const out = pick(value, 'id title body source status reviewed types images createdAt updatedAt error issue issueNumber submittedAt queuedAt nextAttemptAt attempts via track progress');
+  const out = pick(value, 'id title body source status reviewed types images createdAt updatedAt error issue issueNumber submittedAt queuedAt nextAttemptAt undoUntil attempts via track progress');
   if (out?.images) out.images = map(out.images, item => pick(item, 'name w h annotated original'));
   return out;
 }

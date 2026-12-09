@@ -57,6 +57,15 @@ test('the server keeps Commands, runs them, and a service turns on and off', { s
   assert.deepEqual((await api('sched/suggest/check', { root: home, commands: ['./check.sh', 'make build'] })).commands, ['make build']);
   assert.deepEqual((await api('sched/suggest/check', { root: data, commands: ['./check.sh'] })).commands, ['./check.sh'], 'dismissed in one project only');
   await api('sched/command/delete', { id: saved.id });
+  // A workflow keeps `state.<name>` between runs; the server shows what it keeps and forgets it on request.
+  const { command: keeper } = await api('sched/command/upsert', { command: { kind: 'workflow', name: 'keeper', workflow: { nodes: [{ id: 's', type: 'start' }, { id: 'k', type: 'set', assign: [{ var: 'state.told', op: 'append', value: 'T-1,T-2' }, { var: 'state.runs', op: 'add', value: '1' }] }], edges: [{ from: 's', to: 'k' }] } } });
+  for (let i = 0; i < 2; i++) assert.equal((await api('sched/run', { id: keeper.id, wait: 20 })).run.status, 'done');
+  assert.deepEqual((await api('sched/state', { id: keeper.id })).state, { told: 'T-1,T-2', runs: '2' });
+  assert.equal((await api('sched/state/clear', { id: keeper.id, key: 'runs' })).cleared, 1);
+  assert.equal((await api('sched/state/clear', { id: keeper.id })).cleared, 1);
+  assert.deepEqual((await api('sched/state', { id: keeper.id })).state, {});
+  assert.equal((await call('sched/state', { id: 'no-such-command' })).status, 404);
+  await api('sched/command/delete', { id: keeper.id });
   // The cooldown and second-run rules answer a person with 409.
   await api('sched/command/upsert', { command: { ...command, shell: { ...command.shell, script: 'sleep 3' } } });
   await api('sched/run', { id: command.id });

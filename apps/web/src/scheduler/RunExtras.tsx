@@ -1,0 +1,142 @@
+// What the scheduler screen shows besides the plain log (docs/SCHEDULER.md): the answers a workflow waits for, the files a run made with a preview of each,
+// the Job cards (tasks an AI run reported) with their start button, and the chat a "same chat" Command continues.
+import { useCallback, useEffect, useState } from 'react';
+import { api } from '../api';
+import { errorText } from '../errors';
+import { Icon, type IconName } from '../Icon';
+import { Markdown } from '../Markdown';
+import { askConfirm, schedReport, useNow } from './RunControl';
+import { schedCall, schedConfirmable, schedJobStartable, schedSessionResettable, schedRunnable, STATUS_LABEL, useRunChanges, when, type Artifact, type Command, type Job, type JobStatus, type Preview, type Run } from './store';
+
+// ---- a workflow waits for a person (its confirm node) ----
+export function ConfirmCards({ command, runs }: { command: Command; runs: Run[] }) {
+  const pending = runs.filter(run => run.status === 'running').flatMap(run => Object.entries(run.nodes ?? {}).filter(([, node]) => node.waiting).map(([nodeId, node]) => ({ run, nodeId, waiting: node.waiting! })));
+  const now = useNow(pending.length > 0), [busy, setBusy] = useState('');
+  if (!pending.length) return null;
+  const answer = async (run: Run, nodeId: string, decision: 'approve' | 'skip') => {
+    setBusy(`${run.id}${nodeId}`);
+    try { await schedCall('sched/confirm', { id: command.id, runId: run.id, node: nodeId, decision }); } catch (cause) { schedReport(cause); } finally { setBusy(''); }
+  };
+  return <div className="sched-confirms">{pending.map(({ run, nodeId, waiting }) => {
+    const label = command.workflow?.nodes.find(node => node.id === nodeId)?.label;
+    return <div key={`${run.id}${nodeId}`} className="sched-result" data-tone="warn">
+      <span className="sched-result-head"><Icon name="alert" size={14} /><b>{waiting.text}</b></span>
+      <small className="sched-confirm-meta">{label ? `${label}, ` : ''}{when(run.startedAt)}에 시작한 실행{waiting.until ? `, ${Math.max(0, Math.ceil((waiting.until - now) / 60000))}분 안에 답이 없으면 ${waiting.onTimeout === 'fail' ? '실패' : '건너뜀'}` : ''}</small>
+      {schedConfirmable && <span className="sched-result-actions">
+        <button type="button" className="set-btn primary" disabled={busy === `${run.id}${nodeId}`} onClick={() => void answer(run, nodeId, 'approve')}><Icon name="check" size={12} />승인</button>
+        <button type="button" className="set-btn" disabled={busy === `${run.id}${nodeId}`} onClick={() => void answer(run, nodeId, 'skip')}><Icon name="x" size={12} />건너뛰기</button>
+      </span>}
+    </div>;
+  })}</div>;
+}
+
+// ---- the files a run made ----
+const KIND_ICON_NAME: Record<Artifact['kind'], IconName> = { image: 'image', markdown: 'file', html: 'code', zip: 'archive', text: 'file', other: 'file', dir: 'folder' };
+const size = (bytes: number) => bytes < 1024 ? `${bytes}B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)}KB` : `${(bytes / 1024 / 1024).toFixed(1)}MB`;
+// A page in a frame that runs nothing (no scripts, no network); 412px wide is a phone.
+function PageFrame({ html }: { html: string }) {
+  const [phone, setPhone] = useState(true);
+  return <div className="sched-page">
+    <div className="sched-page-bar"><button type="button" className="set-btn" aria-pressed={phone} onClick={() => setPhone(true)}>폰 412px</button><button type="button" className="set-btn" aria-pressed={!phone} onClick={() => setPhone(false)}>꽉 차게</button></div>
+    <div className="sched-page-stage"><iframe title="미리보기" sandbox="" srcDoc={html} referrerPolicy="no-referrer" style={{ width: phone ? 412 : '100%' }} /></div>
+  </div>;
+}
+function ArtifactPreview({ command, run, index, artifact }: { command: Command; run: Run; index: number; artifact: Artifact }) {
+  const [entry, setEntry] = useState<string | undefined>(undefined), [view, setView] = useState<Preview | null>(null), [error, setError] = useState('');
+  useEffect(() => { setEntry(undefined); }, [index, run.id]);
+  useEffect(() => {
+    if (artifact.kind === 'dir' || artifact.kind === 'other') { setView(null); return; }
+    let live = true; setView(null); setError('');
+    api<Preview>('sched/artifact', { id: command.id, runId: run.id, index, ...(entry !== undefined && { entry }) }).then(value => { if (live) setView(value); }, cause => { if (live) setError(errorText(cause)); });
+    return () => { live = false; };
+  }, [command.id, run.id, index, entry, artifact.kind]);
+  const zip = entry !== undefined && artifact.kind === 'zip';
+  let body;
+  if (error) body = <p className="setting-note orch-set-error">{error}</p>;
+  else if (artifact.kind === 'dir' || artifact.kind === 'other') body = <p className="sched-empty">{artifact.kind === 'dir' ? '폴더입니다.' : '이 형식은 미리 볼 수 없습니다.'} 경로: <code>{artifact.path}</code></p>;
+  else if (!view) body = <p className="sched-empty">불러오는 중…</p>;
+  else if (view.type === 'image') body = <img className="sched-art-image" alt={view.name} src={`data:${view.mime};base64,${view.data}`} />;
+  else if (view.type === 'markdown') body = <div className="sched-answer"><Markdown text={view.text} assistantReply /></div>;
+  else if (view.type === 'text') body = <pre className="sched-output">{view.text}</pre>;
+  else if (view.type === 'page') body = <PageFrame html={view.html} />;
+  else if (view.type === 'zip') body = <div className="sched-zip">
+    {view.page && <button type="button" className="set-btn primary" onClick={() => setEntry(view.page!)}><Icon name="play" size={12} />{view.page.split('/').pop()} 화면으로 보기</button>}
+    <ul>{view.entries.map(item => <li key={item.name}><button type="button" onClick={() => setEntry(item.name)}><span>{item.name}</span><small>{size(item.size)}</small></button></li>)}</ul>
+    {view.total > view.entries.length && <small>{view.total}개 중 {view.entries.length}개만 보입니다.</small>}
+  </div>;
+  else body = <p className="sched-empty">{'reason' in view && view.reason ? view.reason : '미리 볼 수 없습니다.'}</p>;
+  return <div className="sched-art-preview">
+    {zip && <div className="sched-art-crumb"><button type="button" className="set-btn" onClick={() => setEntry(undefined)}><Icon name="arrowLeft" size={12} />파일 목록</button><code>{entry}</code></div>}
+    {body}
+  </div>;
+}
+export function Artifacts({ command, run }: { command: Command; run: Run }) {
+  const list = run.artifacts ?? [], [open, setOpen] = useState(-1);
+  useEffect(() => { setOpen(list.length === 1 ? 0 : -1); }, [run.id, list.length]);
+  if (!list.length) return null;
+  return <div className="sched-artifacts">
+    <b className="sched-artifacts-title">산출물 <small>{list.length}</small></b>
+    <ul>{list.map((file, index) => <li key={file.path}>
+      <button type="button" aria-current={open === index || undefined} title={file.path} onClick={() => setOpen(open === index ? -1 : index)}><Icon name={KIND_ICON_NAME[file.kind]} size={13} /><span>{file.name}</span><small>{file.kind === 'dir' ? '폴더' : size(file.size)}</small></button>
+    </li>)}</ul>
+    {open >= 0 && list[open] && <ArtifactPreview command={command} run={run} index={open} artifact={list[open]} />}
+  </div>;
+}
+
+// ---- Job cards ----
+const JOB_LABEL: Record<JobStatus, string> = { new: '신규', progress: '진행중', done: '완료', failed: '실패' };
+const JOB_TONE: Record<JobStatus, string> = { new: 'warn', progress: 'work', done: 'done', failed: 'fail' };
+export function Jobs({ command, onSelect }: { command: Command; onSelect(id: string): void }) {
+  const [jobs, setJobs] = useState<Job[] | null>(null), [busy, setBusy] = useState('');
+  const load = useCallback(() => api<{ jobs: Job[] }>('sched/jobs', { id: command.id }).then(value => setJobs(value.jobs), () => setJobs([])), [command.id]);
+  useEffect(() => { void load(); }, [load]);
+  useRunChanges(useCallback(() => { void load(); }, [load]));
+  if (!jobs?.length) return null;
+  const start = async (job: Job) => {
+    const again = job.status === 'done' || job.runs.some(run => run.commandId === job.handler?.id && run.status === 'done');
+    if (again && !await askConfirm('다시 착수', `${job.id}${again ? '은 이미 착수해 끝났습니다. 한 번 더 실행할까요?' : ''}`, '실행')) return;
+    setBusy(job.id);
+    try { await schedCall('sched/job/start', { id: command.id, taskId: job.id, sourceId: job.sourceId, ...(again && { force: true }) }); void load(); } catch (cause) { schedReport(cause); } finally { setBusy(''); }
+  };
+  return <section className="sched-section">
+    <h3>Job <small>{jobs.length}</small></h3>
+    <ul className="sched-jobs">{jobs.slice(0, 60).map(job => <li key={`${job.sourceId}${job.id}`} className="sched-job" data-dim={!job.current || undefined}>
+      <div className="sched-job-head">
+        <span className="sched-status" data-tone={JOB_TONE[job.status]}>{JOB_LABEL[job.status]}</span>
+        <b>{job.task.title || job.id}</b>
+        {job.task.priority && <span className="sched-badge">{job.task.priority}</span>}
+        {job.task.due && <small>기한 {job.task.due}</small>}
+        <small className="sched-job-id">{job.id}</small>
+      </div>
+      {job.task.action && <p className="sched-job-action">{job.task.action}</p>}
+      {job.task.sources?.length ? <p className="sched-job-sources">{job.task.sources.map((source, index) => source.url ? <a key={index} href={source.url} target="_blank" rel="noreferrer">{source.label}</a> : <span key={index}>{source.label}</span>)}</p> : null}
+      {job.blocked.length > 0 && <small className="sched-job-note">먼저 끝나야 함: {job.blocked.join(', ')}</small>}
+      {!job.current && <small className="sched-job-note">최근 보고에는 없습니다</small>}
+      <div className="sched-job-foot">
+        {schedRunnable && schedJobStartable && (job.handler
+          ? <button type="button" className="set-btn" disabled={busy === job.id || job.status === 'progress'} onClick={() => void start(job)}><Icon name="play" size={12} />{job.status === 'done' ? '다시 착수' : '착수'}<small>{job.handler.name}</small></button>
+          : <small className="sched-job-note">{job.task.jobType ? `"${job.task.jobType}" 이름의 Command가 없습니다` : 'jobType이 없어 착수할 수 없습니다'}</small>)}
+        {job.runs.length > 0 && <small className="sched-job-runs">{job.runs.slice(-3).map(run => `${when(run.startedAt)} ${STATUS_LABEL[run.status]}${run.artifacts ? `, 산출물 ${run.artifacts}개` : ''}`).join(' / ')}</small>}
+        {job.handler && job.runs.length > 0 && <button type="button" className="sched-link" onClick={() => onSelect(job.handler!.id)}>{job.handler.name} 기록 보기</button>}
+      </div>
+    </li>)}</ul>
+  </section>;
+}
+
+// ---- the chat a "same chat" Command continues ----
+export function SessionRow({ command, running }: { command: Command; running: boolean }) {
+  const [kept, setKept] = useState<{ projectId: string; chatId: string; root: string } | null | undefined>(undefined);
+  const load = useCallback(() => api<{ chat: { projectId: string; chatId: string; root: string } | null }>('sched/session', { id: command.id }).then(value => setKept(value.chat), () => setKept(null)), [command.id]);
+  useEffect(() => { void load(); }, [load]);
+  useRunChanges(useCallback((id: string) => { if (!id || id === command.id) void load(); }, [command.id, load]));
+  if (command.kind !== 'chat' || command.chat?.session !== 'reuse' || kept === undefined) return null;
+  return <section className="sched-section">
+    <h3>이어 쓰는 채팅</h3>
+    {kept ? <div className="sched-session">
+      <small>다음 실행도 이 대화를 이어 갑니다.</small>
+      <button type="button" className="set-btn" onClick={() => dispatchEvent(new CustomEvent('ade:sched-open-chat', { detail: { ...kept, agent: command.chat!.agent, cwd: command.chat!.folder || kept.root } }))}><Icon name="chat" size={13} />대화 열기</button>
+      {schedSessionResettable && <button type="button" className="set-btn" disabled={running} title={running ? '실행 중에는 초기화할 수 없습니다' : undefined}
+        onClick={() => void askConfirm('세션 초기화', '다음 실행부터 새 채팅으로 시작합니다. 지금 대화는 그 프로젝트의 기록에 남습니다.', '초기화').then(async yes => { if (yes) { await schedCall('sched/session/reset', { id: command.id }); await load(); } }).catch(schedReport)}><Icon name="sync" size={13} />세션 초기화</button>}
+    </div> : <small className="sched-empty">아직 이어 갈 대화가 없습니다. 다음 실행이 새 채팅을 엽니다.</small>}
+  </section>;
+}

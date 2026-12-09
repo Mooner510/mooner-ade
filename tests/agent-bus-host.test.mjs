@@ -140,8 +140,10 @@ test('the host asks the app for the connected PCs, shows each as a switch, lists
   const call = await host.next(message => message.type === 'peerbus' && message.op === 'call');
   assert.deepEqual([call.peer, call.action], ['h:B', 'peers'], 'only the PC that is switched on is asked');
   host.child.send({ type: 'peerbus', op: 'result', id: call.id, ok: true, value: [{ id: 'codex-b', projectId: 'pb', agent: 'codex', title: 'Reviewer', status: 'idle', cwd: '/their/path' }] });
-  const peers = chatText(await listing).peers;
+  const listed = chatText(await listing), peers = listed.peers;
   assert.deepEqual(peers.map(peer => [peer.id, peer.pc, peer.cwd]), [['codex-1', undefined, 'C:\\w'], ['codex-b', 'PC-B', undefined]]);
+  // The agent also sees why each PC shows what it shows: B is listed, C is switched off (and was not asked).
+  assert.deepEqual(listed.pcs.map(item => [item.id, item.state, item.enabled]), [['h:B', 'connected', true], ['d:C', 'off', false]]);
 
   // What a PC asks of this one: answered with the peer the app names, and a PC that is off gets REMOTE_OFF.
   host.child.send({ type: 'peerbus', op: 'incoming', id: 5, peer: { id: 'h:B', name: 'PC-B' }, action: 'peers', input: {} });

@@ -1,5 +1,5 @@
 // The sidebar in the orchestration mode (docs/ORCHESTRATOR.md): the orchestrators, where the projects are in the ADE mode, and under the one in
-// front its tasks (a title, how far it is, where it stands; the steps and the runners are on the screen beside it), then the projects it works in.
+// front its screens as the 7차 시안's left list has them (TopicNav below: the whole view, its topics, the project screen, the efficiency screen).
 // It uses the project rows' own markup, so both lists look and behave alike. A row shows how many of its tasks are running and what waits on the user.
 import { useEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from '../Icon';
@@ -7,10 +7,11 @@ import { QuickInput, type QuickRequest } from '../QuickInput';
 import { can } from '../transport';
 import { menuKeys, useFitMenu } from '../use-fit-menu';
 import { OrchConfigDialog } from './OrchSettings';
-import { STATUS_LABEL, settled } from './Board';
-import { isNewlyFinished, missingReport, reportsOf, unreadIn, useReadMap } from './report-read';
-import { orchCall, pickProject, pickTask, shownTask, useBoard, useOrchView, type Board, type OrchTask, type Orchestrator, type OrchState } from './store';
-import { ProjectList } from './ProjectPanel';
+import { TopicState } from './NavScreens';
+import { TopicMark } from './TopicParts';
+import { go, useNavFacts, useScreen } from './topic-nav';
+import { isTidy, type Topic } from './topics';
+import { orchCall, type Orchestrator, type OrchState } from './store';
 import { createPortal } from 'react-dom';
 
 type Props = { state: OrchState | null; selected: string; compact: boolean; onSelect(id: string): void; report(cause: unknown): void };
@@ -20,39 +21,27 @@ export const newOrchestrator = () => dispatchEvent(new Event('ade:orch-new'));
 // The conversation's header (OrchestrationView.tsx) opens the same settings as the row's menu.
 export const openOrchConfig = (id: string) => dispatchEvent(new CustomEvent('ade:orch-config', { detail: id }));
 
-const OPEN = ['active', 'waiting'];
-// One mark for where a task stands: a runner of it that needs the user first, then whether one is working on it.
-function taskMark(board: Board, task: OrchTask): { icon?: IconName; tone: string; label: string } {
-  const runners = board.runners.filter(runner => task.runnerIds.includes(runner.id));
-  if (runners.some(runner => runner.approvals || runner.asked || runner.status === 'attention')) return { icon: 'alert', tone: 'ask', label: '확인 필요' };
-  if (task.status === 'done') return { icon: 'check', tone: 'done', label: STATUS_LABEL.done };
-  if (task.status === 'failed') return { icon: 'error', tone: 'fail', label: STATUS_LABEL.failed };
-  if (task.status === 'cancelled') return { icon: 'x', tone: 'rest', label: STATUS_LABEL.cancelled };
-  return { tone: runners.some(runner => runner.status === 'working') ? 'work' : task.status === 'waiting' ? 'wait' : 'active', label: STATUS_LABEL[task.status] };
-}
-function TaskRows({ orchId, board, selected, project }: { orchId: string; board: Board; selected: string; project: string }) {
-  const [showClosed, setShowClosed] = useState(false), read = useReadMap();
-  const open = board.tasks.filter(task => OPEN.includes(task.status)), closed = board.tasks.filter(task => !OPEN.includes(task.status)).sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0));
-  // What finished since the user last looked stays in sight while the finished ones are folded.
-  const fresh = closed.filter(task => isNewlyFinished(read, board.id, task));
-  const row = (task: OrchTask) => {
-    const mark = taskMark(board, task), done = task.steps.filter(settled).length, heads = reportsOf(board, task), unread = unreadIn(read, board.id, heads), none = missingReport(board, task), fresh = isNewlyFinished(read, board.id, task);
-    return <li key={task.id}><button type="button" className="orch-side-task" data-tone={mark.tone} data-new={fresh || undefined} aria-current={(task.id === selected && !project) || undefined} title={`${task.title}\n${mark.label}`} onClick={() => pickTask(orchId, task.id)}>
-      <span className="orch-side-mark" aria-label={mark.label}>{mark.icon ? <Icon name={mark.icon} size={12} /> : <i className="orch-dot" aria-hidden="true" />}</span>
-      <span className="orch-side-title">{task.title}</span>
-      {fresh && <i className="orch-fresh-dot" role="img" aria-label="새로 끝난 작업" />}
-      {task.steps.length > 0 && !task.closedAt && <small>{done}/{task.steps.length}</small>}
-      {heads.length > 0 && <span className="orch-rbadge" data-unread={unread > 0 || undefined} title={unread ? `읽지 않은 보고서 ${unread}개` : `보고서 ${heads.length}개`}><Icon name="file" size={11} />{heads.length}{unread > 0 && <i aria-label={`읽지 않음 ${unread}`} />}</span>}
-      {none && <span className="orch-rbadge" data-missing="" title="보고서 없음" aria-label="보고서 없음"><Icon name="file" size={11} /></span>}
-    </button></li>;
-  };
-  return <div className="orch-side-tasks" role="group" aria-label="작업">
-    {open.length > 0 && <ul>{open.map(row)}</ul>}
-    {!board.tasks.length && <p className="orch-side-empty">작업이 아직 없어요</p>}
-    {closed.length > 0 && <>
-      <button type="button" className="orch-archived-head orch-side-closed" aria-expanded={showClosed} onClick={() => setShowClosed(value => !value)}><Icon name={showClosed ? 'chevronDown' : 'chevronRight'} size={12} />끝난 작업<small className="group-count">{closed.length}</small>{fresh.length > 0 && <span className="orch-fresh" aria-label={`새로 끝난 작업 ${fresh.length}개`}>새로 {fresh.length}</span>}</button>
-      {(showClosed || fresh.length > 0) && <ul>{(showClosed ? closed : fresh).map(row)}</ul>}
-    </>}
+// Under the orchestrator in front, its screens as the 7차 시안's left list has them: "전체 보기" with how many things wait on the user, its topics
+// (the ones that need the user first, each with its mark and what it needs), then "프로젝트 화면". "효율" is not in the 시안: it is one more entry of
+// the same kind as "프로젝트 화면", right under it, with the number of warnings when the numbers meet a loss criterion.
+function TopicNav({ orchId }: { orchId: string }) {
+  const facts = useNavFacts(orchId), screen = useScreen(orchId);
+  if (!facts) return <div className="orch-nav-list"><p className="orch-side-empty">보드를 불러오는 중이에요</p></div>;
+  const { topics, need, effWarn, eff } = facts;
+  const tier = (topic: Topic) => topic.asks ? 'ask' : topic.problems ? 'problem' : undefined;
+  // The finished topics fold under one line; the one open on the screen stays in the list so it never vanishes from under the user.
+  const here = (topic: Topic) => screen.kind === 'topic' && screen.id === topic.id, live = topics.filter(topic => !isTidy(topic) || here(topic)), tidy = topics.filter(topic => isTidy(topic) && !here(topic));
+  const row = (topic: Topic) => <button key={topic.id} type="button" className="orch-nav topic" data-tier={tier(topic)} aria-current={here(topic) || undefined} title={topic.title} onClick={() => go(orchId, { kind: 'topic', id: topic.id })}>
+      <TopicMark topic={topic} /><span className="orch-nav-m"><span className="orch-nav-t">{topic.title}</span><TopicState topic={topic} /></span></button>;
+  return <div className="orch-nav-list" role="group" aria-label="화면">
+    <button type="button" className="orch-nav all" aria-current={screen.kind === 'all' || undefined} onClick={() => go(orchId, { kind: 'all' })}>
+      <span className="orch-nav-t">전체 보기</span>{need ? <span className="orch-nav-badge" aria-label={`내 차례 ${need}개`}>내 차례 {need}</span> : <small>내 차례 없음</small>}</button>
+    <h3 className="orch-nav-h">대주제 <b>{topics.length}</b><small>내 차례가 있는 것부터</small></h3>
+    {topics.length ? <div className="orch-nav-topics">{live.map(row)}
+      {tidy.length > 0 && <details className="orch-nav-tidy"><summary>끝난 대주제 <b>{tidy.length}</b></summary>{tidy.map(row)}</details>}</div>
+      : <p className="orch-side-empty">아직 대주제가 없어요</p>}
+    <button type="button" className="orch-nav proj first" aria-current={screen.kind === 'proj' || undefined} onClick={() => go(orchId, { kind: 'proj' })}><span className="orch-nav-t">프로젝트 화면</span></button>
+    {eff && <button type="button" className="orch-nav proj" aria-current={screen.kind === 'eff' || undefined} onClick={() => go(orchId, { kind: 'eff' })}><span className="orch-nav-t">효율</span>{effWarn > 0 && <span className="orch-nav-badge warn" aria-label={`효율 경고 ${effWarn}개`}>경고 {effWarn}</span>}</button>}
   </div>;
 }
 
@@ -74,8 +63,6 @@ function RowMenu({ target, item, onRename, onConfig, onDelete, onClose, report }
 export function OrchestratorList({ state, selected, compact, onSelect, report }: Props) {
   const all = state?.orchestrators ?? [], live = all.filter(item => !item.archivedAt), archived = all.filter(item => item.archivedAt);
   const current = live.find(item => item.id === selected)?.id ?? live[0]?.id ?? '';
-  const board = useBoard(current || undefined, state, true), view = useOrchView();
-  const task = shownTask(board, view.picked[current]), project = view.place[current] ?? '';
   // The orchestrator in front is open; the user folds it with its arrow, and it opens again when it is picked.
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   const [menu, setMenu] = useState<MenuTarget | null>(null), [showArchived, setShowArchived] = useState(false), [configuring, setConfiguring] = useState('');
@@ -132,9 +119,8 @@ export function OrchestratorList({ state, selected, compact, onSelect, report }:
             {mark(item)}
             <span className="folder-actions"><button tabIndex={-1} aria-label="메뉴" title="메뉴" onClick={event => openMenu(event, item.id)}><Icon name="more" size={14} /></button></span>
           </div>
-          {item.id === current && !folded.has(item.id) && board && <TaskRows orchId={item.id} board={board} selected={task?.id ?? ''} project={project} />}
+          {item.id === current && !folded.has(item.id) && <TopicNav orchId={item.id} />}
         </section>)}
-      {!compact && board && board.projects.length > 0 && <ProjectList board={board} selected={project} onSelect={root => pickProject(current, root)} />}
       {!compact && archived.length > 0 && <section className="orch-archived">
         <button type="button" className="orch-archived-head" aria-expanded={showArchived} onClick={() => setShowArchived(value => !value)}><Icon name={showArchived ? 'chevronDown' : 'chevronRight'} size={13} />보관함<small className="group-count">{archived.length}</small></button>
         {showArchived && archived.map(item => <div key={item.id} tabIndex={0} className="folder-head orch-archived-row" onKeyDown={event => keys(event, item)} onContextMenu={event => openMenu(event, item.id)}>

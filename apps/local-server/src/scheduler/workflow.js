@@ -6,20 +6,25 @@
 //   branch    the first branch whose condition holds, else `else`                parallel  every edge out at once (any node may fan out)
 //   join      waits for every edge in (`all`) or goes on with the first (`any`)  notify    an OS (and phone) notice
 //   set       sets or adds to variables                                          end       ends the run as a success or a failure
+//   confirm   waits for a person to approve or skip (a notice goes out; handles `approve` and `skip`; no answer in time: `skip`, or the run fails)
+//   check     asks the MCP servers a step needs for their tools before the AI runs (handles `ok` and `fail`)
 // An edge that goes back (closes a loop) must say how many times it may be taken; a workflow may run another one but never itself, even through others.
-// Steps pass values on: a shell step gets ADE_STEP_<NAME>_OUTPUT / _EXIT / _STATUS and ADE_VAR_<NAME>; a chat prompt and an ade step's JSON
-// arguments get ${steps.<name>.output|exit|status|answer} and ${vars.<name>} replaced.
+// Steps pass values on: a shell step gets ADE_STEP_<NAME>_OUTPUT / _EXIT / _STATUS, ADE_VAR_<NAME> and ADE_STATE_<NAME>; a chat prompt, an ade step's JSON
+// arguments, a notice and a `set` value get ${steps.<name>.output|exit|status|answer}, ${vars.<name>} and ${state.<name>} replaced, each with filters
+// after a bar: ${steps.a.output|lastline|head:200} (see FILTERS). A variable named `state.<name>` is kept between runs of the workflow (store.js).
 import { fault } from '../files.js';
-import { cleanCondition, conditionSteps, evaluate } from './conditions.js';
+import { cleanCondition, conditionSteps, evaluate, jsonAt } from './conditions.js';
 import { nextRun } from './cron.js';
 import { josa } from './josa.js';
 
 // A log keeps a terminal's escapes and marks stderr red (\x1b[31m); what is read as text (the last line, a workflow step's output) drops them.
 export const plainText = text => text.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
 
-export const NODE_TYPES = ['start', 'failure', 'finally', 'command', 'wait', 'branch', 'parallel', 'join', 'notify', 'set', 'end'];
+export const NODE_TYPES = ['start', 'failure', 'finally', 'command', 'wait', 'branch', 'parallel', 'join', 'notify', 'set', 'end', 'confirm', 'check'];
 export const WORKFLOW_LIMITS = { nodes: 100, edges: 300, vars: 40, branches: 10, retries: 20, loop: 1000, depth: 5 };
-const NODE_ID = /^[A-Za-z0-9_-]{1,40}$/, NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/, ID = /^[A-Za-z0-9-]{8,64}$/;
+const NODE_ID = /^[A-Za-z0-9_-]{1,40}$/, NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/, VAR_NAME = /^(?:state\.)?[A-Za-z][A-Za-z0-9_]{0,39}$/, ID = /^[A-Za-z0-9-]{8,64}$/;
+export const ASSIGN_OPS = ['set', 'add', 'append', 'remove'];
+export const LIST_LIMIT = 500;
 const ENTRIES = ['start', 'failure', 'finally'];
 const bad = message => fault('INVALID_INPUT', message);
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -33,13 +38,14 @@ function int(value, { min = 0, max, fallback, name }) {
 // The handles a node's edges may leave from.
 export function handlesOf(node) {
   if (node.type === 'end') return [];
-  if (node.type === 'command' || (node.type === 'wait' && node.mode === 'condition')) return ['ok', 'fail'];
+  if (node.type === 'command' || node.type === 'check' || (node.type === 'wait' && node.mode === 'condition')) return ['ok', 'fail'];
+  if (node.type === 'confirm') return ['approve', 'skip'];
   if (node.type === 'wait') return ['ok'];
   if (node.type === 'branch') return [...node.branches.map(item => item.id), 'else'];
   return ['out'];
 }
 
-function cleanNode(value, names) {
+function cleanNode(value, names, previous = null) {
   const input = object(value), type = input.type;
   if (!NODE_TYPES.includes(type)) throw bad('노드 종류가 올바르지 않습니다.');
   if (!NODE_ID.test(input.id ?? '')) throw bad('노드 id가 올바르지 않습니다.');
@@ -80,26 +86,38 @@ function cleanNode(value, names) {
     });
   }
   if (type === 'join') node.mode = input.mode === 'any' ? 'any' : 'all';
-  if (type === 'notify') Object.assign(node, { text: line(input.text, 300) || '워크플로 알림', phone: input.phone === true });
+  if (type === 'notify') { Object.assign(node, { text: line(input.text, 300) || '워크플로 알림', phone: input.phone === true }); if (previous?.type !== type || previous.text !== node.text) checkTemplate(node.text, where); }
   if (type === 'set') {
     const list = Array.isArray(input.assign) ? input.assign : [];
     if (!list.length) throw bad(`${where}: 바꿀 변수를 넣으세요.`);
     node.assign = list.slice(0, 20).map(item => {
       const entry = object(item);
-      if (!NAME.test(entry.var ?? '')) throw bad(`${where}: 변수 이름은 영문자로 시작하는 영문, 숫자, _ 입니다.`);
-      return { var: entry.var, op: entry.op === 'add' ? 'add' : 'set', value: String(entry.value ?? '').slice(0, 2000) };
+      if (!VAR_NAME.test(entry.var ?? '')) throw bad(`${where}: 변수 이름은 영문자로 시작하는 영문, 숫자, _ 입니다(실행 사이에 남기려면 state.이름).`);
+      const assigned = { var: entry.var, op: ASSIGN_OPS.includes(entry.op) ? entry.op : 'set', value: String(entry.value ?? '').slice(0, 2000) };
+      if (previous?.type !== type || !previous.assign?.some(item => item.var === assigned.var && item.value === assigned.value)) checkTemplate(assigned.value, where);
+      return assigned;
     });
+  }
+  if (type === 'confirm') {
+    Object.assign(node, { text: line(input.text, 300) || '확인이 필요합니다', phone: input.phone !== false, timeoutSec: int(input.timeoutSec, { max: 7 * 86_400, fallback: 3600, name: '기다리는 시간' }), onTimeout: input.onTimeout === 'fail' ? 'fail' : 'skip' });
+    if (previous?.type !== type || previous.text !== node.text) checkTemplate(node.text, where);
+  }
+  if (type === 'check') {
+    if (!/^[A-Za-z0-9_.-]{1,60}$/.test(input.server ?? '')) throw bad(`${where}: 점검할 MCP 서버 이름을 입력하세요.`);
+    const tools = (Array.isArray(input.tools) ? input.tools : []).map(item => String(item).trim()).filter(Boolean).slice(0, 40);
+    if (tools.some(item => !/^[A-Za-z0-9_.:-]{1,100}$/.test(item))) throw bad(`${where}: 도구 이름이 올바르지 않습니다.`);
+    Object.assign(node, { server: input.server, tools });
   }
   if (type === 'end') node.status = input.status === 'failure' ? 'failure' : 'success';
   return node;
 }
 
 // The stored shape of `command.workflow`, or INVALID_INPUT naming what is wrong.
-export function cleanWorkflow(value) {
+export function cleanWorkflow(value, { previous = null } = {}) {
   const input = object(value), list = Array.isArray(input.nodes) ? input.nodes : [], links = Array.isArray(input.edges) ? input.edges : [];
   if (list.length > WORKFLOW_LIMITS.nodes) throw bad(`노드는 ${WORKFLOW_LIMITS.nodes}개까지 넣을 수 있습니다.`);
   if (links.length > WORKFLOW_LIMITS.edges) throw bad(`연결은 ${WORKFLOW_LIMITS.edges}개까지 넣을 수 있습니다.`);
-  const names = new Set(), nodes = list.map(item => cleanNode(item, names)), byId = new Map();
+  const names = new Set(), nodes = list.map(item => cleanNode(item, names, previous?.nodes?.find(node => node.id === item?.id))), byId = new Map();
   for (const node of nodes) { if (byId.has(node.id)) throw bad(`노드 id "${node.id}"가 겹칩니다.`); byId.set(node.id, node); }
   for (const type of ENTRIES) {
     const count = nodes.filter(node => node.type === type).length;
@@ -157,7 +175,7 @@ export function workflowLoop(command, commands) {
 }
 
 // ---- values passed between steps ----
-const OUTPUT_ENV = 32 * 1024;
+const OUTPUT_ENV = 32 * 1024, STATE_ENV = 8 * 1024;
 const envName = name => name.toUpperCase();
 export function stepEnv(context) {
   const env = {};
@@ -167,13 +185,59 @@ export function stepEnv(context) {
     env[`ADE_STEP_${envName(name)}_STATUS`] = step.status ?? '';
   }
   for (const [name, value] of Object.entries(context.vars)) env[`ADE_VAR_${envName(name)}`] = String(value);
+  for (const [name, value] of Object.entries(context.state ?? {})) env[`ADE_STATE_${envName(name)}`] = String(value).slice(-STATE_ENV);
   return env;
 }
+
+// A list kept in one string: items split by a comma or a line break, each trimmed, no empty ones, no repeats.
+export const listOf = text => [...new Set(String(text ?? '').split(/[,\n]/).map(item => item.trim()).filter(Boolean))];
+const linesOf = text => String(text ?? '').split(/\r?\n/).map(item => item.trim()).filter(Boolean);
+const jsonText = value => value === undefined ? '' : typeof value === 'string' ? value
+  : Array.isArray(value) && value.every(item => ['string', 'number', 'boolean'].includes(typeof item)) ? value.join(',')
+  : value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value);
+// What a `set` does to a value (a variable's or a kept one's): `set`, `add` (numbers), `append` and `remove` (items of a list, see listOf; a list keeps its newest LIST_LIMIT).
+export function applyOp(op, old, value) {
+  if (op === 'add') return String((Number(old) || 0) + (Number(value) || 0));
+  if (op === 'append') return listOf(`${old ?? ''},${value}`).slice(-LIST_LIMIT).join(',');
+  if (op === 'remove') { const gone = new Set(listOf(value)); return listOf(old).filter(item => !gone.has(item)).join(','); }
+  return String(value ?? '');
+}
+
+// Filters after a bar in ${...}, applied left to right: a name, or name:argument (the argument is plain text up to the next bar; none may hold { } |).
+const COUNT = /^[1-9]\d{0,5}$/, KEPT_REF = /^(?:state|vars)\.[A-Za-z][A-Za-z0-9_]*$/, PATH = /^[A-Za-z0-9_$.*\[\]-]{1,200}$/;
+const FILTERS = {
+  trim: { check: arg => arg === undefined, run: text => text.trim() },
+  firstline: { check: arg => arg === undefined, run: text => linesOf(text)[0] ?? '' },
+  lastline: { check: arg => arg === undefined, run: text => linesOf(text).at(-1) ?? '' },
+  count: { check: arg => arg === undefined, run: text => String(listOf(text).length) },
+  line: { check: arg => COUNT.test(arg ?? ''), run: (text, arg) => linesOf(text)[Number(arg) - 1] ?? '' },
+  head: { check: arg => COUNT.test(arg ?? ''), run: (text, arg) => text.length > Number(arg) ? `${text.slice(0, Number(arg))}…` : text },
+  tail: { check: arg => COUNT.test(arg ?? ''), run: (text, arg) => text.length > Number(arg) ? `…${text.slice(-Number(arg))}` : text },
+  // The rest of the last line that holds `arg`, after it: `after:WORK_READY=` on a report's tag lines.
+  after: { check: arg => typeof arg === 'string' && arg.length > 0 && arg.length <= 200, run: (text, arg) => { const found = linesOf(text).findLast(item => item.includes(arg)); return found ? found.slice(found.lastIndexOf(arg) + arg.length).trim() : ''; } },
+  // The value at a JSON path in the text (the whole text, or its last ```json block); `[*]` gives a list of the elements' values.
+  json: { check: arg => PATH.test(arg ?? ''), run: (text, arg) => jsonText(jsonAt(text, arg)) },
+  // The items of a list that the list `state.name` or `vars.name` does not hold yet.
+  except: { check: arg => KEPT_REF.test(arg ?? ''), run: (text, arg, context) => { const [scope, name] = arg.split('.'), known = new Set(listOf(scope === 'state' ? (Object.hasOwn(context.state ?? {}, name) ? context.state[name] : '') : context.vars[name])); return listOf(text).filter(item => !known.has(item)).join(','); } }
+};
+const filtersOf = raw => raw.split('|').slice(1).map(item => { const text = item.trim(), at = text.indexOf(':'); return at < 0 ? { name: text } : { name: text.slice(0, at), arg: text.slice(at + 1) }; });
+const badFilter = ({ name, arg }) => !Object.hasOwn(FILTERS, name) || !FILTERS[name].check(arg);
+const REF = /\$\{\s*(steps\.([A-Za-z][A-Za-z0-9_]*)\.(output|exit|status|answer)|vars\.([A-Za-z][A-Za-z0-9_]*)|state\.([A-Za-z][A-Za-z0-9_]*))((?:\s*\|[^|{}]*)*)\s*\}/g;
+// A text that names a filter that does not exist (or gives it a wrong argument) is refused when the workflow is saved.
+function checkTemplate(text, where) {
+  for (const match of String(text).matchAll(REF)) for (const filter of filtersOf(match[6])) {
+    if (badFilter(filter)) throw bad(`${where}: 필터 "${filter.arg === undefined ? filter.name : `${filter.name}:${filter.arg}`}"을 쓸 수 없습니다(trim, firstline, lastline, count, line:N, head:N, tail:N, after:글자, json:경로, except:state.이름).`);
+  }
+}
+// A name that is not known (a step that did not run) stays as written; a kept value never set is empty; a filter that cannot run leaves it as written too.
 export function substitute(text, context) {
-  return String(text).replace(/\$\{(steps\.([A-Za-z][A-Za-z0-9_]*)\.(output|exit|status|answer)|vars\.([A-Za-z][A-Za-z0-9_]*))\}/g, (whole, _all, step, field, name) => {
-    if (name) return name in context.vars ? String(context.vars[name]) : whole;
-    const found = context.steps[step];
-    return found ? String(found[field] ?? '') : whole;
+  return String(text).replace(REF, (whole, _all, step, field, name, saved, rawFilters) => {
+    let value;
+    if (name) { if (!(name in context.vars)) return whole; value = String(context.vars[name]); }
+    else if (saved) value = Object.hasOwn(context.state ?? {}, saved) ? String(context.state[saved]) : '';
+    else { const found = context.steps[step]; if (!found) return whole; value = String(found[field] ?? ''); }
+    for (const filter of filtersOf(rawFilters)) { if (badFilter(filter)) return whole; value = FILTERS[filter.name].run(value, filter.arg, context); }
+    return value;
   });
 }
 // JSON arguments: every string in them, at any depth.
@@ -186,17 +250,21 @@ export const substituteDeep = (value, context) => typeof value === 'string' ? su
 export const SERVICE_SETTLE_MS = 2000;
 // `api`: the executor (start, stop, waitEnd, isRunning); `store` reads a step's output; `write(line)` adds to the run's log; `progress(nodes, vars)`
 // keeps the run's record of its nodes. Resolves to { status, error?, nodes, vars }.
-export function runWorkflow({ command, run, api, store, host, write, progress, now, setTimer, clearTimer, zone = '', depth = 0, pollMs = 1000 }) {
+// `confirms`: the executor's table of nodes that wait for a person (`${run}\0${node}` -> answer(decision)), which `sched/confirm` answers.
+export function runWorkflow({ command, run, api, store, host, write, progress, now, setTimer, clearTimer, zone = '', depth = 0, pollMs = 1000, confirms = new Map() }) {
   const flow = command.workflow, byId = new Map(flow.nodes.map(node => [node.id, node]));
   const out = (id, handle) => flow.edges.filter(edge => edge.from === id && edge.handle === handle);
   const incoming = id => flow.edges.filter(edge => edge.to === id);
-  const context = { steps: {}, vars: Object.fromEntries(flow.vars.map(item => [item.name, item.value])), depth: depth + 1 };
+  const context = { steps: {}, vars: Object.fromEntries(flow.vars.map(item => [item.name, item.value])), state: {}, depth: depth + 1 };
   const nodes = {}, taken = new Map();
   let stopWhy = '', timedOut = false, current = null, saving = null;
   const mark = (id, change) => {
     nodes[id] = { ...nodes[id], ...change };
     if (!saving) { saving = setTimer(() => { saving = null; void progress({ ...nodes }, { ...context.vars }); }, 250); saving.unref?.(); }
   };
+  // A kept value is changed in the store (it holds the one writer, so two runs never lose each other's change); what it answers is the value now.
+  const keep = async (key, change) => store.stateApply ? store.stateApply(command.id, key, change) : (change(Object.hasOwn(context.state, key) ? context.state[key] : '') || '');
+  const shown = value => { const text = String(value ?? ''); return text.length > 200 ? `${text.slice(0, 200)}…` : text; };
   // What the log and messages call a node: its own label, a step's name, else its kind (never the inner id).
   const label = node => node.label || (node.type === 'command' ? node.name : TYPE_WORD[node.type]);
   const sleep = (phase, ms) => new Promise(resolve => {
@@ -216,11 +284,12 @@ export function runWorkflow({ command, run, api, store, host, write, progress, n
   async function runStep(phase, node) {
     const target = await store.get(node.commandId);
     if (!target) return { status: 'failed', error: 'Command를 찾을 수 없습니다.' };
+    if (store.allows && !await store.allows(command.id, target.id)) return { status: 'failed', error: '이 Command는 여기서 호출할 수 없습니다.' };
     if (target.kind === 'service' && node.action === 'off') {
       const result = await api.stop(target.id, undefined, { why: 'workflow' });
       return { status: 'done', output: `${result.stopped}개를 껐습니다.` };
     }
-    const child = await api.start(target.id, { trigger: 'workflow', note: command.name, context: { env: stepEnv(context), steps: context.steps, vars: context.vars, depth: context.depth, parent: { commandId: command.id, runId: run.id } } });
+    const child = await api.start(target.id, { trigger: 'workflow', note: command.name, context: { env: stepEnv(context), steps: context.steps, vars: context.vars, state: context.state, depth: context.depth, parent: { commandId: command.id, runId: run.id } } });
     mark(node.id, { runId: child.id, commandId: target.id });
     if (target.kind === 'service') {
       if (child.status !== 'running') return { status: child.status, runId: child.id, error: child.error || child.reason };
@@ -235,7 +304,7 @@ export function runWorkflow({ command, run, api, store, host, write, progress, n
     const ended = await api.waitEnd(target.id, child.id);
     phase.cancels.delete(cancel);
     const output = plainText(await store.readOutput(target.id, child.id).catch(() => ''));
-    return { status: ended?.status ?? 'failed', exit: ended?.exitCode ?? null, output: output.slice(-256 * 1024), answer: ended?.answer ?? '', runId: child.id, error: ended?.error || ended?.reason };
+    return { status: ended?.status ?? 'failed', exit: ended?.exitCode ?? null, output: output.slice(-256 * 1024), answer: (api.takeAnswer?.(child.id) ?? ended?.answer ?? '').slice(-256 * 1024), runId: child.id, error: ended?.error || ended?.reason };
   }
 
   // A node; returns the handle to leave by, or null to end this path here.
@@ -246,9 +315,10 @@ export function runWorkflow({ command, run, api, store, host, write, progress, n
       case 'set':
         for (const item of node.assign) {
           const value = substitute(item.value, context);
-          context.vars[item.var] = item.op === 'add' ? String((Number(context.vars[item.var]) || 0) + (Number(value) || 0)) : value;
+          if (item.var.startsWith('state.')) { const key = item.var.slice(6); context.state[key] = await keep(key, old => applyOp(item.op, old, value)); }
+          else context.vars[item.var] = applyOp(item.op, context.vars[item.var] ?? '', value);
         }
-        await write(`  변수: ${node.assign.map(item => `${item.var}=${context.vars[item.var]}`).join(', ')}`);
+        await write(`  변수: ${node.assign.map(item => `${item.var}=${shown(item.var.startsWith('state.') ? context.state[item.var.slice(6)] : context.vars[item.var])}`).join(', ')}`);
         return 'out';
       case 'end': halt(phase, node.status === 'failure' ? 'failed' : 'done'); if (node.status === 'failure') phase.error ??= `"${label(node)}"에서 실패로 끝냈습니다.`; return null;
       case 'branch': {
@@ -289,6 +359,37 @@ export function runWorkflow({ command, run, api, store, host, write, progress, n
         return null;
       }
       case 'join': return 'out';
+      case 'confirm': {
+        if (phase.halted) return null;
+        const text = substitute(node.text, context), key = `${run.id}\0${node.id}`, until = node.timeoutSec ? now() + node.timeoutSec * 1000 : 0;
+        confirms.get(key)?.('skip'); // a loop that comes back while the first still waits
+        const decision = await new Promise(resolve => {
+          let timer = null;
+          const answer = value => { if (timer) clearTimer(timer); phase.cancels.delete(cancel); if (confirms.get(key) === answer) confirms.delete(key); resolve(value); };
+          const cancel = () => answer('stopped');
+          phase.cancels.add(cancel); confirms.set(key, answer);
+          if (until) { timer = setTimer(() => answer('timeout'), node.timeoutSec * 1000); timer.unref?.(); }
+          mark(node.id, { waiting: { text, until, onTimeout: node.onTimeout } });
+          host.notify({ title: `${command.name}: 확인이 필요합니다`, body: text, commandId: command.id, runId: run.id, status: 'attention', phone: node.phone });
+        });
+        mark(node.id, { waiting: null, decision });
+        if (decision === 'stopped') return null;
+        await write(`  ${decision === 'approve' ? '승인했습니다.' : decision === 'timeout' ? '시간 안에 답이 없었습니다.' : '건너뛰었습니다.'}`);
+        if (decision === 'approve') return 'approve';
+        if (decision === 'timeout' && node.onTimeout === 'fail') { phase.error ??= `"${label(node)}"에서 답을 기다리다 시간이 지났습니다.`; halt(phase, 'failed'); return null; }
+        return 'skip';
+      }
+      case 'check': {
+        let servers = null;
+        try { servers = await host.tools?.({ root: command.scope.type === 'project' ? command.scope.root : '' }); } catch { /* answered below */ }
+        const found = Array.isArray(servers) ? servers.find(item => item.server === node.server) : null;
+        const have = new Set((found?.tools ?? []).map(item => item.name)), missing = !Array.isArray(servers) ? ['(도구 목록을 읽지 못함)'] : !found ? ['(서버가 없거나 응답하지 않음)'] : node.tools.filter(item => !have.has(item));
+        if (!missing.length) { await write(`  ${node.server}: 도구 ${have.size}개, 필요한 도구가 모두 있습니다.`); return 'ok'; }
+        await write(`  ${node.server}: ${missing.join(', ')}`);
+        if (out(node.id, 'fail').length) return 'fail';
+        phase.error ??= `MCP 서버 ${node.server}의 도구를 쓸 수 없습니다: ${missing.join(', ')}`; halt(phase, 'failed');
+        return null;
+      }
       default: return null;
     }
   }
@@ -350,6 +451,7 @@ export function runWorkflow({ command, run, api, store, host, write, progress, n
     async run() {
       const entry = type => flow.nodes.find(node => node.type === type);
       let timer = null;
+      context.state = { ...await store.stateOf?.(command.id) };
       if (flow.timeoutSec) { timer = setTimer(() => { timedOut = true; if (current) halt(current, 'timeout'); }, flow.timeoutSec * 1000); timer.unref?.(); }
       if (context.depth > WORKFLOW_LIMITS.depth) return { status: 'failed', error: `워크플로 안의 워크플로는 ${WORKFLOW_LIMITS.depth}단계까지 실행합니다.`, nodes, vars: context.vars };
       const main = await runPhase(entry('start'));
@@ -364,4 +466,4 @@ export function runWorkflow({ command, run, api, store, host, write, progress, n
   };
 }
 const STATUS_WORD = { failed: '실패했습니다', timeout: '시간을 넘겼습니다', stopped: '멈췄습니다', skipped: '건너뛰었습니다', interrupted: '끊겼습니다' };
-const TYPE_WORD = { start: '시작', failure: '실패 처리', finally: '마무리', command: '단계', wait: '대기', branch: '분기', parallel: '병렬', join: '합류', notify: '알림', set: '값 설정', end: '완료' };
+const TYPE_WORD = { start: '시작', failure: '실패 처리', finally: '마무리', command: '단계', wait: '대기', branch: '분기', parallel: '병렬', join: '합류', notify: '알림', set: '값 설정', end: '완료', confirm: '확인', check: '도구 점검' };
