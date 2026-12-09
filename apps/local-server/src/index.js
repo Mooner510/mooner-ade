@@ -2434,7 +2434,8 @@ async function route(action, input, project, plugin = null) {
       const { root, target } = await resolveIdeTarget(requested, roots);
       if (action === 'ide/resolve') {
         const stat = await fs.stat(target).catch(() => null), open = openChoices(target, stat); // `open`: whether the menu may offer the browser and the default program
-        if (input.editor !== true || !stat) return { path: target, open }; // no "open in ADE" for a file that is not there (a dead tab saying it was deleted)
+        if (!stat) return { path: target, open, missing: true }; // the menu then says so instead of offering editors that cannot open it
+        if (input.editor !== true) return { path: target, open }; // no "open in ADE" for a file that is not there (a dead tab saying it was deleted)
         const relative = path.relative(workspace.root, target);
         if (!relative) return { path: target, open };
         const inProject = relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
