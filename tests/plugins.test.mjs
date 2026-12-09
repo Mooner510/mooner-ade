@@ -425,6 +425,14 @@ test('update requests are answered by MoonerADE itself, never by the local serve
   assert.deepEqual(server, []);
 });
 
+test('app/restart is for the built-in ADE control plugin only: an ordinary plugin never reaches the app with it', async t => {
+  const asked = [];
+  const { child } = await workspaceHost(t, manifest({ workspace: true }), { appActions: async (...args) => { asked.push(args); return {}; } });
+  child.emit('message', { type: 'workspace', op: 'api', session: 's1', id: 1, action: 'app/restart', input: {} });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual(asked, []);
+});
+
 test('app/activity is answered by MoonerADE itself, naming the asking plugin, and never reaches the local server', async t => {
   const asked = [];
   const appActions = async (action, input, from) => { asked.push({ action, input, from }); return { focused: false, idleMs: 5 }; };
