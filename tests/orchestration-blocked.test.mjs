@@ -75,7 +75,7 @@ test('user_action: a card in 확인 필요 with a done button; the click ends th
   await r.call('task_upsert', { task: id, blocked_on: { kind: 'user_action', what: '에디터에서 뱃지를 눈으로 확인' } });
   assert.equal((await asks(r)).length, 1);
 
-  for (const wrong of [['yes'], [], ['done', 'done']]) await assert.rejects(r.route('orch/ask/answer', { id: r.entry.id, ask: card.id, answer: wrong }), { code: 'INVALID_INPUT' });
+  for (const wrong of [[], ['done', 'done'], ['  ']]) await assert.rejects(r.route('orch/ask/answer', { id: r.entry.id, ask: card.id, answer: wrong }), { code: 'INVALID_INPUT' });
   await r.route('orch/ask/answer', { id: r.entry.id, ask: card.id, answer: ['done'] });
   assert.deepEqual([(await task(r, id)).status, (await task(r, id)).blockedOn], ['active', undefined], 'the task goes on');
   assert.deepEqual(await asks(r), []);
@@ -91,6 +91,14 @@ test('user_action: a card in 확인 필요 with a done button; the click ends th
   await r.route('orch/ask/dismiss', { id: r.entry.id, ask: second.id });
   assert.equal((await task(r, id)).blockedOn, undefined);
   assert.match(r.chat.sent.at(-1).text, /The user closed your question/);
+
+  // The user's own words instead of "done" are an answer too: the orchestrator reads them as what they did instead.
+  await r.call('task_upsert', { task: id, blocked_on: { kind: 'user_action', what: '토큰 입력', steps: [{ text: '설정에서 토큰을 넣는다' }] } });
+  const [third] = await asks(r);
+  assert.equal(third.steps?.[0]?.text, '설정에서 토큰을 넣는다', 'the steps of the card are kept');
+  await r.route('orch/ask/answer', { id: r.entry.id, ask: third.id, answer: ['토큰이 없어서 못 해요. 대신 키로 할게요'] });
+  assert.equal((await task(r, id)).blockedOn, undefined);
+  assert.match(r.chat.sent.at(-1).text, /I did not simply do it\. Instead: 토큰이 없어서 못 해요/);
 
   // What the user was asked does not vanish by another action: clearing it, changing its kind or going on is refused until the user answers.
   await r.call('task_upsert', { task: id, blocked_on: { kind: 'user_action', what: '또 하나' } });
@@ -339,6 +347,22 @@ test('a runner that blocked its own task on the user keeps the wait and its card
   await r.call('runner_send', { runner: start.runner, message: '이어서', task_id: id });
   assert.deepEqual([(await task(r, id)).status, (await task(r, id)).blockedOn?.kind], ['waiting', 'user_action']);
   assert.equal((await asks(r)).length, 1, 'the card stays');
+});
+
+test('user_action with outcomes as options is a question card with those choices; without them it is a thing to do with a box for words', async t => {
+  const r = await orchRig(t);
+  const id = await made(r);
+  await r.call('task_upsert', { task: id, blocked_on: { kind: 'user_action', what: '목록 화면 확인', options: [{ label: '잘 나와요' }, { label: '안 나와요' }] } });
+  const [card] = await asks(r);
+  assert.equal(card.kind, 'question');
+  assert.deepEqual(card.options.map(option => option.label), ['잘 나와요', '안 나와요']);
+  await r.route('orch/ask/answer', { id: r.entry.id, ask: card.id, answer: ['안 나와요'] });
+  assert.match(r.chat.sent.at(-1).text, /안 나와요$/);
+  await r.call('task_upsert', { task: id, blocked_on: { kind: 'user_action', what: '토큰 입력' } });
+  const [plain] = await asks(r);
+  assert.equal(plain.kind, 'action');
+  await r.route('orch/ask/answer', { id: r.entry.id, ask: plain.id, answer: ['문제 있어요: 토큰 칸이 안 보여요'] });
+  assert.match(r.chat.sent.at(-1).text, /I did not simply do it\. Instead: 문제 있어요: 토큰 칸이 안 보여요$/);
 });
 
 test('a login that ran out with no other account to take over puts a card before the user at once, and the click is the way on', async t => {

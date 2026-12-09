@@ -46,8 +46,13 @@ export const orchCall = <T = any>(action: string, input: object = {}) => api<T>(
 // The board of one orchestrator (orchestration/ledger.js `board`): its tasks, its runners as they stand, what was asked and decided.
 export type TaskStep = { text: string; state: 'todo' | 'doing' | 'done' | 'skipped' };
 // Why a task waits (orchestration/ledger.js blockedOn): the user's decision, something the user does, a time, someone else, an error.
-export type BlockedOn = { kind: 'user_decision' | 'user_action' | 'until_time' | 'external' | 'error'; what: string; who?: string; since: number; recheckAt?: number; checks?: number };
-export type OrchTask = { id: string; title: string; status: 'active' | 'waiting' | 'done' | 'failed' | 'cancelled'; steps: TaskStep[]; runnerIds: string[]; reportIds: string[]; summary?: string; createdAt: number; updatedAt: number; closedAt?: number;
+// What a card or a line of work points to: another page, a report or a task of the board (orchestration/rich.js links).
+export type Link = { label: string; url?: string; report?: string; task?: string };
+export type Fact = { label: string; value: string; sub?: string; tone?: string };
+export type BlockedOn = { kind: 'user_decision' | 'user_action' | 'until_time' | 'external' | 'error'; what: string; who?: string; since: number; recheckAt?: number; checks?: number;
+  // A thing the user does, told in parts (rich.js): why in a line, what to do (a command in a box), what follows, anything else.
+  summary?: string; steps?: { text: string; command?: string }[]; then?: string[]; note?: string; links?: Link[] };
+export type OrchTask = { id: string; title: string; status: 'active' | 'waiting' | 'done' | 'failed' | 'cancelled'; steps: TaskStep[]; runnerIds: string[]; reportIds: string[]; summary?: string; links?: Link[]; createdAt: number; updatedAt: number; closedAt?: number;
   // Why it waits, and that nobody has looked at it for a long time though it waits for nothing (blocked.js sweep).
   blockedOn?: BlockedOn; neglectedAt?: number;
   // The commits each runner made for it (ledger.js report): read as files and diffs with `orch/task/changes` (Changes.tsx).
@@ -63,13 +68,16 @@ export type BoardRunner = {
 };
 // A report (docs/ORCHESTRATOR.md, "보고서"): the board carries one line per report, the blocks are read when it is shown.
 export type ReportBy = { kind: 'orchestrator' } | { kind: 'runner'; id: string; title: string };
-export type ReportHead = { id: string; taskId: string; title: string; by: ReportBy; createdAt: number; updatedAt: number; blocks: number };
-export type ReportBlock =
+export type ReportHead = { id: string; taskId: string; title: string; verdict?: string; by: ReportBy; createdAt: number; updatedAt: number; blocks: number };
+// Any block may name a `fold`: blocks that follow one another with the same one are shown behind one line the user opens.
+export type ReportBlock = (
   | { type: 'text'; text: string } | { type: 'html'; html: string } | { type: 'ui'; code: string }
   | { type: 'metrics'; items: { label: string; value: string; sub?: string; tone?: string }[] }
   | { type: 'app'; url: string; title?: string }
   | { type: 'media'; kind: 'image' | 'video'; asset?: string; url?: string; name?: string; alt?: string }
-  | { type: 'diff'; path: string; original: string; modified: string; added?: number; removed?: number };
+  | { type: 'link'; label: string; url?: string; report?: string; task?: string; note?: string }
+  | { type: 'diff'; path: string; original: string; modified: string; added?: number; removed?: number }
+) & { fold?: string };
 export type Report = Omit<ReportHead, 'blocks'> & { blocks: ReportBlock[] };
 // A project the orchestrator works in (its own list and where its runners are) with what ADE keeps about it, and a line of the claim table.
 export type BoardProject = { root: string; listed: boolean; worktree: 'auto' | 'always' | 'never'; notes: number };
@@ -158,6 +166,13 @@ export function tellOrchEvents(events: unknown) { if (Array.isArray(events)) for
 // The click is answered by the orchestration screen (OrchestrationView.tsx), which opens that task's reports.
 export type ReportLink = { orchId: string; taskId: string; reports: number; unread: boolean };
 export const OPEN_REPORT_EVENT = 'ade:orch-open-report';
+// A link inside a card or a report to a report or a task of the board (the ids may be the first characters of one): the screen of the orchestrator opens it in place.
+export const OPEN_ITEM_EVENT = 'ade:orch-open';
+export type OpenItem = { orchId?: string; report?: string; task?: string };
+export const openItem = (item: OpenItem) => window.dispatchEvent(new CustomEvent<OpenItem>(OPEN_ITEM_EVENT, { detail: item }));
+const byId = <T extends { id: string }>(list: readonly T[], id: string) => list.find(item => item.id === id) ?? (id.length >= 4 ? list.find(item => item.id.startsWith(id)) : undefined);
+export const findReport = (board: Pick<Board, 'reports'>, id: string) => byId(board.reports, id);
+export const findTask = (board: Pick<Board, 'tasks'>, id: string) => byId(board.tasks, id);
 export function reportLink(chatId: string, title: string | undefined, read: { report(orchId: string, id: string): boolean }): ReportLink | null {
   const orch = snapshot.state?.orchestrators.find(item => item.chatId === chatId), board = orch && boards.get(orch.id);
   if (!orch || !board || !title) return null;

@@ -56,11 +56,11 @@ export type BuildOptions = {
   // How many questions wait on each runner (the inbox's cards).
   asks?: ReadonlyMap<string, number>;
   // When the user last looked at each topic's results (a topic never opened counts from `base`), and the results the user said they checked one by one.
-  seen?: Readonly<Record<string, number>>; base?: number; acked?: ReadonlySet<string>;
+  seen?: Readonly<Record<string, number>>; base?: number; acked?: ReadonlySet<string>; reopened?: ReadonlySet<string>;
 };
 export function buildTopics(board: Board | null, records: TopicRecord[] = [], options: BuildOptions = {}): Topic[] {
   if (!board) return [];
-  const byRunner = new Map(board.runners.map(runner => [runner.id, runner])), asks = options.asks ?? new Map<string, number>(), seen = options.seen ?? {}, base = options.base ?? 0, acked = options.acked ?? new Set<string>();
+  const byRunner = new Map(board.runners.map(runner => [runner.id, runner])), asks = options.asks ?? new Map<string, number>(), seen = options.seen ?? {}, base = options.base ?? 0, acked = options.acked ?? new Set<string>(), reopened = options.reopened ?? new Set<string>();
   const groups = new Map<string, { id: string; title: string; subs: Sub[] }>(), recordOf = new Map(records.map(record => [record.id, record]));
   const group = (id: string, title: string) => { let found = groups.get(id); if (!found) { found = { id, title, subs: [] }; groups.set(id, found); } return found; };
   const placed = new Set<string>();
@@ -82,7 +82,7 @@ export function buildTopics(board: Board | null, records: TopicRecord[] = [], op
   const out = [...groups.values()].map<Topic>(raw => {
     const record = recordOf.get(raw.id), subs = raw.subs.sort((a, b) => SUB_ORDER.indexOf(a.state) - SUB_ORDER.indexOf(b.state) || b.at - a.at);
     const counts = Object.fromEntries(SUB_ORDER.map(state => [state, subs.filter(sub => sub.state === state).length])) as Record<SubState, number>;
-    const since = seen[raw.id] ?? base, fresh = subs.flatMap(sub => sub.task && sub.task.status === 'done' && (sub.task.closedAt ?? sub.task.updatedAt) > since && !acked.has(sub.task.id) ? [sub.task] : []);
+    const since = seen[raw.id] ?? base, fresh = subs.flatMap(sub => sub.task && sub.task.status === 'done' && ((sub.task.closedAt ?? sub.task.updatedAt) > since || reopened.has(sub.task.id)) && !acked.has(sub.task.id) ? [sub.task] : []);
     const rank = counts.ask ? 0 : counts.problem ? 1 : fresh.length ? 2 : counts.work ? 3 : counts.wait ? 4 : 5;
     return { id: raw.id, title: raw.title, record, subs, counts, asks: counts.ask, problems: counts.problem, fresh, cost: subs.reduce((sum, sub) => sum + sub.cost, 0), rank, at: Math.max(0, ...subs.map(sub => sub.at), record?.updatedAt ?? 0), turns: [] };
   });
