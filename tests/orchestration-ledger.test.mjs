@@ -101,7 +101,7 @@ test('a task is made, kept current and closed; closing it is what the user is to
   await r.call('task_upsert', { task: made.task, status: 'done', summary: '간격을 8px로 맞췄습니다.' });
   const task = (await r.store.ledger(r.entry.id)).tasks[0];
   assert.deepEqual([task.status, task.summary, task.closedAt], ['done', '간격을 8px로 맞췄습니다.', 1_005_000]);
-  assert.deepEqual(r.notices(), [{ kind: 'done', orchId: r.entry.id, title: '오케', reason: 'done', detail: '로그인 버튼 정렬' }]);
+  assert.deepEqual(r.notices(), [{ kind: 'done', orchId: r.entry.id, title: '오케', reason: 'done', detail: '로그인 버튼 정렬', taskId: task.id }], 'the notice names its task, so a click opens that result');
   assert.deepEqual(orchNotice(r.notices()[0]), { title: '오케 - 작업 완료', body: '로그인 버튼 정렬', sound: 'done' });
   r.changes.length = 0;
   await r.call('task_upsert', { task: made.task, summary: '간격을 8px로 맞췄습니다. 스크린샷 첨부.' });
