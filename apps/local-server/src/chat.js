@@ -45,7 +45,7 @@ import { createTurnSnapshots, isTurnShell, turnFileActivity } from './chat-snaps
 import { noteBusy, soloTurn } from './usage-turns.js';
 import { createChatWorktree, detectWorktree, moveClaudeSession, moveNote, readOwnWorktree, samePath, worktreeStatus, writeOwnWorktree } from './chat-worktree.js';
 // The mooner server's handoff_wait tool, whatever the MCP server is named in the chat (chat-model.ts isHandoffWait).
-const HANDOFF_WAIT = /^mcp__.+__handoff_wait$/;
+const HANDOFF_WAIT = /^(?:mcp__)?[^\s]+__handoff_wait$/;
 
 const ID = /^[a-zA-Z0-9-]{1,128}$/;
 const MAX_LINE = 8 * 1024 * 1024, KEEP_EVENTS = 4000, IDLE_MS = 10 * 60_000, CURSOR_IDLE_MS = 30 * 60_000, STALE_TASK_MS = 2 * 60 * 60_000;
