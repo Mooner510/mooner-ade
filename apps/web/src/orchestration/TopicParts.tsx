@@ -99,7 +99,7 @@ export const TaskGroups = memo(function TaskGroups({ orch, topic, detail, onTask
   const [doneOpen, setDoneOpen] = useState(false);
   const by = (state: SubState) => topic.subs.filter(sub => sub.state === state), asks = by('ask'), waits = by('wait'), done = by('done');
   const head = (state: SubState, count: number, tail?: string) => <h4 className="tp-tg-h" data-st={state}><Dot kind={DOTS[state]} size={14} /><span>{WORD[state]}</span><b>{count}</b>{tail && <small>{tail}</small>}</h4>;
-  const rows = (list: Sub[], isFresh?: Set<string>) => <ul className="tp-tg-l">{list.map(sub => <TaskRow key={sub.key} orch={orch} sub={sub} detail={detail} fresh={Boolean(sub.task && isFresh?.has(sub.task.id))} onTask={onTask} onRunner={onRunner} onTurn={onTurn} />)}</ul>;
+  const rows = (list: Sub[], isFresh?: Set<string>, plain?: boolean) => <ul className="tp-tg-l">{list.map(sub => <TaskRow key={sub.key} orch={orch} sub={sub} detail={detail && !plain} fresh={Boolean(sub.task && isFresh?.has(sub.task.id))} onTask={onTask} onRunner={onRunner} onTurn={onTurn} />)}</ul>;
   if (!topic.subs.length) return <p className="tp-calm">하위 작업이 아직 없어요.</p>;
   const fresh = new Set(topic.fresh.map(task => task.id)), news = done.filter(sub => sub.task && fresh.has(sub.task.id)).length;
   const open = by('problem').length + by('work').length + asks.length + waits.length;
@@ -110,7 +110,7 @@ export const TaskGroups = memo(function TaskGroups({ orch, topic, detail, onTask
     {!open && done.length > 0 && <p className="tp-calm">진행 중이거나 기다리는 일은 없어요.</p>}
     {done.length > 0 && <div className="tp-tg-g tp-closed">
       <button type="button" className="tp-tg-fold" aria-expanded={doneOpen} onClick={() => setDoneOpen(value => !value)}><Dot kind="done" size={14} /><span>끝난 작업</span><b>{done.length}</b>{news > 0 && <em className="tp-new">새 결과 {news}</em>}{!doneOpen && <span className="tp-tg-names">{done.map(sub => sub.title).join(', ')}</span>}<Icon name={doneOpen ? 'chevronDown' : 'chevronRight'} size={12} /></button>
-      {doneOpen && <>{rows(done, fresh)}<div className="tp-closed-foot"><small>일정 기간이 지나면 저절로 지워져요. 먼저 지우려면 하나씩, 또는 한꺼번에 지워요.</small><PurgeButton orch={orch} ids={done.flatMap(sub => sub.task ? [sub.task.id] : [])} label="끝난 작업 모두 지우기" /></div></>}
+      {doneOpen && <>{rows(done, fresh, true)}<div className="tp-closed-foot"><small>일정 기간이 지나면 저절로 지워져요. 먼저 지우려면 하나씩, 또는 한꺼번에 지워요.</small><PurgeButton orch={orch} ids={done.flatMap(sub => sub.task ? [sub.task.id] : [])} label="끝난 작업 모두 지우기" /></div></>}
     </div>}
   </div>;
 });
