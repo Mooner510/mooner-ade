@@ -5,14 +5,14 @@ import { runInNewContext } from 'node:vm';
 
 const source = readFileSync(new URL('../apps/desktop/src/updater.js', import.meta.url), 'utf8');
 const progressSource = source.slice(source.indexOf('function progressWindow('), source.indexOf('// One check or update at a time:'));
-const launchSource = source.slice(source.indexOf('const RESTART_DELAY_MS'), source.indexOf('async function restartNow('));
+const launchSource = source.slice(source.indexOf('const COUNTDOWN_MS'), source.indexOf('// `remote`: macOS keeps the previous version'));
 
 test('update progress uses the main window on Windows and macOS, and clears it on close', () => {
   for (const platform of ['win32', 'darwin']) {
     const events = [], bars = [];
     let destroyed = false, now = 1000;
     const parent = { isDestroyed: () => destroyed, webContents: { send: (...args) => events.push(args) }, setProgressBar: (...args) => bars.push(args) };
-    const progress = runInNewContext(`let status = null; ${progressSource}; progressWindow(parent)`, { parent, process: { platform }, Date: { now: () => now } });
+    const progress = runInNewContext(`let status = null; const publishStatus = value => { status = value; }; ${progressSource}; progressWindow(parent)`, { parent, process: { platform }, Date: { now: () => now } });
     progress.set('준비 중…');
     assert.equal(events[0][0], 'ade:update-progress');
     assert.equal(events[0][1].kind, 'progress');
@@ -32,20 +32,23 @@ test('update progress uses the main window on Windows and macOS, and clears it o
     progress.close();
     assert.equal(events.length, 3, 'destroyed windows are ignored');
   }
-  const progress = runInNewContext(`let status = null; ${progressSource}; progressWindow(null)`, { Date });
+  const progress = runInNewContext(`let status = null; const publishStatus = value => { status = value; }; ${progressSource}; progressWindow(null)`, { Date });
   assert.doesNotThrow(() => { progress.set('준비 중…'); progress.close(); });
 });
 
-test('restart countdown uses the position saved when it starts', async () => {
+test('restart countdown lasts 30 seconds and uses the position saved when it starts; a quit installs without one', async () => {
   let position = 'middle-center';
   const events = [], waits = [];
-  const current = { autoDownload: false, launch: async () => { position = 'bottom-right'; }, getCountdownPosition: () => position };
+  const current = { version: '9.9.9', launch: async () => { position = 'bottom-right'; }, getCountdownPosition: () => position };
   const launchPrepared = runInNewContext(`${launchSource}; launchPrepared`, {
     Date: { now: () => 1000 },
     setTimeout: (done, delay) => { waits.push(delay); done(); },
     progressWindow: () => ({ set() {}, close: status => events.push(status) }),
   });
   await launchPrepared(current, { isDestroyed: () => false });
-  assert.deepEqual({ ...events[0] }, { kind: 'countdown', restartAt: 11000, position: 'bottom-right' });
-  assert.deepEqual(waits, [10000]);
+  assert.deepEqual({ ...events[0] }, { kind: 'countdown', version: '9.9.9', restartAt: 31000, position: 'bottom-right' });
+  assert.deepEqual(waits, [30000]);
+  await launchPrepared(current, { isDestroyed: () => false }, false, false);
+  assert.equal(events.length, 1, 'no countdown when installing on quit');
+  assert.deepEqual(waits, [30000]);
 });

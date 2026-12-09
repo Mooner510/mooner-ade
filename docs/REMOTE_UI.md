@@ -152,6 +152,17 @@ ADE, 그다음 플러그인이다. 앱 변경은 없다(페이지 CSP는 매니�
 
 원격 창과 폰도 PC와 같은 오케스트레이션 화면을 쓴다. 권한, 기기별 모드, 전역 설정 저장, 보고서 미디어(`orch/media`), 폰 배치, 푸시는 docs/ORCHESTRATOR.md "원격과 폰"에 있다. `can('orch/state')`가 거짓인 옛 플러그인에서는 스위치가 숨는다. 오케스트레이터의 규칙 변경 제안 카드는 `orch/ask/answer`로 폰에서도 눌리고, 설정의 "지속 규칙"(`orch/rules`, `orch/rules/set`, `orch/rules/revert`)은 플러그인의 허용 목록에 들어가기 전까지 `can()`으로 숨는다. 배포는 ADE, 그다음 플러그인이다.
 
+## PC 업데이트 (원격에서)
+
+원격 화면도 설정 → 정보에서 PC의 업데이트 설정을 로컬과 똑같이 바꾼다: 새 업데이트 감지, 자동 업데이트(감지가 켜져 있을 때만), 베타 업데이트 받기, 업데이트 카운트다운 위치.
+
+- 요청: `app/update-prefs`(보기 전용도 읽기), `app/update-prefs/set`(제어, `beta detect auto countdownPosition` 부분 변경). 데스크톱 `remoteAppAction`이 처리하고 `update-channel.json`에 저장한다. 채널 설정이 없으면 지금 버전이 프리릴리스일 때 베타를 따른다(정식만 보던 기본값 때문에 베타를 쓰는 PC가 원격에서 "최신 버전"으로만 답하던 문제).
+- `app/update`는 다운로드를 시작하자마자 `{ started, version }`으로 답한다(링크 60초, 플러그인 120초 제한에 걸리지 않게). 진행은 이벤트로 알린다.
+- 이벤트 `app/update`(`state`): 업데이터의 상태(`progress`, `ready`, `countdown`, `restarting`, `error`)를 메인 프로세스가 `app/update-state`로 서버에 넘기고, 서버가 웹 화면과 원격 접속 플러그인에 보낸다(진행률은 1초에 한 번). v1 계약의 `events`에 들어 있다.
+- 화면(`AppUpdate.tsx`): 원격 화면은 사이드바에 진행률을 보이고, `countdown`이면 로컬과 같은 반투명 30초 카운트다운(클릭과 포커스를 가져가지 않음), `restarting`이면 "이 기기가 업데이트 중입니다" 전체 화면을 띄운다. 링크가 다시 열리면(`remoteUpdateReconnected`) 그 화면을 지우고 `app/update-status`로 지금 상태를 다시 읽는다.
+- 새 버전의 화면은 각 클라이언트가 다시 불러온다: PC 창은 다시 연결될 때 manifest를 다시 받아 버전이나 hello가 바뀌었으면 `?v=`를 바꿔 새로 불러오고(`remote.js` `refreshScreen`), 폰 앱은 띠 대신 바로 새로 불러온다(`RemoteScreen.kt` `fits()`).
+- 원격 접속 플러그인의 허용 목록(`remote/lib/dispatch.js`)에 두 요청이 있어야 한다. 옛 플러그인에서는 설정 행이 보이지 않을 뿐 나머지는 동작한다.
+
 ## 화면 배치 (`mobile.ts`, `mobile.css`)
 
 폭이 760px 이하이면 데스크톱 창이라도 같은 배치가 된다.

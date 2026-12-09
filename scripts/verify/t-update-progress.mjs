@@ -6,7 +6,8 @@ import { eq, ok } from './lib.mjs';
 const c = await connect(p => p.url.includes('127.0.0.1'));
 const progress = '#ade-update-progress';
 const openSettings = 'button.bar-icon[aria-label="설정"]';
-const autoDownload = 'input[aria-label="업데이트 자동 다운로드"]';
+const autoUpdate = 'input[aria-label="자동 업데이트"]';
+const detect = 'input[aria-label="새 업데이트 감지"]';
 const positionLabel = '업데이트 카운트다운 위치';
 const positionSelector = `summary[aria-label="${positionLabel}"]`;
 const positionList = `[role=listbox][aria-label="${positionLabel}"]:popover-open`;
@@ -32,21 +33,23 @@ async function click(selector, text) {
 }
 const injected = await c.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
   const listeners = new Map(), ready = { kind: 'ready', version: '0.6.4', onQuit: false };
-  let state = sessionStorage.getItem('ade-verify-update-ready') ? ready : null, auto = true;
+  let state = sessionStorage.getItem('ade-verify-update-ready') ? ready : null, flags = { beta: true, detect: true, auto: true };
   const positionKey = 'ade-verify-countdown-position';
   const getPosition = () => sessionStorage.getItem(positionKey) ?? 'middle-center';
   window.updatePreview = value => { state = value; listeners.get('ade:update-progress')?.(null, value); };
-  window.previewRestart = () => window.updatePreview({ kind: 'countdown', restartAt: Date.now() + 10000, position: getPosition() });
+  window.previewRestart = () => window.updatePreview({ kind: 'countdown', restartAt: Date.now() + 30000, version: '0.6.4', position: getPosition() });
   window.updateApplyCalls = 0;
   const electron = {
     contextBridge: { exposeInMainWorld(name, bridge) { window[name] = { updates: bridge.updates }; } },
     ipcRenderer: {
       invoke: async (name, value) => {
         if (name === 'ade:update-status') return state;
-        if (name === 'ade:get-auto-download-updates') return auto;
-        if (name === 'ade:set-auto-download-updates') return auto = value;
-        if (name === 'ade:get-update-countdown-position') return getPosition();
-        if (name === 'ade:set-update-countdown-position') { sessionStorage.setItem(positionKey, value); return getPosition(); }
+        if (name === 'ade:get-update-prefs') return { ...flags, countdownPosition: getPosition() };
+        if (name === 'ade:set-update-prefs') {
+          for (const key of ['beta', 'detect', 'auto']) if (typeof value[key] === 'boolean') flags[key] = value[key];
+          if (value.countdownPosition) sessionStorage.setItem(positionKey, value.countdownPosition);
+          return { ...flags, countdownPosition: getPosition() };
+        }
         if (name === 'ade:apply-downloaded-update') { window.updateApplyCalls++; return 'staged'; }
       },
       on(name, handler) { listeners.set(name, handler); },
@@ -69,9 +72,9 @@ try {
   await click(openSettings);
   await c.waitFor("!!document.querySelector('dialog.settings-modal[open]')");
   await click('.settings-nav button', '정보');
-  await c.waitFor(`document.querySelector('${autoDownload}')?.checked`);
-  await click(autoDownload);
-  await c.waitFor(`document.querySelector('${autoDownload}')?.checked === false`);
+  await c.waitFor(`document.querySelector('${autoUpdate}')?.checked`);
+  await click(autoUpdate);
+  await c.waitFor(`document.querySelector('${autoUpdate}')?.checked === false`);
   await c.waitFor(`document.querySelector('${positionSelector}')?.querySelector('.dd-text')?.textContent === '중앙'`);
 
   // A manual restart's countdown is visible even over Settings and leaves the underlying switch usable.
@@ -79,7 +82,7 @@ try {
   await c.ev('window.previewRestart()');
   await c.waitFor("document.querySelector('#ade-update-countdown')?.matches(':popover-open')");
   ok(await c.ev(`const card = document.querySelector('#ade-update-countdown'), r = card.getBoundingClientRect();
-    return card.querySelector('[role=timer]').textContent === '10' && Math.abs(r.x + r.width / 2 - innerWidth / 2) < 1 && Math.abs(r.y + r.height / 2 - innerHeight / 2) < 1;`), 'countdown starts at 10, centered');
+    return card.querySelector('[role=timer]').textContent === '30' && Math.abs(r.x + r.width / 2 - innerWidth / 2) < 1 && Math.abs(r.y + r.height / 2 - innerHeight / 2) < 1;`), 'countdown starts at 30, centered');
   ok(await c.ev(`const countdown = document.querySelector('#ade-update-countdown'), style = getComputedStyle(countdown);
     const pixel = document.createElement('canvas').getContext('2d');
     const translucentWithShadow = element => {
@@ -92,10 +95,15 @@ try {
     };
     return style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '0px' && [...countdown.children].every(translucentWithShadow);`), 'countdown has translucent, shadowed text without a card');
   ok(await c.ev(`return window.updateCenterTarget && document.elementFromPoint(innerWidth / 2, innerHeight / 2) === window.updateCenterTarget;`), 'center hit goes through the countdown');
-  await click(autoDownload);
-  await c.waitFor(`document.querySelector('${autoDownload}')?.checked`);
-  await c.waitFor("document.querySelector('#ade-update-countdown [role=timer]')?.textContent === '9'");
+  await click(autoUpdate);
+  await c.waitFor(`document.querySelector('${autoUpdate}')?.checked`);
+  await c.waitFor("document.querySelector('#ade-update-countdown [role=timer]')?.textContent === '29'");
   await emit(null);
+  // Automatic updates can only be set while new updates are detected.
+  await click(detect);
+  await c.waitFor(`document.querySelector('${detect}')?.checked === false && document.querySelector('${autoUpdate}')?.disabled && !document.querySelector('${autoUpdate}').checked`);
+  await click(detect);
+  await c.waitFor(`document.querySelector('${detect}')?.checked && !document.querySelector('${autoUpdate}')?.disabled && document.querySelector('${autoUpdate}').checked`);
   for (const [index, [position, label]] of positions.entries()) {
     await click(positionSelector);
     await c.waitFor(`!!document.querySelector('${positionList}')`);
@@ -141,7 +149,7 @@ try {
   await c.waitFor("!document.querySelector('#ade-update-ready')");
   if (process.argv.includes('--preview')) { await emit(download); await c.waitFor(`!!document.querySelector('${progress}')`); await c.shot('update-progress-preview'); }
   eq(c.problems, []);
-  console.log('PASS sidebar progress, settings, nine countdown positions with aligned text and click-through, reduced motion and saved state after reload');
+  console.log('PASS sidebar progress, settings (detect gates auto), nine countdown positions with aligned text and click-through, reduced motion and saved state after reload');
 } finally {
   await c.ev("sessionStorage.removeItem('ade-verify-update-ready'); sessionStorage.removeItem('ade-verify-countdown-position');");
   await c.send('Emulation.setEmulatedMedia', { features: [] });

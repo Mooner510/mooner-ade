@@ -697,9 +697,18 @@ body.resizing .shell { transition: none; }
   animation: update-countdown-tick .25s ease-out;
 }
 @keyframes update-countdown-tick { from { opacity: .55; transform: scale(.88); } }
+/* A remote device while the PC restarts into its new version (AppUpdate.tsx UpdatingScreen): covers the screen until the PC is back. */
+.update-restarting {
+  position: fixed; inset: 0; z-index: 2147483000; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 24px;
+  background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(6px); color: var(--fg); text-align: center;
+}
+.update-restarting > b { font-size: 16px; }
+.update-restarting > span:last-child { color: var(--muted); font-size: 13px; max-width: 320px; }
+.update-restarting-spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); animation: update-restarting-spin .9s linear infinite; }
+@keyframes update-restarting-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
   .sidebar-update-track > div { transition: none; }
-  .sidebar-update-track:not([aria-valuenow]) > div, .update-countdown-number { animation: none; }
+  .sidebar-update-track:not([aria-valuenow]) > div, .update-countdown-number, .update-restarting-spinner { animation: none; }
 }
 .app-version { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; user-select: text; }
 .app-version.beta { color: var(--beta); }

@@ -126,6 +126,8 @@ function chatEvent(value) {
 const events = new Map(Object.entries({
   'chat/event': 'id event',
   'chat/state': 'id state patch',
+  // The PC's own update: its progress, the countdown before the restart and the restart itself (updater.js), for every device.
+  'app/update': 'state',
   error: 'error',
   'feedback/changed': 'id',
   fs: 'paths',

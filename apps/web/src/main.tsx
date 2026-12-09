@@ -25,7 +25,7 @@ import { treeKey, type TreeRow } from './tree-nav';
 import { useWindowAttention } from './window-attention';
 import { toast } from './toast';
 import type { PaletteEntry, PaletteHost } from './palette';
-import { AppUpdate } from './AppUpdate';
+import { AppUpdate, RemoteUpdateLayer, remoteUpdateReconnected, setRemoteUpdate } from './AppUpdate';
 import { onPluginChatOpen, onPluginNotice, onPluginsOpen, usePluginUpdateCount, type PluginChatNotice } from './PluginSettings';
 import { AppVersion, Modal } from './views';
 import { CacheTimer } from './Panes';
@@ -156,6 +156,8 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       if (message.type === 'orch/changed') { void refreshOrchestration(); tellOrchEvents(message.events); return; }
       // …and the scheduler's (its Commands, what runs, the schedules): any window may have a run button somewhere.
       if (message.type === 'sched/changed') { onSchedChanged(message); return; }
+      // The PC's own update (a remote device draws its countdown and restart from this; the PC's window has its own bridge).
+      if (message.type === 'app/update') { if (isRemote) setRemoteUpdate(message.state); return; }
       if (message.type === 'usage/changed') {
         if ((message.provider === 'claude' || message.provider === 'codex' || message.provider === 'cursor' || message.provider === 'grok') && typeof message.account === 'string') refreshUsageMeters(message.provider, message.account);
         return;
@@ -170,6 +172,7 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       state.current.open = false;
       if (!open) { setConnection('연결 끊김, 재연결 중'); return; }
       setConnection('연결됨');
+      remoteUpdateReconnected();
       // A session that saves data turns it on before its first subscription (each new session of the link starts with it off).
       void startDataSaver().then(() => {
         if (stopped || opening !== generation || !state.current.events) return;
@@ -1152,6 +1155,6 @@ function Shell() {
 // The phone starts rendering while the fonts load so a relay download cannot hold up the first screen.
 const fontsReady = Promise.all([['Inter Variable', 'Aa'], ...(remoteClient === 'phone' ? [] : [['Noto Sans KR Variable', '가']]), ['JetBrains Mono Variable', 'Aa']].map(([font, sample]) => document.fonts.load(`13px "${font}"`, sample).catch(() => [])));
 installTooltips();
-const render = () => createRoot(document.getElementById('root')!).render(<ErrorBoundary><Shell /></ErrorBoundary>);
+const render = () => createRoot(document.getElementById('root')!).render(<ErrorBoundary><Shell /><RemoteUpdateLayer /></ErrorBoundary>);
 if (remoteClient === 'phone') render();
 else void Promise.race([fontsReady, new Promise(resolve => setTimeout(resolve, 1500))]).then(render);
