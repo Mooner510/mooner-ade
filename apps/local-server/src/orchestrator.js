@@ -208,14 +208,21 @@ export function finishRequest(policy, flags = []) {
 // The same policy as the one line ADE writes into the header of a runner's task ("ADE verified: finish: ..."): what the runner may do with finished work.
 // `remote: false`: the repository has no remote, so pushing (and a pull request) is impossible: the runner commits only, instead of trying and
 // reporting a failed push after every task (measured on a fresh `git init` project with the default "push").
-export function finishLine(policy, { remote = true } = {}) {
+// `login: 'rejected'`: ADE asked the remote just now and it turned the saved GitHub login away (git-auth.js): a push would fail, so the runner commits,
+// leaves the push, and asks the user to sign in again instead of finding that out at the end (a rejected login ends in "could not read Username").
+export const LOGIN_ASK = 'run `gh auth login -h github.com`';
+export function finishLine(policy, { remote = true, login = 'ok' } = {}) {
   const { policy: done, prBase, note } = finishPolicy(policy);
   if (!remote && (done === 'push' || done === 'pr')) return finishLine({ policy: 'commit', note }).replace('; do not push', '; this repository has no remote, so there is nothing to push');
+  // The header of a message keeps 400 characters of this line (bus.mjs): the sentences stay short.
+  if (login === 'rejected' && (done === 'push' || done === 'pr')) return finishLine({ policy: 'commit', note }).replace('; do not push', `; GitHub rejects the saved login (ADE checked just now), so do not push or open a pull request: finish with task_done blocked_on user_action asking the user to ${LOGIN_ASK}`);
   const line = {
     report: 'do not commit; report what is done and what is left uncommitted',
     commit: 'commit your finished work on your own working branch; do not push',
     push: 'commit your finished work and push your own working branch (never master, main or stage directly)',
     pr: `commit your finished work, push your own working branch and open a pull request${prBase ? ` into ${prBase}` : ''}; do not merge it`
   }[done];
-  return note.trim() ? `${line}. The user's standing note: ${note.trim().replace(/\s+/g, ' ')}` : line;
+  // A push that ends in "could not read Username" or a 401 is the saved login being turned away: a runner that does not know that retries or stalls.
+  const advice = done === 'push' || done === 'pr' ? ` (a push failing with "could not read Username" or a 401 means the saved GitHub login is rejected: stop, finish with task_done blocked_on user_action asking the user to ${LOGIN_ASK})` : '';
+  return note.trim() ? `${line}${advice}. The user's standing note: ${note.trim().replace(/\s+/g, ' ')}` : `${line}${advice}`;
 }

@@ -145,10 +145,13 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         const task = ledger.tasks.find(item => item.id === taskId), runner = ledger.runners.find(item => item.id === runnerId);
         if (!task || !runner) return;
         for (const other of ledger.tasks) if (other !== task) other.runnerIds = other.runnerIds.filter(id => id !== runnerId);
+        // A runner that is already on the task and is sent a message again (runner_send with task_id) does not end a wait for the USER: its own blocked report put
+        // the task there, the user's card is what ends it, and the orchestrator's follow-up must not close that card (seen: the board showed the task as in progress).
+        const again = task.runnerIds.includes(runnerId) && BLOCKED_USER.includes(task.blockedOn?.kind);
         if (!task.runnerIds.includes(runnerId)) task.runnerIds.push(runnerId);
         // A task that waited for a runner place is worked on now. So is one that waited for something else: a runner put on it goes on with it, and the
         // wait is over (its card for the user and its recheck go with it).
-        if (task.status === 'waiting') { task.status = 'active'; was = task.blockedOn ?? null; delete task.blockedOn; delete task.neglectedAt; }
+        if (task.status === 'waiting' && !again) { task.status = 'active'; was = task.blockedOn ?? null; delete task.blockedOn; delete task.neglectedAt; }
         runner.taskId = taskId; task.updatedAt = now();
       });
       if (was) await sync(orchId, taskId, was);
