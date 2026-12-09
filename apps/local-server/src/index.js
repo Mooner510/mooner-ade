@@ -79,6 +79,7 @@ import { createChatKeys } from './orchestration/keys.js';
 import { createSchedulerStore, RETENTION } from './scheduler/store.js';
 import { createExecutor } from './scheduler/executor.js';
 import { createSchedRoutes } from './scheduler/routes.js';
+import { createSiteServer } from './scheduler/site.js';
 import { schedulerHint } from './scheduler/hint.js';
 import { josa } from './scheduler/josa.js';
 import { createEngine } from './scheduler/engine.js';
@@ -1022,7 +1023,9 @@ const schedEngine = createEngine({ store: schedStore, executor: schedExecutor, h
 // Inline plugins: pages in `scheduler/inline/`; one changed outside ADE reaches every frame showing it.
 const schedInline = createInlineStore({ root: path.join(dataRoot, 'scheduler', 'inline'), onChange: id => schedChanged({ inline: id }) });
 void schedInline.start().catch(error => console.warn(`인라인 플러그인 폴더를 지켜보지 못했습니다: ${error.message}`));
-const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, inline: schedInline, host: { changed: schedChanged, tools: schedTools } });
+// Pages of artifacts opened on a server of their own (scheduler/site.js); they end with their window, or here.
+const schedSites = createSiteServer();
+const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, inline: schedInline, site: schedSites, host: { changed: schedChanged, tools: schedTools } });
 // A runner that works without any output is reported to its orchestrator (runners.js tick), and the spending rules are looked at again (limits.js tick:
 // only for orchestrators with live runners or a stop). The queue keeps its own timer.
 setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchRunners.thinSessions().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
@@ -2571,7 +2574,7 @@ const server = http.createServer(async (request, response) => {
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Referrer-Policy', 'no-referrer');
   response.setHeader('Cache-Control', 'no-store');
-  response.setHeader('Content-Security-Policy', devWeb ? "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; img-src 'self' data: blob: https:; media-src 'self' https:; worker-src 'self' blob:; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; img-src 'self' data: https:; media-src 'self' https:; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  response.setHeader('Content-Security-Policy', devWeb ? "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; img-src 'self' data: blob: https:; media-src 'self' https:; worker-src 'self' blob:; frame-src 'self' http://127.0.0.1:*; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; img-src 'self' data: https:; media-src 'self' https:; frame-src 'self' http://127.0.0.1:*; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   try {
     if (closing) throw fault('SHUTTING_DOWN', '서버가 종료 중입니다.', 503);
     if (!trusted(request, false)) throw fault('UNTRUSTED_HOST', '잘못된 Host입니다.', 403);
@@ -3138,6 +3141,7 @@ async function shutdown({ keep = true, clearChatText = !keep, quit = true } = {}
   clearInterval(chatTextTimer);
   await chatText.stop(clearChatText).catch(error => console.warn(`채팅 임시 파일 정리 실패: ${error.message}`));
   void schedEngine.stop(); // no new runs; what runs now is ended just below
+  await schedSites.closeAll().catch(() => {});
   await schedExecutor.shutdown({ stopServices: quit }).catch(error => console.warn(`스케줄러 실행 정리 실패: ${error.message}`));
   verifyPlugins?.close();
   for (const client of [...pluginSessions.values()]) client.close();

@@ -18,7 +18,7 @@ const object = value => value && typeof value === 'object' && !Array.isArray(val
 // What a plugin the user installed may do (plugin API v4 workspace requests): read and run, never change a Command.
 export const PLUGIN_ACTIONS = new Set(['sched/list', 'sched/run', 'sched/stop', 'sched/runs', 'sched/instances', 'sched/run-log']);
 
-export function createSchedRoutes({ store, executor, engine = null, inline = null, host = {}, now = Date.now }) {
+export function createSchedRoutes({ store, executor, engine = null, inline = null, site = null, host = {}, now = Date.now }) {
   const byOf = plugin => plugin === AGENT ? 'agent' : plugin && plugin !== REMOTE ? 'plugin' : 'user';
   const triggerOf = plugin => plugin === AGENT ? 'agent' : plugin === REMOTE ? 'remote' : plugin ? 'plugin' : 'button';
   const id = (value, name = 'Command') => text(value, `${name} ID`, 64);
@@ -87,6 +87,16 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
         if (!file) throw fault('NOT_FOUND', '산출물을 찾을 수 없습니다.', 404);
         return await previewArtifact(file, { entry: typeof input.entry === 'string' && input.entry ? input.entry : undefined });
       }
+      // A kept page opened on a real server of its own (site.js), for a page that draws itself with scripts: `serve` starts it and answers its address, `keep` is the
+      // window's heartbeat while it shows the page, `stop` ends it. Only on this computer: another device cannot reach a loopback address.
+      case 'sched/artifact/serve': {
+        if (plugin || !site) throw fault('NOT_SUPPORTED', '이 화면은 ADE가 실행 중인 컴퓨터에서만 열 수 있습니다.', 400);
+        const run = await store.run(id(input.id), id(input.runId, '실행')), file = run?.artifacts?.[Number(input.index)];
+        if (!file) throw fault('NOT_FOUND', '산출물을 찾을 수 없습니다.', 404);
+        try { return await site.open(file, { entry: typeof input.entry === 'string' && input.entry ? input.entry : undefined }); } catch (error) { throw fault('SITE_FAILED', error.message, 400); }
+      }
+      case 'sched/artifact/keep': return { alive: Boolean(site?.keep(text(input.token, '화면', 64))) };
+      case 'sched/artifact/stop': return { stopped: Boolean(await site?.close(text(input.token, '화면', 64))) };
       // The Job cards of a Command (the tasks its runs reported) and starting one (executor.startJob).
       case 'sched/jobs': return await executor.jobs(id(input.id));
       case 'sched/job/start': return await executor.startJob(id(input.id), text(input.taskId, 'Job ID', 80), { force: input.force === true, trigger: byOf(plugin) === 'agent' ? 'agent' : 'button', ...(input.sourceId && { sourceId: id(input.sourceId) }) });
