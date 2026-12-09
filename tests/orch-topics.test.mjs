@@ -141,10 +141,10 @@ test('카드의 숫자와 순서는 그 안의 내 차례에서 온다: 나중�
   const asks = [{ id: 'q1', runnerId: 'r1', at: T + 2 }];
   const now = withTurns(topics, buildTurns(topics, asks, []));
   assert.deepEqual(now.map(topic => topic.id), ['t:a', 't:b', 't:c', 't:d']);
-  assert.deepEqual(now.map(topic => [topic.asks, topic.problems, topic.turns.length]), [[1, 0, 1], [0, 1, 1], [0, 0, 0], [0, 0, 0]]);
-  // a finished task the user has not looked at is no card of 내 차례: the topic only says "새 결과" (fresh) and keeps its place above the running ones
+  assert.deepEqual(now.map(topic => [topic.asks, topic.problems, topic.turns.length]), [[1, 0, 1], [0, 1, 1], [0, 0, 1], [0, 0, 0]]);
+  // a finished task the user has not checked is a card of 내 차례 that opens in place, after the decisions and problems, until it is checked
   assert.equal(now.find(topic => topic.id === 't:c').fresh.length, 1);
-  assert.equal(now.some(topic => topic.turns.some(turn => turn.t === 'review')), false);
+  assert.deepEqual(now.find(topic => topic.id === 't:c').turns.map(turn => [turn.t, turn.key]), [['review', 'r:c']]);
   const later = buildTurns(topics, asks, [], new Set(['a:q1']));
   assert.equal(later.at(-1).key, 'a:q1');
   assert.equal(later.at(-1).later, true);
@@ -185,4 +185,14 @@ test('행이 열지 않고 말하는 것: 지금 단계, 결과 한 줄, 확인�
   assert.deepEqual(resultCounts({ check: ['a', 'b'], unverified: ['c'] }), ['확인할 것 2', '못 한 것 1']);
   assert.deepEqual(resultCounts({ check: [] }), ['확인할 것 없음']);
   assert.deepEqual(resultCounts({}), [], 'written before: nobody said, so nothing is claimed');
+});
+
+test('닫힌 일은 그 러너가 다음 일을 하거나 물어도 닫힌 그대로다: 끝남은 끝남, 실패는 문제', () => {
+  // A runner moved to another task can stay listed on the old one: its new work and question belong to the new line.
+  assert.equal(subState(task('a', 'done'), [runner('r', { status: 'working' })]), 'done');
+  assert.equal(subState(task('a', 'done'), [runner('r', { approvals: 1 })], 1), 'done');
+  assert.equal(subState(task('a', 'cancelled'), [runner('r', { status: 'working' })]), 'done');
+  assert.equal(subState(task('a', 'failed'), [runner('r', { status: 'working' })]), 'problem');
+  // Open, nobody on it: a wait (the row says 맡은 러너가 없어요), never 진행 중.
+  assert.equal(subState(task('a', 'active'), []), 'wait');
 });

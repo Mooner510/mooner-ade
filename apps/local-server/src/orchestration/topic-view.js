@@ -17,7 +17,7 @@ export function createTopicView({ store, topics }) {
       for (const topic of await topics.list(orchId)) {
         const got = await topics.get(orchId, topic.id).catch(() => null);
         if (!got) continue;
-        const taskIds = ledger.tasks.filter(task => task.topicId === topic.id || ledger.runners.some(runner => runner.taskId === task.id && runner.topicId === topic.id)).map(task => task.id);
+        const taskIds = ledger.tasks.filter(task => task.topicId === topic.id || (!task.topicId && ledger.runners.some(runner => runner.taskId === task.id && runner.topicId === topic.id))).map(task => task.id);
         out.push({ id: topic.id, title: topic.title, version: topic.version, ...(topic.version > 0 && { updatedAt: topic.updatedAt, updatedBy: topic.updatedBy ?? 'ade' }), understanding: got.understanding, taskIds,
           pending: summary.get(topic.id)?.unfolded ?? 0, versions: await topics.versionsOf(orchId, topic.id), details: await topics.detailIndex(orchId, topic.id, RECORDS.details) });
       }

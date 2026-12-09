@@ -9,7 +9,7 @@ import { Icon } from '../Icon';
 import { can } from '../transport';
 import { money } from './Board';
 import type { InboxApi } from './Inbox';
-import { Dot, TurnList } from './Decisions';
+import { TurnList } from './Decisions';
 import { QueueList, SpendStops } from './QueueList';
 import { Now, SubSum, TaskGroups, TopicChips, TopicMark } from './TopicParts';
 import type { LaterApi, useSeen } from './topics-data';
@@ -34,7 +34,6 @@ const TopicCard = memo(function TopicCard({ topic, open, fallback, pri, onOpenTu
     <div className="tp-bb">
       <Now topic={topic} line={now} />
       <TurnList {...deck} turns={topic.turns} open={open} fallback={fallback} pri={pri} onOpen={onOpenTurn} />
-      {topic.fresh.length > 0 && <button type="button" className="tp-newres" title="끝난 일의 결과를 보러 가요. 카드로 뜨지 않으니 여기서 알려요" onClick={() => onOpen(topic.id, 'rs')}><Dot kind="done" size={14} />새 결과 {topic.fresh.length}개 보기<Icon name="chevronRight" size={12} /></button>}
       {topic.subs.length > 0 && <div className="tp-subs"><SubSum topic={topic} open={subs} onClick={() => setSubs(value => !value)} />{subs && <TaskGroups orch={deck.orch} topic={topic} onTask={deck.onTask} onRunner={deck.onRunner} />}</div>}
     </div>
   </section>;

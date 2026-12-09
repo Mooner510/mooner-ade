@@ -2,7 +2,7 @@
 // saying what it is, where it stands now with the line that counts its work, then the tabs 개요 · 내 차례 · 작업 · 결과물 · 기록. The user chose, approving the
 // 시안, to keep what waits on them in a tab of its own (the count is on the tab and on the topic's card); its cards are the board's cards, and a topic with
 // something waiting opens on it. The overview is only read here (the user decided so): the sessions write it (the topic's understanding on the server).
-import { memo, useMemo, useState, type KeyboardEvent } from 'react';
+import { memo, useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import type { DiffLayoutChoice, Settings } from '../Editor';
 import { Icon } from '../Icon';
 import { PurgeButton } from './Closed';
@@ -58,12 +58,15 @@ function Overview({ topic, brief, cover, coverBy, orch, settings, onDiffLayout, 
 type Props = {
   orch: Orchestrator; board: Board; topic: Topic; tab: TopicTab; settings: Settings; inbox: InboxApi; turns: Turn[]; later: LaterApi; looked: ReturnType<typeof useSeen>; home: { projectId: string; chatId: string };
   onTab(tab: TopicTab): void; onBack(): void; onTask(id: string): void; onRunner(id: string): void; onSeen(): void; onDiffLayout(layout: DiffLayoutChoice): void;
+  // A turn to show unfolded (a notice of a finished task was clicked): its key.
+  focus?: string;
 };
-export const TopicView = memo(function TopicView({ orch, board, topic, tab, settings, inbox, later, looked, home, onTab, onBack, onTask, onRunner, onSeen, onDiffLayout }: Props) {
+export const TopicView = memo(function TopicView({ orch, board, topic, tab, settings, inbox, later, looked, home, onTab, onBack, onTask, onRunner, onSeen, onDiffLayout, focus }: Props) {
   const brief = useMemo(() => parseBrief(topic.record?.understanding ?? ''), [topic.record?.understanding]);
   const media = useTopicMedia(orch.id, board, topic, true), { pinned, pin } = useCoverPin(orch.id, topic.id);
   const cover = media.find(item => item.key === pinned) ?? media[0], coverBy = media.some(item => item.key === pinned) ? 'user' as const : 'auto' as const;
-  const [open, setOpen] = useState<string | null>(null), [costOpen, setCostOpen] = useState(false);
+  const [open, setOpen] = useState<string | null>(focus ?? null), [costOpen, setCostOpen] = useState(false);
+  useEffect(() => { if (focus) setOpen(focus); }, [focus]);
   const live = topic.turns.filter(turn => !turn.later), fallback = live[0] && (live[0].t === 'ask' || live[0].t === 'problem') ? live[0].key : undefined;
   const pri = (live.find(turn => turn.t === 'ask') ?? live[0])?.key;
   const finished = topic.subs.filter(sub => sub.task && sub.state === 'done'), freshIds = new Set(topic.fresh.map(task => task.id));
@@ -100,8 +103,8 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
     </div></div>
     <div className="tp-panel" id="tp-panel" role="tabpanel" aria-labelledby={`tp-tab-${tab}`} tabIndex={0}>
       {tab === 'ov' && <Overview topic={topic} brief={brief} cover={cover} coverBy={coverBy} orch={orch} settings={settings} onDiffLayout={onDiffLayout} home={home} onTab={onTab} />}
-      {tab === 'turn' && <section className="tp-sec" aria-label="내 차례"><h3>내 차례 <small>결정 → 문제 순 · 끝난 일은 '끝난 작업'과 결과물에 있어요</small></h3>
-        {topic.turns.length ? <TurnList {...deck} turns={topic.turns} open={open} fallback={fallback} pri={pri} onOpen={setOpen} /> : <p className="tp-calm">지금 내가 할 일은 없어요. 결정이 필요하거나 일이 막히면 여기에 올라와요.</p>}</section>}
+      {tab === 'turn' && <section className="tp-sec" aria-label="내 차례"><h3>내 차례 <small>결정 → 문제 → 새 결과 순 · 확인한 결과는 결과물에 있어요</small></h3>
+        {topic.turns.length ? <TurnList {...deck} turns={topic.turns} open={open} fallback={fallback} pri={pri} onOpen={setOpen} /> : <p className="tp-calm">지금 내가 할 일은 없어요. 결정이 필요하거나, 일이 막히거나 끝나면 여기에 올라와요.</p>}</section>}
       {tab === 'tk' && <div className="tp-col">
         {/* The order the orchestrator set (## Next of the overview). None written: it says so, no order is made up from the tasks. */}
         <section className="tp-sec" aria-label="다음에 할 일"><h3>다음에 할 일 <small>오케스트레이터가 잡은 순서예요</small></h3>

@@ -42,6 +42,7 @@ import { createWaker, wakeText } from './wake.js';
 import { IMPACT, MAIL, createMailbox, frame, impactOf } from './mailbox.js';
 import { createTopics, lineOf } from './topics.js';
 import { adviceOf } from './advice.js';
+import { leftNote, pick } from './ledger.js';
 import { THIN, changesSince, primerText, swapDue } from './thin.js';
 import { efficiencyOf, firstRequest } from './stats.js';
 import { createStartGate, gateKeyOf } from './start-gate.js';
@@ -189,7 +190,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   // A topic's tasks as its sessions' L3 shows them: title, status, steps done, and who works on each.
   async function topicTasks(orchId, topicId) {
     const ledger = await store.ledger(orchId), out = [];
-    for (const task of ledger.tasks.filter(item => item.topicId === topicId || ledger.runners.some(runner => runner.taskId === item.id && runner.topicId === topicId))) {
+    for (const task of ledger.tasks.filter(item => item.topicId === topicId || (!item.topicId && ledger.runners.some(runner => runner.taskId === item.id && runner.topicId === topicId)))) {
       out.push({ title: task.title, status: task.status, steps: task.steps.length ? `${task.steps.filter(step => step.state === 'done' || step.state === 'skipped').length}/${task.steps.length}` : '',
         runners: ledger.runners.filter(runner => runner.taskId === task.id && runner.state !== 'archived').map(runner => ({ title: clip(runner.title, 50), state: runner.state })) });
     }
@@ -671,13 +672,16 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       if (taskId === undefined && args.new_task === undefined) {
         const current = runner.taskId && (await store.ledger(orchId)).tasks.find(item => item.id === runner.taskId);
         if (current && CLOSED_TASK.includes(current.status)) throw fault('INVALID_INPUT', `This runner's task "${current.title}" is ${current.status}, so this work would not show on the user's board. Give "new_task" { title, steps } for new work, or "task_id" for an open task it continues.`);
+        // A runner that stopped on its task (task_done blocked, which put the task on waiting as an error) and is told to go on works on that task again:
+        // the task is active again, not left showing a stop while the runner works (link ends the wait).
+        else if (current && current.status === 'waiting' && current.blockedOn?.kind === 'error') taskId = current.id;
       }
       await host.allow?.(orchId, { agent: runner.agent, account: runner.account });
       const budget = await budgetFor(orchId, runner, args);
       if (args.new_task !== undefined) taskId = (await host.createTask(orchId, { ...newTask(args.new_task), status: 'active' })).task;
       // New work on a task: its steps come with it, numbered for task_step (runner_start does the same).
       const steps = taskId ? await host.stepsText?.(orchId, taskId).catch(() => '') ?? '' : '';
-      if (taskId) await host.linkTask(orchId, taskId, runner.id);
+      const linked = taskId ? await host.linkTask(orchId, taskId, runner.id) : undefined;
       // What changed since the runner last read it: the topic (note, above: the understanding and the sessions that ended meanwhile) and the project's notes (here, only when they differ from what it was handed).
       const notes = await host.excerpt?.(runner.root).catch(() => '') ?? '', fresh = seen(notes) !== runner.notesSeen;
       const how = await deliver(orchId, runner, [note, text, steps, args.new_task !== undefined ? knowledgeLine((await config(orchId)).effective.knowledge) : '', fresh && notes ? `${NOTES_CHANGED}\n${notes}` : ''].filter(Boolean).join('\n\n'), { impact: args.impact });
@@ -685,7 +689,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       // New work: what it reported about the last one is no longer its word on this one. A message held for a working runner is not new work yet.
       if (how !== 'queued') await store.mutate(orchId, draft => { const item = draft.runners.find(found => found.id === runner.id); if (item) { delete item.report; item.state = 'live'; } });
       if (runner.state !== 'live' || taskId || runner.report) host.changed();
-      return { runner: runner.id, status: how, ...(taskId && { task: taskId }), ...(budget && { budget }),
+      return { runner: runner.id, status: how, ...(taskId && { task: taskId }), ...(budget && { budget }), ...leftNote(linked?.left ?? []),
         ...(how === 'queued' ? { note: `It works, so ADE did not break into its turn: it reads this in the result of its next task_step or at the start of its next turn, and ADE folds it in as an amendment after ${MAIL.delayMs / 60_000} minutes at the latest. Do not send it again. (impact "stops" goes in at once.)` }
           : args.new_task !== undefined ? { note: ONE_RUNNER_WHY } : {}) };
     },
@@ -1069,6 +1073,15 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   tool('runner_read', 'Read a runner\'s conversation: the last messages (what it was sent and what it answered), oldest first. limit: 1 to 40 (default 8). before: read further back, from the "more" of an earlier answer.', { runner: runnerArg, limit: { type: 'integer' }, before: { type: 'integer' } }, ['runner'], (orchId, args) => api.read(orchId, args), { readOnlyHint: true });
   tool('runner_search', 'Find text in your runners\' conversations (one runner, or all of them, parked and retired included). Returns the matching passages with the runner and position; read around one with runner_read.', { query: { type: 'string' }, runner: runnerArg, limit: { type: 'integer' } }, ['query'], (orchId, args) => api.search(orchId, args), { readOnlyHint: true });
   tool('runner_stop', 'Interrupt a runner\'s running turn. Its conversation and its work so far stay; send it what to do next.', { runner: runnerArg }, ['runner'], (orchId, args) => api.stop(orchId, args));
+  tool('task_topic', 'Put a task under another topic: the card it shows in on the user\x27s screen. Use it when a task sits under a topic it does not belong to (a topic whose name says something else); a name that matches no topic makes a new one. The task\x27s runners keep the topic they started from (their context); only the card moves. To rename a topic instead, write its overview with a new "# title" line (topic_write).',
+    { task: { type: 'string', description: 'The task id (or its start) from overview.' }, topic: { type: 'string', description: 'A topic id or name from overview, or a new name for a new topic.' } }, ['task', 'topic'],
+    async (orchId, args) => {
+      const task = pick((await store.ledger(orchId)).tasks, args.task, 'task'), topic = await topics.resolve(orchId, { topic: args.topic });
+      await store.mutate(orchId, draft => { const item = draft.tasks.find(found => found.id === task.id); if (item) { item.topicId = topic.id; item.updatedAt = now(); } });
+      await store.journal(orchId, { kind: 'task_topic', task: task.id, topic: topic.id, ...(task.topicId && { from: task.topicId }), ...(topic.created && { created: true }) }).catch(() => {});
+      host.changed();
+      return { task: task.id, topic: topic.id, title: topic.title, ...(topic.created && { created: true }) };
+    });
   tool('runner_close', 'Park a runner that has nothing to do (its session ends, its conversation stays and runner_send continues it), or retire it for good with archive: true. ADE parks a runner by itself once it reported its work done and its turn ended; close the others you no longer need.', { runner: runnerArg, archive: { type: 'boolean' } }, ['runner'], (orchId, args) => api.close(orchId, args));
   tool('runner_set', `Change what a runner works with: its model or effort (from its next turn on), its account (account: an id from usage, so only an account the user allowed for runners; the conversation continues on it from the runner's next message, also for a handed-over chat; refused while the runner works, so wait for its turn to end or stop it; use it when a runner reports login_required, its account is used up, or the work should be spread over the accounts), its auto compact window (compact_window: tokens, ${LIMITS.compactMin} to ${LIMITS.compactMax}, capped at the model's own window; 0 turns auto compact off; claude and codex only, codex cannot turn it off), and whether it is compacted while idle before its cache goes cold (idle_compact, claude only). Raise the window or turn compacting off before one large task that must not lose its working state half-way. budget_usd: its budget from now on, in dollars (more or less than it has): how a runner that spent its budget is given more.`,
     { runner: runnerArg, model: { type: 'string' }, effort: { type: 'string', enum: EFFORTS }, compact_window: { type: 'integer' }, idle_compact: { type: 'boolean' }, reason: { type: 'string', description: 'Why it needs opus, effort xhigh or max, or more than the user\'s runner default (one line). Required for those.' }, budget_usd: { type: 'number', description: 'Dollars this runner may cost from now on, subagents included.' }, account: { type: 'string', description: 'Move the runner to this account (an id from usage).' } }, ['runner'], (orchId, args) => api.set(orchId, args));

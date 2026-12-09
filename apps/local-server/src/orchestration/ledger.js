@@ -76,6 +76,20 @@ export function waitGap(wait, reports) {
   return cardGap({ decision: wait.kind === 'user_decision' || options.length > 0, summary: wait.summary, detail: wait.detail, facts: wait.facts, evidence: wait.evidence, prose, reports });
 }
 const progress = task => `${task.steps.filter(step => step.state === 'done' || step.state === 'skipped').length}/${task.steps.length}`;
+// A runner works on one task at a time: putting it on `task` takes it off every other one. An open task that loses its last runner this way is left with
+// nobody on it while the board shows it waiting with no reason (seen: 작업 한 층으로 되돌리기, whose runner was sent a new_task while it worked). Returns
+// those tasks so the orchestrator is told in the same tool result (leftNote) instead of finding the task stale later (blocked.js sweep).
+export function leave(ledger, task, runnerIds) {
+  const left = [];
+  for (const other of ledger.tasks) {
+    if (other === task || !other.runnerIds.some(id => runnerIds.includes(id))) continue;
+    other.runnerIds = other.runnerIds.filter(id => !runnerIds.includes(id));
+    if (!other.runnerIds.length && !CLOSED.includes(other.status)) left.push({ id: other.id, title: other.title, status: other.status });
+  }
+  return left;
+}
+export const leftNote = left => left.length ? { left_without_runner: left.map(item => ({ task: item.id, title: item.title, status: item.status })),
+  left_note: `${left.map(item => `"${flat(item.title, 80)}"`).join(', ')} ${left.length > 1 ? 'are' : 'is'} still open with no runner now: the board shows it waiting with no reason. In this same turn close it (task_upsert status done or cancelled, with a summary saying where its work went), or put a runner on it.` } : {};
 
 export function createLedger({ store, host, now = Date.now, newId = randomUUID }) {
   // A change of a task's reason to wait reaches the card and the recheck (blocked.js); a failure there never undoes what the ledger holds.
@@ -98,7 +112,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       if (wait !== undefined && wait !== null) { blockedOn(wait, now(), null); if (args.status !== undefined && args.status !== 'waiting') throw fault('INVALID_INPUT', '"blocked_on" goes with status waiting (or none).'); }
       if (wait) { const own = args.task === undefined ? undefined : pick((await store.ledger(orchId)).tasks, args.task, 'task'), gap = waitGap(wait, own?.reportIds?.length ?? 0); if (gap) throw fault('INVALID_INPUT', gap); }
       const choices = wait && BLOCKED_USER.includes(wait.kind) && wait.options !== undefined ? cardOptions(wait.options) : undefined;
-      let before = '', was = null;
+      let before = '', was = null, left = [];
       const task = await store.mutate(orchId, ledger => {
         let found;
         if (args.task === undefined) {
@@ -126,7 +140,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         if (args.runners !== undefined) {
           const ids = [...new Set(args.runners.map(token => pick(ledger.runners, token, 'runner').id))];
           // A runner works on one task at a time: naming it here takes it off the task it was on.
-          for (const other of ledger.tasks) if (other !== found) other.runnerIds = other.runnerIds.filter(id => !ids.includes(id));
+          left = leave(ledger, found, ids);
           for (const runner of ledger.runners) { if (ids.includes(runner.id)) runner.taskId = found.id; else if (runner.taskId === found.id) delete runner.taskId; }
           found.runnerIds = ids;
         }
@@ -140,9 +154,9 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       if (task.blockedOn?.kind !== was?.kind || task.blockedOn?.what !== was?.what) await store.journal(orchId, { kind: 'task_blocked', task: task.id, ...(task.blockedOn ? { on: task.blockedOn.kind, what: flat(task.blockedOn.what, 200) } : { on: 'none' }) });
       if (args.user_said !== undefined && was && !task.blockedOn) await store.journal(orchId, { kind: 'task_blocked', task: task.id, on: 'none', ended: 'user_said', said: flat(args.user_said, 300) });
       await sync(orchId, task.id, was, { options: choices, quiet });
-      host.changed(quiet ? [] : closing && task.status === 'done' ? [{ kind: 'done', orchId, title: entry.title, reason: 'done', detail: task.title }]
+      host.changed(quiet ? [] : closing && task.status === 'done' ? [{ kind: 'done', orchId, title: entry.title, reason: 'done', detail: task.title, taskId: task.id }]
         : closing && task.status === 'failed' ? [{ kind: 'failed', orchId, title: entry.title, reason: 'task', detail: task.summary ? `${task.title}: ${flat(task.summary, 120)}` : task.title }] : []);
-      return { task: task.id, title: task.title, status: task.status, steps: progress(task), runners: task.runnerIds, ...(task.blockedOn && { blocked_on: blockedView(task.blockedOn) }) };
+      return { task: task.id, title: task.title, status: task.status, steps: progress(task), runners: task.runnerIds, ...(task.blockedOn && { blocked_on: blockedView(task.blockedOn) }), ...leftNote(left) };
     },
     // Two jobs were merged (queue.js merge): the steps of the folded task move to the one that goes on, and the folded task is closed as cancelled with a
     // line saying where its work went, so the board holds the work once. A step already there (same text) is not copied.
@@ -192,7 +206,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     },
     // `reopen: false`: the runner joins a task that is closed on purpose (a handed-over chat's answered task is put on the board as done); only a follow-up reopens one.
     async link(orchId, taskId, runnerId, { reopen = true } = {}) {
-      let was = null, reopened = '';
+      let was = null, reopened = '', left = [];
       await store.mutate(orchId, ledger => {
         const task = ledger.tasks.find(item => item.id === taskId), runner = ledger.runners.find(item => item.id === runnerId);
         if (!task || !runner) return;
@@ -201,7 +215,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
           if (ledger.tasks.filter(item => !CLOSED.includes(item.status)).length >= TASKS.open) throw fault('TASK_LIMIT', `${TASKS.open} tasks are open. Close the ones that are done first.`, 409);
           reopened = task.status; task.status = 'active'; delete task.closedAt; delete task.summary; delete task.check; delete task.unverified; delete task.evidence;
         }
-        for (const other of ledger.tasks) if (other !== task) other.runnerIds = other.runnerIds.filter(id => id !== runnerId);
+        left = leave(ledger, task, [runnerId]);
         // A runner put on a task, or sent a message again (runner_send with task_id), does not end a wait for the USER: the user's card is what ends it, and the
         // orchestrator's follow-up must not close that card (seen: the board showed the task as in progress).
         const again = BLOCKED_USER.includes(task.blockedOn?.kind);
@@ -213,6 +227,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       });
       if (reopened) await store.journal(orchId, { kind: 'task', task: taskId, status: 'active', reopened });
       if (was) await sync(orchId, taskId, was);
+      return { left };
     },
     // task_done, from a runner: what it reports is kept on its line of the ledger; its orchestrator reads it with the notice of the turn's end (runners.js).
     async report(caller, args) {
@@ -280,7 +295,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       // What the user is told: a task that closed, or a runner that could not go on. A wait for the user is told by its card in 확인 필요 (blocked.js), not twice.
       // A wait for a time or someone else's answer is a plain wait too (its recheck tells the orchestrator): only a stop with no such reason is a failure notice.
       const userTurn = Boolean(waitTask) && (BLOCKED_USER.includes(wait?.kind) || BLOCKED_TIMED.includes(wait?.kind));
-      host.changed(closed ? [{ kind: 'done', orchId: caller.orch, title: entry.title, reason: 'done', detail: closed.title }]
+      host.changed(closed ? [{ kind: 'done', orchId: caller.orch, title: entry.title, reason: 'done', detail: closed.title, taskId: closed.id }]
         : status === 'done' || userTurn ? [] : [{ kind: 'failed', orchId: caller.orch, title: entry.title, runner: runner.title, reason: status === 'blocked' ? 'blocked' : 'error', detail: flat(summary, 160) }]);
       // A finished session adds what it learned to its topic. A blocked one goes on, and says it when it is done.
       const kept = status === 'blocked' ? null : await Promise.resolve(host.closeout?.(caller, args.closeout, { summary, status })).catch(() => null);
@@ -346,7 +361,11 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     // What the window draws. `asks` holds the settled questions too: what the user decided belongs to the task's history.
     async board(orchId) {
       const ledger = await store.ledger(orchId), runners = await host.runners(orchId);
-      return { id: orchId, rev: ledger.rev, tasks: ledger.tasks, runners, asks: ledger.asks, reports: ledger.reports ?? [], unread: unreadOf(ledger, await store.seen(orchId)), decisions: await api.decisions(orchId, 20), config: await store.config(orchId), ...await host.places?.(orchId, runners), ...await host.spending?.(orchId), ...await host.efficiency?.(orchId),
+      // Each topic's name and tasks ride on the board too: when the window has not read the topics' records (orch/topics failed, or its answer was overtaken)
+      // a card was titled by its first task ("시안과 다른 점 점검" for the whole redesign) and the tasks it holds through its runners scattered as cards of their own.
+      const named = await Promise.resolve(host.topicNames?.(orchId)).catch(() => null) ?? [];
+      const topics = named.map(topic => ({ id: topic.id, title: topic.title, taskIds: ledger.tasks.filter(task => task.topicId === topic.id || (!task.topicId && ledger.runners.some(runner => runner.taskId === task.id && runner.topicId === topic.id))).map(task => task.id) }));
+      return { id: orchId, rev: ledger.rev, ...(topics.length && { topics }), tasks: ledger.tasks, runners, asks: ledger.asks, reports: ledger.reports ?? [], unread: unreadOf(ledger, await store.seen(orchId)), decisions: await api.decisions(orchId, 20), config: await store.config(orchId), ...await host.places?.(orchId, runners), ...await host.spending?.(orchId), ...await host.efficiency?.(orchId),
         totals: { costUsd: runners.reduce((sum, item) => sum + (item.costUsd ?? 0), 0), turns: runners.reduce((sum, item) => sum + (item.turns ?? 0), 0) } };
     }
   };

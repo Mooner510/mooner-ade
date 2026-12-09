@@ -4,11 +4,11 @@
 // with a quiet way to read the runner's conversation: not in the 시안, added because the user asked to see the runners.
 import { memo, useState } from 'react';
 import { Icon } from '../Icon';
-import { ModelTag, money } from './Board';
+import { ModelTag, money, runnerMark } from './Board';
 import { Dot, say } from './Decisions';
 import { PurgeButton } from './Closed';
 import { markOf, stepAt, stepWords, type Sub, type SubState, type Topic } from './topics';
-import type { BlockedOn, BoardRunner, Orchestrator } from './store';
+import type { BlockedOn, BoardRunner, OrchTask, Orchestrator } from './store';
 
 const WORD: Record<SubState, string> = { ask: '내 결정', problem: '문제', work: '진행 중', wait: '대기', done: '끝남' };
 const DOTS: Record<SubState, 'ask' | 'problem' | 'work' | 'wait' | 'done'> = { ask: 'ask', problem: 'problem', work: 'work', wait: 'wait', done: 'done' };
@@ -55,13 +55,15 @@ export function SubSum({ topic, open, onClick, link }: { topic: Topic; open?: bo
   </button>;
 }
 
-const STATUS: Record<string, string> = { working: '일하는 중', attention: '내 답을 기다려요', idle: '쉬는 중', error: '오류', closed: '닫힘' };
-const runnerState = (runner: BoardRunner) => runner.state === 'parked' ? '잠시 쉬는 중' : runner.state === 'archived' ? '끝남' : STATUS[runner.status] ?? runner.status;
+// How the runner stands, in the board's own words (Board.tsx runnerMark): a live runner that waits for its next instruction is 대기 중, not 쉬는 중; its report
+// (완료, 막힘, 실패) and a login it needs show on the line itself, not only in its drawer.
+const runnerState = (runner: BoardRunner, task?: OrchTask) => runnerMark(runner, task);
 // The runner doing a line of work: its agent, model and effort, how it stands, its subagents at work, and its conversation one quiet click away.
-export function RunnerLine({ runner, onRunner }: { runner: BoardRunner; onRunner(id: string): void }) {
+export function RunnerLine({ runner, task, onRunner }: { runner: BoardRunner; task?: OrchTask; onRunner(id: string): void }) {
+  const mark = runnerState(runner, task);
   return <span className="tp-runner" data-agent={runner.agent}>
     <Icon name={runner.agent} size={12} /><span className="tp-runner-t">{runner.title}</span><ModelTag model={runner.model} effort={runner.effort} />
-    <span className="tp-runner-s" data-status={runner.status}>{runnerState(runner)}</span>
+    <span className="tp-runner-s" data-status={runner.status} data-tone={mark.tone} title={mark.tip}>{mark.label}</span>
     {!!runner.subagents && <span className="tp-runner-sub" title="이 러너가 띄운 하위 에이전트">하위 에이전트 {runner.subagents}</span>}
     <button type="button" className="tp-runner-open" onClick={event => { event.stopPropagation(); onRunner(runner.id); }} title="이 러너의 대화 보기">대화</button>
   </span>;
@@ -74,7 +76,11 @@ export function waitWords(wait: BlockedOn, now = Date.now()) {
   return [wait.what, wait.who, again].filter(Boolean).join(' · ');
 }
 // A line of work says what it waits for, or the step it is on (its last words are one press away), or, finished, its result.
-const whyOf = (sub: Sub) => sub.state === 'ask' ? '내 결정을 기다려요' : sub.state === 'work' || sub.state === 'wait' ? whereOf(sub) || sub.line || '' : sub.line ?? sub.task?.summary ?? '';
+// An open task nobody is on (its runner went to another task) says so instead of nothing: it waited with an empty reason (seen: 작업 한 층으로 되돌리기).
+const nobody = (sub: Sub) => Boolean(sub.task && sub.state === 'wait' && !sub.task.blockedOn && !sub.runners.some(runner => runner.state !== 'archived'));
+const unmanned = (sub: Sub) => sub.task?.neglectedAt ? '맡은 러너가 없어요 · 오케스트레이터에게 알렸어요' : '맡은 러너가 없어요';
+const whyOf = (sub: Sub) => sub.state === 'ask' ? '내 결정을 기다려요' : sub.state === 'work' || sub.state === 'wait' ? nobody(sub) ? [unmanned(sub), whereOf(sub)].filter(Boolean).join(' · ') : whereOf(sub) || sub.line || ''
+  : sub.task?.status === 'cancelled' ? `취소했어요${sub.line ?? sub.task.summary ? ` · ${sub.line ?? sub.task.summary}` : ''}` : sub.line ?? sub.task?.summary ?? '';
 const facts = (sub: Sub) => {
   const runner = sub.runners[0];
   return <dl className="tp-facts">
@@ -88,9 +94,9 @@ const facts = (sub: Sub) => {
 export const TaskRow = memo(function TaskRow({ orch, sub, detail, fresh, onTask, onRunner, onTurn }: { orch: Orchestrator; sub: Sub; detail?: boolean; fresh?: boolean; onTask(id: string): void; onRunner(id: string): void; onTurn?(): void }) {
   const [open, setOpen] = useState(false), why = whyOf(sub), live = sub.runners.filter(runner => runner.state !== 'archived' || sub.state !== 'done');
   const main = <span className="tp-j-main"><b className="tp-j-name">{sub.title}{fresh && <em className="tp-new">새 결과</em>}</b>{why && <span className="tp-j-now">{why}</span>}</span>;
-  const runners = live.length > 0 && <span className="tp-runners">{live.map(runner => <RunnerLine key={runner.id} runner={runner} onRunner={onRunner} />)}</span>;
+  const runners = live.length > 0 && <span className="tp-runners">{live.map(runner => <RunnerLine key={runner.id} runner={runner} task={sub.task} onRunner={onRunner} />)}</span>;
   if (!detail) return <li className="tp-tr" data-st={sub.state}><Dot kind={DOTS[sub.state]} size={16} /><span className="tp-tr-body">{main}{runners}</span>
-    {sub.task && sub.state === 'done' && <span className="tp-tr-acts"><button type="button" className="tp-tr-res" onClick={() => onTask(sub.task!.id)}>결과 보기</button><PurgeButton orch={orch} ids={[sub.task.id]} /></span>}</li>;
+    {sub.task && sub.state === 'done' && <span className="tp-tr-acts"><button type="button" className="tp-tr-res" onClick={() => onTask(sub.task!.id)}>{sub.task.status === 'cancelled' ? '자세히' : '결과 보기'}</button><PurgeButton orch={orch} ids={[sub.task.id]} /></span>}</li>;
   const last = sub.runners[0]?.lastLine;
   return <li className="tp-tr tp-jrow" data-st={sub.state} data-open={open || undefined}>
     <button type="button" className="tp-jhead" aria-expanded={open} onClick={() => setOpen(value => !value)}><Dot kind={DOTS[sub.state]} size={16} />{main}<span className="tp-j-meta">{sub.runners[0]?.model ? `${sub.runners[0].model} · ` : ''}{money(sub.cost)}</span><Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} /></button>
