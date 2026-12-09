@@ -157,22 +157,31 @@ export function SwapNote({ runner, now = Date.now() }: { runner?: BoardRunner; n
 // The line at the bottom of a card that counts its steps and results; pressed, the steps and the record of results open under it.
 export function WorkBar({ done, total, results, fresh, open, onClick }: { done: number; total: number; results: number; fresh: number; open: boolean; onClick(): void }) {
   return <button type="button" className="tp-subsum" aria-expanded={open} onClick={onClick}>
-    {total > 0 && <span className="tp-subsum-k">단계 <b>{done}/{total}</b></span>}<span className="tp-subsum-k">결과 <b>{results}</b></span>
-    {fresh > 0 && <span className="tp-state" data-state="fresh"><Dot kind="done" size={14} />새 결과 <b>{fresh}</b></span>}
+    {fresh > 0 && <span className="tp-state" data-state="fresh"><Dot kind="done" size={14} />새 결과 <b>{fresh}</b></span>}<span className="tp-subsum-k">결과 <b>{results}</b></span>
+    {total > 0 && <span className="tp-subsum-k">단계 <b>{done}/{total}</b></span>}
     <Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} />
   </button>;
 }
 export const hm = (at: number) => { const d = new Date(at), day = new Date(), yesterday = new Date(day.getTime() - 86_400_000), clock = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   return day.toDateString() === d.toDateString() ? clock : yesterday.toDateString() === d.toDateString() ? `어제 ${clock}` : `${d.getMonth() + 1}/${d.getDate()} ${clock}`; };
 // The steps: the finished ones fold into one line (pressed, they show), the rest stay in sight. Steps added for more of the same work are in the same list.
-export function StepSection({ steps }: { steps: WorkStep[] }) {
+// `folded`: one line (how far it is and the step it is on) that opens the whole list when pressed; the list itself is always all there.
+export function StepSection({ steps, folded = false }: { steps: WorkStep[]; folded?: boolean }) {
+  const [shut, setShut] = useState(folded);
+  if (shut && steps.length) {
+    const left = steps.filter(item => item.state !== 'done' && item.state !== 'skipped'), at = steps.length - left.length, step = left.find(item => item.state === 'doing') ?? left[0];
+    return <button type="button" className="wk-fold" aria-expanded={false} onClick={() => setShut(false)}><span className="tp-subsum-k">단계 <b>{at}/{steps.length}</b></span>{step ? <span className="wk-fold-t">{step.text}</span> : <span className="wk-fold-t">모두 끝남</span>}<Icon name="chevronRight" size={12} /></button>;
+  }
+  return <StepList steps={steps} onFold={folded ? () => setShut(true) : undefined} />;
+}
+function StepList({ steps, onFold }: { steps: WorkStep[]; onFold?(): void }) {
   // Folded: the finished steps before the batch the work is in now (the steps added last stay in sight, finished ones struck through, as the mockup draws them).
   const isDone = (item: WorkStep) => item.state === 'done' || item.state === 'skipped', current = steps.findIndex(item => !isDone(item)), upTo = current < 0 ? steps.length : current;
   const batch = steps.slice(0, upTo + 1).map(item => Boolean(item.added)).lastIndexOf(true), from = batch > 0 ? batch : upTo;
   const [all, setAll] = useState(false), done = steps.slice(0, from).filter(isDone), shown = all ? steps : steps.filter((item, index) => index >= from || !isDone(item));
   const kind = (state: WorkStep['state']) => state === 'done' ? 'done' : state === 'doing' ? 'work' : 'wait';
   if (!steps.length) return null;
-  return <div className="wk-sec"><h4>단계</h4>
+  return <div className="wk-sec"><h4>단계{onFold && <button type="button" className="wk-more wk-shut" aria-label="단계 접기" onClick={onFold}><Icon name="chevronDown" size={12} /></button>}</h4>
     {done.length > 0 && <button type="button" className="wk-more" aria-expanded={all} onClick={() => setAll(value => !value)}><Dot kind="done" size={12} />끝난 단계 <b>{done.length}</b>{!all && <span className="tp-tg-names">{done.map(step => step.text).join(', ')}</span>}<Icon name={all ? 'chevronDown' : 'chevronRight'} size={12} /></button>}
     {shown.length > 0 && <ol className="wk-steps">{shown.map((step, index) => <li key={`${step.task.id}:${index}:${step.text}`} data-s={step.state}><Dot kind={kind(step.state)} size={12} /><span className="wk-st-t">{step.text}</span>{step.added && <small>{hm(step.added)} 더함</small>}</li>)}</ol>}
   </div>;

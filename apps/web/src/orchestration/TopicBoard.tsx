@@ -34,11 +34,12 @@ const TopicCard = memo(function TopicCard({ topic, open, fallback, pri, onOpenTu
       <span className="wk-right">{seat && <button type="button" className="wk-seat-b" title="이 러너의 대화 보기" onClick={() => deck.onRunner(seat.id)}><SeatChip runner={seat} /></button>}{topic.cost > 0 && <span className="tp-gc" title="이 작업의 러너가 쓴 비용">{money(topic.cost)}</span>}</span>
     </header>
     <div className="tp-bb">
+      {/* What waits on the user first (a decision, a problem, a new result); how far the work has come after it, in one line. */}
+      <TurnList {...deck} turns={topic.turns} open={open} fallback={fallback} pri={pri} onOpen={onOpenTurn} />
       <Now topic={topic} line={now} />
       <SwapNote runner={seat} />
-      <TurnList {...deck} turns={topic.turns} open={open} fallback={fallback} pri={pri} onOpen={onOpenTurn} />
       {(at.total > 0 || results.length > 0) && <div className="tp-subs"><WorkBar done={at.now?.at ?? at.done} total={at.total} results={results.length} fresh={topic.fresh.length} open={subs} onClick={() => setSubs(value => !value)} />
-        {subs && <div className="wk-open"><StepSection steps={steps} /><ResultLog results={checked} line={result => resultLine(deck.board, result)} render={(result, fold) => <TurnCard {...deck} turn={{ key: `h:${result.key}`, t: 'review', topicId: topic.id, task: result.task, later: false, done: true, past: result.past, ...(result.asked && { asked: result.asked }) }} pri={false} onFold={fold} />} /></div>}</div>}
+        {subs && <div className="wk-open"><ResultLog results={checked} line={result => resultLine(deck.board, result)} render={(result, fold) => <TurnCard {...deck} turn={{ key: `h:${result.key}`, t: 'review', topicId: topic.id, task: result.task, later: false, done: true, past: result.past, ...(result.asked && { asked: result.asked }) }} pri={false} onFold={fold} />} /><StepSection steps={steps} folded /></div>}</div>}
     </div>
   </section>;
 });
