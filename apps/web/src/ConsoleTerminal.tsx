@@ -6,10 +6,11 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { useEffect, useRef, useState } from 'react';
-import { listenConsole } from './console-events';
+import { listenConsole, sendConsole } from './console-events';
 import type { Settings } from './Editor';
 import { terminalTheme, xtermOptions } from './Panes';
-import { pluginsBridge, type ConsoleEvent, type ConsoleLink } from './PluginSettings';
+import type { ConsoleEvent, ConsoleLink, ConsoleRequest } from './PluginSettings';
+import { isRemote } from './transport';
 
 // One input message holds at most 64 KiB; a big paste goes in pieces.
 const INPUT_CHUNK = 16 * 1024;
@@ -24,7 +25,7 @@ export function ConsoleTerminal({ plugin, link, running, focused, settings }: { 
   settingsRef.current = settings;
   const [status, setStatus] = useState<Status>({ state: 'opening' }), [now, setNow] = useState(Date.now());
   const change = (next: Status) => { statusRef.current = next.state; setStatus(next); };
-  const send = (request: Parameters<NonNullable<NonNullable<ReturnType<typeof pluginsBridge>>['console']>>[1]) => pluginsBridge()?.console?.(plugin, request);
+  const send = (request: ConsoleRequest) => sendConsole(plugin, request);
 
   // Ends the session in the screen (not on the server: the plugin already knows, or was told to stop).
   const finish = (id: string, text: string) => {
@@ -58,7 +59,7 @@ export function ConsoleTerminal({ plugin, link, running, focused, settings }: { 
     });
     terminal.onResize(({ cols, rows }) => { if (run.current && statusRef.current === 'running') void send({ op: 'resize', run: run.current, cols, rows })?.catch(() => {}); });
     const off = listenConsole(event => {
-      if (event.plugin !== plugin || event.op === 'link' || event.run !== run.current) return;
+      if (event.plugin !== plugin || !('run' in event) || event.op === 'command' || event.run !== run.current) return;
       if (event.op === 'started') change({ state: 'running' });
       else if (event.op === 'phase') { if (statusRef.current === 'opening') change({ state: 'opening', phase: event.phase }); }
       else if (event.op === 'out') terminal.write(event.data);
@@ -94,8 +95,8 @@ export function ConsoleTerminal({ plugin, link, running, focused, settings }: { 
   useEffect(() => { if (!link?.until) return; const timer = setInterval(() => setNow(Date.now()), 5_000); return () => clearInterval(timer); }, [link?.until]);
 
   const locked = status.state === 'running' && link?.state === 'ready' && !(link.until && link.until > now);
-  const note = status.state === 'opening' ? status.phase === 'confirm' ? 'MoonerADE 확인 창에서 열기를 누르면 시작됩니다' : status.phase === 'connect' ? '서버에 연결하는 중' : '시작하는 중'
-    : locked ? '잠겨 있습니다. 키를 누르면 MoonerADE 확인 창이 열립니다' : null;
+  const note = status.state === 'opening' ? status.phase === 'confirm' ? isRemote ? '아래 확인에서 열기를 누르면 시작됩니다' : 'MoonerADE 확인 창에서 열기를 누르면 시작됩니다' : status.phase === 'connect' ? '서버에 연결하는 중' : '시작하는 중'
+    : locked ? isRemote ? '잠겨 있습니다. 키를 누르면 확인을 묻습니다' : '잠겨 있습니다. 키를 누르면 MoonerADE 확인 창이 열립니다' : null;
   return <>
     <div ref={host} className="xterm-host" />
     {note && <div className="console-term-note" data-tone={locked ? 'warn' : undefined}>{status.state === 'opening' && <span className="icon-spin" aria-hidden="true" />}<span>{note}</span></div>}

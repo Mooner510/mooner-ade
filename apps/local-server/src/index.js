@@ -2847,8 +2847,9 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
   if (!request) throw fault('NOT_FOUND', '이 플러그인 API 버전에서는 지원하지 않는 작업입니다.', 404);
   // The scheduler is the remote plugin's on any version (its own allow-list decides what a device may do), another plugin's from API v4 on.
   if (action.startsWith('sched/') && plugin !== 'mooner-remote' && !(client.apiVersion >= 4) && !internal) throw fault('NOT_FOUND', '이 플러그인 API 버전에서는 지원하지 않는 작업입니다.', 404);
+  // The remote plugin opens what a person asks for on a phone or another PC: it has the PC's own limits (per project, in all), not a plugin's.
   const max = workspaceContract.limits.terminals;
-  if (action === 'terminal/open' && pluginTerminals(plugin) >= max) throw fault('TERMINAL_LIMIT', `플러그인은 터미널을 최대 ${max}개까지 열 수 있습니다.`);
+  if (action === 'terminal/open' && plugin !== 'mooner-remote' && pluginTerminals(plugin) >= max) throw fault('TERMINAL_LIMIT', `플러그인은 터미널을 최대 ${max}개까지 열 수 있습니다.`);
   // A remote device that opened a `!` card asks for its live output (and stops asking when it closes the card): what the run has printed so far comes back, the rest as events.
   // The page turns data saving on or off for its session (always before it subscribes; lazy-output.js).
   if (action === 'session/lazy') {

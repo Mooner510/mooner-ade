@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { agentsOf, fromReplay, prependPage } from '../apps/web/src/chat-model.ts';
 
-async function boot(t, extraEnv = {}) {
+async function boot(t, extraEnv = {}, plugin = 'example') {
   const data = await mkdtemp(join(tmpdir(), 'ade-data-')), folder = await realpath(await mkdtemp(join(tmpdir(), 'ade-project-')));
   const child = spawn(process.execPath, ['apps/local-server/src/index.js'], { env: { ...process.env, ...extraEnv, ADE_PORT: '0', ADE_DATA_DIR: data, ADE_PTY_ENDPOINT: '', ADE_PTY_TOKEN: '' }, stdio: ['ignore', 'pipe', 'inherit', 'ipc'] });
   const messages = [];
@@ -21,7 +21,7 @@ async function boot(t, extraEnv = {}) {
     await rm(data, removal); await rm(folder, removal);
   });
   await new Promise((resolve, reject) => { child.stdout.once('data', resolve); child.once('exit', () => reject(new Error('server exited'))); });
-  const send = (op, extra = {}) => child.send({ type: 'plugin/workspace', plugin: 'example', apiVersion: 1, generation: 'generation-one', op, ...extra });
+  const send = (op, extra = {}) => child.send({ type: 'plugin/workspace', plugin, apiVersion: 1, generation: 'generation-one', op, ...extra });
   const until = async (predicate, ms = 20000) => {
     const end = Date.now() + ms;
     while (Date.now() < end) { const index = messages.findIndex(predicate); if (index >= 0) return messages.splice(index, 1)[0]; await new Promise(resolve => setTimeout(resolve, 25)); }
@@ -32,7 +32,7 @@ async function boot(t, extraEnv = {}) {
     const id = ++ids;
     send('api', { session, id, action, input });
     const reply = await until(message => message.type === 'plugin/workspace' && message.op === 'api-result' && message.id === id);
-    assert.equal(reply.plugin, 'example'); assert.equal(reply.session, session);
+    assert.equal(reply.plugin, plugin); assert.equal(reply.session, session);
     return reply;
   };
   const received = (session, predicate) => until(message => message.type === 'plugin/workspace' && message.op === 'message' && message.session === session && predicate(JSON.parse(message.text)));
@@ -95,6 +95,21 @@ test('sessions are limited per plugin and close-all ends every session of that p
   send('close-all');
   for (let index = 0; index < 16; index++) await until(message => message.op === 'closed' && message.session === `s${index}`);
   assert.equal((await api('s0', 'app/state')).error.code, 'NOT_FOUND');
+});
+
+test('the remote plugin opens terminals up to the PC\'s own limits, not a plugin\'s 8', async t => {
+  const { folder, send, api } = await boot(t, {}, 'mooner-remote');
+  send('open', { session: 'main' });
+  const { value: project } = await api('main', 'project/open', { path: folder });
+  const readiness = await api('main', 'readiness', { projectId: project.id });
+  if (!readiness.value?.pty?.installed) { t.skip('node-pty unavailable'); return; }
+  const opened = [];
+  for (let index = 0; index < 9; index++) {
+    const result = await api('main', 'terminal/open', { projectId: project.id });
+    assert.equal(result.ok, true, JSON.stringify(result.error));
+    opened.push(result.value.id);
+  }
+  for (const id of opened) await api('main', 'terminal/close', { projectId: project.id, id });
 });
 
 test('a plugin can open at most 8 terminals', async t => {
