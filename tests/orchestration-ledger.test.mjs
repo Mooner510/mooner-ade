@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createOrchStore } from '../apps/local-server/src/orchestration/store.js';
+import { createReports } from '../apps/local-server/src/orchestration/reports.js';
 import { aboveDefault, createRunners } from '../apps/local-server/src/orchestration/runners.js';
 import { createInbox } from '../apps/local-server/src/orchestration/inbox.js';
 import { createLedger, TASKS } from '../apps/local-server/src/orchestration/ledger.js';
@@ -44,7 +45,7 @@ async function rig(t) {
       projectById: id => projects.get(id), chat: chatAt, openChat: async (project, id, options) => { opened.push(options); return project.chats.get(id) ?? fakeChat(project, id, options); }, closeChat: async (project, id) => { project.chats.delete(id); },
       orchestratorChat: async () => orchChat, account: async () => ({ account: 'cli', auth: 'login' }), events: async () => [], git: async () => hooks.git ?? null, message: formatMessage, changed,
       waiting: orchId => inbox.waiting(orchId), retired: (orchId, runnerId) => inbox.dropRunner(orchId, runnerId), findTask: (orchId, token) => ledger.find(orchId, token), linkTask: (orchId, taskId, runnerId) => ledger.link(orchId, taskId, runnerId), ledgerView: orchId => ledger.view(orchId),
-      createTask: (orchId, args) => ledger.upsert(orchId, args), stepsText: (orchId, taskId) => ledger.stepsText(orchId, taskId), headOf: async () => hooks.startHead ?? null } });
+      createTask: (orchId, args) => ledger.upsert(orchId, args), stepsText: (orchId, taskId) => ledger.stepsText(orchId, taskId), headOf: async () => hooks.startHead ?? null, lastWords: (orchId, runner, text) => hooks.lastWords?.(orchId, runner, text) } });
   inbox = createInbox({ store, now: () => clock, host: { chat: chatAt, orchestratorChat: async () => orchChat, runnerChat: (orchId, runnerId) => runners.chatOf(orchId, runnerId), changed, member: () => null } });
   ledger = createLedger({ store, now: () => clock, newId: () => `task-${++ids}`.padEnd(10, '0'), host: { runners: orchId => runners.brief(orchId), changed, markOf: async (who, since) => hooks.mark?.(who, since) ?? null } });
   const caller = { projectId: 'home', chatId: entry.chatId, role: 'orchestrator', orch: entry.id };
@@ -433,4 +434,22 @@ test('a runner that ended its turn with steps left: the notice names them and sa
   const asked = sent();
   r.tick(20 * 60_000); await r.runners.tick(); await r.settled(); await r.fire();
   assert.equal(r.orchChat.sent.slice(asked).filter(item => /asking|묻는 일/.test(item.text)).length, 0, 'the user decides: no reminder to send it on');
+});
+
+test('a runner that ended with words only gets its last words as the report of its task, once', async t => {
+  const r = await rig(t);
+  const reports = createReports({ store: r.store, host: { chat: () => undefined, media: () => {}, file: () => {}, git: () => null, reserved: () => [], changed: () => {} } });
+  r.hooks.lastWords = (orchId, runner, text) => reports.auto(orchId, { taskId: runner.taskId, title: runner.title, by: { kind: 'runner', id: runner.id, title: runner.title }, text, runner: runner.id });
+  const started = await r.call('runner_start', { project: r.allowed, task: 'MCP가 무엇인지 두 줄로', new_task: { title: 'MCP 설명' } });
+  const chat = r.projects.get('p-allowed').chats.get(started.runner);
+  r.runners.onChatEvent('p-allowed', started.runner, chat.end('MCP는 도구를 잇는 프로토콜입니다.'));
+  await r.settled();
+  const ledger = await r.store.ledger(r.entry.id);
+  assert.equal(ledger.reports.length, 1);
+  const report = await reports.read(r.entry.id, ledger.reports[0].id);
+  assert.equal(report.taskId, ledger.tasks[0].id);
+  assert.equal(report.blocks[0].text, 'MCP는 도구를 잇는 프로토콜입니다.');
+  r.runners.onChatEvent('p-allowed', started.runner, chat.end('덧붙입니다.'));
+  await r.settled();
+  assert.equal((await r.store.ledger(r.entry.id)).reports.length, 1, 'the task has a report now');
 });
