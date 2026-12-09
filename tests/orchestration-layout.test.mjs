@@ -68,6 +68,9 @@ test('the dock sits under the board and the conversation only opens in a sheet',
   assert.match(css, /\.orch-body\[data-history\] \.orch-talk \.chat-pane\[data-embed=orchestrator\] \.chat-scroll \{ display: block; position: absolute;/);
   assert.match(view, /data-history=\{history \|\| undefined\}/);
   assert.match(view, /<h3>오케스트레이터와의 대화<\/h3>/);
-  assert.doesNotMatch(view, /OrchStatusBar|StatusLine'|data-float|data-mpane|orch-mtabs/);
-  for (const gone of ['StatusBar.tsx', 'StatusLine.tsx']) assert.equal(existsSync(new URL(`../apps/web/src/orchestration/${gone}`, import.meta.url)), false, gone);
+  assert.doesNotMatch(view, /StatusLine'|data-float|data-mpane|orch-mtabs/);
+  // The fixed bottom bar (usage per account, as the ADE mode shows) stays under the dock.
+  assert.match(view, /<OrchStatusBar orch={current}/);
+  assert.match(css, /.orch-status { flex: none;/);
+  for (const gone of ['StatusLine.tsx']) assert.equal(existsSync(new URL(`../apps/web/src/orchestration/${gone}`, import.meta.url)), false, gone);
 });

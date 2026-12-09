@@ -776,3 +776,19 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-blocked > small { flex: none; color: var(--faint); font-size: 11px; }
 .orch-blocked[data-tone=fail] > .icon { color: var(--error); }
 .orch-group-open em[data-wait=fail], .orch-pane-head em[data-wait=fail] { color: var(--error); background: color-mix(in srgb, var(--error) 14%, transparent); }
+
+/* ---- the status bar: what is left to spend per account, the runners, what they cost (StatusBar.tsx). It takes the ADE mode's bar's own look. ---- */
+.orch-status { flex: none; border-top: 1px solid var(--border); }
+.orch-status .status-right { flex: none; gap: 4px; margin-left: auto; }
+.orch-status .stat:not(.usage) b { font-weight: 600; color: var(--fg); }
+@container orch (max-width: 599px) {
+}
+.orch-usage-detail { width: 320px; flex-direction: column; gap: 10px; }
+.orch-usage-detail:popover-open { display: flex; }
+.orch-usage-account { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
+.orch-usage-account h4 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; font-weight: 600; min-width: 0; }
+.orch-usage-account h4 > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-usage-account h4 > small { color: var(--muted); font-weight: 400; }
+.orch-usage-account h4 .plan { font-style: normal; padding: 0 7px; border-radius: 9px; background: var(--hover); color: var(--muted); font-size: 11px; font-weight: 400; }
+.orch-usage-account .usage-note { margin: 0; }
+.orch-usage-detail header + .orch-usage-account { border-top: 0; padding-top: 0; }
