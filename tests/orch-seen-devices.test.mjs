@@ -75,3 +75,18 @@ test('orch/seen: a mark from one device is in the next read of the board; 모두
   assert.deepEqual(again.unread, { reports: [], tasks: [] });
   assert.ok(r.changes.length > 0, 'the windows are told when marks change');
 });
+
+test('checking a result also reads its reports: the row count is not left holding reports of a result nobody has to open again', () => {
+  const head = (id, taskId, updatedAt) => ({ id, taskId, title: id, by: 'x', createdAt: T, updatedAt, blocks: 1 });
+  const withReports = { tasks, reports: [head('r1', 'a', T + 150), head('r2', 'a', T + 160), head('r3', 'b', T + 250)] };
+  let seen = { since: T, reports: {}, tasks: {} };
+  assert.deepEqual(unreadOf(withReports, seen).reports, ['r1', 'r2', 'r3']);
+  seen = markSeen(withReports, seen, { tasks: ['a'] });
+  assert.deepEqual(unreadOf(withReports, seen).reports, ['r3'], "a's reports are read with its check; b's are not");
+  // A report that changes after the check is unread again.
+  const edited = { ...withReports, reports: withReports.reports.map(item => item.id === 'r1' ? { ...item, updatedAt: T + 999 } : item) };
+  assert.deepEqual(unreadOf(edited, seen).reports, ['r1', 'r3']);
+  // Putting a checked result back among the new ones does not make its reports unread.
+  seen = markSeen(withReports, seen, { unseen: ['a'] });
+  assert.deepEqual(unreadOf(withReports, seen).reports, ['r3']);
+});

@@ -23,9 +23,10 @@ test('the server counts what came since it started keeping, and a change of a re
   // r0 and task b are older than `since`: they count as seen, so an update does not light up every old report.
   assert.deepEqual(unreadOf(ledger, seen), { reports: ['r1', 'r2', 'r3'], tasks: ['a', 'e'] }, 'a cancelled task is not "new"');
   const after = markSeen(ledger, seen, { reports: ['r2', 'nope'], tasks: ['a'] });
-  assert.deepEqual(unreadOf(ledger, after), { reports: ['r1', 'r3'], tasks: ['e'] });
+  // Checking task a reads its other report (r1) with it.
+  assert.deepEqual(unreadOf(ledger, after), { reports: ['r3'], tasks: ['e'] });
   const changed = { ...ledger, reports: ledger.reports.map(item => item.id === 'r2' ? { ...item, updatedAt: 400 } : item) };
-  assert.deepEqual(unreadOf(changed, after).reports, ['r1', 'r2', 'r3'], 'an updated report is unread again');
+  assert.deepEqual(unreadOf(changed, after).reports, ['r2', 'r3'], 'an updated report is unread again');
   const all = markSeen(ledger, after, { all: true });
   assert.deepEqual(unreadOf(ledger, all), { reports: [], tasks: [] });
   assert.equal(all.since, 60);
