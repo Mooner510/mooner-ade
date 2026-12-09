@@ -70,7 +70,7 @@ try {
   const count = () => c.ev(`return { items: document.querySelectorAll('.wk-steps li').length, tab: document.querySelector('[data-tab=tk] small')?.textContent, lines: [...document.querySelectorAll('.wk-more')].map(b => b.textContent.slice(0, 40)) }`);
   console.log('step tab', JSON.stringify(await count()));
   await shot(process.env.SH_NAME ?? 'steps', '.tp-view');
-  await c.ev(`[...document.querySelectorAll('.wk-more')].find(b => b.textContent.includes('완료'))?.click(); return 1`); await sleep(500);
+  await c.ev(`[...document.querySelectorAll('.wk-more')].find(b => b.textContent.includes('끝난 단계'))?.click(); return 1`); await sleep(500);
   console.log('step tab opened', JSON.stringify(await count()));
   await shot((process.env.SH_NAME ?? 'steps') + '-open', '.tp-view');
   const a = await count(); check('S1 the checked steps are folded into one line', a.items > 0, true);
