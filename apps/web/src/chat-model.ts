@@ -1022,7 +1022,10 @@ export const displayCost = (confirmed: number, live = 0) => `${live > 0 ? '≈' 
 // One name for what a tool is called in the UI (internal ones read as what they do).
 // The server handoff wait (mooner server): the agent has left a script for the user to run with sudo and waits for the run. That is a request to the
 // user, so it is drawn as a card of its own (HandoffWaitCard) with the line to run, never folded away under "과정" or into a bundle.
-export const isHandoffWait = (name: string) => /^mcp__.+__handoff_wait$/.test(name);
+// Claude and Codex name it `mcp__<server>__handoff_wait`; Cursor drops the prefix (`<server>__handoff_wait`) and wraps the arguments in `tool_input`.
+export const isHandoffWait = (name: string) => /^(?:mcp__)?[^\s]+__handoff_wait$/.test(name);
+// The tool's own arguments: Cursor puts them under `tool_input`, the others pass them as the input.
+export const handoffArgs = (input: Record<string, unknown>): Record<string, unknown> => input.tool_input && typeof input.tool_input === 'object' ? input.tool_input as Record<string, unknown> : input;
 // The line the user runs: the script lives at /home/ai/handoff/<name>.sh (names are lowercase letters, digits and "-"); anything else is not shown as a command.
 export const handoffRunLine = (name: unknown) => typeof name === 'string' && /^[a-z0-9][a-z0-9-]{1,48}$/.test(name) ? `sudo bash /home/ai/handoff/${name}.sh` : null;
 const isMessageTool = (name: string, input: any) => (name === 'SendMessage' || name === 'mcp__agent_bus__send_message') && typeof input?.message === 'string' && (typeof input.to === 'string' || Array.isArray(input.to));

@@ -3032,7 +3032,9 @@ dialog.plan-modal footer { border-top: 1px solid var(--border); } .plan-actions 
 .chat-agent-state:has(> .stop-task), .chat-tool-state:has(> .stop-task) { position: relative; align-items: center; }
 .chat-agent-state > .stop-task ~ .chat-spin, .chat-tool-state > .stop-task ~ .chat-spin { transition: opacity .12s; }
 :is(.chat-agent-card, .chat-agents li button, .chat-tool-head):is(:hover, :focus-visible) .stop-task ~ .chat-spin, .stop-task:focus-visible ~ .chat-spin { opacity: 0; }
-.chat-agent-state > .stop-task, .chat-tool-state > .stop-task { position: absolute; top: 50%; left: 50%; translate: -50% -50%; pointer-events: none; }
+/* z-index: the spinner animates and is masked, so it is its own stacking context and, coming later in the DOM, paints (and takes the click) above the ■ unless the ■ is lifted. */
+.chat-agent-state > .stop-task, .chat-tool-state > .stop-task { position: absolute; z-index: 1; top: 50%; left: 50%; translate: -50% -50%; pointer-events: none; }
+.chat-agent-state > .stop-task ~ .chat-spin, .chat-tool-state > .stop-task ~ .chat-spin { pointer-events: none; }
 :is(.chat-agent-card, .chat-agents li button, .chat-tool-head):is(:hover, :focus-visible) .stop-task { pointer-events: auto; }
 .stop-task { display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; width: 18px; height: 18px; border-radius: 50%; cursor: pointer; color: color-mix(in srgb, var(--error) 85%, var(--fg)); border: 1.5px solid color-mix(in srgb, var(--error) 55%, transparent); opacity: 0; transition: opacity .12s, color .12s, border-color .12s, background-color .12s; }
 .stop-task::before { content: ''; width: 6px; height: 6px; border-radius: 1.5px; background: currentColor; }

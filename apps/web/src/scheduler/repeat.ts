@@ -21,9 +21,25 @@ const OUTSIDE = new Set(['git', 'gh', 'ssh', 'scp', 'rsync', 'curl', 'wget', 'su
 const OUTSIDE_WORDS = /\b(install|add|remove|uninstall|publish|deploy|release|push|login|logout|upgrade|update|link|unlink)\b/i;
 const SECRET = /(token|secret|passw|api[_-]?key|bearer|credential|private[_-]?key)/i;
 
+// Words that end or open a shell construct (`done` of a for loop, `fi`…): a line that starts with one is the script's own syntax, not a command to save.
+const SHELL_WORDS = new Set(['if', 'then', 'else', 'elif', 'fi', 'for', 'while', 'until', 'do', 'done', 'case', 'esac', 'in', 'select', 'function', 'time', '!', '{', '}', '(', ')', '[[', ']]', 'EOF']);
+// A heredoc's body (`node - <<'EOF'` … `EOF`) is text fed to the command, not commands: it is cut out, and the line that opened it keeps its `<<EOF` so repeatable() can refuse it.
+const HEREDOC = /<<-?\s*(['"]?)([A-Za-z_][\w-]*)\1/;
+export function withoutHeredocs(text: string): string {
+  const lines = text.split('\n'), out: string[] = [];
+  for (let at = 0; at < lines.length; at++) {
+    out.push(lines[at]);
+    const open = !lines[at].includes('<<<') ? HEREDOC.exec(lines[at]) : null;
+    if (!open) continue;
+    while (at + 1 < lines.length && lines[at + 1].trim() !== open[2]) at++;
+    at++; // the closing word itself
+  }
+  return out.join('\n');
+}
+
 // A command line split where one command ends (&&, ||, ;, |, a new line), outside quotes.
-export function splitCommand(line: string): string[] {
-  const out: string[] = [];
+export function splitCommand(text: string): string[] {
+  const line = withoutHeredocs(text), out: string[] = [];
   let current = '', quote = '';
   for (let at = 0; at < line.length; at++) {
     const char = line[at];
@@ -41,12 +57,14 @@ export function splitCommand(line: string): string[] {
 
 // One command as it would be saved: redirections and a trailing `&` gone, spacing made one. '' when it is not worth asking about.
 export function repeatable(part: string): string {
+  if (HEREDOC.test(part)) return ''; // a script fed in by heredoc is not a command line that can be saved
   const words = part.replace(/\s+\d?>>?\s*&?\S+/g, ' ').replace(/\s+<\s*\S+/g, ' ').replace(/\s*&\s*$/, '').trim().replace(/\s+/g, ' ');
   if (!words || SECRET.test(words)) return '';
   const tokens = words.split(' ');
   // VAR=value in front is the command's environment, not the command.
   const first = tokens.find(token => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) ?? '';
-  if (!first || TRIVIAL.has(first) || OUTSIDE.has(first) || first.startsWith('$') || first.startsWith('(') || first.startsWith('{')) return '';
+  // Something a shell would run by name or path: `c.clear()` or `done` is a fragment of a script, not a command.
+  if (!first || !/^[A-Za-z0-9_./~@+-]+$/.test(first) || SHELL_WORDS.has(first) || TRIVIAL.has(first) || OUTSIDE.has(first) || first.startsWith('$') || first.startsWith('(') || first.startsWith('{')) return '';
   // A package manager's own actions (install, add, publish…) change things outside the project; its scripts (run build, test) are what repeats.
   if (/^(npm|pnpm|yarn|bun|cargo|go|poetry|uv|mvn|gradle|\.\/gradlew|dotnet|composer|mix|swift)$/.test(first) && OUTSIDE_WORDS.test(tokens[tokens.indexOf(first) + 1] ?? '')) return '';
   if (/\brm\s+-\w*r/.test(words)) return '';
