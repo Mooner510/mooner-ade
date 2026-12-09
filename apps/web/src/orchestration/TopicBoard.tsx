@@ -13,7 +13,7 @@ import { TurnCard, TurnList } from './Decisions';
 import { QueueList, SpendStops } from './QueueList';
 import { Now, ResultLog, SeatChip, StepSection, SwapNote, TopicChips, TopicMark, WorkBar } from './TopicParts';
 import type { LaterApi, useSeen } from './topics-data';
-import { isTidy, resultsOf, seatOf, stepsOf, workAt, type Topic, type Turn } from './topics';
+import { isTidy, resultLine, resultsOf, seatOf, stepsOf, workAt, type Topic, type Turn } from './topics';
 import { retryBoard, type Board, type Orchestrator } from './store';
 
 const EXAMPLES = ['이 프로젝트가 어떻게 돌아가는지 설명해 줘', '버그를 찾아서 고쳐 줘: ', '테스트가 부족한 곳에 테스트를 추가해 줘', 'README를 처음 보는 사람도 알 수 있게 정리해 줘'];
@@ -38,7 +38,7 @@ const TopicCard = memo(function TopicCard({ topic, open, fallback, pri, onOpenTu
       <SwapNote runner={seat} />
       <TurnList {...deck} turns={topic.turns} open={open} fallback={fallback} pri={pri} onOpen={onOpenTurn} />
       {(at.total > 0 || results.length > 0) && <div className="tp-subs"><WorkBar done={at.now?.at ?? at.done} total={at.total} results={results.length} fresh={topic.fresh.length} open={subs} onClick={() => setSubs(value => !value)} />
-        {subs && <div className="wk-open"><StepSection steps={steps} /><ResultLog results={checked} render={(result, fold) => <TurnCard {...deck} turn={{ key: `h:${result.key}`, t: 'review', topicId: topic.id, task: result.task, later: false, done: true, past: result.past, ...(result.asked && { asked: result.asked }) }} pri={false} onFold={fold} />} /></div>}</div>}
+        {subs && <div className="wk-open"><StepSection steps={steps} /><ResultLog results={checked} line={result => resultLine(deck.board, result)} render={(result, fold) => <TurnCard {...deck} turn={{ key: `h:${result.key}`, t: 'review', topicId: topic.id, task: result.task, later: false, done: true, past: result.past, ...(result.asked && { asked: result.asked }) }} pri={false} onFold={fold} />} /></div>}</div>}
     </div>
   </section>;
 });

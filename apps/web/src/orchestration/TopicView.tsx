@@ -10,7 +10,7 @@ import { money } from './Board';
 import type { InboxApi } from './Inbox';
 import { ReportBlocks } from './ReportBlocks';
 import { TurnList } from './Decisions';
-import { Now, SeatChip, StepSection, TopicChips, TopicMark, WorkBar } from './TopicParts';
+import { Now, SeatChip, StepSection, TopicChips, TopicMark, hm as when } from './TopicParts';
 import { nowOf } from './TopicBoard';
 import { useCoverPin, useTopicMedia, type LaterApi, type MediaItem, type useSeen } from './topics-data';
 import { ago, parseBrief, resultsOf, seatOf, stepsOf, workAt, type Brief, type Topic, type Turn } from './topics';
@@ -78,7 +78,8 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
   const steps = stepsOf(topic), at = workAt(steps), seat = seatOf(topic);
   // The definition: the first line of the understanding; before any, what was asked.
   const newResults = results.filter(turn => !turn.done), checkedResults = results.filter(turn => turn.done);
-  const def = brief.def || `${topic.title} 일을 맡아 처리해요.`, counts = { tk: at.total, rs: results.length + media.length };
+  // The definition is the first line of the understanding; before one is written there is none (a sentence made from the title told nothing).
+  const def = brief.def, counts = { tk: at.total, rs: results.length + media.length };
   // A result is new until the user checks it (확인하고 치우기 on its card, or all of them at once): looking at the tab is not checking.
   const keys = (event: KeyboardEvent) => {
     const ids = TOPIC_TABS.map(item => item.id), at = ids.indexOf(tab);
@@ -96,11 +97,12 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
         {costOpen && <div className="tp-pop" role="dialog" aria-label={`${topic.title} 비용`}><table><tbody>{costs.map(sub => <tr key={sub.key}><th scope="row">{sub.title}{sub.runners[0]?.model && <small> {sub.runners[0].model}</small>}</th><td>{money(sub.cost)}</td></tr>)}<tr className="tot"><th scope="row">합계</th><td>{money(topic.cost)}</td></tr></tbody></table></div>}</span>}
     </header>
     {/* The runner on the work, above the tabs (the mockup): one at a time; a new session of it keeps the same runner, folder and branch. */}
-    {seat && <div className="wk-seatbox" aria-label="맡은 러너"><h4>맡은 러너</h4><div className="wk-seatrow"><SeatChip runner={seat} /><span>{[seat.project ?? seat.title, seat.worktree && '워크트리'].filter(Boolean).join(' · ')}</span><span className="orch-runner-facts"><span>{seat.turns}턴</span>{seat.costUsd > 0 && <span>{money(seat.costUsd)}</span>}{seat.contextTokens !== undefined && <span>컨텍스트 {Math.round(seat.contextTokens / 1000)}k</span>}{!!seat.compactions && <span>요약 {seat.compactions}회</span>}{!!seat.swaps && <span>대화 교체 {seat.swaps}회</span>}</span><button type="button" className="tp-btn ghost" onClick={() => onRunner(seat.id)}>대화 보기</button></div></div>}
-    <p className="tp-lede">{def}</p>
+    {seat && <div className="wk-seatbox" aria-label="맡은 러너"><h4>맡은 러너</h4><div className="wk-seatrow"><SeatChip runner={seat} /><span>{[seat.project ?? seat.title, seat.worktree && '워크트리'].filter(Boolean).join(' · ')}</span><span className="orch-runner-facts"><span>{seat.turns}턴</span>{seat.costUsd > 0 && <span>{money(seat.costUsd)}</span>}{seat.contextTokens !== undefined && <span>컨텍스트 {Math.round(seat.contextTokens / 1000)}k</span>}{!!seat.compactions && <span>요약 {seat.compactions}회</span>}{!!seat.swaps && <span>대화 교체 {seat.swaps}회</span>}</span><button type="button" className="tp-btn ghost" onClick={() => onRunner(seat.id)}>대화 보기</button></div>
+      {/* Why the runner may not remember something said before: when its conversation started anew, newest first. */}
+      {!!seat.swapLog?.length && <ul className="wk-hist" aria-label="대화를 새로 시작한 때">{[...seat.swapLog].reverse().map(item => <li key={item.at}><time>{when(item.at)}</time><span>대화를 새로 시작{item.tokens ? ` (${Math.round(item.tokens / 1000)}k → 새 세션` : ' ('}{item.why === 'idle' ? '오래 쉼' : '대화가 큼'}, 공용 맥락·단계·앞 결과를 받음)</span></li>)}</ul>}</div>}
+    {def && <p className="tp-lede">{def}</p>}
     <div className="tp-stat">
       <Now topic={topic} line={nowOf(topic)} />
-      {(at.total > 0 || results.length > 0) && <WorkBar done={at.now?.at ?? at.done} total={at.total} results={results.length} fresh={newResults.length} open={false} onClick={() => onTab(at.total ? 'tk' : 'rs')} />}
     </div>
     <div className="tp-tabbar"><div className="tp-tabs" role="tablist" aria-label="작업 안쪽" onKeyDown={keys}>
       {TOPIC_TABS.map(item => <button key={item.id} type="button" role="tab" data-tab={item.id} id={`tp-tab-${item.id}`} aria-selected={tab === item.id} aria-controls="tp-panel" tabIndex={tab === item.id ? 0 : -1} onClick={() => onTab(item.id)}>

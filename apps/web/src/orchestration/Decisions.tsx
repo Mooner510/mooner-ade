@@ -91,9 +91,11 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
       {long && <details className="tp-dec-more"><summary>요약 전체 보기</summary><div className="tp-dec-md"><Markdown text={task.summary ?? ''} assistantReply /></div></details>}
       <Reply sendKey={settings.chatSendKey} label="이 결과에 대해 쓰기" placeholder="이 결과에 대해 묻거나, 고칠 것을 써 주세요" actions={[{ label: '묻기', title: '오케스트레이터에게 이 결과에 대한 질문으로 보내요', run: words => speak(orch, `${aboutTask(task)}에 대해 묻습니다: ${words}`) }, { label: '다시 시키기', title: '이 결과를 고쳐 다시 하라고 보내요', run: redo }]} />
       <div className="tp-dec-acts">
-        <button type="button" className={`tp-btn ${pri ? 'pri' : 'rec'}`} onClick={() => onTask(task.id)}>결과 보기</button>
+        {/* A new result is read here in full, so clearing it is the main button and the way to its task a plain one. Removing (irreversible) is not offered beside the
+            check: it stays on the result once checked (확인한 결과, 결과물). */}
+        {turn.past || turn.done ? <button type="button" className={`tp-btn ${pri ? 'pri' : 'rec'}`} onClick={() => onTask(task.id)}>결과 보기</button> : null}
         {turn.past ? null : turn.done ? <><button type="button" className="tp-btn ghost" title="확인한 것에서 새 결과로 되돌려요" onClick={() => { looked.unack(task.id); onFold(); }}>다시 열기</button><PurgeButton orch={orch} ids={[task.id]} /></>
-          : <><button type="button" className="tp-btn" title="확인한 결과로 옮겨요(지워지지 않아요)" onClick={() => { looked.ack(task.id); onFold(); }}>확인하고 치우기</button><PurgeButton orch={orch} ids={[task.id]} />{laterBtn}</>}
+          : <><button type="button" className={`tp-btn ${pri ? 'pri' : 'rec'}`} title="확인한 결과로 옮겨요(지워지지 않아요)" onClick={() => { looked.ack(task.id); onFold(); }}>확인하고 치우기</button><button type="button" className="tp-btn" onClick={() => onTask(task.id)}>결과 보기</button>{laterBtn}</>}
       </div>{fold}
     </article>;
   }
