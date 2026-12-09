@@ -34,7 +34,7 @@ test('blocked_on: the tools say it, the kinds are checked, and it goes with stat
   const id = await made(r);
   for (const wrong of [{ kind: 'sleeping', what: 'x' }, { kind: 'user_action' }, { kind: 'user_action', what: '' }, { kind: 'until_time', what: 'x' }, { kind: 'until_time', what: 'x', recheck_at: 'soon' },
     { kind: 'until_time', what: 'x', recheck_at: iso(r.now() - HOUR) }, { kind: 'user_action', what: 'x', recheck_at: iso(r.now() + HOUR) }, { kind: 'external', what: 'x', recheck_at: iso(r.now() + (QUEUE.maxDays + 1) * 24 * HOUR) },
-    { kind: 'user_decision', what: 'x', options: ['only one'] }, 'text', [], 7]) await assert.rejects(r.call('task_upsert', { task: id, blocked_on: wrong }), { code: 'INVALID_INPUT' }, JSON.stringify(wrong));
+    { kind: 'user_decision', summary: '근거 한 줄', what: 'x', options: ['only one'] }, 'text', [], 7]) await assert.rejects(r.call('task_upsert', { task: id, blocked_on: wrong }), { code: 'INVALID_INPUT' }, JSON.stringify(wrong));
   await assert.rejects(r.call('task_upsert', { task: id, status: 'active', blocked_on: { kind: 'user_action', what: 'x' } }), { code: 'INVALID_INPUT' }, 'waiting is what it means');
   assert.equal((await task(r, id)).blockedOn, undefined, 'nothing was kept of a refused one');
 
@@ -114,7 +114,7 @@ test('user_action: a card in 확인 필요 with a done button; the click ends th
 test('user_decision: a question card with the choices, and the answer reaches the orchestrator', async t => {
   const r = await orchRig(t);
   const id = await made(r, '배포 방식');
-  await r.call('task_upsert', { task: id, blocked_on: { kind: 'user_decision', what: '어느 브랜치로 올릴까요?', options: [{ label: 'develop', description: '권장' }, { label: 'main' }] } });
+  await r.call('task_upsert', { task: id, blocked_on: { kind: 'user_decision', summary: '근거 한 줄', what: '어느 브랜치로 올릴까요?', options: [{ label: 'develop', description: '권장' }, { label: 'main' }] } });
   const [card] = await asks(r);
   assert.deepEqual([card.kind, card.task, card.options.map(option => option.label)], ['question', '배포 방식', ['develop', 'main']]);
   await r.route('orch/ask/answer', { id: r.entry.id, ask: card.id, answer: ['develop'] });
@@ -127,7 +127,7 @@ test('a runner\'s task_done: done with blocked_on leaves the task open on its re
   const start = await r.call('runner_start', { project: r.allowed, task: '초안', new_task: { title: '공지 초안', steps: ['쓰기', '승인'] } });
   const runner = await r.runnerCall(r, start.runner);
   r.changes.length = 0;
-  await runner('task_done', { status: 'done', summary: '초안을 만들었습니다. 승인만 남았습니다.', blocked_on: { kind: 'user_decision', what: '초안 승인' } });
+  await runner('task_done', { status: 'done', summary: '초안을 만들었습니다. 승인만 남았습니다.', blocked_on: { kind: 'user_decision', summary: '근거 한 줄', what: '초안 승인' } });
   const open = await task(r, start.task);
   assert.deepEqual([open.status, open.blockedOn.kind, open.blockedOn.what, open.closedAt], ['waiting', 'user_decision', '초안 승인', undefined], 'not closed as done');
   assert.equal((await asks(r)).length, 1, 'the card follows');
@@ -180,7 +180,7 @@ test('a task with several runners is not put on waiting by one of them', async t
   const r = await orchRig(t);
   const one = await r.call('runner_start', { project: r.allowed, task: '앞단', new_task: { title: '둘이서' } });
   const two = await r.call('runner_start', { project: r.allowed, task: '뒷단', task_id: one.task });
-  const answer = await (await r.runnerCall(r, one.runner))('task_done', { status: 'done', summary: '앞단 끝', blocked_on: { kind: 'user_decision', what: '승인' } });
+  const answer = await (await r.runnerCall(r, one.runner))('task_done', { status: 'done', summary: '앞단 끝', blocked_on: { kind: 'user_decision', summary: '근거 한 줄', what: '승인' } });
   assert.match(answer.note, /other runners/);
   assert.deepEqual([(await task(r, one.task)).status, (await task(r, one.task)).blockedOn], ['active', undefined]);
   assert.equal(two.runner.length > 0, true);
@@ -328,7 +328,7 @@ test('a runner put on a task that waits for someone else goes on with it; one th
   const r = await orchRig(t);
   const id = await made(r, '이어갈 일'), asked = await made(r, '묻는 일');
   await r.call('task_upsert', { task: id, blocked_on: { kind: 'external', what: '답장' } });
-  await r.call('task_upsert', { task: asked, blocked_on: { kind: 'user_decision', what: '진행할까요?' } });
+  await r.call('task_upsert', { task: asked, blocked_on: { kind: 'user_decision', summary: '근거 한 줄', what: '진행할까요?' } });
   assert.equal((await asks(r)).length, 1);
   const go = await r.call('runner_start', { project: r.allowed, task: '이어서', task_id: id });
   assert.equal(go.task, id);
@@ -352,7 +352,7 @@ test('a runner that blocked its own task on the user keeps the wait and its card
 test('user_action with outcomes as options is a question card with those choices; without them it is a thing to do with a box for words', async t => {
   const r = await orchRig(t);
   const id = await made(r);
-  await r.call('task_upsert', { task: id, blocked_on: { kind: 'user_action', what: '목록 화면 확인', options: [{ label: '잘 나와요' }, { label: '안 나와요' }] } });
+  await r.call('task_upsert', { task: id, blocked_on: { kind: 'user_action', what: '목록 화면 확인', summary: '근거 한 줄', options: [{ label: '잘 나와요' }, { label: '안 나와요' }] } });
   const [card] = await asks(r);
   assert.equal(card.kind, 'question');
   assert.deepEqual(card.options.map(option => option.label), ['잘 나와요', '안 나와요']);
@@ -389,4 +389,21 @@ test('a runner that finishes the work of a task that waited for the user closes 
   await mine('task_done', { status: 'done', summary: '끝냈어요' });
   assert.equal((await task(r, start.task)).status, 'done');
   assert.deepEqual(await asks(r), [], 'no card is left for a task that is over');
+});
+
+test('a decision card holds what decides it: detail, numbers and pictures come through a task\'s wait, and a text that sends the user to a report is refused', async t => {
+  const r = await orchRig(t);
+  const id = await made(r, '병합 결정');
+  const wait = { kind: 'user_decision', what: 'PR #7을 병합할까요?', options: [{ label: '병합 (권장)', description: 'master에 병합' }, { label: '보류' }] };
+  await assert.rejects(r.call('task_upsert', { task: id, blocked_on: wait }), { code: 'INVALID_INPUT', message: /must hold what decides it/ }, 'choices and nothing to decide from');
+  const grounds = { summary: '화면은 확인했고 원격은 못 봤어요', detail: '앞단 수정입니다. 원격 기기 화면은 확인하지 못했습니다.', facts: [{ label: '검사', value: '22/22' }] };
+  await r.call('task_upsert', { task: id, blocked_on: { ...wait, ...grounds } });
+  const [card] = await asks(r);
+  assert.deepEqual([card.summary, card.detail, card.facts], [grounds.summary, grounds.detail, grounds.facts], 'the card carries them');
+  assert.deepEqual(card.options.map(option => [option.label, option.recommended === true, option.description]), [['병합', true, 'master에 병합'], ['보류', false, undefined]], '"(권장)" in the words is the recommended flag');
+  // The task has a report: words that send the user to it need its blocks in the card.
+  await r.store.mutate(r.entry.id, ledger => { ledger.tasks.find(item => item.id === id).reportIds = ['rep-12345678']; });
+  await assert.rejects(r.call('task_upsert', { task: id, blocked_on: { ...wait, ...grounds, detail: '전·후 화면은 보고서에 있습니다.' } }), { code: 'INVALID_INPUT', message: /Your text sends the user to a report/ });
+  await r.call('task_upsert', { task: id, blocked_on: { ...wait, ...grounds, detail: '전·후 화면은 보고서에 있습니다.', evidence: { report: 'rep-12345678', blocks: [2, 3] } } });
+  assert.deepEqual((await asks(r))[0].evidence, { report: 'rep-12345678', blocks: [2, 3] });
 });

@@ -113,7 +113,7 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
     return <article className="tp-qcard tp-dec" data-t="ask">
       {head('내 결정', waited(turn.since) && `${waited(turn.since)} 기다려요`)}
       <h4 className="tp-dec-q">{plain ? `${approvalName(approval.approval)}을(를) 실행해도 될까요?` : `${approval.runner.title || '러너'}가 승인을 기다려요`}</h4>
-      {plain && <details className="tp-dec-raw"><summary>실행할 내용 <Icon name="chevronRight" size={12} /></summary><code className="tp-code">{approvalLine(approval.approval)}</code></details>}
+      {plain && (approvalLine(approval.approval).length > 240 ? <details className="tp-dec-raw"><summary>실행할 내용 <Icon name="chevronRight" size={12} /></summary><code className="tp-code">{approvalLine(approval.approval)}</code></details> : <code className="tp-code" aria-label="실행할 내용">{approvalLine(approval.approval)}</code>)}
       {plain ? buttons([{ label: '허용', run: () => approve(true) }, { label: '거부', run: () => approve(false) }], runnerLink)
         : <><CwdContext.Provider value={approval.runner.cwd}><ApprovalCard approval={approval.approval} modes={approval.modes} settings={settings} claude={approval.runner.agent === 'claude'}
           onAnswer={(allow, always, answers, extra) => { const key = approval.approval.requestId; inbox.hide(key); void api('chat/approve', { projectId: approval.runner.projectId, id: approval.runner.chatId, requestId: key, allow, always, answers, ...extra }).catch(cause => inbox.back(key, cause)); }}

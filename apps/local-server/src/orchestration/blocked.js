@@ -27,7 +27,7 @@ export function createBlocked({ store, inbox, queue, host, now = Date.now }) {
   // The card and the recheck a task's wait needs, and the end of the ones it no longer needs. Called after every change of a wait (ledger.js `blocked` host).
   async function sync(orchId, taskId, before, { options } = {}) {
     const task = await find(orchId, taskId), wait = task?.blockedOn;
-    if (wait && BLOCKED_USER.includes(wait.kind)) await inbox.blockCard(orchId, { taskId, taskTitle: task.title, kind: wait.kind, who: wait.who, what: wait.what, options, extra: Object.fromEntries(['summary', 'steps', 'then', 'note', 'links'].filter(key => wait[key] !== undefined).map(key => [key, wait[key]])) });
+    if (wait && BLOCKED_USER.includes(wait.kind)) await inbox.blockCard(orchId, { taskId, taskTitle: task.title, kind: wait.kind, who: wait.who, what: wait.what, options, extra: Object.fromEntries(['summary', 'detail', 'facts', 'evidence', 'steps', 'then', 'note', 'links'].filter(key => wait[key] !== undefined).map(key => [key, wait[key]])) });
     else await inbox.withdraw(orchId, taskId);
     if (wait && BLOCKED_TIMED.includes(wait.kind)) await queue.addRecheck(orchId, { task: taskId, dueAt: wait.recheckAt, note: `${wait.who ? `${wait.who}: ` : ''}${wait.what}` });
     else await queue.cancelRecheck(orchId, taskId);

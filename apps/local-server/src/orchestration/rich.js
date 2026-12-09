@@ -58,6 +58,16 @@ export function evidence(value, name = 'evidence') {
   return { report: value.report, blocks: [...new Set(blocks)] };
 }
 
+// What a decision must hold for the user to decide from the card alone: the card is read without opening anything else. A question with choices that comes with
+// no grounds at all (no summary, no detail, no numbers, no pictures) is refused, and so is a text that sends the user to a report instead of showing it: the link
+// stays a help, the blocks that decide go into `evidence`. Returns the reason to refuse, or '' when the card is enough.
+const POINTS = /보고서|리포트|\breport\b|아티팩트|artifact|스크린샷|screenshot|전·후 화면|before and after/i;
+export function cardGap({ decision, summary, detail, facts, evidence, prose, reports }) {
+  if (decision && !summary && !detail && !facts?.length && !evidence) return 'A question with choices must hold what decides it, or the user has to go and look: give "summary" (one line of what hangs on it) and "detail" (what changed, what was checked and what was not, what each choice costs), or "facts" or "evidence".';
+  if (reports > 0 && !evidence && POINTS.test(prose ?? '')) return 'Your text sends the user to a report. Show it instead: put the blocks that decide this into "evidence" { report, blocks } (the report_block numbers of the pictures, the diff or the numbers) and say in a sentence what they show. A link alone does not stand in for the content.';
+  return '';
+}
+
 // steps of a thing the user does: [{ text, command? }], and what follows once it is done.
 export function doSteps(value) {
   if (value === undefined || value === null) return [];
