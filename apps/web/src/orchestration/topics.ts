@@ -1,4 +1,4 @@
-// The orchestration screen's unit, the 대주제 (a topic), and what is read about it (docs/plan/orchestration-redesign, 7차 시안).
+// The orchestration screen's unit, the 작업 card (a topic on the server), and what is read about it (docs/plan/orchestration-redesign, 7차 시안).
 // A topic groups the tasks of one subject. What is understood about it comes from the topic's context layer on the server (docs/plan/ORCH_CONTEXT_PACK_20261208.md
 // 5.1: L2 `understanding.md`, which a session folds at its closeout), read through `orch/topics` (see `TopicRecord`). Where the server has no such route yet,
 // or no topic holds a task, a task is a topic of its own and its overview says it is not summed up yet: the screen works the same, with less to read.
@@ -140,7 +140,7 @@ export function buildTurns(topics: readonly Topic[], asks: readonly TurnAsk[], a
     .sort(([a, i], [b, j]) => Number(a.later) - Number(b.later) || TIER[a.t] - TIER[b.t] || (a.since ?? Infinity) - (b.since ?? Infinity) || i - j).map(([turn]) => turn);
 }
 // A topic with nothing left for anyone (all its work done, nothing waits, nothing running, no result still unchecked): the lists fold it away under
-// "끝난 대주제" instead of keeping it among the live ones. Nothing is deleted; it comes back by itself when work or a question appears in it.
+// "끝난 작업" instead of keeping it among the live ones. Nothing is deleted; it comes back by itself when work or a question appears in it.
 export const isTidy = (topic: Topic) => topic.rank === 5 && topic.subs.length > 0 && !topic.fresh.length;
 // The topics with their turns: what a card counts and where it stands come from what waits in it, so the card, its chips and the line above the composer agree.
 export function withTurns(topics: readonly Topic[], turns: readonly Turn[]): Topic[] {

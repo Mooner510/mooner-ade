@@ -31,8 +31,8 @@ const POLICIES: { value: FinishPolicy; label: string; hint: string }[] = [
 ];
 // How the context work applies (docs/ORCHESTRATOR.md, "우편함과 맥락 스위치"). A project can say otherwise in its own panel.
 export const CONTEXT_MODES: { value: ContextMode; label: string; hint: string }[] = [
-  { value: 'off', label: '끔', hint: '예전 방식 그대로입니다. 일하는 러너에게 보낸 말은 바로 끼어들고, 러너는 주제의 맥락 없이 시작합니다' },
-  { value: 'auto', label: '자동', hint: '일하는 러너에게는 우편함으로 전하고, 새 러너는 주제의 맥락에서 시작하며, 이어 쓸지 새로 띄울지 조언합니다' },
+  { value: 'off', label: '끔', hint: '예전 방식 그대로입니다. 일하는 러너에게 보낸 말은 바로 끼어들고, 러너는 작업의 맥락 없이 시작합니다' },
+  { value: 'auto', label: '자동', hint: '일하는 러너에게는 우편함으로 전하고, 새 러너는 작업의 맥락에서 시작하며, 이어 쓸지 새로 띄울지 조언합니다' },
   { value: 'pack', label: '묶음', hint: '자동에 더해, 새로 띄우는 편이 싼 러너에게 이유 없이 이어 보내는 것을 막고 같은 폴더의 세션은 차례로 돌립니다' }
 ];
 const WINDOW_OPTIONS = [{ value: '', label: '없음' }, { value: 'session', label: '5시간' }, { value: 'weekly', label: '주간' }];
@@ -208,7 +208,7 @@ export function OrchestrationSection({ settings, onChange }: { settings: Setting
     <Group title="러너"><RunnerRows value={value.runners} onChange={runners => set({ runners })} /></Group>
     <Group title="끝난 작업"><TaskRows value={value.tasks} onChange={tasks => set({ tasks })} /></Group>
     <Group title="맥락 묶음">
-      <p className="setting-note">러너가 주제의 맥락에서 시작하고, 서로의 끼어들기를 우편함으로 막고, 오케스트레이터가 쉬면 가벼운 새 세션으로 이어 가게 합니다. 프로젝트마다 따로 정할 수 있습니다(대시보드의 프로젝트 칸).</p>
+      <p className="setting-note">러너가 작업의 맥락에서 시작하고, 서로의 끼어들기를 우편함으로 막고, 오케스트레이터가 쉬면 가벼운 새 세션으로 이어 가게 합니다. 프로젝트마다 따로 정할 수 있습니다(대시보드의 프로젝트 칸).</p>
       <Row title="맥락 묶음" hint={CONTEXT_MODES.find(item => item.value === value.contextMode)?.hint}><Pick label="맥락 묶음" value={value.contextMode} options={CONTEXT_MODES} onChange={contextMode => set({ contextMode: contextMode as ContextMode })} /></Row>
     </Group>
     <Group title="개발 폴더">
