@@ -29,7 +29,8 @@ if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 // A picture of one part of the screen (the element and a margin), so the rows can be read.
 const shot = async (name, selector) => {
   await sleep(500); if (!SHOTS) return;
-  const clip = selector ? await c.ev(`const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: 'start' }); const r = el.getBoundingClientRect(); return { x: Math.max(0, r.x - 8), y: Math.max(0, r.y - 8), width: Math.min(r.width + 16, 1400), height: Math.min(r.height + 16, 2400), scale: 1 }`) : null;
+  if (selector) { await c.ev(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: 'start' }); return 1`); await sleep(600); }
+  const clip = selector ? await c.ev(`const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: Math.max(0, r.x - 8), y: Math.max(0, r.y - 8), width: Math.min(r.width + 16, 1400), height: Math.min(r.height + 16, 2400), scale: 1 }`) : null;
   const r = await c.send('Page.captureScreenshot', { format: 'png', ...(clip && { clip, captureBeyondViewport: true }) });
   writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(r.data, 'base64'));
 };
