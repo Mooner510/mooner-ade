@@ -57,7 +57,7 @@ try {
   check('B1 an open task with no report shows no badge', rows.find(r => r[0] === '문서 정리')?.[1], '-');
   check('B2 a task with two unread reports: count and dot', rows.find(r => r[0] === '로그인 버튼 정렬')?.slice(1, 4), ['2', true, '완료']);
   check('B3 a done task with no report says so', rows.find(r => r[0] === '의존성 점검')?.slice(1, 4), ['보고서 없음', false, '완료']);
-  check('B4 a failed task still says failed and has its report', rows.find(r => r[0] === '배포 빌드')?.slice(1, 4), ['1', true, '실패']);
+  check('B4 a task closed as failed reads as finished and has its report', rows.find(r => r[0] === '배포 빌드')?.slice(1, 4), ['1', true, '완료']);
   check('B5 the sidebar rows carry the same badges', await c.ev(`return [...document.querySelectorAll('.orch-side-task')].map(b => [b.querySelector('.orch-side-title').textContent, (b.querySelector('.orch-rbadge')?.textContent ?? '').replace('description', ''), b.querySelector('.orch-rbadge')?.dataset.unread !== undefined])`),
     [['문서 정리', '', false], ['로그인 버튼 정렬', '2', true], ['테스트 보강', '1', true], ['의존성 점검', '', false], ['배포 빌드', '1', true]]);
   check('N1 the finished tasks are marked 새로 until opened', await c.ev(`return [...document.querySelectorAll('${D} .orch-closed[data-new]')].map(b => b.querySelector(':scope > span:not(.icon):not(.orch-fresh)')?.textContent)`), ['로그인 버튼 정렬', '테스트 보강', '의존성 점검', '배포 빌드']);

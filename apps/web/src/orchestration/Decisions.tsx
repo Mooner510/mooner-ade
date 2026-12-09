@@ -1,6 +1,6 @@
 // What waits on the user (내 차례), drawn the way the 7차 시안 draws it (docs/plan/orchestration-redesign): inside the card of its topic, one line each, the first
 // one opened in place as a card. A decision card has the question, why it is asked, its choices as buttons that answer in one click (only the first thing
-// to look at on the screen has a filled one), "직접 답하기", and "나중에" on the right; it says how long it has waited. A problem card and a new result card
+// to look at on the screen has a filled one), "직접 답하기", and "나중에" on the right; it says how long it has waited. A new result card and a decision card
 // share the shape. What belongs to no topic (an orchestrator's own question) sits above the cards in the same shape, with no section of its own.
 import { memo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { api, basename } from '../api';
@@ -11,7 +11,7 @@ import { Icon } from '../Icon';
 import { Markdown } from '../Markdown';
 import { PurgeButton } from './Closed';
 import { aboutTask, Command, Evidence, FactTiles, LinkChips, Reply, speak } from './Rich';
-import type { InboxApi, InboxApproval, InboxAsk, InboxNotice } from './Inbox';
+import type { InboxApi, InboxApproval, InboxAsk } from './Inbox';
 import type { LaterApi, useSeen } from './topics-data';
 import { ago, outcomeOf, reportOf, resultCounts, stepAt, stepWords, type Turn, type TurnKind, type Topic } from './topics';
 import type { Board, Orchestrator } from './store';
@@ -20,21 +20,19 @@ export type Looked = ReturnType<typeof useSeen>;
 // What every card needs: where answers go, and the screen's ways to read a task or a runner.
 export type DeckProps = { orch: Orchestrator; board: Board; inbox: InboxApi; later: LaterApi; looked: Looked; settings: Settings; onTask(id: string): void; onRunner(id: string): void };
 
-export const TAG: Record<TurnKind, string> = { ask: '내 결정', problem: '문제', review: '새 결과' };
-const DOT: Record<TurnKind, 'ask' | 'problem' | 'done'> = { ask: 'ask', problem: 'problem', review: 'done' };
+export const TAG: Record<TurnKind, string> = { ask: '내 결정', review: '새 결과' };
+const DOT: Record<TurnKind, 'ask' | 'done'> = { ask: 'ask', review: 'done' };
 const minutes = (at: number | undefined) => at ? Math.max(0, Math.floor((Date.now() - at) / 60000)) : null;
 const waited = (at: number | undefined) => { const min = minutes(at); return min === null ? '' : min < 60 ? `${min}분째` : min < 1440 ? `${Math.floor(min / 60)}시간째` : `${Math.floor(min / 1440)}일째`; };
 
 // A state as a filled circle with a glyph (?, !, ✓), a ring with a dot (work) or a dashed ring (wait): shape and word together, never a color alone.
-export function Dot({ kind, size = 16 }: { kind: 'ask' | 'problem' | 'done' | 'work' | 'wait'; size?: number }) {
+export function Dot({ kind, size = 16 }: { kind: 'ask' | 'done' | 'work' | 'wait'; size?: number }) {
   return <i className="tp-dot" data-k={kind} style={{ width: size, height: size }} aria-hidden="true" />;
 }
 
 // Text for the composer: the screen hands it what the user wants to say about something (the composer decides where it goes).
 export const say = (orch: Orchestrator, text: string) => window.dispatchEvent(new CustomEvent('ade:ui-prefill', { detail: { chatId: orch.chatId, text } }));
 
-const noticeText = (notice: InboxNotice) => notice.type === 'outside' ? `프로젝트 밖의 폴더에서 파일 ${notice.count}개를 바꿨어요.`
-  : `다른 러너${notice.holder ? `(${notice.orchestrator ? `${notice.orchestrator}, ` : ''}${notice.holder})` : ''}가 선점한 파일 ${notice.count}개를 바꿨어요.`;
 const approvalLine = (approval: InboxApproval['approval']) => {
   const input = approval.input ?? {};
   return String(input.command ?? input.file_path ?? input.notebook_path ?? input.url ?? input.pattern ?? input.path ?? '') || JSON.stringify(input).slice(0, 400);
@@ -97,30 +95,6 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
         {turn.past ? null : turn.done ? <><button type="button" className="tp-btn ghost" title="확인한 것에서 새 결과로 되돌려요" onClick={() => { looked.unack(task.id); onFold(); }}>다시 열기</button><PurgeButton orch={orch} ids={[task.id]} /></>
           : <><button type="button" className={`tp-btn ${pri ? 'pri' : 'rec'}`} title="확인한 결과로 옮겨요(지워지지 않아요)" onClick={() => { looked.ack(task.id); onFold(); }}>확인하고 치우기</button><button type="button" className="tp-btn ghost" title="이 일의 결과 화면으로 가요(요약·증거는 여기서 다 보여요)" onClick={() => onTask(task.id)}>결과 화면으로</button>{laterBtn}</>}
       </div>{fold}
-    </article>;
-  }
-  if (turn.t === 'problem' && turn.sub) {
-    const sub = turn.sub, report = sub.runners.find(item => item.report && item.report.status !== 'done')?.report, failed = sub.task?.status === 'failed' || report?.status === 'failed';
-    const said = runner?.lastLine && runner.lastLine !== sub.line ? runner.lastLine : '';
-    const stopped = stepAt(sub.task);
-    return <article className="tp-qcard tp-dec" data-t="problem">
-      {head('문제', failed ? '실패했어요' : '막혔어요')}
-      <h4 className="tp-dec-q">{sub.title}{sub.line ? `: ${sub.line}` : ''}</h4>
-      {/* Where in its work it stopped: the step it was on, so the user knows how much is done before deciding what to do. */}
-      {stopped && <p className="tp-dec-why tp-dec-step">{stepWords(stopped)}에서 멈췄어요</p>}
-      {said && <p className="tp-dec-why">마지막으로 한 말: “{said}”</p>}
-      <Reply sendKey={settings.chatSendKey} label="이 일에 대해 쓰기" placeholder="무엇을 하면 좋을지, 또는 궁금한 것을 쓰세요" actions={[{ label: '묻기', run: words => speak(orch, `「${sub.title}」${sub.task ? `(작업 ${sub.task.id.slice(0, 8)})` : ''}에 대해: ${words}`) }]} />
-      {/* A failed task stays a problem until it is removed (before the topic screens it went to the closed list): the card removes it, as a finished one's does. */}
-      {buttons([...(sub.task ? [{ label: '일 자세히', run: () => onTask(sub.task!.id) }] : [])], <>{runnerLink}{sub.task?.status === 'failed' && <PurgeButton orch={orch} ids={[sub.task.id]} title="실패한 작업의 기록을 지워요. 되돌릴 수 없어요" />}</>)}{fold}
-    </article>;
-  }
-  if (ask?.kind === 'notice' && ask.notice) {
-    const notice = ask.notice;
-    return <article className="tp-qcard tp-dec" data-t="problem">
-      {head('문제', waited(ask.at))}
-      <h4 className="tp-dec-q">{noticeText(notice)}</h4>
-      <details className="tp-dec-raw"><summary>바뀐 파일 <Icon name="chevronRight" size={12} /></summary><code className="tp-code">{notice.folder}</code><ul>{notice.files.map(file => <li key={file}>{file}</li>)}{notice.count > notice.files.length && <li>외 {notice.count - notice.files.length}개</li>}</ul></details>
-      {buttons(can('orch/ask/dismiss') ? [{ label: '확인', run: dismiss }] : [], ask.from.kind === 'runner' && <button type="button" className="tp-btn ghost" onClick={() => { if (ask.from.kind === 'runner') onRunner(ask.from.id); }}>대화 보기</button>)}{fold}
     </article>;
   }
   if (approval) {
@@ -201,10 +175,10 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
 });
 
 // One line: its state as shape and word, the topic when it is shown outside its card, what it is, how long it waited, and a down arrow (it opens in place, as a
-// fold in the 확인한 결과 list does; a right arrow would say it goes to another page). A decision, a problem and a new result are this same line.
+// fold in the 확인한 결과 list does; a right arrow would say it goes to another page). A decision and a new result are this same line.
 function TurnLine({ board, inbox, turn, topicName, onOpen }: { board: Board; inbox: InboxApi; turn: Turn; topicName?: string; onOpen(): void }) {
   const ask = turn.ask ? inbox.asks.find(item => item.id === turn.ask) : undefined, approval = turn.approval ? inbox.approvals.find(item => item.approval.requestId === turn.approval) : undefined;
-  const title = turn.t === 'review' ? turn.task?.title : turn.sub ? `${turn.sub.title}${turn.sub.line ? ` — ${turn.sub.line}` : ''}` : ask ? (ask.notice ? noticeText(ask.notice) : ask.question) : approval ? `${approvalName(approval.approval)}을(를) 실행해도 될까요?` : jobOf(board, turn);
+  const title = turn.t === 'review' ? turn.task?.title : ask ? ask.question : approval ? `${approvalName(approval.approval)}을(를) 실행해도 될까요?` : jobOf(board, turn);
   const when = turn.later ? '나중에' : turn.t === 'review' ? (turn.since ? ago(turn.since) : '') : waited(turn.since);
   // A result's line says how it came out and what is left for the user, so it can be cleared or picked out without opening it.
   const outcome = turn.t === 'review' && turn.task ? outcomeOf(board, turn.task) : '', counts = turn.t === 'review' && turn.task ? resultCounts(turn.task) : [];

@@ -3,7 +3,7 @@
 // 5.1: L2 `understanding.md`, which a session folds at its closeout), read through `orch/topics` (see `TopicRecord`). Where the server has no such route yet,
 // or no topic holds a task, a task is a topic of its own and its overview says it is not summed up yet: the screen works the same, with less to read.
 // Every piece of work is a topic card of the same kind (a task the ledger puts under no topic, a runner on no task): nothing is drawn differently for not
-// being grouped yet. What waits on the user (a decision, a problem, a new result) is placed inside the card of the topic it belongs to (buildTurns).
+// being grouped yet. What waits on the user (a decision, a new result) is placed inside the card of the topic it belongs to (buildTurns).
 // Everything here is plain functions over the board, so it is tested without a screen (tests/orch-topics.test.mjs).
 import type { Board, BoardRunner, OrchTask, TaskStep } from './store';
 
@@ -15,15 +15,15 @@ export type TopicRecord = {
   versions?: { version: number; at: number; by: string }[]; details?: { id: string; at: number; title: string; line: string }[];
 };
 
-export type SubState = 'ask' | 'problem' | 'work' | 'wait' | 'done';
-export const SUB_LABEL: Record<SubState, string> = { ask: '내 결정', problem: '문제', work: '진행 중', wait: '대기', done: '끝남' };
-export const SUB_ORDER: SubState[] = ['ask', 'problem', 'work', 'wait', 'done'];
+export type SubState = 'ask' | 'work' | 'wait' | 'done';
+export const SUB_LABEL: Record<SubState, string> = { ask: '내 결정', work: '진행 중', wait: '대기', done: '끝남' };
+export const SUB_ORDER: SubState[] = ['ask', 'work', 'wait', 'done'];
 // One line of a topic's work: a task of the ledger, or a runner that has no task.
 export type Sub = { key: string; task?: OrchTask; title: string; state: SubState; runners: BoardRunner[]; cost: number; line?: string; at: number;
   // What each runner that worked on it spent (archived ones too), so a piece of work counts a runner once however many of its tasks it did.
   spent?: [string, number][] };
 export type Topic = {
-  id: string; title: string; record?: TopicRecord; subs: Sub[]; counts: Record<SubState, number>; asks: number; problems: number;
+  id: string; title: string; record?: TopicRecord; subs: Sub[]; counts: Record<SubState, number>; asks: number;
   fresh: OrchTask[]; cost: number; rank: number; at: number;
   // What waits on the user in this topic, in the order it is shown (withTurns).
   turns: Turn[];
@@ -40,14 +40,15 @@ const settledReport = (runner: BoardRunner) => runner.report?.status === 'done';
 // ("blocked" is how a runner reports that it stopped for it).
 export const plainWait = (task: OrchTask | undefined) => task?.status === 'waiting' && Boolean(task.blockedOn) && task.blockedOn!.kind !== 'error';
 
-// Where one line of work stands, what waits on the user first: a question, a failure, work in progress, waiting, done.
+// Where one line of work stands, what waits on the user first: a question, work in progress, waiting, done. There is no state for trouble: a task that failed is
+// closed (a result, which says it failed); a runner that reported a failure or a stop is still in progress until the orchestrator deals with it, and when nobody
+// does ADE puts a decision before the user (blocked.js, the stuck check).
 export function subState(task: OrchTask | undefined, runners: BoardRunner[], asks = 0): SubState {
   // A closed task stays as it closed, whatever its runner does next: a runner put on another task can stay listed on the old one (the ledger keeps who
   // worked on it), and its new work or question showed the finished line as 진행 중 or 내 결정 again.
-  if (task?.status === 'failed') return 'problem';
   if (task && !OPEN.includes(task.status)) return 'done';
   if (asks > 0 || runners.some(asking) || waitsOnUser(task)) return 'ask';
-  if (runners.some(runner => runner.report?.status === 'failed' || (runner.report?.status === 'blocked' && !plainWait(task)))) return 'problem';
+  if (runners.some(runner => runner.report?.status === 'failed' || (runner.report?.status === 'blocked' && !plainWait(task)))) return 'work';
   if (runners.some(runner => runner.status === 'working')) return 'work';
   if (runners.length && runners.every(settledReport)) return 'done';
   if (!task) return runners.some(runner => runner.state === 'live') ? 'wait' : 'done';
@@ -89,22 +90,21 @@ export function buildTopics(board: Board | null, records: TopicRecord[] = [], op
   const out = [...groups.values()].map<Topic>(raw => {
     const record = recordOf.get(raw.id), subs = raw.subs.sort((a, b) => SUB_ORDER.indexOf(a.state) - SUB_ORDER.indexOf(b.state) || b.at - a.at);
     const counts = Object.fromEntries(SUB_ORDER.map(state => [state, subs.filter(sub => sub.state === state).length])) as Record<SubState, number>;
-    const since = seen[raw.id] ?? base, fresh = subs.flatMap(sub => sub.task && sub.task.status === 'done' && ((sub.task.closedAt ?? sub.task.updatedAt) > since || reopened.has(sub.task.id)) && !acked.has(sub.task.id) ? [sub.task] : []);
-    const rank = counts.ask ? 0 : counts.problem ? 1 : fresh.length ? 2 : counts.work ? 3 : counts.wait ? 4 : 5;
-    return { id: raw.id, title: raw.title, record, subs, counts, asks: counts.ask, problems: counts.problem, fresh, cost: costOf(subs), rank, at: Math.max(0, ...subs.map(sub => sub.at), record?.updatedAt ?? 0), turns: [] };
+    const since = seen[raw.id] ?? base, fresh = subs.flatMap(sub => sub.task && (sub.task.status === 'done' || sub.task.status === 'failed') && ((sub.task.closedAt ?? sub.task.updatedAt) > since || reopened.has(sub.task.id)) && !acked.has(sub.task.id) ? [sub.task] : []);
+    const rank = counts.ask ? 0 : fresh.length ? 2 : counts.work ? 3 : counts.wait ? 4 : 5;
+    return { id: raw.id, title: raw.title, record, subs, counts, asks: counts.ask, fresh, cost: costOf(subs), rank, at: Math.max(0, ...subs.map(sub => sub.at), record?.updatedAt ?? 0), turns: [] };
   });
   // What waits on the user first, then trouble, then what is new, then what is running; inside a rank, the latest first.
   return out.sort((a, b) => a.rank - b.rank || b.at - a.at);
 }
 
-// ---- what waits on the user (내 차례): decisions, problems and new results, each inside the card of its topic ----
-// A decision is a card of the inbox (a question, an approval, a request of the orchestrator, a task's wait for the user); a problem is a line of work that
-// failed or stopped, or a notice of something ADE saw; a new result is a finished task the user has not checked yet: a card that opens in place to its summary,
+// ---- what waits on the user (내 차례): decisions and new results, each inside the card of its topic ----
+// A decision is a card of the inbox (a question, an approval, a request of the orchestrator, a task's wait for the user); a new result is a finished task (one that did not get done too: its summary and what was not verified say what is missing) the user has not checked yet: a card that opens in place to its summary,
 // what to check, what was not verified and its evidence, as a decision does, until the user checks it (확인하고 치우기). Checked, it goes out of sight with the
 // rest of the finished work ("끝난 작업", 결과물's 확인한 결과). (PR #520 had turned it into a link to the 결과물 tab, reading "closed work out of sight" as
 // "unchecked results too"; the user wants them whole where the decisions are.) One that belongs to no topic (an
 // orchestrator's own question) sits above the cards, in the same shape.
-export type TurnKind = 'ask' | 'problem' | 'review';
+export type TurnKind = 'ask' | 'review';
 export type Turn = { key: string; t: TurnKind; topicId: string | null; since?: number; ask?: string; approval?: string; runnerId?: string; sub?: Sub; task?: OrchTask; later: boolean;
   // A result the user has already looked at (the 결과물 tab lists those too).
   done?: boolean;
@@ -113,7 +113,7 @@ export type Turn = { key: string; t: TurnKind; topicId: string | null; since?: n
 // The inbox as this needs it: where each card comes from and what it is about (inbox.js placeOf).
 export type TurnAsk = { id: string; kind?: string; runnerId: string | null; taskId?: string; topicId?: string; at: number };
 export type TurnApproval = { id: string; runnerId: string; taskId?: string; topicId?: string; at?: number };
-const TIER: Record<TurnKind, number> = { ask: 0, problem: 1, review: 2 };
+const TIER: Record<TurnKind, number> = { ask: 0, review: 1 };
 // The topic a card belongs to: the one the server names when it is on the screen, else the one holding its task, else the one holding its runner.
 export function placeOf(topics: readonly Topic[], where: { topicId?: string; taskId?: string; runnerId?: string | null }): string | null {
   if (where.topicId && topics.some(topic => topic.id === where.topicId)) return where.topicId;
@@ -121,14 +121,13 @@ export function placeOf(topics: readonly Topic[], where: { topicId?: string; tas
   if (where.runnerId) { const found = topics.find(topic => topic.subs.some(sub => sub.runners.some(runner => runner.id === where.runnerId))); if (found) return found.id; }
   return null;
 }
-// Put off for later (나중에) goes below the rest; then decisions, problems, new results; inside each, the one waiting longest first.
+// Put off for later (나중에) goes below the rest; then decisions, new results; inside each, the one waiting longest first.
 export function buildTurns(topics: readonly Topic[], asks: readonly TurnAsk[], approvals: readonly TurnApproval[], later: ReadonlySet<string> = new Set()): Turn[] {
   const out: Turn[] = [];
-  for (const ask of asks) out.push({ key: `a:${ask.id}`, t: ask.kind === 'notice' ? 'problem' : 'ask', topicId: placeOf(topics, ask), since: ask.at, ask: ask.id, ...(ask.runnerId && { runnerId: ask.runnerId }), later: false });
+  for (const ask of asks) if (ask.kind !== 'notice') out.push({ key: `a:${ask.id}`, t: 'ask', topicId: placeOf(topics, ask), since: ask.at, ask: ask.id, ...(ask.runnerId && { runnerId: ask.runnerId }), later: false });
   for (const item of approvals) out.push({ key: `v:${item.id}`, t: 'ask', topicId: placeOf(topics, item), ...(item.at && { since: item.at }), approval: item.id, runnerId: item.runnerId, later: false });
   for (const topic of topics) {
     for (const task of topic.fresh) out.push({ key: `r:${task.id}`, t: 'review', topicId: topic.id, since: task.closedAt ?? task.updatedAt, task, later: false });
-    for (const sub of topic.subs) if (sub.state === 'problem') out.push({ key: `p:${sub.key}`, t: 'problem', topicId: topic.id, since: sub.at, sub, ...(sub.task && { task: sub.task }), ...(sub.runners[0] && { runnerId: sub.runners[0].id }), later: false });
   }
   for (const turn of out) turn.later = later.has(turn.key);
   return out.map((turn, index) => [turn, index] as const)
@@ -141,9 +140,9 @@ export const isTidy = (topic: Topic) => topic.rank === 5 && topic.subs.length > 
 export function withTurns(topics: readonly Topic[], turns: readonly Turn[]): Topic[] {
   const out = topics.map(topic => {
     const mine = turns.filter(turn => turn.topicId === topic.id), live = mine.filter(turn => !turn.later), first = live[0];
-    const asks = mine.filter(turn => turn.t === 'ask').length, problems = mine.filter(turn => turn.t === 'problem').length;
+    const asks = mine.filter(turn => turn.t === 'ask').length;
     const rank = first ? TIER[first.t] : topic.fresh.length ? 2 : topic.counts.work ? 3 : topic.counts.wait || topic.counts.ask ? 4 : 5;
-    return { ...topic, turns: mine, asks, problems, rank, waited: first?.since ?? Infinity };
+    return { ...topic, turns: mine, asks, rank, waited: first?.since ?? Infinity };
   });
   return out.sort((a, b) => a.rank - b.rank || a.waited - b.waited || b.at - a.at).map(({ waited: _waited, ...topic }) => topic);
 }

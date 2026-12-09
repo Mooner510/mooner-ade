@@ -873,7 +873,6 @@ const orchClaims = createClaims({ root: path.join(dataRoot, 'orchestration'), st
     return withinScope(folder, { settings: orchSettings, config: await orchStore.config(orchId) }, [runner.root, runner.cwd, state?.worktreeInfo?.path, ...(state?.addDirs ?? []), ...(project ? [path.join(project.directory, 'worktrees')] : [])].filter(Boolean));
   },
   note: (orchId, key, line) => orchRunners.waker.note(orchId, key, line),
-  notice: (orchId, notice) => orchInbox.notify(orchId, notice),
   changed: orchChanged
 } });
 // What an orchestrator answered in words only goes on the board as a finished task with one report (orchestration/autopost.js).

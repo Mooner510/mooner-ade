@@ -1,5 +1,5 @@
 // The small pieces the topic screens share (7차 시안): a state as a shape + a color + a word (never a color alone), the chips that say what a topic needs,
-// the one line that counts a topic's work, and the work itself grouped by state (problem, in progress, waiting, done). No order is shown: the lines are
+// the one line that counts a topic's work, and the work itself grouped by state (in progress, waiting, done). No order is shown: the lines are
 // told apart by state, and a waiting one says why it waits. Each line names the runner doing it (agent, model, effort, how it stands, its own subagents)
 // with a quiet way to read the runner's conversation: not in the 시안, added because the user asked to see the runners.
 import { memo, useState, type ReactNode } from 'react';
@@ -10,15 +10,14 @@ import { PurgeButton } from './Closed';
 import { markOf, stepAt, stepWords, stepsOf, workAt, type Sub, type SubState, type Topic, type WorkResult, type WorkStep } from './topics';
 import type { BlockedOn, BoardRunner, OrchTask, Orchestrator } from './store';
 
-const WORD: Record<SubState, string> = { ask: '내 결정', problem: '문제', work: '진행 중', wait: '대기', done: '끝남' };
-const DOTS: Record<SubState, 'ask' | 'problem' | 'work' | 'wait' | 'done'> = { ask: 'ask', problem: 'problem', work: 'work', wait: 'wait', done: 'done' };
+const WORD: Record<SubState, string> = { ask: '내 결정', work: '진행 중', wait: '대기', done: '끝남' };
+const DOTS: Record<SubState, 'ask' | 'work' | 'wait' | 'done'> = { ask: 'ask', work: 'work', wait: 'wait', done: 'done' };
 export const StateWord = ({ state, count }: { state: SubState; count?: number }) => <span className="tp-state" data-state={state}><Dot kind={DOTS[state]} size={14} />{WORD[state]}{count !== undefined && <b>{count}</b>}</span>;
 
 // What a topic needs from the user and what is going on, in the order of urgency; a topic with nothing left says so.
 export function TopicChips({ topic }: { topic: Topic }) {
   const bits = [
     topic.asks > 0 && <span key="a" className="tp-state" data-state="ask"><Dot kind="ask" size={14} />내 결정 <b>{topic.asks}</b></span>,
-    topic.problems > 0 && <span key="p" className="tp-state" data-state="problem"><Dot kind="problem" size={14} />문제 <b>{topic.problems}</b></span>,
     topic.fresh.length > 0 && <span key="f" className="tp-state" data-state="fresh"><Dot kind="done" size={14} />새 결과 <b>{topic.fresh.length}</b></span>,
     // A runner at work on a piece of work that also waits on the user (a decision of an earlier step): both are true, so both show.
     (topic.counts.work > 0 || topic.subs.some(sub => sub.runners.some(runner => runner.status === 'working'))) && <span key="w" className="tp-state" data-state="work"><Dot kind="work" size={14} />진행 중{topic.counts.work > 0 && <b>{topic.counts.work}</b>}</span>
@@ -29,10 +28,10 @@ export function TopicChips({ topic }: { topic: Topic }) {
 }
 
 // "지금": one line saying how far the work going on has come: the step it is on (단계 3/6 · …), else what it last said. Each piece of work going on opens under it,
-// with its step and its last words. A problem is not repeated here: it has its own card.
+// with its step and its last words.
 const whereOf = (sub: Sub) => { const wait = sub.task?.blockedOn; if (wait) return waitWords(wait); const step = stepAt(sub.task); return step ? stepWords(step) : ''; };
 export function Now({ topic, line }: { topic: Topic; line?: string }) {
-  const live = topic.subs.filter(sub => sub.state !== 'done' && sub.state !== 'problem' && (whereOf(sub) || sub.line || sub.task?.summary));
+  const live = topic.subs.filter(sub => sub.state !== 'done' && (whereOf(sub) || sub.line || sub.task?.summary));
   const lead = live.find(sub => sub.state === 'work' && whereOf(sub)) ?? live.find(sub => !sub.task?.blockedOn && whereOf(sub)) ?? live.find(sub => whereOf(sub));
   // One piece of work, one list of steps: the step it is on across all of it (단계 11/14 · …), with no task's name in front; what it waits for in that step's place.
   const steps = stepsOf(topic), now = topic.subs.some(sub => sub.state !== 'done') ? workAt(steps).now : null, held = now ? steps[now.at - 1]?.task : undefined;
@@ -47,10 +46,10 @@ export function Now({ topic, line }: { topic: Topic; line?: string }) {
 
 export const TopicMark = ({ topic, size }: { topic: Topic; size?: 'lg' }) => <span className="tp-mark" data-size={size} aria-hidden="true">{markOf(topic.title)}</span>;
 
-// The one line that counts a topic's work: problems, in progress, waiting (a decision counts as waiting), done. A button: it opens the list or its tab.
+// The one line that counts a topic's work: in progress, waiting (a decision counts as waiting), done. A button: it opens the list or its tab.
 export function SubSum({ topic, open, onClick, link }: { topic: Topic; open?: boolean; onClick(): void; link?: boolean }) {
   const c = topic.counts, waiting = c.wait + c.ask, total = topic.subs.length;
-  const bits: [SubState, number][] = c.done === total ? [] : ([['problem', c.problem], ['work', c.work], ['wait', waiting], ['done', c.done]] as [SubState, number][]).filter(([, count]) => count > 0);
+  const bits: [SubState, number][] = c.done === total ? [] : ([['work', c.work], ['wait', waiting], ['done', c.done]] as [SubState, number][]).filter(([, count]) => count > 0);
   return <button type="button" className="tp-subsum" aria-expanded={link ? undefined : open} aria-label={link ? '작업 목록 보기' : undefined} onClick={onClick}>
     <span className="tp-subsum-k">하위 작업 <b>{total}</b></span>
     {c.done === total ? <span className="tp-state" data-state="done"><Dot kind="done" size={14} />모두 끝남</span> : bits.map(([state, count]) => <StateWord key={state} state={state} count={count} />)}
@@ -123,9 +122,8 @@ export const TaskGroups = memo(function TaskGroups({ orch, topic, detail, onTask
   const rows = (list: Sub[], isFresh?: Set<string>, plain?: boolean) => <ul className="tp-tg-l">{list.map(sub => <TaskRow key={sub.key} orch={orch} sub={sub} detail={detail && !plain} fresh={Boolean(sub.task && isFresh?.has(sub.task.id))} onTask={onTask} onRunner={onRunner} onTurn={onTurn} />)}</ul>;
   if (!topic.subs.length) return <p className="tp-calm">하위 작업이 아직 없어요.</p>;
   const fresh = new Set(topic.fresh.map(task => task.id)), news = done.filter(sub => sub.task && fresh.has(sub.task.id)).length;
-  const open = by('problem').length + by('work').length + asks.length + waits.length;
+  const open = by('work').length + asks.length + waits.length;
   return <div className="tp-tg">
-    {by('problem').length > 0 && <div className="tp-tg-g">{head('problem', by('problem').length)}{rows(by('problem'))}</div>}
     {by('work').length > 0 && <div className="tp-tg-g">{head('work', by('work').length)}{rows(by('work'))}</div>}
     {asks.length + waits.length > 0 && <div className="tp-tg-g">{head('wait', asks.length + waits.length, asks.length ? `내 결정 ${asks.length}개 포함` : undefined)}{rows([...asks, ...waits])}</div>}
     {!open && done.length > 0 && <p className="tp-calm">진행 중이거나 기다리는 일은 없어요.</p>}
@@ -192,6 +190,6 @@ export function ResultLog({ results, line, render }: { results: WorkResult[]; li
   if (!results.length) return null;
   return <div className="wk-sec"><h4>확인한 결과 <b>{results.length}</b><small>누르면 그 자리에서 펼쳐져요</small></h4>
     <div className="wk-log">{results.map(result => open === result.key ? <div key={result.key}>{render(result, () => setOpen(null))}</div>
-      : <button type="button" key={result.key} className="wk-log-r" aria-expanded="false" onClick={() => setOpen(result.key)}><Dot kind={result.task.status === 'failed' ? 'problem' : 'done'} size={12} /><b>{line(result) || result.task.title}</b><time>{hm(result.at)}</time><Icon name="chevronDown" size={12} /></button>)}</div>
+      : <button type="button" key={result.key} className="wk-log-r" aria-expanded="false" onClick={() => setOpen(result.key)}><Dot kind="done" size={12} /><b>{line(result) || result.task.title}</b><time>{hm(result.at)}</time><Icon name="chevronDown" size={12} /></button>)}</div>
   </div>;
 }
