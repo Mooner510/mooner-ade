@@ -82,7 +82,6 @@
 /* The conversation is not on the screen until the one line opens it; no start screen, no jump button, no CLI update offer here. */
 .orch-talk .chat-pane[data-embed=orchestrator] .chat-scroll, .orch-talk .chat-pane[data-embed=orchestrator] .chat-greeting, .orch-talk .chat-pane[data-embed=orchestrator] .chat-bottom-space,
 .orch-talk .chat-pane[data-embed=orchestrator] .chat-jump, .orch-talk .chat-pane[data-embed=orchestrator] .chat-update, .orch-talk .chat-pane[data-embed=orchestrator] .chat-dock::before { display: none; }
-.orch-talk .chat-pane[data-embed=orchestrator] .chat-dock { max-width: calc(984px + 56px); padding: 6px 28px 14px; gap: 0; }
 .orch-talk .chat-pane[data-embed=orchestrator] .chat-status-slot { grid-template-rows: 1fr; opacity: 1; }
 
 /* ---- the conversation sheet: the chat's own thread, moved over the right side of the screen while it is open (시안 5, 아래 시트·옆 서랍) ---- */
@@ -115,36 +114,21 @@
 .orch-rcpt .rc-b .rc-x { min-width: 44px; padding: 4px 0; display: inline-grid; place-items: center; }
 .orch-rcpt .rc-out { flex-basis: 100%; padding: 0 0 6px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ---- 52: the status line right above the composer: small chips, the cost one step heavier; each opens its window ---- */
-.orch-talk .orch-sline { position: relative; width: 100%; max-width: none; margin: 0; justify-content: space-between; gap: 2px 10px; flex-wrap: wrap; min-height: 36px; padding: 2px 4px 6px; border: 0; background: none; font-size: 12.5px; color: var(--muted); }
-.orch-sline .status-left, .orch-sline .status-right { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; min-width: 0; }
+/* ---- the cost and runner chips on the chat status line (the line itself is any chat's): the cost one step heavier; each opens its window ---- */
 .orch-sl-lead { display: contents; }
-/* The mockup's token chip is the input and output only: the cache's reads and writes are in the cost window's split. */
-.orch-talk .orch-sline .chat-stat-tokens-extra { display: none; }
-/* 52: an item of the line is a button that opens its window (시안 sl-c). */
-.orch-sline .orch-item { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 2px 4px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; white-space: nowrap; cursor: pointer; }
-.orch-sline .orch-item:hover, .orch-sline .orch-item[aria-expanded=true] { background: var(--raised); color: var(--fg); }
-.orch-sline .orch-chip-more { min-width: 36px; justify-content: center; font-size: 16px; letter-spacing: 1px; }
-/* A phone keeps what waits on the user, the cost and ⋯ (the rest is in ⋯), as in the mockup. */
-/* Out of the line but kept as the anchor of their own windows, which a row of ⋯ opens. */
-@media (max-width: 700px) { .orch-talk .orch-sline .chat-stat-share { position: absolute; right: 4px; top: 0; visibility: hidden; pointer-events: none; } }
-.orch-sline .orch-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 2px 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); font: 500 12.5px/1.3 inherit; white-space: nowrap; cursor: pointer; }
-.orch-sline .orch-chip:hover, .orch-sline .orch-chip[aria-expanded=true] { background: var(--raised); color: var(--fg); }
-.orch-sline .orch-chip b { font-weight: 700; color: var(--fg); }
+.chat-statusbar .orch-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 2px 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); font: 500 12.5px/1.3 inherit; white-space: nowrap; cursor: pointer; }
+.chat-statusbar .orch-chip:hover, .chat-statusbar .orch-chip[aria-expanded=true] { background: var(--raised); color: var(--fg); }
+.chat-statusbar .orch-chip b { font-weight: 700; color: var(--fg); }
 .orch-chip .orch-chip-sub, .orch-chip .orch-chip-k { color: var(--muted); }
-.orch-sline .orch-chip-cost { border-color: var(--border-strong); background: var(--surface); font-size: 13.5px; padding: 2px 12px; }
-.orch-sline .orch-chip-cost b { font-size: 14.5px; }
-.orch-sline .orch-chip-cost:hover, .orch-sline .orch-chip-cost[aria-expanded=true] { border-color: var(--accent); background: var(--accent-soft); }
+.chat-statusbar .orch-chip-cost { border-color: var(--border-strong); background: var(--surface); font-size: 13.5px; padding: 2px 12px; }
+.chat-statusbar .orch-chip-cost b { font-size: 14.5px; }
+.chat-statusbar .orch-chip-cost:hover, .chat-statusbar .orch-chip-cost[aria-expanded=true] { border-color: var(--accent); background: var(--accent-soft); }
 .orch-chip-run b { color: var(--ask); }
 .orch-sdot { flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; font: 700 9px/1 var(--font, inherit); font-style: normal; }
 .orch-sdot.ask { background: var(--ask); color: var(--surface); }
 .orch-sdot.ask::after { content: "?"; }
 .orch-sdot.work { background: var(--accent); }
 .orch-sdot.work::after { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--accent-fg); }
-/* Narrower, the less-needed chips step aside: the mockup's window widths (턴·시간·세션 below 1500px, 모델·모드·컨텍스트·토큰·제한 below 1180px). */
-@media (max-width: 1500px) { .orch-talk .orch-sline :is(.chat-stat-turns, .chat-stat-duration, .chat-stat-session) { display: none; } }
-@media (max-width: 1180px) { .orch-talk .orch-sline :is(.chat-stat-model, .chat-stat-mode, .chat-stat-context, .chat-stat-tokens, .chat-stat-tokens-extra) { display: none; } .orch-talk .orch-sline .chat-stat-limit { position: absolute; right: 4px; top: 0; visibility: hidden; pointer-events: none; } }
-@container orch (max-width: 700px) { .orch-talk .orch-sline { flex-wrap: nowrap; } .orch-sline .status-left, .orch-sline .status-right { flex-wrap: nowrap; } .orch-sline .orch-chip { min-height: 44px; padding: 2px 6px; } }
 
 /* ---- the chips' modeless windows (시안 k-pop): beside the chip, the composer stays usable ---- */
 .orch-pop { margin: 0; padding: 0; white-space: normal; text-align: left; max-height: min(70vh, 560px); flex-direction: column; overflow: hidden; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface); color: var(--fg); box-shadow: 0 14px 44px rgb(0 0 0 / .5); }
@@ -191,27 +175,11 @@
 .orch-kv li > b { font-variant-numeric: tabular-nums; }
 .orch-warn { color: var(--warn) !important; font-weight: 700; }
 
-/* ---- 1~4: the composer, the most visible thing on the screen: a strong frame, the text, the send button on its right, the questions in its top line ---- */
-.orch-talk .chat-pane[data-embed=orchestrator] .chat-composer { padding: 8px 70px 10px 18px; gap: 4px; border: 2px solid var(--accent); border-radius: 18px; background: var(--surface); box-shadow: 0 6px 24px rgb(0 0 0 / .35), 0 0 0 4px var(--accent-soft); }
-.orch-talk .chat-pane[data-embed=orchestrator] .chat-composer:focus-within { box-shadow: 0 6px 24px rgb(0 0 0 / .35), 0 0 0 6px color-mix(in srgb, var(--accent) 28%, transparent); }
-.orch-talk .chat-pane[data-embed=orchestrator] .chat-composer textarea { min-height: 56px; max-height: 160px; font-size: 16px; line-height: 1.55; }
-/* The model, the mode and the context are on the status line; the model and effort are the orchestrator's settings (⚙). Only the send button stays. */
-.orch-talk .chat-pane[data-embed=orchestrator] .chat-foot { position: absolute; right: 10px; bottom: 10px; margin: 0; min-height: 0; }
-.orch-talk .chat-pane[data-embed=orchestrator] .chat-foot > :not(.chat-send) { display: none; }
-.orch-talk .chat-pane[data-embed=orchestrator] .chat-send { width: 48px; height: 44px; border-radius: 12px; margin: 0; background: var(--accent); color: var(--accent-fg); }
-/* Nothing to send yet: a quiet grey button, as in the mockup. */
-.orch-talk .chat-pane[data-embed=orchestrator] .chat-send:disabled:not(.stop) { background: var(--raised); color: var(--muted); opacity: 1; }
-.orch-kc-slot:empty { display: none; }
-.orch-kc-chips { position: absolute; right: 14px; top: 8px; z-index: 2; display: flex; flex-wrap: nowrap; gap: 6px; }
+/* ---- the questions asked most, one line above the status line: a click sends one ---- */
+.orch-kc-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 4px 6px; }
 .orch-kc-chip { display: inline-flex; align-items: center; min-height: 30px; padding: 2px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--muted); font: 500 12.5px/1.3 inherit; white-space: nowrap; cursor: pointer; }
 .orch-kc-chip:hover { color: var(--fg); border-color: var(--accent); }
-/* As in the mockup the questions sit over the right end of the first line; in a window narrower than 1100px they step aside. */
-@media (max-width: 1099px) { .orch-kc-slot { display: none; } }
 @container orch (max-width: 700px) {
-  .orch-talk .chat-pane[data-embed=orchestrator] .chat-dock { padding: 4px 10px 8px; }
-  .orch-talk .chat-pane[data-embed=orchestrator] .chat-composer { border-radius: 16px; padding: 6px 64px 8px 14px; }
-  .orch-talk .chat-pane[data-embed=orchestrator] .chat-composer textarea { min-height: 44px; }
-  .orch-talk .chat-pane[data-embed=orchestrator] .chat-send { width: 48px; height: 48px; }
   .orch-last { display: none; }
   .orch-rcpt .rc-t { display: none; }
 }
