@@ -67,10 +67,10 @@
 @keyframes orch-soft-in { from { opacity: .35; } }
 .orch { container: orch / inline-size; }
 /* The board on top and the dock under it (7차 시안): the board ends where the dock begins, nothing covers it. The dock is the orchestrator's chat
-   (ChatPane `embed`) with only its dock showing: the one line (OrchDock.tsx DockLine), the status line, the composer. */
+   (ChatPane `embed`) with only its dock showing: the status line and the composer, with no background of their own (the board stays visible around them); a toast after a send floats above. */
 .orch-body { position: relative; isolation: isolate; flex: 1; min-height: 0; min-width: 0; display: grid; grid-template: "main" minmax(0, 1fr) "dock" auto / minmax(0, 1fr); }
 .orch-main { grid-area: main; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
-.orch-talk { grid-area: dock; min-width: 0; border-top: 1px solid var(--border); background: var(--surface); }
+.orch-talk { grid-area: dock; min-width: 0; }
 .orch-chat { min-width: 0; display: flex; }
 .orch-chat[hidden] { display: none; }
 .orch-chat > .chat-pane { flex: 1; min-width: 0; border: 0; border-radius: 0; }
@@ -97,22 +97,14 @@
   .orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] .chat-scroll { left: 0; width: auto; top: calc(18% + 57px); border-left: 0; box-shadow: none; }
 }
 
-/* ---- 69/5: the one line above the status line: the receipt of what was sent, else the last message (a click opens the conversation) ---- */
-.orch-dock-top:empty { display: none; }
-.orch-last { display: flex; align-items: baseline; gap: 8px; width: 100%; min-height: 30px; padding: 0 4px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
-.orch-last .lw { flex: none; font-weight: 600; }
-.orch-last .lt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
-.orch-last:hover .lt { text-decoration: underline; text-underline-offset: 3px; }
-.orch-rcpt { display: flex; align-items: center; flex-wrap: wrap; gap: 0 10px; min-height: 44px; margin-bottom: 6px; padding: 2px 4px 2px 12px; border-left: 4px solid var(--accent); border-radius: 10px; background: var(--accent-soft); color: var(--muted); font-size: 13px; }
-.orch-rcpt .rc-k { flex: none; font-weight: 700; color: var(--accent); }
-.orch-rcpt .rc-t { min-width: 0; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orch-rcpt .rc-to { flex: 1 1 auto; min-width: 0; color: var(--fg); }
-.orch-rcpt .rc-to b { font-weight: 700; }
-.orch-rcpt .rc-b { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; }
-.orch-rcpt .rc-b button { min-height: 44px; padding: 4px 12px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
-.orch-rcpt .rc-b button:hover { background: var(--raised); color: var(--fg); }
-.orch-rcpt .rc-b .rc-x { min-width: 44px; padding: 4px 0; display: inline-grid; place-items: center; }
-.orch-rcpt .rc-out { flex-basis: 100%; padding: 0 0 6px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* ---- 69: the toast after a send: a short notice above the composer that goes by itself; it takes no room (the board is not moved) ---- */
+.orch-dock-top { position: relative; height: 0; }
+.orch-toast { position: absolute; z-index: 5; left: 50%; bottom: 8px; transform: translateX(-50%); display: flex; align-items: center; gap: 4px 10px; max-width: min(100%, 560px); padding: 8px 14px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 28px rgb(0 0 0 / .4); color: var(--muted); font-size: 13px; pointer-events: none; animation: orch-enter 260ms var(--orch-ease) backwards; }
+.orch-toast .rc-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-toast .rc-to { flex: none; color: var(--fg); white-space: nowrap; }
+.orch-toast .rc-to b { font-weight: 700; }
+.orch-toast[data-done] .rc-to { color: var(--accent); }
+@container orch (max-width: 700px) { .orch-toast { flex-direction: column; align-items: flex-start; } }
 
 /* ---- the cost and runner chips on the chat status line (the line itself is any chat's): the cost one step heavier; each opens its window ---- */
 .orch-sl-lead { display: contents; }
@@ -124,6 +116,7 @@
 .chat-statusbar .orch-chip-cost b { font-size: 14.5px; }
 .chat-statusbar .orch-chip-cost:hover, .chat-statusbar .orch-chip-cost[aria-expanded=true] { border-color: var(--accent); background: var(--accent-soft); }
 .orch-chip-run b { color: var(--ask); }
+.chat-statusbar .orch-chip-talk[aria-expanded=true] { background: var(--raised); color: var(--fg); }
 .orch-sdot { flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; font: 700 9px/1 var(--font, inherit); font-style: normal; }
 .orch-sdot.ask { background: var(--ask); color: var(--surface); }
 .orch-sdot.ask::after { content: "?"; }
@@ -175,16 +168,6 @@
 .orch-kv li > b { font-variant-numeric: tabular-nums; }
 .orch-warn { color: var(--warn) !important; font-weight: 700; }
 
-/* ---- the questions asked most, one line above the status line: a click sends one ---- */
-.orch-kc-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 4px 6px; }
-.orch-kc-chip { display: inline-flex; align-items: center; min-height: 30px; padding: 2px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--muted); font: 500 12.5px/1.3 inherit; white-space: nowrap; cursor: pointer; }
-/* Once something is typed the chips step aside (they sit in the dock right over the composer, and wrap to two lines on a narrow window), and come back when the box is empty. */
-.chat-dock:has(.chat-composer textarea:not(:placeholder-shown)) .orch-kc-chips { display: none; }
-.orch-kc-chip:hover { color: var(--fg); border-color: var(--accent); }
-@container orch (max-width: 700px) {
-  .orch-last { display: none; }
-  .orch-rcpt .rc-t { display: none; }
-}
 @media (prefers-reduced-motion: reduce) { .orch:not([hidden]) { animation: none; } }
 
 /* What waits on the user: the same cards a chat shows, each under the runner that asks. Its header folds it to one line, smoothly. */
