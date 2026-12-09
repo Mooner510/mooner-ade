@@ -50,6 +50,25 @@ function jobOf(board: Board, turn: Turn, ask?: InboxAsk, approval?: InboxApprova
   return task?.title ?? ask?.task ?? (ask?.from.kind === 'runner' ? ask.from.title : approval?.runner.title) ?? '';
 }
 
+// What a request card says (a project, a rule, a chat to take over): its title, what it is about, why, and what each answer does.
+type Request = { title: string; target?: ReactNode; why?: string; yes: string; no: string; ifYes: string; ifNo: string };
+export function requestOf(ask: InboxAsk): Request | null {
+  if (ask.kind === 'project' && ask.project) return { title: `${basename(ask.project)} 프로젝트 추가`, target: <><b>{basename(ask.project)}</b> <code className="tp-code tp-req-path">{ask.project}</code></>, why: ask.question,
+    yes: '허용', no: '거절', ifYes: '이 오케스트레이터의 러너가 이 프로젝트에서 일할 수 있어요. 설정에서 언제든 뺄 수 있어요.', ifNo: '이 프로젝트에는 손대지 않아요.' };
+  if (ask.kind === 'rule' && ask.rule) return { title: `규칙 ${ask.rule.op === 'add' ? '추가' : ask.rule.op === 'edit' ? '변경' : '삭제'}`, why: ask.question,
+    yes: '반영', no: '거절', ifYes: '모든 오케스트레이터가 이 규칙을 따라요. 설정의 오케스트레이션에서 되돌릴 수 있어요.', ifNo: '규칙은 지금 그대로예요.' };
+  if (ask.kind === 'chat') {
+    const chat = ask.chat, name = chat?.title || '채팅', working = chat?.status === 'working';
+    // A card from before chat_adopt took a title has only the reason, in `question`.
+    const title = ask.summary ? ask.question : `열린 채팅 「${name}」 넘겨받기`, why = ask.summary ?? ask.question;
+    return { title, why,
+      target: <span className="tp-req-chat">{chat?.agent && <Icon name={chat.agent} size={13} />}<b>{name}</b><em data-on={working || undefined}>{working ? '일하는 중' : '쉬는 중'}</em>
+        {ask.project && <span className="tp-req-dim">{basename(ask.project)}</span>}{chat?.lastRequest && <span className="tp-req-last">마지막 요청: {chat.lastRequest}</span>}</span>,
+      yes: '가져오기', no: '거절', ifYes: `이 채팅이 러너가 되어 작업이 보드에 올라와요. 채팅은 지금 탭에서 그대로 이어져요.${working ? ' 하던 일도 멈추지 않아요.' : ''}`, ifNo: '채팅은 지금처럼 사용자의 것으로 남아요.' };
+  }
+  return null;
+}
+
 type Choice = { label: string; title?: string; run(): void };
 type CardProps = DeckProps & { turn: Turn; pri: boolean; topicName?: string; onFold(): void };
 
@@ -136,17 +155,19 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
   }
   if (!ask) return null;
   const allow = can('orch/ask/answer');
-  // An orchestrator's request: a project, a rule, a chat to adopt, something the user does. Allowed or refused in one click.
-  const request = ask.kind === 'project' ? { q: `${basename(ask.project ?? '')} 프로젝트에서도 일해도 될까요?`, raw: ask.project, yes: '허용', no: '거절' }
-    : ask.kind === 'rule' && ask.rule ? { q: `규칙을 ${ask.rule.op === 'add' ? '추가할까요' : ask.rule.op === 'edit' ? '바꿀까요' : '지울까요'}?`, raw: undefined, yes: '반영', no: '거절' }
-    : ask.kind === 'chat' ? { q: `${ask.chat?.title || '채팅'} 채팅을 가져와 지켜봐도 될까요?${ask.chat?.status === 'working' ? ' (지금 일하는 중)' : ''}`, raw: ask.project, yes: '가져오기', no: '거절' }
-    : null;
-  if (request) return <article className="tp-qcard tp-dec" data-t="ask">
+  // An orchestrator's request: a project, a rule, a chat to adopt. Allowed or refused in one click, and the card says what it is about, why, and what each
+  // button does: the user did not follow the orchestrator's thinking, so a bare "may I?" over a raw path or a chat's first message said nothing.
+  const request = requestOf(ask);
+  if (request) return <article className="tp-qcard tp-dec" data-t="ask" data-k={`req-${ask.kind}`}>
     {head('내 결정', `${waited(ask.at)} 기다려요`)}
-    <h4 className="tp-dec-q">{request.q}</h4>
-    {ask.question && <p className="tp-dec-why">{ask.question}</p>}
-    {ask.kind === 'rule' && ask.rule && <div className="tp-rule">{ask.rule.op !== 'add' && <p data-old={ask.rule.op === 'edit' || undefined}>{ask.rule.before || '(이미 없는 규칙)'}</p>}{ask.rule.op !== 'remove' && <p>{ask.rule.text}</p>}<small>반영하면 모든 오케스트레이터가 따라요. 설정의 오케스트레이션에서 되돌릴 수 있어요.</small></div>}
-    {request.raw && <details className="tp-dec-raw"><summary>경로 <Icon name="chevronRight" size={12} /></summary><code className="tp-code">{request.raw}</code></details>}
+    <h4 className="tp-dec-q">{request.title}</h4>
+    <dl className="tp-req">
+      {request.target && <><dt>대상</dt><dd>{request.target}</dd></>}
+      {request.why && <><dt>이유</dt><dd>{request.why}</dd></>}
+      {ask.kind === 'rule' && ask.rule && <><dt>규칙</dt><dd><div className="tp-rule">{ask.rule.op !== 'add' && <p data-old={ask.rule.op === 'edit' || undefined}>{ask.rule.before || '(이미 없는 규칙)'}</p>}{ask.rule.op !== 'remove' && <p>{ask.rule.text}</p>}</div></dd></>}
+      <dt>{request.yes}</dt><dd>{request.ifYes}</dd>
+      <dt>{request.no}</dt><dd>{request.ifNo}</dd>
+    </dl>
     {buttons(allow ? [{ label: request.yes, run: () => answer(['allow']) }, { label: request.no, run: () => answer(['deny']) }] : [], null)}{fold}
   </article>;
   // What a card holds besides its title (orchestration/rich.js): one line of why, the numbers, pictures of a report, links, the background behind a press.
@@ -200,7 +221,7 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
 // One line: its state as shape and word, the topic when it is shown outside its card, what it is, how long it waited, and an arrow that opens it in place.
 function TurnLine({ board, inbox, turn, topicName, onOpen }: { board: Board; inbox: InboxApi; turn: Turn; topicName?: string; onOpen(): void }) {
   const ask = turn.ask ? inbox.asks.find(item => item.id === turn.ask) : undefined, approval = turn.approval ? inbox.approvals.find(item => item.approval.requestId === turn.approval) : undefined;
-  const title = turn.t === 'review' ? turn.task?.title : turn.sub ? `${turn.sub.title}${turn.sub.line ? ` — ${turn.sub.line}` : ''}` : ask ? (ask.notice ? noticeText(ask.notice) : ask.question) : approval ? `${approvalName(approval.approval)}을(를) 실행해도 될까요?` : jobOf(board, turn);
+  const title = turn.t === 'review' ? turn.task?.title : turn.sub ? `${turn.sub.title}${turn.sub.line ? ` — ${turn.sub.line}` : ''}` : ask ? (ask.notice ? noticeText(ask.notice) : requestOf(ask)?.title ?? ask.question) : approval ? `${approvalName(approval.approval)}을(를) 실행해도 될까요?` : jobOf(board, turn);
   const when = turn.later ? '나중에' : turn.t === 'review' ? (turn.since ? ago(turn.since) : '') : waited(turn.since);
   // A result's line says how it came out and what is left for the user, so it can be cleared or picked out without opening it.
   const outcome = turn.t === 'review' && turn.task ? outcomeOf(board, turn.task) : '', counts = turn.t === 'review' && turn.task ? resultCounts(turn.task) : [];

@@ -4,8 +4,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as suggest from '../apps/local-server/src/orchestration/suggest.js';
 const { proposal, SUGGEST } = suggest;
-import { chatPrompt, ADOPTED_RUNNER_PROMPT, RUNNER_PROMPT } from '../apps/local-server/src/chat-prompt.js';
+import { chatPrompt, ADOPTED_RUNNER_PROMPT, ORCHESTRATOR_PROMPT, RUNNER_PROMPT } from '../apps/local-server/src/chat-prompt.js';
 import { orchRig } from './orchestration-helpers.mjs';
+import { adoptEcho } from '../apps/local-server/src/orchestration/inbox.js';
 
 async function tabs(r, count = 2) {
   const project = r.projectAt(r.other), chats = [];
@@ -155,20 +156,36 @@ test('the orchestrator lists the user\'s open chats and takes one over only afte
   const listed = await orch.call('chats_list');
   assert.deepEqual(listed.chats.map(item => [item.chat, item.title, item.status, item.project]), [['chat-0', '탭 0', 'working', r.other], ['chat-1', '탭 1', 'idle', r.other]], 'the chats at work first');
   assert.match(listed.chats[0].lastRequest, /요청 0-2/);
-  await assert.rejects(orch.call('chat_adopt', { chat: 'nope', reason: '보고 싶다' }), { code: 'NOT_FOUND' });
-  const asked = await orch.call('chat_adopt', { chat: 'chat-1', reason: '이어서 일을 시키려고' });
-  assert.equal((await orch.call('chat_adopt', { chat: 'chat-1', reason: '이어서 일을 시키려고' })).ask, asked.ask, 'asked twice: one card');
+  const take = { title: '진행 중인 채팅을 러너로 넘겨받기', reason: '이어서 테스트까지 맡기려고 해요' };
+  await assert.rejects(orch.call('chat_adopt', { chat: 'nope', ...take }), { code: 'NOT_FOUND' });
+  await assert.rejects(orch.call('chat_adopt', { chat: 'chat-1', reason: take.reason }), { code: 'INVALID_INPUT' }, 'a card names what the user agrees to');
+  const asked = await orch.call('chat_adopt', { chat: 'chat-1', ...take });
+  assert.equal((await orch.call('chat_adopt', { chat: 'chat-1', ...take })).ask, asked.ask, 'asked twice: one card');
   assert.equal(chats[1].role(), '', 'a card only: nothing is taken yet');
   assert.equal((await r.store.ledger(orch.entry.id)).runners.length, 0);
   const card = (await r.inbox.list(orch.entry.id)).asks.find(item => item.kind === 'chat');
-  assert.deepEqual([card.chat.title, card.project], ['탭 1', r.other]);
+  assert.deepEqual([card.chat.title, card.project, card.question, card.summary], ['탭 1', r.other, take.title, take.reason], 'the title and the reason are the orchestrator\'s words, the chat is named apart');
   await r.inbox.answer(orch.entry.id, asked.ask, ['allow']);
   assert.deepEqual([chats[1].role(), chats[1].orch(), chats[1].adopted()], ['runner', orch.entry.id, true]);
   assert.deepEqual((await r.store.ledger(orch.entry.id)).runners.map(item => [item.id, item.adopted]), [['chat-1', true]]);
   assert.deepEqual((await orch.call('chats_list')).chats.map(item => item.chat), ['chat-0'], 'a runner is no longer offered');
   assert.match(orch.chat.sent.find(item => item.by === 'ade').text, /runner chat-1 "탭 1"/);
-  const refused = await orch.call('chat_adopt', { chat: 'chat-0', reason: '또' });
+  const refused = await orch.call('chat_adopt', { chat: 'chat-0', title: '작업 중인 채팅 넘겨받기', reason: '같은 일을 이미 하고 있어서요' });
   await r.inbox.answer(orch.entry.id, refused.ask, ['deny']);
   assert.equal(chats[0].role(), '');
   assert.match(orch.chat.sent.at(-1).text, /leave that chat to the user/);
+});
+
+test('chat_adopt refuses a card made of the chat\'s own words', () => {
+  const said = ['스케줄러에서 이거 작동 중일 때 작동 중인 Chat을 저기에서 볼 수 있게 해줘', ''];
+  assert.match(adoptEcho({ title: '스케줄러에서 이거 작동 중일 때 작동 중인 Chat을', reason: '감시하려고요' }, said), /"title" repeats/);
+  assert.match(adoptEcho({ title: '채팅 넘겨받기', reason: '스케줄러에서 이거 작동 중일 때 작동 중인 Chat을 저기에서 볼 수 있게 해줘' }, said), /"reason" repeats/);
+  assert.equal(adoptEcho({ title: '진행 중인 채팅을 러너로 넘겨받기', reason: '이 채팅이 이미 같은 기능을 만들고 있어서, 새 러너를 띄우면 같은 일을 두 번 해요' }, said), '');
+  assert.equal(adoptEcho({ title: '탭 넘겨받기', reason: '이어서 맡기려고' }, ['탭 1']), '', 'a short chat title is not matched');
+});
+
+test('the orchestrator is told a feature request about chats is runner work, not a chat to take over', () => {
+  assert.match(ORCHESTRATOR_PROMPT, /never answer such a request with chat_adopt/);
+  assert.match(ORCHESTRATOR_PROMPT, /never uses the user's or a chat's raw words as its title/);
+  assert.match(ORCHESTRATOR_PROMPT, /take it, go on and say in your reply which one you took/);
 });

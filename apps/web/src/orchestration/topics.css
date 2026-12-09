@@ -327,3 +327,13 @@ button.tp-gc { cursor: pointer; } button.tp-gc:hover, button.tp-gc[aria-expanded
 .tp-res-gap small { color: var(--warn); }
 .tp-dec-step { color: var(--fg); font-weight: 600; }
 .tp-now-said { display: block; font-size: 12.5px; color: var(--muted); opacity: .85; }
+/* A request card (a project, a rule, a chat to take over): what it is about, why, and what each answer does, as label and text rows. */
+.tp-req { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; margin: 0; font-size: 13px; line-height: 1.5; }
+.tp-req dt { color: var(--muted); white-space: nowrap; }
+.tp-req dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.tp-req-path { font-size: 12px; color: var(--muted); }
+.tp-req-chat { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.tp-req-chat em { font-style: normal; font-size: 12px; color: var(--muted); }
+.tp-req-chat em[data-on] { color: var(--accent); }
+.tp-req-dim { font-size: 12px; color: var(--muted); }
+.tp-req-last { flex-basis: 100%; font-size: 12px; color: var(--muted); }
