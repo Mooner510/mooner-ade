@@ -90,11 +90,11 @@ test('the dock line, the status line and the cost split', async t => {
   assert.equal(toasts.none, '');
   assert.match(toasts.sent, /class="orch-toast"/);
   assert.match(toasts.sent, /<span class="rc-t">“로그인 화면의 버튼 색을 바꾸고 결제 흐름도 다시 점검해 주세요 그리고 …”/);
-  assert.match(toasts.sent, /처리 중… 맞는 대주제로 나누는 중이에요/);
+  assert.match(toasts.sent, /처리 중… 맞는 작업에 나누는 중이에요/);
   assert.doesNotMatch(toasts.sent, /data-done|<button|rc-out|잘못 갔어요/);
   assert.match(toasts.answered, /data-done="true"[^>]*>.*오케스트레이터가 바로 답했어요/);
-  assert.match(toasts.to, /<span class="rc-to"><b>→ 「로그인」<[/]b>에 전달했어요<[/]span>/);
-  assert.match(toasts.fresh, /<b>→ 새 대주제 「결제」<[/]b>로 시작했어요/);
+  assert.match(toasts.to, /<span class="rc-to"><b>→ 「로그인」<[/]b>에 이어서 맡겼어요<[/]span>/);
+  assert.match(toasts.fresh, /<b>→ 새 작업 「결제」<[/]b>로 시작했어요/);
   // It goes by itself once the message has been taken; one nothing has answered yet stays until the cap.
   assert.deepEqual(toasts.done, [false, true, true, true]);
   assert.equal(toasts.doneWhileWorking, false);

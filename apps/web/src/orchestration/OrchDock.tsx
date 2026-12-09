@@ -156,9 +156,9 @@ export const SentToast = memo(function SentToast({ sent, working, topics, onGone
   if (!sent || !receipt) return null;
   const text = flatWords(sent.text), cut = text.length > 40 ? `${text.slice(0, 40)}…` : text, names = titled(receipt.topics), end = receipt.topics.at(-1)?.title ?? '';
   const to = receipt.kind === 'ask' ? <>오케스트레이터가 바로 답했어요</>
-    : receipt.kind === 'new' ? <><b>→ 새 대주제 {names}</b>{ro(end)} 시작했어요</>
-    : receipt.kind === 'to' ? <><b>→ {names}</b>에 전달했어요</>
-    : working ? <>처리 중… 맞는 대주제로 나누는 중이에요</> : <>처리 중… 오케스트레이터에게 보냈어요</>;
+    : receipt.kind === 'new' ? <><b>→ 새 작업 {names}</b>{ro(end)} 시작했어요</>
+    : receipt.kind === 'to' ? <><b>→ {names}</b>에 이어서 맡겼어요</>
+    : working ? <>처리 중… 맞는 작업에 나누는 중이에요</> : <>처리 중… 오케스트레이터에게 보냈어요</>;
   return <div className="orch-toast" role="status" data-done={done || undefined}><span className="rc-t">“{cut}”</span><span className="rc-to">{to}</span></div>;
 });
 
