@@ -1,6 +1,6 @@
 // The orchestration mode's screen (docs/ORCHESTRATOR.md, 7차 시안): the board of the orchestrator in front (TopicBoard.tsx) and, under it, the dock
-// (OrchDock.tsx): one line (the receipt of what was just sent, else the conversation's last message), the status line, the composer. The board ends
-// above the dock; nothing covers it. The conversation is not on the screen: the one line opens it in a sheet. A runner, a task or a project picked
+// (OrchDock.tsx): the status line and the composer (a toast after a send says where it went). The board ends
+// above the dock; nothing covers it. The conversation is not on the screen: a button on the status line opens it in a sheet. A runner, a task or a project picked
 // on the board or in the sidebar opens beside it. The conversation is the real chat pane (ChatPane, `embed`), bound to ADE's internal project where
 // the orchestrators' chats live; the dock is its composer and status line. A phone shows the same, narrower.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
@@ -17,7 +17,7 @@ import { askOrchestrator } from './Changes';
 // What is open beside the topics: a runner's conversation, a task with its report, the reports, or a project.
 export type DetailOf = { kind: 'runner'; id: string } | { kind: 'task'; id: string; report?: string } | { kind: 'reports' } | { kind: 'project'; root: string };
 import { useLinger } from './motion';
-import { AskChips, costChip, DockLine, moveWords, RunChip, sentStep, type Sent } from './OrchDock';
+import { costChip, HistoryChip, RunChip, SentToast, sentStep, type Sent } from './OrchDock';
 import { useFileChips, useLinkChips } from './chips';
 import { useChatCtx } from './chat-ctx';
 import { can, isRemote } from '../transport';
@@ -158,28 +158,18 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const setDiffLayout = useCallback((diffLayout: DiffLayoutChoice) => setSettings(all => ({ ...all, diffLayout })), [setSettings]);
   const hasBoard = Boolean(board && (board.tasks.length || board.runners.some(item => item.state !== 'archived') || board.queue.length || board.stops.length));
   const mobile = useMobile();
-  // ---- the dock (OrchDock.tsx): the one line above the status line, and the conversation in a sheet that only a click opens ----
-  // What was just sent (the receipt) and the conversation's last message, per orchestrator, as its chat reports them (ChatPane `orchDock`).
-  const [sent, setSent] = useState<Record<string, Sent>>({}), [last, setLast] = useState<Record<string, OrchLast | null>>({});
+  // ---- the dock (OrchDock.tsx): the toast above the composer, and the conversation in a sheet that only a click opens ----
+  // What was just sent (the toast), per orchestrator, as its chat reports them (ChatPane `orchDock`).
+  const [sent, setSent] = useState<Record<string, Sent>>({});
   const [history, setHistory] = useState(false);
   const heard = useMemo<Heard>(() => ({
     sent: (orchId, text) => setSent(all => ({ ...all, [orchId]: { text, at: Date.now(), known: topicsRef.current.map(topic => topic.id) } })),
     // The receipt follows the conversation: the sent message, then the answer and the topics it went to (OrchDock.tsx `sentStep`).
     last: (orchId, said) => {
-      setLast(all => all[orchId]?.from === said?.from && all[orchId]?.text === said?.text ? all : { ...all, [orchId]: said });
       setSent(all => { const now = all[orchId], next = now && said ? sentStep(now, said) : now; return next === now || !next ? all : { ...all, [orchId]: next }; });
     },
     topics: () => topicsRef.current
   }), []);
-  // "잘못 갔어요": said to the orchestrator in words; the receipt shows the move until it answers.
-  const sentRef = useRef(sent); sentRef.current = sent;
-  const moveSent = useCallback((topic: Topic) => {
-    const now = current && sentRef.current[current.id];
-    if (!current || !now) return;
-    const words = moveWords(now.text, topic.title);
-    setSent(all => all[current.id] ? { ...all, [current.id]: { ...all[current.id], moved: { id: topic.id, text: words } } } : all);
-    askOrchestrator(current.chatId, words);
-  }, [current?.id, current?.chatId]);
   const clearSent = useCallback(() => { if (current) setSent(all => { const { [current.id]: _gone, ...rest } = all; return rest; }); }, [current?.id]);
   const openHistory = useCallback(() => setHistory(true), []), closeHistory = useCallback(() => setHistory(false), []);
   useEffect(() => { setHistory(false); }, [current?.id]);
@@ -228,8 +218,6 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     const top = find('orch-dock-top'), lead = find('orch-sl-lead');
     setSlots(previous => previous.top === top && previous.lead === lead ? previous : { top, lead });
   });
-  // A question chip above the status line: sent as if typed, with its receipt.
-  const askChip = useCallback((text: string) => { if (current) { heard.sent(current.id, text); askOrchestrator(current.chatId, text); } }, [current?.id, current?.chatId, heard]);
   const asks = Math.max(inbox.count, topics.reduce((sum, topic) => sum + topic.asks, 0));
   const maxRunners = current?.config.runners?.maxActive ?? settings.orchestration.runners.maxActive;
 
@@ -239,7 +227,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const devFolders = devFoldersSet ? (isRemote && state ? state.settings.devFolders : settings.orchestration.devFolders) : null;
   const saveDevFolders = useCallback((folders: string[]) => setSettings(all => ({ ...all, orchestration: { ...all.orchestration, devFolders: folders, devFoldersSet: true } })), [setSettings]);
   const watching = !can('orch/create'), nothing = watching && Boolean(state) && !list.length;
-  const shownSent = current ? sent[current.id] ?? null : null, shownLast = current ? last[current.id] ?? null : null;
+  const shownSent = current ? sent[current.id] ?? null : null;
   return <section className="orch" hidden={!active} aria-label="오케스트레이션" data-feedback-region="오케스트레이션" style={{ '--chat-font': `${settings.chatFontSize}px` } as React.CSSProperties}>
     {mobile ? <header className="orch-mhead">
       <IconButton icon="panelLeft" className="bar-icon mobile-menu" label="오케스트레이터 목록" tip="header" onClick={() => setDrawer(open => !open)} />
@@ -269,8 +257,8 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
       <div ref={talk} className="orch-talk" data-agent={current?.agent} role={history ? 'dialog' : undefined} aria-label={history ? '오케스트레이터와의 대화' : undefined}>
         {list.filter(item => shown.includes(item.id)).map(item => <OrchChat key={item.id} item={item} shown={item.id === current?.id} focused={active && item.id === current?.id && !runner} visible={active && item.id === current?.id} ctx={ctx} topic={item.id === current?.id ? topicNow?.title : undefined} heard={heard} />)}
       </div>
-      {slots.top && current && createPortal(<><DockLine sent={shownSent} last={shownLast} working={orchStatus === 'working'} topics={topics} onOpen={openHistory} onClear={clearSent} onTopic={openTopic} onMove={moveSent} />{!shownSent && <AskChips onAsk={askChip} />}</>, slots.top)}
-      {slots.lead && current && createPortal(<RunChip orch={current} board={board} topics={topics} asks={asks} max={maxRunners} active={active} onOpen={openTopic} />, slots.lead)}
+      {slots.top && current && createPortal(<SentToast sent={shownSent} working={orchStatus === 'working'} topics={topics} onGone={clearSent} />, slots.top)}
+      {slots.lead && current && createPortal(<><RunChip orch={current} board={board} topics={topics} asks={asks} max={maxRunners} active={active} onOpen={openTopic} /><HistoryChip open={history} onClick={history ? closeHistory : openHistory} /></>, slots.lead)}
       {showPanel?.kind === 'runner' && current && <RunnerDrawer key={showPanel.runner.id} orchId={current.id} runner={showPanel.runner} hub={hub} active={active} settings={settings} onSettingsChange={setAll} onOpenSettings={onOpenSettings} pick={pick} report={report} onOpenInAde={openInAde} onClose={closeDetail} leaving={!panel} />}
       {showPanel && showPanel.kind !== 'runner' && board && <>
         <div className="orch-drawer-backdrop" aria-hidden="true" data-leaving={!panel || undefined} onClick={closeDetail} />
