@@ -52,3 +52,38 @@ test('restart countdown lasts 30 seconds and uses the position saved when it sta
   assert.equal(events.length, 1, 'no countdown when installing on quit');
   assert.deepEqual(waits, [30000]);
 });
+
+// A PC that found the update itself waits on its prompt with the one-check lock held; a remote update must not be refused while nobody is there
+// to answer. It closes the prompt (as cancelled, without counting as "나중에") and goes on.
+test('a remote update closes an update prompt left open on the PC instead of being refused', async () => {
+  const promptSource = source.slice(source.indexOf('const openPrompts = new Set();'), source.indexOf('const say = (window, options)'));
+  const remoteSource = source.slice(source.indexOf('  if (running && !applying && openPrompts.size) await closePrompts();'), source.indexOf("  running = true;\n  let started = false;"));
+  const shown = [];
+  const dialog = { showMessageBox: (...args) => { const options = args.at(-1); shown.push(options); return new Promise(resolve => options.signal.addEventListener('abort', () => resolve({ response: 0, checkboxChecked: false }), { once: true })); } };
+  const context = { dialog, answers: [], AbortController, setTimeout, Date, Promise, coded: (message, code) => Object.assign(new Error(message), { code }) };
+  const run = runInNewContext(`let running = false, applying = false;
+    ${promptSource}
+    const declined = new Set();
+    // The PC's own check: the lock held for as long as its prompt is open; a closed prompt sets nothing aside.
+    async function check() {
+      running = true;
+      try {
+        const { response, takenOver } = await ask(null, { buttons: ['지금 업데이트', '나중에'], defaultId: 1, cancelId: 1 });
+        if (takenOver) return 'updating';
+        if (response !== 0) declined.add('9.9.9');
+        return response === 0 ? 'now' : 'declined';
+      } finally { running = false; }
+    }
+    async function remote() {
+${remoteSource}      return 'started';
+    }
+    ({ check, remote, declined, lock: () => running })`, context);
+  const own = run.check();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(shown.length, 1);
+  assert.equal(run.lock(), true, 'the open prompt holds the lock');
+  assert.equal(await run.remote(), 'started');
+  assert.equal(await own, 'updating');
+  assert.equal(run.declined.size, 0, 'a closed prompt is not a "나중에"');
+  assert.equal(run.lock(), false);
+});

@@ -199,6 +199,7 @@ export async function remoteUpdateStatus(target) {
 // chose to go ahead (`force`).
 export async function remoteUpdate({ repo, asset, beta, window, getBusy, beforeRestart }, { apiVersion, force = false }) {
   if (!portable()) throw coded('이 PC의 ADE는 자동 업데이트를 지원하지 않습니다.', 'UNSUPPORTED');
+  if (running && !applying && openPrompts.size) await closePrompts();
   if (running || applying) throw coded('이미 업데이트를 확인하거나 설치하는 중입니다.', 'UPDATING');
   running = true;
   let started = false;
@@ -249,12 +250,31 @@ async function applyPrepared({ current, window, getBusy, beforeRestart, remoteGu
 // for the macOS bundle, so the environment of a user's session cannot point an installed app at a fake release.
 const developmentOptions = !isInstalledBuild({ isPackaged: app.isPackaged, dir: import.meta.dirname, exists: fs.existsSync });
 const answers = developmentOptions ? process.env.ADE_UPDATE_ANSWER?.split('|') ?? [] : [];
+// The update prompts open on the PC. A prompt waits for a click with the one-check lock held, and the PC asked from a phone often has
+// nobody in front of it: a remote update closes them (as if cancelled, `takenOver`) instead of being refused for as long as one is open.
+const openPrompts = new Set();
 const ask = async (window, options) => {
   const auto = options.buttons?.findIndex(label => answers.includes(label)) ?? -1;
-  if (auto < 0) return window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options);
+  if (auto < 0) {
+    const controller = new AbortController(), shown = { ...options, signal: controller.signal };
+    openPrompts.add(controller);
+    try {
+      const result = await (window ? dialog.showMessageBox(window, shown) : dialog.showMessageBox(shown));
+      return controller.signal.aborted ? { ...result, response: options.cancelId ?? result.response, takenOver: true } : result;
+    } finally { openPrompts.delete(controller); }
+  }
   if (window && !window.isDestroyed()) await dialog.showMessageBox(window, { ...options, signal: AbortSignal.timeout(1000) }).catch(() => {});
   return { response: auto, checkboxChecked: false };
 };
+// Closes the PC's open update prompts and waits (a few seconds at most) for the check that opened them to let go of the lock.
+async function closePrompts() {
+  const until = Date.now() + 5000;
+  while (running && openPrompts.size && Date.now() < until) {
+    for (const controller of openPrompts) controller.abort();
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  for (let wait = 0; running && wait < 20; wait++) await new Promise(resolve => setTimeout(resolve, 50));
+}
 const say = (window, options) => ask(window, { buttons: ['확인'], ...options });
 
 // Shown only for "지금 업데이트" when a restart would cut something off. Cancel leaves this version to be asked about again.
@@ -400,11 +420,13 @@ async function check({ repo, asset, window, manual, beta, auto, getBusy, getCoun
   }
 
   // "나중에" is the default: the prompt can appear while typing, and a stray Enter must not end every session.
-  const { response } = await ask(window, {
+  const { response, takenOver } = await ask(window, {
     type: 'info', buttons: ['지금 업데이트', '나중에'], defaultId: 1, cancelId: 1, title: '업데이트',
     message: `새 ${label} ${version}을 사용할 수 있습니다.`,
     detail: `현재 버전은 ${app.getVersion()}입니다. 다운로드 크기는 ${mb(file.size || 0)} MB입니다.\n\n지금 업데이트를 선택하면 내려받은 뒤 ${COUNTDOWN_MS / 1000}초 뒤에 다시 시작합니다. 터미널과 채팅 작업은 끊기지 않습니다.`,
   });
+  // Closed by a remote update: nobody said "나중에", so the version is not set aside.
+  if (takenOver) return 'updating';
   if (response !== 0) { declined.add(version); return 'declined'; }
   const report = await readBusy(getBusy);
   if (report.busy && !(await confirmInterrupt(window, report))) return 'declined';
