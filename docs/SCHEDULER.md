@@ -182,7 +182,7 @@ AI 채팅 실행은 턴이 끝났는지만으로는 성공을 알 수 없습니�
 
 ## 하위 Command
 
-Command 안에 Command를 둘 수 있습니다. 그 Command 안에서만 쓰려고 만든 것은 그 Command의 `children`에 저장되고, 맨 위 목록(`commands.json`의 배열)에는 나오지 않습니다. 화면에서는 Command를 열면 "하위 Command"에 카드로 보이며, 맨 위 목록과 같이 실행하고 열 수 있습니다. 새로 만들 때 `parentId`로 어디 넣을지 정하고, 한 번 넣은 하위 Command의 부모는 바꾸지 않습니다. 맨 위부터 8단계까지입니다. 지우면 그 안의 하위 Command와 스케줄, 기록도 함께 지워집니다. 상위 Command를 저장할 때 `children`을 빼면 이미 있는 하위 Command는 그대로 둡니다.
+Command 안에 Command를 둘 수 있습니다. 그 Command 안에서만 쓰려고 만든 것은 그 Command의 `children`에 저장되고, 맨 위 목록(`commands.json`의 배열)에는 나오지 않습니다. 화면에서는 Command를 열면 "하위 Command"에 카드로 보이며, 맨 위 목록과 같이 실행하고 열 수 있습니다. 새로 만들 때 `parentId`로 어디 넣을지 정합니다. 이미 있는 Command도 `parentId`를 주고 저장하면 그 안으로 옮기고(안에 둔 하위 Command도 함께), 빈 문자열이면 맨 위로 옮깁니다. `parentId`를 빼면 있던 자리 그대로입니다. 자기 자신이나 자기 하위 Command 안으로는 옮길 수 없고, 옮긴 뒤 워크플로가 호출할 수 없는 Command가 생기면 거절합니다. id, 스케줄, 기록, 버튼은 그대로 따라갑니다. 화면에서는 Command 편집의 "위치"에서 고릅니다. 맨 위부터 8단계까지입니다. 지우면 그 안의 하위 Command와 스케줄, 기록도 함께 지워집니다. 상위 Command를 저장할 때 `children`을 빼면 이미 있는 하위 Command는 그대로 둡니다.
 
 단계(깊이)는 맨 위가 0입니다. Command가 다른 Command를 실행할 수 있는 경우는 네 가지입니다.
 

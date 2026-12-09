@@ -529,7 +529,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const chat = host.chat(runner.projectId, runner.chatId), files = [...digestEvents(chat?.storedEvents?.() ?? []).touched].sort();
       const touched = files.length ? `${files.slice(0, 6).join(', ')}${files.length > 6 ? ` +${files.length - 6}` : ''}` : '';
       const done = await topics.closeout(caller.orch, runner, input, { auto: { touched }, summary });
-      await store.journal(caller.orch, { kind: 'closeout', runner: runner.id, topic: runner.topicId, auto: Boolean(done.record.auto), none: Boolean(done.record.none), folded: Boolean(done.folded), detail: Boolean(done.record.details || input?.details) }).catch(() => {});
+      await store.journal(caller.orch, { kind: 'closeout', runner: runner.id, topic: runner.topicId, auto: Boolean(done.record.auto), none: Boolean(done.record.none), folded: Boolean(done.folded), detail: Boolean(done.record.details || input?.details), since: runner.startedAt, files: files.slice(0, 200) }).catch(() => {});
       return { topic: runner.topicId, id: done.id, ...(done.folded && { folded: done.folded.version }) };
     },
     async overview(orchId) {
@@ -869,7 +869,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         if (!runner) return;
         const chat = host.chat(projectId, chatId), events = chat?.storedEvents() ?? [], digest = digestEvents(events), last = digest.lastAnswer;
         // What the first request of its session read from the cache and what it wrote (stats.js): the start the shared prefix is meant to make cheap.
-        if (!runner.first && await modeOf(runner.root) !== 'off') { const first = firstRequest(events); if (first) { await patch(mine.orchId, mine.runnerId, { first: { ...first, at: now() } }); await store.journal(mine.orchId, { kind: 'first_request', runner: runner.id, ...(runner.topicId && { topic: runner.topicId }), pack: Boolean(runner.pack), tagIn: chat?.tagIn?.() ?? 'system', ...first }).catch(() => {}); } }
+        if (!runner.first && await modeOf(runner.root) !== 'off') { const first = firstRequest(events); if (first) { await patch(mine.orchId, mine.runnerId, { first: { ...first, at: now() } }); await store.journal(mine.orchId, { kind: 'first_request', runner: runner.id, ...(runner.model && { model: runner.model }), ...(runner.topicId && { topic: runner.topicId }), pack: Boolean(runner.pack), tagIn: chat?.tagIn?.() ?? 'system', ...first }).catch(() => {}); } }
         // What the runner itself reported with task_done is the news; it is told once.
         const report = runner.report && !runner.report.told ? runner.report : null;
         if (report) await patch(mine.orchId, mine.runnerId, item => ({ report: { ...item.report, told: true } }));

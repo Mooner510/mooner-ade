@@ -110,21 +110,24 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
     // Whether `callerId` may run `targetId` (tree.js). A person running one from a button is not this check.
     allows: async (callerId, targetId) => canCall(await placed(), callerId, targetId),
     // `by`: 'user' (the window, a remote device), 'agent' (an MCP tool), 'plugin'. Returns the stored Command.
-    // `parentId` on a new Command stores it inside that Command. A Command already stored keeps its parent.
+    // `parentId` on a new Command stores it inside that Command. On a stored Command it moves it (with everything inside it)
+    // under that Command, '' to the top list; leaving it out keeps the Command where it is.
     upsert: (input, { by = 'user' } = {}) => write(async () => {
       const list = await commands(), flat = flatten(list);
       const previousNode = typeof input?.id === 'string' ? flat.find(item => item.command.id === input.id) ?? null : null;
       const previous = previousNode?.command ?? null;
       if (!previous && flat.length >= LIMITS.commands) throw fault('SCHED_LIMIT', `Command는 ${LIMITS.commands}개까지 만들 수 있습니다.`, 409);
       const asked = typeof input?.parentId === 'string' ? input.parentId : '';
-      const parentId = previousNode ? (previousNode.parent?.id ?? '') : asked;
-      if (previousNode && asked && asked !== (previousNode.parent?.id ?? '')) throw fault('INVALID_INPUT', '하위 Command의 부모는 바꿀 수 없습니다.');
+      const kept = previousNode?.parent?.id ?? '';
+      const parentId = previousNode && typeof input?.parentId !== 'string' ? kept : asked;
+      const moving = Boolean(previousNode) && parentId !== kept;
+      if (moving && flatten([previous]).some(item => item.command.id === parentId)) throw fault('INVALID_INPUT', 'Command를 자기 자신이나 자기 하위 Command 안으로 옮길 수 없습니다.');
       const parent = parentId ? flat.find(item => item.command.id === parentId) ?? null : null;
       if (parentId && !parent) throw fault('NOT_FOUND', '상위 Command를 찾을 수 없습니다.', 404);
       if (parent && parent.depth + 1 >= LIMITS.depth) throw fault('INVALID_INPUT', `Command는 맨 위부터 ${LIMITS.depth}단계까지 둘 수 있습니다.`);
       const made = clean(input, { by, previous, newId, now: now(), depth: parent ? parent.depth + 1 : 0 });
       if (!previous && flat.some(item => item.command.id === made.id)) throw fault('INVALID_INPUT', '같은 id의 Command가 이미 있습니다.');
-      const next = place(list, made, previous?.id ?? '', parentId);
+      const next = moving ? place(drop(list, previous.id), made, '', parentId) : place(list, made, previous?.id ?? '', parentId);
       const again = flatten(next);
       if (new Set(again.map(item => item.command.id)).size !== again.length) throw fault('INVALID_INPUT', 'Command id가 겹칩니다.');
       if (again.length > LIMITS.commands) throw fault('SCHED_LIMIT', `Command는 ${LIMITS.commands}개까지 만들 수 있습니다.`, 409);

@@ -33,7 +33,7 @@ test('a sub-command is stored inside its parent and reloads from disk', async t 
   assert.equal((await reloaded.list())[0].children[0].id, child.id);
 });
 
-test('editing a parent without children leaves the sub-command, and the parent cannot be changed', async t => {
+test('editing a parent without children leaves the sub-command', async t => {
   const { store, shell } = setup(t);
   const parent = await shell('부모');
   const child = await shell('자식', { parentId: parent.id });
@@ -41,7 +41,44 @@ test('editing a parent without children leaves the sub-command, and the parent c
   assert.equal(children.length, 1);
   await store.upsert({ ...rest, description: '고침' });
   assert.equal((await store.get(child.id)).name, '자식');
-  await assert.rejects(store.upsert({ id: child.id, kind: 'shell', name: '자식', parentId: parent.id === child.id ? '' : 'somewhere', shell: { source: 'inline', script: 'echo ok' } }), /부모는 바꿀 수 없습니다/);
+});
+
+test('a stored command moves under another command with its own sub-commands, or back to the top', async t => {
+  const { root, store, shell } = setup(t);
+  const a = await shell('가'), b = await shell('나'), mover = await shell('옮길것'), inner = await shell('안쪽', { parentId: mover.id });
+  const body = { kind: 'shell', name: '옮길것', shell: { source: 'inline', script: 'echo ok' }, once: { concurrent: true } };
+  const moved = await store.upsert({ ...body, id: mover.id, parentId: a.id });
+  assert.equal(moved.id, mover.id);
+  const placed = flatten(await store.list()).map(item => [item.command.id, item.parent?.id ?? null, item.depth]);
+  assert.deepEqual(placed.filter(item => [mover.id, inner.id].includes(item[0])).sort(), [[mover.id, a.id, 1], [inner.id, mover.id, 2]].sort());
+  assert.equal((await store.list()).some(item => item.id === mover.id), false);
+  // Leaving parentId out keeps the place; the move survives a reload.
+  await store.upsert({ ...body, id: mover.id, description: '그대로' });
+  assert.equal((await createSchedulerStore({ root }).subtree(a.id)).includes(mover.id), true);
+  await store.upsert({ ...body, id: mover.id, parentId: b.id });
+  assert.deepEqual(await store.subtree(a.id), [a.id]);
+  assert.deepEqual((await store.subtree(b.id)).sort(), [b.id, mover.id, inner.id].sort());
+  await store.upsert({ ...body, id: mover.id, parentId: '' });
+  assert.equal((await store.list()).some(item => item.id === mover.id && item.children?.length === 1), true);
+});
+
+test('a move into itself, into its own sub-command, past the depth limit, or breaking a workflow call is refused', async t => {
+  const { store, shell } = setup(t);
+  const top = await shell('위'), child = await shell('아래', { parentId: top.id });
+  const body = { kind: 'shell', name: '위', shell: { source: 'inline', script: 'echo ok' }, once: { concurrent: true } };
+  await assert.rejects(store.upsert({ ...body, id: top.id, parentId: top.id }), /자기 자신/);
+  await assert.rejects(store.upsert({ ...body, id: top.id, parentId: child.id }), /자기 자신/);
+  await assert.rejects(store.upsert({ ...body, id: top.id, parentId: 'nowhere0' }), /상위 Command를 찾을 수 없습니다/);
+  const deep = await nest(store, shell, 8);
+  await assert.rejects(store.upsert({ ...body, id: top.id, parentId: deep.id }), /8단계/);
+  assert.equal((await store.get(top.id)).children.length, 1);
+  // A workflow in a deep place may not call a deeper Command of another branch; moving the target there is refused and nothing changes.
+  const other = await shell('다른');
+  const hidden = await shell('숨은', { parentId: other.id });
+  const caller = await store.upsert(flow('호출', hidden.id, { parentId: other.id }));
+  await assert.rejects(store.upsert({ kind: 'shell', id: hidden.id, name: '숨은', shell: { source: 'inline', script: 'echo ok' }, once: { concurrent: true }, parentId: child.id }), /호출할 수 없습니다/);
+  assert.equal((await store.subtree(other.id)).includes(hidden.id), true);
+  void caller;
 });
 
 test('who a command may call: depth 0, the same depth, its own subtree, its parent', async t => {
