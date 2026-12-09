@@ -1,15 +1,33 @@
-// VERIFY_TAB=<name> node scripts/verify/t-chat-compare.mjs
+// VERIFY_TAB=<name> node scripts/verify/t-chat-compare.mjs   (or VERIFY_OUT=<folder with env.json {"cdp": "http://127.0.0.1:<port>"}> for a Chrome of your own)
 // A before/after pair (```ade-compare, apps/web/src/ChatCompare.tsx) in a dummy Claude chat. It boots a server of its own (this checkout's apps/web/dist: run
 // `pnpm --filter @mooner/ade-web exec vite build` first) and drives your tab of the shared Chrome there, so it does not depend on which checkout main serves.
 import assert from 'node:assert/strict';
-import { cp } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { deflateSync, crc32 } from 'node:zlib';
 import { join } from 'node:path';
-import { boot, sleep, S } from './lib.mjs';
+import { boot, sleep } from './lib.mjs';
 import { connect } from './cdp.mjs';
+
+// Sample screens: flat rectangles on a dark page, enough to see what moved. `draw(rect)` paints one picture.
+function png(width, height, draw) {
+  const px = Array.from({ length: height }, () => Array.from({ length: width }, () => [24, 26, 30]));
+  draw((x, y, w, h, color) => { for (let j = Math.max(0, y); j < Math.min(height, y + h); j++) for (let i = Math.max(0, x); i < Math.min(width, x + w); i++) px[j][i] = color; });
+  const raw = Buffer.concat(px.map(row => Buffer.from([0, ...row.flat()])));
+  const chunk = (type, data) => { const body = Buffer.concat([Buffer.from(type), data]), out = Buffer.alloc(body.length + 8); out.writeUInt32BE(data.length); body.copy(out, 4); out.writeUInt32BE(crc32(body), body.length + 4); return out; };
+  const head = Buffer.alloc(13); head.writeUInt32BE(width); head.writeUInt32BE(height, 4); head.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+const login = after => r => {
+  r(0, 0, 640, 48, [40, 44, 52]); r(24, 16, 120, 16, [120, 126, 138]); r(180, 90, 280, 28, [70, 74, 84]); r(180, 140, 280, 28, [70, 74, 84]);
+  r(180, 200, 280, 40, after ? [47, 179, 214] : [90, 94, 104]); r(300, 212, 40, 16, after ? [6, 20, 26] : [180, 184, 192]); r(180, 280, 200, 10, [60, 64, 72]);
+  if (after) { r(180, 260, 140, 28, [63, 185, 80]); r(560, 8, 60, 32, [232, 121, 173]); }
+};
+const tallScreen = after => r => { r(0, 0, 300, 40, [40, 44, 52]); r(20, 80, 260, 30, [70, 74, 84]); r(20, 140, 260, 44, after ? [47, 179, 214] : [90, 94, 104]); if (after) r(20, 210, 260, 30, [63, 185, 80]); };
 
 const s = await boot(), c = await connect();
 try {
-  await cp(join(S, 'repo/media'), join(s.repo, 'media'), { recursive: true });
+  await mkdir(join(s.repo, 'media'));
+  for (const [name, data] of [['cmp-before', png(640, 400, login(false))], ['cmp-after', png(640, 400, login(true))], ['cmp-tall-before', png(300, 640, tallScreen(false))], ['cmp-tall-after', png(300, 640, tallScreen(true))]]) await writeFile(join(s.repo, 'media', `${name}.png`), data);
   await c.send('Page.navigate', { url: `${s.origin}/#token=${s.token}` });
   await sleep(2500);
   await c.waitFor(`[...document.querySelectorAll('button')].some(b => b.textContent.trim() === '건너뛰기')`);
@@ -39,6 +57,9 @@ try {
   assert.equal(await c.ev(`return ${ba(0)}.querySelector('.ba-title').textContent`), '로그인 화면');
   const [left, right] = await c.ev(`return [...${ba(0)}.querySelectorAll('.ba-side')].map(e => e.getBoundingClientRect().x)`);
   assert.ok(right > left + 100, 'two columns');
+  // The title is as far from the card's top edge as from its left edge (a row taller than its text left it floating in extra space).
+  const gap = await c.ev(`const card = ${ba(0)}.getBoundingClientRect(), title = ${ba(0)}.querySelector('.ba-title').getBoundingClientRect(); return { top: title.top - card.top, left: title.left - card.left, bottom: ${ba(0)}.querySelector('.ba-side').getBoundingClientRect().top - title.bottom }`);
+  assert.ok(Math.abs(gap.top - gap.left) <= 2 && Math.abs(gap.bottom - gap.top) <= 4, 'title spacing ' + JSON.stringify(gap));
   await shot('compare-1-side');
   // 2. Slider: the handle starts in the middle, a drag and the arrow keys move it, after the handle is the after picture.
   await mode(0, '슬라이더');
@@ -78,11 +99,11 @@ try {
   assert.equal(await c.ev(`return !!${ba(2)}.querySelector('.ba-modes')`), false);
   assert.match(await c.ev(`return ${ba(2)}.querySelector('.ba-failed').textContent`), /이미지를 불러올 수 없어요/);
   await shot('compare-5-missing');
-  // 6. A narrow chat column stacks the sides.
-  await c.send('Emulation.setDeviceMetricsOverride', { width: 560, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(600);
+  // 6. A narrow chat column stacks the sides (the pair's own width, not the window's, decides: a container query).
+  await c.send('Emulation.setDeviceMetricsOverride', { width: 420, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(600);
   await show(0); await mode(0, '나란히');
   const [top, bottom] = await c.ev(`return [...${ba(0)}.querySelectorAll('.ba-side')].map(e => e.getBoundingClientRect().y)`);
-  console.log('narrow sides y:', top, bottom);
+  assert.ok(bottom > top + 50, `a narrow column stacks the sides: ${top} / ${bottom}`);
   await shot('compare-6-narrow');
   await c.send('Emulation.clearDeviceMetricsOverride');
   assert.deepEqual(c.problems, [], 'no console errors');

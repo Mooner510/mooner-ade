@@ -2308,13 +2308,14 @@ dialog.image-gallery { --image-gutter: clamp(54px, 9vw, 76px); }
 .md-media-card > small { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .md-media > .icon-btn { cursor: pointer; }
 /* A before/after pair (ChatCompare.tsx). The sides stack when the chat column is narrow. */
-.ba { container-type: inline-size; display: grid; gap: 8px; width: 100%; min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--raised); }
+.ba { container-type: inline-size; display: grid; gap: 10px; width: 100%; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--raised); }
+/* The head row is as tall as its text (20px), so the title sits the same distance from the top and the left edge of the card. */
 .ba-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ba-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: .92em; }
-.ba-modes { display: inline-flex; gap: 2px; flex: none; margin-left: auto; padding: 2px; border-radius: 7px; background: var(--input); }
-.ba-modes button { padding: 2px 9px; border-radius: 5px; color: var(--muted); font-size: 11.5px; }
+.ba-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: .92em; line-height: 20px; }
+.ba-modes { display: inline-flex; gap: 2px; flex: none; margin-left: auto; padding: 0; border-radius: 7px; background: var(--input); }
+.ba-modes button { padding: 0 9px; border: 0; border-radius: 6px; color: var(--muted); font-size: 11.5px; line-height: 20px; }
 .ba-modes button[aria-pressed=true] { color: var(--fg); background: var(--selected); }
-.ba-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.ba-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 @container (max-width: 460px) { .ba-sides { grid-template-columns: minmax(0, 1fr); } }
 .ba-side { display: grid; align-content: start; justify-items: start; gap: 6px; min-width: 0; margin: 0; }
 .ba-side > button { display: block; max-width: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
