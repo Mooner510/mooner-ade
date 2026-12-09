@@ -6,11 +6,13 @@ export type CacheSendWarning = { state: 'cold' | 'low'; left: number; tokens: nu
 // compacted the next message only writes a summary, and during a turn Enter just queues inside Claude, so neither warns.
 // A 5-minute cache is always within a few minutes of expiring, so a "time left" warning would fire on every message;
 // there it only warns once the cache is actually cold.
-export function cacheSendWarning(cache: CacheLike | undefined, now: number, options: { enabled: boolean; minutes: number; working: boolean }): CacheSendWarning | undefined {
-  if (!options.enabled || !cache || options.working || cache.compacted) return;
+// `cold` (Settings: warn once it expired) and `enabled` (also warn shortly before) are separate: the "shortly before" warning stopped
+// every other message and is off by default, while a cache that already ran out is the case that costs a full re-read.
+export function cacheSendWarning(cache: CacheLike | undefined, now: number, options: { cold: boolean; enabled: boolean; minutes: number; working: boolean }): CacheSendWarning | undefined {
+  if (!(options.cold || options.enabled) || !cache || options.working || cache.compacted) return;
   const left = (cache.compactAt ?? cache.at + cache.ttl * 1000) - now, tokens = cache.tokens ?? 0;
   if (left <= 0) return { state: 'cold', left: 0, tokens };
-  if (cache.ttl >= 3600 && left <= options.minutes * 60_000) return { state: 'low', left, tokens };
+  if (options.enabled && cache.ttl >= 3600 && left <= options.minutes * 60_000) return { state: 'low', left, tokens };
 }
 
 const SLASH_COMMAND = /^\/[^\s/]*(?:\s|$)/, SUGGESTING = /(?:^|\s)[/@]\S*$/;

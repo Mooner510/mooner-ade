@@ -2157,7 +2157,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // The questions before a message goes out (cold prompt cache, switched login): typed sends and a form's "바로 보내기" both ask. false = cancelled.
   async function confirmSend(message: string): Promise<boolean> {
     // Cold (or nearly) prompt cache on a filled, not-cleared context: confirm before the whole context is re-read; cancel keeps the draft.
-    const cache = view.state.cache, warning = agent === 'claude' && !busy && !queue.length && !queueSending && !message.startsWith('/') && shown.length && cache ? cacheSendWarning(cache, Date.now(), { enabled: ctx.settings.cacheSendWarn, minutes: ctx.settings.cacheSendWarnMinutes, working: false }) : undefined;
+    const cache = view.state.cache, warning = agent === 'claude' && !busy && !queue.length && !queueSending && !message.startsWith('/') && shown.length && cache ? cacheSendWarning(cache, Date.now(), { cold: ctx.settings.cacheColdWarn, enabled: ctx.settings.cacheSendWarn, minutes: ctx.settings.cacheSendWarnMinutes, working: false }) : undefined;
     if (warning?.tokens) {
       // Right when a cold cache costs something, the question also offers what avoids it next time (only while that is off for this chat).
       const offer = idleCompactOffer({ agent, tips: ctx.settings.tips && !isRemote, idleCompactOn: view.state.idleCompact?.on });
