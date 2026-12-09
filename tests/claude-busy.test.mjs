@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { claudeBusy, pendingWakeup } from '../apps/local-server/src/claude-busy.js';
+import { backgroundShells, claudeBusy, pendingWakeup } from '../apps/local-server/src/claude-busy.js';
 import { parseProcessTable, runningCommands, terminalProcesses } from '../apps/local-server/src/terminal-processes.js';
 
 const sessionId = '5450d9b4-ef97-4365-80a9-40e9e92cc1a0', cwd = '/Users/me/my_project';
@@ -28,7 +28,19 @@ async function config(session, lines) {
 test('Claude reports its own state: a turn, a background task and a waiting dialog all count as busy', async () => {
   for (const [status, kind] of [['busy', 'turn'], ['shell', 'background'], ['waiting', 'waiting']])
     assert.deepEqual(await claudeBusy(await config({ pid: 42, status }), 42), { busy: true, kind });
-  assert.deepEqual(await claudeBusy(await config({ pid: 42, status: 'idle' }), 42), { busy: false });
+  assert.deepEqual(await claudeBusy(await config({ pid: 42, status: 'idle' }), 42, Date.now(), { table: [] }), { busy: false });
+});
+
+// What `ps` shows for the CLI (pid 42): the Bash tool's shell, started from the CLI's shell-snapshots file, and an MCP server.
+const shellOf = (pid, ppid) => ({ pid, ppid, command: `/bin/zsh -c source /Users/me/.claude/shell-snapshots/snapshot-zsh-1796783704325-pwmaei.sh 2>/dev/null || true && eval 'sleep 600'` });
+const mcp = { pid: 90, ppid: 42, command: 'node /usr/local/bin/mcp-remote https://example.com/mcp' };
+
+test('an idle status with the CLI\'s Bash shell still alive under it is a background task, not idle', async () => {
+  const dir = await config({ pid: 42, status: 'idle' });
+  assert.deepEqual(await claudeBusy(dir, 42, Date.now(), { table: [shellOf(50, 42), mcp] }), { busy: true, kind: 'background', detail: '백그라운드 셸이 실행 중입니다' });
+  assert.deepEqual(await claudeBusy(dir, 42, Date.now(), { table: [mcp] }), { busy: false }, 'an MCP server alone is not work');
+  assert.deepEqual(await claudeBusy(dir, 42, Date.now(), { table: [shellOf(51, 7)] }), { busy: false }, 'another process\'s shell is not this one\'s');
+  assert.deepEqual(backgroundShells([shellOf(50, 42), shellOf(51, 42), mcp], 42).map(item => item.pid), [50, 51]);
 });
 
 test('a state that cannot be read is never taken for idle', async () => {
