@@ -29,13 +29,13 @@ export const uncovered = (entry, prs) => {
 const previousTag = (version, git) => {
   const tags = git('tag', '--list', 'v*', '--sort=-creatordate').split('\n').filter(Boolean).filter(tag => tag !== `v${version}`);
   const merged = tags.find(tag => { try { git('merge-base', '--is-ancestor', tag, 'HEAD'); return true; } catch { return false; } });
-  if (!merged) throw new Error('No earlier release tag is an ancestor of HEAD');
-  return merged;
+  return merged ?? null; // the first release has no range to compare
 };
 
 export const check = (version, changelog, git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' })) => {
   const entry = changelog.find(item => item.version === version);
   const since = previousTag(version, git);
+  if (!since) return { since, missing: [] };
   return { since, missing: uncovered(entry, mergedPrs(since, 'HEAD', git)) };
 };
 
@@ -47,5 +47,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     for (const pr of missing) console.error(`  #${pr.number} ${pr.title}`);
     process.exit(1);
   }
-  console.log(`${version}: every PR since ${since} is covered by a note.`);
+  console.log(since ? `${version}: every PR since ${since} is covered by a note.` : `${version}: no earlier release tag, nothing to compare.`);
 }
