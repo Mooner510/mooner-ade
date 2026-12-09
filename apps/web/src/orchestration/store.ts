@@ -40,7 +40,9 @@ export function useOrchestration(enabled: boolean): Snapshot {
 }
 // What waits on the user across every orchestrator: the number on the mode switch.
 // Reports not read yet count too: reading them is what the user is asked to do. A finished task is only marked on its row (not counted).
-export const needsCount = (state: OrchState | null) => (state?.orchestrators ?? []).reduce((sum, item) => sum + (item.archivedAt ? 0 : item.needs + (item.status === 'attention' ? 1 : 0) + (item.unread?.reports ?? 0)), 0);
+// "확인 필요" over every orchestrator, for the mode switch's badge: the screen's own count (topic-nav.ts needOf, `built`) where it has built the board,
+// else the server's (the questions and approvals waiting). Unread reports are not something to decide: they are not counted.
+export const needsCount = (state: OrchState | null, built: Record<string, number> = {}) => (state?.orchestrators ?? []).reduce((sum, item) => sum + (item.archivedAt ? 0 : built[item.id] ?? item.needs + (item.status === 'attention' ? 1 : 0)), 0);
 // A change the user made: the answer is applied by the reload the server's `orch/changed` triggers; this reload covers a window that missed it.
 export const orchCall = <T = any>(action: string, input: object = {}) => api<T>(action, input).finally(() => { void refreshOrchestration(); });
 

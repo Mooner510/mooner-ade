@@ -15,16 +15,17 @@ export const REMOVE = 'orch/task/remove';
 export const purgeTasks = (orchId: string, ids: string[]) => orchCall(REMOVE, { id: orchId, tasks: ids });
 
 // "지우기" with one more question before it happens, in place: removing cannot be undone, so it is never one click. `ids`: what goes (one or all of a list).
-export function PurgeButton({ orch, ids, label = '지우기', title }: { orch: Orchestrator; ids: string[]; label?: string; title?: string }) {
-  const [step, setStep] = useState<'idle' | 'ask' | 'busy'>('idle'), [error, setError] = useState('');
+// `start`: already asking (a card's "…" menu chose 지우기); `onCancel`: what 취소 goes back to then.
+export function PurgeButton({ orch, ids, label = '지우기', start, onCancel }: { orch: Orchestrator; ids: string[]; label?: string; start?: boolean; onCancel?(): void }) {
+  const [step, setStep] = useState<'idle' | 'ask' | 'busy'>(start ? 'ask' : 'idle'), [error, setError] = useState('');
   // A remote device may not call it (the plugin API's request list is frozen): no button rather than one that fails.
   if (!ids.length || !can(REMOVE)) return null;
   const run = () => { setStep('busy'); setError(''); purgeTasks(orch.id, ids).then(() => setStep('idle'), cause => { setError(errorText(cause)); setStep('ask'); }); };
-  if (step === 'idle') return <button type="button" className="tp-btn ghost tp-purge-open" title={title ?? '이 기록을 완전히 지워요. 되돌릴 수 없어요'} onClick={event => { event.stopPropagation(); setStep('ask'); }}>{label}</button>;
+  if (step === 'idle') return <button type="button" className="tp-btn ghost tp-purge-open" onClick={event => { event.stopPropagation(); setStep('ask'); }}>{label}</button>;
   return <span className="tp-purge" role="group" aria-label="지우기 확인" onClick={event => event.stopPropagation()}>
     <span className="tp-purge-q">{ids.length > 1 ? `${ids.length}개를 ` : ''}지우면 보고서도 함께 없어지고 되돌릴 수 없어요. 개요 글과 결정 기록은 남아요.</span>
     <button type="button" className="tp-btn tp-purge-go" disabled={step === 'busy'} onClick={run}>{step === 'busy' ? '지우는 중' : '지우기'}</button>
-    <button type="button" className="tp-btn ghost" disabled={step === 'busy'} onClick={() => { setStep('idle'); setError(''); }}>취소</button>
+    <button type="button" className="tp-btn ghost" disabled={step === 'busy'} onClick={() => { setStep('idle'); setError(''); onCancel?.(); }}>취소</button>
     {error && <span className="tp-purge-err" role="alert">{error}</span>}
   </span>;
 }

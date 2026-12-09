@@ -216,7 +216,7 @@ export function OrchestrationSection({ settings, onChange }: { settings: Setting
       <FolderRows folders={value.devFolders} max={BOUNDS.devFolders} addLabel="폴더 추가" pickTitle="개발 폴더 선택" onChange={devFolders => set({ devFolders, devFoldersSet: true })} report={report} />
     </Group>
     <Group title="지식 저장소">
-      <p className="setting-note">내가 모아 둔 자료 폴더와 그 안을 찾는 명령입니다. 설계·재설계·낯선 분야의 일은 러너가 만들기 전에 여기서 먼저 찾아봅니다. 비워 두면 쓰지 않습니다.</p>
+      <p className="setting-note">내가 모아 둔 자료 폴더와 그 안을 찾는 명령입니다. 설계, 재설계, 낯선 분야의 일은 러너가 만들기 전에 여기서 먼저 찾아봅니다. 비워 두면 쓰지 않습니다.</p>
       <Row title="폴더" hint="자료가 있는 폴더의 절대 경로"><Line label="지식 저장소 폴더" value={value.knowledge.folder} maxLength={1024} placeholder="C:/Users/me/archive" onCommit={folder => set({ knowledge: { ...value.knowledge, folder: folder.trim() } })} /></Row>
       <Row title="찾는 명령" hint="그 폴더에서 실행합니다. 과제를 넣을 자리는 따옴표로 둡니다."><Line label="지식 저장소 찾는 명령" value={value.knowledge.command} maxLength={300} placeholder={"python C:/Users/me/archive/tools/archive.py brief '<과제 한 문장>'"} onCommit={command => set({ knowledge: { ...value.knowledge, command: command.trim() } })} /></Row>
     </Group>

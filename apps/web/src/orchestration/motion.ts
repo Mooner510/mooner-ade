@@ -80,3 +80,33 @@ export function useFlip(box: RefObject<HTMLElement | null>, selector: string) {
     places.current = next;
   });
 }
+
+// Cards of different heights in two columns without the holes a grid row leaves (a short card beside a tall one): each card, in order, goes to the column
+// that ends higher, as in a masonry wall. All cards stay children of one box (a card moved to the other column keeps its state: a reply being typed, a fold),
+// placed by grid line on 1px rows. When the box is one column (narrow), nothing is placed. `gap` is the space between cards in a column.
+export function useLanes(box: RefObject<HTMLElement | null>, selector: string, gap: number) {
+  useLayoutEffect(() => {
+    const root = box.current;
+    if (!root || typeof ResizeObserver === 'undefined') return;
+    let frame = 0;
+    const lay = () => {
+      frame = 0;
+      const items = [...root.querySelectorAll<HTMLElement>(selector)], lanes = getComputedStyle(root).gridTemplateColumns.split(' ').filter(Boolean).length;
+      root.toggleAttribute('data-lanes', lanes > 1);
+      if (lanes < 2) { for (const item of items) { item.style.gridColumn = ''; item.style.gridRow = ''; } return; }
+      const ends = Array<number>(lanes).fill(0);
+      for (const item of items) {
+        const lane = ends.indexOf(Math.min(...ends)), height = Math.max(1, Math.ceil(item.getBoundingClientRect().height));
+        item.style.gridColumn = String(lane + 1);
+        item.style.gridRow = `${ends[lane] + 1} / span ${height}`;
+        ends[lane] += height + gap;
+      }
+    };
+    const again = () => { if (!frame) frame = requestAnimationFrame(lay); };
+    lay();
+    const sizes = new ResizeObserver(again);
+    sizes.observe(root);
+    for (const item of root.querySelectorAll<HTMLElement>(selector)) sizes.observe(item);
+    return () => { sizes.disconnect(); if (frame) cancelAnimationFrame(frame); };
+  });
+}

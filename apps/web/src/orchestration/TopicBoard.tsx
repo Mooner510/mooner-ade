@@ -3,15 +3,16 @@
 // what waits on the user inside it (the first thing on the screen opened as a card, the rest as lines), and its work behind one line that counts it.
 // What belongs to no topic sits above the cards in the same shape. The orchestrator's name, model and settings are not repeated here: the list beside it and the
 // composer below carry them (the 시안 has no head on this screen). Opening a card reads the topic (TopicView.tsx).
-import { memo, useState } from 'react';
+import { memo, useRef, useState } from 'react';
+import { useFlip, useLanes } from './motion';
 import type { Settings } from '../Editor';
 import { Icon } from '../Icon';
 import { can } from '../transport';
 import { money } from './Board';
 import type { InboxApi } from './Inbox';
-import { TurnCard, TurnList } from './Decisions';
+import { TurnCard, TurnList, useFolds, type Folds } from './Decisions';
 import { QueueList, SpendStops } from './QueueList';
-import { Now, ResultLog, SeatChip, StepSection, SwapNote, TopicChips, TopicMark, WorkBar } from './TopicParts';
+import { Now, ResultLog, SeatChip, StepSection, SwapNote, TopicChips, TopicMark, WorkBar, topicTint } from './TopicParts';
 import type { LaterApi, useSeen } from './topics-data';
 import { isTidy, resultLine, resultsOf, seatOf, stepsOf, workAt, type Topic, type Turn } from './topics';
 import { retryBoard, type Board, type Orchestrator } from './store';
@@ -22,44 +23,47 @@ const prefill = (chatId: string, text: string) => window.dispatchEvent(new Custo
 export const nowOf = (topic: Topic) => topic.subs.find(sub => sub.state !== 'done' && sub.line)?.line ?? topic.subs.find(sub => sub.line)?.line ?? topic.subs[0]?.task?.summary;
 
 type Deck = { orch: Orchestrator; board: Board; inbox: InboxApi; later: LaterApi; looked: ReturnType<typeof useSeen>; settings: Settings; onTask(id: string): void; onRunner(id: string): void };
-type CardProps = Deck & { topic: Topic; open: string | null; fallback?: string; pri?: string; onOpenTurn(key: string): void; onOpen(id: string, tab?: string): void };
-const TopicCard = memo(function TopicCard({ topic, open, fallback, pri, onOpenTurn, onOpen, ...deck }: CardProps) {
+type CardProps = Deck & { topic: Topic; folds: Folds; onOpen(id: string, tab?: string): void };
+const TopicCard = memo(function TopicCard({ topic, folds, onOpen, ...deck }: CardProps) {
   const [subs, setSubs] = useState(false), now = nowOf(topic), first = topic.turns.find(turn => !turn.later), seat = seatOf(topic);
   // One piece of work: one list of steps and its results in time order (the new ones are turns above, opened in place; the checked ones a line each below).
   const steps = stepsOf(topic), at = workAt(steps), results = resultsOf(topic), fresh = new Set(topic.fresh.map(task => task.id)), checked = results.filter(result => result.past || !fresh.has(result.task.id));
-  return <section className="tp-blk" data-tier={first ? first.t : undefined} aria-label={topic.title}>
+  return <section className="tp-blk" {...topicTint(topic)} data-flip={topic.id} data-tier={first ? first.t : undefined} aria-label={topic.title}>
     <header className="tp-bh">
-      <button type="button" className="tp-bname" onClick={() => onOpen(topic.id)} title="이 작업 열기"><TopicMark topic={topic} /><span className="tp-bt">{topic.title}</span><Icon name="chevronRight" size={14} /></button>
+      <button type="button" className="tp-bname" onClick={() => onOpen(topic.id)} title="작업 열기"><span className="tp-bt">{topic.title}</span></button>
       <TopicChips topic={topic} />
-      <span className="wk-right">{seat && <button type="button" className="wk-seat-b" title="이 러너의 대화 보기" onClick={() => deck.onRunner(seat.id)}><SeatChip runner={seat} /></button>}{topic.cost > 0 && <span className="tp-gc" title="이 작업의 러너가 쓴 비용">{money(topic.cost)}</span>}</span>
+      <span className="wk-right">{seat && <button type="button" className="wk-seat-b" title="러너 대화 보기" onClick={() => deck.onRunner(seat.id)}><SeatChip runner={seat} /></button>}{topic.cost > 0 && <span className="tp-gc">비용 <b>{money(topic.cost)}</b></span>}</span>
     </header>
     <div className="tp-bb">
       {/* What waits on the user first (a decision, a notice, a new result); how far the work has come after it, in one line. */}
-      <TurnList {...deck} turns={topic.turns} open={open} fallback={fallback} pri={pri} onOpen={onOpenTurn} />
+      <TurnList {...deck} turns={topic.turns} folds={folds} />
       <Now topic={topic} line={now} />
       <SwapNote runner={seat} />
       {(at.total > 0 || checked.length > 0) && <div className="tp-subs"><WorkBar done={at.now?.at ?? at.done} total={at.total} results={checked.length} open={subs} onClick={() => setSubs(value => !value)} />
-        {subs && <div className="wk-open"><ResultLog results={checked} line={result => resultLine(deck.board, result)} render={(result, fold) => <TurnCard {...deck} turn={{ key: `h:${result.key}`, t: 'review', topicId: topic.id, task: result.task, later: false, done: true, past: result.past, ...(result.asked && { asked: result.asked }) }} pri={false} onFold={fold} />} /><StepSection steps={steps} folded /></div>}</div>}
+        {subs && <div className="wk-open"><ResultLog results={checked} line={result => resultLine(deck.board, result)} render={(result, fold) => <TurnCard {...deck} turn={{ key: `h:${result.key}`, t: 'review', topicId: topic.id, task: result.task, later: false, done: true, past: result.past, ...(result.asked && { asked: result.asked }) }} onFold={fold} />} /><StepSection steps={steps} folded /></div>}</div>}
     </div>
   </section>;
 });
 
 // What waits on the user and belongs to no work (an orchestrator's own question, "none" as its task; a request to change the rules or to use a project): it is a card
 // like the others, so no decision floats apart from one. Its band names what it is; the turns inside are the same lines and cards as in a topic.
-const LooseCard = memo(function LooseCard({ turns, open, fallback, pri, onOpen, ...deck }: Deck & { turns: Turn[]; open: string | null; fallback?: string; pri?: string; onOpen(key: string): void }) {
+const LooseCard = memo(function LooseCard({ turns, folds, ...deck }: Deck & { turns: Turn[]; folds: Folds }) {
   const first = turns.find(turn => !turn.later);
-  return <section className="tp-blk tp-loose" data-tier={first ? first.t : undefined} aria-label="오케스트레이터에게 온 질문">
-    <header className="tp-bh"><span className="tp-bname"><span className="tp-mark" aria-hidden="true"><Icon name="chat" size={16} /></span><span className="tp-bt">오케스트레이터에게 온 질문</span></span></header>
-    <div className="tp-bb"><TurnList {...deck} turns={turns} open={open} fallback={fallback} pri={pri} onOpen={onOpen} /></div>
+  return <section className="tp-blk tp-loose" data-flip="loose" data-tier={first ? first.t : undefined} aria-label="오케스트레이터의 질문">
+    <header className="tp-bh"><span className="tp-bname"><Icon name="chat" size={14} /><span className="tp-bt">오케스트레이터의 질문</span></span></header>
+    <div className="tp-bb"><TurnList {...deck} turns={turns} folds={folds} /></div>
   </section>;
 });
 
 type Props = Omit<Deck, 'board'> & { board: Board | null; failure?: string; topics: Topic[]; turns: Turn[]; home: { projectId: string; chatId: string }; onOpen(id: string, tab?: string): void; report(cause: unknown): void };
 export const TopicBoard = memo(function TopicBoard({ orch, board, failure = '', topics, turns, home: _home, onOpen, report, ...deck }: Props) {
-  // One thing open on the whole screen: the first that waits on the user, until the user opens or folds another.
-  const [open, setOpen] = useState<string | null>(null);
-  const awake = turns.filter(turn => !turn.later), fallback = awake[0]?.key, pri = (awake.find(turn => turn.t === 'ask') ?? awake[0])?.key;
-  const loose = turns.filter(turn => turn.topicId === null);
+  // Everything that waits is open as a card at once (Decisions.tsx useFolds): nothing to click before reading what is asked. A card never swaps under the
+  // user's eyes: only the user folds one, and an answer removes it.
+  const folds = useFolds(), loose = turns.filter(turn => turn.topicId === null), blocks = useRef<HTMLDivElement>(null);
+  // A topic card that moves (another comes first, one is answered and settles) glides to its new place (motion.ts).
+  // Wide, the cards stand in two columns like a wall (no hole under a short card beside a tall one); placed before they glide, so the glide reads the new place.
+  useLanes(blocks, '.tp-blocks > [data-flip]', 10);
+  useFlip(blocks, '.tp-blocks > [data-flip]');
   const empty = Boolean(board) && !topics.length && !board!.queue.length && !board!.stops.length && !turns.length;
   const tidy = topics.filter(isTidy), live = topics.filter(topic => !isTidy(topic));
   return <div className="orch-dash tp-board" aria-label="작업">
@@ -70,12 +74,12 @@ export const TopicBoard = memo(function TopicBoard({ orch, board, failure = '', 
       <ol>
         <li><Icon name="chat" size={14} /><span>아래 입력창에 할 일을 적으면 오케스트레이터가 작업으로 나눠 러너에게 맡겨요</span></li>
         <li><Icon name="hub" size={14} /><span>러너(작업을 맡은 AI 채팅)가 프로젝트에서 일하고, 작업마다 진행 상황이 카드에 보여요</span></li>
-        <li><Icon name="bell" size={14} /><span>내가 정할 것이 있으면 카드 맨 위로 올라오고, 입력창 바로 위에 개수가 보여요</span></li>
+        <li><Icon name="bell" size={14} /><span>내가 확인할 것이 있으면 카드 맨 위로 올라오고, 입력창 바로 위에 개수가 보여요</span></li>
       </ol>
       {can('chat/send') && <div className="orch-examples" aria-label="이렇게 시작해 보세요"><small>이렇게 시작해 보세요</small>{EXAMPLES.map(text => <button type="button" key={text} onClick={() => prefill(orch.chatId, text)}>{text.replace(/: $/, '')}</button>)}</div>}
     </div>}
-    {board && (loose.length > 0 || live.length > 0) && <div className="tp-blocks">{loose.length > 0 && <LooseCard {...deck} orch={orch} board={board} turns={loose} open={open} fallback={fallback} pri={pri} onOpen={setOpen} />}{live.map(topic => <TopicCard key={topic.id} {...deck} orch={orch} board={board} topic={topic} open={open} fallback={fallback} pri={pri} onOpenTurn={setOpen} onOpen={onOpen} />)}</div>}
-    {board && tidy.length > 0 && <details className="tp-sec tp-checked tp-tidy" aria-label="끝난 작업"><summary><h3>끝난 작업 <small>{tidy.length}개 · 지워지지 않아요. 눌러서 다시 열 수 있어요</small></h3></summary>
-      <ul className="tp-tidy-list">{tidy.map(topic => <li key={topic.id}><button type="button" className="tp-tidy-row" title="이 작업 열기" onClick={() => onOpen(topic.id)}><TopicMark topic={topic} /><span className="tp-bt">{topic.title}</span>{topic.cost > 0 && <span className="tp-gc">{money(topic.cost)}</span>}<Icon name="chevronRight" size={14} /></button></li>)}</ul></details>}
+    {board && (loose.length > 0 || live.length > 0) && <div ref={blocks} className="tp-blocks">{loose.length > 0 && <LooseCard {...deck} orch={orch} board={board} turns={loose} folds={folds} />}{live.map(topic => <TopicCard key={topic.id} {...deck} orch={orch} board={board} topic={topic} folds={folds} onOpen={onOpen} />)}</div>}
+    {board && tidy.length > 0 && <details className="tp-sec tp-checked tp-tidy" aria-label="끝난 작업"><summary><h3>끝난 작업 <small>{tidy.length}</small></h3></summary>
+      <ul className="tp-tidy-list">{tidy.map(topic => <li key={topic.id}><button type="button" className="tp-tidy-row" onClick={() => onOpen(topic.id)}><TopicMark topic={topic} /><span className="tp-bt">{topic.title}</span>{topic.cost > 0 && <span className="tp-gc"><b>{money(topic.cost)}</b></span>}</button></li>)}</ul></details>}
   </div>;
 });
