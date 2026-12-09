@@ -43,6 +43,39 @@ test('an idle status with the CLI\'s Bash shell still alive under it is a backgr
   assert.deepEqual(backgroundShells([shellOf(50, 42), shellOf(51, 42), mcp], 42).map(item => item.pid), [50, 51]);
 });
 
+// What the Windows reader (process-table.js) lists under the CLI: Git Bash from the Bash tool, PowerShell from the PowerShell tool, an MCP server through cmd.
+const gitBash = (pid, ppid, snapshot = true) => ({ pid, ppid, command: `"C:\\Program Files\\Git\\bin\\bash.exe" -c ${snapshot ? 'source /c/Users/me/.claude/shell-snapshots/snapshot-bash-1796783704325-ab12cd.sh 2>/dev/null || true && ' : ''}eval 'sleep 600' && pwd -P >| /tmp/claude-b519-cwd` });
+const powershell = (pid, ppid) => ({ pid, ppid, command: '"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -NonInteractive -Command Start-Sleep 600' });
+const cmdMcp = { pid: 91, ppid: 42, command: 'C:\\Windows\\System32\\cmd.exe /c npx -y some-mcp-server' };
+
+test('Windows: Git Bash of the Bash tool counts with or without a snapshot, and so does PowerShell directly under the CLI', async () => {
+  const dir = await config({ pid: 42, status: 'idle' });
+  const busy = { busy: true, kind: 'background', detail: '백그라운드 셸이 실행 중입니다' };
+  assert.deepEqual(await claudeBusy(dir, 42, Date.now(), { platform: 'win32', table: [gitBash(50, 42), cmdMcp] }), busy);
+  assert.deepEqual(await claudeBusy(dir, 42, Date.now(), { platform: 'win32', table: [gitBash(50, 42, false), cmdMcp] }), busy, 'no snapshot: the cwd file still marks it');
+  assert.deepEqual(await claudeBusy(dir, 42, Date.now(), { platform: 'win32', table: [powershell(52, 42), cmdMcp] }), busy);
+  assert.deepEqual(await claudeBusy(dir, 42, Date.now(), { platform: 'win32', table: [cmdMcp] }), { busy: false }, 'cmd /c of an MCP server is not work');
+  assert.deepEqual(await claudeBusy(dir, 42, Date.now(), { platform: 'win32', table: [powershell(52, 7), gitBash(53, 7)] }), { busy: false }, 'under another process');
+});
+
+test('PowerShell is a task only on Windows; elsewhere a process of that name is left alone', async () => {
+  assert.equal(backgroundShells([powershell(52, 42)], 42, 'darwin').length, 0);
+  assert.equal(backgroundShells([powershell(52, 42)], 42, 'win32').length, 1);
+  assert.equal(backgroundShells([{ pid: 60, ppid: 42, command: 'pwsh' }, { pid: 61, ppid: 42, command: '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -c x' }], 42, 'win32').length, 2);
+  assert.equal(backgroundShells([{ pid: 62, ppid: 42, command: 'C:\\tools\\powershell-helper.exe' }], 42, 'win32').length, 0, 'the program name must be exactly PowerShell');
+});
+
+test('an idle status is not trusted when the process list cannot be read', async () => {
+  const dir = await config({ pid: 42, status: 'idle' });
+  for (const read of [async () => null, async () => { throw new Error('powershell is blocked'); }]) {
+    const result = await claudeBusy(dir, 42, Date.now(), { read });
+    assert.equal(result.busy, true);
+    assert.equal(result.kind, 'unknown');
+    assert.ok(result.detail);
+  }
+  assert.deepEqual(await claudeBusy(dir, 42, Date.now(), { read: async pid => [shellOf(50, pid)] }), { busy: true, kind: 'background', detail: '백그라운드 셸이 실행 중입니다' }, 'the reader is asked for this pid');
+});
+
 test('a state that cannot be read is never taken for idle', async () => {
   for (const dir of [await config(null), await config({ pid: 43, status: 'idle' }), await config({ pid: 42 }), await config({ pid: 42, status: 'sleeping' })]) {
     const result = await claudeBusy(dir, 42);
