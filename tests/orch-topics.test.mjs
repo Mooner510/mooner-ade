@@ -7,11 +7,12 @@ const task = (id, status, more = {}) => ({ id, title: `일 ${id}`, status, steps
 const runner = (id, more = {}) => ({ id, title: `러너 ${id}`, task: '', state: 'live', status: 'idle', agent: 'claude', model: null, effort: null, projectId: 'p', chatId: id, root: '/r', cwd: '/r', turns: 0, costUsd: 1, startedAt: T, ...more });
 const board = (tasks, runners = []) => ({ id: 'o', rev: 1, tasks, runners, reports: [], projects: [], claims: [], stops: [], queue: [], decisions: [], totals: { costUsd: 0, turns: 0 } });
 
-test('한 줄 일의 상태: 사용자를 기다리는 것이 먼저, 그다음 문제, 진행, 대기, 끝남', () => {
+test('한 줄 일의 상태: 사용자를 기다리는 것이 먼저, 그다음 진행, 대기, 끝남(문제라는 상태는 없다)', () => {
   assert.equal(subState(task('a', 'active'), [runner('r', { approvals: 1, status: 'working' })]), 'ask');
   assert.equal(subState(task('a', 'active'), [runner('r')], 1), 'ask');
-  assert.equal(subState(task('a', 'failed'), []), 'problem');
-  assert.equal(subState(task('a', 'active'), [runner('r', { report: { status: 'blocked', summary: '', at: 1 } })]), 'problem');
+  // a task that failed is closed (a result that says it failed); a runner that reported a stop is still in progress until its orchestrator or ADE's stuck check moves it
+  assert.equal(subState(task('a', 'failed'), []), 'done');
+  assert.equal(subState(task('a', 'active'), [runner('r', { report: { status: 'blocked', summary: '', at: 1 } })]), 'work');
   assert.equal(subState(task('a', 'active'), [runner('r', { status: 'working' })]), 'work');
   assert.equal(subState(task('a', 'waiting'), []), 'wait');
   assert.equal(subState(task('a', 'active'), [runner('r')]), 'wait');
@@ -24,22 +25,22 @@ test('한 줄 일의 상태: 사용자를 기다리는 것이 먼저, 그다음 
   assert.equal(subState(task('a', 'done', { blockedOn: { kind: 'user_decision', what: '어느 쪽?', since: T } }), []), 'done');
 });
 
-test('이유가 있는 대기는 러너가 막힘으로 보고해도 문제가 아니라 대기다', () => {
+test('이유가 있는 대기는 러너가 막힘으로 보고해도 대기다. 이유 없는 멈춤은 진행 중이다', () => {
   const blocked = { report: { status: 'blocked', summary: '', at: 1 } };
-  // waiting for the user is the user's turn ('ask'); the other stated reasons are plain waits. Neither is a problem.
+  // waiting for the user is the user's turn ('ask'); the other stated reasons are plain waits. Neither is trouble.
   for (const [kind, state] of [['user_decision', 'ask'], ['user_action', 'ask'], ['until_time', 'wait'], ['external', 'wait']]) {
     assert.equal(subState(task('a', 'waiting', { blockedOn: { kind, what: 'x', since: T } }), [runner('r', blocked)]), state, kind);
   }
-  assert.equal(subState(task('a', 'waiting', { blockedOn: { kind: 'error', what: 'x', since: T } }), [runner('r', blocked)]), 'problem');
-  assert.equal(subState(task('a', 'waiting'), [runner('r', blocked)]), 'problem');
-  assert.equal(subState(task('a', 'waiting', { blockedOn: { kind: 'external', what: 'x', since: T } }), [runner('r', { report: { status: 'failed', summary: '', at: 1 } })]), 'problem');
+  assert.equal(subState(task('a', 'waiting', { blockedOn: { kind: 'error', what: 'x', since: T } }), [runner('r', blocked)]), 'work');
+  assert.equal(subState(task('a', 'waiting'), [runner('r', blocked)]), 'work');
+  assert.equal(subState(task('a', 'waiting', { blockedOn: { kind: 'external', what: 'x', since: T } }), [runner('r', { report: { status: 'failed', summary: '', at: 1 } })]), 'work');
 });
 
 test('주제 기록이 없으면 일 하나가 대주제 하나이고, 우선순위 순서로 줄 세운다', () => {
   const tasks = [task('done', 'done', { closedAt: T + 5 }), task('work', 'active', { runnerIds: ['rw'] }), task('ask', 'active', { runnerIds: ['ra'] }), task('bad', 'failed'), task('wait', 'waiting')];
   const topics = buildTopics(board(tasks, [runner('rw', { status: 'working' }), runner('ra', { asked: '병합할까요?' })]), [], { base: T + 10 });
-  assert.deepEqual(topics.map(topic => topic.title), ['일 ask', '일 bad', '일 work', '일 wait', '일 done']);
-  assert.deepEqual(topics.map(topic => topic.rank), [0, 1, 3, 4, 5]);
+  assert.deepEqual(topics.map(topic => topic.title), ['일 ask', '일 work', '일 wait', '일 done', '일 bad']); // a failed task is closed work: 끝남, not a state of its own
+  assert.deepEqual(topics.map(topic => topic.rank), [0, 3, 4, 5, 5]);
   // every piece of work is the same kind of topic: nothing marks the ones not grouped yet, and a finished one stays a card like the rest
   assert.ok(topics.every(topic => !('derived' in topic) && !('closed' in topic)));
 });
@@ -131,7 +132,7 @@ test('내 차례는 서버가 알려 준 대주제, 없으면 그 일, 그 러�
     { id: 'q1', runnerId: 'r1', at: T + 5 }, { id: 'q2', runnerId: null, taskId: 'b', at: T + 1 }, { id: 'q3', runnerId: null, at: T }, { id: 'n1', kind: 'notice', runnerId: 'r1', at: T }
   ], [{ id: 'v1', runnerId: 'r1' }]);
   assert.deepEqual(turns.map(turn => [turn.key, turn.t, turn.topicId]), [
-    ['a:q3', 'ask', null], ['a:q2', 'ask', 't:b'], ['a:q1', 'ask', 'k1'], ['v:v1', 'ask', 'k1'], ['a:n1', 'problem', 'k1']
+    ['a:q3', 'ask', null], ['a:q2', 'ask', 't:b'], ['a:q1', 'ask', 'k1'], ['v:v1', 'ask', 'k1'], ['a:n1', 'notice', 'k1']
   ]);
 });
 
@@ -141,8 +142,10 @@ test('카드의 숫자와 순서는 그 안의 내 차례에서 온다: 나중�
   const asks = [{ id: 'q1', runnerId: 'r1', at: T + 2 }];
   const now = withTurns(topics, buildTurns(topics, asks, []));
   assert.deepEqual(now.map(topic => topic.id), ['t:a', 't:b', 't:c', 't:d']);
-  assert.deepEqual(now.map(topic => [topic.asks, topic.problems, topic.turns.length]), [[1, 0, 1], [0, 1, 1], [0, 0, 1], [0, 0, 0]]);
-  // a finished task the user has not checked is a card of 내 차례 that opens in place, after the decisions and problems, until it is checked
+  assert.deepEqual(now.map(topic => [topic.asks, topic.notices, topic.turns.length]), [[1, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 0]]);
+  // a task that failed is a result like any other: unchecked, it is a card that says it failed
+  assert.deepEqual(now.find(topic => topic.id === 't:b').turns.map(turn => [turn.t, turn.key, turn.task.status]), [['review', 'r:b', 'failed']]);
+  // a finished task the user has not checked is a card of 내 차례 that opens in place, after the decisions and notices, until it is checked
   assert.equal(now.find(topic => topic.id === 't:c').fresh.length, 1);
   assert.deepEqual(now.find(topic => topic.id === 't:c').turns.map(turn => [turn.t, turn.key]), [['review', 'r:c']]);
   const later = buildTurns(topics, asks, [], new Set(['a:q1']));
@@ -187,12 +190,12 @@ test('행이 열지 않고 말하는 것: 지금 단계, 결과 한 줄, 확인�
   assert.deepEqual(resultCounts({}), [], 'written before: nobody said, so nothing is claimed');
 });
 
-test('닫힌 일은 그 러너가 다음 일을 하거나 물어도 닫힌 그대로다: 끝남은 끝남, 실패는 문제', () => {
+test('닫힌 일은 그 러너가 다음 일을 하거나 물어도 닫힌 그대로다: 끝남은 끝남, 실패도 끝남', () => {
   // A runner moved to another task can stay listed on the old one: its new work and question belong to the new line.
   assert.equal(subState(task('a', 'done'), [runner('r', { status: 'working' })]), 'done');
   assert.equal(subState(task('a', 'done'), [runner('r', { approvals: 1 })], 1), 'done');
   assert.equal(subState(task('a', 'cancelled'), [runner('r', { status: 'working' })]), 'done');
-  assert.equal(subState(task('a', 'failed'), [runner('r', { status: 'working' })]), 'problem');
+  assert.equal(subState(task('a', 'failed'), [runner('r', { status: 'working' })]), 'done');
   // Open, nobody on it: a wait (the row says 맡은 러너가 없어요), never 진행 중.
   assert.equal(subState(task('a', 'active'), []), 'wait');
 });

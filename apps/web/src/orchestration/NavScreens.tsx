@@ -16,7 +16,7 @@ import './nav.css';
 const day = (at: number) => new Date(at).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const windowWord = (rule: WindowRule) => rule.window === 'session' ? '5시간' : '주간';
 // A topic's state in words, as the sidebar and the cards say it; one with nothing going on reads "모두 끝남" (the 시안), or "대기" when its work only waits.
-export const TopicState = ({ topic }: { topic: Topic }) => topic.counts.ask || topic.counts.problem || topic.fresh.length || topic.counts.work
+export const TopicState = ({ topic }: { topic: Topic }) => topic.counts.ask || topic.notices || topic.fresh.length || topic.counts.work
   ? <TopicChips topic={topic} /> : <span className="tp-chips">{topic.counts.wait ? <StateWord state="wait" count={topic.counts.wait} /> : <span className="tp-state" data-state="done"><Dot kind="done" size={14} />모두 끝남</span>}</span>;
 
 const Head = ({ title, sub, onBack, children }: { title: string; sub?: string; onBack(): void; children?: React.ReactNode }) => <header className="nav-head">

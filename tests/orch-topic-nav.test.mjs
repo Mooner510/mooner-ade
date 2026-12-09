@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { go, goResult, goTab, needOf, publishFacts, screenOf } from '../apps/web/src/orchestration/topic-nav.ts';
 
-const topic = (id, more = {}) => ({ id, title: id, asks: 0, problems: 0, fresh: [], ...more });
+const topic = (id, more = {}) => ({ id, title: id, asks: 0, notices: 0, fresh: [], ...more });
 
-test('내 차례: 질문(받은 카드와 묻는 줄 중 많은 쪽) + 문제 + 새 결과 + 멈춘 비용 규칙', () => {
-  const topics = [topic('a', { asks: 1, fresh: [{}] }), topic('b', { problems: 2 }), topic('c')];
+test('내 차례: 질문(받은 카드와 묻는 줄 중 많은 쪽) + 알림 + 새 결과 + 멈춘 비용 규칙', () => {
+  const topics = [topic('a', { asks: 1, fresh: [{}] }), topic('b', { notices: 2 }), topic('c')];
   // A result not checked yet is the user's to look at: it counts, as it did before PR #520 took it out.
   assert.equal(needOf(topics, 0, 0), 1 + 2 + 1);
   assert.equal(needOf(topics, 3, 0), 3 + 2 + 1);
