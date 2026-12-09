@@ -16,6 +16,7 @@ import { Icon, IconButton } from '../Icon';
 import { EffortSelect, fitEffort, ModelSelect, type AgentModels } from '../ModelSelect';
 import { Advanced, Group, Row } from '../settings-rows';
 import { Dropdown, Modal } from '../views';
+import { KEEP_CHOICES, KEEP_DEFAULT, keepWord } from './Closed';
 import { LTR } from './digest';
 import { RulesGroup } from './Rules';
 import type { ContextMode, FinishPolicy, OrchestrationSettings } from './settings';
@@ -297,6 +298,10 @@ export function OrchConfigDialog({ orch, defaults, onClose }: { orch: Orchestrat
       </Group>
       {own('commit', '마무리', value => <FinishRows value={value as OrchestrationSettings['commit']} onChange={commit => save({ commit })} />)}
       {own('runners', '러너', value => <RunnerRows value={value as OrchestrationSettings['runners']} onChange={runners => save({ runners })} />)}
+      <Group title="끝난 작업">
+        <Row title="끝난 작업을 지우기까지" hint="끝난 작업은 보드에서 바로 접힌 곳으로 가고, 이 기간이 지나면 저절로 완전히 지워집니다. 그 전에는 보드의 '끝난 작업'에서 직접 지울 수 있습니다.">
+          <Pick label="끝난 작업을 지우기까지" value={String(config.closedDays ?? KEEP_DEFAULT)} options={KEEP_CHOICES.map(days => ({ value: String(days), label: keepWord(days) }))} onChange={days => save({ closedDays: Number(days) })} /></Row>
+      </Group>
       <Group title="사용 한도">
         <p className="setting-note">이 오케스트레이터와 러너 전체에 겁니다. 닿으면 러너가 멈추고 알려 줍니다.</p>
         <LimitRows value={config.limit} onChange={limit => save({ limit })} />

@@ -9,7 +9,7 @@ import { Icon } from '../Icon';
 import { can } from '../transport';
 import { money } from './Board';
 import type { InboxApi } from './Inbox';
-import { TurnList } from './Decisions';
+import { Dot, TurnList } from './Decisions';
 import { QueueList, SpendStops } from './QueueList';
 import { Now, SubSum, TaskGroups, TopicChips, TopicMark } from './TopicParts';
 import type { LaterApi, useSeen } from './topics-data';
@@ -18,7 +18,7 @@ import { retryBoard, type Board, type Orchestrator } from './store';
 
 const EXAMPLES = ['이 프로젝트가 어떻게 돌아가는지 설명해 줘', '버그를 찾아서 고쳐 줘: ', '테스트가 부족한 곳에 테스트를 추가해 줘', 'README를 처음 보는 사람도 알 수 있게 정리해 줘'];
 const prefill = (chatId: string, text: string) => window.dispatchEvent(new CustomEvent('ade:ui-prefill', { detail: { chatId, text, replace: true } }));
-const TIERS = ['ask', 'problem', 'review'];
+const TIERS = ['ask', 'problem'];
 // What a topic is doing now, in one line: the newest word of its work still going, else of any.
 export const nowOf = (topic: Topic) => topic.subs.find(sub => sub.state !== 'done' && sub.line)?.line ?? topic.subs.find(sub => sub.line)?.line ?? topic.subs[0]?.task?.summary;
 
@@ -35,6 +35,7 @@ const TopicCard = memo(function TopicCard({ topic, open, fallback, pri, onOpenTu
     <div className="tp-bb">
       <Now topic={topic} line={now} />
       <TurnList {...deck} turns={topic.turns} open={open} fallback={fallback} pri={pri} onOpen={onOpenTurn} />
+      {topic.fresh.length > 0 && <button type="button" className="tp-newres" title="끝난 일의 결과를 보러 가요. 카드로 뜨지 않으니 여기서 알려요" onClick={() => onOpen(topic.id, 'rs')}><Dot kind="done" size={14} />새 결과 {topic.fresh.length}개 보기<Icon name="chevronRight" size={12} /></button>}
       {topic.subs.length > 0 && <div className="tp-subs"><SubSum topic={topic} open={subs} onClick={() => setSubs(value => !value)} />{subs && <TaskGroups orch={deck.orch} topic={topic} onTask={deck.onTask} onRunner={deck.onRunner} />}</div>}
     </div>
   </section>;

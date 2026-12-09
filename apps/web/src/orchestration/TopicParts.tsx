@@ -6,6 +6,7 @@ import { memo, useState } from 'react';
 import { Icon } from '../Icon';
 import { ModelTag, money } from './Board';
 import { Dot, say } from './Decisions';
+import { PurgeButton } from './Closed';
 import { markOf, type Sub, type SubState, type Topic } from './topics';
 import type { BoardRunner, Orchestrator } from './store';
 
@@ -72,12 +73,12 @@ const facts = (sub: Sub) => {
 };
 
 // One line of work. `detail`: the topic's 작업 tab, where a line opens in place to say more.
-export const TaskRow = memo(function TaskRow({ orch, sub, detail, onTask, onRunner, onTurn }: { orch: Orchestrator; sub: Sub; detail?: boolean; onTask(id: string): void; onRunner(id: string): void; onTurn?(): void }) {
+export const TaskRow = memo(function TaskRow({ orch, sub, detail, fresh, onTask, onRunner, onTurn }: { orch: Orchestrator; sub: Sub; detail?: boolean; fresh?: boolean; onTask(id: string): void; onRunner(id: string): void; onTurn?(): void }) {
   const [open, setOpen] = useState(false), why = whyOf(sub), live = sub.runners.filter(runner => runner.state !== 'archived' || sub.state !== 'done');
-  const main = <span className="tp-j-main"><b className="tp-j-name">{sub.title}</b>{why && <span className="tp-j-now">{why}</span>}</span>;
+  const main = <span className="tp-j-main"><b className="tp-j-name">{sub.title}{fresh && <em className="tp-new">새 결과</em>}</b>{why && <span className="tp-j-now">{why}</span>}</span>;
   const runners = live.length > 0 && <span className="tp-runners">{live.map(runner => <RunnerLine key={runner.id} runner={runner} onRunner={onRunner} />)}</span>;
   if (!detail) return <li className="tp-tr" data-st={sub.state}><Dot kind={DOTS[sub.state]} size={16} /><span className="tp-tr-body">{main}{runners}</span>
-    {sub.task && sub.state === 'done' && <button type="button" className="tp-tr-res" onClick={() => onTask(sub.task!.id)}>결과 보기</button>}</li>;
+    {sub.task && sub.state === 'done' && <span className="tp-tr-acts"><button type="button" className="tp-tr-res" onClick={() => onTask(sub.task!.id)}>결과 보기</button><PurgeButton orch={orch} ids={[sub.task.id]} /></span>}</li>;
   const last = sub.runners[0]?.lastLine;
   return <li className="tp-tr tp-jrow" data-st={sub.state} data-open={open || undefined}>
     <button type="button" className="tp-jhead" aria-expanded={open} onClick={() => setOpen(value => !value)}><Dot kind={DOTS[sub.state]} size={16} />{main}<span className="tp-j-meta">{sub.runners[0]?.model ? `${sub.runners[0].model} · ` : ''}{money(sub.cost)}</span><Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} /></button>
@@ -87,30 +88,29 @@ export const TaskRow = memo(function TaskRow({ orch, sub, detail, onTask, onRunn
       {/* The decision itself lives in its card (내 차례): this only points at it, never repeats it as text. */}
       {sub.state === 'ask' && <p>내 결정을 기다려요{onTurn && <> <button type="button" className="tp-btn rec" onClick={onTurn}>결정 카드로 가기</button></>}</p>}
       {facts(sub)}
-      <div className="tp-dec-acts"><button type="button" className="tp-btn" onClick={() => say(orch, `「${sub.title}」 `)}>이 일에 대해 말하기</button>{sub.task && <button type="button" className="tp-btn ghost" onClick={() => onTask(sub.task!.id)}>일 자세히</button>}</div>
+      <div className="tp-dec-acts"><button type="button" className="tp-btn" onClick={() => say(orch, `「${sub.title}」 `)}>이 일에 대해 말하기</button>{sub.task && <button type="button" className="tp-btn ghost" onClick={() => onTask(sub.task!.id)}>일 자세히</button>}{sub.task && sub.state === 'done' && <PurgeButton orch={orch} ids={[sub.task.id]} />}</div>
     </div>}
   </li>;
 });
 
-// A topic's work grouped by state. On a card the finished ones fold into one line that names them; in the 작업 tab every group is open.
+// A topic's work grouped by state. What is still going on is open; finished work is out of sight in one folded place ("끝난 작업"), told only by its count and
+// the quiet "새 결과" on the ones not looked at yet. Opened, it lists them (each: its result, saying something about it, removing it) and can remove them all.
 export const TaskGroups = memo(function TaskGroups({ orch, topic, detail, onTask, onRunner, onTurn }: { orch: Orchestrator; topic: Topic; detail?: boolean; onTask(id: string): void; onRunner(id: string): void; onTurn?(): void }) {
-  const [doneOpen, setDoneOpen] = useState(false), [checkedOpen, setCheckedOpen] = useState(false);
+  const [doneOpen, setDoneOpen] = useState(false);
   const by = (state: SubState) => topic.subs.filter(sub => sub.state === state), asks = by('ask'), waits = by('wait'), done = by('done');
   const head = (state: SubState, count: number, tail?: string) => <h4 className="tp-tg-h" data-st={state}><Dot kind={DOTS[state]} size={14} /><span>{WORD[state]}</span><b>{count}</b>{tail && <small>{tail}</small>}</h4>;
-  const rows = (list: Sub[]) => <ul className="tp-tg-l">{list.map(sub => <TaskRow key={sub.key} orch={orch} sub={sub} detail={detail} onTask={onTask} onRunner={onRunner} onTurn={onTurn} />)}</ul>;
+  const rows = (list: Sub[], isFresh?: Set<string>) => <ul className="tp-tg-l">{list.map(sub => <TaskRow key={sub.key} orch={orch} sub={sub} detail={detail} fresh={Boolean(sub.task && isFresh?.has(sub.task.id))} onTask={onTask} onRunner={onRunner} onTurn={onTurn} />)}</ul>;
   if (!topic.subs.length) return <p className="tp-calm">하위 작업이 아직 없어요.</p>;
-  const shown = detail || doneOpen;
-  // Finished work is told apart by whether the user has looked at its result: not yet looked (still to check) stays open, checked ones fold into their own line.
-  const fresh = new Set(topic.fresh.map(task => task.id)), unchecked = done.filter(sub => sub.task && fresh.has(sub.task.id)), checked = done.filter(sub => !unchecked.includes(sub));
+  const fresh = new Set(topic.fresh.map(task => task.id)), news = done.filter(sub => sub.task && fresh.has(sub.task.id)).length;
+  const open = by('problem').length + by('work').length + asks.length + waits.length;
   return <div className="tp-tg">
     {by('problem').length > 0 && <div className="tp-tg-g">{head('problem', by('problem').length)}{rows(by('problem'))}</div>}
     {by('work').length > 0 && <div className="tp-tg-g">{head('work', by('work').length)}{rows(by('work'))}</div>}
     {asks.length + waits.length > 0 && <div className="tp-tg-g">{head('wait', asks.length + waits.length, asks.length ? `내 결정 ${asks.length}개 포함` : undefined)}{rows([...asks, ...waits])}</div>}
-    {done.length > 0 && <div className="tp-tg-g">
-      {detail ? head('done', unchecked.length || !checked.length ? unchecked.length || done.length : 0, unchecked.length && checked.length ? '확인 전' : undefined) : <button type="button" className="tp-tg-fold" aria-expanded={doneOpen} onClick={() => setDoneOpen(value => !value)}><Dot kind="done" size={14} /><span>끝남</span><b>{done.length}</b>{!doneOpen && <span className="tp-tg-names">{done.map(sub => sub.title).join(', ')}</span>}<Icon name={doneOpen ? 'chevronDown' : 'chevronRight'} size={12} /></button>}
-      {detail ? <>{unchecked.length > 0 && rows(unchecked)}{checked.length > 0 && <>
-        <button type="button" className="tp-tg-fold" aria-expanded={checkedOpen} onClick={() => setCheckedOpen(value => !value)}><Dot kind="done" size={14} /><span>확인함</span><b>{checked.length}</b>{!checkedOpen && <span className="tp-tg-names">{checked.map(sub => sub.title).join(', ')}</span>}<Icon name={checkedOpen ? 'chevronDown' : 'chevronRight'} size={12} /></button>
-        {checkedOpen && rows(checked)}</>}</> : shown && rows(done)}
+    {!open && done.length > 0 && <p className="tp-calm">진행 중이거나 기다리는 일은 없어요.</p>}
+    {done.length > 0 && <div className="tp-tg-g tp-closed">
+      <button type="button" className="tp-tg-fold" aria-expanded={doneOpen} onClick={() => setDoneOpen(value => !value)}><Dot kind="done" size={14} /><span>끝난 작업</span><b>{done.length}</b>{news > 0 && <em className="tp-new">새 결과 {news}</em>}{!doneOpen && <span className="tp-tg-names">{done.map(sub => sub.title).join(', ')}</span>}<Icon name={doneOpen ? 'chevronDown' : 'chevronRight'} size={12} /></button>
+      {doneOpen && <>{rows(done, fresh)}<div className="tp-closed-foot"><small>일정 기간이 지나면 저절로 지워져요. 먼저 지우려면 하나씩, 또는 한꺼번에 지워요.</small><PurgeButton orch={orch} ids={done.flatMap(sub => sub.task ? [sub.task.id] : [])} label="끝난 작업 모두 지우기" /></div></>}
     </div>}
   </div>;
 });

@@ -141,7 +141,10 @@ test('카드의 숫자와 순서는 그 안의 내 차례에서 온다: 나중�
   const asks = [{ id: 'q1', runnerId: 'r1', at: T + 2 }];
   const now = withTurns(topics, buildTurns(topics, asks, []));
   assert.deepEqual(now.map(topic => topic.id), ['t:a', 't:b', 't:c', 't:d']);
-  assert.deepEqual(now.map(topic => [topic.asks, topic.problems, topic.turns.length]), [[1, 0, 1], [0, 1, 1], [0, 0, 1], [0, 0, 0]]);
+  assert.deepEqual(now.map(topic => [topic.asks, topic.problems, topic.turns.length]), [[1, 0, 1], [0, 1, 1], [0, 0, 0], [0, 0, 0]]);
+  // a finished task the user has not looked at is no card of 내 차례: the topic only says "새 결과" (fresh) and keeps its place above the running ones
+  assert.equal(now.find(topic => topic.id === 't:c').fresh.length, 1);
+  assert.equal(now.some(topic => topic.turns.some(turn => turn.t === 'review')), false);
   const later = buildTurns(topics, asks, [], new Set(['a:q1']));
   assert.equal(later.at(-1).key, 'a:q1');
   assert.equal(later.at(-1).later, true);

@@ -9,6 +9,8 @@ import type { ChatAgent } from '../api';
 export type OrchConfig = {
   access: 'auto' | 'manual'; projects: string[]; adeChats: 'coordinate' | 'delegate';
   commit?: { policy: FinishPolicy; prBase: string; note: string }; model?: OrchestrationSettings['model']; runners?: OrchestrationSettings['runners']; compact?: OrchestrationSettings['compact']; limit?: GroupLimit;
+  // Days finished work is kept before it is removed for good (0: never by itself). Not set: the server's default (Closed.tsx KEEP_DEFAULT).
+  closedDays?: number;
 };
 // What an orchestrator and its runners may spend (orchestration/limits.js): the kinds of rule a single chat has, for everything and per account ('<agent>:<account>').
 export type WindowRule = { window: 'session' | 'weekly'; percent: number };
