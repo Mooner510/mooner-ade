@@ -104,6 +104,9 @@ test('끝난 일은 본 뒤에 끝났거나 하나씩 확인했다고 하면 새
   assert.equal(buildTopics(board(tasks), [], { base: T }).at(0).fresh.length, 1);
   assert.equal(buildTopics(board(tasks), [], { base: T + 60 }).at(0).fresh.length, 0);
   assert.equal(buildTopics(board(tasks), [], { base: T, acked: new Set(['a']) }).at(0).fresh.length, 0);
+  // A checked result can be opened again: it is new once more, until it is checked again; and a result answered about, asked for again, comes back the same way.
+  assert.equal(buildTopics(board(tasks), [], { base: T + 60, reopened: new Set(['a']) }).at(0).fresh.length, 1);
+  assert.equal(buildTopics(board(tasks), [], { base: T, acked: new Set(['a']), reopened: new Set(['a']) }).at(0).fresh.length, 0, 'acked wins until unack removes it');
 });
 
 test('내 차례는 서버가 알려 준 대주제, 없으면 그 일, 그 러너의 대주제 카드 안에 놓이고, 어디에도 없으면 카드 위에 놓인다', () => {

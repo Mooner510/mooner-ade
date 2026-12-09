@@ -35,7 +35,7 @@ import { buildTopics, type Topic } from './topics';
 import { go, goTab, needOf, publishFacts, useScreen } from './topic-nav';
 import { EfficiencyScreen, ProjectScreen } from './NavScreens';
 import { orchBack } from './remote';
-import { boardFailure, closeProject as closeProjectOf, pickProject, pickTask, refreshOrchestration, useBoard, useOrchView, OPEN_REPORT_EVENT, type BoardRunner, type ReportLink, type OrchState, type Orchestrator } from './store';
+import { boardFailure, closeProject as closeProjectOf, pickProject, pickTask, refreshOrchestration, useBoard, useOrchView, OPEN_REPORT_EVENT, OPEN_ITEM_EVENT, findReport, findTask, type OpenItem, type BoardRunner, type ReportLink, type OrchState, type Orchestrator } from './store';
 import './orchestration.css';
 import './topics.css';
 import type { ChatAgent } from '../api';
@@ -120,6 +120,17 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     const open = (event: Event) => { const link = (event as CustomEvent<ReportLink>).detail; if (!link || link.orchId !== current?.id) return; const first = board?.reports.filter(item => item.taskId === link.taskId).sort((a, b) => b.updatedAt - a.updatedAt)[0]; openTask(link.taskId, first?.id); setHistory(false); };
     addEventListener(OPEN_REPORT_EVENT, open);
     return () => removeEventListener(OPEN_REPORT_EVENT, open);
+  }, [current?.id, board, openTask]);
+  // A link to a report or a task inside a card or a report.
+  useEffect(() => {
+    const open = (event: Event) => {
+      const item = (event as CustomEvent<OpenItem>).detail;
+      if (!item || !board || (item.orchId && item.orchId !== current?.id)) return;
+      const head = item.report ? findReport(board, item.report) : undefined, task = head ? head.taskId : item.task ? findTask(board, item.task)?.id : undefined;
+      if (task) { openTask(task, head?.id); setHistory(false); }
+    };
+    addEventListener(OPEN_ITEM_EVENT, open);
+    return () => removeEventListener(OPEN_ITEM_EVENT, open);
   }, [current?.id, board, openTask]);
   const closeDetail = useCallback(() => { setDetail(null); if (current) closeProjectOf(current.id); }, [current?.id]);
   // The sidebar picks a task or a project (store.ts): it opens beside the board. Only a pick made now does; the one remembered from before does not.

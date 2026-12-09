@@ -28,7 +28,7 @@ export function useTopicRecords(orchId: string | undefined, state: OrchState | n
 
 // ---- which results the user has looked at: a time per topic, kept in the window's storage ----
 // `acked`: the results the user marked one by one (확인했어요) without opening their topic.
-type Seen = { base: number; at: Record<string, number>; acked?: string[] };
+type Seen = { base: number; at: Record<string, number>; acked?: string[]; reopened?: string[] };
 const seenKey = (orchId: string) => `ade.orch.seen.${orchId}`;
 const readJson = <T,>(key: string, fallback: T): T => { try { const text = localStorage.getItem(key); return text ? JSON.parse(text) as T : fallback; } catch { return fallback; } };
 const writeJson = (key: string, value: unknown) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* a full or blocked storage only costs the memory of what was seen */ } };
@@ -46,10 +46,15 @@ export function useSeen(orchId: string | undefined) {
   }, [orchId]);
   const ack = useCallback((taskId: string) => {
     if (!orchId) return;
-    setSeen(previous => { const next = { ...previous, acked: [...(previous.acked ?? []).filter(id => id !== taskId), taskId].slice(-200) }; writeJson(seenKey(orchId), next); return next; });
+    setSeen(previous => { const next = { ...previous, acked: [...(previous.acked ?? []).filter(id => id !== taskId), taskId].slice(-200), reopened: (previous.reopened ?? []).filter(id => id !== taskId) }; writeJson(seenKey(orchId), next); return next; });
   }, [orchId]);
-  const acked = useMemo(() => new Set(seen.acked ?? []), [seen.acked]);
-  return { seen: seen.at, base: seen.base, acked, mark, ack };
+  // Back to the new ones: a checked result the user wants to look at again (nothing is deleted when one is checked).
+  const unack = useCallback((taskId: string) => {
+    if (!orchId) return;
+    setSeen(previous => { const next = { ...previous, acked: (previous.acked ?? []).filter(id => id !== taskId), reopened: [...(previous.reopened ?? []).filter(id => id !== taskId), taskId].slice(-200) }; writeJson(seenKey(orchId), next); return next; });
+  }, [orchId]);
+  const acked = useMemo(() => new Set(seen.acked ?? []), [seen.acked]), reopened = useMemo(() => new Set(seen.reopened ?? []), [seen.reopened]);
+  return { seen: seen.at, base: seen.base, acked, reopened, mark, ack, unack };
 }
 
 // ---- put off for later (나중에): the keys of what waits on the user (topics.ts Turn), kept in the window's storage ----
@@ -75,7 +80,7 @@ export function useTopicScreen(board: Board | null, records: TopicRecord[], inbo
     for (const item of inbox.approvals) out.set(item.runner.id, (out.get(item.runner.id) ?? 0) + 1);
     return out;
   }, [inbox.asks, inbox.approvals]);
-  const base = useMemo(() => buildTopics(board, records, { asks: asked, seen: looked.seen, base: looked.base, acked: looked.acked }), [board, records, asked, looked.seen, looked.base, looked.acked]);
+  const base = useMemo(() => buildTopics(board, records, { asks: asked, seen: looked.seen, base: looked.base, acked: looked.acked, reopened: looked.reopened }), [board, records, asked, looked.seen, looked.base, looked.acked, looked.reopened]);
   const turns = useMemo(() => buildTurns(base,
     inbox.asks.map(ask => ({ id: ask.id, kind: ask.kind, runnerId: ask.from.kind === 'runner' ? ask.from.id : null, taskId: ask.taskId, topicId: ask.topicId, at: ask.at })),
     inbox.approvals.map(item => ({ id: item.approval.requestId, runnerId: item.runner.id, taskId: item.runner.taskId, topicId: item.runner.topicId })), later.set), [base, inbox.asks, inbox.approvals, later.set]);

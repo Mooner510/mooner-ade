@@ -138,7 +138,7 @@ const said = event => (event.blocks ?? []).filter(block => block?.type === 'text
 // What the orchestrator reads when a runner's report put its task on waiting (ledger.js `blocked_on`): what ADE did for that kind of wait, and what is left to it.
 const WAIT_NEXT = {
   user_decision: 'The user sees it as a card in 확인 필요 and their answer reaches you as their message: do not ask them again; go on from their answer.',
-  user_action: 'The user sees it as a card with a "done" button in 확인 필요 and their click reaches you as their message: do not ask them again; go on then.',
+  user_action: 'The user sees it as a card with a "done" button (and a box for their words) in 확인 필요 and their answer reaches you as their message: do not ask them again; go on then.',
   until_time: 'ADE looks again at that time, ends the wait and tells you: do not queue a reminder.',
   external: 'ADE has you look again on a schedule and asks the user after a few checks without a result: do not queue a reminder.',
   error: 'Nobody is told but you: decide how to get it going again (another account, a fix, the user through ask_user), or close the task.'

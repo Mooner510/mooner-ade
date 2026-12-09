@@ -11,7 +11,7 @@ import { money } from './Board';
 import type { InboxApi } from './Inbox';
 import { TurnList } from './Decisions';
 import { QueueList, SpendStops } from './QueueList';
-import { SubSum, TaskGroups, TopicChips, TopicMark } from './TopicParts';
+import { Now, SubSum, TaskGroups, TopicChips, TopicMark } from './TopicParts';
 import type { LaterApi, useSeen } from './topics-data';
 import type { Topic, Turn } from './topics';
 import { retryBoard, type Board, type Orchestrator } from './store';
@@ -33,7 +33,7 @@ const TopicCard = memo(function TopicCard({ topic, open, fallback, pri, onOpenTu
       {topic.cost > 0 && <span className="tp-gc" title="이 대주제의 러너가 쓴 비용">{money(topic.cost)}</span>}
     </header>
     <div className="tp-bb">
-      {now && <p className="tp-now"><span>지금</span>{now}</p>}
+      <Now topic={topic} line={now} />
       <TurnList {...deck} turns={topic.turns} open={open} fallback={fallback} pri={pri} onOpen={onOpenTurn} />
       {topic.subs.length > 0 && <div className="tp-subs"><SubSum topic={topic} open={subs} onClick={() => setSubs(value => !value)} />{subs && <TaskGroups orch={deck.orch} topic={topic} onTask={deck.onTask} onRunner={deck.onRunner} />}</div>}
     </div>

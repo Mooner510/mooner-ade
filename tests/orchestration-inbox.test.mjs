@@ -360,3 +360,25 @@ test('the cards are decision cards inside their topic\'s card, and each kind of 
   assert.match(shell, /if \(!settings\.orchestration\.notify\[event\.kind\]\) return;/);
   assert.match(shell, /if \(!orchHere\) return;\n    return onOrchEvent/, 'wherever the mode is offered (a remote device too, docs/ORCHESTRATOR.md "원격과 폰")');
 });
+
+test('a question is a one-line title with its detail in fields: a long title is refused, links and the task it is about are kept', async t => {
+  const r = await rig(t);
+  await assert.rejects(r.call('ask_user', { question: '가'.repeat(81) }), { code: 'INVALID_INPUT' }, 'a title is one line, not a sentence with reasons');
+  await assert.rejects(r.call('ask_user', { question: '시작 메시지 순서', summary: '나'.repeat(141) }), { code: 'INVALID_INPUT' });
+  await assert.rejects(r.call('ask_user', { question: '시작 메시지 순서', links: [{ label: '나쁜 주소', url: 'javascript:alert(1)' }] }), { code: 'INVALID_INPUT' }, 'only https pages');
+  await assert.rejects(r.call('ask_user', { question: '시작 메시지 순서', links: [{ label: '아무 데도 아님' }] }), { code: 'INVALID_INPUT' });
+  const made = await r.call('ask_user', {
+    question: '시작 메시지 순서 바꾸기', summary: '캐시 적중이 56%에서 오를 수 있어요', facts: [{ label: '지금', value: '56%' }],
+    links: [{ label: '참고 글', url: 'https://example.com/a' }], options: [{ label: '바꾸기', description: '공통 부분을 앞으로', recommended: true }, { label: '그대로', description: '지금 순서 유지' }], detail: '## 배경\n길게 쓰는 곳'
+  });
+  const [card] = (await r.route('orch/inbox', { id: r.entry.id })).asks;
+  assert.equal(card.id, made.ask);
+  assert.equal(card.question, '시작 메시지 순서 바꾸기');
+  assert.equal(card.summary, '캐시 적중이 56%에서 오를 수 있어요');
+  assert.deepEqual(card.facts, [{ label: '지금', value: '56%' }]);
+  assert.deepEqual(card.links, [{ label: '참고 글', url: 'https://example.com/a' }]);
+  assert.equal(card.options[0].recommended, true);
+  // Free words are an answer to a question with choices too.
+  await r.route('orch/ask/answer', { id: r.entry.id, ask: made.ask, answer: ['둘 다 말고 앞부분만 줄이기'] });
+  assert.match(r.orchChat.sent.at(-1).text, /둘 다 말고 앞부분만 줄이기$/);
+});
