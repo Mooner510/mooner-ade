@@ -267,7 +267,7 @@ const LOCAL: CommandInfo[] = [
   { name: 'autocompact', description: 'Auto Compact 창 크기를 바꿉니다 (응답 중에도 바로 적용)', hint: '[auto|토큰 수]' }, { name: 'idlecompact', description: '캐시가 식기 전에 자동으로 Compact할지 이 채팅만 정합니다 (1시간 캐시)', hint: '[on|off|auto]' }, { name: 'usage', description: '컨텍스트, 비용, 플랜 사용 한도를 카드로 바로 보여 줍니다 (응답 중에도 가능)' }, { name: 'btw', description: '대화에 남기지 않는 곁다리 질문을 합니다 (응답 중에도 가능)', hint: '<질문>' },
   { name: 'rename', description: '이 채팅의 이름을 바꿉니다', hint: '<이름>' }, { name: 'mcp', description: 'MCP 서버를 보고 다시 연결하거나 켜고 끕니다' }, { name: 'tasks', description: '이 채팅의 서브에이전트 작업을 보여 줍니다' },
   { name: 'cost', description: '이 채팅의 비용/토큰을 보여 줍니다' }, { name: 'stats', description: '이 세션의 상세 통계(토큰, 비용, 도구, 컨텍스트 추이)를 봅니다' }, { name: 'status', description: '세션 상태를 보여 줍니다' }, { name: 'help', description: '사용할 수 있는 명령을 보여 줍니다' },
-  { name: 'config', description: 'ADE 설정을 엽니다' }, { name: 'exit', description: '이 채팅을 닫습니다' }
+  { name: 'chrome', description: '이 채팅에서 Chrome 연동(브라우저 확장)을 켜고 끕니다', hint: '[on|off]' }, { name: 'config', description: 'ADE 설정을 엽니다' }, { name: 'exit', description: '이 채팅을 닫습니다' }
 ];
 // Shell tools show their command as code (coloured in the shell's language), with the model's one-line description above it on approval cards.
 const SHELLS: Record<string, string> = { Bash: 'bash', PowerShell: 'powershell', Monitor: 'shell' };
@@ -1860,7 +1860,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
 
   const available = useMemo(() => {
     const names = new Map<string, CommandInfo>();
-    for (const item of LOCAL.filter(entry => entry.name !== 'effort' || effortOptions.length > 0)) mergeCommand(names, item.name === 'permissions' ? { ...item, hint: `[${modes.filter(mode => mode !== 'bypassPermissions').join('|')}]` } : item.name === 'effort' ? { ...item, hint: `[${effortOptions.join('|')}]` } : item);
+    for (const item of LOCAL.filter(entry => (entry.name !== 'effort' || effortOptions.length > 0) && (entry.name !== 'chrome' || agent === 'claude'))) mergeCommand(names, item.name === 'permissions' ? { ...item, hint: `[${modes.filter(mode => mode !== 'bypassPermissions').join('|')}]` } : item.name === 'effort' ? { ...item, hint: `[${effortOptions.join('|')}]` } : item);
     for (const item of commands) mergeCommand(names, item);
     for (const item of state.commandInfo ?? []) mergeCommand(names, item);
     for (const name of state.slashCommands) {
@@ -2046,6 +2046,31 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         const result = await ctx.call<{ autoCompact: { window: number; auto: boolean } | null }>('chat/autocompact', { id, value: argument });
         if (result?.autoCompact) changed({ compact: { value: `${compact(result.autoCompact.window)} 토큰${result.autoCompact.auto ? ' (auto)' : ''}`, color: 'var(--term-magenta)', icon: 'compress' } });
         else note(/^auto$/i.test(argument.trim()) ? 'auto로 저장했습니다. 창 크기는 Claude Code가 모델에 맞게 정하며, 게이지는 모델의 전체 컨텍스트 기준으로 표시합니다.' : '저장했습니다. 최대 컨텍스트와 같아 별도 창은 쓰지 않습니다.');
+        return true;
+      }
+      case 'chrome': {
+        if (agent !== 'claude') { note('Chrome 연동은 Claude 채팅에서만 쓸 수 있습니다.'); return true; }
+        const arg = argument.trim().toLowerCase();
+        const setOn = async (on: boolean) => {
+          await ctx.call('chat/chrome', { id, chrome: on });
+          note(on ? 'Chrome 연동을 켰습니다. 다음 응답부터 쓸 수 있습니다. (확장 프로그램이 같은 계정으로 로그인되어 있어야 합니다)' : 'Chrome 연동을 껐습니다. 다음 응답부터 적용됩니다.');
+        };
+        if (arg === 'on' || arg === 'off') { await setOn(arg === 'on'); return true; }
+        if (argument) { note('on 또는 off로 입력하세요. 인자 없이 /chrome 만 입력하면 메뉴가 열립니다.'); return true; }
+        // The CLI's own /chrome (install the extension, reconnect, permissions) is a terminal screen; this is its chat counterpart.
+        const on = state.chrome === true;
+        const choice = await ctx.pick(`Chrome 연동: ${on ? '켜짐' : '꺼짐'}\n브라우저 확장(Claude in Chrome)이 Chrome 또는 Edge에 설치되어 있고, 이 채팅과 같은 계정으로 로그인되어 있어야 합니다.`, [
+          { id: on ? 'off' : 'on', label: on ? '끄기' : '켜기', icon: (on ? 'x' : 'check') as 'x' | 'check', detail: '다음 응답부터 적용됩니다' },
+          ...(on ? [{ id: 'reconnect', label: '다시 연결', icon: 'refresh' as const, detail: '확장과의 연결이 끊겼을 때' }, { id: 'status', label: '연결 상태 보기', icon: 'eye' as const, detail: 'MCP 카드에서 claude-in-chrome 서버를 확인합니다' }] : []),
+          { id: 'install', label: '확장 프로그램 설치 페이지', icon: 'externalLink' as const, detail: 'claude.ai/chrome' }
+        ]);
+        if (choice === 'on' || choice === 'off') await setOn(choice === 'on');
+        else if (choice === 'reconnect') {
+          if (state.restartPending) note('아직 켜는 중입니다. 다음 응답부터 연결됩니다.');
+          else await ctx.call('chat/mcp', { id, action: 'reconnect', server: 'claude-in-chrome' }).then(() => note('Chrome 확장에 다시 연결을 요청했습니다.'), (reason: Error) => note(`다시 연결하지 못했습니다. ${reason.message}`));
+        }
+        else if (choice === 'status') await runLocal('mcp', '');
+        else if (choice === 'install') window.open('https://claude.ai/chrome', '_blank', 'noopener');
         return true;
       }
       case 'idlecompact': {

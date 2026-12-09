@@ -106,7 +106,8 @@ try {
   check('A7 "나중에 보기" (in the … menu) puts it off under its own heading; it still waits on the server', await waitFor(`/나중에 볼 것 1/.test(document.querySelector(${JSON.stringify(`${RUNNER_CARD} .tp-qlater`)})?.textContent ?? '')`, 4000) && (await board()).some(item => item[0] === Q2 && item[1] === 'open'), true);
   await openLine(Q2); await inCard(Q2, '.tp-opt', '아니오');
   check('A8 answered from there, it reaches the runner\'s question', await until(async () => (await board()).some(item => item[0] === Q2 && item[1] === 'answered' && item[2]?.[0] === '아니오')), true);
-  check('A9 nothing waits: the decisions and the number are gone', await waitFor(`!document.querySelector('${O} .tp-qcard, ${O} .tp-line') && !document.querySelector('.mode-switch .mode-count') === ${JSON.stringify(others === 0)}`, 8000));
+  // An answer wakes the orchestrator (a real one in an agent session): what it finishes comes back as a 새 결과 card, which waits like any result.
+  check('A9 no decision waits any more: only results the answers brought, and the number is theirs', await waitFor(`!document.querySelector('${O} .tp-qcard:not([data-t=review]), ${O} .tp-line:not([data-t=review])') && (document.querySelector('.mode-switch .mode-count')?.textContent ?? '0') === String(${others} + document.querySelectorAll('${O} .tp-qcard[data-t=review]:not([data-done]), ${O} .tp-line[data-t=review]').length)`, 8000));
 
   // ---- a runner's approval (the fake `claude` only) ----
   await until(async () => (await call('chat/open', { projectId: project.id, id: runnerId })).state?.status === 'idle', 30000);

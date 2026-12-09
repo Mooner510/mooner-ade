@@ -191,6 +191,17 @@ export function createTopics({ root, host, now = Date.now, newId = randomUUID })
       await stat(orchId, topicId, { kind: 'edit', by, changed: result.changed });
       return result;
     }),
+    // The topic's name, the one its card shows. It was fixed at the first runner_start; the work under it can outgrow it (seen: a card named after one
+    // check held a whole redesign), so the orchestrator renames it. Another topic of the same name is refused: the names are how runner_start finds one.
+    rename: (orchId, topicId, title) => write(async () => {
+      const topic = await need(orchId, topicId), name = flat(title, TOPIC.title);
+      if (!name) throw fault('INVALID_INPUT', 'A topic needs a name.');
+      if (name === topic.title) return { id: topic.id, title: topic.title, renamed: false };
+      if ((await list(orchId)).some(item => item.id !== topic.id && norm(item.title) === norm(name))) throw fault('CONFLICT', `Another topic is named "${name}". Move the tasks there (task_topic) instead, or choose another name.`, 409);
+      await saveTopic(orchId, { ...topic, title: name });
+      await stat(orchId, topicId, { kind: 'rename' });
+      return { id: topic.id, title: name, renamed: true, was: topic.title };
+    }),
     revert: (orchId, topicId, version) => write(async () => {
       const topic = await need(orchId, topicId), old = await read(path.join(dir(orchId, topicId), 'history', `v${Number(version)}.md`), null);
       if (old === null) throw fault('NOT_FOUND', 'That version is gone.', 404);
@@ -351,9 +362,18 @@ export function createTopics({ root, host, now = Date.now, newId = randomUUID })
     inputSchema: { type: 'object', properties: { topic: arg }, required: ['topic'], additionalProperties: false },
     run: async (caller, args) => { const found = await topicOf(caller, args), got = await api.get(caller.orch, found.id); return { topic: got.topic.id, title: got.topic.title, version: got.topic.version, understanding: got.understanding, requests: got.requests, closeouts: got.closeouts.map(item => ({ id: item.id, session: item.title, folded: item.folded, ...(item.none && { none: item.none }), ...(item.auto && { auto: true, summary: item.summary }), ...Object.fromEntries(FIELDS.filter(name => item[name]?.length).map(name => [name, item[name]])) })) }; } });
   defineTool({ name: 'topic_write', roles: ['orchestrator'],
-    description: `Replace what is understood about a topic (up to ${TOPIC.understanding} characters of Markdown: a "# title" line, free lines, then the sections "## Decided", "## Learned", "## Pitfalls", "## Open", "## Next", "## Touched" as bullet lists). Name the version you read (topic_read): when it is not the current one the write is refused and you get the current text. The first free line is the topic's one-line definition (the user's overview shows it first); the sections "## Why", "## Look" (how it stands now) and "## Map" (where things are) are kept and shown too. "## Next" is what the topic does next in the order you set, first what comes first: keep it current when that order changes. Closeouts fold into it by themselves; rewrite it only to correct or tidy what is there and to say what the topic is. The user's words are kept apart and never rewritten.`,
+    description: `Replace what is understood about a topic (up to ${TOPIC.understanding} characters of Markdown: a "# title" line (the topic's name on the user's card: a different one renames the topic), free lines, then the sections "## Decided", "## Learned", "## Pitfalls", "## Open", "## Next", "## Touched" as bullet lists). Name the version you read (topic_read): when it is not the current one the write is refused and you get the current text. The first free line is the topic's one-line definition (the user's overview shows it first); the sections "## Why", "## Look" (how it stands now) and "## Map" (where things are) are kept and shown too. "## Next" is what the topic does next in the order you set, first what comes first: keep it current when that order changes. Closeouts fold into it by themselves; rewrite it only to correct or tidy what is there and to say what the topic is. The user's words are kept apart and never rewritten.`,
     inputSchema: { type: 'object', properties: { topic: arg, text: arg, version: { type: 'integer' } }, required: ['topic', 'text', 'version'], additionalProperties: false },
-    run: async (caller, args) => { const found = await topicOf(caller, args); return api.replace(caller.orch, found.id, args.text, args.version, 'orchestrator'); } });
+    run: async (caller, args) => {
+      const found = await topicOf(caller, args);
+      // A "# title" line that differs from the topic's name renames it: the name on the user's card follows what the topic has become. A name another
+      // topic has is refused before anything is written.
+      const named = /^# (.+)$/.exec(String(args.text ?? '').trimStart().split(/\r?\n/)[0])?.[1]?.trim();
+      if (named && (await list(caller.orch)).some(item => item.id !== found.id && norm(item.title) === norm(flat(named, TOPIC.title)))) throw fault('CONFLICT', `Another topic is named "${named}". Move the tasks there (task_topic) instead, or choose another name.`, 409);
+      const done = await api.replace(caller.orch, found.id, args.text, args.version, 'orchestrator');
+      const renamed = named ? await api.rename(caller.orch, found.id, named) : null;
+      return { ...done, ...(renamed?.renamed && { title: renamed.title, was: renamed.was }) };
+    } });
   defineTool({ name: 'history_search', roles: ['orchestrator'], annotations: { readOnlyHint: true },
     description: 'Find words in your own earlier conversation (what the user said and what you answered), also from before this chat was compacted or its session replaced. All the words must be in the passage. For what you decided without writing it down.',
     inputSchema: { type: 'object', properties: { query: arg, limit: { type: 'integer' } }, required: ['query'], additionalProperties: false },

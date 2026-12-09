@@ -296,3 +296,35 @@ test('a runner that started from the layers goes on: told what changed on its to
   await r.call('runner_send', { runner: one.runner, message: '또' });
   assert.doesNotMatch(one.chat.sent.at(-1).text, /project notes changed|What changed on your topic/, 'once each');
 });
+
+test('the orchestrator keeps a topic\'s name true: a new "# title" renames it, and task_topic moves a task that does not belong to another topic', async t => {
+  const r = await orchRig(t);
+  // Seen in a real ledger: a card named after its first piece of work ("시안과 다른 점 점검") held a whole redesign, and nothing could rename it or move work out.
+  const first = await start(r, { topic: '시안과 다른 점 점검', new_task: { title: '시안과 다른 점 점검' } });
+  const second = await start(r, { topic: '시안과 다른 점 점검', new_task: { title: '이미지 확대 버그' } });
+  const topicId = first.topic.id;
+  assert.equal(second.topic.id, topicId);
+  const read = await r.call('topic_read', { topic: topicId });
+  const written = await r.call('topic_write', { topic: topicId, version: read.version, text: '# 오케스트레이션 UI 재설계\n\n보드와 결정 카드를 시안 7차대로 다시 만든다.' });
+  assert.deepEqual([written.title, written.was], ['오케스트레이션 UI 재설계', '시안과 다른 점 점검']);
+  const records = async () => (await r.route('orch/topics', { id: r.entry.id })).topics;
+  assert.ok((await records()).some(item => item.id === topicId && item.title === '오케스트레이션 UI 재설계'), 'the card shows the new name');
+  // The same text again does not rename or bump anything; a name another topic has is refused.
+  const other = await start(r, { topic: '이미지 보기', new_task: { title: '확대 비율' } });
+  const again = await r.call('topic_read', { topic: topicId });
+  await assert.rejects(r.call('topic_write', { topic: topicId, version: again.version, text: '# 이미지 보기\n\n다른 이름' }), { code: 'CONFLICT' });
+  assert.equal((await r.call('topic_read', { topic: topicId })).version, again.version, 'nothing was written');
+  // A task under the wrong topic moves to the one it belongs to; its card goes with it.
+  const moved = await r.call('task_topic', { task: second.task, topic: '이미지 보기' });
+  assert.deepEqual([moved.topic, moved.title, moved.created], [other.topic.id, '이미지 보기', undefined]);
+  const now = await records();
+  assert.ok(now.find(item => item.id === other.topic.id).taskIds.includes(second.task));
+  assert.ok(!now.find(item => item.id === topicId).taskIds.includes(second.task), 'not listed under the old one through its runner');
+  // The board carries each topic's name and tasks, so a window that could not read the records still titles the card right.
+  const board = await r.route('orch/board', { id: r.entry.id });
+  assert.deepEqual(board.topics.find(item => item.id === topicId), { id: topicId, title: '오케스트레이션 UI 재설계', taskIds: [first.task] });
+  assert.deepEqual(board.topics.find(item => item.id === other.topic.id).taskIds.sort(), [second.task, other.task].sort());
+  // A name that matches none makes a new topic.
+  const fresh = await r.call('task_topic', { task: first.task, topic: '시안 대조' });
+  assert.equal(fresh.created, true);
+});

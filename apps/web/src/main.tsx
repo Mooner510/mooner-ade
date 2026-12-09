@@ -65,6 +65,7 @@ import { OrchestratorList, newOrchestrator } from './orchestration/OrchestratorL
 import { needsCount, onOrchEvent, refreshOrchestration, tellOrchEvents, useOrchestration } from './orchestration/store';
 import { useNeeds } from './orchestration/topic-nav';
 import { orchNotice } from './orchestration/notify';
+import { goResult } from './orchestration/topic-nav';
 import { deviceView, keepDeviceView, orchBack, orchHere, orchSettingsHere, orchSettingsOf, sameOrchSettings } from './orchestration/remote';
 import { SchedulerView, newCommand } from './scheduler/SchedulerView';
 import { SchedulerList } from './scheduler/SchedulerList';
@@ -645,7 +646,7 @@ function Shell() {
         if (Notification.permission === 'default') void Notification.requestPermission();
         if (Notification.permission === 'granted') {
           const popup = new Notification(notice.title, { body: notice.body, tag: `ade:orch:${event.orchId}:${event.kind}` });
-          popup.onclick = () => { window.focus(); setMode('orchestration'); selectOrch(event.orchId); popup.close(); };
+          popup.onclick = () => { window.focus(); setMode('orchestration'); selectOrch(event.orchId); if (event.kind === 'done' && event.taskId) goResult(event.orchId, event.taskId); popup.close(); };
         }
       }
       if (settings.notifySound) playSound(notice.sound === 'done' ? settings.soundDone : settings.soundAttention, settings.soundVolume);

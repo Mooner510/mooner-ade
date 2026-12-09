@@ -68,6 +68,22 @@ test('the text a new session starts from: the base, the work, now, what changed 
   assert.ok(fitted.includes('> 버튼은 파란색으로') && fitted.includes('Your last answer:') && fitted.includes('"로그인", access manual'));
 });
 
+test('the primer keeps the runners at work when the list is cut, names a runner\'s task as overview gives it, and says why a task waits or that nobody is on it', () => {
+  // overview lists runners oldest first (the ledger's order) and names a runner's task `task`: 56 old parked ones, then the two that work now.
+  const old = Array.from({ length: 56 }, (_, i) => ({ id: `parked-${String(i).padStart(2, '0')}`.padEnd(12, '0'), title: `옛 러너 ${i}`, agent: 'claude', project: 'app', state: 'parked', status: 'closed', task: `done-${i}` }));
+  const working = [{ id: 'now-aaaa-0000', title: '작업 한 층', agent: 'claude', project: 'app', state: 'live', status: 'working', task: 'open-task-1' }, { id: 'now-bbbb-0000', title: '전수 조사', agent: 'claude', project: 'app', state: 'live', status: 'working', task: 'open-task-1' }];
+  const tasks = [{ id: 'open-task-1', title: '쪼개기 기준', status: 'active', steps: [], runners: ['now-aaaa-0000', 'now-bbbb-0000'] }, { id: 'left-task-2', title: '되돌리기', status: 'active', steps: [], runners: [] },
+    { id: 'wait-task-3', title: '병합', status: 'waiting', steps: [], runners: [], blocked_on: { kind: 'external', what: 'CI 결과', next_check: '2026-12-09T10:00:00.000Z' } }];
+  const text = primerText({ overview: { tasks, runners: [...old, ...working] }, at: 1, since: 0 });
+  assert.match(text, /now-aaaa "작업 한 층" claude in app: live\/working task open-tas/);
+  assert.match(text, /now-bbbb "전수 조사"/);
+  assert.match(text, /and 18 older runners on no open task, not listed here/);
+  assert.ok(text.indexOf('now-aaaa') < text.indexOf('"옛 러너 55"'), 'the newest come first');
+  assert.ok(!text.includes('"옛 러너 0"'), 'the oldest give way');
+  assert.match(text, /"되돌리기" \[active\] — no runner on it/);
+  assert.match(text, /"병합" \[waiting\] waits on external: CI 결과 \(next look 2026-12-09T10:00:00.000Z\)/);
+});
+
 test('a quiet, big orchestrator goes on in a new session of the same chat; the records say where it stood', async t => {
   const r = await orchRig(t);
   const made = await r.call('runner_start', { project: r.allowed, task: '앞단 작업', new_task: { title: '앞단', steps: ['시안', '구현'] } });

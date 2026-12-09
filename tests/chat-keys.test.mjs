@@ -142,6 +142,8 @@ test('slash menu: handy ADE commands first, then recent ones, then the rest; a t
   assert.ok(!codex.some(item => item.group === 'featured' && ['stats', 'idlecompact'].includes(item.name)), 'Claude-only commands are not featured elsewhere');
   assert.deepEqual(slashMenu(available, 'co', { agent: 'claude', recent: ['cost'] }).map(item => item.name), ['compact', 'cost'], 'typed: prefix order as before');
   assert.deepEqual(slashMenu(available, 'dep', { agent: 'claude' }).map(item => item.name), ['plugin:deploy']);
+  const chrome = [{ name: 'anthropic-skills:chrome-browser', description: '' }, { name: 'chrome', description: '' }, { name: 'chrome-tools', description: '' }];
+  assert.deepEqual(slashMenu(chrome, 'chrome', { agent: 'claude' }).map(item => item.name), ['chrome', 'anthropic-skills:chrome-browser', 'chrome-tools'], 'the exact name leads, the rest keep their order');
   assert.deepEqual(slashMenu(available, 'claude-api', { agent: 'claude', hidden: new Set(['claude-api']) }).map(item => item.name), ['claude-api']);
   assert.deepEqual(withRecentSlash(['a', 'b', 'c'], 'b'), ['b', 'a', 'c']);
   assert.equal(withRecentSlash(Array.from({ length: 20 }, (_, i) => `n${i}`), 'x').length, 12);

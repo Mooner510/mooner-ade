@@ -11,17 +11,22 @@ const RETRY_MS = 60_000;
 // that has no such route says so once and is asked again after a minute: until then every task is a topic of its own (topics.ts buildTopics).
 const missing = new Map<string, number>();
 export function useTopicRecords(orchId: string | undefined, state: OrchState | null, enabled: boolean): TopicRecord[] {
-  const [records, setRecords] = useState<{ orch: string; list: TopicRecord[] }>({ orch: '', list: [] }), turn = useRef(0);
+  const [records, setRecords] = useState<{ orch: string; list: TopicRecord[] }>({ orch: '', list: [] }), turn = useRef(0), shown = useRef(0);
   useEffect(() => {
     if (!orchId || !enabled) return;
     if (Date.now() - (missing.get(orchId) ?? 0) < RETRY_MS) return;
     const mine = ++turn.current;
     void api<{ topics?: TopicRecord[] } | TopicRecord[]>('orch/topics', { id: orchId }).then(answer => {
-      if (turn.current !== mine) return;
+      // The newest answer that came back wins, not only the answer to the newest question: while runners work the board changes every few seconds, and
+      // dropping every answer a newer question overtook could leave the records never read.
+      if (mine < shown.current) return;
+      shown.current = mine;
       const list = Array.isArray(answer) ? answer : answer.topics ?? [];
       missing.delete(orchId);
       setRecords({ orch: orchId, list });
-    }, () => { if (turn.current === mine) { missing.set(orchId, Date.now()); setRecords({ orch: orchId, list: [] }); } });
+    // A failed read keeps what was read before: emptying the list turned every topic into its first task for a minute (its card titled by that task, and
+    // the tasks it holds through its runners scattered as topics of their own).
+    }, () => { if (mine >= shown.current) { missing.set(orchId, Date.now()); setRecords(previous => previous.orch === orchId ? previous : { orch: orchId, list: [] }); } });
   }, [orchId, state, enabled]);
   return records.orch === orchId ? records.list : [];
 }
@@ -80,7 +85,9 @@ export function useTopicScreen(board: Board | null, records: TopicRecord[], inbo
     for (const item of inbox.approvals) out.set(item.runner.id, (out.get(item.runner.id) ?? 0) + 1);
     return out;
   }, [inbox.asks, inbox.approvals]);
-  const base = useMemo(() => buildTopics(board, records, { asks: asked, seen: looked.seen, base: looked.base, acked: looked.acked, reopened: looked.reopened }), [board, records, asked, looked.seen, looked.base, looked.acked, looked.reopened]);
+  // Until the records are read (or when reading them fails), the names and tasks the board carries stand in for them: a card is never titled by its first task.
+  const known = useMemo(() => records.length || !board?.topics?.length ? records : board.topics.map(topic => ({ id: topic.id, title: topic.title, version: 0, understanding: '', taskIds: topic.taskIds })), [records, board?.topics]);
+  const base = useMemo(() => buildTopics(board, known, { asks: asked, seen: looked.seen, base: looked.base, acked: looked.acked, reopened: looked.reopened }), [board, known, asked, looked.seen, looked.base, looked.acked, looked.reopened]);
   const turns = useMemo(() => buildTurns(base,
     inbox.asks.map(ask => ({ id: ask.id, kind: ask.kind, runnerId: ask.from.kind === 'runner' ? ask.from.id : null, taskId: ask.taskId, topicId: ask.topicId, at: ask.at })),
     inbox.approvals.map(item => ({ id: item.approval.requestId, runnerId: item.runner.id, taskId: item.runner.taskId, topicId: item.runner.topicId })), later.set), [base, inbox.asks, inbox.approvals, later.set]);

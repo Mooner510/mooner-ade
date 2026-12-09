@@ -132,7 +132,9 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
       {stopped && <p className="tp-dec-why tp-dec-step">{stepWords(stopped)}에서 멈췄어요</p>}
       {said && <p className="tp-dec-why">마지막으로 한 말: “{said}”</p>}
       <Reply sendKey={settings.chatSendKey} label="이 일에 대해 쓰기" placeholder="어떻게 하면 좋을지 쓰면 오케스트레이터에게 가요" actions={[{ label: '보내기', run: words => speak(orch, `「${sub.title}」${sub.task ? `(작업 ${sub.task.id.slice(0, 8)})` : ''}에 대해: ${words}`) }]} />
-      {acts([...(sub.task ? [{ label: '작업 보기', run: () => onTask(sub.task!.id) }] : [])], runnerLink)}{fold}
+      {/* A failed task stays a problem until it is removed (before the topic screens it went to the closed list): the card removes it, as a finished one's does. */}
+      {purge && sub.task ? purgeRow(sub.task) : acts([...(sub.task ? [{ label: '작업 보기', run: () => onTask(sub.task!.id) }] : [])], runnerLink,
+        [laterItem, ...(sub.task?.status === 'failed' && can('orch/task/remove') ? [{ label: '지우기', danger: true, run: () => setPurge(true) }] : [])])}{fold}
     </article>;
   }
   if (ask?.kind === 'notice' && ask.notice) {
