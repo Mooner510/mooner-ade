@@ -589,6 +589,8 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     tagInMessage: () => orchSettings.contextMode !== 'off',
     // An orchestrator whose session ADE swapped starts the new one from what ADE's records say (orchestration/thin.js).
     primer: (orchId, options) => orchRunners.primer(orchId, options),
+    // The model of an orchestrator changed: a quiet, big conversation goes on in a new session instead of being written again for the new model.
+    modelSwap: (orchId, chat) => orchRunners.swapForModel(orchId, chat),
     // The chat's own account decides its plan usage and limits: two chats of one project on different accounts read different numbers.
     readUsage: (provider, options) => {
       const chat = project.chats.get(id), dir = chat?.usageDir?.();

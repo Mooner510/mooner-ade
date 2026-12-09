@@ -112,6 +112,7 @@ export function userLine(text, images = [], uuid) {
 }
 // The Artifact tools cost ~12.9k tokens per request (measured, claude 2.1.322) and `claude -p` leaves them off, so a chat turns them on only
 // once the user asks for one (or the setting says always). Starting a turn that mentions it is enough; the CLI takes the env from a flag-settings update.
+// Not in a runner's chat (chat.js send): its orchestrator asks at runner_start (artifact), so a word in a task does not change the tool list that the cache of its model is keyed on.
 export const wantsArtifact = (text) => /artifact|아티팩트/i.test(text);
 export const ARTIFACT_FLAG_SETTINGS = { env: { CLAUDE_CODE_ARTIFACT: "1" } };
 export const controlLine = (requestId, request) =>

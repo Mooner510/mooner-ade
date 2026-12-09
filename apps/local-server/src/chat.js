@@ -97,7 +97,7 @@ export function withUtf8Ctype(env, platform = process.platform) {
 
 // `procHost` (the pty-host's piped processes, pty-client.js) runs the agent outside this server: `detach()` then leaves it running for the
 // next server, which takes it over from `live.json` exactly where this one stopped reading. Without it the agent is a child of this server.
-export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent === 'grok' ? 'grok' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, account, quietMs = BACKGROUND_QUIET_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, tagInMessage = () => false, primer = null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, onWindows = null, onTurnUsage = null, accounts = null, guard = null, onPlanHandoff = null }) {
+export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent === 'grok' ? 'grok' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, account, quietMs = BACKGROUND_QUIET_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, tagInMessage = () => false, primer = null, modelSwap = null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, onWindows = null, onTurnUsage = null, accounts = null, guard = null, onPlanHandoff = null }) {
   if (!chatAgents.includes(agent)) throw fault('INVALID_INPUT', '지원하지 않는 에이전트입니다.');
   const root = chatFolder(directory, id);
   // Captures the agent makes for the user (ADE_MEDIA_DIR): the one place outside the work folder that /chat-media may read, so it must not be /tmp or any shared folder.
@@ -1575,6 +1575,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       meta.worktreeBase = ref ?? undefined; await saveMeta();
     },
     // /idlecompact: this chat's own choice for the idle auto-compact (true, false, or null = follow the setting). No argument only reads it.
+    // A runner's Artifact tools: only when its orchestrator asked at the start (runner_start artifact), never by the words of its task.
+    async setArtifact() { live(); if (agent === 'claude' && !meta.artifact) await enableArtifact(); },
     async setIdleCompact(value) {
       if (agent !== 'claude') throw fault('CHAT_UNSUPPORTED', '캐시 만료 전 압축은 Claude 채팅에서만 쓸 수 있습니다.', 409);
       live();
@@ -1732,6 +1734,16 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     },
     tagIn: () => meta.tagIn ?? 'system',
     primerDue: () => meta.primerDue === true,
+    modelSwapDue: () => meta.modelSwap === true,
+    // The model of an orchestrator was changed while it had a conversation: start the new session now when the turn is over (the next look or message otherwise), or tell the CLI the model when ADE declines (small conversation, rules off, busy with background tasks).
+    async settleModel() {
+      if (!meta.modelSwap || closed || turnOpen || approvals.size) return;
+      let swapped = false;
+      try { swapped = await modelSwap(meta.orch, chatApi) === true; } catch { /* declined */ }
+      meta.modelSwap = undefined;
+      if (!swapped && child && state.model) await control({ subtype: 'set_model', model: state.model }).catch(() => {});
+      await saveMeta(); publish();
+    },
     // The API key (or the choice to use one) changed: a running child still has the old one in its environment, so it is replaced (same session)
     // right away when idle, or once the running turn ends. The next message starts a child with the new key.
     relaunch() { if (child) { restartWhenQuiet(); } },
@@ -1780,6 +1792,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       }
       await assertLimit();
       if (turnOpen) throw fault('CHAT_BUSY', '이전 응답이 끝난 뒤 보내세요.', 409);
+      if (meta.modelSwap) await chatApi.settleModel();
       state.error = null; turnOpen = true; reopened = false; turnSeq += 1; sawHeaders = false; stopIdleCompact();
       // What the user ran with `!` since their last message goes ahead of this one (the thread still shows only what they typed).
       const lead = await takePrimer(), sendText = takeShellContext(text) + takeWorktreeNote() + takeTagNote(agentText) + lead + agentText, shells = shellTaken;
@@ -1791,7 +1804,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       try {
         if (agent === 'cursor') { await new Promise(resolve => setImmediate(resolve)); await cursorSnapshot; }
         if (configuring) await configChain;
-        if (agent === 'claude' && !meta.artifact && (artifact || wantsArtifact(input))) await enableArtifact();
+        if (agent === 'claude' && !meta.artifact && (artifact || (meta.role !== 'runner' && wantsArtifact(input)))) await enableArtifact(); // a runner turns it on only when its orchestrator asked (runner_start artifact): the words of a task must not move the tool list
         await start(); await saveMeta();
         if (meta.limit?.stop && !limitBypass) throw fault('CHAT_LIMIT', `제한 규칙(${meta.limit.stop.rule})에 도달해 보내지 못했습니다.`, 409); // a limit was reached while the agent was starting
         if (agent === 'cursor') startCursorStorePoll(Date.now() + 600_000);
@@ -2061,8 +2074,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
           state.model = null;
           if (child) { restartWhenQuiet(); }
         } else {
+          const before = state.model;
           state.model = model;
-          if (child) await control({ subtype: 'set_model', model });
+          // An orchestrator's big conversation is not rewritten for a new model: ADE starts a new session on it from its records (settleModel). The running CLI is told only when that is declined.
+          if (agent === 'claude' && meta.role === 'orchestrator' && meta.orch && meta.sessionId && typeof modelSwap === 'function' && before && model !== before) { meta.modelSwap = true; await saveMeta(); await chatApi.settleModel(); }
+          else if (child) await control({ subtype: 'set_model', model });
         }
       }
       if (effort !== undefined) {
