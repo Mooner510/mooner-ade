@@ -31,7 +31,7 @@ import { OrchestrationSection } from './orchestration/OrchSettings';
 import { orchSettingsHere } from './orchestration/remote';
 export { lookHover };
 
-type Desktop = { setZoom(percent: number): void; appInfo(): Promise<{ version: string; dev?: boolean; lastSignature?: string }>; checkUpdate(): Promise<string>; getBetaUpdates(): Promise<boolean>; setBetaUpdates(beta: boolean): Promise<boolean>; getSystemCa(): Promise<boolean>; setSystemCa(on: boolean): Promise<boolean>; getLoginStart(): Promise<boolean | null>; setLoginStart(on: boolean): Promise<boolean | null> };
+type Desktop = { setZoom(percent: number): void; appInfo(): Promise<{ version: string; dev?: boolean }>; checkUpdate(): Promise<string>; getBetaUpdates(): Promise<boolean>; setBetaUpdates(beta: boolean): Promise<boolean>; getSystemCa(): Promise<boolean>; setSystemCa(on: boolean): Promise<boolean>; getLoginStart(): Promise<boolean | null>; setLoginStart(on: boolean): Promise<boolean | null> };
 const desktop = () => (window as unknown as { adeDesktop?: Partial<Desktop> }).adeDesktop;
 
 // Whether feedback can be sent right now: the remote-access plugin reports the login it would submit with.
@@ -111,9 +111,8 @@ function AboutSettings() {
   const [version, setVersion] = useState(''), [checking, setChecking] = useState(false), [beta, setBeta] = useState<boolean | null>(null), [systemCa, setSystemCa] = useState<boolean | null>(null), [loginStart, setLoginStart] = useState<boolean | null>(null);
   const [autoDownload, setAutoDownload] = useState<boolean | null>(null), [savingDownload, setSavingDownload] = useState(false);
   const [countdownPosition, setCountdownPosition] = useState<CountdownPosition | null>(null), [savingPosition, setSavingPosition] = useState(false);
-  const [signature, setSignature] = useState('');
   const hubState = usePluginsState();
-  useEffect(() => { void desktop()?.appInfo?.().then(info => { setVersion(info.dev ? `${info.version} (dev)` : info.version); setSignature(info.lastSignature ?? ''); }, () => {}); void desktop()?.getBetaUpdates?.().then(setBeta, () => {}); void desktop()?.getSystemCa?.().then(setSystemCa, () => {}); void desktop()?.getLoginStart?.().then(setLoginStart, () => {}); }, []);
+  useEffect(() => { void desktop()?.appInfo?.().then(info => { setVersion(info.dev ? `${info.version} (dev)` : info.version); }, () => {}); void desktop()?.getBetaUpdates?.().then(setBeta, () => {}); void desktop()?.getSystemCa?.().then(setSystemCa, () => {}); void desktop()?.getLoginStart?.().then(setLoginStart, () => {}); }, []);
   const updates = updatesBridge();
   useEffect(() => {
     void updates?.getAutoDownload().then(setAutoDownload, () => {});
@@ -122,7 +121,6 @@ function AboutSettings() {
   const canCheck = typeof desktop()?.checkUpdate === 'function';
   return <>
     {!isRemote && <Row title="현재 버전" hint="새 버전은 자동으로 확인하며, 찾으면 종료할 때 또는 바로 설치할 수 있습니다."><span>{version || '—'}</span></Row>}
-    {signature && <Row title="최근 다운로드 서명"><span>{signature}</span></Row>}
     {updates && autoDownload !== null && <Row title="업데이트 자동 다운로드" hint="새 버전을 먼저 내려받고 적용할 시점을 묻습니다. 끄면 내려받기 전에 묻습니다.">
       <input type="checkbox" role="switch" aria-label="업데이트 자동 다운로드" checked={autoDownload} disabled={savingDownload} onChange={event => {
         setSavingDownload(true);
@@ -146,7 +144,7 @@ function AboutSettings() {
       <input type="checkbox" role="switch" aria-label="시스템 인증서 신뢰" checked={systemCa} onChange={event => { const next = event.target.checked; setSystemCa(next); void desktop()!.setSystemCa!(next).then(setSystemCa, () => setSystemCa(!next)); }} />
     </Row>}
     {canCheck && <Row title="업데이트 확인" hint="GitHub 최신 릴리스와 비교하고, 새 버전이 있으면 설치 여부를 묻습니다.">
-      <button type="button" disabled={checking} onClick={() => { setChecking(true); void desktop()!.checkUpdate!().finally(() => { setChecking(false); void desktop()?.appInfo?.().then(info => setSignature(info.lastSignature ?? ''), () => {}); }); }}><Icon name="refresh" />{checking ? '확인 중…' : '지금 확인'}</button>
+      <button type="button" disabled={checking} onClick={() => { setChecking(true); void desktop()!.checkUpdate!().finally(() => { setChecking(false); }); }}><Icon name="refresh" />{checking ? '확인 중…' : '지금 확인'}</button>
     </Row>}
     {isRemote && can('app/update-status') && <RemoteUpdates />}
     <HubSignIn hub={hubState?.hub} bridge={pluginsBridge()} />
