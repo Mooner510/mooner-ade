@@ -2,7 +2,7 @@
 // one opened in place as a card. A decision card has the question, why it is asked, its choices as buttons that answer in one click (only the first thing
 // to look at on the screen has a filled one), "직접 답하기", and "나중에" on the right; it says how long it has waited. A problem card and a new result card
 // share the shape. What belongs to no topic (an orchestrator's own question) sits above the cards in the same shape, with no section of its own.
-import { memo, useState, type ReactNode } from 'react';
+import { memo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { api, basename } from '../api';
 import { can } from '../transport';
 import { ApprovalCard, CwdContext } from '../ChatPane';
@@ -79,7 +79,7 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
       <div><h4 className="tp-res-title">{task.title}</h4>{task.summary && <p className={`tp-res-sum${long ? ' clamp' : ''}`}>{task.summary}</p>}</div>
       <LinkChips links={links} board={board} orch={orch} />
       {long && <details className="tp-dec-more"><summary>요약 전체 보기</summary><div className="tp-dec-md"><Markdown text={task.summary ?? ''} assistantReply /></div></details>}
-      <Reply label="이 결과에 대해 쓰기" placeholder="이 결과에 대해 묻거나, 고칠 것을 써 주세요" actions={[{ label: '묻기', title: '오케스트레이터에게 이 결과에 대한 질문으로 보내요', run: words => speak(orch, `${aboutTask(task)}에 대해 묻습니다: ${words}`) }, { label: '다시 시키기', title: '이 결과를 고쳐 다시 하라고 보내요', run: redo }]} />
+      <Reply sendKey={settings.chatSendKey} label="이 결과에 대해 쓰기" placeholder="이 결과에 대해 묻거나, 고칠 것을 써 주세요" actions={[{ label: '묻기', title: '오케스트레이터에게 이 결과에 대한 질문으로 보내요', run: words => speak(orch, `${aboutTask(task)}에 대해 묻습니다: ${words}`) }, { label: '다시 시키기', title: '이 결과를 고쳐 다시 하라고 보내요', run: redo }]} />
       <div className="tp-dec-acts">
         <button type="button" className={`tp-btn ${pri ? 'pri' : 'rec'}`} onClick={() => onTask(task.id)}>결과 보기</button>
         {turn.done ? <button type="button" className="tp-btn ghost" title="확인한 것에서 새 결과로 되돌려요" onClick={() => { looked.unack(task.id); onFold(); }}>다시 열기</button>
@@ -94,7 +94,7 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
       {head('문제', failed ? '실패했어요' : '막혔어요')}
       <h4 className="tp-dec-q">{sub.title}{sub.line ? `: ${sub.line}` : ''}</h4>
       {said && <p className="tp-dec-why">마지막으로 한 말: “{said}”</p>}
-      <Reply label="이 일에 대해 쓰기" placeholder="무엇을 하면 좋을지, 또는 궁금한 것을 쓰세요" actions={[{ label: '묻기', run: words => speak(orch, `「${sub.title}」${sub.task ? `(작업 ${sub.task.id.slice(0, 8)})` : ''}에 대해: ${words}`) }]} />
+      <Reply sendKey={settings.chatSendKey} label="이 일에 대해 쓰기" placeholder="무엇을 하면 좋을지, 또는 궁금한 것을 쓰세요" actions={[{ label: '묻기', run: words => speak(orch, `「${sub.title}」${sub.task ? `(작업 ${sub.task.id.slice(0, 8)})` : ''}에 대해: ${words}`) }]} />
       {buttons([...(sub.task ? [{ label: '일 자세히', run: () => onTask(sub.task!.id) }] : [])], runnerLink)}{fold}
     </article>;
   }
@@ -152,7 +152,7 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
     {body}
     {ask.detail ? more : ask.note ? <details className="tp-dec-more"><summary>참고</summary><div className="tp-dec-md"><Markdown text={ask.note} assistantReply /></div></details> : null}
     {/* A thing to do ends with a click, but it may not work out: the outcome is told in words, always. */}
-    {allow && <Reply label="결과가 다르거나 못 했다면" placeholder="안 됐거나 달랐던 것, 못 한 이유를 써 주세요" actions={[{ label: '문제 있어요', title: '했는데 문제가 있었다고 알려요', run: words => answer([`문제 있어요: ${words}`]) }, { label: '다른 말로 답하기', run: words => answer([words]) }]} />}
+    {allow && <Reply sendKey={settings.chatSendKey} label="결과가 다르거나 못 했다면" placeholder="안 됐거나 달랐던 것, 못 한 이유를 써 주세요" actions={[{ label: '문제 있어요', title: '했는데 문제가 있었다고 알려요', run: words => answer([`문제 있어요: ${words}`]) }, { label: '다른 말로 답하기', run: words => answer([words]) }]} />}
     {buttons(allow ? [{ label: '했어요', title: '문제 없이 끝냈다고 알리고 작업을 이어 가요', run: () => answer(['done']) }, ...(can('orch/ask/dismiss') ? [{ label: '닫기', run: dismiss }] : [])] : [], null)}{fold}
   </article>;
   // A question: the title, why in a line, what decides it, then the choices with what each one means, and the background behind a press.
@@ -160,15 +160,18 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
   const recommended = (option: InboxAsk['options'][number]) => option.recommended === true || /\(권장\)\s*$/.test(option.label);
   const rows = ask.options.length > 0 && <ul className="tp-opts">{ask.options.map((option, index) => {
     const rec = recommended(option), name = option.label.replace(/\s*\(권장\)\s*$/, ''), on = picked.includes(option.label), first = rec && ask.options.findIndex(recommended) === index;
-    return <li key={option.label} className="tp-opt" data-rec={rec || undefined}>
+    // The whole row is the button (one choice: answers at once; several: ticks the row).
+    const act = () => { if (ask.multiple) toggle(option.label); else answer([option.label]); };
+    const live = allow ? { tabIndex: 0, role: ask.multiple ? 'checkbox' : 'button', 'aria-checked': ask.multiple ? on : undefined, onClick: act,
+      onKeyDown: (event: KeyboardEvent) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); act(); } } } : {};
+    return <li key={option.label} className="tp-opt" data-rec={rec || undefined} data-live={allow || undefined} data-on={on || undefined} data-first={first || undefined} {...live}>
       <span className="tp-opt-l">{name}{rec && <em>권장</em>}</span>{option.description && <span className="tp-opt-d">{option.description}</span>}
-      {allow && (ask.multiple ? <button type="button" className="tp-btn" aria-pressed={on} onClick={() => toggle(option.label)}>{on ? '고름' : '고르기'}</button>
-        : <button type="button" className={`tp-btn${first ? pri ? ' pri' : ' rec' : ''}`} onClick={() => answer([option.label])}>이걸로</button>)}
+      {allow && ask.multiple && <span className="tp-opt-m" aria-hidden="true">{on ? '✓' : ''}</span>}
     </li>;
   })}</ul>;
   const tail = <>{ask.multiple && allow && ask.options.length > 0 && <button type="button" className="tp-btn pri" disabled={!picked.length} onClick={() => { if (picked.length) answer(picked); }}>{picked.length ? `${picked.length}개 골라 보내기` : '골라 주세요'}</button>}{runnerLink}</>;
   // Always there beside the choices: the user's own words (a card without options is only this).
-  const typed = allow && <Reply label={ask.options.length ? '또는 직접 쓰기' : '답 쓰기'} placeholder="선택지에 없는 답도 여기에 쓰면 그대로 전달돼요" actions={[{ label: '이 답으로 보내기', kind: ask.options.length ? undefined : 'pri', run: words => answer([words]) }]} />;
+  const typed = allow && <Reply sendKey={settings.chatSendKey} label={ask.options.length ? '또는 직접 쓰기' : '답 쓰기'} placeholder="선택지에 없는 답도 여기에 쓰면 그대로 전달돼요" actions={[{ label: '이 답으로 보내기', kind: ask.options.length ? undefined : 'pri', run: words => answer([words]) }]} />;
   return <article className="tp-qcard tp-dec" data-t="ask">
     {head('내 결정', `${waited(ask.at)} 기다려요`)}
     <h4 className="tp-dec-q">{ask.question}</h4>
