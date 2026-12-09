@@ -226,12 +226,17 @@ export const resultCounts = (task: Pick<OrchTask, 'check' | 'unverified'>) => [
 // ---- one piece of work (작업 한 층, docs/plan/orchestration-redesign/WORK_ONE_LAYER.md) ----
 // A card is one piece of work: the tasks the ledger keeps for it are read as one list of steps and one record of results in time order. More of the same work
 // comes as steps at the end of that list (ledger.js addSteps: they carry the time they were added); a task that opened again keeps its earlier results.
-export type WorkStep = TaskStep & { task: OrchTask; added?: number };
-export function stepsOf(topic: Pick<Topic, 'subs'>): WorkStep[] {
-  const tasks = topic.subs.flatMap(sub => sub.task ? [sub.task] : []).sort((a, b) => a.createdAt - b.createdAt);
+export type WorkStep = TaskStep & { task: OrchTask; added?: number; seen?: boolean };
+// `seen`: a finished step of a task that is closed and whose result the user has already checked. The ledger keeps it; the screens fold it into one line
+// and leave it out of the counts, so the steps of work that went on and on do not pile up (the same work gets more steps each time it opens again).
+export function stepsOf(topic: Pick<Topic, 'subs'> & { fresh?: OrchTask[] }): WorkStep[] {
+  const tasks = topic.subs.flatMap(sub => sub.task ? [sub.task] : []).sort((a, b) => a.createdAt - b.createdAt), fresh = new Set((topic.fresh ?? []).map(task => task.id));
   // The first step of each batch added later says when it came (the mockup's "14:02 더함").
-  return tasks.flatMap(task => task.steps.map((step, index) => ({ ...step, task, ...(step.at && step.at !== task.steps[index - 1]?.at && { added: step.at }) })));
+  return tasks.flatMap(task => task.steps.map((step, index) => ({ ...step, task, ...(step.at && step.at !== task.steps[index - 1]?.at && { added: step.at }),
+    ...((step.state === 'done' || step.state === 'skipped') && !OPEN.includes(task.status) && !fresh.has(task.id) && { seen: true }) })));
 }
+// The steps still in sight: all but the finished ones the user has already checked.
+export const roundOf = (steps: WorkStep[]) => steps.filter(step => !step.seen);
 // Where the whole piece of work stands: the step on (doing, else the first to do) and how many are done.
 export const workAt = (steps: WorkStep[]) => ({ now: stepAt({ steps }), done: steps.filter(step => step.state === 'done' || step.state === 'skipped').length, total: steps.length });
 // Its results, newest first: each task's earlier results and its own when it is closed. An earlier result reads as the task did then (same card, its own words).

@@ -8,7 +8,7 @@ import { modelFamily } from '../chat-model';
 import { ModelTag, money, runnerMark } from './Board';
 import { Dot, say, type DotKind } from './Decisions';
 import { PurgeButton } from './Closed';
-import { markOf, stepAt, stepWords, stepsOf, workAt, type Sub, type SubState, type Topic, type WorkResult, type WorkStep } from './topics';
+import { markOf, roundOf, stepAt, stepWords, stepsOf, workAt, type Sub, type SubState, type Topic, type WorkResult, type WorkStep } from './topics';
 import type { BlockedOn, BoardRunner, OrchTask, Orchestrator } from './store';
 
 // The soft colour of a piece of the screen is its AI agent's colour and its model's colour blended (topics.css `[data-pa]`, `[data-pm]`): the orchestrator's
@@ -43,7 +43,7 @@ export function Now({ topic, line }: { topic: Topic; line?: string }) {
   const live = topic.subs.filter(sub => sub.state !== 'done' && (whereOf(sub) || sub.line || sub.task?.summary));
   const lead = live.find(sub => sub.state === 'work' && whereOf(sub)) ?? live.find(sub => !sub.task?.blockedOn && whereOf(sub)) ?? live.find(sub => whereOf(sub));
   // One piece of work, one list of steps: the step it is on across all of it (단계 11/14, …), with no task's name in front; what it waits for in that step's place.
-  const steps = stepsOf(topic), now = topic.subs.some(sub => sub.state !== 'done') ? workAt(steps).now : null, held = now ? steps[now.at - 1]?.task : undefined;
+  const steps = roundOf(stepsOf(topic)), now = topic.subs.some(sub => sub.state !== 'done') ? workAt(steps).now : null, held = now ? steps[now.at - 1]?.task : undefined;
   const text = now ? `단계 ${now.at}/${now.total}, ${held?.blockedOn ? waitWords(held.blockedOn) : now.text}` : lead ? whereOf(lead) : line;
   if (!text) return null;
   const one = text.split(String.fromCharCode(10))[0];
@@ -181,20 +181,24 @@ export const hm = (at: number) => { const d = new Date(at), day = new Date(), ye
 export function StepSection({ steps, folded = false }: { steps: WorkStep[]; folded?: boolean }) {
   const [shut, setShut] = useState(folded);
   if (shut && steps.length) {
-    const left = steps.filter(item => item.state !== 'done' && item.state !== 'skipped'), at = steps.length - left.length, step = left.find(item => item.state === 'doing') ?? left[0];
-    return <button type="button" className="wk-fold" aria-expanded={false} onClick={() => setShut(false)}><span className="tp-subsum-k">단계 <b>{at}/{steps.length}</b></span>{step ? <span className="wk-fold-t">{step.text}</span> : <span className="wk-fold-t">모두 끝남</span>}<Icon name="chevronRight" size={12} /></button>;
+    // The count is of the steps in sight: the finished ones the user has already checked are not in it.
+    const round = roundOf(steps), left = round.filter(item => item.state !== 'done' && item.state !== 'skipped'), at = round.length - left.length, step = left.find(item => item.state === 'doing') ?? left[0];
+    return <button type="button" className="wk-fold" aria-expanded={false} onClick={() => setShut(false)}><span className="tp-subsum-k">단계 <b>{at}/{round.length}</b></span>{step ? <span className="wk-fold-t">{step.text}</span> : <span className="wk-fold-t">모두 끝남</span>}<Icon name="chevronRight" size={12} /></button>;
   }
   return <StepList steps={steps} onFold={folded ? () => setShut(true) : undefined} />;
 }
 function StepList({ steps, onFold }: { steps: WorkStep[]; onFold?(): void }) {
-  // Folded: the finished steps before the batch the work is in now (the steps added last stay in sight, finished ones struck through, as the mockup draws them).
-  const isDone = (item: WorkStep) => item.state === 'done' || item.state === 'skipped', current = steps.findIndex(item => !isDone(item)), upTo = current < 0 ? steps.length : current;
-  const batch = steps.slice(0, upTo + 1).map(item => Boolean(item.added)).lastIndexOf(true), from = batch > 0 ? batch : upTo;
-  const [all, setAll] = useState(false), done = steps.slice(0, from).filter(isDone), shown = all ? steps : steps.filter((item, index) => index >= from || !isDone(item));
+  // Folded: the finished steps the user has already checked (one line with their count, no names: there can be hundreds), and the finished ones before
+  // the batch the work is in now (the steps added last stay in sight, finished ones struck through, as the mockup draws them).
+  const isDone = (item: WorkStep) => item.state === 'done' || item.state === 'skipped', seen = steps.filter(item => item.seen), round = roundOf(steps);
+  const current = round.findIndex(item => !isDone(item)), upTo = current < 0 ? round.length : current;
+  const batch = round.slice(0, upTo + 1).map(item => Boolean(item.added)).lastIndexOf(true), from = batch > 0 ? batch : upTo;
+  const [all, setAll] = useState(false), done = round.slice(0, from).filter(isDone), shown = all ? steps : round.filter((item, index) => index >= from || !isDone(item));
   const kind = (state: WorkStep['state']) => state === 'done' ? 'done' : state === 'doing' ? 'work' : 'wait';
   if (!steps.length) return null;
   return <div className="wk-sec"><h4>단계{onFold && <button type="button" className="wk-more wk-shut" aria-label="단계 접기" onClick={onFold}><Icon name="chevronDown" size={12} /></button>}</h4>
-    {done.length > 0 && <button type="button" className="wk-more" aria-expanded={all} onClick={() => setAll(value => !value)}><Dot kind="done" size={12} />끝난 단계 <b>{done.length}</b>{!all && <span className="tp-tg-names">{done.map(step => step.text).join(', ')}</span>}<Icon name={all ? 'chevronDown' : 'chevronRight'} size={12} /></button>}
+    {seen.length > 0 && <button type="button" className="wk-more" aria-expanded={all} onClick={() => setAll(value => !value)}><Dot kind="done" size={12} />확인한 단계 <b>{seen.length}</b><Icon name={all ? 'chevronDown' : 'chevronRight'} size={12} /></button>}
+    {done.length > 0 && <button type="button" className="wk-more" aria-expanded={all} onClick={() => setAll(value => !value)}><Dot kind="done" size={12} />끝난 단계 <b>{done.length}</b>{!all && <span className="tp-tg-names">{done.slice(0, 3).map(step => step.text).join(', ')}{done.length > 3 ? ' …' : ''}</span>}<Icon name={all ? 'chevronDown' : 'chevronRight'} size={12} /></button>}
     {shown.length > 0 && <ol className="wk-steps">{shown.map((step, index) => <li key={`${step.task.id}:${index}:${step.text}`} data-s={step.state}><Dot kind={kind(step.state)} size={12} /><span className="wk-st-t">{step.text}</span>{step.added && <small>{hm(step.added)} 더함</small>}</li>)}</ol>}
   </div>;
 }

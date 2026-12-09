@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTopics, buildTurns, withTurns, isTidy, placeOf, parseBrief, subState, subSummary, ago, markOf, stepAt, stepWords, outcomeOf, resultCounts, stepsOf, workAt, resultsOf, seatOf, resultLine } from '../apps/web/src/orchestration/topics.ts';
+import { buildTopics, buildTurns, withTurns, isTidy, placeOf, parseBrief, subState, subSummary, ago, markOf, stepAt, stepWords, outcomeOf, resultCounts, stepsOf, roundOf, workAt, resultsOf, seatOf, resultLine } from '../apps/web/src/orchestration/topics.ts';
 
 const T = 1_000_000;
 const task = (id, status, more = {}) => ({ id, title: `일 ${id}`, status, steps: [], runnerIds: [], reportIds: [], createdAt: T, updatedAt: T, ...more });
@@ -249,4 +249,17 @@ test('답이나 글을 받은 오케스트레이터가 아직 처리 중이면 �
   assert.equal(subState(task('a', 'failed', {}), []), 'done');
   const topics = buildTopics(board([task('a', 'done', { closedAt: T + 5, updatedAt: T + 5, following: true }), task('b', 'done', { closedAt: T + 5, updatedAt: T + 5 })]), [], { base: T });
   assert.deepEqual(topics.flatMap(topic => topic.fresh.map(item => item.id)), ['b'], '처리 중인 일은 새 결과가 아니다');
+});
+
+test('finished steps of a closed task whose result the user checked are seen: out of the counts, still in the list', () => {
+  const task = (id, over) => ({ id, title: id, status: 'done', steps: [], runnerIds: [], reportIds: [], createdAt: 1, updatedAt: 1, ...over });
+  const old = task('a', { createdAt: 1, steps: Array.from({ length: 50 }, (_, i) => ({ text: `옛 ${i}`, state: i % 7 ? 'done' : 'skipped' })) });
+  const unread = task('c', { createdAt: 2, steps: [{ text: '새로 끝남', state: 'done' }] });
+  const open = task('b', { createdAt: 3, status: 'active', steps: [{ text: '옛 끝남', state: 'done' }, { text: '지금', state: 'doing' }, { text: '다음', state: 'todo' }] });
+  const topic = { subs: [{ task: old }, { task: unread }, { task: open }], fresh: [unread] };
+  const steps = stepsOf(topic);
+  assert.equal(steps.length, 54, 'nothing is dropped');
+  assert.equal(steps.filter(step => step.seen).length, 50, 'only the checked closed task');
+  assert.deepEqual(roundOf(steps).map(step => step.text), ['새로 끝남', '옛 끝남', '지금', '다음']);
+  assert.deepEqual(workAt(roundOf(steps)), { now: { at: 3, total: 4, text: '지금' }, done: 2, total: 4 });
 });
