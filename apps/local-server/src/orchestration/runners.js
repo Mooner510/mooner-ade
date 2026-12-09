@@ -38,16 +38,18 @@ import { extraFolder, projectFolder } from './access.js';
 import { knowledgeLine, knowledgeView } from './knowledge.js';
 // runner_start's project for work outside every project (host.scratch: <data>/orchestration/scratch/<orchestrator id>).
 export const SCRATCH = 'scratch';
-import { defineTool } from './tools.js';
+import { defineTool, toolsFor } from './tools.js';
 import { createWaker, wakeText } from './wake.js';
 import { IMPACT, MAIL, createMailbox, frame, impactOf } from './mailbox.js';
 import { createTopics, lineOf } from './topics.js';
 import { adviceOf } from './advice.js';
 import { leftNote, pick } from './ledger.js';
 import { THIN, changesSince, primerText, swapDue } from './thin.js';
-import { efficiencyOf, firstRequest } from './stats.js';
+import { efficiencyOf, firstRequest, prefixOf } from './stats.js';
 import { createStartGate, gateKeyOf } from './start-gate.js';
 
+// The runner tools ADE serves, as the CLI receives them: an app update that changes one changes every runner's prefix (stats.js prefixOf).
+const runnerToolsKey = () => JSON.stringify(toolsFor('runner'));
 const AGENTS = ['claude', 'codex', 'grok', 'cursor'], HARD_LIMIT = 32, ADD_DIRS = 8; // runners of one orchestrator that hold a session, whatever the setting says
 const COMPACTIONS = 20; // the last compactions kept with a runner
 const SWAPS_KEPT = 5; // the last conversation swaps kept with a runner (its box on the task view lists them)
@@ -914,7 +916,8 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         if (!runner) return;
         const chat = host.chat(projectId, chatId), events = chat?.storedEvents() ?? [], digest = digestEvents(events), last = digest.lastAnswer;
         // What the first request of its session read from the cache and what it wrote (stats.js): the start the shared prefix is meant to make cheap.
-        if (!runner.first && await modeOf(runner.root) !== 'off') { const first = firstRequest(events); if (first) { await patch(mine.orchId, mine.runnerId, { first: { ...first, at: now() } }); await store.journal(mine.orchId, { kind: 'first_request', runner: runner.id, ...(runner.model && { model: runner.model }), ...(runner.topicId && { topic: runner.topicId }), pack: Boolean(runner.pack), tagIn: chat?.tagIn?.() ?? 'system', ...first }).catch(() => {}); } }
+        // With it, the prefix it started from (stats.js prefixOf): the warning counts a miss only against a runner of the same prefix.
+        if (!runner.first && await modeOf(runner.root) !== 'off') { const first = firstRequest(events); if (first) { const prefix = prefixOf(events, runnerToolsKey()) ?? {}; await patch(mine.orchId, mine.runnerId, { first: { ...first, ...prefix, at: now() } }); await store.journal(mine.orchId, { kind: 'first_request', runner: runner.id, ...(runner.model && { model: runner.model }), ...(runner.topicId && { topic: runner.topicId }), pack: Boolean(runner.pack), tagIn: chat?.tagIn?.() ?? 'system', ...first, ...prefix }).catch(() => {}); } }
         // What the runner itself reported with task_done is the news; it is told once.
         const report = runner.report && !runner.report.told ? runner.report : null;
         if (report) await patch(mine.orchId, mine.runnerId, item => ({ report: { ...item.report, told: true } }));
