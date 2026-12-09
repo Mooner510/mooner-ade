@@ -12,6 +12,7 @@
 //     attachProc(key)                          -> the same for one a previous server left
 //     listProcs()                              -> [{ key, meta }] of the pty-host
 //     terminal({ root, cwd, file, args, env, title, front }) -> { projectId, id, pid, onData, onExit, close } (a terminal tab of the window; `front`: the user pressed
+//     tools({ root })                          -> [{ server, tools: [{ name }] }] the MCP servers a step can reach (a workflow's check node asks it)
 //       the button, so the tab comes to the front; a schedule, an agent, a plugin or a workflow adds it behind and never takes the user's focus)
 //     chatProject(root)                        -> the project a chat Command runs in (opened without a window when not open)
 //     openChat(project, chatId, options), chat(projectId, chatId), closeChat(project, chatId)

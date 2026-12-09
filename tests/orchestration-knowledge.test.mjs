@@ -60,8 +60,8 @@ test('the prompts: prepare in proportion, criteria before the result, and model 
   assert.match(ORCHESTRATOR_PROMPT, /Small, known work .* starts at once/);
   assert.match(ORCHESTRATOR_PROMPT, /show the criteria first/);
   assert.match(ORCHESTRATOR_PROMPT, /rejected twice means the cause was not found/);
-  assert.match(ORCHESTRATOR_PROMPT, /Researching, reading many sources and organising them into a brief or criteria: sonnet with effort medium or high/);
-  assert.match(ORCHESTRATOR_PROMPT, /only for engineering design or debugging whose end you cannot see/);
+  assert.match(ORCHESTRATOR_PROMPT, /Sorting many sources into a brief or criteria: sonnet, effort medium or high/);
+  assert.match(ORCHESTRATOR_PROMPT, /Engineering design or debugging whose end you cannot see: fable, opus, or effort xhigh or max, with the reason/);
   assert.match(ORCHESTRATOR_PROMPT, /"design" is not a reason for xhigh/);
   assert.match(RUNNER_PROMPT, /Prepare in proportion to the work, before you make anything/);
   assert.match(RUNNER_PROMPT, /A small, known task: just do it/);
@@ -79,7 +79,8 @@ test('the orchestrator checks purpose, information and level before work, shows 
   assert.match(ORCHESTRATOR_PROMPT, /take thin information for enough and then not look further/);
   assert.match(ORCHESTRATOR_PROMPT, /research, then criteria, then scenarios, then making/);
   assert.match(ORCHESTRATOR_PROMPT, /find the cause before you act: your grasp of the intent was short, the information was short, the process was wrong \(a step missing or in the wrong order\), or the model or effort was short/);
-  assert.match(ORCHESTRATOR_PROMPT, /Raise the model or effort only when the cause is too little reasoning/);
+  assert.match(ORCHESTRATOR_PROMPT, /Judge the level by each result: when one shows the reasoning fell short, go up a step at once; when unclear, the same work failing again[^\n]*is the evidence/);
+  assert.match(ORCHESTRATOR_PROMPT, /Going up has limits: usage, and a ceiling even the strongest model has\. When the strongest has failed, do not go higher or retry: narrow the work, change the approach, or tell the user/);
   assert.match(RUNNER_PROMPT, /walk the real flows of use/);
   assert.match(RUNNER_PROMPT, /what you assumed because you could not find it out/);
   assert.ok(ORCHESTRATOR_PROMPT.indexOf('## Before work starts') < ORCHESTRATOR_PROMPT.indexOf('## Runners') && ORCHESTRATOR_PROMPT.indexOf('A runner\'s question written') < ORCHESTRATOR_PROMPT.indexOf('## Before work starts'));

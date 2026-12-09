@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentsOf, planSections, autoDenial, emptyPick, isResultText, pickOption, pickOther, processGroups, toolRuns, isHandoffWait, handoffRunLine, questionAnswers, questionsAnswered, toolSummary, toolLabel, artifactsOf, classifyArtifactUrl, awaitingTools, approvalAgents, keepAgents, enqueueSendNow } from '../apps/web/src/chat-model.ts';
+import { agentsOf, planSections, autoDenial, emptyPick, isResultText, pickOption, pickOther, processGroups, toolRuns, isHandoffWait, handoffArgs, handoffRunLine, questionAnswers, questionsAnswered, toolSummary, toolLabel, artifactsOf, classifyArtifactUrl, awaitingTools, approvalAgents, keepAgents, enqueueSendNow } from '../apps/web/src/chat-model.ts';
 import { contextEnds, contextWindow, contextGauge, contextPercent, contextReported, cursorSettingName, effortLabel, effortLevel, emptyView, fillFormat, fromReplay, cursorModelGroups, isChatSlashCommand, isCursorEffort, isCursorSwitch, modelDisplayName, modelAppearance, modelProvider, modelColor, modelQuickDefaults, modelQuickRows, modelRows, cvpActive, modelValue, parseChatSlashCommand, parseContextSetting, partialToolInput, permissionLabel, permissionModeColor, reduce, ro, settingsLine, shortModel, withSettingChange, hasStarted, turnAllowsMessageActions, turnDoneParts, turnTokenRows } from '../apps/web/src/chat-model.ts';
 
 const tool = id => ({ type: 'tool_use', id, name: 'Bash', input: {} }), say = text => ({ type: 'text', text });
@@ -21,6 +21,10 @@ test('a server handoff wait is a card of its own: never folded under 과정 or b
   const name = 'mcp__mooner_server__handoff_wait', wait = { ...tool('wait'), name, input: { name: 'install-clone-switch' } };
   assert.equal(isHandoffWait(name), true);
   assert.equal(isHandoffWait('mcp__mooner_server__handoff_write'), false);
+  assert.equal(isHandoffWait('mooner_server__handoff_wait'), true, 'Cursor drops the mcp__ prefix');
+  assert.equal(isHandoffWait('mooner_server__handoff_write'), false);
+  assert.deepEqual(handoffArgs({ tool_name: 'x', tool_input: { name: 'a-b' } }), { name: 'a-b' });
+  assert.deepEqual(handoffArgs({ name: 'a-b' }), { name: 'a-b' });
   assert.equal(shapeOf(flow(T('t1'), { block: wait, sub: false }, '아직 실행되지 않았습니다.')), 'PRR');
   const turn = flow(T('a'), T('b'), T('c'), { block: wait, sub: false }, T('d'), T('e'), T('f'), '끝.');
   assert.deepEqual(toolRuns(turn, processGroups(turn).groups).map(run => [run.start, run.end, run.tools]), [[0, 3, 3], [4, 7, 3]], 'the wait splits the bundles instead of hiding inside one');

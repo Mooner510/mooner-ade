@@ -26,6 +26,16 @@ export function TopicChips({ topic }: { topic: Topic }) {
   return <span className="tp-chips">{bits.length ? bits : waits ? <StateWord state="wait" count={waits} /> : <span className="tp-state" data-state="done"><Dot kind="done" size={14} />모두 끝남</span>}</span>;
 }
 
+// "지금": one line (the first sentence of what is being done); what else is going on, work by work, opens under it.
+export function Now({ topic, line }: { topic: Topic; line?: string }) {
+  if (!line) return null;
+  const live = topic.subs.filter(sub => sub.state !== 'done' && (sub.line || sub.task?.summary)), one = line.split(String.fromCharCode(10))[0];
+  const more = live.length > 1 || one.length < line.length || live.some(sub => (sub.line ?? '') !== line);
+  if (!more) return <p className="tp-now"><span>지금</span><em className="tp-now-t">{one}</em></p>;
+  return <details className="tp-now"><summary><span>지금</span><em className="tp-now-t">{one}</em><Icon name="chevronRight" size={12} /></summary>
+    <ul className="tp-now-l">{live.map(sub => <li key={sub.key}><Dot kind={DOTS[sub.state]} size={12} /><b>{sub.title}</b><span>{sub.line ?? sub.task?.summary}</span></li>)}</ul></details>;
+}
+
 export const TopicMark = ({ topic, size }: { topic: Topic; size?: 'lg' }) => <span className="tp-mark" data-size={size} aria-hidden="true">{markOf(topic.title)}</span>;
 
 // The one line that counts a topic's work: problems, in progress, waiting (a decision counts as waiting), done. A button: it opens the list or its tab.
@@ -62,7 +72,7 @@ const facts = (sub: Sub) => {
 };
 
 // One line of work. `detail`: the topic's 작업 tab, where a line opens in place to say more.
-export const TaskRow = memo(function TaskRow({ orch, sub, detail, onTask, onRunner }: { orch: Orchestrator; sub: Sub; detail?: boolean; onTask(id: string): void; onRunner(id: string): void }) {
+export const TaskRow = memo(function TaskRow({ orch, sub, detail, onTask, onRunner, onTurn }: { orch: Orchestrator; sub: Sub; detail?: boolean; onTask(id: string): void; onRunner(id: string): void; onTurn?(): void }) {
   const [open, setOpen] = useState(false), why = whyOf(sub), live = sub.runners.filter(runner => runner.state !== 'archived' || sub.state !== 'done');
   const main = <span className="tp-j-main"><b className="tp-j-name">{sub.title}</b>{why && <span className="tp-j-now">{why}</span>}</span>;
   const runners = live.length > 0 && <span className="tp-runners">{live.map(runner => <RunnerLine key={runner.id} runner={runner} onRunner={onRunner} />)}</span>;
@@ -74,7 +84,8 @@ export const TaskRow = memo(function TaskRow({ orch, sub, detail, onTask, onRunn
     {runners && <div className="tp-jrunners">{runners}</div>}
     {open && <div className="tp-jbody">
       {last && <p className="tp-muted">마지막으로 한 말: “{last}”</p>}
-      {sub.state === 'ask' && <p>내 결정을 기다려요{sub.task?.blockedOn?.what ? <>: <b>{sub.task.blockedOn.what}</b></> : ''}</p>}
+      {/* The decision itself lives in its card (내 차례): this only points at it, never repeats it as text. */}
+      {sub.state === 'ask' && <p>내 결정을 기다려요{onTurn && <> <button type="button" className="tp-btn rec" onClick={onTurn}>결정 카드로 가기</button></>}</p>}
       {facts(sub)}
       <div className="tp-dec-acts"><button type="button" className="tp-btn" onClick={() => say(orch, `「${sub.title}」 `)}>이 일에 대해 말하기</button>{sub.task && <button type="button" className="tp-btn ghost" onClick={() => onTask(sub.task!.id)}>일 자세히</button>}</div>
     </div>}
@@ -82,20 +93,24 @@ export const TaskRow = memo(function TaskRow({ orch, sub, detail, onTask, onRunn
 });
 
 // A topic's work grouped by state. On a card the finished ones fold into one line that names them; in the 작업 tab every group is open.
-export const TaskGroups = memo(function TaskGroups({ orch, topic, detail, onTask, onRunner }: { orch: Orchestrator; topic: Topic; detail?: boolean; onTask(id: string): void; onRunner(id: string): void }) {
-  const [doneOpen, setDoneOpen] = useState(false);
+export const TaskGroups = memo(function TaskGroups({ orch, topic, detail, onTask, onRunner, onTurn }: { orch: Orchestrator; topic: Topic; detail?: boolean; onTask(id: string): void; onRunner(id: string): void; onTurn?(): void }) {
+  const [doneOpen, setDoneOpen] = useState(false), [checkedOpen, setCheckedOpen] = useState(false);
   const by = (state: SubState) => topic.subs.filter(sub => sub.state === state), asks = by('ask'), waits = by('wait'), done = by('done');
   const head = (state: SubState, count: number, tail?: string) => <h4 className="tp-tg-h" data-st={state}><Dot kind={DOTS[state]} size={14} /><span>{WORD[state]}</span><b>{count}</b>{tail && <small>{tail}</small>}</h4>;
-  const rows = (list: Sub[]) => <ul className="tp-tg-l">{list.map(sub => <TaskRow key={sub.key} orch={orch} sub={sub} detail={detail} onTask={onTask} onRunner={onRunner} />)}</ul>;
+  const rows = (list: Sub[]) => <ul className="tp-tg-l">{list.map(sub => <TaskRow key={sub.key} orch={orch} sub={sub} detail={detail} onTask={onTask} onRunner={onRunner} onTurn={onTurn} />)}</ul>;
   if (!topic.subs.length) return <p className="tp-calm">하위 작업이 아직 없어요.</p>;
   const shown = detail || doneOpen;
+  // Finished work is told apart by whether the user has looked at its result: not yet looked (still to check) stays open, checked ones fold into their own line.
+  const fresh = new Set(topic.fresh.map(task => task.id)), unchecked = done.filter(sub => sub.task && fresh.has(sub.task.id)), checked = done.filter(sub => !unchecked.includes(sub));
   return <div className="tp-tg">
     {by('problem').length > 0 && <div className="tp-tg-g">{head('problem', by('problem').length)}{rows(by('problem'))}</div>}
     {by('work').length > 0 && <div className="tp-tg-g">{head('work', by('work').length)}{rows(by('work'))}</div>}
     {asks.length + waits.length > 0 && <div className="tp-tg-g">{head('wait', asks.length + waits.length, asks.length ? `내 결정 ${asks.length}개 포함` : undefined)}{rows([...asks, ...waits])}</div>}
     {done.length > 0 && <div className="tp-tg-g">
-      {detail ? head('done', done.length) : <button type="button" className="tp-tg-fold" aria-expanded={doneOpen} onClick={() => setDoneOpen(value => !value)}><Dot kind="done" size={14} /><span>끝남</span><b>{done.length}</b>{!doneOpen && <span className="tp-tg-names">{done.map(sub => sub.title).join(', ')}</span>}<Icon name={doneOpen ? 'chevronDown' : 'chevronRight'} size={12} /></button>}
-      {shown && rows(done)}
+      {detail ? head('done', unchecked.length || !checked.length ? unchecked.length || done.length : 0, unchecked.length && checked.length ? '확인 전' : undefined) : <button type="button" className="tp-tg-fold" aria-expanded={doneOpen} onClick={() => setDoneOpen(value => !value)}><Dot kind="done" size={14} /><span>끝남</span><b>{done.length}</b>{!doneOpen && <span className="tp-tg-names">{done.map(sub => sub.title).join(', ')}</span>}<Icon name={doneOpen ? 'chevronDown' : 'chevronRight'} size={12} /></button>}
+      {detail ? <>{unchecked.length > 0 && rows(unchecked)}{checked.length > 0 && <>
+        <button type="button" className="tp-tg-fold" aria-expanded={checkedOpen} onClick={() => setCheckedOpen(value => !value)}><Dot kind="done" size={14} /><span>확인함</span><b>{checked.length}</b>{!checkedOpen && <span className="tp-tg-names">{checked.map(sub => sub.title).join(', ')}</span>}<Icon name={checkedOpen ? 'chevronDown' : 'chevronRight'} size={12} /></button>
+        {checkedOpen && rows(checked)}</>}</> : shown && rows(done)}
     </div>}
   </div>;
 });

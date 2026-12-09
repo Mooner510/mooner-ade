@@ -7,6 +7,7 @@
 //   join      waits for every edge in (`all`) or goes on with the first (`any`)  notify    an OS (and phone) notice
 //   set       sets or adds to variables                                          end       ends the run as a success or a failure
 //   confirm   waits for a person to approve or skip (a notice goes out; handles `approve` and `skip`; no answer in time: `skip`, or the run fails)
+//   check     asks the MCP servers a step needs for their tools before the AI runs (handles `ok` and `fail`)
 // An edge that goes back (closes a loop) must say how many times it may be taken; a workflow may run another one but never itself, even through others.
 // Steps pass values on: a shell step gets ADE_STEP_<NAME>_OUTPUT / _EXIT / _STATUS, ADE_VAR_<NAME> and ADE_STATE_<NAME>; a chat prompt, an ade step's JSON
 // arguments, a notice and a `set` value get ${steps.<name>.output|exit|status|answer}, ${vars.<name>} and ${state.<name>} replaced, each with filters
@@ -19,7 +20,7 @@ import { josa } from './josa.js';
 // A log keeps a terminal's escapes and marks stderr red (\x1b[31m); what is read as text (the last line, a workflow step's output) drops them.
 export const plainText = text => text.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
 
-export const NODE_TYPES = ['start', 'failure', 'finally', 'command', 'wait', 'branch', 'parallel', 'join', 'notify', 'set', 'end', 'confirm'];
+export const NODE_TYPES = ['start', 'failure', 'finally', 'command', 'wait', 'branch', 'parallel', 'join', 'notify', 'set', 'end', 'confirm', 'check'];
 export const WORKFLOW_LIMITS = { nodes: 100, edges: 300, vars: 40, branches: 10, retries: 20, loop: 1000, depth: 5 };
 const NODE_ID = /^[A-Za-z0-9_-]{1,40}$/, NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/, VAR_NAME = /^(?:state\.)?[A-Za-z][A-Za-z0-9_]{0,39}$/, ID = /^[A-Za-z0-9-]{8,64}$/;
 export const ASSIGN_OPS = ['set', 'add', 'append', 'remove'];
@@ -37,7 +38,7 @@ function int(value, { min = 0, max, fallback, name }) {
 // The handles a node's edges may leave from.
 export function handlesOf(node) {
   if (node.type === 'end') return [];
-  if (node.type === 'command' || (node.type === 'wait' && node.mode === 'condition')) return ['ok', 'fail'];
+  if (node.type === 'command' || node.type === 'check' || (node.type === 'wait' && node.mode === 'condition')) return ['ok', 'fail'];
   if (node.type === 'confirm') return ['approve', 'skip'];
   if (node.type === 'wait') return ['ok'];
   if (node.type === 'branch') return [...node.branches.map(item => item.id), 'else'];
@@ -100,6 +101,12 @@ function cleanNode(value, names, previous = null) {
   if (type === 'confirm') {
     Object.assign(node, { text: line(input.text, 300) || '확인이 필요합니다', phone: input.phone !== false, timeoutSec: int(input.timeoutSec, { max: 7 * 86_400, fallback: 3600, name: '기다리는 시간' }), onTimeout: input.onTimeout === 'fail' ? 'fail' : 'skip' });
     if (previous?.type !== type || previous.text !== node.text) checkTemplate(node.text, where);
+  }
+  if (type === 'check') {
+    if (!/^[A-Za-z0-9_.-]{1,60}$/.test(input.server ?? '')) throw bad(`${where}: 점검할 MCP 서버 이름을 입력하세요.`);
+    const tools = (Array.isArray(input.tools) ? input.tools : []).map(item => String(item).trim()).filter(Boolean).slice(0, 40);
+    if (tools.some(item => !/^[A-Za-z0-9_.:-]{1,100}$/.test(item))) throw bad(`${where}: 도구 이름이 올바르지 않습니다.`);
+    Object.assign(node, { server: input.server, tools });
   }
   if (type === 'end') node.status = input.status === 'failure' ? 'failure' : 'success';
   return node;
@@ -372,6 +379,17 @@ export function runWorkflow({ command, run, api, store, host, write, progress, n
         if (decision === 'timeout' && node.onTimeout === 'fail') { phase.error ??= `"${label(node)}"에서 답을 기다리다 시간이 지났습니다.`; halt(phase, 'failed'); return null; }
         return 'skip';
       }
+      case 'check': {
+        let servers = null;
+        try { servers = await host.tools?.({ root: command.scope.type === 'project' ? command.scope.root : '' }); } catch { /* answered below */ }
+        const found = Array.isArray(servers) ? servers.find(item => item.server === node.server) : null;
+        const have = new Set((found?.tools ?? []).map(item => item.name)), missing = !Array.isArray(servers) ? ['(도구 목록을 읽지 못함)'] : !found ? ['(서버가 없거나 응답하지 않음)'] : node.tools.filter(item => !have.has(item));
+        if (!missing.length) { await write(`  ${node.server}: 도구 ${have.size}개, 필요한 도구가 모두 있습니다.`); return 'ok'; }
+        await write(`  ${node.server}: ${missing.join(', ')}`);
+        if (out(node.id, 'fail').length) return 'fail';
+        phase.error ??= `MCP 서버 ${node.server}의 도구를 쓸 수 없습니다: ${missing.join(', ')}`; halt(phase, 'failed');
+        return null;
+      }
       default: return null;
     }
   }
@@ -448,4 +466,4 @@ export function runWorkflow({ command, run, api, store, host, write, progress, n
   };
 }
 const STATUS_WORD = { failed: '실패했습니다', timeout: '시간을 넘겼습니다', stopped: '멈췄습니다', skipped: '건너뛰었습니다', interrupted: '끊겼습니다' };
-const TYPE_WORD = { start: '시작', failure: '실패 처리', finally: '마무리', command: '단계', wait: '대기', branch: '분기', parallel: '병렬', join: '합류', notify: '알림', set: '값 설정', end: '완료', confirm: '확인' };
+const TYPE_WORD = { start: '시작', failure: '실패 처리', finally: '마무리', command: '단계', wait: '대기', branch: '분기', parallel: '병렬', join: '합류', notify: '알림', set: '값 설정', end: '완료', confirm: '확인', check: '도구 점검' };

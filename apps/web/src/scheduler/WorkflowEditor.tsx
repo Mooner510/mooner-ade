@@ -20,6 +20,7 @@ const TYPES: { type: WfType; label: string; icon: IconName; hint: string }[] = [
   { type: 'notify', label: '알림', icon: 'bell', hint: 'OS 알림(과 폰 알림)을 보냅니다' },
   { type: 'set', label: '값 설정', icon: 'tag', hint: '변수에 값을 넣거나 더합니다' },
   { type: 'confirm', label: '확인', icon: 'shield', hint: '사람이 승인하거나 건너뛸 때까지 기다립니다' },
+  { type: 'check', label: '도구 점검', icon: 'tool', hint: 'AI를 돌리기 전에 MCP 서버의 도구가 있는지 확인합니다' },
   { type: 'end', label: '완료', icon: 'check', hint: '성공이나 실패로 끝냅니다' },
   { type: 'failure', label: '실패 처리', icon: 'alert', hint: '어느 단계든 실패하면 여기서 이어 갑니다' },
   { type: 'finally', label: '마무리', icon: 'archive', hint: '성공, 실패, 중지 뒤에 마지막으로 실행합니다' }
@@ -28,13 +29,13 @@ const META: Record<WfType, { label: string; icon: IconName }> = { start: { label
 const ENTRIES: WfType[] = ['start', 'failure', 'finally'];
 export function handlesOf(node: WfNode): string[] {
   if (node.type === 'end') return [];
-  if (node.type === 'command' || (node.type === 'wait' && node.mode === 'condition')) return ['ok', 'fail'];
+  if (node.type === 'command' || node.type === 'check' || (node.type === 'wait' && node.mode === 'condition')) return ['ok', 'fail'];
   if (node.type === 'confirm') return ['approve', 'skip'];
   if (node.type === 'wait') return ['ok'];
   if (node.type === 'branch') return [...(node.branches ?? []).map(item => item.id), 'else'];
   return ['out'];
 }
-const handleLabel = (node: WfNode, handle: string) => handle === 'approve' ? '승인' : handle === 'skip' ? '건너뜀' : handle === 'ok' ? (node.type === 'wait' ? '다음' : '성공') : handle === 'fail' ? (node.type === 'wait' ? '제한 시간' : '실패') : handle === 'else' ? '그 외' : handle === 'out' ? '' : node.branches?.find(item => item.id === handle)?.label ?? handle;
+const handleLabel = (node: WfNode, handle: string) => handle === 'approve' ? '승인' : handle === 'skip' ? '건너뜀' : node.type === 'check' && handle === 'ok' ? '있음' : node.type === 'check' && handle === 'fail' ? '없음' : handle === 'ok' ? (node.type === 'wait' ? '다음' : '성공') : handle === 'fail' ? (node.type === 'wait' ? '제한 시간' : '실패') : handle === 'else' ? '그 외' : handle === 'out' ? '' : node.branches?.find(item => item.id === handle)?.label ?? handle;
 const SUBJECTS: { value: string; label: string }[] = [
   { value: 'step.status', label: '단계 결과' }, { value: 'step.exit', label: '종료 코드' }, { value: 'step.output', label: '출력' }, { value: 'step.answer', label: 'AI 마지막 답' },
   { value: 'step.json', label: '출력 JSON 값' }, { value: 'var', label: '변수' }, { value: 'service.on', label: '지속 실행 켜짐' }, { value: 'port.open', label: '포트 열림' },
@@ -54,6 +55,7 @@ function summary(node: WfNode, commands: Map<string, Command>) {
     case 'set': return (node.assign ?? []).map(item => `${item.var} ${OP_MARK[item.op] ?? '='} ${item.value}`).join(', ');
     case 'end': return node.status === 'failure' ? '실패로 끝냄' : '성공으로 끝냄';
     case 'confirm': return node.text ?? '';
+    case 'check': return `${node.server ?? ''}: ${(node.tools ?? []).join(', ') || '서버만 확인'}`;
     default: return '';
   }
 }
@@ -236,6 +238,11 @@ function NodeForm({ node, onChange, steps, commands, callable, self }: { node: W
       <label className="wf-check"><input type="checkbox" checked={node.phone !== false} onChange={event => set({ phone: event.target.checked })} />폰에도 알림</label>
       <p className="setting-note">승인은 스케줄러 화면의 기록과 폰에서 누릅니다. AI 에이전트는 대신 답할 수 없습니다.</p>
     </>}
+    {node.type === 'check' && <>
+      <Field label="MCP 서버 이름"><input type="text" aria-label="MCP 서버 이름" maxLength={60} value={node.server ?? ''} placeholder="예: onestore" onChange={event => set({ server: event.target.value })} /></Field>
+      <Field label="필요한 도구 (쉼표로 나눔)"><input key={node.id} type="text" aria-label="필요한 도구" defaultValue={(node.tools ?? []).join(', ')} placeholder="예: jira_search, teams_get_chats" onBlur={event => set({ tools: event.target.value.split(',').map(item => item.trim()).filter(Boolean) })} /></Field>
+      <p className="setting-note">없으면 "없음" 쪽으로 갑니다. 그 연결이 없으면 실행이 실패합니다.</p>
+    </>}
     {node.type === 'end' && <Field label="끝낼 결과"><Dropdown label="끝낼 결과" value={node.status ?? 'success'} options={[{ value: 'success', label: '성공' }, { value: 'failure', label: '실패' }]} onChange={status => set({ status: status as 'success' | 'failure' })} /></Field>}
   </div>;
 }
@@ -255,6 +262,7 @@ function blankNode(type: WfType, at: { x: number; y: number }, steps: string[]):
   if (type === 'notify') Object.assign(node, { text: '', phone: false });
   if (type === 'set') node.assign = [{ var: '', op: 'set', value: '' }];
   if (type === 'confirm') Object.assign(node, { text: '', phone: true, timeoutSec: 3600, onTimeout: 'skip' });
+  if (type === 'check') Object.assign(node, { server: '', tools: [] });
   if (type === 'end') node.status = 'success';
   return node;
 }

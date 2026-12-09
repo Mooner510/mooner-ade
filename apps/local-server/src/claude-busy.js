@@ -1,6 +1,8 @@
+import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { transcriptOf } from './claude-cache.js';
+import { parseProcessTable } from './terminal-processes.js';
 
 // Whether a running Claude Code still has (or is about to continue) work, so an update that restarts the app does not cut it off.
 // A session that looks idle can still be waiting on a background shell or a Monitor and will carry on by itself when that ends.
@@ -10,6 +12,13 @@ import { transcriptOf } from './claude-cache.js';
 const TAIL = 2 * 1024 * 1024;
 // A wakeup fires a little after its scheduled time; within this window it still counts as pending.
 const WAKEUP_GRACE = 2 * 60_000;
+
+// Claude Code 2.1.337 writes `idle` while a background Bash or a Monitor still runs once its turn has ended (observed 2026-12-09: both
+// running, status idle for the whole wait). Such a task is a shell the CLI started from its own `shell-snapshots` file, still alive
+// as a direct child of the CLI, so an `idle` with one of those under it is not idle. A finished task's shell is gone.
+const BASH_TOOL_SHELL = /shell-snapshots/;
+export const backgroundShells = (table, pid) => table.filter(item => item.ppid === pid && BASH_TOOL_SHELL.test(item.command));
+const processTable = () => new Promise(resolve => execFile('ps', ['-A', '-o', 'pid=,ppid=,args='], { timeout: 5000, maxBuffer: 8 * 1024 * 1024 }, (error, out) => resolve(error ? null : parseProcessTable(out))));
 
 // busy: a turn or subagent is running; shell: a background shell/PowerShell/Monitor task is running; waiting: a permission or question dialog.
 const BUSY_STATUS = { busy: 'turn', shell: 'background', waiting: 'waiting' };
@@ -41,7 +50,8 @@ async function readTail(file) {
 }
 
 // Resolves `{ busy: false }` or `{ busy: true, kind, detail }` for the Claude process `pid` that runs under `configDir`.
-export async function claudeBusy(configDir, pid, now = Date.now()) {
+// `table`: the process list (tests); read with `ps` when left out. Windows has no `ps`: the status alone decides there.
+export async function claudeBusy(configDir, pid, now = Date.now(), { table } = {}) {
   let session;
   try { session = JSON.parse(await fs.readFile(path.join(configDir, 'sessions', `${pid}.json`), 'utf8')); }
   catch { return { busy: true, kind: 'unknown', detail: '세션 상태 파일을 읽을 수 없습니다' }; }
@@ -53,5 +63,8 @@ export async function claudeBusy(configDir, pid, now = Date.now()) {
     const due = pendingWakeup(await readTail(file).catch(() => ''), { startedAt: Number(session.startedAt) || 0 });
     if (due && due + WAKEUP_GRACE > now) return { busy: true, kind: 'scheduled', detail: `예약된 작업이 ${new Date(due).toLocaleTimeString('ko-KR')}에 실행될 예정입니다` };
   }
+  const processes = table ?? (process.platform === 'win32' ? [] : await processTable());
+  if (!processes) return { busy: true, kind: 'unknown', detail: '프로세스 목록을 읽을 수 없습니다' };
+  if (backgroundShells(processes, pid).length) return { busy: true, kind: 'background', detail: '백그라운드 셸이 실행 중입니다' };
   return { busy: false };
 }

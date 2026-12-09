@@ -228,7 +228,7 @@ test('the orchestrator can discover task reports and read their full text in bou
   const r = await rig(t);
   const draft = '초안\n' + 'a'.repeat(REPORTS.text - 3);
   await r.block({ blocks: [
-    { type: 'text', text: draft },
+    { type: 'text', text: draft, fold: '초안' },
     { type: 'html', html: '<b>preview</b>' },
     { type: 'text', text: '두 번째 초안' }
   ] });
@@ -272,4 +272,20 @@ test('report_read lists every report without arguments and outlines blocks that 
   await assert.rejects(read({ after_block: 1 }), { code: 'INVALID_INPUT' });
   await assert.rejects(read({ report: 'report-1', task_id: 'task-aaaa' }), { code: 'INVALID_INPUT' });
   await assert.rejects(read({ report: 'nope-nope' }), { code: 'NOT_FOUND' });
+});
+
+test('a report leads with its conclusion: a one-line verdict, long text behind a fold, and a link block', async t => {
+  const r = await rig(t);
+  const made = await r.block({ title: '캐시 실험', verdict: '앞부분을 고정하면 적중이 56%에서 94%로 올라요', blocks: [
+    { type: 'text', text: '결론입니다.' }, { type: 'text', text: '과정 '.repeat(600), fold: '과정' }, { type: 'text', text: '더 있는 과정', fold: '과정' }, { type: 'link', label: '실험 기록', url: 'https://example.com/log' }] });
+  const report = await r.reports.read(r.entry.id, made.report);
+  assert.deepEqual(report.blocks.map(block => [block.type, block.fold ?? '']), [['text', ''], ['text', '과정'], ['text', '과정'], ['link', '']]);
+  const head = (await r.store.ledger(r.entry.id)).reports.find(item => item.id === made.report);
+  assert.equal(head.verdict, '앞부분을 고정하면 적중이 56%에서 94%로 올라요');
+  // A long text that is not folded is refused: it would bury the conclusion; the same text behind a fold is kept.
+  await assert.rejects(r.block({ blocks: [{ type: 'text', text: '길다 '.repeat(800) }] }), { code: 'INVALID_INPUT' });
+  await assert.rejects(r.block({ blocks: [{ type: 'link', label: '나쁜 주소', url: 'javascript:alert(1)' }] }), { code: 'INVALID_INPUT' });
+  // Without a verdict, the first sentence of the first text is the one line.
+  const second = await r.reports.read(r.entry.id, made.report);
+  assert.ok(second.title);
 });

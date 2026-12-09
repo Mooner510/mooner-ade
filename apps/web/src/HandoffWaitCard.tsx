@@ -1,14 +1,14 @@
 import type { ReactNode } from 'react';
 import { CodeBlock } from './Markdown';
 import { usePlayedEntrance } from './QuestionCard';
-import { handoffRunLine, type ToolResultValue } from './chat-model';
+import { handoffArgs, handoffRunLine, type ToolResultValue } from './chat-model';
 
 // The agent left a script on the server that needs sudo and now waits for the user to run it (the mooner server's handoff_wait). The user missed this
 // as a grey tool row more than once, so it is a card like the agent's question: the agent colour, a header, and the line to run as a code block with a copy button.
 // It stays until the wait ends with a real answer; a wait that timed out (an error result) is still a script nobody has run, so the card stays and says so.
 // A finished wait (ok, failed at a step, stopped) and a call with no usable name fall back to the ordinary tool row (`fallback`), which shows the result.
 export function HandoffWaitCard({ input, result, running, fallback }: { input: Record<string, unknown>; result?: ToolResultValue; running: boolean; fallback: ReactNode }) {
-  const played = usePlayedEntrance(), line = handoffRunLine(input.name);
+  const played = usePlayedEntrance(), line = handoffRunLine(handoffArgs(input).name);
   if (!line || (result && !result.isError)) return <>{fallback}</>;
   const waiting = !result && running, note = result?.content.replace(/\s+/g, ' ').trim().slice(0, 160);
   return <div className="chat-question chat-handoff" {...played} role="group" aria-label="서버에서 실행할 명령">

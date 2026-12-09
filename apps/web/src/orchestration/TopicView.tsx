@@ -2,14 +2,14 @@
 // saying what it is, where it stands now with the line that counts its work, then the tabs 개요 · 내 차례 · 작업 · 결과물 · 기록. The user chose, approving the
 // 시안, to keep what waits on them in a tab of its own (the count is on the tab and on the topic's card); its cards are the board's cards, and a topic with
 // something waiting opens on it. The overview is only read here (the user decided so): the sessions write it (the topic's understanding on the server).
-import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { memo, useMemo, useState, type KeyboardEvent } from 'react';
 import type { DiffLayoutChoice, Settings } from '../Editor';
 import { Icon } from '../Icon';
 import { money } from './Board';
 import type { InboxApi } from './Inbox';
 import { ReportBlocks } from './ReportBlocks';
 import { TurnList } from './Decisions';
-import { SubSum, TaskGroups, TopicChips, TopicMark } from './TopicParts';
+import { Now, SubSum, TaskGroups, TopicChips, TopicMark } from './TopicParts';
 import { nowOf } from './TopicBoard';
 import { useCoverPin, useTopicMedia, type LaterApi, type MediaItem, type useSeen } from './topics-data';
 import { ago, parseBrief, type Brief, type Topic, type Turn } from './topics';
@@ -69,10 +69,9 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
   const results: Turn[] = [...topic.fresh.map(task => ({ key: `res:${task.id}`, t: 'review' as const, topicId: topic.id, since: task.closedAt ?? task.updatedAt, task, later: false })),
     ...finished.filter(sub => !freshIds.has(sub.task!.id)).map(sub => ({ key: `res:${sub.task!.id}`, t: 'review' as const, topicId: topic.id, since: sub.task!.closedAt ?? sub.task!.updatedAt, task: sub.task!, later: false, done: true }))];
   // The definition: the first line of the understanding; before any, what was asked.
+  const newResults = results.filter(turn => !turn.done), checkedResults = results.filter(turn => turn.done);
   const def = brief.def || `${topic.title} 일을 맡아 처리해요.`, counts = { tk: topic.subs.length, rs: results.length + media.length };
-  // The one reading a topic's results is the user's: leaving the 내 차례 tab on a topic with new results says they were seen.
-  const seenRef = useRef(onSeen); seenRef.current = onSeen;
-  useEffect(() => () => { if (tab === 'turn') seenRef.current(); }, [tab, topic.id]);
+  // A result is new until the user checks it (확인하고 치우기 on its card, or all of them at once): looking at the tab is not checking.
   const keys = (event: KeyboardEvent) => {
     const ids = TOPIC_TABS.map(item => item.id), at = ids.indexOf(tab);
     const next = event.key === 'ArrowRight' ? ids[(at + 1) % ids.length] : event.key === 'ArrowLeft' ? ids[(at + ids.length - 1) % ids.length] : event.key === 'Home' ? ids[0] : event.key === 'End' ? ids.at(-1) : undefined;
@@ -90,7 +89,7 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
     </header>
     <p className="tp-lede">{def}</p>
     <div className="tp-stat">
-      {nowOf(topic) && <p className="tp-now"><span>지금</span>{nowOf(topic)}</p>}
+      <Now topic={topic} line={nowOf(topic)} />
       {topic.subs.length > 0 && <SubSum topic={topic} link onClick={() => onTab('tk')} />}
     </div>
     <div className="tp-tabbar"><div className="tp-tabs" role="tablist" aria-label="대주제 안쪽" onKeyDown={keys}>
@@ -106,11 +105,14 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
         {/* The order the orchestrator set (## Next of the overview). None written: it says so, no order is made up from the tasks. */}
         <section className="tp-sec" aria-label="다음에 할 일"><h3>다음에 할 일 <small>오케스트레이터가 잡은 순서예요</small></h3>
           {brief.next.length ? <ol className="tp-next">{brief.next.map((text, index) => <li key={index}><span className="tp-num">{index + 1}</span>{text}</li>)}</ol> : <p className="tp-calm">오케스트레이터가 아직 순서를 적지 않았어요.</p>}</section>
-        <section className="tp-sec"><h3>하위 작업 <small>상태별 묶음 · 누르면 마지막 말·모델·비용</small></h3><TaskGroups orch={orch} topic={topic} detail onTask={onTask} onRunner={onRunner} /></section>
+        <section className="tp-sec"><h3>하위 작업 <small>상태별 묶음 · 누르면 마지막 말·모델·비용</small></h3><TaskGroups orch={orch} topic={topic} detail onTask={onTask} onRunner={onRunner} onTurn={() => onTab('turn')} /></section>
       </div>}
       {tab === 'rs' && <div className="tp-col">
-        <section className="tp-sec" aria-label="결과"><h3>결과 <small>새 것 {topic.fresh.length} · 확인한 것 {results.length - topic.fresh.length}</small></h3>
-          {results.length ? <TurnList {...deck} turns={results} open={open} onOpen={setOpen} /> : <p className="tp-calm">아직 끝난 결과가 없어요.</p>}</section>
+        {/* New results sit here until they are checked; checked ones go to their own folded place below (nothing is deleted, and each can be opened again). */}
+        <section className="tp-sec" aria-label="새 결과"><h3>새 결과 <small>확인하면 아래 '확인한 결과'로 옮겨요</small>{newResults.length > 1 && <button type="button" className="tp-btn ghost tp-all" onClick={onSeen}>모두 확인하고 치우기</button>}</h3>
+          {newResults.length ? <TurnList {...deck} turns={newResults} open={open} fallback={newResults[0].key} onOpen={setOpen} /> : <p className="tp-calm">{checkedResults.length ? '새 결과는 모두 확인했어요.' : '아직 끝난 결과가 없어요.'}</p>}</section>
+        {checkedResults.length > 0 && <details className="tp-sec tp-checked" aria-label="확인한 결과"><summary><h3>확인한 결과 <small>{checkedResults.length}개 · 지워지지 않아요. 열어서 다시 보거나 다시 시킬 수 있어요</small></h3></summary>
+          <TurnList {...deck} turns={checkedResults} open={open} onOpen={setOpen} /></details>}
         <section className="tp-sec" aria-label="그림과 영상"><h3>그림과 영상 <small>러너가 결과·보고서에 붙인 것이 모여요</small></h3>
           {media.length ? <ul className="tp-gal">{media.map(item => <li key={item.key} className="tp-gitem"><figure className="tp-fig"><Figure orch={orch} item={item} settings={settings} onDiffLayout={onDiffLayout} home={home} /><figcaption><small>{source(item)}</small></figcaption></figure>
             <button type="button" className="tp-btn" aria-pressed={cover?.key === item.key} onClick={() => pin(item.key)} title="개요의 표지로 써요">{cover?.key === item.key ? '지금 표지' : '표지로 쓰기'}</button></li>)}</ul>

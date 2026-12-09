@@ -153,6 +153,8 @@ export function CacheTtlPicker({ value, onChange }: { value: CacheTtl; onChange(
 function SwapText({ name, children }: { name: string; children: ReactNode }) {
   const [shown, setShown] = useState({ name, turn: 0 });
   if (shown.name !== name) setShown({ name, turn: shown.turn + 1 });
+  // Nothing to show (an account is named and no share is measured yet): no empty box either, or its flex gap widens the space between the divider and the caret.
+  if (children === null || children === undefined || children === false || children === '') return null;
   return <span key={shown.turn} className={shown.turn ? 'chat-stat-swap' : undefined}>{children}</span>;
 }
 

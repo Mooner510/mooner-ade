@@ -15,13 +15,13 @@ import { watchRtxHdr } from './nvidia-rtx-hdr.js';
 import { setupPlugins } from './plugins.js';
 import { registerRemoteScheme, setupRemote } from './remote.js';
 import { localServerEnv } from './server-env.js';
+import { setupLoginStart } from './login-start.js';
 import { setupSystemCa } from './system-ca.js';
 import { CHECK_PLUGIN_STORAGE, initializeSecureStorage, REPAIR_KEYCHAIN } from './secure-storage.js';
 import { createKeychainApproval } from './keychain-approval.js';
 import { createKeychainGuide } from './keychain-guide.js';
 import { clearRendezvous, markHostCopy, newEndpoint, prepareHostCopy, processAlive, readRendezvous, sweepHostCopies, writeRendezvous } from './pty-host-files.js';
-import { QUIT_CANCEL, QUIT_KEEP, quitPrompt } from './update-policy.js';
-import { lastSignature, loadSignatureStatus } from './release-signature.js';
+import { describeReasons, normalizeReport, QUIT_CANCEL, QUIT_KEEP, quitPrompt, unknownReport } from './update-policy.js';
 import { bundledNodePath } from './installed-build.js';
 import { applyDownloadedUpdate, applyStagedUpdate, checkForUpdate, discardPendingUpdate, remoteUpdate, remoteUpdateStatus, stagedUpdateVersion, sweepStaleUpdates, updateRestartPending, updateStatus, UPDATE_CHECK_INTERVAL_MS } from './updater.js';
 import { confirmMacRemoteRestart, MAC_UPDATE_WORK } from './update-mac.js';
@@ -524,7 +524,7 @@ ipcMain.handle('ade:move-dropped-files', (event, input) => {
     child.send({ type: 'files/drop', id, input }, error => { if (error) finish(error); });
   });
 });
-ipcMain.handle('ade:app-info', () => ({ version: appVersion, dev, lastSignature }));
+ipcMain.handle('ade:app-info', () => ({ version: appVersion, dev }));
 ipcMain.handle('ade:get-beta-updates', () => readUpdatePreferences().beta);
 ipcMain.handle('ade:set-beta-updates', (event, beta) => fromMainWindow(event) ? updatePreference('beta', beta === true) : readUpdatePreferences().beta);
 ipcMain.handle('ade:get-auto-download-updates', () => readUpdatePreferences().autoDownload);
@@ -545,6 +545,20 @@ const remoteAppAction = async (action, input, { apiVersion, pluginId }) => {
     if (quitting) throw Object.assign(new Error('앱이 종료되는 중입니다.'), { code: 'UPDATING' });
     if (process.platform === 'darwin' && pluginId !== 'mooner-remote') throw Object.assign(new Error('이 플러그인에서는 원격 재시작을 확인할 수 없습니다.'), { code: 'UNSUPPORTED' });
     return remoteUpdate(updateTarget(), { apiVersion, force: input.force === true });
+  }
+  // Not in the plugin API's request list (apps/plugin-api/v1/workspace-requests.json is frozen, so no remote device can send it): the built-in ADE
+  // control plugin lets an agent restart the app without a window to click. Terminals and chats are kept (the same path as an update restart);
+  // work a restart would cut off is reported back instead of being cut off.
+  if (action === 'app/restart') {
+    if (pluginId !== 'ade-control') throw Object.assign(new Error('이 플러그인에서는 쓸 수 없는 요청입니다.'), { code: 'UNSUPPORTED' });
+    if (quitting) throw Object.assign(new Error('앱이 종료되는 중입니다.'), { code: 'UPDATING' });
+    if (dev) throw Object.assign(new Error('--dev로 실행한 앱은 다시 시작할 수 없습니다.'), { code: 'UNSUPPORTED' });
+    const report = await serverBusy().then(normalizeReport, error => unknownReport(error instanceof Error ? error.message : String(error)));
+    if (report.busy) return { busy: true, reasons: describeReasons(report.reasons) };
+    keepTerminalsOnQuit = true;
+    // A moment before the quit, so the answer reaches the agent before its tool server goes down with the app.
+    setTimeout(() => { app.relaunch(); app.quit(); }, 1500);
+    return { busy: false, restarting: true };
   }
   throw Object.assign(new Error('이 MoonerADE에서는 쓸 수 없는 요청입니다.'), { code: 'UNSUPPORTED' });
 };
@@ -599,7 +613,7 @@ if (storageCheck) {
 } else {
   app.on('second-instance', () => { const window = mainWindow ?? BrowserWindow.getAllWindows()[0]; if (window) { if (window.isMinimized()) window.restore(); window.focus(); } });
   app.whenReady().then(async () => {
-    loadSignatureStatus(app.getPath('userData'));
+    setupLoginStart({ app, ipcMain, userData: app.getPath('userData'), installed: packaged && !dev, trusted: fromMainWindow });
     installMenu();
     if (process.platform === 'darwin') app.dock?.setIcon(iconPath);
     try {

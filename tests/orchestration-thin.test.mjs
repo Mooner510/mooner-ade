@@ -132,3 +132,27 @@ test('contextMode off: no swap, no kept notice, nothing in the ledger', async t 
   assert.equal(ledger.thin, undefined);
   assert.deepEqual(await journalOf(r, 'orch_swap'), []);
 });
+
+test('a changed model of a big, quiet orchestrator starts a new session from the records; a small one does not', async t => {
+  const r = await orchRig(t);
+  r.chat.contextTokens = 4_000;
+  assert.equal(await r.runners.swapForModel(r.entry.id, r.chat), false, 'too small: the chat tells the CLI');
+  assert.equal(r.chat.resets, undefined);
+  r.chat.contextTokens = 120_000;
+  assert.equal(await r.runners.swapForModel(r.entry.id, r.chat), true);
+  assert.deepEqual(r.chat.resets, [{ swap: true }]);
+  const [swap] = await journalOf(r, 'orch_swap');
+  assert.deepEqual([swap.why, swap.tokens], ['model', 120_000]);
+  assert.ok((await r.store.ledger(r.entry.id)).thin.at, 'the primer knows where the old session stood');
+  r.chat.contextTokens = 120_000; r.chat.work();
+  assert.equal(await r.runners.swapForModel(r.entry.id, r.chat), false, 'a turn is open: ADE does not cut it');
+});
+
+test('runner_start gives a Claude runner the Artifact tools only when asked', async t => {
+  const r = await orchRig(t);
+  const chatOf = made => r.projects.get('p-allowed').chats.get(made.runner);
+  const plain = await r.call('runner_start', { project: r.allowed, task: 'artifact 로 결과를 보여줘' });
+  assert.equal(chatOf(plain).artifact, undefined, 'the word in the task does nothing');
+  const asked = await r.call('runner_start', { project: r.allowed, task: '페이지를 올려줘', artifact: true });
+  assert.equal(chatOf(asked).artifact, true);
+});
