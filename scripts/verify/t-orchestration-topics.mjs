@@ -117,12 +117,12 @@ try {
   // ---- 진행 확인: every piece of work is the same card, in the order of what needs the user ----
   const O = '.orch:not([hidden])', card = title => `${O} .tp-blk[aria-label="${title}"]`;
   const ORDER = ['아카이브 개선', '릴리스 점검', 'UI 재설계', '결제 화면 조사', '의존성 올리기'];
-  check('B1 every piece of work is the same card, finished ones too, in the order of what waits (a decision, a failure, a new result, a wait, the finished)', await waitFor(`document.querySelectorAll('${O} .tp-blk').length === 5`, 15000) && await texts(`${O} .tp-blk .tp-bt`), ORDER);
-  check('B2 the caption says how many and that the ones with a turn are on top', await texts(`${O} .tp-cap`), ['대주제 5개 · 내 차례가 있는 것이 위에 있어요']);
-  check('B3 a card\'s border says its first turn: ask, problem, review, none, none', await c.ev(`return [...document.querySelectorAll('${O} .tp-blk')].map(b => b.dataset.tier ?? null)`), ['ask', 'problem', 'review', null, null]);
+  check('B1 every piece of work is the same card, finished ones too, in the order of what waits (a decision, a failure, a new result, a wait, the finished)', await waitFor(`document.querySelectorAll('${O} .tp-blk:not(.tp-loose)').length === 5`, 15000) && await texts(`${O} .tp-blk:not(.tp-loose) .tp-bt`), ORDER);
+  check('B2 no small caption above the cards (the cards say it themselves)', await c.ev(`return document.querySelectorAll('${O} .tp-cap').length`), 0);
+  check('B3 a card\'s border says its first turn: ask, problem, review, none, none', await c.ev(`return [...document.querySelectorAll('${O} .tp-blk:not(.tp-loose)')].map(b => b.dataset.tier ?? null)`), ['ask', 'problem', 'review', null, null]);
   check('B4 no card is drawn differently: no "대주제로 묶이기 전" line, no quiet list of ended ones, no separate section of questions', await c.ev(`return [!document.querySelector('${O} .tp-closed, ${O} .tp-orchask, ${O} .tp-card'), !/대주제로 묶이기 전|오케스트레이터가 묻는 것/.test(document.querySelector('${O} .tp-board').textContent)]`), [true, true]);
   check('B5 the decision is inside its topic\'s card, opened as a card: the question, the wait, one-click answers (the first filled), 직접 답하기, 대화 보기, 나중에', await c.ev(`const q = document.querySelector('${card('아카이브 개선')} .tp-qcard[data-t=ask]'); if (!q) return null; return [q.querySelector('.tp-dec-tag').textContent, /기다려요/.test(q.querySelector('.tp-dec-head').textContent), q.querySelector('.tp-dec-q').textContent, [...q.querySelectorAll('.tp-dec-acts button')].map(b => b.textContent), q.querySelector('.tp-dec-acts button').classList.contains('pri')]`), ['내 결정', true, '보관 기간을 며칠로 할까요?', ['30일', '90일', '직접 답하기', '대화 보기', '나중에'], true]);
-  check('B6 what belongs to no topic sits above the cards in the same shape (a line, the next to open)', await texts(`${O} .tp-board > .tp-qlist .tp-line .tp-line-t`), ['이번 주 안에 끝낼 일부터 할까요?']);
+  check('B6 what belongs to no topic is a card of its own above the others, not a list floating apart (a line, the next to open)', await texts(`${O} .tp-board > .tp-blocks > .tp-loose .tp-line .tp-line-t`), ['이번 주 안에 끝낼 일부터 할까요?']);
   check('B7 the finished work is a card like the rest, saying it is all done, its work counted behind one line', await texts(`${card('의존성 올리기')} .tp-chips, ${card('의존성 올리기')} .tp-subsum`), ['모두 끝남', '하위 작업 1모두 끝남']);
   check('B7b work that only waits its turn says 대기, not 모두 끝남', await texts(`${card('결제 화면 조사')} .tp-chips`), ['대기1']);
   check('B8 a card says what it does now', await texts(`${card('UI 재설계')} .tp-now`), ['지금카드 목록의 간격을 맞추는 중이에요']);
@@ -143,9 +143,9 @@ try {
   await clickIn('.tp-back', '전체');
 
   // ---- 결정 답하기: one click on its card ----
-  check('D1 answered with one click on its card: it is gone, the next one opens', (await clickIn(`${card('아카이브 개선')} .tp-qcard[data-t=ask] .tp-btn`, '90일')) && await waitFor(`!document.querySelector('${card('아카이브 개선')} .tp-qcard[data-t=ask]')`, 8000) && await waitFor(`document.querySelector('${O} .tp-board > .tp-qlist .tp-qcard[data-t=ask]')`, 8000), true);
+  check('D1 answered with one click on its card: it is gone, the next one opens', (await clickIn(`${card('아카이브 개선')} .tp-qcard[data-t=ask] .tp-btn`, '90일')) && await waitFor(`!document.querySelector('${card('아카이브 개선')} .tp-qcard[data-t=ask]')`, 8000) && await waitFor(`document.querySelector('${O} .tp-board .tp-loose .tp-qcard[data-t=ask]')`, 8000), true);
   check('D2 the server got the answer', (await call('orch/board', { id: orch.id })).asks?.filter(item => item.id === ASK1).map(item => [item.state, item.answer ?? null]), [['answered', ['90일']]]);
-  check('L1 "나중에" puts the other one off: it goes under its own small heading', (await clickIn(`${O} .tp-board > .tp-qlist .tp-qcard .tp-later`, '나중에')) && await texts(`${O} .tp-board > .tp-qlist .tp-qlater`), ['나중으로 미룬 것 1개']);
+  check('L1 "나중에" puts the other one off: it goes under its own small heading', (await clickIn(`${O} .tp-board .tp-loose .tp-qcard .tp-later`, '나중에')) && await texts(`${O} .tp-board .tp-loose .tp-qlater`), ['나중으로 미룬 것 1개']);
   await shot('topics-after');
 
   // ---- 결과 검토: a new result opens the topic on 내 차례 ----
@@ -182,7 +182,7 @@ try {
   check('H2 the versions are listed, newest first', await texts('.tp-panel [aria-label="개요 글의 변경 내역"] .tp-hk'), ['v4', 'v3']);
   // ---- back and the keyboard ----
   await clickIn('.tp-back', '전체');
-  check('N1 "전체" goes back to the cards', await waitFor(`document.querySelectorAll('${O} .tp-blk').length === 5 && !document.querySelector('.tp-view')`, 5000), true);
+  check('N1 "전체" goes back to the cards', await waitFor(`document.querySelectorAll('${O} .tp-blk:not(.tp-loose)').length === 5 && !document.querySelector('.tp-view')`, 5000), true);
   await clickIn(`${card('결제 화면 조사')} .tp-bname`);
   check('N2 a topic with nothing waiting opens on the overview (the draft note), and arrow keys move over the tabs', await c.ev(`return [document.querySelector('.tp-tabs [aria-selected=true]')?.dataset.tab, !!document.querySelector('.tp-doc .tp-note')]`).then(v => JSON.stringify(v) === '["ov",true]') && (await c.ev(`document.querySelector('.tp-tabs [aria-selected=true]').focus(); return 1`), await c.key('ArrowRight', 'ArrowRight'), await sleep(300), await c.ev(`return document.querySelector('.tp-tabs [aria-selected=true]')?.dataset.tab`) === 'turn'), true);
   await clickIn('.tp-tabs button', '작업');
@@ -194,7 +194,7 @@ try {
   await c.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await sleep(900);
   await c.ev(`window.dispatchEvent(new CustomEvent('ade:orch-pane', { detail: 'board' })); return 1`); await sleep(600);
-  check('P1 a phone shows the cards with no sideways scroll', await waitFor(`document.querySelectorAll('${O} .tp-blk').length === 5`, 8000) && await c.ev(`return document.documentElement.scrollWidth <= innerWidth + 1 && [...document.querySelectorAll('${O} .tp-blk')].every(b => b.getBoundingClientRect().right <= innerWidth + 1)`), true);
+  check('P1 a phone shows the cards with no sideways scroll', await waitFor(`document.querySelectorAll('${O} .tp-blk:not(.tp-loose)').length === 5`, 8000) && await c.ev(`return document.documentElement.scrollWidth <= innerWidth + 1 && [...document.querySelectorAll('${O} .tp-blk')].every(b => b.getBoundingClientRect().right <= innerWidth + 1)`), true);
   await shot('topics-phone-board');
   await clickIn(`${card('UI 재설계')} .tp-bname`); await clickIn('.tp-tabs button', '개요');
   check('P2 a topic on a phone: tabs that fit, the document without sideways scroll, a touch target of 44px', await c.ev(`const tabs = document.querySelector('.tp-tabs'); return [document.documentElement.scrollWidth <= innerWidth + 1, [...document.querySelectorAll('.tp-tabs button')].every(b => b.getBoundingClientRect().height >= 43.5), tabs.scrollWidth <= tabs.clientWidth + 1 || getComputedStyle(tabs).overflowX === 'auto']`), [true, true, true]);
@@ -207,7 +207,7 @@ try {
   await c.waitFor(`!!document.querySelector('.mode-switch')`, 60000); await sleep(800); await expand();
   for (let i = 0; i < 5 && !await has('.orch:not([hidden])').catch(() => false); i++) { await expand(); await c.clickSel('.mode-switch [role=tab]', '오케스트레이션').catch(() => {}); await waitFor(`document.querySelector('.orch:not([hidden])')`, 4000); }
   await c.clickSel('.orch-list .folder-head', name).catch(() => {});
-  const f1 = await until(async () => { const list = await texts(`${O} .tp-blk .tp-bt`); return list.length === 5 ? list : null; }, 15000);
+  const f1 = await until(async () => { const list = await texts(`${O} .tp-blk:not(.tp-loose) .tp-bt`); return list.length === 5 ? list : null; }, 15000);
   check('F1 with no records, tasks still group by the topic the ledger names (titled by their first task), all the same card', f1 && [...f1].sort(), ['결제 화면 조사', '릴리스 점검', '목록 화면 만들기', '옛 자료 옮기기', '의존성 올리기']);
   await shot('topics-no-records');
 } finally {
