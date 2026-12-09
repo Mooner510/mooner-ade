@@ -69,7 +69,7 @@ export type TabInfo = { id: string; label: string; kind?: 'chat' | 'launcher'; c
 export type WorkspaceStatus = { id: string; name: string; loaded: boolean; attention: number; tabs: TabInfo[]; activeTab: string };
 // The shell lists every project's tabs in its sidebar, so a project exposes them here instead of drawing its own tab strip.
 // `forceAsk` is for explicit project and pane controls. Tab controls confirm by default and pass `skipConfirmation` for the modifier shortcut.
-export type WorkspaceHandle = { requestClose(forceAsk?: boolean): Promise<boolean>; pickFile(): void; selectTab(id: string): void; selectPane(tabId: string, paneId: string): void; closePane(paneId: string, forceAsk?: boolean): void; moveTab(id: string, targetId: string, after: boolean): void; mergeTabs(id: string, targetId: string): void; movePane(tabId: string, paneId: string, targetId: string | undefined, mode: 'before' | 'after' | 'merge'): void; closeTab(id: string, skipConfirmation?: boolean): void; newTab(): void; renameTab(id: string): void; launcher(): void;
+export type WorkspaceHandle = { requestClose(forceAsk?: boolean): Promise<boolean>; pickFile(): void; selectTab(id: string): void; selectPane(tabId: string, paneId: string): void; closePane(paneId: string, forceAsk?: boolean): void; moveTab(id: string, targetId: string, after: boolean): void; mergeTabs(id: string, targetId: string): void; movePane(tabId: string, paneId: string, targetId: string | undefined, mode: 'before' | 'after' | 'merge'): void; closeTab(id: string, skipConfirmation?: boolean): void; closeTabs(ids: string[]): void; newTab(): void; renameTab(id: string): void; launcher(): void;
   // Selects a tab (and one of its panes) and moves the keyboard into it: the next-attention key and the palette's tab search.
   reveal(tabId: string, paneId?: string): void;
   // A plugin's notice about a chat or terminal: open it (false when this project has no such pane) / mark it as needing the person until they focus it.
@@ -697,7 +697,7 @@ ${where}`, [
       commitTabs(next);
     },
     openPane: id => !!tabOf(id) && focusCommandTarget(id), flagPane: noticePane,
-    selectPane: (tabId, paneId) => { selectTab(tabId); setFocusLeaf(paneId); recordFocusedFile(); }, closeTab: (id, skipConfirmation) => run(() => closePaneTab(id, skipConfirmation)), newTab: () => run(() => newTab()), renameTab: id => run(() => renamePaneTab(id)), launcher: () => run(() => pickLauncher('tab')),
+    selectPane: (tabId, paneId) => { selectTab(tabId); setFocusLeaf(paneId); recordFocusedFile(); }, closeTab: (id, skipConfirmation) => run(() => closePaneTab(id, skipConfirmation)), closeTabs: ids => run(() => closePaneTabs(ids)), newTab: () => run(() => newTab()), renameTab: id => run(() => renamePaneTab(id)), launcher: () => run(() => pickLauncher('tab')),
     async requestClose(forceAsk = false) {
       const projectId = refs.project.current?.id; if (!projectId) return true; // not loaded yet: nothing runs, and this branch never draws the confirm dialog
       if ([...mergeJobs.current.values()].some(job => worktreeMergeRunning(job.id))) return false;
@@ -1376,6 +1376,21 @@ ${where}`, [
     // The final tab stays open and empty, showing the launcher.
     if (refs.paneTabs.current.length < 2) { commitTab(tabId, null); setFocusLeaf(''); setZoom(''); await refresh(); return; }
     commitTab(tabId, null); dropEmptyTab(tabId); await refresh();
+  }
+  // Several tabs at once (the sidebar's "close all / others / before / after / cache expired"): one question for the lot, then each tab closes without its own.
+  // A tab that cannot close (pinned editor tab, running worktree merge, unsaved file the person keeps) stays and the rest still close.
+  async function closePaneTabs(ids: string[]) {
+    const tabs = ids.flatMap(id => refs.paneTabs.current.find(item => item.id === id) ?? []); if (!tabs.length) return;
+    const panes = tabs.flatMap(tab => leafList(tab.pane)), chats = panes.filter(leaf => leaf.kind === 'chat');
+    const terminals = refs.project.current?.terminals;
+    const running = panes.filter(leaf => leaf.kind !== 'editor' && leaf.kind !== 'chat' && terminals?.some(terminal => terminal.id === leaf.id && !terminal.exited)).length;
+    const busy = chats.filter(leaf => working.has(leaf.id) || bgChats.current.has(leaf.id)).length;
+    const closing = [running && `실행 중인 터미널 ${running}개`, chats.length && `채팅 ${chats.length}개`].filter(Boolean).join('와 ');
+    const message = [`탭 ${tabs.length}개를 닫을까요?`, closing && `${closing}가 닫힙니다.`,
+      busy && `응답 중이거나 백그라운드 작업이 있는 채팅 ${busy}개는 작업이 중단됩니다.`,
+      chats.length && '닫은 채팅은 /resume으로 다시 열 수 있습니다. worktree가 있는 채팅은 worktree와 브랜치가 남습니다.'].filter(Boolean).join(' ');
+    if (!(await askTabClose(message))) return;
+    for (const tab of tabs) { if (!refs.paneTabs.current.some(item => item.id === tab.id)) continue; try { await closePaneTab(tab.id, true); } catch (cause) { report(cause); } }
   }
   function cyclePaneTab(step: number) {
     const list = refs.paneTabs.current; if (list.length < 2) return;
