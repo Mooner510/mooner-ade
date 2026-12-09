@@ -17,7 +17,7 @@
 //     changed(events?)                             tells the windows
 //     waiting(orchId)                              -> { own: [{ ask, question }], byRunner: Map(runner id -> question) }: what waits for the user's answer (inbox.js)
 //     retired(orchId, runnerId)                    a runner was retired for good
-//     findTask(orchId, token) / linkTask(orchId, taskId, runnerId)   a runner is put on a task of the board (ledger.js)
+//     findTask(orchId, token) / linkTask(orchId, taskId, runnerId, { reopen })   a runner is put on a task of the board (ledger.js)
 //     createTask(orchId, { title, steps, status, summary }, { quiet }?) -> { task }: a new task (runner_start new_task, ledger.js upsert; quiet: no alert)
 //     stepsText(orchId, taskId)                    -> the task's steps as the runner reads them, numbered for task_step ('' without steps)
 //     ledgerView(orchId)                           -> { tasks, closed, decisions }: what an orchestrator reads back from its ledger
@@ -1023,7 +1023,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       // run: the answered chat's task stayed "active" and the orchestrator left it so). One still at work, asking, failed or stopped stays open.
       const answered = !working(chat) && digest.turn?.state === 'done' && Boolean(digest.lastAnswer) && judge({ status: state.status, digest, git: null, approvals: chat.replay?.().approvals?.length ?? 0 }).length === 0;
       const task = (await host.createTask(orchId, { title: name, status: answered ? 'done' : 'active', ...(answered && { summary: clip(digest.lastAnswer.text.split('\n').find(line => line.trim()) ?? '', 300) }) }, { quiet: true })).task;
-      await host.linkTask(orchId, task, chatId);
+      await host.linkTask(orchId, task, chatId, { reopen: false });
       await store.journal(orchId, { kind: 'runner_adopt', runner: chatId, project: project.root, agent: chat.agent });
       host.changed();
       return { runner: chatId, task, title: name, working: working(chat), answered, requests: digest.requests.slice(-8) };
