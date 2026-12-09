@@ -5,6 +5,7 @@
 import { memo, useMemo, useState, type KeyboardEvent } from 'react';
 import type { DiffLayoutChoice, Settings } from '../Editor';
 import { Icon } from '../Icon';
+import { PurgeButton } from './Closed';
 import { money } from './Board';
 import type { InboxApi } from './Inbox';
 import { ReportBlocks } from './ReportBlocks';
@@ -99,8 +100,8 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
     </div></div>
     <div className="tp-panel" id="tp-panel" role="tabpanel" aria-labelledby={`tp-tab-${tab}`} tabIndex={0}>
       {tab === 'ov' && <Overview topic={topic} brief={brief} cover={cover} coverBy={coverBy} orch={orch} settings={settings} onDiffLayout={onDiffLayout} home={home} onTab={onTab} />}
-      {tab === 'turn' && <section className="tp-sec" aria-label="내 차례"><h3>내 차례 <small>결정 → 문제 → 새 결과 순</small></h3>
-        {topic.turns.length ? <TurnList {...deck} turns={topic.turns} open={open} fallback={fallback} pri={pri} onOpen={setOpen} /> : <p className="tp-calm">지금 내가 할 일은 없어요. 일이 끝나거나 막히면 여기에 올라와요.</p>}</section>}
+      {tab === 'turn' && <section className="tp-sec" aria-label="내 차례"><h3>내 차례 <small>결정 → 문제 순 · 끝난 일은 '끝난 작업'과 결과물에 있어요</small></h3>
+        {topic.turns.length ? <TurnList {...deck} turns={topic.turns} open={open} fallback={fallback} pri={pri} onOpen={setOpen} /> : <p className="tp-calm">지금 내가 할 일은 없어요. 결정이 필요하거나 일이 막히면 여기에 올라와요.</p>}</section>}
       {tab === 'tk' && <div className="tp-col">
         {/* The order the orchestrator set (## Next of the overview). None written: it says so, no order is made up from the tasks. */}
         <section className="tp-sec" aria-label="다음에 할 일"><h3>다음에 할 일 <small>오케스트레이터가 잡은 순서예요</small></h3>
@@ -111,8 +112,9 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
         {/* New results sit here until they are checked; checked ones go to their own folded place below (nothing is deleted, and each can be opened again). */}
         <section className="tp-sec" aria-label="새 결과"><h3>새 결과 <small>확인하면 아래 '확인한 결과'로 옮겨요</small>{newResults.length > 1 && <button type="button" className="tp-btn ghost tp-all" onClick={onSeen}>모두 확인하고 치우기</button>}</h3>
           {newResults.length ? <TurnList {...deck} turns={newResults} open={open} fallback={newResults[0].key} onOpen={setOpen} /> : <p className="tp-calm">{checkedResults.length ? '새 결과는 모두 확인했어요.' : '아직 끝난 결과가 없어요.'}</p>}</section>
-        {checkedResults.length > 0 && <details className="tp-sec tp-checked" aria-label="확인한 결과"><summary><h3>확인한 결과 <small>{checkedResults.length}개 · 지워지지 않아요. 열어서 다시 보거나 다시 시킬 수 있어요</small></h3></summary>
-          <TurnList {...deck} turns={checkedResults} open={open} onOpen={setOpen} /></details>}
+        {checkedResults.length > 0 && <details className="tp-sec tp-checked" aria-label="확인한 결과"><summary><h3>확인한 결과 <small>{checkedResults.length}개 · 열어서 다시 보거나 다시 시킬 수 있어요 · 일정 기간 뒤 저절로 지워져요</small></h3></summary>
+          <TurnList {...deck} turns={checkedResults} open={open} onOpen={setOpen} />
+          <div className="tp-closed-foot"><PurgeButton orch={orch} ids={checkedResults.flatMap(turn => turn.task ? [turn.task.id] : [])} label="확인한 결과 모두 지우기" /></div></details>}
         <section className="tp-sec" aria-label="그림과 영상"><h3>그림과 영상 <small>러너가 결과·보고서에 붙인 것이 모여요</small></h3>
           {media.length ? <ul className="tp-gal">{media.map(item => <li key={item.key} className="tp-gitem"><figure className="tp-fig"><Figure orch={orch} item={item} settings={settings} onDiffLayout={onDiffLayout} home={home} /><figcaption><small>{source(item)}</small></figcaption></figure>
             <button type="button" className="tp-btn" aria-pressed={cover?.key === item.key} onClick={() => pin(item.key)} title="개요의 표지로 써요">{cover?.key === item.key ? '지금 표지' : '표지로 쓰기'}</button></li>)}</ul>

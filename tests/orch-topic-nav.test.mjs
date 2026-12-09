@@ -6,9 +6,9 @@ const topic = (id, more = {}) => ({ id, title: id, asks: 0, problems: 0, fresh: 
 
 test('내 차례: 질문(받은 카드와 묻는 줄 중 많은 쪽) + 문제 + 새 결과 + 멈춘 비용 규칙', () => {
   const topics = [topic('a', { asks: 1, fresh: [{}] }), topic('b', { problems: 2 }), topic('c')];
-  assert.equal(needOf(topics, 0, 0), 1 + 2 + 1);
-  assert.equal(needOf(topics, 3, 0), 3 + 2 + 1);
-  assert.equal(needOf(topics, 0, 1), 1 + 2 + 1 + 1);
+  assert.equal(needOf(topics, 0, 0), 1 + 2, 'a result not looked at asks nothing of the user');
+  assert.equal(needOf(topics, 3, 0), 3 + 2);
+  assert.equal(needOf(topics, 0, 1), 1 + 2 + 1);
   assert.equal(needOf([], 0, 0), 0);
 });
 

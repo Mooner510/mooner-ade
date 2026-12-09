@@ -4,6 +4,7 @@
   "commit": { "policy": "push", "prBase": "", "note": "" },
   "compact": { "window": 388000, "idle": true },
   "runners": { "maxActive": 4, "keepDays": 7 },
+  "tasks": { "keepDays": 3 },
   "model": { "agent": "claude", "model": "sonnet", "effort": "medium" },
   "modelPicked": false,
   "runnerModel": { "claude": { "model": "sonnet", "effort": "medium" }, "codex": { "model": "", "effort": "medium" } },
