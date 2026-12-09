@@ -157,3 +157,9 @@ test('the question chips step aside once the composer has text', async () => {
   const css = await readFile(new URL('../apps/web/src/orchestration/orchestration.css', import.meta.url), 'utf8');
   assert.match(css, /\.chat-dock:has\(\.chat-composer textarea:not\(:placeholder-shown\)\) \.orch-kc-chips \{ display: none; \}/);
 });
+
+test('the send button while the orchestrator works is a filled disc with a visible arrow', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const css = await readFile(new URL('../apps/web/src/orchestration/orchestration.css', import.meta.url), 'utf8');
+  assert.match(css, /\.orch-talk \.chat-send\.stop\.sending \{ background: var\(--agent\); color: var\(--bg\); \}/);
+});
