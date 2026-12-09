@@ -24,6 +24,17 @@ test('한 줄 일의 상태: 사용자를 기다리는 것이 먼저, 그다음 
   assert.equal(subState(task('a', 'done', { blockedOn: { kind: 'user_decision', what: '어느 쪽?', since: T } }), []), 'done');
 });
 
+test('이유가 있는 대기는 러너가 막힘으로 보고해도 문제가 아니라 대기다', () => {
+  const blocked = { report: { status: 'blocked', summary: '', at: 1 } };
+  // waiting for the user is the user's turn ('ask'); the other stated reasons are plain waits. Neither is a problem.
+  for (const [kind, state] of [['user_decision', 'ask'], ['user_action', 'ask'], ['until_time', 'wait'], ['external', 'wait']]) {
+    assert.equal(subState(task('a', 'waiting', { blockedOn: { kind, what: 'x', since: T } }), [runner('r', blocked)]), state, kind);
+  }
+  assert.equal(subState(task('a', 'waiting', { blockedOn: { kind: 'error', what: 'x', since: T } }), [runner('r', blocked)]), 'problem');
+  assert.equal(subState(task('a', 'waiting'), [runner('r', blocked)]), 'problem');
+  assert.equal(subState(task('a', 'waiting', { blockedOn: { kind: 'external', what: 'x', since: T } }), [runner('r', { report: { status: 'failed', summary: '', at: 1 } })]), 'problem');
+});
+
 test('주제 기록이 없으면 일 하나가 대주제 하나이고, 우선순위 순서로 줄 세운다', () => {
   const tasks = [task('done', 'done', { closedAt: T + 5 }), task('work', 'active', { runnerIds: ['rw'] }), task('ask', 'active', { runnerIds: ['ra'] }), task('bad', 'failed'), task('wait', 'waiting')];
   const topics = buildTopics(board(tasks, [runner('rw', { status: 'working' }), runner('ra', { asked: '병합할까요?' })]), [], { base: T + 10 });

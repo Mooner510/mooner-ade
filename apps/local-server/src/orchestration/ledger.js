@@ -223,7 +223,8 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       // Done or failed: it edits nothing more. Blocked: it goes on once it has what it lacks, so it keeps what it holds.
       if (status !== 'blocked') await host.released?.(caller.orch, runner.id);
       // What the user is told: a task that closed, or a runner that could not go on. A wait for the user is told by its card in 확인 필요 (blocked.js), not twice.
-      const userTurn = Boolean(waitTask) && BLOCKED_USER.includes(wait?.kind);
+      // A wait for a time or someone else's answer is a plain wait too (its recheck tells the orchestrator): only a stop with no such reason is a failure notice.
+      const userTurn = Boolean(waitTask) && (BLOCKED_USER.includes(wait?.kind) || BLOCKED_TIMED.includes(wait?.kind));
       host.changed(closed ? [{ kind: 'done', orchId: caller.orch, title: entry.title, reason: 'done', detail: closed.title }]
         : status === 'done' || userTurn ? [] : [{ kind: 'failed', orchId: caller.orch, title: entry.title, runner: runner.title, reason: status === 'blocked' ? 'blocked' : 'error', detail: flat(summary, 160) }]);
       // A finished session adds what it learned to its topic. A blocked one goes on, and says it when it is done.
