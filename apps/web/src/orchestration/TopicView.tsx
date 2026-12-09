@@ -67,7 +67,8 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
   const cover = media.find(item => item.key === pinned) ?? media[0], coverBy = media.some(item => item.key === pinned) ? 'user' as const : 'auto' as const;
   const [open, setOpen] = useState<string | null>(focus ?? null), [costOpen, setCostOpen] = useState(false);
   useEffect(() => { if (focus) setOpen(focus); }, [focus]);
-  const live = topic.turns.filter(turn => !turn.later), fallback = live[0] && (live[0].t === 'ask' || live[0].t === 'problem') ? live[0].key : undefined;
+  // The first thing that waits is open, whatever it is: a new result opens in place as a decision does (the 결과물 tab opens its first one too).
+  const live = topic.turns.filter(turn => !turn.later), fallback = live[0]?.key;
   const pri = (live.find(turn => turn.t === 'ask') ?? live[0])?.key;
   const finished = topic.subs.filter(sub => sub.task && sub.state === 'done'), freshIds = new Set(topic.fresh.map(task => task.id));
   const results: Turn[] = [...topic.fresh.map(task => ({ key: `res:${task.id}`, t: 'review' as const, topicId: topic.id, since: task.closedAt ?? task.updatedAt, task, later: false })),

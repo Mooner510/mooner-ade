@@ -154,10 +154,10 @@ export function SwapNote({ runner, now = Date.now() }: { runner?: BoardRunner; n
   return <div className="wk-ex"><Icon name="refresh" size={14} /><b>대화를 새로 시작했어요</b><span>{swap.tokens ? `${Math.round(swap.tokens / 1000)}k → 새 세션 · ` : ''}{minutes < 1 ? '방금' : `${minutes}분 전`}</span>
     <span className="wk-why">대화가 커지거나 오래 쉬어서 이어 쓰기가 새로 시작보다 비쌌어요. 러너·폴더·브랜치는 그대로, 공용 맥락(정리 글·지금 상태·단계·앞 결과)을 받아 이어 가요.</span></div>;
 }
-// The line at the bottom of a card that counts its steps and results; pressed, the steps and the record of results open under it.
-export function WorkBar({ done, total, results, fresh, open, onClick }: { done: number; total: number; results: number; fresh: number; open: boolean; onClick(): void }) {
+// The line at the bottom of a card that counts its steps and the results already checked (the new ones are the rows above it); pressed, they open under it.
+export function WorkBar({ done, total, results, open, onClick }: { done: number; total: number; results: number; open: boolean; onClick(): void }) {
   return <button type="button" className="tp-subsum" aria-expanded={open} onClick={onClick}>
-    {fresh > 0 && <span className="tp-state" data-state="fresh"><Dot kind="done" size={14} />새 결과 <b>{fresh}</b></span>}<span className="tp-subsum-k">결과 <b>{results}</b></span>
+    {results > 0 && <span className="tp-subsum-k">확인한 결과 <b>{results}</b></span>}
     {total > 0 && <span className="tp-subsum-k">단계 <b>{done}/{total}</b></span>}
     <Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} />
   </button>;
