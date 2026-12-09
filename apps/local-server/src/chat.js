@@ -2329,7 +2329,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       // A new conversation is the same as a new tab: it starts in the project itself (the worktree it was moved into may be finished, merged or already removed,
       // and a start in a missing folder fails), and the chat lets go of the worktree it kept. The worktree itself, its branch and its changes are not touched:
       // it stays on disk and the worktree list shows it as left over, to merge or clean up. The start screen offers "start in a worktree" again.
-      const left = cwd, moved = !samePath(left, projectCwd) || Boolean(meta.worktreePath), own = await readOwnWorktree(root);
+      // state.cwd can be a worktree while cwd is not: the agent went in on its own (Claude's EnterWorktree, or a resumed CLI that reports another folder) and only the
+      // screen's folder followed. It is brought back too, else the worktree is still detected from it and "start a new conversation" keeps asking about it.
+      const left = state.cwd && !samePath(state.cwd, projectCwd) ? state.cwd : cwd, moved = !samePath(left, projectCwd) || Boolean(meta.worktreePath), own = await readOwnWorktree(root);
       if (moved) { cwd = state.cwd = projectCwd; meta.worktreePath = undefined; }
       if (own) await writeOwnWorktree(root, null);
       meta.worktree = state.worktree = false;
