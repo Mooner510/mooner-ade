@@ -1,6 +1,6 @@
-// The orchestration mode's screen (docs/ORCHESTRATOR.md, 7차 시안): the board of the orchestrator in front (TopicBoard.tsx) and, under it, the dock
-// (OrchDock.tsx): the status line and the composer (a toast after a send says where it went). The board ends
-// above the dock; nothing covers it. The conversation is not on the screen: a button on the status line opens it in a sheet. A runner, a task or a project picked
+// The orchestration mode's screen (docs/ORCHESTRATOR.md): the board of the orchestrator in front (TopicBoard.tsx) and, under it, the dock
+// (OrchDock.tsx): the status line and the composer. The board ends above the dock. Above the composer the last exchange shows as a stream that goes once
+// read (HudStream.tsx, hud.ts); the whole conversation opens in a sheet from the status line. A runner, a task or a project picked
 // on the board or in the sidebar opens beside it. The conversation is the real chat pane (ChatPane, `embed`), bound to ADE's internal project where
 // the orchestrators' chats live; the dock is its composer and status line. A phone shows the same, narrower.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
@@ -17,7 +17,9 @@ import { askOrchestrator } from './Changes';
 // What is open beside the topics: a runner's conversation, a task with its report, the reports, or a project.
 export type DetailOf = { kind: 'runner'; id: string } | { kind: 'task'; id: string; report?: string } | { kind: 'reports' } | { kind: 'project'; root: string };
 import { useLinger } from './motion';
-import { costChip, HistoryChip, RunChip, SentToast, sentStep, type Sent } from './OrchDock';
+import { costChip, HistoryChip, receiptOf, receiptWords, RunChip, sentStep, type Sent } from './OrchDock';
+import { HudStream } from './HudStream';
+import { hudNext, type HudExchange } from './hud';
 import { useFileChips, useLinkChips } from './chips';
 import { useChatCtx } from './chat-ctx';
 import { can, isRemote } from '../transport';
@@ -27,6 +29,7 @@ import { NewOrchestrator } from './NewOrchestrator';
 import { ProjectDetail } from './ProjectPanel';
 import { ReportCenter, TaskReports } from './ReportViewer';
 import { RunnerDrawer } from './RunnerDrawer';
+import { openOrchConfig } from './OrchestratorList';
 import { OrchStatusBar } from './StatusBar';
 import { TopicBoard } from './TopicBoard';
 import { TopicView, firstTab, type TopicTab } from './TopicView';
@@ -158,19 +161,20 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const setDiffLayout = useCallback((diffLayout: DiffLayoutChoice) => setSettings(all => ({ ...all, diffLayout })), [setSettings]);
   const hasBoard = Boolean(board && (board.tasks.length || board.runners.some(item => item.state !== 'archived') || board.queue.length || board.stops.length));
   const mobile = useMobile();
-  // ---- the dock (OrchDock.tsx): the toast above the composer, and the conversation in a sheet that only a click opens ----
-  // What was just sent (the toast), per orchestrator, as its chat reports them (ChatPane `orchDock`).
-  const [sent, setSent] = useState<Record<string, Sent>>({});
+  // ---- the dock (OrchDock.tsx): the stream above the composer, and the conversation in a sheet that only a click opens ----
+  // What was just sent (where it went) and the last exchange (the stream), per orchestrator, as its chat reports them (ChatPane `orchDock`).
+  const [sent, setSent] = useState<Record<string, Sent>>({}), [hud, setHud] = useState<Record<string, HudExchange | null>>({});
   const [history, setHistory] = useState(false);
   const heard = useMemo<Heard>(() => ({
     sent: (orchId, text) => setSent(all => ({ ...all, [orchId]: { text, at: Date.now(), known: topicsRef.current.map(topic => topic.id) } })),
     // The receipt follows the conversation: the sent message, then the answer and the topics it went to (OrchDock.tsx `sentStep`).
     last: (orchId, said) => {
       setSent(all => { const now = all[orchId], next = now && said ? sentStep(now, said) : now; return next === now || !next ? all : { ...all, [orchId]: next }; });
+      setHud(all => { const now = all[orchId] ?? null, next = hudNext(now, said?.hud ?? null, said?.working ?? false); return next === now ? all : { ...all, [orchId]: next }; });
     },
     topics: () => topicsRef.current
   }), []);
-  const clearSent = useCallback(() => { if (current) setSent(all => { const { [current.id]: _gone, ...rest } = all; return rest; }); }, [current?.id]);
+  const changeHud = useCallback((next: HudExchange) => { if (current) setHud(all => ({ ...all, [current.id]: next })); }, [current?.id]);
   const openHistory = useCallback(() => setHistory(true), []), closeHistory = useCallback(() => setHistory(false), []);
   useEffect(() => { setHistory(false); }, [current?.id]);
   // The back gesture closes the conversation sheet, then what is open beside the board, then the topic.
@@ -218,7 +222,6 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     const top = find('orch-dock-top'), lead = find('orch-sl-lead');
     setSlots(previous => previous.top === top && previous.lead === lead ? previous : { top, lead });
   });
-  const asks = Math.max(inbox.count, topics.reduce((sum, topic) => sum + topic.asks, 0));
   const maxRunners = current?.config.runners?.maxActive ?? settings.orchestration.runners.maxActive;
 
   // A device paired for viewing chooses and makes nothing: with no orchestrator yet it only says so.
@@ -227,7 +230,9 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const devFolders = devFoldersSet ? (isRemote && state ? state.settings.devFolders : settings.orchestration.devFolders) : null;
   const saveDevFolders = useCallback((folders: string[]) => setSettings(all => ({ ...all, orchestration: { ...all.orchestration, devFolders: folders, devFoldersSet: true } })), [setSettings]);
   const watching = !can('orch/create'), nothing = watching && Boolean(state) && !list.length;
-  const shownSent = current ? sent[current.id] ?? null : null;
+  const shownSent = current ? sent[current.id] ?? null : null, shownHud = current ? hud[current.id] ?? null : null;
+  // Where the message in the stream went: only for the message just sent from here (the receipt follows that one).
+  const where = shownSent?.mine && !shownSent.past && shownHud ? receiptWords(receiptOf(shownSent, topics, orchStatus === 'working')) : '';
   return <section className="orch" hidden={!active} aria-label="오케스트레이션" data-feedback-region="오케스트레이션" style={{ '--chat-font': `${settings.chatFontSize}px` } as React.CSSProperties}>
     {mobile ? <header className="orch-mhead">
       <IconButton icon="panelLeft" className="bar-icon mobile-menu" label="오케스트레이터 목록" tip="header" onClick={() => setDrawer(open => !open)} />
@@ -235,6 +240,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
       {headerTools}
     </header> : <header className="tabbar orch-topbar" data-feedback-region="상단 바">
       <span className="drag-space" />
+      {current && can('orch/update') && <IconButton icon="tune" className="bar-icon" label="오케스트레이터 설정" onClick={() => openOrchConfig(current.id)} />}
       {headerTools}
     </header>}
     {!state && !error && <div className="orch-empty" role="status"><span>오케스트레이션을 불러오는 중이에요</span></div>}
@@ -245,7 +251,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     {state && list.length > 0 && <div ref={body} className="orch-body" data-board={hasBoard || undefined} data-history={history || undefined}>
       <div className="orch-main">
         {current && (topicNow && board
-          ? <TopicView key={topicNow.id} orch={current} board={board} topic={topicNow} tab={topicTab} settings={settings} inbox={inbox} turns={turns} later={later} looked={looked} home={home} onTab={tab => goTab(current.id, tab)} onBack={closeTopic} onTask={openTask} onRunner={readRunner} onSeen={() => looked.mark(topicNow.id)} onDiffLayout={setDiffLayout} />
+          ? <TopicView key={topicNow.id} orch={current} board={board} topic={topicNow} tab={topicTab} settings={settings} inbox={inbox} turns={turns} later={later} looked={looked} home={home} onTab={tab => goTab(current.id, tab)} onBack={closeTopic} onTask={openTask} onRunner={readRunner} onSeen={() => looked.mark(topicNow.id)} onReports={openReports} onDiffLayout={setDiffLayout} />
           : screen.kind === 'proj' ? <ProjectScreen orch={current} board={board} topics={topics} active={active} onBack={closeTopic} onOpen={openTopic} onProject={root => pickProject(current.id, root)} />
           : screen.kind === 'eff' && board ? <EfficiencyScreen board={board} onBack={closeTopic} report={report} />
           : <TopicBoard orch={current} board={board} failure={boardFailure(current.id)} topics={topics} inbox={inbox} turns={turns} later={later} looked={looked} home={home} settings={settings} onOpen={openTopic} onTask={openTask} onRunner={readRunner} report={report} />)}
@@ -257,8 +263,8 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
       <div ref={talk} className="orch-talk" data-agent={current?.agent} role={history ? 'dialog' : undefined} aria-label={history ? '오케스트레이터와의 대화' : undefined}>
         {list.filter(item => shown.includes(item.id)).map(item => <OrchChat key={item.id} item={item} shown={item.id === current?.id} focused={active && item.id === current?.id && !runner} visible={active && item.id === current?.id} ctx={ctx} topic={item.id === current?.id ? topicNow?.title : undefined} heard={heard} />)}
       </div>
-      {slots.top && current && createPortal(<SentToast sent={shownSent} working={orchStatus === 'working'} topics={topics} onGone={clearSent} />, slots.top)}
-      {slots.lead && current && createPortal(<><RunChip orch={current} board={board} topics={topics} asks={asks} max={maxRunners} active={active} onOpen={openTopic} /><HistoryChip open={history} onClick={history ? closeHistory : openHistory} /></>, slots.lead)}
+      {slots.top && current && !history && createPortal(<HudStream item={shownHud} where={where} active={active && !panel} onChange={changeHud} onOpen={openHistory} />, slots.top)}
+      {slots.lead && current && createPortal(<><RunChip orch={current} board={board} topics={topics} need={need} max={maxRunners} active={active} onOpen={openTopic} /><HistoryChip open={history} onClick={history ? closeHistory : openHistory} /></>, slots.lead)}
       {showPanel?.kind === 'runner' && current && <RunnerDrawer key={showPanel.runner.id} orchId={current.id} runner={showPanel.runner} hub={hub} active={active} settings={settings} onSettingsChange={setAll} onOpenSettings={onOpenSettings} pick={pick} report={report} onOpenInAde={openInAde} onClose={closeDetail} leaving={!panel} />}
       {showPanel && showPanel.kind !== 'runner' && board && <>
         <div className="orch-drawer-backdrop" aria-hidden="true" data-leaving={!panel || undefined} onClick={closeDetail} />

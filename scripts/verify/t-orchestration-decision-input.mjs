@@ -125,7 +125,7 @@ try {
   await c.ev(`[...document.querySelectorAll('${P} .tp-opt')].find(r => r.textContent.includes('설정')).focus(); return 1`); await c.key(' ', 'Space', 0, ' '); await sleep(300);
   check('M3 Space on a focused row ticks it', (await rowInfo('확인할 화면 고르기')).map(r => r[1]), ['false', 'true', 'true']);
   await dshot(`dec-${TAG}-multi-ticked`);
-  await clickIn(`${P} .tp-btn`, '2개 골라 보내기');
+  await clickIn(`${P} .tp-btn`, '2개 보내기');
   check('M4 the send button sends the ticked ones', (await answers()).at(-1), ['로그인', '설정']);
   await card('시작 메시지 순서 바꾸기');
   check('S1 one choice: each row is a button the whole row, no button inside it', await rowInfo('시작 메시지 순서 바꾸기'), [['button', null, 0, 0], ['button', null, 0, 0]]);
@@ -143,8 +143,8 @@ try {
   const reply = async (name, sel) => {
     const box = `${sel} .tp-reply textarea`;
     await c.ev(`document.querySelector(${JSON.stringify(box)}).focus(); return 1`);
-    const geo = await c.ev(`const t = document.querySelector(${JSON.stringify(box)}).getBoundingClientRect(), b = [...document.querySelectorAll(${JSON.stringify(sel + ' .tp-reply-acts .tp-btn')})].pop().getBoundingClientRect(); return [Math.round(t.right - b.right), b.top >= t.bottom]`);
-    check(`${name} L the send button sits at the bottom right of the box (right gap ${geo[0]}px)`, geo[0] >= 0 && geo[0] <= 4 && geo[1]);
+    const geo = await c.ev(`const t = document.querySelector(${JSON.stringify(box)}).getBoundingClientRect(), b = [...document.querySelectorAll(${JSON.stringify(sel + ' .tp-reply-acts .tp-btn')})][0].getBoundingClientRect(); return [Math.round(b.left - t.right), Math.abs(Math.round(b.bottom - t.bottom)) <= 2]`);
+    check(`${name} L the send button sits right of the box, on its bottom line (gap ${geo[0]}px)`, geo[0] >= 0 && geo[0] <= 8 && geo[1]);
     await c.type('가'); await c.key('Enter', 'Enter', 8, '\r'); await c.type('나'); await sleep(150);
     const sent0 = (await answers()).length + (await c.ev(`return window.__sent.length`));
     check(`${name} 1 Shift+Enter breaks the line and sends nothing`, [await c.ev(`return document.querySelector(${JSON.stringify(box)}).value`), (await answers()).length + (await c.ev(`return window.__sent.length`)) === sent0], ['가\n나', true]);

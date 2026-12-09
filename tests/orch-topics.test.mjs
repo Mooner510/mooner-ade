@@ -66,7 +66,7 @@ test('물어 둔 것이 있는 러너는 내 결정 줄이 되고, 일 없는 �
   assert.equal(loose.title, '러너 lone');
   assert.equal(loose.subs[0].state, 'work');
   assert.ok(!topics.some(item => item.id === '~loose'));
-  assert.equal(subSummary(topics[0].counts), '내 결정 1');
+  assert.equal(subSummary(topics[0].counts), '결정 1');
 });
 
 test('이해 글에서 한 줄 정의, 왜, 정한 것(누가), 영역, 열린 것을 읽는다', () => {
@@ -177,7 +177,7 @@ test('행이 열지 않고 말하는 것: 지금 단계, 결과 한 줄, 확인�
   assert.deepEqual(stepAt({ steps: steps('done', 'skipped', 'todo') }), { at: 3, total: 3, text: '단계3' }, 'nothing marked doing: the first still to do');
   assert.equal(stepAt({ steps: steps('done', 'done') }), null);
   assert.equal(stepAt({ steps: [] }), null);
-  assert.equal(stepWords({ at: 2, total: 6, text: '판단 기준' }), '단계 2/6 · 판단 기준');
+  assert.equal(stepWords({ at: 2, total: 6, text: '판단 기준' }), '단계 2/6, 판단 기준');
   const reports = [{ id: 'r1', taskId: 'a', title: '', verdict: '옛 결론', by: { kind: 'orchestrator' }, createdAt: 1, updatedAt: 1, blocks: 1 }, { id: 'r2', taskId: 'a', title: '', verdict: 'PR 올림, 병합 안 함', by: { kind: 'orchestrator' }, createdAt: 2, updatedAt: 2, blocks: 3 }];
   assert.equal(outcomeOf({ reports }, { id: 'a', summary: '길게' }), 'PR 올림, 병합 안 함', 'the newest report\'s verdict first');
   assert.equal(outcomeOf({ reports: [] }, { id: 'b', summary: 'PR #523을 병합했어요(커밋 41724f68). 검사 6건 통과. 0.4달러.' }), 'PR #523을 병합했어요(커밋 41724f68).');

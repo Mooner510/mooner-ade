@@ -85,9 +85,12 @@ try {
     await c.clickSel('.orch-card .primary'); await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body')`, 8000);
   }
   await c.clickSel('.orch-list .folder-head', name);
-  // The task opens beside the dashboard: the only finished task is the "방금 끝난 일" card, opened with its 자세히 보기.
-  await waitFor(`document.querySelector('.orch:not([hidden]) .orch-dash .orch-latest')`, 10000);
-  await clickIn('.orch-dash .orch-latest footer button', '자세히 보기');
+  // The task opens beside the dashboard: its topic (a live card while its result is new, else under 끝난 대주제), its 작업 tab, its 작업 보기.
+  await waitFor(`document.querySelector('.orch:not([hidden]) .tp-board .tp-blk, .orch:not([hidden]) .tp-board .tp-tidy')`, 10000);
+  if (!await clickIn('.orch:not([hidden]) .tp-blk .tp-bname', '로그인 버튼 정렬')) { await c.ev(`document.querySelector('.orch:not([hidden]) .tp-tidy').open = true; return 1`); await clickIn('.orch:not([hidden]) .tp-tidy-row', '로그인 버튼 정렬'); }
+  await waitFor(`document.querySelector('.orch:not([hidden]) .tp-view')`, 5000); await clickIn('.tp-tabs button', '작업');
+  if (await has('.tp-panel .tp-tg-fold[aria-expanded=false]')) await clickIn('.tp-panel .tp-tg-fold');
+  await clickIn('.tp-panel .tp-tr button', '작업 보기');
 
   // ---- the reports of the task ----
   const REPORT = `document.querySelector('.orch:not([hidden]) .orch-detail .orch-report')`;

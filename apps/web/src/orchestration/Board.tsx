@@ -20,8 +20,8 @@ export const STATUS_TIP: Record<OrchTask['status'], string> = {
 // Why a task waits, as one word and one mark (the server's blockedOn): what only the user can do or decide shows as 확인 필요, a time or someone else's
 // answer shows the time of the next look. A task that waits for nothing and was left is 방치.
 export const WAIT_KIND: Record<NonNullable<OrchTask['blockedOn']>['kind'], { label: string; tone: 'ask' | 'wait' | 'fail'; icon: IconName; tip: string }> = {
-  user_decision: { label: '결정 필요', tone: 'ask', icon: 'alert', tip: '사용자가 정해야 계속할 수 있어요. 확인 필요에서 답할 수 있어요' },
-  user_action: { label: '직접 할 일', tone: 'ask', icon: 'person', tip: '사용자가 직접 해야 하는 일이에요. 하고 나서 확인 필요에서 눌러 주세요' },
+  user_decision: { label: '결정 필요', tone: 'ask', icon: 'alert', tip: '사용자가 정해야 이어 갈 수 있어요' },
+  user_action: { label: '직접 할 일', tone: 'ask', icon: 'person', tip: '사용자가 직접 해야 하는 일이에요' },
   until_time: { label: '시각 대기', tone: 'wait', icon: 'clock', tip: '정한 시각까지 기다려요. 그 시각에 이어서 해요' },
   external: { label: '응답 대기', tone: 'wait', icon: 'send', tip: '다른 사람의 응답이나 조치를 기다려요. 정해진 때마다 다시 확인해요' },
   error: { label: '막힘', tone: 'fail', icon: 'block', tip: '오류로 더 진행하지 못해요' }
@@ -64,7 +64,7 @@ export function RunnerFacts({ runner }: { runner: BoardRunner }) {
 // Where a runner stands, as one word and one mark: what waits on the user first, then what it is doing. `tip` says it in a sentence.
 // `task`: the task it works on; a "blocked" report of a runner whose task waits for a stated reason is a rest, not trouble.
 export function runnerMark(runner: BoardRunner, task?: OrchTask): { label: string; tone: 'ask' | 'work' | 'fail' | 'done' | 'rest'; icon?: IconName; tip: string } {
-  if (runner.approvals || runner.asked || runner.status === 'attention') return { label: '확인 필요', tone: 'ask', icon: 'alert', tip: '승인이나 답을 기다려요. 입력창 위 확인 필요에서 답할 수 있어요' };
+  if (runner.approvals || runner.asked || runner.status === 'attention') return { label: '확인 필요', tone: 'ask', icon: 'alert', tip: '승인이나 답을 기다려요' };
   if (runner.status === 'working') return { label: '일하는 중', tone: 'work', tip: '지금 일하고 있어요' };
   if (runner.loginRequired) return { label: '계정 로그인 필요', tone: 'ask', icon: 'alert', tip: '러너가 사용하는 계정에 다시 로그인해야 계속할 수 있어요' };
   if (runner.report?.status === 'blocked' && plainWait(task)) return { label: '대기 중', tone: 'rest', tip: '작업이 이유가 있어 기다리는 중이에요. 이유는 작업에 적혀 있어요' };

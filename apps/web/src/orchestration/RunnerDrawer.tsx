@@ -6,7 +6,6 @@ import { can } from '../transport';
 import { ChatPane } from '../ChatPane';
 import type { Settings } from '../Editor';
 import { Icon, IconButton } from '../Icon';
-import { copyText } from '../toast';
 import type { QuickItem } from '../QuickInput';
 import type { Hub } from '../Workspace';
 import { RunnerFacts, runnerMark } from './Board';
@@ -42,8 +41,6 @@ export const RunnerDrawer = memo(function RunnerDrawer({ orchId, runner, hub, ac
     <header className="orch-pane-head">
       <Icon name={runner.agent} size={14} /><strong>{runner.title}</strong><small>{basename(runner.root)}</small>
       <span className="orch-runner-state" data-tone={mark.tone} title={mark.tip}>{mark.icon ? <Icon name={mark.icon} size={12} /> : <i className="orch-dot" aria-hidden="true" />}{mark.label}</span>
-      <IconButton icon="copy" label="채팅 ID 복사" onClick={() => copyText(runner.chatId)} />
-      {open && <IconButton icon="externalLink" label="ADE 모드에서 열기" onClick={() => onOpenInAde(runner)} />}
       <IconButton icon="x" label="닫기" onClick={onClose} />
     </header>
     <div className="orch-drawer-facts"><RunnerFacts runner={runner} /></div>

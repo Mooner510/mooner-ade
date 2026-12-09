@@ -1,4 +1,4 @@
-// The orchestration screen dock: the toast after a send, the conversation button, the status line with the run and cost chips, the cost split.
+// The orchestration screen dock: where a sent message went (the stream above the composer), the conversation button, the status line with the run and cost chips, the cost split.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -17,7 +17,8 @@ test('the dock line, the status line and the cost split', async t => {
     import { renderToStaticMarkup } from 'react-dom/server';
     import { lastSaid } from './chat-last';
     import { ChatStatusLine } from './ChatStatus';
-    import { costChip, costRows, kindCosts, HistoryChip, SentToast, receiptOf, ro, sentStep, spendWords, toastDone } from './orchestration/OrchDock';
+    import { costChip, costRows, kindCosts, HistoryChip, receiptOf, receiptWords, ro, sentStep, spendWords } from './orchestration/OrchDock';
+    import { HudStream } from './orchestration/HudStream';
     import { defaultSettings } from './Editor';
     import { emptyState } from './chat-model';
     const user = text => ({ kind: 'user', uuid: text, text }), said = (text, sub) => ({ kind: 'assistant', uuid: 'a' + text, sub, blocks: [{ type: 'text', text }] });
@@ -56,15 +57,14 @@ test('the dock line, the status line and the cost split', async t => {
     const steps = [{ from: 'me', text: '로그인 버튼 고쳐 줘' }, { from: 'orch', text: '맡길게요', routes: [{ tool: 'send', runner: 'r1' }] }, { from: 'me', text: '다른 말' }, { from: 'orch', text: '다른 답' }];
     export const followed = steps.reduce((all, step) => [...all, sentStep(all.at(-1), step)], [{ text: '로그인 버튼   고쳐 줘', at: 1, known: [] }]);
     export const notYet = sentStep({ text: '새 말', at: 1, known: [] }, { from: 'orch', text: '예전 답' });
-    const toast = props => renderToStaticMarkup(<SentToast onGone={() => {}} topics={topics} {...props} />);
+    const hud = (item, where) => renderToStaticMarkup(<HudStream item={item} where={where} active onChange={() => {}} onOpen={() => {}} />);
+    const exchange = more => ({ key: 'u1', mine: '로그인 버튼 고쳐 줘', answer: '', done: false, seenAt: null, heldAt: null, ...more });
     export const toasts = {
-      none: toast({ sent: null, working: false }),
-      sent: toast({ sent: { text: '로그인 화면의 버튼 색을 바꾸고 결제 흐름도 다시 점검해 주세요 그리고 하나 더', at: 1, known: [] }, working: true }),
-      answered: toast({ sent: { text: '짧은 말', at: 1, known: [], mine: true, answer: '지금 셋이 일해요' }, working: false }),
-      to: toast({ sent: sent({ answer: '맡길게요', routes: [{ tool: 'send', runner: 'r1' }] }), working: false }),
-      fresh: toast({ sent: sent({ known: ['g1'], answer: '새 대주제 「결제」로 시작했어요', routes: [{ tool: 'start', runner: 'r2' }] }), working: false }),
-      done: ['wait', 'ask', 'to', 'new'].map(kind => toastDone({ kind, topics: [] }, false)),
-      doneWhileWorking: toastDone({ kind: 'ask', topics: [] }, true),
+      words: Object.fromEntries(Object.entries({ to: receipts.to, two: receipts.two, fresh: receipts.fresh, wait: receipts.wait, ask: receipts.ask }).map(([key, value]) => [key, receiptWords(value)])),
+      none: hud(null),
+      thinking: hud(exchange()),
+      answered: hud(exchange({ answer: '**로그인**을 러너에게 맡겼어요', done: true }), '「로그인」'),
+      gone: hud(exchange({ answer: '끝', done: true, seenAt: 1, heldAt: null })),
     };
     export const chip = renderToStaticMarkup(<HistoryChip open={false} onClick={() => {}} />);
     export const spend = [spendWords({ lastHour: 0.42, usual: 3, hours: 5 }), spendWords({ lastHour: 0, usual: null, hours: 0 }), spendWords(null)];
@@ -79,25 +79,26 @@ test('the dock line, the status line and the cost split', async t => {
       orch={{ lead: <span className="orch-sl-lead">LEAD</span>, cost: now => costChip(now, () => []) }} />);
     export const empty = renderToStaticMarkup(<ChatStatusLine settings={settings} context={{ state: emptyState(), share: null }} only={['share']} onSettings={() => {}} onAccount={() => {}}
       orch={{ lead: <span className="orch-sl-lead">LEAD</span> }} />);
-  `, loader: 'tsx', resolveDir: fileURLToPath(new URL('../apps/web/src/', import.meta.url)) }, bundle: true, jsx: 'automatic', platform: 'node', format: 'cjs', external: ['monaco-editor', 'monaco-editor/*'], outfile, logLevel: 'error' });
+  `, loader: 'tsx', resolveDir: fileURLToPath(new URL('../apps/web/src/', import.meta.url)) }, bundle: true, jsx: 'automatic', platform: 'node', format: 'cjs', external: ['monaco-editor', 'monaco-editor/*'], banner: { js: 'const emptyGlob = () => ({});' }, define: { 'import.meta.glob': 'emptyGlob' }, outfile, logLevel: 'error' });
   globalThis.innerWidth = 1200; globalThis.innerHeight = 800; globalThis.document ??= { addEventListener() {} };
   const { last, routed, receipts, particles, followed, notYet, toasts, chip, spend, rows, alone, kinds, none, status, empty, windows, noWindow, statusRows, noLimit } = require(outfile);
 
   // The last message: the newest of the user's words or the orchestrator's text, spaces collapsed; a runner's text, a slash command are not it.
   assert.deepEqual(last, [null, { from: 'orch', text: '네, 나눠서 맡길게요' }, { from: 'me', text: '지금 어디까지 했어?' }, { from: 'me', text: '보낸 말' }, { from: 'orch', text: '답' }]);
 
-  // After a send only a short toast: the message (cut at 40 characters), then where it went. Nothing is shown before a send, and no button, answer line or suggestion.
+  // The stream above the composer: the message, where it went, and the answer as markdown; while the answer is not there yet it says so. A seen answer
+  // past its hold and fade draws nothing (hud.ts).
+  assert.deepEqual(toasts.words, { to: '「로그인」', two: '「로그인」, 「결제」', fresh: '새 대주제 「결제」', wait: '', ask: '' });
   assert.equal(toasts.none, '');
-  assert.match(toasts.sent, /class="orch-toast"/);
-  assert.match(toasts.sent, /<span class="rc-t">“로그인 화면의 버튼 색을 바꾸고 결제 흐름도 다시 점검해 주세요 그리고 …”/);
-  assert.match(toasts.sent, /처리 중… 맞는 대주제로 나누는 중이에요/);
-  assert.doesNotMatch(toasts.sent, /data-done|<button|rc-out|잘못 갔어요/);
-  assert.match(toasts.answered, /data-done="true"[^>]*>.*오케스트레이터가 바로 답했어요/);
-  assert.match(toasts.to, /<span class="rc-to"><b>→ 「로그인」<[/]b>에 전달했어요<[/]span>/);
-  assert.match(toasts.fresh, /<b>→ 새 대주제 「결제」<[/]b>로 시작했어요/);
+  assert.match(toasts.thinking, /class="orch-hud" data-phase="live"/);
+  assert.match(toasts.thinking, /<span class="orch-hud-text">로그인 버튼 고쳐 줘<[/]span>/);
+  assert.match(toasts.thinking, /생각하는 중/);
+  assert.doesNotMatch(toasts.thinking, /대화 전체 보기/);
+  assert.match(toasts.answered, /<span class="orch-hud-where">「로그인」<[/]span>/);
+  assert.match(toasts.answered, /<strong>로그인<[/]strong>을 러너에게 맡겼어요/);
+  assert.match(toasts.answered, /대화 전체 보기/);
+  assert.equal(toasts.gone, '');
   // It goes by itself once the message has been taken; one nothing has answered yet stays until the cap.
-  assert.deepEqual(toasts.done, [false, true, true, true]);
-  assert.equal(toasts.doneWhileWorking, false);
   // The conversation is one button on the status line.
   assert.match(chip, /<button[^>]*class="stat orch-chip orch-chip-talk"[^>]*aria-label="오케스트레이터와의 대화 열기"[^>]*aria-expanded="false"/);
 
@@ -124,7 +125,7 @@ test('the dock line, the status line and the cost split', async t => {
   assert.doesNotMatch(status, /orch-sline|orch-item|orch-chip-more/);
   const left = status.slice(status.indexOf('status-left'), status.indexOf('status-right'));
   assert.ok(left.indexOf('LEAD') < left.indexOf('chat-stat-tokens') && left.indexOf('chat-stat-tokens') < left.indexOf('orch-chip-cost'), left);
-  assert.match(left, /<button[^>]*class="stat orch-chip orch-chip-cost"[^>]*popoverTarget="orch-pop-[^"]+"[^>]*aria-label="비용 \$4\.50, 자세히"><span class="orch-chip-k">비용<\/span> <b>\$4\.50<\/b>/);
+  assert.match(left, /<button[^>]*class="stat orch-chip orch-chip-cost"[^>]*popoverTarget="orch-pop-[^"]+"[^>]*aria-label="비용 \$4\.50"><span class="orch-chip-k">비용<\/span> <b>\$4\.50<\/b>/);
   assert.match(left, /<section id="orch-pop-[^"]+" popover="auto" class="orch-pop" role="dialog" aria-label="비용"/);
   assert.doesNotMatch(left, /chat-stat-cost/, 'the cost shows once, as its chip');
   assert.match(status, /chat-stat-model/, 'the model item is the ordinary one');

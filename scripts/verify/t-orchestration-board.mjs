@@ -1,6 +1,6 @@
-// The board of the orchestration mode (docs/ORCHESTRATOR.md): the tasks as rows under their orchestrator in the sidebar, the dashboard of every runner grouped
-// under its task, a task in full beside it, the conversation floating at the bottom centre (faint until the pointer comes near), the status bar,
-// a runner's conversation read in a drawer, and taking a runner out into a tab of its project ("ADE 모드에서 열기").
+// The board of the orchestration mode (docs/ORCHESTRATOR.md): every piece of work as a topic card, a task in full beside them (opened from its topic),
+// the conversation stream over the board (the last exchange, kept until seen, then 5s and a 10s fade), the status bar, a runner's conversation read in a
+// drawer, and taking a runner out into a tab of its project ("ADE 모드에서 직접 말하기").
 // The shared session has no built-in plugins, so no agent can call task_upsert in it: the tasks and the runners are written into the
 // orchestrator's ledger (and a runner's conversation into its chat's events) and the session's server is restarted to read them.
 // The runners work in a project of the driver's own (a folder made in the session): the session's sample project is other people's, and full.
@@ -104,96 +104,80 @@ try {
   await c.clickSel('.orch-list .folder-head', name);
 
   // ---- the screen: every piece of work as the same card (a task that no topic record holds, a runner on no task: a topic of its own), the tasks in the sidebar, a task in full beside them ----
-  check('B1 with tasks the topic cards are the whole screen, the conversation floats over it', await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body[data-board][data-float] > .orch-main .tp-board .tp-blk') && document.querySelector('.orch:not([hidden]) .orch-body[data-float] > .orch-talk .chat-pane')`, 10000));
+  check('B1 with tasks the topic cards are the whole screen, the conversation floats over it', await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body[data-board] > .orch-main .tp-board .tp-blk') && document.querySelector('.orch:not([hidden]) .orch-body > .orch-talk .chat-pane')`, 10000));
   if (!results.at(-1)) { await c.shot('orchestration-board-fail'); console.log('screen', await c.ev(`return document.querySelector('.orch')?.innerText.slice(0, 400)`)); throw new Error('the board is not shown'); }
-  check('B2 open tasks are rows under their orchestrator in the sidebar, closed ones folded away (one that ended since the user last looked stays in sight until it is read)', await c.ev(`return [[...document.querySelectorAll('.orch-list .orch-side-tasks > ul .orch-side-title')].map(e => e.textContent), document.querySelector('.orch-side-closed')?.textContent.replace(/^[a-z_]+/, '').replace(/새로 \\d+$/, ''), document.querySelector('.orch-side-closed')?.getAttribute('aria-expanded'), !!document.querySelector('.orch-tasks')]`), [['로그인 버튼 정렬', '결제 화면 조사', '의존성 올리기'], '끝난 작업1', 'false', false]);
-  check('B3 a row is one line: how far the task is and where it stands, with no steps or runners repeated from the detail', await c.ev(`const row = document.querySelector('.orch-side-task'); return [row.querySelector('small')?.textContent, row.dataset.tone, row.querySelectorAll('.orch-steps, .orch-runner-chip').length, document.querySelectorAll('.orch-list .orch-steps').length]`), ['2/4', 'active', 0, 0]);
-  check('B4 a task that waits says so', await c.ev(`return document.querySelectorAll('.orch-side-task')[1]?.dataset.tone`), 'wait');
+  // First, before any input reaches the page (an input while the answer is in view is the user seeing it):
+  // ---- the conversation stream (HudStream.tsx, hud.ts): the last exchange over the board, kept until seen, then 5s and a 10s fade ----
+  const box = s => c.ev(`const r = document.querySelector('.orch:not([hidden]) ' + ${JSON.stringify(s)}).getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }`);
+  const move = (x, y) => c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+  const phase = () => c.ev(`return document.querySelector('.orch:not([hidden]) .orch-hud')?.dataset.phase ?? 'gone'`);
+  const [body, main, dock] = [await box('.orch-body'), await box('.orch-main'), await box('.orch-talk .orch-chat:not([hidden]) .chat-composer')];
+  check('L1 the dashboard takes the whole screen above the composer, which sits at the bottom centre', { full: main.w === body.w && main.y === body.y && main.y + main.h <= dock.y, centred: Math.abs((dock.x + dock.w / 2) - (body.x + body.w / 2)) <= 2, bottom: body.y + body.h - (dock.y + dock.h) <= 40 }, { full: true, centred: true, bottom: true });
+  if (!results.at(-1)) console.log('boxes:', JSON.stringify({ body, main, composer: dock }));
+  check('L2 over the board only the last exchange: my words and the answer, nothing of the conversation before it', await waitFor(`document.querySelector('.orch:not([hidden]) .orch-hud .orch-hud-answer')`, 8000) && await c.ev(`const h = document.querySelector('.orch:not([hidden]) .orch-hud'); return [h.querySelector('.orch-hud-mine')?.textContent, h.querySelector('.orch-hud-answer')?.textContent.includes('ZXQ'), /답변 11/.test(h.textContent), !!h.querySelector('.orch-hud-more')]`), ['질문 12: 지금 러너 상황을 알려 줘', true, false, true]);
+  check('L3 nothing of it covers the board where it has no words: a click there reaches the board', await c.ev(`const h = document.querySelector('.orch:not([hidden]) .orch-hud'); return getComputedStyle(h).pointerEvents`), 'none');
+  await c.shot('orchestration-hud');
+  // Seen: the window has the focus, the screen is in front, the answer is all in view, and the user moved. Away from it, it stays.
+  await sleep(1500);
+  check('L4 an answer nobody has looked at (no input since it came) does not go away by itself', await phase(), 'live');
+  await move(body.x + 60, body.y + 60); await sleep(300); await move(body.x + 80, body.y + 90); await sleep(400);
+  check('L5 once seen it holds', await phase(), 'hold');
+  const link = await c.ev(`const a = [...document.querySelectorAll('.orch:not([hidden]) .orch-hud a')].find(a => a.textContent.includes('링크 열기')); if (!a) return null; const r = a.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2), hit === a || a.contains(hit)]`);
+  check('L6 its words take the pointer: a link in it is under the pointer', link?.[2], true);
+  if (link) { await move(link[0], link[1]); await sleep(5600); }
+  check('L7 while the pointer is on it, it stays in full', await phase(), 'live');
+  await move(body.x + 60, body.y + 60); await sleep(5600);
+  check('L8 5 seconds after the pointer left it fades', await phase(), 'fade');
+  await sleep(10500);
+  check('L9 10 seconds of fading later it is gone', await phase(), 'gone');
+  await c.clickSel('.orch:not([hidden]) .orch-chip, .orch:not([hidden]) button', '대화').catch(() => {});
+  check('L10 the conversation in full opens from the 대화 button, and Esc puts it away', await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body[data-history]')`, 3000) && (await c.key('Escape', 'Escape'), await sleep(400), !await has('.orch:not([hidden]) .orch-body[data-history]')), true);
+  // A task opens from its topic: the topic's 작업 tab, its row, 작업 보기 (finished ones are behind the 끝난 작업 line).
+  const allView = async () => { if (await has('.orch:not([hidden]) .tp-view')) await clickIn('.tp-view .tp-back', '전체'); await waitFor(`document.querySelector('.orch:not([hidden]) .tp-board')`, 5000); };
+  const openTask = async (topic, task) => {
+    await allView();
+    if (!await clickIn(`.orch:not([hidden]) .tp-blk[aria-label="${topic}"] .tp-bname`)) { await c.ev(`const d = document.querySelector('.orch:not([hidden]) .tp-tidy'); if (d) d.open = true; return 1`); await clickIn('.orch:not([hidden]) .tp-tidy-row', topic); }
+    await waitFor(`document.querySelector('.orch:not([hidden]) .tp-view')`, 5000); await clickIn('.tp-tabs button', '작업');
+    if (await clickIn('.tp-panel .tp-jhead', task)) return clickIn('.tp-panel .tp-jbody button', '작업 보기');
+    if (await has('.tp-panel .tp-tg-fold[aria-expanded=false]')) await clickIn('.tp-panel .tp-tg-fold');
+    return clickIn('.tp-panel .tp-tr button', '작업 보기');
+  };
+  check('B2 the sidebar lists the orchestrator\'s screens (전체 보기, its topics, 프로젝트와 사용량), not rows of tasks', await c.ev(`return [!!document.querySelector('.orch-list .orch-nav.all'), document.querySelectorAll('.orch-list .orch-nav.topic').length > 0, !!document.querySelector('.orch-side-task, .orch-side-tasks, .orch-tasks')]`), [true, true, false]);
   const cardTexts = (title, selector) => c.ev(`const card = document.querySelector('.orch:not([hidden]) .tp-blk[aria-label="${title}"]'); return card ? [...card.querySelectorAll('${selector}')].map(e => { const copy = e.cloneNode(true); copy.querySelectorAll('.icon').forEach(i => i.remove()); return copy.textContent.replace(/\s+/g, ' ').trim(); }) : null`);
-  check('B5 every piece of work is the same card, the finished ones too, after the ones still going', await c.ev(`return [...document.querySelectorAll('.orch:not([hidden]) .tp-blk')].map(e => [e.getAttribute('aria-label'), /모두 끝남/.test(e.querySelector('.tp-chips')?.textContent ?? '')])`).then(list => [list.map(item => item[0]).sort(), list.slice(-3).every(item => item[1]), list.slice(0, 2).every(item => !item[1])]), [['결제 화면 조사', '로그인 버튼 정렬', '문서 러너', '쉬는 러너', '의존성 올리기'], true, true]);
-  check('B5b a task with no topic record is a card like any other: no word that it is not in a topic yet, its work counted behind one line', [await c.ev(`return !/대주제로 묶이기 전/.test(document.querySelector('.orch:not([hidden]) .tp-board').textContent)`), await cardTexts('결제 화면 조사', '.tp-subsum')], [true, ['하위 작업 1대기1']]);
+  check('B5 every piece of work is the same card; the settled ones (a runner that reported done, a finished task) fold under 끝난 대주제', await c.ev(`return [[...document.querySelectorAll('.orch:not([hidden]) .tp-blocks .tp-blk')].map(e => e.getAttribute('aria-label')).sort(), [...document.querySelectorAll('.orch:not([hidden]) .tp-tidy .tp-tidy-row .tp-bt')].map(e => e.textContent)]`), [['결제 화면 조사', '문서 러너'], ['로그인 버튼 정렬', '쉬는 러너', '의존성 올리기']]);
+  check('B5b a task with no topic record is a card like any other: no word that it is not in a topic yet, its work counted behind one line', [await c.ev(`return !/대주제로 묶이기 전/.test(document.querySelector('.orch:not([hidden]) .tp-board').textContent)`), await cardTexts('결제 화면 조사', '.tp-subsum')], [true, ['작업 1대기1']]);
   await c.ev(`document.querySelectorAll('.orch:not([hidden]) .tp-subsum').forEach(b => b.click()); return 1`);
   check('B6 a runner on no task is a topic of its own, shown with its runner; a task with no runner is a line of its own', [await cardTexts('문서 러너', '.tp-runner-t'), await cardTexts('결제 화면 조사', '.tp-tr .tp-j-name, .tp-tr b')], [['문서 러너'], ['결제 화면 조사']]);
-  check('B6b no sidebar of its own beside the orchestrators: one list, with the projects as a small section at its end', await c.ev(`return [!!document.querySelector('.orch-tasks'), document.querySelectorAll('nav.projects').length, document.querySelector('.orch-list .orch-projects h3')?.textContent ?? null]`), [false, 1, '프로젝트']);
   await c.shot('orchestration-board');
-  await clickIn('.orch-side-task', '로그인 버튼 정렬');
-  check('B7 a task opens in full beside the cards: steps, its runner with model, turns, cost, context and compactions', await waitFor(`document.querySelector('.orch:not([hidden]) .orch-panel .orch-detail')`, 4000) && await c.ev(`const d = document.querySelector('.orch:not([hidden]) .orch-panel .orch-detail'); return [d.querySelector('.orch-pane-head strong')?.textContent, d.querySelectorAll('.orch-steps li').length, d.querySelector('.orch-runner-name b')?.textContent, /^haiku \\S+3턴\\$0\\.42컨텍스트 \\d+k?( \\/ \\d+k)?요약 1회$/i.test(d.querySelector('.orch-runner-facts')?.textContent ?? ''), document.querySelector('.orch-side-task[aria-current]')?.textContent.startsWith('로그인 버튼 정렬')]`), ['로그인 버튼 정렬', 4, RUNNER, true, true]);
+  await openTask('로그인 버튼 정렬', '로그인 버튼 정렬');
+  check('B7 a task opens in full beside the cards: steps, its runner with model, turns, cost, context and compactions', await waitFor(`document.querySelector('.orch:not([hidden]) .orch-panel .orch-detail')`, 4000) && await c.ev(`const d = document.querySelector('.orch:not([hidden]) .orch-panel .orch-detail'); return [d.querySelector('.orch-pane-head strong')?.textContent, d.querySelectorAll('.orch-steps li').length, d.querySelector('.orch-runner-name b')?.textContent, /^haiku \\S+3턴\\$0\\.42컨텍스트 \\d+k?( \\/ \\d+k)?요약 1회$/i.test(d.querySelector('.orch-runner-facts')?.textContent ?? '')]`), ['로그인 버튼 정렬', 4, RUNNER, true]);
+  if (!results.at(-1)) console.log('B7 facts', JSON.stringify(await c.ev(`return document.querySelector('.orch:not([hidden]) .orch-panel .orch-runner-facts')?.textContent`)));
   check('B7b the size before and after the last compaction is on hover', await c.ev(`return [...document.querySelectorAll('.orch:not([hidden]) .orch-panel .orch-runner-facts span')].find(e => e.textContent.startsWith('요약'))?.title.split('\\n').pop()`), '마지막 요약 240k → 31k');
   await clickIn('.orch-panel .orch-detail-close');
   check('B7c its close button puts it away', await waitFor(`!document.querySelector('.orch-panel')`, 3000));
-  await clickIn('.orch-side-task', '결제 화면 조사');
-  check('B8 picking a task in the sidebar opens that one too', await waitFor(`document.querySelector('.orch-panel .orch-pane-head strong')?.textContent === '결제 화면 조사'`, 4000) && await c.ev(`return document.querySelector('.orch-side-task[aria-current] .orch-side-title')?.textContent`), '결제 화면 조사');
-  await clickIn('.orch-side-closed');
-  await clickIn('.orch-side-task', '의존성 올리기');
+  await openTask('결제 화면 조사', '결제 화면 조사');
+  check('B8 another task opens the same way', await waitFor(`document.querySelector('.orch-panel .orch-pane-head strong')?.textContent === '결제 화면 조사'`, 4000));
+  await c.key('Escape', 'Escape'); await waitFor(`!document.querySelector('.orch-panel')`, 3000);
+  await openTask('의존성 올리기', '의존성 올리기');
   check('B9 a closed task keeps its summary', await waitFor(`document.querySelector('.orch-panel .orch-summary')`, 4000) && await c.ev(`return [document.querySelector('.orch-panel .orch-pane-head em')?.textContent, document.querySelector('.orch-panel .orch-summary')?.textContent]`), ['완료', 'react를 19.2로 올렸습니다.']);
   await c.key('Escape', 'Escape');
   check('B9b Esc puts it away', await waitFor(`!document.querySelector('.orch-panel')`, 3000));
+  await allView();
 
-
-  // ---- the floating conversation: folded at first (only the composer and a faint trace), opened by the user, and then a conversation like any other ----
-  const box = s => c.ev(`const r = document.querySelector('.orch:not([hidden]) ' + ${JSON.stringify(s)}).getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }`);
-  const move = (x, y) => c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-  const engaged = () => has('.orch:not([hidden]) .orch-body[data-engaged]');
-  const scrollCss = prop => c.ev(`return getComputedStyle(document.querySelector('.orch:not([hidden]) .orch-talk .orch-chat:not([hidden]) .chat-scroll')).${prop}`);
-  const [body, main, dock] = [await box('.orch-body'), await box('.orch-main'), await box('.orch-talk .orch-chat:not([hidden]) .chat-composer')];
-  check('L1 the dashboard takes the whole screen and the composer sits at the bottom centre of it', { full: main.w === body.w && main.h === body.h, centred: Math.abs((dock.x + dock.w / 2) - (body.x + body.w / 2)) <= 2, bottom: body.y + body.h - (dock.y + dock.h) <= 40 }, { full: true, centred: true, bottom: true });
-  if (!results.at(-1)) console.log('boxes:', JSON.stringify({ body, main, composer: dock }));
-  await move(body.x + 40, body.y + 40); await sleep(600);
-  check('L2 it starts folded: the pointer going near does nothing, the conversation lets the dashboard be clicked through', [await engaged(), await scrollCss('pointerEvents'), await scrollCss('userSelect')], [false, 'none', 'none']);
-  await c.shot('orchestration-chat-folded');
-  for (let i = 0; i <= 6; i++) { await move(dock.x + dock.w / 2 - 120 + i * 20, dock.y - 110 + i * 10); await sleep(40); }
-  await sleep(500);
-  check('L2b the pointer passing over it still leaves it folded', await engaged(), false);
-  await c.clickSel('.orch:not([hidden]) .orch-talk .chat-composer textarea');
-  check('L3 a click in the composer opens it: it can be read, selected and scrolled, and takes at most 60% of the height', await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body[data-engaged]')`, 2000) && await c.ev(`const s = document.querySelector('.orch:not([hidden]) .orch-talk .orch-chat:not([hidden]) .chat-scroll'), cs = getComputedStyle(s); return [cs.pointerEvents, cs.userSelect, s.getBoundingClientRect().height <= innerHeight * 0.6 + 1, s.scrollHeight > s.clientHeight]`), ['auto', 'auto', true, true]);
-  await c.shot('orchestration-chat-open');
-  // Selecting text: a click on the message moves the focus to the page, and that must not close it.
-  const line = await c.ev(`const el = [...document.querySelectorAll('.orch:not([hidden]) .orch-talk .chat-thread p')].find(p => p.textContent.includes('ZXQ')); el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return [Math.round(r.x) + 2, Math.round(r.y + r.height / 2), Math.round(r.right) - 4]`);
-  await sleep(300);
-  const line2 = await c.ev(`const el = [...document.querySelectorAll('.orch:not([hidden]) .orch-talk .chat-thread p')].find(p => p.textContent.includes('ZXQ')); const r = el.getBoundingClientRect(); return [Math.round(r.x) + 2, Math.round(r.y + r.height / 2), Math.round(r.right) - 4]`);
-  await c.drag(line2[0], line2[1], line2[2], line2[1]); await sleep(300);
-  check('L4 dragging over a message selects its words and the conversation stays open', [await c.ev(`return getSelection().toString().includes('드래그해서')`), await engaged()], [true, true]);
-  await c.shot('orchestration-chat-selected');
-  await c.click(line2[0] + 30, line2[1]); await sleep(300);
-  check('L4b a plain click on the text keeps it open', await engaged(), true);
-  const link = await c.ev(`const a = [...document.querySelectorAll('.orch:not([hidden]) .orch-talk .chat-thread a')].find(a => a.textContent.includes('링크 열기')); if (!a) return null; a.scrollIntoView({ block: 'center' }); const r = a.getBoundingClientRect(); return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2), document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === a || a.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))]`);
-  check('L4c a link in it is under the pointer (nothing covers it) and a click on it keeps it open', link && link[2] && await (async () => { await c.ev(`window.__linkClicks = 0; document.addEventListener('click', e => { if (e.target.closest?.('.orch-talk a')) window.__linkClicks++; }, true); return 1`); await c.click(link[0], link[1]); await sleep(400); const out = [await c.ev(`return window.__linkClicks`), await engaged()]; if (await has('.quick-backdrop')) { await c.key('Escape', 'Escape'); await sleep(400); } return out; })(), [1, true]);
-  check('L4c2 the link\'s own prompt takes the Esc, and the conversation stays open', [await has('.quick-backdrop'), await engaged()], [false, true]);
-  await c.ev(`document.querySelector('.orch:not([hidden]) .orch-talk .chat-scroll').scrollTop = 0; return 1`);
-  const wheeled = await c.ev(`return document.querySelector('.orch:not([hidden]) .orch-talk .chat-scroll').scrollTop`);
-  await c.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: dock.x + dock.w / 2, y: dock.y - 150, deltaX: 0, deltaY: 300 }); await sleep(300);
-  check('L4d the wheel scrolls it', (await c.ev(`return document.querySelector('.orch:not([hidden]) .orch-talk .chat-scroll').scrollTop`)) > wheeled);
-  check('L5 it has a fold button right above the composer', await c.ev(`const b = document.querySelector('.orch:not([hidden]) .orch-talk-fold'); if (!b) return null; const r = b.getBoundingClientRect(), d = document.querySelector('.orch:not([hidden]) .orch-talk .chat-composer').getBoundingClientRect(); return [r.bottom <= d.top + 4, r.width > 0]`), [true, true]);
-  await c.clickSel('.orch:not([hidden]) .orch-talk-fold'); await sleep(400);
-  check('L6 the fold button folds it', await engaged(), false);
-  await c.clickSel('.orch:not([hidden]) .orch-talk .chat-composer textarea'); await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body[data-engaged]')`, 2000);
-  await c.key('Escape', 'Escape'); await sleep(400);
-  check('L7 Esc in the composer folds it', await engaged(), false);
-  await c.clickSel('.orch:not([hidden]) .orch-talk .chat-composer textarea'); await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body[data-engaged]')`, 2000);
-  await c.click(body.x + 40, body.y + 120); await sleep(400);
-  check('L8 a click on the board folds it', await engaged(), false);
-  // A conversation of its own with nothing on its board stays open.
-  const bare = await call('orch/create', { title: `${name} 빈 보드`, access: 'manual', projects: [FOLDER] });
-  if (bare.id) { made.push(bare.id); await sleep(800); await clickIn('.orch-list .folder-head', `${name} 빈 보드`); }
-  check('L9 with nothing on the board the conversation stays open', bare.id ? await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body[data-engaged]:not([data-board])')`, 5000) : false);
-  await clickIn('.orch-list .folder-head', name);
-  await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body[data-board]')`, 5000);
-  check('L10 picking an orchestrator in the sidebar does not open its conversation (the composer takes the focus by itself)', await engaged(), false);
-  // The board has no head of its own (7차 시안): the settings are in the orchestrator's menu in the list.
-  await c.ev(`const head = [...document.querySelectorAll('.orch-list .folder-head')].find(e => e.textContent.includes(${JSON.stringify(name)})); head?.querySelector('.folder-actions button')?.click(); return 1`); await sleep(300);
-  await clickIn('[role=menu][aria-label="오케스트레이터 메뉴"] [role=menuitem]', '설정');
-  check('H1 the orchestrator\'s menu in the list opens its settings (the board has no head of its own)', await waitFor(`document.querySelector('dialog.orch-config[open]')`, 4000));
+  // The orchestrator's settings: the icon in the top bar, as its menu in the list.
+  await clickIn('.bar-icon', '오케스트레이터 설정');
+  check('H1 the top bar\'s settings icon opens its settings', await waitFor(`document.querySelector('dialog.orch-config[open]')`, 4000));
   await c.key('Escape', 'Escape'); await sleep(300);
 
   // ---- the status bar ----
-  check('S2 the mode has its own status bar: runners live out of the most allowed, at work, resting, and the cost; none of the ADE bar\'s branch, clock or path', await c.ev(`const bar = document.querySelector('.orch:not([hidden]) .orch-status'); const text = bar.textContent; return [!!bar, /러너\\s*\\d+\\/\\d+/.test(text), /비용\\s*\\$0\\.42/.test(text), /대기\\s*2/.test(text), !!bar.querySelector('.stat.usage'), !bar.querySelector('.stat-path, .stat-clock, .stat-branch')]`), [true, true, true, true, true, true]);
+  check('S2 the mode has its own status bar: what is left per account; none of the ADE bar\'s branch, clock or path', await c.ev(`const bar = document.querySelector('.orch:not([hidden]) .orch-status'); return [!!bar, !!bar.querySelector('.stat.usage'), !bar.querySelector('.stat-path, .stat-clock, .stat-branch')]`), [true, true, true]);
   check('S3 it shows what is left per account with the time to the reset, or says there is nothing to show', await c.ev(`const bar = document.querySelector('.orch:not([hidden]) .orch-status'); const chip = bar.querySelector('.stat.usage'); return /\\d+%/.test(chip.textContent) || /사용량|—|크레딧/.test(chip.textContent)`), true);
-  check('S4 the runners and the cost are at the left of the bar, what is left to spend at the right', await c.ev(`const bar = document.querySelector('.orch:not([hidden]) .orch-status'); return [/러너/.test(bar.querySelector('.status-left').textContent), !!bar.querySelector('.status-right .stat.usage'), !bar.querySelector('[aria-label^="대화를"]')]`), [true, true, true]);
+  check('S4 the runners live out of the most allowed and the cost are on the line above the composer', await c.ev(`const line = document.querySelector('.orch:not([hidden]) .orch-talk')?.textContent ?? ''; return [/러너\\s*\\d+\\/\\d+/.test(line), /비용\\s*\\$/.test(line)]`), [true, true]);
   if (results.slice(-2).includes(false)) console.log('status bar:', JSON.stringify(await c.ev(`return document.querySelector('.orch:not([hidden]) .orch-status')?.innerText`)));
   await c.shot('orchestration-status');
 
   // ---- a runner's conversation ----
-  await clickIn('.orch-side-task', '로그인 버튼 정렬'); await waitFor(`document.querySelector('.orch-panel .orch-runner-row')`, 4000);
+  await openTask('로그인 버튼 정렬', '로그인 버튼 정렬'); await waitFor(`document.querySelector('.orch-panel .orch-runner-row')`, 4000);
   await clickIn('.orch-panel .orch-runner-row', RUNNER);
   check('R1 the runner row of a task\'s detail opens it in a drawer over the screen', await waitFor(`document.querySelector('.orch:not([hidden]) .orch-drawer .chat-pane[data-embed=reader]')`, 8000));
   check('R2 its conversation is there in full, with nothing to type into', await waitFor(`document.querySelector('.orch-drawer .chat-pane')?.textContent.includes(${JSON.stringify(SAID)})`, 10000) && await c.ev(`return [document.querySelector('.orch-drawer .orch-pane-head strong')?.textContent, getComputedStyle(document.querySelector('.orch-drawer .chat-dock')).display, !!document.querySelector('.orch-drawer .chat-digest')]`), [RUNNER, 'none', false]);
@@ -203,21 +187,24 @@ try {
   await c.shot('orchestration-board-runner');
   await c.key('Escape', 'Escape');
   check('R3 Esc closes it', await waitFor(`!document.querySelector('.orch-drawer')`, 3000));
-  await c.key('Escape', 'Escape'); await waitFor(`!document.querySelector('.orch-panel')`, 3000);
+  await c.key('Escape', 'Escape'); await waitFor(`!document.querySelector('.orch-panel')`, 3000); await allView();
   await c.ev(`document.querySelectorAll('.orch:not([hidden]) .tp-subsum[aria-expanded=false]').forEach(b => b.click()); return 1`);
   await clickIn('.orch:not([hidden]) .tp-blk[aria-label="문서 러너"] .tp-runner-open');
   check('R4 the runner of a line of work in a card opens in the drawer too', await waitFor(`document.querySelector('.orch:not([hidden]) .orch-drawer .chat-pane')`, 8000));
   await c.key('Escape', 'Escape'); await waitFor(`!document.querySelector('.orch-drawer')`, 3000);
-  await c.ev(`document.querySelectorAll('.orch:not([hidden]) .tp-blk[aria-label="쉬는 러너"] .tp-tg-fold[aria-expanded=false]').forEach(b => b.click()); return 1`); await sleep(300);
-  await clickIn('.orch:not([hidden]) .tp-blk[aria-label="쉬는 러너"] .tp-runner-open');
+  // The resting runner reported done: its topic is folded under 끝난 대주제, its runner behind the 끝난 작업 line of its 작업 tab.
+  await c.ev(`const d = document.querySelector('.orch:not([hidden]) .tp-tidy'); if (d) d.open = true; return 1`); await clickIn('.orch:not([hidden]) .tp-tidy-row', '쉬는 러너');
+  await waitFor(`document.querySelector('.orch:not([hidden]) .tp-view')`, 5000); await clickIn('.tp-tabs button', '작업');
+  if (await has('.tp-panel .tp-tg-fold[aria-expanded=false]')) await clickIn('.tp-panel .tp-tg-fold');
+  await clickIn('.tp-panel .tp-runner-open');
   check('R5 a runner that rests is read from what it left, and still rests', await waitFor(`document.querySelector('.orch-drawer .chat-pane')?.textContent.includes(${JSON.stringify(RESTED)})`, 10000) && (await call('orch/board', { id: orch.id })).runners?.find(item => item.id === R3)?.state, 'parked');
   await c.ev(`document.querySelector('.orch:not([hidden]) .orch-drawer-backdrop').click(); return 1`);
   check('R5b a click beside the drawer closes it', await waitFor(`!document.querySelector('.orch-drawer')`, 3000));
   await c.key('Escape', 'Escape'); await waitFor(`!document.querySelector('.orch-panel')`, 3000);
-  await clickIn('.orch-side-task', '로그인 버튼 정렬');
+  await openTask('로그인 버튼 정렬', '로그인 버튼 정렬');
   await waitFor(`document.querySelector('.orch-panel .orch-runner-row')`, 4000);
   await clickIn('.orch-panel .orch-runner-row', RUNNER); await waitFor(`document.querySelector('.orch:not([hidden]) .orch-drawer .chat-pane')`, 8000);
-  await clickIn('.orch-drawer .orch-pane-head .icon-btn', 'ADE 모드에서 열기'); tabOpened = true;
+  await clickIn('.orch-drawer button', 'ADE 모드에서 직접 말하기'); tabOpened = true;
   check('R6 taken out: the ADE screen, the runner\'s project, its chat in a tab', await waitFor(`document.querySelector('.mode-switch [role=tab]')?.getAttribute('aria-selected') === 'true' && [...document.querySelectorAll('.folder-tab.active')].some(e => e.textContent.includes(${JSON.stringify(RUNNER)})) && [...document.querySelectorAll('.chat-pane:not([data-embed])')].some(e => e.getClientRects().length && e.textContent.includes(${JSON.stringify(SAID)}))`, 12000));
   if (!results.at(-1)) console.log('R6 state', JSON.stringify(await c.ev(`return [!!document.querySelector('.orch-drawer'), [...document.querySelectorAll('[role=alert],[role=status],.toast')].map(e => e.textContent.slice(0, 160)), document.querySelector('.mode-switch [role=tab][aria-selected=true]')?.textContent, [...document.querySelectorAll('.folder-tab')].map(e => e.className + ':' + e.textContent.slice(0, 30)), [...document.querySelectorAll('.chat-pane:not([data-embed])')].map(e => e.getClientRects().length + ':' + e.textContent.slice(0, 60))]`)));
   await c.shot('orchestration-board-ade');

@@ -63,6 +63,7 @@ import './mobile.css';
 import { WorktreeRowMark } from './ChatWorktree';
 import { OrchestratorList, newOrchestrator } from './orchestration/OrchestratorList';
 import { needsCount, onOrchEvent, refreshOrchestration, tellOrchEvents, useOrchestration } from './orchestration/store';
+import { useNeeds } from './orchestration/topic-nav';
 import { orchNotice } from './orchestration/notify';
 import { deviceView, keepDeviceView, orchBack, orchHere, orchSettingsHere, orchSettingsOf, sameOrchSettings } from './orchestration/remote';
 import { SchedulerView, newCommand } from './scheduler/SchedulerView';
@@ -456,7 +457,7 @@ function Shell() {
   const schedSeen = useRef(false); if (scheduling) schedSeen.current = true;
   const setMode = useCallback((next: Settings['appMode']) => setSettings(all => all.appMode === next ? all : { ...all, appMode: next }), []);
   const orch = useOrchestration(booted && orchHere);
-  const orchNeeds = needsCount(orch.state);
+  const builtNeeds = useNeeds(), orchNeeds = needsCount(orch.state, builtNeeds);
   const [orchSelected, setOrchSelected] = useState(() => { try { return localStorage.getItem('ade-orch-selected') ?? ''; } catch { return ''; } });
   const selectOrch = useCallback((id: string) => { setOrchSelected(id); try { localStorage.setItem('ade-orch-selected', id); } catch { /* private mode */ } }, []);
   // A chat was handed to an orchestrator (orchestration/SuggestCard.tsx): its screen comes to the front with that orchestrator.

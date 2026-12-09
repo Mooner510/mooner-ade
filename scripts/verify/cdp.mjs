@@ -26,6 +26,7 @@ export async function connect(match = () => true, { focus = false } = {}) {
   const waitFor = async (expr, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { const v = await ev(`return (${expr})`).catch(() => false); if (v) return v; await sleep(150); } throw new Error('waitFor timeout: ' + expr.slice(0, 120)); };
   // viewport centre of the first element matching selector (+ optional text)
   const centre = (sel, text) => ev(`const els=[...document.querySelectorAll(${JSON.stringify(sel)})].filter(e=>${text ? `(e.textContent.includes(${JSON.stringify(text)})||(e.getAttribute('aria-label')||'').includes(${JSON.stringify(text)}))` : 'true'}&&e.getClientRects().length); const e=els[0]; if(!e) return null; e.scrollIntoView({block:'center'}); const r=e.getBoundingClientRect(); return [r.x+r.width/2, r.y+r.height/2]`);
-  const clickSel = async (sel, text) => { const c = await centre(sel, text); if (!c) throw new Error('no element ' + sel + ' ' + (text ?? '')); await click(...c); };
+  // The launch splash (Splash.tsx, 2s after a reload) covers the page and takes the first click to skip itself: wait it out before clicking.
+  const clickSel = async (sel, text) => { await ev(`for (let i = 0; i < 40 && document.querySelector('.splash'); i++) await new Promise(r => setTimeout(r, 100)); return 1`).catch(() => {}); const c = await centre(sel, text); if (!c) throw new Error('no element ' + sel + ' ' + (text ?? '')); await click(...c); };
   return { dialogs, send, ev, shot, key, type, click, drag, waitFor, centre, clickSel, problems, ws, close: () => ws.close() };
 }

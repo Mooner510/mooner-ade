@@ -19,19 +19,20 @@ const EMPTY: InboxData = { approvals: [], asks: [], queued: 0 };
 
 // The cards waiting on the user, read from the server and answered here. One reading serves every place that shows cards (the topics' cards, a topic's 내 차례 tab).
 export function useInbox(orch: Orchestrator | undefined, state: OrchState | null, report: (cause: unknown) => void) {
-  const [data, setData] = useState<InboxData>(EMPTY), turn = useRef(0);
+  const [data, setData] = useState<InboxData>(EMPTY), turn = useRef(0), [readFor, setReadFor] = useState('');
   // Answered here: gone at once, before the server's own word arrives.
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     const mine = ++turn.current;
-    if (!orch?.needs) { setData(EMPTY); setGone(new Set()); return; }
-    void api<InboxData>('orch/inbox', { id: orch.id }).then(next => { if (turn.current === mine) { setData({ approvals: next.approvals ?? [], asks: next.asks ?? [], queued: next.queued ?? 0 }); setGone(new Set()); } }, cause => { if (turn.current === mine) report(cause); });
+    if (!orch?.needs) { setData(EMPTY); setGone(new Set()); setReadFor(orch?.id ?? ''); return; }
+    void api<InboxData>('orch/inbox', { id: orch.id }).then(next => { if (turn.current === mine) { setReadFor(orch.id); setData({ approvals: next.approvals ?? [], asks: next.asks ?? [], queued: next.queued ?? 0 }); setGone(new Set()); } }, cause => { if (turn.current === mine) report(cause); });
   }, [orch?.id, orch?.needs, state, report]);
   const hide = (key: string) => setGone(previous => new Set([...previous, key]));
   const back = (key: string, cause: unknown) => { setGone(previous => { const next = new Set(previous); next.delete(key); return next; }); report(cause); };
   const approvals = useMemo(() => data.approvals.filter(item => !gone.has(item.approval.requestId)), [data, gone]), asks = useMemo(() => data.asks.filter(item => !gone.has(item.id)), [data, gone]);
   // Folded to its one line by the user; a new card opens it again.
-  return { approvals, asks, hide, back, count: approvals.length + asks.length, queued: data.queued ?? 0 };
+  // `ready`: the cards of the orchestrator in front have been read once (the screen opens its first card only then, not on a half list).
+  return { approvals, asks, hide, back, count: approvals.length + asks.length, queued: data.queued ?? 0, ready: Boolean(orch) && readFor === orch?.id };
 }
 export type InboxApi = ReturnType<typeof useInbox>;
 

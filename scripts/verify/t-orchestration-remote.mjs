@@ -139,7 +139,7 @@ try {
 
   // ---- a setting changed on the device is saved on the PC ----
   const notifyBefore = (await api('app/state')).settings?.orchestration?.notify?.done ?? true;
-  await c.clickSel('.projects-head button[aria-label="설정"]');
+  await c.clickSel('button[aria-label="설정"]');
   await waitFor(`[...document.querySelectorAll('dialog[open] .setting-group')].some(e => e.textContent === '알림')`, 15000);
   const flipped = await c.ev(`const el = document.querySelector('dialog[open] input[role=switch][aria-label="작업 완료"]'); if (!el) return false; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]`);
   if (flipped) await c.click(...flipped);

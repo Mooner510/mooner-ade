@@ -69,12 +69,12 @@ try {
   await c.clickSel('.orch-list .folder-head', name);
 
   // ---- the cards: each decision inside the card of its topic, what belongs to no topic above the cards, the first one opened ----
-  const O = '.orch:not([hidden])', LOOSE = `${O} .tp-board > .tp-qlist`, RUNNER_CARD = `${O} .tp-blk[aria-label="빌드 러너"]`;
+  const O = '.orch:not([hidden])', LOOSE = `${O} .tp-board .tp-loose .tp-qlist`, RUNNER_CARD = `${O} .tp-blk[aria-label="빌드 러너"]`;
   const turnsIn = scope => c.ev(`return [...document.querySelectorAll(${JSON.stringify(`${scope} .tp-qlist > .tp-qcard, ${scope} .tp-qlist > .tp-line`)})].map(e => e.classList.contains('tp-line') ? ['line', e.querySelector('.tp-line-t')?.textContent ?? ''] : ['card', e.querySelector('.tp-dec-q')?.textContent ?? ''])`);
   check('C1 the orchestrator\'s own questions sit above the cards, the runner\'s question is inside the card of its work; no list of its own anywhere', await waitFor(`document.querySelectorAll(${JSON.stringify(`${LOOSE} > *`)}).length === 2 && document.querySelector(${JSON.stringify(`${RUNNER_CARD} .tp-line`)})`, 15000) && await c.ev(`return !document.querySelector('.orch-inbox, .tp-orchask, .tp-needs, .orch-need')`), true);
   if (!results.at(-1)) { await c.shot('orchestration-inbox-fail'); console.log('screen', await c.ev(`return document.querySelector('.orch')?.innerText.slice(0, 400)`)); throw new Error('the cards are not shown'); }
   check('C2 the first one is open as a card, the rest are lines', [await turnsIn(`${O} .tp-board`).then(list => list.slice(0, 2)), await turnsIn(RUNNER_CARD)], [[['card', Q1], ['line', Q3]], [['line', Q2]]]);
-  check('C3 the card of the work is marked as waiting on a decision, and says how many', await c.ev(`const card = document.querySelector(${JSON.stringify(RUNNER_CARD)}); return [card?.dataset.tier, /내 결정\\s*1/.test(card?.querySelector('.tp-chips')?.textContent ?? '')]`), ['ask', true]);
+  check('C3 the card of the work is marked as waiting on a decision, and says how many', await c.ev(`const card = document.querySelector(${JSON.stringify(RUNNER_CARD)}); return [card?.dataset.tier, /결정\\s*1/.test(card?.querySelector('.tp-chips')?.textContent ?? '')]`), ['ask', true]);
   // A card's controls: by the question it shows, a selector and the words on the control.
   const inCard = async (text, selector, words) => {
     const at = await c.ev(`const card = [...document.querySelectorAll('${O} .tp-qcard')].find(e => e.querySelector('.tp-dec-q')?.textContent.includes(${JSON.stringify(text)})); const el = card && [...card.querySelectorAll(${JSON.stringify(selector)})].find(e => ${words ? `e.textContent.includes(${JSON.stringify(words)})` : 'true'}); if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]`);
@@ -82,27 +82,29 @@ try {
   };
   const openLine = async text => { const at = await c.ev(`const el = [...document.querySelectorAll('${O} .tp-line')].find(e => e.textContent.includes(${JSON.stringify(text)})); if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]`); if (!at) return false; await c.click(...at); await sleep(350); return true; };
   const buttonsOf = text => c.ev(`const card = [...document.querySelectorAll('${O} .tp-qcard')].find(e => e.querySelector('.tp-dec-q')?.textContent.includes(${JSON.stringify(text)})); return card ? [...card.querySelectorAll('.tp-dec-acts button')].map(b => [b.textContent, b.classList.contains('pri') ? 'pri' : b.classList.contains('rec') ? 'rec' : b.classList.contains('ghost') ? 'ghost' : '']) : null`);
-  check('C4 a decision card: the question, why, one-click answers (the first filled, its note on hover), 직접 답하기, 나중에', await c.ev(`const card = document.querySelector('${O} .tp-qcard'); return [card.querySelector('.tp-dec-tag')?.textContent, card.querySelector('.tp-dec-why')?.textContent, card.querySelector('.tp-dec-acts button')?.title]`).then(async head => [head, await buttonsOf(Q1)]), [['내 결정', '릴리스 직전입니다.', '권장'], [['develop', 'pri'], ['main', ''], ['직접 답하기', 'ghost'], ['나중에', 'ghost']]]);
-  check('C5 the runner\'s question opens in its card, with a quiet way to the runner\'s conversation', (await openLine(Q2)) && await buttonsOf(Q2), [['예', 'rec'], ['아니오', ''], ['직접 답하기', 'ghost'], ['대화 보기', 'ghost'], ['나중에', 'ghost']]);
-  check('C6 a question without choices is answered in words', (await openLine(Q3)) && await buttonsOf(Q3), [['직접 답하기', 'ghost'], ['나중에', 'ghost']]);
+  const cardOf = text => `[...document.querySelectorAll('${O} .tp-qcard')].find(e => e.querySelector('.tp-dec-q')?.textContent.includes(${JSON.stringify(text)}))`;
+  const shape = text => c.ev(`const card = ${cardOf(text)}; return card ? [[...card.querySelectorAll('.tp-opt')].map(li => [li.querySelector('.tp-opt-l')?.textContent, li.querySelector('.tp-opt-d')?.textContent ?? null]), !!card.querySelector('.tp-reply textarea'), [...card.querySelectorAll('.tp-dec-acts > button:not(.icon-btn)')].map(b => b.textContent.trim())] : null`);
+  check('C4 a decision card: 결정, the question, the background behind a press, the choices as rows (each with what it means), the box for own words', await c.ev(`const card = ${cardOf(Q1)}; return [card?.querySelector('.tp-dec-tag')?.textContent, card?.querySelector('.tp-dec-more .tp-dec-md')?.textContent.trim()]`).then(async head => [head, await shape(Q1)]), [['결정', '릴리스 직전입니다.'], [[['develop', '권장'], ['main', null]], true, []]]);
+  check('C5 the runner\'s question opens in its card, with a quiet way to the runner\'s conversation', (await openLine(Q2)) && await shape(Q2), [[['예', null], ['아니오', null]], true, ['러너 대화']]);
+  check('C6 a question without choices is answered in words', (await openLine(Q3)) && await shape(Q3), [[], true, []]);
   await openLine(Q1);
   await c.shot('orchestration-inbox');
 
   // ---- answering ----
   const board = async () => (await call('orch/board', { id: orch.id })).asks.map(item => [item.question, item.state, item.answer ?? null]);
-  check('A1 one click answers: the card leaves at once', (await inCard(Q1, '.tp-dec-acts button', 'develop')) && await waitFor(`![...document.querySelectorAll('${O} .tp-dec-q, ${O} .tp-line-t')].some(e => e.textContent === ${JSON.stringify(Q1)})`, 5000), true);
+  check('A1 one click answers: the card leaves at once', (await inCard(Q1, '.tp-opt', 'develop')) && await waitFor(`![...document.querySelectorAll('${O} .tp-dec-q, ${O} .tp-line-t')].some(e => e.textContent === ${JSON.stringify(Q1)})`, 5000), true);
   check('A2 the answer is recorded', await until(async () => (await board()).some(item => item[0] === Q1 && item[1] === 'answered' && item[2]?.[0] === 'develop')), true);
   check('A3 the orchestrator reads it as the user\'s message: the question quoted, then the answer', await until(async () => (await call('chat/open', { projectId: seeded.homeId, id: orch.chatId })).events?.some(event => event.kind === 'user' && !event.by && event.text === `> ${Q1}\n\ndevelop`)), true);
   check('A4 the switch counts one less', await waitFor(`document.querySelector('.mode-switch .mode-count')?.textContent === ${JSON.stringify(String(others + 2))}`, 8000));
   // The orchestrator's turn (whatever its `claude` says) is over before the next answer, so that one is a new message too.
   await until(async () => (await call('orch/state')).orchestrators.find(item => item.id === orch.id)?.status === 'idle', 30000);
-  await openLine(Q3); await inCard(Q3, '.tp-dec-acts button', '직접 답하기');
-  check('A5 "직접 답하기" writes the answer (in the card when the composer does not take it)', await waitFor(`document.querySelector('${O} .tp-dec-type textarea')`, 4000));
-  await c.ev(`document.querySelector('${O} .tp-dec-type textarea').focus(); return 1`); await c.type('금요일 오후'); await sleep(300); await inCard(Q3, '.tp-dec-type button', '보내기');
+  await openLine(Q3);
+  check('A5 the box under the question takes the answer in words', await c.ev(`const box = ${cardOf(Q3)}?.querySelector('.tp-reply textarea'); if (!box) return false; box.focus(); return true`));
+  await c.type('금요일 오후'); await sleep(300); await inCard(Q3, '.tp-reply button', '보내기');
   check('A6 a typed answer goes the same way', await until(async () => (await board()).some(item => item[0] === Q3 && item[1] === 'answered' && item[2]?.[0] === '금요일 오후')), true);
-  await openLine(Q2); await inCard(Q2, '.tp-dec-acts button', '나중에');
-  check('A7 "나중에" puts it off under its own heading; it still waits on the server', await waitFor(`/나중으로 미룬 것 1개/.test(document.querySelector(${JSON.stringify(`${RUNNER_CARD} .tp-qlater`)})?.textContent ?? '')`, 4000) && (await board()).some(item => item[0] === Q2 && item[1] === 'open'), true);
-  await openLine(Q2); await inCard(Q2, '.tp-dec-acts button', '아니오');
+  await openLine(Q2); await inCard(Q2, 'button[aria-label="더 보기"]'); await inCard(Q2, '.tp-more [role=menuitem]', '나중에 보기');
+  check('A7 "나중에 보기" (in the … menu) puts it off under its own heading; it still waits on the server', await waitFor(`/나중에 볼 것 1/.test(document.querySelector(${JSON.stringify(`${RUNNER_CARD} .tp-qlater`)})?.textContent ?? '')`, 4000) && (await board()).some(item => item[0] === Q2 && item[1] === 'open'), true);
+  await openLine(Q2); await inCard(Q2, '.tp-opt', '아니오');
   check('A8 answered from there, it reaches the runner\'s question', await until(async () => (await board()).some(item => item[0] === Q2 && item[1] === 'answered' && item[2]?.[0] === '아니오')), true);
   check('A9 nothing waits: the decisions and the number are gone', await waitFor(`!document.querySelector('${O} .tp-qcard, ${O} .tp-line') && !document.querySelector('.mode-switch .mode-count') === ${JSON.stringify(others === 0)}`, 8000));
 
@@ -111,7 +113,7 @@ try {
   await call('chat/send', { projectId: project.id, id: runnerId, text: 'bashperm 빌드를 돌려라' });
   if (!await waitFor(`[...document.querySelectorAll(${JSON.stringify(`${RUNNER_CARD} .tp-qcard[data-t=ask] .tp-dec-raw code`)})].some(e => e.textContent.includes('npm test'))`, 15000)) console.log('SKIP P1-P4  이 세션의 claude가 가짜 CLI가 아니라 승인 요청이 오지 않습니다(tests/orchestration-home.test.mjs가 같은 흐름을 가짜로 확인합니다)');
   else {
-    check('P1 the approval is a decision card inside the card of its runner\'s work: what it runs, 허용 · 거부 · 대화 보기 · 나중에', await c.ev(`const card = document.querySelector(${JSON.stringify(`${RUNNER_CARD} .tp-qcard[data-t=ask]`)}); return [...card.querySelectorAll('.tp-dec-acts button')].map(b => b.textContent)`), ['허용', '거부', '대화 보기', '나중에']);
+    check('P1 the approval is a decision card inside the card of its runner\'s work: what it runs, 허용 (filled), 거부, 러너 대화, the rest in the … menu', await c.ev(`const card = document.querySelector(${JSON.stringify(`${RUNNER_CARD} .tp-qcard[data-t=ask]`)}); return [[...card.querySelectorAll('.tp-dec-acts > button:not(.icon-btn)')].map(b => b.textContent.trim()), card.querySelector('.tp-dec-acts .pri')?.textContent.trim()]`), [['허용', '거부', '러너 대화'], '허용']);
     check('P2 the switch counts it', await count(), String(others + 1));
     await c.shot('orchestration-inbox-approval');
     const at = await c.ev(`const b = [...document.querySelectorAll(${JSON.stringify(`${RUNNER_CARD} .tp-qcard[data-t=ask] .tp-dec-acts button`)})].find(e => e.textContent === '허용'); b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]`); await c.click(...at);

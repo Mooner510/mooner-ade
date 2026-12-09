@@ -133,7 +133,7 @@ try {
   const wait = await c.ev(`const el = [...document.querySelectorAll('.tp-panel .tp-tr')].find(e => e.textContent.includes('결정 카드 수정 병합')); return el ? el.textContent.replace(/\\s+/g, ' ') : ''`);
   check('W1 a waiting line says what, who and when it is looked at again', wait.includes('병합 러너') && wait.includes('다시 봐요'));
 
-  await openTab('내 차례');
+  await openTab('확인 필요');
   if (!await has('.tp-panel .tp-dec')) await clickIn('.tp-panel .tp-line[data-t=problem]');
   await shot('problem', '.tp-panel');
   check('P1 a problem says at which step it stopped', (await text('.tp-panel .tp-dec')).includes('4/5'));
