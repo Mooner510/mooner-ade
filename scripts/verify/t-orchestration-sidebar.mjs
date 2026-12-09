@@ -52,7 +52,7 @@ try {
     tasks: [
       task(T1, '목록 화면 만들기', 'active', { topicId: 'ui', runnerIds: [R1] }),
       task(T2, '로그인 화면 다듬기', 'done', { topicId: 'ui', runnerIds: [R2], summary: '간격을 맞췄어요.', closedAt: now - 20 * 60_000, updatedAt: now - 20 * 60_000 }),
-      task(T3, '옛 자료 옮기기', 'failed', { topicId: 'arc', summary: '권한이 없어 멈췄어요.' }),
+      task(T3, '옛 자료 옮기기', 'failed', { topicId: 'arc', summary: '권한이 없어 멈췄어요.', closedAt: now - H }),
       task(T4, '보관 정책 정하기', 'active', { topicId: 'arc', runnerIds: [R4] }),
       task(T5, '릴리스 점검', 'done', { topicId: 'rel', summary: '끝났어요.', closedAt: now - 30 * H, updatedAt: now - 30 * H }),
       task(T6, '결제 화면 조사', 'waiting', { topicId: 'pay' })
