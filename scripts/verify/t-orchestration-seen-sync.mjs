@@ -74,7 +74,7 @@ try {
   for (const c of [a, b]) await c.ev(`localStorage.setItem('ade.orch.seen.${orchId}', JSON.stringify({ base: ${now - 86_400_000}, at: {} })); return 1`);
   for (const c of [a, b]) { await c.ev('location.reload(); return 1').catch(() => {}); }
   await sleep(3000);
-  for (const [label, c] of [['A', a], ['B', b]]) await enter(c).catch(async cause => { console.log(`${label}:`, await c.ev(`return document.querySelector('.orch')?.innerText.slice(0, 300) ?? document.body.innerText.slice(0, 300)`), JSON.stringify(await call(c, 'orch/state'))?.slice(0, 600)); await c.shot(`seen-${label}-stuck`); throw cause; });
+  for (const [label, c] of [['A', a], ['B', b]]) await enter(c).catch(async cause => { console.log('%s:', label, await c.ev(`return document.querySelector('.orch')?.innerText.slice(0, 300) ?? document.body.innerText.slice(0, 300)`), JSON.stringify(await call(c, 'orch/state'))?.slice(0, 600)); await c.shot(`seen-${label}-stuck`); throw cause; });
   if (BEFORE) {
     await until(async () => (await cards(a)) === 3 && (await cards(b)) === 3);
     console.log('cards', await cards(a), await cards(b)); await a.shot('seen-before-A0');
