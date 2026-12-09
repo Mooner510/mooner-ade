@@ -10,7 +10,7 @@ import type { Settings } from '../Editor';
 import { Icon } from '../Icon';
 import { Markdown } from '../Markdown';
 import { PurgeButton } from './Closed';
-import { aboutTask, Command, Evidence, FactTiles, LinkChips, Reply, speak } from './Rich';
+import { aboutTask, Command, Evidence, FactTiles, LinkChips, Reply, speakAbout } from './Rich';
 import type { InboxApi, InboxApproval, InboxAsk } from './Inbox';
 import type { LaterApi, useSeen } from './topics-data';
 import { ago, outcomeOf, reportOf, resultCounts, stepAt, stepWords, type Turn, type TurnKind, type Topic } from './topics';
@@ -57,7 +57,8 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
   const [picked, setPicked] = useState<string[]>([]);
   const ask = turn.ask ? inbox.asks.find(item => item.id === turn.ask) : undefined, approval = turn.approval ? inbox.approvals.find(item => item.approval.requestId === turn.approval) : undefined;
   const job = jobOf(board, turn, ask, approval), runner = turn.runnerId ? board.runners.find(item => item.id === turn.runnerId) : undefined;
-  const answer = (value: string[]) => { if (!ask) return; inbox.hide(ask.id); void api('orch/ask/answer', { id: orch.id, ask: ask.id, answer: value }).catch(cause => inbox.back(ask.id, cause)); };
+  // The card leaves the moment the answer is sent; a failed send brings it back (and `false` tells a Reply to keep the words it was given).
+  const answer = (value: string[]) => { if (!ask) return Promise.resolve(true); inbox.hide(ask.id); return api('orch/ask/answer', { id: orch.id, ask: ask.id, answer: value }).then(() => true, cause => { inbox.back(ask.id, cause); return false; }); };
   const dismiss = () => { if (!ask) return; inbox.hide(ask.id); void api('orch/ask/dismiss', { id: orch.id, ask: ask.id }).catch(cause => inbox.back(ask.id, cause)); };
   const approve = (allow: boolean) => { if (!approval) return; const key = approval.approval.requestId; inbox.hide(key); void api('chat/approve', { projectId: approval.runner.projectId, id: approval.runner.chatId, requestId: key, allow, always: false }).catch(cause => inbox.back(key, cause)); };
   const putLater = () => { later.put(turn.key, !turn.later); onFold(); };
@@ -75,7 +76,15 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
     const verdict = report?.verdict, long = (task.summary?.length ?? 0) > 320, counts = resultCounts(task);
     // The blocks that show it: the ones it named, else (written before results named them) its report's first numbers and picture.
     const shown = task.evidence ?? (report && report.blocks > 0 ? { report: report.id, blocks: 'auto' as const } : undefined);
-    const redo = (words: string) => { speak(orch, `${aboutTask(task)}를 다시 해 주세요. 고칠 것: ${words}`); if (!turn.done) looked.ack(task.id); };
+    // Words about a result go to the orchestrator, and the result leaves the new ones at once (checked, nothing deleted); a send that did not take brings it back.
+    const tell = async (text: string) => {
+      const fresh = !turn.done && !turn.past;
+      if (fresh) looked.ack(task.id); onFold();
+      const sent = await speakAbout(orch, task.id, text);
+      if (!sent && fresh) looked.unack(task.id);
+      return sent;
+    };
+    const redo = (words: string) => tell(`${aboutTask(task)}를 다시 해 주세요. 고칠 것: ${words}`);
     return <article className="tp-qcard tp-res" data-t="review" data-done={turn.done || undefined}>
       {head(turn.done ? '확인함' : '새 결과', ago(task.closedAt ?? task.updatedAt), counts.map(word => <em key={word} className="tp-res-n" data-k={word.startsWith('못') ? 'gap' : word.endsWith('없음') ? 'none' : 'check'}>{word}</em>), true)}
       <div><h4 className="tp-res-title">{task.title}</h4>
@@ -87,7 +96,7 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
       {shown && <Evidence board={board} orch={orch} evidence={shown} settings={settings} />}
       <LinkChips links={links} board={board} orch={orch} />
       {long && <details className="tp-dec-more"><summary>요약 전체 보기</summary><div className="tp-dec-md"><Markdown text={task.summary ?? ''} assistantReply /></div></details>}
-      <Reply sendKey={settings.chatSendKey} label="이 결과에 대해 쓰기" placeholder="이 결과에 대해 묻거나, 고칠 것을 써 주세요" actions={[{ label: '묻기', title: '오케스트레이터에게 이 결과에 대한 질문으로 보내요', run: words => speak(orch, `${aboutTask(task)}에 대해 묻습니다: ${words}`) }, { label: '다시 시키기', title: '이 결과를 고쳐 다시 하라고 보내요', run: redo }]} />
+      <Reply sendKey={settings.chatSendKey} draft={turn.key} label="이 결과에 대해 쓰기" placeholder="이 결과에 대해 묻거나, 고칠 것을 써 주세요" actions={[{ label: '묻기', title: '오케스트레이터에게 이 결과에 대한 질문으로 보내요', run: words => tell(`${aboutTask(task)}에 대해 묻습니다: ${words}`) }, { label: '다시 시키기', title: '이 결과를 고쳐 다시 하라고 보내요', run: redo }]} />
       <div className="tp-dec-acts">
         {/* A new result is read here in full, so clearing it is the main button and the way to its task a plain one. Removing (irreversible) is not offered beside the
             check: it stays on the result once checked (확인한 결과, 결과물). */}
@@ -142,7 +151,7 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
     {body}
     {ask.detail ? more : ask.note ? <details className="tp-dec-more"><summary>참고</summary><div className="tp-dec-md"><Markdown text={ask.note} assistantReply /></div></details> : null}
     {/* A thing to do ends with a click, but it may not work out: the outcome is told in words, always. */}
-    {allow && <Reply sendKey={settings.chatSendKey} label="결과가 다르거나 못 했다면" placeholder="안 됐거나 달랐던 것, 못 한 이유를 써 주세요" actions={[{ label: '문제 있어요', title: '했는데 문제가 있었다고 알려요', run: words => answer([`문제 있어요: ${words}`]) }, { label: '다른 말로 답하기', run: words => answer([words]) }]} />}
+    {allow && <Reply sendKey={settings.chatSendKey} draft={`a:${ask.id}`} label="결과가 다르거나 못 했다면" placeholder="안 됐거나 달랐던 것, 못 한 이유를 써 주세요" actions={[{ label: '문제 있어요', title: '했는데 문제가 있었다고 알려요', run: words => answer([`문제 있어요: ${words}`]) }, { label: '다른 말로 답하기', run: words => answer([words]) }]} />}
     {buttons(allow ? [{ label: '했어요', title: '문제 없이 끝냈다고 알리고 작업을 이어 가요', run: () => answer(['done']) }, ...(can('orch/ask/dismiss') ? [{ label: '닫기', run: dismiss }] : [])] : [], null)}{fold}
   </article>;
   // A question: the title, why in a line, what decides it, then the choices with what each one means, and the background behind a press.
@@ -161,7 +170,7 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
   })}</ul>;
   const tail = <>{ask.multiple && allow && ask.options.length > 0 && <button type="button" className="tp-btn pri" disabled={!picked.length} onClick={() => { if (picked.length) answer(picked); }}>{picked.length ? `${picked.length}개 골라 보내기` : '골라 주세요'}</button>}{runnerLink}</>;
   // Always there beside the choices: the user's own words (a card without options is only this).
-  const typed = allow && <Reply sendKey={settings.chatSendKey} label={ask.options.length ? '또는 직접 쓰기' : '답 쓰기'} placeholder="선택지에 없는 답도 여기에 쓰면 그대로 전달돼요" actions={[{ label: '이 답으로 보내기', kind: ask.options.length ? undefined : 'pri', run: words => answer([words]) }]} />;
+  const typed = allow && <Reply sendKey={settings.chatSendKey} draft={`a:${ask.id}`} label={ask.options.length ? '또는 직접 쓰기' : '답 쓰기'} placeholder="선택지에 없는 답도 여기에 쓰면 그대로 전달돼요" actions={[{ label: '이 답으로 보내기', kind: ask.options.length ? undefined : 'pri', run: words => answer([words]) }]} />;
   return <article className="tp-qcard tp-dec" data-t="ask">
     {head('내 결정', `${waited(ask.at)} 기다려요`)}
     <h4 className="tp-dec-q">{ask.question}</h4>

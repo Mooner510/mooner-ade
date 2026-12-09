@@ -166,7 +166,9 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     if (action === 'orch/inbox') return entry.archivedAt ? { id, approvals: [], asks: [], queued: 0 } : inbox.list(id);
     if (action === 'orch/ask/answer') return inbox.answer(id, text(input.ask, '질문 ID', 64), input.answer);
     if (action === 'orch/ask/dismiss') return inbox.dismiss(id, text(input.ask, '질문 ID', 64));
-    if (action === 'orch/board') return board.board(id);
+    // A task the orchestrator is still taking up (what the user said about it) is marked, so the window shows it in progress, not as closed.
+    if (action === 'orch/board') { const shown = await board.board(id), following = await inbox.following(id, shown.tasks); return following.size ? { ...shown, tasks: shown.tasks.map(task => following.has(task.id) ? { ...task, following: true } : task) } : shown; }
+    if (action === 'orch/task/follow') return inbox.follow(id, text(input.task, '작업 ID', 64));
     // The numbers behind the board's "효율" block, whole (the window exports them as JSON).
     if (action === 'orch/efficiency') return runners.efficiency(id, { fresh: true });
     if (action === 'orch/topics') return { topics: await topicView().records(id) };
