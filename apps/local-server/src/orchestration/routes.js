@@ -183,6 +183,12 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
       if (changed) host.changed();
       return { unread: unreadOf(ledger, next) };
     }
+    // The user removes closed tasks for good (with their reports): the ones named, or all that are closed. An open task is refused.
+    if (action === 'orch/task/remove') {
+      const tasks = Array.isArray(input.tasks) ? input.tasks.filter(item => typeof item === 'string').slice(0, 500) : undefined;
+      if (!tasks?.length && input.closed !== true) throw fault('INVALID_INPUT', '지울 작업(tasks) 또는 닫힌 작업 전체(closed)를 알려 주세요.');
+      return board.remove(id, input.closed === true ? { all: true } : { tasks });
+    }
     // What a task changed (changes.js): the files of each runner's commits for it and whether they are on the main branch; one file's diff.
     if (action === 'orch/task/changes' || action === 'orch/task/diff') {
       const task = pick((await store.ledger(id)).tasks, text(input.task, '작업 ID', 64), 'task'), marks = task.changes ?? [];

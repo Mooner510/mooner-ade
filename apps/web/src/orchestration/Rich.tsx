@@ -37,13 +37,13 @@ export function Evidence({ board, orch, evidence, settings, onDiffLayout }: { bo
 }
 
 // A line of text for the user's own words, the same on a question, a problem, a new result and one already checked: what is written goes with the thing it is about,
-// through the button that says what it is for (answer, ask, have it done again). Ctrl+Enter sends with the first one.
+// through the button that says what it is for (answer, ask, have it done again). Enter sends with the first one and Shift+Enter breaks the line, as in the chat (Ctrl/Cmd+Enter sends when the chat's send key is set so); a composing Enter never sends.
 export type ReplyAction = { label: string; title?: string; kind?: 'pri' | 'rec'; run(text: string): void };
-export function Reply({ label, placeholder, actions }: { label: string; placeholder: string; actions: ReplyAction[] }) {
+export function Reply({ label, placeholder, actions, sendKey = 'enter' }: { label: string; placeholder: string; actions: ReplyAction[]; sendKey?: 'enter' | 'mod-enter' }) {
   const [text, setText] = useState(''), [sent, setSent] = useState('');
   const go = (action: ReplyAction) => { const value = text.trim(); if (!value) return; action.run(value); setText(''); setSent(action.label); };
   return <form className="tp-reply" onSubmit={event => { event.preventDefault(); if (actions[0]) go(actions[0]); }}>
-    <textarea value={text} rows={1} aria-label={label} placeholder={placeholder} onChange={event => { setText(event.target.value); setSent(''); }} onKeyDown={event => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && actions[0]) { event.preventDefault(); go(actions[0]); } }} />
+    <textarea value={text} rows={1} aria-label={label} placeholder={placeholder} onChange={event => { setText(event.target.value); setSent(''); }} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && actions[0] && (sendKey === 'mod-enter' ? event.ctrlKey || event.metaKey : !event.shiftKey && !event.altKey)) { event.preventDefault(); go(actions[0]); } }} />
     <span className="tp-reply-acts">{actions.map(action => <button key={action.label} type="button" className={`tp-btn${action.kind ? ` ${action.kind}` : ''}`} title={action.title} disabled={!text.trim()} onClick={() => go(action)}>{action.label}</button>)}</span>
     {sent && <small role="status" className="tp-reply-sent">보냈어요 ({sent})</small>}
   </form>;
