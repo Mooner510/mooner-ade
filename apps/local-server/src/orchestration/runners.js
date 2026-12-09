@@ -30,7 +30,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fault } from '../files.js';
 import { EFFORTS, chatOptions } from '../../../desktop/builtin-plugins/agent-options.mjs';
-import { chatGit, digestEvents, finishLine, hasRemotes, judge, stallOf, transcriptTail } from '../orchestrator.js';
+import { chatGit, digestEvents, finishLine, finishPolicy, hasRemotes, judge, stallOf, transcriptTail } from '../orchestrator.js';
+import { sharedPushLogin } from '../git-auth.js';
 import { LIMITS, effective } from './settings.js';
 import { extraFolder, projectFolder } from './access.js';
 import { knowledgeLine, knowledgeView } from './knowledge.js';
@@ -314,7 +315,13 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   async function letter(orchId, target, text) {
     const { entry, effective: rules } = await config(orchId), from = await host.orchestratorChat(orchId), state = from.state(), to = target.state();
     return host.message({ from: { id: entry.chatId, agent: entry.agent, title: entry.title, sessionId: state.sessionId || '', lastUsers: from.recentUserInstructions() },
-      to: { busTag: target.busTag(), permissionMode: acp(target.agent) && to.runEverything === true ? 'bypassPermissions' : to.permissionMode }, text, relation: 'runner', finish: finishLine(rules.commit, { remote: await remoteOf(to.worktreeInfo?.path || to.cwd || target.cwd) }) });
+      to: { busTag: target.busTag(), permissionMode: acp(target.agent) && to.runEverything === true ? 'bypassPermissions' : to.permissionMode }, text, relation: 'runner', finish: await finish(rules.commit, to.worktreeInfo?.path || to.cwd || target.cwd) });
+  }
+  // The finish line for a runner in `folder`: no remote means no push; a remote that turns the saved GitHub login away means the runner is told so now.
+  async function finish(policy, folder) {
+    const remote = await remoteOf(folder), { policy: done } = finishPolicy(policy);
+    const asks = remote && folder && host.git && (done === 'push' || done === 'pr') && await host.git(folder).catch(() => null);
+    return finishLine(policy, { remote, login: asks ? await (host.pushLogin ?? sharedPushLogin)(folder) : 'ok' });
   }
   // A folder that is no Git repository (or cannot be read) is taken as having a remote: its line stays the user's setting.
   const remoteOf = async folder => {
