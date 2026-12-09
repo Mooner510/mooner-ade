@@ -21,5 +21,5 @@ for (const s of d.sessions.filter(s => s.role.startsWith('ade'))) {
   if (snap) { (appended[s.role] ||= new Set()).add(h(snap.systemPrompt.at(-1))); appended[s.role + '#'] = (appended[s.role + '#'] || 0) + 1; }
   if (snap && show.some(p => s.sid.startsWith(p))) console.log(s.sid.slice(0, 6), 'read', r.read, 'lead', (snap.leadingTools || []).length, 'artifact 언급', /artifact|아티팩트/i.test(u || ''), 'sys', snap.systemPrompt.map(x => h(x) + ':' + x.length).join(' '));
 }
-for (const k of Object.keys(count).sort()) console.log(k.padEnd(56), count[k]);
+for (const k of Object.keys(count).sort()) console.log('%s %s', k.padEnd(56), count[k]);
 for (const r of ['ade-normal', 'ade-runner', 'ade-orchestrator']) console.log(r, 'ADE 덧붙임(시스템 마지막 조각) 서로 다른 것', appended[r]?.size, '/', appended[r + '#']);
