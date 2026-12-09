@@ -93,7 +93,7 @@ try {
 
   check('N1 under the orchestrator in front: 전체 보기, the topics under their own heading, 프로젝트와 사용량, 효율 (with the warning count)', await c.ev(`return [...document.querySelectorAll('.orch-list .orch-nav-list > .orch-nav, .orch-list .orch-nav-items > .orch-nav')].map(b => [b.querySelector('.orch-nav-t')?.textContent, b.querySelector('.orch-nav-n')?.getAttribute('data-tier') ?? null])`),
     [['전체 보기', 'ask'], ['아카이브 구축', 'ask'], ['UI 재설계', 'fresh'], ['결제 조사', null], ['프로젝트와 사용량', null], ['효율', 'warn']]);
-  check('N1b the topics are a group of their own: a heading with their number, then their rows on their own line', await c.ev(`const sec = document.querySelector('.orch-list .orch-nav-sec'); return [sec?.querySelector('.orch-nav-h')?.textContent, sec?.querySelectorAll('.orch-nav-items > .orch-nav.topic').length, !!sec?.querySelector('.orch-nav.all')]`), ['대주제4', 3, false]);
+  check('N1b the topics are a group of their own: a heading with their number, then their rows on their own line', await c.ev(`const sec = document.querySelector('.orch-list .orch-nav-sec'); return [sec?.querySelector('.orch-nav-h')?.textContent, sec?.querySelectorAll('.orch-nav-items > .orch-nav.topic').length, !!sec?.querySelector('.orch-nav.all')]`), ['작업4', 3, false]);
   check('N2 확인 필요 counts the question, the failure and the new result; it is current at first', await c.ev(`const b = document.querySelector('.orch-nav.all'); return [b.querySelector('.orch-nav-n')?.getAttribute('aria-label'), b.hasAttribute('aria-current')]`), ['확인 필요 3개', true]);
   check('N3 the topics in the order of what needs the user, each with the dot of its state and its own count', await c.ev(`return [...document.querySelectorAll('.orch-nav.topic')].map(b => [b.querySelector('.orch-nav-t').textContent, b.querySelector('.tp-dot')?.dataset.k, b.querySelector('.orch-nav-n')?.textContent ?? null])`),
     [['아카이브 구축', 'ask', '2'], ['UI 재설계', 'fresh', '1'], ['결제 조사', 'wait', null], ['릴리스', 'done', null]]);
@@ -125,7 +125,7 @@ try {
   await shot('sidebar-all'); await shot('sidebar-all-side', await sideClip());
   check('N5 a topic in the list opens its screen and is marked current', (await clickIn('.orch-nav.topic', 'UI 재설계')) && await waitFor(`document.querySelector('.tp-view') && document.querySelector('.orch-nav.topic[aria-current]')?.textContent.includes('UI 재설계')`, 5000));
   await shot('sidebar-topic');
-  check('N6 프로젝트와 사용량 opens the project screen: the topics with state and cost, accounts, limits', (await clickIn('.orch-nav', '프로젝트와 사용량')) && await waitFor(`document.querySelector('.nav-screen[aria-label=프로젝트]')`, 5000) && await texts('.nav-screen .nav-sec > h3'), ['프로젝트', '대주제', '계정 사용량', '제한']);
+  check('N6 프로젝트와 사용량 opens the project screen: the topics with state and cost, accounts, limits', (await clickIn('.orch-nav', '프로젝트와 사용량')) && await waitFor(`document.querySelector('.nav-screen[aria-label=프로젝트]')`, 5000) && await texts('.nav-screen .nav-sec > h3'), ['프로젝트', '작업', '계정 사용량', '제한']);
   check('N6b its topic rows open the topic', await c.ev(`return document.querySelectorAll('.nav-screen .nav-t tbody tr').length`), 4 + (removeCalls.length ? 1 : 0)); // the removed task's runner (the page leaves its taskId on it) is a line of work of its own, finished
   await shot('sidebar-project');
   check('N7 효율 opens the efficiency screen with the warning', (await clickIn('.orch-nav', '효율')) && await waitFor(`document.querySelector('.nav-screen[aria-label=효율] .orch-eff-signals')`, 5000));

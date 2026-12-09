@@ -119,27 +119,27 @@ try {
   const ORDER = ['아카이브 개선', '릴리스 점검', 'UI 재설계', '결제 화면 조사'];
   check('B1 every piece of work is the same card, in the order of what waits (a decision, a failure, a new result, a wait); the finished fold under one line', await waitFor(`document.querySelectorAll('${O} .tp-blk:not(.tp-loose)').length === 4`, 15000) && [await texts(`${O} .tp-blk:not(.tp-loose) .tp-bt`), await texts(`${O} .tp-tidy .tp-tidy-row`)], [ORDER, ['의존성 올리기']]);
   check('B2 no small caption above the cards (the cards say it themselves)', await c.ev(`return document.querySelectorAll('${O} .tp-cap').length`), 0);
-  check('B3 a card\'s edge says what waits in it first: a decision, a problem, a new result, nothing', await c.ev(`return [...document.querySelectorAll('${O} .tp-blk:not(.tp-loose)')].map(b => b.dataset.tier ?? null)`), ['ask', 'problem', 'review', null]);
+  check('B3 a card\'s edge says what waits in it first: a decision, a new result (a failed task is a result too), nothing', await c.ev(`return [...document.querySelectorAll('${O} .tp-blk:not(.tp-loose)')].map(b => b.dataset.tier ?? null)`), ['ask', 'review', 'review', null]);
   check('B4 no card is drawn differently: no "대주제로 묶이기 전" line, no quiet list of ended ones, no separate section of questions', await c.ev(`return [!document.querySelector('${O} .tp-closed:not(.tp-subs .tp-closed), ${O} .tp-orchask, ${O} .tp-card'), !/대주제로 묶이기 전|오케스트레이터가 묻는 것/.test(document.querySelector('${O} .tp-board').textContent)]`), [true, true]);
   check('B5 what belongs to no topic is a card of its own above the others, open as it comes: its question, the wait, its answers, a reply box', await c.ev(`const q = document.querySelector('${O} .tp-board > .tp-blocks > .tp-loose .tp-qcard[data-t=ask]'); if (!q) return null; return [q.querySelector('.tp-dec-q')?.textContent, /기다려요/.test(q.querySelector('.tp-dec-head')?.textContent ?? ''), [...q.querySelectorAll('.tp-opt .tp-opt-l')].map(e => e.textContent), !!q.querySelector('textarea')]`), ['이번 주 안에 끝낼 일부터 할까요?', true, ['네', '아니요'], true]);
   check('B6 the decision is inside its topic\'s card, already open (no click to read it): who asks, where, the question, the answers, and no line of it', await c.ev(`const q = document.querySelector('${card('아카이브 개선')} .tp-qcard[data-t=ask]'); if (!q) return null; return [q.querySelector('.tp-dec-tag')?.textContent, q.querySelector('.tp-who')?.textContent.includes('보관 러너'), q.querySelector('.tp-dec-q')?.textContent, [...q.querySelectorAll('.tp-opt .tp-opt-l')].map(e => e.textContent), !document.querySelector('${card('아카이브 개선')} .tp-line[data-t=ask]')]`), ['결정', true, '보관 기간을 며칠로 할까요?', ['30일', '90일'], true]);
-  // Open (as it starts), the line is only the count: the bundles under it name the states, each with its own line (TopicParts.tsx TaskGroups).
-  check('B7 the work of a card is counted behind one line; open, the states are the bundles under it, each with its line', [await texts(`${card('UI 재설계')} .tp-subsum`), await c.ev(`return [...document.querySelectorAll(${JSON.stringify(`${card('UI 재설계')} .tp-tg-g`)})].map(g => [g.dataset.st ?? 'done', parseFloat(getComputedStyle(g.classList.contains('tp-closed') ? g.querySelector('.tp-tg-fold') ?? g : g).borderLeftWidth) || 0])`)], [['작업 3'], [['work', 2], ['wait', 2], ['done', 0]]]);
+  // One line counts the work: the step it is on of all of them; its steps and checked results open behind it (TopicParts.tsx WorkBar), folded as it starts.
+  check('B7 the work of a card is one line, 단계 N/M, folded until pressed', [await texts(`${card('UI 재설계')} .tp-subsum`), await has(`${card('UI 재설계')} .wk-open`)], [['단계 2/2'], false]);
   check('B7b work that only waits its turn says 대기, not 모두 끝남', await texts(`${card('결제 화면 조사')} .tp-chips`), ['대기1']);
-  check('B8 a card says what it does now: the task, its step, the runner\'s last words', await c.ev(`const t = document.querySelector('${card('UI 재설계')} .tp-now')?.textContent ?? ''; return [t.startsWith('지금목록 화면 만들기: 단계 2/2, 카드 그리기'), t.includes('카드 목록의 간격을 맞추는 중이에요')]`), [true, true]);
-  check('B9 one count everywhere: the line above the composer, the sidebar, the mode switch (2 decisions, 2 problems, 1 new result)', await waitFor(`[...document.querySelectorAll('${O} button')].some(b => /^확인 필요 5/.test(b.textContent.trim())) && document.querySelector('.orch-nav.all .orch-nav-n')?.textContent === '5'`, 8000), true);
+  check('B8 a card says what it does now: its step across the work, the runner\'s last words', await c.ev(`const t = document.querySelector('${card('UI 재설계')} .tp-now')?.textContent ?? ''; return [t.startsWith('지금단계 2/2, 카드 그리기'), t.includes('카드 목록의 간격을 맞추는 중이에요')]`), [true, true]);
+  check('B9 one count everywhere: the line above the composer, the sidebar, the mode switch (2 decisions, 3 new results)', await waitFor(`[...document.querySelectorAll('${O} button')].some(b => /^확인 필요 5/.test(b.textContent.trim())) && document.querySelector('.orch-nav.all .orch-nav-n')?.textContent === '5'`, 8000), true);
   await shot('topics-board');
   await c.ev(`document.querySelector('${card('결제 화면 조사')}')?.scrollIntoView({ block: 'start' }); return 1`); await shot('topics-board-done');
   await c.ev(`document.querySelector('${O} .tp-board')?.scrollTo(0, 0); document.querySelector('${card('아카이브 개선')}')?.scrollIntoView({ block: 'nearest' }); return 1`);
-  check('B10 the work shows under its count line without a click, with the runner of each task: agent, model, state, and a quiet way to its conversation', await c.ev(`const r = [...document.querySelectorAll('${card('UI 재설계')} .tp-runner')]; return r.map(x => [x.querySelector('.tp-runner-t')?.textContent, x.querySelector('.tp-runner-s')?.textContent, !!x.querySelector('.tp-runner-open')])`), [[RUNNER, '일하는 중', true]]);
+  check('B10 the runner on the work is a chip in the card\'s head: agent, model, state', await c.ev(`const chip = document.querySelector('${card('UI 재설계')} .tp-bh .wk-seat-b'); return chip ? [chip.textContent.includes('Haiku'), chip.textContent.includes('일하는 중')] : null`), [true, true]);
   await shot('topics-board-subs');
-  check('B11 the runner\'s conversation opens from there', (await clickIn(`${card('UI 재설계')} .tp-runner-open`)) && await waitFor(`document.querySelector('.orch-drawer[aria-label="러너 ${RUNNER}"]')`, 5000), true);
+  check('B11 the runner\'s conversation opens from there', (await clickIn(`${card('UI 재설계')} .tp-bh .wk-seat-b`)) && await waitFor(`document.querySelector('.orch-drawer[aria-label="러너 ${RUNNER}"]')`, 5000), true);
   await shot('topics-runner');
   await c.key('Escape', 'Escape'); await sleep(500); await clickIn('.orch-drawer-backdrop').catch(() => {}); await sleep(300);
 
   // ---- 대주제 화면: the decision in its 확인 필요 tab ----
   await clickIn(`${card('아카이브 개선')} .tp-bname`);
-  check('T1 a topic with a decision opens on 확인 필요, the decision open as the same card', await waitFor(`document.querySelector('${O} .tp-view')`, 5000) && await c.ev(`return [document.querySelector('.tp-tabs [aria-selected=true]')?.dataset.tab, [...document.querySelectorAll('.tp-tabs button')].map(b => b.dataset.tab).join(), document.querySelector('.tp-badge')?.textContent, document.querySelector('.tp-view .tp-qcard[data-t=ask] .tp-dec-q')?.textContent]`), ['turn', 'ov,turn,tk,rs,hi', '2', '보관 기간을 며칠로 할까요?']);
+  check('T1 a topic with a decision opens on 확인 필요, the decision open as the same card', await waitFor(`document.querySelector('${O} .tp-view')`, 5000) && await c.ev(`return [document.querySelector('.tp-tabs [aria-selected=true]')?.dataset.tab, [...document.querySelectorAll('.tp-tabs button')].map(b => b.dataset.tab).join(), document.querySelector('.tp-badge')?.textContent, document.querySelector('.tp-view .tp-qcard[data-t=ask] .tp-dec-q')?.textContent]`), ['turn', 'ov,turn,rs,tk,hi', '2', '보관 기간을 며칠로 할까요?']);
   await shot('topics-topic-ask');
   await clickIn('.tp-back', '전체');
 
@@ -154,13 +154,13 @@ try {
   await clickIn(`${card('UI 재설계')} .tp-bname`);
   await waitFor(`document.querySelector('${O} .tp-view')`, 5000); await clickIn('.tp-tabs button', '결과물');
   check('R1 the new result is on top of 결과물, with the way to every report', await waitFor(`document.querySelector('.tp-panel [aria-label="새 결과"] .tp-qcard[data-t=review]')`, 5000) && await c.ev(`return [document.querySelector('.tp-panel [aria-label="새 결과"] .tp-res-title')?.textContent, [...document.querySelectorAll('.tp-panel button')].some(b => b.textContent.trim() === '보고서 모두 보기')]`), ['로그인 화면 다듬기', true]);
-  check('R2 the result card: 확인함 the one filled, 작업 보기, the rest in the … menu', await c.ev(`const q = document.querySelector('.tp-panel [aria-label="새 결과"] .tp-qcard[data-t=review]'); return [[...q.querySelectorAll('.tp-dec-acts > button:not(.icon-btn)')].map(b => b.textContent.trim()), q.querySelector('.tp-dec-acts .pri')?.textContent.trim(), [...q.querySelectorAll('.tp-more [role=menuitem]')].map(b => b.textContent)]`), [['확인함', '작업 보기'], '확인함', ['나중에 보기', '지우기']]);
+  check('R2 the result card: 확인함 the one filled, 결과 보기, 나중에 보기 in the … menu (removing waits until it is checked)', await c.ev(`const q = document.querySelector('.tp-panel [aria-label="새 결과"] .tp-qcard[data-t=review]'); return [[...q.querySelectorAll('.tp-dec-acts > button:not(.icon-btn)')].map(b => b.textContent.trim()), q.querySelector('.tp-dec-acts .pri')?.textContent.trim(), [...q.querySelectorAll('.tp-more [role=menuitem]')].map(b => b.textContent)]`), [['확인함', '결과 보기'], '확인함', ['나중에 보기']]);
   await shot('topics-turn');
   check('R3 "확인함" clears it', (await clickIn('.tp-panel .tp-qcard[data-t=review] .tp-dec-acts button', '확인함')) && await waitFor(`!document.querySelector('.tp-panel [aria-label="새 결과"] .tp-qcard, .tp-panel [aria-label="새 결과"] .tp-line') && /모두 확인했어요/.test(document.querySelector('.tp-panel [aria-label="새 결과"]')?.textContent ?? '')`, 4000), true);
 
   // ---- 개요 읽기 ----
   await clickIn('.tp-tabs button', '개요');
-  check('O1 the head: its definition under the title, 지금, the work counted', await c.ev(`return [document.querySelector('.tp-lede')?.textContent, (document.querySelector('.tp-stat .tp-now')?.textContent ?? '').startsWith('지금목록 화면 만들기: 단계 2/2')]`), ['오케스트레이션 화면을 대주제 카드로 처음부터 다시 짜는 일이에요.', true]);
+  check('O1 the head: its definition under the title, 지금, the work counted', await c.ev(`return [document.querySelector('.tp-lede')?.textContent, (document.querySelector('.tp-stat .tp-now')?.textContent ?? '').startsWith('지금단계 2/2')]`), ['오케스트레이션 화면을 대주제 카드로 처음부터 다시 짜는 일이에요.', true]);
   check('O2 the overview is a document: when it was written and by whom, why, now, what was decided, the map, what is open', await c.ev(`return [/^v4, 2시간 전 ADE가 정리/.test(document.querySelector('.tp-docbar p')?.textContent ?? ''), [...document.querySelectorAll('.tp-doc .tp-sec h3')].map(h => h.firstChild.textContent.trim())]`), [true, ['왜 하나요', '지금 모습', '정한 것과 이유', '어떻게 나뉘어 있나', '아직 열려 있는 것']]);
   check('O3 each decision tells who made it: me, a guess, or nothing', await c.ev(`return [...document.querySelectorAll('.tp-decs li')].map(li => [li.querySelector('b').textContent, li.querySelector('.tp-by')?.dataset.by ?? null])`), [['대주제는 주제별 묶음으로 둔다', 'me'], ['폰은 최소로 둔다', 'assumed'], ['비용은 달러로 보인다', null]]);
   check('O4 the cover is the newest picture of its results, chosen by itself', await waitFor(`/로그인 화면 스크린샷/.test(document.querySelector('.tp-fig > figcaption')?.textContent ?? '') && !/고른 표지/.test(document.querySelector('.tp-fig > figcaption')?.textContent ?? '')`, 10000), true);
@@ -175,8 +175,8 @@ try {
   await clickIn('.tp-tabs button', '개요');
   check('G4 the overview wears the picked cover, and says it is the users pick', await waitFor(`/목록 화면 초안/.test(document.querySelector('.tp-fig > figcaption')?.textContent ?? '') && /고른 표지/.test(document.querySelector('.tp-fig > figcaption')?.textContent ?? '')`, 8000), true);
   // ---- 작업 ----
-  await clickIn('.tp-tabs button', '작업');
-  check('K1 the work by state: at work, waiting, each with its runner; the finished folded under one line', await c.ev(`return [[...document.querySelectorAll('.tp-panel .tp-tg-h')].map(h => h.dataset.st), [...document.querySelectorAll('.tp-panel .tp-j-name')].map(e => e.textContent), [...document.querySelectorAll('.tp-panel .tp-tg-fold .tp-tg-names')].map(e => e.textContent)]`), [['work', 'wait'], ['목록 화면 만들기', '폰 화면 점검'], ['로그인 화면 다듬기']]);
+  await clickIn('.tp-tabs button', '단계');
+  check('K1 the 단계 tab lists the steps of the work, the one it is on in bold', await c.ev(`return [document.querySelectorAll('.tp-panel .wk-steps li').length > 0, !!document.querySelector('.tp-panel .wk-steps li[data-s=doing]')]`), [true, true]);
   check('K2 다음에 할 일: the order the orchestrator wrote (## Next), numbered, above the work', await c.ev(`return [...document.querySelectorAll('.tp-panel [aria-label="다음에 할 일"] .tp-next li')].map(li => [li.querySelector('.tp-num')?.textContent, li.lastChild?.textContent])`), [['1', '폰 화면 점검 받기'], ['2', '카드 간격 맞추고 시험 통과 확인']]);
   await shot('topics-tasks');
   // ---- 기록 ----
@@ -188,7 +188,7 @@ try {
   check('N1 "전체" goes back to the cards', await waitFor(`document.querySelectorAll('${O} .tp-blk:not(.tp-loose)').length >= 3 && !document.querySelector('.tp-view')`, 5000), true);
   await clickIn(`${card('결제 화면 조사')} .tp-bname`);
   check('N2 a topic with nothing waiting opens on the overview (the draft note), and arrow keys move over the tabs', await c.ev(`return [document.querySelector('.tp-tabs [aria-selected=true]')?.dataset.tab, !!document.querySelector('.tp-doc .tp-note')]`).then(v => JSON.stringify(v) === '["ov",true]') && (await c.ev(`document.querySelector('.tp-tabs [aria-selected=true]').focus(); return 1`), await c.key('ArrowRight', 'ArrowRight'), await sleep(300), await c.ev(`return document.querySelector('.tp-tabs [aria-selected=true]')?.dataset.tab`) === 'turn'), true);
-  await clickIn('.tp-tabs button', '작업');
+  await clickIn('.tp-tabs button', '단계');
   check('K3 with no ## Next written, 다음에 할 일 says so and makes up no order', await c.ev(`const sec = document.querySelector('.tp-panel [aria-label="다음에 할 일"]'); return [!!sec?.querySelector('.tp-next'), sec?.querySelector('.tp-calm')?.textContent]`), [false, '오케스트레이터가 아직 순서를 적지 않았어요.']);
   await shot('topics-tasks-empty');
   await clickIn('.tp-back', '전체');
