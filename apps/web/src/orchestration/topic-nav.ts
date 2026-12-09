@@ -31,6 +31,6 @@ export function publishFacts(orchId: string, facts: NavFacts) {
 }
 
 // "내 차례": every thing that waits on the user, as the 시안 counts it: the questions (the inbox's cards, or the topics' lines that ask when that
-// is more), the troubles, the new results, and a spending rule that stopped the runners.
+// is more), the troubles, and a spending rule that stopped the runners.
 export const needOf = (topics: Topic[], questions: number, stops: number) =>
-  Math.max(questions, topics.reduce((sum, topic) => sum + topic.asks, 0)) + topics.reduce((sum, topic) => sum + topic.problems + topic.fresh.length, 0) + stops;
+  Math.max(questions, topics.reduce((sum, topic) => sum + topic.asks, 0)) + topics.reduce((sum, topic) => sum + topic.problems, 0) + stops;

@@ -9,6 +9,7 @@ import type { ChatAgent } from '../api';
 export type OrchConfig = {
   access: 'auto' | 'manual'; projects: string[]; adeChats: 'coordinate' | 'delegate';
   commit?: { policy: FinishPolicy; prBase: string; note: string }; model?: OrchestrationSettings['model']; runners?: OrchestrationSettings['runners']; compact?: OrchestrationSettings['compact']; limit?: GroupLimit;
+  tasks?: OrchestrationSettings['tasks'];
 };
 // What an orchestrator and its runners may spend (orchestration/limits.js): the kinds of rule a single chat has, for everything and per account ('<agent>:<account>').
 export type WindowRule = { window: 'session' | 'weekly'; percent: number };

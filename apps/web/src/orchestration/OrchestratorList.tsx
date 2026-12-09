@@ -10,7 +10,7 @@ import { OrchConfigDialog } from './OrchSettings';
 import { TopicState } from './NavScreens';
 import { TopicMark } from './TopicParts';
 import { go, useNavFacts, useScreen } from './topic-nav';
-import type { Topic } from './topics';
+import { isTidy, type Topic } from './topics';
 import { orchCall, type Orchestrator, type OrchState } from './store';
 import { createPortal } from 'react-dom';
 
@@ -29,12 +29,16 @@ function TopicNav({ orchId }: { orchId: string }) {
   if (!facts) return <div className="orch-nav-list"><p className="orch-side-empty">보드를 불러오는 중이에요</p></div>;
   const { topics, need, effWarn, eff } = facts;
   const tier = (topic: Topic) => topic.asks ? 'ask' : topic.problems ? 'problem' : undefined;
+  // The finished topics fold under one line; the one open on the screen stays in the list so it never vanishes from under the user.
+  const here = (topic: Topic) => screen.kind === 'topic' && screen.id === topic.id, live = topics.filter(topic => !isTidy(topic) || here(topic)), tidy = topics.filter(topic => isTidy(topic) && !here(topic));
+  const row = (topic: Topic) => <button key={topic.id} type="button" className="orch-nav topic" data-tier={tier(topic)} aria-current={here(topic) || undefined} title={topic.title} onClick={() => go(orchId, { kind: 'topic', id: topic.id })}>
+      <TopicMark topic={topic} /><span className="orch-nav-m"><span className="orch-nav-t">{topic.title}</span><TopicState topic={topic} /></span></button>;
   return <div className="orch-nav-list" role="group" aria-label="화면">
     <button type="button" className="orch-nav all" aria-current={screen.kind === 'all' || undefined} onClick={() => go(orchId, { kind: 'all' })}>
       <span className="orch-nav-t">전체 보기</span>{need ? <span className="orch-nav-badge" aria-label={`내 차례 ${need}개`}>내 차례 {need}</span> : <small>내 차례 없음</small>}</button>
     <h3 className="orch-nav-h">대주제 <b>{topics.length}</b><small>내 차례가 있는 것부터</small></h3>
-    {topics.length ? <div className="orch-nav-topics">{topics.map(topic => <button key={topic.id} type="button" className="orch-nav topic" data-tier={tier(topic)} aria-current={(screen.kind === 'topic' && screen.id === topic.id) || undefined} title={topic.title} onClick={() => go(orchId, { kind: 'topic', id: topic.id })}>
-      <TopicMark topic={topic} /><span className="orch-nav-m"><span className="orch-nav-t">{topic.title}</span><TopicState topic={topic} /></span></button>)}</div>
+    {topics.length ? <div className="orch-nav-topics">{live.map(row)}
+      {tidy.length > 0 && <details className="orch-nav-tidy"><summary>끝난 대주제 <b>{tidy.length}</b></summary>{tidy.map(row)}</details>}</div>
       : <p className="orch-side-empty">아직 대주제가 없어요</p>}
     <button type="button" className="orch-nav proj first" aria-current={screen.kind === 'proj' || undefined} onClick={() => go(orchId, { kind: 'proj' })}><span className="orch-nav-t">프로젝트 화면</span></button>
     {eff && <button type="button" className="orch-nav proj" aria-current={screen.kind === 'eff' || undefined} onClick={() => go(orchId, { kind: 'eff' })}><span className="orch-nav-t">효율</span>{effWarn > 0 && <span className="orch-nav-badge warn" aria-label={`효율 경고 ${effWarn}개`}>경고 {effWarn}</span>}</button>}

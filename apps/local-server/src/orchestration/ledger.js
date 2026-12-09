@@ -21,6 +21,8 @@ import { cleanCloseout } from './topics.js';
 export const TASKS = { open: 40, kept: 200, steps: 30, decisions: 8 };
 export const TASK_STATUS = ['active', 'waiting', 'done', 'failed', 'cancelled'], STEP_STATE = ['todo', 'doing', 'done', 'skipped'], REPORT_STATUS = ['done', 'blocked', 'failed'];
 const CLOSED = ['done', 'failed', 'cancelled'];
+// A task closed less than this long ago takes a follow-up on the same card (task_id): it is opened again and the new steps go under the old ones. Later, or a cancelled one, the follow-up is a new task.
+export const REUSE_MS = 24 * 3_600_000, REUSABLE = ['done', 'failed'];
 // Why a task waits (`blocked_on`, docs/ORCHESTRATOR.md "멈춘 이유"). user_decision and user_action are the user's turn (a card in 확인 필요); until_time and
 // external are watched by ADE (a recheck in the queue, blocked.js); error is a stop nobody is waiting for.
 export const BLOCKED = { kinds: ['user_decision', 'user_action', 'until_time', 'external', 'error'], rechecks: 6, defaultMinutes: 120, minMinutes: 5, maxEveryMs: 24 * 3_600_000, maxDays: 30 };
@@ -160,11 +162,45 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     }),
     // A runner is put on a task as it starts (runner_start `task_id`): the task is looked up before anything is started.
     async find(orchId, token) { return pick((await store.ledger(orchId)).tasks, token, 'task').id; },
-    async link(orchId, taskId, runnerId) {
-      let was = null;
+    // The task a follow-up goes to (runner_send / runner_start task_id): an open one, or one closed within REUSE_MS (link opens it again). Older, it is refused with what to do.
+    async usable(orchId, token) {
+      const task = pick((await store.ledger(orchId)).tasks, token, 'task');
+      if (!CLOSED.includes(task.status) || (REUSABLE.includes(task.status) && now() - (task.closedAt ?? 0) < REUSE_MS)) return task.id;
+      throw fault('CLOSED', `The task "${flat(task.title, 60).replaceAll('"', "'")}" is ${task.status === 'cancelled' ? 'cancelled' : 'closed for more than a day'}, so a follow-up does not go on that card: give "new_task" { title, steps } instead.`, 409);
+    },
+    // The user's removal of closed tasks, or ADE's after the keep time: the task, its reports (and their files) and what pointed at it go for good. An open task is never removed.
+    async remove(orchId, { tasks, olderThan, all = false }) {
+      const gone = [], reportIds = [];
+      await store.mutate(orchId, ledger => {
+        const named = new Set((tasks ?? []).map(token => pick(ledger.tasks, token, 'task').id));
+        const dropped = ledger.tasks.filter(task => CLOSED.includes(task.status) && (all || named.has(task.id) || (olderThan !== undefined && (task.closedAt ?? 0) < olderThan)));
+        if (tasks && dropped.length !== named.size) throw fault('CONFLICT', 'Only a closed task can be removed; one that is still open stays on the board.', 409);
+        const ids = new Set(dropped.map(task => task.id));
+        if (!ids.size) return;
+        ledger.tasks = ledger.tasks.filter(task => !ids.has(task.id));
+        for (const report of ledger.reports ?? []) if (ids.has(report.taskId)) reportIds.push(report.id);
+        ledger.reports = (ledger.reports ?? []).filter(report => !ids.has(report.taskId));
+        for (const runner of ledger.runners) if (ids.has(runner.taskId)) delete runner.taskId;
+        gone.push(...ids);
+      });
+      if (gone.length) { await Promise.resolve(host.dropReports?.(orchId, reportIds)).catch(() => {}); await store.journal(orchId, { kind: 'task_removed', tasks: gone.length }); host.changed(); }
+      return { removed: gone };
+    },
+    // Every orchestrator: closed tasks past the keep time (settings tasks.keepDays) are removed. Run at the start of the server and every hour.
+    async sweep() {
+      for (const entry of await store.list()) { if (entry.archivedAt) continue; const keep = await host.keepMs?.(entry.id); if (keep) await api.remove(entry.id, { olderThan: now() - keep }).catch(() => {}); }
+    },
+    // `reopen: false`: the runner joins a task that is closed on purpose (a handed-over chat's answered task is put on the board as done); only a follow-up reopens one.
+    async link(orchId, taskId, runnerId, { reopen = true } = {}) {
+      let was = null, reopened = '';
       await store.mutate(orchId, ledger => {
         const task = ledger.tasks.find(item => item.id === taskId), runner = ledger.runners.find(item => item.id === runnerId);
         if (!task || !runner) return;
+        // A task closed within the day (usable above) is open again for its follow-up: its old steps stay done, the new ones go below them.
+        if (reopen && REUSABLE.includes(task.status)) {
+          if (ledger.tasks.filter(item => !CLOSED.includes(item.status)).length >= TASKS.open) throw fault('TASK_LIMIT', `${TASKS.open} tasks are open. Close the ones that are done first.`, 409);
+          reopened = task.status; task.status = 'active'; delete task.closedAt; delete task.summary; delete task.check; delete task.unverified; delete task.evidence;
+        }
         for (const other of ledger.tasks) if (other !== task) other.runnerIds = other.runnerIds.filter(id => id !== runnerId);
         // A runner put on a task, or sent a message again (runner_send with task_id), does not end a wait for the USER: the user's card is what ends it, and the
         // orchestrator's follow-up must not close that card (seen: the board showed the task as in progress).
@@ -175,6 +211,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         if (task.status === 'waiting' && !again) { task.status = 'active'; was = task.blockedOn ?? null; delete task.blockedOn; delete task.neglectedAt; }
         runner.taskId = taskId; task.updatedAt = now();
       });
+      if (reopened) await store.journal(orchId, { kind: 'task', task: taskId, status: 'active', reopened });
       if (was) await sync(orchId, taskId, was);
     },
     // task_done, from a runner: what it reports is kept on its line of the ledger; its orchestrator reads it with the notice of the turn's end (runners.js).
