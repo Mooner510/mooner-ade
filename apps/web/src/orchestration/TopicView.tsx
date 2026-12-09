@@ -15,7 +15,7 @@ import { TurnList, useFolds } from './Decisions';
 import { Now, SeatChip, StepSection, TopicChips, topicTint, hm as when } from './TopicParts';
 import { nowOf } from './TopicBoard';
 import { useCoverPin, useTopicMedia, type LaterApi, type MediaItem, type useSeen } from './topics-data';
-import { ago, parseBrief, resultsOf, seatOf, stepsOf, workAt, type Brief, type Topic, type Turn } from './topics';
+import { ago, parseBrief, resultsOf, roundOf, seatOf, stepsOf, workAt, type Brief, type Topic, type Turn } from './topics';
 import type { Board, Orchestrator } from './store';
 
 export type TopicTab = 'ov' | 'turn' | 'tk' | 'rs' | 'hi';
@@ -77,7 +77,7 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
     // The earlier results of a task that opened again: kept, read only, in time order with the rest.
     ...resultsOf(topic).filter(result => result.past).map(result => ({ key: `res:${result.key}`, t: 'review' as const, topicId: topic.id, since: result.at, task: result.task, later: false, done: true, past: true, ...(result.asked && { asked: result.asked }) }))]
     .sort((a: Turn, b: Turn) => Number(Boolean(a.done)) - Number(Boolean(b.done)) || (b.since ?? 0) - (a.since ?? 0));
-  const steps = stepsOf(topic), at = workAt(steps), seat = seatOf(topic);
+  const steps = stepsOf(topic), at = workAt(roundOf(steps)), seat = seatOf(topic);
   // The definition: the first line of the understanding; before any, what was asked.
   const newResults = results.filter(turn => !turn.done), checkedResults = results.filter(turn => turn.done);
   // The definition is the first line of the understanding; before one is written there is none (a sentence made from the title told nothing).
