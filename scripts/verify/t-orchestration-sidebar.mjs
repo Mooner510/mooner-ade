@@ -93,6 +93,15 @@ try {
   check('N2 내 차례 counts the question, the failure and the new result; it is current at first', await c.ev(`const b = document.querySelector('.orch-nav.all'); return [b.querySelector('.orch-nav-badge')?.textContent, b.hasAttribute('aria-current')]`), ['내 차례 3', true]);
   check('N3 the topics in the order of what needs the user, each with its state; the one that asks has the bar', await c.ev(`return [...document.querySelectorAll('.orch-nav.topic')].map(b => [b.querySelector('.orch-nav-t').textContent, [...b.querySelectorAll('.tp-state')].map(s => s.getAttribute('data-state')).join('+'), b.getAttribute('data-tier')])`),
     [['아카이브 구축', 'ask+problem', 'ask'], ['UI 재설계', 'fresh+work', null], ['결제 조사', 'wait', null], ['릴리스', 'done', null]]);
+  // The topic that was all done before the user looked (릴리스) is folded away in the whole view and in the list; nothing is deleted and one click opens it.
+  check('N3b the whole view shows the three live topics as cards and the finished one only in the folded place', await c.ev(`const d = document.querySelector('.tp-tidy'); return [document.querySelectorAll('.tp-blocks .tp-blk').length, !!d, d?.open, [...document.querySelectorAll('.tp-tidy-row .tp-bt')].map(e => e.textContent)]`), [3, true, false, ['릴리스']]);
+  check('N3c the list folds it the same way', await c.ev(`const d = document.querySelector('.orch-nav-tidy'); return [document.querySelectorAll('.orch-nav-topics > .orch-nav.topic').length, !!d, d?.open, d?.querySelectorAll('.orch-nav.topic').length]`), [3, true, false, 1]);
+  await shot('sidebar-tidy-closed'); await shot('sidebar-tidy-closed-side', await sideClip());
+  await c.ev(`document.querySelector('.tp-tidy').open = true; document.querySelector('.orch-nav-tidy').open = true; return 1`);
+  await shot('sidebar-tidy-open'); await shot('sidebar-tidy-open-side', await sideClip());
+  check('N3d a folded topic opens from its row', (await clickIn('.tp-tidy-row', '릴리스')) && await waitFor(`document.querySelector('.tp-view') && document.querySelector('.orch-nav.topic[aria-current]')?.textContent.includes('릴리스')`, 5000));
+  check('N3e the open topic stays in the list while it is on the screen', await c.ev(`return document.querySelectorAll('.orch-nav-topics > .orch-nav.topic').length`), 4);
+  await clickIn('.tp-view .tp-back', '전체'); await waitFor(`document.querySelector('.tp-board')`, 5000);
   check('N4 no efficiency block under the board any more', await has('.tp-board .orch-eff'), false);
   await shot('sidebar-all'); await shot('sidebar-all-side', await sideClip());
   check('N5 a topic in the list opens its screen and is marked current', (await clickIn('.orch-nav.topic', 'UI 재설계')) && await waitFor(`document.querySelector('.tp-view') && document.querySelector('.orch-nav.topic[aria-current]')?.textContent.includes('UI 재설계')`, 5000));

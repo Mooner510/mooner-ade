@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTopics, buildTurns, withTurns, placeOf, parseBrief, subState, subSummary, ago, markOf } from '../apps/web/src/orchestration/topics.ts';
+import { buildTopics, buildTurns, withTurns, isTidy, placeOf, parseBrief, subState, subSummary, ago, markOf } from '../apps/web/src/orchestration/topics.ts';
 
 const T = 1_000_000;
 const task = (id, status, more = {}) => ({ id, title: `일 ${id}`, status, steps: [], runnerIds: [], reportIds: [], createdAt: T, updatedAt: T, ...more });
@@ -149,4 +149,21 @@ test('카드의 숫자와 순서는 그 안의 내 차례에서 온다: 나중�
   // the decision put off for later still counts on its card, but the card no longer leads
   assert.equal(put.find(topic => topic.id === 't:a').asks, 1);
   assert.deepEqual(put.map(topic => topic.id).slice(0, 2), ['t:b', 't:c']);
+});
+
+test('모두 끝난 대주제는 목록에서 접힌 곳으로 가고, 새 결과·일·대기·질문이 생기면 되돌아온다', () => {
+  const rows = (tasks, opts = {}) => withTurns(buildTopics(board(tasks), [], { base: T + 100, ...opts }), []);
+  // done before the user last looked: tidy from the start, nothing to click
+  assert.equal(isTidy(rows([task('a', 'done', { closedAt: T + 50 })]).at(0)), true);
+  // a result closed after the last look stays among the live ones until it is checked
+  const fresh = rows([task('a', 'done', { closedAt: T + 150 })], { base: T }), checked = rows([task('a', 'done', { closedAt: T + 150 })], { base: T, acked: new Set(['a']) });
+  assert.equal(isTidy(fresh.at(0)), false);
+  assert.equal(isTidy(checked.at(0)), true);
+  // a checked result opened again is new again, so the topic leaves the folded place
+  assert.equal(isTidy(rows([task('a', 'done', { closedAt: T + 50 })], { reopened: new Set(['a']) }).at(0)), false);
+  // work still going or waiting keeps it live
+  assert.equal(isTidy(rows([task('a', 'done', { closedAt: T + 50 }), task('b', 'waiting')]).at(0)), false);
+  assert.equal(isTidy(rows([task('a', 'done', { closedAt: T + 50 }), task('b', 'active')], []).at(0)), false);
+  // a topic with no work at all is new, not finished
+  assert.equal(isTidy({ rank: 5, subs: [], fresh: [] }), false);
 });

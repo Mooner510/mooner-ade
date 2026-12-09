@@ -122,6 +122,9 @@ export function buildTurns(topics: readonly Topic[], asks: readonly TurnAsk[], a
   return out.map((turn, index) => [turn, index] as const)
     .sort(([a, i], [b, j]) => Number(a.later) - Number(b.later) || TIER[a.t] - TIER[b.t] || (a.since ?? Infinity) - (b.since ?? Infinity) || i - j).map(([turn]) => turn);
 }
+// A topic with nothing left for anyone (all its work done, nothing waits, nothing running, no result still unchecked): the lists fold it away under
+// "끝난 대주제" instead of keeping it among the live ones. Nothing is deleted; it comes back by itself when work or a question appears in it.
+export const isTidy = (topic: Topic) => topic.rank === 5 && topic.subs.length > 0 && !topic.fresh.length;
 // The topics with their turns: what a card counts and where it stands come from what waits in it, so the card, its chips and the line above the composer agree.
 export function withTurns(topics: readonly Topic[], turns: readonly Turn[]): Topic[] {
   const out = topics.map(topic => {

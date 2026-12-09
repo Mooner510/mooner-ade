@@ -288,3 +288,7 @@ button.tp-gc { cursor: pointer; } button.tp-gc:hover, button.tp-gc[aria-expanded
 .tp-now-l li { display: flex; align-items: baseline; gap: 8px; } .tp-now-l b { white-space: nowrap; } .tp-now-l span { color: var(--muted); overflow-wrap: anywhere; }
 .tp-sec h3:has(.tp-all) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .tp-sec h3 .tp-all { margin-left: auto; min-height: 30px; padding: 2px 12px; font-size: 13px; }
+/* The finished topics, folded under the live ones (whole view and sidebar): rows, not cards. */
+.tp-tidy { margin-top: 4px; } .tp-tidy-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.tp-tidy-row { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--fg); text-align: left; cursor: pointer; }
+.tp-tidy-row:hover { background: var(--hover, rgba(127, 127, 127, .08)); } .tp-tidy-row .tp-bt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
