@@ -16,7 +16,8 @@
 import { fault } from '../files.js';
 import { BLOCKED, BLOCKED_TIMED, BLOCKED_USER } from './ledger.js';
 
-export const NEGLECT = { hours: 12 };
+// hours: a task on waiting with no reason; idleMinutes: an open (active) task with no runner on it, which is never meant to last (blocked.js sweep).
+export const NEGLECT = { hours: 12, idleMinutes: 30, everyMs: 10 * 60_000 };
 const clip = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
 const iso = at => new Date(at).toISOString();
 const quoted = text => clip(text, 120).replaceAll('"', "'");
@@ -102,7 +103,15 @@ export function createBlocked({ store, inbox, queue, host, now = Date.now }) {
           await store.mutate(entry.id, draft => { const item = draft.tasks.find(other => other.id === task.id); if (item?.status === 'waiting' && !item.blockedOn) item.neglectedAt = now(); });
           host.note(entry.id, key(task.id), `the task "${quoted(task.title)}" has been on waiting for ${Math.round((now() - task.updatedAt) / 3_600_000)} hours with no reason, and nothing is queued for it: the board shows it as neglected. Decide now: go on with it (runner_send or runner_start), say what it waits for (task_upsert blocked_on), or close it.`);
         }
-        if (late.length) host.changed();
+        // An open task nobody is on (its runner was put on another task, or retired) is shown waiting with no reason: the wait check above never saw it, as
+        // it is not on waiting. After NEGLECT.idleMinutes it is marked the same way and the orchestrator is told once.
+        const gone = new Set(ledger.runners.filter(runner => runner.state === 'archived').map(runner => runner.id));
+        const idle = ledger.tasks.filter(task => task.status === 'active' && task.runnerIds.every(id => gone.has(id)) && !task.neglectedAt && now() - task.updatedAt >= NEGLECT.idleMinutes * 60_000 && !queued.has(task.id));
+        for (const task of idle) {
+          await store.mutate(entry.id, draft => { const item = draft.tasks.find(other => other.id === task.id); if (item?.status === 'active') item.neglectedAt = now(); });
+          host.note(entry.id, key(task.id), `the task "${quoted(task.title)}" has been open for ${Math.round((now() - task.updatedAt) / 60_000)} minutes with no runner on it, and nothing is queued for it: the board shows it waiting with no reason. Decide now: close it (task_upsert status done or cancelled, with a summary saying where its work went) or put a runner on it (runner_send task_id or runner_start).`);
+        }
+        if (late.length || idle.length) host.changed();
       }
     }
   };

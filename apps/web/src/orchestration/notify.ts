@@ -1,6 +1,8 @@
 // What a window may tell the user about the orchestration mode while they look elsewhere (docs/ORCHESTRATOR.md): something waits on them, the work
 // came to rest, a runner failed or stalled. The server names the moment (`orch/changed` events, inbox.js and runners.js); the words are made here.
-export type OrchEvent = { kind: 'needs' | 'done' | 'failed' | 'usage'; orchId: string; title: string; runner?: string; reason?: 'approval' | 'question' | 'action' | 'project' | 'rule' | 'outside' | 'claimed' | 'error' | 'stalled' | 'blocked' | 'task' | 'done' | 'queue' | 'limit'; detail?: string };
+export type OrchEvent = { kind: 'needs' | 'done' | 'failed' | 'usage'; orchId: string; title: string; runner?: string; reason?: 'approval' | 'question' | 'action' | 'project' | 'rule' | 'outside' | 'claimed' | 'error' | 'stalled' | 'blocked' | 'task' | 'done' | 'queue' | 'limit'; detail?: string;
+  // The task a 'done' is about: a click on its notice opens that result, unfolded.
+  taskId?: string };
 export type OrchNotice = { title: string; body: string; sound: 'attention' | 'done' };
 
 const KINDS = ['needs', 'done', 'failed', 'usage'];
