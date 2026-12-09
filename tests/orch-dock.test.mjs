@@ -16,8 +16,8 @@ test('the dock line, the status line and the cost split', async t => {
   await build({ stdin: { contents: `
     import { renderToStaticMarkup } from 'react-dom/server';
     import { lastSaid } from './chat-last';
-    import { ChatStatusLine, orchRows } from './ChatStatus';
-    import { costChip, costRows, kindCosts, DockLine, itemChip, itemWindow, moreChip, moveWords, receiptOf, ro, sentStep, spendWords } from './orchestration/OrchDock';
+    import { ChatStatusLine } from './ChatStatus';
+    import { costChip, costRows, kindCosts, DockLine, moveWords, receiptOf, ro, sentStep, spendWords } from './orchestration/OrchDock';
     import { defaultSettings } from './Editor';
     import { emptyState } from './chat-model';
     const user = text => ({ kind: 'user', uuid: text, text }), said = (text, sub) => ({ kind: 'assistant', uuid: 'a' + text, sub, blocks: [{ type: 'text', text }] });
@@ -81,14 +81,7 @@ test('the dock line, the status line and the cost split', async t => {
     export const kinds = kindCosts(state), none = kindCosts({ ...emptyState() });
     const settings = { ...defaultSettings, chatStatusItems: ['model', 'tokens', 'cost'] };
     export const status = renderToStaticMarkup(<ChatStatusLine settings={settings} context={{ state, share: null }} onSettings={() => {}} onAccount={() => {}} onLimit={() => {}}
-      orch={{ lead: <span className="orch-sl-lead">LEAD</span>, cost: now => costChip(now, () => []), more: moreChip, item: itemChip }} />);
-    // The windows of the items: what each is, the context's share with its gauge, the tokens by model with the cache in.
-    const busy = { ...state, permissionMode: 'default', turns: 12, durationMs: 125000, sessionId: 'abcdef12-3456', contextTokens: 150000, contextWindow: 200000 };
-    const html = id => renderToStaticMarkup(<>{itemWindow(id, busy).body}</>);
-    export const windows = Object.fromEntries(['model', 'mode', 'context', 'tokens', 'turns', 'duration', 'session'].map(id => [id, { title: itemWindow(id, busy).title, width: itemWindow(id, busy).width, html: html(id) }]));
-    export const noWindow = itemWindow('share', busy);
-    export const statusRows = orchRows({ state: { ...busy, limitOptions: { cost: true, windows: [] } }, share: null }, true);
-    export const noLimit = orchRows({ state: busy, share: null }, true).map(row => row.id);
+      orch={{ lead: <span className="orch-sl-lead">LEAD</span>, cost: now => costChip(now, () => []) }} />);
     export const empty = renderToStaticMarkup(<ChatStatusLine settings={settings} context={{ state: emptyState(), share: null }} only={['share']} onSettings={() => {}} onAccount={() => {}}
       orch={{ lead: <span className="orch-sl-lead">LEAD</span> }} />);
   `, loader: 'tsx', resolveDir: fileURLToPath(new URL('../apps/web/src/', import.meta.url)) }, bundle: true, jsx: 'automatic', platform: 'node', format: 'cjs', external: ['monaco-editor', 'monaco-editor/*'], outfile, logLevel: 'error' });
@@ -142,41 +135,31 @@ test('the dock line, the status line and the cost split', async t => {
   assert.ok(kinds && Math.abs(kinds.input + kinds.output + kinds.cacheRead + kinds.cacheCreate - 4.5) < 0.01, 'the kinds add up to what the models cost');
   assert.equal(none, null);
 
-  // The status line: the lead chip first, then model and tokens, then the cost chip on the left; the account and the limit on the right. The cost opens its window.
-  assert.match(status, /class="statusbar chat-statusbar orch-sline"/);
+  // The status line is any chat's (the user's chat status settings pick the items): the lead chip first, then the items, then the cost chip at the end of the left;
+  // the account and the limit stay where they are. The cost opens its window.
+  assert.match(status, /class="statusbar chat-statusbar"/);
+  assert.doesNotMatch(status, /orch-sline|orch-item|orch-chip-more/);
   const left = status.slice(status.indexOf('status-left'), status.indexOf('status-right'));
-  assert.ok(left.indexOf('LEAD') < left.indexOf('chat-stat-model') && left.indexOf('chat-stat-model') < left.indexOf('orch-chip-cost'), left);
+  assert.ok(left.indexOf('LEAD') < left.indexOf('chat-stat-tokens') && left.indexOf('chat-stat-tokens') < left.indexOf('orch-chip-cost'), left);
   assert.match(left, /<button[^>]*class="stat orch-chip orch-chip-cost"[^>]*popoverTarget="orch-pop-[^"]+"[^>]*aria-label="비용 \$4\.50, 자세히"><span class="orch-chip-k">비용<\/span> <b>\$4\.50<\/b>/);
   assert.match(left, /<section id="orch-pop-[^"]+" popover="auto" class="orch-pop" role="dialog" aria-label="비용"/);
   assert.doesNotMatch(left, /chat-stat-cost/, 'the cost shows once, as its chip');
+  assert.match(status, /chat-stat-model/, 'the model item is the ordinary one');
   const right = status.slice(status.indexOf('status-right'));
   assert.match(right, /chat-stat-share/);
-  // ⋯ ends the line and opens the window with every item of it.
-  assert.match(right, /<button[^>]*class="stat orch-chip orch-chip-more"[^>]*aria-label="채팅 상태 모두 보기"><span aria-hidden="true">⋯<\/span><\/button><section[^>]*aria-label="채팅 상태"/);
-  assert.ok(right.lastIndexOf('orch-chip-more') > right.lastIndexOf('chat-stat-share'));
-  // Each item of the line is a chip that opens its window (the model here); the share keeps its own account button.
-  assert.match(left, /<button[^>]*class="stat chat-stat chat-stat-model orch-item"[^>]*aria-label="모델 Opus 5\.5, 자세히"><span class="num">Opus 5\.5<\/span><\/button>/);
-  // The mockup's words on the line: the context as its share, the tokens with the cache in.
-  assert.match(left, /aria-label="컨텍스트 0%, 자세히"><span class="num">컨텍스트 0%<\/span>/);
-  assert.match(left, /aria-label="토큰 ↑10k ↓500, 자세히"><span class="num">↑10k ↓500<\/span>/);
-  assert.match(left, /<section[^>]*aria-label="모델"/);
-  // The windows: the mockup's titles, widths and notes.
-  assert.deepEqual(Object.fromEntries(Object.entries(windows).map(([id, value]) => [id, `${value.title}/${value.width}`])),
-    { model: '모델/300', mode: '권한 모드/300', context: '컨텍스트/320', tokens: '토큰/460', turns: '턴/300', duration: '소요 시간/300', session: '세션/300' });
-  assert.match(windows.model.html, /<p class="orch-pop-big"><b>Opus 5\.5<\/b><\/p><p class="orch-pop-note">오케스트레이터가 쓰는 모델이에요\. 러너는 일마다 다른 모델을 써요\.<\/p>/);
-  assert.match(windows.turns.html, /<b>12턴<\/b>.*이 대화에서 주고받은 횟수예요\./);
-  assert.match(windows.session.html, /<b><span class="mono">abcdef12-3456<\/span><\/b>.*문제를 알릴 때 이 번호를 같이 주면 찾기 쉬워요\./);
-  assert.match(windows.context.html, /<b>75%<\/b> <span>150K \/ 200K<\/span>.*class="orch-bar orch-gauge" data-tone="warn"><i style="width:75%"><\/i>.*가득 차기 전에 자동으로 줄여요\./i);
-  assert.match(windows.tokens.html, /<b>↑ 10K ↓ 500<\/b> <span>입력 · 출력 \(캐시 포함\)<\/span>/i);
-  assert.match(windows.tokens.html, /<th scope="col">모델<\/th><th scope="col" class="r">입력<\/th><th scope="col" class="r">출력<\/th><th scope="col" class="r">캐시 읽기<\/th><th scope="col" class="r">캐시 쓰기<\/th><th scope="col" class="r">합계<\/th>/);
-  assert.match(windows.tokens.html, /<tr class="tot"><th scope="row">합계<\/th>/);
-  assert.match(windows.tokens.html, /오케스트레이터 토큰에는 하위 러너의 토큰이 들어 있어요\./);
-  assert.equal(noWindow, null, 'the usage keeps its own window');
-  // ⋯'s rows: every item, the context as its share, the tokens with the cache in, the limit once the chat could be limited.
-  assert.deepEqual(statusRows.map(row => `${row.id}=${row.value}`).filter(row => /^(context|tokens|limit|turns)=/.test(row)), ['context=75%', 'tokens=↑10k ↓500', 'limit=없음', 'turns=12턴']);
-  assert.ok(!noLimit.includes('limit'), noLimit.join());
   // A conversation with nothing in it yet keeps the same line (the run chip's place is there).
-  assert.match(empty, /orch-sline/);
   assert.match(empty, /LEAD/);
   delete globalThis.innerWidth; delete globalThis.innerHeight;
+});
+
+test('the question chips step aside once the composer has text', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const css = await readFile(new URL('../apps/web/src/orchestration/orchestration.css', import.meta.url), 'utf8');
+  assert.match(css, /\.chat-dock:has\(\.chat-composer textarea:not\(:placeholder-shown\)\) \.orch-kc-chips \{ display: none; \}/);
+});
+
+test('the send button while the orchestrator works is a filled disc with a visible arrow', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const css = await readFile(new URL('../apps/web/src/orchestration/orchestration.css', import.meta.url), 'utf8');
+  assert.match(css, /\.orch-talk \.chat-send\.stop\.sending \{ background: var\(--agent\); color: var\(--bg\); \}/);
 });

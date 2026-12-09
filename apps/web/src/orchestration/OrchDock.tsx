@@ -6,13 +6,12 @@
 import { memo, useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { api } from '../api';
 import { can } from '../transport';
-import { compact, contextGauge, contextReported, displayCost, displayModel, duration, permissionLabel, type ChatState, type OrchGroup } from '../chat-model';
+import { displayCost, displayModel, type ChatState, type OrchGroup } from '../chat-model';
 import { costKinds, costSplit, type CostKind } from '../cost-split';
 import { Icon } from '../Icon';
 import { placePopover } from '../popover-place';
 import { subscribeUsageChanges } from '../Usage';
 import type { OrchLast, OrchRoute } from '../chat-last';
-import type { OrchItemView, OrchStatusRow } from '../ChatStatus';
 import { accountRunners, accountUse, runnerCounts, type OrchUsage } from './status-model';
 import type { Board, Orchestrator } from './store';
 import type { Topic } from './topics';
@@ -105,72 +104,6 @@ export function costChip(state: ChatState, topicsOf: () => Topic[], orchId = '')
     </>;
   }}</PopChip>;
 }
-
-// ---- 67 and 52: each item of the line opens a small window that says what it is (시안 `plain`, `ctx`, `tok`); ⋯ at the end has every item of
-// the line in one window (a narrow screen leaves some out of the line), and a row opens that item's window in its place ----
-const ITEM_NOTES: Record<string, { title: string; note: string }> = {
-  model: { title: '모델', note: '오케스트레이터가 쓰는 모델이에요. 러너는 일마다 다른 모델을 써요.' },
-  mode: { title: '권한 모드', note: '러너가 파일을 고치거나 명령을 실행할 때 묻는 방식이에요.' },
-  context: { title: '컨텍스트', note: '오케스트레이터 대화가 기억에 쓴 양이에요. 가득 차기 전에 자동으로 줄여요.' },
-  tokens: { title: '토큰', note: '오케스트레이터 토큰에는 하위 러너의 토큰이 들어 있어요.' },
-  turns: { title: '턴', note: '이 대화에서 주고받은 횟수예요.' },
-  duration: { title: '소요 시간', note: '이 채팅이 일한 시간을 모두 더한 값이에요.' },
-  session: { title: '세션', note: '문제를 알릴 때 이 번호를 같이 주면 찾기 쉬워요.' }
-};
-const meterTone = (percent: number) => percent >= 90 ? 'err' : percent >= 70 ? 'warn' : 'ok';
-export function itemWindow(id: string, state: ChatState): { title: string; width: number; body: ReactNode } | null {
-  const known = ITEM_NOTES[id]; if (!known) return null;
-  const note = <p className="orch-pop-note">{known.note}</p>, big = (value: ReactNode, rest?: ReactNode) => <p className="orch-pop-big"><b>{value}</b>{rest && <> <span>{rest}</span></>}</p>;
-  if (id === 'context') {
-    const gauge = contextGauge(state), shown = Math.min(100, gauge.percent);
-    return { title: known.title, width: 320, body: <>{big(`${gauge.percent}%`, `${compact(gauge.used)} / ${compact(gauge.basis)}`)}<span className="orch-bar orch-gauge" data-tone={meterTone(gauge.percent)}><i style={{ width: `${shown}%` }} /></span>{note}</> };
-  }
-  if (id === 'tokens') {
-    const rows = state.group ? state.group.models.map(row => ({ name: modelName(row), tokens: row.tokens })) : [{ name: displayModel(state.model, state.agent), tokens: state.tokens }];
-    const sum = rows.reduce((all, row) => ({ input: all.input + row.tokens.input, output: all.output + row.tokens.output, cacheRead: all.cacheRead + row.tokens.cacheRead, cacheCreate: all.cacheCreate + row.tokens.cacheCreate }), { input: 0, output: 0, cacheRead: 0, cacheCreate: 0 });
-    const total = (tokens: typeof sum) => tokens.input + tokens.output + tokens.cacheRead + tokens.cacheCreate;
-    const cells = (tokens: typeof sum) => [tokens.input, tokens.output, tokens.cacheRead, tokens.cacheCreate, total(tokens)].map((value, at) => <td key={at} className="r">{compact(value)}</td>);
-    return { title: known.title, width: 460, body: <>
-      {big(`↑ ${compact(sum.input + sum.cacheRead + sum.cacheCreate)} ↓ ${compact(sum.output)}`, '입력 · 출력 (캐시 포함)')}
-      <table className="orch-pt"><thead><tr><th scope="col">모델</th>{['입력', '출력', '캐시 읽기', '캐시 쓰기', '합계'].map(name => <th key={name} scope="col" className="r">{name}</th>)}</tr></thead><tbody>
-        {rows.map(row => <tr key={row.name}><th scope="row">{row.name}</th>{cells(row.tokens)}</tr>)}
-        <tr className="tot"><th scope="row">합계</th>{cells(sum)}</tr>
-      </tbody></table>
-      {note}
-    </> };
-  }
-  const value = id === 'model' ? displayModel(state.model, state.agent) : id === 'mode' ? permissionLabel(state.permissionMode, state.agent) : id === 'turns' ? `${state.turns}턴` : id === 'duration' ? duration(state.durationMs) : <span className="mono">{state.sessionId ?? ''}</span>;
-  return { title: known.title, width: 300, body: <>{big(value)}{note}</> };
-}
-const RIGHT_ITEMS = new Set(['turns', 'duration', 'session']);
-// An item of the line, in the mockup's words (`sline`: words only, the context as "컨텍스트 N%", the tokens with the cache in), that opens its window.
-export function itemWords(id: string, view: Pick<OrchItemView, 'text'>, state: ChatState): string {
-  if (id === 'context') return contextReported(state) ? `컨텍스트 ${contextGauge(state).percent}%` : view.text;
-  if (id === 'tokens') { const tokens = state.group?.tokens ?? state.tokens; return `↑${compact(tokens.input + tokens.cacheRead + tokens.cacheCreate)} ↓${compact(tokens.output)}`; }
-  return view.text;
-}
-export function itemChip(id: string, view: OrchItemView, state: ChatState) {
-  const win = itemWindow(id, state);
-  if (!win) return null;
-  const words = itemWords(id, view, state);
-  return <PopChip key={id} title={win.title} width={win.width} align={RIGHT_ITEMS.has(id) ? 'right' : 'left'} buttonClass={`stat chat-stat chat-stat-${id}`} className="orch-item"
-    label={`${words.startsWith(win.title) ? '' : `${win.title} `}${words}, 자세히`} chip={<span className={id === 'session' ? 'mono' : 'num'}>{words}</span>}>{() => itemWindow(id, state)?.body}</PopChip>;
-}
-// The usage and the limit keep their own windows on the line (the account switch, the limit form): their rows open those.
-const LINE_BUTTON: Record<string, string> = { share: '.chat-stat-share', limit: '.chat-stat-limit' };
-const MorePop = memo(function MorePop({ rows, state }: { rows: OrchStatusRow[]; state: ChatState }) {
-  const [at, setAt] = useState<string | null>(null), shown = at ? itemWindow(at, state) : null;
-  const go = (id: string, from: HTMLElement) => {
-    const line = LINE_BUTTON[id];
-    if (!line) { setAt(id); return; }
-    const button = from.closest('.orch-sline')?.querySelector<HTMLElement>(line);
-    (from.closest('[popover]') as HTMLElement | null)?.hidePopover();
-    if (button) requestAnimationFrame(() => button.click());
-  };
-  return <PopChip title={shown?.title ?? '채팅 상태'} width={shown?.width ?? 340} className="orch-chip-more" align="right" label="채팅 상태 모두 보기" chip={<span aria-hidden="true">⋯</span>} onClose={() => setAt(null)}>{() => shown ? shown.body
-    : <ul className="orch-kv orch-links">{rows.map(row => <li key={row.id}><button type="button" className="orch-link" onClick={event => go(row.id, event.currentTarget)}><span>{row.label}</span><b>{row.value}</b><Icon name="chevronRight" size={14} /></button></li>)}</ul>}</PopChip>;
-});
-export const moreChip = (rows: OrchStatusRow[], state: ChatState) => <MorePop key="orch-more" rows={rows} state={state} />;
 
 // ---- 69, 72 and 5: the one line above the status line ----
 // After a send: what was sent and where the orchestrator took it (the topic of the runner it started or sent it to, found on the board), its answer when

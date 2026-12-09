@@ -17,7 +17,7 @@ import { askOrchestrator } from './Changes';
 // What is open beside the topics: a runner's conversation, a task with its report, the reports, or a project.
 export type DetailOf = { kind: 'runner'; id: string } | { kind: 'task'; id: string; report?: string } | { kind: 'reports' } | { kind: 'project'; root: string };
 import { useLinger } from './motion';
-import { AskChips, costChip, DockLine, itemChip, moreChip, moveWords, RunChip, sentStep, type Sent } from './OrchDock';
+import { AskChips, costChip, DockLine, moveWords, RunChip, sentStep, type Sent } from './OrchDock';
 import { useFileChips, useLinkChips } from './chips';
 import { useChatCtx } from './chat-ctx';
 import { can, isRemote } from '../transport';
@@ -42,21 +42,14 @@ import type { ChatAgent } from '../api';
 
 // One orchestrator's conversation: on the screen only its dock (composer, status line). Its props stay the same while the board changes, so a board
 // update does not render the chat again: the line above the status line and the status line's first chip are empty slots the screen fills through portals.
-// The mockup's narrow screen (700px or less): the composer's shorter idle line.
-const NARROW = '(max-width: 700px)';
-function useNarrow() {
-  const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
-  useEffect(() => { const query = window.matchMedia(NARROW), change = () => setNarrow(query.matches); change(); query.addEventListener('change', change); return () => query.removeEventListener('change', change); }, []);
-  return narrow;
-}
 type Heard = { sent(orchId: string, text: string): void; last(orchId: string, last: OrchLast | null): void; topics(): Topic[] };
 const OrchChat = memo(function OrchChat({ item, shown, focused, visible, ctx, topic, heard }: { item: Orchestrator; shown: boolean; focused: boolean; visible: boolean; ctx: ChatCtx; topic?: string; heard: Heard }) {
   const leaf = useMemo(() => ({ id: item.chatId, kind: 'chat' as const, agent: item.agent }), [item.chatId, item.agent]), noop = useCallback(() => {}, []);
-  const slot = useMemo(() => <div className="orch-dock-top" data-orch={item.id} />, [item.id]), narrow = useNarrow();
+  const slot = useMemo(() => <div className="orch-dock-top" data-orch={item.id} />, [item.id]);
   const dock = useMemo<OrchDock>(() => ({
-    status: { lead: <span className="orch-sl-lead" data-orch={item.id} />, cost: state => costChip(state, heard.topics, item.id), more: moreChip, item: itemChip },
-    topic, narrow, inBox: <div className="orch-kc-slot" data-orch={item.id} />, onSent: text => heard.sent(item.id, text), onLast: last => heard.last(item.id, last)
-  }), [item.id, topic, narrow, heard]);
+    status: { lead: <span className="orch-sl-lead" data-orch={item.id} />, cost: state => costChip(state, heard.topics, item.id) },
+    topic, onSent: text => heard.sent(item.id, text), onLast: last => heard.last(item.id, last)
+  }), [item.id, topic, heard]);
   return <div className="orch-chat" hidden={!shown}>
     <ChatPane embed="orchestrator" leaf={leaf} focused={focused} zoomed={false} visible={visible} ctx={ctx} onFocus={noop} onZoom={noop} onSplit={noop} dockTop={slot} orchDock={dock} />
   </div>;
@@ -229,13 +222,13 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     return () => { window.clearInterval(timer); window.removeEventListener('focus', tell); };
   }, [active, seenChat, orchStatus]);
   // The slots each conversation keeps in its dock (the line above the status line, the status line's first chip), filled by portals so the chat itself is not rendered again.
-  const [slots, setSlots] = useState<{ top: HTMLElement | null; lead: HTMLElement | null; box: HTMLElement | null }>({ top: null, lead: null, box: null });
+  const [slots, setSlots] = useState<{ top: HTMLElement | null; lead: HTMLElement | null }>({ top: null, lead: null });
   useLayoutEffect(() => {
     const find = (cls: string) => current ? talk.current?.querySelector<HTMLElement>(`.${cls}[data-orch="${current.id}"]`) ?? null : null;
-    const top = find('orch-dock-top'), lead = find('orch-sl-lead'), box = find('orch-kc-slot');
-    setSlots(previous => previous.top === top && previous.lead === lead && previous.box === box ? previous : { top, lead, box });
+    const top = find('orch-dock-top'), lead = find('orch-sl-lead');
+    setSlots(previous => previous.top === top && previous.lead === lead ? previous : { top, lead });
   });
-  // A question chip in the composer's box: sent as if typed, with its receipt.
+  // A question chip above the status line: sent as if typed, with its receipt.
   const askChip = useCallback((text: string) => { if (current) { heard.sent(current.id, text); askOrchestrator(current.chatId, text); } }, [current?.id, current?.chatId, heard]);
   const asks = Math.max(inbox.count, topics.reduce((sum, topic) => sum + topic.asks, 0));
   const maxRunners = current?.config.runners?.maxActive ?? settings.orchestration.runners.maxActive;
@@ -276,8 +269,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
       <div ref={talk} className="orch-talk" data-agent={current?.agent} role={history ? 'dialog' : undefined} aria-label={history ? '오케스트레이터와의 대화' : undefined}>
         {list.filter(item => shown.includes(item.id)).map(item => <OrchChat key={item.id} item={item} shown={item.id === current?.id} focused={active && item.id === current?.id && !runner} visible={active && item.id === current?.id} ctx={ctx} topic={item.id === current?.id ? topicNow?.title : undefined} heard={heard} />)}
       </div>
-      {slots.top && current && createPortal(<DockLine sent={shownSent} last={shownLast} working={orchStatus === 'working'} topics={topics} onOpen={openHistory} onClear={clearSent} onTopic={openTopic} onMove={moveSent} />, slots.top)}
-      {slots.box && current && createPortal(<AskChips onAsk={askChip} />, slots.box)}
+      {slots.top && current && createPortal(<><DockLine sent={shownSent} last={shownLast} working={orchStatus === 'working'} topics={topics} onOpen={openHistory} onClear={clearSent} onTopic={openTopic} onMove={moveSent} />{!shownSent && <AskChips onAsk={askChip} />}</>, slots.top)}
       {slots.lead && current && createPortal(<RunChip orch={current} board={board} topics={topics} asks={asks} max={maxRunners} active={active} onOpen={openTopic} />, slots.lead)}
       {showPanel?.kind === 'runner' && current && <RunnerDrawer key={showPanel.runner.id} orchId={current.id} runner={showPanel.runner} hub={hub} active={active} settings={settings} onSettingsChange={setAll} onOpenSettings={onOpenSettings} pick={pick} report={report} onOpenInAde={openInAde} onClose={closeDetail} leaving={!panel} />}
       {showPanel && showPanel.kind !== 'runner' && board && <>

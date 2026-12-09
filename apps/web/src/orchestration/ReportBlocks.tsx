@@ -6,6 +6,7 @@ import { api } from '../api';
 import { ChatMedia } from '../ChatMedia';
 import { lineChanges } from '../chat-model';
 import { DiffView, type DiffLayoutChoice, type Settings } from '../Editor';
+import { ImageGallery } from '../ImageGallery';
 import { Markdown } from '../Markdown';
 import { parseUi, type Spec } from '../ui-spec';
 import { UiSpecView } from '../UiBlocks';
@@ -71,7 +72,8 @@ export const ReportBlocks = memo(function ReportBlocks({ orchId, report, author,
     report.blocks.forEach((block, index) => { const last = out.at(-1); if (last && block.fold && last.fold === block.fold) last.items.push({ block, index }); else out.push({ fold: block.fold, items: [{ block, index }] }); });
     return out;
   }, [report.blocks]);
-  return <ChatUiContext.Provider value={chat}><div className="orch-report-blocks">{groups.map((group, at) => group.fold
+  // A picture opens in the enlarged view only inside an ImageGallery (the chat has one); without it the click had nothing to open.
+  return <ChatUiContext.Provider value={chat}><ImageGallery><div className="orch-report-blocks">{groups.map((group, at) => group.fold
     ? <Fold key={at} title={group.fold} count={group.items.length}>{group.items.map(({ block, index }) => <Block key={index} block={block} shared={shared} />)}</Fold>
-    : group.items.map(({ block, index }) => <Block key={index} block={block} shared={shared} />))}</div></ChatUiContext.Provider>;
+    : group.items.map(({ block, index }) => <Block key={index} block={block} shared={shared} />))}</div></ImageGallery></ChatUiContext.Provider>;
 });

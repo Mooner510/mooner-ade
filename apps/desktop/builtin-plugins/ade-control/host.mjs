@@ -189,6 +189,26 @@ async function handle(request) {
       return result;
     }
     case 'updates': return updates();
+    case 'restart': {
+      // Installs the downloaded (or newest) release and restarts, or just restarts when there is nothing newer. No dialog: nobody may be at the PC.
+      // The app refuses, and says why, when a restart would cut work off; terminals and chats are kept through it like an update restart.
+      if (args.update !== undefined && typeof args.update !== 'boolean') throw fail('update must be true or false.');
+      const from = appVersion;
+      let result = null;
+      try {
+        if (args.update !== false) result = await api('app/update', { force: false }, 5 * 60_000);
+      } catch (error) {
+        if (error.code !== 'LATEST') { remember('재시작', false); throw error; }
+      }
+      try { result ??= await api('app/restart', {}); }
+      catch (error) { remember('재시작', false); throw error; }
+      if (result?.busy) {
+        remember('재시작 보류', false);
+        return { restarting: false, busy: true, reasons: result.reasons ?? '', note: 'Nothing was restarted: the work listed would be cut off. Wait for it to end and call again.' };
+      }
+      remember('재시작', true);
+      return { restarting: true, from, to: result?.version ?? from, note: 'The app restarts in a few seconds; terminals and chats keep running. This tool server goes away briefly: call ade_state after about a minute, and appVersion shows the version that came up.' };
+    }
     case 'feedback': {
       // MoonerADE shows it in a dialog and waits for the person, so this call may take a while.
       const value = await api('feedback/propose', { title: args.title, body: args.body, types: args.types }, 15 * 60_000);

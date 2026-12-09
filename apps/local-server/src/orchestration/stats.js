@@ -5,13 +5,17 @@
 // (they happen through the agent bus's merge tools, outside this module).
 const HOUR = 3_600_000, DAY = 86_400_000;
 export const SIGNALS = {
-  startHit: 0.4, // a new session's first request should read at least this share from the cache (measured 0.71 with the tag in the message)
-  startSamples: 3,
+  coldMisses: 2, // first requests that read 0% although a runner of the same agent and model had warmed the shared prefix within the hour before (a cold first request, with nothing warm, is no fault)
+  warmMs: HOUR, // how long a written prefix stays readable (the 1-hour cache)
   steersPerDay: 3, // a steer that breaks into a turn: the mailbox should make them rare
   revisionsPerHour: 4, // the understanding of a topic was rewritten this often: every rewrite makes the next session's start miss the shared prefix (9, row 7)
   userEdits: 2 // the user changed or reverted the understanding of one topic this often: it was wrong in their eyes (9, row 8)
 };
 
+// A first request that read nothing although the same prefix was warm: another runner of the same agent and model had started before it and was still working (or had ended) within the hour.
+// Not known from the records, so not told apart: a first message that switches on the Artifact tools puts them in front of the tool list and misses the prefix on its own.
+const warmMiss = (runner, runners) => runner.first && runner.first.hit < 0.02 && runners.some(other => other !== runner && other.agent === runner.agent && (other.model ?? null) === (runner.model ?? null)
+  && other.startedAt < runner.startedAt && Math.max(other.lastTurnAt ?? 0, other.first?.at ?? 0) >= runner.startedAt - SIGNALS.warmMs);
 const mean = list => list.length ? list.reduce((sum, item) => sum + item, 0) / list.length : null;
 const round = (value, places = 3) => value === null || value === undefined ? null : Math.round(value * 10 ** places) / 10 ** places;
 
@@ -31,12 +35,13 @@ export function firstRequest(events, after = -1) {
 export function efficiencyOf({ journal = [], runners = [], topics = [], now = Date.now(), mode = 'auto' }) {
   const kind = name => journal.filter(line => line.kind === name);
   const firsts = kind('first_request'), packed = kind('session_start'), choices = kind('choice'), reads = kind('amend_read'), steers = kind('steer'), swaps = kind('orch_swap'), primers = kind('orch_primer'), swapStarts = kind('orch_first_request'), gates = kind('start_gate');
+  const total = runners.reduce((sum, runner) => { const t = runner.tokens; if (!t) return sum; sum.read += Number(t.cacheRead) || 0; sum.all += (Number(t.input) || 0) + (Number(t.cacheRead) || 0) + (Number(t.cacheCreate) || 0); return sum; }, { read: 0, all: 0 });
   const fresh = firsts.filter(line => line.pack), hits = fresh.map(line => line.hit).filter(Number.isFinite);
   const byTopic = new Map(topics.map(topic => [topic.id, topic]));
   const viaOf = way => reads.filter(line => line.via === way).length;
   const out = {
     at: now, mode,
-    sessions: { packed: packed.length, started: runners.length, firstRequests: firsts.length, startHit: round(mean(hits)), startHitMin: hits.length ? round(Math.min(...hits)) : null, startWrite: round(mean(fresh.map(line => line.write)), 0),
+    sessions: { sessionHit: total.all ? round(total.read / total.all) : null, packed: packed.length, started: runners.length, firstRequests: firsts.length, startHit: round(mean(hits)), startHitMin: hits.length ? round(Math.min(...hits)) : null, startWrite: round(mean(fresh.map(line => line.write)), 0),
       startInstructions: packed.filter(line => line.where === 'instructions').length, startMessage: packed.filter(line => line.where === 'message').length },
     gate: { waits: gates.length, avoided: gates.filter(line => line.avoided).length, timeouts: gates.filter(line => line.role === 'timeout').length, waitMs: round(mean(gates.map(line => line.waitedMs).filter(Number.isFinite)), 0), maxWaitMs: gates.length ? Math.max(...gates.map(line => Number(line.waitedMs) || 0)) : null },
     choices: { continued: choices.filter(line => line.chose === 'continue').length, fresh: choices.filter(line => line.chose === 'fresh').length, againstAdvice: choices.filter(line => line.chose === 'continue' && line.advice === 'fresh').length },
@@ -52,8 +57,9 @@ export function efficiencyOf({ journal = [], runners = [], topics = [], now = Da
     signals: []
   };
   const signal = (id, text, topic) => out.signals.push({ id, level: 'warn', text, ...(topic && { topic }) });
-  if (hits.length >= SIGNALS.startSamples && out.sessions.startHit < SIGNALS.startHit)
-    signal('start_cache', `New sessions read ${Math.round(out.sessions.startHit * 100)}% of their first request from the cache (under ${Math.round(SIGNALS.startHit * 100)}%, over ${hits.length} sessions): their instructions are not the same text, so the topic's context is paid for again at every start.`);
+  const cold = runners.filter(runner => warmMiss(runner, runners));
+  if (cold.length >= SIGNALS.coldMisses)
+    signal('start_cache', `${cold.length} new sessions read nothing from the cache on their first request although a session of the same agent and model had warmed the shared prefix within the hour: something in front of the instructions differs (the tools or the instructions' start).`);
   const lately = steers.filter(line => now - line.at < DAY).length;
   if (lately > SIGNALS.steersPerDay) signal('steer', `${lately} messages broke into a running turn in the last day (over ${SIGNALS.steersPerDay}): the mailbox is meant to make that rare.`);
   for (const topic of out.topics) {
