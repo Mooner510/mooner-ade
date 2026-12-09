@@ -67,7 +67,7 @@ const usedTokens = tokens => tokens && Object.values(tokens).some(value => value
 const compactAt = (runner, state) => state?.autoCompact?.window ?? (runner.agent === 'codex' && runner.compactWindow > 0 && (!state?.contextWindow || runner.compactWindow < state.contextWindow) ? runner.compactWindow : undefined);
 // What an orchestrator reads about a runner's compacting: its window, whether it is compacted while idle, and the last compaction.
 const compactView = runner => ({ ...(runner?.compactWindow !== undefined && { compactWindow: runner.compactWindow === 0 ? 'off' : runner.compactWindow }), ...(typeof runner?.idleCompact === 'boolean' && { idleCompact: runner.idleCompact }),
-  ...(runner?.compactions?.length && { compactions: runner.compactions.length, lastCompact: runner.compactions.at(-1) }) });
+  ...(runner?.compactions?.length && { compactions: runner.compactions.length, lastCompact: runner.compactions.at(-1) }), ...(runner?.swaps?.count && { swaps: runner.swaps.count }) });
 const clip = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
 const clipEnd = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `…${flat.slice(1 - max)}` : flat; };
 const str = (value, name, max) => { if (typeof value !== 'string' || !value.trim() || value.length > max) throw fault('INVALID_INPUT', `"${name}" must be text of 1 to ${max} characters.`); return value.trim(); };
@@ -375,12 +375,26 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   }
 
   // The first part of the message that starts an orchestrator's swapped session (thin.js): what ADE's records say, not what a model remembers.
-  async function primer(orchId, { tag } = {}) {
+  async function primer(orchId, { tag, runnerChat } = {}) {
+    if (runnerChat) return runnerPrimer(orchId, runnerChat);
     const chat = await host.orchestratorChat(orchId), ledger = await store.ledger(orchId), at = now(), since = ledger.thin?.since;
     const [overview, journal] = [await api.overview(orchId), await store.readJournal(orchId, 400)];
     const answer = digestEvents(chat.storedEvents?.() ?? []).lastAnswer?.text ?? '';
     const text = primerText({ tag, at, since, overview, changes: changesSince({ ledger, journal, since, at }), users: chat.recentUserInstructions?.(THIN.users, THIN.userChars) ?? [], answer });
     await store.journal(orchId, { kind: 'orch_primer', chars: text.length, tasks: overview.tasks?.length ?? 0, runners: overview.runners?.length ?? 0, ...(since && { sinceMin: Math.round((at - since) / 60_000) }) }).catch(() => {});
+    return text;
+  }
+  // A runner's session ADE swapped (thinSessions) goes on with the same task from ADE's records: the topic's state now, the task as last given, its steps and its last result.
+  // The project base and the understanding stay in its instructions (setPackPrompt), so they are not written again.
+  async function runnerPrimer(orchId, chatId) {
+    const ledger = await store.ledger(orchId), runner = ledger.runners.find(item => item.chatId === chatId && item.state !== 'archived');
+    if (!runner) return '';
+    const task = runner.taskId ? ledger.tasks.find(item => item.id === runner.taskId) : null;
+    const pack = runner.topicId ? await topics.assemble(orchId, { topicId: runner.topicId, root: runner.root, task }).catch(() => null) : null;
+    const steps = task ? await host.stepsText?.(orchId, task.id).catch(() => '') ?? '' : '', last = task?.results?.at(-1);
+    const text = ['[ADE started a new session of this chat: the old conversation had grown large or gone quiet. Go on with the same work; what ADE\'s records say about it follows. Read the files again rather than trusting what you remember.]',
+      pack?.state, runner.task && `Your task as last given:\n${runner.task}`, steps, last?.summary && `Its last result (${last.status}): ${clip(last.summary, 400)}`].filter(Boolean).join('\n\n');
+    await store.journal(orchId, { kind: 'runner_primer', runner: runner.id, chars: text.length }).catch(() => {});
     return text;
   }
   // The first request of the session ADE swapped in (thin.js): what it read from the cache and wrote, once.
@@ -413,7 +427,9 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   async function thinSessions() {
     if (host.settings().contextMode === 'off') return;
     for (const entry of await store.list()) {
-      if (entry.archivedAt || entry.agent !== 'claude') continue;
+      if (entry.archivedAt) continue;
+      await thinRunners(entry.id).catch(() => {});
+      if (entry.agent !== 'claude') continue;
       const chat = await host.orchestratorChat(entry.id).catch(() => null);
       if (!chat?.reset || chat.role?.() !== 'orchestrator') continue;
       const ledger = await store.ledger(entry.id), lastEventAt = chat.storedEvents?.().at(-1)?.at ?? 0, asked = (await host.waiting?.(entry.id).catch(() => null))?.own?.length ?? 0;
@@ -422,6 +438,22 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const due = swapDue({ state: chat.state(), at: now(), lastEventAt, lastSwapAt: ledger.thin?.at ?? 0, asked });
       if (!due) continue;
       await swapSession(entry.id, chat, due, lastEventAt);
+    }
+  }
+  // A Claude runner that is quiet and big (or quiet for long) goes on the same way, in a new session of the same chat and the same folder: the shared context (its topic's
+  // layers, the task's steps and results) is what it starts from. Not a chat the user handed over (they read it), not one whose task waits on the user.
+  async function thinRunners(orchId) {
+    const ledger = await store.ledger(orchId);
+    for (const runner of ledger.runners.filter(item => item.state === 'live' && item.agent === 'claude' && !item.adopted)) {
+      const chat = host.chat(runner.projectId, runner.chatId);
+      if (!chat?.reset || chat.role?.() !== 'runner') continue;
+      const task = runner.taskId ? ledger.tasks.find(item => item.id === runner.taskId) : null;
+      const due = swapDue({ state: chat.state(), at: now(), lastEventAt: chat.storedEvents?.().at(-1)?.at ?? 0, lastSwapAt: runner.swaps?.at ?? 0, asked: task?.status === 'waiting' ? 1 : 0 });
+      if (!due) continue;
+      try { await chat.reset({ swap: true }); } catch { continue; }
+      await patch(orchId, runner.id, { swaps: { count: (runner.swaps?.count ?? 0) + 1, at: now() } });
+      await store.journal(orchId, { kind: 'runner_swap', runner: runner.id, ...due }).catch(() => {});
+      host.changed();
     }
   }
   async function swapSession(orchId, chat, due, lastEventAt) {
