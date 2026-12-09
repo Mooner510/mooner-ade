@@ -382,3 +382,24 @@ test('a question is a one-line title with its detail in fields: a long title is 
   await r.route('orch/ask/answer', { id: r.entry.id, ask: made.ask, answer: ['둘 다 말고 앞부분만 줄이기'] });
   assert.match(r.orchChat.sent.at(-1).text, /둘 다 말고 앞부분만 줄이기$/);
 });
+
+test('an orchestrator with tasks on the board must say which work a question is about: the card sits inside that work, finished or not', async t => {
+  const r = await rig(t);
+  // No task yet: nothing to name, the question is asked as it is.
+  const first = await r.call('ask_user', { question: '어디에 만들까요?' });
+  const task = { id: 'task-login', title: '로그인', status: 'active', steps: [], runnerIds: [], reportIds: [], createdAt: 1, updatedAt: 1 };
+  await r.store.mutate(r.entry.id, ledger => { ledger.tasks.push(task); });
+  await assert.rejects(r.call('ask_user', { question: '로그인 수정(PR #1)을 병합할까요?' }), { code: 'INVALID_INPUT', message: /Say which work/ }, 'left out: refused, not left to float apart');
+  const asked = await r.call('ask_user', { question: '로그인 수정(PR #1)을 병합할까요?', task: 'task-login' });
+  const cards = (await r.route('orch/inbox', { id: r.entry.id })).asks;
+  assert.equal(cards.find(ask => ask.id === asked.ask).taskId, 'task-login', 'the card names its task');
+  assert.equal(cards.find(ask => ask.id === first.ask).taskId, undefined);
+  await r.store.mutate(r.entry.id, ledger => { Object.assign(ledger.tasks[0], { status: 'done', closedAt: 2 }); });
+  const late = await r.call('ask_user', { question: '로그인 수정 결과 확인', task: 'task-login' });
+  assert.equal((await r.route('orch/inbox', { id: r.entry.id })).asks.find(ask => ask.id === late.ask).taskId, 'task-login', 'a finished task takes a question too');
+  const none = await r.call('ask_user', { question: '배포 일정은 어떻게 할까요?', task: 'none' });
+  assert.equal((await r.route('orch/inbox', { id: r.entry.id })).asks.find(ask => ask.id === none.ask).taskId, undefined, '"none": about no work');
+  // A runner's question is about its own task, whatever it says.
+  const run = await r.runner();
+  assert.ok((await r.call('ask_user', { question: '계정을 써도 되나요?' }, run.caller)).ask);
+});
