@@ -21,7 +21,6 @@ import { createKeychainApproval } from './keychain-approval.js';
 import { createKeychainGuide } from './keychain-guide.js';
 import { clearRendezvous, markHostCopy, newEndpoint, prepareHostCopy, processAlive, readRendezvous, sweepHostCopies, writeRendezvous } from './pty-host-files.js';
 import { QUIT_CANCEL, QUIT_KEEP, quitPrompt } from './update-policy.js';
-import { lastSignature, loadSignatureStatus } from './release-signature.js';
 import { bundledNodePath } from './installed-build.js';
 import { applyDownloadedUpdate, applyStagedUpdate, checkForUpdate, discardPendingUpdate, remoteUpdate, remoteUpdateStatus, stagedUpdateVersion, sweepStaleUpdates, updateRestartPending, updateStatus, UPDATE_CHECK_INTERVAL_MS } from './updater.js';
 import { confirmMacRemoteRestart, MAC_UPDATE_WORK } from './update-mac.js';
@@ -524,7 +523,7 @@ ipcMain.handle('ade:move-dropped-files', (event, input) => {
     child.send({ type: 'files/drop', id, input }, error => { if (error) finish(error); });
   });
 });
-ipcMain.handle('ade:app-info', () => ({ version: appVersion, dev, lastSignature }));
+ipcMain.handle('ade:app-info', () => ({ version: appVersion, dev }));
 ipcMain.handle('ade:get-beta-updates', () => readUpdatePreferences().beta);
 ipcMain.handle('ade:set-beta-updates', (event, beta) => fromMainWindow(event) ? updatePreference('beta', beta === true) : readUpdatePreferences().beta);
 ipcMain.handle('ade:get-auto-download-updates', () => readUpdatePreferences().autoDownload);
@@ -599,7 +598,6 @@ if (storageCheck) {
 } else {
   app.on('second-instance', () => { const window = mainWindow ?? BrowserWindow.getAllWindows()[0]; if (window) { if (window.isMinimized()) window.restore(); window.focus(); } });
   app.whenReady().then(async () => {
-    loadSignatureStatus(app.getPath('userData'));
     installMenu();
     if (process.platform === 'darwin') app.dock?.setIcon(iconPath);
     try {
