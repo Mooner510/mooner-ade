@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>작업 한 층으로 되돌리기 — 화면 시안</title>
+<!-- 앱의 실제 CSS를 그대로 불러 그린다(값을 베끼지 않음). 아이콘 글꼴은 node_modules가 있는 checkout에서만 실린다. -->
+<link rel="stylesheet" href="../../../apps/web/node_modules/@material-symbols/font-400/outlined.css">
+<link rel="stylesheet" href="../../../apps/web/src/style.css">
+<link rel="stylesheet" href="../../../apps/web/src/orchestration/orchestration.css">
+<link rel="stylesheet" href="../../../apps/web/src/orchestration/topics.css">
+<style>
+/* ---- 시안 페이지 자체(앱 아님) ---- */
+body { padding: 20px 24px 60px; }
+.pg-h { margin: 0 0 6px; font-size: 22px; }
+.pg-lede { margin: 0 0 4px; color: var(--muted); font-size: 14px; line-height: 1.6; max-width: 110ch; }
+.pg-scene { margin-top: 34px; }
+.pg-scene > h2 { margin: 0 0 4px; font-size: 17px; }
+.pg-scene > p { margin: 0 0 12px; color: var(--muted); font-size: 13.5px; max-width: 110ch; line-height: 1.55; }
+.pg-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+.pg-col > h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: .02em; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+.pg-col > h3 b { padding: 1px 8px; border-radius: 999px; font-size: 12px; }
+.pg-col[data-k=now] > h3 b { background: var(--hover); color: var(--fg); }
+.pg-col[data-k=new] > h3 b { background: var(--accent); color: var(--accent-fg); }
+.pg-frame { padding: 16px; border: 1px dashed var(--border-strong); border-radius: 14px; background: var(--bg); display: grid; gap: 18px; }
+.pg-note { margin: 8px 0 0; padding: 8px 10px; border-left: 3px solid var(--accent); background: var(--hover); border-radius: 6px; font-size: 12.5px; color: var(--muted); line-height: 1.55; }
+.pg-note b { color: var(--fg); }
+.pg-narrow { width: 300px; }
+.icon.brand-claude { color: var(--brand-claude); fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.icon.brand-codex { color: var(--brand-codex); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.bars { display: inline-flex; align-items: flex-end; gap: 1px; height: 10px; margin-right: 2px; }
+.bars i { width: 2px; background: currentColor; border-radius: 1px; opacity: .35; }
+.bars i.on { opacity: 1; }
+
+/* ---- 제안에서 새로 더할 CSS (wk-): 기존 변수만 쓴다 ---- */
+/* 머리줄의 전담 러너: 접힌 카드에서도 에이전트·모델·에포트·상태가 보인다 */
+.wk-seat { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 2px 10px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.wk-seat .orch-model-tag { font-size: 12.5px; }
+.wk-seat-s { color: var(--muted); } .wk-seat-s[data-s=working] { color: var(--accent); } .wk-seat-s[data-s=attention] { color: var(--ask); } .wk-seat-s[data-s=error] { color: var(--warn); }
+.wk-seat-x { padding: 0 6px; border-radius: 6px; background: var(--hover); color: var(--fg); font-size: 11.5px; font-weight: 600; }
+.wk-seat + .tp-gc { margin-left: 0; }
+.tp-bh .wk-right { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* 요청 한 줄 요약(지금 줄 옆) */
+.wk-req { flex: none; font-size: 12px; font-weight: 700; color: var(--muted); margin-right: 8px; }
+/* 쌓인 요청: 카드가 아니라 시간순 줄. 상태 칩·러너가 따로 없다 */
+.wk-reqs { display: grid; gap: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.wk-r { display: grid; gap: 6px; padding: 10px 14px; border-top: 1px solid var(--border); }
+.wk-r:first-child { border-top: 0; }
+.wk-r[data-now] { background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.wk-r-h { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 14px; }
+.wk-r-n { flex: none; font-size: 12px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 3.6em; }
+.wk-r-t { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.wk-r-t q { quotes: "“" "”"; }
+.wk-r-w { flex: none; font-size: 12px; color: var(--muted); }
+.wk-r[data-done] .wk-r-t { font-weight: 500; color: var(--muted); }
+.wk-steps { list-style: none; margin: 0; padding: 0 0 0 calc(3.6em + 10px); display: grid; gap: 3px; font-size: 13.5px; }
+.wk-steps li { display: flex; gap: 8px; align-items: center; color: var(--muted); }
+.wk-steps li[data-s=doing] { color: var(--fg); font-weight: 600; }
+.wk-steps li[data-s=done] { text-decoration: line-through; text-decoration-color: var(--faint); }
+.wk-res { margin-left: calc(3.6em + 10px); display: grid; gap: 6px; padding: 8px 12px; border: 1px solid var(--border); border-left: 4px solid var(--done); border-radius: 10px; background: var(--surface); font-size: 13.5px; }
+.wk-res[data-acked] { border-left-color: var(--border-strong); color: var(--muted); }
+.wk-res p { margin: 0; }
+.wk-res-k { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+.wk-res-k b { color: var(--fg); }
+.wk-res .tp-dec-acts .tp-btn { min-height: 34px; padding: 4px 12px; font-size: 13px; }
+.wk-fold { display: flex; align-items: center; gap: 6px; padding: 8px 14px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; font-weight: 600; }
+.wk-fold b { color: var(--fg); }
+/* 결정 카드 머리: 어느 요청의 결정인지(지금 요청이 아닐 때만) */
+.wk-of { padding: 0 6px; border-radius: 6px; background: var(--hover); color: var(--fg); font-weight: 600; }
+/* 예외 줄: 전담 러너 아래 한 줄, 이유와 함께 */
+.wk-ex { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border: 1px dashed var(--border-strong); border-radius: 10px; font-size: 13px; color: var(--muted); }
+.wk-ex b { color: var(--fg); font-weight: 600; }
+.wk-ex .wk-why { flex-basis: 100%; font-size: 12.5px; }
+.wk-ex[data-k=problem] { border-color: var(--warn); border-style: solid; background: color-mix(in srgb, var(--warn) 7%, var(--surface)); }
+/* 작업 화면: 전담 러너 칸 */
+.wk-seatbox { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.wk-seatbox h4 { margin: 0; font-size: 13px; color: var(--muted); }
+.wk-seatrow { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; font-size: 13.5px; }
+.wk-hist { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.wk-hist li { display: flex; gap: 8px; } .wk-hist time { flex: none; min-width: 6.5em; }
+/* 좁은 폭: 러너 칩이 제목 아래 줄로 내려가고 잘리지 않는다 */
+.pg-narrow .tp-bh .wk-right { margin-left: 0; width: 100%; }
+.wk-seat { max-width: 100%; flex-wrap: wrap; row-gap: 2px; }
+.wk-seat > * { white-space: nowrap; }
+.pg-narrow .wk-steps, .pg-narrow .wk-res { padding-left: 0; margin-left: 0; }
+.pg-narrow .wk-r-n { min-width: 0; }
+/* 영수증 줄(입력창 위): 지금 모양 그대로, 문구만 */
+.wk-receipt { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 12px; font-size: 13px; color: var(--muted); }
+.wk-receipt b { color: var(--fg); }
+.wk-receipt button { margin-left: auto; font-size: 12.5px; color: var(--muted); }
+</style>
+</head>
+<body>
+<h1 class="pg-h">작업 한 층으로 되돌리기 — 화면 시안</h1>
+<p class="pg-lede">왼쪽은 지금 화면(대주제 &gt; 하위 작업), 오른쪽은 제안(작업 하나 = 주제 하나 = 전담 러너 하나). 둘 다 앱의 실제 CSS(<code>style.css</code>, <code>orchestration.css</code>, <code>topics.css</code>)로 그렸고, 제안에서 새로 생기는 모양만 <code>wk-</code> CSS로 더했습니다.</p>
+<p class="pg-lede"><b>바뀌는 것</b>: ① 카드 이름이 '작업'이 되고 '대주제'·'하위 작업'이라는 말이 없어집니다. ② 접힌 카드 머리에 전담 러너의 모델·에포트·상태가 보입니다. ③ 같은 주제의 다음 요청은 새 카드가 아니라 카드 안의 '요청 N'으로 쌓이고, 결과·확인할 것·결정도 그 요청에 붙습니다. ④ 동시에 돌려야 하는 일·다른 저장소·러너 교체 같은 예외는 카드 안의 한 줄로 이유와 함께 보입니다.</p>
+
+<div id="scenes"></div>
+
+<script>
+// ---------- 작은 조각: 앱 컴포넌트가 내는 마크업과 같은 클래스 ----------
+const icon = (name, size = 14) => `<span class="icon material-symbols-outlined" style="font-size:${size + 2}px" aria-hidden="true">${name}</span>`;
+const claude = (size = 12) => `<svg class="icon brand-claude" width="${size + 2}" height="${size + 2}" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12 12 3M12 12l3.3-6.2M12 12l7.8-5.4M12 12l7.4-1M12 12l8.5 3.1M12 12l4.7 5.2M12 12l2.5 9.2M12 12l-2.1 7.7M12 12l-6.4 7.1M12 12l-7.1 2.6M12 12l-8.9-1.2M12 12 5.9 7.7M12 12 8 3.4"/></svg>`;
+const codex = (size = 12) => `<svg class="icon brand-codex" width="${size + 2}" height="${size + 2}" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8 20 7.4v9.2l-8 4.6-8-4.6V7.4z"/><path d="m9 10 2.5 2L9 14M13 14.5h2.5"/></svg>`;
+const EFF = { low: ['#5ec9a0', 1, '낮음'], medium: ['#6fa8f0', 2, '보통'], high: ['#b58cf0', 3, '높음'], xhigh: ['#f0a04b', 4, '매우 높음'] };
+const bars = n => `<span class="bars">${[1, 2, 3, 4].map(i => `<i class="${i <= n ? 'on' : ''}" style="height:${2 + i * 2}px"></i>`).join('')}</span>`;
+const model = (m, e) => { const fam = m.split(' ')[0].toLowerCase(), [c, n, w] = EFF[e]; return `<span class="orch-model-tag"><span style="color:var(--model-${fam})">${m}</span> <span style="color:${c}">${bars(n)}${w}</span></span>`; };
+const dot = (k, s = 14) => `<i class="tp-dot" data-k="${k}" style="width:${s}px;height:${s}px" aria-hidden="true"></i>`;
+const st = (k, word, n) => `<span class="tp-state" data-state="${k}">${dot(k === 'fresh' ? 'done' : k)}${word}${n !== undefined ? ` <b>${n}</b>` : ''}</span>`;
+const mark = t => `<span class="tp-mark" aria-hidden="true">${t[0]}</span>`;
+const seat = ({ agent = 'claude', m, e, s, sw, x }) => `<span class="wk-seat" title="이 작업의 전담 러너">${agent === 'codex' ? codex() : claude()}${model(m, e)}<span class="wk-seat-s" data-s="${s}">${{ working: '일하는 중', idle: '쉬는 중', attention: '내 답을 기다려요', error: '멈춤', parked: '잠시 쉬는 중' }[s]}</span>${sw ? `<span class="wk-seat-x" title="같은 러너 안에서 대화를 새로 시작한 횟수">교체 ${sw}</span>` : ''}${x ? `<span class="wk-seat-x" title="이 작업에 잠깐 붙은 보조 러너">+보조 ${x}</span>` : ''}</span>`;
+
+// 지금: TopicCard (TopicBoard.tsx) + SubSum/TaskGroups/RunnerLine (TopicParts.tsx)
+const runnerLine = (title, m, e, s) => `<span class="tp-runner" data-agent="claude">${claude()}<span class="tp-runner-t">${title}</span>${model(m, e)}<span class="tp-runner-s" data-status="${s}">${{ working: '일하는 중', idle: '쉬는 중', parked: '잠시 쉬는 중' }[s]}</span><button type="button" class="tp-runner-open">대화</button></span>`;
+const nowCard = ({ title, tier, chips, now, cost, sum, open, inner = '' }) => `<section class="tp-blk" ${tier ? `data-tier="${tier}"` : ''}>
+  <header class="tp-bh"><button type="button" class="tp-bname">${mark(title)}<span class="tp-bt">${title}</span>${icon('chevron_right')}</button><span class="tp-chips">${chips}</span><span class="tp-gc">${cost}</span></header>
+  <div class="tp-bb">${now ? `<p class="tp-now"><span>지금</span><em class="tp-now-t">${now}</em></p>` : ''}${inner}
+  <div class="tp-subs"><button type="button" class="tp-subsum"><span class="tp-subsum-k">하위 작업 <b>${sum.total}</b></span>${sum.bits}${icon(open ? 'expand_more' : 'chevron_right', 12)}</button>${open || ''}</div></div></section>`;
+
+// 제안: WorkCard. 머리 = 이름 · 칩 · 전담 러너 · 비용. 몸 = 지금(요청 N · 단계) · 내 차례 · 새 결과 · 요청 목록 한 줄
+const workCard = ({ title, tier, chips, seatInfo, cost, now, inner = '', reqs, open = '', ex = '' }) => `<section class="tp-blk" ${tier ? `data-tier="${tier}"` : ''}>
+  <header class="tp-bh"><button type="button" class="tp-bname">${mark(title)}<span class="tp-bt">${title}</span>${icon('chevron_right')}</button><span class="tp-chips">${chips}</span><span class="wk-right">${seat(seatInfo)}<span class="tp-gc">${cost}</span></span></header>
+  <div class="tp-bb">${now ? `<p class="tp-now"><span>지금</span><em class="tp-now-t">${now}</em></p>` : ''}${ex}${inner}
+  ${reqs ? `<div class="tp-subs"><button type="button" class="tp-subsum"><span class="tp-subsum-k">요청 <b>${reqs.total}</b></span>${reqs.bits}${icon(open ? 'expand_more' : 'chevron_right', 12)}</button>${open}</div>` : ''}</div></section>`;
+
+const qcard = ({ head, q, sum, btns }) => `<div class="tp-qcard" data-t="ask"><p class="tp-dec-head"><span class="tp-dec-tag">내 결정</span>${head || ''}</p><p class="tp-dec-q">${q}</p><p class="tp-dec-sum">${sum}</p><div class="tp-dec-acts">${btns}</div><button type="button" class="tp-fold" aria-label="접기">${icon('expand_less')}</button></div>`;
+const line = (t, tag, g, txt, w) => `<button type="button" class="tp-line" data-t="${t}"><span class="tp-line-tag">${tag}</span>${g ? `<span class="tp-line-g">${g}</span>` : ''}<span class="tp-line-t">${txt}</span><span class="tp-line-w">${w}</span>${icon('chevron_right', 12)}</button>`;
+
+const steps = list => `<ol class="wk-steps">${list.map(([s, t]) => `<li data-s="${s}">${dot(s === 'done' ? 'done' : s === 'doing' ? 'work' : 'wait', 12)}${t}</li>`).join('')}</ol>`;
+const result = ({ title, check, unv, acked, btn = true }) => `<div class="wk-res" ${acked ? 'data-acked' : ''}><p><b>${title}</b></p><p class="wk-res-k">${check !== undefined ? `<span>확인할 것 <b>${check}</b></span>` : ''}${unv ? `<span>못 한 것 <b>${unv}</b></span>` : ''}${acked ? '<span>확인함</span>' : ''}</p>${btn && !acked ? `<div class="tp-dec-acts"><button type="button" class="tp-btn">결과 보기</button><button type="button" class="tp-btn ghost">확인하고 치우기</button></div>` : ''}</div>`;
+const req = ({ n, text, when, now, done, st: s, res }) => `<div class="wk-r" ${now ? 'data-now' : ''} ${done ? 'data-done' : ''}><div class="wk-r-h"><span class="wk-r-n">요청 ${n}</span><span class="wk-r-t"><q>${text}</q></span><span class="wk-r-w">${when}</span></div>${s ? steps(s) : ''}${res ? result(res) : ''}</div>`;
+
+const S = [];
+// ---------- 1. 보드: 접힌 카드 ----------
+S.push({ id: 'board', h: '1. 보드 — 접힌 카드', p: '전체 화면. 같은 데이터(이 PC 장부의 실제 제목)를 지금과 제안으로 그렸습니다. 제안에서는 카드 머리에 전담 러너가 붙고, 아래 줄이 "하위 작업 21"이 아니라 "요청 4"입니다(같은 주제의 요청이 쌓인 수).',
+  now: [
+    nowCard({ title: '오케스트레이션 UI 재설계', chips: st('work', '진행 중', 2) + st('fresh', '새 결과', 1), cost: '$114.30', now: '입력창 단순화: 단계 3/6 · 보냄 알림 붙이기', sum: { total: 21, bits: st('work', '진행 중', 2) + st('wait', '대기', 1) + st('done', '끝남', 18) } }),
+    nowCard({ title: '공용 맥락과 캐시', tier: 'ask', chips: st('ask', '내 결정', 1), cost: '$18.70', now: '캐시 효과 통계 보강: 내 결정을 기다려요', inner: line('ask', '내 결정', '', '시작 캐시 기준을 세션 전체로 바꿀까요?', '12분'), sum: { total: 6, bits: st('wait', '대기', 1) + st('done', '끝남', 5) } }),
+  ].join(''),
+  neu: [
+    workCard({ title: '오케스트레이션 UI 재설계', chips: st('work', '진행 중') + st('fresh', '새 결과', 1), seatInfo: { m: 'Sonnet 5.5', e: 'medium', s: 'working', sw: 2 }, cost: '$114.30', now: '<span class="wk-req">요청 4</span>단계 3/6 · 보냄 알림 붙이기', reqs: { total: 4, bits: st('work', '진행 중', 1) + st('done', '끝남', 3) } }),
+    workCard({ title: '공용 맥락과 캐시', tier: 'ask', chips: st('ask', '내 결정', 1), seatInfo: { m: 'Sonnet 5.5', e: 'high', s: 'attention' }, cost: '$18.70', now: '<span class="wk-req">요청 2</span>내 결정을 기다려요', inner: line('ask', '내 결정', '', '시작 캐시 기준을 세션 전체로 바꿀까요?', '12분'), reqs: { total: 2, bits: st('wait', '대기', 1) + st('done', '끝남', 1) } }),
+    `<div class="wk-receipt">${icon('subdirectory_arrow_right', 14)}<span><b>→ 오케스트레이션 UI 재설계</b>에 이어서 · 요청 5로 받았어요</span><button type="button">잘못 갔어요</button></div>`
+  ].join(''),
+  noteNow: '하위 작업마다 러너가 따로 붙어 21개 러너가 생겼습니다(이 PC 장부: 이 주제 러너 21개, $114). 모델은 하위 작업을 펼쳐야 보입니다.',
+  noteNew: '<b>칩 "교체 2"</b>: 같은 러너 안에서 대화가 커져 새 세션으로 이어 간 횟수(러너는 그대로). <b>비용</b>은 이 작업의 전담 러너가 쓴 것. <b>영수증</b>은 보낸 말이 어느 작업의 몇 번째 요청이 됐는지 말합니다.' });
+
+// ---------- 2. 펼친 작업: 여러 요청이 쌓임 ----------
+const nowOpen = `<div class="tp-tg">
+  <div class="tp-tg-g"><h4 class="tp-tg-h" data-st="work">${dot('work')}<span>진행 중</span><b>2</b></h4><ul class="tp-tg-l">
+    <li class="tp-tr" data-st="work">${dot('work', 16)}<span class="tp-tr-body"><span class="tp-j-main"><b class="tp-j-name">입력창 단순화</b><span class="tp-j-now">단계 3/6 · 보냄 알림 붙이기</span></span><span class="tp-runners">${runnerLine('입력창 단순화', 'Sonnet 5.5', 'medium', 'working')}</span></span></li>
+    <li class="tp-tr" data-st="work">${dot('work', 16)}<span class="tp-tr-body"><span class="tp-j-main"><b class="tp-j-name">모든 행에 판단 정보</b><span class="tp-j-now">단계 5/6 · 화면 시험</span></span><span class="tp-runners">${runnerLine('모든 행에 판단 정보', 'Opus 5.5', 'high', 'working')}</span></span></li></ul></div>
+  <div class="tp-tg-g"><h4 class="tp-tg-h" data-st="wait">${dot('wait')}<span>대기</span><b>1</b></h4><ul class="tp-tg-l">
+    <li class="tp-tr" data-st="wait">${dot('wait', 16)}<span class="tp-tr-body"><span class="tp-j-main"><b class="tp-j-name">결정 카드 수정 병합</b><span class="tp-j-now">PR #525 병합 승인 기다림</span></span><span class="tp-runners">${runnerLine('결정 카드 수정 병합', 'Sonnet 5.5', 'low', 'idle')}</span></span></li></ul></div>
+  <div class="tp-tg-g tp-closed"><button type="button" class="tp-tg-fold">${dot('done')}<span>끝난 작업</span><b>18</b><em class="tp-new">새 결과 1</em><span class="tp-tg-names">시안과 다른 점 점검, 입력 영역을 시안대로, 카드와 결정을 시안대로, …</span>${icon('chevron_right', 12)}</button></div></div>`;
+const newOpen = `<div class="wk-reqs">
+  ${req({ n: 4, now: true, text: '입력 창 뒷 배경 블럭 없애고, 대화 줄은 푸시 알림처럼 잠깐만', when: '방금', st: [['done', '배경 블록 없애기'], ['done', '대화 줄 기본 숨김'], ['doing', '보냄 알림 붙이기'], ['todo', '대화 보기 버튼'], ['todo', '추천 프리셋 없애기'], ['todo', '화면 시험']] })}
+  ${req({ n: 3, done: true, text: '결과 행도 설명이 모자라다. 무엇의 결과고 뭘 확인하면 되는지', when: '2시간 전', res: { title: '모든 행에 맡긴 일·확인할 것·못 한 것이 보여요 (PR #529)', check: 3, unv: 1 } })}
+  ${req({ n: 2, done: true, text: '결정에 필요한 정보가 카드 안에 없다', when: '어제', res: { title: '결정 카드가 근거를 안에 담아요 (PR #525·#526)', acked: true } })}
+  <div class="wk-fold">${dot('done')}<span>앞선 요청</span><b>1</b><span class="tp-tg-names">시안 7차대로 화면 맞추기</span>${icon('chevron_right', 12)}</div></div>`;
+S.push({ id: 'open', h: '2. 펼친 작업 — 여러 요청이 쌓인 작업', p: '카드의 아래 줄을 누른 모습. 지금은 하위 작업이 상태별로 묶이고 줄마다 러너가 따로 있습니다. 제안은 요청이 시간순으로 쌓이고, 지금 요청만 단계가 펼쳐지며, 끝난 요청은 그 결과(확인할 것·못 한 것)를 바로 아래에 둡니다. 요청 줄에는 상태 칩도 러너도 없습니다: 일하는 것은 카드 머리의 전담 러너 하나입니다.',
+  now: nowCard({ title: '오케스트레이션 UI 재설계', chips: st('work', '진행 중', 2) + st('fresh', '새 결과', 1), cost: '$114.30', now: '입력창 단순화: 단계 3/6 · 보냄 알림 붙이기', sum: { total: 21, bits: st('work', '진행 중', 2) + st('wait', '대기', 1) + st('done', '끝남', 18) }, open: nowOpen }),
+  neu: workCard({ title: '오케스트레이션 UI 재설계', chips: st('work', '진행 중') + st('fresh', '새 결과', 1), seatInfo: { m: 'Sonnet 5.5', e: 'medium', s: 'working', sw: 2 }, cost: '$114.30', now: '<span class="wk-req">요청 4</span>단계 3/6 · 보냄 알림 붙이기', reqs: { total: 4, bits: st('work', '진행 중', 1) + st('done', '끝남', 3) }, open: newOpen }),
+  noteNow: '"결정 카드 수정 병합"처럼 앞 요청의 마무리(병합 승인)가 따로 하위 작업·러너가 됐습니다.',
+  noteNew: '요청 줄의 글은 사용자가 한 말 그대로(앞 80자). "확인하고 치우기"는 그 요청의 결과에만 걸립니다. 병합 승인 같은 마무리는 새 요청이 아니라 그 요청의 결정 카드입니다(시나리오 3).' });
+
+// ---------- 3. 결정 대기 ----------
+S.push({ id: 'ask', h: '3. 결정 대기 — 앞 요청의 결정이 남아 있는데 다음 요청이 진행 중', p: '결정 카드는 지금처럼 그 작업 카드 안에만 뜹니다. 제안에서는 그 결정이 지금 요청이 아닌 앞 요청의 것일 때만 머리에 "요청 3"이라고 붙여 어느 일의 결정인지 알립니다.',
+  now: nowCard({ title: '오케스트레이션 UI 재설계', tier: 'ask', chips: st('ask', '내 결정', 1) + st('work', '진행 중', 1), cost: '$114.30', now: '입력창 단순화: 단계 3/6 · 보냄 알림 붙이기', inner: qcard({ head: '<span class="tp-dec-job">결정 카드 수정 병합</span>', q: 'PR #525·#526 master 병합', sum: '충돌 2곳을 풀었고 시험 12개 통과. 병합하면 다음 배포에 들어가요.', btns: '<button type="button" class="tp-btn pri">병합</button><button type="button" class="tp-btn">충돌 풀고 병합</button><button type="button" class="tp-btn ghost">직접 답하기</button><button type="button" class="tp-btn ghost tp-later">나중에</button>' }), sum: { total: 21, bits: st('work', '진행 중', 1) + st('wait', '대기', 2) + st('done', '끝남', 18) } }),
+  neu: workCard({ title: '오케스트레이션 UI 재설계', tier: 'ask', chips: st('ask', '내 결정', 1) + st('work', '진행 중'), seatInfo: { m: 'Sonnet 5.5', e: 'medium', s: 'working' }, cost: '$114.30', now: '<span class="wk-req">요청 4</span>단계 3/6 · 보냄 알림 붙이기', inner: qcard({ head: '<span class="wk-of">요청 3</span><span class="tp-dec-job">결정 카드에 근거 담기</span>', q: 'PR #525·#526 master 병합', sum: '충돌 2곳을 풀었고 시험 12개 통과. 병합하면 다음 배포에 들어가요.', btns: '<button type="button" class="tp-btn pri">병합</button><button type="button" class="tp-btn">충돌 풀고 병합</button><button type="button" class="tp-btn ghost">직접 답하기</button><button type="button" class="tp-btn ghost tp-later">나중에</button>' }), reqs: { total: 4, bits: st('work', '진행 중', 1) + st('wait', '내 결정', 1) + st('done', '끝남', 2) } }),
+  noteNow: '결정이 "하위 작업" 이름 아래 붙습니다.',
+  noteNew: '러너는 하나라 요청 4를 하는 동안에도 요청 3의 병합 결정이 남을 수 있습니다. 답하면 같은 러너가 요청 4를 마친 뒤(또는 사이에) 병합합니다. 칩은 작업 단위로 한 번만 셉니다.' });
+
+// ---------- 4. 예외 ----------
+S.push({ id: 'ex', h: '4. 예외 — 전담 러너 하나와 부딪히는 경우', p: '예외가 생겨도 새 카드는 만들지 않습니다. 카드 머리의 전담 러너 칩은 그대로 두고, 그 아래에 한 줄로 무엇이 왜 다른지 적습니다. 끝나면 줄이 사라집니다.',
+  now: nowCard({ title: '아카이브 분야 확장', chips: st('work', '진행 중', 3), cost: '$22.10', now: '저장소 만들기: 단계 2/4 · 원격 저장소 연결', sum: { total: 3, bits: st('work', '진행 중', 3) }, open: `<div class="tp-tg"><div class="tp-tg-g"><h4 class="tp-tg-h">${dot('work')}<span>진행 중</span><b>3</b></h4><ul class="tp-tg-l">
+      <li class="tp-tr" data-st="work">${dot('work', 16)}<span class="tp-tr-body"><span class="tp-j-main"><b class="tp-j-name">분야 목록 정리</b><span class="tp-j-now">단계 1/3</span></span><span class="tp-runners">${runnerLine('분야 목록 정리', 'Sonnet 5.5', 'medium', 'working')}</span></span></li>
+      <li class="tp-tr" data-st="work">${dot('work', 16)}<span class="tp-tr-body"><span class="tp-j-main"><b class="tp-j-name">수집기 테스트</b><span class="tp-j-now">단계 2/3</span></span><span class="tp-runners">${runnerLine('수집기 테스트', 'Haiku 5.5', 'low', 'working')}</span></span></li>
+      <li class="tp-tr" data-st="work">${dot('work', 16)}<span class="tp-tr-body"><span class="tp-j-main"><b class="tp-j-name">저장소 만들기 (archive-site)</b><span class="tp-j-now">단계 2/4</span></span><span class="tp-runners">${runnerLine('저장소 만들기', 'Sonnet 5.5', 'medium', 'working')}</span></span></li></ul></div></div>` }),
+  neu: [
+    workCard({ title: '아카이브 분야 확장', chips: st('work', '진행 중'), seatInfo: { m: 'Sonnet 5.5', e: 'medium', s: 'working', x: 2 }, cost: '$22.10', now: '<span class="wk-req">요청 3</span>단계 1/3 · 분야 목록 정리',
+      ex: `<div class="wk-ex">${icon('call_split', 14)}<b>보조 러너 · 수집기 테스트</b>${model('Haiku 5.5', 'low')}<span>일하는 중</span><span class="wk-why">동시에: 다른 파일만 건드리는 30분짜리 일이라 전담 러너와 나눠 돌려요. 요청 3이 끝나면 닫혀요.</span></div>
+           <div class="wk-ex">${icon('folder', 14)}<b>보조 러너 · archive-site 저장소</b>${model('Sonnet 5.5', 'medium')}<span>일하는 중</span><span class="wk-why">다른 저장소: 러너는 자기 폴더만 고치므로 그 저장소에서 따로 일해요.</span></div>`, reqs: { total: 3, bits: st('work', '진행 중', 1) + st('done', '끝남', 2) } }),
+    workCard({ title: '공용 맥락과 캐시', chips: st('work', '진행 중'), seatInfo: { m: 'Sonnet 5.5', e: 'high', s: 'working', sw: 1 }, cost: '$18.70', now: '<span class="wk-req">요청 3</span>단계 1/4 · 앞 요청 결과 다시 읽기',
+      ex: `<div class="wk-ex">${icon('autorenew', 14)}<b>대화를 새로 시작했어요</b><span>310k → 새 세션 · 방금</span><span class="wk-why">대화가 커서 이어 쓰기가 새로 시작보다 비쌌어요. 러너·폴더·브랜치·선점한 파일은 그대로, 이 작업의 정리 글과 요청 1~2의 결과를 받아 이어 가요.</span></div>`, reqs: { total: 3, bits: st('work', '진행 중', 1) + st('done', '끝남', 2) } }),
+    workCard({ title: 'MoonerADE 베타 배포', tier: 'problem', chips: st('problem', '문제', 1), seatInfo: { m: 'Sonnet 5.5', e: 'medium', s: 'error' }, cost: '$3.00', now: '<span class="wk-req">요청 2</span>단계 2/5 · 노트 쓰기',
+      ex: `<div class="wk-ex" data-k="problem">${icon('key_off', 14)}<b>로그인 만료 · Claude 개인 계정</b><span>다른 계정 없음</span><span class="wk-why">허락된 다른 계정이 있으면 대화를 잃지 않고 그 계정으로 옮겨 이어 가요(칩에 계정만 바뀜). 없어서 다시 로그인을 기다려요.</span></div>`, reqs: { total: 2, bits: st('problem', '문제', 1) + st('done', '끝남', 1) } })
+  ].join(''),
+  noteNow: '동시에 돌린 일·다른 저장소 일이 모두 하위 작업 + 러너로 나란히 섭니다. 교체·계정 이동은 화면에 드러나지 않습니다.',
+  noteNew: '<b>+보조 2</b>는 머리 칩에서도 셉니다. 보조 러너는 그 요청이 끝나면 닫히고 작업의 기록에만 남습니다. 다른 에이전트로 옮겨야 할 때(한도)는 "러너가 바뀌었어요: Claude → Codex" 줄이 같은 자리에 뜹니다.' });
+
+// ---------- 5. 좁은 폭 ----------
+S.push({ id: 'narrow', h: '5. 좁은 폭 — 300px', p: '패널을 좁혔을 때. 전담 러너 칩은 제목 아래 줄로 내려가고 잘리지 않습니다.', narrow: true,
+  now: nowCard({ title: '오케스트레이션 UI 재설계', chips: st('work', '진행 중', 2) + st('fresh', '새 결과', 1), cost: '$114.30', now: '입력창 단순화: 단계 3/6 · 보냄 알림 붙이기', sum: { total: 21, bits: st('work', '진행 중', 2) + st('done', '끝남', 18) } }),
+  neu: workCard({ title: '오케스트레이션 UI 재설계', chips: st('work', '진행 중') + st('fresh', '새 결과', 1), seatInfo: { m: 'Sonnet 5.5', e: 'medium', s: 'working', sw: 2 }, cost: '$114.30', now: '<span class="wk-req">요청 4</span>단계 3/6 · 보냄 알림 붙이기', reqs: { total: 4, bits: st('work', '진행 중', 1) + st('done', '끝남', 3) }, open: `<div class="wk-reqs">${req({ n: 4, now: true, text: '입력 창 뒷 배경 블럭 없애고…', when: '방금', st: [['done', '배경 블록 없애기'], ['doing', '보냄 알림 붙이기'], ['todo', '화면 시험']] })}${req({ n: 3, done: true, text: '결과 행도 설명이 모자라다…', when: '2시간 전', res: { title: '모든 행에 맡긴 일·확인할 것이 보여요', check: 3, unv: 1 } })}</div>` }),
+  noteNow: '', noteNew: '' });
+
+// ---------- 6. 작업을 연 화면 ----------
+const tabs = (list, sel) => `<div class="tp-tabbar" style="margin-inline:0;padding-inline:0;position:static"><div class="tp-tabs" role="tablist">${list.map(([t, n]) => `<button type="button" role="tab" aria-selected="${t === sel}">${t}${n ? ` <small>${n}</small>` : ''}</button>`).join('')}</div></div>`;
+S.push({ id: 'view', h: '6. 작업을 연 화면 — 탭과 전담 러너', p: '카드 이름을 누르면 여는 화면. 탭 이름 "작업"(대주제 안의 작업 목록)이 "요청"이 되고, 위에 전담 러너 칸이 생겨 모델·에포트·세션 이력(교체, 계정 이동, 보조 러너)을 보여 줍니다. 개요(읽기 전용)·내 차례·결과물·기록은 그대로입니다.',
+  now: `<div class="tp-view" style="display:grid;gap:12px"><div class="tp-vhead"><button type="button" class="tp-back">${icon('chevron_left', 14)}전체</button>${mark('오')}<h2>오케스트레이션 UI 재설계</h2><span class="tp-gc">$114.30</span></div>${tabs([['개요'], ['내 차례', ''], ['작업', '21'], ['결과물', '19'], ['기록']], '작업')}
+    <section class="tp-sec"><h3>하위 작업 <small>상태별 묶음 · 누르면 마지막 말·모델·비용</small></h3>${nowOpen}</section></div>`,
+  neu: `<div class="tp-view" style="display:grid;gap:12px"><div class="tp-vhead"><button type="button" class="tp-back">${icon('chevron_left', 14)}전체</button>${mark('오')}<h2>오케스트레이션 UI 재설계</h2><span class="tp-gc">$114.30</span></div>
+    <div class="wk-seatbox"><h4>전담 러너</h4><div class="wk-seatrow">${seat({ m: 'Sonnet 5.5', e: 'medium', s: 'working', sw: 2 })}<span>mooner-ade · 워크트리 ade/chat-562dee19</span><button type="button" class="tp-runner-open">대화</button><button type="button" class="tp-runner-open">모델 바꾸기</button></div>
+      <ul class="wk-hist"><li><time>오늘 14:10</time><span>대화를 새로 시작 (284k → 새 세션, 정리 글·요청 1~3 결과를 받음)</span></li><li><time>오늘 11:02</time><span>모델 Opus 5.5 높음 → Sonnet 5.5 보통 (요청 4는 작은 수정이라)</span></li><li><time>어제 18:40</time><span>대화를 새로 시작 (312k → 새 세션)</span></li><li><time>어제 09:15</time><span>시작 · Opus 5.5 높음</span></li></ul></div>
+    ${tabs([['개요'], ['내 차례', ''], ['요청', '4'], ['결과물', '3'], ['기록']], '요청')}${newOpen}</div>`,
+  noteNow: '',
+  noteNew: '"모델 바꾸기"는 다음 요청부터 적용(지금 runner_set과 같음). 대화가 크면 바꾸는 순간 캐시를 새로 쓰므로 ADE가 새 세션으로 이어 가게 합니다.' });
+
+// ---------- 그리기 ----------
+document.getElementById('scenes').innerHTML = S.map(s => `<section class="pg-scene" id="${s.id}"><h2>${s.h}</h2><p>${s.p}</p>
+  <div class="pg-pair"><div class="pg-col" data-k="now"><h3><b>지금</b>대주제 &gt; 하위 작업</h3><div class="pg-frame ${s.narrow ? 'pg-narrow' : ''}">${s.now}</div>${s.noteNow ? `<p class="pg-note">${s.noteNow}</p>` : ''}</div>
+  <div class="pg-col" data-k="new"><h3><b>제안</b>작업 &gt; 요청</h3><div class="pg-frame ${s.narrow ? 'pg-narrow' : ''}">${s.neu}</div>${s.noteNew ? `<p class="pg-note">${s.noteNew}</p>` : ''}</div></div></section>`).join('');
+</script>
+</body>
+</html>
