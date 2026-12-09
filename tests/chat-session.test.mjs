@@ -14,7 +14,7 @@ import { CODEX_KEY_ENV } from '../apps/local-server/src/agent-accounts.js';
 import { listCommands } from '../apps/local-server/src/slash-commands.js';
 import { chatCapabilities, codexPermissions, createChatProtocol, sandboxOf, elicitationContent, elicitationQuestions } from '../apps/local-server/src/chat-rpc.js';
 import { chatLaunchFiles } from '../apps/local-server/src/chat-launch-files.js';
-import { contextGauge, contextReported, fromReplay, pendingAsyncQuestions } from '../apps/web/src/chat-model.ts';
+import { agentsOf, contextGauge, contextReported, fromReplay, pendingAsyncQuestions } from '../apps/web/src/chat-model.ts';
 
 test('Claude peer input is shown before its reply from either stream or transcript, once after reopen', { timeout: 20_000 }, async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-peer-'));
@@ -897,6 +897,11 @@ test('Claude: a running background subagent blocks /clear and handoff unless for
   await assert.rejects(session.reset(), /백그라운드 작업이 실행 중/);
   await assert.rejects(session.handoff(), /백그라운드 작업이 실행 중/);
   await session.stopTask('toolu_bg'); await until(() => session.state().liveTasks.length === 0);
+  await session.send('bgmissing'); await until(() => session.state().status === 'idle' && session.state().liveTasks.includes('toolu_missing'));
+  await session.stopTask('toolu_missing'); assert.deepEqual(session.state().liveTasks, []);
+  await session.send('bgsnapshot'); await until(() => session.state().status === 'idle' && session.state().liveTasks.includes('toolu_watch'));
+  assert.deepEqual(session.state().liveTasks, ['toolu_watch', 'toolu_foreground'], 'the CLI snapshot removes the missing background job and keeps foreground calls');
+  await session.handoff({ force: true });
   // The killed child's close handler skips a child already dropped: without clearing there, the task stayed "running" (no idle kill, chip kept spinning).
   await running(); await session.handoff({ force: true }); assert.deepEqual(session.state().liveTasks, []);
   await running(); await session.reset({ force: true }); assert.deepEqual(session.state().liveTasks, []);
@@ -1586,6 +1591,28 @@ test('Claude in the pty-host: a background subagent keeps running through the re
   assert.equal(stored.filter(event => event.kind === 'message' && event.id === 'sub1').length, 1, 'output made while no server read it arrives once');
   assert.deepEqual(next.state().tokens, { input: 3, output: 19, cacheRead: 0, cacheCreate: 0 });
   assert.equal(next.state().costUsd, 0.02);
+});
+
+test('Claude in the pty-host: reopening a chat reconciles its background shells and ignores late frames of the previous run', { timeout: 30_000 }, async t => {
+  const fake = fileURLToPath(new URL('./fixtures/fake-claude-control.mjs', import.meta.url));
+  const ctx = await hostedChat(t, { executable: process.execPath, executableArgs: [fake] });
+  await ctx.session.send('bgrestart');
+  await until(() => ctx.session.state().status === 'idle' && ctx.session.state().liveTasks.length === 2);
+  const next = await ctx.restart();
+  assert.deepEqual(next.state().liveTasks, ['toolu_gone', 'toolu_watch'], 'the host restored the last live state');
+  await next.send('bgrestore');
+  await until(() => next.state().status === 'idle');
+  assert.deepEqual(next.state().liveTasks, ['toolu_watch'], 'the snapshot removed only the missing shell');
+  const jobs = () => {
+    const view = fromReplay(next.replay());
+    return agentsOf(view.items, view.results, view.tasks, false, next.state().liveTasks).map(job => [job.id, job.status]);
+  };
+  assert.deepEqual(jobs(), [['toolu_gone', 'stopped'], ['toolu_watch', 'running']]);
+  assert.ok(!next.replay().events.some(event => event.kind === 'task' && event.phase === 'end' && event.toolUseId === 'toolu_watch'), 'late frames do not end the new run');
+  await next.send('bgfinish');
+  await until(() => next.state().status === 'idle');
+  assert.deepEqual(next.state().liveTasks, []);
+  assert.deepEqual(jobs(), [['toolu_gone', 'stopped'], ['toolu_watch', 'done']]);
 });
 
 for (const agent of ['codex', 'cursor']) {
