@@ -2310,8 +2310,8 @@ dialog.image-gallery { --image-gutter: clamp(54px, 9vw, 76px); }
 /* A before/after pair (ChatCompare.tsx). The sides stack when the chat column is narrow. */
 .ba { container-type: inline-size; display: grid; gap: 10px; width: 100%; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--raised); }
 /* The head row is as tall as its text (20px), so the title sits the same distance from the top and the left edge of the card. */
-.ba-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ba-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: .92em; line-height: 20px; }
+.ba-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.ba-title { flex: 1 1 7em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: .92em; line-height: 20px; }
 .ba-modes { display: inline-flex; gap: 2px; flex: none; margin-left: auto; padding: 0; border-radius: 7px; background: var(--input); }
 .ba-modes button { padding: 0 9px; border: 0; border-radius: 6px; color: var(--muted); font-size: 11.5px; line-height: 20px; }
 .ba-modes button[aria-pressed=true] { color: var(--fg); background: var(--selected); }
