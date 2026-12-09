@@ -948,6 +948,13 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
         });
         return;
       }
+      // A restart without an update: only the built-in ADE control plugin (its agents), outside the plugin API's frozen request list.
+      if (message.action === 'app/restart' && host.id === 'ade-control' && host.item.builtin) {
+        appActions(message.action, {}, { pluginId: host.id, apiVersion: host.contract.version }).then(
+          value => reply({ op: 'api-result', id: message.id, ok: true, value: value ?? null }),
+          error => reply({ op: 'api-result', id: message.id, ok: false, error: { code: typeof error?.code === 'string' ? error.code : 'FAILED', message: String(error?.message ?? error).slice(0, 300) } }));
+        return;
+      }
       if (APP_ACTIONS.has(message.action)) {
         const input = host.contract.workspace?.request?.(message.action, message.input ?? {});
         if (!input) return reply({ op: 'api-result', id: message.id, ok: false, error: { code: 'INVALID_INPUT', message: '잘못된 요청입니다.' } });

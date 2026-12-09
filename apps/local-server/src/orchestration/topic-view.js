@@ -3,7 +3,7 @@
 // session and ADE (a closeout folds into it), the user only reads it. The screen puts the board's tasks, runners, reports and their pictures under each topic itself (the board
 // and `orch/report` carry them), and keeps the cover the user picks; the record is what only the topic's files know.
 //   TopicRecord = { id, title, version, updatedAt?, updatedBy?: 'ade' | 'orchestrator' | 'user', understanding: Markdown, taskIds, pending, versions, details }
-//     understanding  `# title`, free lines (the first is the one-line definition), then `## Decided`, `## Learned`, `## Pitfalls`, `## Open`, `## Touched` as bullet lists ('' before the first fold)
+//     understanding  `# title`, free lines (the first is the one-line definition), then `## Decided`, `## Learned`, `## Pitfalls`, `## Open`, `## Next` (the order the orchestrator set), `## Touched` as bullet lists ('' before the first fold)
 //     taskIds        the tasks of the board that belong to the topic (the topic of a task is also `topicId` on the task itself)
 //     pending        closeouts of finished sessions that are not folded into the understanding yet
 //     versions       { version, at, by }[] newest first, the current one included ('' for `by` where it was not kept)

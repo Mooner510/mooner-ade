@@ -349,14 +349,36 @@ test('what a window says about an event: who, what, and which sound', () => {
   for (const bad of [null, {}, { kind: 'spend', orchId: 'o', title: 't' }, { kind: 'needs', title: 't' }]) assert.equal(isOrchEvent(bad), false);
 });
 
-test('the cards are the chat\'s own, and each kind of notification has its switch', async () => {
+test('the cards are decision cards inside their topic\'s card, and each kind of notification has its switch', async () => {
   const read = file => fs.readFile(new URL(`../apps/web/src/${file}`, import.meta.url), 'utf8');
-  const inbox = await read('orchestration/Inbox.tsx'), shell = await read('main.tsx'), view = await read('orchestration/OrchestrationView.tsx');
-  assert.match(inbox, /import \{ ApprovalCard, CwdContext \} from '\.\.\/ChatPane'/);
-  assert.match(inbox, /import \{ QuestionCard \} from '\.\.\/QuestionCard'/);
-  assert.match(inbox, /api\('chat\/approve', \{ \.\.\.to, requestId: key/, 'an approval is answered in the runner\'s own chat');
+  const decisions = await read('orchestration/Decisions.tsx'), board = await read('orchestration/TopicBoard.tsx'), shell = await read('main.tsx'), view = await read('orchestration/OrchestrationView.tsx');
+  assert.match(decisions, /api\('chat\/approve', \{ projectId: approval\.runner\.projectId, id: approval\.runner\.chatId, requestId: key/, 'an approval is answered in the runner\'s own chat');
+  assert.match(decisions, /api\('orch\/ask\/answer', \{ id: orch\.id, ask: ask\.id, answer: value \}\)/, 'a choice answers in one click');
   assert.match(view, /useInbox\(current, state, report\)/, 'the screen reads the cards once and every card list shares them');
-  assert.match(await read('orchestration/TopicBoard.tsx'), /<NeedList orch=\{orch\} inbox=\{inbox\}/, 'a topic\'s card shows its questions where they are asked');
+  assert.match(board, /<TurnList \{\.\.\.deck\} turns=\{topic\.turns\}/, 'a topic\'s card shows its decisions inside it');
+  assert.doesNotMatch(board, /오케스트레이터가 묻는 것/, 'no section of its own for the orchestrator\'s questions');
   assert.match(shell, /if \(!settings\.orchestration\.notify\[event\.kind\]\) return;/);
   assert.match(shell, /if \(!orchHere\) return;\n    return onOrchEvent/, 'wherever the mode is offered (a remote device too, docs/ORCHESTRATOR.md "원격과 폰")');
+});
+
+test('a question is a one-line title with its detail in fields: a long title is refused, links and the task it is about are kept', async t => {
+  const r = await rig(t);
+  await assert.rejects(r.call('ask_user', { question: '가'.repeat(81) }), { code: 'INVALID_INPUT' }, 'a title is one line, not a sentence with reasons');
+  await assert.rejects(r.call('ask_user', { question: '시작 메시지 순서', summary: '나'.repeat(141) }), { code: 'INVALID_INPUT' });
+  await assert.rejects(r.call('ask_user', { question: '시작 메시지 순서', links: [{ label: '나쁜 주소', url: 'javascript:alert(1)' }] }), { code: 'INVALID_INPUT' }, 'only https pages');
+  await assert.rejects(r.call('ask_user', { question: '시작 메시지 순서', links: [{ label: '아무 데도 아님' }] }), { code: 'INVALID_INPUT' });
+  const made = await r.call('ask_user', {
+    question: '시작 메시지 순서 바꾸기', summary: '캐시 적중이 56%에서 오를 수 있어요', facts: [{ label: '지금', value: '56%' }],
+    links: [{ label: '참고 글', url: 'https://example.com/a' }], options: [{ label: '바꾸기', description: '공통 부분을 앞으로', recommended: true }, { label: '그대로', description: '지금 순서 유지' }], detail: '## 배경\n길게 쓰는 곳'
+  });
+  const [card] = (await r.route('orch/inbox', { id: r.entry.id })).asks;
+  assert.equal(card.id, made.ask);
+  assert.equal(card.question, '시작 메시지 순서 바꾸기');
+  assert.equal(card.summary, '캐시 적중이 56%에서 오를 수 있어요');
+  assert.deepEqual(card.facts, [{ label: '지금', value: '56%' }]);
+  assert.deepEqual(card.links, [{ label: '참고 글', url: 'https://example.com/a' }]);
+  assert.equal(card.options[0].recommended, true);
+  // Free words are an answer to a question with choices too.
+  await r.route('orch/ask/answer', { id: r.entry.id, ask: made.ask, answer: ['둘 다 말고 앞부분만 줄이기'] });
+  assert.match(r.orchChat.sent.at(-1).text, /둘 다 말고 앞부분만 줄이기$/);
 });

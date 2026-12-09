@@ -26,9 +26,10 @@ import { mediaTypes } from '../project-files.js';
 import { appUrl } from './app-frame.js';
 import { pick } from './ledger.js';
 import { defineTool } from './tools.js';
+import { RICH, line, links as richLinks } from './rich.js';
 
-export const REPORTS = { kept: 200, blocks: 40, perCall: 12, text: 20_000, ui: 20_000, html: 60_000, metrics: 12, mediaBytes: 64 * 1024 * 1024, diffBytes: 400_000 };
-export const BLOCK_TYPES = ['text', 'media', 'ui', 'html', 'app', 'diff', 'metrics'];
+export const REPORTS = { kept: 200, blocks: 40, perCall: 12, text: 20_000, plain: 1500, verdict: 120, fold: 40, ui: 20_000, html: 60_000, metrics: 12, mediaBytes: 64 * 1024 * 1024, diffBytes: 400_000 };
+export const BLOCK_TYPES = ['text', 'media', 'ui', 'html', 'app', 'diff', 'metrics', 'link'];
 const TONES = ['ok', 'warn', 'err', 'info'], CLOSED = ['done', 'failed', 'cancelled'];
 // A report's files are named by ADE alone: twelve hex digits and the type of what was copied, or `.a.txt`/`.b.txt` for the two sides of a diff.
 const ASSET = /^[a-f0-9]{12}(?:\.[ab]\.txt|\.[a-z0-9]{2,5})$/, REPORT_ID = /^[\w-]{1,64}$/, REF = /^[A-Za-z0-9_][\w./~^@{}-]{0,199}$/;
@@ -88,8 +89,17 @@ export function createReports({ store, host, now = Date.now, newId = randomUUID 
 
   // One block as it is kept. Files it names are copied into `ctx.assets` (their names are noted in `ctx.made`, so a failed call leaves nothing behind).
   async function make(input, ctx) {
+    const block = await makeOne(input, ctx), fold = optional(input.fold, 'fold', REPORTS.fold);
+    if (block.type === 'text' && !fold && block.text.length > REPORTS.plain) throw fault('INVALID_INPUT', `A text block outside a fold is at most ${REPORTS.plain} characters (yours has ${block.text.length}). What the user reads first is short; the grounds and the process go in a fold: give each of their blocks "fold": "a few words of what is inside" (blocks that follow one another with the same fold open together).`);
+    return fold ? { ...block, fold } : block;
+  }
+  async function makeOne(input, ctx) {
     if (!input || typeof input !== 'object' || Array.isArray(input) || !BLOCK_TYPES.includes(input.type)) throw fault('INVALID_INPUT', `A block is an object with a "type": ${BLOCK_TYPES.join(', ')}.`);
     switch (input.type) {
+      case 'link': {
+        const [target] = richLinks([{ label: input.label, ...(input.url !== undefined && { url: input.url }), ...(input.report !== undefined && { report: input.report }), ...(input.task !== undefined && { task: input.task }) }], 'link'), note = optional(input.note, 'note', 120);
+        return { type: 'link', ...target, ...(note && { note }) };
+      }
       case 'text': return { type: 'text', text: body(input.text, 'text', REPORTS.text) };
       case 'html': return { type: 'html', html: body(input.html, 'html', REPORTS.html) };
       case 'ui': {
@@ -173,7 +183,9 @@ export function createReports({ store, host, now = Date.now, newId = randomUUID 
     catch (error) { await Promise.all(ctx.made.map(name => fs.rm(path.join(ctx.assets, name), { force: true }))); throw error; }
     return blocks;
   }
-  const headOf = report => ({ id: report.id, taskId: report.taskId, title: report.title, by: report.by, createdAt: report.createdAt, updatedAt: report.updatedAt, blocks: report.blocks.length });
+  // The report's one line of result: given, else the first sentence of its first text block (Markdown marks left out).
+  const verdictOf = report => report.verdict ?? (() => { const first = report.blocks.find(block => block.type === 'text'); const text = (first?.text ?? '').replace(/[*_`#>|-]/g, ' ').replace(/\s+/g, ' ').trim(); const cut = text.search(/[.。!?]\s/); return flat(cut > 20 ? text.slice(0, cut + 1) : text, 100) || undefined; })();
+  const headOf = report => ({ id: report.id, taskId: report.taskId, title: report.title, ...(verdictOf(report) && { verdict: verdictOf(report) }), by: report.by, createdAt: report.createdAt, updatedAt: report.updatedAt, blocks: report.blocks.length });
   // The report's line in the ledger, and its place on its task. Reports of tasks that are gone go with them; beyond the cap the oldest of closed tasks go.
   async function record(orchId, report, patchRunner) {
     const gone = await store.mutate(orchId, draft => {
@@ -201,7 +213,7 @@ export function createReports({ store, host, now = Date.now, newId = randomUUID 
       if (args.task_id === undefined) throw fault('INVALID_INPUT', 'A report belongs to a task: name it with "task_id" (make one with task_upsert first).');
       const task = pick(ledger.tasks, args.task_id, 'task'), old = args.report === undefined ? null : await load(caller.orch, pick(ledger.reports ?? [], args.report, 'report').id);
       const id = old?.id ?? newId(), blocks = await build(caller, id, args.blocks, REPORTS.blocks);
-      const report = { id, orchId: caller.orch, taskId: task.id, title, by: old?.by ?? { kind: 'orchestrator' }, createdAt: old?.createdAt ?? now(), updatedAt: now(), blocks };
+      const verdict = args.verdict === undefined ? old?.verdict : line(args.verdict, 'verdict', REPORTS.verdict, 'the report'), report = { id, orchId: caller.orch, taskId: task.id, title, ...(verdict && { verdict }), by: old?.by ?? { kind: 'orchestrator' }, createdAt: old?.createdAt ?? now(), updatedAt: now(), blocks };
       await save(caller.orch, report);
       if (old) { const kept = new Set(assetsOf(report)); await Promise.all(assetsOf(old).filter(name => !kept.has(name)).map(name => fs.rm(path.join(folder(caller.orch, id), 'assets', name), { force: true }))); }
       await record(caller.orch, report);
@@ -218,11 +230,11 @@ export function createReports({ store, host, now = Date.now, newId = randomUUID 
       const list = args.blocks ?? (args.block === undefined ? undefined : [args.block]);
       if (old && Array.isArray(list) && old.blocks.length + list.length > REPORTS.blocks) throw fault('REPORT_LIMIT', `A report holds ${REPORTS.blocks} blocks and yours has ${old.blocks.length}. Keep what matters.`, 409);
       const id = old?.id ?? newId(), blocks = await build(caller, id, list, REPORTS.perCall), title = optional(args.title, 'title', 120);
-      const report = { id, orchId: caller.orch, taskId: runner.taskId, title: title ?? old?.title ?? flat(runner.title, 120), by: { kind: 'runner', id: runner.id, title: runner.title }, createdAt: old?.createdAt ?? now(), updatedAt: now(), blocks: [...(old?.blocks ?? []), ...blocks] };
+      const verdict = args.verdict === undefined ? old?.verdict : line(args.verdict, 'verdict', REPORTS.verdict, 'the report'), report = { id, orchId: caller.orch, taskId: runner.taskId, title: title ?? old?.title ?? flat(runner.title, 120), ...(verdict && { verdict }), by: { kind: 'runner', id: runner.id, title: runner.title }, createdAt: old?.createdAt ?? now(), updatedAt: now(), blocks: [...(old?.blocks ?? []), ...blocks] };
       await save(caller.orch, report);
       await record(caller.orch, report, draft => { const item = draft.runners.find(found => found.id === runner.id); if (item) item.reportId = id; });
       host.changed();
-      return { report: id, blocks: report.blocks.length, note: 'The user sees it on the board now. Do not repeat it in a message.' };
+      return { report: id, blocks: report.blocks.length, added: blocks.length === 1 ? String(report.blocks.length) : `${report.blocks.length - blocks.length + 1}-${report.blocks.length}`, note: 'The user sees it on the board now. Do not repeat it in a message.' };
     }),
     heads,
     // What the window draws.
@@ -248,13 +260,14 @@ export function createReports({ store, host, now = Date.now, newId = randomUUID 
   };
 
   const text = { type: 'string' };
-  const blockSchema = { type: 'object', properties: { type: { type: 'string', enum: BLOCK_TYPES }, text, path: text, url: text, alt: text, title: text, html: text, spec: {}, items: { type: 'array', items: { type: 'object' } }, base: text, head: text, before: text, after: text, runner: text }, required: ['type'] };
-  const BLOCKS = `Blocks, each { type, ... }: "text" { text } Markdown, a few lines; "media" { path, alt } a picture or video file (png, jpg, gif, webp, avif, mp4, webm) of the working folder or of $ADE_MEDIA_DIR, copied into the report (or { url } for an https address); "ui" { spec } the JSON array of a \`\`\`ui fence (stats, chart, steps); "html" { html } one self-contained fragment as in an \`\`\`ade-ui fence, for something the user can try; "app" { url, title } an app that is running on this computer (http://localhost:PORT/...), shown live while it runs; "diff" { path, base, head } what changed in a file, read now and kept (base defaults to HEAD, head to the file as it is on disk; for a change already committed use base "HEAD~1", head "HEAD"; without Git give "before" and "after" texts); "metrics" { items: [{ label, value, sub, tone }] } numbers, tone one of ${TONES.join(', ')}.`;
+  const blockSchema = { type: 'object', properties: { type: { type: 'string', enum: BLOCK_TYPES }, text, path: text, url: text, alt: text, title: text, html: text, spec: {}, items: { type: 'array', items: { type: 'object' } }, base: text, head: text, before: text, after: text, runner: text, label: text, report: text, task: text, note: text, fold: text }, required: ['type'] };
+  const BLOCKS = `Blocks, each { type, ... }: "text" { text } Markdown, a few lines (up to ${REPORTS.plain} characters unless it is in a fold); "media" { path, alt } a picture or video file (png, jpg, gif, webp, avif, mp4, webm) of the working folder or of $ADE_MEDIA_DIR, copied into the report (or { url } for an https address); "ui" { spec } the JSON array of a \`\`\`ui fence (stats, chart, steps); "html" { html } one self-contained fragment as in an \`\`\`ade-ui fence, for something the user can try; "app" { url, title } an app that is running on this computer (http://localhost:PORT/...), shown live while it runs; "diff" { path, base, head } what changed in a file, read now and kept (base defaults to HEAD, head to the file as it is on disk; for a change already committed use base "HEAD~1", head "HEAD"; without Git give "before" and "after" texts); "metrics" { items: [{ label, value, sub, tone }] } numbers, tone one of ${TONES.join(', ')}; "link" { label, url | report | task, note? } a chip that opens an https page, another report or a task: link instead of writing an address or "see the report". Any block may carry "fold": "a few words": blocks that follow one another with the same fold are folded behind one line the user opens, so the grounds, the process and the long text go there and what the user must see stays on top. The report's first block is its conclusion.`;
   // What a block that is not text comes to in report_read: its kind and where it is (its number and, for a file, its name), not its content.
   const outline = (block, number) => {
     const head = { number, type: block.type };
     switch (block.type) {
       case 'media': return { ...head, kind: block.kind, ...(block.name && { name: block.name }), ...(block.url && { url: block.url }), ...(block.alt && { alt: block.alt }) };
+      case 'link': return { ...head, label: block.label, ...(block.url && { url: block.url }), ...(block.report && { report: block.report }), ...(block.task && { task: block.task }) };
       case 'diff': return { ...head, path: block.path, added: block.added, removed: block.removed };
       case 'app': return { ...head, url: block.url, ...(block.title && { title: block.title }) };
       case 'metrics': return { ...head, items: block.items };
@@ -290,12 +303,12 @@ export function createReports({ store, host, now = Date.now, newId = randomUUID 
       return { report: id, task: taskId, title, by, total_blocks: blocks.length, blocks: page, ...(next < blocks.length && { next_after_block: next }) };
     } });
   defineTool({ name: 'report_publish', roles: ['orchestrator'],
-    description: `Publish a report on a task: what the user looks at instead of reading this chat. task_id (required): the task; title: a few words; blocks: up to ${REPORTS.blocks}, in the order the user should see them, evidence first and a summary of a few lines. report: the id of a report to replace instead of making a new one. A runner's own blocks (report_block) are already on the board: publish only what adds to them, such as the result across runners. ${BLOCKS} You have no project folder: for a media or diff block name the runner whose folder holds the file ("runner": its id).`,
-    inputSchema: { type: 'object', properties: { task_id: text, title: text, report: text, blocks: { type: 'array', items: blockSchema } }, required: ['task_id', 'title', 'blocks'], additionalProperties: false },
+    description: `Publish a report on a task: what the user looks at instead of reading this chat. task_id (required): the task; title: a few words; blocks: up to ${REPORTS.blocks}, in the order the user should see them: the conclusion first (and verdict: its one line, up to ${REPORTS.verdict} characters, shown in the list next to the title), then the evidence; the grounds and the process in folds. report: the id of a report to replace instead of making a new one. A runner's own blocks (report_block) are already on the board: publish only what adds to them, such as the result across runners. ${BLOCKS} You have no project folder: for a media or diff block name the runner whose folder holds the file ("runner": its id).`,
+    inputSchema: { type: 'object', properties: { task_id: text, title: text, verdict: text, report: text, blocks: { type: 'array', items: blockSchema } }, required: ['task_id', 'title', 'blocks'], additionalProperties: false },
     run: (caller, args) => api.publish(caller, args) });
   defineTool({ name: 'report_block', roles: ['runner'],
-    description: `Add blocks to the report of your task: the user sees them on the board at once, without your orchestrator in between. Show the result instead of describing it, as you go: a screenshot or a recording of it working, something to try, the running app, numbers, the diff, then a summary of a few lines. blocks: 1 to ${REPORTS.perCall} per call (a report holds ${REPORTS.blocks}); title: a few words for the report (first call). ${BLOCKS}`,
-    inputSchema: { type: 'object', properties: { title: text, blocks: { type: 'array', items: blockSchema } }, required: ['blocks'], additionalProperties: false },
+    description: `Add blocks to the report of your task: the user sees them on the board at once, without your orchestrator in between. Show the result instead of describing it, as you go: a screenshot or a recording of it working, something to try, the running app, numbers, the diff, with the conclusion as the first block and the grounds in folds. blocks: 1 to ${REPORTS.perCall} per call (a report holds ${REPORTS.blocks}); title: a few words for the report (first call); verdict: the report's result in one line of up to ${REPORTS.verdict} characters, shown in the list. The answer names the number of each block you added: a card can show those blocks (ask_user evidence). ${BLOCKS}`,
+    inputSchema: { type: 'object', properties: { title: text, verdict: text, blocks: { type: 'array', items: blockSchema } }, required: ['blocks'], additionalProperties: false },
     run: (caller, args) => api.append(caller, args) });
   return api;
 }
