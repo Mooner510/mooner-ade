@@ -14,7 +14,7 @@ import { TurnCard, TurnList, useFolds, type Folds } from './Decisions';
 import { QueueList, SpendStops } from './QueueList';
 import { Now, ResultLog, SeatChip, StepSection, SwapNote, TopicChips, TopicMark, WorkBar, topicTint } from './TopicParts';
 import type { LaterApi, useSeen } from './topics-data';
-import { isTidy, resultLine, resultsOf, seatOf, seatTask, stepsOf, workAt, type Topic, type Turn } from './topics';
+import { isTidy, resultLine, resultsOf, roundOf, seatOf, seatTask, stepsOf, workAt, type Topic, type Turn } from './topics';
 import { retryBoard, type Board, type Orchestrator } from './store';
 import { markEverythingRead, unreadCounts, useReadMap } from './report-read';
 
@@ -28,7 +28,7 @@ type CardProps = Deck & { topic: Topic; folds: Folds; onOpen(id: string, tab?: s
 const TopicCard = memo(function TopicCard({ topic, folds, onOpen, ...deck }: CardProps) {
   const [subs, setSubs] = useState(false), now = nowOf(topic), first = topic.turns.find(turn => !turn.later), seat = seatOf(topic);
   // One piece of work: one list of steps and its results in time order (the new ones are turns above, opened in place; the checked ones a line each below).
-  const steps = stepsOf(topic), at = workAt(steps), results = resultsOf(topic), fresh = new Set(topic.fresh.map(task => task.id)), checked = results.filter(result => result.past || !fresh.has(result.task.id));
+  const steps = stepsOf(topic), at = workAt(roundOf(steps)), results = resultsOf(topic), fresh = new Set(topic.fresh.map(task => task.id)), checked = results.filter(result => result.past || !fresh.has(result.task.id));
   return <section className="tp-blk" {...topicTint(topic)} data-flip={topic.id} data-tier={first ? first.t : undefined} aria-label={topic.title}>
     <header className="tp-bh">
       <button type="button" className="tp-bname" onClick={() => onOpen(topic.id)} title="작업 열기"><span className="tp-bt">{topic.title}</span></button>
@@ -40,7 +40,7 @@ const TopicCard = memo(function TopicCard({ topic, folds, onOpen, ...deck }: Car
       <TurnList {...deck} turns={topic.turns} folds={folds} />
       <Now topic={topic} line={now} />
       <SwapNote runner={seat} />
-      {(at.total > 0 || checked.length > 0) && <div className="tp-subs"><WorkBar done={at.now?.at ?? at.done} total={at.total} results={checked.length} open={subs} onClick={() => setSubs(value => !value)} />
+      {(at.total > 0 || checked.length > 0) && <div className="tp-subs"><WorkBar total={at.total} results={checked.length} open={subs} onClick={() => setSubs(value => !value)} />
         {subs && <div className="wk-open"><ResultLog results={checked} line={result => resultLine(deck.board, result)} render={(result, fold) => <TurnCard {...deck} turn={{ key: `h:${result.key}`, t: 'review', topicId: topic.id, task: result.task, later: false, done: true, past: result.past, ...(result.asked && { asked: result.asked }) }} onFold={fold} />} /><StepSection steps={steps} folded /></div>}</div>}
     </div>
   </section>;
