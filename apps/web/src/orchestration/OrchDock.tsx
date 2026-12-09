@@ -41,16 +41,17 @@ type RunProps = { orch: Orchestrator; board: Board | null; topics: Topic[]; asks
 export const RunChip = memo(function RunChip({ orch, board, topics, asks, max, active, onOpen }: RunProps) {
   const counts = runnerCounts(board, max), need = asks, usage = useOrchUsage(orch.id, active);
   const first = topics.find(topic => topic.asks > 0);
-  const chip = <>{need ? <><i className="orch-sdot ask" aria-hidden="true" /><b>내 결정 {asks}</b></> : <><i className="orch-sdot work" aria-hidden="true" /><span>{counts.working ? '진행 중' : '쉬는 중'}</span></>}<span className="orch-chip-sub">러너 {counts.live}/{max}</span></>;
-  return <PopChip title="러너" width={340} className="orch-chip-run" label={`러너 ${counts.live}/${max}${need ? `, 확인 필요 ${need}` : ''}, 자세히`} chip={chip}>{() => {
+  const chip = <>{need ? <><i className="orch-sdot ask" aria-hidden="true" /><b>내 결정 {asks}</b></> : <><i className="orch-sdot work" aria-hidden="true" /><span>{counts.working ? '진행 중' : '쉬는 중'}</span></>}<span className="orch-chip-sub">러너 {counts.working}/{max}</span></>;
+  return <PopChip title="러너" width={340} className="orch-chip-run" label={`일하는 러너 ${counts.working}/${max}${need ? `, 확인 필요 ${need}` : ''}, 자세히`} chip={chip}>{() => {
     const accounts = usage?.accounts ?? [], use = accountUse(accounts, board), shown = accounts.filter(account => accountRunners(use, account) > 0);
     return <>
       <ul className="orch-kv">
-        <li><span>러너 동시 실행</span><b>{counts.live} / {max}</b></li>
-        <li><span>일하는 중</span><b>{counts.working}</b></li>
+        <li><span>일하는 중</span><b>{counts.working} / {max}</b></li>
         <li><span>내 결정을 기다림</span><b>{counts.asking}</b></li>
+        <li><span>대기 중</span><b>{counts.waiting}</b></li>
         <li><span className={need ? 'orch-warn' : undefined}>확인 필요</span><b>{need}</b></li>
       </ul>
+      {counts.held >= max && counts.working < max && <p className="orch-pop-note">대기 중인 러너도 한 자리씩 차지해서 새 러너는 자리가 날 때까지 기다려요. 일이 끝난 러너를 쉬게 하면 자리가 나요.</p>}
       {shown.length > 0 && <><h4 className="orch-pop-h">계정별 러너</h4><ul className="orch-kv">{shown.map(account => <li key={`${account.agent}:${account.account}`}><span>{account.name}</span><b>{accountRunners(use, account)}</b></li>)}</ul></>}
       {first && <button type="button" className="secondary orch-pop-go" onClick={event => { (event.currentTarget.closest('[popover]') as HTMLElement | null)?.hidePopover(); onOpen(first.id, 'turn'); }}>내 결정 보기</button>}
     </>;
