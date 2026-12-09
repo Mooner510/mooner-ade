@@ -251,15 +251,14 @@ test('답이나 글을 받은 오케스트레이터가 아직 처리 중이면 �
   assert.deepEqual(topics.flatMap(topic => topic.fresh.map(item => item.id)), ['b'], '처리 중인 일은 새 결과가 아니다');
 });
 
-test('finished steps of a closed task whose result the user checked are seen: out of the counts, still in the list', () => {
+test('finished steps are seen at once: out of the counts and the list, kept in the data; only what is left shows', () => {
   const task = (id, over) => ({ id, title: id, status: 'done', steps: [], runnerIds: [], reportIds: [], createdAt: 1, updatedAt: 1, ...over });
   const old = task('a', { createdAt: 1, steps: Array.from({ length: 50 }, (_, i) => ({ text: `옛 ${i}`, state: i % 7 ? 'done' : 'skipped' })) });
   const unread = task('c', { createdAt: 2, steps: [{ text: '새로 끝남', state: 'done' }] });
   const open = task('b', { createdAt: 3, status: 'active', steps: [{ text: '옛 끝남', state: 'done' }, { text: '지금', state: 'doing' }, { text: '다음', state: 'todo' }] });
-  const topic = { subs: [{ task: old }, { task: unread }, { task: open }], fresh: [unread] };
-  const steps = stepsOf(topic);
+  const steps = stepsOf({ subs: [{ task: old }, { task: unread }, { task: open }], fresh: [unread] });
   assert.equal(steps.length, 54, 'nothing is dropped');
-  assert.equal(steps.filter(step => step.seen).length, 50, 'only the checked closed task');
-  assert.deepEqual(roundOf(steps).map(step => step.text), ['새로 끝남', '옛 끝남', '지금', '다음']);
-  assert.deepEqual(workAt(roundOf(steps)), { now: { at: 3, total: 4, text: '지금' }, done: 2, total: 4 });
+  assert.equal(steps.filter(step => step.seen).length, 52, 'every done or skipped step, checked result or not');
+  assert.deepEqual(roundOf(steps).map(step => step.text), ['지금', '다음']);
+  assert.deepEqual(workAt(roundOf(steps)), { now: { at: 1, total: 2, text: '지금' }, done: 0, total: 2 });
 });

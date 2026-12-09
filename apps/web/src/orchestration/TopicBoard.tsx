@@ -40,7 +40,7 @@ const TopicCard = memo(function TopicCard({ topic, folds, onOpen, ...deck }: Car
       <TurnList {...deck} turns={topic.turns} folds={folds} />
       <Now topic={topic} line={now} />
       <SwapNote runner={seat} />
-      {(at.total > 0 || checked.length > 0) && <div className="tp-subs"><WorkBar done={at.now?.at ?? at.done} total={at.total} results={checked.length} open={subs} onClick={() => setSubs(value => !value)} />
+      {(at.total > 0 || checked.length > 0) && <div className="tp-subs"><WorkBar total={at.total} results={checked.length} open={subs} onClick={() => setSubs(value => !value)} />
         {subs && <div className="wk-open"><ResultLog results={checked} line={result => resultLine(deck.board, result)} render={(result, fold) => <TurnCard {...deck} turn={{ key: `h:${result.key}`, t: 'review', topicId: topic.id, task: result.task, later: false, done: true, past: result.past, ...(result.asked && { asked: result.asked }) }} onFold={fold} />} /><StepSection steps={steps} folded /></div>}</div>}
     </div>
   </section>;
