@@ -36,7 +36,11 @@ export const markRead = (orchId: string, head: ReportHead) => { const reports = 
 export const markAllRead = (orchId: string, heads: ReportHead[]) => { const reports = heads.map(head => head.id); send(orchId, { reports }, readNow(orchId, reports, [])); };
 // A finished task the user opened: its "새로 끝남" mark goes, and so does its place among the new results.
 export const markTaskSeen = (orchId: string, task: OrchTask) => markTasksSeen(orchId, [task.id]);
-export const markTasksSeen = (orchId: string, tasks: string[]) => send(orchId, { tasks }, readNow(orchId, [], tasks));
+// The server reads the reports of a checked result too (seen.js markSeen), so they are marked here at once as well.
+export const markTasksSeen = (orchId: string, tasks: string[]) => {
+  const heads = boardOf(orchId)?.reports.filter(head => tasks.includes(head.taskId)).map(head => head.id) ?? [];
+  send(orchId, { tasks }, readNow(orchId, heads, tasks));
+};
 // A checked result put back among the new ones.
 export const markTaskUnseen = (orchId: string, task: string) => send(orchId, { unseen: [task] }, new Map([[task, true]]));
 // Every unread report and finished task of the orchestrator at once, without opening them one by one.

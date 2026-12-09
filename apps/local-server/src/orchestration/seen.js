@@ -25,6 +25,9 @@ export function markSeen(ledger, seen, { reports = [], tasks = [], unseen = [], 
   const next = { since: seen.since, reports: keep(seen.reports, heads), tasks: keep(seen.tasks, closed) };
   for (const id of pickReports) if (heads.has(id)) next.reports[id] = heads.get(id);
   for (const id of pickTasks) if (closed.get(id)) next.tasks[id] = closed.get(id);
+  // A result the user checked has had its reports looked at: the card shows the report's conclusion, so checking it is reading it. Without this the row's
+  // count kept the reports of every checked result for good (nothing on the board was left to open and clear them).
+  for (const head of ledger.reports ?? []) if (pickTasks.has(head.taskId) && closed.get(head.taskId)) next.reports[head.id] = head.updatedAt;
   for (const id of unseen) if (closed.get(id)) next.tasks[id] = 0;
   return next;
 }
