@@ -206,6 +206,8 @@ export function createReports({ store, host, now = Date.now, newId = randomUUID 
   }
 
   const api = {
+    // Reports of removed tasks: their files go (the ledger's lines went with the task, ledger.js remove).
+    async drop(orchId, ids) { await Promise.all(ids.map(id => fs.rm(folder(orchId, id), { recursive: true, force: true }))); },
     // report_publish, from an orchestrator: a report of its own on a task. With `report` it replaces that one.
     publish: (caller, args) => queue(async () => {
       await alive(caller.orch);

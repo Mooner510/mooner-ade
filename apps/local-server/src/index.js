@@ -797,7 +797,7 @@ const orchRunners = createRunners({ store: orchStore, host: {
   // The folders an orchestrator may use, for its runners' write guard: its projects and, with automatic access, the dev folders.
   reach: async orchId => { const scope = await scopeOf({ settings: orchSettings, config: await orchStore.config(orchId) }); return [...scope.projects, ...scope.devFolders]; },
   headOf: root => taskHead(root),
-  findTask: (orchId, token) => orchLedger.find(orchId, token),
+  findTask: (orchId, token) => orchLedger.usable(orchId, token),
   linkTask: (orchId, taskId, runnerId) => orchLedger.link(orchId, taskId, runnerId),
   createTask: (orchId, args, options) => orchLedger.upsert(orchId, args, options),
   stepsText: (orchId, taskId) => orchLedger.stepsText(orchId, taskId),
@@ -807,7 +807,7 @@ const orchRunners = createRunners({ store: orchStore, host: {
   slotFreed: orchId => orchQueue.slotFreed(orchId)
 } });
 // The board's contents (orchestration/ledger.js): tasks with their steps, what runners report, decisions.
-const orchLedger = createLedger({ store: orchStore, host: { runners: orchId => orchRunners.brief(orchId), changed: orchChanged, released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
+const orchLedger = createLedger({ store: orchStore, host: { keepMs: async orchId => effective(orchSettings, await orchStore.config(orchId)).tasks.keepDays * 86_400_000, dropReports: (orchId, ids) => orchReports.drop(orchId, ids), runners: orchId => orchRunners.brief(orchId), changed: orchChanged, released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
   // The amendments held for a runner are read in the result of its task_step (orchestration/mailbox.js).
   mail: caller => orchRunners.mailAtStep(caller),
   // What a finished session adds to its topic (orchestration/topics.js).
@@ -1022,6 +1022,7 @@ const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecuto
 // only for orchestrators with live runners or a stop). The queue keeps its own timer.
 setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchRunners.thinSessions().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
 setInterval(() => void orchRunners.sweep().catch(() => {}), 3_600_000).unref(); // parked runners past their keep time are retired
+setInterval(() => void orchLedger.sweep().catch(() => {}), 3_600_000).unref(); // closed tasks past their keep time (tasks.keepDays) are removed for good
 setInterval(() => void orchBlocked.sweep().catch(() => {}), 3_600_000).unref(); // a task that waits with no reason is marked and told to its orchestrator
 
 // A chat is busy while it answers, waits for an approval or still runs a background subagent.
@@ -2930,6 +2931,7 @@ const pluginBufferTimer = setInterval(() => { for (const client of [...pluginSes
 pluginBufferTimer.unref();
 applyAppState(await readJson(path.join(dataRoot, 'app-state.json'), null));
 // Runners that were live when the last server stopped are opened again, so what their agents do goes on being stored and told to their orchestrators.
+void orchLedger.sweep().catch(() => {});
 void orchRunners.recover().catch(error => console.warn(`러너를 다시 열지 못했습니다: ${error.message}`)).then(() => orchRunners.sweep()).catch(() => {}).then(() => orchInbox.recover()).then(() => orchClaims.recover()).catch(() => {})
   // What came due while ADE was closed runs now, once the runners are back.
   .then(() => orchQueue.recover()).then(() => orchBlocked.sweep().catch(() => {})).catch(error => console.warn(`예약한 작업을 실행하지 못했습니다: ${error.message}`));
