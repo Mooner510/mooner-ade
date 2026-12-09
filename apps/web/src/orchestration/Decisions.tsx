@@ -2,7 +2,7 @@
 // one opened in place as a card. A decision card has the question, why it is asked, its choices as buttons that answer in one click (only the first thing
 // to look at on the screen has a filled one), "직접 답하기", and "나중에" on the right; it says how long it has waited. A problem card and a new result card
 // share the shape. What belongs to no topic (an orchestrator's own question) sits above the cards in the same shape, with no section of its own.
-import { memo, useState, type ReactNode } from 'react';
+import { memo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { api, basename } from '../api';
 import { can } from '../transport';
 import { ApprovalCard, CwdContext } from '../ChatPane';
@@ -160,10 +160,13 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
   const recommended = (option: InboxAsk['options'][number]) => option.recommended === true || /\(권장\)\s*$/.test(option.label);
   const rows = ask.options.length > 0 && <ul className="tp-opts">{ask.options.map((option, index) => {
     const rec = recommended(option), name = option.label.replace(/\s*\(권장\)\s*$/, ''), on = picked.includes(option.label), first = rec && ask.options.findIndex(recommended) === index;
-    return <li key={option.label} className="tp-opt" data-rec={rec || undefined}>
+    // The whole row is the button (one choice: answers at once; several: ticks the row).
+    const act = () => { if (ask.multiple) toggle(option.label); else answer([option.label]); };
+    const live = allow ? { tabIndex: 0, role: ask.multiple ? 'checkbox' : 'button', 'aria-checked': ask.multiple ? on : undefined, onClick: act,
+      onKeyDown: (event: KeyboardEvent) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); act(); } } } : {};
+    return <li key={option.label} className="tp-opt" data-rec={rec || undefined} data-live={allow || undefined} data-on={on || undefined} data-first={first || undefined} {...live}>
       <span className="tp-opt-l">{name}{rec && <em>권장</em>}</span>{option.description && <span className="tp-opt-d">{option.description}</span>}
-      {allow && (ask.multiple ? <button type="button" className="tp-btn" aria-pressed={on} onClick={() => toggle(option.label)}>{on ? '고름' : '고르기'}</button>
-        : <button type="button" className={`tp-btn${first ? pri ? ' pri' : ' rec' : ''}`} onClick={() => answer([option.label])}>이걸로</button>)}
+      {allow && ask.multiple && <span className="tp-opt-m" aria-hidden="true">{on ? '✓' : ''}</span>}
     </li>;
   })}</ul>;
   const tail = <>{ask.multiple && allow && ask.options.length > 0 && <button type="button" className="tp-btn pri" disabled={!picked.length} onClick={() => { if (picked.length) answer(picked); }}>{picked.length ? `${picked.length}개 골라 보내기` : '골라 주세요'}</button>}{runnerLink}</>;
