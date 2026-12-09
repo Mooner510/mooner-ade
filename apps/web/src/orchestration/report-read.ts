@@ -1,34 +1,48 @@
 // Which reports and finished tasks the user has not opened (docs/ORCHESTRATOR.md "확인하지 않은 것"). The server keeps it (orchestration/seen.js) and
-// sends it with each board (`unread`), so the PC and the phone agree; what is opened here is marked at once and told to the server.
+// sends it with each board (`unread`), so every window and the phone agree: both the "새로" marks and the 새 결과 list of the topics read this one record.
+// What is opened here is marked at once and told to the server; the server's answer puts its own lists into the board.
 import { useSyncExternalStore } from 'react';
 import { api } from '../api';
-import { boardOf, useBoardTick, type OrchTask, type ReportHead } from './store';
+import { boardOf, setUnread, useBoardTick, type Board, type OrchTask, type ReportHead } from './store';
 import type { Read } from './report-heads';
 export * from './report-heads';
 
-// Marked here and not yet in a board from the server: report or task ids per orchestrator.
-const pending = new Map<string, Set<string>>();
+// Marked here and not yet in a board from the server: per orchestrator, an id and whether the user wants it unread (a result opened again) or read.
+const pending = new Map<string, Map<string, boolean>>();
 const listeners = new Set<() => void>();
 let version = 0;
 const bump = () => { version++; for (const listener of listeners) listener(); };
-const read: Read = {
-  report: (orchId, id) => Boolean(boardOf(orchId)?.unread?.reports.includes(id)) && !pending.get(orchId)?.has(id),
-  task: (orchId, id) => Boolean(boardOf(orchId)?.unread?.tasks.includes(id)) && !pending.get(orchId)?.has(id)
-};
+const unreadOf = (orchId: string, id: string, kind: 'reports' | 'tasks') => pending.get(orchId)?.get(id) ?? Boolean(boardOf(orchId)?.unread?.[kind].includes(id));
+const read: Read = { report: (orchId, id) => unreadOf(orchId, id, 'reports'), task: (orchId, id) => unreadOf(orchId, id, 'tasks') };
 export function useReadMap(): Read {
   useBoardTick();
   useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => version);
   return read;
 }
-function markSeen(orchId: string, reports: string[], tasks: string[]) {
-  const fresh = [...reports, ...tasks].filter(id => !pending.get(orchId)?.has(id));
-  if (!fresh.length) return;
-  const set = pending.get(orchId) ?? new Set<string>(); for (const id of fresh) set.add(id); pending.set(orchId, set);
-  bump();
-  void api('orch/seen', { id: orchId, reports, tasks }).catch(() => { for (const id of fresh) set.delete(id); bump(); });
-}
-export const markRead = (orchId: string, head: ReportHead) => { if (read.report(orchId, head.id)) markSeen(orchId, [head.id], []); };
-export const markAllRead = (orchId: string, heads: ReportHead[]) => markSeen(orchId, heads.filter(head => read.report(orchId, head.id)).map(head => head.id), []);
-// A finished task the user opened: its "새로 끝남" mark goes.
-export const markTaskSeen = (orchId: string, task: OrchTask) => { if (read.task(orchId, task.id)) markSeen(orchId, [], [task.id]); };
+// Whether the server of this window keeps what was read (an older one sends no `unread`: the topics then keep their own record, topics-data.ts).
+export const keepsUnread = (orchId: string) => boardOf(orchId)?.unread !== undefined;
 
+type Marks = { reports?: string[]; tasks?: string[]; unseen?: string[]; all?: boolean };
+function send(orchId: string, marks: Marks, change: Map<string, boolean>) {
+  if (!change.size && !marks.all) return;
+  const mine = pending.get(orchId) ?? new Map<string, boolean>(); pending.set(orchId, mine);
+  for (const [id, unread] of change) mine.set(id, unread);
+  bump();
+  const settle = () => { for (const [id, unread] of change) if (mine.get(id) === unread) mine.delete(id); bump(); };
+  void api<{ unread?: NonNullable<Board['unread']> }>('orch/seen', { id: orchId, ...marks }).then(answer => { if (answer?.unread) setUnread(orchId, answer.unread); settle(); }, settle);
+}
+const readNow = (orchId: string, reports: string[], tasks: string[]) => new Map<string, boolean>([...reports.filter(id => read.report(orchId, id)), ...tasks.filter(id => read.task(orchId, id))].map(id => [id, false]));
+export const markRead = (orchId: string, head: ReportHead) => { const reports = [head.id]; send(orchId, { reports }, readNow(orchId, reports, [])); };
+export const markAllRead = (orchId: string, heads: ReportHead[]) => { const reports = heads.map(head => head.id); send(orchId, { reports }, readNow(orchId, reports, [])); };
+// A finished task the user opened: its "새로 끝남" mark goes, and so does its place among the new results.
+export const markTaskSeen = (orchId: string, task: OrchTask) => markTasksSeen(orchId, [task.id]);
+export const markTasksSeen = (orchId: string, tasks: string[]) => send(orchId, { tasks }, readNow(orchId, [], tasks));
+// A checked result put back among the new ones.
+export const markTaskUnseen = (orchId: string, task: string) => send(orchId, { unseen: [task] }, new Map([[task, true]]));
+// Every unread report and finished task of the orchestrator at once, without opening them one by one.
+export function markEverythingRead(orchId: string) {
+  const unread = boardOf(orchId)?.unread;
+  send(orchId, { all: true }, new Map([...(unread?.reports ?? []), ...(unread?.tasks ?? [])].map(id => [id, false])));
+}
+// How many of each the user has not opened (what the board shows, with what was just marked here).
+export const unreadCounts = (board: Board) => ({ reports: board.reports.filter(head => read.report(board.id, head.id)).length, tasks: board.tasks.filter(task => read.task(board.id, task.id)).length });

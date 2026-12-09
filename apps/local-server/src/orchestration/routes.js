@@ -172,13 +172,13 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     // The numbers behind the board's "효율" block, whole (the window exports them as JSON).
     if (action === 'orch/efficiency') return runners.efficiency(id, { fresh: true });
     if (action === 'orch/topics') return { topics: await topicView().records(id) };
-    // The user opened reports or finished tasks (ids), or marks all of them: their marks go in every window and on the phone.
+    // The user opened reports or finished tasks (ids), or marks all of them (`unseen`: a finished task put back among the new ones): their marks go in every window and on the phone.
     if (action === 'orch/seen') {
       const ids = value => Array.isArray(value) ? value.filter(item => typeof item === 'string').slice(0, 500) : [];
       const ledger = await store.ledger(id);
       let changed = false;
       const next = await store.updateSeen(id, before => {
-        const after = markSeen(ledger, before, { reports: ids(input.reports), tasks: ids(input.tasks), all: input.all === true });
+        const after = markSeen(ledger, before, { reports: ids(input.reports), tasks: ids(input.tasks), unseen: ids(input.unseen), all: input.all === true });
         changed = JSON.stringify(after) !== JSON.stringify(before);
         return changed ? after : before;
       });

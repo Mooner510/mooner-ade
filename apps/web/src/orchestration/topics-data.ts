@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import type { Board, OrchState, Report, ReportBlock, ReportHead } from './store';
 import type { InboxApi } from './Inbox';
+import { boardOf } from './store';
+import { keepsUnread, markTasksSeen, markTaskUnseen, useReadMap } from './report-read';
 import { buildTopics, buildTurns, withTurns, type Topic, type TopicRecord } from './topics';
 
 const RETRY_MS = 60_000;
@@ -31,35 +33,65 @@ export function useTopicRecords(orchId: string | undefined, state: OrchState | n
   return records.orch === orchId ? records.list : [];
 }
 
-// ---- which results the user has looked at: a time per topic, kept in the window's storage ----
-// `acked`: the results the user marked one by one (확인했어요) without opening their topic.
+// ---- which results the user has looked at ----
+// The server keeps it (orchestration/seen.js, the board's `unread`), so a result checked on one device is checked on every device and the phone. It used to be
+// kept in each window's own storage (`ade.orch.seen.*`: a time per topic and the results checked one by one), so what the user checked on one device was
+// all new again on the next. That record is now only what a server that sends no `unread` is read with, and what a window hands over once (`handOver`).
 type Seen = { base: number; at: Record<string, number>; acked?: string[]; reopened?: string[] };
-const seenKey = (orchId: string) => `ade.orch.seen.${orchId}`;
+const seenKey = (orchId: string) => `ade.orch.seen.${orchId}`, handedKey = (orchId: string) => `ade.orch.seen.server.${orchId}`;
 const readJson = <T,>(key: string, fallback: T): T => { try { const text = localStorage.getItem(key); return text ? JSON.parse(text) as T : fallback; } catch { return fallback; } };
 const writeJson = (key: string, value: unknown) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* a full or blocked storage only costs the memory of what was seen */ } };
+// Whether this window had a record of its own before it was opened (a window never opened has no checks to hand over).
+const hadRecord = new Map<string, boolean>();
 export function useSeen(orchId: string | undefined) {
-  const [seen, setSeen] = useState<Seen>({ base: Date.now(), at: {} });
+  const [seen, setSeen] = useState<Seen>({ base: Date.now(), at: {} }), read = useReadMap();
   useEffect(() => {
     if (!orchId) return;
     const known = readJson<Seen | null>(seenKey(orchId), null);
+    if (!hadRecord.has(orchId)) hadRecord.set(orchId, Boolean(known));
     if (known) setSeen(known);
     else { const first = { base: Date.now(), at: {} }; writeJson(seenKey(orchId), first); setSeen(first); }
   }, [orchId]);
-  const mark = useCallback((topicId: string) => {
+  const keeps = Boolean(orchId) && keepsUnread(orchId!);
+  const change = useCallback((make: (previous: Seen) => Seen) => {
     if (!orchId) return;
-    setSeen(previous => { const next = { ...previous, at: { ...previous.at, [topicId]: Date.now() } }; writeJson(seenKey(orchId), next); return next; });
+    setSeen(previous => { const next = make(previous); writeJson(seenKey(orchId), next); return next; });
   }, [orchId]);
+  // The results of one topic checked together ("모두 확인하고 치우기").
+  const mark = useCallback((topicId: string, tasks: string[] = []) => {
+    if (orchId && keepsUnread(orchId)) markTasksSeen(orchId, tasks);
+    else change(previous => ({ ...previous, at: { ...previous.at, [topicId]: Date.now() } }));
+  }, [orchId, change]);
   const ack = useCallback((taskId: string) => {
-    if (!orchId) return;
-    setSeen(previous => { const next = { ...previous, acked: [...(previous.acked ?? []).filter(id => id !== taskId), taskId].slice(-200), reopened: (previous.reopened ?? []).filter(id => id !== taskId) }; writeJson(seenKey(orchId), next); return next; });
-  }, [orchId]);
+    if (orchId && keepsUnread(orchId)) markTasksSeen(orchId, [taskId]);
+    else change(previous => ({ ...previous, acked: [...(previous.acked ?? []).filter(id => id !== taskId), taskId].slice(-200), reopened: (previous.reopened ?? []).filter(id => id !== taskId) }));
+  }, [orchId, change]);
   // Back to the new ones: a checked result the user wants to look at again (nothing is deleted when one is checked).
   const unack = useCallback((taskId: string) => {
-    if (!orchId) return;
-    setSeen(previous => { const next = { ...previous, acked: (previous.acked ?? []).filter(id => id !== taskId), reopened: [...(previous.reopened ?? []).filter(id => id !== taskId), taskId].slice(-200) }; writeJson(seenKey(orchId), next); return next; });
-  }, [orchId]);
+    if (orchId && keepsUnread(orchId)) markTaskUnseen(orchId, taskId);
+    else change(previous => ({ ...previous, acked: (previous.acked ?? []).filter(id => id !== taskId), reopened: [...(previous.reopened ?? []).filter(id => id !== taskId), taskId].slice(-200) }));
+  }, [orchId, change]);
   const acked = useMemo(() => new Set(seen.acked ?? []), [seen.acked]), reopened = useMemo(() => new Set(seen.reopened ?? []), [seen.reopened]);
-  return { seen: seen.at, base: seen.base, acked, reopened, mark, ack, unack };
+  // The tasks the server counts as not looked at, as one set that changes only when its members do.
+  const board = orchId ? boardOf(orchId) : undefined;
+  const key = keeps && board ? (board.tasks ?? []).filter(task => read.task(orchId!, task.id)).map(task => task.id).join(',') : null;
+  const unread = useMemo(() => key === null ? null : new Set(key ? key.split(',') : []), [key]);
+  return { seen: seen.at, base: seen.base, acked, reopened, unread, mark, ack, unack };
+}
+// The first time a window meets a server that keeps what was looked at: what this window had checked is handed over (everything finished that its own
+// record did not count as new is marked as looked at, and the results it had opened again are put back), so the first run after the change does not
+// make old results new on the other devices. A window with no record of its own hands over nothing. Once per window and orchestrator.
+function handOver(orchId: string, board: Board, records: TopicRecord[]) {
+  if (localStorage.getItem(handedKey(orchId))) return;
+  if (!hadRecord.has(orchId)) return; // the record is read by useSeen's effect first
+  const stored = readJson<Seen | null>(seenKey(orchId), null);
+  if (hadRecord.get(orchId) && stored) {
+    const legacy = new Set(buildTopics(board, records, { seen: stored.at, base: stored.base, acked: new Set(stored.acked ?? []), reopened: new Set(stored.reopened ?? []) }).flatMap(topic => topic.fresh.map(task => task.id)));
+    const finished = board.tasks.filter(task => (task.status === 'done' || task.status === 'failed') && !task.following);
+    markTasksSeen(orchId, finished.filter(task => !legacy.has(task.id)).map(task => task.id));
+    for (const id of stored.reopened ?? []) if (finished.some(task => task.id === id) && !(stored.acked ?? []).includes(id)) markTaskUnseen(orchId, id);
+  }
+  writeJson(handedKey(orchId), 1);
 }
 
 // ---- put off for later (나중에): the keys of what waits on the user (topics.ts Turn), kept in the window's storage ----
@@ -87,7 +119,9 @@ export function useTopicScreen(board: Board | null, records: TopicRecord[], inbo
   }, [inbox.asks, inbox.approvals]);
   // Until the records are read (or when reading them fails), the names and tasks the board carries stand in for them: a card is never titled by its first task.
   const known = useMemo(() => records.length || !board?.topics?.length ? records : board.topics.map(topic => ({ id: topic.id, title: topic.title, version: 0, understanding: '', taskIds: topic.taskIds })), [records, board?.topics]);
-  const base = useMemo(() => buildTopics(board, known, { asks: asked, seen: looked.seen, base: looked.base, acked: looked.acked, reopened: looked.reopened }), [board, known, asked, looked.seen, looked.base, looked.acked, looked.reopened]);
+  const base = useMemo(() => buildTopics(board, known, { asks: asked, seen: looked.seen, base: looked.base, acked: looked.acked, reopened: looked.reopened, unread: looked.unread }), [board, known, asked, looked.seen, looked.base, looked.acked, looked.reopened, looked.unread]);
+  const keeps = Boolean(board?.unread);
+  useEffect(() => { if (orchId && board && board.id === orchId && keeps) handOver(orchId, board, known); }, [orchId, board, keeps, known]);
   const turns = useMemo(() => buildTurns(base,
     inbox.asks.map(ask => ({ id: ask.id, kind: ask.kind, runnerId: ask.from.kind === 'runner' ? ask.from.id : null, taskId: ask.taskId, topicId: ask.topicId, at: ask.at })),
     inbox.approvals.map(item => ({ id: item.approval.requestId, runnerId: item.runner.id, taskId: item.runner.taskId, topicId: item.runner.topicId })), later.set), [base, inbox.asks, inbox.approvals, later.set]);

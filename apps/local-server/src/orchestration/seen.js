@@ -10,12 +10,14 @@ const FINISHED = ['done', 'failed'];
 export function unreadOf(ledger, seen) {
   const since = seen?.since ?? 0;
   const reports = (ledger.reports ?? []).filter(head => head.updatedAt > since && (seen?.reports?.[head.id] ?? 0) < head.updatedAt).map(head => head.id);
-  const tasks = (ledger.tasks ?? []).filter(task => FINISHED.includes(task.status) && (task.closedAt ?? 0) > since && (seen?.tasks?.[task.id] ?? 0) < task.closedAt).map(task => task.id);
+  // A finished task is new when it closed after `since`, or when the user opened it again (their mark is kept as 0), and not yet seen at its close.
+  const tasks = (ledger.tasks ?? []).filter(task => FINISHED.includes(task.status) && ((task.closedAt ?? 0) > since || Object.hasOwn(seen?.tasks ?? {}, task.id)) && (seen?.tasks?.[task.id] ?? 0) < (task.closedAt ?? 0)).map(task => task.id);
   return { reports, tasks };
 }
 
-// The seen map after the user opened `reports` and `tasks` (ids; `all` for everything unread), keeping only what the ledger still has.
-export function markSeen(ledger, seen, { reports = [], tasks = [], all = false } = {}) {
+// The seen map after the user opened `reports` and `tasks` (ids; `all` for everything unread), keeping only what the ledger still has. `unseen`: finished
+// tasks the user wants back among the new ones (a checked result opened again).
+export function markSeen(ledger, seen, { reports = [], tasks = [], unseen = [], all = false } = {}) {
   const open = unreadOf(ledger, seen);
   const pickReports = new Set(all ? open.reports : reports), pickTasks = new Set(all ? open.tasks : tasks);
   const heads = new Map((ledger.reports ?? []).map(head => [head.id, head.updatedAt])), closed = new Map((ledger.tasks ?? []).map(task => [task.id, task.closedAt]));
@@ -23,5 +25,6 @@ export function markSeen(ledger, seen, { reports = [], tasks = [], all = false }
   const next = { since: seen.since, reports: keep(seen.reports, heads), tasks: keep(seen.tasks, closed) };
   for (const id of pickReports) if (heads.has(id)) next.reports[id] = heads.get(id);
   for (const id of pickTasks) if (closed.get(id)) next.tasks[id] = closed.get(id);
+  for (const id of unseen) if (closed.get(id)) next.tasks[id] = 0;
   return next;
 }
