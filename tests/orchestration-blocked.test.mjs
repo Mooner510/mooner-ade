@@ -313,3 +313,14 @@ test('a runner put on a task that waits goes on with it: the wait, its card and 
   assert.deepEqual([(await task(r, id)).status, (await task(r, id)).blockedOn], ['active', undefined]);
   assert.deepEqual(await asks(r), []);
 });
+
+test('a runner that blocked its own task on the user keeps the wait and its card when the orchestrator writes to it again', async t => {
+  const r = await orchRig(t);
+  const start = await r.call('runner_start', { project: r.allowed, task: '배포', new_task: { title: '배포' } });
+  const id = start.task;
+  await (await r.runnerCall(r, start.runner))('task_done', { status: 'blocked', summary: 'GitHub 로그인 만료', blocked_on: { kind: 'user_action', what: 'GitHub 로그인을 다시 해 주세요' } });
+  assert.equal((await asks(r)).length, 1);
+  await r.call('runner_send', { runner: start.runner, message: '이어서', task_id: id });
+  assert.deepEqual([(await task(r, id)).status, (await task(r, id)).blockedOn?.kind], ['waiting', 'user_action']);
+  assert.equal((await asks(r)).length, 1, 'the card stays');
+});
