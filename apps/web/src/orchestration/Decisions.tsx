@@ -10,7 +10,7 @@ import type { Settings } from '../Editor';
 import { Icon } from '../Icon';
 import { Markdown } from '../Markdown';
 import { PurgeButton } from './Closed';
-import { aboutTask, Command, Evidence, FactTiles, LinkChips, Reply, speak } from './Rich';
+import { aboutTask, Command, Evidence, FactTiles, LinkChips, Reply, speak, speakAbout } from './Rich';
 import type { InboxApi, InboxApproval, InboxAsk, InboxNotice } from './Inbox';
 import type { LaterApi, useSeen } from './topics-data';
 import { ago, outcomeOf, reportOf, resultCounts, stepAt, stepWords, type Turn, type TurnKind, type Topic } from './topics';
@@ -82,7 +82,7 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
     const tell = async (text: string) => {
       const fresh = !turn.done && !turn.past;
       if (fresh) looked.ack(task.id); onFold();
-      const sent = await speak(orch, text);
+      const sent = await speakAbout(orch, task.id, text);
       if (!sent && fresh) looked.unack(task.id);
       return sent;
     };
@@ -118,7 +118,7 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
       {/* Where in its work it stopped: the step it was on, so the user knows how much is done before deciding what to do. */}
       {stopped && <p className="tp-dec-why tp-dec-step">{stepWords(stopped)}에서 멈췄어요</p>}
       {said && <p className="tp-dec-why">마지막으로 한 말: “{said}”</p>}
-      <Reply sendKey={settings.chatSendKey} draft={turn.key} label="이 일에 대해 쓰기" placeholder="무엇을 하면 좋을지, 또는 궁금한 것을 쓰세요" actions={[{ label: '묻기', run: words => speak(orch, `「${sub.title}」${sub.task ? `(작업 ${sub.task.id.slice(0, 8)})` : ''}에 대해: ${words}`) }]} />
+      <Reply sendKey={settings.chatSendKey} draft={turn.key} label="이 일에 대해 쓰기" placeholder="무엇을 하면 좋을지, 또는 궁금한 것을 쓰세요" actions={[{ label: '묻기', run: words => { const text = `「${sub.title}」${sub.task ? `(작업 ${sub.task.id.slice(0, 8)})` : ''}에 대해: ${words}`; return sub.task ? speakAbout(orch, sub.task.id, text) : speak(orch, text); } }]} />
       {/* A failed task stays a problem until it is removed (before the topic screens it went to the closed list): the card removes it, as a finished one's does. */}
       {buttons([...(sub.task ? [{ label: '일 자세히', run: () => onTask(sub.task!.id) }] : [])], <>{runnerLink}{sub.task?.status === 'failed' && <PurgeButton orch={orch} ids={[sub.task.id]} title="실패한 작업의 기록을 지워요. 되돌릴 수 없어요" />}</>)}{fold}
     </article>;

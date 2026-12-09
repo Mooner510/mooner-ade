@@ -232,3 +232,16 @@ test('a checked result reads as one sentence: the report it named, else the firs
   assert.equal(resultLine(board, { key: 'a:0', task, at: 1, past: true, report: 'old' }), '예전 결론 한 줄', 'an earlier result reads the report it named then');
   assert.equal(resultLine({ reports: [] }, { key: 'a', task: { ...task, summary: '가'.repeat(300) }, at: 1, past: false }).length, 160);
 });
+test('답이나 글을 받은 오케스트레이터가 아직 처리 중이면 끝난 일도 진행 중이고, 새 결과로 올라오지 않는다', () => {
+  // 서버가 following으로 알린 일: 끝난 일(병합 질문에 답한 뒤 병합 중, 결과에 다시 해 달라고 쓴 뒤)도 끝남이 아니다
+  assert.equal(subState(task('a', 'done', { following: true }), []), 'work');
+  assert.equal(subState(task('a', 'done', { following: true }), [runner('r')]), 'work');
+  assert.equal(subState(task('a', 'waiting', { following: true }), []), 'work', '이유 없는 대기로 보이던 일도');
+  // 처리가 끝나면(following이 사라지면) 있던 대로: 끝난 일은 끝남
+  assert.equal(subState(task('a', 'done', {}), []), 'done');
+  // 사용자가 다시 결정할 것이 생기면 그것이 먼저, 실패는 그대로
+  assert.equal(subState(task('a', 'done', { following: true }), [], 1), 'ask');
+  assert.equal(subState(task('a', 'failed', { following: true }), []), 'problem');
+  const topics = buildTopics(board([task('a', 'done', { closedAt: T + 5, updatedAt: T + 5, following: true }), task('b', 'done', { closedAt: T + 5, updatedAt: T + 5 })]), [], { base: T });
+  assert.deepEqual(topics.flatMap(topic => topic.fresh.map(item => item.id)), ['b'], '처리 중인 일은 새 결과가 아니다');
+});

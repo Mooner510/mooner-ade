@@ -54,7 +54,8 @@ export type Fact = { label: string; value: string; sub?: string; tone?: string }
 export type BlockedOn = { kind: 'user_decision' | 'user_action' | 'until_time' | 'external' | 'error'; what: string; who?: string; since: number; recheckAt?: number; checks?: number;
   // A thing the user does, told in parts (rich.js): why in a line, what to do (a command in a box), what follows, anything else.
   summary?: string; steps?: { text: string; command?: string }[]; then?: string[]; note?: string; links?: Link[] };
-export type OrchTask = { id: string; title: string; status: 'active' | 'waiting' | 'done' | 'failed' | 'cancelled'; steps: TaskStep[]; runnerIds: string[]; reportIds: string[]; summary?: string; links?: Link[]; createdAt: number; updatedAt: number; closedAt?: number;
+// `following`: the orchestrator is still taking up what the user said about it (an answer to its question, a word about its result): in progress, whatever its status.
+export type OrchTask = { following?: boolean; id: string; title: string; status: 'active' | 'waiting' | 'done' | 'failed' | 'cancelled'; steps: TaskStep[]; runnerIds: string[]; reportIds: string[]; summary?: string; links?: Link[]; createdAt: number; updatedAt: number; closedAt?: number;
   // Why it waits, and that nobody has looked at it for a long time though it waits for nothing (blocked.js sweep).
   blockedOn?: BlockedOn; neglectedAt?: number;
   // What its result tells the user beside the summary (rich.js outcome): what to check ([] for nothing), what was not verified, the report blocks that show it.

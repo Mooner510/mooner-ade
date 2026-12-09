@@ -45,8 +45,10 @@ export function subState(task: OrchTask | undefined, runners: BoardRunner[], ask
   // A closed task stays as it closed, whatever its runner does next: a runner put on another task can stay listed on the old one (the ledger keeps who
   // worked on it), and its new work or question showed the finished line as 진행 중 or 내 결정 again.
   if (task?.status === 'failed') return 'problem';
-  if (task && !OPEN.includes(task.status)) return 'done';
+  // A finished task the orchestrator is still taking up a word about (the user answered its question or wrote about the result) is in progress, not finished.
+  if (task && !OPEN.includes(task.status) && !task.following) return 'done';
   if (asks > 0 || runners.some(asking) || waitsOnUser(task)) return 'ask';
+  if (task?.following) return 'work';
   if (runners.some(runner => runner.report?.status === 'failed' || (runner.report?.status === 'blocked' && !plainWait(task)))) return 'problem';
   if (runners.some(runner => runner.status === 'working')) return 'work';
   if (runners.length && runners.every(settledReport)) return 'done';
@@ -89,7 +91,7 @@ export function buildTopics(board: Board | null, records: TopicRecord[] = [], op
   const out = [...groups.values()].map<Topic>(raw => {
     const record = recordOf.get(raw.id), subs = raw.subs.sort((a, b) => SUB_ORDER.indexOf(a.state) - SUB_ORDER.indexOf(b.state) || b.at - a.at);
     const counts = Object.fromEntries(SUB_ORDER.map(state => [state, subs.filter(sub => sub.state === state).length])) as Record<SubState, number>;
-    const since = seen[raw.id] ?? base, fresh = subs.flatMap(sub => sub.task && sub.task.status === 'done' && ((sub.task.closedAt ?? sub.task.updatedAt) > since || reopened.has(sub.task.id)) && !acked.has(sub.task.id) ? [sub.task] : []);
+    const since = seen[raw.id] ?? base, fresh = subs.flatMap(sub => sub.task && sub.task.status === 'done' && !sub.task.following && ((sub.task.closedAt ?? sub.task.updatedAt) > since || reopened.has(sub.task.id)) && !acked.has(sub.task.id) ? [sub.task] : []);
     const rank = counts.ask ? 0 : counts.problem ? 1 : fresh.length ? 2 : counts.work ? 3 : counts.wait ? 4 : 5;
     return { id: raw.id, title: raw.title, record, subs, counts, asks: counts.ask, problems: counts.problem, fresh, cost: costOf(subs), rank, at: Math.max(0, ...subs.map(sub => sub.at), record?.updatedAt ?? 0), turns: [] };
   });

@@ -1,6 +1,8 @@
 // The parts a card or a report holds besides its one-line title (orchestration/rich.js): chips that open a page, a report or a task in place, the few numbers
 // that decide it, a command to copy, and pictures of a report drawn inside the card. Each one is the same on a question, a thing to do, a result and a report.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { api } from '../api';
+import { speak } from './speak';
 import type { DiffLayoutChoice, Settings } from '../Editor';
 import { Icon } from '../Icon';
 import { ReportBlocks } from './ReportBlocks';
@@ -77,5 +79,11 @@ export function Reply({ label, placeholder, actions, draft, sendKey = 'enter' }:
 }
 
 // What the user says about a result goes to the orchestrator as their own message, with the work it is about named, so the orchestrator knows which result is meant.
-export { speak } from './speak';
+export { speak };
+// A word about a task: once a conversation took it, the server is told the orchestrator has it to take up, so the task shows as in progress (not finished) until it has.
+export const speakAbout = async (orch: Pick<Orchestrator, 'id' | 'chatId'>, taskId: string, text: string) => {
+  const sent = await speak(orch, text);
+  if (sent) void api('orch/task/follow', { id: orch.id, task: taskId }).catch(() => {});
+  return sent;
+};
 export const aboutTask = (task: { id: string; title: string }) => `「${task.title}」 결과(작업 ${task.id.slice(0, 8)})`;
