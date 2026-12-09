@@ -387,6 +387,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   let lastTaskActivity = Date.now(); // the last start/end of a background task; see dropStaleTasks
   const foregroundTasks = new Set(); // Agent/Bash calls the turn is blocked on (not backgrounded): a silent turn is not idle while one runs
   const taskIds = new Map(), approvals = new Map(), controls = new Map(), steers = new Map(); // steers: uuid -> { text, images, previews } sent into a running turn, not yet taken in by it
+  const taskRuns = new Map(); // canonical tool use id -> the CLI's run ID
+  let backgroundSnapshot = new Map(); // CLI task ID -> run ID (null on older reporters)
   void refreshAutoCompact(); // after `child` and `controls` exist: the refresh looks at both
   const subTools = new Set(); // tool calls a subagent made; their results are not this conversation's turn
   let cursorAcpUsageAt = 0, cursorStorePoll = null, cursorStoreUntil = 0, cursorSummaryCount = null, cursorManualCompact = false;
@@ -549,7 +551,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const stale = Date.now() - lastTaskActivity >= STALE_TASK_MS;
     const idle = !stale && agent === 'claude' && !protocol && proc.pid ? !(await claudeBusy(configDirOf(), proc.pid).catch(() => ({ busy: true }))).busy : false;
     if (child !== proc || turnOpen || approvals.size) return;
-    if (stale || idle) { state.liveTasks = []; foregroundTasks.clear(); taskIds.clear(); publishSoon(); }
+    if (stale || idle) { state.liveTasks = []; foregroundTasks.clear(); taskIds.clear(); taskRuns.clear(); backgroundSnapshot.clear(); publishSoon(); }
     setStatus();
   }
   const handoffCalls = new Set(); // handoff_wait calls still waiting (fold)
@@ -884,8 +886,25 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         return;
       }
       if (event.kind === 'task_gone') {
-        const toolUseId = taskAlias.get(event.toolUseId) ?? event.toolUseId;
-        if (state.liveTasks.includes(toolUseId)) handleEvent({ kind: 'task', phase: 'end', toolUseId, status: event.status, report: '' });
+        const toolUseId = taskCall(event);
+        if (state.liveTasks.includes(toolUseId)) handleEvent({ ...event, kind: 'task', phase: 'end', report: '' });
+        return;
+      }
+      if (event.kind === 'background_tasks') {
+        const present = new Map(event.tasks);
+        // A frame that names an earlier run is stale. An omission is meaningful only after this run has appeared in a snapshot.
+        for (const [toolUseId, taskId] of taskIds) {
+          const run = taskRuns.get(toolUseId), listed = present.get(taskId);
+          if (run && listed && listed < run) return;
+        }
+        const previous = backgroundSnapshot;
+        backgroundSnapshot = present;
+        for (const [toolUseId, taskId] of taskIds) {
+          const run = taskRuns.get(toolUseId) ?? null;
+          if (present.get(taskId) === run) foregroundTasks.delete(toolUseId);
+          else if (!present.has(taskId) && previous.get(taskId) === run && !foregroundTasks.has(toolUseId))
+            handleEvent({ kind: 'task', phase: 'end', toolUseId, runId: run, status: 'stopped', report: '' });
+        }
         return;
       }
       eventCount += 1;
@@ -959,7 +978,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if (!protocol && event.phase === 'compacting') { compacting = event.active === true; if (reopened) armQuiet(); }
         emit(event, { store: false }); return;
       }
-      if (event.kind === 'task') canonTask(event);
+      if (event.kind === 'task' && !canonTask(event)) return;
       if (event.kind === 'task' && event.phase !== 'progress') { trackTask(event); publishSoon(); }
       if (event.kind === 'raw' || (event.kind === 'task' && event.phase === 'progress')) { emit(event, { store: false }); return; } // progress ticks often: live only
       // The CLI may print the same command output both in its echo and as a message of its own: it is shown once.
@@ -1115,13 +1134,30 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // SendMessage to a finished subagent resumes it: the CLI starts a task keyed by that SendMessage call but with the same task_id. Everything the pane
   // knows (card, tracker row, stop) hangs on the original Agent call, so the resumed run's events are renamed to it.
   const taskOwner = new Map(), taskAlias = new Map(); // task_id -> first call id; resume call id -> original call id
+  const taskCall = event => {
+    const owner = taskOwner.get(event.taskId);
+    return event.phase !== 'start' && taskIds.has(owner) ? owner : taskAlias.get(event.toolUseId) ?? event.toolUseId;
+  };
   const canonTask = event => {
+    const call = taskCall(event), current = taskRuns.get(taskOwner.get(event.taskId) ?? call);
+    if (!call) return false;
+    if (event.runId && current && (event.phase === 'start' ? event.runId <= current : event.runId !== current)) return false;
+    if (!event.toolUseId && !event.runId && current) return false;
     if (event.phase === 'start' && event.taskId) { const first = taskOwner.get(event.taskId); if (first && first !== event.toolUseId) taskAlias.set(event.toolUseId, first); else taskOwner.set(event.taskId, event.toolUseId); }
-    event.toolUseId = taskAlias.get(event.toolUseId) ?? event.toolUseId;
+    event.toolUseId = taskCall(event);
+    return true;
   };
   // A subagent counts as running only while the child that started it lives: after a crash or an ADE restart nothing reports its end.
   const trackTask = event => { if (typeof event.toolUseId !== 'string' || !event.toolUseId) return; // nothing could ever end a task without an id
-    lastTaskActivity = Date.now(); const live = new Set(state.liveTasks); if (event.phase === 'start') { live.add(event.toolUseId); if (event.background !== true) foregroundTasks.add(event.toolUseId); if (event.taskId) taskIds.set(event.toolUseId, event.taskId); } else { live.delete(event.toolUseId); foregroundTasks.delete(event.toolUseId); taskIds.delete(event.toolUseId); } state.liveTasks = [...live];
+    lastTaskActivity = Date.now(); const live = new Set(state.liveTasks), id = event.toolUseId;
+    if (event.phase === 'start') {
+      live.add(id);
+      if (event.background === true || backgroundSnapshot.get(event.taskId) === (event.runId ?? null)) foregroundTasks.delete(id);
+      else foregroundTasks.add(id);
+      if (event.taskId) taskIds.set(id, event.taskId);
+      if (event.runId) taskRuns.set(id, event.runId); else taskRuns.delete(id);
+    } else { live.delete(id); foregroundTasks.delete(id); taskIds.delete(id); taskRuns.delete(id); }
+    state.liveTasks = [...live];
     // The last background task ended without a turn of its own: the pending restart or the idle countdown can go on now.
     if (event.phase !== 'start' && !live.size) { if (restartAfterTurn && quiet()) restart(); else setStatus(); }
   };
@@ -1224,7 +1260,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   function restartWhenQuiet() { if (quiet()) restart(); else { restartAfterTurn = true; state.restartPending = true; } }
   // Ends the child on purpose (restart, handoff, close). child is nulled first, so its close handler returns early: the subagents/tasks it took with it are
   // dropped here, or `quiet()` stays false (no idle kill, stale task UI).
-  function dropChild() { const proc = child; child = null; protocol?.dispose(); protocol = null; state.liveTasks = []; taskIds.clear(); foregroundTasks.clear(); subTools.clear(); subLive.clear(); liveCost?.attach(false); killAgentTree(proc); return proc; }
+  function dropChild() { const proc = child; child = null; protocol?.dispose(); protocol = null; state.liveTasks = []; taskIds.clear(); taskRuns.clear(); backgroundSnapshot.clear(); foregroundTasks.clear(); subTools.clear(); subLive.clear(); liveCost?.attach(false); killAgentTree(proc); return proc; }
   // --effort is a startup flag: a running child is replaced (the next message resumes the session) once it is not mid-turn.
   function restart() {
     restartAfterTurn = false; state.restartPending = false;
@@ -1332,7 +1368,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   }
   function attach(proc, savedCost) {
     if (agent === 'claude') { procCost = savedCost ?? { last: null, fresh: !meta.sessionId || meta.fork === true || costMoved }; costMoved = false; }
-    child = proc; state.liveTasks = []; taskIds.clear(); foregroundTasks.clear(); subTools.clear(); // a replaced child took its subagents with it
+    child = proc; state.liveTasks = []; taskIds.clear(); taskRuns.clear(); backgroundSnapshot.clear(); foregroundTasks.clear(); subTools.clear(); // a replaced child took its subagents with it
     let buffer = '', stderr = '';
     const decoder = new StringDecoder('utf8');
     proc.stdout.on('data', chunk => {
@@ -1483,7 +1519,13 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     for (const event of saved.approvals ?? []) approvals.set(event.requestId, event);
     for (const [uuid, item] of saved.steers ?? []) steers.set(uuid, item);
     for (const [toolUseId, taskId] of saved.taskIds ?? []) taskIds.set(toolUseId, taskId);
+    for (const [toolUseId, runId] of saved.taskRuns ?? []) taskRuns.set(toolUseId, runId);
     state.liveTasks = saved.liveTasks ?? []; lastTaskActivity = Date.now();
+    // Older handoffs kept only call IDs. An unknown call can still be in the foreground.
+    const foreground = saved.foregroundTasks ?? state.liveTasks.filter(id => events.findLast(event => event.kind === 'task' && event.phase === 'start' && event.toolUseId === id)?.background !== true);
+    for (const id of foreground) foregroundTasks.add(id);
+    backgroundSnapshot = new Map(saved.backgroundSnapshot ?? [...taskIds].filter(([id]) => !foregroundTasks.has(id)).map(([, taskId]) => [taskId, null]));
+    for (const [toolUseId, taskId] of taskIds) taskOwner.set(taskId, toolUseId);
     if (reopened) noteBackgroundActivity({ kind: 'message' });
     if (agent === 'cursor') startCursorStorePoll();
     setStatus();
@@ -1508,7 +1550,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (!proc?.detach || !proc.pid) return this.close();
       const saved = { v: 1, procKey: proc.key, ack: proc.lastLine, turnOpen, turnStartedAt: state.turnStartedAt, reopened, turnSeq, inflight, restartAfterTurn, lastCommandOutput,
         ...(claudeUsage && { procCost, streamIds: [...streamIds], subLive: [...subLive], turnUsage, turnDone, liveId, outputFinal, liveCost: liveCost.snapshot() }),
-        approvals: [...approvals.values()], steers: [...steers], taskIds: [...taskIds], liveTasks: state.liveTasks, protocol: protocol?.snapshot() };
+        approvals: [...approvals.values()], steers: [...steers], taskIds: [...taskIds], taskRuns: [...taskRuns], backgroundSnapshot: [...backgroundSnapshot],
+        liveTasks: state.liveTasks, foregroundTasks: [...foregroundTasks], protocol: protocol?.snapshot() };
       proc.detach();
       closed = true; child = null; protocol = null; unsubscribeSpend?.();
       clearTimeout(idleTimer); clearTimeout(activityTimer); clearTimeout(publishTimer); clearTimeout(cacheLater); clearInterval(limitTimer); stopIdleCompact(); stopCursorStorePoll();
@@ -1894,13 +1937,13 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // Ends one background task (shell, Monitor, subagent) on its own, without interrupting the turn. toolUseId is the Agent/Bash/Monitor call that started it.
     async stopTask(toolUseId) {
       live();
-      const taskId = taskIds.get(toolUseId);
-      if (!child || !taskId) throw fault('CHAT_TASK', '이 작업을 찾을 수 없습니다. 이미 끝났을 수 있습니다.', 404);
+      const proc = child, taskId = taskIds.get(toolUseId), run = taskRuns.get(toolUseId);
+      if (!proc || !taskId) throw fault('CHAT_TASK', '이 작업을 찾을 수 없습니다. 이미 끝났을 수 있습니다.', 404);
       const response = await control({ subtype: 'stop_task', task_id: taskId });
-      if (response?.subtype === 'error') throw fault('CHAT_TASK', `작업을 중단하지 못했습니다: ${response.error}`, 409);
       if (!response) throw fault('CHAT_TASK', '작업을 중단하지 못했습니다. 응답이 없습니다.', 504);
-      // The CLI normally reports the end itself; if it did not, say so here so the row does not keep spinning.
-      if (state.liveTasks.includes(toolUseId)) handleEvent({ kind: 'task', phase: 'end', toolUseId, status: 'stopped', report: '' });
+      if (response.subtype === 'error' && !/^No task found with ID\b/i.test(response.error)) throw fault('CHAT_TASK', `작업을 중단하지 못했습니다: ${response.error}`, 409);
+      // Both a successful stop and the CLI no longer having this task mean its row should stop spinning.
+      if (child === proc && taskIds.get(toolUseId) === taskId && taskRuns.get(toolUseId) === run) handleEvent({ kind: 'task', phase: 'end', toolUseId, status: 'stopped', report: '' });
     },
     // `sendSteers` (Esc while steering messages wait): stop the work, then send those messages right away as the next turn instead of handing them back to the input box.
     async interrupt({ sendSteers = false } = {}) {

@@ -918,7 +918,7 @@ export function withSettingChange(items: Item[], change: SettingsChange, key: st
 // ---- subagents (Claude's Agent/Task calls) ----
 export const isAgentTool = (name: string) => name === 'Agent' || name === 'Task';
 export type TaskInfo = { description?: string; agentType?: string; background?: boolean; activity?: string; lastTool?: string; status?: string; report?: string; tokens?: number; toolUses?: number; durationMs?: number; startedAt?: number; endedAt?: number; taskId?: string; alias?: string };
-export type AgentStatus = 'running' | 'done' | 'error' | 'stopped';
+export type AgentStatus = 'starting' | 'running' | 'done' | 'error' | 'stopped' | 'unknown';
 export type SubAgent = { id: string; type: string; description: string; prompt: string; background: boolean; status: AgentStatus; startedAt?: number; endedAt?: number; durationMs?: number;
   tokens?: number; model?: string; effort?: string; toolCount: number; now: string; report: string; items: AssistantItem[]; job?: true };
 type ToolUse = Extract<Block, { type: 'tool_use' }>;
@@ -933,6 +933,7 @@ export function agentsOf(items: Item[], results: ChatView['results'], tasks: Cha
   const agents: SubAgent[] = [];
   const sources = activeTaskCalls?.length ? [...items, ...activeTaskCalls] : items;
   const seen = new Set<string>();
+  const turnEdge = busy ? lastIndexWhere(items, item => item.kind === 'user' || item.kind === 'divider' || (item.kind === 'assistant' && Boolean(item.done))) : items.length;
   for (const [index, item] of sources.entries()) {
     if (item.kind !== 'assistant') continue;
     for (const block of item.blocks) {
@@ -940,9 +941,12 @@ export function agentsOf(items: Item[], results: ChatView['results'], tasks: Cha
       if (index >= items.length && (!liveTasks?.includes(block.id) || seen.has(block.id))) continue;
       seen.add(block.id);
       const input = block.input ?? {}, task = tasks[block.id], result = results[block.id], kids = children.get(block.id) ?? [];
+      const starting = !task && item.fresh && index > turnEdge && index < items.length;
+      const backgroundStatus = (): AgentStatus => liveTasks?.includes(block.id) ? 'running' : starting ? 'starting'
+        : task ? (liveTasks === undefined ? 'unknown' : 'stopped') : result ? 'done' : 'unknown';
       if (isJobTool(block)) {
         const command = String(input.command ?? ''), status: AgentStatus = task?.status ? (task.status === 'completed' ? 'done' : task.status === 'failed' ? 'error' : 'stopped')
-          : result?.isError ? 'error' : task ? (liveTasks ? (liveTasks.includes(block.id) ? 'running' : 'stopped') : 'running') : busy ? 'running' : 'done';
+          : result?.isError ? 'error' : backgroundStatus();
         agents.push({ id: block.id, job: true, type: block.name === 'Monitor' ? 'Monitor' : '백그라운드 셸', description: String(task?.description || input.description || command), prompt: command ? `\`\`\`${block.name === 'PowerShell' ? 'powershell' : 'shell'}\n${command}\n\`\`\`` : '',
           background: true, status, startedAt: task?.startedAt, endedAt: task?.endedAt, durationMs: task?.durationMs, toolCount: 0, now: status === 'running' ? task?.activity || command : '', report: task?.report || '', items: [] });
         continue;
@@ -954,7 +958,7 @@ export function agentsOf(items: Item[], results: ChatView['results'], tasks: Cha
       let status: AgentStatus;
       if (task?.status) status = task.status === 'completed' ? 'done' : task.status === 'failed' ? 'error' : 'stopped';
       else if (result?.isError) status = 'error';
-      else if (background) status = task ? (liveTasks ? (liveTasks.includes(block.id) ? 'running' : 'stopped') : 'running') : busy ? 'running' : 'done';
+      else if (background) status = backgroundStatus();
       else status = result ? 'done' : busy ? 'running' : 'stopped';
       agents.push({
         id: block.id, type: String(task?.agentType || input.subagent_type || 'general-purpose'), description: String(task?.description || input.description || ''), prompt: String(input.prompt ?? ''), background, status,

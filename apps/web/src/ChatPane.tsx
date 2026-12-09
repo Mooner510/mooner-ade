@@ -525,7 +525,7 @@ const DENIED_DEFAULT = '사용자가 거부했습니다.', NO_DENIED: Readonly<R
 const AgentsContext = createContext<AgentsValue>({ agents: new Map(), colors: new Map(), opened: null, waiting: new Set(), open() {}, stop() {} });
 const AGENT_HUES = [212, 152, 36, 282, 350, 188, 96, 320];
 const agentColor = (index: number) => `hsl(${AGENT_HUES[index % AGENT_HUES.length]} 62% 62%)`;
-const AGENT_STATUS: Record<AgentStatus, string> = { running: '실행 중', done: '완료', error: '오류', stopped: '중단됨' };
+const AGENT_STATUS: Record<AgentStatus, string> = { starting: '시작 대기', running: '실행 중', done: '완료', error: '오류', stopped: '중단됨', unknown: '상태 미확인' };
 function useTick(on: boolean) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => { if (!on) return; setNow(Date.now()); const timer = setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 1000); const shown = () => { if (!document.hidden) setNow(Date.now()); }; document.addEventListener('visibilitychange', shown); return () => { clearInterval(timer); document.removeEventListener('visibilitychange', shown); }; }, [on]);
@@ -542,6 +542,7 @@ function StopTask({ id }: { id: string }) {
 function AgentState({ status, waiting, id }: { status: AgentStatus; waiting?: boolean; id?: string }) {
   const stoppable = useContext(AgentsContext).agents.get(id ?? '')?.background === true;
   if (waiting && status === 'running') return <span className="chat-agent-state" data-status="approval"><Icon name="alert" size={12} />승인 대기</span>;
+  if (status === 'starting' || status === 'unknown') return <span className="chat-agent-state" data-status={status}>{AGENT_STATUS[status]}</span>;
   return <span className="chat-agent-state" data-status={status} role={id && stoppable && status === 'running' ? undefined : 'img'} aria-label={AGENT_STATUS[status]} title={AGENT_STATUS[status]}>{status === 'running' ? <>{id && stoppable && <StopTask id={id} />}<i className="chat-spin" /></> : <Icon name={status === 'done' ? 'check' : status === 'error' ? 'x' : 'stop'} size={13} />}</span>;
 }
 const dotStyle = (color?: string) => (color ? { '--agent-color': color } : undefined) as CSSProperties | undefined;

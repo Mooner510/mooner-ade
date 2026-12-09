@@ -884,8 +884,16 @@ test('a Monitor or background shell is tracked as a job until the CLI reports it
     { type: 'tool_use', id: 'b2', name: 'Bash', input: { command: 'ls' } },
   ] }];
   const results = { m1: { content: 'Monitor started', isError: false }, b1: { content: 'running in background', isError: false }, b2: { content: 'a', isError: false } };
-  const running = agentsOf(items, results, { m1: { description: 'ping three times' }, b1: {} }, true);
+  const running = agentsOf(items, results, { m1: { description: 'ping three times' }, b1: {} }, true, ['m1', 'b1']);
   assert.deepEqual(running.map(job => [job.id, job.type, job.status, job.job]), [['m1', 'Monitor', 'running', true], ['b1', '백그라운드 셸', 'running', true]], 'a plain shell call is no job');
+  const resumed = agentsOf(items, results, {}, true, []);
+  assert.deepEqual(resumed.map(job => job.status), ['done', 'done'], 'a new turn cannot revive calls from an imported transcript');
+  const started = { m1: { startedAt: 1 }, b1: { startedAt: 1 } };
+  assert.deepEqual(agentsOf(items, results, started, true, []).map(job => job.status), ['stopped', 'stopped']);
+  assert.deepEqual(agentsOf(items, results, started, true).map(job => job.status), ['unknown', 'unknown'], 'a legacy view lacks the live list');
+  const fresh = items.map(item => ({ ...item, fresh: true }));
+  assert.deepEqual(agentsOf(fresh, {}, {}, true, []).map(job => job.status), ['starting', 'starting'], 'tool call arrived before task_started');
+  assert.deepEqual(agentsOf([...fresh, { kind: 'user', key: 'next' }], results, {}, true, []).map(job => job.status), ['done', 'done'], 'a previous turn does not keep showing starting');
   const ended = agentsOf(items, results, { m1: { status: 'completed', report: 'stream ended' }, b1: { status: 'failed' } }, false);
   assert.deepEqual(ended.map(job => job.status), ['done', 'error']);
   assert.match(ended[0].prompt, /ping -n 3/);

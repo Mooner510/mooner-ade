@@ -6,6 +6,7 @@ import path from 'node:path';
 const send = message => process.stdout.write(JSON.stringify(message) + '\n');
 const sessionId = process.env.ADE_TEST_CLAUDE_SESSION ?? 'control-session';
 const result = (extra = {}) => send({ type: 'result', is_error: false, result: 'ok', session_id: sessionId, total_cost_usd: 0.01, duration_ms: 5, num_turns: 1, ...extra });
+const taskSnapshot = (...entries) => send({ type: 'system', subtype: 'background_tasks_changed', tasks: entries.map(([id, runId]) => ({ task_id: id, run_id: runId, task_type: 'local_bash', description: id })), session_id: sessionId });
 send({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fake-model', permissionMode: 'default', slash_commands: [], tools: ['Bash'], ...(process.env.ADE_TEST_REPORT_CWD && { cwd: process.env.ADE_TEST_REPORT_CWD }) });
 let running = false, askx = 0, allow = [], mcpAnswer = 'grants'; // allow: the permissions.allow the host put into the flag settings
 readline.createInterface({ input: process.stdin }).on('line', line => {
@@ -21,6 +22,10 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     return;
   }
   if (message.type === 'control_request' && message.request?.subtype === 'stop_task') { // the CLI reports the stopped task itself, after its control reply
+    if (message.request.task_id === 'task-missing') {
+      send({ type: 'control_response', response: { subtype: 'error', request_id: message.request_id, error: 'No task found with ID task-missing' } });
+      return;
+    }
     send({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id } });
     send({ type: 'system', subtype: 'task_notification', tool_use_id: 'toolu_bg', task_id: message.request.task_id, status: 'stopped', session_id: 'control-session' });
     return;
@@ -70,7 +75,33 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   if (text === 'slow') { running = true; return; }
   if (text === 'bgnotice') { // a background subagent whose end only shows up as the task-notification user row (no task_notification event)
     send({ type: 'system', subtype: 'task_started', tool_use_id: 'toolu_bn', task_id: 'task-bn', description: 'short', subagent_type: 'general-purpose', is_backgrounded: true, session_id: sessionId });
-    setTimeout(() => send({ type: 'user', origin: { kind: 'task-notification' }, message: { role: 'user', content: '<task-notification>\n<task-id>task-bn</task-id>\n<tool-use-id>toolu_bn</tool-use-id>\n<status>completed</status>\n<summary>Agent "short" finished</summary>\n</task-notification>' } }), 150);
+    setTimeout(() => send({ type: 'user', origin: { kind: 'task-notification' }, message: { role: 'user', content: '<task-notification>\n<task-id>task-bn</task-id>\n<status>completed</status>\n<summary>Agent "short" finished</summary>\n</task-notification>' } }), 150);
+  }
+  if (text === 'bgmissing') send({ type: 'system', subtype: 'task_started', tool_use_id: 'toolu_missing', task_id: 'task-missing', description: 'lost', is_backgrounded: true, session_id: sessionId });
+  if (text === 'bgsnapshot') {
+    for (const [id, background] of [['gone', true], ['watch', true], ['foreground', false]]) {
+      send({ type: 'system', subtype: 'task_started', tool_use_id: `toolu_${id}`, task_id: id, description: id, is_backgrounded: background, session_id: sessionId });
+    }
+    taskSnapshot(['gone'], ['watch']);
+    taskSnapshot(['watch']);
+  }
+  if (text === 'bgrestart') {
+    const calls = ['gone', 'watch'].map(id => ({ type: 'tool_use', id: `toolu_${id}`, name: 'Bash', input: { command: `bunx next start # ${id}`, run_in_background: true } }));
+    send({ type: 'assistant', message: { id: 'm-background', content: calls } });
+    for (const id of ['gone', 'watch']) send({ type: 'system', subtype: 'task_started', tool_use_id: `toolu_${id}`, task_id: id, run_id: '001', is_backgrounded: true, session_id: sessionId });
+    taskSnapshot(['gone', '001'], ['watch', '001']);
+  }
+  if (text === 'bgrestore') {
+    taskSnapshot(['watch', '001']); // gone ended while the app held its earlier live.json
+    send({ type: 'system', subtype: 'task_started', tool_use_id: 'toolu_watch_again', task_id: 'watch', run_id: '002', is_backgrounded: true, session_id: sessionId });
+    taskSnapshot(); // previous run's removal arrived before the first list for run 002
+    taskSnapshot(['watch', '002']);
+    taskSnapshot(['watch', '001']); // a frame from the earlier run
+    send({ type: 'system', subtype: 'task_notification', task_id: 'watch', run_id: '001', status: 'completed', session_id: sessionId });
+  }
+  if (text === 'bgfinish') {
+    send({ type: 'system', subtype: 'task_notification', task_id: 'watch', run_id: '002', status: 'completed', session_id: sessionId });
+    taskSnapshot();
   }
   if (text === 'bgnoid') send({ type: 'system', subtype: 'task_started', task_id: 'task-noid', description: 'no id', is_backgrounded: true, session_id: sessionId });
   if (text === 'bgstale' && process.env.CLAUDE_CONFIG_DIR) { // a task the CLI itself already reports as finished: its state file says idle

@@ -207,7 +207,8 @@ function taskEvent(raw) {
     kind: "task",
     phase,
     toolUseId: raw.tool_use_id,
-    ...(phase === "start" && typeof raw.task_id === "string" && { taskId: raw.task_id }), // stop_task names this, not the tool_use_id
+    ...(typeof raw.task_id === "string" && { taskId: raw.task_id }), // stop_task names this, not the tool_use_id
+    ...(typeof raw.run_id === "string" && { runId: raw.run_id }),
     ...(phase === "start" && { description: raw.description ?? "", agentType: raw.subagent_type ?? "", background: raw.is_backgrounded === true }),
     // A progress `description` is what it is doing now ("Running …"), not its name.
     ...(phase === "progress" && { activity: raw.description ?? "", lastTool: raw.last_tool_name ?? "" }),
@@ -355,7 +356,9 @@ export function normalizeClaude(raw, mainModel = null) {
     return [...out, { kind: "limit", status: info.status, limit: info.rateLimitType ?? null, utilization: Number.isFinite(info.utilization) ? info.utilization : null, threshold: Number.isFinite(info.surpassedThreshold) ? info.surpassedThreshold : null, resetsAt: Number.isFinite(info.resetsAt) ? info.resetsAt : null, overage: info.isUsingOverage === true }];
   }
   // A subagent (Agent/Task call) started, made progress (live only) or ended. Keyed by its Agent call's tool_use id, which the pane tracks it by.
-  if (raw.type === "system" && TASK_PHASES[raw.subtype] && typeof raw.tool_use_id === "string")
+  if (raw.type === "system" && raw.subtype === "background_tasks_changed" && Array.isArray(raw.tasks) && raw.tasks.every(task => typeof task?.task_id === "string"))
+    return [{ kind: "background_tasks", tasks: raw.tasks.map(task => [task.task_id, typeof task.run_id === "string" ? task.run_id : null]) }];
+  if (raw.type === "system" && TASK_PHASES[raw.subtype] && (typeof raw.tool_use_id === "string" || (raw.subtype === "task_notification" && typeof raw.task_id === "string")))
     return [taskEvent(raw)];
   if (raw.type === "stream_event") {
     // Every live event names its subagent (null for the main thread), so the server can keep parallel streams apart.
@@ -470,11 +473,15 @@ export function normalizeClaude(raw, mainModel = null) {
     if (peer) return [peer];
     const notice = claudeJobNotice(raw);
     if (notice) return [notice];
-    // A job's end: the task event normally says it. The notice names the call, so a subagent whose task_notification event never came
-    // (it ended between turns) is still let go: a leftover live task would keep the idle child running forever.
+    // A job's end: the task event normally says it. A notice can identify the call or just the CLI's task.
     if (raw.origin?.kind === 'task-notification') {
       const body = JOB_NOTICE.exec(textOf(raw.message?.content))?.[1] ?? '', toolUseId = noticeTag(body, 'tool-use-id'), status = noticeTag(body, 'status');
-      return /^toolu_[\w-]{1,100}$/.test(toolUseId) && TASK_DONE.has(status) ? [{ kind: 'task_gone', toolUseId, status }] : [];
+      const taskId = noticeTag(body, 'task-id');
+      if (!TASK_DONE.has(status)) return [];
+      const run = typeof raw.origin.runId === 'string' ? { runId: raw.origin.runId } : {};
+      const id = /^[\w-]{1,100}$/.test(taskId) ? { taskId } : {};
+      if (/^toolu_[\w-]{1,100}$/.test(toolUseId)) return [{ kind: 'task_gone', toolUseId, status, ...id, ...run }];
+      return !raw.isReplay && id.taskId ? [{ kind: 'task_gone', taskId, status, ...run }] : [];
     }
     // Tool results come back as user messages; plain user text is already recorded by the server when it is sent. A local command's output is kept.
     const content = raw.message?.content;
