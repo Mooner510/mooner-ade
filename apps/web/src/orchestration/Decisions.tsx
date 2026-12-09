@@ -2,13 +2,14 @@
 // A card says what it is about (the task, the runner and its project), the question or what happened, and what each button does; its buttons are the base
 // buttons, the one the card is for filled (by what it does, not by where it sits), at most three, the rest behind "…". It says how long it has waited.
 // What belongs to no topic (an orchestrator's own question) sits above the cards in the same shape.
-import { memo, useCallback, useId, useMemo, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { memo, useCallback, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { api, basename } from '../api';
 import { can } from '../transport';
 import { ApprovalCard, CwdContext } from '../ChatPane';
 import type { Settings } from '../Editor';
 import { Icon, IconButton } from '../Icon';
 import { Markdown } from '../Markdown';
+import { useFlip, usePresence, type Present } from './motion';
 import { PurgeButton } from './Closed';
 import { aboutTask, Command, Evidence, FactTiles, LinkChips, Reply, speak } from './Rich';
 import type { InboxApi, InboxApproval, InboxAsk, InboxNotice } from './Inbox';
@@ -244,6 +245,7 @@ function TurnLine({ board, inbox, turn, topicName, onOpen }: { board: Board; inb
 // `open`: the key opened by the user ('' when they folded it, null when they did nothing: then `fallback` is open).
 // Which cards are open: every one that waits is open as it comes (no click to read what is asked); one the user put off ("나중에 보기") or already checked
 // (a result marked 확인함) is a line. The user's own fold or unfold of a card wins while the screen is up.
+const turnKey = (turn: Turn) => turn.key;
 export type Folds = { isOpen(turn: Turn): boolean; set(key: string, open: boolean): void };
 export function useFolds(): Folds {
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
@@ -253,11 +255,16 @@ export function useFolds(): Folds {
 }
 export const TurnList = memo(function TurnList(props: DeckProps & { turns: Turn[]; folds: Folds; topics?: Topic[] }) {
   const { turns, folds, topics, ...deck } = props;
-  if (!turns.length) return null;
-  const live = turns.filter(turn => !turn.later), put = turns.filter(turn => turn.later);
+  // Motion (motion.ts): an answered card stays a moment and fades (`data-leaving`), the ones under it glide up into its place; a new or unfolded one
+  // rises in (CSS). Nothing of it when the user asked for reduced motion.
+  const box = useRef<HTMLDivElement>(null), shown = usePresence(turns, turnKey);
+  useFlip(box, '.tp-qlist > [data-flip]');
+  if (!shown.length) return null;
+  const live = shown.filter(entry => !entry.item.later), put = shown.filter(entry => entry.item.later);
   const name = (turn: Turn) => topics ? topics.find(topic => topic.id === turn.topicId)?.title : undefined;
-  const one = (turn: Turn) => folds.isOpen(turn)
-    ? <TurnCard key={turn.key} {...deck} turn={turn} topicName={name(turn)} onFold={() => folds.set(turn.key, false)} />
-    : <TurnLine key={turn.key} board={deck.board} inbox={deck.inbox} turn={turn} topicName={name(turn)} onOpen={() => folds.set(turn.key, true)} />;
-  return <div className="tp-qlist">{live.map(one)}{put.length > 0 && <><span className="tp-qlater">나중에 볼 것 {put.length}</span>{put.map(one)}</>}</div>;
+  const one = ({ item: turn, leaving }: Present<Turn>) => <div key={turn.key} className="tp-turn" data-flip={turn.key} data-leaving={leaving || undefined} inert={leaving || undefined}>
+    {folds.isOpen(turn)
+      ? <TurnCard {...deck} turn={turn} topicName={name(turn)} onFold={() => folds.set(turn.key, false)} />
+      : <TurnLine board={deck.board} inbox={deck.inbox} turn={turn} topicName={name(turn)} onOpen={() => folds.set(turn.key, true)} />}</div>;
+  return <div ref={box} className="tp-qlist">{live.map(one)}{put.length > 0 && <><span className="tp-qlater">나중에 볼 것 {put.length}</span>{put.map(one)}</>}</div>;
 });

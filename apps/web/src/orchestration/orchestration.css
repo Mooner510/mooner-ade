@@ -5,7 +5,14 @@
 .mode-switch [role=tab] { flex: 1 1 auto; min-width: 30px; height: 26px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 0 6px; border: 0; border-radius: 7px; color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
 /* The tab in front is as wide as its name; the others are just their icon (a word cannot be squeezed into a third of the sidebar). A name too long for a narrow sidebar is cut with an ellipsis, never drawn outside the pill. */
 .mode-switch [role=tab]:not(:has(.mode-label)) { flex: 0 0 34px; padding: 0; }
-.mode-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mode-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 16px; padding-top: 1px; }
+/* Every mode's icon sits in the same 16px box (the hub glyph fills more of its box than layers or clock, so it is drawn a size smaller), and what waits
+   on that mode is a small badge on the icon's lower right corner, as on the settings button: the icon keeps its place whether a number is there or not. */
+.mode-ico { position: relative; flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; }
+.mode-ico > .icon { line-height: 1; }
+.mode-ico:has(> .mode-count) { margin-right: 5px; }
+.mode-ico > .mode-count { position: absolute; right: -7px; bottom: -5px; min-width: 13px; height: 13px; padding: 0 3px; box-sizing: border-box; border-radius: 7px; background: var(--ask); color: #fff; font-size: 8.5px; font-weight: 700; line-height: 13px; font-style: normal; text-align: center; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--surface); pointer-events: none; }
+.mode-switch [role=tab][aria-selected=true] .mode-ico > .mode-count { box-shadow: 0 0 0 2px var(--raised); }
 /* Narrower than the longest name needs (the sidebar dragged to its minimum): icons only, the name is on hover; an ellipsis ("오…") would read worse than no word. */
 @container (max-width: 190px) { .mode-label { display: none; } .mode-switch [role=tab] { flex: 1 1 0; padding: 0; } .mode-switch [role=tab]:not(:has(.mode-label)) { flex: 1 1 0; } }
 .mode-switch [role=tab]:hover { color: var(--fg); background: var(--hover); }
@@ -53,7 +60,7 @@
 /* A soft light behind the screen (as ADE's empty tab has), so the space between the cards is not a flat black: the accent from the top corner, a violet
    one low behind the composer. Faint enough that the cards and words stay the point; none in a high-contrast or reduced-transparency setting. */
 .orch-body::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-  background: radial-gradient(ellipse 60% 50% at 85% -5%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%), radial-gradient(ellipse 60% 50% at 10% 100%, color-mix(in srgb, #a78bfa 14%, transparent), transparent 70%), radial-gradient(ellipse 50% 40% at 55% 105%, color-mix(in srgb, #a78bfa 12%, transparent), transparent 70%); }
+  background: radial-gradient(ellipse 60% 50% at 85% -5%, color-mix(in srgb, var(--pa, var(--accent)) 14%, transparent), transparent 70%), radial-gradient(ellipse 60% 50% at 10% 100%, color-mix(in srgb, var(--pm, #a78bfa) 14%, transparent), transparent 70%), radial-gradient(ellipse 50% 40% at 55% 105%, color-mix(in srgb, var(--pm, #a78bfa) 10%, transparent), transparent 70%), radial-gradient(ellipse 40% 35% at 30% -5%, color-mix(in srgb, var(--pm, var(--accent)) 7%, transparent), transparent 70%); }
 :root[data-scheme=light] .orch-body::before { opacity: .7; }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { .orch-body::before { display: none; } }
 .orch-main { grid-area: main; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
@@ -110,8 +117,13 @@
 .orch-hud-more { align-self: flex-start; height: 22px; padding: 0 6px; margin-left: -6px; border-radius: 5px; color: var(--muted); font-size: 12px; }
 .orch-hud-more:hover { color: var(--fg); }
 .orch-hud[data-phase=fade] { animation-name: orch-hud-fade; animation-timing-function: linear; animation-fill-mode: forwards; }
+/* A put-away answer (a click outside) eases out quickly; a new exchange rises in; the history sheet slides in from the side. */
+.orch-hud[data-phase=fade][data-dismissed] { animation-timing-function: var(--orch-soft); }
+.orch-hud-in { animation: orch-enter 320ms var(--orch-ease) backwards; }
+.orch-body[data-history] > .orch-talk { animation: orch-drawer-in var(--orch-in) var(--orch-ease) backwards; }
+.orch-hud-more, .orch-chip { transition: background-color .15s, color .15s, border-color .15s; }
 @keyframes orch-hud-fade { from { --orch-hud-opacity: 1; } to { --orch-hud-opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .orch-hud-wait i { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .orch-hud-wait i, .orch-hud-in, .orch-body[data-history] > .orch-talk { animation: none; } .orch-hud-more, .orch-chip { transition: none; } }
 
 /* ---- the chips: the cost on the chat status line (the line itself is any chat's), the orchestrator's state in the top bar; each opens its window ---- */
 .orch-sl-lead { display: contents; }
@@ -615,3 +627,15 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-talk .chat-send.stop.sending::before { display: none; }
 /* The stop button's glyph is an outlined square: on the round grey button it reads as a hole in the background. Fill it so it reads as a stop mark. */
 .orch-talk .chat-send.stop:not(.sending) .icon { font-variation-settings: 'FILL' 1; }
+
+/* The colours of an AI agent and of its model (TopicParts.tsx tintOf), blended softly: the orchestrator's behind the screen (above), a runner's on its topic
+   card, the open topic, its task and its conversation. The agent's colour from one corner, the model's from the other; no model known, the agent's alone. */
+[data-pa=claude] { --pa: var(--brand-claude); } [data-pa=codex] { --pa: var(--brand-codex); } [data-pa=cursor] { --pa: var(--brand-cursor); } [data-pa=grok] { --pa: var(--brand-grok); }
+[data-pm=mythos] { --pm: var(--model-mythos); } [data-pm=fable] { --pm: var(--model-fable); } [data-pm=opus] { --pm: var(--model-opus); } [data-pm=sonnet] { --pm: var(--model-sonnet); } [data-pm=haiku] { --pm: var(--model-haiku); }
+[data-pm=astra] { --pm: var(--model-astra); } [data-pm=sol] { --pm: var(--model-sol); } [data-pm=terra] { --pm: var(--model-terra); } [data-pm=luna] { --pm: var(--model-luna); }
+.tp-blk[data-pa], .tp-view[data-pa], .orch-drawer[data-pa] { --tint-a: color-mix(in srgb, var(--pa) 8%, transparent); --tint-m: color-mix(in srgb, var(--pm, var(--pa)) 10%, transparent); }
+.tp-blk[data-pa] { background: radial-gradient(90% 70% at 0 0, var(--tint-a), transparent 70%), radial-gradient(90% 70% at 100% 0, var(--tint-m), transparent 70%), var(--surface); }
+.tp-view[data-pa] { background: radial-gradient(60% 260px at 0 0, var(--tint-a), transparent 75%), radial-gradient(60% 260px at 100% 0, var(--tint-m), transparent 75%); }
+.orch-drawer[data-pa] { background-image: radial-gradient(90% 220px at 0 0, var(--tint-a), transparent 75%), radial-gradient(90% 220px at 100% 0, var(--tint-m), transparent 75%); }
+:root[data-scheme=light] :is(.tp-blk, .tp-view, .orch-drawer)[data-pa] { --tint-a: color-mix(in srgb, var(--pa) 6%, transparent); --tint-m: color-mix(in srgb, var(--pm, var(--pa)) 7%, transparent); }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { .tp-blk[data-pa] { background: var(--surface); } .tp-view[data-pa], .orch-drawer[data-pa] { background-image: none; } }

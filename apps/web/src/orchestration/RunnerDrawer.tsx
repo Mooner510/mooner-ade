@@ -11,6 +11,7 @@ import type { Hub } from '../Workspace';
 import { RunnerFacts, runnerMark } from './Board';
 import { useChatCtx } from './chat-ctx';
 import type { BoardRunner } from './store';
+import { tintOf } from './TopicParts';
 import type { ChatAgent } from '../api';
 
 type Props = {
@@ -31,7 +32,7 @@ export const RunnerDrawer = memo(function RunnerDrawer({ orchId, runner, hub, ac
     return () => { live = false; void api('orch/runner/rest', { id: orchId, runner: runner.id }).catch(() => {}); };
   }, [orchId, runner.id]);
   return <><div className="orch-drawer-backdrop" aria-hidden="true" data-leaving={leaving || undefined} onClick={onClose} />
-  <aside className="orch-drawer" role="complementary" aria-label={`러너 ${runner.title}`} data-agent={runner.agent} data-leaving={leaving || undefined} inert={leaving || undefined}>
+  <aside className="orch-drawer" role="complementary" aria-label={`러너 ${runner.title}`} data-agent={runner.agent} {...tintOf(runner.agent, runner.model)} data-leaving={leaving || undefined} inert={leaving || undefined}>
     <header className="orch-pane-head">
       <Icon name={runner.agent} size={14} /><strong>{runner.title}</strong><small>{basename(runner.root)}</small>
       <span className="orch-runner-state" data-tone={mark.tone} title={mark.tip}>{mark.icon ? <Icon name={mark.icon} size={12} /> : <i className="orch-dot" aria-hidden="true" />}{mark.label}</span>

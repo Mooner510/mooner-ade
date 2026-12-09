@@ -12,7 +12,7 @@ import { PopChip } from './OrchDock';
 import type { InboxApi } from './Inbox';
 import { ReportBlocks } from './ReportBlocks';
 import { TurnList, useFolds } from './Decisions';
-import { Now, SubSum, TaskGroups, TopicChips } from './TopicParts';
+import { Now, SubSum, TaskGroups, TopicChips, topicTint } from './TopicParts';
 import { nowOf } from './TopicBoard';
 import { useCoverPin, useTopicMedia, type LaterApi, type MediaItem, type useSeen } from './topics-data';
 import { ago, parseBrief, type Brief, type Topic, type Turn } from './topics';
@@ -86,7 +86,7 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
   const deck = { orch, board, inbox, later, looked, settings, onTask, onRunner };
   const decisions = board.decisions.filter(item => item.task && topic.subs.some(sub => sub.task?.id === item.task));
   const costs = topic.subs.filter(sub => sub.cost > 0).sort((a, b) => b.cost - a.cost);
-  return <div className="orch-dash tp-view" aria-label={`대주제 ${topic.title}`}>
+  return <div className="orch-dash tp-view" {...topicTint(topic)} aria-label={`대주제 ${topic.title}`}>
     <header className="tp-vhead">
       <button type="button" className="tp-back" onClick={onBack}><Icon name="chevronLeft" size={14} />전체</button>
       <h2>{topic.title}</h2><TopicChips topic={topic} />

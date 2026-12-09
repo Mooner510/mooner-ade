@@ -317,3 +317,25 @@ button.tp-gc:hover, button.tp-gc[aria-expanded=true] { background: var(--hover);
   .tp-line, .tp-tabs button { height: 44px; }
   .tp-reply { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Motion (motion.ts): a card that comes in rises softly, one that is answered or settled fades out while the others glide into its place (useFlip),
+   opened content (a folded card, the task list, the finished lists, a tab) appears instead of jumping in, and hovers ease. */
+.tp-turn { min-width: 0; }
+.tp-turn > :is(.tp-qcard, .tp-line) { animation: orch-enter 280ms var(--orch-ease) backwards; }
+.tp-turn[data-leaving] { pointer-events: none; animation: tp-leave var(--orch-out) var(--orch-soft) forwards; }
+@keyframes tp-leave { to { opacity: 0; transform: translateY(-4px); } }
+.tp-tg > *, .tp-panel > *, :is(.tp-tidy, .tp-checked, .tp-dec-more, .tp-dec-raw, .tp-now)[open] > :not(summary) { animation: orch-enter 240ms var(--orch-ease) backwards; }
+:is(.tp-line, .tp-tidy-row, .tp-subsum, .tp-tg-fold, .tp-bname, .tp-opt) { transition: background-color .15s, color .15s, border-color .15s; }
+@media (prefers-reduced-motion: reduce) {
+  .tp-turn > :is(.tp-qcard, .tp-line), .tp-turn[data-leaving], .tp-tg > *, .tp-panel > *, :is(.tp-tidy, .tp-checked, .tp-dec-more, .tp-dec-raw, .tp-now)[open] > :not(summary) { animation: none; }
+  :is(.tp-line, .tp-tidy-row, .tp-subsum, .tp-tg-fold, .tp-bname, .tp-opt) { transition: none; }
+}
+
+/* Two columns placed as a wall (motion.ts useLanes): 1px rows, each card spans its own height and the gap is counted in the span. */
+.tp-blocks[data-lanes] { grid-auto-rows: 1px; row-gap: 0; }
+
+/* A topic's work by state: each state one bundle with its own soft line in the state's colour (the rows have no dot of their own). */
+.tp-tg-g { --tg: var(--border-strong); padding-left: 10px; border-left: 2px solid color-mix(in srgb, var(--tg) 45%, transparent); }
+.tp-tg-g[data-st=work] { --tg: var(--accent); } .tp-tg-g[data-st=problem] { --tg: var(--error); } .tp-tg-g[data-st=ask] { --tg: var(--ask); } .tp-tg-g[data-st=wait] { --tg: var(--muted); }
+.tp-tg-g.tp-closed { padding-left: 0; border-left: 0; }
+.tp-tg-g.tp-closed > .tp-tg-l { padding-left: 10px; border-left: 2px solid color-mix(in srgb, var(--done) 35%, transparent); }

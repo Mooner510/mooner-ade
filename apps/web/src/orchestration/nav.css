@@ -56,3 +56,8 @@
 .nav-calm { margin: 0; color: var(--muted); font-size: 12.5px; }
 .nav-screen .orch-eff { margin-top: 0; }
 .orch-eff-lede { margin: 0; padding: 8px 10px 0; color: var(--muted); font-size: 12.5px; }
+
+/* Motion: hovers ease and the finished topics appear when the fold opens. */
+.orch-nav, .orch-nav-tidy > summary { transition: background-color .15s, color .15s; }
+.orch-nav-tidy[open] > :not(summary) { animation: orch-enter 240ms var(--orch-ease) backwards; }
+@media (prefers-reduced-motion: reduce) { .orch-nav, .orch-nav-tidy > summary { transition: none; } .orch-nav-tidy[open] > :not(summary) { animation: none; } }

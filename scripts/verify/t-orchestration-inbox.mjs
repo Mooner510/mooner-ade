@@ -25,6 +25,10 @@ const count = () => c.ev(`return document.querySelector('.mode-switch .mode-coun
 
 await c.waitFor(`!!document.querySelector('.mode-switch')`, 60000);
 const before = await call('app/state'), others = (await call('orch/state')).orchestrators.reduce((sum, item) => sum + (item.archivedAt ? 0 : item.needs + (item.status === 'attention' ? 1 : 0)), 0);
+// The other orchestrators count as the server says until their board is read in this page; one read here also counts its unchecked new results
+// (topic-nav.ts needOf), so after the reload the switch may show either. Both are right; the steps check the change this run makes on top of them.
+const shownOthers = Number(await count()) || 0;
+const sums = add => JSON.stringify([...new Set([others + add, shownOthers + add])].map(String));
 const name = `확인 ${Date.now().toString(36)}`, runnerId = randomUUID(), made = [];
 const Q1 = '어느 브랜치에 올릴까요?', Q2 = '테스트 계정을 써도 되나요?', Q3 = '배포 메모를 적어 주세요';
 try {
@@ -56,7 +60,7 @@ try {
 
   // ---- the number is on the switch whichever screen is in front ----
   await c.clickSel('.mode-switch [role=tab]', 'ADE'); await sleep(500);
-  check('N2 the switch shows the number from the ADE screen', await waitFor(`document.querySelector('.mode-switch .mode-count')?.textContent === ${JSON.stringify(String(others + 3))}`, 8000));
+  check('N2 the switch shows the number from the ADE screen', await waitFor(`${sums(3)}.includes(document.querySelector('.mode-switch .mode-count')?.textContent ?? '0')`, 8000));
   await c.clickSel('.mode-switch [role=tab]', '오케스트레이션');
   check('N3 the orchestration screen opens', await waitFor(`document.querySelector('.orch:not([hidden])')`));
   // The first time the mode is shown it proposes the dev folders: confirmed as proposed (the setting is put back at the end).
@@ -70,7 +74,7 @@ try {
 
   // ---- the cards: each decision inside the card of its topic, what belongs to no topic above the cards, the first one opened ----
   const O = '.orch:not([hidden])', LOOSE = `${O} .tp-board .tp-loose .tp-qlist`, RUNNER_CARD = `${O} .tp-blk[aria-label="빌드 러너"]`;
-  const turnsIn = scope => c.ev(`return [...document.querySelectorAll(${JSON.stringify(`${scope} .tp-qlist > .tp-qcard, ${scope} .tp-qlist > .tp-line`)})].map(e => e.classList.contains('tp-line') ? ['line', e.querySelector('.tp-line-t')?.textContent ?? ''] : ['card', e.querySelector('.tp-dec-q')?.textContent ?? ''])`);
+  const turnsIn = scope => c.ev(`return [...document.querySelectorAll(${JSON.stringify(`${scope} .tp-qlist > .tp-turn:not([data-leaving]) > .tp-qcard, ${scope} .tp-qlist > .tp-turn:not([data-leaving]) > .tp-line`)})].map(e => e.classList.contains('tp-line') ? ['line', e.querySelector('.tp-line-t')?.textContent ?? ''] : ['card', e.querySelector('.tp-dec-q')?.textContent ?? ''])`);
   check('C1 the orchestrator\'s own questions sit above the cards, the runner\'s question is inside the card of its work; no list of its own anywhere', await waitFor(`document.querySelectorAll(${JSON.stringify(`${LOOSE} > *`)}).length === 2 && document.querySelector(${JSON.stringify(`${RUNNER_CARD} .tp-qcard`)})`, 15000) && await c.ev(`return !document.querySelector('.orch-inbox, .tp-orchask, .tp-needs, .orch-need')`), true);
   if (!results.at(-1)) { await c.shot('orchestration-inbox-fail'); console.log('screen', await c.ev(`return document.querySelector('.orch')?.innerText.slice(0, 400)`)); throw new Error('the cards are not shown'); }
   check('C2 every question is open as a card as it comes (no click to read it)', [await turnsIn(`${O} .tp-board`).then(list => list.slice(0, 2)), await turnsIn(RUNNER_CARD)], [[['card', Q1], ['card', Q3]], [['card', Q2]]]);
@@ -96,7 +100,7 @@ try {
   check('A1 one click answers: the card leaves at once', (await inCard(Q1, '.tp-opt', 'develop')) && await waitFor(`![...document.querySelectorAll('${O} .tp-dec-q, ${O} .tp-line-t')].some(e => e.textContent === ${JSON.stringify(Q1)})`, 5000), true);
   check('A2 the answer is recorded', await until(async () => (await board()).some(item => item[0] === Q1 && item[1] === 'answered' && item[2]?.[0] === 'develop')), true);
   check('A3 the orchestrator reads it as the user\'s message: the question quoted, then the answer', await until(async () => (await call('chat/open', { projectId: seeded.homeId, id: orch.chatId })).events?.some(event => event.kind === 'user' && !event.by && event.text === `> ${Q1}\n\ndevelop`)), true);
-  check('A4 the switch counts one less', await waitFor(`document.querySelector('.mode-switch .mode-count')?.textContent === ${JSON.stringify(String(others + 2))}`, 8000));
+  check('A4 the switch counts one less', await waitFor(`${sums(2)}.includes(document.querySelector('.mode-switch .mode-count')?.textContent ?? '0')`, 8000));
   // The orchestrator's turn (whatever its `claude` says) is over before the next answer, so that one is a new message too.
   await until(async () => (await call('orch/state')).orchestrators.find(item => item.id === orch.id)?.status === 'idle', 30000);
   await openLine(Q3);
@@ -108,7 +112,7 @@ try {
   await openLine(Q2); await inCard(Q2, '.tp-opt', '아니오');
   check('A8 answered from there, it reaches the runner\'s question', await until(async () => (await board()).some(item => item[0] === Q2 && item[1] === 'answered' && item[2]?.[0] === '아니오')), true);
   // An answer wakes the orchestrator (a real one in an agent session): what it finishes comes back as a 새 결과 card, which waits like any result.
-  check('A9 no decision waits any more: only results the answers brought, and the number is theirs', await waitFor(`!document.querySelector('${O} .tp-qcard:not([data-t=review]), ${O} .tp-line:not([data-t=review])') && (document.querySelector('.mode-switch .mode-count')?.textContent ?? '0') === String(${others} + document.querySelectorAll('${O} .tp-qcard[data-t=review]:not([data-done]), ${O} .tp-line[data-t=review]').length)`, 8000));
+  check('A9 no decision waits any more: only results the answers brought, and the number is theirs', await waitFor(`!document.querySelector('${O} .tp-qcard:not([data-t=review]), ${O} .tp-line:not([data-t=review])') && [${others}, ${shownOthers}].map(base => String(base + document.querySelectorAll('${O} .tp-qcard[data-t=review]:not([data-done]), ${O} .tp-line[data-t=review]').length)).includes(document.querySelector('.mode-switch .mode-count')?.textContent ?? '0')`, 8000));
 
   // ---- a runner's approval (the fake `claude` only) ----
   await until(async () => (await call('chat/open', { projectId: project.id, id: runnerId })).state?.status === 'idle', 30000);
@@ -116,7 +120,7 @@ try {
   if (!await waitFor(`[...document.querySelectorAll(${JSON.stringify(`${RUNNER_CARD} .tp-qcard[data-t=ask] .tp-dec-raw code`)})].some(e => e.textContent.includes('npm test'))`, 15000)) console.log('SKIP P1-P4  이 세션의 claude가 가짜 CLI가 아니라 승인 요청이 오지 않습니다(tests/orchestration-home.test.mjs가 같은 흐름을 가짜로 확인합니다)');
   else {
     check('P1 the approval is a decision card inside the card of its runner\'s work: what it runs, 허용 (filled), 거부, 러너 대화, the rest in the … menu', await c.ev(`const card = document.querySelector(${JSON.stringify(`${RUNNER_CARD} .tp-qcard[data-t=ask]`)}); return [[...card.querySelectorAll('.tp-dec-acts > button:not(.icon-btn)')].map(b => b.textContent.trim()), card.querySelector('.tp-dec-acts .pri')?.textContent.trim()]`), [['허용', '거부', '러너 대화'], '허용']);
-    check('P2 the switch counts it', await count(), String(others + 1));
+    check('P2 the switch counts it', [String(others + 1), String(shownOthers + 1)].includes(await count()), true);
     await c.shot('orchestration-inbox-approval');
     const at = await c.ev(`const b = [...document.querySelectorAll(${JSON.stringify(`${RUNNER_CARD} .tp-qcard[data-t=ask] .tp-dec-acts button`)})].find(e => e.textContent === '허용'); b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]`); await c.click(...at);
     check('P3 allowed from here: the card leaves and the runner goes on', await waitFor(`!document.querySelector(${JSON.stringify(`${RUNNER_CARD} .tp-qcard`)})`, 8000) && Boolean(await until(async () => (await call('chat/open', { projectId: project.id, id: runnerId })).events?.some(event => event.kind === 'approval' && event.phase === 'answer' && event.allow === true))));

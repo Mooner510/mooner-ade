@@ -4,11 +4,20 @@
 // with a quiet way to read the runner's conversation: not in the 시안, added because the user asked to see the runners.
 import { memo, useState } from 'react';
 import { Icon } from '../Icon';
+import { modelFamily } from '../chat-model';
 import { ModelTag, money, runnerMark } from './Board';
 import { Dot, say, type DotKind } from './Decisions';
 import { PurgeButton } from './Closed';
 import { stepAt, stepWords, type Sub, type SubState, type Topic } from './topics';
 import type { BlockedOn, BoardRunner, OrchTask, Orchestrator } from './store';
+
+// The soft colour of a piece of the screen is its AI agent's colour and its model's colour blended (topics.css `[data-pa]`, `[data-pm]`): the orchestrator's
+// behind the whole screen, a runner's on its card, its task and its conversation. Data attributes, not inline colours: an inline `--model-mythos` would
+// turn the whole card's text into the mythos sheen (style.css).
+export const tintOf = (agent?: string | null, model?: string | null) => ({ 'data-pa': agent || undefined, 'data-pm': modelFamily(model) });
+const leadRunner = (topic: Topic) => { const all = topic.subs.flatMap(sub => sub.runners).filter(runner => runner.state !== 'archived'); return all.find(runner => runner.status === 'working') ?? all[0] ?? topic.subs[0]?.runners[0]; };
+export const topicTint = (topic: Topic) => { const runner = leadRunner(topic); return tintOf(runner?.agent, runner?.model); };
+export const taskTint = (runners: BoardRunner[], taskId: string) => { const runner = runners.find(item => item.task === taskId && item.state !== 'archived') ?? runners.find(item => item.task === taskId); return tintOf(runner?.agent, runner?.model); };
 
 const WORD: Record<SubState, string> = { ask: '결정', problem: '문제', work: '진행 중', wait: '대기', done: '끝남' };
 const DOTS: Record<SubState, DotKind> = { ask: 'ask', problem: 'problem', work: 'work', wait: 'wait', done: 'done' };
@@ -47,12 +56,13 @@ export const topicDot = (topic: Topic): DotKind => topic.asks ? 'ask' : topic.pr
 export const TopicMark = ({ topic, size }: { topic: Topic; size?: 'sm' | 'lg' }) => <Dot kind={topicDot(topic)} size={size === 'lg' ? 16 : size === 'sm' ? 12 : 14} />;
 
 // The one line that counts a topic's work: problems, in progress, waiting (a decision counts as waiting), done. A button: it opens the list or its tab.
+// Open, the list under it shows the same states as its groups, so the line is only the count (진행 중 was said four times on one card).
 export function SubSum({ topic, open, onClick, link }: { topic: Topic; open?: boolean; onClick(): void; link?: boolean }) {
   const c = topic.counts, waiting = c.wait + c.ask, total = topic.subs.length;
-  const bits: [SubState, number][] = c.done === total ? [] : ([['problem', c.problem], ['work', c.work], ['wait', waiting], ['done', c.done]] as [SubState, number][]).filter(([, count]) => count > 0);
+  const bits: [SubState, number][] = c.done === total || (open && !link) ? [] : ([['problem', c.problem], ['work', c.work], ['wait', waiting], ['done', c.done]] as [SubState, number][]).filter(([, count]) => count > 0);
   return <button type="button" className="tp-subsum" aria-expanded={link ? undefined : open} aria-label={link ? '작업 목록 보기' : undefined} onClick={onClick}>
     <span className="tp-subsum-k">작업 <b>{total}</b></span>
-    {c.done === total ? <span className="tp-state" data-state="done"><Dot kind="done" size={12} />모두 끝남</span> : bits.map(([state, count]) => <StateWord key={state} state={state} count={count} />)}
+    {c.done === total ? (open && !link ? null : <span className="tp-state" data-state="done"><Dot kind="done" size={12} />모두 끝남</span>) : bits.map(([state, count]) => <StateWord key={state} state={state} count={count} />)}
     <Icon name="chevronRight" size={12} />
   </button>;
 }
@@ -96,11 +106,11 @@ export const TaskRow = memo(function TaskRow({ orch, sub, detail, fresh, onTask,
   const [open, setOpen] = useState(false), why = whyOf(sub), live = sub.runners.filter(runner => runner.state !== 'archived' || sub.state !== 'done');
   const main = <span className="tp-j-main"><b className="tp-j-name">{sub.title}{fresh && <em className="tp-new">새 결과</em>}</b>{why && <span className="tp-j-now">{why}</span>}</span>;
   const runners = live.length > 0 && <span className="tp-runners">{live.map(runner => <RunnerLine key={runner.id} runner={runner} task={sub.task} onRunner={onRunner} />)}</span>;
-  if (!detail) return <li className="tp-tr" data-st={sub.state}><Dot kind={DOTS[sub.state]} size={14} /><span className="tp-tr-body">{main}{runners}</span>
+  if (!detail) return <li className="tp-tr" data-st={sub.state}><span className="tp-tr-body">{main}{runners}</span>
     {sub.task && sub.state === 'done' && <span className="tp-tr-acts"><button type="button" className="tp-btn ghost" onClick={() => onTask(sub.task!.id)}>작업 보기</button><PurgeButton orch={orch} ids={[sub.task.id]} /></span>}</li>;
   const last = sub.runners[0]?.lastLine;
   return <li className="tp-tr tp-jrow" data-st={sub.state} data-open={open || undefined}>
-    <button type="button" className="tp-jhead" aria-expanded={open} onClick={() => setOpen(value => !value)}><Dot kind={DOTS[sub.state]} size={14} />{main}<span className="tp-j-meta">{money(sub.cost)}</span><Icon name="chevronRight" size={12} /></button>
+    <button type="button" className="tp-jhead" aria-expanded={open} onClick={() => setOpen(value => !value)}>{main}<span className="tp-j-meta">{money(sub.cost)}</span><Icon name="chevronRight" size={12} /></button>
     {runners && <div className="tp-jrunners">{runners}</div>}
     {open && <div className="tp-jbody">
       {last && <p className="tp-muted">마지막 말: “{last}”</p>}
@@ -122,10 +132,13 @@ export const TaskGroups = memo(function TaskGroups({ orch, topic, detail, onTask
   if (!topic.subs.length) return <p className="tp-calm">하위 작업이 아직 없어요.</p>;
   const fresh = new Set(topic.fresh.map(task => task.id)), news = done.filter(sub => sub.task && fresh.has(sub.task.id)).length;
   const open = by('problem').length + by('work').length + asks.length + waits.length;
+  // Each state is one bundle drawn with its own line in the state's colour. Its head (진행 중 2) is there only when there are several bundles: one bundle
+  // alone is already named by the card's chips right above it.
+  const groups = [by('problem').length, by('work').length, asks.length + waits.length, done.length].filter(Boolean).length, named = groups > 1;
   return <div className="tp-tg">
-    {by('problem').length > 0 && <div className="tp-tg-g">{head('problem', by('problem').length)}{rows(by('problem'))}</div>}
-    {by('work').length > 0 && <div className="tp-tg-g">{head('work', by('work').length)}{rows(by('work'))}</div>}
-    {asks.length + waits.length > 0 && <div className="tp-tg-g">{head('wait', asks.length + waits.length, asks.length ? `결정 ${asks.length}개 포함` : undefined)}{rows([...asks, ...waits])}</div>}
+    {by('problem').length > 0 && <div className="tp-tg-g" data-st="problem">{named && head('problem', by('problem').length)}{rows(by('problem'))}</div>}
+    {by('work').length > 0 && <div className="tp-tg-g" data-st="work">{named && head('work', by('work').length)}{rows(by('work'))}</div>}
+    {asks.length + waits.length > 0 && <div className="tp-tg-g" data-st={asks.length ? 'ask' : 'wait'}>{(named || asks.length > 0) && head('wait', asks.length + waits.length, asks.length ? `결정 ${asks.length}개 포함` : undefined)}{rows([...asks, ...waits])}</div>}
     {!open && done.length > 0 && <p className="tp-calm">진행 중이거나 기다리는 일은 없어요.</p>}
     {done.length > 0 && <div className="tp-tg-g tp-closed">
       <button type="button" className="tp-tg-fold" aria-expanded={doneOpen} onClick={() => setDoneOpen(value => !value)}><Icon name="chevronRight" size={12} /><span>끝난 작업</span><b>{done.length}</b>{news > 0 && <em className="tp-new">새 결과 {news}</em>}{!doneOpen && <span className="tp-tg-names">{done.map(sub => sub.title).join(', ')}</span>}</button>

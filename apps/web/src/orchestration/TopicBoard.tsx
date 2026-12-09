@@ -3,7 +3,8 @@
 // what waits on the user inside it (the first thing on the screen opened as a card, the rest as lines), and its work behind one line that counts it.
 // What belongs to no topic sits above the cards in the same shape. The orchestrator's name, model and settings are not repeated here: the list beside it and the
 // composer below carry them (the 시안 has no head on this screen). Opening a card reads the topic (TopicView.tsx).
-import { memo, useState } from 'react';
+import { memo, useRef, useState } from 'react';
+import { useFlip, useLanes } from './motion';
 import type { Settings } from '../Editor';
 import { Icon } from '../Icon';
 import { can } from '../transport';
@@ -11,7 +12,7 @@ import { money } from './Board';
 import type { InboxApi } from './Inbox';
 import { TurnList, useFolds, type Folds } from './Decisions';
 import { QueueList, SpendStops } from './QueueList';
-import { Now, SubSum, TaskGroups, TopicChips, TopicMark } from './TopicParts';
+import { Now, SubSum, TaskGroups, TopicChips, TopicMark, topicTint } from './TopicParts';
 import type { LaterApi, useSeen } from './topics-data';
 import { isTidy, type Topic, type Turn } from './topics';
 import { retryBoard, type Board, type Orchestrator } from './store';
@@ -26,7 +27,7 @@ type CardProps = Deck & { topic: Topic; folds: Folds; onOpen(id: string, tab?: s
 const TopicCard = memo(function TopicCard({ topic, folds, onOpen, ...deck }: CardProps) {
   // Its work shows as it is (finished work stays folded behind its own line, TaskGroups); the user may fold it.
   const [subs, setSubs] = useState(true), now = nowOf(topic), first = topic.turns.find(turn => !turn.later);
-  return <section className="tp-blk" data-tier={first ? first.t : undefined} aria-label={topic.title}>
+  return <section className="tp-blk" {...topicTint(topic)} data-flip={topic.id} data-tier={first ? first.t : undefined} aria-label={topic.title}>
     <header className="tp-bh">
       <button type="button" className="tp-bname" onClick={() => onOpen(topic.id)}><span className="tp-bt">{topic.title}</span></button>
       <TopicChips topic={topic} />
@@ -44,7 +45,7 @@ const TopicCard = memo(function TopicCard({ topic, folds, onOpen, ...deck }: Car
 // like the others, so no decision floats apart from one. Its band names what it is; the turns inside are the same lines and cards as in a topic.
 const LooseCard = memo(function LooseCard({ turns, folds, ...deck }: Deck & { turns: Turn[]; folds: Folds }) {
   const first = turns.find(turn => !turn.later);
-  return <section className="tp-blk tp-loose" data-tier={first ? first.t : undefined} aria-label="오케스트레이터의 질문">
+  return <section className="tp-blk tp-loose" data-flip="loose" data-tier={first ? first.t : undefined} aria-label="오케스트레이터의 질문">
     <header className="tp-bh"><span className="tp-bname"><Icon name="chat" size={14} /><span className="tp-bt">오케스트레이터의 질문</span></span></header>
     <div className="tp-bb"><TurnList {...deck} turns={turns} folds={folds} /></div>
   </section>;
@@ -54,7 +55,11 @@ type Props = Omit<Deck, 'board'> & { board: Board | null; failure?: string; topi
 export const TopicBoard = memo(function TopicBoard({ orch, board, failure = '', topics, turns, home: _home, onOpen, report, ...deck }: Props) {
   // Everything that waits is open as a card at once (Decisions.tsx useFolds): nothing to click before reading what is asked. A card never swaps under the
   // user's eyes: only the user folds one, and an answer removes it.
-  const folds = useFolds(), loose = turns.filter(turn => turn.topicId === null);
+  const folds = useFolds(), loose = turns.filter(turn => turn.topicId === null), blocks = useRef<HTMLDivElement>(null);
+  // A topic card that moves (another comes first, one is answered and settles) glides to its new place (motion.ts).
+  // Wide, the cards stand in two columns like a wall (no hole under a short card beside a tall one); placed before they glide, so the glide reads the new place.
+  useLanes(blocks, '.tp-blocks > [data-flip]', 10);
+  useFlip(blocks, '.tp-blocks > [data-flip]');
   const empty = Boolean(board) && !topics.length && !board!.queue.length && !board!.stops.length && !turns.length;
   const tidy = topics.filter(isTidy), live = topics.filter(topic => !isTidy(topic));
   return <div className="orch-dash tp-board" aria-label="대주제">
@@ -69,7 +74,7 @@ export const TopicBoard = memo(function TopicBoard({ orch, board, failure = '', 
       </ol>
       {can('chat/send') && <div className="orch-examples" aria-label="이렇게 시작해 보세요"><small>이렇게 시작해 보세요</small>{EXAMPLES.map(text => <button type="button" key={text} onClick={() => prefill(orch.chatId, text)}>{text.replace(/: $/, '')}</button>)}</div>}
     </div>}
-    {board && (loose.length > 0 || live.length > 0) && <div className="tp-blocks">{loose.length > 0 && <LooseCard {...deck} orch={orch} board={board} turns={loose} folds={folds} />}{live.map(topic => <TopicCard key={topic.id} {...deck} orch={orch} board={board} topic={topic} folds={folds} onOpen={onOpen} />)}</div>}
+    {board && (loose.length > 0 || live.length > 0) && <div ref={blocks} className="tp-blocks">{loose.length > 0 && <LooseCard {...deck} orch={orch} board={board} turns={loose} folds={folds} />}{live.map(topic => <TopicCard key={topic.id} {...deck} orch={orch} board={board} topic={topic} folds={folds} onOpen={onOpen} />)}</div>}
     {board && tidy.length > 0 && <details className="tp-sec tp-checked tp-tidy" aria-label="끝난 대주제"><summary><h3>끝난 대주제 <small>{tidy.length}</small></h3></summary>
       <ul className="tp-tidy-list">{tidy.map(topic => <li key={topic.id}><button type="button" className="tp-tidy-row" onClick={() => onOpen(topic.id)}><TopicMark topic={topic} /><span className="tp-bt">{topic.title}</span>{topic.cost > 0 && <span className="tp-gc"><b>{money(topic.cost)}</b></span>}</button></li>)}</ul></details>}
   </div>;
