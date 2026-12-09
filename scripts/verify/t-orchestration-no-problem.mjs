@@ -61,6 +61,7 @@ try {
       runner(R3, '오래 멈춘 러너', { taskId: T3, report: { status: 'failed', summary: '의존성 설치가 실패했어요.', at: now - 3 * H } }),
       runner(R5, '일하는 러너', { taskId: T5, status: 'working' }),
       runner(R4, '막힌 러너', { taskId: T4, report: { status: 'blocked', summary: '테스트 계정이 없습니다.', at: now - 3 * H } })] }));
+  writeFileSync(join(dir, 'seen.json'), JSON.stringify({ since: now - 6 * H, reports: {}, tasks: {} })); // the server keeps what the user has seen (#552): what closed after since is new
   restart();
   const board = await until(async () => { const b = await call('orch/board', { id: orchId }); return b.tasks?.length === 5 ? b : null; }, 60000);
   check('S1 the server reads the seeded board back', Boolean(board));

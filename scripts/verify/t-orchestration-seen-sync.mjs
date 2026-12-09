@@ -78,7 +78,7 @@ try {
   if (BEFORE) {
     await until(async () => (await cards(a)) === 3 && (await cards(b)) === 3);
     console.log('cards', await cards(a), await cards(b)); await a.shot('seen-before-A0');
-    await a.clickSel('.orch:not([hidden]) .tp-btn', '확인하고 치우기'); await sleep(1500);
+    await a.clickSel('.orch:not([hidden]) .tp-btn', '확인함'); await sleep(1500);
     check('X0 before: A shows 2 new results, B (nothing sent from it) still shows 3', [await cards(a), await cards(b)], [2, 2]);
     await a.shot('seen-before-A'); await b.shot('seen-before-B');
     throw new Error('BEFORE run: stopped here');
@@ -88,7 +88,7 @@ try {
   check('B1 window B, with storage of its own, shows the same', await until(async () => (await board(b)).some(line => line.includes('새 결과 3') && line.includes('읽지 않은 보고서 2'))), true);
   await a.shot('seen-A-before');
   // A result checked in window A (확인하고 치우기) is checked in window B, which sent nothing.
-  await a.clickSel('.orch:not([hidden]) .tp-btn', '확인하고 치우기'); await sleep(600);
+  await a.clickSel('.orch:not([hidden]) .tp-btn', '확인함'); await sleep(600);
   check('X1 a result checked in A is checked in B', [await cards(a), await until(async () => (await cards(b)) === 2 ? 2 : null)], [2, 2]);
   check('X2 …and on the server', await unread(b), [2, 2]);
   await b.shot('seen-B-after-A-checked-one');

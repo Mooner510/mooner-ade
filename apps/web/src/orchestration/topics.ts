@@ -253,4 +253,6 @@ export function resultLine(board: Pick<Board, 'reports'>, result: WorkResult) {
   return text.length > 160 ? `${text.slice(0, 159)}…` : text;
 }
 // The runner on the piece of work now (the card's seat chip): the live one that worked last.
+// The task a runner works on, among the topic's own.
+export const seatTask = (topic: Pick<Topic, 'subs'>, runner: { taskId?: string }) => topic.subs.find(sub => sub.task && sub.task.id === runner.taskId)?.task;
 export const seatOf = (topic: Pick<Topic, 'subs'>) => topic.subs.flatMap(sub => sub.runners).filter(runner => runner.state !== 'archived').sort((a, b) => (b.lastTurnAt ?? b.startedAt) - (a.lastTurnAt ?? a.startedAt))[0];

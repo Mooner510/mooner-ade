@@ -15,7 +15,7 @@ import { TurnList, useFolds } from './Decisions';
 import { Now, SeatChip, StepSection, TopicChips, topicTint, hm as when } from './TopicParts';
 import { nowOf } from './TopicBoard';
 import { useCoverPin, useTopicMedia, type LaterApi, type MediaItem, type useSeen } from './topics-data';
-import { ago, parseBrief, resultsOf, seatOf, stepsOf, workAt, type Brief, type Topic, type Turn } from './topics';
+import { ago, parseBrief, resultsOf, seatOf, seatTask, stepsOf, workAt, type Brief, type Topic, type Turn } from './topics';
 import type { Board, Orchestrator } from './store';
 
 export type TopicTab = 'ov' | 'turn' | 'tk' | 'rs' | 'hi';
@@ -99,7 +99,7 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
         <table className="tp-cost"><tbody>{costs.map(sub => <tr key={sub.key}><th scope="row">{sub.title}{sub.runners[0]?.model && <small> {displayModel(sub.runners[0].model, sub.runners[0].agent)}</small>}</th><td>{money(sub.cost)}</td></tr>)}<tr className="tot"><th scope="row">합계</th><td>{money(topic.cost)}</td></tr></tbody></table>}</PopChip></span>}
     </header>
     {/* The runner on the work, above the tabs (the mockup): one at a time; a new session of it keeps the same runner, folder and branch. */}
-    {seat && <div className="wk-seatbox" aria-label="맡은 러너"><h4>맡은 러너</h4><div className="wk-seatrow"><SeatChip runner={seat} /><span>{[seat.project ?? seat.title, seat.worktree && '워크트리'].filter(Boolean).join(', ')}</span><span className="orch-runner-facts"><span>{seat.turns}턴</span>{seat.costUsd > 0 && <span>{money(seat.costUsd)}</span>}{seat.contextTokens !== undefined && <span>컨텍스트 {Math.round(seat.contextTokens / 1000)}k</span>}{!!seat.compactions && <span>요약 {seat.compactions}회</span>}{!!seat.swaps && <span>대화 교체 {seat.swaps}회</span>}</span><button type="button" className="tp-btn ghost" onClick={() => onRunner(seat.id)}>대화 보기</button></div>
+    {seat && <div className="wk-seatbox" aria-label="맡은 러너"><h4>맡은 러너</h4><div className="wk-seatrow"><SeatChip runner={seat} task={seatTask(topic, seat)} /><span>{[seat.project ?? seat.title, seat.worktree && '워크트리'].filter(Boolean).join(', ')}</span><span className="orch-runner-facts"><span>{seat.turns}턴</span>{seat.costUsd > 0 && <span>{money(seat.costUsd)}</span>}{seat.contextTokens !== undefined && <span>컨텍스트 {Math.round(seat.contextTokens / 1000)}k</span>}{!!seat.compactions && <span>요약 {seat.compactions}회</span>}{!!seat.swaps && <span>대화 교체 {seat.swaps}회</span>}</span><button type="button" className="tp-btn ghost" onClick={() => onRunner(seat.id)}>대화 보기</button></div>
       {/* Why the runner may not remember something said before: when its conversation started anew, newest first. */}
       {!!seat.swapLog?.length && <ul className="wk-hist" aria-label="대화를 새로 시작한 때">{[...seat.swapLog].reverse().map(item => <li key={item.at}><time>{when(item.at)}</time><span>대화를 새로 시작{item.tokens ? ` (${Math.round(item.tokens / 1000)}k → 새 세션, ` : ' ('}{item.why === 'idle' ? '오래 쉼' : '대화가 큼'}, 공용 맥락, 단계, 앞 결과를 받음)</span></li>)}</ul>}</div>}
     {def && <p className="tp-lede">{def}</p>}
