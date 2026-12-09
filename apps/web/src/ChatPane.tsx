@@ -41,6 +41,7 @@ import { modeIcons as MODE_ICONS, type BlockedAction, agentsOf, keepAgents, isAg
 import { dropOptimistic, mergeOptimistic, optimisticKeys, optimisticPatch, optimisticSettled, withOptimistic, type Optimistic } from './chat-optimistic';
 import { copyText, toastAttached } from './toast';
 import { MAX_CHAT_IMAGES, REMOTE_IMAGE_BYTES, prepareChatImage } from './image-fit';
+import { originalOf, rememberOriginal } from './sent-originals';
 import { UserMessageBubble } from './user-message-bubble';
 import { Dropdown, Modal, ModelLabel } from './views';
 import { useHiddenAgents } from './installed-agents';
@@ -1191,7 +1192,7 @@ function UserImages({ previews, count }: { previews?: string[]; count: number })
   const media = useMediaMenu();
   if (!previews?.length) return count > 0 ? <small className="chat-images"><Icon name="copy" size={11} />이미지 {count}장</small> : null;
   return <>
-    <div className="chat-user-images" style={{ '--cols': previews.length === 4 ? 2 : Math.min(previews.length, 3), '--tile': previews.length === 1 ? '220px' : undefined } as CSSProperties}>{previews.map((url, index) => <ImageThumbnail photo={{ src: url, alt: `첨부 이미지 ${index + 1}` }} key={index} title="크게 보기" aria-label={`첨부 이미지 ${index + 1} 크게 보기`} onContextMenu={media.open(url, 'image')}><img src={url} alt={`첨부 이미지 ${index + 1}`} /></ImageThumbnail>)}</div>
+    <div className="chat-user-images" style={{ '--cols': previews.length === 4 ? 2 : Math.min(previews.length, 3), '--tile': previews.length === 1 ? '220px' : undefined } as CSSProperties}>{previews.map((url, index) => <ImageThumbnail photo={{ src: originalOf(url), alt: `첨부 이미지 ${index + 1}` }} key={index} title="크게 보기" aria-label={`첨부 이미지 ${index + 1} 크게 보기`} onContextMenu={media.open(originalOf(url), 'image')}><img src={url} alt={`첨부 이미지 ${index + 1}`} /></ImageThumbnail>)}</div>
     {media.menu}
   </>;
 }
@@ -1784,7 +1785,9 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     const pendingId = clientMessageId ?? crypto.randomUUID();
     apply(view => reduce(view, { kind: 'pending', action: steer ? 'steer' : 'user', id: pendingId, text: message, images: attachments.length, previews: attachments.map(item => item.url) }));
     try {
-      const previews = (await Promise.all(attachments.map(item => thumbnail(item.url)))).filter((url): url is string => url !== null);
+      const thumbs = await Promise.all(attachments.map(item => thumbnail(item.url)));
+      const previews = thumbs.filter((url): url is string => url !== null);
+      thumbs.forEach((url, index) => { if (url) rememberOriginal(url, attachments[index].url); });
       const sent = await ctx.call<{ steered?: boolean }>('chat/send', { id, text: message, steer, clientMessageId, interactiveUi: ctx.settings.interactiveUi, worktreeGuide: ctx.settings.worktreeGuide, artifact: ctx.settings.artifactAlways, images: attachments.map(({ mime, data }) => ({ mime, data })), previews: previews.length === attachments.length ? previews : [] });
       if (clientMessageId && !sent?.steered) pendingSteers.current.delete(clientMessageId);
       settlePending(pendingId);

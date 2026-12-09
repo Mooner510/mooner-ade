@@ -1,6 +1,7 @@
 // Chat images are sent inline, so anything over the Claude API's 5MB per-image cap is reduced here before it is attached.
-// JPEG and WebP drop quality first (same pixels). PNG has no quality knob, so it scales down just enough. A GIF over the cap
-// becomes one JPEG of its first frame: a canvas cannot keep the animation.
+// JPEG and WebP drop quality first (same pixels). A PNG without transparency (a screenshot) becomes a JPEG at its own size: that keeps text
+// readable where scaling the PNG down would not. A PNG with transparency has no quality knob and scales down just enough (a JPEG would turn
+// the transparency into a background). A GIF over the cap becomes one JPEG of its first frame: a canvas cannot keep the animation.
 
 export const MAX_CHAT_IMAGES = 6;
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -12,15 +13,16 @@ export const imageWithinLimit = (byteLength: number, base64Length: number) => by
 export type FitSpec = { width: number; height: number; mime: string; quality: number };
 export type FitEncoded = { mime: string; bytes: Uint8Array };
 
-export const fitOutputMime = (mime: string) => mime === 'image/png' ? 'image/png' : mime === 'image/webp' ? 'image/webp' : 'image/jpeg';
+// `opaque`: the picture has no transparent pixel, so a PNG may leave as a JPEG.
+export const fitOutputMime = (mime: string, opaque = false) => mime === 'image/png' ? (opaque ? 'image/jpeg' : 'image/png') : mime === 'image/webp' ? 'image/webp' : 'image/jpeg';
 
 // `encode` draws one attempt. Return null when that size cannot be drawn; the next attempt is smaller.
 export async function fitImageBytes(
-  input: { mime: string; byteLength: number; width: number; height: number },
+  input: { mime: string; byteLength: number; width: number; height: number; opaque?: boolean },
   encode: (spec: FitSpec) => Promise<FitEncoded | null>,
   limit = MAX_IMAGE_BYTES,
 ): Promise<{ mime: string; bytes: Uint8Array }> {
-  const mime = fitOutputMime(input.mime), lossy = mime !== 'image/png';
+  const mime = fitOutputMime(input.mime, input.opaque), lossy = mime !== 'image/png';
   // Quality first while the bitmap is drawable. A long edge past this is scaled before the first encode, so a phone photo does not allocate the full bitmap.
   const MAX_DRAW_EDGE = 4096;
   let scale = !lossy && input.byteLength > limit ? Math.min(1, Math.sqrt((limit * 0.92) / input.byteLength)) : 1;
@@ -60,6 +62,22 @@ const bytesToBase64 = (bytes: Uint8Array) => {
   return btoa(binary);
 };
 
+// Whether any pixel of the picture is not fully opaque. It is looked at small (a hole of one pixel still lowers the average there); where it
+// cannot be looked at, the answer is "yes", which keeps a PNG a PNG.
+function hasTransparency(image: HTMLImageElement) {
+  try {
+    const scale = Math.min(1, 512 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale)); canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const draw = canvas.getContext('2d', { willReadFrequently: true });
+    if (!draw) return true;
+    draw.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const { data } = draw.getImageData(0, 0, canvas.width, canvas.height);
+    for (let i = 3; i < data.length; i += 4) if (data[i] < 255) return true;
+    return false;
+  } catch { return true; }
+}
+
 const encodeCanvas = async (image: CanvasImageSource, spec: FitSpec): Promise<FitEncoded | null> => {
   const canvas = document.createElement('canvas');
   canvas.width = spec.width; canvas.height = spec.height;
@@ -85,7 +103,8 @@ export async function prepareChatImage(file: File, limit = MAX_IMAGE_BYTES): Pro
   if (byteLength <= limit && data.length <= 4 * Math.ceil(limit / 3)) return { mime: file.type, data, url, reduced: false };
   const image = await loadImage(url);
   if (!image.naturalWidth || !image.naturalHeight) throw new Error('이미지를 열지 못했습니다. 손상되었거나 지원하지 않는 형식일 수 있어요. PNG, JPEG, WebP, GIF 파일로 다시 시도하세요.');
-  const fitted = await fitImageBytes({ mime: file.type, byteLength, width: image.naturalWidth, height: image.naturalHeight }, spec => encodeCanvas(image, spec), limit);
+  const opaque = file.type === 'image/png' && !hasTransparency(image);
+  const fitted = await fitImageBytes({ mime: file.type, byteLength, width: image.naturalWidth, height: image.naturalHeight, opaque }, spec => encodeCanvas(image, spec), limit);
   const out = bytesToBase64(fitted.bytes);
   return { mime: fitted.mime, data: out, url: `data:${fitted.mime};base64,${out}`, reduced: true };
 }
