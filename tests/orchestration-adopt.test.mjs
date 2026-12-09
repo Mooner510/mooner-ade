@@ -77,7 +77,7 @@ test('a handed-over chat is never closed or deleted: it is not parked when done,
   assert.equal((await r.runners.limits(orchId, {})).live, 1);
   chats[0].rest();
   // Done and idle: an ADE runner would be parked (its session closed); the user's tab chat stays as it is.
-  await (await r.runnerCall(orch, 'chat-0'))('task_done', { summary: '끝냈습니다.' });
+  await (await r.runnerCall(orch, 'chat-0'))('task_done', { check: [], summary: '끝냈습니다.' });
   r.runners.onChatEvent(project.id, 'chat-0', { kind: 'result', status: 'success' });
   await r.settled();
   assert.equal(chats[0].closed, null);

@@ -196,7 +196,7 @@ test('a start that finds every runner place taken waits, and runs as soon as a p
 
   // The first runner reports done and its turn ends: it is parked, and the start that waited runs at once.
   const done = await r.runnerCall(r, busy.runner);
-  await done('task_done', { summary: '끝냈습니다.' });
+  await done('task_done', { check: [], summary: '끝냈습니다.' });
   r.runners.onChatEvent('p-allowed', busy.runner, { kind: 'result', status: 'success' });
   await r.until(async () => (await saved(r))[0].status === 'done');
   ledger = await r.store.ledger(r.entry.id);

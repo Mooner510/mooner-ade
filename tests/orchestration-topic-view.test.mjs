@@ -32,7 +32,7 @@ test('the understanding, who wrote it and when, the versions with their authors,
   const second = r.now();
   r.tick(5000);
   // A session of the topic ends: its closeout waits to be folded (one is below the fold count).
-  await (await r.runnerCall(r, made.runner))('task_done', { summary: '앞단 끝', closeout: { decided: ['토큰은 쓰지 않는다'] } });
+  await (await r.runnerCall(r, made.runner))('task_done', { check: [], summary: '앞단 끝', closeout: { decided: ['토큰은 쓰지 않는다'] } });
   const [record] = await records();
   assert.deepEqual([record.version, record.updatedBy, record.updatedAt, record.pending], [2, 'user', second, 1]);
   assert.match(record.understanding, /^# 로그인 개편\n\n로그인 화면을 쿠키 세션으로 바꾼다\.\n\n## Decided\n- 세션은 쿠키로 둔다\n- 쿠키 이름은 sid/);

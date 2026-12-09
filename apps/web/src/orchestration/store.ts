@@ -56,6 +56,8 @@ export type BlockedOn = { kind: 'user_decision' | 'user_action' | 'until_time' |
 export type OrchTask = { id: string; title: string; status: 'active' | 'waiting' | 'done' | 'failed' | 'cancelled'; steps: TaskStep[]; runnerIds: string[]; reportIds: string[]; summary?: string; links?: Link[]; createdAt: number; updatedAt: number; closedAt?: number;
   // Why it waits, and that nobody has looked at it for a long time though it waits for nothing (blocked.js sweep).
   blockedOn?: BlockedOn; neglectedAt?: number;
+  // What its result tells the user beside the summary (rich.js outcome): what to check ([] for nothing), what was not verified, the report blocks that show it.
+  check?: string[]; unverified?: string[]; evidence?: { report: string; blocks: number[] };
   // The commits each runner made for it (ledger.js report): read as files and diffs with `orch/task/changes` (Changes.tsx).
   changes?: { runner: string; branch: string; from: string; to: string }[] };
 export type BoardRunner = {

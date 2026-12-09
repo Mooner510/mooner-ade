@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTopics, buildTurns, withTurns, isTidy, placeOf, parseBrief, subState, subSummary, ago, markOf } from '../apps/web/src/orchestration/topics.ts';
+import { buildTopics, buildTurns, withTurns, isTidy, placeOf, parseBrief, subState, subSummary, ago, markOf, stepAt, stepWords, outcomeOf, resultCounts } from '../apps/web/src/orchestration/topics.ts';
 
 const T = 1_000_000;
 const task = (id, status, more = {}) => ({ id, title: `일 ${id}`, status, steps: [], runnerIds: [], reportIds: [], createdAt: T, updatedAt: T, ...more });
@@ -169,4 +169,20 @@ test('모두 끝난 대주제는 목록에서 접힌 곳으로 가고, 새 결�
   assert.equal(isTidy(rows([task('a', 'done', { closedAt: T + 50 }), task('b', 'active')], []).at(0)), false);
   // a topic with no work at all is new, not finished
   assert.equal(isTidy({ rank: 5, subs: [], fresh: [] }), false);
+});
+
+test('행이 열지 않고 말하는 것: 지금 단계, 결과 한 줄, 확인할 것과 못 한 것의 개수', () => {
+  const steps = (...states) => states.map((state, index) => ({ text: `단계${index + 1}`, state }));
+  assert.deepEqual(stepAt({ steps: steps('done', 'doing', 'todo') }), { at: 2, total: 3, text: '단계2' });
+  assert.deepEqual(stepAt({ steps: steps('done', 'skipped', 'todo') }), { at: 3, total: 3, text: '단계3' }, 'nothing marked doing: the first still to do');
+  assert.equal(stepAt({ steps: steps('done', 'done') }), null);
+  assert.equal(stepAt({ steps: [] }), null);
+  assert.equal(stepWords({ at: 2, total: 6, text: '판단 기준' }), '단계 2/6 · 판단 기준');
+  const reports = [{ id: 'r1', taskId: 'a', title: '', verdict: '옛 결론', by: { kind: 'orchestrator' }, createdAt: 1, updatedAt: 1, blocks: 1 }, { id: 'r2', taskId: 'a', title: '', verdict: 'PR 올림, 병합 안 함', by: { kind: 'orchestrator' }, createdAt: 2, updatedAt: 2, blocks: 3 }];
+  assert.equal(outcomeOf({ reports }, { id: 'a', summary: '길게' }), 'PR 올림, 병합 안 함', 'the newest report\'s verdict first');
+  assert.equal(outcomeOf({ reports: [] }, { id: 'b', summary: 'PR #523을 병합했어요(커밋 41724f68). 검사 6건 통과. 0.4달러.' }), 'PR #523을 병합했어요(커밋 41724f68).');
+  assert.equal(outcomeOf({ reports: [] }, { id: 'b', summary: '마침표 없는 한 줄' }), '마침표 없는 한 줄');
+  assert.deepEqual(resultCounts({ check: ['a', 'b'], unverified: ['c'] }), ['확인할 것 2', '못 한 것 1']);
+  assert.deepEqual(resultCounts({ check: [] }), ['확인할 것 없음']);
+  assert.deepEqual(resultCounts({}), [], 'written before: nobody said, so nothing is claimed');
 });

@@ -70,7 +70,7 @@ test('a runner on no task and no topic starts as before', async t => {
 test('task_done with a closeout: kept, shown in the next session\'s state, folded at three, none keeps the version', async t => {
   const r = await orchRig(t, { contextMode: 'auto' });
   const one = await start(r);
-  const done = await one.as('task_done', { summary: '앞단 끝', closeout });
+  const done = await one.as('task_done', { check: [], summary: '앞단 끝', closeout });
   assert.equal(done.topic, one.topic.id);
   assert.equal(done.closeout, 'kept');
   const items = (await r.call('topic_read', { topic: one.topic.id })).closeouts;
@@ -81,12 +81,12 @@ test('task_done with a closeout: kept, shown in the next session\'s state, folde
   const next = await start(r, { topic: one.topic.id, new_task: { title: '뒷단', steps: [] } });
   assert.match(next.chat.sent[0].text, /session "로그인 개편" ended: decided 세션은 쿠키로 둔다/);
   // Nothing worth adding: the closeout says so and the version stays.
-  const quiet = await next.as('task_done', { summary: '끝', closeout: { none: '바꾼 것 없음' } });
+  const quiet = await next.as('task_done', { check: [], summary: '끝', closeout: { none: '바꾼 것 없음' } });
   assert.equal(quiet.closeout, 'kept');
   assert.equal((await r.call('overview')).topics[0].version, 0);
   // A third one folds all three into what is understood.
   const third = await start(r, { topic: one.topic.id, new_task: { title: '시험', steps: [] } });
-  const folded = await third.as('task_done', { summary: '시험 끝', closeout: { decided: ['시험은 CI에서'], open: ['배포 확인'] } });
+  const folded = await third.as('task_done', { check: [], summary: '시험 끝', closeout: { decided: ['시험은 CI에서'], open: ['배포 확인'] } });
   assert.equal(folded.closeout, 'kept and folded into what is understood');
   const read = await r.call('topic_read', { topic: one.topic.id });
   assert.equal(read.version, 1);
@@ -102,20 +102,20 @@ test('task_done with a closeout: kept, shown in the next session\'s state, folde
 test('a closeout needs evidence for what it says it learned, and is refused before the report is recorded', async t => {
   const r = await orchRig(t, { contextMode: 'auto' });
   const one = await start(r);
-  await assert.rejects(one.as('task_done', { summary: '끝', closeout: { learned: ['증거 없는 사실'] } }), { code: 'INVALID_INPUT' });
+  await assert.rejects(one.as('task_done', { check: [], summary: '끝', closeout: { learned: ['증거 없는 사실'] } }), { code: 'INVALID_INPUT' });
   assert.equal((await r.store.ledger(r.entry.id)).runners[0].report, undefined, 'nothing was recorded');
   assert.throws(() => cleanCloseout({ decided: Array.from({ length: 12 }, () => 'x'.repeat(250)) }), /holds up to/);
   assert.throws(() => cleanCloseout([]), /is an object/);
   assert.equal(cleanCloseout(undefined), null);
   assert.equal(cleanCloseout({}), null, 'an empty one says nothing');
   // Without any closeout the session still leaves a line: what it reported.
-  const done = await one.as('task_done', { summary: '앞단만 했다' });
+  const done = await one.as('task_done', { check: [], summary: '앞단만 했다' });
   assert.equal(done.closeout, 'kept');
   const [item] = (await r.call('topic_read', { topic: one.topic.id })).closeouts;
   assert.deepEqual([item.auto, item.summary], [true, '앞단만 했다']);
   // A runner that is blocked goes on: no closeout yet.
   const two = await start(r, { topic: one.topic.id, new_task: { title: '둘째', steps: [] } });
-  assert.equal((await two.as('task_done', { status: 'blocked', summary: '막혔다' })).closeout, undefined);
+  assert.equal((await two.as('task_done', { check: [], status: 'blocked', summary: '막혔다' })).closeout, undefined);
   assert.equal((await r.call('topic_read', { topic: one.topic.id })).closeouts.length, 1);
 });
 
@@ -175,7 +175,7 @@ test('the same closeouts fold to the same text, and a section never grows past i
 test('details go to records outside the context; the index and topic_detail find them', async t => {
   const r = await orchRig(t, { contextMode: 'auto' });
   const one = await start(r);
-  await one.as('task_done', { summary: '끝', closeout: { ...closeout, details: '로그인 mock 서버가 포트 3000을 잡고 있어 시험이 두 번 돌면 실패한다.\n해결: 포트를 0으로.' } });
+  await one.as('task_done', { check: [], summary: '끝', closeout: { ...closeout, details: '로그인 mock 서버가 포트 3000을 잡고 있어 시험이 두 번 돌면 실패한다.\n해결: 포트를 0으로.' } });
   // It is not in the next session's context, only a hint when the task shares words with its index line.
   const next = await start(r, { topic: one.topic.id, task: 'mock 서버 포트 문제를 고쳐라', new_task: { title: '포트', steps: [] } });
   assert.doesNotMatch(next.chat.sent[0].text, /해결: 포트를 0으로/, 'only the index line (its title and first line) is a hint, never the body');
@@ -259,7 +259,7 @@ test('a Claude runner gets the project base and the understanding as its instruc
   assert.match(text, /\[State kept by ADE for this topic\. The project base and the topic's understanding are in your instructions/);
   assert.match(text, /## L3 State now[\s\S]*로그인 화면을 고쳐라/);
   // The next session of the topic gets the same instructions text, whatever its state.
-  await one.as('task_done', { summary: '끝', closeout });
+  await one.as('task_done', { check: [], summary: '끝', closeout });
   const two = await start(r, { topic: one.topic.id, new_task: { title: '다음', steps: [] } });
   assert.equal(two.chat.packPrompt, one.chat.packPrompt, 'byte-identical: the cache can share it');
   assert.notEqual(two.chat.sent[0].text, text, 'the state is its own');
