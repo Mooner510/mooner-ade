@@ -9,16 +9,16 @@ import { Icon } from '../Icon';
 import { can } from '../transport';
 import { money } from './Board';
 import type { InboxApi } from './Inbox';
-import { TurnList } from './Decisions';
+import { Dot, TurnList } from './Decisions';
 import { QueueList, SpendStops } from './QueueList';
 import { Now, SubSum, TaskGroups, TopicChips, TopicMark } from './TopicParts';
 import type { LaterApi, useSeen } from './topics-data';
-import type { Topic, Turn } from './topics';
+import { isTidy, type Topic, type Turn } from './topics';
 import { retryBoard, type Board, type Orchestrator } from './store';
 
 const EXAMPLES = ['이 프로젝트가 어떻게 돌아가는지 설명해 줘', '버그를 찾아서 고쳐 줘: ', '테스트가 부족한 곳에 테스트를 추가해 줘', 'README를 처음 보는 사람도 알 수 있게 정리해 줘'];
 const prefill = (chatId: string, text: string) => window.dispatchEvent(new CustomEvent('ade:ui-prefill', { detail: { chatId, text, replace: true } }));
-const TIERS = ['ask', 'problem', 'review'];
+const TIERS = ['ask', 'problem'];
 // What a topic is doing now, in one line: the newest word of its work still going, else of any.
 export const nowOf = (topic: Topic) => topic.subs.find(sub => sub.state !== 'done' && sub.line)?.line ?? topic.subs.find(sub => sub.line)?.line ?? topic.subs[0]?.task?.summary;
 
@@ -35,6 +35,7 @@ const TopicCard = memo(function TopicCard({ topic, open, fallback, pri, onOpenTu
     <div className="tp-bb">
       <Now topic={topic} line={now} />
       <TurnList {...deck} turns={topic.turns} open={open} fallback={fallback} pri={pri} onOpen={onOpenTurn} />
+      {topic.fresh.length > 0 && <button type="button" className="tp-newres" title="끝난 일의 결과를 보러 가요. 카드로 뜨지 않으니 여기서 알려요" onClick={() => onOpen(topic.id, 'rs')}><Dot kind="done" size={14} />새 결과 {topic.fresh.length}개 보기<Icon name="chevronRight" size={12} /></button>}
       {topic.subs.length > 0 && <div className="tp-subs"><SubSum topic={topic} open={subs} onClick={() => setSubs(value => !value)} />{subs && <TaskGroups orch={deck.orch} topic={topic} onTask={deck.onTask} onRunner={deck.onRunner} />}</div>}
     </div>
   </section>;
@@ -44,15 +45,15 @@ type Props = Omit<Deck, 'board'> & { board: Board | null; failure?: string; topi
 export const TopicBoard = memo(function TopicBoard({ orch, board, failure = '', topics, turns, home: _home, onOpen, report, ...deck }: Props) {
   // One thing open on the whole screen: the first that waits on the user, until the user opens or folds another.
   const [open, setOpen] = useState<string | null>(null);
-  const live = turns.filter(turn => !turn.later), fallback = live[0]?.key, pri = (live.find(turn => turn.t === 'ask') ?? live[0])?.key;
-  const loose = turns.filter(turn => turn.topicId === null), waiting = live.filter(turn => TIERS.includes(turn.t)).length;
+  const awake = turns.filter(turn => !turn.later), fallback = awake[0]?.key, pri = (awake.find(turn => turn.t === 'ask') ?? awake[0])?.key;
+  const loose = turns.filter(turn => turn.topicId === null), waiting = awake.filter(turn => TIERS.includes(turn.t)).length;
   const empty = Boolean(board) && !topics.length && !board!.queue.length && !board!.stops.length && !turns.length;
-  const working = topics.reduce((sum, topic) => sum + topic.counts.work, 0);
+  const working = topics.reduce((sum, topic) => sum + topic.counts.work, 0), tidy = topics.filter(isTidy), live = topics.filter(topic => !isTidy(topic));
   return <div className="orch-dash tp-board" aria-label="대주제">
     {!board && !failure && <p className="orch-dash-loading" role="status">보드를 불러오는 중이에요</p>}
     {failure && <div className="orch-fail" role="alert"><span>{board ? '최신 보드를 불러오지 못했어요. 지금 보이는 것은 이전 내용이에요.' : '보드를 불러오지 못했어요.'}</span><button type="button" className="secondary" onClick={() => retryBoard(orch.id)}>다시 시도</button></div>}
     {board && (board.stops.length > 0 || board.queue.length > 0) && <div className="orch-dash-notes"><SpendStops board={board} /><QueueList board={board} report={report} /></div>}
-    {board && topics.length > 0 && <p className="tp-cap">{waiting ? `대주제 ${topics.length}개 · 내 차례가 있는 것이 위에 있어요` : `답할 것이 없어요. 일 ${working}개가 알아서 돌고 있어요.`}</p>}
+    {board && topics.length > 0 && <p className="tp-cap">{waiting ? `대주제 ${live.length}개 · 내 차례가 있는 것이 위에 있어요` : working ? `답할 것이 없어요. 일 ${working}개가 알아서 돌고 있어요.` : live.length ? '답할 것이 없어요.' : '모두 끝났어요. 끝난 대주제는 아래에 접어 뒀어요.'}</p>}
     {board && loose.length > 0 && <TurnList {...deck} orch={orch} board={board} turns={loose} open={open} fallback={fallback} pri={pri} topics={topics} onOpen={setOpen} />}
     {empty && <div className="orch-dash-empty" role="status"><Icon name="layers" size={22} /><strong>아직 맡긴 일이 없어요</strong>
       <ol>
@@ -62,6 +63,8 @@ export const TopicBoard = memo(function TopicBoard({ orch, board, failure = '', 
       </ol>
       {can('chat/send') && <div className="orch-examples" aria-label="이렇게 시작해 보세요"><small>이렇게 시작해 보세요</small>{EXAMPLES.map(text => <button type="button" key={text} onClick={() => prefill(orch.chatId, text)}>{text.replace(/: $/, '')}</button>)}</div>}
     </div>}
-    {board && <div className="tp-blocks">{topics.map(topic => <TopicCard key={topic.id} {...deck} orch={orch} board={board} topic={topic} open={open} fallback={fallback} pri={pri} onOpenTurn={setOpen} onOpen={onOpen} />)}</div>}
+    {board && <div className="tp-blocks">{live.map(topic => <TopicCard key={topic.id} {...deck} orch={orch} board={board} topic={topic} open={open} fallback={fallback} pri={pri} onOpenTurn={setOpen} onOpen={onOpen} />)}</div>}
+    {board && tidy.length > 0 && <details className="tp-sec tp-checked tp-tidy" aria-label="끝난 대주제"><summary><h3>끝난 대주제 <small>{tidy.length}개 · 지워지지 않아요. 눌러서 다시 열 수 있어요</small></h3></summary>
+      <ul className="tp-tidy-list">{tidy.map(topic => <li key={topic.id}><button type="button" className="tp-tidy-row" title="이 대주제 열기" onClick={() => onOpen(topic.id)}><TopicMark topic={topic} /><span className="tp-bt">{topic.title}</span>{topic.cost > 0 && <span className="tp-gc">{money(topic.cost)}</span>}<Icon name="chevronRight" size={14} /></button></li>)}</ul></details>}
   </div>;
 });

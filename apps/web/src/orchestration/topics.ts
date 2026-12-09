@@ -90,9 +90,10 @@ export function buildTopics(board: Board | null, records: TopicRecord[] = [], op
   return out.sort((a, b) => a.rank - b.rank || b.at - a.at);
 }
 
-// ---- what waits on the user (내 차례): decisions, problems, new results, each inside the card of its topic ----
+// ---- what waits on the user (내 차례): decisions and problems, each inside the card of its topic ----
 // A decision is a card of the inbox (a question, an approval, a request of the orchestrator, a task's wait for the user); a problem is a line of work that
-// failed or stopped, or a notice of something ADE saw; a new result is a finished task the user has not looked at. One that belongs to no topic (an
+// failed or stopped, or a notice of something ADE saw. Finished work is not here: it closes out of sight ("끝난 작업", a folded place in the topic; a result not yet
+// looked at is told by the quiet chip "새 결과" on the topic, never as a card that asks). One that belongs to no topic (an
 // orchestrator's own question) sits above the cards, in the same shape.
 export type TurnKind = 'ask' | 'problem' | 'review';
 export type Turn = { key: string; t: TurnKind; topicId: string | null; since?: number; ask?: string; approval?: string; runnerId?: string; sub?: Sub; task?: OrchTask; later: boolean;
@@ -116,18 +117,20 @@ export function buildTurns(topics: readonly Topic[], asks: readonly TurnAsk[], a
   for (const item of approvals) out.push({ key: `v:${item.id}`, t: 'ask', topicId: placeOf(topics, item), ...(item.at && { since: item.at }), approval: item.id, runnerId: item.runnerId, later: false });
   for (const topic of topics) {
     for (const sub of topic.subs) if (sub.state === 'problem') out.push({ key: `p:${sub.key}`, t: 'problem', topicId: topic.id, since: sub.at, sub, ...(sub.task && { task: sub.task }), ...(sub.runners[0] && { runnerId: sub.runners[0].id }), later: false });
-    for (const task of topic.fresh) out.push({ key: `r:${task.id}`, t: 'review', topicId: topic.id, since: task.closedAt ?? task.updatedAt, task, later: false });
   }
   for (const turn of out) turn.later = later.has(turn.key);
   return out.map((turn, index) => [turn, index] as const)
     .sort(([a, i], [b, j]) => Number(a.later) - Number(b.later) || TIER[a.t] - TIER[b.t] || (a.since ?? Infinity) - (b.since ?? Infinity) || i - j).map(([turn]) => turn);
 }
+// A topic with nothing left for anyone (all its work done, nothing waits, nothing running, no result still unchecked): the lists fold it away under
+// "끝난 대주제" instead of keeping it among the live ones. Nothing is deleted; it comes back by itself when work or a question appears in it.
+export const isTidy = (topic: Topic) => topic.rank === 5 && topic.subs.length > 0 && !topic.fresh.length;
 // The topics with their turns: what a card counts and where it stands come from what waits in it, so the card, its chips and the line above the composer agree.
 export function withTurns(topics: readonly Topic[], turns: readonly Turn[]): Topic[] {
   const out = topics.map(topic => {
     const mine = turns.filter(turn => turn.topicId === topic.id), live = mine.filter(turn => !turn.later), first = live[0];
     const asks = mine.filter(turn => turn.t === 'ask').length, problems = mine.filter(turn => turn.t === 'problem').length;
-    const rank = first ? TIER[first.t] : topic.counts.work ? 3 : topic.counts.wait || topic.counts.ask ? 4 : 5;
+    const rank = first ? TIER[first.t] : topic.fresh.length ? 2 : topic.counts.work ? 3 : topic.counts.wait || topic.counts.ask ? 4 : 5;
     return { ...topic, turns: mine, asks, problems, rank, waited: first?.since ?? Infinity };
   });
   return out.sort((a, b) => a.rank - b.rank || a.waited - b.waited || b.at - a.at).map(({ waited: _waited, ...topic }) => topic);

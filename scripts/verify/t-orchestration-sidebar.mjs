@@ -52,7 +52,7 @@ try {
     tasks: [
       task(T1, '목록 화면 만들기', 'active', { topicId: 'ui', runnerIds: [R1] }),
       task(T2, '로그인 화면 다듬기', 'done', { topicId: 'ui', runnerIds: [R2], summary: '간격을 맞췄어요.', closedAt: now - 20 * 60_000, updatedAt: now - 20 * 60_000 }),
-      task(T3, '옛 자료 옮기기', 'failed', { topicId: 'arc', summary: '권한이 없어 멈췄어요.' }),
+      task(T3, '옛 자료 옮기기', 'failed', { topicId: 'arc', summary: '권한이 없어 멈췄어요.', closedAt: now - H }),
       task(T4, '보관 정책 정하기', 'active', { topicId: 'arc', runnerIds: [R4] }),
       task(T5, '릴리스 점검', 'done', { topicId: 'rel', summary: '끝났어요.', closedAt: now - 30 * H, updatedAt: now - 30 * H }),
       task(T6, '결제 화면 조사', 'waiting', { topicId: 'pay' })
@@ -67,19 +67,22 @@ try {
   const efficiency = { sessions: { firstRequests: 4, startHit: 0.82, startHitMin: 0.44, startWrite: 2100, packed: 3, startInstructions: 2, startMessage: 1 }, choices: { continued: 2, fresh: 3, againstAdvice: 1 }, mail: { steers: 1, amended: 2, read: 2, viaStep: 1, viaTurn: 1, viaSteer: 0, viaStop: 0, waitMs: 42000 }, closeouts: { total: 3, none: 1, auto: 1, withDetail: 1 }, orchestrator: { swaps: 1, bySize: 1, byIdle: 0, startHit: 0.9 }, gate: { avoided: 1, waits: 2, waitMs: 3100, timeouts: 0 },
     signals: [{ id: 'start-low', text: '새로 시작한 러너 하나의 시작 캐시가 44%예요(기준 60%).' }], topics: [{ id: 'ui', title: 'UI 재설계', version: 4, runners: 2, costUsd: 0.73, turns: 5, startHit: 0.82, folds: 2, unchanged: 0, edits: 1, reverts: 0, closeouts: 2, lookups: 1, emptyLookups: 0 }] };
   // The page answers `orch/topics` itself (the topics' records) and puts the efficiency numbers and one working runner on the board's answer.
+  // `orch/task/remove` is answered by the page too (the server's side is tested with the server): what was asked is kept, and the board answer then leaves those tasks out.
+  const removeCalls = [], removed = new Set();
   c.ws.on('message', async raw => {
     const m = JSON.parse(raw); if (m.method !== 'Fetch.requestPaused') return;
     const { requestId, request, responseStatusCode, responseHeaders } = m.params, headers = [{ name: 'Content-Type', value: 'application/json' }];
     try {
-      if (request.url.includes('/api/orch/topics')) await c.send('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: headers, body: Buffer.from(JSON.stringify({ topics: records })).toString('base64') });
+      if (request.url.includes('/api/orch/task/remove')) { const asked = JSON.parse(request.postData ?? '{}'); removeCalls.push(asked); for (const id of asked.tasks ?? []) removed.add(id); await c.send('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: headers, body: Buffer.from(JSON.stringify({ removed: asked.tasks ?? [] })).toString('base64') }); }
+      else if (request.url.includes('/api/orch/topics')) await c.send('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: headers, body: Buffer.from(JSON.stringify({ topics: records })).toString('base64') });
       else if (request.url.includes('/api/orch/board') && responseStatusCode !== undefined) {
         const got = await c.send('Fetch.getResponseBody', { requestId }), board = JSON.parse(got.base64Encoded ? Buffer.from(got.body, 'base64').toString() : got.body);
-        if (board.id === orch.id) { board.efficiency = efficiency; for (const item of board.runners ?? []) if (item.id === R1) { item.status = 'working'; item.lastLine = '카드 간격을 맞추는 중이에요'; } }
+        if (board.id === orch.id) { board.tasks = (board.tasks ?? []).filter(item => !removed.has(item.id)); board.efficiency = efficiency; for (const item of board.runners ?? []) if (item.id === R1) { item.status = 'working'; item.lastLine = '카드 간격을 맞추는 중이에요'; } }
         await c.send('Fetch.fulfillRequest', { requestId, responseCode: responseStatusCode, responseHeaders: (responseHeaders ?? headers).filter(h => h.name.toLowerCase() !== 'content-length'), body: Buffer.from(JSON.stringify(board)).toString('base64') });
       } else await c.send('Fetch.continueRequest', { requestId });
     } catch { await c.send('Fetch.continueRequest', { requestId }).catch(() => {}); }
   });
-  await c.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/orch/topics*' }, { urlPattern: '*/api/orch/board*', requestStage: 'Response' }] });
+  await c.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/orch/task/remove*' }, { urlPattern: '*/api/orch/topics*' }, { urlPattern: '*/api/orch/board*', requestStage: 'Response' }] });
   execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'session.mjs'), 'restart', ...(process.env.VERIFY_OUT ? [basename(process.env.VERIFY_OUT)] : [])], { stdio: 'ignore' });
   check('S1 the server reads the ledger back', Boolean(await until(async () => { const board = await call('orch/board', { id: orch.id }); return board.tasks?.length === 6; }, 60000)));
   await c.ev(`localStorage.setItem('ade.orch.seen.${orch.id}', JSON.stringify({ base: ${now - 24 * H}, at: {} })); location.reload(); return 1`).catch(() => {});
@@ -90,15 +93,39 @@ try {
 
   check('N1 under the orchestrator in front: 전체 보기, the topics heading, the topics, 프로젝트 화면, 효율', await texts('.orch-list .orch-nav-list > .orch-nav, .orch-list .orch-nav-h').then(list => list.map(t => t.replace(/\d+/g, 'N'))),
     ['전체 보기내 차례 N', '대주제 N내 차례가 있는 것부터', '프로젝트 화면', '효율경고 N']);
-  check('N2 내 차례 counts the question, the failure and the new result; it is current at first', await c.ev(`const b = document.querySelector('.orch-nav.all'); return [b.querySelector('.orch-nav-badge')?.textContent, b.hasAttribute('aria-current')]`), ['내 차례 3', true]);
+  check('N2 내 차례 counts the question and the failure, not the new result; it is current at first', await c.ev(`const b = document.querySelector('.orch-nav.all'); return [b.querySelector('.orch-nav-badge')?.textContent, b.hasAttribute('aria-current')]`), ['내 차례 2', true]);
   check('N3 the topics in the order of what needs the user, each with its state; the one that asks has the bar', await c.ev(`return [...document.querySelectorAll('.orch-nav.topic')].map(b => [b.querySelector('.orch-nav-t').textContent, [...b.querySelectorAll('.tp-state')].map(s => s.getAttribute('data-state')).join('+'), b.getAttribute('data-tier')])`),
     [['아카이브 구축', 'ask+problem', 'ask'], ['UI 재설계', 'fresh+work', null], ['결제 조사', 'wait', null], ['릴리스', 'done', null]]);
+  // The topic that was all done before the user looked (릴리스) is folded away in the whole view and in the list; nothing is deleted and one click opens it.
+  check('N3b the whole view shows the three live topics as cards and the finished one only in the folded place', await c.ev(`const d = document.querySelector('.tp-tidy'); return [document.querySelectorAll('.tp-blocks .tp-blk').length, !!d, d?.open, [...document.querySelectorAll('.tp-tidy-row .tp-bt')].map(e => e.textContent)]`), [3, true, false, ['릴리스']]);
+  check('N3c the list folds it the same way', await c.ev(`const d = document.querySelector('.orch-nav-tidy'); return [document.querySelectorAll('.orch-nav-topics > .orch-nav.topic').length, !!d, d?.open, d?.querySelectorAll('.orch-nav.topic').length]`), [3, true, false, 1]);
+  await shot('sidebar-tidy-closed'); await shot('sidebar-tidy-closed-side', await sideClip());
+  await c.ev(`document.querySelector('.tp-tidy').open = true; document.querySelector('.orch-nav-tidy').open = true; return 1`);
+  await shot('sidebar-tidy-open'); await shot('sidebar-tidy-open-side', await sideClip());
+  check('N3d a folded topic opens from its row', (await clickIn('.tp-tidy-row', '릴리스')) && await waitFor(`document.querySelector('.tp-view') && document.querySelector('.orch-nav.topic[aria-current]')?.textContent.includes('릴리스')`, 5000));
+  check('N3e the open topic stays in the list while it is on the screen', await c.ev(`return document.querySelectorAll('.orch-nav-topics > .orch-nav.topic').length`), 4);
+  await clickIn('.tp-view .tp-back', '전체'); await waitFor(`document.querySelector('.tp-board')`, 5000);
+  // Finished work is out of sight at once: no card asks about it, the topic only says "새 결과", and "끝난 작업" holds it folded until asked for.
+  check('C1 no result card among the cards of the whole view; the topic with a new result says so quietly and leads to it', await c.ev(`return [document.querySelectorAll('.tp-board .tp-qcard[data-t=review], .tp-board .tp-line[data-t=review]').length, document.querySelectorAll('.tp-blk .tp-newres').length, document.querySelector('.tp-newres')?.textContent.includes('새 결과 1개 보기')]`), [0, 1, true]);
+  await shot('closed-all');
+  check('C2 the quiet line opens the 결과물 tab of its topic', (await clickIn('.tp-newres', '새 결과')) && await waitFor(`document.querySelector('[data-tab=rs][aria-selected=true]')`, 5000));
+  await shot('closed-results');
+  check('C3 the new result sits there with a way to remove it, asked once more in place', (await clickIn('.tp-res .tp-purge-open', '지우기')) && await waitFor(`document.querySelector('.tp-purge .tp-purge-q')?.textContent.includes('보고서도 함께')`, 3000));
+  await shot('closed-purge-ask');
+  check('C3b cancel leaves it as it was and nothing was sent', (await clickIn('.tp-purge button', '취소')) && removeCalls.length === 0 && await has('.tp-res'));
+  await clickIn('.tp-tabs [role=tab]', '작업'); await waitFor(`document.querySelector('.tp-closed')`, 5000);
+  check('C4 작업 tab: the finished ones are one folded line with the count and the quiet 새 결과, nothing of them open', await c.ev(`const f = document.querySelector('.tp-closed .tp-tg-fold'); return [f?.getAttribute('aria-expanded'), f?.textContent.includes('끝난 작업') && f.textContent.includes('새 결과 1'), document.querySelectorAll('.tp-closed .tp-tr').length]`), ['false', true, 0]);
+  await shot('closed-tasks-folded');
+  check('C5 opened it lists them, new one marked, with its result and removal, and a way to remove them all', (await clickIn('.tp-closed .tp-tg-fold')) && await c.ev(`return [document.querySelectorAll('.tp-closed .tp-tr').length, !!document.querySelector('.tp-closed .tp-tr .tp-new'), !!document.querySelector('.tp-closed-foot .tp-purge-open')]`).then(r => JSON.stringify(r) === JSON.stringify([1, true, true])));
+  await shot('closed-tasks-open');
+  check('C6 removing one: asked once more, then the call names exactly that task and it leaves the list', (await clickIn('.tp-closed .tp-tr .tp-purge-open', '지우기')) && (await clickIn('.tp-closed .tp-purge-go', '지우기')) && await until(async () => removeCalls.length === 1 && removeCalls[0].tasks?.length === 1 && removeCalls[0].tasks[0] === T2, 5000) && Boolean(await waitFor(`!document.querySelector('.tp-closed')`, 8000)));
+  await clickIn('.tp-view .tp-back', '전체'); await waitFor(`document.querySelector('.tp-board')`, 5000);
   check('N4 no efficiency block under the board any more', await has('.tp-board .orch-eff'), false);
   await shot('sidebar-all'); await shot('sidebar-all-side', await sideClip());
   check('N5 a topic in the list opens its screen and is marked current', (await clickIn('.orch-nav.topic', 'UI 재설계')) && await waitFor(`document.querySelector('.tp-view') && document.querySelector('.orch-nav.topic[aria-current]')?.textContent.includes('UI 재설계')`, 5000));
   await shot('sidebar-topic');
   check('N6 프로젝트 화면 opens the project screen: the topics with state and cost, accounts, limits', (await clickIn('.orch-nav.proj', '프로젝트 화면')) && await waitFor(`document.querySelector('.nav-screen[aria-label=프로젝트]')`, 5000) && await texts('.nav-screen .nav-sec > h3'), ['대주제', '계정 사용량', '제한']);
-  check('N6b its topic rows open the topic', await c.ev(`return document.querySelectorAll('.nav-screen .nav-t tbody tr').length`), 4);
+  check('N6b its topic rows open the topic', await c.ev(`return document.querySelectorAll('.nav-screen .nav-t tbody tr').length`), 4 + (removeCalls.length ? 1 : 0)); // the removed task's runner (the page leaves its taskId on it) is a line of work of its own, finished
   await shot('sidebar-project');
   check('N7 효율 opens the efficiency screen with the warning', (await clickIn('.orch-nav.proj', '효율')) && await waitFor(`document.querySelector('.nav-screen[aria-label=효율] .orch-eff-signals')`, 5000));
   await shot('sidebar-eff');
