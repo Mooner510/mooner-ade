@@ -96,11 +96,11 @@ test('claims are shared by every orchestrator, and each releases only its own', 
 test('claims end with the task or the runner', async t => {
   const r = await orchRig(t), a = await start(r, r, '첫째'), b = await start(r, r, '둘째'), c = await start(r, r, '셋째');
   await a.call('claim', { paths: ['a'] }); await b.call('claim', { paths: ['b'] }); await c.call('claim', { paths: ['c'] });
-  await a.call('task_done', { status: 'blocked', summary: '키가 필요합니다' });
+  await a.call('task_done', { check: [], status: 'blocked', summary: '키가 필요합니다' });
   assert.equal(await r.claims.count(r.entry.id, a.id), 1, 'blocked: it goes on later and keeps its place');
-  await a.call('task_done', { summary: '끝' });
+  await a.call('task_done', { check: [], summary: '끝' });
   assert.equal(await r.claims.count(r.entry.id, a.id), 0);
-  await b.call('task_done', { status: 'failed', summary: '안 됨' });
+  await b.call('task_done', { check: [], status: 'failed', summary: '안 됨' });
   assert.equal(await r.claims.count(r.entry.id, b.id), 0);
   await r.call('runner_close', { runner: c.id });
   assert.equal(await r.claims.count(r.entry.id, c.id), 0, 'a parked runner edits nothing');

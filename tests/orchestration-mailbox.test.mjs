@@ -60,7 +60,7 @@ test('mail the runner did not read becomes its next turn, with the notice saying
   const r = await orchRig(t);
   const { id, as, chat } = await working(r);
   await r.call('runner_amend', { runner: id, message: '버튼 색도 바꿔라', impact: 'adds' });
-  await as('task_done', { status: 'done', summary: '끝냈다' }); // it reports done in the same turn that the amendment arrived in
+  await as('task_done', { check: [], status: 'done', summary: '끝냈다' }); // it reports done in the same turn that the amendment arrived in
   chat.rest(); r.runners.onChatEvent('p-allowed', id, { kind: 'result', status: 'success', costUsd: 0.2 });
   await r.until(async () => chat.sent.length > 1);
   const next = chat.sent.at(-1);

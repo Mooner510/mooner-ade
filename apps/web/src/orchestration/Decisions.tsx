@@ -12,7 +12,7 @@ import { Markdown } from '../Markdown';
 import { aboutTask, Command, Evidence, FactTiles, LinkChips, Reply, speak } from './Rich';
 import type { InboxApi, InboxApproval, InboxAsk, InboxNotice } from './Inbox';
 import type { LaterApi, useSeen } from './topics-data';
-import { ago, type Turn, type TurnKind, type Topic } from './topics';
+import { ago, outcomeOf, reportOf, resultCounts, stepAt, stepWords, type Turn, type TurnKind, type Topic } from './topics';
 import type { Board, Orchestrator } from './store';
 
 export type Looked = ReturnType<typeof useSeen>;
@@ -70,13 +70,22 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
   const buttons = (choices: Choice[], tail: ReactNode) => <div className="tp-dec-acts">{choices.map((choice, index) => <button key={choice.label} type="button" className={`tp-btn${index === 0 ? pri ? ' pri' : ' rec' : ''}`} title={choice.title} onClick={choice.run}>{choice.label}</button>)}{tail}{laterBtn}</div>;
 
   if (turn.t === 'review' && turn.task) {
-    const task = turn.task, report = board.reports.filter(item => item.taskId === task.id).sort((a, b) => b.updatedAt - a.updatedAt)[0], links = [...(task.links ?? []), ...(report && !task.links?.some(link => link.report === report.id) ? [{ label: '보고서', report: report.id }] : [])];
-    const long = (task.summary?.length ?? 0) > 140;
-    // The same words as everywhere: a question about the result, or having it done again with what to change. Both reach the orchestrator as the user's message about this work.
+    const task = turn.task, report = reportOf(board, task.id), links = [...(task.links ?? []), ...(report && !task.links?.some(link => link.report === report.id) ? [{ label: '보고서', report: report.id }] : [])];
+    // What it was asked to do: the first words of the task its runner was given (the board keeps them while the runner is listed).
+    const asked = task.runnerIds.map(id => board.runners.find(item => item.id === id)?.task).find(Boolean);
+    const verdict = report?.verdict, long = (task.summary?.length ?? 0) > 320, counts = resultCounts(task);
+    // The blocks that show it: the ones it named, else (written before results named them) its report's first numbers and picture.
+    const shown = task.evidence ?? (report && report.blocks > 0 ? { report: report.id, blocks: 'auto' as const } : undefined);
     const redo = (words: string) => { speak(orch, `${aboutTask(task)}를 다시 해 주세요. 고칠 것: ${words}`); if (!turn.done) looked.ack(task.id); };
     return <article className="tp-qcard tp-res" data-t="review" data-done={turn.done || undefined}>
-      {head(turn.done ? '확인함' : '새 결과', ago(task.closedAt ?? task.updatedAt), undefined, true)}
-      <div><h4 className="tp-res-title">{task.title}</h4>{task.summary && <p className={`tp-res-sum${long ? ' clamp' : ''}`}>{task.summary}</p>}</div>
+      {head(turn.done ? '확인함' : '새 결과', ago(task.closedAt ?? task.updatedAt), counts.map(word => <em key={word} className="tp-res-n" data-k={word.startsWith('못') ? 'gap' : word.endsWith('없음') ? 'none' : 'check'}>{word}</em>), true)}
+      <div><h4 className="tp-res-title">{task.title}</h4>
+        {asked && <p className="tp-res-ask" title={asked}><span>맡긴 일</span>{asked}</p>}
+        {verdict && <p className="tp-res-verdict">{verdict}</p>}
+        {task.summary && <p className={`tp-res-sum${long ? ' clamp' : ''}`}>{task.summary}</p>}</div>
+      {task.check && <div className="tp-res-check" data-none={task.check.length ? undefined : ''}><small>확인할 것</small>{task.check.length ? <ul>{task.check.map((item, index) => <li key={index}>{item}</li>)}</ul> : <span>없어요. 따로 볼 것이 없다고 했어요</span>}</div>}
+      {task.unverified?.length ? <div className="tp-res-gap"><small>확인하지 못한 것</small><ul>{task.unverified.map((item, index) => <li key={index}>{item}</li>)}</ul></div> : null}
+      {shown && <Evidence board={board} orch={orch} evidence={shown} settings={settings} />}
       <LinkChips links={links} board={board} orch={orch} />
       {long && <details className="tp-dec-more"><summary>요약 전체 보기</summary><div className="tp-dec-md"><Markdown text={task.summary ?? ''} assistantReply /></div></details>}
       <Reply sendKey={settings.chatSendKey} label="이 결과에 대해 쓰기" placeholder="이 결과에 대해 묻거나, 고칠 것을 써 주세요" actions={[{ label: '묻기', title: '오케스트레이터에게 이 결과에 대한 질문으로 보내요', run: words => speak(orch, `${aboutTask(task)}에 대해 묻습니다: ${words}`) }, { label: '다시 시키기', title: '이 결과를 고쳐 다시 하라고 보내요', run: redo }]} />
@@ -90,9 +99,12 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
   if (turn.t === 'problem' && turn.sub) {
     const sub = turn.sub, report = sub.runners.find(item => item.report && item.report.status !== 'done')?.report, failed = sub.task?.status === 'failed' || report?.status === 'failed';
     const said = runner?.lastLine && runner.lastLine !== sub.line ? runner.lastLine : '';
+    const stopped = stepAt(sub.task);
     return <article className="tp-qcard tp-dec" data-t="problem">
       {head('문제', failed ? '실패했어요' : '막혔어요')}
       <h4 className="tp-dec-q">{sub.title}{sub.line ? `: ${sub.line}` : ''}</h4>
+      {/* Where in its work it stopped: the step it was on, so the user knows how much is done before deciding what to do. */}
+      {stopped && <p className="tp-dec-why tp-dec-step">{stepWords(stopped)}에서 멈췄어요</p>}
       {said && <p className="tp-dec-why">마지막으로 한 말: “{said}”</p>}
       <Reply sendKey={settings.chatSendKey} label="이 일에 대해 쓰기" placeholder="무엇을 하면 좋을지, 또는 궁금한 것을 쓰세요" actions={[{ label: '묻기', run: words => speak(orch, `「${sub.title}」${sub.task ? `(작업 ${sub.task.id.slice(0, 8)})` : ''}에 대해: ${words}`) }]} />
       {buttons([...(sub.task ? [{ label: '일 자세히', run: () => onTask(sub.task!.id) }] : [])], runnerLink)}{fold}
@@ -189,8 +201,11 @@ function TurnLine({ board, inbox, turn, topicName, onOpen }: { board: Board; inb
   const ask = turn.ask ? inbox.asks.find(item => item.id === turn.ask) : undefined, approval = turn.approval ? inbox.approvals.find(item => item.approval.requestId === turn.approval) : undefined;
   const title = turn.t === 'review' ? turn.task?.title : turn.sub ? `${turn.sub.title}${turn.sub.line ? ` — ${turn.sub.line}` : ''}` : ask ? (ask.notice ? noticeText(ask.notice) : ask.question) : approval ? `${approvalName(approval.approval)}을(를) 실행해도 될까요?` : jobOf(board, turn);
   const when = turn.later ? '나중에' : turn.t === 'review' ? (turn.since ? ago(turn.since) : '') : waited(turn.since);
+  // A result's line says how it came out and what is left for the user, so it can be cleared or picked out without opening it.
+  const outcome = turn.t === 'review' && turn.task ? outcomeOf(board, turn.task) : '', counts = turn.t === 'review' && turn.task ? resultCounts(turn.task) : [];
   return <button type="button" className="tp-line" data-t={turn.done ? 'done' : turn.t} aria-expanded="false" onClick={onOpen}>
-    <Dot kind={DOT[turn.t]} /><span className="tp-line-tag">{turn.done ? '끝남' : TAG[turn.t]}</span>{topicName && <span className="tp-line-g">{topicName}</span>}<span className="tp-line-t">{title}</span>{when && <span className="tp-line-w">{when}</span>}<Icon name="chevronRight" size={12} />
+    <Dot kind={DOT[turn.t]} /><span className="tp-line-tag">{turn.done ? '끝남' : TAG[turn.t]}</span>{topicName && <span className="tp-line-g">{topicName}</span>}<span className="tp-line-t">{title}{outcome && <span className="tp-line-o"> · {outcome}</span>}</span>
+    {counts.map(word => <em key={word} className="tp-res-n" data-k={word.startsWith('못') ? 'gap' : word.endsWith('없음') ? 'none' : 'check'}>{word}</em>)}{when && <span className="tp-line-w">{when}</span>}<Icon name="chevronRight" size={12} />
   </button>;
 }
 

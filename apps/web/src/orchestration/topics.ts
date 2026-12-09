@@ -179,3 +179,26 @@ export const ago = (at: number, now = Date.now()) => {
 export const markOf = (title: string) => (Array.from(title.trim())[0] ?? '·').toUpperCase();
 // How a topic's work stands, in the words the cards use.
 export const subSummary = (counts: Record<SubState, number>) => SUB_ORDER.filter(state => counts[state] > 0).map(state => `${SUB_LABEL[state]} ${counts[state]}`).join(' · ');
+
+// ---- what a row says without being opened ----
+// Where a piece of work stands in its steps: the step it is on (the one marked doing, else the first still to do), its place and the count. None without one.
+export function stepAt(task?: Pick<OrchTask, 'steps'>): { at: number; total: number; text: string } | null {
+  const steps = task?.steps ?? [], doing = steps.findIndex(step => step.state === 'doing'), at = doing >= 0 ? doing : steps.findIndex(step => step.state === 'todo');
+  return at < 0 ? null : { at: at + 1, total: steps.length, text: steps[at].text };
+}
+export const stepWords = (step: { at: number; total: number; text: string }) => `단계 ${step.at}/${step.total} · ${step.text}`;
+// The newest report of a task, if it has one.
+export const reportOf = (board: Pick<Board, 'reports'>, taskId: string) => board.reports.filter(item => item.taskId === taskId).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+// A result in one line: its report's conclusion, else the first sentence of its summary.
+export function outcomeOf(board: Pick<Board, 'reports'>, task: Pick<OrchTask, 'id' | 'summary'>) {
+  const verdict = reportOf(board, task.id)?.verdict;
+  if (verdict) return verdict;
+  const text = (task.summary ?? '').replace(/\s+/g, ' ').trim();
+  return /^(.+?[.!?。])(?=\s|$)/.exec(text)?.[1] ?? text;
+}
+// What the user still needs to do with a result, in the words of its line and card: how many things to check (or none), how many were not verified.
+// Nothing for a result written before results said so (it is not "nothing to check": nobody said).
+export const resultCounts = (task: Pick<OrchTask, 'check' | 'unverified'>) => [
+  ...(task.check ? [task.check.length ? `확인할 것 ${task.check.length}` : '확인할 것 없음'] : []),
+  ...(task.unverified?.length ? [`못 한 것 ${task.unverified.length}`] : [])
+];

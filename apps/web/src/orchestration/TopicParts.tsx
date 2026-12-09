@@ -6,8 +6,8 @@ import { memo, useState } from 'react';
 import { Icon } from '../Icon';
 import { ModelTag, money } from './Board';
 import { Dot, say } from './Decisions';
-import { markOf, type Sub, type SubState, type Topic } from './topics';
-import type { BoardRunner, Orchestrator } from './store';
+import { markOf, stepAt, stepWords, type Sub, type SubState, type Topic } from './topics';
+import type { BlockedOn, BoardRunner, Orchestrator } from './store';
 
 const WORD: Record<SubState, string> = { ask: '내 결정', problem: '문제', work: '진행 중', wait: '대기', done: '끝남' };
 const DOTS: Record<SubState, 'ask' | 'problem' | 'work' | 'wait' | 'done'> = { ask: 'ask', problem: 'problem', work: 'work', wait: 'wait', done: 'done' };
@@ -26,14 +26,19 @@ export function TopicChips({ topic }: { topic: Topic }) {
   return <span className="tp-chips">{bits.length ? bits : waits ? <StateWord state="wait" count={waits} /> : <span className="tp-state" data-state="done"><Dot kind="done" size={14} />모두 끝남</span>}</span>;
 }
 
-// "지금": one line (the first sentence of what is being done); what else is going on, work by work, opens under it.
+// "지금": one line saying how far the work going on has come: the step it is on (단계 3/6 · …), else what it last said. Each piece of work going on opens under it,
+// with its step and its last words. A problem is not repeated here: it has its own card.
+const whereOf = (sub: Sub) => { const wait = sub.task?.blockedOn; if (wait) return waitWords(wait); const step = stepAt(sub.task); return step ? stepWords(step) : ''; };
 export function Now({ topic, line }: { topic: Topic; line?: string }) {
-  if (!line) return null;
-  const live = topic.subs.filter(sub => sub.state !== 'done' && (sub.line || sub.task?.summary)), one = line.split(String.fromCharCode(10))[0];
-  const more = live.length > 1 || one.length < line.length || live.some(sub => (sub.line ?? '') !== line);
+  const live = topic.subs.filter(sub => sub.state !== 'done' && sub.state !== 'problem' && (whereOf(sub) || sub.line || sub.task?.summary));
+  const lead = live.find(sub => sub.state === 'work' && whereOf(sub)) ?? live.find(sub => !sub.task?.blockedOn && whereOf(sub)) ?? live.find(sub => whereOf(sub));
+  const text = lead ? `${topic.subs.length > 1 || lead.title !== topic.title ? `${lead.title}: ` : ''}${whereOf(lead)}` : line;
+  if (!text) return null;
+  const one = text.split(String.fromCharCode(10))[0];
+  const more = live.length > 1 || one.length < text.length || Boolean(lead?.runners[0]?.lastLine);
   if (!more) return <p className="tp-now"><span>지금</span><em className="tp-now-t">{one}</em></p>;
   return <details className="tp-now"><summary><span>지금</span><em className="tp-now-t">{one}</em><Icon name="chevronRight" size={12} /></summary>
-    <ul className="tp-now-l">{live.map(sub => <li key={sub.key}><Dot kind={DOTS[sub.state]} size={12} /><b>{sub.title}</b><span>{sub.line ?? sub.task?.summary}</span></li>)}</ul></details>;
+    <ul className="tp-now-l">{live.map(sub => { const where = whereOf(sub), said = sub.runners[0]?.lastLine ?? sub.line; return <li key={sub.key}><Dot kind={DOTS[sub.state]} size={12} /><b>{sub.title}</b><span>{where || said || sub.task?.summary}{where && said && <small className="tp-now-said">마지막 말: {said}</small>}</span></li>; })}</ul></details>;
 }
 
 export const TopicMark = ({ topic, size }: { topic: Topic; size?: 'lg' }) => <span className="tp-mark" data-size={size} aria-hidden="true">{markOf(topic.title)}</span>;
@@ -61,7 +66,14 @@ export function RunnerLine({ runner, onRunner }: { runner: BoardRunner; onRunner
   </span>;
 }
 
-const whyOf = (sub: Sub) => sub.state === 'ask' ? '내 결정을 기다려요' : sub.state === 'wait' ? sub.task?.blockedOn?.what ?? sub.line ?? '' : sub.line ?? sub.task?.summary ?? '';
+// What a waiting piece of work waits for, from whom, and when ADE looks again (blocked.js recheck): so the line says whether anything is late.
+export function waitWords(wait: BlockedOn, now = Date.now()) {
+  const left = wait.recheckAt ? Math.round((wait.recheckAt - now) / 60000) : null;
+  const again = left === null ? '' : left <= 0 ? '곧 다시 봐요' : left < 60 ? `${left}분 뒤 다시 봐요` : left < 1440 ? `${Math.round(left / 60)}시간 뒤 다시 봐요` : `${Math.round(left / 1440)}일 뒤 다시 봐요`;
+  return [wait.what, wait.who, again].filter(Boolean).join(' · ');
+}
+// A line of work says what it waits for, or the step it is on (its last words are one press away), or, finished, its result.
+const whyOf = (sub: Sub) => sub.state === 'ask' ? '내 결정을 기다려요' : sub.state === 'work' || sub.state === 'wait' ? whereOf(sub) || sub.line || '' : sub.line ?? sub.task?.summary ?? '';
 const facts = (sub: Sub) => {
   const runner = sub.runners[0];
   return <dl className="tp-facts">
