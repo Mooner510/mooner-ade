@@ -141,10 +141,10 @@ async function main() {
     result.seconds = clock();
     const sh = (code) => spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: repo, encoding: 'utf8', timeout: 20_000 }).status === 0;
     const text = name => fs.readFile(path.join(repo, name), 'utf8').catch(() => '');
-    const strings = await text('strings.js'), count = word => (strings.match(new RegExp(`export\\s+(const|function)\\s+${word}\\b`, 'g')) ?? []).length;
+    const strings = await text('strings.js'), shoutCount = (strings.match(/export\s+(const|function)\s+shout\b/g) ?? []).length;
     result.checks = { tests: spawnSync(process.execPath, ['test.mjs'], { cwd: repo, encoding: 'utf8', timeout: 20_000 }).status === 0 };
     if (scenario !== 'long') result.checks.multiply = sh("import { multiply } from './calc.js'; if (multiply(2, 3) !== 6) process.exit(1)");
-    if (scenario === 'dup') { result.checks.shout = sh("import { shout } from './strings.js'; if (shout('hi') !== 'HI!') process.exit(1)"); result.checks.once = count('shout') === 1; }
+    if (scenario === 'dup') { result.checks.shout = sh("import { shout } from './strings.js'; if (shout('hi') !== 'HI!') process.exit(1)"); result.checks.once = shoutCount === 1; }
     if (scenario === 'same') { result.checks.shout = sh("import { shout } from './strings.js'; if (shout('hi') !== 'HI!') process.exit(1)"); result.checks.whisper = sh("import { whisper } from './strings.js'; if (whisper('Hi') !== 'hi...') process.exit(1)"); }
     if (scenario === 'long') for (let n = 1; n <= 5; n++) result.checks[`f${n}`] = sh(`import * as m from './lib.js'; if (m.f${n}?.(1) !== ${1 + n}) process.exit(1)`);
     result.log = log;
