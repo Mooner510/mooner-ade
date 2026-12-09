@@ -230,15 +230,22 @@ export function stepsOf(topic: Pick<Topic, 'subs'>): WorkStep[] {
 // Where the whole piece of work stands: the step on (doing, else the first to do) and how many are done.
 export const workAt = (steps: WorkStep[]) => ({ now: stepAt({ steps }), done: steps.filter(step => step.state === 'done' || step.state === 'skipped').length, total: steps.length });
 // Its results, newest first: each task's earlier results and its own when it is closed. An earlier result reads as the task did then (same card, its own words).
-export type WorkResult = { key: string; task: OrchTask; at: number; past: boolean; asked?: string };
+export type WorkResult = { key: string; task: OrchTask; at: number; past: boolean; asked?: string; report?: string };
 export function resultsOf(topic: Pick<Topic, 'subs'>): WorkResult[] {
   const out: WorkResult[] = [];
   for (const task of topic.subs.flatMap(sub => sub.task ? [sub.task] : [])) {
-    (task.results ?? []).forEach((kept, index) => out.push({ key: `${task.id}:${index}`, at: kept.at, past: true, ...(kept.asked && { asked: kept.asked }),
+    (task.results ?? []).forEach((kept, index) => out.push({ key: `${task.id}:${index}`, at: kept.at, past: true, ...(kept.asked && { asked: kept.asked }), ...(kept.report && { report: kept.report }),
       task: { ...task, status: kept.status, summary: kept.summary, check: kept.check, unverified: kept.unverified, evidence: kept.evidence, links: kept.links, closedAt: kept.at, updatedAt: kept.at, runnerIds: kept.runnerIds ?? task.runnerIds, results: undefined } }));
     if (!OPEN.includes(task.status) && (task.summary || task.status !== 'cancelled')) out.push({ key: task.id, at: task.closedAt ?? task.updatedAt, past: false, task });
   }
   return out.sort((a, b) => b.at - a.at);
+}
+// A result's line in the record: its conclusion in one sentence. An earlier result reads the report it named then; the current one its newest report (outcomeOf);
+// without a report, the first sentence of its summary, cut only when that sentence is itself long.
+export function resultLine(board: Pick<Board, 'reports'>, result: WorkResult) {
+  const verdict = result.past ? (result.report ? board.reports.find(item => item.id === result.report)?.verdict : undefined) : reportOf(board, result.task.id)?.verdict;
+  const text = verdict || (/^(.+?[.!?。])(?=\s|$)/.exec((result.task.summary ?? '').replace(/\s+/g, ' ').trim())?.[1] ?? (result.task.summary ?? '').replace(/\s+/g, ' ').trim());
+  return text.length > 160 ? `${text.slice(0, 159)}…` : text;
 }
 // The runner on the piece of work now (the card's seat chip): the live one that worked last.
 export const seatOf = (topic: Pick<Topic, 'subs'>) => topic.subs.flatMap(sub => sub.runners).filter(runner => runner.state !== 'archived').sort((a, b) => (b.lastTurnAt ?? b.startedAt) - (a.lastTurnAt ?? a.startedAt))[0];

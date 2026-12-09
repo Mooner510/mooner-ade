@@ -162,7 +162,7 @@ export function WorkBar({ done, total, results, fresh, open, onClick }: { done: 
     <Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} />
   </button>;
 }
-const hm = (at: number) => { const d = new Date(at), day = new Date(), yesterday = new Date(day.getTime() - 86_400_000), clock = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+export const hm = (at: number) => { const d = new Date(at), day = new Date(), yesterday = new Date(day.getTime() - 86_400_000), clock = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   return day.toDateString() === d.toDateString() ? clock : yesterday.toDateString() === d.toDateString() ? `어제 ${clock}` : `${d.getMonth() + 1}/${d.getDate()} ${clock}`; };
 // The steps: the finished ones fold into one line (pressed, they show), the rest stay in sight. Steps added for more of the same work are in the same list.
 export function StepSection({ steps }: { steps: WorkStep[] }) {
@@ -178,11 +178,11 @@ export function StepSection({ steps }: { steps: WorkStep[] }) {
   </div>;
 }
 // The results the user has checked (and earlier ones of a task that opened again), one line each, newest first; a line opens in place to the whole card.
-export function ResultLog({ results, render }: { results: WorkResult[]; render(result: WorkResult, fold: () => void): ReactNode }) {
+export function ResultLog({ results, line, render }: { results: WorkResult[]; line(result: WorkResult): string; render(result: WorkResult, fold: () => void): ReactNode }) {
   const [open, setOpen] = useState<string | null>(null);
   if (!results.length) return null;
   return <div className="wk-sec"><h4>확인한 결과 <b>{results.length}</b><small>누르면 그 자리에서 펼쳐져요</small></h4>
     <div className="wk-log">{results.map(result => open === result.key ? <div key={result.key}>{render(result, () => setOpen(null))}</div>
-      : <button type="button" key={result.key} className="wk-log-r" aria-expanded="false" onClick={() => setOpen(result.key)}><Dot kind={result.task.status === 'failed' ? 'problem' : 'done'} size={12} /><b>{result.task.summary ? result.task.summary.replace(/\s+/g, ' ').slice(0, 120) : result.task.title}</b><time>{hm(result.at)}</time><Icon name="chevronDown" size={12} /></button>)}</div>
+      : <button type="button" key={result.key} className="wk-log-r" aria-expanded="false" onClick={() => setOpen(result.key)}><Dot kind={result.task.status === 'failed' ? 'problem' : 'done'} size={12} /><b>{line(result) || result.task.title}</b><time>{hm(result.at)}</time><Icon name="chevronDown" size={12} /></button>)}</div>
   </div>;
 }

@@ -183,6 +183,7 @@ test('a quiet, big runner goes on in a new session of the same chat and folder; 
   assert.deepEqual(chat.resets, [{ swap: true }], 'a swap, not a /clear');
   const runner = (await r.store.ledger(r.entry.id)).runners.find(item => item.id === made.runner);
   assert.equal(runner.swaps.count, 1, 'the board counts it');
+  assert.deepEqual(runner.swaps.log.map(item => [item.why, item.tokens]), [['size', 80_000]], 'the runner box lists when and why');
   assert.equal(runner.state, 'live', 'the same runner goes on');
   const [swap] = await journalOf(r, 'runner_swap');
   assert.deepEqual([swap.runner, swap.why], [made.runner, 'size']);

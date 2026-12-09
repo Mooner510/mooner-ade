@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTopics, buildTurns, withTurns, isTidy, placeOf, parseBrief, subState, subSummary, ago, markOf, stepAt, stepWords, outcomeOf, resultCounts, stepsOf, workAt, resultsOf, seatOf } from '../apps/web/src/orchestration/topics.ts';
+import { buildTopics, buildTurns, withTurns, isTidy, placeOf, parseBrief, subState, subSummary, ago, markOf, stepAt, stepWords, outcomeOf, resultCounts, stepsOf, workAt, resultsOf, seatOf, resultLine } from '../apps/web/src/orchestration/topics.ts';
 
 const T = 1_000_000;
 const task = (id, status, more = {}) => ({ id, title: `일 ${id}`, status, steps: [], runnerIds: [], reportIds: [], createdAt: T, updatedAt: T, ...more });
@@ -222,4 +222,13 @@ test('a piece of work counts the cost of a runner once, however many of its task
   const [topic] = buildTopics(board, [{ id: 't1', title: '일', version: 1, understanding: '' }]);
   assert.equal(topic.subs.length, 2);
   assert.equal(topic.cost, 10);
+});
+
+
+test('a checked result reads as one sentence: the report it named, else the first sentence of its summary', () => {
+  const task = { id: 'a', title: '일', status: 'done', steps: [], runnerIds: [], reportIds: [], createdAt: 1, updatedAt: 1, summary: '결정 카드가 근거를 담아요. 숫자와 그림을 카드 안에 그렸고 시험도 통과했어요.' };
+  const board = { reports: [{ id: 'old', taskId: 'a', verdict: '예전 결론 한 줄', updatedAt: 1 }, { id: 'new', taskId: 'a', verdict: '', updatedAt: 2 }] };
+  assert.equal(resultLine(board, { key: 'a', task, at: 1, past: false }), '결정 카드가 근거를 담아요.', 'the newest report says nothing: the first sentence');
+  assert.equal(resultLine(board, { key: 'a:0', task, at: 1, past: true, report: 'old' }), '예전 결론 한 줄', 'an earlier result reads the report it named then');
+  assert.equal(resultLine({ reports: [] }, { key: 'a', task: { ...task, summary: '가'.repeat(300) }, at: 1, past: false }).length, 160);
 });

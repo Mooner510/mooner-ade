@@ -50,6 +50,7 @@ import { createStartGate, gateKeyOf } from './start-gate.js';
 
 const AGENTS = ['claude', 'codex', 'grok', 'cursor'], HARD_LIMIT = 32, ADD_DIRS = 8; // runners of one orchestrator that hold a session, whatever the setting says
 const COMPACTIONS = 20; // the last compactions kept with a runner
+const SWAPS_KEPT = 5; // the last conversation swaps kept with a runner (its box on the task view lists them)
 // Cursor Agent and Grok Build run over ACP: no compact window, no extra folders, no message mid-turn, effort as a session option. Cursor is legacy
 // (Grok Build replaces it): it still runs, but only when the user names it (chat-prompt.js).
 const acp = agent => agent === 'cursor' || agent === 'grok';
@@ -67,7 +68,7 @@ const usedTokens = tokens => tokens && Object.values(tokens).some(value => value
 const compactAt = (runner, state) => state?.autoCompact?.window ?? (runner.agent === 'codex' && runner.compactWindow > 0 && (!state?.contextWindow || runner.compactWindow < state.contextWindow) ? runner.compactWindow : undefined);
 // What an orchestrator reads about a runner's compacting: its window, whether it is compacted while idle, and the last compaction.
 const compactView = runner => ({ ...(runner?.compactWindow !== undefined && { compactWindow: runner.compactWindow === 0 ? 'off' : runner.compactWindow }), ...(typeof runner?.idleCompact === 'boolean' && { idleCompact: runner.idleCompact }),
-  ...(runner?.compactions?.length && { compactions: runner.compactions.length, lastCompact: runner.compactions.at(-1) }), ...(runner?.swaps?.count && { swaps: runner.swaps.count, lastSwap: { at: runner.swaps.at, ...(runner.swaps.tokens && { tokens: runner.swaps.tokens }) } }) });
+  ...(runner?.compactions?.length && { compactions: runner.compactions.length, lastCompact: runner.compactions.at(-1) }), ...(runner?.swaps?.count && { swaps: runner.swaps.count, lastSwap: { at: runner.swaps.at, ...(runner.swaps.tokens && { tokens: runner.swaps.tokens }) }, ...(runner.swaps.log?.length && { swapLog: runner.swaps.log }) }) });
 const clip = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
 const clipEnd = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `…${flat.slice(1 - max)}` : flat; };
 const str = (value, name, max) => { if (typeof value !== 'string' || !value.trim() || value.length > max) throw fault('INVALID_INPUT', `"${name}" must be text of 1 to ${max} characters.`); return value.trim(); };
@@ -451,7 +452,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const due = swapDue({ state: chat.state(), at: now(), lastEventAt: chat.storedEvents?.().at(-1)?.at ?? 0, lastSwapAt: runner.swaps?.at ?? 0, asked: task?.status === 'waiting' ? 1 : 0 });
       if (!due) continue;
       try { await chat.reset({ swap: true }); } catch { continue; }
-      await patch(orchId, runner.id, { swaps: { count: (runner.swaps?.count ?? 0) + 1, at: now(), tokens: due.tokens } });
+      await patch(orchId, runner.id, { swaps: { count: (runner.swaps?.count ?? 0) + 1, at: now(), tokens: due.tokens, log: [...(runner.swaps?.log ?? []), { at: now(), why: due.why, ...(due.tokens && { tokens: due.tokens }) }].slice(-SWAPS_KEPT) } });
       await store.journal(orchId, { kind: 'runner_swap', runner: runner.id, ...due }).catch(() => {});
       host.changed();
     }
