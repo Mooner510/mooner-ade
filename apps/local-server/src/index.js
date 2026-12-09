@@ -989,6 +989,7 @@ const schedExecutor = createExecutor({ store: schedStore, host: {
   attachProc: key => ptyHost && !ptyHostLost ? ptyHost.attachProc(key, 0) : Promise.reject(new Error('pty-host disconnected')),
   listProcs: () => ptyHost && !ptyHostLost ? ptyHost.listProcs() : [],
   terminal: schedTerminal,
+  tools: schedTools,
   chatProject: root => openProject(root, { headless: true }),
   openChat: (project, chatId, options) => project.chatOpen(async () => project.chats.get(chatId) ?? openChat(project, chatId, options)),
   chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),

@@ -14,7 +14,7 @@ export type ChatSpec = { agent: SchedAgent; model: string; effort: string; mode:
 // A workflow (server workflow.js, conditions.js).
 export type CondItem = { subject: string; op: string; step?: string; path?: string; var?: string; commandId?: string; port?: number; host?: string; file?: string; value?: string };
 export type Condition = { mode: 'and' | 'or'; items: (CondItem | Condition)[] };
-export type WfType = 'start' | 'failure' | 'finally' | 'command' | 'wait' | 'branch' | 'parallel' | 'join' | 'notify' | 'set' | 'end' | 'confirm';
+export type WfType = 'start' | 'failure' | 'finally' | 'command' | 'wait' | 'branch' | 'parallel' | 'join' | 'notify' | 'set' | 'end' | 'confirm' | 'check';
 export type AssignOp = 'set' | 'add' | 'append' | 'remove';
 export type WfNode = {
   id: string; type: WfType; x: number; y: number; label: string;
