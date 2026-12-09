@@ -59,10 +59,11 @@ test('a cost limit given as "more than now" counts from what the chat has cost, 
 test('a usage limit is read while the turn runs: it interrupts the turn like the stop button; a reset window lets sends through', async t => {
   let percent = 50, reads = 0, forced = [];
   const readUsage = async (provider, options) => { reads += 1; forced.push(options.force); if (reads === 3) percent = 85; return { windows: [{ key: 'session', percent, resetsAt: 9e12 }, { key: 'weekly', percent: 10, resetsAt: 9e12 }] }; };
-  const chat = await open(t, 'fake-claude-control.mjs', { readUsage, limitPollMs: 250 }), { events, session } = chat;
+  const chat = await open(t, 'fake-claude-control.mjs', { readUsage, limitPollMs: 1000 }), { events, session } = chat;
+  // The poll must not tick while the fake CLI is still starting (it would read 85% before the turn runs and refuse the send): 250 ms was too close on a slow runner.
   await session.setLimit({ usage: { window: 'session', percent: 80 }, compact: true }); // read 1
   assert.equal(session.state().limit.stop, null);
-  await session.send('slow'); // read 2 (before the turn), then a poll every 250 ms (30 s in the app) while it runs: read 3 sees 85%
+  await session.send('slow'); // read 2 (before the turn), then a poll every second (30 s in the app) while it runs: read 3 sees 85%
   const compacts = () => events.filter(event => event.kind === 'user' && event.text === '/compact').length;
   await until(() => compacts() === 1 && events.filter(event => event.kind === 'result').length === 2 && session.state().status === 'idle');
   assert.equal(events.find(event => event.kind === 'limit_stop').rule, '5시간 사용량 80%');

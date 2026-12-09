@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,7 +38,8 @@ test('runShell: exit code, stdout and stderr stay apart, and stdin is closed', a
 });
 
 test('runShell: runs in the given folder with the given environment, without a terminal', async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'ade-shell-'));
+  // realpath: on macOS the temp dir is under /var, a link to /private/var, and the shell reports the resolved one.
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'ade-shell-')));
   try {
     const where = await runShell({ command: node('cwd'), cwd: dir, shell });
     assert.equal(path.resolve(where.stdout.trim()).toLowerCase(), path.resolve(dir).toLowerCase());
