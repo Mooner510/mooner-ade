@@ -328,3 +328,52 @@ test('the orchestrator keeps a topic\'s name true: a new "# title" renames it, a
   const fresh = await r.call('task_topic', { task: first.task, topic: '시안 대조' });
   assert.equal(fresh.created, true);
 });
+
+test('a follow-up given to a runner of a topic stays in that topic, and a finished task is carried on by its id, not by a new card', async t => {
+  const r = await orchRig(t, { contextMode: 'auto' });
+  const one = await start(r, { topic: '로그인 개편' });
+  const first = (await r.store.ledger(r.entry.id)).tasks[0];
+  assert.equal(first.topicId, one.topic.id);
+  // Its task is done: a message with no task is refused, and the refusal names the finished task first (a merge or a fix of it goes on that card).
+  await one.as('task_done', { check: [], summary: '앞단과 뒷단 끝' });
+  one.chat.rest();
+  await assert.rejects(r.call('runner_send', { runner: one.runner, message: '병합해 줘' }), error => error.message.includes(`"task_id": "${first.id}"`) && error.message.indexOf('task_id') < error.message.indexOf('new_task'));
+  await r.call('runner_send', { runner: one.runner, message: '병합해 줘', task_id: first.id });
+  let ledger = await r.store.ledger(r.entry.id);
+  assert.equal(ledger.tasks.length, 1, 'the merge is no new card');
+  assert.equal(ledger.tasks[0].status, 'active', 'the finished task opened again');
+  // Different work given to the same runner gets its own task, in the runner's topic (it used to have none and stood apart on the board).
+  await one.as('task_done', { check: [], summary: '병합함' });
+  one.chat.rest();
+  const sent = await r.call('runner_send', { runner: one.runner, message: '비밀번호 찾기도', new_task: { title: '비밀번호 찾기', steps: [] } });
+  ledger = await r.store.ledger(r.entry.id);
+  assert.equal(ledger.tasks.find(task => task.id === sent.task).topicId, one.topic.id);
+  const [record] = (await r.route('orch/topics', { id: r.entry.id })).topics;
+  assert.deepEqual(new Set(record.taskIds), new Set([first.id, sent.task]), 'the topic lists both, also after the runner moved on');
+  // A task that already has a topic keeps it.
+  const other = await start(r, { topic: '결제', new_task: { title: '결제 화면', steps: [] } });
+  await other.as('task_done', { check: [], summary: '끝' });
+  other.chat.rest();
+  const pay = (await r.store.ledger(r.entry.id)).tasks.find(task => task.title === '결제 화면');
+  await r.call('runner_send', { runner: one.runner, message: '결제 쪽도 봐 줘', task_id: pay.id });
+  assert.equal((await r.store.ledger(r.entry.id)).tasks.find(task => task.id === pay.id).topicId, other.topic.id);
+});
+
+test('more of the same work goes on the same task as steps: a finished one opens again with its result kept, and the runner reads the new steps', async t => {
+  const r = await orchRig(t, { contextMode: 'auto' });
+  const one = await start(r, { topic: '로그인 개편' });
+  const [first] = (await r.store.ledger(r.entry.id)).tasks;
+  await one.as('task_done', { check: ['로그인 화면'], summary: '앞단과 뒷단 끝' });
+  one.chat.rest();
+  // steps go with task_id only: a new task takes its steps in new_task.
+  await assert.rejects(r.call('runner_send', { runner: one.runner, message: '병합해 줘', steps: ['병합'] }), /task_id/);
+  await r.call('runner_send', { runner: one.runner, message: '병합하고 비밀번호 찾기 링크도 붙여 줘', task_id: first.id, steps: ['병합', '비밀번호 찾기 링크'] });
+  const ledger = await r.store.ledger(r.entry.id), [task] = ledger.tasks;
+  assert.equal(ledger.tasks.length, 1, 'one piece of work, one card');
+  assert.equal(task.status, 'active');
+  assert.deepEqual(task.steps.map(step => step.text), ['앞단', '뒷단', '병합', '비밀번호 찾기 링크']);
+  assert.deepEqual(task.results.map(item => item.summary), ['앞단과 뒷단 끝'], 'the first result is kept');
+  assert.match(one.chat.sent.at(-1).text, /3\. \[ \] 병합\n4\. \[ \] 비밀번호 찾기 링크/);
+  // What it was given to do now is what the next result card says it was asked.
+  assert.match(ledger.runners.find(item => item.id === one.runner).task, /^병합하고 비밀번호 찾기/);
+});

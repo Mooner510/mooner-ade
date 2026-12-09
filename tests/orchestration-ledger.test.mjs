@@ -44,7 +44,7 @@ async function rig(t) {
     host: { settings: () => settings, project: async folder => { const id = `p-${path.basename(folder)}`; if (!projects.has(id)) projects.set(id, { id, root: folder, chats: new Map() }); return projects.get(id); },
       projectById: id => projects.get(id), chat: chatAt, openChat: async (project, id, options) => { opened.push(options); return project.chats.get(id) ?? fakeChat(project, id, options); }, closeChat: async (project, id) => { project.chats.delete(id); },
       orchestratorChat: async () => orchChat, account: async () => ({ account: 'cli', auth: 'login' }), events: async () => [], git: async () => hooks.git ?? null, message: formatMessage, changed,
-      waiting: orchId => inbox.waiting(orchId), retired: (orchId, runnerId) => inbox.dropRunner(orchId, runnerId), findTask: (orchId, token) => ledger.find(orchId, token), linkTask: (orchId, taskId, runnerId, options) => ledger.link(orchId, taskId, runnerId, options), ledgerView: orchId => ledger.view(orchId),
+      waiting: orchId => inbox.waiting(orchId), retired: (orchId, runnerId) => inbox.dropRunner(orchId, runnerId), findTask: (orchId, token) => ledger.find(orchId, token), addSteps: (orchId, taskId, list) => ledger.addSteps(orchId, taskId, list), linkTask: (orchId, taskId, runnerId, options) => ledger.link(orchId, taskId, runnerId, options), ledgerView: orchId => ledger.view(orchId),
       createTask: (orchId, args) => ledger.upsert(orchId, args), stepsText: (orchId, taskId) => ledger.stepsText(orchId, taskId), headOf: async () => hooks.startHead ?? null, lastWords: (orchId, runner, text) => hooks.lastWords?.(orchId, runner, text) } });
   inbox = createInbox({ store, now: () => clock, host: { chat: chatAt, orchestratorChat: async () => orchChat, runnerChat: (orchId, runnerId) => runners.chatOf(orchId, runnerId), changed, member: () => null } });
   ledger = createLedger({ store, now: () => clock, newId: () => `task-${++ids}`.padEnd(10, '0'), host: { runners: orchId => runners.brief(orchId), changed, markOf: async (who, since) => hooks.mark?.(who, since) ?? null } });
@@ -358,7 +358,7 @@ test('a runner that answers on a task without task_done: the orchestrator is tol
   assert.equal((await r.store.ledger(r.entry.id)).tasks[0].status, 'active', 'ADE does not close it on a guess');
 });
 
-test('new work for a runner whose task is closed is a task of its own, so the board shows every follow-up', async t => {
+test('new work for a runner whose task is closed goes on a task (the same one with steps, or a new one for different work), so the board shows every follow-up', async t => {
   const r = await rig(t);
   const first = await r.call('runner_start', { project: r.allowed, task: '번호 버그를 고쳐라', new_task: { title: '번호 버그', steps: ['고치기'] } });
   await r.call('task_done', { check: [], summary: '고쳤습니다.' }, r.as(first.runner));
@@ -372,8 +372,9 @@ test('new work for a runner whose task is closed is a task of its own, so the bo
   assert.match(chat.sent.at(-1).text, /undone 명령도 추가해라\n\nSteps of your task[^]*1\. \[ \] 명령 추가\n2\. \[ \] 테스트/);
   // While its task is open, answers and corrections need no task.
   assert.equal((await r.call('runner_send', { runner: first.runner, message: '테스트 이름은 한국어로' })).status, 'sent');
-  assert.match(toolsFor('orchestrator').find(tool => tool.name === 'runner_send').description, /new_task makes one in the same call/);
-  assert.match(ORCHESTRATOR_PROMPT, /also when it goes to a runner that already worked: give runner_send a new_task/);
+  assert.match(toolsFor('orchestrator').find(tool => tool.name === 'runner_send').description, /task_id names the one it carries on[^]*new_task makes one for different work in the same call/);
+  // One card per piece of work: more of the same work is steps on its task, only different work a new one (the board had a card per request).
+  assert.match(ORCHESTRATOR_PROMPT, /a task is one piece of work on one subject[^\n]*not one request[^\n]*More of the SAME work[^\n]*"steps"[^\n]*Only different work is a new task: new_task, also on runner_send to a runner that already worked/);
   assert.match(RUNNER_PROMPT, /in the language of the user's own messages[^\n]*even when your orchestrator writes to you in another: task_done's summary/, 'measured: runners reported in English to a Korean user');
   assert.match(ORCHESTRATOR_PROMPT, /When you still give them to one runner[^\n]*say why in a few words/);
   // Measured with a small orchestrator: the prompt alone did not make it say why; the note at the moment of its reply did.

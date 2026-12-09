@@ -2,12 +2,12 @@
 // the one line that counts a topic's work, and the work itself grouped by state (problem, in progress, waiting, done). No order is shown: the lines are
 // told apart by state, and a waiting one says why it waits. Each line names the runner doing it (agent, model, effort, how it stands, its own subagents)
 // with a quiet way to read the runner's conversation: not in the 시안, added because the user asked to see the runners.
-import { memo, useState } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import { Icon } from '../Icon';
 import { ModelTag, money, runnerMark } from './Board';
 import { Dot, say } from './Decisions';
 import { PurgeButton } from './Closed';
-import { markOf, stepAt, stepWords, type Sub, type SubState, type Topic } from './topics';
+import { markOf, stepAt, stepWords, stepsOf, workAt, type Sub, type SubState, type Topic, type WorkResult, type WorkStep } from './topics';
 import type { BlockedOn, BoardRunner, OrchTask, Orchestrator } from './store';
 
 const WORD: Record<SubState, string> = { ask: '내 결정', problem: '문제', work: '진행 중', wait: '대기', done: '끝남' };
@@ -20,7 +20,8 @@ export function TopicChips({ topic }: { topic: Topic }) {
     topic.asks > 0 && <span key="a" className="tp-state" data-state="ask"><Dot kind="ask" size={14} />내 결정 <b>{topic.asks}</b></span>,
     topic.problems > 0 && <span key="p" className="tp-state" data-state="problem"><Dot kind="problem" size={14} />문제 <b>{topic.problems}</b></span>,
     topic.fresh.length > 0 && <span key="f" className="tp-state" data-state="fresh"><Dot kind="done" size={14} />새 결과 <b>{topic.fresh.length}</b></span>,
-    topic.counts.work > 0 && <span key="w" className="tp-state" data-state="work"><Dot kind="work" size={14} />진행 중 <b>{topic.counts.work}</b></span>
+    // A runner at work on a piece of work that also waits on the user (a decision of an earlier step): both are true, so both show.
+    (topic.counts.work > 0 || topic.subs.some(sub => sub.runners.some(runner => runner.status === 'working'))) && <span key="w" className="tp-state" data-state="work"><Dot kind="work" size={14} />진행 중{topic.counts.work > 0 && <b>{topic.counts.work}</b>}</span>
   ].filter(Boolean);
   // Nothing at work and nothing for the user: 모두 끝남 only when it is so; work that waits its turn says so in the words of the work's summary.
   const waits = topic.counts.wait + (topic.asks ? 0 : topic.counts.ask);
@@ -33,7 +34,9 @@ const whereOf = (sub: Sub) => { const wait = sub.task?.blockedOn; if (wait) retu
 export function Now({ topic, line }: { topic: Topic; line?: string }) {
   const live = topic.subs.filter(sub => sub.state !== 'done' && sub.state !== 'problem' && (whereOf(sub) || sub.line || sub.task?.summary));
   const lead = live.find(sub => sub.state === 'work' && whereOf(sub)) ?? live.find(sub => !sub.task?.blockedOn && whereOf(sub)) ?? live.find(sub => whereOf(sub));
-  const text = lead ? `${topic.subs.length > 1 || lead.title !== topic.title ? `${lead.title}: ` : ''}${whereOf(lead)}` : line;
+  // One piece of work, one list of steps: the step it is on across all of it (단계 11/14 · …), with no task's name in front; what it waits for in that step's place.
+  const steps = stepsOf(topic), now = topic.subs.some(sub => sub.state !== 'done') ? workAt(steps).now : null, held = now ? steps[now.at - 1]?.task : undefined;
+  const text = now ? `단계 ${now.at}/${now.total} · ${held?.blockedOn ? waitWords(held.blockedOn) : now.text}` : lead ? whereOf(lead) : line;
   if (!text) return null;
   const one = text.split(String.fromCharCode(10))[0];
   const more = live.length > 1 || one.length < text.length || Boolean(lead?.runners[0]?.lastLine);
@@ -132,3 +135,54 @@ export const TaskGroups = memo(function TaskGroups({ orch, topic, detail, onTask
     </div>}
   </div>;
 });
+
+// ---- one piece of work (작업 한 층): the runner on it, its one list of steps, its results in time order ----
+const SEAT_WORD: Record<string, string> = { working: '일하는 중', attention: '내 답을 기다려요', error: '멈춤' };
+// The runner on the work, in the card's head: agent, model and effort, how it stands, and how many times ADE started its conversation anew (runners.js thinRunners).
+export function SeatChip({ runner }: { runner: BoardRunner }) {
+  // A runner that reported it failed or stopped is 멈춤 whatever its chat does now (it waits idle after the report).
+  const stopped = runner.report && runner.report.status !== 'done' && runner.status !== 'working', s0 = runner.state === 'parked' ? 'parked' : stopped ? 'error' : runner.status;
+  const word = runner.state === 'parked' ? '잠시 쉬는 중' : stopped ? '멈춤' : SEAT_WORD[runner.status] ?? '쉬는 중';
+  return <span className="wk-seat" title="이 작업을 맡은 러너"><Icon name={runner.agent} size={14} /><ModelTag model={runner.model} effort={runner.effort} /><span className="wk-seat-s" data-s={s0}>{word}</span>
+    {!!runner.swaps && <span className="wk-seat-x" title="같은 러너 안에서 대화를 새로 시작한 횟수 (대화가 커지거나 오래 쉬면 공용 맥락에서 이어 가요)">교체 {runner.swaps}</span>}</span>;
+}
+// A runner whose conversation ADE started anew a short while ago (runners.js thinRunners): said once on the card, so the change of session is not a surprise.
+export function SwapNote({ runner, now = Date.now() }: { runner?: BoardRunner; now?: number }) {
+  const swap = runner?.lastSwap;
+  if (!swap || now - swap.at > 30 * 60_000) return null;
+  const minutes = Math.round((now - swap.at) / 60_000);
+  return <div className="wk-ex"><Icon name="refresh" size={14} /><b>대화를 새로 시작했어요</b><span>{swap.tokens ? `${Math.round(swap.tokens / 1000)}k → 새 세션 · ` : ''}{minutes < 1 ? '방금' : `${minutes}분 전`}</span>
+    <span className="wk-why">대화가 커지거나 오래 쉬어서 이어 쓰기가 새로 시작보다 비쌌어요. 러너·폴더·브랜치는 그대로, 공용 맥락(정리 글·지금 상태·단계·앞 결과)을 받아 이어 가요.</span></div>;
+}
+// The line at the bottom of a card that counts its steps and results; pressed, the steps and the record of results open under it.
+export function WorkBar({ done, total, results, fresh, open, onClick }: { done: number; total: number; results: number; fresh: number; open: boolean; onClick(): void }) {
+  return <button type="button" className="tp-subsum" aria-expanded={open} onClick={onClick}>
+    {total > 0 && <span className="tp-subsum-k">단계 <b>{done}/{total}</b></span>}<span className="tp-subsum-k">결과 <b>{results}</b></span>
+    {fresh > 0 && <span className="tp-state" data-state="fresh"><Dot kind="done" size={14} />새 결과 <b>{fresh}</b></span>}
+    <Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} />
+  </button>;
+}
+const hm = (at: number) => { const d = new Date(at), day = new Date(), yesterday = new Date(day.getTime() - 86_400_000), clock = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return day.toDateString() === d.toDateString() ? clock : yesterday.toDateString() === d.toDateString() ? `어제 ${clock}` : `${d.getMonth() + 1}/${d.getDate()} ${clock}`; };
+// The steps: the finished ones fold into one line (pressed, they show), the rest stay in sight. Steps added for more of the same work are in the same list.
+export function StepSection({ steps }: { steps: WorkStep[] }) {
+  // Folded: the finished steps before the batch the work is in now (the steps added last stay in sight, finished ones struck through, as the mockup draws them).
+  const isDone = (item: WorkStep) => item.state === 'done' || item.state === 'skipped', current = steps.findIndex(item => !isDone(item)), upTo = current < 0 ? steps.length : current;
+  const batch = steps.slice(0, upTo + 1).map(item => Boolean(item.added)).lastIndexOf(true), from = batch > 0 ? batch : upTo;
+  const [all, setAll] = useState(false), done = steps.slice(0, from).filter(isDone), shown = all ? steps : steps.filter((item, index) => index >= from || !isDone(item));
+  const kind = (state: WorkStep['state']) => state === 'done' ? 'done' : state === 'doing' ? 'work' : 'wait';
+  if (!steps.length) return null;
+  return <div className="wk-sec"><h4>단계</h4>
+    {done.length > 0 && <button type="button" className="wk-more" aria-expanded={all} onClick={() => setAll(value => !value)}><Dot kind="done" size={12} />끝난 단계 <b>{done.length}</b>{!all && <span className="tp-tg-names">{done.map(step => step.text).join(', ')}</span>}<Icon name={all ? 'chevronDown' : 'chevronRight'} size={12} /></button>}
+    {shown.length > 0 && <ol className="wk-steps">{shown.map((step, index) => <li key={`${step.task.id}:${index}:${step.text}`} data-s={step.state}><Dot kind={kind(step.state)} size={12} /><span className="wk-st-t">{step.text}</span>{step.added && <small>{hm(step.added)} 더함</small>}</li>)}</ol>}
+  </div>;
+}
+// The results the user has checked (and earlier ones of a task that opened again), one line each, newest first; a line opens in place to the whole card.
+export function ResultLog({ results, render }: { results: WorkResult[]; render(result: WorkResult, fold: () => void): ReactNode }) {
+  const [open, setOpen] = useState<string | null>(null);
+  if (!results.length) return null;
+  return <div className="wk-sec"><h4>확인한 결과 <b>{results.length}</b><small>누르면 그 자리에서 펼쳐져요</small></h4>
+    <div className="wk-log">{results.map(result => open === result.key ? <div key={result.key}>{render(result, () => setOpen(null))}</div>
+      : <button type="button" key={result.key} className="wk-log-r" aria-expanded="false" onClick={() => setOpen(result.key)}><Dot kind={result.task.status === 'failed' ? 'problem' : 'done'} size={12} /><b>{result.task.summary ? result.task.summary.replace(/\s+/g, ' ').slice(0, 120) : result.task.title}</b><time>{hm(result.at)}</time><Icon name="chevronDown" size={12} /></button>)}</div>
+  </div>;
+}

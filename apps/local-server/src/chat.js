@@ -1182,7 +1182,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const takePrimer = async () => {
     if (!meta.primerDue) return '';
     meta.primerDue = undefined;
-    try { return typeof primer === 'function' ? String(await primer(meta.orch, { tag: meta.busTag }) ?? '') : ''; } catch { return ''; }
+    try { return typeof primer === 'function' ? String(await primer(meta.orch, { tag: meta.busTag, ...(meta.role === 'runner' && { runnerChat: id }) }) ?? '') : ''; } catch { return ''; }
   };
   function refreshWorktree({ announce = false } = {}) {
     worktreeChain = worktreeChain.catch(() => {}).then(async () => {
@@ -2331,14 +2331,16 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       // it stays on disk and the worktree list shows it as left over, to merge or clean up. The start screen offers "start in a worktree" again.
       // state.cwd can be a worktree while cwd is not: the agent went in on its own (Claude's EnterWorktree, or a resumed CLI that reports another folder) and only the
       // screen's folder followed. It is brought back too, else the worktree is still detected from it and "start a new conversation" keeps asking about it.
-      const left = state.cwd && !samePath(state.cwd, projectCwd) ? state.cwd : cwd, moved = !samePath(left, projectCwd) || Boolean(meta.worktreePath), own = await readOwnWorktree(root);
+      // A runner's session ADE swapped goes on with the same work in the same place: its worktree stays (orchestration/runners.js thinSessions).
+      const keepPlace = swap && meta.role === 'runner';
+      const left = state.cwd && !samePath(state.cwd, projectCwd) ? state.cwd : cwd, moved = !keepPlace && (!samePath(left, projectCwd) || Boolean(meta.worktreePath)), own = keepPlace ? null : await readOwnWorktree(root);
       if (moved) { cwd = state.cwd = projectCwd; meta.worktreePath = undefined; }
       if (own) await writeOwnWorktree(root, null);
-      meta.worktree = state.worktree = false;
+      if (!keepPlace) meta.worktree = state.worktree = false;
       // The line about the worktree ends the old conversation (above the divider): anything below the divider would hide the start screen of the new one.
       if (own) emit({ kind: 'worktree', phase: 'remove', path: own.path, ...(own.branch && { branch: own.branch }), by: 'user' });
       else if (moved) emit({ kind: 'worktree', phase: 'exit', path: projectCwd, from: left, by: 'user' });
-      if (swap && meta.role === 'orchestrator' && typeof primer === 'function') meta.primerDue = true; else meta.primerDue = undefined;
+      if (swap && (meta.role === 'orchestrator' || meta.role === 'runner') && typeof primer === 'function') meta.primerDue = true; else meta.primerDue = undefined;
       emit({ kind: 'divider', reason: swap ? 'swap' : 'clear', ...(claudeUsage && { previousCostUsd }) });
       await saveMeta(); setStatus();
       if (moved || own) await refreshWorktree();

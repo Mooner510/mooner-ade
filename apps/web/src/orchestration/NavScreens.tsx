@@ -33,10 +33,10 @@ export const ProjectScreen = memo(function ProjectScreen({ orch, board, topics, 
     <Head title={name} sub="프로젝트" onBack={onBack}>
       <p className="nav-goal">{roots.map(root => <button key={root} type="button" className="nav-path" title="이 프로젝트의 메모와 설정 보기" onClick={() => onProject(root)}>{root}</button>)}<span>{day(orch.createdAt)}부터</span></p>
     </Head>
-    <section className="nav-sec"><h3>대주제</h3>
+    <section className="nav-sec"><h3>작업</h3>
       {topics.length ? <table className="nav-t"><thead><tr><th scope="col">이름</th><th scope="col" className="r">상태</th><th scope="col" className="r">비용</th></tr></thead>
         <tbody>{topics.map(topic => <tr key={topic.id}><td><button type="button" className="nav-link" onClick={() => onOpen(topic.id)}><TopicMark topic={topic} />{topic.title}</button></td><td className="r"><TopicState topic={topic} /></td><td className="r">{money(topic.cost)}</td></tr>)}</tbody></table>
-        : <p className="nav-calm">아직 대주제가 없어요.</p>}
+        : <p className="nav-calm">아직 작업이 없어요.</p>}
     </section>
     <section className="nav-sec"><h3>계정 사용량</h3>
       {usage?.accounts.length ? <ul className="nav-kv">{usage.accounts.map(account => <li key={`${account.agent}:${account.account}`}>

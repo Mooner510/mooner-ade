@@ -327,3 +327,41 @@ button.tp-gc { cursor: pointer; } button.tp-gc:hover, button.tp-gc[aria-expanded
 .tp-res-gap small { color: var(--warn); }
 .tp-dec-step { color: var(--fg); font-weight: 600; }
 .tp-now-said { display: block; font-size: 12.5px; color: var(--muted); opacity: .85; }
+
+/* One piece of work (작업 한 층, docs/plan/orchestration-redesign/work-one-layer.html): the runner on it in the head, one list of steps, results in time order. */
+.tp-bh .wk-right { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.wk-seat-b { padding: 0; border: 0; background: none; border-radius: 999px; max-width: 100%; cursor: pointer; }
+.wk-seat-b:hover .wk-seat { border-color: var(--fg); }
+.wk-seat { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 2px 10px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); font-size: 12.5px; color: var(--muted); max-width: 100%; flex-wrap: wrap; row-gap: 2px; }
+.wk-seat > * { white-space: nowrap; }
+.wk-seat .orch-model-tag { font-size: 12.5px; }
+.wk-seat-s { color: var(--muted); } .wk-seat-s[data-s=working] { color: var(--accent); } .wk-seat-s[data-s=attention] { color: var(--ask); } .wk-seat-s[data-s=error] { color: var(--warn); }
+.wk-seat-x { padding: 0 6px; border-radius: 6px; background: var(--hover); color: var(--fg); font-size: 11.5px; font-weight: 600; }
+.wk-open { display: grid; gap: 10px; margin-top: 8px; }
+.wk-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13.5px; }
+.wk-steps li { display: flex; gap: 8px; align-items: center; color: var(--muted); }
+.wk-steps li[data-s=doing] { color: var(--fg); font-weight: 600; }
+.wk-steps li[data-s=done] .wk-st-t { text-decoration: line-through; text-decoration-color: var(--faint); }
+.wk-steps li small { margin-left: auto; font-size: 12px; color: var(--faint); white-space: nowrap; }
+.wk-sec { display: grid; gap: 8px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; }
+.wk-sec > h4 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.wk-sec > h4 b { color: var(--fg); }
+.wk-sec > h4 small { font-weight: 400; color: var(--faint); }
+.wk-more { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font-size: 13px; color: var(--muted); font-weight: 600; text-align: left; min-width: 0; cursor: pointer; }
+.wk-more b { color: var(--fg); }
+.wk-log { display: grid; gap: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.wk-log > * + * { border-top: 1px solid var(--border); }
+.wk-log-r { width: 100%; text-align: left; background: none; border: 0; display: flex; align-items: center; gap: 10px; padding: 9px 14px; font-size: 13.5px; color: var(--muted); cursor: pointer; }
+.wk-log-r b { flex: 1; min-width: 0; color: var(--fg); font-weight: 600; overflow-wrap: anywhere; }
+.wk-log-r time { flex: none; font-size: 12px; }
+.wk-seatbox { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.wk-seatbox h4 { margin: 0; font-size: 13px; color: var(--muted); }
+.wk-seatrow { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; font-size: 13.5px; }
+.wk-ex { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border: 1px dashed var(--border-strong); border-radius: 10px; font-size: 13px; color: var(--muted); }
+.wk-ex b { color: var(--fg); font-weight: 600; }
+.wk-ex .wk-why { flex-basis: 100%; font-size: 12.5px; }
+.tp-vhead + .wk-seatbox, .wk-seatbox + .tp-lede { margin-top: 4px; }
+/* Narrow: a result line keeps its words readable; the time goes under it rather than squeezing the text to a letter a line. */
+.wk-log-r { flex-wrap: wrap; row-gap: 2px; }
+.wk-log-r b { flex: 1 1 12em; }
+.wk-sec { min-width: 0; }

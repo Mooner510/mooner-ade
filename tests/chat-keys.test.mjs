@@ -175,7 +175,7 @@ test('placeholder by situation, with the user\'s keys and nothing extra when tip
   // The orchestrator's conversation: what to say to it, never a shell command or a key.
   const orch = { ...base, orchestrator: true };
   // 7차 시안: one input for everything, sent to the right topic; on a topic's screen it names the topic; narrow, the short line.
-  assert.equal(composerPlaceholder(orch, keys), '새 일이든 추가 지시든 그냥 쓰세요. 알아서 맞는 대주제로 보내요');
+  assert.equal(composerPlaceholder(orch, keys), '새 일이든 추가 지시든 그냥 쓰세요. 알아서 맞는 작업으로 보내요');
   assert.equal(composerPlaceholder({ ...orch, oneLine: true }, keys), '새 일이든 추가 지시든 그냥 쓰세요');
   assert.equal(composerPlaceholder({ ...orch, topic: 'UI 재설계' }, keys), '「UI 재설계」 화면이에요. 새 일이든 이 얘기든 그냥 쓰세요');
   assert.equal(composerPlaceholder({ ...orch, topic: 'UI 재설계', oneLine: true }, keys), '그냥 쓰면 알아서 맞는 곳으로 가요');

@@ -5,7 +5,7 @@
 // Every piece of work is a topic card of the same kind (a task the ledger puts under no topic, a runner on no task): nothing is drawn differently for not
 // being grouped yet. What waits on the user (a decision, a problem, a new result) is placed inside the card of the topic it belongs to (buildTurns).
 // Everything here is plain functions over the board, so it is tested without a screen (tests/orch-topics.test.mjs).
-import type { Board, BoardRunner, OrchTask } from './store';
+import type { Board, BoardRunner, OrchTask, TaskStep } from './store';
 
 // What `orch/topics` answers (one per topic): the id of the topic's folder, the version of its understanding and who wrote it last, the text (Markdown:
 // a `# title` line, free lines, then the sections `## Decided`, `## Learned`, `## Pitfalls`, `## Open`, `## Touched`; the sections `## Why`, `## Look` and
@@ -19,7 +19,9 @@ export type SubState = 'ask' | 'problem' | 'work' | 'wait' | 'done';
 export const SUB_LABEL: Record<SubState, string> = { ask: '내 결정', problem: '문제', work: '진행 중', wait: '대기', done: '끝남' };
 export const SUB_ORDER: SubState[] = ['ask', 'problem', 'work', 'wait', 'done'];
 // One line of a topic's work: a task of the ledger, or a runner that has no task.
-export type Sub = { key: string; task?: OrchTask; title: string; state: SubState; runners: BoardRunner[]; cost: number; line?: string; at: number };
+export type Sub = { key: string; task?: OrchTask; title: string; state: SubState; runners: BoardRunner[]; cost: number; line?: string; at: number;
+  // What each runner that worked on it spent (archived ones too), so a piece of work counts a runner once however many of its tasks it did.
+  spent?: [string, number][] };
 export type Topic = {
   id: string; title: string; record?: TopicRecord; subs: Sub[]; counts: Record<SubState, number>; asks: number; problems: number;
   fresh: OrchTask[]; cost: number; rank: number; at: number;
@@ -61,6 +63,8 @@ export type BuildOptions = {
   // When the user last looked at each topic's results (a topic never opened counts from `base`), and the results the user said they checked one by one.
   seen?: Readonly<Record<string, number>>; base?: number; acked?: ReadonlySet<string>; reopened?: ReadonlySet<string>;
 };
+// What a piece of work cost: each runner once (one runner goes on through the tasks of the same work, so summing per task counted it again).
+const costOf = (subs: Sub[]) => [...new Map(subs.flatMap(sub => sub.spent ?? [])).values()].reduce((sum, cost) => sum + cost, 0);
 export function buildTopics(board: Board | null, records: TopicRecord[] = [], options: BuildOptions = {}): Topic[] {
   if (!board) return [];
   const byRunner = new Map(board.runners.map(runner => [runner.id, runner])), asks = options.asks ?? new Map<string, number>(), seen = options.seen ?? {}, base = options.base ?? 0, acked = options.acked ?? new Set<string>(), reopened = options.reopened ?? new Set<string>();
@@ -73,13 +77,13 @@ export function buildTopics(board: Board | null, records: TopicRecord[] = [], op
     const live = task.runnerIds.map(runnerId => byRunner.get(runnerId)).filter((runner): runner is BoardRunner => Boolean(runner));
     const state = subState(task, runners, live.reduce((sum, runner) => sum + (asks.get(runner.id) ?? 0), 0));
     const last = runners.map(runner => runner.asked ?? runner.report?.summary ?? runner.lastLine).find(Boolean) ?? task.summary;
-    group(id, recordOf.get(id)?.title ?? task.title).subs.push({ key: task.id, task, title: task.title, state, runners, cost: live.reduce((sum, runner) => sum + runner.costUsd, 0), line: last, at: task.updatedAt });
+    group(id, recordOf.get(id)?.title ?? task.title).subs.push({ key: task.id, task, title: task.title, state, runners, cost: live.reduce((sum, runner) => sum + runner.costUsd, 0), spent: live.map(runner => [runner.id, runner.costUsd]), line: last, at: task.updatedAt });
   }
   // A runner on no task that is still around, or still has something to say, is a piece of work of its own: a topic card like any other.
   const closedIds = new Set(board.tasks.filter(task => !OPEN.includes(task.status)).flatMap(task => task.runnerIds));
   for (const runner of board.runners) {
     if (runner.state === 'archived' || placed.has(runner.id) || (closedIds.has(runner.id) && runner.status !== 'working' && !asking(runner))) continue;
-    group(`r:${runner.id}`, runner.title).subs.push({ key: `r:${runner.id}`, title: runner.title, state: subState(undefined, [runner], asks.get(runner.id) ?? 0), runners: [runner], cost: runner.costUsd, line: runner.asked ?? runner.report?.summary ?? runner.lastLine, at: runner.lastTurnAt ?? runner.startedAt });
+    group(`r:${runner.id}`, runner.title).subs.push({ key: `r:${runner.id}`, title: runner.title, state: subState(undefined, [runner], asks.get(runner.id) ?? 0), runners: [runner], cost: runner.costUsd, spent: [[runner.id, runner.costUsd]], line: runner.asked ?? runner.report?.summary ?? runner.lastLine, at: runner.lastTurnAt ?? runner.startedAt });
   }
   for (const record of records) if (!groups.has(record.id)) group(record.id, record.title);
   const out = [...groups.values()].map<Topic>(raw => {
@@ -87,7 +91,7 @@ export function buildTopics(board: Board | null, records: TopicRecord[] = [], op
     const counts = Object.fromEntries(SUB_ORDER.map(state => [state, subs.filter(sub => sub.state === state).length])) as Record<SubState, number>;
     const since = seen[raw.id] ?? base, fresh = subs.flatMap(sub => sub.task && sub.task.status === 'done' && ((sub.task.closedAt ?? sub.task.updatedAt) > since || reopened.has(sub.task.id)) && !acked.has(sub.task.id) ? [sub.task] : []);
     const rank = counts.ask ? 0 : counts.problem ? 1 : fresh.length ? 2 : counts.work ? 3 : counts.wait ? 4 : 5;
-    return { id: raw.id, title: raw.title, record, subs, counts, asks: counts.ask, problems: counts.problem, fresh, cost: subs.reduce((sum, sub) => sum + sub.cost, 0), rank, at: Math.max(0, ...subs.map(sub => sub.at), record?.updatedAt ?? 0), turns: [] };
+    return { id: raw.id, title: raw.title, record, subs, counts, asks: counts.ask, problems: counts.problem, fresh, cost: costOf(subs), rank, at: Math.max(0, ...subs.map(sub => sub.at), record?.updatedAt ?? 0), turns: [] };
   });
   // What waits on the user first, then trouble, then what is new, then what is running; inside a rank, the latest first.
   return out.sort((a, b) => a.rank - b.rank || b.at - a.at);
@@ -103,7 +107,9 @@ export function buildTopics(board: Board | null, records: TopicRecord[] = [], op
 export type TurnKind = 'ask' | 'problem' | 'review';
 export type Turn = { key: string; t: TurnKind; topicId: string | null; since?: number; ask?: string; approval?: string; runnerId?: string; sub?: Sub; task?: OrchTask; later: boolean;
   // A result the user has already looked at (the 결과물 tab lists those too).
-  done?: boolean };
+  done?: boolean;
+  // An earlier result of a task that opened again (resultsOf): read only, it is not checked or removed on its own; what it was asked then.
+  past?: boolean; asked?: string };
 // The inbox as this needs it: where each card comes from and what it is about (inbox.js placeOf).
 export type TurnAsk = { id: string; kind?: string; runnerId: string | null; taskId?: string; topicId?: string; at: number };
 export type TurnApproval = { id: string; runnerId: string; taskId?: string; topicId?: string; at?: number };
@@ -211,3 +217,28 @@ export const resultCounts = (task: Pick<OrchTask, 'check' | 'unverified'>) => [
   ...(task.check ? [task.check.length ? `확인할 것 ${task.check.length}` : '확인할 것 없음'] : []),
   ...(task.unverified?.length ? [`못 한 것 ${task.unverified.length}`] : [])
 ];
+
+// ---- one piece of work (작업 한 층, docs/plan/orchestration-redesign/WORK_ONE_LAYER.md) ----
+// A card is one piece of work: the tasks the ledger keeps for it are read as one list of steps and one record of results in time order. More of the same work
+// comes as steps at the end of that list (ledger.js addSteps: they carry the time they were added); a task that opened again keeps its earlier results.
+export type WorkStep = TaskStep & { task: OrchTask; added?: number };
+export function stepsOf(topic: Pick<Topic, 'subs'>): WorkStep[] {
+  const tasks = topic.subs.flatMap(sub => sub.task ? [sub.task] : []).sort((a, b) => a.createdAt - b.createdAt);
+  // The first step of each batch added later says when it came (the mockup's "14:02 더함").
+  return tasks.flatMap(task => task.steps.map((step, index) => ({ ...step, task, ...(step.at && step.at !== task.steps[index - 1]?.at && { added: step.at }) })));
+}
+// Where the whole piece of work stands: the step on (doing, else the first to do) and how many are done.
+export const workAt = (steps: WorkStep[]) => ({ now: stepAt({ steps }), done: steps.filter(step => step.state === 'done' || step.state === 'skipped').length, total: steps.length });
+// Its results, newest first: each task's earlier results and its own when it is closed. An earlier result reads as the task did then (same card, its own words).
+export type WorkResult = { key: string; task: OrchTask; at: number; past: boolean; asked?: string };
+export function resultsOf(topic: Pick<Topic, 'subs'>): WorkResult[] {
+  const out: WorkResult[] = [];
+  for (const task of topic.subs.flatMap(sub => sub.task ? [sub.task] : [])) {
+    (task.results ?? []).forEach((kept, index) => out.push({ key: `${task.id}:${index}`, at: kept.at, past: true, ...(kept.asked && { asked: kept.asked }),
+      task: { ...task, status: kept.status, summary: kept.summary, check: kept.check, unverified: kept.unverified, evidence: kept.evidence, links: kept.links, closedAt: kept.at, updatedAt: kept.at, runnerIds: kept.runnerIds ?? task.runnerIds, results: undefined } }));
+    if (!OPEN.includes(task.status) && (task.summary || task.status !== 'cancelled')) out.push({ key: task.id, at: task.closedAt ?? task.updatedAt, past: false, task });
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+// The runner on the piece of work now (the card's seat chip): the live one that worked last.
+export const seatOf = (topic: Pick<Topic, 'subs'>) => topic.subs.flatMap(sub => sub.runners).filter(runner => runner.state !== 'archived').sort((a, b) => (b.lastTurnAt ?? b.startedAt) - (a.lastTurnAt ?? a.startedAt))[0];

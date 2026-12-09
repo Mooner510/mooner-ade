@@ -36,10 +36,10 @@ function TopicNav({ orchId }: { orchId: string }) {
   return <div className="orch-nav-list" role="group" aria-label="화면">
     <button type="button" className="orch-nav all" aria-current={screen.kind === 'all' || undefined} onClick={() => go(orchId, { kind: 'all' })}>
       <span className="orch-nav-t">전체 보기</span>{need ? <span className="orch-nav-badge" aria-label={`내 차례 ${need}개`}>내 차례 {need}</span> : <small>내 차례 없음</small>}</button>
-    <h3 className="orch-nav-h">대주제 <b>{topics.length}</b><small>내 차례가 있는 것부터</small></h3>
+    <h3 className="orch-nav-h">작업 <b>{topics.length}</b><small>내 차례가 있는 것부터</small></h3>
     {topics.length ? <div className="orch-nav-topics">{live.map(row)}
-      {tidy.length > 0 && <details className="orch-nav-tidy"><summary>끝난 대주제 <b>{tidy.length}</b></summary>{tidy.map(row)}</details>}</div>
-      : <p className="orch-side-empty">아직 대주제가 없어요</p>}
+      {tidy.length > 0 && <details className="orch-nav-tidy"><summary>끝난 작업 <b>{tidy.length}</b></summary>{tidy.map(row)}</details>}</div>
+      : <p className="orch-side-empty">아직 작업이 없어요</p>}
     <button type="button" className="orch-nav proj first" aria-current={screen.kind === 'proj' || undefined} onClick={() => go(orchId, { kind: 'proj' })}><span className="orch-nav-t">프로젝트 화면</span></button>
     {eff && <button type="button" className="orch-nav proj" aria-current={screen.kind === 'eff' || undefined} onClick={() => go(orchId, { kind: 'eff' })}><span className="orch-nav-t">효율</span>{effWarn > 0 && <span className="orch-nav-badge warn" aria-label={`효율 경고 ${effWarn}개`}>경고 {effWarn}</span>}</button>}
   </div>;
