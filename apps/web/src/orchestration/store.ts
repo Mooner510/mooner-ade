@@ -83,7 +83,7 @@ export type BoardJob = { id: string; status: 'waiting' | 'failed'; dueAt: number
 export type EfficiencyTopic = { id: string; title: string; version: number; runners: number; costUsd: number; turns: number; startHit: number | null; folds: number; unchanged: number; edits: number; reverts: number; closeouts: number; lookups: number; emptyLookups: number };
 export type Efficiency = {
   at: number; mode: string;
-  sessions: { packed: number; started: number; firstRequests: number; startHit: number | null; startHitMin: number | null; startWrite: number | null; startInstructions: number; startMessage: number };
+  sessions: { sessionHit?: number | null; packed: number; started: number; firstRequests: number; startHit: number | null; startHitMin: number | null; startWrite: number | null; startInstructions: number; startMessage: number };
   gate: { waits: number; avoided: number; timeouts: number; waitMs: number | null; maxWaitMs: number | null };
   choices: { continued: number; fresh: number; againstAdvice: number };
   mail: { amended: number; read: number; viaStep: number; viaTurn: number; viaSteer: number; viaStop: number; steers: number; waitMs: number | null };
