@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { connect, env } from './cdp.mjs';
 const c = await connect(p => p.url.includes('127.0.0.1')), e = env();
 await c.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
-await c.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
+await c.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1700, deviceScaleFactor: 1, mobile: false });
 const sleep = ms => new Promise(r => setTimeout(r, ms)), results = [], BEFORE = Boolean(process.env.ROW_BEFORE);
 const check = (name, actual, expected = true) => { if (BEFORE) return; const ok = JSON.stringify(actual) === JSON.stringify(expected); results.push(ok); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : `  actual=${JSON.stringify(actual)} expected=${JSON.stringify(expected)}`}`); };
 const call = (action, input = {}) => c.ev(`const r = await fetch('/api/${action}', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(input))} });
@@ -30,8 +30,8 @@ if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const shot = async (name, selector) => {
   await sleep(500); if (!SHOTS) return;
   if (selector) { await c.ev(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: 'start' }); return 1`); await sleep(600); }
-  const clip = selector ? await c.ev(`const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: Math.max(0, r.x - 8), y: Math.max(0, r.y - 8), width: Math.min(r.width + 16, 1400), height: Math.min(r.height + 16, 2400), scale: 1 }`) : null;
-  const r = await c.send('Page.captureScreenshot', { format: 'png', ...(clip && { clip, captureBeyondViewport: true }) });
+  const clip = selector ? await c.ev(`const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: Math.max(0, r.x - 8), y: Math.max(0, r.y - 8), width: Math.min(r.width + 16, 1400), height: Math.min(r.height + 16, innerHeight - Math.max(0, r.y - 8)), scale: 1 }`) : null;
+  const r = await c.send('Page.captureScreenshot', { format: 'png', ...(clip && { clip }) });
   writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(r.data, 'base64'));
 };
 const restart = () => execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'session.mjs'), 'restart', ...(process.env.VERIFY_OUT ? [basename(process.env.VERIFY_OUT)] : [])], { stdio: 'ignore' });
