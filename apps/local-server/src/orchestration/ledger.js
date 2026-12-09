@@ -21,8 +21,28 @@ import { cleanCloseout } from './topics.js';
 export const TASKS = { open: 40, kept: 200, steps: 30, decisions: 8 };
 export const TASK_STATUS = ['active', 'waiting', 'done', 'failed', 'cancelled'], STEP_STATE = ['todo', 'doing', 'done', 'skipped'], REPORT_STATUS = ['done', 'blocked', 'failed'];
 const CLOSED = ['done', 'failed', 'cancelled'];
-// A task closed less than this long ago takes a follow-up on the same card (task_id): it is opened again and the new steps go under the old ones. Later, or a cancelled one, the follow-up is a new task.
-export const REUSE_MS = 24 * 3_600_000, REUSABLE = ['done', 'failed'];
+// A finished task takes a follow-up of the same work on the same card (task_id), however long ago it closed (the user decided: no time limit): it is opened
+// again, its result goes to the task's results (kept, never wiped), and the new steps go under the old ones. A cancelled task is not taken up again.
+export const REUSABLE = ['done', 'failed'];
+// The results a task keeps of its earlier rounds of work (the one it closed with last stays on the task itself), newest last.
+export const RESULTS_KEPT = 20;
+// A task's result as it closed, moved to its results when the task is opened again for more work: what the user reads on its card does not vanish.
+export function archiveResult(ledger, task) {
+  if (!task.summary && !task.check && !task.unverified) return;
+  const report = (ledger.reports ?? []).filter(item => item.taskId === task.id).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0];
+  const asked = task.runnerIds.map(id => ledger.runners.find(runner => runner.id === id)?.task).find(Boolean);
+  const kept = { at: task.closedAt ?? task.updatedAt, status: task.status, ...(task.summary && { summary: task.summary }), ...(task.check && { check: task.check }), ...(task.unverified && { unverified: task.unverified }),
+    ...(task.evidence && { evidence: task.evidence }), ...(task.links && { links: task.links }), upTo: task.steps.length, runnerIds: [...task.runnerIds], ...(report && { report: report.id }), ...(asked && { asked }) };
+  task.results = [...(task.results ?? []), kept].slice(-RESULTS_KEPT);
+  delete task.summary; delete task.check; delete task.unverified; delete task.evidence; delete task.links;
+}
+// Steps the orchestrator adds to a task for more of the same work (runner_send / runner_start task_id with steps): below the old ones, marked with when they came.
+export function addSteps(task, list, at) {
+  const added = steps(list).map(step => ({ ...step, at }));
+  if (task.steps.length + added.length > TASKS.steps) throw fault('INVALID_INPUT', `A task holds up to ${TASKS.steps} steps; this one has ${task.steps.length}. Fold finished ones into fewer, or give the new work its own task.`);
+  task.steps.push(...added);
+  return added.length;
+}
 // Why a task waits (`blocked_on`, docs/ORCHESTRATOR.md "멈춘 이유"). user_decision and user_action are the user's turn (a card in 확인 필요); until_time and
 // external are watched by ADE (a recheck in the queue, blocked.js); error is a stop nobody is waiting for.
 export const BLOCKED = { kinds: ['user_decision', 'user_action', 'until_time', 'external', 'error'], rechecks: 6, defaultMinutes: 120, minMinutes: 5, maxEveryMs: 24 * 3_600_000, maxDays: 30 };
@@ -128,6 +148,8 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         // itself only by saying what the user told it ("user_said"), which is kept in the journal.
         const ends = wait === null || (wait && wait.kind !== was?.kind) || (change.status && change.status !== 'waiting' && !CLOSED.includes(change.status));
         if (was && BLOCKED_USER.includes(was.kind) && ends && args.user_said === undefined) throw fault('CONFLICT', 'The user was asked (a card in 확인 필요) and has not answered: that wait ends with their answer, so do not clear or change it. If the user told you in chat that it is done or decided, repeat it in "user_said"; to give the task up, close it (cancelled).', 409);
+        // Opened again by the orchestrator (a closed task given an open status): its result goes to its results first, as link does.
+        if (before && CLOSED.includes(before) && change.status && !CLOSED.includes(change.status)) archiveResult(ledger, found);
         Object.assign(found, change, { updatedAt: now() });
         delete found.neglectedAt; // the orchestrator looked at it
         if (wait) {
@@ -176,11 +198,17 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     }),
     // A runner is put on a task as it starts (runner_start `task_id`): the task is looked up before anything is started.
     async find(orchId, token) { return pick((await store.ledger(orchId)).tasks, token, 'task').id; },
-    // The task a follow-up goes to (runner_send / runner_start task_id): an open one, or one closed within REUSE_MS (link opens it again). Older, it is refused with what to do.
+    // The task a follow-up goes to (runner_send / runner_start task_id): an open one, or a finished one however old (link opens it again). A cancelled one is refused with what to do.
     async usable(orchId, token) {
       const task = pick((await store.ledger(orchId)).tasks, token, 'task');
-      if (!CLOSED.includes(task.status) || (REUSABLE.includes(task.status) && now() - (task.closedAt ?? 0) < REUSE_MS)) return task.id;
-      throw fault('CLOSED', `The task "${flat(task.title, 60).replaceAll('"', "'")}" is ${task.status === 'cancelled' ? 'cancelled' : 'closed for more than a day'}, so a follow-up does not go on that card: give "new_task" { title, steps } instead.`, 409);
+      if (!CLOSED.includes(task.status) || REUSABLE.includes(task.status)) return task.id;
+      throw fault('CLOSED', `The task "${flat(task.title, 60).replaceAll('"', "'")}" was cancelled, so a follow-up does not go on that card: give "new_task" { title, steps } instead.`, 409);
+    },
+    // More steps for the same work on a task (runner_send / runner_start "steps" with task_id): added below the old ones.
+    async addSteps(orchId, taskId, list) {
+      const count = await store.mutate(orchId, ledger => { const task = ledger.tasks.find(item => item.id === taskId); if (!task) throw fault('NOT_FOUND', 'No such task.', 404); const added = addSteps(task, list, now()); task.updatedAt = now(); return added; });
+      host.changed();
+      return count;
     },
     // The user's removal of closed tasks, or ADE's after the keep time: the task, its reports (and their files) and what pointed at it go for good. An open task is never removed.
     async remove(orchId, { tasks, olderThan, all = false }) {
@@ -210,10 +238,12 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       await store.mutate(orchId, ledger => {
         const task = ledger.tasks.find(item => item.id === taskId), runner = ledger.runners.find(item => item.id === runnerId);
         if (!task || !runner) return;
-        // A task closed within the day (usable above) is open again for its follow-up: its old steps stay done, the new ones go below them.
+        // A finished task (usable above) is open again for its follow-up: its old steps stay done, the new ones go below them, and the result it closed with
+        // moves to its results (it used to be deleted, so a merge after a result wiped the result the user had not read yet).
         if (reopen && REUSABLE.includes(task.status)) {
           if (ledger.tasks.filter(item => !CLOSED.includes(item.status)).length >= TASKS.open) throw fault('TASK_LIMIT', `${TASKS.open} tasks are open. Close the ones that are done first.`, 409);
-          reopened = task.status; task.status = 'active'; delete task.closedAt; delete task.summary; delete task.check; delete task.unverified; delete task.evidence;
+          archiveResult(ledger, task);
+          reopened = task.status; task.status = 'active'; delete task.closedAt;
         }
         left = leave(ledger, task, [runnerId]);
         // Work given to a runner of a topic belongs to that topic unless it already has one: a follow-up made with runner_send new_task had none and stood
@@ -356,10 +386,11 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     // What an orchestrator reads back: the open tasks in full, the last closed ones by name, the decisions.
     async view(orchId) {
       const ledger = await store.ledger(orchId), open = ledger.tasks.filter(task => !CLOSED.includes(task.status));
-      const closed = ledger.tasks.filter(task => CLOSED.includes(task.status)).sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0)).slice(0, 5);
+      // The finished ones too, with their last result in a line: more of the same work goes on that task (it opens again however old), so it must be findable.
+      const closed = ledger.tasks.filter(task => CLOSED.includes(task.status)).sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0)).slice(0, 15);
       return { tasks: open.map(task => ({ id: task.id, title: task.title, status: task.status, steps: task.steps.map(step => `[${step.state === 'done' ? 'x' : step.state === 'doing' ? '~' : step.state === 'skipped' ? '-' : ' '}] ${step.text}`), runners: task.runnerIds, ...(task.summary && { summary: task.summary }), ...(task.blockedOn && { blocked_on: blockedView(task.blockedOn) }),
         ...((ledger.reports ?? []).some(report => report.taskId === task.id) && { reports: ledger.reports.filter(report => report.taskId === task.id).map(report => ({ id: report.id, title: report.title, by: report.by.kind === 'runner' ? report.by.id : 'you', blocks: report.blocks })) }) })),
-        closed: closed.map(task => ({ id: task.id, title: task.title, status: task.status })), decisions: await api.decisions(orchId) };
+        closed: closed.map(task => ({ id: task.id, title: task.title, status: task.status, ...(task.summary && { result: flat(task.summary, 100) }) })), decisions: await api.decisions(orchId) };
     },
     // What the window draws. `asks` holds the settled questions too: what the user decided belongs to the task's history.
     async board(orchId) {
