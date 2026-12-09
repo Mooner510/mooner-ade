@@ -3,12 +3,13 @@
 // it (the "효율" block and a chip), `overview` carries it only when a signal is up, and the window can export it as JSON. Pure: runners.js reads the records and hands them over.
 // Also estimated here: the cost against one continued session (`baselineOf`), same-file overlap and reopened files from the closeout lines (`reworkOf`). Merge results themselves happen
 // through the agent bus's merge tools outside ADE: `merge` journal lines are counted if something writes them, none does today, so the overlap share stands in.
+import { createHash } from 'node:crypto';
 import { claudeRequestCost } from '../claude-live-cost.js';
 const HOUR = 3_600_000, DAY = 86_400_000;
 export const SIGNALS = {
-  coldMisses: 2, // first requests that read 0% although a runner of the same agent and model had warmed the shared prefix within the hour before (a cold first request, with nothing warm, is no fault)
+  coldMisses: 2, // first requests in the last day that read 0% although a runner of the same agent, model and prefix had warmed it within the hour before (a cold first request, with nothing warm, is no fault)
   warmMs: HOUR, // how long a written prefix stays readable (the 1-hour cache)
-  steersPerDay: 3, // a steer that breaks into a turn: the mailbox should make them rare
+  steersPerDay: 3, // break-ins in the last day that did not go through the mailbox (a notice into the orchestrator's turn, a message to a runner where the context rules are off); the mailbox's own late amendments are by design and only counted
   revisionsPerHour: 4, // the understanding of a topic was rewritten this often: every rewrite makes the next session's start miss the shared prefix (9, row 7)
   userEdits: 2 // the user changed or reverted the understanding of one topic this often: it was wrong in their eyes (9, row 8)
 };
@@ -20,10 +21,34 @@ Object.assign(SIGNALS, {
 const ALIAS = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5', fable: 'claude-fable-5-2' }; // a model named by its short alias is priced as the newest of its family
 const CACHE_LIFE = 5 * 60_000; // the shortest cache life; a gap longer than this cools the continued session in the baseline
 
-// A first request that read nothing although the same prefix was warm: another runner of the same agent and model had started before it and was still working (or had ended) within the hour.
-// Not known from the records, so not told apart: a first message that switches on the Artifact tools puts them in front of the tool list and misses the prefix on its own.
-const warmMiss = (runner, runners) => runner.first && runner.first.hit < 0.02 && runners.some(other => other !== runner && other.agent === runner.agent && (other.model ?? null) === (runner.model ?? null)
-  && other.startedAt < runner.startedAt && Math.max(other.lastTurnAt ?? 0, other.first?.at ?? 0) >= runner.startedAt - SIGNALS.warmMs);
+// A first request that read nothing although the same prefix was warm: another runner of the same agent and model, with the same prefix (`first.prefix`: its tool list, which
+// the Artifact tools and every app update that changes the runner tools move), had started before it and was still working (or had ended) within the hour. Only runners that
+// started within the last day count, so the warning goes away by itself. A runner without a recorded prefix (recorded before it was) is not judged, and does not warm another:
+// the first runner after an update or the first with Artifact tools has nothing to read, which is no fault (seen: all 6 of the first warnings were such first sessions).
+const warmMiss = (runner, runners, now) => runner.first?.prefix && runner.first.hit < 0.02 && (runner.startedAt ?? 0) >= now - DAY
+  && runners.some(other => other !== runner && other.agent === runner.agent && (other.model ?? null) === (runner.model ?? null) && other.first?.prefix === runner.first.prefix
+    && other.startedAt < runner.startedAt && Math.max(other.lastTurnAt ?? 0, other.first?.at ?? 0) >= runner.startedAt - SIGNALS.warmMs);
+// The prefix a session starts from, from the tool list its CLI reported (the `session` event) and the definitions of the runner tools ADE serves: a short hash, and whether
+// the Artifact tools were on. MCP tools other than ADE's are left out: they are deferred (searched for), so they do not move the prefix (one that connected late did not).
+export function prefixOf(events, definitions = '') {
+  const tools = events.find(event => event?.kind === 'session' && Array.isArray(event.tools))?.tools;
+  if (!tools) return null;
+  const artifact = tools.some(name => String(name).startsWith('mcp__claude-artifacts__'));
+  const core = tools.filter(name => !String(name).startsWith('mcp__') || String(name).startsWith('mcp__orchestrator__'));
+  return { prefix: createHash('sha1').update(JSON.stringify([core, artifact, definitions])).digest('hex').slice(0, 10), artifact };
+}
+// Messages that broke into a running turn, one per break-in: the mailbox writes a line for each item it folded in at once (journals written before it wrote one line),
+// so lines of the same runner and kind within a second are one. `framed`: the mailbox's own (an amendment held 3 minutes, or one that stops something), by design.
+const FRAMED = new Set(['amend-late', 'amend-stop']);
+export function breakIns(steers) {
+  const out = [];
+  for (const line of [...steers].sort((a, b) => (a.at ?? 0) - (b.at ?? 0))) {
+    const last = out.findLast(item => item.runner === line.runner && item.why === line.why);
+    if (last && Math.abs((line.at ?? 0) - (last.at ?? 0)) < 1000) continue;
+    out.push(line);
+  }
+  return { all: out.length, framed: out.filter(line => FRAMED.has(line.why)).length, unframed: out.filter(line => !FRAMED.has(line.why)) };
+}
 const mean = list => list.length ? list.reduce((sum, item) => sum + item, 0) / list.length : null;
 const round = (value, places = 3) => value === null || value === undefined ? null : Math.round(value * 10 ** places) / 10 ** places;
 
@@ -105,7 +130,7 @@ export function efficiencyOf({ journal = [], runners = [], topics = [], now = Da
       startInstructions: packed.filter(line => line.where === 'instructions').length, startMessage: packed.filter(line => line.where === 'message').length },
     gate: { waits: gates.length, avoided: gates.filter(line => line.avoided).length, timeouts: gates.filter(line => line.role === 'timeout').length, waitMs: round(mean(gates.map(line => line.waitedMs).filter(Number.isFinite)), 0), maxWaitMs: gates.length ? Math.max(...gates.map(line => Number(line.waitedMs) || 0)) : null },
     choices: { continued: choices.filter(line => line.chose === 'continue').length, fresh: choices.filter(line => line.chose === 'fresh').length, againstAdvice: choices.filter(line => line.chose === 'continue' && line.advice === 'fresh').length },
-    mail: { amended: kind('amend').length, read: reads.length, viaStep: viaOf('task_step'), viaTurn: viaOf('turn'), viaSteer: viaOf('steer'), viaStop: viaOf('stop'), steers: steers.length, waitMs: round(mean(reads.map(line => line.waitedMs).filter(Number.isFinite)), 0) },
+    mail: { amended: kind('amend').length, read: reads.length, viaStep: viaOf('task_step'), viaTurn: viaOf('turn'), viaSteer: viaOf('steer'), viaStop: viaOf('stop'), steers: breakIns(steers).all, framed: breakIns(steers).framed, waitMs: round(mean(reads.map(line => line.waitedMs).filter(Number.isFinite)), 0) },
     closeouts: { total: kind('closeout').length, none: kind('closeout').filter(line => line.none).length, auto: kind('closeout').filter(line => line.auto).length, withDetail: kind('closeout').filter(line => line.detail).length },
     orchestrator: { swaps: swaps.length, bySize: swaps.filter(line => line.why === 'size').length, byIdle: swaps.filter(line => line.why === 'idle').length, primerChars: round(mean(primers.map(line => line.chars)), 0), startHit: round(mean(swapStarts.map(line => line.hit).filter(Number.isFinite))) },
     topics: topics.map(topic => {
@@ -126,22 +151,23 @@ export function efficiencyOf({ journal = [], runners = [], topics = [], now = Da
   out.cost.ratio = out.cost.baselineUsd > 0 ? round(out.cost.actualUsd / out.cost.baselineUsd) : null;
   out.merge = { runners: reported, overlapping: overlap, overlapShare: reported ? round(overlap / reported) : null, merges: merges.length, conflicts: merges.filter(line => line.conflict || line.failed).length, conflictShare: merges.length ? round(merges.filter(line => line.conflict || line.failed).length / merges.length) : null };
   out.rework = { files: filesSeen, reopened, share: filesSeen ? round(reopened / filesSeen) : null };
-  const signal = (id, text, topic) => out.signals.push({ id, level: 'warn', text, ...(topic && { topic }) });
+  // `text` is for the orchestrator (overview), `data` the numbers the board words in the user's language (Efficiency.tsx).
+  const signal = (id, text, topic, data) => out.signals.push({ id, level: 'warn', text, ...(topic && { topic }), ...(data && { data }) });
   const last = [...priced].sort((a, b) => b.endedAt - a.endedAt).slice(0, SIGNALS.costRatioTopics);
   if (last.length >= SIGNALS.costRatioTopics && last.every(topic => topic.costRatio > SIGNALS.costRatio))
-    signal('cost_ratio', `The last ${last.length} topics cost ${last.map(topic => `${topic.costRatio}x`).join(', ')} of what one continued session is estimated to have cost (over ${SIGNALS.costRatio}x): prefer continuing for this project (contextMode).`);
-  const clash = out.merge.merges >= SIGNALS.mergeSamples ? out.merge.conflictShare : out.merge.runners >= SIGNALS.mergeSamples ? out.merge.overlapShare : null;
+    signal('cost_ratio', `The last ${last.length} topics cost ${last.map(topic => `${topic.costRatio}x`).join(', ')} of what one continued session is estimated to have cost (over ${SIGNALS.costRatio}x): prefer continuing for this project (contextMode).`, undefined, { n: last.length, ratios: last.map(topic => topic.costRatio), over: SIGNALS.costRatio });
+  const byMerges = out.merge.merges >= SIGNALS.mergeSamples, clash = byMerges ? out.merge.conflictShare : out.merge.runners >= SIGNALS.mergeSamples ? out.merge.overlapShare : null;
   if (clash !== null && clash > SIGNALS.mergeConflict)
-    signal('merge', `${Math.round(clash * 100)}% of ${out.merge.merges >= SIGNALS.mergeSamples ? 'merges conflicted or failed' : 'runners changed the same files as a sibling at the same time'} (over ${Math.round(SIGNALS.mergeConflict * 100)}%): run fewer in parallel and map the areas.`);
-  const cold = runners.filter(runner => warmMiss(runner, runners));
+    signal('merge', `${Math.round(clash * 100)}% of ${byMerges ? 'merges conflicted or failed' : 'runners changed the same files as a sibling at the same time'} (over ${Math.round(SIGNALS.mergeConflict * 100)}%): run fewer in parallel and map the areas.`, undefined, { share: clash, over: SIGNALS.mergeConflict, merges: byMerges });
+  const cold = runners.filter(runner => warmMiss(runner, runners, now));
   if (cold.length >= SIGNALS.coldMisses)
-    signal('start_cache', `${cold.length} new sessions read nothing from the cache on their first request although a session of the same agent and model had warmed the shared prefix within the hour: something in front of the instructions differs (the tools or the instructions' start).`);
-  const lately = steers.filter(line => now - line.at < DAY).length;
-  if (lately > SIGNALS.steersPerDay) signal('steer', `${lately} messages broke into a running turn in the last day (over ${SIGNALS.steersPerDay}): the mailbox is meant to make that rare.`);
+    signal('start_cache', `${cold.length} new sessions in the last day read nothing from the cache on their first request although a session of the same agent, model and tool list had warmed the shared prefix within the hour: something in front of the instructions differs (the instructions' start).`, undefined, { n: cold.length });
+  const lately = breakIns(steers.filter(line => now - line.at < DAY)).unframed.length;
+  if (lately > SIGNALS.steersPerDay) signal('steer', `${lately} messages broke into a running turn in the last day without going through the mailbox (over ${SIGNALS.steersPerDay}): the mailbox is meant to make that rare.`, undefined, { n: lately, over: SIGNALS.steersPerDay });
   for (const topic of out.topics) {
     const recent = (byTopic.get(topic.id)?.lines ?? []).filter(line => ['fold', 'edit', 'revert'].includes(line.kind) && line.changed !== false && now - line.at < HOUR).length;
-    if (recent > SIGNALS.revisionsPerHour) signal('revisions', `The understanding of "${topic.title}" was rewritten ${recent} times in the last hour (over ${SIGNALS.revisionsPerHour}): every rewrite makes the next session's start miss the shared prefix.`, topic.id);
-    if (topic.edits + topic.reverts >= SIGNALS.userEdits && (byTopic.get(topic.id)?.lines ?? []).some(line => ['edit', 'revert'].includes(line.kind) && line.by !== 'orchestrator' && line.by !== 'ade')) signal('user_edits', `The user changed or reverted the understanding of "${topic.title}" ${topic.edits + topic.reverts} times: it was wrong in their eyes. Check it before the next session starts from it.`, topic.id);
+    if (recent > SIGNALS.revisionsPerHour) signal('revisions', `The understanding of "${topic.title}" was rewritten ${recent} times in the last hour (over ${SIGNALS.revisionsPerHour}): every rewrite makes the next session's start miss the shared prefix.`, topic.id, { n: recent, over: SIGNALS.revisionsPerHour, title: topic.title });
+    if (topic.edits + topic.reverts >= SIGNALS.userEdits && (byTopic.get(topic.id)?.lines ?? []).some(line => ['edit', 'revert'].includes(line.kind) && line.by !== 'orchestrator' && line.by !== 'ade')) signal('user_edits', `The user changed or reverted the understanding of "${topic.title}" ${topic.edits + topic.reverts} times: it was wrong in their eyes. Check it before the next session starts from it.`, topic.id, { n: topic.edits + topic.reverts, title: topic.title });
   }
   return out;
 }

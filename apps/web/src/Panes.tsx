@@ -300,7 +300,7 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live
     // Send warning: a message about to reach a Claude whose prompt cache is cold (or nearly) needs the user's OK first, and
     // without it nothing is sent. Enter is held in onData; the follow-up queue skips onData, so flushQueue asks on its own.
     let sendGate = false, queueAsking = false, queueHold = '', queueAllowed = '', lastTyped = 0;
-    const sendWarning = () => cacheSendWarning(cachesRef.current[id], Date.now(), { enabled: settingsRef.current.cacheSendWarn, minutes: settingsRef.current.cacheSendWarnMinutes, working });
+    const sendWarning = () => cacheSendWarning(cachesRef.current[id], Date.now(), { cold: settingsRef.current.cacheColdWarn, enabled: settingsRef.current.cacheSendWarn, minutes: settingsRef.current.cacheSendWarnMinutes, working });
     const enterWarning = () => {
       if (sshRef.current || asking || replays || callbacks.current.agentOf(id) !== 'claude') return;
       const warning = sendWarning(); if (!warning) return;

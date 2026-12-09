@@ -68,6 +68,22 @@ test('the text a new session starts from: the base, the work, now, what changed 
   assert.ok(fitted.includes('> 버튼은 파란색으로') && fitted.includes('Your last answer:') && fitted.includes('"로그인", access manual'));
 });
 
+test('the primer keeps the runners at work when the list is cut, names a runner\'s task as overview gives it, and says why a task waits or that nobody is on it', () => {
+  // overview lists runners oldest first (the ledger's order) and names a runner's task `task`: 56 old parked ones, then the two that work now.
+  const old = Array.from({ length: 56 }, (_, i) => ({ id: `parked-${String(i).padStart(2, '0')}`.padEnd(12, '0'), title: `옛 러너 ${i}`, agent: 'claude', project: 'app', state: 'parked', status: 'closed', task: `done-${i}` }));
+  const working = [{ id: 'now-aaaa-0000', title: '작업 한 층', agent: 'claude', project: 'app', state: 'live', status: 'working', task: 'open-task-1' }, { id: 'now-bbbb-0000', title: '전수 조사', agent: 'claude', project: 'app', state: 'live', status: 'working', task: 'open-task-1' }];
+  const tasks = [{ id: 'open-task-1', title: '쪼개기 기준', status: 'active', steps: [], runners: ['now-aaaa-0000', 'now-bbbb-0000'] }, { id: 'left-task-2', title: '되돌리기', status: 'active', steps: [], runners: [] },
+    { id: 'wait-task-3', title: '병합', status: 'waiting', steps: [], runners: [], blocked_on: { kind: 'external', what: 'CI 결과', next_check: '2026-12-09T10:00:00.000Z' } }];
+  const text = primerText({ overview: { tasks, runners: [...old, ...working] }, at: 1, since: 0 });
+  assert.match(text, /now-aaaa "작업 한 층" claude in app: live\/working task open-tas/);
+  assert.match(text, /now-bbbb "전수 조사"/);
+  assert.match(text, /and 18 older runners on no open task, not listed here/);
+  assert.ok(text.indexOf('now-aaaa') < text.indexOf('"옛 러너 55"'), 'the newest come first');
+  assert.ok(!text.includes('"옛 러너 0"'), 'the oldest give way');
+  assert.match(text, /"되돌리기" \[active\] — no runner on it/);
+  assert.match(text, /"병합" \[waiting\] waits on external: CI 결과 \(next look 2026-12-09T10:00:00.000Z\)/);
+});
+
 test('a quiet, big orchestrator goes on in a new session of the same chat; the records say where it stood', async t => {
   const r = await orchRig(t);
   const made = await r.call('runner_start', { project: r.allowed, task: '앞단 작업', new_task: { title: '앞단', steps: ['시안', '구현'] } });
@@ -155,4 +171,28 @@ test('runner_start gives a Claude runner the Artifact tools only when asked', as
   assert.equal(chatOf(plain).artifact, undefined, 'the word in the task does nothing');
   const asked = await r.call('runner_start', { project: r.allowed, task: '페이지를 올려줘', artifact: true });
   assert.equal(chatOf(asked).artifact, true);
+});
+
+test('a quiet, big runner goes on in a new session of the same chat and folder; it starts from its task, steps and topic, not from its old conversation', async t => {
+  const r = await orchRig(t);
+  const made = await r.call('runner_start', { project: r.allowed, task: '로그인 화면 고치기', new_task: { title: '로그인 화면', steps: ['원인 찾기', '고치기'] } });
+  const chat = r.projects.get('p-allowed').chats.get(made.runner);
+  chat.answer('원인을 찾았습니다.');
+  chat.contextTokens = 5_000; await r.runners.thinSessions(); assert.equal(chat.resets, undefined, 'too small');
+  chat.contextTokens = 80_000; await r.runners.thinSessions();
+  assert.deepEqual(chat.resets, [{ swap: true }], 'a swap, not a /clear');
+  const runner = (await r.store.ledger(r.entry.id)).runners.find(item => item.id === made.runner);
+  assert.equal(runner.swaps.count, 1, 'the board counts it');
+  assert.deepEqual(runner.swaps.log.map(item => [item.why, item.tokens]), [['size', 80_000]], 'the runner box lists when and why');
+  assert.equal(runner.state, 'live', 'the same runner goes on');
+  const [swap] = await journalOf(r, 'runner_swap');
+  assert.deepEqual([swap.runner, swap.why], [made.runner, 'size']);
+  chat.contextTokens = 80_000; r.tick(MIN); await r.runners.thinSessions(); assert.equal(chat.resets.length, 1, 'not twice in a row');
+  const text = await r.runners.primer(r.entry.id, { tag: 'tag-R', runnerChat: made.runner });
+  assert.match(text, /^\[ADE started a new session of this chat/);
+  assert.match(text, /로그인 화면 고치기/, 'its task as last given');
+  assert.match(text, /원인 찾기/, 'its steps');
+  assert.doesNotMatch(text, /ADE orchestration #/, 'not the orchestrator\'s primer');
+  const [seen] = await journalOf(r, 'runner_primer');
+  assert.equal(seen.chars, text.length);
 });

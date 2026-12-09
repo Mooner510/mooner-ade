@@ -23,7 +23,7 @@ export type PlanHandoff = { agent: ChatAgent; model: string; effort?: string };
 export type OrchSuggest = { candidates: { chatId: string; title: string; status: string }[]; orchestrators?: { id: string; title: string; here: boolean }[]; orchId?: string; orchTitle?: string };
 export type ChatState = {
   agent?: ChatAgent; capabilities?: ChatCapabilities;
-  status: 'idle' | 'working' | 'attention' | 'closed'; model: string | null; effort: string | null; worktree: boolean; worktreeStarting?: boolean; addDirs: string[]; permissionMode: string; autoPlan?: boolean; planHandoff?: PlanHandoff | null; sandbox?: string | null; network?: boolean; runEverything?: boolean; configuring?: boolean; restartPending?: boolean; sessionId: string | null; costUsd: number | null; turns: number; durationMs: number;
+  status: 'idle' | 'working' | 'attention' | 'closed'; model: string | null; effort: string | null; worktree: boolean; worktreeStarting?: boolean; addDirs: string[]; permissionMode: string; autoPlan?: boolean; planHandoff?: PlanHandoff | null; chrome?: boolean; sandbox?: string | null; network?: boolean; runEverything?: boolean; configuring?: boolean; restartPending?: boolean; sessionId: string | null; costUsd: number | null; turns: number; durationMs: number;
   contextTokens: number | null; contextWindow: number | null; contextUsageSource?: 'acp' | 'store'; autoCompact?: AutoCompact | null; tokens: Tokens; slashCommands: string[]; commandInfo?: { name: string; description: string; hint?: string }[]; tools: string[]; pending: number; error: string | null; recoverable?: boolean; startedAt: number;
   segmentTitles?: ChatSegmentTitles; chatTitle?: string;
   // The orchestration mode (docs/ORCHESTRATOR.md): its role, `adopted` when the user handed this chat over, and ADE's proposal to hand it over.
@@ -650,8 +650,9 @@ export const contextGauge = (state: Pick<ChatState, 'contextTokens' | 'model' | 
 export const contextPercent = (state: Parameters<typeof contextGauge>[0]) => contextGauge(state).percent;
 // Each model family has its own color (CSS variables --model-*, defined per theme in style.css); unknown models stay uncolored.
 export const modelFamilies = ['mythos', 'fable', 'opus', 'sonnet', 'haiku', 'astra', 'sol', 'terra', 'luna'];
+export const modelFamily = (model: string | null | undefined) => (model && /(?:^|[^a-z])(mythos|fable|opus|sonnet|haiku|astra|sol|terra|luna)(?![a-z])/i.exec(model)?.[1].toLowerCase()) || undefined;
 export const modelColor = (model: string | null | undefined) => {
-  const family = model && /(?:^|[^a-z])(mythos|fable|opus|sonnet|haiku|astra|sol|terra|luna)(?![a-z])/i.exec(model)?.[1].toLowerCase();
+  const family = modelFamily(model);
   return family ? `var(--model-${family})` : undefined;
 };
 // Cursor groups Composer, Auto and Grok as First Party; Grok's provider remains xAI.

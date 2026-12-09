@@ -1,23 +1,24 @@
 // The orchestrator's dock at the bottom of the screen (7차 시안 입력 영역): the board ends above it and nothing of it covers the board.
 // Only the composer and the status line are drawn. The composer and most of the status line are the orchestrator's own chat (ChatPane `orchDock`);
 // this file adds the status line's first chip (what waits on the user, the runners), its cost chip and the conversation button, the chips with a
-// modeless window (시안 52~57, 65), and the toast after a send (시안 69). The conversation itself opens in a sheet (OrchestrationView).
-import { memo, useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+// modeless window, and where a sent message went (for the stream above the composer, HudStream.tsx). The conversation itself opens in a sheet (OrchestrationView).
+import { memo, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { api } from '../api';
 import { can } from '../transport';
 import { displayCost, displayModel, type ChatState, type OrchGroup } from '../chat-model';
 import { costKinds, costSplit, type CostKind } from '../cost-split';
+import { chatItemView } from '../ChatStatus';
 import { Icon } from '../Icon';
 import { placePopover } from '../popover-place';
-import { subscribeUsageChanges } from '../Usage';
 import type { OrchLast, OrchRoute } from '../chat-last';
-import { accountRunners, accountUse, runnerCounts, type OrchUsage } from './status-model';
+import { accountRunners, accountUse, runnerCounts } from './status-model';
+import { useOrchUsage } from './StatusBar';
 import type { Board, Orchestrator } from './store';
 import type { Topic } from './topics';
 
 // ---- a chip that opens a modeless window above itself: Esc or a click outside closes it, the composer stays usable ----
 type PopChipProps = { title: string; width: number; className?: string; buttonClass?: string; align?: 'left' | 'right'; label: string; chip: ReactNode; style?: CSSProperties; onClose?(): void; children(): ReactNode };
-function PopChip({ title, width, className, buttonClass = 'stat orch-chip', align = 'left', label, chip, style, onClose, children }: PopChipProps) {
+export function PopChip({ title, width, className, buttonClass = 'stat orch-chip', align = 'left', label, chip, style, onClose, children }: PopChipProps) {
   const id = `orch-pop-${useId().replace(/:/g, '')}`, button = useRef<HTMLButtonElement>(null), [open, setOpen] = useState(false);
   return <>
     <button ref={button} type="button" className={`${buttonClass} ${className ?? ''}`} style={style} popoverTarget={id} aria-haspopup="dialog" aria-expanded={open} aria-label={label}>{chip}</button>
@@ -30,29 +31,25 @@ function PopChip({ title, width, className, buttonClass = 'stat orch-chip', alig
 }
 
 // ---- 65: what waits on the user and the runners, first on the line ----
-// The accounts and how many runners each carries: read when the window opens and when a provider reports new limits.
-export function useOrchUsage(orchId: string, active: boolean) {
-  const [usage, setUsage] = useState<OrchUsage | null>(null), latest = useRef(0);
-  const load = useCallback(() => { const request = ++latest.current; api<OrchUsage>('orch/usage', { id: orchId }).then(value => { if (request === latest.current) setUsage(value); }, () => {}); }, [orchId]);
-  useEffect(() => { if (!active) return; load(); return subscribeUsageChanges(() => { if (!document.hidden) load(); }); }, [load, active]);
-  return usage;
-}
-type RunProps = { orch: Orchestrator; board: Board | null; topics: Topic[]; asks: number; max: number; active: boolean; onOpen(id: string, tab?: string): void };
-export const RunChip = memo(function RunChip({ orch, board, topics, asks, max, active, onOpen }: RunProps) {
-  const counts = runnerCounts(board, max), problems = topics.reduce((sum, topic) => sum + topic.problems, 0), need = asks + problems, usage = useOrchUsage(orch.id, active);
-  const first = topics.find(topic => topic.asks > 0) ?? topics.find(topic => topic.problems > 0);
-  const chip = <>{need ? <><i className="orch-sdot ask" aria-hidden="true" /><b>내 결정 {asks}{problems ? ` · 문제 ${problems}` : ''}</b></> : <><i className="orch-sdot work" aria-hidden="true" /><span>{counts.working ? '진행 중' : '쉬는 중'}</span></>}<span className="orch-chip-sub">러너 {counts.live}/{max}</span></>;
-  return <PopChip title="러너" width={340} className="orch-chip-run" label={`러너 ${counts.live}/${max}${need ? `, 확인 필요 ${need}` : ''}, 자세히`} chip={chip}>{() => {
+// `need`: what waits on the user, counted as everywhere else (topic-nav.ts needOf).
+// `talking`: the orchestrator itself is answering (work goes on even with no runner busy).
+type RunProps = { orch: Orchestrator; board: Board | null; topics: Topic[]; need: number; max: number; active: boolean; talking?: boolean; onOpen(id: string, tab?: string): void };
+export const RunChip = memo(function RunChip({ orch, board, topics, need, max, active, talking, onOpen }: RunProps) {
+  const counts = runnerCounts(board, max), { usage } = useOrchUsage(orch.id, active);
+  const first = topics.find(topic => topic.asks > 0) ?? topics.find(topic => topic.fresh.length > 0);
+  const chip = <>{need ? <><i className="orch-sdot ask" aria-hidden="true" /><b>확인 필요 {need}</b></> : <><i className={`orch-sdot ${counts.working || talking ? 'work' : 'rest'}`} aria-hidden="true" /><span>{counts.working || talking ? '진행 중' : '쉬는 중'}</span></>}<span className="orch-chip-sub">러너 {counts.working}/{max}</span></>;
+  return <PopChip title="러너" width={320} className="orch-chip-run" label={`일하는 러너 ${counts.working}/${max}${need ? `, 확인 필요 ${need}` : ''}`} chip={chip}>{() => {
     const accounts = usage?.accounts ?? [], use = accountUse(accounts, board), shown = accounts.filter(account => accountRunners(use, account) > 0);
     return <>
       <ul className="orch-kv">
-        <li><span>러너 동시 실행</span><b>{counts.live} / {max}</b></li>
-        <li><span>일하는 중</span><b>{counts.working}</b></li>
-        <li><span>내 결정을 기다림</span><b>{counts.asking}</b></li>
+        <li><span>일하는 중</span><b>{counts.working} / {max}</b></li>
+        <li><span>답을 기다리는 러너</span><b>{counts.asking}</b></li>
+        <li><span>대기 중</span><b>{counts.waiting}</b></li>
         <li><span className={need ? 'orch-warn' : undefined}>확인 필요</span><b>{need}</b></li>
       </ul>
+      {counts.held >= max && counts.working < max && <p className="orch-pop-note">대기 중인 러너도 한 자리씩 차지해서 새 러너는 자리가 날 때까지 기다려요. 일이 끝난 러너를 쉬게 하면 자리가 나요.</p>}
       {shown.length > 0 && <><h4 className="orch-pop-h">계정별 러너</h4><ul className="orch-kv">{shown.map(account => <li key={`${account.agent}:${account.account}`}><span>{account.name}</span><b>{accountRunners(use, account)}</b></li>)}</ul></>}
-      {first && <button type="button" className="secondary orch-pop-go" onClick={event => { (event.currentTarget.closest('[popover]') as HTMLElement | null)?.hidePopover(); onOpen(first.id, 'turn'); }}>내 결정 보기</button>}
+      {first && <button type="button" className="secondary orch-pop-go" onClick={event => { (event.currentTarget.closest('[popover]') as HTMLElement | null)?.hidePopover(); onOpen(first.id, 'turn'); }}>확인 필요 보기</button>}
     </>;
   }}</PopChip>;
 });
@@ -71,7 +68,7 @@ export function costRows(group: OrchGroup | undefined, own: number, topics: Pick
   const total = group ? group.costUsd : own, mine = group ? group.ownCostUsd ?? 0 : own, runners = group ? group.runnersCostUsd ?? Math.max(0, total - mine) : 0;
   return { total, mine, runners, count: group?.runners ?? 0, topics: topics.filter(topic => topic.cost > 0).sort((a, b) => b.cost - a.cost) };
 }
-const modelName = (row: OrchGroup['models'][number]) => row.model ? displayModel(row.model, row.agent as ChatState['agent']) : `${row.agent} 기본 모델`;
+const modelName = (row: OrchGroup['models'][number]) => row.model ? displayModel(row.model, row.agent as ChatState['agent']) : '기본 모델';
 // The last hour and a usual hour (orch/spend, read when the window opens): what the mockup says above "추정치". A device whose link has no such request
 // (a remote one: the plugin API is frozen) says only that it is an estimate.
 export type Spend = { lastHour: number; usual: number | null; hours: number };
@@ -80,15 +77,16 @@ function SpendNote({ orchId }: { orchId: string }) {
   const [spend, setSpend] = useState<Spend | null>(null);
   useEffect(() => { if (!orchId || !can('orch/spend')) return; let live = true; api<Spend>('orch/spend', { id: orchId }).then(value => { if (live) setSpend(value); }, () => {}); return () => { live = false; }; }, [orchId]);
   const words = spendWords(spend);
-  return <p className="orch-pop-note">{words && <>지난 1시간 <b className="num">{words.hour}</b>{words.usual && <> · {words.usual}</>}. </>}추정치라 청구서와 다를 수 있어요.</p>;
+  return <p className="orch-pop-note">{words && <>지난 1시간 <b className="num">{words.hour}</b>{words.usual && <>, {words.usual}</>}. </>}추정치라 청구서와 다를 수 있어요.</p>;
 }
 export function costChip(state: ChatState, topicsOf: () => Topic[], orchId = '') {
   const group = state.group, total = group ? group.costUsd : state.costUsd ?? 0;
-  return <PopChip key="orch-cost" title="비용" width={400} className="orch-chip-cost" label={`비용 ${displayCost(total, state.liveCostUsd)}, 자세히`} chip={<><span className="orch-chip-k">비용</span> <b>{displayCost(total, state.liveCostUsd)}</b></>}>{() => {
+  // It looks like any chat's cost item (the same icon and place on the line); pressed, it opens the orchestration's window.
+  return <PopChip key="orch-cost" title="비용" width={400} buttonClass="stat chat-stat chat-stat-cost" className="orch-cost-stat" label={`비용 ${displayCost(total, state.liveCostUsd)}`} chip={<><span className="icon material-symbols-outlined" style={{ fontSize: 15 }} aria-hidden="true">payments</span>{displayCost(total, state.liveCostUsd)}</>}>{() => {
     const rows = costRows(group, state.costUsd ?? 0, topicsOf()), kinds = kindCosts(state), sum = kinds ? costKinds.reduce((all, [kind]) => all + kinds[kind], 0) : 0;
     const models = (group?.models ?? []).filter(row => row.costUsd > 0).sort((a, b) => b.costUsd - a.costUsd);
     return <>
-      <p className="orch-pop-big"><b>{displayCost(rows.total, state.liveCostUsd)}</b> <span>누적{group ? ` · 하위 러너 ${rows.count}개 포함` : ''}</span></p>
+      <p className="orch-pop-big"><b>{displayCost(rows.total, state.liveCostUsd)}</b> <span>누적{group ? `, 러너 ${rows.count}개 포함` : ''}</span></p>
       <table className="orch-pt"><thead><tr><th scope="col">구분</th><th scope="col" className="r">비용</th></tr></thead><tbody>
         <tr><th scope="row">오케스트레이터 <small>{displayModel(state.model, state.agent)}</small></th><td className="r">{displayCost(rows.mine)}</td></tr>
         {group && <tr><th scope="row">러너 {rows.count}개</th><td className="r">{displayCost(rows.runners)}</td></tr>}
@@ -99,15 +97,25 @@ export function costChip(state: ChatState, topicsOf: () => Topic[], orchId = '')
         {models.map(row => <tr key={`${row.agent}:${row.model}`}><th scope="row">{modelName(row)}</th><td className="r">{displayCost(row.costUsd)}</td></tr>)}
       </tbody></table></>}
       {kinds && sum > 0 && <><h4 className="orch-pop-h">비용 구성 <small>추정</small></h4><div className="orch-kinds">{costKinds.map(([kind, name]) => { const share = Math.round(kinds[kind] / sum * 100); return <div key={kind} className="orch-kind"><span>{name}</span><span className="orch-bar"><i style={{ width: `${share}%` }} /></span><span className="num">{displayCost(kinds[kind])} <small>({share}%)</small></span></div>; })}</div></>}
+      {tokenRows(state).length > 0 && <><h4 className="orch-pop-h">토큰</h4><ul className="orch-kv">{tokenRows(state).map(([name, value]) => <li key={name}><span>{name}</span><b className="num">{value}</b></li>)}</ul></>}
       <SpendNote orchId={orchId} />
     </>;
   }}</PopChip>;
 }
+// The orchestrator's own tokens, cache and context: off its status line (kept short), here in the cost window, in the words of the chat status items.
+function tokenRows(state: ChatState): [string, string][] {
+  return (['tokens', 'context'] as const).flatMap(id => {
+    const view = chatItemView(id, { state });
+    if (!view) return [];
+    const rows: [string, string][] = [[id === 'tokens' ? '토큰 (↑ 입력, ↓ 출력)' : '컨텍스트', view.text]];
+    if (view.extra) rows.push(['캐시 (↑ 쓰기, ↓ 읽기)', view.extra.text]);
+    return rows;
+  });
+}
 
-// ---- 69: the toast after a send ----
-// After a send a short notice shows what was sent and where the orchestrator took it (the topic of the runner it started or sent it to, found on the
-// board), then goes by itself. The conversation is not on the screen: a button on the status line opens it.
-// `known`: the topics there were at the send (a topic that was not is new); `mine`: the message is in the conversation.
+// ---- where a message went ----
+// After a send the stream above the composer (HudStream.tsx) names where the orchestrator took the message (the topic of the runner it started or sent
+// it to, found on the board). `known`: the topics there were at the send (a topic that was not is new); `mine`: the message is in the conversation.
 export type Sent = { text: string; at: number; known: string[]; mine?: boolean; past?: boolean; answer?: string; routes?: OrchRoute[] };
 // The receipt follows the conversation (each change of its last message, chat-last.ts `lastSaid`): the sent message shows up in it (`mine`), the
 // orchestrator's answer and where it took it follow; another message of the user's ends that (`past`).
@@ -140,29 +148,13 @@ export function receiptOf(sent: Sent, topics: Pick<Topic, 'id' | 'title' | 'subs
   // No runner took it: the orchestrator answered by itself, once its turn is over.
   return { kind: !sent.routes?.length && sent.answer && !working ? 'ask' : 'wait', topics: [] };
 }
-const titled = (topics: Receipt['topics']) => topics.map(topic => `「${topic.title}」`).join(', ');
-// How long the toast stays: after the orchestrator has taken the message (it went somewhere, or answered by itself), then it goes; a send nothing answers goes after the cap.
-export const TOAST_DONE_MS = 4000, TOAST_CAP_MS = 20000;
-export const toastDone = (receipt: Receipt, working: boolean) => receipt.kind === 'to' || receipt.kind === 'new' || (receipt.kind === 'ask' && !working);
-type ToastProps = { sent: Sent | null; working: boolean; topics: Topic[]; onGone(): void };
-export const SentToast = memo(function SentToast({ sent, working, topics, onGone }: ToastProps) {
-  const receipt = sent ? receiptOf(sent, topics, working) : null, done = receipt ? toastDone(receipt, working) : false, at = sent?.at ?? 0;
-  const gone = useRef(onGone); gone.current = onGone;
-  useEffect(() => {
-    if (!sent) return;
-    const timer = window.setTimeout(() => gone.current(), done ? TOAST_DONE_MS : Math.max(0, TOAST_CAP_MS - (Date.now() - at)));
-    return () => window.clearTimeout(timer);
-  }, [sent === null, at, done]);
-  if (!sent || !receipt) return null;
-  const text = flatWords(sent.text), cut = text.length > 40 ? `${text.slice(0, 40)}…` : text, names = titled(receipt.topics), end = receipt.topics.at(-1)?.title ?? '';
-  const to = receipt.kind === 'ask' ? <>오케스트레이터가 바로 답했어요</>
-    : receipt.kind === 'new' ? <><b>→ 새 대주제 {names}</b>{ro(end)} 시작했어요</>
-    : receipt.kind === 'to' ? <><b>→ {names}</b>에 전달했어요</>
-    : working ? <>처리 중… 맞는 대주제로 나누는 중이에요</> : <>처리 중… 오케스트레이터에게 보냈어요</>;
-  return <div className="orch-toast" role="status" data-done={done || undefined}><span className="rc-t">“{cut}”</span><span className="rc-to">{to}</span></div>;
-});
+// Where the orchestrator took a message, as the stream says it beside the message (HudStream.tsx): the topic it went to, or the new topic it started.
+export function receiptWords(receipt: Receipt) {
+  const names = receipt.topics.map(topic => `「${topic.title}」`).join(', ');
+  return receipt.kind === 'new' ? `새 작업 ${names}` : receipt.kind === 'to' ? `${names}에 이어서 맡김` : '';
+}
 
 // The status line's button for the conversation: it opens the whole exchange with the orchestrator.
-export const HistoryChip = memo(function HistoryChip({ open, onClick }: { open: boolean; onClick(): void }) {
-  return <button type="button" className="stat orch-chip orch-chip-talk" aria-label="오케스트레이터와의 대화 열기" aria-expanded={open} onClick={onClick}><Icon name="chat" size={14} /><span>대화</span></button>;
+export const HistoryChip = memo(function HistoryChip({ open, controls, onClick }: { open: boolean; controls: string; onClick(): void }) {
+  return <button type="button" className="stat orch-chip orch-chip-talk" aria-label={open ? '오케스트레이터와의 대화 닫기' : '오케스트레이터와의 대화 열기'} aria-expanded={open} aria-controls={controls} onClick={onClick}><Icon name="chat" size={14} /><span>대화</span></button>;
 });

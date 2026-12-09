@@ -14,7 +14,7 @@ import { Icon, type IconName, IconButton, SettingGlyph, SplitButton } from './Ic
 import { QuestionCard, QuestionList, usePlayedEntrance } from './QuestionCard';
 import { HandoffWaitCard } from './HandoffWaitCard';
 import { ChatStatusLine, type OrchStatusParts } from './ChatStatus';
-import { lastSaid, type OrchLast } from './chat-last';
+import { hudSaid, lastSaid, type OrchLast } from './chat-last';
 import { tokenWeight, useUsageShare } from './use-usage-share';
 import { ChatStatsModal } from './ChatStats';
 import { McpCard } from './McpCard';
@@ -267,7 +267,7 @@ const LOCAL: CommandInfo[] = [
   { name: 'autocompact', description: 'Auto Compact 창 크기를 바꿉니다 (응답 중에도 바로 적용)', hint: '[auto|토큰 수]' }, { name: 'idlecompact', description: '캐시가 식기 전에 자동으로 Compact할지 이 채팅만 정합니다 (1시간 캐시)', hint: '[on|off|auto]' }, { name: 'usage', description: '컨텍스트, 비용, 플랜 사용 한도를 카드로 바로 보여 줍니다 (응답 중에도 가능)' }, { name: 'btw', description: '대화에 남기지 않는 곁다리 질문을 합니다 (응답 중에도 가능)', hint: '<질문>' },
   { name: 'rename', description: '이 채팅의 이름을 바꿉니다', hint: '<이름>' }, { name: 'mcp', description: 'MCP 서버를 보고 다시 연결하거나 켜고 끕니다' }, { name: 'tasks', description: '이 채팅의 서브에이전트 작업을 보여 줍니다' },
   { name: 'cost', description: '이 채팅의 비용/토큰을 보여 줍니다' }, { name: 'stats', description: '이 세션의 상세 통계(토큰, 비용, 도구, 컨텍스트 추이)를 봅니다' }, { name: 'status', description: '세션 상태를 보여 줍니다' }, { name: 'help', description: '사용할 수 있는 명령을 보여 줍니다' },
-  { name: 'config', description: 'ADE 설정을 엽니다' }, { name: 'exit', description: '이 채팅을 닫습니다' }
+  { name: 'chrome', description: '이 채팅에서 Chrome 연동(브라우저 확장)을 켜고 끕니다', hint: '[on|off]' }, { name: 'config', description: 'ADE 설정을 엽니다' }, { name: 'exit', description: '이 채팅을 닫습니다' }
 ];
 // Shell tools show their command as code (coloured in the shell's language), with the model's one-line description above it on approval cards.
 const SHELLS: Record<string, string> = { Bash: 'bash', PowerShell: 'powershell', Monitor: 'shell' };
@@ -1831,17 +1831,19 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // Interactive UIs in a reply (ade-ui blocks) reach this chat through window events carrying the chat id. `ade.send` goes out like a typed message
   // (queued as a follow-up only while this agent is in a turn, so it never steers a running turn; a subagent running on its own does not count).
   // `ade.prefill` only fills the composer. The ref keeps the listener on fresh state.
-  const fromUi = useRef<(kind: 'send' | 'prefill', message: string, replace?: boolean, form?: string) => void | Promise<void>>(() => {});
-  fromUi.current = async (kind, message, replace, form) => {
+  // `sent`: a screen that hides its card once its words are sent (orchestration cards) is told whether this chat took them.
+  const fromUi = useRef<(kind: 'send' | 'prefill', message: string, replace?: boolean, form?: string, sent?: (ok: boolean) => void) => void | Promise<void>>(() => {});
+  fromUi.current = async (kind, message, replace, form, sent) => {
     // replace: a form writes the whole next message, so it overwrites the box instead of appending under what was already typed.
-    if (kind === 'prefill') { setText(current => replace || !current.trim() ? message : `${current}\n${message}`); box.current?.focus(); return; }
-    if (!view.ready) return;
-    if (!await confirmSend(message)) return;
+    if (kind === 'prefill') { setText(current => replace || !current.trim() ? message : `${current}\n${message}`); box.current?.focus(); sent?.(true); return; }
+    if (!view.ready) { sent?.(false); return; }
+    if (!await confirmSend(message)) { sent?.(false); return; }
     const queued = busy || queue.length > 0 || queueSending;
     // A form's answer goes out once while it is on its way (ui-sent.ts): a second click or submit of the same choice is dropped here too.
-    if (form && !beginUiSend(id, form, message, queued)) return;
+    if (form && !beginUiSend(id, form, message, queued)) { sent?.(false); return; }
     if (queued) setQueue(items => [...items, { text: message, images: [] }]);
     else void transmit(message, []);
+    sent?.(true);
   };
   // The state of the answers sent from forms follows the chat: queued -> working -> done, or freed when the user cancels the queued message.
   useEffect(() => {
@@ -1851,7 +1853,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     return () => window.clearTimeout(timer);
   }, [id, busy, queue, queueSending]);
   useEffect(() => {
-    const on = (kind: 'send' | 'prefill') => (event: Event) => { const { chatId, text: message, replace, form } = (event as CustomEvent<{ chatId: string; text: string; replace?: boolean; form?: string }>).detail; if (chatId === id) fromUi.current(kind, message, replace, form); };
+    const on = (kind: 'send' | 'prefill') => (event: Event) => { const detail = (event as CustomEvent<{ chatId: string; text: string; replace?: boolean; form?: string; claimed?: boolean; sent?(ok: boolean): void }>).detail, { chatId, text: message, replace, form } = detail; if (chatId === id) { detail.claimed = true; fromUi.current(kind, message, replace, form, detail.sent); } };
     const send = on('send'), prefill = on('prefill');
     window.addEventListener('ade:ui-send', send); window.addEventListener('ade:ui-prefill', prefill);
     return () => { window.removeEventListener('ade:ui-send', send); window.removeEventListener('ade:ui-prefill', prefill); };
@@ -1860,7 +1862,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
 
   const available = useMemo(() => {
     const names = new Map<string, CommandInfo>();
-    for (const item of LOCAL.filter(entry => entry.name !== 'effort' || effortOptions.length > 0)) mergeCommand(names, item.name === 'permissions' ? { ...item, hint: `[${modes.filter(mode => mode !== 'bypassPermissions').join('|')}]` } : item.name === 'effort' ? { ...item, hint: `[${effortOptions.join('|')}]` } : item);
+    for (const item of LOCAL.filter(entry => (entry.name !== 'effort' || effortOptions.length > 0) && (entry.name !== 'chrome' || agent === 'claude'))) mergeCommand(names, item.name === 'permissions' ? { ...item, hint: `[${modes.filter(mode => mode !== 'bypassPermissions').join('|')}]` } : item.name === 'effort' ? { ...item, hint: `[${effortOptions.join('|')}]` } : item);
     for (const item of commands) mergeCommand(names, item);
     for (const item of state.commandInfo ?? []) mergeCommand(names, item);
     for (const name of state.slashCommands) {
@@ -2048,6 +2050,31 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         else note(/^auto$/i.test(argument.trim()) ? 'auto로 저장했습니다. 창 크기는 Claude Code가 모델에 맞게 정하며, 게이지는 모델의 전체 컨텍스트 기준으로 표시합니다.' : '저장했습니다. 최대 컨텍스트와 같아 별도 창은 쓰지 않습니다.');
         return true;
       }
+      case 'chrome': {
+        if (agent !== 'claude') { note('Chrome 연동은 Claude 채팅에서만 쓸 수 있습니다.'); return true; }
+        const arg = argument.trim().toLowerCase();
+        const setOn = async (on: boolean) => {
+          await ctx.call('chat/chrome', { id, chrome: on });
+          note(on ? 'Chrome 연동을 켰습니다. 다음 응답부터 쓸 수 있습니다. (확장 프로그램이 같은 계정으로 로그인되어 있어야 합니다)' : 'Chrome 연동을 껐습니다. 다음 응답부터 적용됩니다.');
+        };
+        if (arg === 'on' || arg === 'off') { await setOn(arg === 'on'); return true; }
+        if (argument) { note('on 또는 off로 입력하세요. 인자 없이 /chrome 만 입력하면 메뉴가 열립니다.'); return true; }
+        // The CLI's own /chrome (install the extension, reconnect, permissions) is a terminal screen; this is its chat counterpart.
+        const on = state.chrome === true;
+        const choice = await ctx.pick(`Chrome 연동: ${on ? '켜짐' : '꺼짐'}\n브라우저 확장(Claude in Chrome)이 Chrome 또는 Edge에 설치되어 있고, 이 채팅과 같은 계정으로 로그인되어 있어야 합니다.`, [
+          { id: on ? 'off' : 'on', label: on ? '끄기' : '켜기', icon: (on ? 'x' : 'check') as 'x' | 'check', detail: '다음 응답부터 적용됩니다' },
+          ...(on ? [{ id: 'reconnect', label: '다시 연결', icon: 'refresh' as const, detail: '확장과의 연결이 끊겼을 때' }, { id: 'status', label: '연결 상태 보기', icon: 'eye' as const, detail: 'MCP 카드에서 claude-in-chrome 서버를 확인합니다' }] : []),
+          { id: 'install', label: '확장 프로그램 설치 페이지', icon: 'externalLink' as const, detail: 'claude.ai/chrome' }
+        ]);
+        if (choice === 'on' || choice === 'off') await setOn(choice === 'on');
+        else if (choice === 'reconnect') {
+          if (state.restartPending) note('아직 켜는 중입니다. 다음 응답부터 연결됩니다.');
+          else await ctx.call('chat/mcp', { id, action: 'reconnect', server: 'claude-in-chrome' }).then(() => note('Chrome 확장에 다시 연결을 요청했습니다.'), (reason: Error) => note(`다시 연결하지 못했습니다. ${reason.message}`));
+        }
+        else if (choice === 'status') await runLocal('mcp', '');
+        else if (choice === 'install') window.open('https://claude.ai/chrome', '_blank', 'noopener');
+        return true;
+      }
       case 'idlecompact': {
         if (agent !== 'claude') { note('캐시 만료 전 압축은 Claude 채팅에서만 쓸 수 있습니다.'); return true; }
         const value = ({ on: true, off: false, auto: null } as Record<string, boolean | null>)[argument.trim().toLowerCase()];
@@ -2132,7 +2159,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // The questions before a message goes out (cold prompt cache, switched login): typed sends and a form's "바로 보내기" both ask. false = cancelled.
   async function confirmSend(message: string): Promise<boolean> {
     // Cold (or nearly) prompt cache on a filled, not-cleared context: confirm before the whole context is re-read; cancel keeps the draft.
-    const cache = view.state.cache, warning = agent === 'claude' && !busy && !queue.length && !queueSending && !message.startsWith('/') && shown.length && cache ? cacheSendWarning(cache, Date.now(), { enabled: ctx.settings.cacheSendWarn, minutes: ctx.settings.cacheSendWarnMinutes, working: false }) : undefined;
+    const cache = view.state.cache, warning = agent === 'claude' && !busy && !queue.length && !queueSending && !message.startsWith('/') && shown.length && cache ? cacheSendWarning(cache, Date.now(), { cold: ctx.settings.cacheColdWarn, enabled: ctx.settings.cacheSendWarn, minutes: ctx.settings.cacheSendWarnMinutes, working: false }) : undefined;
     if (warning?.tokens) {
       // Right when a cold cache costs something, the question also offers what avoids it next time (only while that is off for this chat).
       const offer = idleCompactOffer({ agent, tips: ctx.settings.tips && !isRemote, idleCompactOn: view.state.idleCompact?.on });
@@ -2280,7 +2307,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const askingAgents = useMemo(() => approvalAgents(view.items, view.approvals), [view.items, view.approvals]);
   const waitingAgents = useMemo(() => new Set(askingAgents.values()), [askingAgents]);
   const shown = useMemo(() => { const from = lastIndexWhere(view.items, item => item.kind === 'divider'); return from < 0 ? view.items : view.items.slice(from + 1); }, [view.items]);
-  const tellLast = orchDock?.onLast, orchLast = useMemo(() => tellLast ? lastSaid(view.items, view.results) : null, [tellLast, view.items, view.results]);
+  // The orchestrator's dock also hands the screen its last exchange and whether the turn runs, for the stream above the composer (orchestration/hud.ts).
+  const tellLast = orchDock?.onLast, orchLast = useMemo(() => { if (!tellLast) return null; const said = lastSaid(view.items, view.results), hud = hudSaid(view.items); return said || hud ? { ...(said ?? { from: 'me' as const, text: '' }), hud, working: busy } : null; }, [tellLast, view.items, view.results, busy]);
   const orchLastKey = orchLast && JSON.stringify(orchLast);
   useEffect(() => { tellLast?.(orchLast); }, [tellLast, orchLastKey]);
   const turns = useMemo(() => turnsOf(shown, busy), [shown, busy]), lastTurn = turns.at(-1);
@@ -2521,7 +2549,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text); return notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{steerLabel(caps?.cancelSteer !== false, embed === 'orchestrator')}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
         {handable && !view.state.role && promoting && <SuggestCard projectId={ctx.projectId} chatId={id} onClose={() => setPromoting(false)} report={ctx.fail} />}
         {/* The repeat card: a command this chat ran again and again, offered as a scheduler Command (scheduler/RepeatCard.tsx). Not in a worktree: a Command runs in the project's folder. */}
-        {!embed && ctx.projectId !== 'tour' && !view.state.role && !worktreeOf(view.state) && can('sched/suggest/check') && <RepeatCard root={ctx.root} items={view.items} results={view.results} idle={!busy && view.ready} call={ctx.call} report={ctx.fail} />}
+        {!embed && ctx.settings.schedRepeatSuggest && ctx.projectId !== 'tour' && !view.state.role && !worktreeOf(view.state) && can('sched/suggest/check') && <RepeatCard root={ctx.root} items={view.items} results={view.results} idle={!busy && view.ready} call={ctx.call} report={ctx.fail} />}
         {state.error && state.status === 'idle' && !turnError && <ChatErrorAlert message={state.error} recoverable={state.recoverable} recovering={recovering} onRecover={state.recoverable ? recoverSession : undefined} />}
       </div>
     </div>

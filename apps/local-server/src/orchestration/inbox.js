@@ -7,8 +7,7 @@
 //   card by itself when a place frees up (an answer, a close, a retired runner). The asker is told its place; the user sees how many wait.
 //   More kinds of line share the list (`kind`): 'rule', an orchestrator's proposal to change the user's standing rules (rules.js; the user applies or refuses it,
 //   and applying it is what changes the rules), 'project', an orchestrator's request to use a project that is not its own (access.js; the
-//   user allows or refuses, and allowing adds the project), and 'notice', something ADE saw and the user should know (a runner changed files
-//   outside the projects or in another runner's claim, claims.js): a notice is only read and closed, nobody waits for an answer to it.
+//   user allows or refuses, and allowing adds the project), and 'notice' (no longer made: what ADE sees of a runner's files goes to the orchestrator alone, claims.js; one an older ledger holds is not listed).
 //   A task that waits for the user (`blocked_on` user_decision or user_action, ledger.js) has one card of its own, made by ADE (blockCard) in the orchestrator's
 //   name, so the answer reaches the orchestrator like any other and it goes on from there: a question with free text or choices, or an 'action' card
 //   whose only answer is "done". The card goes when the task's wait ends otherwise (withdraw).
@@ -77,8 +76,13 @@ export function options(value) {
   return list;
 }
 
+// How long the user's word to the orchestrator about a task counts as work in progress when the orchestrator never answers (its turn never ends or never comes).
+export const FOLLOW_MS = 20 * 60_000;
+
 export function createInbox({ store, host, now = Date.now, newId = randomUUID }) {
-  const open = ledger => ledger.asks.filter(ask => ask.state === 'open');
+  // When the orchestrator's last turn ended (this process): what the user said to it before that was taken up by that turn. Unknown after a start: the start counts.
+  const began = now(), turnEnded = new Map();
+  const open = ledger => ledger.asks.filter(ask => ask.state === 'open' && ask.kind !== 'notice');
   // The line: questions that wait for a place among the cards (an older ledger has none).
   const lined = ledger => ledger.asks.filter(ask => ask.state === 'queued');
   // What someone waits for an answer to (a notice is only read).
@@ -159,10 +163,26 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
     // The card is gone for the user whatever happens next: a delivery that fails now is tried again when the chat's turn ends.
     await deliver(orchId, ask).catch(() => false);
     if (ask.taskId) await Promise.resolve(host.settled?.(orchId, ask)).catch(() => {});
+    // An answer to the orchestrator's own question about a task is work for the orchestrator, the task's or not: the task is in progress until that turn ends.
+    if (ask.by === 'orchestrator' && ask.kind !== 'notice') { const task = ask.taskId ?? ask.about; if (task) await api.follow(orchId, task).catch(() => {}); }
     return {};
   }
 
   const api = {
+    // The user said something to the orchestrator about a task (an answer to its question, a word about its result): the task is in progress until the
+    // orchestrator's turn that takes it up ends. Only what the ledger knows is marked; a task that is gone is not an error.
+    async follow(orchId, taskId) {
+      const marked = await store.mutate(orchId, ledger => { const task = ledger.tasks.find(item => item.id === taskId); if (!task) return false; task.followUp = now(); return true; });
+      if (marked) host.changed();
+      return { marked };
+    },
+    // The ids of the tasks the orchestrator still has to take up what the user said about: it is working now, or has not ended a turn since.
+    async following(orchId, tasks) {
+      const marked = tasks.filter(task => task.followUp && now() - task.followUp < FOLLOW_MS);
+      if (!marked.length) return new Set();
+      const chat = await host.orchestratorChat(orchId).catch(() => null), working = Boolean(chat && BUSY.includes(chat.state().status)), ended = turnEnded.get(orchId) ?? began;
+      return new Set(marked.filter(task => working || ended < task.followUp).map(task => task.id));
+    },
     // How many cards wait: the number on the list and on the mode switch.
     async count(orchId) { const ledger = await store.ledger(orchId); return open(ledger).length + approvals(ledger).length; },
     async list(orchId) {
@@ -333,32 +353,6 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
       }
       return { ask: ask.id, note: 'The user sees the proposal as a card. Nothing changes until they apply it, and the answer arrives later as a message from the user: do not wait, poll or propose it again. Go on under the rules as they stand.' };
     },
-    // Something ADE saw about a runner (claims.js). The same thing seen again while its card is open adds to that card.
-    async notify(orchId, { by, notice }) {
-      const entry = await store.get(orchId);
-      if (!entry || entry.archivedAt) return null;
-      let fresh = false;
-      const ask = await store.mutate(orchId, ledger => {
-        const runner = ledger.runners.find(item => item.id === by);
-        if (!runner) return null;
-        const notices = open(ledger).filter(item => item.kind === 'notice'), same = notices.find(item => item.by === by && item.notice.type === notice.type && item.notice.folder === notice.folder && (item.notice.holder ?? '') === (notice.holder ?? ''));
-        if (same) {
-          const files = [...new Set([...same.notice.files, ...notice.files])];
-          same.notice = { ...same.notice, files: files.slice(0, ASKS.files), count: Math.max(files.length, same.notice.count, notice.count) };
-          return same;
-        }
-        if (notices.length >= ASKS.notices) return null; // the cards already there say enough
-        const made = { id: newId(), kind: 'notice', by, question: notice.type === 'outside' ? `changed files outside the projects: ${notice.folder}` : `changed files another runner holds: ${notice.folder}`, notice: { ...notice, files: notice.files.slice(0, ASKS.files) }, state: 'open', at: now() };
-        ledger.asks.push(made); fresh = true;
-        return { ...made, runner: runner.title };
-      });
-      if (!ask) return null;
-      if (fresh) {
-        await store.journal(orchId, { kind: 'notice', ask: ask.id, by, type: notice.type, folder: notice.folder, count: notice.count });
-        host.changed([{ kind: 'needs', orchId, title: entry.title, reason: notice.type === 'outside' ? 'outside' : 'claimed', ...(ask.runner && { runner: ask.runner }), detail: path.basename(notice.folder) }]);
-      } else host.changed();
-      return { ask: ask.id };
-    },
     async answer(orchId, askId, values) {
       const ledger = await store.ledger(orchId), ask = ledger.asks.find(item => item.id === askId);
       if (ask?.kind === 'notice') throw fault('INVALID_INPUT', '이 알림에는 답변할 수 없습니다.');
@@ -418,6 +412,8 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
           host.changed(event.phase === 'request' ? [{ kind: 'needs', ...about, reason: event.questions?.length ? 'question' : 'approval', detail: event.questions?.length ? flat(event.questions[0]?.prompt, 160) : flat(event.tool, 80) }] : []);
           return;
         }
+        // A turn that ended well took up what was said before it; one that failed did not (what was answered is delivered again when the chat is back).
+        if (!runner && ['success', 'interrupted'].includes(event.status)) { turnEnded.set(member.orchId, now()); host.changed(); }
         const by = runner ? runner.id : 'orchestrator';
         for (const ask of ledger.asks) if (ask.by === by && ask.state !== 'open' && ask.delivered === false) await deliver(member.orchId, ask).catch(() => false);
         if (!['success', 'interrupted'].includes(event.status)) host.changed([{ kind: 'failed', ...about, reason: 'error', detail: flat(event.text || event.status, 160) }]);

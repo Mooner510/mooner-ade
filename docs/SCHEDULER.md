@@ -265,9 +265,9 @@ AI 실행이 보고한 할 일을 카드로 보여 주고 버튼 하나로 착�
 
 - `id`는 영문, 숫자, `._:-` 80자까지(필수). 같은 id가 다시 보고되면 같은 Job이고 내용만 갱신합니다. 한 Command에 300개까지 두고 넘으면 최근 보고에 없는 오래된 것부터 버립니다.
 - **상태**: 신규, 진행중, 완료, 실패. ADE가 착수한 실행이 있으면 그 결과가 먼저이고, 없으면 보고의 `status` 글(완료, 진행 등)을 읽습니다. 최근 보고에 없는 카드는 흐리게 보입니다.
-- **착수**: `jobType`과 이름이 같은 Command(대소문자와 공백 차이는 무시, 보고한 Command 자신의 하위 Command를 먼저, 다음에 같은 프로젝트의 것, 없으면 전역. 보고한 Command가 부를 수 있는 Command만 후보입니다)를 실행하고 **그 task 하나만** 넘깁니다. 프롬프트와 값에는 `${vars.task}`(task 전체 JSON, `${vars.task|json:action}`처럼 읽음), `${vars.task_id}`, `task_title`, `task_action`, `task_due`, `task_priority`, `task_type`, `task_status`가 들어가고, 셸에는 `ADE_VAR_TASK`와 `ADE_JOB_ID` 등이 환경 변수로 갑니다. 시작한 실행에는 `job`(`{ commandId, taskId }`)과 메모 `Job <id>`가 붙습니다.
+- **착수**: `jobType`과 이름이 같은 Command(대소문자와 공백 차이는 무시, 보고한 Command 자신의 하위 Command를 먼저, 워크플로 화면에서는 그 워크플로의 하위 Command를 그다음에, 다음에 같은 프로젝트의 것, 없으면 전역. 보고한 Command가 부를 수 있는 Command와 그 워크플로 안의 Command만 후보입니다)를 실행하고 **그 task 하나만** 넘깁니다. 프롬프트와 값에는 `${vars.task}`(task 전체 JSON, `${vars.task|json:action}`처럼 읽음), `${vars.task_id}`, `task_title`, `task_action`, `task_due`, `task_priority`, `task_type`, `task_status`가 들어가고, 셸에는 `ADE_VAR_TASK`와 `ADE_JOB_ID` 등이 환경 변수로 갑니다. 시작한 실행에는 `job`(`{ commandId, taskId }`)과 메모 `Job <id>`가 붙습니다.
 - **중복 방지(멱등)**: 그 Command가 이미 그 task로 실행 중이거나 성공한 Job은 다시 착수하지 않습니다(`force`로만). 아직 끝나지 않은 `blockedBy` Job이 있어도 착수하지 않습니다.
-- **어디서 보나**: 보고한 Command의 화면에 Job 칸이 생깁니다. 워크플로 화면에는 그 단계들이 보고한 Job이 모입니다. `jobType`과 같은 이름의 Command가 없으면 카드가 그렇게 알려 줍니다(처리 Command를 보고한 Command의 하위 Command로 두면 그 안에서 먼저 찾습니다).
+- **어디서 보나**: 보고한 Command의 화면에 Job 칸이 생깁니다. 워크플로 화면에는 그 단계들이 보고한 Job이 모입니다. `jobType`과 같은 이름의 Command가 없으면 카드가 그렇게 알려 줍니다(처리 Command를 보고한 Command의 하위 Command로 두면 그 안에서 먼저 찾고, 단계가 보고한 Job이면 워크플로의 하위 Command로 둬도 찾습니다).
 - 요청은 `sched/jobs`, `sched/job/start`, MCP는 `sched_jobs`, `sched_job_start`입니다.
 
 ## 이어 쓰는 채팅과 AI 채팅 옵션
@@ -416,6 +416,7 @@ Command 페이지의 "버튼 위치"에서 버튼을 놓을 자리를 고릅니�
 - **세지 않는 것**: 둘러보는 명령(`cat`, `ls`, `grep` 등), 프로젝트 밖을 바꾸거나 네트워크를 쓰는 명령(`git`, `gh`, `curl`, `ssh`, `docker`, `npx` 등, 패키지 관리자의 install, add, publish), `rm -r`, 비밀값처럼 보이는 단어(token, secret, password, api key)가 든 명령.
 - **카드**: 턴이 끝났을 때만 보입니다. 이름(기본은 짧게 줄인 명령)을 고칠 수 있고 [닫기] [다시 묻지 않기] [등록]이 있습니다. 등록하면 그 프로젝트 범위의 셸 Command(만든 사람은 사용자)가 생깁니다. 닫기는 그 채팅을 보는 동안만, 다시 묻지 않기는 그 프로젝트에서 그 명령에 대해 계속 유지됩니다(`state.json`의 `dismissed`).
 - **서버 요청**: `sched/suggest/check { root, commands }`는 그 프로젝트에 이미 같은 명령의 Command가 있거나 다시 묻지 않기로 한 것을 빼고 돌려줍니다. 여러 줄 스크립트는 줄마다 비교합니다. `sched/suggest/dismiss { root, command }`. 창과 원격 창만 쓰고, 원격 창은 원격 접속 플러그인의 허용 목록에 들어가야 보입니다.
+- 설정 › 스케줄러 › 제안의 "반복 명령 등록 제안"(`schedRepeatSuggest`)이 켜져 있을 때만 보입니다. 기본은 꺼짐입니다.
 - worktree에서 도는 채팅, 오케스트레이터와 러너, 둘러보기에는 띄우지 않습니다. Command는 프로젝트 폴더에서 돌기 때문입니다.
 
 ### 에이전트가 스스로 등록하는 경우

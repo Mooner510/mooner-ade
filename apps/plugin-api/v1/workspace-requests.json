@@ -38,6 +38,7 @@
     "chat/open": "id agent path defaults auth account show background model effort since slim outline encoding",
     "chat/peers": "scope",
     "chat/plan-flow": "id autoPlan planHandoff",
+    "chat/chrome": "id chrome",
     "chat/plan-handoff": "id requestId",
     "chat/rename": "id title",
     "chat/rewind-preview": "id uuid",

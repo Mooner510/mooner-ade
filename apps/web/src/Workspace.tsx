@@ -428,8 +428,8 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   // Like a link, only the visible project answers a click.
   const askOpen = async (target: OpenTarget) => {
     // A remote device cannot see this computer's screen: its editors, browser, default program and file manager would open out of sight, so only ADE (here) and the path are offered.
-    type Resolved = { path: string; open?: { browser: boolean; program: boolean }; editor?: { file: string; folder?: string } };
-    const [{ ides, fileManager }, { path, editor, open }] = await Promise.all([
+    type Resolved = { path: string; missing?: boolean; open?: { browser: boolean; program: boolean }; editor?: { file: string; folder?: string } };
+    const [{ ides, fileManager }, { path, editor, open, missing }] = await Promise.all([
       isRemote ? { ides: [] as IdeInfo[], fileManager: '' } : ideList().catch(() => ({ ides: [] as IdeInfo[], fileManager: '파일 관리자' })),
       // A device paired for viewing may not ask the PC to find the file (`ide/resolve`): the menu then only offers the path.
       can('ide/resolve') ? call<Resolved>('ide/resolve', { path: target.path, chatId: target.chatId, editor: !target.folder })
@@ -437,6 +437,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     ]);
     const inAde = editor?.file && !readOnly && can('files/read') && (!editor.folder || !isRemote) ? editor : undefined;
     const last = lastIde(), where = target.line ? `${path}:${target.line}` : path, kind = target.folder ? '폴더를' : '파일을';
+    if (missing) { if (await pick(`알 수 없는 ${target.folder ? '폴더' : '파일'}이에요. 이 경로에 없습니다.\n${path}`, [{ id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]) === 'copy') copyText(path); return; }
     const choice = await pick(`${kind} 열까요?
 ${where}`, [
       ...(inAde ? [{ id: 'ade', label: 'ADE에서 열기', icon: 'fileOpen' as const, divider: true }] : []),
