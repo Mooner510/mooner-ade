@@ -1,6 +1,7 @@
 // The orchestration mode's settings (docs/ORCHESTRATOR.md). Two layers: the app-wide defaults in the app settings (`settings.orchestration`, locked:
 // an agent cannot change what an orchestrator and its runners may do), and each orchestrator's own choices (`o/<id>/config.json`, store.js), which
 // override the defaults where they say something.
+import fs from 'node:fs';
 import path from 'node:path';
 import { DONE_POLICIES, finishPolicy } from '../orchestrator.js';
 import { groupLimit } from './limits.js';
@@ -67,6 +68,18 @@ const runnerModel = (value, fallback, picked) => {
   return { claude: !picked && legacy ? { ...fallback.claude } : claude, codex: one(input.codex, fallback.codex) };
 };
 // A command is one line of the user's own text: no control characters, so it cannot be more than the command it shows.
+// What an agent may put into the knowledge store setting (ade_settings_set `orchestration.knowledge`): an existing absolute folder, and a command with no shell
+// chaining, redirection or substitution. A person can type any command in Settings; this is the narrower door for an agent. Null when it does not qualify.
+export function agentKnowledge(value) {
+  const input = object(value);
+  if (!input || Object.keys(input).some(key => key !== 'folder' && key !== 'command')) return null;
+  const clean = knowledge(input);
+  if (typeof input.folder === 'string' && input.folder !== '' && !clean.folder) return null;
+  if (typeof input.command === 'string' && input.command.trim() !== clean.command) return null;
+  if (/[;&|<>`]|\$\(/.test(clean.command)) return null;
+  if (clean.folder) { try { if (!fs.statSync(clean.folder).isDirectory()) return null; } catch { return null; } }
+  return clean;
+}
 const knowledge = value => {
   const input = object(value) ?? {}, command = typeof input.command === 'string' ? input.command.trim() : '';
   return { folder: folder(input.folder) ?? '', command: command.length <= 300 && !/[\u0000-\u001f\u007f]/.test(command) ? command : '' };
