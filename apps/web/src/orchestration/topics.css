@@ -357,3 +357,11 @@ button.tp-gc { cursor: pointer; } button.tp-gc:hover, button.tp-gc[aria-expanded
 .wk-seatbox { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
 .wk-seatbox h4 { margin: 0; font-size: 13px; color: var(--muted); }
 .wk-seatrow { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; font-size: 13.5px; }
+.wk-ex { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border: 1px dashed var(--border-strong); border-radius: 10px; font-size: 13px; color: var(--muted); }
+.wk-ex b { color: var(--fg); font-weight: 600; }
+.wk-ex .wk-why { flex-basis: 100%; font-size: 12.5px; }
+.tp-vhead + .wk-seatbox, .wk-seatbox + .tp-lede { margin-top: 4px; }
+/* Narrow: a result line keeps its words readable; the time goes under it rather than squeezing the text to a letter a line. */
+.wk-log-r { flex-wrap: wrap; row-gap: 2px; }
+.wk-log-r b { flex: 1 1 12em; }
+.wk-sec { min-width: 0; }

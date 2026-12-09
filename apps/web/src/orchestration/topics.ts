@@ -19,7 +19,9 @@ export type SubState = 'ask' | 'problem' | 'work' | 'wait' | 'done';
 export const SUB_LABEL: Record<SubState, string> = { ask: '내 결정', problem: '문제', work: '진행 중', wait: '대기', done: '끝남' };
 export const SUB_ORDER: SubState[] = ['ask', 'problem', 'work', 'wait', 'done'];
 // One line of a topic's work: a task of the ledger, or a runner that has no task.
-export type Sub = { key: string; task?: OrchTask; title: string; state: SubState; runners: BoardRunner[]; cost: number; line?: string; at: number };
+export type Sub = { key: string; task?: OrchTask; title: string; state: SubState; runners: BoardRunner[]; cost: number; line?: string; at: number;
+  // What each runner that worked on it spent (archived ones too), so a piece of work counts a runner once however many of its tasks it did.
+  spent?: [string, number][] };
 export type Topic = {
   id: string; title: string; record?: TopicRecord; subs: Sub[]; counts: Record<SubState, number>; asks: number; problems: number;
   fresh: OrchTask[]; cost: number; rank: number; at: number;
@@ -61,6 +63,8 @@ export type BuildOptions = {
   // When the user last looked at each topic's results (a topic never opened counts from `base`), and the results the user said they checked one by one.
   seen?: Readonly<Record<string, number>>; base?: number; acked?: ReadonlySet<string>; reopened?: ReadonlySet<string>;
 };
+// What a piece of work cost: each runner once (one runner goes on through the tasks of the same work, so summing per task counted it again).
+const costOf = (subs: Sub[]) => [...new Map(subs.flatMap(sub => sub.spent ?? [])).values()].reduce((sum, cost) => sum + cost, 0);
 export function buildTopics(board: Board | null, records: TopicRecord[] = [], options: BuildOptions = {}): Topic[] {
   if (!board) return [];
   const byRunner = new Map(board.runners.map(runner => [runner.id, runner])), asks = options.asks ?? new Map<string, number>(), seen = options.seen ?? {}, base = options.base ?? 0, acked = options.acked ?? new Set<string>(), reopened = options.reopened ?? new Set<string>();
@@ -73,13 +77,13 @@ export function buildTopics(board: Board | null, records: TopicRecord[] = [], op
     const live = task.runnerIds.map(runnerId => byRunner.get(runnerId)).filter((runner): runner is BoardRunner => Boolean(runner));
     const state = subState(task, runners, live.reduce((sum, runner) => sum + (asks.get(runner.id) ?? 0), 0));
     const last = runners.map(runner => runner.asked ?? runner.report?.summary ?? runner.lastLine).find(Boolean) ?? task.summary;
-    group(id, recordOf.get(id)?.title ?? task.title).subs.push({ key: task.id, task, title: task.title, state, runners, cost: live.reduce((sum, runner) => sum + runner.costUsd, 0), line: last, at: task.updatedAt });
+    group(id, recordOf.get(id)?.title ?? task.title).subs.push({ key: task.id, task, title: task.title, state, runners, cost: live.reduce((sum, runner) => sum + runner.costUsd, 0), spent: live.map(runner => [runner.id, runner.costUsd]), line: last, at: task.updatedAt });
   }
   // A runner on no task that is still around, or still has something to say, is a piece of work of its own: a topic card like any other.
   const closedIds = new Set(board.tasks.filter(task => !OPEN.includes(task.status)).flatMap(task => task.runnerIds));
   for (const runner of board.runners) {
     if (runner.state === 'archived' || placed.has(runner.id) || (closedIds.has(runner.id) && runner.status !== 'working' && !asking(runner))) continue;
-    group(`r:${runner.id}`, runner.title).subs.push({ key: `r:${runner.id}`, title: runner.title, state: subState(undefined, [runner], asks.get(runner.id) ?? 0), runners: [runner], cost: runner.costUsd, line: runner.asked ?? runner.report?.summary ?? runner.lastLine, at: runner.lastTurnAt ?? runner.startedAt });
+    group(`r:${runner.id}`, runner.title).subs.push({ key: `r:${runner.id}`, title: runner.title, state: subState(undefined, [runner], asks.get(runner.id) ?? 0), runners: [runner], cost: runner.costUsd, spent: [[runner.id, runner.costUsd]], line: runner.asked ?? runner.report?.summary ?? runner.lastLine, at: runner.lastTurnAt ?? runner.startedAt });
   }
   for (const record of records) if (!groups.has(record.id)) group(record.id, record.title);
   const out = [...groups.values()].map<Topic>(raw => {
@@ -87,7 +91,7 @@ export function buildTopics(board: Board | null, records: TopicRecord[] = [], op
     const counts = Object.fromEntries(SUB_ORDER.map(state => [state, subs.filter(sub => sub.state === state).length])) as Record<SubState, number>;
     const since = seen[raw.id] ?? base, fresh = subs.flatMap(sub => sub.task && sub.task.status === 'done' && ((sub.task.closedAt ?? sub.task.updatedAt) > since || reopened.has(sub.task.id)) && !acked.has(sub.task.id) ? [sub.task] : []);
     const rank = counts.ask ? 0 : counts.problem ? 1 : fresh.length ? 2 : counts.work ? 3 : counts.wait ? 4 : 5;
-    return { id: raw.id, title: raw.title, record, subs, counts, asks: counts.ask, problems: counts.problem, fresh, cost: subs.reduce((sum, sub) => sum + sub.cost, 0), rank, at: Math.max(0, ...subs.map(sub => sub.at), record?.updatedAt ?? 0), turns: [] };
+    return { id: raw.id, title: raw.title, record, subs, counts, asks: counts.ask, problems: counts.problem, fresh, cost: costOf(subs), rank, at: Math.max(0, ...subs.map(sub => sub.at), record?.updatedAt ?? 0), turns: [] };
   });
   // What waits on the user first, then trouble, then what is new, then what is running; inside a rank, the latest first.
   return out.sort((a, b) => a.rank - b.rank || b.at - a.at);

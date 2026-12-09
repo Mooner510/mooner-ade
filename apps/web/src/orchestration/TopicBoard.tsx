@@ -11,7 +11,7 @@ import { money } from './Board';
 import type { InboxApi } from './Inbox';
 import { TurnCard, TurnList } from './Decisions';
 import { QueueList, SpendStops } from './QueueList';
-import { Now, ResultLog, SeatChip, StepSection, TopicChips, TopicMark, WorkBar } from './TopicParts';
+import { Now, ResultLog, SeatChip, StepSection, SwapNote, TopicChips, TopicMark, WorkBar } from './TopicParts';
 import type { LaterApi, useSeen } from './topics-data';
 import { isTidy, resultsOf, seatOf, stepsOf, workAt, type Topic, type Turn } from './topics';
 import { retryBoard, type Board, type Orchestrator } from './store';
@@ -35,8 +35,9 @@ const TopicCard = memo(function TopicCard({ topic, open, fallback, pri, onOpenTu
     </header>
     <div className="tp-bb">
       <Now topic={topic} line={now} />
+      <SwapNote runner={seat} />
       <TurnList {...deck} turns={topic.turns} open={open} fallback={fallback} pri={pri} onOpen={onOpenTurn} />
-      {(at.total > 0 || results.length > 0) && <div className="tp-subs"><WorkBar done={at.done} total={at.total} results={results.length} fresh={topic.fresh.length} open={subs} onClick={() => setSubs(value => !value)} />
+      {(at.total > 0 || results.length > 0) && <div className="tp-subs"><WorkBar done={at.now?.at ?? at.done} total={at.total} results={results.length} fresh={topic.fresh.length} open={subs} onClick={() => setSubs(value => !value)} />
         {subs && <div className="wk-open"><StepSection steps={steps} /><ResultLog results={checked} render={(result, fold) => <TurnCard {...deck} turn={{ key: `h:${result.key}`, t: 'review', topicId: topic.id, task: result.task, later: false, done: true, past: result.past, ...(result.asked && { asked: result.asked }) }} pri={false} onFold={fold} />} /></div>}</div>}
     </div>
   </section>;

@@ -214,3 +214,12 @@ test('one piece of work: its tasks read as one list of steps (added ones say whe
   assert.equal(results[1].task.results, undefined, 'an earlier result does not carry the list again');
   assert.equal(seatOf(topic).id, 'r2');
 });
+
+test('a piece of work counts the cost of a runner once, however many of its tasks the runner did', () => {
+  const runner = { id: 'r1', title: 'r1', task: '', state: 'live', status: 'idle', agent: 'claude', model: 'm', effort: 'low', projectId: 'p', chatId: 'r1', root: '/r', cwd: '/r', turns: 1, costUsd: 10, startedAt: 1 };
+  const task = (id, status) => ({ id, title: id, status, steps: [], runnerIds: ['r1'], reportIds: [], createdAt: 1, updatedAt: 1, topicId: 't1' });
+  const board = { id: 'o', rev: 1, tasks: [task('a', 'done'), task('b', 'active')], runners: [runner], reports: [], decisions: [], projects: [], claims: [], stops: [], queue: [] };
+  const [topic] = buildTopics(board, [{ id: 't1', title: '일', version: 1, understanding: '' }]);
+  assert.equal(topic.subs.length, 2);
+  assert.equal(topic.cost, 10);
+});

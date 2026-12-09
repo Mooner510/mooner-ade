@@ -95,10 +95,12 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
       {topic.cost > 0 && <span className="tp-costwrap"><button type="button" className="tp-gc tp-gcr" aria-expanded={costOpen} aria-haspopup="dialog" onClick={() => setCostOpen(value => !value)}><span>비용</span> <b>{money(topic.cost)}</b><Icon name="chevronDown" size={12} /></button>
         {costOpen && <div className="tp-pop" role="dialog" aria-label={`${topic.title} 비용`}><table><tbody>{costs.map(sub => <tr key={sub.key}><th scope="row">{sub.title}{sub.runners[0]?.model && <small> {sub.runners[0].model}</small>}</th><td>{money(sub.cost)}</td></tr>)}<tr className="tot"><th scope="row">합계</th><td>{money(topic.cost)}</td></tr></tbody></table></div>}</span>}
     </header>
+    {/* The runner on the work, above the tabs (the mockup): one at a time; a new session of it keeps the same runner, folder and branch. */}
+    {seat && <div className="wk-seatbox" aria-label="맡은 러너"><h4>맡은 러너</h4><div className="wk-seatrow"><SeatChip runner={seat} /><span>{[seat.project ?? seat.title, seat.worktree && '워크트리'].filter(Boolean).join(' · ')}</span><span className="orch-runner-facts"><span>{seat.turns}턴</span>{seat.costUsd > 0 && <span>{money(seat.costUsd)}</span>}{seat.contextTokens !== undefined && <span>컨텍스트 {Math.round(seat.contextTokens / 1000)}k</span>}{!!seat.compactions && <span>요약 {seat.compactions}회</span>}{!!seat.swaps && <span>대화 교체 {seat.swaps}회</span>}</span><button type="button" className="tp-btn ghost" onClick={() => onRunner(seat.id)}>대화 보기</button></div></div>}
     <p className="tp-lede">{def}</p>
     <div className="tp-stat">
       <Now topic={topic} line={nowOf(topic)} />
-      {(at.total > 0 || results.length > 0) && <WorkBar done={at.done} total={at.total} results={results.length} fresh={newResults.length} open={false} onClick={() => onTab(at.total ? 'tk' : 'rs')} />}
+      {(at.total > 0 || results.length > 0) && <WorkBar done={at.now?.at ?? at.done} total={at.total} results={results.length} fresh={newResults.length} open={false} onClick={() => onTab(at.total ? 'tk' : 'rs')} />}
     </div>
     <div className="tp-tabbar"><div className="tp-tabs" role="tablist" aria-label="작업 안쪽" onKeyDown={keys}>
       {TOPIC_TABS.map(item => <button key={item.id} type="button" role="tab" data-tab={item.id} id={`tp-tab-${item.id}`} aria-selected={tab === item.id} aria-controls="tp-panel" tabIndex={tab === item.id ? 0 : -1} onClick={() => onTab(item.id)}>
@@ -113,8 +115,6 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
         {/* The order the orchestrator set (## Next of the overview). None written: it says so, no order is made up from the tasks. */}
         <section className="tp-sec" aria-label="다음에 할 일"><h3>다음에 할 일 <small>오케스트레이터가 잡은 순서예요</small></h3>
           {brief.next.length ? <ol className="tp-next">{brief.next.map((text, index) => <li key={index}><span className="tp-num">{index + 1}</span>{text}</li>)}</ol> : <p className="tp-calm">오케스트레이터가 아직 순서를 적지 않았어요.</p>}</section>
-        {/* The runner on the work (one at a time; a new session of it keeps the same runner, folder and branch) and the one list of steps. */}
-        {seat && <div className="wk-seatbox" aria-label="맡은 러너"><h4>맡은 러너</h4><div className="wk-seatrow"><SeatChip runner={seat} /><span>{seat.title}</span><span className="orch-runner-facts"><span>{seat.turns}턴</span>{seat.costUsd > 0 && <span>{money(seat.costUsd)}</span>}{seat.contextTokens !== undefined && <span>컨텍스트 {Math.round(seat.contextTokens / 1000)}k</span>}{!!seat.compactions && <span>요약 {seat.compactions}회</span>}</span><button type="button" className="tp-btn ghost" onClick={() => onRunner(seat.id)}>대화 보기</button></div></div>}
         {steps.length ? <StepSection steps={steps} /> : <p className="tp-calm">단계가 아직 없어요.</p>}
       </div>}
       {tab === 'rs' && <div className="tp-col">
