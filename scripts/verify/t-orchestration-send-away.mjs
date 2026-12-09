@@ -73,6 +73,7 @@ try {
       ask(A4, '할 일 하나: 로그인해 주세요', 6, { kind: 'action', options: [] }), ask(A5, '질문 다섯: 실패해 볼 것', 5), ask(A6, '질문 여섯: 글로 실패해 볼 것', 4, { options: [] })],
     tasks: [task(T1, '결정을 기다리는 일', 'active', 'mix', { steps: steps('doing'), updatedAt: now - 5 * M }), result(T2, '결과 하나', 'only', 2 * H), result(T3, '결과 둘', 'only', 3 * H), result(T4, '결과 셋', 'only', 4 * H)],
     runners: [] }));
+  writeFileSync(join(dir, 'seen.json'), JSON.stringify({ since: now - 6 * H, reports: {}, tasks: {} })); // the server keeps what the user has seen (#552)
   restart();
   const board = await until(async () => { const b = await call('orch/board', { id: orchId }); return b.tasks?.length === 4 ? b : null; }, 60000);
   check('S0 the server reads the seeded board back', Boolean(board));
@@ -98,7 +99,7 @@ try {
   await set({ delay: 5000 });
   await openCard('질문 셋'); await sleep(300);
   await type('답 쓰기', '이렇게 해 주세요');
-  await press('이 답으로 보내기'); await sleep(150);
+  await press('보내기'); await sleep(150);
   check('B1 the card is gone at once after the words are sent', await onScreen('질문 셋'), false);
   const watchB = churn(4200), seenB = await present('질문 셋', 4200); await watchB;
   check('B2 it does not come back while the answer is on its way and the board changes', flickered(seenB), false);
@@ -117,7 +118,7 @@ try {
   await set({ delay: 0, fail: true });
   await openCard('질문 여섯'); await sleep(300);
   await type('답 쓰기', '실패해도 남아야 하는 글');
-  await press('이 답으로 보내기');
+  await press('보내기');
   await until(() => c.ev(`return window.__sa.answers.length > 0`), 3000); await sleep(800);
   check('D1 a failed answer brings the card back', await onScreen('질문 여섯'), true);
   await openCard('질문 여섯'); await sleep(300);
@@ -130,7 +131,7 @@ try {
   await set({ fail: false });
 
   // ---- E. a word about a new result ----
-  const newResults = () => c.ev(`return [...document.querySelectorAll('.tp-board .tp-qlist > *')].filter(el => el.dataset.t === 'review' && !el.dataset.done).map(el => el.textContent)`);
+  const newResults = () => c.ev(`return [...document.querySelectorAll('.tp-board .tp-qcard[data-t=review]')].filter(el => !el.dataset.done).map(el => el.textContent)`);
   await set({ refuse: false });
   await openCard('결과 하나'); await sleep(300);
   check('E0 a new result opens in place', await openedCard('결과 하나'), true);

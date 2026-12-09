@@ -68,9 +68,11 @@ const compactArg = (value, agent) => {
 // The token counts when any is above zero (a chat that was just opened reports zeros, which must not hide what the ledger kept).
 const usedTokens = tokens => tokens && Object.values(tokens).some(value => value > 0) ? tokens : undefined;
 const compactAt = (runner, state) => state?.autoCompact?.window ?? (runner.agent === 'codex' && runner.compactWindow > 0 && (!state?.contextWindow || runner.compactWindow < state.contextWindow) ? runner.compactWindow : undefined);
+// How often a runner's conversation was started anew, the last time, and the last few (the board's runner box on the task view lists them).
+const swapView = runner => runner?.swaps?.count ? { swaps: runner.swaps.count, lastSwap: { at: runner.swaps.at, ...(runner.swaps.tokens && { tokens: runner.swaps.tokens }) }, ...(runner.swaps.log?.length && { swapLog: runner.swaps.log }) } : {};
 // What an orchestrator reads about a runner's compacting: its window, whether it is compacted while idle, and the last compaction.
 const compactView = runner => ({ ...(runner?.compactWindow !== undefined && { compactWindow: runner.compactWindow === 0 ? 'off' : runner.compactWindow }), ...(typeof runner?.idleCompact === 'boolean' && { idleCompact: runner.idleCompact }),
-  ...(runner?.compactions?.length && { compactions: runner.compactions.length, lastCompact: runner.compactions.at(-1) }), ...(runner?.swaps?.count && { swaps: runner.swaps.count, lastSwap: { at: runner.swaps.at, ...(runner.swaps.tokens && { tokens: runner.swaps.tokens }) }, ...(runner.swaps.log?.length && { swapLog: runner.swaps.log }) }) });
+  ...(runner?.compactions?.length && { compactions: runner.compactions.length, lastCompact: runner.compactions.at(-1) }), ...swapView(runner) });
 const clip = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
 const clipEnd = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `…${flat.slice(1 - max)}` : flat; };
 const str = (value, name, max) => { if (typeof value !== 'string' || !value.trim() || value.length > max) throw fault('INVALID_INPUT', `"${name}" must be text of 1 to ${max} characters.`); return value.trim(); };
@@ -855,7 +857,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
           ...(runner.report && { report: { status: runner.report.status, summary: runner.report.summary, at: runner.report.at } }),
           // `compactAt`: where its context is compacted by itself, when that is below the model's own window (Claude says so itself; a codex window is taken as set).
           ...(runner.compactWindow !== undefined && { compactWindow: runner.compactWindow }), ...(compactAt(runner, state) && { compactAt: compactAt(runner, state) }),
-          ...(runner.compactions?.length && { compactions: runner.compactions.length, lastCompact: runner.compactions.at(-1) }) };
+          ...(runner.compactions?.length && { compactions: runner.compactions.length, lastCompact: runner.compactions.at(-1) }), ...swapView(runner) };
       });
     },
     // The window reads a runner's conversation (RunnerDrawer.tsx): the runner's project must be open here for a chat pane to ask for the chat.

@@ -8,7 +8,7 @@ import { modelFamily } from '../chat-model';
 import { ModelTag, money, runnerMark } from './Board';
 import { Dot, say, type DotKind } from './Decisions';
 import { PurgeButton } from './Closed';
-import { markOf, roundOf, stepAt, stepWords, stepsOf, workAt, type Sub, type SubState, type Topic, type WorkResult, type WorkStep } from './topics';
+import { markOf, plainWait, roundOf, stepAt, stepWords, stepsOf, workAt, type Sub, type SubState, type Topic, type WorkResult, type WorkStep } from './topics';
 import type { BlockedOn, BoardRunner, OrchTask, Orchestrator } from './store';
 
 // The soft colour of a piece of the screen is its AI agent's colour and its model's colour blended (topics.css `[data-pa]`, `[data-pm]`): the orchestrator's
@@ -151,9 +151,9 @@ export const TaskGroups = memo(function TaskGroups({ orch, topic, detail, onTask
 // ---- one piece of work (작업 한 층): the runner on it, its one list of steps, its results in time order ----
 const SEAT_WORD: Record<string, string> = { working: '일하는 중', attention: '내 답을 기다려요', error: '멈춤' };
 // The runner on the work, in the card's head: agent, model and effort, how it stands, and how many times ADE started its conversation anew (runners.js thinRunners).
-export function SeatChip({ runner }: { runner: BoardRunner }) {
-  // A runner that reported it failed or stopped is 멈춤 whatever its chat does now (it waits idle after the report).
-  const stopped = runner.report && runner.report.status !== 'done' && runner.status !== 'working', s0 = runner.state === 'parked' ? 'parked' : stopped ? 'error' : runner.status;
+export function SeatChip({ runner, task }: { runner: BoardRunner; task?: OrchTask }) {
+  // A runner that reported it failed or stopped is 멈춤 whatever its chat does now (it waits idle after the report), unless its task waits for a stated reason (a rest, as runnerMark says).
+  const stopped = runner.report && runner.report.status !== 'done' && runner.status !== 'working' && !plainWait(task), s0 = runner.state === 'parked' ? 'parked' : stopped ? 'error' : runner.status;
   const word = runner.state === 'parked' ? '잠시 쉬는 중' : stopped ? '멈춤' : SEAT_WORD[runner.status] ?? '쉬는 중';
   return <span className="wk-seat" title="이 작업을 맡은 러너"><Icon name={runner.agent} size={14} /><ModelTag model={runner.model} effort={runner.effort} /><span className="wk-seat-s" data-s={s0}>{word}</span>
     {!!runner.swaps && <span className="wk-seat-x" title="같은 러너 안에서 대화를 새로 시작한 횟수 (대화가 커지거나 오래 쉬면 공용 맥락에서 이어 가요)">교체 {runner.swaps}</span>}</span>;

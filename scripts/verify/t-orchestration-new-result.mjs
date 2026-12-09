@@ -69,6 +69,7 @@ try {
       result(T3, '결과만 있는 일', 'only', 3 * H),
       result(T4, '결과만 있는 다른 일', 'only', 4 * H)],
     runners: [] }));
+  writeFileSync(join(dir, 'seen.json'), JSON.stringify({ since: now - 6 * H, reports: {}, tasks: {} })); // the server keeps what the user has seen (#552): what closed after since is new
   restart();
   const board = await until(async () => { const b = await call('orch/board', { id: orchId }); return b.tasks?.length === 4 ? b : null; }, 60000);
   check('S1 the server reads the seeded board back (4 tasks)', Boolean(board));

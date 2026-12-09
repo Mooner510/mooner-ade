@@ -14,7 +14,7 @@ import { TurnCard, TurnList, useFolds, type Folds } from './Decisions';
 import { QueueList, SpendStops } from './QueueList';
 import { Now, ResultLog, SeatChip, StepSection, SwapNote, TopicChips, TopicMark, WorkBar, topicTint } from './TopicParts';
 import type { LaterApi, useSeen } from './topics-data';
-import { isTidy, resultLine, resultsOf, roundOf, seatOf, stepsOf, workAt, type Topic, type Turn } from './topics';
+import { isTidy, resultLine, resultsOf, roundOf, seatOf, seatTask, stepsOf, workAt, type Topic, type Turn } from './topics';
 import { retryBoard, type Board, type Orchestrator } from './store';
 import { markEverythingRead, unreadCounts, useReadMap } from './report-read';
 
@@ -33,7 +33,7 @@ const TopicCard = memo(function TopicCard({ topic, folds, onOpen, ...deck }: Car
     <header className="tp-bh">
       <button type="button" className="tp-bname" onClick={() => onOpen(topic.id)} title="작업 열기"><span className="tp-bt">{topic.title}</span></button>
       <TopicChips topic={topic} />
-      <span className="wk-right">{seat && <button type="button" className="wk-seat-b" title="러너 대화 보기" onClick={() => deck.onRunner(seat.id)}><SeatChip runner={seat} /></button>}{topic.cost > 0 && <span className="tp-gc">비용 <b>{money(topic.cost)}</b></span>}</span>
+      <span className="wk-right">{seat && <button type="button" className="wk-seat-b" title="러너 대화 보기" onClick={() => deck.onRunner(seat.id)}><SeatChip runner={seat} task={seatTask(topic, seat)} /></button>}{topic.cost > 0 && <span className="tp-gc">비용 <b>{money(topic.cost)}</b></span>}</span>
     </header>
     <div className="tp-bb">
       {/* What waits on the user first (a decision, a notice, a new result); how far the work has come after it, in one line. */}
