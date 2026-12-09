@@ -61,7 +61,7 @@ export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git =
   const changed = events => changes.push(events ?? []);
   const orchChats = new Map();
   let inbox, ledger, access, notes, claims, limits, queue, blocked;
-  const runners = createRunners({ store, now: () => clock, gate: gate ?? createStartGate({ now: () => clock, config: { maxWaitMs: gateWaitMs, ttlMs: 300_000 } }), newId: () => `runner-${++ids}`.padEnd(12, '0'), setTimer: (run, ms) => { const timer = { run, ms, unref() {} }; timers.push(timer); return timer; }, clearTimer: timer => { const at = timers.indexOf(timer); if (at >= 0) timers.splice(at, 1); },
+  const runners = createRunners({ store, now: () => clock, gate: gate ?? createStartGate({ now: () => clock, config: { maxWaitMs: gateWaitMs, ttlMs: 300_000 } }), newId: () => { const n = ++ids; return n < 10 ? `runner-${n}`.padEnd(12, "0") : `runner-x${String(n).padStart(4, "0")}`; }, setTimer: (run, ms) => { const timer = { run, ms, unref() {} }; timers.push(timer); return timer; }, clearTimer: timer => { const at = timers.indexOf(timer); if (at >= 0) timers.splice(at, 1); },
     host: { settings: () => settings, project: async folder => projectAt(folder), scratch: async orchId => { const folder = path.join(data, 'scratch', orchId); await fs.mkdir(folder, { recursive: true }); return folder; }, projectById: id => projects.get(id), chat: chatAt,
       openChat: async (project, id, options) => project.chats.get(id) ?? (openReal ? openRealChat(project, id, options) : fakeChat(project, id, options)),
       closeChat: async (project, id, options) => { const chat = project.chats.get(id); project.chats.delete(id); await chat?.close(options); },
