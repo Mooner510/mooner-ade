@@ -16,6 +16,7 @@ import { Now, ResultLog, SeatChip, StepSection, SwapNote, TopicChips, TopicMark,
 import type { LaterApi, useSeen } from './topics-data';
 import { isTidy, resultLine, resultsOf, seatOf, stepsOf, workAt, type Topic, type Turn } from './topics';
 import { retryBoard, type Board, type Orchestrator } from './store';
+import { markEverythingRead, unreadCounts, useReadMap } from './report-read';
 
 const EXAMPLES = ['이 프로젝트가 어떻게 돌아가는지 설명해 줘', '버그를 찾아서 고쳐 줘: ', '테스트가 부족한 곳에 테스트를 추가해 줘', 'README를 처음 보는 사람도 알 수 있게 정리해 줘'];
 const prefill = (chatId: string, text: string) => window.dispatchEvent(new CustomEvent('ade:ui-prefill', { detail: { chatId, text, replace: true } }));
@@ -55,6 +56,19 @@ const LooseCard = memo(function LooseCard({ turns, folds, ...deck }: Deck & { tu
   </section>;
 });
 
+// The numbers of what the user has not looked at (new results, reports not read), with one button that takes them all as read without opening each. The server keeps
+// the marks, so every device and the phone lose them together.
+function UnreadBar({ board, results }: { board: Board; results: number }) {
+  useReadMap();
+  const counts = unreadCounts(board);
+  if (!counts.reports && !counts.tasks && !results) return null;
+  return <div className="tp-unread" role="status" aria-label="확인하지 않은 것">
+    {results > 0 && <span className="tp-state" data-state="fresh">새 결과 <b>{results}</b></span>}
+    {counts.reports > 0 && <span className="tp-state" data-state="reports">읽지 않은 보고서 <b>{counts.reports}</b></span>}
+    {can('orch/seen') && <button type="button" className="tp-btn ghost tp-all" title="하나씩 열지 않고 모두 읽은 것으로 해요. 모든 기기에 반영돼요" onClick={() => markEverythingRead(board.id)}>모두 읽음</button>}
+  </div>;
+}
+
 type Props = Omit<Deck, 'board'> & { board: Board | null; failure?: string; topics: Topic[]; turns: Turn[]; home: { projectId: string; chatId: string }; onOpen(id: string, tab?: string): void; report(cause: unknown): void };
 export const TopicBoard = memo(function TopicBoard({ orch, board, failure = '', topics, turns, home: _home, onOpen, report, ...deck }: Props) {
   // Everything that waits is open as a card at once (Decisions.tsx useFolds): nothing to click before reading what is asked. A card never swaps under the
@@ -69,6 +83,7 @@ export const TopicBoard = memo(function TopicBoard({ orch, board, failure = '', 
   return <div className="orch-dash tp-board" aria-label="작업">
     {!board && !failure && <p className="orch-dash-loading" role="status">보드를 불러오는 중이에요</p>}
     {failure && <div className="orch-fail" role="alert"><span>{board ? '최신 보드를 불러오지 못했어요. 지금 보이는 것은 이전 내용이에요.' : '보드를 불러오지 못했어요.'}</span><button type="button" className="secondary" onClick={() => retryBoard(orch.id)}>다시 시도</button></div>}
+    {board && <UnreadBar board={board} results={turns.filter(turn => turn.t === 'review').length} />}
     {board && (board.stops.length > 0 || board.queue.length > 0) && <div className="orch-dash-notes"><SpendStops board={board} /><QueueList board={board} report={report} /></div>}
     {empty && <div className="orch-dash-empty" role="status"><Icon name="layers" size={22} /><strong>아직 맡긴 일이 없어요</strong>
       <ol>

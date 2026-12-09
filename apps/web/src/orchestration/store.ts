@@ -192,4 +192,9 @@ export function reportLink(chatId: string, title: string | undefined, read: { re
 }
 // The board as last read, for what is drawn outside the orchestration screen (report-read.ts).
 export const boardOf = (orchId: string) => boards.get(orchId);
+// What the server answered to a mark of reports or tasks read (`orch/seen`), put into the board at once: the window need not wait for the next read of the board.
+export function setUnread(orchId: string, unread: NonNullable<Board['unread']>) {
+  const board = boards.get(orchId);
+  if (board) { boards.set(orchId, { ...board, unread }); boardChanged(); }
+}
 export const useBoardTick = () => useSyncExternalStore(listener => { boardListeners.add(listener); return () => { boardListeners.delete(listener); }; }, () => boardVersion);

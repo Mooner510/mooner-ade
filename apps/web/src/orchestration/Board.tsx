@@ -79,10 +79,10 @@ export function runnerMark(runner: BoardRunner, task?: OrchTask): { label: strin
 
 // Whether a task has reports, and whether the user has read them: a count with a dot while some are unread, a quiet count once all are read,
 // and "보고서 없음" for a task that is done with none (an open task with none shows nothing: it has not had the time to write one).
-// Read state is kept on this device only.
+// What was read is kept by the server, so every device agrees.
 export function ReportBadge({ board, task }: { board: Board | null; task: OrchTask }) {
   const read = useReadMap(), heads = board ? reportsOf(board, task) : [], unread = unreadIn(read, board?.id ?? '', heads);
-  if (heads.length) return <span className="orch-rbadge" data-unread={unread > 0 || undefined} title={unread ? `읽지 않은 보고서 ${unread}개 (전체 ${heads.length}개). 이 기기에서 읽은 기준이에요` : `보고서 ${heads.length}개를 모두 읽었어요`}>
+  if (heads.length) return <span className="orch-rbadge" data-unread={unread > 0 || undefined} title={unread ? `읽지 않은 보고서 ${unread}개 (전체 ${heads.length}개)` : `보고서 ${heads.length}개를 모두 읽었어요`}>
     <Icon name="file" size={11} />{heads.length}{unread > 0 && <i aria-label={`읽지 않음 ${unread}`} />}</span>;
   return board && missingReport(board, task) ? <span className="orch-rbadge" data-missing="" title="끝났지만 보고서를 남기지 않은 작업이에요"><Icon name="file" size={11} />보고서 없음</span> : null;
 }

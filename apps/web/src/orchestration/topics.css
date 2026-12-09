@@ -31,6 +31,9 @@
 
 /* ---- the whole view: topic cards one under the other ---- */
 .tp-board { gap: 12px; }
+.tp-unread { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 2px 2px 0; font-size: 13.5px; color: var(--muted); }
+.tp-unread b { color: var(--fg); }
+.tp-unread .tp-all { margin-left: auto; min-height: 30px; padding: 2px 12px; font-size: 13px; }
 .tp-blocks { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); align-items: start; }
 /* A wide screen uses its width: the cards go two to a row (each at least 560px) instead of one card stretched over all of it with its words on the left
    edge. Their order is unchanged, read row by row. */

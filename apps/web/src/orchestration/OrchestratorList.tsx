@@ -11,6 +11,7 @@ import { TopicMark } from './TopicParts';
 import { go, useNavFacts, useScreen } from './topic-nav';
 import { isTidy, type Topic } from './topics';
 import { orchCall, type Orchestrator, type OrchState } from './store';
+import { markEverythingRead } from './report-read';
 import { createPortal } from 'react-dom';
 
 type Props = { state: OrchState | null; selected: string; compact: boolean; onSelect(id: string): void; report(cause: unknown): void };
@@ -59,6 +60,7 @@ function RowMenu({ target, item, onRename, onConfig, onDelete, onClose, report }
     <div ref={ref} className="menu tab-menu" role="menu" aria-label="오케스트레이터 메뉴" onKeyDown={menuKeys(ref, onClose)}>
       {!item.archivedAt && entry('edit', '이름 바꾸기', onRename)}
       {!item.archivedAt && entry('settings', '설정', onConfig)}
+      {!item.archivedAt && can('orch/seen') && ((item.unread?.reports ?? 0) + (item.unread?.tasks ?? 0)) > 0 && entry('check', '모두 읽음', () => markEverythingRead(item.id))}
       {entry(item.archivedAt ? 'restore' : 'archive', item.archivedAt ? '보관 해제' : '보관', () => void orchCall('orch/update', { id: item.id, archived: !item.archivedAt }).catch(report))}
       <hr />
       {entry('trash', '삭제', onDelete)}
