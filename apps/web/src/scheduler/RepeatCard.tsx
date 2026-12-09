@@ -2,7 +2,7 @@
 // (by the AI agent or the user's `!command`). One click saves it as a shell Command of the project; "다시 묻지 않기" stops asking for it in this project.
 // It has the hand-over card's look (orchestration/SuggestCard.tsx).
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ChatView, Item } from '../chat-model';
+import { lastIndexWhere, type ChatView, type Item } from '../chat-model';
 import { Icon } from '../Icon';
 import { josa } from './josa';
 import { repeatedCommands, repeatName, repeatWhy } from './repeat';
@@ -13,7 +13,9 @@ type Props = { root: string; items: Item[]; results: ChatView['results']; idle: 
 const inside = (folder: string, root: string) => folder === root || folder.startsWith(`${root.replace(/[\\/]+$/, '')}/`);
 
 export function RepeatCard({ root, items, results, idle, call, report }: Props) {
-  const repeats = useMemo(() => repeatedCommands(items, results), [items, results]);
+  // After /clear the old thread stays above a divider but is no longer this chat: only what came after the last divider counts, so a cleared chat shows no card.
+  const repeats = useMemo(() => repeatedCommands(items.slice(lastIndexWhere(items, item => item.kind === 'divider') + 1), results), [items, results]);
+  const cleared = items.filter(item => item.kind === 'divider').length;
   const asked = repeats.map(item => item.command).join('\n');
   // Of the repeated commands, those the server says are neither saved nor dismissed. Asked again only when the list itself changes, after a turn.
   const [open, setOpen] = useState<string[]>([]), [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
@@ -26,6 +28,7 @@ export function RepeatCard({ root, items, results, idle, call, report }: Props) 
   }, [idle, asked, root]);
   const shown = repeats.find(item => open.includes(item.command) && !closed.has(item.command));
   useEffect(() => { setName(shown ? repeatName(shown.command) : ''); }, [shown?.command]);
+  useEffect(() => { setSaved(''); }, [cleared]); // the "saved" line belongs to the thread it was made in
   const card = useRef<HTMLElement>(null);
   useEffect(() => { if (shown && idle) card.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [shown?.command, idle]);
   if (saved) return <section ref={card} className="orch-suggest sched-repeat-done" aria-label="스케줄러에 등록함">

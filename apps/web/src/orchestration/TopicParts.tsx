@@ -1,0 +1,101 @@
+// The small pieces the topic screens share (7차 시안): a state as a shape + a color + a word (never a color alone), the chips that say what a topic needs,
+// the one line that counts a topic's work, and the work itself grouped by state (problem, in progress, waiting, done). No order is shown: the lines are
+// told apart by state, and a waiting one says why it waits. Each line names the runner doing it (agent, model, effort, how it stands, its own subagents)
+// with a quiet way to read the runner's conversation: not in the 시안, added because the user asked to see the runners.
+import { memo, useState } from 'react';
+import { Icon } from '../Icon';
+import { ModelTag, money } from './Board';
+import { Dot, say } from './Decisions';
+import { markOf, type Sub, type SubState, type Topic } from './topics';
+import type { BoardRunner, Orchestrator } from './store';
+
+const WORD: Record<SubState, string> = { ask: '내 결정', problem: '문제', work: '진행 중', wait: '대기', done: '끝남' };
+const DOTS: Record<SubState, 'ask' | 'problem' | 'work' | 'wait' | 'done'> = { ask: 'ask', problem: 'problem', work: 'work', wait: 'wait', done: 'done' };
+export const StateWord = ({ state, count }: { state: SubState; count?: number }) => <span className="tp-state" data-state={state}><Dot kind={DOTS[state]} size={14} />{WORD[state]}{count !== undefined && <b>{count}</b>}</span>;
+
+// What a topic needs from the user and what is going on, in the order of urgency; a topic with nothing left says so.
+export function TopicChips({ topic }: { topic: Topic }) {
+  const bits = [
+    topic.asks > 0 && <span key="a" className="tp-state" data-state="ask"><Dot kind="ask" size={14} />내 결정 <b>{topic.asks}</b></span>,
+    topic.problems > 0 && <span key="p" className="tp-state" data-state="problem"><Dot kind="problem" size={14} />문제 <b>{topic.problems}</b></span>,
+    topic.fresh.length > 0 && <span key="f" className="tp-state" data-state="fresh"><Dot kind="done" size={14} />새 결과 <b>{topic.fresh.length}</b></span>,
+    topic.counts.work > 0 && <span key="w" className="tp-state" data-state="work"><Dot kind="work" size={14} />진행 중 <b>{topic.counts.work}</b></span>
+  ].filter(Boolean);
+  // Nothing at work and nothing for the user: 모두 끝남 only when it is so; work that waits its turn says so in the words of the work's summary.
+  const waits = topic.counts.wait + (topic.asks ? 0 : topic.counts.ask);
+  return <span className="tp-chips">{bits.length ? bits : waits ? <StateWord state="wait" count={waits} /> : <span className="tp-state" data-state="done"><Dot kind="done" size={14} />모두 끝남</span>}</span>;
+}
+
+export const TopicMark = ({ topic, size }: { topic: Topic; size?: 'lg' }) => <span className="tp-mark" data-size={size} aria-hidden="true">{markOf(topic.title)}</span>;
+
+// The one line that counts a topic's work: problems, in progress, waiting (a decision counts as waiting), done. A button: it opens the list or its tab.
+export function SubSum({ topic, open, onClick, link }: { topic: Topic; open?: boolean; onClick(): void; link?: boolean }) {
+  const c = topic.counts, waiting = c.wait + c.ask, total = topic.subs.length;
+  const bits: [SubState, number][] = c.done === total ? [] : ([['problem', c.problem], ['work', c.work], ['wait', waiting], ['done', c.done]] as [SubState, number][]).filter(([, count]) => count > 0);
+  return <button type="button" className="tp-subsum" aria-expanded={link ? undefined : open} aria-label={link ? '작업 목록 보기' : undefined} onClick={onClick}>
+    <span className="tp-subsum-k">하위 작업 <b>{total}</b></span>
+    {c.done === total ? <span className="tp-state" data-state="done"><Dot kind="done" size={14} />모두 끝남</span> : bits.map(([state, count]) => <StateWord key={state} state={state} count={count} />)}
+    <Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} />
+  </button>;
+}
+
+const STATUS: Record<string, string> = { working: '일하는 중', attention: '내 답을 기다려요', idle: '쉬는 중', error: '오류', closed: '닫힘' };
+const runnerState = (runner: BoardRunner) => runner.state === 'parked' ? '잠시 쉬는 중' : runner.state === 'archived' ? '끝남' : STATUS[runner.status] ?? runner.status;
+// The runner doing a line of work: its agent, model and effort, how it stands, its subagents at work, and its conversation one quiet click away.
+export function RunnerLine({ runner, onRunner }: { runner: BoardRunner; onRunner(id: string): void }) {
+  return <span className="tp-runner" data-agent={runner.agent}>
+    <Icon name={runner.agent} size={12} /><span className="tp-runner-t">{runner.title}</span><ModelTag model={runner.model} effort={runner.effort} />
+    <span className="tp-runner-s" data-status={runner.status}>{runnerState(runner)}</span>
+    {!!runner.subagents && <span className="tp-runner-sub" title="이 러너가 띄운 하위 에이전트">하위 에이전트 {runner.subagents}</span>}
+    <button type="button" className="tp-runner-open" onClick={event => { event.stopPropagation(); onRunner(runner.id); }} title="이 러너의 대화 보기">대화</button>
+  </span>;
+}
+
+const whyOf = (sub: Sub) => sub.state === 'ask' ? '내 결정을 기다려요' : sub.state === 'wait' ? sub.task?.blockedOn?.what ?? sub.line ?? '' : sub.line ?? sub.task?.summary ?? '';
+const facts = (sub: Sub) => {
+  const runner = sub.runners[0];
+  return <dl className="tp-facts">
+    {runner && <div><dt>모델 · 추론</dt><dd>{runner.model ?? '기본'} · {runner.effort ?? '기본'}</dd></div>}
+    {runner && <div><dt>턴</dt><dd>{runner.turns}턴</dd></div>}
+    <div><dt>이 일의 비용</dt><dd>{money(sub.cost)}</dd></div>
+  </dl>;
+};
+
+// One line of work. `detail`: the topic's 작업 tab, where a line opens in place to say more.
+export const TaskRow = memo(function TaskRow({ orch, sub, detail, onTask, onRunner }: { orch: Orchestrator; sub: Sub; detail?: boolean; onTask(id: string): void; onRunner(id: string): void }) {
+  const [open, setOpen] = useState(false), why = whyOf(sub), live = sub.runners.filter(runner => runner.state !== 'archived' || sub.state !== 'done');
+  const main = <span className="tp-j-main"><b className="tp-j-name">{sub.title}</b>{why && <span className="tp-j-now">{why}</span>}</span>;
+  const runners = live.length > 0 && <span className="tp-runners">{live.map(runner => <RunnerLine key={runner.id} runner={runner} onRunner={onRunner} />)}</span>;
+  if (!detail) return <li className="tp-tr" data-st={sub.state}><Dot kind={DOTS[sub.state]} size={16} /><span className="tp-tr-body">{main}{runners}</span>
+    {sub.task && sub.state === 'done' && <button type="button" className="tp-tr-res" onClick={() => onTask(sub.task!.id)}>결과 보기</button>}</li>;
+  const last = sub.runners[0]?.lastLine;
+  return <li className="tp-tr tp-jrow" data-st={sub.state} data-open={open || undefined}>
+    <button type="button" className="tp-jhead" aria-expanded={open} onClick={() => setOpen(value => !value)}><Dot kind={DOTS[sub.state]} size={16} />{main}<span className="tp-j-meta">{sub.runners[0]?.model ? `${sub.runners[0].model} · ` : ''}{money(sub.cost)}</span><Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} /></button>
+    {runners && <div className="tp-jrunners">{runners}</div>}
+    {open && <div className="tp-jbody">
+      {last && <p className="tp-muted">마지막으로 한 말: “{last}”</p>}
+      {sub.state === 'ask' && <p>내 결정을 기다려요{sub.task?.blockedOn?.what ? <>: <b>{sub.task.blockedOn.what}</b></> : ''}</p>}
+      {facts(sub)}
+      <div className="tp-dec-acts"><button type="button" className="tp-btn" onClick={() => say(orch, `「${sub.title}」 `)}>이 일에 대해 말하기</button>{sub.task && <button type="button" className="tp-btn ghost" onClick={() => onTask(sub.task!.id)}>일 자세히</button>}</div>
+    </div>}
+  </li>;
+});
+
+// A topic's work grouped by state. On a card the finished ones fold into one line that names them; in the 작업 tab every group is open.
+export const TaskGroups = memo(function TaskGroups({ orch, topic, detail, onTask, onRunner }: { orch: Orchestrator; topic: Topic; detail?: boolean; onTask(id: string): void; onRunner(id: string): void }) {
+  const [doneOpen, setDoneOpen] = useState(false);
+  const by = (state: SubState) => topic.subs.filter(sub => sub.state === state), asks = by('ask'), waits = by('wait'), done = by('done');
+  const head = (state: SubState, count: number, tail?: string) => <h4 className="tp-tg-h" data-st={state}><Dot kind={DOTS[state]} size={14} /><span>{WORD[state]}</span><b>{count}</b>{tail && <small>{tail}</small>}</h4>;
+  const rows = (list: Sub[]) => <ul className="tp-tg-l">{list.map(sub => <TaskRow key={sub.key} orch={orch} sub={sub} detail={detail} onTask={onTask} onRunner={onRunner} />)}</ul>;
+  if (!topic.subs.length) return <p className="tp-calm">하위 작업이 아직 없어요.</p>;
+  const shown = detail || doneOpen;
+  return <div className="tp-tg">
+    {by('problem').length > 0 && <div className="tp-tg-g">{head('problem', by('problem').length)}{rows(by('problem'))}</div>}
+    {by('work').length > 0 && <div className="tp-tg-g">{head('work', by('work').length)}{rows(by('work'))}</div>}
+    {asks.length + waits.length > 0 && <div className="tp-tg-g">{head('wait', asks.length + waits.length, asks.length ? `내 결정 ${asks.length}개 포함` : undefined)}{rows([...asks, ...waits])}</div>}
+    {done.length > 0 && <div className="tp-tg-g">
+      {detail ? head('done', done.length) : <button type="button" className="tp-tg-fold" aria-expanded={doneOpen} onClick={() => setDoneOpen(value => !value)}><Dot kind="done" size={14} /><span>끝남</span><b>{done.length}</b>{!doneOpen && <span className="tp-tg-names">{done.map(sub => sub.title).join(', ')}</span>}<Icon name={doneOpen ? 'chevronDown' : 'chevronRight'} size={12} /></button>}
+      {shown && rows(done)}
+    </div>}
+  </div>;
+});

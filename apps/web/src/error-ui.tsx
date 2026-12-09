@@ -103,12 +103,12 @@ export function ErrorPanel({ scope, wide, toggleWide }: { scope: string; wide: b
 }
 
 // Welcome screen: there is no project header yet, so the button floats at the top-right once something fails.
-export function ErrorCorner({ scope }: { scope: string }) {
+export function ErrorCorner({ scope, inHeader = false }: { scope: string; inHeader?: boolean }) {
   const log = useLog(scope);
   const [open, setOpen] = useState(false), [wide, setWide] = useState(false);
   return <>
     <ErrorToast scope={scope} />
-    {log.items.length > 0 && <ErrorTabButton scope={scope} pressed={open} className="floating-error-tab" onClick={() => setOpen(value => !value)} />}
+    {log.items.length > 0 && <ErrorTabButton scope={scope} pressed={open} className={inHeader ? '' : 'floating-error-tab'} onClick={() => setOpen(value => !value)} />}
     {open && log.items.length > 0 && <aside className={`right-panel floating-errors ${wide ? 'wide' : ''}`} aria-label="오류">
       <ErrorPanel scope={scope} wide={wide} toggleWide={() => setWide(value => !value)} />
     </aside>}

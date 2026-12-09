@@ -1,0 +1,469 @@
+<!-- 시안 C "질문별 탭 + 표": 알고 싶은 것마다 자기 화면(현황·결과·비용 사용량). 자체 완결 조각(스크립트·스타일 인라인만, 네트워크·이미지 없음).
+     ===== KIT 시작: 세 시안이 같은 말·같은 데이터를 쓴다. ===== -->
+<style>
+:where(:root) { --bg: #0c0d0f; --surface: #141518; --raised: #1b1d21; --overlay: #202227; --border: #24262b; --border-strong: #33363d; --fg: #e4e6ea; --muted: #8b9099; --faint: #616670; --accent: #5ec8e5; --accent-strong: #2fb3d6; --accent-fg: #06141a; --accent-soft: #5ec8e51f; --hover: #ffffff0d; --selected: #5ec8e526; --input: #101114; --add: #3fb950; --del: #f85149; --warn: #e3b341; --error: #f85149; --info: #58a6ff; --mono: Consolas, ui-monospace, monospace; color-scheme: dark; }
+:where(body) { margin: 0; background: var(--bg); }
+/* 위 두 줄은 이 파일을 브라우저에서 바로 열 때만 쓰이는 기본값이다(우선순위 0). 보고서 프레임이나 앱이 같은 변수를 주면 그쪽이 이긴다. */
+.stage, .stage *, .mock, .mock * { box-sizing: border-box; }
+.mock {
+  --ask: #e879ad; --done: #9bd94b; --work: var(--accent, #5ec8e5); --next: var(--warn, #e3b341); --fail: var(--error, #f85149); --rest: var(--faint, #616670);
+}
+.stage { display: flex; justify-content: center; width: 100%; }
+.mock {
+  --h: 540px; position: relative; width: 100%; height: var(--h); display: flex; flex-direction: column; overflow: hidden; container-type: inline-size; container-name: mock;
+  background: var(--bg, #0c0d0f); color: var(--fg, #e4e6ea); border: 1px solid var(--border, #24262b); border-radius: 10px;
+  font: 13px/1.5 "Inter Variable", "Noto Sans KR Variable", Inter, "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+}
+.stage[data-view=phone] .mock { width: 390px; }
+.mock button { font: inherit; height: auto; padding: 0; border: 0; background: none; color: inherit; border-radius: 0; cursor: pointer; text-align: left; transition: none; }
+.mock button:hover { background: none; }
+.mock h2, .mock h3, .mock h4, .mock p, .mock ul { margin: 0; padding: 0; }
+.mock ul { list-style: none; }
+.mock small { font-size: 11.5px; color: var(--muted, #8b9099); }
+.mock .num { font-variant-numeric: tabular-nums; }
+.mock .dim { color: var(--muted, #8b9099); }
+.mock .faint { color: var(--faint, #616670); }
+.mock .tgl { position: absolute; top: 8px; right: 10px; z-index: 20; display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--bg) 70%, transparent); border: 1px solid var(--border); }
+.mock .tgl button { padding: 2px 9px; border-radius: 6px; font-size: 11.5px; color: var(--muted); }
+.mock .tgl button[aria-pressed=true] { background: var(--selected, #5ec8e526); color: var(--fg); }
+html[data-shot] .mock .tgl { display: none; }
+/* 상태 점과 말: 일곱 가지가 전부다. 색만으로 구분하지 않도록 모양(맥박, 속이 빈 점, 체크)도 다르다. */
+.mock .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--rest); display: inline-block; }
+.mock .dot.work { background: var(--work); animation: pulse 2.4s ease-in-out infinite; }
+.mock .dot.ask { background: var(--ask); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ask) 25%, transparent); }
+.mock .dot.next { background: none; border: 2px solid var(--next); }
+.mock .dot.block, .mock .dot.fail { background: var(--fail); }
+.mock .dot.done { background: var(--done); }
+.mock .dot.rest { background: none; border: 2px solid var(--rest); }
+@keyframes pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .mock .dot.work { animation: none; } }
+.mock .pill { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 6px; font-size: 11.5px; font-weight: 500; white-space: nowrap; background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--muted); }
+.mock .pill.ask { background: color-mix(in srgb, var(--ask) 18%, transparent); color: var(--ask); }
+.mock .pill.work { background: color-mix(in srgb, var(--work) 16%, transparent); color: var(--work); }
+.mock .pill.next, .mock .pill.warn { background: color-mix(in srgb, var(--next) 16%, transparent); color: var(--next); }
+.mock .pill.block, .mock .pill.fail { background: color-mix(in srgb, var(--fail) 16%, transparent); color: var(--fail); }
+.mock .pill.done { background: color-mix(in srgb, var(--done) 16%, transparent); color: var(--done); }
+.mock .btn { display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 11px; border-radius: 7px; border: 1px solid var(--border-strong, #33363d); background: color-mix(in srgb, var(--fg) 6%, transparent); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.mock .btn:hover { background: color-mix(in srgb, var(--fg) 12%, transparent); }
+.mock .btn.pri { background: var(--accent); border-color: var(--accent); color: var(--accent-fg, #06141a); font-weight: 600; }
+.mock .btn.pri:hover { background: var(--accent-strong, #2fb3d6); }
+.mock .btn.ghost { border-color: transparent; background: none; color: var(--muted); }
+.mock .btn.ghost:hover { color: var(--fg); background: var(--hover, #ffffff0d); }
+.mock .bar { height: 5px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.mock .bar > i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.mock .bar.warn > i { background: var(--next); } .mock .bar.hot > i { background: var(--fail); }
+.mock .seg { display: flex; gap: 2px; height: 6px; }
+.mock .seg > i { flex: 1; border-radius: 2px; background: color-mix(in srgb, var(--fg) 12%, transparent); }
+.mock .seg > i.done { background: var(--done); } .mock .seg > i.doing { background: var(--work); animation: pulse 2.4s ease-in-out infinite; }
+.mock .ic { width: 14px; height: 14px; flex: none; }
+</style>
+<script>
+/* ===== KIT: 같은 가짜 데이터(러너 10개, 작업 6개). 숫자는 실제 서버가 이미 가진 값(러너 비용·턴·컨텍스트·예산, 작업 단계, 사용량 창)으로 채울 수 있다. ===== */
+const TASKS = [
+  { id: 't1', title: '오케스트레이션 UI 개편', steps: [['현황 파악', 'done'], ['정보 구조 설계', 'done'], ['시안 제작', 'doing'], ['구현', 'todo']] },
+  { id: 't2', title: '원격 알림 묶기', steps: [['이벤트 정리', 'done'], ['묶기 규칙', 'doing'], ['폰 푸시 연결', 'todo'], ['시험', 'todo']] },
+  { id: 't3', title: '릴리스 문서 정리', steps: [['변경 내역', 'done'], ['README', 'todo'], ['사용 가이드', 'todo']] },
+  { id: 't4', title: '사용량 보호 장치 PR 정리', closed: '3분 전', fresh: true, summary: 'PR #434를 열었어요. 러너 예산(기본 $20)과 사용량 70·90% 알림이 들어갔어요. 시험 실패 13개는 이전과 같은 Windows 환경 실패예요.', files: 6, add: 320, del: 45, reports: 3, shots: 2,
+    steps: [['예산 장치', 'done'], ['사용량 알림', 'done'], ['PR 정리', 'done']] },
+  { id: 't5', title: 'Windows 시험 실패 13개 조사', steps: [['실패 목록 정리', 'done'], ['원인 분류', 'doing'], ['고치기', 'todo']] },
+  { id: 't6', title: '릴리스 노트 초안', closed: '5시간 전', fresh: false, summary: '0.7.0-beta18 노트를 정리했어요.', files: 2, add: 48, del: 6, reports: 1, shots: 0, steps: [['초안', 'done']] },
+  { id: 't7', title: '0.7.0-beta19 릴리스 준비', hold: '러너 자리가 나면 바로 시작해요 (동시 러너 한도 4)', steps: [] }
+];
+const RUNNERS = [
+  { id: 'r1', name: '설계', task: 't1', proj: 'mooner-ade', model: 'Sonnet', effort: '보통', stage: 'work', now: '시안 2번의 폰 레이아웃을 그리는 중이에요', age: '8초 전', since: '12분째', turns: 6, ctx: .42, parts: [['본체 Sonnet', 1.62], ['Explore ×3 (Haiku)', .21], ['시안 검토 하위 세션 (Sonnet)', .58]], subs: 3 },
+  { id: 'r2', name: '시안', task: 't1', proj: 'mooner-ade', model: 'Sonnet', effort: '보통', stage: 'work', now: '시안 B의 작업 카드를 HTML로 만드는 중이에요', age: '3초 전', since: '9분째', turns: 4, ctx: .31, parts: [['본체 Sonnet', 1.07]], subs: 0 },
+  { id: 'r3', name: '알림', task: 't2', proj: 'mooner-ade', model: 'Sonnet', effort: '높음', stage: 'work', quiet: 9, now: '묶기 규칙 초안: 20초 안의 같은 종류 알림은 한 번에 보내요', age: '9분 전', since: '47분째', turns: 11, ctx: .63, budget: 20, parts: [['본체 Sonnet', 3.10], ['리뷰 하위 세션 ×2 (Sonnet)', 1.90], ['Explore ×2 (Haiku)', .80]], subs: 4 },
+  { id: 'r4', name: '문서', task: 't3', proj: 'mooner-ade', model: 'Haiku', effort: '보통', stage: 'next', left: 2, now: '변경 내역을 마치고 턴을 끝냈어요. README와 사용 가이드가 남았어요', age: '12분 전', since: '31분째', turns: 3, ctx: .18, parts: [['본체 Haiku', 1.12]], subs: 0 },
+  { id: 'r5', name: '시험', task: 't2', proj: 'mooner-ade', model: 'Sonnet', effort: '보통', stage: 'ask', now: '시험 결과를 올리려고 해요', age: '2분 전', since: '22분째', turns: 5, ctx: .27, parts: [['본체 Sonnet', .62], ['시험 실행 하위 세션', .30]], subs: 1,
+    ask: { tag: '승인', text: '묶기 규칙 시험을 올리려고 해요. 이 명령을 실행해도 될까요?', code: 'git push origin ade/orch-notify', actions: [['허용', 'pri'], ['이번만', ''], ['거절', '']] } },
+  { id: 'r6', name: '폰', task: 't1', proj: 'mooner-ade', model: 'Sonnet', effort: '보통', stage: 'ask', now: '질문을 남기고 기다려요', age: '5분 전', since: '18분째', turns: 4, ctx: .36, parts: [['본체 Sonnet', 2.10], ['폰 화면 확인 하위 세션', 1.20]], subs: 2,
+    ask: { tag: '질문', text: '폰 보드의 기본 보기를 무엇으로 할까요?', actions: [['러너 한 줄씩', 'pri'], ['작업 카드', ''], ['직접 입력…', '']] } },
+  { id: 'r7', name: '사용량', task: 't4', proj: 'mooner-ade', model: 'Sonnet', effort: '보통', stage: 'done', now: 'PR #434 열림', age: '3분 전', since: '1시간째', turns: 14, ctx: .55, parts: [['본체 Sonnet', 4.10], ['Explore ×4 (Haiku)', .90], ['리뷰 하위 세션 ×2 (Opus)', 2.30]], subs: 6 },
+  { id: 'r8', name: '리뷰', task: 't4', proj: 'mooner-ade', model: 'Sonnet', effort: '보통', stage: 'done', now: '검토 의견 4건, 모두 반영', age: '3분 전', since: '28분째', turns: 5, ctx: .22, parts: [['본체 Sonnet', 1.95]], subs: 0 },
+  { id: 'r9', name: '조사', task: 't5', proj: 'mooner-ade', model: 'Sonnet', effort: '높음', stage: 'block', now: '13개 중 4개는 경로 구분자 때문이고, 나머지 9개는 환경 문제로 보여요', age: '18분 전', since: '52분째', turns: 9, ctx: .58, parts: [['본체 Sonnet', 2.80], ['재현 하위 세션 ×3', 1.80]], subs: 3,
+    ask: { tag: '막힘', text: '실패 13개 중 9개는 코드가 아니라 Windows 환경 때문이에요. 이 9개까지 고쳐 볼까요, 아니면 알려진 실패로 두고 4개만 고칠까요?', actions: [['4개만 고치기', 'pri'], ['9개도 알아보기', ''], ['대화 보기', '']] } },
+  { id: 'r10', name: '정리', task: 't6', proj: 'mooner-ade', model: 'Haiku', effort: '낮음', stage: 'rest', now: '쉬는 중 · 5시간 전에 끝냈어요', age: '5시간 전', since: '', turns: 2, ctx: .08, parts: [['본체 Haiku', .60]], subs: 0 }
+];
+const ORCH = { name: 'MoonerADE 개선', model: 'Sonnet', effort: '보통', cost: 3.40, said: '시안 세 가지를 만들고 있어요. 끝나면 이 화면에서 고르실 수 있어요.' };
+const USAGE = [
+  { name: 'Claude 개인', agent: 'claude', stale: 7, windows: [['5시간', 62, '1시간 40분 뒤 초기화'], ['주간', 41, '3일 뒤']] },
+  { name: 'Codex', agent: 'codex', stale: 0, windows: [['주간', 12, '5일 뒤']] }
+];
+const NOTES = [
+  { tier: 'ask', text: '러너 2개가 확인을 기다려요 (시험, 폰)', ago: '2분 전' },
+  { tier: 'done', text: '「사용량 보호 장치 PR 정리」 끝남 · PR #434', ago: '3분 전' },
+  { tier: 'block', text: '조사 러너가 막혔어요', ago: '18분 전' },
+  { tier: 'info', text: 'Claude 5시간 창이 70%를 넘었어요', ago: '1시간 전' }
+];
+const sum = a => a.reduce((s, x) => s + x, 0), cost = r => sum(r.parts.map(p => p[1])), usd = n => '$' + n.toFixed(2);
+const task = id => TASKS.find(t => t.id === id), esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const STAGE = { ask: '내 차례', block: '막힘', work: '진행 중', next: '이어 갈 차례', done: '끝남', rest: '쉬는 중' };
+const ICON = {
+  bell: '<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3z"/><path d="M6.5 14a1.5 1.5 0 0 0 3 0"/></svg>',
+  chev: '<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg>',
+  check: '<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-6.5"/></svg>',
+  x: '<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg>'
+};
+/* ===== KIT 끝 ===== */
+</script>
+
+<style>
+/* ---- C 전용: 질문별 탭 + 표 ---- */
+.mock .shell { flex: 1; min-height: 0; display: flex; }
+.mock .side { width: 196px; flex: none; padding: 10px 8px; border-right: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 55%, var(--bg)); overflow: auto; }
+.mock .side h4 { padding: 4px 8px; font-size: 11px; font-weight: 500; letter-spacing: .04em; color: var(--faint); }
+.mock .side .it { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 8px; border-radius: 7px; color: var(--muted); }
+.mock .side .it.on { background: var(--surface); box-shadow: 0 0 0 1px var(--border-strong) inset; color: var(--fg); }
+.mock .side .it b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.mock .side .nb { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: grid; place-items: center; font-size: 11px; font-weight: 600; background: var(--ask); color: #1a0710; }
+.mock .pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.mock .top { flex: none; display: flex; align-items: center; gap: 10px; padding: 12px 18px 0; padding-right: 108px; }
+.mock .top h1 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
+.mock .top .sp, .mock .gh .sp { flex: 1; }
+.mock .bellb { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; border-radius: 7px; color: var(--muted); }
+.mock .bellb:hover, .mock .bellb[aria-expanded=true] { background: var(--hover); color: var(--fg); }
+.mock .bellb em { font-style: normal; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; display: grid; place-items: center; font-size: 10.5px; font-weight: 700; background: var(--ask); color: #1a0710; }
+.mock .pop { position: absolute; z-index: 15; top: 44px; right: 14px; width: 320px; max-width: calc(100% - 20px); padding: 6px; border-radius: 10px; background: var(--overlay, #202227); border: 1px solid var(--border-strong); box-shadow: 0 12px 32px rgb(0 0 0 / .45); }
+.mock .pop h4 { padding: 6px 8px 4px; font-size: 11.5px; color: var(--muted); font-weight: 500; }
+.mock .pop li { display: flex; gap: 8px; padding: 7px 8px; border-radius: 7px; align-items: flex-start; }
+.mock .pop li:hover { background: var(--hover); }
+.mock .pop li span { flex: 1; font-size: 12.5px; }
+.mock .pop li small { white-space: nowrap; }
+.mock .pop .foot { padding: 6px 8px 4px; border-top: 1px solid var(--border); margin-top: 4px; }
+/* 탭 */
+.mock .tabs { flex: none; display: flex; gap: 4px; padding: 6px 18px 0; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
+.mock .tabs::-webkit-scrollbar { display: none; }
+.mock .tb { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--muted); font-weight: 550; white-space: nowrap; }
+.mock .tb:hover { color: var(--fg); }
+.mock .tb[aria-selected=true] { color: var(--fg); border-bottom-color: var(--accent); }
+.mock .tb em { font-style: normal; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 9px; display: grid; place-items: center; font-size: 11px; font-weight: 600; background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--muted); }
+.mock .tb .dot { width: 7px; height: 7px; }
+.mock .body { flex: 1; min-height: 0; overflow: auto; padding: 14px 18px 20px; }
+/* 필터 */
+.mock .fbar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.mock .fls { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.mock .fl { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 14px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+.mock .fl:hover { border-color: var(--border-strong); color: var(--fg); }
+.mock .fl b { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--fg); }
+.mock .fl[aria-pressed=true] { background: var(--selected, #5ec8e526); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); color: var(--fg); }
+.mock .fl .dot { width: 8px; height: 8px; }
+.mock .fl .dot.ask { box-shadow: none; }
+.mock .swt { display: inline-flex; align-items: center; gap: 8px; height: 28px; color: var(--muted); white-space: nowrap; }
+.mock .swt i { position: relative; width: 28px; height: 16px; border-radius: 8px; background: color-mix(in srgb, var(--fg) 18%, transparent); transition: background .15s; }
+.mock .swt i::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--fg); transition: transform .15s; }
+.mock .swt[aria-checked=true] { color: var(--fg); }
+.mock .swt[aria-checked=true] i { background: var(--accent); }
+.mock .swt[aria-checked=true] i::after { transform: translateX(12px); background: var(--accent-fg, #06141a); }
+/* 표: 열 폭은 한 곳에서 정한다 */
+.mock .tbl { --cols: 104px 112px minmax(0, 1fr) minmax(0, 1.9fr) 112px 56px 96px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.mock .th, .mock .tr { display: grid; grid-template-columns: var(--cols); gap: 12px; align-items: center; padding: 0 12px; }
+.mock .th { height: 30px; border-bottom: 1px solid var(--border); font-size: 11.5px; color: var(--faint); background: color-mix(in srgb, var(--bg) 40%, var(--surface)); }
+.mock .th button { display: inline-flex; align-items: center; gap: 3px; color: var(--faint); }
+.mock .th button:hover, .mock .th button[data-on] { color: var(--fg); }
+.mock .th .r { text-align: right; justify-self: end; }
+.mock .tr { min-height: 46px; padding-top: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--border); cursor: pointer; }
+.mock .tr:hover, .mock .tr[aria-expanded=true] { background: var(--hover); }
+.mock .tr.me.ask { background: color-mix(in srgb, var(--ask) 9%, var(--surface)); box-shadow: inset 3px 0 0 var(--ask); }
+.mock .tr.me.block { background: color-mix(in srgb, var(--fail) 8%, var(--surface)); box-shadow: inset 3px 0 0 var(--fail); }
+.mock .tr.me:hover { background: color-mix(in srgb, var(--ask) 14%, var(--surface)); }
+.mock .tr.rs { cursor: default; } .mock .tr.rs:hover { background: none; }
+.mock .tr.fade { opacity: .0; }
+.mock .st { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mock .stw { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mock .rn { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.mock .rn b { font-weight: 600; } .mock .rn small, .mock .tk, .mock .nw { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mock .tk { color: var(--muted); font-size: 12px; min-width: 0; }
+.mock .nw { font-size: 12.5px; min-width: 0; opacity: .92; }
+.mock .la { font-size: 12px; white-space: nowrap; }
+.mock .la .dim { font-size: 12px; }
+.mock .co { text-align: right; font-variant-numeric: tabular-nums; font-size: 12.5px; line-height: 1.25; }
+.mock .co small { display: block; font-size: 11px; color: var(--faint); }
+.mock .co .bar { margin-top: 3px; }
+.mock .co .bar, .mock .cx .bar { display: block; }
+.mock .tr .ai { grid-column: 4 / 6; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.mock .tr.me .la { display: none; }
+.mock .ai .aq { flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; opacity: 1; }
+.mock .ai .aq .pill { margin-right: 6px; height: 18px; vertical-align: 1px; }
+.mock .ai .ab { flex: none; display: flex; gap: 6px; }
+.mock .tr .btn { height: 26px; padding: 0 9px; font-size: 12px; }
+.mock .gh { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 12px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--fg) 4%, var(--surface)); }
+.mock .gh b { font-weight: 650; font-size: 12.5px; }
+.mock .gh .seg { width: 56px; flex: none; height: 5px; }
+.mock .tbl > :last-child { border-bottom: 0; }
+.mock .empty { padding: 26px 12px; text-align: center; color: var(--faint); }
+/* 펼친 상세 */
+.mock .xp { padding: 12px 14px 14px 26px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--bg) 45%, var(--surface)); }
+.mock .xp .qa { margin-bottom: 10px; padding: 8px 10px; border-radius: 8px; background: var(--input); border: 1px solid var(--border); font-size: 12.5px; }
+.mock .xp .qa code { display: block; margin-top: 5px; font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.mock .xg { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; }
+.mock .xp h4 { font-size: 11.5px; font-weight: 500; color: var(--muted); margin-bottom: 6px; letter-spacing: .02em; }
+.mock .xp .hug { font-size: 22px; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.mock .sbar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; gap: 2px; margin: 8px 0; }
+.mock .sbar i { display: block; height: 100%; }
+.mock .leg li { display: flex; align-items: center; gap: 7px; padding: 2px 0; font-size: 12px; color: var(--muted); }
+.mock .leg li i { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.mock .leg li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mock .leg li b { color: var(--fg); font-weight: 500; font-variant-numeric: tabular-nums; }
+.mock .steps li { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 12.5px; color: var(--muted); }
+.mock .steps li i { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--faint); flex: none; }
+.mock .steps li.done i { background: var(--done); border-color: var(--done); } .mock .steps li.doing { color: var(--fg); } .mock .steps li.doing i { border-color: var(--work); background: color-mix(in srgb, var(--work) 40%, transparent); }
+.mock .notice { margin-top: 8px; padding: 7px 10px; border-radius: 8px; font-size: 12.5px; background: color-mix(in srgb, var(--next) 10%, transparent); border: 1px solid color-mix(in srgb, var(--next) 30%, var(--border)); }
+.mock .xp .acts { display: flex; gap: 8px; margin-top: 12px; }
+.mock .xp .acts .btn { height: 28px; font-size: 12.5px; }
+/* 결과 갤러리 */
+.mock .gal { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.mock .gc { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; }
+.mock .gc.fresh { border-color: color-mix(in srgb, var(--done) 40%, var(--border)); }
+.mock .pv { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; height: 168px; padding: 10px; background: var(--input); border-bottom: 1px solid var(--border); }
+.mock .pv > div { position: relative; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); overflow: hidden; }
+.mock .pv .cap { position: absolute; left: 8px; bottom: 6px; font-size: 11px; color: var(--muted); }
+.mock .pw::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 16px; background: color-mix(in srgb, var(--fg) 8%, transparent); }
+.mock .pw i { position: absolute; border-radius: 3px; }
+.mock .pw i.a { left: 8px; top: 24px; width: 26%; bottom: 28px; background: color-mix(in srgb, var(--fg) 8%, transparent); }
+.mock .pw i.b { left: calc(26% + 16px); right: 8px; top: 24px; height: 34px; background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 35%, transparent), color-mix(in srgb, var(--done) 22%, transparent)); }
+.mock .pw i.c { left: calc(26% + 16px); right: 8px; top: 66px; height: 8px; background: color-mix(in srgb, var(--fg) 14%, transparent); }
+.mock .pw i.d { left: calc(26% + 16px); right: 40%; top: 80px; height: 8px; background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.mock .pd { padding: 10px 8px 26px; display: flex; flex-direction: column; gap: 5px; }
+.mock .pd i { display: block; height: 7px; border-radius: 2px; }
+.mock .pd i.p { background: color-mix(in srgb, var(--add, #3fb950) 38%, transparent); }
+.mock .pd i.m { background: color-mix(in srgb, var(--del, #f85149) 38%, transparent); }
+.mock .pd i.n { background: color-mix(in srgb, var(--fg) 12%, transparent); }
+.mock .pm { padding: 12px 10px 26px; display: flex; flex-direction: column; justify-content: center; gap: 8px; }
+.mock .pm b { font-size: 20px; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.mock .pm b small { font-size: 11px; margin-left: 4px; }
+.mock .gb { padding: 12px 14px 14px; }
+.mock .gb header { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mock .gb header h3 { margin: 0; font-size: 14px; font-weight: 650; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mock .nu { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; color: var(--done); white-space: nowrap; }
+.mock .gb .sm { margin-top: 6px; font-size: 12.5px; color: var(--fg); opacity: .92; }
+.mock .meta { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.mock .meta b { color: var(--fg); font-weight: 600; } .mock .meta .a { color: var(--add); } .mock .meta .d { color: var(--del); }
+.mock .gb footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.mock .gb footer .sp { flex: 1; }
+.mock .rp { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: var(--input); border: 1px solid var(--border); font-size: 12.5px; color: var(--muted); }
+.mock .seen-t { display: inline-flex; align-items: center; gap: 5px; color: var(--faint); font-size: 12.5px; }
+/* 비용·사용량 */
+.mock .cg { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+.mock .pnl { padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
+.mock .pnl + .pnl { margin-top: 12px; }
+.mock .pnl h3 { margin: 0 0 10px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.mock .tot { display: flex; align-items: baseline; gap: 8px; }
+.mock .tot .hug { font-size: 38px; line-height: 1.1; font-weight: 650; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.mock .split { display: flex; height: 8px; gap: 2px; margin: 12px 0 8px; border-radius: 4px; overflow: hidden; }
+.mock .split i { display: block; height: 100%; }
+.mock .sl { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 12.5px; color: var(--muted); }
+.mock .sl span { display: inline-flex; align-items: center; gap: 6px; } .mock .sl i { width: 8px; height: 8px; border-radius: 2px; } .mock .sl b { color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; }
+.mock .cr { display: grid; grid-template-columns: 112px minmax(0, 1fr) 124px; gap: 10px; align-items: center; min-height: 40px; flex: none; }
+.mock .cr .nm { min-width: 0; line-height: 1.25; } .mock .cr .nm b { font-weight: 550; } .mock .cr .nm small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.mock .cr .trk { position: relative; height: 14px; border-radius: 4px; background: color-mix(in srgb, var(--fg) 7%, transparent); }
+.mock .cr .fil { display: flex; height: 100%; gap: 1px; border-radius: 4px; overflow: hidden; }
+.mock .cr .fil i { display: block; height: 100%; }
+.mock .cr .bt { position: absolute; top: -3px; bottom: -3px; width: 2px; border-radius: 1px; background: var(--fg); }
+.mock .cr .am { white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; font-size: 12.5px; line-height: 1.25; } .mock .cr .am small { display: block; font-size: 11px; color: var(--faint); }
+.mock .ax { display: grid; grid-template-columns: 112px minmax(0, 1fr) 104px; gap: 10px; margin-top: 4px; font-size: 10.5px; color: var(--faint); }
+.mock .ax div { position: relative; height: 12px; } .mock .ax span { position: absolute; transform: translateX(-50%); }
+.mock .lg2 { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+.mock .lg2 span { display: inline-flex; align-items: center; gap: 6px; } .mock .lg2 i { width: 10px; height: 8px; border-radius: 2px; } .mock .lg2 u { width: 2px; height: 12px; background: var(--fg); }
+.mock .uh { display: flex; align-items: baseline; justify-content: space-between; margin-top: 12px; }
+.mock .uh .hug { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.mock .ub { position: relative; height: 14px; margin-top: 4px; border-radius: 7px; background: color-mix(in srgb, var(--fg) 10%, transparent); overflow: hidden; }
+.mock .ub > i { display: block; height: 100%; background: var(--accent); }
+.mock .ub.warn > i { background: var(--next); } .mock .ub.hot > i { background: var(--fail); }
+.mock .ub s { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--bg); opacity: .9; }
+.mock .ut { position: relative; height: 13px; font-size: 10px; color: var(--faint); } .mock .ut span { position: absolute; top: 1px; transform: translateX(-50%); }
+.mock .stl { display: block; margin-top: 8px; padding: 7px 10px; border-radius: 8px; font-size: 12.5px; font-weight: 550; background: color-mix(in srgb, var(--next) 14%, transparent); border: 1px solid color-mix(in srgb, var(--next) 38%, var(--border)); color: var(--next); }
+.mock .stl.ok { background: none; border-color: var(--border); color: var(--muted); font-weight: 400; }
+.mock .spk { display: block; width: 100%; height: 64px; margin-top: 4px; }
+.mock .spx { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--faint); }
+.mock .est { padding: 10px 14px; border-radius: 10px; border: 1px dashed var(--border-strong); font-size: 12.5px; color: var(--muted); } .mock .est b { color: var(--fg); }
+/* 중간 폭: 컨텍스트 열을 뺀다 */
+@container mock (max-width: 1100px) {
+  .mock .tbl { --cols: 96px 100px minmax(0, 1fr) minmax(0, 1.7fr) 104px 88px; } .mock .cx { display: none; }
+  .mock .cg { grid-template-columns: minmax(0, 1fr); }
+}
+@container mock (max-width: 820px) { .mock .side { display: none; } .mock .gal { grid-template-columns: minmax(0, 1fr); } }
+/* 폰: 행이 두 줄짜리 카드로 */
+@container mock (max-width: 640px) {
+  .mock .top { padding: 10px 12px 0; padding-right: 100px; } .mock .tabs { padding: 4px 8px 0; } .mock .body { padding: 12px 12px 18px; }
+  .mock .fbar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .mock .fls { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .mock .fls::-webkit-scrollbar { display: none; } .mock .fl { flex: none; }
+  .mock .th { display: none; }
+  .mock .tr { grid-template-columns: 12px minmax(0, 1fr) auto; grid-template-areas: 'st rn co' '. nw nw' '. tk la'; gap: 3px 10px; padding: 10px 12px; }
+  .mock .tr .st { grid-area: st; } .mock .tr .stw { display: none; } .mock .tr .rn { grid-area: rn; flex-direction: row; gap: 8px; align-items: baseline; }
+  .mock .tr .co { grid-area: co; } .mock .tr .nw { grid-area: nw; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .mock .tr .tk { grid-area: tk; } .mock .tr .la { grid-area: la; } .mock .tr.me .la { display: block; }
+  .mock .tr .ai { grid-column: auto; grid-area: nw; flex-direction: column; align-items: stretch; gap: 8px; margin: 2px 0 4px; }
+  .mock .ai .aq { -webkit-line-clamp: 4; } .mock .ai .ab { flex-wrap: wrap; } .mock .tr .btn { height: 28px; }
+  .mock .xp { padding: 12px; } .mock .xg { gap: 14px; }
+  .mock .pv { height: 132px; } .mock .pv > div:nth-child(3) { display: none; }
+  .mock .cr { grid-template-columns: 64px minmax(0, 1fr) 76px; gap: 8px; } .mock .ax { grid-template-columns: 64px minmax(0, 1fr) 76px; gap: 8px; }
+  .mock .tot .hug { font-size: 32px; } .mock .pnl { padding: 12px; } .mock .cg { gap: 12px; }
+  .mock .swt { align-self: flex-start; }
+}
+</style>
+
+<div class="stage" id="stage" data-view="pc">
+ <div class="mock" id="m">
+  <div class="tgl" role="group" aria-label="화면 폭"><button type="button" data-act="view" data-v="pc" aria-pressed="true">PC</button><button type="button" data-act="view" data-v="phone" aria-pressed="false">폰</button></div>
+  <div class="shell">
+   <aside class="side" aria-label="오케스트레이터">
+    <h4>오케스트레이터</h4>
+    <button type="button" class="it on"><i class="dot work"></i><b>MoonerADE 개선</b><span class="nb" id="sb">3</span></button>
+    <button type="button" class="it"><i class="dot rest"></i><b>블로그 정리</b></button>
+   </aside>
+   <section class="pane">
+    <div class="top"><h1>MoonerADE 개선</h1><small id="who">Sonnet 보통</small><span class="sp"></span>
+     <button type="button" class="bellb" data-act="bell" aria-expanded="false" aria-label="알림"><span id="bi"></span><em id="bn">4</em></button></div>
+    <div class="tabs" id="tabs" role="tablist"></div>
+    <div class="body" id="body"></div>
+   </section>
+  </div>
+  <div class="pop" id="pop" hidden></div>
+ </div>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const st = { tab: 'now', flt: 'all', grp: false, sort: 'pri', dir: 1, sel: '', gone: new Set(), seen: new Set(['t6']), onlyNew: false, bell: false, pre: '' };
+  const HOLD = TASKS.find(t => t.hold), HR = { id: 'hold', hold: true, task: HOLD.id, stage: 'rest', now: HOLD.hold, parts: [['', 0]], ctx: 0, subs: 0, age: '' };
+  const live = () => RUNNERS.map(r => st.gone.has(r.id) ? { ...r, stage: 'work', quiet: 0, ask: null, now: '답을 받고 이어서 하는 중이에요', age: '방금' } : r);
+  const isMe = r => r.stage === 'ask' || r.stage === 'block';
+  const ageMin = s => { if (!s) return 1e6; if (s === '방금') return 0; const m = s.match(/(\d+)(초|분|시간)/); return !m ? 1e6 : m[2] === '초' ? m[1] / 60 : m[2] === '분' ? +m[1] : m[1] * 60; };
+  const rank = r => r.hold ? 6 : isMe(r) ? 0 : (r.stage === 'work' && r.quiet) ? 1 : ({ work: 2, next: 3, done: 4, rest: 5 })[r.stage];
+  const segC = i => i === 0 ? 'var(--accent)' : `color-mix(in srgb, var(--info, #58a6ff) ${i % 2 ? 100 : 55}%, transparent)`;
+  const FL = [['all', '전체', ''], ['me', '내 차례', 'ask'], ['work', '진행 중', 'work'], ['next', '이어 갈 차례', 'next'], ['done', '끝남', 'done'], ['rest', '쉬는 중', 'rest']];
+  const inF = (r, f) => f === 'all' || (f === 'me' ? isMe(r) : r.stage === f);
+  const fresh = () => TASKS.filter(t => t.closed && t.fresh && !st.seen.has(t.id));
+  const cmp = (a, b) => {
+    let d = 0;
+    if (st.sort === 'co') d = cost(b) - cost(a); else if (st.sort === 'la') d = ageMin(a.age) - ageMin(b.age);
+    else { d = rank(a) - rank(b); if (!d && rank(a) === 0) d = ageMin(b.age) - ageMin(a.age); }
+    return d * st.dir;
+  };
+
+  function expand(r) {
+    const c = cost(r), pct = r.budget ? Math.round(c / r.budget * 100) : 0, t = task(r.task);
+    return `<div class="xp">
+     ${r.ask ? `<div class="qa"><span class="pill ${r.stage}" style="margin-right:6px">${r.ask.tag}</span>${esc(r.ask.text)}${r.ask.code ? `<code>${esc(r.ask.code)}</code>` : ''}</div>` : ''}
+     <div class="xg">
+      <div><h4>쓴 비용</h4><div style="display:flex;align-items:baseline;gap:8px"><span class="hug">${usd(c)}</span>${r.budget ? `<small>예산 ${usd(r.budget)}의 ${pct}%</small>` : `<small>${r.model} ${r.effort} · ${r.turns}턴</small>`}</div>
+       ${r.budget ? `<div class="bar ${pct >= 80 ? 'hot' : pct >= 60 ? 'warn' : ''}" style="margin-top:6px"><i style="width:${pct}%"></i></div>` : ''}
+       <div class="sbar">${r.parts.map((p, i) => `<i style="width:${p[1] / c * 100}%;background:${segC(i)}"></i>`).join('')}</div>
+       <ul class="leg">${r.parts.map((p, i) => `<li><i style="background:${segC(i)}"></i><span>${p[0]}</span><b>${usd(p[1])}</b></li>`).join('')}</ul></div>
+      <div><h4>컨텍스트</h4><div class="bar ${r.ctx > .8 ? 'warn' : ''}"><i style="width:${r.ctx * 100}%"></i></div><small>${Math.round(r.ctx * 100)}% · 가득 차면 자동으로 요약해요</small>
+       ${r.stage === 'work' && r.quiet ? `<div class="notice"><b>${r.quiet}분째 출력이 없어요.</b> 멈춘 것일 수 있어요.</div>` : ''}
+       ${r.stage === 'next' ? `<div class="notice"><b>턴이 끝났고 단계 ${r.left}개가 남았어요.</b> 오케스트레이터가 이어서 시킬 차례예요.</div>` : ''}
+       <h4 style="margin-top:12px">지금</h4><p style="font-size:12.5px">${esc(r.now)}</p><small>마지막 출력 ${r.age}${r.since ? ` · ${r.since}` : ''}</small></div>
+      <div><h4>작업 단계 · ${t.title}</h4><ul class="steps">${t.steps.map(s => `<li class="${s[1]}"><i></i>${s[0]}</li>`).join('')}</ul></div>
+     </div>
+     <div class="acts"><button type="button" class="btn pri">대화 보기</button></div></div>`;
+  }
+  function row(r) {
+    if (r.hold) return `<div class="tr rs"><span class="st"><i class="dot rest"></i><span class="stw">${STAGE.rest}</span></span><span class="rn"><b>예약</b></span><span class="tk">${esc(task(r.task).title)}</span><span class="nw dim" title="${esc(r.now)}">${esc(r.now)}</span><span class="la"><span class="pill">자리 대기</span></span><span class="cx"></span><span class="co"></span></div>`;
+    const c = cost(r), pct = r.budget ? Math.round(c / r.budget * 100) : 0, me = isMe(r);
+    const la = r.stage === 'next' ? `<span class="pill next">남은 단계 ${r.left}</span>` : (r.stage === 'work' && r.quiet) ? `<span class="pill warn">조용함 ${r.quiet}분</span>` : `<span class="dim">${r.age}</span>`;
+    const now = me ? `<span class="nw ai"><span class="aq" title="${esc(r.ask.text)}"><span class="pill ${r.stage}">${r.ask.tag}</span>${esc(r.ask.text)}</span><span class="ab">${r.ask.actions.map(x => `<button type="button" class="btn ${x[1]}" data-act="answer" data-id="${r.id}">${esc(x[0])}</button>`).join('')}</span></span>`
+      : `<span class="nw" title="${esc(r.now)}">${esc(r.now)}</span>`;
+    return `<div class="tr ${me ? 'me ' + r.stage : ''}" data-act="row" data-id="${r.id}" role="button" tabindex="0" aria-expanded="${st.sel === r.id}">
+      <span class="st"><i class="dot ${r.stage}"></i><span class="stw">${STAGE[r.stage]}</span></span>
+      <span class="rn"><b>${r.name}</b><small>${r.proj}</small></span><span class="tk">${esc(task(r.task).title)}</span>${now}
+      <span class="la">${la}</span><span class="cx"><span class="bar ${r.ctx > .8 ? 'warn' : ''}" title="컨텍스트 ${Math.round(r.ctx * 100)}%"><i style="width:${r.ctx * 100}%"></i></span></span>
+      <span class="co">${usd(c)}${r.budget ? `<span class="bar ${pct >= 80 ? 'hot' : pct >= 60 ? 'warn' : ''}"><i style="width:${pct}%"></i></span>` : `<small>${r.subs ? `하위 ${r.subs}` : ''}</small>`}</span></div>${st.sel === r.id ? expand(r) : ''}`;
+  }
+  function nowView(rs) {
+    const cn = {}; FL.forEach(f => cn[f[0]] = rs.filter(r => inF(r, f[0])).length);
+    let items = rs.filter(r => inF(r, st.flt)); if (st.flt === 'all' || st.flt === 'rest') items.push(HR);
+    items.sort((a, b) => a === HR ? 1 : b === HR ? -1 : cmp(a, b));
+    let rows = '';
+    if (!items.length) rows = '<div class="empty">이 조건에 맞는 러너가 없어요</div>';
+    else if (!st.grp) rows = items.map(row).join('');
+    else {
+      const order = []; items.forEach(r => { if (!order.includes(r.task)) order.push(r.task); });
+      rows = order.map(id => {
+        const t = task(id), g = items.filter(r => r.task === id), c = sum(g.filter(r => !r.hold).map(cost)), d = t.steps.filter(s => s[1] === 'done').length, n = t.steps.length;
+        return `<div class="gh"><b>${esc(t.title)}</b><small>${n ? `진행 ${d}/${n}` : '시작 전'}</small>${n ? `<span class="seg">${t.steps.map(s => `<i class="${s[1] === 'todo' ? '' : s[1]}"></i>`).join('')}</span>` : ''}<span class="sp"></span><small class="num">${c ? usd(c) : '—'}</small></div>${g.map(row).join('')}`;
+      }).join('');
+    }
+    const th = (k, label, cls) => `<button type="button" class="${cls || ''}" data-act="sort" data-k="${k}" ${st.sort === k ? 'data-on' : ''}>${label}${st.sort === k ? (st.dir > 0 ? ' ▾' : ' ▴') : ''}</button>`;
+    return `<div class="fbar"><div class="fls">${FL.map(f => `<button type="button" class="fl" data-act="flt" data-id="${f[0]}" aria-pressed="${st.flt === f[0]}">${f[2] ? `<i class="dot ${f[2]}"></i>` : ''}${f[1]} <b>${cn[f[0]]}</b></button>`).join('')}</div>
+      <button type="button" class="swt" role="switch" data-act="grp" aria-checked="${st.grp}"><i></i>작업별로 묶기</button></div>
+     <div class="tbl"><div class="th">${th('pri', '상태')}<span>러너</span><span>작업</span><span>지금</span>${th('la', '마지막 출력')}<span class="cx">컨텍스트</span>${th('co', '비용', 'r')}</div>${rows}</div>`;
+  }
+  function preview(t) {
+    const rs = RUNNERS.filter(r => r.task === t.id), mx = Math.max(t.add, t.del);
+    const lines = Array.from({ length: 12 }, (_, i) => { const k = (i * 7 + t.files) % 5; return `<i class="${k < 2 ? 'p' : k === 2 ? 'm' : 'n'}" style="width:${48 + (i * 17 + t.add) % 46}%"></i>`; }).join('');
+    return `<div class="pv">${t.shots ? `<div class="pw"><i class="a"></i><i class="b"></i><i class="c"></i><i class="d"></i><span class="cap">스크린샷 ${t.shots}</span></div>` : ''}
+      <div class="pd">${lines}<span class="cap">diff ${t.files}파일</span></div>
+      <div class="pm"><b class="a" style="color:var(--add)">+${t.add}</b><div class="bar"><i style="width:${t.add / mx * 100}%;background:var(--add)"></i></div><b style="color:var(--del)">−${t.del}</b><div class="bar"><i style="width:${t.del / mx * 100}%;background:var(--del)"></i></div><span class="cap">수치 1</span></div></div>`;
+  }
+  function resView() {
+    let ts = TASKS.filter(t => t.closed).sort((a, b) => Number(!!b.fresh && !st.seen.has(b.id)) - Number(!!a.fresh && !st.seen.has(a.id)));
+    if (st.onlyNew) ts = ts.filter(t => t.fresh && !st.seen.has(t.id));
+    const cards = ts.map(t => {
+      const rs = RUNNERS.filter(r => r.task === t.id), c = sum(rs.map(cost)), fr = t.fresh && !st.seen.has(t.id), open = st.pre === t.id;
+      return `<article class="gc ${fr ? 'fresh' : ''}">${preview(t)}<div class="gb">
+        <header><h3>${esc(t.title)}</h3>${fr ? '<span class="nu"><i class="dot done"></i>새 결과</span>' : ''}<small class="num">${t.closed}</small></header>
+        <p class="sm">${esc(t.summary)}</p>
+        <div class="meta"><span>파일 <b>${t.files}</b></span><span class="a">+${t.add}</span><span class="d">−${t.del}</span><span>러너 <b>${rs.length}</b></span><span>쓴 비용 <b>${usd(c)}</b></span></div>
+        ${open ? `<div class="rp">보고서 ${t.reports}개 · 스크린샷 ${t.shots}장 · 바뀐 파일 ${t.files}개. 대화에서 자세히 볼 수 있어요.</div>` : ''}
+        <footer><button type="button" class="btn pri" data-act="pre" data-id="${t.id}">${open ? '접기' : '결과 보기'}</button><button type="button" class="btn">main에 합치기 요청</button><span class="sp"></span>
+         ${fr ? `<button type="button" class="btn ghost" data-act="seen" data-id="${t.id}">확인함</button>` : `<span class="seen-t">${ICON.check}확인함</span>`}</footer></div></article>`;
+    }).join('');
+    return `<div class="fbar"><div class="fls"><small>끝난 작업 ${TASKS.filter(t => t.closed).length}개</small></div><button type="button" class="swt" role="switch" data-act="onlynew" aria-checked="${st.onlyNew}"><i></i>확인 안 한 것만</button></div>
+      ${ts.length ? `<div class="gal">${cards}</div>` : '<div class="empty">확인 안 한 결과가 없어요</div>'}`;
+  }
+  function costView(rs) {
+    const AX = 24, tot = sum(rs.map(cost)) + ORCH.cost, rr = rs.slice().sort((a, b) => cost(b) - cost(a));
+    const crow = (nm, sub, parts, amt, extra, budget) => `<div class="cr"><span class="nm"><b>${nm}</b><small>${esc(sub)}</small></span><span class="trk"><span class="fil" style="width:${amt / AX * 100}%">${parts.map((p, i) => `<i style="width:${p[1] / amt * 100}%;background:${p[2] !== undefined ? p[2] : segC(i)}" title="${esc(p[0])} ${usd(p[1])}"></i>`).join('')}</span>${budget ? `<s class="bt" style="left:calc(${budget / AX * 100}% - 1px)" title="예산 ${usd(budget)}"></s>` : ''}</span><span class="am">${usd(amt)}${extra ? `<small>${extra}</small>` : ''}</span></div>`;
+    const pts = [28, 31, 33, 38, 38, 44, 47, 50, 53, 55, 58, 60, 62], X = i => i / (pts.length - 1) * 300, Y = v => 64 - v / 100 * 60;
+    const line = pts.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(v).toFixed(1)}`).join(' ');
+    const ucard = u => `<div class="pnl"><div style="display:flex;align-items:center;gap:8px"><b style="font-size:14px;font-weight:650">${u.name}</b><small>${u.agent === 'codex' ? 'Codex' : 'Claude'}</small></div>
+      <span class="stl ${u.stale ? '' : 'ok'}">${u.name} · ${u.stale ? `${u.stale}분 전에 읽은 값 · 지금은 더 높을 수 있어요` : '방금 읽은 값'}</span>
+      ${u.windows.map(w => `<div class="uh"><span>${w[0]} 창 · <small>${w[2]}</small></span><span class="hug">${w[1]}%</span></div><div class="ub ${w[1] >= 90 ? 'hot' : w[1] >= 70 ? 'warn' : ''}"><i style="width:${w[1]}%"></i><s style="left:70%"></s><s style="left:90%"></s></div><div class="ut"><span style="left:70%">70</span><span style="left:90%">90</span></div>`).join('')}
+      ${u.agent === 'claude' ? `<h3 style="margin:14px 0 0">최근 6시간 5시간 창 사용률</h3><svg class="spk" viewBox="0 0 300 64" preserveAspectRatio="none" aria-label="최근 6시간 사용률"><line x1="0" x2="300" y1="${Y(70)}" y2="${Y(70)}" stroke="currentColor" stroke-opacity=".3" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/><path d="${line} L300 64 L0 64Z" fill="var(--accent)" fill-opacity=".12"/><path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg><div class="spx"><span>6시간 전</span><span>지금</span></div>` : ''}</div>`;
+    return `<div class="cg"><div>
+      <div class="pnl"><h3>오늘 쓴 비용</h3><div class="tot"><span class="hug">${usd(tot)}</span><span class="dim">오늘</span></div>
+       <div class="split"><i style="width:${(tot - ORCH.cost) / tot * 100}%;background:var(--accent)"></i><i style="flex:1;background:var(--ask)"></i></div>
+       <div class="sl"><span><i style="background:var(--accent)"></i>러너 <b>${usd(tot - ORCH.cost)}</b></span><span><i style="background:var(--ask)"></i>오케스트레이터 <b>${usd(ORCH.cost)}</b></span></div></div>
+      <div class="pnl"><h3>러너별 · 많이 쓴 순</h3>
+       ${rr.map(r => crow(r.name, task(r.task).title, r.parts, cost(r), r.budget ? `예산 $${r.budget}의 ${Math.round(cost(r) / r.budget * 100)}%` : (r.subs ? `하위 ${r.subs}` : ''), r.budget)).join('')}
+       ${crow('오케스트레이터', ORCH.name, [['본체', ORCH.cost, 'var(--ask)']], ORCH.cost, '', 0)}
+       <div class="ax"><span></span><div>${[0, 8, 16, 24].map(v => `<span style="left:${v / AX * 100}%">$${v}</span>`).join('')}</div><span></span></div>
+       <div class="lg2"><span><i style="background:var(--accent)"></i>본체</span><span><i style="background:var(--info, #58a6ff)"></i>하위 세션</span><span><u></u>예산 눈금</span></div></div>
+     </div><div>${USAGE.map(ucard).join('')}<div class="est" style="margin-top:12px">이 오케스트레이터가 올린 양(추정): <b>5시간 창 +9%p</b></div></div></div>`;
+  }
+  function bell() {
+    const p = $('pop'); p.hidden = !st.bell;
+    p.innerHTML = `<h4>알림 · 같은 종류는 묶어서 보여요</h4><ul>${NOTES.map(n => `<li><i class="dot ${n.tier === 'info' ? 'rest' : n.tier}" style="margin-top:6px"></i><span>${n.text}</span><small>${n.ago}</small></li>`).join('')}</ul><div class="foot"><small>급한 것(승인·질문·막힘·실패·한도)만 바로 알려요. 끝난 일은 이 목록에 모아요.</small></div>`;
+    document.querySelector('[data-act=bell]').setAttribute('aria-expanded', st.bell);
+  }
+  function render() {
+    const rs = live(), fr = fresh().length, me = rs.filter(isMe).length;
+    $('bi').innerHTML = ICON.bell; $('bn').textContent = NOTES.length; $('sb').textContent = me; $('sb').style.display = me ? '' : 'none';
+    $('who').textContent = `${ORCH.model} ${ORCH.effort}`;
+    $('tabs').innerHTML = [['now', `현황 <em>${rs.length}</em>`], ['res', `${fr ? '<i class="dot done"></i>' : ''}결과 <em>${fr}</em>`], ['cost', '비용·사용량']].map(t => `<button type="button" class="tb" role="tab" data-act="tab" data-id="${t[0]}" aria-selected="${st.tab === t[0]}">${t[1]}</button>`).join('');
+    const top = $('body').scrollTop;
+    $('body').innerHTML = st.tab === 'now' ? nowView(rs) : st.tab === 'res' ? resView() : costView(rs);
+    $('body').scrollTop = top; bell();
+  }
+  $('m').addEventListener('click', ev => {
+    const el = ev.target.closest('[data-act]'); if (!el) { if (st.bell && !ev.target.closest('#pop')) { st.bell = false; render(); } return; }
+    const a = el.dataset.act, id = el.dataset.id;
+    if (a === 'view') { $('stage').dataset.view = el.dataset.v; document.querySelectorAll('.tgl button').forEach(b => b.setAttribute('aria-pressed', b === el)); return; }
+    if (a === 'row') st.sel = st.sel === id ? '' : id;
+    else if (a === 'tab') { st.tab = id; st.bell = false; }
+    else if (a === 'bell') st.bell = !st.bell;
+    else if (a === 'flt') st.flt = id;
+    else if (a === 'grp') st.grp = !st.grp;
+    else if (a === 'sort') { const k = el.dataset.k; if (st.sort === k) st.dir *= -1; else { st.sort = k; st.dir = 1; } }
+    else if (a === 'answer') { st.gone.add(id); }
+    else if (a === 'onlynew') st.onlyNew = !st.onlyNew;
+    else if (a === 'pre') st.pre = st.pre === id ? '' : id;
+    else if (a === 'seen') { st.seen.add(id); st.pre = ''; }
+    render();
+  });
+  $('m').addEventListener('keydown', ev => { if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches('.tr[data-act=row]')) { ev.preventDefault(); ev.target.click(); } });
+  render();
+})();
+</script>

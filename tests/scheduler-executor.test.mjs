@@ -304,3 +304,22 @@ test('a Command keeps notes for the agents that change it, and the result block 
   // Actions only come with something to look at.
   assert.deepEqual(parseResult('ok\n```ade-result\n{"outcome": "done", "title": "신규 없음", "actions": [{"label": "a", "shell": "ls"}]}\n```').result, { outcome: 'done', title: '신규 없음' });
 });
+
+test('waiting for a run includes its output and artifact finalization', { skip: !posix }, async t => {
+  const { store, executor } = setup(t);
+  const command = await store.upsert({ kind: 'shell', name: 'finish', shell: { source: 'inline', script: 'echo done' } });
+  const readOutput = store.readOutput.bind(store);
+  let reached, release;
+  const startedFinalizing = new Promise(resolve => { reached = resolve; });
+  const allowFinish = new Promise(resolve => { release = resolve; });
+  store.readOutput = async (...args) => { reached(); await allowFinish; return readOutput(...args); };
+  t.after(() => release());
+  const run = await executor.start(command.id);
+  await startedFinalizing;
+  let settled = false;
+  const waiting = executor.waitEnd(command.id, run.id).then(result => { settled = true; return result; });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(settled, false, 'a finishing run must not be returned as still running');
+  release();
+  assert.equal((await waiting).status, 'done');
+});

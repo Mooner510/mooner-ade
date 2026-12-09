@@ -31,7 +31,7 @@ import { OrchestrationSection } from './orchestration/OrchSettings';
 import { orchSettingsHere } from './orchestration/remote';
 export { lookHover };
 
-type Desktop = { setZoom(percent: number): void; appInfo(): Promise<{ version: string; dev?: boolean }>; checkUpdate(): Promise<string>; getBetaUpdates(): Promise<boolean>; setBetaUpdates(beta: boolean): Promise<boolean>; getSystemCa(): Promise<boolean>; setSystemCa(on: boolean): Promise<boolean> };
+type Desktop = { setZoom(percent: number): void; appInfo(): Promise<{ version: string; dev?: boolean }>; checkUpdate(): Promise<string>; getBetaUpdates(): Promise<boolean>; setBetaUpdates(beta: boolean): Promise<boolean>; getSystemCa(): Promise<boolean>; setSystemCa(on: boolean): Promise<boolean>; getLoginStart(): Promise<boolean | null>; setLoginStart(on: boolean): Promise<boolean | null> };
 const desktop = () => (window as unknown as { adeDesktop?: Partial<Desktop> }).adeDesktop;
 
 // Whether feedback can be sent right now: the remote-access plugin reports the login it would submit with.
@@ -108,11 +108,11 @@ function RemoteUpdates() {
 }
 
 function AboutSettings() {
-  const [version, setVersion] = useState(''), [checking, setChecking] = useState(false), [beta, setBeta] = useState<boolean | null>(null), [systemCa, setSystemCa] = useState<boolean | null>(null);
+  const [version, setVersion] = useState(''), [checking, setChecking] = useState(false), [beta, setBeta] = useState<boolean | null>(null), [systemCa, setSystemCa] = useState<boolean | null>(null), [loginStart, setLoginStart] = useState<boolean | null>(null);
   const [autoDownload, setAutoDownload] = useState<boolean | null>(null), [savingDownload, setSavingDownload] = useState(false);
   const [countdownPosition, setCountdownPosition] = useState<CountdownPosition | null>(null), [savingPosition, setSavingPosition] = useState(false);
   const hubState = usePluginsState();
-  useEffect(() => { void desktop()?.appInfo?.().then(info => { setVersion(info.dev ? `${info.version} (dev)` : info.version); }, () => {}); void desktop()?.getBetaUpdates?.().then(setBeta, () => {}); void desktop()?.getSystemCa?.().then(setSystemCa, () => {}); }, []);
+  useEffect(() => { void desktop()?.appInfo?.().then(info => { setVersion(info.dev ? `${info.version} (dev)` : info.version); }, () => {}); void desktop()?.getBetaUpdates?.().then(setBeta, () => {}); void desktop()?.getSystemCa?.().then(setSystemCa, () => {}); void desktop()?.getLoginStart?.().then(setLoginStart, () => {}); }, []);
   const updates = updatesBridge();
   useEffect(() => {
     void updates?.getAutoDownload().then(setAutoDownload, () => {});
@@ -136,6 +136,9 @@ function AboutSettings() {
     </Row>}
     {beta !== null && <Row title="베타 업데이트 받기" hint="정식 버전이 아닌 개발 버전도 받습니다. 정식 버전보다 불안정할 수 있습니다.">
       <input type="checkbox" role="switch" aria-label="베타 업데이트 받기" checked={beta} onChange={event => { const next = event.target.checked; setBeta(next); void desktop()!.setBetaUpdates!(next).then(setBeta, () => setBeta(!next)); }} />
+    </Row>}
+    {loginStart !== null && <Row title="PC 시작 시 자동 실행" hint="이 PC에 로그인하면 무너에이드가 저절로 켜집니다. 로그인하기 전에는 켜지지 않으며, 관리자 권한이나 비밀번호는 필요 없습니다.">
+      <input type="checkbox" role="switch" aria-label="PC 시작 시 자동 실행" checked={loginStart} onChange={event => { const next = event.target.checked; setLoginStart(next); void desktop()!.setLoginStart!(next).then(setLoginStart, () => setLoginStart(!next)); }} />
     </Row>}
     {systemCa !== null && <Row title="시스템 인증서 신뢰" hint="회사 등 HTTPS를 검사하는 네트워크에서 Hub에 연결하지 못할 때(‘fetch failed’) 켭니다. Hub로 가는 모든 연결(로그인, 마켓, 플러그인, 피드백)이 운영체제가 신뢰하는 인증서를 함께 신뢰하며, 바꾸면 앱을 다시 시작해야 적용됩니다.">
       <input type="checkbox" role="switch" aria-label="시스템 인증서 신뢰" checked={systemCa} onChange={event => { const next = event.target.checked; setSystemCa(next); void desktop()!.setSystemCa!(next).then(setSystemCa, () => setSystemCa(!next)); }} />

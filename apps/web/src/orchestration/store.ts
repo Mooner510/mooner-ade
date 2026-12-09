@@ -45,12 +45,18 @@ export const orchCall = <T = any>(action: string, input: object = {}) => api<T>(
 
 // The board of one orchestrator (orchestration/ledger.js `board`): its tasks, its runners as they stand, what was asked and decided.
 export type TaskStep = { text: string; state: 'todo' | 'doing' | 'done' | 'skipped' };
+// Why a task waits (orchestration/ledger.js blockedOn): the user's decision, something the user does, a time, someone else, an error.
+export type BlockedOn = { kind: 'user_decision' | 'user_action' | 'until_time' | 'external' | 'error'; what: string; who?: string; since: number; recheckAt?: number; checks?: number };
 export type OrchTask = { id: string; title: string; status: 'active' | 'waiting' | 'done' | 'failed' | 'cancelled'; steps: TaskStep[]; runnerIds: string[]; reportIds: string[]; summary?: string; createdAt: number; updatedAt: number; closedAt?: number;
+  // Why it waits, and that nobody has looked at it for a long time though it waits for nothing (blocked.js sweep).
+  blockedOn?: BlockedOn; neglectedAt?: number;
   // The commits each runner made for it (ledger.js report): read as files and diffs with `orch/task/changes` (Changes.tsx).
   changes?: { runner: string; branch: string; from: string; to: string }[] };
 export type BoardRunner = {
   id: string; title: string; task: string; state: 'live' | 'parked' | 'archived'; status: string; agent: ChatAgent; account?: string; model: string | null; effort: string | null;
-  projectId: string; chatId: string; root: string; cwd: string; turns: number; costUsd: number; startedAt: number; lastTurnAt?: number; adopted?: boolean; detached?: boolean; taskId?: string; contextTokens?: number; tokens?: { input: number; output: number; cacheRead: number; cacheCreate: number }; lastLine?: string; asked?: string; approvals?: number;
+  projectId: string; chatId: string; root: string; cwd: string; turns: number; costUsd: number; startedAt: number; lastTurnAt?: number; adopted?: boolean; detached?: boolean; taskId?: string; contextTokens?: number; tokens?: { input: number; output: number; cacheRead: number; cacheCreate: number }; lastLine?: string; loginRequired?: boolean; asked?: string; approvals?: number;
+  // How many of its own subagents (the agent's Task/Agent calls) run right now.
+  subagents?: number;
   report?: { status: 'done' | 'blocked' | 'failed'; summary: string; at: number };
   // Its auto compact window as set (0: off), where its context is compacted by itself right now, and what its compactions did.
   compactWindow?: number; compactAt?: number; compactions?: number; lastCompact?: { at: number; trigger: string; pre: number | null; post: number | null };
@@ -70,10 +76,23 @@ export type BoardProject = { root: string; listed: boolean; worktree: 'auto' | '
 export type BoardClaim = { id: string; folder: string; path: string; kind: 'file' | 'dir'; runnerId: string; runner: string; mine: boolean; orchestrator?: string; at: number; note?: string };
 // A spending rule that holds right now (the runners of `scope` take no work), and a job that was put off (orchestration/queue.js).
 export type BoardStop = { id: string; scope: string; label: string; rule: string; at: number; resetsAt?: number; agent?: ChatAgent; name?: string };
-export type BoardJob = { id: string; status: 'waiting' | 'failed'; dueAt: number; tool: 'runner_start' | 'runner_send'; target: string; note: string; cond?: { agent: string; account: string; window: string }; ranAt?: number; error?: string;
+export type BoardJob = { id: string; status: 'waiting' | 'failed'; dueAt: number; tool: 'runner_start' | 'runner_send' | 'task_recheck'; target: string; taskId?: string; note: string; cond?: { agent: string; account: string; window: string }; ranAt?: number; error?: string;
   // A runner_start that found every runner place taken: it runs as soon as one comes free (orchestration/queue.js waitForSlot).
   slot?: boolean };
-export type Board = { id: string; rev: number; tasks: OrchTask[]; runners: BoardRunner[]; reports: ReportHead[]; unread?: { reports: string[]; tasks: string[] }; projects: BoardProject[]; claims: BoardClaim[]; stops: BoardStop[]; queue: BoardJob[]; decisions: { at: number; text: string; task?: string }[]; totals: { costUsd: number; turns: number } };
+// What the context work costs and saves (local-server/src/orchestration/stats.js): counts and ids, read from the journal and the topics' counters. Absent where the context rules are off.
+export type EfficiencyTopic = { id: string; title: string; version: number; runners: number; costUsd: number; turns: number; startHit: number | null; folds: number; unchanged: number; edits: number; reverts: number; closeouts: number; lookups: number; emptyLookups: number };
+export type Efficiency = {
+  at: number; mode: string;
+  sessions: { sessionHit?: number | null; packed: number; started: number; firstRequests: number; startHit: number | null; startHitMin: number | null; startWrite: number | null; startInstructions: number; startMessage: number };
+  gate: { waits: number; avoided: number; timeouts: number; waitMs: number | null; maxWaitMs: number | null };
+  choices: { continued: number; fresh: number; againstAdvice: number };
+  mail: { amended: number; read: number; viaStep: number; viaTurn: number; viaSteer: number; viaStop: number; steers: number; waitMs: number | null };
+  closeouts: { total: number; none: number; auto: number; withDetail: number };
+  orchestrator: { swaps: number; bySize: number; byIdle: number; primerChars: number | null; startHit: number | null };
+  topics: EfficiencyTopic[];
+  signals: { id: string; level: 'warn'; text: string; topic?: string }[];
+};
+export type Board = { efficiency?: Efficiency; id: string; rev: number; tasks: OrchTask[]; runners: BoardRunner[]; reports: ReportHead[]; unread?: { reports: string[]; tasks: string[] }; projects: BoardProject[]; claims: BoardClaim[]; stops: BoardStop[]; queue: BoardJob[]; decisions: { at: number; text: string; task?: string }[]; totals: { costUsd: number; turns: number } };
 // One copy of each board for the whole window: the sidebar (its task rows) and the screen (the selected task) read the same one, and a change
 // of the orchestration state is one request for both (the second caller sees the first one's request for that state still on its way).
 const boards = new Map<string, Board>(), loading = new Map<string, OrchState>(), boardListeners = new Set<() => void>();
@@ -116,12 +135,13 @@ export function useBoard(orchId: string | undefined, state: OrchState | null, en
 
 // What is shown in full on the screen, per orchestrator: the task the user picked, and a project that takes the task's place. The sidebar sets
 // them and the screen reads them, so they live here and not in either of the two.
-type View = { picked: Record<string, string>; place: Record<string, string> };
-let view: View = { picked: {}, place: {} };
+type View = { picked: Record<string, string>; place: Record<string, string>; pick: number };
+let view: View = { picked: {}, place: {}, pick: 0 };
 const viewListeners = new Set<() => void>();
 const setView = (next: View) => { view = next; for (const listener of viewListeners) listener(); };
 export const useOrchView = () => useSyncExternalStore(listener => { viewListeners.add(listener); return () => { viewListeners.delete(listener); }; }, () => view);
-export const pickTask = (orchId: string, taskId: string) => setView({ picked: { ...view.picked, [orchId]: taskId }, place: { ...view.place, [orchId]: '' } });
+// `pick` counts the picks, so the row of the task that is already the picked one opens it again after its detail was closed.
+export const pickTask = (orchId: string, taskId: string) => setView({ picked: { ...view.picked, [orchId]: taskId }, place: { ...view.place, [orchId]: '' }, pick: view.pick + 1 });
 // The same project picked again goes back to the task.
 export const pickProject = (orchId: string, root: string) => setView({ ...view, place: { ...view.place, [orchId]: view.place[orchId] === root ? '' : root } });
 export const closeProject = (orchId: string) => setView({ ...view, place: { ...view.place, [orchId]: '' } });

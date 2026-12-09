@@ -27,8 +27,10 @@ import { runShell, shellInvocation } from '../chat-shell.js';
 import { josa } from './josa.js';
 import { digestEvents } from '../orchestrator.js';
 import { clean, workFolder } from './model.js';
+import { artifactMarks, collectArtifacts, ARTIFACT_LIMITS } from './artifacts.js';
 import { parseResult, resultGuide } from './result.js';
-import { runWorkflow, substitute, substituteDeep } from './workflow.js';
+import { plainText, runWorkflow, substitute, substituteDeep, workflowRefs } from './workflow.js';
+import { jobContext, jobStatus, parseTasks } from './jobs.js';
 
 const ENDED = ['done', 'failed', 'timeout', 'stopped', 'skipped', 'interrupted'];
 const TITLES = { done: '끝났습니다', failed: '실패했습니다', timeout: '시간 초과로 멈췄습니다', stopped: '중지했습니다', interrupted: '앱이 다시 시작되어 끊겼습니다' };
@@ -62,6 +64,8 @@ const looks = run => run.status === 'done' && run.result?.outcome === 'attention
 const unseen = runs => runs.filter(looks).length;
 const coolsDown = run => run.status !== 'skipped' && run.status !== 'stopped';
 // A terminal run's wrapper (POSIX): $1 the tab title, then the program and its arguments. The end mark carries the exit code.
+// Added to the prompt of a chat Command that may not hand work off: a turn that ends while a sub-agent still works reports half of the job.
+const NO_SUBAGENTS = '(ADE 스케줄러) 하위 에이전트(Task, 서브에이전트)와 백그라운드 작업을 쓰지 마세요. 이 턴 안에서 직접 끝내고, 모든 조사가 끝난 뒤에 답을 쓰세요.';
 const TERMINAL_WRAP = 'printf "\\033]0;%s\\007" "$1"; shift; "$@"; code=$?; printf "\\033]633;ade-end;%s\\007" "$code"; printf "\\r\\n\\033[2m끝났습니다(종료 코드 %s). Enter를 누르면 탭을 닫습니다.\\033[0m\\r\\n" "$code"; read _; exit $code';
 const END_MARK = /\x1b\]633;ade-end;(\d+)\x07/, END_MARKS = /\x1b\]633;ade-end;\d*\x07?/g;
 export const invocationOf = (spec, shell, platform) => spec.source === 'file' ? fileInvocation(spec.file, spec.args ?? [], { shell, platform }) : shellInvocation(shell, spec.script, platform);
@@ -71,6 +75,10 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
   const live = new Map();
   // runId of a chat run -> its listener for the chat's events (onChatEvent).
   const chatWaits = new Map();
+  const fullAnswers = new Map();
+  const startingJobs = new Set();
+  // Workflow nodes waiting for a person (`${runId}\0${nodeId}` -> answer(decision)); `answerConfirm` is what a press of approve or skip calls.
+  const confirms = new Map();
   // Tool calls of an `ade` run name it with a caller id only this server knows (sched/caller).
   const callers = new Map();
 
@@ -93,20 +101,40 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     const down = run.status !== 'stopped' && run.status !== 'skipped';
     const wanted = command.kind === 'service' ? command.notify.failure && down : run.status === 'done' ? command.notify.success : command.notify.failure && down;
     // What an AI reports for the person to look at has its own notice, not the success one.
+    const made = run.artifacts?.length ? `산출물 ${run.artifacts[0].name}${run.artifacts.length > 1 ? ` 외 ${run.artifacts.length - 1}개` : ''}` : '';
+    const said = text => clip([text, made].filter(Boolean).join(', '), 200);
     if (run.result?.outcome === 'attention' && run.status === 'done') {
-      if (command.notify.attention !== false) host.notify({ title: `${command.name}: 확인이 필요합니다`, body: clip(run.result.title || run.lastLine || '', 200), commandId: command.id, runId: run.id, status: 'attention' });
+      if (command.notify.attention !== false) host.notify({ title: `${command.name}: 확인이 필요합니다`, body: said(run.result.title || run.lastLine || ''), commandId: command.id, runId: run.id, status: 'attention' });
       return;
     }
     if (!wanted) return;
-    host.notify({ title: command.kind === 'service' && run.status !== 'interrupted' ? `${command.name}${josa(command.name, '이/가')} 저절로 꺼졌습니다` : `${command.name} ${TITLES[run.status] ?? run.status}`, body: clip(run.error || run.lastLine || '', 200), commandId: command.id, runId: run.id, status: run.status });
+    host.notify({ title: command.kind === 'service' && run.status !== 'interrupted' ? `${command.name}${josa(command.name, '이/가')} 저절로 꺼졌습니다` : `${command.name} ${TITLES[run.status] ?? run.status}`, body: said(run.error || run.lastLine || ''), commandId: command.id, runId: run.id, status: run.status });
+  }
+  // The files a run made (artifacts.js): the paths it printed after `ADE_ARTIFACT:`, checked; a workflow gathers those of the runs of its steps.
+  async function artifactsOf(command, text, nodes) {
+    try {
+      if (command.kind === 'service') return [];
+      if (command.kind === 'workflow') {
+        const found = [];
+        for (const item of Object.values(nodes ?? {})) for (const file of (item?.runId && item.commandId ? (await store.run(item.commandId, item.runId))?.artifacts : null) ?? []) if (found.length < ARTIFACT_LIMITS.count && !found.some(other => other.path === file.path)) found.push(file);
+        return found;
+      }
+      const marks = artifactMarks(text);
+      return marks.length ? await collectArtifacts(marks, { home: host.home(), cwd: workFolder(command, host.home()) }) : [];
+    } catch { return []; }
   }
   async function finish(command, runId, status, extra = {}) {
     const held = live.get(runId);
     if (!held || held.ended) return held?.run ?? null;
     held.ended = true;
     await held.output?.close().catch(() => {});
+    // What the run printed (an AI chat: its answer): its files (artifacts.js) and the tasks it reported (jobs.js) are read from it.
+    const text = command.kind === 'workflow' || command.kind === 'service' ? '' : plainText(await store.readOutput(command.id, runId).catch(() => ''));
+    const artifacts = await artifactsOf(command, text, extra.nodes);
+    // The tasks are kept before the run reads as ended, so whoever waits for the end finds its cards.
+    if (status === 'done' && text.includes('tasks')) { const tasks = parseTasks(text); if (tasks.length) await store.jobsRecord(command.id, runId, tasks, now()).catch(() => {}); }
+    const run = await record(command, { id: runId, status, endedAt: now(), ...(held.output && { lastLine: held.output.lastLine() }), ...(artifacts.length && { artifacts }), ...extra });
     live.delete(runId);
-    const run = await record(command, { id: runId, status, endedAt: now(), ...(held.output && { lastLine: held.output.lastLine() }), ...extra });
     tell(command, run);
     ended(command, run);
     return run;
@@ -279,7 +307,10 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     if (fresh && spec.worktree) await set({ worktree: true });
 
     // The Commands an action of the result may name: the ones of this project and the global ones, not this one.
-    const others = (await store.list()).filter(item => item.id !== command.id && (item.scope.type === 'global' || item.scope.root === command.scope.root));
+    const others = [];
+    for (const item of await store.all()) {
+      if (item.id !== command.id && (item.scope.type === 'global' || item.scope.root === command.scope.root) && await store.allows(command.id, item.id)) others.push(item);
+    }
     return new Promise(resolve => {
       let attentionSince = 0, poll = null, total = null, done = false;
       const end = async (status, extra = {}) => {
@@ -295,6 +326,8 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
         }
         if (live && ['working', 'attention'].includes(live.state().status)) await live.interrupt().catch(() => {});
         if (live) await host.closeChat(project, chatId).catch(() => {});
+        // The run keeps a short one-line answer; a workflow step that waits for this run takes the whole text (takeAnswer).
+        if (answer && held.context?.parent) { fullAnswers.set(held.run.id, answer); setTimer(() => fullAnswers.delete(held.run.id), 60_000).unref?.(); }
         resolve(finish(command, held.run.id, status, { ...extra, ...(answer && { answer: clip(answer, 4000) }) }));
       };
       held.stop = why => { held.why = why; void end(stoppedAs(why)); };
@@ -314,14 +347,14 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
       };
       poll = setTimer(look, pollMs); poll.unref?.();
       if (spec.timeoutMin) { total = setTimer(() => void end('timeout', { error: `제한 시간 ${spec.timeoutMin}분이 지났습니다.` }), spec.timeoutMin * 60_000); total.unref?.(); }
-      chat.send(`${held.context ? substitute(spec.prompt, held.context) : spec.prompt}\n${resultGuide(others)}`, [], { by: 'ade' }).catch(error => void end('failed', { error: clip(error.message, 300) }));
+      chat.send(`${held.context ? substitute(spec.prompt, held.context) : spec.prompt}\n${spec.noSubagents ? `${NO_SUBAGENTS}\n` : ''}${resultGuide(others)}`, [], { by: 'ade' }).catch(error => void end('failed', { error: clip(error.message, 300) }));
     });
   }
 
   // ---- workflow: a graph of other Commands (workflow.js), each a run of its own ----
   async function workflowRun(command, held) {
     const flow = runWorkflow({
-      command, run: held.run, api, store, host, now, setTimer, clearTimer, depth: held.context?.depth ?? 0,
+      command, run: held.run, api, store, host, now, setTimer, clearTimer, confirms, depth: held.context?.depth ?? 0,
       write: text => held.output.write(`${text}\n`),
       progress: (nodes, vars) => held.ended ? null : record(command, { id: held.run.id, nodes, vars })
     });
@@ -334,7 +367,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
 
   // Starts a run of `command` (its stored form, or one an action made): `why` is the rule that keeps it from starting now.
   async function begin(command, { trigger, scheduleId, note, context, why = '', from }) {
-    const commandId = command.id, base = { id: newId(), commandId, kind: command.kind, trigger, ...(scheduleId && { scheduleId }), ...(note && { note: clip(note, 120) }), ...(from && { from }), startedAt: now(), ...(context?.parent && { parent: context.parent }) };
+    const commandId = command.id, base = { id: newId(), commandId, kind: command.kind, trigger, ...(scheduleId && { scheduleId }), ...(note && { note: clip(note, 120) }), ...(from && { from }), startedAt: now(), ...(context?.parent && { parent: context.parent }), ...(context?.job && { job: context.job }) };
     if (why) {
       if (trigger === 'schedule' || trigger === 'workflow') { const run = await record(command, { ...base, status: 'skipped', endedAt: now(), reason: why }); ended(command, run); return run; }
       throw fault('SCHED_BLOCKED', why, 409);
@@ -349,6 +382,13 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     if (command.kind === 'service') await Promise.race([work, new Promise(resolve => { const timer = setTimer(resolve, 3000); timer.unref?.(); })]);
     return live.get(run.id)?.run ?? store.run(command.id, run.id);
   }
+
+  // The Command that takes a task of `jobType`: the one named so (case and spaces apart), in the source's project when there are several, else a global one.
+  const slug = name => String(name).trim().toLowerCase().replace(/\s+/g, '-');
+  const handlerFor = (source, jobType, all) => {
+    const named = all.filter(item => item.id !== source.id && item.kind !== 'service' && slug(item.name) === slug(jobType));
+    return named.find(item => item.scope.type === source.scope.type && item.scope.root === source.scope.root) ?? named.find(item => item.scope.type === 'global') ?? null;
+  };
 
   const api = {
     // Starts a run. `trigger`: who asked (see the top). A schedule that may not run now gets a skipped run; anyone else gets the reason as an error.
@@ -395,7 +435,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     // reported) and when the cooldown ends.
     async summary() {
       const out = {};
-      for (const command of await store.list()) {
+      for (const command of await store.all()) {
         const recent = await store.runs(command.id, { limit: 20 }), last = recent.find(item => item.status !== 'skipped' && !item.from), cool = recent.find(coolsDown);
         out[command.id] = { running: runningOf(command.id).length, ...(last && { last: { id: last.id, status: last.status, startedAt: last.startedAt, endedAt: last.endedAt, ...(last.result?.outcome && { outcome: last.result.outcome }) } }),
           // Runs whose AI asked the person to look, not opened yet: the red marks of the window (sched/seen clears them).
@@ -417,10 +457,67 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     // The run as it ends (at once when it has already ended).
     async waitEnd(commandId, runId) {
       const run = await store.run(commandId, runId);
-      if (!run || run.status !== 'running' || !live.has(runId)) return run;
+      if (!run || run.status !== 'running') return run;
+      if (!live.has(runId)) return await store.run(commandId, runId);
       return new Promise(resolve => { const list = waiting.get(runId) ?? []; list.push(resolve); waiting.set(runId, list); });
     },
     isRunning: commandId => runningOf(commandId).length > 0,
+    // The Job cards of a Command: the tasks its runs reported (a workflow: those of the Commands its steps run), each with the Command that would take it
+    // (the one named like its `jobType`), the runs started for it and where it stands (jobs.js jobStatus).
+    async jobs(commandId) {
+      const command = await store.get(commandId);
+      if (!command) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404);
+      const sources = [command, ...(await Promise.all(workflowRefs(command).map(id => store.get(id)))).filter(Boolean)], all = await store.list(), out = [];
+      for (const source of sources) {
+        const held = await store.jobsOf(source.id), doneIds = new Set();
+        const cards = await Promise.all(Object.values(held.items).map(async item => {
+          const runs = (await Promise.all(item.runs.map(async ref => { const run = await store.run(ref.commandId, ref.runId); return run && { commandId: ref.commandId, runId: run.id, status: run.status, startedAt: run.startedAt, ...(run.endedAt && { endedAt: run.endedAt }), ...(run.artifacts?.length && { artifacts: run.artifacts.length }) }; }))).filter(Boolean);
+          const status = jobStatus(item.task, runs);
+          if (status === 'done') doneIds.add(item.task.id);
+          const handler = item.task.jobType ? handlerFor(source, item.task.jobType, all) : null;
+          return { sourceId: source.id, id: item.task.id, task: item.task, status, current: item.seen === held.report?.runId, firstSeen: item.firstSeen, lastSeen: item.lastSeen, runs, ...(handler && { handler: { id: handler.id, name: handler.name } }) };
+        }));
+        for (const card of cards) out.push({ ...card, blocked: (card.task.blockedBy ?? []).filter(id => !doneIds.has(id)) });
+      }
+      return { jobs: out.sort((a, b) => Number(b.current) - Number(a.current) || b.lastSeen - a.lastSeen) };
+    },
+    // Starts the Command that takes a task, with only that task handed over. A task whose Command already ran it (running, or done) is not started again
+    // unless `force`; neither is one that waits for tasks not done yet.
+    async startJob(commandId, taskId, { force = false, trigger = 'button', sourceId = '' } = {}) {
+      const { jobs } = await api.jobs(commandId);
+      const matching = jobs.filter(item => item.id === taskId && (!sourceId || item.sourceId === sourceId));
+      if (matching.length > 1) throw fault('JOB_AMBIGUOUS', '같은 ID의 Job이 여러 Command에 있습니다. 원본 Command를 지정하세요.', 409);
+      let card = matching[0];
+      if (!card) throw fault('NOT_FOUND', 'Job을 찾을 수 없습니다.', 404);
+      const key = `${card.sourceId}\0${card.id}`;
+      if (startingJobs.has(key)) throw fault('JOB_STARTED', '이 Job은 이미 실행 중입니다.', 409);
+      startingJobs.add(key);
+      try {
+        const cardSource = card.sourceId;
+        card = (await api.jobs(commandId)).jobs.find(item => item.id === taskId && item.sourceId === cardSource);
+        if (!card) throw fault('NOT_FOUND', 'Job을 찾을 수 없습니다.', 404);
+        if (!card.handler) throw fault('NO_HANDLER', card.task.jobType ? `"${card.task.jobType}"라는 이름의 Command가 없습니다. 그 이름으로 Command를 만들면 이 Job을 맡깁니다.` : '이 Job에는 jobType이 없어 맡길 Command를 정할 수 없습니다.', 409);
+        if (!force) {
+          const ran = card.runs.find(run => run.commandId === card.handler.id && (run.status === 'running' || run.status === 'done'));
+          if (ran) throw fault('JOB_STARTED', ran.status === 'running' ? '이 Job은 이미 실행 중입니다.' : '이 Job은 이미 착수해 끝났습니다.', 409);
+          if (card.blocked.length) throw fault('JOB_BLOCKED', `먼저 끝나야 하는 Job이 있습니다: ${card.blocked.join(', ')}`, 409);
+        }
+        const run = await api.start(card.handler.id, { trigger, note: `Job ${card.id}`, context: jobContext(card.task, card.sourceId) });
+        await store.jobAddRun(card.sourceId, card.id, { commandId: card.handler.id, runId: run.id, startedAt: run.startedAt });
+        changed(await store.get(card.sourceId), run);
+        return { run };
+      } finally { startingJobs.delete(key); }
+    },
+    // A person's answer to a workflow's confirm node: `approve` or `skip`. Throws NOT_FOUND when nothing waits (answered, timed out or the run is over).
+    answerConfirm(runId, nodeId, decision) {
+      if (!['approve', 'skip'].includes(decision)) throw fault('INVALID_INPUT', '승인 또는 건너뛰기만 고를 수 있습니다.');
+      const answer = confirms.get(`${runId}\0${nodeId}`);
+      if (!answer) throw fault('NOT_FOUND', '기다리는 확인이 없습니다. 이미 답했거나 시간이 지났을 수 있습니다.', 404);
+      answer(decision);
+      return { decision };
+    },
+    // The whole answer of an AI chat run that a workflow step ran, once (the run itself keeps it cut to one line).
+    takeAnswer(runId) { const answer = fullAnswers.get(runId); fullAnswers.delete(runId); return answer; },
     blocked: async commandId => { const command = await store.get(commandId); return command ? blocked(command) : 'Command를 찾을 수 없습니다.'; },
     // A tool call naming this caller id comes from a running `ade` run (sched/caller): which Command it is.
     caller: id => callers.get(id) ?? null,

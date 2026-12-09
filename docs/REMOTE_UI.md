@@ -150,7 +150,7 @@ ADE, 그다음 플러그인이다. 앱 변경은 없다(페이지 CSP는 매니�
 
 ## 오케스트레이션 모드
 
-원격 창과 폰도 PC와 같은 오케스트레이션 화면을 쓴다. 권한, 기기별 모드, 전역 설정 저장, 보고서 미디어(`orch/media`), 폰 배치, 푸시는 docs/ORCHESTRATOR.md "원격과 폰"에 있다. `can('orch/state')`가 거짓인 옛 플러그인에서는 스위치가 숨는다. 배포는 ADE, 그다음 플러그인이다.
+원격 창과 폰도 PC와 같은 오케스트레이션 화면을 쓴다. 권한, 기기별 모드, 전역 설정 저장, 보고서 미디어(`orch/media`), 폰 배치, 푸시는 docs/ORCHESTRATOR.md "원격과 폰"에 있다. `can('orch/state')`가 거짓인 옛 플러그인에서는 스위치가 숨는다. 오케스트레이터의 규칙 변경 제안 카드는 `orch/ask/answer`로 폰에서도 눌리고, 설정의 "지속 규칙"(`orch/rules`, `orch/rules/set`, `orch/rules/revert`)은 플러그인의 허용 목록에 들어가기 전까지 `can()`으로 숨는다. 배포는 ADE, 그다음 플러그인이다.
 
 ## 화면 배치 (`mobile.ts`, `mobile.css`)
 

@@ -561,12 +561,16 @@ export function reduce(view: ChatView, event: any): ChatView {
     }
     case 'compact': return append(view, { kind: 'compact', key, trigger: event.trigger === 'auto' || event.trigger === 'idle' ? event.trigger : 'manual', preTokens: Number.isFinite(event.preTokens) ? event.preTokens : null, postTokens: Number.isFinite(event.postTokens) ? event.postTokens : null, fresh });
     case 'divider': {
+      // ADE started the orchestrator's next CLI session itself (orchestration/thin.js): the conversation on screen goes on, with a line where it happened.
+      if (event.reason === 'swap') return { ...append({ ...view, items: settleItems(view.items) }, { kind: 'note', key, text: 'ADE가 이 대화의 세션을 가볍게 새로 시작했습니다. 대화는 그대로 이어지고, 진행 상황은 ADE의 기록으로 다시 채웁니다.', tones: [{ value: '세션 교체', color: 'var(--accent)', icon: 'history' }], fresh }), blocked: {}, live: {}, liveId: null, approvals: [], steers: [], thinkingTokens: 0 };
       const drawn = view.items.some(item => item.kind === 'divider' && item.pending);
       return refreshViewTitle({ ...append({ ...view, items: settleItems(drawn ? view.items.filter(item => !(item.kind === 'divider' && item.pending)) : view.items) }, { kind: 'divider', key, fresh: fresh && !drawn }), blocked: {}, live: {}, liveId: null, approvals: [], steers: [], thinkingTokens: 0 }, {});
     }
     // A steering message waits below the running reply until the turn takes it in; then it is an ordinary user message at that point. Cancelled: it just goes away.
     case 'steer': {
-      const rest = view.steers.filter(item => item.uuid !== event.uuid && !(item.pending && item.uuid === event.clientMessageId));
+      // The drawn steer gives way by its client id; an event that lost the id on the way (an older PC, a filtered remote link) takes the oldest drawn one with the same text.
+      const byId = view.steers.some(item => item.pending && item.uuid === event.clientMessageId), sameText = !event.clientMessageId && !byId && event.phase === 'queued' ? view.steers.findIndex(item => item.pending && item.text === String(event.text ?? '')) : -1;
+      const rest = view.steers.filter((item, at) => item.uuid !== event.uuid && !(item.pending && item.uuid === event.clientMessageId) && at !== sameText);
       if (event.phase === 'queued') return { ...view, steers: [...rest, { uuid: String(event.uuid), text: String(event.text ?? ''), images: Number(event.images) || 0, previews: previewsOf(event) }] };
       if (event.phase === 'applied') return { ...append(view, { kind: 'user', key, text: String(event.text ?? ''), images: Number(event.images) || 0, previews: previewsOf(event), shells: Number(event.shells) || undefined, fresh }), steers: rest };
       return { ...view, steers: rest };
@@ -1141,12 +1145,18 @@ function structuredFailure(value: unknown, depth = 0): 'expired' | 'invalid' | n
 function parsedResult(content: string): unknown {
   const text = content.trim();
   if (!text.startsWith('{') && !text.startsWith('[')) return null;
-  try { return JSON.parse(text); } catch { return null; }
+  try { return unwrapText(JSON.parse(text)); } catch { return null; }
+}
+// MCP results arrive as `[{ type: 'text', text: '<json>' }]`: read the json inside, so its fields (not the wrapper's `text`) are the result.
+function unwrapText(value: unknown): unknown {
+  if (!Array.isArray(value) || !value.length || !value.every(item => item && typeof item === 'object' && (item as any).type === 'text' && typeof (item as any).text === 'string')) return value;
+  const inner = (value as { text: string }[]).map(item => parsedResult(item.text)).find(item => item && typeof item === 'object' && !Array.isArray(item));
+  return inner ?? value;
 }
 function collectUrls(value: unknown, out: string[], depth = 0): void {
   if (depth > 6 || value == null) return;
   if (typeof value === 'string') {
-    for (const match of value.matchAll(/https?:\/\/[^\s"'<>]+/g)) {
+    for (const match of value.matchAll(/https?:\/\/[^\s"'<>\\]+/g)) {
       const url = match[0].replace(/[),.;]+$/, '');
       if (url) out.push(url);
     }
@@ -1200,10 +1210,18 @@ function durableIn(content: string): boolean {
   collectUrls(content, urls);
   return urls.some(url => classifyArtifactUrl(url) === 'durable' || repairDoubledArtifactUrl(url) !== null);
 }
+// A call that writes a page: the Artifact tool (its quickstart / guide / list / read actions only describe types and quote their example links),
+// the claude-artifacts server's publish / edit calls, or the Docs connector's create / batch / update.
+const ARTIFACT_READ_ACTION = /^(?:quickstart|guide|list|types?|read|get|describe|status|comments?|watch|unwatch)/i;
+const ARTIFACT_WRITE_TOOL = /^mcp__.+__(?:batch|create|update|publish|publish_version|publish_files|edit_version|create_from_type|copy_file)$/;
+function isArtifactWrite(name: string, input: any): boolean {
+  if (name === 'Artifact') return !(typeof input?.action === 'string' && ARTIFACT_READ_ACTION.test(input.action));
+  return ARTIFACT_WRITE_TOOL.test(name);
+}
 export function artifactsOf(blocks: Block[], results: Record<string, ToolResultValue>): ArtifactRef[] {
   const found = new Map<string, ArtifactRef>();
   for (const block of blocks) {
-    if (block.type !== 'tool_use' || !(block.name === 'Artifact' || /^mcp__.+__(batch|create|update|publish)$/.test(block.name))) continue; // read / guide results may quote other links
+    if (block.type !== 'tool_use' || !isArtifactWrite(block.name, block.input)) continue; // read / guide / quickstart results quote example links that are not this chat's page
     const result = results[block.id];
     if (!result) continue;
     const data = parsedResult(result.content);

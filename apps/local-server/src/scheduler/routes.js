@@ -6,6 +6,7 @@ import { describeCron, localZone, nextRuns, validZone } from './cron.js';
 import { STARTER } from './inline.js';
 import { josa } from './josa.js';
 import { briefRun, digestOutput } from './digest.js';
+import { previewArtifact } from './artifacts.js';
 
 const REMOTE = 'mooner-remote', AGENT = 'scheduler';
 // The longest one request waits for a run to end; a longer run is waited for again with sched/wait.
@@ -66,6 +67,40 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
           return { ok: true, text: describeCron(input.cron), next: nextRuns(input.cron, after, zone, Math.min(Math.max(Number(input.count) || 5, 1), 20)), zone: zone || localZone() };
         } catch (error) { return { ok: false, error: error.message }; }
       }
+      // The values a workflow keeps between runs (its `state.<name>` variables), and forgetting one or all of them.
+      case 'sched/state': { const commandId = id(input.id); if (!await store.get(commandId)) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404); return { state: await store.stateOf(commandId) }; }
+      case 'sched/state/clear': {
+        const commandId = id(input.id), key = input.key === undefined || input.key === null || input.key === '' ? undefined : String(input.key);
+        const cleared = await store.stateClear(commandId, key);
+        host.changed?.({ commandId });
+        return { cleared };
+      }
+      // A person's answer to a workflow's confirm node (workflow.js): `decision` is `approve` or `skip`.
+      case 'sched/confirm': {
+        const commandId = id(input.id), runId = id(input.runId, '실행');
+        if (!await store.run(commandId, runId)) throw fault('NOT_FOUND', '실행 기록을 찾을 수 없습니다.', 404);
+        return executor.answerConfirm(runId, String(input.node ?? ''), String(input.decision ?? ''));
+      }
+      // One kept file of a run (artifacts.js) as the window draws it; `entry`: a file inside a zip.
+      case 'sched/artifact': {
+        const run = await store.run(id(input.id), id(input.runId, '실행')), file = run?.artifacts?.[Number(input.index)];
+        if (!file) throw fault('NOT_FOUND', '산출물을 찾을 수 없습니다.', 404);
+        return await previewArtifact(file, { entry: typeof input.entry === 'string' && input.entry ? input.entry : undefined });
+      }
+      // The Job cards of a Command (the tasks its runs reported) and starting one (executor.startJob).
+      case 'sched/jobs': return await executor.jobs(id(input.id));
+      case 'sched/job/start': return await executor.startJob(id(input.id), text(input.taskId, 'Job ID', 80), { force: input.force === true, trigger: byOf(plugin) === 'agent' ? 'agent' : 'button', ...(input.sourceId && { sourceId: id(input.sourceId) }) });
+      // The chat a "same chat" Command continues, and starting over from a new one.
+      case 'sched/session': { const commandId = id(input.id); if (!await store.get(commandId)) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404); return { chat: await store.chatOf(commandId) }; }
+      case 'sched/session/reset': {
+        const commandId = id(input.id);
+        if (!await store.get(commandId)) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404);
+        if (executor.isRunning(commandId)) throw fault('CHAT_BUSY', '실행 중에는 세션을 초기화할 수 없습니다.', 409);
+        const had = Boolean(await store.chatOf(commandId));
+        await store.setChat(commandId, null); // the next run opens a new chat; the old one stays in its project's history
+        host.changed?.({ commandId });
+        return { reset: had };
+      }
       case 'sched/get': { const found = await store.get(id(input.id)); if (!found) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404); return found; }
       case 'sched/command/upsert': {
         const saved = await store.upsert(object(input.command), { by: byOf(plugin) });
@@ -74,7 +109,8 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
       }
       case 'sched/command/delete': {
         const commandId = id(input.id);
-        await executor.stop(commandId).catch(() => {});
+        const ids = await store.subtree(commandId);
+        for (const item of ids) await executor.stop(item).catch(() => {});
         const gone = await store.remove(commandId, { by: byOf(plugin) });
         void engine?.reload();
         host.changed?.({ commandId, removed: true });
@@ -156,7 +192,7 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
         if (plugin && plugin !== REMOTE) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
         const root = text(input.root, '폴더', 4096), asked = (Array.isArray(input.commands) ? input.commands : []).filter(item => typeof item === 'string' && item.trim()).slice(0, 20).map(sameCommand);
         const dismissed = new Set(await store.suggestDismissed(root));
-        const saved = (await store.list()).filter(command => command.scope?.type === 'project' && command.scope.root === root && (command.kind === 'shell' || command.kind === 'service'))
+        const saved = (await store.all()).filter(command => command.scope?.type === 'project' && command.scope.root === root && (command.kind === 'shell' || command.kind === 'service'))
           .flatMap(command => { const script = String((command.kind === 'service' ? command.service : command.shell)?.script ?? ''); return [sameCommand(script), ...script.split(/\n|&&|;/).map(sameCommand)]; });
         return { commands: asked.filter(item => !dismissed.has(item) && !saved.includes(item)) };
       }

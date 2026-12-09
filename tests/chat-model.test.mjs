@@ -94,6 +94,17 @@ test('clear removes live approvals, steering and partial output', () => {
   assert.deepEqual(view.live, {}); assert.deepEqual(view.approvals, []); assert.deepEqual(view.steers, []);
 });
 
+test('a swapped session (ADE started the next one of the orchestrator) leaves the conversation on screen with a line, and clears what was live', () => {
+  let view = reduce(emptyView(), { kind: 'user', text: '로그인부터 하자' });
+  view = reduce(view, { kind: 'approval', phase: 'request', requestId: 'r', tool: 'Bash', input: {} });
+  view = reduce(view, { kind: 'divider', reason: 'swap' });
+  assert.deepEqual(view.items.map(item => item.kind), ['user', 'note'], 'no divider item: the thread is not cut');
+  assert.match(view.items[1].text, /세션을 가볍게 새로 시작/);
+  assert.deepEqual(view.approvals, []);
+  assert.ok(hasStarted(view.items), 'the start screen does not come back');
+  assert.equal(reduce(emptyView(), { kind: 'divider', reason: 'clear' }).items[0].kind, 'divider', 'a /clear still starts a new conversation');
+});
+
 test('a streamed reply grows in place and the stored message lands on the same item; a replayed seq is ignored', () => {
   let view = reduce({ ...emptyView(), ready: true }, { kind: 'delta', phase: 'start', messageId: 'm' });
   view = reduce(view, { kind: 'delta', phase: 'text', messageId: 'm', index: 0, text: 'He' });
@@ -759,6 +770,21 @@ test('artifacts: a created doc is found by the claude.ai link in its result', ()
   const results = { g: { content: `see ${url}`, isError: false }, b: { content: `{"frame":{"url":"${url}"}}`, isError: false }, u: { content: `{"url":"${url}"}`, isError: false } };
   assert.deepEqual(artifactsOf(blocks, results), [{ url, title: '작업 내용', toolUseId: 'b' }]);
   assert.deepEqual(artifactsOf(blocks, { b: { content: url, isError: true } }), []);
+});
+
+test('artifacts: quickstart examples are not this chat\'s page, and publish_files / publish_version results are', () => {
+  const example = 'https://claude.ai/artifact/GZLZthZ2sQjn7T16skfdeF', real = 'https://claude.ai/artifact/CPDDEkqWvByRvqGzbJrWsC';
+  const call = (id, name, input) => ({ type: 'tool_use', id, name, input });
+  const quick = { content: `Quickstart. publish with \`type_url\`: "${example}" and "https://claude.ai/artifact/S4skLPbN9WeoFmuiTfaEFy"`, isError: false };
+  assert.deepEqual(artifactsOf([call('q', 'Artifact', { action: 'quickstart', intent: 'other' })], { q: quick }), []);
+  assert.deepEqual(artifactsOf([call('q', 'mcp__claude-artifacts__guide', { intent: 'other' })], { q: quick }), []);
+  const files = { content: JSON.stringify([{ type: 'text', text: JSON.stringify({ slug: 'x', title: '조사', url: real, read: 'owner' }) }]), isError: false };
+  const blocks = [call('q', 'Artifact', { action: 'quickstart' }), call('p', 'mcp__claude-artifacts__publish_files', { title: '조사 정리', files: [] })];
+  assert.deepEqual(artifactsOf(blocks, { q: quick, p: files }), [{ url: real, title: '조사 정리', toolUseId: 'p' }]);
+  const raw = { content: `[{"type":"text","text":"{\\"url\\":\\"${real}\\"}"}]`, isError: false };
+  assert.equal(artifactsOf([call('v', 'mcp__claude-artifacts__publish_version', { title: 'a' })], { v: raw })[0].url, real);
+  const published = { content: `Published /tmp/a.html at ${real} (Version 1)`, isError: false };
+  assert.equal(artifactsOf([call('a', 'Artifact', { file_path: '/tmp/a.html' })], { a: published })[0].url, real);
 });
 
 test('artifacts: a temporary or wrong url is not a durable link, and an expired result can be explained', () => {

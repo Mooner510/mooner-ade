@@ -6,6 +6,21 @@ import { execFile } from 'node:child_process';
 // What a chat that finished is asked to do with its work (Settings > 오케스트레이션, or one orchestrator's own setting).
 export const DONE_POLICIES = ['report', 'commit', 'push', 'pr'];
 export const STALL_MINUTES = 10;
+// A chat that waits for a tool's result says nothing for as long as the tool runs (a server login, a build, a test run take minutes), so it is
+// given three times the configured time, and never less than five minutes more. The board's flag and the notice use the same time.
+const TOOL_STALL_FACTOR = 3;
+const TOOL_STALL_GRACE_MINUTES = 5;
+
+export function stallDelay(stallMinutes, toolPending) {
+  return (toolPending ? Math.max(stallMinutes * TOOL_STALL_FACTOR, stallMinutes + TOOL_STALL_GRACE_MINUTES) : stallMinutes) * 60_000;
+}
+// Whether a chat that works has been silent for too long: null when not, else { quietFor, tool } where `tool` is the tool it still waits for
+// ({ name, since } of the one running longest) or null. `digest` is digestEvents of its events.
+export function stallOf(digest, { now = Date.now(), stallMinutes = STALL_MINUTES } = {}) {
+  if (!digest.lastEventAt) return null;
+  const quietFor = now - digest.lastEventAt;
+  return quietFor >= stallDelay(stallMinutes, digest.toolPending) ? { quietFor, tool: digest.toolPending ? digest.pendingTool : null } : null;
+}
 // A finish policy trusted no further than type and range: { policy, prBase, note }.
 export function finishPolicy(value) {
   const input = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -23,34 +38,52 @@ const typed = event => (event.kind === 'user' || (event.kind === 'steer' && even
 // The answer asks the user something: its last line is a question, or it ends with a choice form (ui blocks).
 const asks = text => { const tail = text.trim().split('\n').filter(line => line.trim() && !line.startsWith('```')).at(-1) ?? ''; return /[?？]\s*\**\s*$/.test(tail) || /"form"/.test(text.slice(-1500)); };
 
+// Match explicit CLI login failures; a generic exit or an invalid API key has its own meaning.
+const loginFailure = value => /^(?:not logged in\b|please run \/login\b|login required\b)|\boauth token has expired\b/i.test(String(value ?? '').trim());
+
 // One pass over a chat's events: the user's requests and how each ended, the chat's last turn whoever started it (the user, the orchestrator, another
 // agent), the last answer and result, the time of the last event, and the files its turns changed (paths from the repository top, chat-snapshots.js).
 export function digestEvents(events) {
-  const requests = [], touched = new Set();
-  let turn = null, lastAnswer = null, lastResult = null, lastEventAt = 0, limitStop = null, error = null;
+  const requests = [], touched = new Set(), pendingTools = new Map(); // tool use id -> { name, since }
+  let turn = null, lastAnswer = null, lastResult = null, lastEventAt = 0, limitStop = null, error = null, loginRequired = false, loginAccount = '';
   for (const event of events) {
     if (Number.isFinite(event.at)) lastEventAt = Math.max(lastEventAt, event.at);
-    if (event.kind === 'user' && typeof event.text === 'string' && event.text.trim()) { turn = { at: event.at ?? 0, state: 'working' }; limitStop = null; error = null; }
+    if (event.kind === 'user' && typeof event.text === 'string' && event.text.trim()) { turn = { at: event.at ?? 0, state: 'working' }; limitStop = null; error = null; loginRequired = false; loginAccount = ''; }
+    if (event.kind === 'user' || event.kind === 'result') pendingTools.clear();
+    if (event.kind === 'message' && event.role === 'assistant') {
+      for (const block of event.blocks ?? []) if (block?.type === 'tool_use' && block.id) pendingTools.set(block.id, { name: clip(block.name, 60) || 'tool', since: Number.isFinite(event.at) ? event.at : lastEventAt });
+    } else if (event.kind === 'tool_result' || (event.kind === 'task' && (event.phase === 'end' || event.background === true))) {
+      pendingTools.delete(event.toolUseId);
+    } else if (event.kind === 'task' && event.phase === 'start' && event.toolUseId) {
+      if (!pendingTools.has(event.toolUseId)) pendingTools.set(event.toolUseId, { name: clip(event.agentType || event.description, 60) || 'task', since: Number.isFinite(event.at) ? event.at : lastEventAt });
+    }
     if (typed(event)) { requests.push({ at: event.at ?? 0, text: event.text.trim(), state: 'working' }); limitStop = null; error = null; continue; }
     if (event.kind === 'message' && event.role !== 'user' && !event.parentToolUseId) { const text = answerText(event); if (text) lastAnswer = { at: event.at ?? 0, text }; }
     else if (event.kind === 'result') {
       lastResult = { at: event.at ?? 0, status: event.status === 'success' ? 'success' : event.status || 'failed' };
+      loginRequired = lastResult.status === 'failed' && (loginRequired || loginFailure(event.text) || Boolean(turn && lastAnswer && lastAnswer.at >= turn.at && loginFailure(lastAnswer.text)));
+      // The account that turn ran on (result events carry it): a runner switched to another account since is no longer waiting for this one's login.
+      if (loginRequired && typeof event.account === 'string') loginAccount = event.account;
       // A turn ends every request still open in it (a steer adds one to the running turn). Stopped by the user is not a failure.
       const state = lastResult.status === 'success' ? 'done' : lastResult.status === 'interrupted' ? 'stopped' : 'failed';
       for (const request of requests) if (request.state === 'working') request.state = state;
       if (turn) turn.state = state;
     } else if (event.kind === 'limit_stop') limitStop = { at: event.at ?? 0, rule: String(event.rule ?? '') };
-    else if (event.kind === 'error') error = { at: event.at ?? 0, message: clip(event.message, 200) };
+    else if (event.kind === 'error') {
+      error = { at: event.at ?? 0, message: clip(event.message, 200) };
+      loginRequired ||= loginFailure(event.message);
+    }
     else if (event.kind === 'turn_changes') for (const file of event.files ?? []) if (typeof file?.path === 'string') touched.add(file.path);
   }
-  return { requests, turn, lastAnswer, lastResult, lastEventAt, limitStop, error, touched };
+  const pendingTool = [...pendingTools.values()].reduce((first, tool) => !first || tool.since < first.since ? tool : first, null);
+  return { toolPending: pendingTools.size > 0, pendingTool, requests, turn, lastAnswer, lastResult, lastEventAt, limitStop, error, touched, ...(loginRequired && { loginRequired, ...(loginAccount && { loginAccount }) }) };
 }
 
 // What looks wrong with one chat. `git` is null when its folder is not a git repository (or could not be read).
 export function judge({ status, digest, git, approvals = 0 }, { now = Date.now(), stallMinutes = STALL_MINUTES } = {}) {
   const flags = [], idle = status === 'idle', finished = Boolean(digest.turn) && digest.turn.state !== 'working';
   if (status === 'attention' || approvals > 0) flags.push('approval');
-  if (status === 'working' && digest.lastEventAt && now - digest.lastEventAt > stallMinutes * 60_000) flags.push('stalled');
+  if (status === 'working' && stallOf(digest, { now, stallMinutes })) flags.push('stalled');
   if (idle && digest.limitStop) flags.push('limit');
   if (idle && (digest.error || digest.lastResult?.status === 'failed') && !digest.limitStop) flags.push('error');
   if (idle && finished && digest.lastAnswer && digest.lastAnswer.at >= digest.turn.at && asks(digest.lastAnswer.text)) flags.push('question');
@@ -175,14 +208,21 @@ export function finishRequest(policy, flags = []) {
 // The same policy as the one line ADE writes into the header of a runner's task ("ADE verified: finish: ..."): what the runner may do with finished work.
 // `remote: false`: the repository has no remote, so pushing (and a pull request) is impossible: the runner commits only, instead of trying and
 // reporting a failed push after every task (measured on a fresh `git init` project with the default "push").
-export function finishLine(policy, { remote = true } = {}) {
+// `login: 'rejected'`: ADE asked the remote just now and it turned the saved GitHub login away (git-auth.js): a push would fail, so the runner commits,
+// leaves the push, and asks the user to sign in again instead of finding that out at the end (a rejected login ends in "could not read Username").
+export const LOGIN_ASK = 'run `gh auth login -h github.com`';
+export function finishLine(policy, { remote = true, login = 'ok' } = {}) {
   const { policy: done, prBase, note } = finishPolicy(policy);
   if (!remote && (done === 'push' || done === 'pr')) return finishLine({ policy: 'commit', note }).replace('; do not push', '; this repository has no remote, so there is nothing to push');
+  // The header of a message keeps 400 characters of this line (bus.mjs): the sentences stay short.
+  if (login === 'rejected' && (done === 'push' || done === 'pr')) return finishLine({ policy: 'commit', note }).replace('; do not push', `; GitHub rejects the saved login (ADE checked just now), so do not push or open a pull request: finish with task_done blocked_on user_action asking the user to ${LOGIN_ASK}`);
   const line = {
     report: 'do not commit; report what is done and what is left uncommitted',
     commit: 'commit your finished work on your own working branch; do not push',
     push: 'commit your finished work and push your own working branch (never master, main or stage directly)',
     pr: `commit your finished work, push your own working branch and open a pull request${prBase ? ` into ${prBase}` : ''}; do not merge it`
   }[done];
-  return note.trim() ? `${line}. The user's standing note: ${note.trim().replace(/\s+/g, ' ')}` : line;
+  // A push that ends in "could not read Username" or a 401 is the saved login being turned away: a runner that does not know that retries or stalls.
+  const advice = done === 'push' || done === 'pr' ? ` (a push failing with "could not read Username" or a 401 means the saved GitHub login is rejected: stop, finish with task_done blocked_on user_action asking the user to ${LOGIN_ASK})` : '';
+  return note.trim() ? `${line}${advice}. The user's standing note: ${note.trim().replace(/\s+/g, ' ')}` : `${line}${advice}`;
 }

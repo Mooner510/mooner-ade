@@ -302,7 +302,8 @@ test('fable needs a reason like opus, also where the user\'s runner default is a
   await r.call('runner_start', { project: r.allowed, task: 'x', model: 'fable', reason: '끝을 알 수 없는 설계' });
   await r.call('runner_start', { project: r.allowed, task: 'x', model: 'sonnet', effort: 'low' }); // cheaper: no reason
   // The spending principle and the rule for subagents are said where each reads them (docs/ORCHESTRATOR.md "사용량과 크레딧").
-  assert.match(ORCHESTRATOR_PROMPT, /Spend only what the work needs: start at the lowest agent, model and effort that can do the task and go up only on evidence/);
+  assert.match(ORCHESTRATOR_PROMPT, /the best result at the lowest total cost: the price of one run plus the runs that fail[^\n]*the user's time/);
+  assert.match(ORCHESTRATOR_PROMPT, /the level that succeeds at once is cheaper, in money and in time/);
   assert.match(ORCHESTRATOR_PROMPT, /a model the user's words or a project's rules name for them is the most they may use, not a quota/);
   assert.match(RUNNER_PROMPT, /Subagents cost like runners[^\n]*cheapest model that does its part[^\n]*at most three running at once/);
 });

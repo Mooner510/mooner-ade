@@ -1,6 +1,5 @@
-// The orchestration mode's status bar (docs/ORCHESTRATOR.md): what is left to spend on each account (the reading the orchestrator's own `usage`
-// tool uses, orch/usage), how many runners are live out of how many are allowed and what they are doing, and what they cost. The ADE mode's bar
-// (branch, changes, clock, CPU, path) says nothing about this screen, so it is not shown here.
+// The orchestration mode's usage bar: what is left to spend on each account (orch/usage), in the ADE mode bar's own chip look. Runners and cost are in the dock.
+// (The ADE mode bar's branch, changes, clock and CPU say nothing about this screen.)
 import { memo, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { api } from '../api';
 import { Icon } from '../Icon';
@@ -9,8 +8,8 @@ import { StatusMore, StatusSlot, useStatusFit } from '../StatusFit';
 import { subscribeUsageChanges, untilReset, usageHueStyle, usageStatusShort, type UsageStyle } from '../Usage';
 import type { Settings } from '../Editor';
 import { money } from './Board';
-import { accountRunners, accountUse, chipAccounts, chipWindows, runnerCounts, type OrchUsage, type UsageAccount, type UsageWindowLine } from './status-model';
-import type { Board, OrchState, Orchestrator } from './store';
+import { accountRunners, accountUse, chipAccounts, chipWindows, type OrchUsage, type UsageAccount, type UsageWindowLine } from './status-model';
+import type { Board, Orchestrator } from './store';
 
 const resetText = (line: UsageWindowLine) => line.resetsAt ? untilReset(Date.parse(line.resetsAt)) : '';
 const windowName = (line: UsageWindowLine) => (line.key && usageStatusShort[line.key]) || line.window;
@@ -85,11 +84,10 @@ function placeDetail(event: { newState: string; currentTarget: HTMLElement } & P
 // Fold order on a narrow bar: a chip of an account nobody is working on goes first (the default one), then those in use, the last chip of the list first.
 const chipRank = (id: string, use: Map<string, number>) => use.has(id) ? 2 : 1;
 
-type Props = { orch: Orchestrator; state: OrchState; board: Board | null; active: boolean; colors: boolean; usageStyle: UsageStyle; usageShown: Settings['usageShown']; claudeSession: boolean };
-export const OrchStatusBar = memo(function OrchStatusBar({ orch, state, board, active, colors, usageStyle, usageShown, claudeSession }: Props) {
+type Props = { orch: Orchestrator; board: Board | null; active: boolean; colors: boolean; usageStyle: UsageStyle; usageShown: Settings['usageShown']; claudeSession: boolean };
+export const OrchStatusBar = memo(function OrchStatusBar({ orch, board, active, colors, usageStyle, usageShown, claudeSession }: Props) {
   const meters = { meters: usageShown, claudeSession };
   const { usage, loading, refresh } = useOrchUsage(orch.id, active), panel = `orch-usage-${useId()}`, bar = useRef<HTMLElement>(null);
-  const max = orch.config.runners?.maxActive ?? state.settings.runners.maxActive, counts = runnerCounts(board, max), cost = board?.totals.costUsd ?? 0;
   // Only the accounts a runner is working on and each agent's default get a chip; every account is in the detail.
   const accounts = usage?.accounts ?? [], use = accountUse(accounts, board), shown = chipAccounts(accounts, use);
   const idOf = (account: UsageAccount) => `${account.agent}:${account.account}`;
@@ -98,13 +96,7 @@ export const OrchStatusBar = memo(function OrchStatusBar({ orch, state, board, a
   const chip = (account: UsageAccount) => <AccountChip account={account} runners={accountRunners(use, account)} colors={colors} style={usageStyle} panel={panel} loading={loading} meters={meters} />;
   const nodes = Object.fromEntries(shown.map(account => [idOf(account), chip(account)])), labels = Object.fromEntries(shown.map(account => [idOf(account), account.name]));
   return <footer ref={bar} className="statusbar orch-status" data-feedback-region="오케스트레이션 상태바">
-    <div className="status-left">
-      <span className="stat" title={`지금 열린 러너 / 한 번에 열 수 있는 수(${max}개). 설정에서 바꿉니다`}><Icon name="hub" size={13} />러너 <b>{counts.live}/{max}</b></span>
-      {counts.working > 0 && <span className="stat orch-stat-work" title="지금 일하는 러너"><i className="orch-dot" aria-hidden="true" />일하는 중 {counts.working}</span>}
-      {counts.waiting > 0 && <span className="stat" title="다음 지시를 기다리는 러너">대기 {counts.waiting}</span>}
-      {counts.asking > 0 && <span className="stat warn" title="승인이나 답을 기다리는 러너"><Icon name="alert" size={12} />확인 필요 {counts.asking}</span>}
-      <span className="stat" title="이 오케스트레이터의 러너가 지금까지 쓴 비용">비용 <b>{money(cost)}</b></span>
-    </div>
+    <div className="status-left" />
     <div className="status-right">
       {shown.map(account => <StatusSlot key={idOf(account)} id={idOf(account)}>{nodes[idOf(account)]}</StatusSlot>)}
       <StatusMore ids={folded} labels={labels} nodes={nodes} />

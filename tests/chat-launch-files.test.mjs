@@ -96,6 +96,8 @@ test('a chat of the orchestration mode starts every shell command in its own fol
   assert.deepEqual(JSON.parse(await readFile(orchestrator.settingsFile, 'utf8')).env, ROLE_ENV);
   assert.equal(JSON.parse(await readFile(plain.settingsFile, 'utf8')).env, undefined, 'an ordinary chat keeps the CLI\'s own behaviour');
   assert.equal(ROLE_ENV.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR, '1');
+  assert.equal(JSON.parse(await readFile(orchestrator.settingsFile, 'utf8')).autoMemoryEnabled, false, 'the CLI\'s memory folder needs file tools an orchestrator does not have');
+  assert.equal(JSON.parse(await readFile(runner.settingsFile, 'utf8')).autoMemoryEnabled, undefined);
   // The orchestrator hands the work out: no shell, no file writes, no subagents or web, and only ADE's MCP servers. A runner keeps all of them.
   const denied = JSON.parse(await readFile(orchestrator.settingsFile, 'utf8')).permissions?.deny ?? [];
   for (const tool of ['Bash', 'Edit', 'Write', 'Agent', 'Task', 'WebFetch', 'WebSearch', 'Glob', 'Grep', 'Workflow', 'ScheduleWakeup', 'RemoteTrigger', 'PublishPlugin']) assert.ok(denied.includes(tool), tool);
@@ -129,4 +131,25 @@ test('a chat with the scheduler tools is told the saved Commands of its project;
   setAgentMcpServers([]);
   await prepare(root, { chatId: 'a', projectId: 'p', agent: 'claude', cwd: '/p' });
   assert.deepEqual(asked, [], 'no scheduler tools, no hint');
+});
+
+test('a chat with the scheduler tools gets the Bash hook that points to a saved Command; a runner keeps only its guard, an orchestrator and a chat without the tools get none', async t => {
+  const scheduler = { name: 'scheduler', command: 'node', args: ['mcp.mjs', '--port', '1'], autoApprove: true };
+  const { dataRoot, chatRoot } = await setup(t, [scheduler]);
+  const sched = join(dataRoot, 'scheduler');
+  const prepare = chatLaunchFiles(dataRoot, { schedRoot: sched });
+  const matchers = async (context, id) => {
+    const files = await prepare(await chatRoot(id), { chatId: id, projectId: 'p', agent: 'claude', cwd: '/p', interactiveUi: true, ...context });
+    return (JSON.parse(await readFile(files.settingsFile, 'utf8')).hooks?.PreToolUse ?? []).map(entry => entry.matcher);
+  };
+  assert.deepEqual(await matchers({}, 'a'), ['Bash']);
+  assert.deepEqual(await matchers({ role: 'runner', guardRoots: ['/p'] }, 'b'), ['Edit|Write|MultiEdit|NotebookEdit'], 'a runner: the write guard only');
+  assert.deepEqual(await matchers({ role: 'orchestrator' }, 'c'), []);
+  assert.deepEqual(await matchers({ guardRoots: ['/p'] }, 'd'), ['Edit|Write|MultiEdit|NotebookEdit', 'Bash'], 'a guard and the Bash hook side by side');
+  setAgentMcpServers([]);
+  assert.deepEqual(await matchers({}, 'e'), [], 'no scheduler tools, no hook');
+  const without = chatLaunchFiles(dataRoot);
+  setAgentMcpServers([scheduler]);
+  const plain = await without(await chatRoot('f'), { chatId: 'f', projectId: 'p', agent: 'claude', cwd: '/p', interactiveUi: true });
+  assert.equal(JSON.parse(await readFile(plain.settingsFile, 'utf8')).hooks, undefined, 'a caller that gives no scheduler folder gets none');
 });

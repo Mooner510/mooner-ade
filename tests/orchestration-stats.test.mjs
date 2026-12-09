@@ -1,0 +1,108 @@
+// What the context work costs and saves (docs/plan/ORCH_CONTEXT_PACK_20261208.md 9 and 10.2, orchestration/stats.js): counts and ids read from the journal, the topics' counters and the
+// runners; the first request of a new session (its cache read and write); signals when one of the doc's loss criteria is met. contextMode off collects nothing and shows nothing.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { orchRig } from './orchestration-helpers.mjs';
+import { SIGNALS, efficiencyOf, firstRequest } from '../apps/local-server/src/orchestration/stats.js';
+
+const HOUR = 3_600_000;
+const message = (usage, extra = {}) => ({ kind: 'message', role: 'assistant', blocks: [], usage, ...extra });
+const journalOf = async (r, kind) => (await r.store.readJournal(r.entry.id)).filter(line => line.kind === kind);
+
+test('the first request of a session: the first assistant message of its own, from the start of that session', () => {
+  const events = [message({ input: 10, cacheRead: 90, cacheCreate: 0 }), { kind: 'divider', reason: 'swap' }, message({ input: 5, cacheRead: 100, cacheCreate: 5 }, { parentToolUseId: 'sub' }),
+    { kind: 'message', role: 'user', blocks: [], usage: { input: 1, cacheRead: 1, cacheCreate: 1 } }, message({ input: 20, cacheRead: 600, cacheCreate: 380 }), message({ input: 1, cacheRead: 999, cacheCreate: 0 })];
+  assert.deepEqual(firstRequest(events), { input: 10, read: 90, write: 0, hit: 0.9 });
+  assert.deepEqual(firstRequest(events, 1), { input: 20, read: 600, write: 380, hit: 0.6 }, 'after the swap: not the subagent, not the user');
+  assert.equal(firstRequest([{ kind: 'user', text: 'hi' }]), null);
+  assert.equal(firstRequest([message({ input: 0, cacheRead: 0, cacheCreate: 0 })]), null, 'nothing was read: no share to speak of');
+});
+
+test('the numbers: sessions, choices, mail, closeouts and each topic; the signals only where a criterion is met', () => {
+  const now = 100 * HOUR, at = minutes => now - minutes * 60_000;
+  const journal = [
+    ...[0.71, 0.73, 0.2].map((hit, i) => ({ at: at(30 - i), kind: 'first_request', runner: `r${i}`, pack: true, tagIn: 'message', input: 10, read: hit * 1000, write: 1000 - hit * 1000, hit })),
+    { at: at(50), kind: 'first_request', runner: 'plain', pack: false, hit: 0 },
+    { at: at(40), kind: 'session_start', runner: 'r0', where: 'instructions' }, { at: at(39), kind: 'session_start', runner: 'r1', where: 'message' },
+    { at: at(30), kind: 'choice', chose: 'continue', advice: 'fresh' }, { at: at(29), kind: 'choice', chose: 'fresh', advice: 'fresh' }, { at: at(28), kind: 'choice', chose: 'continue', advice: 'continue' },
+    { at: at(20), kind: 'amend' }, { at: at(19), kind: 'amend_read', via: 'task_step', waitedMs: 1000 }, { at: at(18), kind: 'amend_read', via: 'steer', waitedMs: 3000 }, { at: at(17), kind: 'steer', why: 'amend-late' },
+    { at: at(16), kind: 'closeout', none: false, detail: true }, { at: at(15), kind: 'closeout', none: true, auto: true },
+    { at: at(10), kind: 'orch_swap', why: 'size' }, { at: at(9), kind: 'orch_swap', why: 'idle' }, { at: at(8), kind: 'orch_primer', chars: 4000 }, { at: at(7), kind: 'orch_first_request', hit: 0.5 }];
+  const topic = { id: 'login', title: '로그인', version: 3, lines: [{ at: at(5), kind: 'fold', changed: true }, { at: at(4), kind: 'pack_unchanged' }, { at: at(3), kind: 'detail_lookup', hits: 2 }, { at: at(2), kind: 'detail_lookup', hits: 0 }] };
+  const runners = [{ id: 'r0', topicId: 'login', costUsd: 0.4, turns: 2, first: { hit: 0.71 } }, { id: 'r1', topicId: 'login', costUsd: 0.1, turns: 1, first: { hit: 0.73 } }, { id: 'plain', costUsd: 9, turns: 1 }];
+  const out = efficiencyOf({ journal, runners, topics: [topic], now });
+  assert.deepEqual(out.sessions, { sessionHit: null, packed: 2, started: 3, firstRequests: 4, startHit: 0.547, startHitMin: 0.2, startWrite: 453, startInstructions: 1, startMessage: 1 });
+  assert.deepEqual(out.choices, { continued: 2, fresh: 1, againstAdvice: 1 });
+  assert.deepEqual(out.mail, { amended: 1, read: 2, viaStep: 1, viaTurn: 0, viaSteer: 1, viaStop: 0, steers: 1, waitMs: 2000 });
+  assert.deepEqual(out.closeouts, { total: 2, none: 1, auto: 1, withDetail: 1 });
+  assert.deepEqual(out.orchestrator, { swaps: 2, bySize: 1, byIdle: 1, primerChars: 4000, startHit: 0.5 });
+  assert.deepEqual(out.topics, [{ id: 'login', title: '로그인', version: 3, runners: 2, costUsd: 0.5, turns: 3, startHit: 0.72, folds: 1, unchanged: 1, edits: 0, reverts: 0, closeouts: 0, lookups: 2, emptyLookups: 1 }]);
+  assert.deepEqual(out.signals, [], 'a good start, one steer, nothing rewritten: nothing to say');
+  // The criteria: new sessions that do not read the shared prefix, steers that break in, a topic rewritten again and again, a topic the user keeps correcting.
+  const bad = efficiencyOf({ now, runners, journal: Array.from({ length: SIGNALS.steersPerDay + 1 }, (_, i) => ({ at: at(60 + i), kind: 'steer' })),
+    topics: [{ id: 'login', title: '로그인', version: 9, lines: [...Array.from({ length: SIGNALS.revisionsPerHour + 1 }, (_, i) => ({ at: at(i + 1), kind: 'fold', changed: true })), { at: at(70), kind: 'edit', by: 'user' }, { at: at(71), kind: 'revert', by: 'user' }] }, { id: 'quiet', title: '조용', version: 1, lines: [{ at: at(10), kind: 'edit', by: 'orchestrator' }, { at: at(11), kind: 'edit', by: 'orchestrator' }] }] });
+  assert.deepEqual(bad.signals.map(item => [item.id, item.topic]), [['steer', undefined], ['revisions', 'login'], ['user_edits', 'login']], 'low first requests alone are no signal');
+  // The cache warning: first requests that read 0% although a runner of the same agent and model warmed the prefix within the hour; a cold start is no fault.
+  const run = (id, startedAt, hit, extra = {}) => ({ id, agent: 'claude', model: 'haiku', startedAt, lastTurnAt: startedAt + 5 * 60_000, first: { hit, at: startedAt + 60_000 }, ...extra });
+  const warm = [run('a', at(100), 0), run('b', at(80), 0), run('c', at(60), 0)];
+  assert.deepEqual(efficiencyOf({ now, journal: [], runners: warm, topics: [] }).signals.map(item => item.id), ['start_cache'], 'b and c started within the hour after another one worked');
+  assert.match(efficiencyOf({ now, journal: [], runners: warm, topics: [] }).signals[0].text, /2 new sessions read nothing/);
+  assert.deepEqual(efficiencyOf({ now, journal: [], runners: [run('a', at(300), 0), run('b', at(200), 0), run('c', at(100), 0)], topics: [] }).signals, [], 'each one started more than an hour after the last: all cold');
+  assert.deepEqual(efficiencyOf({ now, journal: [], runners: [run('a', at(100), 0), run('b', at(80), 0, { model: 'sonnet' }), run('c', at(60), 0, { agent: 'codex' })], topics: [] }).signals, [], 'another model or agent does not warm it');
+  assert.deepEqual(efficiencyOf({ now, journal: [], runners: [run('a', at(100), 0.5), run('b', at(80), 0.4), run('c', at(60), 0.3)], topics: [] }).signals, [], 'a low first request that read something is no signal');
+  // The session as a whole, the same measure as a chat: what the runners read over everything they took in.
+  assert.equal(efficiencyOf({ now, journal: [], runners: [{ id: 'x', tokens: { input: 10, cacheRead: 970, cacheCreate: 20 } }, { id: 'y', tokens: { input: 0, cacheRead: 980, cacheCreate: 20 } }, { id: 'z' }], topics: [] }).sessions.sessionHit, 0.975);
+  assert.equal(efficiencyOf({ now, journal: [{ at: at(1), kind: 'first_request', pack: true, hit: 0.1 }], runners: [], topics: [] }).signals.length, 0, 'too few starts to judge');
+  assert.deepEqual(efficiencyOf({ now }).signals, [], 'nothing at all');
+});
+
+test('a runner\'s first request is recorded once, from its own record, and what is wrong reaches the overview; the board and the export carry all of it', async t => {
+  const r = await orchRig(t);
+  const made = await r.call('runner_start', { project: r.allowed, task: '앞단 작업', new_task: { title: '앞단', steps: ['시안'] } });
+  const chat = r.chatAt('p-allowed', made.runner);
+  chat.storedEvents().push(message({ input: 20, cacheRead: 700, cacheCreate: 280 }), message({ input: 1, cacheRead: 990, cacheCreate: 9 }));
+  r.runners.onChatEvent('p-allowed', made.runner, { kind: 'result', status: 'success', costUsd: 0.1 });
+  await r.until(async () => (await r.store.ledger(r.entry.id)).runners[0].first);
+  assert.deepEqual((await r.store.ledger(r.entry.id)).runners[0].first, { input: 20, read: 700, write: 280, hit: 0.7, at: r.now() });
+  const [line] = await journalOf(r, 'first_request');
+  assert.deepEqual([line.runner, line.pack, line.hit, line.tagIn], [made.runner, true, 0.7, 'system']);
+  r.runners.onChatEvent('p-allowed', made.runner, { kind: 'result', status: 'success', costUsd: 0.2 }); await r.settled();
+  assert.equal((await journalOf(r, 'first_request')).length, 1, 'once');
+  // Fine: the overview carries nothing, the board carries the numbers.
+  assert.equal((await r.call('overview')).efficiency, undefined);
+  const board = await r.ledger.board(r.entry.id);
+  assert.equal(board.efficiency.sessions.firstRequests, 1);
+  assert.equal(board.efficiency.topics[0].runners, 1);
+  assert.deepEqual(board.efficiency.signals, []);
+  // Wrong: sessions that read nothing although a runner of the same agent and model had warmed the prefix just before; the orchestrator is told in its overview, once it is asked again.
+  await r.store.mutate(r.entry.id, draft => { const t = r.now(); draft.runners.push(...['w0', 'w1', 'w2'].map((id, i) => ({ id, agent: 'zz', root: '/x', cwd: '/x', title: id, task: id, state: 'done', turns: 1, startedAt: t - 3000 + i * 1000, lastTurnAt: t - 2500 + i * 1000, first: { hit: 0, at: t - 2900 + i * 1000 } }))); });
+  for (let i = 0; i < 3; i++) await r.store.journal(r.entry.id, { kind: 'first_request', runner: `x${i}`, pack: true, input: 900, read: 50, write: 50, hit: 0.05 });
+  r.tick(11_000);
+  const seen = (await r.call('overview')).efficiency;
+  assert.deepEqual(seen.signals.map(item => item.id), ['start_cache']);
+  assert.equal((await r.runners.efficiency(r.entry.id, { fresh: true })).sessions.firstRequests, 4);
+});
+
+test('the first request of the session ADE swapped in is recorded once', async t => {
+  const r = await orchRig(t);
+  await r.store.mutate(r.entry.id, draft => { draft.thin = { at: r.now(), since: r.now() - 1 }; });
+  r.chat.storedEvents().push(message({ input: 1, cacheRead: 5, cacheCreate: 1 }), { kind: 'divider', reason: 'swap' }, message({ input: 100, cacheRead: 300, cacheCreate: 100 }));
+  r.runners.onChatEvent('home', r.entry.chatId, { kind: 'result', status: 'success' });
+  await r.until(async () => (await r.store.ledger(r.entry.id)).thin.first);
+  assert.deepEqual((await r.store.ledger(r.entry.id)).thin.first, { input: 100, read: 300, write: 100, hit: 0.6, at: r.now() });
+  assert.deepEqual((await journalOf(r, 'orch_first_request')).map(line => line.hit), [0.6]);
+  r.runners.onChatEvent('home', r.entry.chatId, { kind: 'result', status: 'success' }); await r.settled();
+  assert.equal((await journalOf(r, 'orch_first_request')).length, 1);
+});
+
+test('contextMode off: nothing recorded, nothing on the board, nothing in the overview', async t => {
+  const r = await orchRig(t, { contextMode: 'off' });
+  const made = await r.call('runner_start', { project: r.allowed, task: '앞단 작업' });
+  const chat = r.chatAt('p-allowed', made.runner);
+  chat.storedEvents().push(message({ input: 20, cacheRead: 700, cacheCreate: 280 }));
+  r.runners.onChatEvent('p-allowed', made.runner, { kind: 'result', status: 'success', costUsd: 0.1 }); await r.settled();
+  assert.equal((await r.store.ledger(r.entry.id)).runners[0].first, undefined);
+  assert.deepEqual(await journalOf(r, 'first_request'), []);
+  assert.equal((await r.ledger.board(r.entry.id)).efficiency, undefined);
+  assert.equal((await r.call('overview')).efficiency, undefined);
+});

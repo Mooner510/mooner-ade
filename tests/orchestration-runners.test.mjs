@@ -16,27 +16,28 @@ import { formatMessage } from '../apps/desktop/builtin-plugins/agent-bus/bus.mjs
 import { createBus } from '../apps/desktop/builtin-plugins/agent-bus/bus.mjs';
 import { finishLine } from '../apps/local-server/src/orchestrator.js';
 import { chatMcpServers, mcpHttpHeaders, setAgentMcpServers, setChatKey } from '../apps/local-server/src/terminal-sessions.js';
+import { orchNotice } from '../apps/web/src/orchestration/notify.ts';
 
-async function rig(t, { access = 'manual', maxActive = 2, git = async () => null } = {}) {
+async function rig(t, { access = 'manual', maxActive = 2, contextMode, git = async () => null, remote } = {}) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ade-orch-run-')));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const dev = path.join(root, 'dev'), allowed = path.join(dev, 'allowed'), other = path.join(dev, 'other'), outside = path.join(root, 'outside');
   for (const folder of [allowed, other, outside]) await fs.mkdir(folder, { recursive: true });
   let clock = 1_000_000, ids = 0;
-  const settings = orchestrationSettings({ devFolders: [dev], devFoldersSet: true, runners: { maxActive, keepDays: 7 } });
+  const settings = orchestrationSettings({ devFolders: [dev], devFoldersSet: true, runners: { maxActive, keepDays: 7 }, ...(contextMode && { contextMode }) });
   const store = createOrchStore({ root: path.join(root, 'data'), now: () => clock });
   const entry = await store.create({ title: '오케', agent: 'claude', config: orchConfig({ access, projects: [allowed] }) });
   const projects = new Map(), timers = [], changes = [];
-  const fakeChat = (project, id, { agent, defaults = {} }) => {
+  const fakeChat = (project, id, { agent, defaults = {}, cwd }) => {
     const events = []; let role = '', orch = '', status = 'idle', title = '';
     const chat = { agent, sent: [], closed: null, interrupted: 0, busTag: () => `tag-${id}`, role: () => role, orch: () => orch, setRole: async (next, owner) => { role = next; orch = owner; }, setCompactWindow: async value => { chat.compactWindow = value; }, setIdleCompact: async value => { chat.idleCompact = value; },
-      state: () => ({ status, model: chat.model ?? defaults.model ?? null, effort: chat.effort ?? defaults.effort ?? null, permissionMode: defaults.permissionMode ?? 'default', sessionId: 's1', chatTitle: title }),
+      state: () => ({ cwd, status, account: chat.account, model: chat.model ?? defaults.model ?? null, effort: chat.effort ?? defaults.effort ?? null, permissionMode: defaults.permissionMode ?? 'default', sessionId: 's1', chatTitle: title }),
       storedEvents: () => events, replay: () => ({ approvals: [] }), recentUserInstructions: () => [{ text: '로그인 고쳐 줘', at: clock }],
-      rename: async name => { title = name; }, set: async change => { Object.assign(chat, change); }, interrupt: async () => { chat.interrupted++; status = 'idle'; },
+      rename: async name => { title = name; }, set: async change => { if (change.account !== undefined) { if (change.account === 'gone') throw Object.assign(new Error('x'), { code: 'NOT_FOUND' }); if (chat.backgroundTask) throw Object.assign(new Error('bg'), { code: 'CHAT_BUSY' }); chat.account = { id: change.account, label: change.account }; } else Object.assign(chat, change); }, interrupt: async () => { chat.interrupted++; status = 'idle'; },
       send: async (text, images, options) => { chat.sent.push({ text, ...options }); events.push({ kind: 'user', text, seq: events.length + 1, at: clock, ...(options.by && { by: options.by }) }); },
       close: async options => { chat.closed = options; },
       // test helpers
-      work: () => { status = 'working'; }, answer(text, result = 'success') { events.push({ kind: 'message', role: 'assistant', blocks: [{ type: 'text', text }], seq: events.length + 1, at: clock }); events.push({ kind: 'result', status: result, costUsd: 0.5, seq: events.length + 1, at: clock }); status = 'idle'; return events.at(-1); }, defaults };
+      work: () => { status = 'working'; }, answer(text, result = 'success', account) { events.push({ kind: 'message', role: 'assistant', blocks: [{ type: 'text', text }], seq: events.length + 1, at: clock }); events.push({ kind: 'result', status: result, costUsd: 0.5, ...(account && { account }), seq: events.length + 1, at: clock }); status = 'idle'; return events.at(-1); }, defaults };
     project.chats.set(id, chat);
     return chat;
   };
@@ -47,12 +48,14 @@ async function rig(t, { access = 'manual', maxActive = 2, git = async () => null
       projectById: id => projects.get(id), chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
       openChat: async (project, id, options) => project.chats.get(id) ?? fakeChat(project, id, options),
       closeChat: async (project, id, options) => { const chat = project.chats.get(id); project.chats.delete(id); await chat?.close(options); project.forgot = [...(project.forgot ?? []), ...(options.forget ? [id] : [])]; },
-      orchestratorChat: async () => orchChat, account: async (agent, id) => { if (id === 'nope') throw Object.assign(new Error('no account'), { code: 'NOT_FOUND' }); return { account: id ?? 'cli', auth: 'login' }; },
-      events: async () => [{ kind: 'user', text: '옛 대화의 비밀번호 재설정 요청', seq: 1, at: 5 }], git, message: formatMessage, changed: events => changes.push(events ?? []) } });
+      orchestratorChat: async () => orchChat, account: async (agent, id) => { if (id === 'nope') throw Object.assign(new Error('no account'), { code: 'NOT_FOUND' }); if (id === 'banned') throw Object.assign(new Error('not allowed'), { code: 'ACCOUNT_NOT_ALLOWED' }); return { account: id ?? 'cli', auth: 'login' }; },
+      accounts: () => ({ claude: { accounts: [{ id: 'cli', label: '기본' }, { id: 'current', label: '팀 계정' }, { id: 'spare', label: '여분 계정' }, { id: 'banned', label: '막힌 계정' }] } }), allowedAccount: (agent, id) => id !== 'banned',
+      events: async () => [{ kind: 'user', text: '옛 대화의 비밀번호 재설정 요청', seq: 1, at: 5 }], git, ...(remote !== undefined && { hasRemotes: async () => remote }), pushLogin: async folder => { login.asked.push(folder); return login.answer; }, message: formatMessage, changed: events => changes.push(events ?? []) } });
   const fire = async () => { for (const timer of timers.splice(0)) await timer.run(); await new Promise(resolve => setImmediate(resolve)); };
+  const login = { answer: 'ok', asked: [] };
   const settled = () => new Promise(resolve => setTimeout(resolve, 120));
   const caller = { projectId: 'home', chatId: entry.chatId, role: 'orchestrator', orch: entry.id };
-  return { root, allowed, other, outside, store, entry, runners, projects, orchChat, caller, fire, settled, changes, tick: ms => { clock += ms; }, call: (name, args = {}) => callTool(caller, name, args).then(answer => answer.value) };
+  return { root, allowed, other, outside, store, entry, runners, projects, orchChat, caller, fire, settled, login, changes, tick: ms => { clock += ms; }, call: (name, args = {}) => callTool(caller, name, args).then(answer => answer.value) };
 }
 
 test('a runner is a chat in a project the orchestrator may use, with its task under ADE\'s header', async t => {
@@ -89,7 +92,7 @@ test('a runner is a chat in a project the orchestrator may use, with its task un
 });
 
 test('only so many runners are live; a parked one keeps its conversation and is continued', async t => {
-  const r = await rig(t);
+  const r = await rig(t, { contextMode: 'off' }); // off: a message to a working runner is folded into its turn, as before the mailbox
   const a = (await r.call('runner_start', { project: r.allowed, task: '첫 일' })).runner, b = (await r.call('runner_start', { project: r.allowed, task: '둘째 일' })).runner;
   await assert.rejects(r.call('runner_start', { project: r.allowed, task: '셋째 일' }), { code: 'RUNNER_LIMIT' });
   const project = r.projects.get('p-allowed'), first = project.chats.get(a);
@@ -218,6 +221,47 @@ test('the orchestrator is told when a runner ends a turn: once, together, as ADE
   assert.deepEqual(project.forgot.sort(), [a, b].sort()); assert.equal(r.runners.live(), 0);
 });
 
+test('stall flags and notices wait three times as long for a running tool, name it, and report once', async t => {
+  const r = await rig(t), minute = 60_000;
+  const { runner } = await r.call('runner_start', { project: r.allowed, task: '서버 상태 확인' });
+  const chat = r.projects.get('p-allowed').chats.get(runner);
+  chat.work();
+  const events = chat.storedEvents(), at = events.at(-1).at;
+  events.push({ kind: 'message', role: 'assistant', blocks: [{ type: 'tool_use', id: 'running-tool', name: 'server_exec' }], at });
+  const flags = async () => (await r.call('overview')).runners[0].flags;
+  const notices = () => r.changes.flat().filter(event => event.reason === 'stalled');
+  r.tick(11 * minute);
+  await r.runners.tick();
+  assert.ok(!(await flags()).includes('stalled'), 'past the ordinary time, but a tool is running');
+  r.tick(18 * minute);
+  await r.runners.tick();
+  assert.ok(!(await flags()).includes('stalled'));
+  assert.equal(notices().length, 0);
+  r.tick(2 * minute);
+  await r.runners.tick();
+  await r.runners.tick();
+  assert.ok((await flags()).includes('stalled'), 'the board and the notice agree');
+  assert.equal(notices().length, 1);
+  assert.match(notices()[0].detail, /^server_exec 도구가 31분째 실행 중입니다\. 오래 도는 도구일 수 있습니다\.$/);
+  assert.deepEqual(orchNotice(notices()[0]), { title: '오케 - 러너 멈춤', body: `${notices()[0].runner}: ${notices()[0].detail}`, sound: 'attention' });
+  r.tick(30 * minute);
+  await r.runners.tick();
+  assert.equal(notices().length, 1, 'one notice for one quiet stretch');
+
+  events.push({ kind: 'tool_result', toolUseId: 'running-tool', at: at + 61 * minute });
+  r.tick(10 * minute);
+  await r.runners.tick();
+  assert.ok((await flags()).includes('stalled'), 'ordinary silence after the tool returns uses the configured threshold');
+  assert.equal(notices().length, 2);
+  assert.equal(notices()[1].detail, '10', 'no tool: the plain minutes');
+
+  const backgroundAt = at + 71 * minute;
+  events.push({ kind: 'message', role: 'assistant', blocks: [{ type: 'tool_use', id: 'background' }], at: backgroundAt },
+    { kind: 'task', phase: 'start', background: true, toolUseId: 'background', at: backgroundAt });
+  r.tick(10 * minute);
+  assert.ok((await flags()).includes('stalled'), 'a background task does not hold up the turn');
+});
+
 test('notices have a cap, and nothing is lost when the orchestrator cannot take one', async () => {
   let clock = 0, fail = false; const got = [], timers = [];
   const waker = createWaker({ now: () => clock, setTimer: (run, ms) => { const timer = { run, unref() {} }; timers.push(timer); return timer; }, clearTimer: timer => { const at = timers.indexOf(timer); if (at >= 0) timers.splice(at, 1); },
@@ -266,7 +310,7 @@ test('a tool call is a chat\'s own only with that chat\'s key', async t => {
   assert.deepEqual(toolsFor(''), []);
   await assert.rejects(callTool({ role: '', orch: '' }, 'overview', {}), { code: 'FORBIDDEN' });
   await assert.rejects(callTool({ role: 'runner', orch: 'o' }, 'runner_start', {}), { code: 'FORBIDDEN' }, 'a runner starts no runner');
-  assert.deepEqual(toolsFor('orchestrator').map(tool => tool.name).sort(), ['overview', 'runner_close', 'runner_compact', 'runner_limits', 'runner_read', 'runner_search', 'runner_send', 'runner_set', 'runner_start', 'runner_stop']);
+  assert.deepEqual(toolsFor('orchestrator').map(tool => tool.name).sort(), ['history_search', 'overview', 'runner_amend', 'runner_close', 'runner_compact', 'runner_limits', 'runner_read', 'runner_search', 'runner_send', 'runner_set', 'runner_start', 'runner_stop', 'topic_detail', 'topic_read', 'topic_write']);
 });
 
 test('the bus writes an orchestrator\'s delegation from the roles the server read, never from what the agent says', async () => {
@@ -363,4 +407,111 @@ test('a folder with nothing uncommitted stays shared for one runner, and claude 
   const seen = (await r.call('overview')).runners.find(item => item.id === made.runner);
   assert.equal(seen.costUsd, 0);
   assert.equal(seen.cost, undefined);
+});
+
+test('overview uses the live account and distinguishes a login failure from a generic error', async t => {
+  const r = await rig(t);
+  const { runner } = await r.call('runner_start', { project: r.allowed, task: '확인' });
+  const chat = r.projects.get('p-allowed').chats.get(runner);
+  const describe = async () => (await r.call('overview')).runners[0];
+  assert.equal((await describe()).account, 'cli');
+  chat.account = { id: 'current', label: '팀 계정' };
+  chat.answer('Not logged in · Please run /login', 'failed');
+  const overview = await describe();
+  assert.deepEqual([overview.account, overview.accountLabel], ['current', '팀 계정']);
+  assert.ok(overview.flags.includes('login_required'));
+  assert.ok(!overview.flags.includes('error'));
+  assert.equal((await r.runners.brief(r.entry.id))[0].loginRequired, true);
+  await r.call('runner_send', { runner, message: '계속' });
+  chat.answer('Continuing after login');
+  assert.ok(!(await describe()).flags.includes('login_required'));
+  assert.equal((await r.runners.brief(r.entry.id))[0].loginRequired, undefined);
+});
+
+test('runner_set account moves a runner to an allowed account and keeps its conversation', async t => {
+  const r = await rig(t);
+  const { runner } = await r.call('runner_start', { project: r.allowed, task: '확인' });
+  const chat = r.projects.get('p-allowed').chats.get(runner);
+  chat.account = { id: 'current', label: '팀 계정' };
+  chat.answer('Not logged in · Please run /login', 'failed', 'current');
+  const describe = async () => (await r.call('overview')).runners[0];
+  assert.ok((await describe()).flags.includes('login_required'));
+  const done = await r.call('runner_set', { runner, account: 'spare' });
+  assert.deepEqual([done.account, done.was], ['spare', 'current']);
+  assert.match(done.accountNote, /conversation continues/);
+  const seen = await describe();
+  assert.deepEqual([seen.account, seen.state], ['spare', 'live']);
+  // The failure belonged to the account it left: no sign-in waits, and it is no error of the runner.
+  assert.ok(!seen.flags.includes('login_required') && !seen.flags.includes('error'));
+  assert.equal((await r.runners.brief(r.entry.id))[0].loginRequired, undefined);
+  assert.equal((await r.store.ledger(r.entry.id)).runners[0].account, 'spare', 'the ledger follows, so runner_send and the spending rules look at the new account');
+  assert.ok((await r.store.readJournal(r.entry.id)).some(item => item.kind === 'decision' && /moved to the claude account spare \(was current\)/.test(item.text)));
+  assert.equal((await r.call('runner_send', { runner, message: '다시' })).status, 'sent');
+  // A handed-over (adopted) chat follows the same rule.
+  await r.store.mutate(r.entry.id, ledger => { ledger.runners[0].adopted = true; });
+  assert.equal((await r.call('runner_set', { runner, account: 'current' })).account, 'current');
+  assert.equal((await r.call('runner_set', { runner, account: 'spare' })).account, 'spare');
+  // Same account: nothing to do. Mixed with another change: both apply.
+  assert.match((await r.call('runner_set', { runner, account: 'spare' })).accountNote, /already/);
+  assert.equal((await r.call('runner_set', { runner, account: 'cli', model: 'haiku' })).account, 'cli');
+  assert.deepEqual([chat.account.id, chat.model], ['cli', 'haiku']);
+});
+
+test('runner_set account refuses an account the user did not allow, an unknown one, and a runner that works', async t => {
+  const r = await rig(t);
+  const { runner } = await r.call('runner_start', { project: r.allowed, task: '확인' });
+  const chat = r.projects.get('p-allowed').chats.get(runner);
+  await assert.rejects(r.call('runner_set', { runner, account: 'banned' }), { code: 'ACCOUNT_NOT_ALLOWED' });
+  await assert.rejects(r.call('runner_set', { runner, account: 'nope' }), { code: 'NOT_FOUND' });
+  await assert.rejects(r.call('runner_set', { runner, account: '' }), { code: 'INVALID_INPUT' });
+  chat.work();
+  await assert.rejects(r.call('runner_set', { runner, account: 'spare' }), { code: 'CHAT_BUSY' }, 'a turn in progress is never cut by a switch');
+  chat.answer('끝');
+  chat.backgroundTask = true;
+  await assert.rejects(r.call('runner_set', { runner, account: 'spare' }), { code: 'CHAT_BUSY' }, 'a background task of the chat holds it too');
+  chat.backgroundTask = false;
+  assert.equal((await r.call('overview')).runners[0].account, 'cli', 'a refused switch changes nothing');
+  assert.equal((await r.store.ledger(r.entry.id)).runners[0].account, 'cli');
+});
+
+test('a login that ran out is told to the orchestrator with the account and the allowed ones it can move to', async t => {
+  const r = await rig(t);
+  const { runner } = await r.call('runner_start', { project: r.allowed, task: '확인' });
+  const chat = r.projects.get('p-allowed').chats.get(runner);
+  chat.account = { id: 'current', label: '팀 계정' };
+  chat.answer('Not logged in · Please run /login', 'failed', 'current');
+  r.runners.onChatEvent('p-allowed', runner, chat.answer('Not logged in · Please run /login', 'failed', 'current'));
+  await r.settled(); await r.fire();
+  const notice = r.orchChat.sent.at(-1).text;
+  assert.match(notice, /account current \("팀 계정"\) is not signed in/);
+  assert.match(notice, /not an error of the runner/);
+  assert.match(notice, /cli \("기본"\), spare \("여분 계정"\)/);
+  assert.doesNotMatch(notice, /banned/, 'an account the user did not allow is not offered');
+  assert.match(notice, /runner_set account/);
+});
+
+test('a runner whose GitHub login the remote turns away is told so in its task header, before it works', async t => {
+  const r = await rig(t, { git: async () => ({ branch: 'fix/x', dirty: 0, unpushed: 0, files: [] }), remote: true });
+  const header = id => r.projects.get('p-allowed').chats.get(id).sent[0].text;
+
+  const fine = await r.call('runner_start', { project: r.allowed, task: '첫 작업' });
+  assert.match(header(fine.runner), /ADE verified: finish: commit your finished work and push your own working branch/);
+  assert.match(header(fine.runner), /could not read Username/, 'even with a working login the runner is told what that failure means');
+  assert.doesNotMatch(header(fine.runner), /ADE checked just now/);
+  assert.equal(r.login.asked.length, 1, 'the remote is asked once for the start');
+
+  r.login.answer = 'rejected';
+  const turned = await r.call('runner_start', { project: r.allowed, task: '둘째 작업' });
+  const text = header(turned.runner);
+  assert.match(text, /ADE verified: finish: commit your finished work on your own working branch; GitHub rejects the saved login \(ADE checked just now\)/);
+  assert.match(text, /task_done blocked_on user_action asking the user to run `gh auth login -h github\.com`/);
+  assert.doesNotMatch(text, /push your own working branch/);
+});
+
+test('a repository without a remote is not asked about its login', async t => {
+  const r = await rig(t, { git: async () => ({ branch: 'fix/x', dirty: 0, unpushed: 0, files: [] }), remote: false });
+  r.login.answer = 'rejected';
+  const made = await r.call('runner_start', { project: r.allowed, task: '작업' });
+  assert.match(r.projects.get('p-allowed').chats.get(made.runner).sent[0].text, /this repository has no remote/);
+  assert.equal(r.login.asked.length, 0);
 });

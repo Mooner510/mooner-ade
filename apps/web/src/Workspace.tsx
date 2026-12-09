@@ -1896,9 +1896,12 @@ ${where}`, [
   return <main className={`app ${settings.dimInactivePanes ? 'dim-inactive' : ''}`} hidden={!active}>
     <header className="tabbar" data-feedback-region="상단 바" ref={topBar} data-mobile={compactHeader || undefined}>
       {compactHeader ? <>
-        {/* The two things used most stay on the bar: the sidebar button (projects and all tabs) and this project's tabs (a tap switches). */}
-        {mobile ? <button type="button" className="icon-btn bar-icon m-project" aria-label={`프로젝트와 탭 목록 (지금 ${projectName})`} onClick={() => setDrawer(true)}><Icon name="panelLeft" /></button>
-          : <div className="m-title"><span className="m-title-name">{projectName}</span></div>}
+        {/* The two things used most stay on the bar: the sidebar button (projects and all tabs) and this project's tabs (a tap switches).
+            The side slots share leftover width, so the tab strip stays on the screen's center even though the right side has two buttons. */}
+        <div className="m-bar-side">
+          {mobile ? <button type="button" className="icon-btn bar-icon m-project" aria-label={`프로젝트와 탭 목록 (지금 ${projectName})`} onClick={() => setDrawer(true)}><Icon name="panelLeft" /></button>
+            : <div className="m-title"><span className="m-title-name">{projectName}</span></div>}
+        </div>
         <nav className="m-tabs" role="tablist" aria-label="탭">
           {(JSON.parse(tabInfo) as TabInfo[]).map(tab => <button key={tab.id} type="button" role="tab" aria-selected={tab.id === activeTab} className={`m-tab ${tab.id === activeTab ? 'on' : ''}`} data-agent={tab.agent} data-agent-state={tab.asking ? 'asking' : tab.attention ? 'attention' : tab.working ? 'working' : undefined} onClick={() => selectTab(tab.id)}>
             <span className="folder-tab-mark" aria-hidden="true"><Icon name={tab.kind === 'launcher' ? 'plus' : tab.agent || (tab.kind === 'chat' ? 'claude' : 'terminal')} size={13} /></span>
@@ -1906,8 +1909,10 @@ ${where}`, [
             {tab.asking ? <span className="question-alert" role="img" aria-label="응답 필요"><Icon name="alert" size={13} /></span> : tab.attention ? <i className="attn-dot" aria-label="확인 필요" /> : tab.working ? <i className="m-working" aria-label="작업 중" /> : null}
           </button>)}
         </nav>
-        {newTabButton}
-        <button type="button" className="icon-btn bar-icon mobile-tools-toggle" aria-label="작업 메뉴" popoverTarget={mobileTools}><Icon name="menu" /></button>
+        <div className="m-bar-side m-bar-end">
+          {newTabButton}
+          <button type="button" className="icon-btn bar-icon mobile-tools-toggle" aria-label="작업 메뉴" popoverTarget={mobileTools}><Icon name="menu" /></button>
+        </div>
         <nav id={mobileTools} className="menu mobile-tools" popover="auto" aria-label="작업 메뉴"
           onClickCapture={event => { if ((event.target as Element).closest('button:not(:disabled)')) event.currentTarget.hidePopover(); }}>
           <button type="button" className="bar-button" onClick={onOpenSettings}><Icon name="settings" /><span>설정{pluginUpdates > 0 && <small>{`플러그인 업데이트 ${pluginUpdates}개`}</small>}</span>{pluginUpdates > 0 && <i className="feedback-dot bar-news bar-count" aria-hidden="true">{pluginUpdates}</i>}</button>

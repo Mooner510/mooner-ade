@@ -11,5 +11,7 @@
   "notify": { "needs": true, "done": true, "failed": true, "usage": true },
   "credit": {},
   "runnerAccess": { "providers": [], "accounts": {} },
-  "stallMinutes": 10
+  "knowledge": { "folder": "", "command": "" },
+  "stallMinutes": 10,
+  "contextMode": "auto"
 }

@@ -1,11 +1,24 @@
 import { constants, promises as fs } from 'node:fs';
+import { constants as bufferLimits } from 'node:buffer';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fault, serial } from './files.js';
 
-const maxBytes = 2 * 1024 * 1024;
 const metadata = name => name.toLowerCase() === '.git' || /^\.ade-save-[a-f0-9-]+\.tmp$/.test(name);
-const unsupported = () => fault('UNSUPPORTED_FILE', 'UTF-8 텍스트 파일(2 MiB 이하)만 편집할 수 있습니다.');
+const unsupported = () => fault('UNSUPPORTED_FILE', 'UTF-8 또는 BOM이 있는 UTF-16 텍스트 파일만 편집할 수 있습니다.');
+const tooLarge = () => fault('PAYLOAD_TOO_LARGE', '이 파일은 현재 실행 환경에서 한 번에 열 수 있는 크기를 넘었습니다.', 413);
+
+function fileEncoding(bytes) {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return 'utf-16le';
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return 'utf-16be';
+  return 'utf-8';
+}
+
+function encodeFile(content, encoding) {
+  if (encoding === 'utf-8') return Buffer.from(content, 'utf8');
+  const bytes = Buffer.from(`\uFEFF${content}`, 'utf16le');
+  return encoding === 'utf-16be' ? bytes.swap16() : bytes;
+}
 const save = serial();
 
 async function targetOf(workspace, file) {
@@ -45,9 +58,10 @@ async function snapshot(target) {
     if (!entry.isFile()) throw unsupported();
     handle = await fs.open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     const stat = await handle.stat({ bigint: true });
-    if (!stat.isFile() || stat.size > maxBytes) throw unsupported();
+    if (!stat.isFile()) throw unsupported();
+    if (stat.size > bufferLimits.MAX_STRING_LENGTH) throw tooLarge();
     const known = readings.get(target), stamp = signature(stat);
-    if (known?.stamp === stamp && Date.now() - known.at < READING_MAX_AGE_MS) return { file: known.file, mode: known.mode };
+    if (known?.stamp === stamp && Date.now() - known.at < READING_MAX_AGE_MS) return { file: known.file, mode: known.mode, encoding: known.encoding };
     const bytes = Buffer.alloc(Number(stat.size) + 1);
     let offset = 0;
     while (offset < bytes.length) {
@@ -58,14 +72,15 @@ async function snapshot(target) {
     if (offset !== Number(stat.size) || signature(stat) !== signature(await handle.stat({ bigint: true }))) {
       throw fault('FILE_CHANGING', '파일이 변경되는 중입니다. 잠시 후 다시 시도하세요.', 409);
     }
-    const content = bytes.subarray(0, offset);
-    if (content.includes(0)) throw unsupported();
+    const content = bytes.subarray(0, offset), encoding = fileEncoding(content);
     let value;
-    try { value = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(content); }
+    // Keep the existing UTF-8 BOM behavior. UTF-16 uses its BOM to select byte order and restores it when saving.
+    try { value = new TextDecoder(encoding, { fatal: true, ignoreBOM: encoding === 'utf-8' }).decode(content); }
     catch { throw unsupported(); }
+    if (value.includes('\0')) throw unsupported();
     // The revision is the content alone: a touch, chmod, sync tool or xattr changes mtime/ctime without changing the text, and that must not look like someone else's edit.
     const revision = createHash('sha256').update(content).digest('hex');
-    const result = { file: { revision, content: value }, mode: Number(stat.mode & 0o777n) };
+    const result = { file: { revision, content: value }, mode: Number(stat.mode & 0o777n), encoding };
     if (offset <= READING_MAX_BYTES) { readings.delete(target); readings.set(target, { stamp, at: Date.now(), ...result }); if (readings.size > READINGS_KEPT) readings.delete(readings.keys().next().value); }
     else readings.delete(target);
     return result;
@@ -134,7 +149,6 @@ export function writeProjectFile(workspace, { path: file, revision, content }) {
       typeof content !== 'string' || content.includes('\0') || !content.isWellFormed()) {
     throw fault('INVALID_INPUT', '파일 내용 또는 버전이 올바르지 않습니다.');
   }
-  if (Buffer.byteLength(content) > maxBytes) throw unsupported();
   return save(async () => {
     let target;
     try { target = await targetOf(workspace, file); }
@@ -150,7 +164,10 @@ export function writeProjectFile(workspace, { path: file, revision, content }) {
     try {
       const handle = await fs.open(temp, 'wx', 0o600);
       try {
-        await handle.writeFile(content, 'utf8');
+        const encoding = current.encoding ?? 'utf-8';
+        const length = encoding === 'utf-8' ? Buffer.byteLength(content) : (content.length + 1) * 2;
+        if (length > bufferLimits.MAX_STRING_LENGTH) throw tooLarge();
+        await handle.writeFile(encodeFile(content, encoding));
         if (current.file) await handle.chmod(current.mode);
         await handle.sync();
       } finally { await handle.close(); }
