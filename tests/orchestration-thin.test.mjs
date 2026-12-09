@@ -77,7 +77,7 @@ test('a quiet, big orchestrator goes on in a new session of the same chat; the r
   r.chat.contextTokens = 5_000; await r.runners.thinSessions(); assert.equal(r.chat.resets, undefined, 'too small');
   r.chat.contextTokens = 80_000; r.chat.work(); await r.runners.thinSessions(); assert.equal(r.chat.resets, undefined, 'it works');
   r.chat.rest();
-  const asked = await r.call('ask_user', { question: '어느 시안?', task: 'none', options: ['가', '나'] });
+  const asked = await r.call('ask_user', { question: '어느 시안?', task: 'none', summary: '근거 한 줄', options: ['가', '나'] });
   await r.runners.thinSessions(); assert.equal(r.chat.resets, undefined, 'the user has not answered');
   await r.inbox.answer(r.entry.id, asked.ask, ['가']);
   await r.runners.thinSessions();

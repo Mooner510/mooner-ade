@@ -427,7 +427,7 @@ test('a runner that ended its turn with steps left: the notice names them and sa
   // A runner that asked the user is not reminded (the card is the user\'s), nor one that reported.
   await r.call('runner_send', { runner: started.runner, message: '계속' });
   const asking = await r.call('runner_start', { project: r.allowed, task: '묻기', new_task: { title: '묻는 일', steps: ['물어보기'] } });
-  void r.call('ask_user', { question: '어느 쪽으로 할까요?', options: [{ label: 'A' }, { label: 'B' }] }, r.as(asking.runner)).catch(() => {});
+  void r.call('ask_user', { question: '어느 쪽으로 할까요?', summary: '근거 한 줄', options: [{ label: 'A' }, { label: 'B' }] }, r.as(asking.runner)).catch(() => {});
   await r.settled();
   r.runners.onChatEvent('p-allowed', asking.runner, r.projects.get('p-allowed').chats.get(asking.runner).end('물어봤습니다.'));
   await r.settled(); await r.fire();
