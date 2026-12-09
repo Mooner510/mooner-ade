@@ -268,6 +268,7 @@ if (!stream) {
       asst([{ type: 'tool_use', id: 'toolu_r1', name: 'Read', input: { file_path: 'a.txt' } }]); toolResult('toolu_r1', 'hello');
       say('도구를 썼습니다.'); result(); return;
     }
+    if (text.includes('longanswer')) { say('원인은 두 가지였습니다. '.repeat(20)); result(); return; } // words only, long enough to be put on the orchestration board
     say('ok'); send({ type: 'ai-title', aiTitle: 'AI가 붙인 제목' }); result();
   });
 }

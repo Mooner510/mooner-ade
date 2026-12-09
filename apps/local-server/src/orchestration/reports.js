@@ -238,6 +238,18 @@ export function createReports({ store, host, now = Date.now, newId = randomUUID 
       host.changed();
       return { report: id, blocks: report.blocks.length, added: blocks.length === 1 ? String(report.blocks.length) : `${report.blocks.length - blocks.length + 1}-${report.blocks.length}`, note: 'The user sees it on the board now. Do not repeat it in a message.' };
     }),
+    // ADE's own words on a task, as one text block (autopost.js, runners.js): the answer an orchestrator gave in words only, or a runner's last words when it made
+    // no report. With `runner` (the runner whose report this is) nothing is made when the task already has a report.
+    auto: (orchId, { taskId, title, by, text, runner: runnerId }) => queue(async () => {
+      await alive(orchId);
+      const ledger = await store.ledger(orchId), task = ledger.tasks.find(item => item.id === taskId);
+      if (!task || (runnerId && (ledger.reports ?? []).some(item => item.taskId === taskId))) return null;
+      const id = newId(), report = { id, orchId, taskId, title: flat(title, 120), by, createdAt: now(), updatedAt: now(), blocks: [{ type: 'text', text: body(text, 'text', REPORTS.text) }] };
+      await save(orchId, report);
+      await record(orchId, report, runnerId && (draft => { const item = draft.runners.find(found => found.id === runnerId); if (item) item.reportId = id; }));
+      host.changed();
+      return { report: id };
+    }),
     heads,
     // What the window draws.
     async read(orchId, reportId) {
