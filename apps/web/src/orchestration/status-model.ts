@@ -42,5 +42,7 @@ export const accountRunners = (use: Map<string, number>, account: UsageAccount) 
 export function runnerCounts(board: Board | null, max: number) {
   const live = (board?.runners ?? []).filter(item => item.state === 'live');
   const asking = live.filter(item => item.approvals || item.asked || item.status === 'attention').length, working = live.filter(item => item.status === 'working').length;
-  return { live: live.length, max, working, asking, waiting: Math.max(0, live.length - working - asking) };
+  // The places ADE's limit holds (runners.js occupies): a runner at rest still holds one unless it reported its work done (a handed-over chat only while it works).
+  const held = live.filter(item => item.adopted ? item.status === 'working' || item.status === 'attention' : !(item.report?.status === 'done' && item.status !== 'working' && item.status !== 'attention')).length;
+  return { live: live.length, held, max, working, asking, waiting: Math.max(0, live.length - working - asking) };
 }

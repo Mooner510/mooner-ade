@@ -51,6 +51,7 @@ export const RunChip = memo(function RunChip({ orch, board, topics, asks, max, a
         <li><span>대기 중</span><b>{counts.waiting}</b></li>
         <li><span className={need ? 'orch-warn' : undefined}>확인 필요</span><b>{need}</b></li>
       </ul>
+      {counts.held >= max && counts.working < max && <p className="orch-pop-note">대기 중인 러너도 한 자리씩 차지해서 새 러너는 자리가 날 때까지 기다려요. 일이 끝난 러너를 쉬게 하면 자리가 나요.</p>}
       {shown.length > 0 && <><h4 className="orch-pop-h">계정별 러너</h4><ul className="orch-kv">{shown.map(account => <li key={`${account.agent}:${account.account}`}><span>{account.name}</span><b>{accountRunners(use, account)}</b></li>)}</ul></>}
       {first && <button type="button" className="secondary orch-pop-go" onClick={event => { (event.currentTarget.closest('[popover]') as HTMLElement | null)?.hidePopover(); onOpen(first.id, 'turn'); }}>내 결정 보기</button>}
     </>;
