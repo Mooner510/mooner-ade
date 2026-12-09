@@ -159,6 +159,8 @@ if (!stream) {
       const block = (type, src, alt) => '```ade-media\n' + JSON.stringify({ type, src, alt }) + '\n```';
       say(['그림과 영상입니다.', block('image', 'media/small.png', '작은 그림'), block('image', 'media/big.png', '큰 그림'), block('video', 'media/clip.mp4', '짧은 영상'), block('image', 'media/missing.png', '없는 그림')].join('\n\n')); result(); return;
     }
+    // The same picture as a plain Markdown image (a reply may write ![alt](path) instead of the fence).
+    if (text.includes('mdimage')) { say('Markdown으로 쓴 그림입니다.\n\n![마크다운 그림](media/small.png)\n\n끝.'); result(); return; }
     if (text.includes('uicond')) { say('조건부 form입니다.\n\n```ui\n' + JSON.stringify(['form', '진행 방식', '', ['radio', 'how', '어떻게', '지금 올린다', '기다린다'], ['if', 'how=기다린다', ['text', 'who', '담당자', '김'], ['check', 'ping', '요청 보내기'], ['if', 'ping', ['text', 'msg', '메시지']]]]) + '\n```'); result(); return; }
     if (text.includes('uiformslow')) { say('느린 선택지입니다.' + '\n\n' + '```ui' + '\n' + JSON.stringify(['form', '다음 단계', '선택 보내기', ['radio', 'plan', '방향', 'slow 느리게 처리', '메뉴로 이동']]) + '\n' + '```'); result(); return; } // the chosen answer contains `slow`: a turn that lasts (ctl.json slowms)
     if (text.includes('uiform')) { say('다음 단계를 골라 주세요.\n\n```ui\n' + JSON.stringify(['form', '다음 단계', '선택 보내기', ['radio', 'plan', '방향', '둘 다 제거(권장)', '메뉴로 이동']]) + '\n```'); result(); return; }
