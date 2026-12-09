@@ -463,6 +463,15 @@ export function createUsageLedger({ root, deviceId, now = Date.now, keyOf = (_pr
         return { title, turns: rows, report: summary.report, summary: { turns: rows.length, weight: summary.weight, costUsd: summary.costUsd, tokens: summary.tokens, cacheHitRate: summary.cacheHitRate } };
       });
     },
+    // What some chats of this PC spent, turn by turn, since `from` (the orchestration screen's cost window: the last hour and a usual hour).
+    spend(input = {}) {
+      return exclusive(async () => {
+        await open();
+        const chats = new Set((Array.isArray(input.chats) ? input.chats : []).map(chat => `${clean(chat?.projectId, 80)}\n${clean(chat?.chatId, 80)}`));
+        const from = Number.isFinite(input.from) ? input.from : 0;
+        return turns.filter(turn => turn.turnCostUsd !== null && turn.at >= from && chats.has(`${turn.projectId}\n${turn.chatId}`)).map(turn => ({ at: turn.at, costUsd: turn.turnCostUsd }));
+      });
+    },
     pending(limit = 80) {
       return exclusive(async () => {
         await open();

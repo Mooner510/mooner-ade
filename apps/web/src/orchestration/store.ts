@@ -55,6 +55,8 @@ export type OrchTask = { id: string; title: string; status: 'active' | 'waiting'
 export type BoardRunner = {
   id: string; title: string; task: string; state: 'live' | 'parked' | 'archived'; status: string; agent: ChatAgent; account?: string; model: string | null; effort: string | null;
   projectId: string; chatId: string; root: string; cwd: string; turns: number; costUsd: number; startedAt: number; lastTurnAt?: number; adopted?: boolean; detached?: boolean; taskId?: string; contextTokens?: number; tokens?: { input: number; output: number; cacheRead: number; cacheCreate: number }; lastLine?: string; loginRequired?: boolean; asked?: string; approvals?: number;
+  // How many of its own subagents (the agent's Task/Agent calls) run right now.
+  subagents?: number;
   report?: { status: 'done' | 'blocked' | 'failed'; summary: string; at: number };
   // Its auto compact window as set (0: off), where its context is compacted by itself right now, and what its compactions did.
   compactWindow?: number; compactAt?: number; compactions?: number; lastCompact?: { at: number; trigger: string; pre: number | null; post: number | null };

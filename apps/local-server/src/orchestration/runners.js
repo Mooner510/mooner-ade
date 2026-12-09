@@ -30,7 +30,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fault } from '../files.js';
 import { EFFORTS, chatOptions } from '../../../desktop/builtin-plugins/agent-options.mjs';
-import { chatGit, digestEvents, finishLine, hasRemotes, judge, stallOf, transcriptTail } from '../orchestrator.js';
+import { chatGit, digestEvents, finishLine, finishPolicy, hasRemotes, judge, stallOf, transcriptTail } from '../orchestrator.js';
+import { sharedPushLogin } from '../git-auth.js';
 import { LIMITS, effective } from './settings.js';
 import { extraFolder, projectFolder } from './access.js';
 import { knowledgeLine, knowledgeView } from './knowledge.js';
@@ -314,7 +315,13 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   async function letter(orchId, target, text) {
     const { entry, effective: rules } = await config(orchId), from = await host.orchestratorChat(orchId), state = from.state(), to = target.state();
     return host.message({ from: { id: entry.chatId, agent: entry.agent, title: entry.title, sessionId: state.sessionId || '', lastUsers: from.recentUserInstructions() },
-      to: { busTag: target.busTag(), permissionMode: acp(target.agent) && to.runEverything === true ? 'bypassPermissions' : to.permissionMode }, text, relation: 'runner', finish: finishLine(rules.commit, { remote: await remoteOf(to.worktreeInfo?.path || to.cwd || target.cwd) }) });
+      to: { busTag: target.busTag(), permissionMode: acp(target.agent) && to.runEverything === true ? 'bypassPermissions' : to.permissionMode }, text, relation: 'runner', finish: await finish(rules.commit, to.worktreeInfo?.path || to.cwd || target.cwd) });
+  }
+  // The finish line for a runner in `folder`: no remote means no push; a remote that turns the saved GitHub login away means the runner is told so now.
+  async function finish(policy, folder) {
+    const remote = await remoteOf(folder), { policy: done } = finishPolicy(policy);
+    const asks = remote && folder && host.git && (done === 'push' || done === 'pr') && await host.git(folder).catch(() => null);
+    return finishLine(policy, { remote, login: asks ? await (host.pushLogin ?? sharedPushLogin)(folder) : 'ok' });
   }
   // A folder that is no Git repository (or cannot be read) is taken as having a remote: its line stays the user's setting.
   const remoteOf = async folder => {
@@ -555,7 +562,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       // Nothing is started where a spending rule holds, or on an API key the user did not allow credit on (limits.js). A start that waits is checked when it runs.
       if (!full) await host.allow?.(orchId, { agent, account });
       // The task and its runner in one call: the task is made once everything else has been checked (it stays when the start fails, for task_id).
-      if (args.new_task !== undefined) taskId = (await host.createTask(orchId, { ...newTask(args.new_task), status: full ? 'waiting' : 'active' })).task;
+      if (args.new_task !== undefined) taskId = (await host.createTask(orchId, { ...newTask(args.new_task), status: full ? 'waiting' : 'active' }, { queued: true })).task;
       const named = args.title ?? (args.new_task && typeof args.new_task.title === 'string' ? args.new_task.title : undefined);
       if (full) {
         const { new_task: _made, ...rest } = args, later = { ...rest, ...(taskId && { task_id: taskId }), ...(named !== undefined && { title: String(named) }) };
@@ -781,7 +788,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
           ...(digest && loginPending(digest, state?.account?.id ?? runner.account) && state?.status !== 'working' && { loginRequired: true }),
           ...(runner.adopted && { adopted: true }), ...(runner.detached && { detached: true }),
           ...(runner.lastTurnAt && { lastTurnAt: runner.lastTurnAt }), ...(runner.taskId && { taskId: runner.taskId }), ...(state?.contextTokens !== undefined && { contextTokens: state.contextTokens }), ...(usedTokens(state?.tokens) ?? usedTokens(runner.tokens) ? { tokens: usedTokens(state?.tokens) ?? usedTokens(runner.tokens) } : {}),
-          ...(last && { lastLine: clip(last.text.split('\n').find(line => line.trim()) ?? '', 200) }), ...(asked && { asked }), ...(chat && { approvals: chat.replay(Number.MAX_SAFE_INTEGER).approvals?.length ?? 0 }),
+          ...(last && { lastLine: clip(last.text.split('\n').find(line => line.trim()) ?? '', 200) }), ...(asked && { asked }), ...(state?.liveTasks?.length && { subagents: state.liveTasks.length }), ...(chat && { approvals: chat.replay(Number.MAX_SAFE_INTEGER).approvals?.length ?? 0 }),
           ...(runner.report && { report: { status: runner.report.status, summary: runner.report.summary, at: runner.report.at } }),
           // `compactAt`: where its context is compacted by itself, when that is below the model's own window (Claude says so itself; a codex window is taken as set).
           ...(runner.compactWindow !== undefined && { compactWindow: runner.compactWindow }), ...(compactAt(runner, state) && { compactAt: compactAt(runner, state) }),
@@ -864,7 +871,11 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         if (!quiet) {
           // A runner that spent its budget was stopped by ADE: the notice says how much went and what to weigh, because the next step is the orchestrator's.
           const spent = runner.budget && chat?.state().limit?.stop ? chat.state() : null;
-          const how = report ? `reported ${report.status}: "${clip(report.summary, 400).replaceAll('"', "'")}"` : spent ? `was stopped: its budget of ${money(runner.budget.usd)} (counted from ${new Date(runner.budget.at).toISOString()}) is spent, ${money(spentBy(runner, spent))} in all over ${runner.turns ?? 0} turns` : loginPending(digest, chat?.state().account?.id ?? runner.account) ? loginNotice(runner, chat) : event.status === 'success' ? 'ended its turn' : `stopped (${event.status}${event.text ? `: ${clip(event.text, 200)}` : ''})`;
+          // Its login ran out and no other account may take its place: only the user can fix it, so the user is asked now (a card), not after the orchestrator thinks of it.
+          const account = chat?.state().account?.id ?? runner.account;
+          const loginCard = !report && runner.taskId && loginPending(digest, account) && !otherAccounts(runner.agent, account).length
+            ? await host.createTask(mine.orchId, { task: runner.taskId, blocked_on: { kind: 'user_action', what: `${runner.agent} 로그인이 만료됐어요. 로그인한 뒤 '했어요'를 눌러 주세요.` } }, { quiet: true }).then(() => true, () => false) : false;
+          const how = report ? `reported ${report.status}: "${clip(report.summary, 400).replaceAll('"', "'")}"` : spent ? `was stopped: its budget of ${money(runner.budget.usd)} (counted from ${new Date(runner.budget.at).toISOString()}) is spent, ${money(spentBy(runner, spent))} in all over ${runner.turns ?? 0} turns` : loginPending(digest, chat?.state().account?.id ?? runner.account) ? `${loginNotice(runner, chat)}${loginCard ? '. ADE already put a card in 확인 필요 for the user and the task is on waiting for it: do not ask the user again; go on when their click reaches you' : ''}` : event.status === 'success' ? 'ended its turn' : `stopped (${event.status}${event.text ? `: ${clip(event.text, 200)}` : ''})`;
           // ADE closes a task once its runners reported it done (ledger.js report); one still open is named so the orchestrator closes it or keeps it current.
           // A runner that answered and never sent task_done (seen with a small model on a short question) leaves its task open: the orchestrator is
           // told, so the board does not keep an answered task "active".

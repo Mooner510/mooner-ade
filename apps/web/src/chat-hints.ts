@@ -29,14 +29,13 @@ export const guideLine = (text: GuideText, key: (name: string) => string) => gui
 
 /** The message box's placeholder for where the chat is: a steady line while it answers (what Enter, Tab and Esc do now), the stash when one is kept, and when idle
  *  one feature line that changes with each finished turn (never the same line twice in a row, never while typing). Tips off: only the plain defaults. */
-export type PlaceholderInput = { oneLine: boolean; busy: boolean; stash: boolean; foldIn: boolean; agent: string; modSend: boolean; tips: boolean; turns: number; noKeyboard?: boolean; orchestrator?: boolean };
-/** The orchestrator's conversation (the orchestration mode): what to say to it, in the user's words, instead of a developer's keys and commands. */
-export const ORCH_FIRST = '무엇을 맡길까요? 여러 가지를 한 번에 적어도 나눠서 맡겨요';
-export const ORCH_LINES: GuideText[] = [
-  '이어서 맡길 일이나 궁금한 점을 적으세요',
-  '"main에 합쳐 줘", "테스트도 보강해 줘"처럼 말로 지시하면 돼요',
-  '진행이 궁금하면 "지금 어디까지 했어?"라고 물어보세요',
-];
+export type PlaceholderInput = { oneLine: boolean; busy: boolean; stash: boolean; foldIn: boolean; agent: string; modSend: boolean; tips: boolean; turns: number; noKeyboard?: boolean; orchestrator?: boolean; topic?: string };
+/** The orchestrator's conversation (the orchestration mode, 7차 시안 입력창): one input for everything, which the orchestrator sends to the right topic.
+ *  Narrow (one line, a phone) the short line; on a topic's screen it names that topic. Never a key or a shell command. */
+// The orchestrator's idle line, as the mockup words it: the short form when the screen is 700px or narrower (oneLine, set by the orchestration screen).
+export const orchIdleLine = (input: Pick<PlaceholderInput, 'oneLine' | 'topic'>) => input.topic
+  ? input.oneLine ? '그냥 쓰면 알아서 맞는 곳으로 가요' : `「${input.topic}」 화면이에요. 새 일이든 이 얘기든 그냥 쓰세요`
+  : input.oneLine ? '새 일이든 추가 지시든 그냥 쓰세요' : '새 일이든 추가 지시든 그냥 쓰세요. 알아서 맞는 대주제로 보내요';
 export const IDLE_LINES: GuideText[] = [
   '!명령으로 셸 실행, /btw 곁가지 질문, ↑ 이전 메시지',
   '{find} 대화 안 찾기, {threadBottom} 맨 아래로',
@@ -45,7 +44,7 @@ export const IDLE_LINES: GuideText[] = [
 ];
 export function composerPlaceholder(input: PlaceholderInput, key: (name: string) => string): string {
   const send = input.modSend ? 'Cmd/Ctrl+Enter' : 'Enter';
-  if (input.orchestrator && !input.busy && !input.stash) return input.turns === 0 ? ORCH_FIRST : ORCH_LINES[(input.turns - 1) % ORCH_LINES.length];
+  if (input.orchestrator && !input.busy && !input.stash) return orchIdleLine(input);
   // While the orchestrator works its one turn: say where a new message goes (into this turn now, or after it), in the user's words.
   if (input.orchestrator && input.busy && !input.stash) {
     const cuts = input.agent === 'cursor' || input.agent === 'grok';
