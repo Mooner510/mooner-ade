@@ -774,3 +774,5 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 /* Typing while the orchestrator works: the send arrow as a filled agent-colour disc (the ring-and-arrow look of a plain chat showed only a grey hole here). */
 .orch-talk .chat-send.stop.sending { background: var(--agent); color: var(--bg); }
 .orch-talk .chat-send.stop.sending::before { display: none; }
+/* The stop button's glyph is an outlined square: on the round grey button it reads as a hole in the background. Fill it so it reads as a stop mark. */
+.orch-talk .chat-send.stop:not(.sending) .icon { font-variation-settings: 'FILL' 1; }
