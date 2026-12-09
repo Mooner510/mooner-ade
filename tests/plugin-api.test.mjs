@@ -254,7 +254,14 @@ test('the contract lets a remote device undo a turn, read a turn file, work a ch
   assert.deepEqual(keep('chat/worktree/list', { projectId: 'p' }), { projectId: 'p' });
   assert.deepEqual(keep('files/git-status', { projectId: 'p', cache: 'h' }), { projectId: 'p', cache: 'h' });
   assert.deepEqual(keep('sched/tools', { projectId: 'p', root: '/x' }), { projectId: 'p', root: '/x' }); // the scheduler editor's list of the tools an `ade` step can call
-  assert.equal(request('orch/promote', { projectId: 'p' }), null); // handing a chat over stays on the PC
+  // Handing a chat to an orchestrator and taking it back, the spend, removing and following tasks: the remote screen does what the window does.
+  assert.deepEqual(keep('orch/promote', { projectId: 'p', chatId: 'c', attach: ['d'], orchId: 'o' }), { projectId: 'p', chatId: 'c', attach: ['d'], orchId: 'o' });
+  assert.deepEqual(keep('orch/detach', { projectId: 'p', chatId: 'c' }), { projectId: 'p', chatId: 'c' });
+  assert.deepEqual(keep('orch/task/remove', { id: 'o', tasks: ['t'], closed: false }), { id: 'o', tasks: ['t'], closed: false });
+  assert.deepEqual(keep('orch/task/follow', { id: 'o', task: 't' }), { id: 'o', task: 't' });
+  assert.deepEqual(keep('orch/spend', { id: 'o' }), { id: 'o' });
+  assert.deepEqual(keep('agent-accounts/cache-ttl', { cacheTtl: '1h' }), { cacheTtl: '1h' });
+  assert.equal(request('agent-accounts/login-start', { projectId: 'p' }), null, 'signing an AI account in stays on the PC');
   assert.deepEqual(result('files/git-status', { states: { a: 'M' } }), { states: { a: 'M' } });
 });
 

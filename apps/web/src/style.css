@@ -4055,6 +4055,9 @@ dialog.usage-review > header .spacer { flex: 1; }
 .console-password-note { color: var(--warn); }
 .console-password-row { display: flex; align-items: center; gap: 8px; }
 .console-password-row input[type="password"] { flex: 1; min-width: 0; }
+/* A confirmation a remote device answers (the PC shows its own dialog instead). */
+.console-confirm-detail { max-height: 120px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
+.console-confirm-row { justify-content: flex-end; }
 .console-password-row label { display: flex; align-items: center; gap: 4px; color: var(--muted); }
 .console-composer { padding: 8px 12px; border-radius: 12px; }
 .console-composer textarea { font-family: var(--mono); font-size: 12px; }

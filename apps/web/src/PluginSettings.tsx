@@ -105,11 +105,15 @@ export type PluginsBridge = {
   console?(id: string, request: ConsoleRequest): Promise<unknown>; consoleEvents?(listener: (event: ConsoleEvent) => void): () => void;
 };
 export type ConsoleRequest = { op: 'warm' } | { op: 'run'; run: string; command: string } | { op: 'signal'; run: string; signal: 'INT' | 'TERM' | 'KILL' } | { op: 'password'; run: string; value?: string; save?: boolean }
-  | { op: 'pty'; run: string; cols: number; rows: number } | { op: 'resize'; run: string; cols: number; rows: number } | { op: 'input'; run: string; data: string };
+  | { op: 'pty'; run: string; cols: number; rows: number } | { op: 'resize'; run: string; cols: number; rows: number } | { op: 'input'; run: string; data: string }
+  // A remote device's answer to a confirmation its request set off (`confirm` below).
+  | { op: 'confirm'; id: string; ok: boolean };
 // `link` is the connection to the server (no run); `until` is when the console locks again (epoch ms).
 export type ConsoleLink = { state: 'connecting' | 'ready' | 'down' | 'off'; who?: string; text?: string; until?: number; pty?: boolean };
 export type ConsoleEvent = { plugin: string } & (({ op: 'link' } & ConsoleLink) | ({ run: string } & ({ op: 'started' } | { op: 'phase'; phase: 'confirm' | 'connect' } | { op: 'prompt'; saved?: boolean; retry?: 'wrong' | 'saved-wrong' }
-  | { op: 'out'; fd: 1 | 2; data: string } | { op: 'exit'; code: number | null; signal: string | null; timedOut: boolean; durationMs: number | null } | { op: 'error'; message: string })));
+  | { op: 'out'; fd: 1 | 2; data: string } | { op: 'exit'; code: number | null; signal: string | null; timedOut: boolean; durationMs: number | null } | { op: 'error'; message: string }))
+  // Remote devices only (MoonerADE adds them for the remote-access plugin): a command run from anywhere, and a confirmation for the device to answer.
+  | { op: 'command'; run: string; command: string } | { op: 'confirm'; id: string; message: string; detail: string; confirmLabel: string } | { op: 'confirmed'; id: string });
 const pathForFile = () => (window as unknown as { adeDesktop?: { pathForFile?(file: File): string } }).adeDesktop?.pathForFile;
 export const pluginsBridge = () => (window as unknown as { adeDesktop?: { plugins?: PluginsBridge } }).adeDesktop?.plugins ?? window.adeVerifyPlugins;
 const errorText = (error: Error) => error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');

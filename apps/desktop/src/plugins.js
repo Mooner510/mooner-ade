@@ -140,7 +140,8 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   const firstCheckMs = Number(process.env.ADE_PLUGIN_UPDATE_TEST_FIRST_MS);
   const manager = createPluginManager({
     dir, builtinDir, dataRoot: path.join(userData, 'plugin-data'), stagingRoot, store, spawnHost, ask, nodeBinary, terminalNode, appVersion: version,
-    // A console tab's output goes to the window only: never to the local server, so no remote screen or phone sees it.
+    // A console tab's output goes to the window, never to the local server. A remote device with a console tab open gets it from the remote-access
+    // plugin (plugin-core.js toRemoteConsole), never through the server either.
     onConsole: event => { const window = getWindow(); if (window && !window.isDestroyed()) window.webContents.send('ade:plugins-console', event); },
     onChange: publish, onTerminal: config => { terminal = config; push(); }, onFeedback: status => { feedback = status; pushFeedback(); },
     // A paired device sent its clipboard. It is written here and the window is told only who sent it, never the contents.
