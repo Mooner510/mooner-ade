@@ -384,11 +384,17 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     return live.get(run.id)?.run ?? store.run(command.id, run.id);
   }
 
-  // The Command that takes a task of `jobType`: the one named so (case and spaces apart), in the source's project when there are several, else a global one.
+  // The Command that takes a task of `jobType`: the one named so (case and spaces apart) that the source may run (tree.js: a top-level one, one of its own
+  // sub-commands, one at its own level, its parent). The source's own sub-commands come first, then one in the source's project, then a global one.
   const slug = name => String(name).trim().toLowerCase().replace(/\s+/g, '-');
-  const handlerFor = (source, jobType, all) => {
-    const named = all.filter(item => item.id !== source.id && item.kind !== 'service' && slug(item.name) === slug(jobType));
-    return named.find(item => item.scope.type === source.scope.type && item.scope.root === source.scope.root) ?? named.find(item => item.scope.type === 'global') ?? null;
+  const handlerFor = async (source, jobType) => {
+    const named = [];
+    for (const item of await store.all()) {
+      if (item.id !== source.id && item.kind !== 'service' && slug(item.name) === slug(jobType) && await store.allows(source.id, item.id)) named.push(item);
+    }
+    if (!named.length) return null;
+    const inside = new Set(await store.subtree(source.id));
+    return named.find(item => inside.has(item.id)) ?? named.find(item => item.scope.type === source.scope.type && item.scope.root === source.scope.root) ?? named.find(item => item.scope.type === 'global') ?? null;
   };
 
   const api = {
@@ -468,14 +474,14 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     async jobs(commandId) {
       const command = await store.get(commandId);
       if (!command) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404);
-      const sources = [command, ...(await Promise.all(workflowRefs(command).map(id => store.get(id)))).filter(Boolean)], all = await store.list(), out = [];
+      const sources = [command, ...(await Promise.all(workflowRefs(command).map(id => store.get(id)))).filter(Boolean)], out = [];
       for (const source of sources) {
         const held = await store.jobsOf(source.id), doneIds = new Set();
         const cards = await Promise.all(Object.values(held.items).map(async item => {
           const runs = (await Promise.all(item.runs.map(async ref => { const run = await store.run(ref.commandId, ref.runId); return run && { commandId: ref.commandId, runId: run.id, status: run.status, startedAt: run.startedAt, ...(run.endedAt && { endedAt: run.endedAt }), ...(run.artifacts?.length && { artifacts: run.artifacts.length }) }; }))).filter(Boolean);
           const status = jobStatus(item.task, runs);
           if (status === 'done') doneIds.add(item.task.id);
-          const handler = item.task.jobType ? handlerFor(source, item.task.jobType, all) : null;
+          const handler = item.task.jobType ? await handlerFor(source, item.task.jobType) : null;
           return { sourceId: source.id, id: item.task.id, task: item.task, status, current: item.seen === held.report?.runId, firstSeen: item.firstSeen, lastSeen: item.lastSeen, runs, ...(handler && { handler: { id: handler.id, name: handler.name } }) };
         }));
         for (const card of cards) out.push({ ...card, blocked: (card.task.blockedBy ?? []).filter(id => !doneIds.has(id)) });

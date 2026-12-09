@@ -128,3 +128,26 @@ test('workflow Jobs with the same task id start the selected source only', { ski
   assert.equal(started.run.commandId, handler.id);
   assert.equal(started.run.job.commandId, b.id);
 });
+
+test('a Job is handed to a sub-command of its source first, and never to one the source may not run', { skip: !posix }, async t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'ade-job-children-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = createSchedulerStore({ root: path.join(root, 'data') });
+  const host = { home: () => root, shell: () => ({ id: '/bin/sh', path: '/bin/sh' }), env: () => process.env, changed: () => {}, notify: () => {} };
+  const executor = createExecutor({ store, host });
+  t.after(() => executor.shutdown());
+  const shell = (name, extra = {}) => store.upsert({ kind: 'shell', name, shell: { source: 'inline', script: 'echo ok' }, ...extra });
+  const source = await shell('source'), other = await shell('other');
+  const inner = await shell('build', { parentId: source.id }), hidden = await shell('only-there', { parentId: other.id });
+  await store.jobsRecord(source.id, 'run-00001', [{ id: 'a', title: 'A', jobType: 'build' }, { id: 'b', title: 'B', jobType: 'only-there' }], Date.now());
+  let jobs = (await executor.jobs(source.id)).jobs;
+  assert.equal(jobs.find(item => item.id === 'a').handler.id, inner.id); // a sub-command of the source
+  assert.equal(jobs.find(item => item.id === 'b').handler, undefined); // inside another Command: not callable from here
+  await assert.rejects(executor.startJob(source.id, 'b'), error => error.code === 'NO_HANDLER');
+  const top = await shell('build'); // a top-level one with the same name does not win over the source's own sub-command
+  jobs = (await executor.jobs(source.id)).jobs;
+  assert.equal(jobs.find(item => item.id === 'a').handler.id, inner.id);
+  assert.notEqual(top.id, inner.id); assert.ok(hidden.id);
+  const started = await executor.startJob(source.id, 'a');
+  assert.equal(started.run.commandId, inner.id);
+});
