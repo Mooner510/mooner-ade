@@ -47,7 +47,7 @@
 .tp-bname { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; min-width: 0; padding: 2px 10px 2px 4px; border: 0; border-radius: 10px; background: none; color: var(--fg); font-size: 17px; font-weight: 700; text-align: left; cursor: pointer; }
 .tp-bname:hover { background: var(--surface); }
 .tp-bt { min-width: 0; overflow-wrap: anywhere; }
-.tp-bname .icon { flex: none; color: var(--muted); }
+.tp-bname .icon { flex: none; color: var(--muted); }
 .tp-loose .tp-bname { cursor: default; }
 .tp-gc { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 2px 12px; border: 1px solid var(--border-strong, var(--border)); border-radius: 999px; background: var(--surface); color: var(--fg); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
 button.tp-gc { cursor: pointer; } button.tp-gc:hover, button.tp-gc[aria-expanded=true] { border-color: var(--accent); }
