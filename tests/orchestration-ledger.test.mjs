@@ -372,7 +372,7 @@ test('new work for a runner whose task is closed is a task of its own, so the bo
   assert.match(chat.sent.at(-1).text, /undone 명령도 추가해라\n\nSteps of your task[^]*1\. \[ \] 명령 추가\n2\. \[ \] 테스트/);
   // While its task is open, answers and corrections need no task.
   assert.equal((await r.call('runner_send', { runner: first.runner, message: '테스트 이름은 한국어로' })).status, 'sent');
-  assert.match(toolsFor('orchestrator').find(tool => tool.name === 'runner_send').description, /new_task makes one in the same call/);
+  assert.match(toolsFor('orchestrator').find(tool => tool.name === 'runner_send').description, /task_id names the one it carries on[^]*new_task makes one for different work in the same call/);
   assert.match(ORCHESTRATOR_PROMPT, /also when it goes to a runner that already worked: give runner_send a new_task/);
   assert.match(RUNNER_PROMPT, /in the language of the user's own messages[^\n]*even when your orchestrator writes to you in another: task_done's summary/, 'measured: runners reported in English to a Korean user');
   assert.match(ORCHESTRATOR_PROMPT, /When you still give them to one runner[^\n]*say why in a few words/);

@@ -216,6 +216,9 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
           reopened = task.status; task.status = 'active'; delete task.closedAt; delete task.summary; delete task.check; delete task.unverified; delete task.evidence;
         }
         left = leave(ledger, task, [runnerId]);
+        // Work given to a runner of a topic belongs to that topic unless it already has one: a follow-up made with runner_send new_task had none and stood
+        // on the board as a card of its own (measured: 33 of the 70 tasks made after topics came were such follow-ups, merges most of them).
+        if (runner.topicId && !task.topicId) task.topicId = runner.topicId;
         // A runner put on a task, or sent a message again (runner_send with task_id), does not end a wait for the USER: the user's card is what ends it, and the
         // orchestrator's follow-up must not close that card (seen: the board showed the task as in progress).
         const again = BLOCKED_USER.includes(task.blockedOn?.kind);
