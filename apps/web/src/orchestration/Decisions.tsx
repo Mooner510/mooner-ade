@@ -95,7 +95,7 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
             check: it stays on the result once checked (확인한 결과, 결과물). */}
         {turn.past || turn.done ? <button type="button" className={`tp-btn ${pri ? 'pri' : 'rec'}`} onClick={() => onTask(task.id)}>결과 보기</button> : null}
         {turn.past ? null : turn.done ? <><button type="button" className="tp-btn ghost" title="확인한 것에서 새 결과로 되돌려요" onClick={() => { looked.unack(task.id); onFold(); }}>다시 열기</button><PurgeButton orch={orch} ids={[task.id]} /></>
-          : <><button type="button" className={`tp-btn ${pri ? 'pri' : 'rec'}`} title="확인한 결과로 옮겨요(지워지지 않아요)" onClick={() => { looked.ack(task.id); onFold(); }}>확인하고 치우기</button><button type="button" className="tp-btn" onClick={() => onTask(task.id)}>결과 보기</button>{laterBtn}</>}
+          : <><button type="button" className={`tp-btn ${pri ? 'pri' : 'rec'}`} title="확인한 결과로 옮겨요(지워지지 않아요)" onClick={() => { looked.ack(task.id); onFold(); }}>확인하고 치우기</button><button type="button" className="tp-btn ghost" title="이 일의 결과 화면으로 가요(요약·증거는 여기서 다 보여요)" onClick={() => onTask(task.id)}>결과 화면으로</button>{laterBtn}</>}
       </div>{fold}
     </article>;
   }
@@ -200,16 +200,17 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
   </article>;
 });
 
-// One line: its state as shape and word, the topic when it is shown outside its card, what it is, how long it waited, and an arrow that opens it in place.
+// One line: its state as shape and word, the topic when it is shown outside its card, what it is, how long it waited, and a down arrow (it opens in place, as a
+// fold in the 확인한 결과 list does; a right arrow would say it goes to another page). A decision, a problem and a new result are this same line.
 function TurnLine({ board, inbox, turn, topicName, onOpen }: { board: Board; inbox: InboxApi; turn: Turn; topicName?: string; onOpen(): void }) {
   const ask = turn.ask ? inbox.asks.find(item => item.id === turn.ask) : undefined, approval = turn.approval ? inbox.approvals.find(item => item.approval.requestId === turn.approval) : undefined;
   const title = turn.t === 'review' ? turn.task?.title : turn.sub ? `${turn.sub.title}${turn.sub.line ? ` — ${turn.sub.line}` : ''}` : ask ? (ask.notice ? noticeText(ask.notice) : ask.question) : approval ? `${approvalName(approval.approval)}을(를) 실행해도 될까요?` : jobOf(board, turn);
   const when = turn.later ? '나중에' : turn.t === 'review' ? (turn.since ? ago(turn.since) : '') : waited(turn.since);
   // A result's line says how it came out and what is left for the user, so it can be cleared or picked out without opening it.
   const outcome = turn.t === 'review' && turn.task ? outcomeOf(board, turn.task) : '', counts = turn.t === 'review' && turn.task ? resultCounts(turn.task) : [];
-  return <button type="button" className="tp-line" data-t={turn.done ? 'done' : turn.t} aria-expanded="false" onClick={onOpen}>
+  return <button type="button" className="tp-line" data-t={turn.done ? 'done' : turn.t} aria-expanded="false" title="누르면 이 자리에서 펼쳐져요" onClick={onOpen}>
     <Dot kind={DOT[turn.t]} /><span className="tp-line-tag">{turn.done ? '끝남' : TAG[turn.t]}</span>{topicName && <span className="tp-line-g">{topicName}</span>}<span className="tp-line-t">{title}{outcome && <span className="tp-line-o"> · {outcome}</span>}</span>
-    {counts.map(word => <em key={word} className="tp-res-n" data-k={word.startsWith('못') ? 'gap' : word.endsWith('없음') ? 'none' : 'check'}>{word}</em>)}{when && <span className="tp-line-w">{when}</span>}<Icon name="chevronRight" size={12} />
+    {counts.map(word => <em key={word} className="tp-res-n" data-k={word.startsWith('못') ? 'gap' : word.endsWith('없음') ? 'none' : 'check'}>{word}</em>)}{when && <span className="tp-line-w">{when}</span>}<Icon name="chevronDown" size={12} />
   </button>;
 }
 
