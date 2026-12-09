@@ -244,7 +244,9 @@ test('답이나 글을 받은 오케스트레이터가 아직 처리 중이면 �
   assert.equal(subState(task('a', 'done', {}), []), 'done');
   // 사용자가 다시 결정할 것이 생기면 그것이 먼저, 실패는 그대로
   assert.equal(subState(task('a', 'done', { following: true }), [], 1), 'ask');
-  assert.equal(subState(task('a', 'failed', { following: true }), []), 'problem');
+  // 실패로 끝난 일도 이제 결과일 뿐이라, 처리 중이면 진행 중이고 아니면 끝남이다(문제 상태는 없다)
+  assert.equal(subState(task('a', 'failed', { following: true }), []), 'work');
+  assert.equal(subState(task('a', 'failed', {}), []), 'done');
   const topics = buildTopics(board([task('a', 'done', { closedAt: T + 5, updatedAt: T + 5, following: true }), task('b', 'done', { closedAt: T + 5, updatedAt: T + 5 })]), [], { base: T });
   assert.deepEqual(topics.flatMap(topic => topic.fresh.map(item => item.id)), ['b'], '처리 중인 일은 새 결과가 아니다');
 });
