@@ -44,7 +44,7 @@ export function Evidence({ board, orch, evidence, settings, onDiffLayout }: { bo
   return <div className="tp-evidence"><ReportBlocks orchId={orch.id} report={picked} author={{ projectId: '', chatId: orch.chatId }} sendTo={orch.chatId} settings={settings} onDiffLayout={onDiffLayout ?? (() => {})} /></div>;
 }
 
-// A line of text for the user's own words, the same on a question, a problem, a new result and one already checked: what is written goes with the thing it is about,
+// A line of text for the user's own words, the same on a question, a notice, a new result and one already checked: what is written goes with the thing it is about,
 // through the button that says what it is for (answer, ask, have it done again). Enter sends with the first one and Shift+Enter breaks the line, as in the chat (Ctrl/Cmd+Enter sends when the chat's send key is set so); a composing Enter never sends.
 // A card goes the moment its words are sent, so the line may be gone before the send is known to have worked: `run` may return a promise, and when it fails
 // the words are kept under `draft` and written back when the card comes back (or here, while it still stands), so nothing typed is lost.

@@ -5,7 +5,9 @@
 //   until_time                   a recheck in the queue (queue.js, `task_recheck`) at that time; then the wait is over and the orchestrator is told to go on.
 //   external                     a recheck every `everyMs`; each one asks the orchestrator to look. After BLOCKED.rechecks checks without a result the
 //                                task goes to the user (a card), who decides whether to go on waiting.
-//   error                        shown on the board only (the runner's blocked notice already told the orchestrator).
+//   error                        shown on the board while the orchestrator deals with it (the runner's blocked notice already told it). One that nobody dealt with
+//                                for STUCK.minutes goes to the user as a decision (sweep): retry or close it. The same for a runner's report of a failure or a stop
+//                                that left its task with no reason to wait. The screen has no state for trouble: what is stuck is in progress until it asks.
 // Nothing here starts a conversation with the user: the orchestrator is told, and the user is asked only through the same cards as everything else.
 // A recheck costs one turn of the orchestrator: it is told through the waker (wake.js, capped per hour), it does not run while an overall spending rule
 // holds (it is tried again by the queue, six times), and the number of checks is bounded.
@@ -18,6 +20,8 @@ import { BLOCKED, BLOCKED_TIMED, BLOCKED_USER } from './ledger.js';
 
 // hours: a task on waiting with no reason; idleMinutes: an open (active) task with no runner on it, which is never meant to last (blocked.js sweep).
 export const NEGLECT = { hours: 12, idleMinutes: 30, everyMs: 10 * 60_000 };
+// minutes: how long a stop (a runner's failed or blocked report, or a task on waiting as an error) may stand unhandled before the user is asked.
+export const STUCK = { minutes: 30 };
 const clip = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
 const iso = at => new Date(at).toISOString();
 const quoted = text => clip(text, 120).replaceAll('"', "'");
@@ -34,21 +38,24 @@ export function createBlocked({ store, inbox, queue, host, now = Date.now }) {
     else await queue.cancelRecheck(orchId, taskId);
   }
   // The task goes to the user: its wait becomes a decision (the card follows).
-  async function escalate(orchId, taskId, what, options) {
-    let before = null;
+  // `stuckBy`: the report time of a stop with no wait on the task (it is put on waiting for the user, and not asked about again until a newer report).
+  async function escalate(orchId, taskId, what, options, stuckBy) {
+    let before = null, done = false;
     await store.mutate(orchId, ledger => {
       const task = ledger.tasks.find(item => item.id === taskId);
-      if (!task?.blockedOn) return;
-      before = structuredClone(task.blockedOn);
-      task.blockedOn = { kind: 'user_decision', what: clip(what, 300), ...(task.blockedOn.who && { who: task.blockedOn.who }), since: now() };
+      if (!task || (!task.blockedOn && !stuckBy) || ['done', 'failed', 'cancelled'].includes(task.status)) return;
+      before = task.blockedOn ? structuredClone(task.blockedOn) : null; done = true;
+      task.blockedOn = { kind: 'user_decision', what: clip(what, 300), ...(task.blockedOn?.who && { who: task.blockedOn.who }), since: now() };
+      if (stuckBy) task.stuckAskedAt = stuckBy;
       task.status = 'waiting'; task.updatedAt = now();
     });
-    if (!before) return;
-    await store.journal(orchId, { kind: 'task_blocked', task: taskId, on: 'user_decision', what: clip(what, 200), escalated: true });
+    if (!done) return;
+    await store.journal(orchId, { kind: 'task_blocked', task: taskId, on: 'user_decision', what: clip(what, 200), escalated: true, ...(stuckBy && { stuck: true }) });
     await sync(orchId, taskId, before, { options });
   }
   const asking = (what, who, tail) => `${clip(what, 200)}${who ? ` (${who})` : ''}: ${tail}`;
   const ESCALATION = ['계속 기다리기', '그만두기'].map(label => ({ label }));
+  const RETRY = ['다시 시도', '닫기'].map(label => ({ label }));
   return {
     sync,
     // The queue runs a recheck (queue.js host.run). Returns what it did; a throw is the queue's to retry or give up on.
@@ -111,7 +118,18 @@ export function createBlocked({ store, inbox, queue, host, now = Date.now }) {
           await store.mutate(entry.id, draft => { const item = draft.tasks.find(other => other.id === task.id); if (item?.status === 'active') item.neglectedAt = now(); });
           host.note(entry.id, key(task.id), `the task "${quoted(task.title)}" has been open for ${Math.round((now() - task.updatedAt) / 60_000)} minutes with no runner on it, and nothing is queued for it: the board shows it waiting with no reason. Decide now: close it (task_upsert status done or cancelled, with a summary saying where its work went) or put a runner on it (runner_send task_id or runner_start).`);
         }
-        if (late.length || idle.length) host.changed();
+        // A stop nobody dealt with: an error wait, or a runner's failed or blocked report that left its task with no reason to wait (several runners on it, or it
+        // is not its runner's own task). The orchestrator was told when it happened; after STUCK.minutes the user is asked, once for each report, and not for one the task has moved on from (its wait ended, a step changed: updatedAt is later).
+        const stuckMs = STUCK.minutes * 60_000;
+        let asked = 0;
+        for (const task of ledger.tasks.filter(item => item.status === 'active' || item.status === 'waiting')) {
+          const wait = task.blockedOn;
+          if (wait?.kind === 'error' && now() - wait.since >= stuckMs) { await escalate(entry.id, task.id, asking(wait.what, wait.who, '러너가 멈췄는데 아직 처리되지 않았어요. 어떻게 할까요?'), RETRY); asked++; continue; }
+          if (wait) continue;
+          const stopped = ledger.runners.filter(runner => task.runnerIds.includes(runner.id) && (runner.report?.status === 'failed' || runner.report?.status === 'blocked') && now() - runner.report.at >= stuckMs && runner.report.at > (task.stuckAskedAt ?? 0) && runner.report.at + 5000 >= task.updatedAt).sort((a, b) => b.report.at - a.report.at)[0];
+          if (stopped) { await escalate(entry.id, task.id, `${clip(stopped.report.summary, 200)}: 러너가 ${stopped.report.status === 'failed' ? '실패했다고' : '멈췄다고'} 알렸는데 아직 처리되지 않았어요. 어떻게 할까요?`, RETRY, stopped.report.at); asked++; }
+        }
+        if (late.length || idle.length || asked) host.changed();
       }
     }
   };

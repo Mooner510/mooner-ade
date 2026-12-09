@@ -81,7 +81,7 @@ export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git =
   notes = createNotes({ root: path.join(data, 'orchestration', 'projects'), store, now: () => clock, host: { folder: (orchId, requested) => access.folder(orchId, requested), changed } });
   claims = createClaims({ root: path.join(data, 'orchestration'), store, now: () => clock, host: { chat: chatAt, member,
     allowed: async (orchId, runner, folder) => withinScope(folder, { settings, config: await store.config(orchId) }, [runner.root, runner.cwd, ...(chatAt(runner.projectId, runner.chatId)?.state().addDirs ?? [])]),
-    note: (orchId, key, line) => runners.waker.note(orchId, key, line), notice: (orchId, notice) => inbox.notify(orchId, notice), changed } });
+    note: (orchId, key, line) => runners.waker.note(orchId, key, line), changed } });
   const note = (orchId, key, line) => runners.waker.note(orchId, key, line);
   const readUsage = async (agent, account, options = {}) => { usageReads.push({ agent, account, force: options.force === true }); return usage.get(`${agent}:${account}`) ?? { windows: [] }; };
   limits = createLimits({ store, now: () => clock, host: { settings: () => settings, accounts: () => accounts, usage: readUsage, chat: chatAt, orchestratorCost: async orchId => orchChats.get(orchId)?.state().costUsd ?? 0, note, changed } });

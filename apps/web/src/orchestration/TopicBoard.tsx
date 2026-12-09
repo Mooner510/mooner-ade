@@ -34,7 +34,7 @@ const TopicCard = memo(function TopicCard({ topic, open, fallback, pri, onOpenTu
       <span className="wk-right">{seat && <button type="button" className="wk-seat-b" title="이 러너의 대화 보기" onClick={() => deck.onRunner(seat.id)}><SeatChip runner={seat} /></button>}{topic.cost > 0 && <span className="tp-gc" title="이 작업의 러너가 쓴 비용">{money(topic.cost)}</span>}</span>
     </header>
     <div className="tp-bb">
-      {/* What waits on the user first (a decision, a problem, a new result); how far the work has come after it, in one line. */}
+      {/* What waits on the user first (a decision, a notice, a new result); how far the work has come after it, in one line. */}
       <TurnList {...deck} turns={topic.turns} open={open} fallback={fallback} pri={pri} onOpen={onOpenTurn} />
       <Now topic={topic} line={now} />
       <SwapNote runner={seat} />
