@@ -52,3 +52,4 @@
 .nav-calm { margin: 0; color: var(--muted); font-size: 14px; }
 .nav-screen .orch-eff { margin-top: 0; }
 .orch-eff-lede { margin: 0; padding: 10px 12px 0; color: var(--muted); font-size: 13px; }
+.orch-nav-tidy { display: flex; flex-direction: column; gap: 4px; } .orch-nav-tidy > summary { cursor: pointer; padding: 6px 10px; color: var(--muted); font-size: 13px; } .orch-nav-tidy > summary b { font-weight: 700; margin-left: 4px; }

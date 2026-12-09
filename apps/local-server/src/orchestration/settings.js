@@ -9,7 +9,7 @@ export const ORCH_AGENTS = ['claude', 'codex']; // an orchestrator runs on these
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const MODEL = /^[\w.\[\]-]{0,100}$/;
 export const COMPACT_WINDOW = 388_000;
-export const LIMITS = Object.freeze({ devFolders: 16, projects: 64, orchestrators: 12, maxActive: 16, keepDays: 365, compactMin: 50_000, compactMax: 2_000_000, capUsd: 100_000, accounts: 32 });
+export const LIMITS = Object.freeze({ devFolders: 16, projects: 64, orchestrators: 12, maxActive: 16, keepDays: 365, taskKeepDays: 30, compactMin: 50_000, compactMax: 2_000_000, capUsd: 100_000, accounts: 32 });
 
 export const ORCH_DEFAULTS = Object.freeze({
   // The folders an automatic orchestrator may look for projects in. `devFoldersSet`: the user confirmed the list once (the first switch to the mode offers one).
@@ -19,6 +19,8 @@ export const ORCH_DEFAULTS = Object.freeze({
   // A runner's auto compact window (a safety net; the orchestrator decides at task boundaries) and whether an idle runner is compacted before its cache goes cold.
   compact: { window: COMPACT_WINDOW, idle: true },
   runners: { maxActive: 4, keepDays: 7 },
+  // How long a closed task stays on the shelf of finished work before ADE removes it for good (the user can remove it sooner). It is reusable for a follow-up only in its first day (ledger.js REUSE_MS).
+  tasks: { keepDays: 3 },
   // What a new orchestrator runs on. An empty model is the CLI's own default. Splitting work and writing short tasks needs no large model: a strong one
   // only made the user wait longer for the first runner. `modelPicked`: the user chose the model in the settings (else an old saved default moves on).
   model: { agent: 'claude', model: 'sonnet', effort: 'medium' }, modelPicked: false,
@@ -74,6 +76,7 @@ const compact = (value, fallback) => {
   // 0 turns auto compact off for the runner (the orchestrator then compacts it itself).
   return { window: input.window === 0 ? 0 : within(input.window, LIMITS.compactMin, LIMITS.compactMax, fallback.window), idle: typeof input.idle === 'boolean' ? input.idle : fallback.idle };
 };
+const tasks = (value, fallback) => ({ keepDays: within(object(value)?.keepDays, 1, LIMITS.taskKeepDays, fallback.keepDays) });
 const runners = (value, fallback) => {
   const input = object(value) ?? {};
   return { maxActive: within(input.maxActive, 1, LIMITS.maxActive, fallback.maxActive), keepDays: within(input.keepDays, 1, LIMITS.keepDays, fallback.keepDays) };
@@ -111,7 +114,7 @@ export function orchestrationSettings(value) {
   const input = object(value) ?? {}, notify = object(input.notify) ?? {}, modelPicked = input.modelPicked === true, chosen = model(input.model, ORCH_DEFAULTS.model);
   return {
     devFolders: folderList(input.devFolders, LIMITS.devFolders), devFoldersSet: input.devFoldersSet === true,
-    commit: finishPolicy(input.commit), compact: compact(input.compact, ORCH_DEFAULTS.compact), runners: runners(input.runners, ORCH_DEFAULTS.runners),
+    commit: finishPolicy(input.commit), compact: compact(input.compact, ORCH_DEFAULTS.compact), runners: runners(input.runners, ORCH_DEFAULTS.runners), tasks: tasks(input.tasks, ORCH_DEFAULTS.tasks),
     model: !modelPicked && sameModel(chosen, LEGACY_MODEL) ? { ...ORCH_DEFAULTS.model } : chosen, modelPicked,
     runnerModel: runnerModel(input.runnerModel, ORCH_DEFAULTS.runnerModel, input.runnerModelPicked === true), runnerModelPicked: input.runnerModelPicked === true,
     notify: Object.fromEntries(Object.keys(ORCH_DEFAULTS.notify).map(key => [key, typeof notify[key] === 'boolean' ? notify[key] : ORCH_DEFAULTS.notify[key]])),
@@ -137,11 +140,11 @@ export function orchConfig(value) {
   return {
     access: ACCESS.includes(input.access) ? input.access : 'manual', projects: folderList(input.projects, LIMITS.projects), adeChats: ADE_CHATS.includes(input.adeChats) ? input.adeChats : 'coordinate',
     ...(object(input.commit) && { commit: finishPolicy(input.commit) }), ...(object(input.model) && { model: model(input.model, ORCH_DEFAULTS.model) }),
-    ...(object(input.runners) && { runners: runners(input.runners, ORCH_DEFAULTS.runners) }), ...(object(input.compact) && { compact: compact(input.compact, ORCH_DEFAULTS.compact) }),
+    ...(object(input.runners) && { runners: runners(input.runners, ORCH_DEFAULTS.runners) }), ...(object(input.compact) && { compact: compact(input.compact, ORCH_DEFAULTS.compact) }), ...(object(input.tasks) && { tasks: tasks(input.tasks, ORCH_DEFAULTS.tasks) }),
     ...(limit && { limit })
   };
 }
-const CONFIG_KEYS = ['access', 'projects', 'adeChats', 'commit', 'model', 'runners', 'compact', 'limit'];
+const CONFIG_KEYS = ['access', 'projects', 'adeChats', 'commit', 'model', 'runners', 'compact', 'tasks', 'limit'];
 // A change from the window: known keys only; `null` removes an override. An unknown key or a wrong value gives null (nothing is saved).
 export function patchConfig(current, patch) {
   const input = object(patch);
@@ -152,11 +155,11 @@ export function patchConfig(current, patch) {
   if (input.commit != null && (!object(input.commit) || (input.commit.policy !== undefined && !DONE_POLICIES.includes(input.commit.policy)))) return null;
   if (input.limit != null && groupLimit(input.limit) === undefined) return null;
   const merged = { ...current, ...input };
-  for (const key of ['commit', 'model', 'runners', 'compact']) if (input[key] === null) delete merged[key]; else if (input[key] !== undefined && !object(input[key])) return null;
+  for (const key of ['commit', 'model', 'runners', 'compact', 'tasks']) if (input[key] === null) delete merged[key]; else if (input[key] !== undefined && !object(input[key])) return null;
   return orchConfig(merged);
 }
 // What applies to one orchestrator: its own choice where it made one, else the app-wide default.
 export function effective(settings, config) {
   const base = orchestrationSettings(settings), own = orchConfig(config);
-  return { ...base, ...own, commit: own.commit ?? base.commit, model: own.model ?? base.model, runners: own.runners ?? base.runners, compact: own.compact ?? base.compact };
+  return { ...base, ...own, commit: own.commit ?? base.commit, model: own.model ?? base.model, runners: own.runners ?? base.runners, tasks: own.tasks ?? base.tasks, compact: own.compact ?? base.compact };
 }

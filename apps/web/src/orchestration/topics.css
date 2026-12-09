@@ -295,3 +295,17 @@ button.tp-gc { cursor: pointer; } button.tp-gc:hover, button.tp-gc[aria-expanded
 .tp-now-l li { display: flex; align-items: baseline; gap: 8px; } .tp-now-l b { white-space: nowrap; } .tp-now-l span { color: var(--muted); overflow-wrap: anywhere; }
 .tp-sec h3:has(.tp-all) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .tp-sec h3 .tp-all { margin-left: auto; min-height: 30px; padding: 2px 12px; font-size: 13px; }
+/* The finished topics, folded under the live ones (whole view and sidebar): rows, not cards. */
+.tp-tidy { margin-top: 4px; } .tp-tidy-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.tp-tidy-row { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--fg); text-align: left; cursor: pointer; }
+.tp-tidy-row:hover { background: var(--hover, rgba(127, 127, 127, .08)); } .tp-tidy-row .tp-bt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Finished work out of sight ("끝난 작업"): the folded place, its quiet "새 결과", the removal asked once more in place. */
+.tp-new { margin-left: 8px; padding: 1px 8px; border-radius: 999px; font-style: normal; font: 600 12px/1.5 inherit; font-family: inherit; color: var(--ok, #2a9d5b); background: color-mix(in srgb, var(--ok, #2a9d5b) 14%, transparent); }
+.tp-tg-fold .tp-new { margin-left: 0; }
+.tp-newres { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 2px 12px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--fg); font: 600 13px/1.3 inherit; font-family: inherit; cursor: pointer; justify-self: start; }
+.tp-newres:hover { background: var(--hover); }
+.tp-tr-acts { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.tp-closed-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 8px; } .tp-closed-foot small { color: var(--muted); font-size: 12.5px; }
+.tp-purge { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; } .tp-purge-q { color: var(--muted); font-size: 12.5px; }
+.tp-purge-go { border-color: var(--error); color: var(--error); } .tp-purge-err { flex-basis: 100%; color: var(--error); font-size: 12.5px; }
+.tp-purge-open { min-height: 32px; padding: 2px 12px; font-size: 13px; }

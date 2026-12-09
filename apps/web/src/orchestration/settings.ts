@@ -11,6 +11,8 @@ export type OrchestrationSettings = {
   commit: { policy: FinishPolicy; prBase: string; note: string };
   compact: { window: number; idle: boolean };
   runners: { maxActive: number; keepDays: number };
+  // Finished work: days it waits in "끝난 작업" before it is removed for good (1~30).
+  tasks: { keepDays: number };
   model: { agent: OrchAgent; model: string; effort: Effort };
   modelPicked: boolean;
   runnerModel: Record<OrchAgent, { model: string; effort: Effort }>;
@@ -48,6 +50,7 @@ export function migrateOrchestration(saved: unknown, legacy?: unknown): Orchestr
     commit: { ...base.commit, ...(carried && { ...(['report', 'commit', 'push', 'pr'].includes(old.done) && { policy: old.done }), ...(typeof old.prBase === 'string' && { prBase: old.prBase }), ...(typeof old.note === 'string' && { note: old.note }) }), ...object(input.commit) },
     compact: { ...base.compact, ...object(input.compact) },
     runners: { ...base.runners, ...object(input.runners) },
+    tasks: { ...base.tasks, ...object(input.tasks) },
     // An old saved default (opus, high) that the user never picked moves on to the new default, as the server does (settings.js LEGACY_MODEL).
     ...modelOf(input, base),
     ...runnerModelOf(input, base),
