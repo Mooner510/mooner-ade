@@ -64,3 +64,19 @@ test('a repository with no remote only commits: the finish line does not ask for
   assert.match(finishLine({ policy: 'pr' }, { remote: false }), /nothing to push/);
   assert.equal(finishLine({ policy: 'report' }, { remote: false }), finishLine({ policy: 'report' }));
 });
+
+test('a rejected GitHub login turns the finish line into commit-only plus a request to sign in; an accepted one only adds what a login failure means', () => {
+  const plain = finishLine({ policy: 'push' });
+  assert.match(plain, /push your own working branch \(never master, main or stage directly\) \(a push failing with "could not read Username" or a 401/);
+  assert.match(plain, /task_done blocked_on user_action asking the user to run `gh auth login -h github\.com`/);
+  assert.equal(finishLine({ policy: 'push' }, { login: 'ok' }), plain);
+  for (const policy of ['push', 'pr']) {
+    const rejected = finishLine({ policy, note: '커밋 메시지는 한국어로' }, { login: 'rejected' });
+    assert.match(rejected, /^commit your finished work on your own working branch; GitHub rejects the saved login \(ADE checked just now\)/);
+    assert.match(rejected, /task_done blocked_on user_action asking the user to run `gh auth login -h github\.com`/);
+    assert.match(rejected, /The user's standing note: 커밋 메시지는 한국어로$/);
+    assert.doesNotMatch(rejected, /push your own working branch/);
+  }
+  for (const policy of ['report', 'commit']) assert.equal(finishLine({ policy }, { login: 'rejected' }), finishLine({ policy }), 'no push is asked, so the login does not matter');
+  assert.doesNotMatch(finishLine({ policy: 'commit' }), /could not read Username/);
+});
