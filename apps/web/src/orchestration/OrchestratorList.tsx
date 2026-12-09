@@ -97,12 +97,11 @@ export function OrchestratorList({ state, selected, compact, onSelect, report }:
     else return;
     event.preventDefault();
   };
-  // What the row says first: something waits on the user, then reports not read (a count, like a chat app), then work that finished since they looked.
+  // What the row says first: something waits on the user, then work that finished since they looked (a dot). No count of reports or of running tasks: the board says both
+  // (the 새 결과 list, the report badge on each task), and a number on the row had no place on the board to be cleared from.
   const mark = (item: Orchestrator) => item.needs > 0 || item.status === 'attention'
     ? <span className="question-alert" role="img" aria-label="확인 필요"><Icon name="alert" size={15} /></span>
-    : <>{(item.unread?.reports ?? 0) > 0 && <em className="orch-unread-count" aria-label={`읽지 않은 보고서 ${item.unread!.reports}개`}>{item.unread!.reports}</em>}
-      {!item.unread?.reports && (item.unread?.tasks ?? 0) > 0 && <i className="orch-fresh-dot" role="img" aria-label={`새로 끝난 작업 ${item.unread!.tasks}개`} />}
-      {item.active > 0 && <em aria-label={`진행 중 ${item.active}개`}>{item.active}</em>}</>;
+    : (item.unread?.tasks ?? 0) > 0 && <i className="orch-fresh-dot" role="img" aria-label={`새로 끝난 작업 ${item.unread!.tasks}개`} />;
   const target = menu && all.find(item => item.id === menu.id), configured = live.find(item => item.id === configuring);
   return <>
     <div className="folders orch-list" role="list" aria-label="오케스트레이터">
@@ -111,7 +110,6 @@ export function OrchestratorList({ state, selected, compact, onSelect, report }:
           onClick={() => onSelect(item.id)} onKeyDown={event => keys(event, item)} onContextMenu={event => openMenu(event, item.id)}>
           <span className="rail-initial">{initials(item.title)}</span>
           {(item.needs > 0 || item.status === 'attention') ? <span className="question-alert rail-alert" role="img" aria-label="확인 필요"><Icon name="alert" size={15} /></span>
-            : (item.unread?.reports ?? 0) > 0 ? <em className="orch-unread-count rail-count" aria-label={`읽지 않은 보고서 ${item.unread!.reports}개`}>{item.unread!.reports}</em>
             : (item.unread?.tasks ?? 0) > 0 && <i className="orch-fresh-dot rail-new" role="img" aria-label={`새로 끝난 작업 ${item.unread!.tasks}개`} />}
         </div>
         : <section key={item.id} role="listitem" className={`folder ${item.id === current ? 'active' : ''}`}>

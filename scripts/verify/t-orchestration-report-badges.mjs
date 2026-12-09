@@ -65,7 +65,7 @@ try {
   const tabCount = () => c.ev(`return Number([...document.querySelectorAll('.mode-switch [role=tab]')].find(b => b.getAttribute('aria-label') === '오케스트레이션')?.querySelector('.mode-count')?.textContent || 0)`);
   const before = await tabCount();
   check('N3 the mode switch counts the unread reports', before >= 4);
-  check('N4 the orchestrator row shows its unread report count', await c.ev(`return [...document.querySelectorAll('.orch-list .folder-head')].find(h => h.textContent.includes(${JSON.stringify(name)}))?.querySelector('.orch-unread-count')?.textContent`), '4');
+  check('N4 the orchestrator row shows no report count (the board has the badges)', await c.ev(`return [...document.querySelectorAll('.orch-list .folder-head')].find(h => h.textContent.includes(${JSON.stringify(name)}))?.querySelector('.orch-unread-count, em:not(.question-alert)')?.textContent ?? null`), null);
   check('C1 the button over the board counts what is unread', await c.ev(`return document.querySelector('${D} .orch-reports-open')?.textContent.replace('description', '')`), '보고서4');
   await c.shot('report-badges-board');
   await c.clickSel(`${D} .orch-reports-open`);
