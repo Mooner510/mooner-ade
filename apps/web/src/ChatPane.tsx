@@ -1237,7 +1237,7 @@ function onlyTranscriptText(message: any) {
   if (event?.kind === 'delta') return ['start', 'text', 'thinking', 'thinkingTokens'].includes(event.phase);
   return event?.kind === 'message' && Array.isArray(event.blocks) && event.blocks.every((block: Block) =>
     block?.type === 'thinking' || (block?.type === 'text' && !block.questions?.length &&
-      !/^\s*(```+|~~~+)\s*(ade-ui|ade-media|ui)\b/m.test(block.text)));
+      !/^\s*(```+|~~~+)\s*(ade-ui|ade-media|ade-compare|ui)\b/m.test(block.text)));
 }
 
 export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom, onSplit, embed, dockTop, orchDock }: Props) {

@@ -14,7 +14,8 @@ import { UiSpecView } from './UiBlocks';
 import { MermaidBlock } from './mermaid-block';
 import { ChatMedia } from './ChatMedia';
 import { ImageGallery } from './ImageGallery';
-import { MEDIA_LANG, markdownMedia, parseChatMedia } from './chat-media';
+import { COMPARE_LANG, MEDIA_LANG, markdownMedia, parseChatCompare, parseChatMedia } from './chat-media';
+import { ChatCompare } from './ChatCompare';
 import { remoteClient } from './transport';
 
 // A small Markdown renderer for chat replies. It builds React elements (no HTML strings except Monaco's escaped syntax colouring), so model output cannot inject markup,
@@ -157,6 +158,11 @@ function renderNode(node: Node, key: string, live: boolean, assistantReply: bool
         const spec = !node.open && parseChatMedia(node.code);
         if (spec) return <ChatMedia key={`${key}:${spec.type}:${spec.src}`} media={spec} />;
       }
+      if (assistantReply && node.lang === COMPARE_LANG) {
+        if (node.open && live) return <div key={key} className="ade-ui-pending">비교 준비 중…</div>;
+        const compare = !node.open && parseChatCompare(node.code);
+        if (compare) return <ChatCompare key={`${key}:${compare.before.src}:${compare.after.src}`} compare={compare} />;
+      }
       if (assistantReply && (node.lang === UI_LANG || node.lang === NATIVE_LANG)) return <UiBlock key={key} code={node.code} lang={node.lang} open={node.open} live={live} />;
       if (node.lang.toLowerCase() === 'mermaid') return node.open ? <CodeBlock key={key} code={node.code} lang="mermaid" /> : <MermaidBlock key={key} code={node.code} />;
       return <CodeBlock key={key} code={node.code} lang={node.lang} />;
@@ -191,4 +197,4 @@ export function LiveMarkdown({ text, live, assistantReply }: { text: string; liv
   const nodes = <>{head && <Nodes text={head} prefix="h" assistantReply={assistantReply} />}<Nodes text={live ? holdBack(tail) : tail} prefix="t" live={live} assistantReply={assistantReply} /></>;
   return <div className="md">{assistantReply ? <ImageGallery>{nodes}</ImageGallery> : nodes}</div>;
 }
-const HAS_STATEFUL_BLOCK = new RegExp(`^\\s*(\`{3,}|~{3,})\\s*(${UI_LANG}|${NATIVE_LANG}|${MEDIA_LANG})\\b`, 'm');
+const HAS_STATEFUL_BLOCK = new RegExp(`^\\s*(\`{3,}|~{3,})\\s*(${UI_LANG}|${NATIVE_LANG}|${MEDIA_LANG}|${COMPARE_LANG})\\b`, 'm');

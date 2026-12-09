@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { holdBack, INLINE, parse, stableSplit, tableSpans } from '../apps/web/src/markdown-parse.ts';
 import { fileHref, fileRef } from '../apps/web/src/file-ref.ts';
-import { MEDIA_LANG, markdownMedia, parseChatMedia } from '../apps/web/src/chat-media.ts';
+import { COMPARE_LANG, MEDIA_LANG, markdownMedia, parseChatCompare, parseChatMedia } from '../apps/web/src/chat-media.ts';
 import { swatchColor } from '../apps/web/src/color-chip.ts';
 
 test('a single newline inside a paragraph is kept as a line break', () => {
@@ -147,6 +147,22 @@ test('chat media accepts a local file or direct HTTPS URL in a closed fence', ()
     assert.equal(parseChatMedia(JSON.stringify({ type: 'image', src })), null, src);
   }
   for (const invalid of ['null', '[]', 'broken JSON', '{"type":"audio","src":"clip.mp4"}']) assert.equal(parseChatMedia(invalid), null);
+});
+
+test('a before/after pair takes two pictures as strings or objects, and drops the whole pair when either side is not a safe picture', () => {
+  const code = '{"title":"로그인 화면","before":"shots/a.png","after":{"src":"https://example.com/b.png","alt":"수정 후","label":"수정"}}';
+  assert.equal(parse(`\`\`\`${COMPARE_LANG}\n${code}\n\`\`\``)[0].lang, COMPARE_LANG);
+  assert.equal(parse(`\`\`\`${COMPARE_LANG}\n${code}`)[0].open, true);
+  assert.deepEqual(parseChatCompare(code), {
+    title: '로그인 화면',
+    before: { type: 'image', src: 'shots/a.png', alt: undefined, remote: false },
+    after: { type: 'image', src: 'https://example.com/b.png', alt: '수정 후', remote: true, label: '수정' }
+  });
+  assert.deepEqual(Object.keys(parseChatCompare('{"before":"a.png","after":"b.png"}')), ['before', 'after'], 'no title, no label: the keys are not there');
+  assert.equal(parseChatCompare('{"before":{"type":"video","src":"a.mp4"},"after":"b.png"}').before.type, 'image', 'a pair is pictures; a type is ignored');
+  for (const invalid of ['null', '[]', 'broken JSON', '{"before":"a.png"}', '{"after":"a.png"}', '{"before":"a.png","after":"file:///etc/passwd"}', '{"before":"javascript:alert(1)","after":"b.png"}', '{"before":"a.png","after":""}', '{"before":1,"after":"b.png"}']) {
+    assert.equal(parseChatCompare(invalid), null, invalid);
+  }
 });
 
 test('a file chip still being typed is held back until its brackets close', () => {
