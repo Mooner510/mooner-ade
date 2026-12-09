@@ -56,6 +56,7 @@ export function buildClaudeArgs({
   strictMcp,
   resumeAt,
   fork,
+  chrome,
 } = {}) {
   const args = [
     "-p",
@@ -90,6 +91,8 @@ export function buildClaudeArgs({
   // An orchestrator: only the servers in that file (chat-launch-files.js ORCHESTRATOR_DENY says why).
   if (strictMcp) args.push("--strict-mcp-config");
   if (promptFile) args.push("--append-system-prompt-file", promptFile);
+  // Claude in Chrome (the browser extension's tools): `claude -p` leaves it off, so a chat that turned it on passes the flag at every (re)start.
+  if (chrome === true) args.push("--chrome");
   return args;
 }
 

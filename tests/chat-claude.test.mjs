@@ -77,6 +77,8 @@ test('argv always asks for host-side permission prompts and resumes by session i
   assert.ok(buildClaudeArgs({ permissionMode: 'default' }).join(' ').includes('--permission-mode manual'));
   assert.ok(buildClaudeArgs({ permissionMode: 'auto' }).join(' ').includes('--permission-mode auto'));
   assert.ok(!buildClaudeArgs({}).includes('--permission-mode'), 'no explicit choice: the CLI follows its own settings');
+  assert.ok(!buildClaudeArgs({}).includes('--chrome') && !buildClaudeArgs({ chrome: false }).includes('--chrome'), 'Chrome stays off unless the chat turned it on');
+  assert.ok(buildClaudeArgs({ sessionId: 'abc', chrome: true }).includes('--chrome'));
   assert.ok(buildClaudeArgs({}).join(' ').includes('--allow-dangerously-skip-permissions'));
   assert.equal(cliPermissionMode('default'), 'manual');
   assert.equal(cliPermissionMode('bypassPermissions'), 'bypassPermissions');

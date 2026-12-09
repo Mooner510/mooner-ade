@@ -2218,6 +2218,12 @@ async function route(action, input, project, plugin = null) {
       }
       return {};
     }
+    case 'chat/chrome': {
+      const chat = project.chats.get(input.id);
+      if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+      await chat.setChrome(input.chrome);
+      return {};
+    }
     case 'chat/plan-handoff': {
       const chat = project.chats.get(input.id);
       if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
