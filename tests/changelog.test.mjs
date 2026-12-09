@@ -129,3 +129,24 @@ test('the public changelog does not describe Hub-only features', () => {
     assert.doesNotMatch(`${item.title} ${item.text}`, hubOnly, `${entry.version} "${item.title}": Hub-only features are not written here; put the note in the Hub repository (notes/changelog.json)`);
   }
 });
+
+// A note that does not name every PR merged since the previous tag is the thin-note bug (beta20 shipped 10 of 41): release.mjs refuses it, this is the rule it uses.
+test('release coverage: a PR is covered by an item\'s prs or the entry\'s leftOut', async () => {
+  const { uncovered, mergedPrs } = await import('../scripts/release-coverage.mjs');
+  const prs = [{ number: 1, title: 'a' }, { number: 2, title: 'b' }, { number: 3, title: 'c' }];
+  assert.deepEqual(uncovered({ items: [{ prs: [1] }], leftOut: [3] }, prs).map(pr => pr.number), [2]);
+  assert.equal(uncovered({ items: [{ prs: [1, 2] }], leftOut: [3] }, prs).length, 0);
+  assert.equal(uncovered(undefined, prs).length, 3);
+  const log = ['h1\tMerge pull request #7 from x/y\tFirst title\n\nmore', 'h2\tMerge branch main\t', 'h3\tMerge pull request #8 from x/z\tSecond'].join('\0');
+  assert.deepEqual(mergedPrs('t', 'HEAD', () => log), [{ number: 7, title: 'First title' }, { number: 8, title: 'Second' }]);
+});
+
+test('release coverage: the current entry names its PRs (beta20 range)', async () => {
+  const { check } = await import('../scripts/release-coverage.mjs');
+  const entry = changelog.find(item => item.version === '0.7.0-beta20');
+  if (!entry) return;
+  const prs = [{ number: 478, title: 'x' }, { number: 438, title: 'hub' }];
+  const { uncovered } = await import('../scripts/release-coverage.mjs');
+  assert.deepEqual(uncovered(entry, prs), []);
+  assert.equal(typeof check, 'function');
+});

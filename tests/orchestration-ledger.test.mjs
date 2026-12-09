@@ -133,6 +133,7 @@ test('a runner is put on a task as it starts, moves with new work, and its task_
   await assert.rejects(r.call('task_done', {}, r.as(one.runner)), { code: 'INVALID_INPUT' });
   await assert.rejects(r.call('task_done', { summary: 'x', status: 'finished' }, r.as(one.runner)), { code: 'INVALID_INPUT' });
   await assert.rejects(r.call('task_done', { summary: 'x' }, r.as('not-a-runner')), { code: 'FORBIDDEN' });
+  await assert.rejects(r.call('task_done', { summary: '가'.repeat(201) }, r.as(one.runner)), { code: 'INVALID_INPUT' }, 'a result is one line; the rest goes into the report');
   const told = await r.call('task_done', { summary: '간격을 "8px"로 맞추고 푸시했습니다.' }, r.as(one.runner));
   assert.equal(told.recorded, 'done');
   assert.deepEqual(r.orchChat.sent, []);

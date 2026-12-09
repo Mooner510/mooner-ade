@@ -1,7 +1,7 @@
 // The blocks of a report (server: orchestration/reports.js), drawn with what a chat draws its answers with: Markdown, the picture and video
 // viewer, the native ```ui blocks, the sandboxed ```ade-ui frame and the diff view. Nothing here is a copy of those; a report only gives them
 // another source (pictures and both sides of a diff were copied into the report) and another chat to answer to (the orchestrator's).
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../api';
 import { ChatMedia } from '../ChatMedia';
 import { lineChanges } from '../chat-model';
@@ -12,7 +12,7 @@ import { parseUi, type Spec } from '../ui-spec';
 import { UiSpecView } from '../UiBlocks';
 import { ChatUiContext, UiFrame } from '../UiFrame';
 import { AppFrame } from './AppFrame';
-import type { Report, ReportBlock } from './store';
+import { openItem, type Report, type ReportBlock } from './store';
 
 type Shared = { orchId: string; reportId: string; sendTo: string; settings: Settings; onDiffLayout(layout: DiffLayoutChoice): void };
 
@@ -48,15 +48,32 @@ const Block = memo(function Block({ block, shared }: { block: ReportBlock; share
     case 'html': return shared.settings.interactiveUi ? <UiFrame chatId={shared.sendTo} html={block.html} /> : <p className="orch-report-note" role="status">인터랙티브 UI가 꺼져 있어요.</p>;
     case 'app': return <AppFrame url={block.url} title={block.title} />;
     case 'diff': return <ReportDiff block={block} shared={shared} />;
+    case 'link': return <p className="orch-report-link">{block.url
+      ? <a className="tp-lk" href={block.url} rel="noreferrer noopener" onClick={event => { event.preventDefault(); window.dispatchEvent(new CustomEvent('ade:link', { detail: block.url })); }}>{block.label}</a>
+      : <button type="button" className="tp-lk" data-in="" onClick={() => openItem({ orchId: shared.orchId, report: block.report, task: block.task })}>{block.label}</button>}{block.note && <small>{block.note}</small>}</p>;
     default: return null;
   }
 });
+
+// A fold of the report: its blocks are drawn only once it is opened (so a folded picture is not loaded before it is wanted).
+function Fold({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return <details className="orch-report-fold" onToggle={event => setOpen(event.currentTarget.open)}><summary>{title}<small>{count}개</small></summary>{open && <div className="orch-report-fold-body">{children}</div>}</details>;
+}
 
 // `author`: the chat that wrote the report (file chips and pictures named in its text are resolved there); `sendTo`: the orchestrator's chat,
 // which gets what the user sends from a form in the report.
 export const ReportBlocks = memo(function ReportBlocks({ orchId, report, author, sendTo, settings, onDiffLayout }: { orchId: string; report: Report; author: { projectId: string; chatId: string }; sendTo: string; settings: Settings; onDiffLayout(layout: DiffLayoutChoice): void }) {
   const chat = useMemo(() => ({ projectId: author.projectId, chatId: author.chatId, enabled: settings.interactiveUi, fileChipLabel: settings.chatFileChipLabel, sendTo }), [author.projectId, author.chatId, settings.interactiveUi, settings.chatFileChipLabel, sendTo]);
   const shared = useMemo(() => ({ orchId, reportId: report.id, sendTo, settings, onDiffLayout }), [orchId, report.id, sendTo, settings, onDiffLayout]);
+  // Blocks that follow one another with the same `fold` sit behind one line the user opens; what is not folded stays on top.
+  const groups = useMemo(() => {
+    const out: { fold?: string; items: { block: ReportBlock; index: number }[] }[] = [];
+    report.blocks.forEach((block, index) => { const last = out.at(-1); if (last && block.fold && last.fold === block.fold) last.items.push({ block, index }); else out.push({ fold: block.fold, items: [{ block, index }] }); });
+    return out;
+  }, [report.blocks]);
   // A picture opens in the enlarged view only inside an ImageGallery (the chat has one); without it the click had nothing to open.
-  return <ChatUiContext.Provider value={chat}><ImageGallery><div className="orch-report-blocks">{report.blocks.map((block, index) => <Block key={index} block={block} shared={shared} />)}</div></ImageGallery></ChatUiContext.Provider>;
+  return <ChatUiContext.Provider value={chat}><ImageGallery><div className="orch-report-blocks">{groups.map((group, at) => group.fold
+    ? <Fold key={at} title={group.fold} count={group.items.length}>{group.items.map(({ block, index }) => <Block key={index} block={block} shared={shared} />)}</Fold>
+    : group.items.map(({ block, index }) => <Block key={index} block={block} shared={shared} />))}</div></ImageGallery></ChatUiContext.Provider>;
 });
