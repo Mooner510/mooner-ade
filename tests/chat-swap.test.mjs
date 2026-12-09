@@ -19,7 +19,7 @@ test('a swapped orchestrator session starts from the primer, once; a /clear does
   t.after(async () => { for (const session of sessions) await session.close().catch(() => {}); }); // before the folder goes: hooks run in the order they were made
   t.after(async () => { setAgentMcpServers([]); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   const open = (id, options = {}) => openChatSession({ directory, id, cwd: directory, agent: 'claude', executable: process.execPath, executableArgs: [echo], env: { CLAUDE_CONFIG_DIR: path.join(directory, 'claude') },
-    primer: async (orch, { tag }) => { asked.push({ orch, tag }); return `[ADE orchestration #${tag}] 새 세션입니다.\n--- 아래가 지금 온 것 ---\n`; }, ...options });
+    primer: async (orch, { tag, runnerChat }) => { asked.push({ orch, tag, ...(runnerChat && { runnerChat }) }); return `[ADE orchestration #${tag}] 새 세션입니다.\n--- 아래가 지금 온 것 ---\n`; }, ...options });
   const events = session => session.replay().events;
   const said = session => events(session).filter(event => event.kind === 'message' && event.role !== 'user').flatMap(event => event.blocks.filter(block => block.type === 'text').map(block => block.text));
 
@@ -62,4 +62,12 @@ test('a swapped orchestrator session starts from the primer, once; a /clear does
   await without.setRole('orchestrator', 'orch-2');
   await without.send('안녕'); await until(() => without.state().status === 'idle');
   await without.reset({ swap: true }); assert.equal(without.primerDue(), false, 'nothing writes a primer for it');
+
+  // A runner's swap goes the same way; the orchestration side is told which runner chat asks (orchestration/runners.js runnerPrimer).
+  const worker = await open('worker'); sessions.push(worker);
+  await worker.setRole('runner', 'orch-1');
+  await worker.send('일'); await until(() => worker.state().status === 'idle');
+  await worker.reset({ swap: true }); assert.equal(worker.primerDue(), true);
+  await worker.send('이어서'); await until(() => worker.state().status === 'idle');
+  assert.deepEqual(asked.at(-1), { orch: 'orch-1', tag: worker.busTag(), runnerChat: 'worker' });
 });

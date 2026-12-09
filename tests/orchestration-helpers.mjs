@@ -66,7 +66,7 @@ export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git =
       openChat: async (project, id, options) => project.chats.get(id) ?? (openReal ? openRealChat(project, id, options) : fakeChat(project, id, options)),
       closeChat: async (project, id, options) => { const chat = project.chats.get(id); project.chats.delete(id); await chat?.close(options); },
       orchestratorChat: async orchId => orchChats.get(orchId), account: async (agent, id) => ({ account: id ?? 'cli', auth: id === 'k_1' ? 'key' : 'login' }), allow: (orchId, account) => limits.allow(orchId, account), events: async () => [], git: async folder => git(folder), message: formatMessage, changed,
-      waiting: orchId => inbox.waiting(orchId), retired: (orchId, runnerId) => inbox.dropRunner(orchId, runnerId), findTask: (orchId, token) => ledger.find(orchId, token), linkTask: (orchId, taskId, runnerId, options) => ledger.link(orchId, taskId, runnerId, options), ledgerView: orchId => ledger.view(orchId),
+      waiting: orchId => inbox.waiting(orchId), retired: (orchId, runnerId) => inbox.dropRunner(orchId, runnerId), findTask: (orchId, token) => ledger.find(orchId, token), addSteps: (orchId, taskId, list) => ledger.addSteps(orchId, taskId, list), linkTask: (orchId, taskId, runnerId, options) => ledger.link(orchId, taskId, runnerId, options), ledgerView: orchId => ledger.view(orchId),
       prefs: folder => notes.prefs(folder), excerpt: folder => notes.excerpt(folder), notesText: async folder => (await notes.get(folder)).notes, grant: (orchId, folder) => access.grant(orchId, folder), released: (orchId, runnerId) => claims.dropRunner(orchId, runnerId), claimCount: (orchId, runnerId) => claims.count(orchId, runnerId),
       reach: async orchId => { const scope = await scopeOf({ settings, config: await store.config(orchId) }); return [...scope.projects, ...scope.devFolders]; },
       createTask: (orchId, args, options) => ledger.upsert(orchId, args, options), stepsText: (orchId, taskId) => ledger.stepsText(orchId, taskId),
@@ -81,7 +81,7 @@ export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git =
   notes = createNotes({ root: path.join(data, 'orchestration', 'projects'), store, now: () => clock, host: { folder: (orchId, requested) => access.folder(orchId, requested), changed } });
   claims = createClaims({ root: path.join(data, 'orchestration'), store, now: () => clock, host: { chat: chatAt, member,
     allowed: async (orchId, runner, folder) => withinScope(folder, { settings, config: await store.config(orchId) }, [runner.root, runner.cwd, ...(chatAt(runner.projectId, runner.chatId)?.state().addDirs ?? [])]),
-    note: (orchId, key, line) => runners.waker.note(orchId, key, line), notice: (orchId, notice) => inbox.notify(orchId, notice), changed } });
+    note: (orchId, key, line) => runners.waker.note(orchId, key, line), changed } });
   const note = (orchId, key, line) => runners.waker.note(orchId, key, line);
   const readUsage = async (agent, account, options = {}) => { usageReads.push({ agent, account, force: options.force === true }); return usage.get(`${agent}:${account}`) ?? { windows: [] }; };
   limits = createLimits({ store, now: () => clock, host: { settings: () => settings, accounts: () => accounts, usage: readUsage, chat: chatAt, orchestratorCost: async orchId => orchChats.get(orchId)?.state().costUsd ?? 0, note, changed } });

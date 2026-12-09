@@ -1,8 +1,8 @@
 // A topic opened (7차 시안): what this topic is, read as a short document, with the lines of work and the rest one tab away. From the top: the name, one line
-// saying what it is, where it stands now with the line that counts its work, then the tabs 개요 · 내 차례 · 작업 · 결과물 · 기록. The user chose, approving the
+// saying what it is, where it stands now with the line that counts its work, then the tabs 개요, 확인 필요, 결과물, 단계, 기록. The user chose, approving the
 // 시안, to keep what waits on them in a tab of its own (the count is on the tab and on the topic's card); its cards are the board's cards, and a topic with
 // something waiting opens on it. The overview is only read here (the user decided so): the sessions write it (the topic's understanding on the server).
-import { memo, useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { memo, useEffect, useMemo, type KeyboardEvent } from 'react';
 import type { DiffLayoutChoice, Settings } from '../Editor';
 import { Icon } from '../Icon';
 import { PurgeButton } from './Closed';
@@ -12,14 +12,14 @@ import { PopChip } from './OrchDock';
 import type { InboxApi } from './Inbox';
 import { ReportBlocks } from './ReportBlocks';
 import { TurnList, useFolds } from './Decisions';
-import { Now, SubSum, TaskGroups, TopicChips, topicTint } from './TopicParts';
+import { Now, SeatChip, StepSection, TopicChips, topicTint, hm as when } from './TopicParts';
 import { nowOf } from './TopicBoard';
 import { useCoverPin, useTopicMedia, type LaterApi, type MediaItem, type useSeen } from './topics-data';
-import { ago, parseBrief, type Brief, type Topic, type Turn } from './topics';
+import { ago, parseBrief, resultsOf, seatOf, stepsOf, workAt, type Brief, type Topic, type Turn } from './topics';
 import type { Board, Orchestrator } from './store';
 
 export type TopicTab = 'ov' | 'turn' | 'tk' | 'rs' | 'hi';
-export const TOPIC_TABS: { id: TopicTab; label: string }[] = [{ id: 'ov', label: '개요' }, { id: 'turn', label: '확인 필요' }, { id: 'tk', label: '작업' }, { id: 'rs', label: '결과물' }, { id: 'hi', label: '기록' }];
+export const TOPIC_TABS: { id: TopicTab; label: string }[] = [{ id: 'ov', label: '개요' }, { id: 'turn', label: '확인 필요' }, { id: 'rs', label: '결과물' }, { id: 'tk', label: '단계' }, { id: 'hi', label: '기록' }];
 // A topic that has something waiting opens on it: answering is not behind a tab hunt.
 export const firstTab = (topic: Topic): TopicTab => topic.turns.some(turn => !turn.later) ? 'turn' : 'ov';
 const BY: Record<string, string> = { ade: 'ADE가', user: '내가', orchestrator: '오케스트레이터가' };
@@ -35,7 +35,7 @@ function Overview({ topic, brief, cover, coverBy, orch, settings, onDiffLayout, 
   const record = topic.record, now = nowOf(topic);
   // Before the first summing up there is no text yet: only what was asked and where it stands now.
   if (brief.empty) return <article className="tp-doc" aria-label="개요">
-    <p className="tp-note">첫 일이 끝나면 오케스트레이터가 이 대주제를 정리해 여기를 채워요.</p>
+    <p className="tp-note">첫 일이 끝나면 오케스트레이터가 이 작업을 정리해 여기를 채워요.</p>
     {now && <section className="tp-sec"><h3>지금 상황</h3><p>{now}</p></section>}
   </article>;
   const look = brief.look.length ? brief.look : now ? [now] : [];
@@ -73,10 +73,15 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
   const live = topic.turns.filter(turn => !turn.later);
   const finished = topic.subs.filter(sub => sub.task && sub.state === 'done'), freshIds = new Set(topic.fresh.map(task => task.id));
   const results: Turn[] = [...topic.fresh.map(task => ({ key: `res:${task.id}`, t: 'review' as const, topicId: topic.id, since: task.closedAt ?? task.updatedAt, task, later: false })),
-    ...finished.filter(sub => !freshIds.has(sub.task!.id)).map(sub => ({ key: `res:${sub.task!.id}`, t: 'review' as const, topicId: topic.id, since: sub.task!.closedAt ?? sub.task!.updatedAt, task: sub.task!, later: false, done: true }))];
+    ...finished.filter(sub => !freshIds.has(sub.task!.id)).map(sub => ({ key: `res:${sub.task!.id}`, t: 'review' as const, topicId: topic.id, since: sub.task!.closedAt ?? sub.task!.updatedAt, task: sub.task!, later: false, done: true })),
+    // The earlier results of a task that opened again: kept, read only, in time order with the rest.
+    ...resultsOf(topic).filter(result => result.past).map(result => ({ key: `res:${result.key}`, t: 'review' as const, topicId: topic.id, since: result.at, task: result.task, later: false, done: true, past: true, ...(result.asked && { asked: result.asked }) }))]
+    .sort((a: Turn, b: Turn) => Number(Boolean(a.done)) - Number(Boolean(b.done)) || (b.since ?? 0) - (a.since ?? 0));
+  const steps = stepsOf(topic), at = workAt(steps), seat = seatOf(topic);
   // The definition: the first line of the understanding; before any, what was asked.
   const newResults = results.filter(turn => !turn.done), checkedResults = results.filter(turn => turn.done);
-  const def = brief.def || `${topic.title} 일을 맡아 처리해요.`, counts = { tk: topic.subs.length, rs: results.length + media.length };
+  // The definition is the first line of the understanding; before one is written there is none (a sentence made from the title told nothing).
+  const def = brief.def, counts = { tk: at.total, rs: results.length + media.length };
   // A result is new until the user checks it (확인하고 치우기 on its card, or all of them at once): looking at the tab is not checking.
   const keys = (event: KeyboardEvent) => {
     const ids = TOPIC_TABS.map(item => item.id), at = ids.indexOf(tab);
@@ -86,19 +91,23 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
   const deck = { orch, board, inbox, later, looked, settings, onTask, onRunner };
   const decisions = board.decisions.filter(item => item.task && topic.subs.some(sub => sub.task?.id === item.task));
   const costs = topic.subs.filter(sub => sub.cost > 0).sort((a, b) => b.cost - a.cost);
-  return <div className="orch-dash tp-view" {...topicTint(topic)} aria-label={`대주제 ${topic.title}`}>
+  return <div className="orch-dash tp-view" {...topicTint(topic)} aria-label={`작업 ${topic.title}`}>
     <header className="tp-vhead">
       <button type="button" className="tp-back" onClick={onBack}><Icon name="chevronLeft" size={14} />전체</button>
       <h2>{topic.title}</h2><TopicChips topic={topic} />
       {topic.cost > 0 && <span className="tp-gcwrap"><PopChip title="비용" width={320} align="right" buttonClass="tp-gc" label={`비용 ${money(topic.cost)}, 자세히`} chip={<>비용 <b>{money(topic.cost)}</b><Icon name="chevronDown" size={12} /></>}>{() =>
         <table className="tp-cost"><tbody>{costs.map(sub => <tr key={sub.key}><th scope="row">{sub.title}{sub.runners[0]?.model && <small> {displayModel(sub.runners[0].model, sub.runners[0].agent)}</small>}</th><td>{money(sub.cost)}</td></tr>)}<tr className="tot"><th scope="row">합계</th><td>{money(topic.cost)}</td></tr></tbody></table>}</PopChip></span>}
     </header>
-    <p className="tp-lede">{def}</p>
-    <div className="tp-stat">
+    {/* The runner on the work, above the tabs (the mockup): one at a time; a new session of it keeps the same runner, folder and branch. */}
+    {seat && <div className="wk-seatbox" aria-label="맡은 러너"><h4>맡은 러너</h4><div className="wk-seatrow"><SeatChip runner={seat} /><span>{[seat.project ?? seat.title, seat.worktree && '워크트리'].filter(Boolean).join(', ')}</span><span className="orch-runner-facts"><span>{seat.turns}턴</span>{seat.costUsd > 0 && <span>{money(seat.costUsd)}</span>}{seat.contextTokens !== undefined && <span>컨텍스트 {Math.round(seat.contextTokens / 1000)}k</span>}{!!seat.compactions && <span>요약 {seat.compactions}회</span>}{!!seat.swaps && <span>대화 교체 {seat.swaps}회</span>}</span><button type="button" className="tp-btn ghost" onClick={() => onRunner(seat.id)}>대화 보기</button></div>
+      {/* Why the runner may not remember something said before: when its conversation started anew, newest first. */}
+      {!!seat.swapLog?.length && <ul className="wk-hist" aria-label="대화를 새로 시작한 때">{[...seat.swapLog].reverse().map(item => <li key={item.at}><time>{when(item.at)}</time><span>대화를 새로 시작{item.tokens ? ` (${Math.round(item.tokens / 1000)}k → 새 세션, ` : ' ('}{item.why === 'idle' ? '오래 쉼' : '대화가 큼'}, 공용 맥락, 단계, 앞 결과를 받음)</span></li>)}</ul>}</div>}
+    {def && <p className="tp-lede">{def}</p>}
+    {/* The step the work is on is a line of progress: when something waits on the user (a decision, a new result) that comes first and the step is left to the 단계 tab. */}
+    {!live.length && !newResults.length && <div className="tp-stat">
       <Now topic={topic} line={nowOf(topic)} />
-      {topic.subs.length > 0 && <SubSum topic={topic} link onClick={() => onTab('tk')} />}
-    </div>
-    <div className="tp-tabbar"><div className="tp-tabs" role="tablist" aria-label="대주제 안쪽" onKeyDown={keys}>
+    </div>}
+    <div className="tp-tabbar"><div className="tp-tabs" role="tablist" aria-label="작업 안쪽" onKeyDown={keys}>
       {TOPIC_TABS.map(item => <button key={item.id} type="button" role="tab" data-tab={item.id} id={`tp-tab-${item.id}`} aria-selected={tab === item.id} aria-controls="tp-panel" tabIndex={tab === item.id ? 0 : -1} onClick={() => onTab(item.id)}>
         {item.label}{item.id === 'turn' && live.length > 0 && <em className="tp-badge" aria-label={`확인 필요 ${live.length}개`}>{live.length}</em>}{(item.id === 'tk' || item.id === 'rs') && counts[item.id] > 0 && <small>{counts[item.id]}</small>}
       </button>)}
@@ -111,7 +120,7 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
         {/* The order the orchestrator set (## Next of the overview). None written: it says so, no order is made up from the tasks. */}
         <section className="tp-sec" aria-label="다음에 할 일"><h3>다음에 할 일</h3>
           {brief.next.length ? <ol className="tp-next">{brief.next.map((text, index) => <li key={index}><span className="tp-num">{index + 1}</span>{text}</li>)}</ol> : <p className="tp-calm">오케스트레이터가 아직 순서를 적지 않았어요.</p>}</section>
-        <section className="tp-sec"><h3>작업 <small>{topic.subs.length}</small></h3><TaskGroups orch={orch} topic={topic} detail onTask={onTask} onRunner={onRunner} onTurn={() => onTab('turn')} /></section>
+        {steps.length ? <StepSection steps={steps} /> : <p className="tp-calm">단계가 아직 없어요.</p>}
       </div>}
       {tab === 'rs' && <div className="tp-col">
         {/* New results sit here until they are checked; checked ones go to their own folded place below (nothing is deleted, and each can be opened again). */}

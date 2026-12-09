@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { browserCommand, defaultBrowser, defaultProgramCommand, detectIdes, ideCommand, openChoices, revealCommand, launch, openPath, outsideTarget } from '../apps/local-server/src/ide.js';
+import { browserCommand, defaultBrowser, defaultProgramCommand, detectIdes, ideCommand, openChoices, revealCommand, launch, openPath, outsideTarget, resolveIdeTarget } from '../apps/local-server/src/ide.js';
 import { COLOR_PROMPT, FILE_PROMPT, MEDIA_PROMPT, WORKTREE_PROMPT, chatPrompt } from '../apps/local-server/src/chat-prompt.js';
 import { UI_PROMPT } from '../apps/local-server/src/chat-ui-prompt.js';
 
@@ -176,4 +176,16 @@ test('a new chat is told how to write file paths, the UI blocks only when enable
   for (const word of ['[[file:src/app.ts]]', ':42', 'relative to the project', 'folder', 'outside the project', '[[file:../', 'only when the user asks']) assert.ok(FILE_PROMPT.includes(word), word);
   assert.ok(!/outside the project stays in backticks/.test(FILE_PROMPT), 'a path outside the project is a chip too');
   assert.ok(FILE_PROMPT.length < 1200, `cached, but every word competes for attention: ${FILE_PROMPT.length} chars`);
+});
+
+test('a bare file name that sits one folder below the project resolves there, unless two folders hold it', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'ade-resolve-'));
+  try {
+    await touch(path.join(root, 'console', 'draft.md'));
+    await touch(path.join(root, 'console', 'twin.md'));
+    await touch(path.join(root, 'api', 'twin.md'));
+    assert.equal((await resolveIdeTarget('draft.md', [root])).target, path.join(root, 'console', 'draft.md'));
+    assert.equal((await resolveIdeTarget('twin.md', [root])).target, path.join(root, 'twin.md'));
+    assert.equal((await resolveIdeTarget('missing.md', [root])).target, path.join(root, 'missing.md'));
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

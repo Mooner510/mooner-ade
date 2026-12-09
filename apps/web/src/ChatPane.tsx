@@ -1831,17 +1831,19 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // Interactive UIs in a reply (ade-ui blocks) reach this chat through window events carrying the chat id. `ade.send` goes out like a typed message
   // (queued as a follow-up only while this agent is in a turn, so it never steers a running turn; a subagent running on its own does not count).
   // `ade.prefill` only fills the composer. The ref keeps the listener on fresh state.
-  const fromUi = useRef<(kind: 'send' | 'prefill', message: string, replace?: boolean, form?: string) => void | Promise<void>>(() => {});
-  fromUi.current = async (kind, message, replace, form) => {
+  // `sent`: a screen that hides its card once its words are sent (orchestration cards) is told whether this chat took them.
+  const fromUi = useRef<(kind: 'send' | 'prefill', message: string, replace?: boolean, form?: string, sent?: (ok: boolean) => void) => void | Promise<void>>(() => {});
+  fromUi.current = async (kind, message, replace, form, sent) => {
     // replace: a form writes the whole next message, so it overwrites the box instead of appending under what was already typed.
-    if (kind === 'prefill') { setText(current => replace || !current.trim() ? message : `${current}\n${message}`); box.current?.focus(); return; }
-    if (!view.ready) return;
-    if (!await confirmSend(message)) return;
+    if (kind === 'prefill') { setText(current => replace || !current.trim() ? message : `${current}\n${message}`); box.current?.focus(); sent?.(true); return; }
+    if (!view.ready) { sent?.(false); return; }
+    if (!await confirmSend(message)) { sent?.(false); return; }
     const queued = busy || queue.length > 0 || queueSending;
     // A form's answer goes out once while it is on its way (ui-sent.ts): a second click or submit of the same choice is dropped here too.
-    if (form && !beginUiSend(id, form, message, queued)) return;
+    if (form && !beginUiSend(id, form, message, queued)) { sent?.(false); return; }
     if (queued) setQueue(items => [...items, { text: message, images: [] }]);
     else void transmit(message, []);
+    sent?.(true);
   };
   // The state of the answers sent from forms follows the chat: queued -> working -> done, or freed when the user cancels the queued message.
   useEffect(() => {
@@ -1851,7 +1853,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     return () => window.clearTimeout(timer);
   }, [id, busy, queue, queueSending]);
   useEffect(() => {
-    const on = (kind: 'send' | 'prefill') => (event: Event) => { const { chatId, text: message, replace, form } = (event as CustomEvent<{ chatId: string; text: string; replace?: boolean; form?: string }>).detail; if (chatId === id) fromUi.current(kind, message, replace, form); };
+    const on = (kind: 'send' | 'prefill') => (event: Event) => { const detail = (event as CustomEvent<{ chatId: string; text: string; replace?: boolean; form?: string; claimed?: boolean; sent?(ok: boolean): void }>).detail, { chatId, text: message, replace, form } = detail; if (chatId === id) { detail.claimed = true; fromUi.current(kind, message, replace, form, detail.sent); } };
     const send = on('send'), prefill = on('prefill');
     window.addEventListener('ade:ui-send', send); window.addEventListener('ade:ui-prefill', prefill);
     return () => { window.removeEventListener('ade:ui-send', send); window.removeEventListener('ade:ui-prefill', prefill); };
@@ -2157,7 +2159,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // The questions before a message goes out (cold prompt cache, switched login): typed sends and a form's "바로 보내기" both ask. false = cancelled.
   async function confirmSend(message: string): Promise<boolean> {
     // Cold (or nearly) prompt cache on a filled, not-cleared context: confirm before the whole context is re-read; cancel keeps the draft.
-    const cache = view.state.cache, warning = agent === 'claude' && !busy && !queue.length && !queueSending && !message.startsWith('/') && shown.length && cache ? cacheSendWarning(cache, Date.now(), { enabled: ctx.settings.cacheSendWarn, minutes: ctx.settings.cacheSendWarnMinutes, working: false }) : undefined;
+    const cache = view.state.cache, warning = agent === 'claude' && !busy && !queue.length && !queueSending && !message.startsWith('/') && shown.length && cache ? cacheSendWarning(cache, Date.now(), { cold: ctx.settings.cacheColdWarn, enabled: ctx.settings.cacheSendWarn, minutes: ctx.settings.cacheSendWarnMinutes, working: false }) : undefined;
     if (warning?.tokens) {
       // Right when a cold cache costs something, the question also offers what avoids it next time (only while that is off for this chat).
       const offer = idleCompactOffer({ agent, tips: ctx.settings.tips && !isRemote, idleCompactOn: view.state.idleCompact?.on });
@@ -2547,7 +2549,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text); return notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{steerLabel(caps?.cancelSteer !== false, embed === 'orchestrator')}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
         {handable && !view.state.role && promoting && <SuggestCard projectId={ctx.projectId} chatId={id} onClose={() => setPromoting(false)} report={ctx.fail} />}
         {/* The repeat card: a command this chat ran again and again, offered as a scheduler Command (scheduler/RepeatCard.tsx). Not in a worktree: a Command runs in the project's folder. */}
-        {!embed && ctx.projectId !== 'tour' && !view.state.role && !worktreeOf(view.state) && can('sched/suggest/check') && <RepeatCard root={ctx.root} items={view.items} results={view.results} idle={!busy && view.ready} call={ctx.call} report={ctx.fail} />}
+        {!embed && ctx.settings.schedRepeatSuggest && ctx.projectId !== 'tour' && !view.state.role && !worktreeOf(view.state) && can('sched/suggest/check') && <RepeatCard root={ctx.root} items={view.items} results={view.results} idle={!busy && view.ready} call={ctx.call} report={ctx.fail} />}
         {state.error && state.status === 'idle' && !turnError && <ChatErrorAlert message={state.error} recoverable={state.recoverable} recovering={recovering} onRecover={state.recoverable ? recoverSession : undefined} />}
       </div>
     </div>

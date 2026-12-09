@@ -172,3 +172,27 @@ test('runner_start gives a Claude runner the Artifact tools only when asked', as
   const asked = await r.call('runner_start', { project: r.allowed, task: '페이지를 올려줘', artifact: true });
   assert.equal(chatOf(asked).artifact, true);
 });
+
+test('a quiet, big runner goes on in a new session of the same chat and folder; it starts from its task, steps and topic, not from its old conversation', async t => {
+  const r = await orchRig(t);
+  const made = await r.call('runner_start', { project: r.allowed, task: '로그인 화면 고치기', new_task: { title: '로그인 화면', steps: ['원인 찾기', '고치기'] } });
+  const chat = r.projects.get('p-allowed').chats.get(made.runner);
+  chat.answer('원인을 찾았습니다.');
+  chat.contextTokens = 5_000; await r.runners.thinSessions(); assert.equal(chat.resets, undefined, 'too small');
+  chat.contextTokens = 80_000; await r.runners.thinSessions();
+  assert.deepEqual(chat.resets, [{ swap: true }], 'a swap, not a /clear');
+  const runner = (await r.store.ledger(r.entry.id)).runners.find(item => item.id === made.runner);
+  assert.equal(runner.swaps.count, 1, 'the board counts it');
+  assert.deepEqual(runner.swaps.log.map(item => [item.why, item.tokens]), [['size', 80_000]], 'the runner box lists when and why');
+  assert.equal(runner.state, 'live', 'the same runner goes on');
+  const [swap] = await journalOf(r, 'runner_swap');
+  assert.deepEqual([swap.runner, swap.why], [made.runner, 'size']);
+  chat.contextTokens = 80_000; r.tick(MIN); await r.runners.thinSessions(); assert.equal(chat.resets.length, 1, 'not twice in a row');
+  const text = await r.runners.primer(r.entry.id, { tag: 'tag-R', runnerChat: made.runner });
+  assert.match(text, /^\[ADE started a new session of this chat/);
+  assert.match(text, /로그인 화면 고치기/, 'its task as last given');
+  assert.match(text, /원인 찾기/, 'its steps');
+  assert.doesNotMatch(text, /ADE orchestration #/, 'not the orchestrator\'s primer');
+  const [seen] = await journalOf(r, 'runner_primer');
+  assert.equal(seen.chars, text.length);
+});

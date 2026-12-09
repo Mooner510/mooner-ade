@@ -1,10 +1,9 @@
 /* The topic screens (TopicBoard, TopicView, Decisions, TopicParts), at the app's own scale: 13px text, 26px controls, 6~8px corners, the base buttons'
    look (style.css button / .secondary / .primary). A state is told by shape, color and word together; color is never the only sign.
-   Colors, the same everywhere: a decision --ask, a problem --error, a new result --done, work --accent. */
+   Colors, the same everywhere: a decision --ask, a new result --done, work --accent. */
 .tp-state { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 12px; font-weight: 500; white-space: nowrap; color: var(--muted); }
 .tp-state b { font-variant-numeric: tabular-nums; font-weight: 600; }
 .tp-state[data-state=ask] { color: var(--ask); }
-.tp-state[data-state=problem] { color: var(--error); }
 .tp-state[data-state=fresh] { color: var(--done); }
 .tp-chips { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; min-width: 0; }
 .tp-calm { margin: 0; padding: 4px 0; color: var(--muted); font-size: 12.5px; }
@@ -13,7 +12,6 @@
 /* The state dot: a filled circle with ?, ! or ✓ (a new result), a muted ring with ✓ (finished and seen), a ring with a dot (work), a dashed ring (waiting). */
 .tp-dot { flex: none; position: relative; display: inline-grid; place-items: center; border-radius: 50%; font-size: 9px; font-weight: 700; line-height: 1; font-style: normal; color: var(--bg); }
 .tp-dot[data-k=ask] { background: var(--ask); } .tp-dot[data-k=ask]::after { content: "?"; }
-.tp-dot[data-k=problem] { background: var(--error); } .tp-dot[data-k=problem]::after { content: "!"; }
 .tp-dot[data-k=fresh] { background: var(--done); } .tp-dot[data-k=fresh]::after { content: "✓"; }
 .tp-dot[data-k=done] { border: 1.5px solid var(--border-strong); color: var(--muted); } .tp-dot[data-k=done]::after { content: "✓"; }
 .tp-dot[data-k=work] { border: 1.5px solid var(--accent); } .tp-dot[data-k=work]::after { content: ""; width: 40%; height: 40%; border-radius: 50%; background: var(--accent); }
@@ -42,7 +40,7 @@
 /* What waits in a card shows as a soft glow of its colour around the card, not a hard bar on its side (a bar on the card and another on the card inside it
    read as loud brackets). `--tone` is the colour; the border only leans toward it. */
 .tp-blk[data-tier], .tp-qcard[data-t] { --tone-border: color-mix(in srgb, var(--tone) 30%, var(--border)); }
-.tp-blk[data-tier=ask] { --tone: var(--ask); } .tp-blk[data-tier=problem] { --tone: var(--error); } .tp-blk[data-tier=review] { --tone: var(--done); }
+.tp-blk[data-tier=ask] { --tone: var(--ask); } .tp-blk[data-tier=review] { --tone: var(--done); }
 .tp-blk[data-tier] { border-color: var(--tone-border); box-shadow: 0 0 18px -6px color-mix(in srgb, var(--tone) 40%, transparent); }
 .tp-bh { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-height: 36px; padding: 4px 10px 4px 6px; border-bottom: 1px solid var(--border); }
 .tp-bname { display: inline-flex; align-items: center; gap: 8px; height: 28px; min-width: 0; padding: 0 8px 0 6px; border: 0; border-radius: 6px; background: none; color: var(--fg); font-size: 14px; font-weight: 600; text-align: left; }
@@ -78,7 +76,7 @@ button.tp-gc:hover, button.tp-gc[aria-expanded=true] { background: var(--hover);
 .tp-line:hover { background: var(--hover); }
 .tp-line[data-t=done] { color: var(--muted); }
 .tp-line-tag { flex: none; font-size: 12px; font-weight: 600; }
-.tp-line[data-t=ask] .tp-line-tag { color: var(--ask); } .tp-line[data-t=problem] .tp-line-tag { color: var(--error); } .tp-line[data-t=review] .tp-line-tag { color: var(--done); }
+.tp-line[data-t=ask] .tp-line-tag { color: var(--ask); } .tp-line[data-t=review] .tp-line-tag { color: var(--done); }
 .tp-line-g { flex: none; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .tp-line-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tp-line-t:has(.tp-line-o) { color: var(--fg); }
@@ -87,12 +85,12 @@ button.tp-gc:hover, button.tp-gc[aria-expanded=true] { background: var(--hover);
 .tp-line > .icon { flex: none; color: var(--muted); }
 
 .tp-qcard { position: relative; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); }
-.tp-qcard[data-t=ask] { --tone: var(--ask); } .tp-qcard[data-t=problem] { --tone: var(--error); } .tp-qcard[data-t=review] { --tone: var(--done); }
+.tp-qcard[data-t=ask] { --tone: var(--ask); } .tp-qcard[data-t=review] { --tone: var(--done); }
 .tp-qcard[data-t] { border-color: var(--tone-border); background: linear-gradient(color-mix(in srgb, var(--tone) 5%, transparent), transparent 60%), var(--bg); }
 .tp-qcard[data-done] { border-color: var(--border-strong); background: var(--bg); }
 .tp-dec-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 22px; margin: 0; padding-right: 26px; font-size: 12px; color: var(--muted); }
 .tp-dec-tag { font-weight: 600; }
-.tp-qcard[data-t=ask] .tp-dec-tag { color: var(--ask); } .tp-qcard[data-t=problem] .tp-dec-tag { color: var(--error); } .tp-qcard[data-t=review] .tp-dec-tag { color: var(--done); }
+.tp-qcard[data-t=ask] .tp-dec-tag { color: var(--ask); } .tp-qcard[data-t=review] .tp-dec-tag { color: var(--done); }
 .tp-qcard[data-done] .tp-dec-tag { color: var(--muted); }
 .tp-dec-job { color: var(--fg); font-weight: 500; }
 .tp-dec-q, .tp-res-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
@@ -336,6 +334,53 @@ button.tp-gc:hover, button.tp-gc[aria-expanded=true] { background: var(--hover);
 
 /* A topic's work by state: each state one bundle with its own soft line in the state's colour (the rows have no dot of their own). */
 .tp-tg-g { --tg: var(--border-strong); padding-left: 10px; border-left: 2px solid color-mix(in srgb, var(--tg) 45%, transparent); }
-.tp-tg-g[data-st=work] { --tg: var(--accent); } .tp-tg-g[data-st=problem] { --tg: var(--error); } .tp-tg-g[data-st=ask] { --tg: var(--ask); } .tp-tg-g[data-st=wait] { --tg: var(--muted); }
+.tp-tg-g[data-st=work] { --tg: var(--accent); } .tp-tg-g[data-st=ask] { --tg: var(--ask); } .tp-tg-g[data-st=wait] { --tg: var(--muted); }
 .tp-tg-g.tp-closed { padding-left: 0; border-left: 0; }
 .tp-tg-g.tp-closed > .tp-tg-l { padding-left: 10px; border-left: 2px solid color-mix(in srgb, var(--done) 35%, transparent); }
+
+/* One piece of work (작업 한 층, docs/plan/orchestration-redesign/work-one-layer.html): the runner on it in the head, one list of steps, results in time order.
+   Drawn at the ADE sizes of the rest of this file (text 11.5-12.5px, 24px rows, 6-8px corners). */
+.tp-bh .wk-right { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.wk-seat-b { padding: 0; border: 0; background: none; border-radius: 999px; max-width: 100%; cursor: pointer; }
+.wk-seat-b:hover .wk-seat { border-color: var(--border-strong, var(--fg)); color: var(--fg); }
+.wk-seat { transition: border-color .15s, color .15s; display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font-size: 12px; color: var(--muted); max-width: 100%; flex-wrap: wrap; row-gap: 2px; }
+.wk-seat > * { white-space: nowrap; }
+.wk-seat .orch-model-tag { font-size: 12px; }
+.wk-seat-s { color: var(--muted); } .wk-seat-s[data-s=working] { color: var(--accent); } .wk-seat-s[data-s=attention] { color: var(--ask); } .wk-seat-s[data-s=error] { color: var(--warn); }
+.wk-seat-x { padding: 0 6px; border-radius: 6px; background: var(--hover); color: var(--fg); font-size: 11px; font-weight: 600; }
+.wk-open { display: grid; gap: 8px; margin-top: 6px; }
+.wk-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 12.5px; }
+.wk-steps li { display: flex; gap: 8px; align-items: center; color: var(--muted); }
+.wk-steps li[data-s=doing] { color: var(--fg); font-weight: 600; }
+.wk-steps li[data-s=done] .wk-st-t { text-decoration: line-through; text-decoration-color: var(--faint); }
+.wk-steps li small { margin-left: auto; font-size: 11.5px; color: var(--faint); white-space: nowrap; }
+.wk-sec { display: grid; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.wk-sec > h4 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.wk-sec > h4 b { color: var(--fg); }
+.wk-sec > h4 small { font-weight: 400; color: var(--faint); }
+.wk-more { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font-size: 12px; color: var(--muted); font-weight: 600; text-align: left; min-width: 0; cursor: pointer; }
+.wk-more b { color: var(--fg); }
+.wk-log { display: grid; gap: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.wk-log > * + * { border-top: 1px solid var(--border); }
+.wk-log-r { width: 100%; text-align: left; background: none; border: 0; display: flex; align-items: center; gap: 10px; padding: 6px 10px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.wk-log-r b { flex: 1; min-width: 0; color: var(--fg); font-weight: 600; overflow-wrap: anywhere; }
+.wk-log-r time { flex: none; font-size: 11.5px; }
+.wk-seatbox { display: grid; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.wk-seatbox h4 { margin: 0; font-size: 12px; color: var(--muted); }
+.wk-seatrow { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; font-size: 12.5px; }
+.wk-ex { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border: 1px dashed var(--border); border-radius: 6px; font-size: 12px; color: var(--muted); }
+.wk-ex b { color: var(--fg); font-weight: 600; }
+.wk-ex .wk-why { flex-basis: 100%; font-size: 12px; }
+.tp-vhead + .wk-seatbox, .wk-seatbox + .tp-lede { margin-top: 4px; }
+/* Narrow: a result line keeps its words readable; the time goes under it rather than squeezing the text to a letter a line. */
+.wk-log-r { flex-wrap: wrap; row-gap: 2px; }
+.wk-log-r b { flex: 1 1 12em; }
+.wk-sec { min-width: 0; }
+/* The runner box's record of new conversations (when, and why). */
+.wk-hist { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.wk-hist li { display: flex; gap: 8px; } .wk-hist time { flex: none; min-width: 6.5em; }
+/* The steps folded to one line: how far it is and the step it is on; pressed, the whole list opens (StepSection folded). */
+.wk-fold { display: flex; align-items: center; gap: 10px; min-width: 0; justify-self: start; max-width: 100%; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; text-align: left; }
+.wk-fold:hover { border-color: var(--border-strong, var(--accent)); color: var(--fg); }
+.wk-fold-t { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.wk-shut { margin-left: auto; padding: 0 4px; }

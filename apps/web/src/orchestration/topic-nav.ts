@@ -43,6 +43,6 @@ export function publishFacts(orchId: string, facts: NavFacts) {
 export const useNeeds = () => useSyncExternalStore(subscribe, () => state.needs);
 
 // "확인 필요": every thing that waits on the user, counted the same everywhere (the sidebar, the status line, the mode switch): the questions (the
-// inbox's cards, or the topics' lines that ask when that is more), the problems, the new results not checked yet, and a spending rule that stopped the runners.
+// inbox's cards, or the topics' lines that ask when that is more), the new results not checked yet, and a spending rule that stopped the runners.
 export const needOf = (topics: Topic[], questions: number, stops: number) =>
-  Math.max(questions, topics.reduce((sum, topic) => sum + topic.asks, 0)) + topics.reduce((sum, topic) => sum + topic.problems + topic.fresh.length, 0) + stops;
+  Math.max(questions, topics.reduce((sum, topic) => sum + topic.asks, 0)) + topics.reduce((sum, topic) => sum + topic.fresh.length, 0) + stops;

@@ -10,11 +10,11 @@ import { Icon } from '../Icon';
 import { can } from '../transport';
 import { money } from './Board';
 import type { InboxApi } from './Inbox';
-import { TurnList, useFolds, type Folds } from './Decisions';
+import { TurnCard, TurnList, useFolds, type Folds } from './Decisions';
 import { QueueList, SpendStops } from './QueueList';
-import { Now, SubSum, TaskGroups, TopicChips, TopicMark, topicTint } from './TopicParts';
+import { Now, ResultLog, SeatChip, StepSection, SwapNote, TopicChips, TopicMark, WorkBar, topicTint } from './TopicParts';
 import type { LaterApi, useSeen } from './topics-data';
-import { isTidy, type Topic, type Turn } from './topics';
+import { isTidy, resultLine, resultsOf, seatOf, stepsOf, workAt, type Topic, type Turn } from './topics';
 import { retryBoard, type Board, type Orchestrator } from './store';
 
 const EXAMPLES = ['이 프로젝트가 어떻게 돌아가는지 설명해 줘', '버그를 찾아서 고쳐 줘: ', '테스트가 부족한 곳에 테스트를 추가해 줘', 'README를 처음 보는 사람도 알 수 있게 정리해 줘'];
@@ -25,18 +25,22 @@ export const nowOf = (topic: Topic) => topic.subs.find(sub => sub.state !== 'don
 type Deck = { orch: Orchestrator; board: Board; inbox: InboxApi; later: LaterApi; looked: ReturnType<typeof useSeen>; settings: Settings; onTask(id: string): void; onRunner(id: string): void };
 type CardProps = Deck & { topic: Topic; folds: Folds; onOpen(id: string, tab?: string): void };
 const TopicCard = memo(function TopicCard({ topic, folds, onOpen, ...deck }: CardProps) {
-  // Its work shows as it is (finished work stays folded behind its own line, TaskGroups); the user may fold it.
-  const [subs, setSubs] = useState(true), now = nowOf(topic), first = topic.turns.find(turn => !turn.later);
+  const [subs, setSubs] = useState(false), now = nowOf(topic), first = topic.turns.find(turn => !turn.later), seat = seatOf(topic);
+  // One piece of work: one list of steps and its results in time order (the new ones are turns above, opened in place; the checked ones a line each below).
+  const steps = stepsOf(topic), at = workAt(steps), results = resultsOf(topic), fresh = new Set(topic.fresh.map(task => task.id)), checked = results.filter(result => result.past || !fresh.has(result.task.id));
   return <section className="tp-blk" {...topicTint(topic)} data-flip={topic.id} data-tier={first ? first.t : undefined} aria-label={topic.title}>
     <header className="tp-bh">
-      <button type="button" className="tp-bname" onClick={() => onOpen(topic.id)}><span className="tp-bt">{topic.title}</span></button>
+      <button type="button" className="tp-bname" onClick={() => onOpen(topic.id)} title="작업 열기"><span className="tp-bt">{topic.title}</span></button>
       <TopicChips topic={topic} />
-      {topic.cost > 0 && <span className="tp-gc">비용 <b>{money(topic.cost)}</b></span>}
+      <span className="wk-right">{seat && <button type="button" className="wk-seat-b" title="러너 대화 보기" onClick={() => deck.onRunner(seat.id)}><SeatChip runner={seat} /></button>}{topic.cost > 0 && <span className="tp-gc">비용 <b>{money(topic.cost)}</b></span>}</span>
     </header>
     <div className="tp-bb">
-      <Now topic={topic} line={now} />
+      {/* What waits on the user first (a decision, a notice, a new result); how far the work has come after it, in one line. */}
       <TurnList {...deck} turns={topic.turns} folds={folds} />
-      {topic.subs.length > 0 && <div className="tp-subs"><SubSum topic={topic} open={subs} onClick={() => setSubs(value => !value)} />{subs && <TaskGroups orch={deck.orch} topic={topic} onTask={deck.onTask} onRunner={deck.onRunner} />}</div>}
+      <Now topic={topic} line={now} />
+      <SwapNote runner={seat} />
+      {(at.total > 0 || checked.length > 0) && <div className="tp-subs"><WorkBar done={at.now?.at ?? at.done} total={at.total} results={checked.length} open={subs} onClick={() => setSubs(value => !value)} />
+        {subs && <div className="wk-open"><ResultLog results={checked} line={result => resultLine(deck.board, result)} render={(result, fold) => <TurnCard {...deck} turn={{ key: `h:${result.key}`, t: 'review', topicId: topic.id, task: result.task, later: false, done: true, past: result.past, ...(result.asked && { asked: result.asked }) }} onFold={fold} />} /><StepSection steps={steps} folded /></div>}</div>}
     </div>
   </section>;
 });
@@ -62,20 +66,20 @@ export const TopicBoard = memo(function TopicBoard({ orch, board, failure = '', 
   useFlip(blocks, '.tp-blocks > [data-flip]');
   const empty = Boolean(board) && !topics.length && !board!.queue.length && !board!.stops.length && !turns.length;
   const tidy = topics.filter(isTidy), live = topics.filter(topic => !isTidy(topic));
-  return <div className="orch-dash tp-board" aria-label="대주제">
+  return <div className="orch-dash tp-board" aria-label="작업">
     {!board && !failure && <p className="orch-dash-loading" role="status">보드를 불러오는 중이에요</p>}
     {failure && <div className="orch-fail" role="alert"><span>{board ? '최신 보드를 불러오지 못했어요. 지금 보이는 것은 이전 내용이에요.' : '보드를 불러오지 못했어요.'}</span><button type="button" className="secondary" onClick={() => retryBoard(orch.id)}>다시 시도</button></div>}
     {board && (board.stops.length > 0 || board.queue.length > 0) && <div className="orch-dash-notes"><SpendStops board={board} /><QueueList board={board} report={report} /></div>}
     {empty && <div className="orch-dash-empty" role="status"><Icon name="layers" size={22} /><strong>아직 맡긴 일이 없어요</strong>
       <ol>
-        <li><Icon name="chat" size={14} /><span>아래 입력창에 할 일을 적으면 오케스트레이터가 대주제로 묶어 일을 나눠요</span></li>
-        <li><Icon name="hub" size={14} /><span>러너(작업을 맡은 AI 채팅)가 프로젝트에서 일하고, 대주제마다 진행 상황이 카드에 보여요</span></li>
+        <li><Icon name="chat" size={14} /><span>아래 입력창에 할 일을 적으면 오케스트레이터가 작업으로 나눠 러너에게 맡겨요</span></li>
+        <li><Icon name="hub" size={14} /><span>러너(작업을 맡은 AI 채팅)가 프로젝트에서 일하고, 작업마다 진행 상황이 카드에 보여요</span></li>
         <li><Icon name="bell" size={14} /><span>내가 확인할 것이 있으면 카드 맨 위로 올라오고, 입력창 바로 위에 개수가 보여요</span></li>
       </ol>
       {can('chat/send') && <div className="orch-examples" aria-label="이렇게 시작해 보세요"><small>이렇게 시작해 보세요</small>{EXAMPLES.map(text => <button type="button" key={text} onClick={() => prefill(orch.chatId, text)}>{text.replace(/: $/, '')}</button>)}</div>}
     </div>}
     {board && (loose.length > 0 || live.length > 0) && <div ref={blocks} className="tp-blocks">{loose.length > 0 && <LooseCard {...deck} orch={orch} board={board} turns={loose} folds={folds} />}{live.map(topic => <TopicCard key={topic.id} {...deck} orch={orch} board={board} topic={topic} folds={folds} onOpen={onOpen} />)}</div>}
-    {board && tidy.length > 0 && <details className="tp-sec tp-checked tp-tidy" aria-label="끝난 대주제"><summary><h3>끝난 대주제 <small>{tidy.length}</small></h3></summary>
+    {board && tidy.length > 0 && <details className="tp-sec tp-checked tp-tidy" aria-label="끝난 작업"><summary><h3>끝난 작업 <small>{tidy.length}</small></h3></summary>
       <ul className="tp-tidy-list">{tidy.map(topic => <li key={topic.id}><button type="button" className="tp-tidy-row" onClick={() => onOpen(topic.id)}><TopicMark topic={topic} /><span className="tp-bt">{topic.title}</span>{topic.cost > 0 && <span className="tp-gc"><b>{money(topic.cost)}</b></span>}</button></li>)}</ul></details>}
   </div>;
 });

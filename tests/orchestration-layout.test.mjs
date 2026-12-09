@@ -38,11 +38,17 @@ test('an account chip shows the plan windows first, else the first two', () => {
   assert.deepEqual(chipWindows(undefined), []);
 });
 
+test('the places the limit holds: a resting runner holds one unless it reported done; a handed-over chat only while it works', () => {
+  const runner = (status, extra = {}) => ({ state: 'live', status, ...extra });
+  const board = { runners: [runner('working'), runner('idle'), runner('idle', { report: { status: 'done' } }), runner('idle', { adopted: true }), runner('working', { adopted: true })] };
+  assert.equal(runnerCounts(board, 5).held, 3);
+});
+
 test('runners are counted as live out of the most allowed, working, resting, and waiting on the user', () => {
   const runner = (state, status, extra = {}) => ({ state, status, ...extra });
   const board = { runners: [runner('live', 'working'), runner('live', 'idle'), runner('live', 'attention'), runner('live', 'idle', { approvals: 1 }), runner('parked', 'idle'), runner('archived', 'idle')] };
-  assert.deepEqual(runnerCounts(board, 5), { live: 4, max: 5, working: 1, asking: 2, waiting: 1 });
-  assert.deepEqual(runnerCounts(null, 4), { live: 0, max: 4, working: 0, asking: 0, waiting: 0 });
+  assert.deepEqual(runnerCounts(board, 5), { live: 4, held: 4, max: 5, working: 1, asking: 2, waiting: 1 });
+  assert.deepEqual(runnerCounts(null, 4), { live: 0, held: 0, max: 4, working: 0, asking: 0, waiting: 0 });
 });
 
 test('the board uses the whole width above the dock: no centred reading column, the chat\'s type size', async () => {

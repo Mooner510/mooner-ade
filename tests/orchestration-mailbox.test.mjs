@@ -84,14 +84,16 @@ test('after the delay a held amendment is folded into the turn as an amendment; 
   const r = await orchRig(t);
   const { id, chat } = await working(r);
   await r.call('runner_amend', { runner: id, message: '로그인 말고 가입 화면부터', impact: 'changes' });
+  await r.call('runner_amend', { runner: id, message: '가입 화면은 이메일만', impact: 'adds' });
   r.tick(MAIL.delayMs + 1000); // the rig's timers have no clock: the delay is the clock's, the timer fires when asked
   await r.fire();
-  await r.until(async () => (await r.store.ledger(r.entry.id)).mail[0].state === 'read');
+  await r.until(async () => (await r.store.ledger(r.entry.id)).mail.every(item => item.state === 'read'));
   const late = chat.sent.at(-1);
   assert.equal(late.steer, true);
   assert.match(late.text, /Amendment from your orchestrator\. ADE held it for 3 minutes so it would not break into your work and sends it now/);
   assert.match(late.text, /It does not cancel what you were doing/);
-  assert.deepEqual((await journalOf(r, 'steer')).map(line => line.why), ['amend-late']);
+  assert.match(late.text, /가입 화면은 이메일만/, 'both items went in together');
+  assert.deepEqual((await journalOf(r, 'steer')).map(line => [line.why, line.items]), [['amend-late', 2]], 'one break-in, however many items it carried');
   assert.equal((await r.store.ledger(r.entry.id)).mail[0].via, 'steer');
 
   const stop = await r.call('runner_amend', { runner: id, message: '테스트 서버를 끄지 말고 DB 정리만 멈춰라', impact: 'stops' });

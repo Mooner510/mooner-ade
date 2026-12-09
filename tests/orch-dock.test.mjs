@@ -88,7 +88,7 @@ test('the dock line, the status line and the cost split', async t => {
 
   // The stream above the composer: the message, where it went, and the answer as markdown; while the answer is not there yet it says so. A seen answer
   // past its hold and fade draws nothing (hud.ts).
-  assert.deepEqual(toasts.words, { to: '「로그인」', two: '「로그인」, 「결제」', fresh: '새 대주제 「결제」', wait: '', ask: '' });
+  assert.deepEqual(toasts.words, { to: '「로그인」에 이어서 맡김', two: '「로그인」, 「결제」에 이어서 맡김', fresh: '새 작업 「결제」', wait: '', ask: '' });
   assert.equal(toasts.none, '');
   assert.match(toasts.thinking, /class="orch-hud" data-phase="live"/);
   assert.match(toasts.thinking, /<span class="orch-hud-text">로그인 버튼 고쳐 줘<[/]span>/);

@@ -144,6 +144,19 @@ test('settings an agent changes: only known keys of the same type, never the loc
   assert.ok(['mcpTrust', 'terminalShell', 'feedbackAgentTool', 'wakatime', 'wakatimeAiSync'].every(key => SETTINGS_LOCKED.has(key)));
 });
 
+test('an agent may set the knowledge store inside the locked orchestration settings, and nothing else there', () => {
+  const dir = process.cwd();
+  const current = { theme: 'dark', orchestration: { knowledge: { folder: '', command: '' }, runnerAccess: { providers: [] } } };
+  const out = patchSettings(current, { 'orchestration.knowledge': { folder: dir, command: 'python C:/x/archive.py brief' } });
+  assert.equal(out.settings.orchestration.knowledge.command, 'python C:/x/archive.py brief');
+  assert.deepEqual(out.settings.orchestration.runnerAccess, current.orchestration.runnerAccess, 'other orchestration values are untouched');
+  assert.throws(() => patchSettings(current, { orchestration: current.orchestration }), { code: 'SETTING_LOCKED' });
+  assert.throws(() => patchSettings(current, { 'orchestration.runnerAccess': {} }), { code: 'NOT_FOUND' });
+  for (const bad of [{ folder: dir, command: 'x; rm -rf /' }, { folder: dir, command: 'a | b' }, { folder: dir, command: '$(x)' }, { folder: 'relative', command: '' }, { folder: dir + '/nope-none', command: '' }, { folder: dir, extra: 1 }])
+    assert.throws(() => patchSettings(current, { 'orchestration.knowledge': bad }), { code: 'INVALID_INPUT' });
+  assert.throws(() => patchSettings({ theme: 'dark' }, { 'orchestration.knowledge': { folder: dir, command: '' } }), { code: 'INVALID_INPUT' });
+});
+
 test('only the built-in ADE control plugin reaches ui/command and settings/*', () => {
   assert.deepEqual(builtinWorkspaceRequest('ade-control', 'settings/patch', { projectId: 'p', settings: { theme: 'x' }, extra: 1 }), { projectId: 'p', settings: { theme: 'x' } });
   assert.deepEqual(builtinWorkspaceRequest('ade-control', 'ui/command', { projectId: 'p', command: 'newTab' }), { projectId: 'p', command: 'newTab' });
