@@ -2,12 +2,12 @@
 // the one line that counts a topic's work, and the work itself grouped by state (problem, in progress, waiting, done). No order is shown: the lines are
 // told apart by state, and a waiting one says why it waits. Each line names the runner doing it (agent, model, effort, how it stands, its own subagents)
 // with a quiet way to read the runner's conversation: not in the 시안, added because the user asked to see the runners.
-import { memo, useState } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import { Icon } from '../Icon';
 import { ModelTag, money, runnerMark } from './Board';
 import { Dot, say } from './Decisions';
 import { PurgeButton } from './Closed';
-import { markOf, stepAt, stepWords, type Sub, type SubState, type Topic } from './topics';
+import { markOf, stepAt, stepWords, stepsOf, workAt, type Sub, type SubState, type Topic, type WorkResult, type WorkStep } from './topics';
 import type { BlockedOn, BoardRunner, OrchTask, Orchestrator } from './store';
 
 const WORD: Record<SubState, string> = { ask: '내 결정', problem: '문제', work: '진행 중', wait: '대기', done: '끝남' };
@@ -33,7 +33,9 @@ const whereOf = (sub: Sub) => { const wait = sub.task?.blockedOn; if (wait) retu
 export function Now({ topic, line }: { topic: Topic; line?: string }) {
   const live = topic.subs.filter(sub => sub.state !== 'done' && sub.state !== 'problem' && (whereOf(sub) || sub.line || sub.task?.summary));
   const lead = live.find(sub => sub.state === 'work' && whereOf(sub)) ?? live.find(sub => !sub.task?.blockedOn && whereOf(sub)) ?? live.find(sub => whereOf(sub));
-  const text = lead ? `${topic.subs.length > 1 || lead.title !== topic.title ? `${lead.title}: ` : ''}${whereOf(lead)}` : line;
+  // One piece of work, one list of steps: the step it is on across all of it (단계 11/14 · …), with no task's name in front; what it waits for in that step's place.
+  const steps = stepsOf(topic), now = topic.subs.some(sub => sub.state !== 'done') ? workAt(steps).now : null, held = now ? steps[now.at - 1]?.task : undefined;
+  const text = now ? `단계 ${now.at}/${now.total} · ${held?.blockedOn ? waitWords(held.blockedOn) : now.text}` : lead ? whereOf(lead) : line;
   if (!text) return null;
   const one = text.split(String.fromCharCode(10))[0];
   const more = live.length > 1 || one.length < text.length || Boolean(lead?.runners[0]?.lastLine);
@@ -132,3 +134,40 @@ export const TaskGroups = memo(function TaskGroups({ orch, topic, detail, onTask
     </div>}
   </div>;
 });
+
+// ---- one piece of work (작업 한 층): the runner on it, its one list of steps, its results in time order ----
+const SEAT_WORD: Record<string, string> = { working: '일하는 중', attention: '내 답을 기다려요', error: '멈춤' };
+// The runner on the work, in the card's head: agent, model and effort, how it stands, and how many times ADE started its conversation anew (runners.js thinRunners).
+export function SeatChip({ runner }: { runner: BoardRunner }) {
+  const word = runner.state === 'parked' ? '잠시 쉬는 중' : SEAT_WORD[runner.status] ?? '쉬는 중';
+  return <span className="wk-seat" title="이 작업을 맡은 러너"><Icon name={runner.agent} size={14} /><ModelTag model={runner.model} effort={runner.effort} /><span className="wk-seat-s" data-s={runner.state === 'parked' ? 'parked' : runner.status}>{word}</span>
+    {!!runner.swaps && <span className="wk-seat-x" title="같은 러너 안에서 대화를 새로 시작한 횟수 (대화가 커지거나 오래 쉬면 공용 맥락에서 이어 가요)">교체 {runner.swaps}</span>}</span>;
+}
+// The line at the bottom of a card that counts its steps and results; pressed, the steps and the record of results open under it.
+export function WorkBar({ done, total, results, fresh, open, onClick }: { done: number; total: number; results: number; fresh: number; open: boolean; onClick(): void }) {
+  return <button type="button" className="tp-subsum" aria-expanded={open} onClick={onClick}>
+    {total > 0 && <span className="tp-subsum-k">단계 <b>{done}/{total}</b></span>}<span className="tp-subsum-k">결과 <b>{results}</b></span>
+    {fresh > 0 && <span className="tp-state" data-state="fresh"><Dot kind="done" size={14} />새 결과 <b>{fresh}</b></span>}
+    <Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} />
+  </button>;
+}
+const hm = (at: number) => { const d = new Date(at), today = new Date().toDateString() === d.toDateString(); return `${today ? '' : `${d.getMonth() + 1}/${d.getDate()} `}${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+// The steps: the finished ones fold into one line (pressed, they show), the rest stay in sight. Steps added for more of the same work are in the same list.
+export function StepSection({ steps }: { steps: WorkStep[] }) {
+  const [all, setAll] = useState(false), done = steps.filter(step => step.state === 'done' || step.state === 'skipped'), shown = all ? steps : steps.filter(step => step.state !== 'done' && step.state !== 'skipped');
+  const kind = (state: WorkStep['state']) => state === 'done' ? 'done' : state === 'doing' ? 'work' : 'wait';
+  if (!steps.length) return null;
+  return <div className="wk-sec"><h4>단계</h4>
+    {done.length > 0 && <button type="button" className="wk-more" aria-expanded={all} onClick={() => setAll(value => !value)}><Dot kind="done" size={12} />끝난 단계 <b>{done.length}</b>{!all && <span className="tp-tg-names">{done.map(step => step.text).join(', ')}</span>}<Icon name={all ? 'chevronDown' : 'chevronRight'} size={12} /></button>}
+    {shown.length > 0 && <ol className="wk-steps">{shown.map((step, index) => <li key={`${step.task.id}:${index}:${step.text}`} data-s={step.state}><Dot kind={kind(step.state)} size={12} /><span className="wk-st-t">{step.text}</span>{step.added && <small>{hm(step.added)} 더함</small>}</li>)}</ol>}
+  </div>;
+}
+// The results the user has checked (and earlier ones of a task that opened again), one line each, newest first; a line opens in place to the whole card.
+export function ResultLog({ results, render }: { results: WorkResult[]; render(result: WorkResult, fold: () => void): ReactNode }) {
+  const [open, setOpen] = useState<string | null>(null);
+  if (!results.length) return null;
+  return <div className="wk-sec"><h4>확인한 결과 <b>{results.length}</b><small>누르면 그 자리에서 펼쳐져요</small></h4>
+    <div className="wk-log">{results.map(result => open === result.key ? <div key={result.key}>{render(result, () => setOpen(null))}</div>
+      : <button type="button" key={result.key} className="wk-log-r" aria-expanded="false" onClick={() => setOpen(result.key)}><Dot kind={result.task.status === 'failed' ? 'problem' : 'done'} size={12} /><b>{result.task.summary ? result.task.summary.replace(/\s+/g, ' ').slice(0, 120) : result.task.title}</b><time>{hm(result.at)}</time><Icon name="chevronDown" size={12} /></button>)}</div>
+  </div>;
+}

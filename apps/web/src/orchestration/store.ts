@@ -45,7 +45,8 @@ export const needsCount = (state: OrchState | null) => (state?.orchestrators ?? 
 export const orchCall = <T = any>(action: string, input: object = {}) => api<T>(action, input).finally(() => { void refreshOrchestration(); });
 
 // The board of one orchestrator (orchestration/ledger.js `board`): its tasks, its runners as they stand, what was asked and decided.
-export type TaskStep = { text: string; state: 'todo' | 'doing' | 'done' | 'skipped' };
+export type TaskStep = { text: string; state: 'todo' | 'doing' | 'done' | 'skipped'; at?: number };
+export type TaskResult = { at: number; status: OrchTask['status']; summary?: string; check?: string[]; unverified?: string[]; evidence?: { report: string; blocks: number[] }; links?: Link[]; upTo?: number; runnerIds?: string[]; report?: string; asked?: string };
 // Why a task waits (orchestration/ledger.js blockedOn): the user's decision, something the user does, a time, someone else, an error.
 // What a card or a line of work points to: another page, a report or a task of the board (orchestration/rich.js links).
 export type Link = { label: string; url?: string; report?: string; task?: string };
@@ -59,7 +60,9 @@ export type OrchTask = { id: string; title: string; status: 'active' | 'waiting'
   // What its result tells the user beside the summary (rich.js outcome): what to check ([] for nothing), what was not verified, the report blocks that show it.
   check?: string[]; unverified?: string[]; evidence?: { report: string; blocks: number[] };
   // The commits each runner made for it (ledger.js report): read as files and diffs with `orch/task/changes` (Changes.tsx).
-  changes?: { runner: string; branch: string; from: string; to: string }[] };
+  changes?: { runner: string; branch: string; from: string; to: string }[];
+  // Its earlier results, oldest first: a task that opened again keeps what it had answered (ledger.js archiveResult).
+  results?: TaskResult[] };
 export type BoardRunner = {
   id: string; title: string; task: string; state: 'live' | 'parked' | 'archived'; status: string; agent: ChatAgent; account?: string; model: string | null; effort: string | null;
   projectId: string; chatId: string; root: string; cwd: string; turns: number; costUsd: number; startedAt: number; lastTurnAt?: number; adopted?: boolean; detached?: boolean; taskId?: string; contextTokens?: number; tokens?: { input: number; output: number; cacheRead: number; cacheCreate: number }; lastLine?: string; loginRequired?: boolean; asked?: string; approvals?: number;

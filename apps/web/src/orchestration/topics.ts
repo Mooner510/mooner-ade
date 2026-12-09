@@ -5,7 +5,7 @@
 // Every piece of work is a topic card of the same kind (a task the ledger puts under no topic, a runner on no task): nothing is drawn differently for not
 // being grouped yet. What waits on the user (a decision, a problem, a new result) is placed inside the card of the topic it belongs to (buildTurns).
 // Everything here is plain functions over the board, so it is tested without a screen (tests/orch-topics.test.mjs).
-import type { Board, BoardRunner, OrchTask } from './store';
+import type { Board, BoardRunner, OrchTask, TaskStep } from './store';
 
 // What `orch/topics` answers (one per topic): the id of the topic's folder, the version of its understanding and who wrote it last, the text (Markdown:
 // a `# title` line, free lines, then the sections `## Decided`, `## Learned`, `## Pitfalls`, `## Open`, `## Touched`; the sections `## Why`, `## Look` and
@@ -103,7 +103,9 @@ export function buildTopics(board: Board | null, records: TopicRecord[] = [], op
 export type TurnKind = 'ask' | 'problem' | 'review';
 export type Turn = { key: string; t: TurnKind; topicId: string | null; since?: number; ask?: string; approval?: string; runnerId?: string; sub?: Sub; task?: OrchTask; later: boolean;
   // A result the user has already looked at (the 결과물 tab lists those too).
-  done?: boolean };
+  done?: boolean;
+  // An earlier result of a task that opened again (resultsOf): read only, it is not checked or removed on its own; what it was asked then.
+  past?: boolean; asked?: string };
 // The inbox as this needs it: where each card comes from and what it is about (inbox.js placeOf).
 export type TurnAsk = { id: string; kind?: string; runnerId: string | null; taskId?: string; topicId?: string; at: number };
 export type TurnApproval = { id: string; runnerId: string; taskId?: string; topicId?: string; at?: number };
@@ -211,3 +213,28 @@ export const resultCounts = (task: Pick<OrchTask, 'check' | 'unverified'>) => [
   ...(task.check ? [task.check.length ? `확인할 것 ${task.check.length}` : '확인할 것 없음'] : []),
   ...(task.unverified?.length ? [`못 한 것 ${task.unverified.length}`] : [])
 ];
+
+// ---- one piece of work (작업 한 층, docs/plan/orchestration-redesign/WORK_ONE_LAYER.md) ----
+// A card is one piece of work: the tasks the ledger keeps for it are read as one list of steps and one record of results in time order. More of the same work
+// comes as steps at the end of that list (ledger.js addSteps: they carry the time they were added); a task that opened again keeps its earlier results.
+export type WorkStep = TaskStep & { task: OrchTask; added?: number };
+export function stepsOf(topic: Pick<Topic, 'subs'>): WorkStep[] {
+  const tasks = topic.subs.flatMap(sub => sub.task ? [sub.task] : []).sort((a, b) => a.createdAt - b.createdAt);
+  // The first step of each batch added later says when it came (the mockup's "14:02 더함").
+  return tasks.flatMap(task => task.steps.map((step, index) => ({ ...step, task, ...(step.at && step.at !== task.steps[index - 1]?.at && { added: step.at }) })));
+}
+// Where the whole piece of work stands: the step on (doing, else the first to do) and how many are done.
+export const workAt = (steps: WorkStep[]) => ({ now: stepAt({ steps }), done: steps.filter(step => step.state === 'done' || step.state === 'skipped').length, total: steps.length });
+// Its results, newest first: each task's earlier results and its own when it is closed. An earlier result reads as the task did then (same card, its own words).
+export type WorkResult = { key: string; task: OrchTask; at: number; past: boolean; asked?: string };
+export function resultsOf(topic: Pick<Topic, 'subs'>): WorkResult[] {
+  const out: WorkResult[] = [];
+  for (const task of topic.subs.flatMap(sub => sub.task ? [sub.task] : [])) {
+    (task.results ?? []).forEach((kept, index) => out.push({ key: `${task.id}:${index}`, at: kept.at, past: true, ...(kept.asked && { asked: kept.asked }),
+      task: { ...task, status: kept.status, summary: kept.summary, check: kept.check, unverified: kept.unverified, evidence: kept.evidence, links: kept.links, closedAt: kept.at, updatedAt: kept.at, runnerIds: kept.runnerIds ?? task.runnerIds, results: undefined } }));
+    if (!OPEN.includes(task.status) && (task.summary || task.status !== 'cancelled')) out.push({ key: task.id, at: task.closedAt ?? task.updatedAt, past: false, task });
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+// The runner on the piece of work now (the card's seat chip): the live one that worked last.
+export const seatOf = (topic: Pick<Topic, 'subs'>) => topic.subs.flatMap(sub => sub.runners).filter(runner => runner.state !== 'archived').sort((a, b) => (b.lastTurnAt ?? b.startedAt) - (a.lastTurnAt ?? a.startedAt))[0];

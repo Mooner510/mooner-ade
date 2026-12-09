@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTopics, buildTurns, withTurns, isTidy, placeOf, parseBrief, subState, subSummary, ago, markOf, stepAt, stepWords, outcomeOf, resultCounts } from '../apps/web/src/orchestration/topics.ts';
+import { buildTopics, buildTurns, withTurns, isTidy, placeOf, parseBrief, subState, subSummary, ago, markOf, stepAt, stepWords, outcomeOf, resultCounts, stepsOf, workAt, resultsOf, seatOf } from '../apps/web/src/orchestration/topics.ts';
 
 const T = 1_000_000;
 const task = (id, status, more = {}) => ({ id, title: `일 ${id}`, status, steps: [], runnerIds: [], reportIds: [], createdAt: T, updatedAt: T, ...more });
@@ -195,4 +195,22 @@ test('닫힌 일은 그 러너가 다음 일을 하거나 물어도 닫힌 그�
   assert.equal(subState(task('a', 'failed'), [runner('r', { status: 'working' })]), 'problem');
   // Open, nobody on it: a wait (the row says 맡은 러너가 없어요), never 진행 중.
   assert.equal(subState(task('a', 'active'), []), 'wait');
+});
+
+test('one piece of work: its tasks read as one list of steps (added ones say when) and one record of results, newest first; the seat is the runner that worked last', () => {
+  const task = (id, over) => ({ id, title: id, status: 'active', steps: [], runnerIds: [], reportIds: [], createdAt: 1, updatedAt: 1, ...over });
+  const runner = (id, at, over) => ({ id, title: id, task: '', state: 'live', status: 'idle', agent: 'claude', model: 'm', effort: 'low', projectId: 'p', chatId: id, root: '/r', cwd: '/r', turns: 1, costUsd: 0, startedAt: at, lastTurnAt: at, ...over });
+  const first = task('a', { createdAt: 1, status: 'done', summary: '두 번째 결과', closedAt: 300, steps: [{ text: '시안', state: 'done' }, { text: '구현', state: 'done' }, { text: '알림', state: 'done', at: 200 }, { text: '시험', state: 'done', at: 200 }],
+    results: [{ at: 100, status: 'done', summary: '첫 결과', asked: '처음 맡긴 말', runnerIds: ['r1'] }] });
+  const later = task('b', { createdAt: 2, steps: [{ text: '배포', state: 'doing' }, { text: '정리', state: 'todo' }] });
+  const topic = { subs: [{ task: later, runners: [runner('r2', 50, { swaps: 2 })] }, { task: first, runners: [runner('r1', 10)] }] };
+  const steps = stepsOf(topic);
+  assert.deepEqual(steps.map(step => step.text), ['시안', '구현', '알림', '시험', '배포', '정리'], 'older task first, in its own order');
+  assert.deepEqual(steps.map(step => step.added ?? null), [null, null, 200, null, null, null], 'only the first step of a batch added later says when');
+  assert.deepEqual(workAt(steps), { now: { at: 5, total: 6, text: '배포' }, done: 4, total: 6 });
+  const results = resultsOf(topic);
+  assert.deepEqual(results.map(result => [result.key, result.past, result.task.summary]), [['a', false, '두 번째 결과'], ['a:0', true, '첫 결과']]);
+  assert.equal(results[1].asked, '처음 맡긴 말');
+  assert.equal(results[1].task.results, undefined, 'an earlier result does not carry the list again');
+  assert.equal(seatOf(topic).id, 'r2');
 });

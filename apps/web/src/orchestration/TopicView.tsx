@@ -10,14 +10,14 @@ import { money } from './Board';
 import type { InboxApi } from './Inbox';
 import { ReportBlocks } from './ReportBlocks';
 import { TurnList } from './Decisions';
-import { Now, SubSum, TaskGroups, TopicChips, TopicMark } from './TopicParts';
+import { Now, SeatChip, StepSection, TopicChips, TopicMark, WorkBar } from './TopicParts';
 import { nowOf } from './TopicBoard';
 import { useCoverPin, useTopicMedia, type LaterApi, type MediaItem, type useSeen } from './topics-data';
-import { ago, parseBrief, type Brief, type Topic, type Turn } from './topics';
+import { ago, parseBrief, resultsOf, seatOf, stepsOf, workAt, type Brief, type Topic, type Turn } from './topics';
 import type { Board, Orchestrator } from './store';
 
 export type TopicTab = 'ov' | 'turn' | 'tk' | 'rs' | 'hi';
-export const TOPIC_TABS: { id: TopicTab; label: string }[] = [{ id: 'ov', label: '개요' }, { id: 'turn', label: '내 차례' }, { id: 'tk', label: '작업' }, { id: 'rs', label: '결과물' }, { id: 'hi', label: '기록' }];
+export const TOPIC_TABS: { id: TopicTab; label: string }[] = [{ id: 'ov', label: '개요' }, { id: 'turn', label: '내 차례' }, { id: 'tk', label: '단계' }, { id: 'rs', label: '결과물' }, { id: 'hi', label: '기록' }];
 // A topic that has something waiting opens on it: answering is not behind a tab hunt.
 export const firstTab = (topic: Topic): TopicTab => topic.turns.some(turn => !turn.later) ? 'turn' : 'ov';
 const BY: Record<string, string> = { ade: 'ADE가', user: '내가', orchestrator: '오케스트레이터가' };
@@ -33,7 +33,7 @@ function Overview({ topic, brief, cover, coverBy, orch, settings, onDiffLayout, 
   const record = topic.record, now = nowOf(topic);
   // Before the first summing up there is no text yet: only what was asked and where it stands now.
   if (brief.empty) return <article className="tp-doc" aria-label="개요">
-    <div className="tp-note"><b>아직 정리된 글이 없어요.</b> 첫 일이 끝나면 오케스트레이터가 이 대주제를 한 번 정리해서 이 쪽을 채워요. 지금은 처음 시킨 말과 지금 상황만 보여요.</div>
+    <div className="tp-note"><b>아직 정리된 글이 없어요.</b> 첫 일이 끝나면 오케스트레이터가 이 작업을 한 번 정리해서 이 쪽을 채워요. 지금은 처음 시킨 말과 지금 상황만 보여요.</div>
     {now && <section className="tp-sec"><h3>지금 상황</h3><p>{now}</p></section>}
   </article>;
   const look = brief.look.length ? brief.look : now ? [now] : [];
@@ -71,10 +71,14 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
   const pri = (live.find(turn => turn.t === 'ask') ?? live[0])?.key;
   const finished = topic.subs.filter(sub => sub.task && sub.state === 'done'), freshIds = new Set(topic.fresh.map(task => task.id));
   const results: Turn[] = [...topic.fresh.map(task => ({ key: `res:${task.id}`, t: 'review' as const, topicId: topic.id, since: task.closedAt ?? task.updatedAt, task, later: false })),
-    ...finished.filter(sub => !freshIds.has(sub.task!.id)).map(sub => ({ key: `res:${sub.task!.id}`, t: 'review' as const, topicId: topic.id, since: sub.task!.closedAt ?? sub.task!.updatedAt, task: sub.task!, later: false, done: true }))];
+    ...finished.filter(sub => !freshIds.has(sub.task!.id)).map(sub => ({ key: `res:${sub.task!.id}`, t: 'review' as const, topicId: topic.id, since: sub.task!.closedAt ?? sub.task!.updatedAt, task: sub.task!, later: false, done: true })),
+    // The earlier results of a task that opened again: kept, read only, in time order with the rest.
+    ...resultsOf(topic).filter(result => result.past).map(result => ({ key: `res:${result.key}`, t: 'review' as const, topicId: topic.id, since: result.at, task: result.task, later: false, done: true, past: true, ...(result.asked && { asked: result.asked }) }))]
+    .sort((a: Turn, b: Turn) => Number(Boolean(a.done)) - Number(Boolean(b.done)) || (b.since ?? 0) - (a.since ?? 0));
+  const steps = stepsOf(topic), at = workAt(steps), seat = seatOf(topic);
   // The definition: the first line of the understanding; before any, what was asked.
   const newResults = results.filter(turn => !turn.done), checkedResults = results.filter(turn => turn.done);
-  const def = brief.def || `${topic.title} 일을 맡아 처리해요.`, counts = { tk: topic.subs.length, rs: results.length + media.length };
+  const def = brief.def || `${topic.title} 일을 맡아 처리해요.`, counts = { tk: at.total, rs: results.length + media.length };
   // A result is new until the user checks it (확인하고 치우기 on its card, or all of them at once): looking at the tab is not checking.
   const keys = (event: KeyboardEvent) => {
     const ids = TOPIC_TABS.map(item => item.id), at = ids.indexOf(tab);
@@ -84,7 +88,7 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
   const deck = { orch, board, inbox, later, looked, settings, onTask, onRunner };
   const decisions = board.decisions.filter(item => item.task && topic.subs.some(sub => sub.task?.id === item.task));
   const costs = topic.subs.filter(sub => sub.cost > 0).sort((a, b) => b.cost - a.cost);
-  return <div className="orch-dash tp-view" aria-label={`대주제 ${topic.title}`}>
+  return <div className="orch-dash tp-view" aria-label={`작업 ${topic.title}`}>
     <header className="tp-vhead">
       <button type="button" className="tp-back" onClick={onBack}><Icon name="chevronLeft" size={14} />전체</button>
       <TopicMark topic={topic} size="lg" /><h2>{topic.title}</h2><TopicChips topic={topic} />
@@ -94,9 +98,9 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
     <p className="tp-lede">{def}</p>
     <div className="tp-stat">
       <Now topic={topic} line={nowOf(topic)} />
-      {topic.subs.length > 0 && <SubSum topic={topic} link onClick={() => onTab('tk')} />}
+      {(at.total > 0 || results.length > 0) && <WorkBar done={at.done} total={at.total} results={results.length} fresh={newResults.length} open={false} onClick={() => onTab(at.total ? 'tk' : 'rs')} />}
     </div>
-    <div className="tp-tabbar"><div className="tp-tabs" role="tablist" aria-label="대주제 안쪽" onKeyDown={keys}>
+    <div className="tp-tabbar"><div className="tp-tabs" role="tablist" aria-label="작업 안쪽" onKeyDown={keys}>
       {TOPIC_TABS.map(item => <button key={item.id} type="button" role="tab" data-tab={item.id} id={`tp-tab-${item.id}`} aria-selected={tab === item.id} aria-controls="tp-panel" tabIndex={tab === item.id ? 0 : -1} onClick={() => onTab(item.id)}>
         {item.label}{item.id === 'turn' && live.length > 0 && <em className="tp-badge" aria-label={`내 차례 ${live.length}개`}>{live.length}</em>}{(item.id === 'tk' || item.id === 'rs') && counts[item.id] > 0 && <small>{counts[item.id]}</small>}
       </button>)}
@@ -109,7 +113,9 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
         {/* The order the orchestrator set (## Next of the overview). None written: it says so, no order is made up from the tasks. */}
         <section className="tp-sec" aria-label="다음에 할 일"><h3>다음에 할 일 <small>오케스트레이터가 잡은 순서예요</small></h3>
           {brief.next.length ? <ol className="tp-next">{brief.next.map((text, index) => <li key={index}><span className="tp-num">{index + 1}</span>{text}</li>)}</ol> : <p className="tp-calm">오케스트레이터가 아직 순서를 적지 않았어요.</p>}</section>
-        <section className="tp-sec"><h3>하위 작업 <small>상태별 묶음 · 누르면 마지막 말·모델·비용</small></h3><TaskGroups orch={orch} topic={topic} detail onTask={onTask} onRunner={onRunner} onTurn={() => onTab('turn')} /></section>
+        {/* The runner on the work (one at a time; a new session of it keeps the same runner, folder and branch) and the one list of steps. */}
+        {seat && <div className="wk-seatbox" aria-label="맡은 러너"><h4>맡은 러너</h4><div className="wk-seatrow"><SeatChip runner={seat} /><span>{seat.title}</span><span className="orch-runner-facts"><span>{seat.turns}턴</span>{seat.costUsd > 0 && <span>{money(seat.costUsd)}</span>}{seat.contextTokens !== undefined && <span>컨텍스트 {Math.round(seat.contextTokens / 1000)}k</span>}{!!seat.compactions && <span>요약 {seat.compactions}회</span>}</span><button type="button" className="tp-btn ghost" onClick={() => onRunner(seat.id)}>대화 보기</button></div></div>}
+        {steps.length ? <StepSection steps={steps} /> : <p className="tp-calm">단계가 아직 없어요.</p>}
       </div>}
       {tab === 'rs' && <div className="tp-col">
         {/* New results sit here until they are checked; checked ones go to their own folded place below (nothing is deleted, and each can be opened again). */}
@@ -125,7 +131,7 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
         </section>
       </div>}
       {tab === 'hi' && <div className="tp-col">
-        <section className="tp-sec" aria-label="지시와 답"><h3>지시와 답 <small>이 대주제에서 내가 한 말과 결정</small></h3>
+        <section className="tp-sec" aria-label="지시와 답"><h3>지시와 답 <small>이 작업에서 내가 한 말과 결정</small></h3>
           {decisions.length ? <ul className="tp-hist">{decisions.map((item, index) => <li key={index}><span className="tp-hk ok">결정함</span><span>{item.text}</span><time>{ago(item.at)}</time></li>)}</ul> : <p className="tp-calm">아직 기록이 없어요.</p>}</section>
         <section className="tp-sec" aria-label="개요 글의 변경 내역"><h3>개요 글의 변경 내역 <small>누가 언제 무엇을 바꿨는지</small></h3>
           {topic.record && topic.record.version > 0 ? <ul className="tp-hist">{(topic.record.versions?.length ? [...topic.record.versions].sort((a, b) => b.version - a.version) : [{ version: topic.record.version, at: topic.record.updatedAt ?? 0, by: topic.record.updatedBy ?? '' }]).map(item => <li key={item.version}><span className="tp-hk">v{item.version}</span><span>{item.at ? ago(item.at) : ''}{item.by ? ` · ${BY[item.by] ?? item.by} 정리` : ''}</span>{item.version === topic.record!.version && <span className="tp-pill">지금 글</span>}</li>)}</ul>

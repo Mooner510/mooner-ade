@@ -73,7 +73,7 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
   if (turn.t === 'review' && turn.task) {
     const task = turn.task, report = reportOf(board, task.id), links = [...(task.links ?? []), ...(report && !task.links?.some(link => link.report === report.id) ? [{ label: '보고서', report: report.id }] : [])];
     // What it was asked to do: the first words of the task its runner was given (the board keeps them while the runner is listed).
-    const asked = task.runnerIds.map(id => board.runners.find(item => item.id === id)?.task).find(Boolean);
+    const asked = turn.asked ?? task.runnerIds.map(id => board.runners.find(item => item.id === id)?.task).find(Boolean);
     const verdict = report?.verdict, long = (task.summary?.length ?? 0) > 320, counts = resultCounts(task);
     // The blocks that show it: the ones it named, else (written before results named them) its report's first numbers and picture.
     const shown = task.evidence ?? (report && report.blocks > 0 ? { report: report.id, blocks: 'auto' as const } : undefined);
@@ -92,7 +92,7 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
       <Reply sendKey={settings.chatSendKey} label="이 결과에 대해 쓰기" placeholder="이 결과에 대해 묻거나, 고칠 것을 써 주세요" actions={[{ label: '묻기', title: '오케스트레이터에게 이 결과에 대한 질문으로 보내요', run: words => speak(orch, `${aboutTask(task)}에 대해 묻습니다: ${words}`) }, { label: '다시 시키기', title: '이 결과를 고쳐 다시 하라고 보내요', run: redo }]} />
       <div className="tp-dec-acts">
         <button type="button" className={`tp-btn ${pri ? 'pri' : 'rec'}`} onClick={() => onTask(task.id)}>결과 보기</button>
-        {turn.done ? <><button type="button" className="tp-btn ghost" title="확인한 것에서 새 결과로 되돌려요" onClick={() => { looked.unack(task.id); onFold(); }}>다시 열기</button><PurgeButton orch={orch} ids={[task.id]} /></>
+        {turn.past ? null : turn.done ? <><button type="button" className="tp-btn ghost" title="확인한 것에서 새 결과로 되돌려요" onClick={() => { looked.unack(task.id); onFold(); }}>다시 열기</button><PurgeButton orch={orch} ids={[task.id]} /></>
           : <><button type="button" className="tp-btn" title="확인한 결과로 옮겨요(지워지지 않아요)" onClick={() => { looked.ack(task.id); onFold(); }}>확인하고 치우기</button><PurgeButton orch={orch} ids={[task.id]} />{laterBtn}</>}
       </div>{fold}
     </article>;
