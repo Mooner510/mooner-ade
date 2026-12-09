@@ -151,3 +151,21 @@ test('a Job is handed to a sub-command of its source first, and never to one the
   const started = await executor.startJob(source.id, 'a');
   assert.equal(started.run.commandId, inner.id);
 });
+
+test('a Job reported by a workflow step is handed to a sub-command of that workflow, only on the workflow screen', { skip: !posix }, async t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'ade-job-flow-child-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = createSchedulerStore({ root: path.join(root, 'data') });
+  const host = { home: () => root, shell: () => ({ id: '/bin/sh', path: '/bin/sh' }), env: () => process.env, changed: () => {}, notify: () => {} };
+  const executor = createExecutor({ store, host });
+  t.after(() => executor.shutdown());
+  const shell = (name, extra = {}) => store.upsert({ kind: 'shell', name, shell: { source: 'inline', script: 'echo ok' }, ...extra });
+  const step = await shell('research'), handler = await shell('other');
+  const flow = await store.upsert({ kind: 'workflow', name: 'flow', workflow: { nodes: [{ id: 's', type: 'start' }, { id: 'r', type: 'command', name: 'research', commandId: step.id }], edges: [{ from: 's', to: 'r' }] } });
+  await store.jobsRecord(step.id, 'run-00001', [{ id: 'a', title: 'A', jobType: 'other' }], Date.now());
+  await store.upsert({ id: handler.id, kind: 'shell', name: 'other', shell: { source: 'inline', script: 'echo ok' }, parentId: flow.id }); // moved under the workflow
+  assert.equal((await executor.jobs(flow.id)).jobs.find(item => item.id === 'a').handler?.id, handler.id);
+  assert.equal((await executor.jobs(step.id)).jobs.find(item => item.id === 'a').handler, undefined); // the step itself may not run it
+  const started = await executor.startJob(flow.id, 'a');
+  assert.equal(started.run.commandId, handler.id);
+});

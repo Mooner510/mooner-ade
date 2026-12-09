@@ -385,16 +385,18 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
   }
 
   // The Command that takes a task of `jobType`: the one named so (case and spaces apart) that the source may run (tree.js: a top-level one, one of its own
-  // sub-commands, one at its own level, its parent). The source's own sub-commands come first, then one in the source's project, then a global one.
+  // sub-commands, one at its own level, its parent), or one inside `viewer`, the Command whose screen shows the card (a workflow whose steps reported the task
+  // may hold the handler as its own sub-command). Order: the source's own sub-commands, then the viewer's, then one in the source's project, then a global one.
   const slug = name => String(name).trim().toLowerCase().replace(/\s+/g, '-');
-  const handlerFor = async (source, jobType) => {
+  const handlerFor = async (source, jobType, viewer = source) => {
+    const inViewer = new Set(viewer.id === source.id ? [] : (await store.subtree(viewer.id)).filter(id => id !== viewer.id));
     const named = [];
     for (const item of await store.all()) {
-      if (item.id !== source.id && item.kind !== 'service' && slug(item.name) === slug(jobType) && await store.allows(source.id, item.id)) named.push(item);
+      if (item.id !== source.id && item.kind !== 'service' && slug(item.name) === slug(jobType) && (inViewer.has(item.id) || await store.allows(source.id, item.id))) named.push(item);
     }
     if (!named.length) return null;
     const inside = new Set(await store.subtree(source.id));
-    return named.find(item => inside.has(item.id)) ?? named.find(item => item.scope.type === source.scope.type && item.scope.root === source.scope.root) ?? named.find(item => item.scope.type === 'global') ?? null;
+    return named.find(item => inside.has(item.id)) ?? named.find(item => inViewer.has(item.id)) ?? named.find(item => item.scope.type === source.scope.type && item.scope.root === source.scope.root) ?? named.find(item => item.scope.type === 'global') ?? null;
   };
 
   const api = {
@@ -481,7 +483,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
           const runs = (await Promise.all(item.runs.map(async ref => { const run = await store.run(ref.commandId, ref.runId); return run && { commandId: ref.commandId, runId: run.id, status: run.status, startedAt: run.startedAt, ...(run.endedAt && { endedAt: run.endedAt }), ...(run.artifacts?.length && { artifacts: run.artifacts.length }) }; }))).filter(Boolean);
           const status = jobStatus(item.task, runs);
           if (status === 'done') doneIds.add(item.task.id);
-          const handler = item.task.jobType ? await handlerFor(source, item.task.jobType) : null;
+          const handler = item.task.jobType ? await handlerFor(source, item.task.jobType, command) : null;
           return { sourceId: source.id, id: item.task.id, task: item.task, status, current: item.seen === held.report?.runId, firstSeen: item.firstSeen, lastSeen: item.lastSeen, runs, ...(handler && { handler: { id: handler.id, name: handler.name } }) };
         }));
         for (const card of cards) out.push({ ...card, blocked: (card.task.blockedBy ?? []).filter(id => !doneIds.has(id)) });
