@@ -136,7 +136,7 @@
     "orch/rules/set": "op rule text",
     "orch/runner/rest": "id runner",
     "orch/runner/view": "id runner",
-    "orch/seen": "id reports tasks all",
+    "orch/seen": "id reports tasks unseen all",
     "orch/settings/set": "settings",
     "orch/state": "",
     "orch/task/changes": "id task",

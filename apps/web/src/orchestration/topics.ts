@@ -65,6 +65,9 @@ export type BuildOptions = {
   asks?: ReadonlyMap<string, number>;
   // When the user last looked at each topic's results (a topic never opened counts from `base`), and the results the user said they checked one by one.
   seen?: Readonly<Record<string, number>>; base?: number; acked?: ReadonlySet<string>; reopened?: ReadonlySet<string>;
+  // The finished tasks the server counts as not looked at (the board's `unread`, one record for every window and the phone). When given, it decides what is new
+  // and the four above are not used; they stay for a server that does not send it.
+  unread?: ReadonlySet<string> | null;
 };
 // What a piece of work cost: each runner once (one runner goes on through the tasks of the same work, so summing per task counted it again).
 const costOf = (subs: Sub[]) => [...new Map(subs.flatMap(sub => sub.spent ?? [])).values()].reduce((sum, cost) => sum + cost, 0);
@@ -92,7 +95,8 @@ export function buildTopics(board: Board | null, records: TopicRecord[] = [], op
   const out = [...groups.values()].map<Topic>(raw => {
     const record = recordOf.get(raw.id), subs = raw.subs.sort((a, b) => SUB_ORDER.indexOf(a.state) - SUB_ORDER.indexOf(b.state) || b.at - a.at);
     const counts = Object.fromEntries(SUB_ORDER.map(state => [state, subs.filter(sub => sub.state === state).length])) as Record<SubState, number>;
-    const since = seen[raw.id] ?? base, fresh = subs.flatMap(sub => sub.task && (sub.task.status === 'done' || sub.task.status === 'failed') && !sub.task.following && ((sub.task.closedAt ?? sub.task.updatedAt) > since || reopened.has(sub.task.id)) && !acked.has(sub.task.id) ? [sub.task] : []);
+    const since = seen[raw.id] ?? base, isNew = (task: OrchTask) => options.unread ? options.unread.has(task.id) : ((task.closedAt ?? task.updatedAt) > since || reopened.has(task.id)) && !acked.has(task.id);
+    const fresh = subs.flatMap(sub => sub.task && (sub.task.status === 'done' || sub.task.status === 'failed') && !sub.task.following && isNew(sub.task) ? [sub.task] : []);
     const rank = counts.ask ? 0 : fresh.length ? 2 : counts.work ? 3 : counts.wait ? 4 : 5;
     return { id: raw.id, title: raw.title, record, subs, counts, asks: counts.ask, fresh, cost: costOf(subs), rank, at: Math.max(0, ...subs.map(sub => sub.at), record?.updatedAt ?? 0), turns: [] };
   });
