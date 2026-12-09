@@ -41,14 +41,14 @@ type RunProps = { orch: Orchestrator; board: Board | null; topics: Topic[]; asks
 export const RunChip = memo(function RunChip({ orch, board, topics, asks, max, active, onOpen }: RunProps) {
   const counts = runnerCounts(board, max), need = asks, usage = useOrchUsage(orch.id, active);
   const first = topics.find(topic => topic.asks > 0);
-  const chip = <>{need ? <><i className="orch-sdot ask" aria-hidden="true" /><b>내 결정 {asks}</b></> : <><i className="orch-sdot work" aria-hidden="true" /><span>{counts.working ? '진행 중' : '쉬는 중'}</span></>}<span className="orch-chip-sub">러너 {counts.live}/{max}</span></>;
-  return <PopChip title="러너" width={340} className="orch-chip-run" label={`러너 ${counts.live}/${max}${need ? `, 확인 필요 ${need}` : ''}, 자세히`} chip={chip}>{() => {
+  const chip = <>{need ? <><i className="orch-sdot ask" aria-hidden="true" /><b>내 결정 {asks}</b></> : <><i className="orch-sdot work" aria-hidden="true" /><span>{counts.working ? '진행 중' : '쉬는 중'}</span></>}<span className="orch-chip-sub">러너 {counts.working}/{max}</span></>;
+  return <PopChip title="러너" width={340} className="orch-chip-run" label={`일하는 러너 ${counts.working}/${max}${need ? `, 확인 필요 ${need}` : ''}, 자세히`} chip={chip}>{() => {
     const accounts = usage?.accounts ?? [], use = accountUse(accounts, board), shown = accounts.filter(account => accountRunners(use, account) > 0);
     return <>
       <ul className="orch-kv">
-        <li><span>러너 동시 실행</span><b>{counts.live} / {max}</b></li>
-        <li><span>일하는 중</span><b>{counts.working}</b></li>
+        <li><span>일하는 중</span><b>{counts.working} / {max}</b></li>
         <li><span>내 결정을 기다림</span><b>{counts.asking}</b></li>
+        <li><span>대기 중</span><b>{counts.waiting}</b></li>
         <li><span className={need ? 'orch-warn' : undefined}>확인 필요</span><b>{need}</b></li>
       </ul>
       {shown.length > 0 && <><h4 className="orch-pop-h">계정별 러너</h4><ul className="orch-kv">{shown.map(account => <li key={`${account.agent}:${account.account}`}><span>{account.name}</span><b>{accountRunners(use, account)}</b></li>)}</ul></>}

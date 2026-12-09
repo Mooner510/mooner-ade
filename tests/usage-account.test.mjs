@@ -18,8 +18,8 @@ const account = (agent, id, extra = {}) => ({ agent, account: id, name: id, bill
 const accounts = [account('claude', 'cli', { default: true }), account('claude', 'work'), account('claude', 'spare'), account('codex', 'cli', { default: true }),
   account('claude', 'key1', { billing: 'api key (every use is credit)', credit: { allowed: false } }), account('cursor', 'cli', { default: true })];
 
-test('the orchestration bar gives a chip to the accounts live runners use and to each agent\'s default, no other', () => {
-  const board = { runners: [{ state: 'live', agent: 'claude', account: 'work' }, { state: 'parked', agent: 'claude', account: 'spare' }, { state: 'live', agent: 'codex' }] };
+test('the orchestration bar gives a chip to the accounts working runners use and to each agent\'s default, no other', () => {
+  const board = { runners: [{ state: 'live', status: 'working', agent: 'claude', account: 'work' }, { state: 'parked', agent: 'claude', account: 'spare' }, { state: 'live', status: 'working', agent: 'codex' }, { state: 'live', status: 'idle', agent: 'claude', account: 'rest' }] };
   const use = accountUse(accounts, board);
   assert.deepEqual([...use], [['claude:work', 1], ['codex:cli', 1]], 'a runner with no account of its own counts on its agent\'s default');
   assert.deepEqual(chipAccounts(accounts, use).map(item => `${item.agent}:${item.account}`), ['claude:cli', 'claude:work', 'codex:cli', 'cursor:cli']);
@@ -27,7 +27,7 @@ test('the orchestration bar gives a chip to the accounts live runners use and to
 });
 
 test('an API key without allowed credit never gets a chip, even in use', () => {
-  const use = accountUse(accounts, { runners: [{ state: 'live', agent: 'claude', account: 'key1' }] });
+  const use = accountUse(accounts, { runners: [{ state: 'live', status: 'working', agent: 'claude', account: 'key1' }] });
   assert.ok(!chipAccounts(accounts, use).some(item => item.account === 'key1'));
 });
 
