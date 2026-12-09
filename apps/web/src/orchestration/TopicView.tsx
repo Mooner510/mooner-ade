@@ -17,7 +17,7 @@ import { ago, parseBrief, resultsOf, seatOf, stepsOf, workAt, type Brief, type T
 import type { Board, Orchestrator } from './store';
 
 export type TopicTab = 'ov' | 'turn' | 'tk' | 'rs' | 'hi';
-export const TOPIC_TABS: { id: TopicTab; label: string }[] = [{ id: 'ov', label: '개요' }, { id: 'turn', label: '내 차례' }, { id: 'tk', label: '단계' }, { id: 'rs', label: '결과물' }, { id: 'hi', label: '기록' }];
+export const TOPIC_TABS: { id: TopicTab; label: string }[] = [{ id: 'ov', label: '개요' }, { id: 'turn', label: '내 차례' }, { id: 'rs', label: '결과물' }, { id: 'tk', label: '단계' }, { id: 'hi', label: '기록' }];
 // A topic that has something waiting opens on it: answering is not behind a tab hunt.
 export const firstTab = (topic: Topic): TopicTab => topic.turns.some(turn => !turn.later) ? 'turn' : 'ov';
 const BY: Record<string, string> = { ade: 'ADE가', user: '내가', orchestrator: '오케스트레이터가' };
@@ -101,9 +101,10 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
       {/* Why the runner may not remember something said before: when its conversation started anew, newest first. */}
       {!!seat.swapLog?.length && <ul className="wk-hist" aria-label="대화를 새로 시작한 때">{[...seat.swapLog].reverse().map(item => <li key={item.at}><time>{when(item.at)}</time><span>대화를 새로 시작{item.tokens ? ` (${Math.round(item.tokens / 1000)}k → 새 세션, ` : ' ('}{item.why === 'idle' ? '오래 쉼' : '대화가 큼'}, 공용 맥락·단계·앞 결과를 받음)</span></li>)}</ul>}</div>}
     {def && <p className="tp-lede">{def}</p>}
-    <div className="tp-stat">
+    {/* The step the work is on is a line of progress: when something waits on the user (a decision, a new result) that comes first and the step is left to the 단계 tab. */}
+    {!live.length && !newResults.length && <div className="tp-stat">
       <Now topic={topic} line={nowOf(topic)} />
-    </div>
+    </div>}
     <div className="tp-tabbar"><div className="tp-tabs" role="tablist" aria-label="작업 안쪽" onKeyDown={keys}>
       {TOPIC_TABS.map(item => <button key={item.id} type="button" role="tab" data-tab={item.id} id={`tp-tab-${item.id}`} aria-selected={tab === item.id} aria-controls="tp-panel" tabIndex={tab === item.id ? 0 : -1} onClick={() => onTab(item.id)}>
         {item.label}{item.id === 'turn' && live.length > 0 && <em className="tp-badge" aria-label={`내 차례 ${live.length}개`}>{live.length}</em>}{(item.id === 'tk' || item.id === 'rs') && counts[item.id] > 0 && <small>{counts[item.id]}</small>}
