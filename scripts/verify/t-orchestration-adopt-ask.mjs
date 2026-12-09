@@ -28,7 +28,7 @@ const file = join(e.data, 'orchestration', 'o', orch.id, 'ledger.json');
 mkdirSync(dirname(file), { recursive: true });
 let ledger = { rev: 0, tasks: [], runners: [], asks: [] };
 try { ledger = { ...ledger, ...JSON.parse(readFileSync(file, 'utf8')) }; } catch {}
-ledger.asks.push({ id: randomUUID(), kind: 'chat', by: 'orchestrator', chatId, projectId: project.id, project: e.repo, title: '로그인 버그 고치기', agent: 'claude', status: 'idle', question: '끝나면 이어서 테스트를 시키려고요.', state: 'open', at: Date.now() });
+ledger.asks.push({ id: randomUUID(), kind: 'chat', by: 'orchestrator', chatId, projectId: project.id, project: e.repo, title: '로그인 버그 고치기', agent: 'claude', status: 'idle', lastRequest: '로그인 버그를 고쳐 줘', question: '로그인 버그 채팅을 러너로 넘겨받기', summary: '이 채팅이 이미 같은 버그를 고치고 있어서, 새 러너를 띄우면 같은 일을 두 번 해요.', state: 'open', at: Date.now() });
 writeFileSync(file, JSON.stringify(ledger));
 execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'session.mjs'), 'restart', ...(process.env.VERIFY_OUT ? [basename(process.env.VERIFY_OUT)] : [])], { stdio: 'ignore' });
 await until(async () => (await call('orch/state')).orchestrators?.find(i => i.id === orch.id)?.needs === 1);
@@ -42,10 +42,17 @@ await jsClick('.mode-switch [role=tab]', '오케스트레이션'); await sleep(2
 await c.shot('orchestration-adopt-mode');
 if (!await c.ev(`return !!document.querySelector('.orch:not([hidden]) .orch-talk')`)) { await c.waitFor(`document.querySelector('.orch-card .primary') && !document.querySelector('.orch-card .primary').disabled`, 10000).catch(() => {}); await jsClick('.orch-card .primary').catch(() => {}); await sleep(800); }
 await jsClick('.orch-list .folder-head', '가져오기 확인').catch(async error => { await c.shot('orchestration-adopt-fail'); throw error; }); await sleep(800);
-await c.waitFor(`!!document.querySelector('.orch-need[data-kind=project]')`, 10000);
+const CARD = '.tp-qcard[data-k=req-chat]';
+// The card is the first thing waiting, so it is open in place; when it is a line, open it.
+if (!await c.ev(`return !!document.querySelector('${CARD}')`)) await jsClick('.tp-line', '넘겨받기').catch(() => {});
+await c.waitFor(`!!document.querySelector('${CARD}')`, 10000);
+await c.ev(`document.querySelector('${CARD}').scrollIntoView({ block: 'center' }); return 1`); await sleep(400);
 await c.shot('orchestration-adopt-card');
-console.log('card:', await c.ev(`return document.querySelector('.orch-need[data-kind=project]').innerText`));
-await jsClick('.orch-need[data-kind=project] .primary'); await sleep(1500);
+const text = await c.ev(`return document.querySelector('${CARD}').innerText`);
+console.log('card:', text);
+for (const want of ['로그인 버그 채팅을 러너로 넘겨받기', '대상', '로그인 버그 고치기', '이유', '같은 일을 두 번', '가져오기', '거절']) if (!text.includes(want)) throw new Error(`card lacks: ${want}`);
+if (/지켜봐도 될까요/.test(text)) throw new Error('old canned question still shown');
+await jsClick(`${CARD} .tp-dec-acts button`, '가져오기'); await sleep(1500);
 const runner = await until(async () => (await call('orch/board', { id: orch.id })).runners?.find(r => r.id === chatId));
 console.log('adopted runner:', JSON.stringify(runner && { id: runner.id, title: runner.title }));
 await c.shot('orchestration-adopt-done');
