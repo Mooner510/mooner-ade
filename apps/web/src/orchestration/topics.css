@@ -33,9 +33,17 @@
 
 /* ---- the whole view: topic cards one under the other ---- */
 .tp-board { gap: 12px; }
-.tp-blocks { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.tp-blocks { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+/* A wide screen uses its width: the cards go two to a row (each at least 560px) instead of one card stretched over all of it with its words on the left
+   edge. Their order is unchanged, read row by row. */
+.tp-board { container: board / inline-size; }
+@container board (min-width: 1140px) { .tp-blocks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .tp-blk { flex: none; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow: hidden; min-width: 0; }
-.tp-blk[data-tier=ask] { box-shadow: inset 2px 0 0 var(--ask); } .tp-blk[data-tier=problem] { box-shadow: inset 2px 0 0 var(--error); }
+/* What waits in a card shows as a soft glow of its colour around the card, not a hard bar on its side (a bar on the card and another on the card inside it
+   read as loud brackets). `--tone` is the colour; the border only leans toward it. */
+.tp-blk[data-tier], .tp-qcard[data-t] { --tone-border: color-mix(in srgb, var(--tone) 30%, var(--border)); }
+.tp-blk[data-tier=ask] { --tone: var(--ask); } .tp-blk[data-tier=problem] { --tone: var(--error); } .tp-blk[data-tier=review] { --tone: var(--done); }
+.tp-blk[data-tier] { border-color: var(--tone-border); box-shadow: 0 0 18px -6px color-mix(in srgb, var(--tone) 40%, transparent); }
 .tp-bh { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-height: 36px; padding: 4px 10px 4px 6px; border-bottom: 1px solid var(--border); }
 .tp-bname { display: inline-flex; align-items: center; gap: 8px; height: 28px; min-width: 0; padding: 0 8px 0 6px; border: 0; border-radius: 6px; background: none; color: var(--fg); font-size: 14px; font-weight: 600; text-align: left; }
 .tp-bname:hover { background: var(--hover); }
@@ -79,10 +87,9 @@ button.tp-gc:hover, button.tp-gc[aria-expanded=true] { background: var(--hover);
 .tp-line > .icon { flex: none; color: var(--muted); }
 
 .tp-qcard { position: relative; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); }
-.tp-qcard[data-t=ask] { box-shadow: inset 2px 0 0 var(--ask); }
-.tp-qcard[data-t=problem] { box-shadow: inset 2px 0 0 var(--error); }
-.tp-qcard[data-t=review] { box-shadow: inset 2px 0 0 var(--done); }
-.tp-qcard[data-done] { box-shadow: none; }
+.tp-qcard[data-t=ask] { --tone: var(--ask); } .tp-qcard[data-t=problem] { --tone: var(--error); } .tp-qcard[data-t=review] { --tone: var(--done); }
+.tp-qcard[data-t] { border-color: var(--tone-border); background: linear-gradient(color-mix(in srgb, var(--tone) 5%, transparent), transparent 60%), var(--bg); }
+.tp-qcard[data-done] { border-color: var(--border-strong); background: var(--bg); }
 .tp-dec-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 22px; margin: 0; padding-right: 26px; font-size: 12px; color: var(--muted); }
 .tp-dec-tag { font-weight: 600; }
 .tp-qcard[data-t=ask] .tp-dec-tag { color: var(--ask); } .tp-qcard[data-t=problem] .tp-dec-tag { color: var(--error); } .tp-qcard[data-t=review] .tp-dec-tag { color: var(--done); }
@@ -186,7 +193,7 @@ button.tp-gc:hover, button.tp-gc[aria-expanded=true] { background: var(--hover);
 .tp-tabs button:hover { color: var(--fg); background: var(--hover); }
 .tp-tabs button[aria-selected=true] { color: var(--fg); border-bottom-color: var(--accent); }
 .tp-tabs small { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
-.tp-badge { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--ask); color: var(--bg); font-style: normal; font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tp-badge { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: color-mix(in srgb, var(--ask) 16%, transparent); color: var(--ask); font-style: normal; font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .tp-panel { display: flex; flex-direction: column; gap: 16px; outline: none; padding-top: 4px; }
 .tp-col { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 .tp-note { margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font-size: 12.5px; line-height: 1.55; max-width: 80ch; }

@@ -27,17 +27,23 @@ function TopicNav({ orchId }: { orchId: string }) {
   const facts = useNavFacts(orchId), screen = useScreen(orchId);
   if (!facts) return <div className="orch-nav-list"><p className="orch-side-empty">보드를 불러오는 중이에요</p></div>;
   const { topics, need, effWarn, eff } = facts;
-  const tier = (topic: Topic) => topic.asks ? 'ask' : topic.problems ? 'problem' : undefined, count = (topic: Topic) => topic.asks + topic.problems;
+  // A topic's count is its share of 확인 필요 (topic-nav.ts needOf): decisions, problems, results not checked yet.
+  const tier = (topic: Topic) => topic.asks ? 'ask' : topic.problems ? 'problem' : topic.fresh.length ? 'fresh' : undefined, count = (topic: Topic) => topic.asks + topic.problems + topic.fresh.length;
   // The finished topics fold under one line; the one open on the screen stays in the list so it never vanishes from under the user.
   const here = (topic: Topic) => screen.kind === 'topic' && screen.id === topic.id, live = topics.filter(topic => !isTidy(topic) || here(topic)), tidy = topics.filter(topic => isTidy(topic) && !here(topic));
   const row = (topic: Topic) => <button key={topic.id} type="button" className="orch-nav topic" data-tier={tier(topic)} aria-current={here(topic) || undefined} data-tip-overflow="" onClick={() => go(orchId, { kind: 'topic', id: topic.id })}>
       <TopicMark topic={topic} size="sm" /><span className="orch-nav-t">{topic.title}</span>{count(topic) > 0 && <em className="orch-nav-n" data-tier={tier(topic)} aria-label={`확인 필요 ${count(topic)}개`}>{count(topic)}</em>}</button>;
+  // Three kinds of place, told apart by their shape: the overview (a screen of all of it), the topics (a named group on its own line, each a topic with
+  // its state), the orchestrator's other screens under a rule. Before, the overview sat on the topics' line and read as one more of them.
   return <div className="orch-nav-list" role="group" aria-label="화면">
     <button type="button" className="orch-nav all" aria-current={screen.kind === 'all' || undefined} onClick={() => go(orchId, { kind: 'all' })}>
       <Icon name="layers" size={13} /><span className="orch-nav-t">전체 보기</span>{need > 0 && <em className="orch-nav-n" data-tier="ask" aria-label={`확인 필요 ${need}개`}>{need}</em>}</button>
-    {topics.length ? <>{live.map(row)}
-      {tidy.length > 0 && <details className="orch-nav-tidy"><summary><Icon name="chevronRight" size={12} />끝난 대주제<small className="group-count">{tidy.length}</small></summary>{tidy.map(row)}</details>}</>
-      : <p className="orch-side-empty">아직 대주제가 없어요</p>}
+    <div className="orch-nav-sec" role="group" aria-labelledby={`orch-nav-h-${orchId}`}>
+      <p className="orch-nav-h" id={`orch-nav-h-${orchId}`}>대주제{topics.length > 0 && <small>{topics.length}</small>}</p>
+      {topics.length ? <div className="orch-nav-items">{live.map(row)}
+        {tidy.length > 0 && <details className="orch-nav-tidy"><summary><Icon name="chevronRight" size={12} />끝난 대주제<small className="group-count">{tidy.length}</small></summary>{tidy.map(row)}</details>}</div>
+        : <p className="orch-side-empty">아직 대주제가 없어요</p>}
+    </div>
     <hr className="orch-nav-sep" />
     <button type="button" className="orch-nav" aria-current={screen.kind === 'proj' || undefined} onClick={() => go(orchId, { kind: 'proj' })}><Icon name="folder" size={13} /><span className="orch-nav-t">프로젝트와 사용량</span></button>
     {eff && <button type="button" className="orch-nav" aria-current={screen.kind === 'eff' || undefined} onClick={() => go(orchId, { kind: 'eff' })}><Icon name="chart" size={13} /><span className="orch-nav-t">효율</span>{effWarn > 0 && <em className="orch-nav-n" data-tier="warn" aria-label={`효율 경고 ${effWarn}개`}>{effWarn}</em>}</button>}

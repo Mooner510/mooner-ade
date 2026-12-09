@@ -77,3 +77,19 @@ test('the exchange is the user\'s last own message and the main agent\'s text af
   // A slash command or another agent's message is not the user's own words.
   assert.deepEqual(hudSaid([user('u1', '첫 말'), said('a1', '답'), user('u2', '/compact')]), { key: 'u1', mine: '첫 말', answer: '답' });
 });
+
+test('a click outside a finished answer puts it away at once, seen or not; a running answer stays; more words bring it back', async t => {
+  const { hudNext, hudView, hudDismiss, HUD_DISMISS_MS } = await load(t);
+  const running = hudNext(null, { key: 'u1', mine: '고쳐 줘', answer: '보는 중' }, true);
+  assert.equal(hudDismiss(running, 1000), running, 'not finished yet: it stays');
+  const done = hudNext(running, { key: 'u1', mine: '고쳐 줘', answer: '맡겼어요' }, false);
+  assert.equal(hudView(done, 1000).phase, 'live', 'unseen: it waits');
+  const away = hudDismiss(done, 1000);
+  assert.equal(away.seenAt, 1000);
+  assert.equal(hudView(away, 1000 + HUD_DISMISS_MS / 2, true).phase, 'fade', 'a pointer on it does not keep it');
+  assert.equal(hudView(away, 1000 + HUD_DISMISS_MS).phase, 'gone');
+  assert.equal(hudDismiss(away, 5000), away, 'once is enough');
+  const more = hudNext(away, { key: 'u1', mine: '고쳐 줘', answer: '맡겼어요. 하나 더' }, false);
+  assert.equal(more.dismissedAt, null);
+  assert.equal(hudView(more, 9000).phase, 'live');
+});

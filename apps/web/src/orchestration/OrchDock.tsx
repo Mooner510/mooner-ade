@@ -7,6 +7,7 @@ import { api } from '../api';
 import { can } from '../transport';
 import { displayCost, displayModel, type ChatState, type OrchGroup } from '../chat-model';
 import { costKinds, costSplit, type CostKind } from '../cost-split';
+import { chatItemView } from '../ChatStatus';
 import { Icon } from '../Icon';
 import { placePopover } from '../popover-place';
 import type { OrchLast, OrchRoute } from '../chat-last';
@@ -31,11 +32,12 @@ export function PopChip({ title, width, className, buttonClass = 'stat orch-chip
 
 // ---- 65: what waits on the user and the runners, first on the line ----
 // `need`: what waits on the user, counted as everywhere else (topic-nav.ts needOf).
-type RunProps = { orch: Orchestrator; board: Board | null; topics: Topic[]; need: number; max: number; active: boolean; onOpen(id: string, tab?: string): void };
-export const RunChip = memo(function RunChip({ orch, board, topics, need, max, active, onOpen }: RunProps) {
+// `talking`: the orchestrator itself is answering (work goes on even with no runner busy).
+type RunProps = { orch: Orchestrator; board: Board | null; topics: Topic[]; need: number; max: number; active: boolean; talking?: boolean; onOpen(id: string, tab?: string): void };
+export const RunChip = memo(function RunChip({ orch, board, topics, need, max, active, talking, onOpen }: RunProps) {
   const counts = runnerCounts(board, max), { usage } = useOrchUsage(orch.id, active);
   const first = topics.find(topic => topic.asks > 0) ?? topics.find(topic => topic.problems > 0);
-  const chip = <>{need ? <><i className="orch-sdot ask" aria-hidden="true" /><b>확인 필요 {need}</b></> : <><i className="orch-sdot work" aria-hidden="true" /><span>{counts.working ? '진행 중' : '쉬는 중'}</span></>}<span className="orch-chip-sub">러너 {counts.live}/{max}</span></>;
+  const chip = <>{need ? <><i className="orch-sdot ask" aria-hidden="true" /><b>확인 필요 {need}</b></> : <><i className={`orch-sdot ${counts.working || talking ? 'work' : 'rest'}`} aria-hidden="true" /><span>{counts.working || talking ? '진행 중' : '쉬는 중'}</span></>}<span className="orch-chip-sub">러너 {counts.live}/{max}</span></>;
   return <PopChip title="러너" width={320} className="orch-chip-run" label={`러너 ${counts.live}/${max}${need ? `, 확인 필요 ${need}` : ''}`} chip={chip}>{() => {
     const accounts = usage?.accounts ?? [], use = accountUse(accounts, board), shown = accounts.filter(account => accountRunners(use, account) > 0);
     return <>
@@ -78,7 +80,8 @@ function SpendNote({ orchId }: { orchId: string }) {
 }
 export function costChip(state: ChatState, topicsOf: () => Topic[], orchId = '') {
   const group = state.group, total = group ? group.costUsd : state.costUsd ?? 0;
-  return <PopChip key="orch-cost" title="비용" width={400} className="orch-chip-cost" label={`비용 ${displayCost(total, state.liveCostUsd)}`} chip={<><span className="orch-chip-k">비용</span> <b>{displayCost(total, state.liveCostUsd)}</b></>}>{() => {
+  // It looks like any chat's cost item (the same icon and place on the line); pressed, it opens the orchestration's window.
+  return <PopChip key="orch-cost" title="비용" width={400} buttonClass="stat chat-stat chat-stat-cost" className="orch-cost-stat" label={`비용 ${displayCost(total, state.liveCostUsd)}`} chip={<><span className="icon material-symbols-outlined" style={{ fontSize: 15 }} aria-hidden="true">payments</span>{displayCost(total, state.liveCostUsd)}</>}>{() => {
     const rows = costRows(group, state.costUsd ?? 0, topicsOf()), kinds = kindCosts(state), sum = kinds ? costKinds.reduce((all, [kind]) => all + kinds[kind], 0) : 0;
     const models = (group?.models ?? []).filter(row => row.costUsd > 0).sort((a, b) => b.costUsd - a.costUsd);
     return <>
@@ -93,9 +96,20 @@ export function costChip(state: ChatState, topicsOf: () => Topic[], orchId = '')
         {models.map(row => <tr key={`${row.agent}:${row.model}`}><th scope="row">{modelName(row)}</th><td className="r">{displayCost(row.costUsd)}</td></tr>)}
       </tbody></table></>}
       {kinds && sum > 0 && <><h4 className="orch-pop-h">비용 구성 <small>추정</small></h4><div className="orch-kinds">{costKinds.map(([kind, name]) => { const share = Math.round(kinds[kind] / sum * 100); return <div key={kind} className="orch-kind"><span>{name}</span><span className="orch-bar"><i style={{ width: `${share}%` }} /></span><span className="num">{displayCost(kinds[kind])} <small>({share}%)</small></span></div>; })}</div></>}
+      {tokenRows(state).length > 0 && <><h4 className="orch-pop-h">토큰</h4><ul className="orch-kv">{tokenRows(state).map(([name, value]) => <li key={name}><span>{name}</span><b className="num">{value}</b></li>)}</ul></>}
       <SpendNote orchId={orchId} />
     </>;
   }}</PopChip>;
+}
+// The orchestrator's own tokens, cache and context: off its status line (kept short), here in the cost window, in the words of the chat status items.
+function tokenRows(state: ChatState): [string, string][] {
+  return (['tokens', 'context'] as const).flatMap(id => {
+    const view = chatItemView(id, { state });
+    if (!view) return [];
+    const rows: [string, string][] = [[id === 'tokens' ? '토큰 (↑ 입력, ↓ 출력)' : '컨텍스트', view.text]];
+    if (view.extra) rows.push(['캐시 (↑ 쓰기, ↓ 읽기)', view.extra.text]);
+    return rows;
+  });
 }
 
 // ---- where a message went ----

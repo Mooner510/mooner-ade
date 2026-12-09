@@ -76,7 +76,7 @@ test('the dock line, the status line and the cost split', async t => {
     export const kinds = kindCosts(state), none = kindCosts({ ...emptyState() });
     const settings = { ...defaultSettings, chatStatusItems: ['model', 'tokens', 'cost'] };
     export const status = renderToStaticMarkup(<ChatStatusLine settings={settings} context={{ state, share: null }} onSettings={() => {}} onAccount={() => {}} onLimit={() => {}}
-      orch={{ lead: <span className="orch-sl-lead">LEAD</span>, cost: now => costChip(now, () => []) }} />);
+      orch={{ lead: <span className="orch-sl-lead">LEAD</span>, cost: now => costChip(now, () => []), keep: ['share', 'cost'] }} />);
     export const empty = renderToStaticMarkup(<ChatStatusLine settings={settings} context={{ state: emptyState(), share: null }} only={['share']} onSettings={() => {}} onAccount={() => {}}
       orch={{ lead: <span className="orch-sl-lead">LEAD</span> }} />);
   `, loader: 'tsx', resolveDir: fileURLToPath(new URL('../apps/web/src/', import.meta.url)) }, bundle: true, jsx: 'automatic', platform: 'node', format: 'cjs', external: ['monaco-editor', 'monaco-editor/*'], banner: { js: 'const emptyGlob = () => ({});' }, define: { 'import.meta.glob': 'emptyGlob' }, outfile, logLevel: 'error' });
@@ -119,16 +119,16 @@ test('the dock line, the status line and the cost split', async t => {
   assert.ok(kinds && Math.abs(kinds.input + kinds.output + kinds.cacheRead + kinds.cacheCreate - 4.5) < 0.01, 'the kinds add up to what the models cost');
   assert.equal(none, null);
 
-  // The status line is any chat's (the user's chat status settings pick the items): the lead chip first, then the items, then the cost chip at the end of the left;
-  // the account and the limit stay where they are. The cost opens its window.
+  // The orchestrator's line is short: the lead first, then the cost where the cost item goes (the same item, icon and place), the account and the limit.
+  // The other items the user picked for chats (model, tokens, cache) are not on it; the cost window lists the tokens, cache and context instead.
   assert.match(status, /class="statusbar chat-statusbar"/);
   assert.doesNotMatch(status, /orch-sline|orch-item|orch-chip-more/);
   const left = status.slice(status.indexOf('status-left'), status.indexOf('status-right'));
-  assert.ok(left.indexOf('LEAD') < left.indexOf('chat-stat-tokens') && left.indexOf('chat-stat-tokens') < left.indexOf('orch-chip-cost'), left);
-  assert.match(left, /<button[^>]*class="stat orch-chip orch-chip-cost"[^>]*popoverTarget="orch-pop-[^"]+"[^>]*aria-label="비용 \$4\.50"><span class="orch-chip-k">비용<\/span> <b>\$4\.50<\/b>/);
-  assert.match(left, /<section id="orch-pop-[^"]+" popover="auto" class="orch-pop" role="dialog" aria-label="비용"/);
-  assert.doesNotMatch(left, /chat-stat-cost/, 'the cost shows once, as its chip');
-  assert.match(status, /chat-stat-model/, 'the model item is the ordinary one');
+  assert.ok(left.startsWith('status-left"><span class="orch-sl-lead">LEAD'), left);
+  assert.match(status, /<button[^>]*class="stat chat-stat chat-stat-cost orch-cost-stat"[^>]*popoverTarget="orch-pop-[^"]+"[^>]*aria-label="비용 \$4\.50"><span class="icon material-symbols-outlined"[^>]*>payments<\/span>\$4\.50<\/button>/);
+  assert.match(status, /<section id="orch-pop-[^"]+" popover="auto" class="orch-pop" role="dialog" aria-label="비용"/);
+  assert.equal(status.match(/chat-stat-cost/g)?.length, 1, 'the cost shows once');
+  assert.doesNotMatch(status, /chat-stat-model|chat-stat-tokens/, 'the chat items the orchestrator leaves off');
   const right = status.slice(status.indexOf('status-right'));
   assert.match(right, /chat-stat-share/);
   // A conversation with nothing in it yet keeps the same line (the run chip's place is there).

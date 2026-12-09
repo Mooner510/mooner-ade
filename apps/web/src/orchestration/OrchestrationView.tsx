@@ -50,7 +50,7 @@ const OrchChat = memo(function OrchChat({ item, shown, focused, visible, ctx, to
   const leaf = useMemo(() => ({ id: item.chatId, kind: 'chat' as const, agent: item.agent }), [item.chatId, item.agent]), noop = useCallback(() => {}, []);
   const slot = useMemo(() => <div className="orch-dock-top" data-orch={item.id} />, [item.id]);
   const dock = useMemo<OrchDock>(() => ({
-    status: { lead: <span className="orch-sl-lead" data-orch={item.id} />, cost: state => costChip(state, heard.topics, item.id) },
+    status: { lead: <span className="orch-sl-lead" data-orch={item.id} />, cost: state => costChip(state, heard.topics, item.id), keep: ['share', 'cost'] },
     topic, onSent: text => heard.sent(item.id, text), onLast: last => heard.last(item.id, last)
   }), [item.id, topic, heard]);
   return <div className="orch-chat" hidden={!shown}>
@@ -237,8 +237,11 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     {mobile ? <header className="orch-mhead">
       <IconButton icon="panelLeft" className="bar-icon mobile-menu" label="오케스트레이터 목록" tip="header" onClick={() => setDrawer(open => !open)} />
       <strong className="orch-mhead-title">{current?.title ?? '오케스트레이션'}</strong>
+      {current && state && list.length > 0 && <RunChip orch={current} board={board} topics={topics} need={need} max={maxRunners} active={active} talking={orchStatus === 'working'} onOpen={openTopic} />}
       {headerTools}
     </header> : <header className="tabbar orch-topbar" data-feedback-region="상단 바">
+      {/* Which orchestrator this is and how it stands: what waits on the user, or whether work goes on, and its runners (the window says more). */}
+      {current && state && list.length > 0 && <span className="orch-head"><strong className="orch-head-title">{current.title}</strong><RunChip orch={current} board={board} topics={topics} need={need} max={maxRunners} active={active} talking={orchStatus === 'working'} onOpen={openTopic} /></span>}
       <span className="drag-space" />
       {current && can('orch/update') && <IconButton icon="tune" className="bar-icon" label="오케스트레이터 설정" onClick={() => openOrchConfig(current.id)} />}
       {headerTools}
@@ -264,7 +267,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
         {list.filter(item => shown.includes(item.id)).map(item => <OrchChat key={item.id} item={item} shown={item.id === current?.id} focused={active && item.id === current?.id && !runner} visible={active && item.id === current?.id} ctx={ctx} topic={item.id === current?.id ? topicNow?.title : undefined} heard={heard} />)}
       </div>
       {slots.top && current && !history && createPortal(<HudStream item={shownHud} where={where} active={active && !panel} onChange={changeHud} onOpen={openHistory} />, slots.top)}
-      {slots.lead && current && createPortal(<><RunChip orch={current} board={board} topics={topics} need={need} max={maxRunners} active={active} onOpen={openTopic} /><HistoryChip open={history} onClick={history ? closeHistory : openHistory} /></>, slots.lead)}
+      {slots.lead && current && createPortal(<HistoryChip open={history} onClick={history ? closeHistory : openHistory} />, slots.lead)}
       {showPanel?.kind === 'runner' && current && <RunnerDrawer key={showPanel.runner.id} orchId={current.id} runner={showPanel.runner} hub={hub} active={active} settings={settings} onSettingsChange={setAll} onOpenSettings={onOpenSettings} pick={pick} report={report} onOpenInAde={openInAde} onClose={closeDetail} leaving={!panel} />}
       {showPanel && showPanel.kind !== 'runner' && board && <>
         <div className="orch-drawer-backdrop" aria-hidden="true" data-leaving={!panel || undefined} onClick={closeDetail} />

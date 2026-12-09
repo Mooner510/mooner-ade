@@ -101,7 +101,8 @@ try {
     await waitFor(`document.querySelector('.orch-card .primary') && !document.querySelector('.orch-card .primary').disabled`, 10000); await sleep(300);
     await c.clickSel('.orch-card .primary'); await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body')`, 8000);
   }
-  await c.clickSel('.orch-list .folder-head', name);
+  // Picked without a pointer: a press outside a finished answer puts it away (hud.ts hudDismiss), and the stream checks below start from an answer not yet seen.
+  await c.ev(`[...document.querySelectorAll('.orch-list .folder-head')].find(e => e.textContent.includes(${JSON.stringify(name)}))?.click(); return 1`);
 
   // ---- the screen: every piece of work as the same card (a task that no topic record holds, a runner on no task: a topic of its own), the tasks in the sidebar, a task in full beside them ----
   check('B1 with tasks the topic cards are the whole screen, the conversation floats over it', await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body[data-board] > .orch-main .tp-board .tp-blk') && document.querySelector('.orch:not([hidden]) .orch-body > .orch-talk .chat-pane')`, 10000));
@@ -172,7 +173,7 @@ try {
   // ---- the status bar ----
   check('S2 the mode has its own status bar: what is left per account; none of the ADE bar\'s branch, clock or path', await c.ev(`const bar = document.querySelector('.orch:not([hidden]) .orch-status'); return [!!bar, !!bar.querySelector('.stat.usage'), !bar.querySelector('.stat-path, .stat-clock, .stat-branch')]`), [true, true, true]);
   check('S3 it shows what is left per account with the time to the reset, or says there is nothing to show', await c.ev(`const bar = document.querySelector('.orch:not([hidden]) .orch-status'); const chip = bar.querySelector('.stat.usage'); return /\\d+%/.test(chip.textContent) || /사용량|—|크레딧/.test(chip.textContent)`), true);
-  check('S4 the runners live out of the most allowed and the cost are on the line above the composer', await c.ev(`const line = document.querySelector('.orch:not([hidden]) .orch-talk')?.textContent ?? ''; return [/러너\\s*\\d+\\/\\d+/.test(line), /비용\\s*\\$/.test(line)]`), [true, true]);
+  check('S4 the top bar names the orchestrator with its runners out of the most allowed; the cost is the chat\'s own cost item on the line above the composer', await c.ev(`const head = document.querySelector('.orch:not([hidden]) .orch-topbar .orch-head')?.textContent ?? '', cost = document.querySelector('.orch:not([hidden]) .orch-talk .chat-stat-cost'); return [head.includes(${JSON.stringify(name)}) && /러너\\s*\\d+\\/\\d+/.test(head), /\\$/.test(cost?.textContent ?? '') && cost.textContent.includes('payments')]`), [true, true]);
   if (results.slice(-2).includes(false)) console.log('status bar:', JSON.stringify(await c.ev(`return document.querySelector('.orch:not([hidden]) .orch-status')?.innerText`)));
   await c.shot('orchestration-status');
 

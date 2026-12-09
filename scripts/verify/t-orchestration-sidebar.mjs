@@ -91,24 +91,25 @@ try {
   await c.clickSel('.orch-list .folder-head', name);
   await waitFor(`document.querySelectorAll('.orch-nav.topic').length === 4`, 15000);
 
-  check('N1 under the orchestrator in front: 전체 보기, the topics, 프로젝트와 사용량, 효율 (with the warning count)', await c.ev(`return [...document.querySelectorAll('.orch-list .orch-nav-list > .orch-nav')].map(b => [b.querySelector('.orch-nav-t')?.textContent, b.querySelector('.orch-nav-n')?.getAttribute('data-tier') ?? null])`),
-    [['전체 보기', 'ask'], ['아카이브 구축', 'ask'], ['UI 재설계', null], ['결제 조사', null], ['프로젝트와 사용량', null], ['효율', 'warn']]);
-  check('N2 확인 필요 counts the question and the failure, not the new result; it is current at first', await c.ev(`const b = document.querySelector('.orch-nav.all'); return [b.querySelector('.orch-nav-n')?.getAttribute('aria-label'), b.hasAttribute('aria-current')]`), ['확인 필요 2개', true]);
+  check('N1 under the orchestrator in front: 전체 보기, the topics under their own heading, 프로젝트와 사용량, 효율 (with the warning count)', await c.ev(`return [...document.querySelectorAll('.orch-list .orch-nav-list > .orch-nav, .orch-list .orch-nav-items > .orch-nav')].map(b => [b.querySelector('.orch-nav-t')?.textContent, b.querySelector('.orch-nav-n')?.getAttribute('data-tier') ?? null])`),
+    [['전체 보기', 'ask'], ['아카이브 구축', 'ask'], ['UI 재설계', 'fresh'], ['결제 조사', null], ['프로젝트와 사용량', null], ['효율', 'warn']]);
+  check('N1b the topics are a group of their own: a heading with their number, then their rows on their own line', await c.ev(`const sec = document.querySelector('.orch-list .orch-nav-sec'); return [sec?.querySelector('.orch-nav-h')?.textContent, sec?.querySelectorAll('.orch-nav-items > .orch-nav.topic').length, !!sec?.querySelector('.orch-nav.all')]`), ['대주제4', 3, false]);
+  check('N2 확인 필요 counts the question, the failure and the new result; it is current at first', await c.ev(`const b = document.querySelector('.orch-nav.all'); return [b.querySelector('.orch-nav-n')?.getAttribute('aria-label'), b.hasAttribute('aria-current')]`), ['확인 필요 3개', true]);
   check('N3 the topics in the order of what needs the user, each with the dot of its state and its own count', await c.ev(`return [...document.querySelectorAll('.orch-nav.topic')].map(b => [b.querySelector('.orch-nav-t').textContent, b.querySelector('.tp-dot')?.dataset.k, b.querySelector('.orch-nav-n')?.textContent ?? null])`),
-    [['아카이브 구축', 'ask', '2'], ['UI 재설계', 'fresh', null], ['결제 조사', 'wait', null], ['릴리스', 'done', null]]);
+    [['아카이브 구축', 'ask', '2'], ['UI 재설계', 'fresh', '1'], ['결제 조사', 'wait', null], ['릴리스', 'done', null]]);
   // The topic that was all done before the user looked (릴리스) is folded away in the whole view and in the list; nothing is deleted and one click opens it.
   check('N3b the whole view shows the three live topics as cards and the finished one only in the folded place', await c.ev(`const d = document.querySelector('.tp-tidy'); return [document.querySelectorAll('.tp-blocks .tp-blk').length, !!d, d?.open, [...document.querySelectorAll('.tp-tidy-row .tp-bt')].map(e => e.textContent)]`), [3, true, false, ['릴리스']]);
-  check('N3c the list folds it the same way', await c.ev(`const d = document.querySelector('.orch-nav-tidy'); return [document.querySelectorAll('.orch-nav-list > .orch-nav.topic').length, !!d, d?.open, d?.querySelectorAll('.orch-nav.topic').length]`), [3, true, false, 1]);
+  check('N3c the list folds it the same way', await c.ev(`const d = document.querySelector('.orch-nav-tidy'); return [document.querySelectorAll('.orch-nav-items > .orch-nav.topic').length, !!d, d?.open, d?.querySelectorAll('.orch-nav.topic').length]`), [3, true, false, 1]);
   await shot('sidebar-tidy-closed'); await shot('sidebar-tidy-closed-side', await sideClip());
   await c.ev(`document.querySelector('.tp-tidy').open = true; document.querySelector('.orch-nav-tidy').open = true; return 1`);
   await shot('sidebar-tidy-open'); await shot('sidebar-tidy-open-side', await sideClip());
   check('N3d a folded topic opens from its row', (await clickIn('.tp-tidy-row', '릴리스')) && await waitFor(`document.querySelector('.tp-view') && document.querySelector('.orch-nav.topic[aria-current]')?.textContent.includes('릴리스')`, 5000));
-  check('N3e the open topic stays in the list while it is on the screen', await c.ev(`return document.querySelectorAll('.orch-nav-list > .orch-nav.topic').length`), 4);
+  check('N3e the open topic stays in the list while it is on the screen', await c.ev(`return document.querySelectorAll('.orch-nav-items > .orch-nav.topic').length`), 4);
   await clickIn('.tp-view .tp-back', '전체'); await waitFor(`document.querySelector('.tp-board')`, 5000);
-  // Finished work is out of sight at once: no card asks about it, the topic only says "새 결과", and "끝난 작업" holds it folded until asked for.
-  check('C1 no result card among the cards of the whole view; the topic with a new result says so quietly and leads to it', await c.ev(`return [document.querySelectorAll('.tp-board .tp-qcard[data-t=review], .tp-board .tp-line[data-t=review]').length, document.querySelectorAll('.tp-blk .tp-newres').length, document.querySelector('.tp-newres')?.textContent.includes('새 결과 1개 보기')]`), [0, 1, true]);
+  // A new result waits like a decision: its card (or line) sits in its topic's card and counts in 확인 필요 until 확인함; the finished work is folded under "끝난 작업".
+  check('C1 the new result is a card in its topic\'s card, not a separate link', await c.ev(`return [document.querySelectorAll('.tp-board .tp-qcard[data-t=review], .tp-board .tp-line[data-t=review]').length, document.querySelectorAll('.tp-newres').length]`), [1, 0]);
   await shot('closed-all');
-  check('C2 the quiet line opens the 결과물 tab of its topic', (await clickIn('.tp-newres', '새 결과')) && await waitFor(`document.querySelector('[data-tab=rs][aria-selected=true]')`, 5000));
+  check('C2 the topic\'s 결과물 tab holds it too', (await clickIn('.orch-nav.topic', 'UI 재설계')) && Boolean(await waitFor(`document.querySelector('.tp-view')`, 5000)) && (await clickIn('.tp-tabs [role=tab]', '결과물')) && Boolean(await waitFor(`document.querySelector('[data-tab=rs][aria-selected=true]') && document.querySelector('.tp-res')`, 5000)));
   await shot('closed-results');
   check('C3 the new result sits there with a way to remove it, asked once more in place', (await clickIn('.tp-res button[aria-label="더 보기"]')) && (await clickIn('.tp-res .tp-more [role=menuitem]', '지우기')) && await waitFor(`document.querySelector('.tp-purge .tp-purge-q')?.textContent.includes('보고서도 함께')`, 3000));
   await shot('closed-purge-ask');
