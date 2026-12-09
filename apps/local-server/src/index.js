@@ -578,6 +578,10 @@ function chatEventOut(project, id, event) {
   flushDelta(key);
   broadcast(project, { type: 'chat/event', id, event });
 }
+function tellAppUpdate(state) {
+  const message = { type: 'app/update', state };
+  for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, message);
+}
 function tellUsage(agent, account) {
   const message = { type: 'usage/changed', provider: agent, account: account || 'cli' };
   for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, message);
@@ -3175,5 +3179,7 @@ function fromApp(message) {
   else if (message?.type === 'media/shrink-result') shrinkRequests.get(message.id)?.(message), shrinkRequests.delete(message.id);
   // A plugin host (in the main process) relays its workspace sessions to this process this way.
   else if (message?.type === 'plugin/workspace') pluginWorkspace(message);
+  // The app's own update (updater.js): its progress, the countdown and the restart reach every window and remote device.
+  else if (message?.type === 'app/update-state') tellAppUpdate(message.state && typeof message.state === 'object' ? message.state : null);
 }
 process.on('message', fromApp);

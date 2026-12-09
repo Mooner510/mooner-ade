@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Icon } from './Icon';
 import { errorText, pushError } from './errors';
 import { api } from './api';
+import { call, can, isRemote } from './transport';
 
 const countdownPositionLabels = {
   'top-left': '왼쪽 위', 'middle-left': '왼쪽 중앙', 'bottom-left': '왼쪽 아래',
@@ -11,17 +12,21 @@ const countdownPositionLabels = {
 export type CountdownPosition = keyof typeof countdownPositionLabels;
 export const countdownPositionOptions = Object.entries(countdownPositionLabels).map(([value, label]) => ({ value, label }));
 
-type UpdateStatus =
+// What the PC's updater is doing (apps/desktop/src/updater.js): the same on the PC (its bridge) and on a remote device (the `app/update` event).
+export type UpdateStatus =
   | { kind: 'progress'; text: string; fraction: number | null }
   | { kind: 'ready'; version: string; onQuit: boolean }
-  | { kind: 'countdown'; restartAt: number; position?: CountdownPosition }
+  | { kind: 'countdown'; restartAt: number; position?: CountdownPosition; version?: string }
+  | { kind: 'restarting'; version?: string }
+  | { kind: 'error'; version?: string; message: string }
   | null;
 
+// The PC's update settings (main.js readUpdatePreferences): look for new versions, take them without asking, the beta channel, where the countdown is.
+export type UpdatePrefs = { beta: boolean; detect: boolean; auto: boolean; countdownPosition: CountdownPosition };
+
 type UpdatesBridge = {
-  getAutoDownload(): Promise<boolean>;
-  setAutoDownload(enabled: boolean): Promise<boolean>;
-  getCountdownPosition(): Promise<CountdownPosition>;
-  setCountdownPosition(position: CountdownPosition): Promise<CountdownPosition>;
+  prefs(): Promise<UpdatePrefs>;
+  setPrefs(patch: Partial<UpdatePrefs>): Promise<UpdatePrefs>;
   status(): Promise<UpdateStatus>;
   onStatus(listener: (status: UpdateStatus) => void): () => void;
   apply(): Promise<string>;
@@ -29,7 +34,44 @@ type UpdatesBridge = {
 
 export const updatesBridge = () => (window as unknown as { adeDesktop?: { updates?: UpdatesBridge } }).adeDesktop?.updates;
 
-function RestartCountdown({ restartAt, position = 'middle-center' }: { restartAt: number; position?: CountdownPosition }) {
+// The update settings, read and changed the same way on the PC and on a remote device (`app/update-prefs`). null while unknown or not offered.
+export function useUpdatePrefs() {
+  const bridge = updatesBridge();
+  const remote = isRemote && can('app/update-prefs');
+  const [prefs, setPrefs] = useState<UpdatePrefs | null>(null), [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (bridge) void bridge.prefs().then(setPrefs, () => {});
+    else if (remote) void call<UpdatePrefs>('app/update-prefs').then(setPrefs, () => {});
+  }, [bridge, remote]);
+  const editable = Boolean(bridge) || (remote && can('app/update-prefs/set'));
+  const change = useCallback((patch: Partial<UpdatePrefs>) => {
+    if (!editable) return;
+    setSaving(true);
+    setPrefs(previous => previous && { ...previous, ...patch });
+    const saved = bridge ? bridge.setPrefs(patch) : call<UpdatePrefs>('app/update-prefs/set', patch);
+    void saved.then(setPrefs, error => { pushError('shell', errorText(error)); void (bridge ? bridge.prefs() : call<UpdatePrefs>('app/update-prefs')).then(setPrefs, () => {}); }).finally(() => setSaving(false));
+  }, [bridge, editable]);
+  return { prefs, editable, saving, change };
+}
+
+// ---- a remote device: the PC's update as its events tell it ------------------------------------------------------------------
+let remoteStatus: UpdateStatus = null;
+const remoteListeners = new Set<() => void>();
+const tell = () => { for (const listener of remoteListeners) listener(); };
+export function setRemoteUpdate(value: unknown) {
+  remoteStatus = value && typeof value === 'object' && typeof (value as { kind?: unknown }).kind === 'string' ? value as UpdateStatus : null;
+  tell();
+}
+// The link came back: the PC that answers now may be the restarted one, with nothing in progress. What it says now replaces what was shown.
+export function remoteUpdateReconnected() {
+  if (!isRemote || !can('app/update-status')) return;
+  const before = remoteStatus;
+  if (before?.kind === 'restarting' || before?.kind === 'countdown') { remoteStatus = null; tell(); }
+  if (before) void call<{ state?: unknown }>('app/update-status').then(value => setRemoteUpdate(value?.state ?? null), () => {});
+}
+const useRemoteUpdate = () => useSyncExternalStore(listener => { remoteListeners.add(listener); return () => { remoteListeners.delete(listener); }; }, () => remoteStatus);
+
+function RestartCountdown({ restartAt, position = 'middle-center', remote = false }: { restartAt: number; position?: CountdownPosition; remote?: boolean }) {
   const card = useRef<HTMLDivElement>(null);
   const [vertical, horizontal] = position.split('-');
   const readSeconds = () => Math.max(0, Math.ceil((restartAt - Date.now()) / 1000));
@@ -42,18 +84,43 @@ function RestartCountdown({ restartAt, position = 'middle-center' }: { restartAt
   }, [restartAt]);
   return <div ref={card} popover="manual" className="update-countdown" id="ade-update-countdown" data-vertical={vertical} data-horizontal={horizontal}>
     <div key={seconds} className="update-countdown-number" role="timer" aria-label={`${seconds}초`}>{seconds}</div>
-    <span role="status">업데이트를 적용하기 위해 앱을 다시 시작합니다.</span>
+    <span role="status">{remote ? '업데이트를 적용하기 위해 PC의 앱을 다시 시작합니다.' : '업데이트를 적용하기 위해 앱을 다시 시작합니다.'}</span>
   </div>;
+}
+
+// A remote device while the PC restarts into the new version: nothing it shows can be used until the PC is back (then the window or app reloads it).
+function UpdatingScreen({ version }: { version?: string }) {
+  return <div className="update-restarting" id="ade-update-restarting" role="status" aria-live="polite">
+    <span className="update-restarting-spinner" aria-hidden="true" />
+    <b>이 기기가 업데이트 중입니다</b>
+    <span>{version ? `v${version} 버전으로 다시 시작하고 있습니다. ` : ''}끝나면 자동으로 다시 연결됩니다.</span>
+  </div>;
+}
+
+// Mounted once at the root on a remote device: the PC's countdown, the restart screen, and a failed update said once.
+export function RemoteUpdateLayer() {
+  const status = useRemoteUpdate();
+  const told = useRef('');
+  useEffect(() => {
+    if (status?.kind !== 'error' || told.current === status.message) return;
+    told.current = status.message;
+    pushError('shell', status.message);
+  }, [status]);
+  if (!isRemote) return null;
+  if (status?.kind === 'countdown') return <RestartCountdown restartAt={status.restartAt} position={status.position} remote />;
+  if (status?.kind === 'restarting') return <UpdatingScreen version={status.version} />;
+  return null;
 }
 
 export function AppUpdate({ compact }: { compact: boolean }) {
   const updates = updatesBridge();
-  const [status, setStatus] = useState<UpdateStatus>(null), [applying, setApplying] = useState(false);
+  const remote = useRemoteUpdate();
+  const [local, setLocal] = useState<UpdateStatus>(null), [applying, setApplying] = useState(false);
   useEffect(() => {
     if (!updates) return;
     let received = false;
-    const unsubscribe = updates.onStatus(value => { received = true; setStatus(value); });
-    void updates.status().then(value => { if (!received) setStatus(value); }, () => {});
+    const unsubscribe = updates.onStatus(value => { received = true; setLocal(value); });
+    void updates.status().then(value => { if (!received) setLocal(value); }, () => {});
     return () => { received = true; unsubscribe(); };
   }, [updates]);
   // An update already put into the files while this app keeps running the old version (the server read its version at start): the one thing a restart does.
@@ -66,23 +133,26 @@ export function AppUpdate({ compact }: { compact: boolean }) {
     addEventListener('focus', check);
     return () => { window.clearInterval(timer); removeEventListener('focus', check); };
   }, [updates]);
-  if (!updates) return null;
+  const status = updates ? local : isRemote ? remote : null;
+  if (!updates && !isRemote) return null;
   if (!status && restart) {
     const label = `v${restart} 설치됨`, hint = '재시작해야 적용됩니다';
     return <div className="sidebar-update restart" id="ade-update-restart" role="status" data-tip={compact ? `${label}\n${hint}` : undefined}>
       {compact ? <Icon name="update" size={16} /> : <span title={hint}>{label}, {hint}</span>}
     </div>;
   }
-  if (!status) return null;
-  if (status.kind === 'countdown') return <RestartCountdown restartAt={status.restartAt} position={status.position} />;
+  if (!status || status.kind === 'error' || status.kind === 'restarting') return null;
+  // A remote device draws the countdown at the root (RemoteUpdateLayer), over whatever screen it shows.
+  if (status.kind === 'countdown') return updates ? <RestartCountdown restartAt={status.restartAt} position={status.position} /> : null;
   if (status.kind === 'ready') {
-    const label = `v${status.version} 업데이트 준비 완료${status.onQuit ? ' · 종료 시 적용' : ''}`;
+    const label = `v${status.version} 업데이트 준비 완료${status.onQuit ? ', 종료 시 적용' : ''}`;
+    const apply = updates ? () => updates.apply() : can('app/update') ? () => call('app/update', { force: true }) : null;
     return <div className="sidebar-update ready" id="ade-update-ready">
       {!compact && <span role="status">{label}</span>}
-      <button type="button" className="sidebar-update-apply" aria-label="업데이트 지금 적용" data-tip={compact ? `${label}\n지금 적용` : undefined} disabled={applying} onClick={() => {
+      {apply && <button type="button" className="sidebar-update-apply" aria-label="업데이트 지금 적용" data-tip={compact ? `${label}\n지금 적용` : undefined} disabled={applying} onClick={() => {
         setApplying(true);
-        void updates.apply().catch(error => pushError('shell', errorText(error))).finally(() => setApplying(false));
-      }}><Icon name="update" size={16} />{!compact && '지금 적용'}</button>
+        void apply().catch(error => pushError('shell', errorText(error))).finally(() => setApplying(false));
+      }}><Icon name="update" size={16} />{!compact && '지금 적용'}</button>}
     </div>;
   }
   const { fraction } = status;

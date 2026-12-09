@@ -10,6 +10,8 @@
     "app/state": "state",
     "app/tip": "id version",
     "app/update": "force",
+    "app/update-prefs": "",
+    "app/update-prefs/set": "beta detect auto countdownPosition",
     "app/update-status": "",
     "chat/allow-blocked": "id toolUseIds retry",
     "chat/approve": "id requestId allow always allowTool answers message mode",
