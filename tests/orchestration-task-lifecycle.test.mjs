@@ -33,6 +33,15 @@ test('a follow-up on a task closed within a day opens the same card again', asyn
   assert.equal(task.status, 'active'); assert.equal(task.closedAt, undefined); assert.equal(task.summary, undefined);
 });
 
+test('a runner linked with reopen: false (an answered task of a handed-over chat) leaves the closed task closed', async t => {
+  const r = await rig(t);
+  const id = await r.make('넘겨 받은 일'); await r.close(id);
+  await r.ledger.link(r.entry.id, id, 'runner-1', { reopen: false });
+  const [task] = await r.tasks();
+  assert.equal(task.status, 'done'); assert.equal(task.summary, '끝'); assert.ok(task.closedAt);
+  assert.deepEqual(task.runnerIds, ['runner-1']);
+});
+
 test('a task closed over a day ago, or cancelled, is not reused', async t => {
   const r = await rig(t);
   const old = await r.make('오래됨'); await r.close(old);

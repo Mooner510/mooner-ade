@@ -799,7 +799,7 @@ const orchRunners = createRunners({ store: orchStore, host: {
   reach: async orchId => { const scope = await scopeOf({ settings: orchSettings, config: await orchStore.config(orchId) }); return [...scope.projects, ...scope.devFolders]; },
   headOf: root => taskHead(root),
   findTask: (orchId, token) => orchLedger.usable(orchId, token),
-  linkTask: (orchId, taskId, runnerId) => orchLedger.link(orchId, taskId, runnerId),
+  linkTask: (orchId, taskId, runnerId, options) => orchLedger.link(orchId, taskId, runnerId, options),
   createTask: (orchId, args, options) => orchLedger.upsert(orchId, args, options),
   stepsText: (orchId, taskId) => orchLedger.stepsText(orchId, taskId),
   ledgerView: async orchId => ({ ...await orchLedger.view(orchId), rules: orchRules.brief() }),

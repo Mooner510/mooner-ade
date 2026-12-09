@@ -178,13 +178,14 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     async sweep() {
       for (const entry of await store.list()) { if (entry.archivedAt) continue; const keep = await host.keepMs?.(entry.id); if (keep) await api.remove(entry.id, { olderThan: now() - keep }).catch(() => {}); }
     },
-    async link(orchId, taskId, runnerId) {
+    // `reopen: false`: the runner joins a task that is closed on purpose (a handed-over chat's answered task is put on the board as done); only a follow-up reopens one.
+    async link(orchId, taskId, runnerId, { reopen = true } = {}) {
       let was = null, reopened = '';
       await store.mutate(orchId, ledger => {
         const task = ledger.tasks.find(item => item.id === taskId), runner = ledger.runners.find(item => item.id === runnerId);
         if (!task || !runner) return;
         // A task closed within the day (usable above) is open again for its follow-up: its old steps stay done, the new ones go below them.
-        if (REUSABLE.includes(task.status)) {
+        if (reopen && REUSABLE.includes(task.status)) {
           if (ledger.tasks.filter(item => !CLOSED.includes(item.status)).length >= TASKS.open) throw fault('TASK_LIMIT', `${TASKS.open} tasks are open. Close the ones that are done first.`, 409);
           reopened = task.status; task.status = 'active'; delete task.closedAt; delete task.summary;
         }
