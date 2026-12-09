@@ -78,7 +78,15 @@ function GalleryScope({ children }: { children: ReactNode }) {
   </GalleryContext.Provider>;
 }
 
-export function ImageThumbnail({ photo: { src, alt, name, blob, original }, children, onClick, ...props }: ComponentProps<'button'> & { photo: Photo }) {
+type ThumbnailProps = ComponentProps<'button'> & { photo: Photo };
+
+// A picture drawn where no ImageGallery wraps it would show the zoom cursor and then do nothing when clicked: it opens by itself instead (alone, no previous/next).
+export function ImageThumbnail(props: ThumbnailProps) {
+  const gallery = useContext(GalleryContext);
+  return gallery || props.onClick ? <GalleryThumbnail {...props} /> : <GalleryScope><GalleryThumbnail {...props} /></GalleryScope>;
+}
+
+function GalleryThumbnail({ photo: { src, alt, name, blob, original }, children, onClick, ...props }: ThumbnailProps) {
   const gallery = useContext(GalleryContext);
   const button = useRef<HTMLButtonElement>(null);
   const id = useId();
