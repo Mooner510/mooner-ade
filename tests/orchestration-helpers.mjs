@@ -44,6 +44,8 @@ export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git =
       // ADE starts the orchestrator's next session itself (thin.js): the new session starts small, and the old conversation is cut by a divider.
       reset: async (options = {}) => { if (status !== 'idle') throw Object.assign(new Error('busy'), { code: 'CHAT_BUSY' }); (chat.resets ??= []).push(options); chat.contextTokens = 0; events.push({ kind: 'divider', reason: options.swap ? 'swap' : 'clear', at: clock }); },
       close: async options => { chat.closed = options; },
+      // A turn that ends: what the agent said and how it ended (the event a chat sends to runners.onChatEvent).
+      answer(text, result = 'success', account) { events.push({ kind: 'message', role: 'assistant', blocks: [{ type: 'text', text }], seq: events.length + 1, at: clock }); events.push({ kind: 'result', status: result, costUsd: 0.5, ...(account && { account }), seq: events.length + 1, at: clock }); status = 'idle'; return events.at(-1); },
       work: () => { status = 'working'; }, rest: () => { status = 'idle'; },
       // A Claude chat takes the topic's context as the last part of its instructions (chat.js setPackPrompt); the rig's chats do only when asked to.
       ...(packInstructions && agent === 'claude' && { setPackPrompt: async text => { chat.packPrompt = text; }, tagIn: () => 'message' }) };
